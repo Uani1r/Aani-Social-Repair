@@ -51,6 +51,21 @@ ARG VITE_AUTH_ALLOWED_ORIGINS=
 # التضمين. العلم ليس وسيلة حماية؛ الحماية هي تحقق صلاحية المسؤول في الخادم.
 ARG VITE_AANI_NOTIFICATION_DIAGNOSTICS=false
 
+# إعدادات Firebase العامة لتطبيق الويب (ليست أسراراً: كلها تُحشى في حزمة
+# الواجهة ويقرأها المتصفح). Render يمرّر متغيرات الخدمة كـbuild args إلى
+# Docker، لكنها لا تصل إلى Vite ما لم يعرّف Dockerfile لها ARG ويمرّرها في
+# ENV. بلا هذه الستة يُبنى الموقع بلا إعداد Firebase، فتظهر رسالة «إعداد
+# Firebase ناقص» ولا يصدر رمز FCM ولا يعمل Web Push.
+#
+# بلا قيمة افتراضية عمداً: القيمة تأتي من لوحة Render وحدها، ولا تُخترع هنا،
+# ولا يُستخدم أي مشروع Firebase قديم (المشروع القديم مرفوض في كود العميل).
+ARG VITE_FIREBASE_API_KEY=
+ARG VITE_FIREBASE_AUTH_DOMAIN=
+ARG VITE_FIREBASE_PROJECT_ID=
+ARG VITE_FIREBASE_MESSAGING_SENDER_ID=
+ARG VITE_FIREBASE_APP_ID=
+ARG VITE_FIREBASE_VAPID_KEY=
+
 ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
     VITE_SUPABASE_ANON_KEY=$VITE_SUPABASE_ANON_KEY \
     VITE_SUPABASE_PUBLISHABLE_KEY=$VITE_SUPABASE_PUBLISHABLE_KEY \
@@ -59,6 +74,12 @@ ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
     VITE_TURNSTILE_SITE_KEY=$VITE_TURNSTILE_SITE_KEY \
     VITE_AUTH_ALLOWED_ORIGINS=$VITE_AUTH_ALLOWED_ORIGINS \
     VITE_AANI_NOTIFICATION_DIAGNOSTICS=$VITE_AANI_NOTIFICATION_DIAGNOSTICS \
+    VITE_FIREBASE_API_KEY=$VITE_FIREBASE_API_KEY \
+    VITE_FIREBASE_AUTH_DOMAIN=$VITE_FIREBASE_AUTH_DOMAIN \
+    VITE_FIREBASE_PROJECT_ID=$VITE_FIREBASE_PROJECT_ID \
+    VITE_FIREBASE_MESSAGING_SENDER_ID=$VITE_FIREBASE_MESSAGING_SENDER_ID \
+    VITE_FIREBASE_APP_ID=$VITE_FIREBASE_APP_ID \
+    VITE_FIREBASE_VAPID_KEY=$VITE_FIREBASE_VAPID_KEY \
     NODE_ENV=production \
     CI=true
 

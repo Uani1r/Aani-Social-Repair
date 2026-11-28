@@ -129,3 +129,100 @@ test('الواجهة تقرأ المفتاح العام وحده ولا تدّع
     'the redirect allow-list must come from the build env',
   );
 });
+
+
+/* ------------------------------------------------------------------ */
+/* Firebase Web Push: المتغيرات الستة نفسها من Render إلى Vite           */
+/* ------------------------------------------------------------------ */
+
+const FIREBASE_BUILD_VARS = [
+  'VITE_FIREBASE_API_KEY',
+  'VITE_FIREBASE_AUTH_DOMAIN',
+  'VITE_FIREBASE_PROJECT_ID',
+  'VITE_FIREBASE_MESSAGING_SENDER_ID',
+  'VITE_FIREBASE_APP_ID',
+  'VITE_FIREBASE_VAPID_KEY',
+] as const;
+
+const pushNotificationsSource = read(APP_DIR, 'src/lib/pushNotifications.ts');
+const messagingWorkerSource = read(APP_DIR, 'public', 'firebase-messaging-sw.js');
+const committedEnvFile = read(APP_DIR, '.env');
+const indexHtmlFile = read(APP_DIR, 'index.html');
+
+test('Dockerfile يعرّف ويمرّر متغيرات Firebase الستة قبل بناء الواجهة', () => {
+  const buildIndex = dockerfile.indexOf('pnpm --filter @workspace/aani-social run build');
+  assert.notEqual(buildIndex, -1, 'the Dockerfile must build the front end');
+
+  for (const name of FIREBASE_BUILD_VARS) {
+    assert.equal(
+      dockerfile.includes(`ARG ${name}=`),
+      true,
+      `Dockerfile must declare ARG ${name} (otherwise Render's value never reaches the build)`,
+    );
+    assert.equal(
+      dockerfile.includes(`${name}=$${name}`),
+      true,
+      `Dockerfile must pass ${name} into ENV before the Vite build`,
+    );
+    assert(dockerfile.indexOf(`ARG ${name}=`) < buildIndex, `ARG ${name} must precede the build`);
+    assert(dockerfile.indexOf(`${name}=$${name}`) < buildIndex, `${name} must be in ENV before the build`);
+  }
+});
+
+test('متغيرات Firebase في Dockerfile بلا قيمة مخترعة وبلا المشروع القديم', () => {
+  // ARG بلا قيمة: القيمة من لوحة Render وحدها، ولا تُخترع في الصورة.
+  for (const name of FIREBASE_BUILD_VARS) {
+    assert.equal(
+      new RegExp(`ARG ${name}=(?=\\n)`).test(dockerfile),
+      true,
+      `ARG ${name} must stay empty so no value is invented in the image`,
+    );
+  }
+  assert.equal(dockerfile.includes('ani1-20bed'), false, 'the retired Firebase project must not be wired in');
+  assert.equal(/AIza[0-9A-Za-z_-]{20,}/.test(dockerfile), false, 'no Firebase API key literal in the image');
+  assert.equal(dockerfile.includes('FIREBASE_SERVICE_ACCOUNT'), false, 'no service account in the build image');
+});
+
+test('render.yaml يطلب متغيرات Firebase الستة من المالك بلا قيمة', () => {
+  for (const name of FIREBASE_BUILD_VARS) {
+    assert.ok(
+      new RegExp(`- key: ${name}\\n\\s+sync: false`).test(renderYaml),
+      `${name} must be marked sync: false (set by the owner in the dashboard)`,
+    );
+    assert.equal(
+      new RegExp(`- key: ${name}\\n\\s+value:`).test(renderYaml),
+      false,
+      `${name} must not carry a value in render.yaml`,
+    );
+  }
+  assert.equal(renderYaml.includes('ani1-20bed'), false, 'the retired Firebase project must not be wired in');
+});
+
+test('مصدر واحد لإعدادات Firebase: Vite ثم import.meta.env، ولا نسخة متعارضة', () => {
+  for (const name of FIREBASE_BUILD_VARS) {
+    assert.ok(viteConfig.includes(`'${name}'`), `${name} must be a PUBLIC_ENV_KEYS entry`);
+    assert.ok(
+      pushNotificationsSource.includes(`env.${name}`),
+      `the client must read ${name} from the build env`,
+    );
+  }
+
+  // عامل الخدمة يأخذ الإعداد من رابط تسجيله نفسه، لا من نسخة مكررة في الكود.
+  assert.ok(
+    pushNotificationsSource.includes('serviceWorkerUrl.searchParams.set'),
+    'the worker config must reuse the same values',
+  );
+  assert.ok(
+    messagingWorkerSource.includes("params.get('apiKey')"),
+    'the worker must read its config from the registration URL',
+  );
+  assert.equal(
+    /AIza[0-9A-Za-z_-]{20,}/.test(messagingWorkerSource),
+    false,
+    'no Firebase API key may be hardcoded in the worker',
+  );
+
+  // لا مصدر متعارض: لا قيم Firebase في ملف env المُلتزم ولا في index.html.
+  assert.equal(committedEnvFile.includes('VITE_FIREBASE'), false, 'the committed .env must not carry Firebase values');
+  assert.equal(indexHtmlFile.includes('firebaseConfig'), false, 'index.html must not carry a Firebase config');
+});

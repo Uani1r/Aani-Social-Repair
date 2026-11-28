@@ -36,6 +36,23 @@ services:
       # وRender يمرّرها كـbuild arg إلى Dockerfile.
       - key: VITE_AANI_NOTIFICATION_DIAGNOSTICS
         value: false
+      # إعدادات Firebase العامة لتطبيق الويب (ليست أسراراً: تُحشى في حزمة
+      # الواجهة). بلا قيمة هنا: يضبطها المالك في لوحة Render، وتمرّ كـbuild
+      # args إلى Dockerfile ثم إلى Vite. بلا هذه الستة يُبنى الموقع بلا إعداد
+      # Firebase فلا يصدر رمز FCM ولا يعمل Web Push، والواجهة تقول «إعداد
+      # Firebase ناقص» ولا تدّعي نجاحاً.
+      - key: VITE_FIREBASE_API_KEY
+        sync: false
+      - key: VITE_FIREBASE_AUTH_DOMAIN
+        sync: false
+      - key: VITE_FIREBASE_PROJECT_ID
+        sync: false
+      - key: VITE_FIREBASE_MESSAGING_SENDER_ID
+        sync: false
+      - key: VITE_FIREBASE_APP_ID
+        sync: false
+      - key: VITE_FIREBASE_VAPID_KEY
+        sync: false
       - key: SUPABASE_URL
         value: https://auqqqwfjxrxizlmeweka.supabase.co
       - key: SUPABASE_SERVICE_ROLE_KEY
