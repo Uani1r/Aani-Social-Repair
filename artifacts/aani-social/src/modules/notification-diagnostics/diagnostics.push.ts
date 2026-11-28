@@ -193,6 +193,23 @@ export function journeyStages(journey: PushJourney, snapshot: Snapshot): StageRe
       at: null,
     });
 
+  // العثور على الجهاز المستهدف: يُقاس من الأجهزة المسجّلة، لا من رفض Firebase.
+  stages.push(snapshot.devices.activeCount > 0
+    ? {
+      id: 'device-found',
+      status: 'SUCCESS',
+      detail: `وُجد ${snapshot.devices.activeCount} جهازاً نشطاً يمكن الإرسال إليه.`,
+      evidence: [{ label: 'الأجهزة النشطة', value: String(snapshot.devices.activeCount) }],
+      at: null,
+    }
+    : {
+      id: 'device-found',
+      status: 'FAILED',
+      detail: 'لا جهاز نشطاً مسجّلاً: العامل لا يجد جهازاً للإرسال.',
+      evidence: [{ label: 'الأجهزة النشطة', value: '0' }],
+      at: null,
+    });
+
   if (!journey.send.attempted) {
     const detail = 'لم تُطلب مهمة إشعار من الخادم في هذه الجولة.';
     for (const id of ['outbox-task', 'outbox-stored', 'worker-claim', 'firebase-request', 'firebase-response'] as const) {

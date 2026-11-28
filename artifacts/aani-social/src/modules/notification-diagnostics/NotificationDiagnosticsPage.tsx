@@ -24,7 +24,7 @@ export default function NotificationDiagnosticsPage() {
   const [gate, setGate] = useState<GateState>({ status: 'checking' });
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) return undefined;
     let cancelled = false;
     void (async () => {
       try {
