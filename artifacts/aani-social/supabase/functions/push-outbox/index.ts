@@ -198,6 +198,8 @@ function createSupabaseDeps(config: SupabaseConfig, send: PushOutboxDeps['send']
           event_type: asText(row.event_type),
           payload,
           attempts: Number(row.attempts) || 1,
+          // وقت إنشاء المهمة لقياس تأخر العامل وحده (بلا محتوى).
+          createdAtMs: Number.isFinite(Date.parse(asText(row.created_at))) ? Date.parse(asText(row.created_at)) : undefined,
         }];
       });
     },

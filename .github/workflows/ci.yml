@@ -192,6 +192,12 @@ jobs:
       - name: Unit tests @workspace/aani-social (push environment)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/pushEnvironment.test.ts
 
+      # إشعار الرسالة والصفحة مفتوحة: يُبنى من حقول data نفسها، بوجهة داخلية
+      # فقط، وبلا تكرار (نافذة دقيقة/20 بصمة)، ولا عرض بلا إذن أو والصفحة
+      # مخفية، وفشل العرض يُعلن فشلاً لا نجاحاً.
+      - name: Unit tests @workspace/aani-social (push foreground)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/pushForeground.test.ts
+
       # تثبيت التطبيق: manifest مربوط من index.html، وبيانات Apple Web App،
       # وأيقونات موجودة فعلاً بمساراتها (لا مسار مخترع ولا حجم مزعوم).
       - name: Unit tests @workspace/aani-social (PWA install manifest)
@@ -1211,6 +1217,139 @@ jobs:
 
       - name: Re-run the deliveries assertions after the second apply
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/notification_outbox_deliveries.test.sql
+
+
+  # إرسال فوري لمهام outbox: trigger بعد الإدراج ينادي عامل push-outbox عبر
+  # pg_net (net.http_post) بلا انتظار. كل شيء على قاعدة CI مؤقتة: بديل pg_net
+  # وبديل Vault بالاسمين الفعليين (`project_url` و`push_worker_secret`) يسجّلان
+  # الطلب في net.http_calls، فلا مشروع Supabase ولا سرّ حقيقي ولا نشر، والترحيل
+  # نفسه لا يُطبَّق على أي مشروع إنتاجي.
+  # السيناريوهات تثبت أن الإرسال اختياري: غياب pg_net، أو غياب الإعدادين، أو
+  # نقص أحدهما، أو عنوان مرفوض (مشروع Supabase آخر صحيح الصياغة، أو مضيف آخر،
+  # أو مسافات محيطة)، أو فشل إنشاء الطلب — لا شيء منها يُفشل إدراج المهمة ولا
+  # يفقدها. العنوان المقبول هو مشروع الإنتاج وحده، وبديل Vault يحمل عنوانه.
+  push-immediate-dispatch-sql:
+    name: Push immediate dispatch SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_push_dispatch_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_push_dispatch_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the notification tables the outbox depends on
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/notifications_foundation_schema.sql
+
+      - name: Apply notification_outbox
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270312000001_notification_outbox.sql
+
+      - name: Stub pg_net (records the request instead of queueing it)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_net_http_stub.sql
+
+      - name: Stub Vault with the two settings
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_stub.sql
+
+      - name: Apply the immediate dispatch migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270315000000_push_outbox_immediate_dispatch.sql
+
+      # إعادة التطبيق تثبت أن الدالة والـtrigger وREVOKE قابل للتنفيذ مرتين.
+      - name: Re-apply the immediate dispatch migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270315000000_push_outbox_immediate_dispatch.sql
+
+      - name: Test dispatch, payload, dedupe and single-worker processing
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/push_outbox_immediate_dispatch.test.sql
+
+      # لا pg_net: الإدراج ينجح، ولا طلب، والمهمة تبقى pending لمسار الاسترداد.
+      - name: Prepare the no-pg_net scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_net_http_absent_scenario.sql
+
+      - name: Assert the insert survives without pg_net
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/push_outbox_dispatch_skipped.test.sql
+
+      # Vault موجود بلا الإعدادين: الحال مباشرة بعد الترحيل وقبل إنشاء السرّين.
+      - name: Restore the pg_net stub
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_net_http_stub.sql
+
+      - name: Prepare the Vault-without-settings scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_incomplete_scenario.sql
+
+      - name: Assert the insert survives without the Vault settings
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/push_outbox_dispatch_skipped.test.sql
+
+      # نقص أحد الإعدادين: `project_url` موجود والسرّ غائب.
+      - name: Prepare the URL-only scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_url_only_scenario.sql
+
+      - name: Assert the insert survives without the worker secret
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/push_outbox_dispatch_skipped.test.sql
+
+      # السرّ موجود و`project_url` غائب.
+      - name: Restore the Vault settings before the secret-only scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_stub.sql
+
+      - name: Prepare the secret-only scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_secret_only_scenario.sql
+
+      - name: Assert the insert survives without the project URL
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/push_outbox_dispatch_skipped.test.sql
+
+      # عنوان مشروع غير صالح: لا يُبنى عنوان دالة ولا يُرسل شيء.
+      - name: Restore the Vault settings before the invalid URL scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_stub.sql
+
+      - name: Prepare the invalid project URL scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_invalid_url_scenario.sql
+
+      - name: Assert the insert survives an invalid project URL
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/push_outbox_dispatch_skipped.test.sql
+
+      # Vault غائب تماماً.
+      - name: Restore the Vault settings before the absent scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_stub.sql
+
+      - name: Prepare the Vault-absent scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_absent_scenario.sql
+
+      - name: Assert the insert survives without Vault
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/push_outbox_dispatch_skipped.test.sql
+
+      # إنشاء الطلب نفسه يفشل: الاستثناء داخل الحارس، فلا فشل للإدراج.
+      - name: Restore the Vault settings
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_stub.sql
+
+      - name: Prepare a failing request creation
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_net_http_failing_stub.sql
+
+      - name: Assert the insert survives a failed request creation
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/push_outbox_dispatch_skipped.test.sql
 
 
 
