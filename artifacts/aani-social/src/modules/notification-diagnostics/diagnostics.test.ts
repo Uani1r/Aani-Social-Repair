@@ -613,7 +613,7 @@ test('منع تكرار التشخيص: السجل يحتفظ بتشغيل وا�
 
   appendHistory(entry, memory, FIXED_NOW);
   appendHistory(entry, memory, FIXED_NOW);
-  const history = readHistory(memory);
+  const history = readHistory(memory, FIXED_NOW);
   assert.equal(history.length, 1);
 
   const old = { ...entry, id: 'nd-old', startedAt: '2020-01-01T00:00:00.000Z' };
@@ -672,7 +672,9 @@ test('عامل الخدمة: جسر التشخيص محروس ولا يغيّر 
   // الجسر يُسجّل فقط لإشعار اختباري، وكل كتابة محروسة بالمعرّف.
   const inspection = inspectWorkerSource(source);
   assert.deepEqual(inspection.missing, [], 'ملف العامل يحمل علامات التشخيص');
-  assert.ok(source.includes('if (diagnosticId)'), 'كل تسجيل تشخيصي محروس بمعرّف الاختبار');
+  assert.ok(source.includes('if (!diagnosticId) return shown;'), 'لا كتابة تشخيصية لإشعار عادي');
+  assert.ok(source.includes('const receivedRecorded = diagnosticId'), 'حفظ الاستقبال محروس بالمعرّف');
+  assert.ok(source.includes('const clickedRecorded = diagnosticId'), 'حفظ الضغط محروس بالمعرّف');
 });
 
 test('الأداة تُسلَّم مع توثيق حذف وملف SQL معزول', () => {

@@ -57,14 +57,17 @@ export function pruneHistory(entries: HistoryEntry[], nowMs: number): HistoryEnt
   return kept.slice(0, DIAGNOSTICS_HISTORY_LIMIT);
 }
 
-export function readHistory(storage: JsonStorage | null = browserStorage()): HistoryEntry[] {
+export function readHistory(
+  storage: JsonStorage | null = browserStorage(),
+  nowMs: number = Date.now(),
+): HistoryEntry[] {
   if (!storage) return [];
   try {
     const raw = storage.getItem(DIAGNOSTICS_HISTORY_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return pruneHistory(parsed.filter(isHistoryEntry), Date.now());
+    return pruneHistory(parsed.filter(isHistoryEntry), nowMs);
   } catch {
     return [];
   }
@@ -75,7 +78,7 @@ export function appendHistory(
   storage: JsonStorage | null = browserStorage(),
   nowMs: number = Date.now(),
 ): HistoryEntry[] {
-  const existing = readHistory(storage).filter(item => item.id !== entry.id);
+  const existing = readHistory(storage, nowMs).filter(item => item.id !== entry.id);
   const next = pruneHistory([entry, ...existing], nowMs);
   if (storage) {
     try {
