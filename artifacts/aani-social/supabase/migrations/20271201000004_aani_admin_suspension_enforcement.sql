@@ -30,7 +30,7 @@ begin
   if auth.uid() is not null and public.aani_admin_is_suspended(auth.uid()) then
     raise exception 'account suspended: operation blocked' using errcode = '42501';
   end if;
-  return null; -- BEFORE INSERT: القيمة المُعادة غير مستخدمة.
+  return new; -- BEFORE INSERT: أعد NEW للسماح بالإدراج.
 end;
 $$;
 
@@ -52,6 +52,22 @@ create trigger aani_block_suspended_message_insert
 drop trigger if exists aani_block_suspended_comment_insert on public.comments;
 create trigger aani_block_suspended_comment_insert
   before insert on public.comments
+  for each row execute function public.aani_guard_not_suspended();
+
+-- حماية UPDATE: منع الحساب المعطّل من تعديل المنشورات/الرسائل/التعليقات (باستخدام auth.uid()).
+drop trigger if exists aani_block_suspended_post_update on public.posts;
+create trigger aani_block_suspended_post_update
+  before update on public.posts
+  for each row execute function public.aani_guard_not_suspended();
+
+drop trigger if exists aani_block_suspended_message_update on public.messages;
+create trigger aani_block_suspended_message_update
+  before update on public.messages
+  for each row execute function public.aani_guard_not_suspended();
+
+drop trigger if exists aani_block_suspended_comment_update on public.comments;
+create trigger aani_block_suspended_comment_update
+  before update on public.comments
   for each row execute function public.aani_guard_not_suspended();
 
 commit;

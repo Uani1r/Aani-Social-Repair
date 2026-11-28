@@ -245,12 +245,27 @@ $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
--- 6b) بعد إعادة التفعيل: الحساب لم يعد معطّلاً → العملية الحساسة مسموحة.
+-- 6b) بعد إعادة التفعيل: الحساب لم يعد معطّلاً → العمليات الحساسة مسموحة ويجب أن تُدرج الصفوف فعلياً.
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
 do $$
 begin
+  -- منشور
   insert into public.posts (user_id, content) values ('a0000000-0000-0000-0000-000000000004', 'بعد إعادة التفعيل');
+  if not exists (select 1 from public.posts where user_id = 'a0000000-0000-0000-0000-000000000004' and content = 'بعد إعادة التفعيل') then
+    raise exception 'ASSERT: post not persisted after reinstatement';
+  end if;
+  -- رسالة
+  insert into public.messages (sender_id, recipient_id, content)
+    values ('a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005', 'msg-ok');
+  if not exists (select 1 from public.messages where sender_id = 'a0000000-0000-0000-0000-000000000004' and content = 'msg-ok') then
+    raise exception 'ASSERT: message not persisted after reinstatement';
+  end if;
+  -- تعليق
+  insert into public.comments (user_id, content) values ('a0000000-0000-0000-0000-000000000004', 'cmt-ok');
+  if not exists (select 1 from public.comments where user_id = 'a0000000-0000-0000-0000-000000000004' and content = 'cmt-ok') then
+    raise exception 'ASSERT: comment not persisted after reinstatement';
+  end if;
 end
 $$;
 reset role;
