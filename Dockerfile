@@ -44,6 +44,13 @@ ARG VITE_IMAGEKIT_PRIVATE_UPLOADS=false
 ARG VITE_TURNSTILE_SITE_KEY=
 ARG VITE_AUTH_ALLOWED_ORIGINS=
 
+# مفتاح أداة «فحص نظام الإشعارات» (قيمة منطقية عامة، لا سر: Vite يُحشىها في
+# حزمة الواجهة). الافتراضي false: التطبيق لا يحمّل الوحدة ولا يشغّلها، فلا فحص
+# ولا كتابة تشخيصية. وهذا لا يمنع البناء من إنشاء ملفها المنفصل
+# (NotificationDiagnosticsPage، نحو 79 KB): التعطيل يمنع التحميل والتشغيل لا
+# التضمين. العلم ليس وسيلة حماية؛ الحماية هي تحقق صلاحية المسؤول في الخادم.
+ARG VITE_AANI_NOTIFICATION_DIAGNOSTICS=false
+
 ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
     VITE_SUPABASE_ANON_KEY=$VITE_SUPABASE_ANON_KEY \
     VITE_SUPABASE_PUBLISHABLE_KEY=$VITE_SUPABASE_PUBLISHABLE_KEY \
@@ -51,6 +58,7 @@ ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
     VITE_IMAGEKIT_PRIVATE_UPLOADS=$VITE_IMAGEKIT_PRIVATE_UPLOADS \
     VITE_TURNSTILE_SITE_KEY=$VITE_TURNSTILE_SITE_KEY \
     VITE_AUTH_ALLOWED_ORIGINS=$VITE_AUTH_ALLOWED_ORIGINS \
+    VITE_AANI_NOTIFICATION_DIAGNOSTICS=$VITE_AANI_NOTIFICATION_DIAGNOSTICS \
     NODE_ENV=production \
     CI=true
 

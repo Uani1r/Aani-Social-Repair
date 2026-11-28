@@ -28,6 +28,14 @@ services:
         sync: false
       - key: VITE_AUTH_ALLOWED_ORIGINS
         sync: false
+      # أداة «فحص نظام الإشعارات»: false افتراضياً — التطبيق لا يحمّل الوحدة
+      # ولا يشغّلها، فلا فحص ولا كتابة تشخيصية. وfalse لا يمنع البناء من إنشاء
+      # ملفها المنفصل (NotificationDiagnosticsPage، نحو 79 KB): التعطيل يمنع
+      # التحميل والتشغيل لا التضمين. العلم ليس حماية؛ الحماية تحقق صلاحية
+      # المسؤول في الخادم. القيمة عامة (تُحشى في حزمة الواجهة) ولا سر فيها،
+      # وRender يمرّرها كـbuild arg إلى Dockerfile.
+      - key: VITE_AANI_NOTIFICATION_DIAGNOSTICS
+        value: false
       - key: SUPABASE_URL
         value: https://auqqqwfjxrxizlmeweka.supabase.co
       - key: SUPABASE_SERVICE_ROLE_KEY

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import nodeTest from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -803,6 +803,82 @@ test('تعطيل العلم لا يحمّل وحدة الأداة إطلاقاً
   assert.ok(source.includes('if (!enabled) return undefined;'), 'لا تحميل للوحدة عند التعطيل');
   assert.ok(source.includes('if (!enabled) return null;'), 'لا عرض عند التعطيل');
   assert.equal(readDiagnosticsFlag(), false, 'العلم معطّل افتراضياً في هذه البيئة');
+});
+
+
+const REPO_DIR = join(APP_DIR, '..', '..');
+const EDGE_FILE = join(MODULE_DIR, 'edge', 'notification-diagnostics-test.ts');
+
+test('Dockerfile يمرّر علم الأداة إلى بناء Vite بقيمة افتراضية false', () => {
+  const dockerfile = readFileSync(join(REPO_DIR, 'Dockerfile'), 'utf8');
+  assert.ok(dockerfile.includes('ARG VITE_AANI_NOTIFICATION_DIAGNOSTICS=false'), 'الافتراضي false');
+  const passThrough = 'VITE_AANI_NOTIFICATION_DIAGNOSTICS=$VITE_AANI_NOTIFICATION_DIAGNOSTICS';
+  assert.ok(dockerfile.includes(passThrough), 'القيمة تصل إلى بيئة البناء');
+  assert.ok(
+    dockerfile.indexOf(passThrough) < dockerfile.indexOf('pnpm --filter @workspace/aani-social run build'),
+    'التمرير قبل أمر البناء الفعلي',
+  );
+  assert.ok(!dockerfile.includes('VITE_AANI_NOTIFICATION_DIAGNOSTICS=true'), 'لا تفعيل مضمّن في الصورة');
+  for (const kept of [
+    'VITE_SUPABASE_URL',
+    'VITE_SUPABASE_PUBLISHABLE_KEY',
+    'VITE_IMAGEKIT_SIGNED_URLS',
+    'VITE_TURNSTILE_SITE_KEY',
+    'VITE_AUTH_ALLOWED_ORIGINS',
+  ]) {
+    assert.ok(dockerfile.includes(kept), `إعداد بناء قائم باقٍ: ${kept}`);
+  }
+});
+
+test('render.yaml يعرّف العلم false ويحفظ إعدادات الخدمة الحالية', () => {
+  const render = readFileSync(join(REPO_DIR, 'render.yaml'), 'utf8');
+  assert.match(render, /-\s*key:\s*VITE_AANI_NOTIFICATION_DIAGNOSTICS\s*\n\s*value:\s*false/);
+  assert.ok(!/VITE_AANI_NOTIFICATION_DIAGNOSTICS\s*\n\s*value:\s*true/.test(render), 'لا تفعيل في إعداد النشر');
+  for (const kept of [
+    'dockerfilePath: ./Dockerfile',
+    'healthCheckPath: /api/health',
+    'VITE_TURNSTILE_SITE_KEY',
+    'VITE_AUTH_ALLOWED_ORIGINS',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'IMAGEKIT_PRIVATE_KEY',
+  ]) {
+    assert.ok(render.includes(kept), `إعداد خدمة قائم باقٍ: ${kept}`);
+  }
+});
+
+test('دالة الاختبار الاختيارية: ترويسة التفويض مع apikey داخل الخادم وحده', () => {
+  const edge = readFileSync(EDGE_FILE, 'utf8');
+  assert.ok(edge.includes('apikey: apiKey'), 'apikey باقية');
+  assert.ok(edge.includes('authorization: `Bearer ${apiKey}`'), 'Authorization: Bearer مع مفتاح الخدمة');
+  assert.ok(edge.includes("Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')"), 'مفتاح الخدمة من بيئة الخادم');
+  assert.ok(edge.includes("'/auth/v1/user'"), 'جلسة المستخدم تُتحقق أولاً');
+  assert.ok(edge.includes('aani_notification_diagnostics_is_admin'), 'صلاحية المسؤول تُتحقق قبل الإرسال');
+  assert.ok(edge.includes('the device does not belong to this account'), 'جهاز حساب آخر مرفوض');
+});
+
+test('لا مفتاح خدمة ولا سر في ملفات الواجهة ولا في مخرجات البناء', () => {
+  const clientFiles = readdirSync(MODULE_DIR, { recursive: true })
+    .map(entry => String(entry))
+    .filter(name => /\.(ts|tsx)$/.test(name))
+    .filter(name => !name.includes('edge') && !name.endsWith('.test.ts'));
+  assert.ok(clientFiles.length > 10, 'قُرئت ملفات الوحدة');
+
+  for (const name of clientFiles) {
+    const text = readFileSync(join(MODULE_DIR, name), 'utf8');
+    assert.ok(!text.includes('SUPABASE_SERVICE_ROLE_KEY'), `${name}: لا مفتاح خدمة في الواجهة`);
+    assert.ok(!text.includes('FIREBASE_SERVICE_ACCOUNT'), `${name}: لا حساب خدمة في الواجهة`);
+    assert.ok(!/\bsb_secret_[A-Za-z0-9]{20,}/.test(text), `${name}: لا مفتاح سري`);
+    assert.ok(!text.includes('-----BEGIN PRIVATE KEY-----'), `${name}: لا مفتاح خاص`);
+  }
+
+  const assetsDir = join(APP_DIR, 'dist', 'public', 'assets');
+  if (!existsSync(assetsDir)) return;
+  for (const asset of readdirSync(assetsDir)) {
+    if (!asset.endsWith('.js')) continue;
+    const text = readFileSync(join(assetsDir, asset), 'utf8');
+    assert.ok(!text.includes('SUPABASE_SERVICE_ROLE_KEY'), `${asset}: بناء الواجهة بلا مفتاح خدمة`);
+    assert.ok(!/\bsb_secret_[A-Za-z0-9]{20,}/.test(text), `${asset}: بناء الواجهة بلا مفتاح سري`);
+  }
 });
 
 
