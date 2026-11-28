@@ -33,11 +33,18 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
     // نفس الحدث مرتين في عمر عامل الخدمة → إشعار واحد فقط.
     if (!takeOnce(tag)) return undefined;
 
+    // جسر تشخيص اختياري: يعمل فقط عندما يحمل الإشعار data.diag_id.
+    // وعده يُنتظر مع معالجة الحدث، فلا ينتهي العامل قبل حفظ الاستقبال.
+    const diagnosticId = firstText(data.diag_id);
+    const receivedRecorded = diagnosticId
+      ? aaniDiagnosticEvent({ diagnosticId, stage: 'push_received', at: Date.now(), tag, detail: 'استقبل العامل حدث Push.' })
+      : Promise.resolve();
+
     // أيقونة الإشعار: شعار آني PNG الحقيقي (192×192) بدل مربع اللون البرتقالي
     // في favicon.svg الذي كان يظهر فارغاً في إشعارات Android.
     // ولا badge هنا: أيقونة شريط الحالة في Android تُرسم كظل أبيض لقناة
     // الشفافية، فتمرير صورة ملوّنة يُظهر مربعاً مصمتاً بدل الشعار.
-    return self.registration.showNotification(title, {
+    const shown = self.registration.showNotification(title, {
       body,
       icon: '/icons/icon-192.png',
       tag,
@@ -45,8 +52,20 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
       data: {
         url: `${target.pathname}${target.search}${target.hash}`,
         notification_id: notificationId,
+        // معرّف التشخيص يُحفظ داخل بيانات الإشعار ليقرأه معالج الضغط لاحقاً
+        // ويربط الضغط بالتشغيل الصحيح. لا يُضاف لإشعار عادي بلا diag_id.
+        ...(diagnosticId ? { diag_id: diagnosticId } : {}),
       },
     });
+
+    if (!diagnosticId) return shown;
+    // حفظ نتيجة العرض تُنتظر أيضاً: لا ينتهي العامل قبل كتابة push_received
+    // وnotification_shown (أو notification_show_failed).
+    const recorded = shown.then(
+      () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_shown', at: Date.now(), tag, detail: 'نُفِّذ showNotification.' }),
+      () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_show_failed', at: Date.now(), tag, detail: 'فشل showNotification.' }),
+    );
+    return Promise.all([receivedRecorded, shown, recorded]);
   });
 }
 
@@ -99,7 +118,19 @@ self.addEventListener('notificationclick', event => {
   if (notificationId) target.searchParams.set('pushNotificationId', notificationId);
   const targetUrl = target.href;
 
-  event.waitUntil((async () => {
+  // جسر تشخيص اختياري: يُسجّل الضغط فقط لإشعار اختباري يحمل diag_id.
+  const diagnosticId = typeof event.notification.data?.diag_id === 'string' ? event.notification.data.diag_id : '';
+  const clickedRecorded = diagnosticId
+    ? aaniDiagnosticEvent({
+      diagnosticId,
+      stage: 'notification_clicked',
+      at: Date.now(),
+      tag: typeof event.notification.tag === 'string' ? event.notification.tag : '',
+      detail: 'ضُغط الإشعار وفُتح المسار.',
+    })
+    : Promise.resolve();
+
+  event.waitUntil(Promise.all([clickedRecorded, (async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of windows) {
       if (new URL(client.url).origin !== self.location.origin) continue;
@@ -108,5 +139,127 @@ self.addEventListener('notificationclick', event => {
       return;
     }
     await self.clients.openWindow(targetUrl);
-  })());
+  })()]));
+});
+
+
+/* ===== Aani Notification Diagnostics (اختياري — قابل للحذف بالكامل) =====
+ * جسر تشخيص مستقل: يسجّل وصول Push وعرض الإشعار والضغط عليه في IndexedDB،
+ * حتى والتطبيق مغلق. يعمل فقط عندما يحمل الإشعار data.diag_id.
+ * لا يغيّر سلوك أي إشعار عادي، وأي فشل هنا يُهمل ولا يوقف العرض.
+ * الحذف: امسح هذا القسم مع النداءات الثلاثة أعلاه (راجع REMOVAL.md).
+ * ===== end Aani Notification Diagnostics ===== */
+const AANI_DIAG_DB = 'aani-notification-diagnostics';
+const AANI_DIAG_DB_VERSION = 1;
+const AANI_DIAG_STORE = 'events';
+const AANI_DIAG_PING = 'AANI_DIAG_PING';
+const AANI_DIAG_PONG = 'AANI_DIAG_PONG';
+const AANI_DIAG_DISPLAY_TEST = 'AANI_DIAG_DISPLAY_TEST';
+
+/** يكتب حدث تشخيص في IndexedDB ويعيد وعداً يحسم بعد إتمام الكتابة أو فشلها.
+ *  لا يرمي أبداً: الفشل يُحسم كنجاح صامت كي لا يوقف عرض الإشعار. */
+function aaniDiagnosticEvent(entry) {
+  return new Promise(resolve => {
+    try {
+      if (!entry || typeof entry.diagnosticId !== 'string' || !entry.diagnosticId) {
+        resolve();
+        return;
+      }
+      if (typeof indexedDB === 'undefined') {
+        resolve();
+        return;
+      }
+      const request = indexedDB.open(AANI_DIAG_DB, AANI_DIAG_DB_VERSION);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(AANI_DIAG_STORE)) {
+          const store = db.createObjectStore(AANI_DIAG_STORE, { keyPath: 'id', autoIncrement: true });
+          store.createIndex('diagnosticId', 'diagnosticId', { unique: false });
+        }
+      };
+      request.onerror = () => resolve();
+      request.onblocked = () => resolve();
+      request.onsuccess = () => {
+        try {
+          const db = request.result;
+          const transaction = db.transaction(AANI_DIAG_STORE, 'readwrite');
+          transaction.objectStore(AANI_DIAG_STORE).add({
+            diagnosticId: entry.diagnosticId,
+            stage: typeof entry.stage === 'string' ? entry.stage : 'push_received',
+            at: typeof entry.at === 'number' ? entry.at : Date.now(),
+            detail: typeof entry.detail === 'string' ? entry.detail.slice(0, 200) : '',
+            tag: typeof entry.tag === 'string' ? entry.tag : '',
+          });
+          transaction.oncomplete = () => {
+            try {
+              db.close();
+            } catch {
+              /* لا شيء */
+            }
+            resolve();
+          };
+          transaction.onerror = () => {
+            try {
+              db.close();
+            } catch {
+              /* لا شيء */
+            }
+            resolve();
+          };
+          transaction.onabort = () => {
+            try {
+              db.close();
+            } catch {
+              /* لا شيء */
+            }
+            resolve();
+          };
+        } catch {
+          resolve();
+        }
+      };
+    } catch {
+      resolve();
+    }
+  });
+}
+
+/** رسائل التشخيص من النافذة: فحص الاتصال واختبار عرض محلي. */
+self.addEventListener('message', event => {
+  const message = event.data;
+  const port = event.ports && event.ports[0] ? event.ports[0] : null;
+  if (!message || typeof message !== 'object') return;
+
+  if (message.type === AANI_DIAG_PING) {
+    if (port) port.postMessage({ type: AANI_DIAG_PONG });
+    return;
+  }
+
+  if (message.type !== AANI_DIAG_DISPLAY_TEST || typeof message.diagnosticId !== 'string') return;
+  const diagnosticId = message.diagnosticId;
+  const tag = `aani-diag-${diagnosticId}`;
+  const shown = self.registration.showNotification('اختبار إشعارات آني', {
+    body: 'إشعار تشخيصي بلا محتوى خاص.',
+    icon: '/icons/icon-192.png',
+    tag,
+    renotify: false,
+    data: {
+      diag_id: diagnosticId,
+      notification_id: diagnosticId,
+      url: `/admin/notification-diagnostics?diag=${encodeURIComponent(diagnosticId)}`,
+    },
+  });
+  const recorded = shown.then(
+    () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_shown', at: Date.now(), tag, detail: 'عرض محلي من عامل الخدمة.' }),
+    () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_show_failed', at: Date.now(), tag, detail: 'فشل العرض المحلي.' }),
+  );
+  const work = Promise.all([shown, recorded]).then(
+    () => {
+      if (port) port.postMessage({ ok: true });
+    },
+    () => {
+      if (port) port.postMessage({ ok: false, error: 'فشل showNotification' });
+    },
+  );
+  if (typeof event.waitUntil === 'function') event.waitUntil(work);
 });
