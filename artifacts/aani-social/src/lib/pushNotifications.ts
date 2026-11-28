@@ -222,13 +222,16 @@ async function showForegroundNotification(notification: ForegroundNotification):
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return false;
   try {
     const registration = await navigator.serviceWorker.ready;
-    await registration.showNotification(notification.title, {
+    // renotify مدعوم في المتصفحات لكنه غائب من تعريفات TypeScript لهذا
+    // الإصدار، فيُمرَّر عبر تأكيد نوع بدل حذفه (حذفه يُعيد التنبيه لكل حدث).
+    const options = {
       body: notification.body,
       icon: '/icons/icon-192.png',
       tag: notification.tag,
       renotify: false,
       data: { url: notification.url },
-    });
+    } as unknown as NotificationOptions;
+    await registration.showNotification(notification.title, options);
     return true;
   } catch (error) {
     console.warn('[push] تعذر عرض إشعار الصفحة المفتوحة:', error instanceof Error ? error.message : 'unknown');
