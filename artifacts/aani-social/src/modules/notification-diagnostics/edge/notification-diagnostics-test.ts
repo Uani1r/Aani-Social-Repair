@@ -74,7 +74,14 @@ async function googleAccessToken(account: ServiceAccount): Promise<string> {
 type RestOptions = { method?: string; body?: unknown; prefer?: string };
 
 async function rest(baseUrl: string, apiKey: string, path: string, options: RestOptions = {}): Promise<Response> {
-  const headers: Record<string, string> = { apikey: apiKey, 'content-type': 'application/json' };
+  // مفتاح الخدمة يُستخدم داخل هذه الدالة وحدها. PostgREST يتطلب ترويسة apikey
+  // وترويسة التفويض معاً: بلا `Authorization: Bearer` يُعامل الطلب كمستخدم
+  // مجهول فتُطبَّق RLS ويُرفض الإدراج/القراءة بصلاحية الخدمة.
+  const headers: Record<string, string> = {
+    apikey: apiKey,
+    authorization: `Bearer ${apiKey}`,
+    'content-type': 'application/json',
+  };
   if (options.prefer) headers.prefer = options.prefer;
   return fetch(new URL(path, baseUrl), {
     method: options.method ?? 'GET',
