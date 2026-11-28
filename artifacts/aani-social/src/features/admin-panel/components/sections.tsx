@@ -84,18 +84,12 @@ function useAction() {
 // 1) إدارة الحسابات والمستخدمين
 // ————————————————————————————————————————————————
 export function AccountsSection(_props: SectionProps) {
-  const { busy, result, run } = useAction();
-  const [userId, setUserId] = useState('');
   return (
     <Card2 title="إدارة الحسابات والمستخدمين" permission="admin.users.manage">
       <p className="mb-3 text-sm text-zinc-400">عرض الحسابات وإدارتها. الحذف والتعطيل في القسم التالي.</p>
       <div className="space-y-3">
-        <Field label="معرّف المستخدم (UUID)">
-          <input className={inputCls} value={userId} onChange={(e) => setUserId(e.target.value)} placeholder="00000000-0000-0000-0000-000000000000" dir="ltr" />
-        </Field>
-        <ResultLine result={result} />
-        <p className="text-xs text-zinc-500">قائمة المستخدمين الكاملة تحتاج RPC قراءة مخصّصة — غير مفعّلة هنا.</p>
-        <Button variant="outline" disabled={busy} onClick={() => void run(() => rpc.readAudit(5))}>فحص الصلاحية (قراءة تجريبية)</Button>
+        <Disabled label="قائمة المستخدمين (تحتاج RPC قراءة آمنًا مقيّدًا بصفحات؛ لا توجد خدمة قراءة معتمدة بعد)" />
+        <p className="text-xs text-zinc-500">لا تُعرض بيانات مصادقة أو بريد أو بيانات خاصة. لا يُستخدم سجل التدقيق بديلاً عن قائمة المستخدمين.</p>
       </div>
     </Card2>
   );
@@ -110,9 +104,25 @@ export function SuspensionSection({ panel }: SectionProps) {
   const [reason, setReason] = useState('');
   const [endAt, setEndAt] = useState('');
   const [suspensionId, setSuspensionId] = useState('');
-  const [confirm, setConfirm] = useState('');
+  const [suspensions, setSuspensions] = useState<import('../types').AdminSuspension[] | null>(null);
+  const [appeals, setAppeals] = useState<import('../types').AdminAppeal[] | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [decisionNote, setDecisionNote] = useState('');
   const canSuspend = panel.hasPermission('admin.users.suspend');
-  const canDelete = panel.hasPermission('admin.users.delete');
+
+  const loadLists = useCallback(async () => {
+    setListError(null);
+    const [s, a] = await Promise.all([rpc.listSuspensions(), rpc.listAppeals()]);
+    if (s.ok) setSuspensions(s.data); else setListError(s.error);
+    if (a.ok) setAppeals(a.data); else setListError((prev) => prev ?? a.error);
+  }, []);
+
+  const decide = useCallback(
+    (appealId: string, decision: 'accepted' | 'rejected' | 'under_review') => {
+      void run(() => rpc.reviewAppeal({ appealId, decision, note: decisionNote || null }));
+    },
+    [decisionNote, run],
+  );
 
   return (
     <Card2 title="التعطيل والحذف والطعون" permission="admin.users.suspend">
@@ -141,13 +151,55 @@ export function SuspensionSection({ panel }: SectionProps) {
           </Button>
         </div>
 
-        <div className="space-y-3 border-t border-[#2F3336] pt-4">
-          <Field label="حذف نهائي — اكتب DELETE للتأكيد">
-            <input className={inputCls} dir="ltr" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="DELETE" />
+        <div className="space-y-2 border-t border-[#2F3336] pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-sm font-bold text-white">قائمة التعطيلات</h4>
+            <Button variant="outline" disabled={busy} onClick={() => void loadLists()}>تحديث القوائم</Button>
+          </div>
+          {listError && <p className="text-sm text-red-400">فشل: {listError}</p>}
+          {suspensions && (
+            <div className="max-h-56 space-y-1 overflow-y-auto rounded-xl border border-[#2F3336] bg-[#191919] p-2 text-xs">
+              {suspensions.length === 0 ? <p className="text-zinc-500">لا تعطيلات.</p> : suspensions.map((s) => (
+                <div key={s.id} className="flex justify-between gap-2 border-b border-[#2F3336] py-1 last:border-0">
+                  <span dir="ltr" className="text-zinc-500">{s.user_id.slice(0, 8)}</span>
+                  <span className="text-white">{s.end_at ? `مؤقت حتى ${new Date(s.end_at).toLocaleString('ar')}` : 'دائم'}</span>
+                  <span className="text-zinc-400">{s.state}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-2 border-t border-[#2F3336] pt-4">
+          <h4 className="text-sm font-bold text-white">الطعون</h4>
+          <Field label="ملاحظة القرار (اختياري)">
+            <input className={inputCls} value={decisionNote} onChange={(e) => setDecisionNote(e.target.value)} placeholder="سبب/ملاحظة القرار" />
           </Field>
-          <p className="text-xs text-zinc-500">الحذف النهائي محمي: لا يمكن حذف الحسابات الإدارية الأساسية ولا الحذف الذاتي.</p>
-          <Button variant="destructive" disabled={busy || !canDelete} onClick={() => void run(() => rpc.deleteUser({ userId, confirm }))}>
-            حذف نهائي
+          {appeals && (
+            <div className="max-h-64 space-y-2 overflow-y-auto">
+              {appeals.length === 0 ? <p className="text-xs text-zinc-500">لا طعون.</p> : appeals.map((a) => (
+                <div key={a.id} className="rounded-xl border border-[#2F3336] bg-[#191919] p-2 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <span dir="ltr" className="text-zinc-500">{a.id.slice(0, 8)}</span>
+                    <span className="text-white">{a.status}</span>
+                  </div>
+                  <p className="mt-1 text-zinc-300">{a.reason}</p>
+                  {a.notes && <p className="text-zinc-500">{a.notes}</p>}
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Button variant="outline" disabled={busy || !canSuspend} onClick={() => decide(a.id, 'accepted')}>قبول</Button>
+                    <Button variant="outline" disabled={busy || !canSuspend} onClick={() => decide(a.id, 'rejected')}>رفض</Button>
+                    <Button variant="outline" disabled={busy || !canSuspend} onClick={() => decide(a.id, 'under_review')}>قيد المراجعة</Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-3 border-t border-[#2F3336] pt-4">
+          <p className="text-xs text-zinc-500">الحذف النهائي غير مفعّل: لا توجد سياسة احتفاظ/حذف معتمدة. لا يُحذف أي حساب أو بياناته.</p>
+          <Button variant="destructive" disabled>
+            حذف نهائي (معطّل)
           </Button>
         </div>
 
@@ -193,12 +245,12 @@ export function RecommendSection(_props: SectionProps) {
           <Field label="الأولوية (0..100)">
             <input className={inputCls} dir="ltr" type="number" min={0} max={100} value={priority} onChange={(e) => setPriority(e.target.value)} />
           </Field>
-          <Field label="مدة الترويج (ساعات — 0 = بلا انتهاء)">
-            <input className={inputCls} dir="ltr" type="number" min={0} value={hours} onChange={(e) => setHours(e.target.value)} />
+          <Field label="مدة الترويج (ساعات — إلزامية وموجبة)">
+            <input className={inputCls} dir="ltr" type="number" min={1} value={hours} onChange={(e) => setHours(e.target.value)} />
           </Field>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button disabled={busy} onClick={() => void run(() => rpc.recommendPost({ postId, reason, priority: Number(priority), durationHours: Number(hours) > 0 ? Number(hours) : null }))}>
+          <Button disabled={busy || !(Number(hours) > 0)} onClick={() => void run(() => rpc.recommendPost({ postId, reason, priority: Number(priority), durationHours: Number(hours) }))}>
             توصية / ترويج
           </Button>
           <Button variant="outline" disabled={busy} onClick={() => void run(() => rpc.unrecommendPost({ postId, reason: 'إلغاء التوصية' }))}>
@@ -233,17 +285,18 @@ export function MessageReviewSection(_props: SectionProps) {
   const { busy, result, run } = useAction();
   const [userA, setUserA] = useState('');
   const [userB, setUserB] = useState('');
+  const [messageRef, setMessageRef] = useState('');
   const [legalRef, setLegalRef] = useState('');
   const [reason, setReason] = useState('');
   const [hours, setHours] = useState('24');
   const [grantId, setGrantId] = useState('');
-  const [messages, setMessages] = useState<import('../types').AdminMessageReviewMessage[] | null>(null);
+  const [message, setMessage] = useState<import('../types').AdminMessageReviewMessage | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
   return (
     <Card2 title="مراجعة الرسائل المصرح بها" permission="admin.messages.review">
       <div className="space-y-3">
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-300">
-          إجراء حساس: لا يُفتح أي محتوى دون مرجع بلاغ/طلب قانوني. يُسجَّل من اطّلع ومتى والسبب والرسائل المشمولة، ولا يُسجَّل نص الرسائل. لا يُعدّ هذا ضمان امتثال قانوني دون مراجعة مختصة.
+          إجراء حساس: لا يُفتح أي محتوى دون رسالة مرجعية حقيقية ومرجع بلاغ/طلب قانوني. النطاق = الرسالة المرجعية فقط. يُسجَّل من اطّلع ومتى والسبب، ولا يُسجَّل نص الرسائل. لا يُعدّ هذا ضمان امتثال قانوني دون مراجعة مختصة.
         </div>
         <div className="grid grid-cols-2 gap-3">
           <Field label="معرّف الطرف الأول">
@@ -253,6 +306,9 @@ export function MessageReviewSection(_props: SectionProps) {
             <input className={inputCls} dir="ltr" value={userB} onChange={(e) => setUserB(e.target.value)} placeholder="user_b uuid" />
           </Field>
         </div>
+        <Field label="معرّف الرسالة المرجعية (إلزامي)">
+          <input className={inputCls} dir="ltr" value={messageRef} onChange={(e) => setMessageRef(e.target.value)} placeholder="message uuid" />
+        </Field>
         <Field label="مرجع البلاغ / الطلب القانوني (إلزامي)">
           <input className={inputCls} value={legalRef} onChange={(e) => setLegalRef(e.target.value)} placeholder="رقم البلاغ أو مرجع الطلب" />
         </Field>
@@ -266,7 +322,7 @@ export function MessageReviewSection(_props: SectionProps) {
           disabled={busy}
           onClick={() =>
             void run(async () => {
-              const r = await rpc.messageReviewOpen({ userA, userB, messageRef: null, legalRef, reason, durationHours: Number(hours) });
+              const r = await rpc.messageReviewOpen({ userA, userB, messageRef, legalRef, reason, durationHours: Number(hours) });
               if (r.ok && r.data && typeof r.data === 'object' && 'grant_id' in r.data) {
                 setGrantId(String((r.data as { grant_id: string }).grant_id));
               }
@@ -288,31 +344,28 @@ export function MessageReviewSection(_props: SectionProps) {
                 onClick={() =>
                   void (async () => {
                     setFetchError(null);
+                    setMessage(null);
                     const r = await rpc.messageReviewFetch({ grantId });
-                    if (r.ok) setMessages(r.data);
-                    else { setMessages(null); setFetchError(r.error); }
+                    if (r.ok) {
+                      if (r.data.ok) setMessage(r.data.message);
+                      else setFetchError(r.data.reason);
+                    } else {
+                      setFetchError(r.error);
+                    }
                   })()
                 }
               >
-                جلب الرسائل (داخل المنحة فقط)
+                جلب الرسالة (داخل المنحة فقط)
               </Button>
               <Button variant="outline" disabled={busy} onClick={() => void run(() => rpc.messageReviewClose({ grantId }))}>
                 إغلاق الوصول
               </Button>
             </div>
-            {fetchError && <p className="text-sm text-red-400">فشل: {fetchError}</p>}
-            {messages && (
-              <div className="max-h-72 space-y-1 overflow-y-auto rounded-xl border border-[#2F3336] bg-[#191919] p-2 text-right text-xs">
-                {messages.length === 0 ? (
-                  <p className="text-zinc-500">لا رسائل.</p>
-                ) : (
-                  messages.map((m) => (
-                    <div key={m.id} className="border-b border-[#2F3336] py-1 last:border-0">
-                      <span className="text-zinc-500" dir="ltr">{new Date(m.created_at).toLocaleString('ar')} · {m.sender_id.slice(0, 8)}</span>
-                      <p className="text-white">{m.content}</p>
-                    </div>
-                  ))
-                )}
+            {fetchError && <p className="text-sm text-red-400">مرفوض: {fetchError}</p>}
+            {message && (
+              <div className="rounded-xl border border-[#2F3336] bg-[#191919] p-2 text-right text-xs">
+                <span className="text-zinc-500" dir="ltr">{new Date(message.created_at).toLocaleString('ar')} · {message.sender_id.slice(0, 8)}</span>
+                <p className="text-white">{message.content}</p>
               </div>
             )}
           </div>
@@ -325,53 +378,15 @@ export function MessageReviewSection(_props: SectionProps) {
 // ————————————————————————————————————————————————
 // 7) إدارة الأدوار والصلاحيات (تفويض)
 // ————————————————————————————————————————————————
-const DELEGABLE: Array<{ key: AdminPermissionKey; label: string }> = [
-  { key: 'admin.users.manage', label: 'إدارة المستخدمين' },
-  { key: 'admin.users.suspend', label: 'التعطيل والطعون' },
-  { key: 'admin.users.delete', label: 'الحذف النهائي' },
-  { key: 'admin.content.moderate', label: 'الإشراف على المحتوى' },
-  { key: 'admin.posts.recommend', label: 'توصية المنشورات' },
-  { key: 'admin.reports.review', label: 'البلاغات' },
-  { key: 'admin.messages.review', label: 'مراجعة الرسائل' },
-  { key: 'admin.system.diagnostics', label: 'فحص النظام' },
-  { key: 'admin.audit.read', label: 'قراءة التدقيق' },
-];
-
 export function RolesSection(_props: SectionProps) {
-  const { busy, result, run } = useAction();
-  const [userId, setUserId] = useState('');
-  const [perm, setPerm] = useState<AdminPermissionKey>('admin.users.manage');
-  const [reason, setReason] = useState('');
-  const [expires, setExpires] = useState('');
   return (
     <Card2 title="إدارة الأدوار والصلاحيات" permission="admin.roles.delegate">
       <div className="space-y-3">
-        <div className="rounded-xl border border-[#2F3336] bg-[#191919] p-3 text-xs text-zinc-400">
-          التفويض مضبوط: لا صلاحيات مالية، لا إدارة أدوار، لا منح لغير الحسابات الإدارية، لا منح الذات، ولا تجاوز حدّ المفوّض.
-        </div>
-        <Field label="معرّف المستخدم المستفيد">
-          <input className={inputCls} dir="ltr" value={userId} onChange={(e) => setUserId(e.target.value)} placeholder="uuid" />
-        </Field>
-        <Field label="الصلاحية">
-          <select className={inputCls} value={perm} onChange={(e) => setPerm(e.target.value as AdminPermissionKey)}>
-            {DELEGABLE.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
-          </select>
-        </Field>
-        <Field label="سبب التفويض">
-          <input className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="سبب التفويض" />
-        </Field>
-        <Field label="تاريخ الانتهاء (اختياري)">
-          <input className={inputCls} type="datetime-local" dir="ltr" value={expires} onChange={(e) => setExpires(e.target.value)} />
-        </Field>
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={busy} onClick={() => void run(() => rpc.grantPermission({ userId, permission: perm, reason, expiresAt: expires ? new Date(expires).toISOString() : null }))}>
-            منح صلاحية
-          </Button>
-          <Button variant="outline" disabled={busy} onClick={() => void run(() => rpc.revokePermission({ userId, permission: perm, reason: reason || 'سحب تفويض' }))}>
-            سحب صلاحية
-          </Button>
-        </div>
-        <ResultLine result={result} />
+        <p className="text-sm text-zinc-400">
+          لا يوجد نموذج تفويض حقيقي متوافق مع مصفوفة الحسابات المعتمدة (الحسابان الإداريان يملكان كل الصلاحيات الإدارية افتراضياً، ولا يُسمح بدور رابع أو صلاحيات مالية).
+        </p>
+        <Disabled label="التفويض (معطّل — لا تغيير فعلي للصلاحيات)" />
+        <p className="text-xs text-zinc-500">لا يمكن منح صلاحيات مالية، ولا منح الذات، ولا تجاوز حدّ المفوّض، ولا تغيير الحسابات المحمية.</p>
       </div>
     </Card2>
   );

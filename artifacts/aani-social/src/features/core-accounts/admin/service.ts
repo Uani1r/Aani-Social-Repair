@@ -44,18 +44,13 @@ export interface AdminUserAction {
  *   - official / user / null → مرفوض.
  */
 async function verifyServerAdmin(): Promise<{ allowed: boolean; reason?: string; serverRole: CoreAccountRole | null }> {
-  // جلب الدور من الخادم، لا ثقة في valore واجهة المستخدم.
+  // جلب الدور من الخادم، لا ثقة في قيمة واجهة المستخدم.
   const serverRole = await getCoreAccountRole();
   if (!serverRole) {
     return { allowed: false, reason: 'فشل جلب الدور من الخادم؛ الجلسة غير محسومة.', serverRole: null };
   }
 
-  // المؤسس الموثق خادمياً يُسمح له بدخول لوحة الإدارة.
-  if (serverRole === 'founder') {
-    return { allowed: true, serverRole };
-  }
-
-  // المسؤول يُسمح له فقط إذا أكد aani_is_admin() دوره من الخادم.
+  // المجتمع = admin فقط. الحساب المالي (founder) ممنوع من لوحة الإدارة المجتمعية.
   if (serverRole === 'admin') {
     const isAdmin = await coreIsAdminServer();
     if (isAdmin) {
@@ -64,10 +59,14 @@ async function verifyServerAdmin(): Promise<{ allowed: boolean; reason?: string;
     return { allowed: false, reason: 'لم يؤكد الخادم صلاحية المسؤول لهذه الجلسة.', serverRole };
   }
 
+  if (serverRole === 'founder') {
+    return { allowed: false, reason: 'الحساب المالي لا يدخل لوحة الإدارة المجتمعية.', serverRole };
+  }
+
   // الحساب الرسمي والمستخدم العادي محظوران صراحة.
   return {
     allowed: false,
-    reason: 'دخول لوحة الإدارة محصور في المؤسس والمسؤول فقط؛ دورك الحالي: ' + serverRole,
+    reason: 'دخول لوحة الإدارة محصور في الحسابات الإدارية فقط؛ دورك الحالي: ' + serverRole,
     serverRole,
   };
 }

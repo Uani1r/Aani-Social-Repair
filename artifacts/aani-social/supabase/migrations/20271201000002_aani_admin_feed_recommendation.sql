@@ -69,12 +69,6 @@ as $$
       and impression.post_id in (select relevance.post_id from relevance)
     group by impression.post_id
   ),
-  recommendation as (
-    select r.post_id, r.priority
-    from public.aani_admin_post_recommendations r
-    where r.state = 'recommended'
-      and (r.promoted_until is null or r.promoted_until > now())
-  ),
   rotation_inputs as (
     select
       relevance.post_id,
@@ -89,10 +83,11 @@ as $$
         when history.last_feed_impression_at < now() - interval '24 hours' then 2
         else 3
       end as impression_priority,
-      coalesce(recommendation.priority, 0) as recommendation_priority
+      -- قراءة التوصية عبر الدالة المساعدة SECURITY DEFINER فقط (لا قراءة مباشرة
+      -- للجدول من مستخدم invoker، ولا منح SELECT على الجدول للمستخدمين).
+      coalesce(public.aani_admin_recommendation_priority(relevance.post_id), 0) as recommendation_priority
     from relevance
     left join feed_impression_history as history on history.post_id = relevance.post_id
-    left join recommendation on recommendation.post_id = relevance.post_id
   ),
   rotated as (
     select

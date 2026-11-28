@@ -71,6 +71,12 @@ export default function SuspensionScreen({
             <dt>نوع التعطيل</dt>
             <dd>{suspension?.end_at ? `مؤقت حتى ${new Date(suspension.end_at).toLocaleString('ar')}` : 'دائم'}</dd>
           </div>
+          {suspension?.admin_username && (
+            <div className="flex justify-between gap-2">
+              <dt>الجهة المسؤولة</dt>
+              <dd dir="ltr">{suspension.admin_username}</dd>
+            </div>
+          )}
         </dl>
         <p className="mt-3 text-xs text-zinc-500">لم تُحذف بياناتك أو محادثاتك. يمكنك تقديم طعن للمراجعة.</p>
       </div>

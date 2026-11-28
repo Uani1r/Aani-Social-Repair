@@ -71,16 +71,9 @@ export function useCoreAccount(): UseCoreAccountResult {
 
   const canAccessFounderPanel = useCallback((): boolean => isFounder, [isFounder]);
 
-  const canAccessAdminPanel = useCallback((): boolean => isFounder || isAdmin, [
-    isFounder,
-    isAdmin,
-  ]);
+  const canAccessAdminPanel = useCallback((): boolean => isAdmin, [isAdmin]);
 
-  const canAccessOfficialPanel = useCallback((): boolean => isFounder || isAdmin || isOfficial, [
-    isFounder,
-    isAdmin,
-    isOfficial,
-  ]);
+  const canAccessOfficialPanel = useCallback((): boolean => isAdmin, [isAdmin]);
 
   return {
     role,

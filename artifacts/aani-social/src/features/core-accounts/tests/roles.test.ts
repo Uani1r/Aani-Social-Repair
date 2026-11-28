@@ -44,12 +44,14 @@ test('المؤسس يمتلك كل الصلاحيات including المالية �
   }
 });
 
-test('المؤسس يستطيع الوصول إلى صلاحياته المسموحة (لوحة المؤسس والمالية)', (t) => {
+test('المؤسس (المالي) يملك الصلاحيات المالية وإدارة الأدوار فقط، وممنوع من المجتمع', (t) => {
   assert.ok(coreCanAccessFounderPanel('founder'));
   assert.ok(coreCanAccessFounderFinancial('founder'));
   assert.ok(coreCanManageRoles('founder'));
   assert.ok(coreHasPermission('founder', 'core.founder.financial.write'));
-  assert.ok(coreHasPermission('founder', 'core.admin.users.manage'));
+  // المالي ممنوع من لوحة الإدارة المجتمعية ومن صلاحياتها.
+  assert.ok(!coreCanAccessAdminPanel('founder'), 'المالي لا يدخل لوحة الإدارة');
+  assert.ok(!coreHasPermission('founder', 'core.admin.users.manage'), 'المالي ممنوع من إدارة المستخدمين');
 });
 
 test('الإدارة لا تستطيع الوصول إلى العمليات المالية الحساسة للمؤسس', () => {
@@ -61,10 +63,10 @@ test('الإدارة لا تستطيع الوصول إلى العمليات ال
   assert.ok(!coreHasPermission('admin', 'core.accounts.write'));
 });
 
-test('الحساب الرسمي لا يستطيع الوصول إلى لوحة الإدارة أو المؤسس', () => {
+test('الحساب الرسمي (الآن مستخدم عادي) لا يصل إلى الإدارة أو المؤسس أو واجهة الرسمي', () => {
   assert.ok(!coreCanAccessFounderPanel('official'));
   assert.ok(!coreCanAccessAdminPanel('official'));
-  assert.ok(coreCanAccessOfficialPanel('official'));
+  assert.ok(!coreCanAccessOfficialPanel('official'));
   assert.ok(!coreHasPermission('official', 'core.admin.users.manage'));
   assert.ok(!coreHasPermission('official', 'core.founder.financial.read'));
 });

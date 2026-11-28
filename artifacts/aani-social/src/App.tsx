@@ -293,6 +293,24 @@ function App() {
               تسجيل الخروج
             </button>
           </div>
+        ) : mySuspension.state === 'error' ? (
+          <div className="loading-screen" role="alert" style={{ direction: 'rtl', padding: '24px', textAlign: 'center' }}>
+            <div className="loading-brand">آني Aani</div>
+            <p style={{ marginTop: '16px', lineHeight: 1.8 }}>
+              تعذّر التحقق من حالة حسابك. لم يُسمح بالدخول حمايةً لحسابك. حاول مجدداً أو سجّل الخروج.
+            </p>
+            {mySuspension.error && (
+              <p style={{ marginTop: '8px', fontSize: '12px', opacity: 0.7 }}>{mySuspension.error}</p>
+            )}
+            <div style={{ marginTop: '16px', display: 'flex', gap: '12px', justifyContent: 'center' }}>
+              <button type="button" style={{ padding: '12px 20px' }} onClick={() => void mySuspension.refetch()}>
+                إعادة المحاولة
+              </button>
+              <button type="button" style={{ padding: '12px 20px' }} onClick={() => void handleSignOut()}>
+                تسجيل الخروج
+              </button>
+            </div>
+          </div>
         ) : mySuspension.suspended && mySuspension.data ? (
           <SuspensionScreen
             data={mySuspension.data}

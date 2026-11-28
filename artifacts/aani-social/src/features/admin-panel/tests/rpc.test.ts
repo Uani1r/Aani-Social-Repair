@@ -11,11 +11,13 @@ import {
   suspendUser,
   recommendPost,
   messageReviewOpen,
+  messageReviewFetch,
   ADMIN_ACTOR_RPC,
   ADMIN_HAS_PERMISSION_RPC,
   ADMIN_SUSPEND_USER_RPC,
   ADMIN_RECOMMEND_POST_RPC,
   ADMIN_MESSAGE_REVIEW_OPEN_RPC,
+  ADMIN_MESSAGE_REVIEW_FETCH_RPC,
 } from '../services/rpc';
 
 type RpcImpl = (name: string, params: unknown) => Promise<{ data: unknown; error: unknown | null }>;
@@ -135,12 +137,41 @@ test('messageReviewOpen: يمرّر الطرفين والمرجع القانون
     captured = params as Record<string, unknown>;
     return { data: { ok: true, grant_id: 'g1' }, error: null };
   }));
-  const r = await messageReviewOpen({ userA: 'a1', userB: 'b1', messageRef: null, legalRef: 'CASE-123', reason: 'سبب' });
+  const r = await messageReviewOpen({ userA: 'a1', userB: 'b1', messageRef: 'm1', legalRef: 'CASE-123', reason: 'سبب' });
   assert.equal(r.ok, true);
   assert.equal(captured?.p_user_a, 'a1');
   assert.equal(captured?.p_user_b, 'b1');
+  assert.equal(captured?.p_message_ref, 'm1');
   assert.equal(captured?.p_legal_ref, 'CASE-123');
   assert.equal(captured?.p_duration_hours, 24, 'المدة الافتراضية 24 ساعة');
+  reset();
+});
+
+test('messageReviewFetch: يمرّر المنحة ويحلّل نتيجة الرسالة المفوّضة', async () => {
+  let captured: Record<string, unknown> | null = null;
+  setAdminPanelSupabaseClient(makeClient(async (name, params) => {
+    assert.equal(name, ADMIN_MESSAGE_REVIEW_FETCH_RPC);
+    captured = params as Record<string, unknown>;
+    return {
+      data: { ok: true, result: 'granted', message: { id: 'm1', sender_id: 'a1', recipient_id: 'b1', content: 'نص', created_at: '2026-01-01T00:00:00Z' } },
+      error: null,
+    };
+  }));
+  const r = await messageReviewFetch({ grantId: 'g1' });
+  assert.equal(r.ok, true);
+  assert.equal(captured?.p_grant_id, 'g1');
+  assert.equal(r.ok && r.data.ok ? r.data.message.id : null, 'm1');
+  reset();
+});
+
+test('messageReviewFetch: نتيجة رفض صريحة (لا استثناء) تُحلّل كـ denied', async () => {
+  setAdminPanelSupabaseClient(makeClient(async (name) => {
+    assert.equal(name, ADMIN_MESSAGE_REVIEW_FETCH_RPC);
+    return { data: { ok: false, result: 'denied', reason: 'grant not active' }, error: null };
+  }));
+  const r = await messageReviewFetch({ grantId: 'g1' });
+  assert.equal(r.ok, true);
+  assert.equal(r.ok && !r.data.ok ? r.data.reason : null, 'grant not active');
   reset();
 });
 

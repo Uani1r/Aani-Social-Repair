@@ -37,6 +37,8 @@ export interface AdminSuspension {
   end_at: string | null;
   reason: string;
   admin_id: string;
+  /** اسم مستخدم المسؤول (للعرض الآمن؛ لا بريد). */
+  admin_username?: string | null;
   created_at: string;
   updated_at: string;
 }

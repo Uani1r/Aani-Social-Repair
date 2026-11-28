@@ -204,6 +204,11 @@ jobs:
       - name: Unit tests @workspace/aani-social (notification diagnostics)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/modules/notification-diagnostics/diagnostics.test.ts
 
+      # لوحة الإدارة: كتالوج الصلاحيات، الحراسات (fail-closed)، وخدمات RPC
+      # (مصفوفة المالي/الإداري/العادي، رسالة المرجعية، رفض المدة الدائمة).
+      - name: Unit tests @workspace/aani-social (admin panel permissions/guards/rpc)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/guards.test.ts ./src/features/admin-panel/tests/rpc.test.ts
+
       # إعدادات الحساب: تغيير البريد (قبل التأكيد لا يتغيّر شيء)، فرض MFA
       # بقرار aal2 وحالات الفشل، جلسات الحساب وإبطال الجلسات الأخرى، وتعطيل
       # الحساب وحذفه (لا نجاح قبل رد الخادم، ولا حذف لوسائط من العميل).
@@ -1268,3 +1273,105 @@ jobs:
 
       - name: Test username rules, registry, claims, RLS and onboarding
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/username_registry_onboarding.test.sql
+
+  # لوحة الإدارة: يطبّق الترحيلات الثلاثة (RBAC + actions + توحيد RBAC) على
+  # PostgreSQL اختباري معزول، ثم يشغّل اختبار SQL/RLS للوحة الإدارة ويختبر
+  # تكامل ربط التوصيات بالخلاصة. لا يستخدم Supabase الإنتاجي ولا بيانات حقيقية.
+  admin-panel-sql:
+    name: Admin panel SQL and RLS
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_admin_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_admin_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the admin panel test schema (auth + profiles + accounts + messages)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_admin_panel_schema.sql
+
+      - name: Apply the RBAC migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+
+      - name: Apply the actions/audit/suspension/message-review migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      - name: Apply the RBAC unification migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000003_aani_admin_unify_rbac.sql
+
+      - name: Re-apply all three migrations (idempotency)
+        run: |
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000003_aani_admin_unify_rbac.sql
+
+      - name: Run the admin panel RBAC/RLS/audit/message-review tests
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_panel.test.sql
+
+  # تكامل ربط توصية/ترويج المنشورات بترتيب الخلاصة على PostgreSQL اختباري.
+  admin-feed-recommendation-sql:
+    name: Admin feed recommendation integration SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_feed_rec_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_feed_rec_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Run the feed recommendation integration test (applies real migrations)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/feed_recommendation_integration.test.sql

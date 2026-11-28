@@ -220,8 +220,8 @@ export function recommendPost(params: {
   postId: string;
   reason: string;
   priority: number;
-  /** مدة الترويج بالساعات؛ null = بلا انتهاء. */
-  durationHours: number | null;
+  /** مدة الترويج بالساعات — إلزامية وموجبة (لا توصية دائمة). */
+  durationHours: number;
 }): Promise<AdminRpcResult<unknown>> {
   return callRpc(ADMIN_RECOMMEND_POST_RPC, {
     p_post_id: params.postId,
@@ -263,14 +263,21 @@ export function messageReviewOpen(params: {
   }, parseActionResult);
 }
 
-/** جلب محتوى الرسائل داخل منحة نشطة فقط (-time-boxed). */
+/** نتيجة جلب رسالة مفوّضة: إما رسالة واحدة داخل النطاق، أو رفض صريح. */
+export type MessageReviewFetchResult =
+  | { ok: true; message: AdminMessageReviewMessage }
+  | { ok: false; reason: string };
+
+/** جلب الرسالة المفوّضة فقط (نطاق الرسالة المرجعية، داخل منحة نشطة). */
 export function messageReviewFetch(params: {
   grantId: string;
-  limit?: number;
-}): Promise<AdminRpcResult<AdminMessageReviewMessage[]>> {
-  return callRpc(ADMIN_MESSAGE_REVIEW_FETCH_RPC, { p_grant_id: params.grantId, p_limit: params.limit ?? 100 }, (data) => {
-    if (!Array.isArray(data)) return null;
-    return data as AdminMessageReviewMessage[];
+}): Promise<AdminRpcResult<MessageReviewFetchResult>> {
+  return callRpc(ADMIN_MESSAGE_REVIEW_FETCH_RPC, { p_grant_id: params.grantId }, (data) => {
+    if (!isRecord(data)) return null;
+    if (data.ok === true && isRecord(data.message)) {
+      return { ok: true, message: data.message as unknown as AdminMessageReviewMessage };
+    }
+    return { ok: false, reason: typeof data.reason === 'string' ? data.reason : 'denied' };
   });
 }
 
@@ -342,18 +349,33 @@ export async function listRecommendations(limit = 100): Promise<AdminRpcResult<A
 }
 
 /** حالة تعطيل المستخدم الحالي (لشاشة المستخدم المعطّل). fail-closed. */
-export async function fetchMySuspension(): Promise<AdminMySuspension | null> {
+export type MySuspensionResult =
+  | { ok: true; data: AdminMySuspension }
+  | { ok: false; error: string };
+
+/**
+ * جلب حالة تعطيل المستخدم الحالي من الخادم.
+ *
+ * يميّز بوضوح بين «نجح التحقق» و«تعذّر التحقق» حتى لا تعامل بوابة التطبيق
+ * فشل الشبكة/الجلسة كـ«غير معطّل» (fail-closed). القرار الأمني النهائي يبقى
+ * في الخادم لكل عملية.
+ */
+export async function fetchMySuspension(): Promise<MySuspensionResult> {
   const supabase = client();
-  if (!supabase) return null;
+  if (!supabase) return { ok: false, error: 'تهيئة العميل غير متاحة' };
   try {
     const { data, error } = await supabase.rpc(ADMIN_MY_SUSPENSION_RPC, {});
-    if (error || !isRecord(data)) return null;
+    if (error) return { ok: false, error: error.message || 'تعذّر التحقق من حالة التعطيل' };
+    if (!isRecord(data)) return { ok: false, error: 'استجابة غير صالحة من الخادم' };
     return {
-      suspended: data.suspended === true,
-      suspension: (data.suspension as AdminSuspension | null) ?? null,
-      appeal: (data.appeal as AdminAppeal | null) ?? null,
+      ok: true,
+      data: {
+        suspended: data.suspended === true,
+        suspension: (data.suspension as AdminSuspension | null) ?? null,
+        appeal: (data.appeal as AdminAppeal | null) ?? null,
+      },
     };
-  } catch {
-    return null;
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'خطأ غير متوقع' };
   }
 }

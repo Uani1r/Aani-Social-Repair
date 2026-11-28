@@ -186,83 +186,166 @@ $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
--- 7) التفويض المضبوط: لا مالية، لا منح ذاتي، لا لغير إداري
+-- 7) التفويض معطّل: يعيد ok=false ولا يغيّر صلاحية (لا منح ذاتي/مالي)
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'adm1', false);
 do $$
+declare v jsonb;
 begin
-  -- منح الذات مرفوض
-  begin
-    perform public.aani_admin_grant_permission('a0000000-0000-0000-0000-000000000002', 'admin.audit.read', 'x', null);
-    raise exception 'ASSERT: self-grant allowed (should fail)';
-  exception
-    when insufficient_privilege then null;
-    when others then
-      -- أي استثناء آخر مقبول (self-grant مرفوض) لكن نتأكد أنه ليس نجاحاً.
-      if sqlerrm not like '%self%' and sqlerrm not like '%نفس%' then
-        -- لا نعتمد على نص الرسالة؛ الرفض يكفي.
-        null;
-      end if;
-  end;
-  -- تفويض صلاحية مالية مرفوض
-  begin
-    perform public.aani_admin_grant_permission('a0000000-0000-0000-0000-000000000003', 'financial.balance.read', 'x', null);
-    raise exception 'ASSERT: financial delegation allowed (should fail)';
-  exception
-    when insufficient_privilege then null;
-  end;
+  -- التفويض معطّل كلياً؛ يجب أن يعيد ok=false لا نجاحاً.
+  v := public.aani_admin_grant_permission('a0000000-0000-0000-0000-000000000002', 'admin.audit.read', 'x', null);
+  if (v->>'ok')::boolean then
+    raise exception 'ASSERT: self-grant returned ok=true (delegation must be disabled)';
+  end if;
+  -- محاولة تفويض صلاحية مالية → ok=false أيضاً.
+  v := public.aani_admin_grant_permission('a0000000-0000-0000-0000-000000000003', 'financial.balance.read', 'x', null);
+  if (v->>'ok')::boolean then
+    raise exception 'ASSERT: financial delegation returned ok=true (must be disabled)';
+  end if;
+  -- السحب معطّل أيضاً.
+  v := public.aani_admin_revoke_permission('a0000000-0000-0000-0000-000000000003', 'admin.audit.read', 'x');
+  if (v->>'ok')::boolean then
+    raise exception 'ASSERT: revoke returned ok=true (delegation must be disabled)';
+  end if;
 end
 $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
--- 8) مراجعة الرسائل: تتطلب مرجعاً قانونياً، وتجلب داخل منحة نشطة فقط
+-- 8) مراجعة الرسائل: رسالة مرجعية حقيقية + مرجع قانوني، وجلب داخل منحة نشطة فقط
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'adm1', false);
 do $$
-declare v_grant uuid; v_count int;
+declare v_grant uuid; v_msg jsonb;
 begin
+  -- بلا رسالة مرجعية → مرفوض
+  begin
+    perform public.aani_admin_message_review_open(
+      'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005', null, 'CASE-1', 'سبب', 24);
+    raise exception 'ASSERT: message review without message ref allowed (should fail)';
+  exception
+    when others then
+      if sqlerrm like '%ASSERT%' then raise; end if;
+      null; -- رفض صحيح (رسالة مرجعية مطلوبة)
+  end;
   -- بلا مرجع قانوني → مرفوض
   begin
     perform public.aani_admin_message_review_open(
-      'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005', null, '', 'سبب', 24);
+      'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+      'b0000000-0000-0000-0000-000000000001', '', 'سبب', 24);
     raise exception 'ASSERT: message review without legal ref allowed (should fail)';
   exception
     when others then
       if sqlerrm like '%ASSERT%' then raise; end if;
-      null; -- رفض صحيح (مرجع قانوني مطلوب)
+      null;
   end;
-  -- مع مرجع قانوني ينجح
+  -- رسالة مرجعية غير موجودة → مرفوض
+  begin
+    perform public.aani_admin_message_review_open(
+      'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+      'c0000000-0000-0000-0000-000000000009', 'CASE-1', 'سبب', 24);
+    raise exception 'ASSERT: nonexistent message ref allowed (should fail)';
+  exception
+    when others then
+      if sqlerrm like '%ASSERT%' then raise; end if;
+      null;
+  end;
+  -- طرفان غير مطابقين للرسالة → مرفوض
+  begin
+    perform public.aani_admin_message_review_open(
+      'a0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000003',
+      'b0000000-0000-0000-0000-000000000001', 'CASE-1', 'سبب', 24);
+    raise exception 'ASSERT: mismatched participants allowed (should fail)';
+  exception
+    when others then
+      if sqlerrm like '%ASSERT%' then raise; end if;
+      null;
+  end;
+  -- مع رسالة مرجعية صحيحة ومرجع قانوني ينجح
   v_grant := (public.aani_admin_message_review_open(
-    'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005', null, 'CASE-1', 'سبب', 24))->>'grant_id';
+    'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+    'b0000000-0000-0000-0000-000000000001', 'CASE-1', 'سبب', 24))->>'grant_id';
   if v_grant is null then
     raise exception 'ASSERT: grant not created';
   end if;
-  -- جلب الرسائل داخل المنحة ينجح
-  select count(*) into v_count from public.aani_admin_message_review_fetch(v_grant::uuid, 100);
-  if v_count < 1 then
-    raise exception 'ASSERT: expected at least one message within grant, got %', v_count;
+  -- جلب الرسالة المفوّضة ينجح
+  v_msg := public.aani_admin_message_review_fetch(v_grant::uuid);
+  if (v_msg->>'ok')::boolean is not true then
+    raise exception 'ASSERT: fetch within grant failed: %', v_msg;
+  end if;
+  if (v_msg->'message'->>'id') is distinct from 'b0000000-0000-0000-0000-000000000001' then
+    raise exception 'ASSERT: fetched message out of scope';
   end if;
 end
 $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
--- 8b) جلب الرسائل بعد إغلاق المنحة → مرفوض
+-- 8b) جلب الرسالة بعد إغلاق المنحة → نتيجة رفض صريحة (لا استثناء)، والسجل يبقى
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'adm1', false);
 do $$
-declare v_grant uuid;
+declare v_grant uuid; v_msg jsonb; v_denied int;
 begin
   select id into v_grant from public.aani_admin_message_review_grants order by granted_at desc limit 1;
   perform public.aani_admin_message_review_close(v_grant);
+  v_msg := public.aani_admin_message_review_fetch(v_grant);
+  if (v_msg->>'ok')::boolean then
+    raise exception 'ASSERT: fetch after close allowed (should be denied)';
+  end if;
+  -- سجل الرفض يبقى محفوظاً بعد انتهاء المعاملة (لا تراجع).
+  select count(*) into v_denied from public.aani_admin_message_review_log
+    where grant_id = v_grant and access_result = 'denied';
+  if v_denied < 1 then
+    raise exception 'ASSERT: denied access log must persist after close';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 8c) مستخدم آخر لا يستطيع استخدام منحة لا يملكها → رفض
+-- (منحة نشطة جديدة يفتحها adm1، ثم يحاول adm2 استخدامها.)
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+begin
+  perform public.aani_admin_message_review_open(
+    'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+    'b0000000-0000-0000-0000-000000000001', 'CASE-2', 'سبب', 24);
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm2', false);
+do $$
+declare v_grant uuid; v_msg jsonb;
+begin
+  select id into v_grant from public.aani_admin_message_review_grants
+    where legal_ref = 'CASE-2' order by granted_at desc limit 1;
+  v_msg := public.aani_admin_message_review_fetch(v_grant);
+  if (v_msg->>'ok')::boolean then
+    raise exception 'ASSERT: another admin used a grant they do not own';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 8d) المالي/العادي لا ينفّذ أي عملية مراجعة رسائل
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'fin', false);
+do $$
+begin
   begin
-    perform public.aani_admin_message_review_fetch(v_grant, 100);
-    raise exception 'ASSERT: fetch after close allowed (should fail)';
+    perform public.aani_admin_message_review_open(
+      'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+      'b0000000-0000-0000-0000-000000000001', 'CASE-1', 'سبب', 24);
+    raise exception 'ASSERT: financial opened message review (should fail)';
   exception
-    when others then
-      if sqlerrm like '%ASSERT%' then raise; end if;
-      null; -- رفض صحيح (المنحة مغلقة)
+    when insufficient_privilege then null;
   end;
 end
 $$;
@@ -304,6 +387,137 @@ begin
   exception
     when insufficient_privilege then null;
   end;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 9b) سجل التدقيق: العميل لا يستطيع التعديل أو الحذف
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+begin
+  begin
+    update public.aani_admin_audit_log set reason = 'tamper';
+    raise exception 'ASSERT: client updated audit (should be denied)';
+  exception
+    when insufficient_privilege then null;
+  end;
+  begin
+    delete from public.aani_admin_audit_log;
+    raise exception 'ASSERT: client deleted audit (should be denied)';
+  exception
+    when insufficient_privilege then null;
+  end;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 9c) الترويج/التوصية: رفض المدة الدائمة (NULL/0/سالب)
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+begin
+  begin
+    perform public.aani_admin_recommend_post('b0000000-0000-0000-0000-000000000001', 'x', 50, null);
+    raise exception 'ASSERT: permanent recommendation (null duration) allowed';
+  exception
+    when others then
+      if sqlerrm like '%ASSERT%' then raise; end if;
+      null;
+  end;
+  begin
+    perform public.aani_admin_recommend_post('b0000000-0000-0000-0000-000000000001', 'x', 50, 0);
+    raise exception 'ASSERT: zero duration recommendation allowed';
+  exception
+    when others then
+      if sqlerrm like '%ASSERT%' then raise; end if;
+      null;
+  end;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 12) توحيد RBAC القديم مع الجديد: الدوال الأربع القديمة تطابق المصفوفة
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'fin', false);
+do $$
+begin
+  if public.aani_current_account_role() is distinct from 'founder' then
+    raise exception 'ASSERT: financial old role must be founder';
+  end if;
+  if public.aani_is_admin() then
+    raise exception 'ASSERT: financial must not be admin (old)';
+  end if;
+  if not public.aani_has_permission('core.founder.financial.write') then
+    raise exception 'ASSERT: financial must keep financial perm (old)';
+  end if;
+  if public.aani_has_permission('core.admin.users.manage') then
+    raise exception 'ASSERT: financial must NOT have community admin perm (old)';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+begin
+  if public.aani_current_account_role() is distinct from 'admin' then
+    raise exception 'ASSERT: admin old role must be admin';
+  end if;
+  if not public.aani_is_admin() then
+    raise exception 'ASSERT: admin must be admin (old)';
+  end if;
+  if public.aani_has_permission('core.founder.financial.read') then
+    raise exception 'ASSERT: admin must NOT have financial perm (old)';
+  end if;
+  if not public.aani_has_permission('core.admin.users.manage') then
+    raise exception 'ASSERT: admin must have community admin perm (old)';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm2', false);
+do $$
+begin
+  if public.aani_current_account_role() is distinct from 'admin' then
+    raise exception 'ASSERT: second admin old role must be admin';
+  end if;
+  if public.aani_has_permission('core.founder.financial.read') then
+    raise exception 'ASSERT: second admin must NOT have financial perm (old)';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- الحساب الرسمي السابق (usr) → مستخدم عادي: لا صلاحيات إدارية/مالية قديمة
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'usr', false);
+do $$
+begin
+  if public.aani_current_account_role() is distinct from 'user' then
+    raise exception 'ASSERT: normal user old role must be user';
+  end if;
+  if public.aani_is_admin() then
+    raise exception 'ASSERT: normal user must not be admin (old)';
+  end if;
+  if public.aani_is_official() then
+    raise exception 'ASSERT: no official role anymore (old)';
+  end if;
+  if public.aani_has_permission('core.admin.users.manage') then
+    raise exception 'ASSERT: normal user must not have admin perm (old)';
+  end if;
+  if public.aani_has_permission('core.official.posts.create') then
+    raise exception 'ASSERT: normal user must not have official perm (old)';
+  end if;
 end
 $$;
 reset role;

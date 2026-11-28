@@ -19,7 +19,9 @@ begin;
 -- ---------------------------------------------------------------------
 create table if not exists public.aani_admin_audit_log (
   id uuid primary key default gen_random_uuid(),
-  actor_user_id uuid not null references auth.users (id) on delete set null,
+  -- هوية المنفذ محفوظة نهائياً: NOT NULL بلا مفتاح أجنبي بـ ON DELETE SET NULL
+  -- (كان التعارض يجمع NOT NULL مع SET NULL). تبقى الهوية حتى لو حُذف الحساب.
+  actor_user_id uuid not null,
   action text not null,
   target_type text not null,
   target_id uuid,
@@ -30,6 +32,10 @@ create table if not exists public.aani_admin_audit_log (
   sensitive boolean not null default false,
   created_at timestamptz not null default now()
 );
+
+-- ضمان إزالة أي قيد FK قديم (إن طُبّق ترحيل سابق) يجمع SET NULL مع NOT NULL.
+alter table public.aani_admin_audit_log
+  drop constraint if exists aani_admin_audit_log_actor_user_id_fkey;
 
 comment on table public.aani_admin_audit_log is
   'Unified admin audit log. Actor from auth.uid() only. Append-only; no client insert/update/delete.';
@@ -125,21 +131,24 @@ create table if not exists public.aani_admin_message_review_log (
   id uuid primary key default gen_random_uuid(),
   grant_id uuid references public.aani_admin_message_review_grants (id) on delete set null,
   admin_id uuid not null,
-  conversation_id uuid not null,
+  -- لا يوجد معرّف محادثة فعلي في public.messages (زوج sender/recipient)؛
+  -- العمود اختياري ولا يُخترع له بديل.
+  conversation_id uuid,
   message_ref text,
   legal_ref text not null,
   access_result text not null check (access_result in ('granted', 'denied')),
   created_at timestamptz not null default now()
 );
 
+-- ضمان بقاء سجل الرفض: لا يجوز تعديل أو حذف سجلات المراجعة من أي عميل.
+alter table public.aani_admin_message_review_log enable row level security;
+revoke all on table public.aani_admin_message_review_log from public, anon, authenticated;
+
 comment on table public.aani_admin_message_review_log is
   'Higher-sensitivity access log for message review. Records who/when/why/which messages — never message text.';
 
 create index if not exists aani_admin_msg_review_log_created_idx
   on public.aani_admin_message_review_log (created_at desc);
-
-alter table public.aani_admin_message_review_log enable row level security;
-revoke all on table public.aani_admin_message_review_log from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- 4) توصية/ترويج المنشورات (إشارة ترتيب محددة المدة، لا زيادة مصطنعة)
@@ -220,12 +229,34 @@ begin
   if not public.aani_admin_has_permission(p_permission) then
     raise exception 'not authorized: %', p_permission using errcode = '42501';
   end if;
+  -- الحساب المعطّل (فعّال وفق توقيت قاعدة البيانات) ممنوع من أي إجراء إداري.
+  if public.aani_admin_is_suspended(auth.uid()) then
+    raise exception 'account suspended' using errcode = '42501';
+  end if;
 end;
+$$;
+
+-- هل الحساب معطّل فعّالاً الآن؟ (دائم، أو مؤقت لم ينتهِ وفق now()).
+create or replace function public.aani_admin_is_suspended(p_user_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.aani_admin_suspensions s
+    where s.user_id = p_user_id
+      and s.state = 'active'
+      and (s.end_at is null or s.end_at > now())
+  );
 $$;
 
 revoke all on function public._aani_admin_write_audit(text, text, uuid, text, text, text, text, boolean) from public, anon, authenticated;
 revoke all on function public._aani_admin_capability_of(uuid) from public, anon, authenticated;
 revoke all on function public._aani_admin_require(text) from public, anon, authenticated;
+revoke all on function public.aani_admin_is_suspended(uuid) from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- 6) إجراءات الحسابات والتعطيل والطعون
@@ -414,22 +445,18 @@ as $$
 begin
   perform public._aani_admin_require('admin.users.delete');
 
-  if p_user_id is null or p_user_id = auth.uid() then
-    raise exception 'cannot delete self' using errcode = '22023';
-  end if;
-  if public._aani_admin_is_protected(p_user_id) then
-    raise exception 'protected account cannot be deleted' using errcode = '42501';
-  end if;
-  if p_confirm is distinct from 'DELETE' then
-    raise exception 'explicit confirmation required' using errcode = '22023';
-  end if;
+  -- غير مفعّل: لا توجد سياسة احتفاظ/حذف معتمدة في المستودع، والحذف المباشر
+  -- من auth.users مع cascade قد يحذف منشورات/محادثات/بيانات مالية دون ضابط.
+  -- يُترك معطّلاً بوضوح بدلاً من تنفيذ حذف شامل غير مدروس.
+  insert into public.aani_admin_audit_log
+    (actor_user_id, action, target_type, target_id, reason, result, sensitive)
+  values (auth.uid(), 'delete_user_blocked', 'user', p_user_id,
+          'no approved retention/deletion policy', 'error', true);
 
-  -- يُسجَّل التدقيق قبل الحذف (الممثل ما زال موجوداً) ثم يُحذف الحساب.
-  perform public._aani_admin_write_audit('delete_user', 'user', p_user_id, 'explicit admin deletion', 'ok', null, null, true);
-
-  delete from auth.users where id = p_user_id;
-
-  return jsonb_build_object('ok', true, 'deleted', true);
+  return jsonb_build_object(
+    'ok', false,
+    'error', 'الحذف النهائي غير مفعّل: لا توجد سياسة احتفاظ/حذف معتمدة.'
+  );
 end;
 $$;
 
@@ -455,11 +482,12 @@ begin
   if p_priority is null or p_priority < 0 or p_priority > 100 then
     raise exception 'priority must be 0..100' using errcode = '22023';
   end if;
-  if p_duration_hours is not null and p_duration_hours <= 0 then
-    raise exception 'duration must be positive' using errcode = '22023';
+  -- لا توصية دائمة: المدة إلزامية وموجبة (NULL/0/سالب → مرفوض).
+  if p_duration_hours is null or p_duration_hours <= 0 then
+    raise exception 'duration_hours is required and must be positive (no permanent recommendation)' using errcode = '22023';
   end if;
 
-  v_until := case when p_duration_hours is null then null else now() + make_interval(hours => p_duration_hours) end;
+  v_until := now() + make_interval(hours => p_duration_hours);
 
   insert into public.aani_admin_post_recommendations (post_id, admin_id, reason, priority, promoted_until, state)
   values (p_post_id, auth.uid(), coalesce(p_reason, ''), p_priority, v_until, 'recommended')
@@ -518,6 +546,7 @@ as $$
 declare
   v_id uuid;
   v_exp timestamptz;
+  v_msg public.messages;
 begin
   perform public._aani_admin_require('admin.messages.review');
 
@@ -534,6 +563,22 @@ begin
     raise exception 'duration must be 1..72 hours' using errcode = '22023';
   end if;
 
+  -- يجب أن تكون الرسالة المرجعية موجودة فعلاً في public.messages، وأن يكون
+  -- طرفاها مطابقين للطرفين المحددين في الطلب (نطاق الرسالة المفوّضة).
+  if p_message_ref is null then
+    raise exception 'message reference required' using errcode = '22023';
+  end if;
+  select * into v_msg from public.messages where id = p_message_ref::uuid;
+  if not found then
+    raise exception 'referenced message not found' using errcode = 'P0002';
+  end if;
+  if not (
+    (v_msg.sender_id = p_user_a and v_msg.recipient_id = p_user_b) or
+    (v_msg.sender_id = p_user_b and v_msg.recipient_id = p_user_a)
+  ) then
+    raise exception 'message participants do not match request' using errcode = '42501';
+  end if;
+
   v_exp := now() + make_interval(hours => p_duration_hours);
 
   insert into public.aani_admin_message_review_grants
@@ -541,50 +586,49 @@ begin
   values (auth.uid(), null, p_user_a, p_user_b, p_message_ref, p_legal_ref, p_reason, v_exp)
   returning id into v_id;
 
-  -- يُسجَّل الوصول (المحتوى لا يُسجَّل) كنتيجة granted.
+  -- يُسجَّل فتح المنحة (المحتوى لا يُسجَّل) كنتيجة granted.
   insert into public.aani_admin_message_review_log
     (grant_id, admin_id, conversation_id, message_ref, legal_ref, access_result)
   values (v_id, auth.uid(), null, p_message_ref, p_legal_ref, 'granted');
 
-  perform public._aani_admin_write_audit('message_review_open', 'conversation', null, p_reason, 'ok', 'legal_ref', p_legal_ref, true);
+  perform public._aani_admin_write_audit('message_review_open', 'message', p_message_ref::uuid, p_reason, 'ok', 'legal_ref', p_legal_ref, true);
 
-  return jsonb_build_object('ok', true, 'grant_id', v_id, 'expires_at', v_exp, 'user_a', p_user_a, 'user_b', p_user_b);
+  return jsonb_build_object('ok', true, 'grant_id', v_id, 'expires_at', v_exp, 'user_a', p_user_a, 'user_b', p_user_b, 'message_ref', p_message_ref);
 end;
 $$;
 
--- جلب محتوى الرسائل داخل منحة نشطة فقط (نطاق Conversation = (user_a,user_b)).
--- يسجّل كل وصول، ولا يسجّل نص الرسائل في أي سجل.
+-- جلب الرسالة المفوّضة فقط (أقل نطاق ممكن) داخل منحة نشطة.
+-- يسجّل كل وصول، ولا يسجّل نص الرسائل في أي سجل. عند الرفض يُعيد نتيجة
+-- رفض صريحة (لا استثناء) حتى يبقى سجل الرفض محفوظاً دون تراجع المعاملة.
 create or replace function public.aani_admin_message_review_fetch(
-  p_grant_id uuid,
-  p_limit integer
+  p_grant_id uuid
 )
-returns table (
-  id uuid,
-  sender_id uuid,
-  recipient_id uuid,
-  content text,
-  created_at timestamptz
-)
+returns jsonb
 language plpgsql
-stable
+volatile
 security definer
 set search_path = ''
 as $$
 declare
   v_g public.aani_admin_message_review_grants;
+  v_msg public.messages;
 begin
   perform public._aani_admin_require('admin.messages.review');
 
   select * into v_g from public.aani_admin_message_review_grants where id = p_grant_id;
   if not found then
-    raise exception 'grant not found' using errcode = 'P0002';
+    insert into public.aani_admin_message_review_log
+      (grant_id, admin_id, conversation_id, message_ref, legal_ref, access_result)
+    values (null, auth.uid(), null, null, '', 'denied');
+    return jsonb_build_object('ok', false, 'result', 'denied', 'reason', 'grant not found');
   end if;
+
   -- المنحة نشطة فقط (غير ملغاة، غير منتهية، وتملكها هذه الجلسة).
   if v_g.admin_id <> auth.uid() or v_g.revoked_at is not null or v_g.expires_at <= now() then
     insert into public.aani_admin_message_review_log
       (grant_id, admin_id, conversation_id, message_ref, legal_ref, access_result)
     values (v_g.id, auth.uid(), null, v_g.message_ref, v_g.legal_ref, 'denied');
-    raise exception 'grant not active' using errcode = '42501';
+    return jsonb_build_object('ok', false, 'result', 'denied', 'reason', 'grant not active');
   end if;
 
   -- تسجيل محاولة وصول ناجحة (دون نص الرسائل).
@@ -592,13 +636,26 @@ begin
     (grant_id, admin_id, conversation_id, message_ref, legal_ref, access_result)
   values (v_g.id, auth.uid(), null, v_g.message_ref, v_g.legal_ref, 'granted');
 
-  return query
-    select m.id, m.sender_id, m.recipient_id, m.content, m.created_at
-    from public.messages m
-    where (m.sender_id = v_g.user_a and m.recipient_id = v_g.user_b)
-       or (m.sender_id = v_g.user_b and m.recipient_id = v_g.user_a)
-    order by m.created_at asc
-    limit least(greatest(coalesce(p_limit, 100), 1), 500);
+  -- النطاق = الرسالة المرجعية المفوّضة فقط، وفقط إذا طابقت طرفي المنحة.
+  select * into v_msg from public.messages where id = v_g.message_ref::uuid;
+  if not found or not (
+    (v_msg.sender_id = v_g.user_a and v_msg.recipient_id = v_g.user_b) or
+    (v_msg.sender_id = v_g.user_b and v_msg.recipient_id = v_g.user_a)
+  ) then
+    return jsonb_build_object('ok', false, 'result', 'denied', 'reason', 'message out of scope');
+  end if;
+
+  return jsonb_build_object(
+    'ok', true,
+    'result', 'granted',
+    'message', jsonb_build_object(
+      'id', v_msg.id,
+      'sender_id', v_msg.sender_id,
+      'recipient_id', v_msg.recipient_id,
+      'content', v_msg.content,
+      'created_at', v_msg.created_at
+    )
+  );
 end;
 $$;
 
@@ -620,11 +677,19 @@ begin
     raise exception 'grant not found' using errcode = 'P0002';
   end if;
 
+  -- التحقق من ملكية المنحة قبل إغلاقها.
+  if v_g.admin_id <> auth.uid() then
+    insert into public.aani_admin_message_review_log
+      (grant_id, admin_id, conversation_id, message_ref, legal_ref, access_result)
+    values (v_g.id, auth.uid(), null, v_g.message_ref, v_g.legal_ref, 'denied');
+    raise exception 'grant not owned by current session' using errcode = '42501';
+  end if;
+
   update public.aani_admin_message_review_grants
     set revoked_at = now()
     where id = p_grant_id and revoked_at is null;
 
-  perform public._aani_admin_write_audit('message_review_close', 'conversation', v_g.conversation_id, 'review closed', 'ok', 'legal_ref', v_g.legal_ref, true);
+  perform public._aani_admin_write_audit('message_review_close', 'message', v_g.message_ref::uuid, 'review closed', 'ok', 'legal_ref', v_g.legal_ref, true);
 
   return jsonb_build_object('ok', true, 'grant_id', p_grant_id);
 end;
@@ -644,50 +709,21 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
-declare
-  v_target_cap text;
 begin
   perform public._aani_admin_require('admin.roles.delegate');
 
-  if p_user_id = auth.uid() then
-    raise exception 'cannot grant to self' using errcode = '22023';
-  end if;
+  -- معطّل: لا يوجد نموذج تفويض حقيقي متوافق مع مصفوفة الحسابات المعتمدة
+  -- (الحسابان الإداريان يملكان كل الصلاحيات افتراضياً؛ لا دور رابع مسموح).
+  -- لا يُعاد نجاح لعملية لا تغيّر الصلاحية الفعلية.
+  insert into public.aani_admin_audit_log
+    (actor_user_id, action, target_type, target_id, reason, result, ref_type, ref_id, sensitive)
+  values (auth.uid(), 'grant_permission_blocked', 'user', p_user_id,
+          'delegation disabled: no compatible delegation model', 'error', 'permission', p_permission, true);
 
-  v_target_cap := public._aani_admin_capability_of(p_user_id);
-  if v_target_cap is distinct from 'admin' then
-    raise exception 'can only delegate to admin accounts' using errcode = '42501';
-  end if;
-
-  -- لا تفويض للمالية ولا لإدارة الأدوار؛ فقط صلاحيات admin القابلة للتفويض.
-  if p_permission not in (
-    'admin.users.manage', 'admin.users.suspend', 'admin.users.delete',
-    'admin.content.moderate', 'admin.posts.recommend', 'admin.reports.review',
-    'admin.messages.review', 'admin.system.diagnostics', 'admin.audit.read'
-  ) then
-    raise exception 'permission not delegable' using errcode = '42501';
-  end if;
-
-  -- المفوّض لا يمنح ما لا يملكه.
-  if not public.aani_admin_has_permission(p_permission) then
-    raise exception 'delegator lacks this permission' using errcode = '42501';
-  end if;
-
-  if p_expires_at is not null and p_expires_at <= now() then
-    raise exception 'expires_at must be in the future' using errcode = '22023';
-  end if;
-
-  insert into public.aani_admin_permissions (user_id, permission, granted_by, reason, expires_at, revoked_at)
-  values (p_user_id, p_permission, auth.uid(), coalesce(p_reason, ''), p_expires_at, null)
-  on conflict (user_id, permission) do update
-    set granted_by = excluded.granted_by,
-        reason = excluded.reason,
-        expires_at = excluded.expires_at,
-        revoked_at = null,
-        granted_at = now();
-
-  perform public._aani_admin_write_audit('grant_permission', 'user', p_user_id, coalesce(p_reason, ''), 'ok', 'permission', p_permission, true);
-
-  return jsonb_build_object('ok', true, 'user_id', p_user_id, 'permission', p_permission);
+  return jsonb_build_object(
+    'ok', false,
+    'error', 'التفويض غير مفعّل: لا يوجد نموذج تفويض متوافق مع مصفوفة الحسابات المعتمدة.'
+  );
 end;
 $$;
 
@@ -704,13 +740,16 @@ as $$
 begin
   perform public._aani_admin_require('admin.roles.delegate');
 
-  update public.aani_admin_permissions
-    set revoked_at = now()
-    where user_id = p_user_id and permission = p_permission and revoked_at is null;
+  -- معطّل: لا يوجد نموذج تفويض حقيقي؛ لا يُعاد نجاح لعملية لا تغيّر شيئاً.
+  insert into public.aani_admin_audit_log
+    (actor_user_id, action, target_type, target_id, reason, result, ref_type, ref_id, sensitive)
+  values (auth.uid(), 'revoke_permission_blocked', 'user', p_user_id,
+          'delegation disabled: no compatible delegation model', 'error', 'permission', p_permission, true);
 
-  perform public._aani_admin_write_audit('revoke_permission', 'user', p_user_id, coalesce(p_reason, ''), 'ok', 'permission', p_permission, true);
-
-  return jsonb_build_object('ok', true, 'user_id', p_user_id, 'permission', p_permission);
+  return jsonb_build_object(
+    'ok', false,
+    'error', 'التفويض غير مفعّل: لا يوجد نموذج تفويض متوافق مع مصفوفة الحسابات المعتمدة.'
+  );
 end;
 $$;
 
@@ -795,20 +834,30 @@ declare
   v_uid uuid := auth.uid();
   v_s public.aani_admin_suspensions;
   v_a public.aani_admin_appeals;
+  v_admin_username text;
 begin
   if v_uid is null then
     return jsonb_build_object('suspended', false, 'suspension', null, 'appeal', null);
   end if;
 
+  -- التعطيل الفعّال: إما دائم (end_at null) أو مؤقت لم ينتهِ بعد وفق توقيت
+  -- قاعدة البيانات (now()) — لا يُعتمد على ساعة جهاز المستخدم.
   select * into v_s
   from public.aani_admin_suspensions
-  where user_id = v_uid and state = 'active'
+  where user_id = v_uid
+    and state = 'active'
+    and (end_at is null or end_at > now())
   order by start_at desc
   limit 1;
 
   if not found then
     return jsonb_build_object('suspended', false, 'suspension', null, 'appeal', null);
   end if;
+
+  -- هوية المسؤول تُعرض كاسم مستخدم فقط (لا بريد ولا بيانات شخصية).
+  select p.username into v_admin_username
+  from public.profiles p
+  where p.id = v_s.admin_id;
 
   select * into v_a
   from public.aani_admin_appeals
@@ -818,7 +867,7 @@ begin
 
   return jsonb_build_object(
     'suspended', true,
-    'suspension', to_jsonb(v_s),
+    'suspension', to_jsonb(v_s) || jsonb_build_object('admin_username', v_admin_username),
     'appeal', case when v_a.id is null then null else to_jsonb(v_a) end
   );
 end;
@@ -835,7 +884,7 @@ revoke all on function public.aani_admin_delete_user(uuid, text) from public, an
 revoke all on function public.aani_admin_recommend_post(uuid, text, integer, integer) from public, anon;
 revoke all on function public.aani_admin_unrecommend_post(uuid, text) from public, anon;
 revoke all on function public.aani_admin_message_review_open(uuid, uuid, text, text, text, integer) from public, anon;
-revoke all on function public.aani_admin_message_review_fetch(uuid, integer) from public, anon;
+revoke all on function public.aani_admin_message_review_fetch(uuid) from public, anon;
 revoke all on function public.aani_admin_message_review_close(uuid) from public, anon;
 revoke all on function public.aani_admin_grant_permission(uuid, text, text, timestamptz) from public, anon;
 revoke all on function public.aani_admin_revoke_permission(uuid, text, text) from public, anon;
@@ -853,7 +902,7 @@ grant execute on function public.aani_admin_delete_user(uuid, text) to authentic
 grant execute on function public.aani_admin_recommend_post(uuid, text, integer, integer) to authenticated;
 grant execute on function public.aani_admin_unrecommend_post(uuid, text) to authenticated;
 grant execute on function public.aani_admin_message_review_open(uuid, uuid, text, text, text, integer) to authenticated;
-grant execute on function public.aani_admin_message_review_fetch(uuid, integer) to authenticated;
+grant execute on function public.aani_admin_message_review_fetch(uuid) to authenticated;
 grant execute on function public.aani_admin_message_review_close(uuid) to authenticated;
 grant execute on function public.aani_admin_grant_permission(uuid, text, text, timestamptz) to authenticated;
 grant execute on function public.aani_admin_revoke_permission(uuid, text, text) to authenticated;
