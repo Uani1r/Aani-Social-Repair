@@ -581,9 +581,10 @@ Deno.test("the worker refuses anything but a signed POST", async () => {
       "failed",
       "sent",
       "skipped",
+      "task_age_ms",
       "task_id",
     ].sort(),
-    "a log entry keeps ids and counts only",
+    "a log entry keeps ids, counts and delays only",
   );
 });
 
