@@ -6,7 +6,11 @@
  * إشعار الرسالة متأخراً أو غائباً حتى تصبح الصفحة مخفية.
  *
  * هذا الملف نقي وقابل للاختبار: لا يلمس المتصفح، ويُحقن العرض والوقت والحالة.
- * ولا يُعتبر إشعار النظام معروضاً بلا نتيجة عرض فعلية.
+ *
+ * نتيجة `shown` تعني شيئاً واحداً فقط: نداء العرض (`registration.showNotification`)
+ * حُلّ بلا خطأ. هي **ليست** دليلاً على أن المستخدم رأى الإشعار ولا على أن النظام
+ * عرضه — وضع التركيز، وإعدادات التركيز، وشاشة القفل، وتجميع التنبيهات كلها خارج
+ * ما تستطيع الصفحة إثباته. لذلك تُقرأ في التقرير كـ«نجاح نداء العرض»، لا كوصول.
  */
 
 export const FOREGROUND_TTL_MS = 60_000;
@@ -69,6 +73,29 @@ export function foregroundDedupeKey(payload: ForegroundPayload): string {
 /** هل يجوز عرض إشعار النظام من الصفحة الآن؟ */
 export function shouldShowForeground(state: ForegroundState): boolean {
   return state.visibility === 'visible' && state.permission === 'granted';
+}
+
+/**
+ * هل يُعاد ربط `onMessage` عند فتح التطبيق من جديد؟
+ *
+ * رمز FCM قد يكون محفوظاً من جلسة سابقة، لكن الربط لا يحدث إلا حين تُنفَّذ
+ * `registerPushNotifications` من زر التفعيل. بلا هذا القرار يبقى إشعار الصفحة
+ * المفتوحة غائباً بعد كل إعادة فتح حتى يعود المستخدم إلى شاشة الإشعارات.
+ *
+ * الشروط: إعداد Firebase مكتمل، والإذن ممنوح مسبقاً (لا يُطلب هنا أبداً)، وعامل
+ * خدمة مسجَّل من قبل (لا يُسجَّل هنا أبداً)، ولا ربط قائم في هذه الصفحة — فلا
+ * معالج مكرر ولا إشعار مزدوج.
+ */
+export function shouldAttachForegroundOnStartup(input: {
+  configured: boolean;
+  permission: ForegroundState['permission'];
+  hasServiceWorkerRegistration: boolean;
+  alreadyAttached: boolean;
+}): boolean {
+  if (input.configured !== true) return false;
+  if (input.alreadyAttached !== false) return false;
+  if (input.hasServiceWorkerRegistration !== true) return false;
+  return input.permission === 'granted';
 }
 
 /**

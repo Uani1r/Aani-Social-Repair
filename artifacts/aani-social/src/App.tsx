@@ -29,6 +29,7 @@ import OfficialComposer from '@/features/core-accounts/components/OfficialCompos
 import useAppSession from '@/hooks/useAppSession';
 import useMfaGate from '@/hooks/useMfaGate';
 import MfaChallengePage from '@/pages/MfaChallengePage';
+import { attachForegroundNotificationsOnStartup } from '@/lib/pushNotifications';
 import { useModalBodyScrollLock } from '@/hooks/useModalBodyScrollLock';
 import { useInteractionRealtime } from '@/lib/interactions';
 import type { StoryRow as StoryDmCardStory } from '@/components/StoryDmCard';
@@ -139,6 +140,14 @@ function App() {
   const mfaGate = useMfaGate(user?.id);
   const mfaFactorId = mfaGate.state.factors
     .find(factor => factor.factorType === 'totp' && factor.status === 'verified')?.id ?? '';
+
+  // إشعارات الصفحة المفتوحة عند فتح التطبيق من جديد: رمز FCM قد يكون محفوظاً
+  // من جلسة سابقة، فلا يُربط onMessage بعد إعادة الفتح إلا إذا أُعيد التسجيل من
+  // زر التفعيل. هذا الربط لا يطلب إذناً ولا يسجّل رمزاً، ويحدث مرة واحدة في
+  // عمر الصفحة (ولا يرمي: الفشل هنا لا يمسّ التطبيق ولا إشعارات الخلفية).
+  useEffect(() => {
+    void attachForegroundNotificationsOnStartup();
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;

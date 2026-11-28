@@ -7,6 +7,7 @@ import {
   createForegroundNotifier,
   foregroundDedupeKey,
   foregroundUrl,
+  shouldAttachForegroundOnStartup,
   shouldShowForeground,
   takeOnce,
   type ForegroundNotification,
@@ -166,4 +167,55 @@ test('حالة العرض: مرئية وإذن ممنوح فقط', () => {
   assert.equal(shouldShowForeground({ permission: 'default', visibility: 'visible' }), false);
   assert.equal(shouldShowForeground({ permission: 'denied', visibility: 'visible' }), false);
   assert.equal(shouldShowForeground({ permission: 'unsupported', visibility: 'visible' }), false);
+});
+
+
+test('نجاح نداء العرض يُسمّى shown، ولا يدّعي وصولاً', async () => {
+  const calls: ForegroundNotification[] = [];
+  const notifier = createForegroundNotifier({
+    now: () => 2,
+    origin: () => ORIGIN,
+    state: () => ({ permission: 'granted', visibility: 'visible' }),
+    show: async notification => {
+      calls.push(notification);
+      return true;
+    },
+  });
+
+  assert.equal(await notifier.handle(messagePayload()), 'shown');
+  assert.equal(calls.length, 1, 'النداء نُفِّذ مرة واحدة');
+  assert.deepEqual(
+    Object.keys(calls[0]).sort(),
+    ['body', 'tag', 'timestamp', 'title', 'url'],
+    'النتيجة حمولة عرض فقط: لا حقل يقول إن النظام عرض الإشعار',
+  );
+});
+
+test('إعادة الربط عند فتح التطبيق: كل شرط مطلوب، ولا طلب إذن ولا تسجيل جديد', () => {
+  const base = {
+    configured: true,
+    permission: 'granted' as const,
+    hasServiceWorkerRegistration: true,
+    alreadyAttached: false,
+  };
+
+  assert.equal(shouldAttachForegroundOnStartup(base), true, 'الإذن ممنوح وعامل الخدمة مسجَّل مسبقاً');
+  assert.equal(
+    shouldAttachForegroundOnStartup({ ...base, permission: 'default' }),
+    false,
+    'لا يُطلب إذن عند بدء التطبيق',
+  );
+  assert.equal(shouldAttachForegroundOnStartup({ ...base, permission: 'denied' }), false);
+  assert.equal(shouldAttachForegroundOnStartup({ ...base, permission: 'unsupported' }), false);
+  assert.equal(
+    shouldAttachForegroundOnStartup({ ...base, hasServiceWorkerRegistration: false }),
+    false,
+    'لا يُسجَّل عامل خدمة جديد عند البدء',
+  );
+  assert.equal(
+    shouldAttachForegroundOnStartup({ ...base, alreadyAttached: true }),
+    false,
+    'لا ربط ثانٍ في الصفحة نفسها',
+  );
+  assert.equal(shouldAttachForegroundOnStartup({ ...base, configured: false }), false);
 });
