@@ -1,0 +1,147 @@
+/**
+ * إشعارات FCM والصفحة مفتوحة.
+ *
+ * Firebase يسلّم حدث push إلى الصفحة (`onMessage`) ما دامت مرئية، ولا يمرّ به
+ * عامل الخدمة. بلا معالج `onMessage` لا يُعرَض أي إشعار في هذه الحالة، فيبدو
+ * إشعار الرسالة متأخراً أو غائباً حتى تصبح الصفحة مخفية.
+ *
+ * هذا الملف نقي وقابل للاختبار: لا يلمس المتصفح، ويُحقن العرض والوقت والحالة.
+ * ولا يُعتبر إشعار النظام معروضاً بلا نتيجة عرض فعلية.
+ */
+
+export const FOREGROUND_TTL_MS = 60_000;
+export const FOREGROUND_LIMIT = 20;
+
+/** أقل ما تُقبل به حمولة FCM: بيانات العرض و/أو notification. */
+export type ForegroundPayload = {
+  data?: Record<string, unknown>;
+  notification?: { title?: unknown; body?: unknown } | null;
+};
+
+export type ForegroundNotification = {
+  title: string;
+  body: string;
+  url: string;
+  tag: string;
+  timestamp: number;
+};
+
+export type ForegroundState = {
+  permission: 'granted' | 'denied' | 'default' | 'unsupported';
+  visibility: string | null;
+};
+
+export type ForegroundOutcome =
+  | 'shown'
+  | 'skipped-hidden'
+  | 'skipped-permission'
+  | 'skipped-duplicate'
+  | 'failed';
+
+const DEFAULT_TITLE = 'إشعار جديد من آني';
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** وجهة داخلية فقط: أي أصل آخر أو رابط غير صالح يعود إلى `/feed`. */
+export function foregroundUrl(raw: string, origin: string): string {
+  if (!raw) return '/feed';
+  try {
+    const target = new URL(raw, origin);
+    if (target.origin !== origin) return '/feed';
+    return `${target.pathname}${target.search}${target.hash}`;
+  } catch {
+    return '/feed';
+  }
+}
+
+/** بصمة منع التكرار: معرّف الإشعار، وإلا النوع مع مرجعه. */
+export function foregroundDedupeKey(payload: ForegroundPayload): string {
+  const data = payload?.data || {};
+  const id = text(data.notification_id);
+  if (id) return `aani-${id}`;
+  const type = text(data.type) || 'notification';
+  const reference = text(data.reference_id) || text(data.message_id) || 'general';
+  return `aani-${type}:${reference}`;
+}
+
+/** هل يجوز عرض إشعار النظام من الصفحة الآن؟ */
+export function shouldShowForeground(state: ForegroundState): boolean {
+  return state.visibility === 'visible' && state.permission === 'granted';
+}
+
+/**
+ * يبني إشعار الصفحة من حمولة الحدث نفسها التي يقرأها عامل الخدمة:
+ * `data` أولاً ثم `notification`، وبلا أي محتوى خاص في النص.
+ */
+export function buildForegroundNotification(
+  payload: ForegroundPayload,
+  input: { origin: string; now: number },
+): ForegroundNotification {
+  const data = payload?.data || {};
+  const fallback = payload?.notification || {};
+  const title = text(data.title) || text(fallback.title) || DEFAULT_TITLE;
+  const body = text(data.body) || text(fallback.body) || title;
+  return {
+    title,
+    body,
+    url: foregroundUrl(text(data.url), input.origin),
+    tag: foregroundDedupeKey(payload),
+    timestamp: input.now,
+  };
+}
+
+/** حارس تكرار محدود العمر (نافذة دقيقة و20 بصمة) كما في عامل الخدمة. */
+export function takeOnce(
+  seen: Map<string, number>,
+  key: string,
+  now: number,
+  ttlMs: number = FOREGROUND_TTL_MS,
+  limit: number = FOREGROUND_LIMIT,
+): boolean {
+  for (const [storedKey, at] of seen) {
+    if (now - at > ttlMs) seen.delete(storedKey);
+  }
+  if (seen.has(key)) return false;
+  seen.set(key, now);
+  while (seen.size > limit) {
+    const oldest = seen.keys().next().value;
+    if (oldest === undefined) break;
+    seen.delete(oldest);
+  }
+  return true;
+}
+
+export type ForegroundDeps = {
+  now: () => number;
+  origin: () => string;
+  state: () => ForegroundState;
+  /** عرض فعلي: يعيد true فقط عندما أعلن المتصفح نجاح العرض. */
+  show: (notification: ForegroundNotification) => Promise<boolean>;
+};
+
+/**
+ * معالج `onMessage`: يمنع التكرار، ويحترم الإذن وحالة الصفحة، ويعيد نتيجة
+ * صريحة بدل ادعاء العرض.
+ */
+export function createForegroundNotifier(deps: ForegroundDeps) {
+  const seen = new Map<string, number>();
+  return {
+    async handle(payload: ForegroundPayload): Promise<ForegroundOutcome> {
+      const state = deps.state();
+      if (!shouldShowForeground(state)) {
+        return state.permission === 'granted' ? 'skipped-hidden' : 'skipped-permission';
+      }
+      const now = deps.now();
+      const notification = buildForegroundNotification(payload, { origin: deps.origin(), now });
+      if (!takeOnce(seen, notification.tag, now)) return 'skipped-duplicate';
+      try {
+        const shown = await deps.show(notification);
+        return shown === true ? 'shown' : 'failed';
+      } catch {
+        return 'failed';
+      }
+    },
+  };
+}

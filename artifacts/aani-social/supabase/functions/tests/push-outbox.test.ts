@@ -15,6 +15,7 @@ import {
   createPushOutboxHandler,
   notificationDestination,
   runPushOutboxBatch,
+  taskAgeMs,
   type DeliveryCompletion,
   type DeliveryRow,
   type DeviceTokenRow,
@@ -773,4 +774,24 @@ Deno.test("لا نص رسالة ولا محتوى مكالمة في الحمول
     (call.data as Record<string, string>).url.startsWith("/messages/sender-1?openCall=1"),
     "a call push opens the chat with the call query",
   );
+});
+
+
+Deno.test("عمر المهمة يقيس تأخر العامل وحده من وقت الإنشاء", () => {
+  const task: OutboxTask = {
+    id: "task-age",
+    recipient_user_id: RECIPIENT,
+    event_type: "message",
+    payload: {},
+    createdAtMs: 1_000,
+  };
+
+  // من إنشاء المهمة إلى بدء معالجتها: هذا ما يقيسه السجل، ولا يقيس FCM.
+  assertEqual(taskAgeMs(task, 4_000), 3_000);
+  // بلا وقت إنشاء لا رقم: لا يُخترع تأخير.
+  assertEqual(taskAgeMs({ ...task, createdAtMs: undefined }, 4_000), null);
+  assertEqual(taskAgeMs({ ...task, createdAtMs: 0 }, 4_000), null);
+  assertEqual(taskAgeMs({ ...task, createdAtMs: Number.NaN }, 4_000), null);
+  // لا عمر سالب إن اختلفت الساعات.
+  assertEqual(taskAgeMs(task, 500), 0);
 });

@@ -8,6 +8,12 @@ import {
   validateRegistrationInput,
   type StorageLike,
 } from '@/lib/deviceTokens';
+import {
+  createForegroundNotifier,
+  type ForegroundNotification,
+  type ForegroundPayload,
+  type ForegroundState,
+} from '@/lib/pushForeground';
 
 const readEnv = (): Record<string, string | undefined> => {
   try {
@@ -177,6 +183,8 @@ type FirebaseMessagingSdk = {
   isSupported: () => Promise<boolean>;
   getMessaging: (app: unknown) => unknown;
   getToken: (messaging: unknown, options: { vapidKey: string; serviceWorkerRegistration: ServiceWorkerRegistration }) => Promise<string>;
+  /** رسائل FCM والصفحة مرئية تصل هنا وحدها، لا إلى عامل الخدمة. */
+  onMessage?: (messaging: unknown, handler: (payload: unknown) => void) => void;
 };
 
 export type PushRegistrationResult = {
@@ -196,6 +204,73 @@ async function readSessionUserId(): Promise<string | null> {
   const { data, error } = await supabase.auth.getUser();
   if (error) return null;
   return data.user?.id ?? null;
+}
+
+let foregroundAttached = false;
+
+/** حالة العرض الآن: الإذن وحالة الصفحة. */
+export function readForegroundState(): ForegroundState {
+  const permission = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+  const normalized: ForegroundState['permission'] =
+    permission === 'granted' || permission === 'denied' || permission === 'default' ? permission : 'unsupported';
+  const visibility = typeof document !== 'undefined' ? document.visibilityState : null;
+  return { permission: normalized, visibility };
+}
+
+/** عرض إشعار من الصفحة عبر تسجيل عامل الخدمة — بلا عامل خدمة لا عرض. */
+async function showForegroundNotification(notification: ForegroundNotification): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return false;
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    await registration.showNotification(notification.title, {
+      body: notification.body,
+      icon: '/icons/icon-192.png',
+      tag: notification.tag,
+      renotify: false,
+      data: { url: notification.url },
+    });
+    return true;
+  } catch (error) {
+    console.warn('[push] تعذر عرض إشعار الصفحة المفتوحة:', error instanceof Error ? error.message : 'unknown');
+    return false;
+  }
+}
+
+/**
+ * إشعارات FCM والصفحة مفتوحة: Firebase يسلّم حدث push إلى الصفحة وحدها
+ * (`onMessage`) ما دامت مرئية، ولا يمرّ بعامل الخدمة. بلا هذا الربط لا يُعرَض
+ * شيء في تلك الحالة، فيبدو إشعار الرسالة متأخراً حتى تصبح الصفحة مخفية.
+ *
+ * كل فشل هنا يُهمل: لا يُفشل تسجيل الجهاز ولا إشعارات الخلفية، ولا يُعاد
+ * الربط مرتين في عمر الصفحة.
+ */
+export function attachForegroundMessaging(
+  messagingSdk: Pick<FirebaseMessagingSdk, 'onMessage'>,
+  messaging: unknown,
+  overrides: Partial<{
+    state: () => ForegroundState;
+    show: (notification: ForegroundNotification) => Promise<boolean>;
+  }> = {},
+): boolean {
+  if (foregroundAttached) return false;
+  const onMessage = messagingSdk.onMessage;
+  if (typeof onMessage !== 'function') return false;
+  try {
+    const notifier = createForegroundNotifier({
+      now: () => Date.now(),
+      origin: () => window.location.origin,
+      state: overrides.state ?? readForegroundState,
+      show: overrides.show ?? showForegroundNotification,
+    });
+    onMessage.call(messagingSdk, messaging, (payload: unknown) => {
+      void notifier.handle((payload && typeof payload === 'object' ? payload : {}) as ForegroundPayload);
+    });
+    foregroundAttached = true;
+    return true;
+  } catch (error) {
+    console.warn('[push] تعذر ربط إشعارات الصفحة المفتوحة:', error instanceof Error ? error.message : 'unknown');
+    return false;
+  }
 }
 
 /**
@@ -259,6 +334,8 @@ export async function registerPushNotifications(
       vapidKey,
       serviceWorkerRegistration,
     });
+    // إشعارات الصفحة المفتوحة: الفشل هنا لا يُفشل تسجيل الجهاز.
+    attachForegroundMessaging(messagingSdk, messaging);
 
     const validation = validateRegistrationInput({ token, platform: 'web', provider: 'fcm' });
     if (!validation.ok) return { ok: false, message: validation.error || 'لم يُصدر Firebase رمزاً لهذا الجهاز.' };

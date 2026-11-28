@@ -20,6 +20,11 @@ export type OutboxTask = {
   event_type: string;
   payload: Record<string, unknown>;
   attempts?: number;
+  /**
+   * وقت إنشاء المهمة (ms). يُستخدم لقياس تأخر العامل وحده
+   * (`task_age_ms`)، ولا يُسجَّل أي محتوى رسالة أو رمز.
+   */
+  createdAtMs?: number;
 };
 
 export type DeviceTokenRow = {
@@ -257,6 +262,17 @@ export function backoffSeconds(attempts: number): number {
   return Math.min(60 * 2 ** (attempt - 1), 3600);
 }
 
+/**
+ * عمر المهمة عند بدء معالجتها (ms): من createdAtMs إلى `now`.
+ * يقيس تأخر العامل وحده (قاعدة البيانات + الانتظار)، ولا يقيس FCM ولا الجهاز.
+ * بلا وقت إنشاء معروف يعيد null — لا يُخترع رقم.
+ */
+export function taskAgeMs(task: OutboxTask, now: number = Date.now()): number | null {
+  const created = Number(task?.createdAtMs);
+  if (!Number.isFinite(created) || created <= 0) return null;
+  return Math.max(0, now - created);
+}
+
 function clampLimit(limit: number): number {
   if (!Number.isFinite(limit) || limit <= 0) return 10;
   return Math.min(Math.floor(limit), MAX_BATCH);
@@ -388,7 +404,8 @@ export async function runPushOutboxBatch(
     });
     summary.completed += 1;
 
-    // سجل بلا رموز ولا محتوى: معرّفات وأرقام فقط.
+    // سجل بلا رموز ولا محتوى: معرّفات وأرقام فقط، مع عمر المهمة لقياس
+    // تأخر العامل وحده (من إنشائها إلى معالجتها).
     deps.log({
       event: 'outbox_task',
       task_id: task.id,
@@ -400,6 +417,7 @@ export async function runPushOutboxBatch(
       failed: failedForTask,
       rescheduled: 0,
       reason: null,
+      task_age_ms: taskAgeMs(task),
     });
   }
 

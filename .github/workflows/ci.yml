@@ -192,6 +192,12 @@ jobs:
       - name: Unit tests @workspace/aani-social (push environment)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/pushEnvironment.test.ts
 
+      # إشعار الرسالة والصفحة مفتوحة: يُبنى من حقول data نفسها، بوجهة داخلية
+      # فقط، وبلا تكرار (نافذة دقيقة/20 بصمة)، ولا عرض بلا إذن أو والصفحة
+      # مخفية، وفشل العرض يُعلن فشلاً لا نجاحاً.
+      - name: Unit tests @workspace/aani-social (push foreground)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/pushForeground.test.ts
+
       # تثبيت التطبيق: manifest مربوط من index.html، وبيانات Apple Web App،
       # وأيقونات موجودة فعلاً بمساراتها (لا مسار مخترع ولا حجم مزعوم).
       - name: Unit tests @workspace/aani-social (PWA install manifest)
