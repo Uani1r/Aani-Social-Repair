@@ -420,6 +420,10 @@ export default function AdminSandbox() {
           <p className="text-sm text-muted-foreground">
             بيئة تجريبية معزولة تمامًا عن الإنتاج؛ لا بوابة دفع حقيقية، ولا أرصدة أو شعبية حقيقية.
           </p>
+          {/* أداة تشخيص الإشعارات: صفحة مستقلة معزولة، وصلاحيتها تُحسم في الخادم. */}
+          <a href="/admin/notification-diagnostics" className="text-sm underline">
+            فحص نظام الإشعارات (أداة تشخيص مستقلة)
+          </a>
         </CardHeader>
         <CardContent className="space-y-2">
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">

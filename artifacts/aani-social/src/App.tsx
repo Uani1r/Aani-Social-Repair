@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import { useTheme } from 'next-themes';
 import { Toaster, toast } from 'sonner';
 import { Route, Router as WouterRouter, Switch } from 'wouter';
@@ -53,6 +53,47 @@ function ProfileLoadErrorScreen({ message, onRetry, onSignOut }: { message: stri
       </button>
     </div>
   );
+}
+
+/**
+ * أداة «فحص نظام الإشعارات»: وحدة اختيارية (Standalone Module).
+ *
+ * `import.meta.glob` مقصود: إن حُذف مجلد الوحدة تصبح المجموعة فارغة، فلا
+ * يكسر البناء ولا يتوقف التطبيق. العلم VITE_AANI_NOTIFICATION_DIAGNOSTICS
+ * يُعطّلها كاملة، والصلاحية تُحسم في الخادم داخل الصفحة نفسها.
+ */
+const NOTIFICATION_DIAGNOSTICS_PAGE = '/src/modules/notification-diagnostics/NotificationDiagnosticsPage.tsx';
+const notificationDiagnosticsPages = import.meta.glob('/src/modules/notification-diagnostics/NotificationDiagnosticsPage.tsx');
+
+function NotificationDiagnosticsRoute() {
+  const [Page, setPage] = useState<ComponentType | null>(null);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    const load = notificationDiagnosticsPages[NOTIFICATION_DIAGNOSTICS_PAGE];
+    if (!load) {
+      setMissing(true);
+      return;
+    }
+    let cancelled = false;
+    void load()
+      .then(module => {
+        if (cancelled) return;
+        const loaded = (module as { default?: ComponentType }).default;
+        if (loaded) setPage(() => loaded);
+        else setMissing(true);
+      })
+      .catch(() => {
+        if (!cancelled) setMissing(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  if (missing) return null;
+  if (!Page) {
+    return <div className="loading-screen"><div className="loading-brand">آني Aani</div></div>;
+  }
+  return <Page />;
 }
 
 function App() {
@@ -305,6 +346,7 @@ function App() {
                 )}
               </Route>
               <Route path="/admin/sandbox"><AdminSandbox key={user.id} /></Route>
+              <Route path="/admin/notification-diagnostics"><NotificationDiagnosticsRoute /></Route>
               <Route path="/settings/account"><AccountSettingsPage /></Route>
               <Route path="/profile">
                 {() => (
