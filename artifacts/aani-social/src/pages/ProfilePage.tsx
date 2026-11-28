@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban, Briefcase, Cake, Camera, Check, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Flag, Lock, MapPin, MessageCircle, Play, X } from 'lucide-react';
+import { Ban, Briefcase, Cake, Camera, Check, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Flag, Lock, MapPin, MessageCircle, Play, ShieldCheck, X } from 'lucide-react';
 import { Link, useLocation } from 'wouter';
 import { toast } from 'sonner';
 import FollowButton from '@/components/FollowButton';
@@ -23,6 +23,7 @@ import HighlightCoverCropper from '@/components/HighlightCoverCropper';
 import UserIdentity from '@/components/UserIdentity';
 import { ProfileHighlightStoryStrip, ProfileHighlightsRow, ProfileMediaGrid, type ReorderBinding } from '@/components/profile/ProfileContentPreview';
 import { usePosts } from '@/hooks/usePosts';
+import { useAdminPanel } from '@/features/admin-panel/hooks/useAdminPanel';
 import { useModalBodyScrollLock } from '@/hooks/useModalBodyScrollLock';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
 import { supabase, supabaseConfigured, storageBucket } from '@/lib/supabase';
@@ -492,6 +493,9 @@ export default function ProfilePage({
 }) {
   const activeUserId = targetUserId || currentUserId;
   const own = activeUserId === currentUserId;
+  // حالة الدخول الإداري تُحلّ خادمياً (fail-closed) لإظهار خيار «الإدارة» فقط
+  // للحسابات الإدارية المعتمدة. إخفاء الزر ليس حماية؛ الخادم يتحقق عند الفتح.
+  const adminPanel = useAdminPanel();
   // حالة المشاهدة من نفس مصدر شريط القصص (localStorage + حدثه) بلا حالة موازية.
   const seenStoryIds = useSeenStoryIds(currentUserId);
 
@@ -2723,6 +2727,20 @@ export default function ProfilePage({
             <div key={settingsScreen} className="profile-settings-list">
               {settingsScreen === 'home' ? (
                 <>
+                  {own && adminPanel.canAccessPanel && (
+                    <Link
+                      href="/admin/panel"
+                      onClick={closeSettingsOverlay}
+                      className="profile-settings-row mb-2 flex w-full items-center justify-between gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-right text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700"
+                      style={{ backgroundColor: '#059669', color: '#ffffff' }}
+                    >
+                      <span className="flex items-center gap-2">
+                        <ShieldCheck size={18} aria-hidden="true" />
+                        <span>الإدارة</span>
+                      </span>
+                      <ChevronLeft size={18} aria-hidden="true" />
+                    </Link>
+                  )}
                   <p className="profile-settings-section-title">الحساب والخصوصية</p>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={startProfileEditing}>
                     <span>تعديل الملف الشخصي</span>

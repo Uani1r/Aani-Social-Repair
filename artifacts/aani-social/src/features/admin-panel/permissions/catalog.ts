@@ -1,0 +1,165 @@
+/**
+ * كتالوج صلاحيات لوحة الإدارة — المصدر المعتمد لهذه المهمة.
+ *
+ * هذا الملف منطق خالص (Pure): لا Supabase، لا DOM، لا user_metadata. يحدّد
+ * الأدوار والصلاحيات الدقيقة القابلة للتوسعة، ويُستخدم في الواجهة لإخفاء
+ * الأقسام غير ذات الصلة فقط. كل عملية حساسة تُعاد التحقق منها خادمياً عبر
+ * دوال RPC مؤمنة (security-definer) تستمد الهوية من auth.uid() حصراً.
+ *
+ * التوزيع المعتمد (يُفرض خادمياً من جدول aani_admin_accounts):
+ *   - الحساب المالي الحصري (anilaw2000@gmail.com): صلاحيات الخزينة والأموال فقط.
+ *     ممنوع من كل وظائف الإدارة المجتمعية.
+ *   - الحسابان الإداريان (ani.mohammed2000@gmail.com و ilawyerm.a.a@gmail.com):
+ *     الإدارة والتشغيل الكاملان، باستثناء الصلاحيات المالية والخزينة.
+ *   - أي حساب رسمي/رابع: حساب عادي موثّق، لا صلاحيات إدارية ولا مالية.
+ *
+ * تسلسل الصلاحية: financial و admin نطاقان منفصلان لا يتقاطعان. لا دور يملك
+ * النطاقين معاً. (الحساب المالي لا يدخل لوحة الإدارة، والحسابان الإداريان
+ * لا يريان القسم المالي.)
+ */
+
+/** نطاقا الصلاحية الوحيدان في هذه اللوحة. */
+export type AdminCapability = 'financial' | 'admin';
+
+/** الأدوار المحلولة خادمياً (aani_admin_actor().capability). */
+export type AdminRole = AdminCapability | 'none';
+
+export type AdminPermissionKey =
+  // ——— النطاق المالي (الحساب المالي الحصري فقط) ———
+  | 'financial.balance.read'
+  | 'financial.payments.read'
+  | 'financial.transfers.write'
+  | 'financial.withdrawals.manage'
+  | 'financial.records.read'
+  // ——— النطاق الإداري/المجتمعي (الحسابان الإداريان فقط) ———
+  | 'admin.users.manage'
+  | 'admin.users.suspend'
+  | 'admin.users.delete'
+  | 'admin.content.moderate'
+  | 'admin.posts.recommend'
+  | 'admin.reports.review'
+  | 'admin.messages.review'
+  | 'admin.roles.delegate'
+  | 'admin.system.diagnostics'
+  | 'admin.audit.read';
+
+export interface AdminPermissionDefinition {
+  key: AdminPermissionKey;
+  label: string;
+  description: string;
+  /** النطاق الذي يملك هذه الصلاحية افتراضياً. */
+  capability: AdminCapability;
+  /** حساسة تتطلب سجلاً تدقيقياً أعلى (مثل مراجعة الرسائل). */
+  sensitive?: boolean;
+}
+
+export const ADMIN_PERMISSIONS: ReadonlyArray<AdminPermissionDefinition> = Object.freeze([
+  // النطاق المالي
+  { key: 'financial.balance.read', label: 'قراءة الأرصدة', description: 'الاطلاع على أرصدة المستخدمين والخزينة.', capability: 'financial' },
+  { key: 'financial.payments.read', label: 'قراءة المدفوعات', description: 'الاطلاع على المدفوعات وأعلى الحزم.', capability: 'financial' },
+  { key: 'financial.transfers.write', label: 'التحويلات المالية', description: 'تنفيذ التحويلات المالية وعمليات الخزينة.', capability: 'financial' },
+  { key: 'financial.withdrawals.manage', label: 'طلبات السحب', description: 'مراجعة واعتماد طلبات السحب.', capability: 'financial' },
+  { key: 'financial.records.read', label: 'السجلات المالية', description: 'الاطلاع على السجلات المالية والتدقيق المالي.', capability: 'financial' },
+  // النطاق الإداري
+  { key: 'admin.users.manage', label: 'إدارة الحسابات والمستخدمين', description: 'عرض وإدارة الحسابات والمستخدمين.', capability: 'admin' },
+  { key: 'admin.users.suspend', label: 'التعطيل والحذف والطعون', description: 'تعطيل الحسابات مؤقتاً/ دائماً ومراجعة الطعون.', capability: 'admin', sensitive: true },
+  { key: 'admin.users.delete', label: 'الحذف النهائي الآمن', description: 'حذف الحسابات وفق سياسة احتفاظ آمنة.', capability: 'admin', sensitive: true },
+  { key: 'admin.content.moderate', label: 'إدارة المحتوى', description: 'إدارة المنشورات والقصص والتعليقات وحذف المخالف.', capability: 'admin' },
+  { key: 'admin.posts.recommend', label: 'توصية المنشورات وترويجها', description: 'توصية المنشورات وترويجها وترتيب أولويتها.', capability: 'admin' },
+  { key: 'admin.reports.review', label: 'البلاغات والمراجعة القانونية', description: 'مراجعة البلاغات الرسمية وحلّها.', capability: 'admin' },
+  { key: 'admin.messages.review', label: 'مراجعة الرسائل المصرح بها', description: 'الاطلاع على الرسائل فقط بمرجع قانوني/بلاغ موثّق.', capability: 'admin', sensitive: true },
+  { key: 'admin.roles.delegate', label: 'إدارة الأدوار والصلاحيات', description: 'منح/سحب صلاحيات مفوّضة مضبوطة.', capability: 'admin', sensitive: true },
+  { key: 'admin.system.diagnostics', label: 'أدوات فحص النظام والإشعارات', description: 'مراقبة الإشعارات وتشخيص النظام.', capability: 'admin' },
+  { key: 'admin.audit.read', label: 'سجلات التدقيق', description: 'الاطلاع على سجل التدقيق الإداري.', capability: 'admin', sensitive: true },
+] as ReadonlyArray<AdminPermissionDefinition>);
+
+export const ADMIN_PERMISSION_BY_KEY: ReadonlyMap<AdminPermissionKey, AdminPermissionDefinition> =
+  new Map(ADMIN_PERMISSIONS.map((p) => [p.key, p]));
+
+/** الصلاحيات المالية المحظورة صراحة على الحسابات الإدارية. */
+export const ADMIN_FINANCIAL_ONLY_PERMISSIONS: ReadonlySet<AdminPermissionKey> = new Set(
+  ADMIN_PERMISSIONS.filter((p) => p.capability === 'financial').map((p) => p.key),
+);
+
+/** الصلاحيات المجتمعية المحظورة صراحة على الحساب المالي. */
+export const ADMIN_COMMUNITY_ONLY_PERMISSIONS: ReadonlySet<AdminPermissionKey> = new Set(
+  ADMIN_PERMISSIONS.filter((p) => p.capability === 'admin').map((p) => p.key),
+);
+
+/** الصلاحيات القابلة للتفويض (لا تُفوّض المالية ولا إدارة الأدوار). */
+export const ADMIN_DELEGABLE_PERMISSIONS: ReadonlySet<AdminPermissionKey> = new Set(
+  ADMIN_PERMISSIONS.filter(
+    (p) => p.capability === 'admin' && p.key !== 'admin.roles.delegate',
+  ).map((p) => p.key),
+);
+
+/** هل النطاق مالي؟ */
+export function adminIsFinancialCapability(role: AdminRole): boolean {
+  return role === 'financial';
+}
+
+/** هل النطاق إداري؟ */
+export function adminIsAdminCapability(role: AdminRole): boolean {
+  return role === 'admin';
+}
+
+/** هل الدور مؤهل لدخول لوحة الإدارة (الإدارية)؟ */
+export function adminCanAccessPanel(role: AdminRole): boolean {
+  return role === 'admin';
+}
+
+/** الصلاحيات الافتراضية لنطاق معيّن (قبل أي تفويض). */
+export function adminDefaultPermissions(role: AdminRole): ReadonlySet<AdminPermissionKey> {
+  const granted = new Set<AdminPermissionKey>();
+  if (role === 'none') return granted;
+  for (const def of ADMIN_PERMISSIONS) {
+    if (def.capability === role) granted.add(def.key);
+  }
+  return granted;
+}
+
+/** التحقق من أن دوراً يملك صلاحية افتراضياً (منطق خالص). */
+export function adminHasPermission(role: AdminRole, key: AdminPermissionKey): boolean {
+  const def = ADMIN_PERMISSION_BY_KEY.get(key);
+  if (!def) return false;
+  if (role === 'none') return false;
+  return def.capability === role;
+}
+
+/** هل الصلاحية مقفلة على نطاقها (لا تُمنح لدور النطاق الآخر أبداً)؟ */
+export function adminIsPermissionLockedToCapability(
+  role: AdminRole,
+  key: AdminPermissionKey,
+): boolean {
+  const def = ADMIN_PERMISSION_BY_KEY.get(key);
+  if (!def || role === 'none') return true;
+  return def.capability !== role;
+}
+
+/** هل الصلاحية قابلة للتفويض أصلاً؟ */
+export function adminIsDelegable(key: AdminPermissionKey): boolean {
+  return ADMIN_DELEGABLE_PERMISSIONS.has(key);
+}
+
+/** هل يجوز لمفوّض أن يمنح صلاحية (لا تفويض للمالية ولا لإدارة الأدوار)؟ */
+export function adminCanDelegatePermission(
+  delegatorRole: AdminRole,
+  targetRole: AdminRole,
+  key: AdminPermissionKey,
+): { allowed: boolean; reason?: string } {
+  if (delegatorRole !== 'admin') {
+    return { allowed: false, reason: 'التفويض محصور في الحسابات الإدارية فقط.' };
+  }
+  if (!adminIsDelegable(key)) {
+    return { allowed: false, reason: 'هذه الصلاحية غير قابلة للتفويض (مالية أو إدارة أدوار).' };
+  }
+  // لا يمكن منح صلاحية لمستخدم لا يملك النطاق الإداري أصلاً.
+  if (targetRole !== 'admin') {
+    return { allowed: false, reason: 'لا يمكن منح صلاحيات إدارية لغير الحسابات الإدارية.' };
+  }
+  // المفوّض لا يمنح ما لا يملكه (الحد الأعلى للمفوّض).
+  if (!adminHasPermission(delegatorRole, key)) {
+    return { allowed: false, reason: 'المفوّض لا يملك هذه الصلاحية ليمنحها.' };
+  }
+  return { allowed: true };
+}
