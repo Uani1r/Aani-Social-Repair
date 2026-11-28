@@ -12,18 +12,20 @@
 | 1 | `src/App.tsx` | كتلة `import.meta.glob` + مكوّن `NotificationDiagnosticsRoute` + `<Route path="/admin/notification-diagnostics">` | مسار الصفحة. `import.meta.glob` يعني أن حذف المجلد لا يُفشل البناء: المجموعة تصبح فارغة ويُعرض «الأداة غير موجودة». |
 | 2 | `src/pages/AdminSandbox.tsx` | رابط `<a href="/admin/notification-diagnostics">` داخل ترويسة لوحة الإدارة | الوصول إلى الصفحة من لوحة الإدارة. |
 | 3 | `package.json` (سكربت `test:unit`) | مسار `./src/modules/notification-diagnostics/diagnostics.test.ts` | تشغيل اختبارات الأداة في CI. |
-| 4 | `.env.example` و`Dockerfile` و`render.yaml` | سطر `VITE_AANI_NOTIFICATION_DIAGNOSTICS` (false افتراضياً) | توثيق العلم وتمريره إلى بناء Vite الفعلي. |
+| 4 | `.env.example` و`Dockerfile` و`render.yaml` | سطر `VITE_AANI_NOTIFICATION_DIAGNOSTICS` (false افتراضياً) | يمنع تحميل الوحدة وتشغيلها من التطبيق حين يُعطَّل، ولا يمنع إنشاء ملفها المنفصل في البناء. ليس وسيلة حماية: الحماية تحقق مسؤول في الخادم. |
 | 5 | `public/firebase-messaging-sw.js` | كتلة محروسة واحدة + تسجيل الاستقبال والعرض والضغط، وحقل `diag_id` داخل `data` الإشعار | تسجيل وصول Push وعرض الإشعار والضغط عليه داخل IndexedDB، وربط الضغط بالتشغيل الصحيح. تعمل فقط عند وجود `data.diag_id`، وأي إشعار عادي لا يمرّ بها. كل كتابة تُنتظر مع وعد معالجة الحدث. |
 | 6 | `.github/workflows/ci.yml` | خطوة `Unit tests @workspace/aani-social (notification diagnostics)` | تشغيل اختبارات الوحدة في CI (قائمة CI يدوية، لا تقرأ `test:unit`). |
 | 7 | `src/modules/notification-diagnostics/edge/notification-diagnostics-test.ts` | مصدر دالة Edge اختيارية **غير منشورة**، ومستثنى من `tsc` في `tsconfig.json` | اختبار Push حقيقي إلى جهاز المسؤول المصرح به. لا تعمل ما دامت غير منشورة، وتظهر الحالة `UNSUPPORTED`. |
-| 6 | موارد Supabase في `sql/notification_diagnostics.sql` | جدولان + جدول سماح + 4 دوال | غير مطبّقة. الأداة تعمل بدونها (قراءة `device_tokens` عبر RLS + حفظ محلي). |
-| 7 | دالة Edge اختيارية `notification-diagnostics-test` | غير منشورة | لاختبار Push حقيقي. إن لم تُنشر تظهر الحالة `UNSUPPORTED` بصراحة. |
+| 8 | موارد Supabase في `sql/notification_diagnostics.sql` | 3 جداول (`notification_diagnostic_admins` و`_runs` و`_events`) + 5 دوال + سياسات RLS، ومنها تصحيح صلاحيات تنفيذ الدوال (ACL) | **مطبَّقة بالفعل على مشروع الإنتاج `ani-social`**. هي مصدر قراءة المهام والجدولة وحفظ التقارير مركزياً، وحذفها قرار مستقل بعد مراجعة (القسم 3.7). |
 
 ## 2. التعطيل الفوري بلا حذف
 
 أزل قيمة `VITE_AANI_NOTIFICATION_DIAGNOSTICS` (أو اجعلها `false`) وأعد النشر:
 
-- الصفحة تُصبح `null` ولا تُحمّل أي شيء.
+- الصفحة تُعيد `null`: لا يُحمّل التطبيق الوحدة ولا يشغّلها، ولا تبدأ أي قراءة
+  أو كتابة تشخيصية. وهذا **لا يمنع** البناء من إنشاء ملفها المنفصل
+  (`NotificationDiagnosticsPage`، نحو 79 KB): التعطيل يمنع التحميل والتشغيل لا
+  التضمين، والعلم ليس وسيلة حماية.
 - لا يُشغَّل أي فحص ولا أي كتابة في IndexedDB.
 - كتلة عامل الخدمة تبقى خاملة تماماً: كل الإشعارات العادية بلا `data.diag_id`،
   فلا تُنفَّذ أي قراءة أو كتابة تشخيصية.
@@ -95,9 +97,15 @@ VITE_AANI_NOTIFICATION_DIAGNOSTICS=false` وتمريره في `ENV` من `Docker
 ولا أي مرجع لـ`diag_id`، مع بقاء `icon` و`tag` و`renotify: false` و`takeOnce`
 كما هي (تلك من تغييرات الإشعارات الأساسية، لا من الأداة).
 
-### 3.7 موارد Supabase (إن طُبِّق ملف SQL)
+### 3.7 موارد Supabase (مطبَّقة على الإنتاج — الحذف قرار مستقل بعد مراجعة)
 
-نفّذ على مشروع قاعدة البيانات، بعد مراجعة:
+هذه الموارد **مطبَّقة بالفعل** على مشروع الإنتاج `ani-social`: الجداول الثلاثة
+`notification_diagnostic_admins` و`notification_diagnostic_runs` و
+`notification_diagnostic_events`، والدوال الخمس، وسياسات RLS، **ومنها تصحيح
+صلاحيات تنفيذ الدوال (ACL)**. هي مصدر قراءة Outbox والجدولة وحفظ التقارير
+مركزياً، فلا بديل خادمي آخر لها اليوم.
+
+حذفها هو آخر خطوة في إزالة الأداة، وبعد مراجعة مستقلة فقط:
 
 ```sql
 drop function if exists public.aani_notification_diagnostics_prune(integer);
@@ -110,8 +118,10 @@ drop table if exists public.notification_diagnostic_runs;
 drop table if exists public.notification_diagnostic_admins;
 ```
 
-هذه الكائنات كلها مسبوقة بـ`notification_diagnostic_` ولا يستبدل أي منها أو
-يعدّل جدولاً أو دالة أو سياسة قائمة.
+بعد حذفها تعود قراءة Outbox والجدولة إلى `UNSUPPORTED` في الواجهة، وتبقى
+`device_tokens` تُقرأ بجلسة المستخدم. هذه الكائنات كلها مسبوقة
+بـ`notification_diagnostic_` ولا يستبدل أي منها أو يعدّل جدولاً أو دالة أو سياسة
+قائمة في نظام الإشعارات الأساسي.
 
 ### 3.8 دالة Edge الاختيارية
 
