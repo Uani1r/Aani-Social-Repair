@@ -146,6 +146,10 @@ select
   'photo', 'feed', 'public', 'https://example.test/p-' || g || '.jpg'
 from generate_series(1, 10) as g;
 
+-- القارئ يتابع المؤلّف (مصدر المتابعات يملأ مرشحي الخلاصة).
+insert into public.follows (follower_id, following_id)
+values ('00000000-0000-4000-8000-0000000000ff', '00000000-0000-4000-8000-0000000000aa');
+
 -- 6) المستخدم العادي يقرأ الخلاصة (لا خطأ RLS/permission بعد إضافة جدول التوصيات)
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000000ff', false);
@@ -208,47 +212,68 @@ end $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
--- 9) التوصية الفعّالة تظهر إشارتها، ولا تضيف مشاهدات/إعجابات
-set role authenticated;
-select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000000ff', false);
+-- 9) التوصية الفعّالة: إشارة الأولوية = 80، ولا تضيف مشاهدات/إعجابات،
+--    وتؤثر في الترتيب فعلياً (مقارنة حتمية مع/بدون توصية).
 do $$
-declare v_imp int; v_likes int; v_rank int;
+declare v_prio int; v_imp int; v_likes int;
 begin
+  -- الدالة المساعدة (نفسها التي تستخدمها الخلاصة) تُعيد الأولوية الفعّالة.
+  select public.aani_admin_recommendation_priority('00000000-0000-4000-8000-000000000001') into v_prio;
+  if v_prio <> 80 then
+    raise exception 'ASSERT: active recommendation priority must be 80, got %', v_prio;
+  end if;
+  -- لا انطباعات/إعجابات وهمية للقارئ.
   select count(*) into v_imp from public.post_impressions where user_id = '00000000-0000-4000-8000-0000000000ff';
   select count(*) into v_likes from public.likes where user_id = '00000000-0000-4000-8000-0000000000ff';
-  -- التوصية لا تضيف انطباعات/إعجابات.
   if v_imp <> 0 or v_likes <> 0 then
     raise exception 'ASSERT: recommendation added fake impressions/likes (imp=%, likes=%)', v_imp, v_likes;
   end if;
-  -- المنشور الموصى به يظهر ضمن الخلاصة.
-  select rank_position into v_rank from public.get_personalized_feed(20, 80)
+end $$;
+
+-- ترتيب حتمي: المنشور الموصى به (priority 80) يسبق منشوراً غير موصى به
+-- له نفس خصائص الظهور الطبيعي (نفس المؤلّف، لا انطباعات، ترتيب relevance متقارب).
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000000ff', false);
+do $$
+declare v_rank_rec int; v_rank_plain int;
+begin
+  select rank_position into v_rank_rec from public.get_personalized_feed(40, 80)
     where post_id = '00000000-0000-4000-8000-000000000001';
-  if v_rank is null then
-    raise exception 'ASSERT: recommended post not present in feed';
+  select rank_position into v_rank_plain from public.get_personalized_feed(40, 80)
+    where post_id = '00000000-0000-4000-8000-000000000002';
+  if v_rank_rec is null or v_rank_plain is null then
+    raise exception 'ASSERT: both posts must be present in feed (rec=%, plain=%)', v_rank_rec, v_rank_plain;
+  end if;
+  -- التوصية (priority 80) ترفع المنشور فوق المنشور غير الموصى به.
+  if v_rank_rec >= v_rank_plain then
+    raise exception 'ASSERT: recommended post (%) must rank before plain post (%)', v_rank_rec, v_rank_plain;
   end if;
 end $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
--- 10) التوصية المنتهية (promoted_until < now) لا تؤثر: نحدّثها لتكون منتهية
-set role authenticated;
-select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', false);
-do $$
-begin
-  update public.aani_admin_post_recommendations
-    set promoted_until = now() - interval '1 hour'
-    where post_id = '00000000-0000-4000-8000-000000000001';
-end $$;
-reset role;
-select set_config('request.jwt.claim.sub', '', false);
+-- 10) التوصية المنتهية (promoted_until < now) لا تؤثر: نعدّلها كـ superuser
+--     (لا نمنح المستخدم صلاحية تعديل الجدول). الأولوية تصبح 0.
+update public.aani_admin_post_recommendations
+  set promoted_until = now() - interval '1 hour'
+  where post_id = '00000000-0000-4000-8000-000000000001';
 
+do $$
+declare v_prio int;
+begin
+  select public.aani_admin_recommendation_priority('00000000-0000-4000-8000-000000000001') into v_prio;
+  if v_prio <> 0 then
+    raise exception 'ASSERT: expired recommendation priority must be 0, got %', v_prio;
+  end if;
+end $$;
+
+-- المنشور ما زال في الخلاصة (ترتيب طبيعي) رغم انتهاء التوصية.
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000000ff', false);
 do $$
 declare v_rank int;
 begin
-  -- المنشور ما زال في الخلاصة (ترتيب طبيعي) لكن إشارة التوصية انتهت.
-  select rank_position into v_rank from public.get_personalized_feed(20, 80)
+  select rank_position into v_rank from public.get_personalized_feed(40, 80)
     where post_id = '00000000-0000-4000-8000-000000000001';
   if v_rank is null then
     raise exception 'ASSERT: post disappeared from feed after recommendation expiry (should keep natural order)';
@@ -257,7 +282,7 @@ end $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
--- 11) الإلغاء (state=removed) يزيل الأثر فوراً
+-- 11) الإلغاء (state=removed) يزيل الأثر فوراً: الأولوية 0.
 set role authenticated;
 select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', false);
 do $$
@@ -268,13 +293,32 @@ reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
 do $$
-declare v_state text;
+declare v_state text; v_prio int;
 begin
   select state into v_state from public.aani_admin_post_recommendations
     where post_id = '00000000-0000-4000-8000-000000000001';
   if v_state is distinct from 'removed' then
     raise exception 'ASSERT: unrecommend did not set state=removed, got %', v_state;
   end if;
+  select public.aani_admin_recommendation_priority('00000000-0000-4000-8000-000000000001') into v_prio;
+  if v_prio <> 0 then
+    raise exception 'ASSERT: removed recommendation priority must be 0, got %', v_prio;
+  end if;
 end $$;
+
+-- 12) المستخدم العادي لا يقرأ جدول التوصيات مباشرة (RLS/GRANT) — تحقق نهائي.
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000000ff', false);
+do $$
+begin
+  begin
+    perform set_config('aani_probe2', (select count(*)::text from public.aani_admin_post_recommendations), false);
+    raise exception 'ASSERT: normal user read recommendations table directly';
+  exception
+    when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
 
 \echo 'FEED RECOMMENDATION INTEGRATION TESTS PASSED'

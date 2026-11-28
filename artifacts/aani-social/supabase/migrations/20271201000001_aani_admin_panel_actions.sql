@@ -543,10 +543,6 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
-declare
-  v_id uuid;
-  v_exp timestamptz;
-  v_msg public.messages;
 begin
   perform public._aani_admin_require('admin.messages.review');
 
@@ -563,43 +559,26 @@ begin
     raise exception 'duration must be 1..72 hours' using errcode = '22023';
   end if;
 
-  -- يجب أن تكون الرسالة المرجعية موجودة فعلاً في public.messages، وأن يكون
-  -- طرفاها مطابقين للطرفين المحددين في الطلب (نطاق الرسالة المفوّضة).
-  if p_message_ref is null then
-    raise exception 'message reference required' using errcode = '22023';
-  end if;
-  select * into v_msg from public.messages where id = p_message_ref::uuid;
-  if not found then
-    raise exception 'referenced message not found' using errcode = 'P0002';
-  end if;
-  if not (
-    (v_msg.sender_id = p_user_a and v_msg.recipient_id = p_user_b) or
-    (v_msg.sender_id = p_user_b and v_msg.recipient_id = p_user_a)
-  ) then
-    raise exception 'message participants do not match request' using errcode = '42501';
-  end if;
-
-  v_exp := now() + make_interval(hours => p_duration_hours);
-
-  insert into public.aani_admin_message_review_grants
-    (admin_id, conversation_id, user_a, user_b, message_ref, legal_ref, reason, expires_at)
-  values (auth.uid(), null, p_user_a, p_user_b, p_message_ref, p_legal_ref, p_reason, v_exp)
-  returning id into v_id;
-
-  -- يُسجَّل فتح المنحة (المحتوى لا يُسجَّل) كنتيجة granted.
+  -- معطّل إلى حين وجود مصدر خادمي معتمد للبلاغات/الطلبات القانونية. لا تُنشأ
+  -- أي منحة، ولا يُفتح أي محتوى. يُسجَّل رفض الوصول (دون نص الرسائل).
   insert into public.aani_admin_message_review_log
     (grant_id, admin_id, conversation_id, message_ref, legal_ref, access_result)
-  values (v_id, auth.uid(), null, p_message_ref, p_legal_ref, 'granted');
+  values (null, auth.uid(), null, p_message_ref, coalesce(p_legal_ref, ''), 'denied');
 
-  perform public._aani_admin_write_audit('message_review_open', 'message', p_message_ref::uuid, p_reason, 'ok', 'legal_ref', p_legal_ref, true);
+  perform public._aani_admin_write_audit(
+    'message_review_open_blocked', 'message',
+    case when p_message_ref is null then null else p_message_ref::uuid end,
+    coalesce(p_reason, ''), 'error', 'legal_ref', coalesce(p_legal_ref, ''), true);
 
-  return jsonb_build_object('ok', true, 'grant_id', v_id, 'expires_at', v_exp, 'user_a', p_user_a, 'user_b', p_user_b, 'message_ref', p_message_ref);
+  return jsonb_build_object(
+    'ok', false,
+    'error', 'مراجعة الرسائل معطّلة إلى حين وجود مصدر خادمي معتمد للبلاغات/الطلبات القانونية.'
+  );
 end;
 $$;
 
--- جلب الرسالة المفوّضة فقط (أقل نطاق ممكن) داخل منحة نشطة.
--- يسجّل كل وصول، ولا يسجّل نص الرسائل في أي سجل. عند الرفض يُعيد نتيجة
--- رفض صريحة (لا استثناء) حتى يبقى سجل الرفض محفوظاً دون تراجع المعاملة.
+-- جلب الرسالة المفوّضة: معطّل كلياً (لا محتوى) حتى وجود مصدر قانوني معتمد.
+-- يسجّل محاولة الوصول المرفوضة دون نص الرسائل، ويعيد نتيجة رفض منظمة.
 create or replace function public.aani_admin_message_review_fetch(
   p_grant_id uuid
 )
@@ -611,50 +590,24 @@ set search_path = ''
 as $$
 declare
   v_g public.aani_admin_message_review_grants;
-  v_msg public.messages;
 begin
   perform public._aani_admin_require('admin.messages.review');
 
   select * into v_g from public.aani_admin_message_review_grants where id = p_grant_id;
-  if not found then
-    insert into public.aani_admin_message_review_log
-      (grant_id, admin_id, conversation_id, message_ref, legal_ref, access_result)
-    values (null, auth.uid(), null, null, '', 'denied');
-    return jsonb_build_object('ok', false, 'result', 'denied', 'reason', 'grant not found');
-  end if;
 
-  -- المنحة نشطة فقط (غير ملغاة، غير منتهية، وتملكها هذه الجلسة).
-  if v_g.admin_id <> auth.uid() or v_g.revoked_at is not null or v_g.expires_at <= now() then
-    insert into public.aani_admin_message_review_log
-      (grant_id, admin_id, conversation_id, message_ref, legal_ref, access_result)
-    values (v_g.id, auth.uid(), null, v_g.message_ref, v_g.legal_ref, 'denied');
-    return jsonb_build_object('ok', false, 'result', 'denied', 'reason', 'grant not active');
-  end if;
-
-  -- تسجيل محاولة وصول ناجحة (دون نص الرسائل).
+  -- معطّل: لا يُعاد أي محتوى رسالة. يُسجَّل رفض الوصول (دون نص الرسالة).
   insert into public.aani_admin_message_review_log
     (grant_id, admin_id, conversation_id, message_ref, legal_ref, access_result)
-  values (v_g.id, auth.uid(), null, v_g.message_ref, v_g.legal_ref, 'granted');
-
-  -- النطاق = الرسالة المرجعية المفوّضة فقط، وفقط إذا طابقت طرفي المنحة.
-  select * into v_msg from public.messages where id = v_g.message_ref::uuid;
-  if not found or not (
-    (v_msg.sender_id = v_g.user_a and v_msg.recipient_id = v_g.user_b) or
-    (v_msg.sender_id = v_g.user_b and v_msg.recipient_id = v_g.user_a)
-  ) then
-    return jsonb_build_object('ok', false, 'result', 'denied', 'reason', 'message out of scope');
-  end if;
+  values (
+    case when v_g.id is null then null else v_g.id end,
+    auth.uid(), null,
+    case when v_g.id is null then null else v_g.message_ref end,
+    case when v_g.id is null then '' else v_g.legal_ref end,
+    'denied');
 
   return jsonb_build_object(
-    'ok', true,
-    'result', 'granted',
-    'message', jsonb_build_object(
-      'id', v_msg.id,
-      'sender_id', v_msg.sender_id,
-      'recipient_id', v_msg.recipient_id,
-      'content', v_msg.content,
-      'created_at', v_msg.created_at
-    )
+    'ok', false, 'result', 'denied',
+    'reason', 'مراجعة الرسائل معطّلة إلى حين وجود مصدر خادمي معتمد للبلاغات/الطلبات القانونية.'
   );
 end;
 $$;
@@ -677,12 +630,16 @@ begin
     raise exception 'grant not found' using errcode = 'P0002';
   end if;
 
-  -- التحقق من ملكية المنحة قبل إغلاقها.
+  -- التحقق من ملكية المنحة قبل أي تغيير. عند عدم الملكية: نتيجة رفض منظمة
+  -- (لا استثناء) حتى يبقى سجل الرفض محفوظاً دون تراجع المعاملة.
   if v_g.admin_id <> auth.uid() then
     insert into public.aani_admin_message_review_log
       (grant_id, admin_id, conversation_id, message_ref, legal_ref, access_result)
     values (v_g.id, auth.uid(), null, v_g.message_ref, v_g.legal_ref, 'denied');
-    raise exception 'grant not owned by current session' using errcode = '42501';
+    return jsonb_build_object(
+      'ok', false, 'result', 'denied',
+      'reason', 'المنحة لا تملكها هذه الجلسة'
+    );
   end if;
 
   update public.aani_admin_message_review_grants

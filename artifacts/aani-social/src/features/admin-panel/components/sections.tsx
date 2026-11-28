@@ -282,94 +282,16 @@ export function ReportsSection(_props: SectionProps) {
 // 6) مراجعة الرسائل المصرح بها (حساسة)
 // ————————————————————————————————————————————————
 export function MessageReviewSection(_props: SectionProps) {
-  const { busy, result, run } = useAction();
-  const [userA, setUserA] = useState('');
-  const [userB, setUserB] = useState('');
-  const [messageRef, setMessageRef] = useState('');
-  const [legalRef, setLegalRef] = useState('');
-  const [reason, setReason] = useState('');
-  const [hours, setHours] = useState('24');
-  const [grantId, setGrantId] = useState('');
-  const [message, setMessage] = useState<import('../types').AdminMessageReviewMessage | null>(null);
-  const [fetchError, setFetchError] = useState<string | null>(null);
   return (
     <Card2 title="مراجعة الرسائل المصرح بها" permission="admin.messages.review">
       <div className="space-y-3">
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-300">
-          إجراء حساس: لا يُفتح أي محتوى دون رسالة مرجعية حقيقية ومرجع بلاغ/طلب قانوني. النطاق = الرسالة المرجعية فقط. يُسجَّل من اطّلع ومتى والسبب، ولا يُسجَّل نص الرسائل. لا يُعدّ هذا ضمان امتثال قانوني دون مراجعة مختصة.
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="معرّف الطرف الأول">
-            <input className={inputCls} dir="ltr" value={userA} onChange={(e) => setUserA(e.target.value)} placeholder="user_a uuid" />
-          </Field>
-          <Field label="معرّف الطرف الثاني">
-            <input className={inputCls} dir="ltr" value={userB} onChange={(e) => setUserB(e.target.value)} placeholder="user_b uuid" />
-          </Field>
-        </div>
-        <Field label="معرّف الرسالة المرجعية (إلزامي)">
-          <input className={inputCls} dir="ltr" value={messageRef} onChange={(e) => setMessageRef(e.target.value)} placeholder="message uuid" />
-        </Field>
-        <Field label="مرجع البلاغ / الطلب القانوني (إلزامي)">
-          <input className={inputCls} value={legalRef} onChange={(e) => setLegalRef(e.target.value)} placeholder="رقم البلاغ أو مرجع الطلب" />
-        </Field>
-        <Field label="سبب المراجعة">
-          <input className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="السبب الموثّق" />
-        </Field>
-        <Field label="مدة الوصول (ساعات، 1..72)">
-          <input className={inputCls} dir="ltr" type="number" min={1} max={72} value={hours} onChange={(e) => setHours(e.target.value)} />
-        </Field>
-        <Button
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              const r = await rpc.messageReviewOpen({ userA, userB, messageRef, legalRef, reason, durationHours: Number(hours) });
-              if (r.ok && r.data && typeof r.data === 'object' && 'grant_id' in r.data) {
-                setGrantId(String((r.data as { grant_id: string }).grant_id));
-              }
-              return r;
-            })
-          }
-        >
-          فتح وصول مراجعة (محدّد المدة)
-        </Button>
-        <ResultLine result={result} />
-
-        {grantId && (
-          <div className="space-y-2 border-t border-[#2F3336] pt-3">
-            <p className="text-xs text-zinc-500" dir="ltr">grant: {grantId}</p>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() =>
-                  void (async () => {
-                    setFetchError(null);
-                    setMessage(null);
-                    const r = await rpc.messageReviewFetch({ grantId });
-                    if (r.ok) {
-                      if (r.data.ok) setMessage(r.data.message);
-                      else setFetchError(r.data.reason);
-                    } else {
-                      setFetchError(r.error);
-                    }
-                  })()
-                }
-              >
-                جلب الرسالة (داخل المنحة فقط)
-              </Button>
-              <Button variant="outline" disabled={busy} onClick={() => void run(() => rpc.messageReviewClose({ grantId }))}>
-                إغلاق الوصول
-              </Button>
-            </div>
-            {fetchError && <p className="text-sm text-red-400">مرفوض: {fetchError}</p>}
-            {message && (
-              <div className="rounded-xl border border-[#2F3336] bg-[#191919] p-2 text-right text-xs">
-                <span className="text-zinc-500" dir="ltr">{new Date(message.created_at).toLocaleString('ar')} · {message.sender_id.slice(0, 8)}</span>
-                <p className="text-white">{message.content}</p>
-              </div>
-            )}
-          </div>
-        )}
+        <p className="text-sm text-zinc-400">
+          لا يوجد مصدر خادمي معتمد للبلاغات/الطلبات القانونية يسمح بالتحقق من المرجع قبل فتح أي محتوى.
+        </p>
+        <Disabled label="مراجعة الرسائل (معطّلة إلى حين وجود مصدر قانوني خادمي معتمد)" />
+        <p className="text-xs text-zinc-500">
+          لا يُفتح أي محتوى رسالة، ولا تُنشأ أي منحة. تبقى محاولات الوصول المرفوضة مسجّلة في سجل التدقيق دون نص الرسائل. لا يُعدّ هذا ضمان امتثال قانوني دون مراجعة مختصة.
+        </p>
       </div>
     </Card2>
   );

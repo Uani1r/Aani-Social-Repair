@@ -55,10 +55,30 @@ begin
   if public.aani_admin_has_permission('admin.users.manage') then
     raise exception 'ASSERT: financial must NOT have admin.users.manage';
   end if;
+  -- المالي ممنوع من إدارة الأدوار والحسابات الإدارية (قديم + جديد).
+  if public.aani_has_permission('core.founder.roles.manage') then
+    raise exception 'ASSERT: financial must NOT manage roles (old)';
+  end if;
+  if public.aani_has_permission('core.accounts.write') then
+    raise exception 'ASSERT: financial must NOT write accounts (old)';
+  end if;
+  if public.aani_has_permission('core.admin.users.manage') then
+    raise exception 'ASSERT: financial must NOT have community admin (old)';
+  end if;
+  if public.aani_admin_has_permission('admin.roles.delegate') then
+    raise exception 'ASSERT: financial must NOT delegate roles (new)';
+  end if;
   -- يفشل في تعطيل مستخدم
   begin
     perform public.aani_admin_suspend_user('a0000000-0000-0000-0000-000000000004', 'x', null);
     raise exception 'ASSERT: financial suspended a user (should fail)';
+  exception
+    when insufficient_privilege then null;
+  end;
+  -- يفشل في منح/سحب صلاحية إدارية
+  begin
+    perform public.aani_admin_grant_permission('a0000000-0000-0000-0000-000000000003', 'admin.audit.read', 'x', null);
+    raise exception 'ASSERT: financial granted an admin permission (should fail)';
   exception
     when insufficient_privilege then null;
   end;
@@ -142,17 +162,55 @@ end
 $$;
 reset role;
 
+-- 5b) فرض التعطيل خادمياً: الحساب المعطّل ممنوع من العمليات الحساسة (posts/messages/comments)
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'usr', false);
+do $$
+begin
+  -- إنشاء منشور → مرفوض
+  begin
+    insert into public.posts (user_id, content) values ('a0000000-0000-0000-0000-000000000004', 'x');
+    raise exception 'ASSERT: suspended user created a post (should fail)';
+  exception
+    when insufficient_privilege then null;
+  end;
+  -- إرسال رسالة → مرفوض
+  begin
+    insert into public.messages (sender_id, recipient_id, content)
+    values ('a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005', 'x');
+    raise exception 'ASSERT: suspended user sent a message (should fail)';
+  exception
+    when insufficient_privilege then null;
+  end;
+  -- إنشاء تعليق → مرفوض
+  begin
+    insert into public.comments (user_id, content) values ('a0000000-0000-0000-0000-000000000004', 'x');
+    raise exception 'ASSERT: suspended user created a comment (should fail)';
+  exception
+    when insufficient_privilege then null;
+  end;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 5c) بعد إعادة التفعيل (نهاية الاختبار 6) يُسمح بالعمليات الحساسة مرة أخرى.
+-- (يُتحقق لاحقاً بعد reinstated؛ هنا نثبت أن التعطيل وحده هو سبب المنع.)
+
 -- 6) الطعن: المستخدم المعطّل يقدّم طعناً، والإداري يقبله فيُعاد التفعيل
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
 do $$
-declare v_susp uuid; v_appeal uuid; v_state text;
+declare v_susp uuid; v_appeal uuid; v_state text; v_my jsonb;
 begin
-  select id into v_susp from public.aani_admin_suspensions
-    where user_id = 'a0000000-0000-0000-0000-000000000004' and state = 'active'
-    order by start_at desc limit 1;
+  -- يقرأ حالة تعطيله عبر RPC الآمن (لا وصول مباشر للجدول).
+  v_my := public.aani_admin_my_suspension();
+  if (v_my->>'suspended')::boolean is not true then
+    raise exception 'ASSERT: expected suspended=true for the user';
+  end if;
+  v_susp := (v_my->'suspension'->>'id')::uuid;
   if v_susp is null then
-    raise exception 'ASSERT: expected an active suspension for the user';
+    raise exception 'ASSERT: expected an active suspension id';
   end if;
   v_appeal := (public.aani_admin_submit_appeal(v_susp, 'أطلب إعادة النظر', 'ملاحظات'))->>'appeal_id';
   if v_appeal is null then
@@ -168,19 +226,31 @@ select set_config('request.jwt.claim.sub', :'adm1', false);
 do $$
 declare v_appeal uuid; v_state text;
 begin
-  select id into v_appeal from public.aani_admin_appeals
+  -- يقرأ الطعون/التعطيلات عبر RPC آمن (لا وصول مباشر للجدول).
+  select id into v_appeal from public.aani_admin_list_appeals(100)
     where user_id = 'a0000000-0000-0000-0000-000000000004' and status = 'new'
     order by created_at desc limit 1;
   if v_appeal is null then
     raise exception 'ASSERT: expected a pending appeal';
   end if;
   perform public.aani_admin_review_appeal(v_appeal, 'accepted', 'مقبول');
-  select state into v_state from public.aani_admin_suspensions
+  select state into v_state from public.aani_admin_list_suspensions(100)
     where user_id = 'a0000000-0000-0000-0000-000000000004'
     order by start_at desc limit 1;
   if v_state is distinct from 'reinstated' then
     raise exception 'ASSERT: suspension must be reinstated after accepted appeal, got %', v_state;
   end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 6b) بعد إعادة التفعيل: الحساب لم يعد معطّلاً → العملية الحساسة مسموحة.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'usr', false);
+do $$
+begin
+  insert into public.posts (user_id, content) values ('a0000000-0000-0000-0000-000000000004', 'بعد إعادة التفعيل');
 end
 $$;
 reset role;
@@ -212,127 +282,134 @@ $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
--- 8) مراجعة الرسائل: رسالة مرجعية حقيقية + مرجع قانوني، وجلب داخل منحة نشطة فقط
+-- 8) مراجعة الرسائل معطّلة: لا منحة تُنشأ مهما كان المرجع (حتى نصي أو غير موجود)
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'adm1', false);
 do $$
-declare v_grant uuid; v_msg jsonb;
+declare v jsonb;
 begin
-  -- بلا رسالة مرجعية → مرفوض
-  begin
-    perform public.aani_admin_message_review_open(
-      'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005', null, 'CASE-1', 'سبب', 24);
-    raise exception 'ASSERT: message review without message ref allowed (should fail)';
-  exception
-    when others then
-      if sqlerrm like '%ASSERT%' then raise; end if;
-      null; -- رفض صحيح (رسالة مرجعية مطلوبة)
-  end;
-  -- بلا مرجع قانوني → مرفوض
-  begin
-    perform public.aani_admin_message_review_open(
-      'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
-      'b0000000-0000-0000-0000-000000000001', '', 'سبب', 24);
-    raise exception 'ASSERT: message review without legal ref allowed (should fail)';
-  exception
-    when others then
-      if sqlerrm like '%ASSERT%' then raise; end if;
-      null;
-  end;
-  -- رسالة مرجعية غير موجودة → مرفوض
-  begin
-    perform public.aani_admin_message_review_open(
-      'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
-      'c0000000-0000-0000-0000-000000000009', 'CASE-1', 'سبب', 24);
-    raise exception 'ASSERT: nonexistent message ref allowed (should fail)';
-  exception
-    when others then
-      if sqlerrm like '%ASSERT%' then raise; end if;
-      null;
-  end;
-  -- طرفان غير مطابقين للرسالة → مرفوض
-  begin
-    perform public.aani_admin_message_review_open(
-      'a0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000003',
-      'b0000000-0000-0000-0000-000000000001', 'CASE-1', 'سبب', 24);
-    raise exception 'ASSERT: mismatched participants allowed (should fail)';
-  exception
-    when others then
-      if sqlerrm like '%ASSERT%' then raise; end if;
-      null;
-  end;
-  -- مع رسالة مرجعية صحيحة ومرجع قانوني ينجح
-  v_grant := (public.aani_admin_message_review_open(
+  -- مرجع نصي اعتباطي (CASE-1) → معطّل، لا منحة.
+  v := public.aani_admin_message_review_open(
     'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
-    'b0000000-0000-0000-0000-000000000001', 'CASE-1', 'سبب', 24))->>'grant_id';
-  if v_grant is null then
-    raise exception 'ASSERT: grant not created';
+    'b0000000-0000-0000-0000-000000000001', 'CASE-1', 'سبب', 24);
+  if (v->>'ok')::boolean then
+    raise exception 'ASSERT: message review open returned ok=true (feature must be disabled)';
   end if;
-  -- جلب الرسالة المفوّضة ينجح
-  v_msg := public.aani_admin_message_review_fetch(v_grant::uuid);
-  if (v_msg->>'ok')::boolean is not true then
-    raise exception 'ASSERT: fetch within grant failed: %', v_msg;
-  end if;
-  if (v_msg->'message'->>'id') is distinct from 'b0000000-0000-0000-0000-000000000001' then
-    raise exception 'ASSERT: fetched message out of scope';
+  -- رسالة مرجعية غير موجودة → معطّل أيضاً.
+  v := public.aani_admin_message_review_open(
+    'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+    'c0000000-0000-0000-0000-000000000009', 'CASE-X', 'سبب', 24);
+  if (v->>'ok')::boolean then
+    raise exception 'ASSERT: message review open with nonexistent ref returned ok=true';
   end if;
 end
 $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
--- 8b) جلب الرسالة بعد إغلاق المنحة → نتيجة رفض صريحة (لا استثناء)، والسجل يبقى
-set role authenticated;
-select set_config('request.jwt.claim.sub', :'adm1', false);
+-- التحقق كـ superuser: لا منحة أُنشئت، ومحاولة الرفض سُجّلت (دون نص الرسائل).
 do $$
-declare v_grant uuid; v_msg jsonb; v_denied int;
+declare v_grants int; v_denied int;
 begin
-  select id into v_grant from public.aani_admin_message_review_grants order by granted_at desc limit 1;
-  perform public.aani_admin_message_review_close(v_grant);
-  v_msg := public.aani_admin_message_review_fetch(v_grant);
-  if (v_msg->>'ok')::boolean then
-    raise exception 'ASSERT: fetch after close allowed (should be denied)';
+  select count(*) into v_grants from public.aani_admin_message_review_grants;
+  if v_grants <> 0 then
+    raise exception 'ASSERT: a grant was created despite disabled feature (count=%)', v_grants;
   end if;
-  -- سجل الرفض يبقى محفوظاً بعد انتهاء المعاملة (لا تراجع).
   select count(*) into v_denied from public.aani_admin_message_review_log
-    where grant_id = v_grant and access_result = 'denied';
+    where admin_id = 'a0000000-0000-0000-0000-000000000002' and access_result = 'denied';
   if v_denied < 1 then
-    raise exception 'ASSERT: denied access log must persist after close';
+    raise exception 'ASSERT: denied open attempt must be logged';
+  end if;
+end
+$$;
+
+-- 8b) الجلب معطّل: لا محتوى، ونتيجة رفض منظمة، والسجل يبقى محفوظاً.
+-- (نزرع منحة مباشرة كـ superuser لاختبار الجلب/الإغلاق دون إنشاء عبر RPC.)
+insert into public.aani_admin_message_review_grants
+  (id, admin_id, conversation_id, user_a, user_b, message_ref, legal_ref, reason, expires_at)
+values
+  ('d0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002',
+   null, 'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+   'b0000000-0000-0000-0000-000000000001', 'CASE-1', 'سبب', now() + interval '24 hours');
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+declare v_msg jsonb;
+begin
+  v_msg := public.aani_admin_message_review_fetch('d0000000-0000-0000-0000-000000000001');
+  if (v_msg->>'ok')::boolean then
+    raise exception 'ASSERT: fetch returned content (feature must be disabled)';
+  end if;
+  if v_msg->'message' is not null then
+    raise exception 'ASSERT: fetch returned a message body';
   end if;
 end
 $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
--- 8c) مستخدم آخر لا يستطيع استخدام منحة لا يملكها → رفض
--- (منحة نشطة جديدة يفتحها adm1، ثم يحاول adm2 استخدامها.)
-set role authenticated;
-select set_config('request.jwt.claim.sub', :'adm1', false);
+-- التحقق كـ superuser: سجل الرفض محفوظ (لا تراجع).
 do $$
+declare v_denied int;
 begin
-  perform public.aani_admin_message_review_open(
-    'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
-    'b0000000-0000-0000-0000-000000000001', 'CASE-2', 'سبب', 24);
+  select count(*) into v_denied from public.aani_admin_message_review_log
+    where grant_id = 'd0000000-0000-0000-0000-000000000001' and access_result = 'denied';
+  if v_denied < 1 then
+    raise exception 'ASSERT: denied fetch log must persist';
+  end if;
 end
 $$;
-reset role;
-select set_config('request.jwt.claim.sub', '', false);
 
+-- 8c) مسؤول آخر لا يستطيع إغلاق منحة لا يملكها → نتيجة رفض منظمة تحفظ السجل.
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'adm2', false);
 do $$
-declare v_grant uuid; v_msg jsonb;
+declare v jsonb;
 begin
-  select id into v_grant from public.aani_admin_message_review_grants
-    where legal_ref = 'CASE-2' order by granted_at desc limit 1;
-  v_msg := public.aani_admin_message_review_fetch(v_grant);
-  if (v_msg->>'ok')::boolean then
-    raise exception 'ASSERT: another admin used a grant they do not own';
+  v := public.aani_admin_message_review_close('d0000000-0000-0000-0000-000000000001');
+  if (v->>'ok')::boolean then
+    raise exception 'ASSERT: another admin closed a grant they do not own';
   end if;
 end
 $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
+
+-- التحقق كـ superuser: المنحة لم تُغلق، وسجل الرفض محفوظ.
+do $$
+declare v_denied int; v_revoked timestamptz;
+begin
+  select revoked_at into v_revoked from public.aani_admin_message_review_grants
+    where id = 'd0000000-0000-0000-0000-000000000001';
+  if v_revoked is not null then
+    raise exception 'ASSERT: grant was revoked by a non-owner';
+  end if;
+  select count(*) into v_denied from public.aani_admin_message_review_log
+    where grant_id = 'd0000000-0000-0000-0000-000000000001' and access_result = 'denied';
+  if v_denied < 1 then
+    raise exception 'ASSERT: denied close attempt must persist';
+  end if;
+end
+$$;
+
+-- 8e) لا يُسجَّل نص الرسالة في أي سجل مراجعة أو تدقيق.
+do $$
+begin
+  if exists (
+    select 1 from public.aani_admin_message_review_log
+    where legal_ref like '%رسالة تجريبية%' or message_ref like '%رسالة تجريبية%'
+  ) then
+    raise exception 'ASSERT: message text leaked into review log';
+  end if;
+  if exists (
+    select 1 from public.aani_admin_audit_log
+    where reason like '%رسالة تجريبية%' or ref_id like '%رسالة تجريبية%'
+  ) then
+    raise exception 'ASSERT: message text leaked into audit log';
+  end if;
+end
+$$;
 
 -- 8d) المالي/العادي لا ينفّذ أي عملية مراجعة رسائل
 set role authenticated;

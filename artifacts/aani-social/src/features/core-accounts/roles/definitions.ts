@@ -51,8 +51,8 @@ export const CORE_PERMISSIONS: ReadonlyArray<CorePermissionDefinition> = Object.
   {
     key: 'core.accounts.write',
     label: 'تعديل الحسابات الأساسية',
-    description: 'تعديل بيانات الحسابات الأساسية (باستثناء دور المؤسس).',
-    allowedRoles: new Set(['founder']),
+    description: 'تعديل بيانات الحسابات الأساسية (معطّل — لا دور مسموح).',
+    allowedRoles: new Set([]),
   },
   {
     key: 'core.founder.financial.read',
@@ -69,8 +69,8 @@ export const CORE_PERMISSIONS: ReadonlyArray<CorePermissionDefinition> = Object.
   {
     key: 'core.founder.roles.manage',
     label: 'إدارة أدوار المؤسسين',
-    description: 'إضافة/إزالة المؤسسين من sandbox.founders (مؤسس فقط).',
-    allowedRoles: new Set(['founder']),
+    description: 'إضافة/إزالة المؤسسين من sandbox.founders (معطّل — لا دور مسموح).',
+    allowedRoles: new Set([]),
   },
   {
     key: 'core.admin.users.manage',
@@ -171,9 +171,9 @@ export function coreCanAccessFounderFinancial(role: CoreAccountRole): boolean {
   return role === 'founder';
 }
 
-/** هل الدور يستطيع إدارة الأدوار/جدولة المؤسسين؟ */
-export function coreCanManageRoles(role: CoreAccountRole): boolean {
-  return role === 'founder';
+/** هل الدور يستطيع إدارة الأدوار/جدولة المؤسسين؟ (معطّل — المالي لا يدير الأدوار). */
+export function coreCanManageRoles(_role: CoreAccountRole): boolean {
+  return false;
 }
 
 /** جميع الصلاحيات الممنوحة لدور معين. */

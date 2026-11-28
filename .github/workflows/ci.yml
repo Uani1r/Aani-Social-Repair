@@ -1326,13 +1326,17 @@ jobs:
       - name: Apply the RBAC unification migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000003_aani_admin_unify_rbac.sql
 
-      - name: Re-apply all three migrations (idempotency)
+      - name: Apply the suspension enforcement migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000004_aani_admin_suspension_enforcement.sql
+
+      - name: Re-apply all four migrations (idempotency)
         run: |
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000003_aani_admin_unify_rbac.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000004_aani_admin_suspension_enforcement.sql
 
-      - name: Run the admin panel RBAC/RLS/audit/message-review tests
+      - name: Run the admin panel RBAC/RLS/audit/message-review/suspension tests
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_panel.test.sql
 
   # تكامل ربط توصية/ترويج المنشورات بترتيب الخلاصة على PostgreSQL اختباري.

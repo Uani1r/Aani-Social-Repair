@@ -78,11 +78,11 @@ begin
   end if;
 
   if v_cap = 'financial' then
+    -- المالي: صلاحيات الخزينة والعمليات المالية المعتمدة فقط. لا إدارة أدوار،
+    -- ولا إدارة حسابات، ولا أي صلاحية إدارية مجتمعية.
     return p_permission in (
       'core.founder.financial.read',
-      'core.founder.financial.write',
-      'core.founder.roles.manage',
-      'core.accounts.write'
+      'core.founder.financial.write'
     );
   end if;
 

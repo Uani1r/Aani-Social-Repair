@@ -37,21 +37,25 @@ test('الأدوار مرتبة تصاعديًا: founder > admin > official > u
   assert.ok(!coreRoleGte('user', 'founder'));
 });
 
-test('المؤسس يمتلك كل الصلاحيات including المالية وإدارة الأدوار', () => {
-  const founderPerms = corePermissionsForRole('founder');
-  for (const key of ['core.founder.financial.read', 'core.founder.financial.write', 'core.founder.roles.manage', 'core.accounts.write']) {
-    assert.ok(founderPerms.has(key as CorePermissionKey), `المؤسس يجب أن يملك ${key}`);
-  }
-});
-
-test('المؤسس (المالي) يملك الصلاحيات المالية وإدارة الأدوار فقط، وممنوع من المجتمع', (t) => {
+test('المؤسس (المالي) يملك الصلاحيات المالية فقط، وممنوع من المجتمع وإدارة الأدوار/الحسابات', (t) => {
   assert.ok(coreCanAccessFounderPanel('founder'));
   assert.ok(coreCanAccessFounderFinancial('founder'));
-  assert.ok(coreCanManageRoles('founder'));
   assert.ok(coreHasPermission('founder', 'core.founder.financial.write'));
+  // المالي لا يدير الأدوار ولا الحسابات الأساسية.
+  assert.ok(!coreCanManageRoles('founder'), 'المالي لا يدير الأدوار');
+  assert.ok(!coreHasPermission('founder', 'core.founder.roles.manage'), 'المالي ممنوع من إدارة الأدوار');
+  assert.ok(!coreHasPermission('founder', 'core.accounts.write'), 'المالي ممنوع من كتابة الحسابات');
   // المالي ممنوع من لوحة الإدارة المجتمعية ومن صلاحياتها.
   assert.ok(!coreCanAccessAdminPanel('founder'), 'المالي لا يدخل لوحة الإدارة');
   assert.ok(!coreHasPermission('founder', 'core.admin.users.manage'), 'المالي ممنوع من إدارة المستخدمين');
+});
+
+test('المؤسس (المالي) يملك صلاحيات الخزينة المالية فقط', () => {
+  const founderPerms = corePermissionsForRole('founder');
+  assert.ok(founderPerms.has('core.founder.financial.read'));
+  assert.ok(founderPerms.has('core.founder.financial.write'));
+  assert.ok(!founderPerms.has('core.founder.roles.manage'), 'المالي لا يملك إدارة الأدوار');
+  assert.ok(!founderPerms.has('core.accounts.write'), 'المالي لا يملك كتابة الحسابات');
 });
 
 test('الإدارة لا تستطيع الوصول إلى العمليات المالية الحساسة للمؤسس', () => {
