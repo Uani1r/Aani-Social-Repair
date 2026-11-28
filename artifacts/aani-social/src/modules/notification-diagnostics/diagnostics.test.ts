@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import test from 'node:test';
+import nodeTest from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { isNotificationDiagnosticsEnabled, readDiagnosticsFlag } from './diagnostics.config';
@@ -34,6 +34,25 @@ import type {
 const MODULE_DIR = fileURLToPath(new URL('.', import.meta.url));
 const APP_DIR = join(MODULE_DIR, '..', '..', '..');
 const FIXED_NOW = 1_760_000_000_000;
+
+/**
+ * غلاف رقيق حول node:test: يسجّل رسالة كل فشل في قائمة واحدة تُطبع في آخر
+ * تشغيل. الفشل يُعاد رفعه كما هو (لا يُخفى)، لكن ملخّصه يظهر دائماً في نهاية
+ * سجل CI، فتكون التسمية والرسالة مقروءتين حتى لو اقتُطع أول السجل.
+ */
+const failures: string[] = [];
+
+function test(name: string, body: () => void | Promise<void>): void {
+  nodeTest(name, async () => {
+    try {
+      await body();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      failures.push(`${name} → ${detail}`);
+      throw error;
+    }
+  });
+}
 
 const baseSnapshot = (): Snapshot => ({
   platform: {
@@ -782,4 +801,11 @@ test('تعطيل العلم لا يحمّل وحدة الأداة إطلاقاً
   assert.ok(source.includes('if (!enabled) return undefined;'), 'لا تحميل للوحدة عند التعطيل');
   assert.ok(source.includes('if (!enabled) return null;'), 'لا عرض عند التعطيل');
   assert.equal(readDiagnosticsFlag(), false, 'العلم معطّل افتراضياً في هذه البيئة');
+});
+
+
+// يُسجَّل آخر الملف عمداً: يعمل بعد كل الاختبارات ويطبع ملخّص الفشل في نهاية
+// سجل CI (تسمية كل اختبار فاشل ورسالته) بلا إخفاء أي فشل أصلي.
+nodeTest('ملخّص فشل اختبارات أداة التشخيص', () => {
+  assert.equal(failures.length, 0, failures.join('\n'));
 });
