@@ -58,7 +58,7 @@ ARG VITE_AANI_NOTIFICATION_DIAGNOSTICS=false
 # Firebase ناقص» ولا يصدر رمز FCM ولا يعمل Web Push.
 #
 # بلا قيمة افتراضية عمداً: القيمة تأتي من لوحة Render وحدها، ولا تُخترع هنا،
-# ولا يُعاد استخدام مشروع Firebase القديم ani1-20bed (مرفوض في كود العميل).
+# ولا يُستخدم أي مشروع Firebase قديم (المشروع القديم مرفوض في كود العميل).
 ARG VITE_FIREBASE_API_KEY=
 ARG VITE_FIREBASE_AUTH_DOMAIN=
 ARG VITE_FIREBASE_PROJECT_ID=
