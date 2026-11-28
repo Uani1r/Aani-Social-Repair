@@ -14,7 +14,8 @@
 | 3 | `package.json` (سكربت `test:unit`) | مسار `./src/modules/notification-diagnostics/diagnostics.test.ts` | تشغيل اختبارات الأداة في CI. |
 | 4 | `.env.example` | سطر `VITE_AANI_NOTIFICATION_DIAGNOSTICS` | توثيق علم التشغيل. |
 | 5 | `public/firebase-messaging-sw.js` | كتلة محروسة واحدة + تسجيل الاستقبال والعرض والضغط، وحقل `diag_id` داخل `data` الإشعار | تسجيل وصول Push وعرض الإشعار والضغط عليه داخل IndexedDB، وربط الضغط بالتشغيل الصحيح. تعمل فقط عند وجود `data.diag_id`، وأي إشعار عادي لا يمرّ بها. كل كتابة تُنتظر مع وعد معالجة الحدث. |
-| 6 | `src/modules/notification-diagnostics/edge/notification-diagnostics-test.ts` | مصدر دالة Edge اختيارية **غير منشورة** | اختبار Push حقيقي إلى جهاز المسؤول المصرح به. لا تعمل ما دامت غير منشورة، وتظهر الحالة `UNSUPPORTED`. |
+| 6 | `.github/workflows/ci.yml` | خطوة `Unit tests @workspace/aani-social (notification diagnostics)` | تشغيل اختبارات الوحدة في CI (قائمة CI يدوية، لا تقرأ `test:unit`). |
+| 7 | `src/modules/notification-diagnostics/edge/notification-diagnostics-test.ts` | مصدر دالة Edge اختيارية **غير منشورة**، ومستثنى من `tsc` في `tsconfig.json` | اختبار Push حقيقي إلى جهاز المسؤول المصرح به. لا تعمل ما دامت غير منشورة، وتظهر الحالة `UNSUPPORTED`. |
 | 6 | موارد Supabase في `sql/notification_diagnostics.sql` | جدولان + جدول سماح + 4 دوال | غير مطبّقة. الأداة تعمل بدونها (قراءة `device_tokens` عبر RLS + حفظ محلي). |
 | 7 | دالة Edge اختيارية `notification-diagnostics-test` | غير منشورة | لاختبار Push حقيقي. إن لم تُنشر تظهر الحالة `UNSUPPORTED` بصراحة. |
 
@@ -49,10 +50,16 @@ rm -rf artifacts/aani-social/src/modules/notification-diagnostics
 
 احذف الرابط `<a href="/admin/notification-diagnostics">…</a>` من ترويسة اللوحة.
 
-### 3.4 `package.json`
+### 3.4 `package.json` و`.github/workflows/ci.yml`
 
 احذف المسار `./src/modules/notification-diagnostics/diagnostics.test.ts` من
-`scripts.test:unit`.
+`scripts.test:unit`، واحذف الخطوة `Unit tests @workspace/aani-social
+(notification diagnostics)` من ملف CI.
+
+### 3.4ب `tsconfig.json`
+
+احذف `src/modules/notification-diagnostics/edge` من `exclude` (كان يمنع `tsc`
+من فحص ملف Deno الاختياري).
 
 ### 3.5 `.env.example`
 
