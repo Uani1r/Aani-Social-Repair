@@ -10,24 +10,32 @@
 -- pg_net يضع الطلب في طابور داخلي ويعود فوراً، فلا يُبطئ حفظ الرسالة ولا
 -- يُفشله إذا تعطّلت الدالة أو الشبكة.
 --
--- الإعدادات في Vault بأسمائها الفعلية في المشروع (لا أسماء بديلة):
---   * project_url        = عنوان مشروع Supabase (https://<ref>.supabase.co)،
---                          ويُقبل عنوان الدالة نفسه (…/functions/v1/push-outbox)
---                          أيضاً. العنوان النهائي يُبنى من الجزء المتحقق منه فقط.
---   * push_worker_secret = السرّ نفسه الذي يتحقق منه العامل (PUSH_WORKER_SECRET).
--- لا عنوان مكتوب في هذا الملف، ولا سرّ في المستودع، ولا طباعة لأي قيمة.
+-- — هذا الترحيل خاص بمشروع الإنتاج auqqqwfjxrxizlmeweka —
 --
--- التحقق من العنوان (قبل أي إرسال، وإلا لا يُرسل السرّ إطلاقاً):
---   * https فقط، وبحروف صغيرة كما في عناوين Supabase.
---   * المضيف <ref>.supabase.co فقط: ref من a-z و0-9 بلا نقطة، فلا يُقبل
---     supabase.co.evil.example ولا evil.example ولا أي مضيف آخر.
---   * لا userinfo (user:pass@) ولا منفذ (:8443) ولا query (?) ولا fragment (#).
---   * المسار إمّا فارغ (عنوان المشروع) أو /functions/v1/push-outbox بالضبط،
---     وشرطة أخيرة مسموحة، فلا يُقبل مسار آخر ولا تكرار للمسار.
+-- العنوان الوحيد المقبول هو مشروع الإنتاج هذا. بحثت عن طريقة موثوقة لاشتقاق
+-- معرّف المشروع من داخل القاعدة فلم أجد: Supabase المُدار لا يوثّق أي GUC
+-- (`current_setting`) يحمل معرّف المشروع أو عنوانه، والمصدر الوحيد المتاح في
+-- القاعدة هو `vault.secrets` نفسه — وهو ما نتحقق منه، فالدوران مرفوض كدليل.
+-- لذلك يُثبَّت المعرّف صريحاً هنا، كما يثبّته أصلاً
+-- `deploy-account-functions.sh` (PROJECT_REF) و`src/lib/supabase.ts`
+-- (FALLBACK_SUPABASE_URL) في هذا المستودع. لو انتقل المشروع، يُعاد كتابة هذا
+-- الترحيل بالمعرّف الجديد ولا يُطبَّق كما هو على مشروع آخر (سيتخطى كل إدراج
+-- بهدوء، وهو الفشل الآمن).
+--
+-- الإعدادات في Vault بأسمائها الفعلية في المشروع (لا أسماء بديلة):
+--   * project_url        = عنوان مشروع الإنتاج نفسه: إمّا
+--                          `https://auqqqwfjxrxizlmeweka.supabase.co` أو عنوان
+--                          دالته `…/functions/v1/push-outbox`، وشرطة أخيرة مسموحة.
+--   * push_worker_secret = السرّ نفسه الذي يتحقق منه العامل (PUSH_WORKER_SECRET).
+-- لا عنوان آخر مقبول: لا مشروع Supabase آخر ولو كان صحيح الصياغة، ولا أي مضيف
+-- غيره، ولا userinfo ولا منفذ ولا query ولا fragment ولا مسار آخر.
+-- ولا `btrim`: المسافات المحيطة لا تُقبل بصمت، بل تُرفض (لا تطابق)، فتُترك
+-- القيمة كما هي. والسرّ يُستخدم كما هو.
 --
 -- الضوابط:
 --   * بلا pg_net أو بلا الإعدادين أو نقص أحدهما أو عنوان مرفوض: لا شيء يحدث،
---     والمهمة تبقى محفوظة ويكملها Cron الاحتياطي كما اليوم.
+--     ولا يُرسل `push_worker_secret` إلى أي عنوان، والمهمة تبقى محفوظة ويكملها
+--     Cron الاحتياطي كما اليوم.
 --   * كل الحارس داخل exception: أي فشل لا يُفشل إدراج المهمة.
 --   * لا تغيير في Cron (`push-outbox-every-minute` يبقى مسار استرداد) ولا في
 --     حالات المهمة ولا في منع التكرار: العاملان يتقاسمان
@@ -48,8 +56,8 @@ as $$
 declare
   project_url text;
   worker_secret text;
-  project_ref text;
-  endpoint text;
+  -- العنوان النهائي ثابت لهذا المشروع: لا يُبنى من نص الإعداد.
+  endpoint text := 'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/push-outbox';
   has_pg_net boolean := false;
 begin
   begin
@@ -77,25 +85,23 @@ begin
     where secret.name = 'push_worker_secret'
     limit 1;
 
-    project_url := btrim(coalesce(project_url, ''));
-    worker_secret := btrim(coalesce(worker_secret, ''));
-    -- نقص أي إعداد: لا إرسال، والمهمة تبقى للـCron الاحتياطي.
-    if project_url = '' or worker_secret = '' then
+    -- نقص أي إعداد أو قيمة فارغة: لا إرسال، والمهمة تبقى للـCron الاحتياطي.
+    if project_url is null or worker_secret is null
+      or project_url = '' or worker_secret = '' then
       return new;
     end if;
 
-    -- التحقق: https، ومضيف <ref>.supabase.co، والمسار الأساسي أو مسار الدالة
-    -- وحده. أي شيء آخر يعود بلا إرسال، فلا يصل السرّ إلى عنوان مرفوض.
-    project_ref := substring(
-      project_url
-      from '^https://([a-z0-9]+)\.supabase\.co(/functions/v1/push-outbox)?/?$'
-    );
-    if project_ref is null or project_ref = '' then
+    -- مشروع الإنتاج وحده: عنوانه الأساسي أو عنوان دالته، وشرطة أخيرة مسموحة.
+    -- أي قيمة أخرى (مشروع آخر، مضيف آخر، userinfo، منفذ، query، fragment،
+    -- مسار آخر، مسافات محيطة) لا تطابق، فلا يُرسل شيء.
+    if project_url not in (
+      'https://auqqqwfjxrxizlmeweka.supabase.co',
+      'https://auqqqwfjxrxizlmeweka.supabase.co/',
+      'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/push-outbox',
+      'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/push-outbox/'
+    ) then
       return new;
     end if;
-
-    -- العنوان يُبنى من الجزء المتحقق منه فقط، لا من النص الأصلي.
-    endpoint := 'https://' || project_ref || '.supabase.co/functions/v1/push-outbox';
 
     perform net.http_post(
       url := endpoint,

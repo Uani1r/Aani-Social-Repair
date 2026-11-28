@@ -12,10 +12,12 @@
 -- لمهمة لم تُحفظ، وأن من حجز المهمة أولاً يملكها وحدها — فلا معالجة مزدوجة بين
 -- المسار الفوري وCron.
 --
--- ويثبت تحقق العنوان: مقبول فقط https://<ref>.supabase.co أو عنوان الدالة
--- نفسه، ومرفوض كل مضيف آخر (evil.example، supabase.co.evil.example)، وكل
--- userinfo أو منفذ أو query أو fragment أو مسار آخر — والرفض لا يُرسل شيئاً ولا
--- يضع السرّ في أي ترويسة، ولا يمنع حفظ المهمة (تبقى pending).
+-- ويثبت تحقق العنوان: المقبول هو مشروع الإنتاج auqqqwfjxrxizlmeweka وحده —
+-- عنوانه الأساسي أو عنوان دالته، وشرطة أخيرة مسموحة. ومرفوض كل ما عداه: مشروع
+-- Supabase آخر ولو كان صحيح الصياغة (anotherproject.supabase.co)، وأي مضيف
+-- (evil.example، supabase.co.evil.example)، وuserinfo، ومنفذ، وquery، وfragment،
+-- ومسار آخر، والمسافات المحيطة (لا btrim). والرفض لا يُرسل شيئاً ولا يضع السرّ
+-- في أي ترويسة، ولا يمنع حفظ المهمة (تبقى pending).
 --
 -- الاسمين هما أسماء الإنتاج الفعلية، وقيمهما هنا بدائل CI فقط. لا يُشغَّل على
 -- أي مشروع Supabase، ولا يقرأ سرّاً حقيقياً.
@@ -91,15 +93,19 @@ begin
     raise exception 'the function must not read a renamed setting';
   end if;
 
-  -- عنوان الدالة يُبنى من المشروع، والمضيف المسموح وحده مذكور في قائمة السماح.
+  -- مشروع الإنتاج وحده مثبّت صريحاً في الدالة، ولا مشروع آخر.
   if position('/functions/v1/push-outbox' in v_source) = 0 then
-    raise exception 'the function must build the worker URL from project_url';
+    raise exception 'the function must target the worker function';
   end if;
-  if position('supabase' in v_source) = 0 then
-    raise exception 'the function must allow only the supabase.co host';
+  if position('auqqqwfjxrxizlmeweka.supabase.co' in v_source) = 0 then
+    raise exception 'the function must pin the production project host';
   end if;
-  if position('ci-only' in v_source) > 0 or position('citestref' in v_source) > 0 then
-    raise exception 'no project host may be hardcoded in the function';
+  if position('citestref' in v_source) > 0 or position('ci-only' in v_source) > 0 then
+    raise exception 'no test host may be hardcoded in the function';
+  end if;
+  -- المسافات المحيطة تُرفض ولا تُقبل بصمت: لا btrim.
+  if position('btrim' in v_source) > 0 then
+    raise exception 'the function must not trim settings silently';
   end if;
 
   -- trigger واحد: AFTER INSERT FOR EACH ROW.
@@ -150,7 +156,7 @@ begin
   order by call.id
   limit 1;
 
-  if v_url is distinct from 'https://citestref0000000000.supabase.co/functions/v1/push-outbox' then
+  if v_url is distinct from 'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/push-outbox' then
     raise exception 'the request must go to the endpoint built from project_url, got %', coalesce(v_url, 'null');
   end if;
   if v_body ->> 'task_id' is distinct from v_task::text then
@@ -188,7 +194,7 @@ begin
   end if;
 
   -- العنوان يُبنى من `project_url`: شرطة زائدة لا تُكرّر المسار.
-  update vault.secrets set secret = 'https://citestref0000000000.supabase.co/'
+  update vault.secrets set secret = 'https://auqqqwfjxrxizlmeweka.supabase.co/'
   where name = 'project_url';
 
   insert into public.notification_outbox (recipient_user_id, event_type, dedupe_key, payload)
@@ -198,12 +204,12 @@ begin
   from net.http_calls as call
   order by call.id desc
   limit 1;
-  if v_url is distinct from 'https://citestref0000000000.supabase.co/functions/v1/push-outbox' then
+  if v_url is distinct from 'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/push-outbox' then
     raise exception 'a trailing slash must not change the endpoint, got %', coalesce(v_url, 'null');
   end if;
 
   -- وإذا كان `project_url` يحتوي المسار كاملاً لا يُضاف مرتين.
-  update vault.secrets set secret = 'https://citestref0000000000.supabase.co/functions/v1/push-outbox'
+  update vault.secrets set secret = 'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/push-outbox'
   where name = 'project_url';
 
   insert into public.notification_outbox (recipient_user_id, event_type, dedupe_key, payload)
@@ -213,12 +219,27 @@ begin
   from net.http_calls as call
   order by call.id desc
   limit 1;
-  if v_url is distinct from 'https://citestref0000000000.supabase.co/functions/v1/push-outbox' then
+  if v_url is distinct from 'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/push-outbox' then
     raise exception 'a full function path must not be duplicated, got %', coalesce(v_url, 'null');
   end if;
 
+  -- وعنوان الدالة نفسه بشرطة أخيرة: نفس العنوان، ولا مسار ثانٍ.
+  update vault.secrets set secret = 'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/push-outbox/'
+  where name = 'project_url';
+
+  insert into public.notification_outbox (recipient_user_id, event_type, dedupe_key, payload)
+  values ('b0000000-0000-0000-0000-00000000000b', 'message', 'immediate-dispatch:full-path-slash', '{}'::jsonb);
+
+  select call.url into v_url
+  from net.http_calls as call
+  order by call.id desc
+  limit 1;
+  if v_url is distinct from 'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/push-outbox' then
+    raise exception 'a trailing slash on the function URL must not change the endpoint, got %', coalesce(v_url, 'null');
+  end if;
+
   -- إعادة الإعداد إلى قيمة البديل الأصلية.
-  update vault.secrets set secret = 'https://citestref0000000000.supabase.co'
+  update vault.secrets set secret = 'https://auqqqwfjxrxizlmeweka.supabase.co'
   where name = 'project_url';
 end
 $$;
@@ -229,25 +250,36 @@ declare
   v_candidates text[] := array[
     'https://evil.example',
     'https://supabase.co.evil.example',
-    'https://citestref0000000000.supabase.co.evil.example',
-    'https://user:secret@citestref0000000000.supabase.co',
-    'https://user@citestref0000000000.supabase.co',
-    'https://citestref0000000000.supabase.co:8443',
-    'https://citestref0000000000.supabase.co:443/functions/v1/push-outbox',
-    'https://citestref0000000000.supabase.co?x=1',
-    'https://citestref0000000000.supabase.co/?x=1',
-    'https://citestref0000000000.supabase.co#frag',
-    'https://citestref0000000000.supabase.co/#frag',
-    'https://citestref0000000000.supabase.co/functions/v1/push-outbox?x=1',
-    'https://citestref0000000000.supabase.co/functions/v1/push-outbox#frag',
-    'https://citestref0000000000.supabase.co/rest/v1/rpc',
-    'https://citestref0000000000.supabase.co/functions/v1/other',
-    'https://citestref0000000000.supabase.co/functions/v1/push-outbox/extra',
-    'https://citestref0000000000.supabase.co/functions/v1/push-outbox%2f',
-    'http://citestref0000000000.supabase.co',
-    'HTTPS://citestref0000000000.supabase.co',
-    'https://citestref0000000000.supabase.co/../evil',
+    'https://anotherproject.supabase.co',
+    'https://anotherproject.supabase.co/',
+    'https://anotherproject.supabase.co/functions/v1/push-outbox',
+    'https://citestref0000000000.supabase.co',
+    'https://auqqwfjxrxizlmeweka.supabase.co',
+    'https://auqqqwfjxrxizlmeweka.supabase.co.evil.example',
+    'https://user:secret@auqqqwfjxrxizlmeweka.supabase.co',
+    'https://user@auqqqwfjxrxizlmeweka.supabase.co',
+    'https://auqqqwfjxrxizlmeweka.supabase.co:8443',
+    'https://auqqqwfjxrxizlmeweka.supabase.co:443/functions/v1/push-outbox',
+    'https://auqqqwfjxrxizlmeweka.supabase.co?x=1',
+    'https://auqqqwfjxrxizlmeweka.supabase.co/?x=1',
+    'https://auqqqwfjxrxizlmeweka.supabase.co#frag',
+    'https://auqqqwfjxrxizlmeweka.supabase.co/#frag',
+    'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/push-outbox?x=1',
+    'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/push-outbox#frag',
+    'https://auqqqwfjxrxizlmeweka.supabase.co/rest/v1/rpc',
+    'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/other',
+    'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/push-outbox/extra',
+    'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/push-outbox%2f',
+    'http://auqqqwfjxrxizlmeweka.supabase.co',
+    'HTTPS://auqqqwfjxrxizlmeweka.supabase.co',
+    'https://auqqqwfjxrxizlmeweka.supabase.co/../evil',
     'https:// .supabase.co',
+    -- المسافات المحيطة ليست مقبولة بصمت: لا btrim، فالقيمة لا تطابق.
+    ' https://auqqqwfjxrxizlmeweka.supabase.co',
+    'https://auqqqwfjxrxizlmeweka.supabase.co ',
+    '  https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/push-outbox  ',
+    chr(9) || 'https://auqqqwfjxrxizlmeweka.supabase.co',
+    'https://auqqqwfjxrxizlmeweka.supabase.co' || chr(10),
     'ci-only-not-a-url',
     ''
   ];
@@ -293,7 +325,7 @@ begin
   end loop;
 
   -- لا قيمة مرفوضة بقيت في الترويسة: عدد الطلبات لم يتغير، والسرّ لم يُرسل.
-  update vault.secrets set secret = 'https://citestref0000000000.supabase.co'
+  update vault.secrets set secret = 'https://auqqqwfjxrxizlmeweka.supabase.co'
   where name = 'project_url';
 
   delete from public.notification_outbox where dedupe_key like 'immediate-dispatch:rejected-%';
