@@ -12,11 +12,12 @@ iPhone، Chrome وSafari مفتوحان: الرسالة تصل، وإشعاره�
 مرفوض، وأداة القراءة تحتاجه. لذلك كل ما يلي دليل كود ومستندات، وليس قياساً
 حياً — والاستعلامات اللازمة للقياس مذكورة في القسم 6 لتنفيذها من المالك.
 
-وأضيف صراحةً: **وجود `pg_net` في المشروع، ووجود الاسمين
-`push_outbox_worker_url` و`push_outbox_worker_secret` في Vault، غير متحققين** —
-كل نداء على إدارة Supabase يعود مرفوضاً بالمفتاح الحالي (§9). لا أسماء تُقرأ
-ولا قيم تُرى ولا SQL يُطبَّق. لذلك الإرسال الفوري **غير مفعّل** بهذا الترحيل
-وحده، ولا يُدّعى أنه يعمل في الإنتاج.
+وأضيف صراحةً: **لم أتحقق بنفسي** من وجود `pg_net` في المشروع، ولا من القيمتين
+في Vault. الأسماء الفعلية التي أبلغني بها المالك — ولم أقرأها أنا — هي
+`project_url` و`push_worker_secret`، والترحيل يستخدمها وحدها. كل نداء على إدارة
+Supabase ما زال يعود مرفوضاً بالمفتاح الحالي (§9)، فلا أسماء تُقرأ ولا قيم تُرى
+ولا SQL يُطبَّق. لذلك الإرسال الفوري **غير مفعّل** بهذا الترحيل وحده، ولا يُدّعى
+أنه يعمل في الإنتاج.
 
 ### أ. الإرسال الطبيعي ينتظر دورة استدعاء خارجية
 
@@ -84,8 +85,11 @@ iPhone، Chrome وSafari مفتوحان: الرسالة تصل، وإشعاره�
 
 - `pg_net` يضع الطلب في طابور داخلي ويعود فوراً → **لا يُبطئ حفظ الرسالة
   ولا يُفشله** إن تعطلت الدالة أو الشبكة.
-- العنوان والسرّ من **Vault** (`push_outbox_worker_url` و
-  `push_outbox_worker_secret`) — لا سرّ في الترحيل ولا في المستودع.
+- الإعدادان من **Vault** بأسمائهما الفعلية (`project_url` و
+  `push_worker_secret`) — لا سرّ في الترحيل ولا في المستودع.
+- عنوان الدالة **يُبنى** من `project_url`: `<project_url>/functions/v1/push-outbox`،
+  وبلا تكرار للمسار إن كان مضمّناً، وبلا مضيف مكتوب في الكود. السرّ يُرسل في
+  ترويسة `x-push-worker-secret` وحدها.
 - بلا `pg_net` أو بلا الإعدادين: لا شيء يحدث (المهمة تُحفظ، ويكملها Cron).
 - كل الحارس داخل `exception`: أي فشل لا يُفشل الإدراج.
 - لا تغيير في الحالات ولا في منع التكرار: العامل الفوري وCron يتقاسمان
@@ -132,7 +136,7 @@ iPhone، Chrome وSafari مفتوحان: الرسالة تصل، وإشعاره�
 | | قبل | بعد |
 |---|---|---|
 | جدولة Push داخل القاعدة | لا يوجد أي `cron.schedule` لعامل الإرسال | **لم تُضف** (الترحيل الجديد trigger لا جدولة) |
-| جدولة خارجية | `curl` كل دقيقة/30 ثانية (موثّقة، وغير مؤكدة في الإنتاج) | **دون تغيير** — تبقى مسار استرداد للمهام غير المُرسلة والفاشلة والعالقة |
+| جدولة خارجية | `curl` كل دقيقة/30 ثانية (موثّقة)، ووظيفة `push-outbox-every-minute` (أبلغ عنها المالك) | **دون تغيير** — تبقى مسار استرداد للمهام غير المُرسلة والفاشلة والعالقة |
 | مسار الإرسال الطبيعي | دورة الاستدعاء الخارجية | trigger فوري عند الإدراج — **غير مفعّل**: الترحيل غير مطبَّق، واسمَا Vault غير مؤكدين (§9) |
 
 لم أغيّر جدول Cron ولا أضفت جدولة: التقليل وحده لا يفي بالشرط، والتغيير
@@ -204,24 +208,65 @@ Supabase Management API did not accept its key.
 
 - **`pg_net` غير متحقق**: لم يُقرأ `pg_proc`، فوجود `net.http_post` في هذا
   المشروع افتراض لا دليل.
-- **اسما الإعدادين غير متحققين**: لم يُقرأ `vault.secrets`، فوجود
-  `push_outbox_worker_url` و`push_outbox_worker_secret` غير معلوم.
+- **قيمتا الإعدادين غير متحققين**: لم يُقرأ `vault.secrets`، فوجود
+  `project_url` و`push_worker_secret` غير معلوم. الأسماء مأخوذة من إبلاغ
+  المالك، لا من قراءة.
 - **الإرسال الفوري غير مفعّل**: الترحيل `20270315000000` **لم يُطبَّق**، ولو
   طُبِّق بلا `pg_net` أو بلا الإعدادين فسيتخطى كل إدراج بهدوء كما صُمِّم.
 - **`cron.job` غير مقروء**: لذلك «لا جدولة داخل القاعدة» في §2 دليل كود
-  (لا `cron.schedule` في أي ترحيل)، لا قراءة إنتاج.
+  (لا `cron.schedule` في أي ترحيل)، لا قراءة إنتاج. الوظيفة
+  `push-outbox-every-minute` التي أبلغ عنها المالك **لم تُلمس** وتبقى مسار
+  الاسترداد للمهام غير المُرسلة والفاشلة والعالقة.
+
+### تحقق قراءة فقط (SQL Editor، بلا أي قيمة سرّ)
+
+```sql
+-- pg_net: التمديد والدالة التي يفحصها الترحيل
+select extname, extversion from pg_extension where extname = 'pg_net';
+
+select n.nspname, p.proname, pg_get_function_identity_arguments(p.oid) as args
+from pg_proc as p
+join pg_namespace as n on n.oid = p.pronamespace
+where n.nspname = 'net' and p.proname = 'http_post';
+
+-- الإعدادان: الأسماء وحدها (لا قيم ولا أطوال)
+select name from vault.secrets
+where name in ('project_url', 'push_worker_secret') order by name;
+
+select name from vault.decrypted_secrets
+where name in ('project_url', 'push_worker_secret') order by name;
+
+-- شكل project_url دون كشفه: المخطط فقط، وهل يطابق عنوان مشروع Supabase
+select left(decrypted_secret, 8) as scheme_prefix,
+       (decrypted_secret ~ '^https://[a-z0-9]+\.supabase\.co/?$') as project_url_shape_ok
+from vault.decrypted_secrets where name = 'project_url';
+
+-- مطابقة السرّ بقيمة العامل: تُلصق القيمة هنا فقط، والنتيجة true/false بلا طباعة
+select (decrypted_secret = 'REPLACE_WITH_PUSH_WORKER_SECRET') as secret_matches
+from vault.decrypted_secrets where name = 'push_worker_secret';
+
+-- Cron: الوظيفة ودورتها وحالتها وآخر تشغيل
+select jobid, jobname, schedule, active from cron.job order by jobname;
+
+select jobid, jobname, status, start_time from cron.job_run_details
+order by start_time desc limit 10;
+
+-- هل الترحيل مسجَّل؟ (قبل التطبيق يتوقع: لا صف)
+select version, name from supabase_migrations.schema_migrations
+where version = '20270315000000';
+```
 
 ### خطوات التفعيل (ينفّذها المالك، بهذا الترتيب)
 
 1. **مفتاح إدارة جديد** ليُقرأ `pg_proc` و`vault.secrets` (أسماء فقط) و
-   `cron.job`، أو تنفيذ §6 من SQL Editor مباشرة.
+   `cron.job`، أو تنفيذ الاستعلامات أعلاه من SQL Editor مباشرة.
 2. **التأكد من `pg_net`**: `Database → Extensions → pg_net` مفعّل. إن لم يكن،
    تفعيله تغيير إعداد إنتاجي يحتاج موافقة صريحة — والبديل Webhook من اللوحة
    (`notification_outbox` → `push-outbox`).
-3. **إنشاء السرّين في Vault** (بلا كتابتهما في المستودع أو في التقرير):
-   `push_outbox_worker_url` = عنوان دالة `push-outbox` الكامل،
-   `push_outbox_worker_secret` = السرّ نفسه الذي يتحقق منه العامل.
-4. **تطبيق الترحيل يدوياً** بعد المراجعة:
+3. **مطابقة القيمتين بلا طباعة**: `project_url` = عنوان المشروع بلا مسار دالة،
+   و`push_worker_secret` = **نفس** قيمة `PUSH_WORKER_SECRET` في بيئة الدالة.
+   أي اختلاف يعيد 401 من العامل، وتكملها `push-outbox-every-minute` كما اليوم.
+4. **تطبيق الترحيل يدوياً** بعد المراجعة والموافقة:
    `supabase/migrations/20270315000000_push_outbox_immediate_dispatch.sql`
    (قابل لإعادة التنفيذ: `create or replace` و`drop trigger if exists`).
 5. **القياس قبل/بعد** بـ`claim_delay_s` و`sent_delay_s` و`task_age_ms` (§6).
@@ -236,10 +281,11 @@ Supabase Management API did not accept its key.
 | `show` الذي يعيد false أو يرمي يُعلن `failed`، و`shown` = نجاح النداء وحده | `src/lib/pushForeground.test.ts` |
 | إعادة الربط عند الفتح: كل شرط مطلوب، ولا طلب إذن ولا تسجيل جديد، ولا ربط ثانٍ | `src/lib/pushForeground.test.ts` |
 | عمر المهمة (`task_age_ms`) يقيس تأخر العامل وحده، وسجل المهمة بلا محتوى ولا رمز | `supabase/functions/tests/push-outbox.test.ts` |
-| trigger بعد الإدراج، وطلب واحد لكل مهمة، و`task_id` و`source`، والعنوان والسرّ من Vault، والمهلة 5000 | `supabase/tests/push_outbox_immediate_dispatch.test.sql` |
+| trigger بعد الإدراج، وطلب واحد لكل مهمة، و`task_id` و`source`، والسرّ في الترويسة، والمهلة 5000 | `supabase/tests/push_outbox_immediate_dispatch.test.sql` |
+| عنوان الدالة يُبنى من `project_url` (بلا مضيف في الكود)، وشرطة زائدة أو مسار كامل لا يُكرّران المسار، والأسماء القديمة مرفوضة | `supabase/tests/push_outbox_immediate_dispatch.test.sql` |
 | منع التكرار لا يُنشئ طلباً لمهمة لم تُحفظ | `supabase/tests/push_outbox_immediate_dispatch.test.sql` |
 | حجز واحد لكل مهمة، وعدم إنهاء عامل لمهمته، والمهمة المنتهية لا تُحجز، وإعادة الجدولة لا تُحجز قبل موعدها | `supabase/tests/push_outbox_immediate_dispatch.test.sql` |
-| غياب `pg_net`، وغياب الإعدادين، وغياب Vault، وفشل إنشاء الطلب: الإدراج ينجح والمهمة تبقى `pending` والـtrigger يبقى | `supabase/tests/push_outbox_dispatch_skipped.test.sql` × 4 سيناريوهات |
+| غياب `pg_net`، وغياب الإعدادين، ونقص `push_worker_secret`، ونقص `project_url`، وعنوان مشروع غير صالح، وغياب Vault، وفشل إنشاء الطلب: الإدراج ينجح والمهمة تبقى `pending` والـtrigger يبقى | `supabase/tests/push_outbox_dispatch_skipped.test.sql` × 7 سيناريوهات |
 
 **ما لا تُثبته، ويحتاج جهازاً:**
 

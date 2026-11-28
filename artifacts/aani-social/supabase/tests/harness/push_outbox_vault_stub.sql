@@ -1,7 +1,10 @@
 -- Stand-in for Supabase Vault on the throwaway CI PostgreSQL only: the view the
--- migration checks for (vault.decrypted_secrets) and the two secret names it
--- reads. The values are fixed CI placeholders, never a secret and never a real
--- endpoint, and they exist in this database alone.
+-- migration checks for (vault.decrypted_secrets) and the two settings it reads,
+-- with the production names (`project_url`, `push_worker_secret`).
+--
+-- CI placeholder values only: `project_url` carries no path, so the test proves
+-- the migration builds the function URL itself; the secret is a fixed
+-- placeholder that is not a secret and never leaves this database.
 
 begin;
 
@@ -18,8 +21,8 @@ create or replace view vault.decrypted_secrets as
   from vault.secrets as secret;
 
 insert into vault.secrets (name, secret) values
-  ('push_outbox_worker_url', 'https://ci-only.invalid/functions/v1/push-outbox'),
-  ('push_outbox_worker_secret', 'ci-only-placeholder-not-a-secret')
+  ('project_url', 'https://ci-only.invalid'),
+  ('push_worker_secret', 'ci-only-placeholder-not-a-secret')
 on conflict (name) do update set secret = excluded.secret;
 
 commit;

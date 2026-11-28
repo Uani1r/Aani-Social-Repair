@@ -1221,10 +1221,12 @@ jobs:
 
   # إرسال فوري لمهام outbox: trigger بعد الإدراج ينادي عامل push-outbox عبر
   # pg_net (net.http_post) بلا انتظار. كل شيء على قاعدة CI مؤقتة: بديل pg_net
-  # وبديل Vault يسجّلان الطلب في net.http_calls، فلا مشروع Supabase ولا سرّ
-  # حقيقي ولا نشر، والترحيل نفسه لا يُطبَّق على أي مشروع إنتاجي.
-  # السيناريوهات الأربعة تثبت أن الإرسال اختياري: غياب pg_net أو غياب الإعدادين
-  # أو فشل إنشاء الطلب لا يُفشل إدراج المهمة ولا يفقدها.
+  # وبديل Vault بالاسمين الفعليين (`project_url` و`push_worker_secret`) يسجّلان
+  # الطلب في net.http_calls، فلا مشروع Supabase ولا سرّ حقيقي ولا نشر، والترحيل
+  # نفسه لا يُطبَّق على أي مشروع إنتاجي.
+  # السيناريوهات تثبت أن الإرسال اختياري: غياب pg_net، أو غياب الإعدادين، أو
+  # نقص أحدهما، أو عنوان مشروع غير صالح، أو فشل إنشاء الطلب — لا شيء منها يُفشل
+  # إدراج المهمة ولا يفقدها.
   push-immediate-dispatch-sql:
     name: Push immediate dispatch SQL
     runs-on: ubuntu-latest
@@ -1301,7 +1303,37 @@ jobs:
       - name: Assert the insert survives without the Vault settings
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/push_outbox_dispatch_skipped.test.sql
 
+      # نقص أحد الإعدادين: `project_url` موجود والسرّ غائب.
+      - name: Prepare the URL-only scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_url_only_scenario.sql
+
+      - name: Assert the insert survives without the worker secret
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/push_outbox_dispatch_skipped.test.sql
+
+      # السرّ موجود و`project_url` غائب.
+      - name: Restore the Vault settings before the secret-only scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_stub.sql
+
+      - name: Prepare the secret-only scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_secret_only_scenario.sql
+
+      - name: Assert the insert survives without the project URL
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/push_outbox_dispatch_skipped.test.sql
+
+      # عنوان مشروع غير صالح: لا يُبنى عنوان دالة ولا يُرسل شيء.
+      - name: Restore the Vault settings before the invalid URL scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_stub.sql
+
+      - name: Prepare the invalid project URL scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_invalid_url_scenario.sql
+
+      - name: Assert the insert survives an invalid project URL
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/push_outbox_dispatch_skipped.test.sql
+
       # Vault غائب تماماً.
+      - name: Restore the Vault settings before the absent scenario
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_stub.sql
+
       - name: Prepare the Vault-absent scenario
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/push_outbox_vault_absent_scenario.sql
 

@@ -3,15 +3,17 @@
 --   harness/notifications_foundation_schema.sql
 --   migrations/20270312000001_notification_outbox.sql
 --   harness/push_outbox_net_http_stub.sql   (بديل pg_net يسجّل الطلبات)
---   harness/push_outbox_vault_stub.sql      (الاسمان بقيم CI بديلة)
+--   harness/push_outbox_vault_stub.sql      (`project_url` و`push_worker_secret`)
 --   migrations/20270315000000_push_outbox_immediate_dispatch.sql
 --
 -- يثبت: الـtrigger بعد الإدراج، وطلباً واحداً لكل مهمة، وحمولة الطلب
--- (`task_id` و`source`)، والعنوان والسرّ من Vault، وحدّ المهلة، وأن منع التكرار
--- لا يُنشئ طلباً لمهمة لم تُحفظ، وأن من حجز المهمة أولاً يملكها وحدها — فلا
--- معالجة مزدوجة بين المسار الفوري وCron.
+-- (`task_id` و`source`)، وبناء عنوان الدالة من `project_url`، والسرّ من
+-- `push_worker_secret` في الترويسة، وحدّ المهلة، وأن منع التكرار لا يُنشئ طلباً
+-- لمهمة لم تُحفظ، وأن من حجز المهمة أولاً يملكها وحدها — فلا معالجة مزدوجة بين
+-- المسار الفوري وCron.
 --
--- لا يُشغَّل على أي مشروع Supabase، ولا يقرأ سرّاً حقيقياً.
+-- الاسمين هما أسماء الإنتاج الفعلية، وقيمهما هنا بدائل CI فقط. لا يُشغَّل على
+-- أي مشروع Supabase، ولا يقرأ سرّاً حقيقياً.
 --
 -- ملاحظة صريحة: هذا البديل يُسجّل ويعود فوراً كـpg_net، لكن «عدم الانتظار» في
 -- pg_net نفسه (طابور داخلي، بلا ردّ متزامن) لا يُقاس من هنا؛ المثبت منه أن
@@ -70,6 +72,26 @@ begin
   if position('ci-only-placeholder' in v_source) > 0
     or position('https://ci-only' in v_source) > 0 then
     raise exception 'the function must read its settings from Vault, not its source';
+  end if;
+
+  -- أسماء الإعدادات الفعلية في Vault وحدها، ولا أسماء بديلة.
+  if position('project_url' in v_source) = 0 then
+    raise exception 'the function must read project_url from Vault';
+  end if;
+  if position('push_worker_secret' in v_source) = 0 then
+    raise exception 'the function must read push_worker_secret from Vault';
+  end if;
+  if position('push_outbox_worker_url' in v_source) > 0
+    or position('push_outbox_worker_secret' in v_source) > 0 then
+    raise exception 'the function must not read a renamed setting';
+  end if;
+
+  -- عنوان الدالة يُبنى من المشروع: لا مضيف ثابت في المصدر.
+  if position('/functions/v1/push-outbox' in v_source) = 0 then
+    raise exception 'the function must build the worker URL from project_url';
+  end if;
+  if position('supabase.co' in v_source) > 0 then
+    raise exception 'the worker host must come from Vault, not from the source';
   end if;
 
   -- trigger واحد: AFTER INSERT FOR EACH ROW.
@@ -156,6 +178,40 @@ begin
   if v_task_id is distinct from v_second::text then
     raise exception 'the second request must carry the second task id, got %', coalesce(v_task_id, 'null');
   end if;
+
+  -- العنوان يُبنى من `project_url`: شرطة زائدة لا تُكرّر المسار.
+  update vault.secrets set secret = 'https://ci-only.invalid/'
+  where name = 'project_url';
+
+  insert into public.notification_outbox (recipient_user_id, event_type, dedupe_key, payload)
+  values ('b0000000-0000-0000-0000-00000000000b', 'message', 'immediate-dispatch:slash', '{}'::jsonb);
+
+  select call.url into v_url
+  from net.http_calls as call
+  order by call.id desc
+  limit 1;
+  if v_url is distinct from 'https://ci-only.invalid/functions/v1/push-outbox' then
+    raise exception 'a trailing slash must not change the endpoint, got %', coalesce(v_url, 'null');
+  end if;
+
+  -- وإذا كان `project_url` يحتوي المسار كاملاً لا يُضاف مرتين.
+  update vault.secrets set secret = 'https://ci-only.invalid/functions/v1/push-outbox'
+  where name = 'project_url';
+
+  insert into public.notification_outbox (recipient_user_id, event_type, dedupe_key, payload)
+  values ('b0000000-0000-0000-0000-00000000000b', 'message', 'immediate-dispatch:full-path', '{}'::jsonb);
+
+  select call.url into v_url
+  from net.http_calls as call
+  order by call.id desc
+  limit 1;
+  if v_url is distinct from 'https://ci-only.invalid/functions/v1/push-outbox' then
+    raise exception 'a full function path must not be duplicated, got %', coalesce(v_url, 'null');
+  end if;
+
+  -- إعادة الإعداد إلى قيمة البديل الأصلية.
+  update vault.secrets set secret = 'https://ci-only.invalid'
+  where name = 'project_url';
 end
 $$;
 

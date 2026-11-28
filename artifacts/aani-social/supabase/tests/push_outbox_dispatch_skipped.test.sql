@@ -1,13 +1,18 @@
--- اختبارات أن الإرسال الفوري اختياري: غياب pg_net، أو غياب إعدادي Vault، أو
--- فشل إنشاء الطلب نفسه، لا يُفشل إدراج المهمة ولا يفقدها. تُطبَّق في CI على
--- السيناريوهات الأربعة بهذا الترتيب، ويُعاد تشغيل هذا الملف بعد كل سيناريو:
+-- اختبارات أن الإرسال الفوري اختياري: غياب pg_net، أو غياب الإعدادين، أو نقص
+-- أحدهما، أو عنوان مشروع غير صالح، أو فشل إنشاء الطلب — لا شيء منها يُفشل
+-- إدراج المهمة ولا يفقدها. تُطبَّق في CI بهذا الترتيب، ويُعاد تشغيل هذا الملف
+-- بعد كل سيناريو:
 --   harness/push_outbox_net_http_absent_scenario.sql
 --   harness/push_outbox_vault_incomplete_scenario.sql
+--   harness/push_outbox_vault_url_only_scenario.sql
+--   harness/push_outbox_vault_secret_only_scenario.sql
+--   harness/push_outbox_vault_invalid_url_scenario.sql
 --   harness/push_outbox_vault_absent_scenario.sql
 --   harness/push_outbox_net_http_failing_stub.sql
 --
--- المهمة تبقى pending كما هي، فيلتقطها مسار الاسترداد (Cron) لاحقاً. لا يُشغَّل
--- على أي مشروع Supabase.
+-- الإعدادان هما `project_url` و`push_worker_secret` (اسمان إنتاجيان)، وقيمهما
+-- هنا بدائل CI فقط. المهمة تبقى pending كما هي، فيلتقطها مسار الاسترداد
+-- (`push-outbox-every-minute`) لاحقاً. لا يُشغَّل على أي مشروع Supabase.
 
 \set ON_ERROR_STOP on
 
