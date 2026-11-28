@@ -219,6 +219,14 @@ export type PushSendResult = {
   taskStatus: string | null;
   deliveryCount: number;
   error: string;
+  /**
+   * مسار الاختبار: `direct` إرسال مباشر إلى جهاز المستدعي المصرح به (يحمل
+   * diag_id)، `outbox` مهمة عبر notification_outbox (لا تحمل diag_id)،
+   * و`none` بلا مسار. غيابها يعني `outbox` للتوافق.
+   */
+  mode?: 'direct' | 'outbox' | 'none';
+  /** هل تأكد أن الجهاز المستهدف يخصّ المستدعي؟ */
+  deviceConfirmed?: boolean;
 };
 
 export type PushJourney = {

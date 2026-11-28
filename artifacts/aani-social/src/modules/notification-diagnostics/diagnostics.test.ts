@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { isNotificationDiagnosticsEnabled } from './diagnostics.config';
+import { isNotificationDiagnosticsEnabled, readDiagnosticsFlag } from './diagnostics.config';
+import { buildRunInsertRow, isPermissionError } from './diagnostics.supabase';
 import { classifyCauses } from './diagnostics.causes';
 import { collectLocalStages } from './diagnostics.collector';
 import { locateBreakpoint, resolveVerdict, runNotificationDiagnostics } from './diagnostics.engine';
@@ -681,4 +682,104 @@ test('المصنّف لا يُخرج سبباً واحداً عاماً عند �
   assert.ok(codes(causes).includes('notification-permission-denied'));
   assert.ok(codes(causes).includes('no-active-devices'));
   assert.ok(causes.every(cause => cause.evidence.length > 0 || cause.stage !== null));
+});
+
+
+test('التخزين المركزي يربط التقرير بمعرّف المستخدم الموثق بلا أسرار', () => {
+  const report = {
+    id: 'nd-9',
+    diagnosticId: 'diag-9',
+    verdict: 'PASS',
+    durationMs: 12,
+    startedAt: '2026-11-28T12:00:00.000Z',
+    finishedAt: '2026-11-28T12:00:01.000Z',
+    platform: { platform: 'web' },
+    notes: [],
+  } as unknown as DiagnosticReport;
+
+  const row = buildRunInsertRow(report, 'user-1');
+  assert.equal(row.user_id, 'user-1');
+  const json = JSON.stringify(row);
+  assert.ok(!/"(token|private_key|service_account|access_token)"\s*:/i.test(json), 'لا حقول أسرار في صف التشغيل');
+});
+
+test('رفض RLS يُصنَّف رفض صلاحية لا «جدول مفقود»', () => {
+  assert.equal(isPermissionError({ code: '42501', message: 'new row violates row-level security policy' }), true);
+  assert.equal(isPermissionError({ code: '403', message: 'permission denied' }), true);
+  assert.equal(isPermissionError({ code: 'PGRST205', message: 'Could not find the table' }), false);
+  assert.equal(isPermissionError(null), false);
+});
+
+test('وضع الفحص لا يرسل إشعاراً ولا يجرّب العرض ولا يقرأ أحداثاً', async () => {
+  let sendCalls = 0;
+  let displayCalls = 0;
+  let eventReads = 0;
+  const report = await runNotificationDiagnostics({
+    mode: 'check',
+    adapters: adaptersFor(baseSnapshot(), {
+      sendPush: async () => {
+        sendCalls += 1;
+        return {
+          attempted: true, ok: false, unsupported: false, detail: 'لا إرسال', taskId: null,
+          taskStatus: null, deliveryCount: 0, error: '',
+        };
+      },
+      runDisplayTest: async () => {
+        displayCalls += 1;
+        return { ok: false, detail: 'لا اختبار' };
+      },
+      readWorkerEvents: async () => {
+        eventReads += 1;
+        return [];
+      },
+    }),
+  });
+
+  assert.equal(sendCalls, 0);
+  assert.equal(displayCalls, 0);
+  assert.equal(eventReads, 0);
+  assert.equal(report.journey, null);
+});
+
+test('اختبار مباشر: لا Outbox، وقبول Firebase لا يثبت الاستقبال', async () => {
+  const report = await runNotificationDiagnostics({
+    mode: 'push-test',
+    adapters: adaptersFor(baseSnapshot(), {
+      sendPush: async () => ({
+        attempted: true,
+        ok: true,
+        unsupported: false,
+        mode: 'direct',
+        deviceConfirmed: true,
+        detail: 'أُرسل مباشرة إلى الجهاز المصرح به.',
+        taskId: 'projects/ani/messages/1',
+        taskStatus: 'sent',
+        deliveryCount: 1,
+        error: '',
+      }),
+      readWorkerEvents: async () => [],
+    }),
+  });
+
+  assert.equal(statusOf(report.stages, 'outbox-task'), 'NOT_TESTED');
+  assert.equal(statusOf(report.stages, 'firebase-response'), 'SUCCESS');
+  assert.equal(statusOf(report.stages, 'push-received'), 'WAITING_FOR_DEVICE');
+  assert.equal(report.journey?.send.deviceConfirmed, true);
+});
+
+test('جسر عامل الخدمة: diag_id داخل بيانات الإشعار والكتابة تُنتظر', () => {
+  const source = readFileSync(join(APP_DIR, 'public', 'firebase-messaging-sw.js'), 'utf8');
+  assert.ok(source.includes('diag_id: diagnosticId'), 'diag_id محفوظ داخل data الإشعار');
+  assert.ok(source.includes('/admin/notification-diagnostics?diag='), 'رابط التقرير محفوظ في الإشعار');
+  assert.ok(source.includes('Promise.all([receivedRecorded, shown, recorded])'), 'حفظ الاستقبال والعرض يُنتظر');
+  assert.ok(source.includes('clickedRecorded'), 'حفظ الضغط يُنتظر مع فتح المسار');
+  assert.ok(source.includes("stage: 'notification_clicked'"), 'حدث الضغط مسجّل');
+});
+
+test('تعطيل العلم لا يحمّل وحدة الأداة إطلاقاً', () => {
+  const source = readFileSync(join(APP_DIR, 'src', 'App.tsx'), 'utf8');
+  assert.ok(source.includes('const enabled = isNotificationDiagnosticsRouteEnabled();'), 'المسار يقرأ العلم أولاً');
+  assert.ok(source.includes('if (!enabled) return undefined;'), 'لا تحميل للوحدة عند التعطيل');
+  assert.ok(source.includes('if (!enabled) return null;'), 'لا عرض عند التعطيل');
+  assert.equal(readDiagnosticsFlag(), false, 'العلم معطّل افتراضياً في هذه البيئة');
 });

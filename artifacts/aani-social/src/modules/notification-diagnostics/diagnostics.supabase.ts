@@ -217,29 +217,67 @@ export function readOutboxSnapshot(userId: string): Promise<OutboxSnapshot> {
   })();
 }
 
+/** هل الخطأ رفض صلاحية (RLS/منح) لا «الكائن غير موجود»؟ */
+export function isPermissionError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { code?: unknown; message?: unknown; details?: unknown };
+  const code = typeof candidate.code === 'string' ? candidate.code : '';
+  if (code === '42501' || code === '403' || code === 'PGRST301') return true;
+  const text = `${typeof candidate.message === 'string' ? candidate.message : ''} ${typeof candidate.details === 'string' ? candidate.details : ''}`;
+  return /row-level security|permission denied|violates row-level|not authorized/i.test(text);
+}
+
+/**
+ * صف تشغيل واحد كما يُخزَّن مركزياً — بلا أي سرّ.
+ * `user_id` إلزامي: سياسات RLS في ملف الأداة تقارن `auth.uid() = user_id`،
+ * وبدونه يُرفض الإدراج (أو يُرفض قراءته لاحقاً).
+ */
+export function buildRunInsertRow(report: DiagnosticReport, userId: string): Record<string, unknown> {
+  return {
+    id: report.id,
+    user_id: userId,
+    diagnostic_id: report.diagnosticId,
+    verdict: report.verdict,
+    duration_ms: report.durationMs,
+    platform: report.platform.platform,
+    report,
+  };
+}
+
 /**
  * حفظ التقرير مركزياً — اختياري بالكامل.
- * لا يوجد الجدول → الحفظ المحلي وحده، بلا خطأ ولا ادعاء نجاح.
+ *
+ * لا يوجد الجدول → الحفظ المحلي وحده. رفض الصلاحية يُذكر صراحة ولا يُخفى،
+ * وغياب الجلسة يمنع الإدراج مسبقاً لأن RLS تتطلب user_id مطابقاً.
  */
 export function persistReport(report: DiagnosticReport): Promise<{ stored: ReportStorage; detail: string }> {
   return (async (): Promise<{ stored: ReportStorage; detail: string }> => {
     if (!supabaseConfigured) return { stored: 'none', detail: 'قاعدة البيانات غير مهيأة: تقرير محلي فقط.' };
+
+    let userId = '';
     try {
-      const { error } = await supabase.from(DIAGNOSTICS_TABLES.runs).insert({
-        id: report.id,
-        diagnostic_id: report.diagnosticId,
-        verdict: report.verdict,
-        duration_ms: report.durationMs,
-        platform: report.platform.platform,
-        report,
-      });
+      const session = await supabase.auth.getUser();
+      userId = session.data.user?.id ?? '';
+      if (session.error) {
+        return { stored: 'none', detail: `تعذر التحقق من الجلسة قبل الحفظ: ${safeErrorMessage(session.error)}` };
+      }
+    } catch (error) {
+      return { stored: 'none', detail: `تعذر التحقق من الجلسة قبل الحفظ: ${safeErrorMessage(error)}` };
+    }
+    if (!userId) {
+      return { stored: 'none', detail: 'لا جلسة موثقة: لا حفظ مركزي (سياسات RLS تتطلب معرّف المستخدم).' };
+    }
+
+    try {
+      const { error } = await supabase.from(DIAGNOSTICS_TABLES.runs).insert(buildRunInsertRow(report, userId));
       if (error) {
-        return {
-          stored: 'none',
-          detail: isMissingObjectError(error)
-            ? 'جدول التقارير المركزي غير منشور (ملف SQL الأداة لم يُطبَّق): حفظ محلي فقط.'
-            : `تعذر حفظ التقرير مركزياً: ${safeErrorMessage(error)}`,
-        };
+        if (isMissingObjectError(error)) {
+          return { stored: 'none', detail: 'جدول التقارير المركزي غير منشور (ملف SQL الأداة لم يُطبَّق): حفظ محلي فقط.' };
+        }
+        if (isPermissionError(error)) {
+          return { stored: 'none', detail: `رفضت سياسة RLS حفظ التقرير لهذا الحساب: ${safeErrorMessage(error)}` };
+        }
+        return { stored: 'none', detail: `تعذر حفظ التقرير مركزياً: ${safeErrorMessage(error)}` };
       }
       return { stored: 'local', detail: 'حُفظ التقرير مركزياً ومحلياً.' };
     } catch (error) {

@@ -65,14 +65,24 @@ function ProfileLoadErrorScreen({ message, onRetry, onSignOut }: { message: stri
 const NOTIFICATION_DIAGNOSTICS_PAGE = '/src/modules/notification-diagnostics/NotificationDiagnosticsPage.tsx';
 const notificationDiagnosticsPages = import.meta.glob('/src/modules/notification-diagnostics/NotificationDiagnosticsPage.tsx');
 
+/** العلم يُقرأ هنا قبل أي تحميل: تعطيل الأداة لا يُحمّل وحدتها ولا يبدأ فحصاً. */
+function isNotificationDiagnosticsRouteEnabled(): boolean {
+  const raw: unknown = import.meta.env.VITE_AANI_NOTIFICATION_DIAGNOSTICS;
+  if (typeof raw !== 'string') return false;
+  const normalized = raw.trim().toLowerCase();
+  return normalized === 'true' || normalized === '1' || normalized === 'on' || normalized === 'yes';
+}
+
 function NotificationDiagnosticsRoute() {
+  const enabled = isNotificationDiagnosticsRouteEnabled();
   const [Page, setPage] = useState<ComponentType | null>(null);
   const [missing, setMissing] = useState(false);
   useEffect(() => {
+    if (!enabled) return undefined;
     const load = notificationDiagnosticsPages[NOTIFICATION_DIAGNOSTICS_PAGE];
     if (!load) {
       setMissing(true);
-      return;
+      return undefined;
     }
     let cancelled = false;
     void load()
@@ -88,7 +98,8 @@ function NotificationDiagnosticsRoute() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [enabled]);
+  if (!enabled) return null;
   if (missing) return null;
   if (!Page) {
     return <div className="loading-screen"><div className="loading-brand">آني Aani</div></div>;

@@ -13,7 +13,8 @@
 | 2 | `src/pages/AdminSandbox.tsx` | رابط `<a href="/admin/notification-diagnostics">` داخل ترويسة لوحة الإدارة | الوصول إلى الصفحة من لوحة الإدارة. |
 | 3 | `package.json` (سكربت `test:unit`) | مسار `./src/modules/notification-diagnostics/diagnostics.test.ts` | تشغيل اختبارات الأداة في CI. |
 | 4 | `.env.example` | سطر `VITE_AANI_NOTIFICATION_DIAGNOSTICS` | توثيق علم التشغيل. |
-| 5 | `public/firebase-messaging-sw.js` | كتلة محروسة واحدة + ثلاثة نداءات | تسجيل وصول Push وعرض الإشعار والضغط عليه داخل IndexedDB. تعمل فقط عند وجود `data.diag_id` في الإشعار، وأي إشعار عادي لا يمرّ بها. |
+| 5 | `public/firebase-messaging-sw.js` | كتلة محروسة واحدة + تسجيل الاستقبال والعرض والضغط، وحقل `diag_id` داخل `data` الإشعار | تسجيل وصول Push وعرض الإشعار والضغط عليه داخل IndexedDB، وربط الضغط بالتشغيل الصحيح. تعمل فقط عند وجود `data.diag_id`، وأي إشعار عادي لا يمرّ بها. كل كتابة تُنتظر مع وعد معالجة الحدث. |
+| 6 | `src/modules/notification-diagnostics/edge/notification-diagnostics-test.ts` | مصدر دالة Edge اختيارية **غير منشورة** | اختبار Push حقيقي إلى جهاز المسؤول المصرح به. لا تعمل ما دامت غير منشورة، وتظهر الحالة `UNSUPPORTED`. |
 | 6 | موارد Supabase في `sql/notification_diagnostics.sql` | جدولان + جدول سماح + 4 دوال | غير مطبّقة. الأداة تعمل بدونها (قراءة `device_tokens` عبر RLS + حفظ محلي). |
 | 7 | دالة Edge اختيارية `notification-diagnostics-test` | غير منشورة | لاختبار Push حقيقي. إن لم تُنشر تظهر الحالة `UNSUPPORTED` بصراحة. |
 
@@ -71,14 +72,14 @@ rm -rf artifacts/aani-social/src/modules/notification-diagnostics
 /* ===== end Aani Notification Diagnostics ===== */
 ```
 
-ثم احذف نداءاتها الأربعة:
+ثم احذف النداءات والحقول الآتية:
 
-1. `const diagnosticId = firstText(data.diag_id);` وتعليقه.
-2. سطر تسجيل `push_received` قبل `showNotification`.
-3. تحويل `return self.registration.showNotification(...)` إلى الشكل الأصلي
-   `return self.registration.showNotification(title, { … })` — بإزالة
-   `const shown = …; if (diagnosticId) { shown.then(…) }`.
-4. تسجيل `notification_clicked` داخل `notificationclick`.
+1. `const diagnosticId = firstText(data.diag_id);` و`const receivedRecorded = …` وتعليقهما.
+2. السطر `...(diagnosticId ? { diag_id: diagnosticId } : {}),` من كائن `data` في `showNotification`.
+3. `const shown = …` و`const recorded = shown.then(…)` و`return Promise.all([receivedRecorded, shown, recorded]);`
+   — يعود النداء إلى `return self.registration.showNotification(title, { … });`.
+4. `const clickedRecorded = …` داخل `notificationclick`، ويعود السطر إلى
+   `event.waitUntil((async () => { … })());`.
 5. مستمع `message` الخاص بالأداة (`AANI_DIAG_DISPLAY_TEST` و`AANI_DIAG_PING`).
 
 بعد الحذف يجب أن يعود الملف إلى ما كان عليه قبل الأداة بالضبط: لا `indexedDB`
@@ -103,10 +104,14 @@ drop table if exists public.notification_diagnostic_admins;
 هذه الكائنات كلها مسبوقة بـ`notification_diagnostic_` ولا يستبدل أي منها أو
 يعدّل جدولاً أو دالة أو سياسة قائمة.
 
-### 3.8 دالة Edge (إن نُشرت مستقبلاً)
+### 3.8 دالة Edge الاختيارية
+
+مصدرها داخل المجلد ولا يُنشر: `edge/notification-diagnostics-test.ts`. إن نُشر
+لاحقاً بعد مراجعة مستقلة، احذفه من المشروع وأزل نسخته:
 
 ```bash
 supabase functions delete notification-diagnostics-test
+rm -rf supabase/functions/notification-diagnostics-test
 ```
 
 ### 3.9 التخزين المحلي على أجهزة المسؤولين

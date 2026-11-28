@@ -275,8 +275,11 @@ export async function runNotificationDiagnostics(options: RunOptions = {}): Prom
   try {
     const persisted = await adapters.persist(report);
     report.storage = persisted.stored === 'local' ? 'local' : 'none';
-  } catch {
+    // تفصيل الحفظ يُعرض كما هو: رفض RLS أو غياب الجدول لا يُخفى.
+    report.notes.push(`التخزين المركزي: ${persisted.detail}`);
+  } catch (error) {
     report.storage = 'none';
+    report.notes.push(`التخزين المركزي: تعذر الحفظ (${safeErrorMessage(error)}).`);
   }
   return report;
 }

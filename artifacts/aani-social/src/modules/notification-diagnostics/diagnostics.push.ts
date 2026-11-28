@@ -220,11 +220,72 @@ export function journeyStages(journey: PushJourney, snapshot: Snapshot): StageRe
     for (const id of ['outbox-task', 'outbox-stored', 'worker-claim', 'firebase-request', 'firebase-response'] as const) {
       stages.push({ id, status: 'UNSUPPORTED', detail, evidence: [], at: null });
     }
-  } else if (!journey.send.ok) {
+  } else if (!journey.send.ok && journey.send.mode !== 'direct') {
     const detail = `فشل إنشاء المهمة: ${journey.send.error || journey.send.detail}`;
     stages.push({ id: 'outbox-task', status: 'FAILED', detail, evidence: [], at: null });
     for (const id of ['outbox-stored', 'worker-claim', 'firebase-request', 'firebase-response'] as const) {
       stages.push({ id, status: 'NOT_TESTED', detail: 'توقفت الرحلة قبل هذه المرحلة.', evidence: [], at: null });
+    }
+  } else if (journey.send.mode === 'direct') {
+    // إرسال مباشر إلى جهاز واحد مصرح به: لا Outbox ولا التقاط عامل هنا.
+    for (const id of ['outbox-task', 'outbox-stored', 'worker-claim'] as const) {
+      stages.push({
+        id,
+        status: 'NOT_TESTED',
+        detail: 'اختبار مباشر إلى الجهاز المصرح به: لا يمر عبر notification_outbox.',
+        evidence: [],
+        at: null,
+      });
+    }
+    const directStatus = journey.send.taskStatus ?? '';
+    if (directStatus === 'sent') {
+      stages.push({
+        id: 'firebase-request',
+        status: 'SUCCESS',
+        detail: 'أرسلت الدالة الاختيارية الطلب إلى Firebase لجهاز واحد مصرح به.',
+        evidence: [
+          { label: 'المرجع', value: journey.send.taskId ?? '—' },
+          { label: 'الجهاز مصرّح', value: journey.send.deviceConfirmed ? 'نعم' : 'غير مؤكد' },
+        ],
+        at: journey.requestedAt,
+      });
+      stages.push({
+        id: 'firebase-response',
+        status: 'SUCCESS',
+        detail: 'قبل Firebase الطلب (قبول الطلب لا يعني وصول الإشعار ولا ظهوره).',
+        evidence: [{ label: 'الحالة', value: 'sent' }],
+        at: journey.requestedAt,
+      });
+    } else if (directStatus === 'failed') {
+      stages.push({
+        id: 'firebase-request',
+        status: 'FAILED',
+        detail: `رفض مسار الاختبار الإرسال: ${journey.send.error || 'بلا رسالة'}`,
+        evidence: [],
+        at: null,
+      });
+      stages.push({
+        id: 'firebase-response',
+        status: 'FAILED',
+        detail: `رفض Firebase الطلب: ${journey.send.error || 'بلا رسالة'}`,
+        evidence: [{ label: 'الحالة', value: 'failed' }],
+        at: null,
+      });
+    } else {
+      stages.push({
+        id: 'firebase-request',
+        status: 'NOT_TESTED',
+        detail: 'لا حالة إرسال مؤكدة من الدالة الاختيارية.',
+        evidence: [],
+        at: null,
+      });
+      stages.push({
+        id: 'firebase-response',
+        status: 'NOT_TESTED',
+        detail: 'لا استجابة Firebase مسجّلة.',
+        evidence: [],
+        at: null,
+      });
     }
   } else {
     stages.push({

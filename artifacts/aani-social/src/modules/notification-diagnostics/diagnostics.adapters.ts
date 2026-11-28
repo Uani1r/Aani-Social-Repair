@@ -32,14 +32,18 @@ import type {
  * كل دالة هنا محمية: الفشل يُعاد كحالة، ولا يُرمى استثناء إلى التطبيق.
  */
 
-function readInstallationIdPrefix(): string {
+function readInstallationId(): string {
   try {
     if (typeof window === 'undefined') return '';
     const value = window.localStorage.getItem(DEVICE_INSTALLATION_STORAGE_KEY);
-    return maskIdentifier(value);
+    return typeof value === 'string' ? value.trim() : '';
   } catch {
     return '';
   }
+}
+
+function readInstallationIdPrefix(): string {
+  return maskIdentifier(readInstallationId());
 }
 
 function readPlatformInfo(): PlatformInfo {
@@ -176,7 +180,9 @@ function sendDiagnosticPush(diagnosticId: string): Promise<PushSendResult> {
     };
     try {
       const { data, error } = await supabase.functions.invoke(DIAGNOSTICS_TEST_FUNCTION, {
-        body: { diagnostic_id: diagnosticId },
+        // installation_id يحدّد جهاز الاختبار المصرح به؛ الدالة تتحقق أن الصف
+        // يخصّ المستدعي، ولا ترسل إلى جهاز حساب آخر.
+        body: { diagnostic_id: diagnosticId, installation_id: readInstallationId() },
       });
       if (error) {
         const unsupported = isMissingFunctionError(error);
@@ -184,24 +190,36 @@ function sendDiagnosticPush(diagnosticId: string): Promise<PushSendResult> {
           ...empty,
           unsupported,
           detail: unsupported
-            ? 'دالة الاختبار الخادمية غير منشورة: لا يمكن إنشاء مهمة إشعار حقيقية من الواجهة.'
+            ? 'دالة الاختبار الخادمية غير منشورة: لا يمكن إنشاء إشعار اختباري حقيقي من الواجهة.'
             : `رفض الخادم طلب الاختبار: ${safeErrorMessage(error)}`,
           error: safeErrorMessage(error),
         };
       }
       const payload = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
-      const taskId = typeof payload.outbox_id === 'string' ? payload.outbox_id : null;
+      const mode: PushSendResult['mode'] = payload.mode === 'outbox' ? 'outbox' : payload.mode === 'direct' ? 'direct' : 'none';
+      const taskId = typeof payload.outbox_id === 'string'
+        ? payload.outbox_id
+        : typeof payload.provider_message_id === 'string' ? payload.provider_message_id : null;
       const taskStatus = typeof payload.status === 'string' ? payload.status : null;
-      const deliveryCount = typeof payload.delivery_count === 'number' ? payload.delivery_count : 0;
+      const deliveryCount = typeof payload.delivery_count === 'number'
+        ? payload.delivery_count
+        : payload.carries_diag_id === true ? 1 : 0;
+      const deviceConfirmed = payload.device_matched === true;
+      const note = typeof payload.note === 'string' ? payload.note : '';
       return {
         ...empty,
-        ok: Boolean(taskId),
-        detail: taskId
-          ? 'أنشأ الخادم مهمة إشعار اختبارية.'
-          : 'لم يُعِد الخادم معرّف مهمة: لا دليل على إنشاء المهمة.',
+        ok: payload.ok === true,
+        mode,
+        deviceConfirmed,
+        detail: payload.ok === true
+          ? (note || (mode === 'direct'
+            ? 'أرسلت الدالة الاختيارية إشعاراً مباشراً إلى الجهاز المصرح به.'
+            : 'أنشأ الخادم مهمة إشعار اختبارية، والعامل لا يمرّر معرّف التشخيص.'))
+          : (note || 'لم تُؤكد الدالة إرسال الإشعار.'),
         taskId,
         taskStatus,
         deliveryCount,
+        error: payload.ok === true ? '' : (typeof payload.error === 'string' ? payload.error : ''),
       };
     } catch (error) {
       const unsupported = isMissingFunctionError(error);

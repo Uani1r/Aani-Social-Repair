@@ -98,7 +98,7 @@ export {
   readCapabilities,
   readPermissionState,
 } from './diagnostics.permissions';
-export { isMissingObjectError, verifyDiagnosticAdmin } from './diagnostics.supabase';
+export { isMissingObjectError, isPermissionError, buildRunInsertRow, verifyDiagnosticAdmin } from './diagnostics.supabase';
 export {
   isPlausibleFcmToken,
   readFirebaseClientConfig,

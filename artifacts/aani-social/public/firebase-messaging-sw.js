@@ -34,10 +34,11 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
     if (!takeOnce(tag)) return undefined;
 
     // جسر تشخيص اختياري: يعمل فقط عندما يحمل الإشعار data.diag_id.
+    // وعده يُنتظر مع معالجة الحدث، فلا ينتهي العامل قبل حفظ الاستقبال.
     const diagnosticId = firstText(data.diag_id);
-    if (diagnosticId) {
-      aaniDiagnosticEvent({ diagnosticId, stage: 'push_received', at: Date.now(), tag, detail: 'استقبل العامل حدث Push.' });
-    }
+    const receivedRecorded = diagnosticId
+      ? aaniDiagnosticEvent({ diagnosticId, stage: 'push_received', at: Date.now(), tag, detail: 'استقبل العامل حدث Push.' })
+      : Promise.resolve();
 
     const shown = self.registration.showNotification(title, {
       body,
@@ -48,20 +49,20 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
       data: {
         url: `${target.pathname}${target.search}${target.hash}`,
         notification_id: notificationId,
+        // معرّف التشخيص يُحفظ داخل بيانات الإشعار ليقرأه معالج الضغط لاحقاً
+        // ويربط الضغط بالتشغيل الصحيح. لا يُضاف لإشعار عادي بلا diag_id.
+        ...(diagnosticId ? { diag_id: diagnosticId } : {}),
       },
     });
 
-    if (diagnosticId) {
-      shown.then(
-        () => {
-          aaniDiagnosticEvent({ diagnosticId, stage: 'notification_shown', at: Date.now(), tag, detail: 'نُفِّذ showNotification.' });
-        },
-        () => {
-          aaniDiagnosticEvent({ diagnosticId, stage: 'notification_show_failed', at: Date.now(), tag, detail: 'فشل showNotification.' });
-        },
-      );
-    }
-    return shown;
+    if (!diagnosticId) return shown;
+    // حفظ نتيجة العرض تُنتظر أيضاً: لا ينتهي العامل قبل كتابة push_received
+    // وnotification_shown (أو notification_show_failed).
+    const recorded = shown.then(
+      () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_shown', at: Date.now(), tag, detail: 'نُفِّذ showNotification.' }),
+      () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_show_failed', at: Date.now(), tag, detail: 'فشل showNotification.' }),
+    );
+    return Promise.all([receivedRecorded, shown, recorded]);
   });
 }
 
@@ -116,17 +117,17 @@ self.addEventListener('notificationclick', event => {
 
   // جسر تشخيص اختياري: يُسجّل الضغط فقط لإشعار اختباري يحمل diag_id.
   const diagnosticId = typeof event.notification.data?.diag_id === 'string' ? event.notification.data.diag_id : '';
-  if (diagnosticId) {
-    aaniDiagnosticEvent({
+  const clickedRecorded = diagnosticId
+    ? aaniDiagnosticEvent({
       diagnosticId,
       stage: 'notification_clicked',
       at: Date.now(),
       tag: typeof event.notification.tag === 'string' ? event.notification.tag : '',
       detail: 'ضُغط الإشعار وفُتح المسار.',
-    });
-  }
+    })
+    : Promise.resolve();
 
-  event.waitUntil((async () => {
+  event.waitUntil(Promise.all([clickedRecorded, (async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of windows) {
       if (new URL(client.url).origin !== self.location.origin) continue;
@@ -135,7 +136,7 @@ self.addEventListener('notificationclick', event => {
       return;
     }
     await self.clients.openWindow(targetUrl);
-  })());
+  })()]));
 });
 
 
@@ -152,52 +153,72 @@ const AANI_DIAG_PING = 'AANI_DIAG_PING';
 const AANI_DIAG_PONG = 'AANI_DIAG_PONG';
 const AANI_DIAG_DISPLAY_TEST = 'AANI_DIAG_DISPLAY_TEST';
 
-/** يكتب حدث تشخيص في IndexedDB. لا يرمي ولا يُنتظر، ولا يمسّ شيئاً آخر. */
+/** يكتب حدث تشخيص في IndexedDB ويعيد وعداً يحسم بعد إتمام الكتابة أو فشلها.
+ *  لا يرمي أبداً: الفشل يُحسم كنجاح صامت كي لا يوقف عرض الإشعار. */
 function aaniDiagnosticEvent(entry) {
-  try {
-    if (!entry || typeof entry.diagnosticId !== 'string' || !entry.diagnosticId) return;
-    if (typeof indexedDB === 'undefined') return;
-    const request = indexedDB.open(AANI_DIAG_DB, AANI_DIAG_DB_VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(AANI_DIAG_STORE)) {
-        const store = db.createObjectStore(AANI_DIAG_STORE, { keyPath: 'id', autoIncrement: true });
-        store.createIndex('diagnosticId', 'diagnosticId', { unique: false });
+  return new Promise(resolve => {
+    try {
+      if (!entry || typeof entry.diagnosticId !== 'string' || !entry.diagnosticId) {
+        resolve();
+        return;
       }
-    };
-    request.onerror = () => undefined;
-    request.onsuccess = () => {
-      try {
+      if (typeof indexedDB === 'undefined') {
+        resolve();
+        return;
+      }
+      const request = indexedDB.open(AANI_DIAG_DB, AANI_DIAG_DB_VERSION);
+      request.onupgradeneeded = () => {
         const db = request.result;
-        const transaction = db.transaction(AANI_DIAG_STORE, 'readwrite');
-        transaction.objectStore(AANI_DIAG_STORE).add({
-          diagnosticId: entry.diagnosticId,
-          stage: typeof entry.stage === 'string' ? entry.stage : 'push_received',
-          at: typeof entry.at === 'number' ? entry.at : Date.now(),
-          detail: typeof entry.detail === 'string' ? entry.detail.slice(0, 200) : '',
-          tag: typeof entry.tag === 'string' ? entry.tag : '',
-        });
-        transaction.oncomplete = () => {
-          try {
-            db.close();
-          } catch {
-            /* لا شيء */
-          }
-        };
-        transaction.onerror = () => {
-          try {
-            db.close();
-          } catch {
-            /* لا شيء */
-          }
-        };
-      } catch {
-        /* لا شيء */
-      }
-    };
-  } catch {
-    /* لا شيء */
-  }
+        if (!db.objectStoreNames.contains(AANI_DIAG_STORE)) {
+          const store = db.createObjectStore(AANI_DIAG_STORE, { keyPath: 'id', autoIncrement: true });
+          store.createIndex('diagnosticId', 'diagnosticId', { unique: false });
+        }
+      };
+      request.onerror = () => resolve();
+      request.onblocked = () => resolve();
+      request.onsuccess = () => {
+        try {
+          const db = request.result;
+          const transaction = db.transaction(AANI_DIAG_STORE, 'readwrite');
+          transaction.objectStore(AANI_DIAG_STORE).add({
+            diagnosticId: entry.diagnosticId,
+            stage: typeof entry.stage === 'string' ? entry.stage : 'push_received',
+            at: typeof entry.at === 'number' ? entry.at : Date.now(),
+            detail: typeof entry.detail === 'string' ? entry.detail.slice(0, 200) : '',
+            tag: typeof entry.tag === 'string' ? entry.tag : '',
+          });
+          transaction.oncomplete = () => {
+            try {
+              db.close();
+            } catch {
+              /* لا شيء */
+            }
+            resolve();
+          };
+          transaction.onerror = () => {
+            try {
+              db.close();
+            } catch {
+              /* لا شيء */
+            }
+            resolve();
+          };
+          transaction.onabort = () => {
+            try {
+              db.close();
+            } catch {
+              /* لا شيء */
+            }
+            resolve();
+          };
+        } catch {
+          resolve();
+        }
+      };
+    } catch {
+      resolve();
+    }
+  });
 }
 
 /** رسائل التشخيص من النافذة: فحص الاتصال واختبار عرض محلي. */
@@ -225,13 +246,15 @@ self.addEventListener('message', event => {
       url: `/admin/notification-diagnostics?diag=${encodeURIComponent(diagnosticId)}`,
     },
   });
-  const work = shown.then(
+  const recorded = shown.then(
+    () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_shown', at: Date.now(), tag, detail: 'عرض محلي من عامل الخدمة.' }),
+    () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_show_failed', at: Date.now(), tag, detail: 'فشل العرض المحلي.' }),
+  );
+  const work = Promise.all([shown, recorded]).then(
     () => {
-      aaniDiagnosticEvent({ diagnosticId, stage: 'notification_shown', at: Date.now(), tag, detail: 'عرض محلي من عامل الخدمة.' });
       if (port) port.postMessage({ ok: true });
     },
     () => {
-      aaniDiagnosticEvent({ diagnosticId, stage: 'notification_show_failed', at: Date.now(), tag, detail: 'فشل العرض المحلي.' });
       if (port) port.postMessage({ ok: false, error: 'فشل showNotification' });
     },
   );
