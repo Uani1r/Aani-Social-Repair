@@ -11,13 +11,22 @@
 -- يُفشله إذا تعطّلت الدالة أو الشبكة.
 --
 -- الإعدادات في Vault بأسمائها الفعلية في المشروع (لا أسماء بديلة):
---   * project_url        = عنوان مشروع Supabase نفسه (https://<ref>.supabase.co).
+--   * project_url        = عنوان مشروع Supabase (https://<ref>.supabase.co)،
+--                          ويُقبل عنوان الدالة نفسه (…/functions/v1/push-outbox)
+--                          أيضاً. العنوان النهائي يُبنى من الجزء المتحقق منه فقط.
 --   * push_worker_secret = السرّ نفسه الذي يتحقق منه العامل (PUSH_WORKER_SECRET).
--- عنوان الدالة يُبنى من project_url: <project_url>/functions/v1/push-outbox.
 -- لا عنوان مكتوب في هذا الملف، ولا سرّ في المستودع، ولا طباعة لأي قيمة.
 --
+-- التحقق من العنوان (قبل أي إرسال، وإلا لا يُرسل السرّ إطلاقاً):
+--   * https فقط، وبحروف صغيرة كما في عناوين Supabase.
+--   * المضيف <ref>.supabase.co فقط: ref من a-z و0-9 بلا نقطة، فلا يُقبل
+--     supabase.co.evil.example ولا evil.example ولا أي مضيف آخر.
+--   * لا userinfo (user:pass@) ولا منفذ (:8443) ولا query (?) ولا fragment (#).
+--   * المسار إمّا فارغ (عنوان المشروع) أو /functions/v1/push-outbox بالضبط،
+--     وشرطة أخيرة مسموحة، فلا يُقبل مسار آخر ولا تكرار للمسار.
+--
 -- الضوابط:
---   * بلا pg_net أو بلا الإعدادين أو نقص أحدهما أو عنوان غير صالح: لا شيء يحدث،
+--   * بلا pg_net أو بلا الإعدادين أو نقص أحدهما أو عنوان مرفوض: لا شيء يحدث،
 --     والمهمة تبقى محفوظة ويكملها Cron الاحتياطي كما اليوم.
 --   * كل الحارس داخل exception: أي فشل لا يُفشل إدراج المهمة.
 --   * لا تغيير في Cron (`push-outbox-every-minute` يبقى مسار استرداد) ولا في
@@ -39,6 +48,7 @@ as $$
 declare
   project_url text;
   worker_secret text;
+  project_ref text;
   endpoint text;
   has_pg_net boolean := false;
 begin
@@ -74,14 +84,18 @@ begin
       return new;
     end if;
 
-    -- عنوان الدالة من عنوان المشروع، وبلا تكرار للمسار إن كان مضمّناً.
-    endpoint := rtrim(project_url, '/');
-    if endpoint !~ '^https://' then
+    -- التحقق: https، ومضيف <ref>.supabase.co، والمسار الأساسي أو مسار الدالة
+    -- وحده. أي شيء آخر يعود بلا إرسال، فلا يصل السرّ إلى عنوان مرفوض.
+    project_ref := substring(
+      project_url
+      from '^https://([a-z0-9]+)\.supabase\.co(/functions/v1/push-outbox)?/?$'
+    );
+    if project_ref is null or project_ref = '' then
       return new;
     end if;
-    if endpoint not like '%/functions/v1/push-outbox' then
-      endpoint := endpoint || '/functions/v1/push-outbox';
-    end if;
+
+    -- العنوان يُبنى من الجزء المتحقق منه فقط، لا من النص الأصلي.
+    endpoint := 'https://' || project_ref || '.supabase.co/functions/v1/push-outbox';
 
     perform net.http_post(
       url := endpoint,

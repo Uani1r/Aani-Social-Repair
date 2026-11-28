@@ -87,9 +87,17 @@ Supabase ما زال يعود مرفوضاً بالمفتاح الحالي (§9)
   ولا يُفشله** إن تعطلت الدالة أو الشبكة.
 - الإعدادان من **Vault** بأسمائهما الفعلية (`project_url` و
   `push_worker_secret`) — لا سرّ في الترحيل ولا في المستودع.
-- عنوان الدالة **يُبنى** من `project_url`: `<project_url>/functions/v1/push-outbox`،
-  وبلا تكرار للمسار إن كان مضمّناً، وبلا مضيف مكتوب في الكود. السرّ يُرسل في
-  ترويسة `x-push-worker-secret` وحدها.
+- **تحقق العنوان قبل أي إرسال** (وإلا لا يُرسل السرّ إطلاقاً). المقبول شكلان
+  فقط: `https://<ref>.supabase.co` (عنوان المشروع) أو
+  `https://<ref>.supabase.co/functions/v1/push-outbox` (عنوان الدالة نفسه)،
+  وشرطة أخيرة مسموحة. المرفوض: أي مضيف آخر (`https://evil.example`،
+  `https://supabase.co.evil.example`)، و`http`، والحروف الكبيرة، وuserinfo
+  (`user:pass@`)، وأي منفذ (`:8443`)، وأي query (`?`) أو fragment (`#`)، وأي
+  مسار آخر أو تكرار للمسار. عند الرفض: لا طلب، ولا يُرسل `push_worker_secret`
+  إلى أي عنوان غير مقبول، والمهمة تبقى `pending` ويكملها Cron.
+- العنوان النهائي **يُبنى من الجزء المتحقق منه فقط**:
+  `'https://' || <ref> || '.supabase.co/functions/v1/push-outbox'`، لا من نص
+  الإعداد كما هو.
 - بلا `pg_net` أو بلا الإعدادين: لا شيء يحدث (المهمة تُحفظ، ويكملها Cron).
 - كل الحارس داخل `exception`: أي فشل لا يُفشل الإدراج.
 - لا تغيير في الحالات ولا في منع التكرار: العامل الفوري وCron يتقاسمان
@@ -170,6 +178,11 @@ from public.notification_outbox order by created_at desc limit 20;
   (`pg_proc`) ويتخطى بهدوء إن غاب، فلا يظهر الخطأ إلا بمقارنة `claim_delay_s`
   قبل/بعد. إن غاب `pg_net`، البديل هو Webhook من لوحة Supabase
   (`notification_outbox` → `push-outbox`) وهو تغيير إعداد إنتاجي يحتاج موافقة.
+- **قائمة السماح تحمي المضيف لا الـref**: أي `https://<ref>.supabase.co` مقبول،
+  فلو كُتب الـref خطأً في `project_url` (مشروع آخر) فسيُنشأ عنوان دالة على ذلك
+  المشروع. لا يُرسل السرّ إلى أي مضيف آخر، لكن الوصول إلى دالة مشروع آخر يعيد
+  404/401 غالباً ويكمل Cron المهمة. تحقق الاستعلام: `project_url_shape_ok` في
+  §9.**
 - **النداء الفوري لا يعني وصولاً**: قبول FCM لا يُثبت وصول Push ولا ظهوره.
   القياس الحقيقي يحتاج حدثاً من عامل الخدمة (أداة التشخيص تسجّله).
 - **التزامن**: العامل الفوري والاحتياطي آمنان لأن الحجز `SKIP LOCKED` وصفوف
@@ -236,9 +249,10 @@ where name in ('project_url', 'push_worker_secret') order by name;
 select name from vault.decrypted_secrets
 where name in ('project_url', 'push_worker_secret') order by name;
 
--- شكل project_url دون كشفه: المخطط فقط، وهل يطابق عنوان مشروع Supabase
-select left(decrypted_secret, 8) as scheme_prefix,
-       (decrypted_secret ~ '^https://[a-z0-9]+\.supabase\.co/?$') as project_url_shape_ok
+-- شكل project_url دون كشفه: هل يطابق الشكلين المسموحين وحدهما
+select (decrypted_secret ~ '^https://[a-z0-9]+\.supabase\.co/?$'
+        or decrypted_secret ~ '^https://[a-z0-9]+\.supabase\.co/functions/v1/push-outbox/?$')
+       as allowed_shape
 from vault.decrypted_secrets where name = 'project_url';
 
 -- مطابقة السرّ بقيمة العامل: تُلصق القيمة هنا فقط، والنتيجة true/false بلا طباعة
@@ -263,9 +277,11 @@ where version = '20270315000000';
 2. **التأكد من `pg_net`**: `Database → Extensions → pg_net` مفعّل. إن لم يكن،
    تفعيله تغيير إعداد إنتاجي يحتاج موافقة صريحة — والبديل Webhook من اللوحة
    (`notification_outbox` → `push-outbox`).
-3. **مطابقة القيمتين بلا طباعة**: `project_url` = عنوان المشروع بلا مسار دالة،
+3. **مطابقة القيمتين بلا طباعة**: `project_url` = عنوان المشروع
+   `https://<ref>.supabase.co` (وعنوان الدالة نفسه مقبول أيضاً)،
    و`push_worker_secret` = **نفس** قيمة `PUSH_WORKER_SECRET` في بيئة الدالة.
-   أي اختلاف يعيد 401 من العامل، وتكملها `push-outbox-every-minute` كما اليوم.
+   أي مضيف آخر يرفضه الترحيل ويتخطى الإرسال، وأي سرّ مختلف يعيد 401 من العامل،
+   وتكملها `push-outbox-every-minute` كما اليوم.
 4. **تطبيق الترحيل يدوياً** بعد المراجعة والموافقة:
    `supabase/migrations/20270315000000_push_outbox_immediate_dispatch.sql`
    (قابل لإعادة التنفيذ: `create or replace` و`drop trigger if exists`).
@@ -282,7 +298,7 @@ where version = '20270315000000';
 | إعادة الربط عند الفتح: كل شرط مطلوب، ولا طلب إذن ولا تسجيل جديد، ولا ربط ثانٍ | `src/lib/pushForeground.test.ts` |
 | عمر المهمة (`task_age_ms`) يقيس تأخر العامل وحده، وسجل المهمة بلا محتوى ولا رمز | `supabase/functions/tests/push-outbox.test.ts` |
 | trigger بعد الإدراج، وطلب واحد لكل مهمة، و`task_id` و`source`، والسرّ في الترويسة، والمهلة 5000 | `supabase/tests/push_outbox_immediate_dispatch.test.sql` |
-| عنوان الدالة يُبنى من `project_url` (بلا مضيف في الكود)، وشرطة زائدة أو مسار كامل لا يُكرّران المسار، والأسماء القديمة مرفوضة | `supabase/tests/push_outbox_immediate_dispatch.test.sql` |
+| تحقق العنوان: `*.supabase.co` وحده، وبلا userinfo أو منفذ أو query أو fragment أو مسار آخر، وبلا تكرار للمسار — والرفض لا يُرسل شيئاً ولا يضع السرّ في أي ترويسة | `supabase/tests/push_outbox_immediate_dispatch.test.sql` (22 حالة سلبية) |
 | منع التكرار لا يُنشئ طلباً لمهمة لم تُحفظ | `supabase/tests/push_outbox_immediate_dispatch.test.sql` |
 | حجز واحد لكل مهمة، وعدم إنهاء عامل لمهمته، والمهمة المنتهية لا تُحجز، وإعادة الجدولة لا تُحجز قبل موعدها | `supabase/tests/push_outbox_immediate_dispatch.test.sql` |
 | غياب `pg_net`، وغياب الإعدادين، ونقص `push_worker_secret`، ونقص `project_url`، وعنوان مشروع غير صالح، وغياب Vault، وفشل إنشاء الطلب: الإدراج ينجح والمهمة تبقى `pending` والـtrigger يبقى | `supabase/tests/push_outbox_dispatch_skipped.test.sql` × 7 سيناريوهات |
