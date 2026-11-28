@@ -787,11 +787,11 @@ Deno.test("عمر المهمة يقيس تأخر العامل وحده من وق
   };
 
   // من إنشاء المهمة إلى بدء معالجتها: هذا ما يقيسه السجل، ولا يقيس FCM.
-  assertEqual(taskAgeMs(task, 4_000), 3_000);
+  assertEqual(taskAgeMs(task, 4_000), 3_000, "the task age is the time from creation to processing");
   // بلا وقت إنشاء لا رقم: لا يُخترع تأخير.
-  assertEqual(taskAgeMs({ ...task, createdAtMs: undefined }, 4_000), null);
-  assertEqual(taskAgeMs({ ...task, createdAtMs: 0 }, 4_000), null);
-  assertEqual(taskAgeMs({ ...task, createdAtMs: Number.NaN }, 4_000), null);
+  assertEqual(taskAgeMs({ ...task, createdAtMs: undefined }, 4_000), null, "no creation time is no age");
+  assertEqual(taskAgeMs({ ...task, createdAtMs: 0 }, 4_000), null, "a zero creation time is no age");
+  assertEqual(taskAgeMs({ ...task, createdAtMs: Number.NaN }, 4_000), null, "an invalid creation time is no age");
   // لا عمر سالب إن اختلفت الساعات.
-  assertEqual(taskAgeMs(task, 500), 0);
+  assertEqual(taskAgeMs(task, 500), 0, "the age never goes negative");
 });
