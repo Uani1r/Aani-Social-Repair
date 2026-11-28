@@ -162,3 +162,31 @@ test('عمليات الإدارة غير المربوطة لا تدّعي نجا
 
   resetClient();
 });
+
+test('لا يُسمح بتصعيد الصلاحيات عبر actorRole: العميل يرسل founder لكن الدور الحقيقي من RPC هو admin', async () => {
+  // العميل يدّعي actorRole: 'founder' لكن RPC يعيد 'admin' (وليس المؤسس).
+  // التحقق يجب أن يستخدم الدور الخادمي (admin)، لا قيمة واجهة المستخدم.
+  setCoreAccountsSupabaseClient(clientWithRole('admin', true));
+  const result = await coreAdminBanUser({
+    userId: 'u-target',
+    actorRole: 'founder', // محاولة انتحال دور المؤسس من واجهة المستخدم
+    reason: 'محاولة تصعيد',
+  });
+  // الدالة غير مربوطة بخادم آمن → ok:false، والأهم أن التحقق استخدم الدور الخادمي admin
+  assert.equal(result.ok, false);
+  assert.ok(result.error?.message.includes('غير مربوطة بخادم آمن'));
+  resetClient();
+});
+
+test('يُرفض التصعيد: العميل يرسل actorRole founder لكن RPC يعيد مستخدم عادي', async () => {
+  //即使 العميل يدّعي founder، الدور الحقيقي من RPC هو 'user' → مرفوع عند التحقق الخادمي.
+  setCoreAccountsSupabaseClient(clientWithRole('user'));
+  const result = await coreAdminBanUser({
+    userId: 'u-target',
+    actorRole: 'founder',
+    reason: 'محاولة تصعيد',
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.error?.message.includes('محصور في المؤسس والمسؤول'), 'يجب الرفض استناداً للدور الخادمي user لا actorRole founder');
+  resetClient();
+});

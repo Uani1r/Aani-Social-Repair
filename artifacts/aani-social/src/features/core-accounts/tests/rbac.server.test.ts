@@ -167,3 +167,40 @@ test('coreIsOfficialServer يُرجع boolean من الخادم', async () => {
   assert.equal(await coreIsOfficialServer(), false);
   resetClient();
 });
+
+const nonBooleanValues: Array<[string, unknown]> = [
+  ['نص "false"', 'false'],
+  ['رقم 1', 1],
+  ['صفر 0', 0],
+  ['null', null],
+  ['نص "true"', 'true'],
+  ['كائن فارغ', {}],
+  ['مصفوفة', []],
+];
+
+for (const [label, value] of nonBooleanValues) {
+  test(`coreHasPermissionServer يرفض القيمة غير البولينية: ${label}`, async () => {
+    setCoreAccountsSupabaseClient(makeClient(async () => ({ data: value, error: null })));
+    const ok = await coreHasPermissionServer('core.admin.users.manage');
+    assert.equal(ok, false, `يجب رفض القيمة: ${label}`);
+    resetClient();
+  });
+}
+
+for (const [label, value] of nonBooleanValues) {
+  test(`coreIsAdminServer يرفض القيمة غير البولينية: ${label}`, async () => {
+    setCoreAccountsSupabaseClient(makeClient(async () => ({ data: value, error: null })));
+    const ok = await coreIsAdminServer();
+    assert.equal(ok, false, `يجب رفض القيمة: ${label}`);
+    resetClient();
+  });
+}
+
+for (const [label, value] of nonBooleanValues) {
+  test(`coreIsOfficialServer يرفض القيمة غير البولينية: ${label}`, async () => {
+    setCoreAccountsSupabaseClient(makeClient(async () => ({ data: value, error: null })));
+    const ok = await coreIsOfficialServer();
+    assert.equal(ok, false, `يجب رفض القيمة: ${label}`);
+    resetClient();
+  });
+}

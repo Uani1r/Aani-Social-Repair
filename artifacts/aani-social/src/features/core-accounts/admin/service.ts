@@ -43,31 +43,32 @@ export interface AdminUserAction {
  *   - admin (من الخادم) + تأكيد aani_is_admin() → مسموح.
  *   - official / user / null → مرفوض.
  */
-async function verifyServerAdmin(): Promise<{ allowed: boolean; reason?: string }> {
+async function verifyServerAdmin(): Promise<{ allowed: boolean; reason?: string; serverRole: CoreAccountRole | null }> {
   // جلب الدور من الخادم، لا ثقة في valore واجهة المستخدم.
   const serverRole = await getCoreAccountRole();
   if (!serverRole) {
-    return { allowed: false, reason: 'فشل جلب الدور من الخادم؛ الجلسة غير محسومة.' };
+    return { allowed: false, reason: 'فشل جلب الدور من الخادم؛ الجلسة غير محسومة.', serverRole: null };
   }
 
   // المؤسس الموثق خادمياً يُسمح له بدخول لوحة الإدارة.
   if (serverRole === 'founder') {
-    return { allowed: true };
+    return { allowed: true, serverRole };
   }
 
   // المسؤول يُسمح له فقط إذا أكد aani_is_admin() دوره من الخادم.
   if (serverRole === 'admin') {
     const isAdmin = await coreIsAdminServer();
     if (isAdmin) {
-      return { allowed: true };
+      return { allowed: true, serverRole };
     }
-    return { allowed: false, reason: 'لم يؤكد الخادم صلاحية المسؤول لهذه الجلسة.' };
+    return { allowed: false, reason: 'لم يؤكد الخادم صلاحية المسؤول لهذه الجلسة.', serverRole };
   }
 
   // الحساب الرسمي والمستخدم العادي محظوران صراحة.
   return {
     allowed: false,
     reason: 'دخول لوحة الإدارة محصور في المؤسس والمسؤول فقط؛ دورك الحالي: ' + serverRole,
+    serverRole,
   };
 }
 
@@ -77,8 +78,8 @@ export async function coreAdminBanUser(params: AdminUserAction): Promise<{ ok: b
     await auditAdminAction({ action: 'ban_user', targetType: 'user', targetId: params.userId, reason: serverCheck.reason ?? '', ok: false });
     return { ok: false, error: new Error(serverCheck.reason ?? 'غير مصرح') };
   }
-  // حتى المؤسس/المسؤول لا يُنفّذ أي صلاحية محصورة في المؤسس عبر هذه الدالة المعطلة.
-  if (!isAdminActionAllowed(params.actorRole, 'core.admin.users.manage')) {
+  // قرار الصلاحية يُبنى على الدور الخادمي المثبّت، لا على params.actorRole من واجهة المستخدم.
+  if (!isAdminActionAllowed(serverCheck.serverRole, 'core.admin.users.manage')) {
     await auditAdminAction({ action: 'ban_user', targetType: 'user', targetId: params.userId, reason: 'صلاحية محصورة في المؤسس', ok: false });
     return { ok: false, error: new Error('هذه العملية محصورة في المؤسس فقط') };
   }
@@ -100,7 +101,8 @@ export async function coreAdminModerateContent(params: {
     await auditAdminAction({ action: 'moderate_content', targetType: params.targetType, targetId: params.targetId, reason: serverCheck.reason ?? '', ok: false });
     return { ok: false, error: new Error(serverCheck.reason ?? 'غير مصرح') };
   }
-  if (!isAdminActionAllowed(params.actorRole, 'core.admin.content.moderate')) {
+  // قرار الصلاحية يُبنى على الدور الخادمي المثبّت، لا على params.actorRole من واجهة المستخدم.
+  if (!isAdminActionAllowed(serverCheck.serverRole, 'core.admin.content.moderate')) {
     await auditAdminAction({ action: 'moderate_content', targetType: params.targetType, targetId: params.targetId, reason: 'صلاحية محصورة في المؤسس', ok: false });
     return { ok: false, error: new Error('هذه العملية محصورة في المؤسس فقط') };
   }
@@ -115,7 +117,8 @@ export async function coreAdminReadAudit(params: { actorRole: CoreAccountRole | 
   if (!serverCheck.allowed) {
     return { ok: false, entries: [], error: new Error(serverCheck.reason ?? 'غير مصرح') };
   }
-  if (!isAdminActionAllowed(params.actorRole, 'core.admin.audit.read')) {
+  // قرار الصلاحية يُبنى على الدور الخادمي المثبّت، لا على params.actorRole من واجهة المستخدم.
+  if (!isAdminActionAllowed(serverCheck.serverRole, 'core.admin.audit.read')) {
     return { ok: false, entries: [], error: new Error('قراءة التدقيق محصورة في المؤسس فقط') };
   }
 

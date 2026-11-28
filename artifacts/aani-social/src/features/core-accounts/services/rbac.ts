@@ -117,7 +117,7 @@ export async function coreHasPermissionServer(permission: string): Promise<boole
       console.warn('[core-accounts] فشل التحقق من الصلاحية من الخادم:', error);
       return false;
     }
-    return Boolean(data);
+    return data === true;
   } catch (error) {
     console.warn('[core-accounts] استثناء أثناء التحقق من الصلاحية:', error);
     return false;
@@ -143,7 +143,7 @@ async function coreCheckFlagServer(name: string): Promise<boolean> {
       console.warn(`[core-accounts] فشل التحقق من ${name} من الخادم:`, error);
       return false;
     }
-    return Boolean(data);
+    return data === true;
   } catch (error) {
     console.warn(`[core-accounts] استثناء أثناء التحقق من ${name}:`, error);
     return false;
