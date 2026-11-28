@@ -240,7 +240,7 @@ self.addEventListener('message', event => {
   const tag = `aani-diag-${diagnosticId}`;
   const shown = self.registration.showNotification('اختبار إشعارات آني', {
     body: 'إشعار تشخيصي بلا محتوى خاص.',
-    icon: '/favicon.svg',
+    icon: '/icons/icon-192.png',
     tag,
     renotify: false,
     data: {
