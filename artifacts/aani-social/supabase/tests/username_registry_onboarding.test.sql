@@ -789,8 +789,32 @@ reset role;
 
 drop policy if exists aani_test_anon_profiles_update on public.profiles;
 
--- (و) إعادة الحالة: لا منح جدولي مؤقت، ولا سياسة اختبار.
+-- (و) إعادة الحالة: سحب منح الجدول المؤقتة، ثم إعادة منح الأعمدة التي كانت في
+--      اللقطة الأولى (سحب منح الجدول يسحب معه منح الأعمدة). لا شيء مفترض هنا:
+--      ما كان في البداية يعود كما كان، واللقطة النهائية تتحقق من ذلك.
 revoke update on table public.profiles from anon, authenticated;
+
+do $$
+declare
+  v_role text;
+  v_columns jsonb;
+  v_list text;
+begin
+  foreach v_role in array array['anon', 'authenticated'] loop
+    select state -> case when v_role = 'anon' then 'columns_anon' else 'columns_authenticated' end
+      into v_columns
+    from aani_profiles_state_log
+    where label = 'initial';
+
+    if v_columns is not null and jsonb_array_length(v_columns) > 0 then
+      select string_agg(quote_ident(value), ', ')
+        into v_list
+      from jsonb_array_elements_text(v_columns) as value;
+
+      execute format('grant update (%s) on public.profiles to %I', v_list, v_role);
+    end if;
+  end loop;
+end $$;
 
 insert into aani_profiles_state_log values ('final', (select state from aani_profiles_state))
 on conflict (label) do update set state = excluded.state;
