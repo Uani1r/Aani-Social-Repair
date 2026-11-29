@@ -128,11 +128,12 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
 
         const { data: profileRows, error: profileError } = await supabase
           .from('profiles')
-          .select('id, username, full_name, display_name, avatar_url, gender, is_private, is_deactivated')
-          .in('id', ids);
+          .select('id, username, full_name, display_name, avatar_url, gender, is_private, is_deactivated, is_verified')
+          .in('id', ids)
+          .returns<Profile[]>();
         if (profileError) throw profileError;
 
-        const byId = new Map<string, Profile>((profileRows || []).map(profile => [profile.id, profile as Profile]));
+        const byId = new Map<string, Profile>((profileRows || []).map(profile => [profile.id, profile]));
         if (active) {
           setLists(current => ({
             ...current,
@@ -268,6 +269,7 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
                   <UserIdentity
                     name={displayName(person)}
                     username={person.username}
+                    verified={(person as { is_verified?: boolean }).is_verified === true}
                     className="min-w-0 flex-1"
                     nameClassName="text-sm font-semibold text-white"
                     usernameClassName="text-xs text-zinc-400"

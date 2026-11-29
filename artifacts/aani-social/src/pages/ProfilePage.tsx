@@ -5,6 +5,7 @@ import { Link, useLocation } from 'wouter';
 import { toast } from 'sonner';
 import FollowButton from '@/components/FollowButton';
 import PopularityGiftsSheet from '@/components/PopularityGiftsSheet';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import { setFollowState } from '@/lib/followState';
 import { fetchPopularity, formatPopularity } from '@/lib/gifts';
 
@@ -790,7 +791,7 @@ export default function ProfilePage({
         if (authorIds.length > 0) {
           const { data: profileRows } = await supabase
             .from('profiles')
-            .select('id, username, full_name, display_name, avatar_url, gender')
+            .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
             .in('id', authorIds);
           (profileRows || []).forEach(profileRow => {
             const row = profileRow as Record<string, unknown>;
@@ -1116,7 +1117,7 @@ export default function ProfilePage({
       }
       const { data, error } = await supabase
         .from('profiles')
-        .select('id, username, full_name, display_name, avatar_url, gender, bio, is_private')
+        .select('id, username, full_name, display_name, avatar_url, gender, bio, is_private, is_verified')
         .in('id', [...ids]);
       if (!active) return;
       if (error) {
@@ -3261,6 +3262,7 @@ export default function ProfilePage({
           </div>
           <div className="flex items-center gap-1 pb-2">
             <h1 className="text-xl font-black text-white">{displayName(person)}</h1>
+            {(person as { is_verified?: boolean }).is_verified === true ? <VerifiedBadge /> : null}
           </div>
         </div>
       </div>

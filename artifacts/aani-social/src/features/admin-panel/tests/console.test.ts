@@ -47,7 +47,12 @@ import {
   hasAdminSectionHistoryState,
   isAdminPanelPath,
 } from '../console/navigation';
-import { ACCOUNT_MENU_ENTRIES, ACCOUNT_MENU_ORDER, disabledAccountMenuEntries } from '../console/menu';
+import {
+  ACCOUNT_MENU_ENTRIES,
+  ACCOUNT_MENU_ORDER,
+  accountMenuLabel,
+  disabledAccountMenuEntries,
+} from '../console/menu';
 import {
   CONSOLE_SECTIONS,
   CONSOLE_SECTION_BY_ID,
@@ -576,7 +581,7 @@ test('حالة سجل القسم: خطوة واحدة للفتح، والرجو�
   assert.ok(Object.keys(adminSectionHistoryState('reports')).includes('aaniAdminSection'));
 });
 
-test('قائمة الحساب: أربعة خيارات بهذا الترتيب وحالتها وسبب التعطيل', () => {
+test('قائمة الحساب: أربعة خيارات بهذا الترتيب وكلها مفعّلة', () => {
   assert.deepEqual(ACCOUNT_MENU_ORDER, ['suspend', 'verify', 'details', 'delete']);
   assert.deepEqual(
     ACCOUNT_MENU_ENTRIES.map((entry) => entry.label),
@@ -584,24 +589,102 @@ test('قائمة الحساب: أربعة خيارات بهذا الترتيب �
   );
   assert.deepEqual(
     ACCOUNT_MENU_ENTRIES.map((entry) => entry.enabled),
-    [true, false, true, false],
+    [true, true, true, true],
   );
   for (const entry of ACCOUNT_MENU_ENTRIES) {
-    if (entry.enabled) {
-      assert.equal(entry.reason, null, `الخيار المتاح ${entry.id} بلا سبب تعطيل`);
-    } else {
-      assert.ok((entry.reason ?? '').length > 20, `الخيار المعطّل ${entry.id} يحمل سبباً واضحاً`);
-    }
+    assert.equal(entry.reason, null, `الخيار ${entry.id} مفعّل بلا سبب تعطيل`);
   }
-  assert.deepEqual(
-    disabledAccountMenuEntries().map((entry) => entry.id),
-    ['verify', 'delete'],
-  );
-  const verify = ACCOUNT_MENU_ENTRIES[1];
-  const remove = ACCOUNT_MENU_ENTRIES[3];
-  assert.match(verify.reason ?? '', /عمود توثيق/);
-  assert.match(remove.reason ?? '', /سياسة احتفاظ/);
+  assert.deepEqual(disabledAccountMenuEntries(), []);
+
+  // مسمّى التوثيق يتبع الحالة الحقيقية للحساب (ولا يخترع حالة).
+  assert.equal(accountMenuLabel('verify', false), 'توثيق الحساب');
+  assert.equal(accountMenuLabel('verify', true), 'إلغاء توثيق الحساب');
+  assert.equal(accountMenuLabel('delete', false), 'حذف الحساب نهائياً');
+  assert.equal(accountMenuLabel('details', true), 'عرض بيانات المستخدم');
 });
+
+test('الورقة تربط الخيارات الأربعة بإجراءات خادمية (لا أزرار شكلية)', () => {
+  const accounts = readFileSync(
+    new URL('../components/console/AccountsSection.tsx', import.meta.url),
+    'utf8',
+  );
+  // كل خيار له إجراء: تعطيل، توثيق/إلغاء توثيق، عرض بيانات، حذف.
+  assert.ok(accounts.includes('openDelete'), 'الحذف مرتبط بإجراء لا بزر شكل');
+  assert.ok(accounts.includes('openVerify'), 'التوثيق مرتبط بإجراء لا بزر شكل');
+  assert.match(accounts, /verifyUser\(\{ userId: verifyFor\.id, reason: verifyReason\.trim\(\) \}\)/);
+  assert.match(accounts, /unverifyUser\(\{ userId: verifyFor\.id, reason: verifyReason\.trim\(\) \}\)/);
+  assert.match(accounts, /deleteUser\(\{/);
+  assert.match(accounts, /confirm: deletePhrase\.trim\(\)/);
+  // عبارة التأكيد تُطلب من المستخدم وتُقارن قبل الإرسال.
+  assert.match(accounts, /ADMIN_DELETE_CONFIRMATION_PHRASE/);
+  // بيانات المستخدم تعرض الحالة الحقيقية للتوثيق.
+  assert.match(accounts, /details\.verified \? 'موثّق' : 'غير موثّق'/);
+  // الصف يعرض الشارة من is_verified وحده.
+  assert.match(accounts, /row\.is_verified \? <VerifiedBadge \/> : null/);
+});
+
+test('شارة التوثيق: المصدر is_verified وحده والشارة لا تُعرض بلا دليل', () => {
+  const badge = readFileSync(new URL('../../../components/VerifiedBadge.tsx', import.meta.url), 'utf8');
+  // مسار الشارة المرجعي كما ورد في الطلب (لا استبدال بتصميم آخر).
+  assert.match(badge, /M256 40C272 40 281\.5 71\.5 292\.3 73\.6/);
+  assert.match(badge, /M168 258L226 316L348 194/);
+  assert.match(badge, /fill="#009BF5"/);
+  assert.match(badge, /stroke="#FFFFFF"/);
+  assert.match(badge, /role="img"/);
+  assert.match(badge, /aria-label="حساب موثّق"/);
+  assert.match(badge, /data-testid="verified-badge"/);
+  // لا قراءة من user_metadata أو localStorage: المصدر عمود القاعدة فقط.
+  assert.doesNotMatch(badge, /user_metadata|localStorage|sessionStorage/);
+
+  const identity = readFileSync(new URL('../../../components/UserIdentity.tsx', import.meta.url), 'utf8');
+  // لا شارة افتراضية: القيمة الافتراضية false والشرط === true.
+  assert.match(identity, /verified = false/);
+  assert.match(identity, /showBadge = verified === true/);
+  assert.match(identity, /showBadge && <VerifiedBadge \/>/);
+
+  const postHeader = readFileSync(new URL('../../../components/PostHeaderIdentity.tsx', import.meta.url), 'utf8');
+  assert.match(postHeader, /is_verified\?: boolean/);
+  assert.match(postHeader, /verified=\{\(post\.author as \{ is_verified\?: boolean \} \| undefined\)\?\.is_verified === true\}/);
+});
+
+test('أنماط الشارة: مقاس من ارتفاع الخط وحركة مرة واحدة وتحترم تقليل الحركة', () => {
+  const css = readFileSync(new URL('../../../index.css', import.meta.url), 'utf8');
+  assert.match(css, /\.aani-verified-badge \{[^}]*width: 1\.05em;[^}]*height: 1\.05em;/);
+  assert.match(css, /\.aani-verified-badge \{[^}]*display: inline-flex;/);
+  assert.match(css, /\.aani-verified-badge \{[^}]*flex-shrink: 0;/);
+  assert.match(css, /stroke-dasharray: 1;/);
+  assert.match(css, /stroke-dashoffset: 1;/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.aani-verified-badge__check[\s\S]*?animation: none;/);
+});
+
+test('الترحيل 20271201000005: عمود توثيق محمي وRPC للتوثيق والحذف الآمن', () => {
+  const sql = readFileSync(
+    new URL('../../../../supabase/migrations/20271201000005_aani_admin_verify_and_delete.sql', import.meta.url),
+    'utf8',
+  );
+  // العمود: موجود افتراضياً false ولا يقبل NULL.
+  assert.match(sql, /add column if not exists is_verified boolean not null default false/);
+  // لا كتابة من العميل: منح قراءة فقط + سحب التحديث + حارس.
+  assert.match(sql, /grant select \(is_verified\) on table public\.profiles to authenticated/);
+  assert.match(sql, /revoke update \(is_verified\) on table public\.profiles from authenticated, anon/);
+  assert.match(sql, /create trigger aani_guard_verified_flag/);
+  // إجراءا التوثيق يتحققان من admin.users.manage والسبب ويحميان الحسابات المحمية.
+  assert.match(sql, /create or replace function public\.aani_admin_verify_user\(p_user_id uuid, p_reason text\)/);
+  assert.match(sql, /create or replace function public\.aani_admin_unverify_user\(p_user_id uuid, p_reason text\)/);
+  assert.match(sql, /_aani_admin_require\('admin\.users\.manage'\)/);
+  assert.match(sql, /protected account: verification changes require an approved policy/);
+  // الحذف: صلاحية الحذف، عبارة تأكيد، منع النفس والمحمي، تدقيق، ومرحلة نهائية.
+  assert.match(sql, /_aani_admin_require\('admin\.users\.delete'\)/);
+  assert.ok(sql.includes("coalesce(p_confirm, '') <> 'DELETE_ACCOUNT'"), 'عبارة التأكيد الحرفية خادمياً');
+  assert.match(sql, /cannot delete self/);
+  assert.match(sql, /target account is protected/);
+  assert.match(sql, /create or replace function public\.aani_admin_delete_user_finalize\(p_user_id uuid\)/);
+  assert.match(sql, /'delete_user_finalize'/);
+  // القائمة والتفاصيل تعرضان is_verified الحقيقي.
+  assert.match(sql, /p\.is_verified,\n/);
+  assert.match(sql, /'verified', coalesce\(\(v_profile ->> 'is_verified'\) = 'true', false\)/);
+});
+
 
 test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في لوحة الإدارة وحدها', () => {
   const source = readFileSync(
@@ -705,11 +788,22 @@ test('كل قسم فرعي يفتح ويغلق بنفس الخيارات، وا�
     new URL('../components/console/AccountsSection.tsx', import.meta.url),
     'utf8',
   );
-  assert.match(accounts, /import \{ ACCOUNT_MENU_ENTRIES \} from '\.\.\/\.\.\/console\/menu'/);
+  assert.match(accounts, /import \{ ACCOUNT_MENU_ENTRIES, accountMenuLabel \} from '\.\.\/\.\.\/console\/menu'/);
   assert.match(accounts, /ACCOUNT_MENU_ENTRIES\.map\(\(entry, index\)/);
   // الحذف النهائي في الموضع الأخير، والفاصل قبله فقط.
   assert.match(accounts, /index === ACCOUNT_MENU_ENTRIES\.length - 1 \? <hr className="aani-console-divider" \/>/);
   assert.match(accounts, /data-testid=\{`account-menu-\$\{entry\.id\}`\}/);
   // الخيارات المعطّلة تبقى معطّلة ولا تُستدعى.
   assert.match(accounts, /disabled=\{!entry\.enabled\}/);
+});
+
+
+test('الشارة: عرضها مشروط بحقل verified في UserIdentity وحده', () => {
+  const identity = readFileSync(new URL('../../../components/UserIdentity.tsx', import.meta.url), 'utf8');
+  // الشرط `=== true` والقيمة الافتراضية false: لا شارة مع false/null/غياب الحقل.
+  assert.match(identity, /verified = false/);
+  assert.match(identity, /const showBadge = verified === true/);
+  assert.match(identity, /showBadge && <VerifiedBadge \/>/);
+  // الشارة تُركَّب مرة واحدة في الاسم، ولا تتكرر.
+  assert.equal((identity.match(/<VerifiedBadge \/>/g) ?? []).length, 1);
 });

@@ -35,6 +35,13 @@ export const ADMIN_REINSTATE_USER_RPC = 'aani_admin_reinstate_user';
 export const ADMIN_SUBMIT_APPEAL_RPC = 'aani_admin_submit_appeal';
 export const ADMIN_REVIEW_APPEAL_RPC = 'aani_admin_review_appeal';
 export const ADMIN_DELETE_USER_RPC = 'aani_admin_delete_user';
+export const ADMIN_VERIFY_USER_RPC = 'aani_admin_verify_user';
+export const ADMIN_UNVERIFY_USER_RPC = 'aani_admin_unverify_user';
+export const ADMIN_DELETE_USER_FINALIZE_RPC = 'aani_admin_delete_user_finalize';
+/** عبارة التأكيد التي يفرضها الخادم لحذف الحساب (قيمة خادمية، لا تُشتق من العميل). */
+export const ADMIN_DELETE_CONFIRMATION_PHRASE = 'DELETE_ACCOUNT';
+/** دالة Edge الإدارية: تحذف سجل الدخول عبر Admin API بمفتاح الخدمة في الخادم. */
+export const ADMIN_DELETE_USER_FUNCTION = 'admin-delete-user';
 export const ADMIN_RECOMMEND_POST_RPC = 'aani_admin_recommend_post';
 export const ADMIN_UNRECOMMEND_POST_RPC = 'aani_admin_unrecommend_post';
 export const ADMIN_MESSAGE_REVIEW_OPEN_RPC = 'aani_admin_message_review_open';
@@ -210,15 +217,78 @@ export function reviewAppeal(params: {
   }, parseActionResult);
 }
 
+/** توثيق حساب — الصلاحية admin.users.manage، والسبب إلزامي خادمياً. */
+export function verifyUser(params: {
+  userId: string;
+  reason: string;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_VERIFY_USER_RPC, {
+    p_user_id: params.userId,
+    p_reason: params.reason,
+  }, parseActionResult);
+}
+
+/** إلغاء توثيق حساب — بالصلاحية نفسها. */
+export function unverifyUser(params: {
+  userId: string;
+  reason: string;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_UNVERIFY_USER_RPC, {
+    p_user_id: params.userId,
+    p_reason: params.reason,
+  }, parseActionResult);
+}
+
+/**
+ * حذف إداري: يتحقق الخادم من الصلاحية وعبارة التأكيد والحسابات المحمية، ثم
+ * يُخفي الهوية ويعطّل الحساب تعطيلاً دائماً ويُسجّل التدقيق.
+ *
+ * الحذف النهائي لسجل الدخول يبقى لمسار خادمي واحد (Admin API) يؤكده
+ * `finalizeUserDeletion`؛ لا يُعلن العميل نجاحاً قبل تأكيد الخادم.
+ */
 export function deleteUser(params: {
   userId: string;
-  /** تأكيد إداري صريح (يجب أن يطابق ما يطلبه الخادم). */
+  /** عبارة التأكيد الحرفية المطلوبة خادمياً. */
   confirm: string;
+  /** سبب الحذف (يُسجَّل في التدقيق). */
+  reason: string;
 }): Promise<AdminRpcResult<unknown>> {
-  return callRpc(ADMIN_DELETE_USER_RPC, {
-    p_user_id: params.userId,
-    p_confirm: params.confirm,
-  }, parseActionResult);
+  // المسار الكامل: دالة Edge تتحقق من الهوية والصلاحية عبر RPC، تُخفي الهوية
+  // وتُعطّل الحساب، تحذف سجل الدخول عبر Admin API (المفتاح في الخادم وحده),
+  // ثم تؤكد الاختفاء بـaani_admin_delete_user_finalize. لا نجاح قبل ذلك.
+  return invokeAdminDeletion({
+    userId: params.userId,
+    confirmation: params.confirm,
+    reason: params.reason,
+  });
+}
+
+/** استدعاء دالة Edge الإدارية للحذف (بلا أي مفتاح خدمة في المتصفح). */
+export async function invokeAdminDeletion(body: {
+  userId: string;
+  confirmation: string;
+  reason: string;
+}): Promise<AdminRpcResult<unknown>> {
+  const supabase = client();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.functions.invoke(ADMIN_DELETE_USER_FUNCTION, { body });
+    if (error) {
+      return { ok: false, error: error.message || 'تعذّر تنفيذ طلب الحذف.' };
+    }
+    if (!isRecord(data) || data.success !== true) {
+      const serverError = isRecord(data) && typeof data.error === 'string' ? data.error : null;
+      return { ok: false, error: serverError ?? 'لم يؤكد الخادم حذف المستخدم.' };
+    }
+    return { ok: true, data };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'فشل طلب الحذف.' };
+  }
+}
+
+/** تأكيد الخادم أن سجل الدخول اختفى فعلاً بعد Admin API (لا نجاح وهمي). */
+export function finalizeUserDeletion(params: { userId: string }): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_DELETE_USER_FINALIZE_RPC, { p_user_id: params.userId }, parseActionResult);
 }
 
 // ——— التوصية والترويج ———

@@ -12,6 +12,8 @@ export type Profile = {
   full_name: string;
   display_name?: string | null;
   avatar_url: string | null;
+  /** المصدر الوحيد لشارة التوثيق: profiles.is_verified (true = شارة). */
+  is_verified?: boolean | null;
   cover_url?: string | null;
   cover_position_x?: number | null;
   cover_position_y?: number | null;

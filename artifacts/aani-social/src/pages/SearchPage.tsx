@@ -111,7 +111,7 @@ const quotePostgrestValue = (value: string): string =>
 const USERNAME_SEARCH_FIELDS = ['username'] as const;
 const NAME_SEARCH_FIELDS = ['full_name', 'display_name'] as const;
 // الأعمدة التي تعرضها الواجهة فقط — بلا bio أو حقول غير مستخدمة.
-const SEARCH_PROFILE_COLUMNS = 'id, username, full_name, display_name, avatar_url, gender';
+const SEARCH_PROFILE_COLUMNS = 'id, username, full_name, display_name, avatar_url, gender, is_verified';
 // لكل درجة صلة استعلامها المستقل بنفس سقف النتائج المعروضة: أي درجة وحدها
 // تستطيع ملء الشاشة، فلا تُسقط درجة أعلى نتيجة بسبب ميزانية درجة أدنى.
 const SEARCH_TIER_LIMIT = 30;
@@ -257,9 +257,10 @@ export default function SearchPage({ userId }: { userId: string }) {
           .or(buildFilters(fields, match).join(','))
           .order('username', { ascending: true })
           .order('id', { ascending: true })
-          .limit(SEARCH_TIER_LIMIT);
+          .limit(SEARCH_TIER_LIMIT)
+          .returns<Profile[]>();
         if (error) throw error;
-        return (data || []) as Profile[];
+        return data || [];
       };
 
       // ست درجات مطابقة، لا تشترك في أي سقف:
@@ -371,6 +372,7 @@ export default function SearchPage({ userId }: { userId: string }) {
                   <UserIdentity
                     name={displayName(profile)}
                     username={profile.username}
+                    verified={(profile as { is_verified?: boolean }).is_verified === true}
                     className="min-w-0 flex-1"
                     nameClassName="text-sm font-bold text-white"
                     usernameClassName="text-xs text-zinc-400"
@@ -422,6 +424,7 @@ export default function SearchPage({ userId }: { userId: string }) {
                 <UserIdentity
                   name={displayName(profile)}
                   username={profile.username}
+                  verified={(profile as { is_verified?: boolean }).is_verified === true}
                   className="min-w-0 flex-1"
                   nameClassName="text-sm font-bold text-white"
                   usernameClassName="text-xs text-zinc-400"

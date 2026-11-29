@@ -74,6 +74,7 @@ export default function PostHeaderIdentity({
       <UserIdentity
         name={nameNode}
         username={usernameNode}
+        verified={(post.author as { is_verified?: boolean } | undefined)?.is_verified === true}
         className={className}
         nameClassName={nameClassName}
         usernameClassName={usernameClassName}
