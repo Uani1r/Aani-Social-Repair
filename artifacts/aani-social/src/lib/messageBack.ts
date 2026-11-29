@@ -8,15 +8,17 @@
  * 4. فتح رابط داخلي مباشرة (بدون سجل سابق داخل التطبيق) يُعامل بالاستبدال، لا بالإضافة،
  *    لعدم إعادة فتح الواجهة الأصلية عند الضغط على الرجوع مجدداً (منع دوامة التنقل).
  * 5. لا يُعتمد على history.length وحده كدليل على أن المدخل السابق هو /messages.
- *    تُستخدم علامة موثوقة (entry flag) تُضبط عند الدخول إلى المحادثة من داخل التطبيق
- *    فقط، لتحديد ما إذا كان المدخل السابق ينتمي إلى مسار داخلي مقصود أم أن المحادثة
- *    فُتحت مباشرة من إشعار/رابط خارجي.
+ *    تُستخدم علامة دخول داخلي تُضبط فقط عندما يكون المسار السابق الذي زاره المستخدم
+ *    في هذه الجلسة هو مسار رسائل داخلي (/messages أو /messages/:id)، وتُمسح عند
+ *    أول تحميل للصفحة وعند مغادرة سياق المحادثة، ताकि لا تبقى قديمة وتؤثر على
+ *    فتح محادثة لاحقة من إشعار/رابط خارجي.
  *
  * تعتمد.messages على هذا الملف لضمان أن زر الرجوع والسحب الأفقي (popstate)
  * يعطي نفس النتيجة، وعدم تكرار معالجة حدث الرجوع.
  */
 
 const ENTRY_INTERNAL_KEY = 'aani:message-conversation-entry:internal';
+const PREVIOUS_PATH_KEY = 'aani:message-conversation-previous-path';
 
 export type BackDecision = { kind: 'consume' } | { kind: 'replace'; to: string };
 
@@ -26,10 +28,8 @@ function sessionStorageAvailable(): boolean {
 
 /**
  * يُسجّل أن الدخول إلى المحادثة الحالية تم من داخل التطبيق (مسار داخلي مقصود).
- * يُستدعى عند الانتقال إلى /messages/:userId عندما يكون المسار السابق المسؤولة
- * عن الدخول هو مسار داخل التطبيق (مثل /messages أو /messages/:prevId)، وليس إشعاراً
- * أو رابطاً خارجياً. تُضبط العلامة فقط عندما يكون السابق معروفاً ومحلياً، لكي لا
- * تُؤثر على قرارات الرجوع لمحادثات لاحقة تُفتتح مباشرة من خارج التطبيق.
+ * يُستدعى عند الانتقال إلى /messages/:userId عندما يكون المسار السابق الذي زاره
+ * المستخدم في هذه الجلسة هو مسار رسائل داخلي، وليس إشعاراً أو رابطاً خارجياً.
  */
 export function markInternalConversationEntry(): void {
   if (!sessionStorageAvailable()) return;
@@ -51,6 +51,36 @@ export function isInternalConversationEntry(): boolean {
 export function clearConversationEntry(): void {
   if (!sessionStorageAvailable()) return;
   window.sessionStorage.removeItem(ENTRY_INTERNAL_KEY);
+}
+
+/**
+ * يبدأ تتبع مسار جديد للمسار السابق عند أول تحميل للصفحة، ताकि لا تُستخدم قيمة
+ * قديمة من جلسة سابقة أو بعد إعادة تحميل التطبيق أو مغادرته وفتح رابط محادثة خارجي.
+ */
+export function clearPreviousPath(): void {
+  if (!sessionStorageAvailable()) return;
+  window.sessionStorage.removeItem(PREVIOUS_PATH_KEY);
+}
+
+/**
+ * يحفظ المسار الحالي كآخر مسار زاره المستخدم، لاستخدامه في判定 ما إذا كان الدخول
+ * إلى محادثة قادمة قد تم من داخل التطبيق أم من خارجه.
+ */
+export function setPreviousPath(path: string | null): void {
+  if (!sessionStorageAvailable()) return;
+  if (path) {
+    window.sessionStorage.setItem(PREVIOUS_PATH_KEY, path);
+  } else {
+    window.sessionStorage.removeItem(PREVIOUS_PATH_KEY);
+  }
+}
+
+/**
+ * يقرأ آخر مسار زاره المستخدم قبل الدخول إلى المحادثة الحالية.
+ */
+export function getPreviousPath(): string | null {
+  if (!sessionStorageAvailable()) return null;
+  return window.sessionStorage.getItem(PREVIOUS_PATH_KEY);
 }
 
 /**

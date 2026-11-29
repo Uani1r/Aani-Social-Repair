@@ -133,6 +133,9 @@ import {
   markInternalConversationEntry,
   isInternalConversationEntry,
   clearConversationEntry,
+  clearPreviousPath,
+  setPreviousPath,
+  getPreviousPath,
 } from '@/lib/messageBack';
 import {
   MESSAGES_CONVERSATION_DELETED_EVENT,
@@ -1126,32 +1129,36 @@ export default function MessagesPage({
   const [path, setLocation] = useLocation();
 
   /**
-   * السجل السابق للمسار: يُستخدم لتحديد ما إذا كان الدخول إلى المحادثة قد تم
-   * من داخل التطبيق (مسار رسائل داخلي) أم من إشعار/رابط خارجي.
-   */
-  const previousPathRef = useRef(path);
-
-  /**
    * يضبط علامة الدخول الداخلي كلما دخل المستخدم إلى محادثة عبر مسار داخلي
    * (قائمة الرسائل /messages أو محادثة سابقة /messages/:prevId)، ويمسحها عند
-   * مغادرة سياق المحادثة أو عند تغيير المحادثة المفتوحة، ताकि لا تبقى العلامة
-   * قديمة وتؤثر على فتح محادثة لاحقة من خارج التطبيق.
+   * مغادرة سياق المحادثة أو عند أول تحميل للصفحة، ताकि لا تبقى العلامة قديمة
+   * وتؤثر على فتح محادثة لاحقة من إشعار/رابط خارجي.
+   *
+   * يتم تتبع آخر مسار زاره المستخدم في sessionStorage وتُمسح عند أول تحميل
+   * للصفحة، حتى لا تُستخدم قيمة قديمة بعد إعادة تحميل التطبيق أو مغادرته
+   * وفتح رابط محادثة خارجي في التبويب نفسه.
    */
   useEffect(() => {
+    clearPreviousPath();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     const isConversationPath = path.startsWith('/messages/') && Boolean(selectedId);
+    const previousPath = getPreviousPath();
     const previousIsInternalMessages =
-      previousPathRef.current === '/messages' ||
-      previousPathRef.current.startsWith('/messages/');
+      previousPath === '/messages' || previousPath?.startsWith('/messages/');
+
+    // امسح أي علامة دخول داخلي قديمة قبل إعادة التقييم، ताकي لا تبقى من تحميل/جلسة سابقة.
+    clearConversationEntry();
 
     if (isConversationPath && previousIsInternalMessages) {
-      // دخول إلى محادثة من داخل التطبيق → علامه موثوقة للرجوع إلى مصدر داخلي مقصود.
+      // دخول إلى محادثة من داخل التطبيق → علامة موثوقة للرجوع إلى مصدر داخلي مقصود.
       markInternalConversationEntry();
-    } else if (!isConversationPath) {
-      // مغادرة سياق المحادثة نهائياً → مسح العلامة حتى لا تؤثر على محادثة لاحقة.
-      clearConversationEntry();
     }
 
-    previousPathRef.current = path;
+    // حدث آخر مسار زاره المستخدم للتنقلات اللاحقة.
+    setPreviousPath(path);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, selectedId]);
 

@@ -7,6 +7,9 @@ import {
   markInternalConversationEntry,
   isInternalConversationEntry,
   clearConversationEntry,
+  clearPreviousPath,
+  setPreviousPath,
+  getPreviousPath,
 } from './messageBack';
 
 /**
@@ -305,5 +308,106 @@ test('التوافق مع replaceState و popstate في Wouter v3: الاستب�
   } finally {
     uninstallBrowser();
     clearConversationEntry();
+  }
+});
+
+test('مغادرة التطبيق ثم فتح رابط محادثة مباشرة: لا يُصنف داخلياً، ويستبدل بـ /messages عند الرجوع', () => {
+  const mock = createHistoryMock(['/', '/messages']);
+  installBrowser(mock);
+  try {
+    // 1. دخول داخلي من /messages إلى /messages/alice
+    setPreviousPath('/messages');
+    markInternalConversationEntry();
+    mock.history.pushState({}, '', '/messages/alice');
+    assert.equal(mock.current, '/messages/alice');
+    assert.equal(isInternalConversationEntry(), true);
+
+    // 2. مغادرة التطبيق إلى /feed
+    clearConversationEntry();
+    setPreviousPath('/feed');
+    mock.history.pushState({}, '', '/feed');
+    assert.equal(mock.current, '/feed');
+    assert.equal(isInternalConversationEntry(), false);
+
+    // 3. إعادة تحميل الصفحة ( mount أول يُمسح المسار السابق المخزن )
+    clearPreviousPath();
+    assert.equal(getPreviousPath(), null);
+
+    // 4. فتح رابط محادثة مباشرة /messages/bob → لا مسار سابق داخلي → خارجية
+    mock.history.pushState({}, '', '/messages/bob');
+    assert.equal(mock.current, '/messages/bob');
+    assert.equal(isInternalConversationEntry(), false);
+    assert.equal(mock.history.length, 5);
+
+    // 5. الرجوع → 외부 و التاريخ طويل → replace إلى /messages (لا consume، لا صفحة خارجية)
+    const calls: Array<string> = [];
+    const decision = performBack(mock, (to, opts) => {
+      calls.push(`${to}:${Boolean(opts?.replace)}`);
+    });
+    assert.deepEqual(decision, { kind: 'replace', to: '/messages' });
+    assert.deepEqual(calls, ['/messages:true']);
+    assert.equal(mock.history.length, 5); // لا يُضاف مدخل جديد
+  } finally {
+    uninstallBrowser();
+    clearConversationEntry();
+    clearPreviousPath();
+  }
+});
+
+test('إعادة تحميل الصفحة في محادثة ثم الرجوع: لا تعتمد على علامة قديمة من جلسة سابقة', () => {
+  const mock = createHistoryMock(['/', '/messages', '/messages/alice']);
+  installBrowser(mock);
+  try {
+    // محاكاة حالة كانت العلامة مضبوطة من جلسة سابقة قبل إعادة التحميل
+    markInternalConversationEntry();
+    assert.equal(isInternalConversationEntry(), true);
+
+    // إعادة تحميل الصفحة ( mount أول يُمسح المسار السابق، وليس العلامة مباشرة،
+    // لكن التقييم التالي للمحادثة سيعيد قراءة getPreviousPath() = null )
+    clearPreviousPath();
+    assert.equal(getPreviousPath(), null);
+
+    // التقييم الجديد للمحادثة بعد إعادة التحميل: previousPath = null → خارجية
+    clearConversationEntry();
+    const previousPath = getPreviousPath();
+    const previousIsInternalMessages = Boolean(
+      previousPath === '/messages' || previousPath?.startsWith('/messages/'),
+    );
+    assert.equal(previousIsInternalMessages, false);
+    assert.equal(isInternalConversationEntry(), false);
+
+    // الرجوع بعد إعادة التحميل: 외부 → replace إلى /messages
+    const calls: Array<string> = [];
+    const decision = performBack(mock, (to, opts) => {
+      calls.push(`${to}:${Boolean(opts?.replace)}`);
+    });
+    assert.deepEqual(decision, { kind: 'replace', to: '/messages' });
+    assert.deepEqual(calls, ['/messages:true']);
+  } finally {
+    uninstallBrowser();
+    clearConversationEntry();
+    clearPreviousPath();
+  }
+});
+
+test('getPreviousPath و setPreviousPath يُحتفظان بالمسار داخل الجلسة الواحدة', () => {
+  const mock = createHistoryMock(['/']);
+  installBrowser(mock);
+  try {
+    clearPreviousPath();
+    assert.equal(getPreviousPath(), null);
+
+    setPreviousPath('/messages');
+    assert.equal(getPreviousPath(), '/messages');
+
+    setPreviousPath('/messages/alice');
+    assert.equal(getPreviousPath(), '/messages/alice');
+
+    clearPreviousPath();
+    assert.equal(getPreviousPath(), null);
+  } finally {
+    uninstallBrowser();
+    clearConversationEntry();
+    clearPreviousPath();
   }
 });
