@@ -1,0 +1,536 @@
+/**
+ * اختبارات لوحة الإدارة الجديدة (منطق خالص + خدمات RPC بعميل محقون).
+ *
+ * لا React ولا Supabase حقيقي: تُحقن عميلة وهمية كما في rpc.test.ts. ما يُختبر:
+ * ترتيب الأقسام الثمانية ومسمّياتها، الهوية اللونية (أبيض/أسود فقط)، دوال
+ * التنسيق، مجموعات الصلاحيات الثماني مقابل الكتالوج الحقيقي، وصياغة استدعاءات
+ * الخادم وfail-closed.
+ */
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { setAdminPanelSupabaseClient } from '../services/client';
+import {
+  CONSOLE_ADMIN_ACCOUNTS_RPC,
+  CONSOLE_APPEAL_MESSAGES_RPC,
+  CONSOLE_APPEAL_REPLY_RPC,
+  CONSOLE_APPEAL_THREADS_RPC,
+  CONSOLE_AUDIT_PAGE_RPC,
+  CONSOLE_COUNTS_RPC,
+  CONSOLE_LIST_REPORTS_RPC,
+  CONSOLE_LIST_USERS_RPC,
+  CONSOLE_MESSAGE_REVIEW_ATTEMPT_RPC,
+  CONSOLE_PROMOTION_LOG_RPC,
+  CONSOLE_RESOLVE_REPORT_RPC,
+  CONSOLE_REVIEW_QUEUE_RPC,
+  CONSOLE_SYSTEM_HEALTH_RPC,
+  consoleAdminAccounts,
+  consoleAppealReply,
+  consoleAuditPage,
+  consoleCounts,
+  consoleListReports,
+  consoleListUsers,
+  consoleMessageReviewAttempt,
+  consolePromotionLog,
+  consoleReviewQueue,
+  consoleSystemHealth,
+  consoleUserDetails,
+} from '../services/console';
+import {
+  CONSOLE_SECTIONS,
+  CONSOLE_SECTION_BY_ID,
+  type ConsoleSectionId,
+} from '../console/sections';
+import {
+  CONSOLE_COLORS,
+  CONSOLE_FONT,
+  CONSOLE_MOTION,
+  CONSOLE_RADII,
+  isConsoleColor,
+} from '../console/theme';
+import {
+  AUDIT_FILTERS,
+  CONSOLE_PAGE_SIZE,
+  COUNTRY_UNAVAILABLE_REASON,
+  ROLE_PERMISSION_GROUPS,
+  adminActionLabel,
+  appealStatusLabel,
+  auditResultLabel,
+  auditTargetTypeLabel,
+  capabilityLabel,
+  describePromotionWindow,
+  describeSuspensionEnd,
+  displayName,
+  displayUsername,
+  formatAdminDate,
+  groupEnabled,
+  groupPartiallyEnabled,
+  pageCount,
+  pageOffset,
+  promotionStateLabel,
+  reportKindLabel,
+  reportStateLabel,
+} from '../console/format';
+import {
+  ADMIN_PERMISSION_BY_KEY,
+  adminCanDelegatePermission,
+} from '../permissions/catalog';
+import type { AdminPermissionKey } from '../types';
+
+type RpcImpl = (name: string, params: unknown) => Promise<{ data: unknown; error: unknown | null }>;
+
+function makeClient(impl: RpcImpl): SupabaseClient {
+  return { rpc: impl } as unknown as SupabaseClient;
+}
+
+function reset(): void {
+  setAdminPanelSupabaseClient(null);
+}
+
+// ——— 1) الأقسام الثمانية ———
+
+test('الأقسام ثمانية وبهذا الترتيب الحرفي', () => {
+  assert.equal(CONSOLE_SECTIONS.length, 8);
+  assert.deepEqual(
+    CONSOLE_SECTIONS.map((section) => section.id),
+    ['accounts', 'appeals', 'content', 'reports', 'messages', 'roles', 'audit', 'diagnostics'],
+  );
+  assert.deepEqual(
+    CONSOLE_SECTIONS.map((section) => section.label),
+    [
+      'الحسابات والمستخدمون',
+      'الطعن',
+      'المحتوى والتوصية والترويج',
+      'البلاغات',
+      'مراجعة الرسائل',
+      'الأدوار والصلاحيات',
+      'سجلات التدقيق',
+      'فحص النظام والإشعارات',
+    ],
+  );
+  assert.deepEqual(
+    CONSOLE_SECTIONS.map((section) => section.order),
+    [1, 2, 3, 4, 5, 6, 7, 8],
+  );
+  assert.ok(Object.isFrozen(CONSOLE_SECTIONS), 'قائمة الأقسام مجمدة');
+});
+
+test('كل قسم يحمل صلاحية حقيقية من الكتالوج', () => {
+  for (const section of CONSOLE_SECTIONS) {
+    const def = ADMIN_PERMISSION_BY_KEY.get(section.permission);
+    assert.ok(def, `صلاحية غير موجودة: ${section.permission}`);
+    assert.equal(def?.capability, 'admin', `القسم ${section.id} يجب أن يكون إدارياً`);
+  }
+  assert.equal(CONSOLE_SECTION_BY_ID.get('audit')?.permission, 'admin.audit.read');
+  assert.equal(CONSOLE_SECTION_BY_ID.get('messages')?.permission, 'admin.messages.review');
+});
+
+// ——— 2) الهوية: أبيض وأسود فقط ———
+
+test('كل ألوان اللوحة رمادية متساوية القنوات', () => {
+  for (const [name, value] of Object.entries(CONSOLE_COLORS)) {
+    assert.ok(isConsoleColor(value), `اللون ${name} خارج الهوية: ${value}`);
+  }
+  assert.equal(CONSOLE_COLORS.background, '#000000');
+  assert.equal(CONSOLE_COLORS.primaryBackground, '#FFFFFF');
+  assert.equal(CONSOLE_COLORS.primaryText, '#000000');
+  assert.ok(Object.isFrozen(CONSOLE_COLORS));
+});
+
+test('isConsoleColor يرفض أي لون غير رمادي', () => {
+  assert.equal(isConsoleColor('#059669'), false, 'أخضر ممنوع');
+  assert.equal(isConsoleColor('#DC2626'), false, 'أحمر ممنوع');
+  assert.equal(isConsoleColor('#1D9BF0'), false, 'أزرق ممنوع');
+  assert.equal(isConsoleColor('#ffffff'), true);
+  assert.equal(isConsoleColor('#0A0A0A'), true);
+  assert.equal(isConsoleColor('white'), false);
+});
+
+test('أنصاف الأقطار والحركة والخط مطابقة للهوية', () => {
+  assert.equal(CONSOLE_RADII.container, 28);
+  assert.ok(CONSOLE_RADII.card >= 16 && CONSOLE_RADII.card <= 20);
+  assert.ok(CONSOLE_RADII.button >= 14 && CONSOLE_RADII.button <= 18);
+  assert.equal(CONSOLE_MOTION.sectionFadeSeconds, 0.25);
+  assert.equal(CONSOLE_MOTION.sectionOffsetPx, 6);
+  assert.equal(CONSOLE_MOTION.sheetSeconds, 0.3);
+  assert.equal(CONSOLE_MOTION.sheetEasing, 'cubic-bezier(0.2, 0.8, 0.3, 1)');
+  assert.match(CONSOLE_FONT, /Tajawal/);
+});
+
+// ——— 3) دوال التنسيق ———
+
+test('ترقيم الصفحات: 20 صفاً ولا صفحة صفرية', () => {
+  assert.equal(CONSOLE_PAGE_SIZE, 20);
+  assert.equal(pageOffset(1), 0);
+  assert.equal(pageOffset(2), 20);
+  assert.equal(pageOffset(0), 0, 'الصفحة تُقيَّد عند 1');
+  assert.equal(pageOffset(-3), 0);
+  assert.equal(pageCount(0), 1);
+  assert.equal(pageCount(20), 1);
+  assert.equal(pageCount(21), 2);
+  assert.equal(pageCount(100), 5);
+});
+
+test('أسماء العرض لا تخترع اسماً', () => {
+  assert.equal(displayName('محمد', 'mo'), 'محمد');
+  assert.equal(displayName(null, 'mo'), '@mo');
+  assert.equal(displayName('  ', '  '), 'بدون اسم');
+  assert.equal(displayUsername('mo'), '@mo');
+  assert.equal(displayUsername(null), 'بدون اسم مستخدم');
+});
+
+test('المسمّيات العربية للحالات والنطاقات', () => {
+  assert.equal(capabilityLabel('admin'), 'حساب إداري');
+  assert.equal(capabilityLabel('financial'), 'حساب مالي');
+  assert.equal(capabilityLabel('official'), 'حساب رسمي');
+  assert.equal(capabilityLabel('none'), 'حساب عادي');
+  assert.equal(appealStatusLabel('accepted'), 'مقبول — ألغي الحظر');
+  assert.equal(appealStatusLabel('rejected'), 'مرفوض');
+  assert.equal(promotionStateLabel('recommended'), 'نشط');
+  assert.equal(promotionStateLabel('removed'), 'ملغى');
+  assert.equal(reportKindLabel('story'), 'قصة');
+  assert.equal(reportKindLabel('post'), 'منشور');
+  assert.equal(reportStateLabel('pending'), 'قيد المراجعة');
+  assert.equal(auditResultLabel('ok'), 'منفّذ');
+  assert.equal(auditResultLabel('error'), 'مرفوض');
+  assert.equal(adminActionLabel('suspend_user'), 'تعطيل حساب');
+  assert.equal(adminActionLabel('action_unknown'), 'action_unknown');
+  assert.equal(auditTargetTypeLabel('user'), 'حساب');
+  assert.equal(auditTargetTypeLabel('story_report'), 'بلاغ قصة');
+});
+
+test('التواريخ الغائبة تُعرض «غير متاح» لا تاريخاً مخترعاً', () => {
+  assert.equal(formatAdminDate(null), 'غير متاح');
+  assert.equal(formatAdminDate('ليس تاريخاً'), 'غير متاح');
+  assert.notEqual(formatAdminDate('2026-01-02T03:04:05.000Z'), 'غير متاح');
+  assert.equal(describeSuspensionEnd(null), 'دائم');
+  assert.match(describeSuspensionEnd('2030-01-01T00:00:00.000Z'), /^مؤقت حتى /);
+});
+
+test('نافذة الترويج: نشط/منتهٍ/ملغى/بلا نهاية', () => {
+  const now = Date.parse('2026-06-01T00:00:00.000Z');
+  assert.equal(describePromotionWindow('removed', '2030-01-01T00:00:00.000Z', now), 'ملغى');
+  assert.equal(describePromotionWindow('recommended', null, now), 'بلا نهاية محددة');
+  assert.equal(describePromotionWindow('recommended', '2026-05-01T00:00:00.000Z', now), 'منتهٍ');
+  assert.match(describePromotionWindow('recommended', '2030-01-01T00:00:00.000Z', now), /^نشط حتى /);
+});
+
+test('فلاتر سجل التدقيق أربعة بترتيب المرجع', () => {
+  assert.deepEqual(AUDIT_FILTERS.map((filter) => filter.id), ['all', 'moderation', 'permissions', 'promotion']);
+  assert.deepEqual(AUDIT_FILTERS.map((filter) => filter.label), ['الكل', 'الحظر والتعطيل', 'الصلاحيات', 'الترويج']);
+});
+
+// ——— 4) مجموعات الصلاحيات الثماني ———
+
+test('مجموعات الصلاحيات ثماني وبالترتيب المطلوب', () => {
+  assert.equal(ROLE_PERMISSION_GROUPS.length, 8);
+  assert.deepEqual(
+    ROLE_PERMISSION_GROUPS.map((group) => group.label),
+    [
+      'الحسابات والمستخدمون',
+      'التعطيل والطعون',
+      'إدارة المحتوى',
+      'التوصية والترويج',
+      'مراجعة البلاغات',
+      'مراجعة الرسائل',
+      'سجلات التدقيق',
+      'فحص النظام والإشعارات',
+    ],
+  );
+  for (const group of ROLE_PERMISSION_GROUPS) {
+    assert.ok(group.description.length > 0, `المجموعة ${group.id} بلا وصف`);
+    assert.ok(group.permissions.length > 0, `المجموعة ${group.id} بلا مفاتيح`);
+  }
+});
+
+test('كل مفتاح في المجموعات موجود في الكتالوج ونطاقه إداري', () => {
+  const covered = new Set<AdminPermissionKey>();
+  for (const group of ROLE_PERMISSION_GROUPS) {
+    for (const permission of group.permissions) {
+      const def = ADMIN_PERMISSION_BY_KEY.get(permission);
+      assert.ok(def, `مفتاح غير موجود في الكتالوج: ${permission}`);
+      assert.equal(def?.capability, 'admin', `صلاحية غير إدارية في الواجهة: ${permission}`);
+      covered.add(permission);
+    }
+  }
+  const adminKeys = [...ADMIN_PERMISSION_BY_KEY.values()]
+    .filter((def) => def.capability === 'admin')
+    .map((def) => def.key)
+    .filter((key) => key !== 'admin.roles.delegate');
+  for (const key of adminKeys) {
+    assert.ok(covered.has(key), `مفتاح إداري غير ممثَّل في الواجهة: ${key}`);
+  }
+});
+
+test('لا تفويض للمالية ولا لإدارة الأدوار ولا منح للذات', () => {
+  assert.equal(adminCanDelegatePermission('admin', 'admin', 'financial.balance.read').allowed, false);
+  assert.equal(adminCanDelegatePermission('admin', 'admin', 'admin.roles.delegate').allowed, false);
+  assert.equal(adminCanDelegatePermission('financial', 'admin', 'admin.users.manage').allowed, false);
+});
+
+test('حالة المجموعة: ممنوحة كاملة أو جزئية', () => {
+  const group = ROLE_PERMISSION_GROUPS.find((item) => item.id === 'moderation');
+  assert.ok(group);
+  assert.equal(groupEnabled(group!, ['admin.users.suspend', 'admin.users.delete']), true);
+  assert.equal(groupEnabled(group!, ['admin.users.suspend']), false);
+  assert.equal(groupPartiallyEnabled(group!, ['admin.users.suspend']), true);
+  assert.equal(groupPartiallyEnabled(group!, []), false);
+});
+
+// ——— 5) خدمات الخادم (fail-closed وصياغة الاستدعاء) ———
+
+test('consoleCounts يعيد الأعداد الحقيقية', async () => {
+  setAdminPanelSupabaseClient(
+    makeClient(async (name) => {
+      assert.equal(name, CONSOLE_COUNTS_RPC);
+      return {
+        data: { users: 12, appeals: 3, reports: 4, promotions: 1, audit: 9, messageReviewEligible: 2, devices: 5 },
+        error: null,
+      };
+    }),
+  );
+  const result = await consoleCounts();
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(result.data.users, 12);
+  reset();
+});
+
+test('consoleCounts يرفض نتيجة غير صالحة (fail-closed)', async () => {
+  setAdminPanelSupabaseClient(makeClient(async () => ({ data: { total: 'x' }, error: null })));
+  const result = await consoleCounts();
+  assert.equal(result.ok, false);
+  reset();
+});
+
+test('consoleListUsers يرسل البحث والصفحة إلى الخادم', async () => {
+  let received: Record<string, unknown> | null = null;
+  setAdminPanelSupabaseClient(
+    makeClient(async (name, params) => {
+      assert.equal(name, CONSOLE_LIST_USERS_RPC);
+      received = params as Record<string, unknown>;
+      return { data: { total: 0, limit: 20, offset: 20, rows: [] }, error: null };
+    }),
+  );
+  await consoleListUsers('محمد', CONSOLE_PAGE_SIZE, pageOffset(2));
+  assert.deepEqual(received, { p_search: 'محمد', p_limit: 20, p_offset: 20 });
+  reset();
+});
+
+test('consoleUserDetails يسجّل القراءة خادمياً ويرفض غير الصالح', async () => {
+  setAdminPanelSupabaseClient(
+    makeClient(async (name, params) => {
+      assert.equal(name, 'aani_admin_user_details');
+      assert.deepEqual(params, { p_user_id: 'u-1' });
+      return { data: { id: 'u-1', devices: [], country: null, ipAddress: null, verified: null }, error: null };
+    }),
+  );
+  const ok = await consoleUserDetails('u-1');
+  assert.equal(ok.ok, true);
+  setAdminPanelSupabaseClient(makeClient(async () => ({ data: { username: 'x' }, error: null })));
+  assert.equal((await consoleUserDetails('u-1')).ok, false);
+  reset();
+});
+
+test('البلاغات: البحث يُرسل خادمياً في الحالتين', async () => {
+  const seen: Array<Record<string, unknown>> = [];
+  setAdminPanelSupabaseClient(
+    makeClient(async (name, params) => {
+      assert.equal(name, CONSOLE_LIST_REPORTS_RPC);
+      seen.push(params as Record<string, unknown>);
+      return { data: { state: 'pending', total: 0, limit: 20, offset: 0, rows: [] }, error: null };
+    }),
+  );
+  await consoleListReports('pending', 'سبب', CONSOLE_PAGE_SIZE, 0);
+  await consoleListReports('resolved', '', CONSOLE_PAGE_SIZE, 0);
+  assert.deepEqual(seen[0], { p_state: 'pending', p_limit: 20, p_offset: 0, p_search: 'سبب' });
+  assert.deepEqual(seen[1], { p_state: 'resolved', p_limit: 20, p_offset: 0, p_search: null });
+  reset();
+});
+
+test('حسم البلاغ يرسل النوع والقرار والملاحظة', async () => {
+  let received: Record<string, unknown> | null = null;
+  setAdminPanelSupabaseClient(
+    makeClient(async (name, params) => {
+      assert.equal(name, CONSOLE_RESOLVE_REPORT_RPC);
+      received = params as Record<string, unknown>;
+      return { data: { ok: true, kind: 'post', decision: 'resolved' }, error: null };
+    }),
+  );
+  const { consoleResolveReport } = await import('../services/console');
+  const result = await consoleResolveReport({
+    kind: 'post',
+    reportId: 'r-1',
+    decision: 'resolved',
+    note: 'مخالف',
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(received, { p_kind: 'post', p_report_id: 'r-1', p_decision: 'resolved', p_note: 'مخالف' });
+  reset();
+});
+
+test('محادثة الطعن: القراءة والرد يستدعيان الدوال القائمة', async () => {
+  const calls: string[] = [];
+  setAdminPanelSupabaseClient(
+    makeClient(async (name) => {
+      calls.push(name);
+      if (name === CONSOLE_APPEAL_THREADS_RPC) {
+        return { data: { total: 0, limit: 20, offset: 0, rows: [] }, error: null };
+      }
+      if (name === CONSOLE_APPEAL_REPLY_RPC) {
+        return { data: { ok: true, message_id: 'm-1' }, error: null };
+      }
+      return { data: null, error: null };
+    }),
+  );
+  const { consoleAppealThreads } = await import('../services/console');
+  await consoleAppealThreads('', CONSOLE_PAGE_SIZE, 0);
+  await consoleAppealReply('a-1', 'رد');
+  assert.deepEqual(calls, [CONSOLE_APPEAL_THREADS_RPC, CONSOLE_APPEAL_REPLY_RPC]);
+  reset();
+});
+
+test('سجل الترويج ودوال الفحص تُستدعى بأسمائها الصحيحة', async () => {
+  const calls: string[] = [];
+  setAdminPanelSupabaseClient(
+    makeClient(async (name) => {
+      calls.push(name);
+      if (name === CONSOLE_PROMOTION_LOG_RPC) {
+        return { data: { total: 0, limit: 20, offset: 0, rows: [] }, error: null };
+      }
+      if (name === CONSOLE_SYSTEM_HEALTH_RPC) {
+        return {
+          data: {
+            database: true,
+            actorsOnline: 0,
+            devicesActive: 2,
+            outbox: { pending: 1 },
+            lastOutboxError: null,
+            lastAuditAt: null,
+            checkedAt: '2026-01-01T00:00:00.000Z',
+            messageReviewEnabled: false,
+            finalDeleteEnabled: false,
+            delegationEnabled: false,
+          },
+          error: null,
+        };
+      }
+      if (name === CONSOLE_ADMIN_ACCOUNTS_RPC) {
+        return { data: [], error: null };
+      }
+      return { data: null, error: null };
+    }),
+  );
+  await consolePromotionLog(CONSOLE_PAGE_SIZE, 0);
+  const health = await consoleSystemHealth();
+  await consoleAdminAccounts();
+  assert.equal(health.ok, true);
+  if (health.ok) {
+    assert.equal(health.data.messageReviewEnabled, false);
+    assert.equal(health.data.finalDeleteEnabled, false);
+    assert.equal(health.data.delegationEnabled, false);
+    assert.equal(health.data.checkedAt, '2026-01-01T00:00:00.000Z');
+  }
+  assert.deepEqual(calls, [CONSOLE_PROMOTION_LOG_RPC, CONSOLE_SYSTEM_HEALTH_RPC, CONSOLE_ADMIN_ACCOUNTS_RPC]);
+  reset();
+});
+
+test('سجل التدقيق يرسل الفلتر والبحث والحدود', async () => {
+  let received: Record<string, unknown> | null = null;
+  setAdminPanelSupabaseClient(
+    makeClient(async (name, params) => {
+      assert.equal(name, CONSOLE_AUDIT_PAGE_RPC);
+      received = params as Record<string, unknown>;
+      return { data: { filter: 'moderation', total: 0, limit: 20, offset: 40, rows: [] }, error: null };
+    }),
+  );
+  const result = await consoleAuditPage('moderation', 'تعطيل', CONSOLE_PAGE_SIZE, 40);
+  assert.equal(result.ok, true);
+  assert.deepEqual(received, { p_limit: 20, p_offset: 40, p_filter: 'moderation', p_search: 'تعطيل' });
+  reset();
+});
+
+test('قائمة مراجعة الرسائل معطّلة من الخادم ولا تعيد محتوى', async () => {
+  setAdminPanelSupabaseClient(
+    makeClient(async (name) => {
+      assert.equal(name, CONSOLE_REVIEW_QUEUE_RPC);
+      return {
+        data: {
+          enabled: false,
+          total: 1,
+          limit: 20,
+          offset: 0,
+          rows: [{ id: 'u-1', username: 'a', full_name: 'ب', avatar_url: null, report_count: 2, last_report_at: '2026-01-01T00:00:00.000Z' }],
+        },
+        error: null,
+      };
+    }),
+  );
+  const result = await consoleReviewQueue('', CONSOLE_PAGE_SIZE, 0);
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.equal(result.data.enabled, false);
+    assert.equal(JSON.stringify(result.data).includes('content'), false, 'لا محتوى رسائل في القائمة');
+  }
+  reset();
+});
+
+test('محاولة عرض سجل الرسائل تُرفض بسبب الخادم نفسه', async () => {
+  const seen: string[] = [];
+  setAdminPanelSupabaseClient(
+    makeClient(async (name, params) => {
+      seen.push(name);
+      assert.equal(name, CONSOLE_MESSAGE_REVIEW_ATTEMPT_RPC);
+      assert.deepEqual(params, { p_grant_id: '00000000-0000-0000-0000-000000000000' });
+      return {
+        data: { ok: false, result: 'denied', reason: 'مراجعة الرسائل معطّلة إلى حين وجود مصدر قانوني معتمد.' },
+        error: null,
+      };
+    }),
+  );
+  const result = await consoleMessageReviewAttempt();
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.match(result.error, /معطّلة/);
+    assert.equal(result.code, 'review_disabled');
+  }
+  assert.deepEqual(seen, [CONSOLE_MESSAGE_REVIEW_ATTEMPT_RPC]);
+  reset();
+});
+
+test('كل خدمة تُرجع fail-closed عند خطأ الخادم', async () => {
+  setAdminPanelSupabaseClient(makeClient(async () => ({ data: null, error: new Error('boom') })));
+  for (const result of [
+    await consoleCounts(),
+    await consoleListUsers('', CONSOLE_PAGE_SIZE, 0),
+    await consoleListReports('pending', '', CONSOLE_PAGE_SIZE, 0),
+    await consoleAuditPage('all', '', CONSOLE_PAGE_SIZE, 0),
+    await consoleReviewQueue('', CONSOLE_PAGE_SIZE, 0),
+    await consolePromotionLog(CONSOLE_PAGE_SIZE, 0),
+    await consoleSystemHealth(),
+    await consoleAdminAccounts(),
+  ]) {
+    assert.equal(result.ok, false);
+  }
+  reset();
+});
+
+test('دوال الطعن تُصدَّر بأنواعها ونتائجها fail-closed', async () => {
+  assert.ok(typeof CONSOLE_APPEAL_MESSAGES_RPC === 'string');
+  setAdminPanelSupabaseClient(makeClient(async () => ({ data: null, error: new Error('boom') })));
+  const { consoleAppealConversation } = await import('../services/console');
+  assert.equal((await consoleAppealConversation('a-1')).ok, false);
+  reset();
+});
+
+test('نص «لا يوجد حقل دولة» صريح لا قيمة مخترعة', () => {
+  assert.match(COUNTRY_UNAVAILABLE_REASON, /لا يوجد حقل دولة/);
+});
+
+test('كل قسم له مكوّن واحد على الأقل في الخريطة (معرّفات معروفة)', () => {
+  const ids: ConsoleSectionId[] = CONSOLE_SECTIONS.map((section) => section.id);
+  for (const id of ids) {
+    assert.ok(CONSOLE_SECTION_BY_ID.has(id));
+  }
+});

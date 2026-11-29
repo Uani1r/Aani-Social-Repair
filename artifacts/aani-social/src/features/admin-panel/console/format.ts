@@ -1,0 +1,323 @@
+/**
+ * دوال تنسيق وعرض خالصة (بلا React وبلا Supabase) للوحة الإدارة.
+ *
+ * كل ما هنا تحويل للعرض فقط: لا تُشتق صلاحية، ولا يُخترع حقل، ولا يُدّعى
+ * نجاح. القيم الغائبة تُعرض «غير متاح» بدل رقم أو تاريخ مخترع.
+ */
+
+import type { AdminPermissionKey } from '../types';
+
+/** حجم الصفحة الواحدة في كل قوائم اللوحة (الخادم يحدّها 1..50). */
+export const CONSOLE_PAGE_SIZE = 20;
+
+/** إزاحة الخادم لصفحة تبدأ من 1. */
+export function pageOffset(page: number): number {
+  const safe = Math.max(1, Math.floor(Number.isFinite(page) ? page : 1));
+  return (safe - 1) * CONSOLE_PAGE_SIZE;
+}
+
+/** عدد الصفحات لعدد صفوف إجمالي. */
+export function pageCount(total: number): number {
+  if (!Number.isFinite(total) || total <= 0) return 1;
+  return Math.max(1, Math.ceil(total / CONSOLE_PAGE_SIZE));
+}
+
+const MISSING = 'غير متاح';
+
+/** تاريخ ووقت بالعربية، أو «غير متاح» عند غياب القيمة. */
+export function formatAdminDate(value: string | null | undefined): string {
+  if (!value) return MISSING;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return MISSING;
+  return new Intl.DateTimeFormat('ar', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+/** تاريخ ووقت بالثانية (سجلات التدقيق). */
+export function formatAdminDateTimeSeconds(value: string | null | undefined): string {
+  if (!value) return MISSING;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return MISSING;
+  return new Intl.DateTimeFormat('ar', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(date);
+}
+
+/** مدة تعطيل مقروءة من حقل end_at (null = دائم). */
+export function describeSuspensionEnd(endAt: string | null | undefined): string {
+  if (!endAt) return 'دائم';
+  return `مؤقت حتى ${formatAdminDate(endAt)}`;
+}
+
+/** فلاتر سجل التدقيق الأربعة كما في المرجع. */
+export const AUDIT_FILTERS: ReadonlyArray<{ id: 'all' | 'moderation' | 'permissions' | 'promotion'; label: string }> =
+  Object.freeze([
+    { id: 'all', label: 'الكل' },
+    { id: 'moderation', label: 'الحظر والتعطيل' },
+    { id: 'permissions', label: 'الصلاحيات' },
+    { id: 'promotion', label: 'الترويج' },
+  ] as const);
+
+/** لماذا لا يوجد شارة توثيق للحساب. */
+export const VERIFICATION_UNAVAILABLE_REASON =
+  'لا يوجد عمود توثيق في مخطط قاعدة البيانات، فلا تُعرض شارة توثيق غير حقيقية.';
+
+/** لماذا لا يُعرض بلد الحساب. */
+export const COUNTRY_UNAVAILABLE_REASON = 'لا يوجد حقل دولة في مخطط الملفات.';
+
+/** لماذا لا تُعرض عناوين IP. */
+export const IP_UNAVAILABLE_REASON = 'لا يُجمع عنوان IP ولا بصمة جهاز من المتصفح، ولا يوجد جدول سجلات اتصال.';
+
+/** لماذا الحذف النهائي معطّل. */
+export const FINAL_DELETE_DISABLED_REASON =
+  'الحذف النهائي معطّل: لا توجد سياسة احتفاظ/حذف معتمدة من الخادم. لا يُحذف أي حساب أو بياناته من الواجهة.';
+
+/** لماذا التفويض معطّل. */
+export const DELEGATION_DISABLED_REASON =
+  'التفويض معطّل خادمياً: دالتا المنح والسحب تعيدان رفضاً صريحاً بدل تغيير وهمي.';
+
+/** لماذا مراجعة الرسائل معطّلة. */
+export const MESSAGE_REVIEW_DISABLED_REASON =
+  'مراجعة الرسائل معطّلة خادمياً: لا يوجد مصدر قانوني معتمد يربط بلاغاً موثّقاً بنطاق محدد. لا يُفتح أي محتوى ولا تُنشأ أي منحة.';
+
+/** مسمّى نطاق الحساب. */
+export function capabilityLabel(capability: string | null | undefined): string {
+  switch (capability) {
+    case 'admin':
+      return 'حساب إداري';
+    case 'financial':
+      return 'حساب مالي';
+    case 'official':
+      return 'حساب رسمي';
+    case 'none':
+    default:
+      return 'حساب عادي';
+  }
+}
+
+/** مسمّى حالة الطعن. */
+export function appealStatusLabel(status: string | null | undefined): string {
+  switch (status) {
+    case 'new':
+      return 'طعن جديد';
+    case 'under_review':
+      return 'قيد المراجعة';
+    case 'accepted':
+      return 'مقبول — ألغي الحظر';
+    case 'rejected':
+      return 'مرفوض';
+    default:
+      return 'غير محدد';
+  }
+}
+
+/** مسمّى حالة الترويج. */
+export function promotionStateLabel(state: string | null | undefined): string {
+  switch (state) {
+    case 'recommended':
+      return 'نشط';
+    case 'removed':
+      return 'ملغى';
+    default:
+      return 'غير محدد';
+  }
+}
+
+/** وصف نافذة الترويج: نشط حتى / منتهٍ / ملغى. */
+export function describePromotionWindow(
+  state: string | null | undefined,
+  promotedUntil: string | null | undefined,
+  now: number = Date.now(),
+): string {
+  if (state === 'removed') return 'ملغى';
+  if (!promotedUntil) return 'بلا نهاية محددة';
+  const until = new Date(promotedUntil);
+  if (Number.isNaN(until.getTime())) return MISSING;
+  if (until.getTime() <= now) return 'منتهٍ';
+  return `نشط حتى ${formatAdminDate(promotedUntil)}`;
+}
+
+/** مسمّى نوع البلاغ. */
+export function reportKindLabel(kind: string | null | undefined): string {
+  return kind === 'story' ? 'قصة' : 'منشور';
+}
+
+/** مسمّى حالة البلاغ. */
+export function reportStateLabel(status: string | null | undefined): string {
+  switch (status) {
+    case 'pending':
+      return 'قيد المراجعة';
+    case 'resolved':
+      return 'تم الحسم';
+    case 'rejected':
+      return 'مرفوض';
+    default:
+      return status ? String(status) : 'غير محدد';
+  }
+}
+
+/** مسمّى نتيجة سجل التدقيق. */
+export function auditResultLabel(result: string | null | undefined): string {
+  return result === 'ok' ? 'منفّذ' : 'مرفوض';
+}
+
+/** مفاتيح الأفعال المعروفة في سجل التدقيق → مسمّى عربي. */
+const AUDIT_ACTION_LABELS: ReadonlyMap<string, string> = new Map<string, string>([
+  ['view_user_details', 'عرض بيانات مستخدم'],
+  ['suspend_user', 'تعطيل حساب'],
+  ['reinstate_user', 'إعادة تفعيل حساب'],
+  ['delete_user_blocked', 'حذف نهائي مرفوض'],
+  ['submit_appeal', 'تقديم طعن'],
+  ['read_appeal_thread', 'فتح محادثة طعن'],
+  ['reply_appeal', 'رد على طعن'],
+  ['review_appeal', 'حسم طعن'],
+  ['recommend_post', 'ترويج منشور'],
+  ['unrecommend_post', 'إلغاء ترويج منشور'],
+  ['resolve_report', 'حسم بلاغ'],
+  ['message_review_open_blocked', 'طلب مراجعة رسائل مرفوض'],
+  ['message_review_close', 'إغلاق مراجعة رسائل'],
+  ['grant_permission_blocked', 'منح صلاحية مرفوض'],
+  ['revoke_permission_blocked', 'سحب صلاحية مرفوض'],
+]);
+
+/** مسمّى الفعل كما يُسجَّل في السجل؛ الفعل غير المعروف يبقى كما هو. */
+export function adminActionLabel(action: string | null | undefined): string {
+  if (!action) return 'غير محدد';
+  return AUDIT_ACTION_LABELS.get(action) ?? action;
+}
+
+/** مسمّى نوع الهدف في السجل. */
+export function auditTargetTypeLabel(targetType: string | null | undefined): string {
+  switch (targetType) {
+    case 'user':
+      return 'حساب';
+    case 'profile':
+      return 'ملف شخصي';
+    case 'appeal':
+      return 'طعن';
+    case 'suspension':
+      return 'تعطيل';
+    case 'post':
+      return 'منشور';
+    case 'message':
+      return 'رسالة';
+    case 'post_report':
+      return 'بلاغ منشور';
+    case 'story_report':
+      return 'بلاغ قصة';
+    default:
+      return targetType ? String(targetType) : 'غير محدد';
+  }
+}
+
+/** اسم عرض الشخص، مع الرجوع إلى اسم المستخدم ثم «بدون اسم». */
+export function displayName(fullName: string | null | undefined, username: string | null | undefined): string {
+  const name = (fullName ?? '').trim();
+  if (name) return name;
+  const handle = (username ?? '').trim();
+  if (handle) return `@${handle}`;
+  return 'بدون اسم';
+}
+
+/** اسم مستخدم للعرض، أو «بدون اسم مستخدم». */
+export function displayUsername(username: string | null | undefined): string {
+  const handle = (username ?? '').trim();
+  return handle ? `@${handle}` : 'بدون اسم مستخدم';
+}
+
+/** مجموعة صلاحيات واحدة في قسم الأدوار والصلاحيات. */
+export interface ConsolePermissionGroup {
+  /** نفس ترتيب المجموعات الثماني في المرجع. */
+  id:
+    | 'accounts'
+    | 'moderation'
+    | 'content'
+    | 'promotion'
+    | 'reports'
+    | 'messages'
+    | 'audit'
+    | 'diagnostics';
+  label: string;
+  description: string;
+  /** مفاتيح الكتالوج الحقيقية التي تمثّلها هذه المجموعة. */
+  permissions: ReadonlyArray<AdminPermissionKey>;
+}
+
+/**
+ * المجموعات الثماني في شاشة الأدوار — كل مجموعة تُخطَّط إلى مفاتيح
+ * `permissions/catalog.ts` الحقيقية، ولا تُنشأ مفاتيح جديدة.
+ */
+export const ROLE_PERMISSION_GROUPS: ReadonlyArray<ConsolePermissionGroup> = Object.freeze([
+  {
+    id: 'accounts',
+    label: 'الحسابات والمستخدمون',
+    description: 'عرض الحسابات وبياناتها المسموحة.',
+    permissions: ['admin.users.manage'],
+  },
+  {
+    id: 'moderation',
+    label: 'التعطيل والطعون',
+    description: 'تعطيل الحسابات وإعادة تفعيلها وحسم الطعون.',
+    permissions: ['admin.users.suspend', 'admin.users.delete'],
+  },
+  {
+    id: 'content',
+    label: 'إدارة المحتوى',
+    description: 'إشراف المحتوى المخالف.',
+    permissions: ['admin.content.moderate'],
+  },
+  {
+    id: 'promotion',
+    label: 'التوصية والترويج',
+    description: 'توصية المنشورات وترويجها بمدة محددة.',
+    permissions: ['admin.posts.recommend'],
+  },
+  {
+    id: 'reports',
+    label: 'مراجعة البلاغات',
+    description: 'مراجعة البلاغات وحسمها.',
+    permissions: ['admin.reports.review'],
+  },
+  {
+    id: 'messages',
+    label: 'مراجعة الرسائل',
+    description: 'الاطلاع على الرسائل بمرجع قانوني معتمد فقط (معطّلة).',
+    permissions: ['admin.messages.review'],
+  },
+  {
+    id: 'audit',
+    label: 'سجلات التدقيق',
+    description: 'قراءة سجل التدقيق الإداري.',
+    permissions: ['admin.audit.read'],
+  },
+  {
+    id: 'diagnostics',
+    label: 'فحص النظام والإشعارات',
+    description: 'مراقبة الإشعارات وتشخيص النظام.',
+    permissions: ['admin.system.diagnostics'],
+  },
+] as ReadonlyArray<ConsolePermissionGroup>);
+
+/** هل كل صلاحيات المجموعة ممنوحة للحساب؟ */
+export function groupEnabled(group: ConsolePermissionGroup, granted: ReadonlyArray<string>): boolean {
+  return group.permissions.every((permission) => granted.includes(permission));
+}
+
+/** هل توجد أي صلاحية من المجموعة ممنوحة (لتمييز الحالة الجزئية)؟ */
+export function groupPartiallyEnabled(
+  group: ConsolePermissionGroup,
+  granted: ReadonlyArray<string>,
+): boolean {
+  const enabled = group.permissions.filter((permission) => granted.includes(permission)).length;
+  return enabled > 0 && enabled < group.permissions.length;
+}

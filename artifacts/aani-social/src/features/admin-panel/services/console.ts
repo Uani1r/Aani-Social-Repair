@@ -1,0 +1,199 @@
+/**
+ * خدمات RPC للوحة الإدارة الجديدة (الترحيل 20271201000005).
+ *
+ * كل دالة تستدعي RPC خادمية تتحقق من الصلاحية وتُسجّل التدقيق. أي خطأ أو نتيجة
+ * غير صالحة → { ok:false } (fail-closed). لا تُقرأ الجداول من العميل.
+ */
+
+import type { AdminRpcResult } from '../types';
+import { getAdminPanelSupabaseClient } from './client';
+import type {
+  AdminAppealConversation,
+  AdminAuditFilter,
+  AdminAuditPage,
+  AdminConsoleAccount,
+  AdminPromotionPage,
+  AdminReportPage,
+  AdminReviewQueuePage,
+  AdminSystemHealth,
+  AdminUserDetails,
+  AdminUserPage,
+  ConsoleCounts,
+} from '../console/types';
+
+export const CONSOLE_COUNTS_RPC = 'aani_admin_console_counts';
+export const CONSOLE_LIST_USERS_RPC = 'aani_admin_list_users';
+export const CONSOLE_USER_DETAILS_RPC = 'aani_admin_user_details';
+export const CONSOLE_APPEAL_THREADS_RPC = 'aani_admin_list_appeal_threads';
+export const CONSOLE_APPEAL_MESSAGES_RPC = 'aani_admin_appeal_messages';
+export const CONSOLE_APPEAL_REPLY_RPC = 'aani_admin_appeal_reply';
+export const CONSOLE_PROMOTION_LOG_RPC = 'aani_admin_promotion_log';
+export const CONSOLE_LIST_REPORTS_RPC = 'aani_admin_list_reports';
+export const CONSOLE_RESOLVE_REPORT_RPC = 'aani_admin_resolve_report';
+export const CONSOLE_REVIEW_QUEUE_RPC = 'aani_admin_message_review_queue';
+export const CONSOLE_AUDIT_PAGE_RPC = 'aani_admin_read_audit_page';
+export const CONSOLE_SYSTEM_HEALTH_RPC = 'aani_admin_system_health';
+export const CONSOLE_ADMIN_ACCOUNTS_RPC = 'aani_admin_list_admin_accounts';
+/** دالة الجلب القائمة لمراجعة الرسائل (معطّلة خادمياً). */
+export const CONSOLE_MESSAGE_REVIEW_ATTEMPT_RPC = 'aani_admin_message_review_fetch';
+/** نطاق فارغ: لا منحة مراجعة، فالخادم يرفض ويعيد سبب الرفض. */
+const EMPTY_GRANT_ID = '00000000-0000-0000-0000-000000000000';
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+async function callConsoleRpc<T>(
+  name: string,
+  params: Record<string, unknown>,
+  parse: (data: unknown) => T | null,
+): Promise<AdminRpcResult<T>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(name, params);
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    const parsed = parse(data);
+    if (parsed === null) return { ok: false, error: 'نتيجة خادم غير صالحة؛ رُفضت العملية.' };
+    return { ok: true, data: parsed };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'استثناء غير متوقع.' };
+  }
+}
+
+function asPage<T>(data: unknown): T | null {
+  return isRecord(data) && Array.isArray(data.rows) ? (data as unknown as T) : null;
+}
+
+export function consoleCounts(): Promise<AdminRpcResult<ConsoleCounts>> {
+  return callConsoleRpc(CONSOLE_COUNTS_RPC, {}, (data) =>
+    isRecord(data) && typeof data.users === 'number' ? (data as unknown as ConsoleCounts) : null,
+  );
+}
+
+export function consoleListUsers(search: string, limit: number, offset: number): Promise<AdminRpcResult<AdminUserPage>> {
+  return callConsoleRpc(
+    CONSOLE_LIST_USERS_RPC,
+    { p_search: search || null, p_limit: limit, p_offset: offset },
+    asPage<AdminUserPage>,
+  );
+}
+
+export function consoleUserDetails(userId: string): Promise<AdminRpcResult<AdminUserDetails>> {
+  return callConsoleRpc(CONSOLE_USER_DETAILS_RPC, { p_user_id: userId }, (data) =>
+    isRecord(data) && typeof data.id === 'string' ? (data as unknown as AdminUserDetails) : null,
+  );
+}
+
+export function consoleAppealThreads(search: string, limit: number, offset: number) {
+  return callConsoleRpc(
+    CONSOLE_APPEAL_THREADS_RPC,
+    { p_search: search || null, p_limit: limit, p_offset: offset },
+    asPage,
+  );
+}
+
+export function consoleAppealConversation(appealId: string): Promise<AdminRpcResult<AdminAppealConversation>> {
+  return callConsoleRpc(CONSOLE_APPEAL_MESSAGES_RPC, { p_appeal_id: appealId }, (data) =>
+    isRecord(data) && isRecord(data.appeal) && Array.isArray(data.messages)
+      ? (data as unknown as AdminAppealConversation)
+      : null,
+  );
+}
+
+export function consoleAppealReply(appealId: string, body: string) {
+  return callConsoleRpc(CONSOLE_APPEAL_REPLY_RPC, { p_appeal_id: appealId, p_body: body }, (data) =>
+    isRecord(data) && data.ok === true ? data : null,
+  );
+}
+
+export function consolePromotionLog(limit: number, offset: number): Promise<AdminRpcResult<AdminPromotionPage>> {
+  return callConsoleRpc(CONSOLE_PROMOTION_LOG_RPC, { p_limit: limit, p_offset: offset }, asPage<AdminPromotionPage>);
+}
+
+export function consoleListReports(
+  state: 'pending' | 'resolved',
+  search: string,
+  limit: number,
+  offset: number,
+): Promise<AdminRpcResult<AdminReportPage>> {
+  return callConsoleRpc(
+    CONSOLE_LIST_REPORTS_RPC,
+    { p_state: state, p_limit: limit, p_offset: offset, p_search: search || null },
+    asPage<AdminReportPage>,
+  );
+}
+
+export function consoleResolveReport(params: {
+  kind: 'post' | 'story';
+  reportId: string;
+  decision: 'resolved' | 'rejected';
+  note: string;
+}) {
+  return callConsoleRpc(
+    CONSOLE_RESOLVE_REPORT_RPC,
+    {
+      p_kind: params.kind,
+      p_report_id: params.reportId,
+      p_decision: params.decision,
+      p_note: params.note,
+    },
+    (data) => (isRecord(data) && data.ok === true ? data : null),
+  );
+}
+
+export function consoleReviewQueue(search: string, limit: number, offset: number): Promise<AdminRpcResult<AdminReviewQueuePage>> {
+  return callConsoleRpc(
+    CONSOLE_REVIEW_QUEUE_RPC,
+    { p_search: search || null, p_limit: limit, p_offset: offset },
+    asPage<AdminReviewQueuePage>,
+  );
+}
+
+export function consoleAuditPage(
+  filter: AdminAuditFilter,
+  search: string,
+  limit: number,
+  offset: number,
+): Promise<AdminRpcResult<AdminAuditPage>> {
+  return callConsoleRpc(
+    CONSOLE_AUDIT_PAGE_RPC,
+    { p_limit: limit, p_offset: offset, p_filter: filter, p_search: search || null },
+    asPage<AdminAuditPage>,
+  );
+}
+
+export function consoleSystemHealth(): Promise<AdminRpcResult<AdminSystemHealth>> {
+  return callConsoleRpc(CONSOLE_SYSTEM_HEALTH_RPC, {}, (data) =>
+    isRecord(data) && typeof data.checkedAt === 'string' ? (data as unknown as AdminSystemHealth) : null,
+  );
+}
+
+export function consoleAdminAccounts(): Promise<AdminRpcResult<AdminConsoleAccount[]>> {
+  return callConsoleRpc(CONSOLE_ADMIN_ACCOUNTS_RPC, {}, (data) =>
+    Array.isArray(data) ? (data as AdminConsoleAccount[]) : null,
+  );
+}
+
+
+/**
+ * محاولة عرض سجل الرسائل — تبقى معطّلة خادمياً.
+ *
+ * تستدعي دالة الجلب القائمة بنطاق فارغ (لا منحة)، فترفض خادمياً وتُسجّل رفض
+ * الوصول دون أي محتوى رسائل. لا تُنشأ منحة، ولا يُتجاوز الرفض، ولا يُعاد
+ * نجاح وهمي: سبب الرفض هنا هو نصّ الخادم نفسه.
+ */
+export async function consoleMessageReviewAttempt(): Promise<AdminRpcResult<never>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_MESSAGE_REVIEW_ATTEMPT_RPC, {
+      p_grant_id: EMPTY_GRANT_ID,
+    });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    // الخادم يعيد رفضاً منظّماً بسبب معلن؛ يُعرض نصّه كما هو.
+    const reason = isRecord(data) && typeof data.reason === 'string' ? data.reason : null;
+    return { ok: false, error: reason ?? 'رفض الخادم عرض سجل الرسائل.', code: 'review_disabled' };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
+}

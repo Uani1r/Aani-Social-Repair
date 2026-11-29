@@ -2731,8 +2731,8 @@ export default function ProfilePage({
                     <Link
                       href="/admin/panel"
                       onClick={closeSettingsOverlay}
-                      className="profile-settings-row mb-2 flex w-full items-center justify-between gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-right text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700"
-                      style={{ backgroundColor: '#059669', color: '#ffffff' }}
+                      className="profile-settings-row mb-2 flex w-full items-center justify-between gap-2 rounded-xl border border-[#262626] px-4 py-3 text-right text-sm font-bold shadow-sm transition hover:bg-[#E5E5E5]"
+                      style={{ backgroundColor: '#FFFFFF', color: '#000000' }}
                     >
                       <span className="flex items-center gap-2">
                         <ShieldCheck size={18} aria-hidden="true" />

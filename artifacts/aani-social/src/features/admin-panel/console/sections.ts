@@ -1,0 +1,43 @@
+/**
+ * ترتيب أقسام لوحة الإدارة الثمانية (مصدر واحد للترتيب والتسميات).
+ *
+ * الترتيب مُلزَم كما في المرجع: الحسابات والمستخدمون، الطعن، المحتوى والتوصية
+ * والترويج، البلاغات، مراجعة الرسائل، الأدوار والصلاحيات، سجلات التدقيق، فحص
+ * النظام والإشعارات. لا تُضاف أقسام رئيسية أخرى.
+ */
+
+import type { AdminPermissionKey } from '../types';
+
+export type ConsoleSectionId =
+  | 'accounts'
+  | 'appeals'
+  | 'content'
+  | 'reports'
+  | 'messages'
+  | 'roles'
+  | 'audit'
+  | 'diagnostics';
+
+export interface ConsoleSectionDef {
+  id: ConsoleSectionId;
+  /** الموضع 1..8 — الترتيب الحرفي في القائمة العمودية. */
+  order: number;
+  label: string;
+  /** الصلاحية الحقيقية التي تُشتق منها حماية القسم خادمياً. */
+  permission: AdminPermissionKey;
+}
+
+export const CONSOLE_SECTIONS: ReadonlyArray<ConsoleSectionDef> = Object.freeze([
+  { id: 'accounts', order: 1, label: 'الحسابات والمستخدمون', permission: 'admin.users.manage' },
+  { id: 'appeals', order: 2, label: 'الطعن', permission: 'admin.users.suspend' },
+  { id: 'content', order: 3, label: 'المحتوى والتوصية والترويج', permission: 'admin.content.moderate' },
+  { id: 'reports', order: 4, label: 'البلاغات', permission: 'admin.reports.review' },
+  { id: 'messages', order: 5, label: 'مراجعة الرسائل', permission: 'admin.messages.review' },
+  { id: 'roles', order: 6, label: 'الأدوار والصلاحيات', permission: 'admin.roles.delegate' },
+  { id: 'audit', order: 7, label: 'سجلات التدقيق', permission: 'admin.audit.read' },
+  { id: 'diagnostics', order: 8, label: 'فحص النظام والإشعارات', permission: 'admin.system.diagnostics' },
+]);
+
+export const CONSOLE_SECTION_BY_ID: ReadonlyMap<ConsoleSectionId, ConsoleSectionDef> = new Map(
+  CONSOLE_SECTIONS.map((section) => [section.id, section]),
+);

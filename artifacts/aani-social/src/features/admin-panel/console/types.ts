@@ -1,0 +1,227 @@
+/**
+ * أنواع بيانات لوحة الإدارة الجديدة (ثمانية أقسام).
+ *
+ * كل حقل هنا يأتي من RPC خادمية في الترحيل 20271201000005؛ لا يُخترع حقل لا
+ * مصدر له. الحقول التي لا يوجد لها مصدر في المخطط تُعلَن `null` صراحةً.
+ */
+
+import type { AdminAppeal, AdminSuspension } from '../types';
+
+export interface ConsoleCounts {
+  users: number;
+  appeals: number;
+  reports: number;
+  promotions: number;
+  audit: number;
+  messageReviewEligible: number;
+  devices: number;
+}
+
+export interface AdminUserRow {
+  id: string;
+  username: string | null;
+  full_name: string | null;
+  avatar_url: string | null;
+  city: string | null;
+  is_deactivated: boolean;
+  created_at: string;
+  suspended: boolean;
+}
+
+export interface AdminUserPage {
+  total: number;
+  limit: number;
+  offset: number;
+  rows: AdminUserRow[];
+}
+
+export interface AdminUserDevice {
+  platform: string;
+  device_name: string | null;
+  installation_id: string | null;
+  last_seen_at: string;
+  revoked: boolean;
+}
+
+/** بيانات المستخدم المسموحة فقط (كل عرض يُسجَّل في التدقيق). */
+export interface AdminUserDetails {
+  id: string;
+  username: string | null;
+  fullName: string | null;
+  avatarUrl: string | null;
+  email: string | null;
+  phone: string | null;
+  birthDate: string | null;
+  createdAt: string | null;
+  city: string | null;
+  location: string | null;
+  /** لا يوجد مصدر للدولة في المخطط. */
+  country: null;
+  lastSignInAt: string | null;
+  /** لا يُجمع عنوان IP من المتصفح ولا يوجد جدول سجلات اتصال. */
+  ipAddress: null;
+  devices: AdminUserDevice[];
+  suspension: AdminSuspension | null;
+  isDeactivated: boolean;
+  /** لا يوجد عمود توثيق في المخطط؛ الشارة لا تُدّعى. */
+  verified: null;
+}
+
+export interface AdminAppealThread {
+  id: string;
+  status: string;
+  appeal_reason: string;
+  notes: string | null;
+  created_at: string;
+  suspension_id: string;
+  suspension_reason: string | null;
+  suspension_end_at: string | null;
+  user_id: string;
+  username: string | null;
+  full_name: string | null;
+  avatar_url: string | null;
+  last_message: string | null;
+  message_count: number;
+}
+
+export interface AdminAppealThreadPage {
+  total: number;
+  limit: number;
+  offset: number;
+  rows: AdminAppealThread[];
+}
+
+export interface AdminAppealMessage {
+  id: string;
+  body: string;
+  senderRole: 'admin';
+  senderUsername: string | null;
+  createdAt: string;
+}
+
+export interface AdminAppealConversation {
+  appeal: Pick<AdminAppeal, 'id' | 'status' | 'reason' | 'notes' | 'created_at'> & {
+    createdAt: string;
+  };
+  user: { id: string; username: string | null; fullName: string | null; avatarUrl: string | null };
+  messages: AdminAppealMessage[];
+}
+
+export interface AdminPromotionRow {
+  id: string;
+  post_id: string;
+  reason: string;
+  priority: number;
+  promoted_until: string | null;
+  state: 'recommended' | 'removed';
+  created_at: string;
+  updated_at: string;
+  admin_username: string | null;
+  admin_full_name: string | null;
+  owner_id: string | null;
+  owner_username: string | null;
+  owner_full_name: string | null;
+  post_excerpt: string | null;
+}
+
+export interface AdminPromotionPage {
+  total: number;
+  limit: number;
+  offset: number;
+  rows: AdminPromotionRow[];
+}
+
+export interface AdminReportRow {
+  kind: 'post' | 'story';
+  id: string;
+  reason: string;
+  details: string;
+  status: string;
+  created_at: string;
+  resolved_at: string | null;
+  resolution: string | null;
+  reporter_username: string | null;
+  reporter_full_name: string | null;
+  reporter_avatar_url: string | null;
+  target_user_id: string | null;
+  target_username: string | null;
+  target_full_name: string | null;
+  target_excerpt: string | null;
+}
+
+export interface AdminReportPage {
+  state: 'pending' | 'resolved';
+  total: number;
+  limit: number;
+  offset: number;
+  rows: AdminReportRow[];
+}
+
+export interface AdminReviewCandidate {
+  id: string;
+  username: string | null;
+  full_name: string | null;
+  avatar_url: string | null;
+  report_count: number;
+  last_report_at: string;
+}
+
+export interface AdminReviewQueuePage {
+  /** القائمة لا تفتح أي محتوى رسائل؛ الميزة معطّلة خادمياً. */
+  enabled: false;
+  total: number;
+  limit: number;
+  offset: number;
+  rows: AdminReviewCandidate[];
+}
+
+export interface AdminAuditRow {
+  id: string;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  reason: string;
+  result: 'ok' | 'error';
+  ref_type: string | null;
+  ref_id: string | null;
+  sensitive: boolean;
+  created_at: string;
+  actor_user_id: string;
+  actor_username: string | null;
+  actor_full_name: string | null;
+  target_username: string | null;
+  target_full_name: string | null;
+}
+
+export interface AdminAuditPage {
+  filter: AdminAuditFilter;
+  total: number;
+  limit: number;
+  offset: number;
+  rows: AdminAuditRow[];
+}
+
+export type AdminAuditFilter = 'all' | 'moderation' | 'permissions' | 'promotion';
+
+export interface AdminSystemHealth {
+  database: boolean;
+  actorsOnline: number;
+  devicesActive: number;
+  outbox: { pending?: number; processing?: number; sent?: number; failed?: number };
+  lastOutboxError: string | null;
+  lastAuditAt: string | null;
+  checkedAt: string;
+  messageReviewEnabled: false;
+  finalDeleteEnabled: false;
+  delegationEnabled: false;
+}
+
+export interface AdminConsoleAccount {
+  userId: string;
+  username: string | null;
+  fullName: string | null;
+  avatarUrl: string | null;
+  capability: 'admin' | 'financial' | 'official' | 'none';
+  /** الصلاحيات الفعلية المحلولة خادمياً (افتراضية + مفوّضة). */
+  permissions: string[];
+}
