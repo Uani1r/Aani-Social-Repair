@@ -2,15 +2,26 @@
  * هيكل لوحة الإدارة: رأس «الإدارة» وقائمة عمودية بالأقسام الثمانية.
  *
  * القائمة هي الشاشة الأولى وحدها (لا أقسام رئيسية إضافية)، وكل صف يعرض عدداً
- * حقيقياً من `aani_admin_console_counts`. فتح قسم يدفع حالة في السجل، وزر
- * الرجوع (في اللوحة أو في المتصفح/الهاتف) يعيد إلى القائمة.
+ * حقيقياً من `aani_admin_console_counts`.
+ *
+ * التنقّل:
+ *   * X أعلى اليسار (في القائمة وفي كل قسم) يخرج إلى /profile.
+ *   * رجوع أعلى اليمين في كل قسم يعيد إلى قائمة الأقسام لا إلى صفحة أخرى.
+ *   * فتح قسم يدفع خطوة واحدة في السجل، والرجوع (في اللوحة أو المتصفح/الهاتف)
+ *     يستهلكها، فلا تتكرر خطوات ولا يبقى سجل غير متوازن.
  */
 
-import { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation } from 'wouter';
+import { ChevronLeft, X } from 'lucide-react';
 import type { ConsoleSectionId } from '../../console/sections';
 import { CONSOLE_SECTIONS } from '../../console/sections';
 import type { ConsoleCounts } from '../../console/types';
+import {
+  ADMIN_EXIT_PATH,
+  adminBackAction,
+  adminSectionHistoryState,
+} from '../../console/navigation';
 import type { UseAdminPanelResult } from '../../hooks/useAdminPanel';
 import { consoleCounts } from '../../services/console';
 import { CountBadge, ConsoleSurface, Notice, ResultLine } from './ui';
@@ -76,6 +87,8 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
   const [openId, setOpenId] = useState<ConsoleSectionId | null>(null);
   const [counts, setCounts] = useState<ConsoleCounts | null>(null);
   const [countsError, setCountsError] = useState<string | null>(null);
+  const [, navigate] = useLocation();
+  const backPendingRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -96,21 +109,44 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
 
   // زر الرجوع في الهاتف/المتصفح يعيد إلى القائمة بدل مغادرة اللوحة.
   useEffect(() => {
-    const onPop = () => setOpenId(null);
+    const onPop = () => {
+      backPendingRef.current = false;
+      setOpenId(null);
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
   const openSection = useCallback((id: ConsoleSectionId) => {
+    // أثناء انتقال رجوع جارٍ لا تُدفع خطوة جديدة (فلا يبقى سجل غير متوازن).
+    if (backPendingRef.current) return;
     setOpenId(id);
-    window.history.pushState({ aaniAdminSection: id }, '');
+    // خطوة واحدة فقط لكل فتح قسم؛ إن كانت الحالة الحالية حالة قسم نستبدلها.
+    if (adminBackAction(window.history.state) === 'history') {
+      window.history.replaceState(adminSectionHistoryState(id), '');
+    } else {
+      window.history.pushState(adminSectionHistoryState(id), '');
+    }
   }, []);
 
   const backToMenu = useCallback(() => {
     setOpenId(null);
-    // الخطوة الأخيرة في السجل هي حالتنا المدفوعة؛ الرجوع يستدعي popstate.
-    window.history.back();
+    // إن كانت الخطوة الأخيرة هي حالتنا نستهلكها؛ وإلا لا نمسّ سجل التطبيق.
+    if (adminBackAction(window.history.state) === 'history') {
+      backPendingRef.current = true;
+      window.history.back();
+    }
   }, []);
+
+  const exitPanel = useCallback(() => {
+    setOpenId(null);
+    // إزالة حالتنا من الخطوة الحالية حتى يعود زر الرجوع من /profile إلى اللوحة
+    // (قائمة الأقسام) بلا خطوة إضافية ولا تكرار.
+    if (adminBackAction(window.history.state) === 'history') {
+      window.history.replaceState(null, '');
+    }
+    navigate(ADMIN_EXIT_PATH);
+  }, [navigate]);
 
   if (openId) {
     const def = CONSOLE_SECTIONS.find((section) => section.id === openId);
@@ -119,10 +155,25 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
       <ConsoleSurface>
         <div className="aani-console-shell">
           <div className="aani-console-bar">
-            <button type="button" className="aani-console-bar__back" aria-label="رجوع" onClick={backToMenu}>
+            <button
+              type="button"
+              className="aani-console-bar__back"
+              aria-label="رجوع إلى أقسام الإدارة"
+              data-testid="console-back"
+              onClick={backToMenu}
+            >
               <ChevronLeft size={20} aria-hidden="true" />
             </button>
             <h1 className="aani-console-bar__title">{def?.label ?? 'قسم'}</h1>
+            <button
+              type="button"
+              className="aani-console-close"
+              aria-label="إغلاق لوحة الإدارة"
+              data-testid="console-close"
+              onClick={exitPanel}
+            >
+              <X size={20} aria-hidden="true" />
+            </button>
           </div>
 
           {allowed ? (
@@ -152,6 +203,15 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
       <div className="aani-console-shell">
         <header className="aani-console-header">
           <h1 className="aani-console-header__title">الإدارة</h1>
+          <button
+            type="button"
+            className="aani-console-close"
+            aria-label="إغلاق لوحة الإدارة"
+            data-testid="console-close"
+            onClick={exitPanel}
+          >
+            <X size={20} aria-hidden="true" />
+          </button>
         </header>
 
         {countsError ? (
@@ -166,6 +226,7 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
                 <button
                   type="button"
                   className="aani-console-section-row"
+                  data-testid={`console-section-${section.id}`}
                   disabled={!allowed}
                   onClick={() => openSection(section.id)}
                 >

@@ -8,6 +8,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -38,6 +39,15 @@ import {
   consoleSystemHealth,
   consoleUserDetails,
 } from '../services/console';
+import {
+  ADMIN_EXIT_PATH,
+  ADMIN_PANEL_PATH,
+  adminBackAction,
+  adminSectionHistoryState,
+  hasAdminSectionHistoryState,
+  isAdminPanelPath,
+} from '../console/navigation';
+import { ACCOUNT_MENU_ENTRIES, ACCOUNT_MENU_ORDER, disabledAccountMenuEntries } from '../console/menu';
 import {
   CONSOLE_SECTIONS,
   CONSOLE_SECTION_BY_ID,
@@ -533,4 +543,173 @@ test('كل قسم له مكوّن واحد على الأقل في الخريطة
   for (const id of ids) {
     assert.ok(CONSOLE_SECTION_BY_ID.has(id));
   }
+});
+
+
+// ——— 6) لوحة الإدارة على الهاتف: المسار، والتنقّل، وقائمة الحساب ———
+
+test('isAdminPanelPath يميّز مسار اللوحة وحده (ويتجاهل الشرط والشرطة)', () => {
+  assert.equal(isAdminPanelPath(ADMIN_PANEL_PATH), true);
+  assert.equal(isAdminPanelPath('/admin/panel/'), true);
+  assert.equal(isAdminPanelPath('/admin/panel?from=profile'), true);
+  assert.equal(isAdminPanelPath('/admin/panels'), false);
+  assert.equal(isAdminPanelPath('/profile'), false);
+  assert.equal(isAdminPanelPath('/feed'), false);
+  assert.equal(isAdminPanelPath(''), false);
+  assert.equal(isAdminPanelPath(null), false);
+  assert.equal(isAdminPanelPath(undefined), false);
+  assert.equal(ADMIN_EXIT_PATH, '/profile');
+});
+
+test('حالة سجل القسم: خطوة واحدة للفتح، والرجوع يستهلكها', () => {
+  // لا خطوة مدفوعة: الرجوع يغلق القسم بلا مساس بسجل التطبيق.
+  assert.equal(adminBackAction(null), 'state');
+  assert.equal(adminBackAction({}), 'state');
+  assert.equal(adminBackAction('aaniAdminSection'), 'state');
+  // خطوة دفعتها اللوحة: الرجوع يستهلكها (history.back).
+  assert.equal(adminBackAction(adminSectionHistoryState('accounts')), 'history');
+  assert.equal(adminBackAction(adminSectionHistoryState('audit')), 'history');
+
+  assert.equal(hasAdminSectionHistoryState(adminSectionHistoryState('accounts')), true);
+  assert.equal(hasAdminSectionHistoryState({ other: 1 }), false);
+  assert.equal(hasAdminSectionHistoryState(null), false);
+  assert.ok(Object.keys(adminSectionHistoryState('reports')).includes('aaniAdminSection'));
+});
+
+test('قائمة الحساب: أربعة خيارات بهذا الترتيب وحالتها وسبب التعطيل', () => {
+  assert.deepEqual(ACCOUNT_MENU_ORDER, ['suspend', 'verify', 'details', 'delete']);
+  assert.deepEqual(
+    ACCOUNT_MENU_ENTRIES.map((entry) => entry.label),
+    ['تعطيل الحساب', 'توثيق الحساب', 'عرض بيانات المستخدم', 'حذف الحساب نهائياً'],
+  );
+  assert.deepEqual(
+    ACCOUNT_MENU_ENTRIES.map((entry) => entry.enabled),
+    [true, false, true, false],
+  );
+  for (const entry of ACCOUNT_MENU_ENTRIES) {
+    if (entry.enabled) {
+      assert.equal(entry.reason, null, `الخيار المتاح ${entry.id} بلا سبب تعطيل`);
+    } else {
+      assert.ok((entry.reason ?? '').length > 20, `الخيار المعطّل ${entry.id} يحمل سبباً واضحاً`);
+    }
+  }
+  assert.deepEqual(
+    disabledAccountMenuEntries().map((entry) => entry.id),
+    ['verify', 'delete'],
+  );
+  const verify = ACCOUNT_MENU_ENTRIES[1];
+  const remove = ACCOUNT_MENU_ENTRIES[3];
+  assert.match(verify.reason ?? '', /عمود توثيق/);
+  assert.match(remove.reason ?? '', /سياسة احتفاظ/);
+});
+
+test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في لوحة الإدارة وحدها', () => {
+  const source = readFileSync(
+    new URL('../../../components/shell/Shell.tsx', import.meta.url),
+    'utf8',
+  );
+  // المسار يُشتق من مساعد واحد مشترك مع هيكل اللوحة.
+  assert.match(source, /import \{ isAdminPanelPath \} from '@\/features\/admin-panel\/console\/navigation'/);
+  assert.match(source, /const isAdminConsole = isAdminPanelPath\(path\)/);
+  // الشريط السفلي لا يُعرض في اللوحة، ومساحة الحجز تصبح صفراً.
+  assert.match(source, /!isMessageThread && !isAdminConsole/);
+  assert.match(source, /isMessageThread \|\| isAdminConsole \? 0/);
+  // بقية المسارات كما كانت: شريط الملف الشخصي يُبقى ظاهراً دائماً.
+  assert.match(source, /chromeHidden=\{isProfilePath \? false : chromeHidden\}/);
+});
+
+test('هيكل اللوحة: زر إغلاق في القائمة والأقسام، ورجوع في القسم وحده', () => {
+  const shell = readFileSync(new URL('../components/console/ConsoleShell.tsx', import.meta.url), 'utf8');
+  assert.match(shell, /data-testid="console-close"/);
+  assert.match(shell, /data-testid="console-back"/);
+  // الإغلاق يذهب إلى /profile عبر مسار الخروج المشترك.
+  assert.match(shell, /navigate\(ADMIN_EXIT_PATH\)/);
+  // الرجوع يعيد إلى القائمة ولا يغادر اللوحة.
+  assert.match(shell, /const backToMenu = useCallback/);
+  assert.match(shell, /adminBackAction\(window\.history\.state\)/);
+  assert.match(shell, /window\.addEventListener\('popstate'/);
+  // خطوة واحدة لكل فتح قسم، والأقسام تُستبدل ولا تتراكم.
+  assert.match(shell, /window\.history\.pushState\(adminSectionHistoryState\(id\), ''\)/);
+  assert.match(shell, /window\.history\.replaceState\(adminSectionHistoryState\(id\), ''\)/);
+  assert.match(shell, /backPendingRef/);
+});
+
+test('الورقة والنافذة تُعرضان في بوابة إلى body وتُغلقان بالخارج وX وEscape', () => {
+  const ui = readFileSync(new URL('../components/console/ui.tsx', import.meta.url), 'utf8');
+  assert.match(ui, /import \{ createPortal \} from 'react-dom'/);
+  assert.equal((ui.match(/createPortal\(/g) ?? []).length, 2, 'الورقة والنافذة كلتاهما في بوابة');
+  assert.equal((ui.match(/document\.body,/g) ?? []).length, 2);
+  assert.match(ui, /event\.key === 'Escape'/);
+  assert.match(ui, /data-testid="console-sheet-overlay"/);
+  assert.match(ui, /data-testid="console-modal-overlay"/);
+  // لكل طبقة إغلاقان: النقر على الخلفية (onClick={onClose}) وزر الإغلاق.
+  assert.equal(
+    (ui.match(/onClick=\{onClose\}/g) ?? []).length,
+    4,
+    'الخلفية وزر الإغلاق في الورقة والنافذة',
+  );
+  assert.equal((ui.match(/event\.stopPropagation\(\)/g) ?? []).length, 2);
+});
+
+test('الخيارات الأربعة كلها تُستدعى بالمعرّفات نفسها في القائمة والحالة', () => {
+  // معرّفات القائمة هي مصدر الاختبار في Playwright أيضاً.
+  assert.deepEqual(
+    ACCOUNT_MENU_ENTRIES.map((entry) => `account-menu-${entry.id}`),
+    ['account-menu-suspend', 'account-menu-verify', 'account-menu-details', 'account-menu-delete'],
+  );
+});
+
+test('متغيرات مناطق الأمان على :root وببديل env() في كل استخدام (الورقة خارج شجرة اللوحة)', () => {
+  const css = readFileSync(new URL('../components/console/console.css', import.meta.url), 'utf8');
+
+  // التعريف على :root لا على .aani-console-root: الورقة والنافذة بوابة إلى body.
+  const rootBlock = css.match(/:root\s*\{[\s\S]*?\n\}/);
+  assert.ok(rootBlock, 'كتلة :root موجودة');
+  assert.match(rootBlock[0], /--aani-admin-safe-top:\s*env\(safe-area-inset-top, 0px\)/);
+  assert.match(rootBlock[0], /--aani-admin-safe-bottom:\s*env\(safe-area-inset-bottom, 0px\)/);
+
+  // ولا تُعرَّف داخل .aani-console-root، فلا يُعتمد عليها للوصول إلى الورقة.
+  const panelRoot = css.match(/\.aani-console-root\s*\{[\s\S]*?\n\}/);
+  assert.ok(panelRoot, 'كتلة .aani-console-root موجودة');
+  assert.doesNotMatch(panelRoot[0], /--aani-admin-safe-top:/);
+  assert.doesNotMatch(panelRoot[0], /--aani-admin-safe-bottom:/);
+
+  // كل استخدام يحمل بديلاً صريحاً: القيمة صحيحة حتى لو لم تُورَّث.
+  assert.equal(
+    (css.match(/var\(--aani-admin-safe-(top|bottom)\)/g) ?? []).length,
+    0,
+    'لا استخدام بلا بديل env()',
+  );
+  assert.equal(
+    (css.match(/var\(--aani-admin-safe-top, env\(safe-area-inset-top, 0px\)\)/g) ?? []).length,
+    3,
+    'اللوحة والورقة والنافذة',
+  );
+  assert.equal(
+    (css.match(/var\(--aani-admin-safe-bottom, env\(safe-area-inset-bottom, 0px\)\)/g) ?? []).length,
+    3,
+    'اللوحة والورقة وجسم النافذة',
+  );
+
+  // حساب الورقة: الحد الأعلى من dvh، والمسافة السفلية من المنطقة الآمنة.
+  const sheet = css.match(/\.aani-console-sheet\s*\{[\s\S]*?\n\}/);
+  assert.ok(sheet, 'كتلة الورقة موجودة');
+  assert.match(sheet[0], /max-height:\s*calc\(100dvh - max\(var\(--aani-admin-safe-top,/);
+  assert.match(sheet[0], /padding-bottom:\s*max\(var\(--aani-admin-safe-bottom,/);
+  assert.doesNotMatch(sheet[0], /max-height:\s*100vh/, 'dvh لا vh (شريط عنوان iOS)');
+});
+
+
+test('كل قسم فرعي يفتح ويغلق بنفس الخيارات، والحذف آخر خيار دائماً', () => {
+  const accounts = readFileSync(
+    new URL('../components/console/AccountsSection.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(accounts, /import \{ ACCOUNT_MENU_ENTRIES \} from '\.\.\/\.\.\/console\/menu'/);
+  assert.match(accounts, /ACCOUNT_MENU_ENTRIES\.map\(\(entry, index\)/);
+  // الحذف النهائي في الموضع الأخير، والفاصل قبله فقط.
+  assert.match(accounts, /index === ACCOUNT_MENU_ENTRIES\.length - 1 \? <hr className="aani-console-divider" \/>/);
+  assert.match(accounts, /data-testid=\{`account-menu-\$\{entry\.id\}`\}/);
+  // الخيارات المعطّلة تبقى معطّلة ولا تُستدعى.
+  assert.match(accounts, /disabled=\{!entry\.enabled\}/);
 });

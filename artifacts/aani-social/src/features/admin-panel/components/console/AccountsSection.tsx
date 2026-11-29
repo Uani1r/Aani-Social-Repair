@@ -8,12 +8,12 @@
  * الحذف النهائي يبقى معطّلاً حتى اعتماد سياسة احتفاظ خادمية.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, MoreHorizontal, RefreshCw } from 'lucide-react';
 import type { AdminUserDetails, AdminUserPage, AdminUserRow } from '../../console/types';
+import { ACCOUNT_MENU_ENTRIES } from '../../console/menu';
 import {
   COUNTRY_UNAVAILABLE_REASON,
-  FINAL_DELETE_DISABLED_REASON,
   IP_UNAVAILABLE_REASON,
   VERIFICATION_UNAVAILABLE_REASON,
   CONSOLE_PAGE_SIZE,
@@ -221,6 +221,7 @@ export default function AccountsSection() {
                 <button
                   type="button"
                   className="aani-console-row__action"
+                  data-testid="account-options-open"
                   aria-label={`خيارات ${displayName(row.full_name, row.username)}`}
                   onClick={() => setMenuFor(row)}
                 >
@@ -247,31 +248,32 @@ export default function AccountsSection() {
         title={menuFor ? displayName(menuFor.full_name, menuFor.username) : 'خيارات الحساب'}
         onClose={closeMenu}
       >
-        <button type="button" className="aani-console-sheet__item" onClick={openDetails}>
-          عرض بيانات المستخدم
-          <ChevronLeft size={16} aria-hidden="true" />
-        </button>
-
-        <button type="button" className="aani-console-sheet__item" disabled aria-disabled="true">
-          <span>
-            توثيق الحساب
-            <span className="aani-console-sheet__hint">{VERIFICATION_UNAVAILABLE_REASON} إلغاء التوثيق غير متاح للسبب نفسه.</span>
-          </span>
-        </button>
-
-        <button type="button" className="aani-console-sheet__item" onClick={openSuspend}>
-          تعطيل الحساب
-          <ChevronLeft size={16} aria-hidden="true" />
-        </button>
-
-        <hr className="aani-console-divider" />
-
-        <button type="button" className="aani-console-sheet__item" disabled aria-disabled="true">
-          <span>
-            حذف الحساب نهائياً
-            <span className="aani-console-sheet__hint">{FINAL_DELETE_DISABLED_REASON}</span>
-          </span>
-        </button>
+        {ACCOUNT_MENU_ENTRIES.map((entry, index) => (
+          <Fragment key={entry.id}>
+            {index === ACCOUNT_MENU_ENTRIES.length - 1 ? <hr className="aani-console-divider" /> : null}
+            <button
+              type="button"
+              className="aani-console-sheet__item"
+              data-testid={`account-menu-${entry.id}`}
+              disabled={!entry.enabled}
+              aria-disabled={!entry.enabled}
+              onClick={
+                entry.id === 'suspend' ? openSuspend : entry.id === 'details' ? openDetails : undefined
+              }
+            >
+              <span className="aani-console-sheet__row">
+                <span
+                  className="aani-console-sheet__label"
+                  data-testid={`account-label-${entry.id}`}
+                >
+                  {entry.label}
+                </span>
+                {entry.enabled ? null : <span className="aani-console-sheet__hint">{entry.reason}</span>}
+              </span>
+              {entry.enabled ? <ChevronLeft size={16} aria-hidden="true" /> : null}
+            </button>
+          </Fragment>
+        ))}
       </ConsoleSheet>
 
       {/* نافذة التعطيل */}

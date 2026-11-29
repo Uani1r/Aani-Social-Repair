@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useLocation } from 'wouter';
 
 import ShellBottomNav from './ShellBottomNav';
+import { isAdminPanelPath } from '@/features/admin-panel/console/navigation';
 import ShellOverlayControls from './ShellOverlayControls';
 import UnifiedTopBar from './UnifiedTopBar';
 import CallManager, { CALL_LOG_EVENT, OPEN_INCOMING_CALL_EVENT, type CallLogEventDetail } from '@/components/CallManager';
@@ -2695,10 +2696,12 @@ export default function Shell({
   const isFeedPath = path === '/' || path === '/feed';
   const isMessageThread = path.startsWith('/messages/');
   const isMessagesPath = path === '/messages' || isMessageThread;
+  // لوحة الإدارة شاشة مستقلة: بلا شريط تنقل سفلي وبلا مساحة حجز له.
+  const isAdminConsole = isAdminPanelPath(path);
 
   return (
     <div className={`app-frame min-h-screen bg-black text-white ${path === '/reels' ? 'is-reels' : ''} ${path === '/messages' || isMessageThread ? 'is-messages' : ''}${isMessageThread ? ' is-message-thread' : ''}${isProfilePath ? ' is-profile' : ''}`}>
-      {!isMessagesPath && !isProfilePath && (
+      {!isMessagesPath && !isProfilePath && !isAdminConsole && (
         <UnifiedTopBar
           hidden={isFeedPath ? unifiedTopBarHidden : chromeHidden}
           unreadCount={unreadCount}
@@ -2846,7 +2849,7 @@ export default function Shell({
       <SoundDetailSheet />
       <SoundPickerSheet />
 
-      <div className="content-shell" style={{ paddingBottom: isMessageThread ? 0 : 'calc(6rem + env(safe-area-inset-bottom))' }}>
+      <div className="content-shell" style={{ paddingBottom: isMessageThread || isAdminConsole ? 0 : 'calc(6rem + env(safe-area-inset-bottom))' }}>
         <main
           ref={mainRef}
           className={`main-content ${
@@ -2868,7 +2871,7 @@ export default function Shell({
         >
           {children}
         </main>
-        {!isMessageThread && (
+        {!isMessageThread && !isAdminConsole && (
           <ShellBottomNav
             path={path}
             chromeHidden={isProfilePath ? false : chromeHidden}
