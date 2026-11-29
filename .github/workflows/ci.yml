@@ -193,11 +193,11 @@ jobs:
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/pushEnvironment.test.ts
 
       # إشعار الرسالة والصفحة مفتوحة: يُبنى من حقول data نفسها، بوجهة داخلية
-      # فقط، وبلا تكرار (نافذة دقيقة/20 بصمة + بصمة حدث دائمة)، ولا عرض بلا
+      # فقط، وبلا تكرار (نافذة دقيقة/20 بصمة + حجز ذرّي دائم)، ولا عرض بلا
       # إذن أو والصفحة مخفية، وفشل العرض يُعلن فشلاً لا نجاحاً.
-      # وبطاقة داخل التطبيق: لا تكرار للحدث، وتجميع بعدّاد حقيقي، وسقف وتقليم.
-      - name: Unit tests @workspace/aani-social (push foreground, dedupe and banner)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/pushForeground.test.ts ./src/lib/notificationDedupe.test.ts ./src/lib/notificationBanner.test.ts
+      # وبطاقة داخل التطبيق: تجميع بمعرّف الفاعل، وأفعال مطابقة لـPush.
+      - name: Unit tests @workspace/aani-social (push foreground, dedupe, banner and copy)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/pushForeground.test.ts ./src/lib/notificationDedupe.test.ts ./src/lib/notificationBanner.test.ts ./src/lib/notificationCopy.test.ts
 
       # تثبيت التطبيق: manifest مربوط من index.html، وبيانات Apple Web App،
       # وأيقونات موجودة فعلاً بمساراتها (لا مسار مخترع ولا حجم مزعوم).

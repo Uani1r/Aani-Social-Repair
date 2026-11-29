@@ -11,11 +11,12 @@ import {
 import {
   createForegroundNotifier,
   shouldAttachForegroundOnStartup,
+  type ForegroundGuard,
   type ForegroundNotification,
   type ForegroundPayload,
   type ForegroundState,
 } from '@/lib/pushForeground';
-import { createDedupeClaim, createIndexedDbDedupeStore } from '@/lib/notificationDedupe';
+import { createDedupeGuard, createIndexedDbDedupeStore } from '@/lib/notificationDedupe';
 
 const readEnv = (): Record<string, string | undefined> => {
   try {
@@ -248,14 +249,13 @@ async function showForegroundNotification(notification: ForegroundNotification):
 }
 
 /**
- * بصمة العرض الدائمة: مخزن IndexedDB واحد للمتصفح تشاركه الصفحة وعامل
- * الخدمة، فيمنع عرض الحدث نفسه بعد إعادة التحميل وبين المسارين. بلا IndexedDB
- * يعود undefined ويبقى حارس الذاكرة وحده.
+ * الحارس الدائم: مخزن IndexedDB واحد تشاركه الصفحة وعامل الخدمة، بحجز ذرّي
+ * قبل العرض وتأكيد بعده. بلا IndexedDB يعود undefined ويبقى حارس الذاكرة.
  */
-function browserDedupeClaim(): ((key: string) => Promise<boolean>) | undefined {
+function browserDedupeGuard(): ForegroundGuard | undefined {
   try {
     if (typeof indexedDB === 'undefined') return undefined;
-    return createDedupeClaim({ store: createIndexedDbDedupeStore(indexedDB) });
+    return createDedupeGuard({ store: createIndexedDbDedupeStore(indexedDB) });
   } catch {
     return undefined;
   }
@@ -286,7 +286,7 @@ export function attachForegroundMessaging(
       origin: () => window.location.origin,
       state: overrides.state ?? readForegroundState,
       show: overrides.show ?? showForegroundNotification,
-      claim: browserDedupeClaim(),
+      claim: browserDedupeGuard(),
     });
     onMessage.call(messagingSdk, messaging, (payload: unknown) => {
       void notifier.handle((payload && typeof payload === 'object' ? payload : {}) as ForegroundPayload);

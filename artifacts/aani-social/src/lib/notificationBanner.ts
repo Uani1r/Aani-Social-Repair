@@ -12,6 +12,8 @@
 export type BannerNotice = {
   /** معرّف الحدث: لا تُعرض البطاقة نفسها مرتين. */
   id: string;
+  /** معرّف صاحب الحدث: أساس التجميع، ولا تجميع بلا معرّف. */
+  actorId?: string;
   /** اسم صاحب الحدث (بلا UUID). */
   actorName: string;
   /** صورة صاحب الحساب إن كانت متاحة في هذه الواجهة. */
@@ -26,6 +28,8 @@ export type BannerItem = {
   id: string;
   /** كل معرّفات الأحداث في البطاقة، لمنع التكرار. */
   ids: string[];
+  /** معرّف صاحب الحدث: التجميع يعتمد عليه وحده. */
+  actorId: string;
   actorName: string;
   actorAvatar: string;
   body: string;
@@ -50,8 +54,8 @@ export function bannerInitial(name: string): string {
 /**
  * دمج إشعار في قائمة البطاقات:
  *   * الحدث نفسه (نفس المعرّف) لا يُضاف مرتين.
- *   * إشعارات الشخص نفسه داخل نافذة قصيرة تُجمع ببطاقة واحدة بعدّاد.
- *   * أشخاص مختلفون لا يُدمجون أبداً (لا بطاقة مضللة).
+ *   * التجميع يعتمد على **معرّف صاحب الحدث** وحده: حسابان مختلفان لا يُدمجان
+ *     أبداً حتى لو تطابق اسماهما، ولا يُجمع صاحب هوية مفقودة (بلا معرّف).
  *   * السقف يُسقط الأقدم، فيبقى الأحدث ظاهراً.
  */
 export function mergeBannerItems(
@@ -66,15 +70,17 @@ export function mergeBannerItems(
   const now = Number.isFinite(options.now) ? Number(options.now) : notice.createdAt;
   const limit = Math.max(1, options.limit ?? BANNER_LIMIT);
   const windowMs = Math.max(0, options.windowMs ?? BANNER_GROUP_WINDOW_MS);
+  const actorId = text(notice.actorId);
   const actorName = text(notice.actorName);
   const body = text(notice.body);
 
-  // أحدث بطاقة للشخص نفسه داخل النافذة تُجمّع الحدث الجديد.
-  const groupIndex = items.findIndex(item => (
-    actorName !== ''
-    && item.actorName === actorName
-    && now - item.latestAt <= windowMs
-  ));
+  // التجميع بمعرّف الفاعل الحقيقي فقط، داخل نافذة قصيرة.
+  const groupIndex = actorId === ''
+    ? -1
+    : items.findIndex(item => (
+      item.actorId === actorId
+      && now - item.latestAt <= windowMs
+    ));
   if (groupIndex >= 0) {
     const merged = [...items];
     const current = merged[groupIndex];
@@ -84,6 +90,7 @@ export function mergeBannerItems(
       body,
       latestAt: now,
       count: current.count + 1,
+      actorName: current.actorName || actorName,
       actorAvatar: text(current.actorAvatar) || text(notice.actorAvatar),
     };
     return merged;
@@ -92,6 +99,7 @@ export function mergeBannerItems(
   const item: BannerItem = {
     id,
     ids: [id],
+    actorId,
     actorName,
     actorAvatar: text(notice.actorAvatar),
     body,

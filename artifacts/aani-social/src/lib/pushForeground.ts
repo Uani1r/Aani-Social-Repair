@@ -147,6 +147,15 @@ export function takeOnce(
   return true;
 }
 
+export type ForegroundGuard = {
+  /** حجز ذرّي قبل العرض: false إن كان الحدث معروضاً أو محجوزاً الآن. */
+  claim: (key: string) => Promise<boolean>;
+  /** تأكيد بعد نجاح العرض فقط. */
+  confirm: (key: string) => Promise<void>;
+  /** تحرير بعد فشل العرض ليُعاد الحدث. */
+  release: (key: string) => Promise<void>;
+};
+
 export type ForegroundDeps = {
   now: () => number;
   origin: () => string;
@@ -154,10 +163,10 @@ export type ForegroundDeps = {
   /** عرض فعلي: يعيد true فقط عندما أعلن المتصفح نجاح العرض. */
   show: (notification: ForegroundNotification) => Promise<boolean>;
   /**
-   * بصمة دائمة (IndexedDB في المتصفح): true لأول عرض للحدث وحده.
-   * غيابها يترك حارس الذاكرة وحده (اختبارات ومتصفح بلا IndexedDB).
+   * الحارس الدائم (IndexedDB في المتصفح): حجز ذرّي قبل العرض، تأكيد بعده،
+   * وتحرير عند الفشل. غيابه يترك حارس الذاكرة وحده (اختبارات).
    */
-  claim?: (key: string) => Promise<boolean>;
+  guard?: ForegroundGuard;
 };
 
 /**
@@ -174,22 +183,31 @@ export function createForegroundNotifier(deps: ForegroundDeps) {
       }
       const now = deps.now();
       const notification = buildForegroundNotification(payload, { origin: deps.origin(), now });
-      // البصمة الدائمة أولاً: تمنع العرض بعد إعادة تحميل الصفحة، وبين الصفحة
-      // وعامل الخدمة (المخزن نفسه). ثم حارس الذاكرة السريع.
-      if (deps.claim) {
+      // الحجز الدائم أولاً (IndexedDB، ذرّي): يمنع العرض بعد إعادة التحميل
+      // وبين الصفحة وعامل الخدمة. ثم حارس الذاكرة السريع.
+      if (deps.guard) {
         let claimed = true;
         try {
-          claimed = await deps.claim(notification.tag);
+          claimed = await deps.guard.claim(notification.tag);
         } catch {
           claimed = true;
         }
         if (!claimed) return 'skipped-duplicate';
       }
-      if (!takeOnce(seen, notification.tag, now)) return 'skipped-duplicate';
+      if (!takeOnce(seen, notification.tag, now)) {
+        if (deps.guard) await deps.guard.release(notification.tag);
+        return 'skipped-duplicate';
+      }
       try {
         const shown = await deps.show(notification);
-        return shown === true ? 'shown' : 'failed';
+        if (shown === true) {
+          if (deps.guard) await deps.guard.confirm(notification.tag);
+          return 'shown';
+        }
+        if (deps.guard) await deps.guard.release(notification.tag);
+        return 'failed';
       } catch {
+        if (deps.guard) await deps.guard.release(notification.tag);
         return 'failed';
       }
     },

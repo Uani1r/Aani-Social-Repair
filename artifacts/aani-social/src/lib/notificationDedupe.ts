@@ -1,10 +1,20 @@
 /**
- * منع تكرار الإشعار: معرّف حدث ثابت، وبصمة دائمة لا تُفقد عند إعادة التشغيل.
+ * منع تكرار الإشعار: معرّف حدث ثابت، وحجز ذرّي دائم بين الصفحة وعامل الخدمة.
  *
- * الحارس في الذاكرة (pushForeground.ts وfirebase-messaging-sw.js) لا يكفي:
- * يُفقد عند إعادة تحميل الصفحة أو إعادة تشغيل عامل الخدمة، فيظهر الحدث نفسه
- * مرة أخرى. هنا المفتاح هو **معرّف الحدث الحقيقي** (لا النوع وحده)، والبصمة
- * تُخزَّن في مخزن دائم (IndexedDB في المتصفح) مع تقليم بسقف عمر وسقف عدد.
+ * الحارس في الذاكرة لا يكفي: يُفقد عند إعادة التحميل أو إعادة تشغيل العامل.
+ * هنا المفتاح هو **معرّف الحدث الحقيقي** (لا النوع وحده)، والحجز مرحلتان:
+ *
+ *   1. `claim(key)` حجز ذرّي **قبل** العرض: إضافة مفتاح واحد في معاملة
+ *      IndexedDB واحدة (add يفشل إن كان المفتاح موجوداً)، فلا يحجز مساران
+ *      الحدث نفسه في وقت واحد.
+ *   2. `confirm(key)` بعد نجاح `showNotification` فقط: يحوّل الحجز إلى
+ *      «معروض».
+ *   3. `release(key)` عند فشل العرض: يحذف الحجز، فيُعاد الحدث في المرة القادمة.
+ *
+ * الحجز القديم (claim) يُعتبر مكرراً داخل نافذة قصيرة فقط، فإن مات المسار
+ * أثناء العرض عاد الحدث بعد انتهاء النافذة بدل ضياعه.
+ *
+ * التقليم يحتفظ بأحدث 500 بصمة **حسب الوقت** ويسقط ما انتهى عمره.
  *
  * الملف نقي: لا يلمس المتصفح، ويُحقن المخزن والوقت، فتُختبر السياسة وحدها.
  */
@@ -17,6 +27,13 @@ export const DEDUPE_STORE_NAME = 'shown';
 /** عمر البصمة وسقف عددها: يمنع نمواً بلا حدّ في تخزين المتصفح. */
 export const DEDUPE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const DEDUPE_LIMIT = 500;
+
+/** مدة صلاحية الحجز قبل تأكيد العرض: بعدها يُعاد الحدث بدل ضياعه. */
+export const DEDUPE_CLAIM_TTL_MS = 30_000;
+
+export type DedupeState = 'claim' | 'shown';
+
+export type DedupeRecord = { key: string; at: number; state: DedupeState };
 
 export type DedupeData = Record<string, unknown> | undefined | null;
 
@@ -44,75 +61,126 @@ export function dedupeKeyFor(data: DedupeData): string {
   return `aani-${type}:${reference}`;
 }
 
-/** هل البصمة المحفوظة تمنع العرض الآن؟ (نفس النافذة الزمنية للمخزن). */
+/** هل البصمة المحفوظة تمنع العرض الآن؟ (معروض داخل العمر، أو حجز حديث). */
 export function isDuplicateRecord(
-  record: { at?: unknown } | null | undefined,
+  record: DedupeRecord | null | undefined,
   now: number,
-  ttlMs: number = DEDUPE_TTL_MS,
+  options: { ttlMs?: number; claimTtlMs?: number } = {},
 ): boolean {
   if (!record) return false;
   const at = Number(record.at);
   if (!Number.isFinite(at) || at <= 0) return false;
+  const ttlMs = options.ttlMs ?? DEDUPE_TTL_MS;
+  const claimTtlMs = options.claimTtlMs ?? DEDUPE_CLAIM_TTL_MS;
+  if (now - at < 0) return true;
+  if (record.state === 'claim') return now - at <= claimTtlMs;
   return now - at <= ttlMs;
 }
 
 /**
- * تقليم البصمات: إسقاط ما انتهى عمره، ثم الأقدم حتى السقف.
- * يعيد السجلات التي تبقى (بلا تحوير المدخل).
+ * التقليم: إسقاط المنتهي (باستثناء الحجوزات الحديثة)، ثم الاحتفاظ بأحدث
+ * `limit` بصمة **حسب الوقت**.
  */
 export function pruneDedupeRecords(
-  records: readonly { eventId: string; at: number }[],
+  records: readonly DedupeRecord[],
   now: number,
   ttlMs: number = DEDUPE_TTL_MS,
   limit: number = DEDUPE_LIMIT,
-): Array<{ eventId: string; at: number }> {
-  const alive = records
-    .filter(record => Number.isFinite(record.at) && now - record.at <= ttlMs)
-    .sort((left, right) => right.at - left.at);
-  return alive.slice(0, Math.max(0, limit));
+  claimTtlMs: number = DEDUPE_CLAIM_TTL_MS,
+): DedupeRecord[] {
+  const alive = records.filter(record => {
+    const at = Number(record.at);
+    if (!Number.isFinite(at) || at <= 0) return false;
+    const window = record.state === 'claim' ? claimTtlMs : ttlMs;
+    return now - at <= window;
+  });
+  return alive
+    .sort((left, right) => right.at - left.at)
+    .slice(0, Math.max(0, limit));
 }
 
-/** مخزن دائم يُحقن: قراءة وقت البصمة، كتابتها، وتقليم المخزن. */
+/** مخزن دائم ذرّي يُحقن: الصفحة وعامل الخدمة يملكان التخزين نفسه. */
 export type DedupeStore = {
-  read: (key: string) => Promise<number | null>;
-  write: (key: string, at: number) => Promise<void>;
-  prune: (options: { now: number; ttlMs: number; limit: number }) => Promise<void>;
+  /** يقرأ البصمة، أو null. */
+  read: (key: string) => Promise<DedupeRecord | null>;
+  /** إضافة ذرّية: true إذا أُضيف، وfalse إذا كان المفتاح موجوداً. */
+  add: (record: DedupeRecord) => Promise<boolean>;
+  /** تحويل حجز إلى «معروض». */
+  confirm: (key: string, at: number) => Promise<void>;
+  /** حذف حجز فاشل حتى يُعاد الحدث. */
+  release: (key: string) => Promise<void>;
+  /** تقليم المخزن (عمر + أحدث `limit`). */
+  prune: (options: { now: number; ttlMs: number; limit: number; claimTtlMs: number }) => Promise<void>;
 };
 
 /**
- * حجز حدث واحد للعرض: يعيد true لأول مرة فقط، وfalse إن عُرض الحدث نفسه
- * داخل نافذة العمر. أي فشل في المخزن يُعيد true (لا يُسقط إشعاراً بسبب خطأ
- * تخزين)، ويبقى حارس الذاكرة في المسار نفسه.
+ * حارس الحدث: حجز ذرّي قبل العرض، تأكيد بعد النجاح، تحرير بعد الفشل.
+ * أي فشل في المخزن يُعامل «لا نمنع» (لا يُسقط إشعاراً بسبب خطأ تخزين).
  */
-export function createDedupeClaim(deps: {
+export function createDedupeGuard(deps: {
   store: DedupeStore;
   now?: () => number;
   ttlMs?: number;
   limit?: number;
+  claimTtlMs?: number;
 }) {
   const now = deps.now ?? (() => Date.now());
   const ttlMs = deps.ttlMs ?? DEDUPE_TTL_MS;
   const limit = deps.limit ?? DEDUPE_LIMIT;
+  const claimTtlMs = deps.claimTtlMs ?? DEDUPE_CLAIM_TTL_MS;
 
-  return async function claim(key: string): Promise<boolean> {
-    if (!key) return true;
-    const at = now();
+  const prune = async (at: number): Promise<void> => {
     try {
-      const previous = await deps.store.read(key);
-      if (isDuplicateRecord(previous === null ? null : { at: previous }, at, ttlMs)) return false;
-      await deps.store.write(key, at);
-      await deps.store.prune({ now: at, ttlMs, limit });
-      return true;
+      await deps.store.prune({ now: at, ttlMs, limit, claimTtlMs });
     } catch {
-      return true;
+      /* التقليم ليس شرطاً للعرض */
     }
+  };
+
+  return {
+    /** حجز ذرّي: false إن كان الحدث معروضاً أو محجوزاً الآن. */
+    async claim(key: string): Promise<boolean> {
+      if (!key) return true;
+      const at = now();
+      try {
+        const existing = await deps.store.read(key);
+        if (isDuplicateRecord(existing, at, { ttlMs, claimTtlMs })) return false;
+        // الحجز القديم المنتهي يُحذف ثم يُضاف من جديد (ذرّية الإضافة).
+        if (existing) await deps.store.release(key);
+        const added = await deps.store.add({ key, at, state: 'claim' });
+        void prune(at);
+        return added;
+      } catch {
+        return true;
+      }
+    },
+
+    /** بعد نجاح العرض فقط: الحجز يصبح «معروضاً». */
+    async confirm(key: string): Promise<void> {
+      if (!key) return;
+      try {
+        await deps.store.confirm(key, now());
+      } catch {
+        /* لا يُفشل الإشعار بسبب تعذر التأكيد */
+      }
+    },
+
+    /** فشل العرض: يُحرَّر الحجز ليُعاد الحدث في المحاولة القادمة. */
+    async release(key: string): Promise<void> {
+      if (!key) return;
+      try {
+        await deps.store.release(key);
+      } catch {
+        /* لا شيء */
+      }
+    },
   };
 }
 
 /**
- * مخزن دائم في المتصفح (IndexedDB). الصفحة وعامل الخدمة على الأصل نفسه
- * يتشاركان قاعدة واحدة، فالبصمة المكتوبة من مسار العرض الأول تمنع المسار
- * الثاني من عرض الحدث نفسه.
+ * مخزن IndexedDB (المتصفح). الصفحة وعامل الخدمة على الأصل نفسه يتشاركان
+ * قاعدة واحدة، فالحجز المكتوب من مسار يمنع المسار الآخر من عرض الحدث نفسه.
+ * `add` ذرّي: معاملة واحدة ترمي ConstraintError إن كان المفتاح موجوداً.
  */
 export function createIndexedDbDedupeStore(
   factory: IDBFactory,
@@ -124,7 +192,7 @@ export function createIndexedDbDedupeStore(
     request.onupgradeneeded = () => {
       const database = request.result;
       if (!database.objectStoreNames.contains(storeName)) {
-        database.createObjectStore(storeName, { keyPath: 'eventId' });
+        database.createObjectStore(storeName, { keyPath: 'key' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -132,17 +200,39 @@ export function createIndexedDbDedupeStore(
     request.onblocked = () => reject(new Error('dedupe_open_blocked'));
   });
 
-  const withStore = async <T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest | null): Promise<T> => {
+  type Work<T> = (store: IDBObjectStore, resolve: (value: T) => void, reject: (error: unknown) => void) => void;
+
+  const run = async <T>(mode: IDBTransactionMode, work: Work<T>): Promise<T> => {
     const database = await open();
     try {
       return await new Promise<T>((resolve, reject) => {
         const transaction = database.transaction(storeName, mode);
-        let result: unknown = null;
-        const request = work(transaction.objectStore(storeName));
-        if (request) request.onsuccess = () => { result = request.result; };
-        transaction.oncomplete = () => resolve(result as T);
-        transaction.onerror = () => reject(transaction.error || new Error('dedupe_tx_failed'));
-        transaction.onabort = () => reject(transaction.error || new Error('dedupe_tx_aborted'));
+        let settled = false;
+        const finish = (): void => {
+          if (settled) return;
+          settled = true;
+          try {
+            database.close();
+          } catch {
+            /* لا شيء */
+          }
+        };
+        transaction.oncomplete = finish;
+        transaction.onerror = () => {
+          finish();
+          reject(transaction.error || new Error('dedupe_tx_failed'));
+        };
+        transaction.onabort = () => {
+          finish();
+          reject(transaction.error || new Error('dedupe_tx_aborted'));
+        };
+        work(transaction.objectStore(storeName), value => {
+          finish();
+          resolve(value);
+        }, error => {
+          finish();
+          reject(error);
+        });
       });
     } finally {
       try {
@@ -154,28 +244,58 @@ export function createIndexedDbDedupeStore(
   };
 
   return {
-    async read(key: string): Promise<number | null> {
-      const record = await withStore<{ at?: unknown } | null>('readonly', store => store.get(key));
-      const at = Number(record && record.at);
-      return Number.isFinite(at) && at > 0 ? at : null;
-    },
-    async write(key: string, at: number): Promise<void> {
-      await withStore('readwrite', store => store.put({ eventId: key, at }));
-    },
-    async prune(options): Promise<void> {
-      await withStore('readwrite', store => {
-        const cursorRequest = store.openCursor();
-        let seen = 0;
-        cursorRequest.onsuccess = () => {
-          const cursor = cursorRequest.result;
-          if (!cursor) return;
-          seen += 1;
-          const record = cursor.value || {};
-          const at = Number(record.at) || 0;
-          if (options.now - at > options.ttlMs || seen > options.limit) cursor.delete();
-          cursor.continue();
+    read(key) {
+      return run<DedupeRecord | null>('readonly', (store, resolve, reject) => {
+        const request = store.get(key);
+        request.onsuccess = () => {
+          const value = request.result as DedupeRecord | undefined;
+          resolve(value && typeof value.key === 'string' ? value : null);
         };
-        return null;
+        request.onerror = () => reject(request.error);
+      });
+    },
+    add(record) {
+      return run<boolean>('readwrite', (store, resolve) => {
+        try {
+          const request = store.add(record);
+          request.onsuccess = () => resolve(true);
+          request.onerror = event => {
+            // وجود المفتاح ليس خطأً: مسار آخر حجز الحدث.
+            event.preventDefault();
+            event.stopPropagation();
+            resolve(false);
+          };
+        } catch {
+          resolve(false);
+        }
+      });
+    },
+    async confirm(key, at) {
+      await run<void>('readwrite', (store, resolve) => {
+        const request = store.put({ key, at, state: 'shown' } as DedupeRecord);
+        request.onsuccess = () => resolve();
+        request.onerror = () => resolve();
+      });
+    },
+    async release(key) {
+      await run<void>('readwrite', (store, resolve) => {
+        const request = store.delete(key);
+        request.onsuccess = () => resolve();
+        request.onerror = () => resolve();
+      });
+    },
+    async prune(options) {
+      const records = await run<DedupeRecord[]>('readonly', (store, resolve, reject) => {
+        const request = store.getAll();
+        request.onsuccess = () => resolve((request.result || []) as DedupeRecord[]);
+        request.onerror = () => reject(request.error);
+      });
+      const keep = new Set(pruneDedupeRecords(records, options.now, options.ttlMs, options.limit, options.claimTtlMs).map(record => record.key));
+      const stale = records.filter(record => !keep.has(record.key));
+      if (stale.length === 0) return;
+      await run<void>('readwrite', (store, resolve) => {
+        for (const record of stale) store.delete(record.key);
+        resolve();
       });
     },
   };

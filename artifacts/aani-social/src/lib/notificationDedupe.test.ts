@@ -2,34 +2,43 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  DEDUPE_CLAIM_TTL_MS,
   DEDUPE_LIMIT,
   DEDUPE_TTL_MS,
-  createDedupeClaim,
+  createDedupeGuard,
   dedupeKeyFor,
   eventIdFromData,
   isDuplicateRecord,
   pruneDedupeRecords,
+  type DedupeRecord,
   type DedupeStore,
 } from './notificationDedupe';
 
 /**
- * منع تكرار الإشعار: المفتاح معرّف الحدث الحقيقي، والبصمة دائمة (مخزن محقون)،
- * وحدثان مختلفان من النوع نفسه لا يُدمجان.
+ * منع تكرار الإشعار: المفتاح معرّف الحدث، والحجز ذرّي مرحلتان (حجز قبل
+ * العرض، تأكيد بعد النجاح، تحرير بعد الفشل)، والتقليم يحتفظ بأحدث 500.
  */
 
-const memoryStore = (): DedupeStore & { records: Map<string, number> } => {
-  const records = new Map<string, number>();
+const memoryStore = (): DedupeStore & { records: Map<string, DedupeRecord> } => {
+  const records = new Map<string, DedupeRecord>();
   return {
     records,
     async read(key) {
-      const at = records.get(key);
-      return at === undefined ? null : at;
+      return records.get(key) || null;
     },
-    async write(key, at) {
-      records.set(key, at);
+    async add(record) {
+      if (records.has(record.key)) return false;
+      records.set(record.key, record);
+      return true;
+    },
+    async confirm(key, at) {
+      records.set(key, { key, at, state: 'shown' });
+    },
+    async release(key) {
+      records.delete(key);
     },
     async prune() {
-      /* التقليم مُختبر وحده أدناه */
+      /* التقليم مُختبر وحده */
     },
   };
 };
@@ -56,28 +65,72 @@ test('حدثان مختلفان من النوع نفسه مفتاحاهما مخ
   assert.notEqual(first, second, 'لا يُدمج حدثان لمجرد تطابق النوع');
 });
 
-test('البصمة الدائمة: أول حدث يُعرض، والثاني لا، وبعد نافذة العمر يُعرض', async () => {
+test('الحجز ذرّي: مسار واحد يحجز، والثاني يُرفض', async () => {
+  const store = memoryStore();
+  const guard = createDedupeGuard({ store, now: () => 1_000 });
+  assert.equal(await guard.claim('aani-n-1'), true, 'المسار الأول يحجز');
+  assert.equal(await guard.claim('aani-n-1'), false, 'المسار الثاني يُرفض قبل العرض');
+  assert.equal(store.records.get('aani-n-1')?.state, 'claim', 'الحجز مسجَّل كحجز لا كعرض');
+});
+
+test('لا يُسجَّل «معروض» قبل نجاح العرض، والفشل يسمح بإعادة المحاولة', async () => {
   const store = memoryStore();
   let now = 1_000;
-  const claim = createDedupeClaim({ store, now: () => now });
+  const guard = createDedupeGuard({ store, now: () => now });
 
-  assert.equal(await claim('aani-n-1'), true, 'الحدث الأول يُعرض');
-  assert.equal(await claim('aani-n-1'), false, 'الحدث نفسه لا يُعرض ثانياً');
-  assert.equal(store.records.size, 1, 'بصمة واحدة للحدث الواحد');
+  assert.equal(await guard.claim('aani-n-1'), true, 'حجز أول');
+  await guard.release('aani-n-1');
+  assert.equal(store.records.size, 0, 'فشل العرض لا يترك بصمة');
 
-  assert.equal(await claim('aani-n-2'), true, 'حدث آخر يُعرض');
+  assert.equal(await guard.claim('aani-n-1'), true, 'يُعاد الحجز بعد الفشل');
+  await guard.confirm('aani-n-1');
+  assert.equal(store.records.get('aani-n-1')?.state, 'shown', 'التأكيد بعد العرض');
 
-  now += DEDUPE_TTL_MS + 1;
-  assert.equal(await claim('aani-n-1'), true, 'بعد نافذة العمر يُقبل الحدث من جديد');
+  assert.equal(await guard.claim('aani-n-1'), false, 'الحدث المعروض لا يُعرض ثانياً');
+});
+
+test('الحجز المهجور يعود بعد نافذة قصيرة بدل ضياع الحدث', async () => {
+  const store = memoryStore();
+  let now = 1_000;
+  const guard = createDedupeGuard({ store, now: () => now });
+  assert.equal(await guard.claim('aani-n-1'), true);
+  now += DEDUPE_CLAIM_TTL_MS + 1;
+  assert.equal(await guard.claim('aani-n-1'), true, 'الحجز المهجور لا يمنع للأبد');
+});
+
+test('البصمة المنتهية لا تمنع، والتقليم يحتفظ بأحدث 500 حسب الوقت', () => {
+  const now = 10 * DEDUPE_TTL_MS;
+  assert.equal(isDuplicateRecord({ key: 'k', at: now - 1_000, state: 'shown' }, now), true);
+  assert.equal(isDuplicateRecord({ key: 'k', at: now - DEDUPE_TTL_MS - 1, state: 'shown' }, now), false);
+  assert.equal(isDuplicateRecord(null, now), false);
+
+  const records: DedupeRecord[] = Array.from({ length: DEDUPE_LIMIT + 25 }, (_, index) => ({
+    key: `event-${index}`,
+    at: now - index,
+    state: 'shown' as const,
+  }));
+  records.push({ key: 'expired', at: now - DEDUPE_TTL_MS - 1, state: 'shown' });
+
+  const kept = pruneDedupeRecords(records, now);
+  assert.equal(kept.length, DEDUPE_LIMIT, 'السقف يحدّ عدد البصمات');
+  assert.equal(kept.some(record => record.key === 'expired'), false, 'المنتهي يُسقط');
+  assert.equal(kept[0].key, 'event-0', 'الأحدث يبقى أولاً');
+  assert.equal(kept[kept.length - 1].key, `event-${DEDUPE_LIMIT - 1}`, 'الأقدم خارج السقف');
 });
 
 test('فشل المخزن لا يُسقط الإشعار', async () => {
-  const claim = createDedupeClaim({
+  const guard = createDedupeGuard({
     store: {
       async read() {
         throw new Error('storage failed');
       },
-      async write() {
+      async add() {
+        throw new Error('storage failed');
+      },
+      async confirm() {
+        throw new Error('storage failed');
+      },
+      async release() {
         throw new Error('storage failed');
       },
       async prune() {
@@ -85,24 +138,5 @@ test('فشل المخزن لا يُسقط الإشعار', async () => {
       },
     },
   });
-  assert.equal(await claim('aani-n-1'), true, 'خطأ التخزين يعني عدم المنع لا إسقاط الإشعار');
-});
-
-test('البصمة المنتهية لا تمنع، والتقليم يحدّ العمر والعدد', () => {
-  const now = 10 * DEDUPE_TTL_MS;
-  assert.equal(isDuplicateRecord({ at: now - 1_000 }, now), true);
-  assert.equal(isDuplicateRecord({ at: now - DEDUPE_TTL_MS - 1 }, now), false);
-  assert.equal(isDuplicateRecord(null, now), false);
-  assert.equal(isDuplicateRecord({ at: 'bad' }, now), false);
-
-  const records = Array.from({ length: DEDUPE_LIMIT + 25 }, (_, index) => ({
-    eventId: `event-${index}`,
-    at: now - index,
-  }));
-  records.push({ eventId: 'expired', at: now - DEDUPE_TTL_MS - 1 });
-
-  const kept = pruneDedupeRecords(records, now);
-  assert.equal(kept.length, DEDUPE_LIMIT, 'السقف يحدّ عدد البصمات');
-  assert.equal(kept.some(record => record.eventId === 'expired'), false, 'المنتهي يُسقط');
-  assert.equal(kept[0].eventId, 'event-0', 'الأحدث يبقى أولاً');
+  assert.equal(await guard.claim('aani-n-1'), true, 'خطأ التخزين يعني عدم المنع');
 });

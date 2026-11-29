@@ -743,13 +743,41 @@ Deno.test("بصمة منع التكرار واحدة في الصفحة وعام�
     new URL("../../../src/lib/notificationDedupe.ts", import.meta.url),
   );
 
-  // المخزن نفسه: اسم قاعدة واسم مخزن واحد، فالبصمة المكتوبة في أحد المسارين
-  // تمنع الآخر من عرض الحدث نفسه.
+  // المخزن نفسه: اسم قاعدة واسم مخزن ومفتاح واحد، فالحجز المكتوب في أحد
+  // المسارين يمنع الآخر من عرض الحدث نفسه.
   assert(serviceWorker.includes("'aani-notifications'"), "the service worker uses the shared database name");
   assert(pageModule.includes("'aani-notifications'"), "the page uses the same database name");
   assert(serviceWorker.includes("'shown'"), "the service worker uses the shared store name");
   assert(pageModule.includes("'shown'"), "the page uses the same store name");
+  assert(serviceWorker.includes("keyPath: 'key'"), "the service worker keys records by key");
+  assert(pageModule.includes("keyPath: 'key'"), "the page keys records by key");
+
+  // الحجز ثنائي المرحلة في الجانبين: claim قبل العرض، confirm بعده، release عند الفشل.
+  for (const [name, source] of [['service worker', serviceWorker], ['page', pageModule]] as const) {
+    assert(source.includes("'claim'"), `${name}: a claim state exists`);
+    assert(source.includes("'shown'"), `${name}: a shown state exists`);
+    assert(/confirm/i.test(source), `${name}: the claim is confirmed after showing`);
+    assert(/release/i.test(source), `${name}: a failed show is released`);
+  }
+
+  // القيم المشتركة نفسها: العمر، السقف، ومدة الحجز.
+  for (const [name, source] of [['service worker', serviceWorker], ['page', pageModule]] as const) {
+    assert(source.includes("7 * 24 * 60 * 60 * 1000"), `${name}: the same fingerprint lifetime`);
+    assert(source.includes("500"), `${name}: the same fingerprint cap`);
+    assert(source.includes("30_000"), `${name}: the same claim lifetime`);
+  }
+
+  // التقليم يحتفظ بأحدث 500 حسب الوقت في الجانبين.
+  assert(
+    serviceWorker.includes("Number(right.at) || 0) - (Number(left.at) || 0)"),
+    "the service worker prunes by newest time",
+  );
+  assert(
+    pageModule.includes("right.at - left.at"),
+    "the page prunes by newest time",
+  );
 });
+
 
 Deno.test("أيقونة إشعار عامل الخدمة شعار آني الأبيض الشفاف وبلا badge", async () => {
   const serviceWorker = await Deno.readTextFile(

@@ -31,12 +31,15 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
       ? `aani-${notificationId}`
       : `aani-${firstText(data.type, data.event_type) || 'event'}:${firstText(data.reference_id, data.message_id, data.call_id) || 'general'}`;
 
-    // منع التكرار الدائم أولاً: بصمة الحدث في IndexedDB تبقى بعد إعادة تشغيل
-    // عامل الخدمة، ثم حارس الذاكرة السريع. الحدث نفسه لا يُعرض مرتين.
+    // الحجز الدائم ثنائي المرحلة (IndexedDB، ذرّي): حجز قبل العرض، تأكيد بعد
+    // نجاح showNotification فقط، وتحرير عند الفشل فيُعاد الحدث. ثم حارس الذاكرة.
     if (!(await takeOncePersistent(tag))) return undefined;
 
     // نفس الحدث مرتين في عمر عامل الخدمة → إشعار واحد فقط.
-    if (!takeOnce(tag)) return undefined;
+    if (!takeOnce(tag)) {
+      await releasePersistentEvent(tag);
+      return undefined;
+    }
 
     // جسر تشخيص اختياري: يعمل فقط عندما يحمل الإشعار data.diag_id.
     // وعده يُنتظر مع معالجة الحدث، فلا ينتهي العامل قبل حفظ الاستقبال.
@@ -70,6 +73,12 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
 
     const shown = self.registration.showNotification(title, options);
 
+    // التأكيد بعد النجاح، والتحرير بعد الفشل (فيُعاد الحدث بدل ضياعه).
+    const confirmed = shown.then(
+      () => confirmPersistentEvent(tag),
+      () => releasePersistentEvent(tag),
+    );
+
     if (!diagnosticId) return shown;
     // حفظ نتيجة العرض تُنتظر أيضاً: لا ينتهي العامل قبل كتابة push_received
     // وnotification_shown (أو notification_show_failed).
@@ -77,7 +86,7 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
       () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_shown', at: Date.now(), tag, detail: 'نُفِّذ showNotification.' }),
       () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_show_failed', at: Date.now(), tag, detail: 'فشل showNotification.' }),
     );
-    return Promise.all([receivedRecorded, shown, recorded]);
+    return Promise.all([receivedRecorded, shown, confirmed, recorded]);
   });
 }
 
@@ -105,99 +114,146 @@ function takeOnce(key) {
 }
 
 /**
- * منع التكرار الدائم: بصمة الحدث في IndexedDB تبقى بعد إعادة تشغيل عامل
- * الخدمة وبعد إغلاق التطبيق، فلا يُعرض الحدث نفسه مرة أخرى. المفتاح معرّف
- * الحدث الحقيقي (tag)، لا النوع، فحدثان مختلفان من النوع نفسه يظهران.
- * تُقلم السجلات بسقف عمر (7 أيام) وسقف عدد (500). أي فشل في التخزين يعني
- * «لا نمنع» — لا يُسقط إشعاراً بسبب خطأ تخزين.
+ * منع التكرار الدائم — حجز ذرّي في المخزن نفسه الذي تستخدمه الصفحة
+ * (`aani-notifications` / `shown`، والمفتاح `key`، والحالة `claim` أو `shown`):
+ *
+ *   * `takeOncePersistent`: إضافة ذرّية واحدة (add) قبل العرض. تفشل إن كان
+ *     الحدث معروضاً أو محجوزاً الآن، فلا يحجز مساران الحدث نفسه.
+ *   * `confirmPersistentEvent`: بعد نجاح showNotification فقط.
+ *   * `releasePersistentEvent`: عند فشل العرض، فيُعاد الحدث بدل ضياعه.
+ *
+ * الحجز المهجور يعود بعد 30 ثانية، والحدث المعروض يبقى 7 أيام. التقليم يحتفظ
+ * بأحدث 500 بصمة حسب الوقت. أي فشل تخزين يعني «لا نمنع».
  */
 const AANI_DEDUPE_DB = 'aani-notifications';
 const AANI_DEDUPE_DB_VERSION = 1;
 const AANI_DEDUPE_STORE = 'shown';
 const AANI_DEDUPE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const AANI_DEDUPE_LIMIT = 500;
+const AANI_DEDUPE_CLAIM_TTL_MS = 30_000;
 
-function takeOncePersistent(key) {
+function aaniDedupeRun(mode, work) {
   return new Promise(resolve => {
+    let settled = false;
+    let db = null;
+    const finish = value => {
+      if (settled) return;
+      settled = true;
+      try {
+        if (db) db.close();
+      } catch {
+        /* لا شيء */
+      }
+      resolve(value);
+    };
     try {
-      if (!key || typeof indexedDB === 'undefined') {
-        resolve(true);
+      if (typeof indexedDB === 'undefined') {
+        finish(null);
         return;
       }
       const request = indexedDB.open(AANI_DEDUPE_DB, AANI_DEDUPE_DB_VERSION);
       request.onupgradeneeded = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains(AANI_DEDUPE_STORE)) {
-          db.createObjectStore(AANI_DEDUPE_STORE, { keyPath: 'eventId' });
+        const opened = request.result;
+        if (!opened.objectStoreNames.contains(AANI_DEDUPE_STORE)) {
+          opened.createObjectStore(AANI_DEDUPE_STORE, { keyPath: 'key' });
         }
       };
-      request.onerror = () => resolve(true);
-      request.onblocked = () => resolve(true);
+      request.onerror = () => finish(null);
+      request.onblocked = () => finish(null);
       request.onsuccess = () => {
         try {
-          const db = request.result;
-          const transaction = db.transaction(AANI_DEDUPE_STORE, 'readwrite');
-          const store = transaction.objectStore(AANI_DEDUPE_STORE);
-          const now = Date.now();
-          let claimed = true;
-
-          const get = store.get(key);
-          get.onsuccess = () => {
-            const record = get.result;
-            if (record) {
-              // سجل قديم جداً لا يمنع إشعاراً جديداً، ويُحذف في التقليم أدناه.
-              const at = Number(record.at) || 0;
-              if (now - at <= AANI_DEDUPE_TTL_MS) {
-                claimed = false;
-                return;
-              }
-            }
-            store.put({ eventId: key, at: now });
-            const cursorRequest = store.openCursor();
-            let seen = 0;
-            cursorRequest.onsuccess = () => {
-              const cursor = cursorRequest.result;
-              if (!cursor) return;
-              seen += 1;
-              const value = cursor.value || {};
-              const at = Number(value.at) || 0;
-              if (now - at > AANI_DEDUPE_TTL_MS || seen > AANI_DEDUPE_LIMIT) cursor.delete();
-              cursor.continue();
-            };
-          };
-
-          transaction.oncomplete = () => {
-            try {
-              db.close();
-            } catch {
-              /* لا شيء */
-            }
-            resolve(claimed);
-          };
-          transaction.onerror = () => {
-            try {
-              db.close();
-            } catch {
-              /* لا شيء */
-            }
-            resolve(claimed);
-          };
-          transaction.onabort = () => {
-            try {
-              db.close();
-            } catch {
-              /* لا شيء */
-            }
-            resolve(claimed);
-          };
+          db = request.result;
+          const transaction = db.transaction(AANI_DEDUPE_STORE, mode);
+          transaction.onerror = () => finish(null);
+          transaction.onabort = () => finish(null);
+          transaction.oncomplete = () => finish(null);
+          work(transaction.objectStore(AANI_DEDUPE_STORE), finish);
         } catch {
-          resolve(true);
+          finish(null);
         }
       };
     } catch {
-      resolve(true);
+      finish(null);
     }
   });
+}
+
+function takeOncePersistent(key) {
+  if (!key) return Promise.resolve(true);
+  const at = Date.now();
+  return aaniDedupeRun('readwrite', (store, finish) => {
+    const get = store.get(key);
+    get.onsuccess = () => {
+      const record = get.result;
+      if (record) {
+        const previous = Number(record.at) || 0;
+        const window = record.state === 'claim' ? AANI_DEDUPE_CLAIM_TTL_MS : AANI_DEDUPE_TTL_MS;
+        if (at - previous < 0 || at - previous <= window) {
+          finish(false);
+          return;
+        }
+        try {
+          store.delete(key);
+        } catch {
+          /* يُضاف من جديد أدناه */
+        }
+      }
+      let added = false;
+      try {
+        const add = store.add({ key, at, state: 'claim' });
+        add.onsuccess = () => { added = true; };
+        add.onerror = event => {
+          try {
+            event.preventDefault();
+            event.stopPropagation();
+          } catch {
+            /* لا شيء */
+          }
+        };
+      } catch {
+        added = false;
+      }
+      // بعد محاولة الإضافة: التقليم يحتفظ بأحدث 500 حسب الوقت.
+      const all = store.getAll();
+      all.onsuccess = () => {
+        const rows = (all.result || []).slice().sort(
+          (left, right) => (Number(right.at) || 0) - (Number(left.at) || 0),
+        );
+        rows.forEach((row, index) => {
+          const rowAt = Number(row.at) || 0;
+          const window = row.state === 'claim' ? AANI_DEDUPE_CLAIM_TTL_MS : AANI_DEDUPE_TTL_MS;
+          if (index >= AANI_DEDUPE_LIMIT || at - rowAt > window) {
+            try {
+              store.delete(row.key);
+            } catch {
+              /* لا شيء */
+            }
+          }
+        });
+        finish(added);
+      };
+      all.onerror = () => finish(added);
+    };
+    get.onerror = () => finish(true);
+  }).then(value => (value === null || value === undefined ? true : value));
+}
+
+function confirmPersistentEvent(key) {
+  if (!key) return Promise.resolve();
+  return aaniDedupeRun('readwrite', (store, finish) => {
+    const put = store.put({ key, at: Date.now(), state: 'shown' });
+    put.onsuccess = () => finish(true);
+    put.onerror = () => finish(true);
+  }).then(() => undefined);
+}
+
+function releasePersistentEvent(key) {
+  if (!key) return Promise.resolve();
+  return aaniDedupeRun('readwrite', (store, finish) => {
+    const removed = store.delete(key);
+    removed.onsuccess = () => finish(true);
+    removed.onerror = () => finish(true);
+  }).then(() => undefined);
 }
 
 /** أول نص غير فارغ (بعد trim) — data أولاً ثم notification. */

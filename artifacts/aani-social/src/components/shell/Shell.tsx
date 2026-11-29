@@ -13,6 +13,7 @@ import SoundPickerSheet from '@/components/SoundPickerSheet';
 import type { VideoMentionPerson } from '@/components/VideoPreviewModal';
 import { playMessageChime, unlockNotificationAudio } from '@/lib/notificationSounds';
 import { showNotificationBanner } from '@/lib/notificationBanner';
+import { notificationActionFor } from '@/lib/notificationCopy';
 import {
   LEGACY_NOTIFICATION_TYPE_FILTER,
   isLegacyMessageCallNotification,
@@ -1363,48 +1364,27 @@ export default function Shell({
       // داخل شاشة الرسائل تُحدَّث القائمة لحظياً، فلا داعي للتنبيه المنبثق
       if (['message', 'new_message'].includes(type) && currentPathRef.current.startsWith('/messages')) return;
 
-      const describe: Record<string, { title: string; description: string }> = {
-        like: {
-          title: notification.comment_id ? 'أعجب بتعليقك' : 'أعجب بمنشورك',
-          description: 'تفاعل جديد',
-        },
-        comment: { title: 'علّق على منشورك', description: 'تعليق جديد' },
-        reply: { title: 'رد على تعليقك', description: 'رد جديد' },
-        repost: { title: 'أعاد نشر منشورك', description: 'إعادة نشر' },
-        mention: { title: 'أشار إليك في تعليق', description: 'إشارة جديدة' },
-        follow: { title: 'بدأ بمتابعتك', description: 'متابع جديد' },
-        followed: { title: 'بدأ بمتابعتك', description: 'متابع جديد' },
-        new_follower: { title: 'بدأ بمتابعتك', description: 'متابع جديد' },
-        started_following: { title: 'بدأ بمتابعتك', description: 'متابع جديد' },
-        follow_request: { title: 'أرسل طلب متابعة', description: 'طلب متابعة جديد' },
-        message: { title: 'أرسل لك رسالة', description: 'اضغط لفتح المحادثة' },
-        new_message: { title: 'أرسل لك رسالة', description: 'اضغط لفتح المحادثة' },
-        call: { title: 'اتصل بك', description: 'مكالمة جديدة' },
-        incoming_call: { title: 'اتصل بك', description: 'مكالمة واردة' },
-      };
-
       void supabase.from('profiles')
         .select('display_name, full_name, username')
         .eq('id', actorId)
         .maybeSingle()
         .then(({ data }) => {
           const actorName = displayName(data as { display_name?: string | null; full_name?: string | null; username?: string | null } | null) || 'مستخدم';
-          // إشعارات الستوري تُكتب بـcontent_kind='story' من قاعدة البيانات،
-          // فلا تُوصف كإعجاب/رد على منشور.
-          const isStoryNotification = notification.content_kind === 'story';
-          const copy = isStoryNotification && type === 'like'
-            ? { title: 'أعجب بقصتك', description: 'تفاعل مع ستوريك' }
-            : isStoryNotification && type === 'reply'
-              ? { title: 'رد على ستوريك', description: 'رد جديد على ستوريك' }
-              : describe[type];
-          if (!copy) return;
+          // نفس فعل Push لنفس النوع (notificationCopy)، بلا «تفاعل جديد» ولا
+          // «تعليق جديد» ولا «متابع جديد» كنص للبطاقة.
+          const action = notificationActionFor(type, {
+            contentKind: notification.content_kind,
+            hasComment: Boolean(notification.comment_id),
+          });
           // بطاقة الإشعار الزجاجية بدل toast عام: الاسم والفعل وصورة الفاعل،
-          // والضغط يفتح الوجهة نفسها التي يفتحها الإشعار.
+          // والضغط يفتح الوجهة نفسها التي يفتحها الإشعار. التجميع بمعرّف
+          // الفاعل الحقيقي لا باسمه.
           showNotificationBanner(
             {
               id: String(notification.id || `${type}:${actorId}:${Date.now()}`),
+              actorId,
               actorName,
-              body: copy.title,
+              body: action,
               createdAt: Date.now(),
             },
             () => { void openRealtimeNotification(notification); },
