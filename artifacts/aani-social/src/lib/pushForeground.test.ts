@@ -219,3 +219,35 @@ test('إعادة الربط عند فتح التطبيق: كل شرط مطلوب
   );
   assert.equal(shouldAttachForegroundOnStartup({ ...base, configured: false }), false);
 });
+
+test('صورة صاحب الحدث تُضاف عند توفرها فقط، ولا تحل مكان هوية التطبيق', () => {
+  const withAvatar = buildForegroundNotification(
+    { data: { ...messagePayload().data, actor_avatar: `${ORIGIN}/avatar.png` } },
+    { origin: ORIGIN, now: 3 },
+  );
+  assert.equal(withAvatar.image, `${ORIGIN}/avatar.png`, 'صورة صاحب الحدث تُعرض عند توفرها');
+
+  const withoutAvatar = buildForegroundNotification(messagePayload(), { origin: ORIGIN, now: 3 });
+  assert.equal('image' in withoutAvatar, false, 'بلا صورة لا يُضاف حقل image فارغ');
+});
+
+test('معرّف الحدث الحقيقي هو الأساس: حدثان من النوع نفسه لا يُدمجان', async () => {
+  const shown: ForegroundNotification[] = [];
+  const notifier = createForegroundNotifier({
+    now: () => 1,
+    origin: () => ORIGIN,
+    state: () => ({ permission: 'granted', visibility: 'visible' }),
+    show: async notification => {
+      shown.push(notification);
+      return true;
+    },
+  });
+
+  const first = { data: { type: 'like', notification_id: 'notification-1', reference_id: 'post-1' } };
+  const second = { data: { type: 'like', notification_id: 'notification-2', reference_id: 'post-1' } };
+  assert.equal(await notifier.handle(first), 'shown');
+  assert.equal(await notifier.handle(second), 'shown', 'حدث آخر من النوع نفسه يُعرض');
+  assert.equal(shown.length, 2);
+  assert.notEqual(shown[0].tag, shown[1].tag, 'مفتاح كل حدث من معرّفه لا من نوعه');
+});
+

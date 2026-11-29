@@ -113,13 +113,16 @@ export function buildForegroundNotification(
   const fallback = payload?.notification || {};
   const title = text(data.title) || text(fallback.title) || DEFAULT_TITLE;
   const body = text(data.body) || text(fallback.body) || title;
+  // صورة صاحب الحدث تُضاف فقط عند وجودها: بلا صورة يبقى شعار آني هو الهوية،
+  // ولا يُضاف حقل `image` فارغ إلى الإشعار.
+  const image = text(data.actor_avatar);
   return {
     title,
     body,
     url: foregroundUrl(text(data.url), input.origin),
     tag: foregroundDedupeKey(payload),
     timestamp: input.now,
-    image: text(data.actor_avatar) || undefined,
+    ...(image ? { image } : {}),
   };
 }
 
