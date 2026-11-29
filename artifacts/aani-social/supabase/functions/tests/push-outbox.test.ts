@@ -491,7 +491,8 @@ Deno.test("the push payload carries ids and types only", () => {
   assertEqual(data.type, "message", "a message push is typed as a message");
   assertEqual(data.message_id, "message-1", "the message id travels for the app to open it");
   assertEqual(data.sender_id, "user-a", "the sender id travels");
-  assertEqual((message.notification as Record<string, string>).title, "رسالة جديدة", "the title is generic");
+  assertEqual((message.notification as Record<string, string>).title, "آني", "بلا هوية: عنوان التطبيق لا نص عام");
+  assertEqual((message.notification as Record<string, string>).body, "أرسل إليك رسالة", "النص فعل مباشر");
 
   const call = buildFcmMessage(
     {
@@ -505,7 +506,7 @@ Deno.test("the push payload carries ids and types only", () => {
   assert(!JSON.stringify(call).includes(MESSAGE_BODY), "a call push carries no content");
   const callData = call.data as Record<string, string>;
   assertEqual(callData.call_id, "call-1", "the call id travels");
-  assertEqual((call.notification as Record<string, string>).title, "مكالمة واردة", "the call title is fixed");
+  assertEqual((call.notification as Record<string, string>).title, "آني", "بلا هوية: عنوان التطبيق");
 
   const like = buildFcmMessage(
     {
@@ -520,7 +521,8 @@ Deno.test("the push payload carries ids and types only", () => {
   assertEqual(likeData.type, "like", "a social push carries its type");
   assertEqual(likeData.notification_id, "notification-1", "the notification id travels");
   assertEqual(likeData.reference_id, "post-1", "the reference id travels");
-  assertEqual((like.notification as Record<string, string>).title, "إعجاب جديد", "a like has its own title");
+  assertEqual((like.notification as Record<string, string>).title, "آني", "بلا هوية: عنوان التطبيق");
+  assertEqual((like.notification as Record<string, string>).body, "أعجب بمنشورك", "النص فعل مباشر لكل نوع");
 });
 
 Deno.test("the backoff grows and stays within an hour", () => {
@@ -868,7 +870,7 @@ Deno.test("هوية صاحب الحدث تُحمَّل من الخادم مرة 
   const message = fake.state.sendCalls[0].message;
   const shown = message.notification as Record<string, string>;
   assertEqual(shown.title, "سارة", "العنوان اسم المرسل بعد التحميل");
-  assertEqual(shown.body, "أرسل إليك رسالة جديدة", "النص يصف الفعل");
+  assertEqual(shown.body, "أرسل إليك رسالة", "النص يصف الفعل");
 
   // فشل تحميل الهوية لا يُفشل المهمة ولا يُظهر UUID.
   const failing = createFake({ devices: [{ id: "device-web", token: MESSAGE_TOKEN }], send: delivered });
