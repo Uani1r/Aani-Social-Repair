@@ -178,14 +178,19 @@ begin
   from (values
     ('aani_block_suspended_posts_insert'),
     ('aani_block_suspended_posts_update'),
-    ('aani_block_suspended_messages_insert'),
-    ('aani_block_suspended_messages_update'),
+    ('aani_block_suspended_posts_delete'),
     ('aani_block_suspended_comments_insert'),
     ('aani_block_suspended_comments_update'),
+    ('aani_block_suspended_comments_delete'),
+    ('aani_block_suspended_messages_insert'),
+    ('aani_block_suspended_messages_update'),
+    ('aani_block_suspended_messages_delete'),
     ('aani_block_suspended_stories_insert'),
     ('aani_block_suspended_stories_update'),
+    ('aani_block_suspended_stories_delete'),
     ('aani_block_suspended_story_views_insert'),
     ('aani_block_suspended_story_views_update'),
+    ('aani_block_suspended_story_views_delete'),
     ('aani_block_suspended_story_likes_insert'),
     ('aani_block_suspended_story_likes_delete'),
     ('aani_block_suspended_story_mentions_insert'),
@@ -199,6 +204,7 @@ begin
     ('aani_block_suspended_reposts_insert'),
     ('aani_block_suspended_reposts_delete'),
     ('aani_block_suspended_post_shares_insert'),
+    ('aani_block_suspended_post_shares_delete'),
     ('aani_block_suspended_follows_insert'),
     ('aani_block_suspended_follows_update'),
     ('aani_block_suspended_follows_delete'),
@@ -207,7 +213,14 @@ begin
     ('aani_block_suspended_follow_requests_delete'),
     ('aani_block_suspended_bookmarks_insert'),
     ('aani_block_suspended_bookmarks_delete'),
-    ('aani_block_suspended_profile_highlights_insert')
+    ('aani_block_suspended_profile_highlights_insert'),
+    ('aani_block_suspended_profile_highlights_update'),
+    ('aani_block_suspended_profile_highlights_delete'),
+    ('aani_block_suspended_profile_highlight_collections_insert'),
+    ('aani_block_suspended_profile_highlight_collections_update'),
+    ('aani_block_suspended_profile_highlight_collections_delete'),
+    ('aani_block_suspended_profile_highlight_likes_insert'),
+    ('aani_block_suspended_profile_highlight_likes_delete')
   ) as expected(name)
   where not exists (
     select 1 from pg_trigger
@@ -286,6 +299,27 @@ begin
 end;
 $$;
 grant execute on function public.aani_test_unlike_via_rpc(uuid) to authenticated;
+
+-- يقابل aani_reorder_profile_content('highlights', ids): تعريف security definer
+-- يعدّل display_order في مجموعات المبرزات (نفس مسار الإنتاج) لاختبار التعطيل.
+create or replace function public.aani_test_reorder_highlights_via_rpc(p_ids uuid[])
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare v_count integer := 0;
+begin
+  update public.profile_highlight_collections as collection
+  set display_order = requested.ordinality::integer - 1
+  from unnest(p_ids) with ordinality as requested(id, ordinality)
+  where collection.id = requested.id
+    and collection.user_id = auth.uid();
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+grant execute on function public.aani_test_reorder_highlights_via_rpc(uuid[]) to authenticated;
 
 -- 5b) فرض التعطيل خادمياً: الحساب المعطّل ممنوع من العمليات الحساسة (posts/messages/comments)
 set role authenticated;
@@ -400,17 +434,43 @@ reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
 -- 5e) النشاط الاجتماعي: الحساب المعطّل مرفوض في كل الجداول المحمية.
--- صف مسبق واحد لكل جدول (كـ superuser) ليُختبر الحذف أيضاً.
+-- صف مسبق واحد لكل جدول (كـ superuser) ليُختبر الحذف أيضاً، ومجموعتا مبرزات:
+-- واحدة للمستخدم المعطّل (لاختبار إعادة الترتيب) وواحدة لغيره.
 do $$
 declare guard_table text;
 begin
   foreach guard_table in array array[
     'stories','story_views','story_likes','story_mentions','likes',
     'comment_likes','comment_dislikes','reposts','post_shares',
-    'follows','follow_requests','bookmarks','profile_highlights'
+    'follows','follow_requests','bookmarks','profile_highlights',
+    'profile_highlight_likes'
   ] loop
     execute format('insert into public.%I (user_id) values (%L::uuid)',
       guard_table, 'a0000000-0000-0000-0000-000000000005');
+  end loop;
+  insert into public.profile_highlight_collections (id, user_id, display_order) values
+    ('f0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 0),
+    ('f0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000005', 1)
+  on conflict (id) do nothing;
+end
+$$;
+
+-- لقطة أعداد الصفوف قبل محاولات الحساب المعطّل، لمقارنتها بعدها.
+drop table if exists public.aani_test_snapshot;
+create table public.aani_test_snapshot (table_name text primary key, row_count bigint not null);
+do $$
+declare guard_table text;
+begin
+  foreach guard_table in array array[
+    'posts','comments','messages','stories','story_views','story_likes','story_mentions',
+    'likes','comment_likes','comment_dislikes','reposts','post_shares','follows',
+    'follow_requests','bookmarks','profile_highlights','profile_highlight_collections',
+    'profile_highlight_likes'
+  ] loop
+    execute format(
+      'insert into public.aani_test_snapshot (table_name, row_count) select %L, count(*) from public.%I',
+      guard_table, guard_table
+    );
   end loop;
 end
 $$;
@@ -424,7 +484,8 @@ begin
   foreach guard_table in array array[
     'stories','story_views','story_likes','story_mentions','likes',
     'comment_likes','comment_dislikes','reposts','post_shares',
-    'follows','follow_requests','bookmarks','profile_highlights'
+    'follows','follow_requests','bookmarks','profile_highlights',
+    'profile_highlight_likes','profile_highlight_collections'
   ] loop
     begin
       execute format('insert into public.%I (user_id) values (%L::uuid)',
@@ -434,10 +495,12 @@ begin
       when insufficient_privilege then null;
     end;
   end loop;
-  -- حذف نشاط قائم (إلغاء إعجاب/متابعة/حفظ) → مرفوض
+  -- حذف أي نشاط أو محتوى → مرفوض (كل الجداول المحمية تحجب DELETE)
   foreach guard_table in array array[
-    'story_likes','story_mentions','likes','comment_likes','comment_dislikes',
-    'reposts','follows','follow_requests','bookmarks'
+    'posts','comments','messages','stories','story_views','story_likes','story_mentions',
+    'likes','comment_likes','comment_dislikes','reposts','post_shares','follows',
+    'follow_requests','bookmarks','profile_highlights','profile_highlight_collections',
+    'profile_highlight_likes'
   ] loop
     begin
       execute format('delete from public.%I where user_id = %L::uuid',
@@ -447,8 +510,10 @@ begin
       when insufficient_privilege then null;
     end;
   end loop;
-  -- تعديل قصة/مشاهدة/متابعة/طلب → مرفوض
-  foreach guard_table in array array['stories','story_views','follows','follow_requests'] loop
+  -- تعديل قصة/مشاهدة/متابعة/طلب/مبرز → مرفوض
+  foreach guard_table in array array[
+    'stories','story_views','follows','follow_requests','profile_highlights'
+  ] loop
     begin
       execute format('update public.%I set created_at = created_at where user_id = %L::uuid',
         guard_table, 'a0000000-0000-0000-0000-000000000005');
@@ -457,6 +522,15 @@ begin
       when insufficient_privilege then null;
     end;
   end loop;
+  -- RPC إعادة ترتيب مجموعات المبرزات (security definer) → مرفوض
+  begin
+    perform public.aani_test_reorder_highlights_via_rpc(
+      array['f0000000-0000-0000-0000-000000000001']::uuid[]
+    );
+    raise exception 'ASSERT: suspended user reordered highlights via RPC';
+  exception
+    when insufficient_privilege then null;
+  end;
   -- تجاوز عبر RPC (security definer): الإدراج والحذف مرفوضان.
   begin
     perform public.aani_test_like_via_rpc();
@@ -475,20 +549,22 @@ $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
--- 5e2) التحقق كـ superuser: صف واحد لكل جدول — لا إدراج ولا حذف نجح.
+-- 5e2) التحقق كـ superuser: أعداد الصفوف كما كانت، ولا صف محذوف.
 do $$
-declare guard_table text; row_count bigint;
+declare snapshot_row record; actual bigint;
 begin
-  foreach guard_table in array array[
-    'stories','story_views','story_likes','story_mentions','likes',
-    'comment_likes','comment_dislikes','reposts','post_shares',
-    'follows','follow_requests','bookmarks','profile_highlights'
-  ] loop
-    execute format('select count(*) from public.%I', guard_table) into row_count;
-    if row_count <> 1 then
-      raise exception 'ASSERT: % changed by a blocked suspended write (rows=%)', guard_table, row_count;
+  for snapshot_row in select table_name, row_count from public.aani_test_snapshot loop
+    execute format('select count(*) from public.%I', snapshot_row.table_name) into actual;
+    if actual <> snapshot_row.row_count then
+      raise exception 'ASSERT: % changed by a blocked suspended write (before=%, after=%)',
+        snapshot_row.table_name, snapshot_row.row_count, actual;
     end if;
   end loop;
+  if not exists (select 1 from public.stories where user_id = 'a0000000-0000-0000-0000-000000000005')
+     or not exists (select 1 from public.post_shares where user_id = 'a0000000-0000-0000-0000-000000000005')
+     or not exists (select 1 from public.profile_highlight_collections where id = 'f0000000-0000-0000-0000-000000000002') then
+    raise exception 'ASSERT: a blocked suspended delete removed a row';
+  end if;
 end
 $$;
 
@@ -506,6 +582,11 @@ begin
   delete from public.bookmarks where user_id = 'a0000000-0000-0000-0000-000000000003';
   if exists (select 1 from public.likes where user_id = 'a0000000-0000-0000-0000-000000000003') then
     raise exception 'ASSERT: non-suspended unlike was not persisted';
+  end if;
+  -- حذف محتوى صف موجود (post_shares) مسموح لغير المعطّل
+  delete from public.post_shares where user_id = 'a0000000-0000-0000-0000-000000000005';
+  if exists (select 1 from public.post_shares where user_id = 'a0000000-0000-0000-0000-000000000005') then
+    raise exception 'ASSERT: non-suspended content delete was not persisted';
   end if;
 end
 $$;
@@ -647,6 +728,17 @@ begin
   if exists (select 1 from public.likes where user_id = 'a0000000-0000-0000-0000-000000000004')
      or exists (select 1 from public.bookmarks where user_id = 'a0000000-0000-0000-0000-000000000004') then
     raise exception 'ASSERT: social activity removal not persisted after reinstatement';
+  end if;
+  -- الحذف يعود مسموحاً بعد إعادة التفعيل: القصة والطلب والمتابعة وإعادة النشر
+  delete from public.stories where user_id = 'a0000000-0000-0000-0000-000000000004';
+  delete from public.follow_requests where user_id = 'a0000000-0000-0000-0000-000000000004';
+  delete from public.follows where user_id = 'a0000000-0000-0000-0000-000000000004';
+  delete from public.reposts where user_id = 'a0000000-0000-0000-0000-000000000004';
+  if exists (select 1 from public.stories where user_id = 'a0000000-0000-0000-0000-000000000004')
+     or exists (select 1 from public.follow_requests where user_id = 'a0000000-0000-0000-0000-000000000004')
+     or exists (select 1 from public.follows where user_id = 'a0000000-0000-0000-0000-000000000004')
+     or exists (select 1 from public.reposts where user_id = 'a0000000-0000-0000-0000-000000000004') then
+    raise exception 'ASSERT: delete not persisted after reinstatement';
   end if;
 end
 $$;

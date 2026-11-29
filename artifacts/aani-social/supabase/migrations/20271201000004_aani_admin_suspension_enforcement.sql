@@ -1,40 +1,52 @@
 -- =====================================================================
--- Aani Social — فرض التعطيل خادمياً على نشاط الحساب الاجتماعي
+-- Aani Social — فرض التعطيل خادمياً على كل كتابة اجتماعية للحساب
 -- الإصدار: 20271201000004
 -- =====================================================================
 -- ⚠️ للمراجعة فقط — لا يُطبَّق على الإنتاج من هذه المهمة.
 -- يعتمد على 20271201000001 (aani_admin_is_suspended).
 --
--- المبدأ: التعطيل مفروض في الخادم لا في الواجهة. الحساب المعطّل (فعّال وفق
--- توقيت قاعدة البيانات) ممنوع من إنشاء نشاط اجتماعي أو تغييره أو حذفه.
+-- المبدأ: التعطيل يمنع **كل كتابة اجتماعية** للحساب المعطّل (فعّال وفق توقيت
+-- قاعدة البيانات): إنشاء، تعديل، وحذف — فيبقى الحساب للقراءة والطعن فقط.
+--
+-- حجب DELETE مقصود: الحذف يغيّر حالة مشتركة (عدّادات الإعجابات والمتابعات،
+-- وإشعارات الآخرين) ويمحو أثراً قد يلزم للمراجعة، وليس شرطاً للطعن. لذلك كل
+-- جدول محمي يحجب الحذف أيضاً، ويعود مسموحاً فور إعادة التفعيل.
 --
 -- الجداول والأحداث — مستخرجة من المخطط الفعلي للمستودع:
---   posts              INSERT, UPDATE   منشور
---   comments           INSERT, UPDATE   تعليق
---   messages           INSERT, UPDATE   رسالة
---   stories            INSERT, UPDATE   نشر/تعديل قصة
---   story_views        INSERT, UPDATE   مشاهدة قصة (upsert)
---   story_likes        INSERT, DELETE   إعجاب قصة/إلغاء
---   story_mentions     INSERT, DELETE   إشارة في قصة
---   likes              INSERT, DELETE   إعجاب منشور/إلغاء (الحذف يعدّل العدّاد)
---   comment_likes      INSERT, DELETE   إعجاب تعليق/إلغاء
---   comment_dislikes   INSERT, DELETE   عدم إعجاب تعليق/إلغاء
---   reposts            INSERT, DELETE   إعادة نشر/إلغاء
---   post_shares        INSERT           مشاركة منشور في رسالة
---   follows            INSERT, UPDATE, DELETE   متابعة/قبول طلب/إلغاء
---   follow_requests    INSERT, UPDATE, DELETE   طلب متابعة/قبول/إلغاء
---   bookmarks          INSERT, DELETE   حفظ/إزالة حفظ
---   profile_highlights INSERT           محتوى مبرز في الملف الشخصي
+--   posts                       INSERT, UPDATE, DELETE
+--   comments                    INSERT, UPDATE, DELETE
+--   messages                    INSERT, UPDATE, DELETE
+--   stories                     INSERT, UPDATE, DELETE
+--   story_views                 INSERT, UPDATE, DELETE
+--   story_likes                 INSERT, DELETE
+--   story_mentions              INSERT, DELETE
+--   likes                       INSERT, DELETE
+--   comment_likes               INSERT, DELETE
+--   comment_dislikes            INSERT, DELETE
+--   reposts                     INSERT, DELETE
+--   post_shares                 INSERT, DELETE
+--   follows                     INSERT, UPDATE, DELETE
+--   follow_requests             INSERT, UPDATE, DELETE
+--   bookmarks                   INSERT, DELETE
+--   profile_highlights          INSERT, UPDATE, DELETE
+--   profile_highlight_collections INSERT, UPDATE, DELETE  (ومنها إعادة الترتيب)
+--   profile_highlight_likes     INSERT, DELETE
 --
--- لا تُحجب عمداً:
---   reports / post_reports (سلامة)، gift وwallet (مالي)، notifications
---   (يكتبها الخادم)، device_tokens (تسجيل جهاز)، وكل كتابة بـ service_role أو
---   داخل مهمة نظامية حيث auth.uid() فارغ.
+-- مسارات RPC: `aani_reorder_profile_content` يعدّل `posts.display_order` أو
+-- `profile_highlight_collections.display_order`، وكلاهما محمي بـUPDATE، فيُرفض
+-- داخل الدالة (security definer) لأن auth.uid() يقرأ هوية المستدعي. وكذلك
+-- `aani_update_profile_highlight_collection` و`aani_delete_profile_highlight_collection`.
 --
--- التنفيذ: BEFORE row trigger مشترك (security definer) يرفع 42501 فيُرجَع كل
--- شيء (fail-closed) ويغطي INSERT/UPDATE/DELETE. ويعمل داخل RPC لأن auth.uid()
--- يقرأ هوية المستدعي لا مالك الدالة. الجداول غير الموجودة في القاعدة تُتخطّى
--- (to_regclass)، فالتطبيق idempotent على أي بيئة.
+-- استثناءات مقصودة (خارج الحجب) مع سبب واضح:
+--   * reports / post_reports: السلامة والإبلاغ عن المخالفات تبقى متاحة.
+--   * gift وwallet: مالي لا اجتماعي (ويحتاج مساراً مستقلاً).
+--   * notifications: يكتبها الخادم.
+--   * device_tokens: تسجيل جهاز/إلغاء تسجيل، لا نشاط اجتماعي.
+--   * أي كتابة بـ service_role أو داخل مهمة نظامية حيث auth.uid() فارغ.
+--
+-- التنفيذ: BEFORE ROW trigger مشترك (security definer) يرفع 42501 فيُرجَع كل
+-- شيء (fail-closed)، ويعيد OLD في DELETE (إعادة NEW تُلغي الحذف بصمت).
+-- الجداول غير الموجودة في القاعدة تُتخطّى (to_regclass)، فالتطبيق idempotent.
 -- =====================================================================
 
 begin;
@@ -60,7 +72,7 @@ $$;
 
 revoke all on function public.aani_guard_not_suspended() from public, anon, authenticated;
 
--- أسماء المشغّلات من النسخة السابقة (مفردة): تُزال حتى لا تبقى نسخة قديمة.
+-- أسماء المشغّلات من النسخ السابقة: تُزال حتى لا تبقى نسخة قديمة.
 drop trigger if exists aani_block_suspended_post_insert on public.posts;
 drop trigger if exists aani_block_suspended_post_update on public.posts;
 drop trigger if exists aani_block_suspended_message_insert on public.messages;
@@ -78,22 +90,24 @@ begin
   for spec in
     select *
     from (values
-      ('posts', 'insert,update'),
-      ('comments', 'insert,update'),
-      ('messages', 'insert,update'),
-      ('stories', 'insert,update'),
-      ('story_views', 'insert,update'),
+      ('posts', 'insert,update,delete'),
+      ('comments', 'insert,update,delete'),
+      ('messages', 'insert,update,delete'),
+      ('stories', 'insert,update,delete'),
+      ('story_views', 'insert,update,delete'),
       ('story_likes', 'insert,delete'),
       ('story_mentions', 'insert,delete'),
       ('likes', 'insert,delete'),
       ('comment_likes', 'insert,delete'),
       ('comment_dislikes', 'insert,delete'),
       ('reposts', 'insert,delete'),
-      ('post_shares', 'insert'),
+      ('post_shares', 'insert,delete'),
       ('follows', 'insert,update,delete'),
       ('follow_requests', 'insert,update,delete'),
       ('bookmarks', 'insert,delete'),
-      ('profile_highlights', 'insert')
+      ('profile_highlights', 'insert,update,delete'),
+      ('profile_highlight_collections', 'insert,update,delete'),
+      ('profile_highlight_likes', 'insert,delete')
     ) as guard(table_name, events)
   loop
     if to_regclass(format('public.%I', spec.table_name)) is null then

@@ -77,6 +77,7 @@ create table if not exists public.posts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null,
   content text not null default '',
+  display_order integer not null default 0,
   created_at timestamptz not null default now()
 );
 
@@ -102,7 +103,7 @@ begin
     'stories', 'story_views', 'story_likes', 'story_mentions',
     'likes', 'comment_likes', 'comment_dislikes',
     'reposts', 'post_shares', 'follows', 'follow_requests',
-    'bookmarks', 'profile_highlights'
+    'bookmarks', 'profile_highlights', 'profile_highlight_likes'
   ] loop
     execute format(
       'create table if not exists public.%I ('
@@ -118,3 +119,13 @@ begin
   end loop;
 end
 $$;
+
+-- مجموعات المبرزات: لها display_order لأن RPC إعادة الترتيب يعدّله.
+create table if not exists public.profile_highlight_collections (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null,
+  display_order integer not null default 0,
+  created_at timestamptz not null default now()
+);
+grant select, insert, update, delete on public.profile_highlight_collections to authenticated;
+grant select, insert, update, delete on public.profile_highlight_collections to service_role;
