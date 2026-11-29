@@ -276,7 +276,7 @@ for (const viewport of [
       await expect(page.locator(SHEET)).toHaveCount(0);
     });
 
-    test('مناطق أمان iOS: الورقة تحترم المسافة السفلية والعلوية', async ({ page }) => {
+    test('مناطق أمان iOS مطبّقة على الورقة بعد نقلها إلى body (getComputedStyle)', async ({ page }) => {
       await openPanel(page);
       await page.evaluate(() => {
         document.documentElement.style.setProperty('--aani-admin-safe-top', '47px');
@@ -284,14 +284,36 @@ for (const viewport of [
       });
       await openAccountMenu(page);
 
-      const paddingBottom = await page
-        .locator(SHEET)
-        .evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingBottom));
-      expect(paddingBottom).toBeGreaterThanOrEqual(34);
+      const sheet = await page.locator(SHEET).evaluate((el) => {
+        const style = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return {
+          outsideAppRoot: el.closest('#root') === null,
+          safeTop: style.getPropertyValue('--aani-admin-safe-top').trim(),
+          safeBottom: style.getPropertyValue('--aani-admin-safe-bottom').trim(),
+          paddingBottom: Number.parseFloat(style.paddingBottom),
+          maxHeight: Number.parseFloat(style.maxHeight),
+          rawMaxHeight: style.maxHeight,
+          top: rect.top,
+        };
+      });
 
-      const sheetBox = await page.locator(SHEET).boundingBox();
-      expect(sheetBox).not.toBeNull();
-      expect(sheetBox!.y).toBeGreaterThanOrEqual(47 - 1);
+      // الورقة بوابة إلى body: ليست داخل .aani-console-root، فالقيم تُقرأ منها مباشرة.
+      expect(sheet.outsideAppRoot, 'الورقة في بوابة تحت body').toBe(true);
+      // المتغيرات تصل فعلاً إلى عنصر الورقة، لا مجرد معرّفة في ملف CSS.
+      expect(sheet.safeTop, '--aani-admin-safe-top يصل إلى الورقة').toBe('47px');
+      expect(sheet.safeBottom, '--aani-admin-safe-bottom يصل إلى الورقة').toBe('34px');
+      // padding-bottom = max(34px, 12px)
+      expect(sheet.paddingBottom, 'المسافة السفلية من المنطقة الآمنة').toBeGreaterThanOrEqual(34);
+      // max-height = 100dvh - max(47px, 12px)
+      expect(sheet.maxHeight, `max-height المحسوب: ${sheet.rawMaxHeight}`).toBeCloseTo(
+        viewport.height - 47,
+        0,
+      );
+      expect(sheet.maxHeight, 'الورقة أقصر من الشاشة بمقدار المنطقة الآمنة').toBeLessThan(
+        viewport.height,
+      );
+      expect(sheet.top, 'الورقة لا تدخل المنطقة الآمنة العليا').toBeGreaterThanOrEqual(47 - 1);
     });
   });
 }
@@ -328,6 +350,40 @@ test.describe('شاشة قصيرة 390×280', () => {
     expect(Math.abs(titleBefore!.y - titleAfter!.y), 'العنوان ثابت').toBeLessThan(1);
     expect(Math.abs(closeBefore!.y - closeAfter!.y), 'زر الإغلاق ثابت').toBeLessThan(1);
     await expect(page.locator(SHEET).locator(SHEET_CLOSE)).toBeVisible();
+  });
+
+  test('مناطق الأمان 47/34 تحدد ارتفاع الورقة ومسافتها السفلية فعلياً', async ({ page }) => {
+    await openPanel(page);
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty('--aani-admin-safe-top', '47px');
+      document.documentElement.style.setProperty('--aani-admin-safe-bottom', '34px');
+    });
+    await openAccountMenu(page);
+
+    const sheet = await page.locator(SHEET).evaluate((el) => {
+      const style = getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      const body = el.querySelector('[data-testid="console-sheet-body"]') as HTMLElement | null;
+      const bodyRect = body?.getBoundingClientRect() ?? null;
+      return {
+        height: rect.height,
+        top: rect.top,
+        bottom: rect.bottom,
+        paddingBottom: Number.parseFloat(style.paddingBottom),
+        // المسافة بين أسفل الجسم وأسفل الورقة (المسافة الآمنة + حدّ 1px).
+        bodyGap: bodyRect ? rect.bottom - bodyRect.bottom : -1,
+      };
+    });
+
+    // المحتوى أطول من المساحة، فالمقاس الظاهر هو max-height نفسه: 280 - 47.
+    expect(sheet.height, 'ارتفاع الورقة = 100dvh - safe-top').toBeCloseTo(280 - 47, 0);
+    expect(sheet.top, 'أعلى الورقة عند حد المنطقة الآمنة العليا').toBeCloseTo(47, 0);
+    expect(sheet.bottom, 'الورقة تلتصق بأسفل الشاشة').toBeCloseTo(280, 0);
+    // padding-bottom = max(34px, 12px) مطبّق على الورقة فعلاً.
+    expect(sheet.paddingBottom, 'المسافة السفلية 34px').toBeCloseTo(34, 0);
+    // الجسم يقف فوق المسافة السفلية (34px + الحدّ 1px) ولا يدخلها.
+    expect(sheet.bodyGap, 'الجسم لا يدخل المنطقة الآمنة السفلية').toBeGreaterThanOrEqual(34);
+    expect(sheet.bodyGap, 'الجسم لا يدخل المنطقة الآمنة السفلية').toBeLessThanOrEqual(35.5);
   });
 });
 

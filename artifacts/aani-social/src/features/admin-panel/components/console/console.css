@@ -19,7 +19,11 @@
   --aani-admin-radius-container: 28px;
   --aani-admin-radius-card: 18px;
   --aani-admin-radius-button: 16px;
-  /* مناطق أمان iOS كمتغيرات: يستخدمها الهيكل والنوافذ، ويمكن محاكاتها في الاختبار. */
+  /* مناطق أمان iOS (المصدر الحقيقي env()، وindex.html يحمل viewport-fit=cover).
+     تُعرَّف على :root لا على .aani-console-root: الورقة والنافذة تُعرضان في بوابة
+     إلى body خارج شجرة اللوحة، فلا ترث شيئاً من .aani-console-root. ضبطها على
+     :root يجعلها تصل عبر الوراثة، وكل موضع استخدام يحمل بديل env() صريحاً أيضاً
+     (فالقيمة صحيحة حتى لو لم تُورَّث). الاختبار يحاكيها بضبطها على :root. */
   --aani-admin-safe-top: env(safe-area-inset-top, 0px);
   --aani-admin-safe-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -29,9 +33,9 @@
   width: 100%;
   font-family: 'Tajawal', 'Alexandria', system-ui, sans-serif;
   padding:
-    max(var(--aani-admin-safe-top), 12px)
+    max(var(--aani-admin-safe-top, env(safe-area-inset-top, 0px)), 12px)
     max(env(safe-area-inset-right), 16px)
-    calc(max(var(--aani-admin-safe-bottom), 16px) + 16px)
+    calc(max(var(--aani-admin-safe-bottom, env(safe-area-inset-bottom, 0px)), 16px) + 16px)
     max(env(safe-area-inset-left), 16px);
   box-sizing: border-box;
   -webkit-font-smoothing: antialiased;
@@ -650,13 +654,15 @@
 .aani-console-sheet {
   width: 100%;
   max-width: 720px;
-  max-height: calc(100dvh - max(var(--aani-admin-safe-top), 12px));
+  /* 100dvh هو ارتفاع الشاشة الكامل (viewport-fit=cover)، فنطرح المنطقة الآمنة
+     العليا وحدها: الورقة تلتصق بأسفل الشاشة ويُحمى محتواها بالمسافة السفلية. */
+  max-height: calc(100dvh - max(var(--aani-admin-safe-top, env(safe-area-inset-top, 0px)), 12px));
   display: flex;
   flex-direction: column;
   background: var(--aani-admin-surface);
   border: 1px solid var(--aani-admin-border-strong);
   border-radius: 28px 28px 0 0;
-  padding-bottom: max(var(--aani-admin-safe-bottom), 12px);
+  padding-bottom: max(var(--aani-admin-safe-bottom, env(safe-area-inset-bottom, 0px)), 12px);
   animation: aaniConsoleSlideUp 0.3s cubic-bezier(0.2, 0.8, 0.3, 1) both;
 }
 
@@ -726,7 +732,7 @@
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
-  max-height: calc(100dvh - max(var(--aani-admin-safe-top), 8px));
+  max-height: calc(100dvh - max(var(--aani-admin-safe-top, env(safe-area-inset-top, 0px)), 8px));
   background: var(--aani-admin-bg);
   border: 1px solid var(--aani-admin-border);
   border-radius: var(--aani-admin-radius-container) var(--aani-admin-radius-container) 0 0;
@@ -743,7 +749,7 @@
 
 .aani-console-modal__body {
   flex: 1 1 auto;
-  padding: 0 16px max(var(--aani-admin-safe-bottom), 20px);
+  padding: 0 16px max(var(--aani-admin-safe-bottom, env(safe-area-inset-bottom, 0px)), 20px);
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;

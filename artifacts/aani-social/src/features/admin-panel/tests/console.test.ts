@@ -651,6 +651,55 @@ test('الورقة والنافذة تُعرضان في بوابة إلى body �
   assert.equal((ui.match(/event\.stopPropagation\(\)/g) ?? []).length, 2);
 });
 
+test('الخيارات الأربعة كلها تُستدعى بالمعرّفات نفسها في القائمة والحالة', () => {
+  // معرّفات القائمة هي مصدر الاختبار في Playwright أيضاً.
+  assert.deepEqual(
+    ACCOUNT_MENU_ENTRIES.map((entry) => `account-menu-${entry.id}`),
+    ['account-menu-suspend', 'account-menu-verify', 'account-menu-details', 'account-menu-delete'],
+  );
+});
+
+test('متغيرات مناطق الأمان على :root وببديل env() في كل استخدام (الورقة خارج شجرة اللوحة)', () => {
+  const css = readFileSync(new URL('../components/console/console.css', import.meta.url), 'utf8');
+
+  // التعريف على :root لا على .aani-console-root: الورقة والنافذة بوابة إلى body.
+  const rootBlock = css.match(/:root\s*\{[\s\S]*?\n\}/);
+  assert.ok(rootBlock, 'كتلة :root موجودة');
+  assert.match(rootBlock[0], /--aani-admin-safe-top:\s*env\(safe-area-inset-top, 0px\)/);
+  assert.match(rootBlock[0], /--aani-admin-safe-bottom:\s*env\(safe-area-inset-bottom, 0px\)/);
+
+  // ولا تُعرَّف داخل .aani-console-root، فلا يُعتمد عليها للوصول إلى الورقة.
+  const panelRoot = css.match(/\.aani-console-root\s*\{[\s\S]*?\n\}/);
+  assert.ok(panelRoot, 'كتلة .aani-console-root موجودة');
+  assert.doesNotMatch(panelRoot[0], /--aani-admin-safe-top:/);
+  assert.doesNotMatch(panelRoot[0], /--aani-admin-safe-bottom:/);
+
+  // كل استخدام يحمل بديلاً صريحاً: القيمة صحيحة حتى لو لم تُورَّث.
+  assert.equal(
+    (css.match(/var\(--aani-admin-safe-(top|bottom)\)/g) ?? []).length,
+    0,
+    'لا استخدام بلا بديل env()',
+  );
+  assert.equal(
+    (css.match(/var\(--aani-admin-safe-top, env\(safe-area-inset-top, 0px\)\)/g) ?? []).length,
+    3,
+    'اللوحة والورقة والنافذة',
+  );
+  assert.equal(
+    (css.match(/var\(--aani-admin-safe-bottom, env\(safe-area-inset-bottom, 0px\)\)/g) ?? []).length,
+    3,
+    'اللوحة والورقة وجسم النافذة',
+  );
+
+  // حساب الورقة: الحد الأعلى من dvh، والمسافة السفلية من المنطقة الآمنة.
+  const sheet = css.match(/\.aani-console-sheet\s*\{[\s\S]*?\n\}/);
+  assert.ok(sheet, 'كتلة الورقة موجودة');
+  assert.match(sheet[0], /max-height:\s*calc\(100dvh - max\(var\(--aani-admin-safe-top,/);
+  assert.match(sheet[0], /padding-bottom:\s*max\(var\(--aani-admin-safe-bottom,/);
+  assert.doesNotMatch(sheet[0], /max-height:\s*100vh/, 'dvh لا vh (شريط عنوان iOS)');
+});
+
+
 test('كل قسم فرعي يفتح ويغلق بنفس الخيارات، والحذف آخر خيار دائماً', () => {
   const accounts = readFileSync(
     new URL('../components/console/AccountsSection.tsx', import.meta.url),
