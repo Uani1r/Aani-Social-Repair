@@ -78,6 +78,8 @@ export function realtimeNotificationRoute(input: RealtimeNotificationInput): Not
     const storyId = referenceId || entityId;
     const ownerId = type === 'story_mention' || type === 'mention' ? actorId : userId;
     if (storyId && ownerId) return { kind: 'story', storyId, ownerId };
+    // نوع قصة بلا معرّف أو بلا صاحب: لا وجهة. لا يُفتح معرّف القصة منشوراً.
+    return { kind: 'none' };
   }
 
   // 4) التعليقات: التعليق نفسه (ومنه الإعجاب بتعليق، يحمل comment_id).
