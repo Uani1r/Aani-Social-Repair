@@ -1,3 +1,42 @@
+/* ===== الضغط على الإشعار: يُسجَّل قبل استيراد مكتبات Firebase =====
+ * توصية Firebase: سجّل `notificationclick` **قبل** `importScripts` لمكتبات
+ * firebase-messaging، وإلا قد تستبدل المكتبة المعالج المخصص فلا يُفتح المسار.
+ * الدوال المستخدمة هنا تصريحات دالة (تُرفع) وتعريفاتها في آخر الملف، فلا
+ * تعتمد على ترتيب التنفيذ.
+ * ===== */
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const target = localTarget(typeof event.notification.data?.url === 'string' ? event.notification.data.url : '/feed');
+  const notificationId = typeof event.notification.data?.notification_id === 'string'
+    ? event.notification.data.notification_id
+    : '';
+  if (notificationId) target.searchParams.set('pushNotificationId', notificationId);
+  const targetUrl = target.href;
+
+  // جسر تشخيص اختياري: يُسجّل الضغط فقط لإشعار اختباري يحمل diag_id.
+  const diagnosticId = typeof event.notification.data?.diag_id === 'string' ? event.notification.data.diag_id : '';
+  const clickedRecorded = diagnosticId
+    ? aaniDiagnosticEvent({
+      diagnosticId,
+      stage: 'notification_clicked',
+      at: Date.now(),
+      tag: typeof event.notification.tag === 'string' ? event.notification.tag : '',
+      detail: 'ضُغط الإشعار وفُتح المسار.',
+    })
+    : Promise.resolve();
+
+  event.waitUntil(Promise.all([clickedRecorded, (async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of windows) {
+      if (new URL(client.url).origin !== self.location.origin) continue;
+      await client.focus();
+      client.postMessage({ type: 'AANI_PUSH_CLICK', url: targetUrl });
+      return;
+    }
+    await self.clients.openWindow(targetUrl);
+  })()]));
+});
+
 importScripts('https://www.gstatic.com/firebasejs/13.0.0/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/13.0.0/firebase-messaging-compat.js');
 
@@ -19,6 +58,8 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
     const fallback = payload.notification || {};
     // العنوان والنص من data أولاً (يبنيها عامل الإرسال: data.title/body/url),
     // ثم payload.notification كاحتياطي. بلا هذا يظهر إشعار بعنوان افتراضي ونص فارغ.
+    // العرض هنا **وحده**: عامل الإرسال يبني حمولة data-only لتسجيلات Web Push،
+    // فلا يوجد عرض تلقائي من SDK يتكرر مع هذا العرض اليدوي.
     const title = firstText(data.title, fallback.title) || 'آني';
     const body = firstText(data.body, fallback.body);
     const target = localTarget(firstText(data.url) || '/feed');
@@ -33,11 +74,14 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
 
     // الحجز الدائم في معاملة واحدة: يعيد معرّف المحاولة، أو null إن كان
     // الحدث معروضاً أو محجوزاً الآن.
+    // وسم الذاكرة يُحجز بالوقت نفسه، فتحريره لاحقاً لا يمسّ وسم محاولة أحدث.
+    const memoryAt = Date.now();
     const attempt = await takeOncePersistent(tag);
+    // null يعني «معروض أو محجوز الآن» — لا يُستبدل أبداً بمعرّف محاولة.
     if (!attempt) return undefined;
 
     // نفس الحدث مرتين في عمر عامل الخدمة → إشعار واحد فقط (مع تحرير الحجز).
-    if (!takeOnce(tag)) {
+    if (!takeOnce(tag, memoryAt)) {
       await releasePersistentEvent(tag, attempt);
       return undefined;
     }
@@ -78,7 +122,13 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
     // وبمعرّف المحاولة نفسه فلا يؤثر مسار قديم على حجز أحدث.
     const confirmed = shown.then(
       () => confirmPersistentEvent(tag, attempt),
-      () => releasePersistentEvent(tag, attempt),
+      () => {
+        // فشل العرض: يُحرَّر الحجز الدائم **و** وسم الذاكرة، فيُعاد الحدث في
+        // التسليم التالي بدل احتجازه دقيقة كاملة في خريطة recentlyShown.
+        // التحرير بملكية المحاولة ووقتها، فلا يمسّ حجزاً أو بصمة أحدث.
+        releaseOnce(tag, memoryAt);
+        return releasePersistentEvent(tag, attempt);
+      },
     );
 
     // لا ينتهي معالج Push قبل اكتمال العرض وتأكيد الحجز، ولو بلا diag_id.
@@ -102,8 +152,8 @@ const recentlyShown = new Map();
 const RECENT_LIMIT = 20;
 const RECENT_TTL_MS = 60_000;
 
-function takeOnce(key) {
-  const now = Date.now();
+function takeOnce(key, at = Date.now()) {
+  const now = at;
   for (const [storedKey, shownAt] of recentlyShown) {
     if (now - shownAt > RECENT_TTL_MS) recentlyShown.delete(storedKey);
   }
@@ -114,6 +164,15 @@ function takeOnce(key) {
     recentlyShown.delete(oldest);
   }
   return true;
+}
+
+/**
+ * تحرير وسم الذاكرة عند فشل العرض: يُحذف فقط إن كان الوسم ما زال الوسم
+ * الذي حجزته هذه المحاولة (`at` نفسه)، فلا تُمسح بصمة حدث آخر ولا حجز محاولة
+ * أحدث حلّ محلّها.
+ */
+function releaseOnce(key, at) {
+  if (recentlyShown.get(key) === at) recentlyShown.delete(key);
 }
 
 /**
@@ -157,11 +216,16 @@ function aaniAttemptToken() {
  */
 function aaniDedupeRun(mode, work, onFail) {
   return new Promise(resolve => {
+    // نتيجة `work` تُسجَّل صريحةً: `null` نتيجة صحيحة (رفض الحجز لأن الحدث
+    // معروض أو محجوز)، وليست «لا نتيجة». لولا المؤشر لتحوّل رفض الحجز إلى
+    // قيمة fail-open (معرّف محاولة) فيُعرض الحدث مرتين.
     let stored = null;
+    let hasStoredResult = false;
     let settled = false;
     let db = null;
     const setResult = value => {
       stored = value;
+      hasStoredResult = true;
     };
     const settle = value => {
       if (settled) return;
@@ -192,7 +256,7 @@ function aaniDedupeRun(mode, work, onFail) {
           db = request.result;
           const transaction = db.transaction(AANI_DEDUPE_STORE, mode);
           // لا حسم قبل اكتمال المعاملة.
-          transaction.oncomplete = () => settle(stored === null || stored === undefined ? onFail : stored);
+          transaction.oncomplete = () => settle(hasStoredResult ? stored : onFail);
           transaction.onerror = () => settle(onFail);
           transaction.onabort = () => settle(onFail);
           work(transaction.objectStore(AANI_DEDUPE_STORE), setResult);
@@ -342,38 +406,8 @@ function localTarget(path) {
   }
 }
 
-self.addEventListener('notificationclick', event => {
-  event.notification.close();
-  const target = localTarget(typeof event.notification.data?.url === 'string' ? event.notification.data.url : '/feed');
-  const notificationId = typeof event.notification.data?.notification_id === 'string'
-    ? event.notification.data.notification_id
-    : '';
-  if (notificationId) target.searchParams.set('pushNotificationId', notificationId);
-  const targetUrl = target.href;
-
-  // جسر تشخيص اختياري: يُسجّل الضغط فقط لإشعار اختباري يحمل diag_id.
-  const diagnosticId = typeof event.notification.data?.diag_id === 'string' ? event.notification.data.diag_id : '';
-  const clickedRecorded = diagnosticId
-    ? aaniDiagnosticEvent({
-      diagnosticId,
-      stage: 'notification_clicked',
-      at: Date.now(),
-      tag: typeof event.notification.tag === 'string' ? event.notification.tag : '',
-      detail: 'ضُغط الإشعار وفُتح المسار.',
-    })
-    : Promise.resolve();
-
-  event.waitUntil(Promise.all([clickedRecorded, (async () => {
-    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const client of windows) {
-      if (new URL(client.url).origin !== self.location.origin) continue;
-      await client.focus();
-      client.postMessage({ type: 'AANI_PUSH_CLICK', url: targetUrl });
-      return;
-    }
-    await self.clients.openWindow(targetUrl);
-  })()]));
-});
+// معالج `notificationclick` مسجَّل في أعلى الملف قبل استيراد مكتبات Firebase
+// (انظر أول الملف): التسجيل هنا بعد importScripts قد يُستبدل بمعالج المكتبة.
 
 
 /* ===== Aani Notification Diagnostics (اختياري — قابل للحذف بالكامل) =====

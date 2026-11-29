@@ -7,6 +7,7 @@ import {
   createForegroundNotifier,
   foregroundDedupeKey,
   foregroundUrl,
+  releaseOnce,
   shouldAttachForegroundOnStartup,
   shouldShowForeground,
   takeOnce,
@@ -251,3 +252,51 @@ test('معرّف الحدث الحقيقي هو الأساس: حدثان من ا
   assert.notEqual(shown[0].tag, shown[1].tag, 'مفتاح كل حدث من معرّفه لا من نوعه');
 });
 
+
+
+test('حمولة ناقصة: العنوان اسم التطبيق والنص فعل عام لا يساوي العنوان', () => {
+  const notification = buildForegroundNotification({ data: {} }, { origin: ORIGIN, now: 7 });
+  assert.equal(notification.title, 'آني', 'بلا عنوان: اسم التطبيق لا «إشعار جديد من آني»');
+  assert.equal(notification.body, 'نشاط جديد على حسابك', 'نص احتياطي لا يدّعي فعلاً');
+  assert.notEqual(notification.body, notification.title, 'النص لا يساوي العنوان');
+
+  // البيانات الفعلية القادمة من الخادم لا تتغير.
+  const real = buildForegroundNotification(messagePayload(), { origin: ORIGIN, now: 8 });
+  assert.equal(real.title, 'رسالة جديدة');
+  assert.equal(real.body, 'لديك رسالة جديدة');
+});
+
+test('فشل العرض لا يحبس الحدث دقيقة كاملة', async () => {
+  const shown: ForegroundNotification[] = [];
+  let failing = true;
+  const notifier = createForegroundNotifier({
+    now: () => 1_760_000_000_000,
+    origin: () => ORIGIN,
+    state: () => ({ permission: 'granted', visibility: 'visible' }),
+    show: async notification => {
+      shown.push(notification);
+      if (failing) throw new Error('show failed');
+      return true;
+    },
+  });
+
+  assert.equal(await notifier.handle(messagePayload()), 'failed');
+  // الحدث نفسه فوراً بعد الفشل: يُعاد بدل انتظار انتهاء نافذة الذاكرة.
+  failing = false;
+  assert.equal(await notifier.handle(messagePayload()), 'shown', 'إعادة المحاولة الفورية');
+  assert.equal(shown.length, 2, 'محاولتان فعليتان');
+});
+
+test('تحرير وسم الذاكرة لا يمسّ حدثاً آخر ولا محاولة أحدث', () => {
+  const seen = new Map<string, number>();
+  assert.equal(takeOnce(seen, 'a', 100), true);
+  // محاولة أحدث حجزت المفتاح نفسه بعد انتهاء نافذة السابقة.
+  const newer = 100 + FOREGROUND_TTL_MS + 1;
+  assert.equal(takeOnce(seen, 'a', newer), true);
+  // تحرير المحاولة القديمة لا يحذف وسم الأحدث.
+  releaseOnce(seen, 'a', 100);
+  assert.equal(seen.get('a'), newer, 'وسم الأحدث باقٍ');
+  // تحرير المالك نفسه يحذف الوسم، فيُعاد الحدث فوراً.
+  releaseOnce(seen, 'a', newer);
+  assert.equal(seen.has('a'), false, 'وسم المحاولة المالكة يُحذف');
+});

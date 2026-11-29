@@ -32,6 +32,12 @@ export type DeviceTokenRow = {
   token: string;
   platform: string;
   provider: string;
+  /**
+   * وسائط التسجيل كما كتبها العميل (`aani-social`، surface). تُقرأ لتحديد نوع
+   * التسجيل فقط، ولا تُسجَّل ولا تُرسل. غيابها يعني Web Push للتسجيلات fcm،
+   * لأن هذا العميل لا يسجّل FCM أصلياً (لا @capacitor/push-notifications).
+   */
+  metadata?: Record<string, unknown>;
 };
 
 export type DeliveryRow = {
@@ -94,6 +100,12 @@ export interface PushOutboxDeps {
    * غيابه أو فشله يعني نسخة عامة بلا اسم، لا إفشال المهمة.
    */
   loadActor?: (actorId: string) => Promise<ActorProfile | null>;
+
+  /**
+   * نطاقات تخزين الوسائط الموثوقة لصورة صاحب الحدث (R2/CDN). بلا قائمة لا
+   * تُرسل أي صورة، فالحقل `data.actor_avatar` يغيب ويُعرض الحرف الأول.
+   */
+  avatarHosts?: readonly string[];
 
   send: (device: DeviceTokenRow, message: Record<string, unknown>) => Promise<SendOutcome>;
   completeDelivery: (completion: DeliveryCompletion) => Promise<void>;
@@ -236,10 +248,64 @@ export function notificationDestination(task: OutboxTask): string {
 }
 
 /**
- * حمولة FCM: معرّفات وحقول عرض فقط، بلا أي نص رسالة أو وسائط.
+ * هل هذا التسجيل Web Push (عامل الخدمة هو من يعرض الإشعار)؟
+ *
+ *   * `apns` / `pushkit` تسجيل أصلي: نظام التشغيل هو من يعرض.
+ *   * `fcm` مع `metadata.surface = 'native'` تسجيل أصلي أيضاً (تطبيق أصلي).
+ *   * كل `fcm` آخر هو Web Push: هذا العميل لا يسجّل FCM أصلياً (لا حزمة
+ *     `@capacitor/push-notifications`)، وتُسجَّل الرموز عبر Firebase JS SDK
+ *     مع `metadata.surface = 'web'`، والعرض في `firebase-messaging-sw.js`.
+ */
+export function isWebPushRegistration(
+  device: Pick<DeviceTokenRow, 'provider' | 'metadata'>,
+): boolean {
+  if (safeText(device.provider).toLowerCase() !== 'fcm') return false;
+  const metadata = device.metadata && typeof device.metadata === 'object' ? device.metadata : {};
+  return safeText((metadata as Record<string, unknown>).surface).toLowerCase() !== 'native';
+}
+
+/**
+ * صورة صاحب الحدث: تُرسل فقط إذا كانت **https** على نطاق تخزين موثوق
+ * (`avatarHosts` من بيئة العامل)، وإلا تُهمل ويُعرض الحرف الأول في الواجهة.
+ * لا تُوسَّع أي قراءة من العميل من أجل الصورة، ولا تُرسل صورة من نطاق مجهول.
+ */
+export function trustedAvatarUrl(raw: string, hosts: readonly string[] = []): string {
+  const value = safeText(raw);
+  if (!value || !/^https:\/\//i.test(value)) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return '';
+  }
+  if (parsed.protocol !== 'https:') return '';
+  if (parsed.username || parsed.password) return '';
+  const allowed = hosts
+    .map(host => safeText(host).toLowerCase())
+    .filter(host => host.length > 0);
+  if (allowed.length === 0) return '';
+  const hostname = parsed.hostname.toLowerCase();
+  const trusted = allowed.some(host => hostname === host || hostname.endsWith(`.${host}`));
+  return trusted ? value : '';
+}
+
+/** حمولة FCM: معرّفات وحقول عرض فقط، بلا أي نص رسالة أو وسائط. */
+export type FcmMessageOptions = {
+  /** نطاقات تخزين الوسائط الموثوقة؛ بلا قائمة لا تُرسل صورة. */
+  avatarHosts?: readonly string[];
+};
+
+/**
+ * حمولة FCM لكل جهاز حسب نوع تسجيله:
+ *
+ *   * **Web Push**: حمولة `data-only` بلا `notification` علوي. Firebase تعرض
+ *     رسالة فيها `notification` تلقائياً حتى مع `onBackgroundMessage`، فوجودها
+ *     مع العرض اليدوي في عامل الخدمة يعني إشعارين للحدث نفسه. فالعامل هو
+ *     المسار الوحيد للعرض.
+ *   * **تسجيل أصلي**: يبقى `notification` لأن نظام التشغيل هو من يعرضه.
  *
  * هوية الإشعار: عنوان = اسم صاحب الحدث (من الخادم)، ونص = الفعل الحقيقي.
- * تُستخدم صورة صاحب الحدث في `data.actor_avatar` (يعرضها عامل الخدمة صورةً
+ * صورة صاحب الحدث تذهب في `data.actor_avatar` (يعرضها عامل الخدمة صورةً
  * كبيرة)، وشعار آني الرسمي هو أيقونة الإشعار في كل الحالات — ولا تُستعمل صورة
  * الشخص في موضع أيقونة التطبيق/شريط الحالة.
  */
@@ -247,19 +313,20 @@ export function buildFcmMessage(
   task: OutboxTask,
   device: DeviceTokenRow,
   actor?: ActorProfile | null,
+  options: FcmMessageOptions = {},
 ): Record<string, unknown> {
   const payload = task.payload && typeof task.payload === 'object' ? task.payload : {};
   const eventType = safeText(task.event_type);
   const actorId = safeText(actor?.id) || actorIdForTask(task);
   const actorName = actorDisplayName(actor);
-  const actorAvatar = safeText(actor?.avatarUrl);
+  const actorAvatar = trustedAvatarUrl(actor?.avatarUrl || '', options.avatarHosts);
   const data: Record<string, string> = {
     event_type: eventType,
     platform: safeText(device.platform),
   };
 
-  let title = 'إشعار جديد';
-  let body = 'لديك إشعار جديد.';
+  let title = APP_NAME;
+  let body = UNKNOWN_ACTION;
 
   if (eventType === 'message') {
     data.type = 'message';
@@ -278,11 +345,18 @@ export function buildFcmMessage(
     body = 'اتصل بك';
   } else {
     const type = safeText(payload.type);
+    // إعجاب التعليق حدث مستقل في notifications: النوع `like` مع `comment_id`
+    // غير فارغ ونصّه «أعجب بتعليقك». يُمرَّر معرّف التعليق في الحمولة، فتتطابق
+    // الصياغة والوجهة بين Push والبطاقة داخل التطبيق.
+    const commentId = safeText(payload.comment_id);
     data.type = type || 'notification';
     data.notification_id = safeText(payload.notification_id);
     data.reference_id = safeText(payload.reference_id);
+    if (commentId) data.comment_id = commentId;
     title = actorName || APP_NAME;
-    body = ACTOR_ACTIONS[type] || UNKNOWN_ACTION;
+    body = type === 'like' && commentId
+      ? 'أعجب بتعليقك'
+      : (ACTOR_ACTIONS[type] || UNKNOWN_ACTION);
   }
 
   // معرّف الحدث الثابت: أساس الوسم ومنع التكرار في الواجهة وعامل الخدمة.
@@ -300,13 +374,16 @@ export function buildFcmMessage(
   data.body = body;
   data.url = notificationDestination(task);
 
-  return {
+  const message: Record<string, unknown> = {
     token: device.token,
-    notification: { title, body },
     data,
     android: { priority: 'high' },
     webpush: { headers: { Urgency: eventType === 'call' ? 'high' : 'normal' } },
   };
+  // عرض واحد لكل حدث: Web Push يستقبل data-only فيعرضه عامل الخدمة وحده،
+  // والتسجيلات الأصلية تحتفظ بحمولة notification لأن نظامها هو من يعرضها.
+  if (!isWebPushRegistration(device)) message.notification = { title, body };
+  return message;
 }
 
 /** تصنيف رد FCM: نجاح، رمز غير صالح، أو فشل قابل لإعادة المحاولة. */
@@ -432,7 +509,7 @@ export async function runPushOutboxBatch(
 
       let outcome: SendOutcome;
       try {
-        outcome = await deps.send(device, buildFcmMessage(task, device, actor));
+        outcome = await deps.send(device, buildFcmMessage(task, device, actor, { avatarHosts: deps.avatarHosts }));
       } catch {
         outcome = { ok: false, status: 0, retryable: true, error: 'transport' };
       }

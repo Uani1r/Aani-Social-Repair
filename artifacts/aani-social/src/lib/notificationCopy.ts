@@ -48,6 +48,9 @@ export function notificationActionFor(
     if (normalized === 'like' || normalized === 'post_like') return NOTIFICATION_ACTIONS.story_like;
     if (normalized === 'reply') return NOTIFICATION_ACTIONS.story_reply;
   }
+  // إعجاب التعليق حدث مستقل في notifications: النوع `like` مع `comment_id`
+  // غير فارغ. نصه هنا مطابق لنص Push بعد تمرير `comment_id` في حمولة Outbox
+  // (20270316000000_push_outbox_comment_like.sql، غير مطبَّق بعد).
   if (normalized === 'like' && options.hasComment === true) return 'أعجب بتعليقك';
 
   return NOTIFICATION_ACTIONS[normalized] || 'نشاط جديد على حسابك';

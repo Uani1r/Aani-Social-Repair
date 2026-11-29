@@ -46,7 +46,12 @@ export type ForegroundOutcome =
   | 'skipped-duplicate'
   | 'failed';
 
-const DEFAULT_TITLE = 'إشعار جديد من آني';
+/**
+ * الاحتياطي عند حمولة ناقصة: العنوان اسم التطبيق وحده (لا «إشعار جديد من
+ * آني»)، والنص فعل عام لا يساوي العنوان ولا ينسب فعلاً لشخص.
+ */
+const DEFAULT_TITLE = 'آني';
+const DEFAULT_BODY = 'نشاط جديد على حسابك';
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -112,7 +117,7 @@ export function buildForegroundNotification(
   const data = payload?.data || {};
   const fallback = payload?.notification || {};
   const title = text(data.title) || text(fallback.title) || DEFAULT_TITLE;
-  const body = text(data.body) || text(fallback.body) || title;
+  const body = text(data.body) || text(fallback.body) || DEFAULT_BODY;
   // صورة صاحب الحدث تُضاف فقط عند وجودها: بلا صورة يبقى شعار آني هو الهوية،
   // ولا يُضاف حقل `image` فارغ إلى الإشعار.
   const image = text(data.actor_avatar);
@@ -145,6 +150,14 @@ export function takeOnce(
     seen.delete(oldest);
   }
   return true;
+}
+
+/**
+ * تحرير وسم الذاكرة عند فشل العرض: يُحذف فقط إن كان الوسم هو الذي حجزته هذه
+ * المحاولة (`at` نفسه)، فلا يُمسح وسم حدث آخر ولا حجز محاولة أحدث حلّ محلّه.
+ */
+export function releaseOnce(seen: Map<string, number>, key: string, at: number): void {
+  if (seen.get(key) === at) seen.delete(key);
 }
 
 export type ForegroundGuard = {
@@ -204,9 +217,15 @@ export function createForegroundNotifier(deps: ForegroundDeps) {
           if (deps.guard && attempt) await deps.guard.confirm(notification.tag, attempt);
           return 'shown';
         }
+        // فشل العرض: يُحرَّر الحجز الدائم ووسم الذاكرة معاً، فيُعاد الحدث في
+        // الحدث التالي بدل احتجازه دقيقة كاملة في الخريطة.
+        releaseOnce(seen, notification.tag, now);
         if (deps.guard && attempt) await deps.guard.release(notification.tag, attempt);
         return 'failed';
       } catch {
+        // فشل العرض: يُحرَّر الحجز الدائم ووسم الذاكرة معاً، فيُعاد الحدث في
+        // الحدث التالي بدل احتجازه دقيقة كاملة في الخريطة.
+        releaseOnce(seen, notification.tag, now);
         if (deps.guard && attempt) await deps.guard.release(notification.tag, attempt);
         return 'failed';
       }

@@ -1,19 +1,22 @@
-// اختبار Deno لسلوك حجز الإشعار في عامل الخدمة: الوعد لا يُحسم قبل اكتمال
-// معاملة IndexedDB، وفشل المعاملة لا يسجّل حجزاً مؤكداً (fail-open).
+// اختبار Deno لسلوك حجز الإشعار في عامل الخدمة:
+//   * الوعد لا يُحسم قبل اكتمال معاملة IndexedDB، ولا يُعرض شيء قبلها.
+//   * رفض الحجز (الحدث معروض أو محجوز) يعيد null ولا يُستبدل بمعرّف محاولة.
+//   * الحجز المخزَّن — لا خريطة الذاكرة — هو ما يمنع عرضاً ثانياً، ولهذا
+//     يُنشأ في الاختبار **سياق عامل خدمة ثانٍ** بقاعدة البيانات نفسها وذاكرة
+//     recentlyShown جديدة تماماً.
+//   * فشل المعاملة لا يسجّل بصمة، وفشل showNotification يحرّر الحجز فوراً.
+//   * محاولة قديمة لا تؤكد حجزاً أحدث حلّ محلّها.
 //
 // يُشغَّل بلا متصفح وبلا شبكة: يُقرأ ملف العامل ويُنفَّذ في نطاق وهمي مع
-// IndexedDB مزيفة نتحكم في اكتمال معاملاتها. لا مشروع Supabase ولا Firebase.
+// IndexedDB مزيفة نتحكم في اكتمال معاملاتها، وساعة وهمية (`Date`) لاختبار
+// انتهاء صلاحية الحجز. لا مشروع Supabase ولا Firebase.
 
 type FakeRecord = { key: string; at: number; state: string; token?: string };
 
-function assert(condition: unknown, message: string): asserts condition {
+/** تحقق عادي: `void` لا `asserts`، فلا يضغط TypeScript نوع القيمة بعد الفحص. */
+function assert(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
 }
-
-type FakeTransaction = {
-  complete: () => void;
-  abort: () => void;
-};
 
 type FakeRequest = {
   result?: unknown;
@@ -21,13 +24,19 @@ type FakeRequest = {
   onerror: ((event: unknown) => void) | null;
 };
 
+type FakeTransaction = {
+  complete: () => void;
+  abort: () => void;
+};
+
 const later = (work: () => void): void => {
   queueMicrotask(work);
 };
 
+/** IndexedDB مزيفة: معاملات مؤجلة نكملها أو نفشلها من الاختبار. */
 function createFakeIdb() {
   const base = new Map<string, FakeRecord>();
-  const transactions: FakeTransaction[] = [];
+  const pending: FakeTransaction[] = [];
 
   const request = (): FakeRequest => ({ onsuccess: null, onerror: null });
 
@@ -106,7 +115,7 @@ function createFakeIdb() {
             },
           }),
         };
-        transactions.push(transaction);
+        pending.push(transaction);
         return transaction;
       },
     };
@@ -120,33 +129,68 @@ function createFakeIdb() {
   return {
     indexedDB: { open },
     base,
-    transactions,
-    completeAll() {
-      transactions.splice(0).forEach(transaction => transaction.complete());
+    pending,
+    /** يكمل أول معاملة معلّقة؛ يعيد false إن لم تبق معاملة. */
+    completeNext(): boolean {
+      const transaction = pending.shift();
+      if (!transaction) return false;
+      transaction.complete();
+      return true;
     },
-    failAll() {
-      transactions.splice(0).forEach(transaction => transaction.abort());
+    completeAll(): void {
+      pending.splice(0).forEach(transaction => transaction.complete());
+    },
+    failAll(): void {
+      pending.splice(0).forEach(transaction => transaction.abort());
     },
   };
 }
 
-async function loadWorker() {
+type FakeIdb = ReturnType<typeof createFakeIdb>;
+
+type WorkerOptions = {
+  /** عرض الإشعار: افتراضياً ينجح فوراً. */
+  show?: () => Promise<void>;
+  /** ساعة العامل (`Date.now` بديلاً) لاختبار مهل الحجز. */
+  now?: () => number;
+};
+
+type ServiceWorkerContext = {
+  handler: (payload: unknown) => Promise<unknown>;
+  shown: string[];
+  listeners: string[];
+  idb: FakeIdb;
+};
+
+/**
+ * ينفّذ ملف العامل في نطاق وهمي. كل نداء = **سياق عامل خدمة جديد**: خريطة
+ * recentlyShown جديدة و`self` جديد، وقاعدة IndexedDB التي تمرَّر (مشتركة إن
+ * أردنا اختبار البصمة الدائمة عبر سياقين).
+ */
+async function loadWorker(
+  shared: FakeIdb = createFakeIdb(),
+  options: WorkerOptions = {},
+): Promise<ServiceWorkerContext> {
   const source = await Deno.readTextFile(
     new URL("../../../public/firebase-messaging-sw.js", import.meta.url),
   );
-  const fake = createFakeIdb();
   const shown: string[] = [];
+  const listeners: string[] = [];
   let handler: ((payload: unknown) => Promise<unknown>) | null = null;
+  const show = options.show ?? (() => Promise.resolve());
+  const clock = options.now ?? (() => Date.now());
 
   const selfStub = {
     location: { href: "https://aani.test/firebase-messaging-sw.js" },
     registration: {
       showNotification: (title: string) => {
         shown.push(title);
-        return Promise.resolve();
+        return show();
       },
     },
-    addEventListener: () => undefined,
+    addEventListener: (type: string) => {
+      listeners.push(type);
+    },
     clients: { matchAll: async () => [], openWindow: async () => undefined },
   };
 
@@ -159,18 +203,25 @@ async function loadWorker() {
     }),
   };
 
+  // `Date` وسيط يظلّل الساعة العامة داخل العامل وحده، فلا يتأثر Deno.
   const factory = new Function(
     "self",
     "importScripts",
     "firebase",
     "indexedDB",
     "console",
+    "Date",
     source,
   );
-  factory(selfStub, () => undefined, firebaseStub, fake.indexedDB, console);
+  factory(selfStub, () => undefined, firebaseStub, shared.indexedDB, console, { now: () => clock() });
 
   assert(handler !== null, "the worker registers an onBackgroundMessage handler");
-  return { ...fake, shown, handler: handler as (payload: unknown) => Promise<unknown> };
+  return {
+    handler: handler as (payload: unknown) => Promise<unknown>,
+    shown,
+    listeners,
+    idb: shared,
+  };
 }
 
 const payload = {
@@ -182,9 +233,38 @@ const payload = {
   },
 };
 
+const KEY = "aani-event-1";
+
 const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
-Deno.test("الوعد لا يُحسم قبل اكتمال معاملة الحجز", async () => {
+/** يكمل المعاملات المعلّقة ثم يترك الطلبات تُنفَّذ، حتى لا يبقى شيء معلّقاً. */
+async function flush(idb: FakeIdb): Promise<void> {
+  for (let round = 0; round < 8; round += 1) {
+    idb.completeAll();
+    await wait(5);
+    if (idb.pending.length === 0) return;
+  }
+}
+
+/** يسلّم الحدث للعامل ويكمل معاملاته حتى ينتهي الوعد. */
+async function deliver(
+  worker: ServiceWorkerContext,
+  event: unknown = payload,
+  mode: "complete" | "fail" = "complete",
+): Promise<void> {
+  const handled = worker.handler(event);
+  const timer = setInterval(() => {
+    if (mode === "complete") worker.idb.completeAll();
+    else worker.idb.failAll();
+  }, 0);
+  try {
+    await handled;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+Deno.test("الوعد لا يُحسم قبل اكتمال معاملة الحجز ولا عرض قبلها", async () => {
   const worker = await loadWorker();
   let settled = false;
   const handled = worker.handler(payload).then(value => {
@@ -196,8 +276,7 @@ Deno.test("الوعد لا يُحسم قبل اكتمال معاملة الحج�
   assert(settled === false, "the handler must not resolve before the claim transaction completes");
   assert(worker.shown.length === 0, "no notification may be shown before the claim commits");
 
-  // نكمل معاملات الحجز ثم التأكيد.
-  const timer = setInterval(() => worker.completeAll(), 0);
+  const timer = setInterval(() => worker.idb.completeAll(), 0);
   try {
     await handled;
   } finally {
@@ -206,41 +285,100 @@ Deno.test("الوعد لا يُحسم قبل اكتمال معاملة الحج�
 
   assert(settled === true, "the handler resolves once the transactions complete");
   assert(worker.shown.length === 1, "one notification after the claim and confirmation commit");
-  assert(worker.base.get("aani-event-1")?.state === "shown", "the claim is confirmed only after the display");
+  assert(worker.idb.base.get(KEY)?.state === "shown", "the claim is confirmed only after the display");
 
-  // الحدث نفسه مرة أخرى: لا عرض ثانٍ.
-  const second = worker.handler(payload);
-  const timer2 = setInterval(() => worker.completeAll(), 0);
-  try {
-    await second;
-  } finally {
-    clearInterval(timer2);
-  }
-  assert(worker.shown.length === 1, "a committed claim blocks a second display");
+  // الحدث نفسه مرة أخرى في السياق نفسه: لا عرض ثانٍ.
+  await deliver(worker);
+  assert(worker.shown.length === 1, "a committed claim blocks a second display in the same worker");
 });
 
-Deno.test("فشل المعاملة لا يسجّل حجزاً مؤكداً ويسمح بإعادة العرض", async () => {
-  const worker = await loadWorker();
-  const handled = worker.handler(payload);
-  const timer = setInterval(() => worker.failAll(), 0);
-  try {
-    await handled;
-  } finally {
-    clearInterval(timer);
-  }
+Deno.test("الحجز المعروض يمنع سياق عامل جديد بلا ذاكرة مشتركة", async () => {
+  const shared = createFakeIdb();
+  const first = await loadWorker(shared);
+  await deliver(first);
+  assert(first.shown.length === 1, "the first context shows the event once");
+  assert(shared.base.get(KEY)?.state === "shown", "the confirmed claim is stored in the shared database");
 
-  assert(worker.shown.length === 1, "a failed claim still shows once (fail-open)");
+  // سياق عامل خدمة ثانٍ: recentlyShown فارغة تماماً، وقاعدة البيانات نفسها.
+  const second = await loadWorker(shared);
+  await deliver(second);
   assert(
-    worker.base.get("aani-event-1") === undefined,
-    "a failed transaction records nothing, so no confirmed claim exists",
+    second.shown.length === 0,
+    "the persistent claim — not the memory map — blocks the second context",
   );
+  assert(shared.base.get(KEY)?.state === "shown", "a duplicate does not touch the confirmed claim");
+});
 
-  const second = worker.handler(payload);
-  const timer2 = setInterval(() => worker.failAll(), 0);
-  try {
-    await second;
-  } finally {
-    clearInterval(timer2);
-  }
-  assert(worker.shown.length === 2, "nothing was committed, so the event is delivered again");
+Deno.test("فشل معاملة الحجز لا يسجّل بصمة ويسمح لسياق جديد بإعادة العرض", async () => {
+  const shared = createFakeIdb();
+  const first = await loadWorker(shared);
+  await deliver(first, payload, "fail");
+  assert(first.shown.length === 1, "a failed claim still shows once (fail-open)");
+  assert(shared.base.get(KEY) === undefined, "a failed transaction records nothing");
+
+  const second = await loadWorker(shared);
+  await deliver(second);
+  assert(second.shown.length === 1, "a new context delivers the event again");
+});
+
+Deno.test("فشل العرض يحرّر الحجز فوراً بدل احتجازه دقيقة كاملة", async () => {
+  const shared = createFakeIdb();
+  let failing = true;
+  const worker = await loadWorker(shared, {
+    show: () => (failing ? Promise.reject(new Error("show failed")) : Promise.resolve()),
+  });
+
+  await deliver(worker).catch(() => undefined);
+  await flush(shared);
+  assert(worker.shown.length === 1, "the display was attempted once");
+  assert(shared.base.get(KEY) === undefined, "the claim is released after a failed display");
+
+  // نفس السياق: الذاكرة (60 ثانية) يجب ألا تحجب إعادة المحاولة.
+  failing = false;
+  await deliver(worker);
+  assert(worker.shown.length === 2, "the retry is immediate, not after the 60s memory window");
+  assert(shared.base.get(KEY)?.state === "shown", "the successful retry confirms the claim");
+});
+
+Deno.test("محاولة قديمة لا تؤكد حجزاً أحدث حلّ محلّها", async () => {
+  const shared = createFakeIdb();
+  let clock = 1_000_000;
+  let releaseFirstShow: () => void = () => undefined;
+  const firstShow = new Promise<void>(resolve => {
+    releaseFirstShow = resolve;
+  });
+
+  // 1) المحاولة الأولى تحجز بنجاح، وعرضها ما زال معلّقاً (بلا تأكيد بعد).
+  const first = await loadWorker(shared, { now: () => clock, show: () => firstShow });
+  const firstHandled = first.handler(payload);
+  await wait(5);
+  assert(shared.completeNext(), "the first claim transaction exists");
+  await wait(5);
+  assert(first.shown.length === 1, "the first attempt displays once");
+  assert(shared.base.get(KEY)?.state === "claim", "the first claim is stored, not confirmed");
+
+  // 2) بعد انتهاء مهلة الحجز (30 ثانية) يحجز سياق جديد المفتاح نفسه ويؤكد.
+  clock += 31_000;
+  const second = await loadWorker(shared, { now: () => clock });
+  const secondHandled = second.handler(payload);
+  await wait(5);
+  await flush(shared);
+  assert(shared.base.get(KEY)?.state === "shown", "the newer attempt confirms the claim");
+  const confirmedAt = shared.base.get(KEY)?.at;
+
+  // 3) تأكيد المحاولة القديمة يصل متأخراً: لا يكتب فوق الحجز الأحدث.
+  releaseFirstShow();
+  clock += 5_000;
+  await flush(shared);
+  const afterStale = shared.base.get(KEY);
+  assert(afterStale?.state === "shown", "the stale attempt does not remove the newer claim");
+  assert(afterStale?.at === confirmedAt, "the stale attempt does not overwrite the newer record");
+
+  await Promise.all([firstHandled.catch(() => undefined), secondHandled.catch(() => undefined)]);
+});
+
+Deno.test("معالج الضغط يُسجَّل قبل استيراد مكتبات Firebase", async () => {
+  const worker = await loadWorker();
+  assert(worker.listeners[0] === "notificationclick", "notificationclick is registered first");
+  assert(worker.listeners.includes("message"), "the diagnostics message listener is still registered");
 });

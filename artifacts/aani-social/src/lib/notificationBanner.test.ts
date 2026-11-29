@@ -5,8 +5,12 @@ import {
   BANNER_LIMIT,
   BANNER_TTL_MS,
   bannerInitial,
+  bannerItems,
   mergeBannerItems,
+  openNotificationBanner,
   pruneBannerItems,
+  resetNotificationBanners,
+  showNotificationBanner,
   type BannerItem,
 } from './notificationBanner';
 
@@ -90,4 +94,36 @@ test('الحرف الأول لأيقونة الاسم', () => {
   assert.equal(bannerInitial('محمد'), 'م');
   assert.equal(bannerInitial('  سارة '), 'س');
   assert.equal(bannerInitial(''), 'آ', 'بلا اسم: حرف واضح لا فراغ');
+});
+
+
+test('تبديل الحساب يمسح بطاقات الحساب السابق ومؤشرات ضغطها', () => {
+  resetNotificationBanners();
+  let opened = '';
+
+  showNotificationBanner(
+    { id: 'n-1', actorId: 'actor-1', actorName: 'محمد', body: 'أعجب بمنشورك', createdAt: 1_000 },
+    () => { opened = 'actor-1'; },
+  );
+  assert.equal(bannerItems().length, 1, 'بطاقة الحساب الأول');
+
+  // مفتاح الحساب تغيّر (خروج أو دخول حساب آخر): يُمسح المخزن كاملاً.
+  resetNotificationBanners();
+  assert.equal(bannerItems().length, 0, 'لا بطاقة لحساب سابق');
+
+  // الضغط على معرّف الحساب السابق بعد المسح لا ينفّذ وجهته.
+  openNotificationBanner('n-1');
+  assert.equal(opened, '', 'لا فتح بوجهة الحساب السابق');
+
+  // بطاقة الحساب الجديد تُعرض وحدها، ولا تُجمع مع بطاقة الحساب السابق.
+  showNotificationBanner(
+    { id: 'n-2', actorId: 'actor-2', actorName: 'سارة', body: 'بدأ بمتابعتك', createdAt: 2_000 },
+    () => { opened = 'actor-2'; },
+  );
+  assert.equal(bannerItems().length, 1, 'بطاقة واحدة للحساب الجديد');
+  assert.equal(bannerItems()[0].actorId, 'actor-2', 'هوية الحساب الجديد');
+  openNotificationBanner('n-2');
+  assert.equal(opened, 'actor-2', 'وجهة الحساب الجديد');
+
+  resetNotificationBanners();
 });

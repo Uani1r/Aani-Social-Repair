@@ -31,6 +31,7 @@ import useAppSession from '@/hooks/useAppSession';
 import useMfaGate from '@/hooks/useMfaGate';
 import MfaChallengePage from '@/pages/MfaChallengePage';
 import { attachForegroundNotificationsOnStartup } from '@/lib/pushNotifications';
+import { resetNotificationBanners } from '@/lib/notificationBanner';
 import { useModalBodyScrollLock } from '@/hooks/useModalBodyScrollLock';
 import { useInteractionRealtime } from '@/lib/interactions';
 import type { StoryRow as StoryDmCardStory } from '@/components/StoryDmCard';
@@ -136,6 +137,13 @@ function App() {
   }, [signOut]);
   const { setTheme, resolvedTheme } = useTheme();
   useInteractionRealtime(user?.id);
+
+  // تبديل الحساب أو تسجيل الخروج: تُمسح بطاقات الإشعار ومؤقتاتها ومؤشرات
+  // الضغط، فلا تظهر بطاقة حساب سابق لحساب جديد. المتجر عالمي (خارج مكوّن)،
+  // فالمسح مطلوب صراحةً عند تغيّر المعرّف.
+  useEffect(() => {
+    resetNotificationBanners();
+  }, [user?.id]);
   // فرض التحقق بخطوتين: لا يُعرض التطبيق ولا محتواه قبل aal2 لمن فعّلها،
   // أياً كانت طريقة الدخول (بريد، اسم مستخدم، هاتف، Google أو Apple).
   const mfaGate = useMfaGate(user?.id);
