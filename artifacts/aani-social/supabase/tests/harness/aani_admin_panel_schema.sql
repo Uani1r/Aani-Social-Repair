@@ -49,8 +49,29 @@ create table if not exists public.profiles (
   is_private boolean not null default false,
   is_nearby_visible boolean not null default true,
   is_deactivated boolean not null default false,
+  created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.profiles enable row level security;
+
+-- صلاحيات إنتاجية واسعة قبل الترحيل: يثبت الاختبار أن الترحيل يسحب UPDATE
+-- على مستوى الجدول من anon وauthenticated، ثم يمنح أعمدة محددة لـauthenticated.
+grant select, insert, update, delete on public.profiles to anon, authenticated;
+
+drop policy if exists profiles_panel_read on public.profiles;
+create policy profiles_panel_read on public.profiles
+  for select to authenticated using (true);
+
+drop policy if exists profiles_panel_insert on public.profiles;
+create policy profiles_panel_insert on public.profiles
+  for insert to authenticated with check (id = (select auth.uid()));
+
+drop policy if exists profiles_panel_update on public.profiles;
+create policy profiles_panel_update on public.profiles
+  for update to authenticated
+  using (id = (select auth.uid()))
+  with check (id = (select auth.uid()));
 
 alter table public.profiles enable row level security;
 grant select on public.profiles to authenticated;

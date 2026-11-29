@@ -68,9 +68,14 @@ begin
 end
 $$;
 
--- لا كتابة من العميل: يُسحب منح UPDATE على مستوى الجدول (ATABLE) ويعاد منح
--- الأعمدة السابقة نفسها بلا is_verified. لا يعتمد على شكل القائمة الحالية:
--- تُملأ من الكتالوج وتُستثنى الأعمدة المحرّمة.
+-- لا كتابة من العميل على أي عمود محمي:
+--   1) يُسحب منح UPDATE على مستوى الجدول من anon وauthenticated معاً.
+--   2) يُعاد منح UPDATE لأعمدة الملف المسموح بها لـauthenticated وحدها،
+--      باستثناء is_verified وis_deactivated والمعرّف وأعمدة الوقت.
+--   3) anon لا يُمنح أي UPDATE على الإطلاق.
+-- لا يعتمد على شكل قائمة الأعمدة الحالية: تُقرأ من الكتالوج وتُستثنى المحرّمة.
+revoke update on table public.profiles from anon, authenticated;
+
 do $$
 declare
   v_columns text;
@@ -84,19 +89,23 @@ begin
     and a.attname not in ('is_verified', 'is_deactivated', 'id', 'created_at', 'updated_at');
 
   if v_columns is not null then
-    execute 'revoke update on public.profiles from authenticated';
     execute format('grant update (%s) on public.profiles to authenticated', v_columns);
   end if;
 end
 $$;
 
-revoke update (is_verified) on table public.profiles from authenticated, anon;
+revoke update (is_verified, is_deactivated, id, created_at, updated_at)
+  on table public.profiles from anon, authenticated;
 
--- حارس أخير: أي جلسة عميل تحاول تغيير العمود تُرفض حتى لو مُنح العمود لاحقاً.
+-- حارس العمود: SECURITY INVOKER صراحةً.
+-- المهم: دور المستدعي الفعلي هو ما يُفحص. في دالة definer يصبح current_user
+-- مالك الدالة (postgres) فيمرّ الفحص دائماً — لذلك لا يجوز أن تكون definer.
+-- مع INVOKER: تحديث مباشر من العميل يرى current_user = authenticated فيُرفض،
+-- بينما استدعاء RPC إداري (security definer خاصته) يرى current_user = postgres.
 create or replace function public.aani_guard_verified_flag()
 returns trigger
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $$
 declare
