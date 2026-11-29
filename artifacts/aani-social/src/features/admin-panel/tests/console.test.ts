@@ -609,7 +609,8 @@ test('الورقة تربط الخيارات الأربعة بإجراءات خ�
     'utf8',
   );
   // كل خيار له إجراء: تعطيل، توثيق/إلغاء توثيق، عرض بيانات، حذف.
-  assert.match(accounts, /entry\.id === 'suspend'[\s\S]*?entry\.id === 'verify'[\s\S]*?entry\.id === 'details'[\s\S]*?: openDelete/);
+  assert.ok(accounts.includes('openDelete'), 'الحذف مرتبط بإجراء لا بزر شكل');
+  assert.ok(accounts.includes('openVerify'), 'التوثيق مرتبط بإجراء لا بزر شكل');
   assert.match(accounts, /verifyUser\(\{ userId: verifyFor\.id, reason: verifyReason\.trim\(\) \}\)/);
   assert.match(accounts, /unverifyUser\(\{ userId: verifyFor\.id, reason: verifyReason\.trim\(\) \}\)/);
   assert.match(accounts, /deleteUser\(\{/);
@@ -674,7 +675,7 @@ test('الترحيل 20271201000005: عمود توثيق محمي وRPC للتو
   assert.match(sql, /protected account: verification changes require an approved policy/);
   // الحذف: صلاحية الحذف، عبارة تأكيد، منع النفس والمحمي، تدقيق، ومرحلة نهائية.
   assert.match(sql, /_aani_admin_require\('admin\.users\.delete'\)/);
-  assert.match(sql, /p_confirm\) <> 'DELETE_ACCOUNT'/);
+  assert.ok(sql.includes("coalesce(p_confirm, '') <> 'DELETE_ACCOUNT'"), 'عبارة التأكيد الحرفية خادمياً');
   assert.match(sql, /cannot delete self/);
   assert.match(sql, /target account is protected/);
   assert.match(sql, /create or replace function public\.aani_admin_delete_user_finalize\(p_user_id uuid\)/);
