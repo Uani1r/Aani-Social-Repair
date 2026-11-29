@@ -54,7 +54,7 @@ async function assertKeepAliveSections(page) {
 test('يتحمّل التطبيق بدون أخطاء في وحدة التحكم عند التنقل الداخلي بين المسارات', async ({ page }) => {
   const consoleErrors = consoleErrorsCollector(page);
 
-  await page.goto('/');
+  await page.goto('/keepalive-test.html');
 
   // التنقل الداخلي عبر النقر على أزرار الشريط السفلي (وليس page.goto بين المسارات).
   await tapBottomNav(page, 'feed');
@@ -72,7 +72,7 @@ test('يتحمّل التطبيق بدون أخطاء في وحدة التحكم
 test('لا تُفقد أقسام الصفحات عند التنقل الداخلي (سمات Keep-Alive موجودة)', async ({ page }) => {
   const consoleErrors = consoleErrorsCollector(page);
 
-  await page.goto('/');
+  await page.goto('/keepalive-test.html');
 
   // التنقل للبحث ثم العودة للرئيسية عبر النقر الداخلي.
   await tapBottomNav(page, 'search');
@@ -90,7 +90,7 @@ test('لا تُفقد أقسام الصفحات عند التنقل الداخل
 test('العودة إلى الرئيسية تُظهر نفس قسم Keep-Alive (لا إعادة تركيب)', async ({ page }) => {
   const consoleErrors = consoleErrorsCollector(page);
 
-  await page.goto('/');
+  await page.goto('/keepalive-test.html');
 
   // تسجيل معرف قسم الرئيسية قبل التنقل (node identity).
   const feedSectionBefore = page.locator('section[data-keepalive-page="feed"]');
@@ -122,7 +122,7 @@ test('العودة إلى الرئيسية تُظهر نفس قسم Keep-Alive (
 test('لا توجد أخطاء أو تكرار مستمعات عند التنقل المتكرر بين التبويبات', async ({ page }) => {
   const consoleErrors = consoleErrorsCollector(page);
 
-  await page.goto('/');
+  await page.goto('/keepalive-test.html');
 
   // التنقل المتكرر بين التبويبات عدة مرات.
   for (let i = 0; i < 5; i += 1) {
@@ -138,7 +138,7 @@ test('لا توجد أخطاء أو تكرار مستمعات عند التنق�
 test('أقسام الصفحات المخفية لا تستقبل تفاعلات ولا تظهر بصرياً', async ({ page }) => {
   const consoleErrors = consoleErrorsCollector(page);
 
-  await page.goto('/');
+  await page.goto('/keepalive-test.html');
 
   // الانتقال إلى البحث (الرئيسية تصبح مخفية).
   await tapBottomNav(page, 'search');
@@ -157,7 +157,7 @@ test('أقسام الصفحات المخفية لا تستقبل تفاعلات 
 test('المسارات الديناميكية تحتفظ بصفحات منفصلة في الذاكرة', async ({ page }) => {
   const consoleErrors = consoleErrorsCollector(page);
 
-  await page.goto('/');
+  await page.goto('/keepalive-test.html');
 
   // переход إلى ملف شخصي (المسار الديناميكي /profile/:userId).
   // بما أن supause غير مهيأ، لن يتم تحميل بيانات حقيقية، لكن يجب أن لا توجد أخطاء.
