@@ -49,6 +49,9 @@ create table if not exists public.profiles (
   is_private boolean not null default false,
   is_nearby_visible boolean not null default true,
   is_deactivated boolean not null default false,
+  -- عمودا الزمن في المخطط الحقيقي: يقرأهما aani_admin_list_users (created_at)
+  -- ويختمهما الحذف الإداري (updated_at).
+  created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
