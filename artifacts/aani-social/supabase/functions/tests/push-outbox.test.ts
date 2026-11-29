@@ -13,8 +13,11 @@ import {
   buildFcmMessage,
   classifyFcmResult,
   createPushOutboxHandler,
+  isWebPushRegistration,
   notificationDestination,
   runPushOutboxBatch,
+  taskAgeMs,
+  trustedAvatarUrl,
   type DeliveryCompletion,
   type DeliveryRow,
   type DeviceTokenRow,
@@ -87,6 +90,8 @@ function createFake(options: {
       token: device.token,
       platform: device.platform || "web",
       provider: "fcm",
+      // مثل العميل الفعلي: تسجيل FCM من Firebase JS SDK (Web Push).
+      metadata: { app: "aani-social", surface: "web" },
       revoked: false,
     })),
     sendCalls: [],
@@ -486,11 +491,14 @@ Deno.test("the push payload carries ids and types only", () => {
   const serialised = JSON.stringify(message);
   assert(!serialised.includes(MESSAGE_BODY), "a message body must never travel in a push");
   assert(!serialised.includes("content"), "the payload has no content field");
+  // Web Push: بلا `notification` علوي، فالعرض من عامل الخدمة وحده.
+  assert(message.notification === undefined, "a web push message carries no notification block");
   const data = message.data as Record<string, string>;
   assertEqual(data.type, "message", "a message push is typed as a message");
   assertEqual(data.message_id, "message-1", "the message id travels for the app to open it");
   assertEqual(data.sender_id, "user-a", "the sender id travels");
-  assertEqual((message.notification as Record<string, string>).title, "رسالة جديدة", "the title is generic");
+  assertEqual(data.title, "آني", "بلا هوية: عنوان التطبيق لا نص عام");
+  assertEqual(data.body, "أرسل إليك رسالة", "النص فعل مباشر");
 
   const call = buildFcmMessage(
     {
@@ -504,7 +512,7 @@ Deno.test("the push payload carries ids and types only", () => {
   assert(!JSON.stringify(call).includes(MESSAGE_BODY), "a call push carries no content");
   const callData = call.data as Record<string, string>;
   assertEqual(callData.call_id, "call-1", "the call id travels");
-  assertEqual((call.notification as Record<string, string>).title, "مكالمة واردة", "the call title is fixed");
+  assertEqual(callData.title, "آني", "بلا هوية: عنوان التطبيق");
 
   const like = buildFcmMessage(
     {
@@ -519,7 +527,8 @@ Deno.test("the push payload carries ids and types only", () => {
   assertEqual(likeData.type, "like", "a social push carries its type");
   assertEqual(likeData.notification_id, "notification-1", "the notification id travels");
   assertEqual(likeData.reference_id, "post-1", "the reference id travels");
-  assertEqual((like.notification as Record<string, string>).title, "إعجاب جديد", "a like has its own title");
+  assertEqual(likeData.title, "آني", "بلا هوية: عنوان التطبيق");
+  assertEqual(likeData.body, "أعجب بمنشورك", "النص فعل مباشر لكل نوع");
 });
 
 Deno.test("the backoff grows and stays within an hour", () => {
@@ -580,9 +589,10 @@ Deno.test("the worker refuses anything but a signed POST", async () => {
       "failed",
       "sent",
       "skipped",
+      "task_age_ms",
       "task_id",
     ].sort(),
-    "a log entry keeps ids and counts only",
+    "a log entry keeps ids, counts and delays only",
   );
 });
 
@@ -592,6 +602,16 @@ const WEB_DEVICE: DeviceTokenRow = {
   token: MESSAGE_TOKEN,
   platform: "web",
   provider: "fcm",
+  metadata: { app: "aani-social", surface: "web" },
+};
+
+/** تسجيل أصلي (تطبيق منصّة): يحتفظ بحمولة notification. */
+const NATIVE_DEVICE: DeviceTokenRow = {
+  id: "device-native",
+  token: "fcm-token-native",
+  platform: "android",
+  provider: "fcm",
+  metadata: { app: "aani-social", surface: "native" },
 };
 
 function outboxTask(eventType: string, payload: Record<string, unknown>): OutboxTask {
@@ -662,15 +682,28 @@ Deno.test("حمولة FCM تحمل حقول العرض التي يقرأها ع�
   for (const task of tasks) {
     const message = buildFcmMessage(task, WEB_DEVICE);
     const data = message.data as Record<string, string>;
-    const shown = message.notification as Record<string, string>;
 
     assert(data.title.length > 0, "data.title must be present");
     assert(data.body.length > 0, "data.body must be present");
     assertEqual(data.url, notificationDestination(task), "data.url is the app destination");
     assert(data.url.startsWith("/"), "a destination is an in-app path");
-    assertEqual(data.title, shown.title, "data.title matches the notification title");
-    assertEqual(data.body, shown.body, "data.body matches the notification body");
+    // Web Push: بلا `notification` علوي، فلا عرض تلقائي من SDK يتكرر مع
+    // العرض اليدوي في عامل الخدمة.
+    assert(message.notification === undefined, "a web push message is data-only");
   }
+
+  // التسجيل الأصلي يحتفظ بحمولة notification لأن نظام التشغيل هو من يعرض.
+  const native = buildFcmMessage(
+    outboxTask("message", { message_id: "message-1", sender_id: "sender-1" }),
+    NATIVE_DEVICE,
+  );
+  const nativeShown = native.notification as Record<string, string>;
+  assertEqual(nativeShown.body, "أرسل إليك رسالة", "a native registration keeps the notification block");
+  assertEqual(
+    (native.data as Record<string, string>).body,
+    nativeShown.body,
+    "the data body matches the native notification body",
+  );
 });
 
 Deno.test("عامل الخدمة يقرأ نفس حقول العرض ويرفض العناوين الخارجية", async () => {
@@ -706,46 +739,237 @@ Deno.test("عامل الخدمة يقرأ نفس حقول العرض ويرفض 
   );
   assert(/new URL\('\/feed', self\.location\.origin\)/.test(serviceWorker), "an external target falls back to /feed");
 
-  // منع الإشعار المكرر: وسم ثابت لكل حدث + حارس بصمة قصير العمر.
+  // منع الإشعار المكرر: وسم ثابت لكل حدث + حارس بصمة قصير العمر + بصمة دائمة.
   assert(serviceWorker.includes("const tag = notificationId"), "the notification tag is derived once");
   assert(serviceWorker.includes("renotify: false"), "a repeated event replaces its notification instead of re-alerting");
   assert(serviceWorker.includes("takeOnce"), "a short-lived dedupe guard exists");
-  assert(serviceWorker.includes("if (!takeOnce(tag)) return undefined;"), "a duplicate event is not shown twice");
+  assert(serviceWorker.includes("if (!takeOnce(tag, memoryAt))"), "a duplicate event is not shown twice");
   assert(serviceWorker.includes("RECENT_TTL_MS"), "the dedupe window is bounded");
   assert(serviceWorker.includes("RECENT_LIMIT"), "the dedupe memory is bounded");
   assert(
     serviceWorker.includes("`aani-${firstText(data.type, data.event_type) || 'event'}:${firstText(data.reference_id, data.message_id, data.call_id) || 'general'}`"),
     "a stable fallback tag exists when the event has no id",
   );
+
+  // البصمة الدائمة: تُقرأ من IndexedDB، فتبقى بعد إعادة تشغيل عامل الخدمة.
+  assert(serviceWorker.includes("await takeOncePersistent(tag)"), "the persistent guard runs per event");
+  assert(serviceWorker.includes("indexedDB"), "the persistent guard uses IndexedDB");
+  assert(serviceWorker.includes("AANI_DEDUPE_DB"), "the dedupe database has a name");
+  assert(serviceWorker.includes("AANI_DEDUPE_TTL_MS"), "persistent records expire");
+  assert(serviceWorker.includes("AANI_DEDUPE_LIMIT"), "persistent records are capped");
+  assert(
+    serviceWorker.includes("firstText(data.event_id, data.notification_id, data.message_id, data.call_id)"),
+    "the event id is the key, not the notification type alone",
+  );
+
+  // العنوان الاحتياطي اسم التطبيق فقط، بلا عبارة عامة ولا اسم التطبيق في النص.
+  assert(serviceWorker.includes("const title = firstText(data.title, fallback.title) || 'آني';"), "the fallback title is the app name");
+  assert(!serviceWorker.includes("إشعار جديد من آني"), "no generic fallback title");
 });
 
-Deno.test("أيقونة إشعار عامل الخدمة شعار PNG حقيقي وبلا badge", async () => {
+Deno.test("عامل الخدمة ينتظر تأكيد الحجز أو تحريره قبل إنهاء Push", async () => {
   const serviceWorker = await Deno.readTextFile(
     new URL("../../../public/firebase-messaging-sw.js", import.meta.url),
   );
 
-  // الأيقونة الكبيرة: شعار آني PNG (192×192)، لا مربع اللون البرتقالي.
+  // الحجز يعيد معرّف محاولة، والتأكيد/التحرير يمرّانه معه (ملكية الحجز).
+  assert(serviceWorker.includes("const attempt = await takeOncePersistent(tag);"), "the claim returns an attempt token");
+  assert(serviceWorker.includes("if (!attempt) return undefined;"), "a duplicate claim ends the event");
+  assert(serviceWorker.includes("confirmPersistentEvent(tag, attempt)"), "the success confirms with its own token");
+  assert(serviceWorker.includes("releasePersistentEvent(tag, attempt)"), "a failure releases with its own token");
+  assert(serviceWorker.includes("record && record.token === token"), "only the owning attempt may confirm or release");
+
+  // لا ينتهي المعالج قبل نتيجة العرض والحجز، حتى بلا diag_id.
+  assert(!serviceWorker.includes("if (!diagnosticId) return shown;"), "no early return before the claim settles");
   assert(
-    serviceWorker.includes("icon: '/icons/icon-192.png'"),
-    "the notification icon must be the 192 png wordmark",
+    serviceWorker.includes("return Promise.all([receivedRecorded, shown, confirmed, recorded])"),
+    "the handler awaits the display, the claim confirmation and the diagnostic record",
+  );
+
+  // التسجيل التشخيصي يبقى محروساً بالمعرّف ومُنتظراً.
+  assert(serviceWorker.includes("const receivedRecorded = diagnosticId"), "the diagnostic receive stays guarded");
+  assert(serviceWorker.includes("const recorded = diagnosticId"), "the diagnostic result stays guarded");
+});
+
+Deno.test("بصمة منع التكرار واحدة في الصفحة وعامل الخدمة", async () => {
+  const serviceWorker = await Deno.readTextFile(
+    new URL("../../../public/firebase-messaging-sw.js", import.meta.url),
+  );
+  const pageModule = await Deno.readTextFile(
+    new URL("../../../src/lib/notificationDedupe.ts", import.meta.url),
+  );
+
+  // المخزن نفسه: اسم قاعدة واسم مخزن ومفتاح واحد، فالحجز المكتوب في أحد
+  // المسارين يمنع الآخر من عرض الحدث نفسه.
+  assert(serviceWorker.includes("'aani-notifications'"), "the service worker uses the shared database name");
+  assert(pageModule.includes("'aani-notifications'"), "the page uses the same database name");
+  assert(serviceWorker.includes("'shown'"), "the service worker uses the shared store name");
+  assert(pageModule.includes("'shown'"), "the page uses the same store name");
+  assert(serviceWorker.includes("keyPath: 'key'"), "the service worker keys records by key");
+  assert(pageModule.includes("keyPath: 'key'"), "the page keys records by key");
+
+  // الحجز ثنائي المرحلة في الجانبين: claim قبل العرض، confirm بعده، release عند الفشل.
+  for (const [name, source] of [['service worker', serviceWorker], ['page', pageModule]] as const) {
+    assert(source.includes("'claim'"), `${name}: a claim state exists`);
+    assert(source.includes("'shown'"), `${name}: a shown state exists`);
+    assert(/confirm/i.test(source), `${name}: the claim is confirmed after showing`);
+    assert(/release/i.test(source), `${name}: a failed show is released`);
+  }
+
+  // القيم المشتركة نفسها: العمر، السقف، ومدة الحجز.
+  for (const [name, source] of [['service worker', serviceWorker], ['page', pageModule]] as const) {
+    assert(source.includes("7 * 24 * 60 * 60 * 1000"), `${name}: the same fingerprint lifetime`);
+    assert(source.includes("500"), `${name}: the same fingerprint cap`);
+    assert(source.includes("30_000"), `${name}: the same claim lifetime`);
+  }
+
+  // التقليم يحتفظ بأحدث 500 حسب الوقت في الجانبين.
+  assert(
+    serviceWorker.includes("Number(right.at) || 0) - (Number(left.at) || 0)"),
+    "the service worker prunes by newest time",
   );
   assert(
-    !serviceWorker.includes("'/favicon.svg'"),
-    "the notification must not use the bare colour tile as an icon",
+    pageModule.includes("right.at - left.at"),
+    "the page prunes by newest time",
   );
+});
+
+
+Deno.test("أيقونة إشعار عامل الخدمة شعار آني الأبيض الشفاف وبلا badge", async () => {
+  const serviceWorker = await Deno.readTextFile(
+    new URL("../../../public/firebase-messaging-sw.js", import.meta.url),
+  );
+
+  // الأيقونة: شعار آني الرسمي الأبيض بخلفية شفافة — لا صورة التطبيق الملوّنة،
+  // ولا مربع اللون البرتقالي القديم، ولا صورة صاحب الحدث في موضع الأيقونة.
+  assert(
+    serviceWorker.includes("icon: '/icons/aani-notification.png'"),
+    "the notification icon is the transparent white logo (PNG)",
+  );
+  assert(!serviceWorker.includes("'/icons/icon-192.png'"), "the app tile is not the notification icon");
+  assert(!serviceWorker.includes("'/favicon.svg'"), "the colour tile is not an icon");
   // لا badge: صورة ملوّنة في شريط حالة Android تُرسم مربعاً مصمتاً.
   assert(!/\bbadge\s*:/.test(serviceWorker), "no badge icon is declared");
 
-  // الملف نفسه: موجود، وPNG صالح بمقاس 192×192 (توقيع + مقطع IHDR).
-  const bytes = await Deno.readFile(new URL("../../../public/icons/icon-192.png", import.meta.url));
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  for (let index = 0; index < signature.length; index += 1) {
-    assertEqual(view.getUint8(index), signature[index], `png signature byte ${index}`);
+  // صورة صاحب الحدث تُعرض صورةً كبيرة عند توفرها فقط، لا أيقونةَ تطبيق.
+  assert(serviceWorker.includes("data.actor_avatar"), "the actor avatar is read from the payload");
+  assert(!/icon:\s*actorAvatar/.test(serviceWorker), "the actor avatar is never the app icon");
+
+  // الملف نفسه: SVG حقيقي، بلا مستطيل خلفية، أبيض فقط.
+  const svg = await Deno.readTextFile(
+    new URL("../../../public/icons/aani-notification.svg", import.meta.url),
+  );
+  assert(svg.includes("<svg"), "the notification icon is a real svg");
+  assert(!/<rect/.test(svg), "the notification icon has no filled background");
+  assert(!/<g /.test(svg), "the notification icon has no frame or transform");
+  const colours = Array.from(svg.matchAll(/(#[0-9A-Fa-f]{6})/g), match => match[1].toUpperCase());
+  assert(colours.length > 0, "the notification icon declares its colour");
+  for (const colour of colours) {
+    assertEqual(colour, "#FFFFFF", "the notification icon is white only");
   }
-  assertEqual(new TextDecoder().decode(bytes.slice(12, 16)), "IHDR", "the first chunk is IHDR");
-  assertEqual(view.getUint32(16), 192, "the notification icon width");
-  assertEqual(view.getUint32(20), 192, "the notification icon height");
+});
+
+Deno.test("كل نوع إشعار يحمل اسم صاحب الحدث والفعل الصحيح وبلا UUID", () => {
+  const actor = { id: "actor-1", name: "سارة", avatarUrl: "https://cdn.example/avatar.png" };
+  const cases: Array<[string, Record<string, unknown>, string]> = [
+    ["message", { message_id: "m-1", sender_id: "actor-1" }, "أرسل إليك رسالة"],
+    ["call", { call_id: "c-1", sender_id: "actor-1" }, "اتصل بك"],
+    ["notification", { type: "like", notification_id: "n-1" }, "أعجب بمنشورك"],
+    ["notification", { type: "post_like", notification_id: "n-1" }, "أعجب بمنشورك"],
+    ["notification", { type: "story_like", notification_id: "n-1" }, "أعجب بقصتك"],
+    ["notification", { type: "comment", notification_id: "n-1" }, "علّق على منشورك"],
+    ["notification", { type: "reply", notification_id: "n-1" }, "رد على تعليقك"],
+    ["notification", { type: "mention", notification_id: "n-1" }, "أشار إليك"],
+    ["notification", { type: "repost", notification_id: "n-1" }, "أعاد نشر منشورك"],
+    ["notification", { type: "follow", notification_id: "n-1" }, "بدأ بمتابعتك"],
+    ["notification", { type: "new_follower", notification_id: "n-1" }, "بدأ بمتابعتك"],
+    ["notification", { type: "followed", notification_id: "n-1" }, "بدأ بمتابعتك"],
+    ["notification", { type: "started_following", notification_id: "n-1" }, "بدأ بمتابعتك"],
+    ["notification", { type: "follow_request", notification_id: "n-1" }, "أرسل إليك طلب متابعة"],
+    ["notification", { type: "follow_accepted", notification_id: "n-1" }, "وافق على طلب متابعتك"],
+    ["notification", { type: "story_reply", notification_id: "n-1" }, "رد على قصتك"],
+    ["notification", { type: "story_mention", notification_id: "n-1" }, "أشار إليك في قصته"],
+    ["notification", { type: "story_view", notification_id: "n-1" }, "شاهد قصتك"],
+  ];
+
+  for (const [eventType, payload, body] of cases) {
+    const message = buildFcmMessage(outboxTask(eventType, payload), WEB_DEVICE, actor, {
+      avatarHosts: ["cdn.example"],
+    });
+    const data = message.data as Record<string, string>;
+
+    assert(message.notification === undefined, `${body}: Web Push بلا notification علوي`);
+    assertEqual(data.title, "سارة", `${body}: العنوان اسم صاحب الحدث`);
+    assertEqual(data.body, body, `${body}: النص يصف الفعل الحقيقي`);
+    assertEqual(data.actor_name, "سارة", `${body}: اسم صاحب الحدث في البيانات`);
+    assertEqual(data.actor_avatar, actor.avatarUrl, `${body}: صورة صاحب الحدث على نطاق موثوق`);
+    assert(!data.title.includes("actor-1"), `${body}: لا UUID بدل الاسم في العنوان`);
+    assert(!data.body.includes("actor-1"), `${body}: لا UUID بدل الاسم في النص`);
+    assert(data.title.length > 0 && data.body.length > 0, `${body}: لا نص فارغ`);
+    // لا نصوص عامة ولا مقدمات ولا تكرار عبارة قديمة.
+    assert(!data.body.includes("لديك"), `${body}: لا «لديك» في النص`);
+    assert(!data.body.includes("جديدة"), `${body}: لا «جديدة» في النص`);
+    assert(!data.body.includes("آنِي") && !data.body.includes("آني"), `${body}: لا اسم التطبيق في النص`);
+    assert(!data.title.includes("آنِي") && !data.title.includes("آني"), `${body}: لا اسم التطبيق في العنوان`);
+  }
+});
+
+Deno.test("نوع غير معروف أو بلا هوية: نص احتياطي لا ينسب فعلاً", () => {
+  const actor = { id: "actor-1", name: "سارة", avatarUrl: "" };
+  const unknown = buildFcmMessage(
+    outboxTask("notification", { type: "system", notification_id: "n-1" }),
+    WEB_DEVICE,
+    actor,
+  );
+  const unknownShown = unknown.data as Record<string, string>;
+  assertEqual(unknownShown.title, "سارة", "الاسم يبقى الظاهر حتى للنوع غير المعروف");
+  assertEqual(unknownShown.body, "نشاط جديد على حسابك", "نص احتياطي لا يدّعي فعلاً");
+
+  const anonymous = buildFcmMessage(
+    outboxTask("notification", { type: "like", notification_id: "n-2" }),
+    WEB_DEVICE,
+    null,
+  );
+  const anonymousShown = anonymous.data as Record<string, string>;
+  assertEqual(anonymousShown.title, "آني", "بلا اسم: عنوان التطبيق لا «إشعار جديد»");
+  assertEqual(anonymousShown.body, "أعجب بمنشورك", "الفعل نفسه بلا نسبة إلى شخص");
+});
+
+Deno.test("هوية صاحب الحدث تُحمَّل من الخادم مرة لكل مهمة", async () => {
+  const fake = createFake({ devices: [{ id: "device-web", token: MESSAGE_TOKEN }], send: delivered });
+  fake.enqueue("outbox-1", "message", { message_id: "message-1", sender_id: "sender-1" });
+
+  const loaded: string[] = [];
+  const deps: PushOutboxDeps = {
+    ...fake.deps,
+    async loadActor(actorId) {
+      loaded.push(actorId);
+      return { id: actorId, name: "سارة", avatarUrl: "https://cdn.example/avatar.png" };
+    },
+  };
+
+  await runPushOutboxBatch(deps, "worker-1", 10);
+
+  assertEqual(loaded, ["sender-1"], "sender_id هو من يُحمَّل للرسائل");
+  const message = fake.state.sendCalls[0].message;
+  const shown = message.data as Record<string, string>;
+  assertEqual(shown.title, "سارة", "العنوان اسم المرسل بعد التحميل");
+  assertEqual(shown.body, "أرسل إليك رسالة", "النص يصف الفعل");
+
+  // فشل تحميل الهوية لا يُفشل المهمة ولا يُظهر UUID.
+  const failing = createFake({ devices: [{ id: "device-web", token: MESSAGE_TOKEN }], send: delivered });
+  failing.enqueue("outbox-2", "message", { message_id: "message-2", sender_id: "sender-2" });
+  const summary = await runPushOutboxBatch({
+    ...failing.deps,
+    async loadActor() {
+      throw new Error("lookup failed");
+    },
+  }, "worker-1", 10);
+  assertEqual(summary.sent, 1, "الإرسال يكمل بالنص الاحتياطي");
+  const fallbackTitle = (failing.state.sendCalls[0].message.data as Record<string, string>).title;
+  const fallbackBody = (failing.state.sendCalls[0].message.data as Record<string, string>).body;
+  assertEqual(fallbackTitle, "آني", "بلا هوية يعود عنوان التطبيق لا UUID ولا «إشعار جديد»");
+  assertEqual(fallbackBody, "أرسل إليك رسالة", "النص فعل مباشر بلا مقدمات");
 });
 
 Deno.test("لا نص رسالة ولا محتوى مكالمة في الحمولة أو الوجهة", () => {
@@ -765,7 +989,7 @@ Deno.test("لا نص رسالة ولا محتوى مكالمة في الحمول
     assert(!serialised.includes("content"), "a push carries no content field");
     const data = payload.data as Record<string, string>;
     assert(!data.url.includes(secret), "the destination carries no content");
-    assertEqual((payload.notification as Record<string, string>).body.includes(secret), false, "the body is generic");
+    assertEqual(data.body.includes(secret), false, "the body is generic");
   }
 
   assertEqual((message.data as Record<string, string>).url, "/messages/sender-1", "a message push opens the chat");
@@ -773,4 +997,199 @@ Deno.test("لا نص رسالة ولا محتوى مكالمة في الحمول
     (call.data as Record<string, string>).url.startsWith("/messages/sender-1?openCall=1"),
     "a call push opens the chat with the call query",
   );
+});
+
+
+Deno.test("عمر المهمة يقيس تأخر العامل وحده من وقت الإنشاء", () => {
+  const task: OutboxTask = {
+    id: "task-age",
+    recipient_user_id: RECIPIENT,
+    event_type: "message",
+    payload: {},
+    createdAtMs: 1_000,
+  };
+
+  // من إنشاء المهمة إلى بدء معالجتها: هذا ما يقيسه السجل، ولا يقيس FCM.
+  assertEqual(taskAgeMs(task, 4_000), 3_000, "the task age is the time from creation to processing");
+  // بلا وقت إنشاء لا رقم: لا يُخترع تأخير.
+  assertEqual(taskAgeMs({ ...task, createdAtMs: undefined }, 4_000), null, "no creation time is no age");
+  assertEqual(taskAgeMs({ ...task, createdAtMs: 0 }, 4_000), null, "a zero creation time is no age");
+  assertEqual(taskAgeMs({ ...task, createdAtMs: Number.NaN }, 4_000), null, "an invalid creation time is no age");
+  // لا عمر سالب إن اختلفت الساعات.
+  assertEqual(taskAgeMs(task, 500), 0, "the age never goes negative");
+});
+
+
+Deno.test("نوع التسجيل: Web Push يعرضه العامل، والأصلي يعرضه النظام", () => {
+  // FCM من Firebase JS SDK (هذا العميل) = Web Push: عامل الخدمة هو من يعرض.
+  assert(isWebPushRegistration({ provider: "fcm", metadata: { surface: "web" } }), "fcm/surface=web هو Web Push");
+  assert(isWebPushRegistration({ provider: "fcm" }), "fcm بلا وسائط = Web Push");
+  assert(
+    isWebPushRegistration({ provider: "fcm", metadata: { surface: "web" } }),
+    "منصة android/ios وحدها لا تجعله تسجيلاً أصلياً",
+  );
+  // السطح الأصلي والمزوّدان الأصليان ليسا Web Push.
+  assert(!isWebPushRegistration({ provider: "fcm", metadata: { surface: "native" } }), "سطح native أصلي");
+  assert(!isWebPushRegistration({ provider: "apns", metadata: { surface: "web" } }), "APNs أصلي");
+  assert(!isWebPushRegistration({ provider: "pushkit" }), "PushKit أصلي");
+});
+
+Deno.test("Web Push بلا notification علوي والتسجيل الأصلي يحتفظ به", () => {
+  const task = outboxTask("notification", { type: "like", notification_id: "n-1", reference_id: "post-1" });
+
+  const web = buildFcmMessage(task, WEB_DEVICE, { id: "actor-1", name: "سارة", avatarUrl: "" });
+  assert(web.notification === undefined, "Web Push: حمولة data-only");
+  assertEqual((web.data as Record<string, string>).title, "سارة", "العنوان محفوظ في data");
+
+  const nativeFcm = buildFcmMessage(task, {
+    ...WEB_DEVICE,
+    id: "device-native",
+    metadata: { surface: "native" },
+  });
+  assert(nativeFcm.notification !== undefined, "سطح native يحتفظ بحمولة العرض");
+
+  const apns = buildFcmMessage(task, { id: "device-ios", token: "apns-token", platform: "ios", provider: "apns" });
+  assert(apns.notification !== undefined, "تسجيل APNs يحتفظ بالحمولة");
+  const pushkit = buildFcmMessage(task, { id: "device-voip", token: "voip-token", platform: "ios", provider: "pushkit" });
+  assert(pushkit.notification !== undefined, "تسجيل PushKit يحتفظ بالحمولة");
+});
+
+Deno.test("صورة صاحب الحدث لا تُرسل إلا من نطاق تخزين موثوق", () => {
+  const task = outboxTask("notification", { type: "like", notification_id: "n-1", reference_id: "post-1" });
+  const avatarFor = (avatarUrl: string, hosts?: string[]): unknown => {
+    const message = buildFcmMessage(
+      task,
+      WEB_DEVICE,
+      { id: "actor-1", name: "سارة", avatarUrl },
+      hosts ? { avatarHosts: hosts } : {},
+    );
+    return (message.data as Record<string, string>).actor_avatar;
+  };
+
+  assertEqual(
+    avatarFor("https://cdn.example/avatar.png", ["cdn.example"]),
+    "https://cdn.example/avatar.png",
+    "نطاق موثوق",
+  );
+  assertEqual(
+    avatarFor("https://media.cdn.example/a.png", ["cdn.example"]),
+    "https://media.cdn.example/a.png",
+    "نطاق فرعي موثوق",
+  );
+  assertEqual(avatarFor("https://evil.example/avatar.png", ["cdn.example"]), undefined, "نطاق غير موثوق لا يُرسل");
+  assertEqual(avatarFor("http://cdn.example/avatar.png", ["cdn.example"]), undefined, "http مرفوض");
+  assertEqual(avatarFor("https://cdn.example/avatar.png"), undefined, "بلا نطاقات موثوقة لا صورة");
+  assertEqual(avatarFor("javascript:alert(1)", ["cdn.example"]), undefined, "مخطط غير مدعوم");
+  assertEqual(
+    avatarFor("https://user:pass@cdn.example/a.png", ["cdn.example"]),
+    undefined,
+    "بيانات دخول في الرابط مرفوضة",
+  );
+  assertEqual(trustedAvatarUrl("", ["cdn.example"]), "", "بلا رابط لا صورة");
+
+  // الصورة المرفوضة لا تحل مكان الهوية: الحقل يغيب ولا يُرسل رابط بديل.
+  const rejected = buildFcmMessage(
+    task,
+    WEB_DEVICE,
+    { id: "actor-1", name: "سارة", avatarUrl: "https://evil.example/a.png" },
+    { avatarHosts: ["cdn.example"] },
+  );
+  assert(!("actor_avatar" in (rejected.data as Record<string, string>)), "الحقل يغيب عند الرفض");
+  assertEqual((rejected.data as Record<string, string>).title, "سارة", "الاسم يبقى هوية الإشعار");
+});
+
+Deno.test("إعجاب التعليق: نص واحد ووجهة واحدة في Push والبطاقة", () => {
+  const task = outboxTask("notification", {
+    type: "like",
+    notification_id: "n-1",
+    reference_id: "post-1",
+    comment_id: "comment-1",
+  });
+  const message = buildFcmMessage(task, WEB_DEVICE, { id: "actor-1", name: "سارة", avatarUrl: "" });
+  const data = message.data as Record<string, string>;
+  assertEqual(data.body, "أعجب بتعليقك", "نص إعجاب التعليق مطابق للبطاقة");
+  assertEqual(data.comment_id, "comment-1", "معرّف التعليق يسافر للوجهة");
+  assertEqual(notificationDestination(task), "/post/post-1", "الوجهة منشور التعليق");
+
+  const postLike = buildFcmMessage(
+    outboxTask("notification", { type: "like", notification_id: "n-2", reference_id: "post-1" }),
+    WEB_DEVICE,
+  );
+  const postData = postLike.data as Record<string, string>;
+  assertEqual(postData.body, "أعجب بمنشورك", "إعجاب المنشور يبقى كما هو");
+  assert(!("comment_id" in postData), "لا معرّف تعليق مخترع");
+});
+
+Deno.test("عامل الخدمة يحرّر الحجز ووسم الذاكرة بعد فشل العرض", async () => {
+  const serviceWorker = await Deno.readTextFile(
+    new URL("../../../public/firebase-messaging-sw.js", import.meta.url),
+  );
+
+  assert(serviceWorker.includes("const memoryAt = Date.now();"), "the memory marker keeps its own time");
+  assert(serviceWorker.includes("releaseOnce(tag, memoryAt)"), "a failed display releases the memory marker");
+  assert(serviceWorker.includes("function releaseOnce(key, at)"), "the release checks ownership");
+  assert(
+    serviceWorker.includes("if (recentlyShown.get(key) === at) recentlyShown.delete(key);"),
+    "only the owning marker is cleared",
+  );
+
+  // رفض الحجز (null) لا يُستبدل بقيمة fail-open.
+  assert(serviceWorker.includes("let hasStoredResult = false;"), "the result flag is explicit");
+  assert(
+    serviceWorker.includes("settle(hasStoredResult ? stored : onFail)"),
+    "a null result settles as null, not as fail-open",
+  );
+  assert(
+    !serviceWorker.includes("stored === null || stored === undefined ? onFail"),
+    "the old null fallback is gone",
+  );
+});
+
+Deno.test("معالج الضغط يُسجَّل قبل استيراد مكتبات Firebase", async () => {
+  const serviceWorker = await Deno.readTextFile(
+    new URL("../../../public/firebase-messaging-sw.js", import.meta.url),
+  );
+
+  const clickAt = serviceWorker.indexOf("self.addEventListener('notificationclick'");
+  const importsAt = serviceWorker.indexOf("importScripts(");
+  assert(clickAt > -1, "the click handler is registered");
+  assert(importsAt > -1, "the firebase scripts are imported");
+  assert(clickAt < importsAt, "notificationclick is registered before importScripts");
+  assertEqual(
+    serviceWorker.split("self.addEventListener('notificationclick'").length - 1,
+    1,
+    "one click handler only",
+  );
+});
+
+
+Deno.test("دالة الإرسال القديمة متقاعدة: 410 دائماً وبلا FCM", async () => {
+  const source = await Deno.readTextFile(
+    new URL("../send-push-notification/index.ts", import.meta.url),
+  );
+
+  assert(source.includes("PUSH_ENDPOINT_RETIRED"), "the retired code is the only answer");
+  assert(source.includes("410"), "it answers 410");
+  assert(!source.includes("messages:send"), "no FCM send call");
+  assert(!source.includes("FIREBASE_SERVICE_ACCOUNT"), "no service account is read");
+  assert(!source.includes("PUSH_WEBHOOK_SECRET"), "no webhook secret is read");
+  assert(!source.includes("showNotification"), "no display logic");
+  assert(source.includes("Deno.serve"), "it still answers any request with the retired response");
+});
+
+Deno.test("مسارات إرسال الخادم القديمة متقاعدة بلا FCM", async () => {
+  const routes = await Deno.readTextFile(
+    new URL("../../../../api-server/src/routes/pushNotifications.ts", import.meta.url),
+  );
+  assert(routes.includes("PUSH_ENDPOINT_RETIRED"), "the retired code is defined on the server");
+  assert(!routes.includes("sendFcmMessage"), "the retired routes never send FCM");
+  assert(!routes.includes("messages:send"), "no FCM endpoint is called");
+  assert(!routes.includes("lib/fcm"), "the FCM helper is not imported");
+
+  const app = await Deno.readTextFile(
+    new URL("../../../../api-server/src/app.ts", import.meta.url),
+  );
+  assert(app.includes("handleRetiredPushEndpoint"), "the server registers the retired handler");
+  assert(!app.includes("handlePushWebhook"), "the active webhook handler is gone");
+  assert(!app.includes("endpoint is live"), "no path answers as a live webhook");
 });

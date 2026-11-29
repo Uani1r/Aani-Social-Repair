@@ -1,114 +1,9 @@
-importScripts('https://www.gstatic.com/firebasejs/13.0.0/firebase-app-compat.js');
-importScripts('https://www.gstatic.com/firebasejs/13.0.0/firebase-messaging-compat.js');
-
-const params = new URL(self.location.href).searchParams;
-const firebaseConfig = {
-  apiKey: params.get('apiKey') || '',
-  authDomain: params.get('authDomain') || '',
-  projectId: params.get('projectId') || '',
-  messagingSenderId: params.get('messagingSenderId') || '',
-  appId: params.get('appId') || '',
-};
-
-if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagingSenderId && firebaseConfig.appId) {
-  firebase.initializeApp(firebaseConfig);
-  const messaging = firebase.messaging();
-
-  messaging.onBackgroundMessage(payload => {
-    const data = payload.data || {};
-    const fallback = payload.notification || {};
-    // العنوان والنص من data أولاً (يبنيها عامل الإرسال: data.title/body/url)،
-    // ثم payload.notification كاحتياطي. بلا هذا يظهر إشعار بعنوان افتراضي ونص فارغ.
-    const title = firstText(data.title, fallback.title) || 'إشعار جديد من آني';
-    const body = firstText(data.body, fallback.body);
-    const target = localTarget(firstText(data.url) || '/feed');
-    const notificationId = firstText(data.notification_id);
-
-    // وسم ثابت لكل حدث: إعادة استلام الحدث نفسه تستبدل الإشعار بدل تكديس
-    // نسخة ثانية، ووسم بديل عندما لا يحمل الحدث معرّفاً.
-    const tag = notificationId
-      ? `aani-${notificationId}`
-      : `aani-${firstText(data.type, data.event_type) || 'event'}:${firstText(data.reference_id, data.message_id, data.call_id) || 'general'}`;
-
-    // نفس الحدث مرتين في عمر عامل الخدمة → إشعار واحد فقط.
-    if (!takeOnce(tag)) return undefined;
-
-    // جسر تشخيص اختياري: يعمل فقط عندما يحمل الإشعار data.diag_id.
-    // وعده يُنتظر مع معالجة الحدث، فلا ينتهي العامل قبل حفظ الاستقبال.
-    const diagnosticId = firstText(data.diag_id);
-    const receivedRecorded = diagnosticId
-      ? aaniDiagnosticEvent({ diagnosticId, stage: 'push_received', at: Date.now(), tag, detail: 'استقبل العامل حدث Push.' })
-      : Promise.resolve();
-
-    // أيقونة الإشعار: شعار آني PNG الحقيقي (192×192) بدل مربع اللون البرتقالي
-    // في favicon.svg الذي كان يظهر فارغاً في إشعارات Android.
-    // ولا badge هنا: أيقونة شريط الحالة في Android تُرسم كظل أبيض لقناة
-    // الشفافية، فتمرير صورة ملوّنة يُظهر مربعاً مصمتاً بدل الشعار.
-    const shown = self.registration.showNotification(title, {
-      body,
-      icon: '/icons/icon-192.png',
-      tag,
-      renotify: false,
-      data: {
-        url: `${target.pathname}${target.search}${target.hash}`,
-        notification_id: notificationId,
-        // معرّف التشخيص يُحفظ داخل بيانات الإشعار ليقرأه معالج الضغط لاحقاً
-        // ويربط الضغط بالتشغيل الصحيح. لا يُضاف لإشعار عادي بلا diag_id.
-        ...(diagnosticId ? { diag_id: diagnosticId } : {}),
-      },
-    });
-
-    if (!diagnosticId) return shown;
-    // حفظ نتيجة العرض تُنتظر أيضاً: لا ينتهي العامل قبل كتابة push_received
-    // وnotification_shown (أو notification_show_failed).
-    const recorded = shown.then(
-      () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_shown', at: Date.now(), tag, detail: 'نُفِّذ showNotification.' }),
-      () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_show_failed', at: Date.now(), tag, detail: 'فشل showNotification.' }),
-    );
-    return Promise.all([receivedRecorded, shown, recorded]);
-  });
-}
-
-/**
- * منع الإشعار المكرر داخل عمر عامل الخدمة: بصمة قصيرة العمر (دقيقة) بعدد
- * محدود. لا تعتمد على الذاكرة وحدها لسياسة الإشعارات، لكنها تمنع نسختين
- * متتاليتين لنفس الحدث إذا أعاد المتصفح تسليم الدفعة.
- */
-const recentlyShown = new Map();
-const RECENT_LIMIT = 20;
-const RECENT_TTL_MS = 60_000;
-
-function takeOnce(key) {
-  const now = Date.now();
-  for (const [storedKey, shownAt] of recentlyShown) {
-    if (now - shownAt > RECENT_TTL_MS) recentlyShown.delete(storedKey);
-  }
-  if (recentlyShown.has(key)) return false;
-  recentlyShown.set(key, now);
-  while (recentlyShown.size > RECENT_LIMIT) {
-    const oldest = recentlyShown.keys().next().value;
-    recentlyShown.delete(oldest);
-  }
-  return true;
-}
-
-/** أول نص غير فارغ (بعد trim) — data أولاً ثم notification. */
-function firstText(...values) {
-  for (const value of values) {
-    if (typeof value === 'string' && value.trim()) return value.trim();
-  }
-  return '';
-}
-
-function localTarget(path) {
-  try {
-    const target = new URL(path, self.location.origin);
-    return target.origin === self.location.origin ? target : new URL('/feed', self.location.origin);
-  } catch {
-    return new URL('/feed', self.location.origin);
-  }
-}
-
+/* ===== الضغط على الإشعار: يُسجَّل قبل استيراد مكتبات Firebase =====
+ * توصية Firebase: سجّل `notificationclick` **قبل** `importScripts` لمكتبات
+ * firebase-messaging، وإلا قد تستبدل المكتبة المعالج المخصص فلا يُفتح المسار.
+ * الدوال المستخدمة هنا تصريحات دالة (تُرفع) وتعريفاتها في آخر الملف، فلا
+ * تعتمد على ترتيب التنفيذ.
+ * ===== */
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   const target = localTarget(typeof event.notification.data?.url === 'string' ? event.notification.data.url : '/feed');
@@ -141,6 +36,378 @@ self.addEventListener('notificationclick', event => {
     await self.clients.openWindow(targetUrl);
   })()]));
 });
+
+importScripts('https://www.gstatic.com/firebasejs/13.0.0/firebase-app-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/13.0.0/firebase-messaging-compat.js');
+
+const params = new URL(self.location.href).searchParams;
+const firebaseConfig = {
+  apiKey: params.get('apiKey') || '',
+  authDomain: params.get('authDomain') || '',
+  projectId: params.get('projectId') || '',
+  messagingSenderId: params.get('messagingSenderId') || '',
+  appId: params.get('appId') || '',
+};
+
+if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagingSenderId && firebaseConfig.appId) {
+  firebase.initializeApp(firebaseConfig);
+  const messaging = firebase.messaging();
+
+  messaging.onBackgroundMessage(async payload => {
+    const data = payload.data || {};
+    const fallback = payload.notification || {};
+    // العنوان والنص من data أولاً (يبنيها عامل الإرسال: data.title/body/url),
+    // ثم payload.notification كاحتياطي. بلا هذا يظهر إشعار بعنوان افتراضي ونص فارغ.
+    // العرض هنا **وحده**: عامل الإرسال يبني حمولة data-only لتسجيلات Web Push،
+    // فلا يوجد عرض تلقائي من SDK يتكرر مع هذا العرض اليدوي.
+    const title = firstText(data.title, fallback.title) || 'آني';
+    const body = firstText(data.body, fallback.body);
+    const target = localTarget(firstText(data.url) || '/feed');
+    // معرّف الحدث الثابت: event_id من العامل، ثم معرّفات الحدث نفسها.
+    const notificationId = firstText(data.event_id, data.notification_id, data.message_id, data.call_id);
+
+    // وسم ثابت لكل حدث: إعادة استلام الحدث نفسه تستبدل الإشعار بدل تكديس
+    // نسخة ثانية، ووسم بديل عندما لا يحمل الحدث معرّفاً.
+    const tag = notificationId
+      ? `aani-${notificationId}`
+      : `aani-${firstText(data.type, data.event_type) || 'event'}:${firstText(data.reference_id, data.message_id, data.call_id) || 'general'}`;
+
+    // الحجز الدائم في معاملة واحدة: يعيد معرّف المحاولة، أو null إن كان
+    // الحدث معروضاً أو محجوزاً الآن.
+    // وسم الذاكرة يُحجز بالوقت نفسه، فتحريره لاحقاً لا يمسّ وسم محاولة أحدث.
+    const memoryAt = Date.now();
+    const attempt = await takeOncePersistent(tag);
+    // null يعني «معروض أو محجوز الآن» — لا يُستبدل أبداً بمعرّف محاولة.
+    if (!attempt) return undefined;
+
+    // نفس الحدث مرتين في عمر عامل الخدمة → إشعار واحد فقط (مع تحرير الحجز).
+    if (!takeOnce(tag, memoryAt)) {
+      await releasePersistentEvent(tag, attempt);
+      return undefined;
+    }
+
+    // جسر تشخيص اختياري: يعمل فقط عندما يحمل الإشعار data.diag_id.
+    // وعده يُنتظر مع معالجة الحدث، فلا ينتهي العامل قبل حفظ الاستقبال.
+    const diagnosticId = firstText(data.diag_id);
+    const receivedRecorded = diagnosticId
+      ? aaniDiagnosticEvent({ diagnosticId, stage: 'push_received', at: Date.now(), tag, detail: 'استقبل العامل حدث Push.' })
+      : Promise.resolve();
+
+    // أيقونة الإشعار: شعار آني الرسمي الأبيض بخلفية شفافة (SVG) — لا صورة
+    // التطبيق الملوّنة، ولا مربع برتقالي. ولا badge هنا: شريط حالة Android
+    // يرسم الصور الملوّنة مربعاً مصمتاً.
+    // وصورة صاحب الحدث (data.actor_avatar) تُعرض صورةً كبيرة عند توفرها فقط؛
+    // وبلا صورة يبقى شعار آني هو الهوية، ولا تُستعمل صورة الشخص أيقونةَ تطبيق.
+    const actorAvatar = firstText(data.actor_avatar);
+    const actorName = firstText(data.actor_name);
+    const options = {
+      body,
+      icon: '/icons/aani-notification.png',
+      tag,
+      renotify: false,
+      data: {
+        url: `${target.pathname}${target.search}${target.hash}`,
+        notification_id: notificationId,
+        ...(actorName ? { actor_name: actorName } : {}),
+        // معرّف التشخيص يُحفظ داخل بيانات الإشعار ليقرأه معالج الضغط لاحقاً
+        // ويربط الضغط بالتشغيل الصحيح. لا يُضاف لإشعار عادي بلا diag_id.
+        ...(diagnosticId ? { diag_id: diagnosticId } : {}),
+      },
+    };
+    if (actorAvatar) options.image = actorAvatar;
+
+    const shown = self.registration.showNotification(title, options);
+
+    // التأكيد بعد النجاح، والتحرير بعد الفشل (فيُعاد الحدث بدل ضياعه)،
+    // وبمعرّف المحاولة نفسه فلا يؤثر مسار قديم على حجز أحدث.
+    const confirmed = shown.then(
+      () => confirmPersistentEvent(tag, attempt),
+      () => {
+        // فشل العرض: يُحرَّر الحجز الدائم **و** وسم الذاكرة، فيُعاد الحدث في
+        // التسليم التالي بدل احتجازه دقيقة كاملة في خريطة recentlyShown.
+        // التحرير بملكية المحاولة ووقتها، فلا يمسّ حجزاً أو بصمة أحدث.
+        releaseOnce(tag, memoryAt);
+        return releasePersistentEvent(tag, attempt);
+      },
+    );
+
+    // لا ينتهي معالج Push قبل اكتمال العرض وتأكيد الحجز، ولو بلا diag_id.
+    // حفظ نتيجة العرض التشخيصي يُنتظر معه عند وجود diag_id.
+    const recorded = diagnosticId
+      ? shown.then(
+        () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_shown', at: Date.now(), tag, detail: 'نُفِّذ showNotification.' }),
+        () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_show_failed', at: Date.now(), tag, detail: 'فشل showNotification.' }),
+      )
+      : Promise.resolve();
+    return Promise.all([receivedRecorded, shown, confirmed, recorded]);
+  });
+}
+
+/**
+ * منع الإشعار المكرر داخل عمر عامل الخدمة: بصمة قصيرة العمر (دقيقة) بعدد
+ * محدود. لا تعتمد على الذاكرة وحدها لسياسة الإشعارات، لكنها تمنع نسختين
+ * متتاليتين لنفس الحدث إذا أعاد المتصفح تسليم الدفعة.
+ */
+const recentlyShown = new Map();
+const RECENT_LIMIT = 20;
+const RECENT_TTL_MS = 60_000;
+
+function takeOnce(key, at = Date.now()) {
+  const now = at;
+  for (const [storedKey, shownAt] of recentlyShown) {
+    if (now - shownAt > RECENT_TTL_MS) recentlyShown.delete(storedKey);
+  }
+  if (recentlyShown.has(key)) return false;
+  recentlyShown.set(key, now);
+  while (recentlyShown.size > RECENT_LIMIT) {
+    const oldest = recentlyShown.keys().next().value;
+    recentlyShown.delete(oldest);
+  }
+  return true;
+}
+
+/**
+ * تحرير وسم الذاكرة عند فشل العرض: يُحذف فقط إن كان الوسم ما زال الوسم
+ * الذي حجزته هذه المحاولة (`at` نفسه)، فلا تُمسح بصمة حدث آخر ولا حجز محاولة
+ * أحدث حلّ محلّها.
+ */
+function releaseOnce(key, at) {
+  if (recentlyShown.get(key) === at) recentlyShown.delete(key);
+}
+
+/**
+ * منع التكرار الدائم — حجز ذرّي في المخزن نفسه الذي تستخدمه الصفحة
+ * (`aani-notifications` / `shown`، والمفتاح `key`، والحالة `claim` أو `shown`):
+ *
+ *   * `takeOncePersistent`: إضافة ذرّية واحدة (add) قبل العرض. تفشل إن كان
+ *     الحدث معروضاً أو محجوزاً الآن، فلا يحجز مساران الحدث نفسه.
+ *   * `confirmPersistentEvent`: بعد نجاح showNotification فقط.
+ *   * `releasePersistentEvent`: عند فشل العرض، فيُعاد الحدث بدل ضياعه.
+ *
+ * الحجز المهجور يعود بعد 30 ثانية، والحدث المعروض يبقى 7 أيام. التقليم يحتفظ
+ * بأحدث 500 بصمة حسب الوقت. أي فشل تخزين يعني «لا نمنع».
+ */
+const AANI_DEDUPE_DB = 'aani-notifications';
+const AANI_DEDUPE_DB_VERSION = 1;
+const AANI_DEDUPE_STORE = 'shown';
+const AANI_DEDUPE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const AANI_DEDUPE_LIMIT = 500;
+const AANI_DEDUPE_CLAIM_TTL_MS = 30_000;
+
+function aaniAttemptToken() {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  } catch {
+    /* يُستخدم البديل */
+  }
+  return `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * ينفّذ عملية على المخزن ويحسم الوعد **عند اكتمال المعاملة فقط**.
+ *
+ *   * `work` يحفظ نتيجته في متغيّر داخلي عبر `setResult`، ولا يحسم الوعد.
+ *   * `transaction.oncomplete` يحسم بالنتيجة المحفوظة (أو `onFail` إن لم تُحفظ).
+ *   * `transaction.onerror`/`onabort` يحسم بـ`onFail` (سياسة fail-open)، بلا
+ *     ادّعاء نجاح الحفظ.
+ *
+ * فالحجز لا يسمح بعرض الإشعار قبل اكتمال معاملة الحجز، والتأكيد والتحرير
+ * ينتظران اكتمال الكتابة فعلياً.
+ */
+function aaniDedupeRun(mode, work, onFail) {
+  return new Promise(resolve => {
+    // نتيجة `work` تُسجَّل صريحةً: `null` نتيجة صحيحة (رفض الحجز لأن الحدث
+    // معروض أو محجوز)، وليست «لا نتيجة». لولا المؤشر لتحوّل رفض الحجز إلى
+    // قيمة fail-open (معرّف محاولة) فيُعرض الحدث مرتين.
+    let stored = null;
+    let hasStoredResult = false;
+    let settled = false;
+    let db = null;
+    const setResult = value => {
+      stored = value;
+      hasStoredResult = true;
+    };
+    const settle = value => {
+      if (settled) return;
+      settled = true;
+      try {
+        if (db) db.close();
+      } catch {
+        /* لا شيء */
+      }
+      resolve(value);
+    };
+    try {
+      if (typeof indexedDB === 'undefined') {
+        settle(onFail);
+        return;
+      }
+      const request = indexedDB.open(AANI_DEDUPE_DB, AANI_DEDUPE_DB_VERSION);
+      request.onupgradeneeded = () => {
+        const opened = request.result;
+        if (!opened.objectStoreNames.contains(AANI_DEDUPE_STORE)) {
+          opened.createObjectStore(AANI_DEDUPE_STORE, { keyPath: 'key' });
+        }
+      };
+      request.onerror = () => settle(onFail);
+      request.onblocked = () => settle(onFail);
+      request.onsuccess = () => {
+        try {
+          db = request.result;
+          const transaction = db.transaction(AANI_DEDUPE_STORE, mode);
+          // لا حسم قبل اكتمال المعاملة.
+          transaction.oncomplete = () => settle(hasStoredResult ? stored : onFail);
+          transaction.onerror = () => settle(onFail);
+          transaction.onabort = () => settle(onFail);
+          work(transaction.objectStore(AANI_DEDUPE_STORE), setResult);
+        } catch {
+          settle(onFail);
+        }
+      };
+    } catch {
+      settle(onFail);
+    }
+  });
+}
+
+/**
+ * حجز ذرّي: قراءة السجل، تحديد انتهاء صلاحيته، حذفه إن انتهى، وإضافة حجز
+ * بمعرّف محاولة — كلها في معاملة readwrite واحدة. يعيد معرّف المحاولة، أو
+ * null إن كان الحدث معروضاً أو محجوزاً الآن.
+ */
+function takeOncePersistent(key) {
+  if (!key) return Promise.resolve(null);
+  const at = Date.now();
+  const token = aaniAttemptToken();
+  return aaniDedupeRun('readwrite', (store, finish) => {
+    const get = store.get(key);
+    get.onsuccess = () => {
+      const record = get.result;
+      const previous = record ? Number(record.at) || 0 : 0;
+      const window = record && record.state === 'claim' ? AANI_DEDUPE_CLAIM_TTL_MS : AANI_DEDUPE_TTL_MS;
+      const blocked = Boolean(record) && (at - previous < 0 || at - previous <= window);
+      if (!blocked && record) {
+        try {
+          store.delete(key);
+        } catch {
+          /* يُضاف من جديد */
+        }
+      }
+
+      let added = false;
+      if (!blocked) {
+        try {
+          const add = store.add({ key, at, state: 'claim', token });
+          add.onsuccess = () => { added = true; };
+          add.onerror = event => {
+            try {
+              event.preventDefault();
+              event.stopPropagation();
+            } catch {
+              /* لا شيء */
+            }
+          };
+        } catch {
+          added = false;
+        }
+      }
+
+      // التقليم يحتفظ بأحدث 500 حسب الوقت. وهو داخل معاملة الحجز نفسها
+      // (قاعدة واحدة متسلسلة)، ويُعيد قراءة كل صف قبل حذفه ويتحقق من أنه ما
+      // زال نفسه (at/state/token) فلا يُحذف حجز أحدث على المفتاح نفسه.
+      const all = store.getAll();
+      all.onsuccess = () => {
+        const rows = (all.result || []).slice().sort(
+          (left, right) => (Number(right.at) || 0) - (Number(left.at) || 0),
+        );
+        rows.forEach((row, index) => {
+          const rowAt = Number(row.at) || 0;
+          const rowWindow = row.state === 'claim' ? AANI_DEDUPE_CLAIM_TTL_MS : AANI_DEDUPE_TTL_MS;
+          if (index >= AANI_DEDUPE_LIMIT || at - rowAt > rowWindow) {
+            const fresh = store.get(row.key);
+            fresh.onsuccess = () => {
+              const current = fresh.result;
+              const unchanged = current
+                && Number(current.at) === rowAt
+                && current.state === row.state
+                && (current.token || '') === (row.token || '');
+              if (!unchanged) return;
+              try {
+                store.delete(row.key);
+              } catch {
+                /* لا شيء */
+              }
+            };
+          }
+        });
+        finish(blocked ? null : (added ? token : null));
+      };
+      all.onerror = () => finish(blocked ? null : token);
+    };
+    get.onerror = () => finish(token);
+  }, token).then(value => (value === null || value === undefined ? null : value));
+}
+
+/** تأكيد الحجز بعد نجاح العرض فقط، وبمعرّف المحاولة نفسه. */
+function confirmPersistentEvent(key, token) {
+  if (!key || !token) return Promise.resolve();
+  return aaniDedupeRun('readwrite', (store, finish) => {
+    const get = store.get(key);
+    get.onsuccess = () => {
+      const record = get.result;
+      if (record && record.token === token) {
+        try {
+          store.put({ key, at: Date.now(), state: 'shown', token });
+        } catch {
+          /* لا شيء */
+        }
+      }
+      finish(true);
+    };
+    get.onerror = () => finish(true);
+  }, true).then(() => undefined);
+}
+
+/** تحرير الحجز عند فشل العرض، وبمعرّف المحاولة نفسه فقط. */
+function releasePersistentEvent(key, token) {
+  if (!key || !token) return Promise.resolve();
+  return aaniDedupeRun('readwrite', (store, finish) => {
+    const get = store.get(key);
+    get.onsuccess = () => {
+      const record = get.result;
+      if (record && record.token === token) {
+        try {
+          store.delete(key);
+        } catch {
+          /* لا شيء */
+        }
+      }
+      finish(true);
+    };
+    get.onerror = () => finish(true);
+  }, true).then(() => undefined);
+}
+
+
+/** أول نص غير فارغ (بعد trim) — data أولاً ثم notification. */
+function firstText(...values) {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+function localTarget(path) {
+  try {
+    const target = new URL(path, self.location.origin);
+    return target.origin === self.location.origin ? target : new URL('/feed', self.location.origin);
+  } catch {
+    return new URL('/feed', self.location.origin);
+  }
+}
+
+// معالج `notificationclick` مسجَّل في أعلى الملف قبل استيراد مكتبات Firebase
+// (انظر أول الملف): التسجيل هنا بعد importScripts قد يُستبدل بمعالج المكتبة.
 
 
 /* ===== Aani Notification Diagnostics (اختياري — قابل للحذف بالكامل) =====
@@ -240,7 +507,7 @@ self.addEventListener('message', event => {
   const tag = `aani-diag-${diagnosticId}`;
   const shown = self.registration.showNotification('اختبار إشعارات آني', {
     body: 'إشعار تشخيصي بلا محتوى خاص.',
-    icon: '/icons/icon-192.png',
+    icon: '/icons/aani-notification.png',
     tag,
     renotify: false,
     data: {

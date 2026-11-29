@@ -8,6 +8,12 @@ import {
   validateRegistrationInput,
   type StorageLike,
 } from '@/lib/deviceTokens';
+import {
+  createForegroundNotifier,
+  shouldAttachForegroundOnStartup,
+  type ForegroundPayload,
+  type ForegroundState,
+} from '@/lib/pushForeground';
 
 const readEnv = (): Record<string, string | undefined> => {
   try {
@@ -177,6 +183,8 @@ type FirebaseMessagingSdk = {
   isSupported: () => Promise<boolean>;
   getMessaging: (app: unknown) => unknown;
   getToken: (messaging: unknown, options: { vapidKey: string; serviceWorkerRegistration: ServiceWorkerRegistration }) => Promise<string>;
+  /** رسائل FCM والصفحة مرئية تصل هنا وحدها، لا إلى عامل الخدمة. */
+  onMessage?: (messaging: unknown, handler: (payload: unknown) => void) => void;
 };
 
 export type PushRegistrationResult = {
@@ -196,6 +204,131 @@ async function readSessionUserId(): Promise<string | null> {
   const { data, error } = await supabase.auth.getUser();
   if (error) return null;
   return data.user?.id ?? null;
+}
+
+let foregroundAttached = false;
+
+/** حالة العرض الآن: الإذن وحالة الصفحة. */
+export function readForegroundState(): ForegroundState {
+  const permission = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+  const normalized: ForegroundState['permission'] =
+    permission === 'granted' || permission === 'denied' || permission === 'default' ? permission : 'unsupported';
+  const visibility = typeof document !== 'undefined' ? document.visibilityState : null;
+  return { permission: normalized, visibility };
+}
+
+/**
+ * لا عرض إشعار نظام من هذه المسار: الصفحة الظاهرة تعرض البطاقة الداخلية فقط
+ * (Realtime في Shell). ولذلك لا يوجد هنا أي نداء عرض من الصفحة، ولا
+ * حجز في مخزن منع التكرار — حجز بلا تأكيد كان يحجب عرض عامل الخدمة للحدث نفسه.
+ */
+
+/**
+ * إشعارات FCM والصفحة مفتوحة: Firebase يسلّم حدث push إلى الصفحة وحدها
+ * (`onMessage`) ما دامت مرئية، ولا يمرّ بعامل الخدمة. الربط هنا يقرأ الحالة
+ * ويهمل الحدث صامتاً، لأن البطاقة الداخلية هي العرض الوحيد في هذه الحالة،
+ * وإشعار النظام يبقى من عامل الخدمة عندما يكون التطبيق في الخلفية أو مغلقاً.
+ *
+ * كل فشل هنا يُهمل: لا يُفشل تسجيل الجهاز ولا إشعارات الخلفية، ولا يُعاد
+ * الربط مرتين في عمر الصفحة.
+ */
+export function attachForegroundMessaging(
+  messagingSdk: Pick<FirebaseMessagingSdk, 'onMessage'>,
+  messaging: unknown,
+  overrides: Partial<{
+    state: () => ForegroundState;
+  }> = {},
+): boolean {
+  if (foregroundAttached) return false;
+  const onMessage = messagingSdk.onMessage;
+  if (typeof onMessage !== 'function') return false;
+  try {
+    const notifier = createForegroundNotifier({
+      state: overrides.state ?? readForegroundState,
+    });
+    onMessage.call(messagingSdk, messaging, (payload: unknown) => {
+      void notifier.handle((payload && typeof payload === 'object' ? payload : {}) as ForegroundPayload);
+    });
+    foregroundAttached = true;
+    return true;
+  } catch (error) {
+    console.warn('[push] تعذر ربط إشعارات الصفحة المفتوحة:', error instanceof Error ? error.message : 'unknown');
+    return false;
+  }
+}
+
+/** وحدتا Firebase من CDN: تُحمَّلان بلا حزمة في البناء، مرة لكل صفحة. */
+async function loadFirebaseSdk(): Promise<[FirebaseAppSdk, FirebaseMessagingSdk]> {
+  return Promise.all([
+    import(/* @vite-ignore */ 'https://www.gstatic.com/firebasejs/13.0.0/firebase-app.js') as Promise<FirebaseAppSdk>,
+    import(/* @vite-ignore */ 'https://www.gstatic.com/firebasejs/13.0.0/firebase-messaging.js') as Promise<FirebaseMessagingSdk>,
+  ]);
+}
+
+/** تطبيق Firebase الافتراضي (أو إنشاؤه) ثم Messaging عليه. */
+function messagingForSdk(appSdk: FirebaseAppSdk, messagingSdk: FirebaseMessagingSdk): unknown {
+  const app = appSdk.getApps().some(firebaseApp => firebaseApp.name === '[DEFAULT]')
+    ? appSdk.getApp()
+    : appSdk.initializeApp(firebaseConfig);
+  return messagingSdk.getMessaging(app);
+}
+
+/**
+ * هل يوجد تسجيل عامل خدمة محفوظ من قبل؟ قراءة فقط: لا تسجيل ولا انتظار
+ * (`navigator.serviceWorker.ready` لا يُحلّ أبداً إن لم يكن هناك تسجيل).
+ */
+async function hasExistingServiceWorkerRegistration(): Promise<boolean> {
+  try {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return false;
+    const registration = await navigator.serviceWorker.getRegistration('/');
+    return Boolean(registration);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * ربط إشعارات الصفحة المفتوحة عند فتح التطبيق من جديد.
+ *
+ * رمز FCM قد يكون محفوظاً من جلسة سابقة، لكن `onMessage` لا يُربط إلا داخل
+ * `registerPushNotifications` (من زر التفعيل). بلا هذا المسار يبقى إشعار الصفحة
+ * المفتوحة غائباً بعد كل إعادة فتح حتى يعود المستخدم إلى شاشة الإشعارات.
+ *
+ * هنا: لا طلب إذن، ولا تسجيل عامل خدمة، ولا تسجيل رمز جهاز. وبلا إذن ممنوح أو
+ * بلا تسجيل سابق لا يحدث شيء. الربط مرة واحدة في عمر الصفحة (`foregroundAttached`)
+ * فلا معالج مكرر ولا إشعار مزدوج، ويُعاد الربط في صفحة جديدة بعد إعادة الفتح.
+ */
+export async function attachForegroundNotificationsOnStartup(
+  overrides: Partial<{
+    permission: ForegroundState['permission'];
+    hasServiceWorkerRegistration: () => Promise<boolean>;
+    loadSdk: () => Promise<[FirebaseAppSdk, FirebaseMessagingSdk]>;
+  }> = {},
+): Promise<boolean> {
+  const configured = isFirebaseMessagingConfigured();
+  const permission: ForegroundState['permission'] = overrides.permission ?? (
+    typeof Notification !== 'undefined'
+      ? Notification.permission as ForegroundState['permission']
+      : 'unsupported'
+  );
+  try {
+    if (!configured || permission !== 'granted') return false;
+    const hasRegistration = overrides.hasServiceWorkerRegistration ?? hasExistingServiceWorkerRegistration;
+    const ready = await hasRegistration();
+    if (!shouldAttachForegroundOnStartup({
+      configured,
+      permission,
+      hasServiceWorkerRegistration: ready,
+      alreadyAttached: foregroundAttached,
+    })) {
+      return false;
+    }
+    const [appSdk, messagingSdk] = await (overrides.loadSdk ?? loadFirebaseSdk)();
+    return attachForegroundMessaging(messagingSdk, messagingForSdk(appSdk, messagingSdk));
+  } catch (error) {
+    console.warn('[push] تعذر ربط إشعارات الصفحة المفتوحة عند بدء التطبيق:', error instanceof Error ? error.message : 'unknown');
+    return false;
+  }
 }
 
 /**
@@ -243,22 +376,18 @@ export async function registerPushNotifications(
     Object.entries(firebaseConfig).forEach(([key, value]) => serviceWorkerUrl.searchParams.set(key, value));
     await navigator.serviceWorker.register(serviceWorkerUrl.href, { scope: '/' });
     const serviceWorkerRegistration = await navigator.serviceWorker.ready;
-    const [appSdk, messagingSdk] = await Promise.all([
-      import(/* @vite-ignore */ 'https://www.gstatic.com/firebasejs/13.0.0/firebase-app.js') as Promise<FirebaseAppSdk>,
-      import(/* @vite-ignore */ 'https://www.gstatic.com/firebasejs/13.0.0/firebase-messaging.js') as Promise<FirebaseMessagingSdk>,
-    ]);
+    const [appSdk, messagingSdk] = await loadFirebaseSdk();
     if (!(await messagingSdk.isSupported())) {
       return { ok: false, message: 'خدمة Firebase Messaging غير مدعومة في هذا المتصفح.' };
     }
 
-    const app = appSdk.getApps().some(firebaseApp => firebaseApp.name === '[DEFAULT]')
-      ? appSdk.getApp()
-      : appSdk.initializeApp(firebaseConfig);
-    const messaging = messagingSdk.getMessaging(app);
+    const messaging = messagingForSdk(appSdk, messagingSdk);
     const token = await messagingSdk.getToken(messaging, {
       vapidKey,
       serviceWorkerRegistration,
     });
+    // إشعارات الصفحة المفتوحة: الفشل هنا لا يُفشل تسجيل الجهاز.
+    attachForegroundMessaging(messagingSdk, messaging);
 
     const validation = validateRegistrationInput({ token, platform: 'web', provider: 'fcm' });
     if (!validation.ok) return { ok: false, message: validation.error || 'لم يُصدر Firebase رمزاً لهذا الجهاز.' };

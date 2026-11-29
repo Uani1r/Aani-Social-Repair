@@ -12,6 +12,9 @@ import SoundDetailSheet from '@/components/SoundDetailSheet';
 import SoundPickerSheet from '@/components/SoundPickerSheet';
 import type { VideoMentionPerson } from '@/components/VideoPreviewModal';
 import { playMessageChime, unlockNotificationAudio } from '@/lib/notificationSounds';
+import { showNotificationBanner } from '@/lib/notificationBanner';
+import { notificationActionFor } from '@/lib/notificationCopy';
+import { realtimeNotificationRoute } from '@/lib/notificationTargets';
 import {
   LEGACY_NOTIFICATION_TYPE_FILTER,
   isLegacyMessageCallNotification,
@@ -1275,62 +1278,59 @@ export default function Shell({
         });
       }, 80);
     };
-    // فتح الوجهة الصحيحة للإشعار — بنفس منطق NotificationsModal
+    // فتح الوجهة الصحيحة للإشعار — قرار واحد نقي (`notificationTargets`)
+    // يغطي الأنواع الـ18 بنفس مسارات Push، ثم تُنفَّذ الوجهة هنا.
     const openRealtimeNotification = async (notification: RealtimeNotification) => {
-      const type = String(notification.type ?? '');
-      const actorId = String(notification.actor_id ?? '');
-      const followTypes = ['follow', 'followed', 'new_follower', 'started_following'];
+      const route = realtimeNotificationRoute({
+        type: notification.type,
+        actorId: notification.actor_id,
+        userId,
+        contentKind: notification.content_kind,
+        referenceId: notification.reference_id,
+        entityId: notification.entity_id,
+        commentId: notification.comment_id,
+        postId: notification.post_id,
+      });
 
-      if (followTypes.includes(type) && actorId) {
-        setLocation(`/profile/${encodeURIComponent(actorId)}`);
+      if (route.kind === 'profile') {
+        setLocation(`/profile/${encodeURIComponent(route.actorId)}`);
         return;
       }
-      if (type === 'follow_request') {
+      if (route.kind === 'followRequests') {
         requestOpenFollowRequests();
         return;
       }
-      if (['message', 'new_message', 'call', 'incoming_call'].includes(type) && actorId) {
-        setLocation(`/messages/${encodeURIComponent(actorId)}`);
+      if (route.kind === 'messages') {
+        setLocation(`/messages/${encodeURIComponent(route.actorId)}`);
         return;
       }
+      // إشعارات الستوري: تُفتح الستوري نفسها لا منشوراً (القرار في
+      // notificationTargets: صاحبها صاحب الإشعار إلا الإشارة فلمن أشار).
+      if (route.kind === 'story') {
+        onOpenStory(route.storyId, route.ownerId);
+        setLocation('/feed');
+        return;
+      }
+      if (route.kind === 'none') return;
 
-      // إشعارات الستوري (إعجاب/رد/إشارة): تُفتح الستوري نفسها لا منشوراً.
-      // content_kind يكتبه مشغّل قاعدة البيانات (20270129000000).
-      const contentKind = String(notification.content_kind ?? '');
-      const storyReferenceId = String(notification.reference_id || notification.entity_id || '');
-      if (contentKind === 'story'
-        && storyReferenceId
-        && ['like', 'reply', 'mention', 'story', 'story_like'].includes(type)) {
-        // إشعار الإعجاب/الرد يخصّ صاحب الستوري (المستخدم الحالي)،
-        // وإشعار الإشارة يخصّ صاحب الستوري الذي أشار (actor).
-        const storyOwnerId = type === 'mention' ? actorId : userId;
-        if (storyOwnerId) {
-          onOpenStory(storyReferenceId, storyOwnerId);
-          setLocation('/feed');
-          return;
+      if (route.kind === 'comments') {
+        let postId = route.postId;
+        // إشعار تعليق قد يحمل comment_id فقط: نستخرج post_id من جدول comments
+        if (!postId && supabaseConfigured) {
+          const { data: commentRow } = await supabase
+            .from('comments')
+            .select('post_id')
+            .eq('id', route.commentId)
+            .maybeSingle();
+          if (typeof commentRow?.post_id === 'string') postId = commentRow.post_id;
         }
-      }
-
-      let commentId = typeof notification.comment_id === 'string' ? notification.comment_id : '';
-      let postId = String(notification.post_id || notification.reference_id || notification.entity_id || '');
-
-      // إشعار تعليق قد يحمل comment_id فقط: نستخرج post_id من جدول comments
-      if (commentId && !postId && supabaseConfigured) {
-        const { data: commentRow } = await supabase
-          .from('comments')
-          .select('post_id')
-          .eq('id', commentId)
-          .maybeSingle();
-        if (typeof commentRow?.post_id === 'string') postId = commentRow.post_id;
-      }
-      if (!postId) return;
-
-      if (commentId) {
-        onOpenComments(postId, commentId);
-        setLocation(`/post/${encodeURIComponent(postId)}?commentId=${encodeURIComponent(commentId)}`);
+        if (!postId) return;
+        onOpenComments(postId, route.commentId);
+        setLocation(`/post/${encodeURIComponent(postId)}?commentId=${encodeURIComponent(route.commentId)}`);
         return;
       }
 
+      const postId = route.postId;
       // الريلز: من عمود type الفعلي، مع content_kind كقيمة احتياطية
       let isReel = notification.content_kind === 'reel';
       if (supabaseConfigured) {
@@ -1357,51 +1357,49 @@ export default function Shell({
       if (showNotifsModalRef.current) return;
       const type = String(notification.type ?? '');
       const actorId = String(notification.actor_id ?? '');
-      if (!actorId) return;
 
       // داخل شاشة الرسائل تُحدَّث القائمة لحظياً، فلا داعي للتنبيه المنبثق
       if (['message', 'new_message'].includes(type) && currentPathRef.current.startsWith('/messages')) return;
 
-      const describe: Record<string, { title: string; description: string }> = {
-        like: {
-          title: notification.comment_id ? 'أعجب بتعليقك' : 'أعجب بمنشورك',
-          description: 'تفاعل جديد',
+      // بطاقة الإشعار الزجاجية بدل toast عام: الاسم والفعل، والضغط يفتح الوجهة
+      // نفسها التي يفتحها الإشعار. التجميع بمعرّف الفاعل الحقيقي لا باسمه.
+      const notice = (actorName: string) => showNotificationBanner(
+        {
+          id: String(notification.id || `${type}:${actorId || 'unknown'}:${Date.now()}`),
+          actorId,
+          actorName,
+          // نفس فعل Push لنفس النوع (notificationCopy)، بلا «تفاعل جديد» ولا
+          // «تعليق جديد» ولا «متابع جديد» كنص للبطاقة.
+          body: notificationActionFor(type, {
+            contentKind: notification.content_kind,
+            hasComment: Boolean(notification.comment_id),
+          }),
+          createdAt: Date.now(),
         },
-        comment: { title: 'علّق على منشورك', description: 'تعليق جديد' },
-        reply: { title: 'رد على تعليقك', description: 'رد جديد' },
-        repost: { title: 'أعاد نشر منشورك', description: 'إعادة نشر' },
-        mention: { title: 'أشار إليك في تعليق', description: 'إشارة جديدة' },
-        follow: { title: 'بدأ بمتابعتك', description: 'متابع جديد' },
-        followed: { title: 'بدأ بمتابعتك', description: 'متابع جديد' },
-        new_follower: { title: 'بدأ بمتابعتك', description: 'متابع جديد' },
-        started_following: { title: 'بدأ بمتابعتك', description: 'متابع جديد' },
-        follow_request: { title: 'أرسل طلب متابعة', description: 'طلب متابعة جديد' },
-        message: { title: 'أرسل لك رسالة', description: 'اضغط لفتح المحادثة' },
-        new_message: { title: 'أرسل لك رسالة', description: 'اضغط لفتح المحادثة' },
-        call: { title: 'اتصل بك', description: 'مكالمة جديدة' },
-        incoming_call: { title: 'اتصل بك', description: 'مكالمة واردة' },
-      };
+        () => { void openRealtimeNotification(notification); },
+      );
+
+      // بلا معرّف فاعل: لا استعلام ملف، ولا هوية مخترعة. تُعرض البطاقة باسم
+      // «آني» الاحتياطي وبلا صورة، ويبقى actorId فارغاً فلا تُجمع هذه البطاقة
+      // مع أي شخص آخر.
+      if (!actorId) {
+        notice('آني');
+        return;
+      }
 
       void supabase.from('profiles')
         .select('display_name, full_name, username')
         .eq('id', actorId)
         .maybeSingle()
-        .then(({ data }) => {
-          const actorName = displayName(data as { display_name?: string | null; full_name?: string | null; username?: string | null } | null) || 'مستخدم';
-          // إشعارات الستوري تُكتب بـcontent_kind='story' من قاعدة البيانات،
-          // فلا تُوصف كإعجاب/رد على منشور.
-          const isStoryNotification = notification.content_kind === 'story';
-          const copy = isStoryNotification && type === 'like'
-            ? { title: 'أعجب بقصتك', description: 'تفاعل مع ستوريك' }
-            : isStoryNotification && type === 'reply'
-              ? { title: 'رد على ستوريك', description: 'رد جديد على ستوريك' }
-              : describe[type];
-          if (!copy) return;
-          toast(`${actorName} ${copy.title}`, {
-            description: copy.description,
-            action: { label: 'عرض', onClick: () => { void openRealtimeNotification(notification); } },
-          });
-        });
+        .then(
+          ({ data }) => {
+            notice(displayName(data as { display_name?: string | null; full_name?: string | null; username?: string | null } | null) || 'مستخدم');
+          },
+          // فشل القراءة لا يمنع البطاقة: الاسم الاحتياطي وحده بلا هوية مخترعة.
+          () => {
+            notice('مستخدم');
+          },
+        );
     };
     const channel = supabase.channel(`aani-notifications-${userId}`)
       .on('postgres_changes', {

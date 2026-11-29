@@ -668,13 +668,18 @@ test('عامل الخدمة: جسر التشخيص محروس ولا يغيّر 
   assert.ok(/icon:\s*'[^']+'/.test(source), 'الإشعار يعلن أيقونة');
   assert.ok(source.includes('renotify: false'), 'منع التكرار يبقى');
   assert.ok(source.includes('takeOnce'), 'حارس التكرار يبقى');
-  assert.ok(source.includes('return shown;'), 'النداء يعيد وعد العرض نفسه');
+  assert.ok(source.includes('const shown = self.registration.showNotification'), 'النداء يعيد وعد العرض نفسه');
   // الجسر يُسجّل فقط لإشعار اختباري، وكل كتابة محروسة بالمعرّف.
   const inspection = inspectWorkerSource(source);
   assert.deepEqual(inspection.missing, [], 'ملف العامل يحمل علامات التشخيص');
-  assert.ok(source.includes('if (!diagnosticId) return shown;'), 'لا كتابة تشخيصية لإشعار عادي');
+  assert.ok(!source.includes('if (!diagnosticId) return shown;'), 'لا عودة قبل تأكيد الحجز ولو بلا diag_id');
   assert.ok(source.includes('const receivedRecorded = diagnosticId'), 'حفظ الاستقبال محروس بالمعرّف');
   assert.ok(source.includes('const clickedRecorded = diagnosticId'), 'حفظ الضغط محروس بالمعرّف');
+  // الحجز الدائم ثنائي المرحلة: تأكيد بعد النجاح وتحرير بعد الفشل، وبمعرّف محاولة.
+  assert.ok(source.includes('const confirmed = shown.then('), 'التأكيد مرتبط بوعد العرض');
+  assert.ok(source.includes('confirmPersistentEvent(tag, attempt)'), 'التأكيد بعد نجاح العرض');
+  assert.ok(source.includes('releasePersistentEvent(tag, attempt)'), 'التحرير بعد فشل العرض');
+  assert.ok(source.includes('const attempt = await takeOncePersistent(tag);'), 'الحجز الذرّي يعيد المحاولة');
 });
 
 test('الأداة تُسلَّم مع توثيق حذف وملف SQL معزول', () => {
@@ -792,7 +797,11 @@ test('جسر عامل الخدمة: diag_id داخل بيانات الإشعار
   const source = readFileSync(join(APP_DIR, 'public', 'firebase-messaging-sw.js'), 'utf8');
   assert.ok(source.includes('diag_id: diagnosticId'), 'diag_id محفوظ داخل data الإشعار');
   assert.ok(source.includes('/admin/notification-diagnostics?diag='), 'رابط التقرير محفوظ في الإشعار');
-  assert.ok(source.includes('Promise.all([receivedRecorded, shown, recorded])'), 'حفظ الاستقبال والعرض يُنتظر');
+  assert.ok(
+    source.includes('return Promise.all([receivedRecorded, shown, confirmed, recorded])'),
+    'حفظ الاستقبال والعرض وتأكيد الحجز (أو تحريره) يُنتظر',
+  );
+  assert.ok(!source.includes('if (!diagnosticId) return shown;'), 'لا ينهي المعالج قبل تأكيد الحجز ولو بلا diag_id');
   assert.ok(source.includes('clickedRecorded'), 'حفظ الضغط يُنتظر مع فتح المسار');
   assert.ok(source.includes("stage: 'notification_clicked'"), 'حدث الضغط مسجّل');
 });

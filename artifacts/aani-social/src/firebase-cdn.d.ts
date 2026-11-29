@@ -11,4 +11,6 @@ declare module 'https://www.gstatic.com/firebasejs/13.0.0/firebase-messaging.js'
     messaging: unknown,
     options: { vapidKey: string; serviceWorkerRegistration: ServiceWorkerRegistration },
   ): Promise<string>;
+  /** رسائل FCM والصفحة مرئية تصل هنا وحدها، لا إلى عامل الخدمة. */
+  export function onMessage(messaging: unknown, nextOrObserver: (payload: unknown) => void): () => void;
 }

@@ -19,14 +19,17 @@
 
 ## ما بقي في المستودع دون تغيير
 
-- `supabase/functions/send-push-notification/` — دالة قديمة، **غير منشورة وغير
-  مفعّلة**، وإعدادها في `supabase/config.toml` لم يُغيَّر.
+- `supabase/functions/send-push-notification/` — دالة قديمة **متقاعدة** الآن:
+  تردّ 410 برمز `PUSH_ENDPOINT_RETIRED`، غير منشورة، ولا ترسل FCM إطلاقاً حتى
+  لو أُعيد نشرها بالخطأ. إعدادها في `supabase/config.toml` لم يُغيَّر.
 - مسار الـWebhook القديم على خادم Render: `api-server/src/routes/pushNotifications.ts`
-  (`/api/send-push-notification`) و`api-server/src/lib/notificationContent.ts`.
-  لم يُلمس، ولا يُعتمد عليه لأي إشعار جديد.
-- `public/firebase-messaging-sw.js` ما زال عامل الخدمة، لكنه يقرأ الآن
-  `data.title` و`data.body` و`data.url` من حمولة عامل `push-outbox`،
-  مع `payload.notification` كاحتياطي.
+  **متقاعد** أيضاً: كل مسار قديم (ومنه `/api/send-push-notification`) يردّ 410
+  برمز `PUSH_ENDPOINT_RETIRED`، ولا يستدعي FCM. أُزيل `api-server/src/lib/fcm.ts`
+  و`api-server/src/lib/notificationContent.ts`.
+- `public/firebase-messaging-sw.js` ما زال عامل الخدمة، وهو **المسار الوحيد**
+  لعرض إشعار النظام في الخلفية: يقرأ `data.title` و`data.body` و`data.url`،
+  وأيقونته `icons/aani-notification.png` الشفافة. الصفحة الظاهرة تعرض البطاقة
+  الداخلية وحدها ولا تستدعي `showNotification`.
 
 ## لماذا لا تُستخدم التعليمات القديمة
 

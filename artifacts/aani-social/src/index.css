@@ -9147,3 +9147,161 @@ html[data-video-test-mode='true'] .status-box:not([data-video-test-visible]) {
     flex-basis: 24px;
   }
 }
+
+
+/* ===== بطاقة الإشعار الزجاجية (In-App Notification Banner) =====
+   خلفية سوداء شبه شفافة بضبابية حقيقية، حد خفيف، زوايا 20px، وظل ناعم.
+   لا خلفية صورة ولا إطار مستقل: البطاقة جزء من واجهة آني، وتجلس فوق شريط
+   التنقل بمسافة آمنة فلا تغطيه، ولا تتجاوز عرض الهاتف. */
+.aani-banner-stack {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 76px);
+  z-index: 60;
+  width: min(calc(100vw - 24px), 420px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.aani-banner {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 10px 10px 6px;
+  border-radius: 21px;
+  background: rgba(18, 18, 18, 0.72);
+  -webkit-backdrop-filter: blur(15px) saturate(140%);
+  backdrop-filter: blur(15px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+  color: #f2f2f2;
+  animation: aani-banner-in 200ms ease-out both;
+  font-family: 'Alexandria', system-ui, sans-serif;
+}
+
+.aani-banner-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+
+.aani-banner-avatar {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.aani-banner-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.aani-banner-initial {
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.aani-banner-count {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #000000;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 17px;
+  text-align: center;
+}
+
+.aani-banner-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.aani-banner-line {
+  display: block;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #f2f2f2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.aani-banner-name {
+  font-weight: 700;
+  margin-left: 4px;
+}
+
+.aani-banner-body {
+  color: #d8d8d8;
+}
+
+.aani-banner-time {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.aani-banner-close {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.aani-banner-close:active,
+.aani-banner-main:active {
+  opacity: 0.85;
+}
+
+@keyframes aani-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aani-banner {
+    animation: none;
+  }
+}
