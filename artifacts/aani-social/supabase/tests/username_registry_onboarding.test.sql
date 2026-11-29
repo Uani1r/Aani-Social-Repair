@@ -640,9 +640,11 @@ begin
     from pg_proc p
     cross join lateral unnest(p.proconfig) as cfg(value)
     where p.oid = 'public.aani_profiles_onboarding_guard()'::regprocedure
-      and cfg.value = 'search_path='
+      and cfg.value ~ '^search_path=(""|)$'
   ) then
-    raise exception 'ASSERT: the guard must keep an empty search_path';
+    raise exception 'ASSERT: the guard must keep an empty search_path (proconfig: %)',
+      (select array_to_string(p.proconfig, ',') from pg_proc p
+        where p.oid = 'public.aani_profiles_onboarding_guard()'::regprocedure);
   end if;
 
   if not exists (
