@@ -286,7 +286,7 @@ export function attachForegroundMessaging(
       origin: () => window.location.origin,
       state: overrides.state ?? readForegroundState,
       show: overrides.show ?? showForegroundNotification,
-      claim: browserDedupeGuard(),
+      guard: browserDedupeGuard(),
     });
     onMessage.call(messagingSdk, messaging, (payload: unknown) => {
       void notifier.handle((payload && typeof payload === 'object' ? payload : {}) as ForegroundPayload);
