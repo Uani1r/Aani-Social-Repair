@@ -49,6 +49,8 @@ create table if not exists public.profiles (
   is_private boolean not null default false,
   is_nearby_visible boolean not null default true,
   is_deactivated boolean not null default false,
+  -- عمودا الزمن في المخطط الحقيقي: يقرأهما aani_admin_list_users (created_at)
+  -- ويختمهما الحذف الإداري (updated_at).
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -74,7 +76,6 @@ create policy profiles_panel_update on public.profiles
   with check (id = (select auth.uid()));
 
 alter table public.profiles enable row level security;
-grant select on public.profiles to authenticated;
 
 -- الحسابات المعتمدة (مالي/إداري مجتمعي/رسمي) + مستخدم عادي + حساب هدف للاختبارات.
 -- النطاقات تُفرض من الترحيل عبر البريد: المالي والرسمي والإداري، وأي بريد آخر
