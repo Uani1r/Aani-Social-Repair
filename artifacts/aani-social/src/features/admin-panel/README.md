@@ -107,7 +107,7 @@ src/features/admin-panel/
 
 ## الأمان
 
-- كل دالة في `20271201000005`: جلسة → `_aani_admin_require` → قراءة/كتابة الحقول
+- كل دالة في `20261129155915`: جلسة → `_aani_admin_require` → قراءة/كتابة الحقول
   المسموحة → تدقيق في نفس المعاملة → نتيجة واضحة. لا قراءة جدول من العميل.
 - `aani_admin_appeal_messages` جدول جديد بلا سياسة عميل (RLS مفعّل وكل المنح
   مسحوبة)؛ الوصول عبر دوال security-definer وحدها، والمسؤول فقط يكتب فيه.
@@ -129,10 +129,11 @@ src/features/admin-panel/
 - `supabase/migrations/20271201000001_aani_admin_panel_actions.sql` (قائم)
 - `supabase/migrations/20271201000003_aani_admin_unify_rbac.sql` (قائم)
 - `supabase/migrations/20271201000004_aani_admin_suspension_enforcement.sql` (قائم)
-- `supabase/migrations/20271201000005_aani_admin_console.sql` (**جديد، للمراجعة**)
+- `supabase/migrations/20261129155915_aani_admin_console.sql` (**مطبَّق على الإنتاج**)
 
-> `20271201000005` **لم يُطبَّق** على أي مشروع Supabase. لا يُطبَّق إلا بعد مراجعة
-> وموافقة مستقلة، ولا يُدمج ولا يُنشر من هذه المهمة.
+> `20261129155915` مطبَّق فعلاً على مشروع Supabase الإنتاجي بهذا الإصدار نفسه.
+> اسم الملف مطابق للإصدار المسجَّل في سجل الترحيلات، فلا يُعاد تطبيقه ولا يُغيَّر
+> رقمه. لم يتغيّر أي SQL أو منطق أو صلاحية عند إعادة التسمية.
 
 ## الاختبار
 

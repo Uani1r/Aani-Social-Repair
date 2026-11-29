@@ -1500,9 +1500,10 @@ jobs:
   # لوحة الإدارة الجديدة (ثمانية أقسام): يُبنى مخطط اختباري مطابق للأعمدة
   # المستخدمة (auth.users، profiles، posts، stories، reports، story_reports،
   # device_tokens، notification_outbox)، ثم تُطبَّق الترحيلات 20271201000000
-  # و20271201000001 و20271201000005، ثم يُشغَّل اختبار اللوحة. بعد نجاحه تُعاد
-  # الترحيلات الثلاثة على قاعدة تحمل بيانات (إعادة تنفيذ) ثم يُعاد الاختبار نفسه
-  # (وهو يصفّر الحالة القابلة للتغيّر أولاً). لا يستخدم Supabase الإنتاجي.
+  # و20271201000001 و20261129155915 (إصدار لوحة الإدارة المسجّل في الإنتاج)،
+  # ثم يُشغَّل اختبار اللوحة. بعد نجاحه تُعاد الترحيلات الثلاثة على قاعدة تحمل
+  # بيانات (إعادة تنفيذ) ثم يُعاد الاختبار نفسه (وهو يصفّر الحالة القابلة للتغيّر
+  # أولاً). لا يستخدم Supabase الإنتاجي.
   admin-console-sql:
     name: Admin console and RBAC SQL
     runs-on: ubuntu-latest
@@ -1550,7 +1551,7 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
 
       - name: Apply the admin console migration
-        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000005_aani_admin_console.sql
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261129155915_aani_admin_console.sql
 
       - name: Run the admin console tests (counts, users, appeals, reports, audit)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_console.test.sql
@@ -1560,7 +1561,7 @@ jobs:
         run: |
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
-          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000005_aani_admin_console.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261129155915_aani_admin_console.sql
 
       - name: Re-run the admin console tests after the second apply
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_console.test.sql
