@@ -19,7 +19,7 @@ export default function CoreAccountNav() {
   const items = [
     { label: 'لوحة المؤسس', href: '/core/founder', allowed: isFounder },
     { label: 'لوحة الإدارة', href: '/core/admin', allowed: isAdmin },
-    { label: 'الحساب الرسمي', href: '/core/official', allowed: isAdmin },
+    { label: 'الحساب الرسمي', href: '/core/official', allowed: isOfficial },
   ].filter((item) => item.allowed);
 
   if (items.length === 0) return null;

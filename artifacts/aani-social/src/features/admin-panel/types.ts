@@ -13,7 +13,7 @@ export type { AdminCapability, AdminPermissionKey, AdminRole };
 export interface AdminActor {
   /** id المستخدم من auth.uid() — لا يُعدّل من العميل. */
   userId: string;
-  /** النطاق: financial | admin | none. */
+  /** النطاق: financial | admin | official | none (official لا يدخل اللوحة). */
   capability: AdminRole;
   /** الصلاحيات الفعلية (الافتراضية + المفوّضة غير المنتهية). */
   permissions: AdminPermissionKey[];

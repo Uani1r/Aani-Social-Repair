@@ -5,22 +5,27 @@
 -- 20271201000000 + 20271201000001. لا يلمس أي مشروع Supabase حقيقي.
 --
 -- يثبت:
---   * المالي يملك وظائفه المالية فقط ويفشل في كل وظائف المجتمع.
---   * الإداري يملك وظائف المجتمع ويفشل في المالية.
+--   * المالي (financial) يملك وظائفه المالية فقط ويفشل في كل وظائف المجتمع
+--     وفي كل صلاحيات النشر الرسمي، ولا يدخل لوحة الإدارة.
+--   * الإداري الشخصي (admin) يملك وظائف المجتمع ويفشل في المالية ولا يملك
+--     صلاحيات النشر الرسمي (نطاق official مستقل).
+--   * الحساب الرسمي (official) ينشر رسمياً فقط ويفشل في كل صلاحية إدارية
+--     مجتمعية أو مالية، ولا يدخل لوحة الإدارة.
 --   * الحساب العادي (none) يفشل في كل شيء.
 --   * التزوير (لا jwt claim) → fail-closed.
 --   * التعطيل يمنع ويتيح الطعن، وقبول الطعن يعيد التفعيل.
---   * حماية الحسابات الأساسية من التعطيل/الحذف.
+--   * حماية الحسابات الأساسية (المالي/الإداري/الرسمي) من التعطيل/الحذف.
 --   * لا تفويض للمالية ولا لغير الإداريين ولا منح الذات.
---   * مراجعة الرسائل تتطلب مرجعاً قانونياً.
+--   * مراجعة الرسائل تتطلب مرجعاً قانونياً، ومنحة المراجعة لا تُنشأ بلا مُصدِر
+--     وسجلها يبقى بعد حذف حساب المسؤول.
 --   * العميل لا يستطيع إدراج/تعديل سجل التدقيق.
 
 \set ON_ERROR_STOP on
 
--- متغيّرات الحسابات
+-- متغيّرات الحسابات (مطابقة لتوزيع الترحيل: مالي / إداري / رسمي / عادي)
 \set fin 'a0000000-0000-0000-0000-000000000001'
 \set adm1 'a0000000-0000-0000-0000-000000000002'
-\set adm2 'a0000000-0000-0000-0000-000000000003'
+\set off 'a0000000-0000-0000-0000-000000000003'
 \set usr 'a0000000-0000-0000-0000-000000000004'
 
 -- 1) الصلاحيات الممنوحة للأدوار (منح التنفيذ موجودة)
@@ -422,7 +427,7 @@ $$;
 
 -- 5d) مستخدم غير معطّل لا يُمنع: المشغّل يخصّ المعطّل وحده.
 set role authenticated;
-select set_config('request.jwt.claim.sub', :'adm2', false);
+select set_config('request.jwt.claim.sub', :'adm1', false);
 do $$
 begin
   update public.messages set content = 'تعديل من مستخدم غير معطّل'
@@ -580,7 +585,7 @@ $$;
 
 -- 5f) مستخدم غير معطّل: النشاط الاجتماعي مسموح (الحارس يخصّ المعطّل وحده).
 set role authenticated;
-select set_config('request.jwt.claim.sub', :'adm2', false);
+select set_config('request.jwt.claim.sub', :'adm1', false);
 do $$
 begin
   insert into public.likes (user_id) values ('a0000000-0000-0000-0000-000000000003');
@@ -824,10 +829,12 @@ $$;
 
 -- 8b) الجلب معطّل: لا محتوى، ونتيجة رفض منظمة، والسجل يبقى محفوظاً.
 -- (نزرع منحة مباشرة كـ superuser لاختبار الجلب/الإغلاق دون إنشاء عبر RPC.)
+-- مالكها حساب آخر (المالي) حتى يبقى اختبار «غير المالك» في 8c ممكناً دون
+-- افتراض وجود مسؤول ثانٍ: التوزيع المعتمد فيه مسؤول مجتمعي واحد فقط.
 insert into public.aani_admin_message_review_grants
   (id, admin_id, conversation_id, user_a, user_b, message_ref, legal_ref, reason, expires_at)
 values
-  ('d0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002',
+  ('d0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001',
    null, 'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
    'b0000000-0000-0000-0000-000000000001', 'CASE-1', 'سبب', now() + interval '24 hours');
 
@@ -860,9 +867,10 @@ begin
 end
 $$;
 
--- 8c) مسؤول آخر لا يستطيع إغلاق منحة لا يملكها → نتيجة رفض منظمة تحفظ السجل.
+-- 8c) الإداري لا يستطيع إغلاق منحة لا يملكها → نتيجة رفض منظمة تحفظ السجل.
+-- (ملكية المنحة تُفحص، لا نطاق المالك: مالكها هنا حساب آخر.)
 set role authenticated;
-select set_config('request.jwt.claim.sub', :'adm2', false);
+select set_config('request.jwt.claim.sub', :'adm1', false);
 do $$
 declare v jsonb;
 begin
@@ -1060,21 +1068,34 @@ reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
 set role authenticated;
-select set_config('request.jwt.claim.sub', :'adm2', false);
+select set_config('request.jwt.claim.sub', :'off', false);
 do $$
 begin
-  if public.aani_current_account_role() is distinct from 'admin' then
-    raise exception 'ASSERT: second admin old role must be admin';
+  -- الحساب الرسمي يعود دوراً رسمياً في التوافق القديم (لا admin).
+  if public.aani_current_account_role() is distinct from 'official' then
+    raise exception 'ASSERT: official old role must be official';
+  end if;
+  if not public.aani_is_official() then
+    raise exception 'ASSERT: official account must be official (old)';
+  end if;
+  if public.aani_is_admin() then
+    raise exception 'ASSERT: official account must not be admin (old)';
+  end if;
+  if not public.aani_has_permission('core.official.posts.create') then
+    raise exception 'ASSERT: official account must keep official publish perm (old)';
+  end if;
+  if public.aani_has_permission('core.admin.users.manage') then
+    raise exception 'ASSERT: official account must NOT have community admin perm (old)';
   end if;
   if public.aani_has_permission('core.founder.financial.read') then
-    raise exception 'ASSERT: second admin must NOT have financial perm (old)';
+    raise exception 'ASSERT: official account must NOT have financial perm (old)';
   end if;
 end
 $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
--- الحساب الرسمي السابق (usr) → مستخدم عادي: لا صلاحيات إدارية/مالية قديمة
+-- الحساب العادي (usr) → none: لا صلاحيات إدارية/مالية/رسمية قديمة
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
 do $$
@@ -1086,18 +1107,377 @@ begin
     raise exception 'ASSERT: normal user must not be admin (old)';
   end if;
   if public.aani_is_official() then
-    raise exception 'ASSERT: no official role anymore (old)';
+    raise exception 'ASSERT: normal user must not be official (old)';
   end if;
   if public.aani_has_permission('core.admin.users.manage') then
     raise exception 'ASSERT: normal user must not have admin perm (old)';
   end if;
-  if public.aani_has_permission('core.official.posts.create') then
+  if public.aani_has_permission('core.official.posts.create')
+     or public.aani_has_permission('core.official.announcements.create')
+     or public.aani_has_permission('core.official.notifications.send') then
     raise exception 'ASSERT: normal user must not have official perm (old)';
   end if;
 end
 $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
+
+-- 13) مصفوفة الصلاحيات بعد التصحيح: financial / admin / official / none
+-- (المصدر الخادمي واحد: aani_admin_accounts؛ والقرار خادمي بالكامل.)
+
+-- 13a) المالي: مالية فقط — لا مجتمع، ولا نشر رسمي، ولا دخول لوحة الإدارة.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'fin', false);
+do $$
+declare v jsonb;
+begin
+  v := public.aani_admin_actor();
+  if (v->>'capability') is distinct from 'financial' then
+    raise exception 'ASSERT: financial capability expected, got %', v->>'capability';
+  end if;
+  if not public.aani_admin_is_financial() then
+    raise exception 'ASSERT: financial must be financial';
+  end if;
+  if public.aani_admin_is_admin() or public.aani_admin_is_official() then
+    raise exception 'ASSERT: financial must be neither admin nor official';
+  end if;
+  if public.aani_is_admin() or public.aani_is_official() then
+    raise exception 'ASSERT: financial must be neither admin nor official (old)';
+  end if;
+  if public.aani_admin_has_permission('admin.users.manage')
+     or public.aani_admin_has_permission('admin.users.suspend')
+     or public.aani_admin_has_permission('admin.content.moderate')
+     or public.aani_admin_has_permission('admin.messages.review')
+     or public.aani_admin_has_permission('admin.roles.delegate')
+     or public.aani_admin_has_permission('admin.audit.read') then
+    raise exception 'ASSERT: financial must NOT hold any community permission';
+  end if;
+  if public.aani_has_permission('core.official.posts.create')
+     or public.aani_has_permission('core.official.announcements.create')
+     or public.aani_has_permission('core.official.notifications.send') then
+    raise exception 'ASSERT: financial must NOT hold official publish permissions';
+  end if;
+  if public.aani_has_permission('core.admin.users.manage')
+     or public.aani_has_permission('core.admin.content.moderate') then
+    raise exception 'ASSERT: financial must NOT hold community permissions (old)';
+  end if;
+  -- لا يدخل لوحة الإدارة: عملياتها تُرفض بـ42501.
+  begin
+    perform public.aani_admin_read_audit(10);
+    raise exception 'ASSERT: financial read the admin audit log';
+  exception
+    when insufficient_privilege then null;
+  end;
+  begin
+    perform public.aani_admin_list_suspensions(10);
+    raise exception 'ASSERT: financial listed suspensions';
+  exception
+    when insufficient_privilege then null;
+  end;
+  begin
+    perform public.aani_admin_suspend_user('a0000000-0000-0000-0000-000000000004', 'x', null);
+    raise exception 'ASSERT: financial suspended a user';
+  exception
+    when insufficient_privilege then null;
+  end;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 13b) الإداري الشخصي: مجتمع فقط — لا مالية، ولا نشر رسمي.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+declare v jsonb;
+begin
+  v := public.aani_admin_actor();
+  if (v->>'capability') is distinct from 'admin' then
+    raise exception 'ASSERT: admin capability expected, got %', v->>'capability';
+  end if;
+  if not public.aani_admin_is_admin() then
+    raise exception 'ASSERT: admin must be admin';
+  end if;
+  if public.aani_admin_is_financial() or public.aani_admin_is_official() then
+    raise exception 'ASSERT: admin must be neither financial nor official';
+  end if;
+  if public.aani_is_official() then
+    raise exception 'ASSERT: admin must not be official (old)';
+  end if;
+  if not public.aani_admin_has_permission('admin.users.manage')
+     or not public.aani_admin_has_permission('admin.users.suspend')
+     or not public.aani_admin_has_permission('admin.content.moderate')
+     or not public.aani_admin_has_permission('admin.messages.review')
+     or not public.aani_admin_has_permission('admin.audit.read') then
+    raise exception 'ASSERT: admin must hold the community permissions';
+  end if;
+  if not public.aani_has_permission('core.admin.users.manage')
+     or not public.aani_has_permission('core.admin.audit.read') then
+    raise exception 'ASSERT: admin must hold the community permissions (old)';
+  end if;
+  if public.aani_admin_has_permission('financial.balance.read')
+     or public.aani_admin_has_permission('financial.transfers.write') then
+    raise exception 'ASSERT: admin must NOT hold financial permissions';
+  end if;
+  if public.aani_has_permission('core.founder.financial.read')
+     or public.aani_has_permission('core.founder.financial.write') then
+    raise exception 'ASSERT: admin must NOT hold founder financial permissions';
+  end if;
+  -- نطاق النشر الرسمي مستقل: الإداري لا يملكه.
+  if public.aani_has_permission('core.official.posts.create')
+     or public.aani_has_permission('core.official.announcements.create')
+     or public.aani_has_permission('core.official.notifications.send') then
+    raise exception 'ASSERT: admin must NOT hold official publish permissions';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 13c) الرسمي: نشر رسمي فقط — لا إدارة مجتمعية، لا تعطيل، لا حذف محتوى،
+-- لا مراجعة رسائل، لا مالية، ولا دخول لوحة الإدارة.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'off', false);
+do $$
+declare v jsonb;
+begin
+  v := public.aani_admin_actor();
+  if (v->>'capability') is distinct from 'official' then
+    raise exception 'ASSERT: official capability expected, got %', v->>'capability';
+  end if;
+  if not public.aani_admin_is_official() then
+    raise exception 'ASSERT: official must be official (new)';
+  end if;
+  if not public.aani_is_official() then
+    raise exception 'ASSERT: official must be official (old)';
+  end if;
+  if public.aani_admin_is_admin() or public.aani_is_admin() or public.aani_admin_is_financial() then
+    raise exception 'ASSERT: official must be neither admin nor financial';
+  end if;
+  -- ينشر رسمياً فقط: الصلاحيات الرسمية الثلاث.
+  if not public.aani_has_permission('core.official.posts.create')
+     or not public.aani_has_permission('core.official.announcements.create')
+     or not public.aani_has_permission('core.official.notifications.send') then
+    raise exception 'ASSERT: official must hold the three official publish permissions';
+  end if;
+  -- لا تفويض للنطاق الرسمي: قائمة صلاحيات الـactor (صفوف التفويض) تبقى فارغة،
+  -- والصلاحيات الافتراضية تُقرأ عبر aani_admin_has_permission وحدها.
+  -- (13c3 يزرع صفوف تفويض ويُثبت أنها تُتجاهل.)
+  if jsonb_array_length(coalesce(v->'permissions', '[]'::jsonb)) <> 0 then
+    raise exception 'ASSERT: official actor must not resolve delegated permissions, got %', v->'permissions';
+  end if;
+  -- لا صلاحية إدارية مجتمعية (جديدة أو قديمة) ولا مالية.
+  if public.aani_admin_has_permission('admin.users.manage')
+     or public.aani_admin_has_permission('admin.users.suspend')
+     or public.aani_admin_has_permission('admin.users.delete')
+     or public.aani_admin_has_permission('admin.content.moderate')
+     or public.aani_admin_has_permission('admin.reports.review')
+     or public.aani_admin_has_permission('admin.messages.review')
+     or public.aani_admin_has_permission('admin.roles.delegate')
+     or public.aani_admin_has_permission('admin.audit.read')
+     or public.aani_admin_has_permission('financial.balance.read') then
+    raise exception 'ASSERT: official must NOT hold any admin or financial permission';
+  end if;
+  if public.aani_has_permission('core.admin.users.manage')
+     or public.aani_has_permission('core.admin.reports.manage')
+     or public.aani_has_permission('core.admin.content.moderate')
+     or public.aani_has_permission('core.admin.audit.read')
+     or public.aani_has_permission('core.accounts.read')
+     or public.aani_has_permission('core.founder.financial.read')
+     or public.aani_has_permission('core.founder.financial.write') then
+    raise exception 'ASSERT: official must NOT hold community or financial permissions (old)';
+  end if;
+  -- كل عملية إدارية → 42501 (لا دخول للوحة).
+  begin
+    perform public.aani_admin_suspend_user('a0000000-0000-0000-0000-000000000004', 'x', null);
+    raise exception 'ASSERT: official suspended a user';
+  exception
+    when insufficient_privilege then null;
+  end;
+  begin
+    perform public.aani_admin_list_suspensions(10);
+    raise exception 'ASSERT: official listed suspensions';
+  exception
+    when insufficient_privilege then null;
+  end;
+  begin
+    perform public.aani_admin_read_audit(10);
+    raise exception 'ASSERT: official read the audit log';
+  exception
+    when insufficient_privilege then null;
+  end;
+  begin
+    perform public.aani_admin_recommend_post('b0000000-0000-0000-0000-000000000001', 'x', 50, 24);
+    raise exception 'ASSERT: official recommended a post';
+  exception
+    when insufficient_privilege then null;
+  end;
+  begin
+    perform public.aani_admin_message_review_open(
+      'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+      'b0000000-0000-0000-0000-000000000001', 'CASE-O', 'سبب', 24);
+    raise exception 'ASSERT: official opened message review';
+  exception
+    when insufficient_privilege then null;
+  end;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 13c2) لا خزينة للحساب الرسمي: لا صلاحية مالية ولا عملية مالية ناجحة.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'off', false);
+do $$
+begin
+  if public.aani_admin_is_financial() or public.aani_admin_is_admin() then
+    raise exception 'ASSERT: official must not reach the treasury scope';
+  end if;
+  if public.aani_admin_has_permission('financial.records.read')
+     or public.aani_admin_has_permission('financial.withdrawals.manage')
+     or public.aani_admin_has_permission('financial.payments.read') then
+    raise exception 'ASSERT: official must NOT hold any treasury permission';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 13c3) صفوف تفويض مزروعة خادمياً للحساب الرسمي لا توسّع نطاقه:
+-- لا صلاحية إدارية مجتمعية ولا مالية، ولا تظهر في قائمة صلاحيات الـactor.
+insert into public.aani_admin_permissions (user_id, permission, granted_by, reason)
+values
+  ('a0000000-0000-0000-0000-000000000003', 'admin.users.manage', 'a0000000-0000-0000-0000-000000000002', 'اختبار'),
+  ('a0000000-0000-0000-0000-000000000003', 'financial.balance.read', 'a0000000-0000-0000-0000-000000000002', 'اختبار')
+on conflict (user_id, permission) do nothing;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'off', false);
+do $$
+begin
+  if jsonb_array_length(coalesce(public.aani_admin_actor()->'permissions', '[]'::jsonb)) <> 0 then
+    raise exception 'ASSERT: a delegation row extended the official actor permissions';
+  end if;
+  if public.aani_admin_has_permission('admin.users.manage')
+     or public.aani_admin_has_permission('financial.balance.read') then
+    raise exception 'ASSERT: a delegation row granted the official an admin/financial permission';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+delete from public.aani_admin_permissions
+where user_id = 'a0000000-0000-0000-0000-000000000003';
+
+-- 13d) الحساب العادي: none — لا شيء.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'usr', false);
+do $$
+declare v jsonb;
+begin
+  v := public.aani_admin_actor();
+  if (v->>'capability') is distinct from 'none' then
+    raise exception 'ASSERT: normal user must be none, got %', v->>'capability';
+  end if;
+  if public.aani_admin_is_admin()
+     or public.aani_admin_is_financial()
+     or public.aani_admin_is_official()
+     or public.aani_is_admin()
+     or public.aani_is_official() then
+    raise exception 'ASSERT: normal user must hold no scope';
+  end if;
+  if public.aani_has_permission('core.official.posts.create')
+     or public.aani_has_permission('core.admin.users.manage')
+     or public.aani_has_permission('core.founder.financial.read') then
+    raise exception 'ASSERT: normal user must hold no permission';
+  end if;
+  if public.aani_admin_has_permission('admin.users.manage')
+     or public.aani_admin_has_permission('financial.balance.read') then
+    raise exception 'ASSERT: normal user must hold no permission (new)';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 13e) الحسابات الثلاثة محمية: الإداري لا يعطّل الحساب الرسمي،
+-- ولا يُسجَّل أي إجراء من الحساب الرسمي بعد محاولاته المرفوضة.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+begin
+  begin
+    perform public.aani_admin_suspend_user('a0000000-0000-0000-0000-000000000003', 'x', null);
+    raise exception 'ASSERT: admin suspended the official account';
+  exception
+    when insufficient_privilege then null;
+  end;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+do $$
+begin
+  if exists (select 1 from public.aani_admin_suspensions where admin_id = 'a0000000-0000-0000-0000-000000000003')
+     or exists (select 1 from public.aani_admin_audit_log where actor_user_id = 'a0000000-0000-0000-0000-000000000003')
+     or exists (select 1 from public.aani_admin_post_recommendations where admin_id = 'a0000000-0000-0000-0000-000000000003') then
+    raise exception 'ASSERT: a blocked official action reached the database';
+  end if;
+end
+$$;
+
+-- 13f) منحة مراجعة الرسائل: admin_id إلزامي (لا منحة بلا مُصدِر)، وحذف حساب
+-- المسؤول لا يخلق NULL في NOT NULL، وسجل المراجعة يبقى كاملاً بعده.
+do $$
+declare v_grant uuid; v_log uuid;
+begin
+  insert into auth.users (id, email)
+  values ('a0000000-0000-0000-0000-000000000009', 'temp.reviewer@example.com')
+  on conflict (id) do nothing;
+
+  -- admin_id إلزامي: الإدراج بلا مُصدِر مرفوض.
+  begin
+    insert into public.aani_admin_message_review_grants
+      (conversation_id, user_a, user_b, message_ref, legal_ref, reason, expires_at)
+    values
+      (null, 'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+       'b0000000-0000-0000-0000-000000000001', 'CASE-T', 'سبب', now() + interval '1 hour');
+    raise exception 'ASSERT: a review grant without an issuer was accepted';
+  exception
+    when not_null_violation then null;
+  end;
+
+  insert into public.aani_admin_message_review_grants
+    (admin_id, conversation_id, user_a, user_b, message_ref, legal_ref, reason, expires_at)
+  values
+    ('a0000000-0000-0000-0000-000000000009', null,
+     'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+     'b0000000-0000-0000-0000-000000000001', 'CASE-T', 'سبب', now() + interval '1 hour')
+  returning id into v_grant;
+
+  insert into public.aani_admin_message_review_log
+    (grant_id, admin_id, legal_ref, access_result)
+  values (v_grant, 'a0000000-0000-0000-0000-000000000009', 'CASE-T', 'denied')
+  returning id into v_log;
+
+  -- حذف حساب المسؤول: لا فشل قيد (لا NOT NULL + SET NULL متناقضان).
+  delete from auth.users where id = 'a0000000-0000-0000-0000-000000000009';
+
+  if exists (select 1 from public.aani_admin_message_review_grants where id = v_grant) then
+    raise exception 'ASSERT: a grant of a deleted admin must be removed (cascade)';
+  end if;
+  if not exists (
+    select 1 from public.aani_admin_message_review_log
+    where id = v_log
+      and admin_id = 'a0000000-0000-0000-0000-000000000009'
+      and grant_id is null
+  ) then
+    raise exception 'ASSERT: the review log must survive the deleted admin (actor kept, grant null)';
+  end if;
+end
+$$;
 
 -- 11) إعادة تطبيق الترحيل idempotent (لا خطأ)
 -- (يُشغَّل من CI بإعادة تطبيق الملف؛ هنا نتحقق فقط من بقاء الجداول سليمة.)

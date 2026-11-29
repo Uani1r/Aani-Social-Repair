@@ -107,9 +107,15 @@ revoke all on table public.aani_admin_appeals from public, anon, authenticated;
 -- ---------------------------------------------------------------------
 -- 3) مراجعة الرسائل (حساسة — أقل نطاق، أقصر مدة، لا نص الرسائل في التدقيق)
 -- ---------------------------------------------------------------------
+-- مُصدِر المنحة مطلوب دائماً (NOT NULL): لا منحة مراجعة بلا مسؤول مسجّل.
+-- لذلك لا يجوز أن يكون مفتاحه الخارجي ON DELETE SET NULL: حذف حساب المسؤول
+-- كان يُحاول كتابة NULL في عمود NOT NULL فيفشل الحذف (تعارض قيدين). صار
+-- ON DELETE CASCADE: منحة صادرة عن حساب محذوف تُزال، بينما سجل المراجعة
+-- aani_admin_message_review_log يبقى كاملاً: grant_id يصبح NULL (عمود يقبل
+-- NULL أصلاً) وadmin_id فيه بلا مفتاح خارجي فيُحفظ معرّف المُصدِر للتدقيق.
 create table if not exists public.aani_admin_message_review_grants (
   id uuid primary key default gen_random_uuid(),
-  admin_id uuid not null references auth.users (id) on delete set null,
+  admin_id uuid not null references auth.users (id) on delete cascade,
   conversation_id uuid,
   user_a uuid not null,
   user_b uuid not null,
@@ -120,6 +126,14 @@ create table if not exists public.aani_admin_message_review_grants (
   expires_at timestamptz not null,
   revoked_at timestamptz
 );
+
+-- إعادة بناء المفتاح أيضاً على قاعدة سبق أن طُبِّق عليها الترحيل بالقيد
+-- المتناقض (NOT NULL + SET NULL)، فالتطبيق idempotent ويصحّح القيد.
+alter table public.aani_admin_message_review_grants
+  drop constraint if exists aani_admin_message_review_grants_admin_id_fkey;
+alter table public.aani_admin_message_review_grants
+  add constraint aani_admin_message_review_grants_admin_id_fkey
+  foreign key (admin_id) references auth.users (id) on delete cascade;
 
 create index if not exists aani_admin_msg_review_grants_conv_idx
   on public.aani_admin_message_review_grants (conversation_id, granted_at desc);

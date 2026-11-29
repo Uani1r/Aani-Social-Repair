@@ -42,7 +42,9 @@ create table if not exists public.profiles (
 alter table public.profiles enable row level security;
 grant select on public.profiles to authenticated;
 
--- الحسابات الثلاثة المعتمدة + مستخدم عادي + حساب إداري ثانٍ.
+-- الحسابات المعتمدة (مالي/إداري مجتمعي/رسمي) + مستخدم عادي + حساب هدف للاختبارات.
+-- النطاقات تُفرض من الترحيل عبر البريد: المالي والرسمي والإداري، وأي بريد آخر
+-- يبقى none (الحساب العادي والحساب الخامس هدف فقط).
 insert into auth.users (id, email) values
   ('a0000000-0000-0000-0000-000000000001', 'anilaw2000@gmail.com'),
   ('a0000000-0000-0000-0000-000000000002', 'ani.mohammed2000@gmail.com'),
@@ -54,9 +56,9 @@ on conflict (id) do nothing;
 insert into public.profiles (id, username) values
   ('a0000000-0000-0000-0000-000000000001', 'founder_fin'),
   ('a0000000-0000-0000-0000-000000000002', 'admin_one'),
-  ('a0000000-0000-0000-0000-000000000003', 'admin_two'),
+  ('a0000000-0000-0000-0000-000000000003', 'official_account'),
   ('a0000000-0000-0000-0000-000000000004', 'normal_user'),
-  ('a0000000-0000-0000-0000-000000000005', 'second_admin')
+  ('a0000000-0000-0000-0000-000000000005', 'target_user')
 on conflict (id) do nothing;
 
 -- جدول رسائل مبسّط لاختبار جلب الرسائل داخل منحة المراجعة.

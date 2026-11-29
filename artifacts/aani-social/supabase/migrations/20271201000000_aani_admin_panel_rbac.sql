@@ -13,10 +13,18 @@
 --     تماماً؛ لا دور يملك النطاقين معاً.
 --
 -- التوزيع المعتمد (يُفرض خادمياً من جدول aani_admin_accounts):
---   anilaw2000@gmail.com      → financial (خزينة وأموال فقط، ممنوع من المجتمع)
---   ani.mohammed2000@gmail.com → admin      (إدارة كاملة، ممنوع من المالي)
---   ilawyerm.a.a@gmail.com     → admin      (إدارة كاملة، ممنوع من المالي)
---   أي حساب رابع/رسمي         → none       (حساب عادي، لا لوحة إدارة)
+--   anilaw2000@gmail.com      → financial (خزينة وأموال فقط، ممنوع من المجتمع؛
+--                                          يبقى مرتبطاً بـ sandbox.founders)
+--   ani.mohammed2000@gmail.com → admin     (إدارة المجتمع الكاملة، ممنوع من المالي)
+--   ilawyerm.a.a@gmail.com     → official  (نشر وإعلانات وتنبيهات رسمية فقط: لا
+--                                          إدارة مستخدمين، لا تعطيل، لا حذف محتوى،
+--                                          لا مراجعة رسائل، لا مالية، ولا دخول
+--                                          لوحة الإدارة المجتمعية)
+--   أي حساب آخر             → none      (حساب عادي، لا صلاحيات إدارية/مالية/رسمية)
+--
+-- النطاق official مستقل: لا يُمنح admin لمجرد تمكين النشر الرسمي، ولا يُمنح
+-- official أي صلاحية إدارية مجتمعية. النطاقات الثلاثة (financial/admin/official)
+-- لا تتقاطع: كل حساب في نطاق واحد فقط.
 -- =====================================================================
 
 begin;
@@ -26,13 +34,23 @@ begin;
 -- ---------------------------------------------------------------------
 create table if not exists public.aani_admin_accounts (
   user_id uuid primary key references auth.users (id) on delete cascade,
-  capability text not null check (capability in ('financial', 'admin')),
+  capability text not null check (capability in ('financial', 'admin', 'official')),
   source_email text,
   created_at timestamptz not null default now()
 );
 
+-- القيد يُعاد بناؤه أيضاً: قاعدة سبق أن طُبِّق عليها الترحيل قبل إضافة النطاق
+-- الرسمي تحمل القيد القديم (financial, admin) ولا يغيّره create table if not exists.
+alter table public.aani_admin_accounts
+  drop constraint if exists aani_admin_accounts_capability_check;
+alter table public.aani_admin_accounts
+  add constraint aani_admin_accounts_capability_check
+  check (capability in ('financial', 'admin', 'official'));
+
 comment on table public.aani_admin_accounts is
-  'Accounts with an admin/financial capability. Server-side source of truth; no client write.';
+  'Accounts with a financial/admin/official capability. Server-side source of truth; no client write.';
+comment on column public.aani_admin_accounts.capability is
+  'financial (treasury only) | admin (community management) | official (official publishing only). Never combined.';
 
 alter table public.aani_admin_accounts enable row level security;
 -- لا سياسة للعميل: القراءة/الكتابة عبر دوال security-definer أو service_role فقط.
@@ -64,23 +82,26 @@ revoke all on table public.aani_admin_permissions from public, anon, authenticat
 
 -- ---------------------------------------------------------------------
 -- 3) تعبئة الحسابات الثلاثة (تحلّ البريد إلى id من auth.users خادمياً)
---    idempotent: لا تكرار، ولا تمس أي حساباً آخر.
+--    idempotent: upsert يصحّح التوزيع على قاعدة سبق تطبيقها، ولا يمس أي
+--    حساب آخر (أي حساب غير هذه العناوين يبقى بلا صف → نطاقه none).
 -- ---------------------------------------------------------------------
 insert into public.aani_admin_accounts (user_id, capability, source_email)
 select u.id, v.capability, v.email
 from (values
   ('anilaw2000@gmail.com', 'financial'),
   ('ani.mohammed2000@gmail.com', 'admin'),
-  ('ilawyerm.a.a@gmail.com', 'admin')
+  ('ilawyerm.a.a@gmail.com', 'official')
 ) as v (email, capability)
 join auth.users u on lower(u.email) = v.email
-on conflict (user_id) do nothing;
+on conflict (user_id) do update
+  set capability = excluded.capability,
+      source_email = excluded.source_email;
 
 -- ---------------------------------------------------------------------
 -- 4) دوال مساعدة (security-definer، search_path فارغ، هوية من auth.uid())
 -- ---------------------------------------------------------------------
 
--- النطاق الحالي للجلسة (financial | admin | null).
+-- النطاق الحالي للجلسة (financial | admin | official | null).
 create or replace function public._aani_admin_capability()
 returns text
 language sql
@@ -134,6 +155,13 @@ as $$
       'admin.system.diagnostics',
       'admin.audit.read'
     ]
+    -- النطاق الرسمي: النشر الرسمي فقط (لا إدارة، لا تعطيل، لا حذف محتوى،
+    -- لا مراجعة رسائل، لا مالية). مفاتيح النشر الرسمية القديمة نفسها.
+    when 'official' then array[
+      'core.official.posts.create',
+      'core.official.announcements.create',
+      'core.official.notifications.send'
+    ]
     else array[]::text[]
   end;
 $$;
@@ -167,6 +195,9 @@ begin
   where p.user_id = v_uid
     and p.revoked_at is null
     and (p.expires_at is null or p.expires_at > now())
+    -- التفويض لا يوسّع إلا النطاق الإداري المجتمعي؛ النطاقان المالي والرسمي
+    -- افتراضيان فقط ولا يقبلان صفوف تفويض.
+    and v_cap = 'admin'
     -- لا تُ honor أي صلاحية خارج نطاق الدور (حماية مزدوجة).
     and p.permission = any (public._aani_admin_default_permissions(v_cap));
 
@@ -204,8 +235,8 @@ begin
     return true;
   end if;
 
-  -- النطاق المالي لا يقبل تفويضاً إضافياً.
-  if v_cap = 'financial' then
+  -- النطاق المالي والنطاق الرسمي لا يقبلان تفويضاً إضافياً: افتراضيان فقط.
+  if v_cap in ('financial', 'official') then
     return false;
   end if;
 
@@ -242,6 +273,17 @@ as $$
   select public._aani_admin_capability() = 'financial';
 $$;
 
+-- النطاق الرسمي مستقل: صحيح للحساب الرسمي فقط، ولا يدخل لوحة الإدارة.
+create or replace function public.aani_admin_is_official()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select public._aani_admin_capability() = 'official';
+$$;
+
 -- ---------------------------------------------------------------------
 -- 5) منح التنفيذ: authenticated فقط (لا anon). كل الأفعال الحساسة تتحقق
 --    داخلياً من النطاق والصلاحية.
@@ -254,10 +296,12 @@ revoke all on function public.aani_admin_actor() from public, anon;
 revoke all on function public.aani_admin_has_permission(text) from public, anon;
 revoke all on function public.aani_admin_is_admin() from public, anon;
 revoke all on function public.aani_admin_is_financial() from public, anon;
+revoke all on function public.aani_admin_is_official() from public, anon;
 
 grant execute on function public.aani_admin_actor() to authenticated;
 grant execute on function public.aani_admin_has_permission(text) to authenticated;
 grant execute on function public.aani_admin_is_admin() to authenticated;
 grant execute on function public.aani_admin_is_financial() to authenticated;
+grant execute on function public.aani_admin_is_official() to authenticated;
 
 commit;

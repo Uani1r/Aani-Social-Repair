@@ -10,6 +10,9 @@ import {
   adminCanAccessPanel,
   adminHasPermission,
   adminDefaultPermissions,
+  adminIsAdminCapability,
+  adminIsFinancialCapability,
+  adminIsOfficialCapability,
   adminIsDelegable,
   adminCanDelegatePermission,
   adminIsPermissionLockedToCapability,
@@ -32,14 +35,37 @@ test('النطاق المالي: الحساب المالي يملك الصلاح
   }
 });
 
-test('الحسابان الإداريان لهما نفس الصلاحيات الإدارية 100% بلا المالية', () => {
-  // كلاهما يُحلّ إلى نفس النطاق 'admin' خادمياً؛ المنطق واحد.
+test('الحساب الإداري الشخصي يملك كل الصلاحيات الإدارية بلا المالية', () => {
+  // الحساب الإداري الوحيد (ani.mohammed2000@gmail.com) يُحلّ إلى النطاق 'admin'.
   const adminPerms = adminDefaultPermissions('admin');
   for (const key of ADMIN_COMMUNITY_ONLY_PERMISSIONS) {
     assert.ok(adminPerms.has(key));
   }
   for (const key of ADMIN_FINANCIAL_ONLY_PERMISSIONS) {
     assert.ok(!adminPerms.has(key));
+  }
+});
+
+test('الحساب الرسمي (official): لا يدخل لوحة الإدارة ولا يملك أي صلاحية فيها', () => {
+  assert.equal(adminCanAccessPanel('official'), false);
+  assert.equal(adminIsOfficialCapability('official'), true);
+  assert.equal(adminIsAdminCapability('official'), false);
+  assert.equal(adminIsFinancialCapability('official'), false);
+  assert.equal(adminDefaultPermissions('official').size, 0);
+  for (const def of ADMIN_PERMISSIONS) {
+    assert.equal(adminHasPermission('official', def.key), false, `الرسمي ممنوع من ${def.key}`);
+    assert.equal(adminIsPermissionLockedToCapability('official', def.key), true);
+  }
+  // نطاق publish الرسمي ليس نطاقاً إدارياً: لا صلاحية رسمية في كتالوج اللوحة.
+  for (const def of ADMIN_PERMISSIONS) {
+    assert.ok(!def.key.startsWith('official.'), `لا صلاحية رسمية في اللوحة: ${def.key}`);
+  }
+});
+
+test('الحساب الرسمي لا يستطيع الوصول إلى أي عملية خزينة', () => {
+  assert.equal(adminCanAccessPanel('official'), false);
+  for (const key of ADMIN_FINANCIAL_ONLY_PERMISSIONS) {
+    assert.equal(adminHasPermission('official', key), false, `الرسمي ممنوع من ${key}`);
   }
 });
 
@@ -76,6 +102,9 @@ test('التفويض: لا منح لغير الحسابات الإدارية و�
   assert.equal(r1.allowed, false);
   const r2 = adminCanDelegatePermission('admin', 'none', 'admin.users.manage');
   assert.equal(r2.allowed, false);
+  // الحساب الرسمي هدف غير إداري أيضاً → مرفوض (لا يُمنح صلاحيات مجتمعية).
+  const r2b = adminCanDelegatePermission('admin', 'official', 'admin.users.manage');
+  assert.equal(r2b.allowed, false);
   // مفوّض مالي لا يفوّض.
   const r3 = adminCanDelegatePermission('financial', 'admin', 'admin.users.manage');
   assert.equal(r3.allowed, false);

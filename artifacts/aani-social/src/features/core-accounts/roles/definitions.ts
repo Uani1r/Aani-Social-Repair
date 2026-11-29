@@ -7,9 +7,12 @@
  *
  * تسلسل الصلاحية:
  *   founder > admin > official > user
- * المؤسس يمتلك كل الصلاحيات بما في ذلك المالية وإدارة الأدوار.
- * المسؤول يمتلك المستخدمين والبلاغات والمحتوى والتدقيق فقط، ولا يمس المؤسسين.
- * الحساب الرسمي يمتلك النشر والإعلانات والتنبيهات فقط.
+ * المؤسس (المالي) يمتلك صلاحيات الخزينة/الأموال فقط، وممنوع من المجتمع.
+ * المسؤول يمتلك المستخدمين والبلاغات والمحتوى والتدقيق فقط، ولا يمس المؤسسين
+ * ولا المالية، ولا يملك صلاحيات النشر الرسمي (نطاق مستقل).
+ * الحساب الرسمي يمتلك النشر والإعلانات والتنبيهات الرسمية فقط، ولا يمتلك أي
+ * صلاحية إدارية مجتمعية (لا إدارة مستخدمين، لا تعطيل، لا حذف محتوى، لا مراجعة
+ * رسائل، لا مالية) ولا يدخل لوحة الإدارة المجتمعية.
  * المستخدم العادي يمتلك إجراءات حسابه الخاص فقط.
  */
 
@@ -100,19 +103,19 @@ export const CORE_PERMISSIONS: ReadonlyArray<CorePermissionDefinition> = Object.
     key: 'core.official.posts.create',
     label: 'إنشاء منشورات رسمية',
     description: 'نشر منشورات باسم الحساب الرسمي.',
-    allowedRoles: new Set(['admin']),
+    allowedRoles: new Set(['official']),
   },
   {
     key: 'core.official.announcements.create',
     label: 'إنشاء إعلانات رسمية',
     description: 'نشر إعلانات وتنبيهات رسمية تصل للمستخدمين.',
-    allowedRoles: new Set(['admin']),
+    allowedRoles: new Set(['official']),
   },
   {
     key: 'core.official.notifications.send',
     label: 'إرسال تنبيهات رسمية',
     description: 'إرسال إشعارات نظامية للمستخدمين.',
-    allowedRoles: new Set(['admin']),
+    allowedRoles: new Set(['official']),
   },
 ]);
 
@@ -161,9 +164,9 @@ export function coreCanAccessAdminPanel(role: CoreAccountRole): boolean {
   return role === 'admin';
 }
 
-/** هل الدور يؤهل لدخول واجهة الحساب الرسمي؟ (admin فقط؛ لا حساب رسمي بعد الآن). */
+/** هل الدور يؤهل لدخول واجهة الحساب الرسمي؟ (الحساب الرسمي فقط). */
 export function coreCanAccessOfficialPanel(role: CoreAccountRole): boolean {
-  return role === 'admin';
+  return role === 'official';
 }
 
 /** هل الدور يمتلك صلاحيات المؤسس المالية (قراءة/كتابة)? */

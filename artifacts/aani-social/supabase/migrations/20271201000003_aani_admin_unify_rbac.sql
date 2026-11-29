@@ -13,8 +13,9 @@
 -- خريطة النطاق → الدور القديم (للتوافق):
 --   financial → 'founder'  (يرفع لوحة المؤسس/المالية عبر sandbox.founders،
 --                            لكن بوابات المجتمع تُصبح admin-only أدناه)
---   admin     → 'admin'
---   none      → 'user'     (الحساب الرسمي/الرابع — لا صلاحيات)
+--   admin     → 'admin'    (إدارة المجتمع)
+--   official  → 'official' (نشر وإعلانات رسمية فقط؛ لا لوحة إدارة ولا مالية)
+--   none      → 'user'     (حساب عادي)
 --
 -- الصلاحيات المالية الفعلية تبقى مرتبطة بـ sandbox.founders (لا تُمس هنا).
 -- =====================================================================
@@ -32,6 +33,7 @@ as $$
   select case public._aani_admin_capability()
     when 'financial' then 'founder'
     when 'admin'     then 'admin'
+    when 'official'  then 'official'
     else 'user'
   end;
 $$;
@@ -46,7 +48,8 @@ as $$
   select public._aani_admin_capability() = 'admin';
 $$;
 
--- لا حساب رسمي بعد الآن؛ الحساب الرسمي السابق صار مستخدماً عادياً.
+-- النطاق الرسمي محفوظ ومستقل: صحيح للحساب الرسمي فقط، ولا يمنح أي صلاحية
+-- إدارية مجتمعية (ولا يدخل لوحة الإدارة، ولا يمس المالية).
 create or replace function public.aani_is_official()
 returns boolean
 language sql
@@ -54,7 +57,7 @@ stable
 security definer
 set search_path = ''
 as $$
-  select false;
+  select public._aani_admin_capability() = 'official';
 $$;
 
 -- الصلاحية القديمة تفوّض إلى المصدر المعتمد. المفاتيح المالية القديمة
@@ -79,23 +82,31 @@ begin
 
   if v_cap = 'financial' then
     -- المالي: صلاحيات الخزينة والعمليات المالية المعتمدة فقط. لا إدارة أدوار،
-    -- ولا إدارة حسابات، ولا أي صلاحية إدارية مجتمعية.
+    -- ولا إدارة حسابات، ولا أي صلاحية إدارية مجتمعية، ولا صلاحية نشر رسمي.
     return p_permission in (
       'core.founder.financial.read',
       'core.founder.financial.write'
     );
   end if;
 
-  -- نطاق إداري: مفاتيح المجتمع القديمة + أي صلاحية إدارية معتمدة.
+  if v_cap = 'official' then
+    -- الرسمي: النشر والإعلانات والتنبيهات الرسمية فقط. لا إدارة مستخدمين،
+    -- ولا تعطيل، ولا حذف محتوى، ولا مراجعة رسائل، ولا مالية، ولا إدارة.
+    return p_permission in (
+      'core.official.posts.create',
+      'core.official.announcements.create',
+      'core.official.notifications.send'
+    );
+  end if;
+
+  -- نطاق إداري (المجتمع): مفاتيح المجتمع القديمة + أي صلاحية إدارية معتمدة.
+  -- صلاحيات النشر الرسمي ليست جزءاً من هذا النطاق: النطاق الرسمي مستقل.
   if p_permission in (
     'core.admin.users.manage',
     'core.admin.reports.manage',
     'core.admin.content.moderate',
     'core.admin.audit.read',
-    'core.accounts.read',
-    'core.official.posts.create',
-    'core.official.announcements.create',
-    'core.official.notifications.send'
+    'core.accounts.read'
   ) then
     return true;
   end if;

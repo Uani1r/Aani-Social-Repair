@@ -22,6 +22,7 @@ import type {
   AdminMySuspension,
 } from '../types';
 import { getAdminPanelSupabaseClient } from './client';
+import { ADMIN_PERMISSION_BY_KEY } from '../permissions/catalog';
 
 // ——— أسماء RPC (تطابق الترحيل 20271201000000/20271201000001) ———
 export const ADMIN_ACTOR_RPC = 'aani_admin_actor';
@@ -97,11 +98,17 @@ export async function fetchAdminActor(): Promise<AdminActor | null> {
     const { data, error } = await supabase.rpc(ADMIN_ACTOR_RPC, {});
     if (error || !isRecord(data)) return null;
     const capability = data.capability;
-    if (capability !== 'financial' && capability !== 'admin' && capability !== 'none') {
+    // النطاق الرسمي (official) نطاق مستقل ولا يدخل هذه اللوحة: يُقبل هنا
+    // ليُرفض بوضوح في canAccessAdminPanel، لا ليُمنح أي صلاحية إدارية.
+    if (capability !== 'financial' && capability !== 'admin' && capability !== 'official' && capability !== 'none') {
       return null;
     }
+    // تُقبل فقط مفاتيح كتالوج اللوحة؛ صلاحيات النطاق الرسمي (core.official.*)
+    // والصلاحيات المالية الخام لا تُعرض كأنها صلاحيات إدارية.
     const permissions = Array.isArray(data.permissions)
-      ? (data.permissions as unknown[]).filter((p): p is AdminPermissionKey => typeof p === 'string')
+      ? (data.permissions as unknown[]).filter(
+          (p): p is AdminPermissionKey => typeof p === 'string' && ADMIN_PERMISSION_BY_KEY.has(p as AdminPermissionKey),
+        )
       : [];
     return {
       userId: typeof data.userId === 'string' ? data.userId : '',

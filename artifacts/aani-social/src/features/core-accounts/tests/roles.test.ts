@@ -67,12 +67,44 @@ test('الإدارة لا تستطيع الوصول إلى العمليات ال
   assert.ok(!coreHasPermission('admin', 'core.accounts.write'));
 });
 
-test('الحساب الرسمي (الآن مستخدم عادي) لا يصل إلى الإدارة أو المؤسس أو واجهة الرسمي', () => {
+test('الإدارة المجتمعية لا تملك صلاحيات النشر الرسمي (نطاق official مستقل)', () => {
+  assert.ok(!coreCanAccessOfficialPanel('admin'), 'الإداري لا يدخل واجهة الحساب الرسمي');
+  assert.ok(!coreHasPermission('admin', 'core.official.posts.create'));
+  assert.ok(!coreHasPermission('admin', 'core.official.announcements.create'));
+  assert.ok(!coreHasPermission('admin', 'core.official.notifications.send'));
+});
+
+test('الحساب الرسمي: النشر الرسمي فقط، ولا إدارة مجتمعية ولا مالية', () => {
+  // النشر الرسمي مسموح — هو سبب وجود النطاق.
+  assert.ok(coreCanAccessOfficialPanel('official'), 'الرسمي يدخل واجهته');
+  assert.ok(coreHasPermission('official', 'core.official.posts.create'));
+  assert.ok(coreHasPermission('official', 'core.official.announcements.create'));
+  assert.ok(coreHasPermission('official', 'core.official.notifications.send'));
+  // لا لوحة مؤسس ولا لوحة إدارة، ولا أي صلاحية إدارية مجتمعية.
   assert.ok(!coreCanAccessFounderPanel('official'));
   assert.ok(!coreCanAccessAdminPanel('official'));
-  assert.ok(!coreCanAccessOfficialPanel('official'));
+  assert.ok(!coreCanAccessFounderFinancial('official'));
+  assert.ok(!coreCanManageRoles('official'));
   assert.ok(!coreHasPermission('official', 'core.admin.users.manage'));
+  assert.ok(!coreHasPermission('official', 'core.admin.reports.manage'));
+  assert.ok(!coreHasPermission('official', 'core.admin.content.moderate'));
+  assert.ok(!coreHasPermission('official', 'core.admin.audit.read'));
+  assert.ok(!coreHasPermission('official', 'core.accounts.read'));
   assert.ok(!coreHasPermission('official', 'core.founder.financial.read'));
+  assert.ok(!coreHasPermission('official', 'core.founder.financial.write'));
+});
+
+test('الحساب الرسمي لا يُمنح admin لمجرد تمكين النشر (توزيع الأدوار محصّن)', () => {
+  // صلاحيات النشر الرسمي مقيّدة بالدور الرسمي حصراً.
+  for (const key of [
+    'core.official.posts.create',
+    'core.official.announcements.create',
+    'core.official.notifications.send',
+  ] as const) {
+    const def = CORE_PERMISSIONS.find((p) => p.key === key);
+    assert.ok(def, `تعريف موجود: ${key}`);
+    assert.deepEqual([...def!.allowedRoles], ['official'], `${key} للرسمي فقط`);
+  }
 });
 
 test('المستخدم العادي لا يستطيع انتحال أي دور', () => {
@@ -81,6 +113,7 @@ test('المستخدم العادي لا يستطيع انتحال أي دور',
   assert.ok(!coreCanAccessOfficialPanel('user'));
   assert.ok(!coreHasPermission('user', 'core.admin.users.manage'));
   assert.ok(!coreHasPermission('user', 'core.official.posts.create'));
+  assert.ok(!coreHasPermission('user', 'core.founder.financial.read'));
 });
 
 test('لا يمكن تغيير الأدوار من الواجهة أو من طلبات العميل (المنطق خالص وغير قابل للتعديل)', () => {
