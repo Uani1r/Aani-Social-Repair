@@ -9,6 +9,7 @@ import {
   dedupeKeyFor,
   eventIdFromData,
   isDuplicateRecord,
+  planDedupeDeletions,
   pruneDedupeRecords,
   type DedupeRecord,
   type DedupeStore,
@@ -177,4 +178,47 @@ test('فشل المخزن لا يُسقط الإشعار', async () => {
   };
   const guard = createDedupeGuard({ store: failing });
   assert(await guard.claim('aani-n-1') !== null, 'خطأ التخزين يعني عدم المنع');
+});
+
+
+test('التقليم لا يحذف حجزاً أحدث حلّ محل صف قديم في اللقطة', async () => {
+  const now = 10 * DEDUPE_TTL_MS;
+  // لقطة قديمة: صف منتهٍ بمعرّف محاولة قديم.
+  const snapshot: DedupeRecord[] = [{ key: 'aani-n-1', at: now - DEDUPE_TTL_MS - 60_000, state: 'shown', token: 'old' }];
+  // الواقع الآن: حجز جديد بالكامل على المفتاح نفسه.
+  const live: DedupeRecord[] = [{ key: 'aani-n-1', at: now, state: 'claim', token: 'new' }];
+
+  assert.deepEqual(
+    planDedupeDeletions(snapshot, live, now),
+    [],
+    'لا يُحذف الحجز الأحدث لأن اللقطة لا تطابق الحالة الحيّة',
+  );
+
+  // ومحاكاة التزامن: التقليم قرأ اللقطة ثم حجز مسار آخر المفتاح نفسه قبل الحذف.
+  const store = memoryStore();
+  store.records.set('aani-n-1', { key: 'aani-n-1', at: now, state: 'claim', token: 'new' });
+  for (const key of planDedupeDeletions(snapshot, [...store.records.values()], now)) {
+    store.records.delete(key);
+  }
+  assert(store.records.has('aani-n-1'), 'الحجز الجديد ينجو من تنظيف قرأ سجلاً قديماً');
+  assert.equal(store.records.get('aani-n-1')?.token, 'new', 'ملكية الحجز الجديد لم تتغير');
+});
+
+test('التقليم يحذف الصف المنتهي نفسه، ويُبقي الأحدث ضمن السقف', () => {
+  const now = 10 * DEDUPE_TTL_MS;
+  const expired: DedupeRecord = { key: 'old', at: now - DEDUPE_TTL_MS - 1, state: 'shown', token: 't-old' };
+  assert.deepEqual(planDedupeDeletions([expired], [expired], now), ['old'], 'الصف المنتهي نفسه يُحذف');
+
+  const fresh: DedupeRecord = { key: 'fresh', at: now - 1_000, state: 'shown', token: 't-fresh' };
+  assert.deepEqual(planDedupeDeletions([fresh], [fresh], now), [], 'الصف داخل العمر يبقى');
+
+  // السقف: الأقدم خارج أحدث 500 يُحذف، والأحدث يبقى.
+  const rows: DedupeRecord[] = Array.from({ length: DEDUPE_LIMIT + 1 }, (_, index) => ({
+    key: `event-${index}`,
+    at: now - index,
+    state: 'shown' as const,
+    token: `token-${index}`,
+  }));
+  const deletions = planDedupeDeletions(rows, rows, now);
+  assert.deepEqual(deletions, [`event-${DEDUPE_LIMIT}`], 'الأقدم وحده يُحذف عند تجاوز السقف');
 });

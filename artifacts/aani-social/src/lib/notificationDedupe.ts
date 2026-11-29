@@ -100,12 +100,14 @@ export function pruneDedupeRecords(
     .slice(0, Math.max(0, limit));
 }
 
-/**
- * مخزن دائم ذرّي يُحقن: الصفحة وعامل الخدمة يملكان التخزين نفسه.
+/** مخزن دائم ذرّي يُحقن: الصفحة وعامل الخدمة يملكان التخزين نفسه.
  *
  * `claim` عملية واحدة داخل معاملة readwrite واحدة: تقرأ السجل، تحدد انتهاء
  * صلاحيته، تحذفه إن انتهى، ثم تضيف حجزاً جديداً بمعرّف محاولة — فلا يوجد
  * read ثم release ثم add في معاملات منفصلة يمكن أن يتسلل بينها مسار آخر.
+ *
+ * `prune` أيضاً معاملة readwrite واحدة، ولا يحذف إلا صفاً ما زال مطابقاً
+ * للقطة القراءة (نفس at وstate وtoken)، فلا يُحذف حجز أحدث حُلّ محل صف قديم.
  */
 export type DedupeStore = {
   /** حجز ذرّي: true إذا حُجز لهذه المحاولة، وfalse إن كان الحدث صالحاً لغيره. */
@@ -191,6 +193,41 @@ export function createDedupeGuard(deps: {
       }
     },
   };
+}
+
+/**
+ * هل يُحذف الصف الحالي ضمن التقليم؟
+ * لا يُحذف إلا إذا كان ما زال **نفس** الصف الذي قرأته القطة (at وstate
+ * وtoken)، وكان خارج قائمة الاحتفاظ — فحجز أحدث على المفتاح نفسه ينجو.
+ */
+export function shouldPruneRecord(
+  snapshot: DedupeRecord,
+  current: DedupeRecord | null | undefined,
+  keep: ReadonlySet<string>,
+): boolean {
+  if (!current) return false;
+  if (current.at !== snapshot.at) return false;
+  if (current.state !== snapshot.state) return false;
+  if ((current.token || '') !== (snapshot.token || '')) return false;
+  return !keep.has(current.key);
+}
+
+/** يخطط للحذف من لقطة قراءة ونسخة حيّة، بنفس شرط الملكية أعلاه. */
+export function planDedupeDeletions(
+  snapshot: readonly DedupeRecord[],
+  live: readonly DedupeRecord[],
+  now: number,
+  ttlMs: number = DEDUPE_TTL_MS,
+  limit: number = DEDUPE_LIMIT,
+  claimTtlMs: number = DEDUPE_CLAIM_TTL_MS,
+): string[] {
+  const keep = new Set(
+    pruneDedupeRecords(snapshot, now, ttlMs, limit, claimTtlMs).map(record => record.key),
+  );
+  const liveByKey = new Map(live.map(record => [record.key, record]));
+  return snapshot
+    .filter(record => shouldPruneRecord(record, liveByKey.get(record.key), keep))
+    .map(record => record.key);
 }
 
 export type DedupeGuard = ReturnType<typeof createDedupeGuard>;
@@ -322,21 +359,39 @@ export function createIndexedDbDedupeStore(
       }, () => undefined);
     },
     async prune(options) {
-      let current: DedupeRecord[] = [];
-      await run<void>('readonly', store => {
-        const request = store.getAll();
-        request.onsuccess = () => {
-          current = (request.result || []) as DedupeRecord[];
-        };
-      }, () => undefined);
-      const keep = new Set(
-        pruneDedupeRecords(current, options.now, options.ttlMs, options.limit, options.claimTtlMs)
-          .map(record => record.key),
-      );
-      const stale = current.filter(record => !keep.has(record.key));
-      if (stale.length === 0) return;
+      // معاملة readwrite واحدة: قراءة اللقطة، ثم إعادة قراءة كل صف قبل حذفه
+      // والتحقق من أنه ما زال نفسه (at/state/token). لا يتسلل حجز جديد بين
+      // القراءة والحذف، ولا يُحذف حجز أحدث على المفتاح نفسه.
       await run<void>('readwrite', store => {
-        for (const record of stale) store.delete(record.key);
+        const snapshot: DedupeRecord[] = [];
+        const cursorRequest = store.openCursor();
+        cursorRequest.onsuccess = () => {
+          const cursor = cursorRequest.result;
+          if (cursor) {
+            snapshot.push(cursor.value as DedupeRecord);
+            cursor.continue();
+            return;
+          }
+
+          const keep = new Set(
+            pruneDedupeRecords(snapshot, options.now, options.ttlMs, options.limit, options.claimTtlMs)
+              .map(record => record.key),
+          );
+          for (const record of snapshot) {
+            if (keep.has(record.key)) continue;
+            const fresh = store.get(record.key);
+            fresh.onsuccess = () => {
+              const current = fresh.result as DedupeRecord | undefined;
+              if (shouldPruneRecord(record, current, keep)) {
+                try {
+                  store.delete(record.key);
+                } catch {
+                  /* لا شيء */
+                }
+              }
+            };
+          }
+        };
       }, () => undefined);
     },
   };

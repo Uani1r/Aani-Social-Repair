@@ -232,7 +232,9 @@ function takeOncePersistent(key) {
         }
       }
 
-      // التقليم يحتفظ بأحدث 500 حسب الوقت.
+      // التقليم يحتفظ بأحدث 500 حسب الوقت. وهو داخل معاملة الحجز نفسها
+      // (قاعدة واحدة متسلسلة)، ويُعيد قراءة كل صف قبل حذفه ويتحقق من أنه ما
+      // زال نفسه (at/state/token) فلا يُحذف حجز أحدث على المفتاح نفسه.
       const all = store.getAll();
       all.onsuccess = () => {
         const rows = (all.result || []).slice().sort(
@@ -242,11 +244,20 @@ function takeOncePersistent(key) {
           const rowAt = Number(row.at) || 0;
           const rowWindow = row.state === 'claim' ? AANI_DEDUPE_CLAIM_TTL_MS : AANI_DEDUPE_TTL_MS;
           if (index >= AANI_DEDUPE_LIMIT || at - rowAt > rowWindow) {
-            try {
-              store.delete(row.key);
-            } catch {
-              /* لا شيء */
-            }
+            const fresh = store.get(row.key);
+            fresh.onsuccess = () => {
+              const current = fresh.result;
+              const unchanged = current
+                && Number(current.at) === rowAt
+                && current.state === row.state
+                && (current.token || '') === (row.token || '');
+              if (!unchanged) return;
+              try {
+                store.delete(row.key);
+              } catch {
+                /* لا شيء */
+              }
+            };
           }
         });
         finish(blocked ? null : (added ? token : null));
