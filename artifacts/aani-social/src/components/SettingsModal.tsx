@@ -2,15 +2,12 @@ import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   Bell,
-  Bot,
   Check,
   ChevronLeft,
   LogOut,
   Palette,
-  SendHorizontal,
   Settings,
   ShieldCheck,
-  Sparkles,
   UserRound,
   X,
 } from 'lucide-react';
@@ -23,14 +20,13 @@ import type { SettingsModalProps } from '@/lib/appShared';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { cleanUsername, displayName, type Profile } from '@/lib/types';
 
-type SettingsView = 'home' | 'edit' | 'privacy' | 'appearance' | 'mulhim';
+type SettingsView = 'home' | 'edit' | 'privacy' | 'appearance';
 
 const viewTitles: Record<SettingsView, string> = {
   home: 'الإعدادات',
   edit: 'تعديل الملف الشخصي',
   privacy: 'الخصوصية والأمان',
   appearance: 'المظهر',
-  mulhim: 'مُلهِم آني',
 };
 
 export default function SettingsModal({
@@ -55,12 +51,6 @@ export default function SettingsModal({
   const [showBirthDate, setShowBirthDate] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
   const [privacySaving, setPrivacySaving] = useState(false);
-  const [mode, setMode] = useState<'gemini' | 'chatgpt' | 'coanalysis'>('coanalysis');
-  const [messages, setMessages] = useState<Array<{ id: string; sender: 'user' | 'mulhim'; text: string }>>([
-    { id: 'init', sender: 'mulhim', text: 'أهلاً بك في مركز "مُلهِم آني"! أنا جاهز لتلقي أوامرك وتعديل كود المشروع المباشر فوراً.' },
-  ]);
-  const [inputMsg, setInputMsg] = useState('');
-  const [aiThinking, setAiThinking] = useState(false);
   const profileName = currentProfile?.full_name || currentProfile?.display_name || '';
   const profileUsername = currentProfile?.username || '';
   const profileBio = currentProfile?.bio || '';
@@ -166,22 +156,6 @@ export default function SettingsModal({
     toast.success(isPrivate ? 'أصبح الحساب خاصاً.' : 'أصبح الحساب عاماً.');
   };
 
-  const handleSendAi = (event: FormEvent) => {
-    event.preventDefault();
-    if (!inputMsg.trim() || aiThinking) return;
-
-    const userText = inputMsg.trim();
-    setMessages(previous => [...previous, { id: Math.random().toString(), sender: 'user', text: userText }]);
-    setInputMsg('');
-    setAiThinking(true);
-
-    window.setTimeout(() => {
-      const replyText = `[وضع ${mode.toUpperCase()}]: أهلاً بك! إجابة سريعة على "${userText}": التطبيق جاهز ومربوط مع خادم التعديل المباشر.`;
-      setMessages(previous => [...previous, { id: Math.random().toString(), sender: 'mulhim', text: replyText }]);
-      setAiThinking(false);
-    }, 800);
-  };
-
   const openNotifications = () => {
     onClose();
     onOpenNotifications();
@@ -210,7 +184,7 @@ export default function SettingsModal({
               </button>
             )}
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/[0.07] text-zinc-100">
-              {view === 'edit' ? <UserRound size={18} /> : view === 'privacy' ? <ShieldCheck size={18} /> : view === 'appearance' ? <Palette size={18} /> : view === 'mulhim' ? <Sparkles size={18} /> : <Settings size={18} />}
+              {view === 'edit' ? <UserRound size={18} /> : view === 'privacy' ? <ShieldCheck size={18} /> : view === 'appearance' ? <Palette size={18} /> : <Settings size={18} />}
             </span>
             <h2 id="settings-modal-title" className="truncate text-base font-bold">{viewTitles[view]}</h2>
           </div>
@@ -260,12 +234,6 @@ export default function SettingsModal({
                   <ChevronLeft size={17} className="shrink-0 text-zinc-600" />
                 </button>
               </div>
-
-              <button type="button" onClick={() => setView('mulhim')} className="flex w-full items-center gap-3 rounded-2xl border border-pink-400/10 bg-gradient-to-l from-purple-500/[0.09] to-pink-500/[0.08] px-4 py-3 text-right transition hover:border-pink-400/20">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-pink-400/10 text-pink-300"><Bot size={18} /></span>
-                <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">مُلهِم آني</span><span className="mt-0.5 block text-[11px] text-zinc-500">المساعد الذكي</span></span>
-                <ChevronLeft size={17} className="shrink-0 text-zinc-600" />
-              </button>
             </div>
             <div className="shrink-0 border-t border-white/[0.07] bg-[#111113] p-4">
               <button type="button" onClick={onSignOut} className="flex w-full items-center justify-center gap-2.5 rounded-2xl border border-red-400/15 bg-red-500/[0.12] px-4 py-3.5 text-sm font-bold text-red-300 transition hover:border-red-400/30 hover:bg-red-500/20">
@@ -353,32 +321,6 @@ export default function SettingsModal({
               <Check size={18} className="text-emerald-300" />
             </div>
             <p className="mt-4 text-[11px] leading-5 text-zinc-600">المظهر الداكن هو المظهر المتاح حالياً.</p>
-          </div>
-        )}
-
-        {view === 'mulhim' && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 py-3">
-            <div className="mb-3 flex items-center justify-between rounded-xl border border-white/[0.07] bg-white/[0.025] p-2 text-[10px]">
-              <span className="px-1 font-semibold text-zinc-400">الوضع:</span>
-              <div className="flex gap-1">
-                <button type="button" onClick={() => setMode('gemini')} className={`rounded-md px-2 py-1 ${mode === 'gemini' ? 'bg-purple-600 text-white font-bold' : 'text-zinc-400'}`}>Gemini</button>
-                <button type="button" onClick={() => setMode('chatgpt')} className={`rounded-md px-2 py-1 ${mode === 'chatgpt' ? 'bg-emerald-600 text-white font-bold' : 'text-zinc-400'}`}>ChatGPT</button>
-                <button type="button" onClick={() => setMode('coanalysis')} className={`rounded-md px-2 py-1 ${mode === 'coanalysis' ? 'bg-pink-600 text-white font-bold' : 'text-zinc-400'}`}>مشترك</button>
-              </div>
-            </div>
-            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-1 text-xs">
-              {messages.map(message => (
-                <div key={message.id} className={`max-w-[85%] whitespace-pre-wrap rounded-2xl p-3 leading-relaxed ${message.sender === 'user' ? 'mr-auto rounded-bl-none bg-pink-600 text-white' : 'ml-auto rounded-br-none border border-zinc-700/60 bg-zinc-800 text-zinc-200'}`}>
-                  {message.sender === 'mulhim' && <span className="mb-1 block text-[10px] font-bold text-pink-400">مُلهِم آني</span>}
-                  {message.text}
-                </div>
-              ))}
-              {aiThinking && <p className="animate-pulse px-2 text-[10px] text-zinc-500">مُلهِم يكتب الآن...</p>}
-            </div>
-            <form onSubmit={handleSendAi} className="mt-2 flex gap-2 border-t border-white/[0.07] pt-3">
-              <input value={inputMsg} onChange={event => setInputMsg(event.target.value)} placeholder="اسأل مُلهِم شيئاً..." className="min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-black/40 px-3 py-2.5 text-xs text-white outline-none focus:border-white/20" />
-              <button type="submit" disabled={aiThinking || !inputMsg.trim()} aria-label="إرسال" className="rounded-xl bg-pink-600 p-2.5 text-white transition hover:bg-pink-700 disabled:opacity-50"><SendHorizontal size={16} /></button>
-            </form>
           </div>
         )}
       </section>

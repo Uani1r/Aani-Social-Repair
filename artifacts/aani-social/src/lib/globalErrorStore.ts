@@ -165,7 +165,7 @@ export function subscribePanelOpen(listener: (open: boolean) => void): () => voi
   };
 }
 
-/** تقرير كامل جاهز للصق في دردشة الذكاء الاصطناعي — بلا أسرار */
+/** تقرير أخطاء كامل — بلا أسرار */
 export function buildFullErrorReport(): string {
   const lines: string[] = [];
   lines.push('تقرير أخطاء آني الشامل — كامل');

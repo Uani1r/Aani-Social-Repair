@@ -9,7 +9,6 @@
 - المنشورات النصية والصور ومقاطع الفيديو، مع الإعجابات والتعليقات والحفظ
   وإعادة النشر.
 - القصص والريلز والرسائل المباشرة الفورية والإشعارات.
-- مساعد محادثة عربي يرسل الطلب إلى دالة Supabase Edge محمية.
 - واجهة عربية من اليمين إلى اليسار، مع تخطيط متجاوب وتحسينات لوحة المفاتيح.
 
 ## التشغيل والفحوصات
@@ -18,7 +17,6 @@
 pnpm install
 pnpm --filter @workspace/aani-social run typecheck
 pnpm --filter @workspace/aani-social run typecheck:edge
-pnpm --filter @workspace/aani-social run test:edge
 PORT=5173 BASE_PATH=/ pnpm --filter @workspace/aani-social run build
 ```
 
@@ -35,11 +33,10 @@ PORT=5173 BASE_PATH=/ pnpm --filter @workspace/aani-social run build
 
 إذا كان مشروع Supabase القائم يستخدم حاوية تخزين اسمها `media`، عيّن
 `VITE_SUPABASE_STORAGE_BUCKET=media` بدل نقل الملفات أو إعادة تسمية الحاوية.
-لا تضع مفتاح `service_role` أو مفتاح Gemini في واجهة المتصفح.
+لا تضع مفتاح `service_role` في واجهة المتصفح.
 
-في أسرار Supabase Edge Functions أضف `GEMINI_API_KEY` و`ALLOWED_ORIGINS`؛
-`GEMINI_MODEL` اختياري. لا يُخزّن مفتاح Gemini في Replit. تفاصيل الإعداد والنشر
-في [`docs/SETUP_AR.md`](./docs/SETUP_AR.md). لإعداد إشعارات FCM الفورية، راجع
+في أسرار Supabase Edge Functions أضف `ALLOWED_ORIGINS`؛
+إعداد إشعارات FCM الفورية، راجع
 [`docs/PUSH_NOTIFICATIONS_SETUP_AR.md`](./docs/PUSH_NOTIFICATIONS_SETUP_AR.md).
 
 ## قاعدة البيانات والوسائط
@@ -84,13 +81,8 @@ Supabase. الحذف لدى الجميع يمسح كل رسائل المحادث
 
 - ملف النشر `fix.js` واللقطة النصية المحتوية على اعتماد مضمّن لم يُنسخا إلى
   التطبيق ولم يُشغّلا. أكد المستخدم إلغاء الاعتماد المكشوف.
-- لا تملك دالة Gemini أدوات لتعديل ملفات Replit أو تنفيذ أوامر أو إدارة قاعدة
-  البيانات. دالة `gemini-chat` تتحقق من جلسة المستخدم، وتقيّد المصادر والمدخلات
-  والمهلة، وتعيد عقد `{ text, model, finishReason, requestId }`.
-- `ai-assistant` مسار توافق قديم ويتطلب تسجيل الدخول أيضًا. تحقق من أي عميل
-  قديم قبل نشر هذا التغيير إليه.
 - لم يُجرَ اختبار تسجيل دخول أو قراءة/كتابة أو محادثة حقيقية؛ تتطلب هذه
-  الاختبارات إعداد Supabase وGemini المملوكين لك.
+  الاختبارات إعداد Supabase مملوكًا لك.
 
 ## نتائج التحقق السابقة
 

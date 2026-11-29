@@ -251,7 +251,6 @@ export default function Shell({
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showNotifsModal, setShowNotifsModal] = useState(false);
   const [openFollowRequestsOnOpen, setOpenFollowRequestsOnOpen] = useState(false);
-  const [showAssistantModal, setShowAssistantModal] = useState(false);
   // نظام الأصوات: الصوت المختار من مكتبة أصوات التطبيق — يُربط بالمنشور الجاري إنشاؤه عند النشر
   // مع زمني اقتصاص الصوت (بالثواني) فيسمع الجميع نفس الجزء
   const [pendingSound, setPendingSound] = useState<{
@@ -2820,10 +2819,6 @@ export default function Shell({
         onOpenStory={onOpenStory}
         NotificationsModalComponent={NotificationsModalComponent}
         userId={userId}
-        showAssistantModal={showAssistantModal}
-        hideAssistantLauncher={isProfilePath}
-        onOpenAssistant={() => setShowAssistantModal(true)}
-        onCloseAssistant={() => setShowAssistantModal(false)}
       />
       <CallManager currentUserId={userId} currentProfile={profile} contact={null} />
       {followListView && (

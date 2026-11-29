@@ -1,7 +1,7 @@
 kind = "web"
 previewPath = "/"
 title = "Aani Social"
-description = "Aani is an Arabic-first social platform for sharing posts, stories, short videos, conversations, profiles, and notifications, with an optional protected AI assistant."
+description = "Aani is an Arabic-first social platform for sharing posts, stories, short videos, conversations, profiles, and notifications."
 version = "1.0.0"
 id = "artifacts/aani-social"
 router = "path"

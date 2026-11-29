@@ -13,12 +13,6 @@
 schemas = ["public", "graphql_public", "sandbox"]
 extra_search_path = ["public", "extensions"]
 
-[functions.gemini-chat]
-verify_jwt = true
-
-[functions.ai-assistant]
-verify_jwt = true
-
 [functions.delete-account]
 verify_jwt = true
 
