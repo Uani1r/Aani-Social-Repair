@@ -11,11 +11,10 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, MoreHorizontal, RefreshCw } from 'lucide-react';
 import type { AdminUserDetails, AdminUserPage, AdminUserRow } from '../../console/types';
-import { ACCOUNT_MENU_ENTRIES } from '../../console/menu';
+import { ACCOUNT_MENU_ENTRIES, accountMenuLabel } from '../../console/menu';
 import {
   COUNTRY_UNAVAILABLE_REASON,
   IP_UNAVAILABLE_REASON,
-  VERIFICATION_UNAVAILABLE_REASON,
   CONSOLE_PAGE_SIZE,
   describeSuspensionEnd,
   displayName,
@@ -24,7 +23,15 @@ import {
   pageOffset,
 } from '../../console/format';
 import { consoleListUsers, consoleUserDetails } from '../../services/console';
-import { reinstateUser, suspendUser } from '../../services/rpc';
+import {
+  ADMIN_DELETE_CONFIRMATION_PHRASE,
+  deleteUser,
+  reinstateUser,
+  suspendUser,
+  unverifyUser,
+  verifyUser,
+} from '../../services/rpc';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import {
   ConsoleAvatar,
   ConsoleButton,
@@ -64,6 +71,11 @@ export default function AccountsSection() {
   const [suspendMode, setSuspendMode] = useState<SuspendMode>('permanent');
   const [suspendEnd, setSuspendEnd] = useState('');
   const [reinstateReason, setReinstateReason] = useState('');
+  const [verifyFor, setVerifyFor] = useState<AdminUserRow | null>(null);
+  const [verifyReason, setVerifyReason] = useState('');
+  const [deleteFor, setDeleteFor] = useState<AdminUserRow | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deletePhrase, setDeletePhrase] = useState('');
 
   const [details, setDetails] = useState<AdminUserDetails | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
@@ -140,6 +152,23 @@ export default function AccountsSection() {
     setSuspendFor(row);
   }, [action, menuFor]);
 
+  const openVerify = useCallback(() => {
+    const row = menuFor;
+    setMenuFor(null);
+    setVerifyReason('');
+    action.reset();
+    setVerifyFor(row);
+  }, [action, menuFor]);
+
+  const openDelete = useCallback(() => {
+    const row = menuFor;
+    setMenuFor(null);
+    setDeleteReason('');
+    setDeletePhrase('');
+    action.reset();
+    setDeleteFor(row);
+  }, [action, menuFor]);
+
   const submitSuspend = useCallback(async () => {
     if (!suspendFor) return;
     const endAt = suspendMode === 'temporary' && suspendEnd ? new Date(suspendEnd).toISOString() : null;
@@ -152,6 +181,41 @@ export default function AccountsSection() {
       await load();
     }
   }, [action, load, suspendEnd, suspendFor, suspendMode, suspendReason]);
+
+  const submitVerify = useCallback(async () => {
+    if (!verifyFor) return;
+    const isVerified = verifyFor.is_verified === true;
+    const ok = await action.run(
+      () =>
+        isVerified
+          ? unverifyUser({ userId: verifyFor.id, reason: verifyReason.trim() })
+          : verifyUser({ userId: verifyFor.id, reason: verifyReason.trim() }),
+      isVerified
+        ? 'أُلغي توثيق الحساب، والعملية مسجّلة في سجل التدقيق.'
+        : 'وُثّق الحساب، والعملية مسجّلة في سجل التدقيق.',
+    );
+    if (ok) {
+      setVerifyFor(null);
+      await load();
+    }
+  }, [action, load, verifyFor, verifyReason]);
+
+  const submitDelete = useCallback(async () => {
+    if (!deleteFor) return;
+    const ok = await action.run(
+      () =>
+        deleteUser({
+          userId: deleteFor.id,
+          confirm: deletePhrase.trim(),
+          reason: deleteReason.trim(),
+        }),
+      'نُفّذ الحذف الإداري على الخادم، والعملية مسجّلة في سجل التدقيق.',
+    );
+    if (ok) {
+      setDeleteFor(null);
+      await load();
+    }
+  }, [action, deleteFor, deletePhrase, deleteReason, load]);
 
   const submitReinstate = useCallback(async () => {
     if (!details?.suspension) return;
@@ -206,7 +270,10 @@ export default function AccountsSection() {
                     style={{ background: 'none', border: 0, padding: 0, textAlign: 'right', cursor: 'pointer' }}
                     onClick={() => setDetailsFor(row)}
                   >
-                    {displayName(row.full_name, row.username)}
+                    <span className="aani-console-row__name-text">
+                      {displayName(row.full_name, row.username)}
+                    </span>
+                    {row.is_verified ? <VerifiedBadge /> : null}
                   </button>
                   <span className="aani-console-row__meta">
                     {displayUsername(row.username)}
@@ -258,7 +325,13 @@ export default function AccountsSection() {
               disabled={!entry.enabled}
               aria-disabled={!entry.enabled}
               onClick={
-                entry.id === 'suspend' ? openSuspend : entry.id === 'details' ? openDetails : undefined
+                entry.id === 'suspend'
+                  ? openSuspend
+                  : entry.id === 'verify'
+                    ? openVerify
+                    : entry.id === 'details'
+                      ? openDetails
+                      : openDelete
               }
             >
               <span className="aani-console-sheet__row">
@@ -266,7 +339,7 @@ export default function AccountsSection() {
                   className="aani-console-sheet__label"
                   data-testid={`account-label-${entry.id}`}
                 >
-                  {entry.label}
+                  {accountMenuLabel(entry.id, menuFor?.is_verified === true)}
                 </span>
                 {entry.enabled ? null : <span className="aani-console-sheet__hint">{entry.reason}</span>}
               </span>
@@ -322,6 +395,65 @@ export default function AccountsSection() {
         {action.message ? <ResultLine>{action.message}</ResultLine> : null}
       </ConsoleModal>
 
+      {/* توثيق / إلغاء توثيق */}
+      <ConsoleModal
+        open={verifyFor !== null}
+        title={verifyFor?.is_verified ? 'إلغاء توثيق الحساب' : 'توثيق الحساب'}
+        onClose={() => setVerifyFor(null)}
+      >
+        <Notice>
+          {verifyFor?.is_verified
+            ? 'إلغاء التوثيق يُخفي الشارة من كل المواضع، ويُسجَّل في سجل التدقيق.'
+            : 'التوثيق قرار إداري: تظهر الشارة بجانب الاسم في كل التطبيق، ويُسجَّل في سجل التدقيق.'}
+        </Notice>
+        <Field label="السبب (إلزامي)">
+          <ConsoleTextarea
+            value={verifyReason}
+            onChange={setVerifyReason}
+            placeholder="سبب التوثيق أو إلغائه"
+          />
+        </Field>
+        <ConsoleButton
+          block
+          disabled={action.busy || verifyReason.trim().length === 0}
+          onClick={() => void submitVerify()}
+        >
+          {verifyFor?.is_verified ? 'تأكيد إلغاء التوثيق' : 'تأكيد التوثيق'}
+        </ConsoleButton>
+        {action.message ? <ResultLine>{action.message}</ResultLine> : null}
+      </ConsoleModal>
+
+      {/* حذف نهائي */}
+      <ConsoleModal
+        open={deleteFor !== null}
+        title={`حذف ${deleteFor ? displayName(deleteFor.full_name, deleteFor.username) : 'الحساب'} نهائياً`}
+        onClose={() => setDeleteFor(null)}
+      >
+        <Notice tone="strong">
+          لا يمكن التراجع. يُخفى الحساب وتُزال بياناته الشخصية ووسائطه وتُعطّل الكتابة نهائياً، وتبقى
+          السجلات المالية وسجل التدقيق. الحسابات الإدارية والمالية والرسمية محمية ولا تُحذف.
+        </Notice>
+        <Field label={`عبارة التأكيد (${ADMIN_DELETE_CONFIRMATION_PHRASE})`}>
+          <ConsoleInput
+            value={deletePhrase}
+            onChange={setDeletePhrase}
+            placeholder={ADMIN_DELETE_CONFIRMATION_PHRASE}
+            ltr
+          />
+        </Field>
+        <Field label="السبب (يُسجَّل في التدقيق)">
+          <ConsoleInput value={deleteReason} onChange={setDeleteReason} placeholder="سبب الحذف" />
+        </Field>
+        <ConsoleButton
+          block
+          disabled={action.busy || deletePhrase.trim() !== ADMIN_DELETE_CONFIRMATION_PHRASE}
+          onClick={() => void submitDelete()}
+        >
+          تأكيد الحذف النهائي
+        </ConsoleButton>
+        {action.message ? <ResultLine>{action.message}</ResultLine> : null}
+      </ConsoleModal>
+
       {/* تفاصيل المستخدم */}
       <ConsoleModal
         open={detailsFor !== null}
@@ -362,7 +494,7 @@ export default function AccountsSection() {
             </DetailGroup>
 
             <DetailGroup title="الجهاز">
-              <DetailRow label="شارة التوثيق" value={VERIFICATION_UNAVAILABLE_REASON} />
+              <DetailRow label="حالة التوثيق" value={details.verified ? 'موثّق' : 'غير موثّق'} />
               {details.devices.length === 0 ? (
                 <DetailRow label="الأجهزة" value="لا أجهزة مسجّلة" />
               ) : (

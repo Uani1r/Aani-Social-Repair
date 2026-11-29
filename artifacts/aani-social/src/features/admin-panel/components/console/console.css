@@ -1087,3 +1087,19 @@
     border-bottom: 1px solid var(--aani-admin-border);
   }
 }
+
+
+/* اسم الحساب في الصف: نص يُقصّ إن طال، وشارة توثيق لا تنضغط. */
+.aani-console-row__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.aani-console-row__name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

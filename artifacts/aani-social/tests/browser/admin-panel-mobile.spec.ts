@@ -218,7 +218,7 @@ for (const viewport of [
       );
     });
 
-    test('الخيارات الأربعة بهذا الترتيب، والتوثيق والحذف معطّلان بسبب واضح', async ({ page }) => {
+    test('الخيارات الأربعة بهذا الترتيب وكلها مفعّلة', async ({ page }) => {
       await openPanel(page);
       await openAccountMenu(page);
 
@@ -230,6 +230,7 @@ for (const viewport of [
       const labels = await page
         .locator('[data-testid^="account-label-"]')
         .evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? '').trim()));
+      // الحساب في الـharness غير موثّق، فيظهر مسمّى التوثيق لا إلغاءه.
       expect(labels).toEqual([
         'تعطيل الحساب',
         'توثيق الحساب',
@@ -237,14 +238,35 @@ for (const viewport of [
         'حذف الحساب نهائياً',
       ]);
 
-      await expect(page.locator('[data-testid="account-menu-verify"]')).toBeDisabled();
-      await expect(page.locator('[data-testid="account-menu-delete"]')).toBeDisabled();
-      await expect(page.locator('[data-testid="account-menu-suspend"]')).toBeEnabled();
-      await expect(page.locator('[data-testid="account-menu-details"]')).toBeEnabled();
+      // كل خيار مفعّل ويفتح نافذته الخادمية، ولا سبب تعطيل ظاهر.
+      for (const id of MENU_ORDER) {
+        await expect(page.locator(`[data-testid="${id}"]`)).toBeEnabled();
+      }
+      await expect(page.locator('.aani-console-sheet__hint')).toHaveCount(0);
+    });
 
-      // سبب التعطيل ظاهر تحت كل خيار معطّل، ولا يُخفى.
-      await expect(page.locator('[data-testid="account-menu-verify"]')).toContainText('لا يوجد عمود توثيق');
-      await expect(page.locator('[data-testid="account-menu-delete"]')).toContainText('لا توجد سياسة احتفاظ');
+    test('نافذة التوثيق تطلب سبباً إلزامياً قبل الإرسال', async ({ page }) => {
+      await openPanel(page);
+      await openAccountMenu(page);
+      await page.locator('[data-testid="account-menu-verify"]').click();
+      const modal = page.locator('[data-testid="console-modal"]');
+      await expect(modal).toBeVisible();
+      await expect(modal).toContainText('توثيق الحساب');
+      // الزر معطّل بلا سبب.
+      const confirm = modal.locator('button', { hasText: 'تأكيد التوثيق' });
+      await expect(confirm).toBeDisabled();
+    });
+
+    test('نافذة الحذف تطلب عبارة التأكيد الحرفية قبل الإرسال', async ({ page }) => {
+      await openPanel(page);
+      await openAccountMenu(page);
+      await page.locator('[data-testid="account-menu-delete"]').click();
+      const modal = page.locator('[data-testid="console-modal"]');
+      await expect(modal).toBeVisible();
+      const confirm = modal.locator('button', { hasText: 'تأكيد الحذف النهائي' });
+      await expect(confirm).toBeDisabled();
+      await modal.locator('input').first().fill('DELETE_ACCOUNT');
+      await expect(confirm).toBeEnabled();
     });
 
     test('النقر داخل الورقة لا يغلقها', async ({ page }) => {

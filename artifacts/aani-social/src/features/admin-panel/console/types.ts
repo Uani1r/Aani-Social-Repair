@@ -24,6 +24,8 @@ export interface AdminUserRow {
   avatar_url: string | null;
   city: string | null;
   is_deactivated: boolean;
+  /** المصدر الوحيد للشارة: profiles.is_verified. */
+  is_verified: boolean;
   created_at: string;
   suspended: boolean;
 }
@@ -63,8 +65,8 @@ export interface AdminUserDetails {
   devices: AdminUserDevice[];
   suspension: AdminSuspension | null;
   isDeactivated: boolean;
-  /** لا يوجد عمود توثيق في المخطط؛ الشارة لا تُدّعى. */
-  verified: null;
+  /** حالة التوثيق الحقيقية من profiles.is_verified. */
+  verified: boolean;
 }
 
 export interface AdminAppealThread {
