@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { CSSProperties, ReactNode } from 'react';
 import { X } from 'lucide-react';
 import DefaultAvatar from '@/components/DefaultAvatar';
@@ -307,25 +308,38 @@ export function ConsoleSheet({
 }) {
   useEscape(open, onClose);
   if (!open) return null;
-  return (
-    <div className="aani-console-overlay" role="presentation" onClick={onClose}>
+  if (typeof document === 'undefined') return null;
+  // بوابة إلى body: لا تتأثر بتحويلات/حدود الحاويات، وتعلو كل عناصر التطبيق.
+  return createPortal(
+    <div className="aani-console-portal" role="presentation">
       <div
-        className="aani-console-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onClick={(event) => event.stopPropagation()}
+        className="aani-console-overlay"
+        data-testid="console-sheet-overlay"
+        role="presentation"
+        onClick={onClose}
       >
-        <div className="aani-console-sheet__handle" aria-hidden="true" />
-        <div className="aani-console-sheet__header">
-          <h2 className="aani-console-sheet__title">{title}</h2>
-          <button type="button" className="aani-console-close" aria-label="إغلاق" onClick={onClose}>
-            <X size={18} aria-hidden="true" />
-          </button>
+        <div
+          className="aani-console-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          data-testid="console-sheet"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="aani-console-sheet__handle" aria-hidden="true" />
+          <div className="aani-console-sheet__header">
+            <h2 className="aani-console-sheet__title">{title}</h2>
+            <button type="button" className="aani-console-close" aria-label="إغلاق" onClick={onClose}>
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="aani-console-sheet__body" data-testid="console-sheet-body">
+            {children}
+          </div>
         </div>
-        <div className="aani-console-sheet__body">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -345,25 +359,37 @@ export function ConsoleModal({
 }) {
   useEscape(open, onClose);
   if (!open) return null;
-  return (
-    <div className="aani-console-overlay aani-console-overlay--modal" role="presentation" onClick={onClose}>
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div className="aani-console-portal aani-console-portal--modal" role="presentation">
       <div
-        className="aani-console-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onClick={(event) => event.stopPropagation()}
+        className="aani-console-overlay aani-console-overlay--modal"
+        data-testid="console-modal-overlay"
+        role="presentation"
+        onClick={onClose}
       >
-        <div className="aani-console-modal__header">
-          <button type="button" className="aani-console-close" aria-label="رجوع" onClick={onClose}>
-            <X size={18} aria-hidden="true" />
-          </button>
-          <h2 className="aani-console-modal__title">{title}</h2>
+        <div
+          className="aani-console-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          data-testid="console-modal"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="aani-console-modal__header">
+            <button type="button" className="aani-console-close" aria-label="رجوع" onClick={onClose}>
+              <X size={18} aria-hidden="true" />
+            </button>
+            <h2 className="aani-console-modal__title">{title}</h2>
+          </div>
+          {actions ? <div className="aani-console-modal__actions">{actions}</div> : null}
+          <div className="aani-console-modal__body" data-testid="console-modal-body">
+            {children}
+          </div>
         </div>
-        {actions ? <div className="aani-console-modal__actions">{actions}</div> : null}
-        <div className="aani-console-modal__body">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

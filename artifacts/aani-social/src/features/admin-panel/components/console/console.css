@@ -19,6 +19,9 @@
   --aani-admin-radius-container: 28px;
   --aani-admin-radius-card: 18px;
   --aani-admin-radius-button: 16px;
+  /* مناطق أمان iOS كمتغيرات: يستخدمها الهيكل والنوافذ، ويمكن محاكاتها في الاختبار. */
+  --aani-admin-safe-top: env(safe-area-inset-top, 0px);
+  --aani-admin-safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .aani-console-root {
@@ -26,9 +29,9 @@
   width: 100%;
   font-family: 'Tajawal', 'Alexandria', system-ui, sans-serif;
   padding:
-    max(env(safe-area-inset-top), 12px)
+    max(var(--aani-admin-safe-top), 12px)
     max(env(safe-area-inset-right), 16px)
-    calc(max(env(safe-area-inset-bottom), 16px) + 16px)
+    calc(max(var(--aani-admin-safe-bottom), 16px) + 16px)
     max(env(safe-area-inset-left), 16px);
   box-sizing: border-box;
   -webkit-font-smoothing: antialiased;
@@ -603,12 +606,30 @@
   white-space: nowrap;
 }
 
-/* ——— الطبقات: ورقة سفلية ونافذة ——— */
+/* ——— الطبقات: ورقة سفلية ونافذة (بوابة إلى body) ——— */
 
-.aani-console-overlay {
+/* بوابة النوافذ: خارج أي حاوية مقصوصة، وأعلى كل عناصر التطبيق. */
+.aani-console-portal {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 2147483000;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.aani-console-portal > * {
+  pointer-events: auto;
+}
+
+.aani-console-portal--modal {
+  align-items: stretch;
+}
+
+.aani-console-overlay {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -618,19 +639,18 @@
 
 .aani-console-overlay--modal {
   align-items: stretch;
-  padding-top: max(env(safe-area-inset-top), 8px);
 }
 
 .aani-console-sheet {
   width: 100%;
   max-width: 720px;
-  max-height: 82dvh;
+  max-height: calc(100dvh - max(var(--aani-admin-safe-top), 12px));
   display: flex;
   flex-direction: column;
   background: var(--aani-admin-surface);
   border: 1px solid var(--aani-admin-border-strong);
   border-radius: 28px 28px 0 0;
-  padding-bottom: max(env(safe-area-inset-bottom), 12px);
+  padding-bottom: max(var(--aani-admin-safe-bottom), 12px);
   animation: aaniConsoleSlideUp 0.3s cubic-bezier(0.2, 0.8, 0.3, 1) both;
 }
 
@@ -674,6 +694,9 @@
 .aani-console-sheet__body {
   padding: 4px 16px 16px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -685,7 +708,7 @@
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
-  max-height: calc(100dvh - max(env(safe-area-inset-top), 8px));
+  max-height: calc(100dvh - max(var(--aani-admin-safe-top), 8px));
   background: var(--aani-admin-bg);
   border: 1px solid var(--aani-admin-border);
   border-radius: var(--aani-admin-radius-container) var(--aani-admin-radius-container) 0 0;
@@ -700,8 +723,11 @@
 }
 
 .aani-console-modal__body {
-  padding: 0 16px max(env(safe-area-inset-bottom), 20px);
+  padding: 0 16px max(var(--aani-admin-safe-bottom), 20px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -753,6 +779,18 @@
   color: var(--aani-admin-faint);
   line-height: 1.55;
   font-weight: 400;
+}
+
+.aani-console-sheet__row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.aani-console-sheet__label {
+  font-weight: 500;
 }
 
 .aani-console-divider {
