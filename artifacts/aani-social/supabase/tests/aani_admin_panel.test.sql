@@ -222,6 +222,36 @@ end;
 $$;
 grant execute on function public.aani_test_update_post_via_rpc(uuid, text) to authenticated;
 
+-- مسارا RPC للنشاط الاجتماعي (security definer) لاختبار تجاوز التعطيل.
+create or replace function public.aani_test_like_via_rpc()
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare v_id uuid;
+begin
+  insert into public.likes (user_id) values (auth.uid()) returning id into v_id;
+  return v_id;
+end;
+$$;
+grant execute on function public.aani_test_like_via_rpc() to authenticated;
+
+create or replace function public.aani_test_unlike_via_rpc()
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare v_count integer := 0;
+begin
+  delete from public.likes where user_id = auth.uid();
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+grant execute on function public.aani_test_unlike_via_rpc() to authenticated;
+
 -- 5b) فرض التعطيل خادمياً: الحساب المعطّل ممنوع من العمليات الحساسة (posts/messages/comments)
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
@@ -334,6 +364,134 @@ $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
+-- 5e) النشاط الاجتماعي: الحساب المعطّل مرفوض في كل الجداول المحمية.
+-- صف مسبق واحد لكل جدول (كـ superuser) ليُختبر الحذف أيضاً.
+do $$
+declare guard_table text;
+begin
+  foreach guard_table in array array[
+    'stories','story_views','story_likes','story_mentions','likes',
+    'comment_likes','comment_dislikes','reposts','post_shares',
+    'follows','follow_requests','bookmarks','profile_highlights'
+  ] loop
+    execute format('insert into public.%I (user_id) values (%L::uuid)',
+      guard_table, 'a0000000-0000-0000-0000-000000000005');
+  end loop;
+end
+$$;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'usr', false);
+do $$
+declare guard_table text;
+begin
+  -- إنشاء أي نشاط اجتماعي → مرفوض
+  foreach guard_table in array array[
+    'stories','story_views','story_likes','story_mentions','likes',
+    'comment_likes','comment_dislikes','reposts','post_shares',
+    'follows','follow_requests','bookmarks','profile_highlights'
+  ] loop
+    begin
+      execute format('insert into public.%I (user_id) values (%L::uuid)',
+        guard_table, 'a0000000-0000-0000-0000-000000000004');
+      raise exception 'ASSERT: suspended insert reached %', guard_table;
+    exception
+      when insufficient_privilege then null;
+    end;
+  end loop;
+  -- حذف نشاط قائم (إلغاء إعجاب/متابعة/حفظ) → مرفوض
+  foreach guard_table in array array[
+    'story_likes','story_mentions','likes','comment_likes','comment_dislikes',
+    'reposts','follows','follow_requests','bookmarks'
+  ] loop
+    begin
+      execute format('delete from public.%I where user_id = %L::uuid',
+        guard_table, 'a0000000-0000-0000-0000-000000000005');
+      raise exception 'ASSERT: suspended delete reached %', guard_table;
+    exception
+      when insufficient_privilege then null;
+    end;
+  end loop;
+  -- تعديل قصة/مشاهدة/متابعة/طلب → مرفوض
+  foreach guard_table in array array['stories','story_views','follows','follow_requests'] loop
+    begin
+      execute format('update public.%I set created_at = created_at where user_id = %L::uuid',
+        guard_table, 'a0000000-0000-0000-0000-000000000005');
+      raise exception 'ASSERT: suspended update reached %', guard_table;
+    exception
+      when insufficient_privilege then null;
+    end;
+  end loop;
+  -- تجاوز عبر RPC (security definer): الإدراج والحذف مرفوضان.
+  begin
+    perform public.aani_test_like_via_rpc();
+    raise exception 'ASSERT: suspended user created a like via RPC';
+  exception
+    when insufficient_privilege then null;
+  end;
+  begin
+    perform public.aani_test_unlike_via_rpc();
+    raise exception 'ASSERT: suspended user deleted a like via RPC';
+  exception
+    when insufficient_privilege then null;
+  end;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 5e2) التحقق كـ superuser: صف واحد لكل جدول — لا إدراج ولا حذف نجح.
+do $$
+declare guard_table text; row_count bigint;
+begin
+  foreach guard_table in array array[
+    'stories','story_views','story_likes','story_mentions','likes',
+    'comment_likes','comment_dislikes','reposts','post_shares',
+    'follows','follow_requests','bookmarks','profile_highlights'
+  ] loop
+    execute format('select count(*) from public.%I', guard_table) into row_count;
+    if row_count <> 1 then
+      raise exception 'ASSERT: % changed by a blocked suspended write (rows=%)', guard_table, row_count;
+    end if;
+  end loop;
+end
+$$;
+
+-- 5f) مستخدم غير معطّل: النشاط الاجتماعي مسموح (الحارس يخصّ المعطّل وحده).
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm2', false);
+do $$
+begin
+  insert into public.likes (user_id) values ('a0000000-0000-0000-0000-000000000003');
+  if not exists (select 1 from public.likes where user_id = 'a0000000-0000-0000-0000-000000000003') then
+    raise exception 'ASSERT: non-suspended like was not persisted';
+  end if;
+  insert into public.bookmarks (user_id) values ('a0000000-0000-0000-0000-000000000003');
+  delete from public.likes where user_id = 'a0000000-0000-0000-0000-000000000003';
+  delete from public.bookmarks where user_id = 'a0000000-0000-0000-0000-000000000003';
+  if exists (select 1 from public.likes where user_id = 'a0000000-0000-0000-0000-000000000003') then
+    raise exception 'ASSERT: non-suspended unlike was not persisted';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 5g) مسار الخادم/المهام (service_role بلا jwt claim) لا يُحجب.
+set role service_role;
+select set_config('request.jwt.claim.sub', '', false);
+do $$
+begin
+  insert into public.likes (user_id) values ('a0000000-0000-0000-0000-000000000004');
+  if not exists (select 1 from public.likes where user_id = 'a0000000-0000-0000-0000-000000000004') then
+    raise exception 'ASSERT: service_role write was blocked';
+  end if;
+  delete from public.likes where user_id = 'a0000000-0000-0000-0000-000000000004';
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
 -- 5c) بعد إعادة التفعيل (نهاية الاختبار 6) يُسمح بالعمليات الحساسة مرة أخرى.
 -- (يُتحقق لاحقاً بعد reinstated؛ هنا نثبت أن التعطيل وحده هو سبب المنع.)
 
@@ -426,6 +584,34 @@ begin
   if (select content from public.comments where id = 'e0000000-0000-0000-0000-000000000002')
        is distinct from 'تعليق بعد إعادة التفعيل' then
     raise exception 'ASSERT: comment update not persisted after reinstatement';
+  end if;
+  -- النشاط الاجتماعي يعود بعد إعادة التفعيل: قصة وإعجاب وإعادة نشر ومتابعة
+  -- وطلب متابعة وحفظ — كلها تُحفظ فعلاً.
+  insert into public.stories (user_id) values ('a0000000-0000-0000-0000-000000000004');
+  if (select count(*) from public.stories where user_id = 'a0000000-0000-0000-0000-000000000004') <> 1 then
+    raise exception 'ASSERT: story not persisted after reinstatement';
+  end if;
+  insert into public.likes (user_id) values ('a0000000-0000-0000-0000-000000000004');
+  insert into public.reposts (user_id) values ('a0000000-0000-0000-0000-000000000004');
+  insert into public.follows (user_id) values ('a0000000-0000-0000-0000-000000000004');
+  insert into public.follow_requests (user_id) values ('a0000000-0000-0000-0000-000000000004');
+  insert into public.bookmarks (user_id) values ('a0000000-0000-0000-0000-000000000004');
+  if (select count(*) from public.likes where user_id = 'a0000000-0000-0000-0000-000000000004') <> 1
+     or (select count(*) from public.reposts where user_id = 'a0000000-0000-0000-0000-000000000004') <> 1
+     or (select count(*) from public.bookmarks where user_id = 'a0000000-0000-0000-0000-000000000004') <> 1
+     or (select count(*) from public.follows where user_id = 'a0000000-0000-0000-0000-000000000004') <> 1
+     or (select count(*) from public.follow_requests where user_id = 'a0000000-0000-0000-0000-000000000004') <> 1 then
+    raise exception 'ASSERT: social activity not persisted after reinstatement';
+  end if;
+  -- تعديل القصة المنشورة → مسموح بعد إعادة التفعيل
+  update public.stories set created_at = created_at
+    where user_id = 'a0000000-0000-0000-0000-000000000004';
+  -- إلغاء الإعجاب/الحفظ يعود مسموحاً أيضاً
+  delete from public.likes where user_id = 'a0000000-0000-0000-0000-000000000004';
+  delete from public.bookmarks where user_id = 'a0000000-0000-0000-0000-000000000004';
+  if exists (select 1 from public.likes where user_id = 'a0000000-0000-0000-0000-000000000004')
+     or exists (select 1 from public.bookmarks where user_id = 'a0000000-0000-0000-0000-000000000004') then
+    raise exception 'ASSERT: social activity removal not persisted after reinstatement';
   end if;
 end
 $$;

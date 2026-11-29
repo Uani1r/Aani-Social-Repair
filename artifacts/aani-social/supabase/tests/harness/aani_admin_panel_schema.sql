@@ -92,3 +92,29 @@ create table if not exists public.comments (
 grant select, insert, update on public.posts to authenticated;
 grant select, insert, update on public.messages to authenticated;
 grant select, insert, update on public.comments to authenticated;
+
+-- جداول النشاط الاجتماعي المحمي: شكل مبسّط موحّد يكفي لاختبار الحارس
+-- (user_id يمثّل صاحب النشاط؛ الأعمدة الإنتاجية أوسع ولا يحتاجها الحارس).
+do $$
+declare guard_table text;
+begin
+  foreach guard_table in array array[
+    'stories', 'story_views', 'story_likes', 'story_mentions',
+    'likes', 'comment_likes', 'comment_dislikes',
+    'reposts', 'post_shares', 'follows', 'follow_requests',
+    'bookmarks', 'profile_highlights'
+  ] loop
+    execute format(
+      'create table if not exists public.%I ('
+      || ' id uuid primary key default gen_random_uuid(),'
+      || ' user_id uuid not null,'
+      || ' created_at timestamptz not null default now())',
+      guard_table
+    );
+    -- كل الأحداث ممنوحة: المنع من الحارس لا من غياب الصلاحية.
+    execute format('grant select, insert, update, delete on public.%I to authenticated', guard_table);
+    -- مسار الخادم/المهام: يمرّ لأن auth.uid() فارغ.
+    execute format('grant select, insert, update, delete on public.%I to service_role', guard_table);
+  end loop;
+end
+$$;
