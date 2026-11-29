@@ -89,10 +89,10 @@ create table if not exists public.comments (
   created_at timestamptz not null default now()
 );
 
--- UPDATE ممنوحة لهذه الجداول: المنع يأتي من الحارس (trigger) لا من غياب الصلاحية.
-grant select, insert, update on public.posts to authenticated;
-grant select, insert, update on public.messages to authenticated;
-grant select, insert, update on public.comments to authenticated;
+-- UPDATE وDELETE ممنوحتان لهذه الجداول: المنع يأتي من الحارس (trigger) لا من غياب الصلاحية.
+grant select, insert, update, delete on public.posts to authenticated;
+grant select, insert, update, delete on public.messages to authenticated;
+grant select, insert, update, delete on public.comments to authenticated;
 
 -- جداول النشاط الاجتماعي المحمي: شكل مبسّط موحّد يكفي لاختبار الحارس
 -- (user_id يمثّل صاحب النشاط؛ الأعمدة الإنتاجية أوسع ولا يحتاجها الحارس).

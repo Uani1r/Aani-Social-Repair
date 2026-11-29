@@ -168,8 +168,11 @@ declare missing text;
 begin
   if not has_table_privilege('authenticated', 'public.posts', 'update')
     or not has_table_privilege('authenticated', 'public.messages', 'update')
-    or not has_table_privilege('authenticated', 'public.comments', 'update') then
-    raise exception 'ASSERT: harness must grant UPDATE so the guard is what blocks';
+    or not has_table_privilege('authenticated', 'public.comments', 'update')
+    or not has_table_privilege('authenticated', 'public.posts', 'delete')
+    or not has_table_privilege('authenticated', 'public.messages', 'delete')
+    or not has_table_privilege('authenticated', 'public.comments', 'delete') then
+    raise exception 'ASSERT: harness must grant UPDATE and DELETE so the guard is what blocks';
   end if;
 
   -- كل مشغّل في مصفوفة الحماية يجب أن يكون موجوداً فعلاً.
@@ -478,7 +481,7 @@ $$;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
 do $$
-declare guard_table text;
+declare guard_table text; delete_predicate text;
 begin
   -- إنشاء أي نشاط اجتماعي → مرفوض
   foreach guard_table in array array[
@@ -495,16 +498,23 @@ begin
       when insufficient_privilege then null;
     end;
   end loop;
-  -- حذف أي نشاط أو محتوى → مرفوض (كل الجداول المحمية تحجب DELETE)
+  -- حذف أي نشاط أو محتوى → مرفوض (كل الجداول المحمية تحجب DELETE).
+  -- كل صف مستهدف موجود فعلاً: مشغّل BEFORE DELETE لا يُطلق إلا على صف يُحذف،
+  -- وposts/comments/messages لها أعمدة ملكية مختلفة (user_id/sender_id) فتُستهدف بمعرّفها.
   foreach guard_table in array array[
     'posts','comments','messages','stories','story_views','story_likes','story_mentions',
     'likes','comment_likes','comment_dislikes','reposts','post_shares','follows',
     'follow_requests','bookmarks','profile_highlights','profile_highlight_collections',
     'profile_highlight_likes'
   ] loop
+    delete_predicate := case guard_table
+      when 'posts' then format('id = %L::uuid', 'e0000000-0000-0000-0000-000000000001')
+      when 'comments' then format('id = %L::uuid', 'e0000000-0000-0000-0000-000000000002')
+      when 'messages' then format('id = %L::uuid', 'b0000000-0000-0000-0000-000000000001')
+      else format('user_id = %L::uuid', 'a0000000-0000-0000-0000-000000000005')
+    end;
     begin
-      execute format('delete from public.%I where user_id = %L::uuid',
-        guard_table, 'a0000000-0000-0000-0000-000000000005');
+      execute format('delete from public.%I where %s', guard_table, delete_predicate);
       raise exception 'ASSERT: suspended delete reached %', guard_table;
     exception
       when insufficient_privilege then null;
