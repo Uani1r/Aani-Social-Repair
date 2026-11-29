@@ -15,8 +15,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AdminMySuspension } from '../types';
 import { fetchMySuspension } from '../services/rpc';
+import type { SuspensionState } from '../services/suspensionGate';
 
-export type MySuspensionState = 'loading' | 'suspended' | 'not_suspended' | 'error';
+/** حالة التحقق: معرّفة في منطق البوابة الخالص (مصدر واحد للحالات). */
+export type MySuspensionState = SuspensionState;
 
 export interface UseMySuspensionResult {
   state: MySuspensionState;

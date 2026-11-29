@@ -369,9 +369,14 @@ export type MySuspensionResult =
  */
 export async function fetchMySuspension(): Promise<MySuspensionResult> {
   const supabase = client();
-  if (!supabase) return { ok: false, error: 'تهيئة العميل غير متاحة' };
+  // بعد الاستيراد الثابت لعميل @/lib/supabase لم يبقَ «غياب عميل» في المتصفح
+  // (كان التحميل الديناميكي يفشل فيعود null وتُعرض رسالة تهيئة لكل مستخدم).
+  // يبقى الفرع احتياطاً صريحاً fail-closed لو حُقن عميل فارغ في اختبار.
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح لهذه الجلسة' };
   try {
     const { data, error } = await supabase.rpc(ADMIN_MY_SUSPENSION_RPC, {});
+    // خطأ الخادم الحقيقي يُعرض كما هو (شبكة/جلسة/صلاحية) — لا يُستبدل برسالة
+    // تهيئة وهمية، ولا يُفسَّر كـ«غير معطّل»: البوابة تبقى مغلقة.
     if (error) return { ok: false, error: error.message || 'تعذّر التحقق من حالة التعطيل' };
     if (!isRecord(data)) return { ok: false, error: 'استجابة غير صالحة من الخادم' };
     return {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { supabase as sharedSupabase } from '@/lib/supabase';
 import { setAdminPanelSupabaseClient } from '../services/client';
 import {
   fetchAdminActor,
@@ -76,9 +77,28 @@ test('fetchAdminActor: يقبل النطاق الرسمي ولا يعرض صلا
   reset();
 });
 
-test('fetchAdminActor: fail-closed عند غياب العميل', async () => {
-  setAdminPanelSupabaseClient(null);
-  assert.equal(await fetchAdminActor(), null);
+test('fetchAdminActor: يستخدم العميل المشترك عند غياب عميل مخصص', async () => {
+  // بديل «غياب العميل» صار العميل المشترك من '@/lib/supabase' بعد الاستيراد
+  // الثابت. نستبدل rpc مؤقتاً فلا تخرج أي طلب شبكة.
+  const target = sharedSupabase as unknown as { rpc?: unknown };
+  const originalRpc = target.rpc;
+  let called: string | null = null;
+  target.rpc = (async (name: string) => {
+    called = name;
+    return {
+      data: { userId: 'u-shared', capability: 'admin', permissions: [], authenticated: true },
+      error: null,
+    };
+  }) as unknown;
+  try {
+    setAdminPanelSupabaseClient(null);
+    const actor = await fetchAdminActor();
+    assert.ok(actor);
+    assert.equal(actor.userId, 'u-shared');
+    assert.equal(called, ADMIN_ACTOR_RPC);
+  } finally {
+    target.rpc = originalRpc;
+  }
 });
 
 test('hasPermissionServer: true فقط عند data === true', async () => {

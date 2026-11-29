@@ -13,6 +13,7 @@ import {
   coreIsOfficialServer,
 } from '../services/rbac';
 import { setCoreAccountsSupabaseClient } from '../services/supabase';
+import { supabase as sharedSupabase } from '@/lib/supabase';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 type RpcImpl = (name: string, params: unknown) => Promise<{ data: unknown; error: unknown | null }>;
@@ -109,16 +110,23 @@ test('getCoreAccountrole يرجع null عند خطأ الخادم (fail-closed،
   resetClient();
 });
 
-test('getCoreAccountrole يرجع null عند غياب عميل Supabase', async () => {
-  setCoreAccountsSupabaseClient(null);
-  const role = await getCoreAccountRole();
-  assert.equal(role, null);
-});
-
-test('getCoreAccountrole يرجع null عند غياب عميل Supabase', async () => {
-  setCoreAccountsSupabaseClient(null);
-  const role = await getCoreAccountRole();
-  assert.equal(role, null);
+test('getCoreAccountRole يستخدم العميل المشترك عند غياب عميل مخصص', async () => {
+  // بعد الاستيراد الثابت صار العميل المشترك هو البديل بدل «غياب عميل» وهمي.
+  const target = sharedSupabase as unknown as { rpc?: unknown };
+  const originalRpc = target.rpc;
+  let called: string | null = null;
+  target.rpc = (async (name: string) => {
+    called = name;
+    return { data: 'admin', error: null };
+  }) as unknown;
+  try {
+    setCoreAccountsSupabaseClient(null);
+    const role = await getCoreAccountRole();
+    assert.equal(role, 'admin');
+    assert.equal(called, CORE_ACCOUNT_ROLE_RPC);
+  } finally {
+    target.rpc = originalRpc;
+  }
 });
 
 test('عقد الصلاحية: يستخدم aani_has_permission', () => {

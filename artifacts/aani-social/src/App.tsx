@@ -27,6 +27,7 @@ import AdminSandbox from '@/pages/AdminSandbox';
 import AdminPanel from '@/features/admin-panel/components/AdminPanel';
 import SuspensionScreen from '@/features/admin-panel/components/SuspensionScreen';
 import { useMySuspension } from '@/features/admin-panel/hooks/useMySuspension';
+import { resolveSuspensionGate } from '@/features/admin-panel/services/suspensionGate';
 import FounderPanel from '@/features/core-accounts/components/FounderPanel';
 import AdminDashboard from '@/features/core-accounts/components/AdminDashboard';
 import OfficialComposer from '@/features/core-accounts/components/OfficialComposer';
@@ -151,7 +152,15 @@ function App() {
   // أياً كانت طريقة الدخول (بريد، اسم مستخدم، هاتف، Google أو Apple).
   const mfaGate = useMfaGate(user?.id);
   // حالة تعطيل المستخدم تُحلّ خادمياً؛ تُعرض شاشة التعطيل+الطعن قبل التطبيق.
+  // البوابة تُطبَّق على كل مستخدم مصادق (بما فيهم الحساب الإداري): القرار لا
+  // يقرأ الدور ولا الصلاحية، والقرار الأمني يبقى في الخادم. أي تعذّر تحقق
+  // حقيقي (شبكة/جلسة) يبقيها مغلقة (fail-closed) — ولا يُفسَّر كـ«غير معطّل».
   const mySuspension = useMySuspension(Boolean(user?.id));
+  const suspensionGate = resolveSuspensionGate({
+    enabled: Boolean(user?.id),
+    state: mySuspension.state,
+    hasData: Boolean(mySuspension.data),
+  });
   const mfaFactorId = mfaGate.state.factors
     .find(factor => factor.factorType === 'totp' && factor.status === 'verified')?.id ?? '';
 
@@ -249,7 +258,7 @@ function App() {
   // حالة التحميل فقط، ولا تُحوّل الحالة غير المحسومة إلى "غير مسجل" ولا
   // تعرض تسجيل الدخول قبل تأكيد غياب الجلسة (الجلسة المتأخرة تُطبَّق فور
   // وصولها والواجهة تنتقل إليها مباشرة).
-  if (authLoading || !authResolved || (user && mfaGate.state.status === 'resolving') || (user && mySuspension.loading)) {
+  if (authLoading || !authResolved || (user && mfaGate.state.status === 'resolving') || (user && suspensionGate.screen === 'waiting')) {
     return (
       <>
         <div className="loading-screen"><div className="loading-brand">آني Aani</div></div>
@@ -311,7 +320,7 @@ function App() {
               تسجيل الخروج
             </button>
           </div>
-        ) : mySuspension.state === 'error' ? (
+        ) : suspensionGate.screen === 'verification_error' ? (
           <div className="loading-screen" role="alert" style={{ direction: 'rtl', padding: '24px', textAlign: 'center' }}>
             <div className="loading-brand">آني Aani</div>
             <p style={{ marginTop: '16px', lineHeight: 1.8 }}>
@@ -329,7 +338,7 @@ function App() {
               </button>
             </div>
           </div>
-        ) : mySuspension.suspended && mySuspension.data ? (
+        ) : suspensionGate.screen === 'suspended' && mySuspension.data ? (
           <SuspensionScreen
             data={mySuspension.data}
             onSubmitted={() => void mySuspension.refetch()}
