@@ -66,8 +66,8 @@ test('البيانات الأساسية: الاسم والاختصار والأ�
   assert.equal(manifest.scope, '/');
   assert.equal(manifest.display, 'standalone');
   assert.equal(manifest.orientation, 'portrait');
-  assert.equal(manifest.theme_color, '#0b0b0c');
-  assert.equal(manifest.background_color, '#0b0b0c');
+  assert.equal(manifest.theme_color, '#000000');
+  assert.equal(manifest.background_color, '#000000');
   assert.equal(manifest.lang, 'ar');
   assert.equal(manifest.dir, 'rtl');
   assert.equal(typeof manifest.description === 'string' && manifest.description.length > 0, true);
@@ -165,23 +165,67 @@ test('بيانات Apple Web App', () => {
     'the status bar is configured',
   );
   assert.equal(indexHtml.includes('apple-mobile-web-app-title" content="آني"'), true, 'the home-screen name');
-  assert.equal(indexHtml.includes('name="theme-color" content="#0b0b0c"'), true, 'the browser theme colour');
+  assert.equal(indexHtml.includes('name="theme-color" content="#000000"'), true, 'the browser theme colour');
   assert.equal(indexHtml.includes('mobile-web-app-capable'), true, 'the cross-browser standalone hint');
 });
 
-test('مصدر الشعار محفوظ: مربع #FF3C00 وكلمة «آني» في المتجه', () => {
-  const anySource = read(PUBLIC_DIR, 'icons/icon.svg');
+test('مصدر الشعار الرسمي: الخلفية سوداء والشعار أبيض فقط', () => {
+  // المصدر الوحيد للشعار: public/branding/aani-logo.svg. كل صيغة أخرى تُشتق
+  // منه، فلا شعاران يمكن أن يختلفا لاحقاً.
+  const logo = read(PUBLIC_DIR, 'branding/aani-logo.svg').trim();
+  const anySource = read(PUBLIC_DIR, 'icons/icon.svg').trim();
+  const faviconSource = read(PUBLIC_DIR, 'favicon.svg').trim();
   const maskableSource = read(PUBLIC_DIR, 'icons/icon-maskable.svg');
+  const notificationSource = read(PUBLIC_DIR, 'icons/aani-notification.svg');
 
-  for (const [name, source] of [['icon.svg', anySource], ['icon-maskable.svg', maskableSource]] as const) {
-    assert(source.includes('#FF3C00'), `${name} keeps the brand colour`);
-    assert(source.includes('>آني</text>'), `${name} draws the «آني» wordmark`);
-    assert(source.includes('viewBox='), `${name} is a scalable vector`);
-    assert(/font-weight="(700|800|900)"/.test(source), `${name} keeps the bold wordmark weight`);
+  assert.equal(anySource, logo, 'icons/icon.svg هو مصدر الشعار نفسه حرفياً');
+  assert.equal(faviconSource, logo, 'favicon.svg هو مصدر الشعار نفسه حرفياً');
+  assert.equal(logo.includes('viewBox="0 0 1000 1000"'), true, 'viewBox المصدر كما هو');
+  assert.equal(logo.includes('fill="#000000"'), true, 'خلفية الشعار سوداء #000000');
+  assert.equal(logo.includes('fill="#FFFFFF"'), true, 'الشعار أبيض #FFFFFF');
+
+  // اللونان المعتمدان حصراً: لا برتقالي ولا أحمر ولا تدرجات.
+  for (const [name, source] of [
+    ['aani-logo.svg', logo],
+    ['icon.svg', anySource],
+    ['favicon.svg', faviconSource],
+    ['icon-maskable.svg', maskableSource],
+    ['aani-notification.svg', notificationSource],
+  ] as const) {
+    const colours = Array.from(source.matchAll(/(#[0-9A-Fa-f]{3,8})/g), match => match[1].toUpperCase());
+    for (const colour of colours) {
+      assert(
+        colour === '#000000' || colour === '#FFFFFF',
+        `${name}: اللون ${colour} خارج اللونين المعتمدين`,
+      );
+    }
+    assert(!/FF3C00|FF3C0|#F{3,4}\b/i.test(source), `${name}: لا أثر للشعار البرتقالي القديم`);
+    assert(!/<text|<tspan/.test(source), `${name}: لا كتابة داخل الشعار`);
+    assert(!/gradient|filter=|shadow|opacity/.test(source), `${name}: لا تدرجات ولا ظلال`);
   }
 
-  assert(/<rect[^>]*rx="40"/.test(anySource), 'the standard icon has rounded corners');
-  assert(!/<rect[^>]*rx=/.test(maskableSource), 'the maskable icon is full-bleed');
+  // مسارات الشعار نفسها في كل صيغة، بلا إعادة رسم.
+  const paths = (source: string): string[] => Array.from(source.matchAll(/ d="([^"]+)"/g), match => match[1]);
+  const logoPaths = paths(logo);
+  assert.equal(logoPaths.length, 2, 'الشعار مساران فقط');
+  assert.deepEqual(paths(maskableSource), logoPaths, 'نسخة maskable بالمسارات نفسها');
+  assert.deepEqual(paths(notificationSource), logoPaths, 'أيقونة الإشعار بالمسارات نفسها');
+
+  // نسخة maskable: خلفية تملأ الإطار، والشعار داخل المنطقة الآمنة (80%).
+  assert(/<rect width="1000" height="1000" fill="#000000"/.test(maskableSource), 'maskable ممتلئة الخلفية');
+  assert(
+    /<g transform="translate\(100 100\) scale\(0\.8\)">/.test(maskableSource),
+    'maskable داخل المنطقة الآمنة بلا قصّ',
+  );
+
+  // أيقونة الإشعار: بلا مستطيل الخلفية (شفافة فعلياً) وبلا حدود.
+  assert(!/<rect/.test(notificationSource), 'أيقونة الإشعار بلا خلفية مصمتة');
+  assert(!/<g /.test(notificationSource), 'أيقونة الإشعار بلا تحويل ولا إطار');
+  assert.equal(
+    (notificationSource.match(/fill="#FFFFFF"/g) || []).length,
+    2,
+    'أيقونة الإشعار بيضاء فقط',
+  );
 });
 
 test('صفحة التطبيق تعلن اللغة والاتجاه المطابقين للـmanifest', () => {

@@ -708,7 +708,7 @@ Deno.test("عامل الخدمة يقرأ نفس حقول العرض ويرفض 
   );
   assert(/new URL\('\/feed', self\.location\.origin\)/.test(serviceWorker), "an external target falls back to /feed");
 
-  // منع الإشعار المكرر: وسم ثابت لكل حدث + حارس بصمة قصير العمر.
+  // منع الإشعار المكرر: وسم ثابت لكل حدث + حارس بصمة قصير العمر + بصمة دائمة.
   assert(serviceWorker.includes("const tag = notificationId"), "the notification tag is derived once");
   assert(serviceWorker.includes("renotify: false"), "a repeated event replaces its notification instead of re-alerting");
   assert(serviceWorker.includes("takeOnce"), "a short-lived dedupe guard exists");
@@ -719,35 +719,164 @@ Deno.test("عامل الخدمة يقرأ نفس حقول العرض ويرفض 
     serviceWorker.includes("`aani-${firstText(data.type, data.event_type) || 'event'}:${firstText(data.reference_id, data.message_id, data.call_id) || 'general'}`"),
     "a stable fallback tag exists when the event has no id",
   );
+
+  // البصمة الدائمة: تُقرأ من IndexedDB، فتبقى بعد إعادة تشغيل عامل الخدمة.
+  assert(serviceWorker.includes("takeOncePersistent"), "a persistent dedupe guard exists");
+  assert(serviceWorker.includes("await takeOncePersistent(tag)"), "the persistent guard runs per event");
+  assert(serviceWorker.includes("indexedDB"), "the persistent guard uses IndexedDB");
+  assert(serviceWorker.includes("AANI_DEDUPE_DB"), "the dedupe database has a name");
+  assert(serviceWorker.includes("AANI_DEDUPE_TTL_MS"), "persistent records expire");
+  assert(serviceWorker.includes("AANI_DEDUPE_LIMIT"), "persistent records are capped");
+  assert(
+    serviceWorker.includes("firstText(data.event_id, data.notification_id, data.message_id, data.call_id)"),
+    "the event id is the key, not the notification type alone",
+  );
 });
 
-Deno.test("أيقونة إشعار عامل الخدمة شعار PNG حقيقي وبلا badge", async () => {
+Deno.test("بصمة منع التكرار واحدة في الصفحة وعامل الخدمة", async () => {
+  const serviceWorker = await Deno.readTextFile(
+    new URL("../../../public/firebase-messaging-sw.js", import.meta.url),
+  );
+  const pageModule = await Deno.readTextFile(
+    new URL("../../../src/lib/notificationDedupe.ts", import.meta.url),
+  );
+
+  // المخزن نفسه: اسم قاعدة واسم مخزن واحد، فالبصمة المكتوبة في أحد المسارين
+  // تمنع الآخر من عرض الحدث نفسه.
+  assert(serviceWorker.includes("'aani-notifications'"), "the service worker uses the shared database name");
+  assert(pageModule.includes("'aani-notifications'"), "the page uses the same database name");
+  assert(serviceWorker.includes("'shown'"), "the service worker uses the shared store name");
+  assert(pageModule.includes("'shown'"), "the page uses the same store name");
+});
+
+Deno.test("أيقونة إشعار عامل الخدمة شعار آني الأبيض الشفاف وبلا badge", async () => {
   const serviceWorker = await Deno.readTextFile(
     new URL("../../../public/firebase-messaging-sw.js", import.meta.url),
   );
 
-  // الأيقونة الكبيرة: شعار آني PNG (192×192)، لا مربع اللون البرتقالي.
+  // الأيقونة: شعار آني الرسمي الأبيض بخلفية شفافة — لا صورة التطبيق الملوّنة،
+  // ولا مربع اللون البرتقالي القديم، ولا صورة صاحب الحدث في موضع الأيقونة.
   assert(
-    serviceWorker.includes("icon: '/icons/icon-192.png'"),
-    "the notification icon must be the 192 png wordmark",
+    serviceWorker.includes("icon: '/icons/aani-notification.svg'"),
+    "the notification icon is the transparent white logo",
   );
-  assert(
-    !serviceWorker.includes("'/favicon.svg'"),
-    "the notification must not use the bare colour tile as an icon",
-  );
+  assert(!serviceWorker.includes("'/icons/icon-192.png'"), "the app tile is not the notification icon");
+  assert(!serviceWorker.includes("'/favicon.svg'"), "the colour tile is not an icon");
   // لا badge: صورة ملوّنة في شريط حالة Android تُرسم مربعاً مصمتاً.
   assert(!/\bbadge\s*:/.test(serviceWorker), "no badge icon is declared");
 
-  // الملف نفسه: موجود، وPNG صالح بمقاس 192×192 (توقيع + مقطع IHDR).
-  const bytes = await Deno.readFile(new URL("../../../public/icons/icon-192.png", import.meta.url));
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  for (let index = 0; index < signature.length; index += 1) {
-    assertEqual(view.getUint8(index), signature[index], `png signature byte ${index}`);
+  // صورة صاحب الحدث تُعرض صورةً كبيرة عند توفرها فقط، لا أيقونةَ تطبيق.
+  assert(serviceWorker.includes("data.actor_avatar"), "the actor avatar is read from the payload");
+  assert(!/icon:\s*actorAvatar/.test(serviceWorker), "the actor avatar is never the app icon");
+
+  // الملف نفسه: SVG حقيقي، بلا مستطيل خلفية، أبيض فقط.
+  const svg = await Deno.readTextFile(
+    new URL("../../../public/icons/aani-notification.svg", import.meta.url),
+  );
+  assert(svg.includes("<svg"), "the notification icon is a real svg");
+  assert(!/<rect/.test(svg), "the notification icon has no filled background");
+  assert(!/<g /.test(svg), "the notification icon has no frame or transform");
+  const colours = Array.from(svg.matchAll(/(#[0-9A-Fa-f]{6})/g), match => match[1].toUpperCase());
+  assert(colours.length > 0, "the notification icon declares its colour");
+  for (const colour of colours) {
+    assertEqual(colour, "#FFFFFF", "the notification icon is white only");
   }
-  assertEqual(new TextDecoder().decode(bytes.slice(12, 16)), "IHDR", "the first chunk is IHDR");
-  assertEqual(view.getUint32(16), 192, "the notification icon width");
-  assertEqual(view.getUint32(20), 192, "the notification icon height");
+});
+
+Deno.test("كل نوع إشعار يحمل اسم صاحب الحدث والفعل الصحيح وبلا UUID", () => {
+  const actor = { id: "actor-1", name: "سارة", avatarUrl: "https://cdn.example/avatar.png" };
+  const cases: Array<[string, Record<string, unknown>, string]> = [
+    ["message", { message_id: "m-1", sender_id: "actor-1" }, "أرسل إليك رسالة جديدة"],
+    ["call", { call_id: "c-1", sender_id: "actor-1" }, "يتصل بك الآن"],
+    ["notification", { type: "like", notification_id: "n-1" }, "أعجب بمنشورك"],
+    ["notification", { type: "post_like", notification_id: "n-1" }, "أعجب بمنشورك"],
+    ["notification", { type: "story_like", notification_id: "n-1" }, "أعجب بقصتك"],
+    ["notification", { type: "comment", notification_id: "n-1" }, "علّق على منشورك"],
+    ["notification", { type: "reply", notification_id: "n-1" }, "ردّ على تعليقك"],
+    ["notification", { type: "mention", notification_id: "n-1" }, "أشار إليك"],
+    ["notification", { type: "repost", notification_id: "n-1" }, "أعاد نشر منشورك"],
+    ["notification", { type: "follow", notification_id: "n-1" }, "بدأ بمتابعتك"],
+    ["notification", { type: "new_follower", notification_id: "n-1" }, "بدأ بمتابعتك"],
+    ["notification", { type: "followed", notification_id: "n-1" }, "بدأ بمتابعتك"],
+    ["notification", { type: "started_following", notification_id: "n-1" }, "بدأ بمتابعتك"],
+    ["notification", { type: "follow_request", notification_id: "n-1" }, "أرسل إليك طلب متابعة"],
+    ["notification", { type: "follow_accepted", notification_id: "n-1" }, "وافق على طلب متابعتك"],
+    ["notification", { type: "story_reply", notification_id: "n-1" }, "ردّ على قصتك"],
+    ["notification", { type: "story_mention", notification_id: "n-1" }, "أشار إليك في قصته"],
+    ["notification", { type: "story_view", notification_id: "n-1" }, "شاهد قصتك"],
+  ];
+
+  for (const [eventType, payload, body] of cases) {
+    const message = buildFcmMessage(outboxTask(eventType, payload), WEB_DEVICE, actor);
+    const shown = message.notification as Record<string, string>;
+    const data = message.data as Record<string, string>;
+
+    assertEqual(shown.title, "سارة", `${body}: العنوان اسم صاحب الحدث`);
+    assertEqual(shown.body, body, `${body}: النص يصف الفعل الحقيقي`);
+    assertEqual(data.title, shown.title, `${body}: data.title يطابق العنوان`);
+    assertEqual(data.body, shown.body, `${body}: data.body يطابق النص`);
+    assertEqual(data.actor_name, "سارة", `${body}: اسم صاحب الحدث في البيانات`);
+    assertEqual(data.actor_avatar, actor.avatarUrl, `${body}: صورة صاحب الحدث عند توفرها`);
+    assert(!shown.title.includes("actor-1"), `${body}: لا UUID بدل الاسم في العنوان`);
+    assert(!shown.body.includes("actor-1"), `${body}: لا UUID بدل الاسم في النص`);
+    assert(shown.title.length > 0 && shown.body.length > 0, `${body}: لا نص فارغ`);
+  }
+});
+
+Deno.test("نوع غير معروف أو بلا هوية: نص احتياطي لا ينسب فعلاً", () => {
+  const actor = { id: "actor-1", name: "سارة", avatarUrl: "" };
+  const unknown = buildFcmMessage(
+    outboxTask("notification", { type: "system", notification_id: "n-1" }),
+    WEB_DEVICE,
+    actor,
+  );
+  const unknownShown = unknown.notification as Record<string, string>;
+  assertEqual(unknownShown.title, "سارة", "الاسم يبقى الظاهر حتى للنوع غير المعروف");
+  assertEqual(unknownShown.body, "لديك إشعار جديد.", "نص احتياطي لا يدّعي فعلاً");
+
+  const anonymous = buildFcmMessage(
+    outboxTask("notification", { type: "like", notification_id: "n-2" }),
+    WEB_DEVICE,
+    null,
+  );
+  const anonymousShown = anonymous.notification as Record<string, string>;
+  assertEqual(anonymousShown.title, "إعجاب جديد", "عنوان لكل نوع بدل «إشعار جديد»");
+  assertEqual(anonymousShown.body, "أعجب أحدهم بمحتواك.", "بلا هوية لا يُنسب الفعل إلى شخص");
+});
+
+Deno.test("هوية صاحب الحدث تُحمَّل من الخادم مرة لكل مهمة", async () => {
+  const fake = createFake({ devices: [{ id: "device-web", token: MESSAGE_TOKEN }], send: delivered });
+  fake.enqueue("outbox-1", "message", { message_id: "message-1", sender_id: "sender-1" });
+
+  const loaded: string[] = [];
+  const deps: PushOutboxDeps = {
+    ...fake.deps,
+    async loadActor(actorId) {
+      loaded.push(actorId);
+      return { id: actorId, name: "سارة", avatarUrl: "https://cdn.example/avatar.png" };
+    },
+  };
+
+  await runPushOutboxBatch(deps, "worker-1", 10);
+
+  assertEqual(loaded, ["sender-1"], "sender_id هو من يُحمَّل للرسائل");
+  const message = fake.state.sendCalls[0].message;
+  const shown = message.notification as Record<string, string>;
+  assertEqual(shown.title, "سارة", "العنوان اسم المرسل بعد التحميل");
+  assertEqual(shown.body, "أرسل إليك رسالة جديدة", "النص يصف الفعل");
+
+  // فشل تحميل الهوية لا يُفشل المهمة ولا يُظهر UUID.
+  const failing = createFake({ devices: [{ id: "device-web", token: MESSAGE_TOKEN }], send: delivered });
+  failing.enqueue("outbox-2", "message", { message_id: "message-2", sender_id: "sender-2" });
+  const summary = await runPushOutboxBatch({
+    ...failing.deps,
+    async loadActor() {
+      throw new Error("lookup failed");
+    },
+  }, "worker-1", 10);
+  assertEqual(summary.sent, 1, "الإرسال يكمل بالنص الاحتياطي");
+  const fallbackTitle = (failing.state.sendCalls[0].message.notification as Record<string, string>).title;
+  assertEqual(fallbackTitle, "رسالة جديدة", "بلا هوية يعود عنوان عام لا UUID");
 });
 
 Deno.test("لا نص رسالة ولا محتوى مكالمة في الحمولة أو الوجهة", () => {

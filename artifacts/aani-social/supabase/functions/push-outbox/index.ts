@@ -9,6 +9,7 @@
 import {
   classifyFcmResult,
   createPushOutboxHandler,
+  type ActorProfile,
   type DeliveryRow,
   type DeviceTokenRow,
   type OutboxTask,
@@ -181,6 +182,9 @@ function asArray(value: unknown): Array<Record<string, unknown>> {
 }
 
 function createSupabaseDeps(config: SupabaseConfig, send: PushOutboxDeps['send']): PushOutboxDeps {
+  // ذاكرة هوية صاحب الحدث لعمر النداء الواحد فقط: حدثان لنفس الفاعل في دفعة
+  // واحدة يقرآن صفاً واحداً. لا تُسجَّل الأسماء ولا الصور في أي سجل.
+  const actorCache = new Map<string, ActorProfile | null>();
   return {
     async claim(worker, limit): Promise<OutboxTask[]> {
       const rows = asArray(await restRequest(config, '/rpc/aani_claim_notification_outbox', {
@@ -234,6 +238,31 @@ function createSupabaseDeps(config: SupabaseConfig, send: PushOutboxDeps['send']
         if (!id || !token) return [];
         return [{ id, token, platform: asText(row.platform), provider: asText(row.provider) }];
       });
+    },
+    async loadActor(actorId: string): Promise<ActorProfile | null> {
+      if (!actorId) return null;
+      const cached = actorCache.get(actorId);
+      if (cached !== undefined) return cached;
+
+      // أقل ما يكفي للعرض، بأعمدة profiles الفعلية وحدها:
+      // display_name ثم full_name ثم username، وصورة الملف إن وُجدت.
+      // القراءة بصلاحيات الخادم (service_role)، ولا تُوسّع صلاحيات العميل.
+      const query = `/profiles?id=eq.${encodeURIComponent(actorId)}`
+        + '&select=id,display_name,full_name,username,avatar_url&limit=1';
+      const rows = asArray(await restRequest(config, query));
+      const row = rows[0] || {};
+      const id = asText(row.id);
+      if (!id) {
+        actorCache.set(actorId, null);
+        return null;
+      }
+      const actor: ActorProfile = {
+        id,
+        name: asText(row.display_name) || asText(row.full_name) || asText(row.username),
+        avatarUrl: asText(row.avatar_url),
+      };
+      actorCache.set(actorId, actor);
+      return actor;
     },
     send,
     async completeDelivery(completion): Promise<void> {

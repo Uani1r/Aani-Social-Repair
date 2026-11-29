@@ -13,6 +13,8 @@
  * ما تستطيع الصفحة إثباته. لذلك تُقرأ في التقرير كـ«نجاح نداء العرض»، لا كوصول.
  */
 
+import { dedupeKeyFor } from './notificationDedupe';
+
 export const FOREGROUND_TTL_MS = 60_000;
 export const FOREGROUND_LIMIT = 20;
 
@@ -28,6 +30,8 @@ export type ForegroundNotification = {
   url: string;
   tag: string;
   timestamp: number;
+  /** صورة صاحب الحدث عند توفرها؛ وبلا صورة يبقى شعار آني هو الهوية. */
+  image?: string;
 };
 
 export type ForegroundState = {
@@ -60,14 +64,13 @@ export function foregroundUrl(raw: string, origin: string): string {
   }
 }
 
-/** بصمة منع التكرار: معرّف الإشعار، وإلا النوع مع مرجعه. */
+/**
+ * بصمة منع التكرار: معرّف الحدث الحقيقي (event_id ثم معرّفات الحدث نفسها)،
+ * وإلا فالنوع مع مرجعه. المفتاح نفسه في الصفحة وعامل الخدمة (notificationDedupe)،
+ * فالحدث الواحد لا يُعرض مرتين من مسارين.
+ */
 export function foregroundDedupeKey(payload: ForegroundPayload): string {
-  const data = payload?.data || {};
-  const id = text(data.notification_id);
-  if (id) return `aani-${id}`;
-  const type = text(data.type) || 'notification';
-  const reference = text(data.reference_id) || text(data.message_id) || 'general';
-  return `aani-${type}:${reference}`;
+  return dedupeKeyFor(payload?.data);
 }
 
 /** هل يجوز عرض إشعار النظام من الصفحة الآن؟ */
@@ -116,6 +119,7 @@ export function buildForegroundNotification(
     url: foregroundUrl(text(data.url), input.origin),
     tag: foregroundDedupeKey(payload),
     timestamp: input.now,
+    image: text(data.actor_avatar) || undefined,
   };
 }
 
@@ -146,6 +150,11 @@ export type ForegroundDeps = {
   state: () => ForegroundState;
   /** عرض فعلي: يعيد true فقط عندما أعلن المتصفح نجاح العرض. */
   show: (notification: ForegroundNotification) => Promise<boolean>;
+  /**
+   * بصمة دائمة (IndexedDB في المتصفح): true لأول عرض للحدث وحده.
+   * غيابها يترك حارس الذاكرة وحده (اختبارات ومتصفح بلا IndexedDB).
+   */
+  claim?: (key: string) => Promise<boolean>;
 };
 
 /**
@@ -162,6 +171,17 @@ export function createForegroundNotifier(deps: ForegroundDeps) {
       }
       const now = deps.now();
       const notification = buildForegroundNotification(payload, { origin: deps.origin(), now });
+      // البصمة الدائمة أولاً: تمنع العرض بعد إعادة تحميل الصفحة، وبين الصفحة
+      // وعامل الخدمة (المخزن نفسه). ثم حارس الذاكرة السريع.
+      if (deps.claim) {
+        let claimed = true;
+        try {
+          claimed = await deps.claim(notification.tag);
+        } catch {
+          claimed = true;
+        }
+        if (!claimed) return 'skipped-duplicate';
+      }
       if (!takeOnce(seen, notification.tag, now)) return 'skipped-duplicate';
       try {
         const shown = await deps.show(notification);

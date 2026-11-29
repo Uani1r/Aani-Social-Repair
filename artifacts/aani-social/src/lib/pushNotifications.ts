@@ -15,6 +15,7 @@ import {
   type ForegroundPayload,
   type ForegroundState,
 } from '@/lib/pushForeground';
+import { createDedupeClaim, createIndexedDbDedupeStore } from '@/lib/notificationDedupe';
 
 const readEnv = (): Record<string, string | undefined> => {
   try {
@@ -232,16 +233,31 @@ async function showForegroundNotification(notification: ForegroundNotification):
     // الإصدار، فيُمرَّر عبر تأكيد نوع بدل حذفه (حذفه يُعيد التنبيه لكل حدث).
     const options = {
       body: notification.body,
-      icon: '/icons/icon-192.png',
+      icon: '/icons/aani-notification.svg',
       tag: notification.tag,
       renotify: false,
       data: { url: notification.url },
+      ...(notification.image ? { image: notification.image } : {}),
     } as unknown as NotificationOptions;
     await registration.showNotification(notification.title, options);
     return true;
   } catch (error) {
     console.warn('[push] تعذر عرض إشعار الصفحة المفتوحة:', error instanceof Error ? error.message : 'unknown');
     return false;
+  }
+}
+
+/**
+ * بصمة العرض الدائمة: مخزن IndexedDB واحد للمتصفح تشاركه الصفحة وعامل
+ * الخدمة، فيمنع عرض الحدث نفسه بعد إعادة التحميل وبين المسارين. بلا IndexedDB
+ * يعود undefined ويبقى حارس الذاكرة وحده.
+ */
+function browserDedupeClaim(): ((key: string) => Promise<boolean>) | undefined {
+  try {
+    if (typeof indexedDB === 'undefined') return undefined;
+    return createDedupeClaim({ store: createIndexedDbDedupeStore(indexedDB) });
+  } catch {
+    return undefined;
   }
 }
 
@@ -270,6 +286,7 @@ export function attachForegroundMessaging(
       origin: () => window.location.origin,
       state: overrides.state ?? readForegroundState,
       show: overrides.show ?? showForegroundNotification,
+      claim: browserDedupeClaim(),
     });
     onMessage.call(messagingSdk, messaging, (payload: unknown) => {
       void notifier.handle((payload && typeof payload === 'object' ? payload : {}) as ForegroundPayload);

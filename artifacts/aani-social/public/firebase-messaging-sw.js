@@ -14,21 +14,26 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
   firebase.initializeApp(firebaseConfig);
   const messaging = firebase.messaging();
 
-  messaging.onBackgroundMessage(payload => {
+  messaging.onBackgroundMessage(async payload => {
     const data = payload.data || {};
     const fallback = payload.notification || {};
-    // العنوان والنص من data أولاً (يبنيها عامل الإرسال: data.title/body/url)،
+    // العنوان والنص من data أولاً (يبنيها عامل الإرسال: data.title/body/url),
     // ثم payload.notification كاحتياطي. بلا هذا يظهر إشعار بعنوان افتراضي ونص فارغ.
     const title = firstText(data.title, fallback.title) || 'إشعار جديد من آني';
     const body = firstText(data.body, fallback.body);
     const target = localTarget(firstText(data.url) || '/feed');
-    const notificationId = firstText(data.notification_id);
+    // معرّف الحدث الثابت: event_id من العامل، ثم معرّفات الحدث نفسها.
+    const notificationId = firstText(data.event_id, data.notification_id, data.message_id, data.call_id);
 
     // وسم ثابت لكل حدث: إعادة استلام الحدث نفسه تستبدل الإشعار بدل تكديس
     // نسخة ثانية، ووسم بديل عندما لا يحمل الحدث معرّفاً.
     const tag = notificationId
       ? `aani-${notificationId}`
       : `aani-${firstText(data.type, data.event_type) || 'event'}:${firstText(data.reference_id, data.message_id, data.call_id) || 'general'}`;
+
+    // منع التكرار الدائم أولاً: بصمة الحدث في IndexedDB تبقى بعد إعادة تشغيل
+    // عامل الخدمة، ثم حارس الذاكرة السريع. الحدث نفسه لا يُعرض مرتين.
+    if (!(await takeOncePersistent(tag))) return undefined;
 
     // نفس الحدث مرتين في عمر عامل الخدمة → إشعار واحد فقط.
     if (!takeOnce(tag)) return undefined;
@@ -40,23 +45,30 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
       ? aaniDiagnosticEvent({ diagnosticId, stage: 'push_received', at: Date.now(), tag, detail: 'استقبل العامل حدث Push.' })
       : Promise.resolve();
 
-    // أيقونة الإشعار: شعار آني PNG الحقيقي (192×192) بدل مربع اللون البرتقالي
-    // في favicon.svg الذي كان يظهر فارغاً في إشعارات Android.
-    // ولا badge هنا: أيقونة شريط الحالة في Android تُرسم كظل أبيض لقناة
-    // الشفافية، فتمرير صورة ملوّنة يُظهر مربعاً مصمتاً بدل الشعار.
-    const shown = self.registration.showNotification(title, {
+    // أيقونة الإشعار: شعار آني الرسمي الأبيض بخلفية شفافة (SVG) — لا صورة
+    // التطبيق الملوّنة، ولا مربع برتقالي. ولا badge هنا: شريط حالة Android
+    // يرسم الصور الملوّنة مربعاً مصمتاً.
+    // وصورة صاحب الحدث (data.actor_avatar) تُعرض صورةً كبيرة عند توفرها فقط؛
+    // وبلا صورة يبقى شعار آني هو الهوية، ولا تُستعمل صورة الشخص أيقونةَ تطبيق.
+    const actorAvatar = firstText(data.actor_avatar);
+    const actorName = firstText(data.actor_name);
+    const options = {
       body,
-      icon: '/icons/icon-192.png',
+      icon: '/icons/aani-notification.svg',
       tag,
       renotify: false,
       data: {
         url: `${target.pathname}${target.search}${target.hash}`,
         notification_id: notificationId,
+        ...(actorName ? { actor_name: actorName } : {}),
         // معرّف التشخيص يُحفظ داخل بيانات الإشعار ليقرأه معالج الضغط لاحقاً
         // ويربط الضغط بالتشغيل الصحيح. لا يُضاف لإشعار عادي بلا diag_id.
         ...(diagnosticId ? { diag_id: diagnosticId } : {}),
       },
-    });
+    };
+    if (actorAvatar) options.image = actorAvatar;
+
+    const shown = self.registration.showNotification(title, options);
 
     if (!diagnosticId) return shown;
     // حفظ نتيجة العرض تُنتظر أيضاً: لا ينتهي العامل قبل كتابة push_received
@@ -90,6 +102,102 @@ function takeOnce(key) {
     recentlyShown.delete(oldest);
   }
   return true;
+}
+
+/**
+ * منع التكرار الدائم: بصمة الحدث في IndexedDB تبقى بعد إعادة تشغيل عامل
+ * الخدمة وبعد إغلاق التطبيق، فلا يُعرض الحدث نفسه مرة أخرى. المفتاح معرّف
+ * الحدث الحقيقي (tag)، لا النوع، فحدثان مختلفان من النوع نفسه يظهران.
+ * تُقلم السجلات بسقف عمر (7 أيام) وسقف عدد (500). أي فشل في التخزين يعني
+ * «لا نمنع» — لا يُسقط إشعاراً بسبب خطأ تخزين.
+ */
+const AANI_DEDUPE_DB = 'aani-notifications';
+const AANI_DEDUPE_DB_VERSION = 1;
+const AANI_DEDUPE_STORE = 'shown';
+const AANI_DEDUPE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const AANI_DEDUPE_LIMIT = 500;
+
+function takeOncePersistent(key) {
+  return new Promise(resolve => {
+    try {
+      if (!key || typeof indexedDB === 'undefined') {
+        resolve(true);
+        return;
+      }
+      const request = indexedDB.open(AANI_DEDUPE_DB, AANI_DEDUPE_DB_VERSION);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(AANI_DEDUPE_STORE)) {
+          db.createObjectStore(AANI_DEDUPE_STORE, { keyPath: 'eventId' });
+        }
+      };
+      request.onerror = () => resolve(true);
+      request.onblocked = () => resolve(true);
+      request.onsuccess = () => {
+        try {
+          const db = request.result;
+          const transaction = db.transaction(AANI_DEDUPE_STORE, 'readwrite');
+          const store = transaction.objectStore(AANI_DEDUPE_STORE);
+          const now = Date.now();
+          let claimed = true;
+
+          const get = store.get(key);
+          get.onsuccess = () => {
+            const record = get.result;
+            if (record) {
+              // سجل قديم جداً لا يمنع إشعاراً جديداً، ويُحذف في التقليم أدناه.
+              const at = Number(record.at) || 0;
+              if (now - at <= AANI_DEDUPE_TTL_MS) {
+                claimed = false;
+                return;
+              }
+            }
+            store.put({ eventId: key, at: now });
+            const cursorRequest = store.openCursor();
+            let seen = 0;
+            cursorRequest.onsuccess = () => {
+              const cursor = cursorRequest.result;
+              if (!cursor) return;
+              seen += 1;
+              const value = cursor.value || {};
+              const at = Number(value.at) || 0;
+              if (now - at > AANI_DEDUPE_TTL_MS || seen > AANI_DEDUPE_LIMIT) cursor.delete();
+              cursor.continue();
+            };
+          };
+
+          transaction.oncomplete = () => {
+            try {
+              db.close();
+            } catch {
+              /* لا شيء */
+            }
+            resolve(claimed);
+          };
+          transaction.onerror = () => {
+            try {
+              db.close();
+            } catch {
+              /* لا شيء */
+            }
+            resolve(claimed);
+          };
+          transaction.onabort = () => {
+            try {
+              db.close();
+            } catch {
+              /* لا شيء */
+            }
+            resolve(claimed);
+          };
+        } catch {
+          resolve(true);
+        }
+      };
+    } catch {
+      resolve(true);
+    }
+  });
 }
 
 /** أول نص غير فارغ (بعد trim) — data أولاً ثم notification. */

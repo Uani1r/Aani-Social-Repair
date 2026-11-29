@@ -73,11 +73,28 @@ export type OutboxCompletion = {
 
 export type LogEntry = Record<string, string | number | boolean | null>;
 
+/**
+ * صاحب الحدث كما يُحمَّل من الخادم: أقل ما يكفي لعرض الهوية.
+ * name محسوب على الخادم من profiles: display_name ثم full_name ثم username.
+ * لا يأتي أي اسم أو صورة من العميل، ولا يُرسل UUID بدل الاسم.
+ */
+export type ActorProfile = {
+  id: string;
+  name: string;
+  avatarUrl: string;
+};
+
 export interface PushOutboxDeps {
   claim: (worker: string, limit: number) => Promise<OutboxTask[]>;
   ensureDeliveries: (outboxId: string) => Promise<DeliveryRow[]>;
   listPendingDeliveries: (outboxId: string) => Promise<DeliveryRow[]>;
   loadDevices: (deviceIds: string[]) => Promise<DeviceTokenRow[]>;
+  /**
+   * يحمّل هوية صاحب الحدث بصلاحيات الخادم وحدها (service role)، اختيارياً:
+   * غيابه أو فشله يعني نسخة عامة بلا اسم، لا إفشال المهمة.
+   */
+  loadActor?: (actorId: string) => Promise<ActorProfile | null>;
+
   send: (device: DeviceTokenRow, message: Record<string, unknown>) => Promise<SendOutcome>;
   completeDelivery: (completion: DeliveryCompletion) => Promise<void>;
   completeOutbox: (completion: OutboxCompletion) => Promise<void>;
@@ -109,17 +126,65 @@ export const NO_ACTIVE_DEVICES = 'no_active_devices';
  */
 export const MAX_NO_DEVICE_ATTEMPTS = 10;
 
+/**
+ * صياغة الفعل لكل نوع إشعار، مع اسم صاحب الحدث في العنوان.
+ * مصدر الأنواع: triggers الإنتاج (aani_enqueue_notification_push) وأنواع
+ * getNotificationTarget في التطبيق. أي نوع غير مذكور يعود إلى نص احتياطي لا
+ * ينسب فعلاً غير معروف إلى المستخدم.
+ */
+const ACTOR_ACTIONS: Record<string, string> = {
+  like: 'أعجب بمنشورك',
+  post_like: 'أعجب بمنشورك',
+  story_like: 'أعجب بقصتك',
+  comment: 'علّق على منشورك',
+  reply: 'ردّ على تعليقك',
+  mention: 'أشار إليك',
+  repost: 'أعاد نشر منشورك',
+  follow: 'بدأ بمتابعتك',
+  new_follower: 'بدأ بمتابعتك',
+  followed: 'بدأ بمتابعتك',
+  started_following: 'بدأ بمتابعتك',
+  follow_request: 'أرسل إليك طلب متابعة',
+  follow_accepted: 'وافق على طلب متابعتك',
+  story_reply: 'ردّ على قصتك',
+  story_mention: 'أشار إليك في قصته',
+  story_view: 'شاهد قصتك',
+};
+
+/**
+ * احتياطي بلا هوية معروفة (غياب صاحب الحدث أو فشل تحميله): عنوان لكل نوع
+ * بدل «إشعار جديد»، ونص لا ينسب فعلاً إلى شخص.
+ */
 const SOCIAL_TITLES: Record<string, { title: string; body: string }> = {
   like: { title: 'إعجاب جديد', body: 'أعجب أحدهم بمحتواك.' },
+  post_like: { title: 'إعجاب جديد', body: 'أعجب أحدهم بمحتواك.' },
   story_like: { title: 'إعجاب بقصتك', body: 'أعجب أحدهم بقصتك.' },
   comment: { title: 'تعليق جديد', body: 'علّق أحدهم على منشورك.' },
   reply: { title: 'رد جديد', body: 'ردّ أحدهم على تعليقك.' },
   mention: { title: 'إشارة جديدة', body: 'أشار إليك أحدهم.' },
   repost: { title: 'إعادة نشر', body: 'أعاد أحدهم نشر منشورك.' },
   follow: { title: 'متابع جديد', body: 'بدأ أحدهم بمتابعتك.' },
+  new_follower: { title: 'متابع جديد', body: 'بدأ أحدهم بمتابعتك.' },
+  followed: { title: 'متابع جديد', body: 'بدأ أحدهم بمتابعتك.' },
+  started_following: { title: 'متابع جديد', body: 'بدأ أحدهم بمتابعتك.' },
   follow_request: { title: 'طلب متابعة', body: 'لديك طلب متابعة جديد.' },
+  follow_accepted: { title: 'قبول متابعة', body: 'وافق على طلب متابعتك.' },
   story_reply: { title: 'رد على قصتك', body: 'ردّ أحدهم على قصتك.' },
+  story_mention: { title: 'إشارة في قصة', body: 'أشار إليك أحدهم في قصته.' },
+  story_view: { title: 'مشاهدة قصتك', body: 'شاهد أحدهم قصتك.' },
 };
+
+/** اسم صاحب الحدث للعرض: بلا UUID، وإلا فاسم احتياطي واضح. */
+export function actorDisplayName(actor?: ActorProfile | null): string {
+  return safeText(actor?.name);
+}
+
+/** معرّف صاحب الحدث: sender_id للرسائل والمكالمات، وactor_id للتفاعلات. */
+export function actorIdForTask(task: OutboxTask): string {
+  const payload = task.payload && typeof task.payload === 'object' ? task.payload : {};
+  return safeText(payload.sender_id) || safeText(payload.actor_id);
+}
+
 
 function safeText(value: unknown): string {
   if (typeof value !== 'string') return '';
@@ -187,10 +252,24 @@ export function notificationDestination(task: OutboxTask): string {
   return '/feed';
 }
 
-/** حمولة FCM: معرّفات وحقول عرض فقط، بلا أي نص رسالة أو وسائط. */
-export function buildFcmMessage(task: OutboxTask, device: DeviceTokenRow): Record<string, unknown> {
+/**
+ * حمولة FCM: معرّفات وحقول عرض فقط، بلا أي نص رسالة أو وسائط.
+ *
+ * هوية الإشعار: عنوان = اسم صاحب الحدث (من الخادم)، ونص = الفعل الحقيقي.
+ * تُستخدم صورة صاحب الحدث في `data.actor_avatar` (يعرضها عامل الخدمة صورةً
+ * كبيرة)، وشعار آني الرسمي هو أيقونة الإشعار في كل الحالات — ولا تُستعمل صورة
+ * الشخص في موضع أيقونة التطبيق/شريط الحالة.
+ */
+export function buildFcmMessage(
+  task: OutboxTask,
+  device: DeviceTokenRow,
+  actor?: ActorProfile | null,
+): Record<string, unknown> {
   const payload = task.payload && typeof task.payload === 'object' ? task.payload : {};
   const eventType = safeText(task.event_type);
+  const actorId = safeText(actor?.id) || actorIdForTask(task);
+  const actorName = actorDisplayName(actor);
+  const actorAvatar = safeText(actor?.avatarUrl);
   const data: Record<string, string> = {
     event_type: eventType,
     platform: safeText(device.platform),
@@ -202,25 +281,36 @@ export function buildFcmMessage(task: OutboxTask, device: DeviceTokenRow): Recor
   if (eventType === 'message') {
     data.type = 'message';
     data.message_id = safeText(payload.message_id);
-    data.sender_id = safeText(payload.sender_id);
-    title = 'رسالة جديدة';
-    body = 'لديك رسالة جديدة.';
+    data.sender_id = actorId;
+    // بلا هوية محمّلة يبقى النص عاماً ولا يُنسب الفعل إلى أحد.
+    title = actorName || 'رسالة جديدة';
+    body = actorName ? 'أرسل إليك رسالة جديدة' : 'لديك رسالة جديدة.';
   } else if (eventType === 'call') {
     data.type = 'call';
     data.message_id = safeText(payload.message_id);
     data.call_id = safeText(payload.call_id);
     data.mode = safeText(payload.mode);
-    title = 'مكالمة واردة';
-    body = 'لديك مكالمة واردة.';
+    title = actorName || 'مكالمة واردة';
+    body = actorName ? 'يتصل بك الآن' : 'لديك مكالمة واردة.';
   } else {
     const type = safeText(payload.type);
-    const copy = SOCIAL_TITLES[type] || { title: 'إشعار جديد', body: 'لديك إشعار جديد.' };
+    const generic = SOCIAL_TITLES[type] || { title: 'إشعار جديد', body: 'لديك إشعار جديد.' };
+    const action = ACTOR_ACTIONS[type];
     data.type = type || 'notification';
     data.notification_id = safeText(payload.notification_id);
     data.reference_id = safeText(payload.reference_id);
-    title = copy.title;
-    body = copy.body;
+    title = actorName || generic.title;
+    body = actorName && action ? action : generic.body;
   }
+
+  // معرّف الحدث الثابت: أساس الوسم ومنع التكرار في الواجهة وعامل الخدمة.
+  const eventId = safeText(payload.notification_id)
+    || safeText(payload.message_id)
+    || safeText(payload.call_id);
+  if (eventId) data.event_id = eventId;
+  if (actorId) data.actor_id = actorId;
+  if (actorName) data.actor_name = actorName;
+  if (actorAvatar) data.actor_avatar = actorAvatar;
 
   // حقول العرض التي يقرأها عامل الخدمة (public/firebase-messaging-sw.js):
   // بلا title/body/url في data يظهر إشعار بعنوان افتراضي ونص فارغ.
@@ -332,6 +422,18 @@ export async function runPushOutboxBatch(
     const devices = deviceIds.length ? await deps.loadDevices(deviceIds) : [];
     const deviceById = new Map(devices.map(device => [device.id, device]));
 
+    // هوية صاحب الحدث: تُقرأ مرة لكل مهمة بصلاحيات الخادم. فشلها لا يُفشل
+    // المهمة: يُرسل عندها النص الاحتياطي بلا اسم.
+    const actorId = actorIdForTask(task);
+    let actor: ActorProfile | null = null;
+    if (actorId && deps.loadActor) {
+      try {
+        actor = await deps.loadActor(actorId);
+      } catch {
+        actor = null;
+      }
+    }
+
     let sentForTask = 0;
     let skippedForTask = 0;
     let failedForTask = 0;
@@ -348,7 +450,7 @@ export async function runPushOutboxBatch(
 
       let outcome: SendOutcome;
       try {
-        outcome = await deps.send(device, buildFcmMessage(task, device));
+        outcome = await deps.send(device, buildFcmMessage(task, device, actor));
       } catch {
         outcome = { ok: false, status: 0, retryable: true, error: 'transport' };
       }
