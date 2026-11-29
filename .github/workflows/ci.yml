@@ -222,9 +222,11 @@ jobs:
 
       # لوحة الإدارة: كتالوج الصلاحيات، الحراسات (fail-closed)، خدمات RPC،
       # عميل Supabase المشترك (استيراد ESM ثابت + أولوية العميل المخصص)،
-      # وبوابة التعطيل (منطق خالص + fetchMySuspension عبر العميل المشترك).
+      # بوابة التعطيل (منطق خالص + fetchMySuspension عبر العميل المشترك)،
+      # ولوحة الإدارة الجديدة: الأقسام الثمانية بترتيبها، الهوية الأبيض/الأسود،
+      # دوال التنسيق، مجموعات الصلاحيات مقابل الكتالوج، وصياغة استدعاءات الخادم.
       - name: Unit tests @workspace/aani-social (admin panel permissions/guards/rpc)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/guards.test.ts ./src/features/admin-panel/tests/rpc.test.ts ./src/features/admin-panel/tests/client.test.ts ./src/features/admin-panel/tests/suspensionGate.test.ts ./src/features/admin-panel/tests/mySuspension.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/guards.test.ts ./src/features/admin-panel/tests/rpc.test.ts ./src/features/admin-panel/tests/client.test.ts ./src/features/admin-panel/tests/suspensionGate.test.ts ./src/features/admin-panel/tests/mySuspension.test.ts ./src/features/admin-panel/tests/console.test.ts
 
       # الحسابات الأساسية: مصفوفة الأدوار (مالي/إداري/رسمي/عادي) وعقود RPC
       # الخادمية — الحساب الرسمي نطاق مستقل لا يملك صلاحيات مجتمعية أو مالية.
@@ -1494,6 +1496,74 @@ jobs:
 
       - name: Run the admin panel RBAC/RLS/audit/message-review/suspension tests
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_panel.test.sql
+
+  # لوحة الإدارة الجديدة (ثمانية أقسام): يُبنى مخطط اختباري مطابق للأعمدة
+  # المستخدمة (auth.users، profiles، posts، stories، reports، story_reports،
+  # device_tokens، notification_outbox)، ثم تُطبَّق الترحيلات 20271201000000
+  # و20271201000001 و20271201000005، ثم يُشغَّل اختبار اللوحة. بعد نجاحه تُعاد
+  # الترحيلات الثلاثة على قاعدة تحمل بيانات (إعادة تنفيذ) ثم يُعاد الاختبار نفسه
+  # (وهو يصفّر الحالة القابلة للتغيّر أولاً). لا يستخدم Supabase الإنتاجي.
+  admin-console-sql:
+    name: Admin console and RBAC SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_admin_console_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_admin_console_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the admin console test schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_admin_console_schema.sql
+
+      - name: Apply the RBAC migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+
+      - name: Apply the actions/audit/suspension/appeal migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      - name: Apply the admin console migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000005_aani_admin_console.sql
+
+      - name: Run the admin console tests (counts, users, appeals, reports, audit)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_console.test.sql
+
+      # إعادة التطبيق على قاعدة تحمل بيانات: كل العبارات idempotent.
+      - name: Re-apply all three migrations over existing data (idempotency)
+        run: |
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000005_aani_admin_console.sql
+
+      - name: Re-run the admin console tests after the second apply
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_console.test.sql
 
   # تكامل ربط توصية/ترويج المنشورات بترتيب الخلاصة على PostgreSQL اختباري.
   admin-feed-recommendation-sql:

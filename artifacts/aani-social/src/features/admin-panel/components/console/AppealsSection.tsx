@@ -1,0 +1,331 @@
+/**
+ * القسم 2 — الطعن.
+ *
+ * شاشة مستقلة: عدد الطعون المفتوحة من الخادم، بحث خادمي، قائمة بصفحات، ومحادثة
+ * طعن واحدة بترتيب زمني. نص الطعن الأصلي من جدول الطعون، ورسائل المسؤول من
+ * جدول المحادثة الجديد؛ الرد يُحفظ فعلاً ويُقرأ من الخادم بعد الحفظ (لا نجاح
+ * محلي). القرار (قبول/رفض) يُستدعى من `aani_admin_review_appeal` القائمة،
+ * والقبول يعيد التفعيل خادمياً ويُتحقّق من الحالة بعد القرار.
+ */
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, RefreshCw, Send } from 'lucide-react';
+import type { AdminAppealConversation, AdminAppealThread, AdminAppealThreadPage } from '../../console/types';
+import {
+  CONSOLE_PAGE_SIZE,
+  appealStatusLabel,
+  describeSuspensionEnd,
+  displayName,
+  displayUsername,
+  formatAdminDate,
+  pageOffset,
+} from '../../console/format';
+import { consoleAppealConversation, consoleAppealReply, consoleAppealThreads } from '../../services/console';
+import { reviewAppeal } from '../../services/rpc';
+import {
+  ConsoleAvatar,
+  ConsoleButton,
+  ConsoleInput,
+  ConsoleModal,
+  ConsoleTextarea,
+  EmptyState,
+  LoadingLine,
+  Notice,
+  Pagination,
+  ResultLine,
+  SearchField,
+  StatusPill,
+  useServerAction,
+} from './ui';
+
+const OPEN_STATUSES = new Set(['new', 'under_review']);
+
+export default function AppealsSection() {
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<AdminAppealThreadPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [openThread, setOpenThread] = useState<AdminAppealThread | null>(null);
+  const [conversation, setConversation] = useState<AdminAppealConversation | null>(null);
+  const [conversationLoading, setConversationLoading] = useState(false);
+  const [conversationError, setConversationError] = useState<string | null>(null);
+  const [reply, setReply] = useState('');
+  const [decisionNote, setDecisionNote] = useState('');
+
+  const action = useServerAction();
+
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [query]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const result = await consoleAppealThreads(query, CONSOLE_PAGE_SIZE, pageOffset(page));
+    if (result.ok) {
+      setData(result.data as AdminAppealThreadPage);
+    } else {
+      setData(null);
+      setError(result.error);
+    }
+    setLoading(false);
+  }, [page, query]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const loadConversation = useCallback(async (appealId: string) => {
+    setConversationLoading(true);
+    setConversationError(null);
+    const result = await consoleAppealConversation(appealId);
+    if (result.ok) {
+      setConversation(result.data);
+    } else {
+      setConversation(null);
+      setConversationError(result.error);
+    }
+    setConversationLoading(false);
+  }, []);
+
+  // يُعاد ضبط نتيجة الإجراء عند تغيير الطعن المفتوح، ويُقرأ المحادثة مرة واحدة
+  // لكل طعن (reset ثابت الهوية فلا يُعيد هذا الأثر نفسه).
+  useEffect(() => {
+    action.reset();
+    if (!openThread) {
+      setConversation(null);
+      setConversationError(null);
+      setReply('');
+      setDecisionNote('');
+      return;
+    }
+    void loadConversation(openThread.id);
+  }, [action.reset, loadConversation, openThread]);
+
+  const openAppealCount = useMemo(
+    () => (data?.rows ?? []).filter((row) => OPEN_STATUSES.has(row.status)).length,
+    [data],
+  );
+
+  const sendReply = useCallback(async () => {
+    if (!openThread) return;
+    const body = reply.trim();
+    if (!body) return;
+    const ok = await action.run(
+      () => consoleAppealReply(openThread.id, body),
+      'تم حفظ الرد في محادثة الطعن وسُجّل في التدقيق.',
+    );
+    if (ok) {
+      setReply('');
+      await loadConversation(openThread.id);
+      await load();
+    }
+  }, [action, load, loadConversation, openThread, reply]);
+
+  const decide = useCallback(
+    async (decision: 'accepted' | 'rejected') => {
+      if (!openThread) return;
+      const ok = await action.run(
+        () =>
+          reviewAppeal({
+            appealId: openThread.id,
+            decision,
+            note: decisionNote.trim() || null,
+          }),
+        decision === 'accepted'
+          ? 'تم قبول الطعن وإلغاء التعطيل (قرار خادمي مسجّل).'
+          : 'تم رفض الطعن (قرار خادمي مسجّل).',
+      );
+      if (ok) {
+        // القراءة بعد القرار تُثبت ما حُفظ فعلاً (الحالة والتعطيل) لا ما توقّعه العميل.
+        await loadConversation(openThread.id);
+        await load();
+      }
+    },
+    [action, decisionNote, load, loadConversation, openThread],
+  );
+
+  const rows = data?.rows ?? [];
+  const appealStatus = conversation?.appeal.status ?? openThread?.status ?? null;
+  const isOpen = appealStatus ? OPEN_STATUSES.has(appealStatus) : false;
+
+  return (
+    <div className="aani-console-section">
+      <SearchField
+        value={search}
+        onChange={setSearch}
+        placeholder="بحث باسم المستخدم أو الاسم الكامل"
+        ariaLabel="بحث الطعون"
+      />
+
+      <div className="aani-console-pagination">
+        <span className="aani-console-pagination__label">
+          {data
+            ? `${new Intl.NumberFormat('ar').format(data.total)} طعن — المفتوح في هذه الصفحة ${new Intl.NumberFormat('ar').format(openAppealCount)}`
+            : 'جارٍ عدّ الطعون…'}
+        </span>
+        <ConsoleButton variant="ghost" disabled={loading} onClick={() => void load()}>
+          <RefreshCw size={14} aria-hidden="true" />
+          تحديث
+        </ConsoleButton>
+      </div>
+
+      {error ? <Notice tone="strong">تعذّر تحميل الطعون: {error}</Notice> : null}
+      {loading && !data ? <LoadingLine text="جارٍ تحميل الطعون…" /> : null}
+
+      {!loading && rows.length === 0 && !error ? (
+        <EmptyState>لا طعون مطابقة. القرار والرسائل تُقرأ من قاعدة البيانات وحدها.</EmptyState>
+      ) : null}
+
+      {rows.length > 0 ? (
+        <ul className="aani-console-rowlist">
+          {rows.map((row) => (
+            <li key={row.id}>
+              <button type="button" className="aani-console-row" onClick={() => setOpenThread(row)}>
+                <ConsoleAvatar url={row.avatar_url} />
+                <div className="aani-console-row__main">
+                  <span className="aani-console-row__name">
+                    {displayName(row.full_name, row.username)} · {displayUsername(row.username)}
+                  </span>
+                  <span className="aani-console-row__meta">
+                    سبب الحظر: {row.suspension_reason ?? 'غير مسجّل'} — {describeSuspensionEnd(row.suspension_end_at)}
+                  </span>
+                  <span className="aani-console-row__text">الطعن: {row.appeal_reason}</span>
+                  {row.last_message ? (
+                    <span className="aani-console-row__text">آخر رسالة: {row.last_message}</span>
+                  ) : (
+                    <span className="aani-console-row__meta">لا رسائل مسؤول بعد</span>
+                  )}
+                  <span className="aani-console-row__meta">
+                    أُرسل في {formatAdminDate(row.created_at)} —{' '}
+                    {new Intl.NumberFormat('ar').format(row.message_count)} رسالة
+                  </span>
+                </div>
+                <StatusPill>{appealStatusLabel(row.status)}</StatusPill>
+                <ChevronLeft size={16} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {(data?.total ?? 0) > CONSOLE_PAGE_SIZE ? (
+        <Pagination page={page} total={data?.total ?? 0} loading={loading} onChange={setPage} />
+      ) : null}
+
+      <ConsoleModal
+        open={openThread !== null}
+        title={conversation ? displayName(conversation.user.fullName, conversation.user.username) : 'محادثة الطعن'}
+        onClose={() => setOpenThread(null)}
+        actions={
+          openThread ? (
+            <>
+              <ConsoleButton
+                disabled={action.busy || !isOpen}
+                onClick={() => void decide('accepted')}
+              >
+                قبول وفك الحظر
+              </ConsoleButton>
+              <ConsoleButton
+                variant="secondary"
+                disabled={action.busy || !isOpen}
+                onClick={() => void decide('rejected')}
+              >
+                رفض الطعن
+              </ConsoleButton>
+            </>
+          ) : null
+        }
+      >
+        {conversationLoading ? <LoadingLine text="جارٍ قراءة المحادثة من الخادم…" /> : null}
+        {conversationError ? (
+          <Notice tone="strong">رفض الخادم فتح المحادثة: {conversationError}</Notice>
+        ) : null}
+
+        {conversation ? (
+          <>
+            <div className="aani-console-inline">
+              <ConsoleAvatar url={conversation.user.avatarUrl} size={48} />
+              <div className="aani-console-row__main">
+                <span className="aani-console-row__name">
+                  {displayName(conversation.user.fullName, conversation.user.username)}
+                </span>
+                <span className="aani-console-row__meta">{displayUsername(conversation.user.username)}</span>
+                <StatusPill>{appealStatusLabel(conversation.appeal.status)}</StatusPill>
+              </div>
+            </div>
+
+            <div className="aani-console-chat">
+              <div className="aani-console-bubble">
+                {conversation.appeal.reason}
+                {conversation.appeal.notes ? `\n${conversation.appeal.notes}` : ''}
+                <span className="aani-console-bubble__meta">
+                  صاحب الطعن — {formatAdminDate(conversation.appeal.createdAt)}
+                </span>
+              </div>
+
+              {conversation.messages.map((message) => (
+                <div key={message.id} className="aani-console-bubble is-admin">
+                  {message.body}
+                  <span className="aani-console-bubble__meta">
+                    {message.senderUsername ? `@${message.senderUsername}` : 'مسؤول'} —{' '}
+                    {formatAdminDate(message.createdAt)}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {conversation.messages.length === 0 ? (
+              <Notice>لا ردود من المسؤول بعد. الرد الأول يُحفظ في محادثة الطعن ويُسجّل في التدقيق.</Notice>
+            ) : null}
+
+            {isOpen ? (
+              <div className="aani-console-composer">
+                <ConsoleTextarea
+                  value={reply}
+                  onChange={setReply}
+                  placeholder="رد المسؤول على الطعن"
+                  ariaLabel="رد المسؤول"
+                />
+                <ConsoleButton
+                  block
+                  disabled={action.busy || reply.trim().length === 0}
+                  onClick={() => void sendReply()}
+                >
+                  <Send size={16} aria-hidden="true" />
+                  إرسال الرد وحفظه
+                </ConsoleButton>
+                <ConsoleInput
+                  value={decisionNote}
+                  onChange={setDecisionNote}
+                  placeholder="ملاحظة القرار (تُحفظ مع القرار)"
+                  ariaLabel="ملاحظة القرار"
+                />
+              </div>
+            ) : (
+              <Notice>
+                الطعن محسوم ({appealStatusLabel(conversation.appeal.status)}): لا يُقبل قرار جديد. القرار
+                محفوظ في قاعدة البيانات مع وقته وهوية المسؤول.
+              </Notice>
+            )}
+
+            {action.message ? <ResultLine>{action.message}</ResultLine> : null}
+
+            <Notice>
+              الطعن يخص تعطيلاً واحداً. القبول يعيد التفعيل من الخادم، والرفض يُبقي التعطيل. كل قرار
+              يُسجّل في سجل التدقيق مع هوية المسؤول ووقت القرار.
+            </Notice>
+          </>
+        ) : null}
+      </ConsoleModal>
+    </div>
+  );
+}
