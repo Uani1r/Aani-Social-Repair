@@ -68,34 +68,49 @@ begin
 end
 $$;
 
--- لا كتابة من العميل على أي عمود محمي:
+-- لا كتابة من العميل على أي عمود محمي. الإنتاج يمنح UPDATE على **أعمدة منفردة**
+-- لـanon وauthenticated، وسحب منح الجدول وحده لا يزيلها. لذلك:
 --   1) يُسحب منح UPDATE على مستوى الجدول من anon وauthenticated معاً.
---   2) يُعاد منح UPDATE لأعمدة الملف المسموح بها لـauthenticated وحدها،
+--   2) تُقرأ كل أعمدة public.profiles الفعلية من pg_attribute (لا قائمة ثابتة)
+--      ويُسحب UPDATE عليها جميعاً من الدورين.
+--   3) يُعاد منح UPDATE لأعمدة الملف المسموح بها لـauthenticated وحدها،
 --      باستثناء is_verified وis_deactivated والمعرّف وأعمدة الوقت.
---   3) anon لا يُمنح أي UPDATE على الإطلاق.
--- لا يعتمد على شكل قائمة الأعمدة الحالية: تُقرأ من الكتالوج وتُستثنى المحرّمة.
+--   4) anon لا يُمنح أي UPDATE على الإطلاق.
 revoke update on table public.profiles from anon, authenticated;
 
 do $$
 declare
-  v_columns text;
+  v_all_columns text;
+  v_allowed_columns text;
 begin
   select string_agg(format('%I', a.attname), ', ')
-    into v_columns
+    into v_all_columns
+  from pg_attribute a
+  where a.attrelid = 'public.profiles'::regclass
+    and a.attnum > 0
+    and not a.attisdropped;
+
+  if v_all_columns is not null then
+    execute format(
+      'revoke update (%s) on table public.profiles from anon, authenticated',
+      v_all_columns);
+  end if;
+
+  select string_agg(format('%I', a.attname), ', ')
+    into v_allowed_columns
   from pg_attribute a
   where a.attrelid = 'public.profiles'::regclass
     and a.attnum > 0
     and not a.attisdropped
     and a.attname not in ('is_verified', 'is_deactivated', 'id', 'created_at', 'updated_at');
 
-  if v_columns is not null then
-    execute format('grant update (%s) on public.profiles to authenticated', v_columns);
+  if v_allowed_columns is not null then
+    execute format(
+      'grant update (%s) on public.profiles to authenticated',
+      v_allowed_columns);
   end if;
 end
 $$;
-
-revoke update (is_verified, is_deactivated, id, created_at, updated_at)
-  on table public.profiles from anon, authenticated;
 
 -- حارس العمود: SECURITY INVOKER صراحةً.
 -- المهم: دور المستدعي الفعلي هو ما يُفحص. في دالة definer يصبح current_user

@@ -424,4 +424,41 @@ begin
 end
 $$;
 
+-- ——— 11) منح الأعمدة المنفردة: anon صفر، authenticated محدود ———
+do $$
+begin
+  -- anon: لا UPDATE على أي عمود فعلي في profiles.
+  if exists (
+    select 1
+    from pg_attribute a
+    where a.attrelid = 'public.profiles'::regclass
+      and a.attnum > 0
+      and not a.attisdropped
+      and has_column_privilege('anon', 'public.profiles', a.attname, 'UPDATE')
+  ) then
+    raise exception 'anon must not hold UPDATE on any profiles column';
+  end if;
+
+  -- authenticated: الأعمدة المحمية مسحوبة.
+  if has_column_privilege('authenticated', 'public.profiles', 'is_verified', 'UPDATE')
+     or has_column_privilege('authenticated', 'public.profiles', 'is_deactivated', 'UPDATE')
+     or has_column_privilege('authenticated', 'public.profiles', 'id', 'UPDATE')
+     or has_column_privilege('authenticated', 'public.profiles', 'created_at', 'UPDATE')
+     or has_column_privilege('authenticated', 'public.profiles', 'updated_at', 'UPDATE') then
+    raise exception 'authenticated must not hold UPDATE on the protected columns';
+  end if;
+
+  -- authenticated: الأعمدة المسموحة باقية.
+  if not has_column_privilege('authenticated', 'public.profiles', 'bio', 'UPDATE') then
+    raise exception 'authenticated must keep UPDATE on the allowed columns';
+  end if;
+
+  -- لا صلاحية UPDATE على مستوى الجدول بعد الترحيل.
+  if has_table_privilege('anon', 'public.profiles', 'UPDATE')
+     or has_table_privilege('authenticated', 'public.profiles', 'UPDATE') then
+    raise exception 'table-level UPDATE must be gone after the migration';
+  end if;
+end
+$$;
+
 rollback;

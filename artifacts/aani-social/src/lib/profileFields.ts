@@ -14,15 +14,55 @@
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import type { Profile } from '@/lib/types';
 
-/** الأعمدة المتاحة للقراءة لأي مستخدم مسجّل. */
+/** الأعمدة المتاحة للقراءة لأي مستخدم مسجّل.
+ *  `is_verified` مستثنى عمداً: العمود يُضاف بترحيل 20271201000005 وقد لا يكون
+ *  مطبَّقاً بعد على القاعدة، فطلبه مع قائمة الملف تُفشل التحميل كله (400).
+ *  يُقرأ منفصلاً عبر fetchProfileVerification بمسار متسامح. */
 export const PUBLIC_PROFILE_COLUMNS = [
-  'id', 'username', 'full_name', 'display_name', 'avatar_url', 'is_verified',
+  'id', 'username', 'full_name', 'display_name', 'avatar_url',
   'cover_url', 'cover_position_x', 'cover_position_y',
   'bio', 'website', 'gender',
   'is_private', 'is_nearby_visible', 'is_deactivated',
   'show_city', 'show_job', 'show_birth_date',
   'created_at', 'updated_at',
 ].join(',');
+
+/** أعمدة قراءة حالة التوثيق وحدها. */
+export const PROFILE_VERIFICATION_COLUMNS = 'id, is_verified';
+
+/**
+ * هل الخطأ هو تحديداً غياب عمود is_verified (الترحيل لم يُطبَّق بعد)؟
+ * أي خطأ آخر — RLS، صلاحية، شبكة، أو خطأ قاعدة بيانات — لا يُعدّ غياب عمود.
+ */
+export function isMissingVerifiedColumnError(
+  error: { code?: string | null; message?: string | null } | null | undefined,
+): boolean {
+  if (!error) return false;
+  const message = String(error.message ?? '');
+  if (!message.includes('is_verified')) return false;
+  return error.code === '42703' || error.code === 'PGRST204' || /does not exist/i.test(message);
+}
+
+/**
+ * يقرأ حالة التوثيق بعد تحميل الملف.
+ *  - العمود موجود: true/false كما في القاعدة.
+ *  - العمود غير موجود بعد: false (القيمة الافتراضية للشارة)، بلا إفشال التحميل.
+ *  - أي خطأ آخر (RLS/شبكة/قاعدة): null، ليتعامل معه المستدعي كخطأ لا كنجاح.
+ */
+export async function fetchProfileVerification(userId: string): Promise<boolean | null> {
+  if (!supabaseConfigured || !userId) return null;
+  const { data, error } = await supabase
+    .from('profiles')
+    .select(PROFILE_VERIFICATION_COLUMNS)
+    .eq('id', userId)
+    .returns<{ id: string; is_verified?: boolean | null }>()
+    .maybeSingle();
+  if (error) {
+    if (isMissingVerifiedColumnError(error)) return false;
+    return null;
+  }
+  return data?.is_verified === true;
+}
 
 /**
  * شكل صف profiles عند طلب PUBLIC_PROFILE_COLUMNS.

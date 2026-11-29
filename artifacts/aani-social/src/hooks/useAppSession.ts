@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { resetMessagesConversationMembershipCache } from '@/lib/messagesConversationMembership';
-import { fetchConditionalProfileFields, fetchMyPreferences, PUBLIC_PROFILE_COLUMNS, type PublicProfileRow } from '@/lib/profileFields';
+import { fetchConditionalProfileFields, fetchMyPreferences, fetchProfileVerification, PUBLIC_PROFILE_COLUMNS, type PublicProfileRow } from '@/lib/profileFields';
 import { STORY_VIEWER_PLACEHOLDER_NAMES } from '@/lib/appShared';
 import { flushUploadLedgerQueue } from '@/lib/uploadLedgerQueue';
 import { deviceSignOutDeps } from '@/lib/pushNotifications';
@@ -186,6 +186,12 @@ export default function useAppSession() {
         .returns<PublicProfileRow>()
         .maybeSingle();
       if (error) throw error;
+
+      // عمود الشارة يُضاف بترحيل 20271201000005 وقد لا يكون مطبَّقاً على القاعدة
+      // بعد. يُقرأ منفصلاً بمسار متسامح: غياب العمود ⇒ الشارة false (القيمة
+      // الافتراضية)، وأي خطأ آخر لا يُحوَّل إلى نجاح ولا يمنع فتح التطبيق.
+      const verifiedFlag = await fetchProfileVerification(sessionUser.id);
+      if (data) data.is_verified = verifiedFlag === true;
 
       const [preferences, conditionalFields, onboardingSnapshot] = await Promise.all([
         fetchMyPreferences(),
