@@ -111,13 +111,11 @@ export function usePageKeepAlive(
   const pause = useCallback(() => {
     setKeepAlivePageState(pageId, 'hidden');
     setIsActive(false);
-    controlsRef.current.onPause?.();
   }, [pageId]);
 
   const resume = useCallback(() => {
     setKeepAlivePageState(pageId, 'active');
     setIsActive(true);
-    controlsRef.current.onResume?.();
   }, [pageId]);
 
   // مزامنة الحالة الخارجية مع الحالة الداخلية عند التحديث الأولي أو الخارجي.
