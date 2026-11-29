@@ -46,13 +46,13 @@ export const CORE_PERMISSIONS: ReadonlyArray<CorePermissionDefinition> = Object.
     key: 'core.accounts.read',
     label: 'عرض الحسابات الأساسية',
     description: 'الاطلاع على قائمة الحسابات الأساسية وأدوارها.',
-    allowedRoles: new Set(['founder', 'admin', 'official']),
+    allowedRoles: new Set(['admin']),
   },
   {
     key: 'core.accounts.write',
     label: 'تعديل الحسابات الأساسية',
-    description: 'تعديل بيانات الحسابات الأساسية (باستثناء دور المؤسس).',
-    allowedRoles: new Set(['founder']),
+    description: 'تعديل بيانات الحسابات الأساسية (معطّل — لا دور مسموح).',
+    allowedRoles: new Set([]),
   },
   {
     key: 'core.founder.financial.read',
@@ -69,50 +69,50 @@ export const CORE_PERMISSIONS: ReadonlyArray<CorePermissionDefinition> = Object.
   {
     key: 'core.founder.roles.manage',
     label: 'إدارة أدوار المؤسسين',
-    description: 'إضافة/إزالة المؤسسين من sandbox.founders (مؤسس فقط).',
-    allowedRoles: new Set(['founder']),
+    description: 'إضافة/إزالة المؤسسين من sandbox.founders (معطّل — لا دور مسموح).',
+    allowedRoles: new Set([]),
   },
   {
     key: 'core.admin.users.manage',
     label: 'إدارة المستخدمين',
     description: 'عرض وتعديل وحظر المستخدمين العاديين.',
-    allowedRoles: new Set(['founder', 'admin']),
+    allowedRoles: new Set(['admin']),
   },
   {
     key: 'core.admin.reports.manage',
     label: 'إدارة البلاغات',
     description: 'مراجعة البلاغات وحلها وحذف المحتوى المخالف.',
-    allowedRoles: new Set(['founder', 'admin']),
+    allowedRoles: new Set(['admin']),
   },
   {
     key: 'core.admin.content.moderate',
     label: 'الإشراف على المحتوى',
     description: 'إخفاء/حذف المنشورات والتعليقات والإبلاغات.',
-    allowedRoles: new Set(['founder', 'admin']),
+    allowedRoles: new Set(['admin']),
   },
   {
     key: 'core.admin.audit.read',
     label: 'قراءة سجل التدقيق الإداري',
     description: 'الاطلاع على إجراءات المسؤولين المسجلة.',
-    allowedRoles: new Set(['founder', 'admin']),
+    allowedRoles: new Set(['admin']),
   },
   {
     key: 'core.official.posts.create',
     label: 'إنشاء منشورات رسمية',
     description: 'نشر منشورات باسم الحساب الرسمي.',
-    allowedRoles: new Set(['founder', 'admin', 'official']),
+    allowedRoles: new Set(['admin']),
   },
   {
     key: 'core.official.announcements.create',
     label: 'إنشاء إعلانات رسمية',
     description: 'نشر إعلانات وتنبيهات رسمية تصل للمستخدمين.',
-    allowedRoles: new Set(['founder', 'admin', 'official']),
+    allowedRoles: new Set(['admin']),
   },
   {
     key: 'core.official.notifications.send',
     label: 'إرسال تنبيهات رسمية',
     description: 'إرسال إشعارات نظامية للمستخدمين.',
-    allowedRoles: new Set(['founder', 'admin', 'official']),
+    allowedRoles: new Set(['admin']),
   },
 ]);
 
@@ -156,14 +156,14 @@ export function coreCanAccessFounderPanel(role: CoreAccountRole): boolean {
   return role === 'founder';
 }
 
-/** هل الدور يؤهل لدخول لوحة الإدارة اليومية؟ */
+/** هل الدور يؤهل لدخول لوحة الإدارة اليومية؟ (المجتمع = admin فقط؛ المالي ممنوع). */
 export function coreCanAccessAdminPanel(role: CoreAccountRole): boolean {
-  return role === 'founder' || role === 'admin';
+  return role === 'admin';
 }
 
-/** هل الدور يؤهل لدخول واجهة الحساب الرسمي؟ */
+/** هل الدور يؤهل لدخول واجهة الحساب الرسمي؟ (admin فقط؛ لا حساب رسمي بعد الآن). */
 export function coreCanAccessOfficialPanel(role: CoreAccountRole): boolean {
-  return role === 'founder' || role === 'admin' || role === 'official';
+  return role === 'admin';
 }
 
 /** هل الدور يمتلك صلاحيات المؤسس المالية (قراءة/كتابة)? */
@@ -171,9 +171,9 @@ export function coreCanAccessFounderFinancial(role: CoreAccountRole): boolean {
   return role === 'founder';
 }
 
-/** هل الدور يستطيع إدارة الأدوار/جدولة المؤسسين؟ */
-export function coreCanManageRoles(role: CoreAccountRole): boolean {
-  return role === 'founder';
+/** هل الدور يستطيع إدارة الأدوار/جدولة المؤسسين؟ (معطّل — المالي لا يدير الأدوار). */
+export function coreCanManageRoles(_role: CoreAccountRole): boolean {
+  return false;
 }
 
 /** جميع الصلاحيات الممنوحة لدور معين. */

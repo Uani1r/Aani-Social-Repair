@@ -1,0 +1,381 @@
+/**
+ * طبقة خدمات RPC للوحة الإدارة — كلها fail-closed.
+ *
+ * كل دالة هنا تستدعي RPC خادماً مؤمناً (security-definer) يتحقق من الصلاحية
+ * داخل الخادم، ويستمد الهوية من auth.uid()، ويسجّل التدقيق. لا تُخفي هذه
+ * الطبقة أي فشل ولا تدّعي نجاحاً وهمياً: أي خطأ → { ok:false }.
+ *
+ * لا تُنفّذ أي كتابة مباشرة من العميل على الجداول (RLS وحدها ليست كافية
+ * للعمليات الحساسة)؛ كل الأفعال تمر عبر RPC تتحقق ثم تنفّذ ثم تسجّل ضمن
+ * معاملة واحدة.
+ */
+
+import type {
+  AdminActor,
+  AdminRpcResult,
+  AdminPermissionKey,
+  AdminAuditEntry,
+  AdminSuspension,
+  AdminAppeal,
+  AdminPostRecommendation,
+  AdminMessageReviewMessage,
+  AdminMySuspension,
+} from '../types';
+import { getAdminPanelSupabaseClient } from './client';
+
+// ——— أسماء RPC (تطابق الترحيل 20271201000000/20271201000001) ———
+export const ADMIN_ACTOR_RPC = 'aani_admin_actor';
+export const ADMIN_HAS_PERMISSION_RPC = 'aani_admin_has_permission';
+export const ADMIN_IS_ADMIN_RPC = 'aani_admin_is_admin';
+export const ADMIN_IS_FINANCIAL_RPC = 'aani_admin_is_financial';
+
+export const ADMIN_SUSPEND_USER_RPC = 'aani_admin_suspend_user';
+export const ADMIN_REINSTATE_USER_RPC = 'aani_admin_reinstate_user';
+export const ADMIN_SUBMIT_APPEAL_RPC = 'aani_admin_submit_appeal';
+export const ADMIN_REVIEW_APPEAL_RPC = 'aani_admin_review_appeal';
+export const ADMIN_DELETE_USER_RPC = 'aani_admin_delete_user';
+export const ADMIN_RECOMMEND_POST_RPC = 'aani_admin_recommend_post';
+export const ADMIN_UNRECOMMEND_POST_RPC = 'aani_admin_unrecommend_post';
+export const ADMIN_MESSAGE_REVIEW_OPEN_RPC = 'aani_admin_message_review_open';
+export const ADMIN_MESSAGE_REVIEW_FETCH_RPC = 'aani_admin_message_review_fetch';
+export const ADMIN_MESSAGE_REVIEW_CLOSE_RPC = 'aani_admin_message_review_close';
+export const ADMIN_MY_SUSPENSION_RPC = 'aani_admin_my_suspension';
+export const ADMIN_GRANT_PERMISSION_RPC = 'aani_admin_grant_permission';
+export const ADMIN_REVOKE_PERMISSION_RPC = 'aani_admin_revoke_permission';
+export const ADMIN_READ_AUDIT_RPC = 'aani_admin_read_audit';
+export const ADMIN_LIST_SUSPENSIONS_RPC = 'aani_admin_list_suspensions';
+export const ADMIN_LIST_APPEALS_RPC = 'aani_admin_list_appeals';
+export const ADMIN_LIST_RECOMMENDATIONS_RPC = 'aani_admin_list_recommendations';
+
+function client() {
+  return getAdminPanelSupabaseClient();
+}
+
+/** استدعاء RPC عام يعيد نتيجة موحّدة (fail-closed). */
+async function callRpc<T>(
+  name: string,
+  params: Record<string, unknown>,
+  parse: (data: unknown) => T | null,
+): Promise<AdminRpcResult<T>> {
+  const supabase = client();
+  if (!supabase) {
+    return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  }
+  try {
+    const { data, error } = await supabase.rpc(name, params);
+    if (error) {
+      return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    }
+    const parsed = parse(data);
+    if (parsed === null) {
+      // نتيجة غير صالحة → fail-closed (لا نمنح أي صلاحية عند تعذّر التحقق).
+      return { ok: false, error: 'نتيجة خادم غير صالحة؛ رُفضت العملية.' };
+    }
+    return { ok: true, data: parsed };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'استثناء غير متوقع.' };
+  }
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null;
+
+/** تحليل كائن النتيجة { ok:boolean, ... } القادم من RPC. */
+function parseActionResult<T>(data: unknown): T | null {
+  if (!isRecord(data)) return null;
+  return data as T;
+}
+
+/**
+ * جلب هيكل الدور المُحلّل خادمياً. يُرجع null عند أي فشل/نتيجة غير صالحة
+ * (fail-closed): لا تُمنح أي صلاحية إذا تعذّر قراءة الدور.
+ */
+export async function fetchAdminActor(): Promise<AdminActor | null> {
+  const supabase = client();
+  if (!supabase) return null;
+  try {
+    const { data, error } = await supabase.rpc(ADMIN_ACTOR_RPC, {});
+    if (error || !isRecord(data)) return null;
+    const capability = data.capability;
+    if (capability !== 'financial' && capability !== 'admin' && capability !== 'none') {
+      return null;
+    }
+    const permissions = Array.isArray(data.permissions)
+      ? (data.permissions as unknown[]).filter((p): p is AdminPermissionKey => typeof p === 'string')
+      : [];
+    return {
+      userId: typeof data.userId === 'string' ? data.userId : '',
+      capability,
+      permissions,
+      authenticated: data.authenticated === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** التحقق من صلاحية معيّنة من الخادم (fail-closed). */
+export async function hasPermissionServer(permission: AdminPermissionKey): Promise<boolean> {
+  const supabase = client();
+  if (!supabase) return false;
+  try {
+    const { data, error } = await supabase.rpc(ADMIN_HAS_PERMISSION_RPC, { p_permission: permission });
+    if (error) return false;
+    return data === true;
+  } catch {
+    return false;
+  }
+}
+
+/** هل الجلسة الحالية حساب إداري (من الخادم، fail-closed)؟ */
+export async function isAdminServer(): Promise<boolean> {
+  const supabase = client();
+  if (!supabase) return false;
+  try {
+    const { data, error } = await supabase.rpc(ADMIN_IS_ADMIN_RPC, {});
+    if (error) return false;
+    return data === true;
+  } catch {
+    return false;
+  }
+}
+
+/** هل الجلسة الحالية الحساب المالي (من الخادم، fail-closed)؟ */
+export async function isFinancialServer(): Promise<boolean> {
+  const supabase = client();
+  if (!supabase) return false;
+  try {
+    const { data, error } = await supabase.rpc(ADMIN_IS_FINANCIAL_RPC, {});
+    if (error) return false;
+    return data === true;
+  } catch {
+    return false;
+  }
+}
+
+// ——— إجراءات الحسابات والتعطيل والطعون ———
+
+export function suspendUser(params: {
+  userId: string;
+  reason: string;
+  /** null = تعطيل دائم؛ ISO string = تعطيل مؤقت حتى هذا الوقت. */
+  endAt: string | null;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_SUSPEND_USER_RPC, {
+    p_user_id: params.userId,
+    p_reason: params.reason,
+    p_end_at: params.endAt,
+  }, parseActionResult);
+}
+
+export function reinstateUser(params: {
+  suspensionId: string;
+  reason: string;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_REINSTATE_USER_RPC, {
+    p_suspension_id: params.suspensionId,
+    p_reason: params.reason,
+  }, parseActionResult);
+}
+
+/** المستخدم المعطّل نفسه يقدّم طعناً (auth.uid() = صاحب التعطيل). */
+export function submitAppeal(params: {
+  suspensionId: string;
+  reason: string;
+  notes?: string | null;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_SUBMIT_APPEAL_RPC, {
+    p_suspension_id: params.suspensionId,
+    p_reason: params.reason,
+    p_notes: params.notes ?? null,
+  }, parseActionResult);
+}
+
+export function reviewAppeal(params: {
+  appealId: string;
+  decision: 'accepted' | 'rejected' | 'under_review';
+  note?: string | null;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_REVIEW_APPEAL_RPC, {
+    p_appeal_id: params.appealId,
+    p_decision: params.decision,
+    p_note: params.note ?? null,
+  }, parseActionResult);
+}
+
+export function deleteUser(params: {
+  userId: string;
+  /** تأكيد إداري صريح (يجب أن يطابق ما يطلبه الخادم). */
+  confirm: string;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_DELETE_USER_RPC, {
+    p_user_id: params.userId,
+    p_confirm: params.confirm,
+  }, parseActionResult);
+}
+
+// ——— التوصية والترويج ———
+
+export function recommendPost(params: {
+  postId: string;
+  reason: string;
+  priority: number;
+  /** مدة الترويج بالساعات — إلزامية وموجبة (لا توصية دائمة). */
+  durationHours: number;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_RECOMMEND_POST_RPC, {
+    p_post_id: params.postId,
+    p_reason: params.reason,
+    p_priority: params.priority,
+    p_duration_hours: params.durationHours,
+  }, parseActionResult);
+}
+
+export function unrecommendPost(params: {
+  postId: string;
+  reason: string;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_UNRECOMMEND_POST_RPC, {
+    p_post_id: params.postId,
+    p_reason: params.reason,
+  }, parseActionResult);
+}
+
+// ——— مراجعة الرسائل (حساسة) ———
+
+export function messageReviewOpen(params: {
+  userA: string;
+  userB: string;
+  messageRef: string | null;
+  /** مرجع البلاغ أو الطلب القانوني — إلزامي. */
+  legalRef: string;
+  reason: string;
+  /** مدة الوصول بالساعات (أقصر نطاق ممكن)؛ افتراضي 24. */
+  durationHours?: number;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_MESSAGE_REVIEW_OPEN_RPC, {
+    p_user_a: params.userA,
+    p_user_b: params.userB,
+    p_message_ref: params.messageRef,
+    p_legal_ref: params.legalRef,
+    p_reason: params.reason,
+    p_duration_hours: params.durationHours ?? 24,
+  }, parseActionResult);
+}
+
+/** نتيجة جلب رسالة مفوّضة: إما رسالة واحدة داخل النطاق، أو رفض صريح. */
+export type MessageReviewFetchResult =
+  | { ok: true; message: AdminMessageReviewMessage }
+  | { ok: false; reason: string };
+
+/** جلب الرسالة المفوّضة فقط (نطاق الرسالة المرجعية، داخل منحة نشطة). */
+export function messageReviewFetch(params: {
+  grantId: string;
+}): Promise<AdminRpcResult<MessageReviewFetchResult>> {
+  return callRpc(ADMIN_MESSAGE_REVIEW_FETCH_RPC, { p_grant_id: params.grantId }, (data) => {
+    if (!isRecord(data)) return null;
+    if (data.ok === true && isRecord(data.message)) {
+      return { ok: true, message: data.message as unknown as AdminMessageReviewMessage };
+    }
+    return { ok: false, reason: typeof data.reason === 'string' ? data.reason : 'denied' };
+  });
+}
+
+export function messageReviewClose(params: {
+  grantId: string;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_MESSAGE_REVIEW_CLOSE_RPC, {
+    p_grant_id: params.grantId,
+  }, parseActionResult);
+}
+
+// ——— تفويض الصلاحيات ———
+
+export function grantPermission(params: {
+  userId: string;
+  permission: AdminPermissionKey;
+  reason: string;
+  /** تاريخ انتهاء اختياري (ISO)؛ null = بلا انتهاء. */
+  expiresAt: string | null;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_GRANT_PERMISSION_RPC, {
+    p_user_id: params.userId,
+    p_permission: params.permission,
+    p_reason: params.reason,
+    p_expires_at: params.expiresAt,
+  }, parseActionResult);
+}
+
+export function revokePermission(params: {
+  userId: string;
+  permission: AdminPermissionKey;
+  reason: string;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_REVOKE_PERMISSION_RPC, {
+    p_user_id: params.userId,
+    p_permission: params.permission,
+    p_reason: params.reason,
+  }, parseActionResult);
+}
+
+// ——— القراءة (التدقيق والقوائم) ———
+
+export async function readAudit(limit = 100): Promise<AdminRpcResult<AdminAuditEntry[]>> {
+  return callRpc(ADMIN_READ_AUDIT_RPC, { p_limit: limit }, (data) => {
+    if (!Array.isArray(data)) return null;
+    return data as AdminAuditEntry[];
+  });
+}
+
+export async function listSuspensions(limit = 100): Promise<AdminRpcResult<AdminSuspension[]>> {
+  return callRpc(ADMIN_LIST_SUSPENSIONS_RPC, { p_limit: limit }, (data) => {
+    if (!Array.isArray(data)) return null;
+    return data as AdminSuspension[];
+  });
+}
+
+export async function listAppeals(limit = 100): Promise<AdminRpcResult<AdminAppeal[]>> {
+  return callRpc(ADMIN_LIST_APPEALS_RPC, { p_limit: limit }, (data) => {
+    if (!Array.isArray(data)) return null;
+    return data as AdminAppeal[];
+  });
+}
+
+export async function listRecommendations(limit = 100): Promise<AdminRpcResult<AdminPostRecommendation[]>> {
+  return callRpc(ADMIN_LIST_RECOMMENDATIONS_RPC, { p_limit: limit }, (data) => {
+    if (!Array.isArray(data)) return null;
+    return data as AdminPostRecommendation[];
+  });
+}
+
+/** حالة تعطيل المستخدم الحالي (لشاشة المستخدم المعطّل). fail-closed. */
+export type MySuspensionResult =
+  | { ok: true; data: AdminMySuspension }
+  | { ok: false; error: string };
+
+/**
+ * جلب حالة تعطيل المستخدم الحالي من الخادم.
+ *
+ * يميّز بوضوح بين «نجح التحقق» و«تعذّر التحقق» حتى لا تعامل بوابة التطبيق
+ * فشل الشبكة/الجلسة كـ«غير معطّل» (fail-closed). القرار الأمني النهائي يبقى
+ * في الخادم لكل عملية.
+ */
+export async function fetchMySuspension(): Promise<MySuspensionResult> {
+  const supabase = client();
+  if (!supabase) return { ok: false, error: 'تهيئة العميل غير متاحة' };
+  try {
+    const { data, error } = await supabase.rpc(ADMIN_MY_SUSPENSION_RPC, {});
+    if (error) return { ok: false, error: error.message || 'تعذّر التحقق من حالة التعطيل' };
+    if (!isRecord(data)) return { ok: false, error: 'استجابة غير صالحة من الخادم' };
+    return {
+      ok: true,
+      data: {
+        suspended: data.suspended === true,
+        suspension: (data.suspension as AdminSuspension | null) ?? null,
+        appeal: (data.appeal as AdminAppeal | null) ?? null,
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'خطأ غير متوقع' };
+  }
+}

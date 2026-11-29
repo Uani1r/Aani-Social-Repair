@@ -29,7 +29,7 @@ export function assertAdmin(role: CoreAccountRole | null): { allowed: boolean; r
   if (!coreCanAccessAdminPanel(role)) {
     return {
       allowed: false,
-      reason: 'دخول لوحة الإدارة محصور في المؤسس والمسؤول فقط؛ دورك الحالي: ' + role,
+      reason: 'دخول لوحة الإدارة محصور في الحسابات الإدارية فقط؛ دورك الحالي: ' + role,
     };
   }
   return { allowed: true };

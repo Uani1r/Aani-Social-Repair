@@ -24,6 +24,9 @@ import AccountSettingsPage from '@/pages/AccountSettingsPage';
 import ReelsPage from '@/pages/ReelsPage';
 import SearchPage from '@/pages/SearchPage';
 import AdminSandbox from '@/pages/AdminSandbox';
+import AdminPanel from '@/features/admin-panel/components/AdminPanel';
+import SuspensionScreen from '@/features/admin-panel/components/SuspensionScreen';
+import { useMySuspension } from '@/features/admin-panel/hooks/useMySuspension';
 import FounderPanel from '@/features/core-accounts/components/FounderPanel';
 import AdminDashboard from '@/features/core-accounts/components/AdminDashboard';
 import OfficialComposer from '@/features/core-accounts/components/OfficialComposer';
@@ -147,6 +150,8 @@ function App() {
   // فرض التحقق بخطوتين: لا يُعرض التطبيق ولا محتواه قبل aal2 لمن فعّلها،
   // أياً كانت طريقة الدخول (بريد، اسم مستخدم، هاتف، Google أو Apple).
   const mfaGate = useMfaGate(user?.id);
+  // حالة تعطيل المستخدم تُحلّ خادمياً؛ تُعرض شاشة التعطيل+الطعن قبل التطبيق.
+  const mySuspension = useMySuspension(Boolean(user?.id));
   const mfaFactorId = mfaGate.state.factors
     .find(factor => factor.factorType === 'totp' && factor.status === 'verified')?.id ?? '';
 
@@ -244,7 +249,7 @@ function App() {
   // حالة التحميل فقط، ولا تُحوّل الحالة غير المحسومة إلى "غير مسجل" ولا
   // تعرض تسجيل الدخول قبل تأكيد غياب الجلسة (الجلسة المتأخرة تُطبَّق فور
   // وصولها والواجهة تنتقل إليها مباشرة).
-  if (authLoading || !authResolved || (user && mfaGate.state.status === 'resolving')) {
+  if (authLoading || !authResolved || (user && mfaGate.state.status === 'resolving') || (user && mySuspension.loading)) {
     return (
       <>
         <div className="loading-screen"><div className="loading-brand">آني Aani</div></div>
@@ -306,6 +311,30 @@ function App() {
               تسجيل الخروج
             </button>
           </div>
+        ) : mySuspension.state === 'error' ? (
+          <div className="loading-screen" role="alert" style={{ direction: 'rtl', padding: '24px', textAlign: 'center' }}>
+            <div className="loading-brand">آني Aani</div>
+            <p style={{ marginTop: '16px', lineHeight: 1.8 }}>
+              تعذّر التحقق من حالة حسابك. لم يُسمح بالدخول حمايةً لحسابك. حاول مجدداً أو سجّل الخروج.
+            </p>
+            {mySuspension.error && (
+              <p style={{ marginTop: '8px', fontSize: '12px', opacity: 0.7 }}>{mySuspension.error}</p>
+            )}
+            <div style={{ marginTop: '16px', display: 'flex', gap: '12px', justifyContent: 'center' }}>
+              <button type="button" style={{ padding: '12px 20px' }} onClick={() => void mySuspension.refetch()}>
+                إعادة المحاولة
+              </button>
+              <button type="button" style={{ padding: '12px 20px' }} onClick={() => void handleSignOut()}>
+                تسجيل الخروج
+              </button>
+            </div>
+          </div>
+        ) : mySuspension.suspended && mySuspension.data ? (
+          <SuspensionScreen
+            data={mySuspension.data}
+            onSubmitted={() => void mySuspension.refetch()}
+            onSignOut={() => void handleSignOut()}
+          />
         ) : gate === 'onboarding' ? (
           // مستخدم غير مكتمل (Google جديد أو ملف غائب): واجهة الإكمال وحدها،
           // بلا Shell وبلا أي صفحة داخلية، ولو كان العنوان /feed.
@@ -378,6 +407,7 @@ function App() {
                 )}
               </Route>
               <Route path="/admin/sandbox"><AdminSandbox key={user.id} /></Route>
+              <Route path="/admin/panel"><AdminPanel key={user.id} /></Route>
               <Route path="/admin/notification-diagnostics"><NotificationDiagnosticsRoute /></Route>
               <Route path="/core/founder"><FounderPanel key={user.id} /></Route>
               <Route path="/core/admin"><AdminDashboard key={user.id} /></Route>
