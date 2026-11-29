@@ -14,6 +14,7 @@ import {
 } from '../services/rbac';
 import { logCoreAudit, CORE_AUDIT_RPC } from '../services/audit';
 import { setCoreAccountsSupabaseClient } from '../services/supabase';
+import { supabase as sharedSupabase } from '@/lib/supabase';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 type RpcImpl = (name: string, params: unknown) => Promise<{ data: unknown; error: unknown | null }>;
@@ -85,10 +86,18 @@ test('getCoreAccountrole يُرجع null عند خطأ الخادم (fail-closed
   resetClient();
 });
 
-test('getCoreAccountrole يُرجع null عند غياب عميل Supabase', async () => {
-  setCoreAccountsSupabaseClient(null);
-  const role = await getCoreAccountRole();
-  assert.equal(role, null);
+test('getCoreAccountRole يستخدم العميل المشترك عند غياب عميل مخصص', async () => {
+  // البديل بعد الاستيراد الثابت هو العميل المشترك من '@/lib/supabase'.
+  const target = sharedSupabase as unknown as { rpc?: unknown };
+  const originalRpc = target.rpc;
+  target.rpc = (async () => ({ data: 'official', error: null })) as unknown;
+  try {
+    setCoreAccountsSupabaseClient(null);
+    const role = await getCoreAccountRole();
+    assert.equal(role, 'official');
+  } finally {
+    target.rpc = originalRpc;
+  }
 });
 
 test('عقد الصلاحية: يستخدم aani_has_permission mediates p_permission', () => {
@@ -115,10 +124,22 @@ test('coreHasPermissionServer يُرجع false عند خطأ الخادم (فش�
   resetClient();
 });
 
-test('coreHasPermissionServer يُرجع false عند غياب العميل', async () => {
-  setCoreAccountsSupabaseClient(null);
-  const ok = await coreHasPermissionServer('core.admin.users.manage');
-  assert.equal(ok, false);
+test('coreHasPermissionServer يستخدم العميل المشترك عند غياب عميل مخصص', async () => {
+  const target = sharedSupabase as unknown as { rpc?: unknown };
+  const originalRpc = target.rpc;
+  let called: string | null = null;
+  target.rpc = (async (name: string) => {
+    called = name;
+    return { data: true, error: null };
+  }) as unknown;
+  try {
+    setCoreAccountsSupabaseClient(null);
+    const ok = await coreHasPermissionServer('core.admin.users.manage');
+    assert.equal(ok, true);
+    assert.equal(called, CORE_HAS_PERMISSION_RPC);
+  } finally {
+    target.rpc = originalRpc;
+  }
 });
 
 test('عقد المسؤول: يستخدم aani_is_admin', () => {
@@ -192,14 +213,26 @@ test('logCoreAudit لا يدّعي النجاح عند غياب الدالة (ي
   setCoreAccountsSupabaseClient(null);
 });
 
-test('logCoreAudit لا يدّعي النجاح عند غياب العميل', async () => {
-  setCoreAccountsSupabaseClient(null);
-  const res = await logCoreAudit({
-    action: 'grant_coins',
-    targetType: 'user',
-    targetId: null,
-    reason: 'x',
-    result: 'ok',
-  });
-  assert.equal(res.ok, false);
+test('logCoreAudit يستخدم العميل المشترك ولا يدّعي النجاح عند فشل RPC', async () => {
+  const target = sharedSupabase as unknown as { rpc?: unknown };
+  const originalRpc = target.rpc;
+  let called: string | null = null;
+  target.rpc = (async (name: string) => {
+    called = name;
+    return { data: null, error: new Error('audit rpc unavailable') };
+  }) as unknown;
+  try {
+    setCoreAccountsSupabaseClient(null);
+    const res = await logCoreAudit({
+      action: 'grant_coins',
+      targetType: 'user',
+      targetId: null,
+      reason: 'x',
+      result: 'ok',
+    });
+    assert.equal(res.ok, false);
+    assert.equal(called, CORE_AUDIT_RPC);
+  } finally {
+    target.rpc = originalRpc;
+  }
 });
