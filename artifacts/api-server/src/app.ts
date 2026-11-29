@@ -3,7 +3,7 @@ import express, { type Express } from "express";
 import cors from "cors";
 import pinoHttp from "pino-http";
 import router from "./routes";
-import pushNotificationsRouter, { handlePushWebhook } from "./routes/pushNotifications";
+import pushNotificationsRouter, { LEGACY_PUSH_ROOT_PATHS, handleRetiredPushEndpoint } from "./routes/pushNotifications";
 import { logger } from "./lib/logger";
 import { SERVER_BUILD_VERSION } from "./lib/mediaDiagnostics";
 
@@ -37,16 +37,11 @@ app.get("/api/health", (_req, res) => {
 
 app.use("/api", router);
 
-// مسارات Webhook إضافية على جذر الخادم (إضافة إلى /api/send-push-notification
-// و /api/push-webhook و /api/webhook المسجلة داخل الراوتر).
-// أي استدعاء من Supabase على هذه المسارات يُعالج فوراً ويعيد 200 — لا 404.
-app.post(["/", "/webhook", "/webhook/push", "/push-webhook", "/push-notification", "/notifications/webhook"], (req, res) => {
-  void handlePushWebhook(req, res);
-});
-
-app.get(["/webhook", "/webhook/push", "/push-webhook", "/push-notification", "/notifications/webhook"], (_req, res) => {
-  res.status(200).json({ success: true, message: "Push webhook endpoint is live." });
-});
+// مسارات Webhook القديمة على جذر الخادم — **متقاعدة**: تردّ 410 مع رمز
+// PUSH_ENDPOINT_RETIRED ولا تصل إلى FCM إطلاقاً. مسار الإرسال الوحيد هو
+// notification_outbox ← push-outbox.
+app.all([...LEGACY_PUSH_ROOT_PATHS], handleRetiredPushEndpoint);
+app.post("/", handleRetiredPushEndpoint);
 
 // معالجة JSON غير الصالح
 app.use(

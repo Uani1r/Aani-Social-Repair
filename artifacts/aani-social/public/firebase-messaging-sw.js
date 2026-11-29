@@ -102,7 +102,7 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
     const actorName = firstText(data.actor_name);
     const options = {
       body,
-      icon: '/icons/aani-notification.svg',
+      icon: '/icons/aani-notification.png',
       tag,
       renotify: false,
       data: {
@@ -507,7 +507,7 @@ self.addEventListener('message', event => {
   const tag = `aani-diag-${diagnosticId}`;
   const shown = self.registration.showNotification('اختبار إشعارات آني', {
     body: 'إشعار تشخيصي بلا محتوى خاص.',
-    icon: '/icons/aani-notification.svg',
+    icon: '/icons/aani-notification.png',
     tag,
     renotify: false,
     data: {

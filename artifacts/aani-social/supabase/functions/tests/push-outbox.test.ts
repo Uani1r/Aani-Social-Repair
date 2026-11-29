@@ -843,8 +843,8 @@ Deno.test("أيقونة إشعار عامل الخدمة شعار آني الأ�
   // الأيقونة: شعار آني الرسمي الأبيض بخلفية شفافة — لا صورة التطبيق الملوّنة،
   // ولا مربع اللون البرتقالي القديم، ولا صورة صاحب الحدث في موضع الأيقونة.
   assert(
-    serviceWorker.includes("icon: '/icons/aani-notification.svg'"),
-    "the notification icon is the transparent white logo",
+    serviceWorker.includes("icon: '/icons/aani-notification.png'"),
+    "the notification icon is the transparent white logo (PNG)",
   );
   assert(!serviceWorker.includes("'/icons/icon-192.png'"), "the app tile is not the notification icon");
   assert(!serviceWorker.includes("'/favicon.svg'"), "the colour tile is not an icon");
@@ -1160,4 +1160,36 @@ Deno.test("معالج الضغط يُسجَّل قبل استيراد مكتبا
     1,
     "one click handler only",
   );
+});
+
+
+Deno.test("دالة الإرسال القديمة متقاعدة: 410 دائماً وبلا FCM", async () => {
+  const source = await Deno.readTextFile(
+    new URL("../send-push-notification/index.ts", import.meta.url),
+  );
+
+  assert(source.includes("PUSH_ENDPOINT_RETIRED"), "the retired code is the only answer");
+  assert(source.includes("410"), "it answers 410");
+  assert(!source.includes("messages:send"), "no FCM send call");
+  assert(!source.includes("FIREBASE_SERVICE_ACCOUNT"), "no service account is read");
+  assert(!source.includes("PUSH_WEBHOOK_SECRET"), "no webhook secret is read");
+  assert(!source.includes("showNotification"), "no display logic");
+  assert(source.includes("Deno.serve"), "it still answers any request with the retired response");
+});
+
+Deno.test("مسارات إرسال الخادم القديمة متقاعدة بلا FCM", async () => {
+  const routes = await Deno.readTextFile(
+    new URL("../../../../api-server/src/routes/pushNotifications.ts", import.meta.url),
+  );
+  assert(routes.includes("PUSH_ENDPOINT_RETIRED"), "the retired code is defined on the server");
+  assert(!routes.includes("sendFcmMessage"), "the retired routes never send FCM");
+  assert(!routes.includes("messages:send"), "no FCM endpoint is called");
+  assert(!routes.includes("lib/fcm"), "the FCM helper is not imported");
+
+  const app = await Deno.readTextFile(
+    new URL("../../../../api-server/src/app.ts", import.meta.url),
+  );
+  assert(app.includes("handleRetiredPushEndpoint"), "the server registers the retired handler");
+  assert(!app.includes("handlePushWebhook"), "the active webhook handler is gone");
+  assert(!app.includes("endpoint is live"), "no path answers as a live webhook");
 });

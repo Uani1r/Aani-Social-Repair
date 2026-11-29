@@ -112,6 +112,12 @@ jobs:
       - name: Unit tests @workspace/api-server (SPA fallback)
         run: pnpm --filter @workspace/api-server exec tsx --test ./src/lib/spaFallback.test.ts
 
+      # مسارات الإشعارات القديمة متقاعدة: كل مسار وكل طريقة تردّ 410 برمز
+      # PUSH_ENDPOINT_RETIRED، ولا مسار يستدعي FCM، والإقلاع لا يعلن Webhook
+      # نشطاً. الاختبار يشغّل Express حقيقياً على منفذ عابر ويستدعي المسارات.
+      - name: Unit tests @workspace/api-server (retired push webhooks)
+        run: pnpm --filter @workspace/api-server exec tsx --test ./src/routes/pushNotifications.test.ts
+
       - name: Typecheck @workspace/api-server
         run: pnpm --filter @workspace/api-server run typecheck
 
