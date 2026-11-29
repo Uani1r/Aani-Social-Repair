@@ -188,10 +188,12 @@ $$;
 -- ---------------------------------------------------------------------
 -- 5) بيانات مستخدم واحد (الحقول المسموحة) + تدقيق إلزامي للقراءة الحساسة
 -- ---------------------------------------------------------------------
+-- volatile إلزامي: كل عرض يكتب سجل تدقيق في المعاملة نفسها، ودالة stable
+-- لا يجوز أن تُنفّذ INSERT (كان PostgreSQL يرفض الاستدعاء بالكامل).
 create or replace function public.aani_admin_user_details(p_user_id uuid)
 returns jsonb
 language plpgsql
-stable
+volatile
 security definer
 set search_path = ''
 as $$
@@ -331,10 +333,12 @@ begin
 end;
 $$;
 
+-- volatile إلزامي: فتح المحادثة يكتب سجل تدقيق (read_appeal_thread) في
+-- المعاملة نفسها، ودالة stable لا يجوز أن تُنفّذ INSERT.
 create or replace function public.aani_admin_appeal_messages(p_appeal_id uuid)
 returns jsonb
 language plpgsql
-stable
+volatile
 security definer
 set search_path = ''
 as $$

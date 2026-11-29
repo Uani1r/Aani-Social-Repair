@@ -462,6 +462,199 @@ begin
 end
 $$;
 
+-- 8b) الدالتان volatile وتكتبان التدقيق في المعاملة نفسها.
+--     aani_admin_user_details وaani_admin_appeal_messages تقرأ وتكتب معاً،
+--     فالتصنيف volatile إلزامي (دالة stable لا يجوز أن تُنفّذ INSERT)، والصف
+--     المكتوب يزول مع تراجع المستدعي، ولا يُكتب أي صف عند الرفض أو الفشل.
+do $$
+declare
+  v_details jsonb;
+  v_conv jsonb;
+  v_before jsonb;
+  v_after jsonb;
+  v_row jsonb;
+begin
+  ------------------------------------------------------------------
+  -- (أ) قراءة ناجحة: البيانات الصحيحة + صف تدقيق واحد مطابق
+  ------------------------------------------------------------------
+  v_before := public.aani_admin_read_audit_page(50, 0, 'all', null);
+
+  v_details := public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004');
+  if v_details ->> 'email' is distinct from 'normal@example.com' then
+    raise exception 'ASSERT: user_details must return the real account data';
+  end if;
+
+  v_after := public.aani_admin_read_audit_page(50, 0, 'all', null);
+  if (v_after ->> 'total')::int <> (v_before ->> 'total')::int + 1 then
+    raise exception 'ASSERT: user_details must add exactly one audit row (% -> %)',
+      v_before ->> 'total', v_after ->> 'total';
+  end if;
+
+  select r into v_row
+  from jsonb_array_elements(v_after -> 'rows') r
+  where r ->> 'action' = 'view_user_details'
+    and r ->> 'target_id' = 'a0000000-0000-0000-0000-000000000004'
+  limit 1;
+  if v_row is null then
+    raise exception 'ASSERT: the sensitive read must be audited with its target';
+  end if;
+  if v_row ->> 'target_type' is distinct from 'user' then
+    raise exception 'ASSERT: audit target type mismatch: %', v_row ->> 'target_type';
+  end if;
+  if v_row ->> 'result' is distinct from 'ok' then
+    raise exception 'ASSERT: the audited read must be recorded as ok';
+  end if;
+  if (v_row ->> 'sensitive')::boolean is not true then
+    raise exception 'ASSERT: the account details read must be recorded as sensitive';
+  end if;
+  if v_row ->> 'ref_type' is distinct from 'user_details' then
+    raise exception 'ASSERT: audit ref type mismatch: %', v_row ->> 'ref_type';
+  end if;
+  if v_row ->> 'actor_username' is distinct from 'admin_one' then
+    raise exception 'ASSERT: the audit must name the acting admin';
+  end if;
+
+  ------------------------------------------------------------------
+  -- (ب) التراجع: الصف المكتوب يزول مع تراجع المستدعي (لا commit ذاتي)
+  ------------------------------------------------------------------
+  v_before := v_after;
+  begin
+    perform public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004');
+    raise exception 'force caller rollback' using errcode = 'P0001';
+  exception
+    when raise_exception then null;
+  end;
+  v_after := public.aani_admin_read_audit_page(50, 0, 'all', null);
+  if (v_after ->> 'total')::int <> (v_before ->> 'total')::int then
+    raise exception 'ASSERT: the audit row must be written in the caller transaction, not committed alone';
+  end if;
+
+  ------------------------------------------------------------------
+  -- (ج) الفشل لا يُسجّل تدقيقاً: مستخدم غير موجود
+  ------------------------------------------------------------------
+  v_before := v_after;
+  begin
+    perform public.aani_admin_user_details('00000000-0000-0000-0000-0000000000ff');
+    raise exception 'ASSERT: an unknown user must not return details';
+  exception
+    when no_data_found then null;
+  end;
+  v_after := public.aani_admin_read_audit_page(50, 0, 'all', null);
+  if (v_after ->> 'total')::int <> (v_before ->> 'total')::int then
+    raise exception 'ASSERT: a refused read must not write an audit row';
+  end if;
+
+  ------------------------------------------------------------------
+  -- (د) محادثة الطعن: البيانات الصحيحة + تدقيق read_appeal_thread
+  ------------------------------------------------------------------
+  v_before := v_after;
+  v_conv := public.aani_admin_appeal_messages(current_setting('test.appeal_id')::uuid);
+  if (v_conv -> 'appeal' ->> 'id') is distinct from current_setting('test.appeal_id') then
+    raise exception 'ASSERT: appeal_messages must return the requested appeal';
+  end if;
+  if (v_conv -> 'messages' -> 0 ->> 'body') is distinct from 'راجعنا الطعن، سنفك الحظر' then
+    raise exception 'ASSERT: appeal_messages must return the stored reply';
+  end if;
+
+  v_after := public.aani_admin_read_audit_page(50, 0, 'all', null);
+  if (v_after ->> 'total')::int <> (v_before ->> 'total')::int + 1 then
+    raise exception 'ASSERT: opening the appeal conversation must add exactly one audit row';
+  end if;
+
+  select r into v_row
+  from jsonb_array_elements(v_after -> 'rows') r
+  where r ->> 'action' = 'read_appeal_thread'
+    and r ->> 'target_id' = current_setting('test.appeal_id')
+  limit 1;
+  if v_row is null then
+    raise exception 'ASSERT: opening the appeal conversation must be audited';
+  end if;
+  if v_row ->> 'target_type' is distinct from 'appeal' then
+    raise exception 'ASSERT: appeal audit target type mismatch: %', v_row ->> 'target_type';
+  end if;
+  if v_row ->> 'ref_type' is distinct from 'appeal' then
+    raise exception 'ASSERT: appeal audit ref type mismatch: %', v_row ->> 'ref_type';
+  end if;
+  if (v_row ->> 'sensitive')::boolean is not true then
+    raise exception 'ASSERT: the appeal conversation read must be recorded as sensitive';
+  end if;
+
+  ------------------------------------------------------------------
+  -- (هـ) التراجع في محادثة الطعن أيضاً
+  ------------------------------------------------------------------
+  v_before := v_after;
+  begin
+    perform public.aani_admin_appeal_messages(current_setting('test.appeal_id')::uuid);
+    raise exception 'force caller rollback' using errcode = 'P0001';
+  exception
+    when raise_exception then null;
+  end;
+  v_after := public.aani_admin_read_audit_page(50, 0, 'all', null);
+  if (v_after ->> 'total')::int <> (v_before ->> 'total')::int then
+    raise exception 'ASSERT: the appeal audit row must roll back with the caller';
+  end if;
+
+  ------------------------------------------------------------------
+  -- (و) طعن غير موجود: رفض بلا تدقيق
+  ------------------------------------------------------------------
+  v_before := v_after;
+  begin
+    perform public.aani_admin_appeal_messages('00000000-0000-0000-0000-0000000000ff');
+    raise exception 'ASSERT: an unknown appeal must not return a conversation';
+  exception
+    when no_data_found then null;
+  end;
+  v_after := public.aani_admin_read_audit_page(50, 0, 'all', null);
+  if (v_after ->> 'total')::int <> (v_before ->> 'total')::int then
+    raise exception 'ASSERT: a refused appeal read must not write an audit row';
+  end if;
+end
+$$;
+
+-- 8c) غياب الصلاحية: رفض قبل القراءة وقبل التدقيق، وبلا تسريب بيانات.
+do $$
+declare
+  v_before jsonb;
+  v_after jsonb;
+  v_msg text;
+begin
+  v_before := public.aani_admin_read_audit_page(50, 0, 'all', null);
+
+  -- حساب عادي (none) لا يملك إدارة المستخدمين ولا التعطيل والطعون.
+  perform set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000005', false);
+
+  begin
+    perform public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004');
+    raise exception 'ASSERT: a normal account must not read user details';
+  exception
+    when insufficient_privilege then
+      get stacked diagnostics v_msg = message_text;
+  end;
+  if v_msg like '%normal@example.com%' or v_msg like '%مستخدم عادي%' then
+    raise exception 'ASSERT: a refused read must not leak account data: %', v_msg;
+  end if;
+
+  begin
+    perform public.aani_admin_appeal_messages(current_setting('test.appeal_id')::uuid);
+    raise exception 'ASSERT: a normal account must not open an appeal conversation';
+  exception
+    when insufficient_privilege then
+      get stacked diagnostics v_msg = message_text;
+  end;
+  if v_msg like '%راجعنا الطعن%' or v_msg like '%لم أخالف%' then
+    raise exception 'ASSERT: a refused appeal read must not leak the conversation: %', v_msg;
+  end if;
+
+  -- العودة إلى الجلسة الإدارية والتأكد أن الرفضين لم يضيفا أي صف تدقيق.
+  perform set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', false);
+  v_after := public.aani_admin_read_audit_page(50, 0, 'all', null);
+  if (v_after ->> 'total')::int <> (v_before ->> 'total')::int then
+    raise exception 'ASSERT: a refused read must not write an audit row (% -> %)',
+      v_before ->> 'total', v_after ->> 'total';
+  end if;
+end
+$$;
+
 -- 9) القرار: القبول يعيد التفعيل خادمياً، وبعده لا قرار ثانٍ.
 select public.aani_admin_review_appeal(:'appeal_id', 'accepted', 'الطعن مقبول') ->> 'ok' as accept_ok \gset
 
@@ -912,5 +1105,144 @@ end
 $$;
 
 reset role;
+
+-- 18) التصنيف مطابق للسلوك: كل دالة تكتب سجل تدقيق متقلّبة (volatile)،
+--     ولا دالة غير متقلّبة (stable/immutable) تحتوي أي بيان كتابة.
+--     يُشغَّل كمالك المخطط حتى تُرى أجسام الدوال الداخلية أيضاً.
+do $$
+declare
+  v_vol text;
+  v_bad text;
+begin
+  select p.provolatile::text into v_vol
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public'
+    and p.proname = 'aani_admin_user_details'
+    and p.pronargs = 1;
+  if v_vol is distinct from 'v' then
+    raise exception 'ASSERT: aani_admin_user_details must be volatile (got %)', coalesce(v_vol, 'missing');
+  end if;
+
+  select p.provolatile::text into v_vol
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public'
+    and p.proname = 'aani_admin_appeal_messages'
+    and p.pronargs = 1;
+  if v_vol is distinct from 'v' then
+    raise exception 'ASSERT: aani_admin_appeal_messages must be volatile (got %)', coalesce(v_vol, 'missing');
+  end if;
+
+  -- كل دالة إجراء في الترحيل الجديد متقلّبة.
+  select string_agg(p.proname, ', ' order by p.proname) into v_bad
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public'
+    and p.proname in (
+      'aani_admin_user_details',
+      'aani_admin_appeal_messages',
+      'aani_admin_appeal_reply',
+      'aani_admin_resolve_report'
+    )
+    and p.provolatile <> 'v';
+  if v_bad is not null then
+    raise exception 'ASSERT: write-auditing functions must be volatile: %', v_bad;
+  end if;
+
+  -- الدوال القرائية تبقى stable.
+  select string_agg(p.proname, ', ' order by p.proname) into v_bad
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public'
+    and p.proname in (
+      'aani_admin_console_counts',
+      'aani_admin_list_users',
+      'aani_admin_list_appeal_threads',
+      'aani_admin_promotion_log',
+      'aani_admin_list_reports',
+      'aani_admin_message_review_queue',
+      'aani_admin_read_audit_page',
+      'aani_admin_system_health',
+      'aani_admin_list_admin_accounts'
+    )
+    and p.provolatile <> 's';
+  if v_bad is not null then
+    raise exception 'ASSERT: read-only list functions must be stable: %', v_bad;
+  end if;
+
+  -- ولا دالة غير متقلّبة تنفّذ بيان كتابة (insert/update/delete/truncate).
+  select string_agg(p.proname, ', ' order by p.proname) into v_bad
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public'
+    and p.proname like 'aani\_admin\_%'
+    and p.provolatile <> 'v'
+    and p.prosrc ~* '(insert\s+into|update\s+public\.|delete\s+from|truncate\s+table)';
+  if v_bad is not null then
+    raise exception 'ASSERT: non-volatile functions must not write: %', v_bad;
+  end if;
+end
+$$;
+
+-- 19) إثبات سلوكي داخل معاملة قراءة فقط:
+--     * الدوال القرائية تعمل بلا أي كتابة (نجاحها دليل أنها لا تكتب).
+--     * الدالتان الكاتبتان للتدقيق تفشلان بـ25006 (دليل أنها تكتب فعلاً،
+--       ولذلك يجب أن تكون volatile).
+begin transaction read only;
+
+-- كل دالة قرائية تُستدعى فعلاً هنا؛ نجاحها بلا كتابة = لا كتابة في جسمها.
+select set_config('test.readers_ok', (
+  select case when
+    public.aani_admin_console_counts() is not null
+    and public.aani_admin_list_users(null, 20, 0) is not null
+    and public.aani_admin_list_appeal_threads(null, 20, 0) is not null
+    and public.aani_admin_promotion_log(20, 0) is not null
+    and public.aani_admin_list_reports('pending', 20, 0, null) is not null
+    and public.aani_admin_message_review_queue(null, 20, 0) is not null
+    and public.aani_admin_read_audit_page(20, 0, 'all', null) is not null
+    and public.aani_admin_system_health() is not null
+    and public.aani_admin_list_admin_accounts() is not null
+  then 'ok' else 'fail' end
+)::text, false);
+
+do $$
+begin
+  if current_setting('test.readers_ok', true) is distinct from 'ok' then
+    raise exception 'ASSERT: every read-only function must work in a read-only transaction';
+  end if;
+end
+$$;
+
+do $$
+begin
+  begin
+    perform public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004');
+    raise exception 'ASSERT: user_details must write the audit row, so it must fail in a read-only transaction';
+  exception
+    when read_only_sql_transaction then null;
+    when no_data_found then
+      raise exception 'ASSERT: user_details must reach the audit write, not fail before it';
+  end;
+
+  begin
+    perform public.aani_admin_appeal_messages(current_setting('test.appeal_id')::uuid);
+    raise exception 'ASSERT: appeal_messages must write the audit row, so it must fail in a read-only transaction';
+  exception
+    when read_only_sql_transaction then null;
+    when no_data_found then
+      raise exception 'ASSERT: appeal_messages must reach the audit write, not fail before it';
+  end;
+
+  begin
+    perform public.aani_admin_appeal_reply(current_setting('test.appeal_id')::uuid, 'محاولة في معاملة قراءة فقط');
+    raise exception 'ASSERT: appeal_reply must write, so it must fail in a read-only transaction';
+  exception
+    when read_only_sql_transaction then null;
+  end;
+end
+$$;
+
+commit;
 
 \echo 'aani_admin_console: all assertions passed'

@@ -117,6 +117,11 @@ src/features/admin-panel/
 - الجداول الحساسة (`aani_admin_audit_log`, `aani_admin_accounts`,
   `aani_admin_suspensions`, `aani_admin_appeals`, `aani_admin_message_review_*`)
   بلا `SELECT` للعميل.
+- التصنيف مطابق للسلوك: كل دالة تكتب سجل تدقيق (`aani_admin_user_details`،
+  `aani_admin_appeal_messages`، `aani_admin_appeal_reply`،
+  `aani_admin_resolve_report`) معلنة **volatile**، ودالة `stable` لا تُنفّذ أي
+  `insert/update/delete`. الدوال القرائية تبقى `stable` وتعمل في معاملة قراءة فقط.
+  اختبار SQL يثبت ذلك سلوكياً وعلى مستوى الكتالوج (`pg_proc`).
 
 ## migrations
 
