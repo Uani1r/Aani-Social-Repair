@@ -186,7 +186,12 @@ async function loadWorker(
   const clock = options.now ?? (() => Date.now());
 
   const selfStub = {
-    location: { href: "https://aani.test/firebase-messaging-sw.js" },
+    // إعداد Firebase في معاملات الرابط: بدونه لا يسجّل العامل معالج الخلفية.
+    // `origin` يلزم لحلّ وجهات الإشعار داخل أصل التطبيق.
+    location: {
+      origin: "https://aani.test",
+      href: "https://aani.test/firebase-messaging-sw.js?apiKey=test-key&projectId=aani-test&messagingSenderId=1&appId=1:1:web:1",
+    },
     registration: {
       showNotification: (title: string) => {
         shown.push(title);
