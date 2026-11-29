@@ -193,7 +193,15 @@ export default function useAppSession() {
       const verifiedFlag = await fetchProfileVerification(sessionUser.id);
       // النوع صراحةً: صف الملف يُبقى كما هو وتُضاف إليه الشارة فقط.
       const profileRow = data as PublicProfileRow | null;
-      if (profileRow) profileRow.is_verified = verifiedFlag === true;
+      if (profileRow) {
+        if (verifiedFlag === null) {
+          // خطأ حقيقي (RLS/جلسة/شبكة/قاعدة): لا يُعامل «غير موثّق» بصمت.
+          // تبقى القيمة غير معروفة فلا تُعرض شارة، ويُسجَّل الخطأ.
+          console.warn('[session] تعذّر التحقق من حالة توثيق الحساب؛ لم تُعرض الشارة.');
+        } else {
+          profileRow.is_verified = verifiedFlag;
+        }
+      }
 
       const [preferences, conditionalFields, onboardingSnapshot] = await Promise.all([
         fetchMyPreferences(),

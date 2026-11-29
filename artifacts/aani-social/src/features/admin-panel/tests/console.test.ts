@@ -871,7 +871,7 @@ test('تحميل الملف لا يفشل بسبب غياب is_verified وحده
   const original = client.from;
   const stub = (result: { data: unknown; error: unknown }) => {
     client.from = () => ({
-      select: () => ({ eq: () => ({ returns: () => ({ maybeSingle: async () => result }) }) }),
+      select: () => ({ eq: () => ({ maybeSingle: async () => result }) }),
     });
   };
   try {
