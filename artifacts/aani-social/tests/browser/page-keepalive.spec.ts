@@ -43,7 +43,8 @@ async function tapBottomNav(page, navId: 'feed' | 'reels' | 'search' | 'messages
 async function assertKeepAliveSections(page) {
   const sections = page.locator('section[data-keepalive-page]');
   // يجب أن تكون جميع أقسام Keep-Alive موجودة في DOM (لم تُفك).
-  await expect(sections).toHaveCountGreaterThanOrEqual(4);
+  const sectionCount = await sections.count();
+  expect(sectionCount).toBeGreaterThanOrEqual(4);
   // قسم واحد على الأقل يجب أن يكون نشطاً (المسار الحالي).
   const activeSection = page.locator('section[data-keepalive-active="true"]');
   await expect(activeSection.first()).toBeDefined();
@@ -91,9 +92,12 @@ test('العودة إلى الرئيسية تُظهر نفس قسم Keep-Alive (
 
   await page.goto('/');
 
-  // تسجيل معرف قسم الرئيسية قبل التنقل.
+  // تسجيل معرف قسم الرئيسية قبل التنقل (node identity).
   const feedSectionBefore = page.locator('section[data-keepalive-page="feed"]');
   await expect(feedSectionBefore.first()).toBeDefined();
+  await page.evaluate(() => {
+    (window as any).__keepaliveFeedNode = document.querySelector('section[data-keepalive-page="feed"]');
+  });
 
   // الانتقال للبحث ثم العودة.
   await tapBottomNav(page, 'search');
@@ -101,6 +105,13 @@ test('العودة إلى الرئيسية تُظهر نفس قسم Keep-Alive (
 
   const feedSectionAfter = page.locator('section[data-keepalive-page="feed"]');
   await expect(feedSectionAfter.first()).toBeDefined();
+
+  // إثبات بقاء نفس DOM node (node identity) عبر evaluate.
+  const sameNode = await page.evaluate(() => {
+    const current = document.querySelector('section[data-keepalive-page="feed"]');
+    return (window as any).__keepaliveFeedNode === current;
+  });
+  expect(sameNode).toBe(true);
 
   // القسم يجب أن يظل موجوداً في DOM (نفس العقدة، لم تُفك وتُركّب من جديد).
   await expect(feedSectionAfter.first()).toBeVisible();
