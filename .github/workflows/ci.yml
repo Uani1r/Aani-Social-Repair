@@ -983,6 +983,31 @@ jobs:
         run: deno test --allow-read tests/account-mfa-edge.test.ts
 
 
+  # حذف مستخدم إداري عبر Admin API: فحص الأنواع وتشغيل الاختبارات الفعلية.
+  # لا Supabase حقيقي ولا شبكة: fetch مُحقون في الاختبار، والمفتاح لا يُطبع.
+  admin-delete-user-edge:
+    name: Admin delete user Edge Function (Deno)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Deno 2
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Deno check (admin-delete-user)
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno check admin-delete-user/index.ts
+
+      - name: Deno tests (admin deletion phases, guards and partial failures)
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno test tests/admin-user-deletion.test.ts
+
+
   # Verifies the conversation-settings privacy fix on a throwaway PostgreSQL.
   # The harness recreates the live table shape and the exact pre-fix policies,
   # the migration is applied, then three real identities (A, B, C) prove that a
