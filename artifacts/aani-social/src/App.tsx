@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import { useTheme } from 'next-themes';
 import { Toaster, toast } from 'sonner';
-import { Route, Router as WouterRouter, Switch } from 'wouter';
+import { Route, Router as WouterRouter, Switch, useLocation, useRoute } from 'wouter';
 
 import GlobalErrorToast from '@/components/GlobalErrorToast';
 import PublishErrorPanel, { PublishErrorBadge } from '@/components/PublishErrorPanel';
@@ -44,6 +44,7 @@ import { applyFontPreference, readLocalFontPreference, resolveFontPreference } f
 import { AUTH_GATE_MESSAGES, resolveAuthGate } from '@/lib/authGate';
 import { fullNameFromProvider, onboardingIsComplete, suggestedUsernameFromProvider } from '@/lib/onboarding';
 import { PROFILE_COMPLETION_MESSAGES } from '@/lib/profileCompletion';
+import { KeepAliveRoute } from '@/lib/keepAliveRoute';
 import '@/index.css';
 
 /**
@@ -288,6 +289,20 @@ function App() {
     onboardingComplete,
   });
 
+  // حساب ما إذا كان المسار الحالي غير معروف لعرض NotFound بدلاً منه.
+  const [location] = useLocation();
+  const knownRoutes = [
+    '/feed', '/', '/post/:postId', '/reels', '/search',
+    '/messages', '/messages/:userId',
+    '/admin/sandbox', '/admin/panel', '/admin/notification-diagnostics',
+    '/core/founder', '/core/admin', '/core/official',
+    '/settings/account', '/profile', '/profile/:userId',
+  ];
+  const isNotFoundRoute = !knownRoutes.some(path => {
+    const [match] = useRoute(path);
+    return match;
+  });
+
   return (
     <TooltipProvider>
       <WouterRouter base={import.meta.env.BASE_URL ? import.meta.env.BASE_URL.replace(/\/$/, '') : ''}>
@@ -379,34 +394,29 @@ function App() {
               />
             }
           >
-            <Switch>
-              <Route path="/feed">
-                <FeedPage
-                  userId={user.id}
-                  onOpenComments={openComments}
+            <>
+              {/* الصفحات التي تُحفظ حالتها عبر التنقل (Keep-Alive). */}
+              <KeepAliveRoute path="/feed" pageId="feed">
+                <FeedPage userId={user.id} onOpenComments={openComments} />
+              </KeepAliveRoute>
+              <KeepAliveRoute path="/" pageId="feed">
+                <FeedPage userId={user.id} onOpenComments={openComments} />
+              </KeepAliveRoute>
+              <KeepAliveRoute path="/reels" pageId="reels">
+                <ReelsPage userId={user.id} onOpenComments={openComments} />
+              </KeepAliveRoute>
+              <KeepAliveRoute path="/search" pageId="search">
+                <SearchPage userId={user.id} />
+              </KeepAliveRoute>
+              <KeepAliveRoute path="/messages" pageId="messages">
+                <MessagesPage
+                  currentUserId={user.id}
+                  onReshareStory={setPendingStoryReshare}
+                  onOpenStories={openProfileStories}
+                  onOpenStory={openNotificationStory}
                 />
-              </Route>
-              <Route path="/post/:postId">
-                {params => (
-                  <PostDetailPage
-                    postId={params.postId}
-                    currentUserId={user.id}
-                    onOpenComments={openComments}
-                  />
-                )}
-              </Route>
-              <Route path="/">
-                <FeedPage
-                  userId={user.id}
-                  onOpenComments={openComments}
-                />
-              </Route>
-              <Route path="/reels"><ReelsPage userId={user.id} onOpenComments={openComments} /></Route>
-              <Route path="/search"><SearchPage userId={user.id} /></Route>
-              <Route path="/messages">
-                <MessagesPage currentUserId={user.id} onReshareStory={setPendingStoryReshare} onOpenStories={openProfileStories} onOpenStory={openNotificationStory} />
-              </Route>
-              <Route path="/messages/:userId">
+              </KeepAliveRoute>
+              <KeepAliveRoute path="/messages/:userId" pageId={params => `/messages/${params.userId}`}>
                 {params => (
                   <MessagesPage
                     currentUserId={user.id}
@@ -414,6 +424,39 @@ function App() {
                     onReshareStory={setPendingStoryReshare}
                     onOpenStories={openProfileStories}
                     onOpenStory={openNotificationStory}
+                  />
+                )}
+              </KeepAliveRoute>
+              <KeepAliveRoute path="/profile" pageId="profile">
+                {() => (
+                  <ProfilePage
+                    targetUserId={user.id}
+                    currentUserId={user.id}
+                    profile={profile}
+                    onProfileUpdate={setProfile}
+                    onOpenComments={openComments}
+                  />
+                )}
+              </KeepAliveRoute>
+              <KeepAliveRoute path="/profile/:userId" pageId={params => `/profile/${params.userId}`}>
+                {params => (
+                  <ProfilePage
+                    targetUserId={params.userId}
+                    currentUserId={user.id}
+                    profile={profile}
+                    onProfileUpdate={setProfile}
+                    onOpenComments={openComments}
+                  />
+                )}
+              </KeepAliveRoute>
+
+              {/* صفحات لا تُحفظ حالتها عبر التنقل تُركّب بشكل طبيعي لكل مسار. */}
+              <Route path="/post/:postId">
+                {params => (
+                  <PostDetailPage
+                    postId={params.postId}
+                    currentUserId={user.id}
+                    onOpenComments={openComments}
                   />
                 )}
               </Route>
@@ -424,31 +467,9 @@ function App() {
               <Route path="/core/admin"><AdminDashboard key={user.id} /></Route>
               <Route path="/core/official"><OfficialComposer key={user.id} /></Route>
               <Route path="/settings/account"><AccountSettingsPage /></Route>
-              <Route path="/profile">
-                {() => (
-                  <ProfilePage
-                    targetUserId={user.id}
-                    currentUserId={user.id}
-                    profile={profile}
-                    onProfileUpdate={setProfile}
-                    onOpenComments={openComments}
-                  />
-                )}
-              </Route>
-              <Route path="/profile/:userId">
-                {params => (
-                  <ProfilePage
-                    key={params.userId}
-                    targetUserId={params.userId}
-                    currentUserId={user.id}
-                    profile={profile}
-                    onProfileUpdate={setProfile}
-                    onOpenComments={openComments}
-                  />
-                )}
-              </Route>
-              <Route component={NotFound} />
-            </Switch>
+
+              {isNotFoundRoute && <NotFound />}
+            </>
 
             {selectedPostForComments && (
               <CommentsDrawer
