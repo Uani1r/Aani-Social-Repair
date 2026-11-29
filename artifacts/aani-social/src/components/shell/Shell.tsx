@@ -1391,12 +1391,15 @@ export default function Shell({
         .select('display_name, full_name, username')
         .eq('id', actorId)
         .maybeSingle()
-        .then(({ data }) => {
-          notice(displayName(data as { display_name?: string | null; full_name?: string | null; username?: string | null } | null) || 'مستخدم');
-        })
-        .catch(() => {
-          notice('مستخدم');
-        });
+        .then(
+          ({ data }) => {
+            notice(displayName(data as { display_name?: string | null; full_name?: string | null; username?: string | null } | null) || 'مستخدم');
+          },
+          // فشل القراءة لا يمنع البطاقة: الاسم الاحتياطي وحده بلا هوية مخترعة.
+          () => {
+            notice('مستخدم');
+          },
+        );
     };
     const channel = supabase.channel(`aani-notifications-${userId}`)
       .on('postgres_changes', {

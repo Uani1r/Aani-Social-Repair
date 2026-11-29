@@ -176,7 +176,12 @@ async function loadWorker(
   );
   const shown: string[] = [];
   const listeners: string[] = [];
-  let handler: ((payload: unknown) => Promise<unknown>) | null = null;
+  // البديل يرمي: يُستبدل بالمعالج الحقيقي عند تسجيل العامل، ويظهر فشله صريحاً
+  // إن لم يُسجَّل شيء بدل نداء قيمة غير قابلة للنداء.
+  let handler: (payload: unknown) => Promise<unknown> = async () => {
+    throw new Error("onBackgroundMessage is not registered");
+  };
+  let registered = false;
   const show = options.show ?? (() => Promise.resolve());
   const clock = options.now ?? (() => Date.now());
 
@@ -199,6 +204,7 @@ async function loadWorker(
     messaging: () => ({
       onBackgroundMessage: (next: (payload: unknown) => Promise<unknown>) => {
         handler = next;
+        registered = true;
       },
     }),
   };
@@ -215,9 +221,9 @@ async function loadWorker(
   );
   factory(selfStub, () => undefined, firebaseStub, shared.indexedDB, console, { now: () => clock() });
 
-  assert(handler !== null, "the worker registers an onBackgroundMessage handler");
+  assert(registered, "the worker registers an onBackgroundMessage handler");
   return {
-    handler: handler as (payload: unknown) => Promise<unknown>,
+    handler,
     shown,
     listeners,
     idb: shared,
@@ -273,7 +279,7 @@ Deno.test("الوعد لا يُحسم قبل اكتمال معاملة الحج�
   });
 
   await wait(5);
-  assert(settled === false, "the handler must not resolve before the claim transaction completes");
+  assert(!settled, "the handler must not resolve before the claim transaction completes");
   assert(worker.shown.length === 0, "no notification may be shown before the claim commits");
 
   const timer = setInterval(() => worker.idb.completeAll(), 0);
@@ -283,7 +289,7 @@ Deno.test("الوعد لا يُحسم قبل اكتمال معاملة الحج�
     clearInterval(timer);
   }
 
-  assert(settled === true, "the handler resolves once the transactions complete");
+  assert(settled, "the handler resolves once the transactions complete");
   assert(worker.shown.length === 1, "one notification after the claim and confirmation commit");
   assert(worker.idb.base.get(KEY)?.state === "shown", "the claim is confirmed only after the display");
 
