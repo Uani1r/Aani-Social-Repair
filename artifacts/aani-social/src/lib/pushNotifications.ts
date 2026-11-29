@@ -11,7 +11,6 @@ import {
 import {
   createForegroundNotifier,
   shouldAttachForegroundOnStartup,
-  type ForegroundNotification,
   type ForegroundPayload,
   type ForegroundState,
 } from '@/lib/pushForeground';
@@ -219,36 +218,16 @@ export function readForegroundState(): ForegroundState {
 }
 
 /**
- * عرض إشعار من الصفحة عبر تسجيل عامل الخدمة — بلا عامل خدمة لا عرض.
- *
- * النجاح هنا يعني أن نداء العرض (`registration.showNotification`) حُلّ بلا خطأ،
- * لا أن المستخدم رأى الإشعار: العرض الفعلي يقرره النظام، ولا تستطيع الصفحة إثباته.
+ * لا عرض إشعار نظام من هذه المسار: الصفحة الظاهرة تعرض البطاقة الداخلية فقط
+ * (Realtime في Shell). ولذلك لا يوجد هنا أي نداء عرض من الصفحة، ولا
+ * حجز في مخزن منع التكرار — حجز بلا تأكيد كان يحجب عرض عامل الخدمة للحدث نفسه.
  */
-async function showForegroundNotification(notification: ForegroundNotification): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return false;
-  try {
-    const registration = await navigator.serviceWorker.ready;
-    // renotify مدعوم في المتصفحات لكنه غائب من تعريفات TypeScript لهذا
-    // الإصدار، فيُمرَّر عبر تأكيد نوع بدل حذفه (حذفه يُعيد التنبيه لكل حدث).
-    const options = {
-      body: notification.body,
-      icon: '/icons/icon-192.png',
-      tag: notification.tag,
-      renotify: false,
-      data: { url: notification.url },
-    } as unknown as NotificationOptions;
-    await registration.showNotification(notification.title, options);
-    return true;
-  } catch (error) {
-    console.warn('[push] تعذر عرض إشعار الصفحة المفتوحة:', error instanceof Error ? error.message : 'unknown');
-    return false;
-  }
-}
 
 /**
  * إشعارات FCM والصفحة مفتوحة: Firebase يسلّم حدث push إلى الصفحة وحدها
- * (`onMessage`) ما دامت مرئية، ولا يمرّ بعامل الخدمة. بلا هذا الربط لا يُعرَض
- * شيء في تلك الحالة، فيبدو إشعار الرسالة متأخراً حتى تصبح الصفحة مخفية.
+ * (`onMessage`) ما دامت مرئية، ولا يمرّ بعامل الخدمة. الربط هنا يقرأ الحالة
+ * ويهمل الحدث صامتاً، لأن البطاقة الداخلية هي العرض الوحيد في هذه الحالة،
+ * وإشعار النظام يبقى من عامل الخدمة عندما يكون التطبيق في الخلفية أو مغلقاً.
  *
  * كل فشل هنا يُهمل: لا يُفشل تسجيل الجهاز ولا إشعارات الخلفية، ولا يُعاد
  * الربط مرتين في عمر الصفحة.
@@ -258,7 +237,6 @@ export function attachForegroundMessaging(
   messaging: unknown,
   overrides: Partial<{
     state: () => ForegroundState;
-    show: (notification: ForegroundNotification) => Promise<boolean>;
   }> = {},
 ): boolean {
   if (foregroundAttached) return false;
@@ -266,10 +244,7 @@ export function attachForegroundMessaging(
   if (typeof onMessage !== 'function') return false;
   try {
     const notifier = createForegroundNotifier({
-      now: () => Date.now(),
-      origin: () => window.location.origin,
       state: overrides.state ?? readForegroundState,
-      show: overrides.show ?? showForegroundNotification,
     });
     onMessage.call(messagingSdk, messaging, (payload: unknown) => {
       void notifier.handle((payload && typeof payload === 'object' ? payload : {}) as ForegroundPayload);

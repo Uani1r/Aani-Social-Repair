@@ -3,13 +3,15 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { inflateSync } from 'node:zlib';
 
 /**
  * تثبيت آني على iPhone: Web App Manifest مربوط من index.html، وبيانات Apple
- * Web App، وأيقونات حقيقية (PNG بتوقيع وأبعاد فعلية، وSVG للشعار) موجودة
- * في public/ بمساراتها — لا مسار مخترع ولا حجم مزعوم.
+ * Web App، وأيقونات حقيقية من الشعار الرسمي.
  *
- * أبعاد PNG تُقرأ من ترويسة الملف نفسها (IHDR) لا من الاسم ولا من الـmanifest.
+ * ملفات PNG تُقرأ فعلياً: التوقيع، أبعاد IHDR، ثم فكّ IDAT وإزالة الفلاتر
+ * لفحص البكسلات — خلفية سوداء وشعار أبيض لأيقونات التطبيق، وخلفية شفافة
+ * لأيقونة الإشعار. لا يكفي وجود الملف ولا اسمه.
  *
  * ما لا يثبته: أن iOS عرض الأيقونة أو منح الإشعار — يحتاج جهازاً حقيقياً.
  */
@@ -66,8 +68,8 @@ test('البيانات الأساسية: الاسم والاختصار والأ�
   assert.equal(manifest.scope, '/');
   assert.equal(manifest.display, 'standalone');
   assert.equal(manifest.orientation, 'portrait');
-  assert.equal(manifest.theme_color, '#0b0b0c');
-  assert.equal(manifest.background_color, '#0b0b0c');
+  assert.equal(manifest.theme_color, '#000000');
+  assert.equal(manifest.background_color, '#000000');
   assert.equal(manifest.lang, 'ar');
   assert.equal(manifest.dir, 'rtl');
   assert.equal(typeof manifest.description === 'string' && manifest.description.length > 0, true);
@@ -79,6 +81,7 @@ test('ملفات PNG حقيقية: توقيع صحيح وأبعاد مضبوطة
     ['icons/icon-192.png', 192],
     ['icons/icon-512.png', 512],
     ['icons/icon-512-maskable.png', 512],
+    ['icons/aani-notification.png', 192],
   ];
 
   for (const [relativePath, size] of expected) {
@@ -165,26 +168,251 @@ test('بيانات Apple Web App', () => {
     'the status bar is configured',
   );
   assert.equal(indexHtml.includes('apple-mobile-web-app-title" content="آني"'), true, 'the home-screen name');
-  assert.equal(indexHtml.includes('name="theme-color" content="#0b0b0c"'), true, 'the browser theme colour');
+  assert.equal(indexHtml.includes('name="theme-color" content="#000000"'), true, 'the browser theme colour');
   assert.equal(indexHtml.includes('mobile-web-app-capable'), true, 'the cross-browser standalone hint');
 });
 
-test('مصدر الشعار محفوظ: مربع #FF3C00 وكلمة «آني» في المتجه', () => {
-  const anySource = read(PUBLIC_DIR, 'icons/icon.svg');
+test('مصدر الشعار الرسمي: الخلفية سوداء والشعار أبيض فقط', () => {
+  // المصدر الوحيد للشعار: public/branding/aani-logo.svg. كل صيغة أخرى تُشتق
+  // منه، فلا شعاران يمكن أن يختلفا لاحقاً.
+  const logo = read(PUBLIC_DIR, 'branding/aani-logo.svg').trim();
+  const anySource = read(PUBLIC_DIR, 'icons/icon.svg').trim();
+  const faviconSource = read(PUBLIC_DIR, 'favicon.svg').trim();
   const maskableSource = read(PUBLIC_DIR, 'icons/icon-maskable.svg');
+  const notificationSource = read(PUBLIC_DIR, 'icons/aani-notification.svg');
 
-  for (const [name, source] of [['icon.svg', anySource], ['icon-maskable.svg', maskableSource]] as const) {
-    assert(source.includes('#FF3C00'), `${name} keeps the brand colour`);
-    assert(source.includes('>آني</text>'), `${name} draws the «آني» wordmark`);
-    assert(source.includes('viewBox='), `${name} is a scalable vector`);
-    assert(/font-weight="(700|800|900)"/.test(source), `${name} keeps the bold wordmark weight`);
+  assert.equal(anySource, logo, 'icons/icon.svg هو مصدر الشعار نفسه حرفياً');
+  assert.equal(faviconSource, logo, 'favicon.svg هو مصدر الشعار نفسه حرفياً');
+  assert.equal(logo.includes('viewBox="0 0 1000 1000"'), true, 'viewBox المصدر كما هو');
+  assert.equal(logo.includes('fill="#000000"'), true, 'خلفية الشعار سوداء #000000');
+  assert.equal(logo.includes('fill="#FFFFFF"'), true, 'الشعار أبيض #FFFFFF');
+
+  // اللونان المعتمدان حصراً: لا برتقالي ولا أحمر ولا تدرجات.
+  for (const [name, source] of [
+    ['aani-logo.svg', logo],
+    ['icon.svg', anySource],
+    ['favicon.svg', faviconSource],
+    ['icon-maskable.svg', maskableSource],
+    ['aani-notification.svg', notificationSource],
+  ] as const) {
+    const colours = Array.from(source.matchAll(/(#[0-9A-Fa-f]{3,8})/g), match => match[1].toUpperCase());
+    for (const colour of colours) {
+      assert(
+        colour === '#000000' || colour === '#FFFFFF',
+        `${name}: اللون ${colour} خارج اللونين المعتمدين`,
+      );
+    }
+    assert(!/FF3C00|FF3C0|#F{3,4}\b/i.test(source), `${name}: لا أثر للشعار البرتقالي القديم`);
+    assert(!/<text|<tspan/.test(source), `${name}: لا كتابة داخل الشعار`);
+    assert(!/gradient|filter=|shadow|opacity/.test(source), `${name}: لا تدرجات ولا ظلال`);
   }
 
-  assert(/<rect[^>]*rx="40"/.test(anySource), 'the standard icon has rounded corners');
-  assert(!/<rect[^>]*rx=/.test(maskableSource), 'the maskable icon is full-bleed');
+  // مسارات الشعار نفسها في كل صيغة، بلا إعادة رسم.
+  const paths = (source: string): string[] => Array.from(source.matchAll(/ d="([^"]+)"/g), match => match[1]);
+  const logoPaths = paths(logo);
+  assert.equal(logoPaths.length, 2, 'الشعار مساران فقط');
+  assert.deepEqual(paths(maskableSource), logoPaths, 'نسخة maskable بالمسارات نفسها');
+  assert.deepEqual(paths(notificationSource), logoPaths, 'أيقونة الإشعار بالمسارات نفسها');
+
+  // نسخة maskable: خلفية تملأ الإطار، والشعار داخل المنطقة الآمنة (80%).
+  assert(/<rect width="1000" height="1000" fill="#000000"/.test(maskableSource), 'maskable ممتلئة الخلفية');
+  assert(
+    /<g transform="translate\(100 100\) scale\(0\.8\)">/.test(maskableSource),
+    'maskable داخل المنطقة الآمنة بلا قصّ',
+  );
+
+  // أيقونة الإشعار: بلا مستطيل الخلفية (شفافة فعلياً) وبلا حدود.
+  assert(!/<rect/.test(notificationSource), 'أيقونة الإشعار بلا خلفية مصمتة');
+  assert(!/<g /.test(notificationSource), 'أيقونة الإشعار بلا تحويل ولا إطار');
+  assert.equal(
+    (notificationSource.match(/fill="#FFFFFF"/g) || []).length,
+    2,
+    'أيقونة الإشعار بيضاء فقط',
+  );
 });
 
 test('صفحة التطبيق تعلن اللغة والاتجاه المطابقين للـmanifest', () => {
   assert.equal(indexHtml.includes('lang="ar"'), true);
   assert.equal(indexHtml.includes('dir="rtl"'), true);
+});
+
+
+type Rgba = [number, number, number, number];
+
+type PngImage = {
+  width: number;
+  height: number;
+  colorType: number;
+  channels: number;
+  pixel: (x: number, y: number) => Rgba;
+};
+
+/**
+ * يقرأ PNG فعلياً: التوقيع، IHDR، ثم فكّ IDAT (inflate) وإزالة فلاتر
+ * المسح الضوئي. فحص البكسلات هو ما يثبت أن الملف من الشعار الرسمي: خلفية
+ * سوداء وشعار أبيض، أو خلفية شفافة لأيقونة الإشعار.
+ */
+function decodePng(relativePath: string): PngImage {
+  const bytes = readFileSync(join(PUBLIC_DIR, relativePath));
+  for (let index = 0; index < PNG_SIGNATURE.length; index += 1) {
+    assert.equal(bytes[index], PNG_SIGNATURE[index], `${relativePath}: png signature byte ${index}`);
+  }
+
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = -1;
+  const idat: Buffer[] = [];
+  let offset = 8;
+  while (offset + 8 <= bytes.length) {
+    const length = bytes.readUInt32BE(offset);
+    const type = bytes.toString('ascii', offset + 4, offset + 8);
+    const data = bytes.subarray(offset + 8, offset + 8 + length);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+    } else if (type === 'IDAT') {
+      idat.push(Buffer.from(data));
+    } else if (type === 'IEND') {
+      break;
+    }
+    offset += 12 + length;
+  }
+
+  assert.equal(bitDepth, 8, `${relativePath}: 8-bit channels`);
+  const channels = colorType === 6 ? 4 : colorType === 4 ? 2 : colorType === 2 ? 3 : colorType === 0 ? 1 : 0;
+  assert(channels > 0, `${relativePath}: unsupported PNG colour type ${colorType}`);
+
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = width * channels;
+  const pixels = Buffer.alloc(width * height * channels);
+  let position = 0;
+  for (let y = 0; y < height; y += 1) {
+    const filter = raw[position];
+    position += 1;
+    const line = raw.subarray(position, position + stride);
+    position += stride;
+    const rowStart = y * stride;
+    const previousStart = rowStart - stride;
+    for (let index = 0; index < stride; index += 1) {
+      const left = index >= channels ? pixels[rowStart + index - channels] : 0;
+      const up = y > 0 ? pixels[previousStart + index] : 0;
+      const upLeft = y > 0 && index >= channels ? pixels[previousStart + index - channels] : 0;
+      let value = line[index];
+      if (filter === 1) value = (value + left) & 0xff;
+      else if (filter === 2) value = (value + up) & 0xff;
+      else if (filter === 3) value = (value + ((left + up) >> 1)) & 0xff;
+      else if (filter === 4) {
+        const predictorBase = left + up - upLeft;
+        const distanceLeft = Math.abs(predictorBase - left);
+        const distanceUp = Math.abs(predictorBase - up);
+        const distanceUpLeft = Math.abs(predictorBase - upLeft);
+        const predictor = distanceLeft <= distanceUp && distanceLeft <= distanceUpLeft
+          ? left
+          : distanceUp <= distanceUpLeft ? up : upLeft;
+        value = (value + predictor) & 0xff;
+      } else {
+        assert.equal(filter, 0, `${relativePath}: line ${y} uses an unknown filter ${filter}`);
+      }
+      pixels[rowStart + index] = value;
+    }
+  }
+
+  return {
+    width,
+    height,
+    colorType,
+    channels,
+    pixel: (x, y) => {
+      const base = (y * width + x) * channels;
+      if (channels === 1) return [pixels[base], pixels[base], pixels[base], 255];
+      if (channels === 2) return [pixels[base], pixels[base], pixels[base], pixels[base + 1]];
+      if (channels === 3) return [pixels[base], pixels[base + 1], pixels[base + 2], 255];
+      return [pixels[base], pixels[base + 1], pixels[base + 2], pixels[base + 3]];
+    },
+  };
+}
+
+/** نسبة البكسلات المطابقة لشرط، بأخذ عينات منتظمة على الشبكة. */
+function sampleRatio(image: PngImage, predicate: (pixel: Rgba) => boolean): number {
+  const step = Math.max(1, Math.floor(Math.min(image.width, image.height) / 96));
+  let matched = 0;
+  let total = 0;
+  for (let y = 0; y < image.height; y += step) {
+    for (let x = 0; x < image.width; x += step) {
+      total += 1;
+      if (predicate(image.pixel(x, y))) matched += 1;
+    }
+  }
+  return total === 0 ? 0 : matched / total;
+}
+
+const isBlack = ([red, green, blue, alpha]: Rgba): boolean => (
+  alpha > 250 && red < 16 && green < 16 && blue < 16
+);
+const isWhite = ([red, green, blue, alpha]: Rgba): boolean => (
+  alpha > 250 && red > 240 && green > 240 && blue > 240
+);
+const isTransparent = (pixel: Rgba): boolean => pixel[3] === 0;
+
+test('أيقونات التطبيق الجديدة: خلفية سوداء وشعار أبيض في البكسلات', () => {
+  const expected: Array<[string, number]> = [
+    ['icons/icon-192.png', 192],
+    ['icons/icon-512.png', 512],
+    ['icons/icon-512-maskable.png', 512],
+    ['icons/apple-touch-icon-180.png', 180],
+  ];
+
+  for (const [relativePath, size] of expected) {
+    const image = decodePng(relativePath);
+    assert.equal(image.width, size, `${relativePath}: width`);
+    assert.equal(image.height, size, `${relativePath}: height`);
+    assert.deepEqual(image.pixel(0, 0), [0, 0, 0, 255], `${relativePath}: الزاوية سوداء معتمة`);
+    assert(
+      sampleRatio(image, isBlack) > 0.25,
+      `${relativePath}: معظم الأيقونة خلفية سوداء`,
+    );
+    assert(
+      sampleRatio(image, isWhite) > 0.02,
+      `${relativePath}: الشعار الأبيض مرسوم فعلاً`,
+    );
+  }
+});
+
+test('النسخة maskable تحفظ المنطقة الآمنة بلا أي بكسل للشعار في الحافة', () => {
+  const image = decodePng('icons/icon-512-maskable.png');
+  const margin = Math.round(image.width * 0.1);
+  for (let y = 0; y < image.height; y += 2) {
+    for (let x = 0; x < image.width; x += 2) {
+      const inRing = x < margin || y < margin || x >= image.width - margin || y >= image.height - margin;
+      if (!inRing) continue;
+      assert(isBlack(image.pixel(x, y)), `maskable: الحافة سوداء عند ${x},${y}`);
+    }
+  }
+});
+
+test('أيقونة الإشعار PNG شفافة الخلفية بلا خلفية مصمتة', () => {
+  const image = decodePng('icons/aani-notification.png');
+  assert.equal(image.width, 192, 'أيقونة الإشعار 192');
+  assert.equal(image.height, 192);
+  assert.equal(image.colorType, 6, 'قناة alpha موجودة في الملف');
+  assert.deepEqual(image.pixel(0, 0), [0, 0, 0, 0], 'الزاوية شفافة تماماً');
+  assert(sampleRatio(image, isTransparent) > 0.3, 'الخلفية شفافة');
+  assert(sampleRatio(image, isWhite) > 0.02, 'الشعار الأبيض مرسوم');
+  assert.equal(sampleRatio(image, isBlack), 0, 'لا خلفية مصمتة');
+});
+
+test('عامل الخدمة يستخدم أيقونة الإشعار PNG الشفافة', () => {
+  const serviceWorker = read(PUBLIC_DIR, 'firebase-messaging-sw.js');
+  assert(
+    serviceWorker.includes("icon: '/icons/aani-notification.png'"),
+    'الأيقونة المعلنة إشعاراً هي PNG الشفافة',
+  );
+  assert(
+    !serviceWorker.includes("icon: '/icons/aani-notification.svg'"),
+    'لم يبقَ مسار SVG في الإشعار',
+  );
+  assert(!/\bbadge\s*:/.test(serviceWorker), 'لا badge مخترع');
 });

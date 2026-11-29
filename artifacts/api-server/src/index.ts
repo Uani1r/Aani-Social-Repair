@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import express from "express";
 import app from "./app";
 import { logger } from "./lib/logger";
-import { PUSH_WEBHOOK_PATHS } from "./routes/pushNotifications";
+import { PUSH_ENDPOINT_RETIRED, PUSH_WEBHOOK_PATHS } from "./routes/pushNotifications";
 import { classifyStaticRequest } from "./lib/spaFallback";
 import { readAdminConfig, runExpiredRecordsCleanup, sweepOrphanUploads } from "./lib/mediaDb";
 import { processDeletionJobs } from "./lib/mediaDeletionWorker";
@@ -76,30 +76,19 @@ app.listen(port, (err) => {
 
   logger.info({ port }, "Server listening");
 
-  // طباعة مسار الـWebhook الصحيح بالكامل لوضعه في إعدادات Webhook بـSupabase
-  const replitDomain =
-    process.env["REPLIT_DEVDOMAIN"] ||
-    process.env["REPLIT_DOMAINS"]?.split(",")[0] ||
-    "";
-  const publicBaseUrl =
-    process.env["PUBLIC_BASE_URL"] ||
-    (replitDomain ? `https://${replitDomain}` : `http://localhost:${port}`);
-  const primaryWebhookUrl = `${publicBaseUrl}/api/send-push-notification`;
-
+  // المسارات القديمة **متقاعدة**: تُطبع مرة واحدة كإعلان إيقاف صريح، لا كإعلان
+  // Webhook نشط. مسار الإرسال المعتمد الوحيد: notification_outbox ← push-outbox.
   console.log("=".repeat(64));
-  console.log("🔔 مسار Webhook الإشعارات الصحيح (ضعه في Supabase):");
-  console.log(`   POST ${primaryWebhookUrl}`);
-  console.log("   الترويسة المطلوبة: x-push-webhook-secret = <قيمة PUSH_WEBHOOK_SECRET>");
-  console.log("-".repeat(64));
-  console.log("   المسارات الإضافية المدعومة (كلها تعمل بنفس المعالج):");
+  console.log(`🔕 مسارات Webhook القديمة للإشعارات متقاعدة (410 ${PUSH_ENDPOINT_RETIRED}):`);
   for (const webhookPath of PUSH_WEBHOOK_PATHS) {
-    console.log(`   POST ${publicBaseUrl}${webhookPath}`);
+    console.log(`   RETIRED ${webhookPath}`);
   }
+  console.log("   مسار الإرسال المعتمد الوحيد: notification_outbox ← push-outbox");
   console.log("=".repeat(64));
 
-  logger.info(
-    { primaryWebhookUrl, paths: PUSH_WEBHOOK_PATHS },
-    "Push notification webhook endpoints ready",
+  logger.warn(
+    { retiredPaths: PUSH_WEBHOOK_PATHS, code: PUSH_ENDPOINT_RETIRED },
+    "Push webhook endpoints are retired (410)",
   );
 
   startMediaMaintenanceScheduler();

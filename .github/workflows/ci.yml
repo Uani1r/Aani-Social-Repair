@@ -112,6 +112,12 @@ jobs:
       - name: Unit tests @workspace/api-server (SPA fallback)
         run: pnpm --filter @workspace/api-server exec tsx --test ./src/lib/spaFallback.test.ts
 
+      # مسارات الإشعارات القديمة متقاعدة: كل مسار وكل طريقة تردّ 410 برمز
+      # PUSH_ENDPOINT_RETIRED، ولا مسار يستدعي FCM، والإقلاع لا يعلن Webhook
+      # نشطاً. الاختبار يشغّل Express حقيقياً على منفذ عابر ويستدعي المسارات.
+      - name: Unit tests @workspace/api-server (retired push webhooks)
+        run: pnpm --filter @workspace/api-server exec tsx --test ./src/routes/pushNotifications.test.ts
+
       - name: Typecheck @workspace/api-server
         run: pnpm --filter @workspace/api-server run typecheck
 
@@ -193,10 +199,14 @@ jobs:
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/pushEnvironment.test.ts
 
       # إشعار الرسالة والصفحة مفتوحة: يُبنى من حقول data نفسها، بوجهة داخلية
-      # فقط، وبلا تكرار (نافذة دقيقة/20 بصمة)، ولا عرض بلا إذن أو والصفحة
-      # مخفية، وفشل العرض يُعلن فشلاً لا نجاحاً.
-      - name: Unit tests @workspace/aani-social (push foreground)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/pushForeground.test.ts
+      # فقط، وبلا تكرار (نافذة دقيقة/20 بصمة + حجز ذرّي دائم)، ولا عرض بلا
+      # إذن أو والصفحة مخفية، وفشل العرض يُعلن فشلاً لا نجاحاً ويحرّر الحجز.
+      # وبطاقة داخل التطبيق: تجميع بمعرّف الفاعل، وأفعال مطابقة لـPush، ومسح
+      # بطاقات الحساب السابق عند تبديل الحساب.
+      # ووجهات الإشعار داخل التطبيق: دالة نقية لكل الأنواع الـ18 (القصة
+      # تُفتح قصةً لا منشوراً، والإشارة في القصة تُفتح قصة من أشار).
+      - name: Unit tests @workspace/aani-social (push foreground, dedupe, banner, copy and targets)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/pushForeground.test.ts ./src/lib/notificationDedupe.test.ts ./src/lib/notificationBanner.test.ts ./src/lib/notificationCopy.test.ts ./src/lib/notificationTargets.test.ts
 
       # تثبيت التطبيق: manifest مربوط من index.html، وبيانات Apple Web App،
       # وأيقونات موجودة فعلاً بمساراتها (لا مسار مخترع ولا حجم مزعوم).
@@ -874,7 +884,7 @@ jobs:
 
       - name: Deno tests (multi-device delivery, retry, revocation, payload, logs)
         working-directory: artifacts/aani-social/supabase/functions
-        run: deno test --allow-read tests/push-outbox.test.ts tests/fcm-project.test.ts
+        run: deno test --allow-read tests/push-outbox.test.ts tests/fcm-project.test.ts tests/push-sw-dedupe.test.ts
 
 
   # Applies the account settings migration (sessions reader, is_deactivated

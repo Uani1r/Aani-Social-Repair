@@ -9,6 +9,7 @@
 import {
   classifyFcmResult,
   createPushOutboxHandler,
+  type ActorProfile,
   type DeliveryRow,
   type DeviceTokenRow,
   type OutboxTask,
@@ -180,7 +181,38 @@ function asArray(value: unknown): Array<Record<string, unknown>> {
   return Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object') : [];
 }
 
+/**
+ * نطاقات صور صاحب الحدث الموثوقة، من البيئة فقط:
+ *   * R2_PUBLIC_URL / VITE_R2_PUBLIC_URL: نطاق تخزين الوسائط العام.
+ *   * مضيف SUPABASE_URL: صور Storage.
+ *   * PUSH_AVATAR_HOSTS: قائمة إضافية مفصولة بفواصل.
+ * قيمة غير https أو غير صالحة تُهمل، وبلا أي نطاق لا تُرسل صورة أصلاً.
+ */
+function trustedAvatarHosts(): string[] {
+  const hosts = new Set<string>();
+  const add = (raw: string): void => {
+    const value = asText(raw);
+    if (!/^https:\/\//i.test(value)) return;
+    try {
+      hosts.add(new URL(value).hostname.toLowerCase());
+    } catch {
+      /* نطاق غير صالح: يُهمل */
+    }
+  };
+  add(Deno.env.get('R2_PUBLIC_URL') || '');
+  add(Deno.env.get('VITE_R2_PUBLIC_URL') || '');
+  add(Deno.env.get('SUPABASE_URL') || '');
+  for (const host of asText(Deno.env.get('PUSH_AVATAR_HOSTS')).split(',')) {
+    const value = host.trim().toLowerCase();
+    if (value) hosts.add(value);
+  }
+  return [...hosts];
+}
+
 function createSupabaseDeps(config: SupabaseConfig, send: PushOutboxDeps['send']): PushOutboxDeps {
+  // ذاكرة هوية صاحب الحدث لعمر النداء الواحد فقط: حدثان لنفس الفاعل في دفعة
+  // واحدة يقرآن صفاً واحداً. لا تُسجَّل الأسماء ولا الصور في أي سجل.
+  const actorCache = new Map<string, ActorProfile | null>();
   return {
     async claim(worker, limit): Promise<OutboxTask[]> {
       const rows = asArray(await restRequest(config, '/rpc/aani_claim_notification_outbox', {
@@ -227,15 +259,46 @@ function createSupabaseDeps(config: SupabaseConfig, send: PushOutboxDeps['send']
     async loadDevices(deviceIds): Promise<DeviceTokenRow[]> {
       if (deviceIds.length === 0) return [];
       const list = deviceIds.map(id => `"${id}"`).join(',');
-      const query = `/device_tokens?id=in.(${encodeURIComponent(list)})&revoked_at=is.null&select=id,token,platform,provider`;
+      const query = `/device_tokens?id=in.(${encodeURIComponent(list)})&revoked_at=is.null&select=id,token,platform,provider,metadata`;
       return asArray(await restRequest(config, query)).flatMap((row): DeviceTokenRow[] => {
         const id = asText(row.id);
         const token = asText(row.token);
         if (!id || !token) return [];
-        return [{ id, token, platform: asText(row.platform), provider: asText(row.provider) }];
+        // metadata تُقرأ لتحديد نوع التسجيل (Web Push أو أصلي) فقط، ولا تُسجَّل.
+        const metadata = row.metadata && typeof row.metadata === 'object'
+          ? row.metadata as Record<string, unknown>
+          : {};
+        return [{ id, token, platform: asText(row.platform), provider: asText(row.provider), metadata }];
       });
     },
+    async loadActor(actorId: string): Promise<ActorProfile | null> {
+      if (!actorId) return null;
+      const cached = actorCache.get(actorId);
+      if (cached !== undefined) return cached;
+
+      // أقل ما يكفي للعرض، بأعمدة profiles الفعلية وحدها:
+      // display_name ثم full_name ثم username، وصورة الملف إن وُجدت.
+      // القراءة بصلاحيات الخادم (service_role)، ولا تُوسّع صلاحيات العميل.
+      const query = `/profiles?id=eq.${encodeURIComponent(actorId)}`
+        + '&select=id,display_name,full_name,username,avatar_url&limit=1';
+      const rows = asArray(await restRequest(config, query));
+      const row = rows[0] || {};
+      const id = asText(row.id);
+      if (!id) {
+        actorCache.set(actorId, null);
+        return null;
+      }
+      const actor: ActorProfile = {
+        id,
+        name: asText(row.display_name) || asText(row.full_name) || asText(row.username),
+        avatarUrl: asText(row.avatar_url),
+      };
+      actorCache.set(actorId, actor);
+      return actor;
+    },
     send,
+    // صورة الفاعل تُرسل فقط إذا كان رابطها https على نطاق تخزين موثوق.
+    avatarHosts: trustedAvatarHosts(),
     async completeDelivery(completion): Promise<void> {
       await restRequest(config, '/rpc/aani_complete_notification_delivery', {
         method: 'POST',
