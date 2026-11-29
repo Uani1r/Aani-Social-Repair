@@ -62,7 +62,7 @@ test('fetchAdminActor: يقبل النطاق الرسمي ولا يعرض صلا
     data: {
       userId: 'u-off',
       capability: 'official',
-      permissions: ['core.official.posts.create', 'admin.users.manage'],
+      permissions: ['core.official.posts.create', 'financial.balance.read'],
       authenticated: true,
     },
     error: null,
@@ -70,8 +70,9 @@ test('fetchAdminActor: يقبل النطاق الرسمي ولا يعرض صلا
   const a = await fetchAdminActor();
   assert.ok(a);
   assert.equal(a.capability, 'official');
-  // النطاق الرسمي لا يملك صلاحية إدارية؛ صلاحية النشر الرسمية ليست من كتالوج اللوحة.
-  assert.deepEqual(a.permissions, ['admin.users.manage']);
+  // لا صلاحية إدارية ولا مالية للحساب الرسمي: صلاحيات النشر الرسمية ليست من
+  // كتالوج اللوحة، والمالية ممنوعة عليه، فلا تعرضها الواجهة كصلاحيات إدارية.
+  assert.deepEqual(a.permissions, []);
   reset();
 });
 

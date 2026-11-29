@@ -1260,15 +1260,11 @@ begin
      or not public.aani_has_permission('core.official.notifications.send') then
     raise exception 'ASSERT: official must hold the three official publish permissions';
   end if;
-  if jsonb_array_length(coalesce(v->'permissions', '[]'::jsonb)) <> 3 then
-    raise exception 'ASSERT: official actor must resolve exactly three permissions, got %', v->'permissions';
-  end if;
-  if exists (
-    select 1
-    from jsonb_array_elements_text(v->'permissions') as perm(key)
-    where perm.key not like 'core.official.%'
-  ) then
-    raise exception 'ASSERT: official actor resolved a non-official permission: %', v->'permissions';
+  -- لا تفويض للنطاق الرسمي: قائمة صلاحيات الـactor (صفوف التفويض) تبقى فارغة،
+  -- والصلاحيات الافتراضية تُقرأ عبر aani_admin_has_permission وحدها.
+  -- (13c3 يزرع صفوف تفويض ويُثبت أنها تُتجاهل.)
+  if jsonb_array_length(coalesce(v->'permissions', '[]'::jsonb)) <> 0 then
+    raise exception 'ASSERT: official actor must not resolve delegated permissions, got %', v->'permissions';
   end if;
   -- لا صلاحية إدارية مجتمعية (جديدة أو قديمة) ولا مالية.
   if public.aani_admin_has_permission('admin.users.manage')
@@ -1346,6 +1342,33 @@ end
 $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
+
+-- 13c3) صفوف تفويض مزروعة خادمياً للحساب الرسمي لا توسّع نطاقه:
+-- لا صلاحية إدارية مجتمعية ولا مالية، ولا تظهر في قائمة صلاحيات الـactor.
+insert into public.aani_admin_permissions (user_id, permission, granted_by, reason)
+values
+  ('a0000000-0000-0000-0000-000000000003', 'admin.users.manage', 'a0000000-0000-0000-0000-000000000002', 'اختبار'),
+  ('a0000000-0000-0000-0000-000000000003', 'financial.balance.read', 'a0000000-0000-0000-0000-000000000002', 'اختبار')
+on conflict (user_id, permission) do nothing;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'off', false);
+do $$
+begin
+  if jsonb_array_length(coalesce(public.aani_admin_actor()->'permissions', '[]'::jsonb)) <> 0 then
+    raise exception 'ASSERT: a delegation row extended the official actor permissions';
+  end if;
+  if public.aani_admin_has_permission('admin.users.manage')
+     or public.aani_admin_has_permission('financial.balance.read') then
+    raise exception 'ASSERT: a delegation row granted the official an admin/financial permission';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+delete from public.aani_admin_permissions
+where user_id = 'a0000000-0000-0000-0000-000000000003';
 
 -- 13d) الحساب العادي: none — لا شيء.
 set role authenticated;
