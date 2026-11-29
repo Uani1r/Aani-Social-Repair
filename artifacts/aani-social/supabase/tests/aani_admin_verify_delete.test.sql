@@ -462,20 +462,42 @@ end
 $$;
 
 -- ——— 12) الحذف مع مشغّلات profiles الفعلية وسجل الأسماء ———
--- المشغّلات هنا هي محاكاة مشغّلات الإنتاج (حارس الاسم + مزامنة السجل + حارس
--- الموافقة)، فمرّ الحذف على مسار الإنتاج لا على جدول عارٍ من المشغّلات.
+-- المشغّلات هنا محاكاة مشغّلات الإنتاج (حارس الاسم + مزامنة السجل + حارس
+-- الموافقة). الهدف ...0005 حُذف سجل الدخول عنه في القسم 7، فسجل اسمه زال
+-- بالمفتاح الخارجي ON DELETE CASCADE (سلوك الإنتاج الموثّق). لذلك يتحقق هذا
+-- القسم من سجل الأسماء على هدف جديد، قبل حذف سجل الدخول عنه.
+insert into auth.users (id, email) values
+  ('a0000000-0000-0000-0000-000000000008', 'registry.probe@example.com')
+on conflict (id) do nothing;
+
+insert into public.profiles (id, username) values
+  ('a0000000-0000-0000-0000-000000000008', 'target_user_2')
+on conflict (id) do nothing;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', true);
+insert into aani_results values
+  ('delete_probe', public.aani_admin_delete_user(
+    'a0000000-0000-0000-0000-000000000008', 'DELETE_ACCOUNT', 'إساءة استخدام'));
+reset role;
+
 do $$
 declare
   v_tombstone text;
   v_state text;
   v_owner uuid;
   v_claimed integer;
-  v_conflict integer;
+  v_result jsonb;
 begin
+  select payload into v_result from aani_results where label = 'delete_probe';
+  if (v_result ->> 'ok')::boolean is not true or (v_result ->> 'phase') <> 'anonymized' then
+    raise exception 'delete must anonymize with the triggers present: %', v_result;
+  end if;
+
   -- الحساب المحذوف يملك مطالبة واحدة فقط، وهي الاسم البديل.
   select count(*) into v_claimed
   from public.username_registry
-  where user_id = 'a0000000-0000-0000-0000-000000000005' and state = 'claimed';
+  where user_id = 'a0000000-0000-0000-0000-000000000008' and state = 'claimed';
 
   if v_claimed <> 1 then
     raise exception 'the deleted account must own exactly one claimed name, got %', v_claimed;
@@ -483,21 +505,27 @@ begin
 
   select username, state, user_id into v_tombstone, v_state, v_owner
   from public.username_registry
-  where user_id = 'a0000000-0000-0000-0000-000000000005' and state = 'claimed';
+  where user_id = 'a0000000-0000-0000-0000-000000000008' and state = 'claimed';
 
   if v_tombstone is null or v_tombstone not like 'deleted_%' then
     raise exception 'the claimed name must be the tombstone, got %', v_tombstone;
   end if;
-  if v_state <> 'claimed' or v_owner <> 'a0000000-0000-0000-0000-000000000005' then
+  if v_state <> 'claimed' or v_owner <> 'a0000000-0000-0000-0000-000000000008' then
     raise exception 'the tombstone must be claimed by the deleted account';
   end if;
 
-  -- لا يبقى الاسم القديم مملوكاً لأحد (لا اسم متعارض).
+  -- الاسم القديم عاد متاحاً (لا اسم متعارض يبقى مملوكاً).
   if exists (
     select 1 from public.username_registry
-    where username = 'target_user' and state = 'claimed'
+    where username = 'target_user_2' and state = 'claimed'
   ) then
     raise exception 'the previous username must not stay claimed';
+  end if;
+  if not exists (
+    select 1 from public.username_registry
+    where username = 'target_user_2' and state = 'available' and user_id is null
+  ) then
+    raise exception 'the previous username must be released to available';
   end if;
 
   -- لا مطالبتان لنفس الحساب (الفهرس الفريد يمنعها أصلاً).
@@ -511,23 +539,37 @@ begin
     raise exception 'no account may hold two claimed usernames';
   end if;
 
-  -- مزامنة السجل سجّلت المطالبة بالاسم البديل.
+  -- مزامنة السجل سجّلت التحرير والمطالبة بالاسم البديل.
   if not exists (
     select 1 from public.username_registry_audit
-    where new_user_id = 'a0000000-0000-0000-0000-000000000005'
+    where username = 'target_user_2' and new_state = 'available'
+  ) then
+    raise exception 'the previous username release must be audited';
+  end if;
+  if not exists (
+    select 1 from public.username_registry_audit
+    where new_user_id = 'a0000000-0000-0000-0000-000000000008'
       and new_state = 'claimed'
       and username like 'deleted_%'
   ) then
     raise exception 'the tombstone claim must be audited';
   end if;
 
-  -- الحساب ليس نشطاً: لا ملف نشط باسم صالح ولا تعطيل مكرر.
+  -- الحساب ليس نشطاً: لا ملف نشط باسم صالح ولا شارة.
   if exists (
     select 1 from public.profiles
-    where id = 'a0000000-0000-0000-0000-000000000005'
-      and (not is_deactivated or is_verified or username = 'target_user')
+    where id = 'a0000000-0000-0000-0000-000000000008'
+      and (not is_deactivated or is_verified or username = 'target_user_2')
   ) then
     raise exception 'the deleted profile must stay anonymized and disabled';
+  end if;
+
+  -- الهدف السابق (...0005) زال سجل اسمه بحذف سجل الدخول: لا يتيم يبقى.
+  if exists (
+    select 1 from public.username_registry
+    where user_id = 'a0000000-0000-0000-0000-000000000005'
+  ) then
+    raise exception 'the registry rows of a deleted auth user must be gone';
   end if;
 end
 $$;
