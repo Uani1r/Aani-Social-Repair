@@ -219,7 +219,7 @@ export function readForegroundState(): ForegroundState {
 
 /**
  * لا عرض إشعار نظام من هذه المسار: الصفحة الظاهرة تعرض البطاقة الداخلية فقط
- * (Realtime في Shell). ولذلك لا يوجد هنا `registration.showNotification`، ولا
+ * (Realtime في Shell). ولذلك لا يوجد هنا أي نداء عرض من الصفحة، ولا
  * حجز في مخزن منع التكرار — حجز بلا تأكيد كان يحجب عرض عامل الخدمة للحدث نفسه.
  */
 

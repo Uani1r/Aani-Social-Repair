@@ -141,7 +141,7 @@ export function createForegroundNotifier(deps: ForegroundDeps) {
       const state = deps.state();
       if (state.permission !== 'granted') return 'skipped-permission';
       if (!shouldShowForeground(state)) return 'skipped-hidden';
-      // الصفحة ظاهرة: البطاقة الداخلية وحدها. لا `showNotification` هنا.
+      // الصفحة ظاهرة: البطاقة الداخلية وحدها، بلا أي نداء عرض من النظام.
       return 'in-app';
     },
   };
