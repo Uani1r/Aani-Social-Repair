@@ -9,6 +9,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import CommentsDrawer from '@/components/CommentsDrawer';
 import PasswordRecoverySheet from '@/components/PasswordRecoverySheet';
 import NotificationsModal from '@/components/NotificationsModal';
+import NotificationBanner from '@/components/NotificationBanner';
 import Shell from '@/components/Shell';
 import StoriesBar from '@/components/StoriesBar';
 import { AuthPage } from '@/pages/AuthPage';
@@ -425,6 +426,8 @@ function App() {
         )}
       </WouterRouter>
       <GlobalErrorToast />
+      {/* بطاقة الإشعار الزجاجية: مسار العرض الوحيد للإشعارات داخل التطبيق. */}
+      <NotificationBanner />
       {/* تشخيص فشل النشر في الإنتاج: زر يظهر بعد أول فشل، ولوحة تفاصيل مع نسخ. */}
       <PublishErrorBadge />
       <PublishErrorPanel />

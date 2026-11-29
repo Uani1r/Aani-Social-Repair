@@ -786,13 +786,13 @@ Deno.test("أيقونة إشعار عامل الخدمة شعار آني الأ�
 Deno.test("كل نوع إشعار يحمل اسم صاحب الحدث والفعل الصحيح وبلا UUID", () => {
   const actor = { id: "actor-1", name: "سارة", avatarUrl: "https://cdn.example/avatar.png" };
   const cases: Array<[string, Record<string, unknown>, string]> = [
-    ["message", { message_id: "m-1", sender_id: "actor-1" }, "أرسل إليك رسالة جديدة"],
-    ["call", { call_id: "c-1", sender_id: "actor-1" }, "يتصل بك الآن"],
+    ["message", { message_id: "m-1", sender_id: "actor-1" }, "أرسل إليك رسالة"],
+    ["call", { call_id: "c-1", sender_id: "actor-1" }, "اتصل بك"],
     ["notification", { type: "like", notification_id: "n-1" }, "أعجب بمنشورك"],
     ["notification", { type: "post_like", notification_id: "n-1" }, "أعجب بمنشورك"],
     ["notification", { type: "story_like", notification_id: "n-1" }, "أعجب بقصتك"],
     ["notification", { type: "comment", notification_id: "n-1" }, "علّق على منشورك"],
-    ["notification", { type: "reply", notification_id: "n-1" }, "ردّ على تعليقك"],
+    ["notification", { type: "reply", notification_id: "n-1" }, "رد على تعليقك"],
     ["notification", { type: "mention", notification_id: "n-1" }, "أشار إليك"],
     ["notification", { type: "repost", notification_id: "n-1" }, "أعاد نشر منشورك"],
     ["notification", { type: "follow", notification_id: "n-1" }, "بدأ بمتابعتك"],
@@ -801,7 +801,7 @@ Deno.test("كل نوع إشعار يحمل اسم صاحب الحدث والفع
     ["notification", { type: "started_following", notification_id: "n-1" }, "بدأ بمتابعتك"],
     ["notification", { type: "follow_request", notification_id: "n-1" }, "أرسل إليك طلب متابعة"],
     ["notification", { type: "follow_accepted", notification_id: "n-1" }, "وافق على طلب متابعتك"],
-    ["notification", { type: "story_reply", notification_id: "n-1" }, "ردّ على قصتك"],
+    ["notification", { type: "story_reply", notification_id: "n-1" }, "رد على قصتك"],
     ["notification", { type: "story_mention", notification_id: "n-1" }, "أشار إليك في قصته"],
     ["notification", { type: "story_view", notification_id: "n-1" }, "شاهد قصتك"],
   ];
@@ -820,6 +820,11 @@ Deno.test("كل نوع إشعار يحمل اسم صاحب الحدث والفع
     assert(!shown.title.includes("actor-1"), `${body}: لا UUID بدل الاسم في العنوان`);
     assert(!shown.body.includes("actor-1"), `${body}: لا UUID بدل الاسم في النص`);
     assert(shown.title.length > 0 && shown.body.length > 0, `${body}: لا نص فارغ`);
+    // لا نصوص عامة ولا مقدمات ولا تكرار عبارة قديمة.
+    assert(!shown.body.includes("لديك"), `${body}: لا «لديك» في النص`);
+    assert(!shown.body.includes("جديدة"), `${body}: لا «جديدة» في النص`);
+    assert(!shown.body.includes("آنِي") && !shown.body.includes("آني"), `${body}: لا اسم التطبيق في النص`);
+    assert(!shown.title.includes("آنِي") && !shown.title.includes("آني"), `${body}: لا اسم التطبيق في العنوان`);
   }
 });
 
@@ -832,7 +837,7 @@ Deno.test("نوع غير معروف أو بلا هوية: نص احتياطي ل
   );
   const unknownShown = unknown.notification as Record<string, string>;
   assertEqual(unknownShown.title, "سارة", "الاسم يبقى الظاهر حتى للنوع غير المعروف");
-  assertEqual(unknownShown.body, "لديك إشعار جديد.", "نص احتياطي لا يدّعي فعلاً");
+  assertEqual(unknownShown.body, "نشاط جديد على حسابك", "نص احتياطي لا يدّعي فعلاً");
 
   const anonymous = buildFcmMessage(
     outboxTask("notification", { type: "like", notification_id: "n-2" }),
@@ -840,8 +845,8 @@ Deno.test("نوع غير معروف أو بلا هوية: نص احتياطي ل
     null,
   );
   const anonymousShown = anonymous.notification as Record<string, string>;
-  assertEqual(anonymousShown.title, "إعجاب جديد", "عنوان لكل نوع بدل «إشعار جديد»");
-  assertEqual(anonymousShown.body, "أعجب أحدهم بمحتواك.", "بلا هوية لا يُنسب الفعل إلى شخص");
+  assertEqual(anonymousShown.title, "آني", "بلا اسم: عنوان التطبيق لا «إشعار جديد»");
+  assertEqual(anonymousShown.body, "أعجب بمنشورك", "الفعل نفسه بلا نسبة إلى شخص");
 });
 
 Deno.test("هوية صاحب الحدث تُحمَّل من الخادم مرة لكل مهمة", async () => {
@@ -876,7 +881,9 @@ Deno.test("هوية صاحب الحدث تُحمَّل من الخادم مرة 
   }, "worker-1", 10);
   assertEqual(summary.sent, 1, "الإرسال يكمل بالنص الاحتياطي");
   const fallbackTitle = (failing.state.sendCalls[0].message.notification as Record<string, string>).title;
-  assertEqual(fallbackTitle, "رسالة جديدة", "بلا هوية يعود عنوان عام لا UUID");
+  const fallbackBody = (failing.state.sendCalls[0].message.notification as Record<string, string>).body;
+  assertEqual(fallbackTitle, "آني", "بلا هوية يعود عنوان التطبيق لا UUID ولا «إشعار جديد»");
+  assertEqual(fallbackBody, "أرسل إليك رسالة", "النص فعل مباشر بلا مقدمات");
 });
 
 Deno.test("لا نص رسالة ولا محتوى مكالمة في الحمولة أو الوجهة", () => {

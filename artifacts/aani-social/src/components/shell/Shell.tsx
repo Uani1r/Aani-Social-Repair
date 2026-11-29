@@ -12,6 +12,7 @@ import SoundDetailSheet from '@/components/SoundDetailSheet';
 import SoundPickerSheet from '@/components/SoundPickerSheet';
 import type { VideoMentionPerson } from '@/components/VideoPreviewModal';
 import { playMessageChime, unlockNotificationAudio } from '@/lib/notificationSounds';
+import { showNotificationBanner } from '@/lib/notificationBanner';
 import {
   LEGACY_NOTIFICATION_TYPE_FILTER,
   isLegacyMessageCallNotification,
@@ -1397,10 +1398,17 @@ export default function Shell({
               ? { title: 'رد على ستوريك', description: 'رد جديد على ستوريك' }
               : describe[type];
           if (!copy) return;
-          toast(`${actorName} ${copy.title}`, {
-            description: copy.description,
-            action: { label: 'عرض', onClick: () => { void openRealtimeNotification(notification); } },
-          });
+          // بطاقة الإشعار الزجاجية بدل toast عام: الاسم والفعل وصورة الفاعل،
+          // والضغط يفتح الوجهة نفسها التي يفتحها الإشعار.
+          showNotificationBanner(
+            {
+              id: String(notification.id || `${type}:${actorId}:${Date.now()}`),
+              actorName,
+              body: copy.title,
+              createdAt: Date.now(),
+            },
+            () => { void openRealtimeNotification(notification); },
+          );
         });
     };
     const channel = supabase.channel(`aani-notifications-${userId}`)

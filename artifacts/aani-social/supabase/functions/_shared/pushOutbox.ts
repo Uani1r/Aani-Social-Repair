@@ -127,17 +127,17 @@ export const NO_ACTIVE_DEVICES = 'no_active_devices';
 export const MAX_NO_DEVICE_ATTEMPTS = 10;
 
 /**
- * صياغة الفعل لكل نوع إشعار، مع اسم صاحب الحدث في العنوان.
+ * صياغة الفعل لكل نوع إشعار — بلا مقدمات ولا عبارات عامة.
  * مصدر الأنواع: triggers الإنتاج (aani_enqueue_notification_push) وأنواع
- * getNotificationTarget في التطبيق. أي نوع غير مذكور يعود إلى نص احتياطي لا
- * ينسب فعلاً غير معروف إلى المستخدم.
+ * getNotificationTarget في التطبيق. العنوان دائماً اسم صاحب الحدث، والنص وصف
+ * الفعل مباشرة. لا يُقرأ محتوى الرسائل أو التعليقات هنا، فلا مقتطف في النص.
  */
 const ACTOR_ACTIONS: Record<string, string> = {
   like: 'أعجب بمنشورك',
   post_like: 'أعجب بمنشورك',
   story_like: 'أعجب بقصتك',
   comment: 'علّق على منشورك',
-  reply: 'ردّ على تعليقك',
+  reply: 'رد على تعليقك',
   mention: 'أشار إليك',
   repost: 'أعاد نشر منشورك',
   follow: 'بدأ بمتابعتك',
@@ -146,33 +146,16 @@ const ACTOR_ACTIONS: Record<string, string> = {
   started_following: 'بدأ بمتابعتك',
   follow_request: 'أرسل إليك طلب متابعة',
   follow_accepted: 'وافق على طلب متابعتك',
-  story_reply: 'ردّ على قصتك',
+  story_reply: 'رد على قصتك',
   story_mention: 'أشار إليك في قصته',
   story_view: 'شاهد قصتك',
 };
 
-/**
- * احتياطي بلا هوية معروفة (غياب صاحب الحدث أو فشل تحميله): عنوان لكل نوع
- * بدل «إشعار جديد»، ونص لا ينسب فعلاً إلى شخص.
- */
-const SOCIAL_TITLES: Record<string, { title: string; body: string }> = {
-  like: { title: 'إعجاب جديد', body: 'أعجب أحدهم بمحتواك.' },
-  post_like: { title: 'إعجاب جديد', body: 'أعجب أحدهم بمحتواك.' },
-  story_like: { title: 'إعجاب بقصتك', body: 'أعجب أحدهم بقصتك.' },
-  comment: { title: 'تعليق جديد', body: 'علّق أحدهم على منشورك.' },
-  reply: { title: 'رد جديد', body: 'ردّ أحدهم على تعليقك.' },
-  mention: { title: 'إشارة جديدة', body: 'أشار إليك أحدهم.' },
-  repost: { title: 'إعادة نشر', body: 'أعاد أحدهم نشر منشورك.' },
-  follow: { title: 'متابع جديد', body: 'بدأ أحدهم بمتابعتك.' },
-  new_follower: { title: 'متابع جديد', body: 'بدأ أحدهم بمتابعتك.' },
-  followed: { title: 'متابع جديد', body: 'بدأ أحدهم بمتابعتك.' },
-  started_following: { title: 'متابع جديد', body: 'بدأ أحدهم بمتابعتك.' },
-  follow_request: { title: 'طلب متابعة', body: 'لديك طلب متابعة جديد.' },
-  follow_accepted: { title: 'قبول متابعة', body: 'وافق على طلب متابعتك.' },
-  story_reply: { title: 'رد على قصتك', body: 'ردّ أحدهم على قصتك.' },
-  story_mention: { title: 'إشارة في قصة', body: 'أشار إليك أحدهم في قصته.' },
-  story_view: { title: 'مشاهدة قصتك', body: 'شاهد أحدهم قصتك.' },
-};
+/** نص احتياطي لنوع غير معروف: لا ينسب فعلاً ولا يقل «لديك إشعار جديد». */
+const UNKNOWN_ACTION = 'نشاط جديد على حسابك';
+
+/** اسم التطبيق: عنوان احتياطي فقط عند غياب اسم صاحب الحدث. */
+const APP_NAME = 'آني';
 
 /** اسم صاحب الحدث للعرض: بلا UUID، وإلا فاسم احتياطي واضح. */
 export function actorDisplayName(actor?: ActorProfile | null): string {
@@ -282,25 +265,24 @@ export function buildFcmMessage(
     data.type = 'message';
     data.message_id = safeText(payload.message_id);
     data.sender_id = actorId;
-    // بلا هوية محمّلة يبقى النص عاماً ولا يُنسب الفعل إلى أحد.
-    title = actorName || 'رسالة جديدة';
-    body = actorName ? 'أرسل إليك رسالة جديدة' : 'لديك رسالة جديدة.';
+    // لا مقتطف رسالة ولا «لديك رسالة جديدة»: الوصف فعل مباشر فقط، والنص لا
+    // يحمل محتوى خاصاً في أي إعداد (لا توجد قراءة لنص الرسالة هنا أصلاً).
+    title = actorName || APP_NAME;
+    body = 'أرسل إليك رسالة';
   } else if (eventType === 'call') {
     data.type = 'call';
     data.message_id = safeText(payload.message_id);
     data.call_id = safeText(payload.call_id);
     data.mode = safeText(payload.mode);
-    title = actorName || 'مكالمة واردة';
-    body = actorName ? 'يتصل بك الآن' : 'لديك مكالمة واردة.';
+    title = actorName || APP_NAME;
+    body = 'اتصل بك';
   } else {
     const type = safeText(payload.type);
-    const generic = SOCIAL_TITLES[type] || { title: 'إشعار جديد', body: 'لديك إشعار جديد.' };
-    const action = ACTOR_ACTIONS[type];
     data.type = type || 'notification';
     data.notification_id = safeText(payload.notification_id);
     data.reference_id = safeText(payload.reference_id);
-    title = actorName || generic.title;
-    body = actorName && action ? action : generic.body;
+    title = actorName || APP_NAME;
+    body = ACTOR_ACTIONS[type] || UNKNOWN_ACTION;
   }
 
   // معرّف الحدث الثابت: أساس الوسم ومنع التكرار في الواجهة وعامل الخدمة.
