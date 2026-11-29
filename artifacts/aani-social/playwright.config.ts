@@ -14,8 +14,8 @@ export default defineConfig({
   },
   webServer: {
     command: 'pnpm exec vite --config vite.test.config.ts',
-    url: 'http://127.0.0.1:4179/profile-reorder-test.html',
-    reuseExistingServer: false,
+    url: 'http://127.0.0.1:4179/keepalive-test.html',
+    reuseExistingServer: true,
     timeout: 120_000,
   },
   projects: [
