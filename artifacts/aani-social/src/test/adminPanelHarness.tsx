@@ -33,7 +33,8 @@ if (!forcedPath) {
   window.history.replaceState(null, '', ADMIN_PANEL_PATH);
 }
 
-/** صف حساب واحد يكفي لفتح قائمة ⋯ في الاختبار. */
+/** صف حساب واحد يكفي لفتح قائمة ⋯ في الاختبار.
+ *  `?verified=1` يجعل الصف موثّقاً (is_verified = true) لاختبار الشارة. */
 const ACCOUNT_ROW = {
   id: 'a0000000-0000-4000-8000-000000000004',
   username: 'normal_user',
@@ -41,6 +42,7 @@ const ACCOUNT_ROW = {
   avatar_url: null,
   city: 'بغداد',
   is_deactivated: false,
+  is_verified: params.get('verified') === '1',
   created_at: '2026-01-01T00:00:00.000Z',
   suspended: false,
 };

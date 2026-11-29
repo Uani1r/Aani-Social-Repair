@@ -426,3 +426,26 @@ test.describe('سطح المكتب 1280×800', () => {
     expect(sheetBox!.width).toBeLessThanOrEqual(720);
   });
 });
+
+
+// شارة التوثيق في صف الحساب: من is_verified الحقيقي وحده.
+test.describe('شارة التوثيق 390×844', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('لا شارة للحساب غير الموثّق، وشارة واحدة له مع «إلغاء توثيق الحساب»', async ({ page }) => {
+    // is_verified = false: لا شارة، والمسمّى «توثيق الحساب».
+    await openPanel(page);
+    await enterSection(page, SECTION_ACCOUNTS);
+    await expect(page.locator('[data-testid="verified-badge"]')).toHaveCount(0);
+    await openMenu(page);
+    await expect(page.locator('[data-testid="account-label-verify"]')).toHaveText('توثيق الحساب');
+
+    // is_verified = true: شارة واحدة، والمسمّى «إلغاء توثيق الحساب».
+    await page.goto('/admin-panel-test.html?verified=1');
+    await expect(page.locator(CLOSE)).toBeVisible();
+    await enterSection(page, SECTION_ACCOUNTS);
+    await expect(page.locator('[data-testid="verified-badge"]')).toHaveCount(1);
+    await openMenu(page);
+    await expect(page.locator('[data-testid="account-label-verify"]')).toHaveText('إلغاء توثيق الحساب');
+  });
+});

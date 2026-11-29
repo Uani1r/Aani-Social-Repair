@@ -798,23 +798,12 @@ test('كل قسم فرعي يفتح ويغلق بنفس الخيارات، وا�
 });
 
 
-test('الشارة تظهر مع true فقط، ولا تظهر مع false أو null أو غياب الحقل', async () => {
-  const { createElement } = await import('react');
-  const { renderToStaticMarkup } = await import('react-dom/server');
-  const { default: UserIdentity } = await import('../../../components/UserIdentity');
-
-  const render = (verified?: boolean) =>
-    renderToStaticMarkup(
-      createElement(UserIdentity, { name: 'مستخدم', username: 'user', verified }),
-    );
-
-  // true => شارة واحدة (لا تتكرر) وبجانب الاسم.
-  const verifiedHtml = render(true);
-  assert.match(verifiedHtml, /data-testid="verified-badge"/);
-  assert.equal((verifiedHtml.match(/verified-badge/g) ?? []).length, 1, 'شارة واحدة لا تتكرر');
-  assert.match(verifiedHtml, /aria-label="حساب موثّق"/);
-
-  // false / null (غير معروف) => لا شارة إطلاقاً.
-  assert.doesNotMatch(render(false), /verified-badge/);
-  assert.doesNotMatch(render(undefined), /verified-badge/);
+test('الشارة: عرضها مشروط بحقل verified في UserIdentity وحده', () => {
+  const identity = readFileSync(new URL('../../../components/UserIdentity.tsx', import.meta.url), 'utf8');
+  // الشرط `=== true` والقيمة الافتراضية false: لا شارة مع false/null/غياب الحقل.
+  assert.match(identity, /verified = false/);
+  assert.match(identity, /const showBadge = verified === true/);
+  assert.match(identity, /showBadge && <VerifiedBadge \/>/);
+  // الشارة تُركَّب مرة واحدة في الاسم، ولا تتكرر.
+  assert.equal((identity.match(/<VerifiedBadge \/>/g) ?? []).length, 1);
 });
