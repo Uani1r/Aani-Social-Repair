@@ -153,9 +153,11 @@ function App() {
   const mfaGate = useMfaGate(user?.id);
   // حالة تعطيل المستخدم تُحلّ خادمياً؛ تُعرض شاشة التعطيل+الطعن قبل التطبيق.
   // البوابة تُطبَّق على كل مستخدم مصادق (بما فيهم الحساب الإداري): القرار لا
-  // يقرأ الدور ولا الصلاحية، والقرار الأمني يبقى في الخادم. أي تعذّر تحقق
-  // حقيقي (شبكة/جلسة) يبقيها مغلقة (fail-closed) — ولا يُفسَّر كـ«غير معطّل».
-  const mySuspension = useMySuspension(Boolean(user?.id));
+  // يقرأ الدور ولا الصلاحية، والقرار الأمني يبقى في الخادم. تمرير الهوية نفسها
+  // (لا Boolean) يضمن إعادة التحقق عند الانتقال من حساب مصادق إلى آخر.
+  // أي تعذّر تحقق حقيقي (شبكة/جلسة) يبقيها مغلقة (fail-closed) — ولا يُفسَّر
+  // كـ«غير معطّل».
+  const mySuspension = useMySuspension(user?.id ?? null);
   const suspensionGate = resolveSuspensionGate({
     enabled: Boolean(user?.id),
     state: mySuspension.state,

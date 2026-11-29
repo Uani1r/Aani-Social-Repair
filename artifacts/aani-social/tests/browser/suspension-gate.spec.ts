@@ -34,3 +34,28 @@ test('فشل التحقق يبقي البوابة مغلقة (fail-closed) بخ�
   await expect(gate(page)).toHaveAttribute('data-gate', 'verification_error');
   await expect(gate(page)).toHaveAttribute('data-error', 'تعذّر الاتصال بالخادم');
 });
+
+
+test('تبديل الحساب دون تسجيل خروج يعيد التحقق، ونتيجة الحساب السابق المتأخرة تُهمَل', async ({ page }) => {
+  await page.goto('/suspension-gate-test.html?mode=switch');
+  // طلبان: A (متأخر 400ms) ثم B — والنتيجة المعروضة هي نتيجة B وحدها.
+  await expect(gate(page)).toHaveAttribute('data-calls', '2', { timeout: 15000 });
+  await expect(gate(page)).toHaveAttribute('data-user', 'a0000000-0000-4000-8000-000000000004');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'suspended');
+  // بعد وصول نتيجة A المتأخرة تبقى البوابة على نتيجة B (لا تطمسها).
+  await page.waitForTimeout(700);
+  await expect(gate(page)).toHaveAttribute('data-gate', 'suspended');
+  await expect(gate(page)).toHaveAttribute('data-state', 'suspended');
+  await expect(gate(page)).toHaveAttribute('data-error', '');
+});
+
+test('تسجيل الخروج أثناء التحقق يمنع نتيجة الطلب القديم من تحديث البوابة', async ({ page }) => {
+  await page.goto('/suspension-gate-test.html?mode=signout');
+  await expect(gate(page)).toHaveAttribute('data-user', '');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'none');
+  // نتيجة الحساب السابق تصل بعد الخروج (400ms) ولا تغيّر الحالة ولا تُظهر خطأً.
+  await page.waitForTimeout(700);
+  await expect(gate(page)).toHaveAttribute('data-gate', 'none');
+  await expect(gate(page)).toHaveAttribute('data-state', 'not_suspended');
+  await expect(gate(page)).toHaveAttribute('data-error', '');
+});

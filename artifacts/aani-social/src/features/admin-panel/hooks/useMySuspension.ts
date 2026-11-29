@@ -1,7 +1,14 @@
 /**
  * خطاف حالة تعطيل المستخدم الحالي (fail-closed).
  *
- * يحلّ حالة التعطيل خادمياً عبر fetchMySuspension() (RPC مؤمن). الحالات صريحة:
+ * يستقبل هوية المستخدم (userId) لا مجرد Boolean: فتغيير الهوية — حتى من مستخدم
+ * مصادق إلى مستخدم مصادق آخر دون تسجيل خروج — يُعيد التحقق من الصفر. الحالة
+ * مرتبطة بالهوية، فلا تُستخدم نتيجة الحساب السابق أبداً.
+ *
+ * لكل تحقق جيل (generation) يتقدّم مع كل بدء: طلب قديم يصل بعد تبديل المستخدم
+ * أو بعد تسجيل الخروج يُهمَل ولا يُحدّث الحالة (request generation).
+ *
+ * الحالات صريحة:
  *   - loading        : لم يُحسم التحقق بعد.
  *   - suspended      : تأكد من الخادم وجود تعطيل فعّال → تُعرض شاشة التعطيل.
  *   - not_suspended  : تأكد من الخادم عدم وجود تعطيل → يُسمح بالدخول.
@@ -12,13 +19,18 @@
  * تأكيد عدم وجود تعطيل. القرار الأمني النهائي يبقى في الخادم لكل عملية.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AdminMySuspension } from '../types';
 import { fetchMySuspension } from '../services/rpc';
-import type { SuspensionState } from '../services/suspensionGate';
+import {
+  beginSuspensionVerification,
+  initialSuspensionVerification,
+  settleSuspensionVerification,
+  verificationForIdentity,
+  type SuspensionVerification,
+} from '../services/suspensionGate';
 
-/** حالة التحقق: معرّفة في منطق البوابة الخالص (مصدر واحد للحالات). */
-export type MySuspensionState = SuspensionState;
+export type MySuspensionState = SuspensionVerification['state'];
 
 export interface UseMySuspensionResult {
   state: MySuspensionState;
@@ -30,40 +42,41 @@ export interface UseMySuspensionResult {
   refetch: () => Promise<void>;
 }
 
-export function useMySuspension(enabled: boolean): UseMySuspensionResult {
-  const [state, setState] = useState<MySuspensionState>(enabled ? 'loading' : 'not_suspended');
-  const [data, setData] = useState<AdminMySuspension | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export function useMySuspension(userId: string | null): UseMySuspensionResult {
+  const [verification, setVerification] = useState<SuspensionVerification>(() =>
+    initialSuspensionVerification(userId),
+  );
+  // جيل الطلبات: يتقدّم مع كل بدء تحقق، فلا يُطبَّق طلب أقدم على حالة أحدث.
+  const generationRef = useRef(0);
 
   const load = useCallback(async (): Promise<void> => {
-    if (!enabled) {
-      setState('not_suspended');
-      return;
-    }
-    setState('loading');
-    setError(null);
+    generationRef.current += 1;
+    const request = { userId, generation: generationRef.current };
+    // فوراً: تحقق جديد لهذه الهوية والحالة loading (أو بلا تحقق بلا جلسة)،
+    // وتُمسح بيانات الحساب السابق قبل إرسال أي طلب.
+    setVerification(beginSuspensionVerification(request.userId, request.generation));
+    if (request.userId === null) return;
+
     const result = await fetchMySuspension();
-    if (result.ok) {
-      setData(result.data);
-      setState(result.data.suspended ? 'suspended' : 'not_suspended');
-    } else {
-      // تعذّر التحقق: fail-closed — لا دخول، لا افتراض «غير معطّل».
-      setData(null);
-      setError(result.error);
-      setState('error');
-    }
-  }, [enabled]);
+    // نتيجة طلب قديم (هوية أخرى أو جيل أقدم) تُهمَل: لا تُحدّث الحالة بعد تبديل
+    // المستخدم أو تسجيل الخروج. وفشل التحقق الجاري يُبقي البوابة مغلقة.
+    setVerification((current) => settleSuspensionVerification(current, request, result));
+  }, [userId]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  // بين تغيّر الهوية وتشغيل الأثر تُعرض حالة الهوية الجديدة (loading) لا نتيجة
+  // الحساب السابق.
+  const current = verificationForIdentity(verification, userId);
+
   return {
-    state,
-    loading: state === 'loading',
-    suspended: state === 'suspended',
-    data: state === 'suspended' ? data : null,
-    error,
+    state: current.state,
+    loading: current.state === 'loading',
+    suspended: current.state === 'suspended',
+    data: current.state === 'suspended' ? current.data : null,
+    error: current.error,
     refetch: load,
   };
 }

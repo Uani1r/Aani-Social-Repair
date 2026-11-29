@@ -10,6 +10,8 @@
  * ولا يُفسَّر كـ«غير معطّل».
  */
 
+import type { AdminMySuspension } from '../types';
+
 /** حالات التحقق من التعطيل (تُحلّها useMySuspension خادمياً). */
 export type SuspensionState = 'loading' | 'suspended' | 'not_suspended' | 'error';
 
@@ -45,4 +47,99 @@ export function resolveSuspensionGate(input: SuspensionGateInput): SuspensionGat
     default:
       return { screen: 'verification_error' };
   }
+}
+
+
+/**
+ * حالة التحقق نفسها، مربوطًة بهوية صاحبها وبجيل الطلب:
+ *
+ *   - userId     : الهوية التي تنتمي إليها الحالة. لا تُستخدم نتيجة حساب آخر.
+ *   - generation : يتقدّم مع كل تحقق جديد (تبديل هوية، إعادة محاولة، خروج)، فأي
+ *                  طلب أقدم يصل متأخراً لا يُطبَّق.
+ *   - state/data : نتيجة الهوية والجيل الحاليين فقط.
+ */
+export interface SuspensionVerification {
+  userId: string | null;
+  generation: number;
+  state: SuspensionState;
+  data: AdminMySuspension | null;
+  error: string | null;
+}
+
+/** نتيجة التحقق كما يصل من RPC (fail-closed). */
+export type SuspensionVerificationResult =
+  | { ok: true; data: AdminMySuspension }
+  | { ok: false; error: string };
+
+/** طلب تحقق: هويته وجيله، يُطابق بهما عند وصول النتيجة. */
+export interface SuspensionVerificationRequest {
+  userId: string | null;
+  generation: number;
+}
+
+/**
+ * الحالة قبل أي تحقق: بلا جلسة لا تحقق (بوابة الجلسة وحدها)؛ ومع جلسة تبدأ
+ * الحالة loading حتى يُؤكّد الخادم، ولا تُعرض نتيجة سابقة.
+ */
+export function initialSuspensionVerification(userId: string | null): SuspensionVerification {
+  return {
+    userId,
+    generation: 0,
+    state: userId === null ? 'not_suspended' : 'loading',
+    data: null,
+    error: null,
+  };
+}
+
+/**
+ * بدء تحقق جديد لهوية وجيل صريحين: تُمسح بيانات الحساب السابق فوراً، والحالة
+ * loading (أو not_suspended بلا جلسة). الجيل يتقدّم في المُنادي ويمنع أي طلب
+ * أقدم من تحديث الحالة.
+ */
+export function beginSuspensionVerification(
+  userId: string | null,
+  generation: number,
+): SuspensionVerification {
+  return {
+    userId,
+    generation,
+    state: userId === null ? 'not_suspended' : 'loading',
+    data: null,
+    error: null,
+  };
+}
+
+/**
+ * تطبيق نتيجة طلب على الحالة — فقط إن كانت الحالة ما زالت لهوية الطلب وجيله.
+ * نتيجة حساب سابق (أو طلب أقدم) تُهمَل تماماً ولا تلمس الحالة الحالية، ونتيجة
+ * الفشل تُبقي البوابة مغلقة (fail-closed) ولا تُفسَّر كـ«غير معطّل».
+ */
+export function settleSuspensionVerification(
+  current: SuspensionVerification,
+  request: SuspensionVerificationRequest,
+  result: SuspensionVerificationResult,
+): SuspensionVerification {
+  if (current.userId !== request.userId || current.generation !== request.generation) {
+    return current;
+  }
+  if (result.ok) {
+    return {
+      ...current,
+      state: result.data.suspended ? 'suspended' : 'not_suspended',
+      data: result.data,
+      error: null,
+    };
+  }
+  return { ...current, state: 'error', data: null, error: result.error };
+}
+
+/**
+ * حالة التحقق المعروضة للهوية الحالية. بين تغيّر الهوية وتشغيل الأثر تُعرض حالة
+ * الهوية الجديدة (loading) لا نتيجة الحساب السابق.
+ */
+export function verificationForIdentity(
+  current: SuspensionVerification,
+  userId: string | null,
+): SuspensionVerification {
+  return current.userId === userId ? current : initialSuspensionVerification(userId);
 }
