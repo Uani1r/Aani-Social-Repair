@@ -15,7 +15,7 @@
 | `VITE_SUPABASE_STORAGE_BUCKET` | Replit | اختياري؛ الافتراضي `aani-media` |
 
 استخدم واحدًا فقط من مفتاحي الواجهة العامة. هذه القيم متاحة للمتصفح بعد بناء
-Vite؛ لا تضع فيها مفتاح Gemini أو مفتاح `service_role`.
+Vite؛ لا تضع فيها مفتاح `service_role`.
 إذا كانت قاعدة البيانات الحالية تستخدم حاوية اسمها `media`، عيّن
 `VITE_SUPABASE_STORAGE_BUCKET=media` بدل نقل الملفات أو تغيير اسم الحاوية.
 
@@ -56,21 +56,7 @@ Vite؛ لا تضع فيها مفتاح Gemini أو مفتاح `service_role`.
 الصفحة. إن فشل التسجيل، راجع رسالة الخطأ في الصفحة وسجل **Authentication**
 في Supabase؛ لا ترسل مفاتيح أو رموز جلسات للدعم.
 
-## 2. إعداد Supabase وGemini
-
-في لوحة Supabase للمشروع الصحيح، افتح إعدادات أسرار Edge Functions وأضف:
-
-| الاسم | مطلوب؟ | القيمة |
-|---|---:|---|
-| `GEMINI_API_KEY` | نعم | مفتاح Google AI Studio؛ أدخله داخل Supabase فقط |
-| `ALLOWED_ORIGINS` | نعم للمتصفح | أصل Replit للمعاينة وأصل النشر، مفصولان بفاصلة |
-| `GEMINI_MODEL` | لا | الافتراضي `gemini-3.8-flash` |
-
-أدخل الأصل فقط مثل `https://example.replit.app`، لا مسار صفحة ولا `/` أخير.
-أضف أصل المعاينة الفعلي أيضًا إذا كان ثابتًا لديك. لا تستخدم `*`؛ CORS ليس
-بديلًا عن المصادقة.
-
-### قاعدة البيانات
+## 2. إعداد Supabase
 
 `supabase/schema.sql` هو المخطط الأساسي الموجود في الأرشيف. أضيف ملف تكميلي
 اختياري `supabase/migrations/20261025000000_social_features.sql` لجداول القصص
@@ -128,18 +114,6 @@ Replit لا تنفذ ملفات SQL تلقائيًا؛ راجع الترحيلا
 
 1. قارن `supabase/config.toml` ومجلد `supabase/functions/` مع المستودع الأصلي.
 2. تحقق من اسم مشروع Supabase في لوحة التحكم قبل ربط CLI.
-3. انشر `gemini-chat` بعد إضافة الأسرار.
-4. الدالة `ai-assistant` القديمة صارت تتطلب جلسة مستخدم أيضًا، لكنها تحافظ على
-   رد النجاح `{ reply }` لعملائها السابقين. ستتوقف أي استدعاءات مجهولة بعد
-   حمايتها؛ تحقق من مستهلكيها قبل النشر، أو أوقفها إذا لم تعد مستخدمة.
-
-أوامر CLI، من جذر المستودع الأصلي بعد التحقق من المشروع:
-
-```sh
-supabase login
-supabase link --project-ref <PROJECT_REF>
-supabase functions deploy gemini-chat
-```
 
 لا تنفّذ ترحيل قاعدة البيانات ضمن خطوات نشر الدوال. ملف الترحيل اختياري ولم
 يُطبّق على قاعدة حية.
@@ -151,34 +125,23 @@ supabase functions deploy gemini-chat
 ```sh
 pnpm --filter @workspace/aani-social run typecheck
 pnpm --filter @workspace/aani-social run typecheck:edge
-pnpm --filter @workspace/aani-social run test:edge
 PORT=5173 BASE_PATH=/ pnpm --filter @workspace/aani-social run build
 ```
 
 شغّل معاينة `Aani Social` بعد إدخال إعدادات Supabase.
 إذا كانت مفاتيح Replit غير موجودة، لا يمكن تسجيل الدخول أو اختبار استدعاء
-الدالة؛ لا يعني ظهور صفحة الواجهة أن Gemini يعمل.
+الدالة.
 
 ## 5. تشخيص الطلب من المعاينة
 
-1. في أدوات المطور، تأكد أن طلب `POST .../functions/v1/gemini-chat` أُرسل.
-2. طابق `x-request-id` من الطلب مع سجل Edge Function.
-3. الترتيب المتوقع للسجلات:
-   `request_started` → `auth_check_started` → `auth_check_finished` →
-   `gemini_request_started` → `gemini_response_received` →
-   `request_succeeded`.
-4. `request_started` وحده يثبت وصول الطلب للدالة فقط، ولا يثبت استدعاء Gemini.
-5. `authState: invalid` يعني جلسة منتهية أو غائبة؛ `unavailable` يعني تعذر
-   اتصال الدالة بخدمة المصادقة.
-6. `gemini_request_started` دون `gemini_response_received` يشير إلى مهلة أو
-   انقطاع اتصال upstream.
-7. `gemini_response_received` ثم `gemini_json_parse_failed` أو
-   `gemini_empty_response` يحدد مشكلة تحليل الاستجابة.
-8. إذا سجلت الدالة `request_succeeded` ولم يظهر الرد، افحص حالة HTTP وجسم JSON
-   في المتصفح، ثم تأكد أن نسخة الواجهة المنشورة تستعمل العقد نفسه.
+في أدوات المطور، تأكد أن طلبات الدوال تُرسل وتطابق سجلات Edge Function.
 
-لا تسجل الرسائل أو مفاتيح الجلسة. إلغاء الطلب في المتصفح لا يضمن إلغاء عمل
-الخادم أو Gemini بعد استلام الطلب.
+لا تسجل الرسائل أو مفاتيح الجلسة.
+
+للتشغيل المحلي، أضف `http://localhost:5173) إلى `ALLOWED_ORIGINS) في بيئة
+Supabase المرحلية، إلى جانب أصول Replit التي ستختبرها.
+
+
 
 للتشغيل المحلي، أضف `http://localhost:5173` إلى `ALLOWED_ORIGINS` في بيئة
 Supabase المرحلية، إلى جانب أصول Replit التي ستختبرها.
