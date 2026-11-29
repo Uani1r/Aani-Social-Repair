@@ -1773,6 +1773,118 @@ $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
+-- 14j) المسار الثاني (الإغلاق) بمرجع نصي غير UUID: منحة اختبارية يملكها
+-- المسؤول المنفِّذ نفسه، فيغلقها بنجاح منظم — لا 22P02، وتُحدَّث revoked_at،
+-- ويُسجَّل التدقيق message_review_close بـtarget_id = NULL، دون نص الرسائل.
+-- المنحة بيانات اختبار تُزرع كـsuperuser (الميزة تبقى معطّلة للعميل).
+insert into public.aani_admin_message_review_grants
+  (id, admin_id, conversation_id, user_a, user_b, message_ref, legal_ref, reason, expires_at)
+values
+  ('d0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000002',
+   null, 'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+   'REF-CLOSE-2027', 'CASE-C1', 'سبب', now() + interval '24 hours')
+on conflict (id) do nothing;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+declare v jsonb;
+begin
+  begin
+    v := public.aani_admin_message_review_close('d0000000-0000-0000-0000-000000000002');
+  exception
+    when invalid_text_representation then
+      raise exception 'ASSERT: close cast a free-text message_ref to uuid (22P02)';
+  end;
+  if v is null or (v->>'ok')::boolean is not true then
+    raise exception 'ASSERT: the owner must close its grant with a structured success, got %', v;
+  end if;
+  if (v->>'grant_id') is distinct from 'd0000000-0000-0000-0000-000000000002' then
+    raise exception 'ASSERT: close returned the wrong grant id: %', v->>'grant_id';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+do $$
+begin
+  -- المنحة مغلقة (revoked_at) ومرجعها النصي محفوظ حرفياً.
+  if not exists (
+    select 1 from public.aani_admin_message_review_grants
+    where id = 'd0000000-0000-0000-0000-000000000002'
+      and revoked_at is not null
+  ) then
+    raise exception 'ASSERT: close must set revoked_at on the grant';
+  end if;
+  if (select message_ref from public.aani_admin_message_review_grants
+      where id = 'd0000000-0000-0000-0000-000000000002') is distinct from 'REF-CLOSE-2027' then
+    raise exception 'ASSERT: close must keep the text message_ref verbatim';
+  end if;
+
+  -- التدقيق: message_review_close بـtarget_id = NULL (لا تحويل قسري).
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'message_review_close' and target_id is null
+      and ref_id = 'CASE-C1' and ref_type = 'legal_ref'
+      and result = 'ok'
+  ) then
+    raise exception 'ASSERT: message_review_close must be audited with target_id null';
+  end if;
+
+  -- لا تسريب محتوى الرسالة في تدقيق الإغلاق ولا في سجل المراجعة.
+  if exists (
+    select 1 from public.aani_admin_audit_log
+    where (reason like '%رسالة تجريبية%' or ref_id like '%رسالة تجريبية%')
+  ) then
+    raise exception 'ASSERT: message text leaked into the audit log on close';
+  end if;
+  if exists (
+    select 1 from public.aani_admin_message_review_log
+    where message_ref like '%رسالة تجريبية%' or legal_ref like '%رسالة تجريبية%'
+  ) then
+    raise exception 'ASSERT: message text leaked into the review log on close';
+  end if;
+end
+$$;
+
+-- 14k) الميزة ما زالت معطّلة بعد الإغلاق: لا فتح محتوى ولا إنشاء منحة عبر
+-- RPC، والمنح الموجودة هي بيانات الاختبار المزروعة فقط.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+declare v jsonb;
+begin
+  v := public.aani_admin_message_review_open(
+    'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+    'REF-CLOSE-2027', 'CASE-C2', 'سبب', 24);
+  if (v->>'ok')::boolean then
+    raise exception 'ASSERT: message review open is no longer disabled after close';
+  end if;
+  if not (v ? 'error') then
+    raise exception 'ASSERT: the disabled response must carry a structured error';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+do $$
+declare v_grants int;
+begin
+  select count(*) into v_grants from public.aani_admin_message_review_grants;
+  if v_grants <> 2 then
+    raise exception 'ASSERT: only the two test grants must exist, found %', v_grants;
+  end if;
+  if exists (
+    select 1 from public.aani_admin_message_review_grants
+    where legal_ref in ('CASE-C2', 'CASE-U1', 'CASE-U2', 'CASE-U3', 'CASE-U4')
+  ) then
+    raise exception 'ASSERT: the open RPC created a review grant while disabled';
+  end if;
+end
+$$;
+
 -- 11) إعادة تطبيق الترحيل idempotent (لا خطأ)
 -- (يُشغَّل من CI بإعادة تطبيق الملف؛ هنا نتحقق فقط من بقاء الجداول سليمة.)
 do $$
