@@ -56,7 +56,26 @@ create table if not exists public.profiles (
 );
 
 alter table public.profiles enable row level security;
-grant select on public.profiles to authenticated;
+
+-- صلاحيات إنتاجية واسعة قبل الترحيل: يثبت الاختبار أن الترحيل يسحب UPDATE
+-- على مستوى الجدول من anon وauthenticated، ثم يمنح أعمدة محددة لـauthenticated.
+grant select, insert, update, delete on public.profiles to anon, authenticated;
+
+drop policy if exists profiles_panel_read on public.profiles;
+create policy profiles_panel_read on public.profiles
+  for select to authenticated using (true);
+
+drop policy if exists profiles_panel_insert on public.profiles;
+create policy profiles_panel_insert on public.profiles
+  for insert to authenticated with check (id = (select auth.uid()));
+
+drop policy if exists profiles_panel_update on public.profiles;
+create policy profiles_panel_update on public.profiles
+  for update to authenticated
+  using (id = (select auth.uid()))
+  with check (id = (select auth.uid()));
+
+alter table public.profiles enable row level security;
 
 -- الحسابات المعتمدة (مالي/إداري مجتمعي/رسمي) + مستخدم عادي + حساب هدف للاختبارات.
 -- النطاقات تُفرض من الترحيل عبر البريد: المالي والرسمي والإداري، وأي بريد آخر

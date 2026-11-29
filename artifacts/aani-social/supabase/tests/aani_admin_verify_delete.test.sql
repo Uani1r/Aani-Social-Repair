@@ -320,4 +320,108 @@ begin
 end
 $$;
 
+-- ——— 8) صرامة الصلاحيات بعد الترحيل (anon) ———
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000004', true);
+set local role anon;
+
+do $$
+declare v_denied boolean := false;
+begin
+  begin
+    update public.profiles set username = 'anon_change'
+     where id = 'a0000000-0000-0000-0000-000000000004';
+  exception when insufficient_privilege then
+    v_denied := true;
+  end;
+  if not v_denied then
+    raise exception 'anon must not update any column of profiles after the migration';
+  end if;
+end
+$$;
+reset role;
+
+-- ——— 9) authenticated: is_verified ممنوع، والحارس يرفض الإدخال بـtrue ———
+insert into auth.users (id, email) values
+  ('a0000000-0000-0000-0000-000000000009', 'client.probe@example.com')
+on conflict (id) do nothing;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000009', true);
+
+do $$
+declare v_insert_true_denied boolean := false;
+        v_insert_false_ok boolean := false;
+begin
+  -- الحارس: إدخال بقيمة true يُرفض رغم أن INSERT ممنوح للعميل.
+  begin
+    insert into public.profiles (id, username, is_verified)
+    values ('a0000000-0000-0000-0000-000000000009', 'client_probe_true', true);
+  exception when insufficient_privilege then
+    v_insert_true_denied := true;
+  end;
+  if not v_insert_true_denied then
+    raise exception 'the guard must reject a client insert with is_verified = true';
+  end if;
+
+  -- الإدخال العادي يمرّ: يثبت أن الرفض من الحارس لا من غياب INSERT.
+  begin
+    insert into public.profiles (id, username, is_verified)
+    values ('a0000000-0000-0000-0000-000000000009', 'client_probe_plain', false);
+    v_insert_false_ok := true;
+  exception when others then
+    raise exception 'a client insert with is_verified = false must be allowed: %', sqlerrm;
+  end;
+  if not v_insert_false_ok then
+    raise exception 'client insert with is_verified = false must succeed';
+  end if;
+end
+$$;
+
+reset role;
+
+-- ——— 10) authenticated: is_verified ممنوع والأعمدة المسموحة تعمل ———
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000004', true);
+set local role authenticated;
+
+do $$
+declare v_verified_denied boolean := false;
+        v_allowed_update boolean := false;
+begin
+  begin
+    update public.profiles set is_verified = true
+     where id = 'a0000000-0000-0000-0000-000000000004';
+  exception when insufficient_privilege then
+    v_verified_denied := true;
+  end;
+  if not v_verified_denied then
+    raise exception 'authenticated must not update is_verified directly';
+  end if;
+
+  begin
+    update public.profiles set bio = 'نبذة مسموحة'
+     where id = 'a0000000-0000-0000-0000-000000000004';
+    v_allowed_update := true;
+  exception when others then
+    v_allowed_update := false;
+  end;
+  if not v_allowed_update then
+    raise exception 'authenticated must keep UPDATE on the allowed profile columns';
+  end if;
+end
+$$;
+reset role;
+
+do $$
+begin
+  if not exists (
+    select 1 from public.profiles
+     where id = 'a0000000-0000-0000-0000-000000000004'
+       and bio = 'نبذة مسموحة'
+       and not is_verified
+  ) then
+    raise exception 'the allowed column update must persist and is_verified stay false';
+  end if;
+end
+$$;
+
 rollback;

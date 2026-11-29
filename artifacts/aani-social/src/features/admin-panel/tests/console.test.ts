@@ -665,8 +665,39 @@ test('الترحيل 20271201000005: عمود توثيق محمي وRPC للتو
   // العمود: موجود افتراضياً false ولا يقبل NULL.
   assert.match(sql, /add column if not exists is_verified boolean not null default false/);
   // لا كتابة من العميل: منح قراءة فقط + سحب التحديث + حارس.
+  // لا كتابة من العميل، بالاستراتيجية الحالية:
+  //   1) سحب UPDATE على مستوى الجدول من anon وauthenticated معاً،
+  //   2) إعادة منح UPDATE للأعمدة المسموحة لـauthenticated وحدها،
+  //   3) سحب الأعمدة المحمية، و4) حارس trigger يعكس دور المستدعي.
   assert.match(sql, /grant select \(is_verified\) on table public\.profiles to authenticated/);
-  assert.match(sql, /revoke update \(is_verified\) on table public\.profiles from authenticated, anon/);
+  assert.equal(
+    (sql.match(/revoke update on table public\.profiles from anon, authenticated/g) ?? []).length,
+    1,
+    'سحب UPDATE على مستوى الجدول من anon وauthenticated',
+  );
+  assert.match(sql, /grant update \(%s\) on public\.profiles to authenticated/);
+  assert.match(
+    sql,
+    /attname not in \('is_verified', 'is_deactivated', 'id', 'created_at', 'updated_at'\)/,
+    'الأعمدة المحمية مستثناة من منح التحديث',
+  );
+  assert.match(
+    sql,
+    /revoke update \(is_verified, is_deactivated, id, created_at, updated_at\)\s+on table public\.profiles from anon, authenticated/,
+  );
+  // anon لا يُمنح UPDATE على أي عمود.
+  assert.doesNotMatch(sql, /grant update[\s\S]{0,120}?to anon/, 'لا منح UPDATE لـanon');
+  // الحارس SECURITY INVOKER: يعكس دور المستدعي لا مالك الدالة.
+  assert.match(
+    sql,
+    /create or replace function public\.aani_guard_verified_flag\(\)[\s\S]*?security invoker/,
+  );
+  const guardBlock = sql.slice(
+    sql.indexOf('function public.aani_guard_verified_flag()'),
+    sql.indexOf('revoke all on function public.aani_guard_verified_flag'),
+  );
+  assert.ok(guardBlock.length > 0, 'كتلة الحارس موجودة');
+  assert.doesNotMatch(guardBlock, /security definer/, 'الحارس يجب ألا يكون SECURITY DEFINER');
   assert.match(sql, /create trigger aani_guard_verified_flag/);
   // إجراءا التوثيق يتحققان من admin.users.manage والسبب ويحميان الحسابات المحمية.
   assert.match(sql, /create or replace function public\.aani_admin_verify_user\(p_user_id uuid, p_reason text\)/);
