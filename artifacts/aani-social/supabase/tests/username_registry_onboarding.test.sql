@@ -11,6 +11,12 @@
 -- وaani_complete_onboarding تنجح من دور authenticated، وبيانات الموافقة ووقت
 -- الإكمال لا تُزوَّر بتحديث مباشر.
 --
+-- والقسم 7ج يختبر الترحيل التصحيحي 20271202000000 على حالة الإنتاج المفحوصة:
+-- حارس definer وUPDATE على مستوى الجدول لـanon وauthenticated. يُثبت أن الترحيل
+-- يحوّل التعريف إلى invoker وحده، دون أي تغيير في المنح أو RLS أو السياسات،
+-- وأن anon لا يصل إلى الصف بلا سياسة، وأن الحارس يرفضه إذا وصل، وأن الاختبار
+-- يعيد المنح والسياسات إلى ما كانتا عليه.
+--
 -- ما لا يثبته: تزامن اتصالين حقيقيين (الحسم هو القيد الفريد على
 -- lower(username) والمطالبة داخل معاملة واحدة)، ولا سلوك Edge Functions.
 
@@ -510,6 +516,314 @@ begin
      or has_column_privilege('authenticated', 'public.profiles', 'terms_accepted_at', 'UPDATE')
      or has_column_privilege('authenticated', 'public.profiles', 'terms_version', 'UPDATE') then
     raise exception 'ASSERT: the temporary consent-column grant must be revoked';
+  end if;
+end $$;
+
+-- =====================================================================
+-- 7ج) الإصلاح التصحيحي 20271202000000 على حالة الإنتاج الفعلية:
+--     الحارس definer، وUPDATE على مستوى الجدول لـanon وauthenticated.
+-- =====================================================================
+-- يثبت أن الترحيل التصحيحي يحوّل التعريف إلى invoker ويمنع التزوير، وأنه لا
+-- يمس أي منح أو RLS أو سياسة، وأن الاختبار يعيد الحالة إلى ما كانت عليه.
+
+create or replace temp view aani_profiles_state as
+select jsonb_build_object(
+  'table_anon', has_table_privilege('anon', 'public.profiles', 'UPDATE'),
+  'table_authenticated', has_table_privilege('authenticated', 'public.profiles', 'UPDATE'),
+  'columns_anon', (
+    select coalesce(jsonb_agg(a.attname order by a.attname), '[]'::jsonb)
+    from pg_attribute a
+    where a.attrelid = 'public.profiles'::regclass
+      and a.attnum > 0
+      and not a.attisdropped
+      and has_column_privilege('anon', 'public.profiles', a.attname::text, 'UPDATE')
+  ),
+  'columns_authenticated', (
+    select coalesce(jsonb_agg(a.attname order by a.attname), '[]'::jsonb)
+    from pg_attribute a
+    where a.attrelid = 'public.profiles'::regclass
+      and a.attnum > 0
+      and not a.attisdropped
+      and has_column_privilege('authenticated', 'public.profiles', a.attname::text, 'UPDATE')
+  ),
+  'policies', (
+    select coalesce(
+      jsonb_agg(p.policyname || ':' || p.cmd || ':' || array_to_string(p.roles, ',')
+                order by p.policyname),
+      '[]'::jsonb)
+    from pg_policies p
+    where p.schemaname = 'public' and p.tablename = 'profiles'
+  )
+) as state;
+
+create temp table if not exists aani_profiles_state_log (
+  label text primary key,
+  state jsonb not null
+);
+
+insert into aani_profiles_state_log values ('initial', (select state from aani_profiles_state))
+on conflict (label) do update set state = excluded.state;
+
+-- منح الإنتاج: UPDATE على الجدول نفسه، لا على أعمدة فقط.
+grant update on table public.profiles to anon, authenticated;
+
+-- تعريف الإنتاج قبل الإصلاح: definer، فشرط current_user لا يتحقق أبداً.
+create or replace function public.aani_profiles_onboarding_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if current_user in ('anon', 'authenticated') then
+    if new.onboarding_completed_at is distinct from old.onboarding_completed_at then
+      raise exception 'onboarding_completed_at changes only through aani_complete_onboarding'
+        using errcode = '42501';
+    end if;
+    if new.terms_accepted_at is distinct from old.terms_accepted_at
+       or new.terms_version is distinct from old.terms_version then
+      raise exception 'the consent record changes only through aani_complete_onboarding'
+        using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+insert into aani_profiles_state_log values ('baseline', (select state from aani_profiles_state))
+on conflict (label) do update set state = excluded.state;
+
+do $$
+begin
+  if (select p.prosecdef from pg_proc p
+      where p.oid = 'public.aani_profiles_onboarding_guard()'::regprocedure) is not true then
+    raise exception 'ASSERT: the production definer guard must be simulated before the fix';
+  end if;
+end $$;
+
+-- الترحيل التصحيحي نفسه، مرتين: الأولى تصلح، والثانية تثبت idempotency.
+\i artifacts/aani-social/supabase/migrations/20271202000000_fix_onboarding_guard_security_context.sql
+\i artifacts/aani-social/supabase/migrations/20271202000000_fix_onboarding_guard_security_context.sql
+
+insert into aani_profiles_state_log values ('fixed', (select state from aani_profiles_state))
+on conflict (label) do update set state = excluded.state;
+
+do $$
+declare
+  v_baseline jsonb;
+  v_fixed jsonb;
+  v_args text;
+  v_rettype text;
+begin
+  select state into v_baseline from aani_profiles_state_log where label = 'baseline';
+  select state into v_fixed from aani_profiles_state_log where label = 'fixed';
+
+  if (select p.prosecdef from pg_proc p
+      where p.oid = 'public.aani_profiles_onboarding_guard()'::regprocedure) then
+    raise exception 'ASSERT: the corrective migration must make the guard SECURITY INVOKER';
+  end if;
+
+  select pg_get_function_identity_arguments(p.oid), pg_get_function_result(p.oid)
+    into v_args, v_rettype
+  from pg_proc p
+  where p.oid = 'public.aani_profiles_onboarding_guard()'::regprocedure;
+
+  if v_args is distinct from '' then
+    raise exception 'ASSERT: the guard must stay argument-free (got %)', v_args;
+  end if;
+  if v_rettype is distinct from 'trigger' then
+    raise exception 'ASSERT: the guard must stay a trigger function (got %)', v_rettype;
+  end if;
+
+  if not exists (
+    select 1
+    from pg_proc p
+    cross join lateral unnest(p.proconfig) as cfg(value)
+    where p.oid = 'public.aani_profiles_onboarding_guard()'::regprocedure
+      and cfg.value = 'search_path='
+  ) then
+    raise exception 'ASSERT: the guard must keep an empty search_path';
+  end if;
+
+  if not exists (
+    select 1 from pg_trigger
+    where tgrelid = 'public.profiles'::regclass
+      and tgname = 'aani_profiles_onboarding_guard_trg'
+      and not tgisinternal
+      and (tgtype & 1) = 1
+      and (tgtype & 2) = 2
+      and (tgtype & 16) = 16
+  ) then
+    raise exception 'ASSERT: the guard must stay a BEFORE UPDATE ROW trigger';
+  end if;
+
+  if v_fixed is distinct from v_baseline then
+    raise exception 'ASSERT: the corrective migration must not change grants or policies (% vs %)',
+      v_baseline, v_fixed;
+  end if;
+
+  if (select p.prosrc from pg_proc p
+      where p.oid = 'public.aani_profiles_onboarding_guard()'::regprocedure)
+     not like '%current_user in (''anon'', ''authenticated'')%' then
+    raise exception 'ASSERT: the guard must keep checking both client roles';
+  end if;
+end $$;
+
+-- (أ) الإكمال من دور العميل ينجح رغم منح الجدول الكامل: الدالة definer.
+insert into auth.users (id, email) values
+  ('66666666-6666-6666-6666-666666666666', 'e@example.com')
+on conflict (id) do nothing;
+
+select set_config('request.jwt.claim.sub', '66666666-6666-6666-6666-666666666666', false);
+set role authenticated;
+
+do $$
+declare
+  account_e constant uuid := '66666666-6666-6666-6666-666666666666';
+  guard_call constant text := 'aani_complete_onboarding';
+  v_column text;
+  v_message text;
+  v_rejected boolean;
+begin
+  if public.aani_complete_onboarding(
+       'e1', 'Account E', date '1992-03-04', 'female', 'aani-terms-2026-11') <> 'e1' then
+    raise exception 'ASSERT: an authenticated completion must succeed with table-level UPDATE';
+  end if;
+
+  -- (ب) أعمدة الموافقة الثلاثة تُرفض من الحارس، لا من غياب المنح.
+  foreach v_column in array array[
+    'onboarding_completed_at', 'terms_accepted_at', 'terms_version'
+  ] loop
+    v_rejected := false;
+    v_message := null;
+    begin
+      update public.profiles
+      set onboarding_completed_at =
+            case when v_column = 'onboarding_completed_at'
+                 then now() + interval '3 days' else onboarding_completed_at end,
+          terms_accepted_at =
+            case when v_column = 'terms_accepted_at'
+                 then now() + interval '4 days' else terms_accepted_at end,
+          terms_version =
+            case when v_column = 'terms_version'
+                 then 'forged-with-grant' else terms_version end
+      where id = account_e;
+    exception
+      when insufficient_privilege then
+        v_rejected := true;
+        get stacked diagnostics v_message = message_text;
+    end;
+
+    if not v_rejected then
+      raise exception 'ASSERT: the guard must refuse % even with table-level UPDATE', v_column;
+    end if;
+    if v_message is null or strpos(v_message, guard_call) = 0 then
+      raise exception 'ASSERT: % must fail in the guard, not in the grants (got %)',
+        v_column, v_message;
+    end if;
+  end loop;
+
+  -- (ج) تحديث حقول الملف العادية يبقى مسموحاً.
+  update public.profiles set full_name = 'Account E confirmed' where id = account_e;
+end $$;
+
+reset role;
+
+-- (د) anon: بلا سياسة تصل إليه لا صف، فلا يصل إلى المشغّل ولا يتغير شيء.
+--     (بلا WHERE: لا يحتاج SELECT على أي عمود، والمنع هنا من RLS لا من المنح.)
+select set_config('request.jwt.claim.sub', '', false);
+set role anon;
+
+do $$
+declare
+  v_rows integer := -1;
+  v_denied boolean := false;
+begin
+  begin
+    update public.profiles set terms_version = 'forged-anon';
+    get diagnostics v_rows = row_count;
+  exception
+    when insufficient_privilege then
+      v_denied := true;
+  end;
+
+  if not v_denied and v_rows <> 0 then
+    raise exception 'ASSERT: anon must not change a profile row without a policy (got %)', v_rows;
+  end if;
+end $$;
+
+reset role;
+
+-- (هـ) سياسة اختبار مؤقتة في قاعدة الاختبار وحدها حتى يصل تحديث anon إلى
+--      المشغّل؛ تُحذف فوراً، ويُثبت في النهاية أن السياسات عادت كما كانت.
+drop policy if exists aani_test_anon_profiles_update on public.profiles;
+create policy aani_test_anon_profiles_update on public.profiles
+  for update to anon using (true) with check (true);
+
+set role anon;
+
+do $$
+declare
+  v_rejected boolean := false;
+  v_message text;
+begin
+  begin
+    update public.profiles set terms_version = 'forged-anon';
+  exception
+    when insufficient_privilege then
+      v_rejected := true;
+      get stacked diagnostics v_message = message_text;
+  end;
+
+  if not v_rejected then
+    raise exception 'ASSERT: the guard must refuse a direct write from anon';
+  end if;
+  if v_message is null or strpos(v_message, 'aani_complete_onboarding') = 0 then
+    raise exception 'ASSERT: the anon refusal must come from the guard (got %)', v_message;
+  end if;
+end $$;
+
+reset role;
+
+drop policy if exists aani_test_anon_profiles_update on public.profiles;
+
+-- (و) إعادة الحالة: لا منح جدولي مؤقت، ولا سياسة اختبار.
+revoke update on table public.profiles from anon, authenticated;
+
+insert into aani_profiles_state_log values ('final', (select state from aani_profiles_state))
+on conflict (label) do update set state = excluded.state;
+
+do $$
+declare
+  account_e constant uuid := '66666666-6666-6666-6666-666666666666';
+  v_initial jsonb;
+  v_final jsonb;
+  v_completed timestamptz;
+  v_consented timestamptz;
+  v_version text;
+  v_full_name text;
+begin
+  select state into v_initial from aani_profiles_state_log where label = 'initial';
+  select state into v_final from aani_profiles_state_log where label = 'final';
+
+  if v_final is distinct from v_initial then
+    raise exception 'ASSERT: the test must restore grants and policies (% vs %)',
+      v_initial, v_final;
+  end if;
+
+  select onboarding_completed_at, terms_accepted_at, terms_version, full_name
+    into v_completed, v_consented, v_version, v_full_name
+  from public.profiles
+  where id = account_e;
+
+  if v_completed is null or v_consented is null then
+    raise exception 'ASSERT: the completion must record the consent and onboarding times';
+  end if;
+  if v_version is distinct from 'aani-terms-2026-11' then
+    raise exception 'ASSERT: no direct write may forge the consent version (got %)', v_version;
+  end if;
+  if v_full_name is distinct from 'Account E confirmed' then
+    raise exception 'ASSERT: a normal profile update must persist';
   end if;
 end $$;
 

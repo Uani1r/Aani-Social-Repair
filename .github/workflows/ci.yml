@@ -1450,6 +1450,13 @@ jobs:
       - name: Re-apply the migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270314000000_profile_onboarding_and_username_registry.sql
 
+      # الإصلاح التصحيحي لسياق أمان الحارس: ترحيل جديد لاحق، لا تعديل للملف المسجّل.
+      - name: Apply the onboarding guard security-context fix
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271202000000_fix_onboarding_guard_security_context.sql
+
+      - name: Re-apply the security-context fix (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271202000000_fix_onboarding_guard_security_context.sql
+
       - name: Test username rules, registry, claims, RLS and onboarding
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/username_registry_onboarding.test.sql
 
