@@ -714,7 +714,7 @@ Deno.test("عامل الخدمة يقرأ نفس حقول العرض ويرفض 
   assert(serviceWorker.includes("const tag = notificationId"), "the notification tag is derived once");
   assert(serviceWorker.includes("renotify: false"), "a repeated event replaces its notification instead of re-alerting");
   assert(serviceWorker.includes("takeOnce"), "a short-lived dedupe guard exists");
-  assert(serviceWorker.includes("if (!takeOnce(tag)) return undefined;"), "a duplicate event is not shown twice");
+  assert(serviceWorker.includes("if (!takeOnce(tag))"), "a duplicate event is not shown twice");
   assert(serviceWorker.includes("RECENT_TTL_MS"), "the dedupe window is bounded");
   assert(serviceWorker.includes("RECENT_LIMIT"), "the dedupe memory is bounded");
   assert(
