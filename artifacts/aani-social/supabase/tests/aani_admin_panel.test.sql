@@ -164,23 +164,57 @@ reset role;
 
 -- 5a) شروط مسبقة للتعديل: الصلاحية ممنوحة والمشغّلات موجودة، فالمنع من الحارس.
 do $$
+declare missing text;
 begin
   if not has_table_privilege('authenticated', 'public.posts', 'update')
     or not has_table_privilege('authenticated', 'public.messages', 'update')
     or not has_table_privilege('authenticated', 'public.comments', 'update') then
     raise exception 'ASSERT: harness must grant UPDATE so the guard is what blocks';
   end if;
-  if not exists (select 1 from pg_trigger where tgname = 'aani_block_suspended_post_insert' and not tgisinternal)
-    or not exists (select 1 from pg_trigger where tgname = 'aani_block_suspended_post_update' and not tgisinternal) then
-    raise exception 'ASSERT: post INSERT/UPDATE guards missing';
-  end if;
-  if not exists (select 1 from pg_trigger where tgname = 'aani_block_suspended_message_insert' and not tgisinternal)
-    or not exists (select 1 from pg_trigger where tgname = 'aani_block_suspended_message_update' and not tgisinternal) then
-    raise exception 'ASSERT: message INSERT/UPDATE guards missing';
-  end if;
-  if not exists (select 1 from pg_trigger where tgname = 'aani_block_suspended_comment_insert' and not tgisinternal)
-    or not exists (select 1 from pg_trigger where tgname = 'aani_block_suspended_comment_update' and not tgisinternal) then
-    raise exception 'ASSERT: comment INSERT/UPDATE guards missing';
+
+  -- كل مشغّل في مصفوفة الحماية يجب أن يكون موجوداً فعلاً.
+  select string_agg(expected.name, ', ')
+    into missing
+  from (values
+    ('aani_block_suspended_posts_insert'),
+    ('aani_block_suspended_posts_update'),
+    ('aani_block_suspended_messages_insert'),
+    ('aani_block_suspended_messages_update'),
+    ('aani_block_suspended_comments_insert'),
+    ('aani_block_suspended_comments_update'),
+    ('aani_block_suspended_stories_insert'),
+    ('aani_block_suspended_stories_update'),
+    ('aani_block_suspended_story_views_insert'),
+    ('aani_block_suspended_story_views_update'),
+    ('aani_block_suspended_story_likes_insert'),
+    ('aani_block_suspended_story_likes_delete'),
+    ('aani_block_suspended_story_mentions_insert'),
+    ('aani_block_suspended_story_mentions_delete'),
+    ('aani_block_suspended_likes_insert'),
+    ('aani_block_suspended_likes_delete'),
+    ('aani_block_suspended_comment_likes_insert'),
+    ('aani_block_suspended_comment_likes_delete'),
+    ('aani_block_suspended_comment_dislikes_insert'),
+    ('aani_block_suspended_comment_dislikes_delete'),
+    ('aani_block_suspended_reposts_insert'),
+    ('aani_block_suspended_reposts_delete'),
+    ('aani_block_suspended_post_shares_insert'),
+    ('aani_block_suspended_follows_insert'),
+    ('aani_block_suspended_follows_update'),
+    ('aani_block_suspended_follows_delete'),
+    ('aani_block_suspended_follow_requests_insert'),
+    ('aani_block_suspended_follow_requests_update'),
+    ('aani_block_suspended_follow_requests_delete'),
+    ('aani_block_suspended_bookmarks_insert'),
+    ('aani_block_suspended_bookmarks_delete'),
+    ('aani_block_suspended_profile_highlights_insert')
+  ) as expected(name)
+  where not exists (
+    select 1 from pg_trigger
+    where tgname = expected.name and not tgisinternal
+  );
+  if missing is not null then
+    raise exception 'ASSERT: suspension guards missing: %', missing;
   end if;
 end
 $$;
