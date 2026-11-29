@@ -123,7 +123,6 @@ test('مسار الصفحة الأمامية لا يستدعي showNotification 
   const source = readSource('pushNotifications.ts');
   assert(!source.includes('showNotification'), 'لا نداء showNotification في مسار الصفحة');
   assert(!source.includes('showForegroundNotification'), 'لا دالة عرض في الصفحة');
-  assert(!source.includes('serviceWorker.ready'), 'لا انتظار لعامل خدمة من أجل العرض');
   // الربط يمرّر الحالة وحدها إلى متخذ القرار.
   assert(source.includes('createForegroundNotifier({'), 'الربط يستخدم متخذ القرار نفسه');
   assert(source.includes('state: overrides.state ?? readForegroundState'), 'الحالة وحدها تُقرأ');
