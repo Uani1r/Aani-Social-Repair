@@ -246,15 +246,6 @@ async function normalizePickedImage(file: File): Promise<File> {
   }
 }
 
-function VerifiedBadge() {
-  return (
-    <svg className="h-5 w-5 shrink-0 text-[#1D9BF0]" viewBox="0 0 24 24" aria-label="حساب موثّق" role="img">
-      <path fill="currentColor" d="M12 1.6 15.1 3l3.3-.3 1.1 3.1 2.7 1.8-.9 3.2.9 3.2-2.7 1.8-1.1 3.1-3.3-.3-3.1 1.4-3.1-1.4-3.3.3-1.1-3.1-2.7-1.8.9-3.2-.9-3.2 2.7-1.8 1.1-3.1 3.3.3L12 1.6Z" />
-      <path d="m7.3 12.2 3 3 6.5-6.5" fill="none" stroke="white" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
-    </svg>
-  );
-}
-
 // ضغط مطوّل على صورة الملف الشخصي: مدة الضغط، وعتبة الحركة (بكسل) التي تُلغيه.
 const AVATAR_LONG_PRESS_MS = 480;
 const AVATAR_PRESS_MOVE_TOLERANCE = 10;
@@ -3270,7 +3261,6 @@ export default function ProfilePage({
           </div>
           <div className="flex items-center gap-1 pb-2">
             <h1 className="text-xl font-black text-white">{displayName(person)}</h1>
-            <VerifiedBadge />
           </div>
         </div>
       </div>
