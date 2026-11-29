@@ -187,3 +187,180 @@ create table if not exists public.profile_highlight_collections (
 );
 grant select, insert, update, delete on public.profile_highlight_collections to authenticated;
 grant select, insert, update, delete on public.profile_highlight_collections to service_role;
+
+
+-- =====================================================================
+-- مشغّلات profiles الفعلية (محاكاة 20270314000000 بأمانة)
+-- =====================================================================
+-- تُطبَّق مع الـharness قبل الترحيل 20271201000005، فيمرّ اختبار الحذف على
+-- مسار الإنتاج نفسه: حارس الاسم، مزامنة سجل الأسماء، وحارس الموافقة.
+
+alter table public.profiles
+  add column if not exists onboarding_completed_at timestamptz,
+  add column if not exists terms_accepted_at timestamptz,
+  add column if not exists terms_version text;
+
+create table if not exists public.username_registry (
+  username text primary key,
+  state text not null default 'available',
+  user_id uuid references auth.users (id) on delete cascade,
+  reason text,
+  actor_id uuid,
+  actor_kind text not null default 'system',
+  reserved_until timestamptz,
+  updated_at timestamptz not null default now()
+);
+
+-- كما في الإنتاج: مطالبة واحدة لكل مستخدم.
+create unique index if not exists username_registry_one_claim_per_user_idx
+  on public.username_registry (user_id) where state = 'claimed';
+
+create table if not exists public.username_registry_audit (
+  id bigint generated always as identity primary key,
+  username text not null,
+  previous_state text,
+  new_state text not null,
+  previous_user_id uuid,
+  new_user_id uuid,
+  reason text,
+  actor_id uuid,
+  actor_kind text not null default 'system',
+  created_at timestamptz not null default now()
+);
+
+create or replace function public.aani_normalize_username(p_username text)
+returns text
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  v text := lower(btrim(coalesce(p_username, '')));
+begin
+  if v ~ '^[a-z0-9_.]{1,32}$' then
+    return v;
+  end if;
+  return null;
+end;
+$$;
+
+create or replace function public.aani_profiles_username_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  candidate text := public.aani_normalize_username(new.username);
+  registry public.username_registry%rowtype;
+begin
+  if new.username is null then
+    return new;
+  end if;
+  if candidate is null then
+    raise exception 'invalid_username' using errcode = '22023';
+  end if;
+  new.username := candidate;
+  if tg_op = 'UPDATE' and old.username is not distinct from new.username then
+    return new;
+  end if;
+  select * into registry from public.username_registry where username = candidate;
+  if found then
+    if registry.state = 'blocked' then
+      raise exception 'username blocked' using errcode = '42501';
+    end if;
+    if registry.state = 'reserved'
+       and (registry.reserved_until is null or registry.reserved_until > now()) then
+      raise exception 'username reserved' using errcode = '42501';
+    end if;
+    if registry.state = 'claimed'
+       and registry.user_id is not null
+       and registry.user_id <> new.id then
+      raise exception 'username already claimed' using errcode = '23505';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+create or replace function public.aani_profiles_username_sync()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  previous_name text;
+begin
+  if tg_op = 'UPDATE' then
+    previous_name := public.aani_normalize_username(old.username);
+  end if;
+
+  if previous_name is not null and previous_name <> new.username then
+    update public.username_registry
+       set state = 'available', user_id = null, reserved_until = null, updated_at = now()
+     where username = previous_name and state = 'claimed' and user_id = new.id;
+    if found then
+      insert into public.username_registry_audit
+        (username, previous_state, new_state, previous_user_id, actor_id, actor_kind, reason)
+      values
+        (previous_name, 'claimed', 'available', new.id, new.id, 'system', 'username released by rename');
+    end if;
+  end if;
+
+  insert into public.username_registry (username, state, user_id, actor_id, actor_kind, reason)
+  values (new.username, 'claimed', new.id, new.id, 'system', 'username claimed')
+  on conflict (username) do update
+    set state = 'claimed', user_id = excluded.user_id, reserved_until = null, updated_at = now();
+
+  insert into public.username_registry_audit
+    (username, previous_state, new_state, new_user_id, actor_id, actor_kind, reason)
+  select new.username, null, 'claimed', new.id, new.id, 'system', 'username claimed'
+  where not exists (
+    select 1 from public.username_registry_audit as audit
+    where audit.username = new.username
+      and audit.new_state = 'claimed'
+      and audit.new_user_id = new.id
+  );
+
+  return null;
+end;
+$$;
+
+-- حارس الموافقة: يُحاكى كما هو في الإنتاج (definer؛ فحصه لا يتحقق — مسألة مسجّلة).
+create or replace function public.aani_profiles_onboarding_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if current_user in ('anon', 'authenticated') then
+    if new.onboarding_completed_at is distinct from old.onboarding_completed_at then
+      raise exception 'onboarding_completed_at changes only through aani_complete_onboarding'
+        using errcode = '42501';
+    end if;
+    if new.terms_accepted_at is distinct from old.terms_accepted_at
+       or new.terms_version is distinct from old.terms_version then
+      raise exception 'the consent record changes only through aani_complete_onboarding'
+        using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists aani_profiles_username_guard_trg on public.profiles;
+create trigger aani_profiles_username_guard_trg
+  before insert or update of username on public.profiles
+  for each row execute function public.aani_profiles_username_guard();
+
+drop trigger if exists aani_profiles_username_sync_trg on public.profiles;
+create trigger aani_profiles_username_sync_trg
+  after insert or update of username on public.profiles
+  for each row execute function public.aani_profiles_username_sync();
+
+drop trigger if exists aani_profiles_onboarding_guard_trg on public.profiles;
+create trigger aani_profiles_onboarding_guard_trg
+  before update on public.profiles
+  for each row execute function public.aani_profiles_onboarding_guard();
