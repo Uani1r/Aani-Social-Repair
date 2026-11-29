@@ -67,21 +67,18 @@ create table if not exists public.messages (
   content text not null,
   created_at timestamptz not null default now()
 );
-grant select, insert on public.messages to authenticated;
-
 insert into public.messages (id, sender_id, recipient_id, content, created_at) values
   ('b0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005', 'رسالة تجريبية 1', now() - interval '2 hours'),
   ('b0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000005', 'a0000000-0000-0000-0000-000000000004', 'رسالة تجريبية 2', now() - interval '1 hours')
 on conflict (id) do nothing;
 
--- جداول الاختبار الحساسة (لإثبات منع الحساب المعطّل خادمياً).
+-- جداول الاختبار الحساسة (لإثبات منع الحساب المعطّل خادمياً على INSERT وUPDATE).
 create table if not exists public.posts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null,
   content text not null default '',
   created_at timestamptz not null default now()
 );
-grant select, insert on public.posts to authenticated;
 
 create table if not exists public.comments (
   id uuid primary key default gen_random_uuid(),
@@ -90,4 +87,8 @@ create table if not exists public.comments (
   content text not null,
   created_at timestamptz not null default now()
 );
-grant select, insert on public.comments to authenticated;
+
+-- UPDATE ممنوحة لهذه الجداول: المنع يأتي من الحارس (trigger) لا من غياب الصلاحية.
+grant select, insert, update on public.posts to authenticated;
+grant select, insert, update on public.messages to authenticated;
+grant select, insert, update on public.comments to authenticated;

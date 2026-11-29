@@ -162,6 +162,66 @@ end
 $$;
 reset role;
 
+-- 5a) شروط مسبقة للتعديل: الصلاحية ممنوحة والمشغّلات موجودة، فالمنع من الحارس.
+do $$
+begin
+  if not has_table_privilege('authenticated', 'public.posts', 'update')
+    or not has_table_privilege('authenticated', 'public.messages', 'update')
+    or not has_table_privilege('authenticated', 'public.comments', 'update') then
+    raise exception 'ASSERT: harness must grant UPDATE so the guard is what blocks';
+  end if;
+  if not exists (select 1 from pg_trigger where tgname = 'aani_block_suspended_post_insert' and not tgisinternal)
+    or not exists (select 1 from pg_trigger where tgname = 'aani_block_suspended_post_update' and not tgisinternal) then
+    raise exception 'ASSERT: post INSERT/UPDATE guards missing';
+  end if;
+  if not exists (select 1 from pg_trigger where tgname = 'aani_block_suspended_message_insert' and not tgisinternal)
+    or not exists (select 1 from pg_trigger where tgname = 'aani_block_suspended_message_update' and not tgisinternal) then
+    raise exception 'ASSERT: message INSERT/UPDATE guards missing';
+  end if;
+  if not exists (select 1 from pg_trigger where tgname = 'aani_block_suspended_comment_insert' and not tgisinternal)
+    or not exists (select 1 from pg_trigger where tgname = 'aani_block_suspended_comment_update' and not tgisinternal) then
+    raise exception 'ASSERT: comment INSERT/UPDATE guards missing';
+  end if;
+end
+$$;
+
+-- صفوف أُنشئت قبل التعطيل ليُثبت الاختبار أنها لا تُعدّل أثناءه.
+insert into public.posts (id, user_id, content) values
+  ('e0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000004', 'منشور قبل التعطيل')
+on conflict (id) do nothing;
+insert into public.comments (id, user_id, content) values
+  ('e0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000004', 'تعليق قبل التعطيل')
+on conflict (id) do nothing;
+
+-- مسارا RPC (security definer) لاختبار التجاوز: الحارس يعمل داخل الدالة أيضاً،
+-- لأن auth.uid() يقرأ هوية المستدعي لا هوية مالك الدالة.
+create or replace function public.aani_test_insert_post_via_rpc(p_content text)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare v_id uuid;
+begin
+  insert into public.posts (user_id, content) values (auth.uid(), p_content) returning id into v_id;
+  return v_id;
+end;
+$$;
+grant execute on function public.aani_test_insert_post_via_rpc(text) to authenticated;
+
+create or replace function public.aani_test_update_post_via_rpc(p_id uuid, p_content text)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.posts set content = p_content where id = p_id;
+  return found;
+end;
+$$;
+grant execute on function public.aani_test_update_post_via_rpc(uuid, text) to authenticated;
+
 -- 5b) فرض التعطيل خادمياً: الحساب المعطّل ممنوع من العمليات الحساسة (posts/messages/comments)
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
@@ -189,6 +249,86 @@ begin
   exception
     when insufficient_privilege then null;
   end;
+  -- تعديل منشور موجود → مرفوض (42501)
+  begin
+    update public.posts set content = 'تعديل من قبل المعطّل'
+      where id = 'e0000000-0000-0000-0000-000000000001';
+    raise exception 'ASSERT: suspended user updated a post (should fail)';
+  exception
+    when insufficient_privilege then null;
+  end;
+  -- تعديل رسالة موجودة → مرفوض
+  begin
+    update public.messages set content = 'تعديل من قبل المعطّل'
+      where id = 'b0000000-0000-0000-0000-000000000001';
+    raise exception 'ASSERT: suspended user updated a message (should fail)';
+  exception
+    when insufficient_privilege then null;
+  end;
+  -- تعديل تعليق موجود → مرفوض
+  begin
+    update public.comments set content = 'تعديل من قبل المعطّل'
+      where id = 'e0000000-0000-0000-0000-000000000002';
+    raise exception 'ASSERT: suspended user updated a comment (should fail)';
+  exception
+    when insufficient_privilege then null;
+  end;
+  -- تجاوز عبر RPC: إدراج منشور من داخل دالة security definer → مرفوض
+  begin
+    perform public.aani_test_insert_post_via_rpc('x');
+    raise exception 'ASSERT: suspended user inserted a post via RPC (should fail)';
+  exception
+    when insufficient_privilege then null;
+  end;
+  -- تجاوز عبر RPC: تعديل منشور من داخل دالة security definer → مرفوض
+  begin
+    perform public.aani_test_update_post_via_rpc('e0000000-0000-0000-0000-000000000001', 'x');
+    raise exception 'ASSERT: suspended user updated a post via RPC (should fail)';
+  exception
+    when insufficient_privilege then null;
+  end;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 5b2) التحقق كـ superuser: محاولات التعديل من الحساب المعطّل لم تغيّر أي قيمة،
+-- ولم يُنشئ مسار RPC أي صف.
+do $$
+begin
+  if (select content from public.posts where id = 'e0000000-0000-0000-0000-000000000001')
+       is distinct from 'منشور قبل التعطيل' then
+    raise exception 'ASSERT: suspended update changed the post';
+  end if;
+  if (select content from public.messages where id = 'b0000000-0000-0000-0000-000000000001')
+       is distinct from 'رسالة تجريبية 1' then
+    raise exception 'ASSERT: suspended update changed the message';
+  end if;
+  if (select content from public.comments where id = 'e0000000-0000-0000-0000-000000000002')
+       is distinct from 'تعليق قبل التعطيل' then
+    raise exception 'ASSERT: suspended update changed the comment';
+  end if;
+  if exists (
+    select 1 from public.posts
+    where user_id = 'a0000000-0000-0000-0000-000000000004'
+      and content in ('x', 'تعديل من قبل المعطّل')
+  ) then
+    raise exception 'ASSERT: a blocked suspended write reached the post table';
+  end if;
+end
+$$;
+
+-- 5d) مستخدم غير معطّل لا يُمنع: المشغّل يخصّ المعطّل وحده.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm2', false);
+do $$
+begin
+  update public.messages set content = 'تعديل من مستخدم غير معطّل'
+    where id = 'b0000000-0000-0000-0000-000000000002';
+  if (select content from public.messages where id = 'b0000000-0000-0000-0000-000000000002')
+       is distinct from 'تعديل من مستخدم غير معطّل' then
+    raise exception 'ASSERT: non-suspended update was not persisted';
+  end if;
 end
 $$;
 reset role;
@@ -265,6 +405,27 @@ begin
   insert into public.comments (user_id, content) values ('a0000000-0000-0000-0000-000000000004', 'cmt-ok');
   if not exists (select 1 from public.comments where user_id = 'a0000000-0000-0000-0000-000000000004' and content = 'cmt-ok') then
     raise exception 'ASSERT: comment not persisted after reinstatement';
+  end if;
+  -- تعديل منشور موجود → مسموح، والقيمة الجديدة محفوظة فعلاً
+  update public.posts set content = 'منشور بعد إعادة التفعيل'
+    where id = 'e0000000-0000-0000-0000-000000000001';
+  if (select content from public.posts where id = 'e0000000-0000-0000-0000-000000000001')
+       is distinct from 'منشور بعد إعادة التفعيل' then
+    raise exception 'ASSERT: post update not persisted after reinstatement';
+  end if;
+  -- تعديل رسالة موجودة → مسموح، والقيمة الجديدة محفوظة فعلاً
+  update public.messages set content = 'رسالة بعد إعادة التفعيل'
+    where id = 'b0000000-0000-0000-0000-000000000001';
+  if (select content from public.messages where id = 'b0000000-0000-0000-0000-000000000001')
+       is distinct from 'رسالة بعد إعادة التفعيل' then
+    raise exception 'ASSERT: message update not persisted after reinstatement';
+  end if;
+  -- تعديل تعليق موجود → مسموح، والقيمة الجديدة محفوظة فعلاً
+  update public.comments set content = 'تعليق بعد إعادة التفعيل'
+    where id = 'e0000000-0000-0000-0000-000000000002';
+  if (select content from public.comments where id = 'e0000000-0000-0000-0000-000000000002')
+       is distinct from 'تعليق بعد إعادة التفعيل' then
+    raise exception 'ASSERT: comment update not persisted after reinstatement';
   end if;
 end
 $$;
