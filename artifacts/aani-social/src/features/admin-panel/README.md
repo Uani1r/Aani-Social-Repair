@@ -7,12 +7,13 @@
 
 | الحساب | النطاق | الصلاحيات |
 |---|---|---|
-| `anilaw2000@gmail.com` | `financial` | الخزينة والأموال فقط. **ممنوع** من لوحة الإدارة المجتمعية. |
-| `ani.mohammed2000@gmail.com` | `admin` | الإدارة والتشغيل الكاملان. **ممنوع** من المالي. |
-| `ilawyerm.a.a@gmail.com` | `admin` | نفس صلاحيات الحساب الإداري أعلاه 100%. **ممنوع** من المالي. |
-| أي حساب رسمي/رابع | `none` | حساب عادي موثّق. لا لوحة إدارة ولا صلاحيات. |
+| `anilaw2000@gmail.com` | `financial` | الخزينة والأموال فقط (مرتبط بـ `sandbox.founders`). **ممنوع** من لوحة الإدارة المجتمعية. |
+| `ani.mohammed2000@gmail.com` | `admin` | الإدارة المجتمعية الكاملة (مستخدمون، تعطيل، طعون، محتوى، بلاغات، مراجعة رسائل، تدقيق). **ممنوع** من المالي ومن النشر الرسمي. |
+| `ilawyerm.a.a@gmail.com` | `official` | النشر والإعلانات والتنبيهات الرسمية فقط. **ممنوع** من إدارة المستخدمين والتعطيل وحذف المحتوى ومراجعة الرسائل والمالية، ولا يدخل لوحة الإدارة. |
+| أي حساب آخر | `none` | حساب عادي موثّق. لا لوحة إدارة ولا صلاحيات إدارية/مالية/رسمية. |
 
-الفصل بين النطاقين صارم: لا دور يملك النطاقين معاً. الصلاحيات تُحلّ خادمياً من
+الفصل بين النطاقات الثلاثة صارم: لا دور يملك نطاقين معاً، ولا يُمنح الحساب
+الرسمي `admin` لمجرد تمكين النشر الرسمي. الصلاحيات تُحلّ خادمياً من
 `auth.uid()` عبر دوال RPC مؤمنة (security-definer)؛ لا تُستنتج من `user_metadata`
 أو من بيانات الواجهة.
 
@@ -40,9 +41,17 @@ src/features/admin-panel/
 - `supabase/migrations/20271201000000_aani_admin_panel_rbac.sql`
   جدولا `aani_admin_accounts` و`aani_admin_permissions` + الدوال الأساسية
   (`aani_admin_actor`, `aani_admin_has_permission`, `aani_admin_is_admin`,
-  `aani_admin_is_financial`).
+  `aani_admin_is_financial`, `aani_admin_is_official`) والنطاقات الثلاثة
+  `financial` / `admin` / `official`.
 - `supabase/migrations/20271201000001_aani_admin_panel_actions.sql`
   جداول التدقيق/التعطيل/الطعون/مراجعة الرسائل/التوصية + دوال الإجراءات.
+  منحة مراجعة الرسائل: `admin_id` إلزامي (`NOT NULL`) ومفتاحه الخارجي
+  `ON DELETE CASCADE` — لا تناقض مع `NOT NULL`، وسجل المراجعة يبقى بعد حذف
+  حساب المسؤول (`grant_id` يصبح NULL و`admin_id` محفوظ في السجل).
+- `supabase/migrations/20271201000003_aani_admin_unify_rbac.sql`
+  توحيد الدوال القديمة (`aani_current_account_role`, `aani_is_admin`,
+  `aani_is_official`, `aani_has_permission`) على المصدر نفسه، فيعيد النطاق
+  الرسمي دوره `official` وصلاحيات النشر الرسمية دون أي صلاحية مجتمعية.
 - `src/modules/notification-diagnostics/sql/notification_diagnostics.sql`
   (أداة فحص الإشعارات — مستقلة، اختيارية).
 
@@ -61,8 +70,8 @@ src/features/admin-panel/
 8. أدوات فحص النظام والإشعارات — `admin.system.diagnostics`
 9. سجلات التدقيق — `admin.audit.read`
 
-كل قسم يُعرض فقط إذا ملك الحساب صلاحيته. لا يُعرض القسم المالي للإداريين،
-ولا لوحة الإدارة للمالي.
+كل قسم يُعرض فقط إذا ملك الحساب صلاحيته. لا يُعرض القسم المالي للإداري،
+ولا لوحة الإدارة للمالي، ولا لوحة الإدارة للحساب الرسمي (`official`).
 
 ## الأمان
 

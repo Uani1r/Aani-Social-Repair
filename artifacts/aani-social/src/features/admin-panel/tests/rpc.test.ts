@@ -57,6 +57,24 @@ test('fetchAdminActor: fail-closed عند نطاق غير صالح', async () =>
   reset();
 });
 
+test('fetchAdminActor: يقبل النطاق الرسمي ولا يعرض صلاحياته كصلاحيات إدارية', async () => {
+  setAdminPanelSupabaseClient(makeClient(async () => ({
+    data: {
+      userId: 'u-off',
+      capability: 'official',
+      permissions: ['core.official.posts.create', 'admin.users.manage'],
+      authenticated: true,
+    },
+    error: null,
+  })));
+  const a = await fetchAdminActor();
+  assert.ok(a);
+  assert.equal(a.capability, 'official');
+  // النطاق الرسمي لا يملك صلاحية إدارية؛ صلاحية النشر الرسمية ليست من كتالوج اللوحة.
+  assert.deepEqual(a.permissions, ['admin.users.manage']);
+  reset();
+});
+
 test('fetchAdminActor: fail-closed عند غياب العميل', async () => {
   setAdminPanelSupabaseClient(null);
   assert.equal(await fetchAdminActor(), null);

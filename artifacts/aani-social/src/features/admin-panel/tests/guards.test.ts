@@ -53,6 +53,16 @@ test('الحساب الإداري: يدخل اللوحة، لا المالية',
   assert.equal(actorHasPermission(a, 'financial.balance.read'), false);
 });
 
+test('الحساب الرسمي: لا يدخل اللوحة ولا المالية حتى لو حمل صلاحية رسمية', () => {
+  const a = actor({ capability: 'official', permissions: ['core.official.posts.create' as never] });
+  assert.equal(canAccessAdminPanel(a), false);
+  assert.equal(canAccessFinancialPanel(a), false);
+  assert.equal(isFinancialOnly(a), false);
+  assert.equal(isAdminOnly(a), false);
+  assert.equal(actorHasPermission(a, 'admin.users.manage'), false);
+  assert.equal(actorHasPermission(a, 'financial.balance.read'), false);
+});
+
 test('none: لا شيء', () => {
   const a = actor({ capability: 'none' });
   assert.equal(canAccessAdminPanel(a), false);
