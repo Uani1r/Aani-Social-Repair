@@ -61,6 +61,27 @@ alter table public.profiles enable row level security;
 -- على مستوى الجدول من anon وauthenticated، ثم يمنح أعمدة محددة لـauthenticated.
 grant select, insert, update, delete on public.profiles to anon, authenticated;
 
+-- الإنتاج يمنح UPDATE على **أعمدة منفردة** أيضاً، لا على الجدول وحده. تُحاكى هنا
+-- حتى يثبت الاختبار أن الترحيل يسحب منح الأعمدة المنفردة فعلاً.
+do $$
+declare
+  v_all_columns text;
+begin
+  select string_agg(format('%I', a.attname), ', ')
+    into v_all_columns
+  from pg_attribute a
+  where a.attrelid = 'public.profiles'::regclass
+    and a.attnum > 0
+    and not a.attisdropped;
+
+  if v_all_columns is not null then
+    execute format(
+      'grant update (%s) on public.profiles to anon, authenticated',
+      v_all_columns);
+  end if;
+end
+$$;
+
 drop policy if exists profiles_panel_read on public.profiles;
 create policy profiles_panel_read on public.profiles
   for select to authenticated using (true);

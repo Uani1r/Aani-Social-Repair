@@ -683,7 +683,8 @@ test('الترحيل 20271201000005: عمود توثيق محمي وRPC للتو
   );
   assert.match(
     sql,
-    /revoke update \(is_verified, is_deactivated, id, created_at, updated_at\)\s+on table public\.profiles from anon, authenticated/,
+    /revoke update \(%s\) on table public\.profiles from anon, authenticated/,
+    'سحب UPDATE من كل أعمدة الجدول الفعلية',
   );
   // anon لا يُمنح UPDATE على أي عمود.
   assert.doesNotMatch(sql, /grant update[\s\S]{0,120}?to anon/, 'لا منح UPDATE لـanon');
@@ -837,4 +838,59 @@ test('الشارة: عرضها مشروط بحقل verified في UserIdentity و
   assert.match(identity, /showBadge && <VerifiedBadge \/>/);
   // الشارة تُركَّب مرة واحدة في الاسم، ولا تتكرر.
   assert.equal((identity.match(/<VerifiedBadge \/>/g) ?? []).length, 1);
+});
+
+
+test('تحميل الملف لا يفشل بسبب غياب is_verified وحده، ولا يُخفي أي خطأ آخر', async () => {
+  const { PUBLIC_PROFILE_COLUMNS, isMissingVerifiedColumnError, fetchProfileVerification } =
+    await import('../../../lib/profileFields');
+  const { supabase } = await import('../../../lib/supabase');
+
+  // قائمة الملف لا تطلب العمود: فلا 400 بسبب عمود غير مطبَّق.
+  assert.equal(PUBLIC_PROFILE_COLUMNS.includes('is_verified'), false);
+
+  // غياب العمود خطأ متوقع (الترحيل لم يُطبَّق)…
+  assert.equal(
+    isMissingVerifiedColumnError({ code: '42703', message: 'column profiles.is_verified does not exist' }),
+    true,
+  );
+  assert.equal(
+    isMissingVerifiedColumnError({ code: 'PGRST204', message: "Could not find the 'is_verified' column" }),
+    true,
+  );
+  // …ولا يُخلط بأخطاء RLS أو الشبكة أو غيرها.
+  assert.equal(
+    isMissingVerifiedColumnError({ code: '42501', message: 'permission denied for table profiles' }),
+    false,
+  );
+  assert.equal(isMissingVerifiedColumnError({ code: 'PGRST301', message: 'JWT expired' }), false);
+  assert.equal(isMissingVerifiedColumnError({ message: 'TypeError: Failed to fetch' }), false);
+  assert.equal(isMissingVerifiedColumnError(null), false);
+
+  const client = supabase as unknown as { from: unknown };
+  const original = client.from;
+  const stub = (result: { data: unknown; error: unknown }) => {
+    client.from = () => ({
+      select: () => ({ eq: () => ({ maybeSingle: async () => result }) }),
+    });
+  };
+  try {
+    // العمود موجود: الحالة الحقيقية.
+    stub({ data: { id: 'u1', is_verified: true }, error: null });
+    assert.equal(await fetchProfileVerification('u1'), true);
+    stub({ data: { id: 'u1', is_verified: false }, error: null });
+    assert.equal(await fetchProfileVerification('u1'), false);
+
+    // العمود غائب: الشارة false بلا فشل تحميل.
+    stub({ data: null, error: { code: '42703', message: 'column "is_verified" does not exist' } });
+    assert.equal(await fetchProfileVerification('u1'), false);
+
+    // أي خطأ آخر: null لا نجاح وهمي.
+    stub({ data: null, error: { code: '42501', message: 'permission denied' } });
+    assert.equal(await fetchProfileVerification('u1'), null);
+    stub({ data: null, error: { message: 'TypeError: Failed to fetch' } });
+    assert.equal(await fetchProfileVerification('u1'), null);
+  } finally {
+    client.from = original;
+  }
 });

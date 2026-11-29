@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { resetMessagesConversationMembershipCache } from '@/lib/messagesConversationMembership';
-import { fetchConditionalProfileFields, fetchMyPreferences, PUBLIC_PROFILE_COLUMNS, type PublicProfileRow } from '@/lib/profileFields';
+import { fetchConditionalProfileFields, fetchMyPreferences, fetchProfileVerification, PUBLIC_PROFILE_COLUMNS, type PublicProfileRow } from '@/lib/profileFields';
 import { STORY_VIEWER_PLACEHOLDER_NAMES } from '@/lib/appShared';
 import { flushUploadLedgerQueue } from '@/lib/uploadLedgerQueue';
 import { deviceSignOutDeps } from '@/lib/pushNotifications';
@@ -186,6 +186,22 @@ export default function useAppSession() {
         .returns<PublicProfileRow>()
         .maybeSingle();
       if (error) throw error;
+
+      // عمود الشارة يُضاف بترحيل 20271201000005 وقد لا يكون مطبَّقاً على القاعدة
+      // بعد. يُقرأ منفصلاً بمسار متسامح: غياب العمود ⇒ الشارة false (القيمة
+      // الافتراضية)، وأي خطأ آخر لا يُحوَّل إلى نجاح ولا يمنع فتح التطبيق.
+      const verifiedFlag = await fetchProfileVerification(sessionUser.id);
+      // النوع صراحةً: صف الملف يُبقى كما هو وتُضاف إليه الشارة فقط.
+      const profileRow = data as PublicProfileRow | null;
+      if (profileRow) {
+        if (verifiedFlag === null) {
+          // خطأ حقيقي (RLS/جلسة/شبكة/قاعدة): لا يُعامل «غير موثّق» بصمت.
+          // تبقى القيمة غير معروفة فلا تُعرض شارة، ويُسجَّل الخطأ.
+          console.warn('[session] تعذّر التحقق من حالة توثيق الحساب؛ لم تُعرض الشارة.');
+        } else {
+          profileRow.is_verified = verifiedFlag;
+        }
+      }
 
       const [preferences, conditionalFields, onboardingSnapshot] = await Promise.all([
         fetchMyPreferences(),
