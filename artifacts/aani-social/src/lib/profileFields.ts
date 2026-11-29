@@ -51,17 +51,25 @@ export function isMissingVerifiedColumnError(
  */
 export async function fetchProfileVerification(userId: string): Promise<boolean | null> {
   if (!supabaseConfigured || !userId) return null;
-  const { data, error } = await supabase
+
+  // العمود جديد وغير موجود في الأنواع المولدة، و PostgREST لا يستنتج صفّاً من
+  // قائمة أعمدة نصّية، فيأتي نوع النتيجة `never`. يُعلَن النوع صراحةً عند
+  // الحدّ الوحيد الذي يقرأ العمود، بدل تحويل النتيجة كاملة إلى any.
+  type VerificationRow = { id: string; is_verified?: boolean | null };
+  type VerificationError = { code?: string | null; message?: string | null };
+  type VerificationResult = { data: VerificationRow | null; error: VerificationError | null };
+
+  const result = (await supabase
     .from('profiles')
     .select(PROFILE_VERIFICATION_COLUMNS)
     .eq('id', userId)
-    .returns<{ id: string; is_verified?: boolean | null }>()
-    .maybeSingle();
-  if (error) {
-    if (isMissingVerifiedColumnError(error)) return false;
+    .maybeSingle()) as VerificationResult;
+
+  if (result.error) {
+    if (isMissingVerifiedColumnError(result.error)) return false;
     return null;
   }
-  return data?.is_verified === true;
+  return result.data?.is_verified === true;
 }
 
 /**

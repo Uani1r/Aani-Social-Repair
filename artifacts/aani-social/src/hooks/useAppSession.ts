@@ -191,7 +191,9 @@ export default function useAppSession() {
       // بعد. يُقرأ منفصلاً بمسار متسامح: غياب العمود ⇒ الشارة false (القيمة
       // الافتراضية)، وأي خطأ آخر لا يُحوَّل إلى نجاح ولا يمنع فتح التطبيق.
       const verifiedFlag = await fetchProfileVerification(sessionUser.id);
-      if (data) data.is_verified = verifiedFlag === true;
+      // النوع صراحةً: صف الملف يُبقى كما هو وتُضاف إليه الشارة فقط.
+      const profileRow = data as PublicProfileRow | null;
+      if (profileRow) profileRow.is_verified = verifiedFlag === true;
 
       const [preferences, conditionalFields, onboardingSnapshot] = await Promise.all([
         fetchMyPreferences(),
