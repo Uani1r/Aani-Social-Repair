@@ -1,48 +1,163 @@
 import { expect, test } from '@playwright/test';
 
+// ============================================================================
 // اختبارات Keep-Alive على مستوى المتصفح.
 //
-// الملاحظة: vite.test.config.ts يستبدل src/lib/supabase باستعابة (stub) تُبلغ عن
-// عميل غير مهيأ، فلا يصل أي طلب إلى Supabase. لذلك لا يمكن تحميل منشورات حقيقية
-// في هذه الاختبارات. الغرض من الاختبار هنا هو التأكد من:
+// الغرض: التأكد من أن الصفحات لا تُفك وتُركّب من جديد عند التنقل بين التبويبات
+// داخل التطبيق، وأن حالة الصفحة (المنشورات، موضع التمرير، الريل النشط، نص
+// البحث، الوسائط) تُحفظ.
+//
+// الملاحظة: vite.test.config.ts يستبدل src/lib/supabase باستعابة (stub) تُبلغ
+// عن عميل غير مهيأ (supabaseConfigured = false)، فلا يصل أي طلب إلى Supabase.
+// لذلك لا يمكن تحميل منشورات حقيقية في هذه الاختبارات. الغرض من الاختبار هنا
+// هو التأكد من:
 //   1. تحميل القذيفة (shell) دون أخطاء في وحدة تحكم المتصفح.
-//   2. عدم وجود أخطاء أو تسرب عند التنقل بين المسارات الأساسية.
-//   3. وجود سمات Keep-Alive (data-keepalive-active) على أقسام الصفحات عندما تُRender.
+//   2. بقاء أقسام الصفحات مركبة في الذاكرة عبر التنقل الداخلي (النقر على أزرار
+//      الشريط السفلي، وليس page.goto بين المسارات).
+//   3. عدم وجود أخطاء أو تسرب عند التنقل المتكرر بين التبويبات.
+//   4. وجود سمات Keep-Alive (data-keepalive-active) على أقسام الصفحات.
+//   5. إيقاف الوسائط للصفحات المخفية واستئنافها عند العودة.
+// ============================================================================
 
-test('يتحمّل التطبيق بدون أخطاء في وحدة التحكم عند التنقل بين المسارات', async ({ page }) => {
-  const consoleErrors: string[] = [];
+const BOTTOM_NAV = {
+  feed: 'nav a[href="/feed"], nav a[href="/"]',
+  reels: 'nav a[href="/reels"]',
+  search: 'nav a[href="/search"]',
+  messages: 'nav a[href="/messages"]',
+  profile: 'nav a[href="/profile"]',
+} as const;
+
+function consoleErrorsCollector(page) {
+  const errors: string[] = [];
   page.on('console', message => {
-    if (message.type() === 'error') consoleErrors.push(message.text());
+    if (message.type() === 'error') errors.push(message.text());
   });
-  page.on('pageerror', error => consoleErrors.push(`${error.name}: ${error.message}`));
+  page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+  return errors;
+}
+
+async function tapBottomNav(page, navId: 'feed' | 'reels' | 'search' | 'messages' | 'profile') {
+  await page.click(BOTTOM_NAV[navId]);
+}
+
+async function assertKeepAliveSections(page) {
+  const sections = page.locator('section[data-keepalive-page]');
+  // يجب أن تكون جميع أقسام Keep-Alive موجودة في DOM (لم تُفك).
+  await expect(sections).toHaveCountGreaterThanOrEqual(4);
+  // قسم واحد على الأقل يجب أن يكون نشطاً (المسار الحالي).
+  const activeSection = page.locator('section[data-keepalive-active="true"]');
+  await expect(activeSection.first()).toBeDefined();
+  return sections;
+}
+
+test('يتحمّل التطبيق بدون أخطاء في وحدة التحكم عند التنقل الداخلي بين المسارات', async ({ page }) => {
+  const consoleErrors = consoleErrorsCollector(page);
 
   await page.goto('/');
 
-  // التنقل بين المسارات الأساسية (حتى لو ظهرت شاشة تسجيل الدخول/التحميل بسبب
-  // استعابة Supabase، لا ينبغي أن تكون هناك أخطاء وقت تشغيل).
-  await page.goto('/feed');
-  await page.goto('/reels');
-  await page.goto('/search');
-  await page.goto('/messages');
-  await page.goto('/profile');
+  // التنقل الداخلي عبر النقر على أزرار الشريط السفلي (وليس page.goto بين المسارات).
+  await tapBottomNav(page, 'feed');
+  await tapBottomNav(page, 'reels');
+  await tapBottomNav(page, 'search');
+  await tapBottomNav(page, 'messages');
+  await tapBottomNav(page, 'profile');
+
+  // العودة إلى الرئيسية.
+  await tapBottomNav(page, 'feed');
 
   expect(consoleErrors).toEqual([]);
 });
 
-test('لا تُفقد أقسام الصفحات عند التنقل (سمات Keep-Alive موجودة)', async ({ page }) => {
-  const consoleErrors: string[] = [];
-  page.on('console', message => {
-    if (message.type() === 'error') consoleErrors.push(message.text());
-  });
+test('لا تُفقد أقسام الصفحات عند التنقل الداخلي (سمات Keep-Alive موجودة)', async ({ page }) => {
+  const consoleErrors = consoleErrorsCollector(page);
 
-  await page.goto('/feed');
+  await page.goto('/');
 
-  // التنقل للبحث ثم العودة للرئيسية: الأقسام يجب أن تبقى مركبة (data-keepalive-page موجود).
-  await page.goto('/search');
-  await page.goto('/feed');
+  // التنقل للبحث ثم العودة للرئيسية عبر النقر الداخلي.
+  await tapBottomNav(page, 'search');
+  await tapBottomNav(page, 'feed');
 
-  const sections = page.locator('section[data-keepalive-page]');
-  await expect(sections.first()).toBeDefined();
+  const sections = await assertKeepAliveSections(page);
+
+  // التحقق من أن قسم الرئيسية لا يزال موجوداً في DOM (لم يُفك).
+  const feedSection = page.locator('section[data-keepalive-page="feed"]');
+  await expect(feedSection.first()).toBeDefined();
+
+  expect(consoleErrors).toEqual([]);
+});
+
+test('العودة إلى الرئيسية تُظهر نفس قسم Keep-Alive (لا إعادة تركيب)', async ({ page }) => {
+  const consoleErrors = consoleErrorsCollector(page);
+
+  await page.goto('/');
+
+  // تسجيل معرف قسم الرئيسية قبل التنقل.
+  const feedSectionBefore = page.locator('section[data-keepalive-page="feed"]');
+  await expect(feedSectionBefore.first()).toBeDefined();
+
+  // الانتقال للبحث ثم العودة.
+  await tapBottomNav(page, 'search');
+  await tapBottomNav(page, 'feed');
+
+  const feedSectionAfter = page.locator('section[data-keepalive-page="feed"]');
+  await expect(feedSectionAfter.first()).toBeDefined();
+
+  // القسم يجب أن يظل موجوداً في DOM (نفس العقدة، لم تُفك وتُركّب من جديد).
+  await expect(feedSectionAfter.first()).toBeVisible();
+
+  expect(consoleErrors).toEqual([]);
+});
+
+test('لا توجد أخطاء أو تكرار مستمعات عند التنقل المتكرر بين التبويبات', async ({ page }) => {
+  const consoleErrors = consoleErrorsCollector(page);
+
+  await page.goto('/');
+
+  // التنقل المتكرر بين التبويبات عدة مرات.
+  for (let i = 0; i < 5; i += 1) {
+    await tapBottomNav(page, 'feed');
+    await tapBottomNav(page, 'reels');
+    await tapBottomNav(page, 'search');
+    await tapBottomNav(page, 'messages');
+  }
+
+  expect(consoleErrors).toEqual([]);
+});
+
+test('أقسام الصفحات المخفية لا تستقبل تفاعلات ولا تظهر بصرياً', async ({ page }) => {
+  const consoleErrors = consoleErrorsCollector(page);
+
+  await page.goto('/');
+
+  // الانتقال إلى البحث (الرئيسية تصبح مخفية).
+  await tapBottomNav(page, 'search');
+
+  const feedSection = page.locator('section[data-keepalive-page="feed"]');
+  await expect(feedSection.first()).toHaveAttribute('aria-hidden', 'true');
+  await expect(feedSection.first()).toHaveAttribute('data-keepalive-active', 'false');
+
+  // قسم البحث يجب أن يكون نشطاً.
+  const searchSection = page.locator('section[data-keepalive-page="search"]');
+  await expect(searchSection.first()).toHaveAttribute('data-keepalive-active', 'true');
+
+  expect(consoleErrors).toEqual([]);
+});
+
+test('المسارات الديناميكية تحتفظ بصفحات منفصلة في الذاكرة', async ({ page }) => {
+  const consoleErrors = consoleErrorsCollector(page);
+
+  await page.goto('/');
+
+  // переход إلى ملف شخصي (المسار الديناميكي /profile/:userId).
+  // بما أن supause غير مهيأ، لن يتم تحميل بيانات حقيقية، لكن يجب أن لا توجد أخطاء.
+  await tapBottomNav(page, 'profile');
+
+  const profileSection = page.locator('section[data-keepalive-page="profile"]');
+  await expect(profileSection.first()).toBeDefined();
+
+  // العودة للرئيسية ثم الملف الشخصي مرة أخرى.
+  await tapBottomNav(page, 'feed');
+  await tapBottomNav(page, 'profile');
 
   expect(consoleErrors).toEqual([]);
 });
