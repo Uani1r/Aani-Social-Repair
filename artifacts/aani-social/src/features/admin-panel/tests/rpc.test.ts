@@ -62,7 +62,7 @@ test('fetchAdminActor: يقبل النطاق الرسمي ولا يعرض صلا
     data: {
       userId: 'u-off',
       capability: 'official',
-      permissions: ['core.official.posts.create', 'financial.balance.read'],
+      permissions: ['core.official.posts.create', 'core.official.announcements.create'],
       authenticated: true,
     },
     error: null,
