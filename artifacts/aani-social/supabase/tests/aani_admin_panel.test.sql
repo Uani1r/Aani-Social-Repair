@@ -271,7 +271,8 @@ end;
 $$;
 grant execute on function public.aani_test_like_via_rpc() to authenticated;
 
-create or replace function public.aani_test_unlike_via_rpc()
+-- RPC يحذف إعجاباً موجوداً (لصاحب محدد) لاختبار تجاوز التعطيل عبر الحذف.
+create or replace function public.aani_test_unlike_via_rpc(p_user_id uuid)
 returns integer
 language plpgsql
 security definer
@@ -279,12 +280,12 @@ set search_path = ''
 as $$
 declare v_count integer := 0;
 begin
-  delete from public.likes where user_id = auth.uid();
+  delete from public.likes where user_id = p_user_id;
   get diagnostics v_count = row_count;
   return v_count;
 end;
 $$;
-grant execute on function public.aani_test_unlike_via_rpc() to authenticated;
+grant execute on function public.aani_test_unlike_via_rpc(uuid) to authenticated;
 
 -- 5b) فرض التعطيل خادمياً: الحساب المعطّل ممنوع من العمليات الحساسة (posts/messages/comments)
 set role authenticated;
@@ -464,7 +465,7 @@ begin
     when insufficient_privilege then null;
   end;
   begin
-    perform public.aani_test_unlike_via_rpc();
+    perform public.aani_test_unlike_via_rpc('a0000000-0000-0000-0000-000000000005');
     raise exception 'ASSERT: suspended user deleted a like via RPC';
   exception
     when insufficient_privilege then null;
