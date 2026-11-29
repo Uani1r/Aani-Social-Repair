@@ -1,9 +1,14 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // لوحة الإدارة على الهاتف: يُشغَّل اختبار الواجهة على صفحة harness حقيقية
 // (ConsoleShell + ConsoleSheet/ConsoleModal الحقيقية + ShellBottomNav الحقيقي)
 // بعميل Supabase محقون، فلا شبكة ولا مشروع Supabase. يحاكي الاختبار مناطق أمان
 // iOS عبر متغيّرات CSS التي يستخدمها الهيكل والنوافذ.
+//
+// الحركة معطّلة (prefers-reduced-motion: reduce) حتى تُقاس الورقة في مكانها
+// النهائي لا أثناء انزلاقها، وحتى لا يتحرك ما يُفترض أن يبقى ثابتاً.
+
+test.use({ reducedMotion: 'reduce' });
 
 const NAV = '.mobile-nav';
 const CLOSE = '[data-testid="console-close"]';
@@ -11,9 +16,12 @@ const BACK = '[data-testid="console-back"]';
 const SHEET = '[data-testid="console-sheet"]';
 const SHEET_BODY = '[data-testid="console-sheet-body"]';
 const SHEET_OVERLAY = '[data-testid="console-sheet-overlay"]';
+const SHEET_CLOSE = 'button[aria-label="إغلاق"]';
+const SHEET_TITLE = '[data-testid="console-sheet"] h2';
 const LOCATION = '[data-testid="location"]';
 const MENU_OPEN = '[data-testid="account-options-open"]';
 const MENU_ITEM = '[data-testid^="account-menu-"]';
+const MENU_DELETE = '[data-testid="account-menu-delete"]';
 const SECTION_ACCOUNTS = '[data-testid="console-section-accounts"]';
 const SECTION_APPEALS = '[data-testid="console-section-appeals"]';
 
@@ -31,12 +39,37 @@ async function openPanel(page: Page, query = ''): Promise<void> {
   await expect(page).toHaveURL(/\/admin\/panel$/);
 }
 
-/** يفتح قسم الحسابات ثم قائمة ⋯ للصف الأول. */
-async function openAccountMenu(page: Page): Promise<void> {
-  await page.locator(SECTION_ACCOUNTS).click();
+/** ينتظر انتهاء أي حركة على العنصر قبل قياسه (الورقة تنزلق من الأسفل). */
+async function settled(target: Locator): Promise<void> {
+  await target.evaluate(async (el) => {
+    const animations = el.getAnimations();
+    await Promise.all(animations.map((animation) => animation.finished.catch(() => undefined)));
+  });
+}
+
+/** يفتح قسماً من قائمة الأقسام. */
+async function enterSection(page: Page, testId: string): Promise<void> {
+  await page.locator(testId).click();
   await expect(page.locator(BACK)).toBeVisible();
+}
+
+/** يفتح قائمة ⋯ للصف الأول؛ يعمل داخل القسم نفسه بعد إغلاق الورقة. */
+async function openMenu(page: Page): Promise<void> {
   await page.locator(MENU_OPEN).click();
   await expect(page.locator(SHEET)).toBeVisible();
+  await settled(page.locator(SHEET));
+}
+
+/** يدخل قسم الحسابات ثم يفتح قائمة ⋯ من قائمة الأقسام. */
+async function openAccountMenu(page: Page): Promise<void> {
+  await enterSection(page, SECTION_ACCOUNTS);
+  await openMenu(page);
+}
+
+/** ينتظر اكتمال خطوة رجوع المتصفح نفسها: لا حالة قسم، والقائمة معروضة. */
+async function waitBackSettled(page: Page): Promise<void> {
+  await expect.poll(async () => page.evaluate(() => window.history.state)).toBeNull();
+  await expect(page.locator(BACK)).toHaveCount(0);
 }
 
 for (const viewport of [
@@ -103,26 +136,35 @@ for (const viewport of [
       await expect(page.locator(LOCATION)).toHaveAttribute('data-location', '/admin/panel');
     });
 
-    test('فتح الأقسام وإغلاقها لا يكرّر خطوات السجل', async ({ page }) => {
+    test('فتح القسم يضيف خطوة سجل واحدة والرجوع يستهلكها', async ({ page }) => {
       await openPanel(page);
       const before = await page.evaluate(() => window.history.length);
 
-      // كل فتح يضيف خطوة واحدة فقط.
-      await page.locator(SECTION_ACCOUNTS).click();
+      await enterSection(page, SECTION_ACCOUNTS);
       expect(await page.evaluate(() => window.history.length)).toBe(before + 1);
 
-      // الرجوع يستهلك الخطوة: لا يزيد الطول ولا ينقص.
       await page.locator(BACK).click();
-      await expect(page.locator(SECTION_ACCOUNTS)).toBeVisible();
-      // انتظار اكتمال رجوع المتصفح نفسه (نهاية الخطوة) قبل الفتح التالي.
-      await expect.poll(async () => page.evaluate(() => window.history.state)).toBeNull();
+      await waitBackSettled(page);
+      // الرجوع يستهلك الخطوة: الطول لا يزيد ولا ينقص.
       expect(await page.evaluate(() => window.history.length)).toBe(before + 1);
 
-      await page.locator(SECTION_APPEALS).click();
-      expect(await page.evaluate(() => window.history.length)).toBe(before + 2);
-      await page.locator(BACK).click();
-      await expect(page.locator(SECTION_APPEALS)).toBeVisible();
-      expect(await page.evaluate(() => window.history.length)).toBe(before + 2);
+      await expect(page).toHaveURL(/\/admin\/panel$/);
+      await expect(page.locator(LOCATION)).toHaveAttribute('data-location', '/admin/panel');
+    });
+
+    test('إعادة فتح الأقسام بعد الرجوع لا تكدّس خطوات سجل', async ({ page }) => {
+      await openPanel(page);
+      const before = await page.evaluate(() => window.history.length);
+
+      // فتح/رجوع متكرّر: كل فتح يستبدل الخطوة الأمامية بدل تكديس خطوة جديدة،
+      // والطول يبقى قبل+1 بعد كل دورة.
+      for (const section of [SECTION_ACCOUNTS, SECTION_ACCOUNTS, SECTION_APPEALS]) {
+        await enterSection(page, section);
+        expect(await page.evaluate(() => window.history.length)).toBe(before + 1);
+        await page.locator(BACK).click();
+        await waitBackSettled(page);
+        expect(await page.evaluate(() => window.history.length)).toBe(before + 1);
+      }
 
       await expect(page).toHaveURL(/\/admin\/panel$/);
       await expect(page.locator(LOCATION)).toHaveAttribute('data-location', '/admin/panel');
@@ -138,28 +180,42 @@ for (const viewport of [
       await expect(page).toHaveURL(/\/admin\/panel$/);
     });
 
-    test('ورقة الخيارات تُعرض كاملة في بوابة إلى body', async ({ page }) => {
+    test('الورقة تُركَّب في بوابة إلى body فوق كل عناصر التطبيق', async ({ page }) => {
       await openPanel(page);
       await openAccountMenu(page);
 
-      // البوابة: الورقة خارج شجرة حاويات الصفحة (body ← portal ← overlay).
-      const portalParentIsBody = await page
-        .locator(SHEET_OVERLAY)
-        .evaluate((el) => el.parentElement?.parentElement === document.body);
-      expect(portalParentIsBody).toBe(true);
+      const portal = await page.locator(SHEET_OVERLAY).evaluate((el) => {
+        const container = el.parentElement as HTMLElement | null;
+        return {
+          mountedUnderBody: container?.parentElement === document.body,
+          insideAppRoot: el.closest('#root') !== null,
+          zIndex: container ? Number(getComputedStyle(container).zIndex) : 0,
+        };
+      });
+      expect(portal.mountedUnderBody, 'الورقة تُركَّب تحت body مباشرة').toBe(true);
+      expect(portal.insideAppRoot, 'الورقة خارج شجرة التطبيق فلا تقصّها حاوية').toBe(false);
+      expect(portal.zIndex, 'طبقة الورقة أعلى من كل العناصر العائمة').toBeGreaterThan(1000);
+    });
 
-      const zIndex = await page
-        .locator(SHEET_OVERLAY)
-        .evaluate((el) => Number(getComputedStyle(el.parentElement as HTMLElement).zIndex));
-      expect(zIndex).toBeGreaterThan(1000);
+    test('الورقة لا تتجاوز الشاشة أفقياً ولا عمودياً', async ({ page }) => {
+      await openPanel(page);
+      await openAccountMenu(page);
 
       const sheetBox = await page.locator(SHEET).boundingBox();
       expect(sheetBox).not.toBeNull();
-      // الورقة داخل الشاشة أفقياً وعمودياً (لا تتجاوز الارتفاع الفعلي).
-      expect(sheetBox!.x).toBeGreaterThanOrEqual(0);
+      expect(sheetBox!.x, 'لا تخرج من الحافة اليمنى أو اليسرى').toBeGreaterThanOrEqual(0);
       expect(sheetBox!.x + sheetBox!.width).toBeLessThanOrEqual(viewport.width + 1);
+      expect(sheetBox!.y, 'لا تخرج من أعلى الشاشة').toBeGreaterThanOrEqual(0);
       expect(sheetBox!.y + sheetBox!.height).toBeLessThanOrEqual(viewport.height + 1);
-      expect(sheetBox!.height).toBeLessThanOrEqual(viewport.height);
+
+      // المحتوى كله ظاهر على هذا الارتفاع: لا حاجة لتمرير.
+      const body = await page.locator(SHEET_BODY).evaluate((el) => ({
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      }));
+      expect(body.scrollHeight, 'الخيارات الأربعة ظاهرة بلا تمرير').toBeLessThanOrEqual(
+        body.clientHeight + 1,
+      );
     });
 
     test('الخيارات الأربعة بهذا الترتيب، والتوثيق والحذف معطّلان بسبب واضح', async ({ page }) => {
@@ -191,24 +247,30 @@ for (const viewport of [
       await expect(page.locator('[data-testid="account-menu-delete"]')).toContainText('لا توجد سياسة احتفاظ');
     });
 
-    test('الإغلاق بالنقر خارج النافذة وبزر X وبـEscape', async ({ page }) => {
+    test('النقر داخل الورقة لا يغلقها', async ({ page }) => {
       await openPanel(page);
-
-      // النقر داخل الورقة لا يغلقها.
       await openAccountMenu(page);
-      await page.locator(SHEET).locator('h2').click();
+      await page.locator(SHEET_TITLE).click();
       await expect(page.locator(SHEET)).toBeVisible();
+    });
 
-      // النقر خارج الورقة (أعلى الشاشة) يغلقها.
+    test('النقر خارج الورقة يغلقها', async ({ page }) => {
+      await openPanel(page);
+      await openAccountMenu(page);
+      // أعلى الشاشة: فوق الورقة وخارجها تماماً.
       await page.mouse.click(Math.round(viewport.width / 2), 12);
       await expect(page.locator(SHEET)).toHaveCount(0);
+    });
 
-      // زر X داخل الورقة يغلقها.
+    test('زر X داخل الورقة يغلقها', async ({ page }) => {
+      await openPanel(page);
       await openAccountMenu(page);
-      await page.locator(SHEET).locator('button[aria-label="إغلاق"]').click();
+      await page.locator(SHEET).locator(SHEET_CLOSE).click();
       await expect(page.locator(SHEET)).toHaveCount(0);
+    });
 
-      // Escape يغلقها.
+    test('Escape يغلق الورقة', async ({ page }) => {
+      await openPanel(page);
       await openAccountMenu(page);
       await page.keyboard.press('Escape');
       await expect(page.locator(SHEET)).toHaveCount(0);
@@ -235,8 +297,8 @@ for (const viewport of [
 }
 
 // شاشة قصيرة: جسم النافذة يُمرَّر حتى آخر خيار مع بقاء العنوان وزر الإغلاق ظاهرين.
-test.describe('شاشة قصيرة 390×360', () => {
-  test.use({ viewport: { width: 390, height: 360 } });
+test.describe('شاشة قصيرة 390×280', () => {
+  test.use({ viewport: { width: 390, height: 280 } });
 
   test('يمكن تمرير محتوى النافذة حتى آخر خيار', async ({ page }) => {
     await openPanel(page);
@@ -246,18 +308,26 @@ test.describe('شاشة قصيرة 390×360', () => {
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight,
     }));
-    expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
+    expect(metrics.scrollHeight, 'جسم الورقة أطول من ارتفاعه فيُمرَّر').toBeGreaterThan(
+      metrics.clientHeight,
+    );
 
-    const titleBefore = await page.locator('[data-testid="console-sheet"] h2').boundingBox();
-    await page.locator('[data-testid="account-menu-delete"]').scrollIntoViewIfNeeded();
-    await expect(page.locator('[data-testid="account-menu-delete"]')).toBeInViewport();
-
-    const titleAfter = await page.locator('[data-testid="console-sheet"] h2').boundingBox();
+    const titleBefore = await page.locator(SHEET_TITLE).boundingBox();
+    const closeBefore = await page.locator(SHEET).locator(SHEET_CLOSE).boundingBox();
     expect(titleBefore).not.toBeNull();
+    expect(closeBefore).not.toBeNull();
+
+    await page.locator(MENU_DELETE).scrollIntoViewIfNeeded();
+    await expect(page.locator(MENU_DELETE)).toBeInViewport();
+
+    const titleAfter = await page.locator(SHEET_TITLE).boundingBox();
+    const closeAfter = await page.locator(SHEET).locator(SHEET_CLOSE).boundingBox();
     expect(titleAfter).not.toBeNull();
-    // العنوان ثابت فوق الجسم أثناء التمرير.
-    expect(Math.abs(titleBefore!.y - titleAfter!.y)).toBeLessThan(1);
-    await expect(page.locator(SHEET).locator('button[aria-label="إغلاق"]')).toBeVisible();
+    expect(closeAfter).not.toBeNull();
+    // العنوان وزر الإغلاق خارج الجسم المُمرَّر، فلا يتحركان مع التمرير.
+    expect(Math.abs(titleBefore!.y - titleAfter!.y), 'العنوان ثابت').toBeLessThan(1);
+    expect(Math.abs(closeBefore!.y - closeAfter!.y), 'زر الإغلاق ثابت').toBeLessThan(1);
+    await expect(page.locator(SHEET).locator(SHEET_CLOSE)).toBeVisible();
   });
 });
 

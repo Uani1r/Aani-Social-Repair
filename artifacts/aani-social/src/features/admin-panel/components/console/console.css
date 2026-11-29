@@ -669,6 +669,14 @@
   }
 }
 
+/* احترام تقليل الحركة في النظام: تظهر الورقة والنافذة في مكانهما فوراً. */
+@media (prefers-reduced-motion: reduce) {
+  .aani-console-sheet,
+  .aani-console-modal {
+    animation: none;
+  }
+}
+
 .aani-console-sheet__handle {
   width: 44px;
   height: 4px;
@@ -677,12 +685,14 @@
   margin: 10px auto 4px;
 }
 
+/* الرأس ثابت: لا يُقصّ ولا يتمرّر، فيبقى العنوان وزر الإغلاق ظاهرين دائماً. */
 .aani-console-sheet__header,
 .aani-console-modal__header {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 10px 16px;
+  flex: 0 0 auto;
 }
 
 .aani-console-sheet__title,
@@ -698,6 +708,8 @@
 }
 
 .aani-console-sheet__body {
+  /* الجسم وحده يتمدّد ويُمرَّر داخل ارتفاع الورقة المحدود بـ100dvh. */
+  flex: 1 1 auto;
   padding: 4px 16px 16px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -726,9 +738,11 @@
   gap: 8px;
   padding: 0 16px 12px;
   flex-wrap: wrap;
+  flex: 0 0 auto;
 }
 
 .aani-console-modal__body {
+  flex: 1 1 auto;
   padding: 0 16px max(var(--aani-admin-safe-bottom), 20px);
   overflow-y: auto;
   overscroll-behavior: contain;
