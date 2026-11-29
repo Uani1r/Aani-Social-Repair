@@ -628,8 +628,10 @@ test('هيكل اللوحة: زر إغلاق في القائمة والأقسا�
   assert.match(shell, /const backToMenu = useCallback/);
   assert.match(shell, /adminBackAction\(window\.history\.state\)/);
   assert.match(shell, /window\.addEventListener\('popstate'/);
-  // خطوة واحدة لكل فتح قسم.
+  // خطوة واحدة لكل فتح قسم، والأقسام تُستبدل ولا تتراكم.
   assert.match(shell, /window\.history\.pushState\(adminSectionHistoryState\(id\), ''\)/);
+  assert.match(shell, /window\.history\.replaceState\(adminSectionHistoryState\(id\), ''\)/);
+  assert.match(shell, /backPendingRef/);
 });
 
 test('الورقة والنافذة تُعرضان في بوابة إلى body وتُغلقان بالخارج وX وEscape', () => {
@@ -640,8 +642,12 @@ test('الورقة والنافذة تُعرضان في بوابة إلى body �
   assert.match(ui, /event\.key === 'Escape'/);
   assert.match(ui, /data-testid="console-sheet-overlay"/);
   assert.match(ui, /data-testid="console-modal-overlay"/);
-  // النقر على الطبقة يغلق، والنقر داخل النافذة لا يغلق.
-  assert.equal((ui.match(/onClick=\{onClose\}/g) ?? []).length, 2);
+  // لكل طبقة إغلاقان: النقر على الخلفية (onClick={onClose}) وزر الإغلاق.
+  assert.equal(
+    (ui.match(/onClick=\{onClose\}/g) ?? []).length,
+    4,
+    'الخلفية وزر الإغلاق في الورقة والنافذة',
+  );
   assert.equal((ui.match(/event\.stopPropagation\(\)/g) ?? []).length, 2);
 });
 

@@ -623,6 +623,12 @@
   pointer-events: auto;
 }
 
+/* صندوق الحدود داخل البوابة: عرض الورقة ونافذتها لا يتجاوز الشاشة بحدوده. */
+.aani-console-portal,
+.aani-console-portal * {
+  box-sizing: border-box;
+}
+
 .aani-console-portal--modal {
   align-items: stretch;
 }

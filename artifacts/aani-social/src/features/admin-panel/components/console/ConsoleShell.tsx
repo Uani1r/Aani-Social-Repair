@@ -11,7 +11,7 @@
  *     يستهلكها، فلا تتكرر خطوات ولا يبقى سجل غير متوازن.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 import { ChevronLeft, X } from 'lucide-react';
 import type { ConsoleSectionId } from '../../console/sections';
@@ -88,6 +88,7 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
   const [counts, setCounts] = useState<ConsoleCounts | null>(null);
   const [countsError, setCountsError] = useState<string | null>(null);
   const [, navigate] = useLocation();
+  const backPendingRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -108,21 +109,31 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
 
   // زر الرجوع في الهاتف/المتصفح يعيد إلى القائمة بدل مغادرة اللوحة.
   useEffect(() => {
-    const onPop = () => setOpenId(null);
+    const onPop = () => {
+      backPendingRef.current = false;
+      setOpenId(null);
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
   const openSection = useCallback((id: ConsoleSectionId) => {
+    // أثناء انتقال رجوع جارٍ لا تُدفع خطوة جديدة (فلا يبقى سجل غير متوازن).
+    if (backPendingRef.current) return;
     setOpenId(id);
-    // خطوة واحدة فقط لكل فتح قسم.
-    window.history.pushState(adminSectionHistoryState(id), '');
+    // خطوة واحدة فقط لكل فتح قسم؛ إن كانت الحالة الحالية حالة قسم نستبدلها.
+    if (adminBackAction(window.history.state) === 'history') {
+      window.history.replaceState(adminSectionHistoryState(id), '');
+    } else {
+      window.history.pushState(adminSectionHistoryState(id), '');
+    }
   }, []);
 
   const backToMenu = useCallback(() => {
     setOpenId(null);
     // إن كانت الخطوة الأخيرة هي حالتنا نستهلكها؛ وإلا لا نمسّ سجل التطبيق.
     if (adminBackAction(window.history.state) === 'history') {
+      backPendingRef.current = true;
       window.history.back();
     }
   }, []);

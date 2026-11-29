@@ -59,10 +59,10 @@ for (const viewport of [
       await expect(page.locator(CLOSE)).toBeVisible();
       await expect(page.locator(BACK)).toHaveCount(0);
 
-      // X أعلى اليسار في القائمة (الشاشة أفقياً 0..العرض).
+      // X أعلى اليسار في القائمة (النصف الأيسر من الشاشة).
       const closeBox = await page.locator(CLOSE).boundingBox();
       expect(closeBox).not.toBeNull();
-      expect(closeBox!.x).toBeGreaterThan(viewport.width / 2);
+      expect(closeBox!.x).toBeLessThan(viewport.width / 2);
       expect(closeBox!.y).toBeLessThan(120);
 
       await page.locator(SECTION_ACCOUNTS).click();
@@ -114,6 +114,8 @@ for (const viewport of [
       // الرجوع يستهلك الخطوة: لا يزيد الطول ولا ينقص.
       await page.locator(BACK).click();
       await expect(page.locator(SECTION_ACCOUNTS)).toBeVisible();
+      // انتظار اكتمال رجوع المتصفح نفسه (نهاية الخطوة) قبل الفتح التالي.
+      await expect.poll(async () => page.evaluate(() => window.history.state)).toBeNull();
       expect(await page.evaluate(() => window.history.length)).toBe(before + 1);
 
       await page.locator(SECTION_APPEALS).click();
@@ -192,14 +194,21 @@ for (const viewport of [
     test('الإغلاق بالنقر خارج النافذة وبزر X وبـEscape', async ({ page }) => {
       await openPanel(page);
 
+      // النقر داخل الورقة لا يغلقها.
       await openAccountMenu(page);
-      await page.locator(SHEET_OVERLAY).click({ position: { x: 8, y: 8 } });
+      await page.locator(SHEET).locator('h2').click();
+      await expect(page.locator(SHEET)).toBeVisible();
+
+      // النقر خارج الورقة (أعلى الشاشة) يغلقها.
+      await page.mouse.click(Math.round(viewport.width / 2), 12);
       await expect(page.locator(SHEET)).toHaveCount(0);
 
+      // زر X داخل الورقة يغلقها.
       await openAccountMenu(page);
       await page.locator(SHEET).locator('button[aria-label="إغلاق"]').click();
       await expect(page.locator(SHEET)).toHaveCount(0);
 
+      // Escape يغلقها.
       await openAccountMenu(page);
       await page.keyboard.press('Escape');
       await expect(page.locator(SHEET)).toHaveCount(0);
