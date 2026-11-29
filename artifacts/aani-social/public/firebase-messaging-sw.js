@@ -19,7 +19,7 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
     const fallback = payload.notification || {};
     // العنوان والنص من data أولاً (يبنيها عامل الإرسال: data.title/body/url),
     // ثم payload.notification كاحتياطي. بلا هذا يظهر إشعار بعنوان افتراضي ونص فارغ.
-    const title = firstText(data.title, fallback.title) || 'إشعار جديد من آني';
+    const title = firstText(data.title, fallback.title) || 'آني';
     const body = firstText(data.body, fallback.body);
     const target = localTarget(firstText(data.url) || '/feed');
     // معرّف الحدث الثابت: event_id من العامل، ثم معرّفات الحدث نفسها.
@@ -31,13 +31,14 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
       ? `aani-${notificationId}`
       : `aani-${firstText(data.type, data.event_type) || 'event'}:${firstText(data.reference_id, data.message_id, data.call_id) || 'general'}`;
 
-    // الحجز الدائم ثنائي المرحلة (IndexedDB، ذرّي): حجز قبل العرض، تأكيد بعد
-    // نجاح showNotification فقط، وتحرير عند الفشل فيُعاد الحدث. ثم حارس الذاكرة.
-    if (!(await takeOncePersistent(tag))) return undefined;
+    // الحجز الدائم في معاملة واحدة: يعيد معرّف المحاولة، أو null إن كان
+    // الحدث معروضاً أو محجوزاً الآن.
+    const attempt = await takeOncePersistent(tag);
+    if (!attempt) return undefined;
 
-    // نفس الحدث مرتين في عمر عامل الخدمة → إشعار واحد فقط.
+    // نفس الحدث مرتين في عمر عامل الخدمة → إشعار واحد فقط (مع تحرير الحجز).
     if (!takeOnce(tag)) {
-      await releasePersistentEvent(tag);
+      await releasePersistentEvent(tag, attempt);
       return undefined;
     }
 
@@ -73,19 +74,21 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
 
     const shown = self.registration.showNotification(title, options);
 
-    // التأكيد بعد النجاح، والتحرير بعد الفشل (فيُعاد الحدث بدل ضياعه).
+    // التأكيد بعد النجاح، والتحرير بعد الفشل (فيُعاد الحدث بدل ضياعه)،
+    // وبمعرّف المحاولة نفسه فلا يؤثر مسار قديم على حجز أحدث.
     const confirmed = shown.then(
-      () => confirmPersistentEvent(tag),
-      () => releasePersistentEvent(tag),
+      () => confirmPersistentEvent(tag, attempt),
+      () => releasePersistentEvent(tag, attempt),
     );
 
-    if (!diagnosticId) return shown;
-    // حفظ نتيجة العرض تُنتظر أيضاً: لا ينتهي العامل قبل كتابة push_received
-    // وnotification_shown (أو notification_show_failed).
-    const recorded = shown.then(
-      () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_shown', at: Date.now(), tag, detail: 'نُفِّذ showNotification.' }),
-      () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_show_failed', at: Date.now(), tag, detail: 'فشل showNotification.' }),
-    );
+    // لا ينتهي معالج Push قبل اكتمال العرض وتأكيد الحجز، ولو بلا diag_id.
+    // حفظ نتيجة العرض التشخيصي يُنتظر معه عند وجود diag_id.
+    const recorded = diagnosticId
+      ? shown.then(
+        () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_shown', at: Date.now(), tag, detail: 'نُفِّذ showNotification.' }),
+        () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_show_failed', at: Date.now(), tag, detail: 'فشل showNotification.' }),
+      )
+      : Promise.resolve();
     return Promise.all([receivedRecorded, shown, confirmed, recorded]);
   });
 }
@@ -131,6 +134,15 @@ const AANI_DEDUPE_STORE = 'shown';
 const AANI_DEDUPE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const AANI_DEDUPE_LIMIT = 500;
 const AANI_DEDUPE_CLAIM_TTL_MS = 30_000;
+
+function aaniAttemptToken() {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  } catch {
+    /* يُستخدم البديل */
+  }
+  return `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function aaniDedupeRun(mode, work) {
   return new Promise(resolve => {
@@ -178,42 +190,49 @@ function aaniDedupeRun(mode, work) {
   });
 }
 
+/**
+ * حجز ذرّي: قراءة السجل، تحديد انتهاء صلاحيته، حذفه إن انتهى، وإضافة حجز
+ * بمعرّف محاولة — كلها في معاملة readwrite واحدة. يعيد معرّف المحاولة، أو
+ * null إن كان الحدث معروضاً أو محجوزاً الآن.
+ */
 function takeOncePersistent(key) {
-  if (!key) return Promise.resolve(true);
+  if (!key) return Promise.resolve(null);
   const at = Date.now();
+  const token = aaniAttemptToken();
   return aaniDedupeRun('readwrite', (store, finish) => {
     const get = store.get(key);
     get.onsuccess = () => {
       const record = get.result;
-      if (record) {
-        const previous = Number(record.at) || 0;
-        const window = record.state === 'claim' ? AANI_DEDUPE_CLAIM_TTL_MS : AANI_DEDUPE_TTL_MS;
-        if (at - previous < 0 || at - previous <= window) {
-          finish(false);
-          return;
-        }
+      const previous = record ? Number(record.at) || 0 : 0;
+      const window = record && record.state === 'claim' ? AANI_DEDUPE_CLAIM_TTL_MS : AANI_DEDUPE_TTL_MS;
+      const blocked = Boolean(record) && (at - previous < 0 || at - previous <= window);
+      if (!blocked && record) {
         try {
           store.delete(key);
         } catch {
-          /* يُضاف من جديد أدناه */
+          /* يُضاف من جديد */
         }
       }
+
       let added = false;
-      try {
-        const add = store.add({ key, at, state: 'claim' });
-        add.onsuccess = () => { added = true; };
-        add.onerror = event => {
-          try {
-            event.preventDefault();
-            event.stopPropagation();
-          } catch {
-            /* لا شيء */
-          }
-        };
-      } catch {
-        added = false;
+      if (!blocked) {
+        try {
+          const add = store.add({ key, at, state: 'claim', token });
+          add.onsuccess = () => { added = true; };
+          add.onerror = event => {
+            try {
+              event.preventDefault();
+              event.stopPropagation();
+            } catch {
+              /* لا شيء */
+            }
+          };
+        } catch {
+          added = false;
+        }
       }
-      // بعد محاولة الإضافة: التقليم يحتفظ بأحدث 500 حسب الوقت.
+
+      // التقليم يحتفظ بأحدث 500 حسب الوقت.
       const all = store.getAll();
       all.onsuccess = () => {
         const rows = (all.result || []).slice().sort(
@@ -221,8 +240,8 @@ function takeOncePersistent(key) {
         );
         rows.forEach((row, index) => {
           const rowAt = Number(row.at) || 0;
-          const window = row.state === 'claim' ? AANI_DEDUPE_CLAIM_TTL_MS : AANI_DEDUPE_TTL_MS;
-          if (index >= AANI_DEDUPE_LIMIT || at - rowAt > window) {
+          const rowWindow = row.state === 'claim' ? AANI_DEDUPE_CLAIM_TTL_MS : AANI_DEDUPE_TTL_MS;
+          if (index >= AANI_DEDUPE_LIMIT || at - rowAt > rowWindow) {
             try {
               store.delete(row.key);
             } catch {
@@ -230,31 +249,54 @@ function takeOncePersistent(key) {
             }
           }
         });
-        finish(added);
+        finish(blocked ? null : (added ? token : null));
       };
-      all.onerror = () => finish(added);
+      all.onerror = () => finish(blocked ? null : token);
+    };
+    get.onerror = () => finish(token);
+  }).then(value => (value === null || value === undefined ? null : value));
+}
+
+/** تأكيد الحجز بعد نجاح العرض فقط، وبمعرّف المحاولة نفسه. */
+function confirmPersistentEvent(key, token) {
+  if (!key || !token) return Promise.resolve();
+  return aaniDedupeRun('readwrite', (store, finish) => {
+    const get = store.get(key);
+    get.onsuccess = () => {
+      const record = get.result;
+      if (record && record.token === token) {
+        try {
+          store.put({ key, at: Date.now(), state: 'shown', token });
+        } catch {
+          /* لا شيء */
+        }
+      }
+      finish(true);
     };
     get.onerror = () => finish(true);
-  }).then(value => (value === null || value === undefined ? true : value));
-}
-
-function confirmPersistentEvent(key) {
-  if (!key) return Promise.resolve();
-  return aaniDedupeRun('readwrite', (store, finish) => {
-    const put = store.put({ key, at: Date.now(), state: 'shown' });
-    put.onsuccess = () => finish(true);
-    put.onerror = () => finish(true);
   }).then(() => undefined);
 }
 
-function releasePersistentEvent(key) {
-  if (!key) return Promise.resolve();
+/** تحرير الحجز عند فشل العرض، وبمعرّف المحاولة نفسه فقط. */
+function releasePersistentEvent(key, token) {
+  if (!key || !token) return Promise.resolve();
   return aaniDedupeRun('readwrite', (store, finish) => {
-    const removed = store.delete(key);
-    removed.onsuccess = () => finish(true);
-    removed.onerror = () => finish(true);
+    const get = store.get(key);
+    get.onsuccess = () => {
+      const record = get.result;
+      if (record && record.token === token) {
+        try {
+          store.delete(key);
+        } catch {
+          /* لا شيء */
+        }
+      }
+      finish(true);
+    };
+    get.onerror = () => finish(true);
   }).then(() => undefined);
 }
+
 
 /** أول نص غير فارغ (بعد trim) — data أولاً ثم notification. */
 function firstText(...values) {

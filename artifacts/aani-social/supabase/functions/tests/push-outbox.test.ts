@@ -723,7 +723,6 @@ Deno.test("عامل الخدمة يقرأ نفس حقول العرض ويرفض 
   );
 
   // البصمة الدائمة: تُقرأ من IndexedDB، فتبقى بعد إعادة تشغيل عامل الخدمة.
-  assert(serviceWorker.includes("takeOncePersistent"), "a persistent dedupe guard exists");
   assert(serviceWorker.includes("await takeOncePersistent(tag)"), "the persistent guard runs per event");
   assert(serviceWorker.includes("indexedDB"), "the persistent guard uses IndexedDB");
   assert(serviceWorker.includes("AANI_DEDUPE_DB"), "the dedupe database has a name");
@@ -733,6 +732,34 @@ Deno.test("عامل الخدمة يقرأ نفس حقول العرض ويرفض 
     serviceWorker.includes("firstText(data.event_id, data.notification_id, data.message_id, data.call_id)"),
     "the event id is the key, not the notification type alone",
   );
+
+  // العنوان الاحتياطي اسم التطبيق فقط، بلا عبارة عامة ولا اسم التطبيق في النص.
+  assert(serviceWorker.includes("const title = firstText(data.title, fallback.title) || 'آني';"), "the fallback title is the app name");
+  assert(!serviceWorker.includes("إشعار جديد من آني"), "no generic fallback title");
+});
+
+Deno.test("عامل الخدمة ينتظر تأكيد الحجز أو تحريره قبل إنهاء Push", async () => {
+  const serviceWorker = await Deno.readTextFile(
+    new URL("../../../public/firebase-messaging-sw.js", import.meta.url),
+  );
+
+  // الحجز يعيد معرّف محاولة، والتأكيد/التحرير يمرّانه معه (ملكية الحجز).
+  assert(serviceWorker.includes("const attempt = await takeOncePersistent(tag);"), "the claim returns an attempt token");
+  assert(serviceWorker.includes("if (!attempt) return undefined;"), "a duplicate claim ends the event");
+  assert(serviceWorker.includes("confirmPersistentEvent(tag, attempt)"), "the success confirms with its own token");
+  assert(serviceWorker.includes("releasePersistentEvent(tag, attempt)"), "a failure releases with its own token");
+  assert(serviceWorker.includes("record && record.token === token"), "only the owning attempt may confirm or release");
+
+  // لا ينتهي المعالج قبل نتيجة العرض والحجز، حتى بلا diag_id.
+  assert(!serviceWorker.includes("if (!diagnosticId) return shown;"), "no early return before the claim settles");
+  assert(
+    serviceWorker.includes("return Promise.all([receivedRecorded, shown, confirmed, recorded])"),
+    "the handler awaits the display, the claim confirmation and the diagnostic record",
+  );
+
+  // التسجيل التشخيصي يبقى محروساً بالمعرّف ومُنتظراً.
+  assert(serviceWorker.includes("const receivedRecorded = diagnosticId"), "the diagnostic receive stays guarded");
+  assert(serviceWorker.includes("const recorded = diagnosticId"), "the diagnostic result stays guarded");
 });
 
 Deno.test("بصمة منع التكرار واحدة في الصفحة وعامل الخدمة", async () => {

@@ -15,26 +15,29 @@ import {
 } from './notificationDedupe';
 
 /**
- * منع تكرار الإشعار: المفتاح معرّف الحدث، والحجز ذرّي مرحلتان (حجز قبل
- * العرض، تأكيد بعد النجاح، تحرير بعد الفشل)، والتقليم يحتفظ بأحدث 500.
+ * منع تكرار الإشعار: المفتاح معرّف الحدث، والحجز ذرّي في معاملة واحدة مع
+ * معرّف محاولة، والتأكيد بعد النجاح فقط، والتقليم يحتفظ بأحدث 500.
  */
 
 const memoryStore = (): DedupeStore & { records: Map<string, DedupeRecord> } => {
   const records = new Map<string, DedupeRecord>();
   return {
     records,
-    async read(key) {
-      return records.get(key) || null;
-    },
-    async add(record) {
-      if (records.has(record.key)) return false;
-      records.set(record.key, record);
+    // حجز «ذرّي» بنفس معنى المعاملة الواحدة: لا await بين الفحص والكتابة.
+    async claim(record, options) {
+      const existing = records.get(record.key);
+      if (isDuplicateRecord(existing || null, record.at, options)) return false;
+      records.set(record.key, { key: record.key, at: record.at, state: 'claim', token: record.token });
       return true;
     },
-    async confirm(key, at) {
-      records.set(key, { key, at, state: 'shown' });
+    async confirm(key, token, at) {
+      const existing = records.get(key);
+      if (!existing || existing.token !== token) return;
+      records.set(key, { key, at, state: 'shown', token });
     },
-    async release(key) {
+    async release(key, token) {
+      const existing = records.get(key);
+      if (!existing || existing.token !== token) return;
       records.delete(key);
     },
     async prune() {
@@ -68,34 +71,73 @@ test('حدثان مختلفان من النوع نفسه مفتاحاهما مخ
 test('الحجز ذرّي: مسار واحد يحجز، والثاني يُرفض', async () => {
   const store = memoryStore();
   const guard = createDedupeGuard({ store, now: () => 1_000 });
-  assert.equal(await guard.claim('aani-n-1'), true, 'المسار الأول يحجز');
-  assert.equal(await guard.claim('aani-n-1'), false, 'المسار الثاني يُرفض قبل العرض');
+  const first = await guard.claim('aani-n-1');
+  const second = await guard.claim('aani-n-1');
+  assert(first !== null, 'المسار الأول يحجز');
+  assert.equal(second, null, 'المسار الثاني يُرفض قبل العرض');
   assert.equal(store.records.get('aani-n-1')?.state, 'claim', 'الحجز مسجَّل كحجز لا كعرض');
+});
+
+test('مساران يستبدلان الحجز المنتهي نفسه: واحد فقط ينجح', async () => {
+  const store = memoryStore();
+  let now = 1_000;
+  const guard = createDedupeGuard({ store, now: () => now });
+  assert(await guard.claim('aani-n-1') !== null, 'حجز أول');
+
+  now += DEDUPE_CLAIM_TTL_MS + 1;
+  const [left, right] = await Promise.all([guard.claim('aani-n-1'), guard.claim('aani-n-1')]);
+  const winners = [left, right].filter(token => token !== null);
+  assert.equal(winners.length, 1, 'مسار واحد فقط يحصل على الحجز بعد انتهاء الحجز القديم');
+  assert.equal(store.records.get('aani-n-1')?.token, winners[0], 'الحجز المخزَّن ملك الفائز');
+});
+
+test('لا يؤكد أو يحرر إلا مالك المحاولة', async () => {
+  const store = memoryStore();
+  let now = 1_000;
+  const guard = createDedupeGuard({ store, now: () => now });
+  const first = await guard.claim('aani-n-1');
+  assert(first !== null, 'المحاولة الأولى تحجز');
+
+  now += DEDUPE_CLAIM_TTL_MS + 1;
+  const second = await guard.claim('aani-n-1');
+  assert(second !== null, 'المحاولة الأحدث تحجز بعد انتهاء الأولى');
+
+  await guard.confirm('aani-n-1', first as string);
+  const afterConfirm = store.records.get('aani-n-1');
+  assert.equal(afterConfirm?.token, second, 'تأكيد محاولة قديمة لا يغيّر مالك الحجز');
+  assert.equal(afterConfirm?.state, 'claim', 'تأكيد محاولة قديمة لا يعلن العرض');
+
+  await guard.release('aani-n-1', first as string);
+  assert(store.records.has('aani-n-1'), 'تحرير محاولة قديمة لا يحذف حجز الأحدث');
+
+  await guard.confirm('aani-n-1', second as string);
+  assert.equal(store.records.get('aani-n-1')?.state, 'shown', 'المالك وحده يؤكد العرض');
 });
 
 test('لا يُسجَّل «معروض» قبل نجاح العرض، والفشل يسمح بإعادة المحاولة', async () => {
   const store = memoryStore();
-  let now = 1_000;
-  const guard = createDedupeGuard({ store, now: () => now });
+  const guard = createDedupeGuard({ store, now: () => 1_000 });
 
-  assert.equal(await guard.claim('aani-n-1'), true, 'حجز أول');
-  await guard.release('aani-n-1');
+  const first = await guard.claim('aani-n-1');
+  assert(first !== null, 'حجز أول');
+  await guard.release('aani-n-1', first as string);
   assert.equal(store.records.size, 0, 'فشل العرض لا يترك بصمة');
 
-  assert.equal(await guard.claim('aani-n-1'), true, 'يُعاد الحجز بعد الفشل');
-  await guard.confirm('aani-n-1');
+  const second = await guard.claim('aani-n-1');
+  assert(second !== null, 'يُعاد الحجز بعد الفشل');
+  await guard.confirm('aani-n-1', second as string);
   assert.equal(store.records.get('aani-n-1')?.state, 'shown', 'التأكيد بعد العرض');
 
-  assert.equal(await guard.claim('aani-n-1'), false, 'الحدث المعروض لا يُعرض ثانياً');
+  assert.equal(await guard.claim('aani-n-1'), null, 'الحدث المعروض لا يُعرض ثانياً');
 });
 
 test('الحجز المهجور يعود بعد نافذة قصيرة بدل ضياع الحدث', async () => {
   const store = memoryStore();
   let now = 1_000;
   const guard = createDedupeGuard({ store, now: () => now });
-  assert.equal(await guard.claim('aani-n-1'), true);
+  assert(await guard.claim('aani-n-1') !== null);
   now += DEDUPE_CLAIM_TTL_MS + 1;
-  assert.equal(await guard.claim('aani-n-1'), true, 'الحجز المهجور لا يمنع للأبد');
+  assert(await guard.claim('aani-n-1') !== null, 'الحجز المهجور لا يمنع للأبد');
 });
 
 test('البصمة المنتهية لا تمنع، والتقليم يحتفظ بأحدث 500 حسب الوقت', () => {
@@ -119,24 +161,20 @@ test('البصمة المنتهية لا تمنع، والتقليم يحتفظ 
 });
 
 test('فشل المخزن لا يُسقط الإشعار', async () => {
-  const guard = createDedupeGuard({
-    store: {
-      async read() {
-        throw new Error('storage failed');
-      },
-      async add() {
-        throw new Error('storage failed');
-      },
-      async confirm() {
-        throw new Error('storage failed');
-      },
-      async release() {
-        throw new Error('storage failed');
-      },
-      async prune() {
-        throw new Error('storage failed');
-      },
+  const failing: DedupeStore = {
+    async claim() {
+      throw new Error('storage failed');
     },
-  });
-  assert.equal(await guard.claim('aani-n-1'), true, 'خطأ التخزين يعني عدم المنع');
+    async confirm() {
+      throw new Error('storage failed');
+    },
+    async release() {
+      throw new Error('storage failed');
+    },
+    async prune() {
+      throw new Error('storage failed');
+    },
+  };
+  const guard = createDedupeGuard({ store: failing });
+  assert(await guard.claim('aani-n-1') !== null, 'خطأ التخزين يعني عدم المنع');
 });

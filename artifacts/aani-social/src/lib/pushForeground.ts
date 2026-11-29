@@ -148,12 +148,12 @@ export function takeOnce(
 }
 
 export type ForegroundGuard = {
-  /** حجز ذرّي قبل العرض: false إن كان الحدث معروضاً أو محجوزاً الآن. */
-  claim: (key: string) => Promise<boolean>;
-  /** تأكيد بعد نجاح العرض فقط. */
-  confirm: (key: string) => Promise<void>;
-  /** تحرير بعد فشل العرض ليُعاد الحدث. */
-  release: (key: string) => Promise<void>;
+  /** حجز ذرّي قبل العرض: يعيد معرّف المحاولة، أو null إن كان محجوزاً/معروضاً. */
+  claim: (key: string) => Promise<string | null>;
+  /** تأكيد بعد نجاح العرض فقط، بمعرّف المحاولة نفسه. */
+  confirm: (key: string, token: string) => Promise<void>;
+  /** تحرير بعد فشل العرض، بمعرّف المحاولة نفسه. */
+  release: (key: string, token: string) => Promise<void>;
 };
 
 export type ForegroundDeps = {
@@ -183,31 +183,31 @@ export function createForegroundNotifier(deps: ForegroundDeps) {
       }
       const now = deps.now();
       const notification = buildForegroundNotification(payload, { origin: deps.origin(), now });
-      // الحجز الدائم أولاً (IndexedDB، ذرّي): يمنع العرض بعد إعادة التحميل
-      // وبين الصفحة وعامل الخدمة. ثم حارس الذاكرة السريع.
+      // الحجز الدائم أولاً (IndexedDB، معاملة واحدة): يمنع العرض بعد إعادة
+      // التحميل وبين الصفحة وعامل الخدمة. ثم حارس الذاكرة السريع.
+      let attempt: string | null = null;
       if (deps.guard) {
-        let claimed = true;
         try {
-          claimed = await deps.guard.claim(notification.tag);
+          attempt = await deps.guard.claim(notification.tag);
         } catch {
-          claimed = true;
+          attempt = `free-${now}`;
         }
-        if (!claimed) return 'skipped-duplicate';
+        if (attempt === null) return 'skipped-duplicate';
       }
       if (!takeOnce(seen, notification.tag, now)) {
-        if (deps.guard) await deps.guard.release(notification.tag);
+        if (deps.guard && attempt) await deps.guard.release(notification.tag, attempt);
         return 'skipped-duplicate';
       }
       try {
         const shown = await deps.show(notification);
         if (shown === true) {
-          if (deps.guard) await deps.guard.confirm(notification.tag);
+          if (deps.guard && attempt) await deps.guard.confirm(notification.tag, attempt);
           return 'shown';
         }
-        if (deps.guard) await deps.guard.release(notification.tag);
+        if (deps.guard && attempt) await deps.guard.release(notification.tag, attempt);
         return 'failed';
       } catch {
-        if (deps.guard) await deps.guard.release(notification.tag);
+        if (deps.guard && attempt) await deps.guard.release(notification.tag, attempt);
         return 'failed';
       }
     },
