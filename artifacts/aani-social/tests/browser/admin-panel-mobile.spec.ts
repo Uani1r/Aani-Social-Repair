@@ -235,8 +235,8 @@ for (const viewport of [
 }
 
 // شاشة قصيرة: جسم النافذة يُمرَّر حتى آخر خيار مع بقاء العنوان وزر الإغلاق ظاهرين.
-test.describe('شاشة قصيرة 390×480', () => {
-  test.use({ viewport: { width: 390, height: 480 } });
+test.describe('شاشة قصيرة 390×360', () => {
+  test.use({ viewport: { width: 390, height: 360 } });
 
   test('يمكن تمرير محتوى النافذة حتى آخر خيار', async ({ page }) => {
     await openPanel(page);
