@@ -92,7 +92,7 @@ export default function AuditSection({ panel }: { panel: UseAdminPanelResult }) 
       <Segmented
         options={AUDIT_FILTERS.map((item) => ({ id: item.id, label: item.label }))}
         value={filter}
-        onChange={setFilter}
+        onChange={(id: AdminAuditFilter) => setFilter(id)}
         ariaLabel="فلاتر سجل التدقيق"
       />
 

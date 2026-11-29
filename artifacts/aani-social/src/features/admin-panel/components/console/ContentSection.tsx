@@ -171,7 +171,12 @@ export default function ContentSection() {
         ariaLabel="بحث المحتوى والحسابات"
       />
 
-      <Segmented options={TABS} value={tab} onChange={setTab} ariaLabel="تبويب المحتوى والتوصية" />
+      <Segmented
+        options={TABS}
+        value={tab}
+        onChange={(id: Tab) => setTab(id)}
+        ariaLabel="تبويب المحتوى والتوصية"
+      />
 
       {tab === 'users' ? (
         <>

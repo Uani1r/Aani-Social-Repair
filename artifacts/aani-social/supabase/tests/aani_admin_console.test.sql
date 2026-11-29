@@ -422,12 +422,14 @@ $$;
 -- الرد يُحفظ فعلاً ويُقرأ من الخادم بعد الحفظ.
 select public.aani_admin_appeal_reply(:'appeal_id', 'راجعنا الطعن، سنفك الحظر') ->> 'ok' as reply_ok \gset
 
+select set_config('test.reply_ok', :'reply_ok', false);
+
 do $$
 declare
   v jsonb;
   v_msg jsonb;
 begin
-  if :'reply_ok' <> 'true' then
+  if current_setting('test.reply_ok', true) is distinct from 'true' then
     raise exception 'ASSERT: the admin reply must be persisted';
   end if;
   v := public.aani_admin_appeal_messages(current_setting('test.appeal_id')::uuid);

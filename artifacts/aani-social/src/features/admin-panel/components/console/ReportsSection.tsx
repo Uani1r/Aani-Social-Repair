@@ -133,7 +133,12 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
         ariaLabel="بحث البلاغات"
       />
 
-      <Segmented options={TABS} value={state} onChange={setState} ariaLabel="حالة البلاغات" />
+      <Segmented
+        options={TABS}
+        value={state}
+        onChange={(id: State) => setState(id)}
+        ariaLabel="حالة البلاغات"
+      />
 
       <div className="aani-console-pagination">
         <span className="aani-console-pagination__label">
