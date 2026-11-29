@@ -249,8 +249,9 @@ begin
   end if;
   v_old_username := v_profile ->> 'username';
 
-  -- اسم بديل فريد وصالح وفق قيد profiles_username_format_check.
-  v_tombstone := 'deleted_' || substr(replace(p_user_id::text, '-', ''), 1, 8);
+  -- اسم بديل فريد وصالح وفق قيد profiles_username_format_check
+  -- (md5 يتجنّب تصادم الحسابات التي تشترك في أول معرّفاتها).
+  v_tombstone := 'deleted_' || substr(md5(p_user_id::text), 1, 16);
 
   -- إخفاء الهوية: لا اسم ولا وسائط ولا بيانات شخصية. الوسائط القديمة تُدرج في
   -- طابور الحذف عبر المشغّل القائم (aani_queue_media_if_replaced).

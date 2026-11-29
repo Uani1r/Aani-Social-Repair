@@ -16,7 +16,7 @@ import type { Profile } from '@/lib/types';
 
 /** الأعمدة المتاحة للقراءة لأي مستخدم مسجّل. */
 export const PUBLIC_PROFILE_COLUMNS = [
-  'id', 'username', 'full_name', 'display_name', 'avatar_url',
+  'id', 'username', 'full_name', 'display_name', 'avatar_url', 'is_verified',
   'cover_url', 'cover_position_x', 'cover_position_y',
   'bio', 'website', 'gender',
   'is_private', 'is_nearby_visible', 'is_deactivated',

@@ -216,6 +216,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
               <UserIdentity
                 name={authorName}
                 username={cleanUsername(author?.username)}
+                verified={(author as { is_verified?: boolean } | null)?.is_verified === true}
                 className="comment-author-identity"
                 nameClassName="comment-author-name"
                 usernameClassName="comment-author-username"

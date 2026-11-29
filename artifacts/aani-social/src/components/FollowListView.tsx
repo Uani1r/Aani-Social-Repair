@@ -128,7 +128,7 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
 
         const { data: profileRows, error: profileError } = await supabase
           .from('profiles')
-          .select('id, username, full_name, display_name, avatar_url, gender, is_private, is_deactivated')
+          .select('id, username, full_name, display_name, avatar_url, gender, is_private, is_deactivated, is_verified')
           .in('id', ids);
         if (profileError) throw profileError;
 
@@ -268,6 +268,7 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
                   <UserIdentity
                     name={displayName(person)}
                     username={person.username}
+                    verified={(person as { is_verified?: boolean }).is_verified === true}
                     className="min-w-0 flex-1"
                     nameClassName="text-sm font-semibold text-white"
                     usernameClassName="text-xs text-zinc-400"

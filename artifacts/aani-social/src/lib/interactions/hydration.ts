@@ -55,7 +55,7 @@ export async function fetchCommentProfiles(
   try {
     const { data, error } = await supabase
       .from("profiles")
-      .select("id,username,full_name,display_name,avatar_url,bio")
+      .select("id,username,full_name,display_name,avatar_url,bio,is_verified")
       .in("id", ids);
 
     if (error) {
@@ -464,7 +464,7 @@ export async function decoratePosts(
   if (supabaseConfigured && profileIds.length > 0) {
     const { data } = await supabase
       .from("profiles")
-      .select("id,username,full_name,display_name,avatar_url,bio")
+      .select("id,username,full_name,display_name,avatar_url,bio,is_verified")
       .in("id", profileIds);
 
     profiles = (data ?? []) as Profile[];

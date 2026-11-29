@@ -36,7 +36,19 @@ grant execute on function auth.uid() to anon, authenticated, service_role;
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
-  username text
+  username text,
+  -- أعمدة يستخدمها إخفاء الهوية في الحذف الإداري (20271201000005).
+  full_name text,
+  display_name text,
+  avatar_url text,
+  cover_url text,
+  bio text,
+  city text,
+  location text,
+  fcm_token text,
+  is_private boolean not null default false,
+  is_nearby_visible boolean not null default true,
+  is_deactivated boolean not null default false
 );
 
 alter table public.profiles enable row level security;

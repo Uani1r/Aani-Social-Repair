@@ -4798,6 +4798,7 @@ export default function MessagesPage({
                     <UserIdentity
                       name={displayName(target)}
                       username={target.username}
+                      verified={(target as { is_verified?: boolean }).is_verified === true}
                       className="min-w-0"
                       nameClassName="text-sm font-semibold text-white"
                       usernameClassName="text-xs text-[#a8a8a8]"
@@ -6055,6 +6056,7 @@ export default function MessagesPage({
                   <UserIdentity
                     name={displayName(person)}
                     username={person.username}
+                    verified={(person as { is_verified?: boolean }).is_verified === true}
                     className="min-w-0 flex-1"
                     nameClassName="text-sm font-semibold text-white"
                     usernameClassName="text-xs text-[#a8a8a8]"
@@ -6162,6 +6164,7 @@ export default function MessagesPage({
                   <UserIdentity
                     name={displayName(person)}
                     username={person.username}
+                    verified={(person as { is_verified?: boolean }).is_verified === true}
                     className="min-w-0 flex-1"
                     nameClassName="text-sm font-semibold text-white"
                     usernameClassName="text-xs text-[#a8a8a8]"
