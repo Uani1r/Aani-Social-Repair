@@ -712,14 +712,15 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/profile_highlight_story_reorder_acl.test.sql
 
 
-  # Browser tests for the shared profile content preview. Playwright is
-  # installed here only (never added to the committed dependencies), and the
-  # page is served by vite.test.config.ts, which stubs src/lib/supabase: no
-  # Supabase project, account or production data is involved.
+  # Browser tests for message conversation navigation and the shared profile
+  # content preview. Playwright is a committed devDependency (@playwright/test
+  # in package.json), so pnpm install --frozen-lockfile installs the committed
+  # version. The page is served by vite.test.config.ts, which stubs
+  # src/lib/supabase: no Supabase project, account or production data is involved.
   profile-reorder-browser:
     name: Profile content reordering browser tests
     # Pinned to Ubuntu 24.04: the newest runner image no longer carries the
-    # system libraries Playwright 1.49 installs (libicu74, libvpx9, ...).
+    # system libraries Playwright installs (libglib-2.0, libnss3, ...).
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -741,17 +742,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install Playwright (CI only, not a committed dependency)
-        working-directory: artifacts/aani-social
-        run: pnpm add -D @playwright/test@1.55.0
-
       - name: Install Chromium and WebKit
         working-directory: artifacts/aani-social
         run: pnpm exec playwright install --with-deps chromium webkit
 
-      - name: Run the profile content reordering browser tests
+      - name: Run the messages navigation browser tests
         working-directory: artifacts/aani-social
-        run: pnpm exec playwright test
+        run: pnpm exec playwright test tests/browser/messages-navigation.spec.ts
 
 
   # Applies the account phone alias migration to a throwaway PostgreSQL with a

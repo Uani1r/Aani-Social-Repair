@@ -128,6 +128,16 @@ import {
 } from '@/lib/messagesHidden';
 import { displayName, type Profile } from '@/lib/types';
 import {
+  decideBackToMessage,
+  applyBackDecision,
+  markInternalConversationEntry,
+  isInternalConversationEntry,
+  clearConversationEntry,
+  clearPreviousPath,
+  setPreviousPath,
+  getPreviousPath,
+} from '@/lib/messageBack';
+import {
   MESSAGES_CONVERSATION_DELETED_EVENT,
   MESSAGES_MESSAGE_DELETED_EVENT,
   MESSAGES_REACTION_DELETED_EVENT,
@@ -1116,7 +1126,60 @@ export default function MessagesPage({
   /** فتح القصة الأصلية بمعرّفها (رسائل الإشارة) عبر مسار العارض الحالي. */
   onOpenStory?: (storyId: string, ownerId: string) => void;
 }) {
-  const [, setLocation] = useLocation();
+  const [path, setLocation] = useLocation();
+
+  /**
+   * يضبط علامة الدخول الداخلي كلما دخل المستخدم إلى محادثة عبر مسار داخلي
+   * (قائمة الرسائل /messages أو محادثة سابقة /messages/:prevId)، ويمسحها عند
+   * مغادرة سياق المحادثة أو عند أول تحميل للصفحة، ताकि لا تبقى العلامة قديمة
+   * وتؤثر على فتح محادثة لاحقة من إشعار/رابط خارجي.
+   *
+   * يتم تتبع آخر مسار زاره المستخدم في sessionStorage وتُمسح عند أول تحميل
+   * للصفحة، حتى لا تُستخدم قيمة قديمة بعد إعادة تحميل التطبيق أو مغادرته
+   * وفتح رابط محادثة خارجي في التبويب نفسه.
+   */
+  useEffect(() => {
+    clearPreviousPath();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const isConversationPath = path.startsWith('/messages/') && Boolean(selectedId);
+    const previousPath = getPreviousPath();
+    const previousIsInternalMessages =
+      previousPath === '/messages' || previousPath?.startsWith('/messages/');
+
+    // امسح أي علامة دخول داخلي قديمة قبل إعادة التقييم، ताकي لا تبقى من تحميل/جلسة سابقة.
+    clearConversationEntry();
+
+    if (isConversationPath && previousIsInternalMessages) {
+      // دخول إلى محادثة من داخل التطبيق → علامة موثوقة للرجوع إلى مصدر داخلي مقصود.
+      markInternalConversationEntry();
+    }
+
+    // حدث آخر مسار زاره المستخدم للتنقلات اللاحقة.
+    setPreviousPath(path);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, selectedId]);
+
+  /**
+   * العودة من المحادثة إلى واجهة سابقة باستهلاك انتقال المحادثة السابق
+   * (إذا وجد) بدلاً من إضافة مدخل جديد إلى السجل يمنع حدوث دوامة التنقل.
+   * عند فتح المحادثة مباشرة من إشعار/رابط خارجي (علامة دخول داخلي غير مضبوطة)،
+   * يُستبدل المسار بـ /messages عبر replace بغض النظر عن طول سجل المتصفح، فلا
+   * يُعاد المستخدم إلى صفحة خارجية أو وجهة غير مقصودة، ولا يُضاف سجل جديد.
+   */
+  const handleBackToMessages = useCallback(() => {
+    const decision = decideBackToMessage({
+      historyLength: window.history.length,
+      internalEntry: isInternalConversationEntry(),
+    });
+    applyBackDecision(decision, {
+      onConsume: () => window.history.back(),
+      onReplace: (to) => setLocation(to, { replace: true }),
+    });
+  }, [setLocation]);
+
   const [initialConversationCache] = useState(() => readConversationCache(currentUserId));
   const [initialThreadCache] = useState(() => selectedId ? readThreadCache(currentUserId, selectedId) : null);
   const [currentProfile, setCurrentProfile] = useState<Profile | null>(null);
@@ -3860,7 +3923,7 @@ export default function MessagesPage({
         return next;
       });
       setThread([]);
-      setLocation('/messages');
+      handleBackToMessages();
       toast.success('تم حذف المحادثة نهائياً');
     } catch (error) {
       console.error('[messages] تعذر حذف طلب المراسلة المرفوض:', error);
@@ -4105,7 +4168,7 @@ export default function MessagesPage({
         setActiveTab(conversation.isRequest ? 'requests' : 'messages');
       } else {
         setActiveTab('messages');
-        if (selectedId === contactId) setLocation('/messages');
+        if (selectedId === contactId) handleBackToMessages();
       }
       toast.success(archived ? 'تم إلغاء أرشفة المحادثة' : 'تمت أرشفة المحادثة');
       return;
@@ -4150,7 +4213,7 @@ export default function MessagesPage({
       try {
         const { error } = await supabase.rpc('aani_block_user', { p_blocked_user_id: contactId });
         if (error) throw error;
-        if (selectedId === contactId) setLocation('/messages');
+        if (selectedId === contactId) handleBackToMessages();
         await loadConversationList();
         toast.success('تم حظر الحساب');
       } catch (error) {
@@ -4225,7 +4288,7 @@ export default function MessagesPage({
       setDeleteTarget(null);
       if (selectedId === conversation.profile.id) {
         setThread([]);
-        setLocation('/messages');
+        handleBackToMessages();
       }
       await loadConversationList();
       toast.success(forEveryone ? 'تم حذف المحادثة لدى الجميع' : 'تم حذف المحادثة من قائمتك');
@@ -4726,7 +4789,7 @@ export default function MessagesPage({
           ) : (
             <>
               <header className="messages-thread-header">
-                <button type="button" className="messages-mobile-back" aria-label="العودة إلى قائمة الرسائل" onClick={() => setLocation('/messages')}>
+                <button type="button" className="messages-mobile-back" aria-label="العودة إلى قائمة الرسائل" onClick={handleBackToMessages}>
                   <ArrowLeft size={22} />
                 </button>
                 {target ? (
