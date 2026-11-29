@@ -144,11 +144,26 @@ function aaniAttemptToken() {
   return `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function aaniDedupeRun(mode, work) {
+/**
+ * ينفّذ عملية على المخزن ويحسم الوعد **عند اكتمال المعاملة فقط**.
+ *
+ *   * `work` يحفظ نتيجته في متغيّر داخلي عبر `setResult`، ولا يحسم الوعد.
+ *   * `transaction.oncomplete` يحسم بالنتيجة المحفوظة (أو `onFail` إن لم تُحفظ).
+ *   * `transaction.onerror`/`onabort` يحسم بـ`onFail` (سياسة fail-open)، بلا
+ *     ادّعاء نجاح الحفظ.
+ *
+ * فالحجز لا يسمح بعرض الإشعار قبل اكتمال معاملة الحجز، والتأكيد والتحرير
+ * ينتظران اكتمال الكتابة فعلياً.
+ */
+function aaniDedupeRun(mode, work, onFail) {
   return new Promise(resolve => {
+    let stored = null;
     let settled = false;
     let db = null;
-    const finish = value => {
+    const setResult = value => {
+      stored = value;
+    };
+    const settle = value => {
       if (settled) return;
       settled = true;
       try {
@@ -160,7 +175,7 @@ function aaniDedupeRun(mode, work) {
     };
     try {
       if (typeof indexedDB === 'undefined') {
-        finish(null);
+        settle(onFail);
         return;
       }
       const request = indexedDB.open(AANI_DEDUPE_DB, AANI_DEDUPE_DB_VERSION);
@@ -170,22 +185,23 @@ function aaniDedupeRun(mode, work) {
           opened.createObjectStore(AANI_DEDUPE_STORE, { keyPath: 'key' });
         }
       };
-      request.onerror = () => finish(null);
-      request.onblocked = () => finish(null);
+      request.onerror = () => settle(onFail);
+      request.onblocked = () => settle(onFail);
       request.onsuccess = () => {
         try {
           db = request.result;
           const transaction = db.transaction(AANI_DEDUPE_STORE, mode);
-          transaction.onerror = () => finish(null);
-          transaction.onabort = () => finish(null);
-          transaction.oncomplete = () => finish(null);
-          work(transaction.objectStore(AANI_DEDUPE_STORE), finish);
+          // لا حسم قبل اكتمال المعاملة.
+          transaction.oncomplete = () => settle(stored === null || stored === undefined ? onFail : stored);
+          transaction.onerror = () => settle(onFail);
+          transaction.onabort = () => settle(onFail);
+          work(transaction.objectStore(AANI_DEDUPE_STORE), setResult);
         } catch {
-          finish(null);
+          settle(onFail);
         }
       };
     } catch {
-      finish(null);
+      settle(onFail);
     }
   });
 }
@@ -265,7 +281,7 @@ function takeOncePersistent(key) {
       all.onerror = () => finish(blocked ? null : token);
     };
     get.onerror = () => finish(token);
-  }).then(value => (value === null || value === undefined ? null : value));
+  }, token).then(value => (value === null || value === undefined ? null : value));
 }
 
 /** تأكيد الحجز بعد نجاح العرض فقط، وبمعرّف المحاولة نفسه. */
@@ -285,7 +301,7 @@ function confirmPersistentEvent(key, token) {
       finish(true);
     };
     get.onerror = () => finish(true);
-  }).then(() => undefined);
+  }, true).then(() => undefined);
 }
 
 /** تحرير الحجز عند فشل العرض، وبمعرّف المحاولة نفسه فقط. */
@@ -305,7 +321,7 @@ function releasePersistentEvent(key, token) {
       finish(true);
     };
     get.onerror = () => finish(true);
-  }).then(() => undefined);
+  }, true).then(() => undefined);
 }
 
 
