@@ -107,6 +107,10 @@ revoke all on table public.aani_admin_appeals from public, anon, authenticated;
 -- ---------------------------------------------------------------------
 -- 3) مراجعة الرسائل (حساسة — أقل نطاق، أقصر مدة، لا نص الرسائل في التدقيق)
 -- ---------------------------------------------------------------------
+-- message_ref نصّي كما هو في المخطط (ليس UUID إلزامياً): قد يكون معرّف رسالة
+-- أو مرجع بلاغ/طلب نصي. لا يُحوَّل إلى uuid إلا عبر _aani_admin_try_uuid بعد
+-- تحقق صريح من الصيغة، فلا يرمي 22P02 ولا يُلغي سجل الرفض. الميزة تبقى
+-- معطّلة: لا فتح محتوى ولا منحة مراجعة فعلية حتى اعتماد مصدر قانوني خادمي.
 -- مُصدِر المنحة مطلوب دائماً (NOT NULL): لا منحة مراجعة بلا مسؤول مسجّل.
 -- لذلك لا يجوز أن يكون مفتاحه الخارجي ON DELETE SET NULL: حذف حساب المسؤول
 -- كان يُحاول كتابة NULL في عمود NOT NULL فيفشل الحذف (تعارض قيدين). صار
@@ -231,6 +235,25 @@ as $$
   select a.capability from public.aani_admin_accounts a where a.user_id = p_user_id limit 1;
 $$;
 
+-- تحويل آمن للنص إلى uuid: لا يُطبَّق ::uuid إلا بعد تحقّق صريح من الصيغة
+-- القانونية (8-4-4-4-12 ست عشري). أي نص آخر يعيد NULL بدل خطأ 22P02،
+-- فمرجع الرسالة يبقى نصياً ولا يُفترض أنه UUID، ولا يتراجع سجل الرفض.
+create or replace function public._aani_admin_try_uuid(p_value text)
+returns uuid
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  v_value text := lower(btrim(coalesce(p_value, '')));
+begin
+  if v_value !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    return null;
+  end if;
+  return v_value::uuid;
+end;
+$$;
+
 -- يرفع استثناء إذا لم يملك auth.uid() الصلاحية (fail-closed).
 create or replace function public._aani_admin_require(p_permission text)
 returns void
@@ -270,6 +293,7 @@ $$;
 revoke all on function public._aani_admin_write_audit(text, text, uuid, text, text, text, text, boolean) from public, anon, authenticated;
 revoke all on function public._aani_admin_capability_of(uuid) from public, anon, authenticated;
 revoke all on function public._aani_admin_require(text) from public, anon, authenticated;
+revoke all on function public._aani_admin_try_uuid(text) from public, anon, authenticated;
 revoke all on function public.aani_admin_is_suspended(uuid) from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------
@@ -581,7 +605,9 @@ begin
 
   perform public._aani_admin_write_audit(
     'message_review_open_blocked', 'message',
-    case when p_message_ref is null then null else p_message_ref::uuid end,
+    -- message_ref نصّي: التحويل إلى uuid يتم فقط بعد تحقق صريح من الصيغة،
+    -- فأي نص حر يُسجَّل بـtarget_id = NULL بدل رمي 22P02 وإرجاع السجل.
+    public._aani_admin_try_uuid(p_message_ref),
     coalesce(p_reason, ''), 'error', 'legal_ref', coalesce(p_legal_ref, ''), true);
 
   return jsonb_build_object(
@@ -660,7 +686,11 @@ begin
     set revoked_at = now()
     where id = p_grant_id and revoked_at is null;
 
-  perform public._aani_admin_write_audit('message_review_close', 'message', v_g.message_ref::uuid, 'review closed', 'ok', 'legal_ref', v_g.legal_ref, true);
+  perform public._aani_admin_write_audit(
+    'message_review_close', 'message',
+    -- نفس القاعدة: لا ::uuid مباشر على مرجع نصي قادم من منحة قديمة/حرة.
+    public._aani_admin_try_uuid(v_g.message_ref),
+    'review closed', 'ok', 'legal_ref', v_g.legal_ref, true);
 
   return jsonb_build_object('ok', true, 'grant_id', p_grant_id);
 end;
@@ -684,7 +714,7 @@ begin
   perform public._aani_admin_require('admin.roles.delegate');
 
   -- معطّل: لا يوجد نموذج تفويض حقيقي متوافق مع مصفوفة الحسابات المعتمدة
-  -- (الحسابان الإداريان يملكان كل الصلاحيات افتراضياً؛ لا دور رابع مسموح).
+  -- (الحساب الإداري يملك صلاحياته افتراضياً؛ لا دور رابع ولا توسيع بصف تفويض).
   -- لا يُعاد نجاح لعملية لا تغيّر الصلاحية الفعلية.
   insert into public.aani_admin_audit_log
     (actor_user_id, action, target_type, target_id, reason, result, ref_type, ref_id, sensitive)

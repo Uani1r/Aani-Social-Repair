@@ -1479,6 +1479,412 @@ begin
 end
 $$;
 
+-- 14) مرجع الرسالة النصي (message_ref): لا تحويل UUID غير آمن، ولا 22P02،
+-- والرفض يُسجَّل دائماً (سجل المراجعة + التدقيق) ولا يتراجع بإرجاع العملية.
+-- الميزة تبقى معطّلة: لا فتح محتوى ولا منحة مراجعة فعلية.
+
+-- 14a) صيغة UUID صحيحة: رفض منظم، والمرجع يُحفظ كما هو، والتدقيق يربط
+-- معرّف الرسالة نفسه.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+declare v jsonb;
+begin
+  v := public.aani_admin_message_review_open(
+    'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+    'b0000000-0000-0000-0000-000000000002', 'CASE-U1', 'سبب', 24);
+  if (v->>'ok')::boolean then
+    raise exception 'ASSERT: a uuid message_ref opened message review (feature must be disabled)';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+do $$
+begin
+  if not exists (
+    select 1 from public.aani_admin_message_review_log
+    where message_ref = 'b0000000-0000-0000-0000-000000000002'
+      and legal_ref = 'CASE-U1' and access_result = 'denied'
+  ) then
+    raise exception 'ASSERT: a uuid message_ref denial must be logged';
+  end if;
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'message_review_open_blocked'
+      and target_id = 'b0000000-0000-0000-0000-000000000002'
+      and ref_id = 'CASE-U1' and result = 'error'
+  ) then
+    raise exception 'ASSERT: a uuid message_ref must be audited with its id';
+  end if;
+end
+$$;
+
+-- 14b) نص عادي غير صالح لـUUID: لا 22P02، رفض منظم، والرفض يُسجَّل ويبقى،
+-- والتدقيق يسجّل target_id = NULL (لا تحويل قسري).
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+declare v jsonb;
+begin
+  begin
+    v := public.aani_admin_message_review_open(
+      'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+      'REF-2027-ABC', 'CASE-U2', 'سبب', 24);
+  exception
+    when invalid_text_representation then
+      raise exception 'ASSERT: free-text message_ref raised 22P02 instead of a structured refusal';
+  end;
+  if (v->>'ok')::boolean then
+    raise exception 'ASSERT: a free-text message_ref opened message review';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+do $$
+begin
+  -- الصيغة النصية محفوظة حرفياً في سجل المراجعة (لا تحويل، لا بتر).
+  if not exists (
+    select 1 from public.aani_admin_message_review_log
+    where message_ref = 'REF-2027-ABC'
+      and legal_ref = 'CASE-U2' and access_result = 'denied'
+  ) then
+    raise exception 'ASSERT: a free-text message_ref denial must be logged verbatim';
+  end if;
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'message_review_open_blocked'
+      and target_id is null and ref_id = 'CASE-U2' and result = 'error'
+  ) then
+    raise exception 'ASSERT: a free-text message_ref must be audited with target_id null';
+  end if;
+end
+$$;
+
+-- 14c) مرجع فارغ وNULL: لا خطأ، رفض منظم، وسجل دائم.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+declare v jsonb;
+begin
+  v := public.aani_admin_message_review_open(
+    'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+    '', 'CASE-U3', 'سبب', 24);
+  if (v->>'ok')::boolean then
+    raise exception 'ASSERT: an empty message_ref opened message review';
+  end if;
+  v := public.aani_admin_message_review_open(
+    'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+    null, 'CASE-U4', 'سبب', 24);
+  if (v->>'ok')::boolean then
+    raise exception 'ASSERT: a null message_ref opened message review';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+do $$
+begin
+  if not exists (
+    select 1 from public.aani_admin_message_review_log
+    where message_ref = '' and legal_ref = 'CASE-U3' and access_result = 'denied'
+  ) then
+    raise exception 'ASSERT: an empty message_ref denial must be logged';
+  end if;
+  if not exists (
+    select 1 from public.aani_admin_message_review_log
+    where message_ref is null and legal_ref = 'CASE-U4' and access_result = 'denied'
+  ) then
+    raise exception 'ASSERT: a null message_ref denial must be logged';
+  end if;
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'message_review_open_blocked' and target_id is null
+      and ref_id in ('CASE-U3', 'CASE-U4') and result = 'error'
+  ) then
+    raise exception 'ASSERT: empty/null message_ref attempts must be audited';
+  end if;
+end
+$$;
+
+-- 14d) لا تسريب نص الرسائل: لا نص الرسالة في سجل المراجعة ولا في التدقيق،
+-- ولا يُنشأ أي محتوى حتى مع مرجع صالح.
+do $$
+begin
+  if exists (
+    select 1 from public.aani_admin_message_review_log
+    where legal_ref like '%رسالة تجريبية%' or message_ref like '%رسالة تجريبية%'
+  ) then
+    raise exception 'ASSERT: message text leaked into the review log';
+  end if;
+  if exists (
+    select 1 from public.aani_admin_audit_log
+    where reason like '%رسالة تجريبية%' or ref_id like '%رسالة تجريبية%'
+  ) then
+    raise exception 'ASSERT: message text leaked into the audit log';
+  end if;
+end
+$$;
+
+-- 14e) لا منحة مراجعة فعلية: كل المحاولات لا تُدرج صفاً في جدول المنح.
+do $$
+declare v_created int;
+begin
+  select count(*) into v_created from public.aani_admin_message_review_grants
+    where legal_ref in ('CASE-U1', 'CASE-U2', 'CASE-U3', 'CASE-U4');
+  if v_created <> 0 then
+    raise exception 'ASSERT: a disabled message review created % grant(s)', v_created;
+  end if;
+end
+$$;
+
+-- 14f/14g) ثبات سجل الرفض والتدقيق بعد إعادة الدور: كل المحاولات السابقة
+-- (بما فيها النص الحر) بقيت مسجّلة ولم تتراجع مع الرفض.
+do $$
+declare v_logged int; v_audited int;
+begin
+  select count(*) into v_logged from public.aani_admin_message_review_log
+    where legal_ref in ('CASE-U1', 'CASE-U2', 'CASE-U3', 'CASE-U4')
+      and access_result = 'denied';
+  if v_logged <> 4 then
+    raise exception 'ASSERT: expected 4 durable denials, found %', v_logged;
+  end if;
+  select count(*) into v_audited from public.aani_admin_audit_log
+    where action = 'message_review_open_blocked'
+      and ref_id in ('CASE-U1', 'CASE-U2', 'CASE-U3', 'CASE-U4')
+      and result = 'error';
+  if v_audited <> 4 then
+    raise exception 'ASSERT: expected 4 durable audit rows, found %', v_audited;
+  end if;
+end
+$$;
+
+-- 14h) فحص جميع دوال الإدارة: لا تحويل ::uuid مباشر على message_ref،
+-- والتحويل الوحيد داخل _aani_admin_try_uuid بعد تحقق صريح، وهو غير قابل
+-- للتنفيذ من anon/authenticated.
+do $$
+declare v_bad text;
+begin
+  select string_agg(p.proname, ', ') into v_bad
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public'
+    and p.proname ~ '^_?aani_admin_'
+    and p.proname <> '_aani_admin_try_uuid'
+    and p.prosrc ~* 'message_ref[[:space:]]*::[[:space:]]*uuid';
+  if v_bad is not null then
+    raise exception 'ASSERT: unsafe message_ref::uuid casts remain in: %', v_bad;
+  end if;
+
+  if not exists (
+    select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.proname = '_aani_admin_try_uuid'
+  ) then
+    raise exception 'ASSERT: the safe uuid helper is missing';
+  end if;
+  if has_function_privilege('anon', 'public._aani_admin_try_uuid(text)', 'execute')
+     or has_function_privilege('authenticated', 'public._aani_admin_try_uuid(text)', 'execute') then
+    raise exception 'ASSERT: the safe uuid helper must not be executable by clients';
+  end if;
+
+  -- السلوك: صالح → uuid، غير صالح/فارغ/NULL → NULL (بلا أي استثناء).
+  if public._aani_admin_try_uuid('REF-2027-ABC') is not null
+     or public._aani_admin_try_uuid('b0000000-0000-0000-0000-00000000000') is not null
+     or public._aani_admin_try_uuid('zzzzzzzz-0000-0000-0000-000000000000') is not null then
+    raise exception 'ASSERT: invalid uuid text must resolve to null';
+  end if;
+  if public._aani_admin_try_uuid('') is not null
+     or public._aani_admin_try_uuid(null) is not null
+     or public._aani_admin_try_uuid('   ') is not null then
+    raise exception 'ASSERT: empty uuid text must resolve to null';
+  end if;
+  if public._aani_admin_try_uuid('B0000000-0000-0000-0000-000000000002')
+       is distinct from 'b0000000-0000-0000-0000-000000000002'::uuid then
+    raise exception 'ASSERT: a valid uuid text must resolve to its uuid';
+  end if;
+end
+$$;
+
+-- 14i) مصفوفة #146 كما هي: النطاقات الأربعة بلا تغيير (مالي/إداري/رسمي/عادي).
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'fin', false);
+do $$
+begin
+  if not public.aani_admin_has_permission('financial.balance.read')
+     or public.aani_admin_has_permission('admin.users.manage')
+     or public.aani_admin_is_admin() or public.aani_admin_is_official() then
+    raise exception 'ASSERT: financial scope changed';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+begin
+  if not public.aani_admin_has_permission('admin.users.manage')
+     or public.aani_admin_has_permission('financial.balance.read')
+     or public.aani_admin_is_official() then
+    raise exception 'ASSERT: admin scope changed';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'off', false);
+do $$
+begin
+  if not public.aani_admin_has_permission('core.official.posts.create')
+     or public.aani_admin_has_permission('admin.users.manage')
+     or public.aani_admin_has_permission('financial.balance.read')
+     or public.aani_admin_is_admin() then
+    raise exception 'ASSERT: official scope changed';
+  end if;
+  begin
+    perform public.aani_admin_list_suspensions(10);
+    raise exception 'ASSERT: official reached the community admin panel';
+  exception
+    when insufficient_privilege then null;
+  end;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'usr', false);
+do $$
+begin
+  if public.aani_admin_has_permission('admin.users.manage')
+     or public.aani_admin_has_permission('core.official.posts.create')
+     or public.aani_admin_has_permission('financial.balance.read') then
+    raise exception 'ASSERT: normal user scope changed';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- 14j) المسار الثاني (الإغلاق) بمرجع نصي غير UUID: منحة اختبارية يملكها
+-- المسؤول المنفِّذ نفسه، فيغلقها بنجاح منظم — لا 22P02، وتُحدَّث revoked_at،
+-- ويُسجَّل التدقيق message_review_close بـtarget_id = NULL، دون نص الرسائل.
+-- المنحة بيانات اختبار تُزرع كـsuperuser (الميزة تبقى معطّلة للعميل).
+insert into public.aani_admin_message_review_grants
+  (id, admin_id, conversation_id, user_a, user_b, message_ref, legal_ref, reason, expires_at)
+values
+  ('d0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000002',
+   null, 'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+   'REF-CLOSE-2027', 'CASE-C1', 'سبب', now() + interval '24 hours')
+on conflict (id) do nothing;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+declare v jsonb;
+begin
+  begin
+    v := public.aani_admin_message_review_close('d0000000-0000-0000-0000-000000000002');
+  exception
+    when invalid_text_representation then
+      raise exception 'ASSERT: close cast a free-text message_ref to uuid (22P02)';
+  end;
+  if v is null or (v->>'ok')::boolean is not true then
+    raise exception 'ASSERT: the owner must close its grant with a structured success, got %', v;
+  end if;
+  if (v->>'grant_id') is distinct from 'd0000000-0000-0000-0000-000000000002' then
+    raise exception 'ASSERT: close returned the wrong grant id: %', v->>'grant_id';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+do $$
+begin
+  -- المنحة مغلقة (revoked_at) ومرجعها النصي محفوظ حرفياً.
+  if not exists (
+    select 1 from public.aani_admin_message_review_grants
+    where id = 'd0000000-0000-0000-0000-000000000002'
+      and revoked_at is not null
+  ) then
+    raise exception 'ASSERT: close must set revoked_at on the grant';
+  end if;
+  if (select message_ref from public.aani_admin_message_review_grants
+      where id = 'd0000000-0000-0000-0000-000000000002') is distinct from 'REF-CLOSE-2027' then
+    raise exception 'ASSERT: close must keep the text message_ref verbatim';
+  end if;
+
+  -- التدقيق: message_review_close بـtarget_id = NULL (لا تحويل قسري).
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'message_review_close' and target_id is null
+      and ref_id = 'CASE-C1' and ref_type = 'legal_ref'
+      and result = 'ok'
+  ) then
+    raise exception 'ASSERT: message_review_close must be audited with target_id null';
+  end if;
+
+  -- لا تسريب محتوى الرسالة في تدقيق الإغلاق ولا في سجل المراجعة.
+  if exists (
+    select 1 from public.aani_admin_audit_log
+    where (reason like '%رسالة تجريبية%' or ref_id like '%رسالة تجريبية%')
+  ) then
+    raise exception 'ASSERT: message text leaked into the audit log on close';
+  end if;
+  if exists (
+    select 1 from public.aani_admin_message_review_log
+    where message_ref like '%رسالة تجريبية%' or legal_ref like '%رسالة تجريبية%'
+  ) then
+    raise exception 'ASSERT: message text leaked into the review log on close';
+  end if;
+end
+$$;
+
+-- 14k) الميزة ما زالت معطّلة بعد الإغلاق: لا فتح محتوى ولا إنشاء منحة عبر
+-- RPC، والمنح الموجودة هي بيانات الاختبار المزروعة فقط.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+do $$
+declare v jsonb;
+begin
+  v := public.aani_admin_message_review_open(
+    'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+    'REF-CLOSE-2027', 'CASE-C2', 'سبب', 24);
+  if (v->>'ok')::boolean then
+    raise exception 'ASSERT: message review open is no longer disabled after close';
+  end if;
+  if not (v ? 'error') then
+    raise exception 'ASSERT: the disabled response must carry a structured error';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+do $$
+declare v_grants int;
+begin
+  select count(*) into v_grants from public.aani_admin_message_review_grants;
+  if v_grants <> 2 then
+    raise exception 'ASSERT: only the two test grants must exist, found %', v_grants;
+  end if;
+  if exists (
+    select 1 from public.aani_admin_message_review_grants
+    where legal_ref in ('CASE-C2', 'CASE-U1', 'CASE-U2', 'CASE-U3', 'CASE-U4')
+  ) then
+    raise exception 'ASSERT: the open RPC created a review grant while disabled';
+  end if;
+end
+$$;
+
 -- 11) إعادة تطبيق الترحيل idempotent (لا خطأ)
 -- (يُشغَّل من CI بإعادة تطبيق الملف؛ هنا نتحقق فقط من بقاء الجداول سليمة.)
 do $$
