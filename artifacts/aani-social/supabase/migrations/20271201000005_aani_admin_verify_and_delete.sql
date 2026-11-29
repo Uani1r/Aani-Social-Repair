@@ -272,9 +272,14 @@ begin
     where id = p_user_id;
 
   -- تعطيل دائم: كل الكتابات الاجتماعية تُرفض بالمشغّلات، وتظهر شاشة التعطيل.
+  -- إعادة المحاولة آمنة: لا تُضاف تعطيلات مكرّرة إن كان هناك تعطيل فعّال.
   insert into public.aani_admin_suspensions (user_id, state, end_at, reason, admin_id)
-  values (p_user_id, 'active', null,
-          coalesce(nullif(btrim(p_reason), ''), 'admin deletion'), auth.uid());
+  select p_user_id, 'active', null,
+         coalesce(nullif(btrim(p_reason), ''), 'admin deletion'), auth.uid()
+  where not exists (
+    select 1 from public.aani_admin_suspensions s
+    where s.user_id = p_user_id and s.state = 'active'
+  );
 
   perform public._aani_admin_write_audit(
     'delete_user', 'user', p_user_id,

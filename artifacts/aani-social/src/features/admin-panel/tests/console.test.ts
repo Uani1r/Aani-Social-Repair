@@ -788,11 +788,33 @@ test('كل قسم فرعي يفتح ويغلق بنفس الخيارات، وا�
     new URL('../components/console/AccountsSection.tsx', import.meta.url),
     'utf8',
   );
-  assert.match(accounts, /import \{ ACCOUNT_MENU_ENTRIES \} from '\.\.\/\.\.\/console\/menu'/);
+  assert.match(accounts, /import \{ ACCOUNT_MENU_ENTRIES, accountMenuLabel \} from '\.\.\/\.\.\/console\/menu'/);
   assert.match(accounts, /ACCOUNT_MENU_ENTRIES\.map\(\(entry, index\)/);
   // الحذف النهائي في الموضع الأخير، والفاصل قبله فقط.
   assert.match(accounts, /index === ACCOUNT_MENU_ENTRIES\.length - 1 \? <hr className="aani-console-divider" \/>/);
   assert.match(accounts, /data-testid=\{`account-menu-\$\{entry\.id\}`\}/);
   // الخيارات المعطّلة تبقى معطّلة ولا تُستدعى.
   assert.match(accounts, /disabled=\{!entry\.enabled\}/);
+});
+
+
+test('الشارة تظهر مع true فقط، ولا تظهر مع false أو null أو غياب الحقل', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { default: UserIdentity } = await import('../../../components/UserIdentity');
+
+  const render = (verified?: boolean) =>
+    renderToStaticMarkup(
+      createElement(UserIdentity, { name: 'مستخدم', username: 'user', verified }),
+    );
+
+  // true => شارة واحدة (لا تتكرر) وبجانب الاسم.
+  const verifiedHtml = render(true);
+  assert.match(verifiedHtml, /data-testid="verified-badge"/);
+  assert.equal((verifiedHtml.match(/verified-badge/g) ?? []).length, 1, 'شارة واحدة لا تتكرر');
+  assert.match(verifiedHtml, /aria-label="حساب موثّق"/);
+
+  // false / null (غير معروف) => لا شارة إطلاقاً.
+  assert.doesNotMatch(render(false), /verified-badge/);
+  assert.doesNotMatch(render(undefined), /verified-badge/);
 });

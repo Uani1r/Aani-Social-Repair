@@ -40,6 +40,8 @@ export const ADMIN_UNVERIFY_USER_RPC = 'aani_admin_unverify_user';
 export const ADMIN_DELETE_USER_FINALIZE_RPC = 'aani_admin_delete_user_finalize';
 /** عبارة التأكيد التي يفرضها الخادم لحذف الحساب (قيمة خادمية، لا تُشتق من العميل). */
 export const ADMIN_DELETE_CONFIRMATION_PHRASE = 'DELETE_ACCOUNT';
+/** دالة Edge الإدارية: تحذف سجل الدخول عبر Admin API بمفتاح الخدمة في الخادم. */
+export const ADMIN_DELETE_USER_FUNCTION = 'admin-delete-user';
 export const ADMIN_RECOMMEND_POST_RPC = 'aani_admin_recommend_post';
 export const ADMIN_UNRECOMMEND_POST_RPC = 'aani_admin_unrecommend_post';
 export const ADMIN_MESSAGE_REVIEW_OPEN_RPC = 'aani_admin_message_review_open';
@@ -251,11 +253,37 @@ export function deleteUser(params: {
   /** سبب الحذف (يُسجَّل في التدقيق). */
   reason: string;
 }): Promise<AdminRpcResult<unknown>> {
-  return callRpc(ADMIN_DELETE_USER_RPC, {
-    p_user_id: params.userId,
-    p_confirm: params.confirm,
-    p_reason: params.reason,
-  }, parseActionResult);
+  // المسار الكامل: دالة Edge تتحقق من الهوية والصلاحية عبر RPC، تُخفي الهوية
+  // وتُعطّل الحساب، تحذف سجل الدخول عبر Admin API (المفتاح في الخادم وحده),
+  // ثم تؤكد الاختفاء بـaani_admin_delete_user_finalize. لا نجاح قبل ذلك.
+  return invokeAdminDeletion({
+    userId: params.userId,
+    confirmation: params.confirm,
+    reason: params.reason,
+  });
+}
+
+/** استدعاء دالة Edge الإدارية للحذف (بلا أي مفتاح خدمة في المتصفح). */
+export async function invokeAdminDeletion(body: {
+  userId: string;
+  confirmation: string;
+  reason: string;
+}): Promise<AdminRpcResult<unknown>> {
+  const supabase = client();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.functions.invoke(ADMIN_DELETE_USER_FUNCTION, { body });
+    if (error) {
+      return { ok: false, error: error.message || 'تعذّر تنفيذ طلب الحذف.' };
+    }
+    if (!isRecord(data) || data.success !== true) {
+      const serverError = isRecord(data) && typeof data.error === 'string' ? data.error : null;
+      return { ok: false, error: serverError ?? 'لم يؤكد الخادم حذف المستخدم.' };
+    }
+    return { ok: true, data };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'فشل طلب الحذف.' };
+  }
 }
 
 /** تأكيد الخادم أن سجل الدخول اختفى فعلاً بعد Admin API (لا نجاح وهمي). */
