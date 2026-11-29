@@ -48,7 +48,8 @@ create table if not exists public.profiles (
   fcm_token text,
   is_private boolean not null default false,
   is_nearby_visible boolean not null default true,
-  is_deactivated boolean not null default false
+  is_deactivated boolean not null default false,
+  updated_at timestamptz not null default now()
 );
 
 alter table public.profiles enable row level security;
