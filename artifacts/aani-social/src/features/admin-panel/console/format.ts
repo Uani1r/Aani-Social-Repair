@@ -113,7 +113,7 @@ export function appealStatusLabel(status: string | null | undefined): string {
     case 'under_review':
       return 'قيد المراجعة';
     case 'accepted':
-      return 'مقبول — أُلغي الحظر';
+      return 'مقبول — ألغي الحظر';
     case 'rejected':
       return 'مرفوض';
     default:
