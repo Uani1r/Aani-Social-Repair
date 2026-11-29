@@ -257,9 +257,10 @@ export default function SearchPage({ userId }: { userId: string }) {
           .or(buildFilters(fields, match).join(','))
           .order('username', { ascending: true })
           .order('id', { ascending: true })
-          .limit(SEARCH_TIER_LIMIT);
+          .limit(SEARCH_TIER_LIMIT)
+          .returns<Profile[]>();
         if (error) throw error;
-        return (data || []) as Profile[];
+        return data || [];
       };
 
       // ست درجات مطابقة، لا تشترك في أي سقف:

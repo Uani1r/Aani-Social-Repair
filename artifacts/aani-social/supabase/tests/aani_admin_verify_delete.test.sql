@@ -2,8 +2,13 @@
 -- اختبارات SQL حقيقية على PostgreSQL 17 — الترحيل 20271201000005
 -- =====================================================================
 -- تُشغَّل بعد harness/aani_admin_panel_schema.sql وبعد الترحيلات
--- 20271201000000/0001/0003/0004/0005 (في وظيفة admin-panel-sql).
--- كل شيء داخل معاملة واحدة تُلغى في نهايتها: لا بيانات متبقية.
+-- 20271201000000/0001/0003/0004/0005 في وظيفة admin-panel-sql.
+--
+-- سبب استخدام تبديل الأدوار: العمليات تُستدعى بجلسة مسؤول حقيقية
+-- (authenticated + request.jwt.claim.sub)، بينما تُقرأ النتائج من الجداول
+-- بدور المالك: profiles/RPC محمية بـRLS، وجدول التدقيق مسحوب من authenticated
+-- كلياً. قراءة الأثر بدور العميل كانت تُرجع NULL فتُظهر «لم يتغيّر» وهي قد
+-- تغيّرت في المعاملة نفسها.
 --
 -- الهويات من fixtures الـharness:
 --   ...0001 الحساب المالي (محمي)   ...0002 المسؤول الإداري
@@ -13,29 +18,36 @@
 
 begin;
 
--- ——— 1) التوثيق: ينجح، يغيّر القيمة، ويكتب التدقيق ———
-select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', true);
+create temp table if not exists aani_results (label text primary key, payload jsonb);
+grant insert on aani_results to authenticated;
+
+-- ——— 1) التوثيق وإلغاؤه بجلسة المسؤول ———
 set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', true);
+
+insert into aani_results values
+  ('verify_first', public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000005', 'تحقق يدوي'));
+insert into aani_results values
+  ('verify_again', public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000005', 'تكرار'));
+
+reset role;
 
 do $$
-declare
-  v_result jsonb;
-  v_flag boolean;
+declare v jsonb;
 begin
-  select public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000005', 'تحقق يدوي') into v_result;
-  if (v_result ->> 'ok')::boolean is not true then
-    raise exception 'verify must succeed: %', v_result;
+  select payload into v from aani_results where label = 'verify_first';
+  if (v ->> 'ok')::boolean is not true then
+    raise exception 'verify must succeed: %', v;
   end if;
-  if (v_result ->> 'changed')::boolean is not true then
-    raise exception 'first verify must report changed=true: %', v_result;
+  if (v ->> 'changed')::boolean is not true then
+    raise exception 'first verify must report changed=true: %', v;
   end if;
-
-  select is_verified into v_flag from public.profiles
-   where id = 'a0000000-0000-0000-0000-000000000005';
-  if v_flag is not true then
-    raise exception 'is_verified must become true';
+  if not exists (
+    select 1 from public.profiles
+     where id = 'a0000000-0000-0000-0000-000000000005' and is_verified
+  ) then
+    raise exception 'is_verified must be true after verify';
   end if;
-
   if not exists (
     select 1 from public.aani_admin_audit_log
      where action = 'verify_user'
@@ -47,31 +59,32 @@ begin
     raise exception 'verify audit row missing';
   end if;
 
-  -- تكرار العملية: بلا تغيير، ويُسجَّل بلا ادعاء تغيير.
-  select public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000005', 'تكرار') into v_result;
-  if (v_result ->> 'changed')::boolean is not false then
-    raise exception 'second verify must report changed=false: %', v_result;
+  select payload into v from aani_results where label = 'verify_again';
+  if (v ->> 'changed')::boolean is not false then
+    raise exception 'second verify must report changed=false: %', v;
   end if;
 end
 $$;
 
--- ——— 2) إلغاء التوثيق ———
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', true);
+insert into aani_results values
+  ('unverify', public.aani_admin_unverify_user('a0000000-0000-0000-0000-000000000005', 'إلغاء إداري'));
+reset role;
+
 do $$
-declare
-  v_result jsonb;
-  v_flag boolean;
+declare v jsonb;
 begin
-  select public.aani_admin_unverify_user('a0000000-0000-0000-0000-000000000005', 'إلغاء إداري') into v_result;
-  if (v_result ->> 'changed')::boolean is not true then
-    raise exception 'unverify must report changed=true: %', v_result;
+  select payload into v from aani_results where label = 'unverify';
+  if (v ->> 'changed')::boolean is not true then
+    raise exception 'unverify must report changed=true: %', v;
   end if;
-
-  select is_verified into v_flag from public.profiles
-   where id = 'a0000000-0000-0000-0000-000000000005';
-  if v_flag is not false then
-    raise exception 'is_verified must become false';
+  if exists (
+    select 1 from public.profiles
+     where id = 'a0000000-0000-0000-0000-000000000005' and is_verified
+  ) then
+    raise exception 'is_verified must be false after unverify';
   end if;
-
   if not exists (
     select 1 from public.aani_admin_audit_log
      where action = 'unverify_user'
@@ -83,7 +96,10 @@ begin
 end
 $$;
 
--- ——— 3) حماية العمود من تعديل العميل مباشرة ———
+-- ——— 2) حماية العمود من تعديل العميل مباشرة ———
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000004', true);
+
 do $$
 declare v_denied boolean := false;
 begin
@@ -99,9 +115,7 @@ begin
 end
 $$;
 
--- ——— 4) مستخدم عادي لا يوثّق ولا يحذف ———
-select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000004', true);
-
+-- ——— 3) حساب عادي لا يوثّق ولا يحذف ———
 do $$
 declare v_verify_denied boolean := false;
         v_delete_denied boolean := false;
@@ -127,7 +141,7 @@ begin
 end
 $$;
 
--- ——— 5) الحسابات المحمية والحذف الذاتي وعبارة التأكيد ———
+-- ——— 4) الحسابات المحمية، حذف الذات، وعبارة التأكيد ———
 select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', true);
 
 do $$
@@ -174,32 +188,32 @@ begin
 end
 $$;
 
--- ——— 6) الحذف: إخفاء هوية + تعطيل واحد + تدقيق + إعادة محاولة آمنة ———
+-- ——— 5) الحذف: إخفاء هوية + تعطيل واحد + تدقيق ———
+insert into aani_results values
+  ('delete_first', public.aani_admin_delete_user(
+    'a0000000-0000-0000-0000-000000000005', 'DELETE_ACCOUNT', 'إساءة استخدام'));
+insert into aani_results values
+  ('delete_retry', public.aani_admin_delete_user(
+    'a0000000-0000-0000-0000-000000000005', 'DELETE_ACCOUNT', 'إعادة محاولة'));
+
+reset role;
+
 do $$
-declare
-  v_result jsonb;
-  v_username text;
-  v_active integer;
+declare v jsonb;
 begin
-  select public.aani_admin_delete_user(
-    'a0000000-0000-0000-0000-000000000005', 'DELETE_ACCOUNT', 'إساءة استخدام') into v_result;
-  if (v_result ->> 'ok')::boolean is not true or (v_result ->> 'phase') <> 'anonymized' then
-    raise exception 'delete must anonymize: %', v_result;
+  select payload into v from aani_results where label = 'delete_first';
+  if (v ->> 'ok')::boolean is not true or (v ->> 'phase') <> 'anonymized' then
+    raise exception 'delete must anonymize: %', v;
   end if;
 
-  select username into v_username from public.profiles
-   where id = 'a0000000-0000-0000-0000-000000000005';
-  if v_username not like 'deleted_%' then
-    raise exception 'username must be replaced by a tombstone: %', v_username;
-  end if;
-
-  if exists (
+  if not exists (
     select 1 from public.profiles
      where id = 'a0000000-0000-0000-0000-000000000005'
-       and (avatar_url is not null
-            or coalesce(bio, '') <> ''
-            or is_verified
-            or not is_deactivated)
+       and username like 'deleted_%'
+       and avatar_url is null
+       and coalesce(bio, '') = ''
+       and not is_verified
+       and is_deactivated
   ) then
     raise exception 'profile must be anonymized, unverified and disabled';
   end if;
@@ -214,33 +228,38 @@ begin
     raise exception 'delete audit row missing';
   end if;
 
-  select count(*) into v_active from public.aani_admin_suspensions
-   where user_id = 'a0000000-0000-0000-0000-000000000005'
-     and state = 'active'
-     and end_at is null;
-  if v_active <> 1 then
-    raise exception 'exactly one permanent suspension expected, got %', v_active;
+  if (select count(*) from public.aani_admin_suspensions
+       where user_id = 'a0000000-0000-0000-0000-000000000005'
+         and state = 'active' and end_at is null) <> 1 then
+    raise exception 'exactly one permanent suspension expected';
   end if;
 
-  -- إعادة المحاولة (فشل جزئي سابق): لا تكرار ولا فساد.
-  select public.aani_admin_delete_user(
-    'a0000000-0000-0000-0000-000000000005', 'DELETE_ACCOUNT', 'إعادة محاولة') into v_result;
-  if (v_result ->> 'ok')::boolean is not true then
-    raise exception 'retry must stay safe: %', v_result;
+  select payload into v from aani_results where label = 'delete_retry';
+  if (v ->> 'ok')::boolean is not true then
+    raise exception 'retry must stay safe: %', v;
   end if;
-
-  select count(*) into v_active from public.aani_admin_suspensions
-   where user_id = 'a0000000-0000-0000-0000-000000000005' and state = 'active';
-  if v_active <> 1 then
-    raise exception 'retry must not duplicate suspensions, got %', v_active;
+  if (select count(*) from public.aani_admin_suspensions
+       where user_id = 'a0000000-0000-0000-0000-000000000005'
+         and state = 'active') <> 1 then
+    raise exception 'retry must not duplicate suspensions';
   end if;
+end
+$$;
 
-  -- لا نجاح نهائي وسجل الدخول ما زال موجوداً.
-  select public.aani_admin_delete_user_finalize('a0000000-0000-0000-0000-000000000005') into v_result;
-  if (v_result ->> 'ok')::boolean is not false then
-    raise exception 'finalize must not claim success while auth user exists: %', v_result;
+-- ——— 6) لا نجاح نهائي وسجل الدخول موجود ———
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', true);
+insert into aani_results values
+  ('finalize_present', public.aani_admin_delete_user_finalize('a0000000-0000-0000-0000-000000000005'));
+reset role;
+
+do $$
+declare v jsonb;
+begin
+  select payload into v from aani_results where label = 'finalize_present';
+  if (v ->> 'ok')::boolean is not false then
+    raise exception 'finalize must not claim success while auth user exists: %', v;
   end if;
-
   if not exists (
     select 1 from public.aani_admin_audit_log
      where action = 'delete_user_finalize'
@@ -253,19 +272,25 @@ end
 $$;
 
 -- ——— 7) نجاح المرحلة الثانية بعد اختفاء سجل الدخول ———
--- حذف صف Auth يتطلب دور المالك، ثم يعود التنفيذ للمسؤول.
-reset role;
 delete from auth.users where id = 'a0000000-0000-0000-0000-000000000005';
+
 set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', true);
+insert into aani_results values
+  ('finalize_gone', public.aani_admin_delete_user_finalize('a0000000-0000-0000-0000-000000000005'));
+insert into aani_results values
+  ('details', public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004'));
+insert into aani_results values
+  ('list', public.aani_admin_list_users('normal_user', 10, 0));
+reset role;
 
 do $$
-declare v_result jsonb;
+declare v jsonb;
 begin
-  select public.aani_admin_delete_user_finalize('a0000000-0000-0000-0000-000000000005') into v_result;
-  if (v_result ->> 'deleted')::boolean is not true then
-    raise exception 'finalize must confirm the deletion: %', v_result;
+  select payload into v from aani_results where label = 'finalize_gone';
+  if (v ->> 'deleted')::boolean is not true then
+    raise exception 'finalize must confirm the deletion: %', v;
   end if;
-
   if not exists (
     select 1 from public.aani_admin_audit_log
      where action = 'delete_user_finalize'
@@ -274,22 +299,23 @@ begin
   ) then
     raise exception 'successful finalize must be audited';
   end if;
-end
-$$;
 
--- ——— 8) القائمة والتفاصيل تعرضان is_verified الحقيقي ———
-do $$
-declare v_list jsonb;
-        v_details jsonb;
-begin
-  select public.aani_admin_list_users('target_user', 10, 0) into v_list;
-  if jsonb_typeof(v_list -> 'rows') <> 'array' then
-    raise exception 'list users must return rows';
+  -- التفاصيل تعرض الحالة الحقيقية (غير موثّق => false) لا null.
+  select payload into v from aani_results where label = 'details';
+  if (v ->> 'verified') is null or (v ->> 'verified')::boolean is not false then
+    raise exception 'user details must expose the real verified flag: %', v ->> 'verified';
   end if;
 
-  select public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004') into v_details;
-  if (v_details ->> 'verified') is null then
-    raise exception 'user details must expose the real verified flag';
+  -- القائمة تُرجع is_verified الحقيقي لكل صف.
+  select payload into v from aani_results where label = 'list';
+  if jsonb_typeof(v -> 'rows') <> 'array' then
+    raise exception 'list users must return rows';
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(v -> 'rows') as row
+     where row ? 'is_verified' and jsonb_typeof(row -> 'is_verified') <> 'boolean'
+  ) then
+    raise exception 'every list row must carry a boolean is_verified';
   end if;
 end
 $$;

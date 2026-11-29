@@ -129,10 +129,11 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
         const { data: profileRows, error: profileError } = await supabase
           .from('profiles')
           .select('id, username, full_name, display_name, avatar_url, gender, is_private, is_deactivated, is_verified')
-          .in('id', ids);
+          .in('id', ids)
+          .returns<Profile[]>();
         if (profileError) throw profileError;
 
-        const byId = new Map<string, Profile>((profileRows || []).map(profile => [profile.id, profile as Profile]));
+        const byId = new Map<string, Profile>((profileRows || []).map(profile => [profile.id, profile]));
         if (active) {
           setLists(current => ({
             ...current,
