@@ -6,6 +6,11 @@
 -- مباشر من authenticated، تسجيل الموافقة ووقت الإكمال، سجل التدقيق، وتهيئة
 -- الحسابات القائمة مرة واحدة فقط.
 --
+-- ويضيف: الحارس معلن SECURITY INVOKER (فقياس current_user صحيح)، والرفض يأتي
+-- من المشغّل نفسه لا من غياب منح العمود (يُمنح العمود مؤقتاً ثم يُسحب)،
+-- وaani_complete_onboarding تنجح من دور authenticated، وبيانات الموافقة ووقت
+-- الإكمال لا تُزوَّر بتحديث مباشر.
+--
 -- ما لا يثبته: تزامن اتصالين حقيقيين (الحسم هو القيد الفريد على
 -- lower(username) والمطالبة داخل معاملة واحدة)، ولا سلوك Edge Functions.
 
@@ -98,6 +103,24 @@ begin
      or has_function_privilege('anon', 'public.aani_complete_onboarding(text,text,date,text,text)', 'EXECUTE')
      or has_function_privilege('anon', 'public.aani_my_onboarding_state()', 'EXECUTE') then
     raise exception 'ASSERT: anon must not claim usernames nor complete onboarding';
+  end if;
+
+  -- الحارس يعمل بسياق المستدعي: داخل definer لا يتحقق شرط current_user أبداً.
+  if (select p.prosecdef from pg_proc p
+      where p.oid = 'public.aani_profiles_onboarding_guard()'::regprocedure) then
+    raise exception 'ASSERT: the onboarding guard must be SECURITY INVOKER (current_user is the caller)';
+  end if;
+
+  if not exists (
+    select 1 from pg_trigger
+    where tgrelid = 'public.profiles'::regclass
+      and tgname = 'aani_profiles_onboarding_guard_trg'
+      and not tgisinternal
+      and (tgtype & 1) = 1
+      and (tgtype & 2) = 2
+      and (tgtype & 16) = 16
+  ) then
+    raise exception 'ASSERT: the onboarding guard must stay a BEFORE UPDATE ROW trigger';
   end if;
 end $$;
 
@@ -373,6 +396,122 @@ begin
 end $$;
 
 reset role;
+
+-- =====================================================================
+-- 7ب) الحارس نفسه هو المانع: منح الأعمدة المؤقت لا يفتح الكتابة، والإكمال
+--     ينجح من دور authenticated، والموافقة ووقت الإكمال لا يُزوَّران مباشرة.
+-- =====================================================================
+-- يمنح المالك أعمدة الموافقة مؤقتاً: لو كان الرفض من غياب المنح لما أثبت
+-- الاختبار شيئاً عن المشغّل. يُسحب المنح في نهاية القسم فيعود شكل الترحيل.
+insert into auth.users (id, email) values
+  ('55555555-5555-5555-5555-555555555555', 'd@example.com')
+on conflict (id) do nothing;
+
+grant update (onboarding_completed_at, terms_accepted_at, terms_version)
+  on table public.profiles to authenticated;
+
+select set_config('request.jwt.claim.sub', '55555555-5555-5555-5555-555555555555', false);
+set role authenticated;
+
+do $$
+declare
+  account_d constant uuid := '55555555-5555-5555-5555-555555555555';
+  guard_call constant text := 'aani_complete_onboarding';
+  v_column text;
+  v_message text;
+  v_rejected boolean;
+begin
+  -- (أ) الإكمال ينجح من دور العميل: الدالة definer، فـcurrent_user داخلها مالكها.
+  if public.aani_complete_onboarding(
+       'd1', 'Account D', date '1991-02-03', 'male', 'aani-terms-2026-11') <> 'd1' then
+    raise exception 'ASSERT: an authenticated completion must succeed';
+  end if;
+
+  -- (ب) كل عمود من أعمدة الموافقة: الوصول إلى المشغّل يُرفض برسالته لا بمنح.
+  foreach v_column in array array[
+    'onboarding_completed_at', 'terms_accepted_at', 'terms_version'
+  ] loop
+    v_rejected := false;
+    v_message := null;
+    begin
+      update public.profiles
+      set onboarding_completed_at =
+            case when v_column = 'onboarding_completed_at'
+                 then now() + interval '1 day'
+                 else onboarding_completed_at end,
+          terms_accepted_at =
+            case when v_column = 'terms_accepted_at'
+                 then now() + interval '2 days'
+                 else terms_accepted_at end,
+          terms_version =
+            case when v_column = 'terms_version'
+                 then 'forged-terms'
+                 else terms_version end
+      where id = account_d;
+    exception
+      when insufficient_privilege then
+        v_rejected := true;
+        get stacked diagnostics v_message = message_text;
+    end;
+
+    if not v_rejected then
+      raise exception 'ASSERT: the guard must refuse a direct write of %', v_column;
+    end if;
+    if v_message is null or strpos(v_message, guard_call) = 0 then
+      raise exception 'ASSERT: % must be refused by the onboarding guard (got %)',
+        v_column, v_message;
+    end if;
+  end loop;
+
+  -- (ج) التحديث العادي يبقى مسموحاً: الحارس يقيّد أعمدة الموافقة وحدها.
+  update public.profiles set full_name = 'Account D confirmed' where id = account_d;
+
+  if (select count(*) from public.aani_my_onboarding_state()) <> 1 then
+    raise exception 'ASSERT: the onboarding state must stay readable by its owner';
+  end if;
+end $$;
+
+reset role;
+
+do $$
+declare
+  account_d constant uuid := '55555555-5555-5555-5555-555555555555';
+  v_completed timestamptz;
+  v_consented timestamptz;
+  v_version text;
+  v_full_name text;
+begin
+  select onboarding_completed_at, terms_accepted_at, terms_version, full_name
+    into v_completed, v_consented, v_version, v_full_name
+  from public.profiles
+  where id = account_d;
+
+  if v_completed is null or v_consented is null then
+    raise exception 'ASSERT: the completion must record the onboarding and consent times';
+  end if;
+  if v_version is distinct from 'aani-terms-2026-11' then
+    raise exception 'ASSERT: the consent version must not be forgeable (got %)', v_version;
+  end if;
+  if v_completed > now() or v_consented > now() then
+    raise exception 'ASSERT: a refused direct write must leave the consent record unchanged';
+  end if;
+  if v_full_name is distinct from 'Account D confirmed' then
+    raise exception 'ASSERT: a normal profile update must still succeed';
+  end if;
+end $$;
+
+-- إعادة المنح إلى شكل الترحيل: لا منح مؤقت يبقى بعد الاختبار.
+revoke update (onboarding_completed_at, terms_accepted_at, terms_version)
+  on table public.profiles from authenticated;
+
+do $$
+begin
+  if has_column_privilege('authenticated', 'public.profiles', 'onboarding_completed_at', 'UPDATE')
+     or has_column_privilege('authenticated', 'public.profiles', 'terms_accepted_at', 'UPDATE')
+     or has_column_privilege('authenticated', 'public.profiles', 'terms_version', 'UPDATE') then
+    raise exception 'ASSERT: the temporary consent-column grant must be revoked';
+  end if;
+end $$;
 
 -- =====================================================================
 -- 8) إكمال التسجيل: الموافقة إلزامية وتسجّل وقتها، والجنس صريح،

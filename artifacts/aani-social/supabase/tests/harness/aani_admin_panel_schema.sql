@@ -327,11 +327,12 @@ begin
 end;
 $$;
 
--- حارس الموافقة: يُحاكى كما هو في الإنتاج (definer؛ فحصه لا يتحقق — مسألة مسجّلة).
+-- حارس الموافقة: نفس تعريف الإنتاج بعد إصلاح سياق الأمان (invoker): current_user
+-- هو المستدعي الحقيقي، فيمنع العميل ويسمح للدالة definer وحدها.
 create or replace function public.aani_profiles_onboarding_guard()
 returns trigger
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $$
 begin

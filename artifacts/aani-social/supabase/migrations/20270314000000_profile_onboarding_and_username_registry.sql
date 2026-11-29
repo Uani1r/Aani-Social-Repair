@@ -545,10 +545,15 @@ $$;
 
 -- 6ج) حارس الموافقة: العميل لا يضبط وقت الموافقة ولا حالة الإكمال ولا
 --     إصدارها مباشرة، حتى لو ملك منح التحديث على العمود.
+--     يُعلن SECURITY INVOKER عمداً: داخل definer يصبح current_user مالك الدالة،
+--     فشرط current_user in ('anon','authenticated') لا يتحقق أبداً ويُقبل تحديث
+--     العميل. بـinvoker يعكس current_user المستدعي الحقيقي — authenticated في
+--     الكتابة المباشرة، ومالك aani_complete_onboarding داخل الدالة definer —
+--     فيُرفض العميل ويبقى المسار الوحيد لإغلاق التسجيل هو الدالة.
 create or replace function public.aani_profiles_onboarding_guard()
 returns trigger
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $$
 begin
