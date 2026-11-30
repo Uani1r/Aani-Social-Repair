@@ -724,6 +724,13 @@ select public.aani_coverage_test_assert(
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
+-- جرد التصنيف كما طُبِّق فعلاً في هذه القاعدة (يُقرأ من سجل CI للتدقيق).
+select coverage.classification,
+       coverage.reason,
+       coverage.function_name || '(' || coverage.identity_args || ')' as function
+from public.aani_suspension_function_coverage as coverage
+order by coverage.classification, coverage.function_name, coverage.identity_args;
+
 -- ما لم يُثبت في هذه القاعدة (بصراحة، لا ادّعاء تغطية إنتاجية):
 \echo 'asserted: every client-callable SECURITY DEFINER object in this database is classified,'
 \echo 'asserted: suspended accounts are refused on every wrapped path here, normal accounts are not,'
