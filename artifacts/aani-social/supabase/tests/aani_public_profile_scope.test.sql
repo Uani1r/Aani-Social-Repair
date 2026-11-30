@@ -22,6 +22,7 @@
 \set A 'a0000000-0000-0000-0000-000000000001'
 \set B 'a0000000-0000-0000-0000-000000000004'
 \set C 'a0000000-0000-0000-0000-000000000002'
+\set adm1 'a0000000-0000-0000-0000-000000000002'
 
 create or replace function public.aani_public_test_assert(p_condition boolean, p_message text)
 returns void
