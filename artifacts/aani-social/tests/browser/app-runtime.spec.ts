@@ -27,12 +27,14 @@ function collectPageErrors(page: Page): string[] {
   return errors;
 }
 
-async function openHarness(page: Page, search = ''): Promise<void> {
+async function openHarness(page: Page, routePath = '/', search = ''): Promise<void> {
   await page.addInitScript(() => {
     window.localStorage.clear();
     window.sessionStorage.clear();
   });
-  await page.goto(`/app-runtime-test.html${search}`, { waitUntil: 'domcontentloaded' });
+  // يُحاكي vite.test.config مسار النشر: مسار التطبيق يُخدم بصفحة harness،
+  // فيبدأ التطبيق من /feed أو / فعلاً (كما في النشر) لا من مسار ملف .html.
+  await page.goto(`${routePath}${search}`, { waitUntil: 'domcontentloaded' });
 }
 
 /** تنقّل حقيقي عبر Wouter: pushState ثم popstate (كما يفعل زر الرجوع). */
@@ -44,7 +46,23 @@ async function navigate(page: Page, path: string): Promise<void> {
 }
 
 async function waitForFeed(page: Page): Promise<void> {
-  await expect(page.locator(FEED_ACTIVE)).toBeVisible({ timeout: 30_000 });
+  const feed = page.locator(FEED_ACTIVE);
+  try {
+    await expect(feed).toBeVisible({ timeout: 30_000 });
+  } catch (error) {
+    // تشخيص عند الفشل: أي بوابة ظهرت وأي قسم نشط (يُطبع في سجل CI).
+    const snapshot = await page.evaluate(() => ({
+      url: `${window.location.pathname}${window.location.search}`,
+      rootText: (document.getElementById('root')?.textContent ?? '').slice(0, 500),
+      sections: Array.from(document.querySelectorAll('section[data-keepalive-page]')).map(section => ({
+        page: section.getAttribute('data-keepalive-page'),
+        active: section.getAttribute('data-keepalive-active'),
+        failed: Boolean(section.querySelector('[data-keepalive-error]')),
+      })),
+    }));
+    console.log('APP RUNTIME DIAGNOSTIC', JSON.stringify(snapshot));
+    throw error;
+  }
 }
 
 /** نص الحاجز العام: ظهوره يعني أن خطأً وصل إلى أعلى الشجرة. */
@@ -76,7 +94,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
   test('جلسة محمّلة: القشرة والخلاصة تُعرضان بعد تحميل الملف', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
-    await openHarness(page, '?auth=user');
+    await openHarness(page, '/feed', '?auth=user');
 
     await waitForFeed(page);
     await expect(page.locator(BOTTOM_NAV)).toBeVisible();
@@ -87,7 +105,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
   test('ريلز ثم العودة للخلاصة: قسم واحد نشط ونفس عقدة الصفحة', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
-    await openHarness(page, '?auth=user');
+    await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
 
     await page.evaluate(() => {
@@ -116,7 +134,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
   test('البحث والملف الشخصي ثم الخلاصة: صفحة واحدة نشطة في كل خطوة', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
-    await openHarness(page, '?auth=user');
+    await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
 
     await navigate(page, '/search');
@@ -138,7 +156,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
   test('الرسائل ثم الخلاصة: قسمان فقط، والخلاصة تعود نشطة', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
-    await openHarness(page, '?auth=user');
+    await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
 
     await navigate(page, '/messages');
@@ -156,7 +174,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
   test('تحديث الصفحة أثناء تسجيل الدخول: التطبيق يعود كما كان', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
-    await openHarness(page, '?auth=user');
+    await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
 
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -168,7 +186,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
   test('تسجيل الخروج: عودة إلى شاشة الدخول بلا أقسام قديمة', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
-    await openHarness(page, '?auth=user');
+    await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
 
     await page.locator('#test-sign-out').click();
@@ -182,7 +200,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
   test('تبديل الحساب دون إعادة تحميل: الصفحات تُركَّب من جديد', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
-    await openHarness(page, '?auth=user');
+    await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
 
     await page.evaluate(() => {
@@ -208,7 +226,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
   test('فشل تحميل الملف: شاشة خطأ خادمية لا حاجز أخطاء', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
-    await openHarness(page, '?auth=user&profile=fail');
+    await openHarness(page, '/feed', '?auth=user&profile=fail');
 
     await expect(page.getByText(/تعذر تحميل ملفك الشخصي/)).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(BOTTOM_NAV)).toHaveCount(0);
@@ -219,7 +237,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
   test('مسار غير معروف: صفحة 404 داخل التطبيق والقشرة باقية', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
-    await openHarness(page, '?auth=user');
+    await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
 
     await navigate(page, '/definitely-not-a-route');
