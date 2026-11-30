@@ -217,25 +217,31 @@ export function reviewAppeal(params: {
   }, parseActionResult);
 }
 
-/** توثيق حساب — الصلاحية admin.users.manage، والسبب إلزامي خادمياً. */
+/** سبب إداري ثابت يُسجَّل في التدقيق — لا يكتبه المسؤول في الواجهة. */
+export const ADMIN_DEFAULT_ACTION_REASON = 'قرار إداري';
+
+/**
+ * توثيق حساب — الصلاحية admin.users.manage خادمياً.
+ *
+ * لا يطلب سبباً من المستخدم: يُرسل `ADMIN_DEFAULT_ACTION_REASON` دائماً، والخادم
+ * يستخدم القيمة الافتراضية نفسها إن غابت، ويكتب السبب الفعلي في سجل التدقيق.
+ */
 export function verifyUser(params: {
   userId: string;
-  reason: string;
 }): Promise<AdminRpcResult<unknown>> {
   return callRpc(ADMIN_VERIFY_USER_RPC, {
     p_user_id: params.userId,
-    p_reason: params.reason,
+    p_reason: ADMIN_DEFAULT_ACTION_REASON,
   }, parseActionResult);
 }
 
-/** إلغاء توثيق حساب — بالصلاحية نفسها. */
+/** إلغاء توثيق حساب — بالصلاحية نفسها وبلا سبب يكتبه المستخدم. */
 export function unverifyUser(params: {
   userId: string;
-  reason: string;
 }): Promise<AdminRpcResult<unknown>> {
   return callRpc(ADMIN_UNVERIFY_USER_RPC, {
     p_user_id: params.userId,
-    p_reason: params.reason,
+    p_reason: ADMIN_DEFAULT_ACTION_REASON,
   }, parseActionResult);
 }
 

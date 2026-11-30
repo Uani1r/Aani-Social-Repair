@@ -40,6 +40,16 @@ import '@/features/admin-panel/components/console/console.css';
 const params = new URLSearchParams(window.location.search);
 const forcedPath = params.get('path');
 const accountsMode = params.get('dataset') === 'accounts';
+/** `?verify-fail=1` يجعل الخادم يرفض التوثيق، لاختبار عرض الخطأ في النافذة. */
+const failVerify = params.get('verify-fail') === '1';
+
+/**
+ * كل نداء RPC يُسجَّل بوسائطه حتى يتحقق الاختبار مما أُرسل فعلاً (مثل
+ * `p_reason` الثابت) ومن أن النقر المزدوج لا ينتج نداءين. يُقرأ من الصفحة عبر
+ * `window.__aaniRpcCalls`.
+ */
+const rpcCalls: Array<{ name: string; params: Record<string, unknown> }> = [];
+(window as unknown as { __aaniRpcCalls?: unknown }).__aaniRpcCalls = rpcCalls;
 
 if (!forcedPath) {
   // نفس العنوان بلا إعادة تحميل: المسار المقاس هو مسار اللوحة الحقيقي.
@@ -113,6 +123,7 @@ interface HarnessRpcParams {
 const fakeClient = {
   rpc: async (name: string, rpcParams?: Record<string, unknown>) => {
     const query = (rpcParams ?? {}) as HarnessRpcParams;
+    rpcCalls.push({ name, params: (rpcParams ?? {}) as Record<string, unknown> });
 
     if (name === 'aani_admin_console_counts') {
       return {
@@ -155,6 +166,9 @@ const fakeClient = {
     }
 
     if (name === 'aani_admin_verify_user' || name === 'aani_admin_unverify_user') {
+      if (failVerify) {
+        return { data: null, error: { message: 'تعذّر تغيير حالة التوثيق على الخادم.' } };
+      }
       const row = findRow(String(query.p_user_id ?? ''));
       if (!row) return { data: null, error: { message: 'user not found' } };
       row.is_verified = name === 'aani_admin_verify_user';

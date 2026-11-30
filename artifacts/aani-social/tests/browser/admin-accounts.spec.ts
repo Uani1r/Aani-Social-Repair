@@ -157,13 +157,14 @@ test.describe('تقلّص النتائج بعد إجراء إداري 390×844',
     await expect.poll(async () => page.locator(ROWS).count()).toBe(1);
     expect(await visibleNames(page)).toEqual(expectedNames({ filter: 'verified', offset: 20 }));
 
-    // إجراء إداري حقيقي عبر المودال: إلغاء توثيق الصف الوحيد.
+    // إجراء إداري حقيقي عبر نافذة التأكيد الصغيرة (بلا سبب مكتوب).
     await page.locator(MENU_OPEN).click();
     await page.locator(MENU_VERIFY).click();
-    const modal = page.locator(MODAL);
-    await expect(modal).toBeVisible();
-    await modal.locator('textarea').fill('إلغاء توثيق للاختبار');
-    await page.getByRole('button', { name: 'تأكيد إلغاء التوثيق' }).click();
+    const confirm = page.locator('[data-testid="console-confirm"]');
+    await expect(confirm).toBeVisible();
+    await expect(confirm).toContainText('هل تريد إلغاء توثيق هذا الحساب؟');
+    await expect(confirm.locator('textarea')).toHaveCount(0);
+    await page.locator('[data-testid="confirm-accept"]').click();
 
     // الخادم أعاد 20 موثّقاً: صفحة واحدة، فلا شريط صفحات ولا حالة فراغ كاذبة.
     await expect.poll(async () => totalCount(page)).toBe(20);
