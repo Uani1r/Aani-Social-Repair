@@ -21,7 +21,7 @@
  * لكل pageId (انظر pageKeepAlive).
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRoute } from 'wouter';
 
 import { ErrorBoundary, type ErrorFallbackProps } from '@/components/error-boundary';
@@ -87,7 +87,19 @@ export function KeepAliveRoute({
     return pageId;
   }, [pageId, routeParams]);
 
-  usePageKeepAlive(resolvedPageId, controls);
+  const { pause, resume } = usePageKeepAlive(resolvedPageId, controls);
+
+  // مزامنة حالة Keep-Alive مع تطابق المسار: الصفحة النشطة تُستأنف (وسائطها
+  // تعمل)، والمخفية تُوقف (فيديو/صوت/مؤقتات). الخروج من الصفحة لا يُلغي
+  // تسجيلها، فحالتها تبقى محفوظة حتى العودة إليها.
+  const sync = useCallback(() => {
+    if (match) resume();
+    else pause();
+  }, [match, pause, resume]);
+
+  useEffect(() => {
+    sync();
+  }, [sync]);
 
   // المسار الديناميكي لا يُركَّب قبل أول تطابق: params فارغة تعني طلب بيانات
   // بلا هوية (ملف/محادثة بلا معرّف).

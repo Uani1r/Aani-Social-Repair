@@ -39,7 +39,8 @@ export interface KeepAlivePageControls {
 
 /** سجل الصفحات المسجلة في النظام (مستوى الوحدة). */
 const pageStates = new Map<string, KeepAlivePageState>();
-const pageControls = new Map<string, KeepAlivePageControls>();
+/** معالجات كل صفحة: قد تُسجّل أكثر من مجموعة (المسار وصفحته) فتُنادى كلها. */
+const pageControls = new Map<string, KeepAlivePageControls[]>();
 /** تتبع عدد المكونات التي تستخدم كل pageId (لدعم unmount الصحيح). */
 const pageRefCounts = new Map<string, number>();
 
@@ -51,8 +52,11 @@ export function registerKeepAlivePage(
   if (!pageStates.has(pageId)) {
     pageStates.set(pageId, 'hidden');
   }
-  // تحديث البرامج فقط إذا كانت جديدة أو مختلفة
-  pageControls.set(pageId, controls);
+  // تُضاف المعالجات مرة واحدة لكل مجموعة (بالمطابقة بالهوية): المسار يُسجّل
+  // مجموعة، وصفحته قد تُسجّل أخرى، وكلتاهما تُنادى عند الإيقاف/الاستئناف.
+  const controlsList = pageControls.get(pageId) ?? [];
+  if (!controlsList.includes(controls)) controlsList.push(controls);
+  pageControls.set(pageId, controlsList);
   // زيادة عداد المراجع
   const count = (pageRefCounts.get(pageId) ?? 0) + 1;
   pageRefCounts.set(pageId, count);
@@ -83,16 +87,15 @@ export function getKeepAlivePageState(pageId: string): KeepAlivePageState {
   return pageStates.get(pageId) ?? 'hidden';
 }
 
-/** يُحدّث حالة صفحة (يُستدعى من KeepAliveRoute internals). */
+/** يُحدّث حالة صفحة ويُبلّغ كل معالجاتها المسجّلة (المسار وصفحته). */
 function setKeepAlivePageState(pageId: string, state: KeepAlivePageState): void {
   const previous = pageStates.get(pageId);
   pageStates.set(pageId, state);
   if (previous === state) return;
-  const controls = pageControls.get(pageId);
-  if (state === 'active') {
-    controls?.onResume?.();
-  } else {
-    controls?.onPause?.();
+  const controlsList = pageControls.get(pageId) ?? [];
+  for (const controls of controlsList) {
+    if (state === 'active') controls.onResume?.();
+    else controls.onPause?.();
   }
 }
 

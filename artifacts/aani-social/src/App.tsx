@@ -16,6 +16,7 @@ import { AuthPage } from '@/pages/AuthPage';
 import FeedPage from '@/pages/FeedPage';
 import MessagesPage from '@/pages/MessagesPage';
 import RouteNotFound from '@/components/RouteNotFound';
+import NotFound from '@/pages/not-found';
 import OnboardingPage from '@/pages/OnboardingPage';
 import LegalPage, { readLegalDocumentFromPath } from '@/pages/legal';
 import PostDetailPage from '@/pages/PostDetailPage';
