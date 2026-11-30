@@ -750,6 +750,12 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/messages-navigation.spec.ts
 
+      # قسم الحسابات: بحث/تصفية/ترتيب/صفحات وتقلّص النتائج بعد إجراء إداري،
+      # على harness حقيقي بعميل محقون (لا Supabase ولا شبكة).
+      - name: Run the admin accounts browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/admin-accounts.spec.ts
+
 
   # Applies the account phone alias migration to a throwaway PostgreSQL with a
   # reduced auth schema (auth.users without columns, Supabase roles) and
@@ -1531,6 +1537,13 @@ jobs:
 
       - name: Re-apply the verification/deletion migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000005_aani_admin_verify_and_delete.sql
+
+      # قسم الحسابات: بحث بالبريد وتصفية وترتيب (ترحيل لاحق، لا تعديل لملف مسجّل).
+      - name: Apply the accounts search/filter/sort migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271203000000_aani_admin_accounts_search_filter.sql
+
+      - name: Re-apply the accounts search/filter/sort migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271203000000_aani_admin_accounts_search_filter.sql
 
       - name: Run the verification and admin deletion SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_verify_delete.test.sql

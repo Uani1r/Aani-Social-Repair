@@ -574,4 +574,318 @@ begin
 end
 $$;
 
+-- ——— 13) قسم الحسابات: بحث بالبريد + تصفية + ترتيب + صفحات ———
+-- يطبّق CI الترحيل 20271203000000 قبل هذا الاختبار مرتين (idempotency).
+-- الجلسة هنا ...0002 (المسؤول)، وبعد القسم 12 صار ...0008 مخفياً ومعطّلاً.
+
+-- (أ) المنح: anon بلا تنفيذ، وauthenticated وحده يملكه.
+do $$
+begin
+  if has_function_privilege('anon', 'public.aani_admin_list_users(text,integer,integer,text,text)', 'EXECUTE') then
+    raise exception 'anon must not execute the accounts list';
+  end if;
+  if not has_function_privilege('authenticated', 'public.aani_admin_list_users(text,integer,integer,text,text)', 'EXECUTE') then
+    raise exception 'authenticated must execute the accounts list';
+  end if;
+end $$;
+
+-- (ب) الحساب العادي (...0004) لا يملك admin.users.manage: رفض خادمي.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000004', true);
+
+do $$
+declare v_denied boolean := false;
+begin
+  begin
+    perform public.aani_admin_list_users(null, 20, 0, 'all', 'newest');
+  exception when insufficient_privilege then v_denied := true;
+  end;
+  if not v_denied then
+    raise exception 'a normal account must not list users';
+  end if;
+end $$;
+
+-- (ج) المسؤول: بحث وتصفية وترتيب وصفحات عبر الدالة نفسها.
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', true);
+
+-- كل استدعاء في عبارة مستقلة: صفوف INSERT المتعددة تشترك في لقطة واحدة، فلا
+-- ترى قائمةٌ أُجريت في العبارة نفسها أثرَ التوثيق/التعطيل الذي سبقها فيها.
+insert into aani_results values
+  ('users_by_email', public.aani_admin_list_users('normal@example.com', 50, 0, 'all', 'newest'));
+
+insert into aani_results values
+  ('users_by_username', public.aani_admin_list_users('normal_user', 50, 0));
+
+insert into aani_results values
+  ('users_all', public.aani_admin_list_users(null, 50, 0));
+
+insert into aani_results values
+  ('users_deactivated', public.aani_admin_list_users(null, 50, 0, 'deactivated', 'newest'));
+
+insert into aani_results values
+  ('users_name_sort', public.aani_admin_list_users(null, 50, 0, 'all', 'name'));
+
+insert into aani_results values
+  ('users_oldest_sort', public.aani_admin_list_users(null, 50, 0, 'all', 'oldest'));
+
+insert into aani_results values
+  ('users_zero_limit', public.aani_admin_list_users(null, 0, 0));
+
+insert into aani_results values
+  ('users_big_limit', public.aani_admin_list_users(null, 500, 0));
+
+insert into aani_results values
+  ('users_far_offset', public.aani_admin_list_users(null, 20, 1000));
+
+insert into aani_results values
+  ('verify_normal', public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000004', 'توثيق للاختبار'));
+
+insert into aani_results values
+  ('users_verified', public.aani_admin_list_users(null, 50, 0, 'verified', 'newest'));
+
+insert into aani_results values
+  ('unverify_normal', public.aani_admin_unverify_user('a0000000-0000-0000-0000-000000000004', 'إلغاء للاختبار'));
+
+insert into aani_results values
+  ('suspend_normal', public.aani_admin_suspend_user('a0000000-0000-0000-0000-000000000004', 'تعطيل للاختبار', null));
+
+insert into aani_results values
+  ('users_suspended', public.aani_admin_list_users(null, 50, 0, 'suspended', 'newest'));
+
+reset role;
+
+-- إعادة التفعيل: معرف التعطيل من تفاصيل الحساب نفسها (بلا قراءة جدول
+-- النتائج بدور العميل، فلا منحة قراءة جديدة).
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', true);
+
+do $$
+declare
+  v_details jsonb;
+  v_id uuid;
+begin
+  v_details := public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004');
+  v_id := (v_details -> 'suspension' ->> 'id')::uuid;
+  if v_id is null then
+    raise exception 'the suspended account must have a suspension row: %', v_details;
+  end if;
+  insert into aani_results values ('details_suspended', v_details);
+  insert into aani_results values
+    ('reinstate_normal', public.aani_admin_reinstate_user(v_id, 'إعادة للاختبار'));
+  insert into aani_results values
+    ('details_normal', public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004'));
+end $$;
+
+-- (د) قيمة تصفية أو ترتيب غير مدعومة → 22023، لا تصفية صامتة ولا نتيجة مضلِّلة.
+do $$
+declare v_bad_filter boolean := false;
+        v_bad_sort boolean := false;
+begin
+  begin
+    perform public.aani_admin_list_users(null, 20, 0, 'owner', 'newest');
+  exception when invalid_parameter_value then v_bad_filter := true;
+  end;
+  if not v_bad_filter then
+    raise exception 'an unsupported filter must be refused (22023)';
+  end if;
+
+  begin
+    perform public.aani_admin_list_users(null, 20, 0, 'all', 'random');
+  exception when invalid_parameter_value then v_bad_sort := true;
+  end;
+  if not v_bad_sort then
+    raise exception 'an unsupported sort must be refused (22023)';
+  end if;
+end $$;
+
+reset role;
+
+do $$
+declare
+  v jsonb;
+  v_expected bigint;
+  v_row jsonb;
+  v_prev text;
+  v_cur text;
+  v_prev_at timestamptz;
+  v_cur_at timestamptz;
+begin
+  -- (1) البحث بالبريد يطابق ...0004 وحده.
+  select payload into v from aani_results where label = 'users_by_email';
+  if (v ->> 'total')::bigint <> 1
+     or (v -> 'rows' -> 0 ->> 'id') <> 'a0000000-0000-0000-0000-000000000004' then
+    raise exception 'email search must find the account: %', v;
+  end if;
+
+  -- (2) البحث باسم المستخدم.
+  select payload into v from aani_results where label = 'users_by_username';
+  if (v ->> 'total')::bigint <> 1
+     or (v -> 'rows' -> 0 ->> 'id') <> 'a0000000-0000-0000-0000-000000000004' then
+    raise exception 'username search must find the account: %', v;
+  end if;
+
+  -- (3) الكل: total = عدد الملفات، والفلتر والترتيب المطبّقان معلنان.
+  select payload into v from aani_results where label = 'users_all';
+  select count(*) into v_expected from public.profiles;
+  if (v ->> 'total')::bigint <> v_expected then
+    raise exception 'all must return every profile (% of %)', v ->> 'total', v_expected;
+  end if;
+  if (v ->> 'filter') <> 'all' or (v ->> 'sort') <> 'newest' then
+    raise exception 'the applied filter/sort must be reported: %', v;
+  end if;
+
+  -- (4) تصفية المعطّل ذاتياً: كل صف معطّل، و...0008 المخفي موجود.
+  select payload into v from aani_results where label = 'users_deactivated';
+  select count(*) into v_expected from public.profiles where is_deactivated;
+  if (v ->> 'total')::bigint <> v_expected then
+    raise exception 'deactivated filter must match the count (% vs %)', v ->> 'total', v_expected;
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(v -> 'rows') r
+    where (r ->> 'is_deactivated')::boolean is not true
+  ) then
+    raise exception 'every deactivated row must be deactivated';
+  end if;
+  if not exists (
+    select 1 from jsonb_array_elements(v -> 'rows') r
+    where r ->> 'id' = 'a0000000-0000-0000-0000-000000000008'
+  ) then
+    raise exception 'the deleted account must appear in the deactivated filter';
+  end if;
+
+  -- (5) تصفية الموثّق: بعد توثيق ...0004 كل صف موثّق وهو موجود.
+  select payload into v from aani_results where label = 'users_verified';
+  if (v ->> 'total')::bigint < 1 then
+    raise exception 'the verified filter must return the verified account: %', v;
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(v -> 'rows') r
+    where (r ->> 'is_verified')::boolean is not true
+  ) then
+    raise exception 'every verified row must be verified';
+  end if;
+  if not exists (
+    select 1 from jsonb_array_elements(v -> 'rows') r
+    where r ->> 'id' = 'a0000000-0000-0000-0000-000000000004'
+  ) then
+    raise exception 'the verified account must appear in the verified filter';
+  end if;
+
+  -- (6) الترتيب بالاسم تصاعدي، وبالأقدم تصاعدي بالتاريخ.
+  select payload into v from aani_results where label = 'users_name_sort';
+  v_prev := null;
+  for v_row in select * from jsonb_array_elements(v -> 'rows') loop
+    v_cur := coalesce(nullif(btrim(v_row ->> 'full_name'), ''), v_row ->> 'username', '');
+    if v_prev is not null and v_cur < v_prev then
+      raise exception 'name sort must be ascending (% after %)', v_cur, v_prev;
+    end if;
+    v_prev := v_cur;
+  end loop;
+
+  select payload into v from aani_results where label = 'users_oldest_sort';
+  v_prev_at := null;
+  for v_row in select * from jsonb_array_elements(v -> 'rows') loop
+    v_cur_at := (v_row ->> 'created_at')::timestamptz;
+    if v_prev_at is not null and v_cur_at < v_prev_at then
+      raise exception 'oldest sort must be ascending by created_at';
+    end if;
+    v_prev_at := v_cur_at;
+  end loop;
+
+  -- (7) حدود الصفحة: 1..50، والإزاحة البعيدة صفر صفوف مع total حقيقي.
+  select payload into v from aani_results where label = 'users_zero_limit';
+  if (v ->> 'limit')::integer <> 1 then
+    raise exception 'limit must be clamped to 1, got %', v ->> 'limit';
+  end if;
+  select payload into v from aani_results where label = 'users_big_limit';
+  if (v ->> 'limit')::integer <> 50 then
+    raise exception 'limit must be clamped to 50, got %', v ->> 'limit';
+  end if;
+  select payload into v from aani_results where label = 'users_far_offset';
+  if jsonb_array_length(v -> 'rows') <> 0 or (v ->> 'total')::bigint < 1 then
+    raise exception 'a far offset must be empty with a real total: %', v;
+  end if;
+
+  -- (8) التعطيل يظهر في تصفية الموقوف، وإعادة التفعيل تنجح.
+  select payload into v from aani_results where label = 'users_suspended';
+  if exists (
+    select 1 from jsonb_array_elements(v -> 'rows') r
+    where (r ->> 'suspended')::boolean is not true
+  ) then
+    raise exception 'every suspended row must be suspended';
+  end if;
+  if not exists (
+    select 1 from jsonb_array_elements(v -> 'rows') r
+    where r ->> 'id' = 'a0000000-0000-0000-0000-000000000004'
+  ) then
+    raise exception 'the suspended account must appear in the suspended filter';
+  end if;
+  select payload into v from aani_results where label = 'reinstate_normal';
+  if (v ->> 'ok')::boolean is not true then
+    raise exception 'reinstate must succeed: %', v;
+  end if;
+
+  -- (9) التفاصيل بعد إعادة التفعيل: آخر تعطيل في حالة reinstated.
+  select payload into v from aani_results where label = 'details_normal';
+  if (v -> 'suspension' ->> 'state') is distinct from 'reinstated' then
+    raise exception 'the details must show the reinstated suspension: %', v -> 'suspension';
+  end if;
+  if (v ->> 'verified')::boolean is not false then
+    raise exception 'the details must expose the real verified flag';
+  end if;
+
+  -- (10) كل إجراء إداري سُجّل في سجل التدقيق.
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'view_user_details'
+      and target_id = 'a0000000-0000-0000-0000-000000000004'
+  ) then
+    raise exception 'view_user_details must be audited';
+  end if;
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'verify_user'
+      and target_id = 'a0000000-0000-0000-0000-000000000004'
+  ) then
+    raise exception 'verify must be audited';
+  end if;
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'unverify_user'
+      and target_id = 'a0000000-0000-0000-0000-000000000004'
+  ) then
+    raise exception 'unverify must be audited';
+  end if;
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'suspend_user'
+      and target_id = 'a0000000-0000-0000-0000-000000000004'
+  ) then
+    raise exception 'suspend must be audited';
+  end if;
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'reinstate_user'
+      and target_id = 'a0000000-0000-0000-0000-000000000004'
+      and ref_id = (
+        select payload -> 'suspension' ->> 'id'
+        from aani_results
+        where label = 'details_suspended'
+      )
+  ) then
+    raise exception 'reinstate must be audited against its suspension';
+  end if;
+
+  -- (11) بعد إعادة التفعيل: لا تعطيل فعّال يبقى لهذا الحساب.
+  if exists (
+    select 1 from public.aani_admin_suspensions
+    where user_id = 'a0000000-0000-0000-0000-000000000004'
+      and state = 'active'
+  ) then
+    raise exception 'reinstate must end the active suspension';
+  end if;
+end $$;
+
+\echo 'admin accounts section: all assertions passed'
+
 rollback;

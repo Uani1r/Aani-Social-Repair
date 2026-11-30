@@ -30,10 +30,19 @@ export interface AdminUserRow {
   suspended: boolean;
 }
 
+/** تصفية قائمة الحسابات — يطبّقها الخادم لا الواجهة. */
+export type AdminUserFilter = 'all' | 'verified' | 'unverified' | 'suspended' | 'deactivated';
+
+/** ترتيب قائمة الحسابات — يطبّقه الخادم لا الواجهة. */
+export type AdminUserSort = 'newest' | 'oldest' | 'name';
+
 export interface AdminUserPage {
   total: number;
   limit: number;
   offset: number;
+  /** القيم الفعلية التي طبّقها الخادم (اختيارية: لا تُخترع في عميل وهمي). */
+  filter?: AdminUserFilter;
+  sort?: AdminUserSort;
   rows: AdminUserRow[];
 }
 

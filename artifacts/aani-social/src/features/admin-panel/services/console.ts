@@ -17,7 +17,9 @@ import type {
   AdminReviewQueuePage,
   AdminSystemHealth,
   AdminUserDetails,
+  AdminUserFilter,
   AdminUserPage,
+  AdminUserSort,
   ConsoleCounts,
 } from '../console/types';
 
@@ -70,10 +72,22 @@ export function consoleCounts(): Promise<AdminRpcResult<ConsoleCounts>> {
   );
 }
 
-export function consoleListUsers(search: string, limit: number, offset: number): Promise<AdminRpcResult<AdminUserPage>> {
+export function consoleListUsers(
+  search: string,
+  limit: number,
+  offset: number,
+  filter: AdminUserFilter = 'all',
+  sort: AdminUserSort = 'newest',
+): Promise<AdminRpcResult<AdminUserPage>> {
   return callConsoleRpc(
     CONSOLE_LIST_USERS_RPC,
-    { p_search: search || null, p_limit: limit, p_offset: offset },
+    {
+      p_search: search || null,
+      p_limit: limit,
+      p_offset: offset,
+      p_filter: filter,
+      p_sort: sort,
+    },
     asPage<AdminUserPage>,
   );
 }
