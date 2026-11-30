@@ -214,8 +214,10 @@ create policy aani_media_assets_select on public.media_assets
 grant select on public.media_assets to authenticated;
 
 insert into public.media_assets (owner_id, media_url) values
-  ('a0000000-0000-0000-0000-000000000001', 'posts/a.jpg'),
-  ('a0000000-0000-0000-0000-000000000004', 'posts/b.jpg');
+  ('a0000000-0000-0000-0000-000000000001',
+   'a0000000-0000-0000-0000-000000000001/posts/a.jpg'),
+  ('a0000000-0000-0000-0000-000000000004',
+   'a0000000-0000-0000-0000-000000000004/posts/b.jpg');
 
 -- مساعدان يطلبهما الترحيل كشرط مسبق لسياسة posts. دالتا اختبار صريحتان:
 -- ليستا نسخة من دالة إنتاج، ولا تُختبران هنا.
@@ -271,6 +273,10 @@ insert into public.profiles (
   )
 on conflict (id) do nothing;
 
+-- مسار الرفع يحمل معرّف صاحب الملف أولاً (aani_media_owner_id)، ولذلك
+-- تحمل قيم media_url المعرّف قبل المجلد: الوسائط تُنسب إلى صاحبها فعلاً.
 insert into public.posts (user_id, content, media_url) values
-  ('a0000000-0000-0000-0000-000000000001', 'منشور A', 'posts/a.jpg'),
-  ('a0000000-0000-0000-0000-000000000004', 'منشور B', 'posts/b.jpg');
+  ('a0000000-0000-0000-0000-000000000001', 'منشور A',
+   'a0000000-0000-0000-0000-000000000001/posts/a.jpg'),
+  ('a0000000-0000-0000-0000-000000000004', 'منشور B',
+   'a0000000-0000-0000-0000-000000000004/posts/b.jpg');
