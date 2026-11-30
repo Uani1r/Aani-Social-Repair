@@ -794,21 +794,35 @@ test('هيكل اللوحة: زر إغلاق في القائمة والأقسا�
   assert.match(shell, /backPendingRef/);
 });
 
-test('الورقة والنافذة تُعرضان في بوابة إلى body وتُغلقان بالخارج وX وEscape', () => {
+test('الورقة والنافذة وتأكيد التوثيق تُعرض في بوابة إلى body وتُغلق بالخارج وX وEscape', () => {
   const ui = readFileSync(new URL('../components/console/ui.tsx', import.meta.url), 'utf8');
   assert.match(ui, /import \{ createPortal \} from 'react-dom'/);
-  assert.equal((ui.match(/createPortal\(/g) ?? []).length, 2, 'الورقة والنافذة كلتاهما في بوابة');
-  assert.equal((ui.match(/document\.body,/g) ?? []).length, 2);
+  assert.equal(
+    (ui.match(/createPortal\(/g) ?? []).length,
+    3,
+    'الورقة والنافذة ونافذة تأكيد التوثيق كلها في بوابة',
+  );
+  assert.equal((ui.match(/document\.body,/g) ?? []).length, 3);
   assert.match(ui, /event\.key === 'Escape'/);
   assert.match(ui, /data-testid="console-sheet-overlay"/);
   assert.match(ui, /data-testid="console-modal-overlay"/);
+  // نافذة التأكيد: صغيرة، تُغلق بالخارج وEscape، وفيها زرّا تأكيد/إلغاء فقط.
+  assert.match(ui, /data-testid="confirm-overlay"/);
+  assert.match(ui, /data-testid="console-confirm"/);
+  assert.match(ui, /data-testid="confirm-accept"/);
+  assert.match(ui, /data-testid="confirm-cancel"/);
+  assert.equal(
+    (ui.match(/onClick=\{onCancel\}/g) ?? []).length,
+    2,
+    'الخلفية وزر الإلغاء في نافذة التأكيد',
+  );
   // لكل طبقة إغلاقان: النقر على الخلفية (onClick={onClose}) وزر الإغلاق.
   assert.equal(
     (ui.match(/onClick=\{onClose\}/g) ?? []).length,
     4,
     'الخلفية وزر الإغلاق في الورقة والنافذة',
   );
-  assert.equal((ui.match(/event\.stopPropagation\(\)/g) ?? []).length, 2);
+  assert.equal((ui.match(/event\.stopPropagation\(\)/g) ?? []).length, 3);
 });
 
 test('الترحيل 20271205000000: التوثيق بلا مانع حماية الهدف وبسبب افتراضي', () => {
