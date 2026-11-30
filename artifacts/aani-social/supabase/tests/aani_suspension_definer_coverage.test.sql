@@ -341,7 +341,14 @@ select public.aani_coverage_test_denied(
 -- =====================================================================
 -- 3) دوال aani_admin_*: نداء فعلي لكل دالة قابلة للاستدعاء
 -- =====================================================================
--- تعطيل الحساب الاختباري أولاً (نحتاجه في القسمين 4 و5، ونعيده في القسم 7).
+-- تعطيل الحساب الاختباري (نحتاجه في القسمين 4 و5، ونعيد الحالة في القسم 7).
+-- يُسجَّل أولاً هل كان معطّلاً قبل الاختبار: اختبار الغلاف يترك تعطيلاً
+-- قائماً، فلا يجوز أن يدّعي هذا الاختبار إزالة تعطيل لم يُنشئه.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'usr', false);
+select (public.aani_admin_my_suspension() ->> 'suspended') as coverage_start_suspended \gset
+
 reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'adm1', false);
@@ -702,15 +709,16 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', :'adm1', false);
 select public.aani_coverage_test_assert(
   (public.aani_admin_reinstate_user(:'coverage_susp'::uuid, 'انتهاء اختبار التصنيف') ->> 'ok')::boolean,
-  'the classification test must restore the account state'
+  'the classification test must lift the suspension it created'
 );
 
 reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
 select public.aani_coverage_test_assert(
-  (public.aani_admin_my_suspension() ->> 'suspended')::boolean is false,
-  'the test account must not stay suspended'
+  (public.aani_admin_my_suspension() ->> 'suspended')::boolean
+    = :'coverage_start_suspended'::boolean,
+  'the classification test must leave the account suspension state as it found it'
 );
 
 reset role;
