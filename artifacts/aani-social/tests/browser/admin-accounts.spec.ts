@@ -58,28 +58,28 @@ test.describe('قسم الحسابات 390×844', () => {
 
   test('البحث بالبريد واسم المستخدم والاسم يعرض نتيجة الخادم', async ({ page }) => {
     await openAccounts(page);
+    await expect.poll(async () => totalCount(page)).toBe(FIXTURE.length);
 
-    // بريد كامل: صف واحد.
-    await page.locator(SEARCH).fill('account.21@example.com');
-    await expect.poll(async () => page.locator(ROWS).count()).toBe(1);
-    await expect(page.locator(TOTAL)).toHaveAttribute('data-total', '1');
-    expect(await visibleNames(page)).toEqual(
-      expectedNames({ search: 'account.21@example.com' }),
-    );
+    const cases: Array<{ term: string; query: AdminAccountsQuery }> = [
+      { term: 'account.21@example.com', query: { search: 'account.21@example.com' } },
+      { term: 'user_05', query: { search: 'user_05' } },
+      { term: 'Account 21', query: { search: 'Account 21' } },
+    ];
 
-    // اسم مستخدم: صف واحد.
-    await page.locator(SEARCH).fill('user_05');
-    await expect.poll(async () => page.locator(ROWS).count()).toBe(1);
-    expect(await visibleNames(page)).toEqual(['Account 05']);
-
-    // الاسم الكامل مع الأرقام.
-    await page.locator(SEARCH).fill('Account 21');
-    await expect.poll(async () => page.locator(ROWS).count()).toBe(1);
-    expect(await visibleNames(page)).toEqual(['Account 21']);
+    for (const item of cases) {
+      await page.locator(SEARCH).fill(item.term);
+      const expected = adminAccountsPage(FIXTURE, item.query);
+      await expect
+        .poll(async () => totalCount(page), { message: `total بعد «${item.term}»` })
+        .toBe(expected.total);
+      await expect
+        .poll(async () => visibleNames(page), { message: `أسماء بعد «${item.term}»` })
+        .toEqual(expected.rows.map(adminAccountsNameKey));
+    }
 
     // لا نتيجة: حالة فراغ صريحة، لا صفوف قديمة تبقى.
     await page.locator(SEARCH).fill('nonexistent-account');
-    await expect(page.locator(ROWS)).toHaveCount(0);
+    await expect.poll(async () => page.locator(ROWS).count()).toBe(0);
     await expect(page.locator(EMPTY)).toContainText('لا حسابات مطابقة');
   });
 
@@ -165,11 +165,10 @@ test.describe('تقلّص النتائج بعد إجراء إداري 390×844',
     await modal.locator('textarea').fill('إلغاء توثيق للاختبار');
     await page.getByRole('button', { name: 'تأكيد إلغاء التوثيق' }).click();
 
-    // الخادم أعاد 20 موثّقاً: تُقصّ الصفحة إلى 1، ولا تظهر حالة فراغ كاذبة.
-    await expect(page.locator(PAGE_LABEL)).toHaveAttribute('data-page', '1');
-    await expect(page.locator(PAGE_LABEL)).toHaveAttribute('data-pages', '1');
+    // الخادم أعاد 20 موثّقاً: صفحة واحدة، فلا شريط صفحات ولا حالة فراغ كاذبة.
     await expect.poll(async () => totalCount(page)).toBe(20);
     await expect.poll(async () => page.locator(ROWS).count()).toBe(ADMIN_ACCOUNTS_PAGE_SIZE);
+    await expect(page.locator(PAGE_LABEL)).toHaveCount(0);
     await expect(page.locator(EMPTY)).toHaveCount(0);
   });
 });
