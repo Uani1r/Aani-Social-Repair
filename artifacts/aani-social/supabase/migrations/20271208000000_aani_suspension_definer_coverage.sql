@@ -160,6 +160,12 @@ declare
   v_wrapped boolean;
   v_policy boolean;
   v_reason text;
+  v_public_columns text;
+  -- الحقول العامة الوحيدة المسموح لـaani_public_profile أن تعيدها (22 حقلاً).
+  v_public_expected constant text :=
+    'avatar_url, bio, birth_date, city, cover_position_x, cover_position_y, cover_url, '
+    || 'created_at, display_name, full_name, gender, id, is_deactivated, is_private, '
+    || 'job, location, show_birth_date, show_city, show_job, updated_at, username, website';
   v_client_scoped constant text[] := array[
     -- مسار صاحب الجلسة وحده: ملفه وتفضيلاته وتسجيله واسمه وجلساته وأجهزته.
     'aani_public_profile',
@@ -272,10 +278,14 @@ begin
       v_reason := 'excluded: identity helper returns only the caller capability';
     elsif fn.proname = any (v_appeal) then
       v_reason := 'excluded: suspension screen and appeal for the caller';
+    -- ملف عام لحساب *يختاره* المستدعي، لا مسار صاحب الجلسة: يُصنَّف بسبب
+    -- مستقل حتى لا يُقرأ تصنيفه كأنه بيانات المستدعي وحده.
+    elsif fn.proname = 'aani_public_profile' then
+      v_reason := 'excluded: public profile of a chosen account (public fields only, visibility flags enforced)';
     elsif fn.proname like 'aani\_admin\_%' then
       v_reason := 'excluded: server permission check';
     elsif fn.proname = any (v_client_scoped) then
-      v_reason := 'excluded: reviewed caller-scoped path (profile, onboarding, username, sign-out, devices)';
+      v_reason := 'excluded: reviewed caller-scoped path (preferences, onboarding, username, sign-out, devices)';
     end if;
 
     if v_reason is not null and v_wrapped then
@@ -283,6 +293,34 @@ begin
         'ASSERT: a reviewed exclusion must not be wrapped: public.%I(%s)',
         fn.proname, fn.identity_args
       );
+    end if;
+
+    -- aani_public_profile يقرأ حساباً يختاره المستدعي، فحدوده تُثبت بالبنية لا
+    -- بالاسم: وسيط واحد uuid، والأعمدة المعادة هي القائمة العامة المراجَعة وحدها.
+    -- أي توسيع (تفضيلات، توكن، بريد، city_key) يُلغي الترحيل.
+    if fn.proname = 'aani_public_profile' then
+      if fn.identity_args <> 'uuid' then
+        raise exception 'ASSERT: the public profile function must take exactly one uuid (got %)',
+          fn.identity_args;
+      end if;
+
+      select string_agg(out_columns.name_value, ', ' order by out_columns.name_value)
+      into v_public_columns
+      from (
+        select proc.proargnames[index_value.index + 1]::text as name_value
+        from pg_proc as proc
+        cross join lateral generate_series(
+          0, coalesce(array_length(proc.proargmodes::text[], 1), 0) - 1
+        ) as index_value(index)
+        where proc.oid = fn.oid
+          and proc.proargmodes is not null
+          and (proc.proargmodes::text[])[index_value.index + 1] in ('o', 't')
+      ) as out_columns;
+
+      if v_public_columns is distinct from v_public_expected then
+        raise exception 'ASSERT: the public profile function must return exactly the reviewed public fields (got %)',
+          coalesce(v_public_columns, 'nothing');
+      end if;
     end if;
 
     if v_reason is not null then

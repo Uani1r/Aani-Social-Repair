@@ -136,7 +136,7 @@ begin
       'aani_register_device_token',
       'aani_revoke_device_token'
     )
-    and coverage.reason <> 'excluded: reviewed caller-scoped path (profile, onboarding, username, sign-out, devices)';
+    and coverage.reason <> 'excluded: reviewed caller-scoped path (preferences, onboarding, username, sign-out, devices)';
   if v_wrapped is not null then
     raise exception 'ASSERT: a caller-scoped function carries another reviewed reason: %', v_wrapped;
   end if;

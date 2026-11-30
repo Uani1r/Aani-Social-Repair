@@ -1705,6 +1705,71 @@ jobs:
       - name: Run the caller-scope SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_caller_scope.test.sql
 
+  # aani_public_profile(uuid) وaani_my_preferences(): تُنشأ الدالتان بترحيلَي
+  # الإنتاج الحقيقيين (20270206000000 لسحب الأعمدة الخاصة، و20270219000000 لشرط
+  # show_job)، ولا تُنسخ تعريفاتهما في fixture. ثم تُصنَّفان بـ20271208000000،
+  # ويُثبت الاختبار حدود الملف العام وحجب الحقول الخاصة بحسابين.
+  public-profile-sql:
+    name: Public profile and preferences functions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_public_profile_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_public_profile_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the public profile schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_public_profile_schema.sql
+
+      - name: Apply the private profile columns migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270206000000_private_profile_columns_and_media_scope.sql
+
+      - name: Apply the private profile job column migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270219000000_private_profile_job_column.sql
+
+      - name: Apply the admin RBAC migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+
+      - name: Apply the admin actions and suspension migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      - name: Apply the suspension definer guard migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271207000000_aani_suspension_definer_read_guard.sql
+
+      - name: Apply the suspension definer coverage migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271208000000_aani_suspension_definer_coverage.sql
+
+      - name: Run the public profile SQL tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_public_profile_scope.test.sql
+
   # لوحة الإدارة الجديدة (ثمانية أقسام): يُبنى مخطط اختباري مطابق للأعمدة
   # المستخدمة (auth.users، profiles، posts، stories، reports، story_reports،
   # device_tokens، notification_outbox)، ثم تُطبَّق الترحيلات 20271201000000
