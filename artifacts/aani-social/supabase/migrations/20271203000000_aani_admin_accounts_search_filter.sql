@@ -20,6 +20,7 @@
 begin;
 
 -- 0) شرط مسبق واضح بدل فشل غامض إن لم يُطبَّق 20271201000005.
+--    يُقبل وجود الدالة القديمة (أول تطبيق) أو الجديدة (إعادة التطبيق).
 do $$
 begin
   if (select count(*) from information_schema.columns
@@ -27,7 +28,10 @@ begin
         and table_name = 'profiles'
         and column_name in ('is_verified', 'is_deactivated')) <> 2
      or to_regclass('public.aani_admin_suspensions') is null
-     or to_regprocedure('public.aani_admin_list_users(text,integer,integer)') is null then
+     or (
+       to_regprocedure('public.aani_admin_list_users(text,integer,integer)') is null
+       and to_regprocedure('public.aani_admin_list_users(text,integer,integer,text,text)') is null
+     ) then
     raise exception 'apply 20271201000005 before 20271203000000';
   end if;
 end $$;
