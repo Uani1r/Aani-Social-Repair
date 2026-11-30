@@ -131,7 +131,7 @@ alter table storage.objects enable row level security;
 -- كما في Supabase: العميل يملك USAGE على المخطط وSELECT على الجدول، وRLS هي
 -- الفيصل لا غياب المنح. بلا هذه المنح يرفض PostgreSQL الاستعلام قبل RLS.
 grant usage on schema storage to anon, authenticated, service_role;
-grant select on storage.objects to authenticated;
+grant select on storage.objects to anon, authenticated;
 grant select on storage.buckets to authenticated;
 
 create or replace function storage.foldername(p_name text)
