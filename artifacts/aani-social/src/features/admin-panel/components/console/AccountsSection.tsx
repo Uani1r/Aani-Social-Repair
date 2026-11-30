@@ -280,6 +280,7 @@ export default function AccountsSection() {
             key={option.id}
             variant={filter === option.id ? 'primary' : 'ghost'}
             disabled={loading}
+            testId={`account-filter-${option.id}`}
             onClick={() => setFilter(option.id)}
           >
             {option.label}
@@ -293,6 +294,7 @@ export default function AccountsSection() {
             key={option.id}
             variant={sort === option.id ? 'primary' : 'ghost'}
             disabled={loading}
+            testId={`account-sort-${option.id}`}
             onClick={() => setSort(option.id)}
           >
             {option.label}
@@ -301,7 +303,11 @@ export default function AccountsSection() {
       </div>
 
       <div className="aani-console-pagination">
-        <span className="aani-console-pagination__label">
+        <span
+          className="aani-console-pagination__label"
+          data-testid="accounts-total"
+          data-total={data ? data.total : ''}
+        >
           {data ? `${new Intl.NumberFormat('ar').format(data.total)} حساب` : 'جارٍ عدّ الحسابات…'}
         </span>
         <ConsoleButton variant="ghost" disabled={loading} onClick={() => void load()}>
@@ -321,7 +327,11 @@ export default function AccountsSection() {
         <ul className="aani-console-rowlist">
           {rows.map((row) => (
             <li key={row.id}>
-              <div className="aani-console-row">
+              <div
+                className="aani-console-row"
+                data-testid="account-row"
+                data-name={displayName(row.full_name, row.username)}
+              >
                 <ConsoleAvatar url={row.avatar_url} />
                 <div className="aani-console-row__main">
                   <button

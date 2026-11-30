@@ -750,6 +750,12 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/messages-navigation.spec.ts
 
+      # قسم الحسابات: بحث/تصفية/ترتيب/صفحات وتقلّص النتائج بعد إجراء إداري،
+      # على harness حقيقي بعميل محقون (لا Supabase ولا شبكة).
+      - name: Run the admin accounts browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/admin-accounts.spec.ts
+
 
   # Applies the account phone alias migration to a throwaway PostgreSQL with a
   # reduced auth schema (auth.users without columns, Supabase roles) and

@@ -24,6 +24,7 @@ export function ConsoleButton({
   block,
   ariaLabel,
   style,
+  testId,
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -32,6 +33,7 @@ export function ConsoleButton({
   block?: boolean;
   ariaLabel?: string;
   style?: CSSProperties;
+  testId?: string;
 }) {
   return (
     <button
@@ -39,6 +41,7 @@ export function ConsoleButton({
       onClick={onClick}
       disabled={disabled}
       aria-label={ariaLabel}
+      data-testid={testId}
       className={`aani-console-button aani-console-button--${variant}${block ? ' aani-console-button--block' : ''}`}
       style={style}
     >
@@ -223,7 +226,12 @@ export function Pagination({
       <ConsoleButton variant="ghost" disabled={loading || page <= 1} onClick={() => onChange(page - 1)}>
         السابق
       </ConsoleButton>
-      <span className="aani-console-pagination__label">
+      <span
+        className="aani-console-pagination__label"
+        data-testid="pagination-label"
+        data-page={page}
+        data-pages={pages}
+      >
         صفحة {page} من {pages}
       </span>
       <ConsoleButton variant="ghost" disabled={loading || page >= pages} onClick={() => onChange(page + 1)}>

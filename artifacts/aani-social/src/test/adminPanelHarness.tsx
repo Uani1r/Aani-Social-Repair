@@ -1,7 +1,7 @@
 /**
  * صفحة اختبار لوحة الإدارة على الهاتف (Playwright) — بلا Supabase.
  *
- * تُركَّب فيها ConsoleShell الحقيقية بعميل Supabase مُحقون يعيد بيانات ثابتة
+ * تُركَّب فيها ConsoleShell الحقيقية بعميل Supabase مُحقون يعيد بيانات محلية
  * (لا شبكة)، مع شريط التنقل السفلي الحقيقي (ShellBottomNav) يُعرض بنفس شرط
  * المسار المستخدم في Shell.tsx (isAdminPanelPath). تُحوَّل صفحة الاختبار إلى
  * مسار اللوحة الحقيقي `/admin/panel` بلا إعادة تحميل، حتى يكون المسار المقاس هو
@@ -9,6 +9,11 @@
  *
  * عنوان مخصص `?path=/feed` يعرض الشريط السفلي (حالة تحكّم: الشريط يظهر خارج
  * اللوحة).
+ *
+ * `?dataset=accounts` يحمّل 25 حساباً من adminAccountsFixture.ts، فيُحاكي الخادم
+ * بحثه وتصفيته وترتيبه وصفحاته وإجراءاته (توثيق/إلغاء/تعطيل/إعادة تفعيل) في
+ * الذاكرة: الاختبار يقارن ما تعرضه الواجهة بما يعيده «الخادم» نفسه، ويُثبت أن
+ * تحديث القائمة بعد إجراء إداري يعيد القراءة لا يعرض نجاحاً وهمياً.
  *
  * التشغيل: Playwright عبر vite.test.config.ts (لا مشروع Supabase ولا بيانات).
  */
@@ -23,36 +28,96 @@ import ConsoleShell from '@/features/admin-panel/components/console/ConsoleShell
 import { ADMIN_PANEL_PATH, isAdminPanelPath } from '@/features/admin-panel/console/navigation';
 import { setAdminPanelSupabaseClient } from '@/features/admin-panel/services/client';
 import type { UseAdminPanelResult } from '@/features/admin-panel/hooks/useAdminPanel';
+import {
+  adminAccountsPage,
+  createAdminAccountsFixture,
+  type AdminAccountsFilter,
+  type AdminAccountsFixtureRow,
+  type AdminAccountsSort,
+} from './adminAccountsFixture';
 import '@/features/admin-panel/components/console/console.css';
 
 const params = new URLSearchParams(window.location.search);
 const forcedPath = params.get('path');
+const accountsMode = params.get('dataset') === 'accounts';
 
 if (!forcedPath) {
   // نفس العنوان بلا إعادة تحميل: المسار المقاس هو مسار اللوحة الحقيقي.
   window.history.replaceState(null, '', ADMIN_PANEL_PATH);
 }
 
-/** صف حساب واحد يكفي لفتح قائمة ⋯ في الاختبار.
+/** صف حساب واحد يكفي لاختبارات الورقة/الشارة القديمة.
  *  `?verified=1` يجعل الصف موثّقاً (is_verified = true) لاختبار الشارة. */
-const ACCOUNT_ROW = {
+const LEGACY_ROW: AdminAccountsFixtureRow = {
   id: 'a0000000-0000-4000-8000-000000000004',
   username: 'normal_user',
   full_name: 'مستخدم للاختبار',
   avatar_url: null,
   city: 'بغداد',
+  email: 'normal@example.com',
   is_deactivated: false,
   is_verified: params.get('verified') === '1',
   created_at: '2026-01-01T00:00:00.000Z',
   suspended: false,
 };
 
+// بيانات قابلة للتغيّر: إجراء إداري واحد يغيّر ما تعيده القائمة التالية.
+const rows: AdminAccountsFixtureRow[] = accountsMode
+  ? createAdminAccountsFixture()
+  : [{ ...LEGACY_ROW }];
+
+function findRow(id: string): AdminAccountsFixtureRow | undefined {
+  return rows.find((row) => row.id === id);
+}
+
+function detailsOf(row: AdminAccountsFixtureRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    username: row.username,
+    fullName: row.full_name,
+    avatarUrl: row.avatar_url,
+    email: row.email,
+    phone: null,
+    birthDate: null,
+    createdAt: row.created_at,
+    city: row.city,
+    location: null,
+    country: null,
+    lastSignInAt: null,
+    ipAddress: null,
+    devices: [],
+    suspension: row.suspended
+      ? {
+          id: `s-${row.id}`,
+          state: 'active',
+          reason: 'تعطيل للاختبار',
+          start_at: '2026-01-02T00:00:00.000Z',
+          end_at: null,
+        }
+      : null,
+    isDeactivated: row.is_deactivated,
+    verified: row.is_verified,
+  };
+}
+
+interface HarnessRpcParams {
+  p_user_id?: string;
+  p_suspension_id?: string;
+  p_search?: string | null;
+  p_limit?: number;
+  p_offset?: number;
+  p_filter?: string;
+  p_sort?: string;
+}
+
 const fakeClient = {
-  rpc: async (name: string) => {
+  rpc: async (name: string, rpcParams?: Record<string, unknown>) => {
+    const query = (rpcParams ?? {}) as HarnessRpcParams;
+
     if (name === 'aani_admin_console_counts') {
       return {
         data: {
-          users: 1,
+          users: rows.length,
           appeals: 0,
           reports: 0,
           promotions: 0,
@@ -63,9 +128,53 @@ const fakeClient = {
         error: null,
       };
     }
+
     if (name === 'aani_admin_list_users') {
-      return { data: { total: 1, limit: 20, offset: 0, rows: [ACCOUNT_ROW] }, error: null };
+      if (!accountsMode) {
+        return {
+          data: { total: rows.length, limit: 20, offset: 0, filter: 'all', sort: 'newest', rows },
+          error: null,
+        };
+      }
+      return {
+        data: adminAccountsPage(rows, {
+          search: query.p_search ?? null,
+          limit: query.p_limit ?? 20,
+          offset: query.p_offset ?? 0,
+          filter: (query.p_filter ?? 'all') as AdminAccountsFilter,
+          sort: (query.p_sort ?? 'newest') as AdminAccountsSort,
+        }),
+        error: null,
+      };
     }
+
+    if (name === 'aani_admin_user_details') {
+      const row = findRow(String(query.p_user_id ?? ''));
+      if (!row) return { data: null, error: { message: 'user not found' } };
+      return { data: detailsOf(row), error: null };
+    }
+
+    if (name === 'aani_admin_verify_user' || name === 'aani_admin_unverify_user') {
+      const row = findRow(String(query.p_user_id ?? ''));
+      if (!row) return { data: null, error: { message: 'user not found' } };
+      row.is_verified = name === 'aani_admin_verify_user';
+      return { data: { ok: true, changed: true, user_id: row.id }, error: null };
+    }
+
+    if (name === 'aani_admin_suspend_user') {
+      const row = findRow(String(query.p_user_id ?? ''));
+      if (!row) return { data: null, error: { message: 'user not found' } };
+      row.suspended = true;
+      return { data: { ok: true, suspension_id: `s-${row.id}` }, error: null };
+    }
+
+    if (name === 'aani_admin_reinstate_user') {
+      const suspensionId = String(query.p_suspension_id ?? '');
+      const row = rows.find((candidate) => `s-${candidate.id}` === suspensionId);
+      if (row) row.suspended = false;
+      return { data: { ok: true, suspension_id: suspensionId }, error: null };
+    }
+
     return { data: null, error: new Error(`unexpected rpc: ${name}`) };
   },
 } as unknown as SupabaseClient;
