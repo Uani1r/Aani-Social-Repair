@@ -102,8 +102,21 @@ create table if not exists storage.objects (
   bucket_id text,
   name text,
   owner uuid,
+  owner_id text,
+  metadata jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
+
+-- مرفق واحد للحساب الثاني، بالملكية والبيانات الوصفية التي يقرأها تقديم الطعن.
+insert into storage.objects (bucket_id, name, owner, owner_id, metadata)
+values (
+  'appeal-attachments',
+  'a0000000-0000-0000-0000-000000000004/scope.png',
+  'a0000000-0000-0000-0000-000000000004',
+  'a0000000-0000-0000-0000-000000000004',
+  '{"mimetype": "image/png", "size": "1024"}'::jsonb
+)
+on conflict do nothing;
 
 alter table storage.objects enable row level security;
 
