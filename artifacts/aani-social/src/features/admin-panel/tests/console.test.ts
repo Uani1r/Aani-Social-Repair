@@ -329,7 +329,41 @@ test('consoleListUsers يرسل البحث والصفحة إلى الخادم', 
     }),
   );
   await consoleListUsers('محمد', CONSOLE_PAGE_SIZE, pageOffset(2));
-  assert.deepEqual(received, { p_search: 'محمد', p_limit: 20, p_offset: 20 });
+  assert.deepEqual(received, {
+    p_search: 'محمد',
+    p_limit: 20,
+    p_offset: 20,
+    p_filter: 'all',
+    p_sort: 'newest',
+  });
+  reset();
+});
+
+test('consoleListUsers يمرّر التصفية والترتيب إلى الخادم', async () => {
+  let received: Record<string, unknown> | null = null;
+  setAdminPanelSupabaseClient(
+    makeClient(async (name, params) => {
+      assert.equal(name, CONSOLE_LIST_USERS_RPC);
+      received = params as Record<string, unknown>;
+      return {
+        data: { total: 2, limit: 20, offset: 0, filter: 'suspended', sort: 'name', rows: [] },
+        error: null,
+      };
+    }),
+  );
+  const result = await consoleListUsers('', CONSOLE_PAGE_SIZE, 0, 'suspended', 'name');
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.equal(result.data.filter, 'suspended');
+    assert.equal(result.data.sort, 'name');
+  }
+  assert.deepEqual(received, {
+    p_search: null,
+    p_limit: 20,
+    p_offset: 0,
+    p_filter: 'suspended',
+    p_sort: 'name',
+  });
   reset();
 });
 

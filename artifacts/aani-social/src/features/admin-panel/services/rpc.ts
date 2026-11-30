@@ -263,6 +263,30 @@ export function deleteUser(params: {
   });
 }
 
+/**
+ * رسالة الخادم من جسم استجابة دالة Edge عند خطأ (غير 2xx).
+ *
+ * supabase-js يعيد `error.context` (Response) للاستجابة غير الناجحة، ورسالته
+ * العامة لا تحمل سبب الخادم. تُقرأ رسالة `error` من الجسم فقط، وبلا أي تفاصيل
+ * داخلية أو مفاتيح.
+ */
+async function readFunctionErrorBody(error: unknown): Promise<string | null> {
+  const context = (error as { context?: unknown }).context;
+  if (!context || typeof context !== 'object') return null;
+  const reader = context as {
+    clone?: () => { json?: () => Promise<unknown> };
+    json?: () => Promise<unknown>;
+  };
+  const source = typeof reader.clone === 'function' ? reader.clone() : reader;
+  if (!source || typeof source.json !== 'function') return null;
+  try {
+    const payload = (await source.json()) as { error?: unknown };
+    return typeof payload?.error === 'string' ? payload.error : null;
+  } catch {
+    return null;
+  }
+}
+
 /** استدعاء دالة Edge الإدارية للحذف (بلا أي مفتاح خدمة في المتصفح). */
 export async function invokeAdminDeletion(body: {
   userId: string;
@@ -274,7 +298,9 @@ export async function invokeAdminDeletion(body: {
   try {
     const { data, error } = await supabase.functions.invoke(ADMIN_DELETE_USER_FUNCTION, { body });
     if (error) {
-      return { ok: false, error: error.message || 'تعذّر تنفيذ طلب الحذف.' };
+      // سبب الخادم (المرحلة/الرسالة) يُعرض كما هو؛ لا يُستبدل برسالة عامة.
+      const serverError = await readFunctionErrorBody(error);
+      return { ok: false, error: serverError ?? (error.message || 'تعذّر تنفيذ طلب الحذف.') };
     }
     if (!isRecord(data) || data.success !== true) {
       const serverError = isRecord(data) && typeof data.error === 'string' ? data.error : null;

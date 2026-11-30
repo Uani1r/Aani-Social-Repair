@@ -1,16 +1,24 @@
 /**
  * القسم 1 — الحسابات والمستخدمون.
  *
- * كل شيء هنا حقيقي: العدد من الخادم، البحث خادمي (اسم كامل + اسم مستخدم)،
- * والتحميل بصفحات (لا تُحمَّل كل الحسابات). التفاصيل تُقرأ من RPC مسجّلة في
- * التدقيق، والتعطيل/إعادة التفعيل تُستدعى من الإجراءات القائمة.
- * ما لا مصدر له (التوثيق، الدولة، عنوان IP) يُعرض «غير متاح» ولا يُخترع.
- * الحذف النهائي يبقى معطّلاً حتى اعتماد سياسة احتفاظ خادمية.
+ * كل شيء هنا حقيقي: العدد من الخادم، البحث خادمي (اسم كامل + اسم مستخدم +
+ * بريد)، والتصفية (موثّق/غير موثّق/موقوف ذاتياً/معطّل) والترتيب (الأحدث/
+ * الأقدم/الاسم) خادميان، والتحميل بصفحات (لا تُحمَّل كل الحسابات). التفاصيل
+ * تُقرأ من RPC مسجّلة في التدقيق، والتوثيق وإلغاؤه والتعطيل/إعادة التفعيل
+ * تُستدعى من الإجراءات القائمة. الحذف النهائي يمر عبر دالة Edge خادمية تُخفي
+ * الهوية وتحذف سجل الدخول، ولا يُعلن نجاحه قبل تأكيد الخادم.
+ * ما لا مصدر له (الدولة، عنوان IP) يُعرض «غير متاح» ولا يُخترع.
  */
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, MoreHorizontal, RefreshCw } from 'lucide-react';
-import type { AdminUserDetails, AdminUserPage, AdminUserRow } from '../../console/types';
+import type {
+  AdminUserDetails,
+  AdminUserFilter,
+  AdminUserPage,
+  AdminUserRow,
+  AdminUserSort,
+} from '../../console/types';
 import { ACCOUNT_MENU_ENTRIES, accountMenuLabel } from '../../console/menu';
 import {
   COUNTRY_UNAVAILABLE_REASON,
@@ -56,9 +64,27 @@ type SuspendMode = 'permanent' | 'temporary';
 
 const MISSING = 'غير متاح';
 
+/** خيارات التصفية — تُطبَّق خادمياً في `aani_admin_list_users`. */
+const FILTER_OPTIONS: ReadonlyArray<{ id: AdminUserFilter; label: string }> = [
+  { id: 'all', label: 'الكل' },
+  { id: 'verified', label: 'موثّق' },
+  { id: 'unverified', label: 'غير موثّق' },
+  { id: 'suspended', label: 'موقوف إدارياً' },
+  { id: 'deactivated', label: 'موقوف ذاتياً' },
+];
+
+/** خيارات الترتيب — يطبّقها الخادم. */
+const SORT_OPTIONS: ReadonlyArray<{ id: AdminUserSort; label: string }> = [
+  { id: 'newest', label: 'الأحدث' },
+  { id: 'oldest', label: 'الأقدم' },
+  { id: 'name', label: 'الاسم' },
+];
+
 export default function AccountsSection() {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<AdminUserFilter>('all');
+  const [sort, setSort] = useState<AdminUserSort>('newest');
   const [page, setPage] = useState(1);
   const [data, setData] = useState<AdminUserPage | null>(null);
   const [loading, setLoading] = useState(true);
@@ -91,20 +117,28 @@ export default function AccountsSection() {
 
   useEffect(() => {
     setPage(1);
-  }, [query]);
+  }, [query, filter, sort]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const result = await consoleListUsers(query, CONSOLE_PAGE_SIZE, pageOffset(page));
+    const result = await consoleListUsers(query, CONSOLE_PAGE_SIZE, pageOffset(page), filter, sort);
     if (result.ok) {
+      // صفحة أخيرة تقلّصت بعد حذف/تعطيل: تُقصّ إلى آخر صفحة موجودة بدل
+      // إظهار «لا حسابات مطابقة» بعد نجاح العملية.
+      const lastPage = Math.max(1, Math.ceil(result.data.total / CONSOLE_PAGE_SIZE));
+      if (page > lastPage) {
+        setPage(lastPage);
+        setLoading(false);
+        return;
+      }
       setData(result.data);
     } else {
       setData(null);
       setError(result.error);
     }
     setLoading(false);
-  }, [page, query]);
+  }, [filter, page, query, sort]);
 
   useEffect(() => {
     void load();
@@ -236,9 +270,35 @@ export default function AccountsSection() {
       <SearchField
         value={search}
         onChange={setSearch}
-        placeholder="بحث بالاسم الكامل أو اسم المستخدم"
+        placeholder="بحث بالاسم أو اسم المستخدم أو البريد"
         ariaLabel="بحث الحسابات"
       />
+
+      <div className="aani-console-inline" role="group" aria-label="تصفية الحسابات">
+        {FILTER_OPTIONS.map((option) => (
+          <ConsoleButton
+            key={option.id}
+            variant={filter === option.id ? 'primary' : 'ghost'}
+            disabled={loading}
+            onClick={() => setFilter(option.id)}
+          >
+            {option.label}
+          </ConsoleButton>
+        ))}
+      </div>
+
+      <div className="aani-console-inline" role="group" aria-label="ترتيب الحسابات">
+        {SORT_OPTIONS.map((option) => (
+          <ConsoleButton
+            key={option.id}
+            variant={sort === option.id ? 'primary' : 'ghost'}
+            disabled={loading}
+            onClick={() => setSort(option.id)}
+          >
+            {option.label}
+          </ConsoleButton>
+        ))}
+      </div>
 
       <div className="aani-console-pagination">
         <span className="aani-console-pagination__label">
@@ -254,7 +314,7 @@ export default function AccountsSection() {
       {loading && !data ? <LoadingLine text="جارٍ تحميل الحسابات…" /> : null}
 
       {!loading && rows.length === 0 && !error ? (
-        <EmptyState>لا حسابات مطابقة. البحث يعمل على الاسم الكامل واسم المستخدم على الخادم.</EmptyState>
+        <EmptyState>لا حسابات مطابقة. البحث يعمل على الاسم الكامل واسم المستخدم والبريد، والتصفية والترتيب على الخادم.</EmptyState>
       ) : null}
 
       {rows.length > 0 ? (

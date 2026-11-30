@@ -19,6 +19,7 @@ import {
   ADMIN_RECOMMEND_POST_RPC,
   ADMIN_MESSAGE_REVIEW_OPEN_RPC,
   ADMIN_MESSAGE_REVIEW_FETCH_RPC,
+  invokeAdminDeletion,
 } from '../services/rpc';
 
 type RpcImpl = (name: string, params: unknown) => Promise<{ data: unknown; error: unknown | null }>;
@@ -218,5 +219,35 @@ test('النتيجة غير القياسية → fail-closed (لا نجاح)', a
   setAdminPanelSupabaseClient(makeClient(async () => ({ data: 'OK', error: null })));
   const r = await suspendUser({ userId: 'u', reason: 'r', endAt: null });
   assert.equal(r.ok, false);
+  reset();
+});
+
+test('invokeAdminDeletion يعرض سبب الخادم من جسم الاستجابة لا رسالة عامة', async () => {
+  const context = {
+    clone: () => ({
+      json: async () => ({ success: false, error: 'edge: الصلاحية admin.users.delete مطلوبة', stage: 'authorization' }),
+    }),
+  };
+  setAdminPanelSupabaseClient({
+    functions: {
+      invoke: async () => ({ data: null, error: { message: 'Edge Function returned a non-2xx status code', context } }),
+    },
+  } as unknown as SupabaseClient);
+  const r = await invokeAdminDeletion({ userId: 'u-1', confirmation: 'DELETE_ACCOUNT', reason: 'سبب' });
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.match(r.error, /admin\.users\.delete/);
+  reset();
+});
+
+test('invokeAdminDeletion: جسم غير مقروء → رسالة الخطأ العامة (لا نجاح)', async () => {
+  const context = { clone: () => ({ json: async () => { throw new Error('not json'); } }) };
+  setAdminPanelSupabaseClient({
+    functions: {
+      invoke: async () => ({ data: null, error: { message: 'network failed', context } }),
+    },
+  } as unknown as SupabaseClient);
+  const r = await invokeAdminDeletion({ userId: 'u-1', confirmation: 'DELETE_ACCOUNT', reason: 'سبب' });
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.match(r.error, /network failed/);
   reset();
 });
