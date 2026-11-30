@@ -107,6 +107,25 @@ create table if not exists storage.objects (
 
 alter table storage.objects enable row level security;
 
+-- دالتا مسار التخزين اللتان تستخدمهما سياسات المرفقات (نسخ دلالة Supabase).
+create or replace function storage.foldername(p_name text)
+returns text[]
+language sql
+immutable
+as $$
+  select string_to_array(coalesce(p_name, ''), '/');
+$$;
+
+create or replace function storage.filename(p_name text)
+returns text
+language sql
+immutable
+as $$
+  select (string_to_array(coalesce(p_name, ''), '/'))[
+    greatest(array_length(string_to_array(coalesce(p_name, ''), '/'), 1), 1)
+  ];
+$$;
+
 -- سطح مجتمع واحد: يُغلَّف بغلاف التعطيل، فتُثبت الاختبارات أن قراءته تبقى
 -- محجوبة عن المعطّل بينما دوال النطاق الشخصي تعمل له.
 create table if not exists public.aani_scope_test_posts (

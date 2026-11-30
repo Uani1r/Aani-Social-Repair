@@ -645,7 +645,7 @@ declare
   v_checked integer := 0;
 begin
   for fn in
-    select proc.oid, proc.proname, proc.prokind, proc.prorettype
+    select proc.oid, proc.proname, proc.prokind, proc.prorettype, proc.provariadic
     from public.aani_suspension_function_coverage as coverage
     join pg_proc as proc on proc.proname = coverage.function_name
       and pg_catalog.oidvectortypes(proc.proargtypes) = coverage.identity_args
@@ -657,8 +657,10 @@ begin
     if v_nulls is null then
       continue;
     end if;
-    v_sql := case when fn.prokind = 'p'
-      then format('call public.%I(%s)', fn.proname, v_nulls)
+    -- دالة variadic لا تُطابق توقيعها بلا الكلمة المفتاحية variadic.
+    v_sql := case
+      when fn.prokind = 'p' then format('call public.%I(%s)', fn.proname, v_nulls)
+      when fn.provariadic <> 0 then format('select * from public.%I(variadic %s)', fn.proname, v_nulls)
       else format('select * from public.%I(%s)', fn.proname, v_nulls)
     end;
     if fn.prorettype in (
