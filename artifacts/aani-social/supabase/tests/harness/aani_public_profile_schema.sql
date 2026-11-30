@@ -177,6 +177,46 @@ create table if not exists public.posts (
 alter table public.posts enable row level security;
 grant select on public.posts to authenticated;
 
+-- bucket الوسائط + كائناته: يُزرع عاماً كما في الإنتاج (20270119000000)
+-- ليُثبت ترحيل البوابة أنه يصبح خاصاً، وأن قراءة صفوفه محكومة.
+insert into storage.buckets (id, name, public) values ('aani-media', 'aani-media', true)
+on conflict (id) do update set public = excluded.public;
+
+insert into storage.objects (bucket_id, name, owner, owner_id, metadata) values
+  (
+    'aani-media', 'posts/a.jpg',
+    'a0000000-0000-0000-0000-000000000001',
+    'a0000000-0000-0000-0000-000000000001',
+    '{"mimetype": "image/jpeg", "size": "2048"}'::jsonb
+  ),
+  (
+    'aani-media', 'posts/b.jpg',
+    'a0000000-0000-0000-0000-000000000004',
+    'a0000000-0000-0000-0000-000000000004',
+    '{"mimetype": "image/jpeg", "size": "2048"}'::jsonb
+  )
+on conflict do nothing;
+
+-- سجلات الوسائط: جدول يقرأه العميل، فيحتاج حارس التعطيل أيضاً.
+create table if not exists public.media_assets (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null,
+  media_url text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.media_assets enable row level security;
+
+drop policy if exists aani_media_assets_select on public.media_assets;
+create policy aani_media_assets_select on public.media_assets
+  for select to authenticated using (true);
+
+grant select on public.media_assets to authenticated;
+
+insert into public.media_assets (owner_id, media_url) values
+  ('a0000000-0000-0000-0000-000000000001', 'posts/a.jpg'),
+  ('a0000000-0000-0000-0000-000000000004', 'posts/b.jpg');
+
 -- مساعدان يطلبهما الترحيل كشرط مسبق لسياسة posts. دالتا اختبار صريحتان:
 -- ليستا نسخة من دالة إنتاج، ولا تُختبران هنا.
 create or replace function public.aani_can_read_post(p_viewer uuid, p_owner uuid)
