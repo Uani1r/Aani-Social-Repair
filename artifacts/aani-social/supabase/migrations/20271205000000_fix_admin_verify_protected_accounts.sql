@@ -6,10 +6,10 @@
 -- يعتمد على 20271201000005 (aani_admin_verify_user/unverify_user و
 -- _aani_admin_set_verification) و20271201000001 (التدقيق).
 --
--- المشكلة: `_aani_admin_set_verification` ترفض أي حساب موجود في
--- aani_admin_accounts بـ42501 «protected account: verification changes require
--- an approved policy»، فيتعذّر توثيق الحساب الإداري أو المالي أو الرسمي أو حساب
--- المسؤول نفسه من اللوحة، مع أن قرار التوثيق صلاحية إدارية (`admin.users.manage`).
+-- المشكلة: `_aani_admin_set_verification` ترفض كل حساب موجود في
+-- aani_admin_accounts برسالة «حماية الحساب المحمي» (42501)، فيتعذّر توثيق
+-- الحساب الإداري أو المالي أو الرسمي أو حساب المسؤول نفسه من اللوحة، مع أن قرار
+-- التوثيق صلاحية إدارية (`admin.users.manage`).
 --
 -- الإصلاح: إزالة فحص حماية *الهدف* من مسار التوثيق وحده، والسماح للمسؤول الذي
 -- تجاوز `_aani_admin_require('admin.users.manage')` بتوثيق أو إلغاء توثيق أي حساب.
