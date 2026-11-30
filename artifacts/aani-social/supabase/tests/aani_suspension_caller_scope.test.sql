@@ -283,6 +283,10 @@ select public.aani_scope_test_assert(
   'device registration must bind the caller'
 );
 
+-- معرّف جهاز الحساب الأول يُقرأ بصلاحية المالك، لأن العميل لا يرى إلا صفوفه.
+reset role;
+select (select id from public.device_tokens where token = 'scope-token-fin') as scope_fin_device \gset
+
 reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
@@ -294,15 +298,19 @@ select public.aani_scope_test_assert(
   'device registration must bind the second caller too'
 );
 select public.aani_scope_test_assert(
-  public.aani_revoke_device_token(
-    p_id => (select id from public.device_tokens where token = 'scope-token-fin')
-  ) = 0,
+  public.aani_revoke_device_token(p_id => :'scope_fin_device'::uuid) = 0,
   'a caller must not revoke another account device by id'
 );
+
+reset role;
 select public.aani_scope_test_assert(
   (select revoked_at is null from public.device_tokens where token = 'scope-token-fin'),
   'the other account device must stay active'
 );
+
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'usr', false);
 select public.aani_scope_test_assert(
   public.aani_revoke_device_token(p_token => 'scope-token-usr') = 1,
   'the caller must revoke their own device'
@@ -404,9 +412,7 @@ select public.aani_scope_test_assert(
   'the suspended account must register only its own device'
 );
 select public.aani_scope_test_assert(
-  public.aani_revoke_device_token(
-    p_id => (select id from public.device_tokens where token = 'scope-token-fin')
-  ) = 0,
+  public.aani_revoke_device_token(p_id => :'scope_fin_device'::uuid) = 0,
   'the suspended account must not revoke another account device'
 );
 select public.aani_scope_test_assert(
