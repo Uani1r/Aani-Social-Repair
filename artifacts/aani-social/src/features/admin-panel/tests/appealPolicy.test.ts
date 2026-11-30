@@ -26,7 +26,7 @@ const rpc = read('../services/rpc.ts');
 const attachments = read('../services/appealAttachments.ts');
 const appeals = read('../components/console/AppealsSection.tsx');
 const migration = read(
-  '../../../supabase/migrations/20271206000000_aani_admin_suspension_appeals_complete.sql',
+  '../../../../supabase/migrations/20271206000000_aani_admin_suspension_appeals_complete.sql',
 );
 
 // ——— نص الطعن ———
