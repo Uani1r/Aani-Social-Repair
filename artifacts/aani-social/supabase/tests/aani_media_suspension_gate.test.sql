@@ -25,6 +25,9 @@
 \set A 'a0000000-0000-0000-0000-000000000001'
 \set B 'a0000000-0000-0000-0000-000000000004'
 \set adm1 'a0000000-0000-0000-0000-000000000002'
+-- المسار كما يصل إلى السياسة: اسم الكائن في الـbucket، ويبدأ بمعرّف صاحبه.
+\set mA 'a0000000-0000-0000-0000-000000000001/posts/a.jpg'
+\set mB 'a0000000-0000-0000-0000-000000000004/posts/b.jpg'
 
 create or replace function public.aani_media_test_assert(p_condition boolean, p_message text)
 returns void
@@ -127,12 +130,12 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', :'A', false);
 
 select public.aani_media_test_assert(
-  public.aani_can_read_media_object_gated('posts/b.jpg') is true,
+  public.aani_can_read_media_object_gated(:'mB') is true,
   'a normal account must read media it is allowed to read'
 );
 select public.aani_media_test_assert(
   (select count(*) from storage.objects
-   where bucket_id = 'aani-media' and name = 'posts/b.jpg') = 1,
+   where bucket_id = 'aani-media' and name = :'mB') = 1,
   'a normal account must select the media row (a signed URL needs it)'
 );
 select public.aani_media_test_assert(
@@ -159,7 +162,7 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', :'B', false);
 
 select public.aani_media_test_assert(
-  public.aani_can_read_media_object_gated('posts/b.jpg') is false,
+  public.aani_can_read_media_object_gated(:'mB') is false,
   'the media gate must be false for a suspended account'
 );
 select public.aani_media_test_assert(
@@ -168,7 +171,7 @@ select public.aani_media_test_assert(
 );
 select public.aani_media_test_assert(
   (select count(*) from storage.objects
-   where bucket_id = 'aani-media' and name = 'posts/a.jpg') = 0,
+   where bucket_id = 'aani-media' and name = :'mA') = 0,
   'a suspended account must not select another account media row'
 );
 select public.aani_media_test_assert(
@@ -219,7 +222,7 @@ select public.aani_media_test_assert(
   'the accepted appeal must reinstate the account'
 );
 select public.aani_media_test_assert(
-  public.aani_can_read_media_object_gated('posts/b.jpg') is true,
+  public.aani_can_read_media_object_gated(:'mB') is true,
   'after reinstatement the media gate must allow what it allowed before'
 );
 select public.aani_media_test_assert(

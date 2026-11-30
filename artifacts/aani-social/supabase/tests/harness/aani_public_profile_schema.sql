@@ -184,13 +184,15 @@ on conflict (id) do update set public = excluded.public;
 
 insert into storage.objects (bucket_id, name, owner, owner_id, metadata) values
   (
-    'aani-media', 'posts/a.jpg',
+    'aani-media',
+    'a0000000-0000-0000-0000-000000000001/posts/a.jpg',
     'a0000000-0000-0000-0000-000000000001',
     'a0000000-0000-0000-0000-000000000001',
     '{"mimetype": "image/jpeg", "size": "2048"}'::jsonb
   ),
   (
-    'aani-media', 'posts/b.jpg',
+    'aani-media',
+    'a0000000-0000-0000-0000-000000000004/posts/b.jpg',
     'a0000000-0000-0000-0000-000000000004',
     'a0000000-0000-0000-0000-000000000004',
     '{"mimetype": "image/jpeg", "size": "2048"}'::jsonb
