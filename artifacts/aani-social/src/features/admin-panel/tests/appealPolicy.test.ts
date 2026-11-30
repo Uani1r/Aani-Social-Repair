@@ -140,7 +140,9 @@ test('الرفع إلى bucket خاص ورابط موقّع قصير الصلا�
 
 test('العميل لا يحدّد الطعن ولا نتيجته: النص والمرفق فقط', () => {
   // تُقرأ دالة تقديم الطعن وحدها: p_suspension_id يبقى في إعادة التفعيل الإدارية.
-  const submit = /export function submitAppeal[\s\S]*?\n\}/.exec(rpc)?.[0] ?? '';
+  const start = rpc.indexOf('export function submitAppeal');
+  const bodyEnd = start >= 0 ? rpc.indexOf('\n}\n', rpc.indexOf('p_attachment_path', start)) : -1;
+  const submit = start >= 0 && bodyEnd > start ? rpc.slice(start, bodyEnd + 3) : '';
   assert.ok(submit.length > 0, 'submitAppeal must exist in the RPC layer');
   assert.match(submit, /p_reason: params\.reason/);
   assert.match(submit, /p_attachment_path: params\.attachmentPath/);
