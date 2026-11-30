@@ -274,6 +274,7 @@ select public.aani_scope_test_assert(
 reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
+select set_config('request.jwt.claim.session_id', 'c0000000-0000-0000-0000-000000000003', false);
 
 select public.aani_scope_test_assert(
   (public.aani_register_device_token('web', 'scope-token-usr', 'fcm', 'scope-inst-usr', 'Usr device')).user_id
@@ -381,8 +382,7 @@ select public.aani_scope_test_assert(
     )
   ),
   'the suspended account must read only its own sessions'
-);
-select public.aani_scope_test_assert(
+);select public.aani_scope_test_assert(
   public.aani_username_status('scope_fin_final') = 'claimed',
   'the suspended account must only learn that a name is taken'
 );

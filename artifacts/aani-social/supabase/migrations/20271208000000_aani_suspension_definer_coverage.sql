@@ -202,6 +202,7 @@ begin
       proc.pronargs,
       proc.pronargdefaults,
       proc.proargmodes,
+      proc.provariadic,
       proc.prorettype,
       proc.proretset,
       pg_catalog.oidvectortypes(proc.proargtypes) as identity_args,
@@ -223,9 +224,10 @@ begin
     -- الحارس نفسه والنسخ الداخلية يجب ألا تكون مسارات عميل أبداً.
     if fn.proname = 'aani_assert_not_suspended'
        or fn.proname ~ '__suspended_(impl|guard)$' then
-      raise exception
+      raise exception '%', format(
         'ASSERT: the suspension guard or an internal copy is client-callable: public.%I(%s)',
-        fn.proname, fn.identity_args;
+        fn.proname, fn.identity_args
+      );
     end if;
 
     -- تبعية حقيقية على سياسة RLS (pg_depend، لا مطابقة نصية).
@@ -277,9 +279,10 @@ begin
     end if;
 
     if v_reason is not null and v_wrapped then
-      raise exception
+      raise exception '%', format(
         'ASSERT: a reviewed exclusion must not be wrapped: public.%I(%s)',
-        fn.proname, fn.identity_args;
+        fn.proname, fn.identity_args
+      );
     end if;
 
     if v_reason is not null then
@@ -316,9 +319,10 @@ begin
       if fn.prorettype <> 'pg_catalog.bool'::regtype
          or fn.proargmodes is not null
          or fn.proretset then
-        raise exception
+        raise exception '%', format(
           'ASSERT: an RLS policy helper must return a scalar boolean: public.%I(%s) returns %',
-          fn.proname, fn.identity_args, fn.result_type;
+          fn.proname, fn.identity_args, fn.result_type
+        );
       end if;
       insert into public.aani_suspension_function_coverage
         (function_name, identity_args, object_kind, classification, reason, evidence)
@@ -366,6 +370,8 @@ begin
     -- ما لا يمكن تغليفه بأمان: لا يُكتفى بتسجيله، بل يُسحب EXECUTE عنه.
     if v_kind = 'p' then
       v_reason := 'denied: stored procedure revoked from clients';
+    elsif fn.provariadic <> 0 then
+      v_reason := 'denied: variadic function revoked from clients';
     elsif fn.provolatile = 'i' then
       v_reason := 'denied: immutable function revoked from clients';
     elsif fn.proargmodes is not null and fn.pronargdefaults > 0 then
@@ -380,9 +386,10 @@ begin
       v_reason := 'denied: event-trigger return type revoked from clients';
     else
       -- لا تصنيف آمن: تُلغى الترحيل كله بدل ترك مسار قراءة مفتوح.
-      raise exception
+      raise exception '%', format(
         'unguarded client-callable SECURITY DEFINER function: public.%I(%s) — wrap it, review an exclusion, or revoke EXECUTE',
-        fn.proname, fn.identity_args;
+        fn.proname, fn.identity_args
+      );
     end if;
 
     perform public.aani_suspension_revoke_client(v_kind, fn.proname, fn.identity_args);
