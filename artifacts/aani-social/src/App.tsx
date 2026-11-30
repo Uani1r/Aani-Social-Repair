@@ -118,6 +118,15 @@ function NotificationDiagnosticsRoute() {
   return <Page />;
 }
 
+/** يُعيد توجيه المسار الجذر (/) إلى /feed مع الحفاظ على نفس مثيل FeedPage. */
+function RedirectToFeed() {
+  const [, setLocation] = useLocation();
+  useEffect(() => {
+    setLocation('/feed');
+  }, [setLocation]);
+  return null;
+}
+
 function App() {
   useModalBodyScrollLock();
   const {
@@ -396,11 +405,13 @@ function App() {
           >
             <>
               {/* الصفحات التي تُحفظ حالتها عبر التنقل (Keep-Alive). */}
+              {/* مسار واحد لـ Feed: /feed و / يشتركان في نفس الصفحة لتجنب تسجيل pageId مكرر. */}
               <KeepAliveRoute path="/feed" pageId="feed">
                 <FeedPage userId={user.id} onOpenComments={openComments} />
               </KeepAliveRoute>
               <KeepAliveRoute path="/" pageId="feed">
-                <FeedPage userId={user.id} onOpenComments={openComments} />
+                {/* إعادة توجيه الجذر إلى /feed مع الحفاظ على نفس مثيل FeedPage. */}
+                <RedirectToFeed />
               </KeepAliveRoute>
               <KeepAliveRoute path="/reels" pageId="reels">
                 <ReelsPage userId={user.id} onOpenComments={openComments} />

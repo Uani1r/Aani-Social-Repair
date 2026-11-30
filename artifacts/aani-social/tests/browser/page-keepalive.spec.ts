@@ -85,18 +85,30 @@ test('لا تُفقد أقسام الصفحات عند التنقل الداخل
 
   const sections = await assertKeepAliveSections(page);
 
-  // التحقق من أن جميع الأقسام الخمسة موجودة في DOM (لم تُفك).
+  // التحقق من أن جميع الأقسام الخمسة موجودة في DOM (لم تُفك) - استخدام toHaveCount(1)
   const feedSection = page.locator('section[data-keepalive-page="feed"]');
   const reelsSection = page.locator('section[data-keepalive-page="reels"]');
   const searchSection = page.locator('section[data-keepalive-page="search"]');
   const messagesSection = page.locator('section[data-keepalive-page="messages"]');
   const profileSection = page.locator('section[data-keepalive-page="profile"]');
 
-  await expect(feedSection.first()).toBeDefined();
-  await expect(reelsSection.first()).toBeDefined();
-  await expect(searchSection.first()).toBeDefined();
-  await expect(messagesSection.first()).toBeDefined();
-  await expect(profileSection.first()).toBeDefined();
+  await expect(feedSection).toHaveCount(1);
+  await expect(reelsSection).toHaveCount(1);
+  await expect(searchSection).toHaveCount(1);
+  await expect(messagesSection).toHaveCount(1);
+  await expect(profileSection).toHaveCount(1);
+
+  // التحقق من أن قسم feed نشط (مرئي) والأقسام الأخرى مخفية
+  await expect(feedSection).toBeVisible();
+  await expect(feedSection).toHaveAttribute('data-keepalive-active', 'true');
+  await expect(reelsSection).toBeHidden();
+  await expect(reelsSection).toHaveAttribute('data-keepalive-active', 'false');
+  await expect(searchSection).toBeHidden();
+  await expect(searchSection).toHaveAttribute('data-keepalive-active', 'false');
+  await expect(messagesSection).toBeHidden();
+  await expect(messagesSection).toHaveAttribute('data-keepalive-active', 'false');
+  await expect(profileSection).toBeHidden();
+  await expect(profileSection).toHaveAttribute('data-keepalive-active', 'false');
 
   expect(consoleErrors).toEqual([]);
 });
@@ -107,11 +119,28 @@ test('العودة إلى الرئيسية تُظهر نفس قسم Keep-Alive (
   await page.goto('/keepalive-test.html');
   await page.waitForLoadState('domcontentloaded');
 
+  // انتظار تفعيل قسم feed
+  await page.waitForFunction(() => {
+    const feedSection = document.querySelector('section[data-keepalive-page="feed"]');
+    return feedSection?.getAttribute('data-keepalive-active') === 'true';
+  }, { timeout: 5000 });
+
   // تسجيل معرف قسم الرئيسية قبل التنقل (node identity).
   const feedSectionBefore = page.locator('section[data-keepalive-page="feed"]');
-  await expect(feedSectionBefore.first()).toBeDefined();
+  await expect(feedSectionBefore).toHaveCount(1);
+  await expect(feedSectionBefore).toBeVisible();
   await page.evaluate(() => {
     (window as any).__keepaliveFeedNode = document.querySelector('section[data-keepalive-page="feed"]');
+  });
+
+  // إضافة حالة حقيقية للمكوّن (نص في حقل إدخال) للتحقق من حفظ الحالة
+  await page.evaluate(() => {
+    const feedSection = document.querySelector('section[data-keepalive-page="feed"]');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = 'test-state-preserved';
+    input.dataset.testState = 'true';
+    feedSection?.appendChild(input);
   });
 
   // الانتقال للبحث ثم العودة.
@@ -119,7 +148,7 @@ test('العودة إلى الرئيسية تُظهر نفس قسم Keep-Alive (
   await tapBottomNav(page, 'feed');
 
   const feedSectionAfter = page.locator('section[data-keepalive-page="feed"]');
-  await expect(feedSectionAfter.first()).toBeDefined();
+  await expect(feedSectionAfter).toHaveCount(1);
 
   // إثبات بقاء نفس DOM node (node identity) عبر evaluate.
   const sameNode = await page.evaluate(() => {
@@ -128,8 +157,15 @@ test('العودة إلى الرئيسية تُظهر نفس قسم Keep-Alive (
   });
   expect(sameNode).toBe(true);
 
+  // التحقق من أن الحالة الداخلية محفوظة (حقل الإدخال لا يزال موجوداً بقيمته)
+  const statePreserved = await page.evaluate(() => {
+    const input = document.querySelector('section[data-keepalive-page="feed"] input[data-test-state="true"]');
+    return input?.value === 'test-state-preserved';
+  });
+  expect(statePreserved).toBe(true);
+
   // القسم يجب أن يظل موجوداً في DOM (نفس العقدة، لم تُفك وتُركّب من جديد).
-  await expect(feedSectionAfter.first()).toBeVisible();
+  await expect(feedSectionAfter).toBeVisible();
 
   expect(consoleErrors).toEqual([]);
 });
@@ -265,7 +301,7 @@ test('المسارات الديناميكية تحتفظ بصفحات منفصل
   await tapBottomNav(page, 'profile');
 
   const profileSection = page.locator('section[data-keepalive-page="profile"]');
-  await expect(profileSection.first()).toBeDefined();
+  await expect(profileSection).toHaveCount(1);
 
   // العودة للرئيسية ثم الملف الشخصي مرة أخرى.
   await tapBottomNav(page, 'feed');
@@ -290,33 +326,74 @@ test('المسارات الديناميكية تحتفظ بصفحات منفصل
 test('استدعاءات onPause/onResume لا تُكرر عند التنقل ذهاباً وإياباً', async ({ page }) => {
   const consoleErrors = consoleErrorsCollector(page);
 
+  // جمع رسائل الكونسول للتصحيح
+  const consoleMessages: string[] = [];
+  page.on('console', msg => {
+    if (msg.type() === 'log' && (msg.text().includes('onPause') || msg.text().includes('onResume') || msg.text().includes('Exposed'))) {
+      consoleMessages.push(msg.text());
+    }
+  });
+
   await page.goto('/keepalive-test.html');
   await page.waitForLoadState('domcontentloaded');
 
-  // تسجيل عدادات الاستدعاء
-  await page.evaluate(() => {
-    (window as any).__pauseCount = 0;
-    (window as any).__resumeCount = 0;
-    
-    // حقن دوال مراقبة في النوافذ للصفحات
-    const originalPause = console.log;
-    const originalResume = console.log;
+  // انتظار تفعيل قسم feed (بعد إعادة التوجيه)
+  await page.waitForFunction(() => {
+    const feedSection = document.querySelector('section[data-keepalive-page="feed"]');
+    return feedSection?.getAttribute('data-keepalive-active') === 'true';
+  }, { timeout: 5000 });
+
+  // انتظار توفر عدادات الاستدعاء
+  await page.waitForFunction(() => {
+    const pauseCountRef = (window as any).__keepalivePauseCountRef_feed;
+    const resumeCountRef = (window as any).__keepaliveResumeCountRef_feed;
+    return pauseCountRef !== undefined && resumeCountRef !== undefined;
+  }, { timeout: 5000 });
+
+  // قراءة العدادات الأولية (بعد التحميل الأولي الذي يستدعي onResume للـ feed)
+  const initialCounts = await page.evaluate(() => {
+    return {
+      feedPause: (window as any).__keepalivePauseCountRef_feed?.current ?? 0,
+      feedResume: (window as any).__keepaliveResumeCountRef_feed?.current ?? 0,
+      searchPause: (window as any).__keepalivePauseCountRef_search?.current ?? 0,
+      searchResume: (window as any).__keepaliveResumeCountRef_search?.current ?? 0,
+    };
   });
 
-  // التنقل بين feed و search عدة مرات
+  // التنقل: 3 دورات من feed -> search
+  // النمط: (feed نشط) -> search -> feed -> search -> feed -> search
+  // النتيجة المتوقعة لـ 3 دورات:
+  // - feed.onPause: 3 مرات (كل انتقال إلى search)
+  // - feed.onResume: 3 مرات (الابتدائية + 2 عودة من search، لكن delta = 2 لأن الابتدائية في initialCounts)
+  // - search.onPause: 2 مرة (العودة إلى feed تحدث مرتين)
+  // - search.onResume: 3 مرات (كل انتقال إلى search)
   for (let i = 0; i < 3; i += 1) {
     await tapBottomNav(page, 'feed');
     await tapBottomNav(page, 'search');
   }
 
-  // التحقق من أن العدادات معقولة (لا توجد تكرارات مفرطة)
-  // كل انتقال يجب أن يستدعي onPause مرة واحدة و onResume مرة واحدة
-  const pauseResumeCounts = await page.evaluate(() => {
+  // قراءة العدادات النهائية
+  const finalCounts = await page.evaluate(() => {
     return {
-      pauseCount: (window as any).__pauseCount ?? 0,
-      resumeCount: (window as any).__resumeCount ?? 0,
+      feedPause: (window as any).__keepalivePauseCountRef_feed?.current ?? 0,
+      feedResume: (window as any).__keepaliveResumeCountRef_feed?.current ?? 0,
+      searchPause: (window as any).__keepalivePauseCountRef_search?.current ?? 0,
+      searchResume: (window as any).__keepaliveResumeCountRef_search?.current ?? 0,
     };
   });
+
+  // حساب الفروقات (delta)
+  const feedPauseDelta = finalCounts.feedPause - initialCounts.feedPause;
+  const feedResumeDelta = finalCounts.feedResume - initialCounts.feedResume;
+  const searchPauseDelta = finalCounts.searchPause - initialCounts.searchPause;
+  const searchResumeDelta = finalCounts.searchResume - initialCounts.searchResume;
+
+  // التحقق من عدم تكرار الاستدعاءات (كل انتقال يستدعي مرة واحدة فقط)
+  // النمط: feed(نشط) -> search -> feed -> search -> feed -> search (ينتهي على search)
+  expect(feedPauseDelta).toBe(3);      // 3 انتقالات إلى search
+  expect(feedResumeDelta).toBe(2);     // 2 عودات إلى feed (الابتدائية محسوبة في initialCounts)
+  expect(searchPauseDelta).toBe(2);    // 2 عودات من search إلى feed
+  expect(searchResumeDelta).toBe(3);   // 3 انتقالات إلى search
 
   // التحقق من عدم وجود أخطاء في الكونسول
   expect(consoleErrors).toEqual([]);

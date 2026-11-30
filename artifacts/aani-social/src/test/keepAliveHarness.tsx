@@ -1,27 +1,56 @@
 import { createRoot } from 'react-dom/client';
 import { Router as WouterRouter, Route, useLocation, useRoute } from 'wouter';
 import { KeepAliveRoute } from '@/lib/keepAliveRoute';
-import { useEffect, useRef, useLayoutEffect } from 'react';
+import { useEffect, useRef, useLayoutEffect, useState } from 'react';
+
+// Create control objects for each page at module level so they persist
+function createPageControls(name: string) {
+  const pauseCountRef = { current: 0 };
+  const resumeCountRef = { current: 0 };
+  const scrollRef = { current: null as HTMLDivElement | null };
+  
+  if (typeof window !== 'undefined') {
+    (window as any)[`__keepalivePauseCountRef_${name}`] = pauseCountRef;
+    (window as any)[`__keepaliveResumeCountRef_${name}`] = resumeCountRef;
+    (window as any)[`__keepaliveScrollRef_${name}`] = scrollRef;
+  }
+  
+  return {
+    onPause: () => {
+      console.log(`[${name}] onPause called, count: ${pauseCountRef.current + 1}`);
+      pauseCountRef.current += 1;
+    },
+    onResume: () => {
+      console.log(`[${name}] onResume called, count: ${resumeCountRef.current + 1}`);
+      resumeCountRef.current += 1;
+    },
+  };
+}
+
+const feedControls = createPageControls('feed');
+const reelsControls = createPageControls('reels');
+const searchControls = createPageControls('search');
+const messagesControls = createPageControls('messages');
+const profileControls = createPageControls('profile');
 
 function Page({ name }: { name: string }) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  
-  // Expose scroll ref for testing after mount
-  useLayoutEffect(() => {
-    if (typeof window !== 'undefined') {
-      (window as any)[`__keepaliveScrollRef_${name}`] = scrollRef;
-    }
-    return () => {
-      if (typeof window !== 'undefined') {
-        delete (window as any)[`__keepaliveScrollRef_${name}`];
-      }
-    };
-  }, [name]);
+  // Get the module-level refs
+  const scrollRef = typeof window !== 'undefined' 
+    ? (window as any)[`__keepaliveScrollRef_${name}`] 
+    : { current: null as HTMLDivElement | null };
+  const pauseCountRef = typeof window !== 'undefined' 
+    ? (window as any)[`__keepalivePauseCountRef_${name}`] 
+    : { current: 0 };
+  const resumeCountRef = typeof window !== 'undefined' 
+    ? (window as any)[`__keepaliveResumeCountRef_${name}`] 
+    : { current: 0 };
   
   return (
     <div data-page={name} ref={scrollRef} style={{ minHeight: 2000, overflow: 'auto', height: '100vh' }}>
       <h1>{name}</h1>
       <p>Keep-alive page: {name}</p>
+      <p data-testid="pause-count">Pause: {pauseCountRef.current}</p>
+      <p data-testid="resume-count">Resume: {resumeCountRef.current}</p>
       <div data-scroll-marker={name} style={{ height: 3000 }} />
     </div>
   );
@@ -82,19 +111,19 @@ function Harness() {
     <WouterRouter>
       <RootRedirect />
       <BottomNav />
-      <KeepAliveRoute path="/feed" pageId="feed">
+      <KeepAliveRoute path="/feed" pageId="feed" controls={feedControls}>
         <Page name="feed" />
       </KeepAliveRoute>
-      <KeepAliveRoute path="/reels" pageId="reels">
+      <KeepAliveRoute path="/reels" pageId="reels" controls={reelsControls}>
         <Page name="reels" />
       </KeepAliveRoute>
-      <KeepAliveRoute path="/search" pageId="search">
+      <KeepAliveRoute path="/search" pageId="search" controls={searchControls}>
         <Page name="search" />
       </KeepAliveRoute>
-      <KeepAliveRoute path="/messages" pageId="messages">
+      <KeepAliveRoute path="/messages" pageId="messages" controls={messagesControls}>
         <Page name="messages" />
       </KeepAliveRoute>
-      <KeepAliveRoute path="/profile" pageId="profile">
+      <KeepAliveRoute path="/profile" pageId="profile" controls={profileControls}>
         <Page name="profile" />
       </KeepAliveRoute>
     </WouterRouter>
