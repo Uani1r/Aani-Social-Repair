@@ -9,6 +9,8 @@ import { isHorizontalGestureArea } from '@/lib/appShared';
 import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostDestination } from '@/lib/types';
+import { usePageKeepAlive } from '@/lib/pageKeepAlive';
+import { suspendBackgroundMedia, resumeBackgroundMedia } from '@/lib/activeVideo';
 
 const savedFeedScrollPositions = new Map<string, number>();
 
@@ -61,8 +63,24 @@ export default function FeedPage({
   const initialScrollTopRef = useRef(getSavedFeedScrollPosition(userId));
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
+  // هل تم استعادة موضع التمرير عند أول ظهور للشاشة (لعدم تكرار الاستعادة عند كل onResume عبر Keep-Alive).
+  const feedScrollRestoredRef = useRef(false);
 
   useEffect(() => subscribePendingPosts(() => setPendingPosts(getPendingPosts())), []);
+
+  // نظام Keep-Alive للرئيسية: عند إخفاء الصفحة يُحفظ موضع التمرير وتُوقَف الوسائط،
+  // وعند العودة يُستأنف التشغيل.
+  const { pause: pauseFeed, resume: resumeFeed } = usePageKeepAlive('feed', {
+    onPause: () => {
+      if (!loadingRef.current && !hasOpenFeedDialog()) {
+        saveFeedScrollPosition(userId, getPageScrollTop());
+      }
+      suspendBackgroundMedia('feed-page-hidden');
+    },
+    onResume: () => {
+      resumeBackgroundMedia('feed-page-hidden');
+    },
+  });
 
   useEffect(() => {
     const saveScrollPosition = () => {
@@ -81,13 +99,18 @@ export default function FeedPage({
 
   useEffect(() => {
     if (loading) return;
-    const savedScrollTop = Math.max(getSavedFeedScrollPosition(userId), initialScrollTopRef.current);
-    if (savedScrollTop <= 0) return;
-    const frame = window.requestAnimationFrame(() => {
-      if (hasOpenFeedDialog()) return;
-      window.scrollTo({ top: savedScrollTop, behavior: 'auto' });
-    });
-    return () => window.cancelAnimationFrame(frame);
+    // أول ظهور للشاشة: استعد موضع التمرير المحفوظ إن وُجد.
+    if (!feedScrollRestoredRef.current) {
+      feedScrollRestoredRef.current = true;
+      const savedScrollTop = Math.max(getSavedFeedScrollPosition(userId), initialScrollTopRef.current);
+      if (savedScrollTop <= 0) return;
+      const frame = window.requestAnimationFrame(() => {
+        if (hasOpenFeedDialog()) return;
+        window.scrollTo({ top: savedScrollTop, behavior: 'auto' });
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+    return undefined;
   }, [loading, userId]);
 
   const userPendingPosts = pendingPosts.filter(item => item.post.user_id === userId && getPostDestination(item.post) === 'feed');
