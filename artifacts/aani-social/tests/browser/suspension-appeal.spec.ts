@@ -91,8 +91,9 @@ test.describe('حساب معطّل — عرض الهاتف 390px', () => {
 
     const paths = await uploads(page);
     expect(paths).toHaveLength(1);
+    // المسار: مجلد صاحب الجلسة وحده ثم اسم عشوائي بامتداد الصورة.
     expect(paths[0].startsWith(`${PHONE_ID}/`)).toBe(true);
-    expect(paths[0]).toMatch(/support\.png$/);
+    expect(paths[0]).toMatch(/\.png$/);
 
     const recorded = await calls(page);
     expect(recorded.map((call) => call.name)).toEqual(['aani_admin_submit_appeal']);
