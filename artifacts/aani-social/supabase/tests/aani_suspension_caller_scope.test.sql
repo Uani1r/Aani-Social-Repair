@@ -197,6 +197,14 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', :'fin', false);
 select set_config('request.jwt.claim.session_id', 'c0000000-0000-0000-0000-000000000001', false);
 
+-- 20270314000000 يهيّئ الحسابات القائمة مرة واحدة، فتُسجَّل حالة الحساب
+-- الثاني قبل الاختبار ويُقارَن بها بعده بدل افتراض أنها فارغة.
+select coalesce(
+  (select profile.onboarding_completed_at::text from public.profiles as profile
+   where profile.id = :'usr'::uuid),
+  ''
+) as scope_usr_onboarding_before \gset
+
 select public.aani_scope_test_assert(
   (select count(*) from public.aani_account_sessions()) = 2,
   'the session list must hold exactly the caller sessions'
@@ -260,7 +268,11 @@ select public.aani_scope_test_assert(
   'onboarding must stamp the caller row'
 );
 select public.aani_scope_test_assert(
-  (select onboarding_completed_at is null from public.profiles where id = :'usr'::uuid),
+  coalesce(
+    (select profile.onboarding_completed_at::text from public.profiles as profile
+     where profile.id = :'usr'::uuid),
+    ''
+  ) = :'scope_usr_onboarding_before',
   'onboarding must not stamp another account'
 );
 
