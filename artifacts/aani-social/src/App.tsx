@@ -405,14 +405,13 @@ function App() {
           >
             <>
               {/* الصفحات التي تُحفظ حالتها عبر التنقل (Keep-Alive). */}
-              {/* مسار واحد لـ Feed: /feed و / يشتركان في نفس الصفحة لتجنب تسجيل pageId مكرر. */}
               <KeepAliveRoute path="/feed" pageId="feed">
                 <FeedPage userId={user.id} onOpenComments={openComments} />
               </KeepAliveRoute>
-              <KeepAliveRoute path="/" pageId="feed">
-                {/* إعادة توجيه الجذر إلى /feed مع الحفاظ على نفس مثيل FeedPage. */}
+              {/* إعادة توجيه الجذر (/) إلى /feed عبر Route بسيط، بدون تسجيل pageId مكرر. */}
+              <Route path="/">
                 <RedirectToFeed />
-              </KeepAliveRoute>
+              </Route>
               <KeepAliveRoute path="/reels" pageId="reels">
                 <ReelsPage userId={user.id} onOpenComments={openComments} />
               </KeepAliveRoute>

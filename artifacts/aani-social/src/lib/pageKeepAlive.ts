@@ -40,6 +40,8 @@ export interface KeepAlivePageControls {
 /** سجل الصفحات المسجلة في النظام (مستوى الوحدة). */
 const pageStates = new Map<string, KeepAlivePageState>();
 const pageControls = new Map<string, KeepAlivePageControls>();
+/** تتبع عدد المكونات التي تستخدم كل pageId (لدعم unmount الصحيح). */
+const pageRefCounts = new Map<string, number>();
 
 /** يسجل صفحة بمعرف فريد وبرامج الإيقاف/الاستئناف الخاصة بها. */
 export function registerKeepAlivePage(
@@ -49,13 +51,23 @@ export function registerKeepAlivePage(
   if (!pageStates.has(pageId)) {
     pageStates.set(pageId, 'hidden');
   }
+  // تحديث البرامج فقط إذا كانت جديدة أو مختلفة
   pageControls.set(pageId, controls);
+  // زيادة عداد المراجع
+  const count = (pageRefCounts.get(pageId) ?? 0) + 1;
+  pageRefCounts.set(pageId, count);
 }
 
-/** يزيل صفحة من السجل (عند إغلاق التطبيق أو تسجيل الخروج). */
+/** يزيل صفحة من السجل (عند إزالة آخر مكون يستخدمها). */
 export function unregisterKeepAlivePage(pageId: string): void {
-  pageStates.delete(pageId);
-  pageControls.delete(pageId);
+  const count = (pageRefCounts.get(pageId) ?? 1) - 1;
+  if (count <= 0) {
+    pageStates.delete(pageId);
+    pageControls.delete(pageId);
+    pageRefCounts.delete(pageId);
+  } else {
+    pageRefCounts.set(pageId, count);
+  }
 }
 
 /** يعيد حالة صفحة مسجلة. */
@@ -80,6 +92,7 @@ function setKeepAlivePageState(pageId: string, state: KeepAlivePageState): void 
 export function clearKeepAliveState(): void {
   pageStates.clear();
   pageControls.clear();
+  pageRefCounts.clear();
 }
 
 /** عدد الصفحات النشطة حالياً (للتشخيص فقط). */
@@ -102,11 +115,13 @@ export function usePageKeepAlive(
   pageId: string,
   controls: KeepAlivePageControls = {},
 ): { isActive: boolean; pause: () => void; resume: () => void } {
-  registerKeepAlivePage(pageId, controls);
-
   const [isActive, setIsActive] = useState<boolean>(false);
   const controlsRef = useRef(controls);
   controlsRef.current = controls;
+
+  // تتبع pageId الحالي للتنظيف عند التغير
+  const currentPageIdRef = useRef(pageId);
+  const isMountedRef = useRef(false);
 
   const pause = useCallback(() => {
     setKeepAlivePageState(pageId, 'hidden');
@@ -118,8 +133,28 @@ export function usePageKeepAlive(
     setIsActive(true);
   }, [pageId]);
 
-  // مزامنة الحالة الخارجية مع الحالة الداخلية عند التحديث الأولي أو الخارجي.
+  // تسجيل الصفحة وتنظيف عند تغير pageId أو unmount
   useEffect(() => {
+    // تسجيل الصفحة الجديدة
+    registerKeepAlivePage(pageId, controls);
+    currentPageIdRef.current = pageId;
+    isMountedRef.current = true;
+
+    // مزامنة الحالة الأولية
+    const current = getKeepAlivePageState(pageId);
+    setIsActive(current === 'active');
+
+    // دالة التنظيف: تُستدعى عند unmount أو تغير pageId
+    return () => {
+      isMountedRef.current = false;
+      // إلغاء تسجيل الصفحة القديمة فقط إذا لم يعد هناك مكونات تستخدمها
+      unregisterKeepAlivePage(currentPageIdRef.current);
+    };
+  }, [pageId, controls]);
+
+  // مزامنة الحالة الخارجية مع الحالة الداخلية عند التحديث الخارجي
+  useEffect(() => {
+    if (!isMountedRef.current) return;
     const current = getKeepAlivePageState(pageId);
     setIsActive(current === 'active');
   }, [pageId]);
