@@ -272,7 +272,7 @@ test('غلاف التعطيل: يُغلِّف كل دالة SECURITY DEFINER ق�
   assert.match(definerGuard, /revoke all on function public\.%I\(%s\) from public, anon/);
   assert.match(definerGuard, /grant execute on function public\.%I\(%s\) to authenticated/);
   // التراجع عن إعادة التسمية عند فشل التغليف فلا تختفي الدالة.
-  assert.match(definerGuard, /rename to %I',\n\s+v_impl, fn\.identity_args, fn\.proname/);
+  assert.match(definerGuard, /rename to %I',\n\s+v_impl, fn\.type_args, fn\.proname/);
 });
 
 test('غلاف التعطيل: دوال سياسات RLS وIMMUTABLE لا تُغلَّف وتُسجَّل صراحةً', () => {

@@ -138,6 +138,8 @@ begin
       proc.proisstrict,
       pg_get_function_arguments(proc.oid) as full_args,
       pg_get_function_identity_arguments(proc.oid) as identity_args,
+      -- توقيع بالأنواع وحدها (بلا أسماء) لـto_regprocedure وALTER/GRANT.
+      pg_catalog.oidvectortypes(proc.proargtypes) as type_args,
       pg_get_function_result(proc.oid) as result_type
     from pg_proc as proc
     join pg_namespace as namespace on namespace.oid = proc.pronamespace
@@ -168,7 +170,7 @@ begin
 
     -- إعادة التطبيق: الغلاف موجود والنسخة الداخلية موجودة ⇒ لا شيء.
     if to_regprocedure(
-      format('public.%I(%s)', v_impl, fn.identity_args)
+      format('public.%I(%s)', v_impl, fn.type_args)
     ) is not null then
       continue;
     end if;
@@ -224,7 +226,7 @@ begin
     end if;
 
     begin
-      execute format('alter function public.%I(%s) rename to %I', fn.proname, fn.identity_args, v_impl);
+      execute format('alter function public.%I(%s) rename to %I', fn.proname, fn.type_args, v_impl);
       execute format(
         'create function public.%I(%s) returns %s language plpgsql %s %s security definer set search_path = %L as %L',
         fn.proname,
@@ -235,8 +237,8 @@ begin
         '',
         v_body
       );
-      execute format('revoke all on function public.%I(%s) from public, anon', fn.proname, fn.identity_args);
-      execute format('grant execute on function public.%I(%s) to authenticated', fn.proname, fn.identity_args);
+      execute format('revoke all on function public.%I(%s) from public, anon', fn.proname, fn.type_args);
+      execute format('grant execute on function public.%I(%s) to authenticated', fn.proname, fn.type_args);
     exception
       when others then
         -- فشل التغليف: تُعاد النسخة الداخلية إلى اسمها الأصلي فلا تختفي
@@ -244,13 +246,13 @@ begin
         begin
           execute format(
             'alter function public.%I(%s) rename to %I',
-            v_impl, fn.identity_args, fn.proname
+            v_impl, fn.type_args, fn.proname
           );
         exception
           when others then null;
         end;
         insert into public.aani_suspension_unguarded_functions (function_name, identity_args, reason)
-        values (fn.proname, fn.identity_args, 'wrap failed: ' || sqlerrm)
+        values (fn.proname, fn.type_args, 'wrap failed: ' || sqlerrm)
         on conflict do nothing;
     end;
   end loop;
