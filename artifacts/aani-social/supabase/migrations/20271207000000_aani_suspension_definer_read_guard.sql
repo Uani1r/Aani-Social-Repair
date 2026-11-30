@@ -86,7 +86,7 @@ declare
   v_allowlisted text[];
 begin
   -- دوال تُستدعى داخل سياسات RLS: لا تُغلَّف (حُرّاس منطقيون بلا بيانات مجتمع).
-  select coalesce(array_agg(distinct found[1]), '{}'::text[])
+  select coalesce(array_agg(distinct match_parts[1]), '{}'::text[])
   into v_policy_functions
   from pg_policy policy
   cross join lateral regexp_matches(
@@ -94,7 +94,7 @@ begin
     coalesce(pg_get_expr(policy.polwithcheck, policy.polrelid), ''),
     '([a-zA-Z_][a-zA-Z0-9_]*)\s*\(',
     'g'
-  ) as found;
+  ) as match_parts;
 
   -- الاستثناءات الضرورية: التعطيل والطعن ونتيجته، الهوية والصلاحيات،
   -- تسجيل الخروج والأجهزة، إكمال التسجيل، وملف صاحب الجلسة وتفضيلاته.
