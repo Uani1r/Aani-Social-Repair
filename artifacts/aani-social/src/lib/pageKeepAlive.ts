@@ -24,7 +24,7 @@
  *   - لا تُحفظ أي بيانات مستخدم خاصة في تخزين دائم؛ الذاكرة في متصفح الجلسة فقط.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 /** حالة صفحة في نظام Keep-Alive. */
 export type KeepAlivePageState = 'active' | 'hidden';
@@ -58,9 +58,12 @@ export function registerKeepAlivePage(
   pageRefCounts.set(pageId, count);
 }
 
-/** يزيل صفحة من السجل (عند إزالة آخر مكون يستخدمها). */
+/**
+ * يزيل صفحة من السجل (عند إزالة آخر مكون يستخدمها).
+ * الصفحة غير المسجّلة لا تُنقص عدّاداً سالباً: `?? 0` تعني «لا شيء لتُزيله».
+ */
 export function unregisterKeepAlivePage(pageId: string): void {
-  const count = (pageRefCounts.get(pageId) ?? 1) - 1;
+  const count = (pageRefCounts.get(pageId) ?? 0) - 1;
   if (count <= 0) {
     pageStates.delete(pageId);
     pageControls.delete(pageId);
@@ -68,6 +71,11 @@ export function unregisterKeepAlivePage(pageId: string): void {
   } else {
     pageRefCounts.set(pageId, count);
   }
+}
+
+/** هل الصفحة مسجّلة الآن؟ (لاختبار أن التسجيل لا يتكرر ولا يتسرّب). */
+export function isKeepAlivePageRegistered(pageId: string): boolean {
+  return (pageRefCounts.get(pageId) ?? 0) > 0;
 }
 
 /** يعيد حالة صفحة مسجلة. */
@@ -115,13 +123,21 @@ export function usePageKeepAlive(
   pageId: string,
   controls: KeepAlivePageControls = {},
 ): { isActive: boolean; pause: () => void; resume: () => void } {
-  const [isActive, setIsActive] = useState<boolean>(false);
-  const controlsRef = useRef(controls);
-  controlsRef.current = controls;
+  const [isActive, setIsActive] = useState<boolean>(() => getKeepAlivePageState(pageId) === 'active');
+  // أحدث معالجات الصفحة في مرجع: لا تدخل في تبعيات أثر التسجيل، فلا يُعاد
+  // التسجيل في كل رسم. تُحدَّث بعد كل رسم، قبل أي إيقاف أو استئناف لاحق.
+  const controlsRef = useRef<KeepAlivePageControls>(controls);
+  useEffect(() => {
+    controlsRef.current = controls;
+  });
 
-  // تتبع pageId الحالي للتنظيف عند التغير
-  const currentPageIdRef = useRef(pageId);
-  const isMountedRef = useRef(false);
+  // كائن واحد ثابت العمر يقرأ أحدث المعالجات: هذا هو ما يُسجَّل، مرة واحدة.
+  // بدون ذلك كان `controls` (كائن جديد في كل رسم) يجعل أثر التسجيل يعمل في كل
+  // رسم: تسجيل ثم إلغاء تسجيل متكررين، وتسرّب في عدّاد المراجع.
+  const registeredControls = useMemo<KeepAlivePageControls>(() => ({
+    onPause: () => controlsRef.current.onPause?.(),
+    onResume: () => controlsRef.current.onResume?.(),
+  }), []);
 
   const pause = useCallback(() => {
     setKeepAlivePageState(pageId, 'hidden');
@@ -133,31 +149,13 @@ export function usePageKeepAlive(
     setIsActive(true);
   }, [pageId]);
 
-  // تسجيل الصفحة وتنظيف عند تغير pageId أو unmount
+  // تسجيل واحد لكل pageId (وإلغاء واحد عند تغيّر pageId أو الإزالة).
   useEffect(() => {
-    // تسجيل الصفحة الجديدة
-    registerKeepAlivePage(pageId, controls);
-    currentPageIdRef.current = pageId;
-    isMountedRef.current = true;
-
-    // مزامنة الحالة الأولية
-    const current = getKeepAlivePageState(pageId);
-    setIsActive(current === 'active');
-
-    // دالة التنظيف: تُستدعى عند unmount أو تغير pageId
-    return () => {
-      isMountedRef.current = false;
-      // إلغاء تسجيل الصفحة القديمة فقط إذا لم يعد هناك مكونات تستخدمها
-      unregisterKeepAlivePage(currentPageIdRef.current);
-    };
-  }, [pageId, controls]);
-
-  // مزامنة الحالة الخارجية مع الحالة الداخلية عند التحديث الخارجي
-  useEffect(() => {
-    if (!isMountedRef.current) return;
-    const current = getKeepAlivePageState(pageId);
-    setIsActive(current === 'active');
-  }, [pageId]);
+    registerKeepAlivePage(pageId, registeredControls);
+    // الحالة تبقى كما هي إن كانت الصفحة مسجّلة من مكوّن آخر، فلا يُصفَّر تفعيلها.
+    setIsActive(getKeepAlivePageState(pageId) === 'active');
+    return () => unregisterKeepAlivePage(pageId);
+  }, [pageId, registeredControls]);
 
   return { isActive, pause, resume };
 }

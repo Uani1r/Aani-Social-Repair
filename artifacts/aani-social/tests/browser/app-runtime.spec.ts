@@ -1,0 +1,254 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// ============================================================================
+// اختبارات تشغيل التطبيق (لا البناء ولا الأنواع): يُركَّب `App` الحقيقي في
+// المتصفح بجلستين محكومتين، ويُثبت أن التطبيق يفتح ويتنقل فعلاً.
+//
+// لماذا وُجدت: بعد دمج PR #156 ظهرت شاشة «Something went wrong» عند فتح
+// التطبيق. السبب أن App كان يستدعي `useRoute` داخل Array.some (خطاف داخل
+// callback) ثم يستدعي `useLocation` بعد شروط عودة مبكرة، فيتغيّر عدد الخطافات
+// بين رسم وآخر ويرمي React «Rendered more hooks than during the previous
+// render». هذه الاختبارات تُشغّل المسار نفسه: رسم الانتظار ثم رسم الدخول أو
+// القشرة، فتعود المشكلة فوراً إن عاد الترتيب المكسور.
+//
+// البيانات وهمية بالكامل: app-runtime-test.html يضع window.__aaniTestAuth،
+// وsupabaseStub يبني عميلاً في الذاكرة (appRuntimeClient.ts). لا مشروع
+// Supabase، ولا شبكة، ولا سر، ولا بيانات إنتاج.
+// ============================================================================
+
+const FEED_ACTIVE = 'section[data-keepalive-page="feed"][data-keepalive-active="true"]';
+const ACTIVE_SECTIONS = 'section[data-keepalive-active="true"]';
+const BOTTOM_NAV = 'nav.mobile-nav';
+
+/** أخطاء الصفحة غير الملتقطة (pageerror) — لا تُخفى ولا تُرشَّح إلا بنص صريح. */
+function collectPageErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+  return errors;
+}
+
+async function openHarness(page: Page, search = ''): Promise<void> {
+  await page.addInitScript(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+  await page.goto(`/app-runtime-test.html${search}`, { waitUntil: 'domcontentloaded' });
+}
+
+/** تنقّل حقيقي عبر Wouter: pushState ثم popstate (كما يفعل زر الرجوع). */
+async function navigate(page: Page, path: string): Promise<void> {
+  await page.evaluate(nextPath => {
+    window.history.pushState({}, '', nextPath);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, path);
+}
+
+async function waitForFeed(page: Page): Promise<void> {
+  await expect(page.locator(FEED_ACTIVE)).toBeVisible({ timeout: 30_000 });
+}
+
+/** نص الحاجز العام: ظهوره يعني أن خطأً وصل إلى أعلى الشجرة. */
+async function expectNoGlobalCrash(page: Page): Promise<void> {
+  await expect(page.getByText('Something went wrong')).toHaveCount(0);
+}
+
+/** أخطاء ترتيب الخطافات تحديداً: نصّها لا يظهر في الشاشة، فالفحص عليها. */
+function hookErrors(pageErrors: string[]): string[] {
+  return pageErrors.filter(
+    message => message.includes('Rendered more hooks')
+      || message.includes('Rendered fewer hooks')
+      || message.includes('Maximum update depth'),
+  );
+}
+
+test.describe('تشغيل التطبيق الحقيقي', () => {
+  test('بلا جلسة: شاشة الدخول تظهر ولا حاجز أخطاء', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openHarness(page);
+
+    // شاشة الانتظار تختفي بعد حسم الجلسة: الدخول يظهر بدلها.
+    await expect(page.locator('.loading-screen')).toHaveCount(0, { timeout: 30_000 });
+    await expectNoGlobalCrash(page);
+    await expect(page.locator(BOTTOM_NAV)).toHaveCount(0);
+    await expect(page.locator('section[data-keepalive-page]')).toHaveCount(0);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('جلسة محمّلة: القشرة والخلاصة تُعرضان بعد تحميل الملف', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openHarness(page, '?auth=user');
+
+    await waitForFeed(page);
+    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
+    await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
+    await expectNoGlobalCrash(page);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('ريلز ثم العودة للخلاصة: قسم واحد نشط ونفس عقدة الصفحة', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openHarness(page, '?auth=user');
+    await waitForFeed(page);
+
+    await page.evaluate(() => {
+      (window as unknown as { __feedNode?: Element | null }).__feedNode =
+        document.querySelector('section[data-keepalive-page="feed"]');
+    });
+
+    await page.locator(`${BOTTOM_NAV} a[href="/reels"]`).click({ force: true });
+    await expect(page.locator('section[data-keepalive-page="reels"][data-keepalive-active="true"]'))
+      .toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
+    await expect(page.locator('section[data-keepalive-page="feed"]'))
+      .toHaveAttribute('data-keepalive-active', 'false');
+
+    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click({ force: true });
+    await waitForFeed(page);
+
+    const sameNode = await page.evaluate(() => {
+      const feed = document.querySelector('section[data-keepalive-page="feed"]');
+      return (window as unknown as { __feedNode?: Element | null }).__feedNode === feed;
+    });
+    expect(sameNode).toBe(true);
+    await expectNoGlobalCrash(page);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('البحث والملف الشخصي ثم الخلاصة: صفحة واحدة نشطة في كل خطوة', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openHarness(page, '?auth=user');
+    await waitForFeed(page);
+
+    await navigate(page, '/search');
+    await expect(page.locator('section[data-keepalive-page="search"][data-keepalive-active="true"]'))
+      .toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
+
+    await navigate(page, '/profile');
+    await expect(page.locator('section[data-keepalive-page="profile"][data-keepalive-active="true"]'))
+      .toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
+
+    await navigate(page, '/feed');
+    await waitForFeed(page);
+    await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
+    await expectNoGlobalCrash(page);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('الرسائل ثم الخلاصة: قسمان فقط، والخلاصة تعود نشطة', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openHarness(page, '?auth=user');
+    await waitForFeed(page);
+
+    await navigate(page, '/messages');
+    await expect(page.locator('section[data-keepalive-page="messages"][data-keepalive-active="true"]'))
+      .toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
+
+    await navigate(page, '/feed');
+    await waitForFeed(page);
+    await expect(page.locator('section[data-keepalive-page="messages"]'))
+      .toHaveAttribute('data-keepalive-active', 'false');
+    await expectNoGlobalCrash(page);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('تحديث الصفحة أثناء تسجيل الدخول: التطبيق يعود كما كان', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openHarness(page, '?auth=user');
+    await waitForFeed(page);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitForFeed(page);
+    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
+    await expectNoGlobalCrash(page);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('تسجيل الخروج: عودة إلى شاشة الدخول بلا أقسام قديمة', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openHarness(page, '?auth=user');
+    await waitForFeed(page);
+
+    await page.locator('#test-sign-out').click();
+
+    await expect(page.locator(BOTTOM_NAV)).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.locator('section[data-keepalive-page]')).toHaveCount(0);
+    await expect(page.locator('.loading-screen')).toHaveCount(0);
+    await expectNoGlobalCrash(page);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('تبديل الحساب دون إعادة تحميل: الصفحات تُركَّب من جديد', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openHarness(page, '?auth=user');
+    await waitForFeed(page);
+
+    await page.evaluate(() => {
+      (window as unknown as { __feedNode?: Element | null }).__feedNode =
+        document.querySelector('section[data-keepalive-page="feed"]');
+    });
+
+    await page.locator('#test-sign-in-b').click();
+
+    // القشرة تحمل key={user.id}، فتُفك شجرة الحساب الأول وتُركَّب شجرة الثاني.
+    await page.waitForFunction(() => {
+      const feed = document.querySelector('section[data-keepalive-page="feed"]');
+      const previous = (window as unknown as { __feedNode?: Element | null }).__feedNode;
+      return Boolean(feed) && feed !== previous
+        && feed?.getAttribute('data-keepalive-active') === 'true';
+    }, { timeout: 30_000 });
+
+    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
+    await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
+    await expectNoGlobalCrash(page);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('فشل تحميل الملف: شاشة خطأ خادمية لا حاجز أخطاء', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openHarness(page, '?auth=user&profile=fail');
+
+    await expect(page.getByText(/تعذر تحميل ملفك الشخصي/)).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(BOTTOM_NAV)).toHaveCount(0);
+    await expect(page.locator('section[data-keepalive-page]')).toHaveCount(0);
+    await expectNoGlobalCrash(page);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('مسار غير معروف: صفحة 404 داخل التطبيق والقشرة باقية', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openHarness(page, '?auth=user');
+    await waitForFeed(page);
+
+    await navigate(page, '/definitely-not-a-route');
+
+    await expect(page.getByText('الصفحة غير موجودة')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
+    await expectNoGlobalCrash(page);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+});
+
+test.describe('فشل صفحة واحدة لا يُسقط التطبيق', () => {
+  test('الصفحة المنهارة تُعرض ببديلها، والصفحة السليمة تعمل', async ({ page }) => {
+    await page.goto('/page-error-test.html', { waitUntil: 'domcontentloaded' });
+
+    await page.locator('#go-healthy').click();
+    await expect(page.locator('section[data-keepalive-page="probe-healthy"][data-keepalive-active="true"]'))
+      .toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('صفحة سليمة')).toBeVisible();
+
+    await page.locator('#go-crash').click();
+    await expect(page.locator('section[data-keepalive-page="probe-crash"] [data-keepalive-error="true"]'))
+      .toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('Something went wrong')).toHaveCount(0);
+
+    await page.locator('#go-healthy').click();
+    await expect(page.locator('section[data-keepalive-page="probe-healthy"][data-keepalive-active="true"]'))
+      .toBeVisible();
+    await expect(page.locator('section[data-keepalive-page="probe-crash"]'))
+      .toHaveAttribute('data-keepalive-active', 'false');
+  });
+});

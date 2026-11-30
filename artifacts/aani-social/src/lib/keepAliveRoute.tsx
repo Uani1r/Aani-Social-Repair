@@ -2,7 +2,7 @@
  * KeepAliveRoute — مسار يُبقي صفحته مركّبة في الذاكرة عبر التنقل في Wouter.
  *
  * problem: مكوّن `Switch` من Wouter يُفك مكوّن المسار الحالي عند الانتقال إلى
- * مسار آخر ويُعيد تركيبه عند العودە، مما يفقد حالة الصفحة (المنشورات، موضع
+ * مسار آخر ويُعيد تركيبه عند العودة، مما يفقد حالة الصفحة (المنشورات، موضع
  * التمرير، الريل النشط، نص البحث...) ويجبر الجلب من الخادم من جديد.
  *
  * الحل: `KeepAliveRoute` يغلف الصفحة ويُقيّم توافق المسار الحالي مع مسار
@@ -10,12 +10,21 @@
  * غير النشطة تبقى مركّبة في DOM ولكنها مخفية بصرياً وتفاعلياً، فلا تفقد
  * حالتها ولا تستقبل تفاعلات.
  *
- * الصفحةId للمسارات الديناميكية (مثل /profile/:userId) يُحَلّ من params
- * vía دالة pageId، כך أن كل معرّف مستخدم له صفحة منفصلة في الذاكرة.
+ * حاجز أخطاء لكل صفحة: خطأ في صفحة واحدة (بيانات أو رسم) يُعرض مكانها وحدها
+ * برسالة عربية وزر إعادة محاولة، ولا يُسقط التطبيق كله.
+ *
+ * المسارات الديناميكية (مثل /profile/:userId) لا تُركّب صفحتها قبل أول تطابق:
+ * كانت تُركّب قبل ذلك بـparams فارغة فتطلب ملفاً/محادثة بلا هويّة. أما المسارات
+ * الثابتة فتُركّب فوراً كما كانت، فلا يتغيّر سلوك التبويبات الحالية.
+ *
+ * pageId للمسارات الديناميكية يُحَل من params عبر دالة، والتسجيل نفسه مرة واحدة
+ * لكل pageId (انظر pageKeepAlive).
  */
 
-import { useCallback, useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRoute } from 'wouter';
+
+import { ErrorBoundary, type ErrorFallbackProps } from '@/components/error-boundary';
 import {
   usePageKeepAlive,
   KEEP_ALIVE_HIDDEN_STYLE,
@@ -32,10 +41,35 @@ interface KeepAliveRouteProps {
   path: string;
   /** معرّف الصفحة في نظام Keep-Alive. للمسارات الديناميكية تُمرَّر دالة تحلّه من params. */
   pageId: PageIdResolver;
-  /** محتوى الصفحة (أو دالة 그려 تستقبل params كملحق لـ Wouter). */
+  /** محتوى الصفحة (أو دالة تستقبل params كملحق لـ Wouter). */
   children: React.ReactNode | ((params: Params) => React.ReactNode);
   /** دوال الإيقاف والاستئناف للوسائط والمؤقتات الخاصة بهذه الصفحة. */
   controls?: KeepAlivePageControls;
+}
+
+/**
+ * بديل خطأ الصفحة الواحدة: عربي، داخل القسم نفسه، ولا يحمل نص الحاجز العام
+ * (فشل قسم لا يُقرأ كتعطل التطبيق). أثر الخطأ يظهر في وضع التطوير وحده.
+ */
+function KeepAlivePageErrorFallback({ error, resetError }: ErrorFallbackProps) {
+  return (
+    <div
+      dir="rtl"
+      role="alert"
+      data-keepalive-error="true"
+      style={{ padding: '24px', textAlign: 'center', lineHeight: 1.9 }}
+    >
+      <p>تعذّر عرض هذا القسم. بقية التطبيق تعمل، ويمكنك إعادة المحاولة.</p>
+      {import.meta.env.DEV ? (
+        <pre style={{ marginTop: '8px', fontSize: '12px', opacity: 0.7, whiteSpace: 'pre-wrap' }}>
+          {error.message}
+        </pre>
+      ) : null}
+      <button type="button" style={{ marginTop: '12px', padding: '12px 20px' }} onClick={resetError}>
+        إعادة المحاولة
+      </button>
+    </div>
+  );
 }
 
 export function KeepAliveRoute({
@@ -45,37 +79,45 @@ export function KeepAliveRoute({
   controls,
 }: KeepAliveRouteProps) {
   const [match, params] = useRoute(path);
-  const routeParams: Params = (params ?? {}) as Params;
+  // params كائن جديد في كل رسم: نسخة مستقرة تمنع إعادة حساب pageId بلا داعٍ.
+  const routeParams = useMemo<Params>(() => (params ?? {}) as Params, [params]);
+
   const resolvedPageId = useMemo(() => {
     if (typeof pageId === 'function') return pageId(routeParams);
     return pageId;
   }, [pageId, routeParams]);
 
-  const { pause, resume } = usePageKeepAlive(resolvedPageId, controls);
+  usePageKeepAlive(resolvedPageId, controls);
 
-  // مزامنة حالة Keep-Alive مع تطابق المسار الحالي.
-  const sync = useCallback(() => {
-    if (match) resume();
-    else pause();
-  }, [match, pause, resume]);
-
+  // المسار الديناميكي لا يُركَّب قبل أول تطابق: params فارغة تعني طلب بيانات
+  // بلا هوية (ملف/محادثة بلا معرّف).
+  const isDynamic = path.includes(':');
+  const [hasMatched, setHasMatched] = useState(match);
   useEffect(() => {
-    sync();
-  }, [sync]);
+    if (match && !hasMatched) setHasMatched(true);
+  }, [match, hasMatched]);
 
-  const renderedChildren =
-    typeof children === 'function' ? (children as (params: Params) => React.ReactNode)(routeParams) : children;
-
-  const style = match ? KEEP_ALIVE_ACTIVE_STYLE : KEEP_ALIVE_HIDDEN_STYLE;
+  const shouldRender = !isDynamic || match || hasMatched;
 
   return (
     <section
-      style={style}
+      style={match ? KEEP_ALIVE_ACTIVE_STYLE : KEEP_ALIVE_HIDDEN_STYLE}
       aria-hidden={!match}
       data-keepalive-page={resolvedPageId}
       data-keepalive-active={match ? 'true' : 'false'}
     >
-      {renderedChildren}
+      {shouldRender ? (
+        // resetKey يتغيّر عند مغادرة الصفحة والعودة إليها، فيُصفَّر خطأ سابق
+        // عند زيارة جديدة بدل أن يبقى البديل معروضاً للأبد.
+        <ErrorBoundary
+          resetKey={`${resolvedPageId}:${match ? 'active' : 'hidden'}`}
+          FallbackComponent={KeepAlivePageErrorFallback}
+        >
+          {typeof children === 'function'
+            ? (children as (params: Params) => React.ReactNode)(routeParams)
+            : children}
+        </ErrorBoundary>
+      ) : null}
     </section>
   );
 }

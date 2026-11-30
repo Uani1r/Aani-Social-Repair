@@ -7,6 +7,7 @@ import {
   getKeepAlivePageState,
   clearKeepAliveState,
   getActiveKeepAlivePageCount,
+  isKeepAlivePageRegistered,
 } from '@/lib/pageKeepAlive';
 
 describe('pageKeepAlive', () => {
@@ -48,5 +49,42 @@ describe('pageKeepAlive', () => {
     unregisterKeepAlivePage('feed');
     assert.strictEqual(getKeepAlivePageState('feed'), 'hidden');
     assert.strictEqual(getKeepAlivePageState('reels'), 'hidden');
+  });
+});
+
+describe('pageKeepAlive: عدّاد التسجيل', () => {
+  beforeEach(() => {
+    clearKeepAliveState();
+  });
+
+  it('تسجيلان لصفحة واحدة وإلغاء واحد يُبقيها مسجّلة', () => {
+    registerKeepAlivePage('feed');
+    registerKeepAlivePage('feed');
+    unregisterKeepAlivePage('feed');
+    assert.strictEqual(isKeepAlivePageRegistered('feed'), true);
+  });
+
+  it('إلغاء التسجيل الأخير يُزيل الصفحة وحدها', () => {
+    registerKeepAlivePage('feed');
+    registerKeepAlivePage('search');
+    unregisterKeepAlivePage('feed');
+    unregisterKeepAlivePage('feed');
+    assert.strictEqual(isKeepAlivePageRegistered('feed'), false);
+    assert.strictEqual(isKeepAlivePageRegistered('search'), true);
+  });
+
+  it('إلغاء تسجيل صفحة غير مسجّلة لا يمسّ غيرها', () => {
+    registerKeepAlivePage('reels');
+    unregisterKeepAlivePage('unknown');
+    assert.strictEqual(isKeepAlivePageRegistered('reels'), true);
+    assert.strictEqual(isKeepAlivePageRegistered('unknown'), false);
+  });
+
+  it('clearKeepAliveState يُصفّر العدّاد أيضاً', () => {
+    registerKeepAlivePage('feed');
+    registerKeepAlivePage('feed');
+    clearKeepAliveState();
+    assert.strictEqual(isKeepAlivePageRegistered('feed'), false);
+    assert.strictEqual(getKeepAlivePageState('feed'), 'hidden');
   });
 });
