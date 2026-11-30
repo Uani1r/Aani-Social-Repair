@@ -1589,6 +1589,21 @@ jobs:
       - name: Run the suspension appeals SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_suspension_appeals.test.sql
 
+      # تجاوز RLS عبر SECURITY DEFINER: كل دالة قابلة للاستدعاء من العميل تُغلَّف
+      # بتحقق خادمي (auth.uid() + التعطيل الفعلي). الدوال الاختبارية تُغلَّف
+      # بنفس الآلية، والاختبار يثبت الرفض للمعطّل والنجاح للطبيعي والانتهاء والقبول.
+      - name: Build the suspension definer guard fixture
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_suspension_definer_guard_fixture.sql
+
+      - name: Apply the suspension definer guard migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271207000000_aani_suspension_definer_read_guard.sql
+
+      - name: Re-apply the suspension definer guard migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271207000000_aani_suspension_definer_read_guard.sql
+
+      - name: Run the suspension definer guard SQL tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_definer_guard.test.sql
+
   # لوحة الإدارة الجديدة (ثمانية أقسام): يُبنى مخطط اختباري مطابق للأعمدة
   # المستخدمة (auth.users، profiles، posts، stories، reports، story_reports،
   # device_tokens، notification_outbox)، ثم تُطبَّق الترحيلات 20271201000000

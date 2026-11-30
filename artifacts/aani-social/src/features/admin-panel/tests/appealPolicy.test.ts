@@ -242,3 +242,61 @@ test('الترحيل: التعطيل المنتهي لا يُعرض فعّالا
   assert.match(migration, /aani_current_account_suspended/);
   assert.match(migration, /aani_block_suspended_select/);
 });
+
+
+// ——— تجاوز RLS عبر SECURITY DEFINER: تحقق موحّد وغلاف لكل دالة عميل ———
+const definerGuard = read(
+  '../../../../supabase/migrations/20271207000000_aani_suspension_definer_read_guard.sql',
+);
+
+test('غلاف التعطيل: تحقق خادمي موحّد يرفع 42501 اعتماداً على auth.uid()', () => {
+  assert.match(definerGuard, /create or replace function public\.aani_assert_not_suspended\(\)/);
+  assert.match(definerGuard, /raise exception 'account suspended' using errcode = '42501'/);
+  assert.match(definerGuard, /public\.aani_admin_is_suspended\(auth\.uid\(\)\)/);
+  // التحقق نفسه ليس قابلاً للاستدعاء من العميل.
+  assert.match(
+    definerGuard,
+    /revoke all on function public\.aani_assert_not_suspended\(\) from public, anon, authenticated/,
+  );
+});
+
+test('غلاف التعطيل: يُغلِّف كل دالة SECURITY DEFINER قابلة للاستدعاء ويحفظ توقيعها', () => {
+  // إعادة تسمية النسخة الأصلية ثم إنشاء غلاف بالاسم الأصلي.
+  assert.match(definerGuard, /alter function public\.%I\(%s\) rename to %I/);
+  assert.match(definerGuard, /__suspended_impl/);
+  assert.match(definerGuard, /perform public\.aani_assert_not_suspended\(\)/);
+  // يُحصر في الدوال القابلة للاستدعاء فعلاً، ويُبقي التقلّب والصلاحيات.
+  assert.match(definerGuard, /has_function_privilege\('authenticated', proc\.oid, 'EXECUTE'\)/);
+  assert.match(definerGuard, /proc\.prosecdef/);
+  assert.match(definerGuard, /provolatile/);
+  assert.match(definerGuard, /revoke all on function public\.%I\(%s\) from public, anon/);
+  assert.match(definerGuard, /grant execute on function public\.%I\(%s\) to authenticated/);
+  // التراجع عن إعادة التسمية عند فشل التغليف فلا تختفي الدالة.
+  assert.match(definerGuard, /rename to %I',\n\s+v_impl, fn\.identity_args, fn\.proname/);
+});
+
+test('غلاف التعطيل: دوال سياسات RLS وIMMUTABLE لا تُغلَّف وتُسجَّل صراحةً', () => {
+  assert.match(definerGuard, /from pg_policy policy/);
+  assert.match(definerGuard, /proc\.proname <> all \(v_policy_functions\)/);
+  assert.match(definerGuard, /aani_suspension_unguarded_functions/);
+  assert.match(definerGuard, /'immutable'/);
+  assert.match(definerGuard, /proc\.prokind = 'f'/);
+  assert.match(definerGuard, /proc\.provariadic = 0/);
+});
+
+test('غلاف التعطيل: الاستثناءات الضرورية فقط (الطعن والخروج والهوية)', () => {
+  for (const allowed of [
+    'aani_admin_my_suspension',
+    'aani_admin_submit_appeal',
+    'aani_admin_appeal_attachments',
+    'aani_register_device_token',
+    'aani_revoke_device_token',
+    'aani_current_account_role',
+    'aani_public_profile',
+  ]) {
+    assert.ok(definerGuard.includes(`'${allowed}'`), `${allowed} must stay callable`);
+  }
+  // لا مساس بـRBAC ولا بالحسابات المالية أو الرسمية.
+  assert.doesNotMatch(definerGuard, /admin\.roles\.delegate|financial\.balance\.read/);
+  assert.doesNotMatch(definerGuard, /update public\.aani_admin_accounts/);
+});
