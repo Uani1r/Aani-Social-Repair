@@ -221,13 +221,14 @@ select public.aani_public_test_assert(
 
 -- لا حقول خاصة في النتيجة، لا بالبنية ولا بالصف.
 select public.aani_public_test_assert(
-  not (select to_jsonb(row_value)
-       from public.aani_public_profile(:'B'::uuid) as row_value)
-      ?| array[
-        'notification_settings', 'appearance_preference', 'language_preference',
-        'hd_uploads', 'data_saver', 'font_preference', 'fcm_token',
-        'city_key', 'email', 'phone', 'password'
-      ],
+  not (
+    (select to_jsonb(row_value) from public.aani_public_profile(:'B'::uuid) as row_value)
+    ?| array[
+      'notification_settings', 'appearance_preference', 'language_preference',
+      'hd_uploads', 'data_saver', 'font_preference', 'fcm_token',
+      'city_key', 'email', 'phone', 'password'
+    ]
+  ),
   'the public profile must not expose a private field'
 );
 
@@ -324,9 +325,12 @@ select public.aani_public_test_assert(
   (select appearance_preference from public.aani_my_preferences()) = 'midnight',
   'the caller update must be visible through the function'
 );
+
+-- القراءة المباشرة للعمود الخاص ممنوعة حتى لصاحبه؛ الصف يُفحص بصلاحية المالك.
+reset role;
 select public.aani_public_test_assert(
   (select appearance_preference from public.profiles where id = :'A'::uuid) = 'midnight',
-  'the other account must not be touched'
+  'the caller row must carry the update'
 );
 
 -- =====================================================================
