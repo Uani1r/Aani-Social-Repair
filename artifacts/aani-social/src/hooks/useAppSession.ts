@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { resetMessagesConversationMembershipCache } from '@/lib/messagesConversationMembership';
 import { fetchConditionalProfileFields, fetchMyPreferences, fetchProfileVerification, PUBLIC_PROFILE_COLUMNS, type PublicProfileRow } from '@/lib/profileFields';
+import { mergeLoadedProfile } from '@/lib/profileLoad';
 import { STORY_VIEWER_PLACEHOLDER_NAMES } from '@/lib/appShared';
 import { flushUploadLedgerQueue } from '@/lib/uploadLedgerQueue';
 import { deviceSignOutDeps } from '@/lib/pushNotifications';
@@ -212,11 +213,11 @@ export default function useAppSession() {
         return { ok: false, profileState: 'loading', onboardingComplete: false };
       }
 
-      applyProfile(data
-        ? ({ ...(data as Profile), ...(conditionalFields || {}), ...(preferences || {}) } as Profile)
-        : null);
+      // التطبيق يبدأ من `profileRow` (الصف بعد إضافة الشارة)، لا من `data`
+      // الأصلية: تمرير `data` يُسقط is_verified فتُختفي الشارة بعد التحميل.
+      applyProfile(mergeLoadedProfile(profileRow, conditionalFields, preferences));
 
-      const nextProfileState: ProfileLoadState = data ? 'ready' : 'missing';
+      const nextProfileState: ProfileLoadState = profileRow ? 'ready' : 'missing';
       setProfileState(nextProfileState);
       setOnboarding(onboardingSnapshot);
 
