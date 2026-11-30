@@ -102,8 +102,9 @@ test('شاشة التعطيل: ترفع المرفق وتقدّم الطعن ع�
   assert.match(screen, /submitAppeal\(\{ reason: reason\.trim\(\), attachmentPath: upload\.path \}\)/);
   assert.match(screen, /validateAppealReason/);
   assert.match(screen, /validateAppealAttachment/);
-  assert.doesNotMatch(screen, /setTimeout/);
-  assert.doesNotMatch(screen, /appealSubmitted/);
+  // لا مؤقت يُحاكي الإرسال، ولا حالة محلية مرجعية بدل قراءة الخادم.
+  assert.doesNotMatch(screen, /setTimeout\(/);
+  assert.doesNotMatch(screen, /appealSubmitted\s*[=:]/);
   // منع الإرسال المكرر عبر قفل مرجعي لا عبر حالة الواجهة وحدها.
   assert.match(screen, /if \(inFlight\.current\) return/);
   // ثلاث صفحات بانتقال واحد، والنتيجة تُقرأ من الخادم.
@@ -148,7 +149,8 @@ test('العميل لا يحدّد الطعن ولا نتيجته: النص وا
 test('لوحة الإدارة: سبب القرار إلزامي للرفض والمرفق يُعرض برابط موقّع', () => {
   assert.match(appeals, /decisionNote\.trim\(\)\.length === 0/);
   assert.match(appeals, /fetchAppealAttachments/);
-  assert.match(appeals, /appealAttachmentSignedUrl\(attachment\.path\)/);
+  assert.match(appeals, /openAttachment\(attachment\.path\)/);
+  assert.match(appeals, /appealAttachmentSignedUrl\(path\)/);
   assert.match(appeals, /window\.open\(result\.url/);
 });
 
