@@ -73,6 +73,12 @@ export interface AdminUserDetails {
   ipAddress: null;
   devices: AdminUserDevice[];
   suspension: AdminSuspension | null;
+  /** هل يوجد تعطيل فعّال الآن (وفق توقيت قاعدة البيانات)؟ */
+  suspended?: boolean;
+  /** الحالة الفعّالة: active | expired | reinstated | revoked | none. */
+  suspensionState?: 'active' | 'expired' | 'reinstated' | 'revoked' | 'none' | null;
+  /** آخر صف تعطيل مسجّل (قد يكون منتهياً أو ملغى). */
+  lastSuspension?: AdminSuspension | null;
   isDeactivated: boolean;
   /** حالة التوثيق الحقيقية من profiles.is_verified. */
   verified: boolean;

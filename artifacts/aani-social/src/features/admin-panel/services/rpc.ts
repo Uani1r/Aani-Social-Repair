@@ -17,6 +17,7 @@ import type {
   AdminAuditEntry,
   AdminSuspension,
   AdminAppeal,
+  AdminAppealAttachment,
   AdminPostRecommendation,
   AdminMessageReviewMessage,
   AdminMySuspension,
@@ -54,6 +55,8 @@ export const ADMIN_READ_AUDIT_RPC = 'aani_admin_read_audit';
 export const ADMIN_LIST_SUSPENSIONS_RPC = 'aani_admin_list_suspensions';
 export const ADMIN_LIST_APPEALS_RPC = 'aani_admin_list_appeals';
 export const ADMIN_LIST_RECOMMENDATIONS_RPC = 'aani_admin_list_recommendations';
+/** مرفقات طعن واحد (للمسؤول المخوّل) — الترحيل 20271206000000. */
+export const ADMIN_APPEAL_ATTACHMENTS_RPC = 'aani_admin_appeal_attachments';
 
 function client() {
   return getAdminPanelSupabaseClient();
@@ -192,29 +195,57 @@ export function reinstateUser(params: {
   }, parseActionResult);
 }
 
-/** المستخدم المعطّل نفسه يقدّم طعناً (auth.uid() = صاحب التعطيل). */
+/**
+ * المستخدم المعطّل نفسه يقدّم طعناً: التعطيل يُستمد من auth.uid() في الخادم،
+ * والنص ومرفق الصورة إلزاميان، فلا يختار العميل تعطيل حساب آخر.
+ */
 export function submitAppeal(params: {
-  suspensionId: string;
   reason: string;
-  notes?: string | null;
-}): Promise<AdminRpcResult<unknown>> {
+  /** مسار الصورة في bucket `appeal-attachments` (مجلد صاحب الجلسة). */
+  attachmentPath: string;
+}): Promise<AdminRpcResult<AppealDecisionResult>> {
   return callRpc(ADMIN_SUBMIT_APPEAL_RPC, {
-    p_suspension_id: params.suspensionId,
     p_reason: params.reason,
-    p_notes: params.notes ?? null,
-  }, parseActionResult);
+    p_attachment_path: params.attachmentPath,
+  }, (data) => {
+    if (!isRecord(data) || data.ok !== true) return null;
+    return data as unknown as AppealDecisionResult;
+  });
+}
+
+/** نتيجة قرار المراجعة كما يعيدها الخادم. */
+export interface AppealDecisionResult {
+  ok: boolean;
+  appeal_id?: string;
+  decision?: string;
+  /** هل بقي تعطيل فعّال آخر على الحساب؟ */
+  still_suspended?: boolean;
+  suspension_state?: string;
 }
 
 export function reviewAppeal(params: {
   appealId: string;
   decision: 'accepted' | 'rejected' | 'under_review';
   note?: string | null;
-}): Promise<AdminRpcResult<unknown>> {
+}): Promise<AdminRpcResult<AppealDecisionResult>> {
   return callRpc(ADMIN_REVIEW_APPEAL_RPC, {
     p_appeal_id: params.appealId,
     p_decision: params.decision,
     p_note: params.note ?? null,
-  }, parseActionResult);
+  }, (data) => {
+    if (!isRecord(data) || data.ok !== true) return null;
+    return data as unknown as AppealDecisionResult;
+  });
+}
+
+/** مرفقات طعن واحد — للمسؤول المخوّل فقط (الخادم يتحقق من الصلاحية). */
+export function fetchAppealAttachments(
+  appealId: string,
+): Promise<AdminRpcResult<AdminAppealAttachment[]>> {
+  return callRpc(ADMIN_APPEAL_ATTACHMENTS_RPC, { p_appeal_id: appealId }, (data) => {
+    if (!Array.isArray(data)) return null;
+    return data as AdminAppealAttachment[];
+  });
 }
 
 /** سبب إداري ثابت يُسجَّل في التدقيق — لا يكتبه المسؤول في الواجهة. */
@@ -487,6 +518,7 @@ export async function fetchMySuspension(): Promise<MySuspensionResult> {
         suspended: data.suspended === true,
         suspension: (data.suspension as AdminSuspension | null) ?? null,
         appeal: (data.appeal as AdminAppeal | null) ?? null,
+        canAppeal: data.canAppeal === true,
       },
     };
   } catch (err) {

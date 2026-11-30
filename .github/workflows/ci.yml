@@ -193,6 +193,11 @@ jobs:
       - name: Unit tests @workspace/aani-social (app session profile load)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileLoad.test.ts
 
+      # التعطيل والطعون: النص (5 أحرف) والمرفق (PNG/JPG/WEBP ≤10MB) والقرار
+      # الواحد وإعادة التحقق الدورية وربط الشاشة بالخادم (منطق خالص).
+      - name: Unit tests @workspace/aani-social (suspension appeals)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/appealPolicy.test.ts
+
       # سجل أسماء المستخدمين: العميل لا يلمسه ولا يشتق صلاحية إدارة من
       # user_metadata، والترحيل يسحب الصلاحيات ويشغّل RLS ويسجّل التدقيق.
       - name: Unit tests @workspace/aani-social (username registry guard)
@@ -1572,6 +1577,17 @@ jobs:
 
       - name: Run the verification and admin deletion SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_verify_delete.test.sql
+
+      # التعطيل والطعون: مرفق صورة في bucket خاص، قفل الصفوف ومنع الطعن/القرار
+      # المكرر، والحماية الخادمية (تعطيل منتهٍ لا يُعرض فعّالاً ولا يمنع المستخدم).
+      - name: Apply the suspension appeals completion migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271206000000_aani_admin_suspension_appeals_complete.sql
+
+      - name: Re-apply the suspension appeals completion migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271206000000_aani_admin_suspension_appeals_complete.sql
+
+      - name: Run the suspension appeals SQL tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_suspension_appeals.test.sql
 
   # لوحة الإدارة الجديدة (ثمانية أقسام): يُبنى مخطط اختباري مطابق للأعمدة
   # المستخدمة (auth.users، profiles، posts، stories، reports، story_reports،
