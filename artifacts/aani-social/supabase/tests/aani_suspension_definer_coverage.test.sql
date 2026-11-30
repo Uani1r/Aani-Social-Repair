@@ -82,6 +82,18 @@ begin
     return;
   end if;
 
+  -- دالة مشغّل/نوع لا يُستدعى كدالة: PostgreSQL يرفض التحليل نفسه (42804)
+  -- قبل فحص الصلاحية، فلا تُنفَّذ ولا تُقرأ. صلاحية EXECUTE تُثبت هيكلياً
+  -- في حلقة هذا القسم عبر has_function_privilege.
+  if p_mode = 'trigger' then
+    if v_state = '42804'
+       and position('unsupported return type' in lower(v_message)) > 0 then
+      return;
+    end if;
+    raise exception 'ASSERT: expected PostgreSQL to refuse the trigger function, got % (%) for %',
+      coalesce(v_state, 'allowed'), v_message, p_sql;
+  end if;
+
   if v_state is null then
     raise exception 'ASSERT: the statement was allowed but a refusal was expected: %', p_sql;
   end if;
@@ -622,7 +634,7 @@ declare
   v_checked integer := 0;
 begin
   for fn in
-    select proc.oid, proc.proname, proc.prokind
+    select proc.oid, proc.proname, proc.prokind, proc.prorettype
     from public.aani_suspension_function_coverage as coverage
     join pg_proc as proc on proc.proname = coverage.function_name
       and pg_catalog.oidvectortypes(proc.proargtypes) = coverage.identity_args
@@ -638,7 +650,21 @@ begin
       then format('call public.%I(%s)', fn.proname, v_nulls)
       else format('select * from public.%I(%s)', fn.proname, v_nulls)
     end;
-    perform public.aani_coverage_test_probe(v_sql, 'authenticated', 'permission');
+    if fn.prorettype in (
+      'pg_catalog.trigger'::regtype,
+      'pg_catalog.internal'::regtype,
+      'pg_catalog.cstring'::regtype
+    ) then
+      -- لا يمكن استدعاؤها كدالة أصلاً: يثبت الاختبار سحب EXECUTE هيكلياً
+      -- وأن PostgreSQL يرفض استدعاءها (42804) قبل أي تنفيذ.
+      perform public.aani_coverage_test_assert(
+        not has_function_privilege('authenticated', fn.oid, 'EXECUTE'),
+        'the event-trigger function must NOT be client-executable: ' || fn.proname
+      );
+      perform public.aani_coverage_test_probe(v_sql, 'authenticated', 'trigger');
+    else
+      perform public.aani_coverage_test_probe(v_sql, 'authenticated', 'permission');
+    end if;
     v_checked := v_checked + 1;
   end loop;
   if v_checked = 0 then
