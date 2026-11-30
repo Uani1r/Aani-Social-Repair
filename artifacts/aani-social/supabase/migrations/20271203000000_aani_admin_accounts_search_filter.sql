@@ -122,15 +122,17 @@ begin
       count(*) over () as total
     from filtered
   )
+  -- total يُحسب على كل النتائج المصفّاة (لا على الصفحة)، فالإزاحة البعيدة
+  -- تُعيد صفر صفوف مع total حقيقي لا صفراً مضلِّلاً.
   select
     coalesce(max(ordered.total), 0),
     coalesce(
-      jsonb_agg(to_jsonb(ordered) - 'rn' - 'total' order by ordered.rn),
+      jsonb_agg(to_jsonb(ordered) - 'rn' - 'total' order by ordered.rn)
+        filter (where ordered.rn > v_offset
+                  and ordered.rn <= v_offset + v_limit),
       '[]'::jsonb)
     into v_total, v_rows
-  from ordered
-  where ordered.rn > v_offset
-    and ordered.rn <= v_offset + v_limit;
+  from ordered;
 
   return jsonb_build_object(
     'total', v_total,
