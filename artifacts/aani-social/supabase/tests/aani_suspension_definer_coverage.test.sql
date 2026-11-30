@@ -43,49 +43,78 @@ begin
 end
 $$;
 
--- نداء متوقع الرفض: p_mode = 'suspended' ⇒ حارس التعطيل وحده،
--- p_mode = 'permission' ⇒ رفض صلاحية (ACL أو فحص صلاحية خادمي).
-create or replace function public.aani_coverage_test_denied(p_sql text, p_mode text)
+-- نداء تحت الدور المطلوب: p_role = 'authenticated' تُبدّل الدور داخل مخطوطة
+-- فرعية (الجدول والتصنيف غير مقروءين من العميل، فتُقرأ الحلقات بصلاحية
+-- المالك وتُنفَّذ النداءات بصلاحية العميل). p_mode:
+--   'suspended'  ⇒ يجب أن يرفض حارس التعطيل وحده،
+--   'permission' ⇒ يجب أن يرفض بالصلاحية (ACL أو فحص صلاحية خادمي)،
+--   'none'       ⇒ لا يُقبل أن يرفضه حارس التعطيل (مستخدم طبيعي).
+create or replace function public.aani_coverage_test_probe(
+  p_sql text,
+  p_role text,
+  p_mode text
+)
 returns void
 language plpgsql
 as $$
+declare
+  v_state text;
+  v_message text;
 begin
   begin
+    if p_role is not null then
+      execute format('set local role %I', p_role);
+    end if;
     execute p_sql;
   exception when others then
-    if sqlstate <> '42501' then
-      raise exception 'ASSERT: expected a 42501 refusal, got % (%) for %', sqlstate, sqlerrm, p_sql;
-    end if;
-    if p_mode = 'suspended' then
-      if sqlerrm <> 'account suspended' then
-        raise exception 'ASSERT: expected the suspension guard, got "%" for %', sqlerrm, p_sql;
-      end if;
-    else
-      if position('permission denied' in lower(sqlerrm)) = 0
-         and position('not authorized' in lower(sqlerrm)) = 0 then
-        raise exception 'ASSERT: expected a permission refusal, got "%" for %', sqlerrm, p_sql;
-      end if;
+    get stacked diagnostics v_state = returned_sqlstate, v_message = message_text;
+  end;
+
+  -- العودة إلى دور المالك بعد كل نداء بدور العميل (نجاحاً أو فشلاً).
+  if p_role is not null then
+    execute 'reset role';
+  end if;
+
+  if p_mode = 'none' then
+    if v_state = '42501' and v_message = 'account suspended' then
+      raise exception 'ASSERT: the suspension guard blocked a normal account: %', p_sql;
     end if;
     return;
-  end;
-  raise exception 'ASSERT: the statement was allowed but a refusal was expected: %', p_sql;
+  end if;
+
+  if v_state is null then
+    raise exception 'ASSERT: the statement was allowed but a refusal was expected: %', p_sql;
+  end if;
+  if v_state <> '42501' then
+    raise exception 'ASSERT: expected a 42501 refusal, got % (%) for %', v_state, v_message, p_sql;
+  end if;
+  if p_mode = 'suspended' then
+    if v_message <> 'account suspended' then
+      raise exception 'ASSERT: expected the suspension guard, got "%" for %', v_message, p_sql;
+    end if;
+  else
+    if position('permission denied' in lower(v_message)) = 0
+       and position('not authorized' in lower(v_message)) = 0 then
+      raise exception 'ASSERT: expected a permission refusal, got "%" for %', v_message, p_sql;
+    end if;
+  end if;
 end
+$$;
+
+-- النداء داخل جلسة العميل أصلاً: بلا تبديل دور.
+create or replace function public.aani_coverage_test_denied(p_sql text, p_mode text)
+returns void
+language sql
+as $$
+  select public.aani_coverage_test_probe(p_sql, null, p_mode)
 $$;
 
 -- نداء مستخدم طبيعي: يقبل أي نتيجة أو أي خطأ إلا حارس التعطيل.
 create or replace function public.aani_coverage_test_calls(p_sql text)
 returns void
-language plpgsql
+language sql
 as $$
-begin
-  begin
-    execute p_sql;
-  exception when others then
-    if sqlstate = '42501' and sqlerrm = 'account suspended' then
-      raise exception 'ASSERT: the suspension guard blocked a normal account: %', p_sql;
-    end if;
-  end;
-end
+  select public.aani_coverage_test_probe(p_sql, null, 'none')
 $$;
 
 -- وسائط NULL بأنواعها الحقيقية لنداء دالة بتوقيعها (بلا أسماء).
@@ -309,8 +338,9 @@ select (public.aani_admin_suspend_user(
 ) ->> 'suspension_id') as coverage_susp \gset
 
 -- 3.1 مستخدم غير إداري: كل دالة إدارية قابلة للاستدعاء تُرفض بنداء حقيقي.
+-- تُقرأ القائمة بصلاحية المالك (التصنيف ليس مقروءاً من العميل) ويُنفَّذ كل
+-- نداء بدور authenticated فعلاً داخل probe.
 reset role;
-set role authenticated;
 select set_config('request.jwt.claim.sub', :'fin', false);
 
 do $$
@@ -345,7 +375,7 @@ begin
       raise exception 'ASSERT: admin function % has pseudo-type arguments', fn.proname;
     end if;
     v_sql := format('select * from public.%I(%s)', fn.proname, v_nulls);
-    perform public.aani_coverage_test_denied(v_sql, 'permission');
+    perform public.aani_coverage_test_probe(v_sql, 'authenticated', 'permission');
     v_checked := v_checked + 1;
   end loop;
   if v_checked < 5 then
@@ -496,13 +526,13 @@ select public.aani_coverage_test_assert(
 -- 5) الحساب المعطّل: لا قراءة مجتمع على أي مسار مغلَّف في هذه القاعدة
 -- =====================================================================
 reset role;
-set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
 
 -- حتى الحساب المعطّل لا يقرأ أولوية توصية أي منشور: الرفض بالصلاحية
 -- (لا حارس على هذه الدالة بعد إصلاحها إلى SECURITY INVOKER).
-select public.aani_coverage_test_denied(
+select public.aani_coverage_test_probe(
   $sql$select public.aani_admin_recommendation_priority('b0000000-0000-0000-0000-000000000001')$sql$,
+  'authenticated',
   'permission'
 );
 
@@ -527,7 +557,7 @@ begin
       continue;
     end if;
     v_sql := format('select * from public.%I(%s)', fn.proname, v_nulls);
-    perform public.aani_coverage_test_denied(v_sql, 'suspended');
+    perform public.aani_coverage_test_probe(v_sql, 'authenticated', 'suspended');
     v_checked := v_checked + 1;
   end loop;
   if v_checked = 0 then
@@ -538,7 +568,6 @@ $$;
 
 -- المستخدم الطبيعي على المسارات نفسها: لا يمنعه حارس التعطيل (لا تأثر).
 reset role;
-set role authenticated;
 select set_config('request.jwt.claim.sub', :'fin', false);
 
 do $$
@@ -562,7 +591,7 @@ begin
       continue;
     end if;
     v_sql := format('select * from public.%I(%s)', fn.proname, v_nulls);
-    perform public.aani_coverage_test_calls(v_sql);
+    perform public.aani_coverage_test_probe(v_sql, 'authenticated', 'none');
     v_checked := v_checked + 1;
   end loop;
   if v_checked = 0 then
@@ -571,6 +600,9 @@ begin
 end
 $$;
 
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'fin', false);
 select public.aani_coverage_test_assert(
   (select jsonb_array_length(public.aani_guard_test_feed())) = 2,
   'a normal account must keep reading the community feed through the wrapper'
@@ -580,7 +612,6 @@ select public.aani_coverage_test_assert(
 -- 6) الممنوعة: الرفض بالصلاحية لا بالحارس (تسجيل الاسم ليس دليلاً)
 -- =====================================================================
 reset role;
-set role authenticated;
 select set_config('request.jwt.claim.sub', :'fin', false);
 
 do $$
@@ -607,7 +638,7 @@ begin
       then format('call public.%I(%s)', fn.proname, v_nulls)
       else format('select * from public.%I(%s)', fn.proname, v_nulls)
     end;
-    perform public.aani_coverage_test_denied(v_sql, 'permission');
+    perform public.aani_coverage_test_probe(v_sql, 'authenticated', 'permission');
     v_checked := v_checked + 1;
   end loop;
   if v_checked = 0 then
