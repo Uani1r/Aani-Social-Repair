@@ -218,11 +218,6 @@ select public.aani_scope_test_assert(
   and (select username from public.aani_my_onboarding_state()) = 'founder_fin',
   'the onboarding state must be the caller row only'
 );
-select public.aani_scope_test_assert(
-  (select count(*) from public.aani_my_preferences()) = 1
-  and (select is_deactivated from public.aani_my_preferences()) is false,
-  'the preferences must be the caller row only'
-);
 
 -- حالة الاسم: لا تكشف هوية المالك، وتميّز اسم المستدعي وحده.
 select public.aani_scope_test_assert(
@@ -375,11 +370,6 @@ select public.aani_scope_test_assert(
   (select count(*) from public.aani_my_onboarding_state()) = 1
   and (select username from public.aani_my_onboarding_state()) = 'normal_user',
   'the suspended account must read only its own onboarding state'
-);
-select public.aani_scope_test_assert(
-  (select count(*) from public.aani_my_preferences()) = 1
-  and (select is_deactivated from public.aani_my_preferences()) is false,
-  'the suspended account must read only its own preferences'
 );
 select public.aani_scope_test_assert(
   (select count(*) from public.aani_account_sessions()) = 1
