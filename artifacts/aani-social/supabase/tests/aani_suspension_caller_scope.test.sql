@@ -415,9 +415,14 @@ select public.aani_scope_test_assert(
   public.aani_revoke_device_token(p_id => :'scope_fin_device'::uuid) = 0,
   'the suspended account must not revoke another account device'
 );
+-- النداء والقراءة في عبارتين منفصلتين: لا يُعتمد على ترتيب تقييم AND
+-- عندما يكون أحد الطرفين نداءً ذا أثر.
 select public.aani_scope_test_assert(
-  public.aani_deactivate_account() is true
-  and (select is_deactivated from public.profiles where id = auth.uid()),
+  public.aani_deactivate_account() is true,
+  'the suspended account must deactivate itself'
+);
+select public.aani_scope_test_assert(
+  (select is_deactivated from public.profiles where id = auth.uid()),
   'the suspended account must deactivate only itself'
 );
 select public.aani_scope_test_assert(
@@ -425,8 +430,11 @@ select public.aani_scope_test_assert(
   'the suspended account must not deactivate another account'
 );
 select public.aani_scope_test_assert(
-  public.aani_reactivate_account() is true
-  and (select is_deactivated from public.profiles where id = auth.uid()) is false,
+  public.aani_reactivate_account() is true,
+  'the suspended account must reactivate itself'
+);
+select public.aani_scope_test_assert(
+  (select is_deactivated from public.profiles where id = auth.uid()) is false,
   'the suspended account must reactivate only itself'
 );
 
