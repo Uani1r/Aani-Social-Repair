@@ -27,6 +27,10 @@ const SUSPENSION_ID = '50000000-0000-4000-8000-000000000001';
 const ADMIN_ID = 'a0000000-0000-4000-8000-000000000002';
 
 const mode = new URLSearchParams(window.location.search).get('state') ?? 'status';
+// ?slow=1 يجعل الرفع بطيئاً لاختبار حالة التحميل، و?rpc=error يجعل الخادم
+// يرفض الطلب لاختبار حالة الخطأ. لا يغيّر أي منهما منطق الشاشة الحقيقي.
+const slow = new URLSearchParams(window.location.search).get('slow') === '1';
+const rpcFailure = new URLSearchParams(window.location.search).get('rpc') === 'error';
 
 const uploads: string[] = [];
 const calls: Array<{ name: string; params: Record<string, unknown> }> = [];
@@ -38,6 +42,7 @@ const stubClient = {
   storage: {
     from: () => ({
       upload: async (path: string) => {
+        if (slow) await new Promise((resolve) => setTimeout(resolve, 600));
         uploads.push(path);
         return { data: { path }, error: null };
       },
@@ -49,6 +54,9 @@ const stubClient = {
   },
   rpc: async (name: string, params: Record<string, unknown>) => {
     calls.push({ name, params });
+    if (rpcFailure) {
+      return { data: null, error: { message: 'تعذّر تنفيذ الطلب: الحساب معطّل.' } };
+    }
     return {
       data: { ok: true, appeal_id: '60000000-0000-4000-8000-000000000001', status: 'new' },
       error: null,

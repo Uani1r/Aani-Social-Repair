@@ -2,21 +2,20 @@ import { Buffer } from 'node:buffer';
 
 import { expect, test, type Page } from '@playwright/test';
 
-// The harness runs the real SuspensionScreen with a custom Supabase client
-// injected: storage uploads and RPC calls are recorded in the page and answered
-// locally, so these tests prove the real screen path with no network.
+// The harness runs the real SuspensionScreen (real form, real validation, real
+// storage upload and RPC wrappers) with a custom Supabase client injected: the
+// page records what is uploaded and called and answers locally. Nothing reaches
+// Supabase. Pages, colours and sizes follow the approved visual reference.
 const PHONE_ID = 'a0000000-0000-4000-8000-000000000004';
 const screen = (page: Page) => page.locator('[data-testid="suspension-screen"]');
-const png = (name = 'photo.png') => ({
-  name,
+const png = () => ({
+  name: 'photo.png',
   mimeType: 'image/png',
   buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
 });
 
 const uploads = (page: Page) =>
-  page.evaluate(
-    () => (window as unknown as { __appealUploads?: string[] }).__appealUploads ?? [],
-  );
+  page.evaluate(() => (window as unknown as { __appealUploads?: string[] }).__appealUploads ?? []);
 const calls = (page: Page) =>
   page.evaluate(
     () =>
@@ -24,74 +23,90 @@ const calls = (page: Page) =>
         .__appealCalls ?? [],
   );
 
-test.describe('حساب معطّل — عرض الهاتف 390px', () => {
+async function fillValidAppeal(page: Page) {
+  await page.getByTestId('suspension-appeal-button').click();
+  await expect(screen(page)).toHaveAttribute('data-page', 'form');
+  await page.getByTestId('suspension-reason').fill('سبب اعتراض واضح على التعطيل');
+  await page.getByTestId('suspension-file-input').setInputFiles(png());
+  await expect(page.getByTestId('suspension-preview')).toBeVisible();
+}
+
+test.describe('الحساب المعطّل — iPhone 390px', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test('صفحة الحالة: الاسم والسبب الحقيقي وزر طلب المراجعة بلا مهلة وهمية', async ({ page }) => {
+  test('صفحة الحالة: الهوية والسبب الحقيقي وزر طلب المراجعة', async ({ page }) => {
     await page.goto('/suspension-appeal-test.html');
     await expect(screen(page)).toHaveAttribute('data-page', 'status');
     await expect(page.getByTestId('suspension-account-name')).toHaveText('المستخدم الرابع');
-    await expect(page.getByTestId('suspension-reason-text')).toHaveText('إساءة متكررة في النشر');
-    await expect(page.getByTestId('suspension-appeal-button')).toBeVisible();
+    await expect(page.getByTestId('suspension-account-handle')).toHaveText('@user4');
+    await expect(page.getByTestId('suspension-title')).toHaveText('تم تعليق حسابك');
+    await expect(page.getByTestId('suspension-reason')).toHaveText('إساءة متكررة في النشر');
+    await expect(page.getByTestId('suspension-appeal-button')).toHaveText('طلب مراجعة');
     await expect(page.getByTestId('suspension-signout')).toBeVisible();
 
-    const text = await screen(page).innerText();
-    // لا تُعرض مهلة مراجعة لم تُطبَّق فعلياً في النظام.
-    expect(text).not.toContain('30 يوماً');
-    expect(text).not.toContain('30 يوم');
-    expect(text).toContain('لم تُحذف');
+    // المهلة من قاعدة البيانات وحدها: لا تُعرض 30 يوماً بلا سياسة مطبقة.
+    const deadline = await page.getByTestId('suspension-deadline').innerText();
+    expect(deadline).not.toContain('30 يوم');
 
-    // لا تمرير أفقي على عرض الهاتف.
-    const fits = await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    );
+    // صورة الحساب بنمط المرجع: دائرية 100px بإطار أبيض على الهاتف.
+    const avatar = page.locator('.aani-susp__avatar');
+    const size = await avatar.evaluate((element) => window.getComputedStyle(element).width);
+    expect(size).toBe('100px');
+    const border = await avatar.evaluate((element) => window.getComputedStyle(element).borderTopWidth);
+    expect(border).toBe('3px');
+
+    const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     expect(fits).toBe(true);
   });
 
-  test('صفحة الطلب: النص والأخطاء والمرفق والمعاينة والإرسال الحقيقي', async ({ page }) => {
+  test('صفحة الطعن: النص والمرفق والأخطاء داخل الواجهة', async ({ page }) => {
     await page.goto('/suspension-appeal-test.html');
     await page.getByTestId('suspension-appeal-button').click();
     await expect(screen(page)).toHaveAttribute('data-page', 'form');
     await expect(page.getByTestId('suspension-back')).toBeVisible();
+    await expect(page.getByTestId('suspension-dropzone')).toContainText('اسحب الصورة هنا أو');
 
-    // نص أقل من 5 أحرف: الإرسال معطّل.
-    await page.getByTestId('suspension-reason').fill('أ ب ج');
-    await expect(page.getByTestId('suspension-submit')).toBeDisabled();
+    // بلا نص ولا مرفق: خطأان داخليان ولا طلب يُرسل.
+    await page.getByTestId('suspension-submit').click();
+    await expect(page.getByTestId('suspension-reason-error')).toContainText('5');
+    await expect(page.getByTestId('suspension-file-error')).toContainText('صورة');
+    expect(await uploads(page)).toHaveLength(0);
 
-    // ملف غير صورة: خطأ عربي ظاهر ولا معاينة.
+    // ملف غير صورة: رسالة الأنواع المسموحة.
     await page.getByTestId('suspension-file-input').setInputFiles({
       name: 'note.txt',
       mimeType: 'text/plain',
       buffer: Buffer.from('not an image'),
     });
-    await expect(page.getByTestId('suspension-error')).toContainText('PNG');
-    await expect(page.getByTestId('suspension-preview')).toHaveCount(0);
+    await expect(page.getByTestId('suspension-file-error')).toContainText('PNG');
 
-    // صورة أكبر من 10 ميجابايت: مرفوضة.
+    // أكبر من 10 ميجابايت: مرفوض.
     await page.getByTestId('suspension-file-input').setInputFiles({
       name: 'big.png',
       mimeType: 'image/png',
       buffer: Buffer.alloc(10 * 1024 * 1024 + 1),
     });
-    await expect(page.getByTestId('suspension-error')).toContainText('10');
+    await expect(page.getByTestId('suspension-file-error')).toContainText('10');
 
-    // صورة صالحة: معاينة، وإزالة، ثم رفع وإرسال فعلي إلى الخادم.
+    // صورة صالحة: معاينة ثم إزالة ثم استبدال.
     await page.getByTestId('suspension-file-input').setInputFiles(png());
     await expect(page.getByTestId('suspension-preview')).toBeVisible();
+    await expect(page.getByTestId('suspension-preview')).toContainText('photo.png');
     await page.getByTestId('suspension-remove-file').click();
     await expect(page.getByTestId('suspension-preview')).toHaveCount(0);
-    await page.getByTestId('suspension-file-input').setInputFiles(png('support.png'));
+    await page.getByTestId('suspension-file-input').setInputFiles(png());
 
     await page.getByTestId('suspension-reason').fill('سبب اعتراض واضح على التعطيل');
-    await expect(page.getByTestId('suspension-submit')).toBeEnabled();
-    await page.getByTestId('suspension-submit').click();
 
-    await expect(screen(page)).toHaveAttribute('data-page', 'pending');
+    // الإرسال: رفع إلى مجلد صاحب الجلسة ثم RPC الخادمي ثم صفحة قيد المراجعة.
+    await page.getByTestId('suspension-submit').click();
+    await expect(screen(page)).toHaveAttribute('data-page', 'pending', { timeout: 15_000 });
     await expect(page.getByTestId('suspension-pending')).toContainText('قيد المراجعة');
+    await expect(page.getByTestId('suspension-toast')).toHaveAttribute('data-visible', 'true');
+    await expect(page.getByTestId('suspension-toast')).toContainText('تم استلام طلب المراجعة');
 
     const paths = await uploads(page);
     expect(paths).toHaveLength(1);
-    // المسار: مجلد صاحب الجلسة وحده ثم اسم عشوائي بامتداد الصورة.
     expect(paths[0].startsWith(`${PHONE_ID}/`)).toBe(true);
     expect(paths[0]).toMatch(/\.png$/);
 
@@ -101,50 +116,103 @@ test.describe('حساب معطّل — عرض الهاتف 390px', () => {
       p_reason: 'سبب اعتراض واضح على التعطيل',
       p_attachment_path: paths[0],
     });
-    // العميل لا يحدّد التعطيل ولا صاحبه.
     expect(recorded[0].params).not.toHaveProperty('p_suspension_id');
     expect(recorded[0].params).not.toHaveProperty('p_user_id');
+  });
+
+  test('حالة التحميل أثناء الإرسال ثم النجاح', async ({ page }) => {
+    await page.goto('/suspension-appeal-test.html?slow=1');
+    await fillValidAppeal(page);
+    await page.getByTestId('suspension-submit').click();
+    await expect(page.getByTestId('suspension-submit')).toBeDisabled();
+    await expect(page.getByTestId('suspension-submit')).toHaveText('جارٍ الإرسال...');
+    await expect(screen(page)).toHaveAttribute('data-page', 'pending', { timeout: 15_000 });
+  });
+
+  test('حالة الخطأ: رفض الخادم يظهر بالعربية ويبقي الطلب مفتوحاً', async ({ page }) => {
+    await page.goto('/suspension-appeal-test.html?rpc=error');
+    await fillValidAppeal(page);
+    await page.getByTestId('suspension-submit').click();
+    await expect(page.getByTestId('suspension-server-error')).toContainText('تعذّر تنفيذ الطلب');
+    await expect(screen(page)).toHaveAttribute('data-page', 'form');
   });
 
   test('صفحة قيد المراجعة: الشارة والتاريخ ومنع طلب جديد', async ({ page }) => {
     await page.goto('/suspension-appeal-test.html?state=pending');
     await expect(screen(page)).toHaveAttribute('data-page', 'pending');
     await expect(page.getByTestId('suspension-pending')).toContainText('قيد المراجعة');
-    await expect(screen(page)).toContainText('استُلم طلبك');
-    await expect(screen(page)).toContainText('لا يمكن إرسال طلب جديد');
+    await expect(page.getByTestId('suspension-pending')).toContainText('تم استلام طلب المراجعة');
+    await expect(page.getByTestId('suspension-pending')).toContainText('لا يمكنك إرسال طلب مراجعة جديد');
+    await expect(page.getByTestId('suspension-pending-meta')).toBeVisible();
+
+    // النقطة النابضة كما في المرجع.
+    const animation = await page
+      .locator('.aani-susp__dot')
+      .evaluate((element) => window.getComputedStyle(element).animationName);
+    expect(animation).toBe('aani-susp-pulse');
+
+    // الحالة تبقى بعد Refresh (من الخادم لا من محلي).
+    await page.reload();
+    await expect(screen(page)).toHaveAttribute('data-page', 'pending');
   });
 
-  test('نتيجة الرفض: السبب المكتوب والتعطيل المستمر', async ({ page }) => {
+  test('نتيجة الرفض: سبب القرار الحقيقي واستمرار التعطيل', async ({ page }) => {
     await page.goto('/suspension-appeal-test.html?state=rejected');
     await expect(screen(page)).toHaveAttribute('data-page', 'result');
     await expect(page.getByTestId('suspension-result')).toHaveAttribute('data-status', 'rejected');
-    await expect(page.getByTestId('suspension-result')).toContainText('تم رفض طلب المراجعة');
+    await expect(page.getByTestId('suspension-result-title')).toHaveText('تم رفض طلب المراجعة');
     await expect(page.getByTestId('suspension-result-message')).toHaveText('مخالفة سياسة النشر');
+    await expect(page.getByTestId('suspension-result')).toContainText('يستمر تعطيل حسابك');
+    await expect(page.getByTestId('suspension-refresh')).toBeVisible();
   });
 
   test('نتيجة القبول: إعادة الحساب إلى حالته الطبيعية', async ({ page }) => {
     await page.goto('/suspension-appeal-test.html?state=accepted');
     await expect(screen(page)).toHaveAttribute('data-page', 'result');
     await expect(page.getByTestId('suspension-result')).toHaveAttribute('data-status', 'accepted');
-    await expect(page.getByTestId('suspension-result')).toContainText('تم قبول طلب المراجعة');
+    await expect(page.getByTestId('suspension-result-title')).toHaveText('تم قبول طلب المراجعة');
+    await expect(page.getByTestId('suspension-result')).toContainText('يُفتح التطبيق تلقائياً');
   });
 });
 
-test.describe('حساب معطّل — عرض سطح المكتب', () => {
+test.describe('الحساب المعطّل — سطح المكتب', () => {
   test.use({ viewport: { width: 1280, height: 900 } });
 
-  test('الصفحة تبقى بنفس الهوية البصرية ومتمركزة على الشاشة الكبيرة', async ({ page }) => {
+  test('نفس الهوية البصرية ومتمركزة على الشاشة الكبيرة', async ({ page }) => {
     await page.goto('/suspension-appeal-test.html');
     await expect(screen(page)).toBeVisible();
-    await expect(page.getByTestId('suspension-reason-text')).toHaveText('إساءة متكررة في النشر');
-
-    const panel = await page.locator('.aani-susp__panel').boundingBox();
-    expect(panel).not.toBeNull();
-    expect(panel!.width).toBeLessThanOrEqual(560);
 
     const background = await screen(page).evaluate(
       (element) => window.getComputedStyle(element).backgroundColor,
     );
     expect(background).toBe('rgb(0, 0, 0)');
+
+    // الصورة 118px بإطار أبيض 3px، والاسم 27px كما في المرجع.
+    const avatar = page.locator('.aani-susp__avatar');
+    expect(await avatar.evaluate((element) => window.getComputedStyle(element).width)).toBe('118px');
+    expect(
+      await avatar.evaluate((element) => window.getComputedStyle(element).borderTopWidth),
+    ).toBe('3px');
+    expect(
+      await page
+        .getByTestId('suspension-account-name')
+        .evaluate((element) => window.getComputedStyle(element).fontSize),
+    ).toBe('27px');
+
+    const view = await page.locator('.aani-susp__view').boundingBox();
+    expect(view).not.toBeNull();
+    expect(view!.width).toBeLessThanOrEqual(520);
+
+    // الزر الأبيض الدائري بنص أسود.
+    const button = page.getByTestId('suspension-appeal-button');
+    expect(await button.evaluate((element) => window.getComputedStyle(element).backgroundColor)).toBe(
+      'rgb(255, 255, 255)',
+    );
+    expect(await button.evaluate((element) => window.getComputedStyle(element).color)).toBe(
+      'rgb(0, 0, 0)',
+    );
+    expect(
+      await button.evaluate((element) => window.getComputedStyle(element).borderTopLeftRadius),
+    ).toBe('50px');
   });
 });

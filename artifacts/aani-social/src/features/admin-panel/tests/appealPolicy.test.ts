@@ -6,7 +6,6 @@ import {
   APPEAL_ATTACHMENT_BUCKET,
   APPEAL_ATTACHMENT_EXTENSIONS,
   APPEAL_MAX_ATTACHMENT_BYTES,
-  APPEAL_MESSAGES,
   appealReasonLength,
   buildAppealAttachmentPath,
   describeAppealResult,
@@ -20,6 +19,12 @@ const USER_B = 'a0000000-0000-0000-0000-000000000001';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const screen = read('../components/SuspensionScreen.tsx');
+const css = read('../components/SuspensionScreen.css');
+const identity = read('../components/suspension/SuspensionIdentity.tsx');
+const statusPage = read('../components/suspension/SuspensionStatusPage.tsx');
+const form = read('../components/suspension/SuspensionAppealForm.tsx');
+const pendingPage = read('../components/suspension/SuspensionPendingPage.tsx');
+const resultPage = read('../components/suspension/SuspensionResultPage.tsx');
 const app = read('../../../App.tsx');
 const hook = read('../hooks/useMySuspension.ts');
 const rpc = read('../services/rpc.ts');
@@ -96,21 +101,73 @@ test('نتيجة المراجعة: قبول يعيد التفعيل، ورفض �
   assert.equal(isOpenAppealStatus('rejected'), false);
 });
 
+// ——— المرجع البصري المعتمد ———
+test('الهوية البصرية من المرجع: أسود/أبيض، صورة 118px بإطار أبيض، وأزرار دائرية', () => {
+  assert.match(css, /background-color: #000000/);
+  assert.match(css, /width: 118px/);
+  assert.match(css, /border: 3px solid #ffffff/);
+  assert.match(css, /border-radius: 50px/);
+  assert.match(css, /border: 1\.5px dashed rgba\(255, 255, 255, 0\.35\)/);
+  assert.match(css, /@keyframes aani-susp-pulse/);
+  assert.match(css, /\.aani-susp__toast/);
+  assert.match(css, /max-width: 520px/);
+  assert.match(css, /max-width: 560px/);
+  assert.match(css, /@media \(max-width: 480px\)/);
+});
+
+test('نصوص المرجع: الحالة، طلب المراجعة، الرفع، وقيد المراجعة', () => {
+  assert.match(statusPage, /تم تعليق حسابك/);
+  assert.match(statusPage, /طلب مراجعة/);
+  assert.match(statusPage, /تسجيل الخروج/);
+  assert.match(statusPage, /شروط الاستخدام/);
+
+  assert.match(form, /طلب مراجعة القرار/);
+  assert.match(form, /اكتب تفاصيل اعتراضك هنا بوضوح/);
+  assert.match(form, /اسحب الصورة هنا أو/);
+  assert.match(form, /تصفّح الملفات/);
+  assert.match(form, /PNG أو JPG أو WEBP — حتى 10 ميجابايت/);
+  assert.match(form, /إلغاء/);
+  assert.match(form, /إرسال الطلب/);
+
+  assert.match(pendingPage, /قيد المراجعة/);
+  assert.match(pendingPage, /تم استلام طلب المراجعة/);
+  assert.match(pendingPage, /لا يمكنك إرسال طلب مراجعة جديد حتى يتم البت في الطلب الحالي/);
+});
+
+test('لا بيانات تجريبية من المرجع: لا صورة pravatar ولا اسم وهمي ولا رابط خارجي', () => {
+  for (const source of [screen, identity, statusPage, form, pendingPage, resultPage]) {
+    assert.doesNotMatch(source, /pravatar/);
+    assert.doesNotMatch(source, /أحمد محمد/);
+    assert.doesNotMatch(source, /ahmed_m/);
+    assert.doesNotMatch(source, /https?:\/\//);
+  }
+  // الصورة الحقيقية للجلسة تمر عبر useMediaUrl، والاسم من profile.
+  assert.match(identity, /useMediaUrl\(profile\?\.avatar_url\)/);
+  assert.match(identity, /profile\?\.full_name/);
+});
+
+test('واجهة النتيجة: القبول يعيد التطبيق والرفض يعرض السبب ويُبقي التعطيل', () => {
+  assert.match(resultPage, /data-status=\{appeal\?\.status/);
+  assert.match(resultPage, /review_note|result\.message/);
+  assert.match(resultPage, /مرفوض/);
+  assert.match(resultPage, /يستمر تعطيل حسابك/);
+  assert.match(resultPage, /onRefresh/);
+  assert.match(resultPage, /yُرفع بقرار مستقل|يُرفع بقرار مستقل/);
+});
+
 // ——— الشاشة: رفع فعلي وطلب خادمي، بلا مؤقت ولا حالة محلية ———
-test('شاشة التعطيل: ترفع المرفق وتقدّم الطعن عبر الخادم بلا setTimeout', () => {
+test('شاشة التعطيل: ترفع المرفق وتقدّم الطعن عبر الخادم بلا مؤقت', () => {
   assert.match(screen, /uploadAppealAttachment\(userId, file\)/);
   assert.match(screen, /submitAppeal\(\{ reason: reason\.trim\(\), attachmentPath: upload\.path \}\)/);
-  assert.match(screen, /validateAppealReason/);
-  assert.match(screen, /validateAppealAttachment/);
-  // لا مؤقت يُحاكي الإرسال، ولا حالة محلية مرجعية بدل قراءة الخادم.
-  assert.doesNotMatch(screen, /setTimeout\(/);
-  assert.doesNotMatch(screen, /appealSubmitted\s*[=:]/);
-  // منع الإرسال المكرر عبر قفل مرجعي لا عبر حالة الواجهة وحدها.
   assert.match(screen, /if \(inFlight\.current\) return/);
-  // ثلاث صفحات بانتقال واحد، والنتيجة تُقرأ من الخادم.
   assert.match(screen, /page === 'pending'/);
   assert.match(screen, /page === 'result'/);
   assert.match(screen, /describeAppealResult\(appeal\?\.status/);
+  assert.doesNotMatch(screen, /setTimeout\(/);
+  assert.doesNotMatch(screen, /appealSubmitted\s*[=:]/);
+
+  assert.match(form, /appealReasonLength/);
+  assert.match(form, /validateAppealAttachment/);
 });
 
 test('جلسة التطبيق تُعيد التحقق دورياً وعند العودة للمقدمة والاتصال', () => {
@@ -119,7 +176,6 @@ test('جلسة التطبيق تُعيد التحقق دورياً وعند ال
   assert.match(hook, /addEventListener\('online'/);
   assert.match(hook, /addEventListener\('visibilitychange'/);
   assert.match(hook, /addEventListener\('pageshow'/);
-  // التحقق الصامت لا يُعيد شاشة الانتظار كل 20 ثانية.
   assert.match(hook, /const request = \{ userId, generation: generationRef\.current \}/);
   assert.match(hook, /refresh,/);
 });
@@ -134,12 +190,10 @@ test('الرفع إلى bucket خاص ورابط موقّع قصير الصلا�
   assert.match(attachments, /from\(APPEAL_ATTACHMENT_BUCKET\)/);
   assert.match(attachments, /upsert: false/);
   assert.match(attachments, /createSignedUrl\(path, APPEAL_SIGNED_URL_SECONDS\)/);
-  // لا مفتاح خدمة في الواجهة.
   assert.doesNotMatch(attachments, /service_role|SERVICE_ROLE/);
 });
 
 test('العميل لا يحدّد الطعن ولا نتيجته: النص والمرفق فقط', () => {
-  // تُقرأ دالة تقديم الطعن وحدها: p_suspension_id يبقى في إعادة التفعيل الإدارية.
   const start = rpc.indexOf('export function submitAppeal');
   const bodyEnd = start >= 0 ? rpc.indexOf('\n}\n', rpc.indexOf('p_attachment_path', start)) : -1;
   const submit = start >= 0 && bodyEnd > start ? rpc.slice(start, bodyEnd + 3) : '';
