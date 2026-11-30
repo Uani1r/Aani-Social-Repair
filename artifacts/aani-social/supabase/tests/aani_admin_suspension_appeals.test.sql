@@ -87,22 +87,34 @@ begin
 end
 $$;
 
-create or replace function public.aani_test_expect_guard(p_state text)
+create or replace function public.aani_test_expect_write(p_state text)
 returns void
 language plpgsql
 as $$
 begin
   begin
-    perform public.aani_guard_not_suspended();
+    insert into public.aani_test_guarded (note) values ('محاولة كتابة');
   exception when others then
     if sqlstate <> p_state then
-      raise exception 'ASSERT: guard expected %, got % (%)', p_state, sqlstate, sqlerrm;
+      raise exception 'ASSERT: write expected %, got % (%)', p_state, sqlstate, sqlerrm;
     end if;
     return;
   end;
-  raise exception 'ASSERT: guard passed but % was expected', p_state;
+  raise exception 'ASSERT: write passed but % was expected', p_state;
 end
 $$;
+
+-- جدول اختباري يحمل المشغّل نفسه الذي تحمله جداول المحتوى، فالاختبار يقيس
+-- الفرض الحقيقي (BEFORE ROW + security definer) لا نداءً مباشراً للدالة.
+create table if not exists public.aani_test_guarded (
+  id integer primary key default 1,
+  note text
+);
+drop trigger if exists aani_test_guarded_all on public.aani_test_guarded;
+create trigger aani_test_guarded_all
+  before insert or update or delete on public.aani_test_guarded
+  for each row execute function public.aani_guard_not_suspended();
+grant select, insert, update, delete on public.aani_test_guarded to authenticated;
 
 -- 1) الواجهات والقيود: الجديدة موجودة، والقديمة أُزيلت، والصلاحيات كما هي.
 do $$
@@ -222,8 +234,12 @@ select public.aani_test_assert(
   'the appeal attachment path must be stored'
 );
 
--- الكتابة الاجتماعية محجوبة على الحساب المعطّل (fail-closed).
-select public.aani_test_expect_guard('42501');
+-- الكتابة الاجتماعية محجوبة على الحساب المعطّل (fail-closed) عبر المشغّل.
+select public.aani_test_assert(
+  exists (select 1 from pg_trigger where tgfoid = 'public.aani_guard_not_suspended'::regproc),
+  'the suspend guard triggers must exist on the content tables'
+);
+select public.aani_test_expect_write('42501');
 
 -- 6) قرار المراجعة: الرفض بلا سبب مرفوض، والقرار مكرر ممنوع، والرفض يبقي التعطيل.
 reset role;
@@ -312,7 +328,7 @@ select public.aani_test_assert(
   'the accepted decision must reach the user'
 );
 -- الكتابة لم تعد محجوبة.
-select public.aani_guard_not_suspended();
+insert into public.aani_test_guarded (note) values ('كتابة بعد إعادة التفعيل');
 
 -- 10) التعطيل المؤقت المنتهي: لا يُعرض فعّالاً في اللوحة ولا يمنع المستخدم.
 reset role;
