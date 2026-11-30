@@ -399,48 +399,13 @@ select public.aani_guard_test_expect_denied('select public.aani_guard_test_table
 select public.aani_guard_test_expect_suspended('select public.aani_guard_test_feed()');
 
 -- =====================================================================
--- 7) دوال aani_admin_*: محمية بفحص صلاحية خادمي لكل دالة قراءة
+-- 7) دوال aani_admin_*: الرفض سلوكي لا نصي
 -- =====================================================================
-reset role;
-
-do $$
-declare
-  v_unprotected text;
-begin
-  select string_agg(
-    proc.proname || '(' || pg_catalog.oidvectortypes(proc.proargtypes) || ')', ', '
-  )
-  into v_unprotected
-  from pg_proc as proc
-  join pg_namespace as namespace on namespace.oid = proc.pronamespace
-  where namespace.nspname = 'public'
-    and proc.prokind = 'f'
-    and proc.prosecdef
-    and proc.proname like 'aani\_admin\_%'
-    and has_function_privilege('authenticated', proc.oid, 'EXECUTE')
-    -- كل دالة إدارية تقرأ بيانات الحسابات/المجتمع تفحص الصلاحية خادمياً.
-    and not (
-      proc.prosrc like '%_aani_admin_require%'
-      or proc.prosrc like '%aani_admin_has_permission%'
-      or proc.prosrc like '%_aani_admin_capability%'
-      or proc.prosrc like '%aani_is_admin%'
-      or proc.prosrc like '%aani_has_permission%'
-      -- تفويض إلى دالة داخلية تفحص الصلاحية (verify/unverify ← set_verification).
-      or proc.prosrc like '%_aani_admin_set_verification%'
-    )
-    -- استثناءات الهوية والطعن (لا تقرأ بيانات مجتمع ولا تحتاج فحص صلاحية).
-    and proc.proname <> all (array[
-      'aani_admin_my_suspension',
-      'aani_admin_submit_appeal',
-      'aani_admin_appeal_attachments'
-    ]);
-  if v_unprotected is not null then
-    raise exception 'ASSERT: admin functions without a server permission check: %', v_unprotected;
-  end if;
-end
-$$;
-
--- المستخدم الطبيعي (غير إداري) لا يقرأ قائمة الحسابات الإدارية.
+-- لا يُفحص نص الدالة (prosrc) هنا: وجود اسم دالة صلاحية داخل النص ليس دليلاً
+-- على فحص فعلي. الإثبات السلوكي الكامل (نداء كل دالة إدارية قابلة للاستدعاء
+-- بحساب عادي + نجاح التفويض بحساب مسؤول) في
+-- aani_suspension_definer_coverage.test.sql بعد 20271208000000، لأن هذا
+-- الاختبار يعمل قبل ذلك الترحيل. هنا نُبقي النداءات الصريحة على مسارات القراءة.
 reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'fin', false);
