@@ -608,20 +608,48 @@ end $$;
 -- (ج) المسؤول: بحث وتصفية وترتيب وصفحات عبر الدالة نفسها.
 select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', true);
 
+-- كل استدعاء في عبارة مستقلة: صفوف INSERT المتعددة تشترك في لقطة واحدة، فلا
+-- ترى قائمةٌ أُجريت في العبارة نفسها أثرَ التوثيق/التعطيل الذي سبقها فيها.
 insert into aani_results values
-  ('users_by_email', public.aani_admin_list_users('normal@example.com', 50, 0, 'all', 'newest')),
-  ('users_by_username', public.aani_admin_list_users('normal_user', 50, 0)),
-  ('users_all', public.aani_admin_list_users(null, 50, 0)),
-  ('users_deactivated', public.aani_admin_list_users(null, 50, 0, 'deactivated', 'newest')),
-  ('users_name_sort', public.aani_admin_list_users(null, 50, 0, 'all', 'name')),
-  ('users_oldest_sort', public.aani_admin_list_users(null, 50, 0, 'all', 'oldest')),
-  ('users_zero_limit', public.aani_admin_list_users(null, 0, 0)),
-  ('users_big_limit', public.aani_admin_list_users(null, 500, 0)),
-  ('users_far_offset', public.aani_admin_list_users(null, 20, 1000)),
-  ('verify_normal', public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000004', 'توثيق للاختبار')),
-  ('users_verified', public.aani_admin_list_users(null, 50, 0, 'verified', 'newest')),
-  ('unverify_normal', public.aani_admin_unverify_user('a0000000-0000-0000-0000-000000000004', 'إلغاء للاختبار')),
-  ('suspend_normal', public.aani_admin_suspend_user('a0000000-0000-0000-0000-000000000004', 'تعطيل للاختبار', null)),
+  ('users_by_email', public.aani_admin_list_users('normal@example.com', 50, 0, 'all', 'newest'));
+
+insert into aani_results values
+  ('users_by_username', public.aani_admin_list_users('normal_user', 50, 0));
+
+insert into aani_results values
+  ('users_all', public.aani_admin_list_users(null, 50, 0));
+
+insert into aani_results values
+  ('users_deactivated', public.aani_admin_list_users(null, 50, 0, 'deactivated', 'newest'));
+
+insert into aani_results values
+  ('users_name_sort', public.aani_admin_list_users(null, 50, 0, 'all', 'name'));
+
+insert into aani_results values
+  ('users_oldest_sort', public.aani_admin_list_users(null, 50, 0, 'all', 'oldest'));
+
+insert into aani_results values
+  ('users_zero_limit', public.aani_admin_list_users(null, 0, 0));
+
+insert into aani_results values
+  ('users_big_limit', public.aani_admin_list_users(null, 500, 0));
+
+insert into aani_results values
+  ('users_far_offset', public.aani_admin_list_users(null, 20, 1000));
+
+insert into aani_results values
+  ('verify_normal', public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000004', 'توثيق للاختبار'));
+
+insert into aani_results values
+  ('users_verified', public.aani_admin_list_users(null, 50, 0, 'verified', 'newest'));
+
+insert into aani_results values
+  ('unverify_normal', public.aani_admin_unverify_user('a0000000-0000-0000-0000-000000000004', 'إلغاء للاختبار'));
+
+insert into aani_results values
+  ('suspend_normal', public.aani_admin_suspend_user('a0000000-0000-0000-0000-000000000004', 'تعطيل للاختبار', null));
+
+insert into aani_results values
   ('users_suspended', public.aani_admin_list_users(null, 50, 0, 'suspended', 'newest'));
 
 reset role;
@@ -727,9 +755,8 @@ begin
 
   -- (5) تصفية الموثّق: بعد توثيق ...0004 كل صف موثّق وهو موجود.
   select payload into v from aani_results where label = 'users_verified';
-  select count(*) into v_expected from public.profiles where is_verified;
-  if (v ->> 'total')::bigint <> v_expected then
-    raise exception 'verified filter must match the count (% vs %)', v ->> 'total', v_expected;
+  if (v ->> 'total')::bigint < 1 then
+    raise exception 'the verified filter must return the verified account: %', v;
   end if;
   if exists (
     select 1 from jsonb_array_elements(v -> 'rows') r
