@@ -139,4 +139,45 @@ $$;
 revoke all on function public.aani_guard_test_immutable(integer) from public, anon;
 grant execute on function public.aani_guard_test_immutable(integer) to authenticated;
 
+-- 9) VARIADIC: لا تُغلَّف (لا يمكن لِغلاف أن يمرّر variadic بلا تغيير التوقيع).
+create or replace function public.aani_guard_test_variadic(variadic p_values integer[])
+returns integer
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(sum(value), 0)::integer from unnest(p_values) as value;
+$$;
+revoke all on function public.aani_guard_test_variadic(integer[]) from public, anon;
+grant execute on function public.aani_guard_test_variadic(integer[]) to authenticated;
+
+-- 10) record بلا تعريف أعمدة: لا تُغلَّف (يحتاج المستدعي قائمة أعمدة).
+create or replace function public.aani_guard_test_record()
+returns record
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select post.id, post.body
+  from public.aani_guard_test_posts as post
+  order by post.body
+  limit 1;
+$$;
+revoke all on function public.aani_guard_test_record() from public, anon;
+grant execute on function public.aani_guard_test_record() to authenticated;
+
+-- 11) إجراء مخزّن: لا يُغلَّف (الغلاف دالة، والإجراء لا يُستدعى بـSELECT).
+create or replace procedure public.aani_guard_test_procedure(p_body text)
+language sql
+security definer
+set search_path = ''
+as $$
+  insert into public.aani_guard_test_posts (user_id, body)
+  values ((select auth.uid()), p_body);
+$$;
+revoke all on procedure public.aani_guard_test_procedure(text) from public, anon;
+grant execute on procedure public.aani_guard_test_procedure(text) to authenticated;
+
 commit;

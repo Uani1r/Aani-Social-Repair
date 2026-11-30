@@ -82,12 +82,16 @@ begin
     return;
   end if;
 
-  -- دالة مشغّل/نوع لا يُستدعى كدالة: PostgreSQL يرفض التحليل نفسه (42804)
-  -- قبل فحص الصلاحية، فلا تُنفَّذ ولا تُقرأ. صلاحية EXECUTE تُثبت هيكلياً
-  -- في حلقة هذا القسم عبر has_function_privilege.
+  -- دالة مشغّل/نوع لا يُستدعى كدالة: PostgreSQL يرفض التحليل نفسه (42804 أو
+  -- 42601) قبل فحص الصلاحية، فلا تُنفَّذ ولا تُقرأ. صلاحية EXECUTE تُثبت
+  -- هيكلياً في حلقة هذا القسم عبر has_function_privilege.
   if p_mode = 'trigger' then
     if v_state = '42804'
        and position('unsupported return type' in lower(v_message)) > 0 then
+      return;
+    end if;
+    if v_state = '42601'
+       and position('column definition list' in lower(v_message)) > 0 then
       return;
     end if;
     raise exception 'ASSERT: expected PostgreSQL to refuse the trigger function, got % (%) for %',
@@ -660,7 +664,8 @@ begin
     if fn.prorettype in (
       'pg_catalog.trigger'::regtype,
       'pg_catalog.internal'::regtype,
-      'pg_catalog.cstring'::regtype
+      'pg_catalog.cstring'::regtype,
+      'pg_catalog.record'::regtype
     ) then
       -- لا يمكن استدعاؤها كدالة أصلاً: يثبت الاختبار سحب EXECUTE هيكلياً
       -- وأن PostgreSQL يرفض استدعاءها (42804) قبل أي تنفيذ.

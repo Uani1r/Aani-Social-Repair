@@ -478,7 +478,8 @@ begin
     where reason <> 'used by RLS policy'
       and function_name not in (
         'aani_guard_test_table_default',
-        'aani_guard_test_immutable'
+        'aani_guard_test_immutable',
+        'aani_guard_test_record'
       )
   ) then
     raise exception 'ASSERT: unexpected function in the unguarded list';

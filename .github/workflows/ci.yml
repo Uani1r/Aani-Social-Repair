@@ -1617,6 +1617,94 @@ jobs:
       - name: Run the suspension definer coverage SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_definer_coverage.test.sql
 
+      # فشل آمن: دالة قراءة مجتمع SECURITY DEFINER قابلة للاستدعاء أُنشئت بعد
+      # التصنيف. إعادة تطبيق الترحيل يجب أن ترفضها وتتراجع، لا أن تمرّ.
+      - name: Prove the coverage migration aborts on an unclassified function
+        run: |
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_coverage_unclassified_fixture.sql
+          if psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271208000000_aani_suspension_definer_coverage.sql > /tmp/aani_coverage_fail.log 2>&1; then
+            echo "::error::the coverage migration must refuse an unclassified client-callable function"
+            exit 1
+          fi
+          if ! grep -q 'unguarded client-callable SECURITY DEFINER function' /tmp/aani_coverage_fail.log; then
+            echo "::error::the coverage migration failed for another reason"
+            cat /tmp/aani_coverage_fail.log
+            exit 1
+          fi
+          psql -v ON_ERROR_STOP=1 -c 'drop function public.aani_coverage_test_new_read()'
+
+  # دوال النطاق الشخصي المستثناة من غلاف التعطيل: تُنشأ بترحيلاتها الحقيقية
+  # (جلسات/تعطيل، أجهزة، تسجيل وأسماء) مع التعطيل والطعون، ثم تُثبت الاختبارات
+  # أن كل دالة تخصّ صاحبها وحده، وأن الحساب المعطّل لا يتجاوز شاشة التعطيل بها.
+  # الدالتان aani_public_profile وaani_my_preferences لا تُنشأان هنا: ترحيلهما
+  # 20270206000000 يشترط مخطط الإنتاج الكامل ومنح service_role الدقيقة.
+  caller-scope-sql:
+    name: Caller-scoped definer functions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_scope_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_scope_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the caller-scope schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_caller_scope_schema.sql
+
+      - name: Apply the account settings migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270308000000_account_settings_sessions_deactivation.sql
+
+      - name: Apply the device tokens migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270312000000_device_tokens.sql
+
+      - name: Apply the onboarding and username registry migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270314000000_profile_onboarding_and_username_registry.sql
+
+      - name: Apply the admin RBAC migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+
+      - name: Apply the admin actions and suspension migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      - name: Apply the suspension appeals migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271206000000_aani_admin_suspension_appeals_complete.sql
+
+      - name: Apply the suspension definer guard migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271207000000_aani_suspension_definer_read_guard.sql
+
+      - name: Apply the suspension definer coverage migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271208000000_aani_suspension_definer_coverage.sql
+
+      - name: Run the caller-scope SQL tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_caller_scope.test.sql
+
   # لوحة الإدارة الجديدة (ثمانية أقسام): يُبنى مخطط اختباري مطابق للأعمدة
   # المستخدمة (auth.users، profiles، posts، stories، reports، story_reports،
   # device_tokens، notification_outbox)، ثم تُطبَّق الترحيلات 20271201000000
