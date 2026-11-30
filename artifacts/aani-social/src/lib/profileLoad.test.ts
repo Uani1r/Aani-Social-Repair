@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { mergeLoadedProfile } from './profileLoad';
+import { applyLoadedVerification, mergeLoadedProfile } from './profileLoad';
 
 // اختبار رجعي: الشارة المقروءة من `fetchProfileVerification` تُضاف إلى صف الملف
 // (`profileRow`)، ويجب أن تصل إلى حالة الملف بعد الدمج مع الحقول الشرطية
@@ -55,4 +55,84 @@ test('الخطاف يطبّق profileRow (بعد إضافة الشارة) ويح
   // معالجة خطأ قراءة التوثيق كما هي: تحذير بلا شارة، بلا تحويل الخطأ إلى نجاح.
   assert.match(source, /verifiedFlag === null/);
   assert.match(source, /console\.warn\('\[session\] تعذّر التحقق من حالة توثيق الحساب/);
+});
+
+
+// صفحة الملف: الشارة تظهر بعد التحميل الأول، ولا تسقط عند اكتمال تحميل بيانات
+// الصفحة ولا عند تحديثها، ولا يحوّل خطأ قراءة التوثيق إلى false، والحسابات
+// غير الموثقة تبقى بلا شارة.
+
+test('الشارة تظهر بعد التحميل الأول وتبقى بعد تحميل بيانات الصفحة وتحديثها', () => {
+  // الصف المقروء لا يحمل is_verified (PUBLIC_PROFILE_COLUMNS تستثنيه).
+  const row = { id: 'u1', username: 'a' };
+
+  const firstLoad = applyLoadedVerification(
+    mergeLoadedProfile(row, { city: 'بغداد' }, null),
+    true,
+    null,
+  );
+  assert.equal(firstLoad!.is_verified, true, 'الشارة تظهر بعد التحميل الأول');
+
+  // اكتمال تحميل بيانات الصفحة (تفضيلات + حقول مشروطة) لا يُسقطها.
+  const pageLoaded = applyLoadedVerification(
+    mergeLoadedProfile(row, { city: 'بغداد' }, { font_preference: 'cairo' }),
+    true,
+    firstLoad!.is_verified,
+  );
+  assert.equal(pageLoaded!.is_verified, true, 'الشارة تبقى بعد اكتمال تحميل الصفحة');
+  assert.equal((pageLoaded as Record<string, unknown>).font_preference, 'cairo');
+
+  // تحديث بيانات الملف (قراءة أخرى للصف نفسه) لا يُسقطها.
+  const refreshed = applyLoadedVerification(
+    mergeLoadedProfile(row, { city: 'البصرة' }, null),
+    true,
+    pageLoaded!.is_verified,
+  );
+  assert.equal(refreshed!.is_verified, true, 'الشارة تبقى بعد تحديث بيانات الملف');
+  assert.equal((refreshed as Record<string, unknown>).city, 'البصرة');
+});
+
+test('خطأ قراءة التوثيق (null) لا يُسقط الشارة ولا يخترع قيمة', () => {
+  const row = { id: 'u1', username: 'a' };
+
+  const failedRead = applyLoadedVerification(mergeLoadedProfile(row, null, null), null, true);
+  assert.equal(failedRead!.is_verified, true, 'خطأ القراءة يحتفظ بآخر قيمة معروفة');
+
+  const unknown = applyLoadedVerification(mergeLoadedProfile(row, null, null), null, null);
+  assert.equal(unknown!.is_verified, undefined, 'بلا قيمة معروفة لا تتحول إلى false');
+});
+
+test('الحسابات غير الموثقة تبقى بلا شارة', () => {
+  const row = { id: 'u2', username: 'b' };
+
+  assert.equal(applyLoadedVerification(mergeLoadedProfile(row), false, null)!.is_verified, false);
+  assert.equal(
+    applyLoadedVerification(mergeLoadedProfile(row), null, false)!.is_verified,
+    false,
+    'خطأ القراءة لا يغيّر false المعروفة إلى true',
+  );
+  assert.equal(applyLoadedVerification(null, true), null);
+});
+
+test('صفحة الملف تقرأ التوثيق منفصلاً وتطبّقه على الملف المدموج', () => {
+  const source = readFileSync(new URL('../pages/ProfilePage.tsx', import.meta.url), 'utf8');
+
+  // القراءة منفصلة بالتوازي مع الحقول الشرطية، ولصاحب الحساب ولغيره.
+  assert.match(source, /fetchProfileVerification\(activeUserId\)/);
+  // المسار القديم (`setPerson({...prof})` بلا حالة توثيق) أُزيل.
+  assert.doesNotMatch(source, /setPerson\(\{\s*\.\.\.\(prof as Profile\)/);
+  assert.match(source, /mergeLoadedProfile\(prof, conditionalFields, preferences\)/);
+  assert.doesNotMatch(source, /own \?[^\n]*fetchProfileVerification/);
+
+  // التطبيق يبدأ من الصف المدموج ثم يمرّر آخر قيمة معروفة عند فشل القراءة.
+  assert.match(source, /if \(verifiedFlag !== null\) lastVerifiedRef\.current = verifiedFlag/);
+  assert.match(source, /setPerson\(applyLoadedVerification\(/);
+  assert.match(source, /lastVerifiedRef\.current/);
+  assert.doesNotMatch(source, /is_verified: false\b/);
+
+  // أعمدة القراءة العامة لم تتغيّر: is_verified يبقى خارج PUBLIC_PROFILE_COLUMNS.
+  const fields = readFileSync(new URL('./profileFields.ts', import.meta.url), 'utf8');
+  const publicColumns = /export const PUBLIC_PROFILE_COLUMNS = \[([\s\S]*?)\]\.join/.exec(fields)?.[1] ?? '';
+  assert.ok(publicColumns.length > 0, 'قائمة الأعمدة العامة موجودة');
+  assert.doesNotMatch(publicColumns, /is_verified/);
 });

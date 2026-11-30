@@ -32,7 +32,10 @@ import { useSeenStoryIds } from '@/lib/seenStories';
 import { uploadMedia } from '@/lib/storyUpload';
 import ProfileHighlightsManager, { ProfileHighlightViewer, type ProfileHighlight, type ProfileHighlightCollection, type ProfileHighlightCollectionSummary } from '@/components/ProfileHighlightsManager';
 import { cleanUsername, displayName, getPostCoverUrl, getPostDestination, normalizePostMetadata, type Post, type Profile } from '@/lib/types';
-import { fetchConditionalProfileFields, fetchMyPreferences, PUBLIC_PROFILE_COLUMNS, type PublicProfileRow } from '@/lib/profileFields';
+import { fetchConditionalProfileFields, fetchMyPreferences, fetchProfileVerification, PUBLIC_PROFILE_COLUMNS, type PublicProfileRow } from '@/lib/profileFields';
+// حالة التوثيق لا تأتي مع PUBLIC_PROFILE_COLUMNS: تُطبَّق هنا بعد الدمج،
+// وتبقى آخر قيمة معروفة إذا فشلت القراءة.
+import { applyLoadedVerification, mergeLoadedProfile } from '@/lib/profileLoad';
 import {
   accountAuthErrorMessage,
   DEFAULT_PHONE_COUNTRY_CODE,
@@ -492,6 +495,11 @@ export default function ProfilePage({
   const seenStoryIds = useSeenStoryIds(currentUserId);
 
   const [person, setPerson] = useState<Profile | null>(own ? profile : null);
+  // آخر حالة توثيق معروفة: تبقى إذا فشلت قراءة لاحقة، فلا تُسقط الشارة
+  // ولا تتحول إلى false. تُهيّأ من ملف الجلسة إن حملها.
+  const lastVerifiedRef = useRef<boolean | null>(
+    typeof profile?.is_verified === 'boolean' ? profile.is_verified : null,
+  );
   const [followers, setFollowers] = useState(0);
   const [following, setFollowing] = useState(0);
   const [isFollowing, setIsFollowing] = useState(false);
@@ -839,8 +847,22 @@ export default function ProfilePage({
   const authProviderBadgeLabel = providerBadgeLabel(authProvider);
 
   useEffect(() => {
-    if (own && profile) setPerson(profile);
+    if (!own || !profile) return;
+    // ملف الجلسة قد لا يحمل is_verified (يُقرأ منفصلاً بعد التحميل): تبقى
+    // القيمة المعروفة في الصفحة بدل إسقاط الشارة عند تحديث الملف.
+    setPerson(prev => {
+      if (typeof profile.is_verified === 'boolean') return profile;
+      if (prev && prev.id === profile.id && typeof prev.is_verified === 'boolean') {
+        return { ...profile, is_verified: prev.is_verified };
+      }
+      return profile;
+    });
   }, [own, profile]);
+
+  // تتبّع آخر قيمة توثيق معروفة في الحالة، لتُبقى عند فشل قراءة لاحقة.
+  useEffect(() => {
+    if (typeof person?.is_verified === 'boolean') lastVerifiedRef.current = person.is_verified;
+  }, [person?.is_verified]);
 
   useEffect(() => {
     let active = true;
@@ -1265,16 +1287,24 @@ export default function ProfilePage({
       if (prof) {
         // أعمدة التفضيلات الشخصية لم تعد ممنوحة للقراءة عبر REST، فتُقرأ
         // لصاحب الملف نفسه عبر aani_my_preferences (ترحيل 20270206000000).
-        const preferences = own ? await fetchMyPreferences() : null;
         // city/location/birth_date مشروطة بأعلام الظهور: تُقرأ عبر الدالة
         // المصرّح بها التي تُعيدها فارغة إن اختار صاحب الحساب إخفاءها.
-        const conditionalFields = await fetchConditionalProfileFields(activeUserId);
+        // حالة التوثيق تُقرأ منفصلة وبالتوازي: PUBLIC_PROFILE_COLUMNS تستثني
+        // is_verified، وsetPerson يستبدل الحالة كلها فيُسقط الشارة المحمّلة.
+        // القراءة بـ activeUserId وحده، فتعمل لصاحب الحساب ولغيره.
+        const [preferences, conditionalFields, verifiedFlag] = await Promise.all([
+          own ? fetchMyPreferences() : Promise.resolve(null),
+          fetchConditionalProfileFields(activeUserId),
+          fetchProfileVerification(activeUserId),
+        ]);
         if (!active) return;
-        setPerson({
-          ...(prof as Profile),
-          ...(conditionalFields || {}),
-          ...(preferences || {}),
-        } as Profile);
+        // قراءة ناجحة تُحدّث آخر قيمة معروفة، وقراءة فاشلة (null) تُبقيها.
+        if (verifiedFlag !== null) lastVerifiedRef.current = verifiedFlag;
+        setPerson(applyLoadedVerification(
+          mergeLoadedProfile(prof, conditionalFields, preferences),
+          verifiedFlag,
+          lastVerifiedRef.current,
+        ));
       }
       setFollowers(fCount || 0);
       setFollowing(fingCount || 0);
