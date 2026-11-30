@@ -283,3 +283,253 @@ select public.aani_guard_test_assert(
 
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
+
+
+-- =====================================================================
+-- 6) النسخة الداخلية نفسها غير قابلة للاستدعاء من أي عميل
+-- =====================================================================
+-- إعادة التسمية تحفظ الصلاحيات القديمة، فتُسحب من PUBLIC وanon وauthenticated
+-- بعد التغليف. هذا القسم يثبت الرفض بسبب الصلاحيات، لا بسبب حارس الغلاف.
+create or replace function public.aani_guard_test_expect_denied(p_sql text)
+returns void
+language plpgsql
+as $$
+begin
+  begin
+    execute p_sql;
+  exception when others then
+    if sqlstate <> '42501' then
+      raise exception 'ASSERT: expected permission denied (42501), got % (%) for %', sqlstate, sqlerrm, p_sql;
+    end if;
+    if position('permission denied' in lower(sqlerrm)) = 0 then
+      raise exception 'ASSERT: expected a permission error, got another 42501: % (%)', sqlerrm, p_sql;
+    end if;
+    return;
+  end;
+  raise exception 'ASSERT: the internal function was callable: %', p_sql;
+end
+$$;
+
+create or replace function public.aani_guard_test_expect_suspended(p_sql text)
+returns void
+language plpgsql
+as $$
+begin
+  begin
+    execute p_sql;
+  exception when others then
+    if sqlstate <> '42501' or sqlerrm <> 'account suspended' then
+      raise exception 'ASSERT: expected the guard refusal, got % (%) for %', sqlstate, sqlerrm, p_sql;
+    end if;
+    return;
+  end;
+  raise exception 'ASSERT: expected the guard refusal but the call passed: %', p_sql;
+end
+$$;
+
+do $$
+begin
+  -- ACL النسخ الداخلية: لا EXECUTE لأي دور عميل (ولا لـPUBLIC عبر دور جديد).
+  if has_function_privilege('authenticated', 'public.aani_guard_test_feed__suspended_impl()', 'execute') then
+    raise exception 'ASSERT: authenticated must NOT execute the internal feed';
+  end if;
+  if has_function_privilege('anon', 'public.aani_guard_test_feed__suspended_impl()', 'execute') then
+    raise exception 'ASSERT: anon must NOT execute the internal feed';
+  end if;
+  if has_function_privilege('authenticated', 'public.aani_guard_test_messages__suspended_impl()', 'execute') then
+    raise exception 'ASSERT: authenticated must NOT execute the internal messages';
+  end if;
+  if has_function_privilege('authenticated', 'public.aani_guard_test_touch__suspended_impl(text)', 'execute') then
+    raise exception 'ASSERT: authenticated must NOT execute the internal write';
+  end if;
+  if has_function_privilege('authenticated', 'public.aani_guard_test_table__suspended_impl(integer)', 'execute') then
+    raise exception 'ASSERT: authenticated must NOT execute the internal table read';
+  end if;
+
+  -- دور جديد لا يملك إلا PUBLIC: غياب EXECUTE يثبت سحبها من PUBLIC.
+  if to_regrole('aani_guard_test_probe') is null then
+    create role aani_guard_test_probe nologin;
+  end if;
+  if has_function_privilege('aani_guard_test_probe', 'public.aani_guard_test_feed__suspended_impl()', 'execute') then
+    raise exception 'ASSERT: PUBLIC must NOT hold EXECUTE on the internal feed';
+  end if;
+  if has_function_privilege('aani_guard_test_probe', 'public.aani_guard_test_feed()', 'execute') then
+    raise exception 'ASSERT: the wrapper must NOT be PUBLIC-executable either';
+  end if;
+end
+$$;
+
+-- مستخدم طبيعي: النسخة الداخلية مرفوضة له أيضاً، والغلاف يعمل.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'fin', false);
+
+select public.aani_guard_test_expect_denied('select public.aani_guard_test_feed__suspended_impl()');
+select public.aani_guard_test_expect_denied('select public.aani_guard_test_messages__suspended_impl()');
+select public.aani_guard_test_expect_denied('select public.aani_guard_test_rows__suspended_impl()');
+select public.aani_guard_test_expect_denied('select public.aani_guard_test_table__suspended_impl(1)');
+select public.aani_guard_test_expect_denied($sql$select public.aani_guard_test_touch__suspended_impl('منشور مرفوض')$sql$);
+
+select public.aani_guard_test_assert(
+  (select jsonb_array_length(public.aani_guard_test_feed())) = 2,
+  'a normal account must read through the wrapper'
+);
+
+-- مستخدم معطّل: النسخة الداخلية مرفوضة بالصلاحيات، والغلاف يرفض بالحارس.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+select public.aani_guard_test_assert(
+  (public.aani_admin_suspend_user('a0000000-0000-0000-0000-000000000004', 'تعطيل لاختبار الغلاف', null) ->> 'ok')::boolean,
+  'suspending the account for the internal-call test must succeed'
+);
+
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'usr', false);
+
+select public.aani_guard_test_expect_denied('select public.aani_guard_test_feed__suspended_impl()');
+select public.aani_guard_test_expect_denied('select public.aani_guard_test_messages__suspended_impl()');
+select public.aani_guard_test_expect_denied('select public.aani_guard_test_rows__suspended_impl()');
+select public.aani_guard_test_expect_denied('select public.aani_guard_test_table__suspended_impl(1)');
+select public.aani_guard_test_expect_suspended('select public.aani_guard_test_feed()');
+
+-- =====================================================================
+-- 7) دوال aani_admin_*: محمية بفحص صلاحية خادمي لكل دالة قراءة
+-- =====================================================================
+reset role;
+
+do $$
+declare
+  v_unprotected text;
+begin
+  select string_agg(
+    proc.proname || '(' || pg_catalog.oidvectortypes(proc.proargtypes) || ')', ', '
+  )
+  into v_unprotected
+  from pg_proc as proc
+  join pg_namespace as namespace on namespace.oid = proc.pronamespace
+  where namespace.nspname = 'public'
+    and proc.prokind = 'f'
+    and proc.prosecdef
+    and proc.proname like 'aani\_admin\_%'
+    and has_function_privilege('authenticated', proc.oid, 'EXECUTE')
+    -- كل دالة إدارية تقرأ بيانات الحسابات/المجتمع تفحص الصلاحية خادمياً.
+    and not (
+      proc.prosrc like '%_aani_admin_require%'
+      or proc.prosrc like '%aani_admin_has_permission%'
+      or proc.prosrc like '%_aani_admin_capability%'
+      or proc.prosrc like '%aani_is_admin%'
+      or proc.prosrc like '%aani_has_permission%'
+    )
+    -- استثناءات الهوية والطعن (لا تقرأ بيانات مجتمع ولا تحتاج فحص صلاحية).
+    and proc.proname <> all (array[
+      'aani_admin_my_suspension',
+      'aani_admin_submit_appeal',
+      'aani_admin_appeal_attachments'
+    ]);
+  if v_unprotected is not null then
+    raise exception 'ASSERT: admin functions without a server permission check: %', v_unprotected;
+  end if;
+end
+$$;
+
+-- المستخدم الطبيعي (غير إداري) لا يقرأ قائمة الحسابات الإدارية.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'fin', false);
+select public.aani_guard_test_expect_denied(
+  $sql$select public.aani_admin_list_users(null, 10, 0, 'all', 'newest')$sql$
+);
+select public.aani_guard_test_expect_denied(
+  $sql$select public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004')$sql$
+);
+
+-- الاستثناء الوحيد للمعطّل: شاشة التعطيل وطعنه.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'usr', false);
+select public.aani_guard_test_assert(
+  (public.aani_admin_my_suspension() ->> 'suspended')::boolean,
+  'the suspended account must still read its own suspension screen'
+);
+
+-- =====================================================================
+-- 8) aani_suspension_unguarded_functions: لا قراءة مجتمع غير محمية
+-- =====================================================================
+reset role;
+
+do $$
+declare
+  v_bad text;
+begin
+  -- كل سطر مسجّل له سبب معروف، ولا فشل تغليف لأي دالة اختبارية.
+  if exists (
+    select 1 from public.aani_suspension_unguarded_functions
+    where reason not in (
+      'immutable',
+      'table return with default arguments',
+      'record return needs a column definition',
+      'used by RLS policy'
+    )
+      and reason not like 'wrap failed:%'
+  ) then
+    raise exception 'ASSERT: unguarded functions must carry a known reason';
+  end if;
+  if exists (
+    select 1 from public.aani_suspension_unguarded_functions
+    where reason like 'wrap failed:%'
+  ) then
+    raise exception 'ASSERT: every wrap of the fixture functions must succeed';
+  end if;
+
+  -- دوال قراءة المجتمع الاختبارية غُلِّفت فعلاً، ولا يجوز أن تكون مسجّلة.
+  select string_agg(function_name, ', ') into v_bad
+  from public.aani_suspension_unguarded_functions
+  where function_name in (
+    'aani_guard_test_feed',
+    'aani_guard_test_messages',
+    'aani_guard_test_rows',
+    'aani_guard_test_touch',
+    'aani_guard_test_table'
+  );
+  if v_bad is not null then
+    raise exception 'ASSERT: a community read fixture stayed unguarded: %', v_bad;
+  end if;
+
+  -- الدوال المسجّلة هي فقط ما تعذّر تغليفه تقنياً أو ما تستخدمه سياسة RLS.
+  if exists (
+    select 1 from public.aani_suspension_unguarded_functions
+    where reason <> 'used by RLS policy'
+      and function_name not in (
+        'aani_guard_test_table_default',
+        'aani_guard_test_immutable'
+      )
+  ) then
+    raise exception 'ASSERT: unexpected function in the unguarded list';
+  end if;
+end
+$$;
+
+-- إعادة التطبيق مرتين: لا غلاف مزدوج، والصلاحيات المسحوبة لا تعود.
+reset role;
+
+do $$
+begin
+  if to_regprocedure('public.aani_guard_test_feed__suspended_impl()') is null then
+    raise exception 'ASSERT: the wrap must survive the second application';
+  end if;
+  if to_regprocedure('public.aani_guard_test_feed__suspended_impl__suspended_impl()') is not null then
+    raise exception 'ASSERT: re-application must not wrap the wrapper';
+  end if;
+  if has_function_privilege('authenticated', 'public.aani_guard_test_feed__suspended_impl()', 'execute') then
+    raise exception 'ASSERT: re-application must not restore EXECUTE on the internal feed';
+  end if;
+  if not has_function_privilege('authenticated', 'public.aani_guard_test_feed()', 'execute') then
+    raise exception 'ASSERT: the wrapper must stay executable after re-application';
+  end if;
+end
+$$;
+
+reset role;
+select set_config('request.jwt.claim.sub', '', false);

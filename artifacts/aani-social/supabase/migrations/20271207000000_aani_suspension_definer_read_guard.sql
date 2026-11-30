@@ -67,6 +67,44 @@ $$;
 revoke all on function public.aani_assert_not_suspended() from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------
+-- 3) سحب EXECUTE عن النسخة الداخلية بعد إعادة تسميتها
+-- ---------------------------------------------------------------------
+-- إعادة التسمية تحفظ الصلاحيات القديمة، فتظل `<name>__suspended_impl` قابلة
+-- للاستدعاء المباشر من العميل فتُتجاوز الحماية. تُسحب الصلاحيات من كل توقيع
+-- بدقة: PUBLIC وanon وauthenticated (وservice_role/authenticator إن وُجدا)،
+-- ويبقى المالك postgres وحده قادراً عليها ليستدعيها الغلاف بصلاحية مالكها.
+create or replace function public.aani_suspension_revoke_impl(
+  p_function text,
+  p_arguments text
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  execute format(
+    'revoke all on function public.%I(%s) from public, anon, authenticated',
+    p_function, p_arguments
+  );
+  if to_regrole('service_role') is not null then
+    execute format(
+      'revoke all on function public.%I(%s) from service_role',
+      p_function, p_arguments
+    );
+  end if;
+  if to_regrole('authenticator') is not null then
+    execute format(
+      'revoke all on function public.%I(%s) from authenticator',
+      p_function, p_arguments
+    );
+  end if;
+end;
+$$;
+
+revoke all on function public.aani_suspension_revoke_impl(text, text) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
 -- 3) تغليف كل دالة SECURITY DEFINER قابلة للاستدعاء من العميل
 -- ---------------------------------------------------------------------
 do $migration$
@@ -168,10 +206,12 @@ begin
     v_inputs := fn.pronargs - v_out_count;
     v_returns_void := (fn.prorettype = 'pg_catalog.void'::regtype) and not v_has_out;
 
-    -- إعادة التطبيق: الغلاف موجود والنسخة الداخلية موجودة ⇒ لا شيء.
+    -- إعادة التطبيق: الغلاف موجود والنسخة الداخلية موجودة ⇒ تُعاد سحب
+    -- صلاحيات النسخة الداخلية دفاعياً ثم لا شيء.
     if to_regprocedure(
       format('public.%I(%s)', v_impl, fn.type_args)
     ) is not null then
+      perform public.aani_suspension_revoke_impl(v_impl, fn.type_args);
       continue;
     end if;
 
@@ -237,16 +277,23 @@ begin
         '',
         v_body
       );
+      -- سحب الصلاحيات عن النسخة الداخلية بعد إنشاء الغلاف: الغلاف وحده
+      -- يُستدعى من العميل، وهو يستدعيها بصلاحية مالكها (postgres).
+      perform public.aani_suspension_revoke_impl(v_impl, fn.type_args);
       execute format('revoke all on function public.%I(%s) from public, anon', fn.proname, fn.type_args);
       execute format('grant execute on function public.%I(%s) to authenticated', fn.proname, fn.type_args);
     exception
       when others then
-        -- فشل التغليف: تُعاد النسخة الداخلية إلى اسمها الأصلي فلا تختفي
-        -- الدالة عن العميل، ويُسجَّل السبب بدل ادّعاء التغطية.
+        -- فشل التغليف: تُعاد النسخة الداخلية إلى اسمها الأصلي وتُعاد صلاحية
+        -- العميل إليها فلا تختفي الدالة، ويُسجَّل السبب بدل ادّعاء التغطية.
         begin
           execute format(
             'alter function public.%I(%s) rename to %I',
             v_impl, fn.type_args, fn.proname
+          );
+          execute format(
+            'grant execute on function public.%I(%s) to authenticated',
+            fn.proname, fn.type_args
           );
         exception
           when others then null;
@@ -256,6 +303,22 @@ begin
         on conflict do nothing;
     end;
   end loop;
+
+  -- شفافية بدل ادّعاء تغطية كاملة: كل دالة SECURITY DEFINER قابلة للاستدعاء
+  -- من العميل واستثناها حارس RLS تُسجَّل بسببها، فتُراجَع بعد التطبيق.
+  insert into public.aani_suspension_unguarded_functions (function_name, identity_args, reason)
+  select
+    proc.proname,
+    pg_catalog.oidvectortypes(proc.proargtypes),
+    'used by RLS policy'
+  from pg_proc as proc
+  join pg_namespace as namespace on namespace.oid = proc.pronamespace
+  where namespace.nspname = 'public'
+    and proc.prokind = 'f'
+    and proc.prosecdef
+    and proc.proname = any (v_policy_functions)
+    and has_function_privilege('authenticated', proc.oid, 'EXECUTE')
+  on conflict do nothing;
 end
 $migration$;
 

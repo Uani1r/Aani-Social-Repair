@@ -300,3 +300,31 @@ test('غلاف التعطيل: الاستثناءات الضرورية فقط (�
   assert.doesNotMatch(definerGuard, /admin\.roles\.delegate|financial\.balance\.read/);
   assert.doesNotMatch(definerGuard, /update public\.aani_admin_accounts/);
 });
+
+
+test('غلاف التعطيل: النسخة الداخلية تُسحب صلاحياتها بعد إعادة التسمية', () => {
+  // إعادة التسمية تحفظ الصلاحيات، فتُسحب من PUBLIC وanon وauthenticated.
+  assert.match(definerGuard, /create or replace function public\.aani_suspension_revoke_impl/);
+  assert.match(
+    definerGuard,
+    /revoke all on function public\.%I\(%s\) from public, anon, authenticated/,
+  );
+  assert.match(definerGuard, /from service_role/);
+  assert.match(definerGuard, /from authenticator/);
+  // تُطبَّق بعد إنشاء الغلاف، وتُعاد في مسار إعادة التطبيق دفاعياً.
+  assert.match(
+    definerGuard,
+    /perform public\.aani_suspension_revoke_impl\(v_impl, fn\.type_args\);\n      continue;/,
+  );
+  assert.match(
+    definerGuard,
+    /perform public\.aani_suspension_revoke_impl\(v_impl, fn\.type_args\);\n      execute format\('revoke all/,
+  );
+  // عند فشل التغليف تُعاد الصلاحية للاسم الأصلي فلا تختفي الدالة.
+  assert.match(definerGuard, /grant execute on function public\.%I\(%s\) to authenticated',\n            fn\.proname, fn\.type_args/);
+});
+
+test('غلاف التعطيل: الدوال المستثناة لسياسات RLS تُسجَّل صراحةً بالسبب', () => {
+  assert.match(definerGuard, /'used by RLS policy'/);
+  assert.match(definerGuard, /and proc\.proname = any \(v_policy_functions\)/);
+});
