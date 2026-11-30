@@ -298,10 +298,14 @@ begin
   begin
     execute p_sql;
   exception when others then
+    -- 42501 من الصلاحيات: إما ACL (permission denied for function …) أو فحص
+    -- صلاحية خادمي داخل الدالة الإدارية (not authorized: …). الاثنان رفض
+    -- بالصلاحية لا بحارس التعطيل، وهو المطلوب في هذا القسم.
     if sqlstate <> '42501' then
       raise exception 'ASSERT: expected permission denied (42501), got % (%) for %', sqlstate, sqlerrm, p_sql;
     end if;
-    if position('permission denied' in lower(sqlerrm)) = 0 then
+    if position('permission denied' in lower(sqlerrm)) = 0
+      and position('not authorized' in lower(sqlerrm)) = 0 then
       raise exception 'ASSERT: expected a permission error, got another 42501: % (%)', sqlerrm, p_sql;
     end if;
     return;
