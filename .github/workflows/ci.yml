@@ -188,6 +188,11 @@ jobs:
       - name: Unit tests @workspace/aani-social (profile completion and auth gate)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileCompletion.test.ts ./src/lib/onboarding.test.ts ./src/lib/authGate.test.ts
 
+      # جلسة التطبيق: الشارة المقروءة تُحفظ في حالة الملف بعد الدمج مع الحقول
+      # الشرطية والتفضيلات، ولا يُطبَّق `data` الأصلي (اختبار رجعي).
+      - name: Unit tests @workspace/aani-social (app session profile load)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileLoad.test.ts
+
       # سجل أسماء المستخدمين: العميل لا يلمسه ولا يشتق صلاحية إدارة من
       # user_metadata، والترحيل يسحب الصلاحيات ويشغّل RLS ويسجّل التدقيق.
       - name: Unit tests @workspace/aani-social (username registry guard)
