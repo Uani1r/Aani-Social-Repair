@@ -139,9 +139,13 @@ test('الرفع إلى bucket خاص ورابط موقّع قصير الصلا�
 });
 
 test('العميل لا يحدّد الطعن ولا نتيجته: النص والمرفق فقط', () => {
-  assert.match(rpc, /p_attachment_path: params\.attachmentPath/);
-  assert.doesNotMatch(rpc, /p_user_id: params\.(userId|reason)/);
-  assert.doesNotMatch(rpc, /p_suspension_id: params/);
+  // تُقرأ دالة تقديم الطعن وحدها: p_suspension_id يبقى في إعادة التفعيل الإدارية.
+  const submit = /export function submitAppeal[\s\S]*?\n\}/.exec(rpc)?.[0] ?? '';
+  assert.ok(submit.length > 0, 'submitAppeal must exist in the RPC layer');
+  assert.match(submit, /p_reason: params\.reason/);
+  assert.match(submit, /p_attachment_path: params\.attachmentPath/);
+  assert.doesNotMatch(submit, /p_suspension_id|p_user_id/);
+
   assert.match(rpc, /canAppeal: data\.canAppeal === true/);
   assert.match(rpc, /ADMIN_APPEAL_ATTACHMENTS_RPC = 'aani_admin_appeal_attachments'/);
 });
