@@ -110,6 +110,8 @@ create table if not exists public.posts (
   user_id uuid not null,
   content text not null default '',
   media_url text,
+  media_urls text[],
+  audio_url text,
   created_at timestamptz not null default now()
 );
 
