@@ -1545,6 +1545,13 @@ jobs:
       - name: Re-apply the accounts search/filter/sort migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271203000000_aani_admin_accounts_search_filter.sql
 
+      # إخفاء الهوية: display_name غير قابل لـNULL في الإنتاج (ترحيل تصحيحي لاحق).
+      - name: Apply the admin deletion display_name fix
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271204000000_fix_admin_delete_display_name.sql
+
+      - name: Re-apply the admin deletion display_name fix (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271204000000_fix_admin_delete_display_name.sql
+
       - name: Run the verification and admin deletion SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_verify_delete.test.sql
 

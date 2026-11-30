@@ -38,8 +38,10 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   username text,
   -- أعمدة يستخدمها إخفاء الهوية في الحذف الإداري (20271201000005).
+  -- display_name في الإنتاج NOT NULL افتراضه 'New member' (schema.sql)،
+  -- فيُحاكى هنا بالقيد نفسه حتى يكشف الاختبار أي إخفاء هوية يكتب NULL.
   full_name text,
-  display_name text,
+  display_name text not null default 'New member',
   avatar_url text,
   cover_url text,
   bio text,

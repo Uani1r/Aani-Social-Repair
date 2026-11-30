@@ -888,4 +888,83 @@ end $$;
 
 \echo 'admin accounts section: all assertions passed'
 
+-- ——— 14) display_name غير قابل لـNULL: إخفاء الهوية ينجح ———
+-- العمود في الإنتاج `display_name text not null default 'New member'`
+-- (schema.sql)، والترحيل 20271201000005 يضبط NULL فيفشل الحذف بـ23502.
+-- الترحيل 20271204000000 يصلح القيمة، وهذا القسم يثبت:
+-- القيد فعّال في القاعدة، والقيمة الشخصية لا تبقى، والناتج غير فارغ، والتدقيق يُكتب.
+
+do $$
+begin
+  if (select is_nullable from information_schema.columns
+      where table_schema = 'public'
+        and table_name = 'profiles'
+        and column_name = 'display_name') <> 'NO' then
+    raise exception 'ASSERT: display_name must be NOT NULL in the test schema';
+  end if;
+
+  -- القيد يرفض NULL فعلاً في القاعدة، لا في افتراض الكود.
+  begin
+    update public.profiles
+    set display_name = null
+    where id = 'a0000000-0000-0000-0000-000000000001';
+    raise exception 'ASSERT: display_name must reject NULL';
+  exception when not_null_violation then null;
+  end;
+end $$;
+
+insert into auth.users (id, email) values
+  ('a0000000-0000-0000-0000-00000000000a', 'display.name@example.com')
+on conflict (id) do nothing;
+
+insert into public.profiles (id, username, display_name, full_name) values
+  ('a0000000-0000-0000-0000-00000000000a', 'display_target', 'اسم شخصي', 'اسم شخصي كامل')
+on conflict (id) do nothing;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', true);
+insert into aani_results values
+  ('delete_display_name', public.aani_admin_delete_user(
+    'a0000000-0000-0000-0000-00000000000a', 'DELETE_ACCOUNT', 'إساءة استخدام'));
+reset role;
+
+do $$
+declare
+  v jsonb;
+  v_display text;
+begin
+  select payload into v from aani_results where label = 'delete_display_name';
+  if (v ->> 'ok')::boolean is not true or (v ->> 'phase') <> 'anonymized' then
+    raise exception 'delete must anonymize when display_name is NOT NULL: %', v;
+  end if;
+
+  select display_name into v_display
+  from public.profiles
+  where id = 'a0000000-0000-0000-0000-00000000000a';
+
+  if v_display is null then
+    raise exception 'display_name must stay NOT NULL after anonymization';
+  end if;
+  if v_display = 'اسم شخصي' then
+    raise exception 'the personal display name must not survive the deletion';
+  end if;
+  if v_display <> 'New member' then
+    raise exception 'display_name must be the neutral default, got %', v_display;
+  end if;
+
+  if (select username from public.profiles
+      where id = 'a0000000-0000-0000-0000-00000000000a') not like 'deleted_%' then
+    raise exception 'the deleted account must keep the tombstone username';
+  end if;
+
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'delete_user'
+      and target_id = 'a0000000-0000-0000-0000-00000000000a'
+      and result = 'ok'
+  ) then
+    raise exception 'the deletion with NOT NULL display_name must be audited';
+  end if;
+end $$;
+
 rollback;
