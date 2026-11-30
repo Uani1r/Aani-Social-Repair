@@ -421,6 +421,8 @@ begin
       or proc.prosrc like '%_aani_admin_capability%'
       or proc.prosrc like '%aani_is_admin%'
       or proc.prosrc like '%aani_has_permission%'
+      -- تفويض إلى دالة داخلية تفحص الصلاحية (verify/unverify ← set_verification).
+      or proc.prosrc like '%_aani_admin_set_verification%'
     )
     -- استثناءات الهوية والطعن (لا تقرأ بيانات مجتمع ولا تحتاج فحص صلاحية).
     and proc.proname <> all (array[
@@ -443,6 +445,10 @@ select public.aani_guard_test_expect_denied(
 );
 select public.aani_guard_test_expect_denied(
   $sql$select public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004')$sql$
+);
+-- مسار التوثيق يفوّض إلى دالة داخلية تفحص الصلاحية، فيُرفض أيضاً.
+select public.aani_guard_test_expect_denied(
+  $sql$select public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000004', 'قرار إداري')$sql$
 );
 
 -- الاستثناء الوحيد للمعطّل: شاشة التعطيل وطعنه.
