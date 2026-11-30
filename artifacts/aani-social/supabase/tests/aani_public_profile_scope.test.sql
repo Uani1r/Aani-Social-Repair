@@ -51,6 +51,20 @@ begin
 end
 $$;
 
+-- عدد الصفوف التي أثّر فيها التحديث، بصلاحية المستدعي (invoker).
+create or replace function public.aani_public_test_update_count(p_sql text)
+returns integer
+language plpgsql
+as $$
+declare
+  v_count integer;
+begin
+  execute p_sql;
+  get diagnostics v_count = row_count;
+  return v_count;
+end
+$$;
+
 -- =====================================================================
 -- 1) البنية: وسيط واحد uuid، و22 حقلاً عاماً فقط، authenticated وحدها
 -- =====================================================================
@@ -293,12 +307,10 @@ reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'A', false);
 select public.aani_public_test_assert(
-  (with changed as (
-     update public.profiles set appearance_preference = 'hacked'
-     where id = :'B'::uuid
-     returning 1
-   )
-   select count(*) from changed) = 0,
+  public.aani_public_test_update_count(
+    $sql$update public.profiles set appearance_preference = 'hacked'
+        where id = 'a0000000-0000-0000-0000-000000000004'$sql$
+  ) = 0,
   'a caller must not update another account preferences'
 );
 
@@ -313,12 +325,10 @@ reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'A', false);
 select public.aani_public_test_assert(
-  (with changed as (
-     update public.profiles set appearance_preference = 'midnight'
-     where id = :'A'::uuid
-     returning 1
-   )
-   select count(*) from changed) = 1,
+  public.aani_public_test_update_count(
+    $sql$update public.profiles set appearance_preference = 'midnight'
+        where id = 'a0000000-0000-0000-0000-000000000001'$sql$
+  ) = 1,
   'a caller must update its own preferences'
 );
 select public.aani_public_test_assert(
