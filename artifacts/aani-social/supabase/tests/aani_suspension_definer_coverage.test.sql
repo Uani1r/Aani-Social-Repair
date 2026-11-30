@@ -191,6 +191,7 @@ begin
        'excluded: suspension screen and appeal for the caller',
        'excluded: server permission check',
        'excluded: public profile of a chosen account (public fields only, visibility flags enforced)',
+       'excluded: public profile of a chosen account (public fields only, visibility flags, suspension-gated)',
        'excluded: reviewed caller-scoped path (preferences, onboarding, username, sign-out, devices)',
        'excluded: RLS policy helper returning a boolean predicate',
        'denied: immutable function revoked from clients',

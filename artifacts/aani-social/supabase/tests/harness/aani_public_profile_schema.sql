@@ -105,6 +105,65 @@ create table if not exists public.follows (
   primary key (follower_id, following_id)
 );
 
+-- وسائط التخزين: مرفق الطعن في 20271206000000 يحتاج bucket وجدول objects.
+create schema if not exists storage;
+
+create table if not exists storage.buckets (
+  id text primary key,
+  name text,
+  public boolean not null default false,
+  file_size_limit bigint,
+  allowed_mime_types text[]
+);
+
+create table if not exists storage.objects (
+  id uuid primary key default gen_random_uuid(),
+  bucket_id text,
+  name text,
+  owner uuid,
+  owner_id text,
+  metadata jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+alter table storage.objects enable row level security;
+
+create or replace function storage.foldername(p_name text)
+returns text[]
+language sql
+immutable
+as $$
+  select string_to_array(coalesce(p_name, ''), '/');
+$$;
+
+create or replace function storage.filename(p_name text)
+returns text
+language sql
+immutable
+as $$
+  select (string_to_array(coalesce(p_name, ''), '/'))[
+    greatest(array_length(string_to_array(coalesce(p_name, ''), '/'), 1), 1)
+  ];
+$$;
+
+-- مرفق لكل حساب من الحسابين، لأن الطعن يتحقق من ملكية المسار.
+insert into storage.objects (bucket_id, name, owner, owner_id, metadata) values
+  (
+    'appeal-attachments',
+    'a0000000-0000-0000-0000-000000000004/scope-b.png',
+    'a0000000-0000-0000-0000-000000000004',
+    'a0000000-0000-0000-0000-000000000004',
+    '{"mimetype": "image/png", "size": "1024"}'::jsonb
+  ),
+  (
+    'appeal-attachments',
+    'a0000000-0000-0000-0000-000000000001/scope-a.png',
+    'a0000000-0000-0000-0000-000000000001',
+    'a0000000-0000-0000-0000-000000000001',
+    '{"mimetype": "image/png", "size": "1024"}'::jsonb
+  )
+on conflict do nothing;
+
 create table if not exists public.posts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null,

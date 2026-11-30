@@ -51,6 +51,24 @@ begin
 end
 $$;
 
+-- نداء متوقع رفض حارس التعطيل وحده.
+create or replace function public.aani_public_test_expect_suspended(p_sql text)
+returns void
+language plpgsql
+as $$
+begin
+  begin
+    execute p_sql;
+  exception when others then
+    if sqlstate <> '42501' or sqlerrm <> 'account suspended' then
+      raise exception 'ASSERT: expected the suspension guard, got % (%) for %', sqlstate, sqlerrm, p_sql;
+    end if;
+    return;
+  end;
+  raise exception 'ASSERT: the call passed but the suspension guard was expected: %', p_sql;
+end
+$$;
+
 -- عدد الصفوف التي أثّر فيها التحديث، بصلاحية المستدعي (invoker).
 create or replace function public.aani_public_test_update_count(p_sql text)
 returns integer
@@ -141,15 +159,22 @@ begin
     raise exception 'ASSERT: aani_my_preferences must return rows';
   end if;
 
-  -- التصنيف: الملف العام ليس مسار صاحب الجلسة.
+  -- التصنيف: الملف العام ليس مسار صاحب الجلسة، ولا يبقى بلا بوابة تعطيل.
   select coverage.reason into v_reason
   from public.aani_suspension_function_coverage as coverage
   where coverage.function_name = 'aani_public_profile'
     and coverage.identity_args = 'uuid';
   if v_reason is distinct from
-     'excluded: public profile of a chosen account (public fields only, visibility flags enforced)' then
-    raise exception 'ASSERT: the public profile must carry its own reviewed reason (got %)',
+     'excluded: public profile of a chosen account (public fields only, visibility flags, suspension-gated)' then
+    raise exception 'ASSERT: the public profile must carry its gated reviewed reason (got %)',
       coalesce(v_reason, 'nothing');
+  end if;
+
+  -- البوابة مثبتة أيضاً في جسم الدالة: التحقق أولاً ثم القراءة.
+  if position('aani_assert_not_suspended' in lower(
+       (select prosrc from pg_proc where oid = 'public.aani_public_profile(uuid)'::regprocedure)
+     )) = 0 then
+    raise exception 'ASSERT: the public profile must call the suspension guard';
   end if;
 
   select coverage.reason into v_reason
@@ -344,7 +369,109 @@ select public.aani_public_test_assert(
 );
 
 -- =====================================================================
--- 4) لا وصول لغير المسجّل: anon مرفوض على الدالتين
+-- 5) التعطيل في القاعدة نفسها: يُرفض الملف العام، وتبقى الشاشة والطعن والخروج
+-- =====================================================================
+-- رموز أجهزة للخروج: تُزرع بصلاحية المالك، وإلغاؤها من الحساب المعطّل
+-- يثبت أن مسار الخروج ما زال يعمل.
+reset role;
+insert into public.device_tokens (user_id, platform, provider, token, installation_id)
+values
+  (:'A'::uuid, 'web', 'fcm', 'public-token-a', 'public-inst-a'),
+  (:'B'::uuid, 'web', 'fcm', 'public-token-b', 'public-inst-b')
+on conflict do nothing;
+
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+select (public.aani_admin_suspend_user(
+  :'B'::uuid, 'تعطيل لاختبار الملف العام', null
+) ->> 'suspension_id') as public_susp \gset
+
+-- حساب طبيعي يقرأ ملف الحساب المعطّل: الحارس يفحص المستدعي وحده.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false);
+select public.aani_public_test_assert(
+  (select username from public.aani_public_profile(:'B'::uuid)) = 'normal_user',
+  'a normal account must still read another public profile'
+);
+select public.aani_public_test_assert(
+  (select birth_date from public.aani_public_profile(:'B'::uuid)) is null,
+  'the visibility flags must still apply to the normal reader'
+);
+
+-- الحساب المعطّل: يُرفض قبل أي صف على ملف غيره وملفه.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'B', false);
+
+select public.aani_public_test_expect_suspended(
+  $sql$select * from public.aani_public_profile('a0000000-0000-0000-0000-000000000001')$sql$
+);
+select public.aani_public_test_expect_suspended(
+  $sql$select * from public.aani_public_profile('a0000000-0000-0000-0000-000000000004')$sql$
+);
+
+-- تفضيلاته الشخصية وشاشة التعطيل وطعنه ونتيجته تبقى.
+select public.aani_public_test_assert(
+  (select appearance_preference from public.aani_my_preferences()) = 'light'
+  and (select count(*) from public.aani_my_preferences()) = 1,
+  'the suspended account must keep its own preferences only'
+);
+select public.aani_public_test_assert(
+  (public.aani_admin_my_suspension() ->> 'suspended')::boolean,
+  'the suspended account must reach its suspension screen'
+);
+
+-- الخروج: إلغاء رمز جهاز صاحب الحساب يعمل للحساب المعطّل.
+select public.aani_public_test_assert(
+  public.aani_revoke_device_token(p_token => 'public-token-b') = 1,
+  'the suspended account must still sign out its own device'
+);
+
+select (public.aani_admin_submit_appeal(
+  'سبب واضح لاختبار الملف العام', 'a0000000-0000-0000-0000-000000000004/scope-b.png'
+) ->> 'appeal_id') as public_appeal \gset
+select public.aani_public_test_assert(
+  :'public_appeal' <> '',
+  'the suspended account must still submit its appeal'
+);
+select public.aani_public_test_assert(
+  (public.aani_admin_my_suspension() -> 'appeal' ->> 'status') = 'new',
+  'the appeal result must be readable while it is pending'
+);
+
+-- قبول الطعن يعيد التفعيل، وتعود قراءة الملفات العامة.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+select public.aani_public_test_assert(
+  (public.aani_admin_review_appeal(:'public_appeal'::uuid, 'accepted', 'قبول لاختبار الملف العام') ->> 'ok')::boolean,
+  'the reviewer must accept the appeal'
+);
+
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'B', false);
+select public.aani_public_test_assert(
+  (public.aani_admin_my_suspension() ->> 'suspended')::boolean is false,
+  'the accepted appeal must reinstate the account'
+);
+select public.aani_public_test_assert(
+  (select username from public.aani_public_profile(:'A'::uuid)) = 'founder_fin',
+  'after reinstatement the public profile must work again'
+);
+select public.aani_public_test_assert(
+  (select city from public.aani_public_profile(:'A'::uuid)) is null,
+  'the hidden fields must stay hidden after reinstatement'
+);
+select public.aani_public_test_expect(
+  $sql$select notification_settings from public.profiles where id = 'a0000000-0000-0000-0000-000000000001'$sql$,
+  '42501'
+);
+
+-- =====================================================================
+-- 6) لا وصول لغير المسجّل: anon مرفوض على الدالتين
 -- =====================================================================
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
