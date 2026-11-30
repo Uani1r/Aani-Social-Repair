@@ -347,7 +347,7 @@ select public.aani_public_test_assert(
 -- 4) لا وصول لغير المسجّل: anon مرفوض على الدالتين
 -- =====================================================================
 reset role;
-set_config('request.jwt.claim.sub', '', false);
+select set_config('request.jwt.claim.sub', '', false);
 set role anon;
 
 select public.aani_public_test_expect(
