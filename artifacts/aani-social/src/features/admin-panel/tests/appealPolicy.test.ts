@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import {
   APPEAL_ATTACHMENT_BUCKET,
-  APPEAL_ALLOWED_EXTENSIONS,
+  APPEAL_ATTACHMENT_EXTENSIONS,
   APPEAL_MAX_ATTACHMENT_BYTES,
   APPEAL_MESSAGES,
   appealReasonLength,
@@ -41,7 +41,7 @@ test('نص الطعن: 5 أحرف على الأقل بعد إزالة المسا
 
 // ——— المرفق ———
 test('المرفق: PNG/JPG/WEBP فقط وحتى 10 ميجابايت', () => {
-  assert.deepEqual([...APPEAL_ALLOWED_EXTENSIONS], ['png', 'jpg', 'jpeg', 'webp']);
+  assert.deepEqual([...APPEAL_ATTACHMENT_EXTENSIONS], ['png', 'jpg', 'jpeg', 'webp']);
 
   assert.equal(validateAppealAttachment(null).ok, false);
   assert.equal(
