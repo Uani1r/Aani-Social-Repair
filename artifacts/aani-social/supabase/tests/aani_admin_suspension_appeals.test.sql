@@ -7,6 +7,9 @@
 -- يثبت: الصلاحية الخادمية، حماية الحسابات الأساسية، سبب التعطيل الحقيقي، منع
 -- الكتابة للمعطّل (fail-closed)، نص ومرفق الطعن، منع الطعن المكرر، قرار واحد،
 -- القبول يعيد التفعيل، الرفض يبقيه مع سبب مرئي، والتعطيل المنتهي لا يُعرض فعّالاً.
+--
+-- جداول الإدارة ليست ممنوحة للعميل (revoke)، فكل القراءة هنا عبر الدوال
+-- المصرّح بها (my_suspension / user_details / read_audit) لا عبر الجداول.
 
 \set ON_ERROR_STOP on
 
@@ -14,6 +17,92 @@
 \set adm1 'a0000000-0000-0000-0000-000000000002'
 \set off 'a0000000-0000-0000-0000-000000000003'
 \set usr 'a0000000-0000-0000-0000-000000000004'
+
+-- ——— أدوات الاختبار (تعمل بصلاحية المستدعي: SECURITY INVOKER افتراضياً) ———
+create or replace function public.aani_test_assert(p_condition boolean, p_message text)
+returns void
+language plpgsql
+as $$
+begin
+  if p_condition is not true then
+    raise exception 'ASSERT: %', p_message;
+  end if;
+end
+$$;
+
+create or replace function public.aani_test_expect_suspend(
+  p_user_id uuid, p_reason text, p_end_at timestamptz, p_state text
+)
+returns void
+language plpgsql
+as $$
+begin
+  begin
+    perform public.aani_admin_suspend_user(p_user_id, p_reason, p_end_at);
+  exception when others then
+    if sqlstate <> p_state then
+      raise exception 'ASSERT: suspend expected %, got % (%)', p_state, sqlstate, sqlerrm;
+    end if;
+    return;
+  end;
+  raise exception 'ASSERT: suspend succeeded but % was expected', p_state;
+end
+$$;
+
+create or replace function public.aani_test_expect_submit(
+  p_reason text, p_path text, p_state text
+)
+returns void
+language plpgsql
+as $$
+begin
+  begin
+    perform public.aani_admin_submit_appeal(p_reason, p_path);
+  exception when others then
+    if sqlstate <> p_state then
+      raise exception 'ASSERT: submit expected %, got % (%)', p_state, sqlstate, sqlerrm;
+    end if;
+    return;
+  end;
+  raise exception 'ASSERT: submit succeeded but % was expected', p_state;
+end
+$$;
+
+create or replace function public.aani_test_expect_review(
+  p_appeal_id uuid, p_decision text, p_note text, p_state text
+)
+returns void
+language plpgsql
+as $$
+begin
+  begin
+    perform public.aani_admin_review_appeal(p_appeal_id, p_decision, p_note);
+  exception when others then
+    if sqlstate <> p_state then
+      raise exception 'ASSERT: review expected %, got % (%)', p_state, sqlstate, sqlerrm;
+    end if;
+    return;
+  end;
+  raise exception 'ASSERT: review succeeded but % was expected', p_state;
+end
+$$;
+
+create or replace function public.aani_test_expect_guard(p_state text)
+returns void
+language plpgsql
+as $$
+begin
+  begin
+    perform public.aani_guard_not_suspended();
+  exception when others then
+    if sqlstate <> p_state then
+      raise exception 'ASSERT: guard expected %, got % (%)', p_state, sqlstate, sqlerrm;
+    end if;
+    return;
+  end;
+  raise exception 'ASSERT: guard passed but % was expected', p_state;
+end
+$$;
 
 -- 1) الواجهات والقيود: الجديدة موجودة، والقديمة أُزيلت، والصلاحيات كما هي.
 do $$
@@ -39,12 +128,8 @@ begin
   if not has_function_privilege('authenticated', 'public.aani_current_account_suspended()', 'execute') then
     raise exception 'ASSERT: the self guard must be executable by the session user';
   end if;
-end
-$$;
 
--- 2) سياسة RLS تقييدية على قراءة المحتوى للحساب المعطّل (لا تُوسّع أي صلاحية).
-do $$
-begin
+  -- سياسة RLS تقييدية على قراءة المحتوى للحساب المعطّل (لا تُوسّع أي صلاحية).
   if not exists (
     select 1 from pg_policies
     where schemaname = 'public'
@@ -57,284 +142,180 @@ begin
 end
 $$;
 
--- 3) من لا يملك admin.users.suspend لا يعطّل حساباً (المالي).
+-- 2) من لا يملك admin.users.suspend لا يعطّل حساباً (المالي).
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'fin', false);
+select public.aani_test_expect_suspend('a0000000-0000-0000-0000-000000000004', 'محاولة', null, '42501');
 
-do $$
-begin
-  begin
-    perform public.aani_admin_suspend_user('a0000000-0000-0000-0000-000000000004', 'محاولة', null);
-    raise exception 'ASSERT: the financial account suspended a user';
-  exception when insufficient_privilege then null;
-  end;
-end
-$$;
-
+-- 3) الحسابات المحمية/الرسمية لا تُعطّل، والحساب العادي يُعطّل بسبب محفوظ.
 reset role;
-
--- 4) التعطيل من الإدارة: الحسابات المحمية ممنوعة، والحساب العادي يُعطّل بسبب محفوظ.
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'adm1', false);
 
-do $$
-declare v jsonb;
-begin
-  begin
-    perform public.aani_admin_suspend_user('a0000000-0000-0000-0000-000000000001', 'محاولة', null);
-    raise exception 'ASSERT: a protected account was suspended';
-  exception when insufficient_privilege then null;
-  end;
+select public.aani_test_expect_suspend('a0000000-0000-0000-0000-000000000001', 'محاولة', null, '42501');
+select public.aani_test_expect_suspend('a0000000-0000-0000-0000-000000000003', 'محاولة', null, '42501');
 
-  begin
-    perform public.aani_admin_suspend_user('a0000000-0000-0000-0000-000000000003', 'محاولة', null);
-    raise exception 'ASSERT: an official account was suspended';
-  exception when insufficient_privilege then null;
-  end;
+select public.aani_test_assert(
+  (public.aani_admin_suspend_user('a0000000-0000-0000-0000-000000000004', 'إساءة متكررة في النشر', null) ->> 'ok')::boolean,
+  'suspending a normal account must succeed'
+);
 
-  v := public.aani_admin_suspend_user('a0000000-0000-0000-0000-000000000004', 'إساءة متكررة في النشر', null);
-  if (v ->> 'ok')::boolean is not true then
-    raise exception 'ASSERT: suspending a normal account failed: %', v;
-  end if;
-end
-$$;
+-- 4) تفاصيل الحساب تعرض التعطيل الفعّال وحده مع سببه الحقيقي.
+select public.aani_test_assert(
+  (public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004') -> 'suspended')::boolean,
+  'user details must report an effective suspension'
+);
+select public.aani_test_assert(
+  (public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004') ->> 'suspensionState') = 'active',
+  'suspensionState must be active'
+);
+select public.aani_test_assert(
+  (public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004') -> 'suspension' ->> 'reason') = 'إساءة متكررة في النشر',
+  'the real suspension reason must be shown'
+);
 
--- 5) تفاصيل الحساب تعرض التعطيل الفعّال وحده مع سببه الحقيقي.
-do $$
-declare v jsonb;
-begin
-  v := public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004');
-  if (v -> 'suspended')::boolean is not true then
-    raise exception 'ASSERT: user details must report an effective suspension';
-  end if;
-  if v ->> 'suspensionState' is distinct from 'active' then
-    raise exception 'ASSERT: suspensionState must be active, got %', v ->> 'suspensionState';
-  end if;
-  if (v -> 'suspension' ->> 'reason') is distinct from 'إساءة متكررة في النشر' then
-    raise exception 'ASSERT: the real suspension reason must be shown';
-  end if;
-end
-$$;
-
+-- 5) المستخدم المعطّل: شاشة التعطيل من الخادم، والطعن يتحقق من النص والمرفق.
 reset role;
-
--- 6) المستخدم المعطّل: شاشة التعطيل من الخادم، والطعن يتحقق من النص والمرفق.
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
 
-do $$
-declare v jsonb;
-begin
-  v := public.aani_admin_my_suspension();
-  if (v -> 'suspended')::boolean is not true then
-    raise exception 'ASSERT: the suspended user must read suspended=true';
-  end if;
-  if (v -> 'canAppeal')::boolean is not true then
-    raise exception 'ASSERT: one appeal must be possible';
-  end if;
-  if (v -> 'suspension' ->> 'reason') is null then
-    raise exception 'ASSERT: the suspension reason must reach its owner';
-  end if;
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() ->> 'suspended')::boolean,
+  'the suspended user must read suspended=true'
+);
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() ->> 'canAppeal')::boolean,
+  'one appeal must be possible'
+);
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() -> 'suspension' ->> 'reason') is not null,
+  'the suspension reason must reach its owner'
+);
 
-  -- نص أقل من 5 أحرف بعد إزالة المسافات مرفوض.
-  begin
-    perform public.aani_admin_submit_appeal('  أ ب  ', 'a0000000-0000-0000-0000-000000000004/photo.png');
-    raise exception 'ASSERT: a short appeal reason was accepted';
-  exception when sqlstate '22023' then null;
-  end;
+-- نص أقل من 5 أحرف بعد إزالة المسافات مرفوض.
+select public.aani_test_expect_submit('  أ ب  ', 'a0000000-0000-0000-0000-000000000004/photo.png', '22023');
+-- مرفق غائب مرفوض.
+select public.aani_test_expect_submit('سبب اعتراض واضح', '', '22023');
+-- مسار مرفق لمستخدم آخر مرفوض (لا استبدال مرفقات الآخرين).
+select public.aani_test_expect_submit('سبب اعتراض واضح', 'a0000000-0000-0000-0000-000000000003/photo.png', '22023');
 
-  -- مرفق غائب مرفوض.
-  begin
-    perform public.aani_admin_submit_appeal('سبب اعتراض واضح', '');
-    raise exception 'ASSERT: an appeal without an attachment was accepted';
-  exception when sqlstate '22023' then null;
-  end;
+-- طلب صالح: النص والمرفق محفوظان والحالة new.
+select (public.aani_admin_submit_appeal(
+  'سبب اعتراض واضح', 'a0000000-0000-0000-0000-000000000004/photo.png'
+) ->> 'appeal_id') as appeal1 \gset
 
-  -- مسار مرفق لمستخدم آخر مرفوض (لا استبدال مرفقات الآخرين).
-  begin
-    perform public.aani_admin_submit_appeal('سبب اعتراض واضح', 'a0000000-0000-0000-0000-000000000003/photo.png');
-    raise exception 'ASSERT: an attachment path of another user was accepted';
-  exception when sqlstate '22023' then null;
-  end;
+select public.aani_test_assert(:'appeal1' is not null, 'a valid appeal must be created');
 
-  -- طلب صالح: النص والمرفق محفوظان والحالة new.
-  v := public.aani_admin_submit_appeal('سبب اعتراض واضح', 'a0000000-0000-0000-0000-000000000004/photo.png');
-  if (v ->> 'ok')::boolean is not true then
-    raise exception 'ASSERT: a valid appeal was refused: %', v;
-  end if;
+-- منع طعن ثانٍ أثناء وجود طلب مفتوح.
+select public.aani_test_expect_submit('سبب اعتراض واضح', 'a0000000-0000-0000-0000-000000000004/photo2.png', '22023');
 
-  -- منع طعن ثانٍ أثناء وجود طلب مفتوح.
-  begin
-    perform public.aani_admin_submit_appeal('سبب اعتراض واضح', 'a0000000-0000-0000-0000-000000000004/photo.png');
-    raise exception 'ASSERT: a duplicate open appeal was accepted';
-  exception when sqlstate '22023' then null;
-  end;
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() ->> 'canAppeal')::boolean is false,
+  'canAppeal must be false while an appeal is open'
+);
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() -> 'appeal' ->> 'status') = 'new',
+  'the new appeal must be readable'
+);
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() -> 'appeal' -> 'attachments' -> 0 ->> 'path') is not null,
+  'the appeal attachment path must be stored'
+);
 
-  v := public.aani_admin_my_suspension();
-  if (v -> 'canAppeal')::boolean is not false then
-    raise exception 'ASSERT: canAppeal must be false while an appeal is open';
-  end if;
-  if v -> 'appeal' ->> 'status' is distinct from 'new' then
-    raise exception 'ASSERT: the new appeal must be readable';
-  end if;
-  if v -> 'appeal' -> 'attachments' -> 0 ->> 'path' is null then
-    raise exception 'ASSERT: the appeal attachment path must be stored';
-  end if;
+-- الكتابة الاجتماعية محجوبة على الحساب المعطّل (fail-closed).
+select public.aani_test_expect_guard('42501');
 
-  -- الكتابة الاجتماعية محجوبة على الحساب المعطّل (fail-closed).
-  begin
-    perform public.aani_guard_not_suspended();
-    raise exception 'ASSERT: a suspended account was allowed to write';
-  exception when insufficient_privilege then null;
-  end;
-end
-$$;
-
+-- 6) قرار المراجعة: الرفض بلا سبب مرفوض، والقرار مكرر ممنوع، والرفض يبقي التعطيل.
 reset role;
-
--- 7) قرار المراجعة: الرفض بلا سبب مرفوض، والقرار مكرر ممنوع، والرفض يبقي التعطيل.
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'adm1', false);
 
-do $$
-declare
-  v_id uuid;
-  v jsonb;
-begin
-  select a.id into v_id
-  from public.aani_admin_appeals a
-  where a.user_id = 'a0000000-0000-0000-0000-000000000004'
-  order by a.created_at desc
-  limit 1;
-  if v_id is null then
-    raise exception 'ASSERT: the submitted appeal is missing';
-  end if;
+select public.aani_test_expect_review(:'appeal1'::uuid, 'rejected', null, '22023');
 
-  begin
-    perform public.aani_admin_review_appeal(v_id, 'rejected', null);
-    raise exception 'ASSERT: a rejection without a reason was accepted';
-  exception when sqlstate '22023' then null;
-  end;
+select public.aani_test_assert(
+  (public.aani_admin_review_appeal(:'appeal1'::uuid, 'rejected', 'مخالفة سياسة النشر') ->> 'still_suspended')::boolean,
+  'a rejection must keep the suspension'
+);
+-- القرار الثاني على الطعن نفسه ممنوع.
+select public.aani_test_expect_review(:'appeal1'::uuid, 'accepted', 'قرار ثانٍ', '22023');
+select public.aani_test_assert(
+  (public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004') -> 'suspended')::boolean,
+  'a rejected appeal must keep the account suspended'
+);
 
-  v := public.aani_admin_review_appeal(v_id, 'rejected', 'مخالفة سياسة النشر');
-  if (v ->> 'ok')::boolean is not true then
-    raise exception 'ASSERT: rejecting the appeal failed: %', v;
-  end if;
-  if (v ->> 'still_suspended')::boolean is not true then
-    raise exception 'ASSERT: a rejection must keep the suspension';
-  end if;
-
-  -- القرار الثاني على الطعن نفسه ممنوع.
-  begin
-    perform public.aani_admin_review_appeal(v_id, 'accepted', 'قرار ثانٍ');
-    raise exception 'ASSERT: a second decision on the same appeal was applied';
-  exception when sqlstate '22023' then null;
-  end;
-
-  v := public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004');
-  if (v -> 'suspended')::boolean is not true then
-    raise exception 'ASSERT: a rejected appeal must keep the account suspended';
-  end if;
-end
-$$;
-
+-- 7) المستخدم يرى نتيجة الرفض وسبب القرار، ويستطيع طعناً جديداً.
 reset role;
-
--- 8) المستخدم يرى نتيجة الرفض وسبب القرار، ويبقى معطّلاً، ويستطيع طعناً جديداً.
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
 
-do $$
-declare v jsonb;
-begin
-  v := public.aani_admin_my_suspension();
-  if (v -> 'suspended')::boolean is not true then
-    raise exception 'ASSERT: a rejected appeal must keep the account suspended';
-  end if;
-  if v -> 'appeal' ->> 'status' is distinct from 'rejected' then
-    raise exception 'ASSERT: the rejection must reach the user';
-  end if;
-  if v -> 'appeal' ->> 'review_note' is distinct from 'مخالفة سياسة النشر' then
-    raise exception 'ASSERT: the decision reason must reach the user';
-  end if;
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() -> 'appeal' ->> 'status') = 'rejected',
+  'the rejection must reach the user'
+);
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() -> 'appeal' ->> 'review_note') = 'مخالفة سياسة النشر',
+  'the decision reason must reach the user'
+);
 
-  if (public.aani_admin_submit_appeal('طعن ثانٍ بعد الرفض', 'a0000000-0000-0000-0000-000000000004/photo2.png') ->> 'ok')::boolean is not true then
-    raise exception 'ASSERT: a new appeal after a resolved one was refused';
-  end if;
-end
-$$;
+select (public.aani_admin_submit_appeal(
+  'طعن ثانٍ بعد الرفض', 'a0000000-0000-0000-0000-000000000004/photo3.png'
+) ->> 'appeal_id') as appeal2 \gset
+select public.aani_test_assert(:'appeal2' is not null, 'a new appeal after a resolved one must be accepted');
 
+-- 8) قبول الطعن يعيد التفعيل خادمياً.
 reset role;
-
--- 9) قبول الطعن يعيد التفعيل خادمياً ويُسجّل القرار في التدقيق.
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'adm1', false);
 
+select public.aani_test_assert(
+  (public.aani_admin_review_appeal(:'appeal2'::uuid, 'accepted', 'قبول الطعن') ->> 'still_suspended')::boolean is false,
+  'the account must not stay suspended after acceptance'
+);
+select public.aani_test_assert(
+  (public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004') -> 'suspended')::boolean is false,
+  'the reinstated account must not be reported suspended'
+);
+select public.aani_test_assert(
+  (public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004') ->> 'suspensionState') = 'reinstated',
+  'suspensionState must be reinstated'
+);
+
+-- القرار مسجّل في التدقيق (يُقرأ من الجدول بصلاحية المالك، فالعميل لا يقرأه).
+reset role;
 do $$
-declare
-  v_id uuid;
-  v jsonb;
 begin
-  select a.id into v_id
-  from public.aani_admin_appeals a
-  where a.user_id = 'a0000000-0000-0000-0000-000000000004'
-    and a.status = 'new'
-  order by a.created_at desc
-  limit 1;
-  if v_id is null then
-    raise exception 'ASSERT: the second appeal is missing';
-  end if;
-
-  v := public.aani_admin_review_appeal(v_id, 'accepted', 'قبول الطعن');
-  if (v ->> 'ok')::boolean is not true then
-    raise exception 'ASSERT: accepting the appeal failed: %', v;
-  end if;
-  if (v ->> 'still_suspended')::boolean is not false then
-    raise exception 'ASSERT: the account must not stay suspended after acceptance';
-  end if;
-
-  v := public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004');
-  if (v -> 'suspended')::boolean is not false then
-    raise exception 'ASSERT: the reinstated account must not be reported suspended';
-  end if;
-  if v ->> 'suspensionState' is distinct from 'reinstated' then
-    raise exception 'ASSERT: suspensionState must be reinstated, got %', v ->> 'suspensionState';
-  end if;
-
   if not exists (
     select 1 from public.aani_admin_audit_log
-    where action = 'review_appeal' and target_id = v_id
+    where action = 'review_appeal'
+      and target_id = (
+        select id from public.aani_admin_appeals
+        where user_id = 'a0000000-0000-0000-0000-000000000004'
+        order by created_at desc
+        limit 1
+      )
   ) then
     raise exception 'ASSERT: the review decision must be audited';
   end if;
 end
 $$;
 
-reset role;
-
--- 10) المستخدم بعد القبول: لا شاشة تعطيل، والطعن مقبول، والكتابة مسموحة.
+-- 9) المستخدم بعد القبول: لا شاشة تعطيل، والطعن مقبول، والكتابة مسموحة.
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
 
-do $$
-declare v jsonb;
-begin
-  v := public.aani_admin_my_suspension();
-  if (v -> 'suspended')::boolean is not false then
-    raise exception 'ASSERT: the reinstated account must read suspended=false';
-  end if;
-  if v -> 'appeal' ->> 'status' is distinct from 'accepted' then
-    raise exception 'ASSERT: the accepted decision must reach the user';
-  end if;
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() ->> 'suspended')::boolean is false,
+  'the reinstated account must read suspended=false'
+);
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() -> 'appeal' ->> 'status') = 'accepted',
+  'the accepted decision must reach the user'
+);
+-- الكتابة لم تعد محجوبة.
+select public.aani_guard_not_suspended();
 
-  -- الكتابة لم تعد محجوبة.
-  perform public.aani_guard_not_suspended();
-end
-$$;
-
+-- 10) التعطيل المؤقت المنتهي: لا يُعرض فعّالاً في اللوحة ولا يمنع المستخدم.
 reset role;
-
--- 11) التعطيل المؤقت المنتهي: لا يُعرض فعّالاً في اللوحة ولا يمنع المستخدم.
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'adm1', false);
 
@@ -342,69 +323,49 @@ select (public.aani_admin_suspend_user(
   'a0000000-0000-0000-0000-000000000004',
   'تعطيل مؤقت للاختبار',
   now() + interval '2 hours'
-) ->> 'suspension_id') as temp_susp_id \gset
+) ->> 'suspension_id') as temp_susp \gset
 
 reset role;
 
 -- تُنهي القاعدة المدة كما تفعل الساعة (بلا تغيير حالة الصف نفسه).
 update public.aani_admin_suspensions
   set end_at = now() - interval '1 minute'
-  where id = :'temp_susp_id'::uuid;
+  where id = :'temp_susp'::uuid;
 
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
-
-do $$
-declare v jsonb;
-begin
-  v := public.aani_admin_my_suspension();
-  if (v -> 'suspended')::boolean is not false then
-    raise exception 'ASSERT: an expired suspension must not block the account';
-  end if;
-end
-$$;
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() ->> 'suspended')::boolean is false,
+  'an expired suspension must not block the account'
+);
 
 reset role;
-
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'adm1', false);
 
-do $$
-declare v jsonb;
-begin
-  v := public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004');
-  if (v -> 'suspended')::boolean is not false then
-    raise exception 'ASSERT: the admin panel must not show an expired suspension as active';
-  end if;
-  if (v -> 'suspension')::text is distinct from 'null' then
-    raise exception 'ASSERT: no effective suspension row must be returned';
-  end if;
-  if v ->> 'suspensionState' is distinct from 'expired' then
-    raise exception 'ASSERT: suspensionState must be expired, got %', v ->> 'suspensionState';
-  end if;
-end
-$$;
+select public.aani_test_assert(
+  (public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004') ->> 'suspended')::boolean is false,
+  'the admin panel must not show an expired suspension as active'
+);
+select public.aani_test_assert(
+  (public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004') -> 'suspension') = 'null'::jsonb,
+  'no effective suspension row must be returned'
+);
+select public.aani_test_assert(
+  (public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004') ->> 'suspensionState') = 'expired',
+  'suspensionState must be expired'
+);
 
+-- 11) حساب بلا تعطيل فعّال لا يقدّم طعناً.
 reset role;
-
--- 12) حساب بلا تعطيل فعّال لا يقدّم طعناً.
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'fin', false);
-
-do $$
-begin
-  begin
-    perform public.aani_admin_submit_appeal('سبب اعتراض واضح', 'a0000000-0000-0000-0000-000000000001/photo.png');
-    raise exception 'ASSERT: an appeal was accepted for an account without an active suspension';
-  exception when sqlstate '22023' then null;
-  end;
-end
-$$;
+select public.aani_test_expect_submit('سبب اعتراض واضح', 'a0000000-0000-0000-0000-000000000001/photo.png', '22023');
 
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
--- 13) لا يمسّ RBAC ولا الحسابات المالية أو الرسمية في هذه الترحيلة.
+-- 12) لا يمسّ RBAC ولا الحسابات المالية أو الرسمية في هذه الترحيلة.
 do $$
 begin
   if public.aani_admin_has_permission('financial.balance.read') then
