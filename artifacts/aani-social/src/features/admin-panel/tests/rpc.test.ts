@@ -13,12 +13,17 @@ import {
   recommendPost,
   messageReviewOpen,
   messageReviewFetch,
+  verifyUser,
+  unverifyUser,
   ADMIN_ACTOR_RPC,
   ADMIN_HAS_PERMISSION_RPC,
   ADMIN_SUSPEND_USER_RPC,
   ADMIN_RECOMMEND_POST_RPC,
   ADMIN_MESSAGE_REVIEW_OPEN_RPC,
   ADMIN_MESSAGE_REVIEW_FETCH_RPC,
+  ADMIN_VERIFY_USER_RPC,
+  ADMIN_UNVERIFY_USER_RPC,
+  ADMIN_DEFAULT_ACTION_REASON,
   invokeAdminDeletion,
 } from '../services/rpc';
 
@@ -212,6 +217,30 @@ test('messageReviewFetch: نتيجة رفض صريحة (لا استثناء) ت�
   const r = await messageReviewFetch({ grantId: 'g1' });
   assert.equal(r.ok, true);
   assert.equal(r.ok && !r.data.ok ? r.data.reason : null, 'grant not active');
+  reset();
+});
+
+test('verifyUser / unverifyUser يرسلان «قرار إداري» بلا سبب من المستخدم', async () => {
+  const calls: Array<{ name: string; params: unknown }> = [];
+  setAdminPanelSupabaseClient(makeClient(async (name, params) => {
+    calls.push({ name, params });
+    return { data: { ok: true, changed: true }, error: null };
+  }));
+  const on = await verifyUser({ userId: 'u-1' });
+  const off = await unverifyUser({ userId: 'u-1' });
+  assert.equal(on.ok, true);
+  assert.equal(off.ok, true);
+  assert.equal(ADMIN_DEFAULT_ACTION_REASON, 'قرار إداري');
+  assert.deepEqual(calls, [
+    {
+      name: ADMIN_VERIFY_USER_RPC,
+      params: { p_user_id: 'u-1', p_reason: ADMIN_DEFAULT_ACTION_REASON },
+    },
+    {
+      name: ADMIN_UNVERIFY_USER_RPC,
+      params: { p_user_id: 'u-1', p_reason: ADMIN_DEFAULT_ACTION_REASON },
+    },
+  ]);
   reset();
 });
 

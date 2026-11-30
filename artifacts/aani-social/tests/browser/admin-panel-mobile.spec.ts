@@ -32,6 +32,43 @@ const MENU_ORDER = [
   'account-menu-delete',
 ];
 
+const CONFIRM = '[data-testid="console-confirm"]';
+const CONFIRM_MESSAGE = '[data-testid="confirm-message"]';
+const CONFIRM_ERROR = '[data-testid="confirm-error"]';
+const CONFIRM_ACCEPT = '[data-testid="confirm-accept"]';
+const CONFIRM_CANCEL = '[data-testid="confirm-cancel"]';
+const VERIFIED_BADGE = '[data-testid="verified-badge"]';
+const ACCOUNT_ROW_ID = 'a0000000-0000-4000-8000-000000000004';
+
+type FixtureCall = { name: string; params: Record<string, unknown> };
+
+/** كل نداء RPC أرسله العميل المحقون في الصفحة (اسم + وسائط). */
+async function readRpcCalls(page: Page): Promise<FixtureCall[]> {
+  return page.evaluate(() => {
+    const source = (window as unknown as { __aaniRpcCalls?: Array<{ name: string; params: Record<string, unknown> }> })
+      .__aaniRpcCalls ?? [];
+    return source.map((call) => ({ name: call.name, params: call.params }));
+  });
+}
+
+const isVerificationCall = (call: FixtureCall): boolean =>
+  call.name === 'aani_admin_verify_user' || call.name === 'aani_admin_unverify_user';
+
+/** ألوان عنصر كما تُحسب فعلياً (خلفية ونص وحد). */
+async function computedColors(
+  page: Page,
+  selector: string,
+): Promise<{ background: string; color: string; borderTop: string }> {
+  return page.locator(selector).evaluate((el) => {
+    const style = getComputedStyle(el);
+    return {
+      background: style.backgroundColor,
+      color: style.color,
+      borderTop: style.borderTopColor,
+    };
+  });
+}
+
 /** يفتح صفحة الاختبار ويضمن أنها على مسار اللوحة الحقيقي. */
 async function openPanel(page: Page, query = ''): Promise<void> {
   await page.goto(`/admin-panel-test.html${query}`);
@@ -245,16 +282,111 @@ for (const viewport of [
       await expect(page.locator('.aani-console-sheet__hint')).toHaveCount(0);
     });
 
-    test('نافذة التوثيق تطلب سبباً إلزامياً قبل الإرسال', async ({ page }) => {
+    test('نافذة التوثيق تأكيد صغير بلا سبب وبزرّين فقط', async ({ page }) => {
       await openPanel(page);
       await openAccountMenu(page);
       await page.locator('[data-testid="account-menu-verify"]').click();
-      const modal = page.locator('[data-testid="console-modal"]');
-      await expect(modal).toBeVisible();
-      await expect(modal).toContainText('توثيق الحساب');
-      // الزر معطّل بلا سبب.
-      const confirm = modal.locator('button', { hasText: 'تأكيد التوثيق' });
-      await expect(confirm).toBeDisabled();
+
+      const dialog = page.locator(CONFIRM);
+      await expect(dialog).toBeVisible();
+      await expect(page.locator(CONFIRM_MESSAGE)).toHaveText('هل تريد توثيق هذا الحساب؟');
+      // لا شاشة كاملة، ولا حقل سبب، ولا منطقة كتابة.
+      await expect(page.locator('[data-testid="console-modal"]')).toHaveCount(0);
+      await expect(dialog.locator('textarea, input')).toHaveCount(0);
+      await expect(dialog).not.toContainText('السبب');
+
+      // زرّان فقط: تأكيد وإلغاء.
+      await expect(dialog.locator('button')).toHaveCount(2);
+      await expect(page.locator(CONFIRM_ACCEPT)).toHaveText('تأكيد التوثيق');
+      await expect(page.locator(CONFIRM_CANCEL)).toHaveText('إلغاء');
+    });
+
+    test('الإلغاء يغلق بلا نداء، والتأكيد يرسل السبب الافتراضي ويُظهر الشارة', async ({ page }) => {
+      await openPanel(page);
+      await enterSection(page, SECTION_ACCOUNTS);
+      await expect(page.locator(VERIFIED_BADGE)).toHaveCount(0);
+
+      // إلغاء: لا نداء توثيق، ولا شارة.
+      await openMenu(page);
+      await page.locator('[data-testid="account-menu-verify"]').click();
+      await page.locator(CONFIRM_CANCEL).click();
+      await expect(page.locator(CONFIRM)).toHaveCount(0);
+      expect((await readRpcCalls(page)).filter(isVerificationCall)).toEqual([]);
+      await expect(page.locator(VERIFIED_BADGE)).toHaveCount(0);
+
+      // تأكيد: نداء واحد بالسبب الثابت 'قرار إداري'، ثم شارة واحدة.
+      await openMenu(page);
+      await expect(page.locator('[data-testid="account-label-verify"]')).toHaveText('توثيق الحساب');
+      await page.locator('[data-testid="account-menu-verify"]').click();
+      await expect(page.locator(CONFIRM_ACCEPT)).toHaveText('تأكيد التوثيق');
+      await page.locator(CONFIRM_ACCEPT).click();
+
+      await expect(page.locator(VERIFIED_BADGE)).toHaveCount(1);
+      const calls = (await readRpcCalls(page)).filter(isVerificationCall);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toEqual({
+        name: 'aani_admin_verify_user',
+        params: { p_user_id: ACCOUNT_ROW_ID, p_reason: 'قرار إداري' },
+      });
+    });
+
+    test('إلغاء التوثيق يزيل الشارة ويرسل السبب الافتراضي', async ({ page }) => {
+      await openPanel(page, '?verified=1');
+      await enterSection(page, SECTION_ACCOUNTS);
+      await expect(page.locator(VERIFIED_BADGE)).toHaveCount(1);
+
+      await openMenu(page);
+      await page.locator('[data-testid="account-menu-verify"]').click();
+      await expect(page.locator(CONFIRM_MESSAGE)).toHaveText('هل تريد إلغاء توثيق هذا الحساب؟');
+      await expect(page.locator(CONFIRM_ACCEPT)).toHaveText('تأكيد إلغاء التوثيق');
+      await page.locator(CONFIRM_ACCEPT).click();
+
+      await expect(page.locator(VERIFIED_BADGE)).toHaveCount(0);
+      const calls = (await readRpcCalls(page)).filter(isVerificationCall);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toEqual({
+        name: 'aani_admin_unverify_user',
+        params: { p_user_id: ACCOUNT_ROW_ID, p_reason: 'قرار إداري' },
+      });
+    });
+
+    test('فشل الخادم يبقي النافذة مفتوحة ويعرض رسالة مفهومة', async ({ page }) => {
+      await openPanel(page, '?verify-fail=1');
+      await enterSection(page, SECTION_ACCOUNTS);
+      await openMenu(page);
+      await page.locator('[data-testid="account-menu-verify"]').click();
+      await page.locator(CONFIRM_ACCEPT).click();
+
+      await expect(page.locator(CONFIRM)).toBeVisible();
+      await expect(page.locator(CONFIRM_ERROR)).toBeVisible();
+      await expect(page.locator(CONFIRM_ERROR)).toContainText('تعذّر');
+      await expect(page.locator(VERIFIED_BADGE)).toHaveCount(0);
+    });
+
+    test('النقر المزدوج على التأكيد لا ينتج عمليتين', async ({ page }) => {
+      await openPanel(page);
+      await enterSection(page, SECTION_ACCOUNTS);
+      await openMenu(page);
+      await page.locator('[data-testid="account-menu-verify"]').click();
+
+      // نقرتان في نفس الدورة: حماية in-flight تمنع النداء الثاني.
+      await page.locator(CONFIRM_ACCEPT).evaluate((el) => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+      });
+
+      await expect(page.locator(VERIFIED_BADGE)).toHaveCount(1);
+      expect((await readRpcCalls(page)).filter(isVerificationCall)).toHaveLength(1);
+    });
+
+    test('Escape يغلق نافذة التأكيد بلا تنفيذ', async ({ page }) => {
+      await openPanel(page);
+      await openAccountMenu(page);
+      await page.locator('[data-testid="account-menu-verify"]').click();
+      await expect(page.locator(CONFIRM)).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.locator(CONFIRM)).toHaveCount(0);
+      expect((await readRpcCalls(page)).filter(isVerificationCall)).toEqual([]);
     });
 
     test('نافذة الحذف تطلب عبارة التأكيد الحرفية قبل الإرسال', async ({ page }) => {
@@ -449,3 +581,36 @@ test.describe('شارة التوثيق 390×844', () => {
     await expect(page.locator('[data-testid="account-label-verify"]')).toHaveText('إلغاء توثيق الحساب');
   });
 });
+
+
+// ألوان نافذة تأكيد التوثيق: أسود/أبيض فقط، وتُقرأ من computed styles
+// على الهاتف وسطح المكتب (لا من نص CSS).
+for (const viewport of [
+  { width: 390, height: 844, name: '390×844' },
+  { width: 1280, height: 800, name: '1280×800' },
+]) {
+  test.describe(`ألوان نافذة التأكيد ${viewport.name}`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height } });
+
+    test('خلفية النافذة والنص والتأكيد والإلغاء بالهوية المطلوبة', async ({ page }) => {
+      await openPanel(page);
+      await openAccountMenu(page);
+      await page.locator('[data-testid="account-menu-verify"]').click();
+      await expect(page.locator(CONFIRM)).toBeVisible();
+
+      const dialog = await computedColors(page, CONFIRM);
+      expect(dialog.background, 'خلفية النافذة #0A0A0A').toBe('rgb(10, 10, 10)');
+      expect(dialog.color, 'نص النافذة #FFFFFF').toBe('rgb(255, 255, 255)');
+      expect(dialog.borderTop, 'حد النافذة #333333').toBe('rgb(51, 51, 51)');
+
+      const accept = await computedColors(page, CONFIRM_ACCEPT);
+      expect(accept.background, 'خلفية التأكيد #FFFFFF').toBe('rgb(255, 255, 255)');
+      expect(accept.color, 'نص التأكيد #0A0A0A').toBe('rgb(10, 10, 10)');
+
+      const cancel = await computedColors(page, CONFIRM_CANCEL);
+      expect(cancel.background, 'خلفية الإلغاء #151515').toBe('rgb(21, 21, 21)');
+      expect(cancel.color, 'نص الإلغاء #FFFFFF').toBe('rgb(255, 255, 255)');
+      expect(cancel.borderTop, 'حد الإلغاء #333333').toBe('rgb(51, 51, 51)');
+    });
+  });
+}

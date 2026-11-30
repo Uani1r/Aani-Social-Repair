@@ -401,6 +401,119 @@ export function ConsoleModal({
   );
 }
 
+/**
+ * نافذة تأكيد صغيرة (لا شاشة كاملة): سؤال وزرّا تأكيد/إلغاء فقط.
+ *
+ * الهوية أبيض/أسود صريحة وبلا ظلال أو ألوان أخرى: الخلفية #0A0A0A، النص
+ * #FFFFFF، التأكيد أبيض بنص أسود #0A0A0A، والإلغاء #151515 بحد #333333.
+ * Escape والنقر خارج النافذة يغلقانها كما في ConsoleModal.
+ */
+export function ConsoleConfirm({
+  open,
+  message,
+  confirmLabel,
+  busy = false,
+  error = null,
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean;
+  message: string;
+  confirmLabel: string;
+  busy?: boolean;
+  error?: string | null;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  useEscape(open, onCancel);
+  if (!open) return null;
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div
+      data-testid="confirm-overlay"
+      role="presentation"
+      onClick={onCancel}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 16,
+        backgroundColor: 'rgba(10, 10, 10, 0.72)',
+        zIndex: 60,
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={message}
+        data-testid="console-confirm"
+        onClick={(event) => event.stopPropagation()}
+        style={{
+          width: 'min(340px, calc(100vw - 32px))',
+          boxSizing: 'border-box',
+          padding: 20,
+          borderRadius: 16,
+          border: '1px solid #333333',
+          backgroundColor: '#0A0A0A',
+          color: '#FFFFFF',
+        }}
+      >
+        <p data-testid="confirm-message" style={{ margin: 0, fontSize: 15, lineHeight: 1.7, color: '#FFFFFF' }}>
+          {message}
+        </p>
+        {error ? (
+          <p data-testid="confirm-error" style={{ margin: '12px 0 0', fontSize: 13, lineHeight: 1.7, color: '#FFFFFF' }}>
+            {error}
+          </p>
+        ) : null}
+        <div style={{ display: 'flex', gap: 8, marginTop: 20 }}>
+          <button
+            type="button"
+            data-testid="confirm-accept"
+            disabled={busy}
+            onClick={onConfirm}
+            style={{
+              flex: 1,
+              padding: '10px 12px',
+              borderRadius: 10,
+              border: 0,
+              backgroundColor: '#FFFFFF',
+              color: '#0A0A0A',
+              font: 'inherit',
+              fontWeight: 600,
+              cursor: busy ? 'default' : 'pointer',
+              opacity: busy ? 0.6 : 1,
+            }}
+          >
+            {busy ? 'جارٍ التنفيذ…' : confirmLabel}
+          </button>
+          <button
+            type="button"
+            data-testid="confirm-cancel"
+            disabled={busy}
+            onClick={onCancel}
+            style={{
+              flex: 1,
+              padding: '10px 12px',
+              borderRadius: 10,
+              border: '1px solid #333333',
+              backgroundColor: '#151515',
+              color: '#FFFFFF',
+              font: 'inherit',
+              cursor: busy ? 'default' : 'pointer',
+            }}
+          >
+            إلغاء
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 /** مجموعة حقول بعنوان (الأساسية / الموقع والشبكة / الجهاز). */
 export function DetailGroup({ title, children }: { title: string; children: ReactNode }) {
   return (

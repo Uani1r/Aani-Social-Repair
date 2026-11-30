@@ -142,22 +142,14 @@ end
 $$;
 
 -- ——— 4) الحسابات المحمية، حذف الذات، وعبارة التأكيد ———
+-- التوثيق لم يبقَ يرفض الحسابات المحمية (الترحيل 20271205000000)؛ الحماية
+-- الباقية هنا هي حماية الحذف والتعطيل، وهي لم تتغير.
 select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', true);
 
 do $$
-declare v_protected boolean := false;
-        v_self boolean := false;
+declare v_self boolean := false;
         v_phrase boolean := false;
 begin
-  begin
-    perform public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000001', 'محاولة');
-  exception when insufficient_privilege then
-    v_protected := true;
-  end;
-  if not v_protected then
-    raise exception 'protected accounts must not be verified';
-  end if;
-
   begin
     perform public.aani_admin_delete_user(
       'a0000000-0000-0000-0000-000000000002', 'DELETE_ACCOUNT', 'محاولة');
@@ -178,10 +170,28 @@ begin
     raise exception 'a wrong confirmation phrase must be refused';
   end if;
 
+  -- الحذف محمي: المالي ...0001 والرسمي ...0003.
+  begin
+    perform public.aani_admin_delete_user(
+      'a0000000-0000-0000-0000-000000000001', 'DELETE_ACCOUNT', 'محاولة');
+    raise exception 'protected accounts must not be deleted';
+  exception when insufficient_privilege then
+    null;
+  end;
+
   begin
     perform public.aani_admin_delete_user(
       'a0000000-0000-0000-0000-000000000003', 'DELETE_ACCOUNT', 'محاولة');
     raise exception 'protected accounts must not be deleted';
+  exception when insufficient_privilege then
+    null;
+  end;
+
+  -- التعطيل محمي: المالي ...0001.
+  begin
+    perform public.aani_admin_suspend_user(
+      'a0000000-0000-0000-0000-000000000001', 'محاولة', null);
+    raise exception 'protected accounts must not be suspended';
   exception when insufficient_privilege then
     null;
   end;
@@ -888,7 +898,193 @@ end $$;
 
 \echo 'admin accounts section: all assertions passed'
 
--- ——— 14) display_name غير قابل لـNULL: إخفاء الهوية ينجح ———
+-- ——— 14) التوثيق وإلغاؤه: لا مانع لحماية الهدف، وسبب افتراضي ———
+-- الترحيل 20271205000000 يزيل فحص حماية الهدف من مسار التوثيق وحده. كل نداء
+-- هنا بجلسة المسؤول ...0002 (admin.users.manage)، والنتائج تُقرأ بدور المالك.
+-- الأسباب فارغة/NULL عمداً: تتحول إلى 'قرار إداري' ولا ترفض العملية.
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', true);
+
+insert into aani_results values
+  ('v_normal_on', public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000004', ''));
+insert into aani_results values
+  ('v_normal_repeat', public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000004', null));
+insert into aani_results values
+  ('v_normal_off', public.aani_admin_unverify_user('a0000000-0000-0000-0000-000000000004', 'قرار إداري'));
+
+insert into aani_results values
+  ('v_admin_self_on', public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000002', '   '));
+insert into aani_results values
+  ('v_admin_self_off', public.aani_admin_unverify_user('a0000000-0000-0000-0000-000000000002', ''));
+
+insert into aani_results values
+  ('v_financial_on', public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000001', null));
+insert into aani_results values
+  ('v_financial_off', public.aani_admin_unverify_user('a0000000-0000-0000-0000-000000000001', 'قرار إداري'));
+
+insert into aani_results values
+  ('v_official_on', public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000003', 'قرار إداري'));
+insert into aani_results values
+  ('v_official_off', public.aani_admin_unverify_user('a0000000-0000-0000-0000-000000000003', ''));
+
+reset role;
+
+-- (7) مستخدم لا يملك admin.users.manage: يُرفض حتى على حساب عادي.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000004', true);
+
+do $$
+declare v_denied boolean := false;
+begin
+  begin
+    perform public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000005', 'محاولة');
+  exception when insufficient_privilege then v_denied := true;
+  end;
+  if not v_denied then
+    raise exception 'a normal account must not verify users';
+  end if;
+end $$;
+
+reset role;
+
+-- (8) غير المسجل: لا يملك تنفيذ الدالة أصلاً.
+do $$
+begin
+  if has_function_privilege('anon', 'public.aani_admin_verify_user(uuid,text)', 'EXECUTE')
+     or has_function_privilege('anon', 'public.aani_admin_unverify_user(uuid,text)', 'EXECUTE') then
+    raise exception 'anon must not execute the verification functions';
+  end if;
+end $$;
+
+set local role anon;
+do $$
+declare v_denied boolean := false;
+begin
+  begin
+    perform public.aani_admin_verify_user('a0000000-0000-0000-0000-000000000005', 'محاولة');
+  exception when insufficient_privilege then v_denied := true;
+  end;
+  if not v_denied then
+    raise exception 'an anonymous request must not verify users';
+  end if;
+end $$;
+reset role;
+
+-- (12) العميل لا يكتب is_verified مباشرة (الحارس/المنح كما هي).
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000004', true);
+do $$
+declare v_denied boolean := false;
+begin
+  begin
+    update public.profiles set is_verified = true
+    where id = 'a0000000-0000-0000-0000-000000000004';
+  exception when insufficient_privilege then v_denied := true;
+  end;
+  if not v_denied then
+    raise exception 'a client must not write profiles.is_verified directly';
+  end if;
+end $$;
+reset role;
+
+do $$
+declare v jsonb;
+begin
+  -- (1) العادي: توثيق changed=true، تكرار changed=false، إلغاء changed=true.
+  select payload into v from aani_results where label = 'v_normal_on';
+  if (v ->> 'ok')::boolean is not true or (v ->> 'changed')::boolean is not true then
+    raise exception 'a normal account must be verified: %', v;
+  end if;
+  select payload into v from aani_results where label = 'v_normal_repeat';
+  if (v ->> 'changed')::boolean is not false then
+    raise exception 'a repeated verification must report changed=false: %', v;
+  end if;
+  select payload into v from aani_results where label = 'v_normal_off';
+  if (v ->> 'changed')::boolean is not true then
+    raise exception 'a normal account must be unverified: %', v;
+  end if;
+
+  -- (2) حساب المسؤول نفسه (محمي) يُوثّق ويُلغى.
+  select payload into v from aani_results where label = 'v_admin_self_on';
+  if (v ->> 'changed')::boolean is not true then
+    raise exception 'the admin must verify its own account: %', v;
+  end if;
+  select payload into v from aani_results where label = 'v_admin_self_off';
+  if (v ->> 'changed')::boolean is not true then
+    raise exception 'the admin must unverify its own account: %', v;
+  end if;
+
+  -- (3) المالي المحمي ...0001.
+  select payload into v from aani_results where label = 'v_financial_on';
+  if (v ->> 'changed')::boolean is not true then
+    raise exception 'a protected financial account must be verified: %', v;
+  end if;
+  select payload into v from aani_results where label = 'v_financial_off';
+  if (v ->> 'changed')::boolean is not true then
+    raise exception 'a protected financial account must be unverified: %', v;
+  end if;
+
+  -- (4) الرسمي المحمي ...0003.
+  select payload into v from aani_results where label = 'v_official_on';
+  if (v ->> 'changed')::boolean is not true then
+    raise exception 'a protected official account must be verified: %', v;
+  end if;
+  select payload into v from aani_results where label = 'v_official_off';
+  if (v ->> 'changed')::boolean is not true then
+    raise exception 'a protected official account must be unverified: %', v;
+  end if;
+
+  -- الحالات النهائية عادت غير موثّقة.
+  if exists (
+    select 1 from public.profiles
+    where id in (
+      'a0000000-0000-0000-0000-000000000001',
+      'a0000000-0000-0000-0000-000000000002',
+      'a0000000-0000-0000-0000-000000000003',
+      'a0000000-0000-0000-0000-000000000004')
+      and is_verified
+  ) then
+    raise exception 'the verification states must be restored before the section ends';
+  end if;
+
+  -- (10) كل عملية ناجحة سُجّلت بهوية المسؤول والنتيجة ok والسبب الافتراضي.
+  if (select count(*) from public.aani_admin_audit_log
+      where actor_user_id = 'a0000000-0000-0000-0000-000000000002'
+        and target_id in (
+          'a0000000-0000-0000-0000-000000000001',
+          'a0000000-0000-0000-0000-000000000002',
+          'a0000000-0000-0000-0000-000000000003',
+          'a0000000-0000-0000-0000-000000000004')
+        and action in ('verify_user', 'unverify_user')
+        and result = 'ok'
+        and reason = 'قرار إداري') < 9 then
+    raise exception 'every verification action must be audited with the default reason';
+  end if;
+
+  -- (11) التكرار سُجّل changed=false أيضاً.
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'verify_user'
+      and target_id = 'a0000000-0000-0000-0000-000000000004'
+      and actor_user_id = 'a0000000-0000-0000-0000-000000000002'
+      and ref_type = 'changed'
+      and ref_id = 'false'
+      and reason = 'قرار إداري'
+  ) then
+    raise exception 'a repeated verification must be audited with changed=false';
+  end if;
+
+  -- (13) دالة الحماية نفسها لم تتغير: الحسابات الثلاثة محمية للحذف والتعطيل.
+  if not public._aani_admin_is_protected('a0000000-0000-0000-0000-000000000001')
+     or not public._aani_admin_is_protected('a0000000-0000-0000-0000-000000000002')
+     or not public._aani_admin_is_protected('a0000000-0000-0000-0000-000000000003')
+     or public._aani_admin_is_protected('a0000000-0000-0000-0000-000000000004') then
+    raise exception 'the protection function must stay unchanged';
+  end if;
+end $$;
+
+-- ——— 15) display_name غير قابل لـNULL: إخفاء الهوية ينجح ———
 -- العمود في الإنتاج `display_name text not null default 'New member'`
 -- (schema.sql)، والترحيل 20271201000005 يضبط NULL فيفشل الحذف بـ23502.
 -- الترحيل 20271204000000 يصلح القيمة، وهذا القسم يثبت:

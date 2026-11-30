@@ -756,6 +756,12 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/admin-accounts.spec.ts
 
+      # لوحة الإدارة على الهاتف: الورقة/النافذة، نافذة تأكيد التوثيق الصغيرة
+      # بلا سبب، ألوانها المحسوبة، والنقر المزدوج وفشل الخادم.
+      - name: Run the admin panel mobile browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/admin-panel-mobile.spec.ts
+
 
   # Applies the account phone alias migration to a throwaway PostgreSQL with a
   # reduced auth schema (auth.users without columns, Supabase roles) and
@@ -1551,6 +1557,13 @@ jobs:
 
       - name: Re-apply the admin deletion display_name fix (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271204000000_fix_admin_delete_display_name.sql
+
+      # التوثيق: إزالة مانع الحساب المحمي من مسار التوثيق وحده، وسبب افتراضي.
+      - name: Apply the protected verification fix
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271205000000_fix_admin_verify_protected_accounts.sql
+
+      - name: Re-apply the protected verification fix (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271205000000_fix_admin_verify_protected_accounts.sql
 
       - name: Run the verification and admin deletion SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_verify_delete.test.sql

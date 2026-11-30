@@ -4,13 +4,14 @@
  * كل شيء هنا حقيقي: العدد من الخادم، البحث خادمي (اسم كامل + اسم مستخدم +
  * بريد)، والتصفية (موثّق/غير موثّق/موقوف ذاتياً/معطّل) والترتيب (الأحدث/
  * الأقدم/الاسم) خادميان، والتحميل بصفحات (لا تُحمَّل كل الحسابات). التفاصيل
- * تُقرأ من RPC مسجّلة في التدقيق، والتوثيق وإلغاؤه والتعطيل/إعادة التفعيل
- * تُستدعى من الإجراءات القائمة. الحذف النهائي يمر عبر دالة Edge خادمية تُخفي
+ * تُقرأ من RPC مسجّلة في التدقيق، والتوثيق وإلغاؤه يُستدعيان من نافذة تأكيد
+ * صغيرة بلا سبب مكتوب (السبب الافتراضي 'قرار إداري' من الخدمة)، والتعطيل/إعادة
+ * التفعيل من الإجراءات القائمة. الحذف النهائي يمر عبر دالة Edge خادمية تُخفي
  * الهوية وتحذف سجل الدخول، ولا يُعلن نجاحه قبل تأكيد الخادم.
  * ما لا مصدر له (الدولة، عنوان IP) يُعرض «غير متاح» ولا يُخترع.
  */
 
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, MoreHorizontal, RefreshCw } from 'lucide-react';
 import type {
   AdminUserDetails,
@@ -43,6 +44,7 @@ import VerifiedBadge from '@/components/VerifiedBadge';
 import {
   ConsoleAvatar,
   ConsoleButton,
+  ConsoleConfirm,
   ConsoleInput,
   ConsoleModal,
   ConsoleSheet,
@@ -98,7 +100,6 @@ export default function AccountsSection() {
   const [suspendEnd, setSuspendEnd] = useState('');
   const [reinstateReason, setReinstateReason] = useState('');
   const [verifyFor, setVerifyFor] = useState<AdminUserRow | null>(null);
-  const [verifyReason, setVerifyReason] = useState('');
   const [deleteFor, setDeleteFor] = useState<AdminUserRow | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
   const [deletePhrase, setDeletePhrase] = useState('');
@@ -108,6 +109,10 @@ export default function AccountsSection() {
   const [detailsError, setDetailsError] = useState<string | null>(null);
 
   const action = useServerAction();
+
+  // حماية من النقر المزدوج: النقر الثاني أثناء الطلب لا يطلق عملية أخرى
+  // (حالة busy وحدها قد تتأخر عن النقرة الثانية داخل نفس الدورة).
+  const verifyInFlight = useRef(false);
 
   // البحث خادمي بتأجيل قصير: لا يُطلق طلباً مع كل محرف.
   useEffect(() => {
@@ -189,7 +194,6 @@ export default function AccountsSection() {
   const openVerify = useCallback(() => {
     const row = menuFor;
     setMenuFor(null);
-    setVerifyReason('');
     action.reset();
     setVerifyFor(row);
   }, [action, menuFor]);
@@ -217,22 +221,28 @@ export default function AccountsSection() {
   }, [action, load, suspendEnd, suspendFor, suspendMode, suspendReason]);
 
   const submitVerify = useCallback(async () => {
-    if (!verifyFor) return;
+    if (!verifyFor || verifyInFlight.current) return;
+    verifyInFlight.current = true;
     const isVerified = verifyFor.is_verified === true;
-    const ok = await action.run(
-      () =>
+    try {
+      // لا سبب من المستخدم: الخدمة ترسل 'قرار إداري' ثابتاً، والخادم يكتبه.
+      const ok = await action.run(
+        () =>
+          isVerified
+            ? unverifyUser({ userId: verifyFor.id })
+            : verifyUser({ userId: verifyFor.id }),
         isVerified
-          ? unverifyUser({ userId: verifyFor.id, reason: verifyReason.trim() })
-          : verifyUser({ userId: verifyFor.id, reason: verifyReason.trim() }),
-      isVerified
-        ? 'أُلغي توثيق الحساب، والعملية مسجّلة في سجل التدقيق.'
-        : 'وُثّق الحساب، والعملية مسجّلة في سجل التدقيق.',
-    );
-    if (ok) {
-      setVerifyFor(null);
-      await load();
+          ? 'أُلغي توثيق الحساب، والعملية مسجّلة في سجل التدقيق.'
+          : 'وُثّق الحساب، والعملية مسجّلة في سجل التدقيق.',
+      );
+      if (ok) {
+        setVerifyFor(null);
+        await load();
+      }
+    } finally {
+      verifyInFlight.current = false;
     }
-  }, [action, load, verifyFor, verifyReason]);
+  }, [action, load, verifyFor]);
 
   const submitDelete = useCallback(async () => {
     if (!deleteFor) return;
@@ -465,33 +475,20 @@ export default function AccountsSection() {
         {action.message ? <ResultLine>{action.message}</ResultLine> : null}
       </ConsoleModal>
 
-      {/* توثيق / إلغاء توثيق */}
-      <ConsoleModal
+      {/* توثيق / إلغاء توثيق: تأكيد صغير بلا سبب مكتوب */}
+      <ConsoleConfirm
         open={verifyFor !== null}
-        title={verifyFor?.is_verified ? 'إلغاء توثيق الحساب' : 'توثيق الحساب'}
-        onClose={() => setVerifyFor(null)}
-      >
-        <Notice>
-          {verifyFor?.is_verified
-            ? 'إلغاء التوثيق يُخفي الشارة من كل المواضع، ويُسجَّل في سجل التدقيق.'
-            : 'التوثيق قرار إداري: تظهر الشارة بجانب الاسم في كل التطبيق، ويُسجَّل في سجل التدقيق.'}
-        </Notice>
-        <Field label="السبب (إلزامي)">
-          <ConsoleTextarea
-            value={verifyReason}
-            onChange={setVerifyReason}
-            placeholder="سبب التوثيق أو إلغائه"
-          />
-        </Field>
-        <ConsoleButton
-          block
-          disabled={action.busy || verifyReason.trim().length === 0}
-          onClick={() => void submitVerify()}
-        >
-          {verifyFor?.is_verified ? 'تأكيد إلغاء التوثيق' : 'تأكيد التوثيق'}
-        </ConsoleButton>
-        {action.message ? <ResultLine>{action.message}</ResultLine> : null}
-      </ConsoleModal>
+        message={
+          verifyFor?.is_verified
+            ? 'هل تريد إلغاء توثيق هذا الحساب؟'
+            : 'هل تريد توثيق هذا الحساب؟'
+        }
+        confirmLabel={verifyFor?.is_verified ? 'تأكيد إلغاء التوثيق' : 'تأكيد التوثيق'}
+        busy={action.busy}
+        error={action.failed ? action.message : null}
+        onCancel={() => setVerifyFor(null)}
+        onConfirm={() => void submitVerify()}
+      />
 
       {/* حذف نهائي */}
       <ConsoleModal

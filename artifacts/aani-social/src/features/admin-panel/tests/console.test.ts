@@ -645,8 +645,18 @@ test('الورقة تربط الخيارات الأربعة بإجراءات خ�
   // كل خيار له إجراء: تعطيل، توثيق/إلغاء توثيق، عرض بيانات، حذف.
   assert.ok(accounts.includes('openDelete'), 'الحذف مرتبط بإجراء لا بزر شكل');
   assert.ok(accounts.includes('openVerify'), 'التوثيق مرتبط بإجراء لا بزر شكل');
-  assert.match(accounts, /verifyUser\(\{ userId: verifyFor\.id, reason: verifyReason\.trim\(\) \}\)/);
-  assert.match(accounts, /unverifyUser\(\{ userId: verifyFor\.id, reason: verifyReason\.trim\(\) \}\)/);
+  // نافذة تأكيد صغيرة بلا سبب: الخدمة ترسل السبب الافتراضي دائماً.
+  assert.match(accounts, /verifyUser\(\{ userId: verifyFor\.id \}\)/);
+  assert.match(accounts, /unverifyUser\(\{ userId: verifyFor\.id \}\)/);
+  assert.equal(accounts.includes('verifyReason'), false, 'لا حالة سبب للتوثيق');
+  assert.equal(
+    accounts.includes('سبب التوثيق أو إلغائه'),
+    false,
+    'لا منطقة كتابة سبب في نافذة التوثيق',
+  );
+  assert.match(accounts, /هل تريد توثيق هذا الحساب؟/);
+  assert.match(accounts, /هل تريد إلغاء توثيق هذا الحساب؟/);
+  assert.match(accounts, /ConsoleConfirm/);
   assert.match(accounts, /deleteUser\(\{/);
   assert.match(accounts, /confirm: deletePhrase\.trim\(\)/);
   // عبارة التأكيد تُطلب من المستخدم وتُقارن قبل الإرسال.
@@ -734,7 +744,8 @@ test('الترحيل 20271201000005: عمود توثيق محمي وRPC للتو
   assert.ok(guardBlock.length > 0, 'كتلة الحارس موجودة');
   assert.doesNotMatch(guardBlock, /security definer/, 'الحارس يجب ألا يكون SECURITY DEFINER');
   assert.match(sql, /create trigger aani_guard_verified_flag/);
-  // إجراءا التوثيق يتحققان من admin.users.manage والسبب ويحميان الحسابات المحمية.
+  // إجراءا التوثيق في 20271201000005 ما زالا يطلبان السبب ويحميان الهدف؛
+  // الإصلاح في 20271205000000 يزيل مانع الهدف ويجعل السبب افتراضياً.
   assert.match(sql, /create or replace function public\.aani_admin_verify_user\(p_user_id uuid, p_reason text\)/);
   assert.match(sql, /create or replace function public\.aani_admin_unverify_user\(p_user_id uuid, p_reason text\)/);
   assert.match(sql, /_aani_admin_require\('admin\.users\.manage'\)/);
@@ -798,6 +809,28 @@ test('الورقة والنافذة تُعرضان في بوابة إلى body �
     'الخلفية وزر الإغلاق في الورقة والنافذة',
   );
   assert.equal((ui.match(/event\.stopPropagation\(\)/g) ?? []).length, 2);
+});
+
+test('الترحيل 20271205000000: التوثيق بلا مانع حماية الهدف وبسبب افتراضي', () => {
+  const fix = readFileSync(
+    new URL(
+      '../../../../supabase/migrations/20271205000000_fix_admin_verify_protected_accounts.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  // لا فحص لحماية الهدف داخل مسار التوثيق (الحماية تبقى للحذف والتعطيل).
+  assert.doesNotMatch(fix, /protected account: verification changes require an approved policy/);
+  assert.doesNotMatch(fix, /_aani_admin_is_protected\(/);
+  // الصلاحية والسياق الآمن باقية، والسبب الافتراضي يُمرَّر للتدقيق.
+  assert.match(fix, /_aani_admin_require\('admin\.users\.manage'\)/);
+  assert.match(fix, /security definer/);
+  assert.match(fix, /set search_path = ''/);
+  assert.match(fix, /coalesce\(nullif\(btrim\(p_reason\), ''\), 'قرار إداري'\)/);
+  assert.match(fix, /_aani_admin_write_audit\(/);
+  // المنح بقيت كما هي: authenticated وحده.
+  assert.match(fix, /aani_admin_verify_user\(uuid, text\) to authenticated/);
+  assert.match(fix, /aani_admin_unverify_user\(uuid, text\) to authenticated/);
 });
 
 test('الخيارات الأربعة كلها تُستدعى بالمعرّفات نفسها في القائمة والحالة', () => {
