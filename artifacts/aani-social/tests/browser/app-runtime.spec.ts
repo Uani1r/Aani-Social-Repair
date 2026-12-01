@@ -27,6 +27,20 @@ function collectPageErrors(page: Page): string[] {
   return errors;
 }
 
+/** أخطاء الكونسول تُجمع كما هي؛ تُستخدم لإثبات غياب حلقة تحديث صريحة. */
+function collectConsoleErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('console', message => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  return errors;
+}
+
+/** حلقة تحديث الحالة: «Maximum update depth exceeded» أو تحذيرات التحديث المتكرر. */
+function updateLoopErrors(consoleErrors: string[]): string[] {
+  return consoleErrors.filter(text => text.includes('Maximum update depth exceeded'));
+}
+
 async function openHarness(page: Page, routePath = '/', search = ''): Promise<void> {
   await page.addInitScript(() => {
     window.localStorage.clear();
@@ -94,6 +108,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
   test('جلسة محمّلة: القشرة والخلاصة تُعرضان بعد تحميل الملف', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
+    const consoleErrors = collectConsoleErrors(page);
     await openHarness(page, '/feed', '?auth=user');
 
     await waitForFeed(page);
@@ -101,6 +116,8 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
     await expectNoGlobalCrash(page);
     expect(hookErrors(pageErrors)).toEqual([]);
+    // حلقة تحديث الحالة (مثل lastParams) تظهر هنا صريحة، لا تُخفى.
+    expect(updateLoopErrors(consoleErrors)).toEqual([]);
   });
 
   test('ريلز ثم العودة للخلاصة: قسم واحد نشط ونفس عقدة الصفحة', async ({ page }) => {
@@ -237,6 +254,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
   test('المسار الديناميكي يحتفظ بمعرّفه بعد مغادرته (لا params فارغة)', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
+    const consoleErrors = collectConsoleErrors(page);
     await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
 
@@ -258,6 +276,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     await expectNoGlobalCrash(page);
     // الخطأ المتوقع هنا بيانات ملف غير موجودة (عميل وهمي)، لا تعطّل التطبيق.
     expect(hookErrors(pageErrors)).toEqual([]);
+    expect(updateLoopErrors(consoleErrors)).toEqual([]);
   });
 
   test('مسار غير معروف: صفحة 404 داخل التطبيق والقشرة باقية', async ({ page }) => {

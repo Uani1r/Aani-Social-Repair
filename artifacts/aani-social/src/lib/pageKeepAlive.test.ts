@@ -8,6 +8,7 @@ import {
   clearKeepAliveState,
   getActiveKeepAlivePageCount,
   isKeepAlivePageRegistered,
+  keepAliveParamsSignature,
 } from '@/lib/pageKeepAlive';
 
 describe('pageKeepAlive', () => {
@@ -86,5 +87,27 @@ describe('pageKeepAlive: عدّاد التسجيل', () => {
     clearKeepAliveState();
     assert.strictEqual(isKeepAlivePageRegistered('feed'), false);
     assert.strictEqual(getKeepAlivePageState('feed'), 'hidden');
+  });
+});
+
+describe('keepAliveParamsSignature: مقارنة القيم لا المرجع', () => {
+  it('تُساوي البصمة نفسها ولو تغيّر ترتيب المفاتيح', () => {
+    assert.strictEqual(
+      keepAliveParamsSignature({ userId: 'A', tab: 'posts' }),
+      keepAliveParamsSignature({ tab: 'posts', userId: 'A' }),
+    );
+  });
+
+  it('تتغيّر البصمة عند تغيّر القيمة', () => {
+    assert.notStrictEqual(
+      keepAliveParamsSignature({ userId: 'A' }),
+      keepAliveParamsSignature({ userId: 'B' }),
+    );
+  });
+
+  it('غياب المعاملات يعني بصمة فارغة', () => {
+    assert.strictEqual(keepAliveParamsSignature(undefined), '');
+    assert.strictEqual(keepAliveParamsSignature(null), '');
+    assert.strictEqual(keepAliveParamsSignature({}), '');
   });
 });

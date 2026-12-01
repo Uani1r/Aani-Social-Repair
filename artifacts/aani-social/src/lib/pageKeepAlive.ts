@@ -87,6 +87,26 @@ export function getKeepAlivePageState(pageId: string): KeepAlivePageState {
   return pageStates.get(pageId) ?? 'hidden';
 }
 
+/**
+ * بصمة **قيم** معاملات المسار (مثلاً `:userId`)، لا مرجعها.
+ *
+ * الخطأ الذي تمنعه: `params` من Wouter كائن جديد في كل رسم، فمقارنة المعاملات
+ * بالمرجع (`[match, routeParams]`) تُشغّل الأثر في كل رسم وتُحدّث الحالة بكائن
+ * جديد في كل مرة ⇒ «Maximum update depth exceeded» بلا نهاية. المقارنة بالبصمة
+ * تجعل التحديث يحدث مرة واحدة عند تغيّر القيم فعلاً فقط.
+ *
+ * مفاتيح مرتّبة، فلا يغيّر ترتيبُ المفاتيح البصمة.
+ */
+export function keepAliveParamsSignature(
+  params: Record<string, string> | null | undefined,
+): string {
+  if (!params) return '';
+  return Object.keys(params)
+    .sort()
+    .map(key => `${key}=${params[key]}`)
+    .join('&');
+}
+
 /** يُحدّث حالة صفحة ويُبلّغ كل معالجاتها المسجّلة (المسار وصفحته). */
 function setKeepAlivePageState(pageId: string, state: KeepAlivePageState): void {
   const previous = pageStates.get(pageId);

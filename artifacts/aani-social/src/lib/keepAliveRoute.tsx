@@ -21,12 +21,13 @@
  * لكل pageId (انظر pageKeepAlive).
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRoute } from 'wouter';
 
 import { ErrorBoundary, type ErrorFallbackProps } from '@/components/error-boundary';
 import {
   usePageKeepAlive,
+  keepAliveParamsSignature,
   KEEP_ALIVE_HIDDEN_STYLE,
   KEEP_ALIVE_ACTIVE_STYLE,
   type KeepAlivePageControls,
@@ -85,12 +86,24 @@ export function KeepAliveRoute({
   // آخر params طابقت المسار: الصفحة المخفية تحتفظ بهويّتها، فلا تُمرَّر إليها
   // params فارغة بعد مغادرة المسار (كان ذلك يحوّل /profile/:userId إلى
   // /profile/undefined ويطلب ملفاً بلا معرّف).
-  const [lastParams, setLastParams] = useState<Params>(routeParams);
+  //
+  // المقارنة **بالقيم** (بصمة) لا بالمرجع: `params` كائن جديد في كل رسم،
+  // ومقارنته بالمرجع كانت تُحدّث الحالة في كل رسم وتعيد الرسم ⇒
+  // «Maximum update depth exceeded». لا setState هنا إلا عند تغيّر القيم فعلاً.
+  const paramsSignature = keepAliveParamsSignature(routeParams);
+  const [lastMatch, setLastMatch] = useState<{ signature: string; params: Params }>(() => ({
+    signature: paramsSignature,
+    params: routeParams,
+  }));
+  const lastSignatureRef = useRef(paramsSignature);
   useEffect(() => {
-    if (match) setLastParams(routeParams);
-  }, [match, routeParams]);
+    if (!match) return;
+    if (lastSignatureRef.current === paramsSignature) return;
+    lastSignatureRef.current = paramsSignature;
+    setLastMatch({ signature: paramsSignature, params: routeParams });
+  }, [match, paramsSignature, routeParams]);
 
-  const activeParams = match ? routeParams : lastParams;
+  const activeParams = match ? routeParams : lastMatch.params;
 
   const resolvedPageId = useMemo(() => {
     if (typeof pageId === 'function') return pageId(activeParams);
