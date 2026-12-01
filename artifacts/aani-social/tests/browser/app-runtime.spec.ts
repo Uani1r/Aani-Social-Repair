@@ -189,26 +189,45 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     });
 
     // شريط التبويبات يختفي تلقائياً عند التمرير للأسفل (سلوك مقصود)، ويُعاد
-    // بالتمرير إلى أعلى الصفحة. الاختبار هنا ينقر كما ينقر المستخدم: يُعاد
-    // الشريط أولاً ثم يُنقر نقراً حقيقياً — بلا force.
+    // بالتمرير إلى أعلى الصفحة. الاختبار ينقر كما ينقر المستخدم: يُعاد الشريط
+    // أولاً، ثم يُتحقق أن التبويب داخل الشاشة ولا شيء يغطيه، ثم يُنقر نقراً
+    // حقيقياً — بلا force.
     //
-    // سبب هذا التسلسل (فشل WebKit وحده): النقر كان `force: true`، وهو يتخطى
-    // فحوص Playwright للظهور والثبات ووصول النقر إلى العنصر. في WebKit كان
-    // النقر يُرسل إلى نقطة لم يبقَ الشريط فيها بعد (انتقال إخفاء/إظهار 160ms
-    // على `transform`)، فلا يصل حدث النقر إلى الرابط ولا يحدث تنقّل، وينتهي
-    // الاختبار بمهلة رؤية 30 ثانية بلا سبب ظاهر. النقر الحقيقي أقوى: يفشل
-    // صراحةً إن كان الشريط مخفياً أو مغطّى أو متحركاً.
+    // سبب هذا التشديد (فشل WebKit مرة، ثم فشل الاثنين عند إضافة فحص الموضع):
+    // صفحة harness كانت تُبنى بلا إضافة Tailwind في vite.test.config.ts، و
+    // src/index.css يستورد "tailwindcss". فلم تُولَّد أي utility: `fixed`
+    // و`bottom-0` و`z-40` على شريط التبويبات لم تعمل، فبقي الشريط في التدفق
+    // العادي أسفل صفحة الخلاصة الطويلة — خارج الشاشة في Chromium وWebKit معاً.
+    // `force: true` كان يخفي ذلك: Playwright يمرّر العنصر إلى الشاشة ثم ينقر،
+    // فينجح في Chromium ويفشل في WebKit بلا سبب ظاهر. الإصلاح الحقيقي في
+    // vite.test.config.ts (إضافة tailwindcss إلى harness)، وهذه الفحوص تمنع
+    // عودة الصفحة غير المنسّقة أو الشريط الخارج عن الشاشة.
     await page.evaluate(() => window.scrollTo(0, 0));
     const reelsLink = page.locator(`${BOTTOM_NAV} a[href="/reels"]`);
     await expect(reelsLink).toBeVisible({ timeout: 30_000 });
-    // التبويب داخل الشاشة فعلاً: الشريط المخفي يخرج تحتها بـ 120% من ارتفاعه.
+    // التبويب داخل الشاشة فعلاً، والشريط عنصر `fixed` فعلاً: الحالة الثانية
+    // تمنع عودة الـharness بلا CSS (بلا Tailwind): كان الشريط يبقى في التدفق
+    // العادي أسفل صفحة طويلة، فيخرج عن الشاشة في المتصفحين. وعند الفشل يطبع
+    // Playwright آخر قيمة مقروءة كاملة (الصندوق، transform، classList، الموضع).
     await expect.poll(
       () => reelsLink.evaluate(link => {
         const box = link.getBoundingClientRect();
-        return box.top >= 0 && box.bottom <= window.innerHeight + 1;
+        const nav = link.closest('nav');
+        const navStyle = nav ? getComputedStyle(nav) : null;
+        return {
+          inViewport: box.top >= 0 && box.bottom <= window.innerHeight + 1,
+          navPosition: navStyle ? navStyle.position : null,
+          navBottom: navStyle ? navStyle.bottom : null,
+          navTransform: navStyle ? navStyle.transform : null,
+          navClass: nav ? String(nav.className) : null,
+          linkTransform: getComputedStyle(link).transform,
+          linkBox: { top: box.top, bottom: box.bottom, height: box.height },
+          viewportHeight: window.innerHeight,
+          bodyClass: document.body.className,
+        };
       }),
-      { timeout: 10_000, message: 'تبويب الريلز يجب أن يكون داخل الشاشة قبل النقر' },
-    ).toBe(true);
+      { timeout: 10_000 },
+    ).toMatchObject({ inViewport: true, navPosition: 'fixed' });
 
     // ولا شيء يغطيه: مركز التبويب في hit-test هو الرابط نفسه، لا طبقة صفحة.
     const hitTest = await reelsLink.evaluate(link => {
