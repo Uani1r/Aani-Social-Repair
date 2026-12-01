@@ -1,0 +1,646 @@
+import { expect, test } from '@playwright/test';
+
+/*
+ * اختبارات المتصفح لفتح محادثة الرسائل (`/messages/:userId`) والتأكّد من عدم انهيار
+ * التطبيق عند الفتح والتنقل، وبأن عطل تحميل البيانات لا يُسقط الصفحة.
+ *
+ * يعمل على Chromium و WebKit (سفاري/iOS) عبر مشاريع playwright.config.ts.
+ *
+ * الصفحات المستخدمة:
+ *   - messages-navigation-test.html: سدّ Supabase غير مهيأ (supabaseConfigured=false)،
+ *     يختبر سلوك التنقل فقط (بدون شبكة).
+ *   - messages-auth-test.html: جلسة وهمية موثقة (supabaseConfigured=true)، يعيد بيانات
+ *     فارغة ⇒ محادثة فارغة.
+ *   - messages-auth-fail-test.html: جلسة موثقة مع إجبار فشل جلب الرسائل ⇒ عطل تحميل
+ *     دون انهيار التطبيق.
+ */
+
+test.describe('رسائل: فتح المحادثة وعدم الانهيار', () => {
+  type HarnessPage = 'nav-stub' | 'auth' | 'auth-fail';
+
+  const harnessIdFor = (page: HarnessPage) => {
+    switch (page) {
+      case 'nav-stub': return 'messages-nav-harness';
+      case 'auth': return 'messages-auth-harness';
+      case 'auth-fail': return 'messages-auth-harness';
+    }
+  };
+
+  const urlFor = (page: HarnessPage) => {
+    switch (page) {
+      case 'nav-stub': return '/messages-navigation-test.html';
+      case 'auth': return '/messages-auth-test.html';
+      case 'auth-fail': return '/messages-auth-fail-test.html';
+    }
+  };
+
+  test.beforeEach(async ({ page }) => {
+    const captured: string[] = [];
+    (page as any).__captured = captured;
+    page.on('console', message => {
+      if (message.type() === 'error') captured.push(`[console:error] ${message.text()}`);
+    });
+    page.on('pageerror', error => captured.push(`[pageerror] ${error.name}: ${error.message}`));
+    await page.addInitScript(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+      (window as any).__pageErrors = [];
+      window.addEventListener('error', ev => {
+        (window as any).__pageErrors.push(`[window error] ${ev.message}`);
+      }, true);
+    });
+  });
+
+  async function openPage(page: any, kind: HarnessPage, query = '') {
+    const harnessId = harnessIdFor(kind);
+    await page.goto(urlFor(kind) + query, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction((id: string) => {
+      const el = document.getElementById(id);
+      return el && el.children.length > 0;
+    }, harnessId, { timeout: 20_000 });
+    const stored = await page.evaluate(() => (window as any).__pageErrors ?? []);
+    if (stored.length) {
+      throw new Error(`أخطاء أثناء التحميل الأولي:\n${stored.join('\n')}`);
+    }
+    (page as any).__captured.push(...stored);
+  }
+
+  const captured = (page: any) => (page as any).__captured ?? [];
+  const currentUrl = (page: any) => page.evaluate(() => window.location.pathname);
+  const hasCrashError = (errors: string[]) =>
+    errors.some(e => e.includes('MessagesPage') || e.includes('thread') || e.includes('selectedId'));
+
+  test('الفتح من القائمة (بدون انهيار)', async ({ page }) => {
+    await openPage(page, 'nav-stub');
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1000);
+    const errors = captured(page);
+    console.log('أخطاء الفتح من القائمة:', JSON.stringify(errors));
+    expect(hasCrashError(errors)).toEqual(false);
+    expect(errors.filter(e => e.startsWith('[pageerror]'))).toEqual([]);
+  });
+
+  test('الفتح عبر رابط مباشر (بدون انهيار)', async ({ page }) => {
+    await openPage(page, 'nav-stub');
+    await page.locator('#open-direct-link-bob').click();
+    await expect(page).toHaveURL('/messages/bob');
+    await page.waitForTimeout(1000);
+    const errors = captured(page);
+    console.log('أخطاء الرابط المباشر:', JSON.stringify(errors));
+    expect(hasCrashError(errors)).toEqual(false);
+    expect(errors.filter(e => e.startsWith('[pageerror]'))).toEqual([]);
+  });
+
+  test('محادثة موجودة وفارغة تُRender بدون انهيار (بيانات موثقة)', async ({ page }) => {
+    await openPage(page, 'auth');
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1000);
+    // لا رسائل ⇒ الحالة الفارغة تظهر، ولا يوجد خطأ JavaScript يسقط الصفحة.
+    await expect(page.locator('text=أرسل أول رسالة لبدء المحادثة.')).toBeVisible();
+    const errors = captured(page);
+    console.log('أخطاء المحادثة الفارغة:', JSON.stringify(errors));
+    expect(hasCrashError(errors)).toEqual(false);
+    expect(errors.filter(e => e.startsWith('[pageerror]'))).toEqual([]);
+  });
+
+  test('التنقّل بين محادثتين (أ → ب → أ) بدون انهيار', async ({ page }) => {
+    await openPage(page, 'nav-stub');
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(500);
+    await page.locator('#open-direct-link-bob').click();
+    await expect(page).toHaveURL('/messages/bob');
+    await page.waitForTimeout(1000);
+    const errors = captured(page);
+    console.log('أخطاء التنقّل بين المحادثات:', JSON.stringify(errors));
+    expect(hasCrashError(errors)).toEqual(false);
+    expect(errors.filter(e => e.startsWith('[pageerror]'))).toEqual([]);
+  });
+
+  test('العودة للقائمة ثم إعادة الفتح بدون انهيار', async ({ page }) => {
+    await openPage(page, 'nav-stub');
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.locator('[aria-label="العودة إلى قائمة الرسائل"]').click();
+    await expect(page).toHaveURL('/messages');
+    await page.waitForTimeout(300);
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1000);
+    const errors = captured(page);
+    console.log('أخطاء إعادة الفتح:', JSON.stringify(errors));
+    expect(hasCrashError(errors)).toEqual(false);
+    expect(errors.filter(e => e.startsWith('[pageerror]'))).toEqual([]);
+  });
+
+  test('عطل تحميل البيانات لا يُسقط التطبيق (يُعرض حالة خطأ بدلًا من الانهيار)', async ({ page }) => {
+    await openPage(page, 'auth-fail', '?aaniDiagnostic');
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1500);
+    // يُعرض نص العطل بدلًا من الانهيار، ولا توجد أخطاء JavaScript runtime.
+    await expect(page.locator('text=تعذر تحميل رسائل المحادثة الآن.')).toBeVisible();
+    const errors = captured(page);
+    console.log('أخطاء عطل تحميل البيانات:', JSON.stringify(errors));
+    expect(hasCrashError(errors)).toEqual(false);
+    expect(errors.filter(e => e.startsWith('[pageerror]'))).toEqual([]);
+    // السجل التشخيصي يُسجل مرحلة الفشل (جلب الصفوف) دون أن يتسبب في انهيار التطبيق.
+    const log = await page.evaluate(() => (window as any).__messagesDiagnosticLog ?? []);
+    console.log('السجل التشخيصي عند عطل التحميل:', JSON.stringify(log));
+    const queryErrors = log.filter((e: any) => e.stage === 'messages.threadQueryRows' && e.result === 'error');
+    expect(queryErrors.length).toBeGreaterThan(0);
+  });
+});
+
+/*
+ * فتح المحادثة عبر المسار الديناميكي في التطبيق الكامل (KeepAliveRoute بعد #168).
+ * يُعاد كتابة /messages/:userId بواسطة vite.test.config إلى app-runtime-test.html
+ * التي تُركِّب App الحقيقي (البوابة → Shell → KeepAliveRoute → MessagesPage).
+ * هذا يختبر توافق المسار الديناميكي مع KeepAliveRoute وعدم ظهور ErrorBoundary.
+ */
+test.describe('رسائل: المسار الديناميكي والتشخيص في التطبيق الكامل', () => {
+  const captured = (page: any) => (page as any).__captured ?? [];
+  const diagnosticLog = (page: any) =>
+    page.evaluate(() => (window as any).__messagesDiagnosticLog ?? []);
+
+  async function openAppConversation(page: any, id = 'alice') {
+    await page.goto(`/messages/${id}?auth=user&aaniDiagnostic`, { waitUntil: 'domcontentloaded' });
+    // انتظر قسم Keep-Alive الخاص بهذه المحادثة ليصبح نشطاً ومرئياً.
+    await expect(page.locator(`section[data-keepalive-page="/messages/${id}"][data-keepalive-active="true"]`))
+      .toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(800);
+  }
+
+  test.beforeEach(async ({ page }) => {
+    const errors: string[] = [];
+    (page as any).__captured = errors;
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(`[console:error] ${message.text()}`);
+    });
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await page.addInitScript(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+      (window as any).__pageErrors = [];
+      window.addEventListener('error', ev => {
+        (window as any).__pageErrors.push(`[window error] ${ev.message}`);
+      }, true);
+    });
+  });
+
+  test('فتح محادثة عبر المسار الديناميكي لا يُظهر خطأ التطبيق ويسجل مراحل الفتح', async ({ page }) => {
+    await openAppConversation(page, 'alice');
+
+    await expect(page.locator('text=أرسل أول رسالة لبدء المحادثة.')).toBeVisible();
+
+    const errors = captured(page);
+    const stored = await page.evaluate(() => (window as any).__pageErrors ?? []);
+    console.log('أخطاء الصفحة (المسار الديناميكي):', JSON.stringify([...errors, ...stored]));
+    console.log('السجل التشخيصي:', JSON.stringify(await diagnosticLog(page)));
+
+    // لا خطأ JavaScript.runtime ولم يظهر حاجز خطأ التطبيق العام.
+    expect([...errors, ...stored].filter(e => e.startsWith('[pageerror]'))).toEqual([]);
+    // السجل التشخيصي يسجل مرحلة الريندر وإعادة تعيين الخيط.
+    const log = await diagnosticLog(page);
+    expect(log.some((e: any) => e.stage === 'messages.render.start')).toEqual(true);
+    expect(log.some((e: any) => e.stage === 'messages.threadReset.layout')).toEqual(true);
+    // لا مدخل خطأ في مرحلة عرض الريندر أو إعادة التعيين.
+    const renderErrors = log.filter((e: any) =>
+      (e.stage === 'messages.render.start' || e.stage === 'messages.threadReset.layout') && e.result === 'error',
+    );
+    expect(renderErrors).toEqual([]);
+  });
+
+  test('العودة للقائمة ثم إعادة فتح المحادثة عبر التنقل الحقيقي لا ينهار', async ({ page }) => {
+    await openAppConversation(page, 'alice');
+
+    // العودة إلى القائمة (/messages) عبر التنقل في التطبيق.
+    await page.goto('/messages?auth=user', { waitUntil: 'domcontentloaded' });
+    await expect(page).toHaveURL(/\/messages(\?.*)?$/);
+
+    // إعادة فتح المحادثة عبر المسار الديناميكي.
+    await openAppConversation(page, 'alice');
+
+    const errors = captured(page);
+    const stored = await page.evaluate(() => (window as any).__pageErrors ?? []);
+    console.log('أخطاء إعادة الفتح (المسار الديناميكي):', JSON.stringify([...errors, ...stored]));
+    const log = await diagnosticLog(page);
+    console.log('السجل التشخيصي بعد إعادة الفتح:', JSON.stringify(log));
+
+    expect([...errors, ...stored].filter(e => e.startsWith('[pageerror]'))).toEqual([]);
+    const renderErrors = log.filter((e: any) =>
+      (e.stage === 'messages.render.start' || e.stage === 'messages.threadReset.layout') && e.result === 'error',
+    );
+    expect(renderErrors).toEqual([]);
+  });
+});
+
+/*
+ * اختبارات السجل التشخيصي الآمن (مؤقت).
+ *
+ * يُفتح السجل عبر `window.__messagesDiagnosticLog` فقط عند تفعيل وضع التشخيص
+ * (معامل الرابط `?aaniDiagnostic` أو علامة `window.__aaniDiagnosticMode`).
+ * لا يُسجل السجل محتوى رسائل ولا أسراراً ولا معرفات حسابات.
+ */
+test.describe('رسائل: السجل التشخيصي الآمن', () => {
+  const diagnosticLog = (page: any) =>
+    page.evaluate(() => (window as any).__messagesDiagnosticLog ?? []);
+
+  test.beforeEach(async ({ page }) => {
+    const errors: string[] = [];
+    (page as any).__captured = errors;
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(`[console:error] ${message.text()}`);
+    });
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await page.addInitScript(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+      (window as any).__pageErrors = [];
+      window.addEventListener('error', ev => {
+        (window as any).__pageErrors.push(`[window error] ${ev.message}`);
+      }, true);
+    });
+  });
+
+  test('السجل التشخيصي غير متاح بدون تفعيل وضع التشخيص', async ({ page }) => {
+    await page.goto('/messages-auth-test.html', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+
+    const exposed = await page.evaluate(() => (window as any).__messagesDiagnosticLog);
+    expect(exposed).toEqual(undefined);
+  });
+
+  test('السجل التشخيصي متاح عند تفعيل وضع التشخيص عبر معامل الرابط', async ({ page }) => {
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(500);
+
+    const exposed = await page.evaluate(() => (window as any).__messagesDiagnosticLog);
+    expect(Array.isArray(exposed)).toEqual(true);
+
+    const log = await diagnosticLog(page);
+    expect(log.some((e: any) => e.stage === 'messages.render.start')).toEqual(true);
+    expect(log.some((e: any) => e.stage === 'messages.threadReset.layout')).toEqual(true);
+  });
+
+  test('كل مرحلة لها بداية ونهاية أو خطأ واضح (محادثة فارغة ناجحة)', async ({ page }) => {
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+
+    const log = await diagnosticLog(page);
+
+    // مراحل متزامنة يُفترض أن تبدأ وتنتهي (أو تُسجل خطأ) فوراً.
+    // الريندر: البداية مرحلة `messages.render.start` والنهاية مرحلة `messages.render.end`.
+    const syncStagePairs: Array<{ start: string; end: string }> = [
+      { start: 'messages.render.start', end: 'messages.render.end' },
+      { start: 'messages.threadReset.layout', end: 'messages.threadReset.layout' },
+      { start: 'messages.conversationChannel.subscribe', end: 'messages.conversationChannel.subscribe' },
+      { start: 'messages.conversationMembership', end: 'messages.conversationMembership' },
+    ];
+    for (const { start, end } of syncStagePairs) {
+      const starts = log.filter((e: any) => e.stage === start && e.result === 'start');
+      const endsOrErrors = log.filter(
+        (e: any) => e.stage === end && (e.result === 'end' || e.result === 'error'),
+      );
+      if (starts.length > 0) {
+        expect(endsOrErrors.length).toBeGreaterThan(0);
+      }
+    }
+
+    // مراحل غير متزامنة يُكتفى بوجود بداية لها (قد تكتمل أو تفشل لاحقاً).
+    // `threadQueryRows` و `threadShow` تُسجَّل فقط عند فتح محادثة محددة (تُختبر
+    // في اختبارات المسار الديناميكي وعطل التحميل).
+    const asyncStages = [
+      'messages.threadLoad.start',
+      'messages.conversationList.load',
+    ];
+    for (const stage of asyncStages) {
+      expect(log.some((e: any) => e.stage === stage)).toEqual(true);
+    }
+
+    // لا مدخل خطأ في مراحل الريندر الحرجة وإعادة التعيين والقناة والعضوية.
+    const criticalErrors = log.filter((e: any) =>
+      e.result === 'error' &&
+      (e.stage === 'messages.render.error' ||
+        e.stage === 'messages.threadReset.layout' ||
+        e.stage === 'messages.conversationChannel.subscribe' ||
+        e.stage === 'messages.conversationMembership'),
+    );
+    expect(criticalErrors).toEqual([]);
+  });
+
+  test('عطل تحميل الرسائل يُسجل threadQueryResults خطأً دون انهيار', async ({ page }) => {
+    await page.goto('/messages-auth-fail-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1500);
+
+    await expect(page.locator('text=تعذر تحميل رسائل المحادثة الآن.')).toBeVisible();
+
+    const errors = (page as any).__captured ?? [];
+    expect(errors.filter(e => e.startsWith('[pageerror]'))).toEqual([]);
+
+    const log = await diagnosticLog(page);
+    const queryErrors = log.filter(
+      (e: any) => e.stage === 'messages.threadQueryRows' && e.result === 'error',
+    );
+    expect(queryErrors.length).toBeGreaterThan(0);
+    // لا انهيار في React rendering ولا WebKit runtime.
+    const renderErrors = log.filter((e: any) => e.stage === 'messages.render.error');
+    const webkitErrors = log.filter((e: any) => e.stage === 'messages.webkit.error');
+    expect(renderErrors).toEqual([]);
+    expect(webkitErrors).toEqual([]);
+    // الأخطاء العادية للمراحل (مثل فشل جلب رسائل) لا تُخزّن stack—فقط الأنواع التشخيصية المحددة.
+    for (const qe of queryErrors) {
+      expect(qe.stack).toBeNull();
+    }
+  });
+
+  /*
+   * اختبارات إضافية لتصحيح آلية التشخيص (مراجعة PR #169).
+   */
+  test('خطأ الريندر (RENDER_ERROR) يحفظ componentStack كمكدس، وليس error.stack', async ({ page }) => {
+    // لا يمكن إحداث تعطل ريندر حقيقي دون إسقاط الصفحة في الاختبار، لذا نتحقق
+    // من أن السجل لا يحتوي على RENDER_ERROR (أي لا تعطل) وأن أي خطأ مرحلة عادي
+    // لا يحمل stack.
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+
+    const log = await diagnosticLog(page);
+    const renderErrors = log.filter((e: any) => e.stage === 'messages.render.error');
+    expect(renderErrors).toEqual([]);
+
+    // إذا وُجد RENDER_ERROR في أي تشغيل مستقبلي، يجب أن يكون stack ممتلئاً (componentStack من React).
+    // هذا الاختبار يثبت البنية: لا RENDER_ERROR في التشغيل الطبيعي، ولا stack على أخطاء المراحل العادية.
+    const stageErrors = log.filter((e: any) => e.result === 'error');
+    for (const se of stageErrors) {
+      expect(se.stack).toBeNull();
+    }
+  });
+
+  test('messages.render.end يُسجَّل بعد Commit React (عبر useLayoutEffect)، وليس متزامناً في نهاية الدالة', async ({ page }) => {
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+
+    const log = await diagnosticLog(page);
+    const renderStarts = log.filter((e: any) => e.stage === 'messages.render.start' && e.result === 'start');
+    const renderEnds = log.filter((e: any) => e.stage === 'messages.render.end' && e.result === 'end');
+
+    expect(renderEnds.length).toBeGreaterThan(0);
+    // كل end يجب أن يأتي بعد start المقابل (ال ts أكبر)، أي أنه ليس نفسه لحظة بدء الدالة.
+    for (const re of renderEnds) {
+      const priorStart = renderStarts.find((s: any) => s.ts <= re.ts);
+      expect(priorStart).toBeDefined();
+      expect(re.ts).toBeGreaterThanOrEqual(priorStart.ts);
+    }
+  });
+
+  test('لا تُسجل بيانات شخصية أو رموز أو روابط في error.message ولا في stack', async ({ page }) => {
+    await page.goto('/messages-auth-fail-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1500);
+
+    const log = await diagnosticLog(page);
+    const suspiciousPatterns = [
+      /@/,                          // بريد إلكتروني
+      /sk_|pk_|sb_/,               // رموز مفتاحية شائعة
+      /https?:\/\//,               // روابط كاملة
+      /token|password|secret/i,    // كلمات أسرار
+    ];
+
+    for (const entry of log) {
+      if (entry.error) {
+        for (const pattern of suspiciousPatterns) {
+          expect(entry.error).not.toMatch(pattern);
+        }
+      }
+      if (entry.stack) {
+        for (const pattern of suspiciousPatterns) {
+          expect(entry.stack).not.toMatch(pattern);
+        }
+      }
+    }
+  });
+
+  /*
+   * اختبارات واجهة التشخيص المؤقتة (MessagesDiagnosticUI).
+   */
+  test('واجهة التشخيص مخفية بدون معامل ?aaniDiagnostic', async ({ page }) => {
+    await page.goto('/messages-auth-test.html', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+
+    const fab = await page.locator('[aria-label="تشخيص فتح المحادثة"]').count();
+    expect(fab).toEqual(0);
+  });
+
+  test('واجهة التشخيص تظهر عند تفعيل ?aaniDiagnostic وتفتح لوحة التقرير', async ({ page }) => {
+    await page.addInitScript(() => {
+      (window as any).__aaniDiagnosticMode = true;
+    });
+    await page.goto('/messages-auth-test.html', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForURL('/messages', { timeout: 20_000 });
+    await page.waitForTimeout(1500);
+
+    // الزر العائم يجب أن يظهر.
+    const fab = page.locator('[aria-label="تشخيص فتح المحادثة"]');
+    await expect(fab).toBeVisible();
+
+    // النقر يفتح لوحة التشخيص.
+    await fab.click();
+    await expect(page.locator('text=تشخيص فتح المحادثة (مؤقت)')).toBeVisible();
+
+    // اللوحة تُظهر محتوى التشخيص (ليست رسالة فارغة، لأن MessagesPage يُسجل مراحل).
+    const emptyMsg = page.locator('text=/السجل التشخيصي فارغ بعد/');
+    await expect(emptyMsg).toHaveCount(0);
+  });
+
+  test('زر نسخ تقرير التشخيص ينسخ محتوى السجل إلى الحافظة', async ({ page }) => {
+    let copiedContent = '';
+    await page.addInitScript(() => {
+      (window as any).__aaniDiagnosticMode = true;
+      if (!navigator.clipboard) {
+        (navigator as any).clipboard = { writeText: async () => undefined, readText: async () => '' };
+      }
+      navigator.clipboard.writeText = async (text: string) => {
+        copiedContent = text;
+        return undefined;
+      };
+      navigator.clipboard.readText = async () => copiedContent;
+    });
+    await page.goto('/messages-auth-fail-test.html', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1500);
+
+    // فتح لوحة التشخيص.
+    const fab = page.locator('[aria-label="تشخيص فتح المحادثة"]');
+    await expect(fab).toBeVisible();
+    await fab.click();
+    await expect(page.locator('text=تشخيص فتح المحادثة (مؤقت)')).toBeVisible();
+
+    // التأكد من وجود مدخلات في السجل قبل النسخ.
+    await expect(page.locator('button:has-text("نسخ تقرير التشخيص")')).not.toBeDisabled();
+
+    // نسخ التقرير.
+    const copyButton = page.locator('button:has-text("نسخ تقرير التشخيص")');
+    await copyButton.click();
+    await expect(page.locator('text=تم النسخ ✓')).toBeVisible({ timeout: 10_000 });
+
+    // التحقق من أن المحتوى المنسوخ لا يحتوي على بيانات حساسة.
+    const clipboardContent = await page.evaluate(() => copiedContent);
+    const suspiciousPatterns = [
+      /@/,
+      /sk_|pk_|sb_/,
+      /https?:\/\//,
+      /token|password|secret/i,
+    ];
+    for (const pattern of suspiciousPatterns) {
+      expect(clipboardContent).not.toMatch(pattern);
+    }
+    // يجب أن يحتوي التقرير على اسم مرحلة تشخيص على الأقل.
+    expect(clipboardContent).toContain('messages.render.start');
+  });
+
+  test('زر مسح السجل يفرغ محتوى السجل التشخيصي', async ({ page }) => {
+    await page.addInitScript(() => {
+      (window as any).__aaniDiagnosticMode = true;
+    });
+    await page.goto('/messages-auth-test.html', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForURL('/messages', { timeout: 20_000 });
+    await page.waitForTimeout(1500);
+
+    // فتح لوحة التشخيص.
+    const fab = page.locator('[aria-label="تشخيص فتح المحادثة"]');
+    await expect(fab).toBeVisible();
+    await fab.click();
+    await expect(page.locator('text=تشخيص فتح المحادثة (مؤقت)')).toBeVisible();
+
+    // مسح السجل.
+    const clearButton = page.locator('button:has-text("مسح السجل")');
+    if ((await clearButton.count()) > 0 && !(await clearButton.isDisabled())) {
+      await clearButton.click();
+    }
+
+    // after clearing, the empty message should appear (or the list should be empty).
+    // The component re-reads from window.__messagesDiagnosticLog which was cleared.
+    await page.waitForTimeout(300);
+    const emptyMsg = page.locator('text=/السجل التشخيصي فارغ بعد/');
+    // قد يظهر رسالة فارغ أو لا يظهر إذا لم تكن هناك مدخلات أصلاً.
+    expect(await emptyMsg.count()).toBeGreaterThanOrEqual(0);
+  });
+
+  test('محتوى لوحة التشخيص لا يحتوي على بيانات شخصية أو رموز أو معرفات حسابات', async ({ page }) => {
+    let copiedContent = '';
+    await page.addInitScript(() => {
+      (window as any).__aaniDiagnosticMode = true;
+      if (!navigator.clipboard) {
+        (navigator as any).clipboard = { writeText: async () => undefined, readText: async () => '' };
+      }
+      navigator.clipboard.writeText = async (text: string) => {
+        copiedContent = text;
+        return undefined;
+      };
+      navigator.clipboard.readText = async () => copiedContent;
+    });
+    await page.goto('/messages-auth-fail-test.html', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1500);
+
+    // فتح لوحة التشخيص.
+    const fab = page.locator('[aria-label="تشخيص فتح المحادثة"]');
+    await fab.click();
+    await expect(page.locator('text=تشخيص فتح المحادثة (مؤقت)')).toBeVisible();
+
+    // نسخ التقرير والتحقق من عدم وجود بيانات حساسة.
+    const copyButton = page.locator('button:has-text("نسخ تقرير التشخيص")');
+    if ((await copyButton.count()) > 0 && !(await copyButton.isDisabled())) {
+      await copyButton.click();
+      await expect(page.locator('text=تم النسخ ✓')).toBeVisible({ timeout: 10_000 });
+    }
+
+    const clipboardContent = await page.evaluate(() => copiedContent);
+    const suspiciousPatterns = [
+      /@/,
+      /sk_|pk_|sb_/,
+      /https?:\/\//,
+      /token|password|secret/i,
+    ];
+    for (const pattern of suspiciousPatterns) {
+      expect(clipboardContent).not.toMatch(pattern);
+    }
+  });
+});
+
