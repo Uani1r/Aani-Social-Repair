@@ -120,9 +120,25 @@ Actions → **Storage HTTP proof (isolated)** → Run workflow →
 | 8 | رفع S إلى `aani-media` | ≥400 (`20271211000000`) |
 | 9 | قراءة S لوسائط المجتمع في `aani-media` | ≥400 (`20271210000000`) |
 
-كل سطر يطبع `PASS` أو `FAIL` مع رمز HTTP، والمجموع في النهاية؛ أي فشل يعني
-`exit 1`. الحسابات تُنشأ بأسماء `...@example.test` فيمكن حذفها من المشروع بعد
-الاختبار (أو حذف المشروع كله).
+كل سطر يطبع `PASS` أو `FAIL` مع رمز HTTP، والمجموع في النهاية؛ أي فشل — في
+فحص أو في خطوة تنظيف — يعني `exit 1`.
+
+**كل تشغيل مستقل**: معرّف عشوائي (`runId`) يُضاف إلى بريد كل حساب، فبريد
+`aani-proof-<runId>-a@example.test` لا يتقاطع مع تشغيل آخر ولا مع تشغيل سابق،
+ولا يُستخدم حساب موجود مسبقاً أبداً: إن فشل إنشاء حساب فشل التشغيل برسالته
+`not reusing an existing account`.
+
+**التنظيف مضمون بـ`try/finally`** ويعمل حتى لو فشل إنشاء حساب أو رفع ملف في
+منتصف الطريق، ويحذف ما أنشأه هذا التشغيل وحده، بالترتيب:
+
+1. ملفات التخزين — وقبل كل حذف يُتحقق أن المسار داخل مجلد أحد مستخدمي التشغيل،
+   وأي مسار آخر يُرفض ولا يُحذف،
+2. صفوف `aani_admin_suspensions`، ثم `aani_admin_accounts`، ثم `profiles`،
+3. حسابات Auth — بالـ`id` الذي أعاده الإنشاء، لا بالبريد.
+
+كل خطوة تنظيف تُطبع سطراً مستقلاً، وفشل خطوة لا يوقف البقية: فحذف ملف فشل لا
+يترك حساباً. و`404` يُقبل لأنه يعني أن ما أنشأناه لم يبق. أي فشل تنظيف يُفشل
+التشغيل، ولا يُحذف أو يُعدَّل شيء لم يُنشئه هذا التشغيل.
 
 ## 5) ImageKit — *Restrict unsigned URLs*
 
@@ -157,7 +173,9 @@ Actions → **Storage HTTP proof (isolated)** → Run workflow →
 
 الجدول في البند 6 يجمعها في تسع **نتائج**، والسكربت يطبع أحد عشر سطراً لأن
 «رفع وسائط المجتمع لحساب عادي» و«المعطّل يقرأ مرفق طعنه» خطوتان مستقلتان.
-الترقيم يطبع مع كل سطر (`#01` … `#11`):
+قبل الترقيم يطبع سطراً معلوماتياً واحداً بلا رقم — `accounts created for this
+run (<runId>): a, b, s, m` — فلا يغيّر ترقيم الفحوص، وبعده تأتي سطور التنظيف
+بلا أرقام فحوص. الترقيم يطبع مع كل سطر (`#01` … `#11`):
 
 | # | السطر المطبوع | الحالة المُهيّأة | المتوقع |
 | --- | --- | --- | --- |
@@ -198,14 +216,22 @@ Actions → **Storage HTTP proof (isolated)** → Run workflow →
 - المرجع `auqqqwfjxrxizlmeweka` (الإنتاج) مرفوض في الحارس **مهما تطابقت**
   عناوين API وDatabase، ومهما كان مصدرهما: الشرط على المرجع نفسه.
 - منطق الحارس في ملف واحد يُستدعى من الـworkflow:
-  [`proof-guard.sh`](freemilk://file?path=artifacts/aani-social/supabase/tests/storage/proof-guard.sh).
+  [`proof-guard.mjs`](freemilk://file?path=artifacts/aani-social/supabase/tests/storage/proof-guard.mjs).
   ويختبره CI بلا أسرار وبلا أي اتصال عبر
-  [`proof-guard.test.sh`](freemilk://file?path=artifacts/aani-social/supabase/tests/storage/proof-guard.test.sh)
+  [`proof-guard.test.mjs`](freemilk://file?path=artifacts/aani-social/supabase/tests/storage/proof-guard.test.mjs)
   في مهمة **Storage proof project guard**: الصيغتان المدعومتان (مباشرة ومجمّعة)،
   رفض الإنتاج في الصيغتين، اختلاف المشروع في الصيغتين، `http://`، مضيف API غير
   `supabase.co`، مخطط قاعدة غير `postgres`/`postgresql`، مضيف قاعدة غير Supabase،
   pooler بلا `postgres.<ref>`، عنوان فارغ (API أو Database)، وعدم طباعة كلمة
   المرور في أي مخرج.
+- وفي المهمة نفسها يُختبر تنظيف سكربت الإثبات بلا أسرار ولا اتصال عبر
+  [`appeal-storage-http.proof.test.mjs`](freemilk://file?path=artifacts/aani-social/supabase/tests/storage/appeal-storage-http.proof.test.mjs):
+  معرّف تشغيل عشوائي فريد، وبريد فريد لكل حساب (A/B/S/M) لا يتقاطع بين
+  تشغيلين، وحارس الملكية (مسار داخل مجلد مستخدمي التشغيل يُحذف، وغيره يُرفض)،
+  وترتيب التنظيف (التخزين ثم الصفوف ثم حسابات Auth) في الثابت وفي نص السكربت،
+  وأن كل خطوة تنظيف تعمل وحدها ومضمونة بـ`try/finally`، وأن الهدف من البيئة
+  وحدها بلا وسيط سطر أوامر، وأن سطر مخرج واحداً لا يحمل مفتاحاً ولا كلمة مرور.
+  وتُفحص صياغة السكربتين بـ`node --check` قبل أي تشغيل.
 - **الأسرار الأربعة** مطلوبة كلها، ومنها `PROOF_DATABASE_URL`، وأي غائب يُذكر
   باسمه فقط.
 - الـworkflow لا يطبّق أي SQL: لا خطوة ترحيل فيه، والفحصان بجلسة
@@ -235,7 +261,8 @@ Actions → **Storage HTTP proof (isolated)** → Run workflow →
 - **لا يُطبع أي جزء من العنوان**: لا مضيف، ولا مستخدم، ولا كلمة مرور، ولا ref. عند
   الرفض يُطبع `refused: <code>` وحده، وعند النجاح سطر بلا قيم.
 - **الاختبارات**: [`proof-guard.test.mjs`](freemilk://file?path=artifacts/aani-social/supabase/tests/storage/proof-guard.test.mjs)
-  (مهمة CI: **Storage proof project guard**) تغطي 34 حالة: الصيغتين المدعومتين
+  (مهمة CI: **Storage proof project guard**) تغطي كل الحالات التالية وتطبع عددها
+  في سطرها الأخير: الصيغتين المدعومتين
   والمنافذ والمسارات المقبولة، وuserinfo و`@`، والمنفذ 8443 على API، والمسار
   والاستعلام وfragment على API، والمضيف المزيف أو الشبيه، ومشروع الإنتاج في
   الصيغتين، واختلاف المشروع في الصيغتين، وصيغ قاعدة غير مدعومة، والعناوين

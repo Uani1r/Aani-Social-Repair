@@ -92,6 +92,14 @@ jobs:
         with:
           node-version: 22
 
+      # فحص الصياغة قبل أي اتصال: خطأ نحوي في سكربت الإثبات كان سيظهر فقط عند
+      # تشغيله على قاعدة معزولة. هنا يُقرأ الملف كوحدة ESM ولا يُنفَّذ.
+      - name: Check the proof scripts' syntax (nothing is executed)
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        run: |
+          node --check artifacts/aani-social/supabase/tests/storage/proof-guard.mjs
+          node --check artifacts/aani-social/supabase/tests/storage/appeal-storage-http.proof.mjs
+
       # الحارس قبل أي اتصال بقاعدة أو Storage: مشروع واحد، وليس الإنتاج، وبصيغة
       # مدعومة. يقرأ العنوانين من البيئة فقط (لا وسيط سطر أوامر)، ويطبع رمز
       # السبب وحده بلا أي جزء من العنوان. منطقه مُختبَر في CI بلا أسرار عبر

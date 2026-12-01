@@ -1865,6 +1865,9 @@ jobs:
   # <ref>.supabase.co كمسار لمضيف آخر)، ومشروع الإنتاج auqqqwfjxrxizlmeweka،
   # واختلاف المشروع، والصيغ غير المدعومة، والعناوين الفارغة. ويُشغَّل الحارس من
   # البيئة (لا وسيط سطر أوامر) ويجب ألا يطبع أي جزء من العنوان أو كلمة المرور.
+  # وفي المهمة نفسها: فحص صياغة السكربتين بـnode --check (لا تشغيل، لا أسرار)،
+  # واختبار تنظيف سكربت الإثبات (معرّف تشغيل وبريد فريد لكل حساب، حارس الملكية،
+  # ترتيب التنظيف، ومنع طباعة أي مفتاح).
   storage-proof-guard:
     name: Storage proof project guard
     runs-on: ubuntu-24.04
@@ -1881,6 +1884,21 @@ jobs:
 
       - name: Run the project guard tests (no secrets, no connection)
         run: node artifacts/aani-social/supabase/tests/storage/proof-guard.test.mjs
+
+      # صياغة السكربتين تُفحص بلا تشغيل: سكربت الإثبات لا يُنفَّذ إلا على قاعدة
+      # معزولة بموافقة صريحة، لكن خطأ صياغة فيه لا يظهر إلا هناك. node --check
+      # يقرأ الملف كوحدة ESM ويفشل على أي خطأ نحوي.
+      - name: Check the proof scripts' syntax (nothing is executed)
+        run: |
+          node --check artifacts/aani-social/supabase/tests/storage/proof-guard.mjs
+          node --check artifacts/aani-social/supabase/tests/storage/appeal-storage-http.proof.mjs
+          node --check artifacts/aani-social/supabase/tests/storage/appeal-storage-http.proof.test.mjs
+
+      # تنظيف سكربت الإثبات: معرّف تشغيل فريد وبريد فريد لكل حساب (لا إعادة
+      # استخدام)، وحارس ملكية المسار قبل الحذف، وترتيب التنظيف، وأن الهدف من
+      # البيئة وحدها وأن السكربت لا يطبع مفتاحاً ولا كلمة مرور. بلا أسرار.
+      - name: Run the storage proof script harness tests (no secrets, no connection)
+        run: node artifacts/aani-social/supabase/tests/storage/appeal-storage-http.proof.test.mjs
 
   # لوحة الإدارة الجديدة (ثمانية أقسام): يُبنى مخطط اختباري مطابق للأعمدة
   # المستخدمة (auth.users، profiles، posts، stories، reports، story_reports،

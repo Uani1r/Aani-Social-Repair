@@ -2,40 +2,47 @@
 /**
  * إثبات تدفق Supabase Storage الحقيقي لمرفقات الطعون (HTTP، لا SQL فقط).
  *
- * ما يُثبته هذا الملف، بنداءات HTTP فعلية على Storage API:
- *   1) رفع مرفق في مجلد صاحبه (appeal-attachments/<uid>/...)  ← 200
- *   2) قراءة صاحبه للمرفق نفسه                              ← 200 ومحتوى مطابق
- *   3) رابط عام بلا توقيع على حاوية خاصة                     ← مرفوض (لا بايتات)
- *   4) رابط موقّع قصير العمر                                 ← 200 ومحتوى مطابق
- *   5) حساب آخر يقرأ مرفق غيره                               ← مرفوض
- *   6) المسؤول المخوّل (admin.users.suspend) يقرأ المرفق       ← 200
- *   7) الحساب المعطّل: مرفقه (طعنه) يرفع/يقرأ                ← 200 (الطعن يبقى ممكناً)
- *   8) الحساب المعطّل: الرفع إلى aani-media                   ← مرفوض (20271211000000)
- *   9) الحساب المعطّل: قراءة وسائط المجتمع                    ← مرفوض (20271210000000)
+ * ما يُثبته، بنداءات HTTP فعلية على Storage API (أحد عشر سطراً):
+ *   #01 رفع المرفق في مجلد صاحبه → 200
+ *   #02 قراءة صاحبه → 200 وبايتات مطابقة
+ *   #03 رابط عام على حاوية خاصة → مرفوض
+ *   #04 رابط موقّع قصير العمر → 200 بلا جلسة
+ *   #05 حساب آخر → مرفوض
+ *   #06 المسؤول المخوّل (admin.users.suspend) → 200
+ *   #07 رفع عادي إلى aani-media (تهيئة للفحص 10) → 200
+ *   #08 المعطّل يرفع مرفق طعنه → 200
+ *   #09 المعطّل يقرأ مرفقه → 200
+ *   #10 المعطّل يرفع إلى aani-media → مرفوض
+ *   #11 المعطّل يقرأ وسائط المجتمع → مرفوض
  *
  * التشغيل (بيئة معزولة فقط — لا إنتاج):
  *   AANI_PROOF_TARGET=isolated \
- *   SUPABASE_URL=https://<ref>--proof.supabase.co \
+ *   SUPABASE_URL=https://<ref>.supabase.co \
  *   SUPABASE_ANON_KEY=... SUPABASE_SERVICE_ROLE_KEY=... \
  *   node artifacts/aani-social/supabase/tests/storage/appeal-storage-http.proof.mjs
  *
- * المشروع المعزول يجب أن يكون قد طبّق الترحيلات:
- *   20271201000000، 20271201000001، 20271201000004، 20271206000000،
- *   20271210000000، 20271211000000، 20271212000000
- * (20271206000000 يُنشئ الحاوية الخاصة appeal-attachments وسياساتها، و
- *  20271210000000/11 يغلقان aani-media على الحساب المعطّل).
+ * التنظيف (مضمون بـtry/finally، ويعمل حتى عند فشل أي خطوة، وفشل التنظيف يُفشل
+ * الاختبار): يُحذف ما أنشأه **هذا التشغيل** وحده، بالترتيب:
+ *   1) ملفات التخزين (وقبلها يُتحقق أن المسار داخل مجلد أحد مستخدمي التشغيل)،
+ *   2) صفوف التعطيل المؤقتة، ثم صف قدرة الإدارة، ثم صفوف profiles،
+ *   3) حسابات Auth التي أنشأها التشغيل (بالـid الذي أعاده الإنشاء، لا بالبريد).
+ * كل خطوة تنظيف مستقلة: فشل حذف واحد يُسجَّل فشلاً ولا يمنع بقية الخطوات، فلا
+ * يبقى ملف أو حساب وراءه لأن خطوة سبقته فشلت.
  *
- * لا يُشغَّل على الإنتاج: يرفض العمل بلا AANI_PROOF_TARGET=isolated، ولا يطبع
- * أي مفتاح في سجله. الحسابات تُنشأ عبر Auth Admin API بمفتاح الخدمة ثم تُحذف
- * في النهاية (تنظيف)، فلا تبقى بيانات اختبار.
+ * بريد كل مستخدم يحتوي معرّف تشغيل عشوائياً (runId)، فلا تتقاطع runs ولا تُعاد
+ * استخدام حسابات قديمة: إن فشل إنشاء الحساب يفشل التشغيل، ولا يُستخدم حساب
+ * موجود مسبقاً أبداً. لا يُطبع أي مفتاح ولا كلمة مرور.
  */
 
-const TARGET = process.env.AANI_PROOF_TARGET ?? '';
-const URL = (process.env.SUPABASE_URL ?? '').replace(/\/+$/, '');
-const ANON = process.env.SUPABASE_ANON_KEY ?? '';
-const SERVICE = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
+import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 
-const PASSWORD = 'AaniProof!2026';
+/** كلمة مرور ثابتة لحسابات الاختبار وحدها. لا تُطبع أبداً. */
+export const PROOF_PASSWORD = 'AaniProof!2026';
+
+/** ترتيب التنظيف الملزم: التخزين أولاً، ثم الصفوف، ثم حسابات Auth. */
+export const CLEANUP_ORDER = ['storage', 'rows', 'auth-users'];
+
 const BUCKET_APPEAL = 'appeal-attachments';
 const BUCKET_MEDIA = 'aani-media';
 
@@ -48,40 +55,72 @@ const PNG = Uint8Array.from([
   0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ]);
 
-const results = [];
-let failures = 0;
-
-function record(name, ok, detail) {
-  results.push({ name, ok, detail });
-  if (!ok) failures += 1;
-  const index = String(results.length).padStart(2, '0');
-  console.log(`#${index} ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`);
+/** معرّف تشغيل عشوائي، يُستخدم في بريد كل حساب. */
+export function newRunId() {
+  return randomUUID().replace(/-/g, '').slice(0, 16);
 }
 
+/** سياق التشغيل: معرّف فريد وبريد فريد لكل حساب. */
+export function buildRunContext(runId) {
+  const mail = suffix => `aani-proof-${runId}-${suffix}@example.test`;
+  return {
+    runId,
+    emails: { a: mail('a'), b: mail('b'), s: mail('s'), m: mail('m') },
+  };
+}
+
+/** هل المسار داخل مجلد أحد مستخدمي هذا التشغيل؟ (حارس قبل أي حذف) */
+export function isOwnedStoragePath(path, userIds) {
+  if (typeof path !== 'string' || !Array.isArray(userIds)) return false;
+  const [owner] = path.split('/');
+  return Boolean(owner) && userIds.includes(owner);
+}
+
+// ---------------------------------------------------------------------------
+// بيئة ومخرجات
+// ---------------------------------------------------------------------------
+
+let env = { apiUrl: '', anonKey: '', serviceKey: '' };
+
 function requireEnv() {
-  if (TARGET !== 'isolated') {
+  const target = process.env.AANI_PROOF_TARGET ?? '';
+  if (target !== 'isolated') {
     throw new Error(
       'refusing to run: set AANI_PROOF_TARGET=isolated and point SUPABASE_URL at an isolated project',
     );
   }
-  for (const [key, value] of [
-    ['SUPABASE_URL', URL],
-    ['SUPABASE_ANON_KEY', ANON],
-    ['SUPABASE_SERVICE_ROLE_KEY', SERVICE],
-  ]) {
-    if (!value) throw new Error(`missing ${key}`);
+  const apiUrl = (process.env.SUPABASE_URL ?? '').replace(/\/+$/, '');
+  const anonKey = process.env.SUPABASE_ANON_KEY ?? '';
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
+  const missing = [
+    ['SUPABASE_URL', apiUrl],
+    ['SUPABASE_ANON_KEY', anonKey],
+    ['SUPABASE_SERVICE_ROLE_KEY', serviceKey],
+  ].filter(([, value]) => !value);
+
+  if (missing.length > 0) {
+    throw new Error(`missing ${missing.map(([name]) => name).join(', ')}`);
   }
+  env = { apiUrl, anonKey, serviceKey };
+}
+
+const results = [];
+
+function record(name, ok, detail) {
+  results.push({ name, ok, detail });
+  const index = String(results.length).padStart(2, '0');
+  console.log(`#${index} ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`);
 }
 
 async function call(path, { method = 'GET', token, body, headers = {}, raw = false } = {}) {
-  const requestHeaders = { apikey: token ? ANON : ANON, ...headers };
+  const apikey = token && token === env.serviceKey ? env.serviceKey : env.anonKey;
+  const requestHeaders = { apikey, ...headers };
   if (token) requestHeaders.Authorization = `Bearer ${token}`;
-  const response = await fetch(`${URL}${path}`, {
-    method,
-    headers: requestHeaders,
-    body,
-  });
-  if (raw) return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) };
+
+  const response = await fetch(`${env.apiUrl}${path}`, { method, headers: requestHeaders, body });
+  if (raw) {
+    return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) };
+  }
   const text = await response.text();
   let json = null;
   try {
@@ -92,28 +131,51 @@ async function call(path, { method = 'GET', token, body, headers = {}, raw = fal
   return { status: response.status, json, text };
 }
 
-async function createUser(email) {
-  const created = await call('/auth/v1/admin/users', {
-    method: 'POST',
-    token: SERVICE,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password: PASSWORD, email_confirm: true }),
-  });
-  if (created.status === 200 || created.status === 201) return created.json.id;
-  const listed = await call('/auth/v1/admin/users?per_page=200', { token: SERVICE });
-  const found = (listed.json?.users ?? []).find(user => user.email === email);
-  if (!found) throw new Error(`could not create ${email}: ${created.text.slice(0, 200)}`);
-  return found.id;
+// ---------------------------------------------------------------------------
+// إنشاء ما يتتبعه التنظيف
+// ---------------------------------------------------------------------------
+
+function newTracker(runId) {
+  return { runId, users: [], userIds: [], storage: [] };
 }
 
-async function signIn(email) {
+async function createUser(context, created, key) {
+  const email = context.emails[key];
+  const response = await call('/auth/v1/admin/users', {
+    method: 'POST',
+    token: env.serviceKey,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password: PROOF_PASSWORD, email_confirm: true }),
+  });
+
+  // لا إعادة استخدام لأي حساب قديم: فشل الإنشاء يُفشل التشغيل.
+  if (response.status !== 200 && response.status !== 201) {
+    throw new Error(
+      `auth admin create failed for ${key} (HTTP ${response.status}); not reusing an existing account`,
+    );
+  }
+  const id = response.json?.id;
+  if (!id) {
+    // الحساب أُنشئ ولم يُعِد معرّفه، فلا يمكن تتبعه للحذف: يُذكر بريده (وحده)
+    // ليبقى معروفاً، ويفشل التشغيل.
+    throw new Error(
+      `auth admin create returned no id for ${key} (${email}); cannot track it for cleanup`,
+    );
+  }
+
+  created.users.push({ key, email, id });
+  created.userIds.push(id);
+  return id;
+}
+
+async function signIn(context, key) {
   const response = await call('/auth/v1/token?grant_type=password', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password: PASSWORD }),
+    body: JSON.stringify({ email: context.emails[key], password: PROOF_PASSWORD }),
   });
   if (response.status !== 200 || !response.json?.access_token) {
-    throw new Error(`sign-in failed for ${email}: ${response.text.slice(0, 200)}`);
+    throw new Error(`sign-in failed for ${key} (HTTP ${response.status})`);
   }
   return response.json.access_token;
 }
@@ -121,16 +183,21 @@ async function signIn(email) {
 async function insertRow(table, row) {
   const response = await call(`/rest/v1/${table}`, {
     method: 'POST',
-    token: SERVICE,
+    token: env.serviceKey,
     headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
     body: JSON.stringify(row),
   });
   if (response.status >= 300) {
-    throw new Error(`insert into ${table} failed (${response.status}): ${response.text.slice(0, 200)}`);
+    throw new Error(`insert into ${table} failed (HTTP ${response.status})`);
   }
 }
 
-async function upload(bucket, path, token) {
+/**
+ * الرفع: يُسجَّل المسار **قبل** النداء، فإن ضاع الردّ أو فشل بعد إنشاء الملف
+ * يبقى التنظيف قادراً على حذفه (والحذف يتقبّل 404 كنجاح).
+ */
+async function upload(created, bucket, path, token) {
+  created.storage.push({ bucket, path });
   return call(`/storage/v1/object/${bucket}/${path}`, {
     method: 'POST',
     token,
@@ -139,43 +206,133 @@ async function upload(bucket, path, token) {
   });
 }
 
-async function main() {
-  requireEnv();
-  console.log(`target: ${URL} (isolated)`);
+// ---------------------------------------------------------------------------
+// التنظيف
+// ---------------------------------------------------------------------------
 
-  const emails = {
-    a: 'aani-proof-a@example.test',
-    b: 'aani-proof-b@example.test',
-    s: 'aani-proof-suspended@example.test',
-    m: 'aani-proof-admin@example.test',
-  };
+/**
+ * خطوة تنظيف واحدة: تُسجَّل دائماً، وسقوطها (رمي أو رد غير مقبول) فشلٌ لا يوقف
+ * الخطوات التالية — فحذف ملف فشل لا يترك حسابات، والعكس.
+ */
+async function cleanupStep(label, run) {
+  try {
+    record(label, true, await run());
+  } catch (error) {
+    record(label, false, error instanceof Error ? error.message : String(error));
+  }
+}
 
-  const ids = {
-    a: await createUser(emails.a),
-    b: await createUser(emails.b),
-    s: await createUser(emails.s),
-    m: await createUser(emails.m),
-  };
+/** 404 مقبول: الحذف قابل لإعادة التنفيذ، والغياب يعني أن ما أنشأناه لم يبق. */
+const REMOVED = new Set([200, 201, 204, 404]);
 
-  for (const [key, id] of Object.entries(ids)) {
+function assertRemoved(response) {
+  if (!REMOVED.has(response.status)) throw new Error(`HTTP ${response.status}`);
+  return `HTTP ${response.status}`;
+}
+
+async function removeObject(bucket, path) {
+  return assertRemoved(
+    await call(`/storage/v1/object/${bucket}/${path}`, {
+      method: 'DELETE',
+      token: env.serviceKey,
+    }),
+  );
+}
+
+async function removeRows(table, filter) {
+  return assertRemoved(
+    await call(`/rest/v1/${table}?${filter}`, {
+      method: 'DELETE',
+      token: env.serviceKey,
+      headers: { Prefer: 'return=minimal' },
+    }),
+  );
+}
+
+async function removeAccount(id) {
+  return assertRemoved(
+    await call(`/auth/v1/admin/users/${id}`, { method: 'DELETE', token: env.serviceKey }),
+  );
+}
+
+async function cleanup(created) {
+  if (created.storage.length === 0 && created.users.length === 0) {
+    record('cleanup: nothing was created by this run', true, 'no storage objects and no accounts');
+    return;
+  }
+
+  // 1) ملفات التخزين أولاً — وبحارس ملكية قبل أي حذف.
+  for (const object of created.storage) {
+    const label = `cleanup: storage object removed from ${object.bucket}`;
+    if (!isOwnedStoragePath(object.path, created.userIds)) {
+      record(label, false, 'refused: path is not under a user of this run');
+      continue;
+    }
+    await cleanupStep(label, () => removeObject(object.bucket, object.path));
+  }
+
+  // 2) الصفوف: التعطيل، ثم قدرة الإدارة، ثم الملفات الشخصية.
+  const suspended = created.users.find(user => user.key === 's');
+  const admin = created.users.find(user => user.key === 'm');
+
+  if (suspended) {
+    await cleanupStep('cleanup: suspension rows of this run removed', () =>
+      removeRows('aani_admin_suspensions', `user_id=eq.${suspended.id}`),
+    );
+  }
+  if (admin) {
+    await cleanupStep('cleanup: admin capability row of this run removed', () =>
+      removeRows('aani_admin_accounts', `user_id=eq.${admin.id}`),
+    );
+  }
+  for (const user of created.users) {
+    await cleanupStep(`cleanup: profile row removed (${user.key})`, () =>
+      removeRows('profiles', `id=eq.${user.id}`),
+    );
+  }
+
+  // 3) حسابات Auth التي أنشأها هذا التشغيل وحده، بالمعرّف الذي أعاده الإنشاء.
+  for (const user of created.users) {
+    await cleanupStep(`cleanup: auth account removed (${user.key})`, () => removeAccount(user.id));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// الفحوص
+// ---------------------------------------------------------------------------
+
+async function runChecks(context, created) {
+  const ids = {};
+  for (const key of ['a', 'b', 's', 'm']) {
+    ids[key] = await createUser(context, created, key);
+  }
+  // أربعة حسابات ببريد خاص بهذا التشغيل وحده: لا إعادة استخدام لحساب قديم.
+  // سطر معلوماتي بلا رقم فحص، فلا يغيّر ترقيم الفحوص #01…#11.
+  console.log(
+    `accounts created for this run (${context.runId}): ${created.users.map(user => user.key).join(', ')}`,
+  );
+
+  for (const key of ['a', 'b', 's', 'm']) {
     await insertRow('profiles', {
-      id,
-      username: `proof_${key}`,
+      id: ids[key],
+      username: `proof_${context.runId.slice(0, 8)}_${key}`,
       full_name: `Proof ${key.toUpperCase()}`,
       display_name: `Proof ${key.toUpperCase()}`,
     });
   }
-  // المسؤول: صف القدرة 'admin' — منه تأتي admin.users.suspend الافتراضية.
-  await insertRow('aani_admin_accounts', { user_id: ids.m, capability: 'admin', source_email: emails.m });
+  await insertRow('aani_admin_accounts', {
+    user_id: ids.m,
+    capability: 'admin',
+    source_email: context.emails.m,
+  });
 
-  const tokenA = await signIn(emails.a);
-  const tokenB = await signIn(emails.b);
-  const tokenS = await signIn(emails.s);
-  const tokenM = await signIn(emails.m);
+  const tokenA = await signIn(context, 'a');
+  const tokenB = await signIn(context, 'b');
+  const tokenS = await signIn(context, 's');
+  const tokenM = await signIn(context, 'm');
 
-  // 1) رفع في مجلد صاحبه + 2) قراءته
-  const pathA = `${ids.a}/proof-${Date.now()}.png`;
-  const uploaded = await upload(BUCKET_APPEAL, pathA, tokenA);
+  const pathA = `${ids.a}/proof-${context.runId}.png`;
+  const uploaded = await upload(created, BUCKET_APPEAL, pathA, tokenA);
   record('رفع المرفق في مجلد صاحبه', uploaded.status === 200, `HTTP ${uploaded.status}`);
 
   const ownRead = await call(`/storage/v1/object/authenticated/${BUCKET_APPEAL}/${pathA}`, {
@@ -184,11 +341,10 @@ async function main() {
   });
   record(
     'قراءة صاحبه للمرفق نفسه',
-    ownRead.status === 200 && ownRead.bytes[0] === 0x89 && ownRead.bytes[1] === 0x50,
+    ownRead.status === 200 && ownRead.bytes.length === PNG.length,
     `HTTP ${ownRead.status}, ${ownRead.bytes.length} bytes`,
   );
 
-  // 3) الرابط العام على حاوية خاصة
   const publicRead = await call(`/storage/v1/object/public/${BUCKET_APPEAL}/${pathA}`, { raw: true });
   record(
     'الرابط العام مرفوض (حاوية خاصة)',
@@ -196,7 +352,6 @@ async function main() {
     `HTTP ${publicRead.status}`,
   );
 
-  // 4) رابط موقّع
   const signed = await call(`/storage/v1/object/sign/${BUCKET_APPEAL}/${pathA}`, {
     method: 'POST',
     token: tokenA,
@@ -213,14 +368,12 @@ async function main() {
     `sign HTTP ${signed.status}, fetch HTTP ${signedRead.status}`,
   );
 
-  // 5) حساب آخر
   const otherRead = await call(`/storage/v1/object/authenticated/${BUCKET_APPEAL}/${pathA}`, {
     token: tokenB,
     raw: true,
   });
   record('حساب آخر لا يقرأ مرفق غيره', otherRead.status >= 400, `HTTP ${otherRead.status}`);
 
-  // 6) المسؤول المخوّل
   const adminRead = await call(`/storage/v1/object/authenticated/${BUCKET_APPEAL}/${pathA}`, {
     token: tokenM,
     raw: true,
@@ -231,28 +384,26 @@ async function main() {
     `HTTP ${adminRead.status}`,
   );
 
-  // وسائط المجتمع: يرفعها الحساب العادي قبل تعطيل الآخر، لتُقرأ بعده.
-  const mediaPath = `${ids.a}/proof-media-${Date.now()}.png`;
-  const mediaUpload = await upload(BUCKET_MEDIA, mediaPath, tokenA);
+  const mediaPath = `${ids.a}/proof-media-${context.runId}.png`;
+  const mediaUpload = await upload(created, BUCKET_MEDIA, mediaPath, tokenA);
   record('رفع وسائط المجتمع لحساب عادي', mediaUpload.status === 200, `HTTP ${mediaUpload.status}`);
 
-  // التعطيل: صف فعّال (بلا end_at).
   await insertRow('aani_admin_suspensions', {
     user_id: ids.s,
     admin_id: ids.m,
     state: 'active',
-    reason: 'proof: suspended account',
+    reason: `proof run ${context.runId}`,
     start_at: new Date().toISOString(),
   });
 
-  // 7) المعطّل يرفع مرفق طعنه (يبقى ممكناً) ويقرأه
-  const pathS = `${ids.s}/proof-${Date.now()}.png`;
-  const suspendedAppealUpload = await upload(BUCKET_APPEAL, pathS, tokenS);
+  const pathS = `${ids.s}/proof-${context.runId}.png`;
+  const suspendedAppealUpload = await upload(created, BUCKET_APPEAL, pathS, tokenS);
   record(
     'المعطّل يرفع مرفق طعنه',
     suspendedAppealUpload.status === 200,
     `HTTP ${suspendedAppealUpload.status}`,
   );
+
   const suspendedAppealRead = await call(
     `/storage/v1/object/authenticated/${BUCKET_APPEAL}/${pathS}`,
     { token: tokenS, raw: true },
@@ -263,15 +414,18 @@ async function main() {
     `HTTP ${suspendedAppealRead.status}`,
   );
 
-  // 8) المعطّل ممنوع من الرفع إلى aani-media
-  const suspendedMediaUpload = await upload(BUCKET_MEDIA, `${ids.s}/proof-${Date.now()}.png`, tokenS);
+  const suspendedMediaUpload = await upload(
+    created,
+    BUCKET_MEDIA,
+    `${ids.s}/proof-${context.runId}.png`,
+    tokenS,
+  );
   record(
     'المعطّل ممنوع من الرفع إلى aani-media',
     suspendedMediaUpload.status >= 400,
     `HTTP ${suspendedMediaUpload.status}`,
   );
 
-  // 9) المعطّل ممنوع من قراءة وسائط المجتمع
   const suspendedMediaRead = await call(
     `/storage/v1/object/authenticated/${BUCKET_MEDIA}/${mediaPath}`,
     { token: tokenS, raw: true },
@@ -281,12 +435,45 @@ async function main() {
     suspendedMediaRead.status >= 400,
     `HTTP ${suspendedMediaRead.status}`,
   );
-
-  console.log(`\n${results.length - failures}/${results.length} checks passed`);
-  if (failures > 0) process.exitCode = 1;
 }
 
-main().catch(error => {
-  console.error(`ERROR: ${error instanceof Error ? error.message : String(error)}`);
-  process.exitCode = 1;
-});
+// ---------------------------------------------------------------------------
+// التشغيل
+// ---------------------------------------------------------------------------
+
+async function main() {
+  const context = buildRunContext(newRunId());
+  const created = newTracker(context.runId);
+  let checkError = null;
+
+  try {
+    requireEnv();
+    console.log(
+      `run ${context.runId}: isolated target configured from the environment (no key is printed)`,
+    );
+    await runChecks(context, created);
+  } catch (error) {
+    checkError = error;
+  } finally {
+    // التنظيف يعمل حتى لو فشل إنشاء حساب أو رفع ملف في منتصف الطريق، وفشل أي
+    // خطوة تنظيف يُسجَّل فشلاً (ويُفشل الاختبار أدناه).
+    try {
+      await cleanup(created);
+    } catch (error) {
+      record('cleanup: completed without throwing', false, error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  if (checkError) {
+    record('proof run completed', false, checkError instanceof Error ? checkError.message : String(checkError));
+  }
+
+  const total = results.length;
+  const failed = results.filter(result => !result.ok).length;
+  console.log(`\n${total - failed}/${total} step(s) passed (checks and cleanup)`);
+  if (failed > 0) process.exitCode = 1;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main();
+}
