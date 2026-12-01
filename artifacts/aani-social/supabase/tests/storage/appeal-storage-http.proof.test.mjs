@@ -288,7 +288,13 @@ check(
 check(
   'the account finder compares the email exactly, not by prefix',
   findRunAccount(
-    [{ id: knownId, email: `${runEmail}.other`, created_at: '2026-05-01T10:00:05.000Z' }],
+    [
+      {
+        id: knownId,
+        email: `aani-proof-${first.runId}-a-extra@example.test`,
+        created_at: '2026-05-01T10:00:05.000Z',
+      },
+    ],
     { email: runEmail, runId: first.runId, notBefore: startedAt },
   ).reason === 'no-account-with-this-run-email',
 );
