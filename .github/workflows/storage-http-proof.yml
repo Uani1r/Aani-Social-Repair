@@ -72,17 +72,69 @@ jobs:
             sudo apt-get install -y postgresql-client
           fi
 
-      # لا يُطبَّق أي ترحيل من هنا: الفحص يقرأ القاعدة ويحكم على اعتمادياتها.
-      - name: Preflight — dependency check before anything else
+      # حارس قبل أي اتصال: قاعدة الفحص وواجهة الاختبار يجب أن تكونا المشروع نفسه،
+      # وإلا قاس الفحص قاعدة واختبر HTTP على أخرى. يُستخرج المرجع (ref) من
+      # الصيغتين المدعومتين فقط، ويُرفض أي شيء آخر بدل تخمينه:
+      #   postgresql://postgres:<pass>@db.<ref>.supabase.co:5432/postgres
+      #   postgresql://postgres.<ref>:<pass>@<region>.pooler.supabase.com:6543/postgres
+      - name: Refuse a database URL that belongs to another project
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        env:
+          PROOF_SUPABASE_URL: ${{ secrets.PROOF_SUPABASE_URL }}
+          PROOF_DATABASE_URL: ${{ secrets.PROOF_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          api_ref=$(printf '%s' "$PROOF_SUPABASE_URL" | sed -E 's#^https://([A-Za-z0-9]+)\.supabase\.co/?$#\1#')
+          if [ "$api_ref" = "$PROOF_SUPABASE_URL" ] || [ -z "$api_ref" ]; then
+            echo "::error::PROOF_SUPABASE_URL must be exactly https://<ref>.supabase.co"
+            exit 1
+          fi
+
+          db_host=$(printf '%s' "$PROOF_DATABASE_URL" | sed -E 's#^[A-Za-z][A-Za-z0-9+.-]*://([^/@]*@)?([^/:?]+).*#\2#')
+          db_user=$(printf '%s' "$PROOF_DATABASE_URL" | sed -E 's#^[A-Za-z][A-Za-z0-9+.-]*://([^:/@]+).*#\1#')
+
+          db_ref=""
+          case "$db_host" in
+            db.*.supabase.co)
+              db_ref=${db_host#db.}
+              db_ref=${db_ref%%.supabase.co}
+              ;;
+            *.pooler.supabase.com)
+              case "$db_user" in
+                postgres.*) db_ref=${db_user#postgres.} ;;
+              esac
+              ;;
+          esac
+
+          if [ -z "$db_ref" ]; then
+            echo "::error::PROOF_DATABASE_URL must be a Supabase direct URL (db.<ref>.supabase.co) or pooler URL (postgres.<ref>@<region>.pooler.supabase.com)"
+            exit 1
+          fi
+
+          if [ "$db_ref" != "$api_ref" ]; then
+            echo "::error::PROOF_DATABASE_URL belongs to project '${db_ref}' but PROOF_SUPABASE_URL is '${api_ref}'"
+            exit 1
+          fi
+
+          echo "target project: ${api_ref} — database and API are the same project"
+
+      # الفحصان قراءة فقط، والـworkflow لا يطبّق SQL إطلاقاً:
+      #   * default_transaction_read_only يمنع أي كتابة من هذه الجلسة،
+      #   * لا يوجد أي خطوة psql -f لترحيل في هذا الملف،
+      #   * الترحيلات تُطبَّق مسبقاً على قاعدة اختبار معزولة وبموافقة صريحة،
+      #     لا من هنا.
+      - name: Preflight (read-only) — dependencies present before anything else
         if: ${{ inputs.confirm_isolated == 'yes' }}
         env:
           PROOF_DATABASE_URL: ${{ secrets.PROOF_DATABASE_URL }}
+          PGOPTIONS: '-c default_transaction_read_only=on'
         run: psql "$PROOF_DATABASE_URL" -v phase=before -f artifacts/aani-social/supabase/tests/storage/preflight.sql
 
-      - name: Preflight — what the seven migrations must have produced
+      - name: Preflight (read-only) — what the seven migrations must have produced
         if: ${{ inputs.confirm_isolated == 'yes' }}
         env:
           PROOF_DATABASE_URL: ${{ secrets.PROOF_DATABASE_URL }}
+          PGOPTIONS: '-c default_transaction_read_only=on'
         run: psql "$PROOF_DATABASE_URL" -v phase=after -f artifacts/aani-social/supabase/tests/storage/preflight.sql
 
       - name: Set up Node 22

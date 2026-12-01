@@ -54,7 +54,8 @@ let failures = 0;
 function record(name, ok, detail) {
   results.push({ name, ok, detail });
   if (!ok) failures += 1;
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`);
+  const index = String(results.length).padStart(2, '0');
+  console.log(`#${index} ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`);
 }
 
 function requireEnv() {
