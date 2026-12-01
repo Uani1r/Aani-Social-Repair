@@ -41,6 +41,40 @@ function updateLoopErrors(consoleErrors: string[]): string[] {
   return consoleErrors.filter(text => text.includes('Maximum update depth exceeded'));
 }
 
+/**
+ * لقطة DOM وCSS لقسم Keep-Alive عند فشل الرؤية: أي صندوق فعلي له ولمحتواه،
+ * وأي خصائص تجعله مخفياً (display/visibility/position/ارتفاع). تُطبع في سجل CI
+ * عند الفشل فقط، ولا تُستخدم لإخفاء الفشل أو تخفيف الشرط.
+ */
+async function keepAliveSectionDiagnostics(page: Page, pageId: string) {
+  return page.evaluate(id => {
+    const section = document.querySelector(`section[data-keepalive-page="${id}"]`);
+    if (!section) return { found: false };
+    const style = getComputedStyle(section);
+    const box = section.getBoundingClientRect();
+    const child = section.firstElementChild as HTMLElement | null;
+    const childStyle = child ? getComputedStyle(child) : null;
+    const childBox = child ? child.getBoundingClientRect() : null;
+    return {
+      found: true,
+      active: section.getAttribute('data-keepalive-active'),
+      ariaHidden: section.getAttribute('aria-hidden'),
+      display: style.display,
+      visibility: style.visibility,
+      position: style.position,
+      opacity: style.opacity,
+      minHeight: style.minHeight,
+      width: box.width,
+      height: box.height,
+      childClass: child ? String(child.className) : null,
+      childDisplay: childStyle?.display ?? null,
+      childPosition: childStyle?.position ?? null,
+      childWidth: childBox?.width ?? null,
+      childHeight: childBox?.height ?? null,
+    };
+  }, pageId);
+}
+
 async function openHarness(page: Page, routePath = '/', search = ''): Promise<void> {
   await page.addInitScript(() => {
     window.localStorage.clear();
@@ -122,6 +156,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
   test('ريلز ثم العودة للخلاصة: قسم واحد نشط ونفس عقدة الصفحة', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
+    const consoleErrors = collectConsoleErrors(page);
     await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
 
@@ -131,8 +166,15 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     });
 
     await page.locator(`${BOTTOM_NAV} a[href="/reels"]`).click({ force: true });
-    await expect(page.locator('section[data-keepalive-page="reels"][data-keepalive-active="true"]'))
-      .toBeVisible({ timeout: 30_000 });
+    const reelsActive = page.locator('section[data-keepalive-page="reels"][data-keepalive-active="true"]');
+    try {
+      // الشرط يبقى كما هو: القسم النشط يجب أن يكون مرئياً فعلاً لا فقط نشطاً.
+      await expect(reelsActive).toBeVisible({ timeout: 30_000 });
+    } catch (error) {
+      // تشخيص DOM وCSS الفعليين عند الفشل (يُطبع في سجل CI).
+      console.log('REELS DIAGNOSTIC', JSON.stringify(await keepAliveSectionDiagnostics(page, 'reels')));
+      throw error;
+    }
     await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
     await expect(page.locator('section[data-keepalive-page="feed"]'))
       .toHaveAttribute('data-keepalive-active', 'false');
@@ -147,6 +189,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     expect(sameNode).toBe(true);
     await expectNoGlobalCrash(page);
     expect(hookErrors(pageErrors)).toEqual([]);
+    expect(updateLoopErrors(consoleErrors)).toEqual([]);
   });
 
   test('البحث والملف الشخصي ثم الخلاصة: صفحة واحدة نشطة في كل خطوة', async ({ page }) => {

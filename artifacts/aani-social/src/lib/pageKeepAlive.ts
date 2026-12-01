@@ -199,13 +199,27 @@ export const KEEP_ALIVE_HIDDEN_STYLE: React.CSSProperties = {
   overflow: 'hidden',
 } as const;
 
-/** نمط CSS للصفحة النشطة (ظاهر بشكل طبيعي). */
+/**
+ * نمط CSS للصفحة النشطة.
+ *
+ * لم يعد يكفي مسح خصائص نمط الإخفاء: صفحة تملأ الشاشة (الريلز) تُرسي حاويتها
+ * `position: absolute/fixed`، فالعنصر المطلق لا يُساهم في ارتفاع الغلاف، فيبقى
+ * القسم النشط **بصندوق فارغ (0×0)** — يحمل `aria-hidden="false"` ومع ذلك يراه
+ * المتصفح ومعه Playwright غير مرئي.
+ *
+ * لذلك يرسي الغلاف النشط صندوقاً حقيقياً بارتفاع الشاشة، فيكون:
+ *   - القسم النشط مرئياً فعلاً (لا صندوق فارغ)،
+ *   - الطبقة المطلقة/الثابتة للصفحة مُرساة داخل غلافها (position: relative)
+ *     فلا تخرج فوق صفحات أخرى،
+ *   - الإخفاء يبقى بالإزالة الكاملة (display: none) كما كان.
+ */
 export const KEEP_ALIVE_ACTIVE_STYLE: React.CSSProperties = {
-  display: undefined,
-  visibility: undefined,
-  pointerEvents: undefined,
-  position: undefined,
-  width: undefined,
-  height: undefined,
+  display: 'block',
+  visibility: 'visible',
+  pointerEvents: 'auto',
+  position: 'relative',
+  width: 'auto',
+  height: 'auto',
+  minHeight: '100dvh',
   overflow: undefined,
 } as const;
