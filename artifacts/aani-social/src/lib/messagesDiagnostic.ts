@@ -5,16 +5,19 @@
  * ErrorBoundary ("جزء من التطبيق تعطل"). لا يُسجل هذا الوحدة:
  *   - محتوى الرسائل
  *   - معرّفات المستخدمين أو المحادثات أو الرسائل
- *   - نصوص messages أو أسماء الملفات الشخصية
+ *   - نصوص الرسائل أو أسماء الملفات الشخصية
+ *   - أسرار الحسابات أو رموز المصادقة
  *
  * يُسجل فقط:
  *   - اسم المرحلة (stage) بالموافق العربي/invariant
  *   - طابع زمني نسبي (ms)
- *   - رسالة خطأ مختصرة من نوع error.message فقط (بدون stack، دون بيانات)
  *   - نتيجة المرحلة (start / end / error)
+ *   - رسالة خطأ مختصرة من error.message فقط (بدون بيانات شخصية)
+ *   - track stack لخطأ React rendering أو WebKit فقط للتشخيص المحلي
  *
- * تُعرض المدخلات عبر `window.__messagesDiagnosticLog` (مصفوفة قابلة للتعديل)
- * ताकि تُقرأ من اختبار المتصفح أو أدوات المطور دون إرسال أي شيء للخادم.
+ * التقييد الأمني: يُعرض السجل عبر `window.__messagesDiagnosticLog` فقط عندما
+ * يكون وضع التشخيص مفعلاً (علامة `window.__aaniDiagnosticMode === true` أو
+ * معامل الرابط `?aaniDiagnostic`). لا يُرسل أي شيء للخادم تلقائياً.
  */
 
 export type DiagnosticResult = 'start' | 'end' | 'error';
@@ -26,6 +29,8 @@ export interface DiagnosticEntry {
   readonly result: DiagnosticResult;
   /** رسالة الخطأ فقط، أو null عند النجاح. لا contenuto بيانات شخصية. */
   readonly error: string | null;
+  /** track stack لخطأ React rendering أو WebKit فقط، null في الحالات العادية. */
+  readonly stack: string | null;
 }
 
 /** مراحل فتح المحادثة بالترتيب التقريبي للتنفيذ. */
@@ -34,9 +39,13 @@ export const DiagnosticStage = {
   RENDER_START: 'messages.render.start',
   /** اكتمال render وعرض الهيدر/الخيط. */
   RENDER_END: 'messages.render.end',
+  /** خطأ التقاطه ErrorBoundary أثناء render/التزام. */
+  RENDER_ERROR: 'messages.render.error',
+  /** خطأ التقاطه من.window.onerror / unhandledrejection (WebKit runtime). */
+  WEBKIT_ERROR: 'messages.webkit.error',
   /** useLayoutEffect الذي يعيد تعيين حالة الخيط عند تغيير selectedId. */
   THREAD_RESET_LAYOUT: 'messages.threadReset.layout',
-  /** بدء تحميل خيط الرسائل (useEffect على selectedId). */
+  /** بدء تحميل خيط الرسائل (غير متزامن، يُغلف بـ diagnoseAsync). */
   THREAD_LOAD_START: 'messages.threadLoad.start',
   /** جلب صفوف الرسائل من القاعدة. */
   THREAD_QUERY_ROWS: 'messages.threadQueryRows',
@@ -54,7 +63,7 @@ export const DiagnosticStage = {
 
 type StageValue = (typeof DiagnosticStage)[keyof typeof DiagnosticStage];
 
-const MAX_ENTRIES = 200;
+const MAX_ENTRIES = 300;
 export const log: DiagnosticEntry[] = [];
 let startTime = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
 
@@ -74,13 +83,38 @@ function errorMessage(error: unknown): string | null {
   return String(error);
 }
 
+function extractStack(error: unknown): string | null {
+  if (error instanceof Error && error.stack) return error.stack;
+  return null;
+}
+
+/** هل وضع التشخيص مفعل؟ يُتحكَّم به عبر علامة النافذة أو معامل الرابط. */
+export function isDiagnosticMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  if ((window as unknown as { __aaniDiagnosticMode?: boolean }).__aaniDiagnosticMode === true) {
+    return true;
+  }
+  try {
+    return typeof URLSearchParams !== 'undefined'
+      && new URLSearchParams(window.location.search).has('aaniDiagnostic');
+  } catch {
+    return false;
+  }
+}
+
 /** إضافة مدخل تشخيصي. تحتفظ بآخر MAX_ENTRIES مدخل فقط. */
-export function pushDiagnostic(stage: StageValue, result: DiagnosticResult, error: unknown = null): void {
+export function pushDiagnostic(
+  stage: StageValue,
+  result: DiagnosticResult,
+  error: unknown = null,
+  stack: string | null = null,
+): void {
   const entry: DiagnosticEntry = {
     stage,
     ts: nowMs(),
     result,
     error: errorMessage(error),
+    stack: stack ?? (error instanceof Error ? error.stack ?? null : null),
   };
   log.push(entry);
   if (log.length > MAX_ENTRIES) log.shift();
@@ -89,6 +123,13 @@ export function pushDiagnostic(stage: StageValue, result: DiagnosticResult, erro
 /** مصفوفة التشخيص المتاحة لاختبار المتصفح وأدوات المطور (لا تُرسل للخادم). */
 export function getDiagnosticLog(): DiagnosticEntry[] {
   return log.slice();
+}
+
+/** عرض السجل على النافذة فقط في وضع التشخيص. آمن للاستدعاء المتكرر. */
+export function exposeDiagnosticLog(): void {
+  if (!isDiagnosticMode()) return;
+  (window as unknown as { __messagesDiagnosticLog?: DiagnosticEntry[] }).__messagesDiagnosticLog =
+    log;
 }
 
 /** تنفيذ دالة مع تسجيل بداية ونهاية المرحلة، وإعادة الرمي عند الخطأ كي لا
@@ -100,21 +141,42 @@ export function diagnose<T>(stage: StageValue, fn: () => T): T {
     pushDiagnostic(stage, 'end');
     return result;
   } catch (error) {
-    pushDiagnostic(stage, 'error', error);
+    pushDiagnostic(stage, 'error', error, extractStack(error));
     throw error;
   }
 }
 
-/** تنفيذ دالة غير متزامنة مع تسجيل المرحلة وتسجيل الخطأ دون إعادة الرمي
- *  (الأخطاء غير المتزامنة تُعالج بالفعل بواسطة معالجات errores في المكون). */
-export async function diagnoseAsync(stage: StageValue, fn: () => Promise<unknown>): Promise<unknown> {
+/** تنفيذ دالة غير متزامنة مع تسجيل البداية والنهاية، وتسجيل الخطأ بعد await
+ *  دون إعادة الرمي (الأخطاء غير المتزامنة تُعالج بالفعل بواسطة معالجات الأخطاء
+ *  في المكون). تُعيد الخطأ المسجل ليستطيع caller معالجته. */
+export async function diagnoseAsync(
+  stage: StageValue,
+  fn: () => Promise<unknown>,
+): Promise<unknown> {
   pushDiagnostic(stage, 'start');
   try {
     const result = await fn();
     pushDiagnostic(stage, 'end');
     return result;
   } catch (error) {
-    pushDiagnostic(stage, 'error', error);
+    pushDiagnostic(stage, 'error', error, extractStack(error));
     return error;
   }
+}
+
+/** تسجيل خطأ React rendering تم التقاطه بواسطة ErrorBoundary، مع stack
+ *  للتشخيص المحلي فقط (لا contenuto رسائل، لا أسرار، لا معرفات حسابات). */
+export function captureRenderError(error: unknown, componentInfo?: string): void {
+  pushDiagnostic(DiagnosticStage.RENDER_ERROR, 'error', error, extractStack(error));
+}
+
+/** تسجيل خطأ WebKit runtime (window.onerror / unhandledrejection) مع stack
+ *  للتشخيص المحلي فقط، دون contenuto رسائل أو أسرار أو معرفات حسابات. */
+export function captureWebKitError(error: unknown, source?: string): void {
+  pushDiagnostic(DiagnosticStage.WEBKIT_ERROR, 'error', error, extractStack(error));
+}
+
+/** إعادة ضبط السجل التشخيصي (لاختبارات متكررة). */
+export function clearDiagnosticLog(): void {
+  log.length = 0;
 }

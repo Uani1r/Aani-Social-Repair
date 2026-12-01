@@ -7,6 +7,7 @@ import {
 
 import GlobalErrorToast from '@/components/GlobalErrorToast';
 import { handleAppError } from '@/lib/appErrors';
+import { captureRenderError } from '@/lib/messagesDiagnostic';
 
 export interface ErrorFallbackProps {
   error: Error;
@@ -80,6 +81,8 @@ export class ErrorBoundary extends Component<
 
   componentDidCatch(error: unknown, info: ErrorInfo): void {
     const normalizedError = toError(error);
+    // تسجيل خطأ React rendering في السجل التشخيصي مع stack للتشخيص المحلي فقط
+    captureRenderError(normalizedError, info.componentStack);
     handleAppError(
       'تعطل جزء من التطبيق',
       { message: normalizedError.message, details: info.componentStack || '' },

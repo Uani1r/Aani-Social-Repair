@@ -129,9 +129,14 @@ import {
 import { displayName, type Profile } from '@/lib/types';
 
 import {
+  captureRenderError,
+  captureWebKitError,
+  clearDiagnosticLog,
   diagnose,
+  diagnoseAsync,
   DiagnosticEntry,
   DiagnosticStage,
+  exposeDiagnosticLog,
   log,
   pushDiagnostic,
 } from '@/lib/messagesDiagnostic';
@@ -1385,10 +1390,28 @@ export default function MessagesPage({
     setReactionsByMessage(next);
   }, []);
 
-  // عرض السجل التشخيصي الحي على النافذة للاختبار وأدوات المطور (لا يُرسل للخادم).
+  // عرض السجل التشخيصي على النافذة فقط في وضع التشخيص (لا يُرسل للخادم).
+  // يُعيد التعيين في كل رسم ليبقى مؤشراً إلى المصفوفة الحية `log`.
   useEffect(() => {
-    (window as unknown as { __messagesDiagnosticLog?: DiagnosticEntry[] }).__messagesDiagnosticLog =
-      log;
+    exposeDiagnosticLog();
+  });
+
+  // التقاط أخطاء WebKit runtime (window.onerror / رفض وعد غير معالج) وتسجيلها
+  // في السجل التشخيصي مع stack للتشخيص المحلي فقط، دون contenuto رسائل أو أسرار
+  // أو معرفات حسابات. لا يُSuppress أي خطأ—يُسجل فقط لمراجعة المطور.
+  useEffect(() => {
+    const onError = (event: ErrorEvent) => {
+      captureWebKitError(event.error ?? new Error(event.message), `window.onerror:${event.filename}:${event.lineno}`);
+    };
+    const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+      captureWebKitError(event.reason, 'unhandledrejection');
+    };
+    window.addEventListener('error', onError, true);
+    window.addEventListener('unhandledrejection', onUnhandledRejection);
+    return () => {
+      window.removeEventListener('error', onError, true);
+      window.removeEventListener('unhandledrejection', onUnhandledRejection);
+    };
   }, []);
 
   useLayoutEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
@@ -1922,7 +1945,9 @@ export default function MessagesPage({
         }
       });
       setConversationCacheReady(true);
+      pushDiagnostic(DiagnosticStage.CONVERSATION_LIST_LOAD, 'end');
     } catch (error) {
+      pushDiagnostic(DiagnosticStage.CONVERSATION_LIST_LOAD, 'error', error);
       if (!contactsRequestTrackerRef.current.isCurrent(requestId)) return;
       console.error('[messages] تعذر تحميل قائمة المحادثات:', error);
       setContactsError('تعذر تحميل المحادثات الآن. حاول مرة أخرى.');
@@ -2070,6 +2095,7 @@ export default function MessagesPage({
       // أول عرض: يُنفَّذ فور اكتمال جلب الرسائل والتحقق من الإخفاء.
       show: ({ hiddenMessageIds, latestRows, visibleMessages }) => {
         if (!isCurrentRequest()) return;
+        pushDiagnostic(DiagnosticStage.THREAD_SHOW, 'start');
         // بعد تحميل دفعات أقدم لا نُعيد ضبط المؤشر ولا وجود الأقدم: تحديث
         // المحادثة يجلب أحدث صفحة فقط، فإعادة الضبط تُعيد جلب ما حُمّل سابقاً.
         const nextProgress = progressAfterLatestPage(olderProgressRef.current, latestRows, MESSAGE_THREAD_PAGE_SIZE);
@@ -2108,8 +2134,7 @@ export default function MessagesPage({
           conversationIdAtStart,
         );
         setThreadLoadStatus('loaded');
-        pushDiagnostic(DiagnosticStage.THREAD_SHOW, 'end');
-        void markMessagesDelivered(visibleMessages
+        pushDiagnostic(DiagnosticStage.THREAD_SHOW, 'end');        void markMessagesDelivered(visibleMessages
           .filter(message => message.recipient_id === currentUserId && !message.delivered_at)
           .map(message => message.id));
       },
@@ -2724,17 +2749,21 @@ export default function MessagesPage({
   }, [commitReactionsByMessage, currentUserId, selectedId]);
 
   useEffect(() => {
-    diagnose(DiagnosticStage.THREAD_LOAD_START, () => {
-      if (!selectedId) {
-        threadRequestRef.current += 1;
-        setThread([]);
-        return;
-      }
+    if (!selectedId) {
+      pushDiagnostic(DiagnosticStage.THREAD_LOAD_START, 'start');
+      threadRequestRef.current += 1;
+      setThread([]);
+      pushDiagnostic(DiagnosticStage.THREAD_LOAD_START, 'end');
+      return;
+    }
 
-      void loadThread();
-      if (!supabaseConfigured) return;
-      let removedByUs = false;
-      const token = realtimeChannelsRef.current.beginChannel('thread');
+    // تحميل الخيط غير متزامن: تُسجل البداية والنهاية والخطأ بعد await عبر diagnoseAsync،
+    // بحيث لا يختفي خطأ تحميل الرسائل من السجل التشخيصي عند الانتظار.
+    void diagnoseAsync(DiagnosticStage.THREAD_LOAD_START, () => loadThread());
+
+    if (!supabaseConfigured) return;
+    let removedByUs = false;
+    const token = realtimeChannelsRef.current.beginChannel('thread');
       // الـepoch في اسم القناة يضمن قناة جديدة عند إعادة إنشاء الاشتراك.
       const channel = supabase.channel(`realtime-msgs-${currentUserId}-${selectedId}-${realtimeEpoch}`)
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, payload => {
@@ -2770,7 +2799,6 @@ export default function MessagesPage({
         clearScheduledMessageRefresh();
         void supabase.removeChannel(channel);
       };
-    });
   }, [currentUserId, selectedId, realtimeEpoch, loadConversationList, loadThread, applyRealtimeMessageEvent, handleRealtimeMessageInsert, handleRealtimeMessageUpdate, clearRealtimeMessage, scheduleMessageRefresh, clearScheduledMessageRefresh, handleRealtimeStatus]);
 
   // قناة المحادثة الخاصة لأحداث الحذف والكتابة: لا نشترك في DELETE على messages
@@ -4608,6 +4636,7 @@ export default function MessagesPage({
     }
   };
   pushDiagnostic(DiagnosticStage.RENDER_START, 'start');
+  pushDiagnostic(DiagnosticStage.RENDER_END, 'end');
 
   return (
     <section

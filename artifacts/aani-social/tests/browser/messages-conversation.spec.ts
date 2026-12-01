@@ -51,9 +51,9 @@ test.describe('رسائل: فتح المحادثة وعدم الانهيار', (
     });
   });
 
-  async function openPage(page: any, kind: HarnessPage) {
+  async function openPage(page: any, kind: HarnessPage, query = '') {
     const harnessId = harnessIdFor(kind);
-    await page.goto(urlFor(kind), { waitUntil: 'domcontentloaded' });
+    await page.goto(urlFor(kind) + query, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction((id: string) => {
       const el = document.getElementById(id);
       return el && el.children.length > 0;
@@ -136,7 +136,7 @@ test.describe('رسائل: فتح المحادثة وعدم الانهيار', (
   });
 
   test('عطل تحميل البيانات لا يُسقط التطبيق (يُعرض حالة خطأ بدلًا من الانهيار)', async ({ page }) => {
-    await openPage(page, 'auth-fail');
+    await openPage(page, 'auth-fail', '?aaniDiagnostic');
     await page.locator('#enter-conversation-alice').click();
     await expect(page).toHaveURL('/messages/alice');
     await page.waitForTimeout(1500);
@@ -166,7 +166,7 @@ test.describe('رسائل: المسار الديناميكي والتشخيص ف
     page.evaluate(() => (window as any).__messagesDiagnosticLog ?? []);
 
   async function openAppConversation(page: any, id = 'alice') {
-    await page.goto(`/messages/${id}?auth=user`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/messages/${id}?auth=user&aaniDiagnostic`, { waitUntil: 'domcontentloaded' });
     // انتظر قسم Keep-Alive الخاص بهذه المحادثة ليصبح نشطاً ومرئياً.
     await expect(page.locator(`section[data-keepalive-page="/messages/${id}"][data-keepalive-active="true"]`))
       .toBeVisible({ timeout: 30_000 });
@@ -234,6 +234,145 @@ test.describe('رسائل: المسار الديناميكي والتشخيص ف
       (e.stage === 'messages.render.start' || e.stage === 'messages.threadReset.layout') && e.result === 'error',
     );
     expect(renderErrors).toEqual([]);
+  });
+});
+
+/*
+ * اختبارات السجل التشخيصي الآمن (مؤقت).
+ *
+ * يُفتح السجل عبر `window.__messagesDiagnosticLog` فقط عند تفعيل وضع التشخيص
+ * (معامل الرابط `?aaniDiagnostic` أو علامة `window.__aaniDiagnosticMode`).
+ * لا يُسجل السجل محتوى رسائل ولا أسراراً ولا معرفات حسابات.
+ */
+test.describe('رسائل: السجل التشخيصي الآمن', () => {
+  const diagnosticLog = (page: any) =>
+    page.evaluate(() => (window as any).__messagesDiagnosticLog ?? []);
+
+  test.beforeEach(async ({ page }) => {
+    const errors: string[] = [];
+    (page as any).__captured = errors;
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(`[console:error] ${message.text()}`);
+    });
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await page.addInitScript(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+      (window as any).__pageErrors = [];
+      window.addEventListener('error', ev => {
+        (window as any).__pageErrors.push(`[window error] ${ev.message}`);
+      }, true);
+    });
+  });
+
+  test('السجل التشخيصي غير متاح بدون تفعيل وضع التشخيص', async ({ page }) => {
+    await page.goto('/messages-auth-test.html', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+
+    const exposed = await page.evaluate(() => (window as any).__messagesDiagnosticLog);
+    expect(exposed).toEqual(undefined);
+  });
+
+  test('السجل التشخيصي متاح عند تفعيل وضع التشخيص عبر معامل الرابط', async ({ page }) => {
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(500);
+
+    const exposed = await page.evaluate(() => (window as any).__messagesDiagnosticLog);
+    expect(Array.isArray(exposed)).toEqual(true);
+
+    const log = await diagnosticLog(page);
+    expect(log.some((e: any) => e.stage === 'messages.render.start')).toEqual(true);
+    expect(log.some((e: any) => e.stage === 'messages.threadReset.layout')).toEqual(true);
+  });
+
+  test('كل مرحلة لها بداية ونهاية أو خطأ واضح (محادثة فارغة ناجحة)', async ({ page }) => {
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+
+    const log = await diagnosticLog(page);
+
+    // مراحل متزامنة يُفترض أن تبدأ وتنتهي (أو تُسجل خطأ) فوراً.
+    // الريندر: البداية مرحلة `messages.render.start` والنهاية مرحلة `messages.render.end`.
+    const syncStagePairs: Array<{ start: string; end: string }> = [
+      { start: 'messages.render.start', end: 'messages.render.end' },
+      { start: 'messages.threadReset.layout', end: 'messages.threadReset.layout' },
+      { start: 'messages.conversationChannel.subscribe', end: 'messages.conversationChannel.subscribe' },
+      { start: 'messages.conversationMembership', end: 'messages.conversationMembership' },
+    ];
+    for (const { start, end } of syncStagePairs) {
+      const starts = log.filter((e: any) => e.stage === start && e.result === 'start');
+      const endsOrErrors = log.filter(
+        (e: any) => e.stage === end && (e.result === 'end' || e.result === 'error'),
+      );
+      if (starts.length > 0) {
+        expect(endsOrErrors.length).toBeGreaterThan(0);
+      }
+    }
+
+    // مراحل غير متزامنة يُكتفى بوجود بداية لها (قد تكتمل أو تفشل لاحقاً).
+    // `threadQueryRows` و `threadShow` تُسجَّل فقط عند فتح محادثة محددة (تُختبر
+    // في اختبارات المسار الديناميكي وعطل التحميل).
+    const asyncStages = [
+      'messages.threadLoad.start',
+      'messages.conversationList.load',
+    ];
+    for (const stage of asyncStages) {
+      expect(log.some((e: any) => e.stage === stage)).toEqual(true);
+    }
+
+    // لا مدخل خطأ في مراحل الريندر الحرجة وإعادة التعيين والقناة والعضوية.
+    const criticalErrors = log.filter((e: any) =>
+      e.result === 'error' &&
+      (e.stage === 'messages.render.error' ||
+        e.stage === 'messages.threadReset.layout' ||
+        e.stage === 'messages.conversationChannel.subscribe' ||
+        e.stage === 'messages.conversationMembership'),
+    );
+    expect(criticalErrors).toEqual([]);
+  });
+
+  test('عطل تحميل الرسائل يُسجل threadQueryResults خطأً دون انهيار', async ({ page }) => {
+    await page.goto('/messages-auth-fail-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1500);
+
+    await expect(page.locator('text=تعذر تحميل رسائل المحادثة الآن.')).toBeVisible();
+
+    const errors = (page as any).__captured ?? [];
+    expect(errors.filter(e => e.startsWith('[pageerror]'))).toEqual([]);
+
+    const log = await diagnosticLog(page);
+    const queryErrors = log.filter(
+      (e: any) => e.stage === 'messages.threadQueryRows' && e.result === 'error',
+    );
+    expect(queryErrors.length).toBeGreaterThan(0);
+    // لا انهيار في React rendering ولا WebKit runtime.
+    const renderErrors = log.filter((e: any) => e.stage === 'messages.render.error');
+    const webkitErrors = log.filter((e: any) => e.stage === 'messages.webkit.error');
+    expect(renderErrors).toEqual([]);
+    expect(webkitErrors).toEqual([]);
   });
 });
 
