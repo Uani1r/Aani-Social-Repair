@@ -1393,7 +1393,14 @@ export default function MessagesPage({
 
   // عرض السجل التشخيصي على النافذة فقط في وضع التشخيص (لا يُرسل للخادم).
   // يُعيد التعيين في كل رسم ليبقى مؤشراً إلى المصفوفة الحية `log`.
+  // الاستمرار في وضع التشخيص عبر التنقل داخل التطبيق: إذا كان معامل ?aaniDiagnostic
+  // موجوداً في الرابط الأولي، تُضبط علامة النافذة ताकि يبقى السجل متاحاً بعد تغيير المسار.
   useEffect(() => {
+    if (typeof window !== 'undefined' && typeof URLSearchParams !== 'undefined') {
+      if (new URLSearchParams(window.location.search).has('aaniDiagnostic')) {
+        (window as unknown as { __aaniDiagnosticMode?: boolean }).__aaniDiagnosticMode = true;
+      }
+    }
     exposeDiagnosticLog();
   });
 

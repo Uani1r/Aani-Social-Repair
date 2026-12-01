@@ -12,12 +12,12 @@
  *   - اسم المرحلة (stage) بالموافق العربي/invariant
  *   - طابع زمني نسبي (ms)
  *   - نتيجة المرحلة (start / end / error)
- *   - رسالة خطأ مختصرة من error.message فقط (بدون بيانات شخصية)
- *   - track stack لخطأ React rendering أو WebKit فقط للتشخيص المحلي
+ *   - ملخص خطأ آمن من قائمة سماح (نوع الخطأ، ورمز خطأ آمن، ورقم HTTP إن كان بين 100 و599)
+ *   - لا يُسجل stack أبدًا (يظل null دائمًا)
  *
- * التقييد الأمني: يُعرض السجل عبر `window.__messagesDiagnosticLog` فقط عندما
- * يكون وضع التشخيص مفعلاً (علامة `window.__aaniDiagnosticMode === true` أو
- * معامل الرابط `?aaniDiagnostic`). لا يُرسل أي شيء للخادم تلقائياً.
+ * التقييد الأمني: لا يُسجل أي مدخل إلا إذا كان وضع التشخيص مفعلاً
+ * (علامة `window.__aaniDiagnosticMode === true` أو معامل الرابط `?aaniDiagnostic`).
+ * لا يُرسل أي شيء للخادم تلقائياً.
  */
 
 export type DiagnosticResult = 'start' | 'end' | 'error';
@@ -29,7 +29,7 @@ export interface DiagnosticEntry {
   readonly result: DiagnosticResult;
   /** رسالة الخطأ فقط، أو null عند النجاح. لا contenuto بيانات شخصية. */
   readonly error: string | null;
-  /** track stack لخطأ React rendering أو WebKit فقط، null في الحالات العادية. */
+  /** القيمة دائمًا null — لا يُسجل stack أبدًا (لا componentStack، لا error.stack). */
   readonly stack: string | null;
 }
 
@@ -73,19 +73,39 @@ function nowMs(): number {
     : Math.round(Date.now() - startTime);
 }
 
-function errorMessage(error: unknown): string | null {
+/**
+ * ملخص آمن للخطأ من قائمة سماح — لا يُكشف error.message ولا error.stack ولا أي خاصية مجهولة.
+ * يُدرج فقط: نوع الخطأ المعروف (من Error.name)، ورمز خطأ آمن (أحرف وأرقام وشرطات وسفلين فقط)،
+ * ورقم HTTP فقط إن كان عددًا صحيحًا بين 100 و599.
+ * لا يُستخدم String() ولا JSON.stringify() على أي قيمة مجهولة.
+ */
+function safeErrorSummary(error: unknown): string | null {
   if (error === null || error === undefined) return null;
-  if (error instanceof Error) return error.message;
-  if (typeof error === 'string') return error;
-  if (typeof error === 'object' && typeof (error as Record<string, unknown>).message === 'string') {
-    return (error as Record<string, unknown>).message as string;
-  }
-  return String(error);
-}
 
-function extractStack(error: unknown): string | null {
-  if (error instanceof Error && error.stack) return error.stack;
-  return null;
+  const parts: string[] = [];
+
+  // نوع الخطأ المعروف: Error.name خاصية آمنة ومحددة (مثل "TypeError" و "Error")
+  if (error instanceof Error) {
+    parts.push(`type:${error.name}`);
+  } else if (typeof error === 'string') {
+    parts.push('type:string');
+  } else if (typeof error === 'object') {
+    parts.push('type:object');
+  }
+
+  // رمز خطأ آمن: أحرف وأرقام وشرطات وسفلين فقط (لا روابط، لا بيانات شخصية)
+  if (typeof error === 'object' && error !== null) {
+    const obj = error as Record<string, unknown>;
+    if (typeof obj.code === 'string' && /^[A-Za-z0-9_-]+$/.test(obj.code)) {
+      parts.push(`code:${obj.code}`);
+    }
+    // رقم HTTP فقط إن كان صحيحًا بين 100 و599
+    if (typeof obj.status === 'number' && Number.isInteger(obj.status) && obj.status >= 100 && obj.status <= 599) {
+      parts.push(`http:${obj.status}`);
+    }
+  }
+
+  return parts.length > 0 ? parts.join(' | ') : null;
 }
 
 /** هل وضع التشخيص مفعل؟ يُتحكَّم به عبر علامة النافذة أو معامل الرابط. */
@@ -104,23 +124,22 @@ export function isDiagnosticMode(): boolean {
 
 /** إضافة مدخل تشخيصي. تحتفظ بآخر MAX_ENTRIES مدخل فقط.
  *
- * ملاحظة أمنية: لا يُستخرج stack تلقائياً من الخطأ هنا. يُمرّر stack صريحاً
- * فقط من دوال الأخطاء التشخيصية (captureRenderError, captureWebKitError).
- * الأخطاء العادية للمراحل (مثل فشل جلب رسائل) تُسجل بدون stack لتجنب كشف
- * مسارات ملفات أو تفاصيل داخلية غير ضرورية.
+ * ملاحظة أمنية: لا يُسجل أي مدخل إلا إذا كان وضع التشخيص مفعلاً.
+ * لا يُستخرج stack من الخطأ أبدًا — يبقى الحقل null دائمًا.
+ * يُستبدل نص الخطأ بملخص آمن من safeErrorSummary (لا error.message، لا source، لا URL).
  */
 export function pushDiagnostic(
   stage: StageValue,
   result: DiagnosticResult,
   error: unknown = null,
-  stack: string | null = null,
 ): void {
+  if (!isDiagnosticMode()) return;
   const entry: DiagnosticEntry = {
     stage,
     ts: nowMs(),
     result,
-    error: errorMessage(error),
-    stack,
+    error: safeErrorSummary(error),
+    stack: null,
   };
   log.push(entry);
   if (log.length > MAX_ENTRIES) log.shift();
@@ -174,16 +193,18 @@ export async function diagnoseAsync(
   }
 }
 
-/** تسجيل خطأ React rendering تم التقاطه بواسطة ErrorBoundary، مع stack
- *  للتشخيص المحلي فقط (لا contenuto رسائل، لا أسرار، لا معرفات حسابات). */
-export function captureRenderError(error: unknown, componentStack?: string | null): void {
-  pushDiagnostic(DiagnosticStage.RENDER_ERROR, 'error', error, componentStack ?? null);
+/** تسجيل خطأ React rendering تم التقاطه بواسطة ErrorBoundary.
+ *  يُسجل فقط اسم المرحلة والنتيجة والخطب الآمن — stack دائمًا null،
+ *  ولا يُمرّر componentStack إلى السجل التشخيصي. */
+export function captureRenderError(error: unknown, _componentStack?: string | null): void {
+  pushDiagnostic(DiagnosticStage.RENDER_ERROR, 'error', error);
 }
 
-/** تسجيل خطأ WebKit runtime (window.onerror / unhandledrejection) مع stack
- *  للتشخيص المحلي فقط، دون contenuto رسائل أو أسرار أو معرفات حسابات. */
-export function captureWebKitError(error: unknown, source?: string): void {
-  pushDiagnostic(DiagnosticStage.WEBKIT_ERROR, 'error', error, extractStack(error));
+/** تسجيل خطأ WebKit runtime (window.onerror / unhandledrejection).
+ *  يُسجل فقط اسم المرحلة والنتيجة والخطب الآمن — stack دائمًا null،
+ *  ولا يُمرّر source أو URL إلى السجل التشخيصي. */
+export function captureWebKitError(error: unknown, _source?: string): void {
+  pushDiagnostic(DiagnosticStage.WEBKIT_ERROR, 'error', error);
 }
 
 /** إعادة ضبط السجل التشخيصي (لاختبارات متكررة). */

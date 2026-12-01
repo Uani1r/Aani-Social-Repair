@@ -464,6 +464,128 @@ test.describe('رسائل: السجل التشخيصي الآمن', () => {
     }
   });
 
+  test('حقن خطأ يحتوي على بريد إلكتروني وهاتف وUUID ورمز JWT ورابط — لا يظهر أي منها في السجل', async ({ page }) => {
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+
+    // تحفيز خطأ WebKit يحتوي على بيانات حساسة في الرسالة والمكدس والمصدر
+    await page.evaluate(() => {
+      const err: any = new Error('فشل في الإرسال');
+      err.message = 'فشل إرسال إلى user@example.com على الهاتف +966501234567 للمستخدم 550e8400-e29b-41d4-a716-446655440000 بالرمز eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9 via https://evil.com/steal؟msg=بيان سري';
+      err.stack = 'Error: فشل\n    at /src/pages/MessagesPage.tsx:123\n    at /src/lib/supabase.ts:456';
+      window.dispatchEvent(new ErrorEvent('error', {
+        error: err,
+        message: err.message,
+        filename: '/src/pages/MessagesPage.tsx',
+        lineno: 123,
+      }));
+    });
+
+    await page.waitForTimeout(500);
+
+    const log = await diagnosticLog(page);
+    const webkitErrors = log.filter((e: any) => e.stage === 'messages.webkit.error');
+    expect(webkitErrors.length).toBeGreaterThan(0);
+
+    const suspiciousPatterns = [
+      /@/,
+      /\+?\d[\d\s-]{7,}/,
+      /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/,
+      /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/,
+      /https?:\/\//,
+      /بيان سري|محتوى الرسالة/i,
+    ];
+
+    for (const entry of log) {
+      if (entry.error) {
+        for (const pattern of suspiciousPatterns) {
+          expect(entry.error).not.toMatch(pattern);
+        }
+      }
+      expect(entry.stack).toBeNull();
+    }
+  });
+
+  test('رمز خطأ آمن ورقم HTTP بين 100 و599 يظهران في ملخص التشخيص', async ({ page }) => {
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+
+    // تحفيز خطأ WebKit يحتوي على رمز خطأ ورقم HTTP آمن
+    await page.evaluate(() => {
+      const err: any = new Error('Not found');
+      err.code = 'PGRST116';
+      err.status = 404;
+      window.dispatchEvent(new ErrorEvent('error', {
+        error: err,
+        message: err.message,
+      }));
+    });
+
+    await page.waitForTimeout(500);
+
+    const log = await diagnosticLog(page);
+    const webkitErrors = log.filter((e: any) => e.stage === 'messages.webkit.error');
+    expect(webkitErrors.length).toBeGreaterThan(0);
+
+    const found = webkitErrors.some((e: any) =>
+      e.error &&
+      e.error.includes('type:Error') &&
+      e.error.includes('code:PGRST116') &&
+      e.error.includes('http:404')
+    );
+    expect(found).toEqual(true);
+  });
+
+  test('يظل حقل stack null دائمًا حتى مع وجود error.stack و componentStack', async ({ page }) => {
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+
+    // تحفيز خطأ يحتوي على مكدس في كل من error.stack و componentStack
+    await page.evaluate(() => {
+      const err: any = new Error('Test error');
+      err.stack = 'Error: Test\n    at /src/pages/MessagesPage.tsx:100\n    at /src/lib/supabase.ts:200';
+      window.dispatchEvent(new ErrorEvent('error', {
+        error: err,
+        message: err.message,
+        filename: '/src/pages/MessagesPage.tsx',
+        lineno: 100,
+        colno: 5,
+      }));
+    });
+
+    await page.waitForTimeout(500);
+
+    const log = await diagnosticLog(page);
+    const webkitErrors = log.filter((e: any) => e.stage === 'messages.webkit.error');
+    expect(webkitErrors.length).toBeGreaterThan(0);
+
+    for (const entry of webkitErrors) {
+      expect(entry.stack).toBeNull();
+    }
+    // كما أن جميع مدخلات السجل الأخرى يجب أن يكون stack null فيها أيضًا
+    for (const entry of log) {
+      expect(entry.stack).toBeNull();
+    }
+  });
+
   /*
    * اختبارات واجهة التشخيص المؤقتة (MessagesDiagnosticUI).
    */
