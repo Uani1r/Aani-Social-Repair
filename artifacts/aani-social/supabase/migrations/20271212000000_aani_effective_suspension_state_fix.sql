@@ -73,7 +73,8 @@ begin
       and proc.proname = 'aani_admin_effective_suspension_state'
       and proc.prosecdef
       and proc.provolatile = 's'
-      and proc.proconfig = array['search_path=""']
+      -- search_path مثبَّت على سلسلة فارغة (الصيغتان المقبولتان في proconfig).
+      and coalesce(array_to_string(proc.proconfig, ','), '') ~ '^search_path=(""|)$'
   ) then
     raise exception 'ASSERT: the effective state helper must stay a definer, stable, empty-search_path function';
   end if;
