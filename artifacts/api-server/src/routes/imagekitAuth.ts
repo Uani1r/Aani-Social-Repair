@@ -36,6 +36,39 @@ async function getAuthenticatedUserId(
   return typeof user?.id === "string" && user.id ? user.id : null;
 }
 
+/**
+ * هل الحساب معطّل الآن؟ بجلسة المستخدم نفسها، لا بمفتاح الخدمة.
+ *
+ * يُستدعى `aani_assert_not_suspended()` (SECURITY DEFINER داخل القاعدة، ويقرأ
+ * `auth.uid()` من رمز المستدعي) عبر PostgREST بترويسة `Authorization` الخاصة
+ * بالمستخدم: أي استجابة غير ناجحة (معطّل، أو دالة غير مثبّتة، أو فشل شبكة) تعني
+ * **رفض إصدار بيانات الرفع** — fail-closed، فلا يُصدر توقيع رفع بلا تحقق.
+ */
+async function assertCallerNotSuspended(
+  config: { url: string; serviceRoleKey: string },
+  accessToken: string,
+): Promise<boolean> {
+  try {
+    const response = await fetch(new URL("/rest/v1/rpc/aani_assert_not_suspended", config.url), {
+      method: "POST",
+      headers: {
+        apikey: config.serviceRoleKey,
+        authorization: `Bearer ${accessToken}`,
+        "content-type": "application/json",
+      },
+      body: "{}",
+    });
+    if (!response.ok) {
+      logger.warn({ status: response.status }, "ImageKit upload auth refused: caller is suspended or unverified");
+      return false;
+    }
+    return true;
+  } catch (error) {
+    logger.error({ err: error }, "ImageKit upload auth refused: suspension check failed");
+    return false;
+  }
+}
+
 // توقيع المصادقة الآمن للرفع المباشر من المتصفح إلى ImageKit.
 // المفتاح الخاص يبقى على الخادم فقط؛ يُرجع للعميل (urlEndpoint + publicKey +
 // token + expire + signature) الصالحة لمدة 30 دقيقة لعملية رفع واحدة.
@@ -60,6 +93,17 @@ router.get("/media/imagekit-auth", (req: Request, res: Response) => {
     try {
       const userId = await getAuthenticatedUserId(supabaseConfig, accessToken);
       if (!userId) return res.status(401).json({ success: false, error: "The session is invalid or expired." });
+
+      // فحص التعطيل قبل أي بيانات رفع: الحساب المعطّل لا يحصل على token/توقيع.
+      // استثناء الطعن لا يمرّ من هنا: مرفقاته تُرفع إلى Supabase Storage
+      // (bucket `appeal-attachments`) لا إلى ImageKit.
+      const allowed = await assertCallerNotSuspended(supabaseConfig, accessToken);
+      if (!allowed) {
+        return res.status(403).json({
+          success: false,
+          error: "Account is suspended; uploading community media is not allowed.",
+        });
+      }
 
       // فحص تشخيصي صامت: يسجل أي مشكلة في إعدادات ImageKit (مفاتيح ناقصة/
       // فراغات/مفتاح مرفوض من ImageKit نفسه) في سجل الخادم دون تعطيل الطلب
