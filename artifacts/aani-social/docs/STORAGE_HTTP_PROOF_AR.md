@@ -191,3 +191,22 @@ Actions → **Storage HTTP proof (isolated)** → Run workflow →
 `default_transaction_read_only=on`، فلا يكتبان شيئاً؛ والـworkflow **لا يحتوي أي
 خطوة تطبّق ترحيلاً** — الترحيلات تُطبَّق مسبقاً على قاعدة الاختبار المعزولة
 بموافقة صريحة، وخارج هذا الملف.
+
+
+## 9) رفض مشروع الإنتاج، وحارس قابل للاختبار
+
+- المرجع `auqqqwfjxrxizlmeweka` (الإنتاج) مرفوض في الحارس **مهما تطابقت**
+  عناوين API وDatabase، ومهما كان مصدرهما: الشرط على المرجع نفسه.
+- منطق الحارس في ملف واحد يُستدعى من الـworkflow:
+  [`proof-guard.sh`](freemilk://file?path=artifacts/aani-social/supabase/tests/storage/proof-guard.sh).
+  ويختبره CI بلا أسرار وبلا أي اتصال عبر
+  [`proof-guard.test.sh`](freemilk://file?path=artifacts/aani-social/supabase/tests/storage/proof-guard.test.sh)
+  في مهمة **Storage proof project guard**: الصيغتان المدعومتان (مباشرة ومجمّعة)،
+  رفض الإنتاج في الصيغتين، اختلاف المشروع في الصيغتين، `http://`، مضيف API غير
+  `supabase.co`، مخطط قاعدة غير `postgres`/`postgresql`، مضيف قاعدة غير Supabase،
+  pooler بلا `postgres.<ref>`، عنوان فارغ (API أو Database)، وعدم طباعة كلمة
+  المرور في أي مخرج.
+- **الأسرار الأربعة** مطلوبة كلها، ومنها `PROOF_DATABASE_URL`، وأي غائب يُذكر
+  باسمه فقط.
+- الـworkflow لا يطبّق أي SQL: لا خطوة ترحيل فيه، والفحصان بجلسة
+  `default_transaction_read_only=on`. الترحيلات تُطبَّق مسبقاً بموافقة صريحة.

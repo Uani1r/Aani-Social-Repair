@@ -1858,6 +1858,23 @@ jobs:
       - name: Run the media suspension gate SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_media_suspension_gate.test.sql
 
+  # حارس مشروع إثبات Storage HTTP: يُختبر بلا أسرار وبلا أي اتصال بقاعدة.
+  # يغطي الصيغتين المدعومتين (db.<ref>.supabase.co و
+  # postgres.<ref>@<region>.pooler.supabase.com)، ورفض مشروع الإنتاج
+  # auqqqwfjxrxizlmeweka، واختلاف المشروع، والصيغ غير المدعومة، والعناوين
+  # الفارغة، وعدم طباعة كلمة المرور في أي مخرج.
+  storage-proof-guard:
+    name: Storage proof project guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run the project guard tests (no secrets, no connection)
+        run: bash artifacts/aani-social/supabase/tests/storage/proof-guard.test.sh
+
   # لوحة الإدارة الجديدة (ثمانية أقسام): يُبنى مخطط اختباري مطابق للأعمدة
   # المستخدمة (auth.users، profiles، posts، stories، reports، story_reports،
   # device_tokens، notification_outbox)، ثم تُطبَّق الترحيلات 20271201000000

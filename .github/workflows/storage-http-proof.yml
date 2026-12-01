@@ -6,16 +6,30 @@ name: Storage HTTP proof (isolated)
 # ولا يجوز أن يعتمد عليه CI العادي (PR #167). لا يعمل على push، ولا يُنشئ أي
 # مشروع، ولا يلمس الإنتاج: يأخذ العنوان والمفاتيح من أسرار المستودع فقط.
 #
-# الأسرار المطلوبة (Settings → Secrets and variables → Actions):
-#   PROOF_SUPABASE_URL                 https://<ref>.supabase.co  (معزول)
-#   PROOF_SUPABASE_ANON_KEY            anon/publishable
-#   PROOF_SUPABASE_SERVICE_ROLE_KEY    service_role (لإنشاء حسابات الاختبار)
+# الأسرار المطلوبة — أربعة، جميعها إلزامية (Settings → Secrets and variables →
+# Actions). لا تُطبع قيمها، وأي غائب يُذكر باسمه فقط:
+#   PROOF_SUPABASE_URL              https://<ref>.supabase.co  (مشروع معزول)
+#   PROOF_DATABASE_URL              postgresql://… (نفس المشروع المعزول)
+#   PROOF_SUPABASE_ANON_KEY         anon/publishable
+#   PROOF_SUPABASE_SERVICE_ROLE_KEY service_role (لإنشاء حسابات الاختبار)
 #
-# المشروع المعزول يجب أن يكون قد طبّق، بهذا الترتيب:
-#   20271201000000, 20271201000001, 20271201000004, 20271206000000,
-#   20271210000000, 20271211000000, 20271212000000
-# وأن يحمل الحاويتين: appeal-attachments (خاصة) و aani-media (خاصة)
-# — يُنشئهما 20271206000000 و20271210000000 نفساهما.
+# ممنوع الإنتاج: المرجع auqqqwfjxrxizlmeweka يُرفض دائماً — ولو تطابق عنوان
+# API وعنوان Database، ولو كانا المشروع نفسه.
+#
+# اعتماديات يجب أن تكون مطبَّقة **قبل** فحص after (لا تُفترض القاعدة فارغة):
+#   1) أساس مخطط التطبيق: supabase/schema.sql (profiles، posts، comments،
+#      stories، media_assets، سياسات التخزين) — أو كل ترحيلات supabase/migrations
+#      حتى 20270316000000.
+#   2) 20270206000000 ثم 20270207000000 ثم 20270219000000 (media_assets،
+#      aani_public_profile، عمود الوظيفة).
+#   3) السبعة: 20271201000000، 20271201000001، 20271201000004،
+#      20271206000000، 20271210000000، 20271211000000، 20271212000000.
+#   20271206000000 يُنشئ حاوية appeal-attachments وسياساتها **فقط إن كان مخطط
+#   storage موجوداً**، و20271210000000 يرفع استثناءً يطلب 20270206000000
+#   و20270207000000 صراحةً — فغياب الأساس يُنتج قاعدة بلا حاوية ولا سياسات.
+#
+# هذا الملف لا يطبّق أي SQL: لا خطوة ترحيل فيه، والفحصان بجلسة
+# default_transaction_read_only=on. الترحيلات تُطبَّق مسبقاً بموافقة صريحة.
 
 on:
   workflow_dispatch:
@@ -72,51 +86,19 @@ jobs:
             sudo apt-get install -y postgresql-client
           fi
 
-      # حارس قبل أي اتصال: قاعدة الفحص وواجهة الاختبار يجب أن تكونا المشروع نفسه،
-      # وإلا قاس الفحص قاعدة واختبر HTTP على أخرى. يُستخرج المرجع (ref) من
-      # الصيغتين المدعومتين فقط، ويُرفض أي شيء آخر بدل تخمينه:
-      #   postgresql://postgres:<pass>@db.<ref>.supabase.co:5432/postgres
-      #   postgresql://postgres.<ref>:<pass>@<region>.pooler.supabase.com:6543/postgres
-      - name: Refuse a database URL that belongs to another project
+      # الحارس قبل أي اتصال بقاعدة أو Storage: مشروع واحد، وليس الإنتاج، وبصيغة
+      # مدعومة. منطقه في proof-guard.sh، ومُختبَر في CI بلا أسرار حقيقية عبر
+      # proof-guard.test.sh (مهمة Storage proof project guard): الصيغتان
+      # المدعومتان، رفض الإنتاج auqqqwfjxrxizlmeweka، اختلاف المشروع، والصيغ
+      # غير المدعومة، والعناوين الفارغة.
+      - name: Refuse production, another project, or an unsupported URL form
         if: ${{ inputs.confirm_isolated == 'yes' }}
         env:
           PROOF_SUPABASE_URL: ${{ secrets.PROOF_SUPABASE_URL }}
           PROOF_DATABASE_URL: ${{ secrets.PROOF_DATABASE_URL }}
-        run: |
-          set -euo pipefail
-          api_ref=$(printf '%s' "$PROOF_SUPABASE_URL" | sed -E 's#^https://([A-Za-z0-9]+)\.supabase\.co/?$#\1#')
-          if [ "$api_ref" = "$PROOF_SUPABASE_URL" ] || [ -z "$api_ref" ]; then
-            echo "::error::PROOF_SUPABASE_URL must be exactly https://<ref>.supabase.co"
-            exit 1
-          fi
+          PROOF_PRODUCTION_REF: auqqqwfjxrxizlmeweka
+        run: bash artifacts/aani-social/supabase/tests/storage/proof-guard.sh "$PROOF_SUPABASE_URL" "$PROOF_DATABASE_URL"
 
-          db_host=$(printf '%s' "$PROOF_DATABASE_URL" | sed -E 's#^[A-Za-z][A-Za-z0-9+.-]*://([^/@]*@)?([^/:?]+).*#\2#')
-          db_user=$(printf '%s' "$PROOF_DATABASE_URL" | sed -E 's#^[A-Za-z][A-Za-z0-9+.-]*://([^:/@]+).*#\1#')
-
-          db_ref=""
-          case "$db_host" in
-            db.*.supabase.co)
-              db_ref=${db_host#db.}
-              db_ref=${db_ref%%.supabase.co}
-              ;;
-            *.pooler.supabase.com)
-              case "$db_user" in
-                postgres.*) db_ref=${db_user#postgres.} ;;
-              esac
-              ;;
-          esac
-
-          if [ -z "$db_ref" ]; then
-            echo "::error::PROOF_DATABASE_URL must be a Supabase direct URL (db.<ref>.supabase.co) or pooler URL (postgres.<ref>@<region>.pooler.supabase.com)"
-            exit 1
-          fi
-
-          if [ "$db_ref" != "$api_ref" ]; then
-            echo "::error::PROOF_DATABASE_URL belongs to project '${db_ref}' but PROOF_SUPABASE_URL is '${api_ref}'"
-            exit 1
-          fi
-
-          echo "target project: ${api_ref} — database and API are the same project"
 
       # الفحصان قراءة فقط، والـworkflow لا يطبّق SQL إطلاقاً:
       #   * default_transaction_read_only يمنع أي كتابة من هذه الجلسة،
