@@ -57,7 +57,6 @@ $$;
 do $$
 declare
   fn record;
-  args record;
   v_oid oid;
   v_args text;
   v_sql text;
@@ -68,6 +67,8 @@ begin
     select coverage.function_name, coverage.identity_args
     from public.aani_suspension_function_coverage as coverage
     where coverage.reason = 'excluded: server permission check'
+      -- دالة فقط: الإجراء لا يُنادى بـSELECT، وتصنيفه «denied» عند سحب EXECUTE.
+      and coverage.object_kind = 'f'
     order by coverage.function_name, coverage.identity_args
   loop
     v_oid := to_regprocedure(format('public.%I(%s)', fn.function_name, fn.identity_args));
@@ -88,17 +89,20 @@ begin
     end if;
 
     -- وسائط من أنواع التوقيع نفسه (من pg_proc، لا من اسم الدالة).
+    -- الاسم `argument` هو alias الصفوف، ولا يوجد أي متغيّر PL/pgSQL بالاسم نفسه،
+    -- فلا يقع الاسم على record غير مهيأ (كان ذلك يرمي
+    -- «record "args" is not assigned yet»).
     select coalesce(
-      string_agg(public.aani_test_literal_for(args.type_oid), ', ' order by args.position),
+      string_agg(public.aani_test_literal_for(argument.type_oid), ', ' order by argument.ordinal),
       ''
     )
     into v_args
     from (
-      select argument.type_oid, argument.position
+      select input.type_oid, input.ordinal
       from pg_proc as proc,
-           lateral unnest(proc.proargtypes) with ordinality as argument(type_oid, position)
+           lateral unnest(proc.proargtypes) with ordinality as input(type_oid, ordinal)
       where proc.oid = v_oid
-    ) as args;
+    ) as argument;
 
     v_sql := format('select public.%I(%s)', fn.function_name, v_args);
 
@@ -183,3 +187,5 @@ end
 $$;
 
 reset role;
+-- تصفير الهوية المحقونة: لا تبقى جلسة هذا الاختبار معلَّقة على حساب.
+select set_config('request.jwt.claim.sub', '', false);
