@@ -5,6 +5,7 @@ import { Archive, ArrowLeft, ArrowRight, Ban, BellOff, Camera, Check, CheckCheck
 import { toast } from 'sonner';
 
 import Avatar from '@/components/Avatar';
+import MessagesDiagnosticUI from '@/components/MessagesDiagnosticUI';
 import { openCallPicker, startCallNow, type CallLogEventDetail, type CallLogOutcome, type CallMode } from '@/components/CallManager';
 import ChatImageMessage, { CHAT_MEDIA_MESSAGE_PREFIX, hasViewedOnce, openedChatMediaContent, parseChatMediaMessage } from '@/components/ChatImageMessage';
 import ChatMediaPicker, { type PendingChatMediaMessage } from '@/components/ChatMediaPicker';
@@ -137,6 +138,7 @@ import {
   DiagnosticEntry,
   DiagnosticStage,
   exposeDiagnosticLog,
+  isDiagnosticMode,
   log,
   pushDiagnostic,
 } from '@/lib/messagesDiagnostic';
@@ -1140,6 +1142,7 @@ export default function MessagesPage({
   onOpenStory?: (storyId: string, ownerId: string) => void;
 }) {
   const [path, setLocation] = useLocation();
+  const [diagnosticMode, setDiagnosticMode] = useState(isDiagnosticMode());
 
   /**
    * يضبط علامة الدخول الداخلي كلما دخل المستخدم إلى محادثة عبر مسار داخلي
@@ -1394,12 +1397,13 @@ export default function MessagesPage({
   // يُعيد التعيين في كل رسم ليبقى مؤشراً إلى المصفوفة الحية `log`.
   // الاستمرار في وضع التشخيص عبر التنقل داخل التطبيق: إذا كان معامل ?aaniDiagnostic
   // موجوداً في الرابط الأولي، تُضبط علامة النافذة ताकि يبقى السجل متاحاً بعد تغيير المسار.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (typeof window !== 'undefined' && typeof URLSearchParams !== 'undefined') {
       if (new URLSearchParams(window.location.search).has('aaniDiagnostic')) {
         (window as unknown as { __aaniDiagnosticMode?: boolean }).__aaniDiagnosticMode = true;
       }
     }
+    setDiagnosticMode(isDiagnosticMode());
     exposeDiagnosticLog();
   });
 
@@ -6352,6 +6356,9 @@ export default function MessagesPage({
         </div>,
         document.body,
       )}
+
+      {/* واجهة تشخيص مؤقتة: تُعرض فقط عند تفعيل ?aaniDiagnostic — لا تظهر للمستخدمين العاديين. */}
+      <MessagesDiagnosticUI diagnosticMode={diagnosticMode} />
 
     </section>
   );

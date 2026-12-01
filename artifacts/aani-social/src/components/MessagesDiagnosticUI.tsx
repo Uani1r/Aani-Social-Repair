@@ -226,18 +226,9 @@ function resultStyle(result: DiagnosticEntry['result']) {
   }
 }
 
-/** هل وضع التشخيص مفعل؟ يُتحكَّم به عبر معامل الرابط أو علامة النافذة. */
-function isDiagnosticMode(): boolean {
-  if (typeof window === 'undefined') return false;
-  if ((window as unknown as { __aaniDiagnosticMode?: boolean }).__aaniDiagnosticMode === true) {
-    return true;
-  }
-  try {
-    return typeof URLSearchParams !== 'undefined'
-      && new URLSearchParams(window.location.search).has('aaniDiagnostic');
-  } catch {
-    return false;
-  }
+export interface MessagesDiagnosticUIProps {
+  /** whether diagnostic mode is active (set by MessagesPage based on URL param or window flag) */
+  diagnosticMode: boolean;
 }
 
 /** بناء تقرير تشخيصي مقروء من السجل (لا contenuto بيانات شخصية). */
@@ -263,17 +254,31 @@ function buildDiagnosticReport(entries: DiagnosticEntry[]): string {
   return lines.join('\n');
 }
 
-export default function MessagesDiagnosticUI() {
+export interface MessagesDiagnosticUIProps {
+  /** whether diagnostic mode is active (set by MessagesPage based on URL param or window flag) */
+  diagnosticMode: boolean;
+}
+
+/** واجهة تشخيص مؤقتة لفتح محادثة الرسائل (`/messages/:userId`). */
+// تُعرض فقط عند وجود معامل الرابط `?aaniDiagnostic` أو علامة `window.__aaniDiagnosticMode`.
+// لا تُعرض للمستخدمين العاديين في الإنتاج. لا تُرسل أي شيء للخادم تلقائياً.
+//
+// يقرأ من `window.__messagesDiagnosticLog` (مصفوفة التشخيص المؤقتة في messagesDiagnostic.ts)
+// التي لا تحتفظ بمحتوى رسائل ولا أسماء مستخدمين ولا معرفات حسابات ولا رموز مصادقة.
+//
+// يُعرض عبر createPortal فوق كل الطبقات، مثل GlobalErrorDiagnostics و MediaDiagnosticAlert.
+
+export default function MessagesDiagnosticUI({ diagnosticMode }: MessagesDiagnosticUIProps) {
   const [open, setOpen] = useState(false);
   const [entries, setEntries] = useState<DiagnosticEntry[]>([]);
   const [copied, setCopied] = useState(false);
 
   // تحديث السجل عند كل رسم لقراءة المصفوفة الحية من window.
   useEffect(() => {
-    if (!isDiagnosticMode()) return;
+    if (!diagnosticMode) return;
     const current = getDiagnosticLog();
     setEntries(current);
-  }, []);
+  }, [diagnosticMode]);
 
   const handleCopy = useCallback(() => {
     const report = buildDiagnosticReport(entries);
@@ -293,7 +298,7 @@ export default function MessagesDiagnosticUI() {
   }, []);
 
   // إذا لم يكن وضع التشخيص مفعلاً، لا تُعرض أي شيء.
-  if (!isDiagnosticMode()) return null;
+  if (!diagnosticMode) return null;
 
   if (!open) {
     return createPortal(
@@ -328,7 +333,7 @@ export default function MessagesDiagnosticUI() {
         <div style={styles.meta}>
           <div>المسار: /messages/:userId</div>
           <div>عدد المدخلات المسجلة: {entries.length}</div>
-          <div style={{ color: '#9ca3af' }}>السجل يُعاد تحديثه تلقائياً عند كل تغيير في فتح المحادثة</div>
+          <div style={{ color: '#9ca3af' }}>يُقرأ السجل عند فتح لوحة التشخيص وعند كل رسم للمكون</div>
         </div>
 
         <div style={styles.list}>

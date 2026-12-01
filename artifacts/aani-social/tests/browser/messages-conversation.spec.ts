@@ -427,6 +427,91 @@ test.describe('رسائل: السجل التشخيصي الآمن', () => {
     }
   });
 
+  test('حقن قيمة حساسة في Error.name — لا تظهر في السجل (قائمة سماح للأسماء)', async ({ page }) => {
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+
+    // تحفيز خطأ WebKit باسم خطأ يحتوي على بريد إلكتروني ورمز JWT
+    await page.evaluate(() => {
+      const err: any = new Error('فشل');
+      err.name = 'user@example.com | eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9 | بيان سري';
+      err.message = 'رسالة عادية';
+      window.dispatchEvent(new ErrorEvent('error', {
+        error: err,
+        message: err.message,
+      }));
+    });
+
+    await page.waitForTimeout(500);
+
+    const log = await diagnosticLog(page);
+    const webkitErrors = log.filter((e: any) => e.stage === 'messages.webkit.error');
+    expect(webkitErrors.length).toBeGreaterThan(0);
+
+    const sensitivePatterns = [
+      /@/,
+      /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/,
+      /بيان سري/,
+      /محتوى الرسالة/i,
+    ];
+
+    for (const entry of webkitErrors) {
+      if (entry.error) {
+        // يجب ألا يظهر الاسم الحساس — الاسم غير في قائمة السماح يُصنَّف كنوع غير معروف
+        expect(entry.error).not.toMatch(/@/);
+        expect(entry.error).not.toMatch(/eyJ/);
+        expect(entry.error).not.toMatch(/بيان سري/);
+        // يُتوقع أن يظهر type:unknown بدلاً من الاسم الخام
+        for (const pattern of sensitivePatterns) {
+          expect(entry.error).not.toMatch(pattern);
+        }
+      }
+    }
+  });
+
+  test('حقن قيمة حساسة في error.code — لا تظهر في السجل (قواعد معروفة أو نمط صارم)', async ({ page }) => {
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+
+    // تحفيز خطأ WebKit برمز خطأ يحتوي على بريد إلكتروني وسلسلة طويلة
+    await page.evaluate(() => {
+      const err: any = new Error('فشل');
+      err.code = 'user@example.com_very_long_code_that_encodes_pii_data_1234567890';
+      err.message = 'رسالة عادية';
+      window.dispatchEvent(new ErrorEvent('error', {
+        error: err,
+        message: err.message,
+      }));
+    });
+
+    await page.waitForTimeout(500);
+
+    const log = await diagnosticLog(page);
+    const webkitErrors = log.filter((e: any) => e.stage === 'messages.webkit.error');
+    expect(webkitErrors.length).toBeGreaterThan(0);
+
+    for (const entry of webkitErrors) {
+      if (entry.error) {
+        // الرمز الطويل غير المعروف يُرفض — لا يظهر في السجل
+        expect(entry.error).not.toMatch(/@/);
+        expect(entry.error).not.toMatch(/very_long_code/);
+        expect(entry.error).not.toMatch(/1234567890/);
+      }
+    }
+  });
+
   test('رمز خطأ آمن ورقم HTTP بين 100 و599 يظهران في ملخص التشخيص', async ({ page }) => {
     await page.goto('/messages-auth-test.html?aaniDiagnostic', {
       waitUntil: 'domcontentloaded',
@@ -583,6 +668,181 @@ test.describe('رسائل: السجل التشخيصي الآمن', () => {
           expect(entry.stack).not.toMatch(pattern);
         }
       }
+    }
+  });
+
+  /*
+   * اختبارات واجهة التشخيص المؤقتة (MessagesDiagnosticUI).
+   * تُختبر الأزرار المرئية (نسخ، مسح) والشرطية للظهور.
+   */
+  test('واجهة التشخيص مخفية بدون معامل ?aaniDiagnostic', async ({ page }) => {
+    await page.goto('/messages-auth-test.html', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+
+    const fab = await page.locator('[aria-label="تشخيص فتح المحادثة"]').count();
+    expect(fab).toEqual(0);
+  });
+
+  test('واجهة التشخيص تظهر عند تفعيل ?aaniDiagnostic وتفتح لوحة التقرير', async ({ page }) => {
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForURL('/messages', { timeout: 20_000 });
+    await page.waitForTimeout(1500);
+
+    // الزر العائم يجب أن يظهر.
+    const fab = page.locator('[aria-label="تشخيص فتح المحادثة"]');
+    await expect(fab).toBeVisible();
+
+    // النقر يفتح لوحة التشخيص.
+    await fab.click();
+    await expect(page.locator('text=تشخيص فتح المحادثة (مؤقت)')).toBeVisible();
+
+    // اللوحة تقرأ السجل عند الفتح (ليست رسالة فارغة لأن MessagesPage يسجل مراحل).
+    const emptyMsg = page.locator('text=/السجل التشخيصي فارغ بعد/');
+    await expect(emptyMsg).toHaveCount(0);
+  });
+
+  test('زر نسخ تقرير التشخيص ينسخ محتوى السجل إلى الحافظة', async ({ page }) => {
+    let copiedContent = '';
+    await page.addInitScript(() => {
+      if (!navigator.clipboard) {
+        (navigator as any).clipboard = { writeText: async () => undefined, readText: async () => '' };
+      }
+      navigator.clipboard.writeText = async (text: string) => {
+        copiedContent = text;
+        return undefined;
+      };
+      navigator.clipboard.readText = async () => copiedContent;
+    });
+    await page.goto('/messages-auth-fail-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1500);
+
+    // فتح لوحة التشخيص.
+    const fab = page.locator('[aria-label="تشخيص فتح المحادثة"]');
+    await expect(fab).toBeVisible();
+    await fab.click();
+    await expect(page.locator('text=تشخيص فتح المحادثة (مؤقت)')).toBeVisible();
+
+    // التأكد من وجود مدخلات في السجل قبل النسخ.
+    await expect(page.locator('button:has-text("نسخ تقرير التشخيص")')).not.toBeDisabled();
+
+    // نسخ التقرير.
+    const copyButton = page.locator('button:has-text("نسخ تقرير التشخيص")');
+    await copyButton.click();
+    await expect(page.locator('text=تم النسخ ✓')).toBeVisible({ timeout: 10_000 });
+
+    // التحقق من أن المحتوى المنسوخ لا يحتوي على بيانات حساسة.
+    const clipboardContent = await page.evaluate(() => copiedContent);
+    const suspiciousPatterns = [
+      /@/,
+      /sk_|pk_|sb_/,
+      /https?:\/\//,
+      /token|password|secret/i,
+    ];
+    for (const pattern of suspiciousPatterns) {
+      expect(clipboardContent).not.toMatch(pattern);
+    }
+    // يجب أن يحتوي التقرير على اسم مرحلة تشخيص على الأقل.
+    expect(clipboardContent).toContain('messages.render.start');
+  });
+
+  test('زر مسح السجل يفرغ محتوى السجل التشخيصي', async ({ page }) => {
+    await page.addInitScript(() => {
+      if (!navigator.clipboard) {
+        (navigator as any).clipboard = { writeText: async () => undefined, readText: async () => '' };
+      }
+    });
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForURL('/messages', { timeout: 20_000 });
+    await page.waitForTimeout(1500);
+
+    // فتح لوحة التشخيص.
+    const fab = page.locator('[aria-label="تشخيص فتح المحادثة"]');
+    await expect(fab).toBeVisible();
+    await fab.click();
+    await expect(page.locator('text=تشخيص فتح المحادثة (مؤقت)')).toBeVisible();
+
+    // مسح السجل.
+    const clearButton = page.locator('button:has-text("مسح السجل")');
+    if ((await clearButton.count()) > 0 && !(await clearButton.isDisabled())) {
+      await clearButton.click();
+    }
+
+    // بعد المسح، السجل يُعاد قراءته من النافذة الذي تم مسحه.
+    await page.waitForTimeout(300);
+    const entriesCount = await page.evaluate(() => (window as any).__messagesDiagnosticLog?.length ?? 0);
+    expect(entriesCount).toEqual(0);
+  });
+
+  test('محتوى لوحة التشخيص لا يحتوي على بيانات شخصية أو رموز أو معرفات حسابات', async ({ page }) => {
+    let copiedContent = '';
+    await page.addInitScript(() => {
+      if (!navigator.clipboard) {
+        (navigator as any).clipboard = { writeText: async () => undefined, readText: async () => '' };
+      }
+      navigator.clipboard.writeText = async (text: string) => {
+        copiedContent = text;
+        return undefined;
+      };
+      navigator.clipboard.readText = async () => copiedContent;
+    });
+    await page.goto('/messages-auth-fail-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1500);
+
+    // فتح لوحة التشخيص.
+    const fab = page.locator('[aria-label="تشخيص فتح المحادثة"]');
+    await fab.click();
+    await expect(page.locator('text=تشخيص فتح المحادثة (مؤقت)')).toBeVisible();
+
+    // نسخ التقرير والتحقق من عدم وجود بيانات حساسة.
+    const copyButton = page.locator('button:has-text("نسخ تقرير التشخيص")');
+    if ((await copyButton.count()) > 0 && !(await copyButton.isDisabled())) {
+      await copyButton.click();
+      await expect(page.locator('text=تم النسخ ✓')).toBeVisible({ timeout: 10_000 });
+    }
+
+    const clipboardContent = await page.evaluate(() => copiedContent);
+    const suspiciousPatterns = [
+      /@/,
+      /sk_|pk_|sb_/,
+      /https?:\/\//,
+      /token|password|secret/i,
+    ];
+    for (const pattern of suspiciousPatterns) {
+      expect(clipboardContent).not.toMatch(pattern);
     }
   });
 });

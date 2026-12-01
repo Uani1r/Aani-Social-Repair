@@ -12,7 +12,7 @@
  *   - اسم المرحلة (stage) بالموافق العربي/invariant
  *   - طابع زمني نسبي (ms)
  *   - نتيجة المرحلة (start / end / error)
- *   - ملخص خطأ آمن من قائمة سماح (نوع الخطأ، ورمز خطأ آمن، ورقم HTTP إن كان بين 100 و599)
+ *   - ملخص خطأ آمن من قائمة سماح (نوع الخطأ من قائمة سماح، ورمز خطأ آمن، ورقم HTTP إن كان بين 100 و599)
  *   - لا يُسجل stack أبدًا (يظل null دائمًا)
  *
  * التقييد الأمني: لا يُسجل أي مدخل إلا إذا كان وضع التشخيص مفعلاً
@@ -27,7 +27,7 @@ export interface DiagnosticEntry {
   /** الوقت من بدء تحميل الصفحة بالمللي ثانية. */
   readonly ts: number;
   readonly result: DiagnosticResult;
-  /** رسالة الخطأ فقط، أو null عند النجاح. لا contenuto بيانات شخصية. */
+  /** ملخص خطأ آمن من قائمة سماح، أو null عند النجاح. لا contenuto بيانات شخصية. */
   readonly error: string | null;
   /** القيمة دائمًا null — لا يُسجل stack أبدًا (لا componentStack، لا error.stack). */
   readonly stack: string | null;
@@ -75,7 +75,57 @@ function nowMs(): number {
 
 /**
  * ملخص آمن للخطأ من قائمة سماح — لا يُكشف error.message ولا error.stack ولا أي خاصية مجهولة.
- * يُدرج فقط: نوع الخطأ المعروف (من Error.name)، ورمز خطأ آمن (أحرف وأرقام وشرطات وسفلين فقط)،
+ * يُدرج فقط: نوع الخطأ المعروف (من قائمة سماح لأسماء Error.name)، ورمز خطأ آمن (من قائمة
+ * رموز معروفة أو نمط صارم مع تحديد الطول)، ورقم HTTP فقط إن كان عددًا صحيحًا بين 100 و599.
+ * لا يُستخدم String() ولا JSON.stringify() على أي قيمة مجهولة.
+ * Error.name لا يُؤخذ مباشرة — يُقارن بقائمة سماح، وإلا يُصنَّف كنوع غير معروف.
+ */
+const ALLOWED_ERROR_NAMES = new Set([
+  'Error',
+  'TypeError',
+  'ReferenceError',
+  'SyntaxError',
+  'RangeError',
+  'EvalError',
+  'URIError',
+  'AggregateError',
+]);
+
+// رموز خطأ معروفة وآمنة (مثل PostgREST/Supabase) — أي رمز غير معروف يُرفض.
+// طول أقصى 20 حرفاً لمنع ترميز بيانات شخصية في الرمز.
+const ALLOWED_ERROR_CODES = new Set([
+  'PGRST116',
+  'PGRST301',
+  'PGRST302',
+  '42P01',
+  '23505',
+  '23503',
+  '23502',
+  '42501',
+  '42883',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+]);
+
+function safeErrorName(name: unknown): string | null {
+  if (typeof name !== 'string') return null;
+  if (ALLOWED_ERROR_NAMES.has(name)) return name;
+  return null;
+}
+
+function safeErrorCode(code: unknown): string | null {
+  if (typeof code !== 'string') return null;
+  // رمز معروف تمامًا
+  if (ALLOWED_ERROR_CODES.has(code)) return code;
+  // نمط صارم: أحرف صغيرة وأرقام وشرطات فقط، طول أقصى 20 حرفاً، لا مسافات
+  if (/^[a-z0-9-]{1,20}$/.test(code)) return code;
+  return null;
+}
+
+/**
+ * ملخص آمن للخطأ من قائمة سماح — لا يُكشف error.message ولا error.stack ولا أي خاصية مجهولة.
+ * يُدرج فقط: نوع الخطأ المعروف (من قائمة سماح)، ورمز خطأ آمن (قائمة معروفة أو نمط صارم)،
  * ورقم HTTP فقط إن كان عددًا صحيحًا بين 100 و599.
  * لا يُستخدم String() ولا JSON.stringify() على أي قيمة مجهولة.
  */
@@ -84,21 +134,22 @@ function safeErrorSummary(error: unknown): string | null {
 
   const parts: string[] = [];
 
-  // نوع الخطأ المعروف: Error.name خاصية آمنة ومحددة (مثل "TypeError" و "Error")
+  // نوع الخطأ المعروف: يُؤخذ من قائمة سماح فقط، لا يُؤخذ Error.name مباشرة
   if (error instanceof Error) {
-    parts.push(`type:${error.name}`);
+    const safeName = safeErrorName(error.name);
+    if (safeName) parts.push(`type:${safeName}`);
+    else parts.push('type:unknown');
   } else if (typeof error === 'string') {
     parts.push('type:string');
   } else if (typeof error === 'object') {
     parts.push('type:object');
   }
 
-  // رمز خطأ آمن: أحرف وأرقام وشرطات وسفلين فقط (لا روابط، لا بيانات شخصية)
+  // رمز خطأ آمن: قائمة معروفة أو نمط صارم مع تحديد الطول (لا روابط، لا بيانات شخصية)
   if (typeof error === 'object' && error !== null) {
     const obj = error as Record<string, unknown>;
-    if (typeof obj.code === 'string' && /^[A-Za-z0-9_-]+$/.test(obj.code)) {
-      parts.push(`code:${obj.code}`);
-    }
+    const safeCode = safeErrorCode(obj.code);
+    if (safeCode) parts.push(`code:${safeCode}`);
     // رقم HTTP فقط إن كان صحيحًا بين 100 و599
     if (typeof obj.status === 'number' && Number.isInteger(obj.status) && obj.status >= 100 && obj.status <= 599) {
       parts.push(`http:${obj.status}`);
@@ -127,6 +178,7 @@ export function isDiagnosticMode(): boolean {
  * ملاحظة أمنية: لا يُسجل أي مدخل إلا إذا كان وضع التشخيص مفعلاً.
  * لا يُستخرج stack من الخطأ أبدًا — يبقى الحقل null دائمًا.
  * يُستبدل نص الخطأ بملخص آمن من safeErrorSummary (لا error.message، لا source، لا URL).
+ * Error.name يُقارن بقائمة سماح؛ error.code يُتحقق منه بقائمة معروفة أو نمط صارم مع تحديد الطول.
  */
 export function pushDiagnostic(
   stage: StageValue,
@@ -194,14 +246,14 @@ export async function diagnoseAsync(
 }
 
 /** تسجيل خطأ React rendering تم التقاطه بواسطة ErrorBoundary.
- *  يُسجل فقط اسم المرحلة والنتيجة والخطب الآمن — stack دائمًا null،
+ *  يُسجل فقط اسم المرحلة والنتيجة والخطب الآمن من قائمة سماح — stack دائمًا null،
  *  ولا يُمرّر componentStack إلى السجل التشخيصي. */
 export function captureRenderError(error: unknown, _componentStack?: string | null): void {
   pushDiagnostic(DiagnosticStage.RENDER_ERROR, 'error', error);
 }
 
 /** تسجيل خطأ WebKit runtime (window.onerror / unhandledrejection).
- *  يُسجل فقط اسم المرحلة والنتيجة والخطب الآمن — stack دائمًا null،
+ *  يُسجل فقط اسم المرحلة والنتيجة والخطب الآمن من قائمة سماح — stack دائمًا null،
  *  ولا يُمرّر source أو URL إلى السجل التشخيصي. */
 export function captureWebKitError(error: unknown, _source?: string): void {
   pushDiagnostic(DiagnosticStage.WEBKIT_ERROR, 'error', error);

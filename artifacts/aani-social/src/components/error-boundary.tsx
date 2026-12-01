@@ -81,8 +81,14 @@ export class ErrorBoundary extends Component<
 
   componentDidCatch(error: unknown, info: ErrorInfo): void {
     const normalizedError = toError(error);
-    // تسجيل خطأ React rendering في السجل التشخيصي مع stack للتشخيص المحلي فقط
+    // تسجيل خطأ React rendering في السجل التشخيصي (مأمون — safeErrorSummary، stack دائماً null،
+    // componentStack لا يُمرّر إلى السجل التشخيصي).
     captureRenderError(normalizedError, info.componentStack);
+    // تنبيه: handleAppError يُطبع الخطأ الخام عبر console.error في appErrors.ts،
+    // ويخزن التفاصيل (message، stack، code، details، hint) في الذاكرة عبر getDiagnostic.
+    // هذا المسار خارج نطاق سجل التشخيص التشخيصي (messagesDiagnostic.ts) وغير محمي
+    // بـ safeErrorSummary. لا يُغّير هذا المكون سلوك المعالجة العام؛ يُثبّت هذا التعليق
+    // للإشارة إلى أن تفاصيل الخطأ قد تظهر في وحدة تحكم المتصفح عند حدوث خطأ ريندر.
     handleAppError(
       'تعطل جزء من التطبيق',
       { message: normalizedError.message, details: info.componentStack || '' },
