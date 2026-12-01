@@ -15,7 +15,7 @@ import {
   clearDiagnosticLog,
   DiagnosticEntry,
   getDiagnosticLog,
-  DiagnosticStage,
+  subscribeDiagnosticLog,
 } from '@/lib/messagesDiagnostic';
 
 const styles = {
@@ -254,47 +254,47 @@ function buildDiagnosticReport(entries: DiagnosticEntry[]): string {
   return lines.join('\n');
 }
 
-export interface MessagesDiagnosticUIProps {
-  /** whether diagnostic mode is active (set by MessagesPage based on URL param or window flag) */
-  diagnosticMode: boolean;
-}
+// تُعرض فقط عند وجود معامل الرابط `?aaniDiagnostic` أو علامة `window.__aaniDiagnosticMode`،
+// وتتحدث تلقائياً عند إضافة مدخل أو مسح السجل (اشتراك في messagesDiagnostic.ts)،
+// وتُعرض عبر createPortal فوق كل الطبقات مثل GlobalErrorDiagnostics.
 
-/** واجهة تشخيص مؤقتة لفتح محادثة الرسائل (`/messages/:userId`). */
-// تُعرض فقط عند وجود معامل الرابط `?aaniDiagnostic` أو علامة `window.__aaniDiagnosticMode`.
-// لا تُعرض للمستخدمين العاديين في الإنتاج. لا تُرسل أي شيء للخادم تلقائياً.
-//
-// يقرأ من `window.__messagesDiagnosticLog` (مصفوفة التشخيص المؤقتة في messagesDiagnostic.ts)
-// التي لا تحتفظ بمحتوى رسائل ولا أسماء مستخدمين ولا معرفات حسابات ولا رموز مصادقة.
-//
-// يُعرض عبر createPortal فوق كل الطبقات، مثل GlobalErrorDiagnostics و MediaDiagnosticAlert.
+type CopyState = 'idle' | 'copied' | 'failed';
 
 export default function MessagesDiagnosticUI({ diagnosticMode }: MessagesDiagnosticUIProps) {
   const [open, setOpen] = useState(false);
   const [entries, setEntries] = useState<DiagnosticEntry[]>([]);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<CopyState>('idle');
 
-  // تحديث السجل عند كل رسم لقراءة المصفوفة الحية من window.
+  // اشتراك حي: تتحدث اللوحة عند إضافة مدخل أو مسح السجل، حتى وهي مفتوحة.
   useEffect(() => {
     if (!diagnosticMode) return;
-    const current = getDiagnosticLog();
-    setEntries(current);
+    const sync = () => setEntries(getDiagnosticLog());
+    sync();
+    return subscribeDiagnosticLog(sync);
   }, [diagnosticMode]);
 
   const handleCopy = useCallback(() => {
     const report = buildDiagnosticReport(entries);
-    if (!report) return;
-    void navigator.clipboard
-      .writeText(report)
-      .then(() => {
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 3000);
-      })
-      .catch(() => setCopied(false));
+    const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
+    if (!clipboard || typeof clipboard.writeText !== 'function') {
+      setCopyState('failed');
+      return;
+    }
+    try {
+      void clipboard.writeText(report).then(
+        () => setCopyState('copied'),
+        () => setCopyState('failed'),
+      );
+    } catch {
+      // رفض متزامن من الحافظة: لا يُدّعى نجاح.
+      setCopyState('failed');
+    }
   }, [entries]);
 
   const handleClear = useCallback(() => {
     clearDiagnosticLog();
-    setEntries([]);
+    setEntries(getDiagnosticLog());
+    setCopyState('idle');
   }, []);
 
   // إذا لم يكن وضع التشخيص مفعلاً، لا تُعرض أي شيء.
@@ -333,7 +333,7 @@ export default function MessagesDiagnosticUI({ diagnosticMode }: MessagesDiagnos
         <div style={styles.meta}>
           <div>المسار: /messages/:userId</div>
           <div>عدد المدخلات المسجلة: {entries.length}</div>
-          <div style={{ color: '#9ca3af' }}>يُقرأ السجل عند فتح لوحة التشخيص وعند كل رسم للمكون</div>
+          <div style={{ color: '#9ca3af' }}>يتحدث تلقائياً عند إضافة مدخل أو مسح السجل</div>
         </div>
 
         <div style={styles.list}>
@@ -366,7 +366,11 @@ export default function MessagesDiagnosticUI({ diagnosticMode }: MessagesDiagnos
         <div style={styles.buttonRow}>
           <button type="button" style={styles.copyButton} onClick={handleCopy} disabled={entries.length === 0}>
             <Copy size={15} />
-            {copied ? 'تم النسخ ✓' : 'نسخ تقرير التشخيص'}
+            {copyState === 'copied'
+              ? 'تم النسخ ✓'
+              : copyState === 'failed'
+                ? 'تعذر النسخ'
+                : 'نسخ تقرير التشخيص'}
           </button>
           <button type="button" style={styles.clearButton} onClick={handleClear} disabled={entries.length === 0}>
             <Trash2 size={15} />

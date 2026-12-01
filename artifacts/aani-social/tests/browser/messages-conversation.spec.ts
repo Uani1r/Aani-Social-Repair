@@ -714,16 +714,21 @@ test.describe('رسائل: السجل التشخيصي الآمن', () => {
   });
 
   test('زر نسخ تقرير التشخيص ينسخ محتوى السجل إلى الحافظة', async ({ page }) => {
-    let copiedContent = '';
     await page.addInitScript(() => {
-      if (!navigator.clipboard) {
-        (navigator as any).clipboard = { writeText: async () => undefined, readText: async () => '' };
-      }
-      navigator.clipboard.writeText = async (text: string) => {
-        copiedContent = text;
-        return undefined;
-      };
-      navigator.clipboard.readText = async () => copiedContent;
+      // حالة داخل سياق الصفحة: متغير محلي في Node لا يُشارك مع المتصفح.
+      const state: { text: string } = { text: '' };
+      Object.defineProperty(window, '__clipboardTest', {
+        configurable: true,
+        value: state,
+      });
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            state.text = text;
+          },
+        },
+      });
     });
     await page.goto('/messages-auth-fail-test.html?aaniDiagnostic', {
       waitUntil: 'domcontentloaded',
@@ -751,7 +756,10 @@ test.describe('رسائل: السجل التشخيصي الآمن', () => {
     await expect(page.locator('text=تم النسخ ✓')).toBeVisible({ timeout: 10_000 });
 
     // التحقق من أن المحتوى المنسوخ لا يحتوي على بيانات حساسة.
-    const clipboardContent = await page.evaluate(() => copiedContent);
+    const clipboardContent = await page.evaluate(
+      () => (window as unknown as { __clipboardTest?: { text: string } }).__clipboardTest?.text ?? '',
+    );
+    expect(clipboardContent.length).toBeGreaterThan(0);
     const suspiciousPatterns = [
       /@/,
       /sk_|pk_|sb_/,
@@ -800,16 +808,20 @@ test.describe('رسائل: السجل التشخيصي الآمن', () => {
   });
 
   test('محتوى لوحة التشخيص لا يحتوي على بيانات شخصية أو رموز أو معرفات حسابات', async ({ page }) => {
-    let copiedContent = '';
     await page.addInitScript(() => {
-      if (!navigator.clipboard) {
-        (navigator as any).clipboard = { writeText: async () => undefined, readText: async () => '' };
-      }
-      navigator.clipboard.writeText = async (text: string) => {
-        copiedContent = text;
-        return undefined;
-      };
-      navigator.clipboard.readText = async () => copiedContent;
+      const state: { text: string } = { text: '' };
+      Object.defineProperty(window, '__clipboardTest', {
+        configurable: true,
+        value: state,
+      });
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            state.text = text;
+          },
+        },
+      });
     });
     await page.goto('/messages-auth-fail-test.html?aaniDiagnostic', {
       waitUntil: 'domcontentloaded',
@@ -834,7 +846,9 @@ test.describe('رسائل: السجل التشخيصي الآمن', () => {
       await expect(page.locator('text=تم النسخ ✓')).toBeVisible({ timeout: 10_000 });
     }
 
-    const clipboardContent = await page.evaluate(() => copiedContent);
+    const clipboardContent = await page.evaluate(
+      () => (window as unknown as { __clipboardTest?: { text: string } }).__clipboardTest?.text ?? '',
+    );
     const suspiciousPatterns = [
       /@/,
       /sk_|pk_|sb_/,
@@ -847,3 +861,131 @@ test.describe('رسائل: السجل التشخيصي الآمن', () => {
   });
 });
 
+
+
+/*
+ * فشل الحافظة: لا يُدّعى نجاح النسخ حين تكون Clipboard API غائبة أو ترفض الكتابة.
+ */
+test.describe('رسائل: فشل الحافظة في لوحة التشخيص', () => {
+  test('رفض الكتابة إلى الحافظة يُعرض فشلاً صريحاً بلا نجاح كاذب', async ({ page }) => {
+    await page.addInitScript(() => {
+      const rejecting = {
+        writeText: async () => {
+          throw new Error('clipboard denied');
+        },
+      };
+      try {
+        Object.defineProperty(Object.getPrototypeOf(navigator), 'clipboard', {
+          configurable: true,
+          get: () => rejecting,
+        });
+      } catch {
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: rejecting,
+        });
+      }
+    });
+
+    await page.goto('/messages-auth-fail-test.html?aaniDiagnostic', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1500);
+
+    const fab = page.locator('[aria-label="تشخيص فتح المحادثة"]');
+    await expect(fab).toBeVisible();
+    await fab.click();
+    await expect(page.locator('text=تشخيص فتح المحادثة (مؤقت)')).toBeVisible();
+
+    await page.locator('button:has-text("نسخ تقرير التشخيص")').click();
+    await expect(page.locator('text=تعذر النسخ')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('text=تم النسخ ✓')).toHaveCount(0);
+  });
+});
+
+/*
+ * التحديث الحي: اللوحة مفتوحة، فمدخل جديد يظهر دون إعادة فتحها، والمسح يفرغها.
+ */
+test.describe('رسائل: لوحة التشخيص تتحدث حياً', () => {
+  test('مدخل جديد يظهر واللوحة مفتوحة، والمسح يفرغ السجل فوراً', async ({ page }) => {
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForURL('/messages', { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+
+    const fab = page.locator('[aria-label="تشخيص فتح المحادثة"]');
+    await expect(fab).toBeVisible();
+    await fab.click();
+    await expect(page.locator('text=تشخيص فتح المحادثة (مؤقت)')).toBeVisible();
+
+    const beforeCount = await page.locator('text=messages.webkit.error').count();
+
+    // مدخل جديد يُضاف أثناء بقاء اللوحة مفتوحة (لا إعادة فتح، لا polling).
+    await page.evaluate(() => {
+      const err = new Error('live-update');
+      window.dispatchEvent(new ErrorEvent('error', { error: err, message: err.message }));
+    });
+
+    await expect
+      .poll(async () => page.locator('text=messages.webkit.error').count(), { timeout: 10_000 })
+      .toBeGreaterThan(beforeCount);
+
+    // المسح يفرغ السجل واللوحة فوراً.
+    await page.locator('button:has-text("مسح السجل")').click();
+    await expect(page.locator('text=/السجل التشخيصي فارغ بعد/')).toBeVisible({ timeout: 10_000 });
+    const entriesCount = await page.evaluate(
+      () => (window as unknown as { __messagesDiagnosticLog?: unknown[] }).__messagesDiagnosticLog?.length ?? 0,
+    );
+    expect(entriesCount).toEqual(0);
+  });
+});
+
+/*
+ * حاجز الأخطاء الحقيقي: مكوّن يرمي أثناء الريندر في error-boundary-test.html.
+ * يثبت الالتقاط الفعلي، وعدم تسريب message أو stack أو componentStack.
+ */
+test.describe('رسائل: حاجز الأخطاء الحقيقي', () => {
+  test('خطأ ريندر حقيقي يُلتقط بلا تسريب message أو stack أو componentStack', async ({ page }) => {
+    await page.goto('/error-boundary-test.html?aaniDiagnostic', { waitUntil: 'domcontentloaded' });
+
+    await expect(page.locator('text=Something went wrong')).toBeVisible({ timeout: 20_000 });
+
+    const log = await page.evaluate(
+      () =>
+        (window as unknown as {
+          __messagesDiagnosticLog?: Array<{
+            stage: string;
+            result: string;
+            error: string | null;
+            stack: string | null;
+          }>;
+        }).__messagesDiagnosticLog ?? [],
+    );
+
+    const renderErrors = log.filter(entry => entry.stage === 'messages.render.error');
+    expect(renderErrors.length).toBeGreaterThan(0);
+    for (const entry of log) expect(entry.stack).toBeNull();
+
+    const serialized = JSON.stringify(log);
+    for (const pattern of [/@/, /eyJ/, /\+?\d[\d\s-]{7,}/, /at \/src\//, /componentStack/]) {
+      expect(serialized).not.toMatch(pattern);
+    }
+
+    // الرسالة الخام لا تظهر في الواجهة أيضاً.
+    await expect(page.locator('text=secret-render-message')).toHaveCount(0);
+
+    // آلية الاستعادة: إزالة سبب الرمي ثم «Try again» تُعيد المحتوى.
+    await page.evaluate(() => {
+      (window as unknown as { __aaniThrowOnRender?: boolean }).__aaniThrowOnRender = false;
+    });
+    await page.locator('button:has-text("Try again")').click();
+    await expect(page.locator('text=المحتوى عاد بعد الاستعادة')).toBeVisible({ timeout: 10_000 });
+  });
+});

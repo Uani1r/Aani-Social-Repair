@@ -91,12 +91,11 @@ const ALLOWED_ERROR_NAMES = new Set([
   'AggregateError',
 ]);
 
-// رموز خطأ معروفة وآمنة (مثل PostgREST/Supabase) — أي رمز غير معروف يُرفض.
-// طول أقصى 20 حرفاً لمنع ترميز بيانات شخصية في الرمز.
+// رموز خطأ معروفة ومستخدمة فعلاً في المشروع (PostgREST/PostgreSQL/الشبكة) —
+// أي رمز آخر يُرفض. لا نمط نصي عام: الرمز يجب أن يكون في القائمة حرفياً.
 const ALLOWED_ERROR_CODES = new Set([
   'PGRST116',
   'PGRST301',
-  'PGRST302',
   '42P01',
   '23505',
   '23503',
@@ -108,55 +107,65 @@ const ALLOWED_ERROR_CODES = new Set([
   'ENOTFOUND',
 ]);
 
-function safeErrorName(name: unknown): string | null {
-  if (typeof name !== 'string') return null;
-  if (ALLOWED_ERROR_NAMES.has(name)) return name;
-  return null;
+/** الاسم المسموح الوحيد من Error.name، وإلا `unknown`. */
+export function safeErrorType(value: unknown): string {
+  if (typeof value !== 'string') return 'unknown';
+  return ALLOWED_ERROR_NAMES.has(value) ? value : 'unknown';
 }
 
-function safeErrorCode(code: unknown): string | null {
-  if (typeof code !== 'string') return null;
-  // رمز معروف تمامًا
-  if (ALLOWED_ERROR_CODES.has(code)) return code;
-  // نمط صارم: أحرف صغيرة وأرقام وشرطات فقط، طول أقصى 20 حرفاً، لا مسافات
-  if (/^[a-z0-9-]{1,20}$/.test(code)) return code;
-  return null;
+/** الرمز المسموح الوحيد من error.code، وإلا null. */
+export function safeErrorCode(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  return ALLOWED_ERROR_CODES.has(value) ? value : null;
+}
+
+/** رقم HTTP صحيح بين 100 و599 فقط، وإلا null. */
+export function safeHttpStatus(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isInteger(value)) return null;
+  return value >= 100 && value <= 599 ? value : null;
 }
 
 /**
- * ملخص آمن للخطأ من قائمة سماح — لا يُكشف error.message ولا error.stack ولا أي خاصية مجهولة.
- * يُدرج فقط: نوع الخطأ المعروف (من قائمة سماح)، ورمز خطأ آمن (قائمة معروفة أو نمط صارم)،
- * ورقم HTTP فقط إن كان عددًا صحيحًا بين 100 و599.
- * لا يُستخدم String() ولا JSON.stringify() على أي قيمة مجهولة.
+ * قراءة خاصية من قيمة مجهولة بلا انهيار: خاصية ترمي (getter غير آمن) تُعامل
+ * كأنها غائبة. لا String() ولا JSON.stringify() على أي قيمة مجهولة.
  */
-function safeErrorSummary(error: unknown): string | null {
+function readProperty(value: object, key: string): unknown {
+  try {
+    return (value as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * ملخص آمن للخطأ من قوائم سماح — لا يُكشف error.message ولا error.stack ولا أي
+ * خاصية مجهولة، ولا يُقرأ أي getter بلا حماية.
+ * يُدرج فقط: نوع الخطأ (من قائمة سماح)، ورمز خطأ معروف، ورقم HTTP صحيح.
+ * النتيجة عند أي فشل: `type:unknown` وحده.
+ */
+export function safeErrorSummary(error: unknown): string | null {
   if (error === null || error === undefined) return null;
 
-  const parts: string[] = [];
-
-  // نوع الخطأ المعروف: يُؤخذ من قائمة سماح فقط، لا يُؤخذ Error.name مباشرة
   if (error instanceof Error) {
-    const safeName = safeErrorName(error.name);
-    if (safeName) parts.push(`type:${safeName}`);
-    else parts.push('type:unknown');
-  } else if (typeof error === 'string') {
-    parts.push('type:string');
-  } else if (typeof error === 'object') {
-    parts.push('type:object');
+    const parts = [`type:${safeErrorType(readProperty(error, 'name'))}`];
+    const code = safeErrorCode(readProperty(error, 'code'));
+    if (code) parts.push(`code:${code}`);
+    const http = safeHttpStatus(readProperty(error, 'status'));
+    if (http !== null) parts.push(`http:${http}`);
+    return parts.join(' | ');
   }
 
-  // رمز خطأ آمن: قائمة معروفة أو نمط صارم مع تحديد الطول (لا روابط، لا بيانات شخصية)
-  if (typeof error === 'object' && error !== null) {
-    const obj = error as Record<string, unknown>;
-    const safeCode = safeErrorCode(obj.code);
-    if (safeCode) parts.push(`code:${safeCode}`);
-    // رقم HTTP فقط إن كان صحيحًا بين 100 و599
-    if (typeof obj.status === 'number' && Number.isInteger(obj.status) && obj.status >= 100 && obj.status <= 599) {
-      parts.push(`http:${obj.status}`);
-    }
+  if (typeof error === 'object') {
+    const parts = ['type:unknown'];
+    const code = safeErrorCode(readProperty(error, 'code'));
+    if (code) parts.push(`code:${code}`);
+    const http = safeHttpStatus(readProperty(error, 'status'));
+    if (http !== null) parts.push(`http:${http}`);
+    return parts.join(' | ');
   }
 
-  return parts.length > 0 ? parts.join(' | ') : null;
+  // قيمة primitive: لا تُسجل قيمتها إطلاقًا.
+  return 'type:unknown';
 }
 
 /** هل وضع التشخيص مفعل؟ يُتحكَّم به عبر علامة النافذة أو معامل الرابط. */
@@ -170,6 +179,42 @@ export function isDiagnosticMode(): boolean {
       && new URLSearchParams(window.location.search).has('aaniDiagnostic');
   } catch {
     return false;
+  }
+}
+
+type DiagnosticListener = () => void;
+const listeners = new Set<DiagnosticListener>();
+
+/**
+ * الاشتراك في تغييرات السجل: يُبلَّغ المستمع عند إضافة مدخل أو مسح السجل.
+ * يُعيد دالة إلغاء اشتراك، فلا يتسرب مستمع بعد unmount.
+ */
+export function subscribeDiagnosticLog(listener: DiagnosticListener): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/**
+ * نشر الحالة بعد أي تغيير: يعكس السجل على النافذة في وضع التشخيص فقط، ويبلّغ
+ * المستمعين واحداً واحداً بلا أن يعطّل مستمعُ واجهة بقية المستمعين.
+ */
+function publish(): void {
+  if (isDiagnosticMode()) {
+    try {
+      (window as unknown as { __messagesDiagnosticLog?: DiagnosticEntry[] }).__messagesDiagnosticLog =
+        log;
+    } catch {
+      // نافذة مقفلة أو غير متاحة: لا شيء.
+    }
+  }
+  for (const listener of listeners) {
+    try {
+      listener();
+    } catch {
+      // مستمع واجهة لا يُسقط السجل.
+    }
   }
 }
 
@@ -195,6 +240,7 @@ export function pushDiagnostic(
   };
   log.push(entry);
   if (log.length > MAX_ENTRIES) log.shift();
+  publish();
 }
 
 /** مصفوفة التشخيص المتاحة لاختبار المتصفح وأدوات المطور (لا تُرسل للخادم). */
@@ -205,8 +251,7 @@ export function getDiagnosticLog(): DiagnosticEntry[] {
 /** عرض السجل على النافذة فقط في وضع التشخيص. آمن للاستدعاء المتكرر. */
 export function exposeDiagnosticLog(): void {
   if (!isDiagnosticMode()) return;
-  (window as unknown as { __messagesDiagnosticLog?: DiagnosticEntry[] }).__messagesDiagnosticLog =
-    log;
+  publish();
 }
 
 /** تنفيذ دالة مع تسجيل بداية ونهاية المرحلة، وإعادة الرمي عند الخطأ كي لا
@@ -259,7 +304,8 @@ export function captureWebKitError(error: unknown, _source?: string): void {
   pushDiagnostic(DiagnosticStage.WEBKIT_ERROR, 'error', error);
 }
 
-/** إعادة ضبط السجل التشخيصي (لاختبارات متكررة). */
+/** إعادة ضبط السجل التشخيصي (لاختبارات متكررة) وإبلاغ المستمعين فوراً. */
 export function clearDiagnosticLog(): void {
   log.length = 0;
+  publish();
 }

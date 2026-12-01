@@ -50,9 +50,14 @@ type AnyRecord = Record<string, any>;
  * نتيجة استعلام وهمية. `count` يلزم استعلامات `{ count: 'exact' }` (عدّاد
  * الإشعارات في Shell): صفر صفوف تعني صفراً، لا قيمة مخترعة.
  */
+type StubError = {
+  message: string;
+  code?: string;
+};
+
 type StubResult = {
   data: unknown;
-  error: { message: string; code?: string } | null;
+  error: StubError | null;
   count?: number;
 };
 
@@ -166,7 +171,7 @@ function makeBuilder(listResult: StubResult, rowResult: StubResult): AnyRecord {
 }
 
 /** بنّاء يُسلّم نتيجة تحمل خطأ معيّن (يُستخدم فقط لاختبار عطل التحميل من دون رفض غير معالَج). */
-function makeErrorResultBuilder(error: unknown): AnyRecord {
+function makeErrorResultBuilder(error: StubError): AnyRecord {
   const result: StubResult = { data: null, error, count: 0 };
   const builder: AnyRecord = {};
   for (const method of CHAINABLE_QUERY_METHODS) {
