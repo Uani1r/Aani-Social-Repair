@@ -146,5 +146,94 @@ test.describe('رسائل: فتح المحادثة وعدم الانهيار', (
     console.log('أخطاء عطل تحميل البيانات:', JSON.stringify(errors));
     expect(hasCrashError(errors)).toEqual(false);
     expect(errors.filter(e => e.startsWith('[pageerror]'))).toEqual([]);
+    // السجل التشخيصي يُسجل مرحلة الفشل (جلب الصفوف) دون أن يتسبب في انهيار التطبيق.
+    const log = await page.evaluate(() => (window as any).__messagesDiagnosticLog ?? []);
+    console.log('السجل التشخيصي عند عطل التحميل:', JSON.stringify(log));
+    const queryErrors = log.filter((e: any) => e.stage === 'messages.threadQueryRows' && e.result === 'error');
+    expect(queryErrors.length).toBeGreaterThan(0);
   });
 });
+
+/*
+ * فتح المحادثة عبر المسار الديناميكي في التطبيق الكامل (KeepAliveRoute بعد #168).
+ * يُعاد كتابة /messages/:userId بواسطة vite.test.config إلى app-runtime-test.html
+ * التي تُركِّب App الحقيقي (البوابة → Shell → KeepAliveRoute → MessagesPage).
+ * هذا يختبر توافق المسار الديناميكي مع KeepAliveRoute وعدم ظهور ErrorBoundary.
+ */
+test.describe('رسائل: المسار الديناميكي والتشخيص في التطبيق الكامل', () => {
+  const captured = (page: any) => (page as any).__captured ?? [];
+  const diagnosticLog = (page: any) =>
+    page.evaluate(() => (window as any).__messagesDiagnosticLog ?? []);
+
+  async function openAppConversation(page: any, id = 'alice') {
+    await page.goto(`/messages/${id}?auth=user`, { waitUntil: 'domcontentloaded' });
+    // انتظر قسم Keep-Alive الخاص بهذه المحادثة ليصبح نشطاً ومرئياً.
+    await expect(page.locator(`section[data-keepalive-page="/messages/${id}"][data-keepalive-active="true"]`))
+      .toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(800);
+  }
+
+  test.beforeEach(async ({ page }) => {
+    const errors: string[] = [];
+    (page as any).__captured = errors;
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(`[console:error] ${message.text()}`);
+    });
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await page.addInitScript(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+      (window as any).__pageErrors = [];
+      window.addEventListener('error', ev => {
+        (window as any).__pageErrors.push(`[window error] ${ev.message}`);
+      }, true);
+    });
+  });
+
+  test('فتح محادثة عبر المسار الديناميكي لا يُظهر خطأ التطبيق ويسجل مراحل الفتح', async ({ page }) => {
+    await openAppConversation(page, 'alice');
+
+    await expect(page.locator('text=أرسل أول رسالة لبدء المحادثة.')).toBeVisible();
+
+    const errors = captured(page);
+    const stored = await page.evaluate(() => (window as any).__pageErrors ?? []);
+    console.log('أخطاء الصفحة (المسار الديناميكي):', JSON.stringify([...errors, ...stored]));
+    console.log('السجل التشخيصي:', JSON.stringify(await diagnosticLog(page)));
+
+    // لا خطأ JavaScript.runtime ولم يظهر حاجز خطأ التطبيق العام.
+    expect([...errors, ...stored].filter(e => e.startsWith('[pageerror]'))).toEqual([]);
+    // السجل التشخيصي يسجل مرحلة الريندر وإعادة تعيين الخيط.
+    const log = await diagnosticLog(page);
+    expect(log.some((e: any) => e.stage === 'messages.render.start')).toEqual(true);
+    expect(log.some((e: any) => e.stage === 'messages.threadReset.layout')).toEqual(true);
+    // لا مدخل خطأ في مرحلة عرض الريندر أو إعادة التعيين.
+    const renderErrors = log.filter((e: any) =>
+      (e.stage === 'messages.render.start' || e.stage === 'messages.threadReset.layout') && e.result === 'error',
+    );
+    expect(renderErrors).toEqual([]);
+  });
+
+  test('العودة للقائمة ثم إعادة فتح المحادثة عبر التنقل الحقيقي لا ينهار', async ({ page }) => {
+    await openAppConversation(page, 'alice');
+
+    // العودة إلى القائمة (/messages) عبر التنقل في التطبيق.
+    await page.goto('/messages?auth=user', { waitUntil: 'domcontentloaded' });
+    await expect(page).toHaveURL(/\/messages(\?.*)?$/);
+
+    // إعادة فتح المحادثة عبر المسار الديناميكي.
+    await openAppConversation(page, 'alice');
+
+    const errors = captured(page);
+    const stored = await page.evaluate(() => (window as any).__pageErrors ?? []);
+    console.log('أخطاء إعادة الفتح (المسار الديناميكي):', JSON.stringify([...errors, ...stored]));
+    const log = await diagnosticLog(page);
+    console.log('السجل التشخيصي بعد إعادة الفتح:', JSON.stringify(log));
+
+    expect([...errors, ...stored].filter(e => e.startsWith('[pageerror]'))).toEqual([]);
+    const renderErrors = log.filter((e: any) =>
+      (e.stage === 'messages.render.start' || e.stage === 'messages.threadReset.layout') && e.result === 'error',
+    );
+    expect(renderErrors).toEqual([]);
+  });
+});
+
