@@ -39,16 +39,26 @@ async function getAuthenticatedUserId(
 
 /**
  * يسأل قاعدة البيانات نفسها عن حق المشاهد في هذا الملف.
- * aani_can_read_media_object تُعيد true فقط إذا كان الملف يخصّ منشوراً أو قصة
- * أو أبرز قصص يملك المستدعي حق قراءتها، أو صورة ملف عامة، أو رفعته الخاصة.
+ *
+ * يُستخدم القرار **المبوَّب** `aani_can_read_media_object_gated` لا الدالة
+ * الأصلية: الأصلية تُستدعى من سياسة RLS، فلا تفحص تعطيل المستدعي، وكانت تمنح
+ * الحساب المعطّل توقيعاً صالحاً لوسائط المجتمع عبر هذا المسار رغم أن القراءة
+ * ممنوعة عليه في قاعدة البيانات.
+ *
+ * البوابة ترفض المعطّل ثم تمرّر إلى القرار المراجَع، فتبقى نفس شروط
+ * `show_city`/الملكية/المنشور. وإن لم تكن البوابة مثبّتة بعد (404/PGRST202)
+ * فالنتيجة رفض — fail-closed، لا رجوع إلى الدالة التي لا تفحص التعطيل.
+ *
  * يُستدعى بجلسة المستخدم (Authorization) لا بمفتاح الخدمة، فـ auth.uid() هو المشاهد.
  */
+const MEDIA_ACCESS_RPC = "aani_can_read_media_object_gated";
+
 async function canReadMediaObject(
   config: { url: string; serviceRoleKey: string },
   accessToken: string,
   objectPath: string,
 ): Promise<boolean> {
-  const response = await fetch(new URL("/rest/v1/rpc/aani_can_read_media_object", config.url), {
+  const response = await fetch(new URL(`/rest/v1/rpc/${MEDIA_ACCESS_RPC}`, config.url), {
     method: "POST",
     headers: {
       apikey: config.serviceRoleKey,
@@ -59,7 +69,7 @@ async function canReadMediaObject(
   });
 
   if (!response.ok) {
-    // الدالة غير مثبّتة بعد (404/PGRST202) أو رفض صلاحيات: لا توقيع.
+    // غير مثبّتة بعد (404/PGRST202) أو رفض صلاحيات: لا توقيع (fail-closed).
     logger.warn({ status: response.status }, "ImageKit sign: media access check failed");
     return false;
   }

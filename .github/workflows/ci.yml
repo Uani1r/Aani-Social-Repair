@@ -1901,3 +1901,35 @@ jobs:
 
       - name: Run the feed recommendation integration test (applies real migrations)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/feed_recommendation_integration.test.sql
+
+
+  # مسار توقيع ImageKit الحقيقي عبر HTTP: تطبيق Express الحقيقي على منفذ محلي،
+  # وبديل محلي لنقطتَي Supabase (auth/v1/user وقرار الوصول إلى الوسائط).
+  # لا مشروع Supabase ولا ImageKit حقيقي ولا أي مفتاح أو بيانات إنتاج: المفتاح
+  # الخاص في الاختبار قيمة محلية، والتوقيع يُتحقَّق منه بـHMAC داخل الاختبار.
+  api-server-signing:
+    name: ImageKit signing HTTP integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run the ImageKit signing HTTP integration test
+        working-directory: artifacts/api-server
+        run: pnpm exec tsx --test ./src/routes/imagekitSign.integration.test.ts
