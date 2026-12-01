@@ -29,6 +29,13 @@
  * كل خطوة تنظيف مستقلة: فشل حذف واحد يُسجَّل فشلاً ولا يمنع بقية الخطوات، فلا
  * يبقى ملف أو حساب وراءه لأن خطوة سبقته فشلت.
  *
+ * إن نجح إنشاء الحساب في Supabase ولم يحمل الردّ `id`: يُعيَّن الحساب ببريده
+ * الفريد لهذا التشغيل وحده (`aani-proof-<runId>-<key>@example.test`)، ويُثبت أنه
+ * أُنشئ الآن (وقت إنشائه داخل هذا التشغيل)، ثم يُسجَّل للتنظيف فوراً. وإن تعذّر
+ * إثبات الملكية (لم يوجد، أو وُجد لكنه قديم، أو بلا معرّف، أو القائمة غير
+ * مقروءة) توقف الاختبار بتحذير واضح **ولم يُحذف أي حساب**، ولا يُعاد استخدام
+ * أي حساب موجود.
+ *
  * بريد كل مستخدم يحتوي معرّف تشغيل عشوائياً (runId)، فلا تتقاطع runs ولا تُعاد
  * استخدام حسابات قديمة: إن فشل إنشاء الحساب يفشل التشغيل، ولا يُستخدم حساب
  * موجود مسبقاً أبداً. لا يُطبع أي مفتاح ولا كلمة مرور.
@@ -74,6 +81,90 @@ export function isOwnedStoragePath(path, userIds) {
   if (typeof path !== 'string' || !Array.isArray(userIds)) return false;
   const [owner] = path.split('/');
   return Boolean(owner) && userIds.includes(owner);
+}
+
+/**
+ * هل البريد بريد هذا التشغيل وحده (`aani-proof-<runId>-<key>@example.test`)؟
+ * لا يُقبل بريد تشغيل آخر ولا بريد عام، فلا يُبحَث عن حساب ليس لنا.
+ */
+export function isRunEmail(email, runId) {
+  if (typeof email !== 'string' || typeof runId !== 'string' || !runId) return false;
+  const wanted = email.trim().toLowerCase();
+  const prefix = `aani-proof-${runId.toLowerCase()}-`;
+  return wanted.startsWith(prefix) && wanted.endsWith('@example.test');
+}
+
+/** معرّف الحساب من ردّ الإنشاء أو من صفّ المستخدم، أو null إن غاب. */
+export function accountId(record) {
+  const id = record?.id;
+  return typeof id === 'string' && id.trim() ? id.trim() : null;
+}
+
+/** تسامح ساعة الخادم مع ساعة المشغّل عند إثبات أن الحساب أُنشئ الآن. */
+export const LOOKUP_CLOCK_SKEW_MS = 120_000;
+
+/**
+ * الحساب الذي أنشأته المحاولة الحالية، ببريده الفريد وحده، مع إثبات أنه أُنشئ
+ * الآن: لا يُعاد استخدام حساب قديم، ولا يُعتمد حساب بلا معرّف أو بلا وقت إنشاء.
+ */
+export function findRunAccount(
+  users,
+  { email, runId, notBefore, clockSkewMs = LOOKUP_CLOCK_SKEW_MS } = {},
+) {
+  if (!Array.isArray(users)) return { ok: false, reason: 'user-list-missing' };
+  if (!isRunEmail(email, runId)) return { ok: false, reason: 'email-not-a-run-email' };
+  if (!Number.isFinite(notBefore)) return { ok: false, reason: 'run-start-unknown' };
+
+  const wanted = email.trim().toLowerCase();
+  const matches = users.filter(
+    user => typeof user?.email === 'string' && user.email.trim().toLowerCase() === wanted,
+  );
+
+  if (matches.length === 0) return { ok: false, reason: 'no-account-with-this-run-email' };
+  if (matches.length > 1) return { ok: false, reason: 'ambiguous-accounts-with-this-run-email' };
+
+  const [account] = matches;
+  const id = accountId(account);
+  if (!id) return { ok: false, reason: 'account-without-id' };
+
+  const createdAt =
+    typeof account.created_at === 'string' ? Date.parse(account.created_at) : Number.NaN;
+  if (!Number.isFinite(createdAt)) return { ok: false, reason: 'created-at-unknown' };
+  if (createdAt < notBefore - clockSkewMs) return { ok: false, reason: 'created-before-this-run' };
+
+  return { ok: true, id, createdAt };
+}
+
+/**
+ * القرار الوحيد بعد نداء الإنشاء:
+ *   * ردّ غير 2xx → فشل، ولا إعادة استخدام لأي حساب،
+ *   * `id` في الردّ → يُعتمد مباشرة (adopted=false)،
+ *   * نجاح بلا `id` → يُعيَّن الحساب ببريد هذا التشغيل وحده (adopted=true)؛
+ *     وإن تعذّر إثبات الملكية لم يُعتمد أي معرّف ولم يُحذف شيء.
+ */
+export function resolveCreatedAccount({
+  status,
+  body,
+  lookup = { users: [], status: 0, readable: false, complete: false },
+  email,
+  runId,
+  notBefore,
+  clockSkewMs,
+} = {}) {
+  if (status !== 200 && status !== 201) return { ok: false, reason: 'create-failed' };
+
+  const direct = accountId(body);
+  if (direct) return { ok: true, id: direct, adopted: false };
+
+  if (lookup?.readable !== true) {
+    return { ok: false, reason: `user-list-unreadable (HTTP ${lookup?.status ?? 0})` };
+  }
+  if (lookup.complete !== true) return { ok: false, reason: 'user-list-truncated' };
+
+  const found = findRunAccount(lookup.users, { email, runId, notBefore, clockSkewMs });
+  if (!found.ok) return { ok: false, reason: found.reason };
+
+  return { ok: true, id: found.id, adopted: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -139,8 +230,56 @@ function newTracker(runId) {
   return { runId, users: [], userIds: [], storage: [] };
 }
 
+/** يُسجَّل الحساب للتنظيف فور إثبات هويته، بلا تكرار. */
+function registerCreatedUser(created, { key, email, id }) {
+  created.users.push({ key, email, id });
+  if (!created.userIds.includes(id)) created.userIds.push(id);
+}
+
+const LOOKUP_PAGE_SIZE = 200;
+const LOOKUP_MAX_PAGES = 25;
+
+/**
+ * البحث عن الحساب ببريده الفريد لهذا التشغيل وحده، عبر صفحات Auth Admin:
+ * يتوقف عند أول صفحة تحمل البريد أو عند نهاية القائمة. `readable` يعني أن كل
+ * صفحة قُرئت، و`complete` يعني أن القائمة انتهت فعلاً — فلا يُستنتج «لا يوجد
+ * حساب» من قراءة فاشلة ولا من قائمة مقطوعة.
+ */
+async function lookupRunAccounts(email) {
+  const wanted = email.trim().toLowerCase();
+  const users = [];
+  let status = 0;
+  let readable = true;
+  let complete = false;
+
+  for (let page = 1; page <= LOOKUP_MAX_PAGES; page += 1) {
+    const response = await call(
+      `/auth/v1/admin/users?page=${page}&per_page=${LOOKUP_PAGE_SIZE}`,
+      { token: env.serviceKey },
+    );
+    status = response.status;
+    const pageUsers = response.json?.users;
+    if (response.status !== 200 || !Array.isArray(pageUsers)) {
+      readable = false;
+      break;
+    }
+    users.push(...pageUsers);
+    const found = pageUsers.some(
+      user => typeof user?.email === 'string' && user.email.trim().toLowerCase() === wanted,
+    );
+    if (found || pageUsers.length < LOOKUP_PAGE_SIZE) {
+      complete = true;
+      break;
+    }
+  }
+
+  return { users, status, readable, complete };
+}
+
 async function createUser(context, created, key) {
   const email = context.emails[key];
+  // يبدأ التشغيل قبل النداء: لا يُعتمد حساب أُنشئ قبله (لا إعادة استخدام).
+  const notBefore = Date.now();
   const response = await call('/auth/v1/admin/users', {
     method: 'POST',
     token: env.serviceKey,
@@ -148,24 +287,52 @@ async function createUser(context, created, key) {
     body: JSON.stringify({ email, password: PROOF_PASSWORD, email_confirm: true }),
   });
 
-  // لا إعادة استخدام لأي حساب قديم: فشل الإنشاء يُفشل التشغيل.
-  if (response.status !== 200 && response.status !== 201) {
-    throw new Error(
-      `auth admin create failed for ${key} (HTTP ${response.status}); not reusing an existing account`,
+  // لا يُقرأ أي سجلّ إلا في الحالة الوحيدة التي يلزم فيها: نجاح بلا id.
+  const succeeded = response.status === 200 || response.status === 201;
+  const lookup =
+    succeeded && !accountId(response.json)
+      ? await lookupRunAccounts(email)
+      : { users: [], status: 0, readable: false, complete: false };
+
+  const resolved = resolveCreatedAccount({
+    status: response.status,
+    body: response.json,
+    lookup,
+    email,
+    runId: context.runId,
+    notBefore,
+  });
+
+  if (!resolved.ok) {
+    // لا إعادة استخدام لأي حساب قديم: فشل الإنشاء يُفشل التشغيل.
+    if (resolved.reason === 'create-failed') {
+      throw new Error(
+        `auth admin create failed for ${key} (HTTP ${response.status}); not reusing an existing account`,
+      );
+    }
+
+    // تحذير واضح ويوقف الاختبار: لم تُثبت الملكية، فلا يُحذف حساب غير موثوق
+    // ولا يُعتمد معرّفه. البريد (وحده) يُذكر ليبقى الحساب معروفاً للحذف اليدوي.
+    record(
+      `account created without an id (${key}) — ownership not proven, nothing deleted`,
+      false,
+      `${resolved.reason}; ${email} needs manual removal`,
     );
-  }
-  const id = response.json?.id;
-  if (!id) {
-    // الحساب أُنشئ ولم يُعِد معرّفه، فلا يمكن تتبعه للحذف: يُذكر بريده (وحده)
-    // ليبقى معروفاً، ويفشل التشغيل.
     throw new Error(
-      `auth admin create returned no id for ${key} (${email}); cannot track it for cleanup`,
+      `auth admin create returned no id for ${key} (${email}); ownership not proven (${resolved.reason}); not reusing an existing account, nothing deleted`,
     );
   }
 
-  created.users.push({ key, email, id });
-  created.userIds.push(id);
-  return id;
+  // يُسجَّل للتنظيف فور إثبات الهوية.
+  registerCreatedUser(created, { key, email, id: resolved.id });
+  if (resolved.adopted) {
+    record(
+      `account created without an id (${key}) — id recovered from this run's email`,
+      true,
+      'created during this run, tracked for cleanup',
+    );
+  }
+  return resolved.id;
 }
 
 async function signIn(context, key) {

@@ -6,6 +6,9 @@
  *   * معرّف تشغيل عشوائي فريد، وبريد فريد لكل حساب فيه، فلا إعادة استخدام
  *     لحساب من تشغيل سابق،
  *   * حارس الملكية: لا يُحذف مسار تخزين خارج مجلد أحد مستخدمي التشغيل،
+ *   * نجاح الإنشاء بلا `id`: يُعتمد الحساب ببريده الفريد وحده بعد إثبات أنه
+ *     أُنشئ الآن، ويُرفض حساب قديم أو بلا معرّف أو بلا وقت إنشاء أو قائمة غير
+ *     مقروءة أو مقطوعة،
  *   * ترتيب التنظيف الملزم (التخزين، ثم الصفوف، ثم حسابات Auth) في الثابت
  *     وفي نص السكربت نفسه، ومعه: هدف التشغيل من البيئة فقط، وحارس
  *     AANI_PROOF_TARGET=isolated، وألا يطبع أي سطر مفتاحاً أو كلمة مرور.
@@ -20,10 +23,15 @@ import { dirname, join } from 'node:path';
 
 import {
   CLEANUP_ORDER,
+  LOOKUP_CLOCK_SKEW_MS,
   PROOF_PASSWORD,
+  accountId,
   buildRunContext,
+  findRunAccount,
   isOwnedStoragePath,
+  isRunEmail,
   newRunId,
+  resolveCreatedAccount,
 } from './appeal-storage-http.proof.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -134,7 +142,158 @@ check(
   /finally \{/.test(source) && /await cleanup\(created\)/.test(source),
 );
 
-// 5) البيئة والحارس: لا هدف من سطر الأوامر، ولا إنتاج ----------------------
+// 5) الإنشاء بلا id: إثبات الملكية قبل التتبع، وإيقاف بلا حذف عند فشلها ------
+
+const startedAt = Date.parse('2026-05-01T10:00:00.000Z');
+const runEmail = first.emails.a;
+const otherEmail = second.emails.a;
+const knownId = 'a1b2c3d4-0000-4000-8000-000000000001';
+
+const runAccount = { id: knownId, email: runEmail, created_at: '2026-05-01T10:00:05.000Z' };
+const lookupWith = (users, extra = {}) => ({
+  users,
+  status: 200,
+  readable: true,
+  complete: true,
+  ...extra,
+});
+const decide = overrides =>
+  resolveCreatedAccount({
+    status: 201,
+    body: { email: runEmail },
+    lookup: lookupWith([runAccount]),
+    email: runEmail,
+    runId: first.runId,
+    notBefore: startedAt,
+    ...overrides,
+  });
+
+const direct = resolveCreatedAccount({
+  status: 201,
+  body: { id: knownId, email: runEmail },
+  email: runEmail,
+  runId: first.runId,
+  notBefore: startedAt,
+});
+check(
+  'create with an id: adopted directly, and no account list is read',
+  direct.ok === true && direct.id === knownId && direct.adopted === false,
+);
+
+const adopted = decide();
+check(
+  'create without an id: the account of this run is adopted by its unique email',
+  adopted.ok === true && adopted.id === knownId && adopted.adopted === true,
+);
+
+const reused = decide({
+  lookup: lookupWith([{ ...runAccount, created_at: '2026-05-01T09:00:00.000Z' }]),
+});
+check(
+  'create without an id: an account created before this run is refused (no reuse)',
+  reused.ok === false && reused.reason === 'created-before-this-run',
+);
+
+const skewed = decide({
+  lookup: lookupWith([{ ...runAccount, created_at: '2026-05-01T09:59:30.000Z' }]),
+});
+check(
+  'create without an id: a creation time inside the clock skew still counts',
+  skewed.ok === true && skewed.id === knownId && skewed.adopted === true,
+);
+
+const foreign = decide({ lookup: lookupWith([{ ...runAccount, email: otherEmail }]) });
+check(
+  "create without an id: another run's email is never adopted",
+  foreign.ok === false && foreign.reason === 'no-account-with-this-run-email',
+);
+
+const emptyList = decide({ lookup: lookupWith([]) });
+check(
+  'create without an id: no account with the run email means no ownership',
+  emptyList.ok === false && emptyList.reason === 'no-account-with-this-run-email',
+);
+
+const unreadable = decide({ lookup: { users: [], status: 500, readable: false, complete: false } });
+check(
+  'create without an id: an unreadable account list proves nothing',
+  unreadable.ok === false && unreadable.reason.startsWith('user-list-unreadable'),
+);
+
+const truncated = decide({
+  lookup: lookupWith([{ ...runAccount, email: otherEmail }], { complete: false }),
+});
+check(
+  'create without an id: a truncated list is not evidence of absence',
+  truncated.ok === false && truncated.reason === 'user-list-truncated',
+);
+
+const idless = decide({
+  lookup: lookupWith([{ email: runEmail, created_at: '2026-05-01T10:00:05.000Z' }]),
+});
+check(
+  'create without an id: an account without an id is not adopted',
+  idless.ok === false && idless.reason === 'account-without-id',
+);
+
+const undated = decide({ lookup: lookupWith([{ id: knownId, email: runEmail }]) });
+const unparsable = decide({
+  lookup: lookupWith([{ id: knownId, email: runEmail, created_at: 'not a date' }]),
+});
+check(
+  'create without an id: an unknown creation time is not adopted',
+  undated.ok === false &&
+    undated.reason === 'created-at-unknown' &&
+    unparsable.ok === false &&
+    unparsable.reason === 'created-at-unknown',
+);
+
+const ambiguous = decide({
+  lookup: lookupWith([runAccount, { ...runAccount, id: 'another-id' }]),
+});
+check(
+  'create without an id: two accounts with the same run email are never adopted',
+  ambiguous.ok === false && ambiguous.reason === 'ambiguous-accounts-with-this-run-email',
+);
+
+const failedCreate = decide({ status: 422 });
+check(
+  'a failed create adopts nothing, even when the run email exists',
+  failedCreate.ok === false && failedCreate.reason === 'create-failed',
+);
+
+const noStart = decide({ notBefore: undefined });
+check(
+  'create without an id: no run start time means ownership cannot be proven',
+  noStart.ok === false && noStart.reason === 'run-start-unknown',
+);
+
+check(
+  "only this run's emails may be searched for",
+  isRunEmail(runEmail, first.runId) === true &&
+    isRunEmail(otherEmail, first.runId) === false &&
+    isRunEmail(undefined, first.runId) === false,
+);
+check(
+  'the clock skew tolerance is a positive number of milliseconds',
+  Number.isFinite(LOOKUP_CLOCK_SKEW_MS) && LOOKUP_CLOCK_SKEW_MS > 0,
+);
+check(
+  'an account id must be a non-blank string',
+  accountId({ id: knownId }) === knownId &&
+    accountId({ id: '   ' }) === null &&
+    accountId({}) === null &&
+    accountId(null) === null,
+);
+check(
+  'the account finder compares the email exactly, not by prefix',
+  findRunAccount(
+    [{ id: knownId, email: `${runEmail}.other`, created_at: '2026-05-01T10:00:05.000Z' }],
+    { email: runEmail, runId: first.runId, notBefore: startedAt },
+  ).reason === 'no-account-with-this-run-email',
+);
+
+// 6) البيئة والحارس: لا هدف من سطر الأوامر، ولا إنتاج ----------------------
 
 check(
   'the isolated-target guard is enforced before any request',
@@ -149,6 +308,22 @@ check(
   /not reusing an existing account/.test(source),
 );
 check(
+  "the script resolves a missing id from this run's email before tracking anything",
+  /resolveCreatedAccount\(/.test(source) && /lookupRunAccounts\(email\)/.test(source),
+);
+check(
+  'the account list is read only when the create response carries no id',
+  /!accountId\(response\.json\)/.test(source),
+);
+check(
+  'the id is registered for cleanup right after ownership is proven',
+  /registerCreatedUser\(created, \{ key, email, id: resolved\.id \}\)/.test(source),
+);
+check(
+  'without proof of ownership the run stops and nothing is deleted',
+  /ownership not proven, nothing deleted/.test(source) && /needs manual removal/.test(source),
+);
+check(
   'the script reads no target from the command line',
   !/process\.argv\[[2-9]\]/.test(source) && !/process\.argv\.slice|process\.argv\.length > 2/.test(source),
 );
@@ -157,7 +332,7 @@ check(
   !/auqqqwfjxrxizlmeweka/.test(source),
 );
 
-// 6) لا يطبع مفتاحاً ولا كلمة مرور -----------------------------------------
+// 7) لا يطبع مفتاحاً ولا كلمة مرور -----------------------------------------
 
 const outputLinePattern = /console\.(log|error|warn)|process\.stdout|process\.stderr|record\(/;
 const secretPattern = /PROOF_PASSWORD|serviceKey|serviceKey\b|anonKey|SERVICE_ROLE_KEY|ANON_KEY/i;
