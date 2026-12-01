@@ -65,7 +65,13 @@ async function requestAuth(
   if (token !== null) headers["authorization"] = `Bearer ${token}`;
   const response = await fetch(url, { method, headers });
   const raw = await response.text();
-  return { status: response.status, body: JSON.parse(raw) as Record<string, unknown>, raw };
+  const contentType = response.headers.get("content-type") ?? "";
+  // الفعل غير المسموح يردّ 404 بصفحة HTML من Express لا JSON: يُقرأ الجسم نصاً
+  // ويُحلَّل فقط إذا أعلنت الاستجابة أنها JSON، فلا يُفترض شكل غير قائم.
+  const body = contentType.includes("application/json") && raw.trim()
+    ? (JSON.parse(raw) as Record<string, unknown>)
+    : {};
+  return { status: response.status, body, raw };
 }
 
 /** لا بيانات رفع ولا سرّ في أي استجابة رفض. */
@@ -170,7 +176,9 @@ test("جلسة غير صالحة أو غائبة: 401 بلا بيانات رفع
 
 test("لا فعل بديل يُصدر بيانات رفع", async () => {
   const posted = await requestAuth("POST");
-  assert.notEqual(posted.status, 200, "POST must not issue upload credentials");
+  // المسار GET وحده: الفعل الآخر غير مسجَّل، ورده 404 (صفحة افتراضية، ليست JSON).
+  assert.equal(posted.status, 404, "POST must not be routed at all");
+  assert.deepEqual(posted.body, {});
   assertNoUploadCredentials(posted.raw);
 });
 
