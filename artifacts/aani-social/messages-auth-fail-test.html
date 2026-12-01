@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Messages auth failure harness</title>
+    <script>
+      // الجلسة موثقة (supabaseConfigured = true) مع فرض فشل جلب الرسائل
+      // لاختبار أن عطل تحميل البيانات لا يُسقط التطبيق.
+      window.__aaniTestAuth = {
+        account: 'account-a',
+        profileFails: false,
+        failMessages: true,
+      };
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/test/messagesAuthHarness.tsx"></script>
+  </body>
+</html>
