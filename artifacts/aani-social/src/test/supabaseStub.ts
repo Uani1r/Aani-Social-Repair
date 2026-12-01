@@ -1,15 +1,22 @@
 /*
  * Test-only Supabase stub. It mirrors every export of src/lib/supabase.ts so the
- * browser harness can import it, but it never creates a client and never reaches
- * Supabase or any other network: supabaseConfigured is false, so the app's media
- * and data paths fall back to their unconfigured behaviour, and any accidental
- * call is refused locally instead of going out.
+ * browser harness can import it, but it never creates a real client and never
+ * reaches Supabase or any other network.
+ *
+ * Two modes:
+ *   - default: supabaseConfigured is false, so the app's media and data paths
+ *     fall back to their unconfigured behaviour, and any accidental call is
+ *     refused locally instead of going out (existing harnesses).
+ *   - app runtime: the page sets window.__aaniTestAuth before the modules load
+ *     (see app-runtime-test.html). Then an in-memory client answers locally and
+ *     supabaseConfigured is true, so the real App can run its session gate with
+ *     a controlled session. Still no network and no secret.
  */
+import { createAppRuntimeClient, type AppRuntimeConfig } from './appRuntimeClient';
+
 export const supabaseUrl = 'https://supabase.test.invalid';
 
 export const supabasePublicKey = 'test-publishable-key';
-
-export const supabaseConfigured = false;
 
 export const storageBucket = 'media';
 
@@ -19,7 +26,7 @@ const unavailable = () => {
   throw new Error('Supabase is not available in the profile reorder browser tests');
 };
 
-export const supabase = {
+const unavailableClient = {
   auth: {
     getSession: unavailable,
     getUser: unavailable,
@@ -33,6 +40,21 @@ export const supabase = {
   rpc: unavailable,
   from: unavailable,
 };
+
+const runtimeConfig: AppRuntimeConfig | undefined =
+  typeof window !== 'undefined'
+    ? ((window as unknown as { __aaniTestAuth?: AppRuntimeConfig }).__aaniTestAuth ?? undefined)
+    : undefined;
+
+/**
+ * عميل التطبيق الوهمي (اختبار التشغيل فقط) أو البديل الذي يرفض كل نداء.
+ * لا مشروع Supabase ولا شبكة في الحالتين.
+ */
+export const supabase = runtimeConfig
+  ? createAppRuntimeClient(runtimeConfig)
+  : (unavailableClient as unknown as typeof unavailableClient);
+
+export const supabaseConfigured = Boolean(runtimeConfig);
 
 /** Mirrors the real registry hook: nothing is registered outside uploads. */
 export function registerUploadedMediaUrl(_path: string, _url: string): void {

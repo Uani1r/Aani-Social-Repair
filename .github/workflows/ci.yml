@@ -808,6 +808,19 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/page-keepalive.spec.ts --project=chromium --project=webkit
 
+      # تشغيل التطبيق نفسه: رسم الانتظار ثم الدخول أو القشرة، والتنقل بين
+      # الصفحات، وتسجيل الخروج وتبديل الحساب. العميل بديل في الذاكرة
+      # (vite.test.config يستبدل src/lib/supabase)، فلا Supabase ولا شبكة.
+      - name: Run the app runtime browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/app-runtime.spec.ts --project=chromium --project=webkit
+
+      # اختبارات وحدة سجل Keep-Alive (التسجيل مرة واحدة وعدّاد المراجع)، وحارس
+      # ثابت لترتيب خطافات App (لا خطاف بعد شرط عودة مبكر، ولا خطاف داخل callback).
+      - name: Run the page keep-alive unit tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec tsx --test ./src/lib/pageKeepAlive.test.ts ./src/lib/appHookOrder.test.ts
+
   account-phone-alias-sql:
     name: Account phone alias SQL
     runs-on: ubuntu-latest

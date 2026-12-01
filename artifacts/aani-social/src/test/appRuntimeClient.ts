@@ -1,0 +1,338 @@
+/**
+ * عميل Supabase وهمي في الذاكرة لاختبار تشغيل التطبيق في المتصفح.
+ *
+ * الغرض: تشغيل `App` الحقيقي (البوابة، Shell، KeepAliveRoute، الصفحات) بجلسة
+ * محكومة داخل الاختبار، بلا أي شبكة وبلا أي سر أو مشروع Supabase. يُنشأ فقط
+ * عندما تضع صفحة الاختبار `window.__aaniTestAuth`، وإلا بقي `supabaseStub`
+ * على حاله (عميل غير مهيأ) لبقية اختبارات المتصفح.
+ *
+ * لا يُنفّذ هنا أي منطق خادم: كل الإجابات ثابتة ومحسوبة في الذاكرة:
+ *   - `auth.getSession/getUser` → الجلسة الحالية (أو null بعد الخروج).
+ *   - `auth.onAuthStateChange` → يُبلّغ عند تبديل الحساب أو تسجيل الخروج.
+ *   - `from('profiles')` → صف الملف، أو خطأ عند `profileFails`.
+ *   - بقية الجداول → قائمة فارغة، فلا تُظهر الصفحات محتوى وهمياً.
+ *   - `rpc` → حالتان فقط معروفتان (التعطيل والتفضيلات وإكمال التسجيل)،
+ *     وبقية الدوال null، فلا تُخترع بيانات.
+ */
+
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+export type AppRuntimeAccountId = 'account-a' | 'account-b';
+
+export type AppRuntimeConfig = {
+  account: AppRuntimeAccountId;
+  /** فشل قراءة صف الملف: يُختبر مسار profile_error بدل الانهيار. */
+  profileFails: boolean;
+};
+
+type Account = { id: string; email: string; username: string; fullName: string };
+
+const ACCOUNTS: Record<AppRuntimeAccountId, Account> = {
+  'account-a': {
+    id: 'a0000000-0000-4000-8000-00000000000a',
+    email: 'account-a@example.test',
+    username: 'account_a',
+    fullName: 'Account A',
+  },
+  'account-b': {
+    id: 'a0000000-0000-4000-8000-00000000000b',
+    email: 'account-b@example.test',
+    username: 'account_b',
+    fullName: 'Account B',
+  },
+};
+
+type AnyRecord = Record<string, any>;
+
+/**
+ * نتيجة استعلام وهمية. `count` يلزم استعلامات `{ count: 'exact' }` (عدّاد
+ * الإشعارات في Shell): صفر صفوف تعني صفراً، لا قيمة مخترعة.
+ */
+type StubResult = {
+  data: unknown;
+  error: { message: string; code?: string } | null;
+  count?: number;
+};
+
+type AuthListener = (event: string, session: unknown) => void;
+
+export type AppRuntimeControl = {
+  signIn: (account: AppRuntimeAccountId) => void;
+  signOut: () => Promise<void>;
+  getAccountId: () => string;
+};
+
+function sessionFor(account: Account) {
+  return {
+    access_token: 'test-access-token',
+    refresh_token: 'test-refresh-token',
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    token_type: 'bearer',
+    user: {
+      id: account.id,
+      email: account.email,
+      app_metadata: {},
+      user_metadata: { full_name: account.fullName, username: account.username },
+    },
+  };
+}
+
+function profileRowFor(account: Account) {
+  return {
+    id: account.id,
+    username: account.username,
+    full_name: account.fullName,
+    display_name: account.fullName,
+    avatar_url: null,
+    cover_url: null,
+    cover_position_x: 50,
+    cover_position_y: 50,
+    bio: '',
+    website: null,
+    gender: null,
+    is_private: false,
+    is_nearby_visible: false,
+    is_deactivated: false,
+    is_verified: false,
+    show_city: false,
+    show_job: false,
+    show_birth_date: false,
+    created_at: '2026-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:00.000Z',
+  };
+}
+
+/**
+ * كل دوال PostgREST القابلة للتسلسل التي يستخدمها التطبيق فعلاً أثناء الإقلاع
+ * وتحميل القشرة (ومنها `.not()` في عدّاد الإشعارات في Shell، و`.or()`،
+ * و`.contains()`، و`.ilike()`، و`.neq()`، و`.limit()`). ناقص أي واحدة منها
+ * يجعل الاستعلام يرمي `is not a function` داخل أثر الإقلاع فيظهر الحاجز العام.
+ */
+const CHAINABLE_QUERY_METHODS = [
+  'select',
+  'insert',
+  'update',
+  'upsert',
+  'delete',
+  'eq',
+  'neq',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'like',
+  'ilike',
+  'is',
+  'in',
+  'contains',
+  'containedBy',
+  'overlaps',
+  'textSearch',
+  'match',
+  'not',
+  'or',
+  'filter',
+  'order',
+  'limit',
+  'range',
+  'abortSignal',
+  'throwOnError',
+  'returns',
+  'overrideTypes',
+  'csv',
+  'geojson',
+  'explain',
+] as const;
+
+/** بنّاء استعلام يُسلّم نتيجة ثابتة: chainable، وthenable، وsingle/maybeSingle. */
+function makeBuilder(listResult: StubResult, rowResult: StubResult): AnyRecord {
+  const builder: AnyRecord = {};
+  // كل دوال التصفية والترتيب والتسلسل تعيد البنّاء نفسه: الاستعلام يُبنى ثم
+  // يُنتظر، ولا تُنفّذ أي كتابة ولا تُخترع أي بيانات.
+  for (const method of CHAINABLE_QUERY_METHODS) {
+    builder[method] = () => builder;
+  }
+  Object.assign(builder, {
+    single: () => Promise.resolve(rowResult),
+    maybeSingle: () => Promise.resolve(rowResult),
+    then: (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
+      Promise.resolve(listResult).then(resolve, reject),
+    catch: (reject: (reason: unknown) => unknown) => Promise.resolve(listResult).catch(reject),
+    finally: (run: () => void) => Promise.resolve(listResult).finally(run),
+  });
+  return builder;
+}
+
+/** استجابة الدوال المعروفة؛ أي دالة أخرى **null** بدل بيانات مخترعة. */
+function rpcResult(name: string): StubResult {
+  if (name === 'aani_admin_my_suspension') {
+    return { data: { suspended: false, suspension: null, appeal: null }, error: null };
+  }
+  if (name === 'aani_my_preferences') {
+    return {
+      data: {
+        notification_settings: null,
+        appearance_preference: 'dark',
+        language_preference: 'ar',
+        hd_uploads: false,
+        data_saver: false,
+        font_preference: 'alexandria',
+        is_deactivated: false,
+      },
+      error: null,
+    };
+  }
+  if (name === 'aani_my_onboarding_state') {
+    return {
+      data: {
+        onboarding_completed_at: '2026-01-01T00:00:00.000Z',
+        terms_accepted_at: '2026-01-01T00:00:00.000Z',
+        terms_version: 'aani-terms-2026-11',
+        username: null,
+      },
+      error: null,
+    };
+  }
+  if (name === 'aani_public_profile') {
+    return { data: [{ city: null, location: null, birth_date: null, job: null }], error: null };
+  }
+  return { data: null, error: null };
+}
+
+function makeChannel(): AnyRecord {
+  const channel: AnyRecord = {};
+  Object.assign(channel, {
+    on: () => channel,
+    subscribe: (callback?: (status: string) => void) => {
+      if (typeof callback === 'function') {
+        Promise.resolve().then(() => callback('SUBSCRIBED'));
+      }
+      return channel;
+    },
+    unsubscribe: () => Promise.resolve('ok'),
+    track: () => Promise.resolve('ok'),
+    untrack: () => Promise.resolve('ok'),
+    send: () => Promise.resolve('ok'),
+    presenceState: () => ({}),
+  });
+  return channel;
+}
+
+function makeStorageBucket(): AnyRecord {
+  return {
+    upload: () => Promise.resolve({ data: { path: 'test/object' }, error: null }),
+    remove: () => Promise.resolve({ data: [], error: null }),
+    list: () => Promise.resolve({ data: [], error: null }),
+    download: () => Promise.resolve({ data: null, error: { message: 'test: no download' } }),
+    getPublicUrl: () => ({ data: { publicUrl: 'https://storage.test.invalid/object' } }),
+    createSignedUrl: () =>
+      Promise.resolve({ data: { signedUrl: 'https://storage.test.invalid/signed' }, error: null }),
+    createSignedUrls: () => Promise.resolve({ data: [], error: null }),
+  };
+}
+
+export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient {
+  let currentAccount: Account = ACCOUNTS[config.account];
+  let signedOut = false;
+  const listeners = new Set<AuthListener>();
+
+  const currentSession = () => (signedOut ? null : sessionFor(currentAccount));
+  const currentUser = () => (signedOut ? null : sessionFor(currentAccount).user);
+
+  const notify = (event: string) => {
+    const session = currentSession();
+    listeners.forEach(listener => {
+      try {
+        listener(event, session);
+      } catch {
+        // مستمع الاختبار لا يُسقط العميل.
+      }
+    });
+  };
+
+  const client: AnyRecord = {
+    auth: {
+      getSession: () => Promise.resolve({ data: { session: currentSession() }, error: null }),
+      getUser: () => Promise.resolve({ data: { user: currentUser() }, error: null }),
+      refreshSession: () => Promise.resolve({ data: { session: currentSession() }, error: null }),
+      setSession: () => Promise.resolve({ data: { session: currentSession() }, error: null }),
+      onAuthStateChange: (listener: AuthListener) => {
+        listeners.add(listener);
+        return {
+          data: {
+            subscription: {
+              unsubscribe: () => {
+                listeners.delete(listener);
+              },
+            },
+          },
+        };
+      },
+      signOut: () => {
+        signedOut = true;
+        notify('SIGNED_OUT');
+        return Promise.resolve({ error: null });
+      },
+      mfa: {
+        getAuthenticatorAssuranceLevel: () =>
+          Promise.resolve({
+            data: { currentLevel: 'aal1', nextLevel: null, currentAuthenticationMethods: [] },
+            error: null,
+          }),
+        listFactors: () =>
+          Promise.resolve({ data: { all: [], totp: [], phone: [] }, error: null }),
+        challenge: () => Promise.resolve({ data: null, error: null }),
+        verify: () => Promise.resolve({ data: null, error: null }),
+      },
+    },
+    from: (table: string) => {
+      if (table === 'profiles') {
+        const row: StubResult = config.profileFails
+          ? { data: null, error: { message: 'test: profile read failed', code: 'PGRST301' } }
+          : { data: profileRowFor(currentAccount), error: null };
+        return makeBuilder(
+          config.profileFails
+            ? { data: null, error: row.error, count: 0 }
+            : { data: [row.data], error: null, count: 1 },
+          row,
+        );
+      }
+      // بقية الجداول: قائمة فارغة أو صف غائب — لا محتوى وهمي في الخلاصة.
+      return makeBuilder({ data: [], error: null, count: 0 }, { data: null, error: null });
+    },
+    rpc: (name: string) => Promise.resolve(rpcResult(name)),
+    channel: () => makeChannel(),
+    removeChannel: () => Promise.resolve('ok'),
+    removeAllChannels: () => Promise.resolve([]),
+    getChannels: () => [],
+    functions: {
+      invoke: () => Promise.resolve({ data: { ok: true }, error: null }),
+    },
+    storage: {
+      from: () => makeStorageBucket(),
+    },
+    realtime: {
+      setAuth: () => Promise.resolve(),
+      connect: () => undefined,
+      disconnect: () => Promise.resolve(),
+    },
+  };
+
+  // أدوات الاختبار: تبديل الجلسة دون إعادة تحميل الصفحة.
+  const control: AppRuntimeControl = {
+    signIn: (account: AppRuntimeAccountId) => {
+      currentAccount = ACCOUNTS[account];
+      signedOut = false;
+      notify('SIGNED_IN');
+    },
+    signOut: () => {
+      signedOut = true;
+      notify('SIGNED_OUT');
+      return Promise.resolve();
+    },
+    getAccountId: () => (signedOut ? '' : currentAccount.id),
+  };
+  (window as unknown as { __aaniTestAuthControl: AppRuntimeControl }).__aaniTestAuthControl = control;
+
+  return client as unknown as SupabaseClient;
+}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import { useTheme } from 'next-themes';
 import { Toaster, toast } from 'sonner';
-import { Route, Router as WouterRouter, Switch, useLocation, useRoute } from 'wouter';
+import { Route, Router as WouterRouter, Switch, useLocation } from 'wouter';
 
 import GlobalErrorToast from '@/components/GlobalErrorToast';
 import PublishErrorPanel, { PublishErrorBadge } from '@/components/PublishErrorPanel';
@@ -15,6 +15,7 @@ import StoriesBar from '@/components/StoriesBar';
 import { AuthPage } from '@/pages/AuthPage';
 import FeedPage from '@/pages/FeedPage';
 import MessagesPage from '@/pages/MessagesPage';
+import RouteNotFound from '@/components/RouteNotFound';
 import NotFound from '@/pages/not-found';
 import OnboardingPage from '@/pages/OnboardingPage';
 import LegalPage, { readLegalDocumentFromPath } from '@/pages/legal';
@@ -45,6 +46,7 @@ import { AUTH_GATE_MESSAGES, resolveAuthGate } from '@/lib/authGate';
 import { fullNameFromProvider, onboardingIsComplete, suggestedUsernameFromProvider } from '@/lib/onboarding';
 import { PROFILE_COMPLETION_MESSAGES } from '@/lib/profileCompletion';
 import { KeepAliveRoute } from '@/lib/keepAliveRoute';
+import { clearKeepAliveState } from '@/lib/pageKeepAlive';
 import '@/index.css';
 
 /**
@@ -147,7 +149,13 @@ function App() {
   // يُعرض كنجاح: تُبقى الجلسة قائمة وتظهر رسالة الفشل كي يُعاد المحاولة.
   const handleSignOut = useCallback(async () => {
     const outcome = await signOut();
-    if (!outcome.ok) toast.error(outcome.message);
+    if (!outcome.ok) {
+      toast.error(outcome.message);
+      return;
+    }
+    // تسجيل الخروج يمحو ذاكرة الصفحات (Keep-Alive): لا تبقى حالة حساب سابق
+    // للصفحات التي ستُركّب لحساب جديد في نفس التبويب.
+    clearKeepAliveState();
   }, [signOut]);
   const { setTheme, resolvedTheme } = useTheme();
   useInteractionRealtime(user?.id);
@@ -298,19 +306,10 @@ function App() {
     onboardingComplete,
   });
 
-  // حساب ما إذا كان المسار الحالي غير معروف لعرض NotFound بدلاً منه.
-  const [location] = useLocation();
-  const knownRoutes = [
-    '/feed', '/', '/post/:postId', '/reels', '/search',
-    '/messages', '/messages/:userId',
-    '/admin/sandbox', '/admin/panel', '/admin/notification-diagnostics',
-    '/core/founder', '/core/admin', '/core/official',
-    '/settings/account', '/profile', '/profile/:userId',
-  ];
-  const isNotFoundRoute = !knownRoutes.some(path => {
-    const [match] = useRoute(path);
-    return match;
-  });
+  // ملاحظة: قرار «المسار غير معروف» لم يبق هنا. كان يُحسب بخطاف `useRoute`
+  // داخل Array.some (عدد خطافات يعتمد على المسار) وبعد شروط عودة مبكرة، فيرمي
+  // React «Rendered more hooks» ويُسقط التطبيق إلى حاجز الأخطاء. صار داخل
+  // WouterRouter في مكوّن RouteNotFound، فترتيب الخطافات ثابت في كل رسم.
 
   return (
     <TooltipProvider>
@@ -383,6 +382,9 @@ function App() {
           />
         ) : (
           <Shell
+            // تبديل الحساب يُعيد تركيب القشرة وكل صفحاتها: لا تبقى حالة أو
+            // اشتراكات حساب سابق معروضة لحساب جديد.
+            key={user.id}
             userId={user.id}
             profile={profile}
             onProfileUpdate={setProfile}
@@ -478,7 +480,8 @@ function App() {
               <Route path="/core/official"><OfficialComposer key={user.id} /></Route>
               <Route path="/settings/account"><AccountSettingsPage /></Route>
 
-              {isNotFoundRoute && <NotFound />}
+              {/* الصفحة غير المعروفة: مكوّن داخل WouterRouter، لا خطاف في App. */}
+              <RouteNotFound />
             </>
 
             {selectedPostForComments && (
