@@ -7,6 +7,7 @@ import {
 
 import GlobalErrorToast from '@/components/GlobalErrorToast';
 import { handleAppError } from '@/lib/appErrors';
+import { captureRenderError, safeErrorSummary } from '@/lib/messagesDiagnostic';
 
 export interface ErrorFallbackProps {
   error: Error;
@@ -50,10 +51,11 @@ function DefaultFallback({ error, resetError }: ErrorFallbackProps) {
           This part of the app hit an error. The rest of the app is still
           running.
         </p>
-        {/* Dev only: messages can carry API responses and other internals. */}
+        {/* Dev only, and still a safe allowlisted summary: the raw message can
+            carry API responses, personal data or tokens. */}
         {import.meta.env.DEV ? (
           <pre className="mt-4 overflow-x-auto rounded bg-gray-100 p-3 text-left text-xs text-gray-800">
-            {error.message || String(error)}
+            {safeErrorSummary(error) ?? 'type:unknown'}
           </pre>
         ) : null}
         <button
@@ -80,9 +82,15 @@ export class ErrorBoundary extends Component<
 
   componentDidCatch(error: unknown, info: ErrorInfo): void {
     const normalizedError = toError(error);
+    // تسجيل خطأ React rendering في السجل التشخيصي (مأمون — safeErrorSummary، stack دائماً null،
+    // componentStack لا يُمرّر إلى السجل التشخيصي).
+    captureRenderError(normalizedError, info.componentStack);
+    // لا يُمرَّر message الخام ولا componentStack إلى معالج الأخطاء العام: يُبنى
+    // ملخص آمن من قائمة السماح وحدها (نوع، رمز، رقم HTTP)، فيبقى تنبيه المستخدم
+    // ومسار handleAppError كما هو بلا تسريب تفاصيل.
     handleAppError(
       'تعطل جزء من التطبيق',
-      { message: normalizedError.message, details: info.componentStack || '' },
+      { message: safeErrorSummary(normalizedError) ?? 'type:unknown' },
       'حدث خطأ غير متوقع. أعد المحاولة.',
     );
   }

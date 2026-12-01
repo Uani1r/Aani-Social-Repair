@@ -97,7 +97,7 @@ jobs:
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/messagesVoice.test.ts ./src/lib/messagesVoicePlayback.test.ts ./src/lib/messagesVoiceServer.test.ts ./src/lib/messagesVoiceDeletion.test.ts
 
       - name: Unit tests @workspace/aani-social
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/reelsBatches.test.ts ./src/lib/reelsViewingSession.test.ts ./src/lib/messagesThread.test.ts ./src/lib/messagesInbox.test.ts ./src/lib/messagesRealtimeEvents.test.ts ./src/lib/realtimeChannelHealth.test.ts ./src/lib/realtimeChannelLifecycle.test.ts ./src/lib/messagesDeliveryReceipts.test.ts ./src/lib/messagesDeleteBroadcast.test.ts ./src/lib/messagesTypingIndicator.test.ts ./src/lib/messagesConversationMembership.test.ts ./src/lib/messagesConversationChannel.test.ts ./src/lib/netlifyApiProxy.test.ts ./src/lib/imagekitSignDiagnosticsRemoval.test.ts ./src/lib/messagesConversationSettings.test.ts ./src/lib/notificationVisibility.test.ts ./src/lib/turnstileLoader.test.ts ./src/lib/deviceTokens.test.ts ./src/lib/pushSignOut.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/reelsBatches.test.ts ./src/lib/reelsViewingSession.test.ts ./src/lib/messagesThread.test.ts ./src/lib/messagesInbox.test.ts ./src/lib/messagesRealtimeEvents.test.ts ./src/lib/realtimeChannelHealth.test.ts ./src/lib/realtimeChannelLifecycle.test.ts ./src/lib/messagesDeliveryReceipts.test.ts ./src/lib/messagesDeleteBroadcast.test.ts ./src/lib/messagesTypingIndicator.test.ts ./src/lib/messagesConversationMembership.test.ts ./src/lib/messagesConversationChannel.test.ts ./src/lib/netlifyApiProxy.test.ts ./src/lib/imagekitSignDiagnosticsRemoval.test.ts ./src/lib/messagesConversationSettings.test.ts ./src/lib/notificationVisibility.test.ts ./src/lib/turnstileLoader.test.ts ./src/lib/deviceTokens.test.ts ./src/lib/pushSignOut.test.ts ./src/lib/messagesDiagnostic.test.ts
 
       # Server-side voice pipeline: FFmpeg argument building, ffprobe parsing and
       # output verification, the pre-transcode guards, and the auth/rate/concurrency
@@ -819,6 +819,12 @@ jobs:
       - name: Run the app runtime browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/app-runtime.spec.ts --project=chromium --project=webkit
+
+      # فتح محادثة الرسائل: كان messages-conversation.spec.ts خارج أوامر CI،
+      # فنجاحه في PR لم يكن مُثبتاً بتشغيل فعلي. هذا يثبته على المتصفحين.
+      - name: Run the messages conversation browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/messages-conversation.spec.ts --project=chromium --project=webkit
 
       # اختبارات وحدة سجل Keep-Alive (التسجيل مرة واحدة وعدّاد المراجع)، وحارس
       # ثابت لترتيب خطافات App (لا خطاف بعد شرط عودة مبكر، ولا خطاف داخل callback).

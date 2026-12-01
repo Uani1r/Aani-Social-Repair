@@ -5,6 +5,7 @@ import { Archive, ArrowLeft, ArrowRight, Ban, BellOff, Camera, Check, CheckCheck
 import { toast } from 'sonner';
 
 import Avatar from '@/components/Avatar';
+import MessagesDiagnosticUI from '@/components/MessagesDiagnosticUI';
 import { openCallPicker, startCallNow, type CallLogEventDetail, type CallLogOutcome, type CallMode } from '@/components/CallManager';
 import ChatImageMessage, { CHAT_MEDIA_MESSAGE_PREFIX, hasViewedOnce, openedChatMediaContent, parseChatMediaMessage } from '@/components/ChatImageMessage';
 import ChatMediaPicker, { type PendingChatMediaMessage } from '@/components/ChatMediaPicker';
@@ -127,6 +128,20 @@ import {
   threadCacheKey,
 } from '@/lib/messagesHidden';
 import { displayName, type Profile } from '@/lib/types';
+
+import {
+  captureRenderError,
+  captureWebKitError,
+  clearDiagnosticLog,
+  diagnose,
+  diagnoseAsync,
+  DiagnosticEntry,
+  DiagnosticStage,
+  exposeDiagnosticLog,
+  isDiagnosticMode,
+  log,
+  pushDiagnostic,
+} from '@/lib/messagesDiagnostic';
 import {
   decideBackToMessage,
   applyBackDecision,
@@ -1127,6 +1142,7 @@ export default function MessagesPage({
   onOpenStory?: (storyId: string, ownerId: string) => void;
 }) {
   const [path, setLocation] = useLocation();
+  const [diagnosticMode, setDiagnosticMode] = useState(isDiagnosticMode());
 
   /**
    * يضبط علامة الدخول الداخلي كلما دخل المستخدم إلى محادثة عبر مسار داخلي
@@ -1375,6 +1391,38 @@ export default function MessagesPage({
   const commitReactionsByMessage = useCallback((next: Record<string, MessageReaction[]>) => {
     reactionsByMessageRef.current = next;
     setReactionsByMessage(next);
+  }, []);
+
+  // عرض السجل التشخيصي على النافذة فقط في وضع التشخيص (لا يُرسل للخادم).
+  // يُعيد التعيين في كل رسم ليبقى مؤشراً إلى المصفوفة الحية `log`.
+  // الاستمرار في وضع التشخيص عبر التنقل داخل التطبيق: إذا كان معامل ?aaniDiagnostic
+  // موجوداً في الرابط الأولي، تُضبط علامة النافذة ताकि يبقى السجل متاحاً بعد تغيير المسار.
+  useLayoutEffect(() => {
+    if (typeof window !== 'undefined' && typeof URLSearchParams !== 'undefined') {
+      if (new URLSearchParams(window.location.search).has('aaniDiagnostic')) {
+        (window as unknown as { __aaniDiagnosticMode?: boolean }).__aaniDiagnosticMode = true;
+      }
+    }
+    setDiagnosticMode(isDiagnosticMode());
+    exposeDiagnosticLog();
+  });
+
+  // التقاط أخطاء WebKit runtime (window.onerror / رفض وعد غير معالج) وتسجيلها
+  // في السجل التشخيصي مع stack للتشخيص المحلي فقط، دون contenuto رسائل أو أسرار
+  // أو معرفات حسابات. لا يُSuppress أي خطأ—يُسجل فقط لمراجعة المطور.
+  useEffect(() => {
+    const onError = (event: ErrorEvent) => {
+      captureWebKitError(event.error ?? new Error(event.message), `window.onerror:${event.filename}:${event.lineno}`);
+    };
+    const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+      captureWebKitError(event.reason, 'unhandledrejection');
+    };
+    window.addEventListener('error', onError, true);
+    window.addEventListener('unhandledrejection', onUnhandledRejection);
+    return () => {
+      window.removeEventListener('error', onError, true);
+      window.removeEventListener('unhandledrejection', onUnhandledRejection);
+    };
   }, []);
 
   useLayoutEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
@@ -1718,6 +1766,7 @@ export default function MessagesPage({
       setContactsError(null);
       setMutualFollowersLoading(true);
     }
+    pushDiagnostic(DiagnosticStage.CONVERSATION_LIST_LOAD, 'start');
     try {
       // تحميل القائمة لا ينتظر RPC تنظيف الرسائل: يبدأ التنظيف في الخلفية
       // بالتوازي مع الجلب، وكل معرّف ينتهي يُزال من العرض والكاش بعد عودته.
@@ -1907,7 +1956,9 @@ export default function MessagesPage({
         }
       });
       setConversationCacheReady(true);
+      pushDiagnostic(DiagnosticStage.CONVERSATION_LIST_LOAD, 'end');
     } catch (error) {
+      pushDiagnostic(DiagnosticStage.CONVERSATION_LIST_LOAD, 'error', error);
       if (!contactsRequestTrackerRef.current.isCurrent(requestId)) return;
       console.error('[messages] تعذر تحميل قائمة المحادثات:', error);
       setContactsError('تعذر تحميل المحادثات الآن. حاول مرة أخرى.');
@@ -2024,13 +2075,18 @@ export default function MessagesPage({
         hiddenMessageIdsRequest.catch(() => undefined);
 
         // أحدث دفعة فقط (مرتّبة تنازلياً من القاعدة) ثم تُعكس للعرض تصاعدياً.
+        pushDiagnostic(DiagnosticStage.THREAD_QUERY_ROWS, 'start');
         const { data, error } = await queryMessageRows(
           threadFilter,
           false,
           true,
           { limit: MESSAGE_THREAD_PAGE_SIZE },
         );
-        if (error) throw error;
+        if (error) {
+          pushDiagnostic(DiagnosticStage.THREAD_QUERY_ROWS, 'error', error);
+          throw error;
+        }
+        pushDiagnostic(DiagnosticStage.THREAD_QUERY_ROWS, 'end');
         const latestRows = normalizeMessageRows(data);
         const { hiddenMessageIds, visibleMessages: hiddenFilteredLatestRows } = await loadVisibleMessagesWithHiddenIds(
           latestRows.slice().reverse(),
@@ -2050,6 +2106,7 @@ export default function MessagesPage({
       // أول عرض: يُنفَّذ فور اكتمال جلب الرسائل والتحقق من الإخفاء.
       show: ({ hiddenMessageIds, latestRows, visibleMessages }) => {
         if (!isCurrentRequest()) return;
+        pushDiagnostic(DiagnosticStage.THREAD_SHOW, 'start');
         // بعد تحميل دفعات أقدم لا نُعيد ضبط المؤشر ولا وجود الأقدم: تحديث
         // المحادثة يجلب أحدث صفحة فقط، فإعادة الضبط تُعيد جلب ما حُمّل سابقاً.
         const nextProgress = progressAfterLatestPage(olderProgressRef.current, latestRows, MESSAGE_THREAD_PAGE_SIZE);
@@ -2088,7 +2145,7 @@ export default function MessagesPage({
           conversationIdAtStart,
         );
         setThreadLoadStatus('loaded');
-        void markMessagesDelivered(visibleMessages
+        pushDiagnostic(DiagnosticStage.THREAD_SHOW, 'end');        void markMessagesDelivered(visibleMessages
           .filter(message => message.recipient_id === currentUserId && !message.delivered_at)
           .map(message => message.id));
       },
@@ -2661,90 +2718,98 @@ export default function MessagesPage({
   }, [currentUserId]);
 
   useLayoutEffect(() => {
-    setReplyMessage(null);
-    if (editingMessageRef.current) setText('');
-    editingMessageRef.current = null;
-    setEditingMessage(null);
-    setMessageAction(null);
-    setEmojiTargetMessage(null);
-    setThreadOptionsOpen(false);
-    setThreadOptionsView('menu');
-    setThreadSearchOpen(false);
-    setThreadSearch('');
-    setThreadSearchIndex(0);
-    setMessageExpirationSeconds(null);
-    const cachedThread = selectedId ? readThreadCache(currentUserId, selectedId) : null;
-    initialThreadScrollStateRef.current = createInitialThreadScrollState(
-      selectedId || null,
-      Boolean(cachedThread?.messages.length),
-    );
-    setThreadConversationId(selectedId || null);
-    previousThreadScrollTopRef.current = threadListRef.current?.scrollTop ?? 0;
-    setThreadLoadStatus(supabaseConfigured && selectedId ? 'loading' : 'loaded');
-    setThread(cachedThread?.messages || []);
-    setHasOlderMessages(false);
-    setOlderMessagesLoading(false);
-    setOlderMessagesError(false);
-    shouldFollowLatestRef.current = true;
-    userScrollActiveRef.current = false;
-    olderScrollIntentRef.current = false;
-    threadScrollAnchorRef.current = null;
-    threadScrollTouchOriginRef.current = null;
-    if (threadScrollIdleTimerRef.current !== null) {
-      window.clearTimeout(threadScrollIdleTimerRef.current);
-      threadScrollIdleTimerRef.current = null;
-    }
-    olderRequestTrackerRef.current.invalidate();
-    olderProgressRef.current = initialOlderPageProgress();
-    setThreadCacheReady(Boolean(cachedThread));
-    commitReactionsByMessage(cachedThread?.reactionsByMessage || {});
+    diagnose(DiagnosticStage.THREAD_RESET_LAYOUT, () => {
+      setReplyMessage(null);
+      if (editingMessageRef.current) setText('');
+      editingMessageRef.current = null;
+      setEditingMessage(null);
+      setMessageAction(null);
+      setEmojiTargetMessage(null);
+      setThreadOptionsOpen(false);
+      setThreadOptionsView('menu');
+      setThreadSearchOpen(false);
+      setThreadSearch('');
+      setThreadSearchIndex(0);
+      setMessageExpirationSeconds(null);
+      const cachedThread = selectedId ? readThreadCache(currentUserId, selectedId) : null;
+      initialThreadScrollStateRef.current = createInitialThreadScrollState(
+        selectedId || null,
+        Boolean(cachedThread?.messages.length),
+      );
+      setThreadConversationId(selectedId || null);
+      previousThreadScrollTopRef.current = threadListRef.current?.scrollTop ?? 0;
+      setThreadLoadStatus(supabaseConfigured && selectedId ? 'loading' : 'loaded');
+      setThread(cachedThread?.messages || []);
+      setHasOlderMessages(false);
+      setOlderMessagesLoading(false);
+      setOlderMessagesError(false);
+      shouldFollowLatestRef.current = true;
+      userScrollActiveRef.current = false;
+      olderScrollIntentRef.current = false;
+      threadScrollAnchorRef.current = null;
+      threadScrollTouchOriginRef.current = null;
+      if (threadScrollIdleTimerRef.current !== null) {
+        window.clearTimeout(threadScrollIdleTimerRef.current);
+        threadScrollIdleTimerRef.current = null;
+      }
+      olderRequestTrackerRef.current.invalidate();
+      olderProgressRef.current = initialOlderPageProgress();
+      setThreadCacheReady(Boolean(cachedThread));
+      commitReactionsByMessage(cachedThread?.reactionsByMessage || {});
+    });
   }, [commitReactionsByMessage, currentUserId, selectedId]);
 
   useEffect(() => {
     if (!selectedId) {
+      pushDiagnostic(DiagnosticStage.THREAD_LOAD_START, 'start');
       threadRequestRef.current += 1;
       setThread([]);
+      pushDiagnostic(DiagnosticStage.THREAD_LOAD_START, 'end');
       return;
     }
 
-    void loadThread();
+    // تحميل الخيط غير متزامن: تُسجل البداية والنهاية والخطأ بعد await عبر diagnoseAsync،
+    // بحيث لا يختفي خطأ تحميل الرسائل من السجل التشخيصي عند الانتظار.
+    void diagnoseAsync(DiagnosticStage.THREAD_LOAD_START, () => loadThread());
+
     if (!supabaseConfigured) return;
     let removedByUs = false;
     const token = realtimeChannelsRef.current.beginChannel('thread');
-    // الـepoch في اسم القناة يضمن قناة جديدة عند إعادة إنشاء الاشتراك.
-    const channel = supabase.channel(`realtime-msgs-${currentUserId}-${selectedId}-${realtimeEpoch}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, payload => {
-        applyRealtimeMessageEvent(messagesRealtimeEventFromPayload('INSERT', payload));
-        scheduleMessageRefresh(true);
-      })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, payload => {
-        applyRealtimeMessageEvent(messagesRealtimeEventFromPayload('UPDATE', payload));
-        scheduleMessageRefresh(true);
-      })
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'message_reactions' }, () => scheduleMessageRefresh(true))
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'message_reactions' }, () => scheduleMessageRefresh(true))
-      .on('postgres_changes', {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'message_hides',
-        filter: `user_id=eq.${currentUserId}`,
-      }, payload => {
-        clearRealtimeMessage((payload.new as { message_id?: unknown } | null)?.message_id);
-        scheduleMessageRefresh(true);
-      })
-      .subscribe((status, statusError) => {
-        // فشل تأكيد postgres_changes يعالج كقناة غير موثوقة، مع تضمين السبب
-        // التشخيصي الذي توفره Supabase دون إظهار خطأ واجهة للمستخدم.
-        if (removedByUs) return;
-        handleRealtimeStatus('thread', token, status, true, statusError);
-      });
-    return () => {
-      removedByUs = true;
-      realtimeChannelsRef.current.markIntentionalClose('thread', token);
-      threadRequestRef.current += 1;
-      clearScheduledMessageRefresh();
-      void supabase.removeChannel(channel);
-    };
+      // الـepoch في اسم القناة يضمن قناة جديدة عند إعادة إنشاء الاشتراك.
+      const channel = supabase.channel(`realtime-msgs-${currentUserId}-${selectedId}-${realtimeEpoch}`)
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, payload => {
+          applyRealtimeMessageEvent(messagesRealtimeEventFromPayload('INSERT', payload));
+          scheduleMessageRefresh(true);
+        })
+        .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, payload => {
+          applyRealtimeMessageEvent(messagesRealtimeEventFromPayload('UPDATE', payload));
+          scheduleMessageRefresh(true);
+        })
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'message_reactions' }, () => scheduleMessageRefresh(true))
+        .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'message_reactions' }, () => scheduleMessageRefresh(true))
+        .on('postgres_changes', {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'message_hides',
+          filter: `user_id=eq.${currentUserId}`,
+        }, payload => {
+          clearRealtimeMessage((payload.new as { message_id?: unknown } | null)?.message_id);
+          scheduleMessageRefresh(true);
+        })
+        .subscribe((status, statusError) => {
+          // فشل تأكيد postgres_changes يعالج كقناة غير موثوقة، مع تضمين السبب
+          // التشخيصي الذي توفره Supabase دون إظهار خطأ واجهة للمستخدم.
+          pushDiagnostic(DiagnosticStage.THREAD_REALTIME_SUBSCRIBE, status === 'SUBSCRIBED' ? 'end' : 'error', statusError);
+          if (removedByUs) return;
+          handleRealtimeStatus('thread', token, status, true, statusError);
+        });
+      return () => {
+        removedByUs = true;
+        realtimeChannelsRef.current.markIntentionalClose('thread', token);
+        threadRequestRef.current += 1;
+        clearScheduledMessageRefresh();
+        void supabase.removeChannel(channel);
+      };
   }, [currentUserId, selectedId, realtimeEpoch, loadConversationList, loadThread, applyRealtimeMessageEvent, handleRealtimeMessageInsert, handleRealtimeMessageUpdate, clearRealtimeMessage, scheduleMessageRefresh, clearScheduledMessageRefresh, handleRealtimeStatus]);
 
   // قناة المحادثة الخاصة لأحداث الحذف والكتابة: لا نشترك في DELETE على messages
@@ -2752,127 +2817,129 @@ export default function MessagesPage({
   // الرسالة. هنا تصل معرّفات فقط، ولا يمكن لغير طرفي المحادثة الانضمام إلى
   // الموضوع (سياسات Realtime Authorization على realtime.messages).
   useEffect(() => {
-    if (!supabaseConfigured || !currentUserId || !selectedId || selectedId === currentUserId) return undefined;
+    return diagnose(DiagnosticStage.CONVERSATION_CHANNEL_SUBSCRIBE, () => {
+      if (!supabaseConfigured || !currentUserId || !selectedId || selectedId === currentUserId) return undefined;
 
-    const conversationId = selectedId;
-    const topic = messagesConversationTopic(currentUserId, selectedId);
-    let removedByUs = false;
+      const conversationId = selectedId;
+      const topic = messagesConversationTopic(currentUserId, selectedId);
+      let removedByUs = false;
 
-    // قناة جديدة لكل محادثة: لا نعتبرها مشتركة حتى يؤكد SUBSCRIBED.
-    conversationBroadcastSubscribedRef.current = false;
-    conversationBroadcastQueueRef.current = [];
-
-    // العضوية أولاً: لا اشتراك في القناة الخاصة قبل تأكيد سجل المحادثة، فلا
-    // يُرفض الانضمام بعد فتح محادثة جديدة قبل أول رسالة.
-    const session = openMessagesConversationChannel<ReturnType<typeof supabase.channel>>({
-      ensureMembership: signal => ensureMessagesConversationMembership(currentUserId, conversationId, { signal }),
-      isCancelled: () => removedByUs,
-      removeChannel: channel => { void supabase.removeChannel(channel); },
-      createChannel: onStatus => supabase.channel(topic, {
-        config: { private: true, broadcast: { self: false } },
-      })
-      .on('broadcast', { event: MESSAGES_MESSAGE_DELETED_EVENT }, ({ payload }) => {
-        const event = normalizeMessageDeletedBroadcast(payload);
-        if (!event) return;
-        // التحقق من هوية أطراف الحدث قبل أي تعديل على الحالة المحلية.
-        if (!messageDeletedEventMatchesConversation(event, currentUserId, conversationId)) return;
-        if (conversationDeleteBroadcastDedupeRef.current.isDuplicate(messageDeletedBroadcastKey(event))) return;
-
-        clearRealtimeMessage(event.messageId);
-        const contactId = messageDeletedContactId(event, currentUserId);
-        if (!contactId) return;
-        // مزامنة واحدة مجمّعة بدل طلب لكل حدث عند حذف محادثة كاملة.
-        scheduleMessageRefresh(selectedIdRef.current === contactId);
-      })
-      .on('broadcast', { event: MESSAGES_REACTION_DELETED_EVENT }, ({ payload }) => {
-        const event = normalizeReactionDeletedBroadcast(payload);
-        if (!event) return;
-        // لا نمسّ تفاعل رسالة لا تخص المحادثة المفتوحة.
-        if (!threadMessagesRef.current.some(message => message.id === event.messageId)) return;
-        if (conversationDeleteBroadcastDedupeRef.current.isDuplicate(reactionDeletedBroadcastKey(event))) return;
-        removeMessageReaction(event.messageId, event.userId);
-      })
-      .on('broadcast', { event: MESSAGES_TYPING_EVENT }, ({ payload }) => {
-        const event = normalizeTypingBroadcast(payload);
-        if (!event) return;
-        // مؤشر الطرف الآخر في المحادثة المفتوحة فقط، ولا مؤشر المستخدم نفسه.
-        if (!typingEventMatchesConversation(event, currentUserId, conversationId)) return;
-        if (event.isTyping) showTypingContact(event.userId);
-        else clearTypingContact();
-      })
-      .on('broadcast', { event: MESSAGES_CONVERSATION_DELETED_EVENT }, ({ payload }) => {
-        const event = normalizeConversationDeletedBroadcast(payload);
-        if (!event) return;
-        if (!conversationDeletedEventMatchesConversation(event, currentUserId, conversationId)) return;
-        if (conversationDeleteBroadcastDedupeRef.current.isDuplicate(conversationDeletedBroadcastKey(event))) return;
-
-        // رسائل المحادثة حُذفت من القاعدة عبر RPC؛ نُفرّغ الخيط والكاش فوراً
-        // بدل انتظار المزامنة التالية.
-        clearTypingContact();
-        setThread([]);
-        setThreadCacheReady(true);
-        removeThreadCache(currentUserId, conversationId);
-        scheduleMessageRefresh(true);
-      })
-      .subscribe((status, statusError) => onStatus(status, statusError)),
-
-      onSubscribed: channel => {
-        // الآن فقط نعتبر القناة جاهزة، ونرسل ما احتُجز قبل اكتمال الاشتراك.
-        conversationBroadcastSubscribedRef.current = true;
-        conversationBroadcastChannelRef.current = channel;
-        const queued = conversationBroadcastQueueRef.current;
-        conversationBroadcastQueueRef.current = [];
-        for (const item of queued) {
-          void channel.send({ type: 'broadcast', event: item.event, payload: item.payload }).then(result => {
-            if (result !== 'ok') {
-              console.warn(`[messages] تعذر إرسال حدث مؤجل ${item.event}:`, result);
-            }
-          }).catch(error => {
-            console.warn(`[messages] تعذر إرسال حدث مؤجل ${item.event}:`, error);
-          });
-        }
-        // بدل إعادة إرسال إشارة كتابة قديمة من طابور منتهي الصلاحية: إن كان
-        // المستخدم ما زال يكتب نُعلن حالة جديدة واحدة الآن.
-        if (typingPublisherRef.current?.isTyping()) {
-          void channel.send({
-            type: 'broadcast',
-            event: MESSAGES_TYPING_EVENT,
-            payload: { userId: currentUserId, isTyping: true },
-          }).catch(() => undefined);
-        }
-      },
-
-      onNotSubscribed: (channel, status, statusError) => {
-        conversationBroadcastSubscribedRef.current = false;
-        if (conversationBroadcastChannelRef.current === channel) conversationBroadcastChannelRef.current = null;
-        conversationBroadcastQueueRef.current = [];
-        clearTypingContact();
-        if (statusError) {
-          // قد تكون سياسات Realtime Authorization غير مطبقة بعد؛ المزامنة
-          // التعويضية REST تبقى شبكة الأمان ولا نُظهر خطأ للمستخدم.
-          console.warn(`[messages] تعذر الاتصال بقناة المحادثة (${status}):`, statusError);
-        }
-      },
-
-      onUnavailable: () => {
-        // لا عضوية أو استُنفدت المحاولات: الرسائل تبقى تعمل عبر REST، والمؤشر يبقى مخفياً.
-        conversationBroadcastSubscribedRef.current = false;
-        conversationBroadcastQueueRef.current = [];
-        clearTypingContact();
-      },
-    });
-
-    return () => {
-      removedByUs = true;
-      // ترتيب التنظيف مهم: نوقف الكتابة أولاً والقناة ما زالت مرجعاً حياً،
-      // ثم نفصل المرجع، ثم نزيل القناة. هكذا يصل إيقاف الكتابة إلى القناة الصحيحة.
-      typingPublisherRef.current?.stop();
-      clearTypingContact();
+      // قناة جديدة لكل محادثة: لا نعتبرها مشتركة حتى يؤكد SUBSCRIBED.
       conversationBroadcastSubscribedRef.current = false;
       conversationBroadcastQueueRef.current = [];
-      conversationBroadcastChannelRef.current = null;
-      session.cancel();
-    };
+
+      // العضوية أولاً: لا اشتراك في القناة الخاصة قبل تأكيد سجل المحادثة، فلا
+      // يُرفض الانضمام بعد فتح محادثة جديدة قبل أول رسالة.
+      const session = openMessagesConversationChannel<ReturnType<typeof supabase.channel>>({
+        ensureMembership: signal => diagnose(DiagnosticStage.CONVERSATION_MEMBERSHIP, () => ensureMessagesConversationMembership(currentUserId, conversationId, { signal })),
+        isCancelled: () => removedByUs,
+        removeChannel: channel => { void supabase.removeChannel(channel); },
+        createChannel: onStatus => supabase.channel(topic, {
+          config: { private: true, broadcast: { self: false } },
+        })
+        .on('broadcast', { event: MESSAGES_MESSAGE_DELETED_EVENT }, ({ payload }) => {
+          const event = normalizeMessageDeletedBroadcast(payload);
+          if (!event) return;
+          // التحقق من هوية أطراف الحدث قبل أي تعديل على الحالة المحلية.
+          if (!messageDeletedEventMatchesConversation(event, currentUserId, conversationId)) return;
+          if (conversationDeleteBroadcastDedupeRef.current.isDuplicate(messageDeletedBroadcastKey(event))) return;
+
+          clearRealtimeMessage(event.messageId);
+          const contactId = messageDeletedContactId(event, currentUserId);
+          if (!contactId) return;
+          // مزامنة واحدة مجمّعة بدل طلب لكل حدث عند حذف محادثة كاملة.
+          scheduleMessageRefresh(selectedIdRef.current === contactId);
+        })
+        .on('broadcast', { event: MESSAGES_REACTION_DELETED_EVENT }, ({ payload }) => {
+          const event = normalizeReactionDeletedBroadcast(payload);
+          if (!event) return;
+          // لا نمسّ تفاعل رسالة لا تخص المحادثة المفتوحة.
+          if (!threadMessagesRef.current.some(message => message.id === event.messageId)) return;
+          if (conversationDeleteBroadcastDedupeRef.current.isDuplicate(reactionDeletedBroadcastKey(event))) return;
+          removeMessageReaction(event.messageId, event.userId);
+        })
+        .on('broadcast', { event: MESSAGES_TYPING_EVENT }, ({ payload }) => {
+          const event = normalizeTypingBroadcast(payload);
+          if (!event) return;
+          // مؤشر الطرف الآخر في المحادثة المفتوحة فقط، ولا مؤشر المستخدم نفسه.
+          if (!typingEventMatchesConversation(event, currentUserId, conversationId)) return;
+          if (event.isTyping) showTypingContact(event.userId);
+          else clearTypingContact();
+        })
+        .on('broadcast', { event: MESSAGES_CONVERSATION_DELETED_EVENT }, ({ payload }) => {
+          const event = normalizeConversationDeletedBroadcast(payload);
+          if (!event) return;
+          if (!conversationDeletedEventMatchesConversation(event, currentUserId, conversationId)) return;
+          if (conversationDeleteBroadcastDedupeRef.current.isDuplicate(conversationDeletedBroadcastKey(event))) return;
+
+          // رسائل المحادثة حُذفت من القاعدة عبر RPC؛ نُفرّغ الخيط والكاش فوراً
+          // بدل انتظار المزامنة التالية.
+          clearTypingContact();
+          setThread([]);
+          setThreadCacheReady(true);
+          removeThreadCache(currentUserId, conversationId);
+          scheduleMessageRefresh(true);
+        })
+        .subscribe((status, statusError) => onStatus(status, statusError)),
+
+        onSubscribed: channel => {
+          // الآن فقط نعتبر القناة جاهزة، ونرسل ما احتُجز قبل اكتمال الاشتراك.
+          conversationBroadcastSubscribedRef.current = true;
+          conversationBroadcastChannelRef.current = channel;
+          const queued = conversationBroadcastQueueRef.current;
+          conversationBroadcastQueueRef.current = [];
+          for (const item of queued) {
+            void channel.send({ type: 'broadcast', event: item.event, payload: item.payload }).then(result => {
+              if (result !== 'ok') {
+                console.warn(`[messages] تعذر إرسال حدث مؤجل ${item.event}:`, result);
+              }
+            }).catch(error => {
+              console.warn(`[messages] تعذر إرسال حدث مؤجل ${item.event}:`, error);
+            });
+          }
+          // بدل إعادة إرسال إشارة كتابة قديمة من طابور منتهي الصلاحية: إن كان
+          // المستخدم ما زال يكتب نُعلن حالة جديدة واحدة الآن.
+          if (typingPublisherRef.current?.isTyping()) {
+            void channel.send({
+              type: 'broadcast',
+              event: MESSAGES_TYPING_EVENT,
+              payload: { userId: currentUserId, isTyping: true },
+            }).catch(() => undefined);
+          }
+        },
+
+        onNotSubscribed: (channel, status, statusError) => {
+          conversationBroadcastSubscribedRef.current = false;
+          if (conversationBroadcastChannelRef.current === channel) conversationBroadcastChannelRef.current = null;
+          conversationBroadcastQueueRef.current = [];
+          clearTypingContact();
+          if (statusError) {
+            // قد تكون سياسات Realtime Authorization غير مطبقة بعد؛ المزامنة
+            // التعويضية REST تبقى شبكة الأمان ولا نُظهر خطأ للمستخدم.
+            console.warn(`[messages] تعذر الاتصال بقناة المحادثة (${status}):`, statusError);
+          }
+        },
+
+        onUnavailable: () => {
+          // لا عضوية أو استُنفدت المحاولات: الرسائل تبقى تعمل عبر REST، والمؤشر يبقى مخفياً.
+          conversationBroadcastSubscribedRef.current = false;
+          conversationBroadcastQueueRef.current = [];
+          clearTypingContact();
+        },
+      });
+
+      return () => {
+        removedByUs = true;
+        // ترتيب التنظيف مهم: نوقف الكتابة أولاً والقناة ما زالت مرجعاً حياً،
+        // ثم نفصل المرجع، ثم نزيل القناة. هكذا يصل إيقاف الكتابة إلى القناة الصحيحة.
+        typingPublisherRef.current?.stop();
+        clearTypingContact();
+        conversationBroadcastSubscribedRef.current = false;
+        conversationBroadcastQueueRef.current = [];
+        conversationBroadcastChannelRef.current = null;
+        session.cancel();
+      };
+    });
   }, [clearRealtimeMessage, clearTypingContact, currentUserId, realtimeEpoch, removeMessageReaction, scheduleMessageRefresh, selectedId, showTypingContact]);
 
   // نشر حدث حذف رسالة على قناة المحادثة المفتوحة (معرّفات فقط، بلا محتوى).
@@ -4579,6 +4646,14 @@ export default function MessagesPage({
       setBroadcastSending(false);
     }
   };
+  pushDiagnostic(DiagnosticStage.RENDER_START, 'start');
+
+  // RENDER_END يُسجّل بعد Commit React فعلياً (بعد تعديلات DOM)، وليس عند
+  // نهاية تنفيذ دالة المكون، لأن الوصول إلى نهاية الدالة لا يعني اكتمال
+  // الريندر. يُوضع في useLayoutEffect الذي يعمل متزامناً بعد الالتزام.
+  useLayoutEffect(() => {
+    pushDiagnostic(DiagnosticStage.RENDER_END, 'end');
+  }, []);
 
   return (
     <section
@@ -6281,6 +6356,9 @@ export default function MessagesPage({
         </div>,
         document.body,
       )}
+
+      {/* واجهة تشخيص مؤقتة: تُعرض فقط عند تفعيل ?aaniDiagnostic — لا تظهر للمستخدمين العاديين. */}
+      <MessagesDiagnosticUI diagnosticMode={diagnosticMode} />
 
     </section>
   );

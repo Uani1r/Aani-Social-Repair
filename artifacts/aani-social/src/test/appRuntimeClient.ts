@@ -23,6 +23,8 @@ export type AppRuntimeConfig = {
   account: AppRuntimeAccountId;
   /** فشل قراءة صف الملف: يُختبر مسار profile_error بدل الانهيار. */
   profileFails: boolean;
+  /** فشل جلب رسائل المحادثة: يُختبر أنّ عطل التحميل لا يُسقط التطبيق. */
+  failMessages: boolean;
 };
 
 type Account = { id: string; email: string; username: string; fullName: string };
@@ -48,9 +50,14 @@ type AnyRecord = Record<string, any>;
  * نتيجة استعلام وهمية. `count` يلزم استعلامات `{ count: 'exact' }` (عدّاد
  * الإشعارات في Shell): صفر صفوف تعني صفراً، لا قيمة مخترعة.
  */
+type StubError = {
+  message: string;
+  code?: string;
+};
+
 type StubResult = {
   data: unknown;
-  error: { message: string; code?: string } | null;
+  error: StubError | null;
   count?: number;
 };
 
@@ -159,6 +166,24 @@ function makeBuilder(listResult: StubResult, rowResult: StubResult): AnyRecord {
       Promise.resolve(listResult).then(resolve, reject),
     catch: (reject: (reason: unknown) => unknown) => Promise.resolve(listResult).catch(reject),
     finally: (run: () => void) => Promise.resolve(listResult).finally(run),
+  });
+  return builder;
+}
+
+/** بنّاء يُسلّم نتيجة تحمل خطأ معيّن (يُستخدم فقط لاختبار عطل التحميل من دون رفض غير معالَج). */
+function makeErrorResultBuilder(error: StubError): AnyRecord {
+  const result: StubResult = { data: null, error, count: 0 };
+  const builder: AnyRecord = {};
+  for (const method of CHAINABLE_QUERY_METHODS) {
+    builder[method] = () => builder;
+  }
+  Object.assign(builder, {
+    then: (resolve: (value: StubResult) => unknown) => {
+      resolve(result);
+      return Promise.resolve(result);
+    },
+    catch: (_reject: unknown) => Promise.resolve(result),
+    finally: (_run: unknown) => Promise.resolve(result),
   });
   return builder;
 }
@@ -296,6 +321,9 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
             : { data: [row.data], error: null, count: 1 },
           row,
         );
+      }
+      if (table === 'messages' && config.failMessages) {
+        return makeErrorResultBuilder({ message: 'test: messages load failed' });
       }
       // بقية الجداول: قائمة فارغة أو صف غائب — لا محتوى وهمي في الخلاصة.
       return makeBuilder({ data: [], error: null, count: 0 }, { data: null, error: null });
