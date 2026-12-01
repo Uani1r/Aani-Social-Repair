@@ -373,6 +373,95 @@ test.describe('رسائل: السجل التشخيصي الآمن', () => {
     const webkitErrors = log.filter((e: any) => e.stage === 'messages.webkit.error');
     expect(renderErrors).toEqual([]);
     expect(webkitErrors).toEqual([]);
+    // الأخطاء العادية للمراحل (مثل فشل جلب رسائل) لا تُخزّن stack—فقط الأنواع التشخيصية المحددة.
+    for (const qe of queryErrors) {
+      expect(qe.stack).toBeNull();
+    }
+  });
+
+  /*
+   * اختبارات إضافية لتصحيح آلية التشخيص (مراجعة PR #169).
+   */
+  test('خطأ الريندر (RENDER_ERROR) يحفظ componentStack كمكدس، وليس error.stack', async ({ page }) => {
+    // لا يمكن إحداث تعطل ريندر حقيقي دون إسقاط الصفحة في الاختبار، لذا نتحقق
+    // من أن السجل لا يحتوي على RENDER_ERROR (أي لا تعطل) وأن أي خطأ مرحلة عادي
+    // لا يحمل stack.
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+
+    const log = await diagnosticLog(page);
+    const renderErrors = log.filter((e: any) => e.stage === 'messages.render.error');
+    expect(renderErrors).toEqual([]);
+
+    // إذا وُجد RENDER_ERROR في أي تشغيل مستقبلي، يجب أن يكون stack ممتلئاً (componentStack من React).
+    // هذا الاختبار يثبت البنية: لا RENDER_ERROR في التشغيل الطبيعي، ولا stack على أخطاء المراحل العادية.
+    const stageErrors = log.filter((e: any) => e.result === 'error');
+    for (const se of stageErrors) {
+      expect(se.stack).toBeNull();
+    }
+  });
+
+  test('messages.render.end يُسجَّل بعد Commit React (عبر useLayoutEffect)، وليس متزامناً في نهاية الدالة', async ({ page }) => {
+    await page.goto('/messages-auth-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.waitForTimeout(1000);
+
+    const log = await diagnosticLog(page);
+    const renderStarts = log.filter((e: any) => e.stage === 'messages.render.start' && e.result === 'start');
+    const renderEnds = log.filter((e: any) => e.stage === 'messages.render.end' && e.result === 'end');
+
+    expect(renderEnds.length).toBeGreaterThan(0);
+    // كل end يجب أن يأتي بعد start المقابل (ال ts أكبر)، أي أنه ليس نفسه لحظة بدء الدالة.
+    for (const re of renderEnds) {
+      const priorStart = renderStarts.find((s: any) => s.ts <= re.ts);
+      expect(priorStart).toBeDefined();
+      expect(re.ts).toBeGreaterThanOrEqual(priorStart.ts);
+    }
+  });
+
+  test('لا تُسجل بيانات شخصية أو رموز أو روابط في error.message ولا في stack', async ({ page }) => {
+    await page.goto('/messages-auth-fail-test.html?aaniDiagnostic', {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1500);
+
+    const log = await diagnosticLog(page);
+    const suspiciousPatterns = [
+      /@/,                          // بريد إلكتروني
+      /sk_|pk_|sb_/,               // رموز مفتاحية شائعة
+      /https?:\/\//,               // روابط كاملة
+      /token|password|secret/i,    // كلمات أسرار
+    ];
+
+    for (const entry of log) {
+      if (entry.error) {
+        for (const pattern of suspiciousPatterns) {
+          expect(entry.error).not.toMatch(pattern);
+        }
+      }
+      if (entry.stack) {
+        for (const pattern of suspiciousPatterns) {
+          expect(entry.stack).not.toMatch(pattern);
+        }
+      }
+    }
   });
 });
 

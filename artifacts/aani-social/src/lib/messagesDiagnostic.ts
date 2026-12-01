@@ -102,7 +102,13 @@ export function isDiagnosticMode(): boolean {
   }
 }
 
-/** إضافة مدخل تشخيصي. تحتفظ بآخر MAX_ENTRIES مدخل فقط. */
+/** إضافة مدخل تشخيصي. تحتفظ بآخر MAX_ENTRIES مدخل فقط.
+ *
+ * ملاحظة أمنية: لا يُستخرج stack تلقائياً من الخطأ هنا. يُمرّر stack صريحاً
+ * فقط من دوال الأخطاء التشخيصية (captureRenderError, captureWebKitError).
+ * الأخطاء العادية للمراحل (مثل فشل جلب رسائل) تُسجل بدون stack لتجنب كشف
+ * مسارات ملفات أو تفاصيل داخلية غير ضرورية.
+ */
 export function pushDiagnostic(
   stage: StageValue,
   result: DiagnosticResult,
@@ -114,7 +120,7 @@ export function pushDiagnostic(
     ts: nowMs(),
     result,
     error: errorMessage(error),
-    stack: stack ?? (error instanceof Error ? error.stack ?? null : null),
+    stack,
   };
   log.push(entry);
   if (log.length > MAX_ENTRIES) log.shift();
@@ -133,7 +139,9 @@ export function exposeDiagnosticLog(): void {
 }
 
 /** تنفيذ دالة مع تسجيل بداية ونهاية المرحلة، وإعادة الرمي عند الخطأ كي لا
- *  يُخفي عطل ErrorBoundary، مع الاحتفاظ باسم المرحلة في السجل. */
+ *  يُخفي عطل ErrorBoundary، مع الاحتفاظ باسم المرحلة في السجل.
+ *  لا يُسجل stack للأخطاء العادية للمراحل—فقط أخطاء التشخيص المخصصة.
+ */
 export function diagnose<T>(stage: StageValue, fn: () => T): T {
   pushDiagnostic(stage, 'start');
   try {
@@ -141,14 +149,16 @@ export function diagnose<T>(stage: StageValue, fn: () => T): T {
     pushDiagnostic(stage, 'end');
     return result;
   } catch (error) {
-    pushDiagnostic(stage, 'error', error, extractStack(error));
+    pushDiagnostic(stage, 'error', error);
     throw error;
   }
 }
 
 /** تنفيذ دالة غير متزامنة مع تسجيل البداية والنهاية، وتسجيل الخطأ بعد await
  *  دون إعادة الرمي (الأخطاء غير المتزامنة تُعالج بالفعل بواسطة معالجات الأخطاء
- *  في المكون). تُعيد الخطأ المسجل ليستطيع caller معالجته. */
+ *  في المكون). تُعيد الخطأ المسجل ليستطيع caller معالجته.
+ *  لا يُسجل stack للأخطاء العادية للمراحل.
+ */
 export async function diagnoseAsync(
   stage: StageValue,
   fn: () => Promise<unknown>,
@@ -159,15 +169,15 @@ export async function diagnoseAsync(
     pushDiagnostic(stage, 'end');
     return result;
   } catch (error) {
-    pushDiagnostic(stage, 'error', error, extractStack(error));
+    pushDiagnostic(stage, 'error', error);
     return error;
   }
 }
 
 /** تسجيل خطأ React rendering تم التقاطه بواسطة ErrorBoundary، مع stack
  *  للتشخيص المحلي فقط (لا contenuto رسائل، لا أسرار، لا معرفات حسابات). */
-export function captureRenderError(error: unknown, componentInfo?: string): void {
-  pushDiagnostic(DiagnosticStage.RENDER_ERROR, 'error', error, extractStack(error));
+export function captureRenderError(error: unknown, componentStack?: string | null): void {
+  pushDiagnostic(DiagnosticStage.RENDER_ERROR, 'error', error, componentStack ?? null);
 }
 
 /** تسجيل خطأ WebKit runtime (window.onerror / unhandledrejection) مع stack

@@ -4636,7 +4636,13 @@ export default function MessagesPage({
     }
   };
   pushDiagnostic(DiagnosticStage.RENDER_START, 'start');
-  pushDiagnostic(DiagnosticStage.RENDER_END, 'end');
+
+  // RENDER_END يُسجّل بعد Commit React فعلياً (بعد تعديلات DOM)، وليس عند
+  // نهاية تنفيذ دالة المكون، لأن الوصول إلى نهاية الدالة لا يعني اكتمال
+  // الريندر. يُوضع في useLayoutEffect الذي يعمل متزامناً بعد الالتزام.
+  useLayoutEffect(() => {
+    pushDiagnostic(DiagnosticStage.RENDER_END, 'end');
+  }, []);
 
   return (
     <section
