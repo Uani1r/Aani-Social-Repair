@@ -179,7 +179,15 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     await expect(page.locator('section[data-keepalive-page="feed"]'))
       .toHaveAttribute('data-keepalive-active', 'false');
 
-    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click({ force: true });
+    // العودة عبر شريط التبويبات: يجب أن يبقى ظاهراً وقابلاً للنقر على تبويب
+    // الريلز، وإلا لم يبق للمستخدم طريق للخروج من الريلز. النقر هنا بلا force،
+    // فأي إخفاء للشريط يفشل صراحةً بدل أن يمرّ صامتاً بلا تنقّل.
+    const bottomNav = page.locator(BOTTOM_NAV);
+    const feedLink = page.locator(`${BOTTOM_NAV} a[href="/feed"]`);
+    await expect(bottomNav).toBeVisible();
+    await expect(feedLink).toBeVisible();
+    await feedLink.click();
+    await expect.poll(() => new URL(page.url()).pathname, { timeout: 30_000 }).toBe('/feed');
     await waitForFeed(page);
 
     const sameNode = await page.evaluate(() => {

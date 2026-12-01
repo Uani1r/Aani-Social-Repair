@@ -221,5 +221,8 @@ export const KEEP_ALIVE_ACTIVE_STYLE: React.CSSProperties = {
   width: 'auto',
   height: 'auto',
   minHeight: '100dvh',
+  // عزل تراصف الصفحة: أي طبقة داخل صفحة (ريلز/معاينة/عارض) لا تتجاوز غلافها
+  // إلى شريط التبويبات، فيبقى الشريط ظاهراً وقابلاً للنقر فوق محتوى أي صفحة.
+  isolation: 'isolate',
   overflow: undefined,
 } as const;
