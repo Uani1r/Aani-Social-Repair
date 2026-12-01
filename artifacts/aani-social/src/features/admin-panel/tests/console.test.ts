@@ -774,8 +774,9 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
   // الشريط السفلي لا يُعرض في اللوحة، ومساحة الحجز تصبح صفراً.
   assert.match(source, /!isMessageThread && !isAdminConsole/);
   assert.match(source, /isMessageThread \|\| isAdminConsole \? 0/);
-  // بقية المسارات كما كانت: شريط الملف الشخصي يُبقى ظاهراً دائماً.
-  assert.match(source, /chromeHidden=\{isProfilePath \? false : chromeHidden\}/);
+  // بقية المسارات: شريط الملف الشخصي **والريلز** يبقى ظاهراً دائماً — شريط
+  // التبويبات هو طريق العودة الوحيد من الريلز، فلا يُخفى هناك.
+  assert.match(source, /chromeHidden=\{isProfilePath \|\| path === '\/reels' \? false : chromeHidden\}/);
 });
 
 test('هيكل اللوحة: زر إغلاق في القائمة والأقسام، ورجوع في القسم وحده', () => {
