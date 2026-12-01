@@ -210,3 +210,37 @@ Actions → **Storage HTTP proof (isolated)** → Run workflow →
   باسمه فقط.
 - الـworkflow لا يطبّق أي SQL: لا خطوة ترحيل فيه، والفحصان بجلسة
   `default_transaction_read_only=on`. الترحيلات تُطبَّق مسبقاً بموافقة صريحة.
+
+
+## 10) الحارس: تحقق صارم على المضيف الكامل، من البيئة فقط
+
+تغيّر الحارس بعد المراجعة الأمنية:
+
+- **من البيئة فقط**: [`proof-guard.mjs`](freemilk://file?path=artifacts/aani-social/supabase/tests/storage/proof-guard.mjs)
+  يقرأ `PROOF_SUPABASE_URL` و`PROOF_DATABASE_URL` و`PROOF_PRODUCTION_REF` من
+  البيئة. الـworkflow يستدعيه بلا أي وسيط، فلا يظهر سرّ في سطر أوامر ولا في
+  سجلّ العملية.
+- **تحقق على المضيف الكامل** (لا «يحتوي» ولا استخراج جزئي). عنوان API يجب أن
+  يطابق `^https://([a-z0-9]+)\.supabase\.co(:443)?/?$`: بلا userinfo (أي `@`)،
+  بلا منفذ غير 443، بلا مسار، بلا استعلام أو fragment. فـ
+  `https://<ref>.supabase.co:443@evil.com` يُرفض بـ`api-url-has-userinfo`
+  (مضيفه `evil.com` في محلّل URL)، و`<ref>.supabase.co.evil.com` يُرفض
+  بـ`api-url-host-not-supabase`.
+- عنوان القاعدة: `postgres`/`postgresql`، userinfo وpassword إلزاميان، مسار
+  `/postgres` أو لا مسار، ومضيف `db.<ref>.supabase.co` بمنفذ 5432 أو
+  `<region>.pooler.supabase.com` بمنفذ 5432/6543، ومستخدم `postgres` أو
+  `postgres.<ref>`. أي مخالفة لها رمز سبب خاص (`database-url-host`,
+  `database-url-port`, `database-url-user`, `database-url-scheme`,
+  `database-url-path`, `database-url-has-fragment`, …).
+- **لا يُطبع أي جزء من العنوان**: لا مضيف، ولا مستخدم، ولا كلمة مرور، ولا ref. عند
+  الرفض يُطبع `refused: <code>` وحده، وعند النجاح سطر بلا قيم.
+- **الاختبارات**: [`proof-guard.test.mjs`](freemilk://file?path=artifacts/aani-social/supabase/tests/storage/proof-guard.test.mjs)
+  (مهمة CI: **Storage proof project guard**) تغطي 34 حالة: الصيغتين المدعومتين
+  والمنافذ والمسارات المقبولة، وuserinfo و`@`، والمنفذ 8443 على API، والمسار
+  والاستعلام وfragment على API، والمضيف المزيف أو الشبيه، ومشروع الإنتاج في
+  الصيغتين، واختلاف المشروع في الصيغتين، وصيغ قاعدة غير مدعومة، والعناوين
+  الفارغة، وأربع عمليات تشغيل من البيئة تُثبت أن المخرج لا يحوي المضيف ولا
+  المرور ولا حتى ref.
+
+**الملفان القديمان `proof-guard.sh` و`proof-guard.test.sh` حُذفا**، ولم يبق في
+المستودع أي تمرير سرّ كوسيط سطر أوامر.

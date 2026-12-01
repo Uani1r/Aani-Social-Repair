@@ -1859,10 +1859,12 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_media_suspension_gate.test.sql
 
   # حارس مشروع إثبات Storage HTTP: يُختبر بلا أسرار وبلا أي اتصال بقاعدة.
-  # يغطي الصيغتين المدعومتين (db.<ref>.supabase.co و
-  # postgres.<ref>@<region>.pooler.supabase.com)، ورفض مشروع الإنتاج
-  # auqqqwfjxrxizlmeweka، واختلاف المشروع، والصيغ غير المدعومة، والعناوين
-  # الفارغة، وعدم طباعة كلمة المرور في أي مخرج.
+  # التحقق على المضيف الكامل لا على «يحتوي»: يرفض userinfo وأي `@`، والمنافذ غير
+  # الافتراضية (8443/6543 على API)، والمسارات والاستعلامات وfragment على عنوان
+  # API، والمضيف المزيف أو الشبيه (<ref>.supabase.co.evil.com،
+  # <ref>.supabase.co كمسار لمضيف آخر)، ومشروع الإنتاج auqqqwfjxrxizlmeweka،
+  # واختلاف المشروع، والصيغ غير المدعومة، والعناوين الفارغة. ويُشغَّل الحارس من
+  # البيئة (لا وسيط سطر أوامر) ويجب ألا يطبع أي جزء من العنوان أو كلمة المرور.
   storage-proof-guard:
     name: Storage proof project guard
     runs-on: ubuntu-24.04
@@ -1872,8 +1874,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Run the project guard tests (no secrets, no connection)
-        run: bash artifacts/aani-social/supabase/tests/storage/proof-guard.test.sh
+        run: node artifacts/aani-social/supabase/tests/storage/proof-guard.test.mjs
 
   # لوحة الإدارة الجديدة (ثمانية أقسام): يُبنى مخطط اختباري مطابق للأعمدة
   # المستخدمة (auth.users، profiles، posts، stories، reports، story_reports،

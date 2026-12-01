@@ -86,18 +86,23 @@ jobs:
             sudo apt-get install -y postgresql-client
           fi
 
+      - name: Set up Node 22
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       # الحارس قبل أي اتصال بقاعدة أو Storage: مشروع واحد، وليس الإنتاج، وبصيغة
-      # مدعومة. منطقه في proof-guard.sh، ومُختبَر في CI بلا أسرار حقيقية عبر
-      # proof-guard.test.sh (مهمة Storage proof project guard): الصيغتان
-      # المدعومتان، رفض الإنتاج auqqqwfjxrxizlmeweka، اختلاف المشروع، والصيغ
-      # غير المدعومة، والعناوين الفارغة.
+      # مدعومة. يقرأ العنوانين من البيئة فقط (لا وسيط سطر أوامر)، ويطبع رمز
+      # السبب وحده بلا أي جزء من العنوان. منطقه مُختبَر في CI بلا أسرار عبر
+      # proof-guard.test.mjs (مهمة Storage proof project guard).
       - name: Refuse production, another project, or an unsupported URL form
         if: ${{ inputs.confirm_isolated == 'yes' }}
         env:
           PROOF_SUPABASE_URL: ${{ secrets.PROOF_SUPABASE_URL }}
           PROOF_DATABASE_URL: ${{ secrets.PROOF_DATABASE_URL }}
           PROOF_PRODUCTION_REF: auqqqwfjxrxizlmeweka
-        run: bash artifacts/aani-social/supabase/tests/storage/proof-guard.sh "$PROOF_SUPABASE_URL" "$PROOF_DATABASE_URL"
+        run: node artifacts/aani-social/supabase/tests/storage/proof-guard.mjs
 
 
       # الفحصان قراءة فقط، والـworkflow لا يطبّق SQL إطلاقاً:
@@ -118,12 +123,6 @@ jobs:
           PROOF_DATABASE_URL: ${{ secrets.PROOF_DATABASE_URL }}
           PGOPTIONS: '-c default_transaction_read_only=on'
         run: psql "$PROOF_DATABASE_URL" -v phase=after -f artifacts/aani-social/supabase/tests/storage/preflight.sql
-
-      - name: Set up Node 22
-        if: ${{ inputs.confirm_isolated == 'yes' }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
 
       # السكربت لا يحتاج أي حزمة: fetch وFormData من Node نفسه.
       - name: Run the storage HTTP proof
