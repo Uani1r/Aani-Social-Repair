@@ -1,0 +1,581 @@
+/*
+ * شاشات التعطيل والطعون — منقولة حرفياً من المرجع البصري المعتمد.
+ *
+ * الهوية: خلفية #000000، نص أبيض، ثانوي rgba(255,255,255,…)، أزرار بيضاء
+ * دائرية بنص أسود، منطقة رفع متقطعة، شارة «قيد المراجعة» بنقطة نابضة، Toast
+ * أبيض أسفل الشاشة، وانتقالات ناعمة بين الصفحات — RTL بالكامل.
+ *
+ * النطاق: كل المحددات داخل `.aani-susp` فلا تتسرب إلى بقية التطبيق.
+ */
+
+.aani-susp {
+  width: 100%;
+  min-height: 100dvh;
+  background-color: #000000;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px;
+  box-sizing: border-box;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+}
+
+.aani-susp *,
+.aani-susp *::before,
+.aani-susp *::after {
+  box-sizing: border-box;
+}
+
+/* ====== حاويات الصفحات ====== */
+.aani-susp__view {
+  width: 100%;
+  max-width: 520px;
+  text-align: center;
+  animation: aani-susp-fade 0.35s ease both;
+}
+
+.aani-susp__view--form {
+  max-width: 560px;
+  text-align: right;
+}
+
+@keyframes aani-susp-fade {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aani-susp__view { animation: none; }
+}
+
+/* ====== صورة الملف الشخصي ====== */
+.aani-susp__avatar {
+  width: 118px;
+  height: 118px;
+  border-radius: 50%;
+  margin: 0 auto 22px;
+  overflow: hidden;
+  background-color: #141414;
+  border: 3px solid #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aani-susp__avatar img,
+.aani-susp__avatar-fallback {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.aani-susp__username {
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  margin-bottom: 6px;
+  color: #ffffff;
+  word-break: break-word;
+}
+
+.aani-susp__handle {
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.5);
+  margin-bottom: 34px;
+}
+
+.aani-susp__title {
+  font-size: 23px;
+  font-weight: 700;
+  color: #ffffff;
+  margin: 0 0 18px;
+  text-align: center;
+}
+
+.aani-susp__text {
+  font-size: 16px;
+  line-height: 1.95;
+  color: rgba(255, 255, 255, 0.82);
+  margin: 0 0 14px;
+}
+
+.aani-susp__text--muted {
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 15px;
+  line-height: 1.85;
+}
+
+.aani-susp__inline-link {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: #ffffff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.aani-susp__policy-note {
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.4);
+  margin: 22px 0 0;
+}
+
+/* ====== الأزرار البيضاء بنص أسود ====== */
+.aani-susp__appeal {
+  display: block;
+  width: 100%;
+  margin-top: 34px;
+  background-color: #ffffff;
+  color: #000000;
+  border: none;
+  border-radius: 50px;
+  padding: 16px 42px;
+  font-size: 17px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  letter-spacing: 0.4px;
+  transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+.aani-susp__appeal:hover {
+  background-color: #d9d9d9;
+  transform: translateY(-2px);
+}
+
+.aani-susp__appeal:active {
+  transform: translateY(0);
+}
+
+.aani-susp__appeal--pending,
+.aani-susp__appeal--pending:hover {
+  background-color: #1a1a1a;
+  color: rgba(255, 255, 255, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  transform: none;
+}
+
+.aani-susp__logout {
+  display: inline-block;
+  margin-top: 26px;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.45);
+  background: none;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+  transition: color 0.2s;
+}
+
+.aani-susp__logout:hover {
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+/* ====== صفحة طلب المراجعة ====== */
+.aani-susp__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: none;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  margin-bottom: 28px;
+  transition: color 0.2s;
+  font-family: inherit;
+}
+
+.aani-susp__back:hover {
+  color: #ffffff;
+}
+
+.aani-susp__form-title {
+  font-size: 24px;
+  font-weight: 700;
+  color: #ffffff;
+  margin: 0 0 10px;
+  text-align: right;
+}
+
+.aani-susp__form-subtitle {
+  font-size: 15px;
+  line-height: 1.75;
+  color: rgba(255, 255, 255, 0.5);
+  margin: 0 0 30px;
+  text-align: right;
+}
+
+.aani-susp__group {
+  margin-bottom: 26px;
+  text-align: right;
+}
+
+.aani-susp__label {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.75);
+  margin-bottom: 10px;
+}
+
+.aani-susp__textarea {
+  width: 100%;
+  background: #0d0d0d;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 16px;
+  padding: 16px 18px;
+  color: #ffffff;
+  font-size: 15px;
+  line-height: 1.6;
+  resize: vertical;
+  min-height: 130px;
+  transition: border 0.2s;
+  font-family: inherit;
+  text-align: right;
+}
+
+.aani-susp__textarea:focus {
+  outline: none;
+  border-color: rgba(255, 255, 255, 0.8);
+}
+
+.aani-susp__textarea::placeholder {
+  color: rgba(255, 255, 255, 0.3);
+}
+
+/* ====== منطقة رفع الصور ====== */
+.aani-susp__upload {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 190px;
+  border-radius: 20px;
+  background: #0a0a0a;
+  border: 1.5px dashed rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+  transition: border-color 0.25s ease, background 0.25s ease;
+  padding: 26px 20px;
+  overflow: hidden;
+}
+
+.aani-susp__upload:hover,
+.aani-susp__upload.is-dragover {
+  border-color: rgba(255, 255, 255, 0.9);
+  background: #111111;
+}
+
+.aani-susp__upload.has-file {
+  border-style: solid;
+  border-color: rgba(255, 255, 255, 0.7);
+}
+
+.aani-susp__upload-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.aani-susp__upload-icon {
+  width: 58px;
+  height: 58px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  transition: transform 0.25s ease;
+}
+
+.aani-susp__upload:hover .aani-susp__upload-icon {
+  transform: translateY(-3px);
+}
+
+.aani-susp__upload-icon svg {
+  width: 26px;
+  height: 26px;
+  stroke: #ffffff;
+}
+
+.aani-susp__upload-main {
+  font-size: 15px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.aani-susp__upload-main span {
+  color: #ffffff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.aani-susp__upload-sub {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.aani-susp__preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.aani-susp__preview img {
+  max-width: 100%;
+  max-height: 170px;
+  border-radius: 12px;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+}
+
+.aani-susp__preview-name {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.75);
+  font-weight: 600;
+  word-break: break-all;
+  text-align: center;
+}
+
+.aani-susp__remove {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(0, 0, 0, 0.75);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+  transition: background 0.2s;
+}
+
+.aani-susp__remove:hover {
+  background: #333333;
+}
+
+.aani-susp__error {
+  display: block;
+  font-size: 13px;
+  color: #ffffff;
+  margin-top: 9px;
+  font-weight: 600;
+  text-align: right;
+}
+
+.aani-susp__actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 32px;
+}
+
+.aani-susp__actions button {
+  flex: 1;
+  padding: 15px 20px;
+  border-radius: 50px;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.2s, transform 0.2s;
+  border: none;
+  font-family: inherit;
+}
+
+.aani-susp__cancel {
+  background: #1a1a1a;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.aani-susp__cancel:hover {
+  background: #2a2a2a;
+}
+
+.aani-susp__submit {
+  background: #ffffff;
+  color: #000000;
+}
+
+.aani-susp__submit:hover {
+  background: #d9d9d9;
+}
+
+.aani-susp__submit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ====== صفحة قيد المراجعة / النتيجة ====== */
+.aani-susp__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #ffffff;
+  color: #000000;
+  font-size: 14px;
+  font-weight: 700;
+  padding: 10px 22px;
+  border-radius: 50px;
+  margin-top: 26px;
+}
+
+.aani-susp__badge--dark {
+  background: #1a1a1a;
+  color: rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.aani-susp__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #000000;
+  animation: aani-susp-pulse 1.6s infinite;
+}
+
+@keyframes aani-susp-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aani-susp__dot { animation: none; }
+}
+
+.aani-susp__pending-title {
+  font-size: 22px;
+  font-weight: 700;
+  color: #ffffff;
+  margin: 22px 0 12px;
+}
+
+.aani-susp__pending-text {
+  font-size: 15px;
+  line-height: 1.85;
+  color: rgba(255, 255, 255, 0.6);
+  margin: 0 0 8px;
+}
+
+.aani-susp__meta {
+  margin: 18px 0 0;
+  font-size: 13.5px;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.aani-susp__reason-card {
+  background: #0d0d0d;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 16px;
+  padding: 16px 18px;
+  margin-top: 20px;
+  text-align: right;
+}
+
+.aani-susp__reason-card p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.85;
+  color: rgba(255, 255, 255, 0.85);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.aani-susp__result-button {
+  display: block;
+  width: 100%;
+  margin-top: 26px;
+  background-color: #ffffff;
+  color: #000000;
+  border: none;
+  border-radius: 50px;
+  padding: 15px 40px;
+  font-size: 16px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.aani-susp__result-button:hover {
+  background-color: #d9d9d9;
+}
+
+/* ====== Toast ====== */
+.aani-susp__toast {
+  position: fixed;
+  bottom: 30px;
+  left: 50%;
+  transform: translateX(-50%) translateY(20px);
+  background: #ffffff;
+  color: #000000;
+  padding: 15px 28px;
+  border-radius: 50px;
+  font-weight: 700;
+  font-size: 14.5px;
+  opacity: 0;
+  transition: all 0.4s ease;
+  pointer-events: none;
+  z-index: 300;
+  max-width: 90vw;
+  text-align: center;
+}
+
+.aani-susp__toast.is-visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* ====== الهاتف ====== */
+@media (max-width: 480px) {
+  .aani-susp {
+    padding: 26px 16px;
+  }
+
+  .aani-susp__avatar {
+    width: 100px;
+    height: 100px;
+  }
+
+  .aani-susp__username {
+    font-size: 23px;
+  }
+
+  .aani-susp__title {
+    font-size: 20px;
+  }
+
+  .aani-susp__text {
+    font-size: 15px;
+  }
+
+  .aani-susp__form-title {
+    font-size: 21px;
+  }
+
+  .aani-susp__pending-title {
+    font-size: 19px;
+  }
+}

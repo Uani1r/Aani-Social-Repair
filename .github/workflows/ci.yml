@@ -193,6 +193,11 @@ jobs:
       - name: Unit tests @workspace/aani-social (app session profile load)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileLoad.test.ts
 
+      # التعطيل والطعون: النص (5 أحرف) والمرفق (PNG/JPG/WEBP ≤10MB) والقرار
+      # الواحد وإعادة التحقق الدورية وربط الشاشة بالخادم (منطق خالص).
+      - name: Unit tests @workspace/aani-social (suspension appeals)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/appealPolicy.test.ts
+
       # سجل أسماء المستخدمين: العميل لا يلمسه ولا يشتق صلاحية إدارة من
       # user_metadata، والترحيل يسحب الصلاحيات ويشغّل RLS ويسجّل التدقيق.
       - name: Unit tests @workspace/aani-social (username registry guard)
@@ -1617,6 +1622,284 @@ jobs:
       - name: Run the verification and admin deletion SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_verify_delete.test.sql
 
+      # التعطيل والطعون: مرفق صورة في bucket خاص، قفل الصفوف ومنع الطعن/القرار
+      # المكرر، والحماية الخادمية (تعطيل منتهٍ لا يُعرض فعّالاً ولا يمنع المستخدم).
+      - name: Apply the suspension appeals completion migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271206000000_aani_admin_suspension_appeals_complete.sql
+
+      - name: Re-apply the suspension appeals completion migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271206000000_aani_admin_suspension_appeals_complete.sql
+
+      # الحالة الفعّالة للتعطيل: صف منتهٍ أحدث لا يخفي تعطيلاً قائماً. يُطبَّق
+      # قبل اختبار الطعون، لأن §13 يثبت نتيجة القبول مع تعطيل آخر فعّال.
+      - name: Apply the effective suspension state fix
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271212000000_aani_effective_suspension_state_fix.sql
+
+      - name: Re-apply the effective suspension state fix (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271212000000_aani_effective_suspension_state_fix.sql
+
+      - name: Run the suspension appeals SQL tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_suspension_appeals.test.sql
+
+      # تجاوز RLS عبر SECURITY DEFINER: كل دالة قابلة للاستدعاء من العميل تُغلَّف
+      # بتحقق خادمي (auth.uid() + التعطيل الفعلي). الدوال الاختبارية تُغلَّف
+      # بنفس الآلية، والاختبار يثبت الرفض للمعطّل والنجاح للطبيعي والانتهاء والقبول.
+      - name: Build the suspension definer guard fixture
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_suspension_definer_guard_fixture.sql
+
+      - name: Apply the suspension definer guard migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271207000000_aani_suspension_definer_read_guard.sql
+
+      - name: Re-apply the suspension definer guard migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271207000000_aani_suspension_definer_read_guard.sql
+
+      - name: Run the suspension definer guard SQL tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_definer_guard.test.sql
+
+      # تصنيف كل SECURITY DEFINER قابلة للاستدعاء: مغلَّفة، مستثناة بسبب
+      # مراجَع، أو ممنوعة بسحب EXECUTE (IMMUTABLE/VARIADIC/TABLE بقيمة
+      # افتراضية/record/إجراء). أي دالة قابلة للاستدعاء لا تُصنَّف تُلغي الترحيل،
+      # والاختبار يثبت الرفض السلوكي وعدم تأثر المستخدم الطبيعي.
+      - name: Apply the suspension definer coverage migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271208000000_aani_suspension_definer_coverage.sql
+
+      - name: Re-apply the suspension definer coverage migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271208000000_aani_suspension_definer_coverage.sql
+
+      - name: Run the suspension definer coverage SQL tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_definer_coverage.test.sql
+
+      # دوال الإدارة المستثناة من التغليف: ليست محمية بالبادئة وحدها. الاختبار
+      # يثبت منح authenticated وحدها، ومنع anon، ورفض 42501 بحساب مسجّل بلا
+      # صلاحية عبر نداء حقيقي لكل دالة مصنَّفة (الوسائط من pg_proc لا من الاسم).
+      - name: Run the admin exemption privilege and behaviour tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_admin_exemptions.test.sql
+
+      # فشل آمن: دالة قراءة مجتمع SECURITY DEFINER قابلة للاستدعاء أُنشئت بعد
+      # التصنيف. إعادة تطبيق الترحيل يجب أن ترفضها وتتراجع، لا أن تمرّ.
+      - name: Prove the coverage migration aborts on an unclassified function
+        run: |
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_coverage_unclassified_fixture.sql
+          if psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271208000000_aani_suspension_definer_coverage.sql > /tmp/aani_coverage_fail.log 2>&1; then
+            echo "::error::the coverage migration must refuse an unclassified client-callable function"
+            exit 1
+          fi
+          if ! grep -q 'unguarded client-callable SECURITY DEFINER function' /tmp/aani_coverage_fail.log; then
+            echo "::error::the coverage migration failed for another reason"
+            cat /tmp/aani_coverage_fail.log
+            exit 1
+          fi
+          psql -v ON_ERROR_STOP=1 -c 'drop function public.aani_coverage_test_new_read()'
+
+  # دوال النطاق الشخصي المستثناة من غلاف التعطيل: تُنشأ بترحيلاتها الحقيقية
+  # (جلسات/تعطيل، أجهزة، تسجيل وأسماء) مع التعطيل والطعون، ثم تُثبت الاختبارات
+  # أن كل دالة تخصّ صاحبها وحده، وأن الحساب المعطّل لا يتجاوز شاشة التعطيل بها.
+  # الدالتان aani_public_profile وaani_my_preferences لا تُنشأان هنا: ترحيلهما
+  # 20270206000000 يشترط مخطط الإنتاج الكامل ومنح service_role الدقيقة.
+  caller-scope-sql:
+    name: Caller-scoped definer functions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_scope_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_scope_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the caller-scope schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_caller_scope_schema.sql
+
+      - name: Apply the account settings migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270308000000_account_settings_sessions_deactivation.sql
+
+      - name: Apply the device tokens migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270312000000_device_tokens.sql
+
+      - name: Apply the onboarding and username registry migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270314000000_profile_onboarding_and_username_registry.sql
+
+      - name: Apply the admin RBAC migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+
+      - name: Apply the admin actions and suspension migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      - name: Apply the suspension appeals migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271206000000_aani_admin_suspension_appeals_complete.sql
+
+      - name: Apply the suspension definer guard migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271207000000_aani_suspension_definer_read_guard.sql
+
+      - name: Apply the suspension definer coverage migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271208000000_aani_suspension_definer_coverage.sql
+
+      - name: Run the caller-scope SQL tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_caller_scope.test.sql
+
+  # aani_public_profile(uuid) وaani_my_preferences(): تُنشأ الدالتان بترحيلَي
+  # الإنتاج الحقيقيين (20270206000000 لسحب الأعمدة الخاصة، و20270219000000 لشرط
+  # show_job)، ولا تُنسخ تعريفاتهما في fixture. ثم تُصنَّفان بـ20271208000000،
+  # ويُثبت الاختبار حدود الملف العام وحجب الحقول الخاصة بحسابين.
+  public-profile-sql:
+    name: Public profile and preferences functions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_public_profile_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_public_profile_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the public profile schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_public_profile_schema.sql
+
+      - name: Apply the private profile columns migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270206000000_private_profile_columns_and_media_scope.sql
+
+      - name: Apply the media object access coverage migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270207000000_media_object_access_coverage.sql
+
+      - name: Apply the private profile job column migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270219000000_private_profile_job_column.sql
+
+      - name: Apply the device tokens migration (sign-out path)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270312000000_device_tokens.sql
+
+      - name: Apply the admin RBAC migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+
+      - name: Apply the admin actions and suspension migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      - name: Apply the suspension appeals migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271206000000_aani_admin_suspension_appeals_complete.sql
+
+      - name: Apply the suspension definer guard migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271207000000_aani_suspension_definer_read_guard.sql
+
+      - name: Apply the suspension definer coverage migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271208000000_aani_suspension_definer_coverage.sql
+
+      # بوابة التعطيل على قراءة الملف العام: نفس الأعمدة، ورفض خادمي قبل أي صف.
+      - name: Apply the public profile suspension gate migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271209000000_aani_public_profile_suspension_gate.sql
+
+      # مسار الوسائط الفعلي: bucket خاص (يسدّ /object/public/) + política قراءة
+      # محكومة + منع تام للمعطّل على storage.objects وpublic.media_assets.
+      - name: Apply the media suspension gate migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271210000000_aani_media_suspension_gate.sql
+
+      # الرفع: حارس restrictive على INSERT يمنع الحساب المعطّل من aani-media
+      # وmedia_assets، ولا يمسّ bucket مرفقات الطعن.
+      - name: Apply the media upload suspension gate migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271211000000_aani_media_upload_suspension_gate.sql
+
+      # تصحيح الحالة الفعّالة: صف تعطيل منتهٍ أحدث لا يخفي تعطيلاً قائماً.
+      - name: Apply the effective suspension state fix
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271212000000_aani_effective_suspension_state_fix.sql
+
+      - name: Run the public profile SQL tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_public_profile_scope.test.sql
+
+      - name: Run the media suspension gate SQL tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_media_suspension_gate.test.sql
+
+  # حارس مشروع إثبات Storage HTTP: يُختبر بلا أسرار وبلا أي اتصال بقاعدة.
+  # التحقق على المضيف الكامل لا على «يحتوي»: يرفض userinfo وأي `@`، والمنافذ غير
+  # الافتراضية (8443/6543 على API)، والمسارات والاستعلامات وfragment على عنوان
+  # API، والمضيف المزيف أو الشبيه (<ref>.supabase.co.evil.com،
+  # <ref>.supabase.co كمسار لمضيف آخر)، ومشروع الإنتاج auqqqwfjxrxizlmeweka،
+  # واختلاف المشروع، والصيغ غير المدعومة، والعناوين الفارغة. ويُشغَّل الحارس من
+  # البيئة (لا وسيط سطر أوامر) ويجب ألا يطبع أي جزء من العنوان أو كلمة المرور.
+  # وفي المهمة نفسها: فحص صياغة السكربتين بـnode --check (لا تشغيل، لا أسرار)،
+  # واختبار تنظيف سكربت الإثبات (معرّف تشغيل وبريد فريد لكل حساب، حارس الملكية،
+  # ترتيب التنظيف، ومنع طباعة أي مفتاح).
+  storage-proof-guard:
+    name: Storage proof project guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run the project guard tests (no secrets, no connection)
+        run: node artifacts/aani-social/supabase/tests/storage/proof-guard.test.mjs
+
+      # صياغة السكربتين تُفحص بلا تشغيل: سكربت الإثبات لا يُنفَّذ إلا على قاعدة
+      # معزولة بموافقة صريحة، لكن خطأ صياغة فيه لا يظهر إلا هناك. node --check
+      # يقرأ الملف كوحدة ESM ويفشل على أي خطأ نحوي.
+      - name: Check the proof scripts' syntax (nothing is executed)
+        run: |
+          node --check artifacts/aani-social/supabase/tests/storage/proof-guard.mjs
+          node --check artifacts/aani-social/supabase/tests/storage/appeal-storage-http.proof.mjs
+          node --check artifacts/aani-social/supabase/tests/storage/appeal-storage-http.proof.test.mjs
+
+      # تنظيف سكربت الإثبات: معرّف تشغيل فريد وبريد فريد لكل حساب (لا إعادة
+      # استخدام)، وحارس ملكية المسار قبل الحذف، وترتيب التنظيف، وأن الهدف من
+      # البيئة وحدها وأن السكربت لا يطبع مفتاحاً ولا كلمة مرور. بلا أسرار.
+      - name: Run the storage proof script harness tests (no secrets, no connection)
+        run: node artifacts/aani-social/supabase/tests/storage/appeal-storage-http.proof.test.mjs
+
   # لوحة الإدارة الجديدة (ثمانية أقسام): يُبنى مخطط اختباري مطابق للأعمدة
   # المستخدمة (auth.users، profiles، posts، stories، reports، story_reports،
   # device_tokens، notification_outbox)، ثم تُطبَّق الترحيلات 20271201000000
@@ -1727,3 +2010,35 @@ jobs:
 
       - name: Run the feed recommendation integration test (applies real migrations)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/feed_recommendation_integration.test.sql
+
+
+  # مسار توقيع ImageKit الحقيقي عبر HTTP: تطبيق Express الحقيقي على منفذ محلي،
+  # وبديل محلي لنقطتَي Supabase (auth/v1/user وقرار الوصول إلى الوسائط).
+  # لا مشروع Supabase ولا ImageKit حقيقي ولا أي مفتاح أو بيانات إنتاج: المفتاح
+  # الخاص في الاختبار قيمة محلية، والتوقيع يُتحقَّق منه بـHMAC داخل الاختبار.
+  api-server-signing:
+    name: ImageKit signing HTTP integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run the ImageKit signing and upload auth HTTP integration tests
+        working-directory: artifacts/api-server
+        run: pnpm exec tsx --test ./src/routes/imagekitSign.integration.test.ts ./src/routes/imagekitAuth.integration.test.ts

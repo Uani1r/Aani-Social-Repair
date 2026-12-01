@@ -584,17 +584,20 @@ export default function AccountsSection() {
             <DetailGroup title="حالة التعطيل">
               {details.suspension ? (
                 <>
-                  <DetailRow label="الحالة" value={details.suspension.state} />
+                  <DetailRow label="الحالة" value={details.suspensionState === 'active' ? 'تعطيل فعّال' : details.suspensionState ?? 'تعطيل فعّال'} />
                   <DetailRow label="السبب" value={details.suspension.reason} />
                   <DetailRow label="المدة" value={describeSuspensionEnd(details.suspension.end_at)} />
                   <DetailRow label="بدأ في" value={formatAdminDate(details.suspension.start_at)} />
                 </>
+              ) : details.suspensionState === 'expired' ? (
+                // التعطيل المؤقت المنتهي لم يعد فعّالاً: لا يُعرض كتعطيل قائم.
+                <DetailRow label="الحالة" value="انتهت مدة التعطيل" />
               ) : (
-                <DetailRow label="الحالة" value="لا تعطيل مسجّل" />
+                <DetailRow label="الحالة" value="لا تعطيل فعّال" />
               )}
             </DetailGroup>
 
-            {details.suspension && details.suspension.state === 'active' ? (
+            {details.suspended ? (
               <>
                 <Field label="سبب إعادة التفعيل">
                   <ConsoleInput value={reinstateReason} onChange={setReinstateReason} placeholder="سبب إعادة التفعيل" />

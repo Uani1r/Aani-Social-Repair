@@ -1,0 +1,140 @@
+name: Storage HTTP proof (isolated)
+
+# إثبات تدفق Supabase Storage الحقيقي لمرفقات الطعون — يدوي فقط.
+#
+# لماذا workflow منفصل: هذا الاختبار يحتاج مشروع Supabase **معزولاً** ومفاتيحه،
+# ولا يجوز أن يعتمد عليه CI العادي (PR #167). لا يعمل على push، ولا يُنشئ أي
+# مشروع، ولا يلمس الإنتاج: يأخذ العنوان والمفاتيح من أسرار المستودع فقط.
+#
+# الأسرار المطلوبة — أربعة، جميعها إلزامية (Settings → Secrets and variables →
+# Actions). لا تُطبع قيمها، وأي غائب يُذكر باسمه فقط:
+#   PROOF_SUPABASE_URL              https://<ref>.supabase.co  (مشروع معزول)
+#   PROOF_DATABASE_URL              postgresql://… (نفس المشروع المعزول)
+#   PROOF_SUPABASE_ANON_KEY         anon/publishable
+#   PROOF_SUPABASE_SERVICE_ROLE_KEY service_role (لإنشاء حسابات الاختبار)
+#
+# ممنوع الإنتاج: المرجع auqqqwfjxrxizlmeweka يُرفض دائماً — ولو تطابق عنوان
+# API وعنوان Database، ولو كانا المشروع نفسه.
+#
+# اعتماديات يجب أن تكون مطبَّقة **قبل** فحص after (لا تُفترض القاعدة فارغة):
+#   1) أساس مخطط التطبيق: supabase/schema.sql (profiles، posts، comments،
+#      stories، media_assets، سياسات التخزين) — أو كل ترحيلات supabase/migrations
+#      حتى 20270316000000.
+#   2) 20270206000000 ثم 20270207000000 ثم 20270219000000 (media_assets،
+#      aani_public_profile، عمود الوظيفة).
+#   3) السبعة: 20271201000000، 20271201000001، 20271201000004،
+#      20271206000000، 20271210000000، 20271211000000، 20271212000000.
+#   20271206000000 يُنشئ حاوية appeal-attachments وسياساتها **فقط إن كان مخطط
+#   storage موجوداً**، و20271210000000 يرفع استثناءً يطلب 20270206000000
+#   و20270207000000 صراحةً — فغياب الأساس يُنتج قاعدة بلا حاوية ولا سياسات.
+#
+# هذا الملف لا يطبّق أي SQL: لا خطوة ترحيل فيه، والفحصان بجلسة
+# default_transaction_read_only=on. الترحيلات تُطبَّق مسبقاً بموافقة صريحة.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_isolated:
+        description: 'اكتب yes للتأكيد أن PROOF_SUPABASE_URL مشروع معزول وليس الإنتاج'
+        required: true
+        default: 'no'
+
+jobs:
+  storage-http-proof:
+    name: Storage HTTP proof (appeal attachments)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    env:
+      SUPABASE_URL: ${{ secrets.PROOF_SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.PROOF_SUPABASE_ANON_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.PROOF_SUPABASE_SERVICE_ROLE_KEY }}
+
+    steps:
+      - name: Refuse to run without an explicit isolated target
+        if: ${{ inputs.confirm_isolated != 'yes' }}
+        run: |
+          echo "::error::set confirm_isolated=yes and point PROOF_SUPABASE_URL at an isolated project"
+          exit 1
+
+      - name: Refuse to run without the isolated project secrets
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        run: |
+          missing=0
+          for name in PROOF_SUPABASE_URL PROOF_SUPABASE_ANON_KEY PROOF_SUPABASE_SERVICE_ROLE_KEY PROOF_DATABASE_URL; do
+            if [ -z "${!name}" ]; then
+              echo "::error::missing repository secret $name"
+              missing=1
+            fi
+          done
+          exit $missing
+        env:
+          PROOF_SUPABASE_URL: ${{ secrets.PROOF_SUPABASE_URL }}
+          PROOF_SUPABASE_ANON_KEY: ${{ secrets.PROOF_SUPABASE_ANON_KEY }}
+          PROOF_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.PROOF_SUPABASE_SERVICE_ROLE_KEY }}
+          PROOF_DATABASE_URL: ${{ secrets.PROOF_DATABASE_URL }}
+
+      - name: Checkout
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Set up Node 22
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # فحص الصياغة قبل أي اتصال: خطأ نحوي في سكربت الإثبات كان سيظهر فقط عند
+      # تشغيله على قاعدة معزولة. هنا يُقرأ الملف كوحدة ESM ولا يُنفَّذ.
+      - name: Check the proof scripts' syntax (nothing is executed)
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        run: |
+          node --check artifacts/aani-social/supabase/tests/storage/proof-guard.mjs
+          node --check artifacts/aani-social/supabase/tests/storage/appeal-storage-http.proof.mjs
+
+      # الحارس قبل أي اتصال بقاعدة أو Storage: مشروع واحد، وليس الإنتاج، وبصيغة
+      # مدعومة. يقرأ العنوانين من البيئة فقط (لا وسيط سطر أوامر)، ويطبع رمز
+      # السبب وحده بلا أي جزء من العنوان. منطقه مُختبَر في CI بلا أسرار عبر
+      # proof-guard.test.mjs (مهمة Storage proof project guard).
+      - name: Refuse production, another project, or an unsupported URL form
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        env:
+          PROOF_SUPABASE_URL: ${{ secrets.PROOF_SUPABASE_URL }}
+          PROOF_DATABASE_URL: ${{ secrets.PROOF_DATABASE_URL }}
+          PROOF_PRODUCTION_REF: auqqqwfjxrxizlmeweka
+        run: node artifacts/aani-social/supabase/tests/storage/proof-guard.mjs
+
+
+      # الفحصان قراءة فقط، والـworkflow لا يطبّق SQL إطلاقاً:
+      #   * default_transaction_read_only يمنع أي كتابة من هذه الجلسة،
+      #   * لا يوجد أي خطوة psql -f لترحيل في هذا الملف،
+      #   * الترحيلات تُطبَّق مسبقاً على قاعدة اختبار معزولة وبموافقة صريحة،
+      #     لا من هنا.
+      - name: Preflight (read-only) — dependencies present before anything else
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        env:
+          PROOF_DATABASE_URL: ${{ secrets.PROOF_DATABASE_URL }}
+          PGOPTIONS: '-c default_transaction_read_only=on'
+        run: psql "$PROOF_DATABASE_URL" -v phase=before -f artifacts/aani-social/supabase/tests/storage/preflight.sql
+
+      - name: Preflight (read-only) — what the seven migrations must have produced
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        env:
+          PROOF_DATABASE_URL: ${{ secrets.PROOF_DATABASE_URL }}
+          PGOPTIONS: '-c default_transaction_read_only=on'
+        run: psql "$PROOF_DATABASE_URL" -v phase=after -f artifacts/aani-social/supabase/tests/storage/preflight.sql
+
+      # السكربت لا يحتاج أي حزمة: fetch وFormData من Node نفسه.
+      - name: Run the storage HTTP proof
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        env:
+          AANI_PROOF_TARGET: isolated
+        run: node artifacts/aani-social/supabase/tests/storage/appeal-storage-http.proof.mjs

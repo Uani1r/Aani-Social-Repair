@@ -364,9 +364,13 @@ function App() {
             </div>
           </div>
         ) : suspensionGate.screen === 'suspended' && mySuspension.data ? (
+          // شاشة التعطيل تقرأ اسم/صورة الحساب من ملف الجلسة، وتتحقق من الخادم:
+          // التحديث بعد تقديم الطعن أو القرار يُستدعى من هنا لا من حالة محلية.
           <SuspensionScreen
             data={mySuspension.data}
-            onSubmitted={() => void mySuspension.refetch()}
+            profile={profile}
+            userId={user.id}
+            onRefresh={() => void mySuspension.refetch()}
             onSignOut={() => void handleSignOut()}
           />
         ) : gate === 'onboarding' ? (

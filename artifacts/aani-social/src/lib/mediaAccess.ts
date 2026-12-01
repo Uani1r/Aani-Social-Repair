@@ -12,8 +12,9 @@
  *     إلى الرابط العام إطلاقاً — فشل التوقيع (بلا جلسة، 401، 403، انقطاع)
  *     يعني null: لا يُطلب الملف ولا يُعرض. عند إطفاء المتغير يعمل الرابط العام
  *     كما كان، فالتفعيل وحده يقلب السلوك إلى «الفشل مغلق».
- *   - مسار تخزين أو رابط Supabase: رابط موقّع، وإن تعذّر التوقيع يُعاد الرابط
- *     العام (الـbucket ما يزال عاماً، وتوقيعه لا يزيد حماية بعد).
+ *   - مسار تخزين أو رابط Supabase: رابط موقّع فقط. bucket الوسائط خاص
+ *     (20271210000000)، فرابط /object/public/ القديم لا يُخدم أصلاً؛ وفشل
+ *     التوقيع يعني null: لا يُعرض رابط عام ولا يُطلب الملف بلا صلاحية.
  *   - blob:/data:/أي مضيف آخر: يُعاد كما هو بلا أي طلب شبكة.
  */
 
@@ -254,21 +255,12 @@ export async function resolveMediaUrl(raw: string | null | undefined): Promise<s
         return data.signedUrl;
       }
     } catch {
-      // bucket عام أو بلا صلاحية توقيع: نسقط إلى الرابط العام كما كان.
+      // فشل التوقيع: لا رجوع إلى رابط عام — الـbucket خاص والرابط العام ميت.
     }
 
-    try {
-      const publicUrl = supabase.storage.from(ref.bucket).getPublicUrl(ref.path).data.publicUrl;
-      if (publicUrl) {
-        // لا يُخزَّن الرابط العام طويلاً: قد يصبح الملف محمياً بعد الترحيل.
-        urlCache.set(key, { url: publicUrl, expiresAt: Date.now() + 30 * 1000 });
-        return publicUrl;
-      }
-    } catch {
-      // تجاهل: نُعيد القيمة الأصلية أدناه.
-    }
-
-    return value;
+    // فشل التوقيع (بلا جلسة، أو بلا صلاحية قراءة الصف، أو حساب معطّل):
+    // null يعني «لا تعرض» بدل طلب رابط عام قديم لا يُخدم بعد تحويل الـbucket.
+    return null;
   })();
 
   pendingRequests.set(key, request);
@@ -295,7 +287,8 @@ export function resolveMediaUrlSync(raw: string | null | undefined): string | nu
   }
   const ref = parseStorageRef(value);
   if (!ref) return value;
-  return readCached(cacheKeyOf(ref.bucket, ref.path)) || value;
+  // تخزين: الرابط الموقّع وحده من الذاكرة، ولا رابط عام قبل التوقيع.
+  return readCached(cacheKeyOf(ref.bucket, ref.path));
 }
 
 /**

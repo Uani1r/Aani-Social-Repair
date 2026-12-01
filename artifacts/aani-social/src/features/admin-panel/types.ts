@@ -39,11 +39,25 @@ export interface AdminSuspension {
   admin_id: string;
   /** اسم مستخدم المسؤول (للعرض الآمن؛ لا بريد). */
   admin_username?: string | null;
+  /**
+   * الحالة الفعّالة وفق توقيت قاعدة البيانات: 'active' الآن، أو 'expired' إذا
+   * انتهت المدة قبل أن يُغيّر أحد `state`. مصدرها aani_admin_effective_suspension_state.
+   */
+  effective_state?: 'active' | 'expired' | 'reinstated' | 'revoked' | 'none' | null;
   created_at: string;
   updated_at: string;
 }
 
 export type AppealStatus = 'new' | 'under_review' | 'accepted' | 'rejected';
+
+/** مرفق طعن واحد في bucket خاص (لا رابط عام). */
+export interface AdminAppealAttachment {
+  bucket?: string | null;
+  path: string;
+  mime?: string | null;
+  size?: number | null;
+  uploaded_by?: string | null;
+}
 
 export interface AdminAppeal {
   id: string;
@@ -52,6 +66,8 @@ export interface AdminAppeal {
   status: AppealStatus;
   reason: string;
   notes: string | null;
+  /** مرفقات الطعن (صورة واحدة) — المسارات في bucket خاص. */
+  attachments?: AdminAppealAttachment[] | null;
   reviewer_id: string | null;
   review_note: string | null;
   created_at: string;
@@ -112,4 +128,6 @@ export interface AdminMySuspension {
   suspended: boolean;
   suspension: AdminSuspension | null;
   appeal: AdminAppeal | null;
+  /** هل يمكنه تقديم طعن الآن (لا طلب مفتوح)؟ يُحسم خادمياً. */
+  canAppeal?: boolean;
 }

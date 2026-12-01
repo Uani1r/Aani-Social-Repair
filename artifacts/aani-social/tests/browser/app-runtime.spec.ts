@@ -43,34 +43,57 @@ function updateLoopErrors(consoleErrors: string[]): string[] {
 
 /**
  * لقطة DOM وCSS لقسم Keep-Alive عند فشل الرؤية: أي صندوق فعلي له ولمحتواه،
- * وأي خصائص تجعله مخفياً (display/visibility/position/ارتفاع). تُطبع في سجل CI
- * عند الفشل فقط، ولا تُستخدم لإخفاء الفشل أو تخفيف الشرط.
+ * وأي خصائص تجعله مخفياً (display/visibility/position/ارتفاع)، ومعها المسار
+ * الحالي وحالة شريط التبويبات وكل الأقسام المركّبة ونص الحاجز إن ظهر.
+ *
+ * الغرض تشخيصي فقط: تُطبع في سجل CI وتُرفق برسالة الفشل، ولا تُستخدم لإخفاء
+ * الفشل أو تخفيف الشرط. سبب إضافة المسار والشريط: فشل WebKit مرة بمهلة رؤية
+ * بلا سبب ظاهر، والفرق بين «لم يحدث تنقّل» و«الشريط اختفى» يظهر من هنا وحده.
  */
 async function keepAliveSectionDiagnostics(page: Page, pageId: string) {
   return page.evaluate(id => {
+    type Box = { top: number; bottom: number; left: number; right: number; width: number; height: number };
+    const boxOf = (element: Element | null): Box | null => {
+      if (!element) return null;
+      const rect = element.getBoundingClientRect();
+      return {
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        width: rect.width,
+        height: rect.height,
+      };
+    };
     const section = document.querySelector(`section[data-keepalive-page="${id}"]`);
-    if (!section) return { found: false };
-    const style = getComputedStyle(section);
-    const box = section.getBoundingClientRect();
-    const child = section.firstElementChild as HTMLElement | null;
+    const style = section ? getComputedStyle(section) : null;
+    const child = section ? (section.firstElementChild as HTMLElement | null) : null;
     const childStyle = child ? getComputedStyle(child) : null;
-    const childBox = child ? child.getBoundingClientRect() : null;
+    const nav = document.querySelector('nav.mobile-nav');
     return {
-      found: true,
-      active: section.getAttribute('data-keepalive-active'),
-      ariaHidden: section.getAttribute('aria-hidden'),
-      display: style.display,
-      visibility: style.visibility,
-      position: style.position,
-      opacity: style.opacity,
-      minHeight: style.minHeight,
-      width: box.width,
-      height: box.height,
+      url: `${window.location.pathname}${window.location.search}`,
+      found: Boolean(section),
+      active: section ? section.getAttribute('data-keepalive-active') : null,
+      ariaHidden: section ? section.getAttribute('aria-hidden') : null,
+      display: style ? style.display : null,
+      visibility: style ? style.visibility : null,
+      position: style ? style.position : null,
+      opacity: style ? style.opacity : null,
+      minHeight: style ? style.minHeight : null,
+      width: boxOf(section)?.width ?? null,
+      height: boxOf(section)?.height ?? null,
       childClass: child ? String(child.className) : null,
-      childDisplay: childStyle?.display ?? null,
-      childPosition: childStyle?.position ?? null,
-      childWidth: childBox?.width ?? null,
-      childHeight: childBox?.height ?? null,
+      childDisplay: childStyle ? childStyle.display : null,
+      childPosition: childStyle ? childStyle.position : null,
+      childBox: boxOf(child),
+      navBox: boxOf(nav),
+      bodyClass: document.body.className,
+      sections: Array.from(document.querySelectorAll('section[data-keepalive-page]')).map(element => ({
+        page: element.getAttribute('data-keepalive-page'),
+        active: element.getAttribute('data-keepalive-active'),
+        error: Boolean(element.querySelector('[data-keepalive-error]')),
+      })),
+      rootText: (document.getElementById('root')?.textContent ?? '').slice(0, 300),
     };
   }, pageId);
 }
@@ -165,15 +188,78 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
         document.querySelector('section[data-keepalive-page="feed"]');
     });
 
-    await page.locator(`${BOTTOM_NAV} a[href="/reels"]`).click({ force: true });
+    // شريط التبويبات يختفي تلقائياً عند التمرير للأسفل (سلوك مقصود)، ويُعاد
+    // بالتمرير إلى أعلى الصفحة. الاختبار ينقر كما ينقر المستخدم: يُعاد الشريط
+    // أولاً، ثم يُتحقق أن التبويب داخل الشاشة ولا شيء يغطيه، ثم يُنقر نقراً
+    // حقيقياً — بلا force.
+    //
+    // سبب هذا التشديد (فشل WebKit مرة، ثم فشل الاثنين عند إضافة فحص الموضع):
+    // صفحة harness كانت تُبنى بلا إضافة Tailwind في vite.test.config.ts، و
+    // src/index.css يستورد "tailwindcss". فلم تُولَّد أي utility: `fixed`
+    // و`bottom-0` و`z-40` على شريط التبويبات لم تعمل، فبقي الشريط في التدفق
+    // العادي أسفل صفحة الخلاصة الطويلة — خارج الشاشة في Chromium وWebKit معاً.
+    // `force: true` كان يخفي ذلك: Playwright يمرّر العنصر إلى الشاشة ثم ينقر،
+    // فينجح في Chromium ويفشل في WebKit بلا سبب ظاهر. الإصلاح الحقيقي في
+    // vite.test.config.ts (إضافة tailwindcss إلى harness)، وهذه الفحوص تمنع
+    // عودة الصفحة غير المنسّقة أو الشريط الخارج عن الشاشة.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const reelsLink = page.locator(`${BOTTOM_NAV} a[href="/reels"]`);
+    await expect(reelsLink).toBeVisible({ timeout: 30_000 });
+    // التبويب داخل الشاشة فعلاً، والشريط عنصر `fixed` فعلاً: الحالة الثانية
+    // تمنع عودة الـharness بلا CSS (بلا Tailwind): كان الشريط يبقى في التدفق
+    // العادي أسفل صفحة طويلة، فيخرج عن الشاشة في المتصفحين. وعند الفشل يطبع
+    // Playwright آخر قيمة مقروءة كاملة (الصندوق، transform، classList، الموضع).
+    await expect.poll(
+      () => reelsLink.evaluate(link => {
+        const box = link.getBoundingClientRect();
+        const nav = link.closest('nav');
+        const navStyle = nav ? getComputedStyle(nav) : null;
+        return {
+          inViewport: box.top >= 0 && box.bottom <= window.innerHeight + 1,
+          navPosition: navStyle ? navStyle.position : null,
+          navBottom: navStyle ? navStyle.bottom : null,
+          navTransform: navStyle ? navStyle.transform : null,
+          navClass: nav ? String(nav.className) : null,
+          linkTransform: getComputedStyle(link).transform,
+          linkBox: { top: box.top, bottom: box.bottom, height: box.height },
+          viewportHeight: window.innerHeight,
+          bodyClass: document.body.className,
+        };
+      }),
+      { timeout: 10_000 },
+    ).toMatchObject({ inViewport: true, navPosition: 'fixed' });
+
+    // ولا شيء يغطيه: مركز التبويب في hit-test هو الرابط نفسه، لا طبقة صفحة.
+    const hitTest = await reelsLink.evaluate(link => {
+      const box = link.getBoundingClientRect();
+      const point = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      const top = document.elementFromPoint(point.x, point.y) as HTMLElement | null;
+      return {
+        hitsLink: Boolean(top && (top === link || link.contains(top))),
+        covering: top ? `${top.tagName.toLowerCase()}.${String(top.className)}` : null,
+        point,
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        bodyClass: document.body.className,
+      };
+    });
+    expect(hitTest, `REELS TAB HIT TEST ${JSON.stringify(hitTest)}`).toMatchObject({ hitsLink: true });
+
+    await reelsLink.click();
+    // النقر يجب أن ينقل المسار فعلاً: فشل النقر يُشخَّص هنا لا في مهلة الرؤية.
+    await expect.poll(() => new URL(page.url()).pathname, { timeout: 30_000 }).toBe('/reels');
+
     const reelsActive = page.locator('section[data-keepalive-page="reels"][data-keepalive-active="true"]');
     try {
       // الشرط يبقى كما هو: القسم النشط يجب أن يكون مرئياً فعلاً لا فقط نشطاً.
       await expect(reelsActive).toBeVisible({ timeout: 30_000 });
     } catch (error) {
-      // تشخيص DOM وCSS الفعليين عند الفشل (يُطبع في سجل CI).
-      console.log('REELS DIAGNOSTIC', JSON.stringify(await keepAliveSectionDiagnostics(page, 'reels')));
-      throw error;
+      // التشخيص يُطبع في السجل ويُرفق برسالة الفشل: الرسالة وحدها هي ما يظهر
+      // في ملخص المهمة، فيصل التشخيص كاملاً بلا قراءة سجل بعيد.
+      const snapshot = await keepAliveSectionDiagnostics(page, 'reels');
+      console.log('REELS DIAGNOSTIC', JSON.stringify(snapshot));
+      throw new Error(
+        `REELS DIAGNOSTIC ${JSON.stringify(snapshot)}\n${error instanceof Error ? error.message : String(error)}`,
+      );
     }
     await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
     await expect(page.locator('section[data-keepalive-page="feed"]'))

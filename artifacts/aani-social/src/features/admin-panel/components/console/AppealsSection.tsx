@@ -9,7 +9,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, RefreshCw, Send } from 'lucide-react';
+import { ChevronLeft, ImageIcon, RefreshCw, Send } from 'lucide-react';
+import type { AdminAppealAttachment } from '../../types';
 import type { AdminAppealConversation, AdminAppealThread, AdminAppealThreadPage } from '../../console/types';
 import {
   CONSOLE_PAGE_SIZE,
@@ -21,7 +22,8 @@ import {
   pageOffset,
 } from '../../console/format';
 import { consoleAppealConversation, consoleAppealReply, consoleAppealThreads } from '../../services/console';
-import { reviewAppeal } from '../../services/rpc';
+import { fetchAppealAttachments, reviewAppeal } from '../../services/rpc';
+import { appealAttachmentSignedUrl } from '../../services/appealAttachments';
 import {
   ConsoleAvatar,
   ConsoleButton,
@@ -54,6 +56,11 @@ export default function AppealsSection() {
   const [conversationError, setConversationError] = useState<string | null>(null);
   const [reply, setReply] = useState('');
   const [decisionNote, setDecisionNote] = useState('');
+  // مرفق الطعن (صورة واحدة في bucket خاص): يُقرأ عبر RPC ثم يُعرض برابط موقّع
+  // قصير الصلاحية — لا رابط عام ولا مجلد مستخدم آخر.
+  const [attachments, setAttachments] = useState<AdminAppealAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [attachmentBusy, setAttachmentBusy] = useState(false);
 
   const action = useServerAction();
 
@@ -96,19 +103,45 @@ export default function AppealsSection() {
     setConversationLoading(false);
   }, []);
 
-  // يُعاد ضبط نتيجة الإجراء عند تغيير الطعن المفتوح، ويُقرأ المحادثة مرة واحدة
-  // لكل طعن (reset ثابت الهوية فلا يُعيد هذا الأثر نفسه).
+  const loadAttachments = useCallback(async (appealId: string) => {
+    setAttachmentError(null);
+    const result = await fetchAppealAttachments(appealId);
+    if (result.ok) {
+      setAttachments(result.data);
+    } else {
+      setAttachments([]);
+      setAttachmentError(result.error);
+    }
+  }, []);
+
+  const openAttachment = useCallback(async (path: string) => {
+    setAttachmentBusy(true);
+    const result = await appealAttachmentSignedUrl(path);
+    setAttachmentBusy(false);
+    if (!result.ok) {
+      setAttachmentError(result.error);
+      return;
+    }
+    // رابط موقّع قصير الصلاحية: يُفتح مرة واحدة دون تخزينه أو عرضه كرابط عام.
+    window.open(result.url, '_blank', 'noopener,noreferrer');
+  }, []);
+
+  // يُعاد ضبط نتيجة الإجراء عند تغيير الطعن المفتوح، ويُقرأ المحادثة والمرفق
+  // مرة واحدة لكل طعن (reset ثابت الهوية فلا يُعيد هذا الأثر نفسه).
   useEffect(() => {
     action.reset();
     if (!openThread) {
       setConversation(null);
       setConversationError(null);
+      setAttachments([]);
+      setAttachmentError(null);
       setReply('');
       setDecisionNote('');
       return;
     }
     void loadConversation(openThread.id);
-  }, [action.reset, loadConversation, openThread]);
+    void loadAttachments(openThread.id);
+  }, [action.reset, loadAttachments, loadConversation, openThread]);
 
   const openAppealCount = useMemo(
     () => (data?.rows ?? []).filter((row) => OPEN_STATUSES.has(row.status)).length,
@@ -236,7 +269,7 @@ export default function AppealsSection() {
               </ConsoleButton>
               <ConsoleButton
                 variant="secondary"
-                disabled={action.busy || !isOpen}
+                disabled={action.busy || !isOpen || decisionNote.trim().length === 0}
                 onClick={() => void decide('rejected')}
               >
                 رفض الطعن
@@ -262,6 +295,27 @@ export default function AppealsSection() {
                 <StatusPill>{appealStatusLabel(conversation.appeal.status)}</StatusPill>
               </div>
             </div>
+
+            {/* مرفق الطعن: يُقرأ للمسؤول المخوّل عبر RPC، ويُعرض برابط موقّع
+                قصير الصلاحية — لا رابط عام ولا وصول إلى مرفق طعن آخر. */}
+            <div className="aani-console-row__meta" data-testid="appeal-attachment">
+              {attachments.length === 0 ? (
+                <span>لا مرفق لهذا الطعن.</span>
+              ) : (
+                attachments.map((attachment) => (
+                  <ConsoleButton
+                    key={attachment.path}
+                    variant="ghost"
+                    disabled={attachmentBusy}
+                    onClick={() => void openAttachment(attachment.path)}
+                  >
+                    <ImageIcon size={16} aria-hidden="true" />
+                    عرض المرفق
+                  </ConsoleButton>
+                ))
+              )}
+            </div>
+            {attachmentError ? <Notice tone="strong">تعذّر عرض المرفق: {attachmentError}</Notice> : null}
 
             <div className="aani-console-chat">
               <div className="aani-console-bubble">
@@ -306,9 +360,10 @@ export default function AppealsSection() {
                 <ConsoleInput
                   value={decisionNote}
                   onChange={setDecisionNote}
-                  placeholder="ملاحظة القرار (تُحفظ مع القرار)"
+                  placeholder="ملاحظة القرار (إلزامية للرفض)"
                   ariaLabel="ملاحظة القرار"
                 />
+                <Notice>ملاحظة القرار إلزامية عند رفض الطعن، وتُعرض للمستخدم كسبب القرار.</Notice>
               </div>
             ) : (
               <Notice>
