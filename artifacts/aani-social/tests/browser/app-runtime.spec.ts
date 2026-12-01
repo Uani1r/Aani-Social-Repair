@@ -235,6 +235,31 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     expect(hookErrors(pageErrors)).toEqual([]);
   });
 
+  test('المسار الديناميكي يحتفظ بمعرّفه بعد مغادرته (لا params فارغة)', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openHarness(page, '/feed', '?auth=user');
+    await waitForFeed(page);
+
+    await navigate(page, '/profile/target-user');
+    const targetPage = 'section[data-keepalive-page="/profile/target-user"]';
+    await expect(page.locator(`${targetPage}[data-keepalive-active="true"]`))
+      .toBeVisible({ timeout: 30_000 });
+
+    // مغادرة المسار: الصفحة تبقى مركّبة بهويّتها، لا تُمرَّر إليها params فارغة.
+    await navigate(page, '/feed');
+    await waitForFeed(page);
+    await expect(page.locator(targetPage)).toHaveAttribute('data-keepalive-active', 'false');
+    await expect(page.locator('section[data-keepalive-page="/profile/undefined"]')).toHaveCount(0);
+
+    // العودة إلى المسار نفسه تُظهر نفس القسم بهويّته.
+    await navigate(page, '/profile/target-user');
+    await expect(page.locator(`${targetPage}[data-keepalive-active="true"]`))
+      .toBeVisible({ timeout: 30_000 });
+    await expectNoGlobalCrash(page);
+    // الخطأ المتوقع هنا بيانات ملف غير موجودة (عميل وهمي)، لا تعطّل التطبيق.
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
   test('مسار غير معروف: صفحة 404 داخل التطبيق والقشرة باقية', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
     await openHarness(page, '/feed', '?auth=user');

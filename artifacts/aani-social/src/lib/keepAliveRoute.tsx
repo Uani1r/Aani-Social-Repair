@@ -82,10 +82,20 @@ export function KeepAliveRoute({
   // params كائن جديد في كل رسم: نسخة مستقرة تمنع إعادة حساب pageId بلا داعٍ.
   const routeParams = useMemo<Params>(() => (params ?? {}) as Params, [params]);
 
+  // آخر params طابقت المسار: الصفحة المخفية تحتفظ بهويّتها، فلا تُمرَّر إليها
+  // params فارغة بعد مغادرة المسار (كان ذلك يحوّل /profile/:userId إلى
+  // /profile/undefined ويطلب ملفاً بلا معرّف).
+  const [lastParams, setLastParams] = useState<Params>(routeParams);
+  useEffect(() => {
+    if (match) setLastParams(routeParams);
+  }, [match, routeParams]);
+
+  const activeParams = match ? routeParams : lastParams;
+
   const resolvedPageId = useMemo(() => {
-    if (typeof pageId === 'function') return pageId(routeParams);
+    if (typeof pageId === 'function') return pageId(activeParams);
     return pageId;
-  }, [pageId, routeParams]);
+  }, [pageId, activeParams]);
 
   const { pause, resume } = usePageKeepAlive(resolvedPageId, controls);
 
@@ -126,7 +136,7 @@ export function KeepAliveRoute({
           FallbackComponent={KeepAlivePageErrorFallback}
         >
           {typeof children === 'function'
-            ? (children as (params: Params) => React.ReactNode)(routeParams)
+            ? (children as (params: Params) => React.ReactNode)(activeParams)
             : children}
         </ErrorBoundary>
       ) : null}

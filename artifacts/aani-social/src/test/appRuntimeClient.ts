@@ -44,7 +44,15 @@ const ACCOUNTS: Record<AppRuntimeAccountId, Account> = {
 
 type AnyRecord = Record<string, any>;
 
-type StubResult = { data: unknown; error: { message: string; code?: string } | null };
+/**
+ * نتيجة استعلام وهمية. `count` يلزم استعلامات `{ count: 'exact' }` (عدّاد
+ * الإشعارات في Shell): صفر صفوف تعني صفراً، لا قيمة مخترعة.
+ */
+type StubResult = {
+  data: unknown;
+  error: { message: string; code?: string } | null;
+  count?: number;
+};
 
 type AuthListener = (event: string, session: unknown) => void;
 
@@ -94,31 +102,57 @@ function profileRowFor(account: Account) {
   };
 }
 
+/**
+ * كل دوال PostgREST القابلة للتسلسل التي يستخدمها التطبيق فعلاً أثناء الإقلاع
+ * وتحميل القشرة (ومنها `.not()` في عدّاد الإشعارات في Shell، و`.or()`،
+ * و`.contains()`، و`.ilike()`، و`.neq()`، و`.limit()`). ناقص أي واحدة منها
+ * يجعل الاستعلام يرمي `is not a function` داخل أثر الإقلاع فيظهر الحاجز العام.
+ */
+const CHAINABLE_QUERY_METHODS = [
+  'select',
+  'insert',
+  'update',
+  'upsert',
+  'delete',
+  'eq',
+  'neq',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'like',
+  'ilike',
+  'is',
+  'in',
+  'contains',
+  'containedBy',
+  'overlaps',
+  'textSearch',
+  'match',
+  'not',
+  'or',
+  'filter',
+  'order',
+  'limit',
+  'range',
+  'abortSignal',
+  'throwOnError',
+  'returns',
+  'overrideTypes',
+  'csv',
+  'geojson',
+  'explain',
+] as const;
+
 /** بنّاء استعلام يُسلّم نتيجة ثابتة: chainable، وthenable، وsingle/maybeSingle. */
 function makeBuilder(listResult: StubResult, rowResult: StubResult): AnyRecord {
   const builder: AnyRecord = {};
-  const chain = (): AnyRecord => builder;
+  // كل دوال التصفية والترتيب والتسلسل تعيد البنّاء نفسه: الاستعلام يُبنى ثم
+  // يُنتظر، ولا تُنفّذ أي كتابة ولا تُخترع أي بيانات.
+  for (const method of CHAINABLE_QUERY_METHODS) {
+    builder[method] = () => builder;
+  }
   Object.assign(builder, {
-    select: chain,
-    insert: chain,
-    update: chain,
-    upsert: chain,
-    delete: chain,
-    eq: chain,
-    neq: chain,
-    gt: chain,
-    gte: chain,
-    lt: chain,
-    lte: chain,
-    in: chain,
-    is: chain,
-    order: chain,
-    limit: chain,
-    range: chain,
-    match: chain,
-    returns: chain,
-    abortSignal: chain,
-    throwOnError: chain,
     single: () => Promise.resolve(rowResult),
     maybeSingle: () => Promise.resolve(rowResult),
     then: (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
@@ -257,12 +291,14 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
           ? { data: null, error: { message: 'test: profile read failed', code: 'PGRST301' } }
           : { data: profileRowFor(currentAccount), error: null };
         return makeBuilder(
-          config.profileFails ? { data: null, error: row.error } : { data: [row.data], error: null },
+          config.profileFails
+            ? { data: null, error: row.error, count: 0 }
+            : { data: [row.data], error: null, count: 1 },
           row,
         );
       }
       // بقية الجداول: قائمة فارغة أو صف غائب — لا محتوى وهمي في الخلاصة.
-      return makeBuilder({ data: [], error: null }, { data: null, error: null });
+      return makeBuilder({ data: [], error: null, count: 0 }, { data: null, error: null });
     },
     rpc: (name: string) => Promise.resolve(rpcResult(name)),
     channel: () => makeChannel(),
