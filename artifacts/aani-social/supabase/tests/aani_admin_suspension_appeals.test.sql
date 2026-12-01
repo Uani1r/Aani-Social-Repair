@@ -392,3 +392,91 @@ begin
   end if;
 end
 $$;
+
+
+-- 13) قبول طعن والحساب يحمل تعطيلاً فعّالاً آخر: القبول لا يوحي بالاستعادة.
+-- المسار العادي يمنع تعطيلين متزامنين؛ هنا يُحاكى صف تعطيل قديم قائم (بيانات
+-- ترحيل) لاختبار قرار القبول وحده: يُرفع التعطيل الذي يخص الطعن، ويبقى الآخر
+-- فعّالاً، فيبقى الحساب معطّلاً وتعود الكتابة محجوبة.
+reset role;
+insert into public.aani_admin_suspensions (user_id, admin_id, reason, state, start_at, end_at)
+values
+  ('a0000000-0000-0000-0000-000000000004',
+   'a0000000-0000-0000-0000-000000000002',
+   'تعطيل قائم أول', 'active', now() - interval '2 days', null),
+  ('a0000000-0000-0000-0000-000000000004',
+   'a0000000-0000-0000-0000-000000000002',
+   'تعطيل قائم ثانٍ', 'active', now() - interval '1 day', null);
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'usr', false);
+
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() ->> 'suspended')::boolean,
+  'two effective suspensions must block the account'
+);
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() -> 'suspension' ->> 'reason') = 'تعطيل قائم ثانٍ',
+  'the newest effective suspension must be the one shown to its owner'
+);
+
+-- الطعن يُقدَّم على التعطيل الأحدث (ترتيب start_at تنازلياً).
+select (public.aani_admin_submit_appeal(
+  'طعن على التعطيل الأحدث', 'a0000000-0000-0000-0000-000000000004/multi.png'
+) ->> 'appeal_id') as appeal3 \gset
+select public.aani_test_assert(:'appeal3' is not null, 'the appeal on the newest suspension must be created');
+
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+
+-- القبول يرفع تعطيلاً واحداً فقط، ويُعلن بقاء التعطيل في النتيجة نفسها.
+select public.aani_admin_review_appeal(
+  :'appeal3'::uuid, 'accepted', 'قبول الأول فقط'
+) as review3 \gset
+select public.aani_test_assert(
+  (:'review3'::jsonb ->> 'still_suspended')::boolean,
+  'accepting one appeal must report the remaining suspension'
+);
+select public.aani_test_assert(
+  (:'review3'::jsonb ->> 'suspension_state') = 'active',
+  'the state returned with the acceptance must stay active'
+);
+select public.aani_test_assert(
+  (public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004') ->> 'suspensionState') = 'active',
+  'the admin panel must still show an active suspension'
+);
+select public.aani_test_assert(
+  (public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004') -> 'suspension' ->> 'reason') = 'تعطيل قائم أول',
+  'the remaining suspension must be shown, not the lifted one'
+);
+
+-- المستخدم: لا استعادة، والتعطيل المتبقي هو المعروض، وطعن جديد ممكن عليه.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'usr', false);
+
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() ->> 'suspended')::boolean,
+  'the user must still read suspended=true after one acceptance'
+);
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() -> 'suspension' ->> 'reason') = 'تعطيل قائم أول',
+  'the remaining suspension must be the one shown to the user'
+);
+select public.aani_test_assert(
+  (public.aani_admin_my_suspension() ->> 'canAppeal')::boolean,
+  'a new appeal must be possible for the remaining suspension'
+);
+-- الكتابة الاجتماعية تبقى محجوبة (fail-closed).
+select public.aani_test_expect_write('42501');
+
+-- تنظيف: يُرفع التعطيل المتبقي مباشرة بصلاحية المالك، فيبقى المخطط للاختبار
+-- التالي كما كان قبل هذا القسم.
+reset role;
+update public.aani_admin_suspensions
+  set state = 'reinstated', updated_at = now()
+  where user_id = 'a0000000-0000-0000-0000-000000000004'
+    and state = 'active';
+
+select set_config('request.jwt.claim.sub', '', false);

@@ -1661,6 +1661,12 @@ jobs:
       - name: Run the suspension definer coverage SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_definer_coverage.test.sql
 
+      # دوال الإدارة المستثناة من التغليف: ليست محمية بالبادئة وحدها. الاختبار
+      # يثبت منح authenticated وحدها، ومنع anon، ورفض 42501 بحساب مسجّل بلا
+      # صلاحية عبر نداء حقيقي لكل دالة مصنَّفة (الوسائط من pg_proc لا من الاسم).
+      - name: Run the admin exemption privilege and behaviour tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_admin_exemptions.test.sql
+
       # فشل آمن: دالة قراءة مجتمع SECURITY DEFINER قابلة للاستدعاء أُنشئت بعد
       # التصنيف. إعادة تطبيق الترحيل يجب أن ترفضها وتتراجع، لا أن تمرّ.
       - name: Prove the coverage migration aborts on an unclassified function
