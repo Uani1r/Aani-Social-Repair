@@ -47,7 +47,7 @@ jobs:
         if: ${{ inputs.confirm_isolated == 'yes' }}
         run: |
           missing=0
-          for name in PROOF_SUPABASE_URL PROOF_SUPABASE_ANON_KEY PROOF_SUPABASE_SERVICE_ROLE_KEY; do
+          for name in PROOF_SUPABASE_URL PROOF_SUPABASE_ANON_KEY PROOF_SUPABASE_SERVICE_ROLE_KEY PROOF_DATABASE_URL; do
             if [ -z "${!name}" ]; then
               echo "::error::missing repository secret $name"
               missing=1
@@ -58,10 +58,32 @@ jobs:
           PROOF_SUPABASE_URL: ${{ secrets.PROOF_SUPABASE_URL }}
           PROOF_SUPABASE_ANON_KEY: ${{ secrets.PROOF_SUPABASE_ANON_KEY }}
           PROOF_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.PROOF_SUPABASE_SERVICE_ROLE_KEY }}
+          PROOF_DATABASE_URL: ${{ secrets.PROOF_DATABASE_URL }}
 
       - name: Checkout
         if: ${{ inputs.confirm_isolated == 'yes' }}
         uses: actions/checkout@v4
+
+      - name: Ensure psql
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      # لا يُطبَّق أي ترحيل من هنا: الفحص يقرأ القاعدة ويحكم على اعتمادياتها.
+      - name: Preflight — dependency check before anything else
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        env:
+          PROOF_DATABASE_URL: ${{ secrets.PROOF_DATABASE_URL }}
+        run: psql "$PROOF_DATABASE_URL" -v phase=before -f artifacts/aani-social/supabase/tests/storage/preflight.sql
+
+      - name: Preflight — what the seven migrations must have produced
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        env:
+          PROOF_DATABASE_URL: ${{ secrets.PROOF_DATABASE_URL }}
+        run: psql "$PROOF_DATABASE_URL" -v phase=after -f artifacts/aani-social/supabase/tests/storage/preflight.sql
 
       - name: Set up Node 22
         if: ${{ inputs.confirm_isolated == 'yes' }}
