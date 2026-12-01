@@ -106,7 +106,14 @@ test('safeErrorSummary: null, undefined and primitives', () => {
   assert.equal(safeErrorSummary(true), 'type:unknown');
 });
 
-test('subscribers are notified on push and on clear, and stop after unsubscribe', () => {
+/** ينتظر الإبلاغ المؤجل (microtask) قبل فحص عدد الإشعارات. */
+function settle(): Promise<void> {
+  return new Promise(resolve => {
+    setTimeout(resolve, 0);
+  });
+}
+
+test('subscribers are notified on push and on clear, and stop after unsubscribe', async () => {
   const leaveDiagnosticMode = enterDiagnosticMode();
   let notifications = 0;
   const unsubscribe = subscribeDiagnosticLog(() => {
@@ -114,23 +121,27 @@ test('subscribers are notified on push and on clear, and stop after unsubscribe'
   });
 
   pushDiagnostic('messages.render.error', 'error', new Error('render failed'));
-  assert.equal(notifications, 1);
   assert.equal(getDiagnosticLog().length, 1);
   assert.equal(getDiagnosticLog()[0].stack, null);
+  await settle();
+  assert.equal(notifications, 1);
 
   clearDiagnosticLog();
-  assert.equal(notifications, 2);
   assert.equal(getDiagnosticLog().length, 0);
+  await settle();
+  assert.equal(notifications, 2);
 
   unsubscribe();
   pushDiagnostic('messages.render.error', 'error', new Error('render failed'));
+  await settle();
   assert.equal(notifications, 2);
 
   clearDiagnosticLog();
+  await settle();
   leaveDiagnosticMode();
 });
 
-test('a throwing subscriber does not stop the other subscribers', () => {
+test('a throwing subscriber does not stop the other subscribers', async () => {
   const leaveDiagnosticMode = enterDiagnosticMode();
   let reached = 0;
   const unsubscribeThrowing = subscribeDiagnosticLog(() => {
@@ -141,11 +152,13 @@ test('a throwing subscriber does not stop the other subscribers', () => {
   });
 
   pushDiagnostic('messages.render.start', 'start');
+  await settle();
   assert.equal(reached, 1);
 
   unsubscribeThrowing();
   unsubscribeCounting();
   clearDiagnosticLog();
+  await settle();
   leaveDiagnosticMode();
 });
 

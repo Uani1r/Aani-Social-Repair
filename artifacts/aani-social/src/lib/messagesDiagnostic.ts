@@ -199,7 +199,14 @@ export function subscribeDiagnosticLog(listener: DiagnosticListener): () => void
 /**
  * نشر الحالة بعد أي تغيير: يعكس السجل على النافذة في وضع التشخيص فقط، ويبلّغ
  * المستمعين واحداً واحداً بلا أن يعطّل مستمعُ واجهة بقية المستمعين.
+ *
+ * الإبلاغ يُؤجَّل إلى microtask واحدة: بعض المراحل (RENDER_START) تُسجل أثناء
+ * ريندر مكوّن آخر، وتحديث حالة الواجهة في تلك اللحظة يُنتج تحذير React
+ * «تحديث مكوّن أثناء ريندر مكوّن آخر». التأجيل يجمع كل تسجيلات الريندر في
+ * إبلاغ واحد.
  */
+let publishScheduled = false;
+
 function publish(): void {
   if (isDiagnosticMode()) {
     try {
@@ -209,13 +216,18 @@ function publish(): void {
       // نافذة مقفلة أو غير متاحة: لا شيء.
     }
   }
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      // مستمع واجهة لا يُسقط السجل.
+  if (publishScheduled) return;
+  publishScheduled = true;
+  queueMicrotask(() => {
+    publishScheduled = false;
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch {
+        // مستمع واجهة لا يُسقط السجل.
+      }
     }
-  }
+  });
 }
 
 /** إضافة مدخل تشخيصي. تحتفظ بآخر MAX_ENTRIES مدخل فقط.
