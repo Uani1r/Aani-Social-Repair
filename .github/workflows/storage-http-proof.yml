@@ -1,0 +1,77 @@
+name: Storage HTTP proof (isolated)
+
+# إثبات تدفق Supabase Storage الحقيقي لمرفقات الطعون — يدوي فقط.
+#
+# لماذا workflow منفصل: هذا الاختبار يحتاج مشروع Supabase **معزولاً** ومفاتيحه،
+# ولا يجوز أن يعتمد عليه CI العادي (PR #167). لا يعمل على push، ولا يُنشئ أي
+# مشروع، ولا يلمس الإنتاج: يأخذ العنوان والمفاتيح من أسرار المستودع فقط.
+#
+# الأسرار المطلوبة (Settings → Secrets and variables → Actions):
+#   PROOF_SUPABASE_URL                 https://<ref>.supabase.co  (معزول)
+#   PROOF_SUPABASE_ANON_KEY            anon/publishable
+#   PROOF_SUPABASE_SERVICE_ROLE_KEY    service_role (لإنشاء حسابات الاختبار)
+#
+# المشروع المعزول يجب أن يكون قد طبّق، بهذا الترتيب:
+#   20271201000000, 20271201000001, 20271201000004, 20271206000000,
+#   20271210000000, 20271211000000, 20271212000000
+# وأن يحمل الحاويتين: appeal-attachments (خاصة) و aani-media (خاصة)
+# — يُنشئهما 20271206000000 و20271210000000 نفساهما.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_isolated:
+        description: 'اكتب yes للتأكيد أن PROOF_SUPABASE_URL مشروع معزول وليس الإنتاج'
+        required: true
+        default: 'no'
+
+jobs:
+  storage-http-proof:
+    name: Storage HTTP proof (appeal attachments)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    env:
+      SUPABASE_URL: ${{ secrets.PROOF_SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.PROOF_SUPABASE_ANON_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.PROOF_SUPABASE_SERVICE_ROLE_KEY }}
+
+    steps:
+      - name: Refuse to run without an explicit isolated target
+        if: ${{ inputs.confirm_isolated != 'yes' }}
+        run: |
+          echo "::error::set confirm_isolated=yes and point PROOF_SUPABASE_URL at an isolated project"
+          exit 1
+
+      - name: Refuse to run without the isolated project secrets
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        run: |
+          missing=0
+          for name in PROOF_SUPABASE_URL PROOF_SUPABASE_ANON_KEY PROOF_SUPABASE_SERVICE_ROLE_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "::error::missing repository secret $name"
+              missing=1
+            fi
+          done
+          exit $missing
+        env:
+          PROOF_SUPABASE_URL: ${{ secrets.PROOF_SUPABASE_URL }}
+          PROOF_SUPABASE_ANON_KEY: ${{ secrets.PROOF_SUPABASE_ANON_KEY }}
+          PROOF_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.PROOF_SUPABASE_SERVICE_ROLE_KEY }}
+
+      - name: Checkout
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # السكربت لا يحتاج أي حزمة: fetch وFormData من Node نفسه.
+      - name: Run the storage HTTP proof
+        if: ${{ inputs.confirm_isolated == 'yes' }}
+        env:
+          AANI_PROOF_TARGET: isolated
+        run: node artifacts/aani-social/supabase/tests/storage/appeal-storage-http.proof.mjs
