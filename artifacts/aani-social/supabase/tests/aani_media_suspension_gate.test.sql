@@ -261,3 +261,122 @@ select set_config('request.jwt.claim.sub', '', false);
 \echo 'asserted: the suspended account still reads its own appeal attachment,'
 \echo 'asserted: access returns after the appeal is accepted, and anon gets nothing,'
 \echo 'NOT asserted here: the Storage HTTP endpoints themselves and ImageKit signing (outside Postgres).'
+
+
+-- =====================================================================
+-- 6) الرفع: المعطّل لا يرفع إلى وسائط المجتمع، ومرفق طعنه يبقى ممكناً
+-- =====================================================================
+-- ما يُثبت: سياسة restrictive (20271211000000) تمنع المعطّل من الإدراج في
+-- bucket `aani-media` وفي `media_assets`، ولا تمسّ bucket آخر (مرفق الطعن).
+-- الحساب العادي لا يتأثر، وبعد إعادة التفعيل يعود الرفع.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+select (public.aani_admin_suspend_user(
+  :'B'::uuid, 'تعطيل لاختبار رفع الوسائط', null
+) ->> 'suspension_id') as media_upload_susp \gset
+
+reset role;
+create or replace function public.aani_media_insert_probe(
+  p_bucket text, p_name text, p_owner uuid
+) returns text
+language plpgsql
+as $$
+begin
+  insert into storage.objects (bucket_id, name, owner, owner_id, metadata)
+  values (p_bucket, p_name, p_owner, p_owner::text,
+          '{"mimetype": "image/jpeg", "size": "1"}'::jsonb);
+  return 'inserted';
+exception when insufficient_privilege then
+  return 'denied';
+end
+$$;
+
+create or replace function public.aani_media_asset_insert_probe(
+  p_owner uuid, p_url text
+) returns text
+language plpgsql
+as $$
+begin
+  insert into public.media_assets (owner_id, media_url) values (p_owner, p_url);
+  return 'inserted';
+exception when insufficient_privilege then
+  return 'denied';
+end
+$$;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'storage' and tablename = 'objects'
+      and policyname = 'aani_media_suspended_upload_block'
+      and permissive = 'RESTRICTIVE' and cmd = 'INSERT'
+  ) then
+    raise exception 'ASSERT: the suspended upload block on storage.objects is missing';
+  end if;
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'media_assets'
+      and policyname = 'aani_block_suspended_insert'
+      and permissive = 'RESTRICTIVE' and cmd = 'INSERT'
+  ) then
+    raise exception 'ASSERT: the suspended insert block on media_assets is missing';
+  end if;
+end
+$$;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'B', false);
+select public.aani_media_test_assert(
+  public.aani_media_insert_probe('aani-media', :'B' || '/posts/blocked.jpg', :'B'::uuid) = 'denied',
+  'a suspended account must not upload into the community media bucket'
+);
+select public.aani_media_test_assert(
+  public.aani_media_insert_probe('appeal-attachments', :'B' || '/appeal.png', :'B'::uuid) = 'inserted',
+  'a suspended account must still upload its own appeal attachment'
+);
+select public.aani_media_test_assert(
+  public.aani_media_asset_insert_probe(:'B'::uuid, :'B' || '/posts/blocked.jpg') = 'denied',
+  'a suspended account must not insert a media asset row'
+);
+
+-- الحساب العادي: يرفع إلى مجلده وحده ولا يرفع إلى مجلد غيره.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false);
+select public.aani_media_test_assert(
+  public.aani_media_insert_probe('aani-media', :'A' || '/posts/allowed.jpg', :'A'::uuid) = 'inserted',
+  'a normal account must upload into its own media folder'
+);
+select public.aani_media_test_assert(
+  public.aani_media_insert_probe('aani-media', :'B' || '/posts/spoof.jpg', :'A'::uuid) = 'denied',
+  'a normal account must not upload into another account folder'
+);
+select public.aani_media_test_assert(
+  public.aani_media_asset_insert_probe(:'A'::uuid, :'A' || '/posts/allowed.jpg') = 'inserted',
+  'a normal account must insert its own media asset row'
+);
+
+-- بعد إعادة التفعيل: الرفع يعود للمعطّل السابق.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm1', false);
+select public.aani_media_test_assert(
+  public.aani_admin_reinstate_user(
+    :'media_upload_susp'::uuid, 'إعادة بعد اختبار رفع الوسائط'
+  ) ->> 'ok' is not null,
+  'the suspension must be liftable after the upload checks'
+);
+
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'B', false);
+select public.aani_media_test_assert(
+  public.aani_media_insert_probe('aani-media', :'B' || '/posts/after-reinstatement.jpg', :'B'::uuid) = 'inserted',
+  'upload must return after the suspension is lifted'
+);
+
+\echo 'asserted: a suspended account cannot upload into aani-media and cannot insert media_assets rows,'
+\echo 'asserted: a suspended account still uploads its own appeal attachment,'
+\echo 'asserted: a normal account uploads only into its own folder, and upload returns after reinstatement.'

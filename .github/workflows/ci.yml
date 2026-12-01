@@ -1785,6 +1785,11 @@ jobs:
       - name: Apply the media suspension gate migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271210000000_aani_media_suspension_gate.sql
 
+      # الرفع: حارس restrictive على INSERT يمنع الحساب المعطّل من aani-media
+      # وmedia_assets، ولا يمسّ bucket مرفقات الطعن.
+      - name: Apply the media upload suspension gate migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271211000000_aani_media_upload_suspension_gate.sql
+
       - name: Run the public profile SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_public_profile_scope.test.sql
 

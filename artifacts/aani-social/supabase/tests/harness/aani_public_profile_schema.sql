@@ -288,3 +288,25 @@ insert into public.posts (user_id, content, media_url) values
    'a0000000-0000-0000-0000-000000000001/posts/a.jpg'),
   ('a0000000-0000-0000-0000-000000000004', 'منشور B',
    'a0000000-0000-0000-0000-000000000004/posts/b.jpg');
+
+
+-- ---------------------------------------------------------------------
+-- الرفع في الاختبار: كما في Supabase، العميل يملك INSERT على الجدولين، وسياسة
+-- permissive تسمح برفع صاحب المجلد وحده. الغرض إثبات أن حارس التعطيل
+-- (restrictive) هو الفرق الوحيد بين حساب معطّل وحساب طبيعي.
+-- ---------------------------------------------------------------------
+grant insert on storage.objects to authenticated;
+grant insert on public.media_assets to authenticated;
+
+drop policy if exists aani_media_objects_insert on storage.objects;
+create policy aani_media_objects_insert on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id <> 'aani-media'
+    or name like (auth.uid()::text || '/%')
+  );
+
+drop policy if exists aani_media_assets_insert on public.media_assets;
+create policy aani_media_assets_insert on public.media_assets
+  for insert to authenticated
+  with check (owner_id = auth.uid());

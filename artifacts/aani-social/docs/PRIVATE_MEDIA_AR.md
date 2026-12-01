@@ -349,3 +349,16 @@ where table_schema = 'public' and table_name = 'profiles' and privilege_type = '
 يجب أيضاً ضبط `VITE_IMAGEKIT_SIGNED_URLS=true` في بناء الواجهة و`IMAGEKIT_URL_ENDPOINT`/`IMAGEKIT_PRIVATE_KEY` في خادم API.
 
 **لم أتحقق من تفعيل أي منهما**: لا صلاحية على لوحة ImageKit من هنا، ولا بيانات اعتماد. حتى يُفعَّل أحدهما، تبقى روابط `https://ik.imagekit.io/<id>/<path>` القديمة قابلة للفتح لمن يعرفها، والتوقيع الجديد لا يبطلها.
+
+
+## 9) رفع وسائط المجتمع والحساب المعطّل (ترحيل `20271211000000`)
+
+أُغلقت ثغرة الرفع: كانت بوابة التعطيل على **القراءة** وحدها، فيظل الحساب المعطّل قادراً على الإدراج في `storage.objects` و`media_assets`.
+
+- `aani_media_suspended_upload_block` — سياسة **restrictive FOR INSERT** على `storage.objects` لـ`authenticated`: `bucket_id <> 'aani-media' or not aani_current_account_suspended()`. الـbucket الآخر (ومنه `appeal-attachments`) لا يمسّه الحارس، فيبقى تقديم الطعن ممكناً.
+- `aani_block_suspended_insert` — restrictive FOR INSERT على `public.media_assets` ترفض المعطّل.
+- الحارسان **يُضافان** إلى السياسات القائمة (AND) ولا يُلغيانها.
+
+اختبار `aani_media_suspension_gate.test.sql` §6: المعطّل ← `denied` في `aani-media` وفي `media_assets`، و`inserted` لمرفق طعنه؛ الحساب العادي ← `inserted` في مجلده و`denied` في مجلد غيره؛ وبعد رفع التعطيل يعود الرفع.
+
+**حدود صريحة**: الرفع الفعلي في التطبيق يذهب إلى **ImageKit** مباشرة لا إلى Storage، فهذا الحارس يحمي مسار Storage وحده. منع الرفع إلى ImageKit نفسه يحتاج تحققاً في إعداداته (أو رفضاً في خادم التوقيع)، ولم يُنفَّذ هنا.
