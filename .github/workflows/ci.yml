@@ -782,6 +782,50 @@ jobs:
   # on user deletion, and no password/OTP/session columns. It does not exercise
   # two real concurrent connections (the guarantee is the UNIQUE constraint and
   # the single-statement upsert), the Edge Functions, or Supabase Auth.
+  page-keepalive-browser:
+    name: Page keep-alive browser tests (Chromium + WebKit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium and WebKit
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps chromium webkit
+
+      - name: Run the page keep-alive browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/page-keepalive.spec.ts --project=chromium --project=webkit
+
+      # تشغيل التطبيق نفسه: رسم الانتظار ثم الدخول أو القشرة، والتنقل بين
+      # الصفحات، وتسجيل الخروج وتبديل الحساب. العميل بديل في الذاكرة
+      # (vite.test.config يستبدل src/lib/supabase)، فلا Supabase ولا شبكة.
+      - name: Run the app runtime browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/app-runtime.spec.ts --project=chromium --project=webkit
+
+      # اختبارات وحدة سجل Keep-Alive (التسجيل مرة واحدة وعدّاد المراجع)، وحارس
+      # ثابت لترتيب خطافات App (لا خطاف بعد شرط عودة مبكر، ولا خطاف داخل callback).
+      - name: Run the page keep-alive unit tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec tsx --test ./src/lib/pageKeepAlive.test.ts ./src/lib/appHookOrder.test.ts
+
   account-phone-alias-sql:
     name: Account phone alias SQL
     runs-on: ubuntu-latest

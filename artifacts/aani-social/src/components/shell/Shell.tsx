@@ -2869,7 +2869,10 @@ export default function Shell({
         {!isMessageThread && !isAdminConsole && (
           <ShellBottomNav
             path={path}
-            chromeHidden={isProfilePath ? false : chromeHidden}
+            // شريط التبويبات هو طريق العودة الوحيد من تبويب الريلز: يُبقى ظاهراً
+            // وقابلاً للنقر هناك (كما في الملف الشخصي)، فلا يصبح المستخدم عالقاً
+            // في الريلز بلا شريط. الإخفاء التلقائي يبقى لبقية التبويبات.
+            chromeHidden={isProfilePath || path === '/reels' ? false : chromeHidden}
             messagesUnreadCount={messagesUnreadCount}
             onNavigationTap={handleHomeNavigationTap}
           />

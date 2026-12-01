@@ -2,16 +2,61 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
 // Test-only Vite config: serves the Playwright harness with the real shared
 // profile preview components. src/lib/supabase is replaced by a stub that
 // reports an unconfigured client, so nothing reaches Supabase (or any network).
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
+// مسارات التطبيق التي يخدمها النشر عبر fallback الصفحة الواحدة. في الاختبار
+// تُخدم صفحة harness بدلها، فيبدأ التطبيق من /feed أو /profile/:userId فعلاً
+// (لا من مسار ملف .html)، ويبقى إعادة التحميل على نفس المسار صالحاً.
+const APP_RUNTIME_ROUTES = new Set([
+  '/',
+  '/feed',
+  '/signup',
+  '/login',
+  '/reels',
+  '/search',
+  '/messages',
+  '/profile',
+  '/settings/account',
+  '/admin/sandbox',
+  '/admin/panel',
+  '/admin/notification-diagnostics',
+  '/core/founder',
+  '/core/admin',
+  '/core/official',
+]);
+
+const APP_RUNTIME_DYNAMIC_ROUTES = [
+  /^\/messages\/[^/]+$/,
+  /^\/profile\/[^/]+$/,
+  /^\/post\/[^/]+$/,
+];
+
+/** يُحاكي fallback النشر: مسارات التطبيق تُخدم بصفحة harness التشغيل. */
+function appRuntimeSpaFallback(): Plugin {
+  return {
+    name: 'aani-app-runtime-spa-fallback',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        const [pathname, query] = (req.url ?? '').split('?');
+        const isAppRoute = APP_RUNTIME_ROUTES.has(pathname)
+          || APP_RUNTIME_DYNAMIC_ROUTES.some(pattern => pattern.test(pathname));
+        if (isAppRoute) {
+          req.url = `/app-runtime-test.html${query ? `?${query}` : ''}`;
+        }
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
   root: rootDir,
-  plugins: [react()],
+  plugins: [appRuntimeSpaFallback(), react()],
   resolve: {
     alias: {
       '@/lib/supabase': path.resolve(rootDir, 'src/test/supabaseStub.ts'),

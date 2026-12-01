@@ -9,6 +9,8 @@ import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingP
 import { getPostCoverUrl, getPostDestination } from '@/lib/types';
 import { preloadImage, releaseVideoPreloadCandidate, setVideoPreloadCandidate } from '@/lib/mediaPreload';
 import { startReelsViewingSession } from '@/lib/reelsViewingSession';
+import { usePageKeepAlive } from '@/lib/pageKeepAlive';
+import { suspendBackgroundMedia, resumeBackgroundMedia } from '@/lib/activeVideo';
 
 const savedReelsScrollPositions = new Map<string, number>();
 
@@ -23,13 +25,6 @@ function saveReelsScrollPosition(userId: string, scrollTop: number) {
 
 export default function ReelsPage({ userId, onOpenComments }: { userId: string; onOpenComments: (postId: string) => void }) {
   const [location] = useLocation();
-  // كل تركيب لهذه الشاشة = جلسة عرض جديدة، فيُسمح بترتيب جديد من الخادم بدل
-  // الالتزام بمدة التخزين المؤقت. يُبدأ قبل usePosts حتى يقرأه الخطاف.
-  const viewingSessionStartedRef = useRef(false);
-  if (!viewingSessionStartedRef.current) {
-    viewingSessionStartedRef.current = true;
-    startReelsViewingSession();
-  }
   const { posts, loading, refresh, error, reelsBatchReplaced } = usePosts('reel', undefined, userId);
   const [pendingPosts, setPendingPosts] = useState<PendingPost[]>(getPendingPosts);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -38,6 +33,16 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
   // إعادة التمرير إلى أول ريل تحدث مرة واحدة فقط عند استبدال الدفعة، لا مع كل
   // تغيّر في حالة التحميل.
   const handledReelsResetRef = useRef(false);
+  // هل تم استعادة موضع التمرير عند أول ظهور للشاشة (لعدم تكرار الاستعادة عند كل onResume).
+  const scrollRestoredRef = useRef(false);
+
+  // جلسة عرض الريلز تُبدأ مرة واحدة عند التركيب الأول للمكوّن. مع Keep-Alive لا
+  // يُفك المكوّن وتُعاد تهيئته عند التنقل، لذا لا تُبدأ جلسة جديدة عند العودة
+  // إلى التبويب، ويُحافظ على الدفعة الحالية والريل النشط وموضع التمرير.
+  useEffect(() => {
+    startReelsViewingSession();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => subscribePendingPosts(() => setPendingPosts(getPendingPosts())), []);
 
@@ -45,6 +50,19 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
   useEffect(() => {
     if (error) console.error('[reels] تعذر تحميل الريلز:', error);
   }, [error]);
+
+  // نظام Keep-Alive للريلز: عند إخفاء الصفحة يُوقف الفيديو/الصوت وتُحفظ حالة
+  // التمرير، وعند العودة يُستأنف التشغيل ويُستعاد الموضع.
+  const { pause: pauseReels, resume: resumeReels } = usePageKeepAlive('reels', {
+    onPause: () => {
+      const container = scrollRef.current;
+      if (container) saveReelsScrollPosition(userId, container.scrollTop);
+      suspendBackgroundMedia('reels-page-hidden');
+    },
+    onResume: () => {
+      resumeBackgroundMedia('reels-page-hidden');
+    },
+  });
 
   useEffect(() => {
     if (loading || new URLSearchParams(location.split('?')[1] || '').has('openReel')) return undefined;
@@ -65,26 +83,29 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
       setActiveIndex(0);
       return undefined;
     }
-    let savedScrollTop = savedReelsScrollPositions.get(userId) || 0;
-    try {
-      savedScrollTop = Number(window.sessionStorage.getItem(`aani:reels-scroll:${userId}`)) || savedScrollTop;
-    } catch {
-      // Use the in-memory position if session storage is unavailable.
+    // أول ظهور للشاشة: استعد موضع التمرير المحفوظ إن وُجد.
+    if (!scrollRestoredRef.current) {
+      scrollRestoredRef.current = true;
+      let savedScrollTop = savedReelsScrollPositions.get(userId) || 0;
+      try {
+        savedScrollTop = Number(window.sessionStorage.getItem(`aani:reels-scroll:${userId}`)) || savedScrollTop;
+      } catch {
+        // Use the in-memory position if session storage is unavailable.
+      }
+      if (savedScrollTop <= 0) return undefined;
+      const frame = window.requestAnimationFrame(() => {
+        container.scrollTop = savedScrollTop;
+        const index = Math.min(container.children.length - 1, Math.max(0, Math.round(savedScrollTop / Math.max(1, container.clientHeight))));
+        activeIndexRef.current = index;
+        setActiveIndex(index);
+      });
+      return () => window.cancelAnimationFrame(frame);
     }
-    if (savedScrollTop <= 0) return undefined;
-    const frame = window.requestAnimationFrame(() => {
-      container.scrollTop = savedScrollTop;
-      const index = Math.min(container.children.length - 1, Math.max(0, Math.round(savedScrollTop / Math.max(1, container.clientHeight))));
-      activeIndexRef.current = index;
-      setActiveIndex(index);
-    });
-    return () => window.cancelAnimationFrame(frame);
+    return undefined;
   }, [loading, userId, reelsBatchReplaced]);
 
-  useEffect(() => () => {
-    const container = scrollRef.current;
-    if (container) saveReelsScrollPosition(userId, container.scrollTop);
-  }, [userId]);
+  // عند إخفاء الصفحة عبر Keep-Alive، تم حفظ موضع التمرير في onPause أعلاه.
+  // لا نحتاج إلى تأثير unfocus منفصل لأن المكوّن لا يُفك عند التنقل بين التبويبات.
 
   const userPendingPosts = pendingPosts.filter(item => item.post.user_id === userId && getPostDestination(item.post) === 'reels');
   const pendingById = new Map(userPendingPosts.map(item => [item.id, item] as const));

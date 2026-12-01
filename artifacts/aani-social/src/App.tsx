@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import { useTheme } from 'next-themes';
 import { Toaster, toast } from 'sonner';
-import { Route, Router as WouterRouter, Switch } from 'wouter';
+import { Route, Router as WouterRouter, Switch, useLocation } from 'wouter';
 
 import GlobalErrorToast from '@/components/GlobalErrorToast';
 import PublishErrorPanel, { PublishErrorBadge } from '@/components/PublishErrorPanel';
@@ -15,6 +15,7 @@ import StoriesBar from '@/components/StoriesBar';
 import { AuthPage } from '@/pages/AuthPage';
 import FeedPage from '@/pages/FeedPage';
 import MessagesPage from '@/pages/MessagesPage';
+import RouteNotFound from '@/components/RouteNotFound';
 import NotFound from '@/pages/not-found';
 import OnboardingPage from '@/pages/OnboardingPage';
 import LegalPage, { readLegalDocumentFromPath } from '@/pages/legal';
@@ -44,6 +45,8 @@ import { applyFontPreference, readLocalFontPreference, resolveFontPreference } f
 import { AUTH_GATE_MESSAGES, resolveAuthGate } from '@/lib/authGate';
 import { fullNameFromProvider, onboardingIsComplete, suggestedUsernameFromProvider } from '@/lib/onboarding';
 import { PROFILE_COMPLETION_MESSAGES } from '@/lib/profileCompletion';
+import { KeepAliveRoute } from '@/lib/keepAliveRoute';
+import { clearKeepAliveState } from '@/lib/pageKeepAlive';
 import '@/index.css';
 
 /**
@@ -117,6 +120,15 @@ function NotificationDiagnosticsRoute() {
   return <Page />;
 }
 
+/** يُعيد توجيه المسار الجذر (/) إلى /feed مع الحفاظ على نفس مثيل FeedPage. */
+function RedirectToFeed() {
+  const [, setLocation] = useLocation();
+  useEffect(() => {
+    setLocation('/feed');
+  }, [setLocation]);
+  return null;
+}
+
 function App() {
   useModalBodyScrollLock();
   const {
@@ -137,7 +149,13 @@ function App() {
   // يُعرض كنجاح: تُبقى الجلسة قائمة وتظهر رسالة الفشل كي يُعاد المحاولة.
   const handleSignOut = useCallback(async () => {
     const outcome = await signOut();
-    if (!outcome.ok) toast.error(outcome.message);
+    if (!outcome.ok) {
+      toast.error(outcome.message);
+      return;
+    }
+    // تسجيل الخروج يمحو ذاكرة الصفحات (Keep-Alive): لا تبقى حالة حساب سابق
+    // للصفحات التي ستُركّب لحساب جديد في نفس التبويب.
+    clearKeepAliveState();
   }, [signOut]);
   const { setTheme, resolvedTheme } = useTheme();
   useInteractionRealtime(user?.id);
@@ -288,6 +306,11 @@ function App() {
     onboardingComplete,
   });
 
+  // ملاحظة: قرار «المسار غير معروف» لم يبق هنا. كان يُحسب بخطاف `useRoute`
+  // داخل Array.some (عدد خطافات يعتمد على المسار) وبعد شروط عودة مبكرة، فيرمي
+  // React «Rendered more hooks» ويُسقط التطبيق إلى حاجز الأخطاء. صار داخل
+  // WouterRouter في مكوّن RouteNotFound، فترتيب الخطافات ثابت في كل رسم.
+
   return (
     <TooltipProvider>
       <WouterRouter base={import.meta.env.BASE_URL ? import.meta.env.BASE_URL.replace(/\/$/, '') : ''}>
@@ -363,6 +386,9 @@ function App() {
           />
         ) : (
           <Shell
+            // تبديل الحساب يُعيد تركيب القشرة وكل صفحاتها: لا تبقى حالة أو
+            // اشتراكات حساب سابق معروضة لحساب جديد.
+            key={user.id}
             userId={user.id}
             profile={profile}
             onProfileUpdate={setProfile}
@@ -383,34 +409,30 @@ function App() {
               />
             }
           >
-            <Switch>
-              <Route path="/feed">
-                <FeedPage
-                  userId={user.id}
-                  onOpenComments={openComments}
-                />
-              </Route>
-              <Route path="/post/:postId">
-                {params => (
-                  <PostDetailPage
-                    postId={params.postId}
-                    currentUserId={user.id}
-                    onOpenComments={openComments}
-                  />
-                )}
-              </Route>
+            <>
+              {/* الصفحات التي تُحفظ حالتها عبر التنقل (Keep-Alive). */}
+              <KeepAliveRoute path="/feed" pageId="feed">
+                <FeedPage userId={user.id} onOpenComments={openComments} />
+              </KeepAliveRoute>
+              {/* إعادة توجيه الجذر (/) إلى /feed عبر Route بسيط، بدون تسجيل pageId مكرر. */}
               <Route path="/">
-                <FeedPage
-                  userId={user.id}
-                  onOpenComments={openComments}
+                <RedirectToFeed />
+              </Route>
+              <KeepAliveRoute path="/reels" pageId="reels">
+                <ReelsPage userId={user.id} onOpenComments={openComments} />
+              </KeepAliveRoute>
+              <KeepAliveRoute path="/search" pageId="search">
+                <SearchPage userId={user.id} />
+              </KeepAliveRoute>
+              <KeepAliveRoute path="/messages" pageId="messages">
+                <MessagesPage
+                  currentUserId={user.id}
+                  onReshareStory={setPendingStoryReshare}
+                  onOpenStories={openProfileStories}
+                  onOpenStory={openNotificationStory}
                 />
-              </Route>
-              <Route path="/reels"><ReelsPage userId={user.id} onOpenComments={openComments} /></Route>
-              <Route path="/search"><SearchPage userId={user.id} /></Route>
-              <Route path="/messages">
-                <MessagesPage currentUserId={user.id} onReshareStory={setPendingStoryReshare} onOpenStories={openProfileStories} onOpenStory={openNotificationStory} />
-              </Route>
-              <Route path="/messages/:userId">
+              </KeepAliveRoute>
+              <KeepAliveRoute path="/messages/:userId" pageId={params => `/messages/${params.userId}`}>
                 {params => (
                   <MessagesPage
                     currentUserId={user.id}
@@ -418,6 +440,39 @@ function App() {
                     onReshareStory={setPendingStoryReshare}
                     onOpenStories={openProfileStories}
                     onOpenStory={openNotificationStory}
+                  />
+                )}
+              </KeepAliveRoute>
+              <KeepAliveRoute path="/profile" pageId="profile">
+                {() => (
+                  <ProfilePage
+                    targetUserId={user.id}
+                    currentUserId={user.id}
+                    profile={profile}
+                    onProfileUpdate={setProfile}
+                    onOpenComments={openComments}
+                  />
+                )}
+              </KeepAliveRoute>
+              <KeepAliveRoute path="/profile/:userId" pageId={params => `/profile/${params.userId}`}>
+                {params => (
+                  <ProfilePage
+                    targetUserId={params.userId}
+                    currentUserId={user.id}
+                    profile={profile}
+                    onProfileUpdate={setProfile}
+                    onOpenComments={openComments}
+                  />
+                )}
+              </KeepAliveRoute>
+
+              {/* صفحات لا تُحفظ حالتها عبر التنقل تُركّب بشكل طبيعي لكل مسار. */}
+              <Route path="/post/:postId">
+                {params => (
+                  <PostDetailPage
+                    postId={params.postId}
+                    currentUserId={user.id}
+                    onOpenComments={openComments}
                   />
                 )}
               </Route>
@@ -428,31 +483,10 @@ function App() {
               <Route path="/core/admin"><AdminDashboard key={user.id} /></Route>
               <Route path="/core/official"><OfficialComposer key={user.id} /></Route>
               <Route path="/settings/account"><AccountSettingsPage /></Route>
-              <Route path="/profile">
-                {() => (
-                  <ProfilePage
-                    targetUserId={user.id}
-                    currentUserId={user.id}
-                    profile={profile}
-                    onProfileUpdate={setProfile}
-                    onOpenComments={openComments}
-                  />
-                )}
-              </Route>
-              <Route path="/profile/:userId">
-                {params => (
-                  <ProfilePage
-                    key={params.userId}
-                    targetUserId={params.userId}
-                    currentUserId={user.id}
-                    profile={profile}
-                    onProfileUpdate={setProfile}
-                    onOpenComments={openComments}
-                  />
-                )}
-              </Route>
-              <Route component={NotFound} />
-            </Switch>
+
+              {/* الصفحة غير المعروفة: مكوّن داخل WouterRouter، لا خطاف في App. */}
+              <RouteNotFound />
+            </>
 
             {selectedPostForComments && (
               <CommentsDrawer

@@ -995,9 +995,12 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
       });
       return;
     }
+    const hasFeedCache = postsCache.has(cacheKey);
     if (!silent) commitState(() => setLoading(true));
     commitState(() => setError(''));
-    if (query === 'feed' && !silent) setPosts([]);
+    // لا تُمسح القائمة المعروضة إذا كان هناك كاش válid للمفتاح الحالي within الجلسة.
+    // المسح होता فقط عند السحب للتحديث الصريح (silent=false) بدون كاش سابق.
+    if (query === 'feed' && !silent && !hasFeedCache) setPosts([]);
     try {
       const fetchPostRows = async (
         kind: 'feed' | 'reel' | 'profile',
@@ -1328,7 +1331,15 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
       now: Date.now(),
       ttlMs: REELS_CACHE_TTL_MS,
     });
-    if (!cacheIsFresh) void refresh(cachedPosts !== undefined, 'initial');
+    const hasCache = postsCache.has(cacheKey);
+    // لا تُستدعى عملية جلب تلقائيّة لمجرد العودة إلى تبويب سبق زيارته dentro من
+    // جلسة التطبيق الحالية: إذا كانت بيانات المفتاح موجودة في الكاش، اعرضها كما
+    // هي. تُستدعى الجلبة فقط عند عدم وجود كاش سابق، أو عند السحب للتحديث الصريح.
+    if (query === 'reel') {
+      if (!cacheIsFresh) void refresh(hasCache, 'initial');
+    } else if (!hasCache) {
+      void refresh(hasCache, 'initial');
+    }
     let repostRefreshTimer: number | null = null;
     // تحديث فوري بعد نجاح النشر: جلب صامت يحدّث القائمة والذاكرة المؤقتة
     // دون وميض Skeleton، فيظهر الريل الجديد في تبويب الريلز مباشرة.
