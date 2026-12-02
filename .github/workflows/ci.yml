@@ -2104,3 +2104,58 @@ jobs:
 
       - name: Assert guard, signature, privileges and both account states
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_inbox_nearby_guard.test.sql
+
+
+  # متطلب حارس التعطيل (20271212500000): يُبنى مخطط مصغّر (أدوار Supabase،
+  # auth.uid، جدول التعطيل ودالته)، ثم يُطبَّق الترحيل مرتين، ثم يُشغَّل الاختبار:
+  # العقد (definer/stable/void/search_path)، سحب الصلاحيات من PUBLIC وanon
+  # وauthenticated، عدم حجب مهام النظام بلا هوية، رفض الحساب المعطّل بـ42501،
+  # التعطيل المنتهي لا يمنع، وحساب معطّل آخر لا يؤثر على غيره. لا Supabase ولا شبكة.
+  suspension-guard-prerequisite-sql:
+    name: Suspension guard prerequisite SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_suspension_guard_prerequisite_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_suspension_guard_prerequisite_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_suspension_guard_prerequisite_schema.sql
+
+      - name: Apply the guard prerequisite migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271212500000_aani_suspension_guard_prerequisite.sql
+
+      - name: Re-apply the guard prerequisite migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271212500000_aani_suspension_guard_prerequisite.sql
+
+      - name: Assert the guard contract, privileges and both account states
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_guard_prerequisite.test.sql
