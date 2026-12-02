@@ -82,10 +82,11 @@ $$;
 
 -- ---------------------------------------------------------------------
 -- 3) السلوك بجلسة المستخدم: Boolean صريح لحساب صاحب الجلسة وحده
+--    (الكتابة في جدول التعطيل هنا بصلاحيات المخطط الاختباري، والقراءة
+--     عبر الدالة بجلسة authenticated — كما يفعل عميل التطبيق.)
 -- ---------------------------------------------------------------------
-set role authenticated;
-
 -- حساب غير موقوف: false
+set role authenticated;
 select set_config('aani.test_uid', '00000000-0000-4000-8000-000000000001', false);
 do $$
 begin
@@ -94,11 +95,14 @@ begin
   end if;
 end
 $$;
+reset role;
 
 -- حساب موقوف: true
 insert into public.aani_admin_suspensions (user_id, state, start_at)
 values ('00000000-0000-4000-8000-000000000001', 'active', now());
 
+set role authenticated;
+select set_config('aani.test_uid', '00000000-0000-4000-8000-000000000001', false);
 do $$
 begin
   if public.aani_current_account_suspended() is not true then
@@ -106,12 +110,15 @@ begin
   end if;
 end
 $$;
+reset role;
 
 -- تعطيل منتهٍ: false
 update public.aani_admin_suspensions
    set end_at = now() - interval '1 minute'
  where user_id = '00000000-0000-4000-8000-000000000001';
 
+set role authenticated;
+select set_config('aani.test_uid', '00000000-0000-4000-8000-000000000001', false);
 do $$
 begin
   if public.aani_current_account_suspended() is not false then
@@ -119,11 +126,14 @@ begin
   end if;
 end
 $$;
+reset role;
 
 -- حساب آخر موقوف لا يُغيّر نتيجة صاحب الجلسة
 insert into public.aani_admin_suspensions (user_id, state, start_at)
 values ('00000000-0000-4000-8000-000000000002', 'active', now());
 
+set role authenticated;
+select set_config('aani.test_uid', '00000000-0000-4000-8000-000000000001', false);
 do $$
 begin
   if public.aani_current_account_suspended() is not false then
@@ -131,7 +141,6 @@ begin
   end if;
 end
 $$;
-
 reset role;
 
 -- ---------------------------------------------------------------------
