@@ -2159,3 +2159,34 @@ jobs:
 
       - name: Assert the guard contract, privileges and both account states
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_guard_prerequisite.test.sql
+
+
+  # نطاق وسائط الصفحة (Keep-Alive): إخفاء صفحة لا يوقف وسائط الصفحة الظاهرة ولا
+  # الريلز؛ الإيقاف محلي للصفحة، والصور لا تُخفى إن كان رابطها مطلقاً. اختبار
+  # مصدر ثابت، بلا متصفح.
+  feed-media-scope-unit:
+    name: Feed media scope unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run the feed media scope unit tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec tsx --test ./src/lib/feedMediaScope.test.ts

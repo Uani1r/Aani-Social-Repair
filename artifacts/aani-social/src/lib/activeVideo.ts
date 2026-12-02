@@ -166,3 +166,41 @@ export function playExclusive(id: string | undefined, element: HTMLVideoElement)
     }
   });
 }
+
+
+/**
+ * إيقاف محلي لوسائط جذر صفحة واحدة فقط (Keep-Alive).
+ *
+ * لا يمسّ حالة التعليق العامة (`suspensionReasons`)، فلا تتوقف وسائط الصفحة
+ * الظاهرة عند إخفاء صفحة أخرى. يوقف عناصر الوسائط داخل الجذر وحده، ويحرّر
+ * تسجيل الفيديو النشط إن كان من تلك الصفحة كي تستطيع الصفحة الظاهرة تشغيل فيديو.
+ */
+export function pauseMediaWithin(root: Element | null): void {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+
+  if (active && typeof root.contains === 'function' && root.contains(active.element)) {
+    const id = active.id;
+    const element = active.element;
+    releaseActiveVideo(id);
+    try { element.pause(); } catch { /* detached media can reject */ }
+  }
+
+  root.querySelectorAll<HTMLMediaElement>('video, audio, [data-aani-background-media]').forEach(media => {
+    try { media.pause(); } catch { /* detached media can reject */ }
+  });
+}
+
+/**
+ * إيقاف وسائط صفحة معيّنة عبر مسارها في شجرة Keep-Alive، بلا تعليق عام.
+ * الصفحة الظاهرة تبقى قادرة على التشغيل؛ المخفية فقط تتوقف.
+ */
+export function pauseMediaInPage(pagePath: string): void {
+  if (typeof document === 'undefined' || !pagePath) return;
+  let root: Element | null = null;
+  try {
+    root = document.querySelector(`section[data-keepalive-page="${pagePath}"]`);
+  } catch {
+    root = null;
+  }
+  pauseMediaWithin(root);
+}

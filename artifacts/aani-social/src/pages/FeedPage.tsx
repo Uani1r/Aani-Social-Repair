@@ -10,7 +10,7 @@ import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostDestination } from '@/lib/types';
 import { usePageKeepAlive } from '@/lib/pageKeepAlive';
-import { suspendBackgroundMedia, resumeBackgroundMedia } from '@/lib/activeVideo';
+import { pauseMediaInPage } from '@/lib/activeVideo';
 
 const savedFeedScrollPositions = new Map<string, number>();
 
@@ -68,17 +68,17 @@ export default function FeedPage({
 
   useEffect(() => subscribePendingPosts(() => setPendingPosts(getPendingPosts())), []);
 
-  // نظام Keep-Alive للرئيسية: عند إخفاء الصفحة يُحفظ موضع التمرير وتُوقَف الوسائط،
-  // وعند العودة يُستأنف التشغيل.
+  // نظام Keep-Alive للرئيسية: عند إخفاء الصفحة يُحفظ موضع التمرير وتتوقف وسائط
+  // هذه الصفحة وحدها. لا تعليق عام: إخفاء الرئيسية لا يوقف وسائط الريلز الظاهرة.
   const { pause: pauseFeed, resume: resumeFeed } = usePageKeepAlive('feed', {
     onPause: () => {
       if (!loadingRef.current && !hasOpenFeedDialog()) {
         saveFeedScrollPosition(userId, getPageScrollTop());
       }
-      suspendBackgroundMedia('feed-page-hidden');
+      pauseMediaInPage('/feed');
     },
     onResume: () => {
-      resumeBackgroundMedia('feed-page-hidden');
+      // لا شيء: كل مكوّن وسائط يستأنف بنفسه عند عودته إلى العرض (IntersectionObserver).
     },
   });
 
