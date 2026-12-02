@@ -28,8 +28,10 @@ as $$
   select coalesce(nullif(current_setting('aani.test_suspended', true), '')::boolean, false)
 $$;
 
--- قرار القراءة: صفوف ثابتة تحاكي قرار الدالة الأصلية (ملكية/خصوصية/متابعة)
--- مع تسجيل كل نداء لإثبات أن البوابة فوّضت القرار ولم تتخذه بنفسها.
+-- قرار القراءة في المخطط المصغّر: صفوف ثابتة تحاكي قرار الدالة الأصلية
+-- (ملكية/خصوصية/متابعة)، مع تسجيل كل نداء لإثبات أن البوابة فوّضت القرار.
+-- ملاحظة: الدالة الحقيقية STABLE؛ هنا تُعلَن VOLATILE لأنها تكتب صف تدقيق
+-- (PostgreSQL يرفض INSERT داخل دالة non-volatile)، والقرار نفسه من الجدول فقط.
 create table public.aani_test_media_objects (
   object_name text primary key,
   readable boolean not null
@@ -43,7 +45,7 @@ create table public.aani_test_media_calls (
 create or replace function public.aani_can_read_media_object(p_object_name text)
 returns boolean
 language plpgsql
-stable
+volatile
 security definer
 set search_path = ''
 as $$
