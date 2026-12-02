@@ -41,11 +41,25 @@ function fakeDocument(roots: Record<string, unknown>) {
   return { documentLike: documentLike as unknown as Document, selectors };
 }
 
+/** جذر وهمي حقيقي: `contains` يختبر احتواء العنصر فعلاً. */
 function fakeRoot(media: unknown[]) {
   return {
-    contains: () => false,
+    contains: (element: unknown) => media.includes(element),
     querySelectorAll: () => media,
   } as unknown as Element;
+}
+
+/** وسائط وهمية تسجّل إيقافها. */
+function fakeMediaLog() {
+  const paused: string[] = [];
+  const media = (name: string) => ({
+    isConnected: true,
+    paused: false,
+    pause() {
+      paused.push(name);
+    },
+  });
+  return { paused, media };
 }
 
 test('resolveKeepAliveRoot finds the page root by the App.tsx id (feed, not /feed)', () => {
@@ -72,14 +86,7 @@ test('resolveKeepAliveRoot returns null when the page root is missing', () => {
 });
 
 test('pauseMediaInPage pauses only the media of the hidden page', () => {
-  const paused: string[] = [];
-  const media = (name: string) => ({
-    isConnected: true,
-    paused: false,
-    pause() {
-      paused.push(name);
-    },
-  });
+  const { paused, media } = fakeMediaLog();
   const feedVideo = media('feed-video');
   const reelsVideo = media('reels-video');
   const { documentLike } = fakeDocument({
@@ -102,22 +109,30 @@ test('pauseMediaInPage is safe when the page is not mounted', () => {
 });
 
 test('pauseMediaWithin releases the hidden page active video and pauses only its root', () => {
-  const paused: string[] = [];
-  const media = (name: string) => ({
-    isConnected: true,
-    paused: false,
-    pause() {
-      paused.push(name);
-    },
-  });
+  const { paused, media } = fakeMediaLog();
   const feedVideo = media('feed-video');
   const reelsVideo = media('reels-video');
 
   claimActiveVideo('feed-post', feedVideo as unknown as HTMLVideoElement);
+  // الجذر يحتوي الفيديو النشط فعلاً (`contains` يختبر العضوية) ووسائطه.
+  pauseMediaWithin(fakeRoot([feedVideo, reelsVideo]));
+
+  // الفيديو النشط للصفحة المخفية تحرّر وتوقف مرة واحدة، ووسائط جذرها توقفت.
+  assert.deepEqual(paused, ['feed-video', 'reels-video']);
+});
+
+test('pauseMediaWithin leaves another page active video untouched', () => {
+  const { paused, media } = fakeMediaLog();
+  const feedVideo = media('feed-video');
+  const reelsVideo = media('reels-video');
+
+  claimActiveVideo('feed-post', feedVideo as unknown as HTMLVideoElement);
+  // الجذر لا يحتوي الفيديو النشط: يوقف وسائطه وحدها.
   pauseMediaWithin(fakeRoot([reelsVideo]));
 
-  // الفيديو النشط للصفحة المخفية تحرّر وتوقف، ووسائط جذرها وحدها توقفت.
-  assert.deepEqual(paused, ['feed-video', 'reels-video']);
+  assert.deepEqual(paused, ['reels-video']);
+  // فيديو الصفحة الظاهرة بقي نشطاً غير موقوف، فتشغيله لم يتعطل.
+  assert.equal(feedVideo.paused, false);
 });
 
 test('FeedPage and ReelsPage stop their own media, never the whole app', () => {

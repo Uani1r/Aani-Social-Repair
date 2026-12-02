@@ -178,14 +178,17 @@ export function playExclusive(id: string | undefined, element: HTMLVideoElement)
 export function pauseMediaWithin(root: Element | null): void {
   if (!root || typeof root.querySelectorAll !== 'function') return;
 
+  // الفيديو النشط إن كان داخل هذا الجذر وحده: يُحرَّر ويُوقف مرة واحدة.
+  let ownedActive: HTMLMediaElement | null = null;
   if (active && typeof root.contains === 'function' && root.contains(active.element)) {
-    const id = active.id;
-    const element = active.element;
-    releaseActiveVideo(id);
-    try { element.pause(); } catch { /* detached media can reject */ }
+    ownedActive = active.element;
+    releaseActiveVideo(active.id);
+    try { ownedActive.pause(); } catch { /* detached media can reject */ }
   }
 
   root.querySelectorAll<HTMLMediaElement>('video, audio, [data-aani-background-media]').forEach(media => {
+    // الفيديو النشط أُوقف أعلاه مرة واحدة، فلا يُوقف مرتين.
+    if (media === ownedActive) return;
     try { media.pause(); } catch { /* detached media can reject */ }
   });
 }
