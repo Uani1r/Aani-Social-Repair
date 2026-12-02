@@ -37,35 +37,57 @@ async function getAuthenticatedUserId(
 }
 
 /**
- * هل الحساب معطّل الآن؟ بجلسة المستخدم نفسها، لا بمفتاح الخدمة.
+ * نتيجة فحص تعطيل صاحب الجلسة.
  *
- * يُستدعى `aani_assert_not_suspended()` (SECURITY DEFINER داخل القاعدة، ويقرأ
- * `auth.uid()` من رمز المستدعي) عبر PostgREST بترويسة `Authorization` الخاصة
- * بالمستخدم: أي استجابة غير ناجحة (معطّل، أو دالة غير مثبّتة، أو فشل شبكة) تعني
- * **رفض إصدار بيانات الرفع** — fail-closed، فلا يُصدر توقيع رفع بلا تحقق.
+ * `verified` يعني أن الخادم أجاب إجابة صالحة: `suspended` قيمة Boolean صريحة —
+ * `false` الحساب غير موقوف (يُسمح بإصدار توقيع ImageKit)، و`true` موقوف (403).
+ * `unverified` يعني أن التحقق لم يكتمل (شبكة، استجابة غير ناجحة، جسم ليس
+ * Boolean). هذا **ليس** تعطيلاً: لا يجوز تصنيف الحساب موقوفاً، ولا إصدار بيانات
+ * رفع بلا تحقق — يُترجم إلى 503 صريح.
  */
-async function assertCallerNotSuspended(
+type SuspensionCheck =
+  | { status: "verified"; suspended: boolean }
+  | { status: "unverified"; reason: string };
+
+/**
+ * هل حساب صاحب هذه الجلسة موقوف الآن؟ بجلسة المستخدم نفسها، لا بمفتاح الخدمة.
+ *
+ * يُستدعى `aani_current_account_suspended()` (SECURITY DEFINER داخل القاعدة،
+ * ويقرأ `auth.uid()` من رمز المستدعي) عبر PostgREST بترويسة `Authorization`
+ * الخاصة بالمستخدم، ويُتوقع Boolean صريحاً في الجسم. مفتاح الخدمة يبقى في
+ * `apikey` فقط.
+ *
+ * لا يُفسَّر أي تعذّر تحقق على أنه تعطيل: يُعاد `unverified` ليردّ المسار 503
+ * بدل 403، فلا يُتّهم حساب سليم بالتعطيل بسبب عطل شبكة أو دالة غير مثبّتة.
+ */
+async function checkCallerSuspension(
   config: { url: string; serviceRoleKey: string },
   accessToken: string,
-): Promise<boolean> {
+): Promise<SuspensionCheck> {
   try {
-    const response = await fetch(new URL("/rest/v1/rpc/aani_assert_not_suspended", config.url), {
+    const response = await fetch(new URL("/rest/v1/rpc/aani_current_account_suspended", config.url), {
       method: "POST",
       headers: {
         apikey: config.serviceRoleKey,
         authorization: `Bearer ${accessToken}`,
         "content-type": "application/json",
+        accept: "application/json",
       },
       body: "{}",
     });
     if (!response.ok) {
-      logger.warn({ status: response.status }, "ImageKit upload auth refused: caller is suspended or unverified");
-      return false;
+      logger.warn({ status: response.status }, "ImageKit upload auth: the suspension check was refused");
+      return { status: "unverified", reason: `http_${response.status}` };
     }
-    return true;
+    const body: unknown = await response.json().catch(() => null);
+    if (typeof body !== "boolean") {
+      logger.warn({ bodyType: typeof body }, "ImageKit upload auth: the suspension check returned an invalid body");
+      return { status: "unverified", reason: "invalid_body" };
+    }
+    return { status: "verified", suspended: body };
   } catch (error) {
-    logger.error({ err: error }, "ImageKit upload auth refused: suspension check failed");
-    return false;
+    logger.error({ err: error }, "ImageKit upload auth: the suspension check could not be reached");
+    return { status: "unverified", reason: "unreachable" };
   }
 }
 
@@ -97,8 +119,21 @@ router.get("/media/imagekit-auth", (req: Request, res: Response) => {
       // فحص التعطيل قبل أي بيانات رفع: الحساب المعطّل لا يحصل على token/توقيع.
       // استثناء الطعن لا يمرّ من هنا: مرفقاته تُرفع إلى Supabase Storage
       // (bucket `appeal-attachments`) لا إلى ImageKit.
-      const allowed = await assertCallerNotSuspended(supabaseConfig, accessToken);
-      if (!allowed) {
+      //
+      // ثلاث حالات منفصلة، لا حالتان:
+      //   - تعذّر التحقق: 503 صريح (لا تصنيف تعطيل، ولا بيانات رفع).
+      //   - موقوف: 403 بلا بيانات رفع.
+      //   - غير موقوف: يُصدر التوقيع.
+      const suspension = await checkCallerSuspension(supabaseConfig, accessToken);
+      if (suspension.status === "unverified") {
+        logger.warn({ reason: suspension.reason }, "ImageKit upload auth deferred: the suspension check could not be verified");
+        return res.status(503).json({
+          success: false,
+          error: "Could not verify the account suspension state. Try again.",
+        });
+      }
+      if (suspension.suspended) {
+        logger.warn("ImageKit upload auth refused: the caller account is suspended");
         return res.status(403).json({
           success: false,
           error: "Account is suspended; uploading community media is not allowed.",

@@ -2,21 +2,28 @@
  * اختبار تكامل HTTP لمسار بيانات رفع ImageKit (`src/routes/imagekitAuth.ts`).
  *
  * يُشغّل تطبيق Express الحقيقي على منفذ محلي، وبديلاً محلياً لـSupabase على
- * منفذ آخر يُجيب على `GET /auth/v1/user` و`POST /rest/v1/rpc/aani_assert_not_suspended`.
- * لا مشروع Supabase، ولا ImageKit حقيقي، ولا مفتاح أو بيانات إنتاج: القيم هنا
- * قيم اختبار، والتوقيع يُتحقق منه بـHMAC داخل الاختبار.
+ * منفذ آخر يُجيب على `GET /auth/v1/user` و
+ * `POST /rest/v1/rpc/aani_current_account_suspended`. لا مشروع Supabase، ولا
+ * ImageKit حقيقي، ولا مفتاح أو بيانات إنتاج: القيم هنا قيم اختبار، والتوقيع
+ * يُتحقق منه بـHMAC داخل الاختبار.
  *
  * يُثبت:
- *   1. حساب طبيعي: 200 مع token/expire/signature صالحة للتحقق.
- *   2. حساب معطّل: 403 بلا token ولا signature ولا publicKey ولا urlEndpoint.
- *   3. دالة الفحص غير مثبّتة (404) أو فاشلة (500): 403 (fail-closed).
- *   4. جلسة غير صالحة: 401 بلا بيانات رفع.
+ *   1. حساب غير موقوف: الدالة ترجع `false` ⇒ 200 مع token/expire/signature
+ *      صالحة للتحقق، والفحص يُستدعى بجلسة المستخدم نفسها لا بمفتاح الخدمة.
+ *   2. حساب موقوف: الدالة ترجع `true` ⇒ 403 بلا token ولا signature ولا
+ *      publicKey ولا urlEndpoint.
+ *   3. تعذّر التحقق (دالة غائبة 404، أو فشل 500، أو جسم ليس Boolean): 503
+ *      بلا بيانات رفع، ولا يُصنَّف الحساب على أنه موقوف — لا في الحالة ولا في
+ *      رسالة الخطأ.
+ *   4. جلسة غير صالحة أو غائبة: 401 بلا بيانات رفع.
  *   5. لا فعل بديل (POST) يُصدر بيانات رفع.
  *   6. ImageKit غير مهيّأ: 503 بلا بيانات رفع.
+ *   7. لا بيانات حساسة (المفتاح الخاص، التوقيع، المفتاح العام، الـendpoint) في
+ *      أي استجابة رفض — بما فيها 503.
  *
- * ما لا يُثبته: أن ImageKit نفسها ترفض التوكن الموقّع (سلوك خدمة خارجية)،
- * وأن رفع الحساب المعطّل إلى ImageKit محجوب من طرفها — يُمنع هنا بإصدار
- * البيانات فقط. مرفقات الطعن لا تمرّ من هذا المسار (Supabase Storage).
+ * ما لا يُثبته: أن ImageKit نفسها ترفض التوكن الموقّع (سلوك خدمة خارجية)، وأن
+ * رفع الحساب الموقوف إلى ImageKit محجوب من طرفها — يُمنع هنا بإصدار البيانات
+ * فقط. مرفقات الطعن لا تمرّ من هذا المسار (Supabase Storage).
  */
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -32,13 +39,23 @@ const IMAGEKIT_ENDPOINT = "https://ik.imagekit.io/uploadtest";
 const IMAGEKIT_PUBLIC_KEY = "public_upload_test_key";
 const IMAGEKIT_PRIVATE_KEY = "upload-imagekit-private-key";
 
+/** نتيجة الدالة: false غير موقوف، true موقوف، أو تعذّر تحقق. */
+type SuspensionMode = "active" | "suspended" | "missing" | "failure" | "invalid";
+
 type FakeState = {
   userValid: boolean;
-  /** 200 = غير معطّل، 403 = معطّل، 404 = الدالة غير مثبّتة، 500 = فشل. */
-  suspensionStatus: number;
+  suspension: SuspensionMode;
+  /** ترويسة Authorization التي وصلت بها آخر استدعاء لدالة الفحص. */
+  suspensionAuthorization: string;
+  suspensionCalls: number;
 };
 
-const state: FakeState = { userValid: true, suspensionStatus: 200 };
+const state: FakeState = {
+  userValid: true,
+  suspension: "active",
+  suspensionAuthorization: "",
+  suspensionCalls: 0,
+};
 
 let fakeSupabase: Server;
 let api: Server;
@@ -92,9 +109,13 @@ before(async () => {
       }
       return json(res, 200, { id: "a0000000-0000-4000-8000-000000000010" });
     }
-    if (url.pathname === "/rest/v1/rpc/aani_assert_not_suspended") {
-      if (state.suspensionStatus === 200) return json(res, 200, null);
-      return json(res, state.suspensionStatus, { message: "refused" });
+    if (url.pathname === "/rest/v1/rpc/aani_current_account_suspended") {
+      state.suspensionAuthorization = String(req.headers["authorization"] ?? "");
+      state.suspensionCalls += 1;
+      if (state.suspension === "missing") return json(res, 404, { message: "function not found" });
+      if (state.suspension === "failure") return json(res, 500, { message: "internal error" });
+      if (state.suspension === "invalid") return json(res, 200, "suspended");
+      return json(res, 200, state.suspension === "suspended");
     }
     return json(res, 404, { message: "unknown endpoint" });
   }));
@@ -111,7 +132,9 @@ before(async () => {
 
 beforeEach(() => {
   state.userValid = true;
-  state.suspensionStatus = 200;
+  state.suspension = "active";
+  state.suspensionAuthorization = "";
+  state.suspensionCalls = 0;
   process.env["IMAGEKIT_URL_ENDPOINT"] = IMAGEKIT_ENDPOINT;
   process.env["IMAGEKIT_PUBLIC_KEY"] = IMAGEKIT_PUBLIC_KEY;
   process.env["IMAGEKIT_PRIVATE_KEY"] = IMAGEKIT_PRIVATE_KEY;
@@ -122,7 +145,7 @@ after(async () => {
   await new Promise<void>(resolve => fakeSupabase.close(() => resolve()));
 });
 
-test("حساب طبيعي: بيانات رفع صالحة وتوقيع يُتحقَّق منه", async () => {
+test("حساب غير موقوف: 200 ببيانات رفع صالحة، والفحص بجلسة المستخدم نفسها", async () => {
   const { status, body } = await requestAuth();
   assert.equal(status, 200);
   assert.equal(body["success"], true);
@@ -138,28 +161,37 @@ test("حساب طبيعي: بيانات رفع صالحة وتوقيع يُتح�
     .toLowerCase();
   assert.equal(body["signature"], expected);
   assert.ok(!JSON.stringify(body).includes(IMAGEKIT_PRIVATE_KEY));
+
+  // الفحص مرة واحدة، برمز المستخدم نفسه لا بمفتاح الخدمة.
+  assert.equal(state.suspensionCalls, 1);
+  assert.equal(state.suspensionAuthorization, `Bearer ${ACCESS_TOKEN}`);
+  assert.notEqual(state.suspensionAuthorization, `Bearer ${SERVICE_ROLE_KEY}`);
 });
 
-test("حساب معطّل: 403 بلا أي بيانات رفع", async () => {
-  state.suspensionStatus = 403;
+test("حساب موقوف: 403 بلا أي بيانات رفع", async () => {
+  state.suspension = "suspended";
   const { status, body, raw } = await requestAuth();
   assert.equal(status, 403);
   assert.equal(body["success"], false);
+  assert.equal(state.suspensionCalls, 1);
   assertNoUploadCredentials(raw);
 });
 
-test("دالة الفحص غير مثبّتة (404): رفض fail-closed", async () => {
-  state.suspensionStatus = 404;
-  const { status, raw } = await requestAuth();
-  assert.equal(status, 403);
-  assertNoUploadCredentials(raw);
-});
-
-test("فشل الفحص (500): رفض fail-closed", async () => {
-  state.suspensionStatus = 500;
-  const { status, raw } = await requestAuth();
-  assert.equal(status, 403);
-  assertNoUploadCredentials(raw);
+test("تعذّر التحقق (404/500/جسم غير صالح): 503 ولا يُصنَّف الحساب موقوفاً", async () => {
+  for (const mode of ["missing", "failure", "invalid"] as const) {
+    state.suspension = mode;
+    state.suspensionCalls = 0;
+    const { status, body, raw } = await requestAuth();
+    assert.equal(status, 503, `${mode}: an unverifiable check must answer 503, not a suspension`);
+    assert.equal(body["success"], false);
+    assert.equal(body["suspended"], undefined, `${mode}: the body must not carry a suspension flag`);
+    assert.doesNotMatch(
+      String(body["error"] ?? ""),
+      /account is suspended/i,
+      `${mode}: the account must not be reported as suspended`,
+    );
+    assertNoUploadCredentials(raw);
+  }
 });
 
 test("جلسة غير صالحة أو غائبة: 401 بلا بيانات رفع", async () => {
