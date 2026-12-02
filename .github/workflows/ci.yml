@@ -782,8 +782,8 @@ jobs:
   # on user deletion, and no password/OTP/session columns. It does not exercise
   # two real concurrent connections (the guarantee is the UNIQUE constraint and
   # the single-statement upsert), the Edge Functions, or Supabase Auth.
-  page-keepalive-browser:
-    name: Page keep-alive browser tests (Chromium + WebKit)
+  app-runtime-browser:
+    name: App runtime, route lifecycle and post rendering browser tests (Chromium + WebKit)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -809,10 +809,6 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright install --with-deps chromium webkit
 
-      - name: Run the page keep-alive browser tests
-        working-directory: artifacts/aani-social
-        run: pnpm exec playwright test tests/browser/page-keepalive.spec.ts --project=chromium --project=webkit
-
       # تشغيل التطبيق نفسه: رسم الانتظار ثم الدخول أو القشرة، والتنقل بين
       # الصفحات، وتسجيل الخروج وتبديل الحساب. العميل بديل في الذاكرة
       # (vite.test.config يستبدل src/lib/supabase)، فلا Supabase ولا شبكة.
@@ -833,11 +829,19 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/route-lifecycle.spec.ts --project=chromium --project=webkit
 
-      # اختبارات وحدة سجل Keep-Alive (التسجيل مرة واحدة وعدّاد المراجع)، وحارس
-      # ثابت لترتيب خطافات App (لا خطاف بعد شرط عودة مبكر، ولا خطاف داخل callback).
-      - name: Run the page keep-alive unit tests
+      # عرض المنشورات ووسائطها: المكوّنات الحقيقية (FeedPostCard لنص وصورة
+      # وفيديو، وReelSlide للريلز) تُركَّب وتُعاد بعد التنقل — هذا ما كان
+      # يختفي بعد Keep-Alive. بيانات ثابتة في harness الاختبار، بلا شبكة.
+      - name: Run the post rendering browser tests
         working-directory: artifacts/aani-social
-        run: pnpm exec tsx --test ./src/lib/pageKeepAlive.test.ts ./src/lib/appHookOrder.test.ts
+        run: pnpm exec playwright test tests/browser/post-rendering.spec.ts --project=chromium --project=webkit
+
+      # حارس ثابت لترتيب خطافات App (لا خطاف بعد شرط عودة مبكر، ولا خطاف
+      # داخل callback)، ولعرض المنشورات ووسائطها بعد إرجاع التركيب العادي:
+      # لا Keep-Alive ولا إيقاف بحسب جذر صفحة، والصورة لا تُخفى عند فشل التوقيع.
+      - name: Run the App hook order and post media rendering unit tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec tsx --test ./src/lib/appHookOrder.test.ts ./src/lib/postMediaRendering.test.ts
 
   account-phone-alias-sql:
     name: Account phone alias SQL
@@ -2168,11 +2172,11 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_guard_prerequisite.test.sql
 
 
-  # نطاق وسائط الصفحة (Keep-Alive): إخفاء صفحة لا يوقف وسائط الصفحة الظاهرة ولا
-  # الريلز؛ الإيقاف محلي للصفحة، والصور لا تُخفى إن كان رابطها مطلقاً. اختبار
-  # مصدر ثابت، بلا متصفح.
-  feed-media-scope-unit:
-    name: Feed media scope unit tests
+  # عرض المنشورات ووسائطها بعد إرجاع التركيب العادي: لا Keep-Alive ولا إيقاف
+  # بحسب جذر صفحة مخفية، والصورة لا تُخفى إن فشل توقيعها، وفيديو المنشور يوقف
+  # نفسه عند خروجه من العرض. اختبار مصدر ثابت، بلا متصفح.
+  post-media-rendering-unit:
+    name: Post media rendering unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -2194,6 +2198,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run the feed media scope unit tests
+      - name: Run the post media rendering unit tests
         working-directory: artifacts/aani-social
-        run: pnpm exec tsx --test ./src/lib/feedMediaScope.test.ts
+        run: pnpm exec tsx --test ./src/lib/postMediaRendering.test.ts

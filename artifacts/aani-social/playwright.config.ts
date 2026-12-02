@@ -14,7 +14,9 @@ export default defineConfig({
   },
   webServer: {
     command: 'pnpm exec vite --config vite.test.config.ts',
-    url: 'http://127.0.0.1:4179/keepalive-test.html',
+    // صفحة harness التشغيل هي التي تُخدم أولاً: كانت keepalive-test.html
+    // (وحدة Keep-Alive التي لم تعد في التطبيق) فأُبدلت بصفحة تشغيل App الحقيقي.
+    url: 'http://127.0.0.1:4179/app-runtime-test.html',
     reuseExistingServer: false,
     strictPort: true,
     timeout: 120_000,

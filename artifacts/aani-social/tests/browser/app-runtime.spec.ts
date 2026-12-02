@@ -357,25 +357,3 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     expect(hookErrors(pageErrors)).toEqual([]);
   });
 });
-
-test.describe('فشل صفحة واحدة لا يُسقط التطبيق', () => {
-  test('الصفحة المنهارة تُعرض ببديلها، والصفحة السليمة تعمل', async ({ page }) => {
-    await page.goto('/page-error-test.html', { waitUntil: 'domcontentloaded' });
-
-    await page.locator('#go-healthy').click();
-    await expect(page.locator('section[data-keepalive-page="probe-healthy"][data-keepalive-active="true"]'))
-      .toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText('صفحة سليمة')).toBeVisible();
-
-    await page.locator('#go-crash').click();
-    await expect(page.locator('section[data-keepalive-page="probe-crash"] [data-keepalive-error="true"]'))
-      .toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText('Something went wrong')).toHaveCount(0);
-
-    await page.locator('#go-healthy').click();
-    await expect(page.locator('section[data-keepalive-page="probe-healthy"][data-keepalive-active="true"]'))
-      .toBeVisible();
-    await expect(page.locator('section[data-keepalive-page="probe-crash"]'))
-      .toHaveAttribute('data-keepalive-active', 'false');
-  });
-});
