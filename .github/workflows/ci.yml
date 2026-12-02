@@ -2106,7 +2106,7 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_inbox_nearby_guard.test.sql
 
 
-  # متطلب حارس التعطيل (20271214000000): يُبنى مخطط مصغّر (أدوار Supabase،
+  # متطلب حارس التعطيل (20271212500000): يُبنى مخطط مصغّر (أدوار Supabase،
   # auth.uid، جدول التعطيل ودالته)، ثم يُطبَّق الترحيل مرتين، ثم يُشغَّل الاختبار:
   # العقد (definer/stable/void/search_path)، سحب الصلاحيات من PUBLIC وanon
   # وauthenticated، عدم حجب مهام النظام بلا هوية، رفض الحساب المعطّل بـ42501،
@@ -2152,10 +2152,10 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_suspension_guard_prerequisite_schema.sql
 
       - name: Apply the guard prerequisite migration
-        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271214000000_aani_suspension_guard_prerequisite.sql
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271212500000_aani_suspension_guard_prerequisite.sql
 
       - name: Re-apply the guard prerequisite migration (idempotency)
-        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271214000000_aani_suspension_guard_prerequisite.sql
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271212500000_aani_suspension_guard_prerequisite.sql
 
       - name: Assert the guard contract, privileges and both account states
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_guard_prerequisite.test.sql
