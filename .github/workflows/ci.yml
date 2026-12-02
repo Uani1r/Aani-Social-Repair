@@ -826,6 +826,13 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/messages-conversation.spec.ts --project=chromium --project=webkit
 
+      # دورة حياة المسارات بعد إرجاع التركيب العادي: الصفحة تُفك عند مغادرتها
+      # وتُركَّب من جديد عند العودة، ولا قسم Keep-Alive مخفي يبقى في DOM التطبيق،
+      # ولا وسائط تبقى موقوفة في الصفحة الظاهرة. العميل بديل في الذاكرة.
+      - name: Run the route lifecycle browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/route-lifecycle.spec.ts --project=chromium --project=webkit
+
       # اختبارات وحدة سجل Keep-Alive (التسجيل مرة واحدة وعدّاد المراجع)، وحارس
       # ثابت لترتيب خطافات App (لا خطاف بعد شرط عودة مبكر، ولا خطاف داخل callback).
       - name: Run the page keep-alive unit tests
