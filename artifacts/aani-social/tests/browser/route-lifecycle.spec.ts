@@ -50,12 +50,15 @@ async function navigate(page: Page, path: string): Promise<void> {
 /**
  * الصفحة الحالية مركّبة: <main> واحد فقط، وفيه نص فعلي، ولا قسم Keep-Alive
  * مخفي في DOM التطبيق. تُعيد هوية العنصر الأول داخل <main> لمقارنة التركيب.
+ *
+ * `main.main-content` لا يُشترط أن يكون مرئياً: شاشة الريلز حاوية ثابتة
+ * (`position: fixed`) خارج التدفق، فتبقى <main> بلا ارتفاع هناك. الصفحة مركّبة
+ * ومحتواها في DOM، والدليل وجودها ونصّها (textContent) لا صندوقها.
  */
 async function expectPageMounted(page: Page): Promise<void> {
   await expect(page.locator(APP_CONTENT)).toHaveCount(1);
-  await expect(page.locator(APP_CONTENT)).toBeVisible({ timeout: 30_000 });
   await expect.poll(
-    async () => (await page.locator(APP_CONTENT).innerText()).trim().length,
+    async () => page.locator(APP_CONTENT).evaluate(element => (element.textContent ?? '').trim().length),
     { timeout: 30_000 },
   ).toBeGreaterThan(0);
   // Keep-Alive غائب: لا صفحة سابقة مخفية باقية في DOM.

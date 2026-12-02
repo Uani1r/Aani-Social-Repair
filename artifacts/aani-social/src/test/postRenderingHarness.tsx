@@ -101,7 +101,7 @@ const noopWithId = (_postId: string) => undefined;
 
 function FeedRendering() {
   return (
-    <div data-testid="feed-rendering" dir="rtl" className="mx-auto w-full max-w-lg space-y-3 p-3">
+    <div data-testid="feed-rendering" dir="rtl" className="mx-auto w-full max-w-lg space-y-3 p-3 pt-16">
       {[TEXT_POST, IMAGE_POST, VIDEO_POST].map(item => (
         <FeedPostCard
           key={item.id}
@@ -139,9 +139,15 @@ function OtherRendering() {
   );
 }
 
+// شريط تنقّل عائم فوق كل الشاشات: شاشة الريلز حاوية `fixed` (كما في التطبيق)،
+// فالشريط فوقها (z-index أعلى) ليبقى قابلاً للنقر بعد التنقل.
 function Nav() {
   return (
-    <nav id="rendering-nav" dir="rtl">
+    <nav
+      id="rendering-nav"
+      dir="rtl"
+      className="fixed right-0 top-0 z-[9999] flex gap-2 bg-zinc-900 p-2 text-sm text-white"
+    >
       <Link href="/rendering/feed">الرئيسية</Link>
       <Link href="/rendering/reels">الريلز</Link>
       <Link href="/rendering/other">صفحة أخرى</Link>

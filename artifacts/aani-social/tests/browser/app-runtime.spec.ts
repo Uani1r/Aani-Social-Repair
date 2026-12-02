@@ -98,11 +98,18 @@ async function waitForFeed(page: Page): Promise<void> {
   }
 }
 
-/** صفحة داخلية أخرى (بحث/ملف/رسائل/ريلز) مركّبة: محتوى <main> غير فارغ. */
+/**
+ * صفحة داخلية أخرى (بحث/ملف/رسائل/ريلز) مركّبة: محتوى <main> غير فارغ.
+ *
+ * `main.main-content` نفسه لا يُشترط أن يكون مرئياً: الريلز حاوية ثابتة
+ * (`position: fixed`) خارج التدفق، فيبقى ارتفاع <main> صفراً هناك — الصفحة
+ * مركّبة ومحتواها معروض، والصندوق صفر ليس دليل إخفاء. الدليل هنا هو وجود
+ * <main> واحد ونص صفحاته (textContent) غير فارغ.
+ */
 async function waitForPageContent(page: Page): Promise<void> {
-  await expect(page.locator(APP_CONTENT)).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(APP_CONTENT)).toHaveCount(1);
   await expect.poll(
-    async () => (await page.locator(APP_CONTENT).innerText()).trim().length,
+    async () => page.locator(APP_CONTENT).evaluate(element => (element.textContent ?? '').trim().length),
     { timeout: 30_000 },
   ).toBeGreaterThan(0);
 }
