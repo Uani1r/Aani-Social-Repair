@@ -158,14 +158,17 @@ $$;
 do $$
 declare
   v_calls integer;
-  v_viewer uuid;
 begin
-  select count(*), min(calls.viewer) into v_calls, v_viewer
+  select count(*) into v_calls
   from public.aani_test_media_calls as calls;
   if v_calls <> 5 then
     raise exception 'ASSERT: the gate must delegate exactly once per object (got %)', v_calls;
   end if;
-  if v_viewer is distinct from '00000000-0000-4000-8000-000000000001'::uuid then
+  if exists (
+    select 1
+    from public.aani_test_media_calls as calls
+    where calls.viewer is distinct from '00000000-0000-4000-8000-000000000001'::uuid
+  ) then
     raise exception 'ASSERT: the decision must be consulted for the session user';
   end if;
 end
