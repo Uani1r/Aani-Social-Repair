@@ -28,6 +28,16 @@ const OTHER_PAGE = '[data-testid="other-rendering"]';
 const NAV = '#rendering-nav';
 const TEXT_POST = 'منشور نصي: النص يظهر بعد التنقل';
 
+/*
+ * فقرة النص الظاهرة وحدها.
+ *
+ * ExpandablePostText يرسم النص مرتين: فقرة ظاهرة، وفقرة قياس مخفية
+ * `aria-hidden="true"` (لقياس عدد الأسطر). `getByText` وحده يطابق الاثنتين،
+ * فيرفض Playwright المحدد لعدم تفرّده. المحدد هنا يستثني نسخة القياس، ولا
+ * يغيّر سلوك المكوّن.
+ */
+const VISIBLE_POST_TEXT = `${FEED_PAGE} p:not([aria-hidden="true"])`;
+
 /** أخطاء JavaScript غير الملتقطة: تُجمع كما هي ولا تُرشَّح. */
 function collectPageErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -48,8 +58,10 @@ async function openRendering(page: Page, path = '/rendering/feed'): Promise<void
 /** الصورة والفيديو مركّبان فعلاً: عنصر واحد على الأقلّ من كلٍّ داخل البطاقات. */
 async function expectFeedMediaRendered(page: Page): Promise<void> {
   await expect(page.locator(FEED_PAGE)).toBeVisible({ timeout: 30_000 });
-  // المنشور النصي: نصه ظاهر (لا بطاقة فارغة).
-  await expect(page.getByText(TEXT_POST)).toBeVisible({ timeout: 30_000 });
+  // المنشور النصي: فقرته الظاهرة تحمل النص (لا نسخة القياس المخفية، ولا بطاقة فارغة).
+  await expect(
+    page.locator(VISIBLE_POST_TEXT, { hasText: TEXT_POST }).first(),
+  ).toBeVisible({ timeout: 30_000 });
   // الصورة والفيديو: عنصران حقيقيان في DOM. العدد يُقاس بعد التركيب، لأن
   // الصورة تُطلب بعد التوقيع (يُعاد التوقيع محلياً في الـharness).
   await expect.poll(
