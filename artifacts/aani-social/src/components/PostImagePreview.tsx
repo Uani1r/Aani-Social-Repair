@@ -18,7 +18,10 @@ export default function PostImagePreview({ src, alt, className }: {
 }) {
   // توقيع داخلي: بعض المستدعين يمرّرون رابطاً مخزّناً كما هو (شبكة المحفوظات،
   // المشاركات)، وعند تفعيل التوقيع الإلزامي لا يجوز طلب الرابط العام.
-  const resolvedSrc = useMediaUrl(src);
+  // إن فشل التوقيع (null) نُبقي على الرابط المطلق الذي أرسله المستدعي فقط — وهو
+  // رابط موقّع أو رابط ImageKit جاهز — بدل إخفاء الصورة، ولا نبني رابطاً عاماً.
+  const absoluteSrc = /^https?:\/\//i.test(src) ? src : null;
+  const resolvedSrc = useMediaUrl(src) ?? absoluteSrc;
   const [isOpen, setIsOpen] = useState(false);
   const [scale, setScale] = useState(1);
   const holdTimerRef = useRef<number | null>(null);

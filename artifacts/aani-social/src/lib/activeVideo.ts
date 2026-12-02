@@ -166,3 +166,57 @@ export function playExclusive(id: string | undefined, element: HTMLVideoElement)
     }
   });
 }
+
+
+/**
+ * إيقاف محلي لوسائط جذر صفحة واحدة فقط (Keep-Alive).
+ *
+ * لا يمسّ حالة التعليق العامة (`suspensionReasons`)، فلا تتوقف وسائط الصفحة
+ * الظاهرة عند إخفاء صفحة أخرى. يوقف عناصر الوسائط داخل الجذر وحده، ويحرّر
+ * تسجيل الفيديو النشط إن كان من تلك الصفحة كي تستطيع الصفحة الظاهرة تشغيل فيديو.
+ */
+export function pauseMediaWithin(root: Element | null): void {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+
+  // الفيديو النشط إن كان داخل هذا الجذر وحده: يُحرَّر ويُوقف مرة واحدة.
+  let ownedActive: HTMLMediaElement | null = null;
+  if (active && typeof root.contains === 'function' && root.contains(active.element)) {
+    ownedActive = active.element;
+    releaseActiveVideo(active.id);
+    try { ownedActive.pause(); } catch { /* detached media can reject */ }
+  }
+
+  root.querySelectorAll<HTMLMediaElement>('video, audio, [data-aani-background-media]').forEach(media => {
+    // الفيديو النشط أُوقف أعلاه مرة واحدة، فلا يُوقف مرتين.
+    if (media === ownedActive) return;
+    try { media.pause(); } catch { /* detached media can reject */ }
+  });
+}
+
+/**
+ * العثور على جذر صفحة Keep-Alive عبر معرّفها كما يضعه App.tsx (`data-keepalive-page`).
+ * القيم الفعلية معرّفات لا مسارات: `feed` و`reels` (لا `/feed` ولا `/reels`).
+ * يُعاد null إن غاب الجذر، فلا يُوقف شيء.
+ */
+export function resolveKeepAliveRoot(
+  pagePath: string,
+  root: Document | null,
+): Element | null {
+  if (!root || !pagePath || typeof root.querySelector !== 'function') return null;
+  try {
+    return root.querySelector(`section[data-keepalive-page="${pagePath}"]`);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * إيقاف وسائط صفحة معيّنة عبر معرّف Keep-Alive، بلا تعليق عام.
+ * الصفحة الظاهرة تبقى قادرة على التشغيل؛ المخفية فقط تتوقف.
+ */
+export function pauseMediaInPage(
+  pagePath: string,
+  root: Document | null = typeof document === 'undefined' ? null : document,
+): void {
+  pauseMediaWithin(resolveKeepAliveRoot(pagePath, root));
+}

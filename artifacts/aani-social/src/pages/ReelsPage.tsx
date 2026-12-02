@@ -10,7 +10,7 @@ import { getPostCoverUrl, getPostDestination } from '@/lib/types';
 import { preloadImage, releaseVideoPreloadCandidate, setVideoPreloadCandidate } from '@/lib/mediaPreload';
 import { startReelsViewingSession } from '@/lib/reelsViewingSession';
 import { usePageKeepAlive } from '@/lib/pageKeepAlive';
-import { suspendBackgroundMedia, resumeBackgroundMedia } from '@/lib/activeVideo';
+import { pauseMediaInPage } from '@/lib/activeVideo';
 
 const savedReelsScrollPositions = new Map<string, number>();
 
@@ -57,10 +57,11 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
     onPause: () => {
       const container = scrollRef.current;
       if (container) saveReelsScrollPosition(userId, container.scrollTop);
-      suspendBackgroundMedia('reels-page-hidden');
+      // إيقاف محلي لوسائط الريلز وحدها: إخفاء الريلز لا يوقف وسائط الرئيسية الظاهرة.
+      pauseMediaInPage('reels');
     },
     onResume: () => {
-      resumeBackgroundMedia('reels-page-hidden');
+      // لا شيء: كل شريحة تستأنف بنفسها عند عودتها إلى العرض.
     },
   });
 
