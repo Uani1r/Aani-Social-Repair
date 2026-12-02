@@ -2201,3 +2201,61 @@ jobs:
       - name: Run the post media rendering unit tests
         working-directory: artifacts/aani-social
         run: pnpm exec tsx --test ./src/lib/postMediaRendering.test.ts
+
+
+
+  # دالة صاحب الجلسة (20271214000000) — سبب فشل رفع المنشورات والصور والفيديوهات
+  # في الإنتاج (503 من مسار ImageKit): يُبنى مخطط مصغّر (أدوار Supabase،
+  # auth.uid، جدول التعطيل ودالة الحالة الموجودة)، ثم يُطبَّق الترحيل الجديد
+  # مرتين (إعادة التطبيق)، ثم يُشغَّل الاختبار: العقد (boolean/definer/stable/
+  # search_path)، الصلاحيات (authenticated وحده، ولا anon ولا PUBLIC)، Boolean
+  # صريح لصاحب الجلسة وحده (غير موقوف false، موقوف true، منتهٍ false، وحساب
+  # آخر لا يؤثر)، ورفض استدعاء مجهول الهوية بـ42501. لا Supabase ولا شبكة.
+  aani-current-account-suspended-sql:
+    name: Current account suspension function SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_current_account_suspended_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_current_account_suspended_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_current_account_suspended_schema.sql
+
+      - name: Apply the current account suspension migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271214000000_aani_current_account_suspended_restore.sql
+
+      - name: Re-apply the current account suspension migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271214000000_aani_current_account_suspended_restore.sql
+
+      - name: Assert the contract, privileges and both account states
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_current_account_suspended.test.sql
