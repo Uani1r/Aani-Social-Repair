@@ -75,7 +75,7 @@ export default function FeedPage({
       if (!loadingRef.current && !hasOpenFeedDialog()) {
         saveFeedScrollPosition(userId, getPageScrollTop());
       }
-      pauseMediaInPage('/feed');
+      pauseMediaInPage('feed');
     },
     onResume: () => {
       // لا شيء: كل مكوّن وسائط يستأنف بنفسه عند عودته إلى العرض (IntersectionObserver).

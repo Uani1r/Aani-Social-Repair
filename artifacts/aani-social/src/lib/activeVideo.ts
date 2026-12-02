@@ -191,16 +191,29 @@ export function pauseMediaWithin(root: Element | null): void {
 }
 
 /**
- * إيقاف وسائط صفحة معيّنة عبر مسارها في شجرة Keep-Alive، بلا تعليق عام.
+ * العثور على جذر صفحة Keep-Alive عبر معرّفها كما يضعه App.tsx (`data-keepalive-page`).
+ * القيم الفعلية معرّفات لا مسارات: `feed` و`reels` (لا `/feed` ولا `/reels`).
+ * يُعاد null إن غاب الجذر، فلا يُوقف شيء.
+ */
+export function resolveKeepAliveRoot(
+  pagePath: string,
+  root: Document | null,
+): Element | null {
+  if (!root || !pagePath || typeof root.querySelector !== 'function') return null;
+  try {
+    return root.querySelector(`section[data-keepalive-page="${pagePath}"]`);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * إيقاف وسائط صفحة معيّنة عبر معرّف Keep-Alive، بلا تعليق عام.
  * الصفحة الظاهرة تبقى قادرة على التشغيل؛ المخفية فقط تتوقف.
  */
-export function pauseMediaInPage(pagePath: string): void {
-  if (typeof document === 'undefined' || !pagePath) return;
-  let root: Element | null = null;
-  try {
-    root = document.querySelector(`section[data-keepalive-page="${pagePath}"]`);
-  } catch {
-    root = null;
-  }
-  pauseMediaWithin(root);
+export function pauseMediaInPage(
+  pagePath: string,
+  root: Document | null = typeof document === 'undefined' ? null : document,
+): void {
+  pauseMediaWithin(resolveKeepAliveRoot(pagePath, root));
 }

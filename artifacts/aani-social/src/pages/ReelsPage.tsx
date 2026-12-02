@@ -58,7 +58,7 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
       const container = scrollRef.current;
       if (container) saveReelsScrollPosition(userId, container.scrollTop);
       // إيقاف محلي لوسائط الريلز وحدها: إخفاء الريلز لا يوقف وسائط الرئيسية الظاهرة.
-      pauseMediaInPage('/reels');
+      pauseMediaInPage('reels');
     },
     onResume: () => {
       // لا شيء: كل شريحة تستأنف بنفسها عند عودتها إلى العرض.
