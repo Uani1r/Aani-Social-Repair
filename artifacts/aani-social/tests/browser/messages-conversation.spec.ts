@@ -155,10 +155,11 @@ test.describe('رسائل: فتح المحادثة وعدم الانهيار', (
 });
 
 /*
- * فتح المحادثة عبر المسار الديناميكي في التطبيق الكامل (KeepAliveRoute بعد #168).
+ * فتح المحادثة عبر المسار الديناميكي في التطبيق الكامل.
  * يُعاد كتابة /messages/:userId بواسطة vite.test.config إلى app-runtime-test.html
- * التي تُركِّب App الحقيقي (البوابة → Shell → KeepAliveRoute → MessagesPage).
- * هذا يختبر توافق المسار الديناميكي مع KeepAliveRoute وعدم ظهور ErrorBoundary.
+ * التي تُركِّب App الحقيقي (البوابة → Shell → Route → MessagesPage).
+ * أُعيد التركيب العادي للمسارات: لا KeepAliveRoute ولا أقسام data-keepalive-*،
+ * والانتظار هنا على محتوى المحادثة نفسه وعدم ظهور ErrorBoundary.
  */
 test.describe('رسائل: المسار الديناميكي والتشخيص في التطبيق الكامل', () => {
   const captured = (page: any) => (page as any).__captured ?? [];
@@ -167,9 +168,8 @@ test.describe('رسائل: المسار الديناميكي والتشخيص ف
 
   async function openAppConversation(page: any, id = 'alice') {
     await page.goto(`/messages/${id}?auth=user&aaniDiagnostic`, { waitUntil: 'domcontentloaded' });
-    // انتظر قسم Keep-Alive الخاص بهذه المحادثة ليصبح نشطاً ومرئياً.
-    await expect(page.locator(`section[data-keepalive-page="/messages/${id}"][data-keepalive-active="true"]`))
-      .toBeVisible({ timeout: 30_000 });
+    // انتظر محتوى المحادثة نفسه: المسار الديناميكي يُركِّب MessagesPage بمعرّفه.
+    await expect(page.getByText('أرسل أول رسالة لبدء المحادثة.')).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(800);
   }
 

@@ -1,7 +1,7 @@
 /*
  * Test-only harness that runs the real App.
  *
- * It mounts App (session gate → Shell → KeepAliveRoute → pages) exactly as
+ * It mounts App (session gate → Shell → pages) exactly as
  * main.tsx does, inside the real ErrorBoundary and ThemeProvider. The Supabase
  * client is the in-memory fake from appRuntimeClient.ts (selected by
  * supabaseStub when app-runtime-test.html sets window.__aaniTestAuth), so no

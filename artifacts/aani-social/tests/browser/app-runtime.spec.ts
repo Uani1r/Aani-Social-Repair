@@ -16,8 +16,11 @@ import { expect, test, type Page } from '@playwright/test';
 // Supabase، ولا شبكة، ولا سر، ولا بيانات إنتاج.
 // ============================================================================
 
-const FEED_ACTIVE = 'section[data-keepalive-page="feed"][data-keepalive-active="true"]';
-const ACTIVE_SECTIONS = 'section[data-keepalive-active="true"]';
+// بعد إرجاع التركيب العادي (Switch/Route بلا Keep-Alive) لا توجد أقسام
+// data-keepalive-* في التطبيق: الصفحة تُفك عند مغادرتها وتُركّب عند العودة،
+// والدليل على التركيب هو محتوى <main> نفسه والحالة الفارغة الموحدة.
+const APP_CONTENT = 'main.main-content';
+const EMPTY_STATE = '[role="status"]';
 const BOTTOM_NAV = 'nav.mobile-nav';
 
 /** أخطاء الصفحة غير الملتقطة (pageerror) — لا تُخفى ولا تُرشَّح إلا بنص صريح. */
@@ -42,60 +45,22 @@ function updateLoopErrors(consoleErrors: string[]): string[] {
 }
 
 /**
- * لقطة DOM وCSS لقسم Keep-Alive عند فشل الرؤية: أي صندوق فعلي له ولمحتواه،
- * وأي خصائص تجعله مخفياً (display/visibility/position/ارتفاع)، ومعها المسار
- * الحالي وحالة شريط التبويبات وكل الأقسام المركّبة ونص الحاجز إن ظهر.
+ * لقطة DOM عند فشل التركيب: المسار الحالي، وجود <main> ونصه، وجود شريط
+ * التبويبات، ونص أي عنصر alert.
  *
  * الغرض تشخيصي فقط: تُطبع في سجل CI وتُرفق برسالة الفشل، ولا تُستخدم لإخفاء
- * الفشل أو تخفيف الشرط. سبب إضافة المسار والشريط: فشل WebKit مرة بمهلة رؤية
- * بلا سبب ظاهر، والفرق بين «لم يحدث تنقّل» و«الشريط اختفى» يظهر من هنا وحده.
+ * الفشل أو تخفيف الشرط.
  */
-async function keepAliveSectionDiagnostics(page: Page, pageId: string) {
-  return page.evaluate(id => {
-    type Box = { top: number; bottom: number; left: number; right: number; width: number; height: number };
-    const boxOf = (element: Element | null): Box | null => {
-      if (!element) return null;
-      const rect = element.getBoundingClientRect();
-      return {
-        top: rect.top,
-        bottom: rect.bottom,
-        left: rect.left,
-        right: rect.right,
-        width: rect.width,
-        height: rect.height,
-      };
-    };
-    const section = document.querySelector(`section[data-keepalive-page="${id}"]`);
-    const style = section ? getComputedStyle(section) : null;
-    const child = section ? (section.firstElementChild as HTMLElement | null) : null;
-    const childStyle = child ? getComputedStyle(child) : null;
-    const nav = document.querySelector('nav.mobile-nav');
-    return {
-      url: `${window.location.pathname}${window.location.search}`,
-      found: Boolean(section),
-      active: section ? section.getAttribute('data-keepalive-active') : null,
-      ariaHidden: section ? section.getAttribute('aria-hidden') : null,
-      display: style ? style.display : null,
-      visibility: style ? style.visibility : null,
-      position: style ? style.position : null,
-      opacity: style ? style.opacity : null,
-      minHeight: style ? style.minHeight : null,
-      width: boxOf(section)?.width ?? null,
-      height: boxOf(section)?.height ?? null,
-      childClass: child ? String(child.className) : null,
-      childDisplay: childStyle ? childStyle.display : null,
-      childPosition: childStyle ? childStyle.position : null,
-      childBox: boxOf(child),
-      navBox: boxOf(nav),
-      bodyClass: document.body.className,
-      sections: Array.from(document.querySelectorAll('section[data-keepalive-page]')).map(element => ({
-        page: element.getAttribute('data-keepalive-page'),
-        active: element.getAttribute('data-keepalive-active'),
-        error: Boolean(element.querySelector('[data-keepalive-error]')),
-      })),
-      rootText: (document.getElementById('root')?.textContent ?? '').slice(0, 300),
-    };
-  }, pageId);
+async function appRuntimeDiagnostics(page: Page) {
+  return page.evaluate(() => ({
+    url: `${window.location.pathname}${window.location.search}`,
+    mainFound: Boolean(document.querySelector('main.main-content')),
+    mainText: (document.querySelector('main.main-content')?.textContent ?? '').slice(0, 400),
+    navFound: Boolean(document.querySelector('nav.mobile-nav')),
+    alerts: Array.from(document.querySelectorAll('[role="alert"]')).map(alert =>
+      (alert.textContent ?? '').slice(0, 200)),
+    rootText: (document.getElementById('root')?.textContent ?? '').slice(0, 300),
+  }));
 }
 
 async function openHarness(page: Page, routePath = '/', search = ''): Promise<void> {
@@ -116,24 +81,37 @@ async function navigate(page: Page, path: string): Promise<void> {
   }, path);
 }
 
+/**
+ * الصفحة الداخلية مركّبة: <main> موجود وفيه حالة فارغة معروضة. الرئيسية بلا
+ * منشورات في العميل الوهمي (بقية الجداول قائمة فارغة)، فالحالة الفارغة الموحدة
+ * دليل تركيب الصفحة لا دليل خطأ.
+ */
 async function waitForFeed(page: Page): Promise<void> {
-  const feed = page.locator(FEED_ACTIVE);
   try {
-    await expect(feed).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(APP_CONTENT)).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(EMPTY_STATE).first()).toBeVisible({ timeout: 30_000 });
   } catch (error) {
-    // تشخيص عند الفشل: أي بوابة ظهرت وأي قسم نشط (يُطبع في سجل CI).
-    const snapshot = await page.evaluate(() => ({
-      url: `${window.location.pathname}${window.location.search}`,
-      rootText: (document.getElementById('root')?.textContent ?? '').slice(0, 500),
-      sections: Array.from(document.querySelectorAll('section[data-keepalive-page]')).map(section => ({
-        page: section.getAttribute('data-keepalive-page'),
-        active: section.getAttribute('data-keepalive-active'),
-        failed: Boolean(section.querySelector('[data-keepalive-error]')),
-      })),
-    }));
+    // تشخيص عند الفشل: أي بوابة ظهرت وما نص <main> (يُطبع في سجل CI).
+    const snapshot = await appRuntimeDiagnostics(page);
     console.log('APP RUNTIME DIAGNOSTIC', JSON.stringify(snapshot));
     throw error;
   }
+}
+
+/**
+ * صفحة داخلية أخرى (بحث/ملف/رسائل/ريلز) مركّبة: محتوى <main> غير فارغ.
+ *
+ * `main.main-content` نفسه لا يُشترط أن يكون مرئياً: الريلز حاوية ثابتة
+ * (`position: fixed`) خارج التدفق، فيبقى ارتفاع <main> صفراً هناك — الصفحة
+ * مركّبة ومحتواها معروض، والصندوق صفر ليس دليل إخفاء. الدليل هنا هو وجود
+ * <main> واحد ونص صفحاته (textContent) غير فارغ.
+ */
+async function waitForPageContent(page: Page): Promise<void> {
+  await expect(page.locator(APP_CONTENT)).toHaveCount(1);
+  await expect.poll(
+    async () => page.locator(APP_CONTENT).evaluate(element => (element.textContent ?? '').trim().length),
+    { timeout: 30_000 },
+  ).toBeGreaterThan(0);
 }
 
 /** نص الحاجز العام: ظهوره يعني أن خطأً وصل إلى أعلى الشجرة. */
@@ -159,7 +137,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     await expect(page.locator('.loading-screen')).toHaveCount(0, { timeout: 30_000 });
     await expectNoGlobalCrash(page);
     await expect(page.locator(BOTTOM_NAV)).toHaveCount(0);
-    await expect(page.locator('section[data-keepalive-page]')).toHaveCount(0);
+    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
     expect(hookErrors(pageErrors)).toEqual([]);
   });
 
@@ -170,23 +148,17 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
     await waitForFeed(page);
     await expect(page.locator(BOTTOM_NAV)).toBeVisible();
-    await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
     await expectNoGlobalCrash(page);
     expect(hookErrors(pageErrors)).toEqual([]);
     // حلقة تحديث الحالة (مثل lastParams) تظهر هنا صريحة، لا تُخفى.
     expect(updateLoopErrors(consoleErrors)).toEqual([]);
   });
 
-  test('ريلز ثم العودة للخلاصة: قسم واحد نشط ونفس عقدة الصفحة', async ({ page }) => {
+  test('ريلز ثم العودة للخلاصة: الشاشتان تُركَّبان وتعملان بعد التنقل', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
     const consoleErrors = collectConsoleErrors(page);
     await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
-
-    await page.evaluate(() => {
-      (window as unknown as { __feedNode?: Element | null }).__feedNode =
-        document.querySelector('section[data-keepalive-page="feed"]');
-    });
 
     // شريط التبويبات يختفي تلقائياً عند التمرير للأسفل (سلوك مقصود)، ويُعاد
     // بالتمرير إلى أعلى الصفحة. الاختبار ينقر كما ينقر المستخدم: يُعاد الشريط
@@ -248,22 +220,10 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     // النقر يجب أن ينقل المسار فعلاً: فشل النقر يُشخَّص هنا لا في مهلة الرؤية.
     await expect.poll(() => new URL(page.url()).pathname, { timeout: 30_000 }).toBe('/reels');
 
-    const reelsActive = page.locator('section[data-keepalive-page="reels"][data-keepalive-active="true"]');
-    try {
-      // الشرط يبقى كما هو: القسم النشط يجب أن يكون مرئياً فعلاً لا فقط نشطاً.
-      await expect(reelsActive).toBeVisible({ timeout: 30_000 });
-    } catch (error) {
-      // التشخيص يُطبع في السجل ويُرفق برسالة الفشل: الرسالة وحدها هي ما يظهر
-      // في ملخص المهمة، فيصل التشخيص كاملاً بلا قراءة سجل بعيد.
-      const snapshot = await keepAliveSectionDiagnostics(page, 'reels');
-      console.log('REELS DIAGNOSTIC', JSON.stringify(snapshot));
-      throw new Error(
-        `REELS DIAGNOSTIC ${JSON.stringify(snapshot)}\n${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-    await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
-    await expect(page.locator('section[data-keepalive-page="feed"]'))
-      .toHaveAttribute('data-keepalive-active', 'false');
+    // الريلز بلا منشورات في العميل الوهمي: الحالة الفارغة دليل تركيب الشاشة،
+    // فكل مسار يُركَّب عند دخوله بعد إرجاع التركيب العادي.
+    await waitForPageContent(page);
+    await expect(page.locator(EMPTY_STATE).first()).toBeVisible({ timeout: 30_000 });
 
     // العودة عبر شريط التبويبات: يجب أن يبقى ظاهراً وقابلاً للنقر على تبويب
     // الريلز، وإلا لم يبق للمستخدم طريق للخروج من الريلز. النقر هنا بلا force،
@@ -276,52 +236,41 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     await expect.poll(() => new URL(page.url()).pathname, { timeout: 30_000 }).toBe('/feed');
     await waitForFeed(page);
 
-    const sameNode = await page.evaluate(() => {
-      const feed = document.querySelector('section[data-keepalive-page="feed"]');
-      return (window as unknown as { __feedNode?: Element | null }).__feedNode === feed;
-    });
-    expect(sameNode).toBe(true);
     await expectNoGlobalCrash(page);
     expect(hookErrors(pageErrors)).toEqual([]);
     expect(updateLoopErrors(consoleErrors)).toEqual([]);
   });
 
-  test('البحث والملف الشخصي ثم الخلاصة: صفحة واحدة نشطة في كل خطوة', async ({ page }) => {
+  test('البحث والملف الشخصي ثم الخلاصة: كل شاشة تُركَّب عند دخولها', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
     await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
 
     await navigate(page, '/search');
-    await expect(page.locator('section[data-keepalive-page="search"][data-keepalive-active="true"]'))
-      .toBeVisible({ timeout: 30_000 });
-    await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
+    await waitForPageContent(page);
+    expect(new URL(page.url()).pathname).toBe('/search');
 
     await navigate(page, '/profile');
-    await expect(page.locator('section[data-keepalive-page="profile"][data-keepalive-active="true"]'))
-      .toBeVisible({ timeout: 30_000 });
-    await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
+    await waitForPageContent(page);
+    expect(new URL(page.url()).pathname).toBe('/profile');
 
     await navigate(page, '/feed');
     await waitForFeed(page);
-    await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
     await expectNoGlobalCrash(page);
     expect(hookErrors(pageErrors)).toEqual([]);
   });
 
-  test('الرسائل ثم الخلاصة: قسمان فقط، والخلاصة تعود نشطة', async ({ page }) => {
+  test('الرسائل ثم الخلاصة: الشاشتان تُركَّبان بالتناوب', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
     await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
 
     await navigate(page, '/messages');
-    await expect(page.locator('section[data-keepalive-page="messages"][data-keepalive-active="true"]'))
-      .toBeVisible({ timeout: 30_000 });
-    await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
+    await waitForPageContent(page);
+    expect(new URL(page.url()).pathname).toBe('/messages');
 
     await navigate(page, '/feed');
     await waitForFeed(page);
-    await expect(page.locator('section[data-keepalive-page="messages"]'))
-      .toHaveAttribute('data-keepalive-active', 'false');
     await expectNoGlobalCrash(page);
     expect(hookErrors(pageErrors)).toEqual([]);
   });
@@ -346,34 +295,23 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     await page.locator('#test-sign-out').click();
 
     await expect(page.locator(BOTTOM_NAV)).toHaveCount(0, { timeout: 30_000 });
-    await expect(page.locator('section[data-keepalive-page]')).toHaveCount(0);
+    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
     await expect(page.locator('.loading-screen')).toHaveCount(0);
     await expectNoGlobalCrash(page);
     expect(hookErrors(pageErrors)).toEqual([]);
   });
 
-  test('تبديل الحساب دون إعادة تحميل: الصفحات تُركَّب من جديد', async ({ page }) => {
+  test('تبديل الحساب دون إعادة تحميل: القشرة والرئيسية تُركَّبان لحساب جديد', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
     await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
 
-    await page.evaluate(() => {
-      (window as unknown as { __feedNode?: Element | null }).__feedNode =
-        document.querySelector('section[data-keepalive-page="feed"]');
-    });
-
     await page.locator('#test-sign-in-b').click();
 
-    // القشرة تحمل key={user.id}، فتُفك شجرة الحساب الأول وتُركَّب شجرة الثاني.
-    await page.waitForFunction(() => {
-      const feed = document.querySelector('section[data-keepalive-page="feed"]');
-      const previous = (window as unknown as { __feedNode?: Element | null }).__feedNode;
-      return Boolean(feed) && feed !== previous
-        && feed?.getAttribute('data-keepalive-active') === 'true';
-    }, { timeout: 30_000 });
-
-    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
-    await expect(page.locator(ACTIVE_SECTIONS)).toHaveCount(1);
+    // القشرة تحمل key={user.id}، فتُفك شجرة الحساب الأول وتُركَّب شجرة الثاني،
+    // والرئيسية تُركَّب من جديد بمحتواها (لا حالة حساب سابق).
+    await expect(page.locator(BOTTOM_NAV)).toBeVisible({ timeout: 30_000 });
+    await waitForFeed(page);
     await expectNoGlobalCrash(page);
     expect(hookErrors(pageErrors)).toEqual([]);
   });
@@ -384,32 +322,29 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
     await expect(page.getByText(/تعذر تحميل ملفك الشخصي/)).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(BOTTOM_NAV)).toHaveCount(0);
-    await expect(page.locator('section[data-keepalive-page]')).toHaveCount(0);
+    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
     await expectNoGlobalCrash(page);
     expect(hookErrors(pageErrors)).toEqual([]);
   });
 
-  test('المسار الديناميكي يحتفظ بمعرّفه بعد مغادرته (لا params فارغة)', async ({ page }) => {
+  test('المسار الديناميكي يُركِّب صفحة معرّفه ثم يعود إلى الرئيسية', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
     const consoleErrors = collectConsoleErrors(page);
     await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
 
     await navigate(page, '/profile/target-user');
-    const targetPage = 'section[data-keepalive-page="/profile/target-user"]';
-    await expect(page.locator(`${targetPage}[data-keepalive-active="true"]`))
-      .toBeVisible({ timeout: 30_000 });
+    await waitForPageContent(page);
+    expect(new URL(page.url()).pathname).toBe('/profile/target-user');
 
-    // مغادرة المسار: الصفحة تبقى مركّبة بهويّتها، لا تُمرَّر إليها params فارغة.
+    // مغادرة المسار: الصفحة تُفك كما تُركّبت، والرئيسية تُركَّب من جديد.
     await navigate(page, '/feed');
     await waitForFeed(page);
-    await expect(page.locator(targetPage)).toHaveAttribute('data-keepalive-active', 'false');
-    await expect(page.locator('section[data-keepalive-page="/profile/undefined"]')).toHaveCount(0);
 
-    // العودة إلى المسار نفسه تُظهر نفس القسم بهويّته.
+    // العودة إلى المسار نفسه تُركِّب صفحته بمعرّفها كاملاً لا بـ params فارغة.
     await navigate(page, '/profile/target-user');
-    await expect(page.locator(`${targetPage}[data-keepalive-active="true"]`))
-      .toBeVisible({ timeout: 30_000 });
+    await waitForPageContent(page);
+    expect(new URL(page.url()).pathname).toBe('/profile/target-user');
     await expectNoGlobalCrash(page);
     // الخطأ المتوقع هنا بيانات ملف غير موجودة (عميل وهمي)، لا تعطّل التطبيق.
     expect(hookErrors(pageErrors)).toEqual([]);
@@ -427,27 +362,5 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     await expect(page.locator(BOTTOM_NAV)).toBeVisible();
     await expectNoGlobalCrash(page);
     expect(hookErrors(pageErrors)).toEqual([]);
-  });
-});
-
-test.describe('فشل صفحة واحدة لا يُسقط التطبيق', () => {
-  test('الصفحة المنهارة تُعرض ببديلها، والصفحة السليمة تعمل', async ({ page }) => {
-    await page.goto('/page-error-test.html', { waitUntil: 'domcontentloaded' });
-
-    await page.locator('#go-healthy').click();
-    await expect(page.locator('section[data-keepalive-page="probe-healthy"][data-keepalive-active="true"]'))
-      .toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText('صفحة سليمة')).toBeVisible();
-
-    await page.locator('#go-crash').click();
-    await expect(page.locator('section[data-keepalive-page="probe-crash"] [data-keepalive-error="true"]'))
-      .toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText('Something went wrong')).toHaveCount(0);
-
-    await page.locator('#go-healthy').click();
-    await expect(page.locator('section[data-keepalive-page="probe-healthy"][data-keepalive-active="true"]'))
-      .toBeVisible();
-    await expect(page.locator('section[data-keepalive-page="probe-crash"]'))
-      .toHaveAttribute('data-keepalive-active', 'false');
   });
 });

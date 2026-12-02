@@ -9,8 +9,6 @@ import { isHorizontalGestureArea } from '@/lib/appShared';
 import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostDestination } from '@/lib/types';
-import { usePageKeepAlive } from '@/lib/pageKeepAlive';
-import { pauseMediaInPage } from '@/lib/activeVideo';
 
 const savedFeedScrollPositions = new Map<string, number>();
 
@@ -63,24 +61,8 @@ export default function FeedPage({
   const initialScrollTopRef = useRef(getSavedFeedScrollPosition(userId));
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
-  // هل تم استعادة موضع التمرير عند أول ظهور للشاشة (لعدم تكرار الاستعادة عند كل onResume عبر Keep-Alive).
-  const feedScrollRestoredRef = useRef(false);
 
   useEffect(() => subscribePendingPosts(() => setPendingPosts(getPendingPosts())), []);
-
-  // نظام Keep-Alive للرئيسية: عند إخفاء الصفحة يُحفظ موضع التمرير وتتوقف وسائط
-  // هذه الصفحة وحدها. لا تعليق عام: إخفاء الرئيسية لا يوقف وسائط الريلز الظاهرة.
-  const { pause: pauseFeed, resume: resumeFeed } = usePageKeepAlive('feed', {
-    onPause: () => {
-      if (!loadingRef.current && !hasOpenFeedDialog()) {
-        saveFeedScrollPosition(userId, getPageScrollTop());
-      }
-      pauseMediaInPage('feed');
-    },
-    onResume: () => {
-      // لا شيء: كل مكوّن وسائط يستأنف بنفسه عند عودته إلى العرض (IntersectionObserver).
-    },
-  });
 
   useEffect(() => {
     const saveScrollPosition = () => {
@@ -99,18 +81,13 @@ export default function FeedPage({
 
   useEffect(() => {
     if (loading) return;
-    // أول ظهور للشاشة: استعد موضع التمرير المحفوظ إن وُجد.
-    if (!feedScrollRestoredRef.current) {
-      feedScrollRestoredRef.current = true;
-      const savedScrollTop = Math.max(getSavedFeedScrollPosition(userId), initialScrollTopRef.current);
-      if (savedScrollTop <= 0) return;
-      const frame = window.requestAnimationFrame(() => {
-        if (hasOpenFeedDialog()) return;
-        window.scrollTo({ top: savedScrollTop, behavior: 'auto' });
-      });
-      return () => window.cancelAnimationFrame(frame);
-    }
-    return undefined;
+    const savedScrollTop = Math.max(getSavedFeedScrollPosition(userId), initialScrollTopRef.current);
+    if (savedScrollTop <= 0) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (hasOpenFeedDialog()) return;
+      window.scrollTo({ top: savedScrollTop, behavior: 'auto' });
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [loading, userId]);
 
   const userPendingPosts = pendingPosts.filter(item => item.post.user_id === userId && getPostDestination(item.post) === 'feed');

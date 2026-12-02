@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Post rendering harness</title>
+    <script>
+      // عميل وهمي في الذاكرة (لا شبكة ولا سر): يمنع رمي البديل غير المهيأ
+      // عندما تقرأ المكوّنات الحقيقية بيانات التفاعلات أو توقّع رابط وسائط.
+      window.__aaniTestAuth = { account: 'account-a', profileFails: false };
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/test/postRenderingHarness.tsx"></script>
+  </body>
+</html>

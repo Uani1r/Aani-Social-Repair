@@ -48,6 +48,15 @@ const APP_RUNTIME_DYNAMIC_ROUTES = [
   /^\/post\/[^/]+$/,
 ];
 
+// مسارات harness عرض المنشورات ووسائطها (postRenderingHarness): تُخدم بصفحة
+// post-rendering-test.html. الغرض: اختبار المكوّنات الحقيقية (FeedPostCard
+// وReelSlide) خلف Switch/Route عادي عبر العنوان نفسه، لا عبر صفحة واحدة.
+const POST_RENDERING_ROUTES = new Set([
+  '/rendering/feed',
+  '/rendering/reels',
+  '/rendering/other',
+]);
+
 /** يُحاكي fallback النشر: مسارات التطبيق تُخدم بصفحة harness التشغيل. */
 function appRuntimeSpaFallback(): Plugin {
   return {
@@ -55,6 +64,11 @@ function appRuntimeSpaFallback(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, _res, next) => {
         const [pathname, query] = (req.url ?? '').split('?');
+        if (POST_RENDERING_ROUTES.has(pathname)) {
+          req.url = `/post-rendering-test.html${query ? `?${query}` : ''}`;
+          next();
+          return;
+        }
         const isAppRoute = APP_RUNTIME_ROUTES.has(pathname)
           || APP_RUNTIME_DYNAMIC_ROUTES.some(pattern => pattern.test(pathname));
         if (isAppRoute) {
