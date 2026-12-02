@@ -24,6 +24,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 const FEED_PAGE = '[data-testid="feed-rendering"]';
 const REELS_PAGE = '[data-testid="reels-rendering"]';
+const OTHER_PAGE = '[data-testid="other-rendering"]';
 const NAV = '#rendering-nav';
 const TEXT_POST = 'منشور نصي: النص يظهر بعد التنقل';
 
@@ -109,7 +110,8 @@ test.describe('عرض المنشورات والوسائط بعد إرجاع ال
 
     await page.locator(`${NAV} a[href="/rendering/other"]`).click();
     await expect.poll(() => new URL(page.url()).pathname, { timeout: 30_000 }).toBe('/rendering/other');
-    await expect(page.getByText('صفحة أخرى')).toBeVisible({ timeout: 30_000 });
+    // النص داخل الصفحة وحدها (رابط الشريط يحمل النص نفسه، فلا مطابقة عامة).
+    await expect(page.locator(OTHER_PAGE).getByText('صفحة أخرى')).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(FEED_PAGE)).toHaveCount(0);
 
     await page.locator(`${NAV} a[href="/rendering/feed"]`).click();
