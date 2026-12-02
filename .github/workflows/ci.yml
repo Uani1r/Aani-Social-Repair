@@ -2048,3 +2048,59 @@ jobs:
       - name: Run the ImageKit signing and upload auth HTTP integration tests
         working-directory: artifacts/api-server
         run: pnpm exec tsx --test ./src/routes/imagekitSign.integration.test.ts ./src/routes/imagekitAuth.integration.test.ts
+
+
+  # حارس التعطيل على صندوق الرسائل والأشخاص القريبين: يُبنى مخطط مصغّر
+  # (أدوار + auth.uid + الجداول التي تقرأها الدالتان) مع النسختين الأصليتين بلا
+  # حارس، ثم يُطبَّق الترحيل التصحيحي 20271213000000 مرتين (إعادة التطبيق)،
+  # ثم يُشغَّل الاختبار: التوقيع والأعمدة والقيم الافتراضية والصلاحيات، والحارس
+  # قبل أي قراءة، وعمل الدالتين للحساب الطبيعي، ورفضهما للحساب المعطّل بـ42501،
+  # وعودة العمل بعد رفع التعطيل. لا Supabase الإنتاجي ولا شبكة.
+  suspension-inbox-nearby-guard-sql:
+    name: Suspension guard — inbox and nearby SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_suspension_inbox_nearby_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_suspension_inbox_nearby_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema with the unguarded originals
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_suspension_inbox_nearby_schema.sql
+
+      - name: Apply the suspension guard migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271213000000_aani_suspension_inbox_nearby_guard.sql
+
+      - name: Re-apply the suspension guard migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271213000000_aani_suspension_inbox_nearby_guard.sql
+
+      - name: Assert guard, signature, privileges and both account states
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspension_inbox_nearby_guard.test.sql
