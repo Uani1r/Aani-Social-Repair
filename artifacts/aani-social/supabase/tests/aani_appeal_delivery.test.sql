@@ -383,7 +383,9 @@ declare
   v_failed boolean := false;
 begin
   select id into v_appeal_id from public.aani_admin_appeals
-  where user_id = '11111111-1111-4111-8111-111111111111' and status = 'new';
+  where user_id = '11111111-1111-4111-8111-111111111111'
+  order by created_at desc
+  limit 1;
 
   -- غير مخوّل: رفض fail-closed.
   perform set_config('aani.test_admin', 'off', false);
