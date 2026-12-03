@@ -2318,3 +2318,60 @@ jobs:
 
       - name: Assert the contract, privileges, decisions and privacy
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_media_read_gate.test.sql
+
+
+
+  # متطلبات بوابة التطبيق (20271216000000) — الخيار أ: بيانات فقط. يُبنى مخطط
+  # مصغّر (أدوار + auth.uid + auth.users + profiles)، ثم يُطبَّق الترحيل مرتين
+  # (إعادة التطبيق)، ثم يُشغَّل الاختبار: الجدولان بـRLS بلا صلاحيات عملاء،
+  # وعقد الدالتين وصلاحياتهما، وبلا جلسة suspended:false، والحساب السليم false
+  # (يصل إلى التطبيق)، والمعطّل true (يبقى محجوباً) والتعطيل المنتهي false،
+  # والطعن المعلّق canAppeal:false. لا يمسّ أي ترحيل أو دالة قائمة.
+  aani-app-gate-prerequisites-sql:
+    name: App gate prerequisites SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_app_gate_prerequisites_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_app_gate_prerequisites_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_app_gate_prerequisites_schema.sql
+
+      - name: Apply the app gate prerequisites migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271216000000_aani_app_gate_prerequisites.sql
+
+      - name: Re-apply the app gate prerequisites migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271216000000_aani_app_gate_prerequisites.sql
+
+      - name: Assert the tables, contracts, privileges and account states
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_app_gate_prerequisites.test.sql
