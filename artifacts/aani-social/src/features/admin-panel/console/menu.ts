@@ -2,7 +2,7 @@
  * قائمة ⋯ لصف الحساب — الترتيب والمسمّيات وحالة كل خيار.
  *
  * الخيارات الأربعة مفعّلة ومرتبطة بإجراءات خادمية:
- *   1) تعطيل الحساب (أو إعادة تفعيله من نافذة البيانات).
+ *   1) تعطيل الحساب / إلغاء التعطيل بحسب `suspended` الفعلي من الخادم.
  *   2) توثيق الحساب / إلغاء توثيقه بحسب `profiles.is_verified`.
  *   3) عرض بيانات المستخدم.
  *   4) حذف الحساب نهائياً (بعبارة تأكيد خادمية).
@@ -53,10 +53,12 @@ export const ACCOUNT_MENU_ORDER: ReadonlyArray<AccountMenuId> = Object.freeze(
 );
 
 /**
- * مسمّى الخيار بحسب الحالة الحقيقية للحساب: التوثيق يقلب إلى إلغاء التوثيق
- * عندما يكون الحساب موثّقاً. البقية مسمّياتها ثابتة.
+ * مسمّى الخيار بحسب الحالة الحقيقية للحساب من الخادم: التعطيل يقلب إلى
+ * «إلغاء التعطيل» عندما يكون الحساب موقوفاً إدارياً فعلاً، والتوثيق يقلب إلى
+ * «إلغاء توثيق الحساب» عندما يكون موثّقاً. البقية مسمّياتها ثابتة.
  */
-export function accountMenuLabel(id: AccountMenuId, verified: boolean): string {
+export function accountMenuLabel(id: AccountMenuId, verified: boolean, suspended = false): string {
+  if (id === 'suspend') return suspended ? 'إلغاء التعطيل' : 'تعطيل الحساب';
   if (id === 'verify') return verified ? 'إلغاء توثيق الحساب' : 'توثيق الحساب';
   return ACCOUNT_MENU_ENTRIES.find((entry) => entry.id === id)?.label ?? '';
 }
