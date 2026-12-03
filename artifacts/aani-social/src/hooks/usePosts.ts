@@ -1036,6 +1036,22 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
           if (kind === 'profile') {
             return request.eq('user_id', profileId || '').order('created_at', { ascending: false }).limit(40);
           }
+          if (kind === 'reel') {
+            // فلترة الوجهة **على الخادم قبل السقف(40)**: بدونها تملأ أحدث 40 منشوراً
+            // من التغذية السقف كله، فتسقط الريلز الأقدم قبل أن تُقرأ (صفحة «لا يوجد»
+            // رغم وجودها في قاعدة البيانات). الشرط نفسه الذي يطبّقه العميل بعد الجلب
+            // (destination=reels أو type=reel)، فتبقى ريلز الصور (type=photo مع
+            // destination=reels) مدعومة كما هي، ولا يتغيّر تعريف الريل.
+            const reelsRequest = request.order('created_at', { ascending: false }).limit(40);
+            // قاعدة قديمة بُنيت من schema.sql تفتقد أحد العمودين: تُبنى الفلترة على
+            // الموجود منهما فقط، فلا يفشل استعلام الريلز بسبب عمود غائب.
+            const hasDestination = columns.includes('destination');
+            const hasType = columns.includes('type');
+            if (hasDestination && hasType) return reelsRequest.or('destination.eq.reels,type.eq.reel');
+            if (hasDestination) return reelsRequest.eq('destination', 'reels');
+            if (hasType) return reelsRequest.eq('type', 'reel');
+            return reelsRequest;
+          }
           return request.order('created_at', { ascending: false }).limit(40);
         };
         let result = await buildQuery(columns.join(', '));
