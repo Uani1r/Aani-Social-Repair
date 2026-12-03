@@ -386,7 +386,7 @@ begin
   where user_id = '11111111-1111-4111-8111-111111111111' and status = 'new';
 
   -- غير مخوّل: رفض fail-closed.
-  select set_config('aani.test_admin', 'off', false);
+  perform set_config('aani.test_admin', 'off', false);
   begin
     perform public.aani_admin_appeal_attachments(v_appeal_id);
   exception when others then
@@ -400,7 +400,7 @@ begin
   end if;
 
   -- مخوّل: يقرأ مرفق هذا الطعن وحده.
-  select set_config('aani.test_admin', 'on', false);
+  perform set_config('aani.test_admin', 'on', false);
   v_attachments := public.aani_admin_appeal_attachments(v_appeal_id);
   if jsonb_array_length(v_attachments) <> 1 then
     raise exception 'ASSERT: the admin must read exactly one attachment, got %', v_attachments;
