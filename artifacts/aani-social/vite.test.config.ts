@@ -80,12 +80,55 @@ function appRuntimeSpaFallback(): Plugin {
   };
 }
 
+// وحدة العميل الحقيقي والبديل، تُقارَن بمسارات مطلقة بعد التطبيع.
+const REAL_SUPABASE_MODULE = path.resolve(rootDir, 'src/lib/supabase.ts');
+const STUB_SUPABASE_MODULE = path.resolve(rootDir, 'src/test/supabaseStub.ts');
+
+/**
+ * يحوّل **كل** استيراد يصل إلى src/lib/supabase.ts إلى البديل، لا الاستيراد
+ * `@/lib/supabase` وحده.
+ *
+ * alias في `resolve.alias` يطابق نص الاستيراد فقط، ووحدات التفاعلات تستورد
+ * العميل نسبياً (hydration.ts:1، mutations.ts:2، comments.ts:5، saved.ts:3،
+ * commentWrites.ts:3، realtime.ts:6، postControls.ts:18، realtimeReconnect.ts:1،
+ * unreadMessages.ts:1) فتتجاوز البديل وتحمّل الوحدة الحقيقية. والوحدة الحقيقية
+ * تحمل رابطاً ومفتاحاً احتياطيين مثبّتين في الكود، فيصير supabaseConfigured
+ * صحيحاً بلا أي إعداد، فتنطلق طلبات حقيقية إلى مشروع Supabase أثناء الاختبار
+ * (منها likes/comments/reposts/saved_posts/bookmarks/post_shares/posts/
+ * post_feedback لبطاقة الريل)، ويفشل الاختبار في WebKit على أخطاء الصفحة.
+ *
+ * هذا التحويل يقطع الطلبات من مصدرها: بعد الحل العادي (ومعه alias) تُقارن
+ * الوحدة الناتجة بالوحدة الحقيقية، فإن طابقت يُعاد البديل. لا يُلامس أي كود
+ * إنتاجي، ولا يُعطَّل فحص pageErrors، ولا يُتجاوز فحص CORS: لا يبقى طلب
+ * cross-origin ليتجاوزه.
+ */
+function redirectSupabaseImportsToStub(): Plugin {
+  const normalize = (id: string): string =>
+    id.split('?')[0].split('#')[0].replace(/\\/g, '/');
+  const realModule = normalize(REAL_SUPABASE_MODULE);
+  const stubModule = normalize(STUB_SUPABASE_MODULE);
+
+  return {
+    name: 'aani-test-supabase-stub-redirect',
+    enforce: 'pre',
+    async resolveId(source, importer) {
+      // البديل نفسه وalias الخاص به يُحلّان عادةً بلا تدخّل.
+      if (normalize(source) === stubModule) return null;
+      // الحل العادي أولاً (معه alias وكل المسارات النسبية والملحقات).
+      const resolved = await this.resolve(source, importer, { skipSelf: true });
+      if (!resolved) return null;
+      if (normalize(resolved.id) !== realModule) return null;
+      return stubModule;
+    },
+  };
+}
+
 export default defineConfig({
   root: rootDir,
-  plugins: [appRuntimeSpaFallback(), react(), tailwindcss()],
+  plugins: [redirectSupabaseImportsToStub(), appRuntimeSpaFallback(), react(), tailwindcss()],
   resolve: {
     alias: {
-      '@/lib/supabase': path.resolve(rootDir, 'src/test/supabaseStub.ts'),
+      '@/lib/supabase': STUB_SUPABASE_MODULE,
       '@/components/SignedMedia': path.resolve(rootDir, 'src/test/signedMediaStub.tsx'),
       '@/lib/mediaPreload': path.resolve(rootDir, 'src/test/mediaPreloadStub.ts'),
       '@': path.resolve(rootDir, 'src'),
