@@ -12,6 +12,7 @@ import {
   isOpenAppealStatus,
   validateAppealAttachment,
   validateAppealReason,
+  isImageAppealAttachment,
 } from '../services/appealPolicy';
 
 const USER_A = 'a0000000-0000-0000-0000-000000000004';
@@ -45,8 +46,11 @@ test('نص الطعن: 5 أحرف على الأقل بعد إزالة المسا
 });
 
 // ——— المرفق ———
-test('المرفق: PNG/JPG/WEBP فقط وحتى 10 ميجابايت', () => {
-  assert.deepEqual([...APPEAL_ATTACHMENT_EXTENSIONS], ['png', 'jpg', 'jpeg', 'webp']);
+test('المرفق: صورة أو مستند (PDF/DOC/DOCX) وحتى 10 ميجابايت', () => {
+  assert.deepEqual(
+    [...APPEAL_ATTACHMENT_EXTENSIONS],
+    ['png', 'jpg', 'jpeg', 'webp', 'pdf', 'doc', 'docx'],
+  );
 
   assert.equal(validateAppealAttachment(null).ok, false);
   assert.equal(
@@ -55,6 +59,10 @@ test('المرفق: PNG/JPG/WEBP فقط وحتى 10 ميجابايت', () => {
   );
   assert.equal(
     validateAppealAttachment({ name: 'a.gif', type: 'image/gif', size: 1024 }).ok,
+    false,
+  );
+  assert.equal(
+    validateAppealAttachment({ name: 'a.txt', type: 'text/plain', size: 1024 }).ok,
     false,
   );
   assert.equal(validateAppealAttachment({ name: 'a.png', type: 'image/png', size: 0 }).ok, false);
@@ -70,6 +78,28 @@ test('المرفق: PNG/JPG/WEBP فقط وحتى 10 ميجابايت', () => {
     validateAppealAttachment({ name: 'a.webp', type: 'image/webp', size: 2048 }).ok,
     true,
   );
+  // مستند: PDF وDOC وDOCX مقبولة بنفس حدود الحجم.
+  assert.equal(
+    validateAppealAttachment({ name: 'a.pdf', type: 'application/pdf', size: 4096 }).ok,
+    true,
+  );
+  assert.equal(
+    validateAppealAttachment({ name: 'a.doc', type: 'application/msword', size: 4096 }).ok,
+    true,
+  );
+  assert.equal(
+    validateAppealAttachment({
+      name: 'a.docx',
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      size: 4096,
+    }).ok,
+    true,
+  );
+
+  // الصورة وحدها تُعرض كصورة؛ المستند يُعرض باسمه.
+  assert.equal(isImageAppealAttachment({ name: 'a.png', type: 'image/png', size: 10 }), true);
+  assert.equal(isImageAppealAttachment({ name: 'a.pdf', type: 'application/pdf', size: 10 }), false);
+  assert.equal(isImageAppealAttachment(null), false);
 });
 
 test('مسار المرفق يبدأ بمعرّف صاحبه وحده ويطابق قيد الخادم', () => {
@@ -123,9 +153,12 @@ test('نصوص المرجع: الحالة، طلب المراجعة، الرفع
 
   assert.match(form, /طلب مراجعة القرار/);
   assert.match(form, /اكتب تفاصيل اعتراضك هنا بوضوح/);
-  assert.match(form, /اسحب الصورة هنا أو/);
+  assert.match(form, /اسحب الصورة أو المستند هنا أو/);
   assert.match(form, /تصفّح الملفات/);
-  assert.match(form, /PNG أو JPG أو WEBP — حتى 10 ميجابايت/);
+  assert.match(form, /PNG أو JPG أو WEBP أو PDF أو DOC أو DOCX — حتى 10 ميجابايت/);
+  assert.match(form, /application\/pdf/);
+  assert.match(form, /application\/msword/);
+  assert.match(form, /wordprocessingml\.document/);
   assert.match(form, /إلغاء/);
   assert.match(form, /إرسال الطلب/);
 
@@ -327,4 +360,52 @@ test('غلاف التعطيل: النسخة الداخلية تُسحب صلاح
 test('غلاف التعطيل: الدوال المستثناة لسياسات RLS تُسجَّل صراحةً بالسبب', () => {
   assert.match(definerGuard, /'used by RLS policy'/);
   assert.match(definerGuard, /and proc\.proname = any \(v_policy_functions\)/);
+});
+
+
+
+// ——— ترحيل تسليم الطعن (20271217000000): ما يُنشأ في الإنتاج فعلاً ———
+const delivery = read(
+  '../../../../supabase/migrations/20271217000000_aani_appeal_delivery_restore.sql',
+);
+
+test('تسليم الطعن: الواجهة الجديدة (text, text) والتوقيع القديم يُسحب من العملاء', () => {
+  assert.match(delivery, /create function public\.aani_admin_submit_appeal\(\s*p_reason text,\s*p_attachment_path text\s*\)/);
+  assert.match(delivery, /revoke all on function public\.aani_admin_submit_appeal\(text, text\) from public, anon/);
+  assert.match(delivery, /grant execute on function public\.aani_admin_submit_appeal\(text, text\) to authenticated/);
+  assert.match(delivery, /revoke execute on function public\.aani_admin_submit_appeal\(uuid, text, text\) from public, anon, authenticated/);
+  // التعطيل من الهوية والقفل ومنع التكرار والمسار وبيانات التخزين.
+  assert.match(delivery, /v_uid uuid := auth\.uid\(\)/);
+  assert.match(delivery, /for update/);
+  assert.match(delivery, /an appeal is already pending/);
+  assert.match(delivery, /invalid attachment path/);
+  assert.match(delivery, /from storage\.objects o/);
+  assert.match(delivery, /attachment not found/);
+  assert.match(delivery, /unsupported attachment type/);
+  assert.match(delivery, /10 MB/);
+  assert.match(delivery, /_aani_admin_write_audit/);
+});
+
+test('تسليم الطعن: حاوية خاصة وسياسات للمستخدم وحده وللمسؤول المخوّل', () => {
+  assert.match(delivery, /insert into storage\.buckets/);
+  assert.match(delivery, /'appeal-attachments', 'appeal-attachments', false, 10485760/);
+  assert.match(delivery, /'application\/pdf', 'application\/msword'/);
+  assert.match(delivery, /wordprocessingml\.document/);
+  for (const policy of [
+    'aani_appeal_attachment_insert',
+    'aani_appeal_attachment_select_own',
+    'aani_appeal_attachment_delete_own',
+    'aani_appeal_attachment_select_admin',
+  ]) {
+    assert.ok(delivery.includes(policy), `${policy} must be created`);
+  }
+  assert.match(delivery, /storage\.foldername\(name\)\)\[1\] = auth\.uid\(\)::text/);
+  assert.match(delivery, /aani_admin_has_permission\('admin\.users\.suspend'\)/);
+  // الكائن الموجود مسبقاً لا يُغيَّر: لا on conflict do update على الحاوية.
+  assert.doesNotMatch(delivery, /on conflict \(id\) do update/);
+  assert.match(delivery, /exists as a public bucket/);
+  // المرفقات: للمسؤول وحده، وطعن محدَّد وحده.
+  assert.match(delivery, /create function public\.aani_admin_appeal_attachments\(p_appeal_id uuid\)/);
+  assert.match(delivery, /perform public\._aani_admin_require\('admin\.users\.suspend'\)/);
+  assert.match(delivery, /appeal not found/);
 });

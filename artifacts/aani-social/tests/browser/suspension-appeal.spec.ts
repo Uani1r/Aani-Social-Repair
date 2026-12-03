@@ -13,6 +13,11 @@ const png = () => ({
   mimeType: 'image/png',
   buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
 });
+const pdf = () => ({
+  name: 'report.pdf',
+  mimeType: 'application/pdf',
+  buffer: Buffer.from('%PDF-1.4\n%\xd8\xa7\xd9\x86\xd9\x8a\n', 'latin1'),
+});
 
 const uploads = (page: Page) =>
   page.evaluate(() => (window as unknown as { __appealUploads?: string[] }).__appealUploads ?? []);
@@ -64,12 +69,12 @@ test.describe('الحساب المعطّل — iPhone 390px', () => {
     await page.getByTestId('suspension-appeal-button').click();
     await expect(screen(page)).toHaveAttribute('data-page', 'form');
     await expect(page.getByTestId('suspension-back')).toBeVisible();
-    await expect(page.getByTestId('suspension-dropzone')).toContainText('اسحب الصورة هنا أو');
+    await expect(page.getByTestId('suspension-dropzone')).toContainText('اسحب الصورة أو المستند هنا أو');
 
     // بلا نص ولا مرفق: خطأان داخليان ولا طلب يُرسل.
     await page.getByTestId('suspension-submit').click();
     await expect(page.getByTestId('suspension-reason-error')).toContainText('5');
-    await expect(page.getByTestId('suspension-file-error')).toContainText('صورة');
+    await expect(page.getByTestId('suspension-file-error')).toContainText('مستند');
     expect(await uploads(page)).toHaveLength(0);
 
     // ملف غير صورة: رسالة الأنواع المسموحة.
@@ -118,6 +123,30 @@ test.describe('الحساب المعطّل — iPhone 390px', () => {
     });
     expect(recorded[0].params).not.toHaveProperty('p_suspension_id');
     expect(recorded[0].params).not.toHaveProperty('p_user_id');
+  });
+
+  test('مستند PDF: يُرفع ويُقدَّم بالمسار نفسه ويُعرض باسمه', async ({ page }) => {
+    await page.goto('/suspension-appeal-test.html');
+    await page.getByTestId('suspension-appeal-button').click();
+    await page.getByTestId('suspension-reason').fill('سبب اعتراض واضح مع مستند داعم');
+    await page.getByTestId('suspension-file-input').setInputFiles(pdf());
+
+    // مستند: لا معاينة صورة، ويُعرض اسمه.
+    await expect(page.getByTestId('suspension-preview')).toBeVisible();
+    await expect(page.getByTestId('suspension-preview-name')).toContainText('report.pdf');
+    await expect(page.getByTestId('suspension-preview').locator('img')).toHaveCount(0);
+
+    await page.getByTestId('suspension-submit').click();
+    await expect(screen(page)).toHaveAttribute('data-page', 'pending', { timeout: 15_000 });
+
+    const paths = await uploads(page);
+    expect(paths).toHaveLength(1);
+    expect(paths[0].startsWith(`${PHONE_ID}/`)).toBe(true);
+    expect(paths[0]).toMatch(/\.pdf$/);
+
+    const recorded = await calls(page);
+    expect(recorded.map((call) => call.name)).toEqual(['aani_admin_submit_appeal']);
+    expect(recorded[0].params).toMatchObject({ p_attachment_path: paths[0] });
   });
 
   test('حالة التحميل أثناء الإرسال ثم النجاح', async ({ page }) => {

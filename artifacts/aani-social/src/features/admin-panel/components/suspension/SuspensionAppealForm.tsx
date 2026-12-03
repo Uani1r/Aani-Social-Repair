@@ -1,16 +1,18 @@
 /**
  * صفحة تقديم طعن — مطابقة للمرجع البصري: زر رجوع، العنوان والوصف، حقل السبب
- * (5 أحرف على الأقل بعد إزالة المسافات)، منطقة رفع صورة بالسحب والإفلات
- * والمعاينة والإزالة، أخطاء داخلية بالعربية، وأزرار الإلغاء والإرسال.
+ * (5 أحرف على الأقل بعد إزالة المسافات)، منطقة رفع صورة أو مستند (PDF/DOC/DOCX)
+ * بالسحب والإفلات والمعاينة والإزالة، أخطاء داخلية بالعربية، وأزرار الإلغاء
+ * والإرسال.
  *
  * لا إرسال محلي ولا مؤقت يُحاكي الطلب: تُمرَّر القيم إلى `onSubmit` التي ترفع
- * الصورة إلى bucket خاص ثم تستدعي `aani_admin_submit_appeal`.
+ * الملف إلى bucket خاص ثم تستدعي `aani_admin_submit_appeal`.
  */
 
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import {
   APPEAL_MESSAGES,
   appealReasonLength,
+  isImageAppealAttachment,
   validateAppealAttachment,
 } from '../../services/appealPolicy';
 
@@ -56,7 +58,8 @@ export default function SuspensionAppealForm({
     }
     setFileError(null);
     setFile(next);
-    setPreviewUrl(URL.createObjectURL(next));
+    // المعاينة للصور وحدها؛ المستند يُعرض باسمه بلا معاينة صورة.
+    setPreviewUrl(isImageAppealAttachment(next) ? URL.createObjectURL(next) : null);
   };
 
   const onPick = (event: ChangeEvent<HTMLInputElement>) => {
@@ -144,18 +147,18 @@ export default function SuspensionAppealForm({
           <input
             ref={inputRef}
             type="file"
-            accept="image/png,image/jpeg,image/webp"
+            accept="image/png,image/jpeg,image/webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             className="aani-susp__upload-input"
             data-testid="suspension-file-input"
             onChange={onPick}
           />
 
-          {file && previewUrl ? (
+          {file ? (
             <div className="aani-susp__preview" data-testid="suspension-preview">
               <button
                 type="button"
                 className="aani-susp__remove"
-                title="إزالة الصورة"
+                title="إزالة الملف"
                 data-testid="suspension-remove-file"
                 onClick={(event) => {
                   event.preventDefault();
@@ -165,8 +168,16 @@ export default function SuspensionAppealForm({
               >
                 ✕
               </button>
-              <img src={previewUrl} alt="معاينة الصورة" />
-              <div className="aani-susp__preview-name">{file.name}</div>
+              {previewUrl ? (
+                <img src={previewUrl} alt="معاينة الصورة" />
+              ) : (
+                <div className="aani-susp__preview-doc" data-testid="suspension-preview-doc" aria-hidden="true">
+                  📄
+                </div>
+              )}
+              <div className="aani-susp__preview-name" data-testid="suspension-preview-name">
+                {file.name}
+              </div>
             </div>
           ) : (
             <button
@@ -191,9 +202,11 @@ export default function SuspensionAppealForm({
                 </svg>
               </div>
               <div className="aani-susp__upload-main">
-                اسحب الصورة هنا أو <span>تصفّح الملفات</span>
+                اسحب الصورة أو المستند هنا أو <span>تصفّح الملفات</span>
               </div>
-              <div className="aani-susp__upload-sub">PNG أو JPG أو WEBP — حتى 10 ميجابايت</div>
+              <div className="aani-susp__upload-sub">
+                PNG أو JPG أو WEBP أو PDF أو DOC أو DOCX — حتى 10 ميجابايت
+              </div>
             </button>
           )}
         </div>

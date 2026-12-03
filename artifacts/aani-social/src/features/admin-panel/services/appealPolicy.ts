@@ -1,9 +1,9 @@
 /**
  * سياسة الطعن — منطق خالص يُستخدم في شاشة التعطيل ويُختبر وحده.
  *
- * نفس الحدود مطبقة خادمياً في الترحيل 20271206000000:
+ * نفس الحدود مطبقة خادمياً في الترحيل 20271217000000:
  *   * النص: 5 أحرف على الأقل بعد إزالة المسافات.
- *   * المرفق: صورة PNG/JPG/WEBP إلزامية، 10MB كحد أقصى.
+ *   * المرفق: صورة (PNG/JPG/WEBP) أو مستند (PDF/DOC/DOCX) إلزامي، 10MB كحد أقصى.
  *   * المسار: معرّف المستخدم ثم اسم ملف آمن (بلا مجلدات أخرى).
  *
  * لا يقرأ الشبكة ولا Supabase، ولا يقرر قبول طعن: القرار الخادمي وحده.
@@ -12,17 +12,26 @@
 export const APPEAL_MIN_REASON_LENGTH = 5;
 export const APPEAL_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const APPEAL_ATTACHMENT_BUCKET = 'appeal-attachments';
-export const APPEAL_ATTACHMENT_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
-export const APPEAL_ATTACHMENT_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp'] as const;
+export const APPEAL_ATTACHMENT_MIME_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+] as const;
+export const APPEAL_ATTACHMENT_EXTENSIONS = [
+  'png', 'jpg', 'jpeg', 'webp', 'pdf', 'doc', 'docx',
+] as const;
 /** صلاحية رابط العرض الموقّع: قصيرة بقدر ما يكفي للعرض. */
 export const APPEAL_SIGNED_URL_SECONDS = 120;
 
 export const APPEAL_MESSAGES = {
   reasonTooShort: `اكتب سبباً من ${APPEAL_MIN_REASON_LENGTH} أحرف على الأقل.`,
-  attachmentRequired: 'أرفق صورة داعمة لطلبك.',
-  attachmentType: 'الصور المسموحة: PNG أو JPG أو WEBP فقط.',
-  attachmentSize: 'حجم الصورة يجب ألا يتجاوز 10 ميجابايت.',
-  attachmentEmpty: 'الملف المختار فارغ؛ اختر صورة أخرى.',
+  attachmentRequired: 'أرفق صورة أو مستنداً داعماً لطلبك.',
+  attachmentType: 'الملفات المسموحة: PNG أو JPG أو WEBP أو PDF أو DOC أو DOCX فقط.',
+  attachmentSize: 'حجم الملف يجب ألا يتجاوز 10 ميجابايت.',
+  attachmentEmpty: 'الملف المختار فارغ؛ اختر ملفاً آخر.',
   pending: 'لديك طلب مفتوح قيد المراجعة؛ لا يمكن إرسال طلب جديد قبل حسمه.',
   generic: 'تعذّر إرسال الطلب. حاول مجدداً.',
 } as const;
@@ -48,6 +57,12 @@ export interface AppealFileLike {
 function fileExtension(name: string): string {
   const match = /\.([A-Za-z0-9]+)$/.exec(name ?? '');
   return match ? match[1].toLowerCase() : '';
+}
+
+/** صورة؟ (للمعاينة داخل الصفحة) — غيرها مستند يُعرض باسمه فقط. */
+export function isImageAppealAttachment(file: AppealFileLike | null | undefined): boolean {
+  if (!file) return false;
+  return (file.type ?? '').toLowerCase().startsWith('image/');
 }
 
 /** تحقق محلي (تجربة استخدام فقط): الخادم يعيد التحقق من النوع والحجم. */

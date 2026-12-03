@@ -27,8 +27,9 @@ function newRandomId(): string {
 }
 
 /**
- * يرفع صورة الطعن ويعيد مسارها في التخزين. يتحقق من النوع والحجم قبل الرفع،
- * والخادم يعيد التحقق من بيانات الملف نفسها عند تقديم الطعن.
+ * يرفع مرفق الطعن (صورة أو مستند PDF/DOC/DOCX) ويعيد مساره في التخزين.
+ * يتحقق من النوع والحجم قبل الرفع، والخادم يعيد التحقق من بيانات الملف نفسها
+ * عند تقديم الطعن.
  */
 export async function uploadAppealAttachment(userId: string, file: File): Promise<AppealUploadResult> {
   if (!userId) return { ok: false, error: 'الجلسة غير متاحة؛ لم يُرفع الملف.' };
@@ -44,10 +45,10 @@ export async function uploadAppealAttachment(userId: string, file: File): Promis
     const { error } = await supabase.storage
       .from(APPEAL_ATTACHMENT_BUCKET)
       .upload(path, file, { contentType: file.type || undefined, upsert: false });
-    if (error) return { ok: false, error: error.message || 'تعذّر رفع الصورة.' };
+    if (error) return { ok: false, error: error.message || 'تعذّر رفع الملف.' };
     return { ok: true, path };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : 'تعذّر رفع الصورة.' };
+    return { ok: false, error: error instanceof Error ? error.message : 'تعذّر رفع الملف.' };
   }
 }
 

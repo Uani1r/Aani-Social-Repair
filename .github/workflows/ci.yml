@@ -2431,3 +2431,63 @@ jobs:
 
       - name: Assert pre-existing objects were left untouched
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_app_gate_prerequisites_preexisting.test.sql
+
+
+
+  # تسليم الطعن (20271217000000) — سبب عدم وصول الطعن إلى الإدارة في الإنتاج:
+  # aani_admin_submit_appeal(text, text) الجديدة وحاوية appeal-attachments
+  # وaani_admin_appeal_attachments(uuid) غير موجودة، والموجود هو التوقيع القديم
+  # (uuid, text, text). يُبنى مخطط مصغّر (أدوار + auth.uid + جداول التعطيل
+  # والطعون + دوال الإدارة المساعدة + مخطط storage مصغّر)، ثم يُطبَّق الترحيل
+  # مرتين، ثم يُشغَّل الاختبار: العقد والصلاحيات، وسحب التوقيع القديم، والحاوية
+  # الخاصة ونوعها وحجمها، وسياساتها الأربع، وتقديم صورة ومستند يصل صفاً في
+  # قاعدة البيانات بالمرفق نفسه والتدقيق، ومنع التكرار والمسار والملف والنوع
+  # والحجم وبلا جلسة، وقراءة المسؤول المخوّل للمرفق وحده ورفض غيره.
+  aani-appeal-delivery-sql:
+    name: Appeal delivery SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_appeal_delivery_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_appeal_delivery_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_appeal_delivery_schema.sql
+
+      - name: Apply the appeal delivery migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271217000000_aani_appeal_delivery_restore.sql
+
+      - name: Re-apply the appeal delivery migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271217000000_aani_appeal_delivery_restore.sql
+
+      - name: Assert submission, attachments, refusals and privileged reads
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_appeal_delivery.test.sql
