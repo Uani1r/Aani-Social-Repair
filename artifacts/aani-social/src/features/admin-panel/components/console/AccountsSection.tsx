@@ -5,9 +5,11 @@
  * بريد)، والتصفية (موثّق/غير موثّق/موقوف ذاتياً/معطّل) والترتيب (الأحدث/
  * الأقدم/الاسم) خادميان، والتحميل بصفحات (لا تُحمَّل كل الحسابات). التفاصيل
  * تُقرأ من RPC مسجّلة في التدقيق، والتوثيق وإلغاؤه يُستدعيان من نافذة تأكيد
- * صغيرة بلا سبب مكتوب (السبب الافتراضي 'قرار إداري' من الخدمة)، والتعطيل/إعادة
- * التفعيل من الإجراءات القائمة. الحذف النهائي يمر عبر دالة Edge خادمية تُخفي
- * الهوية وتحذف سجل الدخول، ولا يُعلن نجاحه قبل تأكيد الخادم.
+ * صغيرة بلا سبب مكتوب (السبب الافتراضي 'قرار إداري' من الخدمة)، والتعطيل
+ * وإلغاؤه كذلك: زر واحد يقلب بين «تعطيل الحساب» و«إلغاء التعطيل» بحسب الحالة
+ * الفعلية من الخادم، ومدة التعطيل وسببه اختياريان (الفراغ = تعطيل دائم،
+ * ويُسجَّل السبب الافتراضي في التدقيق). الحذف النهائي يمر عبر دالة Edge
+ * خادمية تُخفي الهوية وتحذف سجل الدخول، ولا يُعلن نجاحه قبل تأكيد الخادم.
  * ما لا مصدر له (الدولة، عنوان IP) يُعرض «غير متاح» ولا يُخترع.
  */
 
@@ -33,6 +35,7 @@ import {
 } from '../../console/format';
 import { consoleListUsers, consoleUserDetails } from '../../services/console';
 import {
+  ADMIN_DEFAULT_ACTION_REASON,
   ADMIN_DELETE_CONFIRMATION_PHRASE,
   deleteUser,
   reinstateUser,
@@ -61,8 +64,6 @@ import {
   StatusPill,
   useServerAction,
 } from './ui';
-
-type SuspendMode = 'permanent' | 'temporary';
 
 const MISSING = 'غير متاح';
 
@@ -96,8 +97,9 @@ export default function AccountsSection() {
   const [detailsFor, setDetailsFor] = useState<AdminUserRow | null>(null);
   const [suspendFor, setSuspendFor] = useState<AdminUserRow | null>(null);
   const [suspendReason, setSuspendReason] = useState('');
-  const [suspendMode, setSuspendMode] = useState<SuspendMode>('permanent');
   const [suspendEnd, setSuspendEnd] = useState('');
+  /** إلغاء التعطيل من الزر نفسه بعد قراءة معرّف التعطيل الفعّال من الخادم. */
+  const [reinstateFor, setReinstateFor] = useState<AdminUserRow | null>(null);
   const [reinstateReason, setReinstateReason] = useState('');
   const [verifyFor, setVerifyFor] = useState<AdminUserRow | null>(null);
   const [deleteFor, setDeleteFor] = useState<AdminUserRow | null>(null);
@@ -181,13 +183,19 @@ export default function AccountsSection() {
     setDetailsFor(row);
   }, [menuFor]);
 
+  // زر واحد يقلب بين التعطيل وإلغائه: الحالة تُقرأ من الصف كما أعادها الخادم
+  // (aani_admin_list_users)، لا من حالة واجهة محلية. والإلغاء يحتاج معرّف
+  // التعطيل الفعّال، فيُقرأ من aani_admin_user_details عند التأكيد.
   const openSuspend = useCallback(() => {
     const row = menuFor;
     setMenuFor(null);
-    setSuspendReason('');
-    setSuspendMode('permanent');
-    setSuspendEnd('');
     action.reset();
+    if (row?.suspended) {
+      setReinstateFor(row);
+      return;
+    }
+    setSuspendReason('');
+    setSuspendEnd('');
     setSuspendFor(row);
   }, [action, menuFor]);
 
@@ -207,18 +215,34 @@ export default function AccountsSection() {
     setDeleteFor(row);
   }, [action, menuFor]);
 
+  /**
+   * تحديث فوري بعد نجاح الخادم: يُطبَّق الحقل المؤكَّد على الصف (والبيانات إن
+   * كانت مفتوحة) ثم يُعاد الجلب من الخادم في `load`، فلا تبقى حالة واجهة مؤقتة
+   * ولا يُعرض زر أو شارة من حالة قديمة.
+   */
+  const applyRowState = useCallback((id: string, patch: Partial<AdminUserRow>) => {
+    setData((current) => (current
+      ? { ...current, rows: current.rows.map((row) => (row.id === id ? { ...row, ...patch } : row)) }
+      : current));
+    setDetailsFor((current) => (current && current.id === id ? { ...current, ...patch } : current));
+  }, []);
+
   const submitSuspend = useCallback(async () => {
     if (!suspendFor) return;
-    const endAt = suspendMode === 'temporary' && suspendEnd ? new Date(suspendEnd).toISOString() : null;
+    // السبب والمدة اختياريان: الفراغ = تعطيل دائم حتى إلغائه يدوياً أو قبول
+    // طعن، وبلا سبب يُرسل 'قرار إداري' ويُسجَّل في سجل التدقيق (الخادم يكتبه).
+    const endAt = suspendEnd ? new Date(suspendEnd).toISOString() : null;
+    const reason = suspendReason.trim() || ADMIN_DEFAULT_ACTION_REASON;
     const ok = await action.run(
-      () => suspendUser({ userId: suspendFor.id, reason: suspendReason.trim(), endAt }),
+      () => suspendUser({ userId: suspendFor.id, reason, endAt }),
       'تم تسجيل التعطيل وتُسجّل العملية في سجل التدقيق.',
     );
     if (ok) {
+      applyRowState(suspendFor.id, { suspended: true });
       setSuspendFor(null);
       await load();
     }
-  }, [action, load, suspendEnd, suspendFor, suspendMode, suspendReason]);
+  }, [action, applyRowState, load, suspendEnd, suspendFor, suspendReason]);
 
   const submitVerify = useCallback(async () => {
     if (!verifyFor || verifyInFlight.current) return;
@@ -236,13 +260,38 @@ export default function AccountsSection() {
           : 'وُثّق الحساب، والعملية مسجّلة في سجل التدقيق.',
       );
       if (ok) {
+        applyRowState(verifyFor.id, { is_verified: !isVerified });
         setVerifyFor(null);
         await load();
       }
     } finally {
       verifyInFlight.current = false;
     }
-  }, [action, load, verifyFor]);
+  }, [action, applyRowState, load, verifyFor]);
+
+  // إلغاء التعطيل من الزر نفسه: يُقرأ معرّف التعطيل الفعّال من الخادم
+  // (aani_admin_user_details) ثم يُلغى بالسبب الافتراضي المسجّل في التدقيق.
+  const submitReinstateFromRow = useCallback(async () => {
+    if (!reinstateFor || verifyInFlight.current) return;
+    verifyInFlight.current = true;
+    const target = reinstateFor;
+    try {
+      const ok = await action.run(async () => {
+        const detailsResult = await consoleUserDetails(target.id);
+        if (!detailsResult.ok) return detailsResult;
+        const suspensionId = detailsResult.data.suspension?.id;
+        if (!suspensionId) return { ok: false, error: 'لا يوجد تعطيل فعّال على هذا الحساب.' };
+        return reinstateUser({ suspensionId, reason: ADMIN_DEFAULT_ACTION_REASON });
+      }, 'أُلغي تعطيل الحساب وتُسجّل العملية في سجل التدقيق.');
+      if (ok) {
+        applyRowState(target.id, { suspended: false });
+        setReinstateFor(null);
+        await load();
+      }
+    } finally {
+      verifyInFlight.current = false;
+    }
+  }, [action, applyRowState, load, reinstateFor]);
 
   const submitDelete = useCallback(async () => {
     if (!deleteFor) return;
@@ -264,14 +313,18 @@ export default function AccountsSection() {
   const submitReinstate = useCallback(async () => {
     if (!details?.suspension) return;
     const ok = await action.run(
-      () => reinstateUser({ suspensionId: details.suspension!.id, reason: reinstateReason.trim() || 'إعادة تفعيل إداري' }),
+      () => reinstateUser({
+        suspensionId: details.suspension!.id,
+        reason: reinstateReason.trim() || ADMIN_DEFAULT_ACTION_REASON,
+      }),
       'تم إلغاء التعطيل وتُسجّل العملية في سجل التدقيق.',
     );
     if (ok) {
+      applyRowState(details.id, { suspended: false });
       setDetailsFor(null);
       await load();
     }
-  }, [action, details, load, reinstateReason]);
+  }, [action, applyRowState, details, load, reinstateReason]);
 
   const rows = data?.rows ?? [];
 
@@ -419,7 +472,11 @@ export default function AccountsSection() {
                   className="aani-console-sheet__label"
                   data-testid={`account-label-${entry.id}`}
                 >
-                  {accountMenuLabel(entry.id, menuFor?.is_verified === true)}
+                  {accountMenuLabel(
+                    entry.id,
+                    menuFor?.is_verified === true,
+                    menuFor?.suspended === true,
+                  )}
                 </span>
                 {entry.enabled ? null : <span className="aani-console-sheet__hint">{entry.reason}</span>}
               </span>
@@ -439,37 +496,17 @@ export default function AccountsSection() {
           الحسابات المحمية (المالية والإدارية والرسمية) لا تُعطَّل: يرفض الخادم ذلك. لا يمكن تعطيل
           حسابك الحالي.
         </Notice>
-        <Field label="السبب (إلزامي)">
-          <ConsoleTextarea value={suspendReason} onChange={setSuspendReason} placeholder="سبب التعطيل" />
+        <Field label="السبب (اختياري)">
+          <ConsoleTextarea value={suspendReason} onChange={setSuspendReason} placeholder="سبب التعطيل (اختياري)" />
         </Field>
-        <Field label="المدة">
-          <div className="aani-console-inline">
-            <ConsoleButton
-              variant={suspendMode === 'permanent' ? 'primary' : 'ghost'}
-              onClick={() => setSuspendMode('permanent')}
-            >
-              دائم
-            </ConsoleButton>
-            <ConsoleButton
-              variant={suspendMode === 'temporary' ? 'primary' : 'ghost'}
-              onClick={() => setSuspendMode('temporary')}
-            >
-              مؤقت
-            </ConsoleButton>
-          </div>
+        <Field label="المدة (اختيارية)">
+          <ConsoleInput value={suspendEnd} onChange={setSuspendEnd} type="datetime-local" ltr />
         </Field>
-        {suspendMode === 'temporary' ? (
-          <Field label="ينتهي في">
-            <ConsoleInput value={suspendEnd} onChange={setSuspendEnd} type="datetime-local" ltr />
-          </Field>
-        ) : (
-          <Notice>تعطيل دائم: يبقى حتى إعادة التفعيل أو قبول طعن.</Notice>
-        )}
-        <ConsoleButton
-          block
-          disabled={action.busy || suspendReason.trim().length === 0 || (suspendMode === 'temporary' && !suspendEnd)}
-          onClick={() => void submitSuspend()}
-        >
+        <Notice>
+          بلا تاريخ = تعطيل دائم حتى إلغائه يدوياً أو قبول طعن. وبلا سبب يُسجَّل «قرار إداري» في
+          سجل التدقيق.
+        </Notice>
+        <ConsoleButton block disabled={action.busy} onClick={() => void submitSuspend()}>
           تأكيد التعطيل
         </ConsoleButton>
         {action.message ? <ResultLine>{action.message}</ResultLine> : null}
@@ -488,6 +525,17 @@ export default function AccountsSection() {
         error={action.failed ? action.message : null}
         onCancel={() => setVerifyFor(null)}
         onConfirm={() => void submitVerify()}
+      />
+
+      {/* إلغاء التعطيل: تأكيد صغير بلا سبب مكتوب، ومعرّف التعطيل من الخادم */}
+      <ConsoleConfirm
+        open={reinstateFor !== null}
+        message="هل تريد إلغاء تعطيل هذا الحساب؟"
+        confirmLabel="تأكيد إلغاء التعطيل"
+        busy={action.busy}
+        error={action.failed ? action.message : null}
+        onCancel={() => setReinstateFor(null)}
+        onConfirm={() => void submitReinstateFromRow()}
       />
 
       {/* حذف نهائي */}

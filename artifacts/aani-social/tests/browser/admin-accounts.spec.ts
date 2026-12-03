@@ -173,3 +173,118 @@ test.describe('تقلّص النتائج بعد إجراء إداري 390×844',
     await expect(page.locator(EMPTY)).toHaveCount(0);
   });
 });
+
+
+
+test.describe('تبديل التعطيل والتوثيق من الزر نفسه 390×844', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  const rowByName = (page: Page, name: string) =>
+    page.locator(`[data-testid="account-row"][data-name="${name}"]`);
+
+  test('تعطيل ثم إلغاء التعطيل: المسمّى والشارة والعدد من الخادم', async ({ page }) => {
+    await openAccounts(page);
+
+    // «Account 25» أحدث حساب (الصفحة 1) وغير معطّل في بيانات الخادم.
+    const row = rowByName(page, 'Account 25');
+    await expect(row).toBeVisible();
+    await expect(row).not.toContainText('معطّل');
+
+    await row.locator(MENU_OPEN).click();
+    await expect(page.locator('[data-testid="account-label-suspend"]')).toHaveText('تعطيل الحساب');
+    await page.locator('[data-testid="account-menu-suspend"]').click();
+
+    // السبب والمدة اختياريان: زر التأكيد متاح بلا إدخال.
+    const modal = page.locator(MODAL);
+    await expect(modal).toBeVisible();
+    await expect(modal.locator('textarea')).toHaveCount(1);
+    const confirmSuspend = modal.getByRole('button', { name: 'تأكيد التعطيل' });
+    await expect(confirmSuspend).toBeEnabled();
+    await confirmSuspend.click();
+
+    // الحالة الفعلية من الخادم: الصف معطّل، وتصفية «معطّل» فيها حسابان.
+    await expect(modal).toHaveCount(0);
+    await expect(row).toContainText('معطّل');
+    await page.locator('[data-testid="account-filter-suspended"]').click();
+    await expect.poll(async () => totalCount(page)).toBe(2);
+    await expect(rowByName(page, 'Account 25')).toBeVisible();
+
+    // الزر نفسه صار «إلغاء التعطيل»، والتأكيد صغير بلا سبب مكتوب.
+    await rowByName(page, 'Account 25').locator(MENU_OPEN).click();
+    await expect(page.locator('[data-testid="account-label-suspend"]')).toHaveText('إلغاء التعطيل');
+    await page.locator('[data-testid="account-menu-suspend"]').click();
+    const confirm = page.locator('[data-testid="console-confirm"]');
+    await expect(confirm).toBeVisible();
+    await expect(confirm).toContainText('هل تريد إلغاء تعطيل هذا الحساب؟');
+    await expect(confirm.locator('textarea')).toHaveCount(0);
+    await page.locator('[data-testid="confirm-accept"]').click();
+
+    // الخادم أعاد حساباً معطّلاً واحداً، والصف غادر التصفية.
+    await expect(confirm).toHaveCount(0);
+    await expect.poll(async () => totalCount(page)).toBe(1);
+    await expect(rowByName(page, 'Account 25')).toHaveCount(0);
+    // والزر في «الكل» عاد «تعطيل الحساب».
+    await page.locator('[data-testid="account-filter-all"]').click();
+    const restored = rowByName(page, 'Account 25');
+    await expect(restored).toBeVisible();
+    await expect(restored).not.toContainText('معطّل');
+    await restored.locator(MENU_OPEN).click();
+    await expect(page.locator('[data-testid="account-label-suspend"]')).toHaveText('تعطيل الحساب');
+  });
+
+  test('تعطيل بسبب ومدة مُدخلين ثم إلغاؤه', async ({ page }) => {
+    await openAccounts(page);
+
+    // «Item 24» (الاسم الكامل للحساب 24 في بيانات الخادم) على الصفحة 1.
+    const row = rowByName(page, 'Item 24');
+    await expect(row).toBeVisible();
+    await row.locator(MENU_OPEN).click();
+    await page.locator('[data-testid="account-menu-suspend"]').click();
+
+    const modal = page.locator(MODAL);
+    await modal.locator('textarea').fill('مخالفة قواعد النشر');
+    await modal.locator('input[type="datetime-local"]').fill('2027-01-01T12:00');
+    await modal.getByRole('button', { name: 'تأكيد التعطيل' }).click();
+
+    await expect(modal).toHaveCount(0);
+    await expect(row).toContainText('معطّل');
+
+    await page.locator('[data-testid="account-filter-suspended"]').click();
+    await expect.poll(async () => totalCount(page)).toBe(2);
+
+    await rowByName(page, 'Item 24').locator(MENU_OPEN).click();
+    await expect(page.locator('[data-testid="account-label-suspend"]')).toHaveText('إلغاء التعطيل');
+    await page.locator('[data-testid="account-menu-suspend"]').click();
+    await page.locator('[data-testid="confirm-accept"]').click();
+
+    await expect.poll(async () => totalCount(page)).toBe(1);
+    await expect(rowByName(page, 'Item 24')).toHaveCount(0);
+  });
+
+  test('التوثيق وإلغاؤه: المسمّى والشارة من is_verified', async ({ page }) => {
+    await openAccounts(page);
+
+    // «Item 24» غير موثّق (n > 21) في بيانات الخادم.
+    const row = rowByName(page, 'Item 24');
+    await expect(row).toBeVisible();
+    await expect(row.locator('[data-testid="verified-badge"]')).toHaveCount(0);
+
+    await row.locator(MENU_OPEN).click();
+    await expect(page.locator('[data-testid="account-label-verify"]')).toHaveText('توثيق الحساب');
+    await page.locator('[data-testid="account-menu-verify"]').click();
+    await expect(page.locator('[data-testid="console-confirm"]')).toContainText('هل تريد توثيق هذا الحساب؟');
+    await page.locator('[data-testid="confirm-accept"]').click();
+
+    // الحالة من الخادم: الشارة ظهرت، والمسمّى صار إلغاء التوثيق.
+    await expect(row.locator('[data-testid="verified-badge"]')).toHaveCount(1);
+    await row.locator(MENU_OPEN).click();
+    await expect(page.locator('[data-testid="account-label-verify"]')).toHaveText('إلغاء توثيق الحساب');
+    await page.locator('[data-testid="account-menu-verify"]').click();
+    await expect(page.locator('[data-testid="console-confirm"]')).toContainText('هل تريد إلغاء توثيق هذا الحساب؟');
+    await page.locator('[data-testid="confirm-accept"]').click();
+
+    await expect(row.locator('[data-testid="verified-badge"]')).toHaveCount(0);
+    await row.locator(MENU_OPEN).click();
+    await expect(page.locator('[data-testid="account-label-verify"]')).toHaveText('توثيق الحساب');
+  });
+});

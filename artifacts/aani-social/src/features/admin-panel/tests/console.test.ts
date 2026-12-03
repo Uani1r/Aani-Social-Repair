@@ -630,9 +630,11 @@ test('قائمة الحساب: أربعة خيارات بهذا الترتيب �
   }
   assert.deepEqual(disabledAccountMenuEntries(), []);
 
-  // مسمّى التوثيق يتبع الحالة الحقيقية للحساب (ولا يخترع حالة).
+  // مسمّى التوثيق والتعطيل يتبع الحالة الحقيقية للحساب (ولا يخترع حالة).
   assert.equal(accountMenuLabel('verify', false), 'توثيق الحساب');
   assert.equal(accountMenuLabel('verify', true), 'إلغاء توثيق الحساب');
+  assert.equal(accountMenuLabel('suspend', false, false), 'تعطيل الحساب');
+  assert.equal(accountMenuLabel('suspend', false, true), 'إلغاء التعطيل');
   assert.equal(accountMenuLabel('delete', false), 'حذف الحساب نهائياً');
   assert.equal(accountMenuLabel('details', true), 'عرض بيانات المستخدم');
 });
@@ -657,6 +659,16 @@ test('الورقة تربط الخيارات الأربعة بإجراءات خ�
   assert.match(accounts, /هل تريد توثيق هذا الحساب؟/);
   assert.match(accounts, /هل تريد إلغاء توثيق هذا الحساب؟/);
   assert.match(accounts, /ConsoleConfirm/);
+  // زر التعطيل يقلب إلى إلغاء التعطيل من الحالة الفعلية، والإلغاء تأكيد
+  // صغير بلا سبب مكتوب.
+  assert.ok(accounts.includes('menuFor?.suspended === true'), 'الحالة من الصف لا من واجهة محلية');
+  assert.match(accounts, /هل تريد إلغاء تعطيل هذا الحساب؟/);
+  // السبب والمدة اختياريان: لا شرط يمنع التعطيل، والفراغ يعني تعطيلاً دائماً.
+  assert.ok(accounts.includes("السبب (اختياري)"), 'سبب التعطيل اختياري');
+  assert.ok(accounts.includes("المدة (اختيارية)"), 'مدة التعطيل اختيارية');
+  assert.equal(accounts.includes('suspendMode'), false, 'لا نمط دائم/مؤقت إلزامي');
+  assert.match(accounts, /suspendReason\.trim\(\) \|\| ADMIN_DEFAULT_ACTION_REASON/);
+  assert.match(accounts, /suspendEnd \? new Date\(suspendEnd\)\.toISOString\(\) : null/);
   assert.match(accounts, /deleteUser\(\{/);
   assert.match(accounts, /confirm: deletePhrase\.trim\(\)/);
   // عبارة التأكيد تُطلب من المستخدم وتُقارن قبل الإرسال.
