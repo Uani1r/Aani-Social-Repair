@@ -772,6 +772,13 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/admin-panel-mobile.spec.ts
 
+      # الطعن: الرفع الفعلي (صورة أو مستند PDF) والطلب الخادمي وصفحات الحالة
+      # وقيد المراجعة والنتيجة على الهاتف وسطح المكتب — على harness بعميل
+      # محقون، فلا Supabase ولا شبكة.
+      - name: Run the suspension appeal browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/suspension-appeal.spec.ts
+
 
   # Applies the account phone alias migration to a throwaway PostgreSQL with a
   # reduced auth schema (auth.users without columns, Supabase roles) and
