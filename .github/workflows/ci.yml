@@ -2259,3 +2259,62 @@ jobs:
 
       - name: Assert the contract, privileges and both account states
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_current_account_suspended.test.sql
+
+
+
+  # بوابة قراءة الوسائط (20271215000000) — سبب اختفاء صور وفيديوهات المنشورات في
+  # الإنتاج: مسار توقيع ImageKit يستدعي aani_can_read_media_object_gated وهي غير
+  # مثبّتة هناك (الترحيل 20271210000000 للمراجعة فقط)، فيردّ المسار 403 لكل
+  # رابط. يُبنى مخطط مصغّر (أدوار + auth.uid + حالة التعطيل + قرار القراءة
+  # الأصلي في جدول قرارات ثابت)، ثم يُطبَّق الترحيل الجديد مرتين (إعادة التطبيق)،
+  # ثم يُشغَّل الاختبار: العقد والصلاحيات، وقراءة مسموحة/مرفوضة (خصوصية)،
+  # والحساب الموقوف، وبلا جلسة، ومصفوفة (جلسة && غير موقوف && القرار)، وأن
+  # الدالة الأصلية لم تُعَد كتابتها. لا Supabase ولا شبكة.
+  aani-media-read-gate-sql:
+    name: Media read gate function SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_media_read_gate_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_media_read_gate_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_media_read_gate_schema.sql
+
+      - name: Apply the media read gate migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271215000000_aani_media_read_gate_restore.sql
+
+      - name: Re-apply the media read gate migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271215000000_aani_media_read_gate_restore.sql
+
+      - name: Assert the contract, privileges, decisions and privacy
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_media_read_gate.test.sql
