@@ -207,4 +207,91 @@ begin
 end
 $$;
 
+-- ---------------------------------------------------------------------
+-- 7) إعادة تطبيق الترحيل لا تغيّر صلاحيات أو إعدادات الكائنات القائمة:
+--    لقطة (المعرّفات + ACL + RLS + الإعدادات) قبل إعادة التطبيق وبعده.
+-- ---------------------------------------------------------------------
+create temp table aani_gate_snapshot (id integer primary key, snapshot jsonb);
+
+insert into aani_gate_snapshot (id, snapshot)
+select 1, jsonb_build_object(
+  'functions', (select jsonb_agg(jsonb_build_object(
+      'name', proc.proname,
+      'oid', proc.oid,
+      'definer', proc.prosecdef,
+      'volatile', proc.provolatile,
+      'config', proc.proconfig,
+      'acl', (
+        select jsonb_agg(jsonb_build_object(
+          'grantee', coalesce(role.rolname, case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::text end),
+          'privilege', acl.privilege_type
+        ) order by coalesce(role.rolname, case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::text end), acl.privilege_type)
+        from lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) as acl
+        left join pg_roles as role on role.oid = acl.grantee
+      )
+    ) order by proc.proname)
+    from pg_proc as proc
+    where proc.oid in (
+      'public.aani_admin_is_suspended(uuid)'::regprocedure,
+      'public.aani_admin_my_suspension()'::regprocedure
+    )),
+  'tables', (select jsonb_agg(jsonb_build_object(
+      'oid', class.oid,
+      'rls', class.relrowsecurity,
+      'options', class.reloptions,
+      'acl', class.relacl
+    ) order by class.oid)
+    from pg_class as class
+    where class.oid in (
+      'public.aani_admin_suspensions'::regclass,
+      'public.aani_admin_appeals'::regclass
+    ))
+);
+
+\ir ../migrations/20271216000000_aani_app_gate_prerequisites.sql
+
+insert into aani_gate_snapshot (id, snapshot)
+select 2, jsonb_build_object(
+  'functions', (select jsonb_agg(jsonb_build_object(
+      'name', proc.proname,
+      'oid', proc.oid,
+      'definer', proc.prosecdef,
+      'volatile', proc.provolatile,
+      'config', proc.proconfig,
+      'acl', (
+        select jsonb_agg(jsonb_build_object(
+          'grantee', coalesce(role.rolname, case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::text end),
+          'privilege', acl.privilege_type
+        ) order by coalesce(role.rolname, case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::text end), acl.privilege_type)
+        from lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) as acl
+        left join pg_roles as role on role.oid = acl.grantee
+      )
+    ) order by proc.proname)
+    from pg_proc as proc
+    where proc.oid in (
+      'public.aani_admin_is_suspended(uuid)'::regprocedure,
+      'public.aani_admin_my_suspension()'::regprocedure
+    )),
+  'tables', (select jsonb_agg(jsonb_build_object(
+      'oid', class.oid,
+      'rls', class.relrowsecurity,
+      'options', class.reloptions,
+      'acl', class.relacl
+    ) order by class.oid)
+    from pg_class as class
+    where class.oid in (
+      'public.aani_admin_suspensions'::regclass,
+      'public.aani_admin_appeals'::regclass
+    ))
+);
+
+do $$
+begin
+  if (select snapshot from aani_gate_snapshot where id = 1)
+     is distinct from (select snapshot from aani_gate_snapshot where id = 2) then
+    raise exception 'ASSERT: re-applying the migration changed a pre-existing object (oid, ACL or setting)';
+  end if;
+end
+$$;
+
 \echo 'app gate prerequisites: all assertions passed'

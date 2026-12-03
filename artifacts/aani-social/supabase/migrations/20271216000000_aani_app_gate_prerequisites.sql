@@ -16,21 +16,30 @@ begin;
 --     فصار كل مستخدم مصادق في شاشة تعذّر تحقق، فاختفى كل المحتوى.
 --
 -- هذا الترحيل مستقل ويُنشئ **الحد الأدنى فقط** الذي يحتاجه كود الإنتاج:
---   1. جدولا التعطيل والطعون (create table if not exists، بنفس أعمدتهما
---      وقيودهما تماماً) مع RLS وسحب صلاحيات الجداول من العملاء.
---   2. aani_admin_is_suspended(uuid) إن كانت غائبة (تعريفها الموجود نفسه).
---   3. aani_admin_my_suspension() إن كانت غائبة (تعريفها الموجود نفسه).
+--   1. جدولا التعطيل والطعون (بنفس أعمدتهما وقيودهما تماماً).
+--   2. aani_admin_is_suspended(uuid) (تعريفها الموجود نفسه).
+--   3. aani_admin_my_suspension() (تعريفها الموجود نفسه).
 --
--- لا يُعاد تعريف أي دالة أو جدول موجود في الإنتاج (كل إنشاء محميّ بـ
--- to_regprocedure/to_regclass is null)، ولا تُغيَّر صلاحيات أي كائن قائم.
--- لا يمسّ aani_assert_not_suspended ولا منطق fail-closed ولا مصفوفة الأدوار ولا
--- قواعد عزل الإدارة، ولا تطبيقات الواجهة.
+-- **قاعدة صارمة — الكائن الموجود مسبقاً لا يُغيَّر إطلاقاً:**
+--   * كل كائن يُنشأ فقط إن كان غائباً (`to_regclass`/`to_regprocedure` null).
+--   * الصلاحيات وإعدادات الجداول (RLS، الفهارس) تُطبَّق **فقط على ما أنشأه
+--     هذا الترحيل**: الجداول والفهارس والدوال الموجودة مسبقاً لا يُلمس أي منها
+--     ولا صلاحياته ولا إعداداته — لا revoke ولا grant ولا index عليها.
+--   * إعدادات الكائنات القائمة (مثل fillfactor) لا تُلمس ولا تُشترط مطابقتها.
+--   * إذا كانت الكائنات موجودة مسبقاً مخالفةً للعقد أو لصلاحيات العملاء أو
+--     للـRLS، يفشل التحقق (القسم 4) برسالة صريحة بدل تغييرها بصمت.
+--   * لا يمسّ aani_assert_not_suspended ولا منطق fail-closed ولا مصفوفة الأدوار
+--     ولا قواعد عزل الإدارة، ولا تطبيقات الواجهة.
+-- إعادة التطبيق آمنة: لا يُنشأ شيء ولا تُغيَّر صلاحيات عند التكرار.
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
--- 1) الجدولان: يُنشآن فقط إن كانا غائبين
+-- 1) الجدولان: يُنشآن فقط إن كانا غائبين، والصلاحيات لما يُنشأ هنا فقط
 -- ---------------------------------------------------------------------
 do $$
+declare
+  v_created_suspensions boolean := false;
+  v_created_appeals boolean := false;
 begin
   if to_regclass('public.aani_admin_suspensions') is null then
     execute $t$
@@ -46,11 +55,11 @@ begin
         updated_at timestamptz not null default now()
       )
     $t$;
+    execute 'alter table public.aani_admin_suspensions enable row level security';
+    execute 'revoke all on table public.aani_admin_suspensions from public, anon, authenticated';
+    v_created_suspensions := true;
     raise notice 'created public.aani_admin_suspensions';
   end if;
-
-  execute 'alter table public.aani_admin_suspensions enable row level security';
-  execute 'revoke all on table public.aani_admin_suspensions from public, anon, authenticated';
 
   if to_regclass('public.aani_admin_appeals') is null then
     execute $t$
@@ -68,20 +77,30 @@ begin
         updated_at timestamptz not null default now()
       )
     $t$;
+    execute 'create index if not exists aani_admin_appeals_status_idx on public.aani_admin_appeals (status, created_at desc)';
+    execute 'create index if not exists aani_admin_appeals_user_created_idx on public.aani_admin_appeals (user_id, created_at desc)';
+    execute 'alter table public.aani_admin_appeals enable row level security';
+    execute 'revoke all on table public.aani_admin_appeals from public, anon, authenticated';
+    v_created_appeals := true;
     raise notice 'created public.aani_admin_appeals';
   end if;
 
-  execute 'create index if not exists aani_admin_appeals_status_idx on public.aani_admin_appeals (status, created_at desc)';
-  execute 'create index if not exists aani_admin_appeals_user_created_idx on public.aani_admin_appeals (user_id, created_at desc)';
-  execute 'alter table public.aani_admin_appeals enable row level security';
-  execute 'revoke all on table public.aani_admin_appeals from public, anon, authenticated';
+  -- الكائن الموجود مسبقاً: لا يُلمس. الجدولان الجديدان وحدهما يُنشآن أعلاه.
+  if not v_created_suspensions and not v_created_appeals
+     and to_regclass('public.aani_admin_suspensions') is not null
+     and to_regclass('public.aani_admin_appeals') is not null then
+    raise notice 'app gate tables already exist: nothing was altered';
+  end if;
 end
 $$;
 
 -- ---------------------------------------------------------------------
 -- 2) aani_admin_is_suspended(uuid): يُنشأ فقط إن كان غائباً
+--    (صلاحياته تُطبَّق فقط حين يُنشأ هنا؛ الموجود مسبقاً لا يُلمس)
 -- ---------------------------------------------------------------------
 do $$
+declare
+  v_created boolean := false;
 begin
   if to_regprocedure('public.aani_admin_is_suspended(uuid)') is null then
     execute $fn$
@@ -101,17 +120,24 @@ begin
         );
       $body$
     $fn$;
+    execute 'revoke all on function public.aani_admin_is_suspended(uuid) from public, anon, authenticated';
+    v_created := true;
     raise notice 'created public.aani_admin_is_suspended(uuid)';
   end if;
 
-  execute 'revoke all on function public.aani_admin_is_suspended(uuid) from public, anon, authenticated';
+  if not v_created then
+    raise notice 'public.aani_admin_is_suspended(uuid) already exists: nothing was altered';
+  end if;
 end
 $$;
 
 -- ---------------------------------------------------------------------
--- 3) aani_admin_my_suspension(): تُنشأ فقط إن كانت غائبة (تعريفها الموجود)
+-- 3) aani_admin_my_suspension(): تُنشأ فقط إن كانت غائبة، وصلاحياتها لما
+--    يُنشأ هنا فقط (الموجودة مسبقاً لا يُلمس أي من صلاحياتها)
 -- ---------------------------------------------------------------------
 do $$
+declare
+  v_created boolean := false;
 begin
   if to_regprocedure('public.aani_admin_my_suspension()') is null then
     execute $fn$
@@ -180,16 +206,20 @@ begin
       end;
       $body$
     $fn$;
+    execute 'revoke all on function public.aani_admin_my_suspension() from public, anon';
+    execute 'grant execute on function public.aani_admin_my_suspension() to authenticated';
+    v_created := true;
     raise notice 'created public.aani_admin_my_suspension()';
   end if;
 
-  execute 'revoke all on function public.aani_admin_my_suspension() from public, anon';
-  execute 'grant execute on function public.aani_admin_my_suspension() to authenticated';
+  if not v_created then
+    raise notice 'public.aani_admin_my_suspension() already exists: nothing was altered';
+  end if;
 end
 $$;
 
 -- ---------------------------------------------------------------------
--- 4) تحقق داخلي: العقد والصلاحيات (بلا تغيير أي كائن قائم)
+-- 4) تحقق داخلي: العقد والصلاحيات النهائية (فحص فقط، لا تعديل)
 -- ---------------------------------------------------------------------
 do $$
 declare
@@ -246,6 +276,33 @@ begin
   end if;
   if not (select relrowsecurity from pg_class where oid = 'public.aani_admin_appeals'::regclass) then
     raise exception 'ASSERT: RLS must stay enabled on aani_admin_appeals';
+  end if;
+  -- انحراف العقد في الجداول القائمة يُعرض (فحص الأعمدة فقط، بلا تعديل).
+  if (
+    select count(distinct attribute.attname)
+    from pg_attribute as attribute
+    where attribute.attrelid = 'public.aani_admin_suspensions'::regclass
+      and attribute.attnum > 0
+      and not attribute.attisdropped
+      and attribute.attname in (
+        'id', 'user_id', 'state', 'start_at', 'end_at', 'reason', 'admin_id',
+        'created_at', 'updated_at'
+      )
+  ) <> 9 then
+    raise exception 'ASSERT: aani_admin_suspensions drifted from the expected columns';
+  end if;
+  if (
+    select count(distinct attribute.attname)
+    from pg_attribute as attribute
+    where attribute.attrelid = 'public.aani_admin_appeals'::regclass
+      and attribute.attnum > 0
+      and not attribute.attisdropped
+      and attribute.attname in (
+        'id', 'suspension_id', 'user_id', 'status', 'reason', 'notes',
+        'attachments', 'reviewer_id', 'review_note', 'created_at', 'updated_at'
+      )
+  ) <> 11 then
+    raise exception 'ASSERT: aani_admin_appeals drifted from the expected columns';
   end if;
   if has_table_privilege('authenticated', 'public.aani_admin_suspensions', 'SELECT, INSERT, UPDATE, DELETE')
      or has_table_privilege('anon', 'public.aani_admin_suspensions', 'SELECT, INSERT, UPDATE, DELETE') then
