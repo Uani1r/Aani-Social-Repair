@@ -114,7 +114,8 @@ begin
     select 1 from pg_policies
     where schemaname = 'storage' and tablename = 'objects'
       and policyname like 'aani_appeal_attachment_%'
-      and coalesce(qual, '') not ilike '%appeal-attachments%'
+      -- سياسة الإدراج بلا qual لها with_check، فتُفحص السياستان معاً.
+      and coalesce(qual, '') || coalesce(with_check, '') not ilike '%appeal-attachments%'
   ) then
     raise exception 'ASSERT: a policy is not scoped to the appeal bucket';
   end if;
