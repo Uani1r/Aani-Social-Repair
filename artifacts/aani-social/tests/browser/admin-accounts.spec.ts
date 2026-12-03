@@ -235,7 +235,8 @@ test.describe('تبديل التعطيل والتوثيق من الزر نفسه
   test('تعطيل بسبب ومدة مُدخلين ثم إلغاؤه', async ({ page }) => {
     await openAccounts(page);
 
-    const row = rowByName(page, 'Account 24');
+    // «Item 24» (الاسم الكامل للحساب 24 في بيانات الخادم) على الصفحة 1.
+    const row = rowByName(page, 'Item 24');
     await expect(row).toBeVisible();
     await row.locator(MENU_OPEN).click();
     await page.locator('[data-testid="account-menu-suspend"]').click();
@@ -251,20 +252,20 @@ test.describe('تبديل التعطيل والتوثيق من الزر نفسه
     await page.locator('[data-testid="account-filter-suspended"]').click();
     await expect.poll(async () => totalCount(page)).toBe(2);
 
-    await rowByName(page, 'Account 24').locator(MENU_OPEN).click();
+    await rowByName(page, 'Item 24').locator(MENU_OPEN).click();
     await expect(page.locator('[data-testid="account-label-suspend"]')).toHaveText('إلغاء التعطيل');
     await page.locator('[data-testid="account-menu-suspend"]').click();
     await page.locator('[data-testid="confirm-accept"]').click();
 
     await expect.poll(async () => totalCount(page)).toBe(1);
-    await expect(rowByName(page, 'Account 24')).toHaveCount(0);
+    await expect(rowByName(page, 'Item 24')).toHaveCount(0);
   });
 
   test('التوثيق وإلغاؤه: المسمّى والشارة من is_verified', async ({ page }) => {
     await openAccounts(page);
 
-    // «Account 24» غير موثّق (n > 21) في بيانات الخادم.
-    const row = rowByName(page, 'Account 24');
+    // «Item 24» غير موثّق (n > 21) في بيانات الخادم.
+    const row = rowByName(page, 'Item 24');
     await expect(row).toBeVisible();
     await expect(row.locator('[data-testid="verified-badge"]')).toHaveCount(0);
 
