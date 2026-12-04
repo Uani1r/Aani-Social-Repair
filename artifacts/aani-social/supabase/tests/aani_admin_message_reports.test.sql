@@ -471,7 +471,9 @@ begin
   end if;
   if not exists (
     select 1 from public.aani_admin_message_review_log
-    where grant_id = 'd0000000-0000-4000-8000-000000000001' and access_result = 'denied'
+    where access_result = 'denied' and report_id is null
+      and user_a = 'a0000000-0000-4000-8000-000000000005'
+      and user_b = 'a0000000-0000-4000-8000-000000000004'
   ) then
     raise exception 'ASSERT: the denied legacy fetch must persist';
   end if;
@@ -504,8 +506,9 @@ begin
   end if;
   if not exists (
     select 1 from public.aani_admin_message_review_log
-    where grant_id = v_grant and access_result = 'denied'
+    where access_result = 'denied'
       and admin_id = 'a0000000-0000-4000-8000-000000000009'
+      and user_a = 'a0000000-0000-4000-8000-000000000005'
   ) then
     raise exception 'ASSERT: the non-owner denial must be logged';
   end if;
