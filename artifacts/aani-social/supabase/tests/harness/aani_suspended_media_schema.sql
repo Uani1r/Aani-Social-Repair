@@ -212,6 +212,8 @@ grant select on table public.media_assets to authenticated;
 -- ---------------------------------------------------------------------
 create schema if not exists storage;
 
+grant usage on schema storage to authenticated;
+
 create table storage.buckets (
   id text primary key,
   name text not null,
