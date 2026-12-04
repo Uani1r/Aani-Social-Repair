@@ -1,15 +1,19 @@
 /**
  * القسم 3 — المحتوى والتوصية والترويج.
  *
- * بحث، ثم تبويبان: الحسابات والمستخدمون (ملفات حقيقية من الخادم مع قائمة ⋯
- * للترويج/إلغائه) وسجل الترويج (السجل الحقيقي مع هوية المسؤول ونافذة الترويج).
- * أفعال الترويج لا تظهر في قسم الحسابات، وكل فعل يستدعي الدالة المعتمدة
- * `aani_admin_recommend_post` / `aani_admin_unrecommend_post`.
+ * قائمة **منشورات حقيقية** من الخادم (`aani_admin_list_posts`): صاحب المنشور
+ * ومحتواه ووسائطه ووجهته ورؤيته وتاريخه، وحالة توصيته الفعّالة (الحالة والسبب
+ * والأولوية والانتهاء والمسؤول). بحث وصفحات وتحديث خادميون. المسؤول يختار
+ * المنشور مباشرة من القائمة (لا UUID يدوي)، ثم يوصّي/يلغي الترويج بالسبب
+ * والأولوية والمدة عبر `aani_admin_recommend_post` / `aani_admin_unrecommend_post`.
+ *
+ * كل قراءة/كتابة عبر RPC خادمية تتحقق من `admin.posts.recommend` وتُسجّل التدقيق؛
+ * لا قراءة مباشرة للجداول الحساسة ولا تجاوز RLS، ولا إجراء مدمر جديد.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { MoreHorizontal, RefreshCw } from 'lucide-react';
-import type { AdminPromotionPage, AdminUserPage, AdminUserRow } from '../../console/types';
+import type { AdminPostPage, AdminPostRow, AdminPromotionPage } from '../../console/types';
 import {
   CONSOLE_PAGE_SIZE,
   describePromotionWindow,
@@ -19,10 +23,10 @@ import {
   pageOffset,
   promotionStateLabel,
 } from '../../console/format';
-import { consoleListUsers, consolePromotionLog } from '../../services/console';
+import { consolePostsList, consolePromotionLog } from '../../services/console';
 import { recommendPost, unrecommendPost } from '../../services/rpc';
+import { useMediaUrl } from '@/lib/mediaAccess';
 import {
-  ConsoleAvatar,
   ConsoleButton,
   ConsoleInput,
   ConsoleModal,
@@ -40,31 +44,37 @@ import {
   useServerAction,
 } from './ui';
 
-type Tab = 'users' | 'log';
+type Tab = 'posts' | 'log';
 
 const TABS: ReadonlyArray<{ id: Tab; label: string }> = [
-  { id: 'users', label: 'الحسابات والمستخدمون' },
+  { id: 'posts', label: 'المنشورات' },
   { id: 'log', label: 'سجل الترويج' },
 ];
 
+/** معاينة وسيط المنشور: رابط موقّع قصير الصلاحية (لا رابط عام مخزّن). */
+function PostThumb({ url }: { url: string | null }) {
+  const signed = useMediaUrl(url);
+  if (!signed) return null;
+  return <img src={signed} alt="" className="aani-console-row__thumb" />;
+}
+
 export default function ContentSection() {
-  const [tab, setTab] = useState<Tab>('users');
+  const [tab, setTab] = useState<Tab>('posts');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
 
-  const [users, setUsers] = useState<AdminUserPage | null>(null);
-  const [usersLoading, setUsersLoading] = useState(false);
-  const [usersError, setUsersError] = useState<string | null>(null);
+  const [posts, setPosts] = useState<AdminPostPage | null>(null);
+  const [postsLoading, setPostsLoading] = useState(false);
+  const [postsError, setPostsError] = useState<string | null>(null);
 
   const [log, setLog] = useState<AdminPromotionPage | null>(null);
   const [logLoading, setLogLoading] = useState(false);
   const [logError, setLogError] = useState<string | null>(null);
 
-  const [menuFor, setMenuFor] = useState<AdminUserRow | null>(null);
-  const [promoteFor, setPromoteFor] = useState<AdminUserRow | null>(null);
-  const [cancelFor, setCancelFor] = useState<AdminUserRow | null>(null);
-  const [postId, setPostId] = useState('');
+  const [menuFor, setMenuFor] = useState<AdminPostRow | null>(null);
+  const [promoteFor, setPromoteFor] = useState<AdminPostRow | null>(null);
+  const [cancelFor, setCancelFor] = useState<AdminPostRow | null>(null);
   const [reason, setReason] = useState('');
   const [priority, setPriority] = useState('50');
   const [hours, setHours] = useState('24');
@@ -80,17 +90,17 @@ export default function ContentSection() {
     setPage(1);
   }, [query, tab]);
 
-  const loadUsers = useCallback(async () => {
-    setUsersLoading(true);
-    setUsersError(null);
-    const result = await consoleListUsers(query, CONSOLE_PAGE_SIZE, pageOffset(page));
+  const loadPosts = useCallback(async () => {
+    setPostsLoading(true);
+    setPostsError(null);
+    const result = await consolePostsList(query, CONSOLE_PAGE_SIZE, pageOffset(page));
     if (result.ok) {
-      setUsers(result.data);
+      setPosts(result.data);
     } else {
-      setUsers(null);
-      setUsersError(result.error);
+      setPosts(null);
+      setPostsError(result.error);
     }
-    setUsersLoading(false);
+    setPostsLoading(false);
   }, [page, query]);
 
   const loadLog = useCallback(async () => {
@@ -107,16 +117,16 @@ export default function ContentSection() {
   }, [page]);
 
   useEffect(() => {
-    if (tab === 'users') void loadUsers();
+    if (tab === 'posts') void loadPosts();
     else void loadLog();
-  }, [loadLog, loadUsers, tab]);
+  }, [loadLog, loadPosts, tab]);
 
+  // المنشور يُختار من القائمة مباشرة: لا إدخال UUID يدوي.
   const openPromote = useCallback(() => {
     const row = menuFor;
     setMenuFor(null);
-    setPostId('');
-    setReason('');
-    setPriority('50');
+    setReason(row?.recommendation?.reason ?? '');
+    setPriority(String(row?.recommendation?.priority ?? 50));
     setHours('24');
     action.reset();
     setPromoteFor(row);
@@ -125,17 +135,17 @@ export default function ContentSection() {
   const openCancel = useCallback(() => {
     const row = menuFor;
     setMenuFor(null);
-    setPostId('');
     setReason('إلغاء الترويج');
     action.reset();
     setCancelFor(row);
   }, [action, menuFor]);
 
   const submitPromote = useCallback(async () => {
+    if (!promoteFor) return;
     const ok = await action.run(
       () =>
         recommendPost({
-          postId: postId.trim(),
+          postId: promoteFor.id,
           reason: reason.trim(),
           priority: Number(priority),
           durationHours: Number(hours),
@@ -144,31 +154,34 @@ export default function ContentSection() {
     );
     if (ok) {
       setPromoteFor(null);
+      await loadPosts();
       if (tab === 'log') await loadLog();
     }
-  }, [action, hours, loadLog, postId, priority, reason, tab]);
+  }, [action, hours, loadLog, loadPosts, priority, promoteFor, reason, tab]);
 
   const submitCancel = useCallback(async () => {
+    if (!cancelFor) return;
     const ok = await action.run(
-      () => unrecommendPost({ postId: postId.trim(), reason: reason.trim() || 'إلغاء الترويج' }),
+      () => unrecommendPost({ postId: cancelFor.id, reason: reason.trim() || 'إلغاء الترويج' }),
       'تم إلغاء الترويج وسُجّل في سجل التدقيق.',
     );
     if (ok) {
       setCancelFor(null);
+      await loadPosts();
       if (tab === 'log') await loadLog();
     }
-  }, [action, loadLog, postId, reason, tab]);
+  }, [action, cancelFor, loadLog, loadPosts, reason, tab]);
 
-  const userRows = users?.rows ?? [];
-  const logRows = log?.rows ?? [];
+  const postRows = posts?.rows ?? [];
+  const logRows = useMemo(() => log?.rows ?? [], [log]);
 
   return (
     <div className="aani-console-section">
       <SearchField
         value={search}
         onChange={setSearch}
-        placeholder="بحث بالاسم الكامل أو اسم المستخدم"
-        ariaLabel="بحث المحتوى والحسابات"
+        placeholder="بحث بنص المنشور أو صاحبه"
+        ariaLabel="بحث المنشورات"
       />
 
       <Segmented
@@ -178,38 +191,59 @@ export default function ContentSection() {
         ariaLabel="تبويب المحتوى والتوصية"
       />
 
-      {tab === 'users' ? (
+      {tab === 'posts' ? (
         <>
           <div className="aani-console-pagination">
-            <span className="aani-console-pagination__label">
-              {users ? `${new Intl.NumberFormat('ar').format(users.total)} حساب` : 'جارٍ تحميل الحسابات…'}
+            <span className="aani-console-pagination__label" data-testid="content-posts-total">
+              {posts ? `${new Intl.NumberFormat('ar').format(posts.total)} منشور` : 'جارٍ تحميل المنشورات…'}
             </span>
-            <ConsoleButton variant="ghost" disabled={usersLoading} onClick={() => void loadUsers()}>
+            <ConsoleButton variant="ghost" disabled={postsLoading} onClick={() => void loadPosts()}>
               <RefreshCw size={14} aria-hidden="true" />
               تحديث
             </ConsoleButton>
           </div>
 
-          {usersError ? <Notice tone="strong">تعذّر تحميل الحسابات: {usersError}</Notice> : null}
-          {usersLoading && !users ? <LoadingLine text="جارٍ تحميل الحسابات…" /> : null}
-          {!usersLoading && userRows.length === 0 && !usersError ? (
-            <EmptyState>لا حسابات مطابقة.</EmptyState>
+          {postsError ? <Notice tone="strong">تعذّر تحميل المنشورات: {postsError}</Notice> : null}
+          {postsLoading && !posts ? <LoadingLine text="جارٍ تحميل المنشورات…" /> : null}
+          {!postsLoading && postRows.length === 0 && !postsError ? (
+            <EmptyState>لا منشورات مطابقة.</EmptyState>
           ) : null}
 
-          {userRows.length > 0 ? (
+          {postRows.length > 0 ? (
             <ul className="aani-console-rowlist">
-              {userRows.map((row) => (
+              {postRows.map((row) => (
                 <li key={row.id}>
-                  <div className="aani-console-row">
-                    <ConsoleAvatar url={row.avatar_url} />
+                  <div className="aani-console-row" data-testid="content-post-row">
+                    <PostThumb url={row.media_url} />
                     <div className="aani-console-row__main">
-                      <span className="aani-console-row__name">{displayName(row.full_name, row.username)}</span>
-                      <span className="aani-console-row__meta">{displayUsername(row.username)}</span>
+                      <span className="aani-console-row__name">
+                        {displayName(row.author_full_name, row.author_username)}{' '}
+                        <span className="aani-console-row__meta">{displayUsername(row.author_username)}</span>
+                      </span>
+                      <span className="aani-console-row__text" data-testid="content-post-text">
+                        {row.content ? row.content.slice(0, 140) : 'منشور بلا نص'}
+                      </span>
+                      <span className="aani-console-row__meta">
+                        {row.post_type} — {row.destination} — {row.visibility} —{' '}
+                        {formatAdminDate(row.created_at)}
+                      </span>
+                      {row.recommendation ? (
+                        <span className="aani-console-row__meta" data-testid="content-recommendation">
+                          توصية: {promotionStateLabel(row.recommendation.state)} — الأولوية{' '}
+                          {new Intl.NumberFormat('ar').format(row.recommendation.priority)} —{' '}
+                          {describePromotionWindow(row.recommendation.state, row.recommendation.promoted_until)} —{' '}
+                          المسؤول {displayName(row.recommendation.admin_full_name, row.recommendation.admin_username)}
+                          {row.recommendation.reason ? ` — السبب: ${row.recommendation.reason}` : ''}
+                        </span>
+                      ) : (
+                        <span className="aani-console-row__meta">لا توصية فعّالة الآن.</span>
+                      )}
                     </div>
                     <button
                       type="button"
                       className="aani-console-row__action"
-                      aria-label={`خيارات الترويج لـ${displayName(row.full_name, row.username)}`}
+                      data-testid="content-options-open"
+                      aria-label={`خيارات التوصية لـ${displayName(row.author_full_name, row.author_username)}`}
                       onClick={() => setMenuFor(row)}
                     >
                       <MoreHorizontal size={18} aria-hidden="true" />
@@ -220,13 +254,13 @@ export default function ContentSection() {
             </ul>
           ) : null}
 
-          {(users?.total ?? 0) > CONSOLE_PAGE_SIZE ? (
-            <Pagination page={page} total={users?.total ?? 0} loading={usersLoading} onChange={setPage} />
+          {(posts?.total ?? 0) > CONSOLE_PAGE_SIZE ? (
+            <Pagination page={page} total={posts?.total ?? 0} loading={postsLoading} onChange={setPage} />
           ) : null}
 
           <Notice>
-            الترويج إشارة ترتيب محددة المدة فقط — لا زيادة مصطنعة في المشاهدات أو الإعجابات. يُدخل
-            معرّف المنشور الذي يملكه الحساب، ويتحقق الخادم من الصلاحية والمدة.
+            الترويج إشارة ترتيب محددة المدة فقط — لا زيادة مصطنعة في المشاهدات أو الإعجابات. يُختار
+            المنشور من القائمة مباشرة، ويتحقق الخادم من الصلاحية والمدة.
           </Notice>
         </>
       ) : (
@@ -286,25 +320,33 @@ export default function ContentSection() {
 
       <ConsoleSheet
         open={menuFor !== null}
-        title={menuFor ? displayName(menuFor.full_name, menuFor.username) : 'خيارات الترويج'}
+        title={menuFor ? displayName(menuFor.author_full_name, menuFor.author_username) : 'خيارات الترويج'}
         onClose={() => setMenuFor(null)}
       >
-        <button type="button" className="aani-console-sheet__item" onClick={openPromote}>
-          ترويج منشور لهذا الحساب
+        <button
+          type="button"
+          className="aani-console-sheet__item"
+          data-testid="content-promote"
+          onClick={openPromote}
+        >
+          ترويج المنشور
         </button>
-        <button type="button" className="aani-console-sheet__item" onClick={openCancel}>
-          إلغاء ترويج منشور
+        <button
+          type="button"
+          className="aani-console-sheet__item"
+          data-testid="content-promote-cancel"
+          onClick={openCancel}
+        >
+          إلغاء الترويج
         </button>
       </ConsoleSheet>
 
       <ConsoleModal
         open={promoteFor !== null}
-        title={`ترويج منشور — ${promoteFor ? displayName(promoteFor.full_name, promoteFor.username) : ''}`}
+        title={`ترويج منشور — ${promoteFor ? displayName(promoteFor.author_full_name, promoteFor.author_username) : ''}`}
         onClose={() => setPromoteFor(null)}
       >
-        <Field label="معرّف المنشور (UUID)">
-          <ConsoleInput value={postId} onChange={setPostId} ltr placeholder="post uuid" />
-        </Field>
+        <Notice>المنشور مختار من القائمة مباشرة؛ لا يُدخل معرّفه يدوياً.</Notice>
         <Field label="السبب">
           <ConsoleTextarea value={reason} onChange={setReason} placeholder="سبب الترويج" rows={2} />
         </Field>
@@ -318,7 +360,7 @@ export default function ContentSection() {
           block
           disabled={
             action.busy ||
-            postId.trim().length === 0 ||
+            !promoteFor ||
             !(Number(hours) > 0) ||
             Number(priority) < 0 ||
             Number(priority) > 100
@@ -332,19 +374,16 @@ export default function ContentSection() {
 
       <ConsoleModal
         open={cancelFor !== null}
-        title={`إلغاء الترويج — ${cancelFor ? displayName(cancelFor.full_name, cancelFor.username) : ''}`}
+        title={`إلغاء الترويج — ${cancelFor ? displayName(cancelFor.author_full_name, cancelFor.author_username) : ''}`}
         onClose={() => setCancelFor(null)}
       >
-        <Field label="معرّف المنشور (UUID)">
-          <ConsoleInput value={postId} onChange={setPostId} ltr placeholder="post uuid" />
-        </Field>
         <Field label="السبب">
           <ConsoleInput value={reason} onChange={setReason} placeholder="سبب الإلغاء" />
         </Field>
         <ConsoleButton
           block
           variant="secondary"
-          disabled={action.busy || postId.trim().length === 0}
+          disabled={action.busy || !cancelFor}
           onClick={() => void submitCancel()}
         >
           تأكيد الإلغاء

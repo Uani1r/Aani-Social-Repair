@@ -32,6 +32,7 @@ export type MediaPreset =
   | 'avatar'
   | 'cover'
   | 'feedImage'
+  | 'appealImage'
   | 'highlightCover'
   | 'storyImage'
   | 'chatImage'
@@ -44,6 +45,7 @@ export const IMAGE_PRESETS = new Set<MediaPreset>([
   'avatar',
   'cover',
   'feedImage',
+  'appealImage',
   'highlightCover',
   'storyImage',
   'chatImage',
@@ -53,6 +55,7 @@ export type ImagePreset =
   | 'avatar'
   | 'cover'
   | 'feedImage'
+  | 'appealImage'
   | 'highlightCover'
   | 'storyImage'
   | 'chatImage';
@@ -566,6 +569,8 @@ const IMAGE_TARGETS: Record<ImagePreset, {
   storyImage: { maxSide: 1920, maxShortSide: 1080, targetBytes: 350 * 1024, startQuality: 0.82, minQuality: 0.55 },
   // صور المنشورات: 1440px للضلع الأطول
   feedImage: { maxSide: 1440, targetBytes: 300 * 1024, startQuality: 0.82, minQuality: 0.6 },
+  // صور الطعون: 1920px للضلع الأطول بجودة ~82% (WebP حيث يدعمه المتصفح)
+  appealImage: { maxSide: 1920, targetBytes: 400 * 1024, startQuality: 0.82, minQuality: 0.6 },
   // صور الرسائل والتعليقات والملصقات: 1280px للضلع الأطول (الشفافية محفوظة عبر WebP/PNG)
   // جودة مستهدفة 75-80% — لا ننزلق تحت 75% حفاظاً على الوضوح
   chatImage: { maxSide: 1280, targetBytes: 250 * 1024, startQuality: 0.80, minQuality: 0.75 },

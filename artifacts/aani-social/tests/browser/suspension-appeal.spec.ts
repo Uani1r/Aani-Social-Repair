@@ -69,7 +69,7 @@ test.describe('الحساب المعطّل — iPhone 390px', () => {
     await page.getByTestId('suspension-appeal-button').click();
     await expect(screen(page)).toHaveAttribute('data-page', 'form');
     await expect(page.getByTestId('suspension-back')).toBeVisible();
-    await expect(page.getByTestId('suspension-dropzone')).toContainText('اسحب الصورة أو المستند هنا أو');
+    await expect(page.getByTestId('suspension-dropzone')).toContainText('أضف صورة');
 
     // بلا نص ولا مرفق: خطأان داخليان ولا طلب يُرسل.
     await page.getByTestId('suspension-submit').click();

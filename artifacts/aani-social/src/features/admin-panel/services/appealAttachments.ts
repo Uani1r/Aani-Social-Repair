@@ -10,15 +10,42 @@
 
 import {
   APPEAL_ATTACHMENT_BUCKET,
+  APPEAL_IMAGE_MAX_SIDE,
+  APPEAL_IMAGE_MIN_QUALITY,
+  APPEAL_IMAGE_QUALITY,
   APPEAL_SIGNED_URL_SECONDS,
   buildAppealAttachmentPath,
+  chooseAppealAttachmentFile,
+  isImageAppealAttachment,
   validateAppealAttachment,
 } from './appealPolicy';
 import { getAdminPanelSupabaseClient } from './client';
+import { compressImage } from '@/utils/mediaCompressor';
 
 export type AppealUploadResult =
   | { ok: true; path: string }
   | { ok: false; error: string };
+
+/**
+ * يضغط صورة الطعن إلى WebP (حد 1920px، جودة ~82%) **قبل** فحص الحد النهائي
+ * (10MB)، فيستفيد الملف الكبير من الضغط. المستندات (PDF/DOC/DOCX) لا تُضغط.
+ *
+ * أي فشل في المتصفح (بلا canvas أو ذاكرة ممتلئة أو نتيجة أكبر) يُبقي الملف
+ * الأصلي — فلا يُمنع الإرسال ولا يُرفع ملف أسوأ. النوع والامتداد يتبعان نتيجة
+ * الضغط نفسها، ويُعاد فحص النوع والحجم على الملف الناتج.
+ */
+export async function prepareAppealAttachment(file: File): Promise<File> {
+  const fileLike = { name: file.name, type: file.type, size: file.size };
+  if (!isImageAppealAttachment(fileLike)) return file;
+
+  try {
+    const compressed = await compressImage(file, 'appealImage');
+    return chooseAppealAttachmentFile(file, compressed);
+  } catch {
+    // فشل الضغط لا يمنع الطعن: يُرفع الملف الأصلي ويُفحص كالمعتاد.
+    return file;
+  }
+}
 
 function newRandomId(): string {
   const cryptoRef = globalThis.crypto as { randomUUID?: () => string } | undefined;

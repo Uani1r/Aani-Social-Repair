@@ -15,6 +15,7 @@ import {
   isImageAppealAttachment,
   validateAppealAttachment,
 } from '../../services/appealPolicy';
+import { prepareAppealAttachment } from '../../services/appealAttachments';
 
 export default function SuspensionAppealForm({
   busy,
@@ -43,13 +44,16 @@ export default function SuspensionAppealForm({
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
 
-  const pickFile = (next: File | null) => {
+  // الضغط قبل فحص الحد النهائي (10MB) للصور وحدها؛ المستندات كما هي،
+  // وفشل الضغط يُبقي الأصل فلا يُمنع الإرسال.
+  const pickFile = async (next: File | null) => {
     if (!next) {
       setFile(null);
       setPreviewUrl(null);
       return;
     }
-    const check = validateAppealAttachment({ name: next.name, type: next.type, size: next.size });
+    const prepared = await prepareAppealAttachment(next);
+    const check = validateAppealAttachment({ name: prepared.name, type: prepared.type, size: prepared.size });
     if (!check.ok) {
       setFile(null);
       setPreviewUrl(null);
@@ -57,13 +61,13 @@ export default function SuspensionAppealForm({
       return;
     }
     setFileError(null);
-    setFile(next);
-    // المعاينة للصور وحدها؛ المستند يُعرض باسمه بلا معاينة صورة.
-    setPreviewUrl(isImageAppealAttachment(next) ? URL.createObjectURL(next) : null);
+    setFile(prepared);
+    // المعاينة للصور وحدها (بالملف المضغوط)؛ المستند يُعرض باسمه بلا معاينة صورة.
+    setPreviewUrl(isImageAppealAttachment(prepared) ? URL.createObjectURL(prepared) : null);
   };
 
   const onPick = (event: ChangeEvent<HTMLInputElement>) => {
-    pickFile(event.target.files?.[0] ?? null);
+    void pickFile(event.target.files?.[0] ?? null);
     // يُسمح باختيار الملف نفسه مرة أخرى (استبدال).
     event.target.value = '';
   };
@@ -71,7 +75,7 @@ export default function SuspensionAppealForm({
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDragging(false);
-    pickFile(event.dataTransfer?.files?.[0] ?? null);
+    void pickFile(event.dataTransfer?.files?.[0] ?? null);
   };
 
   const submit = () => {
@@ -163,7 +167,7 @@ export default function SuspensionAppealForm({
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  pickFile(null);
+                  void pickFile(null);
                 }}
               >
                 ✕
@@ -201,12 +205,7 @@ export default function SuspensionAppealForm({
                   <path d="M20 16v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2" />
                 </svg>
               </div>
-              <div className="aani-susp__upload-main">
-                اسحب الصورة أو المستند هنا أو <span>تصفّح الملفات</span>
-              </div>
-              <div className="aani-susp__upload-sub">
-                PNG أو JPG أو WEBP أو PDF أو DOC أو DOCX — حتى 10 ميجابايت
-              </div>
+              <div className="aani-susp__upload-main">أضف صورة</div>
             </button>
           )}
         </div>

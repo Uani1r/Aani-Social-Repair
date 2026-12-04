@@ -941,6 +941,16 @@
   border-top: 1px solid var(--aani-admin-border);
 }
 
+/* معاينة وسيط المنشور في قائمة المحتوى (رابط موقّع قصير الصلاحية). */
+.aani-console-row__thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid var(--aani-admin-border);
+  flex-shrink: 0;
+}
+
 /* ——— مجموعة صلاحية ——— */
 
 .aani-console-permission {
