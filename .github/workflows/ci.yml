@@ -3005,3 +3005,62 @@ jobs:
 
       - name: Assert the report scope, the bounded context, the log and the purge
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_message_reports.test.sql
+
+
+  # إصلاح SQLSTATE 42702 في aani_nearby_people_by_location (20280101000000):
+  # يُبنى مخطط اختباري (أدوار + auth.uid + الملفات الشخصية + التقسيم الإداري)،
+  # ثم يُطبَّق ترحيل RPC الأشخاص القريبين، ثم ترحيل الإصلاح مرتين (إعادة
+  # التطبيق آمنة)، ثم يُشغَّل الاختبار: لا 42702 مع موقع محفوظ، ولا نتيجة بلا
+  # موقع محفوظ، واستبعاد المستخدم نفسه/مخفي الظهور/المعطّل، والتصفية الإدارية،
+  # وعدم إرجاع الإحداثيات أو المسافة، ومنع anon وسماح authenticated.
+  aani-nearby-people-ambiguous-id-sql:
+    name: Nearby people ambiguous id SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_nearby_people_ambiguous_id_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_nearby_people_ambiguous_id_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema (admin console + nearby locations)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_nearby_people_ambiguous_id_schema.sql
+
+      - name: Apply the nearby RPC location migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271231000000_aani_nearby_rpc_location.sql
+
+      - name: Apply the ambiguous id fix migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280101000000_aani_nearby_people_ambiguous_id_fix.sql
+
+      - name: Re-apply the ambiguous id fix migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280101000000_aani_nearby_people_ambiguous_id_fix.sql
+
+      - name: Assert nearby people return without ambiguous column references
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_nearby_people_ambiguous_id.test.sql
