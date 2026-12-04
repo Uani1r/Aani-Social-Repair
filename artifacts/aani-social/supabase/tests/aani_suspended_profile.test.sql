@@ -234,11 +234,13 @@ begin
     raise exception 'ASSERT: the suspended account cannot read its own profile';
   end if;
 
-  if exists (
+  -- حساب نشط في هذا المخطط المصغّر يبقى مقروءاً: حجب القارئ المعطّل عن
+  -- كل محتوى المجتمع هو 20271206000000، وليس هذا الترحيل.
+  if not exists (
     select 1 from public.profiles
     where id = '93939393-9393-4393-8393-939393939393'
   ) then
-    raise exception 'ASSERT: the suspended account read another profile';
+    raise exception 'ASSERT: this stage must not hide an active profile from a suspended reader';
   end if;
 end
 $$;
