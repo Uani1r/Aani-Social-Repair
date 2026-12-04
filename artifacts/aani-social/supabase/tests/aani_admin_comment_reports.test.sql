@@ -5,7 +5,8 @@
 --
 -- يثبت: القائمة تقرأ تعليقات حقيقية مع معرّف التعليق ومنشوره، والتحقق من أن
 -- التعليق يخص المنشور وكاتبه هو الهدف، ورفض التعارض والمفقود، ومعاينة التعليق
--- وفق صلاحية القراءة، وعدم تغيير أي حساب، وعدم تغيير القرارات أو التدقيق.
+-- وفق صلاحية القراءة، وأن غياب دالة القراءة يمنع المعاينة والنصّ (منع آمن)،
+-- وعدم تغيير أي حساب، وعدم تغيير القرارات أو التدقيق.
 
 \set ON_ERROR_STOP on
 \pset pager off
@@ -265,6 +266,97 @@ begin
   if not exists (select 1 from public.comment_reports where id = '93000000-0000-4000-8000-000000000004') then
     raise exception 'ASSERT: the other post comment report must stay';
   end if;
+end
+$$;
+
+select set_config('request.jwt.claim.sub', :'adm', false);
+
+-- ---------------------------------------------------------------------
+-- 7) غياب دالة قراءة التعليقات: منع آمن، لا معاينة ولا نصّ
+-- ---------------------------------------------------------------------
+insert into public.posts (id, user_id, content, visibility) values
+  ('91000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-000000000004',
+   'منشور بلا بوابة قراءة', 'public');
+
+insert into public.comments (id, post_id, user_id, content) values
+  ('92000000-0000-4000-8000-000000000005', '91000000-0000-4000-8000-000000000003',
+   'a0000000-0000-4000-8000-000000000004', 'تعليق بلا بوابة قراءة');
+
+insert into public.comment_reports
+  (id, comment_id, post_id, reporter_id, reported_user_id, category, details, status) values
+  ('93000000-0000-4000-8000-000000000006', '92000000-0000-4000-8000-000000000005',
+   '91000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-000000000003',
+   'a0000000-0000-4000-8000-000000000004', 'spam', 'غياب الدالة', 'pending');
+
+do $$
+declare
+  v jsonb;
+begin
+  -- البوابة موجودة: المنشور عام فيُعرض النصّ (فالغياب وحده هو سبب المنع لاحقاً).
+  v := public.aani_admin_report_details('comment_reports', '93000000-0000-4000-8000-000000000006');
+  if coalesce((v -> 'content' -> 'preview' ->> 'available')::boolean, false) is not true
+     or (v -> 'content' -> 'preview' ->> 'content') is distinct from 'تعليق بلا بوابة قراءة' then
+    raise exception 'ASSERT: a public comment must be previewable while the read gate exists';
+  end if;
+end
+$$;
+
+drop function public.aani_can_view_post_comments(uuid, uuid);
+
+do $$
+declare
+  v jsonb;
+  v_row jsonb;
+begin
+  if to_regprocedure('public.aani_can_view_post_comments(uuid, uuid)') is not null then
+    raise exception 'ASSERT: the read gate function must be absent for this check';
+  end if;
+
+  v := public.aani_admin_report_details('comment_reports', '93000000-0000-4000-8000-000000000006');
+  if coalesce((v -> 'content' -> 'preview' ->> 'available')::boolean, false) then
+    raise exception 'ASSERT: a missing read gate must not allow the comment preview';
+  end if;
+  if (v -> 'content' -> 'preview' ->> 'type') is distinct from 'comment' then
+    raise exception 'ASSERT: the denied preview must keep the comment type';
+  end if;
+  if (v -> 'content' -> 'preview' ->> 'content') is not null then
+    raise exception 'ASSERT: a missing read gate must not return the comment text';
+  end if;
+  if (v -> 'content' ->> 'excerpt') is not null then
+    raise exception 'ASSERT: a missing read gate must not return a comment excerpt';
+  end if;
+  if (v -> 'content' -> 'preview' ->> 'reason') is null then
+    raise exception 'ASSERT: the denied preview must state why';
+  end if;
+  if (v -> 'comment' ->> 'id') is distinct from '92000000-0000-4000-8000-000000000005'
+     or (v -> 'comment' ->> 'post_id') is distinct from '91000000-0000-4000-8000-000000000003' then
+    raise exception 'ASSERT: the comment ids must stay available for the open button';
+  end if;
+  if jsonb_array_length(v -> 'allowed_actions') <> 0 then
+    raise exception 'ASSERT: a missing read gate must not enable decisions';
+  end if;
+
+  -- القائمة تبقى تعمل بلا الدالة، وتُخرج معرّف التعليق ومنشوره.
+  v := public.aani_admin_list_reports('pending', 50, 0, null);
+  if (v ->> 'total')::int <> 2 then
+    raise exception 'ASSERT: the list must keep working without the read gate, got %', v ->> 'total';
+  end if;
+  select value into v_row from jsonb_array_elements(v -> 'rows')
+   where value ->> 'id' = '93000000-0000-4000-8000-000000000006';
+  if (v_row ->> 'source') is distinct from 'comment_reports'
+     or (v_row ->> 'target_comment_id') is distinct from '92000000-0000-4000-8000-000000000005'
+     or (v_row ->> 'target_post_id') is distinct from '91000000-0000-4000-8000-000000000003' then
+    raise exception 'ASSERT: the list must keep the comment ids without the read gate';
+  end if;
+
+  -- القرارات لا تتغيّر بغياب الدالة أيضاً.
+  begin
+    perform public.aani_admin_decide_report(
+      'comment_reports', '93000000-0000-4000-8000-000000000006', 'reject', 'سبب');
+    raise exception 'ASSERT: a comment report must never be decided from this screen';
+  exception
+    when sqlstate '22023' then null;
+  end;
 end
 $$;
 

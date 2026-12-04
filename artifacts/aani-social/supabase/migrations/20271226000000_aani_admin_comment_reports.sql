@@ -12,6 +12,8 @@
 --      ومعرّف منشوره (target_comment_id/target_post_id) بلا خلط معرّفات.
 --   3. aani_admin_report_details(...): الأطراف وتفاصيل البلاغ ومعاينة نصّ
 --      التعليق وفق صلاحية قراءة التعليقات، وcomment{id,post_id} للفتح.
+--      وإن غابت aani_can_view_post_comments فلا معاينة ولا نصّ: منع آمن
+--      (fail-closed)، لا سماح بلا بوابة قراءة.
 --   4. _aani_admin_report_owner(...): قاعدة التطابق نفسها لبلاغ التعليق.
 --
 -- القرارات والتدقيق **لا تتغيّر**: بلاغ التعليق لا يُحسم من هذه الشاشة اليوم
@@ -31,6 +33,10 @@ begin
   if to_regprocedure('public._aani_admin_require(text)') is null
      or to_regprocedure('public._aani_admin_write_audit(text, text, uuid, text, text, text, text, boolean)') is null then
     raise exception 'apply 20271201000001 (admin actions) before 20271226000000';
+  end if;
+  -- بوابة قراءة التعليقات شرط صريح: بلا وجودها لا تُفتح معاينة تعليق أبداً.
+  if to_regprocedure('public.aani_can_view_post_comments(uuid, uuid)') is null then
+    raise exception 'apply 20261125000000 (post interaction privacy) before 20271226000000: aani_can_view_post_comments(uuid, uuid) is required';
   end if;
   if to_regproc('auth.uid') is null then
     raise exception 'auth.uid() is missing: this migration runs inside Supabase, not a bare PostgreSQL';
@@ -526,15 +532,22 @@ begin
       and c.post_id = v_row.target_post_id;
 
     if v_comment_id is not null then
+      -- غياب بوابة القراءة = منع آمن: لا معاينة ولا نصّ بلا دالة صلاحية.
       if to_regprocedure('public.aani_can_view_post_comments(uuid, uuid)') is null then
-        v_can_view := true;
+        v_can_view := false;
       else
         execute 'select public.aani_can_view_post_comments($1, $2)'
           into v_can_view
           using v_comment_post_id, auth.uid();
       end if;
       v_can_view := coalesce(v_can_view, false);
-      if v_can_view then
+      if to_regprocedure('public.aani_can_view_post_comments(uuid, uuid)') is null then
+        v_preview := jsonb_build_object(
+          'available', false,
+          'type', 'comment',
+          'reason', 'دالة قراءة التعليقات غير متاحة: لا معاينة ولا نصّ بلا بوابة قراءة.'
+        );
+      elsif v_can_view then
         v_preview := jsonb_build_object(
           'available', true,
           'type', 'comment',
