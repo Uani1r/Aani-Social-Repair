@@ -394,20 +394,20 @@ $$;
 -- ---------------------------------------------------------------------
 do $$
 declare
-  v_sub text;
+  v_actor text;
   v_call text;
   v_calls text[] := array[
     'select public.aani_admin_list_reports(''pending'', 20, 0, null)',
     'select public.aani_admin_report_details(''post'', ''a1000000-0000-4000-8000-000000000001'')',
     'select public.aani_admin_decide_report(''post'', ''a1000000-0000-4000-8000-000000000001'', ''reject'', ''سبب'')'
   ];
-  v_sub text[] := array[
+  v_subs text[] := array[
     'a0000000-0000-0000-0000-000000000004',
     'a0000000-0000-0000-0000-000000000001'
   ];
 begin
-  foreach v_sub in array v_subs loop
-    perform set_config('request.jwt.claim.sub', v_sub, false);
+  foreach v_actor in array v_subs loop
+    perform set_config('request.jwt.claim.sub', v_actor, false);
     foreach v_call in array v_calls loop
       begin
         execute v_call;
