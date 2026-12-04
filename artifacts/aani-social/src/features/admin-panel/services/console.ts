@@ -19,7 +19,8 @@ import type {
   AdminReportDetails,
   AdminReportPage,
   AdminReportSource,
-  AdminReviewQueuePage,
+  AdminMessageReportQueuePage,
+  AdminMessageReview,
   AdminSystemHealth,
   AdminUserDetails,
   AdminUserFilter,
@@ -48,8 +49,12 @@ export const CONSOLE_REVIEW_QUEUE_RPC = 'aani_admin_message_review_queue';
 export const CONSOLE_AUDIT_PAGE_RPC = 'aani_admin_read_audit_page';
 export const CONSOLE_SYSTEM_HEALTH_RPC = 'aani_admin_system_health';
 export const CONSOLE_ADMIN_ACCOUNTS_RPC = 'aani_admin_list_admin_accounts';
-/** دالة الجلب القائمة لمراجعة الرسائل (معطّلة خادمياً). */
+/** دالة الجلب القائمة لمراجعة الرسائل (منحة صالحة يملكها المسؤول فقط). */
 export const CONSOLE_MESSAGE_REVIEW_ATTEMPT_RPC = 'aani_admin_message_review_fetch';
+/** فتح مراجعة بلاغ رسالة حقيقي: التحقق والتسجيل ثم سياق 25 رسالة. */
+export const CONSOLE_MESSAGE_REVIEW_OPEN_RPC = 'aani_admin_message_report_open';
+/** إغلاق المنحة عند إنهاء المراجعة. */
+export const CONSOLE_MESSAGE_REVIEW_CLOSE_RPC = 'aani_admin_message_review_close';
 /** نطاق فارغ: لا منحة مراجعة، فالخادم يرفض ويعيد سبب الرفض. */
 const EMPTY_GRANT_ID = '00000000-0000-0000-0000-000000000000';
 
@@ -214,12 +219,103 @@ export async function consoleDecideReport(params: {
   }
 }
 
-export function consoleReviewQueue(search: string, limit: number, offset: number): Promise<AdminRpcResult<AdminReviewQueuePage>> {
+/** قائمة بلاغات الرسائل الحقيقية فقط (لا محادثات ولا بحث يفتح رسائل). */
+export function consoleReviewQueue(
+  search: string,
+  limit: number,
+  offset: number,
+): Promise<AdminRpcResult<AdminMessageReportQueuePage>> {
   return callConsoleRpc(
     CONSOLE_REVIEW_QUEUE_RPC,
     { p_search: search || null, p_limit: limit, p_offset: offset },
-    asPage<AdminReviewQueuePage>,
+    asPage<AdminMessageReportQueuePage>,
   );
+}
+
+/** يقبل نتيجة مراجعة مؤهلة فقط: منحة وسياق رسائل محدود من الخادم. */
+function asMessageReview(data: unknown): AdminMessageReview | null {
+  if (!isRecord(data) || data.ok !== true || data.result !== 'granted') return null;
+  if (typeof data.grant_id !== 'string' || typeof data.report_id !== 'string') return null;
+  if (!isRecord(data.context) || !Array.isArray(data.context.messages)) return null;
+  if (typeof (data.context.messages as unknown[]).length !== 'number') return null;
+  return data as unknown as AdminMessageReview;
+}
+
+/** رفض منظّم من الخادم: لا محتوى، والسبب من الخادم نفسه. */
+function readMessageReviewDenial(data: unknown): string | null {
+  if (!isRecord(data) || data.ok !== false) return null;
+  return typeof data.reason === 'string' ? data.reason : 'رُفض فتح مراجعة الرسائل.';
+}
+
+/**
+ * فتح مراجعة بلاغ رسالة: يرسل البلاغ والسبب فقط.
+ *
+ * الخادم يتحقق من البلاغ والرسالة والطرفين والصلاحية والتعطيل والحسم، ويسجّل
+ * الوصول في سجل المراجعة والتدقيق قبل إعادة السياق. أي رفض → { ok:false } بنصّ
+ * الخادم، ولا يُخزَّن أي محتوى في المتصفح أو التخزين المحلي.
+ */
+export async function consoleOpenMessageReview(
+  reportId: string,
+  reason: string,
+  durationHours = 2,
+): Promise<AdminRpcResult<AdminMessageReview>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_MESSAGE_REVIEW_OPEN_RPC, {
+      p_report_id: reportId,
+      p_reason: reason,
+      p_duration_hours: durationHours,
+    });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    const review = asMessageReview(data);
+    if (review) return { ok: true, data: review };
+    return { ok: false, error: readMessageReviewDenial(data) ?? 'نتيجة خادم غير صالحة؛ رُفض الفتح.' };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
+}
+
+/** جلب سياق المنحة نفسها (تسجيل وصول جديد قبل المحتوى). */
+export async function consoleFetchMessageReview(
+  grantId: string,
+): Promise<AdminRpcResult<AdminMessageReview>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_MESSAGE_REVIEW_ATTEMPT_RPC, {
+      p_grant_id: grantId,
+    });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    const review = asMessageReview(data);
+    if (review) return { ok: true, data: review };
+    return { ok: false, error: readMessageReviewDenial(data) ?? 'نتيجة خادم غير صالحة؛ رُفض الجلب.' };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
+}
+
+/** إغلاق جلسة المراجعة (أو انتهاء المنحة) يمنع الجلب اللاحق. */
+export async function consoleCloseMessageReview(
+  grantId: string,
+): Promise<AdminRpcResult<{ ok: true }>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_MESSAGE_REVIEW_CLOSE_RPC, {
+      p_grant_id: grantId,
+    });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    if (!isRecord(data) || data.ok !== true) {
+      return {
+        ok: false,
+        error: isRecord(data) && typeof data.reason === 'string' ? data.reason : 'رُفض إغلاق المراجعة.',
+      };
+    }
+    return { ok: true, data: { ok: true } };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
 }
 
 export function consoleAuditPage(

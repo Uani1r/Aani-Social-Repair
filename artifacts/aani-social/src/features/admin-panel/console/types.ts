@@ -308,22 +308,74 @@ export interface AdminReportDetails {
   comment?: { id: string; post_id: string | null } | null;
 }
 
-export interface AdminReviewCandidate {
-  id: string;
+/** طرفا بلاغ رسالة (المبلّغ والمبلّغ عليه) — من الخادم فقط. */
+export interface AdminMessageReportParty {
+  id: string | null;
   username: string | null;
   full_name: string | null;
   avatar_url: string | null;
-  report_count: number;
-  last_report_at: string;
 }
 
-export interface AdminReviewQueuePage {
-  /** القائمة لا تفتح أي محتوى رسائل؛ الميزة معطّلة خادمياً. */
-  enabled: false;
+/** صفّ بلاغ رسالة حقيقي من public.message_reports (لا محادثات، لا نص). */
+export interface AdminMessageReportRow {
+  id: string;
+  message_id: string | null;
+  category: string;
+  details: string;
+  status: string;
+  created_at: string;
+  reporter: AdminMessageReportParty;
+  reported: AdminMessageReportParty;
+}
+
+/** قائمة بلاغات الرسائل فقط؛ enabled من الخادم (لا حساب محلي). */
+export interface AdminMessageReportQueuePage {
+  enabled: boolean;
   total: number;
   limit: number;
   offset: number;
-  rows: AdminReviewCandidate[];
+  rows: AdminMessageReportRow[];
+}
+
+/** رسالة داخل السياق المحدود (25 كحد أقصى) — من نفس المحادثة والطرفين. */
+export interface AdminMessageReviewContextMessage {
+  id: string;
+  sender_id: string;
+  recipient_id: string;
+  content: string;
+  created_at: string;
+  reported: boolean;
+}
+
+export interface AdminMessageReviewContext {
+  message_id: string;
+  user_a: string;
+  user_b: string;
+  count: number;
+  messages: AdminMessageReviewContextMessage[];
+}
+
+/** نتيجة فتح مراجعة مؤهلة: منحة وسياق محدود بعد تسجيل الوصول. */
+export interface AdminMessageReview {
+  ok: true;
+  result: 'granted';
+  grant_id: string;
+  report_id: string;
+  message_id: string;
+  reporter_id: string;
+  reported_user_id: string;
+  expires_at: string;
+  reason: string;
+  context: AdminMessageReviewContext;
+}
+
+/** رفض منظّم: يُسجَّل خادمياً ولا يعيد أي محتوى. */
+export interface AdminMessageReviewDenial {
+  ok: false;
+  result: 'denied';
+  report_id: string | null;
+  message_id: string | null;
+  reason: string;
 }
 
 export interface AdminAuditRow {

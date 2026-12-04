@@ -12,12 +12,19 @@ import type { CSSProperties } from 'react';
 
 export type LegalDocumentKind = 'terms' | 'privacy';
 
-export const LEGAL_DOCUMENTS: Record<LegalDocumentKind, { title: string; paragraphs: string[] }> = {
+export const LEGAL_DOCUMENTS: Record<
+  LegalDocumentKind,
+  { title: string; paragraphs: string[]; english: string[] }
+> = {
   privacy: {
     title: 'سياسة الخصوصية',
     paragraphs: [
       'يستخدم التطبيق بيانات الحساب والملف الشخصي والمحتوى الذي تنشئه لتقديم ميزات آني الاجتماعية، مثل المنشورات والرسائل والإشعارات. تُحفظ بيانات التطبيق المرتبطة بالحساب في خدماته السحابية، بينما قد تبقى بعض تفضيلات الاستخدام على جهازك.',
       'لا تشارك كلمة مرورك مع الآخرين، وتجنّب نشر معلومات شخصية لا ترغب في إتاحتها. استخدم أدوات الخصوصية والإبلاغ داخل التطبيق عند الحاجة.',
+      'الرسائل الخاصة بين المستخدمين ليست متاحة للمراجعة البشرية العادية أو للتصفح العام، ولا توجد قائمة محادثات خاصة يفتحها المشرفون. عند وصول بلاغ رسمي عن رسالة، أو طعن مرتبط بقرار اتُّخذ بسبب ذلك البلاغ، قد يراجع فريق الأمان الرسالة المبلّغ عنها والسياق المحدود المرتبط بها (رسائل قريبة من الرسالة المبلّغ عنها من المحادثة نفسها) للتحقق من انتهاكات السلامة وحماية المستخدمين، ويُسجَّل سبب كل مراجعة ووقتها ونتيجتها في سجل تدقيق إداري.',
+    ],
+    english: [
+      'Private messages between users are not available for routine human review or public browsing, and administrators have no general chat list to open private conversations. When an official report about a message is received, or an appeal is linked to a decision made because of that report, the security team may review the reported message and the limited surrounding context from the same conversation (messages close to the reported one) to verify safety violations and protect users, and each review records its reason, time and outcome in an administrative audit log.',
     ],
   },
   terms: {
@@ -26,6 +33,7 @@ export const LEGAL_DOCUMENTS: Record<LegalDocumentKind, { title: string; paragra
       'باستخدام آني، توافق على احترام حقوق الآخرين وعدم نشر محتوى غير قانوني أو مضلل أو مسيء، وعدم محاولة تعطيل الخدمة أو الوصول غير المصرح به إلى الحسابات والبيانات.',
       'أنت مسؤول عن المحتوى الذي تنشره وعن حماية بيانات الدخول إلى حسابك. قد تتغير الميزات أو تتوقف مؤقتاً لأعمال الصيانة أو لأسباب أمنية.',
     ],
+    english: [],
   },
 };
 
@@ -50,6 +58,13 @@ export function LegalPage({ kind, onBack }: { kind: LegalDocumentKind; onBack: (
         {document.paragraphs.map((paragraph, index) => (
           <p key={index} style={styles.paragraph}>{paragraph}</p>
         ))}
+        {document.english.length > 0 ? (
+          <div dir="ltr" lang="en" style={styles.english}>
+            {document.english.map((paragraph, index) => (
+              <p key={index} style={styles.englishParagraph}>{paragraph}</p>
+            ))}
+          </div>
+        ) : null}
         <p style={styles.note}>{LEGAL_NOTE}</p>
         <button type="button" onClick={onBack} style={styles.backButton}>
           العودة
@@ -90,6 +105,20 @@ const styles: Record<string, CSSProperties> = {
     fontSize: '15px',
     lineHeight: 2,
     color: '#243b35',
+  },
+  english: {
+    margin: '0 0 14px',
+    padding: '12px 14px',
+    borderRadius: '12px',
+    backgroundColor: '#eceeec',
+    textAlign: 'left',
+  },
+  englishParagraph: {
+    margin: '0 0 10px',
+    fontSize: '14px',
+    lineHeight: 1.9,
+    color: '#3b4a44',
+    fontFamily: "'Alexandria', sans-serif",
   },
   note: {
     margin: '18px 0 20px',
