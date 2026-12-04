@@ -182,7 +182,12 @@ declare
   v_reels uuid[];
   v_stories uuid[];
 begin
-  select array_agg(post.id order by post.id) into v_posts from public.posts as post;
+  select array_agg(post.id order by post.id) into v_posts
+  from public.posts as post
+  where post.user_id in (
+    '33333333-3333-4333-8333-333333333333',
+    '55555555-5555-4555-8555-555555555555'
+  );
   if v_posts is distinct from array['b0000000-0000-4000-8000-000000000001']::uuid[] then
     raise exception 'ASSERT: the viewer must read exactly the active post, got %', coalesce(v_posts::text, 'nothing');
   end if;
@@ -197,12 +202,12 @@ begin
 
   -- البحث في النص: محتوى المعطّل لا يظهر، ومحتوى النشط يظهر (لا فقدان بحث).
   if exists (
-    select 1 from public.posts where content ilike '%صاحب معطّل%'
+    select 1 from public.posts where user_id in ('33333333-3333-4333-8333-333333333333', '55555555-5555-4555-8555-555555555555') and content ilike '%صاحب معطّل%'
   ) then
     raise exception 'ASSERT: searching found suspended content';
   end if;
   if not exists (
-    select 1 from public.posts where content ilike '%صاحب نشط%'
+    select 1 from public.posts where user_id in ('33333333-3333-4333-8333-333333333333', '55555555-5555-4555-8555-555555555555') and content ilike '%صاحب نشط%'
   ) then
     raise exception 'ASSERT: searching lost active content';
   end if;
@@ -210,24 +215,28 @@ begin
   -- الريلز: ريل الحساب المعطّل لا يظهر في القائمة.
   select array_agg(post.id order by post.id) into v_reels
   from public.posts as post
-  where post.type = 'reel' or post.destination = 'reels';
+  where post.user_id in (
+    '33333333-3333-4333-8333-333333333333',
+    '55555555-5555-4555-8555-555555555555'
+  )
+    and (post.type = 'reel' or post.destination = 'reels');
   if v_reels is not null then
     raise exception 'ASSERT: suspended reels leaked into the reader, got %', v_reels::text;
   end if;
 
   -- القصص: قصة النشط تظهر، وقصة المعطّل لا تظهر.
-  select array_agg(story.id order by story.id) into v_stories from public.stories as story;
+  select array_agg(story.id order by story.id) into v_stories
+  from public.stories as story
+  where story.user_id in (
+    '33333333-3333-4333-8333-333333333333',
+    '55555555-5555-4555-8555-555555555555'
+  );
   if v_stories is distinct from array['c0000000-0000-4000-8000-000000000001']::uuid[] then
     raise exception 'ASSERT: the story reader must return only the active story, got %', coalesce(v_stories::text, 'nothing');
   end if;
 
-  -- الملف الشخصي نفسه يبقى مقروءاً في هذه المرحلة (الحالة المرئية في مرحلة تالية).
-  if not exists (
-    select 1 from public.profiles
-    where id = '33333333-3333-4333-8333-333333333333'
-  ) then
-    raise exception 'ASSERT: this stage must not hide the profile row itself';
-  end if;
+  -- الملف الشخصي لا يُحكم عليه هنا: إخفاؤه مرحلته 20271224000000، ويُختبر
+  -- في aani_suspended_profile.test.sql (حيث تُطبَّق سياسة الملفات فعلاً).
 end
 $$;
 reset role;
@@ -247,11 +256,21 @@ declare
   v_posts uuid[];
   v_stories uuid[];
 begin
-  select array_agg(post.id order by post.id) into v_posts from public.posts as post;
+  select array_agg(post.id order by post.id) into v_posts
+  from public.posts as post
+  where post.user_id in (
+    '33333333-3333-4333-8333-333333333333',
+    '55555555-5555-4555-8555-555555555555'
+  );
   if v_posts is distinct from array['b0000000-0000-4000-8000-000000000001']::uuid[] then
     raise exception 'ASSERT: a suspended author read their own content, got %', coalesce(v_posts::text, 'nothing');
   end if;
-  select array_agg(story.id order by story.id) into v_stories from public.stories as story;
+  select array_agg(story.id order by story.id) into v_stories
+  from public.stories as story
+  where story.user_id in (
+    '33333333-3333-4333-8333-333333333333',
+    '55555555-5555-4555-8555-555555555555'
+  );
   if v_stories is distinct from array['c0000000-0000-4000-8000-000000000001']::uuid[] then
     raise exception 'ASSERT: a suspended author read their own story, got %', coalesce(v_stories::text, 'nothing');
   end if;
@@ -270,7 +289,12 @@ do $$
 declare
   v_posts uuid[];
 begin
-  select array_agg(post.id order by post.id) into v_posts from public.posts as post;
+  select array_agg(post.id order by post.id) into v_posts
+  from public.posts as post
+  where post.user_id in (
+    '33333333-3333-4333-8333-333333333333',
+    '55555555-5555-4555-8555-555555555555'
+  );
   if v_posts is distinct from array['b0000000-0000-4000-8000-000000000001']::uuid[] then
     raise exception 'ASSERT: the active author must read exactly the active post, got %', coalesce(v_posts::text, 'nothing');
   end if;
@@ -291,9 +315,9 @@ begin
   if public.aani_account_content_hidden('33333333-3333-4333-8333-333333333333') is not false then
     raise exception 'ASSERT: an ended suspension must not hide the account content';
   end if;
-  if (select count(*) from public.posts) <> 3 then
+  if (select count(*) from public.posts where user_id in ('33333333-3333-4333-8333-333333333333', '55555555-5555-4555-8555-555555555555')) <> 3 then
     raise exception 'ASSERT: the expired suspension must keep the same three posts, got %',
-      (select count(*) from public.posts);
+      (select count(*) from public.posts where user_id in ('33333333-3333-4333-8333-333333333333', '55555555-5555-4555-8555-555555555555'));
   end if;
 end
 $$;
@@ -306,7 +330,12 @@ declare
   v_posts uuid[];
   v_stories uuid[];
 begin
-  select array_agg(post.id order by post.id) into v_posts from public.posts as post;
+  select array_agg(post.id order by post.id) into v_posts
+  from public.posts as post
+  where post.user_id in (
+    '33333333-3333-4333-8333-333333333333',
+    '55555555-5555-4555-8555-555555555555'
+  );
   if v_posts is distinct from array[
     'b0000000-0000-4000-8000-000000000001',
     'b0000000-0000-4000-8000-000000000002',
@@ -330,12 +359,17 @@ begin
   end if;
 
   if not exists (
-    select 1 from public.posts where content ilike '%صاحب معطّل%'
+    select 1 from public.posts where user_id in ('33333333-3333-4333-8333-333333333333', '55555555-5555-4555-8555-555555555555') and content ilike '%صاحب معطّل%'
   ) then
     raise exception 'ASSERT: the search stayed blocked after the suspension ended';
   end if;
 
-  select array_agg(story.id order by story.id) into v_stories from public.stories as story;
+  select array_agg(story.id order by story.id) into v_stories
+  from public.stories as story
+  where story.user_id in (
+    '33333333-3333-4333-8333-333333333333',
+    '55555555-5555-4555-8555-555555555555'
+  );
   if v_stories is distinct from array[
     'c0000000-0000-4000-8000-000000000001',
     'c0000000-0000-4000-8000-000000000002'
@@ -359,11 +393,11 @@ select set_config('aani.test_uid', '44444444-4444-4444-8444-444444444444', true)
 set local role authenticated;
 do $$
 begin
-  if (select count(*) from public.posts) <> 3 then
-    raise exception 'ASSERT: a reinstated account must show every post, got %', (select count(*) from public.posts);
+  if (select count(*) from public.posts where user_id in ('33333333-3333-4333-8333-333333333333', '55555555-5555-4555-8555-555555555555')) <> 3 then
+    raise exception 'ASSERT: a reinstated account must show every post, got %', (select count(*) from public.posts where user_id in ('33333333-3333-4333-8333-333333333333', '55555555-5555-4555-8555-555555555555'));
   end if;
-  if (select count(*) from public.stories) <> 2 then
-    raise exception 'ASSERT: a reinstated account must show every story, got %', (select count(*) from public.stories);
+  if (select count(*) from public.stories where user_id in ('33333333-3333-4333-8333-333333333333', '55555555-5555-4555-8555-555555555555')) <> 2 then
+    raise exception 'ASSERT: a reinstated account must show every story, got %', (select count(*) from public.stories where user_id in ('33333333-3333-4333-8333-333333333333', '55555555-5555-4555-8555-555555555555'));
   end if;
 end
 $$;
@@ -379,11 +413,11 @@ select set_config('aani.test_uid', '44444444-4444-4444-8444-444444444444', true)
 set local role authenticated;
 do $$
 begin
-  if (select count(*) from public.posts) <> 1 then
-    raise exception 'ASSERT: a new suspension leaked % posts', (select count(*) from public.posts);
+  if (select count(*) from public.posts where user_id in ('33333333-3333-4333-8333-333333333333', '55555555-5555-4555-8555-555555555555')) <> 1 then
+    raise exception 'ASSERT: a new suspension leaked % posts', (select count(*) from public.posts where user_id in ('33333333-3333-4333-8333-333333333333', '55555555-5555-4555-8555-555555555555'));
   end if;
-  if (select count(*) from public.stories) <> 1 then
-    raise exception 'ASSERT: a new suspension leaked % stories', (select count(*) from public.stories);
+  if (select count(*) from public.stories where user_id in ('33333333-3333-4333-8333-333333333333', '55555555-5555-4555-8555-555555555555')) <> 1 then
+    raise exception 'ASSERT: a new suspension leaked % stories', (select count(*) from public.stories where user_id in ('33333333-3333-4333-8333-333333333333', '55555555-5555-4555-8555-555555555555'));
   end if;
 end
 $$;

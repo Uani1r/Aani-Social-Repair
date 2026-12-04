@@ -2753,6 +2753,9 @@ jobs:
       - name: Apply the conversation partner suspension migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271223000000_aani_conversation_partner_suspended.sql
 
+      - name: Apply the suspended profile visibility migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271224000000_aani_suspended_profile_visibility.sql
+
       - name: Re-apply the suspended media migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271221000000_aani_suspended_media_visibility.sql
 
@@ -2762,14 +2765,23 @@ jobs:
       - name: Re-apply the conversation partner migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271223000000_aani_conversation_partner_suspended.sql
 
+      - name: Re-apply the suspended profile migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271224000000_aani_suspended_profile_visibility.sql
+
       - name: Assert the media gate, the refusals and the restorations
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_media.test.sql
+
+      - name: Assert the storage reads, the guards and the restorations
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_storage.test.sql
 
       - name: Assert the comments guard and the anonymous closure
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_comments.test.sql
 
       - name: Assert the conversation partner suspension scope
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_partner.test.sql
+
+      - name: Assert the suspended profile visibility (same database)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_profile.test.sql
 
       - name: Assert the content guard still holds (same database)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_content.test.sql

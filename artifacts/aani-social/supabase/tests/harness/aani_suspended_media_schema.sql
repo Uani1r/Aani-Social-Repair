@@ -188,3 +188,136 @@ revoke all on function public.aani_can_read_media_object(text) from public, anon
 grant execute on function public.aani_can_read_media_object(text) to authenticated;
 grant execute on function public.aani_media_owner_id(text) to authenticated;
 revoke all on function public.aani_current_account_suspended() from public, anon, authenticated;
+
+
+-- ---------------------------------------------------------------------
+-- 5) مخرجات المعالجة: media_assets وposts.media_asset_id (20270115000000)
+-- ---------------------------------------------------------------------
+create table public.media_assets (
+  id uuid primary key,
+  user_id uuid not null,
+  original_path text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.posts add column media_asset_id uuid;
+
+alter table public.media_assets enable row level security;
+revoke all on table public.media_assets from public, anon, authenticated;
+grant select on table public.media_assets to authenticated;
+
+-- ---------------------------------------------------------------------
+-- 6) التخزين: buckets/objects + RLS + foldername (لا Supabase هنا)
+--    البقّة تبدأ **عامة** لتُثبت أن الترحيل يجعلها خاصة.
+-- ---------------------------------------------------------------------
+create schema if not exists storage;
+
+create table storage.buckets (
+  id text primary key,
+  name text not null,
+  public boolean not null default false
+);
+
+create table storage.objects (
+  id uuid primary key default gen_random_uuid(),
+  bucket_id text not null,
+  name text not null,
+  owner_id text,
+  created_at timestamptz not null default now()
+);
+
+create or replace function storage.foldername(name text)
+returns text[]
+language sql
+immutable
+as $$
+  select string_to_array(coalesce(name, ''), '/')
+$$;
+
+alter table storage.objects enable row level security;
+revoke all on table storage.objects from public, anon, authenticated;
+grant select, insert, update, delete on storage.objects to authenticated;
+
+insert into storage.buckets (id, name, public) values ('aani-media', 'aani-media', true);
+
+-- ---------------------------------------------------------------------
+-- 7) الملف الشخصي: أعمدة aani_public_profile الـ22 + التحقق + العنصر النائب
+-- ---------------------------------------------------------------------
+alter table public.profiles
+  add column full_name text,
+  add column display_name text,
+  add column avatar_url text,
+  add column cover_url text,
+  add column cover_position_x real,
+  add column cover_position_y real,
+  add column bio text,
+  add column job text,
+  add column website text,
+  add column gender text,
+  add column is_private boolean default false,
+  add column is_deactivated boolean default false,
+  add column show_city boolean default true,
+  add column show_job boolean default true,
+  add column show_birth_date boolean default false,
+  add column city text,
+  add column location text,
+  add column birth_date date,
+  add column created_at timestamptz not null default now(),
+  add column updated_at timestamptz not null default now();
+
+-- تحقق المستدعي (نظير 20271207000000 المبسّط: بلا جلسة لا فحص).
+create or replace function public.aani_assert_not_suspended()
+returns void
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is not null and public.aani_current_account_suspended() then
+    raise exception 'account suspended' using errcode = '42501';
+  end if;
+end;
+$$;
+
+revoke all on function public.aani_assert_not_suspended() from public, anon, authenticated;
+
+-- عنصر نائب بنفس التوقيع والأعمدة الـ22: الترحيل 20271224000000 يعيد بناءه.
+create or replace function public.aani_public_profile(p_user_id uuid)
+returns table (
+  id uuid,
+  username text,
+  full_name text,
+  display_name text,
+  avatar_url text,
+  cover_url text,
+  cover_position_x real,
+  cover_position_y real,
+  bio text,
+  job text,
+  website text,
+  gender text,
+  is_private boolean,
+  is_deactivated boolean,
+  show_city boolean,
+  show_job boolean,
+  show_birth_date boolean,
+  city text,
+  location text,
+  birth_date date,
+  created_at timestamptz,
+  updated_at timestamptz
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.aani_assert_not_suspended();
+  return;
+end;
+$$;
+
+revoke all on function public.aani_public_profile(uuid) from public, anon;
+grant execute on function public.aani_public_profile(uuid) to authenticated;
