@@ -80,20 +80,20 @@ insert into public.iq_sub_districts (id, district_id, name_ar, latitude, longitu
 on conflict (id) do nothing;
 
 insert into auth.users (id, email) values
-  (:'actor', 'actor@example.com'),
-  (:'visible', 'visible@example.com'),
-  (:'hidden', 'hidden@example.com'),
-  (:'disabled', 'disabled@example.com'),
-  (:'othergov', 'othergov@example.com')
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'actor@example.com'),
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'visible@example.com'),
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'hidden@example.com'),
+  ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'disabled@example.com'),
+  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'othergov@example.com')
 on conflict (id) do nothing;
 
 insert into public.profiles
   (id, username, full_name, display_name, avatar_url, is_nearby_visible, is_deactivated) values
-  (:'actor', 'actor_user', 'المستخدم الحالي', 'المستخدم الحالي', null, true, false),
-  (:'visible', 'visible_user', 'ظاهر قريب', 'ظاهر قريب', null, true, false),
-  (:'hidden', 'hidden_user', 'مخفي الظهور', 'مخفي الظهور', null, false, false),
-  (:'disabled', 'disabled_user', 'حساب معطّل', 'حساب معطّل', null, true, true),
-  (:'othergov', 'othergov_user', 'قريب في محافظة أخرى', 'قريب في محافظة أخرى', null, true, false)
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'actor_user', 'المستخدم الحالي', 'المستخدم الحالي', null, true, false),
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'visible_user', 'ظاهر قريب', 'ظاهر قريب', null, true, false),
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'hidden_user', 'مخفي الظهور', 'مخفي الظهور', null, false, false),
+  ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'disabled_user', 'حساب معطّل', 'حساب معطّل', null, true, true),
+  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'othergov_user', 'قريب في محافظة أخرى', 'قريب في محافظة أخرى', null, true, false)
 on conflict (id) do update set
   username = excluded.username,
   display_name = excluded.display_name,
@@ -102,15 +102,15 @@ on conflict (id) do update set
 
 insert into public.user_nearby_locations
   (user_id, latitude, longitude, accuracy, governorate_id, district_id, sub_district_id) values
-  (:'actor', 33.3150, 44.3500, 10, '11111111-1111-4111-8111-111111111111',
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 33.3150, 44.3500, 10, '11111111-1111-4111-8111-111111111111',
    '22222222-2222-4222-8222-111111111111', '33333333-3333-4333-8333-111111111111'),
-  (:'visible', 33.3160, 44.3510, 12, '11111111-1111-4111-8111-111111111111',
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 33.3160, 44.3510, 12, '11111111-1111-4111-8111-111111111111',
    '22222222-2222-4222-8222-111111111111', '33333333-3333-4333-8333-111111111111'),
-  (:'hidden', 33.3170, 44.3520, 12, '11111111-1111-4111-8111-111111111111',
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 33.3170, 44.3520, 12, '11111111-1111-4111-8111-111111111111',
    '22222222-2222-4222-8222-111111111111', '33333333-3333-4333-8333-111111111111'),
-  (:'disabled', 33.3180, 44.3530, 12, '11111111-1111-4111-8111-111111111111',
+  ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 33.3180, 44.3530, 12, '11111111-1111-4111-8111-111111111111',
    '22222222-2222-4222-8222-111111111111', '33333333-3333-4333-8333-111111111111'),
-  (:'othergov', 33.4200, 43.3000, 12, '11111111-1111-4111-8111-222222222222',
+  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 33.4200, 43.3000, 12, '11111111-1111-4111-8111-222222222222',
    '22222222-2222-4222-8222-222222222222', null);
 
 -- ---------------------------------------------------------------------
@@ -120,7 +120,7 @@ do $$
 declare
   v_count bigint;
 begin
-  perform set_config('request.jwt.claim.sub', :'actor', false);
+  perform set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
   set role authenticated;
 
   -- لا 42702 هنا: الاستعلام يستخدم filtered.id المؤهّلة بالكامل.
@@ -133,7 +133,7 @@ begin
   end if;
   if exists (
     select 1 from public.aani_nearby_people_by_location(null, null, null, 200)
-    where id in (:'actor', :'hidden', :'disabled')
+    where id in ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd')
   ) then
     raise exception 'ASSERT: self, hidden and deactivated users must be excluded';
   end if;
@@ -147,7 +147,7 @@ do $$
 declare
   v_count bigint;
 begin
-  perform set_config('request.jwt.claim.sub', :'actor', false);
+  perform set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
   set role authenticated;
 
   select count(*) into v_count
@@ -186,7 +186,7 @@ do $$
 declare
   v_count bigint;
 begin
-  perform set_config('request.jwt.claim.sub', :'disabled', false);
+  perform set_config('request.jwt.claim.sub', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', false);
   delete from public.user_nearby_locations where user_id = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 
   set role authenticated;
