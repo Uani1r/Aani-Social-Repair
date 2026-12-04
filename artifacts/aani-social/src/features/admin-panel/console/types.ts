@@ -194,7 +194,7 @@ export type AdminReportTargetSource = 'reported' | 'content_owner' | 'missing' |
 export type AdminReportDecision = 'delete_content' | 'suspend_account' | 'reject';
 
 export interface AdminReportRow {
-  /** جدول المصدر (20271220000000). */
+  /** جدول المصدر (20271225000000). */
   source: AdminReportSource;
   kind: AdminReportKind;
   /** المعرّف الأصلي في جدول المصدر نفسه. */

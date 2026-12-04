@@ -1,5 +1,5 @@
 -- =====================================================================
--- 20271220000000 — البلاغات (المرحلة الثانية): قائمة موحّدة لثلاثة مصادر،
+-- 20271225000000 — البلاغات (المرحلة الثانية): قائمة موحّدة لثلاثة مصادر،
 -- هوية الهدف، تفاصيل آمنة، وثلاثة قرارات منفصلة مع تدقيق.
 --
 -- المصادر الحقيقية (لا جداول مكرّرة ولا أعمدة مفترضة):
@@ -42,21 +42,21 @@ begin
   if to_regclass('public.reports') is null
      or to_regclass('public.story_reports') is null
      or to_regclass('public.user_reports') is null then
-    raise exception 'apply the report tables (20261027000001, 20261117000000, 20261115000000) before 20271220000000';
+    raise exception 'apply the report tables (20261027000001, 20261117000000, 20261115000000) before 20271225000000';
   end if;
   if to_regclass('public.posts') is null or to_regclass('public.stories') is null
      or to_regclass('public.profiles') is null then
-    raise exception 'apply the social features migration (20261025000000) before 20271220000000';
+    raise exception 'apply the social features migration (20261025000000) before 20271225000000';
   end if;
   if to_regclass('public.aani_admin_audit_log') is null then
-    raise exception 'apply 20271201000001 (admin actions) before 20271220000000';
+    raise exception 'apply 20271201000001 (admin actions) before 20271225000000';
   end if;
   if to_regprocedure('public._aani_admin_require(text)') is null
      or to_regprocedure('public._aani_admin_write_audit(text, text, uuid, text, text, text, text, boolean)') is null then
-    raise exception 'apply 20271201000001 (admin actions) before 20271220000000';
+    raise exception 'apply 20271201000001 (admin actions) before 20271225000000';
   end if;
   if to_regprocedure('public.aani_admin_suspend_user(uuid, text, timestamptz)') is null then
-    raise exception 'apply 20271201000001 (admin actions) before 20271220000000';
+    raise exception 'apply 20271201000001 (admin actions) before 20271225000000';
   end if;
   if to_regproc('auth.uid') is null then
     raise exception 'auth.uid() is missing: this migration runs inside Supabase, not a bare PostgreSQL';
@@ -70,7 +70,7 @@ begin
     select 1 from pg_attribute
     where attrelid = 'public.story_reports'::regclass and attname = 'details' and not attisdropped
   ) then
-    raise exception 'apply 20261129155915 (admin console) before 20271220000000';
+    raise exception 'apply 20261129155915 (admin console) before 20271225000000';
   end if;
 end
 $$;

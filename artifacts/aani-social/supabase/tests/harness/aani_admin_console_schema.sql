@@ -107,7 +107,7 @@ create table if not exists public.reports (
 );
 
 -- بلاغات القصص: الشكل بعد الترحيل 20261125110618 (بما فيه reported_user_id
--- الإنتاجي؛ الترحيل 20271220000000 يتحقّق منه مقابل صاحب القصة).
+-- الإنتاجي؛ الترحيل 20271225000000 يتحقّق منه مقابل صاحب القصة).
 create table if not exists public.story_reports (
   id uuid primary key default gen_random_uuid(),
   story_id uuid references public.stories (id) on delete cascade,

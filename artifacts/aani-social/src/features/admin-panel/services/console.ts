@@ -38,7 +38,7 @@ export const CONSOLE_APPEAL_MESSAGES_RPC = 'aani_admin_appeal_messages';
 export const CONSOLE_APPEAL_REPLY_RPC = 'aani_admin_appeal_reply';
 export const CONSOLE_PROMOTION_LOG_RPC = 'aani_admin_promotion_log';
 export const CONSOLE_LIST_REPORTS_RPC = 'aani_admin_list_reports';
-/** تفاصيل البلاغ: الأطراف والمعاينة وسجل القرارات (ترحيل 20271220000000). */
+/** تفاصيل البلاغ: الأطراف والمعاينة وسجل القرارات (ترحيل 20271225000000). */
 export const CONSOLE_REPORT_DETAILS_RPC = 'aani_admin_report_details';
 /** القرار الخادمي الوحيد للبلاغ: حذف المحتوى أو تعطيل الحساب أو الرفض. */
 export const CONSOLE_DECIDE_REPORT_RPC = 'aani_admin_decide_report';

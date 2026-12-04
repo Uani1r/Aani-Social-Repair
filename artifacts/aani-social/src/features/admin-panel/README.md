@@ -88,7 +88,7 @@ src/features/admin-panel/
   بعده)، و`aani_admin_review_appeal` (القبول يعيد التفعيل، ويُتحقّق بقراءة الحالة).
 - **سجل الترويج**: `aani_admin_promotion_log` مع هوية المسؤول وهدف الترويج
   والنافذة الزمنية، و`aani_admin_recommend_post` / `aani_admin_unrecommend_post`.
-- **البلاغات (المرحلة الثانية، 20271220000000)**: `aani_admin_list_reports` قائمة
+- **البلاغات (المرحلة الثانية، 20271225000000)**: `aani_admin_list_reports` قائمة
   موحّدة للمصادر الثلاثة الحقيقية — `public.reports` (منشور/ريل)،
   `public.story_reports` (قصة)، و`public.user_reports` (حساب) — بلا جداول مكرّرة،
   وكل صف يحمل مصدره ونوعه ومعرّفه الأصلي (لا تُخلط المعرّفات بين الجداول).
