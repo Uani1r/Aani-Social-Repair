@@ -15,8 +15,10 @@
 --    من محتوى الحسابات النشطة يُفقد (مجموعات النتائج المتوقعة حرفياً).
 -- 4) الحساب المعطّل: منشوراته وريلزه وقصصه لا تُقرأ من مستخدم مصادق:
 --    لا في القائمة، ولا في الرابط المباشر، ولا في البحث، ولا في الريلز.
--- 5) صاحب الحساب المعطّل نفسه: لا يقرأ محتوى المجتمع أيضاً (الحارس لا
---    يستثنيه؛ وهو محجوب عن قراءة المحتوى أصلاً في 20271206000000).
+-- 5) صاحب الحساب المعطّل نفسه: محتواه مخفي عنه أيضاً (الحارس لا يستثنيه)،
+--    ومحتوى الحسابات النشطة يبقى مرئياً كما هو؛ أما حجبه هو عن كل محتوى
+--    المجتمع فهو aani_block_suspended_select في 20271206000000 (خارج المخطط
+--    المصغّر هنا).
 -- 6) انتهاء مدة التعطيل، ثم الحالة 'reinstated'، ثم عودته فعّالة: المحتوى
 --    يعود مسموحاً فوراً بلا نسخ ولا حذف (إعادة إلى النشاط تعمل).
 -- لا Supabase ولا شبكة: جداول مصغّرة + RLS حقيقي + auth.uid() من إعداد.
@@ -229,18 +231,26 @@ reset role;
 commit;
 
 -- ---------------------------------------------------------------------
--- 4) صاحب الحساب المعطّل: لا يقرأ محتوى المجتمع ولا محتواه (بلا استثناء)
+-- 4) صاحب الحساب المعطّل: محتواه مخفي عنه أيضاً، ومحتوى الغير النشط يبقى
+--    كما هو. حجب الحساب المعطّل نفسه عن **كل** محتوى المجتمع هو
+--    20271206000000 (aani_block_suspended_select)، وهو ليس في هذا المخطط
+--    المصغّر؛ هذا الترحيل يحجب محتواه هو عن أي مستدعٍ مصادق، ومنهم صاحبه.
 -- ---------------------------------------------------------------------
 begin;
 select set_config('aani.test_uid', '33333333-3333-4333-8333-333333333333', true);
 set local role authenticated;
 do $$
+declare
+  v_posts uuid[];
+  v_stories uuid[];
 begin
-  if exists (select 1 from public.posts) then
-    raise exception 'ASSERT: a suspended account read posts';
+  select array_agg(post.id order by post.id) into v_posts from public.posts as post;
+  if v_posts is distinct from array['b0000000-0000-4000-8000-000000000001']::uuid[] then
+    raise exception 'ASSERT: a suspended author read their own content, got %', coalesce(v_posts::text, 'nothing');
   end if;
-  if exists (select 1 from public.stories) then
-    raise exception 'ASSERT: a suspended account read stories';
+  select array_agg(story.id order by story.id) into v_stories from public.stories as story;
+  if v_stories is distinct from array['c0000000-0000-4000-8000-000000000001']::uuid[] then
+    raise exception 'ASSERT: a suspended author read their own story, got %', coalesce(v_stories::text, 'nothing');
   end if;
 end
 $$;
