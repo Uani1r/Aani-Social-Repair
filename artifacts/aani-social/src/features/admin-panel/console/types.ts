@@ -181,8 +181,23 @@ export interface AdminPromotionPage {
   rows: AdminPromotionRow[];
 }
 
+/** جدول المصدر الحقيقي للبلاغ — لا تُخلط المعرّفات بين الجداول. */
+export type AdminReportSource = 'reports' | 'story_reports' | 'user_reports';
+
+/** نوع البلاغ كما يقرأه الخادم من المصدر والوجهة. */
+export type AdminReportKind = 'post' | 'reel' | 'story' | 'account';
+
+/** من أين جاء الهدف: مسجّل في البلاغ، أو صاحب المحتوى، أو غير متاح. */
+export type AdminReportTargetSource = 'reported' | 'content_owner' | 'missing' | 'mismatch';
+
+/** القرارات الثلاثة المنفصلة (خادمياً فقط). */
+export type AdminReportDecision = 'delete_content' | 'suspend_account' | 'reject';
+
 export interface AdminReportRow {
-  kind: 'post' | 'story';
+  /** جدول المصدر (20271220000000). */
+  source: AdminReportSource;
+  kind: AdminReportKind;
+  /** المعرّف الأصلي في جدول المصدر نفسه. */
   id: string;
   reason: string;
   details: string;
@@ -190,13 +205,20 @@ export interface AdminReportRow {
   created_at: string;
   resolved_at: string | null;
   resolution: string | null;
+  resolution_note: string | null;
   reporter_username: string | null;
   reporter_full_name: string | null;
   reporter_avatar_url: string | null;
   target_user_id: string | null;
+  target_source: AdminReportTargetSource;
+  /** هل هناك هدف موثوق يمكن عرضه وربطه؟ */
+  target_available: boolean;
   target_username: string | null;
   target_full_name: string | null;
+  target_avatar_url: string | null;
   target_excerpt: string | null;
+  target_content_id: string | null;
+  content_available: boolean;
 }
 
 export interface AdminReportPage {
@@ -205,6 +227,77 @@ export interface AdminReportPage {
   limit: number;
   offset: number;
   rows: AdminReportRow[];
+}
+
+/** طرف في البلاغ: اسم واسم مستخدم وصورة ورابط ملف (إن وُجد). */
+export interface AdminReportParty {
+  id: string | null;
+  username: string | null;
+  full_name: string | null;
+  avatar_url: string | null;
+  available: boolean;
+  href: string | null;
+}
+
+/** معاينة المحتوى المسموح بها فقط (لا تُفتح الخاص/المخفي بسبب البلاغ). */
+export interface AdminReportPreview {
+  available: boolean;
+  type?: AdminReportKind;
+  reason?: string;
+  content?: string | null;
+  caption?: string | null;
+  media_url?: string | null;
+  media_type?: string | null;
+  media_count?: number;
+  /** اسم المستخدم في معاينة الحساب. */
+  username?: string | null;
+  post_type?: string | null;
+  destination?: string | null;
+  visibility?: string | null;
+  duration_seconds?: number | null;
+  close_friends?: boolean;
+  created_at?: string | null;
+}
+
+export interface AdminReportHistoryEntry {
+  action: string;
+  decision: AdminReportDecision | null;
+  result: 'ok' | 'error';
+  reason: string;
+  outcome_at: string;
+  admin_username: string | null;
+  admin_full_name: string | null;
+}
+
+/** تفاصيل البلاغ الكاملة (قراءة مُدقَّقة خادمياً). */
+export interface AdminReportDetails {
+  source: AdminReportSource;
+  kind: AdminReportKind;
+  report: {
+    id: string;
+    source: AdminReportSource;
+    kind: AdminReportKind;
+    reason: string;
+    details: string;
+    status: string;
+    created_at: string;
+    resolved_at: string | null;
+    resolution: string | null;
+    resolution_note: string | null;
+  };
+  reporter: AdminReportParty;
+  target: AdminReportParty & {
+    source: AdminReportTargetSource;
+    preview: AdminReportPreview | null;
+  };
+  content: {
+    id: string | null;
+    available: boolean;
+    excerpt: string | null;
+    preview: AdminReportPreview | null;
+  };
+  allowed_actions: AdminReportDecision[];
+  history: AdminReportHistoryEntry[];
 }
 
 export interface AdminReviewCandidate {
@@ -274,4 +367,13 @@ export interface AdminConsoleAccount {
   capability: 'admin' | 'financial' | 'official' | 'none';
   /** الصلاحيات الفعلية المحلولة خادمياً (افتراضية + مفوّضة). */
   permissions: string[];
+}
+
+
+/** نتيجة القرار كما يعيدها الخادم (ok=true فقط بعد تنفيذه فعلاً). */
+export interface AdminReportDecisionResult {
+  ok: true;
+  source: AdminReportSource;
+  action: AdminReportDecision;
+  suspended: boolean;
 }

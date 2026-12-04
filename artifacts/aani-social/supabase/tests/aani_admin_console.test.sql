@@ -69,6 +69,8 @@ begin
     'public.aani_admin_promotion_log(integer,integer)',
     'public.aani_admin_list_reports(text,integer,integer,text)',
     'public.aani_admin_resolve_report(text,uuid,text,text)',
+    'public.aani_admin_report_details(text,uuid)',
+    'public.aani_admin_decide_report(text,uuid,text,text,integer)',
     'public.aani_admin_message_review_queue(text,integer,integer)',
     'public.aani_admin_read_audit_page(integer,integer,text,text)',
     'public.aani_admin_system_health()',
@@ -827,8 +829,8 @@ begin
   end if;
 
   v := public.aani_admin_list_reports('pending', 20, 0, 'target_user');
-  if (v ->> 'total')::int <> 2 then
-    raise exception 'ASSERT: search must match the reporter and the target names (%), got %', 'target_user', v ->> 'total';
+  if (v ->> 'total')::int <> 3 then
+    raise exception 'ASSERT: search must match every reporter and target name (%), got %', 'target_user', v ->> 'total';
   end if;
 
   v := public.aani_admin_list_reports('resolved', 20, 0, null);
@@ -854,32 +856,35 @@ do $$
 declare
   v jsonb;
 begin
-  v := public.aani_admin_resolve_report(
-    'post', current_setting('test.report1')::uuid, 'resolved', 'محتوى مخالف');
+  -- القرار عبر الدالة الجديدة وحدها: رفض بلا أي أثر على المحتوى أو الحساب.
+  v := public.aani_admin_decide_report(
+    'post', current_setting('test.report1')::uuid, 'reject', 'محتوى مخالف');
   if (v ->> 'ok')::boolean is not true then
-    raise exception 'ASSERT: resolving the report must succeed';
+    raise exception 'ASSERT: deciding the report must succeed';
   end if;
-  if v ->> 'decision' is distinct from 'resolved' then
-    raise exception 'ASSERT: the decision must be echoed';
+  if v ->> 'action' is distinct from 'reject' then
+    raise exception 'ASSERT: the decision action must be echoed';
   end if;
 
   v := public.aani_admin_list_reports('pending', 20, 0, null);
   if (v ->> 'total')::int <> 1 then
-    raise exception 'ASSERT: the resolved report must leave the pending list';
+    raise exception 'ASSERT: the decided report must leave the pending list';
   end if;
 
   v := public.aani_admin_list_reports('resolved', 20, 0, null);
   if (v ->> 'total')::int <> 2 then
-    raise exception 'ASSERT: the resolved report must appear in the resolved list';
+    raise exception 'ASSERT: the decided report must appear in the resolved list';
   end if;
 
-  begin
-    perform public.aani_admin_resolve_report(
-      'post', current_setting('test.report1')::uuid, 'rejected', 'قرار ثانٍ');
-    raise exception 'ASSERT: a resolved report must not be decided twice';
-  exception
-    when sqlstate 'P0002' then null;
-  end;
+  -- قرار ثانٍ على البلاغ نفسه: مرفوض بلا تغيير ولا حذف.
+  v := public.aani_admin_decide_report(
+    'post', current_setting('test.report1')::uuid, 'delete_content', 'قرار ثانٍ');
+  if (v ->> 'ok')::boolean then
+    raise exception 'ASSERT: a decided report must not be decided twice';
+  end if;
+  if coalesce(v ->> 'code', '') = '' then
+    raise exception 'ASSERT: the duplicate decision must state why it was refused';
+  end if;
 end
 $$;
 
@@ -1145,7 +1150,9 @@ begin
       'aani_admin_user_details',
       'aani_admin_appeal_messages',
       'aani_admin_appeal_reply',
-      'aani_admin_resolve_report'
+      'aani_admin_resolve_report',
+      'aani_admin_report_details',
+      'aani_admin_decide_report'
     )
     and p.provolatile <> 'v';
   if v_bad is not null then

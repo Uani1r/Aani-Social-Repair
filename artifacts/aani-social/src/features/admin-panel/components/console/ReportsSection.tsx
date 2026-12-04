@@ -1,15 +1,28 @@
 /**
- * القسم 4 — البلاغات.
+ * القسم 4 — البلاغات (المرحلة الثانية).
  *
- * تبويبان (قيد المراجعة / المحسومة)، بحث خادمي، وقائمة موحّدة لبلاغات المنشورات
- * والقصص. فتح البلاغ يعرض التفاصيل والمحتوى المرتبط عندما يكون مسموحاً، والقرار
- * (قبول/رفض) يُحسم عبر `aani_admin_resolve_report` وحدها: لا ينتقل البلاغ إلى
- * «محسوم» في الواجهة قبل رد الخادم.
+ * تبويبان (قيد المراجعة / المحسومة)، بحث خادمي، وقائمة موحّدة لمصادر البلاغات
+ * الثلاثة: المنشورات والريلز (`public.reports`)، والقصص (`public.story_reports`)،
+ * والحسابات (`public.user_reports`) — كل صف يحمل مصدره ونوعه ومعرّفه الأصلي.
+ *
+ * فتح البلاغ يقرأ تفاصيله من الخادم (`aani_admin_report_details`): طرفا البلاغ
+ * وروابط ملفاتهما، والنوع والسبب والتفاصيل والوقت والحالة وسجل القرارات، ومعاينة
+ * المحتوى بحسب النوع — والمعاينة تُحجب خادمياً للخاص/المخفي، فلا تُفتح بسبب بلاغ.
+ *
+ * القرار ثلاثة أفعال منفصلة (`aani_admin_decide_report`): قبول وحذف المحتوى
+ * الهدف، قبول وتعطيل الحساب الهدف، أو رفض بلا أثر. السبب إلزامي، والقرار يُنفَّذ
+ * ويُسجَّل في الخادم وحده: لا ينتقل البلاغ إلى «محسوم» قبل رد الخادم.
  */
 
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import type { AdminReportPage, AdminReportRow } from '../../console/types';
+import type {
+  AdminReportDecision,
+  AdminReportDetails,
+  AdminReportParty,
+  AdminReportPage,
+  AdminReportRow,
+} from '../../console/types';
 import { ADMIN_PERMISSION_BY_KEY } from '../../permissions/catalog';
 import type { UseAdminPanelResult } from '../../hooks/useAdminPanel';
 import {
@@ -17,10 +30,13 @@ import {
   displayName,
   formatAdminDate,
   pageOffset,
+  reportDecisionLabel,
   reportKindLabel,
+  reportSourceLabel,
   reportStateLabel,
+  reportTargetUnavailableReason,
 } from '../../console/format';
-import { consoleListReports, consoleResolveReport } from '../../services/console';
+import { consoleDecideReport, consoleListReports, consoleReportDetails } from '../../services/console';
 import {
   ConsoleAvatar,
   ConsoleButton,
@@ -47,6 +63,29 @@ const TABS: ReadonlyArray<{ id: State; label: string }> = [
   { id: 'resolved', label: 'المحسومة' },
 ];
 
+/** مدة تعطيل الحساب من قرار البلاغ: أسبوع واحد (قاعدة النظام المعلنة هنا). */
+const SUSPENSION_HOURS = 24 * 7;
+
+const DECISION_MESSAGES: Record<AdminReportDecision, string> = {
+  delete_content: 'قُبل البلاغ وحُذف المحتوى الهدف وحده، والقرار محفوظ في التدقيق.',
+  suspend_account: 'قُبل البلاغ وعُطّل الحساب الهدف عبر المسار المعتمد، والقرار محفوظ في التدقيق.',
+  reject: 'رُفض البلاغ بلا أي تغيير على المحتوى أو الحساب، والقرار محفوظ في التدقيق.',
+};
+
+/** سطر طرف واحد: الاسم الكامل ثم اسم المستخدم. */
+function partyLine(party: AdminReportParty | null): string {
+  if (!party) return 'غير متاح';
+  const name = displayName(party.full_name, party.username);
+  return party.username ? `${name} — @${party.username}` : name;
+}
+
+/** وصف مصدر الهدف كما استنتجه الخادم. */
+function targetSourceLabel(source: string | null | undefined): string {
+  if (source === 'reported') return 'مسجّل في البلاغ';
+  if (source === 'content_owner') return 'صاحب المحتوى (علاقة موثوقة)';
+  return 'غير متاح';
+}
+
 export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }) {
   const [state, setState] = useState<State>('pending');
   const [search, setSearch] = useState('');
@@ -58,6 +97,9 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
   const [error, setError] = useState<string | null>(null);
 
   const [selected, setSelected] = useState<AdminReportRow | null>(null);
+  const [details, setDetails] = useState<AdminReportDetails | null>(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
   const [note, setNote] = useState('');
 
   const action = useServerAction();
@@ -88,32 +130,46 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
     void load();
   }, [load]);
 
+  const loadDetails = useCallback(async (row: AdminReportRow) => {
+    setDetailsLoading(true);
+    setDetailsError(null);
+    setDetails(null);
+    const result = await consoleReportDetails(row.source, row.id);
+    if (result.ok) {
+      setDetails(result.data);
+    } else {
+      setDetailsError(result.error);
+    }
+    setDetailsLoading(false);
+  }, []);
+
   const openReport = useCallback(
     (row: AdminReportRow) => {
       setNote('');
       action.reset();
       setSelected(row);
+      void loadDetails(row);
     },
-    [action],
+    [action, loadDetails],
   );
 
   const decide = useCallback(
-    async (decision: 'resolved' | 'rejected') => {
+    async (decision: AdminReportDecision) => {
       if (!selected) return;
       const ok = await action.run(
         () =>
-          consoleResolveReport({
-            kind: selected.kind,
+          consoleDecideReport({
+            source: selected.source,
             reportId: selected.id,
-            decision,
-            note: note.trim(),
+            action: decision,
+            reason: note.trim(),
+            durationHours: decision === 'suspend_account' ? SUSPENSION_HOURS : null,
           }),
-        decision === 'resolved'
-          ? 'تم قبول البلاغ وحسمه، والقرار محفوظ مع وقته وهوية المسؤول.'
-          : 'تم رفض البلاغ وحسمه، والقرار محفوظ مع وقته وهوية المسؤول.',
+        DECISION_MESSAGES[decision],
       );
       if (ok) {
         setSelected(null);
+        setDetails(null);
         await load();
       }
     },
@@ -123,6 +179,10 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
   const rows = data?.rows ?? [];
   const canReview = panel.hasPermission('admin.reports.review');
   const reportsPermission = ADMIN_PERMISSION_BY_KEY.get('admin.reports.review');
+  const preview = details?.content.preview ?? null;
+  const target = details?.target ?? null;
+  const reporter = details?.reporter ?? null;
+  const canSuspend = details?.allowed_actions.includes('suspend_account') ?? false;
 
   return (
     <div className="aani-console-section">
@@ -167,7 +227,7 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
       {rows.length > 0 ? (
         <ul className="aani-console-rowlist">
           {rows.map((row) => (
-            <li key={`${row.kind}-${row.id}`}>
+            <li key={`${row.source}-${row.id}`}>
               <button type="button" className="aani-console-row" onClick={() => openReport(row)}>
                 <ConsoleAvatar url={row.reporter_avatar_url} />
                 <div className="aani-console-row__main">
@@ -175,11 +235,13 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
                     {displayName(row.reporter_full_name, row.reporter_username)}
                   </span>
                   <span className="aani-console-row__meta">
-                    المُبلِّغ: {displayName(row.reporter_full_name, row.reporter_username)} — النوع:{' '}
-                    {reportKindLabel(row.kind)}
+                    النوع: {reportKindLabel(row.kind)} — {reportSourceLabel(row.source)}
                   </span>
                   <span className="aani-console-row__meta">
-                    الهدف: {displayName(row.target_full_name, row.target_username)}
+                    الهدف:{' '}
+                    {row.target_available
+                      ? displayName(row.target_full_name, row.target_username)
+                      : 'غير متاح (لا علاقة موثوقة)'}
                   </span>
                   <span className="aani-console-row__text">السبب: {row.reason}</span>
                   <span className="aani-console-row__meta">{formatAdminDate(row.created_at)}</span>
@@ -198,12 +260,17 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
       <ConsoleModal
         open={selected !== null}
         title={selected ? `بلاغ ${reportKindLabel(selected.kind)}` : 'بلاغ'}
-        onClose={() => setSelected(null)}
+        onClose={() => {
+          setSelected(null);
+          setDetails(null);
+        }}
       >
         {selected ? (
           <>
             <DetailGroup title="تفاصيل البلاغ">
+              <DetailRow label="المصدر" value={reportSourceLabel(selected.source)} />
               <DetailRow label="النوع" value={reportKindLabel(selected.kind)} />
+              <DetailRow label="المعرّف الأصلي" value={`${selected.source} · ${selected.id}`} />
               <DetailRow label="السبب" value={selected.reason} />
               <DetailRow label="التفاصيل" value={selected.details || 'لا تفاصيل إضافية'} />
               <DetailRow label="الحالة" value={reportStateLabel(selected.status)} />
@@ -212,88 +279,168 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
                 label="حُسم في"
                 value={selected.resolved_at ? formatAdminDate(selected.resolved_at) : 'لم يُحسم بعد'}
               />
-              <DetailRow label="القرار" value={selected.resolution ?? 'لا قرار بعد'} />
+              <DetailRow
+                label="القرار"
+                value={selected.resolution ? reportDecisionLabel(selected.resolution) : 'لا قرار بعد'}
+              />
             </DetailGroup>
 
+            {detailsLoading ? <LoadingLine text="جارٍ تحميل تفاصيل البلاغ…" /> : null}
+            {detailsError ? <Notice tone="strong">تعذّرت تفاصيل البلاغ: {detailsError}</Notice> : null}
+
             <DetailGroup title="الأطراف">
-              <DetailRow
-                label="المُبلِّغ"
-                value={`${displayName(selected.reporter_full_name, selected.reporter_username)}${
-                  selected.reporter_username ? ` — @${selected.reporter_username}` : ''
-                }`}
-              />
+              <DetailRow label="المُبلِّغ" value={partyLine(reporter)} />
               <DetailRow
                 label="الحساب الهدف"
                 value={
-                  selected.target_user_id
-                    ? displayName(selected.target_full_name, selected.target_username)
-                    : 'لا حساب هدف مسجّل'
+                  target?.available
+                    ? partyLine(target)
+                    : reportTargetUnavailableReason(target?.source ?? selected.target_source)
                 }
               />
               <DetailRow
-                label="المحتوى المرتبط"
-                value={selected.target_excerpt || 'لا مقتطف متاح لهذا النوع'}
+                label="مصدر الهدف"
+                value={targetSourceLabel(target?.source ?? selected.target_source)}
               />
+            </DetailGroup>
+
+            {reporter?.href || target?.href ? (
+              <div className="aani-console-row__main">
+                <span className="aani-console-row__meta">روابط الملفات (بصلاحية القراءة نفسها):</span>
+                <span className="aani-console-row__meta">
+                  {reporter?.href ? (
+                    <a className="aani-console-row__name" href={reporter.href}>
+                      ملف المُبلِّغ
+                    </a>
+                  ) : null}
+                  {reporter?.href && target?.href ? ' — ' : null}
+                  {target?.href ? (
+                    <a className="aani-console-row__name" href={target.href}>
+                      ملف الحساب الهدف
+                    </a>
+                  ) : null}
+                </span>
+              </div>
+            ) : null}
+
+            <DetailGroup title="معاينة المحتوى">
+              {preview?.available ? (
+                <>
+                  <DetailRow label="النوع" value={reportKindLabel(preview.type ?? selected.kind)} />
+                  {preview.content ? <DetailRow label="النص" value={preview.content} /> : null}
+                  {preview.caption ? <DetailRow label="التعليق" value={preview.caption} /> : null}
+                  {preview.media_url ? <DetailRow label="الوسائط" value={preview.media_url} /> : null}
+                  {typeof preview.media_count === 'number' && preview.media_count > 1 ? (
+                    <DetailRow label="عدد الوسائط" value={String(preview.media_count)} />
+                  ) : null}
+                  {preview.destination ? (
+                    <DetailRow label="الوجهة" value={preview.destination} />
+                  ) : null}
+                  {preview.visibility ? (
+                    <DetailRow label="الرؤية" value={preview.visibility} />
+                  ) : null}
+                  {preview.username ? (
+                    <DetailRow label="اسم المستخدم" value={`@${preview.username}`} />
+                  ) : null}
+                </>
+              ) : (
+                <DetailRow
+                  label="المحتوى"
+                  value={
+                    preview?.reason ??
+                    selected.target_excerpt ??
+                    'لا معاينة متاحة لهذا النوع من البلاغات'
+                  }
+                />
+              )}
+            </DetailGroup>
+
+            <DetailGroup title="سجل القرارات">
+              {details && details.history.length > 0 ? (
+                details.history.map((entry) => (
+                  <DetailRow
+                    key={`${entry.action}-${entry.outcome_at}`}
+                    label={entry.decision ? reportDecisionLabel(entry.decision) : entry.action}
+                    value={`${entry.result === 'ok' ? 'منفّذ' : 'مرفوض'} — ${
+                      entry.reason || 'بلا سبب'
+                    } — ${displayName(entry.admin_full_name, entry.admin_username)} — ${formatAdminDate(
+                      entry.outcome_at,
+                    )}`}
+                  />
+                ))
+              ) : (
+                <DetailRow label="السجل" value="لا قرار سابق مسجّل لهذا البلاغ" />
+              )}
             </DetailGroup>
 
             <DetailGroup title="الإسناد">
               <DetailRow
                 label="المسؤول المكلّف"
                 value={
-                  panel.actor
-                    ? `${panel.actor.userId.slice(0, 8)} (جلستك الحالية)`
-                    : 'لا جلسة'
+                  panel.actor ? `${panel.actor.userId.slice(0, 8)} (جلستك الحالية)` : 'لا جلسة'
                 }
               />
-              <DetailRow label="يُسجَّل مع القرار" value="هوية المنفّذ ووقت الحسم في الخادم" />
+              <DetailRow
+                label="يُسجَّل مع القرار"
+                value="هوية المنفّذ ووقت التنفيذ ونتيجته في الخادم"
+              />
             </DetailGroup>
 
             {selected.status === 'pending' ? (
-              <Field label="سبب القرار (إلزامي، يُحفظ مع البلاغ)">
+              <Field label="سبب القرار (إلزامي، يُحفظ في التدقيق)">
                 <ConsoleTextarea
                   value={note}
                   onChange={setNote}
-                  placeholder="سبب القبول أو الرفض"
+                  placeholder="سبب القبول أو التعطيل أو الرفض"
                   rows={2}
                 />
               </Field>
             ) : (
               <Notice>
-                البلاغ محسوم: لا قرار ثانٍ. الحسم يحدث من الخادم مرة واحدة فقط للبلاغ المعلّق.
+                البلاغ محسوم: لا قرار ثانٍ. القرار يُنفَّذ من الخادم مرة واحدة فقط للبلاغ المعلّق.
               </Notice>
             )}
 
             {action.message ? <ResultLine>{action.message}</ResultLine> : null}
 
             {/* أزرار القرار **أسفل النافذة** لا أعلاها: بعد التفاصيل والأطراف
-                والسبب، فلا يُتخذ قرار قبل قراءة البلاغ. ويبقى القرار عبر
-                `aani_admin_resolve_report` وحدها (خادمياً)، ولا ينتقل البلاغ إلى
-                «محسوم» في الواجهة قبل رد الخادم. */}
+                والمعاينة والسبب، فلا يُتخذ قرار قبل قراءة البلاغ. وكل قرار يُنفَّذ
+                ويُسجَّل في الخادم وحده (حذف المحتوى الهدف، تعطيل الحساب الهدف،
+                أو رفض بلا أثر)، ولا ينتقل البلاغ إلى «محسوم» قبل رد الخادم. */}
             {selected.status === 'pending' ? (
               <div className="aani-console-decision" data-testid="report-decision-actions">
                 <ConsoleButton
                   block
                   testId="report-accept"
                   disabled={action.busy || !canReview || note.trim().length === 0}
-                  onClick={() => void decide('resolved')}
+                  onClick={() => void decide('delete_content')}
                 >
-                  قبول البلاغ وحسمه
+                  قبول البلاغ وحذف المحتوى الهدف
                 </ConsoleButton>
                 <ConsoleButton
                   block
                   variant="secondary"
+                  testId="report-suspend"
+                  disabled={action.busy || !canReview || note.trim().length === 0 || !canSuspend}
+                  onClick={() => void decide('suspend_account')}
+                >
+                  قبول البلاغ وتعطيل الحساب الهدف (7 أيام)
+                </ConsoleButton>
+                <ConsoleButton
+                  block
+                  variant="ghost"
                   testId="report-reject"
                   disabled={action.busy || !canReview || note.trim().length === 0}
-                  onClick={() => void decide('rejected')}
+                  onClick={() => void decide('reject')}
                 >
-                  رفض البلاغ
+                  رفض البلاغ بلا أي أثر
                 </ConsoleButton>
               </div>
             ) : null}
 
             <Notice>
-              لا يُحذف المحتوى تلقائياً من هذه الشاشة: القرار يُحسم ويُسجّل، وأي إجراء على المحتوى
-              منفصل ومسجّل.
+              لا يُحذف إلا المحتوى الهدف نفسه ولا يُعطّل إلا الحساب الهدف عبر المسار المعتمد:
+              الحذف والتعطيل يحدثان في الخادم وحده، والنتيجة تُسجَّل في التدقيق.
             </Notice>
           </>
         ) : null}

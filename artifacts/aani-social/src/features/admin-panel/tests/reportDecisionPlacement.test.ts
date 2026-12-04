@@ -3,9 +3,10 @@
  *
  * يُثبت:
  *   * أزرار القرار **أسفل نافذة البلاغ** لا أعلاها (لا `actions` في الرأس)،
- *     وبعد التفاصيل والأطراف وسبب القرار.
- *   * السبب إلزامي: الزرّان معطّلان حتى يُكتب سبب القرار.
- *   * القرار يُحسم عبر الخادم وحده (`aani_admin_resolve_report`).
+ *     وبعد التفاصيل والأطراف والمعاينة وسبب القرار.
+ *   * السبب إلزامي: الأزرار معطّلة حتى يُكتب سبب القرار.
+ *   * ثلاثة قرارات منفصلة: حذف المحتوى الهدف، تعطيل الحساب الهدف، رفض بلا أثر.
+ *   * القرار يُحسم عبر الخادم وحده (`aani_admin_decide_report`).
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -29,16 +30,21 @@ test('أزرار قرار البلاغ أسفل النافذة لا أعلاها
   assert.ok(decisionIndex > noteIndex, 'القرار أسفل السبب لا أعلى النافذة');
 });
 
-test('قرار البلاغ: سبب مكتوب إلزامي، والقرار خادمي', () => {
-  // الزرّان معطّلان بلا سبب، وبلا صلاحية المراجعة، وأثناء تنفيذ قرار.
+test('قرار البلاغ: سبب مكتوب إلزامي، وثلاثة أفعال، والقرار خادمي', () => {
+  // الأزرار معطّلة بلا سبب، وبلا صلاحية المراجعة، وأثناء تنفيذ قرار.
   assert.match(
     reports,
     /disabled=\{action\.busy \|\| !canReview \|\| note\.trim\(\)\.length === 0\}/,
   );
   assert.match(reports, /testId="report-accept"/);
+  assert.match(reports, /testId="report-suspend"/);
   assert.match(reports, /testId="report-reject"/);
   assert.match(reports, /report-decision-actions/);
-  // الحسم عبر الدالة القائمة وحدها، ولا تغيير حالة محلي قبل رد الخادم.
-  assert.match(reports, /consoleResolveReport\(/);
+  // الأفعال الثلاثة نفسها، وكل قرار يُنفَّذ عبر الخادم وحده.
+  assert.match(reports, /decide\('delete_content'\)/);
+  assert.match(reports, /decide\('suspend_account'\)/);
+  assert.match(reports, /decide\('reject'\)/);
+  assert.match(reports, /consoleDecideReport\(/);
   assert.match(reports, /if \(ok\) \{/);
 });
+

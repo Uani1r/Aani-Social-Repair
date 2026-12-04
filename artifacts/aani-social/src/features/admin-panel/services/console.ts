@@ -14,7 +14,11 @@ import type {
   AdminConsoleAccount,
   AdminPromotionPage,
   AdminPostPage,
+  AdminReportDecision,
+  AdminReportDecisionResult,
+  AdminReportDetails,
   AdminReportPage,
+  AdminReportSource,
   AdminReviewQueuePage,
   AdminSystemHealth,
   AdminUserDetails,
@@ -34,6 +38,11 @@ export const CONSOLE_APPEAL_MESSAGES_RPC = 'aani_admin_appeal_messages';
 export const CONSOLE_APPEAL_REPLY_RPC = 'aani_admin_appeal_reply';
 export const CONSOLE_PROMOTION_LOG_RPC = 'aani_admin_promotion_log';
 export const CONSOLE_LIST_REPORTS_RPC = 'aani_admin_list_reports';
+/** تفاصيل البلاغ: الأطراف والمعاينة وسجل القرارات (ترحيل 20271220000000). */
+export const CONSOLE_REPORT_DETAILS_RPC = 'aani_admin_report_details';
+/** القرار الخادمي الوحيد للبلاغ: حذف المحتوى أو تعطيل الحساب أو الرفض. */
+export const CONSOLE_DECIDE_REPORT_RPC = 'aani_admin_decide_report';
+/** الغلاف التوافقي القديم — يبقى للتوافق ولا يُستدعى من هنا. */
 export const CONSOLE_RESOLVE_REPORT_RPC = 'aani_admin_resolve_report';
 export const CONSOLE_REVIEW_QUEUE_RPC = 'aani_admin_message_review_queue';
 export const CONSOLE_AUDIT_PAGE_RPC = 'aani_admin_read_audit_page';
@@ -149,22 +158,60 @@ export function consoleListReports(
   );
 }
 
-export function consoleResolveReport(params: {
-  kind: 'post' | 'story';
-  reportId: string;
-  decision: 'resolved' | 'rejected';
-  note: string;
-}) {
-  return callConsoleRpc(
-    CONSOLE_RESOLVE_REPORT_RPC,
-    {
-      p_kind: params.kind,
-      p_report_id: params.reportId,
-      p_decision: params.decision,
-      p_note: params.note,
-    },
-    (data) => (isRecord(data) && data.ok === true ? data : null),
+export function consoleReportDetails(
+  source: AdminReportSource,
+  reportId: string,
+): Promise<AdminRpcResult<AdminReportDetails>> {
+  return callConsoleRpc(CONSOLE_REPORT_DETAILS_RPC, { p_source: source, p_report_id: reportId }, (data) =>
+    isRecord(data) && isRecord(data.report) && Array.isArray(data.allowed_actions) && Array.isArray(data.history)
+      ? (data as unknown as AdminReportDetails)
+      : null,
   );
+}
+
+/**
+ * قرار البلاغ: الخادم وحده ينفّذه ويعيد النتيجة.
+ *
+ * الفشل الخادمي يُعاد كما هو (ok=false + السبب)، ولا يُدّعى نجاح محلي.
+ */
+export async function consoleDecideReport(params: {
+  source: AdminReportSource;
+  reportId: string;
+  action: AdminReportDecision;
+  reason: string;
+  durationHours?: number | null;
+}): Promise<AdminRpcResult<AdminReportDecisionResult>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_DECIDE_REPORT_RPC, {
+      p_source: params.source,
+      p_report_id: params.reportId,
+      p_action: params.action,
+      p_reason: params.reason,
+      p_duration_hours: params.durationHours ?? null,
+    });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    if (!isRecord(data)) return { ok: false, error: 'نتيجة خادم غير صالحة؛ رُفضت العملية.' };
+    if (data.ok !== true) {
+      return {
+        ok: false,
+        error: typeof data.error === 'string' ? data.error : 'رُفض القرار على الخادم.',
+        code: typeof data.code === 'string' ? data.code : undefined,
+      };
+    }
+    return {
+      ok: true,
+      data: {
+        ok: true,
+        source: data.source as AdminReportSource,
+        action: data.action as AdminReportDecision,
+        suspended: data.suspended === true,
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
 }
 
 export function consoleReviewQueue(search: string, limit: number, offset: number): Promise<AdminRpcResult<AdminReviewQueuePage>> {

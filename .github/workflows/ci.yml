@@ -1983,15 +1983,19 @@ jobs:
       - name: Apply the admin console migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261129155915_aani_admin_console.sql
 
+      - name: Apply the reports stage 2 migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271220000000_aani_admin_reports_stage2.sql
+
       - name: Run the admin console tests (counts, users, appeals, reports, audit)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_console.test.sql
 
       # إعادة التطبيق على قاعدة تحمل بيانات: كل العبارات idempotent.
-      - name: Re-apply all three migrations over existing data (idempotency)
+      - name: Re-apply all four migrations over existing data (idempotency)
         run: |
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261129155915_aani_admin_console.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271220000000_aani_admin_reports_stage2.sql
 
       - name: Re-run the admin console tests after the second apply
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_console.test.sql
@@ -2617,3 +2621,69 @@ jobs:
 
       - name: Assert the guard, the refusals and the existing rows
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_messaging.test.sql
+
+
+
+  # بلاغات المرحلة الثانية (20271220000000): يُبنى مخطط لوحة الإدارة المصغّر
+  # (مع أعمدة المنشورات والقصص الإنتاجية وجدول بلاغات الحسابات)، ثم تُطبَّق
+  # ترحيلات الأدوار والإجراءات واللوحة، ثم ترحيل البلاغات **مرتين** (إعادة
+  # التطبيق)، ثم يُشغَّل الاختبار: العقد والصلاحيات، والمصادر الثلاثة
+  # الموحّدة، وهوية الهدف (مسجّل/صاحب المحتوى/غير متاح)، والتفاصيل
+  # والمعاينات، ورفض غير المخوّل، والقرارات الثلاثة، ومنع التكرار، والتدقيق.
+  aani-admin-reports-stage2-sql:
+    name: Admin reports stage 2 SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_admin_reports_stage2_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_admin_reports_stage2_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_admin_reports_stage2_schema.sql
+
+      - name: Apply the admin RBAC migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+
+      - name: Apply the admin actions migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      - name: Apply the admin console migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261129155915_aani_admin_console.sql
+
+      - name: Apply the reports stage 2 migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271220000000_aani_admin_reports_stage2.sql
+
+      - name: Re-apply the reports stage 2 migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271220000000_aani_admin_reports_stage2.sql
+
+      - name: Assert the unified list, the target identity, the details and the decisions
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_reports_stage2.test.sql

@@ -241,6 +241,7 @@ const fakeClient = {
           offset: 0,
           state: 'pending',
           rows: [{
+            source: 'reports',
             kind: 'post',
             id: REPORT_ID,
             reason: 'محتوى مخالف',
@@ -249,23 +250,105 @@ const fakeClient = {
             created_at: '2026-12-01T10:00:00.000Z',
             resolved_at: reportState.status === 'pending' ? null : '2026-12-02T10:00:00.000Z',
             resolution: reportState.status === 'pending' ? null : reportState.status,
+            resolution_note: '',
             reporter_username: 'user1',
             reporter_full_name: 'المستخدم الأول',
             reporter_avatar_url: null,
             target_user_id: 'a0000000-0000-4000-8000-000000000002',
+            target_source: 'reported',
+            target_available: true,
             target_username: 'user2',
             target_full_name: 'المستخدم الثاني',
+            target_avatar_url: null,
             target_excerpt: 'نص المنشور المبلّغ عنه',
+            target_content_id: '90000000-0000-4000-8000-000000000001',
+            content_available: true,
           }],
         },
         error: null,
       };
     }
 
-    if (name === 'aani_admin_resolve_report') {
-      const decision = String(query.p_decision ?? 'resolved');
-      reportState.status = decision === 'rejected' ? 'rejected' : 'resolved';
-      return { data: { ok: true, decision }, error: null };
+    if (name === 'aani_admin_report_details') {
+      const pending = reportState.status === 'pending';
+      return {
+        data: {
+          source: 'reports',
+          kind: 'post',
+          report: {
+            id: REPORT_ID,
+            source: 'reports',
+            kind: 'post',
+            reason: 'محتوى مخالف',
+            details: 'تفاصيل البلاغ للاختبار',
+            status: reportState.status,
+            created_at: '2026-12-01T10:00:00.000Z',
+            resolved_at: pending ? null : '2026-12-02T10:00:00.000Z',
+            resolution: pending ? null : reportState.status,
+            resolution_note: '',
+          },
+          reporter: {
+            id: 'a0000000-0000-4000-8000-000000000001',
+            username: 'user1',
+            full_name: 'المستخدم الأول',
+            avatar_url: null,
+            available: true,
+            href: '/profile/a0000000-0000-4000-8000-000000000001',
+          },
+          target: {
+            id: 'a0000000-0000-4000-8000-000000000002',
+            username: 'user2',
+            full_name: 'المستخدم الثاني',
+            avatar_url: null,
+            available: true,
+            source: 'reported',
+            preview: { available: true, type: 'account', username: 'user2' },
+            href: '/profile/a0000000-0000-4000-8000-000000000002',
+          },
+          content: {
+            id: '90000000-0000-4000-8000-000000000001',
+            available: true,
+            excerpt: 'نص المنشور المبلّغ عنه',
+            preview: {
+              available: true,
+              type: 'post',
+              content: 'نص المنشور المبلّغ عنه',
+              media_url: null,
+              media_count: 0,
+              destination: 'feed',
+              visibility: 'public',
+              created_at: '2026-12-01T09:00:00.000Z',
+            },
+          },
+          allowed_actions: ['delete_content', 'suspend_account', 'reject'],
+          history: pending
+            ? []
+            : [{
+              action: 'decide_report',
+              decision: 'reject',
+              result: 'ok',
+              reason: 'مخالفة قواعد النشر',
+              outcome_at: '2026-12-02T10:00:00.000Z',
+              admin_username: 'admin',
+              admin_full_name: 'مشرف',
+            }],
+        },
+        error: null,
+      };
+    }
+
+    if (name === 'aani_admin_decide_report') {
+      const decision = String(query.p_action ?? 'reject');
+      reportState.status = decision === 'reject' ? 'rejected' : 'resolved';
+      return {
+        data: {
+          ok: true,
+          source: String(query.p_source ?? 'reports'),
+          action: decision,
+          suspended: decision === 'suspend_account',
+        },
+        error: null,
+      };
     }
 
     if (name === 'aani_admin_list_appeal_threads') {

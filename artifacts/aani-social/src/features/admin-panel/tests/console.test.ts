@@ -20,21 +20,24 @@ import {
   CONSOLE_APPEAL_THREADS_RPC,
   CONSOLE_AUDIT_PAGE_RPC,
   CONSOLE_COUNTS_RPC,
+  CONSOLE_DECIDE_REPORT_RPC,
   CONSOLE_LIST_REPORTS_RPC,
   CONSOLE_LIST_USERS_RPC,
   CONSOLE_MESSAGE_REVIEW_ATTEMPT_RPC,
   CONSOLE_PROMOTION_LOG_RPC,
-  CONSOLE_RESOLVE_REPORT_RPC,
+  CONSOLE_REPORT_DETAILS_RPC,
   CONSOLE_REVIEW_QUEUE_RPC,
   CONSOLE_SYSTEM_HEALTH_RPC,
   consoleAdminAccounts,
   consoleAppealReply,
   consoleAuditPage,
   consoleCounts,
+  consoleDecideReport,
   consoleListReports,
   consoleListUsers,
   consoleMessageReviewAttempt,
   consolePromotionLog,
+  consoleReportDetails,
   consoleReviewQueue,
   consoleSystemHealth,
   consoleUserDetails,
@@ -85,7 +88,9 @@ import {
   pageCount,
   pageOffset,
   promotionStateLabel,
+  reportDecisionLabel,
   reportKindLabel,
+  reportSourceLabel,
   reportStateLabel,
 } from '../console/format';
 import {
@@ -207,6 +212,14 @@ test('المسمّيات العربية للحالات والنطاقات', () =
   assert.equal(promotionStateLabel('removed'), 'ملغى');
   assert.equal(reportKindLabel('story'), 'قصة');
   assert.equal(reportKindLabel('post'), 'منشور');
+  assert.equal(reportKindLabel('reel'), 'ريل');
+  assert.equal(reportKindLabel('account'), 'حساب');
+  assert.equal(reportSourceLabel('reports'), 'بلاغ منشور');
+  assert.equal(reportSourceLabel('story_reports'), 'بلاغ قصة');
+  assert.equal(reportSourceLabel('user_reports'), 'بلاغ حساب');
+  assert.equal(reportDecisionLabel('delete_content'), 'حذف المحتوى الهدف');
+  assert.equal(reportDecisionLabel('suspend_account'), 'تعطيل الحساب الهدف');
+  assert.equal(reportDecisionLabel('reject'), 'رفض البلاغ');
   assert.equal(reportStateLabel('pending'), 'قيد المراجعة');
   assert.equal(auditResultLabel('ok'), 'منفّذ');
   assert.equal(auditResultLabel('error'), 'مرفوض');
@@ -398,24 +411,90 @@ test('البلاغات: البحث يُرسل خادمياً في الحالتي
   reset();
 });
 
-test('حسم البلاغ يرسل النوع والقرار والملاحظة', async () => {
+test('قرار البلاغ يرسل المصدر والفعل والسبب والمدة', async () => {
   let received: Record<string, unknown> | null = null;
   setAdminPanelSupabaseClient(
     makeClient(async (name, params) => {
-      assert.equal(name, CONSOLE_RESOLVE_REPORT_RPC);
+      assert.equal(name, CONSOLE_DECIDE_REPORT_RPC);
       received = params as Record<string, unknown>;
-      return { data: { ok: true, kind: 'post', decision: 'resolved' }, error: null };
+      return {
+        data: { ok: true, source: 'user_reports', action: 'suspend_account', suspended: true },
+        error: null,
+      };
     }),
   );
-  const { consoleResolveReport } = await import('../services/console');
-  const result = await consoleResolveReport({
-    kind: 'post',
+  const result = await consoleDecideReport({
+    source: 'user_reports',
     reportId: 'r-1',
-    decision: 'resolved',
-    note: 'مخالف',
+    action: 'suspend_account',
+    reason: 'إساءة',
+    durationHours: 168,
   });
   assert.equal(result.ok, true);
-  assert.deepEqual(received, { p_kind: 'post', p_report_id: 'r-1', p_decision: 'resolved', p_note: 'مخالف' });
+  assert.deepEqual(received, {
+    p_source: 'user_reports',
+    p_report_id: 'r-1',
+    p_action: 'suspend_account',
+    p_reason: 'إساءة',
+    p_duration_hours: 168,
+  });
+  reset();
+});
+
+test('رفض الخادم للقرار يظهر كما هو ولا يُدّعى نجاح', async () => {
+  setAdminPanelSupabaseClient(
+    makeClient(async (name) => {
+      assert.equal(name, CONSOLE_DECIDE_REPORT_RPC);
+      return {
+        data: { ok: false, code: 'target_mismatch', error: 'الهدف المسجّل يخالف صاحب المحتوى' },
+        error: null,
+      };
+    }),
+  );
+  const result = await consoleDecideReport({
+    source: 'reports',
+    reportId: 'r-2',
+    action: 'delete_content',
+    reason: 'مخالف',
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.code, 'target_mismatch');
+    assert.match(result.error, /يخالف صاحب المحتوى/);
+  }
+  reset();
+});
+
+test('تفاصيل البلاغ: تُقرأ من المصدر نفسه وتُرفض النتيجة غير الصالحة', async () => {
+  const seen: Array<Record<string, unknown>> = [];
+  setAdminPanelSupabaseClient(
+    makeClient(async (name, params) => {
+      assert.equal(name, CONSOLE_REPORT_DETAILS_RPC);
+      seen.push(params as Record<string, unknown>);
+      return {
+        data: {
+          source: 'story_reports',
+          kind: 'story',
+          report: { id: 'r-3', reason: 'قصة مخالفة', details: '', status: 'pending' },
+          reporter: { id: null, username: 'u1', full_name: null, avatar_url: null, available: true, href: null },
+          target: { id: null, username: null, full_name: null, avatar_url: null, available: false, source: 'mismatch', preview: null, href: null },
+          content: { id: null, available: false, excerpt: null, preview: { available: false, reason: 'خارج الجمهور' } },
+          allowed_actions: ['delete_content', 'suspend_account', 'reject'],
+          history: [],
+        },
+        error: null,
+      };
+    }),
+  );
+  const result = await consoleReportDetails('story_reports', 'r-3');
+  assert.equal(result.ok, true);
+  assert.deepEqual(seen[0], { p_source: 'story_reports', p_report_id: 'r-3' });
+
+  setAdminPanelSupabaseClient(
+    makeClient(async () => ({ data: { source: 'reports' }, error: null })),
+  );
+  const broken = await consoleReportDetails('reports', 'r-4');
+  assert.equal(broken.ok, false);
   reset();
 });
 
