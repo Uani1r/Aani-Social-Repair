@@ -2498,3 +2498,63 @@ jobs:
 
       - name: Assert submission, attachments, refusals and privileged reads
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_appeal_delivery.test.sql
+
+
+
+  # قائمة منشورات لوحة الإدارة (20271218000000) — قسم المحتوى كان يعرض الحسابات
+  # ويطلب معرّف المنشور (UUID) يدوياً، فلا يُختار المنشور ولا تظهر بياناته.
+  # يُبنى مخطط مصغّر (أدوار + auth.uid + auth.users + profiles + posts + جدول
+  # التوصية القائم + دالة الصلاحية المساعدة)، ثم يُطبَّق الترحيل مرتين، ثم
+  # يُشغَّل الاختبار: العقد والصلاحيات (بلا جدول جديد وبلا قراءة مباشرة)،
+  # ومصفوفة الصلاحية admin.posts.recommend وحدها (وحساب عادي وصلاحية بادئة
+  # وبلا صلاحية تُرفض 42501)، والبحث في النص واسم المستخدم والاسم الكامل،
+  # والترصيف (الحد 1..50 والإزاحة ≥ 0 والمجموع ثابت)، وحالة التوصية الفعّالة
+  # وحدها بحقولها والمنتهية والمزالة بلا توصية.
+  aani-admin-posts-list-sql:
+    name: Admin posts list SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_admin_posts_list_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_admin_posts_list_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_admin_posts_list_schema.sql
+
+      - name: Apply the admin posts list migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271218000000_aani_admin_posts_list.sql
+
+      - name: Re-apply the admin posts list migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271218000000_aani_admin_posts_list.sql
+
+      - name: Assert the contract, privileges, search, paging and recommendations
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_posts_list.test.sql
