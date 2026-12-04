@@ -891,13 +891,13 @@ test('متغيرات مناطق الأمان على :root وببديل env() ف�
   );
   assert.equal(
     (css.match(/var\(--aani-admin-safe-top, env\(safe-area-inset-top, 0px\)\)/g) ?? []).length,
-    3,
-    'اللوحة والورقة والنافذة',
+    4,
+    'اللوحة والورقة والنافذة وعارض صورة المرفق',
   );
   assert.equal(
     (css.match(/var\(--aani-admin-safe-bottom, env\(safe-area-inset-bottom, 0px\)\)/g) ?? []).length,
-    3,
-    'اللوحة والورقة وجسم النافذة',
+    4,
+    'اللوحة والورقة وجسم النافذة وعارض صورة المرفق',
   );
 
   // حساب الورقة: الحد الأعلى من dvh، والمسافة السفلية من المنطقة الآمنة.
