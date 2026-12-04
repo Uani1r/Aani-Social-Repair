@@ -1,0 +1,77 @@
+/**
+ * مفتاح الظهور في «الأشخاص القريبون» — الدائرة داخل الكبسولة دائماً.
+ *
+ * آلية واحدة: الكبسولة 44×24 بلا حد وبـpadding 2، والدائرة 20×20 موضوعة مطلقاً
+ * (left 2 / left 22) بدل translate/transform، فلا تتعارض مع كلاسات Radix
+ * الافتراضية ولا تخرج عن الحدود في ON أو OFF. اختبار ثابت على CSS والمكوّن
+ * يكفي هنا: لا متصفح في اختبارات الوحدة.
+ */
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+function read(relative: string): string {
+  return readFileSync(join(here, relative), 'utf8');
+}
+
+test('الكبسولة 44×24 والدائرة 20 تبقى داخل الحدود في ON وOFF', () => {
+  const css = read('../index.css');
+  const start = css.indexOf('.nearby-users-switch {');
+  const end = css.indexOf('/* ===== منطقة العرض في الرأس', start);
+  assert.equal(start > 0 && end > start, true);
+  const block = css.slice(start, end);
+
+  assert.equal(block.includes('width: 44px;'), true);
+  assert.equal(block.includes('height: 24px;'), true);
+  assert.equal(block.includes('padding: 2px;'), true);
+  assert.equal(block.includes('border: 0;'), true);
+  assert.equal(block.includes('box-sizing: border-box;'), true);
+  assert.equal(block.includes('overflow: hidden;'), true);
+
+  assert.equal(block.includes('width: 20px;'), true);
+  assert.equal(block.includes('height: 20px;'), true);
+  assert.equal(block.includes('left: 2px;'), true);
+  assert.equal(block.includes('left: 22px;'), true);
+
+  // لا transform/translate يحرّك الدائرة: الآلية الوحيدة هي left.
+  assert.equal(/transform:\s*translate/.test(block), false);
+  assert.equal(/translate:\s*translate/.test(block), false);
+
+  // الحدود: 2 + 20 + 20 + 2 = 44 (لا خروج في الحالتين).
+  assert.equal(2 + 20 + 20 + 2, 44);
+  assert.equal(22 + 20 <= 44 - 2, true);
+});
+
+test('المكوّن يعتمد الآلية الواحدة: بلا كلاسات حجم أو ترجمة على مفتاح الظهور', () => {
+  const sheet = read('../components/NearbyUsersSheet.tsx');
+  const switchTagStart = sheet.indexOf('<Switch');
+  assert.equal(switchTagStart > 0, true);
+  const switchTag = sheet.slice(switchTagStart, sheet.indexOf('/>', switchTagStart));
+
+  assert.equal(switchTag.includes('className="nearby-users-switch"'), true);
+  assert.equal(switchTag.includes('dir="ltr"'), true);
+  assert.equal(switchTag.includes('h-6'), false);
+  assert.equal(switchTag.includes('w-11'), false);
+  assert.equal(switchTag.includes('translate-x'), false);
+  assert.equal(switchTag.includes('p-0.5'), false);
+});
+
+test('طلب الموقع لا يُطلق من useEffect: الطلب مرتبط بضغطة زر', () => {
+  const sheet = read('../components/NearbyUsersSheet.tsx');
+
+  // لا استدعاء تلقائي لطلب الموقع من أي useEffect: الطلب من onClick وحده.
+  assert.equal(sheet.includes("setLocationStatus('requesting')"), true);
+  assert.equal(sheet.includes('LOCATION_REQUEST_LABEL'), true);
+  assert.equal(sheet.includes('runNearbyLocationRequest'), true);
+
+  const effectCalls = sheet.match(/useEffect\(\(\) => \{[\s\S]*?\}, \[/g) ?? [];
+  for (const effect of effectCalls) {
+    assert.equal(effect.includes('handleRequestLocation()'), false);
+    assert.equal(effect.includes('requestCurrentLocation('), false);
+  }
+});

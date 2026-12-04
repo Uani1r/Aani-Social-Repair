@@ -15,6 +15,13 @@ import { registerRealtimeReconnect } from '@/lib/realtimeReconnect';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { displayName, type Profile } from '@/lib/types';
 import {
+  LOCATION_GENERIC_MESSAGE,
+  LOCATION_REQUEST_LABEL,
+  LOCATION_RETRY_LABEL,
+  initialLocationPhase,
+  runNearbyLocationRequest,
+} from '@/lib/nearbyLocationFlow';
+import {
   readCachedRegion,
   writeCachedRegion,
   type NearbyLocationStatus,
@@ -90,6 +97,10 @@ export default function NearbyUsersSheet({
 
   // ---------- حالة تحديد الموقع ----------
   const [locationStatus, setLocationStatus] = useState<NearbyLocationStatus>('idle');
+  // رسالة عربية واحدة لسبب الفشل (رفض/تعذر GPS/مهلة/فشل الحفظ).
+  const [locationError, setLocationError] = useState('');
+  // اختيار المنطقة يدوياً بدل انتظار الموقع.
+  const [manualMode, setManualMode] = useState(false);
   const [coords, setCoords] = useState<NearbyCoords | null>(null);
   const [region, setRegion] = useState<NearbyRegion | null>(null);
   // المنطقة المطبقة فعلياً في الجلب (قد تختلف عن region المعروضة أثناء التنقل اليدوي)
@@ -230,8 +241,10 @@ export default function NearbyUsersSheet({
       const { data: saved, error: savedError } = await getMyLocation();
       if (!active) return;
       if (savedError || !saved) {
-        // (3) لا موقع محفوظ → طلب إذن النظام
-        setLocationStatus('requesting');
+        // (3) لا موقع محفوظ: لا حالة انتظار وهمية. يبقى الطلب مربوطاً بضغطة
+        // المستخدم على «السماح بتحديد موقعي»، فلا يُطلب الإذن من useEffect.
+        setLocationStatus(initialLocationPhase(null) === 'saved' ? 'located' : 'idle');
+        setLocationError('');
         return;
       }
 
@@ -275,25 +288,38 @@ export default function NearbyUsersSheet({
     };
   }, [open, currentUserId, refresh, loadGovernorates]);
 
-  // ---------- طلب الإذن وتحديد الموقع ----------
+  // ---------- طلب الإذن وتحديد الموقع (من ضغطة المستخدم فقط) ----------
   const handleRequestLocation = useCallback(async () => {
     if (locationLockRef.current || !supabaseConfigured) return;
     locationLockRef.current = true;
+    setManualMode(false);
+    setLocationError('');
     setLocationStatus('requesting');
 
     try {
-      const position = await requestCurrentLocation();
+      // طلب فعلي مرتبط بالضغطة، ثم حفظ الإحداثيات — لا تُعتبر محددة قبل
+      // نجاح الحفظ، ولا يُكتب في الكاش موقع لم يُحفظ.
+      const outcome = await runNearbyLocationRequest({
+        request: requestCurrentLocation,
+        save: async (position) =>
+          saveMyLocation({
+            latitude: position.latitude,
+            longitude: position.longitude,
+            accuracy: position.accuracy,
+          }),
+      });
+
+      if (outcome.status !== 'located') {
+        setLocationStatus(outcome.status);
+        setLocationError(outcome.message);
+        return;
+      }
+
+      const position = outcome.coords;
       setCoords(position);
       setLocationStatus('locating');
 
-      // حفظ الموقع في المصدر المستقل
-      await saveMyLocation({
-        latitude: position.latitude,
-        longitude: position.longitude,
-        accuracy: position.accuracy,
-      });
-
-      // تحديد المنطقة الإدارية
+      // تحديد المنطقة الإدارية من الإحداثيات المحفوظة
       const { data: division, error: divError } = await resolveAdminDivision(position.latitude, position.longitude);
       if (divError || !division) {
         const emptyRegion: NearbyRegion = { governorate: null, district: null, subDistrict: null };
@@ -312,37 +338,40 @@ export default function NearbyUsersSheet({
       cityRef.current = division;
       setLocationStatus('located');
       writeCachedRegion(currentUserId, { ...division, ...position });
-      await saveMyLocation({
-        latitude: position.latitude,
-        longitude: position.longitude,
-        accuracy: position.accuracy,
-        governorateId: division.governorate?.id ?? null,
-        districtId: division.district?.id ?? null,
-        subDistrictId: division.subDistrict?.id ?? null,
-      });
+      // تحديث المنطقة على الموقع المحفوظ (فشله لا يلغي نجاح حفظ الإحداثيات).
+      try {
+        await saveMyLocation({
+          latitude: position.latitude,
+          longitude: position.longitude,
+          accuracy: position.accuracy,
+          governorateId: division.governorate?.id ?? null,
+          districtId: division.district?.id ?? null,
+          subDistrictId: division.subDistrict?.id ?? null,
+        });
+      } catch (error) {
+        console.warn('[nearby] تعذر تحديث المنطقة على الموقع المحفوظ:', error);
+      }
       void refresh();
       void loadGovernorates();
     } catch (error) {
-      if (!supabaseConfigured) return;
-      const message = error instanceof Error ? error.message : 'تعذر تحديد الموقع.';
-      if (message.includes('رفض') || message.includes('Permission denied')) {
-        setLocationStatus('denied');
-      } else {
-        setLocationStatus('failed');
-        // لا يمسح الموقع المحفوظ عند فشل مؤقت
-        setPeopleState((previous) =>
-          previous.status === 'ready' ? previous : { status: 'error', people: [], errorText: message },
-        );
-      }
+      console.error('[nearby] تعذر تحديد الموقع:', error);
+      setLocationStatus('failed');
+      setLocationError(LOCATION_GENERIC_MESSAGE);
     } finally {
       locationLockRef.current = false;
     }
   }, [supabaseConfigured, currentUserId, loadGovernorates, refresh]);
 
   const handleRetryLocation = useCallback(() => {
-    setLocationStatus('idle');
+    setLocationError('');
     void handleRequestLocation();
   }, [handleRequestLocation]);
+
+  const handleManualRegion = useCallback(() => {
+    setManualMode(true);
+    setLocationError('');
+    void loadGovernorates();
+  }, [loadGovernorates]);
 
   // ---------- التنقل بين المستويات الإدارية ----------
   const handleSelectGovernorate = useCallback((gov: AdminDivision) => {
@@ -563,7 +592,7 @@ export default function NearbyUsersSheet({
           <span className="nearby-users-toggle-label">الظهور</span>
           <Switch
             dir="ltr"
-            className="nearby-users-switch relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors"
+            className="nearby-users-switch"
             checked={nearbyVisible}
             disabled={togglingVisible || !supabaseConfigured}
             onCheckedChange={(value) => void handleToggleNearbyVisible(value)}
@@ -637,7 +666,7 @@ export default function NearbyUsersSheet({
 
         <button
           type="button"
-          onClick={() => setLocationStatus('idle')}
+          onClick={handleManualRegion}
           className="nearby-users-region-manual"
           aria-label="تحديد المنطقة يدوياً"
         >
@@ -683,25 +712,62 @@ export default function NearbyUsersSheet({
       )}
 
       <div className="nearby-users-list">
-        {/* حالات تحديد الموقع */}
-        {locationStatus === 'denied' && (
-          <div className="nearby-users-note">
-            <MapPin size={26} />
-            <p>تم رفض إذن الوصول إلى الموقع. يمكنك تحديد المنطقة يدوياً للاستمرار.</p>
-          </div>
-        )}
-        {locationStatus === 'failed' && !hasPeopleRef.current && (
-          <div className="nearby-users-note">
-            <RefreshCw size={26} />
-            <p onClick={handleRetryLocation} className="nearby-users-retry" role="button" tabIndex={0}>
-              تعذر تحديد الموقع. حاول مرة أخرى
-            </p>
-          </div>
-        )}
+        {/* حالات تحديد الموقع: طلب صريح بضغطة، بلا انتظار وهمي */}
         {isLocatingOrRequesting && !hasPeopleRef.current && (
           <div className="nearby-users-note">
             <RefreshCw size={26} />
             <p>{locationStatus === 'requesting' ? 'جاري طلب إذن الموقع…' : 'جاري تحديد الموقع…'}</p>
+          </div>
+        )}
+
+        {!isLocatingOrRequesting
+          && !manualMode
+          && (locationStatus === 'idle' || locationStatus === 'denied' || locationStatus === 'failed') && (
+          <div className="nearby-users-note">
+            <MapPin size={26} />
+            <p role={locationStatus === 'idle' ? undefined : 'alert'}>
+              {locationError || 'لرؤية من حولك، اسمح بالوصول إلى موقعك.'}
+            </p>
+            <button
+              type="button"
+              className="nearby-users-retry"
+              disabled={!supabaseConfigured}
+              onClick={() => {
+                if (locationStatus === 'idle') void handleRequestLocation();
+                else handleRetryLocation();
+              }}
+            >
+              {locationStatus === 'idle' ? LOCATION_REQUEST_LABEL : LOCATION_RETRY_LABEL}
+            </button>
+            <button
+              type="button"
+              className="nearby-users-retry"
+              onClick={handleManualRegion}
+            >
+              تحديد المنطقة يدوياً
+            </button>
+          </div>
+        )}
+
+        {manualMode && (
+          <div className="nearby-users-note">
+            <p>اختر محافظتك لعرض الأشخاص القريبين.</p>
+            {governorates.length > 0 ? (
+              <div className="nearby-users-level-options">
+                {governorates.map((gov) => (
+                  <button
+                    key={gov.id}
+                    type="button"
+                    onClick={() => handleSelectGovernorate(gov)}
+                    className="nearby-users-level-option"
+                  >
+                    {gov.nameAr}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p>جارٍ تحميل المحافظات…</p>
+            )}
           </div>
         )}
 

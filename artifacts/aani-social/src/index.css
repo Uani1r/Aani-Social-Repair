@@ -8497,21 +8497,25 @@ select,
   }
 }
 
-/* ===== مفتاح الظهور: قياسات ثابتة لا تعتمد على أي قاعدة أخرى =====
-   44×24 مع box-sizing: border-box وpadding 2px، ودائرة 20×20 تتحرك 20px
-   عند الإيقاف و0 عند التفعيل — فتبقى داخل الحدود في الحالتين:
-   2 + 20 + 20 + 2 = 44. */
+/* ===== مفتاح الظهور: آلية واحدة لتحريك الدائرة — موضع مطلق، بلا transform =====
+   الكبسولة 44×24 مع box-sizing: border-box وpadding 2px وبلا حد، والدائرة 20×20
+   موضوعة مطلقاً: left 2px عند الإيقاف وleft 22px عند التفعيل، فتبقى داخل الحدود
+   في الحالتين: 2 + 20 + 20 + 2 = 44. لا translate ولا transform إطلاقاً، فلا
+   تعارض مع كلاسات Radix الافتراضية، وoverflow: hidden يمنع أي خروج. */
 .nearby-users-switch {
   position: relative;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
+  justify-content: flex-start;
   width: 44px;
   height: 24px;
   padding: 2px;
+  margin: 0;
   box-sizing: border-box;
   border: 0;
   border-radius: 999px;
+  overflow: hidden;
   cursor: pointer;
   transition: background-color 180ms ease;
 }
@@ -8529,33 +8533,38 @@ select,
   opacity: 0.5;
 }
 
-/* الدائرة: 20×20، بيضاء بظل وانتقال سلس.
-   translate: none يلغي أي utility ترجمة قادمة من المكوّن (translate-x-4)
-   حتى لا يُضاف إزاحة مضاعفة فوق transform، فتبقى الدائرة داخل الحدود. */
+/* الدائرة: 20×20، بيضاء بظل وانتقال على left فقط (الآلية الوحيدة).
+   translate: none وtransform: none يلغيان أي utility ترجمة من المكوّن، فلا إزاحة
+   مضاعفة، ويبقى الموضع من هذه القاعدة وحدها. */
 .nearby-users-switch > span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
   display: block;
   width: 20px;
   height: 20px;
+  margin: 0;
   flex: 0 0 20px;
   border-radius: 50%;
   background-color: #ffffff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
-  transition: transform 180ms ease;
+  transition: left 180ms ease;
   translate: none;
-  transform: translateX(0);
+  transform: none;
 }
 
-/* عند التفعيل (dir="ltr"): المؤشر ينتقل إلى أقصى اليمين — جهة التشغيل الصحيحة.
-   يبقى داخل حدود الزر ولا يتخطّاها ولا يلمس كلمة «الظهور». */
+/* عند التفعيل (dir="ltr"): الدائرة إلى أقصى اليمين داخل الكبسولة. */
 .nearby-users-switch[data-state="checked"] > span {
+  left: 22px;
   translate: none;
-  transform: translateX(20px);
+  transform: none;
 }
 
-/* عند الإيقاف: المؤشر يعود إلى أقصى اليسار — الجهة المقابلة للتشغيل. */
+/* عند الإيقاف: الدائرة إلى أقصى اليسار داخل الكبسولة. */
 .nearby-users-switch[data-state="unchecked"] > span {
+  left: 2px;
   translate: none;
-  transform: translateX(0);
+  transform: none;
 }
 
 /* ===== منطقة العرض في الرأس (بدلاً من المدينة السابقة) ===== */
