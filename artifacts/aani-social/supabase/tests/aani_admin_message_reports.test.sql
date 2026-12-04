@@ -720,4 +720,23 @@ begin
 end
 $$;
 
+-- الجدولة إن كان pg_cron متاحاً: وظيفة واحدة فقط، وكل 10 دقائق، والشرط
+-- الزمني (ساعة كاملة بعد الحسم) داخل الدالة نفسها لا في الجدولة.
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    if (select count(*) from cron.job where jobname = 'aani-message-report-content-purge') <> 1 then
+      raise exception 'ASSERT: exactly one message report purge job may exist';
+    end if;
+    if not exists (
+      select 1 from cron.job
+      where jobname = 'aani-message-report-content-purge'
+        and schedule = '*/10 * * * *'
+    ) then
+      raise exception 'ASSERT: the purge must run every 10 minutes';
+    end if;
+  end if;
+end
+$$;
+
 \echo 'aani_admin_message_reports: all assertions passed'

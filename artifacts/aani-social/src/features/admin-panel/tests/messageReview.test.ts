@@ -212,3 +212,50 @@ test('لا طعن ولا معرّفات طرفين في مسار الفتح، و
   assert.equal(openCall.includes('p_user_b'), false);
   assert.equal(sectionSource.includes('appeal'), false);
 });
+
+
+test('الجدولة كل 10 دقائق، وظيفة واحدة، والحذف يبقى بعد ساعة كاملة من الحسم', () => {
+  const migration = readFileSync(
+    join(
+      here,
+      '../../../../supabase/migrations/20271227000000_aani_admin_message_reports.sql',
+    ),
+    'utf8',
+  );
+
+  // كل 10 دقائق (لا كل ساعة)، وإعادة التطبيق تُزيل الوظيفة بالاسم قبل إنشائها.
+  assert.equal(migration.includes("'*/10 * * * *'"), true);
+  assert.equal(migration.includes("'15 * * * *'"), false);
+  assert.equal(migration.includes('perform cron.unschedule(job.jobid)'), true);
+  assert.equal(migration.includes("exactly one message report purge job may exist"), true);
+
+  // شرط الساعة الكاملة داخل دالة الحذف نفسه، ولا حذف قبل الحسم.
+  assert.equal(migration.includes("resolved_at <= now() - interval '1 hour'"), true);
+
+  const purge = migration.slice(migration.indexOf('function public.aani_admin_message_report_purge'));
+  assert.equal(purge.includes("status in ('resolved', 'rejected')"), true);
+  assert.equal(purge.includes("message_content = '', content_purged_at = now()"), true);
+  assert.equal(purge.includes('delete from public.messages'), false);
+  assert.equal(purge.includes('delete from public.aani_admin_message_review_log'), false);
+});
+
+test('نصوص الخصوصية والشروط: بلاغ فقط، بلا فتح عبر الطعن، وعربية وإنجليزية', () => {
+  const legal = readFileSync(join(here, '../../../pages/legal.tsx'), 'utf8');
+
+  // لا ادعاء أن الطعن يتيح مراجعة الرسائل: لا ربط خادمي بين الطعن والبلاغ.
+  assert.equal(legal.includes('أو طعن مرتبط بقرار'), false);
+  assert.equal(legal.includes('an appeal is linked to a decision'), false);
+
+  // العربية باقية، والإنجليزية مكتملة للسياسة والشروط.
+  assert.equal(legal.includes('عند وصول بلاغ رسمي عن رسالة'), true);
+  assert.equal(legal.includes('ولا يفتح الطعن وحده أي رسالة'), true);
+  assert.equal(legal.includes('When an official report about a message is received'), true);
+  assert.equal(legal.includes('an appeal on its own never opens any message'), true);
+  assert.equal(legal.includes('By using Aani, you agree to respect the rights of others'), true);
+  assert.equal(legal.includes('You are responsible for the content you post'), true);
+  assert.equal(legal.includes('LEGAL_NOTE_EN'), true);
+
+  // صفحة قانونية واحدة فقط، ولا صفحة مكررة.
+  assert.equal((legal.match(/export function LegalPage/g) ?? []).length, 1);
+  assert.equal(legal.includes('LEGAL_DOCUMENTS'), true);
+});

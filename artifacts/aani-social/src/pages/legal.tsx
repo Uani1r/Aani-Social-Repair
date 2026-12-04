@@ -21,10 +21,10 @@ export const LEGAL_DOCUMENTS: Record<
     paragraphs: [
       'يستخدم التطبيق بيانات الحساب والملف الشخصي والمحتوى الذي تنشئه لتقديم ميزات آني الاجتماعية، مثل المنشورات والرسائل والإشعارات. تُحفظ بيانات التطبيق المرتبطة بالحساب في خدماته السحابية، بينما قد تبقى بعض تفضيلات الاستخدام على جهازك.',
       'لا تشارك كلمة مرورك مع الآخرين، وتجنّب نشر معلومات شخصية لا ترغب في إتاحتها. استخدم أدوات الخصوصية والإبلاغ داخل التطبيق عند الحاجة.',
-      'الرسائل الخاصة بين المستخدمين ليست متاحة للمراجعة البشرية العادية أو للتصفح العام، ولا توجد قائمة محادثات خاصة يفتحها المشرفون. عند وصول بلاغ رسمي عن رسالة، أو طعن مرتبط بقرار اتُّخذ بسبب ذلك البلاغ، قد يراجع فريق الأمان الرسالة المبلّغ عنها والسياق المحدود المرتبط بها (رسائل قريبة من الرسالة المبلّغ عنها من المحادثة نفسها) للتحقق من انتهاكات السلامة وحماية المستخدمين، ويُسجَّل سبب كل مراجعة ووقتها ونتيجتها في سجل تدقيق إداري.',
+      'الرسائل الخاصة بين المستخدمين ليست متاحة للمراجعة البشرية العادية أو للتصفح العام، ولا توجد قائمة محادثات خاصة يفتحها المشرفون، ولا يفتح الطعن وحده أي رسالة. عند وصول بلاغ رسمي عن رسالة، قد يراجع فريق الأمان الرسالة المبلّغ عنها والسياق المحدود المرتبط بها (رسائل قريبة من الرسالة المبلّغ عنها من المحادثة نفسها) للتحقق من انتهاكات السلامة وحماية المستخدمين، ويُسجَّل سبب كل مراجعة ووقتها ونتيجتها في سجل تدقيق إداري.',
     ],
     english: [
-      'Private messages between users are not available for routine human review or public browsing, and administrators have no general chat list to open private conversations. When an official report about a message is received, or an appeal is linked to a decision made because of that report, the security team may review the reported message and the limited surrounding context from the same conversation (messages close to the reported one) to verify safety violations and protect users, and each review records its reason, time and outcome in an administrative audit log.',
+      'Private messages between users are not available for routine human review or public browsing, administrators have no general chat list to open private conversations, and an appeal on its own never opens any message. When an official report about a message is received, the security team may review the reported message and the limited surrounding context from the same conversation (messages close to the reported one) to verify safety violations and protect users, and each review records its reason, time and outcome in an administrative audit log.',
     ],
   },
   terms: {
@@ -33,12 +33,18 @@ export const LEGAL_DOCUMENTS: Record<
       'باستخدام آني، توافق على احترام حقوق الآخرين وعدم نشر محتوى غير قانوني أو مضلل أو مسيء، وعدم محاولة تعطيل الخدمة أو الوصول غير المصرح به إلى الحسابات والبيانات.',
       'أنت مسؤول عن المحتوى الذي تنشره وعن حماية بيانات الدخول إلى حسابك. قد تتغير الميزات أو تتوقف مؤقتاً لأعمال الصيانة أو لأسباب أمنية.',
     ],
-    english: [],
+    english: [
+      'By using Aani, you agree to respect the rights of others, not to post unlawful, misleading or abusive content, and not to attempt to disrupt the service or gain unauthorised access to accounts and data.',
+      'You are responsible for the content you post and for protecting your account credentials. Features may change or pause temporarily for maintenance or security reasons.',
+    ],
   },
 };
 
 export const LEGAL_NOTE =
   'هذه معلومات عامة داخل التطبيق وليست استشارة قانونية. راجع الشروط المحدثة عند نشرها رسمياً.';
+
+export const LEGAL_NOTE_EN =
+  'This is general information inside the app, not legal advice. Check the updated terms when they are officially published.';
 
 /** يقرأ نوع المستند من المسار: /terms أو /privacy، وإلا null. */
 export function readLegalDocumentFromPath(pathname: string | null | undefined): LegalDocumentKind | null {
@@ -63,6 +69,7 @@ export function LegalPage({ kind, onBack }: { kind: LegalDocumentKind; onBack: (
             {document.english.map((paragraph, index) => (
               <p key={index} style={styles.englishParagraph}>{paragraph}</p>
             ))}
+            <p style={styles.englishNote}>{LEGAL_NOTE_EN}</p>
           </div>
         ) : null}
         <p style={styles.note}>{LEGAL_NOTE}</p>
@@ -118,6 +125,13 @@ const styles: Record<string, CSSProperties> = {
     fontSize: '14px',
     lineHeight: 1.9,
     color: '#3b4a44',
+    fontFamily: "'Alexandria', sans-serif",
+  },
+  englishNote: {
+    margin: '4px 0 0',
+    fontSize: '12px',
+    lineHeight: 1.8,
+    color: '#65716c',
     fontFamily: "'Alexandria', sans-serif",
   },
   note: {

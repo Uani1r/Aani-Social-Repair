@@ -16,7 +16,8 @@
 --      من قاعدة البيانات، ثم تسجيل الوصول قبل إعادة أي محتوى.
 --   5. aani_admin_message_review_fetch(grant_id): سياق محدود (25 رسالة).
 --   6. aani_admin_message_report_purge(): حذف نسخة message_content بعد
---      ساعة من الحسم فقط (لا يحذف البلاغ ولا التدقيق ولا الرسالة الأصلية).
+--      ساعة كاملة من الحسم فقط (لا يحذف البلاغ ولا التدقيق ولا الرسالة
+--      الأصلية)، ويُجدول عبر pg_cron كل 10 دقائق عند توفره (وظيفة واحدة).
 -- =====================================================================
 
 begin;
@@ -637,19 +638,40 @@ begin
 end
 $$;
 
--- مجدول موثوق إن كان pg_cron متاحاً؛ وإلا تبقى دالة الحذف للجدولة الخارجية
--- (Edge Function أو مشغّل مجدول) بلا أثر آخر.
+-- مجدول موثوق إن كان pg_cron متاحاً: كل 10 دقائق، والشرط نفسه (لا حذف إلا
+-- بعد ساعة كاملة من الحسم) داخل الدالة. إعادة التطبيق آمنة: تُزال أي وظيفة
+-- بالاسم نفسه أولاً ثم تُنشأ واحدة فقط، فلا وظائف cron مكررة.
 do $$
 begin
   if exists (select 1 from pg_extension where extname = 'pg_cron') then
     if exists (select 1 from cron.job where jobname = 'aani-message-report-content-purge') then
-      perform cron.unschedule('aani-message-report-content-purge');
+      perform cron.unschedule(job.jobid)
+      from cron.job job
+      where job.jobname = 'aani-message-report-content-purge';
     end if;
     perform cron.schedule(
       'aani-message-report-content-purge',
-      '15 * * * *',
+      '*/10 * * * *',
       $cron$select public.aani_admin_message_report_purge(500)$cron$
     );
+  end if;
+end
+$$;
+
+-- إعادة التطبيق لا تُكرر الوظيفة: وظيفة واحدة فقط بالاسم نفسه، وكل 10 دقائق.
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    if (select count(*) from cron.job where jobname = 'aani-message-report-content-purge') <> 1 then
+      raise exception 'ASSERT: exactly one message report purge job may exist';
+    end if;
+    if not exists (
+      select 1 from cron.job
+      where jobname = 'aani-message-report-content-purge'
+        and schedule = '*/10 * * * *'
+    ) then
+      raise exception 'ASSERT: the message report purge must run every 10 minutes';
+    end if;
   end if;
 end
 $$;
