@@ -298,6 +298,11 @@ export interface AdminReportDetails {
   };
   allowed_actions: AdminReportDecision[];
   history: AdminReportHistoryEntry[];
+  /**
+   * هدف التعليق (إن أتاحه الخادم لاحقاً): معرّف التعليق ومنشوره.
+   * لا يُرسله الخادم اليوم لأن `comment_reports` ليست في القائمة الموحّدة.
+   */
+  comment?: { id: string; post_id: string | null } | null;
 }
 
 export interface AdminReviewCandidate {

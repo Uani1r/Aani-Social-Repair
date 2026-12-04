@@ -38,6 +38,13 @@ import {
 } from '../../console/format';
 import { consoleDecideReport, consoleListReports, consoleReportDetails } from '../../services/console';
 import {
+  REPORT_TARGET_UNAVAILABLE,
+  canOpenReportTarget,
+  openReportTarget,
+  reportTargetActionLabel,
+  reportTargetItem,
+} from '../../console/reportTarget';
+import {
   ConsoleAvatar,
   ConsoleButton,
   ConsoleModal,
@@ -185,6 +192,10 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
   const target = details?.target ?? null;
   const reporter = details?.reporter ?? null;
   const canSuspend = details?.allowed_actions.includes('suspend_account') ?? false;
+  // العنصر الأصلي الذي يتعلّق به البلاغ: يُفتح بزر واحد، ولا يُفتح حين يكون
+  // محذوفاً أو غير موثوق أو خارج الجمهور (الخادم يستنتج الحالة).
+  const targetItem = selected ? reportTargetItem(details, selected) : null;
+  const canOpen = canOpenReportTarget(targetItem);
 
   return (
     <div className="aani-console-section">
@@ -356,6 +367,29 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
                 />
               )}
             </DetailGroup>
+
+            {/* زر «عرض العنصر المبلّغ عنه»: يفتح العنصر الأصلي نفسه داخل التطبيق
+                (منشور/ريل/ستوري/ملف شخصي/تعليق) بحسب نوعه، عبر حدث واحد يستمع
+                إليه الشل. العنصر المحذوف/غير الموثوق لا يُفتح، وتعذّر العرض لا
+                يمنع مراجعة البلاغ ولا قراره. */}
+            <div className="aani-console-decision" data-testid="report-open-target-block">
+              <ConsoleButton
+                block
+                variant="secondary"
+                testId="report-open-target"
+                disabled={!canOpen}
+                onClick={() => {
+                  if (!openReportTarget(targetItem)) return;
+                  setSelected(null);
+                  setDetails(null);
+                }}
+              >
+                {reportTargetActionLabel(targetItem)}
+              </ConsoleButton>
+              {!canOpen ? (
+                <Notice tone="strong">{targetItem?.unavailableReason ?? REPORT_TARGET_UNAVAILABLE}</Notice>
+              ) : null}
+            </div>
 
             <DetailGroup title="سجل القرارات">
               {details && details.history.length > 0 ? (

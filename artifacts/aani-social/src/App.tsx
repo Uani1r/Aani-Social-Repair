@@ -26,6 +26,7 @@ import ReelsPage from '@/pages/ReelsPage';
 import SearchPage from '@/pages/SearchPage';
 import AdminSandbox from '@/pages/AdminSandbox';
 import AdminPanel from '@/features/admin-panel/components/AdminPanel';
+import ReportTargetOpener from '@/features/admin-panel/components/console/ReportTargetOpener';
 import SuspensionScreen from '@/features/admin-panel/components/SuspensionScreen';
 import { useMySuspension } from '@/features/admin-panel/hooks/useMySuspension';
 import { resolveSuspensionGate } from '@/features/admin-panel/services/suspensionGate';
@@ -393,6 +394,9 @@ function App() {
               />
             }
           >
+            {/* فتح العنصر المبلّغ عنه من لوحة الإدارة: مستمع واحد يُوجّه الأنواع
+                إلى المسارات القائمة (منشور/ريل/قصة/حساب/تعليق)، ولا يمنح صلاحية. */}
+            <ReportTargetOpener onOpenComments={openComments} onOpenStory={openNotificationStory} />
             <Switch>
               {/* تركيب عادي لكل مسار: الصفحة تُفك عند مغادرتها وتُركّب عند العودة.
                   أُعيد هذا السلوك بعد أن كان Keep-Alive يُخفي الصفحات ويُوقف
