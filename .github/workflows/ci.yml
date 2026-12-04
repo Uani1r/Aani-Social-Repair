@@ -118,6 +118,11 @@ jobs:
       - name: Unit tests @workspace/api-server (retired push webhooks)
         run: pnpm --filter @workspace/api-server exec tsx --test ./src/routes/pushNotifications.test.ts
 
+      # حالة شريك المحادثة: قرار الواجهة بين صندوق الكتابة ولافتة «هذا الحساب
+      # معطّل» — Boolean فقط، وfail-open عند فشل الطلب (الخادم يرفض الإرسال).
+      - name: Unit tests @workspace/aani-social (conversation partner suspension)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/messagesPartnerSuspension.test.ts
+
       - name: Typecheck @workspace/api-server
         run: pnpm --filter @workspace/api-server run typecheck
 
@@ -2561,3 +2566,225 @@ jobs:
 
       - name: Assert the contract, privileges, search, paging and recommendations
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_posts_list.test.sql
+
+
+
+  # منع مراسلة الحساب المعطّل (20271219000000): يُبنى مخطط مصغّر (أدوار +
+  # auth.uid + profiles + جدول التعطيل القائم + messages)، ثم يُطبَّق الترحيل
+  # مرتين (إعادة التطبيق)، ثم يُشغَّل الاختبار: العقد والحارس، ومُراسلة حسابين
+  # نشطين، ورفض المُرسل والمستلم المعطّلين 42501 بلا صف جديد، وبقاء الصفوف
+  # القائمة، وعودة الإرسال بعد انتهاء مدة التعطيل.
+  aani-suspended-messaging-sql:
+    name: Suspended messaging guard SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_suspended_messaging_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_suspended_messaging_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_suspended_messaging_schema.sql
+
+      - name: Apply the suspended messaging guard migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271219000000_aani_suspended_messaging_guard.sql
+
+      - name: Re-apply the suspended messaging guard migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271219000000_aani_suspended_messaging_guard.sql
+
+      - name: Assert the guard, the refusals and the existing rows
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_messaging.test.sql
+
+
+  # إخفاء محتوى الحساب المعطّل (20271220000000): يُبنى مخطط مصغّر فيه RLS حقيقي
+  # وسياسة قراءة متساهلة على posts/stories (لتُثبت أن الحارس التقييدي وحده هو
+  # من يُسقط المحتوى)، ثم يُطبَّق ترحيل المرحلة الأولى (20271219000000) لأنه
+  # يعرّف aani_account_is_hidden، ثم الترحيل الجديد مرتين (إعادة التطبيق)، ثم
+  # اختبار المحتوى ثم اختبار المراسلة في القاعدة نفسها: الحساب النشط لا يفقد
+  # شيئاً، ومحتوى المعطّل (منشور/ريل/قصة/رابط مباشر/بحث) لا يُقرأ، ويعود بعد
+  # انتهاء التعطيل أو رفعه، ولا يتراجع حارس المراسلة.
+  aani-suspended-content-sql:
+    name: Suspended content visibility SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_suspended_content_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_suspended_content_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema (content and messaging)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_suspended_content_schema.sql
+
+      - name: Apply the suspended messaging guard migration (dependency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271219000000_aani_suspended_messaging_guard.sql
+
+      - name: Apply the suspended content visibility migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271220000000_aani_suspended_content_visibility.sql
+
+      - name: Re-apply the suspended content visibility migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271220000000_aani_suspended_content_visibility.sql
+
+      - name: Assert the content guard, the hidden rows and the restored rows
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_content.test.sql
+
+      - name: Assert the messaging guard still holds (same database)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_messaging.test.sql
+
+
+  # وسائط وتعليقات وشريك الحساب المعطّل (20271221000000، 20271222000000،
+  # 20271223000000): يُبنى مخطط مصغّر (أدوار + auth.uid + profiles + تعطيل +
+  # messages + posts + stories + comments + قرار وسائط ثابت يسجّل نداءاته)، ثم
+  # تُطبَّق الترحيلات بالترتيب: 20271219000000 (مساعد التعطيل)، 20271215000000
+  # (بوابة الوسائط)، 20271220000000 (حارس المحتوى)، ثم ترحيلات هذه المرحلة
+  # مرتين (إعادة التطبيق). ثم تُشغَّل الاختبارات: الوسائط (صاحب معطّل، قارئ
+  # معطّل، بلا جلسة، مسار بلا صاحب، انتهاء/رفع/عودة)، والتعليقات وإغلاق anon،
+  # وشريك المحادثة، ثم حارس المحتوى والمراسلة (لا تراجع).
+  aani-suspended-media-comments-sql:
+    name: Suspended media, comments and partner SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_suspended_media_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_suspended_media_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema (media, content, comments, messages)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_suspended_media_schema.sql
+
+      - name: Apply the suspension helper (stage 1 dependency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271219000000_aani_suspended_messaging_guard.sql
+
+      - name: Apply the media read gate (dependency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271215000000_aani_media_read_gate_restore.sql
+
+      - name: Apply the suspended content guard (dependency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271220000000_aani_suspended_content_visibility.sql
+
+      - name: Apply the suspended media migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271221000000_aani_suspended_media_visibility.sql
+
+      - name: Apply the suspended comments and anonymous closure migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271222000000_aani_suspended_comments_and_anon.sql
+
+      - name: Apply the conversation partner suspension migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271223000000_aani_conversation_partner_suspended.sql
+
+      - name: Apply the suspended profile visibility migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271224000000_aani_suspended_profile_visibility.sql
+
+      - name: Re-apply the suspended media migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271221000000_aani_suspended_media_visibility.sql
+
+      - name: Re-apply the suspended comments migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271222000000_aani_suspended_comments_and_anon.sql
+
+      - name: Re-apply the conversation partner migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271223000000_aani_conversation_partner_suspended.sql
+
+      - name: Re-apply the suspended profile migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271224000000_aani_suspended_profile_visibility.sql
+
+      - name: Assert the media gate, the refusals and the restorations
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_media.test.sql
+
+      - name: Assert the storage reads, the guards and the restorations
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_storage.test.sql
+
+      - name: Assert the comments guard and the anonymous closure
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_comments.test.sql
+
+      - name: Assert the conversation partner suspension scope
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_partner.test.sql
+
+      - name: Assert the suspended profile visibility (same database)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_profile.test.sql
+
+      - name: Assert the content guard still holds (same database)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_content.test.sql
+
+      - name: Assert the messaging guard still holds (same database)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_suspended_messaging.test.sql

@@ -24,6 +24,7 @@ import { SignedImage, SignedVideo } from '@/components/SignedMedia';
 import UserIdentity from '@/components/UserIdentity';
 import { MessagesSkeleton, ListSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
+import ConversationComposerGate from '@/components/messages/ConversationComposerGate';
 import { storageBucket, supabase, supabaseConfigured } from '@/lib/supabase';
 import {
   clearLegacyMutedIds,
@@ -5391,6 +5392,7 @@ export default function MessagesPage({
                     : 'تم رفض طلب المراسلة؛ لا يمكنك إرسال رسائل في هذه المحادثة.'}</p>
                 </div>
               ) : selectedConversation ? (
+                <ConversationComposerGate partnerId={selectedConversation.profile.id}>
                 <form
                 ref={messageComposerRef}
                 className={`messages-composer${replyMessage || editingMessage ? ' has-reply' : ''}${emojiPickerOpen ? ' is-emoji-panel-open' : ''}${voiceRecordingStatus !== 'idle' ? ' is-recording' : ''}`}
@@ -5595,6 +5597,7 @@ export default function MessagesPage({
                   />
                 )}
                 </form>
+                </ConversationComposerGate>
               ) : null}
             </>
           )}
