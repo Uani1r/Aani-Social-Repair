@@ -192,6 +192,9 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
   const target = details?.target ?? null;
   const reporter = details?.reporter ?? null;
   const canSuspend = details?.allowed_actions.includes('suspend_account') ?? false;
+  // القرارات كما يعيدها الخادم: بلاغ التعليق بلا قرارات في هذه الشاشة اليوم،
+  // فلا تُعرض له أزرار قرار وهمية (نظام القرارات لم يتغيّر).
+  const canDecide = (details?.allowed_actions.length ?? 0) > 0;
   // العنصر الأصلي الذي يتعلّق به البلاغ: يُفتح بزر واحد، ولا يُفتح حين يكون
   // محذوفاً أو غير موثوق أو خارج الجمهور (الخادم يستنتج الحالة).
   const targetItem = selected ? reportTargetItem(details, selected) : null;
@@ -422,7 +425,7 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
               />
             </DetailGroup>
 
-            {selected.status === 'pending' ? (
+            {selected.status === 'pending' && canDecide ? (
               <Field label="سبب القرار (إلزامي، يُحفظ في التدقيق)">
                 <ConsoleTextarea
                   value={note}
@@ -433,7 +436,9 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
               </Field>
             ) : (
               <Notice>
-                البلاغ محسوم: لا قرار ثانٍ. القرار يُنفَّذ من الخادم مرة واحدة فقط للبلاغ المعلّق.
+                {selected.status === 'pending'
+                  ? 'قرارات بلاغات التعليقات غير مدعومة في هذه الشاشة بعد: يبقى البلاغ معلّقاً ولا يتغيّر أي قرار ولا أي حساب.'
+                  : 'البلاغ محسوم: لا قرار ثانٍ. القرار يُنفَّذ من الخادم مرة واحدة فقط للبلاغ المعلّق.'}
               </Notice>
             )}
 
@@ -443,7 +448,7 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
                 والمعاينة والسبب، فلا يُتخذ قرار قبل قراءة البلاغ. وكل قرار يُنفَّذ
                 ويُسجَّل في الخادم وحده (حذف المحتوى الهدف، تعطيل الحساب الهدف،
                 أو رفض بلا أثر)، ولا ينتقل البلاغ إلى «محسوم» قبل رد الخادم. */}
-            {selected.status === 'pending' ? (
+            {selected.status === 'pending' && canDecide ? (
               <div className="aani-console-decision" data-testid="report-decision-actions">
                 <ConsoleButton
                   block

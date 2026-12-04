@@ -2857,3 +2857,71 @@ jobs:
 
       - name: Assert the unified list, the target identity, the details and the decisions
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_reports_stage2.test.sql
+
+
+
+  # بلاغات التعليقات (20271226000000): يُبنى مخطط لوحة الإدارة + التعليقات
+  # وبلاغاتها وقراءتها، ثم ترحيلات اللوحة والبلاغات، ثم الترحيل الجديد مرتين
+  # (إعادة التطبيق)، ثم يُشغَّل الاختبار: القائمة والمصدر والنوع، وصحة
+  # postId/commentId، والتعارض والمفقود، ومعاينة القراءة، وعدم تغيير القرارات
+  # أو التدقيق، وبقاء قرار بلاغ المنشور يعمل.
+  aani-admin-comment-reports-sql:
+    name: Admin comment reports SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_admin_comment_reports_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_admin_comment_reports_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema (admin console + comments)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_admin_comment_reports_schema.sql
+
+      - name: Apply the admin RBAC migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+
+      - name: Apply the admin actions migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      - name: Apply the admin console migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261129155915_aani_admin_console.sql
+
+      - name: Apply the reports stage 2 migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271225000000_aani_admin_reports_stage2.sql
+
+      - name: Apply the comment reports migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271226000000_aani_admin_comment_reports.sql
+
+      - name: Re-apply the comment reports migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271226000000_aani_admin_comment_reports.sql
+
+      - name: Assert the comment list, the ids, the previews and the unchanged decisions
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_comment_reports.test.sql

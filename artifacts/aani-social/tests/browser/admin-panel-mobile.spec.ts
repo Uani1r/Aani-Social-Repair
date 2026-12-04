@@ -909,6 +909,9 @@ test.describe('عرض العنصر المبلّغ عنه 390×844', () => {
     await openReportDetails(page, 'comment');
     const button = page.locator(TARGET_BUTTON);
     await expect(button).toHaveText('عرض التعليق');
+    // بلاغ التعليق في القائمة مصدره comment_reports، وقراراته لم تتغيّر: لا أزرار.
+    await expect(page.locator(REPORT_ACTIONS)).toHaveCount(0);
+    await expect(page.locator(TARGET_MODAL)).toContainText('قرارات بلاغات التعليقات غير مدعومة');
     await button.click();
     const opens = await openedTargets(page);
     expect(opens[0]).toMatchObject({ kind: 'comment', id: TARGET_COMMENT_ID, postId: TARGET_POST_ID, commentId: TARGET_COMMENT_ID });

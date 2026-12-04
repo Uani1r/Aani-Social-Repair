@@ -82,10 +82,11 @@ export function reportTargetItem(
   const preview = details?.content?.preview ?? null;
 
   if (source === 'comment_reports') {
-    // تعليق: يحتاج المنشور والتعليق معاً، ويُفتح على التعليق المحدد لا صفحة المنشور.
-    const postId = nonEmpty(details?.comment?.post_id ?? null);
-    const commentId = nonEmpty(details?.comment?.id ?? null);
-    const available = Boolean(postId && commentId);
+    // تعليق: يحتاج المنشور والتعليق معاً (من الخادم: details.comment، أو صفّه)،
+    // ويُفتح على التعليق المحدد لا صفحة المنشور.
+    const postId = nonEmpty(details?.comment?.post_id ?? row?.target_post_id ?? null);
+    const commentId = nonEmpty(details?.comment?.id ?? row?.target_comment_id ?? null);
+    const available = Boolean(postId && commentId) && contentAvailable;
     return {
       kind: 'comment',
       labelKind: 'comment',
@@ -94,7 +95,9 @@ export function reportTargetItem(
       commentId,
       ownerId: accountId,
       available,
-      unavailableReason: available ? null : REPORT_TARGET_UNAVAILABLE,
+      unavailableReason: available
+        ? null
+        : (preview?.reason ?? REPORT_TARGET_UNAVAILABLE),
     };
   }
 

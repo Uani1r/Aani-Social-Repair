@@ -264,8 +264,8 @@ const fakeClient = {
           offset: 0,
           state: 'pending',
           rows: [{
-            source: 'reports',
-            kind: 'post',
+            source: reportTargetMode === 'comment' ? 'comment_reports' : 'reports',
+            kind: reportTargetMode === 'comment' ? 'comment' : 'post',
             id: REPORT_ID,
             reason: 'محتوى مخالف',
             details: 'تفاصيل البلاغ للاختبار',
@@ -283,9 +283,17 @@ const fakeClient = {
             target_username: 'user2',
             target_full_name: 'المستخدم الثاني',
             target_avatar_url: null,
-            target_excerpt: 'نص المنشور المبلّغ عنه',
-            target_content_id: '90000000-0000-4000-8000-000000000001',
+            target_excerpt: reportTargetMode === 'comment' ? null : 'نص المنشور المبلّغ عنه',
+            target_content_id: reportTargetMode === 'comment'
+              ? 'c0000000-0000-4000-8000-000000000001'
+              : '90000000-0000-4000-8000-000000000001',
             content_available: true,
+            target_comment_id: reportTargetMode === 'comment'
+              ? 'c0000000-0000-4000-8000-000000000001'
+              : null,
+            target_post_id: reportTargetMode === 'comment'
+              ? '90000000-0000-4000-8000-000000000001'
+              : null,
           }],
         },
         error: null,
@@ -311,11 +319,19 @@ const fakeClient = {
           : isAccount
             ? 'user_reports'
             : 'reports';
-      const kind = isAccount ? 'account' : isStory ? 'story' : isReel ? 'reel' : 'post';
+      const kind = isAccount ? 'account' : isStory ? 'story' : isComment ? 'comment' : isReel ? 'reel' : 'post';
 
       const preview = isAccount || isDeleted
         ? null
-        : isStory
+        : isComment
+          ? {
+            available: true,
+            type: 'comment',
+            content: 'تعليق مبلّغ عنه',
+            post_id: postId,
+            created_at: '2026-12-01T09:30:00.000Z',
+          }
+          : isStory
           ? {
             available: reportTargetMode !== 'story-hidden',
             type: 'story',
@@ -382,14 +398,16 @@ const fakeClient = {
             href: '/profile/a0000000-0000-4000-8000-000000000002',
           },
           content: {
-            id: isAccount || isDeleted ? null : isStory ? storyId : postId,
+            id: isAccount || isDeleted ? null : isStory ? storyId : isComment ? commentId : postId,
             available: !isAccount && !isDeleted,
             excerpt: isAccount || isDeleted || isStory || isComment ? null : 'نص المنشور المبلّغ عنه',
             preview,
           },
           allowed_actions: isAccount
             ? ['suspend_account', 'reject']
-            : ['delete_content', 'suspend_account', 'reject'],
+            : isComment
+              ? []
+              : ['delete_content', 'suspend_account', 'reject'],
           history: pending
             ? []
             : [{
