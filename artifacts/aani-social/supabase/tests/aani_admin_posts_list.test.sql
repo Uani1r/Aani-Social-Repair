@@ -70,8 +70,8 @@ begin
   -- PUBLIC لا يبقى على الدالة (grantee = 0 في aclitem).
   if exists (
     select 1
-    from pg_proc as proc
-    cross join lateral aclexplode(proc.proacl) as acl
+    from pg_proc as proc,
+         lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) as acl
     where proc.oid = to_regprocedure('public.aani_admin_list_posts(text, integer, integer)')
       and acl.grantee = 0
       and acl.privilege_type = 'EXECUTE'
