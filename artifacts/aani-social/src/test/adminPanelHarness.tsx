@@ -125,6 +125,9 @@ interface HarnessRpcParams {
   p_offset?: number;
   p_filter?: string;
   p_sort?: string;
+  p_decision?: string;
+  p_note?: string;
+  p_body?: string;
 }
 
 const fakeClient = {
