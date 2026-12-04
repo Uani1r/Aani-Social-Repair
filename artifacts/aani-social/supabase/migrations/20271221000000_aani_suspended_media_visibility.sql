@@ -93,6 +93,55 @@ grant execute on function public.aani_can_read_media_object_gated(text)
   to authenticated;
 
 -- ---------------------------------------------------------------------
+-- 2) مسار التخزين المباشر: سياسة القراءة تمرّ على البوابة نفسها
+--    (يُتخطّى إن لم يوجد storage.objects — قاعدة CI بلا storage)
+--    نفس الأسماء التي تعرّفها 20271210000000: التطبيق هنا يجعل التغطية
+--    الفعلية قائمة حتى لو لم يُطبَّق ذلك الترحيل المراجَع بعد.
+-- ---------------------------------------------------------------------
+do $$
+begin
+  if to_regclass('storage.objects') is null then
+    raise notice 'storage.objects غائب — مسار ImageKit وحده مُغطّى في هذه القاعدة';
+    return;
+  end if;
+
+  if to_regclass('storage.buckets') is not null then
+    update storage.buckets set public = false where id = 'aani-media';
+  end if;
+
+  execute 'drop policy if exists "Aani media is readable by signed-in users" on storage.objects';
+  execute $policy$
+    create policy "Aani media is readable by signed-in users" on storage.objects
+      for select to authenticated
+      using (
+        bucket_id = 'aani-media'
+        and public.aani_can_read_media_object_gated(name)
+      )
+  $policy$;
+
+  execute 'drop policy if exists aani_media_objects_read_guard on storage.objects';
+  execute $policy$
+    create policy aani_media_objects_read_guard on storage.objects
+      as restrictive for select to authenticated
+      using (
+        bucket_id <> 'aani-media'
+        or public.aani_can_read_media_object_gated(name)
+      )
+  $policy$;
+
+  execute 'drop policy if exists aani_media_suspended_block on storage.objects';
+  execute $policy$
+    create policy aani_media_suspended_block on storage.objects
+      as restrictive for select to authenticated
+      using (
+        bucket_id <> 'aani-media'
+        or not public.aani_current_account_suspended()
+      )
+  $policy$;
+end
+$$;
+
+-- ---------------------------------------------------------------------
 -- 2) تحقق داخلي: العقد والترتيب والصلاحيات، والدالة الأصلية لم تُمسّ
 -- ---------------------------------------------------------------------
 do $$
@@ -179,6 +228,49 @@ begin
   end if;
   if v_original like '%aani_can_read_media_object_gated%' then
     raise exception 'ASSERT: the original media decision must not call the gate';
+  end if;
+end
+$$;
+
+-- ---------------------------------------------------------------------
+-- 3) تحقق مسار التخزين (إن وُجد): السياسات تستدعي البوابة، والبقّة خاصة
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_policy record;
+begin
+  if to_regclass('storage.objects') is null then
+    raise notice 'storage.objects غائب — لا سياسات تخزين للتحقق منها';
+    return;
+  end if;
+
+  if to_regclass('storage.buckets') is not null
+     and exists (select 1 from storage.buckets where id = 'aani-media')
+     and (select bucket.public from storage.buckets as bucket where bucket.id = 'aani-media') then
+    raise exception 'ASSERT: bucket aani-media must be private (public URLs bypass RLS)';
+  end if;
+
+  select permissive, cmd, coalesce(qual, '') as qual
+    into v_policy
+  from pg_policies
+  where schemaname = 'storage'
+    and tablename = 'objects'
+    and policyname = 'Aani media is readable by signed-in users';
+
+  if v_policy.permissive is distinct from 'PERMISSIVE'
+     or v_policy.cmd is distinct from 'SELECT'
+     or coalesce(v_policy.qual, '') not ilike '%aani_can_read_media_object_gated%' then
+    raise exception 'ASSERT: the storage read policy must call the media gate';
+  end if;
+
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'storage' and tablename = 'objects'
+      and policyname in ('aani_media_objects_read_guard', 'aani_media_suspended_block')
+      and permissive = 'RESTRICTIVE' and cmd = 'SELECT'
+      and coalesce(qual, '') not ilike '%aani_can_read_media_object_gated%'
+  ) then
+    raise exception 'ASSERT: the storage restrictive guards must call the media gate';
   end if;
 end
 $$;
