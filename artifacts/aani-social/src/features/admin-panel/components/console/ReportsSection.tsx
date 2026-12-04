@@ -199,22 +199,6 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
         open={selected !== null}
         title={selected ? `بلاغ ${reportKindLabel(selected.kind)}` : 'بلاغ'}
         onClose={() => setSelected(null)}
-        actions={
-          selected && selected.status === 'pending' ? (
-            <>
-              <ConsoleButton disabled={action.busy || !canReview} onClick={() => void decide('resolved')}>
-                قبول البلاغ وحسمه
-              </ConsoleButton>
-              <ConsoleButton
-                variant="secondary"
-                disabled={action.busy || !canReview}
-                onClick={() => void decide('rejected')}
-              >
-                رفض البلاغ
-              </ConsoleButton>
-            </>
-          ) : null
-        }
       >
         {selected ? (
           <>
@@ -265,7 +249,7 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
             </DetailGroup>
 
             {selected.status === 'pending' ? (
-              <Field label="سبب القرار (يُحفظ مع البلاغ)">
+              <Field label="سبب القرار (إلزامي، يُحفظ مع البلاغ)">
                 <ConsoleTextarea
                   value={note}
                   onChange={setNote}
@@ -280,6 +264,32 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
             )}
 
             {action.message ? <ResultLine>{action.message}</ResultLine> : null}
+
+            {/* أزرار القرار **أسفل النافذة** لا أعلاها: بعد التفاصيل والأطراف
+                والسبب، فلا يُتخذ قرار قبل قراءة البلاغ. ويبقى القرار عبر
+                `aani_admin_resolve_report` وحدها (خادمياً)، ولا ينتقل البلاغ إلى
+                «محسوم» في الواجهة قبل رد الخادم. */}
+            {selected.status === 'pending' ? (
+              <div className="aani-console-decision" data-testid="report-decision-actions">
+                <ConsoleButton
+                  block
+                  testId="report-accept"
+                  disabled={action.busy || !canReview || note.trim().length === 0}
+                  onClick={() => void decide('resolved')}
+                >
+                  قبول البلاغ وحسمه
+                </ConsoleButton>
+                <ConsoleButton
+                  block
+                  variant="secondary"
+                  testId="report-reject"
+                  disabled={action.busy || !canReview || note.trim().length === 0}
+                  onClick={() => void decide('rejected')}
+                >
+                  رفض البلاغ
+                </ConsoleButton>
+              </div>
+            ) : null}
 
             <Notice>
               لا يُحذف المحتوى تلقائياً من هذه الشاشة: القرار يُحسم ويُسجّل، وأي إجراء على المحتوى
