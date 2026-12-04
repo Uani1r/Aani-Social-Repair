@@ -45,6 +45,20 @@ const accountsMode = params.get('dataset') === 'accounts';
 const appealsMode = params.get('dataset') === 'appeals';
 /** `?verify-fail=1` يجعل الخادم يرفض التوثيق، لاختبار عرض الخطأ في النافذة. */
 const failVerify = params.get('verify-fail') === '1';
+/** `?attachments=multi` يجعل للطعن مرفقين (صورة ومستند PDF). */
+const multiAttachments = params.get('attachments') === 'multi';
+/** `?signed=fail` يفشل إنشاء الرابط الموقّع، و`?signed=slow` يجعله بطيئاً. */
+const signedMode = params.get('signed');
+/**
+ * مسارات المرفقات التي طُلب لها رابط موقّع (لا الرابط نفسه): يتحقق الاختبار
+ * أن العرض يمرّ بـaccessSignedUrl للخادم لا برابط عام مُخترع.
+ */
+const signedPaths: string[] = [];
+(window as unknown as { __aaniSignedUrls?: string[] }).__aaniSignedUrls = signedPaths;
+
+/** صورة 1×1 بصيغة PNG كـdata URL: يُعرض المرفق بلا أي طلب شبكة. */
+const STUB_SIGNED_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 const APPEAL_ID = '70000000-0000-4000-8000-000000000001';
 /** طعن واحد قابل للحسم: القرار يغيّر ما تعيده المحادثة والقائمة بعده. */
@@ -131,6 +145,20 @@ interface HarnessRpcParams {
 }
 
 const fakeClient = {
+  // التخزين: رابط موقّع قصير الصلاحية يُنشأ كما في الإنتاج، ويسجّل المسار
+  // المطلوب وحده (لا الرابط) حتى يتحقق الاختبار من مسار العرض.
+  storage: {
+    from: () => ({
+      createSignedUrl: async (path: string) => {
+        signedPaths.push(path);
+        if (signedMode === 'slow') await new Promise((resolve) => setTimeout(resolve, 600));
+        if (signedMode === 'fail') {
+          return { data: null, error: { message: 'تعذّر إنشاء رابط العرض.' } };
+        }
+        return { data: { signedUrl: STUB_SIGNED_URL }, error: null };
+      },
+    }),
+  },
   rpc: async (name: string, rpcParams?: Record<string, unknown>) => {
     const query = (rpcParams ?? {}) as HarnessRpcParams;
     rpcCalls.push({ name, params: (rpcParams ?? {}) as Record<string, unknown> });
@@ -249,12 +277,18 @@ const fakeClient = {
     }
 
     if (name === 'aani_admin_appeal_attachments') {
+      const image = {
+        bucket: 'appeal-attachments',
+        path: 'a0000000-0000-4000-8000-000000000001/photo.png',
+        mime: 'image/png',
+      };
+      const document = {
+        bucket: 'appeal-attachments',
+        path: 'a0000000-0000-4000-8000-000000000001/report.pdf',
+        mime: 'application/pdf',
+      };
       return {
-        data: [{
-          bucket: 'appeal-attachments',
-          path: 'a0000000-0000-4000-8000-000000000001/photo.png',
-          mime: 'image/png',
-        }],
+        data: multiAttachments ? [image, document] : [image],
         error: null,
       };
     }

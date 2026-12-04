@@ -246,8 +246,9 @@ test('العميل لا يحدّد الطعن ولا نتيجته: النص وا
 test('لوحة الإدارة: سبب القرار إلزامي للرفض والمرفق يُعرض برابط موقّع', () => {
   assert.match(appeals, /decisionNote\.trim\(\)\.length === 0/);
   assert.match(appeals, /fetchAppealAttachments/);
-  assert.match(appeals, /openAttachment\(attachment\.path\)/);
-  assert.match(appeals, /appealAttachmentSignedUrl\(path\)/);
+  // المرفق كاملاً (لا مساره وحده): الصورة تُفتح داخل التطبيق والمستند بتبويب.
+  assert.match(appeals, /openAttachment\(attachment\)/);
+  assert.match(appeals, /appealAttachmentSignedUrl\(attachment\.path\)/);
   assert.match(appeals, /window\.open\(result\.url/);
 });
 

@@ -9,9 +9,14 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ImageIcon, RefreshCw, Send } from 'lucide-react';
+import { ChevronLeft, FileText, ImageIcon, RefreshCw, Send } from 'lucide-react';
 import type { AdminAppealAttachment } from '../../types';
 import type { AdminAppealConversation, AdminAppealThread, AdminAppealThreadPage } from '../../console/types';
+import {
+  appealAttachmentActionLabel,
+  appealAttachmentFileName,
+  isImageAppealAttachmentFile,
+} from '../../console/appealAttachmentDisplay';
 import {
   CONSOLE_PAGE_SIZE,
   appealStatusLabel,
@@ -24,6 +29,7 @@ import {
 import { consoleAppealConversation, consoleAppealReply, consoleAppealThreads } from '../../services/console';
 import { fetchAppealAttachments, reviewAppeal } from '../../services/rpc';
 import { appealAttachmentSignedUrl } from '../../services/appealAttachments';
+import AppealImageViewer from './AppealImageViewer';
 import {
   ConsoleAvatar,
   ConsoleButton,
@@ -56,11 +62,14 @@ export default function AppealsSection() {
   const [conversationError, setConversationError] = useState<string | null>(null);
   const [reply, setReply] = useState('');
   const [decisionNote, setDecisionNote] = useState('');
-  // مرفق الطعن (صورة واحدة في bucket خاص): يُقرأ عبر RPC ثم يُعرض برابط موقّع
-  // قصير الصلاحية — لا رابط عام ولا مجلد مستخدم آخر.
+  // مرفقات الطعن (قد تكون أكثر من واحد): تُقرأ عبر RPC للمسؤول المخوّل، وتُعرض
+  // برابط موقّع قصير الصلاحية — لا رابط عام ولا مجلد مستخدم آخر.
   const [attachments, setAttachments] = useState<AdminAppealAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const [attachmentBusy, setAttachmentBusy] = useState(false);
+  // مسار المرفق الذي يُجهَّز رابطه الآن (زرّه وحده معطّل، فلا نقر مزدوج).
+  const [attachmentBusyPath, setAttachmentBusyPath] = useState<string | null>(null);
+  // الصورة المفتوحة داخل التطبيق: رابط موقّع قصير لا يبقى بعد الإغلاق.
+  const [imageViewer, setImageViewer] = useState<{ path: string; url: string } | null>(null);
 
   const action = useServerAction();
 
@@ -114,15 +123,26 @@ export default function AppealsSection() {
     }
   }, []);
 
-  const openAttachment = useCallback(async (path: string) => {
-    setAttachmentBusy(true);
-    const result = await appealAttachmentSignedUrl(path);
-    setAttachmentBusy(false);
+  /**
+   * يفتح مرفق الطعن عبر رابط موقّع قصير الصلاحية (appealAttachmentSignedUrl):
+   *   * صورة ⇒ نافذة عرض كبيرة **داخل التطبيق** (لا تبويب جديد ولا رابط ظاهر).
+   *   * مستند (PDF/DOC/DOCX) ⇒ تبويب عرض بالرابط الموقّع نفسه، بلا عرضه في الصفحة.
+   * ومسار المرفق وحده يُمرَّر للدالة؛ لا يُبنى رابط عام ولا يُغيَّر أي مسار.
+   */
+  const openAttachment = useCallback(async (attachment: AdminAppealAttachment) => {
+    setAttachmentError(null);
+    setAttachmentBusyPath(attachment.path);
+    const result = await appealAttachmentSignedUrl(attachment.path);
+    setAttachmentBusyPath(null);
     if (!result.ok) {
       setAttachmentError(result.error);
       return;
     }
-    // رابط موقّع قصير الصلاحية: يُفتح مرة واحدة دون تخزينه أو عرضه كرابط عام.
+    if (isImageAppealAttachmentFile(attachment)) {
+      setImageViewer({ path: attachment.path, url: result.url });
+      return;
+    }
+    // مستند: يُفتح في تبويب عرض بتوقيع قصير، ولا يُعرض الرابط نصاً في الصفحة.
     window.open(result.url, '_blank', 'noopener,noreferrer');
   }, []);
 
@@ -135,10 +155,15 @@ export default function AppealsSection() {
       setConversationError(null);
       setAttachments([]);
       setAttachmentError(null);
+      setAttachmentBusyPath(null);
+      setImageViewer(null);
       setReply('');
       setDecisionNote('');
       return;
     }
+    // طعن آخر: لا تبقى صورة الطعن السابق مفتوحة ولا حالة تجهيز قديمة.
+    setAttachmentBusyPath(null);
+    setImageViewer(null);
     void loadConversation(openThread.id);
     void loadAttachments(openThread.id);
   }, [action.reset, loadAttachments, loadConversation, openThread]);
@@ -282,35 +307,50 @@ export default function AppealsSection() {
               </div>
             </div>
 
-            {/* مرفق الطعن: يُقرأ للمسؤول المخوّل عبر RPC، ويُعرض برابط موقّع
-                قصير الصلاحية — لا رابط عام ولا وصول إلى مرفق طعن آخر. */}
-            <div className="aani-console-row__meta" data-testid="appeal-attachment">
-              {attachments.length === 0 ? (
-                <span>لا مرفق لهذا الطعن.</span>
-              ) : (
-                attachments.map((attachment) => (
-                  <ConsoleButton
-                    key={attachment.path}
-                    variant="ghost"
-                    disabled={attachmentBusy}
-                    onClick={() => void openAttachment(attachment.path)}
-                  >
-                    <ImageIcon size={16} aria-hidden="true" />
-                    عرض المرفق
-                  </ConsoleButton>
-                ))
-              )}
-            </div>
-            {attachmentError ? <Notice tone="strong">تعذّر عرض المرفق: {attachmentError}</Notice> : null}
-
             <div className="aani-console-chat">
-              <div className="aani-console-bubble">
+              <div className="aani-console-bubble" data-testid="appeal-explanation">
                 {conversation.appeal.reason}
                 {conversation.appeal.notes ? `\n${conversation.appeal.notes}` : ''}
                 <span className="aani-console-bubble__meta">
                   صاحب الطعن — {formatAdminDate(conversation.appeal.createdAt)}
                 </span>
               </div>
+
+              {/* مرفقات الطعن تحت شرح الطعن (السبب والملاحظات) مباشرة، لا أعلى
+                  المحادثة: الصورة تُفتح داخل التطبيق بنافذة كبيرة، والمستند
+                  بعرض تمرير بتوقيع قصير. لا رابط عام ولا مسار تخزين معروض. */}
+              <div className="aani-console-attachments" data-testid="appeal-attachments">
+                {attachments.length === 0 ? (
+                  <span className="aani-console-attachments__empty">لا مرفق لهذا الطعن.</span>
+                ) : (
+                  attachments.map((attachment) => {
+                    const label = appealAttachmentActionLabel(attachment);
+                    const preparingAttachment = attachmentBusyPath === attachment.path;
+                    return (
+                      <ConsoleButton
+                        key={attachment.path}
+                        variant="ghost"
+                        testId="appeal-attachment-open"
+                        ariaLabel={`${label} — ${appealAttachmentFileName(attachment)}`}
+                        disabled={preparingAttachment}
+                        onClick={() => void openAttachment(attachment)}
+                      >
+                        {isImageAppealAttachmentFile(attachment) ? (
+                          <ImageIcon size={16} aria-hidden="true" />
+                        ) : (
+                          <FileText size={16} aria-hidden="true" />
+                        )}
+                        {preparingAttachment ? 'جارٍ تجهيز العرض…' : label}
+                      </ConsoleButton>
+                    );
+                  })
+                )}
+              </div>
+              {attachmentError ? (
+                <div data-testid="appeal-attachment-error">
+                  <Notice tone="strong">تعذّر عرض المرفق: {attachmentError}</Notice>
+                </div>
+              ) : null}
 
               {conversation.messages.map((message) => (
                 <div key={message.id} className="aani-console-bubble is-admin">
@@ -392,6 +432,14 @@ export default function AppealsSection() {
           </>
         ) : null}
       </ConsoleModal>
+
+      {/* عرض صورة المرفق: نافذة داخل التطبيق (بوابة إلى body) فوق نافذة
+          الطعن، بلا تبويب جديد. تُغلق بزرها أو Escape أو النقر خارج الصورة. */}
+      <AppealImageViewer
+        open={imageViewer !== null}
+        src={imageViewer?.url ?? null}
+        onClose={() => setImageViewer(null)}
+      />
     </div>
   );
 }
