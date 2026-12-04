@@ -68,16 +68,29 @@ create policy profiles_console_read on public.profiles
   for select to authenticated using (true);
 grant select on public.profiles to authenticated;
 
+-- المنشورات: الأعمدة التي تقرأها لوحة الإدارة (النوع والوجهة والرؤية والوسائط).
 create table if not exists public.posts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users (id) on delete cascade,
   content text not null default '',
+  type text not null default 'text',
+  destination text not null default 'feed',
+  visibility text not null default 'public',
+  media_url text,
+  media_urls text[],
   created_at timestamptz not null default now()
 );
 
+-- القصص: الأعمدة التي تقرأها لوحة الإدارة (الوسائط والنص والجمهور والمدة).
 create table if not exists public.stories (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users (id) on delete cascade,
+  media_url text,
+  media_type text not null default 'text',
+  caption text,
+  is_close_friends boolean not null default false,
+  duration_seconds integer not null default 5,
+  timed_texts jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now()
 );
 
@@ -93,15 +106,36 @@ create table if not exists public.reports (
   created_at timestamptz not null default now()
 );
 
--- بلاغات القصص: الشكل بعد الترحيل 20261125110618.
+-- بلاغات القصص: الشكل بعد الترحيل 20261125110618 (بما فيه reported_user_id
+-- الإنتاجي؛ الترحيل 20271225000000 يتحقّق منه مقابل صاحب القصة).
 create table if not exists public.story_reports (
   id uuid primary key default gen_random_uuid(),
   story_id uuid references public.stories (id) on delete cascade,
   reporter_id uuid not null references auth.users (id) on delete cascade,
+  reported_user_id uuid references auth.users (id) on delete set null,
   reason text not null default '',
   status text not null default 'pending',
   created_at timestamptz not null default now()
 );
+
+-- بلاغات الحسابات (20261115000000/20261225000000): بلاغ الملف الشخصي ومشاهد
+-- القصة والمحادثة. القائمة الموحّدة تقرأها، والقرار يكتب حالتها.
+create table if not exists public.user_reports (
+  id uuid primary key default gen_random_uuid(),
+  reporter_id uuid not null references auth.users (id) on delete cascade,
+  reported_user_id uuid not null references auth.users (id) on delete cascade,
+  category text not null default 'other'
+    check (category in ('spam', 'harassment', 'hate', 'fake_account', 'other')),
+  details text not null default '',
+  status text not null default 'pending'
+    check (status in ('pending', 'reviewing', 'resolved', 'rejected')),
+  created_at timestamptz not null default now(),
+  constraint aani_user_reports_not_self check (reporter_id <> reported_user_id)
+);
+
+alter table public.user_reports enable row level security;
+revoke all on table public.user_reports from public, anon, authenticated;
+grant select on table public.user_reports to authenticated;
 
 create table if not exists public.device_tokens (
   id uuid primary key default gen_random_uuid(),

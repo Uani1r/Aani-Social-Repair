@@ -768,3 +768,45 @@ test.describe('مرفقات الطعن 390×844', () => {
     expect(bodyText).not.toContain('base64');
   });
 });
+
+
+
+// ——— البلاغات: أزرار القرار أسفل النافذة لا أعلاها ———
+const REPORT_ROW = '.aani-console-rowlist li button';
+const REPORT_MODAL_ACTIONS = '.aani-console-modal__actions';
+const REPORT_ACTIONS = '[data-testid="report-decision-actions"]';
+const REPORT_ACCEPT = '[data-testid="report-accept"]';
+const REPORT_REJECT = '[data-testid="report-reject"]';
+
+test.describe('قرار البلاغ 390×844', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('القرار أسفل النافذة بعد السبب، ويبقى معطّلاً بلا سبب مكتوب', async ({ page }) => {
+    await page.goto('/admin-panel-test.html?dataset=reports');
+    await expect(page.locator(REPORT_ROW).first()).toBeVisible();
+    await page.locator(REPORT_ROW).first().click();
+
+    const modal = page.locator('[data-testid="console-modal"]');
+    await expect(modal).toBeVisible();
+
+    // لا أزرار في رأس النافذة (actions prop): القرار في جسمها فقط.
+    await expect(page.locator(REPORT_MODAL_ACTIONS)).toHaveCount(0);
+    const actions = modal.locator(REPORT_ACTIONS);
+    await expect(actions).toBeVisible();
+
+    // الموضع: بعد سبب القرار لا قبله ولا أعلى النافذة.
+    const note = modal.locator('textarea');
+    const noteBox = await note.boundingBox();
+    const actionsBox = await actions.boundingBox();
+    expect(noteBox).not.toBeNull();
+    expect(actionsBox).not.toBeNull();
+    expect(actionsBox!.y).toBeGreaterThan(noteBox!.y + noteBox!.height - 1);
+
+    // السبب إلزامي: الزرّان معطّلان حتى يُكتب.
+    await expect(page.locator(REPORT_ACCEPT)).toBeDisabled();
+    await expect(page.locator(REPORT_REJECT)).toBeDisabled();
+    await note.fill('مخالفة قواعد النشر');
+    await expect(page.locator(REPORT_ACCEPT)).toBeEnabled();
+    await expect(page.locator(REPORT_REJECT)).toBeEnabled();
+  });
+});

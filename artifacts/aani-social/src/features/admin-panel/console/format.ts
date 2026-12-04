@@ -147,9 +147,55 @@ export function describePromotionWindow(
   return `نشط حتى ${formatAdminDate(promotedUntil)}`;
 }
 
-/** مسمّى نوع البلاغ. */
+/** مسمّى نوع البلاغ (منشور/ريل/قصة/حساب). */
 export function reportKindLabel(kind: string | null | undefined): string {
-  return kind === 'story' ? 'قصة' : 'منشور';
+  switch (kind) {
+    case 'story':
+      return 'قصة';
+    case 'reel':
+      return 'ريل';
+    case 'account':
+      return 'حساب';
+    default:
+      return 'منشور';
+  }
+}
+
+/** مسمّى جدول المصدر الحقيقي للبلاغ. */
+export function reportSourceLabel(source: string | null | undefined): string {
+  switch (source) {
+    case 'story_reports':
+      return 'بلاغ قصة';
+    case 'user_reports':
+      return 'بلاغ حساب';
+    case 'reports':
+      return 'بلاغ منشور';
+    default:
+      return 'مصدر غير محدد';
+  }
+}
+
+/** مسمّى القرارات الثلاثة. */
+export function reportDecisionLabel(decision: string | null | undefined): string {
+  switch (decision) {
+    case 'delete_content':
+      return 'حذف المحتوى الهدف';
+    case 'suspend_account':
+      return 'تعطيل الحساب الهدف';
+    case 'reject':
+      return 'رفض البلاغ';
+    default:
+      return decision ? String(decision) : 'غير محدد';
+  }
+}
+
+/** لماذا لا يوجد هدف موثوق لعرضه أو ربطه. */
+export function reportTargetUnavailableReason(source: string | null | undefined): string {
+  if (source === 'mismatch') return 'هدف البلاغ يخالف صاحب المحتوى؛ لا يُخمَّن حساب بديل.';
+  if (source === 'unverified') {
+    return 'المنشور المرتبط غير موجود؛ لا يمكن التحقق من ملكية الهدف، فلا يُعرض حساب ولا يُعطّل.';
+  }
+  return 'لا علاقة موثوقة تربط البلاغ بحساب هدف؛ البيانات غير متاحة.';
 }
 
 /** مسمّى حالة البلاغ. */
@@ -184,6 +230,8 @@ const AUDIT_ACTION_LABELS: ReadonlyMap<string, string> = new Map<string, string>
   ['recommend_post', 'ترويج منشور'],
   ['unrecommend_post', 'إلغاء ترويج منشور'],
   ['resolve_report', 'حسم بلاغ'],
+  ['decide_report', 'قرار بلاغ'],
+  ['view_report_details', 'عرض تفاصيل بلاغ'],
   ['message_review_open_blocked', 'طلب مراجعة رسائل مرفوض'],
   ['message_review_close', 'إغلاق مراجعة رسائل'],
   ['grant_permission_blocked', 'منح صلاحية مرفوض'],
@@ -215,6 +263,8 @@ export function auditTargetTypeLabel(targetType: string | null | undefined): str
       return 'بلاغ منشور';
     case 'story_report':
       return 'بلاغ قصة';
+    case 'account_report':
+      return 'بلاغ حساب';
     default:
       return targetType ? String(targetType) : 'غير محدد';
   }

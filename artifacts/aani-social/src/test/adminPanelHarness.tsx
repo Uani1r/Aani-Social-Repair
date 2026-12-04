@@ -26,6 +26,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import ShellBottomNav from '@/components/shell/ShellBottomNav';
 import ConsoleShell from '@/features/admin-panel/components/console/ConsoleShell';
 import AppealsSection from '@/features/admin-panel/components/console/AppealsSection';
+import ReportsSection from '@/features/admin-panel/components/console/ReportsSection';
 import { ADMIN_PANEL_PATH, isAdminPanelPath } from '@/features/admin-panel/console/navigation';
 import { setAdminPanelSupabaseClient } from '@/features/admin-panel/services/client';
 import type { UseAdminPanelResult } from '@/features/admin-panel/hooks/useAdminPanel';
@@ -43,6 +44,8 @@ const forcedPath = params.get('path');
 const accountsMode = params.get('dataset') === 'accounts';
 /** `?dataset=appeals` يعرض قسم الطعون الحقيقي (محادثة واحدة مفتوحة). */
 const appealsMode = params.get('dataset') === 'appeals';
+/** `?dataset=reports` يعرض قسم البلاغات الحقيقي (بلاغ واحد معلّق). */
+const reportsMode = params.get('dataset') === 'reports';
 /** `?verify-fail=1` يجعل الخادم يرفض التوثيق، لاختبار عرض الخطأ في النافذة. */
 const failVerify = params.get('verify-fail') === '1';
 /** `?attachments=multi` يجعل للطعن مرفقين (صورة ومستند PDF). */
@@ -63,6 +66,9 @@ const STUB_SIGNED_URL =
 const APPEAL_ID = '70000000-0000-4000-8000-000000000001';
 /** طعن واحد قابل للحسم: القرار يغيّر ما تعيده المحادثة والقائمة بعده. */
 const appealState: { status: string } = { status: 'new' };
+/** بلاغ واحد قابل للحسم: القرار يغيّر ما تعيده القائمة بعده. */
+const REPORT_ID = '80000000-0000-4000-8000-000000000001';
+const reportState: { status: string } = { status: 'pending' };
 
 /**
  * كل نداء RPC يُسجَّل بوسائطه حتى يتحقق الاختبار مما أُرسل فعلاً (مثل
@@ -142,6 +148,12 @@ interface HarnessRpcParams {
   p_decision?: string;
   p_note?: string;
   p_body?: string;
+  /** قرار البلاغ: المصدر والفعل والسبب والمدة (20271225000000). */
+  p_source?: string;
+  p_report_id?: string;
+  p_action?: string;
+  p_reason?: string;
+  p_duration_hours?: number | null;
 }
 
 const fakeClient = {
@@ -225,6 +237,124 @@ const fakeClient = {
       const row = rows.find((candidate) => `s-${candidate.id}` === suspensionId);
       if (row) row.suspended = false;
       return { data: { ok: true, suspension_id: suspensionId }, error: null };
+    }
+
+    if (name === 'aani_admin_list_reports') {
+      return {
+        data: {
+          total: 1,
+          limit: 20,
+          offset: 0,
+          state: 'pending',
+          rows: [{
+            source: 'reports',
+            kind: 'post',
+            id: REPORT_ID,
+            reason: 'محتوى مخالف',
+            details: 'تفاصيل البلاغ للاختبار',
+            status: reportState.status,
+            created_at: '2026-12-01T10:00:00.000Z',
+            resolved_at: reportState.status === 'pending' ? null : '2026-12-02T10:00:00.000Z',
+            resolution: reportState.status === 'pending' ? null : reportState.status,
+            resolution_note: '',
+            reporter_username: 'user1',
+            reporter_full_name: 'المستخدم الأول',
+            reporter_avatar_url: null,
+            target_user_id: 'a0000000-0000-4000-8000-000000000002',
+            target_source: 'reported',
+            target_available: true,
+            target_username: 'user2',
+            target_full_name: 'المستخدم الثاني',
+            target_avatar_url: null,
+            target_excerpt: 'نص المنشور المبلّغ عنه',
+            target_content_id: '90000000-0000-4000-8000-000000000001',
+            content_available: true,
+          }],
+        },
+        error: null,
+      };
+    }
+
+    if (name === 'aani_admin_report_details') {
+      const pending = reportState.status === 'pending';
+      return {
+        data: {
+          source: 'reports',
+          kind: 'post',
+          report: {
+            id: REPORT_ID,
+            source: 'reports',
+            kind: 'post',
+            reason: 'محتوى مخالف',
+            details: 'تفاصيل البلاغ للاختبار',
+            status: reportState.status,
+            created_at: '2026-12-01T10:00:00.000Z',
+            resolved_at: pending ? null : '2026-12-02T10:00:00.000Z',
+            resolution: pending ? null : reportState.status,
+            resolution_note: '',
+          },
+          reporter: {
+            id: 'a0000000-0000-4000-8000-000000000001',
+            username: 'user1',
+            full_name: 'المستخدم الأول',
+            avatar_url: null,
+            available: true,
+            href: '/profile/a0000000-0000-4000-8000-000000000001',
+          },
+          target: {
+            id: 'a0000000-0000-4000-8000-000000000002',
+            username: 'user2',
+            full_name: 'المستخدم الثاني',
+            avatar_url: null,
+            available: true,
+            source: 'reported',
+            preview: { available: true, type: 'account', username: 'user2' },
+            href: '/profile/a0000000-0000-4000-8000-000000000002',
+          },
+          content: {
+            id: '90000000-0000-4000-8000-000000000001',
+            available: true,
+            excerpt: 'نص المنشور المبلّغ عنه',
+            preview: {
+              available: true,
+              type: 'post',
+              content: 'نص المنشور المبلّغ عنه',
+              media_url: null,
+              media_count: 0,
+              destination: 'feed',
+              visibility: 'public',
+              created_at: '2026-12-01T09:00:00.000Z',
+            },
+          },
+          allowed_actions: ['delete_content', 'suspend_account', 'reject'],
+          history: pending
+            ? []
+            : [{
+              action: 'decide_report',
+              decision: 'reject',
+              result: 'ok',
+              reason: 'مخالفة قواعد النشر',
+              outcome_at: '2026-12-02T10:00:00.000Z',
+              admin_username: 'admin',
+              admin_full_name: 'مشرف',
+            }],
+        },
+        error: null,
+      };
+    }
+
+    if (name === 'aani_admin_decide_report') {
+      const decision = String(query.p_action ?? 'reject');
+      reportState.status = decision === 'reject' ? 'rejected' : 'resolved';
+      return {
+        data: {
+          ok: true,
+          source: String(query.p_source ?? 'reports'),
+          action: decision,
+          suspended: decision === 'suspend_account',
+        },
+        error: null,
+      };
     }
 
     if (name === 'aani_admin_list_appeal_threads') {
@@ -337,6 +467,18 @@ const PANEL: UseAdminPanelResult = {
 function Harness() {
   const [location] = useLocation();
   const panelPath = forcedPath ?? location;
+
+  // قسم البلاغات الحقيقي: بلاغ واحد معلّق وأزرار قراره أسفل النافذة.
+  if (reportsMode) {
+    return (
+      <>
+        <div dir="rtl" data-testid="reports-harness">
+          <ReportsSection panel={PANEL} />
+        </div>
+        <div data-testid="location" data-location={location} />
+      </>
+    );
+  }
 
   // قسم الطعون الحقيقي: محادثة طعن واحدة وأزرار قرارها أسفل المحتوى.
   if (appealsMode) {
