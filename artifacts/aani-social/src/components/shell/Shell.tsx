@@ -2836,7 +2836,6 @@ export default function Shell({
           open={showNearbyUsers}
           onClose={() => setShowNearbyUsers(false)}
           currentUserId={userId}
-          currentCity={profile?.city ?? null}
           currentProfile={profile}
           onProfileUpdate={onProfileUpdate}
         />
