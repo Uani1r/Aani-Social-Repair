@@ -66,6 +66,12 @@ insert into public.profiles (id, username) values
   ('a0000000-0000-4000-8000-000000000005', 'target_user')
 on conflict (id) do nothing;
 
+-- الحساب الإداري (a…002) صاحب admin.reports.review: يُضمن وجوده بلا اعتماد على
+-- ترتيب تعبئة RBAC (لا يتغيّر أي شيء في الأدوار، فقط يُضمن الفاعل في الاختبار).
+insert into public.aani_admin_accounts (user_id, capability, source_email)
+values ('a0000000-0000-4000-8000-000000000002', 'admin', 'ani.mohammed2000@gmail.com')
+on conflict (user_id) do update set capability = excluded.capability;
+
 insert into public.posts (id, user_id, content, visibility) values
   ('91000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000004',
    'منشور للتعليقات', 'public'),
