@@ -244,7 +244,7 @@ jobs:
       # ولوحة الإدارة الجديدة: الأقسام الثمانية بترتيبها، الهوية الأبيض/الأسود،
       # دوال التنسيق، مجموعات الصلاحيات مقابل الكتالوج، وصياغة استدعاءات الخادم.
       - name: Unit tests @workspace/aani-social (admin panel permissions/guards/rpc)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/guards.test.ts ./src/features/admin-panel/tests/rpc.test.ts ./src/features/admin-panel/tests/client.test.ts ./src/features/admin-panel/tests/suspensionGate.test.ts ./src/features/admin-panel/tests/mySuspension.test.ts ./src/features/admin-panel/tests/console.test.ts ./src/features/admin-panel/tests/reportDecisionPlacement.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/guards.test.ts ./src/features/admin-panel/tests/rpc.test.ts ./src/features/admin-panel/tests/client.test.ts ./src/features/admin-panel/tests/suspensionGate.test.ts ./src/features/admin-panel/tests/mySuspension.test.ts ./src/features/admin-panel/tests/console.test.ts ./src/features/admin-panel/tests/reportDecisionPlacement.test.ts ./src/features/admin-panel/tests/reportTarget.test.ts
 
       # الحسابات الأساسية: مصفوفة الأدوار (مالي/إداري/رسمي/عادي) وعقود RPC
       # الخادمية — الحساب الرسمي نطاق مستقل لا يملك صلاحيات مجتمعية أو مالية.
