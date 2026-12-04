@@ -810,3 +810,145 @@ test.describe('قرار البلاغ 390×844', () => {
     await expect(page.locator(REPORT_REJECT)).toBeEnabled();
   });
 });
+
+
+
+// ——— زر «عرض العنصر المبلّغ عنه»: يفتح العنصر الأصلي داخل التطبيق ———
+const TARGET_BUTTON = '[data-testid="report-open-target"]';
+const TARGET_BLOCK = '[data-testid="report-open-target-block"]';
+const TARGET_UNAVAILABLE = 'العنصر المبلّغ عنه لم يعد متاحاً';
+const TARGET_MODAL = '[data-testid="console-modal"]';
+const TARGET_POST_ID = '90000000-0000-4000-8000-000000000001';
+const TARGET_STORY_ID = '9a000000-0000-4000-8000-000000000001';
+const TARGET_COMMENT_ID = 'c0000000-0000-4000-8000-000000000001';
+const TARGET_OWNER_ID = 'a0000000-0000-4000-8000-000000000002';
+
+async function openReportDetails(page: Page, target?: string) {
+  const suffix = target ? `&target=${target}` : '';
+  await page.goto(`/admin-panel-test.html?dataset=reports${suffix}`);
+  await expect(page.locator(REPORT_ROW).first()).toBeVisible();
+  await page.locator(REPORT_ROW).first().click();
+  await expect(page.locator(TARGET_MODAL)).toBeVisible();
+}
+
+async function openedTargets(page: Page): Promise<Array<Record<string, unknown>>> {
+  return page.evaluate(
+    () =>
+      ((window as unknown as { __aaniReportTargetOpens?: Array<Record<string, unknown>> }).__aaniReportTargetOpens ?? []),
+  );
+}
+
+test.describe('عرض العنصر المبلّغ عنه 390×844', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('منشور كتابي: «عرض المنشور» يفتح المنشور نفسه', async ({ page }) => {
+    await openReportDetails(page);
+    const button = page.locator(TARGET_BUTTON);
+    await expect(button).toBeVisible();
+    await expect(button).toHaveText('عرض المنشور');
+    await expect(button).toBeEnabled();
+    const modal = page.locator(TARGET_MODAL);
+    expect(await modal.evaluate(el => getComputedStyle(el).direction)).toBe('rtl');
+
+    await button.click();
+    const opens = await openedTargets(page);
+    expect(opens).toHaveLength(1);
+    expect(opens[0]).toMatchObject({ kind: 'post', id: TARGET_POST_ID, postId: TARGET_POST_ID });
+    expect(opens[0].ownerId).toBeNull();
+    expect(opens[0].commentId).toBeNull();
+  });
+
+  test('منشور صور: التسمية نفسها والمعرّف نفسه', async ({ page }) => {
+    await openReportDetails(page, 'photo');
+    const button = page.locator(TARGET_BUTTON);
+    await expect(button).toHaveText('عرض المنشور');
+    await button.click();
+    const opens = await openedTargets(page);
+    expect(opens[0]).toMatchObject({ kind: 'post', id: TARGET_POST_ID });
+  });
+
+  test('فيديو: «عرض الريل» ويفتح المنشور بوسائطه', async ({ page }) => {
+    await openReportDetails(page, 'video');
+    const button = page.locator(TARGET_BUTTON);
+    await expect(button).toHaveText('عرض الريل');
+    await button.click();
+    const opens = await openedTargets(page);
+    expect(opens[0]).toMatchObject({ kind: 'post', id: TARGET_POST_ID });
+  });
+
+  test('ريلز: «عرض الريل» ويفتح عارض الريلز بمعرّف الريل', async ({ page }) => {
+    await openReportDetails(page, 'reel');
+    const button = page.locator(TARGET_BUTTON);
+    await expect(button).toHaveText('عرض الريل');
+    await button.click();
+    const opens = await openedTargets(page);
+    expect(opens[0]).toMatchObject({ kind: 'reel', id: TARGET_POST_ID });
+  });
+
+  test('ستوري: «عرض الستوري» ويفتح العارض بصاحبها لا بمعرّف المنشور', async ({ page }) => {
+    await openReportDetails(page, 'story');
+    const button = page.locator(TARGET_BUTTON);
+    await expect(button).toHaveText('عرض الستوري');
+    await button.click();
+    const opens = await openedTargets(page);
+    expect(opens[0]).toMatchObject({ kind: 'story', id: TARGET_STORY_ID, ownerId: TARGET_OWNER_ID });
+    expect(opens[0].id).not.toBe(TARGET_POST_ID);
+  });
+
+  test('ملف شخصي: «عرض الملف الشخصي» بمعرّف الحساب', async ({ page }) => {
+    await openReportDetails(page, 'account');
+    const button = page.locator(TARGET_BUTTON);
+    await expect(button).toHaveText('عرض الملف الشخصي');
+    await button.click();
+    const opens = await openedTargets(page);
+    expect(opens[0]).toMatchObject({ kind: 'account', id: TARGET_OWNER_ID });
+    expect(opens[0].id).not.toBe(TARGET_POST_ID);
+  });
+
+  test('تعليق: «عرض التعليق» يفتح المنشور والتعليق المحدد', async ({ page }) => {
+    await openReportDetails(page, 'comment');
+    const button = page.locator(TARGET_BUTTON);
+    await expect(button).toHaveText('عرض التعليق');
+    // بلاغ التعليق في القائمة مصدره comment_reports، وقراراته لم تتغيّر: لا أزرار.
+    await expect(page.locator(REPORT_ACTIONS)).toHaveCount(0);
+    await expect(page.locator(TARGET_MODAL)).toContainText('قرارات بلاغات التعليقات غير مدعومة');
+    await button.click();
+    const opens = await openedTargets(page);
+    expect(opens[0]).toMatchObject({ kind: 'comment', id: TARGET_COMMENT_ID, postId: TARGET_POST_ID, commentId: TARGET_COMMENT_ID });
+    expect(opens[0].id).not.toBe(TARGET_POST_ID);
+  });
+
+  test('العنصر المحذوف: لا فتح ورسالة واضحة', async ({ page }) => {
+    await openReportDetails(page, 'deleted');
+    const block = page.locator(TARGET_BLOCK);
+    await expect(block).toContainText(TARGET_UNAVAILABLE);
+    const button = page.locator(TARGET_BUTTON);
+    await expect(button).toBeDisabled();
+    await button.click({ force: true }).catch(() => undefined);
+    expect(await openedTargets(page)).toHaveLength(0);
+
+    // القرارات الثلاثة باقية: تعذّر العرض لا يمنع المراجعة أو القرار.
+    await expect(page.locator(REPORT_ACCEPT)).toBeVisible();
+    await expect(page.locator(REPORT_ACCEPT)).toBeDisabled();
+    const note = page.locator(TARGET_MODAL).locator('textarea');
+    await note.fill('مخالفة قواعد النشر');
+    await expect(page.locator(REPORT_ACCEPT)).toBeEnabled();
+    await expect(page.locator(REPORT_REJECT)).toBeEnabled();
+  });
+
+  test('ستوري خارج الجمهور: لا فتح ويُشرح السبب', async ({ page }) => {
+    await openReportDetails(page, 'story-hidden');
+    await expect(page.locator(TARGET_BLOCK)).toContainText('خارج جمهورك');
+    await expect(page.locator(TARGET_BUTTON)).toBeDisabled();
+    expect(await openedTargets(page)).toHaveLength(0);
+  });
+
+  test('الفتح لا يمسّ أزرار القرار ولا يسجّل قراراً', async ({ page }) => {
+    await openReportDetails(page, 'reel');
+    await page.locator(TARGET_BUTTON).click();
+    const calls = await page.evaluate(
+      () => ((window as unknown as { __aaniRpcCalls?: Array<{ name: string }> }).__aaniRpcCalls ?? []).map(call => call.name),
+    );
+    expect(calls.filter(name => name === 'aani_admin_decide_report')).toHaveLength(0);
+  });
+});

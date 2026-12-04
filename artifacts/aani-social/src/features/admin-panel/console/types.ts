@@ -182,10 +182,10 @@ export interface AdminPromotionPage {
 }
 
 /** جدول المصدر الحقيقي للبلاغ — لا تُخلط المعرّفات بين الجداول. */
-export type AdminReportSource = 'reports' | 'story_reports' | 'user_reports';
+export type AdminReportSource = 'reports' | 'story_reports' | 'user_reports' | 'comment_reports';
 
 /** نوع البلاغ كما يقرأه الخادم من المصدر والوجهة. */
-export type AdminReportKind = 'post' | 'reel' | 'story' | 'account';
+export type AdminReportKind = 'post' | 'reel' | 'story' | 'account' | 'comment';
 
 /** من أين جاء الهدف: مسجّل في البلاغ، أو صاحب المحتوى، أو غير متاح. */
 export type AdminReportTargetSource = 'reported' | 'content_owner' | 'missing' | 'mismatch' | 'unverified';
@@ -219,6 +219,9 @@ export interface AdminReportRow {
   target_excerpt: string | null;
   target_content_id: string | null;
   content_available: boolean;
+  /** معرّف التعليق ومعرّف منشوره (بلاغ تعليق فقط، وإلا null). */
+  target_comment_id?: string | null;
+  target_post_id?: string | null;
 }
 
 export interface AdminReportPage {
@@ -298,6 +301,11 @@ export interface AdminReportDetails {
   };
   allowed_actions: AdminReportDecision[];
   history: AdminReportHistoryEntry[];
+  /**
+   * هدف التعليق (إن أتاحه الخادم لاحقاً): معرّف التعليق ومنشوره.
+   * لا يُرسله الخادم اليوم لأن `comment_reports` ليست في القائمة الموحّدة.
+   */
+  comment?: { id: string; post_id: string | null } | null;
 }
 
 export interface AdminReviewCandidate {

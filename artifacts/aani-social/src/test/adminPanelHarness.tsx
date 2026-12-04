@@ -78,6 +78,23 @@ const reportState: { status: string } = { status: 'pending' };
 const rpcCalls: Array<{ name: string; params: Record<string, unknown> }> = [];
 (window as unknown as { __aaniRpcCalls?: unknown }).__aaniRpcCalls = rpcCalls;
 
+/**
+ * `?target=` يغيّر نوع العنصر المبلّغ عنه في تفاصيل البلاغ، لاختبار زر العرض:
+ * post (افتراضي)، video، reel، story، story-hidden، account، comment، deleted.
+ */
+const reportTargetMode = params.get('target') ?? 'post';
+
+/**
+ * كل فتح لعنصر مبلّغ عنه يُسجَّل هنا (لا تنقّل فعلي في صفحة الاختبار):
+ * يُقرأ من الاختبار عبر `window.__aaniReportTargetOpens`.
+ */
+const reportTargetOpens: Array<Record<string, unknown>> = [];
+(window as unknown as { __aaniReportTargetOpens?: unknown }).__aaniReportTargetOpens = reportTargetOpens;
+window.addEventListener('aani:open-report-target', (event) => {
+  const detail = (event as CustomEvent<Record<string, unknown>>).detail;
+  reportTargetOpens.push(detail && typeof detail === 'object' ? detail : {});
+});
+
 if (!forcedPath) {
   // نفس العنوان بلا إعادة تحميل: المسار المقاس هو مسار اللوحة الحقيقي.
   window.history.replaceState(null, '', ADMIN_PANEL_PATH);
@@ -247,8 +264,8 @@ const fakeClient = {
           offset: 0,
           state: 'pending',
           rows: [{
-            source: 'reports',
-            kind: 'post',
+            source: reportTargetMode === 'comment' ? 'comment_reports' : 'reports',
+            kind: reportTargetMode === 'comment' ? 'comment' : 'post',
             id: REPORT_ID,
             reason: 'محتوى مخالف',
             details: 'تفاصيل البلاغ للاختبار',
@@ -266,9 +283,17 @@ const fakeClient = {
             target_username: 'user2',
             target_full_name: 'المستخدم الثاني',
             target_avatar_url: null,
-            target_excerpt: 'نص المنشور المبلّغ عنه',
-            target_content_id: '90000000-0000-4000-8000-000000000001',
+            target_excerpt: reportTargetMode === 'comment' ? null : 'نص المنشور المبلّغ عنه',
+            target_content_id: reportTargetMode === 'comment'
+              ? 'c0000000-0000-4000-8000-000000000001'
+              : '90000000-0000-4000-8000-000000000001',
             content_available: true,
+            target_comment_id: reportTargetMode === 'comment'
+              ? 'c0000000-0000-4000-8000-000000000001'
+              : null,
+            target_post_id: reportTargetMode === 'comment'
+              ? '90000000-0000-4000-8000-000000000001'
+              : null,
           }],
         },
         error: null,
@@ -277,14 +302,75 @@ const fakeClient = {
 
     if (name === 'aani_admin_report_details') {
       const pending = reportState.status === 'pending';
+      const isAccount = reportTargetMode === 'account';
+      const isStory = reportTargetMode === 'story' || reportTargetMode === 'story-hidden';
+      const isComment = reportTargetMode === 'comment';
+      const isDeleted = reportTargetMode === 'deleted';
+      const isReel = reportTargetMode === 'reel';
+      const isVideo = reportTargetMode === 'video';
+      const postId = '90000000-0000-4000-8000-000000000001';
+      const storyId = '9a000000-0000-4000-8000-000000000001';
+      const commentId = 'c0000000-0000-4000-8000-000000000001';
+
+      const source = isComment
+        ? 'comment_reports'
+        : isStory
+          ? 'story_reports'
+          : isAccount
+            ? 'user_reports'
+            : 'reports';
+      const kind = isAccount ? 'account' : isStory ? 'story' : isComment ? 'comment' : isReel ? 'reel' : 'post';
+
+      const preview = isAccount || isDeleted
+        ? null
+        : isComment
+          ? {
+            available: true,
+            type: 'comment',
+            content: 'تعليق مبلّغ عنه',
+            post_id: postId,
+            created_at: '2026-12-01T09:30:00.000Z',
+          }
+          : isStory
+          ? {
+            available: reportTargetMode !== 'story-hidden',
+            type: 'story',
+            caption: 'قصة للاختبار',
+            media_url: 'https://cdn.test/story.png',
+            ...(reportTargetMode === 'story-hidden'
+              ? { reason: 'القصة خارج جمهورك المسموح؛ لا تُفتح لمجرّد وجود بلاغ.' }
+              : {}),
+          }
+          : isVideo || isReel
+            ? {
+              available: true,
+              type: isReel ? 'reel' : 'post',
+              post_type: isReel ? 'reel' : 'video',
+              media_url: 'https://cdn.test/media.mp4',
+              destination: isReel ? 'reels' : 'feed',
+              visibility: 'public',
+              created_at: '2026-12-01T09:00:00.000Z',
+            }
+            : {
+              available: true,
+              type: 'post',
+              post_type: reportTargetMode === 'photo' ? 'photo' : 'text',
+              content: 'نص المنشور المبلّغ عنه',
+              media_url: reportTargetMode === 'photo' ? 'https://cdn.test/photo.png' : null,
+              media_count: reportTargetMode === 'photo' ? 1 : 0,
+              destination: 'feed',
+              visibility: 'public',
+              created_at: '2026-12-01T09:00:00.000Z',
+            };
+
       return {
         data: {
-          source: 'reports',
-          kind: 'post',
+          source,
+          kind,
           report: {
-            id: REPORT_ID,
-            source: 'reports',
-            kind: 'post',
+            id: isComment ? commentId : REPORT_ID,
+            source,
+            kind,
             reason: 'محتوى مخالف',
             details: 'تفاصيل البلاغ للاختبار',
             status: reportState.status,
@@ -307,26 +393,21 @@ const fakeClient = {
             full_name: 'المستخدم الثاني',
             avatar_url: null,
             available: true,
-            source: 'reported',
-            preview: { available: true, type: 'account', username: 'user2' },
+            source: isStory ? 'content_owner' : 'reported',
+            preview: isAccount ? { available: true, type: 'account', username: 'user2' } : null,
             href: '/profile/a0000000-0000-4000-8000-000000000002',
           },
           content: {
-            id: '90000000-0000-4000-8000-000000000001',
-            available: true,
-            excerpt: 'نص المنشور المبلّغ عنه',
-            preview: {
-              available: true,
-              type: 'post',
-              content: 'نص المنشور المبلّغ عنه',
-              media_url: null,
-              media_count: 0,
-              destination: 'feed',
-              visibility: 'public',
-              created_at: '2026-12-01T09:00:00.000Z',
-            },
+            id: isAccount || isDeleted ? null : isStory ? storyId : isComment ? commentId : postId,
+            available: !isAccount && !isDeleted,
+            excerpt: isAccount || isDeleted || isStory || isComment ? null : 'نص المنشور المبلّغ عنه',
+            preview,
           },
-          allowed_actions: ['delete_content', 'suspend_account', 'reject'],
+          allowed_actions: isAccount
+            ? ['suspend_account', 'reject']
+            : isComment
+              ? []
+              : ['delete_content', 'suspend_account', 'reject'],
           history: pending
             ? []
             : [{
@@ -338,6 +419,7 @@ const fakeClient = {
               admin_username: 'admin',
               admin_full_name: 'مشرف',
             }],
+          ...(isComment ? { comment: { id: commentId, post_id: postId } } : {}),
         },
         error: null,
       };

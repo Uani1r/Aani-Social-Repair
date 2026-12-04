@@ -147,7 +147,7 @@ export function describePromotionWindow(
   return `نشط حتى ${formatAdminDate(promotedUntil)}`;
 }
 
-/** مسمّى نوع البلاغ (منشور/ريل/قصة/حساب). */
+/** مسمّى نوع البلاغ (منشور/ريل/قصة/حساب/تعليق). */
 export function reportKindLabel(kind: string | null | undefined): string {
   switch (kind) {
     case 'story':
@@ -156,6 +156,8 @@ export function reportKindLabel(kind: string | null | undefined): string {
       return 'ريل';
     case 'account':
       return 'حساب';
+    case 'comment':
+      return 'تعليق';
     default:
       return 'منشور';
   }
@@ -168,6 +170,8 @@ export function reportSourceLabel(source: string | null | undefined): string {
       return 'بلاغ قصة';
     case 'user_reports':
       return 'بلاغ حساب';
+    case 'comment_reports':
+      return 'بلاغ تعليق';
     case 'reports':
       return 'بلاغ منشور';
     default:

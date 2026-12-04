@@ -38,6 +38,13 @@ import {
 } from '../../console/format';
 import { consoleDecideReport, consoleListReports, consoleReportDetails } from '../../services/console';
 import {
+  REPORT_TARGET_UNAVAILABLE,
+  canOpenReportTarget,
+  openReportTarget,
+  reportTargetActionLabel,
+  reportTargetItem,
+} from '../../console/reportTarget';
+import {
   ConsoleAvatar,
   ConsoleButton,
   ConsoleModal,
@@ -185,6 +192,13 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
   const target = details?.target ?? null;
   const reporter = details?.reporter ?? null;
   const canSuspend = details?.allowed_actions.includes('suspend_account') ?? false;
+  // القرارات كما يعيدها الخادم: بلاغ التعليق بلا قرارات في هذه الشاشة اليوم،
+  // فلا تُعرض له أزرار قرار وهمية (نظام القرارات لم يتغيّر).
+  const canDecide = (details?.allowed_actions.length ?? 0) > 0;
+  // العنصر الأصلي الذي يتعلّق به البلاغ: يُفتح بزر واحد، ولا يُفتح حين يكون
+  // محذوفاً أو غير موثوق أو خارج الجمهور (الخادم يستنتج الحالة).
+  const targetItem = selected ? reportTargetItem(details, selected) : null;
+  const canOpen = canOpenReportTarget(targetItem);
 
   return (
     <div className="aani-console-section">
@@ -357,6 +371,29 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
               )}
             </DetailGroup>
 
+            {/* زر «عرض العنصر المبلّغ عنه»: يفتح العنصر الأصلي نفسه داخل التطبيق
+                (منشور/ريل/ستوري/ملف شخصي/تعليق) بحسب نوعه، عبر حدث واحد يستمع
+                إليه الشل. العنصر المحذوف/غير الموثوق لا يُفتح، وتعذّر العرض لا
+                يمنع مراجعة البلاغ ولا قراره. */}
+            <div className="aani-console-decision" data-testid="report-open-target-block">
+              <ConsoleButton
+                block
+                variant="secondary"
+                testId="report-open-target"
+                disabled={!canOpen}
+                onClick={() => {
+                  if (!openReportTarget(targetItem)) return;
+                  setSelected(null);
+                  setDetails(null);
+                }}
+              >
+                {reportTargetActionLabel(targetItem)}
+              </ConsoleButton>
+              {!canOpen ? (
+                <Notice tone="strong">{targetItem?.unavailableReason ?? REPORT_TARGET_UNAVAILABLE}</Notice>
+              ) : null}
+            </div>
+
             <DetailGroup title="سجل القرارات">
               {details && details.history.length > 0 ? (
                 details.history.map((entry) => (
@@ -388,7 +425,7 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
               />
             </DetailGroup>
 
-            {selected.status === 'pending' ? (
+            {selected.status === 'pending' && canDecide ? (
               <Field label="سبب القرار (إلزامي، يُحفظ في التدقيق)">
                 <ConsoleTextarea
                   value={note}
@@ -399,7 +436,9 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
               </Field>
             ) : (
               <Notice>
-                البلاغ محسوم: لا قرار ثانٍ. القرار يُنفَّذ من الخادم مرة واحدة فقط للبلاغ المعلّق.
+                {selected.status === 'pending'
+                  ? 'قرارات بلاغات التعليقات غير مدعومة في هذه الشاشة بعد: يبقى البلاغ معلّقاً ولا يتغيّر أي قرار ولا أي حساب.'
+                  : 'البلاغ محسوم: لا قرار ثانٍ. القرار يُنفَّذ من الخادم مرة واحدة فقط للبلاغ المعلّق.'}
               </Notice>
             )}
 
@@ -409,7 +448,7 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
                 والمعاينة والسبب، فلا يُتخذ قرار قبل قراءة البلاغ. وكل قرار يُنفَّذ
                 ويُسجَّل في الخادم وحده (حذف المحتوى الهدف، تعطيل الحساب الهدف،
                 أو رفض بلا أثر)، ولا ينتقل البلاغ إلى «محسوم» قبل رد الخادم. */}
-            {selected.status === 'pending' ? (
+            {selected.status === 'pending' && canDecide ? (
               <div className="aani-console-decision" data-testid="report-decision-actions">
                 <ConsoleButton
                   block
