@@ -26,6 +26,28 @@ export const APPEAL_ATTACHMENT_EXTENSIONS = [
 /** صلاحية رابط العرض الموقّع: قصيرة بقدر ما يكفي للعرض. */
 export const APPEAL_SIGNED_URL_SECONDS = 120;
 
+/**
+ * حدود ضغط صور الطعون: WebP بجودة ~82% وحد أقصى 1920px للضلع الأطول، قبل فحص
+ * الحد النهائي (10MB) حتى تستفيد الصور الكبيرة من الضغط. المستندات لا تُضغط.
+ */
+export const APPEAL_IMAGE_MAX_SIDE = 1920;
+export const APPEAL_IMAGE_QUALITY = 0.82;
+export const APPEAL_IMAGE_MIN_QUALITY = 0.6;
+
+/**
+ * الملف الذي يُرفع فعلاً: المضغوط إذا نجح وكان أصغر من الأصل، وإلا الأصل — فلا
+ * يُرفع ملف أسوأ ولا يُفقد الملف عند فشل الضغط أو كبر نتيجته.
+ */
+export function chooseAppealAttachmentFile<T extends AppealFileLike>(
+  original: T,
+  compressed: T | null | undefined,
+): T {
+  if (!compressed) return original;
+  if (!(compressed.size > 0)) return original;
+  if (compressed.size >= original.size) return original;
+  return compressed;
+}
+
 export const APPEAL_MESSAGES = {
   reasonTooShort: `اكتب سبباً من ${APPEAL_MIN_REASON_LENGTH} أحرف على الأقل.`,
   attachmentRequired: 'أرفق صورة أو مستنداً داعماً لطلبك.',

@@ -13,6 +13,7 @@ import type {
   AdminAuditPage,
   AdminConsoleAccount,
   AdminPromotionPage,
+  AdminPostPage,
   AdminReportPage,
   AdminReviewQueuePage,
   AdminSystemHealth,
@@ -25,6 +26,8 @@ import type {
 
 export const CONSOLE_COUNTS_RPC = 'aani_admin_console_counts';
 export const CONSOLE_LIST_USERS_RPC = 'aani_admin_list_users';
+/** قائمة المنشورات لقسم المحتوى والتوصية (ترحيل 20271218000000). */
+export const CONSOLE_LIST_POSTS_RPC = 'aani_admin_list_posts';
 export const CONSOLE_USER_DETAILS_RPC = 'aani_admin_user_details';
 export const CONSOLE_APPEAL_THREADS_RPC = 'aani_admin_list_appeal_threads';
 export const CONSOLE_APPEAL_MESSAGES_RPC = 'aani_admin_appeal_messages';
@@ -95,6 +98,15 @@ export function consoleListUsers(
 export function consoleUserDetails(userId: string): Promise<AdminRpcResult<AdminUserDetails>> {
   return callConsoleRpc(CONSOLE_USER_DETAILS_RPC, { p_user_id: userId }, (data) =>
     isRecord(data) && typeof data.id === 'string' ? (data as unknown as AdminUserDetails) : null,
+  );
+}
+
+/** قائمة المنشورات: بحث وصفحات، والصف يحمل صاحبه ووسائطه وتوصيته من الخادم. */
+export function consolePostsList(search: string, limit: number, offset: number): Promise<AdminRpcResult<AdminPostPage>> {
+  return callConsoleRpc(
+    CONSOLE_LIST_POSTS_RPC,
+    { p_search: search || null, p_limit: limit, p_offset: offset },
+    asPage<AdminPostPage>,
   );
 }
 

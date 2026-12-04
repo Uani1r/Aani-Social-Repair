@@ -124,6 +124,39 @@ export interface AdminAppealConversation {
   messages: AdminAppealMessage[];
 }
 
+export interface AdminPostRecommendation {
+  state: 'recommended' | 'removed';
+  priority: number;
+  reason: string;
+  promoted_until: string | null;
+  admin_username: string | null;
+  admin_full_name: string | null;
+}
+
+/** صف منشور في قسم المحتوى والتوصية والترويج (من `aani_admin_list_posts`). */
+export interface AdminPostRow {
+  id: string;
+  user_id: string;
+  author_username: string | null;
+  author_full_name: string | null;
+  author_avatar_url: string | null;
+  content: string;
+  post_type: 'text' | 'photo' | 'reel' | string;
+  destination: 'feed' | 'reels' | string;
+  visibility: 'public' | 'private' | string;
+  media_url: string | null;
+  created_at: string;
+  /** التوصية الفعّالة الآن (داخل المدة)، أو null. */
+  recommendation: AdminPostRecommendation | null;
+}
+
+export interface AdminPostPage {
+  total: number;
+  limit: number;
+  offset: number;
+  rows: AdminPostRow[];
+}
+
 export interface AdminPromotionRow {
   id: string;
   post_id: string;

@@ -5,9 +5,11 @@ import test from 'node:test';
 import {
   APPEAL_ATTACHMENT_BUCKET,
   APPEAL_ATTACHMENT_EXTENSIONS,
+  APPEAL_IMAGE_MAX_SIDE,
   APPEAL_MAX_ATTACHMENT_BYTES,
   appealReasonLength,
   buildAppealAttachmentPath,
+  chooseAppealAttachmentFile,
   describeAppealResult,
   isOpenAppealStatus,
   validateAppealAttachment,
@@ -153,12 +155,14 @@ test('نصوص المرجع: الحالة، طلب المراجعة، الرفع
 
   assert.match(form, /طلب مراجعة القرار/);
   assert.match(form, /اكتب تفاصيل اعتراضك هنا بوضوح/);
-  assert.match(form, /اسحب الصورة أو المستند هنا أو/);
-  assert.match(form, /تصفّح الملفات/);
-  assert.match(form, /PNG أو JPG أو WEBP أو PDF أو DOC أو DOCX — حتى 10 ميجابايت/);
-  assert.match(form, /application\/pdf/);
-  assert.match(form, /application\/msword/);
-  assert.match(form, /wordprocessingml\.document/);
+  assert.match(form, /أضف صورة/);
+  // لا نصوص قديمة داخل منطقة الاختيار، ولا أسطر أنواع/حجم ظاهرة.
+  assert.doesNotMatch(form, /اسحب الصورة/);
+  assert.doesNotMatch(form, /تصفّح الملفات/);
+  assert.doesNotMatch(form, /PNG أو JPG أو WEBP/);
+  // الضغط قبل الفحص النهائي، والمستندات لا تُضغط (الفحص يتبع الملف الناتج).
+  assert.match(form, /prepareAppealAttachment/);
+  assert.match(form, /void pickFile/);
   assert.match(form, /إلغاء/);
   assert.match(form, /إرسال الطلب/);
 
@@ -439,4 +443,65 @@ test('قسم الطعون: أزرار القرار أسفل محتوى المر�
   assert.match(appeals, /disabled=\{action\.busy \|\| decisionNote\.trim\(\)\.length === 0\}/);
   assert.match(appeals, /reviewAppeal\(\{/);
   assert.match(appeals, /await loadConversation\(openThread\.id\)/);
+});
+
+
+
+// ——— ضغط صور الطعون قبل الحد النهائي ———
+test('ضغط الصور: WebP ~82% و1920px، والمستندات لا تُضغط', () => {
+  const compressor = readFileSync(
+    new URL('../../../utils/mediaCompressor.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    compressor,
+    /appealImage: \{ maxSide: 1920, targetBytes: 400 \* 1024, startQuality: 0\.82, minQuality: 0\.6 \}/,
+  );
+  assert.equal(APPEAL_IMAGE_MAX_SIDE, 1920);
+  // الضغط للصور وحدها، ثم فحص الحد النهائي على الملف الناتج.
+  assert.match(attachments, /compressImage\(file, 'appealImage'\)/);
+  assert.match(attachments, /isImageAppealAttachment\(fileLike\)/);
+  assert.match(form, /prepareAppealAttachment/);
+  assert.match(form, /validateAppealAttachment\(\{ name: prepared\.name/);
+});
+
+test('ضغط الصور: المضغوط الأصغر يُرفع، وإلا الأصل (فشل أو أكبر أو صفر)', () => {
+  const original = { name: 'a.png', type: 'image/png', size: 3000 };
+  const smaller = { name: 'a.webp', type: 'image/webp', size: 1000 };
+  assert.deepEqual(chooseAppealAttachmentFile(original, smaller), smaller);
+  assert.deepEqual(
+    chooseAppealAttachmentFile(original, { name: 'a.webp', type: 'image/webp', size: 4000 }),
+    original,
+  );
+  assert.deepEqual(
+    chooseAppealAttachmentFile(original, { name: 'a.webp', type: 'image/webp', size: 0 }),
+    original,
+  );
+  assert.deepEqual(chooseAppealAttachmentFile(original, null), original);
+});
+
+// ——— قسم المحتوى والتوصية: قائمة منشورات حقيقية، لا UUID يدوي ———
+test('قسم المحتوى: قائمة منشورات من الخادم وتوصية من الصف مباشرة', () => {
+  const content = readFileSync(
+    new URL('../components/console/ContentSection.tsx', import.meta.url),
+    'utf8',
+  );
+  const consoleService = readFileSync(
+    new URL('../services/console.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(consoleService, /CONSOLE_LIST_POSTS_RPC = 'aani_admin_list_posts'/);
+  assert.match(consoleService, /export function consolePostsList/);
+  assert.match(content, /consolePostsList\(query, CONSOLE_PAGE_SIZE, pageOffset\(page\)\)/);
+  // الصف يحمل صاحب المنشور ومحتواه ووسائطه وتاريخه وحالة توصيته.
+  assert.match(content, /displayName\(row\.author_full_name, row\.author_username\)/);
+  assert.match(content, /content-post-text/);
+  assert.match(content, /formatAdminDate\(row\.created_at\)/);
+  assert.match(content, /content-recommendation/);
+  assert.match(content, /promotionStateLabel\(row\.recommendation\.state\)/);
+  assert.match(content, /describePromotionWindow\(row\.recommendation\.state/);
+  // التوصية من الصف المختار: لا إدخال UUID يدوي.
+  assert.match(content, /postId: promoteFor\.id/);
+  assert.doesNotMatch(content, /معرّف المنشور \(UUID\)/);
+  assert.match(content, /data-testid="content-promote"/);
 });

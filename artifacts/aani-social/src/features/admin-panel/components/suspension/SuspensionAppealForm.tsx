@@ -6,6 +6,13 @@
  *
  * لا إرسال محلي ولا مؤقت يُحاكي الطلب: تُمرَّر القيم إلى `onSubmit` التي ترفع
  * الملف إلى bucket خاص ثم تستدعي `aani_admin_submit_appeal`.
+ *
+ * سباق الاختيار والضغط (يحسمه هذا الملف):
+ *   * الاختيار الجديد يمسح الملف السابق فوراً، فلا يُرسل ملف اختيار سابق أبداً.
+ *   * أثناء التجهيز: حالة «جارٍ تجهيز الصورة...» ظاهرة، وزر الإرسال معطّل،
+ *     وCtrl+Enter لا يرسل (`submit` يتحقق من preparing).
+ *   * نتيجة اختيار قديم وصلت بعد اختيار أحدث تُهمل: `createAppealSelectionGate`
+ *     يضمن أن الأحدث وحده يفوز، فلا تستبدل معاينة الأحدث بنتيجة قديمة.
  */
 
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
@@ -15,6 +22,8 @@ import {
   isImageAppealAttachment,
   validateAppealAttachment,
 } from '../../services/appealPolicy';
+import { prepareAppealAttachment } from '../../services/appealAttachments';
+import { createAppealSelectionGate } from '../../services/appealSelection';
 
 export default function SuspensionAppealForm({
   busy,
@@ -22,48 +31,81 @@ export default function SuspensionAppealForm({
   onSubmit,
   onBack,
   onCancel,
+  prepareAttachment = prepareAppealAttachment,
 }: {
   busy: boolean;
   serverError: string | null;
   onSubmit: (reason: string, file: File) => void;
   onBack: () => void;
   onCancel: () => void;
+  /** تجهيز المرفق (ضغط الصورة وفحصها). يُحقن في اختبار المتصفح بمؤخّر زمني. */
+  prepareAttachment?: (file: File) => Promise<File>;
 }) {
   const [reason, setReason] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [reasonError, setReasonError] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  // حارس الاختيار: أحدث اختيار وحده يفوز (انظر appealSelection).
+  const selection = useRef(createAppealSelectionGate());
 
   // معاينة الصورة تُحرَّر عند تغييرها أو مغادرة الشاشة (بلا تسريب ذاكرة).
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
 
-  const pickFile = (next: File | null) => {
+  // مغادرة الشاشة تُبطل أي تجهيز جارٍ، فلا يُسجَّل بعدها ملف.
+  useEffect(() => () => selection.current.cancel(), []);
+
+  // الضغط قبل فحص الحد النهائي (10MB) للصور وحدها؛ المستندات كما هي،
+  // وفشل الضغط يُبقي الأصل فلا يُمنع الإرسال.
+  const pickFile = async (next: File | null) => {
+    const token = selection.current.begin();
+    setFileError(null);
+
     if (!next) {
+      setPreparing(false);
       setFile(null);
       setPreviewUrl(null);
       return;
     }
-    const check = validateAppealAttachment({ name: next.name, type: next.type, size: next.size });
+
+    // لا يبقى ملف الاختيار السابق قابلاً للإرسال أثناء تجهيز البديل.
+    setFile(null);
+    setPreviewUrl(null);
+    setPreparing(true);
+
+    let candidate: File;
+    try {
+      candidate = await prepareAttachment(next);
+    } catch {
+      // فشل التجهيز لا يمنع الطعن: يُفحص الملف الأصلي ويُرسل كما هو.
+      candidate = next;
+    }
+
+    // نتيجة اختيار قديم (تجاوزه اختيار أحدث أو إزالة) تُهمل ولا تُعرض.
+    const prepared = selection.current.settle(token, candidate);
+    if (!prepared) return;
+    setPreparing(false);
+
+    const check = validateAppealAttachment({ name: prepared.name, type: prepared.type, size: prepared.size });
     if (!check.ok) {
       setFile(null);
       setPreviewUrl(null);
       setFileError(check.message);
       return;
     }
-    setFileError(null);
-    setFile(next);
-    // المعاينة للصور وحدها؛ المستند يُعرض باسمه بلا معاينة صورة.
-    setPreviewUrl(isImageAppealAttachment(next) ? URL.createObjectURL(next) : null);
+    setFile(prepared);
+    // المعاينة للصور وحدها (بالملف المضغوط)؛ المستند يُعرض باسمه بلا معاينة صورة.
+    setPreviewUrl(isImageAppealAttachment(prepared) ? URL.createObjectURL(prepared) : null);
   };
 
   const onPick = (event: ChangeEvent<HTMLInputElement>) => {
-    pickFile(event.target.files?.[0] ?? null);
+    void pickFile(event.target.files?.[0] ?? null);
     // يُسمح باختيار الملف نفسه مرة أخرى (استبدال).
     event.target.value = '';
   };
@@ -71,11 +113,12 @@ export default function SuspensionAppealForm({
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDragging(false);
-    pickFile(event.dataTransfer?.files?.[0] ?? null);
+    void pickFile(event.dataTransfer?.files?.[0] ?? null);
   };
 
   const submit = () => {
-    if (busy) return;
+    // لا إرسال أثناء الإرسال ولا أثناء تجهيز الملف (الملف السابق ممسوح).
+    if (busy || preparing) return;
     const reasonCheck = appealReasonLength(reason);
     const reasonMessage = reasonCheck < 5 ? APPEAL_MESSAGES.reasonTooShort : null;
     const fileMessage = file ? null : APPEAL_MESSAGES.attachmentRequired;
@@ -135,8 +178,11 @@ export default function SuspensionAppealForm({
         <label className="aani-susp__label">مستندات أو لقطات شاشة داعمة</label>
 
         <div
-          className={`aani-susp__upload${dragging ? ' is-dragover' : ''}${file ? ' has-file' : ''}`}
+          className={`aani-susp__upload${dragging ? ' is-dragover' : ''}${file ? ' has-file' : ''}${
+            preparing ? ' is-preparing' : ''
+          }`}
           data-testid="suspension-dropzone"
+          aria-busy={preparing}
           onDragOver={(event) => {
             event.preventDefault();
             setDragging(true);
@@ -153,7 +199,22 @@ export default function SuspensionAppealForm({
             onChange={onPick}
           />
 
-          {file ? (
+          {preparing ? (
+            <div
+              className="aani-susp__preparing"
+              role="status"
+              aria-live="polite"
+              data-testid="suspension-preparing"
+            >
+              <span className="aani-susp__spinner" aria-hidden="true" />
+              <div className="aani-susp__preparing-text">
+                <div className="aani-susp__preparing-title">جارٍ تجهيز الصورة...</div>
+                <div className="aani-susp__preparing-hint">
+                  يُضغط الملف ويُفحص قبل الإرسال. قد يستغرق لحظات.
+                </div>
+              </div>
+            </div>
+          ) : file ? (
             <div className="aani-susp__preview" data-testid="suspension-preview">
               <button
                 type="button"
@@ -163,7 +224,7 @@ export default function SuspensionAppealForm({
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  pickFile(null);
+                  void pickFile(null);
                 }}
               >
                 ✕
@@ -201,12 +262,7 @@ export default function SuspensionAppealForm({
                   <path d="M20 16v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2" />
                 </svg>
               </div>
-              <div className="aani-susp__upload-main">
-                اسحب الصورة أو المستند هنا أو <span>تصفّح الملفات</span>
-              </div>
-              <div className="aani-susp__upload-sub">
-                PNG أو JPG أو WEBP أو PDF أو DOC أو DOCX — حتى 10 ميجابايت
-              </div>
+              <div className="aani-susp__upload-main">أضف صورة</div>
             </button>
           )}
         </div>
@@ -237,10 +293,10 @@ export default function SuspensionAppealForm({
           type="button"
           className="aani-susp__submit"
           data-testid="suspension-submit"
-          disabled={busy}
+          disabled={busy || preparing}
           onClick={submit}
         >
-          {busy ? 'جارٍ الإرسال...' : 'إرسال الطلب'}
+          {busy ? 'جارٍ الإرسال...' : preparing ? 'جارٍ التجهيز...' : 'إرسال الطلب'}
         </button>
       </div>
     </div>
