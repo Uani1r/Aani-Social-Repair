@@ -194,9 +194,11 @@ jobs:
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileLoad.test.ts
 
       # التعطيل والطعون: النص (5 أحرف) والمرفق (PNG/JPG/WEBP ≤10MB) والقرار
-      # الواحد وإعادة التحقق الدورية وربط الشاشة بالخادم (منطق خالص).
+      # الواحد وإعادة التحقق الدورية وربط الشاشة بالخادم (منطق خالص). وسياسة
+      # تجهيز المرفق: أحدث اختيار وحده يفوز، ولا ملف سابق يُرسل، وحالة تجهيز
+      # ظاهرة مع زر إرسال معطّل.
       - name: Unit tests @workspace/aani-social (suspension appeals)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/appealPolicy.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/appealPolicy.test.ts ./src/features/admin-panel/tests/appealSelection.test.ts
 
       # سجل أسماء المستخدمين: العميل لا يلمسه ولا يشتق صلاحية إدارة من
       # user_metadata، والترحيل يسحب الصلاحيات ويشغّل RLS ويسجّل التدقيق.

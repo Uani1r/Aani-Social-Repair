@@ -50,12 +50,15 @@ export default function SuspensionScreen({
   userId,
   onRefresh,
   onSignOut,
+  prepareAttachment,
 }: {
   data: AdminMySuspension;
   profile?: Profile | null;
   userId: string;
   onRefresh: () => void;
   onSignOut: () => void;
+  /** تجهيز المرفق (ضغط الصورة). يُحقن في اختبار المتصفح بمؤخّر زمني. */
+  prepareAttachment?: (file: File) => Promise<File>;
 }) {
   const suspension = data.suspension;
   const appeal = data.appeal;
@@ -149,6 +152,7 @@ export default function SuspensionScreen({
         <SuspensionAppealForm
           busy={busy}
           serverError={serverError}
+          prepareAttachment={prepareAttachment}
           onSubmit={(reason, file) => void submit(reason, file)}
           onBack={() => goToPage('status')}
           onCancel={() => goToPage('status')}

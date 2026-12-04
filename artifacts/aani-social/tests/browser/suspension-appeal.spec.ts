@@ -261,3 +261,140 @@ test.describe('الحساب المعطّل — سطح المكتب', () => {
     ).toBe('50px');
   });
 });
+
+
+
+// ——— تجهيز الصورة: الإرسال أثناء الضغط وتبديل الملفات السريع ———
+// السباق كان يسمح بإرسال ملف اختيار سابق، أو باستبدال معاينة الأحدث بنتيجة
+// اختيار قديم. الاختبار يحسم التوقيت بنفسه عبر تجهيز محقون في الـharness
+// (window.__appealPrepareDelay / __appealPrepareDelays بالاسم)، فيُفتح المساران
+// في كل تشغيل، لا بالحظ. الرفع وRPC نفس المسار الحقيقي (Supabase محقون).
+const preparing = (page: Page) => page.getByTestId('suspension-preparing');
+const submitButton = (page: Page) => page.getByTestId('suspension-submit');
+const previewName = (page: Page) => page.getByTestId('suspension-preview-name');
+const uploadedDetails = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __appealUploadDetails?: Array<{ path: string; name: string; size: number; type: string }>;
+        }
+      ).__appealUploadDetails ?? [],
+  );
+const namedPng = (name: string) => ({
+  name,
+  mimeType: 'image/png',
+  buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+});
+
+async function openAppealForm(page: Page): Promise<void> {
+  await page.goto('/suspension-appeal-test.html');
+  await page.getByTestId('suspension-appeal-button').click();
+  await expect(screen(page)).toHaveAttribute('data-page', 'form');
+  await page.getByTestId('suspension-reason').fill('سبب اعتراض واضح على التعطيل');
+}
+
+async function setPrepareDelay(page: Page, delay: number): Promise<void> {
+  await page.evaluate((value) => {
+    (window as unknown as { __appealPrepareDelay?: number }).__appealPrepareDelay = value;
+  }, delay);
+}
+
+async function setPrepareDelays(page: Page, delays: Record<string, number>): Promise<void> {
+  await page.evaluate((value) => {
+    (window as unknown as { __appealPrepareDelays?: Record<string, number> }).__appealPrepareDelays =
+      value;
+  }, delays);
+}
+
+test.describe('تجهيز الصورة — سباق الاختيار والضغط', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('الإرسال أثناء الضغط: حالة واضحة وزر معطّل ولا طلب', async ({ page }) => {
+    await openAppealForm(page);
+    await setPrepareDelay(page, 1200);
+    await page.getByTestId('suspension-file-input').setInputFiles(namedPng('photo.png'));
+
+    // 1) حالة واضحة أثناء التجهيز، ولا معاينة ولا ملف جاهز.
+    await expect(preparing(page)).toBeVisible();
+    await expect(preparing(page)).toHaveAttribute('role', 'status');
+    await expect(preparing(page)).toContainText('جارٍ تجهيز الصورة');
+    await expect(page.getByTestId('suspension-preview')).toHaveCount(0);
+
+    // 2) زر الإرسال معطّل حتى ينتهي الضغط والتحقق.
+    await expect(submitButton(page)).toBeDisabled();
+    await expect(submitButton(page)).toHaveText('جارٍ التجهيز...');
+
+    // محاولة إرسال حقيقية أثناء التجهيز (Ctrl+Enter): لا رفع ولا استدعاء
+    // ولا خطأ «أرفق ملفاً» يظهر قبل أن يصبح الملف جاهزاً.
+    await page.getByTestId('suspension-reason').focus();
+    await page.keyboard.press('Control+Enter');
+    expect(await uploads(page)).toHaveLength(0);
+    expect(await calls(page)).toHaveLength(0);
+    await expect(page.getByTestId('suspension-file-error')).toHaveCount(0);
+    await expect(screen(page)).toHaveAttribute('data-page', 'form');
+
+    // بعد انتهاء التجهيز: الملف جاهز والزر متاح والإرسال يعمل.
+    await expect(previewName(page)).toHaveText('photo.png', { timeout: 10_000 });
+    await expect(preparing(page)).toHaveCount(0);
+    await expect(submitButton(page)).toHaveText('إرسال الطلب');
+    await expect(submitButton(page)).toBeEnabled();
+
+    await submitButton(page).click();
+    await expect(screen(page)).toHaveAttribute('data-page', 'pending', { timeout: 15_000 });
+    expect(await uploads(page)).toHaveLength(1);
+  });
+
+  test('تبديل الملفات بسرعة: الأحدث وحده يفوز ولا يُرسل السابق', async ({ page }) => {
+    await openAppealForm(page);
+    // الاختيار الأول بطيء والثاني سريع: نتيجته تصل بعد الأحدث.
+    await setPrepareDelays(page, { 'first.png': 1200, 'second.png': 250 });
+
+    await page.getByTestId('suspension-file-input').setInputFiles(namedPng('first.png'));
+    await expect(preparing(page)).toBeVisible();
+    await page.getByTestId('suspension-file-input').setInputFiles(namedPng('second.png'));
+
+    await expect(previewName(page)).toHaveText('second.png', { timeout: 10_000 });
+    // 4) نتيجة الاختيار الأول تصل الآن: لا تستبدل اختياراً أحدث.
+    await page.waitForTimeout(1400);
+    await expect(previewName(page)).toHaveText('second.png');
+    await expect(preparing(page)).toHaveCount(0);
+    await expect(page.getByTestId('suspension-file-error')).toHaveCount(0);
+
+    await submitButton(page).click();
+    await expect(screen(page)).toHaveAttribute('data-page', 'pending', { timeout: 15_000 });
+    const details = await uploadedDetails(page);
+    expect(details).toHaveLength(1);
+    expect(details[0].name).toBe('second.png');
+    const recorded = await calls(page);
+    expect(recorded.map((call) => call.name)).toEqual(['aani_admin_submit_appeal']);
+    expect(recorded[0].params).toMatchObject({ p_attachment_path: details[0].path });
+  });
+
+  test('اختيار بديل بعد الجاهزية: الملف السابق لا يُرسل', async ({ page }) => {
+    await openAppealForm(page);
+    await page.getByTestId('suspension-file-input').setInputFiles(namedPng('first.png'));
+    await expect(previewName(page)).toHaveText('first.png');
+    await expect(submitButton(page)).toBeEnabled();
+
+    // 3) اختيار ملف بديل: الملف السابق يُمحى فوراً ولا يُرسل.
+    await setPrepareDelay(page, 1200);
+    await page.getByTestId('suspension-file-input').setInputFiles(namedPng('second.png'));
+    await expect(preparing(page)).toBeVisible();
+    await expect(page.getByTestId('suspension-preview')).toHaveCount(0);
+    await expect(submitButton(page)).toBeDisabled();
+
+    await page.getByTestId('suspension-reason').focus();
+    await page.keyboard.press('Control+Enter');
+    expect(await uploads(page)).toHaveLength(0);
+    expect(await calls(page)).toHaveLength(0);
+    await expect(screen(page)).toHaveAttribute('data-page', 'form');
+
+    await expect(previewName(page)).toHaveText('second.png', { timeout: 10_000 });
+    await submitButton(page).click();
+    await expect(screen(page)).toHaveAttribute('data-page', 'pending', { timeout: 15_000 });
+    const details = await uploadedDetails(page);
+    expect(details).toHaveLength(1);
+    expect(details[0].name).toBe('second.png');
+  });
+});

@@ -7,6 +7,13 @@
  * reason, upload the supporting image into the caller's folder, then submit the
  * appeal through aani_admin_submit_appeal — with no network.
  *
+ * The attachment preparation (image compression) is injected too, with a delay the
+ * test sets itself, so the "preparing" state and rapid file replacement can be
+ * exercised deterministically instead of by luck:
+ *   window.__appealPrepareDelay  = ms applied to every pick
+ *   window.__appealPrepareDelays = { 'first.png': 1200, ... } per file name
+ * Without either the preparation resolves at once (the default path).
+ *
  * state (query string):
  *   (absent)/status  first suspension, no appeal yet
  *   pending          an appeal is open (new) → review screen
@@ -26,6 +33,17 @@ const USER_ID = 'a0000000-0000-4000-8000-000000000004';
 const SUSPENSION_ID = '50000000-0000-4000-8000-000000000001';
 const ADMIN_ID = 'a0000000-0000-4000-8000-000000000002';
 
+type UploadedFile = { path: string; name: string; size: number; type: string };
+type HarnessWindow = Window & {
+  __appealUploads?: string[];
+  __appealUploadDetails?: UploadedFile[];
+  __appealCalls?: Array<{ name: string; params: Record<string, unknown> }>;
+  __appealPrepareDelay?: number;
+  __appealPrepareDelays?: Record<string, number>;
+};
+
+const harnessWindow = window as unknown as HarnessWindow;
+
 const mode = new URLSearchParams(window.location.search).get('state') ?? 'status';
 // ?slow=1 يجعل الرفع بطيئاً لاختبار حالة التحميل، و?rpc=error يجعل الخادم
 // يرفض الطلب لاختبار حالة الخطأ. لا يغيّر أي منهما منطق الشاشة الحقيقي.
@@ -33,17 +51,25 @@ const slow = new URLSearchParams(window.location.search).get('slow') === '1';
 const rpcFailure = new URLSearchParams(window.location.search).get('rpc') === 'error';
 
 const uploads: string[] = [];
+const uploadDetails: UploadedFile[] = [];
 const calls: Array<{ name: string; params: Record<string, unknown> }> = [];
-(window as unknown as { __appealUploads: string[] }).__appealUploads = uploads;
-(window as unknown as { __appealCalls: unknown[] }).__appealCalls = calls;
+harnessWindow.__appealUploads = uploads;
+harnessWindow.__appealUploadDetails = uploadDetails;
+harnessWindow.__appealCalls = calls;
 (window as unknown as { __signedOut: boolean }).__signedOut = false;
 
 const stubClient = {
   storage: {
     from: () => ({
-      upload: async (path: string) => {
+      upload: async (path: string, body: File) => {
         if (slow) await new Promise((resolve) => setTimeout(resolve, 600));
         uploads.push(path);
+        uploadDetails.push({
+          path,
+          name: body?.name ?? '',
+          size: body?.size ?? 0,
+          type: body?.type ?? '',
+        });
         return { data: { path }, error: null };
       },
       createSignedUrl: async (path: string) => ({
@@ -65,6 +91,28 @@ const stubClient = {
 } as unknown as SupabaseClient;
 
 setAdminPanelSupabaseClient(stubClient);
+
+/**
+ * تجهيز المرفق في الـharness: صورة PNG قابلة للفك تُعاد «مضغوطة» بنصف الحجم بعد
+ * مؤخّر يضبطه الاختبار، فيُفتح مسار «الإرسال أثناء التجهيز» و«نتيجة قديمة تصل بعد
+ * أحدث» بحسم زمني. غير ذلك (مستند، أو ملف غير صالح للفك) يبقى كما هو — كما يفعل
+ * prepareAppealAttachment الحقيقي حين لا يُنتج ضغطاً أصغر.
+ */
+async function prepareAttachment(file: File): Promise<File> {
+  const delay = harnessWindow.__appealPrepareDelays?.[file.name]
+    ?? harnessWindow.__appealPrepareDelay
+    ?? 0;
+  if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+
+  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const head = new Uint8Array(await file.slice(0, signature.length).arrayBuffer());
+  const decodablePng = head.length === signature.length
+    && signature.every((byte, index) => head[index] === byte);
+  if (!file.type.startsWith('image/') || !decodablePng) return file;
+
+  const bytes = new Uint8Array(Math.max(1, Math.floor(file.size / 2)));
+  return new File([bytes], file.name, { type: file.type });
+}
 
 const suspension = {
   id: SUSPENSION_ID,
@@ -131,6 +179,7 @@ function Harness() {
         data={data}
         profile={profile}
         userId={USER_ID}
+        prepareAttachment={prepareAttachment}
         onRefresh={() => setRefreshed((count) => count + 1)}
         onSignOut={() => {
           (window as unknown as { __signedOut: boolean }).__signedOut = true;
