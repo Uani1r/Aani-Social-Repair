@@ -79,33 +79,29 @@ export default function SuspensionAppealForm({
     setPreviewUrl(null);
     setPreparing(true);
 
-    let prepared: File;
+    let candidate: File;
     try {
-      prepared = await prepareAttachment(next);
+      candidate = await prepareAttachment(next);
     } catch {
       // فشل التجهيز لا يمنع الطعن: يُفحص الملف الأصلي ويُرسل كما هو.
-      prepared = next;
+      candidate = next;
     }
 
     // نتيجة اختيار قديم (تجاوزه اختيار أحدث أو إزالة) تُهمل ولا تُعرض.
-    const accepted = selection.current.settle(token, prepared);
-    if (!accepted) return;
+    const prepared = selection.current.settle(token, candidate);
+    if (!prepared) return;
     setPreparing(false);
 
-    const check = validateAppealAttachment({
-      name: accepted.name,
-      type: accepted.type,
-      size: accepted.size,
-    });
+    const check = validateAppealAttachment({ name: prepared.name, type: prepared.type, size: prepared.size });
     if (!check.ok) {
       setFile(null);
       setPreviewUrl(null);
       setFileError(check.message);
       return;
     }
-    setFile(accepted);
+    setFile(prepared);
     // المعاينة للصور وحدها (بالملف المضغوط)؛ المستند يُعرض باسمه بلا معاينة صورة.
-    setPreviewUrl(isImageAppealAttachment(accepted) ? URL.createObjectURL(accepted) : null);
+    setPreviewUrl(isImageAppealAttachment(prepared) ? URL.createObjectURL(prepared) : null);
   };
 
   const onPick = (event: ChangeEvent<HTMLInputElement>) => {

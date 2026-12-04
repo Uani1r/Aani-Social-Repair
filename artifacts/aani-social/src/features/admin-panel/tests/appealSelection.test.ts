@@ -66,11 +66,11 @@ test('نموذج الطعن: تجهيز ظاهر، إرسال معطّل، وم�
   assert.match(form, /const selection = useRef\(createAppealSelectionGate\(\)\)/);
   const tokenIndex = form.indexOf('const token = selection.current.begin();');
   const clearIndex = form.indexOf('setFile(null);\n    setPreviewUrl(null);\n    setPreparing(true);');
-  const settleIndex = form.indexOf('const accepted = selection.current.settle(token, prepared);');
+  const settleIndex = form.indexOf('const prepared = selection.current.settle(token, candidate);');
   assert.ok(tokenIndex > 0, 'كل اختيار يفتح رمزاً');
   assert.ok(clearIndex > tokenIndex, 'الاختيار الجديد يمسح الملف السابق قبل التجهيز');
   assert.ok(settleIndex > clearIndex, 'النتيجة تُقبل بالرمز بعد انتهاء التجهيز');
-  assert.match(form, /if \(!accepted\) return;/);
+  assert.match(form, /if \(!prepared\) return;/);
 
   // حالة واضحة أثناء التجهيز.
   assert.match(form, /const \[preparing, setPreparing\] = useState\(false\)/);
