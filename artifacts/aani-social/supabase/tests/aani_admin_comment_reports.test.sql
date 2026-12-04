@@ -48,6 +48,24 @@ truncate table
   public.aani_admin_suspensions,
   public.aani_admin_audit_log;
 
+-- الحسابات الخمسة من المخطط المصغّر: تُضمن هنا صراحةً (on conflict) حتى لا يعتمد
+-- الاختبار على ترتيب تعبئة المخطط.
+insert into auth.users (id) values
+  ('a0000000-0000-4000-8000-000000000001'),
+  ('a0000000-0000-4000-8000-000000000002'),
+  ('a0000000-0000-4000-8000-000000000003'),
+  ('a0000000-0000-4000-8000-000000000004'),
+  ('a0000000-0000-4000-8000-000000000005')
+on conflict (id) do nothing;
+
+insert into public.profiles (id, username) values
+  ('a0000000-0000-4000-8000-000000000001', 'founder_fin'),
+  ('a0000000-0000-4000-8000-000000000002', 'admin_one'),
+  ('a0000000-0000-4000-8000-000000000003', 'official_account'),
+  ('a0000000-0000-4000-8000-000000000004', 'normal_user'),
+  ('a0000000-0000-4000-8000-000000000005', 'target_user')
+on conflict (id) do nothing;
+
 insert into public.posts (id, user_id, content, visibility) values
   ('91000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000004',
    'منشور للتعليقات', 'public'),
