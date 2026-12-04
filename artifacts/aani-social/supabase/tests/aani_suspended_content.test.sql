@@ -78,10 +78,13 @@ begin
     raise exception 'ASSERT: RLS must stay enabled on public.posts and public.stories';
   end if;
 
+  -- الاسم نفسه يُستخدم لاحقاً على public.comments (20271222000000)، فحارسا
+  -- هذه المرحلة هما المنشورات والقصص وحدهما.
   select count(*) into v_guard_count
   from pg_policies
   where schemaname = 'public'
     and policyname = 'aani_suspended_author_read_guard'
+    and tablename in ('posts', 'stories')
     and permissive = 'RESTRICTIVE'
     and cmd = 'SELECT'
     and coalesce(qual, '') ilike '%aani_account_content_hidden%'
