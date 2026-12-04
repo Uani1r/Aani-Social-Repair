@@ -610,7 +610,7 @@ begin
 end;
 $$;
 
-revoke all on function public.aani_admin_message_report_deny(uuid, uuid, uuid, uuid, text, text) from public, anon, authenticated;
+revoke all on function public._aani_admin_message_report_deny(uuid, uuid, uuid, uuid, text, text) from public, anon, authenticated;
 revoke all on function public._aani_admin_message_report_context(uuid, uuid, uuid) from public, anon, authenticated;
 revoke all on function public._aani_admin_message_review_log_immutable() from public, anon, authenticated;
 revoke all on function public._aani_message_report_stamp_resolved() from public, anon, authenticated;
@@ -624,7 +624,7 @@ grant execute on function public.aani_admin_message_report_purge(integer) to ser
 
 do $$
 begin
-  if has_function_privilege('authenticated', 'public.aani_admin_message_report_deny(uuid, uuid, uuid, uuid, text, text)', 'EXECUTE')
+  if has_function_privilege('authenticated', 'public._aani_admin_message_report_deny(uuid, uuid, uuid, uuid, text, text)', 'EXECUTE')
      or has_function_privilege('authenticated', 'public._aani_admin_message_report_context(uuid, uuid, uuid)', 'EXECUTE')
      or has_function_privilege('authenticated', 'public.aani_admin_message_report_purge(integer)', 'EXECUTE')
      or has_function_privilege('anon', 'public.aani_admin_message_report_open(uuid, text, integer)', 'EXECUTE') then

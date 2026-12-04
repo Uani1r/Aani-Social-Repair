@@ -65,7 +65,7 @@ begin
     raise exception 'ASSERT: messages, reports, grants and the review log must stay unreadable by clients';
   end if;
   if has_function_privilege('authenticated', 'public.aani_admin_message_report_purge(integer)', 'EXECUTE')
-     or has_function_privilege('authenticated', 'public.aani_admin_message_report_deny(uuid, uuid, uuid, uuid, text, text)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'public._aani_admin_message_report_deny(uuid, uuid, uuid, uuid, text, text)', 'EXECUTE')
      or has_function_privilege('authenticated', 'public._aani_admin_message_report_context(uuid, uuid, uuid)', 'EXECUTE') then
     raise exception 'ASSERT: internal review helpers and the purge must stay server-only';
   end if;
