@@ -33,11 +33,14 @@ type Page = 'status' | 'form' | 'pending' | 'result';
 const APPEAL_RECEIVED_TOAST = 'تم استلام طلب المراجعة. سنُعلمك بالنتيجة فور الانتهاء.';
 const APPEAL_SEND_FAILED = 'تعذّر إرسال الطلب. حاول مجدداً.';
 
-/** الصفحة التي يفرضها الخادم: طعن مفتوح، أو قرار محسوم، أو بلا طعن. */
+/** الصفحة التي يفرضها الخادم: طعن مفتوح، أو قبول محسوم، أو رفض يعود للحالة. */
 function serverPageFor(data: AdminMySuspension): Page {
   const appeal = data.appeal;
   if (appeal && isOpenAppealStatus(appeal.status)) return 'pending';
-  if (appeal && (appeal.status === 'accepted' || appeal.status === 'rejected')) return 'result';
+  // الرفض لا يلغي التعطيل: تعود صفحة الحالة الأصلية بالسبب وزر طلب مراجعة
+  // وتسجيل الخروج، فيستطيع صاحب الحساب تقديم طعن جديد. القبول وحده يعيد
+  // التفعيل ويُعرض نتيجته.
+  if (appeal && appeal.status === 'accepted') return 'result';
   return 'status';
 }
 

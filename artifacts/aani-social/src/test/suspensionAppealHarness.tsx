@@ -112,7 +112,7 @@ const data: AdminMySuspension = {
   suspended: mode !== 'accepted',
   suspension,
   appeal: appealFor(),
-  canAppeal: mode === 'status',
+  canAppeal: mode !== 'pending',
 };
 
 const profile: Profile = {

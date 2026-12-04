@@ -614,3 +614,47 @@ for (const viewport of [
     });
   });
 }
+
+
+
+// ——— الطعون: أزرار القرار في نهاية محتوى مراجعة الطعن ———
+const APPEAL_THREAD_ROW = '[data-testid="appeal-thread-row"]';
+const APPEAL_DECISION = '[data-testid="appeal-decision-actions"]';
+const APPEAL_ACCEPT = '[data-testid="appeal-accept"]';
+const APPEAL_REJECT = '[data-testid="appeal-reject"]';
+const APPEAL_NOTE = '[aria-label="ملاحظة القرار"]';
+const APPEAL_COMPOSER = '.aani-console-composer';
+
+/** يفتح قسم الطعون الحقيقي (عميل محقون) ومحادثة الطعن الوحيدة. */
+async function openAppealThread(page: Page): Promise<void> {
+  await page.goto('/admin-panel-test.html?dataset=appeals');
+  await expect(page.locator(APPEAL_THREAD_ROW)).toBeVisible();
+  await page.locator(APPEAL_THREAD_ROW).click();
+  await expect(page.locator(APPEAL_DECISION)).toBeVisible();
+}
+
+test.describe('أزرار قرار الطعن 390×844', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('في نهاية المحتوى: القبول متاح والرفض بملاحظة، والقرار من الخادم', async ({ page }) => {
+    await openAppealThread(page);
+
+    // الموضع: كتلة القرار بعد محادثة الطعن ومربع الرد (أسفل المحتوى).
+    const decisionBox = await page.locator(APPEAL_DECISION).boundingBox();
+    const composerBox = await page.locator(APPEAL_COMPOSER).boundingBox();
+    expect(decisionBox).not.toBeNull();
+    expect(composerBox).not.toBeNull();
+    expect(decisionBox!.y).toBeGreaterThan(composerBox!.y);
+
+    await expect(page.locator(APPEAL_ACCEPT)).toBeEnabled();
+    await expect(page.locator(APPEAL_REJECT)).toBeDisabled();
+
+    await page.locator(APPEAL_NOTE).fill('مخالفة سياسة النشر');
+    await expect(page.locator(APPEAL_REJECT)).toBeEnabled();
+    await page.locator(APPEAL_REJECT).click();
+
+    // القرار من الخادم: الصف يعيد «مرفوض»، والطعن محسوم فلا أزرار قرار جديدة.
+    await expect(page.locator(APPEAL_THREAD_ROW)).toContainText('مرفوض');
+    await expect(page.locator(APPEAL_DECISION)).toHaveCount(0);
+  });
+});

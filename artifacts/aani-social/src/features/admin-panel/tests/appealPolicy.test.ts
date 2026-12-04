@@ -409,3 +409,34 @@ test('تسليم الطعن: حاوية خاصة وسياسات للمستخدم
   assert.match(delivery, /perform public\._aani_admin_require\('admin\.users\.suspend'\)/);
   assert.match(delivery, /appeal not found/);
 });
+
+
+
+// ——— رفض الطعن يعود لصفحة التعطيل، وأزرار القرار أسفل المحادثة ———
+test('شاشة التعطيل: الرفض يعود لصفحة الحالة ويسمح بطعن جديد', () => {
+  // القبول وحده يعرض صفحة النتيجة، والرفض يعود للحالة (لا نتيجة).
+  assert.match(screen, /if \(appeal && appeal\.status === 'accepted'\) return 'result';/);
+  assert.match(screen, /return 'status';/);
+  assert.doesNotMatch(
+    screen,
+    /appeal\.status === 'rejected'\) return 'result'/,
+    'الرفض لا يعرض صفحة النتيجة',
+  );
+  // صفحة الحالة تحمل العنوان والسبب وزر الطلب وتسجيل الخروج (من مكوّناتها).
+  assert.match(statusPage, /تم تعليق حسابك/);
+  assert.match(statusPage, /suspension-reason/);
+  assert.match(statusPage, /suspension-appeal-button/);
+  assert.match(statusPage, /suspension-signout/);
+});
+
+test('قسم الطعون: أزرار القرار أسفل محتوى المراجعة لا أعلى النافذة', () => {
+  // لا أزرار في أعلى النافذة (actions prop) — كل القرار أسفل المحادثة.
+  assert.equal(appeals.includes('actions={'), false, 'لا أزرار أعلى نافذة المحادثة');
+  const composerIndex = appeals.indexOf('aani-console-composer');
+  const decisionIndex = appeals.indexOf('appeal-decision-actions');
+  assert.ok(composerIndex >= 0 && decisionIndex > composerIndex, 'القرار أسفل المحادثة والرد');
+  // الرفض يبقى مشروطاً بملاحظة مكتوبة، والقبول متاح.
+  assert.match(appeals, /disabled=\{action\.busy \|\| decisionNote\.trim\(\)\.length === 0\}/);
+  assert.match(appeals, /reviewAppeal\(\{/);
+  assert.match(appeals, /await loadConversation\(openThread\.id\)/);
+});
