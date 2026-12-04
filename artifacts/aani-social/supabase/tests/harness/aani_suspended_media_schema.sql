@@ -187,7 +187,10 @@ $$;
 revoke all on function public.aani_can_read_media_object(text) from public, anon;
 grant execute on function public.aani_can_read_media_object(text) to authenticated;
 grant execute on function public.aani_media_owner_id(text) to authenticated;
-revoke all on function public.aani_current_account_suspended() from public, anon, authenticated;
+-- سياسة التخزين تستدعي هذا المساعد بصلاحيات القارئ، فالتطبيق يمنحه
+-- لـauthenticated وحدها (كما في 20271214000000)، ويسحبه من anon وPUBLIC.
+revoke all on function public.aani_current_account_suspended() from public, anon;
+grant execute on function public.aani_current_account_suspended() to authenticated;
 
 
 -- ---------------------------------------------------------------------
