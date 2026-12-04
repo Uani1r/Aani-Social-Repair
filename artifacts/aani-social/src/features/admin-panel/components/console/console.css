@@ -1123,3 +1123,103 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+
+
+/* ——— مرفقات الطعن (تحت شرح الطعن) وعارض الصورة داخل التطبيق ——— */
+
+/* صف المرفقات: أسفل الشرح مباشرة، بعرض الورقة ويلتف على الهاتف. */
+.aani-console-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.aani-console-attachments__empty {
+  font-size: 12.5px;
+  color: var(--aani-admin-muted);
+}
+
+/* العارض: نافذة كاملة الشاشة فوق كل الطبقات (فوق بوابة اللوحة نفسها). */
+.aani-console-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483600;
+  display: flex;
+  flex-direction: column;
+  background: rgba(0, 0, 0, 0.96);
+  color: #ffffff;
+  box-sizing: border-box;
+}
+
+.aani-console-viewer,
+.aani-console-viewer * {
+  box-sizing: border-box;
+}
+
+.aani-console-viewer__bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  padding-top: max(var(--aani-admin-safe-top, env(safe-area-inset-top, 0px)), 10px);
+  border-bottom: 1px solid #333333;
+}
+
+.aani-console-viewer__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aani-console-viewer__tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.aani-console-viewer__tool {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid #333333;
+  background: #151515;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.aani-console-viewer__tool:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* المسرح: يتمرّر ويُقرَّب باللمس، والصورة تُكبر بعرضها (1×..4×). */
+.aani-console-viewer__stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.aani-console-viewer__image {
+  display: block;
+  height: auto;
+  max-width: none;
+  margin: auto;
+}

@@ -658,3 +658,113 @@ test.describe('أزرار قرار الطعن 390×844', () => {
     await expect(page.locator(APPEAL_DECISION)).toHaveCount(0);
   });
 });
+
+
+
+// ——— مرفقات الطعن: تحت الشرح، عرض الصورة داخل التطبيق، ولا رابط مُسرَّب ———
+// الرفع والقراءة عبر RPC للمسؤول المخوّل، والرابط الموقّع قصير الصلاحية يُنشأ
+// من التخزين المحقون (data URL) فلا شبكة. الاختبار يثبت أن الزر أسفل شرح
+// الطعن، وأن الصورة تُفتح وتُغلق داخل التطبيق بلا تبويب جديد وبلا رابط معروض.
+const EXPLANATION = '[data-testid="appeal-explanation"]';
+const ATTACHMENT = '[data-testid="appeal-attachment-open"]';
+const ATTACHMENT_ERROR = '[data-testid="appeal-attachment-error"]';
+const VIEWER = '[data-testid="appeal-image-viewer"]';
+const VIEWER_IMAGE = '[data-testid="appeal-image"]';
+const VIEWER_CLOSE = '[data-testid="appeal-image-close"]';
+const VIEWER_ZOOM_IN = '[data-testid="appeal-image-zoom-in"]';
+const VIEWER_ZOOM_OUT = '[data-testid="appeal-image-zoom-out"]';
+
+/** المسارات التي طُلب لها رابط موقّع (لا الرابط نفسه) من عميل التخزين المحقون. */
+const signedPaths = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as { __aaniSignedUrls?: string[] }).__aaniSignedUrls ?? [],
+  );
+
+/** يفتح قسم الطعون الحقيقي ومحادثة الطعن الوحيدة. */
+async function openAttachmentsThread(page: Page, query = ''): Promise<void> {
+  await page.goto(`/admin-panel-test.html?dataset=appeals${query}`);
+  await expect(page.locator(APPEAL_THREAD_ROW)).toBeVisible();
+  await page.locator(APPEAL_THREAD_ROW).click();
+  await expect(page.locator(APPEAL_DECISION)).toBeVisible();
+}
+
+test.describe('مرفقات الطعن 390×844', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('زر عرض الصورة تحت الشرح، ويُفتح ويُغلق بلا تبويب ولا رابط', async ({ page }) => {
+    await openAttachmentsThread(page);
+
+    // 1) الزر تحت شرح الطعن (السبب والملاحظات) وداخل محادثة الطعن.
+    const explanation = await page.locator(EXPLANATION).boundingBox();
+    const button = await page.locator(ATTACHMENT).first().boundingBox();
+    expect(explanation).not.toBeNull();
+    expect(button).not.toBeNull();
+    expect(button!.y).toBeGreaterThan(explanation!.y + explanation!.height - 1);
+    await expect(page.locator('.aani-console-chat').locator(ATTACHMENT).first()).toBeVisible();
+    // 2) صورة ⇒ «عرض الصورة».
+    await expect(page.locator(ATTACHMENT).first()).toHaveText('عرض الصورة');
+
+    // 3) الفتح داخل التطبيق: لا تبويب جديد.
+    let popupOpened = false;
+    page.on('popup', () => {
+      popupOpened = true;
+    });
+    const pagesBefore = page.context().pages().length;
+    await page.locator(ATTACHMENT).first().click();
+    await expect(page.locator(VIEWER)).toBeVisible();
+    await expect(page.locator(VIEWER_IMAGE)).toBeVisible();
+    expect(popupOpened).toBe(false);
+    expect(page.context().pages().length).toBe(pagesBefore);
+
+    // 5) الرابط الموقّع نفسه طُلب لمسار المرفق (لا رابط عام)، ولا يُعرض نصاً.
+    expect(await signedPaths(page)).toEqual(['a0000000-0000-4000-8000-000000000001/photo.png']);
+    const bodyText = await page.locator('body').innerText();
+    expect(bodyText).not.toContain('base64');
+    expect(bodyText).not.toContain('appeal-attachments');
+    expect(await page.locator('a[href*="appeal-attachments"]').count()).toBe(0);
+
+    // تكبير ثم إغلاق بالزر.
+    await expect(page.locator(VIEWER_ZOOM_OUT)).toBeDisabled();
+    await page.locator(VIEWER_ZOOM_IN).click();
+    await expect(page.locator(VIEWER_IMAGE)).toHaveAttribute('data-zoom', '1.5');
+    await page.locator(VIEWER_CLOSE).click();
+    await expect(page.locator(VIEWER)).toHaveCount(0);
+  });
+
+  test('إغلاق بـEscape، والمرفق الثاني مستند باسم «عرض المرفق»', async ({ page }) => {
+    await openAttachmentsThread(page, '&attachments=multi');
+
+    // 7) تعدد المرفقات: صورة ومستند، لكل واحد زرّه ونصّه.
+    await expect(page.locator(ATTACHMENT)).toHaveCount(2);
+    await expect(page.locator(ATTACHMENT).nth(0)).toHaveText('عرض الصورة');
+    // 6) المستند يبقى بعرض مناسب باسم «عرض المرفق».
+    await expect(page.locator(ATTACHMENT).nth(1)).toHaveText('عرض المرفق');
+
+    await page.locator(ATTACHMENT).nth(0).click();
+    await expect(page.locator(VIEWER)).toBeVisible();
+    // 7) الإغلاق بـEscape كما بزر الإغلاق.
+    await page.keyboard.press('Escape');
+    await expect(page.locator(VIEWER)).toHaveCount(0);
+  });
+
+  test('حالة التجهيز أثناء إنشاء الرابط الموقّع', async ({ page }) => {
+    await openAttachmentsThread(page, '&signed=slow');
+    await page.locator(ATTACHMENT).first().click();
+
+    // 7) حالة تحميل ظاهرة: الزر معطّل ونصّه يدل على التجهيز.
+    await expect(page.locator(ATTACHMENT).first()).toHaveText('جارٍ تجهيز العرض…');
+    await expect(page.locator(ATTACHMENT).first()).toBeDisabled();
+    await expect(page.locator(VIEWER_IMAGE)).toBeVisible({ timeout: 10_000 });
+  });
+
+  test('فشل الرابط الموقّع: خطأ ظاهر ولا نافذة عرض ولا رابط', async ({ page }) => {
+    await openAttachmentsThread(page, '&signed=fail');
+    await page.locator(ATTACHMENT).first().click();
+
+    await expect(page.locator(ATTACHMENT_ERROR)).toBeVisible();
+    await expect(page.locator(ATTACHMENT_ERROR)).toContainText('تعذّر عرض المرفق');
+    await expect(page.locator(VIEWER)).toHaveCount(0);
+    const bodyText = await page.locator('body').innerText();
+    expect(bodyText).not.toContain('base64');
+  });
+});
