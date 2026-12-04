@@ -1212,6 +1212,8 @@
   align-items: center;
   justify-content: center;
   padding: 8px;
+  /* المنطقة الآمنة السفلية: الصورة لا تدخل تحت مؤشّر الرئيسية. */
+  padding-bottom: max(var(--aani-admin-safe-bottom, env(safe-area-inset-bottom, 0px)), 8px);
   overflow: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
