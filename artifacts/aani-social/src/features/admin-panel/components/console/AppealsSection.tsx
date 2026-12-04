@@ -222,7 +222,12 @@ export default function AppealsSection() {
         <ul className="aani-console-rowlist">
           {rows.map((row) => (
             <li key={row.id}>
-              <button type="button" className="aani-console-row" onClick={() => setOpenThread(row)}>
+              <button
+                type="button"
+                className="aani-console-row"
+                data-testid="appeal-thread-row"
+                onClick={() => setOpenThread(row)}
+              >
                 <ConsoleAvatar url={row.avatar_url} />
                 <div className="aani-console-row__main">
                   <span className="aani-console-row__name">
@@ -258,25 +263,6 @@ export default function AppealsSection() {
         open={openThread !== null}
         title={conversation ? displayName(conversation.user.fullName, conversation.user.username) : 'محادثة الطعن'}
         onClose={() => setOpenThread(null)}
-        actions={
-          openThread ? (
-            <>
-              <ConsoleButton
-                disabled={action.busy || !isOpen}
-                onClick={() => void decide('accepted')}
-              >
-                قبول وفك الحظر
-              </ConsoleButton>
-              <ConsoleButton
-                variant="secondary"
-                disabled={action.busy || !isOpen || decisionNote.trim().length === 0}
-                onClick={() => void decide('rejected')}
-              >
-                رفض الطعن
-              </ConsoleButton>
-            </>
-          ) : null
-        }
       >
         {conversationLoading ? <LoadingLine text="جارٍ قراءة المحادثة من الخادم…" /> : null}
         {conversationError ? (
@@ -373,6 +359,31 @@ export default function AppealsSection() {
             )}
 
             {action.message ? <ResultLine>{action.message}</ResultLine> : null}
+
+            {/* أزرار القرار في نهاية محتوى مراجعة الطعن: واضحة وثابتة أدنى
+                المحادثة، لا أعلى النافذة. الرفض يبقى مشروطاً بملاحظة مكتوبة،
+                والقرار يُتحقق من نجاحه من الخادم ثم يُعاد الجلب. */}
+            {isOpen ? (
+              <div className="aani-console-decision" data-testid="appeal-decision-actions">
+                <ConsoleButton
+                  block
+                  testId="appeal-accept"
+                  disabled={action.busy}
+                  onClick={() => void decide('accepted')}
+                >
+                  قبول وفك الحظر
+                </ConsoleButton>
+                <ConsoleButton
+                  block
+                  variant="secondary"
+                  testId="appeal-reject"
+                  disabled={action.busy || decisionNote.trim().length === 0}
+                  onClick={() => void decide('rejected')}
+                >
+                  رفض الطعن
+                </ConsoleButton>
+              </div>
+            ) : null}
 
             <Notice>
               الطعن يخص تعطيلاً واحداً. القبول يعيد التفعيل من الخادم، والرفض يُبقي التعطيل. كل قرار

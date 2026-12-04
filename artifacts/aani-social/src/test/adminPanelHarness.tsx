@@ -25,6 +25,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import ShellBottomNav from '@/components/shell/ShellBottomNav';
 import ConsoleShell from '@/features/admin-panel/components/console/ConsoleShell';
+import AppealsSection from '@/features/admin-panel/components/console/AppealsSection';
 import { ADMIN_PANEL_PATH, isAdminPanelPath } from '@/features/admin-panel/console/navigation';
 import { setAdminPanelSupabaseClient } from '@/features/admin-panel/services/client';
 import type { UseAdminPanelResult } from '@/features/admin-panel/hooks/useAdminPanel';
@@ -40,8 +41,14 @@ import '@/features/admin-panel/components/console/console.css';
 const params = new URLSearchParams(window.location.search);
 const forcedPath = params.get('path');
 const accountsMode = params.get('dataset') === 'accounts';
+/** `?dataset=appeals` يعرض قسم الطعون الحقيقي (محادثة واحدة مفتوحة). */
+const appealsMode = params.get('dataset') === 'appeals';
 /** `?verify-fail=1` يجعل الخادم يرفض التوثيق، لاختبار عرض الخطأ في النافذة. */
 const failVerify = params.get('verify-fail') === '1';
+
+const APPEAL_ID = '70000000-0000-4000-8000-000000000001';
+/** طعن واحد قابل للحسم: القرار يغيّر ما تعيده المحادثة والقائمة بعده. */
+const appealState: { status: string } = { status: 'new' };
 
 /**
  * كل نداء RPC يُسجَّل بوسائطه حتى يتحقق الاختبار مما أُرسل فعلاً (مثل
@@ -189,6 +196,83 @@ const fakeClient = {
       return { data: { ok: true, suspension_id: suspensionId }, error: null };
     }
 
+    if (name === 'aani_admin_list_appeal_threads') {
+      return {
+        data: {
+          total: 1,
+          limit: 20,
+          offset: 0,
+          rows: [{
+            id: APPEAL_ID,
+            status: appealState.status,
+            appeal_reason: 'إساءة متكررة في النشر',
+            notes: null,
+            created_at: '2026-12-01T10:00:00.000Z',
+            suspension_id: '50000000-0000-4000-8000-000000000001',
+            suspension_reason: 'إساءة متكررة في النشر',
+            suspension_end_at: null,
+            user_id: 'a0000000-0000-4000-8000-000000000001',
+            username: 'user1',
+            full_name: 'المستخدم الأول',
+            avatar_url: null,
+            last_message: null,
+            message_count: 0,
+          }],
+        },
+        error: null,
+      };
+    }
+
+    if (name === 'aani_admin_appeal_messages') {
+      return {
+        data: {
+          appeal: {
+            id: APPEAL_ID,
+            status: appealState.status,
+            reason: 'إساءة متكررة في النشر',
+            notes: null,
+            createdAt: '2026-12-01T10:00:00.000Z',
+          },
+          user: {
+            id: 'a0000000-0000-4000-8000-000000000001',
+            username: 'user1',
+            fullName: 'المستخدم الأول',
+            avatarUrl: null,
+          },
+          messages: [],
+        },
+        error: null,
+      };
+    }
+
+    if (name === 'aani_admin_appeal_attachments') {
+      return {
+        data: [{
+          bucket: 'appeal-attachments',
+          path: 'a0000000-0000-4000-8000-000000000001/photo.png',
+          mime: 'image/png',
+        }],
+        error: null,
+      };
+    }
+
+    if (name === 'aani_admin_appeal_reply') {
+      return { data: { ok: true }, error: null };
+    }
+
+    if (name === 'aani_admin_review_appeal') {
+      const decision = String(query.p_decision ?? '');
+      if (decision === 'rejected' && String(query.p_note ?? '').trim().length === 0) {
+        return { data: null, error: { message: 'ملاحظة القرار إلزامية عند رفض الطعن.' } };
+      }
+      appealState.status = decision === 'accepted'
+        ? 'accepted'
+        : decision === 'rejected'
+          ? 'rejected'
+          : 'under_review';
+      return { data: { ok: true, decision }, error: null };
+    }
+
     return { data: null, error: new Error(`unexpected rpc: ${name}`) };
   },
 } as unknown as SupabaseClient;
@@ -216,6 +300,18 @@ const PANEL: UseAdminPanelResult = {
 function Harness() {
   const [location] = useLocation();
   const panelPath = forcedPath ?? location;
+
+  // قسم الطعون الحقيقي: محادثة طعن واحدة وأزرار قرارها أسفل المحتوى.
+  if (appealsMode) {
+    return (
+      <>
+        <div dir="rtl" data-testid="appeals-harness">
+          <AppealsSection />
+        </div>
+        <div data-testid="location" data-location={location} />
+      </>
+    );
+  }
 
   return (
     <>

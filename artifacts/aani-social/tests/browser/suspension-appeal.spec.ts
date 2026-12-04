@@ -185,14 +185,30 @@ test.describe('الحساب المعطّل — iPhone 390px', () => {
     await expect(screen(page)).toHaveAttribute('data-page', 'pending');
   });
 
-  test('نتيجة الرفض: سبب القرار الحقيقي واستمرار التعطيل', async ({ page }) => {
+  test('رفض الطعن يعيد صفحة التعطيل الأصلية ويسمح بطعن جديد', async ({ page }) => {
     await page.goto('/suspension-appeal-test.html?state=rejected');
-    await expect(screen(page)).toHaveAttribute('data-page', 'result');
-    await expect(page.getByTestId('suspension-result')).toHaveAttribute('data-status', 'rejected');
-    await expect(page.getByTestId('suspension-result-title')).toHaveText('تم رفض طلب المراجعة');
-    await expect(page.getByTestId('suspension-result-message')).toHaveText('مخالفة سياسة النشر');
-    await expect(page.getByTestId('suspension-result')).toContainText('يستمر تعطيل حسابك');
-    await expect(page.getByTestId('suspension-refresh')).toBeVisible();
+
+    // الرفض لا يلغي التعطيل: صفحة الحالة الأصلية تعود بالسبب وزر الطلب.
+    await expect(screen(page)).toHaveAttribute('data-page', 'status');
+    await expect(page.getByTestId('suspension-title')).toHaveText('تم تعليق حسابك');
+    await expect(page.getByTestId('suspension-reason')).toHaveText('إساءة متكررة في النشر');
+    await expect(page.getByTestId('suspension-appeal-button')).toHaveText('طلب مراجعة');
+    await expect(page.getByTestId('suspension-appeal-button')).toHaveAttribute('data-pending', 'false');
+    await expect(page.getByTestId('suspension-signout')).toBeVisible();
+
+    // طعن جديد بعد رفض السابق: النموذج ثم الرفع ثم الطلب الخادمي.
+    await page.getByTestId('suspension-appeal-button').click();
+    await expect(screen(page)).toHaveAttribute('data-page', 'form');
+    await page.getByTestId('suspension-reason').fill('رفض سابق غير مبرر وأطلب مراجعة جديدة');
+    await page.getByTestId('suspension-file-input').setInputFiles(png());
+    await page.getByTestId('suspension-submit').click();
+    await expect(screen(page)).toHaveAttribute('data-page', 'pending', { timeout: 15_000 });
+
+    const paths = await uploads(page);
+    expect(paths).toHaveLength(1);
+    const recorded = await calls(page);
+    expect(recorded.map((call) => call.name)).toEqual(['aani_admin_submit_appeal']);
+    expect(recorded[0].params).toMatchObject({ p_attachment_path: paths[0] });
   });
 
   test('نتيجة القبول: إعادة الحساب إلى حالته الطبيعية', async ({ page }) => {

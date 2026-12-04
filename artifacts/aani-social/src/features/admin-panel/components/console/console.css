@@ -931,6 +931,16 @@
   border-top: 1px solid var(--aani-admin-border);
 }
 
+/* أزرار القرار في نهاية محتوى مراجعة الطعن: عمودان واضحان أسفل المحادثة. */
+.aani-console-decision {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--aani-admin-border);
+}
+
 /* ——— مجموعة صلاحية ——— */
 
 .aani-console-permission {
