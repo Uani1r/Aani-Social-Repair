@@ -96,6 +96,11 @@ jobs:
       - name: Unit tests @workspace/aani-social (voice messages)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/messagesVoice.test.ts ./src/lib/messagesVoicePlayback.test.ts ./src/lib/messagesVoiceServer.test.ts ./src/lib/messagesVoiceDeletion.test.ts
 
+      # مراجعة الرسائل بنطاق البلاغ: الخدمات ترسل البلاغ والسبب وحدهما، وتقبل
+      # سياقاً محدوداً فقط، ولا تخزين محلي ولا مسار طعن لفتح الرسائل.
+      - name: Unit tests @workspace/aani-social (message review)
+        run: pnpm --filter @workspace/aani-social run test:message-review
+
       - name: Unit tests @workspace/aani-social
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/reelsBatches.test.ts ./src/lib/reelsViewingSession.test.ts ./src/lib/messagesThread.test.ts ./src/lib/messagesInbox.test.ts ./src/lib/messagesRealtimeEvents.test.ts ./src/lib/realtimeChannelHealth.test.ts ./src/lib/realtimeChannelLifecycle.test.ts ./src/lib/messagesDeliveryReceipts.test.ts ./src/lib/messagesDeleteBroadcast.test.ts ./src/lib/messagesTypingIndicator.test.ts ./src/lib/messagesConversationMembership.test.ts ./src/lib/messagesConversationChannel.test.ts ./src/lib/netlifyApiProxy.test.ts ./src/lib/imagekitSignDiagnosticsRemoval.test.ts ./src/lib/messagesConversationSettings.test.ts ./src/lib/notificationVisibility.test.ts ./src/lib/turnstileLoader.test.ts ./src/lib/deviceTokens.test.ts ./src/lib/pushSignOut.test.ts ./src/lib/messagesDiagnostic.test.ts
 
@@ -2925,3 +2930,67 @@ jobs:
 
       - name: Assert the comment list, the ids, the previews and the unchanged decisions
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_comment_reports.test.sql
+
+
+  # بلاغات الرسائل (20271227000000): يُبنى مخطط لوحة الإدارة + الرسائل وبلاغاتها،
+  # ثم ترحيلات اللوحة والبلاغات، ثم ترحيل مراجعة الرسائل مرتين (إعادة التطبيق)،
+  # ثم يُشغَّل الاختبار: لا فتح بلا بلاغ، ولا فتح ببلاغ محسوم/غير مطابق/مفقود/طعن،
+  # ولا تجاوز صلاحية، وسياق 25 رسالة، وتسجيل الفتح والرفض قبل المحتوى وبلا نص
+  # رسائل، وحذف نسخة message_content بعد ساعة من الحسم فقط.
+  aani-admin-message-reports-sql:
+    name: Admin message reports SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_admin_message_reports_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_admin_message_reports_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema (admin console + messages)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_admin_message_reports_schema.sql
+
+      - name: Apply the admin RBAC migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+
+      - name: Apply the admin actions migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      - name: Apply the admin console migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261129155915_aani_admin_console.sql
+
+      - name: Apply the message reports migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271227000000_aani_admin_message_reports.sql
+
+      - name: Re-apply the message reports migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271227000000_aani_admin_message_reports.sql
+
+      - name: Assert the report scope, the bounded context, the log and the purge
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_message_reports.test.sql

@@ -1,15 +1,20 @@
 /**
- * القسم 5 — مراجعة الرسائل.
+ * القسم 5 — مراجعة الرسائل بنطاق البلاغ.
  *
- * الميزة معطّلة خادمياً: لا مصدر قانوني معتمد يربط بلاغاً موثّقاً بنطاق محدد.
- * هذا القسم يعرض فقط الحسابات المرتبطة ببلاغات معلّقة (بيانات البلاغ، لا
- * الرسائل)، ولا يعرض أي محتوى رسالة، ولا يُنشئ أي منحة. «عرض سجل الرسائل»
- * يستدعي دالة الجلب القائمة فترفض من الخادم ويُعرض سبب الرفض نفسه.
+ * لا قائمة محادثات ولا بحث يفتح رسائل: القائمة تعرض بلاغات الرسائل الحقيقية
+ * فقط (public.message_reports)، والفتح يمرّ ببلاغ مؤهل بسبب إلزامي. الخادم يتحقق
+ * من البلاغ والرسالة والطرفين والصلاحية والتعطيل، ويسجّل الوصول في سجل المراجعة
+ * والتدقيق قبل عرض السياق. السياق 25 رسالة كحد أقصى من المحادثة نفسها، ولا
+ * تُحفظ نسخة من نص الرسائل في المتصفح أو التخزين المحلي.
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { MoreHorizontal, RefreshCw } from 'lucide-react';
-import type { AdminReviewCandidate, AdminReviewQueuePage } from '../../console/types';
+import { RefreshCw } from 'lucide-react';
+import type {
+  AdminMessageReportQueuePage,
+  AdminMessageReportRow,
+  AdminMessageReview,
+} from '../../console/types';
 import {
   CONSOLE_PAGE_SIZE,
   MESSAGE_REVIEW_DISABLED_REASON,
@@ -18,34 +23,54 @@ import {
   formatAdminDate,
   pageOffset,
 } from '../../console/format';
-import { consoleMessageReviewAttempt, consoleReviewQueue } from '../../services/console';
+import {
+  consoleCloseMessageReview,
+  consoleOpenMessageReview,
+  consoleReviewQueue,
+} from '../../services/console';
 import {
   ConsoleAvatar,
   ConsoleButton,
   ConsoleModal,
-  ConsoleSheet,
+  ConsoleTextarea,
+  DetailGroup,
+  DetailRow,
   EmptyState,
+  Field,
   LoadingLine,
   Notice,
   Pagination,
   ResultLine,
   SearchField,
   StatusPill,
-  useServerAction,
 } from './ui';
+
+const REPORT_CATEGORY_LABELS: Record<string, string> = {
+  spam: 'محتوى مزعج',
+  harassment: 'تحرش أو إساءة',
+  hate: 'خطاب كراهية',
+  fake_account: 'حساب مزيّف',
+  other: 'أخرى',
+};
+
+const reportCategoryLabel = (category: string): string => REPORT_CATEGORY_LABELS[category] ?? category;
+
+const shortId = (id: string): string => id.slice(0, 8);
 
 export default function MessagesReviewSection() {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<AdminReviewQueuePage | null>(null);
+  const [data, setData] = useState<AdminMessageReportQueuePage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [menuFor, setMenuFor] = useState<AdminReviewCandidate | null>(null);
-  const [logFor, setLogFor] = useState<AdminReviewCandidate | null>(null);
-
-  const action = useServerAction();
+  const [selected, setSelected] = useState<AdminMessageReportRow | null>(null);
+  const [reason, setReason] = useState('');
+  const [opening, setOpening] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [review, setReview] = useState<AdminMessageReview | null>(null);
+  const [closing, setClosing] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => setQuery(search.trim()), 300);
@@ -73,49 +98,77 @@ export default function MessagesReviewSection() {
     void load();
   }, [load]);
 
-  const openLog = useCallback(() => {
-    const row = menuFor;
-    setMenuFor(null);
-    action.reset();
-    setLogFor(row);
-  }, [action, menuFor]);
+  const pick = useCallback((row: AdminMessageReportRow) => {
+    setSelected(row);
+    setReason('');
+    setFailure(null);
+    setReview(null);
+  }, []);
 
-  const requestLog = useCallback(async () => {
-    await action.run(
-      () => consoleMessageReviewAttempt(),
-      // لا مسار نجاح: الخادم يرفض دائماً ما دامت الميزة معطّلة.
-      'تم قبول الطلب.',
-    );
-  }, [action]);
+  const openReview = useCallback(async () => {
+    if (!selected) return;
+    const trimmed = reason.trim();
+    if (!trimmed) {
+      setFailure('سبب المراجعة إلزامي قبل أي محتوى.');
+      return;
+    }
+    setOpening(true);
+    setFailure(null);
+    const result = await consoleOpenMessageReview(selected.id, trimmed);
+    setOpening(false);
+    if (result.ok) {
+      setReview(result.data);
+      setReason('');
+    } else {
+      setReview(null);
+      setFailure(result.error);
+    }
+  }, [reason, selected]);
+
+  const closeReview = useCallback(async () => {
+    const grantId = review?.grant_id ?? null;
+    setReview(null);
+    setFailure(null);
+    setSelected(null);
+    if (!grantId) return;
+    setClosing(true);
+    await consoleCloseMessageReview(grantId);
+    setClosing(false);
+    void load();
+  }, [load, review]);
 
   const rows = data?.rows ?? [];
-  // الخادم يعيد enabled = false صراحةً؛ تُقرأ القيمة كما هي بلا مقارنة محرّمة.
   const enabled = data ? Boolean(data.enabled) : false;
+  const parties: Record<string, string> = review
+    ? {
+        [review.reporter_id]: 'المبلّغ',
+        [review.reported_user_id]: 'صاحب الرسالة المبلّغ عنها',
+      }
+    : {};
 
   return (
     <div className="aani-console-section">
       <Notice tone="strong">
-        المراجعة مرتبطة بالبلاغات فقط لأغراض أمنية. لا تُفتح أي رسالة، ولا يُعرض أي محتوى، ولا تُنشأ
-        أي منحة مراجعة.
+        المراجعة مرتبطة ببلاغات الرسائل فقط: لا قائمة محادثات، ولا بحث بأسماء يفتح رسائل، ولا اختيار
+        محادثة من دون بلاغ مؤهل.
       </Notice>
 
       <Notice>
-        {MESSAGE_REVIEW_DISABLED_REASON} الحالة من الخادم:{' '}
-        {enabled ? 'مفعّلة' : 'معطّلة (enabled = false)'}
+        {MESSAGE_REVIEW_DISABLED_REASON} الحالة من الخادم: {enabled ? 'مفعّلة' : 'معطّلة (enabled = false)'}
       </Notice>
 
       <SearchField
         value={search}
         onChange={setSearch}
-        placeholder="بحث باسم المستخدم أو الاسم الكامل"
-        ariaLabel="بحث حسابات مراجعة الرسائل"
+        placeholder="بحث باسم المبلّغ أو صاحب الرسالة المبلّغ عنها"
+        ariaLabel="بحث بلاغات الرسائل"
       />
 
       <div className="aani-console-pagination">
         <span className="aani-console-pagination__label">
           {data
-            ? `${new Intl.NumberFormat('ar').format(data.total)} حساب مرتبط ببلاغات معلّقة`
-            : 'جارٍ تحميل القائمة…'}
+            ? `${new Intl.NumberFormat('ar').format(data.total)} بلاغ رسالة`
+            : 'جارٍ تحميل البلاغات…'}
         </span>
         <ConsoleButton variant="ghost" disabled={loading} onClick={() => void load()}>
           <RefreshCw size={14} aria-hidden="true" />
@@ -123,10 +176,10 @@ export default function MessagesReviewSection() {
         </ConsoleButton>
       </div>
 
-      {error ? <Notice tone="strong">تعذّر تحميل القائمة: {error}</Notice> : null}
-      {loading && !data ? <LoadingLine text="جارٍ تحميل الحسابات…" /> : null}
+      {error ? <Notice tone="strong">تعذّر تحميل البلاغات: {error}</Notice> : null}
+      {loading && !data ? <LoadingLine text="جارٍ تحميل بلاغات الرسائل…" /> : null}
       {!loading && rows.length === 0 && !error ? (
-        <EmptyState>لا حسابات مرتبطة ببلاغات معلّقة.</EmptyState>
+        <EmptyState>لا بلاغات رسائل معلّقة.</EmptyState>
       ) : null}
 
       {rows.length > 0 ? (
@@ -134,24 +187,24 @@ export default function MessagesReviewSection() {
           {rows.map((row) => (
             <li key={row.id}>
               <div className="aani-console-row">
-                <ConsoleAvatar url={row.avatar_url} />
+                <ConsoleAvatar url={row.reported.avatar_url} />
                 <div className="aani-console-row__main">
-                  <span className="aani-console-row__name">{displayName(row.full_name, row.username)}</span>
-                  <span className="aani-console-row__meta">{displayUsername(row.username)}</span>
+                  <span className="aani-console-row__name">
+                    بلاغ #{shortId(row.id)} — {displayName(row.reported.full_name, row.reported.username)}
+                  </span>
                   <span className="aani-console-row__meta">
-                    {new Intl.NumberFormat('ar').format(row.report_count)} بلاغ معلّق — آخر بلاغ{' '}
-                    {formatAdminDate(row.last_report_at)}
+                    المبلّغ {displayName(row.reporter.full_name, row.reporter.username)}
+                    {row.reporter.username ? ` (${displayUsername(row.reporter.username)})` : ''}
+                  </span>
+                  <span className="aani-console-row__meta">
+                    {reportCategoryLabel(row.category)} — {formatAdminDate(row.created_at)}
+                    {row.message_id ? ` — رسالة ${shortId(row.message_id)}` : ' — بلا رسالة مرجعية'}
                   </span>
                 </div>
-                <StatusPill>مراجعة معطّلة</StatusPill>
-                <button
-                  type="button"
-                  className="aani-console-row__action"
-                  aria-label={`خيارات ${displayName(row.full_name, row.username)}`}
-                  onClick={() => setMenuFor(row)}
-                >
-                  <MoreHorizontal size={18} aria-hidden="true" />
-                </button>
+                <StatusPill>{row.status === 'pending' ? 'معلّق' : 'قيد المراجعة'}</StatusPill>
+                <ConsoleButton variant="ghost" onClick={() => pick(row)}>
+                  فتح المراجعة
+                </ConsoleButton>
               </div>
             </li>
           ))}
@@ -162,54 +215,104 @@ export default function MessagesReviewSection() {
         <Pagination page={page} total={data?.total ?? 0} loading={loading} onChange={setPage} />
       ) : null}
 
-      <ConsoleSheet
-        open={menuFor !== null}
-        title={menuFor ? displayName(menuFor.full_name, menuFor.username) : 'خيارات الحساب'}
-        onClose={() => setMenuFor(null)}
-      >
-        <button type="button" className="aani-console-sheet__item" onClick={openLog}>
-          <span>
-            عرض سجل الرسائل
-            <span className="aani-console-sheet__hint">
-              الطلب يمرّ بالخادم، ويُرفض ما دام لا يوجد مصدر قانوني معتمد.
-            </span>
-          </span>
-        </button>
-      </ConsoleSheet>
-
       <ConsoleModal
-        open={logFor !== null}
-        title="سجل الرسائل"
-        onClose={() => setLogFor(null)}
+        open={selected !== null}
+        title="مراجعة بلاغ رسالة"
+        onClose={() => {
+          if (review) {
+            void closeReview();
+            return;
+          }
+          setSelected(null);
+          setFailure(null);
+        }}
       >
-        {logFor ? (
+        {selected ? (
           <>
-            <div className="aani-console-inline">
-              <ConsoleAvatar url={logFor.avatar_url} size={48} />
-              <div className="aani-console-row__main">
-                <span className="aani-console-row__name">
-                  {displayName(logFor.full_name, logFor.username)}
-                </span>
-                <span className="aani-console-row__meta">{displayUsername(logFor.username)}</span>
-              </div>
-            </div>
+            <DetailGroup title="البلاغ">
+              <DetailRow label="رقم البلاغ" value={selected.id} />
+              <DetailRow label="الرسالة المرجعية" value={selected.message_id ?? 'غير متوفرة'} />
+              <DetailRow
+                label="المبلّغ"
+                value={`${displayName(selected.reporter.full_name, selected.reporter.username)}${
+                  selected.reporter.username ? ` (${displayUsername(selected.reporter.username)})` : ''
+                }`}
+              />
+              <DetailRow
+                label="صاحب الرسالة المبلّغ عنها"
+                value={`${displayName(selected.reported.full_name, selected.reported.username)}${
+                  selected.reported.username ? ` (${displayUsername(selected.reported.username)})` : ''
+                }`}
+              />
+              <DetailRow label="نوع البلاغ" value={reportCategoryLabel(selected.category)} />
+              <DetailRow label="التفاصيل" value={selected.details || '—'} />
+              <DetailRow label="الحالة" value={selected.status === 'pending' ? 'معلّق' : 'قيد المراجعة'} />
+              <DetailRow label="التاريخ" value={formatAdminDate(selected.created_at)} />
+            </DetailGroup>
 
-            <Notice tone="strong">{MESSAGE_REVIEW_DISABLED_REASON}</Notice>
+            {review ? (
+              <DetailGroup title="السياق المحدود">
+                <DetailRow label="رقم البلاغ" value={review.report_id} />
+                <DetailRow label="الرسالة المبلّغ عنها" value={review.message_id} />
+                <DetailRow label="السبب المسجّل" value={review.reason} />
+                <DetailRow label="تنتهي الجلسة" value={formatAdminDate(review.expires_at)} />
+                <DetailRow
+                  label="عدد الرسائل"
+                  value={`${new Intl.NumberFormat('ar').format(review.context.messages.length)} رسالة (25 كحد أقصى)`}
+                />
+                <Notice>
+                  السياق من المحادثة نفسها وبين الطرفين نفسهما فقط، بالترتيب الزمني. لا تُحفظ نسخة من
+                  الرسائل في المتصفح، والجلسة تُغلق عند الانتهاء أو انتهاء المنحة.
+                </Notice>
+                <ul className="aani-console-rowlist">
+                  {review.context.messages.map((message) => (
+                    <li key={message.id}>
+                      <div className="aani-console-row">
+                        <div className="aani-console-row__main">
+                          <span className="aani-console-row__name">
+                            {parties[message.sender_id] ?? 'طرف المحادثة'}
+                            {message.reported ? ' — الرسالة المبلّغ عنها' : ''}
+                          </span>
+                          <span className="aani-console-row__meta">{message.content}</span>
+                          <span className="aani-console-row__meta">
+                            {formatAdminDate(message.created_at)} — {shortId(message.id)}
+                          </span>
+                        </div>
+                        {message.reported ? <StatusPill>مبلّغ عنها</StatusPill> : null}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <ConsoleButton block disabled={closing} onClick={() => void closeReview()}>
+                  إغلاق جلسة المراجعة
+                </ConsoleButton>
+              </DetailGroup>
+            ) : (
+              <Field label="سبب المراجعة (إلزامي، يُسجَّل قبل عرض أي محتوى)">
+                <ConsoleTextarea
+                  value={reason}
+                  onChange={setReason}
+                  placeholder="سبب فتح مراجعة هذه الرسالة"
+                  rows={2}
+                />
+              </Field>
+            )}
+
+            {failure ? <ResultLine>{failure}</ResultLine> : null}
+
+            {review ? null : (
+              <ConsoleButton
+                block
+                disabled={opening || reason.trim().length === 0}
+                onClick={() => void openReview()}
+              >
+                فتح المراجعة وتسجيل الوصول
+              </ConsoleButton>
+            )}
 
             <Notice>
-              لا توجد منحة مراجعة لهذا الحساب، ولا يُعرض أي نص رسالة. المحاولة تُسجَّل في سجل
-              المراجعة وسجل التدقيق دون محتوى.
-            </Notice>
-
-            <ConsoleButton block disabled={action.busy} onClick={() => void requestLog()}>
-              طلب عرض السجل من الخادم
-            </ConsoleButton>
-
-            {action.message ? <ResultLine>{action.message}</ResultLine> : null}
-
-            <Notice>
-              لا يُعاد هنا نجاح وهمي: سبب الرفض أعلاه هو نصّ الخادم. لا يمكن تجاوز هذا الرفض من
-              الواجهة.
+              لا أزرار لتصفح محادثات أخرى ولا لفتح رسائل من دون بلاغ. الرفض يُسجَّل في سجل المراجعة
+              والتدقيق دون أي محتوى، ولا يمكن تجاوزه من الواجهة.
             </Notice>
           </>
         ) : null}

@@ -86,9 +86,9 @@ export const FINAL_DELETE_DISABLED_REASON =
 export const DELEGATION_DISABLED_REASON =
   'التفويض معطّل خادمياً: دالتا المنح والسحب تعيدان رفضاً صريحاً بدل تغيير وهمي.';
 
-/** لماذا مراجعة الرسائل معطّلة. */
+/** حدود مراجعة الرسائل: بلاغ رسالة حقيقي فقط، وسياق 25 رسالة كحد أقصى. */
 export const MESSAGE_REVIEW_DISABLED_REASON =
-  'مراجعة الرسائل معطّلة خادمياً: لا يوجد مصدر قانوني معتمد يربط بلاغاً موثّقاً بنطاق محدد. لا يُفتح أي محتوى ولا تُنشأ أي منحة.';
+  'مراجعة الرسائل مقيّدة ببلاغ رسالة حقيقي: لا قائمة محادثات ولا بحث يفتح رسائل، ولا فتح بلا بلاغ مؤهل، ولا فتح بطعن وحده. كل فتح يكتب سبباً ويُسجَّل قبل عرض المحتوى، والسياق 25 رسالة كحد أقصى.';
 
 /** مسمّى نطاق الحساب. */
 export function capabilityLabel(capability: string | null | undefined): string {
@@ -237,6 +237,8 @@ const AUDIT_ACTION_LABELS: ReadonlyMap<string, string> = new Map<string, string>
   ['decide_report', 'قرار بلاغ'],
   ['view_report_details', 'عرض تفاصيل بلاغ'],
   ['message_review_open_blocked', 'طلب مراجعة رسائل مرفوض'],
+  ['message_review_open', 'فتح مراجعة بلاغ رسالة'],
+  ['message_review_fetch', 'جلب سياق بلاغ رسالة'],
   ['message_review_close', 'إغلاق مراجعة رسائل'],
   ['grant_permission_blocked', 'منح صلاحية مرفوض'],
   ['revoke_permission_blocked', 'سحب صلاحية مرفوض'],
@@ -345,7 +347,7 @@ export const ROLE_PERMISSION_GROUPS: ReadonlyArray<ConsolePermissionGroup> = Obj
   {
     id: 'messages',
     label: 'مراجعة الرسائل',
-    description: 'الاطلاع على الرسائل بمرجع قانوني معتمد فقط (معطّلة).',
+    description: 'مراجعة بلاغات الرسائل: بلاغ حقيقي وسبب مسجّل وسياق 25 رسالة فقط.',
     permissions: ['admin.messages.review'],
   },
   {
