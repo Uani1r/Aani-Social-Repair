@@ -112,7 +112,9 @@ security definer
 set search_path = ''
 as $$
   -- بلاغات المنشورات والريلز: الهدف من reported_user_id، وإلا من صاحب
-  -- المنشور عبر post_id (علاقة موثوقة)، وإلا يبقى NULL.
+  -- المنشور عبر post_id (علاقة موثوقة). وإذا كان المسجّل موجوداً وخالف صاحب
+  -- المنشور فلا هدف موثوق: target = NULL وsource = 'mismatch'، فلا يُعرض
+  -- حساب مستهدف غير موثوق ولا يُستخدم لتعطيل حساب.
   select
     'reports'::text,
     case
@@ -131,16 +133,12 @@ as $$
     reporter.username,
     reporter.full_name,
     reporter.avatar_url,
-    coalesce(r.reported_user_id, post.user_id),
-    case
-      when r.reported_user_id is not null then 'reported'
-      when post.user_id is not null then 'content_owner'
-      else 'missing'
-    end,
+    rtarget.target_id,
+    rtarget.target_source,
     target.username,
     target.full_name,
     target.avatar_url,
-    coalesce(r.reported_user_id, post.user_id) is not null,
+    rtarget.target_id is not null,
     -- مقتطف المنشور لا يُقرأ إلا وفق شرط القراءة نفسه (عام أو صاحبه).
     case
       when post.id is null then null
@@ -153,7 +151,24 @@ as $$
   from public.reports r
   left join public.profiles reporter on reporter.id = r.reporter_id
   left join public.posts post on post.id = r.post_id
-  left join public.profiles target on target.id = coalesce(r.reported_user_id, post.user_id)
+  left join lateral (
+    select
+      case
+        when r.reported_user_id is not null
+             and post.user_id is not null
+             and r.reported_user_id <> post.user_id then null::uuid
+        else coalesce(r.reported_user_id, post.user_id)
+      end as target_id,
+      case
+        when r.reported_user_id is not null
+             and post.user_id is not null
+             and r.reported_user_id <> post.user_id then 'mismatch'
+        when r.reported_user_id is not null then 'reported'
+        when post.user_id is not null then 'content_owner'
+        else 'missing'
+      end as target_source
+  ) as rtarget on true
+  left join public.profiles target on target.id = rtarget.target_id
 
   union all
 
@@ -624,6 +639,7 @@ declare
   v_target uuid;
   v_post_owner uuid;
   v_story_owner uuid;
+  v_target_owner uuid;
   v_decision text;
   v_end_at timestamptz;
   v_suspension jsonb;
@@ -800,6 +816,27 @@ begin
 
     else
       -- تعطيل الحساب الهدف عبر المسار المعتمد وحده (تحقّق الحماية والذات داخله).
+      -- هوية هدف موثوقة أولاً: تعارض المسجّل مع صاحب المحتوى يمنع التعطيل
+      -- تماماً، فلا يُستدعى مسار التعطيل المعتمد في هذه الحالة، ويُسجَّل الرفض
+      -- في التدقيق دون تغيير حالة أي حساب ودون حسم البلاغ.
+      if v_source = 'reports' or v_source = 'story_reports' then
+        if v_source = 'reports' then
+          select p.user_id into v_target_owner from public.posts p where p.id = v_content_id;
+        else
+          select s.user_id into v_target_owner from public.stories s where s.id = v_content_id;
+        end if;
+
+        if v_reported is not null
+           and v_target_owner is not null
+           and v_reported <> v_target_owner then
+          perform public._aani_admin_write_audit(
+            'decide_report', v_target_type, p_report_id, v_reason, 'error', 'decision', v_action, true);
+          return jsonb_build_object(
+            'ok', false, 'code', 'target_mismatch', 'action', v_action,
+            'error', 'هدف البلاغ يخالف صاحب المحتوى؛ لا تعطيل لأي حساب.');
+        end if;
+      end if;
+
       if v_target is null then
         perform public._aani_admin_write_audit(
           'decide_report', v_target_type, p_report_id, v_reason, 'error', 'decision', v_action, true);
@@ -944,7 +981,15 @@ begin
     where s.id = p_report_id;
     return v_owner;
   elsif p_source = 'reports' then
-    select coalesce(r.reported_user_id, post.user_id) into v_owner
+    -- نفس قاعدة التطابق: المسجّل المخالف لصاحب المنشور لا يُعيد أي هدف، فلا
+    -- يُستخدم reported_user_id وحده لتعطيل حساب.
+    select case
+        when r.reported_user_id is not null
+             and post.user_id is not null
+             and r.reported_user_id <> post.user_id then null
+        else coalesce(r.reported_user_id, post.user_id)
+      end
+      into v_owner
     from public.reports r
     left join public.posts post on post.id = r.post_id
     where r.id = p_report_id;

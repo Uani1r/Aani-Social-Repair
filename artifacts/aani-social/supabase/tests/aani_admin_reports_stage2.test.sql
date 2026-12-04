@@ -7,7 +7,9 @@
 --   1) العقد: محدِّد الأمان/التقلّب/بحث_path، والصلاحيات (authenticated وحدها).
 --   2) القائمة الموحّدة للمصادر الثلاثة بمصادرها وأنواعها ومعرّفاتها الأصلية.
 --   3) هوية الهدف: من reported_user_id أو صاحب المحتوى، وبلا تخمين عند الغياب
---      أو التعارض أو الحذف، والبلاغ القديم بلا reported_user_id.
+--      أو التعارض أو الحذف، والبلاغ القديم بلا reported_user_id. وبلاغ المنشور
+--      الذي يخالف فيه المسجّل صاحب المنشور يُعلن mismatch وغير متاح، ويُرفض
+--      تعطيل الحساب عليه بلا نداء لمسار التعطيل المعتمد.
 --   4) التفاصيل: المُبلِّغ والهدف (اسم/اسم مستخدم/صورة/رابط)، والنوع والسبب
 --      والتفاصيل والوقت والحالة وسجل القرارات.
 --   5) المعاينة بحسب النوع: منشور/ريل/قصة/حساب، مع عدم فتح محتوى خاص/مخفي.
@@ -292,6 +294,71 @@ begin
   if public._aani_admin_report_owner('reports', 'a1000000-0000-4000-8000-000000000002')
      is distinct from '81000000-0000-4000-8000-000000000002' then
     raise exception 'ASSERT: the owner helper must infer the legacy content owner';
+  end if;
+
+  -- بلاغ منشور/ريل مسجّل فيه هدف يخالف صاحب المنشور: لا هدف، ولا حساب معروض.
+  select value into v_row from jsonb_array_elements(v -> 'rows')
+   where value ->> 'id' = 'a1000000-0000-4000-8000-000000000003';
+  if (v_row ->> 'target_source') is distinct from 'mismatch'
+     or (v_row ->> 'target_available')::boolean
+     or (v_row ->> 'target_user_id') is not null
+     or (v_row ->> 'target_username') is not null then
+    raise exception 'ASSERT: a post report whose target differs from the post owner must show no account';
+  end if;
+  if public._aani_admin_report_owner('reports', 'a1000000-0000-4000-8000-000000000003') is not null then
+    raise exception 'ASSERT: the owner helper must return nothing for a mismatched post report';
+  end if;
+end
+$$;
+
+-- ---------------------------------------------------------------------
+-- 4ب) تعارض هوية الهدف: هدف غير متاح، وتعطيل الحساب مرفوض بلا أثر
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v jsonb;
+  v_status text;
+begin
+  v := public.aani_admin_report_details('post', 'a1000000-0000-4000-8000-000000000003');
+  if (v -> 'target' ->> 'available')::boolean
+     or (v -> 'target' ->> 'id') is not null
+     or (v -> 'target' ->> 'href') is not null
+     or (v -> 'target' ->> 'source') is distinct from 'mismatch' then
+    raise exception 'ASSERT: the details must not show an untrusted target account';
+  end if;
+
+  v := public.aani_admin_decide_report(
+    'post', 'a1000000-0000-4000-8000-000000000003', 'suspend_account', 'تعطيل بهدف متعارض');
+  if (v ->> 'ok')::boolean or (v ->> 'code') is distinct from 'target_mismatch' then
+    raise exception 'ASSERT: suspending through a mismatched target must be refused';
+  end if;
+
+  -- لا تعطيل لأي حساب (المسجّل ولا صاحب المنشور)، ولا نداء لمسار التعطيل المعتمد.
+  if exists (
+    select 1 from public.aani_admin_suspensions
+    where state = 'active'
+      and user_id in ('81000000-0000-4000-8000-000000000001',
+                      '81000000-0000-4000-8000-000000000003',
+                      '81000000-0000-4000-8000-000000000004')
+  ) then
+    raise exception 'ASSERT: neither the reporter nor the recorded target nor the post owner may be suspended';
+  end if;
+  if exists (select 1 from public.aani_admin_audit_log a where a.action = 'suspend_user') then
+    raise exception 'ASSERT: the approved suspension path must not be called at all';
+  end if;
+
+  select status into v_status from public.reports
+   where id = 'a1000000-0000-4000-8000-000000000003';
+  if v_status is distinct from 'pending' then
+    raise exception 'ASSERT: a refused suspend must not decide the report';
+  end if;
+  if not exists (
+    select 1 from public.aani_admin_audit_log a
+    where a.action = 'decide_report' and a.result = 'error'
+      and a.target_id = 'a1000000-0000-4000-8000-000000000003'
+      and a.ref_id = 'suspend_account'
+  ) then
+    raise exception 'ASSERT: the refused suspend must be audited';
   end if;
 end
 $$;
@@ -697,6 +764,35 @@ begin
       and a.target_id = '81000000-0000-4000-8000-000000000002'
   ) then
     raise exception 'ASSERT: the approved suspension path must keep its own audit';
+  end if;
+end
+$$;
+
+-- ---------------------------------------------------------------------
+-- 12) البلاغ القديم بلا reported_user_id: القرار يستنتج مالك المنشور
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v jsonb;
+begin
+  v := public.aani_admin_decide_report(
+    'post', 'a1000000-0000-4000-8000-000000000002', 'delete_content', 'بلاغ قديم بلا هدف مسجّل');
+  if (v ->> 'ok')::boolean is not true
+     or (v ->> 'target_user_id') is distinct from '81000000-0000-4000-8000-000000000002'
+     or (v ->> 'content_id') is distinct from '91000000-0000-4000-8000-000000000002' then
+    raise exception 'ASSERT: a legacy report must still infer the post owner, got %', v;
+  end if;
+  if exists (select 1 from public.posts where id = '91000000-0000-4000-8000-000000000002') then
+    raise exception 'ASSERT: the legacy report targeted content must be deleted';
+  end if;
+  if not exists (
+    select 1 from public.aani_admin_audit_log a
+    where a.action = 'decide_report' and a.result = 'ok'
+      and a.target_id = 'a1000000-0000-4000-8000-000000000002'
+      and a.ref_id = 'delete_content'
+  ) then
+    raise exception 'ASSERT: the legacy decision must be audited'
+      ;
   end if;
 end
 $$;
