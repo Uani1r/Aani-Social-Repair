@@ -196,11 +196,9 @@ begin
       return false;
     end if;
 
+    -- صاحب المنشور المرتبط: يُفحص تعطيله أيضاً، ويُكشف لدى مالك مختلف
+    -- عن مالك السجل (لا يُشترط تطابق الملكيتين، والمسار يطابق السجل فقط).
     v_post_owner := public.aani_media_content_post_owner(p_object_name);
-    if v_post_owner is not null and v_post_owner <> v_asset_owner then
-      -- سجل ومنشور مختلفا الملكية: مسار غير مطابق ⇒ رفض.
-      return false;
-    end if;
 
     if public.aani_account_is_hidden(v_asset_owner) then
       return false;
