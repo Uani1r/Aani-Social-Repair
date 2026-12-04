@@ -83,7 +83,6 @@ export default function NearbyUsersSheet({
 
   // ---------- مراجع ----------
   const cityRef = useRef<NearbyRegion | null>(null);
-  const coordsRef = useRef<NearbyCoords | null>(null);
   const hasPeopleRef = useRef(false);
   const requestSeqRef = useRef(0);
   const debounceRef = useRef<number | null>(null);
@@ -150,10 +149,7 @@ export default function NearbyUsersSheet({
     requestSeqRef.current = seq;
 
     try {
-      const c = coordsRef.current;
       const { data, error } = await fetchNearbyPeople({
-        latitude: c?.latitude ?? null,
-        longitude: c?.longitude ?? null,
         governorateId: region.governorate?.id ?? null,
         districtId: region.district?.id ?? null,
         subDistrictId: region.subDistrict?.id ?? null,
@@ -179,10 +175,6 @@ export default function NearbyUsersSheet({
       }
     }
   }, [commitPeople, setError]);
-
-  useEffect(() => {
-    coordsRef.current = coords;
-  }, [coords]);
 
   const scheduleRefresh = useCallback(() => {
     if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);

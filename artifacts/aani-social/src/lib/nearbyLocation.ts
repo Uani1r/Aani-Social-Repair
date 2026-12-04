@@ -50,7 +50,6 @@ export type NearbyPerson = {
   governorate_name_ar?: string | null;
   district_name_ar?: string | null;
   sub_district_name_ar?: string | null;
-  distance_meters?: number | null;
 };
 
 /** اسم المنطقة المطبقة للعرض (أعمق مستوى مختار). */
@@ -219,7 +218,6 @@ export async function resolveAdminDivision(
         district_name_ar?: string | null;
         sub_district_id?: string | null;
         sub_district_name_ar?: string | null;
-        distance_meters?: number | null;
       }
     | null;
 
@@ -241,10 +239,8 @@ export async function resolveAdminDivision(
   };
 }
 
-/** جلب الأشخاص القريبين بناءً على الموقع الفعلي والمستوى الإداري المختار. */
+/** جلب الأشخاص القريبين بناءً على موقع المستدعي المحفوظ على الخادم والمستوى الإداري المختار. */
 export async function fetchNearbyPeople(params: {
-  latitude?: number | null;
-  longitude?: number | null;
   governorateId?: string | null;
   districtId?: string | null;
   subDistrictId?: string | null;
@@ -255,8 +251,6 @@ export async function fetchNearbyPeople(params: {
   }
 
   const { data, error } = await supabase.rpc('aani_nearby_people_by_location', {
-    p_latitude: params.latitude ?? null,
-    p_longitude: params.longitude ?? null,
     p_governorate_id: params.governorateId ?? null,
     p_district_id: params.districtId ?? null,
     p_sub_district_id: params.subDistrictId ?? null,
@@ -273,7 +267,6 @@ export async function fetchNearbyPeople(params: {
     governorate_name_ar?: string | null;
     district_name_ar?: string | null;
     sub_district_name_ar?: string | null;
-    distance_meters?: number | null;
   }>;
 
   return {

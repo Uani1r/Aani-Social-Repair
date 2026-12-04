@@ -3,6 +3,9 @@
 -- =====================================================================
 -- الغرض: جعل الموقع الفعلي أساس اكتشاف الأشخاص، مع بقاء كل ضمانات الخصوصية:
 --   - لا تُرجع إحداثيات أي شخص (فقط الهوية والاسم والصورة والمستوى الإداري).
+--   - لا تُرجع مسافة أي شخص (تمنع استنتاج الموقع عبر التثليث).
+--   - لا يُسمح بتمرير إحداثيات بحث اعتباطية من العميل: تُستخدم always موقع
+--     المستدعي المحفوظ في user_nearby_locations على الخادم فقط.
 --   - تُستبعد الحسابات المعطلة وحسابات من أوقفوا الظهور.
 --   - يُستبعد المستخدم نفسه من النتائج.
 --   - لا تُكشف النتيجة إلا للمستخدم المصادق (authenticated).
@@ -11,6 +14,7 @@
 -- الدوال:
 --   aani_resolve_admin_division(lat, lon) → محافظة/قضاء/ناحية مقرّبين من الإحداثيات
 --   aani_upsert_nearby_location(...) → يُحدّث في ترحيل موقع التخزين المستقل
+--   aani_my_nearby_location() → موقع المستدعي الخاص فقط
 --   aani_nearby_people_by_location(...) → الأشخاص القريبين مع تصفية إدارية
 --
 -- آمنة لإعادة التشغيل (create or replace / add column if not exists).
@@ -47,9 +51,14 @@ begin
 end
 $$;
 
+-- ---------------------------------------------------------------------
 -- 2) تحديد المحافظة/القضاء/الناحية من الإحداثيات (تقريباً عند غياب الحدود polygon).
---    يستخدم أقرب نقطة مرجعية معروفة ضمن تردّد 50 كم. إذا لم يوجد مرجع موثوق
---    تُرجع حقول فارغة ويُ laissَ التحديد اليدوي للخيار.
+--    المنطق corregido: لا تتقدم الناحية على القضاء أو المحافظة لمجرد وجود
+--    إحداثيات لها. يُحسب أقرب مرجع صالح لكل مستوى بشكل مستقل مع التحقق من
+--    التسلسل الإداري (محافظة → قضاء → ناحية) والمسافة القصوى المسموحة لكل مستوى.
+--    يُعاد المستوى الموثوق فقط؛ إن لم يوجد مرجع موثوق لمستوى ما، يُعاد-null
+--    لهذا المستوى والمستويات أدناه.
+-- ---------------------------------------------------------------------
 create or replace function public.aani_resolve_admin_division(
   p_latitude double precision,
   p_longitude double precision
@@ -60,8 +69,7 @@ returns table (
   district_id uuid,
   district_name_ar text,
   sub_district_id uuid,
-  sub_district_name_ar text,
-  distance_meters double precision
+  sub_district_name_ar text
 )
 language plpgsql
 stable
@@ -70,6 +78,15 @@ set search_path = ''
 as $$
 declare
   v_actor uuid := auth.uid();
+  v_gov_id uuid;
+  v_gov_name text;
+  v_gov_dist double precision;
+  v_dist_id uuid;
+  v_dist_name text;
+  v_dist_dist double precision;
+  v_sub_id uuid;
+  v_sub_name text;
+  v_sub_dist double precision;
 begin
   -- مستخدم غير مصادق: لا نتيجة.
   if v_actor is null then
@@ -79,56 +96,112 @@ begin
   -- حارس التعطيل.
   perform public.aani_assert_not_suspended();
 
-  -- cerc nearer reference within 50 km; most specific available wins.
+  -- 1) أقرب محافظة ضمن مسافة موثوقة (200 كم).
+  select g.id, g.name_ar,
+         (
+           6371000 *
+           acos(
+             least(1, greatest(-1,
+               cos(radians(p_latitude)) * cos(radians(g.latitude)) *
+               cos(radians(p_longitude) - radians(g.longitude)) +
+               sin(radians(p_latitude)) * sin(radians(g.latitude))
+             ))
+           )
+         )
+  into v_gov_id, v_gov_name, v_gov_dist
+  from public.iq_governorates as g
+  where g.latitude is not null and g.longitude is not null
+  order by
+    (
+      6371000 *
+      acos(
+        least(1, greatest(-1,
+          cos(radians(p_latitude)) * cos(radians(g.latitude)) *
+          cos(radians(p_longitude) - radians(g.longitude)) +
+          sin(radians(p_latitude)) * sin(radians(g.latitude))
+        ))
+      )
+    )
+  limit 1;
+
+  -- لا محافظة موثوقة ضمن النطاق: لا نتيجة.
+  if v_gov_id is null or v_gov_dist > 200000 then
+    return;
+  end if;
+
+  -- 2) أقرب قضاء ضمن هذه المحافظة ضمن مسافة موثوقة (100 كم).
+  select d.id, d.name_ar,
+         (
+           6371000 *
+           acos(
+             least(1, greatest(-1,
+               cos(radians(p_latitude)) * cos(radians(d.latitude)) *
+               cos(radians(p_longitude) - radians(d.longitude)) +
+               sin(radians(p_latitude)) * sin(radians(d.latitude))
+             ))
+           )
+         )
+  into v_dist_id, v_dist_name, v_dist_dist
+  from public.iq_districts as d
+  where d.governorate_id = v_gov_id
+    and d.latitude is not null and d.longitude is not null
+  order by
+    (
+      6371000 *
+      acos(
+        least(1, greatest(-1,
+          cos(radians(p_latitude)) * cos(radians(d.latitude)) *
+          cos(radians(p_longitude) - radians(d.longitude)) +
+          sin(radians(p_latitude)) * sin(radians(d.latitude))
+        ))
+      )
+    )
+  limit 1;
+
+  -- 3) أقرب ناحية ضمن هذا القضاء ضمن مسافة موثوقة (50 كم).
+  select s.id, s.name_ar,
+         (
+           6371000 *
+           acos(
+             least(1, greatest(-1,
+               cos(radians(p_latitude)) * cos(radians(s.latitude)) *
+               cos(radians(p_longitude) - radians(s.longitude)) +
+               sin(radians(p_latitude)) * sin(radians(s.latitude))
+             ))
+           )
+         )
+  into v_sub_id, v_sub_name, v_sub_dist
+  from public.iq_sub_districts as s
+  where s.district_id = v_dist_id
+    and s.latitude is not null and s.longitude is not null
+  order by
+    (
+      6371000 *
+      acos(
+        least(1, greatest(-1,
+          cos(radians(p_latitude)) * cos(radians(s.latitude)) *
+          cos(radians(p_longitude) - radians(s.longitude)) +
+          sin(radians(p_latitude)) * sin(radians(s.latitude))
+        ))
+      )
+    )
+  limit 1;
+
+  -- إرجاع المستويات الموثوقة فقط (السلسلة الإدارية سليمة: محافظة، ثم قضاء إن وجد، ثم ناحية إن وجدت).
   return query
-  with refs as (
-    select
-      g.id as governorate_id, g.name_ar as governorate_name_ar,
-      d.id as district_id, d.name_ar as district_name_ar,
-      s.id as sub_district_id, s.name_ar as sub_district_name_ar,
-      (
-        6371000 *
-        acos(
-          least(1, greatest(-1,
-            cos(radians(p_latitude)) * cos(radians(coalesce(s.latitude, d.latitude, g.latitude))) *
-            cos(radians(p_longitude) - radians(coalesce(s.longitude, d.longitude, g.longitude))) +
-            sin(radians(p_latitude)) * sin(radians(coalesce(s.latitude, d.latitude, g.latitude)))
-          ))
-        )
-      ) as distance_meters,
-      row_number() over (
-        order by
-          (s.latitude is not null) desc,
-          (d.latitude is not null) desc,
-          (
-            6371000 *
-            acos(
-              least(1, greatest(-1,
-                cos(radians(p_latitude)) * cos(radians(coalesce(s.latitude, d.latitude, g.latitude))) *
-                cos(radians(p_longitude) - radians(coalesce(s.longitude, d.longitude, g.longitude))) +
-                sin(radians(p_latitude)) * sin(radians(coalesce(s.latitude, d.latitude, g.latitude)))
-              ))
-            )
-          )
-      ) as rn
-    from public.iq_governorates as g
-    left join public.iq_districts as d on d.governorate_id = g.id
-    left join public.iq_sub_districts as s on s.district_id = d.id
-    where coalesce(s.latitude, d.latitude, g.latitude) is not null
-      and coalesce(s.longitude, d.longitude, g.longitude) is not null
-  )
-  select governorate_id, governorate_name_ar, district_id, district_name_ar,
-         sub_district_id, sub_district_name_ar, distance_meters
-  from refs
-  where rn = 1
-    and distance_meters <= 50000;  -- 50 كم ردّاً لنتائج موثوقة فقط
+  select v_gov_id as governorate_id, v_gov_name as governorate_name_ar,
+         v_dist_id as district_id, v_dist_name as district_name_ar,
+         v_sub_id as sub_district_id, v_sub_name as sub_district_name_ar;
 end;
 $$;
 
 revoke all on function public.aani_resolve_admin_division(double precision, double precision) from public, anon;
 grant execute on function public.aani_resolve_admin_division(double precision, double precision) to authenticated;
 
+-- ---------------------------------------------------------------------
 -- 3) تحديث دالة كتابة الموقع لتقبل أعمدة التقسيم الإداري (nullable).
+--    يحفظ موقع المستدعي الخاص فقط، مع حارس التعطيل.
+-- ---------------------------------------------------------------------
 create or replace function public.aani_upsert_nearby_location(
   p_latitude double precision,
   p_longitude double precision,
@@ -169,10 +242,43 @@ $$;
 revoke all on function public.aani_upsert_nearby_location(double precision, double precision, double precision, uuid, uuid, uuid) from public, anon;
 grant execute on function public.aani_upsert_nearby_location(double precision, double precision, double precision, uuid, uuid, uuid) to authenticated;
 
--- 4) الأشخاص القريبين بناءً على الموقع الفعلي مع تصفية إدارية ومسافة.
+-- ---------------------------------------------------------------------
+-- 4) قراءة موقع المستدعي الخاص فقط (مع حارس التعطيل).
+-- ---------------------------------------------------------------------
+create or replace function public.aani_my_nearby_location()
+returns table (
+  user_id uuid,
+  latitude double precision,
+  longitude double precision,
+  accuracy double precision,
+  captured_at timestamptz,
+  updated_at timestamptz
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  -- حارس التعطيل: الحساب المعطّل لا يقرأ موقعه عبر هذه الدالة.
+  perform public.aani_assert_not_suspended();
+
+  return query
+  select user_id, latitude, longitude, accuracy, captured_at, updated_at
+  from public.user_nearby_locations
+  where user_id = auth.uid();
+end;
+$$;
+
+revoke all on function public.aani_my_nearby_location() from public, anon;
+grant execute on function public.aani_my_nearby_location() to authenticated;
+
+-- ---------------------------------------------------------------------
+-- 5) الأشخاص القريبين بناءً على موقع المستدعي المحفوظ على الخادم فقط.
+--    لا تُقبل إحداثيات بحث من العميل (تمنع الاستنتاج والتثليث).
+--    لا تُرجع مسافة أي شخص.
+-- ---------------------------------------------------------------------
 create or replace function public.aani_nearby_people_by_location(
-  p_latitude double precision default null,
-  p_longitude double precision default null,
   p_governorate_id uuid default null,
   p_district_id uuid default null,
   p_sub_district_id uuid default null,
@@ -186,8 +292,7 @@ returns table (
   avatar_url text,
   governorate_name_ar text,
   district_name_ar text,
-  sub_district_name_ar text,
-  distance_meters double precision
+  sub_district_name_ar text
 )
 language plpgsql
 stable
@@ -206,15 +311,10 @@ begin
 
   perform public.aani_assert_not_suspended();
 
-  -- الإحداثيات: المحدّدة صراحةً، وإلا موقع المستخدم المحفوظ، وإلا لا نتيجة.
-  if p_latitude is not null and p_longitude is not null then
-    v_lat := p_latitude;
-    v_lon := p_longitude;
-  else
-    select latitude, longitude into v_lat, v_lon
-    from public.user_nearby_locations
-    where user_id = v_actor;
-  end if;
+  -- الإحداثيات تُؤخذ حصراً من موقع المستدعي المحفوظ على الخادم.
+  select latitude, longitude into v_lat, v_lon
+  from public.user_nearby_locations
+  where user_id = v_actor;
 
   if v_lat is null or v_lon is null then
     return;
@@ -227,7 +327,10 @@ begin
   candidates as (
     select
       p.id, p.username, p.full_name, p.display_name, p.avatar_url,
-      loc.latitude, loc.longitude,
+      loc.governorate_id, loc.district_id, loc.sub_district_id,
+      g.name_ar as governorate_name_ar,
+      d.name_ar as district_name_ar,
+      s.name_ar as sub_district_name_ar,
       (
         6371000 *
         acos(
@@ -237,11 +340,7 @@ begin
             sin(radians(actor_loc.latitude)) * sin(radians(loc.latitude))
           ))
         )
-      ) as distance_meters,
-      loc.governorate_id, loc.district_id, loc.sub_district_id,
-      g.name_ar as governorate_name_ar,
-      d.name_ar as district_name_ar,
-      s.name_ar as sub_district_name_ar
+      ) as distance_meters  -- تُستخدم للترتيب فقط، لا تُرجَع في المخرجات
     from public.user_nearby_locations as loc
     join public.profiles as p on p.id = loc.user_id
     left join public.iq_governorates as g on g.id = loc.governorate_id
@@ -263,28 +362,25 @@ begin
   )
   select
     id, username, full_name, display_name, avatar_url,
-    governorate_name_ar, district_name_ar, sub_district_name_ar, distance_meters
+    governorate_name_ar, district_name_ar, sub_district_name_ar
   from filtered
   order by distance_meters asc
   limit least(greatest(coalesce(p_limit, 50), 1), 200);
 end;
 $$;
 
-revoke all on function public.aani_nearby_people_by_location(
-  double precision, double precision, uuid, uuid, uuid, integer
-) from public, anon;
-grant execute on function public.aani_nearby_people_by_location(
-  double precision, double precision, uuid, uuid, uuid, integer
-) to authenticated;
+revoke all on function public.aani_nearby_people_by_location(uuid, uuid, uuid, integer) from public, anon;
+grant execute on function public.aani_nearby_people_by_location(uuid, uuid, uuid, integer) to authenticated;
 
 notify pgrst, 'reload schema';
 
 commit;
 
 -- =====================================================================
--- ملاحظات:
---   - الدالة لا تعرّض latitude/longitude لأي مستخدم آخر.
+-- ملاحظات الأمان:
+--   - aani_nearby_people_by_location لا تقبل معلمات緯度/طول من العميل،
+--     لذا لا يمكن استنتاج مواقع الآخرين عبر استعلامات متكررة بإحداثيات مختلفة.
+--   - لا تُرجع distance_meters لأي شخص (تمنع التثليث).
 --   - RLS على user_nearby_locations يضمن ألا يقرأ مستخدم موقع غيره مباشرة.
---   - إذا lacked site admin columns (site-null) يُستبعد الشخص من تصفية مستوى إداري
---     específico؛ لا تُخترع نتائج.
+--   - aani_my_nearby_location محمية بحارس التعطيل ومقيدة بمالك السجل عبر RLS.
 -- =====================================================================

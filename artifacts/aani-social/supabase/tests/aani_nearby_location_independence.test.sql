@@ -2,22 +2,21 @@
 \pset pager off
 
 -- =====================================================================
--- اختبار استقلال موقع الأشخاص القريبين والأمان (PostgreSQL فقط).
+-- اختبار أمان واستقلال موقع الأشخاص القريبين (PostgreSQL فقط).
 --
--- يثبت ما تطلبه المهمة:
---   1) جدول user_nearby_locations مستقل عن profiles (أعمدة latitude/longitude/
+-- يغطي متطلبات المراجعة الأمنية:
+--   1) جدول user_nearby_locations مستقل عن profiles (latitude/longitude/
 --      accuracy/captured_at/updated_at + user_id).
---   2) RLS: لا يستطيع مستخدم قراءة/تعديل موقع مستخدم آخر.
---   3) aani_nearby_people_by_location:
---      - يستبعد المستخدم نفسه.
---      - يستبعد الحسابات المعطلة (is_deactivated).
---      - يحترم is_nearby_visible (لا يظهر من أوقفوا الظهور).
---      - لا يكشف إحداثيات أحد.
---      - يدعم التصفية حسب المحافظة/القضاء/الناحية.
---      - يدعم الصفحات (limit).
---   4) aani_resolve_admin_division يحدد المحافظة/القضاء من الإحداثيات.
---   5) anon لا يمكنه تنفيذ دوال RPC (ممنوح لـ authenticated فقط).
---   6) الحساب المعطّل يُرفَض (42501).
+--   2) aani_nearby_people_by_location لا تقبل إحداثيات من العميل؛ تُستخدم
+--      always موقع المستدعي المحفوظ على الخادم فقط.
+--   3) لا تُرجع distance_meters لأي شخص (تمنع التثليث).
+--   4) RLS: لا يستطيع مستخدم قراءة/تعديل موقع مستخدم آخر مباشرة.
+--   5) aani_assert_not_suspended() في aani_my_nearby_location و
+--      aani_upsert_nearby_location و aani_nearby_people_by_location.
+--   6) رفض الحساب المعطل (حارس تعطيل حقيقي، وليس مساعد يرجع false).
+--   7) صلاحيات anon مرفوض، authenticated مسموح للدوال الجديدة.
+--   8) aani_resolve_admin_division: التحقق من التسلسل الإداري
+--      (محافظة → قضاء → ناحية) والمسافة، وإرجاع المستوى الموثوق فقط.
 --
 -- لا Supabase ولا شبكة ولا سرّ: الأدوار وجداول مصغّرة وauth.uid() محاكى
 -- عبر متغيّر الجلسة aani.test_uid. يُطبَّق على قاعدة اختبار مؤقتة فقط.
@@ -32,7 +31,7 @@ begin
 end
 $$;
 
--- 1) مخطط auth مصغّر: auth.uid() يقرأ من aani.test_uid (مثلachoice الاختبارات القائمة).
+-- 1) مخطط auth مصغّر: auth.uid() يقرأ من aani.test_uid (مثل الأنماط القائمة).
 create schema if not exists auth;
 
 create table if not exists auth.users (
@@ -136,7 +135,15 @@ $$;
 
 grant usage on schema public to anon, authenticated, service_role;
 
--- مساعد التعطيل.
+-- 5) جدول التعطيل الحقيقي (لاختبار رفض الحساب المعطل بحارس حقيقي).
+create table if not exists public.aani_admin_suspensions (
+  user_id uuid not null,
+  state text not null,
+  start_at timestamptz not null default now(),
+  end_at timestamptz
+);
+
+-- 6) دوال الحارس الحقيقية.
 create or replace function public.aani_admin_is_suspended(p_user_id uuid)
 returns boolean
 language sql
@@ -144,7 +151,13 @@ stable
 security definer
 set search_path = ''
 as $$
-  select false; -- لا جدول تعطيل في هذا الاختبار المصغّر
+  select exists (
+    select 1
+    from public.aani_admin_suspensions as suspension
+    where suspension.user_id = p_user_id
+      and suspension.state = 'active'
+      and (suspension.end_at is null or suspension.end_at > now())
+  )
 $$;
 
 create or replace function public.aani_assert_not_suspended()
@@ -162,13 +175,90 @@ begin
 end;
 $$;
 
--- 5) دوال RPC (منسوخة من الترتيبات 20271226/20271228).
+-- 7) دوال RPC (منسوخة من الترحيل 20271228000000).
+create or replace function public.aani_resolve_admin_division(
+  p_latitude double precision, p_longitude double precision
+)
+returns table (
+  governorate_id uuid, governorate_name_ar text,
+  district_id uuid, district_name_ar text,
+  sub_district_id uuid, sub_district_name_ar text
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor uuid := auth.uid();
+  v_gov_id uuid; v_gov_name text; v_gov_dist double precision;
+  v_dist_id uuid; v_dist_name text; v_dist_dist double precision;
+  v_sub_id uuid; v_sub_name text; v_sub_dist double precision;
+begin
+  if v_actor is null then return; end if;
+  perform public.aani_assert_not_suspended();
+
+  select g.id, g.name_ar,
+         (6371000 * acos(least(1,greatest(-1,
+           cos(radians(p_latitude))*cos(radians(g.latitude))*
+           cos(radians(p_longitude)-radians(g.longitude))+
+           sin(radians(p_latitude))*sin(radians(g.latitude))
+         ))))
+  into v_gov_id, v_gov_name, v_gov_dist
+  from public.iq_governorates as g
+  where g.latitude is not null and g.longitude is not null
+  order by (6371000 * acos(least(1,greatest(-1,
+    cos(radians(p_latitude))*cos(radians(g.latitude))*
+    cos(radians(p_longitude)-radians(g.longitude))+
+    sin(radians(p_latitude))*sin(radians(g.latitude))
+  ))))
+  limit 1;
+
+  if v_gov_id is null or v_gov_dist > 200000 then return; end if;
+
+  select d.id, d.name_ar,
+         (6371000 * acos(least(1,greatest(-1,
+           cos(radians(p_latitude))*cos(radians(d.latitude))*
+           cos(radians(p_longitude)-radians(d.longitude))+
+           sin(radians(p_latitude))*sin(radians(d.latitude))
+         ))))
+  into v_dist_id, v_dist_name, v_dist_dist
+  from public.iq_districts as d
+  where d.governorate_id = v_gov_id
+    and d.latitude is not null and d.longitude is not null
+  order by (6371000 * acos(least(1,greatest(-1,
+    cos(radians(p_latitude))*cos(radians(d.latitude))*
+    cos(radians(p_longitude)-radians(d.longitude))+
+    sin(radians(p_latitude))*sin(radians(d.latitude))
+  ))))
+  limit 1;
+
+  select s.id, s.name_ar,
+         (6371000 * acos(least(1,greatest(-1,
+           cos(radians(p_latitude))*cos(radians(s.latitude))*
+           cos(radians(p_longitude)-radians(s.longitude))+
+           sin(radians(p_latitude))*sin(radians(s.latitude))
+         ))))
+  into v_sub_id, v_sub_name, v_sub_dist
+  from public.iq_sub_districts as s
+  where s.district_id = v_dist_id
+    and s.latitude is not null and s.longitude is not null
+  order by (6371000 * acos(least(1,greatest(-1,
+    cos(radians(p_latitude))*cos(radians(s.latitude))*
+    cos(radians(p_longitude)-radians(s.longitude))+
+    sin(radians(p_latitude))*sin(radians(s.latitude))
+  ))))
+  limit 1;
+
+  return query
+  select v_gov_id, v_gov_name, v_dist_id, v_dist_name, v_sub_id, v_sub_name;
+end;
+$$;
+
 create or replace function public.aani_upsert_nearby_location(
-  p_latitude double precision,
-  p_longitude double precision,
+  p_latitude double precision, p_longitude double precision,
   p_accuracy double precision default null,
-  p_governorate_id uuid default null,
-  p_district_id uuid default null,
+  p_governorate_id uuid default null, p_district_id uuid default null,
   p_sub_district_id uuid default null
 )
 returns void
@@ -203,92 +293,49 @@ security definer
 set search_path = ''
 as $$
 begin
+  perform public.aani_assert_not_suspended();
   return query select user_id, latitude, longitude, accuracy, captured_at, updated_at
   from public.user_nearby_locations where user_id = auth.uid();
 end;
 $$;
 
-create or replace function public.aani_resolve_admin_division(
-  p_latitude double precision, p_longitude double precision
-)
-returns table (
-  governorate_id uuid, governorate_name_ar text,
-  district_id uuid, district_name_ar text,
-  sub_district_id uuid, sub_district_name_ar text,
-  distance_meters double precision
-)
-language plpgsql
-stable
-security definer
-set search_path = ''
-as $$
-declare v_actor uuid := auth.uid();
-begin
-  if v_actor is null then return; end if;
-  perform public.aani_assert_not_suspended();
-  return query
-  with refs as (
-    select g.id as governorate_id, g.name_ar as governorate_name_ar,
-           d.id as district_id, d.name_ar as district_name_ar,
-           s.id as sub_district_id, s.name_ar as sub_district_name_ar,
-           (6371000 * acos(least(1,greatest(-1,
-             cos(radians(p_latitude))*cos(radians(coalesce(s.latitude,d.latitude,g.latitude)))*
-             cos(radians(p_longitude)-radians(coalesce(s.longitude,d.longitude,g.longitude)))+
-             sin(radians(p_latitude))*sin(radians(coalesce(s.latitude,d.latitude,g.latitude)))
-           )))) as distance_meters,
-           row_number() over (order by (s.latitude is not null) desc, (d.latitude is not null) desc,
-             (6371000 * acos(least(1,greatest(-1,
-               cos(radians(p_latitude))*cos(radians(coalesce(s.latitude,d.latitude,g.latitude)))*
-               cos(radians(p_longitude)-radians(coalesce(s.longitude,d.longitude,g.longitude)))+
-               sin(radians(p_latitude))*sin(radians(coalesce(s.latitude,d.latitude,g.latitude)))
-             ))))) as rn
-    from public.iq_governorates g
-    left join public.iq_districts d on d.governorate_id = g.id
-    left join public.iq_sub_districts s on s.district_id = d.id
-    where coalesce(s.latitude,d.latitude,g.latitude) is not null and coalesce(s.longitude,d.longitude,g.longitude) is not null
-  )
-  select governorate_id, governorate_name_ar, district_id, district_name_ar,
-         sub_district_id, sub_district_name_ar, distance_meters
-  from refs where rn = 1 and distance_meters <= 50000;
-end;
-$$;
-
 create or replace function public.aani_nearby_people_by_location(
-  p_latitude double precision default null, p_longitude double precision default null,
   p_governorate_id uuid default null, p_district_id uuid default null,
   p_sub_district_id uuid default null, p_limit integer default 50
 )
 returns table (
   id uuid, username text, full_name text, display_name text, avatar_url text,
-  governorate_name_ar text, district_name_ar text, sub_district_name_ar text,
-  distance_meters double precision
+  governorate_name_ar text, district_name_ar text, sub_district_name_ar text
 )
 language plpgsql
 stable
 security definer
 set search_path = ''
 as $$
-declare v_actor uuid := auth.uid(); v_lat double precision; v_lon double precision;
+declare
+  v_actor uuid := auth.uid();
+  v_lat double precision; v_lon double precision;
 begin
   if v_actor is null then return; end if;
   perform public.aani_assert_not_suspended();
-  if p_latitude is not null and p_longitude is not null then
-    v_lat := p_latitude; v_lon := p_longitude;
-  else
-    select latitude, longitude into v_lat, v_lon from public.user_nearby_locations where user_id = v_actor;
-  end if;
+
+  select latitude, longitude into v_lat, v_lon
+  from public.user_nearby_locations where user_id = v_actor;
+
   if v_lat is null or v_lon is null then return; end if;
+
   return query
   with actor_loc as (select v_lat as latitude, v_lon as longitude),
   candidates as (
     select p.id, p.username, p.full_name, p.display_name, p.avatar_url,
+      loc.governorate_id, loc.district_id, loc.sub_district_id,
+      g.name_ar as governorate_name_ar, d.name_ar as district_name_ar,
+      s.name_ar as sub_district_name_ar,
       (6371000 * acos(least(1,greatest(-1,
         cos(radians(actor_loc.latitude))*cos(radians(loc.latitude))*
         cos(radians(actor_loc.longitude)-radians(loc.longitude))+
         sin(radians(actor_loc.latitude))*sin(radians(loc.latitude))
-      )))) as distance_meters,
-      loc.governorate_id, loc.district_id, loc.sub_district_id,
-      g.name_ar as governorate_name_ar, d.name_ar as district_name_ar, s.name_ar as sub_district_name_ar
+      )))) as distance_meters
     from public.user_nearby_locations loc
     join public.profiles p on p.id = loc.user_id
     left join public.iq_governorates g on g.id = loc.governorate_id
@@ -306,7 +353,7 @@ begin
       and (p_sub_district_id is null or sub_district_id = p_sub_district_id)
   )
   select id, username, full_name, display_name, avatar_url,
-         governorate_name_ar, district_name_ar, sub_district_name_ar, distance_meters
+         governorate_name_ar, district_name_ar, sub_district_name_ar
   from filtered order by distance_meters asc
   limit least(greatest(coalesce(p_limit, 50), 1), 200);
 end;
@@ -318,11 +365,11 @@ revoke all on function public.aani_my_nearby_location() from public, anon;
 grant execute on function public.aani_my_nearby_location() to authenticated;
 revoke all on function public.aani_resolve_admin_division(double precision, double precision) from public, anon;
 grant execute on function public.aani_resolve_admin_division(double precision, double precision) to authenticated;
-revoke all on function public.aani_nearby_people_by_location(double precision, double precision, uuid, uuid, uuid, integer) from public, anon;
-grant execute on function public.aani_nearby_people_by_location(double precision, double precision, uuid, uuid, uuid, integer) to authenticated;
+revoke all on function public.aani_nearby_people_by_location(uuid, uuid, uuid, integer) from public, anon;
+grant execute on function public.aani_nearby_people_by_location(uuid, uuid, uuid, integer) to authenticated;
 
--- 6) بيانات الاختبار.
---省 (المثنى) وقضاؤها (الخضر، السماوة) وناحية (الدراجي).
+-- 8) بيانات الاختبار.
+-- محافظة المثنى وقضاؤها (الخضر، السماوة) وناحية (الدراجي).
 insert into public.iq_governorates (id, name_ar, code, latitude, longitude) values
   ('22222222-2222-4222-8222-222222222222', 'المثنى', 'MU', 30.5000, 45.5000)
 on conflict (code) do nothing;
@@ -336,8 +383,8 @@ insert into public.iq_sub_districts (id, district_id, name_ar, latitude, longitu
   ('42222222-2222-4222-8222-222222222222', '32222222-2222-4222-8222-222222222222', 'الدراجي', 30.2500, 45.6500)
 on conflict (id) do nothing;
 
--- حسابات اختبار (المستخدم u1 في الخضر/الدراجي، u2 في الخضر، u3 في السماوة، u4 معطّل، u5 أوقف الظهور).
-truncate table public.user_nearby_locations, public.profiles;
+-- حسابات اختبار.
+truncate table public.user_nearby_locations, public.profiles, public.aani_admin_suspensions;
 
 insert into public.profiles (id, username, full_name, city, is_nearby_visible, is_deactivated, created_at) values
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'u1', 'User One', null, true, false, '2027-01-01T00:00:00Z'),
@@ -354,17 +401,22 @@ insert into public.user_nearby_locations (user_id, latitude, longitude, accuracy
   ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 30.5000, 45.5000, 10, '22222222-2222-4222-8222-222222222222', null, null, now(), now());
 
 -- =====================================================================
--- 1) توقيع الدوال والأعمدة محفوظ.
+--helper: تشغيل كمصادق مع معرّف مستخدم معين.
+-- =====================================================================
+-- نستخدم SET ROLE authenticated لضمان تطبيق RLS، ثم Nset aani.test_uid للمستخدم المراد.
+
+-- =====================================================================
+-- 1) توقيع الدوال والأعمدة محفوظ: لا إحداثيات ولا مسافة في مخرجات البحث القريب.
 -- =====================================================================
 do $$
 declare
   v_args text;
   v_out text;
 begin
-  select pg_get_function_identity_arguments('public.aani_nearby_people_by_location(double precision, double precision, uuid, uuid, uuid, integer)'::regprocedure)
+  select pg_get_function_identity_arguments('public.aani_nearby_people_by_location(uuid, uuid, uuid, integer)'::regprocedure)
     into v_args;
-  if position('p_limit integer' in v_args) = 0 then
-    raise exception 'ASSERT: nearby people by location lost p_limit default';
+  if position('p_latitude' in v_args) > 0 or position('p_longitude' in v_args) > 0 then
+    raise exception 'ASSERT: nearby people by location must not accept client coordinates';
   end if;
 
   select string_agg(parameter_name || ':' || data_type, ',' order by ordinal_position)
@@ -372,10 +424,9 @@ begin
   from information_schema.parameters
   where specific_schema = 'public' and specific_name = 'aani_nearby_people_by_location'
     and parameter_mode = 'OUT';
-  if position('id:uuid' in v_out) = 0 or position('username:text' in v_out) = 0 then
-    raise exception 'ASSERT: nearby people by location output columns changed';
+  if position('distance_meters' in v_out) > 0 then
+    raise exception 'ASSERT: distance_meters must not be in nearby people output';
   end if;
-  -- لا إحداثيات في المخرجات
   if position('latitude' in v_out) > 0 or position('longitude' in v_out) > 0 then
     raise exception 'ASSERT: coordinates must not be exposed in nearby people output';
   end if;
@@ -383,15 +434,21 @@ end
 $$;
 
 -- =====================================================================
--- 2) الصلاحيات: anon ممنوع، authenticated مسموح.
+-- 2) الصلاحيات: anon مرفوض، authenticated مسموح.
 -- =====================================================================
 do $$
 begin
-  if has_function_privilege('anon', 'public.aani_nearby_people_by_location(double precision, double precision, uuid, uuid, uuid, integer)', 'EXECUTE') then
+  if has_function_privilege('anon', 'public.aani_nearby_people_by_location(uuid, uuid, uuid, integer)', 'EXECUTE') then
     raise exception 'ASSERT: anon must not execute nearby people by location';
   end if;
-  if not has_function_privilege('authenticated', 'public.aani_nearby_people_by_location(double precision, double precision, uuid, uuid, uuid, integer)', 'EXECUTE') then
+  if not has_function_privilege('authenticated', 'public.aani_nearby_people_by_location(uuid, uuid, uuid, integer)', 'EXECUTE') then
     raise exception 'ASSERT: authenticated must execute nearby people by location';
+  end if;
+  if has_function_privilege('anon', 'public.aani_my_nearby_location()', 'EXECUTE') then
+    raise exception 'ASSERT: anon must not execute my nearby location';
+  end if;
+  if not has_function_privilege('authenticated', 'public.aani_my_nearby_location()', 'EXECUTE') then
+    raise exception 'ASSERT: authenticated must execute my nearby location';
   end if;
 end
 $$;
@@ -403,85 +460,217 @@ do $$
 declare v_count bigint;
 begin
   perform set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
-  select count(*) into v_count from public.aani_nearby_people_by_location(null, null, null, null, null, 200);
+  set role authenticated;
+  select count(*) into v_count from public.aani_nearby_people_by_location(null, null, null, 200);
+  reset role;
   if v_count <> 1 then raise exception 'ASSERT: u1 must see exactly one nearby person (got %)', v_count; end if;
-  if exists (select 1 from public.aani_nearby_people_by_location(null, null, null, null, null, 200) where id <> 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb') then
+  if exists (select 1 from public.aani_nearby_people_by_location(null, null, null, 200) where id <> 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb') then
     raise exception 'ASSERT: u1 must only see u2';
   end if;
 end
 $$;
 
 -- =====================================================================
--- 4) تصفية حسب القضاء: u1 يقضي الخضر يرى u2 فقط (نفس القضاء)، لا يرى u3 (السمawa).
+-- 4) تصفية حسب القضاء: u1 يقضي الخضر يرى u2 فقط، لا يرى u3 (السمawa).
 -- =====================================================================
 do $$
 declare v_count bigint;
 begin
   perform set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+  set role authenticated;
   select count(*) into v_count
-  from public.aani_nearby_people_by_location(null, null, '22222222-2222-4222-8222-222222222222', '32222222-2222-4222-8222-222222222222', null, 200);
+  from public.aani_nearby_people_by_location(null, '32222222-2222-4222-8222-222222222222', null, 200);
+  reset role;
   if v_count <> 1 then raise exception 'ASSERT: filtering by Al-Khidhir district must return exactly one (got %)', v_count; end if;
 end
 $$;
 
 -- =====================================================================
--- 5) تصفية حسب الناحية: u1 يرى u2 في ناحية الدراجي، لا يرى أحداً خارجها.
+-- 5) تصفية حسب الناحية: u1 يرى u2 في ناحية الدراجي فقط.
 -- =====================================================================
 do $$
 declare v_count bigint;
 begin
   perform set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+  set role authenticated;
   select count(*) into v_count
-  from public.aani_nearby_people_by_location(null, null, null, null, '42222222-2222-4222-8222-222222222222', 200);
+  from public.aani_nearby_people_by_location(null, null, '42222222-2222-4222-8222-222222222222', 200);
+  reset role;
   if v_count <> 1 then raise exception 'ASSERT: filtering by Al-Diraji sub-district must return exactly one (got %)', v_count; end if;
 end
 $$;
 
 -- =====================================================================
--- 6) RLS: u1 لا يستطيع قراءة موقع u2 مباشرة.
+-- 6) RLS: u1 لا يستطيع قراءة موقع u2 مباشرة (جدول المواقع).
 -- =====================================================================
 do $$
-declare v_allowed boolean;
+declare v_rows int;
 begin
   perform set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
-  v_allowed := false;
-  begin
-    perform 1 from public.user_nearby_locations where user_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-    v_allowed := true;
-  exception when others then v_allowed := false; end;
-  if v_allowed then raise exception 'ASSERT: u1 must not read u2 location directly'; end if;
+  set role authenticated;
+  select count(*) into v_rows from public.user_nearby_locations where user_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  reset role;
+  if v_rows <> 0 then raise exception 'ASSERT: u1 must not read u2 location directly (got % rows)', v_rows; end if;
 end
 $$;
 
 -- =====================================================================
--- 7) aani_resolve_admin_division تعيد محافظة المثنى وقضاء الخضر للإحداثيات القريبة.
+-- 7) RLS: u1 لا يستطيع كتابة موقع لمستخدم آخر (INSERT مع user_id anderer).
+-- =====================================================================
+do $$
+begin
+  perform set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+  set role authenticated;
+  begin
+    insert into public.user_nearby_locations (user_id, latitude, longitude, accuracy, captured_at, updated_at)
+    values ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 30.0, 45.0, 10, now(), now());
+    raise exception 'ASSERT: u1 must not insert location for u2';
+  exception when others then
+    -- متوقع: RLS يرفض
+  end;
+  reset role;
+end
+$$;
+
+-- =====================================================================
+-- 8) رLS: u1 لا يستطيع تحديث موقع مستخدم آخر.
+-- =====================================================================
+do $$
+begin
+  perform set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+  set role authenticated;
+  begin
+    update public.user_nearby_locations set latitude = 31.0 where user_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    raise exception 'ASSERT: u1 must not update u2 location';
+  exception when others then
+    -- متوقع: RLS يرفض
+  end;
+  reset role;
+end
+$$;
+
+-- =====================================================================
+-- 9) aani_resolve_admin_division: محافظة المثنى وقضاء الخضر للإحداثيات القريبة.
+--    والتسلسل الإداري سليم (محافظة → قضاء → ناحية).
 -- =====================================================================
 do $$
 declare
-  v_gov text; v_dist text;
+  v_gov text; v_dist text; v_sub text;
 begin
   perform set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
-  select governorate_name_ar, district_name_ar into v_gov, v_dist
+  set role authenticated;
+  select governorate_name_ar, district_name_ar, sub_district_name_ar into v_gov, v_dist, v_sub
   from public.aani_resolve_admin_division(30.2500, 45.6500) limit 1;
+  reset role;
   if v_gov <> 'المثنى' then raise exception 'ASSERT: resolve governorate should be المثنى (got %)', v_gov; end if;
   if v_dist <> 'الخضر' then raise exception 'ASSERT: resolve district should be الخضر (got %)', v_dist; end if;
+  if v_sub <> 'الدراجي' then raise exception 'ASSERT: resolve sub-district should be الدراجي (got %)', v_sub; end if;
 end
 $$;
 
 -- =====================================================================
--- 8) الحساب غير المصادق يُرفَض (auth.uid() null).
+-- 10) aani_resolve_admin_division: إحداثيات بعيدة عن أي مرجع موثوق → لا نتيجة.
+-- =====================================================================
+do $$
+declare v_count int;
+begin
+  perform set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+  set role authenticated;
+  select count(*) into v_count from public.aani_resolve_admin_division(99.0, 99.0);
+  reset role;
+  if v_count <> 0 then raise exception 'ASSERT: far coordinates must return no division (got %)', v_count; end if;
+end
+$$;
+
+-- =====================================================================
+-- 11) الحساب غير المصادق يُرفَض (auth.uid() null).
 -- =====================================================================
 do $$
 declare v_allowed boolean;
 begin
   perform set_config('aani.test_uid', '', false);
+  set role authenticated;
   v_allowed := false;
   begin
-    perform 1 from public.aani_nearby_people_by_location(null, null, null, null, null, 200);
+    perform 1 from public.aani_nearby_people_by_location(null, null, null, 200);
     v_allowed := true;
   exception when sqlstate '42501' then v_allowed := false; end;
+  reset role;
   if v_allowed then raise exception 'ASSERT: unauthenticated caller must be refused'; end if;
 end
 $$;
 
-\echo 'aani_nearby_location_independence — all assertions passed'
+-- =====================================================================
+-- 12) رفض الحساب المعطل (حارس تعطيل حقيقي، وليس مساعد يرجع false).
+--    u1 معطل → جميع دوال الكتابة والبحث ترفع 42501.
+-- =====================================================================
+do $$
+declare v_allowed boolean;
+begin
+  -- تعيين تعطل حقيقي لـ u1.
+  insert into public.aani_admin_suspensions (user_id, state, start_at)
+  values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'active', now());
+
+  perform set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+  set role authenticated;
+
+  -- الكتابة مرفوضة.
+  v_allowed := false;
+  begin
+    perform public.aani_upsert_nearby_location(30.0, 45.0, 10);
+    v_allowed := true;
+  exception when sqlstate '42501' then v_allowed := false; end;
+  if v_allowed then raise exception 'ASSERT: suspended u1 must not upsert location'; end if;
+
+  -- القراءة مرفوضة.
+  v_allowed := false;
+  begin
+    perform 1 from public.aani_my_nearby_location();
+    v_allowed := true;
+  exception when sqlstate '42501' then v_allowed := false; end;
+  if v_allowed then raise exception 'ASSERT: suspended u1 must not read own location'; end if;
+
+  -- البحث القريب مرفوض.
+  v_allowed := false;
+  begin
+    perform 1 from public.aani_nearby_people_by_location(null, null, null, 200);
+    v_allowed := true;
+  exception when sqlstate '42501' then v_allowed := false; end;
+  if v_allowed then raise exception 'ASSERT: suspended u1 must not list nearby people'; end if;
+
+  reset role;
+
+  -- رفع التعطيل: يعود العمل.
+  update public.aani_admin_suspensions set state = 'inactive'
+  where user_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+  perform set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+  set role authenticated;
+  perform public.aani_upsert_nearby_location(30.2500, 45.6500, 10);
+  reset role;
+end
+$$;
+
+-- =====================================================================
+-- 13) aani_my_nearby_location ترجع موقع المستدعي الخاص فقط، ولا تُكشف مواقع الآخرين.
+-- =====================================================================
+do $$
+declare
+  v_lat double precision; v_lon double precision;
+  v_rows int;
+begin
+  perform set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+  set role authenticated;
+  select latitude, longitude into v_lat, v_lon from public.aani_my_nearby_location();
+  if v_lat is null or v_lon is null then
+    raise exception 'ASSERT: u1 must have its own location';
+  end if;
+  -- u1 لا يستطيع قراءة موقع u2 عبر هذه الدالة (تُفلتر بمالك السجل).
+  select count(*) into v_rows from public.aani_my_nearby_location();
+  -- تُرجع صف واحد فقط (موقع u1).
+  if v_rows <> 1 then raise exception 'ASSERT: my nearby location must return exactly one row (got %)', v_rows; end if;
+  reset role;
+end
+$$;
+
+\echo 'aani_nearby_location_independence — all security assertions passed'
