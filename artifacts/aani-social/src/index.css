@@ -8545,17 +8545,205 @@ select,
   transform: translateX(0);
 }
 
-/* عند التفعيل: translateX(0) — تبقى الدائرة داخل المستطيل ولا تخرج منه
-   ولا تلامس كلمة «الظهور». المفتاح dir="ltr" فالاتجاه ثابت في الواجهة العربية. */
+/* عند التفعيل (dir="ltr"): المؤشر ينتقل إلى أقصى اليمين — جهة التشغيل الصحيحة.
+   يبقى داخل حدود الزر ولا يتخطّاها ولا يلمس كلمة «الظهور». */
 .nearby-users-switch[data-state="checked"] > span {
+  translate: none;
+  transform: translateX(20px);
+}
+
+/* عند الإيقاف: المؤشر يعود إلى أقصى اليسار — الجهة المقابلة للتشغيل. */
+.nearby-users-switch[data-state="unchecked"] > span {
   translate: none;
   transform: translateX(0);
 }
 
-/* عند الإيقاف: translateX(20px) — أقصى اليمين داخل حدود الزر */
-.nearby-users-switch[data-state="unchecked"] > span {
-  translate: none;
-  transform: translateX(20px);
+/* ===== منطقة العرض في الرأس (بدلاً من المدينة السابقة) ===== */
+.nearby-users-region {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 34vw;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 3px 7px;
+  color: #c9c9cf;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.nearby-users-region-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nearby-users-region-spinner {
+  flex: 0 0 auto;
+  animation: nearby-spin 1s linear infinite;
+}
+
+@keyframes nearby-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ===== شريط التنقل بين المناطق (محافظة → قضاء → ناحية) ===== */
+.nearby-users-region-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.35);
+  overflow-x: auto;
+  overscroll-behavior: contain;
+}
+
+.nearby-users-region-up {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.nearby-users-region-up:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.nearby-users-region-path {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.nearby-users-region-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 2px 8px;
+  color: #fff;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.05);
+  transition: background-color 120ms ease, border-color 120ms ease;
+  flex: 0 0 auto;
+}
+
+.nearby-users-region-chip:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.nearby-users-region-chip--active {
+  border-color: #34d399;
+  background: rgba(52, 211, 153, 0.15);
+  color: #a7f3d0;
+}
+
+.nearby-users-region-separator {
+  flex: 0 0 auto;
+  color: #6b7280;
+  font-size: 12px;
+  user-select: none;
+}
+
+.nearby-users-region-count {
+  flex: 0 0 auto;
+  color: #c9c9cf;
+  font-size: 11px;
+  white-space: nowrap;
+  margin-inline-start: auto;
+}
+
+.nearby-users-region-manual {
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 2px 10px;
+  color: #c9c9cf;
+  font-size: 11px;
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nearby-users-region-manual:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+/* ===== خيارات المستوى الفرعي (أقضية / نواحٍ) ===== */
+.nearby-users-level-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  color: #a1a1aa;
+  font-size: 12px;
+}
+
+.nearby-users-level-title {
+  flex: 0 0 auto;
+  font-weight: 700;
+  color: #c9c9cf;
+}
+
+.nearby-users-level-options {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  overflow-x: auto;
+  padding-top: 4px;
+}
+
+.nearby-users-level-option {
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 3px 10px;
+  color: #fff;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.05);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nearby-users-level-option:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* حالة فشل التحديد مع زر إعادة المحاولة */
+.nearby-users-retry {
+  color: #34d399;
+  cursor: pointer;
+  text-decoration: underline;
+  font-size: 14px;
+}
+
+.nearby-users-retry:hover {
+  color: #a7f3d0;
 }
 
 /* Temporary video-test mode: suppress noisy nonessential fetch fallbacks. */
