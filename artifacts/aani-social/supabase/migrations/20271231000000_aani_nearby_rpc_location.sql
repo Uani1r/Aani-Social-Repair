@@ -242,6 +242,14 @@ $$;
 revoke all on function public.aani_upsert_nearby_location(double precision, double precision, double precision, uuid, uuid, uuid) from public, anon;
 grant execute on function public.aani_upsert_nearby_location(double precision, double precision, double precision, uuid, uuid, uuid) to authenticated;
 
+-- إزالة النسخة القديمة ذات الثلاث معاملات لتجنب غموض استدعاءات RPC (overload).
+-- يُحتفظ بالإصدار ذي الست معاملات وحده في ترحيل 20271231000000.
+drop function if exists public.aani_upsert_nearby_location(
+  double precision,
+  double precision,
+  double precision
+);
+
 -- ---------------------------------------------------------------------
 -- 4) قراءة موقع المستدعي الخاص فقط (مع حارس التعطيل).
 -- ---------------------------------------------------------------------
