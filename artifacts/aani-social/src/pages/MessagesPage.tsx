@@ -190,6 +190,10 @@ import {
   type TypingContactsTracker,
   type TypingPublisher,
 } from '@/lib/messagesTypingIndicator';
+import {
+  MESSAGE_REPORT_GENERIC_MESSAGE,
+  submitMessageReport,
+} from '@/lib/messagesReportTarget';
 
 type MessageSendState = 'pending' | 'sent' | 'failed';
 
@@ -4520,19 +4524,26 @@ export default function MessagesPage({
     }
     setMessageModerationBusy(true);
     try {
-      const { error } = await supabase.rpc('aani_report_message', {
-        p_message_id: message.id,
-        p_details: normalizedDetails,
+      // المعرّف المعروض قد يأتي من خيط مخزّن أو لقطة Realtime أو صف حُذف/
+      // أُخفي منذ التحميل: يُعاد جلب الصف من messages ويُتحقق من الطرفين،
+      // ويُمرَّر معرّف القاعدة نفسه. عند الفشل لا يُستدعى RPC إطلاقاً.
+      const outcome = await submitMessageReport(supabase, {
+        messageId: message.id,
+        currentUserId,
+        details: normalizedDetails,
       });
-      if (error?.code === '23505') {
+      if (outcome.status === 'sent') {
+        toast.success('تم إرسال بلاغ الرسالة للمراجعة.');
+        return;
+      }
+      if (outcome.status === 'duplicate') {
         toast.info('سبق أن أبلغت عن هذه الرسالة.');
         return;
       }
-      if (error) throw error;
-      toast.success('تم إرسال بلاغ الرسالة للمراجعة.');
+      toast.error(outcome.message);
     } catch (error) {
       console.error('[messages] تعذر الإبلاغ عن الرسالة:', error);
-      toast.error('تعذر إرسال البلاغ. تأكد من تطبيق تحديث تفاعلات الرسائل في Supabase.');
+      toast.error(MESSAGE_REPORT_GENERIC_MESSAGE);
     } finally {
       setMessageModerationBusy(false);
     }

@@ -96,6 +96,12 @@ jobs:
       - name: Unit tests @workspace/aani-social (voice messages)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/messagesVoice.test.ts ./src/lib/messagesVoicePlayback.test.ts ./src/lib/messagesVoiceServer.test.ts ./src/lib/messagesVoiceDeletion.test.ts
 
+      # الإبلاغ عن رسالة: المعرّف يُعاد جلبه من messages ويُتحقق من الطرفين قبل
+      # RPC، ولا يُستدعى RPC عند فشل التحقق، والتكرار 23505 يبقى بلا بلاغ ثانٍ،
+      # ورفض 403 لا يُعرض كقيد ترحيل.
+      - name: Unit tests @workspace/aani-social (message report target)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/messagesReportTarget.test.ts
+
       # مراجعة الرسائل بنطاق البلاغ: الخدمات ترسل البلاغ والسبب وحدهما، وتقبل
       # سياقاً محدوداً فقط، ولا تخزين محلي ولا مسار طعن لفتح الرسائل.
       - name: Unit tests @workspace/aani-social (message review)
