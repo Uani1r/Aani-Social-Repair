@@ -92,6 +92,7 @@ import {
   reportKindLabel,
   reportSourceLabel,
   reportStateLabel,
+  reportTargetUnavailableReason,
 } from '../console/format';
 import {
   ADMIN_PERMISSION_BY_KEY,
@@ -220,6 +221,10 @@ test('المسمّيات العربية للحالات والنطاقات', () =
   assert.equal(reportDecisionLabel('delete_content'), 'حذف المحتوى الهدف');
   assert.equal(reportDecisionLabel('suspend_account'), 'تعطيل الحساب الهدف');
   assert.equal(reportDecisionLabel('reject'), 'رفض البلاغ');
+  // هدف غير موثوق: لا يُعرض حساب ولا يُعطّل — السبب يوضّح الحالتين.
+  assert.match(reportTargetUnavailableReason('mismatch'), /يخالف صاحب المحتوى/);
+  assert.match(reportTargetUnavailableReason('unverified'), /المنشور المرتبط غير موجود/);
+  assert.match(reportTargetUnavailableReason('missing'), /لا علاقة موثوقة/);
   assert.equal(reportStateLabel('pending'), 'قيد المراجعة');
   assert.equal(auditResultLabel('ok'), 'منفّذ');
   assert.equal(auditResultLabel('error'), 'مرفوض');

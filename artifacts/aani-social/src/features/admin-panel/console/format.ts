@@ -192,6 +192,9 @@ export function reportDecisionLabel(decision: string | null | undefined): string
 /** لماذا لا يوجد هدف موثوق لعرضه أو ربطه. */
 export function reportTargetUnavailableReason(source: string | null | undefined): string {
   if (source === 'mismatch') return 'هدف البلاغ يخالف صاحب المحتوى؛ لا يُخمَّن حساب بديل.';
+  if (source === 'unverified') {
+    return 'المنشور المرتبط غير موجود؛ لا يمكن التحقق من ملكية الهدف، فلا يُعرض حساب ولا يُعطّل.';
+  }
   return 'لا علاقة موثوقة تربط البلاغ بحساب هدف؛ البيانات غير متاحة.';
 }
 

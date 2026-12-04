@@ -9,7 +9,8 @@
 --   3) هوية الهدف: من reported_user_id أو صاحب المحتوى، وبلا تخمين عند الغياب
 --      أو التعارض أو الحذف، والبلاغ القديم بلا reported_user_id. وبلاغ المنشور
 --      الذي يخالف فيه المسجّل صاحب المنشور يُعلن mismatch وغير متاح، ويُرفض
---      تعطيل الحساب عليه بلا نداء لمسار التعطيل المعتمد.
+--      تعطيل الحساب عليه بلا نداء لمسار التعطيل المعتمد؛ والذي يغيب منشوره ولا
+--      تُثبت ملكيته يُعلن unverified وغير متاح ويُرفض تعطيله كذلك.
 --   4) التفاصيل: المُبلِّغ والهدف (اسم/اسم مستخدم/صورة/رابط)، والنوع والسبب
 --      والتفاصيل والوقت والحالة وسجل القرارات.
 --   5) المعاينة بحسب النوع: منشور/ريل/قصة/حساب، مع عدم فتح محتوى خاص/مخفي.
@@ -769,7 +770,88 @@ end
 $$;
 
 -- ---------------------------------------------------------------------
--- 12) البلاغ القديم بلا reported_user_id: القرار يستنتج مالك المنشور
+-- 12) بلاغ فيه reported_user_id ومنشوره غير موجود: لا هدف، ولا تعطيل
+-- ---------------------------------------------------------------------
+insert into public.reports (id, post_id, reporter_id, reported_user_id, reason, details, status) values
+  ('a1000000-0000-4000-8000-000000000005', null,
+   '81000000-0000-4000-8000-000000000001', '81000000-0000-4000-8000-000000000003',
+   'بلاغ بلا منشور', 'هدف مسجّل بلا منشور مرتبط', 'pending');
+
+do $$
+declare
+  v jsonb;
+  v_row jsonb;
+  v_status text;
+begin
+  v := public.aani_admin_list_reports('pending', 50, 0, 'بلاغ بلا منشور');
+  if (v ->> 'total')::int <> 1 then
+    raise exception 'ASSERT: the unlinked report must be listed, got %', v ->> 'total';
+  end if;
+
+  v_row := v -> 'rows' -> 0;
+  if (v_row ->> 'target_source') is distinct from 'unverified'
+     or (v_row ->> 'target_available')::boolean
+     or (v_row ->> 'target_user_id') is not null
+     or (v_row ->> 'target_username') is not null then
+    raise exception 'ASSERT: a recorded target without its post must stay unverified';
+  end if;
+
+  if public._aani_admin_report_owner('reports', 'a1000000-0000-4000-8000-000000000005') is not null then
+    raise exception 'ASSERT: the owner helper must not use reported_user_id without the post';
+  end if;
+
+  v := public.aani_admin_report_details('post', 'a1000000-0000-4000-8000-000000000005');
+  if (v -> 'target' ->> 'available')::boolean
+     or (v -> 'target' ->> 'href') is not null
+     or (v -> 'target' ->> 'source') is distinct from 'unverified' then
+    raise exception 'ASSERT: the details must not show an unverified target account';
+  end if;
+
+  v := public.aani_admin_decide_report(
+    'post', 'a1000000-0000-4000-8000-000000000005', 'suspend_account', 'تعطيل بلا منشور');
+  if (v ->> 'ok')::boolean or (v ->> 'code') is distinct from 'target_unverified' then
+    raise exception 'ASSERT: suspending without the post must be refused';
+  end if;
+
+  -- لا تعطيل لأي حساب، ولا نداء لمسار التعطيل المعتمد، ولا حسم للبلاغ.
+  if exists (
+    select 1 from public.aani_admin_suspensions
+    where state = 'active' and user_id = '81000000-0000-4000-8000-000000000003'
+  ) then
+    raise exception 'ASSERT: the recorded target without its post must stay active';
+  end if;
+  select status into v_status from public.reports
+   where id = 'a1000000-0000-4000-8000-000000000005';
+  if v_status is distinct from 'pending' then
+    raise exception 'ASSERT: a refused suspend must not decide the report';
+  end if;
+  if not exists (
+    select 1 from public.aani_admin_audit_log a
+    where a.action = 'decide_report' and a.result = 'error'
+      and a.target_id = 'a1000000-0000-4000-8000-000000000005'
+      and a.ref_id = 'suspend_account'
+  ) then
+    raise exception 'ASSERT: the refused suspend must be audited';
+  end if;
+
+  -- البلاغات القديمة ما زالت تستنتج مالك المنشور حين تكون العلاقة موجودة.
+  if public._aani_admin_report_owner('reports', 'a1000000-0000-4000-8000-000000000002')
+     is distinct from '81000000-0000-4000-8000-000000000002' then
+    raise exception 'ASSERT: the legacy content owner must still be inferred';
+  end if;
+  v_row := null;
+  v := public.aani_admin_list_reports('pending', 50, 0, null);
+  select value into v_row from jsonb_array_elements(v -> 'rows')
+   where value ->> 'id' = 'a1000000-0000-4000-8000-000000000002';
+  if (v_row ->> 'target_source') is distinct from 'content_owner'
+     or (v_row ->> 'target_user_id') is distinct from '81000000-0000-4000-8000-000000000002' then
+    raise exception 'ASSERT: the legacy report must keep its inferred owner';
+  end if;
+end
+$$;
+
+-- ---------------------------------------------------------------------
+-- 13) البلاغ القديم بلا reported_user_id: القرار يستنتج مالك المنشور
 -- ---------------------------------------------------------------------
 do $$
 declare

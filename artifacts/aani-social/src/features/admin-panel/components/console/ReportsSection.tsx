@@ -83,6 +83,8 @@ function partyLine(party: AdminReportParty | null): string {
 function targetSourceLabel(source: string | null | undefined): string {
   if (source === 'reported') return 'مسجّل في البلاغ';
   if (source === 'content_owner') return 'صاحب المحتوى (علاقة موثوقة)';
+  if (source === 'unverified') return 'غير مُتحقَّق (المنشور المرتبط غير موجود)';
+  if (source === 'mismatch') return 'متعارض (لا يُخمَّن حساب بديل)';
   return 'غير متاح';
 }
 

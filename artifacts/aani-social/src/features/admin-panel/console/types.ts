@@ -188,7 +188,7 @@ export type AdminReportSource = 'reports' | 'story_reports' | 'user_reports';
 export type AdminReportKind = 'post' | 'reel' | 'story' | 'account';
 
 /** من أين جاء الهدف: مسجّل في البلاغ، أو صاحب المحتوى، أو غير متاح. */
-export type AdminReportTargetSource = 'reported' | 'content_owner' | 'missing' | 'mismatch';
+export type AdminReportTargetSource = 'reported' | 'content_owner' | 'missing' | 'mismatch' | 'unverified';
 
 /** القرارات الثلاثة المنفصلة (خادمياً فقط). */
 export type AdminReportDecision = 'delete_content' | 'suspend_account' | 'reject';

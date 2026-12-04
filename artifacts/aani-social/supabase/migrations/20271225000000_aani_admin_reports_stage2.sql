@@ -22,13 +22,17 @@
 --      القرار الجديد، فلا يوجد مسار حسم رابع بلا أثر ولا تدقيق.
 --
 -- هوية الهدف (بلا تخمين):
---   * منشور/ريل → ر.صاحب المنشور (posts.user_id) عبر post_id، ويُرفض الحذف
---     إذا كان reported_user_id المسجّل يخالف صاحب المنشور.
+--   * منشور/ريل → لا هدف يُثبت إلا بملكية المنشور (posts.user_id) عبر post_id:
+--     اختلاف reported_user_id عن صاحب المنشور = «متعارض» وبلا حساب، وغياب المنشور
+--     مع reported_user_id = «غير مُتحقَّق» وبلا حساب، فلا يُعطّل حساب بلا ملكية مثبتة.
 --   * قصة → تُتحقّق story_id مقابل صاحب القصة (stories.user_id)؛ أي اختلاف
 --     يجعل الهدف «غير متاح» ولا يُفتح محتوى.
 --   * حساب → reported_user_id مباشرةً.
 --   * البلاغ القديم بلا reported_user_id: يُستنتج من صاحب المحتوى عبر post_id
 --     فقط، وإلا يبقى الهدف غير متاح (لا حساب مُخترع).
+--
+-- ملاحظة: حذف المنشور يحذف بلاغه (cascade) في المخطط الإنتاجي، فحالة «المنشور
+-- المفقود» هنا حماية احتياطية (صفوف قديمة/مخطّط مصغّر) لا مسار عادي.
 --
 -- ما لا يمسّه هذا الترحيل: التغذية والريلز والترتيب والخوارزميات، والمحادثة
 -- والإشعارات (خارج مسار تقديم البلاغ)، والأدوار والصلاحيات والفصل المالي،
@@ -153,19 +157,21 @@ as $$
   left join public.posts post on post.id = r.post_id
   left join lateral (
     select
+      -- لا هدف موثوق دون التحقق من ملكية المنشور: منشور مفقود = بلا هدف،
+      -- والمسجّل المخالف لصاحبه = بلا هدف كذلك.
       case
+        when post.user_id is null then null::uuid
         when r.reported_user_id is not null
-             and post.user_id is not null
              and r.reported_user_id <> post.user_id then null::uuid
         else coalesce(r.reported_user_id, post.user_id)
       end as target_id,
       case
+        when post.user_id is null and r.reported_user_id is not null then 'unverified'
+        when post.user_id is null then 'missing'
         when r.reported_user_id is not null
-             and post.user_id is not null
              and r.reported_user_id <> post.user_id then 'mismatch'
         when r.reported_user_id is not null then 'reported'
-        when post.user_id is not null then 'content_owner'
-        else 'missing'
+        else 'content_owner'
       end as target_source
   ) as rtarget on true
   left join public.profiles target on target.id = rtarget.target_id
@@ -816,14 +822,25 @@ begin
 
     else
       -- تعطيل الحساب الهدف عبر المسار المعتمد وحده (تحقّق الحماية والذات داخله).
-      -- هوية هدف موثوقة أولاً: تعارض المسجّل مع صاحب المحتوى يمنع التعطيل
-      -- تماماً، فلا يُستدعى مسار التعطيل المعتمد في هذه الحالة، ويُسجَّل الرفض
-      -- في التدقيق دون تغيير حالة أي حساب ودون حسم البلاغ.
+      -- هوية هدف موثوقة أولاً: لا تعطيل دون إثبات ملكية المنشور، ولا عند تعارض
+      -- المسجّل مع صاحب المحتوى، فلا يُستدعى مسار التعطيل المعتمد في الحالتين،
+      -- ويُسجَّل الرفض في التدقيق دون تغيير حالة أي حساب ودون حسم البلاغ.
       if v_source = 'reports' or v_source = 'story_reports' then
         if v_source = 'reports' then
           select p.user_id into v_target_owner from public.posts p where p.id = v_content_id;
         else
           select s.user_id into v_target_owner from public.stories s where s.id = v_content_id;
+        end if;
+
+        -- هدف مسجّل ومنشوره غير موجود: الملكية غير مثبتة، فلا تعطيل.
+        if v_source = 'reports'
+           and v_reported is not null
+           and v_target_owner is null then
+          perform public._aani_admin_write_audit(
+            'decide_report', v_target_type, p_report_id, v_reason, 'error', 'decision', v_action, true);
+          return jsonb_build_object(
+            'ok', false, 'code', 'target_unverified', 'action', v_action,
+            'error', 'المنشور المرتبط غير موجود؛ لا يمكن إثبات ملكية الهدف، فلا تعطيل.');
         end if;
 
         if v_reported is not null
@@ -981,11 +998,11 @@ begin
     where s.id = p_report_id;
     return v_owner;
   elsif p_source = 'reports' then
-    -- نفس قاعدة التطابق: المسجّل المخالف لصاحب المنشور لا يُعيد أي هدف، فلا
-    -- يُستخدم reported_user_id وحده لتعطيل حساب.
+    -- لا هدف موثوق دون التحقق من ملكية المنشور: منشور مفقود = لا هدف، والمسجّل
+    -- المخالف لصاحب المنشور = لا هدف، فلا يُستخدم reported_user_id وحده لتعطيل.
     select case
+        when post.user_id is null then null
         when r.reported_user_id is not null
-             and post.user_id is not null
              and r.reported_user_id <> post.user_id then null
         else coalesce(r.reported_user_id, post.user_id)
       end
