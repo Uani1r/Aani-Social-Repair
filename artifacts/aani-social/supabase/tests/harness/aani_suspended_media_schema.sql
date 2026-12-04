@@ -136,7 +136,7 @@ immutable
 set search_path = ''
 as $$
   with parts as (
-    select string_to_array(btrim(both '/' from coalesce(p_value, '')), '/') as segments
+    select string_to_array(btrim(coalesce(p_value, ''), '/'), '/') as segments
   ),
   candidate as (
     select case
