@@ -82,6 +82,24 @@ truncate table
   public.aani_admin_message_review_grants,
   public.aani_admin_audit_log;
 
+-- الحسابات الخمسة: تُضمن صراحةً (on conflict) حتى لا يعتمد الاختبار على ترتيب
+-- تعبئة المخطط.
+insert into auth.users (id, email) values
+  ('a0000000-0000-4000-8000-000000000001', 'anilaw2000@gmail.com'),
+  ('a0000000-0000-4000-8000-000000000002', 'ani.mohammed2000@gmail.com'),
+  ('a0000000-0000-4000-8000-000000000003', 'ilawyerm.a.a@gmail.com'),
+  ('a0000000-0000-4000-8000-000000000004', 'normal@example.com'),
+  ('a0000000-0000-4000-8000-000000000005', 'target@example.com')
+on conflict (id) do nothing;
+
+insert into public.profiles (id, username, full_name) values
+  ('a0000000-0000-4000-8000-000000000001', 'founder_fin', 'الحساب المالي'),
+  ('a0000000-0000-4000-8000-000000000002', 'admin_one', 'المشرف الإداري'),
+  ('a0000000-0000-4000-8000-000000000003', 'official_account', 'الحساب الرسمي'),
+  ('a0000000-0000-4000-8000-000000000004', 'normal_user', 'مستخدم عادي'),
+  ('a0000000-0000-4000-8000-000000000005', 'target_user', 'حساب هدف للاختبار')
+on conflict (id) do nothing;
+
 insert into public.aani_admin_accounts (user_id, capability, source_email) values
   ('a0000000-0000-4000-8000-000000000001', 'financial', 'anilaw2000@gmail.com'),
   ('a0000000-0000-4000-8000-000000000002', 'admin', 'ani.mohammed2000@gmail.com'),
