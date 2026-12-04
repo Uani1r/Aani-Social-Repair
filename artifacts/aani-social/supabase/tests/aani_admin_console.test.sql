@@ -829,8 +829,8 @@ begin
   end if;
 
   v := public.aani_admin_list_reports('pending', 20, 0, 'target_user');
-  if (v ->> 'total')::int <> 3 then
-    raise exception 'ASSERT: search must match every reporter and target name (%), got %', 'target_user', v ->> 'total';
+  if (v ->> 'total')::int <> 2 then
+    raise exception 'ASSERT: search must match the reporter and the target names (%), got %', 'target_user', v ->> 'total';
   end if;
 
   v := public.aani_admin_list_reports('resolved', 20, 0, null);

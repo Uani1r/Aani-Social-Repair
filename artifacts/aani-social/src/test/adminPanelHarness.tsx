@@ -148,6 +148,12 @@ interface HarnessRpcParams {
   p_decision?: string;
   p_note?: string;
   p_body?: string;
+  /** قرار البلاغ: المصدر والفعل والسبب والمدة (20271225000000). */
+  p_source?: string;
+  p_report_id?: string;
+  p_action?: string;
+  p_reason?: string;
+  p_duration_hours?: number | null;
 }
 
 const fakeClient = {

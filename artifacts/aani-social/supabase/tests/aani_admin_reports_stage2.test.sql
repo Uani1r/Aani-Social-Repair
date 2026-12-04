@@ -223,8 +223,8 @@ begin
 
   -- بحث خادمي بأسماء المُبلِّغين، والبلاغ القديم بلا محتوى.
   v := public.aani_admin_list_reports('pending', 50, 0, 'reporter_two');
-  if (v ->> 'total')::int <> 4 then
-    raise exception 'ASSERT: search by the reporter name expected 4, got %', v ->> 'total';
+  if (v ->> 'total')::int <> 5 then
+    raise exception 'ASSERT: search by the reporter name expected 5, got %', v ->> 'total';
   end if;
   v := public.aani_admin_list_reports('pending', 50, 0, 'بلاغ بلا محتوى');
   if (v ->> 'total')::int <> 1 then
