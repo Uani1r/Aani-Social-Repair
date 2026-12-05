@@ -32,6 +32,7 @@
 2. ارفع الكائن `report.json` (أو اسم `FINANCIAL_INVENTORY_OBJECT`) بمحتوى التقرير، **من خارج المستودع** (مثلاً من `/scratchpad/aani-financial-inventory-ar.md` بعد تحويله إلى الشكل أعلاه). لا تُضِف الملف إلى git.
 3. انشر الدالة: `supabase functions deploy financial-inventory`.
 4. اضبط سرّ الدالة: `supabase secrets set SUPABASE_SERVICE_ROLE_KEY=...` (ومعه `SUPABASE_URL` و`SUPABASE_ANON_KEY` إن لم يكونا مضبوطين). اختياري: `FINANCIAL_INVENTORY_BUCKET` و`FINANCIAL_INVENTORY_OBJECT`.
+   وCORS لا يقبل أي نطاق: المسموح هو الأصل المنشور `https://aani-social-repair.onrender.com` وأي نطاق https إضافي تضعه في `FINANCIAL_INVENTORY_ALLOWED_ORIGINS` (مفصولاً بفواصل). غير ذلك 403 بلا `Access-Control-Allow-Origin`.
 5. تحقّق: حساب مؤسس مالي بصلاحية `core.founder.financial.read` يرى المحتوى؛ وأي حساب آخر يحصل على 403.
 
 ## 4) حدود يجب قولها بصراحة

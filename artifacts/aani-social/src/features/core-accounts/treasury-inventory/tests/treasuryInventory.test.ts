@@ -47,6 +47,10 @@ const EDGE_SOURCE = readFileSync(
   new URL('../../../../../supabase/functions/_shared/financialInventory.ts', import.meta.url),
   'utf8',
 );
+const CONFIG_SOURCE = readFileSync(
+  new URL('../../../../../supabase/config.toml', import.meta.url),
+  'utf8',
+);
 const APP_SOURCE = readFileSync(new URL('../../../../App.tsx', import.meta.url), 'utf8');
 const FOUNDER_SOURCE = readFileSync(
   new URL('../../components/FounderPanel.tsx', import.meta.url),
@@ -205,6 +209,43 @@ test('الشاشة تجلب المحتوى من دالة Edge وحدها بلا 
   assert.ok(!PAGE_SOURCE.includes('FINANCIAL_INVENTORY.title'), 'الشاشة ما زالت تعرض محتوى مضمّناً');
 });
 
+// ——— 4ب) CORS وإعداد الدالة وحالة غياب المحتوى ———
+
+test('دالة الجرد معرّفة في config.toml مع verify_jwt = true صراحةً', () => {
+  const start = CONFIG_SOURCE.indexOf('[functions.financial-inventory]');
+  assert.ok(start >= 0, 'مدخل الدالة غير موجود في config.toml');
+  const section = CONFIG_SOURCE.slice(start).split('[functions.')[1] ?? '';
+  assert.match(section, /verify_jwt\s*=\s*true/, 'verify_jwt ليس true صراحةً');
+});
+
+test('CORS مقيّد بأصل منشور معتمد بلا wildcard', () => {
+  assert.ok(
+    EDGE_SOURCE.includes('https://aani-social-repair.onrender.com'),
+    'الأصل المنشور المعتمد غير مذكور',
+  );
+  assert.ok(EDGE_SOURCE.includes('INVENTORY_ORIGIN_FORBIDDEN_MESSAGE'), 'لا رفض لأصل غير معتمد');
+  assert.ok(
+    EDGE_SOURCE.includes('FINANCIAL_INVENTORY_ALLOWED_ORIGINS'),
+    'لا نطاقات إضافية معتمدة من البيئة',
+  );
+  assert.ok(!EDGE_SOURCE.includes('?? "*"'), 'قبول أي Origin ما زال موجوداً');
+  assert.ok(
+    !EDGE_SOURCE.includes('"Access-Control-Allow-Origin": "*"'),
+    'ترويسة CORS بنجمة عامة',
+  );
+});
+
+test('الشاشة لا تعرض محتوى عند غياب المصدر أو فشل التحقق', () => {
+  assert.ok(PAGE_SOURCE.includes('financial-inventory-unavailable'), 'لا حالة عدم توفّر صريحة');
+  assert.ok(PAGE_SOURCE.includes('reportError'), 'لا معالجة لفشل المصدر');
+  assert.ok(
+    PAGE_SOURCE.includes('report ? <InventoryReport {...report} /> : null'),
+    'العرض غير محصور بالمحتوى المتحقق',
+  );
+  assert.ok(PAGE_SOURCE.includes("access.status !== 'allowed'"), 'لا شرط وصول قبل الجلب');
+  assert.ok(!PAGE_SOURCE.includes('FINANCIAL_INVENTORY.title'), 'الشاشة ما زالت تعرض محتوى مضمّناً');
+});
+
 // ——— 5) الحارس الخادمي (Deno) ———
 
 test('الحارس الخادمي يتحقق من الجلسة والدور والصلاحية قبل قراءة الحاوية الخاصة', () => {
@@ -224,7 +265,7 @@ test('الحارس الخادمي يتحقق من الجلسة والدور وا
   assert.ok(unauthorized < roleCheck, 'غياب الجلسة لا يُرفض قبل أي نداء');
   assert.ok(storageRead > permissionCheck, 'قراءة الحاوية الخاصة قبل التحقق');
   assert.ok(EDGE_SOURCE.includes('"founder"'), 'الدور founder غير مفحوص خادمياً');
-  assert.ok(EDGE_SOURCE.includes('allowed.data !== true'), 'الصلاحية غير مفحوصة خادمياً');
+  assert.ok(EDGE_SOURCE.includes('permission.data !== true'), 'الصلاحية غير مفحوصة خادمياً');
   assert.ok(
     EDGE_SOURCE.includes('SUPABASE_SERVICE_ROLE_KEY'),
     'مفتاح الخدمة غير مقروء في بيئة الدالة',

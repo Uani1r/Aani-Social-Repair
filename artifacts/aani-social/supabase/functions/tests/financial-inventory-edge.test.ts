@@ -1,9 +1,10 @@
 // اختبارات دالة الجرد المالي الخاصة — بلا شبكة ولا أسرار.
 //
-// كل fetch مُحقون: نتحقق من أن التحقق الخادمي (الجلسة ← الدور ← الصلاحية) يسبق
-// قراءة الحاوية الخاصة دائماً، وأن أي حساب آخر أو أي فشل يُرفض قبل أي قراءة
-// مخزن، وأن رد النجاح محتواه كما هو من المصدر الخاص بلا تخزين مؤقت، وأن المفتاح
-// لا يُعاد للعميل.
+// كل fetch مُحقون: نتحقق من أن Origin غير المعتمد يُرفض قبل أي نداء، وأن الأصل
+// المنشور المعتمد والنطاقات الإضافية من البيئة تُقبل، وأن التحقق الخادمي
+// (الجلسة ← الدور ← الصلاحية) يسبق قراءة الحاوية الخاصة دائماً، وأن أي حساب
+// آخر أو أي فشل يُرفض قبل أي قراءة مخزن، وأن رد النجاح محتواه كما هو من المصدر
+// الخاص بلا تخزين مؤقت، وأن المفتاح لا يُعاد للعميل.
 //
 // التشغيل: deno test supabase/functions/tests/financial-inventory-edge.test.ts
 
@@ -12,17 +13,21 @@ import {
   createFinancialInventoryHandler,
   DEFAULT_FINANCIAL_INVENTORY_BUCKET,
   DEFAULT_FINANCIAL_INVENTORY_OBJECT,
+  FINANCIAL_INVENTORY_ALLOWED_ORIGINS_ENV,
   FINANCIAL_INVENTORY_PERMISSION,
   INVENTORY_CONFIG_MESSAGE,
   INVENTORY_FAILED_MESSAGE,
   INVENTORY_FORBIDDEN_MESSAGE,
   INVENTORY_NOT_PUBLISHED_MESSAGE,
+  INVENTORY_ORIGIN_FORBIDDEN_MESSAGE,
   INVENTORY_UNAUTHORIZED_MESSAGE,
+  PUBLISHED_FINANCIAL_INVENTORY_ORIGIN,
 } from "../_shared/financialInventory.ts";
 
 const SUPABASE_URL = "https://project.supabase.co";
 const ANON_KEY = "anon-key";
 const SERVICE_KEY = "service-role-key";
+const ORIGIN = PUBLISHED_FINANCIAL_INVENTORY_ORIGIN;
 const REPORT_JSON = JSON.stringify({
   title: "جرد",
   subtitle: "مرجع",
@@ -38,20 +43,6 @@ type Call = {
   body: string | null;
 };
 
-function env(name: string): string | undefined {
-  if (name === "SUPABASE_URL") return SUPABASE_URL;
-  if (name === "SUPABASE_ANON_KEY") return ANON_KEY;
-  if (name === "SUPABASE_SERVICE_ROLE_KEY") return SERVICE_KEY;
-  return undefined;
-}
-
-function getRequest(token = "caller-token"): Request {
-  return new Request("https://functions.local/financial-inventory", {
-    method: "GET",
-    headers: { origin: "https://aani.app", authorization: `Bearer ${token}` },
-  });
-}
-
 type Script = {
   roleStatus?: number;
   roleBody?: unknown;
@@ -61,6 +52,20 @@ type Script = {
   storageBody?: string;
   env?: (name: string) => string | undefined;
 };
+
+function baseEnv(name: string): string | undefined {
+  if (name === "SUPABASE_URL") return SUPABASE_URL;
+  if (name === "SUPABASE_ANON_KEY") return ANON_KEY;
+  if (name === "SUPABASE_SERVICE_ROLE_KEY") return SERVICE_KEY;
+  return undefined;
+}
+
+function getRequest(token = "caller-token", origin: string | null = ORIGIN): Request {
+  const headers: Record<string, string> = {};
+  if (origin) headers.origin = origin;
+  if (token) headers.authorization = `Bearer ${token}`;
+  return new Request("https://functions.local/financial-inventory", { method: "GET", headers });
+}
 
 function handler(script: Script = {}) {
   const calls: Call[] = [];
@@ -95,7 +100,7 @@ function handler(script: Script = {}) {
     return new Response(null, { status: 404 });
   }) as typeof fetch;
   return {
-    handle: createFinancialInventoryHandler({ fetchImpl, env: script.env ?? env }),
+    handle: createFinancialInventoryHandler({ fetchImpl, env: script.env ?? baseEnv }),
     calls,
   };
 }
@@ -104,13 +109,55 @@ function storageCalls(calls: Call[]): Call[] {
   return calls.filter((call) => call.url.includes("/storage/v1/object/"));
 }
 
+Deno.test("يرفض Origin غير معتمد قبل أي جلسة أو نداء خارجي", async () => {
+  const { handle, calls } = handler();
+  const response = await handle(getRequest("caller-token", "https://evil.example"));
+  assertEquals(response.status, 403);
+  assertEquals(((await response.json()) as { error: string }).error, INVENTORY_ORIGIN_FORBIDDEN_MESSAGE);
+  assertEquals(response.headers.get("access-control-allow-origin"), null);
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("يرفض OPTIONS من Origin غير معتمد بلا أي نداء", async () => {
+  const { handle, calls } = handler();
+  const response = await handle(new Request("https://functions.local/financial-inventory", {
+    method: "OPTIONS",
+    headers: { origin: "https://evil.example" },
+  }));
+  assertEquals(response.status, 403);
+  assertEquals(response.headers.get("access-control-allow-origin"), null);
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("يقبل النطاق المنشور المعتمد ويعيده في ترويسة CORS", async () => {
+  const { handle, calls } = handler();
+  const response = await handle(getRequest());
+  assertEquals(response.status, 200);
+  assertEquals(response.headers.get("access-control-allow-origin"), ORIGIN);
+  assertEquals(storageCalls(calls).length, 1);
+});
+
+Deno.test("يقبل نطاقاً إضافياً معتمداً من البيئة ويعيده في ترويسة CORS", async () => {
+  const extra = "https://preview.example";
+  const { handle } = handler({
+    env: (name) => (name === FINANCIAL_INVENTORY_ALLOWED_ORIGINS_ENV ? extra : baseEnv(name)),
+  });
+  const response = await handle(getRequest("caller-token", extra));
+  assertEquals(response.status, 200);
+  assertEquals(response.headers.get("access-control-allow-origin"), extra);
+});
+
+Deno.test("طلب بلا Origin يمرّ بلا ترويسة CORS", async () => {
+  const { handle, calls } = handler();
+  const response = await handle(getRequest("caller-token", null));
+  assertEquals(response.status, 200);
+  assertEquals(response.headers.get("access-control-allow-origin"), null);
+  assertEquals(storageCalls(calls).length, 1);
+});
+
 Deno.test("يرفض غير المسجّل بلا أي نداء للخادم", async () => {
   const { handle, calls } = handler();
-  const request = new Request("https://functions.local/financial-inventory", {
-    method: "GET",
-    headers: { origin: "https://aani.app" },
-  });
-  const response = await handle(request);
+  const response = await handle(getRequest(""));
   assertEquals(response.status, 401);
   assertEquals(((await response.json()) as { error: string }).error, INVENTORY_UNAUTHORIZED_MESSAGE);
   assertEquals(calls.length, 0);
@@ -118,10 +165,7 @@ Deno.test("يرفض غير المسجّل بلا أي نداء للخادم", as
 
 Deno.test("غياب Bearer يعيد 401 حتى مع غياب إعداد البيئة وبلا أي نداء خارجي", async () => {
   const { handle, calls } = handler({ env: () => undefined });
-  const response = await handle(new Request("https://functions.local/financial-inventory", {
-    method: "GET",
-    headers: { origin: "https://aani.app" },
-  }));
+  const response = await handle(getRequest(""));
   assertEquals(response.status, 401);
   assertEquals(((await response.json()) as { error: string }).error, INVENTORY_UNAUTHORIZED_MESSAGE);
   assertEquals(calls.length, 0);
@@ -218,7 +262,7 @@ Deno.test("طرق غير GET تُرفض 405، وOPTIONS يعود 204", async () 
   const { handle, calls } = handler();
   const post = new Request("https://functions.local/financial-inventory", {
     method: "POST",
-    headers: { authorization: "Bearer caller-token" },
+    headers: { origin: ORIGIN, authorization: "Bearer caller-token" },
     body: "{}",
   });
   assertEquals((await handle(post)).status, 405);
@@ -226,11 +270,11 @@ Deno.test("طرق غير GET تُرفض 405، وOPTIONS يعود 204", async () 
 
   const options = new Request("https://functions.local/financial-inventory", {
     method: "OPTIONS",
-    headers: { origin: "https://aani.app" },
+    headers: { origin: ORIGIN },
   });
   const response = await handle(options);
   assertEquals(response.status, 204);
   assertEquals(response.headers.get("access-control-allow-methods"), "GET, OPTIONS");
-  assertEquals(response.headers.get("access-control-allow-origin"), "https://aani.app");
+  assertEquals(response.headers.get("access-control-allow-origin"), ORIGIN);
   assertEquals(calls.length, 0);
 });
