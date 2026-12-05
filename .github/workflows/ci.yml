@@ -1199,7 +1199,7 @@ jobs:
 
       - name: Deno tests (denial, dedupe, verification purchase, no Qi protocol)
         working-directory: artifacts/aani-social/supabase/functions
-        run: deno test tests/qi-purchases-edge.test.ts
+        run: deno test --allow-read tests/qi-purchases-edge.test.ts
 
 
   # مشتريات Qi على قاعدة PostgreSQL مؤقتة: يُبنى مخطط مصغّر (profiles +

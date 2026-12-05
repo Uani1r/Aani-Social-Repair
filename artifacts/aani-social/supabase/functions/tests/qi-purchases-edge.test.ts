@@ -92,6 +92,8 @@ function recorder(options: {
     },
     findOrder: async (orderId: string) => {
       calls.push(`findOrder:${orderId}`);
+      // كما في القاعدة: لا يُعاد طلب لمعرّف لا يطابق الطلب المحفوظ.
+      if (order && order.id !== orderId) return null;
       return order;
     },
     confirmPaid: async (orderId, input) => {
