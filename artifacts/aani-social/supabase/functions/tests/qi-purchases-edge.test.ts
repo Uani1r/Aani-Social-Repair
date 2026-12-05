@@ -603,7 +603,7 @@ Deno.test("qi-payments: إعادة المحاولة بالمفتاح نفسه ل
   if (rpcCalls !== 2) {
     throw new Error("إعادة المحاولة يجب أن تستدعي RPC مرتين بالمفتاح نفسه");
   }
-  const rpcBodies = requestBodies.filter((entry) => entry.includes("idempotencyKey"));
+  const rpcBodies = requestBodies.filter((entry) => entry.includes("p_idempotency_key"));
   if (rpcBodies.length !== 2 || rpcBodies[0] !== rpcBodies[1]) {
     throw new Error("إعادة المحاولة يجب أن ترسل مفتاح العملية نفسه");
   }
