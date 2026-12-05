@@ -66,6 +66,25 @@ import { endSessionAfterAccountDeletion, signOutThisDevice } from '@/lib/pushSig
 import './ProfilePage.css';
 import { firstMediaUrlOfPost, preloadMediaList, thumbnailUrl } from '@/lib/mediaPreload';
 import { USERNAME_HINT, describeUsernameClaimError, validateUsername } from '@/lib/usernameRules';
+import {
+  PROBLEM_REPORT_BUCKET,
+  PROBLEM_REPORT_DESCRIPTION_MAX,
+  PROBLEM_REPORT_DESCRIPTION_MIN,
+  PROBLEM_REPORT_IMAGE_PRESET,
+  PROBLEM_REPORT_MESSAGES,
+  buildProblemReportImagePath,
+  buildProblemReportPayload,
+  describeProblemReportDiagnostic,
+  needsProblemReportImageProcessing,
+  newProblemReportImageId,
+  problemReportFailureMessage,
+  problemReportImageContentType,
+  problemReportImageFormat,
+  problemReportImageRejectionMessage,
+  resolveProblemReportImage,
+  type ProblemReportStage,
+} from '@/lib/problemReportPolicy';
+import { compressImage } from '@/utils/mediaCompressor';
 
 /**
  * نداء دوال رقم الهاتف عبر `supabase.functions`: الجلسة تُرسل مع كل طلب،
@@ -252,6 +271,68 @@ async function normalizePickedImage(file: File): Promise<File> {
   } finally {
     if (timer !== undefined) window.clearTimeout(timer);
   }
+}
+
+/**
+ * فشل إرسال بلاغ مشكلة في مرحلة محددة: الرسالة عربية، والمرحلة تفصل فشل
+ * تجهيز الصورة عن فشل رفعها عن فشل حفظ البلاغ (كل واحد برسالة مختلفة).
+ */
+class ProblemReportFailure extends Error {
+  readonly stage: ProblemReportStage;
+  readonly detail: { message?: string; code?: string; status?: number } | null;
+
+  constructor(
+    stage: ProblemReportStage,
+    message: string,
+    detail: { message?: string; code?: string; status?: number } | null = null,
+  ) {
+    super(message);
+    this.name = 'ProblemReportFailure';
+    this.stage = stage;
+    this.detail = detail;
+  }
+}
+
+/**
+ * يجهّز صورة البلاغ قبل الرفع: تطبيع HEIC/EXIF ثم الضغط عبر المنظومة
+ * المركزية (أقصى ضلع 1600px، هدف ≤1.5MB، والشفافية محفوظة). الصغيرة
+ * بصيغة مسموحة تُرفع كما هي بلا معالجة. عند فشل المعالجة يُرفع الأصل
+ * فقط إن كان ضمن حد الحاوية (5MB) وبصيغة مسموحة، وإلا يُرفض بلا رفع —
+ * ملف واحد فقط يُرفع، ولا يُرفع الأصل والناتج معاً.
+ */
+async function prepareSupportReportImage(file: File): Promise<File> {
+  const original = { name: file.name, type: file.type, size: file.size };
+  let processed: File | null = null;
+  let processingFailed = false;
+
+  try {
+    if (needsProblemReportImageProcessing(original)) {
+      const normalized = await normalizePickedImage(file);
+      processed = await compressImage(normalized, PROBLEM_REPORT_IMAGE_PRESET);
+    } else {
+      // صورة صغيرة بصيغة الحاوية: لا معالجة ولا إعادة ترميز.
+      processed = file;
+    }
+  } catch (error) {
+    processingFailed = true;
+    console.warn(
+      '[problem-report] تعذّر تجهيز الصورة',
+      describeProblemReportDiagnostic({
+        stage: 'prepare',
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  }
+
+  const decision = resolveProblemReportImage({ original, processed, processingFailed });
+  if (decision.action === 'reject') {
+    throw new ProblemReportFailure('prepare', problemReportImageRejectionMessage(decision.reason));
+  }
+  if (decision.file === 'processed' && processed) return processed;
+  if (!problemReportImageFormat(file.type, file.name)) {
+    throw new ProblemReportFailure('prepare', PROBLEM_REPORT_MESSAGES.imageUnsupported);
+  }
+  return file;
 }
 
 // ضغط مطوّل على صورة الملف الشخصي: مدة الضغط، وعتبة الحركة (بكسل) التي تُلغيه.
@@ -588,7 +669,11 @@ export default function ProfilePage({
   const [deleteAccountConfirmation, setDeleteAccountConfirmation] = useState('');
   const [supportReport, setSupportReport] = useState('');
   const [supportReportImage, setSupportReportImage] = useState<File | null>(null);
-  const [supportReportBusy, setSupportReportBusy] = useState(false);
+  // مرحلة الإرسال: 'idle'، 'preparing' (تجهيز الصورة وضغطها)، 'sending' (رفع
+  // الصورة وحفظ البلاغ). المرحلة الجارية تمنع بدء إرسال آخر، فلا ترسل نقرة
+  // مزدوجة أو ضغطتان بلاغين.
+  const [supportReportStage, setSupportReportStage] = useState<'idle' | 'preparing' | 'sending'>('idle');
+  const supportReportBusy = supportReportStage !== 'idle';
   const [supportReportSent, setSupportReportSent] = useState(false);
   const [supportReportNotice, setSupportReportNotice] = useState<{ tone: 'ok' | 'error'; message: string } | null>(null);
   const [authEmail, setAuthEmail] = useState('');
@@ -1886,69 +1971,121 @@ export default function ProfilePage({
 
   // إرسال بلاغ المشكلة إلى قاعدة البيانات من داخل التطبيق (بلا mailto).
   // البلاغ مستقل عن بلاغات الحساب/المنشورات: يُحفظ وصفه وصورته الاختيارية،
-  // والتحقق من الوصف وحجم الصورة ونوعها هنا، والحماية النهائية خادمية.
+  // والصورة تُجهَّز وتُضغط هنا قبل الرفع إلى حاوية خاصة، والحماية خادمية.
   const submitProblemReport = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (supportReportBusy) return;
+    // إرسالان متزامنان ممنوعان (نقرة مزدوجة أو ضغطتان): مرحلة واحدة فقط.
+    if (supportReportStage !== 'idle') return;
     if (supportReportSent) {
-      setSupportReportNotice({ tone: 'error', message: 'أُرسل هذا البلاغ؛ غيّر الوصف لإرسال بلاغ جديد.' });
+      setSupportReportNotice({ tone: 'error', message: PROBLEM_REPORT_MESSAGES.duplicate });
       return;
     }
-    const description = supportReport.trim();
-    if (description.length < 5) {
-      setSupportReportNotice({ tone: 'error', message: 'اكتب وصفاً للمشكلة (5 أحرف على الأقل).' });
-      return;
-    }
-    if (description.length > 2000) {
-      setSupportReportNotice({ tone: 'error', message: 'الوصف أطول من 2000 حرف.' });
-      return;
-    }
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
-    if (supportReportImage && !allowedTypes.includes(supportReportImage.type)) {
-      setSupportReportNotice({ tone: 'error', message: 'صيغة الصورة غير مدعومة (JPEG أو PNG أو WebP فقط).' });
-      return;
-    }
-    if (supportReportImage && supportReportImage.size > 5 * 1024 * 1024) {
-      setSupportReportNotice({ tone: 'error', message: 'حجم الصورة يتجاوز 5 ميغابايت.' });
-      return;
-    }
-    setSupportReportBusy(true);
-    setSupportReportNotice(null);
-    let imagePath: string | null = null;
-    try {
-      if (supportReportImage) {
-        if (!currentUserId) throw new Error('يلزم تسجيل الدخول لإرسال بلاغ.');
-        const extension = supportReportImage.type === 'image/png'
-          ? 'png'
-          : supportReportImage.type === 'image/webp'
-            ? 'webp'
-            : 'jpg';
-        imagePath = `${currentUserId}/${crypto.randomUUID()}.${extension}`;
-        const { error: uploadError } = await supabase.storage
-          .from('problem-reports')
-          .upload(imagePath, supportReportImage, {
-            upsert: false,
-            contentType: supportReportImage.type,
-          });
-        if (uploadError) throw new Error('تعذّر رفع الصورة؛ لم يُرسل البلاغ.');
-      }
-      const { data, error } = await supabase.rpc('aani_problem_report_submit', {
-        p_description: description,
-        p_image_path: imagePath,
-      });
-      const result = data as { ok?: unknown } | null;
-      if (error || !result || result.ok !== true) {
-        throw new Error('تعذّر إرسال البلاغ؛ أعد المحاولة.');
-      }
-      setSupportReportSent(true);
-      setSupportReportNotice({ tone: 'ok', message: 'أُرسل البلاغ، وحالته الآن: جديد.' });
-    } catch (error) {
+    const check = buildProblemReportPayload(currentUserId, supportReport, null);
+    if (!check.ok) {
       setSupportReportNotice({
         tone: 'error',
-        message: error instanceof Error ? error.message : 'تعذّر إرسال البلاغ.',
+        message: check.reason === 'auth-required'
+          ? PROBLEM_REPORT_MESSAGES.authRequired
+          : problemReportFailureMessage('description', { message: check.reason }),
       });
+      return;
+    }
+
+    // المرحلة تُثبَّت قبل أي انتظار، فلا يمرّ إرسال ثانٍ خلال انتظار الجلسة.
+    setSupportReportStage(supportReportImage ? 'preparing' : 'sending');
+    setSupportReportNotice(null);
+    let uploadFile: File | null = null;
+    let imagePath: string | null = null;
+    try {
+      // الجلسة شرط للرفع والحفظ: لا ضغط ولا رفع ولا حفظ بلا مستخدم مسجّل.
+      const { data: sessionData } = await supabase.auth.getSession();
+      const sessionUserId = sessionData.session?.user?.id ?? '';
+      if (!sessionUserId || sessionUserId !== currentUserId) {
+        throw new ProblemReportFailure('description', PROBLEM_REPORT_MESSAGES.authRequired);
+      }
+
+      if (supportReportImage) {
+        uploadFile = await prepareSupportReportImage(supportReportImage);
+        setSupportReportStage('sending');
+      }
+
+      if (uploadFile) {
+        const format = problemReportImageFormat(uploadFile.type, uploadFile.name);
+        if (!format) {
+          throw new ProblemReportFailure('prepare', PROBLEM_REPORT_MESSAGES.imageUnsupported);
+        }
+        // المسار: مجلد صاحب البلاغ وحده، والامتداد ونوع المحتوى من الصيغة الناتجة.
+        imagePath = buildProblemReportImagePath(currentUserId, newProblemReportImageId(), format);
+        const { error: uploadError } = await supabase.storage
+          .from(PROBLEM_REPORT_BUCKET)
+          .upload(imagePath, uploadFile, {
+            upsert: false,
+            contentType: problemReportImageContentType(format),
+          });
+        if (uploadError) {
+          // لا يُحفظ مسار لرفع فاشل: لا يُرسل بلاغ بصورة وهمية، والصورة تبقي
+          // مختارة فيمكن إعادة المحاولة أو إزالتها والإرسال بلا صورة.
+          imagePath = null;
+          const uploadDetail = uploadError as {
+            message?: string;
+            code?: string;
+            statusCode?: number;
+            status?: number;
+          };
+          const detail = {
+            message: uploadDetail.message,
+            code: uploadDetail.code,
+            status: uploadDetail.statusCode ?? uploadDetail.status,
+          };
+          throw new ProblemReportFailure(
+            'upload',
+            problemReportFailureMessage('upload', detail),
+            detail,
+          );
+        }
+      }
+
+      const payload = buildProblemReportPayload(currentUserId, supportReport, imagePath);
+      if (!payload.ok) {
+        throw new ProblemReportFailure(
+          payload.reason === 'image-path-not-owned' ? 'upload' : 'description',
+          payload.reason === 'image-path-not-owned'
+            ? PROBLEM_REPORT_MESSAGES.imagePathInvalid
+            : problemReportFailureMessage('description', { message: payload.reason }),
+        );
+      }
+
+      const { data, error } = await supabase.rpc('aani_problem_report_submit', payload.payload);
+      const result = data as { ok?: unknown } | null;
+      // لا نجاح قبل تأكيد الخادم: ok === true وحدها تعني أن البلاغ حُفظ.
+      if (error || !result || result.ok !== true) {
+        const saveDetail = {
+          message: error?.message,
+          code: error?.code,
+          status: (error as unknown as { status?: number } | null)?.status,
+        };
+        throw new ProblemReportFailure(
+          'save',
+          problemReportFailureMessage('save', saveDetail),
+          saveDetail,
+        );
+      }
+      setSupportReportSent(true);
+      setSupportReportNotice({ tone: 'ok', message: PROBLEM_REPORT_MESSAGES.sent });
+    } catch (error) {
+      const failure = error instanceof ProblemReportFailure
+        ? error
+        : new ProblemReportFailure('save', PROBLEM_REPORT_MESSAGES.saveFailed, {
+            message: error instanceof Error ? error.message : String(error),
+          });
+      // السجل التقني: المرحلة والرمز والحالة فقط، بلا وصف البلاغ ولا اسم الصورة.
+      console.warn(
+        '[problem-report] فشل الإرسال',
+        describeProblemReportDiagnostic({ stage: failure.stage, ...(failure.detail ?? {}) }),
+      );
+      setSupportReportNotice({ tone: 'error', message: failure.message });
     } finally {
-      setSupportReportBusy(false);
+      setSupportReportStage('idle');
     }
   };
 
@@ -2986,7 +3123,7 @@ export default function ProfilePage({
                         setSupportReportNotice(null);
                       }}
                       rows={6}
-                      maxLength={2000}
+                      maxLength={PROBLEM_REPORT_DESCRIPTION_MAX}
                       placeholder="اكتب تفاصيل المشكلة هنا..."
                       disabled={supportReportBusy}
                     />
@@ -2994,20 +3131,56 @@ export default function ProfilePage({
                     <input
                       id="support-report-image"
                       type="file"
-                      accept="image/jpeg,image/png,image/webp"
+                      accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
                       onChange={event => {
-                        setSupportReportImage(event.target.files?.[0] ?? null);
+                        const input = event.currentTarget;
+                        const picked = input.files?.[0] ?? null;
+                        // يُفرَّغ الحقل كي يعيد اختيار الملف نفسه محاولة جديدة.
+                        input.value = '';
+                        if (picked && !isPickedImage(picked)) {
+                          setSupportReportImage(null);
+                          setSupportReportSent(false);
+                          setSupportReportNotice({ tone: 'error', message: PROBLEM_REPORT_MESSAGES.imageUnsupported });
+                          return;
+                        }
+                        setSupportReportImage(picked);
                         setSupportReportSent(false);
                         setSupportReportNotice(null);
                       }}
                       disabled={supportReportBusy}
                     />
+                    {supportReportImage ? (
+                      <>
+                        <p className="profile-settings-note">
+                          {supportReportImage.name}
+                          {' — '}
+                          {(supportReportImage.size / (1024 * 1024)).toFixed(1)} م.ب
+                          {' — تُجهَّز وتُضغط قبل الرفع (أقصى ضلع 1600 بكسل).'}
+                        </p>
+                        <button
+                          type="button"
+                          className="profile-settings-row profile-settings-link"
+                          onClick={() => {
+                            setSupportReportImage(null);
+                            setSupportReportNotice(null);
+                          }}
+                          disabled={supportReportBusy}
+                        >
+                          <span>إزالة الصورة المختارة</span>
+                          <X size={18} aria-hidden="true" />
+                        </button>
+                      </>
+                    ) : null}
                     <button
                       className="profile-settings-action"
                       type="submit"
-                      disabled={supportReportBusy || supportReport.trim().length < 5 || supportReportSent}
+                      disabled={supportReportBusy || supportReport.trim().length < PROBLEM_REPORT_DESCRIPTION_MIN || supportReportSent}
                     >
-                      {supportReportBusy ? 'جارٍ الإرسال...' : 'إرسال'}
+                      {supportReportStage === 'preparing'
+                        ? 'جارٍ تجهيز الصورة...'
+                        : supportReportStage === 'sending'
+                          ? 'جارٍ الإرسال...'
+                          : 'إرسال'}
                     </button>
                   </form>
                 </div>
@@ -3023,7 +3196,7 @@ export default function ProfilePage({
                   </details>
                   <details className="profile-settings-support-card">
                     <summary>كيف أبلّغ عن مشكلة؟</summary>
-                    <p>من مركز المساعدة اختر «الإبلاغ عن مشكلة»، واكتب وصفاً مختصراً ثم افتح رسالة البريد الجاهزة.</p>
+                    <p>من مركز المساعدة اختر «الإبلاغ عن مشكلة»، واكتب وصفاً مختصراً وأرسله من التطبيق، ويمكنك إرفاق صورة اختيارية تُضغط قبل الرفع.</p>
                   </details>
                   <details className="profile-settings-support-card">
                     <summary>هل يمكنني حذف حسابي من الإعدادات؟</summary>

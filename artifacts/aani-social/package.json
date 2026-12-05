@@ -13,6 +13,7 @@
     , "test:appeals": "tsx --test ./src/features/admin-panel/tests/appealPolicy.test.ts ./src/features/admin-panel/tests/appealSelection.test.ts ./src/features/admin-panel/tests/appealAttachmentDisplay.test.ts"
     , "test:reports": "tsx --test ./src/features/admin-panel/tests/reportDecisionPlacement.test.ts ./src/features/admin-panel/tests/reportTarget.test.ts"
     , "test:message-review": "tsx --test ./src/features/admin-panel/tests/messageReview.test.ts"
+    , "test:problem-reports": "tsx --test ./src/lib/problemReportPolicy.test.ts"
   },
   "devDependencies": {
     "@hookform/resolvers": "^3.10.0",

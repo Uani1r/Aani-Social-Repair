@@ -84,7 +84,7 @@ test('نموذج الإبلاغ يرسل من داخل التطبيق بلا mai
   assert.ok(PROFILE_SOURCE.includes('وصف المشكلة'));
   assert.ok(PROFILE_SOURCE.includes('submitProblemReport'));
   assert.ok(PROFILE_SOURCE.includes("supabase.rpc('aani_problem_report_submit'"));
-  assert.ok(PROFILE_SOURCE.includes(".from('problem-reports')"));
+  assert.ok(PROFILE_SOURCE.includes('.from(PROBLEM_REPORT_BUCKET)'));
   assert.ok(!PROFILE_SOURCE.includes('mailto:'), 'لا فتح تطبيق البريد');
   assert.ok(!PROFILE_SOURCE.includes('openSupportEmailDraft'), 'أُزيل مسار البريد');
 
@@ -97,13 +97,22 @@ test('نموذج الإبلاغ يرسل من داخل التطبيق بلا mai
   const image = form.indexOf('support-report-image');
   assert.ok(textarea >= 0 && image > textarea, 'اختيار الصورة يجب أن يكون أسفل الوصف');
 
-  // التحقق من الوصف والحجم والنوع، ومنع التكرار.
-  assert.ok(PROFILE_SOURCE.includes('5 * 1024 * 1024'));
-  assert.ok(PROFILE_SOURCE.includes("'image/jpeg'"));
-  assert.ok(PROFILE_SOURCE.includes("'image/webp'"));
+  // التجهيز: الصورة تُضغط بالمنظومة المركزية قبل الرفع، والمسار والامتداد
+  // ونوع المحتوى من الصيغة الناتجة، ومنع التكرار بمرحلة واحدة.
+  assert.ok(PROFILE_SOURCE.includes('compressImage('));
+  assert.ok(PROFILE_SOURCE.includes('PROBLEM_REPORT_IMAGE_PRESET'));
+  assert.ok(PROFILE_SOURCE.includes('prepareSupportReportImage('));
+  assert.ok(PROFILE_SOURCE.includes('problemReportImageFormat('));
+  assert.ok(PROFILE_SOURCE.includes('problemReportImageContentType('));
+  assert.ok(PROFILE_SOURCE.includes('buildProblemReportImagePath('));
+  assert.ok(PROFILE_SOURCE.includes('resolveProblemReportImage('));
+  assert.ok(PROFILE_SOURCE.includes('PROBLEM_REPORT_MESSAGES.sent'));
+  assert.ok(PROFILE_SOURCE.includes('supportReportStage'));
   assert.ok(PROFILE_SOURCE.includes('supportReportBusy'));
   assert.ok(PROFILE_SOURCE.includes('supportReportSent'));
-  assert.ok(PROFILE_SOURCE.includes('أُرسل البلاغ'));
+  assert.ok(PROFILE_SOURCE.includes('جارٍ تجهيز الصورة'));
+  // لا بلاغ بصورة وهمية: المسار يُصفَّر عند فشل الرفع قبل طرح الخطأ.
+  assert.ok(PROFILE_SOURCE.includes('imagePath = null;'));
 });
 
 test('الترحيل: جدول مستقل، RLS، صلاحية جديدة، ورفض غير المصرح', () => {
