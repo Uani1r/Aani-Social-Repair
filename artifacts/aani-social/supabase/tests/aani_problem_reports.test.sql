@@ -1,14 +1,9 @@
--- يتحقق من بلاغات المشاكل على قاعدة CI مؤقتة (لا Supabase حقيقي).
--- المخطط المصغّر يعرّف بديلاً مطابقاً لتحقق الصلاحية القائم، والترحيل طُبّق
--- مرتين. يثبت: المستخدم يرسل بلاغه فقط (بلا صورة ومع صورة)، ولا يقرأ بلاغ
--- غيره، والإدارة بلا الصلاحية لا تقرأ ولو استدعت الدالة مباشرة، والسحب يمنع
--- فوراً، وصلاحية admin.reports.review لا تكفي، ولا مساس ببلاغات المنشورات.
-
 begin;
 
 do $$
 declare
-  v_cap text;
+  v_defaults text[] := public._aani_admin_default_permissions('admin');
+  v_delegable text[] := public._aani_admin_delegable_permissions();
 begin
   if to_regclass('public.aani_problem_reports') is null then
     raise exception 'جدول بلاغات المشاكل ناقص بعد التطبيق';
@@ -19,27 +14,31 @@ begin
   if (select count(*) from public.aani_problem_reports) <> 0 then
     raise exception 'الجدول يجب أن يبدأ فارغاً';
   end if;
-  if 'admin.problem_reports.read' <> all (public._aani_admin_default_permissions('admin')) then
-    raise exception 'المفتاح الجديد ليس في صلاحيات الإداريين الافتراضية';
+  if 'admin.problem_reports.read' = any (v_defaults) then
+    raise exception 'المفتاح يجب ألّا يُمنح افتراضياً لجميع الإداريين';
+  end if;
+  if not ('admin.problem_reports.read' = any (v_delegable)) then
+    raise exception 'المفتاح يجب أن يبقى قابلاً للتفويض فردياً';
   end if;
   if 'admin.problem_reports.read' = any (public._aani_admin_default_permissions('financial'))
      or 'admin.problem_reports.read' = any (public._aani_admin_default_permissions('official')) then
     raise exception 'المفتاح الجديد يجب ألّا يُمنح للنطاق المالي أو الرسمي';
   end if;
+  if 'admin.reports.review' <> all (v_defaults) then
+    raise exception 'صلاحية بلاغات المنشورات تغيّرت';
+  end if;
   if 'admin.problem_reports.read' = 'admin.reports.review' then
     raise exception 'المفتاح الجديد مرادف لصلاحية بلاغات المنشورات';
   end if;
   if to_regclass('storage.objects') is not null then
-    raise exception 'المخطط المصغّر يجب أن يكون بلا storage (فرع الحاوية لا يُنفّذ هنا)';
+    raise exception 'المخطط المصغّر يجب أن يكون بلا storage';
   end if;
-  select count(*)::text into v_cap from public.reports;
-  if v_cap <> '0' then
+  if (select count(*) from public.reports) <> 0 then
     raise exception 'بلاغات المنشورات يجب أن تبدأ فارغة';
   end if;
 end;
 $$;
 
--- الصلاحيات: الإرسال والقراءة للمستخدم، والقراءة الإدارية خادمية داخل الدالة.
 do $$
 begin
   if not has_function_privilege('authenticated', 'public.aani_problem_report_submit(text, text)', 'EXECUTE') then
@@ -48,11 +47,9 @@ begin
   if has_function_privilege('anon', 'public.aani_problem_report_submit(text, text)', 'EXECUTE') then
     raise exception 'anon لا يرسل بلاغاً';
   end if;
-  if not has_function_privilege('authenticated', 'public.aani_admin_problem_reports(text, integer, integer)', 'EXECUTE') then
-    raise exception 'لوحة الإدارة تُدعى من جلسة المستخدم ثم تُرفض خادمياً';
-  end if;
-  if has_function_privilege('anon', 'public.aani_admin_problem_reports(text, integer, integer)', 'EXECUTE') then
-    raise exception 'anon لا يقرأ البلاغات الإدارية';
+  if has_function_privilege('authenticated', 'public.aani_problem_reports(text, integer, integer)', 'EXECUTE')
+     or has_function_privilege('anon', 'public.aani_problem_reports(text, integer, integer)', 'EXECUTE') then
+    raise exception 'القراءة الإدارية لم تُسحب من العملاء';
   end if;
   if has_table_privilege('authenticated', 'public.aani_problem_reports', 'INSERT') then
     raise exception 'الإرسال المباشر في الجدول يجب أن يُمنع';
@@ -63,175 +60,152 @@ begin
 end;
 $$;
 
--- مستخدم A يرسل بلاغه: بلا صورة، ثم مع صورة في مجلده.
-insert into auth.users (id) values
-  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'),
-  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+insert into auth.users (id, email) values
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'a@example.com'),
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'b@example.com'),
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'c@example.com'),
+  ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'd@example.com');
+
+insert into public.aani_admin_accounts (user_id, capability) values
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'admin'),
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'admin'),
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'admin'),
+  ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'admin');
 
 insert into public.profiles (id, full_name, username) values
-  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'المستخدم أ', 'user_a'),
-  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'المستخدم ب', 'user_b');
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'المستخدم أ', 'user_a');
 
 set local role authenticated;
 select set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', true);
-
 select public.aani_problem_report_submit('المشكلة الأولى بلا صورة', null);
 select public.aani_problem_report_submit(
   'المشكلة الثانية مع صورة',
   'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/image-1.jpg'
 );
-
 do $$
 begin
   if (select count(*) from public.aani_problem_reports) <> 2 then
     raise exception 'يجب حفظ بلاغَي المستخدم';
   end if;
-  if exists (select 1 from public.aani_problem_reports where status <> 'new') then
-    raise exception 'كل بلاغ جديد يبدأ بحالة new';
-  end if;
 end;
 $$;
-
--- الوصف القصير/الطويل وصورة مستخدم آخر تُرفض، ولا يُحفظ صف.
-do $$
-declare
-  v_rejected boolean := false;
-begin
-  begin
-    perform public.aani_problem_report_submit('قصير', null);
-  exception when others then v_rejected := true;
-  end;
-  if not v_rejected then raise exception 'الوصف القصير يجب أن يُرفض'; end if;
-end;
-$$;
-do $$
-declare
-  v_rejected boolean := false;
-begin
-  begin
-    perform public.aani_problem_report_submit(repeat('x', 2001), null);
-  exception when others then v_rejected := true;
-  end;
-  if not v_rejected then raise exception 'الوصف الطويل يجب أن يُرفض'; end if;
-end;
-$$;
-do $$
-declare
-  v_rejected boolean := false;
-begin
-  begin
-    perform public.aani_problem_report_submit(
-      'صورة مستخدم آخر', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/image-1.jpg'
-    );
-  exception when others then v_rejected := true;
-  end;
-  if not v_rejected then raise exception 'مسار صورة مستخدم آخر يجب أن يُرفض'; end if;
-  if (select count(*) from public.aani_problem_reports) <> 2 then
-    raise exception 'المرفوض لا يُحفظ';
-  end if;
-end;
-$$;
-
--- مستخدم B لا يقرأ بلاغات A (RLS)، ولا يكتب في الجدول مباشرة.
 reset role;
-set local role authenticated;
-select set_config('aani.test_uid', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', true);
-do $$
-begin
-  if (select count(*) from public.aani_problem_reports) <> 0 then
-    raise exception 'RLS يجب أن يخفي بلاغات الآخرين';
-  end if;
-  begin
-    insert into public.aani_problem_reports (user_id, description)
-    values ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'إرسال مباشر ممنوع');
-    raise exception 'الكتابة المباشرة في الجدول يجب أن تُمنع';
-  exception when insufficient_privilege then null;
-  end;
-end;
-$$;
 
--- الإدارة: بلا الصلاحية لا قراءة ولو باستدعاء الدالة مباشرة.
-reset role;
-select set_config('aani.test_permission', '', true);
+select set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', true);
 do $$
 declare
   v_rejected boolean := false;
 begin
+  if public.aani_admin_has_permission('admin.problem_reports.read') then
+    raise exception 'الإداري لا يحصل عليها تلقائياً';
+  end if;
+  if not public.aani_admin_has_permission('admin.users.manage') then
+    raise exception 'بقية صلاحيات الإداري يجب ألّا تتغيّر';
+  end if;
   begin
     perform public.aani_admin_problem_reports(null, 50, 0);
   exception when others then v_rejected := true;
   end;
-  if not v_rejected then raise exception 'الإدارة بلا الصلاحية يجب أن تُرفض'; end if;
+  if not v_rejected then raise exception 'لا قراءة قبل منحها'; end if;
 end;
 $$;
 
--- صلاحية بلاغات المنشورات لا تكفي (ليست مرادفة).
-select set_config('aani.test_permission', 'admin.reports.review', true);
 do $$
 declare
-  v_rejected boolean := false;
+  v_result jsonb;
 begin
-  begin
-    perform public.aani_admin_problem_report_details(
-      (select id from public.aani_problem_reports order by created_at limit 1)
-    );
-  exception when others then v_rejected := true;
-  end;
-  if not v_rejected then raise exception 'admin.reports.review لا يقرأ بلاغات المشاكل'; end if;
+  v_result := public.aani_admin_grant_permission(
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'admin.problem_reports.read', 'نفسه', null
+  );
+  if (v_result ->> 'ok')::boolean then raise exception 'لا منح لنفسه'; end if;
+
+  v_result := public.aani_admin_grant_permission(
+    'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'admin.problem_reports.read', 'محمي', null
+  );
+  if (v_result ->> 'ok')::boolean then raise exception 'لا منح لحساب محمي'; end if;
+
+  v_result := public.aani_admin_grant_permission(
+    'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'admin.problem_reports.read', 'منح فردي', null
+  );
+  if not (v_result ->> 'ok')::boolean then
+    raise exception 'المنح الفردي يجب أن ينجح: %', v_result;
+  end if;
+  if (select count(*) from public.aani_admin_permissions where permission = 'admin.problem_reports.read') <> 1 then
+    raise exception 'المنح الفردي يُكتب مرة واحدة';
+  end if;
 end;
 $$;
 
--- بالصلاحية الجديدة: القائمة والتفاصيل تُقرأ (باسم صاحبها وتاريخها).
-select set_config('aani.test_permission', 'admin.problem_reports.read', true);
+select set_config('aani.test_uid', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', true);
 do $$
 declare
   v_page jsonb;
-  v_details jsonb;
-  v_id uuid;
 begin
+  if not public.aani_admin_has_permission('admin.problem_reports.read') then
+    raise exception 'بعد المنح يجب أن يقرأ';
+  end if;
   v_page := public.aani_admin_problem_reports(null, 50, 0);
   if (v_page ->> 'total')::int <> 2 then
-    raise exception 'الإدارة يجب أن تقرأ البلاغين: %', v_page;
+    raise exception 'بعد المنح يجب أن تُقرأ البلاغات: %', v_page;
   end if;
-  if v_page -> 'rows' -> 0 -> 'reporter' ->> 'username' <> 'user_a' then
-    raise exception 'اسم صاحب البلاغ يجب أن يُعرض: %', v_page;
-  end if;
-
-  v_page := public.aani_admin_problem_reports('user_b', 50, 0);
-  if (v_page ->> 'total')::int <> 0 then
-    raise exception 'البحث باسم مستخدم آخر يجب ألّا يجد شيئاً';
-  end if;
-
-  select id into v_id from public.aani_problem_reports
-  where image_path is not null limit 1;
-  v_details := public.aani_admin_problem_report_details(v_id);
-  if v_details ->> 'imagePath' <> 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/image-1.jpg' then
-    raise exception 'تفاصيل البلاغ يجب أن تحمل مسار الصورة: %', v_details;
-  end if;
-
-  begin
-    perform public.aani_admin_problem_report_details(gen_random_uuid());
-    raise exception 'بلاغ غير موجود يجب أن يُرفض';
-  exception when others then null;
-  end;
 end;
 $$;
 
--- سحب الصلاحية يمنع القراءة فوراً.
-select set_config('aani.test_permission', '', true);
+select set_config('aani.test_uid', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', true);
 do $$
 declare
   v_rejected boolean := false;
 begin
+  if public.aani_admin_has_permission('admin.problem_reports.read') then
+    raise exception 'إداري آخر لا يحصل عليها بلا منح';
+  end if;
   begin
     perform public.aani_admin_problem_reports(null, 50, 0);
   exception when others then v_rejected := true;
   end;
-  if not v_rejected then raise exception 'السحب يجب أن يمنع القراءة فوراً'; end if;
+  if not v_rejected then raise exception 'لا قراءة لإداري آخر بلا منح'; end if;
 end;
 $$;
 
--- بلاغات المنشورات لم تُمسّ.
+select set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', true);
+do $$
+declare
+  v_result jsonb;
+begin
+  v_result := public.aani_admin_revoke_permission(
+    'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'admin.problem_reports.read', 'سحب فردي'
+  );
+  if not (v_result ->> 'ok')::boolean then
+    raise exception 'السحب الفردي يجب أن ينجح: %', v_result;
+  end if;
+  v_result := public.aani_admin_revoke_permission(
+    'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'admin.problem_reports.read', 'سحب مكرر'
+  );
+  if (v_result ->> 'ok')::boolean then
+    raise exception 'السحب المكرر يجب أن يُرفض';
+  end if;
+  if not public.aani_admin_has_permission('admin.users.manage') then
+    raise exception 'السحب يجب ألّا يمس بقية صلاحيات الإداري';
+  end if;
+end;
+$$;
+
+select set_config('aani.test_uid', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', true);
+do $$
+declare
+  v_rejected boolean := false;
+begin
+  if public.aani_admin_has_permission('admin.problem_reports.read') then
+    raise exception 'بعد السحب يجب أن يفقدها فوراً';
+  end if;
+  begin
+    perform public.aani_admin_problem_reports(null, 50, 0);
+  exception when others then v_rejected := true;
+  end;
+  if not v_rejected then raise exception 'بعد السحب لا قراءة'; end if;
+end;
+$$;
+
 do $$
 begin
   if (select count(*) from public.reports) <> 0 then

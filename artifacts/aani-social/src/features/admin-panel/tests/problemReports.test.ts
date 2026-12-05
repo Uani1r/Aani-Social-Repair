@@ -123,3 +123,29 @@ test('الترحيل: جدول مستقل، RLS، صلاحية جديدة، ور
   assert.ok(MIGRATION_SOURCE.includes("'problem-reports'"));
   assert.ok(!MIGRATION_SOURCE.includes('financial.problem', 'لا صلاحية مالية جديدة'));
 });
+
+
+test('الإداري لا يقرأ بلاغات المشاكل تلقائياً، والمنح والسحب فرديان', () => {
+  const adminStart = MIGRATION_SOURCE.indexOf("when 'admin' then array[");
+  const officialStart = MIGRATION_SOURCE.indexOf("when 'official' then array[");
+  assert.ok(adminStart > 0 && officialStart > adminStart, 'قائمة الإداريين غير موجودة');
+  const adminDefaults = MIGRATION_SOURCE.slice(adminStart, officialStart);
+  assert.ok(
+    !adminDefaults.includes('admin.problem_reports.read'),
+    'المفتاح يجب ألّا يُمنح افتراضياً لجميع الإداريين',
+  );
+  assert.ok(adminDefaults.includes("'admin.reports.review'"), 'بقية الصلاحيات تغيّرت');
+
+  // تبقى قابلة للتفويض فردياً عبر قائمة التفويض + الصلاحيات الاختيارية.
+  assert.ok(MIGRATION_SOURCE.includes('_aani_admin_opt_in_permissions'));
+  assert.ok(MIGRATION_SOURCE.includes('_aani_admin_is_opt_in'));
+  assert.ok(MIGRATION_SOURCE.includes('_aani_admin_delegable_permissions'));
+  assert.ok(MIGRATION_SOURCE.includes('select opted.permission'));
+  assert.ok(MIGRATION_SOURCE.includes('union'));
+
+  // التحقق: لا افتراضي للاختياري، والمنح الأول ممكن لحامل إدارة الأدوار.
+  assert.ok(MIGRATION_SOURCE.includes('if public._aani_admin_is_opt_in(p_permission) then'));
+  assert.ok(MIGRATION_SOURCE.includes('return false;'));
+  assert.ok(MIGRATION_SOURCE.includes('and not public._aani_admin_is_opt_in(p_permission)'));
+  assert.ok(MIGRATION_SOURCE.includes('aani_admin_grant_permission'));
+});

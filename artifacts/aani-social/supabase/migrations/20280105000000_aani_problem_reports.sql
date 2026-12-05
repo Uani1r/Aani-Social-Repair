@@ -38,7 +38,6 @@ as $$
       'admin.content.moderate',
       'admin.posts.recommend',
       'admin.reports.review',
-      'admin.problem_reports.read',
       'admin.messages.review',
       'admin.roles.delegate',
       'admin.system.diagnostics',
@@ -54,6 +53,203 @@ as $$
 $$;
 revoke all on function public._aani_admin_default_permissions(text)
   from public, anon, authenticated;
+
+-- 1ب) صلاحيات اختيارية: قابلة للتفويض فردياً لكن لا تُمنح افتراضياً لأي
+--     حساب إداري. قراءة بلاغات المشاكل أولها: كل إداري لا يقرأها حتى يُمنحها
+--     صراحةً (fail-closed)، وتبقى في الكتالوج ومجموعة التفويض المستقلة.
+create or replace function public._aani_admin_opt_in_permissions()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$
+  select array['admin.problem_reports.read']::text[]
+$$;
+revoke all on function public._aani_admin_opt_in_permissions()
+  from public, anon, authenticated;
+
+create or replace function public._aani_admin_is_opt_in(p_permission text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select p_permission = any (public._aani_admin_opt_in_permissions())
+$$;
+revoke all on function public._aani_admin_is_opt_in(text)
+  from public, anon, authenticated;
+
+-- 1ج) التفويض: الافتراضية (دون إدارة الأدوار) + الصلاحيات الاختيارية،
+--     فيبقى المفتاح قابلاً للمنح والسحب فردياً عبر نظام RBAC الحالي.
+create or replace function public._aani_admin_delegable_permissions()
+returns text[]
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(array_agg(d.permission order by d.permission), '{}'::text[])
+  from (
+    select defaulted.permission
+    from unnest(public._aani_admin_default_permissions('admin')) as defaulted (permission)
+    where defaulted.permission <> 'admin.roles.delegate'
+    union
+    select opted.permission
+    from unnest(public._aani_admin_opt_in_permissions()) as opted (permission)
+  ) as d;
+$$;
+revoke all on function public._aani_admin_delegable_permissions()
+  from public, anon, authenticated;
+
+-- 1د) التحقق الفعلي: الافتراضي ما لم يُسحب، والممنوح صراحةً، والاختياري
+--     يحتاج منحاً صريحاً دائماً (لا افتراضي حتى للحساب الإداري).
+create or replace function public.aani_admin_has_permission(p_permission text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_cap text;
+  v_state text;
+begin
+  if v_uid is null then
+    return false;
+  end if;
+
+  v_cap := coalesce(public._aani_admin_capability(), 'none');
+
+  -- المالي والرسمي: افتراضيان فقط، ولا يقبلان أي تفويض.
+  if v_cap in ('financial', 'official') then
+    return p_permission = any (public._aani_admin_default_permissions(v_cap));
+  end if;
+
+  -- إدارة الأدوار لا تُفوَّض أبداً: للحساب الإداري افتراضاً فقط.
+  if p_permission = 'admin.roles.delegate' then
+    return v_cap = 'admin';
+  end if;
+
+  -- صلاحية خارج نطاق اللوحة (مالية/رسمية) لا تُمنح لحساب إداري أو عادي.
+  if not public._aani_admin_is_delegable(p_permission) then
+    return false;
+  end if;
+
+  v_state := public._aani_admin_override_state(v_uid, p_permission);
+
+  if v_state = 'revoked' then
+    return false;
+  end if;
+  if v_state = 'granted' then
+    return true;
+  end if;
+
+  -- الصلاحية الاختيارية لا تُمنح افتراضياً لجميع الإداريين: تحتاج منحاً فردياً.
+  if public._aani_admin_is_opt_in(p_permission) then
+    return false;
+  end if;
+
+  -- بلا قرار صريح: الافتراضي للحساب الإداري وحده.
+  return v_cap = 'admin';
+end;
+$$;
+
+-- 1هـ) المنح: الاختياري يمكن منحه من حامل إدارة الأدوار دون أن يملكه هو،
+--     وإلا لا يمكن منحه أول مرة أبداً. يبقى محظوراً منحه لنفسه أو لحساب
+--     محمي أو معطّل، ويُسجَّل كل منح/رفض في التدقيق.
+create or replace function public.aani_admin_grant_permission(
+  p_user_id uuid,
+  p_permission text,
+  p_reason text,
+  p_expires_at timestamptz
+)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_target uuid := p_user_id;
+  v_reason text := nullif(btrim(coalesce(p_reason, '')), '');
+begin
+  if auth.uid() is null then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'الجلسة غير موثقة: لا تُعدَّل الصلاحيات.');
+  end if;
+
+  if not public.aani_admin_has_permission('admin.roles.delegate') then
+    return public._aani_admin_refuse(
+      'grant_permission', v_target, p_permission, p_reason,
+      'لا تملك صلاحية إدارة الأدوار: لا منح ولا تغيير.');
+  end if;
+  if public._aani_admin_is_suspended(auth.uid()) then
+    return public._aani_admin_refuse(
+      'grant_permission', v_target, p_permission, p_reason,
+      'الحساب معطّل: لا منح للصلاحيات حتى يُلغى التعطيل.');
+  end if;
+
+  if not public._aani_admin_is_delegable(p_permission) then
+    return public._aani_admin_refuse(
+      'grant_permission', v_target, p_permission, p_reason,
+      'هذه الصلاحية غير قابلة للتفويض: المالية والرسمية وإدارة الأدوار لا تُمنح من اللوحة.');
+  end if;
+
+  if v_target is null
+     or not exists (select 1 from auth.users u where u.id = v_target) then
+    return public._aani_admin_refuse(
+      'grant_permission', v_target, p_permission, p_reason,
+      'الحساب الهدف غير مسجّل: لا يُمنح صلاحية.');
+  end if;
+
+  -- لا منح الذات: المسؤول يمنح غيره فقط.
+  if v_target = auth.uid() then
+    return public._aani_admin_refuse(
+      'grant_permission', v_target, p_permission, p_reason,
+      'لا يمنح المسؤول صلاحية لنفسه: المنح لغيره وحده.');
+  end if;
+
+  -- الحسابات الثلاثة المعتمدة محمية: نطاقها ثابت ولا يُمس من اللوحة.
+  if public._aani_admin_is_protected(v_target) then
+    return public._aani_admin_refuse(
+      'grant_permission', v_target, p_permission, p_reason,
+      'الحسابات المعتمدة الثلاثة محمية: لا تُمنح ولا تُسحب صلاحياتها من اللوحة.');
+  end if;
+
+  -- لا تصعيد: المفوّض لا يمنح ما لا يملكه هو، إلا الصلاحيات الاختيارية
+  -- التي لا يملكها أحد افتراضياً: منحها الأول ممكن لحامل إدارة الأدوار.
+  if not public.aani_admin_has_permission(p_permission)
+     and not public._aani_admin_is_opt_in(p_permission) then
+    return public._aani_admin_refuse(
+      'grant_permission', v_target, p_permission, p_reason,
+      'المفوّض لا يملك هذه الصلاحية ليمنحها.');
+  end if;
+
+  insert into public.aani_admin_permissions
+    (user_id, permission, granted_by, reason, granted_at, expires_at, revoked_at)
+  values
+    (v_target, p_permission, auth.uid(), coalesce(v_reason, ''), now(), p_expires_at, null)
+  on conflict (user_id, permission) do update
+    set granted_by = excluded.granted_by,
+        reason = excluded.reason,
+        granted_at = now(),
+        expires_at = excluded.expires_at,
+        revoked_at = null;
+
+  perform public._aani_admin_write_audit(
+    'grant_permission', 'user', v_target, coalesce(v_reason, ''),
+    'ok', 'permission', p_permission, true);
+
+  return jsonb_build_object(
+    'ok', true,
+    'userId', v_target,
+    'permission', p_permission,
+    'granted', true,
+    'expiresAt', p_expires_at);
+end;
+$$;
 
 -- ---------------------------------------------------------------------
 -- 2) جدول بلاغات المشاكل — مستقل عن كل جدول بلاغات قائم
