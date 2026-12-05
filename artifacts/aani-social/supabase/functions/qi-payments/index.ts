@@ -217,7 +217,14 @@ export function createQiPaymentsHandler(deps: Deps): (request: Request) => Promi
       );
     }
 
-    const orderSummary = {
+    const orderSummary: {
+      id: string;
+      status: string;
+      priceIqd: number | null;
+      coinAmount: number | null;
+      kind: "coin_pack" | "service";
+      duplicate: boolean;
+    } = {
       id: order.order_id,
       status: typeof order.status === "string" ? order.status : "pending",
       priceIqd: typeof order.price_iqd === "number" ? order.price_iqd : null,
