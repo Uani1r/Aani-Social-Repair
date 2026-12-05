@@ -177,6 +177,20 @@ begin
 end;
 $$;
 
+-- رفض منظّم مطابق للدالة القائمة: ok=false وسبب عربي بلا تغيير.
+create or replace function public._aani_admin_refuse(
+  p_action text,
+  p_target_id uuid,
+  p_permission text,
+  p_reason text,
+  p_message text
+)
+returns jsonb
+language sql
+as $$
+  select jsonb_build_object('ok', false, 'error', p_message)
+$$;
+
 -- سطر تدقيق وهمي (التدقيق الحقيقي في الإنتاج).
 create or replace function public._aani_admin_write_audit(
   p_action text,
