@@ -7,6 +7,7 @@
  */
 
 import { useCallback } from 'react';
+import { useLocation } from 'wouter';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -24,6 +25,7 @@ import type { CoreAccountRole } from '../types/account';
 export default function FounderPanel() {
   const { role, isFounder, loading, error, refetch } = useCoreAccount();
   const { isFounder: sandboxFounder, loading: sandboxLoading, error: sandboxError, checkFounder } = useFounder();
+  const [, navigate] = useLocation();
 
   const isFinancialAllowed = isFounderFinancialAllowed(role as CoreAccountRole | null);
   const isRoleMgmtAllowed = isFounderRoleManagementAllowed(role as CoreAccountRole | null);
