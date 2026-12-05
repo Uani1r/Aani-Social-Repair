@@ -425,8 +425,9 @@ begin
   if (select count(*) from public.user_wallets) <> 1 then
     raise exception 'لا محافظ إضافية غير محفظة المستخدم';
   end if;
-  if (select count(*) from public.aani_qi_refunds) <> 1 then
-    raise exception 'صف استرداد واحد فقط لكل طلب';
+  if (select count(*) from public.aani_qi_refunds) <> 2
+     or (select count(distinct order_id) from public.aani_qi_refunds) <> 2 then
+    raise exception 'صف استرداد واحد فقط لكل طلب مردود';
   end if;
 end;
 $$;
