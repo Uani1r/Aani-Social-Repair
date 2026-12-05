@@ -47,11 +47,15 @@ begin
   end if;
 
   -- العقد الكامل: ثمانية مخرجات بأسمائها وأنواعها بالترتيب نفسه.
-  select array_agg(parameter_name || ':' || data_type order by ordinal_position)
+  -- من pg_proc مباشرة (proargnames/proallargtypes/proargmodes) لا من
+  -- information_schema.parameters الذي قد يعيد NULL لهذه الدالة.
+  select array_agg(a.name || ':' || format_type(a.type, null) order by a.ord)
     into v_actual
-  from information_schema.parameters
-  where specific_schema = 'public' and specific_name = 'aani_nearby_people_by_location'
-    and parameter_mode = 'OUT';
+  from pg_proc p
+  cross join lateral unnest(p.proargnames, p.proallargtypes, p.proargmodes)
+    with ordinality as a(name, type, mode, ord)
+  where p.oid = 'public.aani_nearby_people_by_location(uuid, uuid, uuid, integer)'::regprocedure
+    and a.mode = 't';
 
   if v_actual is null
      or array_length(v_actual, 1) is distinct from 8
