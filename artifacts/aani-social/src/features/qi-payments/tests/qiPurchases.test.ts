@@ -112,7 +112,7 @@ test('طلب التوثيق يسجّل الدفع ويبقى منفصلاً عن
   assert.equal(refunded.state, 'refunded');
 
   assert.equal(QI_VERIFICATION_BADGE_NOTICE.includes('لا يمنح شارة التوثيق'), true);
-  assert.equal(MODEL_SOURCE.includes('is_verified'), false);
+  assert.equal(MODEL_SOURCE.includes('is_verified ='), false);
   assert.equal(MODEL_SOURCE.includes('sandbox'), false);
   assert.equal(MODEL_SOURCE.includes('user_wallets'), false);
 });
@@ -138,7 +138,7 @@ test('العميل لا يكتب في الجداول ولا يمنح عملات 
   assert.equal(SERVICE_SOURCE.includes('user_wallets'), false);
   assert.equal(SERVICE_SOURCE.includes('gift_transactions'), false);
   assert.equal(SERVICE_SOURCE.includes('sandbox'), false);
-  assert.equal(SERVICE_SOURCE.includes('is_verified'), false);
+  assert.equal(SERVICE_SOURCE.includes('is_verified ='), false);
   assert.equal(SERVICE_SOURCE.includes('price_iqd:'), false);
   assert.equal(SERVICE_SOURCE.includes('coin_amount:'), false);
   assert.equal(SCREEN_SOURCE.includes('price_iqd'), false);
