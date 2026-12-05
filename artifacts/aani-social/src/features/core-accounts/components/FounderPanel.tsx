@@ -111,6 +111,24 @@ export default function FounderPanel() {
         </Card>
       )}
 
+      {isFinancialAllowed && (
+        <Card>
+          <CardHeader><CardTitle>تقرير الجرد المالي (مرجع)</CardTitle></CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              عرض مرجعي للجرد المالي، للقراءة فقط: لا يُنفّذ عملية مالية، ولا يغيّر أي رصيد،
+              ولا يعني أن الخزينة مكتملة. المحتوى يأتي من مصدر خاص بعد التحقق الخادمي.
+            </p>
+            <Button
+              className="w-full"
+              onClick={() => navigate('/core/founder/financial-inventory')}
+            >
+              فتح شاشة الجرد المالي
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
       {isRoleMgmtAllowed && (
         <Card>
           <CardHeader><CardTitle>إدارة الأدوار (المؤسس فقط)</CardTitle></CardHeader>
