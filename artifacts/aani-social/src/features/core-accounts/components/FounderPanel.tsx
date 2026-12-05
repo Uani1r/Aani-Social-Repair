@@ -7,6 +7,7 @@
  */
 
 import { useCallback } from 'react';
+import { useLocation } from 'wouter';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -24,6 +25,7 @@ import type { CoreAccountRole } from '../types/account';
 export default function FounderPanel() {
   const { role, isFounder, loading, error, refetch } = useCoreAccount();
   const { isFounder: sandboxFounder, loading: sandboxLoading, error: sandboxError, checkFounder } = useFounder();
+  const [, navigate] = useLocation();
 
   const isFinancialAllowed = isFounderFinancialAllowed(role as CoreAccountRole | null);
   const isRoleMgmtAllowed = isFounderRoleManagementAllowed(role as CoreAccountRole | null);
@@ -107,6 +109,24 @@ export default function FounderPanel() {
                 استرداد شحن
               </Button>
             </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {isFinancialAllowed && (
+        <Card>
+          <CardHeader><CardTitle>تقرير الجرد المالي (مرجع)</CardTitle></CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              عرض مرجعي للجرد المالي، للقراءة فقط: لا يُنفّذ عملية مالية، ولا يغيّر أي رصيد،
+              ولا يعني أن الخزينة مكتملة. المحتوى يأتي من مصدر خاص بعد التحقق الخادمي.
+            </p>
+            <Button
+              className="w-full"
+              onClick={() => navigate('/core/founder/financial-inventory')}
+            >
+              فتح شاشة الجرد المالي
+            </Button>
           </CardContent>
         </Card>
       )}

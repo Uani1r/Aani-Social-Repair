@@ -270,6 +270,14 @@ jobs:
       - name: Unit tests @workspace/aani-social (core accounts RBAC matrix)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/core-accounts/tests/roles.test.ts ./src/features/core-accounts/tests/rbac.server.test.ts ./src/features/core-accounts/tests/rbac.contract.test.ts ./src/features/core-accounts/tests/supabaseClient.test.ts
 
+      # شاشة الجرد المالي (مرجع للقراءة فقط، للمؤسس المالي): المحتوى ليس في
+      # أي ملف عميل بل في مصدر خاص، والوصول خادمي بالصلاحية القائمة
+      # core.founder.financial.read ويرفض بقية الأدوار حتى بفتح الرابط مباشرة،
+      # والجلب عبر دالة Edge وحدها بلا مفتاح خدمة في العميل، وCORS مقيّد
+      # بأصل منشور معتمد، ولا عملية مالية ولا Sandbox، والمسار مسجّل.
+      - name: Unit tests @workspace/aani-social (founder financial inventory)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/core-accounts/treasury-inventory/tests/treasuryInventory.test.ts
+
       # إعدادات الحساب: تغيير البريد (قبل التأكيد لا يتغيّر شيء)، فرض MFA
       # بقرار aal2 وحالات الفشل، جلسات الحساب وإبطال الجلسات الأخرى، وتعطيل
       # الحساب وحذفه (لا نجاح قبل رد الخادم، ولا حذف لوسائط من العميل).
@@ -1123,6 +1131,34 @@ jobs:
       - name: Deno tests (admin deletion phases, guards and partial failures)
         working-directory: artifacts/aani-social/supabase/functions
         run: deno test tests/admin-user-deletion.test.ts
+
+
+  # دالة الجرد المالي الخاصة: فحص الأنواع وتشغيل الاختبارات الفعلية.
+  # لا Supabase حقيقي ولا شبكة: fetch مُحقون في الاختبار، والمفتاح لا يُطبع،
+  # والتحقق من الجلسة ثم الدور ثم الصلاحية قبل قراءة الحاوية الخاصة يُثبت
+  # بالترتيب، وأي حساب آخر أو فشل يُرفض قبل أي قراءة مخزن، وCORS لا يقبل
+  # إلا الأصل المنشور المعتمد والنطاقات الإضافية من البيئة.
+  financial-inventory-edge:
+    name: Founder inventory Edge Function (Deno)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Deno 2
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Deno check (financial-inventory)
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno check financial-inventory/index.ts
+
+      - name: Deno tests (access gate, private storage, no content)
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno test tests/financial-inventory-edge.test.ts
 
 
   # Verifies the conversation-settings privacy fix on a throwaway PostgreSQL.
