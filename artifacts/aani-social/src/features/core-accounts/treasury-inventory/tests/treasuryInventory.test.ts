@@ -19,6 +19,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   FINANCIAL_INVENTORY_PERMISSION,
@@ -62,14 +63,15 @@ const REPORT_MARKERS = [
   'scratchpad/aani-financial-inventory-ar.md',
 ];
 
-/** كل ملفات TypeScript/TSX في مجلد الميزة (بلا ملفات الاختبار نفسها). */
+/** كل ملفات TypeScript/TSX في مجلد ما (بلا ملفات الاختبار نفسها). */
 function featureFiles(dir: URL, found: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const child = new URL(`${entry.name}${entry.isDirectory() ? '/' : ''}`, dir);
     if (entry.isDirectory()) {
       featureFiles(child, found);
     } else if (/\.(ts|tsx)$/.test(entry.name) && !entry.name.endsWith('.test.ts')) {
-      found.push(child.pathname);
+      // مسار نظام الملفات (لا pathname المشفّر) حتى تُقرأ الأسماء غير اللاتينية.
+      found.push(fileURLToPath(child));
     }
   }
   return found;
@@ -206,10 +208,11 @@ test('الشاشة تجلب المحتوى من دالة Edge وحدها بلا 
 // ——— 5) الحارس الخادمي (Deno) ———
 
 test('الحارس الخادمي يتحقق من الجلسة والدور والصلاحية قبل قراءة الحاوية الخاصة', () => {
-  const roleCheck = EDGE_SOURCE.indexOf('aani_current_account_role');
-  const permissionCheck = EDGE_SOURCE.indexOf('aani_has_permission');
+  // مواضع الاستدعاء الفعلية (بالاقتباس) لا أسماء الملفات في التعليقات.
+  const roleCheck = EDGE_SOURCE.indexOf('"aani_current_account_role"');
+  const permissionCheck = EDGE_SOURCE.indexOf('"aani_has_permission"');
   const storageRead = EDGE_SOURCE.indexOf('/storage/v1/object');
-  const unauthorized = EDGE_SOURCE.indexOf('INVENTORY_UNAUTHORIZED_MESSAGE');
+  const unauthorized = EDGE_SOURCE.indexOf('INVENTORY_UNAUTHORIZED_MESSAGE }, 401');
 
   assert.ok(roleCheck >= 0, 'الحارس لا يقرأ الدور خادمياً');
   assert.ok(permissionCheck > roleCheck, 'الصلاحية تُفحص قبل الدور');
