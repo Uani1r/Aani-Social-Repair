@@ -111,8 +111,17 @@ export async function createQiPurchase(input: {
     | null;
 
   if (error) {
-    const context = (error as { context?: { json?: unknown } } | null)?.context;
-    const body = context && typeof context === 'object' ? context.json : null;
+    // ردّ غير 2xx: نقرأ جسم الرد (503 مثلاً) لعرض سبب الخادم العربي بدقة،
+    // من دون تحويله إلى نجاح: لا عملات ولا دفع من هذه الحالة.
+    const context = (error as { context?: unknown } | null)?.context;
+    let body: unknown = null;
+    if (context instanceof Response) {
+      try {
+        body = await context.clone().json();
+      } catch {
+        body = null;
+      }
+    }
     const bodyError = body && typeof body === 'object'
       ? (body as { error?: unknown }).error
       : null;

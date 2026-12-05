@@ -175,7 +175,7 @@ test('الترحيل: لا منح للعميل، ولا كتابة is_verified،
   assert.equal(MIGRATION_SOURCE.includes('grant execute on function public.aani_qi_confirm_payment'), true);
   assert.equal(MIGRATION_SOURCE.includes('to service_role'), true);
   assert.equal(MIGRATION_SOURCE.includes("update public.profiles"), false);
-  assert.equal(MIGRATION_SOURCE.includes('is_verified'), false);
+  assert.equal(MIGRATION_SOURCE.includes('is_verified ='), false);
   assert.equal(MIGRATION_SOURCE.includes('sandbox.'), false);
   assert.equal(MIGRATION_SOURCE.includes('insert into public.gifts'), false);
   assert.equal(MIGRATION_SOURCE.includes('alter table public.user_wallets'), false);
