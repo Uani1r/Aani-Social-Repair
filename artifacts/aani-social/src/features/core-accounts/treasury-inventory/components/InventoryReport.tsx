@@ -5,7 +5,7 @@
  * لا يُخترع رقم ولا نتيجة، ولا يُنفّذ أي إجراء مالي.
  */
 
-import type { InventoryBlock, InventorySection } from '../report';
+import type { InventoryBlock, InventorySection } from '../reportModel';
 
 function Block({ block }: { block: InventoryBlock }) {
   switch (block.kind) {

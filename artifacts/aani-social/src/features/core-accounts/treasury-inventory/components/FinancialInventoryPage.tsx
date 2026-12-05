@@ -1,26 +1,32 @@
 /**
  * شاشة الجرد المالي — مرجع للقراءة فقط، للمؤسس المالي وحده.
  *
- * الحماية خادمية: الدور من `aani_current_account_role` (getCoreAccountRole)،
- * والصلاحية من `aani_has_permission` بالصلاحية القائمة `core.founder.financial.read`.
- * إخفاء الرابط ليس حماية: فتح المسار مباشرة يمرّ بالتحقق نفسه، وأي حساب آخر
- * (إداري/رسمي/عادي) يُرفض قبل عرض أي محتوى.
+ * محتوى التقرير **ليس** في المستودع ولا في حزمة العميل: يُحفظ في مصدر خاص
+ * (حاوية Supabase Storage خاصة) وتقرأه دالة Edge `financial-inventory` بعد
+ * تحقق خادمي. هذه الشاشة:
+ *   1) تتحقق خادمياً من الدور (`aani_current_account_role` عبر
+ *      getCoreAccountRole) ومن الصلاحية القائمة `core.founder.financial.read`
+ *      (`aani_has_permission`)، وترفض أي حساب آخر قبل أي جلب.
+ *   2) تجلب المحتوى عبر `fetchPrivateFinancialInventory()` وحده، ثم تعرضه.
+ *   3) عند غياب المصدر الخاص أو فشل التحقق تُعلن «غير منشور/غير مهيّأ» صراحةً،
+ *      ولا تعرض محتوى بديلاً ولا نصّاً مخترعاً.
  *
+ * إخفاء الرابط ليس حماية: فتح المسار مباشرة يمرّ بالتحقق نفسه.
  * لا تُنفّذ هذه الشاشة أي عملية مالية، ولا تقرأ `public.user_wallets` ولا
- * `gift_transactions` ولا `wallet_top_ups`، ولا تلمس Sandbox: محتواها نصّي
- * مرجعي فقط من `report.ts`.
+ * `gift_transactions` ولا `wallet_top_ups`، ولا تلمس Sandbox، ولا تحمل مفتاح خدمة.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 import { useCoreAccount } from '../../hooks/useCoreAccount';
 import { coreHasPermissionServer } from '../../services/rbac';
-import { FINANCIAL_INVENTORY } from '../report';
+import type { FinancialInventory } from '../reportModel';
 import {
   FINANCIAL_INVENTORY_PERMISSION,
   coreRoleLabel,
   decideFinancialInventoryAccess,
 } from '../access';
+import { fetchPrivateFinancialInventory } from '../services/privateReport';
 import InventoryReport from './InventoryReport';
 
 const FOUNDER_PANEL_PATH = '/core/founder';
@@ -30,6 +36,10 @@ export default function FinancialInventoryPage() {
   const [permission, setPermission] = useState<boolean | null>(null);
   const [permissionLoading, setPermissionLoading] = useState(true);
   const [permissionError, setPermissionError] = useState<Error | null>(null);
+  const [report, setReport] = useState<FinancialInventory | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const loadToken = useRef(0);
   const [, navigate] = useLocation();
 
   const verifyPermission = useCallback(async () => {
@@ -62,6 +72,29 @@ export default function FinancialInventoryPage() {
     await refetch();
     await verifyPermission();
   }, [refetch, verifyPermission]);
+
+  /** جلب المحتوى الخاص بعد نجاح التحقق وحده؛ كل فشل → حالة صريحة بلا محتوى. */
+  const loadReport = useCallback(async () => {
+    const token = loadToken.current + 1;
+    loadToken.current = token;
+    setReportLoading(true);
+    setReportError(null);
+    const result = await fetchPrivateFinancialInventory();
+    if (loadToken.current !== token) return;
+    if (result.ok) {
+      setReport(result.report);
+      setReportError(null);
+    } else {
+      setReport(null);
+      setReportError(result.error);
+    }
+    setReportLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (access.status !== 'allowed') return;
+    void loadReport();
+  }, [access.status, loadReport]);
 
   if (access.status === 'checking') {
     return (
@@ -139,15 +172,40 @@ export default function FinancialInventoryPage() {
       <main className="mx-auto max-w-3xl space-y-6 px-4 py-6 pb-16">
         <p className="rounded-xl border border-zinc-700 bg-zinc-900/60 p-3 text-xs leading-6 text-zinc-300">
           هذه الشاشة مرجع للجرد فقط، ولا تعني اكتمال الخزينة أو جاهزية العمليات المالية
-          الحقيقية. لا تُنفّذ أي عملية مالية، ولا تعرض أرقاماً غير قادمة من تقرير الجرد.
+          الحقيقية. لا تُنفّذ أي عملية مالية، ولا تعرض أرقاماً غير قادمة من مصدر الجرد الخاص.
         </p>
 
-        <InventoryReport
-          title={FINANCIAL_INVENTORY.title}
-          subtitle={FINANCIAL_INVENTORY.subtitle}
-          reference={FINANCIAL_INVENTORY.reference}
-          sections={FINANCIAL_INVENTORY.sections}
-        />
+        {reportLoading ? (
+          <p
+            data-testid="financial-inventory-loading"
+            className="flex items-center gap-2 text-sm text-zinc-400"
+          >
+            <span className="h-4 w-4 animate-spin rounded-full border-2 border-current" aria-hidden="true" />
+            جارٍ جلب محتوى الجرد من المصدر الخاص بعد التحقق الخادمي…
+          </p>
+        ) : null}
+
+        {!reportLoading && reportError ? (
+          <div
+            data-testid="financial-inventory-unavailable"
+            className="space-y-3 rounded-xl border border-amber-800/60 bg-amber-950/30 p-4"
+          >
+            <p className="text-sm leading-7 text-amber-100">{reportError}</p>
+            <p className="text-xs leading-6 text-amber-200/80">
+              لا يُعرض أي محتوى بديل ولا نصّ مخترع: المحتوى في مصدر خاص وحده، والدخول إليه
+              يحتاج جلسة المؤسس المالي وصلاحيته ونشر المصدر.
+            </p>
+            <button
+              type="button"
+              className="rounded-lg border border-amber-700 px-4 py-2 text-xs text-amber-100"
+              onClick={() => void loadReport()}
+            >
+              إعادة المحاولة
+            </button>
+          </div>
+        ) : null}
+
+        {!reportLoading && !reportError && report ? <InventoryReport {...report} /> : null}
       </main>
     </div>
   );

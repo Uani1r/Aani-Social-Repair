@@ -1,27 +1,25 @@
 /**
- * اختبارات شاشة الجرد المالي (مرجع للقراءة فقط).
+ * اختبارات شاشة الجرد المالي (مرجع للقراءة فقط، للمؤسس المالي).
  *
  * تثبت:
- *   * التقرير 11 قسماً بلا تكرار، وكل جدول صالح العرض، والحقائق والأسماء
- *     والمسارات منقولة بلا اختراع (توجد نصوصها الفعلية).
+ *   * المحتوى لم يبق في أي ملف عميل: `report.ts` محذوف، ولا نصّ تقرير في الشاشة
+ *     أو مكوّن العرض أو النموذج أو الخدمة أو الفهرس أو App أو لوحة المؤسس.
  *   * الوصول: المؤسس المالي وحده مع تحقق خادمي؛ بقية الأدوار تُرفض حتى بفتح
- *     الرابط مباشرة، والانتظار والفشل fail-closed.
- *   * لا عملية مالية ولا قراءة جداول المال ولا Sandbox في الشاشة أو الحارس،
- *     ولا صلاحية بديلة: الصلاحية القائمة core.founder.financial.read فقط.
- *   * المسار مسجّل في App.tsx، والمدخل من واجهة المؤسس المالية لا من لوحة
- *     إدارة المجتمع.
+ *     الرابط مباشرة، والانتظار والخطأ fail-closed.
+ *   * الجلب عبر دالة Edge وحدها: الشاشة تستدعي fetchPrivateFinancialInventory،
+ *     ولا مفتاح خدمة ولا قراءة جدول ولا استدعاء RPC في العميل.
+ *   * الحارس المشترك (Deno) يتحقق من الجلسة والدور والصلاحية قبل قراءة الحاوية
+ *     الخاصة، ويقرأ بمفتاح الخدمة بعد التحقق وحده.
+ *   * لا صلاحية بديلة ولا RBAC جديد، ولا عملية مالية ولا Sandbox في الشاشة.
+ *   * المسار مسجّل في App.tsx والمدخل من واجهة المؤسس لا من لوحة إدارة المجتمع.
+ *
+ * لا يتصل أي اختبار بشبكة ولا بمشروع Supabase: كل شيء قراءة ملفات ومنطق خالص.
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import {
-  FINANCIAL_INVENTORY,
-  FINANCIAL_INVENTORY_SECTION_COUNT,
-  type InventoryBlock,
-  type InventorySection,
-} from '../report';
 import {
   FINANCIAL_INVENTORY_PERMISSION,
   coreRoleLabel,
@@ -33,42 +31,49 @@ const PAGE_SOURCE = readFileSync(
   new URL('../components/FinancialInventoryPage.tsx', import.meta.url),
   'utf8',
 );
+const REPORT_COMPONENT_SOURCE = readFileSync(
+  new URL('../components/InventoryReport.tsx', import.meta.url),
+  'utf8',
+);
+const MODEL_SOURCE = readFileSync(new URL('../reportModel.ts', import.meta.url), 'utf8');
+const PRIVATE_SOURCE = readFileSync(
+  new URL('../services/privateReport.ts', import.meta.url),
+  'utf8',
+);
+const INDEX_SOURCE = readFileSync(new URL('../index.ts', import.meta.url), 'utf8');
 const ACCESS_SOURCE = readFileSync(new URL('../access.ts', import.meta.url), 'utf8');
-const REPORT_SOURCE = readFileSync(new URL('../report.ts', import.meta.url), 'utf8');
+const EDGE_SOURCE = readFileSync(
+  new URL('../../../../../supabase/functions/_shared/financialInventory.ts', import.meta.url),
+  'utf8',
+);
 const APP_SOURCE = readFileSync(new URL('../../../../App.tsx', import.meta.url), 'utf8');
 const FOUNDER_SOURCE = readFileSync(
   new URL('../../components/FounderPanel.tsx', import.meta.url),
   'utf8',
 );
 
-/** كل النصوص في التقرير مسطّحة (للفحص). */
-function allText(blocks: ReadonlyArray<InventoryBlock>): string {
-  const parts: string[] = [];
-  for (const block of blocks) {
-    switch (block.kind) {
-      case 'paragraph':
-      case 'callout':
-      case 'code':
-        parts.push(block.text);
-        break;
-      case 'bullets':
-      case 'ordered':
-        parts.push(...block.items);
-        break;
-      case 'table':
-        parts.push(...block.columns);
-        for (const row of block.rows) parts.push(...row);
-        if (block.note) parts.push(block.note);
-        break;
-      default:
-        break;
+/** عبارات لا توجد إلا في محتوى تقرير الجرد القديم: وجودها = المحتوى ما زال مسرّباً. */
+const REPORT_MARKERS = [
+  'جرد النظام المالي في Aani Social',
+  '460c08e',
+  'aani_treasury_require',
+  '#49 Add secure post reports migration',
+  'مزود الدفع / Apple IAP',
+  'scratchpad/aani-financial-inventory-ar.md',
+];
+
+/** كل ملفات TypeScript/TSX في مجلد الميزة (بلا ملفات الاختبار نفسها). */
+function featureFiles(dir: URL, found: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const child = new URL(`${entry.name}${entry.isDirectory() ? '/' : ''}`, dir);
+    if (entry.isDirectory()) {
+      featureFiles(child, found);
+    } else if (/\.(ts|tsx)$/.test(entry.name) && !entry.name.endsWith('.test.ts')) {
+      found.push(child.pathname);
     }
   }
-  return parts.join('\n');
+  return found;
 }
-
-const SECTIONS = FINANCIAL_INVENTORY.sections;
-const FULL_TEXT = SECTIONS.map((section) => allText(section.blocks)).join('\n');
 
 function access(overrides: Partial<FinancialInventoryAccessInput>) {
   return decideFinancialInventoryAccess({
@@ -81,90 +86,28 @@ function access(overrides: Partial<FinancialInventoryAccessInput>) {
   });
 }
 
-function sectionById(id: string): InventorySection {
-  const section = SECTIONS.find((entry) => entry.id === id);
-  assert.ok(section, `قسم مفقود: ${id}`);
-  return section;
-}
+// ——— 1) المحتوى أُزيل من المستودع وحزمة العميل ———
 
-// ——— 1) بنية التقرير ———
+test('محتوى التقرير أُزيل: report.ts لا وجود له ولا استيراد له', () => {
+  assert.equal(
+    existsSync(new URL('../report.ts', import.meta.url)),
+    false,
+    'report.ts ما زال موجوداً في المستودع',
+  );
+  assert.ok(!INDEX_SOURCE.includes("from './report'"), 'الفهرس ما زال يستورد report.ts');
+  assert.ok(!INDEX_SOURCE.includes('SECTION_COUNT'), 'الفهرس ما زال يصدّر عدد أقسام التقرير');
+});
 
-test('التقرير 11 قسماً بمعرّفات فريدة وبلا كتل فارغة', () => {
-  assert.equal(FINANCIAL_INVENTORY_SECTION_COUNT, 11);
-  assert.equal(SECTIONS.length, 11);
-  const ids = new Set(SECTIONS.map((section) => section.id));
-  assert.equal(ids.size, SECTIONS.length, 'معرّف قسم مكرر');
-  for (const section of SECTIONS) {
-    assert.ok(section.title.trim().length > 0, `قسم بلا عنوان: ${section.id}`);
-    assert.ok(section.blocks.length > 0, `قسم بلا محتوى: ${section.id}`);
-    for (const block of section.blocks) {
-      if (block.kind === 'table') {
-        assert.ok(block.columns.length > 0, `جدول بلا أعمدة: ${section.id}`);
-        for (const row of block.rows) {
-          assert.equal(
-            row.length,
-            block.columns.length,
-            `صف بعدد أعمدة مختلف في ${section.id}: ${row.join(' | ')}`,
-          );
-        }
-      }
-      if (block.kind === 'bullets' || block.kind === 'ordered') {
-        assert.ok(block.items.length > 0, `قائمة فارغة: ${section.id}`);
-      }
+test('لا نصّ تقرير في أي ملف عميل (كل src: الشاشة والنموذج والخدمة وApp ولوحة المؤسس)', () => {
+  // مسح كل ملفات العميل (src كلها، بلا ملفات الاختبار نفسها)، لا الميزة وحدها:
+  // فيثبت أن المحتوى لا يمكن استخراجه من ملفات JavaScript المشحونة.
+  const sources = featureFiles(new URL('../../../../', import.meta.url));
+  assert.ok(sources.length >= 20, 'لم تُقرأ ملفات العميل');
+  for (const path of sources) {
+    const source = readFileSync(path, 'utf8');
+    for (const marker of REPORT_MARKERS) {
+      assert.ok(!source.includes(marker), `نصّ التقرير ما زال في ${path}: ${marker}`);
     }
-  }
-});
-
-test('جدول النواقص يصنّف السحوبات والتحويلات والمركز والـ Sandbox كما في الجرد', () => {
-  const gaps = sectionById('gaps');
-  const table = gaps.blocks.find((block) => block.kind === 'table');
-  if (!table || table.kind !== 'table') {
-    assert.fail('جدول النواقص مفقود من قسم gaps');
-  }
-  const rows = new Map(table.rows.map((row) => [row[0], row[1]]));
-
-  assert.match(rows.get('السحوبات') ?? '', /غير موجودة/);
-  assert.match(rows.get('التحويلات بين المستخدمين') ?? '', /غير موجودة/);
-  assert.match(rows.get('الإيرادات والعمولات') ?? '', /غير موجودة/);
-  assert.match(rows.get('مزود الدفع \/ Apple IAP') ?? '', /غير موجود/);
-  assert.match(rows.get('مركز الخزينة (واجهة)') ?? '', /غير موجودة/);
-  assert.match(rows.get('Sandbox') ?? '', /موجودة وتعمل/);
-  assert.match(rows.get('رصيد العملات الحقيقي') ?? '', /جزئياً/);
-  assert.match(rows.get('شحن الرصيد الحقيقي') ?? '', /معطّلة/);
-});
-
-test('أسماء الجداول والدوال والمسارات منقولة كما هي بلا تغيير', () => {
-  const required = [
-    'public.user_wallets',
-    'public.gift_transactions',
-    'public.gifts',
-    'public.wallet_top_ups',
-    'aani_send_gift',
-    'aani_user_popularity',
-    'aani_can_read_received_gifts',
-    'aani_wallet_top_up',
-    'aani_admin_actor',
-    'aani_admin_has_permission',
-    'aani_current_account_role',
-    'aani_sandbox_is_founder',
-    'sandbox.founders',
-    'sandbox.ledger',
-    '20261124181406_aani_gifts_popularity_final.sql',
-    '20270305000001_aani_wallet_top_up.sql',
-    '20270306000001_aani_sandbox_financial.sql',
-    'src/features/core-accounts/components/FounderPanel.tsx',
-    '/core/treasury',
-    '/admin/sandbox',
-    'financial_ledger',
-    'aani_treasury_overview()',
-    'aani_treasury_require()',
-  ];
-  for (const name of required) {
-    assert.ok(FULL_TEXT.includes(name), `اسم مفقود من التقرير: ${name}`);
-  }
-  // لا رقم مخترع: التقرير يستند إلى أرقام الجرد المذكورة فقط.
-  for (const fact of ['460c08e', '#49', 'المصدر']) {
-    assert.ok(FULL_TEXT.includes(fact) || REPORT_SOURCE.includes(fact), `حقيقة مفقودة: ${fact}`);
   }
 });
 
@@ -201,23 +144,17 @@ test('الحارس يستخدم الصلاحية القائمة وآلية ال�
   assert.ok(ACCESS_SOURCE.includes("from '../founder/guard'"), 'الحارس لا يستخدم حارس المؤسس القائم');
   assert.ok(ACCESS_SOURCE.includes('isFounderFinancialAllowed'), 'الحارس لا يستخدم isFounderFinancialAllowed');
   assert.ok(PAGE_SOURCE.includes('coreHasPermissionServer'), 'الشاشة لا تتحقق من الصلاحية خادمياً');
-  assert.ok(
-    PAGE_SOURCE.includes('FINANCIAL_INVENTORY_PERMISSION'),
-    'الشاشة لا تستخدم الصلاحية المحكومة',
-  );
-  // لا صلاحية بديلة تُنشأ لهذه الشاشة:
+  assert.ok(PAGE_SOURCE.includes('FINANCIAL_INVENTORY_PERMISSION'), 'الشاشة لا تستخدم الصلاحية المحكومة');
   for (const forbidden of ['core.founder.treasury', 'treasury.share', 'treasury.read']) {
     assert.ok(!ACCESS_SOURCE.includes(forbidden), `صلاحية بديلة غير مسموحة: ${forbidden}`);
     assert.ok(!PAGE_SOURCE.includes(forbidden), `صلاحية بديلة غير مسموحة: ${forbidden}`);
   }
 });
 
-// ——— 3) لا عملية مالية ولا Sandbox في الشاشة ———
+// ——— 3) لا عملية مالية ولا Sandbox ولا قراءة جداول في العميل ———
 
-test('الشاشة والحارس لا يقرآن جداول المال ولا Sandbox ولا ينفّذان عملية', () => {
-  // التقرير نفسه يذكر Sandbox كحقيقة في الجرد؛ الفحص هنا على الشاشة والحارس
-  // وعلى أي استدعاء فعلي، لا على نصّ التقرير المرجعي.
-  const executableSources = [PAGE_SOURCE, ACCESS_SOURCE];
+test('الشاشة والنموذج والخدمة لا تقرأ جداول المال ولا Sandbox ولا تنفّذ عملية', () => {
+  const clientSources = [PAGE_SOURCE, PRIVATE_SOURCE, MODEL_SOURCE, REPORT_COMPONENT_SOURCE];
   const forbidden = [
     "from('user_wallets')",
     "from('gift_transactions')",
@@ -231,23 +168,73 @@ test('الشاشة والحارس لا يقرآن جداول المال ولا S
     'grantSandboxCoins',
     'refundSandboxTopUp',
   ];
-  for (const source of executableSources) {
+  for (const source of clientSources) {
     for (const needle of forbidden) {
-      assert.ok(!source.includes(needle), `عملية مالية أو Sandbox ممنوعة في الشاشة: ${needle}`);
+      assert.ok(!source.includes(needle), `عملية مالية أو Sandbox ممنوعة في العميل: ${needle}`);
     }
   }
-  // التقرير نفسه لا يستدعي شيئاً: لا استيراد Supabase ولا rpc في نصّه.
-  assert.ok(!REPORT_SOURCE.includes("rpc('"), 'التقرير يستدعي RPC — ممنوع');
-  assert.ok(!REPORT_SOURCE.includes("from('"), 'التقرير يقرأ جدولاً — ممنوع');
-  // لا زر يمنح/يسحب/يحوّل أموالاً في الشاشة.
   for (const label of ['منح عملات', 'سحب رصيد', 'تحويل أموال', 'شحن الرصيد']) {
     assert.ok(!PAGE_SOURCE.includes(label), `زر مالي ممنوع في الشاشة: ${label}`);
   }
 });
 
-// ——— 4) المسار والمدخل ———
+// ——— 4) الجلب من دالة Edge وحدها، بلا محتوى بديل ———
 
-test('المسار مسجّل في App.tsx ويستخدم الشاشة المرجعية', () => {
+test('الشاشة تجلب المحتوى من دالة Edge وحدها بلا مفتاح خدمة ولا قراءة جدول', () => {
+  assert.ok(PAGE_SOURCE.includes('fetchPrivateFinancialInventory'), 'الشاشة لا تستدعي الجلب الخاص');
+  assert.ok(
+    PAGE_SOURCE.includes("from '../services/privateReport'"),
+    'الشاشة لا تستخدم خدمة المصدر الخاص',
+  );
+  assert.ok(
+    PRIVATE_SOURCE.includes('functions.invoke(FINANCIAL_INVENTORY_FUNCTION'),
+    'الخدمة لا تستدعي دالة Edge',
+  );
+  assert.ok(PRIVATE_SOURCE.includes("'financial-inventory'"), 'اسم دالة Edge غير موجود');
+  assert.ok(!PRIVATE_SOURCE.includes('.from('), 'العميل يقرأ جدولاً');
+  assert.ok(!PRIVATE_SOURCE.includes("rpc('"), 'العميل يستدعي RPC');
+  assert.ok(!MODEL_SOURCE.includes('.from('), 'النموذج يقرأ جدولاً');
+  for (const source of [PAGE_SOURCE, PRIVATE_SOURCE, MODEL_SOURCE, REPORT_COMPONENT_SOURCE]) {
+    assert.ok(!/SERVICE_ROLE|service_role/i.test(source), 'مفتاح خدمة في العميل');
+  }
+  // كل فشل يُعلن صراحةً، ولا محتوى بديل ولا نصّ مخترع.
+  assert.ok(PAGE_SOURCE.includes('financial-inventory-unavailable'), 'لا حالة «غير منشور» صريحة');
+  assert.ok(PAGE_SOURCE.includes('لا يُعرض أي محتوى بديل'), 'لا إعلان بعدم وجود محتوى بديل');
+  assert.ok(!PAGE_SOURCE.includes('FINANCIAL_INVENTORY.title'), 'الشاشة ما زالت تعرض محتوى مضمّناً');
+});
+
+// ——— 5) الحارس الخادمي (Deno) ———
+
+test('الحارس الخادمي يتحقق من الجلسة والدور والصلاحية قبل قراءة الحاوية الخاصة', () => {
+  const roleCheck = EDGE_SOURCE.indexOf('aani_current_account_role');
+  const permissionCheck = EDGE_SOURCE.indexOf('aani_has_permission');
+  const storageRead = EDGE_SOURCE.indexOf('/storage/v1/object');
+  const unauthorized = EDGE_SOURCE.indexOf('INVENTORY_UNAUTHORIZED_MESSAGE');
+
+  assert.ok(roleCheck >= 0, 'الحارس لا يقرأ الدور خادمياً');
+  assert.ok(permissionCheck > roleCheck, 'الصلاحية تُفحص قبل الدور');
+  assert.ok(unauthorized >= 0 && unauthorized < roleCheck, 'غياب الجلسة لا يُرفض قبل أي نداء');
+  assert.ok(storageRead > permissionCheck, 'قراءة الحاوية الخاصة قبل التحقق');
+  assert.ok(EDGE_SOURCE.includes('"founder"'), 'الدور founder غير مفحوص خادمياً');
+  assert.ok(EDGE_SOURCE.includes('allowed.data !== true'), 'الصلاحية غير مفحوصة خادمياً');
+  assert.ok(
+    EDGE_SOURCE.includes('SUPABASE_SERVICE_ROLE_KEY'),
+    'مفتاح الخدمة غير مقروء في بيئة الدالة',
+  );
+  assert.ok(
+    EDGE_SOURCE.includes('founder-financial-inventory'),
+    'الحاوية الافتراضية غير خاصة أو تغيّرت',
+  );
+  assert.ok(EDGE_SOURCE.includes('report.json'), 'اسم الملف الافتراضي مفقود');
+  assert.ok(EDGE_SOURCE.includes('no-store'), 'الرد بلا منع تخزين مؤقت');
+  for (const marker of REPORT_MARKERS) {
+    assert.ok(!EDGE_SOURCE.includes(marker), `نصّ التقرير في الحارس الخادمي: ${marker}`);
+  }
+});
+
+// ——— 6) المسار والمدخل ———
+
+test('المسار مسجّل في App.tsx ويستخدم الشاشة', () => {
   assert.ok(
     /<Route path="\/core\/founder\/financial-inventory">/.test(APP_SOURCE),
     'المسار غير مسجّل في App.tsx',
@@ -268,7 +255,6 @@ test('المدخل من واجهة المؤسس المالية لا من لوح�
   const financialBlock = FOUNDER_SOURCE.indexOf('isFinancialAllowed && (');
   const entry = FOUNDER_SOURCE.indexOf("navigate('/core/founder/financial-inventory')");
   assert.ok(financialBlock >= 0 && entry > financialBlock, 'المدخل خارج بطاقة المؤسس المالية');
-  // لا مدخل للشاشة من لوحة الإدارة المجتمعية.
   const adminPanel = readFileSync(
     new URL('../../../../features/admin-panel/components/console/ConsoleShell.tsx', import.meta.url),
     'utf8',
@@ -277,14 +263,4 @@ test('المدخل من واجهة المؤسس المالية لا من لوح�
     !adminPanel.includes('financial-inventory'),
     'شاشة الجرد مرتبطة بلوحة إدارة المجتمع — ممنوع',
   );
-});
-
-// ——— 5) العرض: عنوان ومصدر ومرجع ———
-
-test('الترويسة تعلن المرجعية وعدم اكتمال الخزينة', () => {
-  assert.ok(FINANCIAL_INVENTORY.title.includes('مرجعية'));
-  assert.ok(FINANCIAL_INVENTORY.subtitle.includes('للقراءة فقط'));
-  assert.ok(FINANCIAL_INVENTORY.subtitle.includes('لا تعني أن الخزينة مكتملة'));
-  assert.ok(FINANCIAL_INVENTORY.reference.length >= 4, 'مرجع الجرد ناقص');
-  assert.ok(PAGE_SOURCE.includes('مرجع للقراءة فقط'));
 });
