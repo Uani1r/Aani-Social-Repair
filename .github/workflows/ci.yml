@@ -270,6 +270,14 @@ jobs:
       - name: Unit tests @workspace/aani-social (core accounts RBAC matrix)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/core-accounts/tests/roles.test.ts ./src/features/core-accounts/tests/rbac.server.test.ts ./src/features/core-accounts/tests/rbac.contract.test.ts ./src/features/core-accounts/tests/supabaseClient.test.ts
 
+      # شاشة الجرد المالي (مرجع للقراءة فقط، للمؤسس المالي): التقرير 11 قسماً
+      # بلا تكرار مع أسماء الجداول والدوال والمسارات كما هي، والوصول خادمي
+      # بالصلاحية القائمة core.founder.financial.read، وبقية الأدوار مرفوضة حتى
+      # بفتح الرابط مباشرة، ولا عملية مالية ولا Sandbox في الشاشة، والمسار
+      # مسجّل ويُدخل من واجهة المؤسس لا من لوحة إدارة المجتمع.
+      - name: Unit tests @workspace/aani-social (founder financial inventory)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/core-accounts/treasury-inventory/tests/treasuryInventory.test.ts
+
       # إعدادات الحساب: تغيير البريد (قبل التأكيد لا يتغيّر شيء)، فرض MFA
       # بقرار aal2 وحالات الفشل، جلسات الحساب وإبطال الجلسات الأخرى، وتعطيل
       # الحساب وحذفه (لا نجاح قبل رد الخادم، ولا حذف لوسائط من العميل).

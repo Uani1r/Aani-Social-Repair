@@ -7,6 +7,7 @@
  */
 
 import { useCallback } from 'react';
+import { useLocation } from 'wouter';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -24,6 +25,7 @@ import type { CoreAccountRole } from '../types/account';
 export default function FounderPanel() {
   const { role, isFounder, loading, error, refetch } = useCoreAccount();
   const { isFounder: sandboxFounder, loading: sandboxLoading, error: sandboxError, checkFounder } = useFounder();
+  const [, navigate] = useLocation();
 
   const isFinancialAllowed = isFounderFinancialAllowed(role as CoreAccountRole | null);
   const isRoleMgmtAllowed = isFounderRoleManagementAllowed(role as CoreAccountRole | null);
@@ -92,23 +94,41 @@ export default function FounderPanel() {
       </Card>
 
       {isFinancialAllowed && (
-        <Card>
-          <CardHeader><CardTitle>العمليات المالية (المؤسس فقط)</CardTitle></CardHeader>
-          <CardContent className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              هذه العمليات تُنفّذ عبر دوال RPC مؤمنة في الخادم، وتُسجل في سجل التدقيق.
-              responsible عن التحقق النهائي هو sandbox.founders.
-            </p>
-            <div className="grid sm:grid-cols-2 gap-3">
-              <Button onClick={() => alert('تُفتح نموذج منح العملات بعد ربط النموذج بالخادم')} disabled={!isFinancialAllowed}>
-                منح عملات تجريبية
+        <>
+          <Card>
+            <CardHeader><CardTitle>العمليات المالية (المؤسس فقط)</CardTitle></CardHeader>
+            <CardContent className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                هذه العمليات تُنفّذ عبر دوال RPC مؤمنة في الخادم، وتُسجل في سجل التدقيق.
+                responsible عن التحقق النهائي هو sandbox.founders.
+              </p>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <Button onClick={() => alert('تُفتح نموذج منح العملات بعد ربط النموذج بالخادم')} disabled={!isFinancialAllowed}>
+                  منح عملات تجريبية
+                </Button>
+                <Button variant="outline" onClick={() => alert('تُفتح نموذج الاسترداد بعد ربط النموذج بالخادم')} disabled={!isFinancialAllowed}>
+                  استرداد شحن
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader><CardTitle>تقرير الجرد المالي (مرجع)</CardTitle></CardHeader>
+            <CardContent className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                عرض مرجعي لجرد النظام المالي الحالي، تمهيداً لمركز الخزينة. الشاشة للقراءة فقط:
+                لا تُنفّذ عملية مالية، ولا تغيّر أي رصيد، ولا تعني أن الخزينة مكتملة.
+              </p>
+              <Button
+                className="w-full"
+                onClick={() => navigate('/core/founder/financial-inventory')}
+              >
+                فتح شاشة الجرد المالي
               </Button>
-              <Button variant="outline" onClick={() => alert('تُفتح نموذج الاسترداد بعد ربط النموذج بالخادم')} disabled={!isFinancialAllowed}>
-                استرداد شحن
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+            </CardContent>
+          </Card>
+        </>
       )}
 
       {isRoleMgmtAllowed && (
