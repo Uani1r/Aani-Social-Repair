@@ -562,7 +562,11 @@ grant execute on function public.aani_qi_mark_payment_failed(uuid, text, text)
   to service_role;
 
 -- =====================================================================
--- 10) الاسترداد — خادمي فقط، بعكس العملات في حدود الرصيد
+-- 10) الاسترداد الكامل — خادمي فقط، بعكس العملات في حدود الرصيد
+--
+-- استرداد كامل فقط: المبلغ يجب أن يساوي قيمة الطلب تماماً. لا استرداد جزئي
+-- يعكس كل العملات أو يلغي الاستحقاق كاملاً، إلى أن تُنفَّذ سياسة تناسبية
+-- واضحة ومختبرة (غير موجودة هنا).
 -- =====================================================================
 create or replace function public.aani_qi_refund_payment(
   p_order_id uuid,
@@ -609,10 +613,11 @@ begin
   if v_order.status <> 'paid' then
     raise exception 'AANI_QI_ORDER_NOT_REFUNDABLE' using errcode = '22023';
   end if;
-  if p_refund_amount_iqd is null
-     or p_refund_amount_iqd <= 0
-     or p_refund_amount_iqd > v_order.price_iqd then
-    raise exception 'AANI_QI_REFUND_AMOUNT_INVALID' using errcode = '22023';
+  -- استرداد كامل فقط: لا استرداد جزئي. المبلغ يساوي قيمة الطلب تماماً،
+  -- فلا تُعكس كل العملات مقابل جزء من المبلغ، ولا يُلغى الاستحقاق كاملاً
+  -- مقابل استرداد جزئي. لا سياسة تناسبية منفذة أو مختبرة هنا.
+  if p_refund_amount_iqd is null or p_refund_amount_iqd <> v_order.price_iqd then
+    raise exception 'AANI_QI_REFUND_NOT_FULL' using errcode = '22023';
   end if;
 
   update public.aani_qi_purchase_orders

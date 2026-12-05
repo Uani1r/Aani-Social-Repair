@@ -282,7 +282,10 @@ export async function processQiPaymentEvent(input: {
   if (order.status !== "paid") {
     return reject("QI_ORDER_NOT_PENDING", order.id);
   }
-  if (event.amountIqd > order.priceIqd) {
+  // الاسترداد كامل فقط: المبلغ يساوي قيمة الطلب تماماً. لا استرداد جزئي
+  // يعكس كل العملات أو يلغي الاستحقاق كاملاً، إلى أن تُنفَّذ سياسة تناسبية
+  // واضحة ومختبرة (غير موجودة هنا).
+  if (event.amountIqd !== order.priceIqd) {
     return reject("QI_AMOUNT_MISMATCH", order.id);
   }
 

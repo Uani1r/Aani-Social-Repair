@@ -310,8 +310,25 @@ Deno.test("شراء التوثيق لا يخصم عملات ويسجل استح�
   assert(!shared.includes("gift_transactions"));
 });
 
-Deno.test("الاسترداد: المبلغ لا يتجاوز الطلب، والطلب غير المدفوع لا يُسترد", async () => {
+Deno.test("الاسترداد كامل فقط: الجزئي يُرفض والطلب غير المدفوع لا يُسترد", async () => {
   const paid = { ...coinOrder, status: "paid" as const, providerOrderRef: REF };
+  const partial = recorder({ order: paid });
+  const rejected = await processQiPaymentEvent({
+    event: event({ type: "payment.refunded", amountIqd: 10000 }),
+    repository: partial.repository,
+  });
+  assertEquals(rejected.code, "QI_AMOUNT_MISMATCH");
+  assertEquals(rejected.status, null);
+  assertEquals(partial.refunded.length, 0);
+
+  const tooMuch = recorder({ order: paid });
+  const tooMuchResult = await processQiPaymentEvent({
+    event: event({ type: "payment.refunded", amountIqd: 25001 }),
+    repository: tooMuch.repository,
+  });
+  assertEquals(tooMuchResult.code, "QI_AMOUNT_MISMATCH");
+  assertEquals(tooMuch.refunded.length, 0);
+
   const refund = recorder({ order: paid });
   const result = await processQiPaymentEvent({
     event: event({ type: "payment.refunded", amountIqd: 25000 }),
@@ -320,14 +337,6 @@ Deno.test("الاسترداد: المبلغ لا يتجاوز الطلب، وا�
   assertEquals(result.status, "refunded");
   assertEquals(result.granted, false);
   assertEquals(refund.refunded.length, 1);
-
-  const tooMuch = recorder({ order: paid });
-  const rejected = await processQiPaymentEvent({
-    event: event({ type: "payment.refunded", amountIqd: 25001 }),
-    repository: tooMuch.repository,
-  });
-  assertEquals(rejected.code, "QI_AMOUNT_MISMATCH");
-  assertEquals(tooMuch.refunded.length, 0);
 
   const pending = recorder();
   const notPaid = await processQiPaymentEvent({
@@ -537,6 +546,67 @@ Deno.test("qi-payments: وسيلة دفع غير Qi تُرفض", async () => {
   );
   assertEquals(response.status, 400);
   assert(!calls.some((call) => call.url.includes("aani_qi_create_purchase_order")));
+});
+
+Deno.test("qi-payments: إعادة المحاولة بالمفتاح نفسه لا تُنشئ طلباً ثانياً", async () => {
+  let rpcCalls = 0;
+  const requestBodies: string[] = [];
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (typeof init?.body === "string") requestBodies.push(init.body);
+    if (url.endsWith("/auth/v1/user")) {
+      return new Response(JSON.stringify({ id: USER_ID }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.endsWith("/rpc/aani_qi_create_purchase_order")) {
+      rpcCalls += 1;
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          duplicate: rpcCalls > 1,
+          order_id: ORDER_ID,
+          status: "pending",
+          price_iqd: 25000,
+          coin_amount: 500,
+          kind: "coin_pack",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("{}", {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  const handler = createQiPaymentsHandler({ fetchImpl, env: paymentsEnv });
+  const body = {
+    kind: "coin_pack",
+    itemCode: "coins-500",
+    idempotencyKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    paymentMethod: QI_PAYMENT_METHOD,
+  };
+
+  const first = await handler(postRequest(body, { origin: PUBLISHED_QI_ORIGIN }));
+  const second = await handler(postRequest(body, { origin: PUBLISHED_QI_ORIGIN }));
+  assertEquals(first.status, 503);
+  assertEquals(second.status, 503);
+
+  const firstBody = await first.json() as { order?: { id?: string; duplicate?: boolean } };
+  const secondBody = await second.json() as { order?: { id?: string; duplicate?: boolean } };
+  assertEquals(firstBody.order?.id, ORDER_ID);
+  assertEquals(secondBody.order?.id, ORDER_ID);
+  assertEquals(firstBody.order?.duplicate, false);
+  assertEquals(secondBody.order?.duplicate, true);
+  if (rpcCalls !== 2) {
+    throw new Error("إعادة المحاولة يجب أن تستدعي RPC مرتين بالمفتاح نفسه");
+  }
+  const rpcBodies = requestBodies.filter((entry) => entry.includes("idempotencyKey"));
+  if (rpcBodies.length !== 2 || rpcBodies[0] !== rpcBodies[1]) {
+    throw new Error("إعادة المحاولة يجب أن ترسل مفتاح العملية نفسه");
+  }
 });
 
 Deno.test("qi-payment-webhook: كل إشعار يُرفض بلا نداء ولا كتابة", async () => {

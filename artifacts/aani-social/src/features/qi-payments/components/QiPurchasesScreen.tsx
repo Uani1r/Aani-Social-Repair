@@ -11,7 +11,7 @@
  *   pending وتظهر رسالة صريحة.
  * - شارة التوثيق لا تُمنح بالدفع: طلب التوثيق يبقى بانتظار المراجعة الإدارية.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   QI_BROWSER_RETURN_NOTICE,
@@ -37,6 +37,13 @@ type Notice = { tone: 'ok' | 'info' | 'error'; message: string } | null;
 type Tab = 'coins' | 'services' | 'history';
 type Step = 'catalog' | 'confirm' | 'status';
 
+/** مفتاح العملية لهذه المحاولة. يبقى نفسه عند إعادة المحاولة، فلا طلب ثانٍ. */
+function newIdempotencyKey(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : '';
+}
+
 export default function QiPurchasesScreen({
   mode = 'full',
   embedded = false,
@@ -55,6 +62,7 @@ export default function QiPurchasesScreen({
   const [pendingOrder, setPendingOrder] = useState<QiPurchaseOrder | null>(null);
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState<Notice>(null);
+  const idempotencyKeyRef = useRef('');
 
   const load = useCallback(async () => {
     const [catalogResult, ordersResult] = await Promise.all([readQiCatalog(), readQiOrders()]);
@@ -83,6 +91,9 @@ export default function QiPurchasesScreen({
   const verification = describeVerificationRequest(orders);
 
   const choose = (item: QiCatalogItem) => {
+    // مفتاح واحد لكل اختيار: إعادة المحاولة من نفس الشاشة تستخدمه ولا
+    // تُنشئ طلباً ثانياً. يُستبدل فقط عند اختيار باقة أخرى أو بعد النجاح.
+    idempotencyKeyRef.current = newIdempotencyKey();
     setSelected(item);
     setPendingOrder(null);
     setStep('confirm');
@@ -93,9 +104,8 @@ export default function QiPurchasesScreen({
     if (!selected || busy) return;
     setBusy('create');
     setNotice(null);
-    const idempotencyKey = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : '';
+    const idempotencyKey = idempotencyKeyRef.current || newIdempotencyKey();
+    idempotencyKeyRef.current = idempotencyKey;
     if (!idempotencyKey) {
       setBusy('');
       setNotice({ tone: 'error', message: 'تعذّر تجهيز مفتاح العملية على هذا الجهاز.' });
@@ -108,11 +118,18 @@ export default function QiPurchasesScreen({
     });
     setBusy('');
     if (result.order) {
-      setPendingOrder(result.order);
+      // الطلب أُنشئ فعلاً (حتى مع 503): تبقى حالته pending ولا تضيع، وتُعرض.
+      const summary = selected;
+      setPendingOrder({
+        ...result.order,
+        title: result.order.title || summary.title,
+      });
       setStep('status');
     }
     if (!result.ok) {
       setNotice({ tone: 'info', message: result.message });
+    } else {
+      idempotencyKeyRef.current = '';
     }
     await load();
   };
@@ -132,6 +149,7 @@ export default function QiPurchasesScreen({
     setSelected(null);
     setPendingOrder(null);
     setNotice(null);
+    idempotencyKeyRef.current = '';
   };
 
   if (loading) {
@@ -217,7 +235,22 @@ export default function QiPurchasesScreen({
             <p style={styles.note}>{QI_STATUS_NOTES[pendingOrder.status]}</p>
             <p style={styles.note}>{QI_PAYMENT_DISABLED_NOTICE}</p>
             {pendingOrder.kind === 'service' && <p style={styles.note}>{QI_VERIFICATION_BADGE_NOTICE}</p>}
+            {pendingOrder.status === 'pending' && selected && (
+              <p style={styles.note}>
+                إعادة المحاولة تستخدم الطلب نفسه ومفتاح العملية ذاته، فلا يُنشأ طلب ثانٍ.
+              </p>
+            )}
             <div style={styles.actions}>
+              {pendingOrder.status === 'pending' && selected && (
+                <button
+                  type="button"
+                  style={styles.button}
+                  onClick={() => void confirm()}
+                  disabled={busy === 'create'}
+                >
+                  {busy === 'create' ? 'جارٍ إعادة المحاولة...' : 'إعادة محاولة الدفع'}
+                </button>
+              )}
               {canCancelOrder(pendingOrder) && (
                 <button
                   type="button"

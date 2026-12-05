@@ -38,13 +38,37 @@ export type QiCreateResult = {
   message: string;
 };
 
-function readError(error: unknown): string | null {
-  if (!error) return null;
-  if (typeof error === 'object' && 'message' in error) {
-    const message = (error as { message?: unknown }).message;
-    if (typeof message === 'string' && message.trim()) return message.trim();
-  }
-  return null;
+/**
+ * ملخّص الطلب كما يعيده الخادم. يُقبل فقط pending بمبلغ موجب من الكتالوج:
+ * أي ردّ آخر لا يُختلق منه طلب، ولا يُحوَّل إلى نجاح.
+ */
+function orderFromSummary(
+  raw: unknown,
+  input: { kind: 'coin_pack' | 'service'; itemCode: string },
+): QiPurchaseOrder | null {
+  const summary = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  const orderId = summary && typeof summary.id === 'string' ? summary.id : null;
+  const price = summary && typeof summary.priceIqd === 'number' && summary.priceIqd > 0
+    ? summary.priceIqd
+    : null;
+  const coinAmount =
+    summary && typeof summary.coinAmount === 'number' && summary.coinAmount > 0
+      ? summary.coinAmount
+      : null;
+  const status = summary && summary.status === 'pending' ? ('pending' as const) : null;
+  if (!orderId || !price || !status) return null;
+  const kind = input.kind;
+  return {
+    id: orderId,
+    kind,
+    title: '',
+    coinAmount: kind === 'coin_pack' ? coinAmount : null,
+    priceIqd: price,
+    status,
+    serviceCode: kind === 'service' ? input.itemCode : null,
+    createdAt: new Date().toISOString(),
+    paidAt: null,
+  };
 }
 
 /** الكتالوج المعتمد فقط: RLS يخفي غير المعتمد، والتصفية هنا احتياط. */
@@ -112,7 +136,8 @@ export async function createQiPurchase(input: {
 
   if (error) {
     // ردّ غير 2xx: نقرأ جسم الرد (503 مثلاً) لعرض سبب الخادم العربي بدقة،
-    // من دون تحويله إلى نجاح: لا عملات ولا دفع من هذه الحالة.
+    // ونستعيد الطلب الذي أُنشئ بالفعل حتى لا تضيع حالته: يبقى pending بلا
+    // دفع ولا عملات، ويُعرض للمستخدم مع إعادة المحاولة بالمفتاح نفسه.
     const context = (error as { context?: unknown } | null)?.context;
     let body: unknown = null;
     if (context instanceof Response) {
@@ -122,13 +147,14 @@ export async function createQiPurchase(input: {
         body = null;
       }
     }
-    const bodyError = body && typeof body === 'object'
-      ? (body as { error?: unknown }).error
+    const bodyRecord = body && typeof body === 'object'
+      ? (body as Record<string, unknown>)
       : null;
+    const bodyError = bodyRecord?.error;
     return {
       ok: false,
-      order: null,
-      code: null,
+      order: orderFromSummary(bodyRecord?.order, input),
+      code: typeof bodyRecord?.code === 'string' ? bodyRecord.code : null,
       message: typeof bodyError === 'string' && bodyError.trim()
         ? bodyError.trim()
         : QI_CREATE_FAILED,
@@ -140,34 +166,9 @@ export async function createQiPurchase(input: {
   }
 
   if (payload.ok !== true) {
-    const rawOrder = payload.order;
-    const summary = rawOrder && typeof rawOrder === 'object'
-      ? (rawOrder as Record<string, unknown>)
-      : null;
-    const orderId = summary && typeof summary.id === 'string' ? summary.id : null;
-    const price = summary && typeof summary.priceIqd === 'number' ? summary.priceIqd : null;
-    const coinAmount = summary && typeof summary.coinAmount === 'number' && summary.coinAmount > 0
-      ? summary.coinAmount
-      : null;
-    const kind = input.kind;
-    const status = summary && summary.status === 'pending' ? 'pending' as const : null;
-    const order: QiPurchaseOrder | null =
-      orderId && status && price
-        ? {
-            id: orderId,
-            kind,
-            title: '',
-            coinAmount: kind === 'coin_pack' ? coinAmount : null,
-            priceIqd: price,
-            status,
-            serviceCode: kind === 'service' ? input.itemCode : null,
-            createdAt: new Date().toISOString(),
-            paidAt: null,
-          }
-        : null;
     return {
       ok: false,
-      order,
+      order: orderFromSummary(payload.order, input),
       code: typeof payload.code === 'string' ? payload.code : null,
       message: typeof payload.error === 'string' && payload.error.trim()
         ? payload.error.trim()

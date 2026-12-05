@@ -141,10 +141,29 @@ begin
 end;
 $$;
 
--- إعادة نفس المفتاح لا تُنشئ طلباً ثانياً.
+-- إعادة نفس المفتاح لا تُنشئ طلباً ثانياً، وتعيد الطلب نفسه.
 select public.aani_qi_create_purchase_order(
   'coin_pack', 'q1', '10000000-0000-4000-8000-000000000001'
 );
+do $$
+declare
+  v_first jsonb;
+  v_again jsonb;
+begin
+  v_first := public.aani_qi_create_purchase_order(
+    'coin_pack', 'q1', '10000000-0000-4000-8000-000000000001'
+  );
+  v_again := public.aani_qi_create_purchase_order(
+    'coin_pack', 'q1', '10000000-0000-4000-8000-000000000001'
+  );
+  if (v_again ->> 'duplicate')::boolean is not true then
+    raise exception 'إعادة المحاولة يجب أن تعيد الطلب نفسه: %', v_again;
+  end if;
+  if (v_first ->> 'order_id') <> (v_again ->> 'order_id') then
+    raise exception 'إعادة المحاولة يجب ألّا تُنشئ طلباً ثانياً';
+  end if;
+end;
+$$;
 do $$
 begin
   if (select count(*) from public.aani_qi_purchase_orders) <> 5 then
@@ -381,7 +400,7 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------
--- 9) الاسترداد خادمي: عكس العملات مرة واحدة، وإلغاء الاستحقاق
+-- 9) الاسترداد الكامل خادمي: الجزئي يُرفض، ثم عكس العملات وإلغاء الاستحقاق
 -- ---------------------------------------------------------------------
 do $$
 declare
@@ -389,7 +408,27 @@ declare
   v_service uuid := (select id from public.aani_qi_purchase_orders where idempotency_key = '10000000-0000-4000-8000-000000000004');
   v_result jsonb;
   v_again jsonb;
+  v_rejected boolean := false;
 begin
+  -- استرداد جزئي: يُرفض، ولا يعكس العملات ولا يغيّر حالة الطلب.
+  begin
+    perform public.aani_qi_refund_payment(v_coin, 'evt-refund-partial', 'qi-refund-partial', 10000);
+  exception when others then
+    v_rejected := true;
+  end;
+  if not v_rejected then
+    raise exception 'الاسترداد الجزئي يجب أن يُرفض';
+  end if;
+  if (select status from public.aani_qi_purchase_orders where id = v_coin) <> 'paid' then
+    raise exception 'الاسترداد المرفوض لا يغيّر حالة الطلب';
+  end if;
+  if (select balance from public.user_wallets where user_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa') <> 500 then
+    raise exception 'الاسترداد المرفوض لا يعكس العملات';
+  end if;
+  if exists (select 1 from public.aani_qi_refunds) then
+    raise exception 'الاسترداد المرفوض لا يُسجَّل';
+  end if;
+
   v_result := public.aani_qi_refund_payment(v_coin, 'evt-refund-1', 'qi-refund-1', 25000);
   if (v_result ->> 'status') <> 'refunded' then
     raise exception 'حالة الطلب بعد الاسترداد غير صحيحة: %', v_result;

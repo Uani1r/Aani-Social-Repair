@@ -172,6 +172,19 @@ test('واجهات الشراء والتأكيد والحالة والسجل م�
   assert.equal(SCREEN_SOURCE.includes('crypto.randomUUID'), true);
 });
 
+test('إعادة المحاولة تستخدم مفتاح العملية نفسه ولا تُنشئ طلباً ثانياً', () => {
+  // المفتاح يُحفظ في مرجع ويُعاد استخدامه؛ لا يُولَّد داخل confirm لكل ضغطة.
+  assert.equal(SCREEN_SOURCE.includes('idempotencyKeyRef.current'), true);
+  assert.equal(SCREEN_SOURCE.includes('idempotencyKeyRef.current || newIdempotencyKey()'), true);
+  assert.equal(SCREEN_SOURCE.includes('إعادة محاولة الدفع'), true);
+  assert.equal(SCREEN_SOURCE.includes('فلا يُنشأ طلب ثانٍ'), true);
+
+  // 503 يستعيد الطلب الذي أُنشئ فعلاً ولا يعرضه كنجاح ولا يفقده.
+  assert.equal(SERVICE_SOURCE.includes('orderFromSummary(bodyRecord?.order'), true);
+  assert.equal(SERVICE_SOURCE.includes('orderFromSummary(payload.order'), true);
+  assert.equal(SCREEN_SOURCE.includes('title: result.order.title || summary.title'), true);
+});
+
 test('مدخل الإعدادات وسجل الفواتير والمسار موصولة بالشاشة', () => {
   assert.equal(PROFILE_SOURCE.includes('شراء العملات والإضافات'), true);
   assert.equal(PROFILE_SOURCE.includes('href="/settings/qi-purchases"'), true);
@@ -196,4 +209,7 @@ test('الترحيل: لا منح للعميل، ولا كتابة is_verified،
   assert.equal(MIGRATION_SOURCE.includes('insert into public.gifts'), false);
   assert.equal(MIGRATION_SOURCE.includes('alter table public.user_wallets'), false);
   assert.equal(MIGRATION_SOURCE.includes('insert into public.user_wallets'), true);
+  assert.equal(MIGRATION_SOURCE.includes("AANI_QI_REFUND_NOT_FULL"), true);
+  assert.equal(MIGRATION_SOURCE.includes("p_refund_amount_iqd <> v_order.price_iqd"), true);
+  assert.equal(MIGRATION_SOURCE.includes("AANI_QI_REFUND_AMOUNT_INVALID"), false);
 });
