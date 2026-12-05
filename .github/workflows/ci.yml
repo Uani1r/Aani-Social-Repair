@@ -278,6 +278,12 @@ jobs:
       - name: Unit tests @workspace/aani-social (founder financial inventory)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/core-accounts/treasury-inventory/tests/treasuryInventory.test.ts
 
+      # مدخل «تقرير الجرد المالي» أولاً في إعدادات الملف الشخصي: يظهر فقط
+      # لصاحب الإعدادات نفسه بدور المؤسس مع صلاحية خادمية core.founder.financial.read،
+      # ويفشل مغلقاً عند تعذر التحقق، ويفتح شاشة الجرد القائمة بلا شاشة جديدة.
+      - name: Unit tests @workspace/aani-social (profile financial inventory entry)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/pages/profileSettingsEntry.test.ts
+
       # إعدادات الحساب: تغيير البريد (قبل التأكيد لا يتغيّر شيء)، فرض MFA
       # بقرار aal2 وحالات الفشل، جلسات الحساب وإبطال الجلسات الأخرى، وتعطيل
       # الحساب وحذفه (لا نجاح قبل رد الخادم، ولا حذف لوسائط من العميل).

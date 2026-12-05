@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban, Briefcase, Cake, Camera, Check, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Flag, Lock, MapPin, MessageCircle, Play, ShieldCheck, X } from 'lucide-react';
+import { Ban, Briefcase, Cake, Camera, Check, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileChartColumn, Flag, Lock, MapPin, MessageCircle, Play, ShieldCheck, X } from 'lucide-react';
 import { Link, useLocation } from 'wouter';
 import { toast } from 'sonner';
 import FollowButton from '@/components/FollowButton';
@@ -33,6 +33,9 @@ import { uploadMedia } from '@/lib/storyUpload';
 import ProfileHighlightsManager, { ProfileHighlightViewer, type ProfileHighlight, type ProfileHighlightCollection, type ProfileHighlightCollectionSummary } from '@/components/ProfileHighlightsManager';
 import { cleanUsername, displayName, getPostCoverUrl, getPostDestination, normalizePostMetadata, type Post, type Profile } from '@/lib/types';
 import { fetchConditionalProfileFields, fetchMyPreferences, fetchProfileVerification, PUBLIC_PROFILE_COLUMNS, type PublicProfileRow } from '@/lib/profileFields';
+import { useCoreAccount } from '@/features/core-accounts/hooks/useCoreAccount';
+import { coreHasPermissionServer } from '@/features/core-accounts/services/rbac';
+import { FINANCIAL_INVENTORY_PERMISSION } from '@/features/core-accounts/treasury-inventory';
 // حالة التوثيق لا تأتي مع PUBLIC_PROFILE_COLUMNS: تُطبَّق هنا بعد الدمج،
 // وتبقى آخر قيمة معروفة إذا فشلت القراءة.
 import { applyLoadedVerification, mergeLoadedProfile } from '@/lib/profileLoad';
@@ -493,6 +496,35 @@ export default function ProfilePage({
   const adminPanel = useAdminPanel();
   // حالة المشاهدة من نفس مصدر شريط القصص (localStorage + حدثه) بلا حالة موازية.
   const seenStoryIds = useSeenStoryIds(currentUserId);
+
+  // مدخل «تقرير الجرد المالي»: لا يظهر إلا لصاحب الإعدادات نفسه بدور المؤسس
+  // مع صلاحية خادمية مؤكدة. عند تعذر التحقق أو فشله يبقى مخفياً (fail-closed)،
+  // ولا يُشتق أي دور أو صلاحية في الواجهة.
+  const coreAccount = useCoreAccount();
+  const [financialInventoryAllowed, setFinancialInventoryAllowed] = useState(false);
+  useEffect(() => {
+    if (!own || coreAccount.role !== 'founder') {
+      setFinancialInventoryAllowed(false);
+      return;
+    }
+    let active = true;
+    void coreHasPermissionServer(FINANCIAL_INVENTORY_PERMISSION)
+      .then(granted => {
+        if (active) setFinancialInventoryAllowed(granted === true);
+      })
+      .catch(() => {
+        if (active) setFinancialInventoryAllowed(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [own, coreAccount.role]);
+  const showFinancialInventoryEntry =
+    own
+    && !coreAccount.loading
+    && !coreAccount.error
+    && coreAccount.role === 'founder'
+    && financialInventoryAllowed;
 
   const [person, setPerson] = useState<Profile | null>(own ? profile : null);
   // آخر حالة توثيق معروفة: تبقى إذا فشلت قراءة لاحقة، فلا تُسقط الشارة
@@ -2749,6 +2781,20 @@ export default function ProfilePage({
             <div key={settingsScreen} className="profile-settings-list">
               {settingsScreen === 'home' ? (
                 <>
+                  {showFinancialInventoryEntry && (
+                    <Link
+                      href="/core/founder/financial-inventory"
+                      onClick={closeSettingsOverlay}
+                      className="profile-settings-row mb-2 flex w-full items-center justify-between gap-2 rounded-xl border border-[#262626] px-4 py-3 text-right text-sm font-bold shadow-sm transition hover:bg-[#E5E5E5]"
+                      style={{ backgroundColor: '#FFFFFF', color: '#000000' }}
+                    >
+                      <span className="flex items-center gap-2">
+                        <FileChartColumn size={18} aria-hidden="true" />
+                        <span>تقرير الجرد المالي</span>
+                      </span>
+                      <ChevronLeft size={18} aria-hidden="true" />
+                    </Link>
+                  )}
                   {own && adminPanel.canAccessPanel && (
                     <Link
                       href="/admin/panel"
