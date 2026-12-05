@@ -62,6 +62,15 @@ as $$
   select array[]::text[]
 $$;
 
+-- بديل مؤقت قبل الترحيل: يستبدله الترحيل بقائمة التفويض الفعلية.
+create or replace function public._aani_admin_delegable_permissions()
+returns text[]
+language sql
+immutable
+as $$
+  select array[]::text[]
+$$;
+
 create or replace function public._aani_admin_capability()
 returns text
 language sql
