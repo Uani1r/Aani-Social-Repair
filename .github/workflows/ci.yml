@@ -290,6 +290,12 @@ jobs:
       - name: Unit tests @workspace/aani-social (Qi purchases)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/qi-payments/tests/qiPurchases.test.ts
 
+      # بلاغات المشاكل: قسم مستقل، صلاحية admin.problem_reports.read جديدة
+      # مستقلة عن admin.reports.review، إرسال من التطبيق بلا mailto، وصورة
+      # اختيارية تحت الوصف، وحماية خادمية في الترحيل والخدمة.
+      - name: Unit tests @workspace/aani-social (problem reports)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/problemReports.test.ts
+
       # إعدادات الحساب: تغيير البريد (قبل التأكيد لا يتغيّر شيء)، فرض MFA
       # بقرار aal2 وحالات الفشل، جلسات الحساب وإبطال الجلسات الأخرى، وتعطيل
       # الحساب وحذفه (لا نجاح قبل رد الخادم، ولا حذف لوسائط من العميل).
@@ -3267,3 +3273,59 @@ jobs:
 
       - name: Assert the individual permissions are granted, revoked and audited
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_permission_management.test.sql
+
+
+
+  # بلاغات المشاكل على PostgreSQL مؤقتة: يُبنى مخطط مصغّر (profiles + بديل
+  # تحقق الصلاحية القائم + بلاغات المنشورات لقطة)، ويُطبَّق الترحيل مرتين، ثم
+  # يُشغَّل الاختبار: المستخدم يرسل بلاغه (بلا صورة ومع صورة)، ولا يقرأ بلاغ
+  # غيره، والإدارة بلا الصلاحية لا تقرأ ولو استدعت الـRPC، والسحب يمنع فوراً،
+  # وصلاحية بلاغات المنشورات لا تكفي، ولا مساس ببلاغات المنشورات. لا Supabase.
+  aani-problem-reports-sql:
+    name: Problem reports SQL and RLS
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_problem_reports_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_problem_reports_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_problem_reports_schema.sql
+
+      - name: Apply the problem reports migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280105000000_aani_problem_reports.sql
+
+      - name: Re-apply the problem reports migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280105000000_aani_problem_reports.sql
+
+      - name: Assert submit, RLS, admin permission and separation
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_problem_reports.test.sql

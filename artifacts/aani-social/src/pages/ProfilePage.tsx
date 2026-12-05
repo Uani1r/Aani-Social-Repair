@@ -587,6 +587,10 @@ export default function ProfilePage({
   const [showDeleteAccountConfirmation, setShowDeleteAccountConfirmation] = useState(false);
   const [deleteAccountConfirmation, setDeleteAccountConfirmation] = useState('');
   const [supportReport, setSupportReport] = useState('');
+  const [supportReportImage, setSupportReportImage] = useState<File | null>(null);
+  const [supportReportBusy, setSupportReportBusy] = useState(false);
+  const [supportReportSent, setSupportReportSent] = useState(false);
+  const [supportReportNotice, setSupportReportNotice] = useState<{ tone: 'ok' | 'error'; message: string } | null>(null);
   const [authEmail, setAuthEmail] = useState('');
   const [authPhone, setAuthPhone] = useState('');
   const [authProvider, setAuthProvider] = useState('');
@@ -1880,16 +1884,72 @@ export default function ProfilePage({
     }
   };
 
-  const openSupportEmailDraft = (event: FormEvent<HTMLFormElement>) => {
+  // إرسال بلاغ المشكلة إلى قاعدة البيانات من داخل التطبيق (بلا mailto).
+  // البلاغ مستقل عن بلاغات الحساب/المنشورات: يُحفظ وصفه وصورته الاختيارية،
+  // والتحقق من الوصف وحجم الصورة ونوعها هنا، والحماية النهائية خادمية.
+  const submitProblemReport = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const description = supportReport.trim();
-    if (!description) {
-      toast.error('اكتب وصفاً للمشكلة أولاً.');
+    if (supportReportBusy) return;
+    if (supportReportSent) {
+      setSupportReportNotice({ tone: 'error', message: 'أُرسل هذا البلاغ؛ غيّر الوصف لإرسال بلاغ جديد.' });
       return;
     }
-    const subject = encodeURIComponent('بلاغ عن مشكلة في تطبيق آني');
-    const body = encodeURIComponent(`مرحباً، أود الإبلاغ عن المشكلة التالية في تطبيق آني:\n\n${description}`);
-    window.location.href = `mailto:?subject=${subject}&body=${body}`;
+    const description = supportReport.trim();
+    if (description.length < 5) {
+      setSupportReportNotice({ tone: 'error', message: 'اكتب وصفاً للمشكلة (5 أحرف على الأقل).' });
+      return;
+    }
+    if (description.length > 2000) {
+      setSupportReportNotice({ tone: 'error', message: 'الوصف أطول من 2000 حرف.' });
+      return;
+    }
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (supportReportImage && !allowedTypes.includes(supportReportImage.type)) {
+      setSupportReportNotice({ tone: 'error', message: 'صيغة الصورة غير مدعومة (JPEG أو PNG أو WebP فقط).' });
+      return;
+    }
+    if (supportReportImage && supportReportImage.size > 5 * 1024 * 1024) {
+      setSupportReportNotice({ tone: 'error', message: 'حجم الصورة يتجاوز 5 ميغابايت.' });
+      return;
+    }
+    setSupportReportBusy(true);
+    setSupportReportNotice(null);
+    let imagePath: string | null = null;
+    try {
+      if (supportReportImage) {
+        if (!currentUserId) throw new Error('يلزم تسجيل الدخول لإرسال بلاغ.');
+        const extension = supportReportImage.type === 'image/png'
+          ? 'png'
+          : supportReportImage.type === 'image/webp'
+            ? 'webp'
+            : 'jpg';
+        imagePath = `${currentUserId}/${crypto.randomUUID()}.${extension}`;
+        const { error: uploadError } = await supabase.storage
+          .from('problem-reports')
+          .upload(imagePath, supportReportImage, {
+            upsert: false,
+            contentType: supportReportImage.type,
+          });
+        if (uploadError) throw new Error('تعذّر رفع الصورة؛ لم يُرسل البلاغ.');
+      }
+      const { data, error } = await supabase.rpc('aani_problem_report_submit', {
+        p_description: description,
+        p_image_path: imagePath,
+      });
+      const result = data as { ok?: unknown } | null;
+      if (error || !result || result.ok !== true) {
+        throw new Error('تعذّر إرسال البلاغ؛ أعد المحاولة.');
+      }
+      setSupportReportSent(true);
+      setSupportReportNotice({ tone: 'ok', message: 'أُرسل البلاغ، وحالته الآن: جديد.' });
+    } catch (error) {
+      setSupportReportNotice({
+        tone: 'error',
+        message: error instanceof Error ? error.message : 'تعذّر إرسال البلاغ.',
+      });
+    } finally {
+      setSupportReportBusy(false);
+    }
   };
 
   const setImagePreview = (kind: ProfileImageKind, url: string | null) => {
@@ -2900,7 +2960,7 @@ export default function ProfilePage({
               ) : settingsScreen === 'support' ? (
                 <div className="profile-settings-support-screen">
                   <p className="profile-settings-note">نحن هنا لمساعدتك. اختر الإبلاغ عن مشكلة أو تصفح الإجابات السريعة.</p>
-                  <button type="button" className="profile-settings-row profile-settings-link profile-settings-support-row" onClick={() => { setSupportReport(''); navigateToSettingsScreen('report'); }}>
+                  <button type="button" className="profile-settings-row profile-settings-link profile-settings-support-row" onClick={() => { setSupportReport(''); setSupportReportImage(null); setSupportReportSent(false); setSupportReportNotice(null); navigateToSettingsScreen('report'); }}>
                     <span className="profile-settings-copy"><span className="profile-settings-label">الإبلاغ عن مشكلة</span><span className="profile-settings-description">أخبرنا بما حدث لنساعدك في حل المشكلة.</span></span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
@@ -2911,13 +2971,45 @@ export default function ProfilePage({
                 </div>
               ) : settingsScreen === 'report' ? (
                 <div className="profile-settings-support-screen">
-                  <p className="profile-settings-note">صف المشكلة والخطوات التي أدت إليها، وسنجهز رسالة يمكنك إرسالها إلى فريق الدعم.</p>
-                  <form onSubmit={openSupportEmailDraft} className="profile-settings-field">
+                  {supportReportNotice ? (
+                    <p className={supportReportNotice.tone === 'ok' ? 'profile-settings-success' : 'profile-settings-error'} role={supportReportNotice.tone === 'ok' ? 'status' : 'alert'}>{supportReportNotice.message}</p>
+                  ) : null}
+                  <form onSubmit={submitProblemReport} className="profile-settings-field">
                     <label htmlFor="support-report-description">وصف المشكلة</label>
-                    <textarea id="support-report-description" required value={supportReport} onChange={event => setSupportReport(event.target.value)} rows={6} maxLength={2000} placeholder="اكتب تفاصيل المشكلة هنا..." />
-                    <button className="profile-settings-action" type="submit" disabled={!supportReport.trim()}>فتح البريد لإرسال البلاغ</button>
+                    <textarea
+                      id="support-report-description"
+                      required
+                      value={supportReport}
+                      onChange={event => {
+                        setSupportReport(event.target.value);
+                        setSupportReportSent(false);
+                        setSupportReportNotice(null);
+                      }}
+                      rows={6}
+                      maxLength={2000}
+                      placeholder="اكتب تفاصيل المشكلة هنا..."
+                      disabled={supportReportBusy}
+                    />
+                    <label htmlFor="support-report-image">صورة المشكلة (اختياري)</label>
+                    <input
+                      id="support-report-image"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={event => {
+                        setSupportReportImage(event.target.files?.[0] ?? null);
+                        setSupportReportSent(false);
+                        setSupportReportNotice(null);
+                      }}
+                      disabled={supportReportBusy}
+                    />
+                    <button
+                      className="profile-settings-action"
+                      type="submit"
+                      disabled={supportReportBusy || supportReport.trim().length < 5 || supportReportSent}
+                    >
+                      {supportReportBusy ? 'جارٍ الإرسال...' : 'إرسال'}
+                    </button>
                   </form>
-                  <p className="profile-settings-note">يفتح هذا الإجراء تطبيق البريد برسالة جاهزة. أضف عنوان فريق الدعم الرسمي قبل الإرسال.</p>
                 </div>
               ) : settingsScreen === 'faq' ? (
                 <div className="profile-settings-support-screen space-y-3">

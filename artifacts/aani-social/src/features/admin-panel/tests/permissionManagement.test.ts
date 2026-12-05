@@ -90,8 +90,8 @@ function actor(overrides: Partial<AdminActor>): AdminActor {
 // ——— 1) القائمة تغطي كل أقسام النظام، وكل صلاحية في قسم واحد فقط ———
 
 test('أقسام الصلاحيات تغطي الكتالوج كاملاً بلا تكرار ولا صلاحية مخفية', () => {
-  assert.equal(ROLE_PERMISSION_GROUPS.length, 8);
-  assert.equal(PERMISSION_SECTIONS.length, 10);
+  assert.equal(ROLE_PERMISSION_GROUPS.length, 9);
+  assert.equal(PERMISSION_SECTIONS.length, 11);
   assert.deepEqual(
     PERMISSION_SECTIONS.map((section) => section.id),
     [
@@ -100,6 +100,7 @@ test('أقسام الصلاحيات تغطي الكتالوج كاملاً بل�
       'content',
       'promotion',
       'reports',
+      'problem-reports',
       'messages',
       'audit',
       'diagnostics',

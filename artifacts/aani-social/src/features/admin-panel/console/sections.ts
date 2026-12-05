@@ -1,9 +1,9 @@
 /**
- * ترتيب أقسام لوحة الإدارة الثمانية (مصدر واحد للترتيب والتسميات).
+ * ترتيب أقسام لوحة الإدارة التسعة (مصدر واحد للترتيب والتسميات).
  *
- * الترتيب مُلزَم كما في المرجع: الحسابات والمستخدمون، الطعن، المحتوى والتوصية
- * والترويج، البلاغات، مراجعة الرسائل، الأدوار والصلاحيات، سجلات التدقيق، فحص
- * النظام والإشعارات. لا تُضاف أقسام رئيسية أخرى.
+ * الترتيب: الحسابات والمستخدمون، الطعن، المحتوى والتوصية والترويج، البلاغات،
+ * مراجعة الرسائل، الأدوار والصلاحيات، سجلات التدقيق، فحص النظام والإشعارات،
+ * ثم بلاغات المشاكل (قسم مستقل خاص بها وحدها، منفصل عن بلاغات المنشورات).
  */
 
 import type { AdminPermissionKey } from '../types';
@@ -16,11 +16,12 @@ export type ConsoleSectionId =
   | 'messages'
   | 'roles'
   | 'audit'
-  | 'diagnostics';
+  | 'diagnostics'
+  | 'problem-reports';
 
 export interface ConsoleSectionDef {
   id: ConsoleSectionId;
-  /** الموضع 1..8 — الترتيب الحرفي في القائمة العمودية. */
+  /** الموضع 1..9 — الترتيب الحرفي في القائمة العمودية. */
   order: number;
   label: string;
   /** الصلاحية الحقيقية التي تُشتق منها حماية القسم خادمياً. */
@@ -36,6 +37,7 @@ export const CONSOLE_SECTIONS: ReadonlyArray<ConsoleSectionDef> = Object.freeze(
   { id: 'roles', order: 6, label: 'الأدوار والصلاحيات', permission: 'admin.roles.delegate' },
   { id: 'audit', order: 7, label: 'سجلات التدقيق', permission: 'admin.audit.read' },
   { id: 'diagnostics', order: 8, label: 'فحص النظام والإشعارات', permission: 'admin.system.diagnostics' },
+  { id: 'problem-reports', order: 9, label: 'بلاغات المشاكل', permission: 'admin.problem_reports.read' },
 ]);
 
 export const CONSOLE_SECTION_BY_ID: ReadonlyMap<ConsoleSectionId, ConsoleSectionDef> = new Map(

@@ -373,6 +373,12 @@ export const ROLE_PERMISSION_GROUPS: ReadonlyArray<ConsolePermissionGroup> = Obj
     permissions: ['admin.reports.review'],
   },
   {
+    id: 'problem-reports',
+    label: 'بلاغات المشاكل',
+    description: 'الاطلاع على بلاغات المشاكل والأعطال التي يرسلها المستخدمون وصورها.',
+    permissions: ['admin.problem_reports.read'],
+  },
+  {
     id: 'messages',
     label: 'مراجعة الرسائل',
     description: 'مراجعة بلاغات الرسائل: بلاغ حقيقي وسبب مسجّل وسياق 25 رسالة فقط.',
