@@ -22,6 +22,7 @@ import LegalPage, { readLegalDocumentFromPath } from '@/pages/legal';
 import PostDetailPage from '@/pages/PostDetailPage';
 import ProfilePage from '@/pages/ProfilePage';
 import AccountSettingsPage from '@/pages/AccountSettingsPage';
+import QiPurchasesPage from '@/pages/QiPurchasesPage';
 import ReelsPage from '@/pages/ReelsPage';
 import SearchPage from '@/pages/SearchPage';
 import AdminSandbox from '@/pages/AdminSandbox';
@@ -450,6 +451,7 @@ function App() {
               <Route path="/core/admin"><AdminDashboard key={user.id} /></Route>
               <Route path="/core/official"><OfficialComposer key={user.id} /></Route>
               <Route path="/settings/account"><AccountSettingsPage /></Route>
+              <Route path="/settings/qi-purchases"><QiPurchasesPage /></Route>
               <Route path="/profile">
                 {() => (
                   <ProfilePage

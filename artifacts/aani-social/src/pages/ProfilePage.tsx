@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban, Briefcase, Cake, Camera, Check, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, FileChartColumn, Flag, Lock, MapPin, MessageCircle, Play, ShieldCheck, X } from 'lucide-react';
+import { Ban, Briefcase, Cake, Camera, Check, ChevronLeft, ChevronRight, Copy, CreditCard, Eye, EyeOff, FileChartColumn, Flag, Lock, MapPin, MessageCircle, Play, ShieldCheck, X } from 'lucide-react';
 import { Link, useLocation } from 'wouter';
 import { toast } from 'sonner';
 import FollowButton from '@/components/FollowButton';
@@ -36,6 +36,7 @@ import { fetchConditionalProfileFields, fetchMyPreferences, fetchProfileVerifica
 import { useCoreAccount } from '@/features/core-accounts/hooks/useCoreAccount';
 import { coreHasPermissionServer } from '@/features/core-accounts/services/rbac';
 import { FINANCIAL_INVENTORY_PERMISSION } from '@/features/core-accounts/treasury-inventory';
+import QiPurchasesScreen from '@/features/qi-payments/components/QiPurchasesScreen';
 // حالة التوثيق لا تأتي مع PUBLIC_PROFILE_COLUMNS: تُطبَّق هنا بعد الدمج،
 // وتبقى آخر قيمة معروفة إذا فشلت القراءة.
 import { applyLoadedVerification, mergeLoadedProfile } from '@/lib/profileLoad';
@@ -2822,6 +2823,20 @@ export default function ProfilePage({
                     <span>خصوصية الحساب</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
+                  {own && (
+                    <Link
+                      href="/settings/qi-purchases"
+                      onClick={closeSettingsOverlay}
+                      className="profile-settings-row mb-2 flex w-full items-center justify-between gap-2 rounded-xl border border-[#262626] px-4 py-3 text-right text-sm font-bold shadow-sm transition hover:bg-[#E5E5E5]"
+                      style={{ backgroundColor: '#FFFFFF', color: '#000000' }}
+                    >
+                      <span className="flex items-center gap-2">
+                        <CreditCard size={18} aria-hidden="true" />
+                        <span>شراء العملات والإضافات</span>
+                      </span>
+                      <ChevronLeft size={18} aria-hidden="true" />
+                    </Link>
+                  )}
                   <p className="profile-settings-subscriptions-heading -mx-5 px-5 pt-4 pb-1 text-xs font-semibold text-neutral-500">الاشتراكات</p>
                   <button type="button" className="profile-settings-row profile-settings-link profile-settings-subscription-link" onClick={() => navigateToSettingsScreen('subscriptions')}>
                     <span className="flex items-center gap-2">
@@ -3112,9 +3127,7 @@ export default function ProfilePage({
                 </div>
               ) : settingsScreen === 'billing' ? (
                 <div className="profile-settings-subscription-screen">
-                  <div className="profile-settings-subscription-empty">
-                    <EmptyState className="py-6" />
-                  </div>
+                  <QiPurchasesScreen mode="history" embedded />
                 </div>
               ) : settingsScreen === 'archive' ? (
                 <ProfileStoryArchiveView
