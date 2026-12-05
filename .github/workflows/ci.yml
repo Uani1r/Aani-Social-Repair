@@ -284,6 +284,12 @@ jobs:
       - name: Unit tests @workspace/aani-social (profile financial inventory entry)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/pages/profileSettingsEntry.test.ts
 
+      # مشتريات آني عبر Qi: بطاقة Qi Mastercard وحدها، ولا أسعار في العميل،
+      # ولا منح عملات قبل تأكيد خادمي، والتوثيق بالدفع المباشر بلا خصم عملات
+      # ولا شارة توثيق، ومدخل الإعدادات وسجل الفواتير موصولان بالشاشة.
+      - name: Unit tests @workspace/aani-social (Qi purchases)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/qi-payments/tests/qiPurchases.test.ts
+
       # إعدادات الحساب: تغيير البريد (قبل التأكيد لا يتغيّر شيء)، فرض MFA
       # بقرار aal2 وحالات الفشل، جلسات الحساب وإبطال الجلسات الأخرى، وتعطيل
       # الحساب وحذفه (لا نجاح قبل رد الخادم، ولا حذف لوسائط من العميل).
@@ -298,6 +304,66 @@ jobs:
 
       - name: Unit tests @workspace/aani-social (account lifecycle)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/accountLifecycle.test.ts
+
+  # مشتريات Qi على قاعدة PostgreSQL مؤقتة: يُبنى مخطط مصغّر (profiles +
+  # user_wallets + gift_transactions + sandbox.top_ups)، ويُطبَّق الترحيل
+  # مرتين، ثم يُشغَّل الاختبار: لا أسعار مبذورة، ولا كتابة للعميل، ولا منح
+  # قبل التأكيد الخادمي، ورفض المبلغ/المستخدم المختلف، ومنع التكرار، وإعادة
+  # المحاولة بنفس الطلب، والاسترداد الكامل ورفض الجزئي، وشراء التوثيق بلا
+  # خصم عملات وبلا شارة، وعزل Sandbox. لا Supabase حقيقي ولا شبكة.
+  #
+  # موضوع هنا بعد أول وظيفة كي يبدأ باكراً قبل عشرات الوظائف: التشغيل يُلغى
+  # عند كل دفع جديد (concurrency)، ووظيفة في آخر الملف تبقى في الطابور ولا
+  # تظهر على الالتزام السابق. وضعه في الأعلى يجعله ظاهراً على كل التزام.
+  aani-qi-purchases-sql:
+    name: Qi purchases SQL and RLS
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_qi_purchases_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_qi_purchases_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_qi_purchases_schema.sql
+
+      - name: Apply the Qi purchases migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280103000000_aani_qi_purchases.sql
+
+      - name: Re-apply the Qi purchases migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280103000000_aani_qi_purchases.sql
+
+      - name: Assert the contract, grants, crediting rules and isolation
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_qi_purchases.test.sql
+
 
   # Applies the messages reply-compat migration to a throwaway PostgreSQL and
   # runs the reply compatibility SQL test against it. The harness builds only
@@ -1165,6 +1231,35 @@ jobs:
       - name: Deno tests (access gate, private storage, no content)
         working-directory: artifacts/aani-social/supabase/functions
         run: deno test tests/financial-inventory-edge.test.ts
+
+
+  # طبقة مشتريات Qi: فحص الأنواع وتشغيل الاختبارات الفعلية. لا شبكة ولا
+  # أسرار: fetch مُحقون، والإعدادات غائبة. يثبت الاختبار: لا منح عند إنشاء
+  # الطلب ولا عند الفشل ولا بمرجع مزيف ولا قبل تأكيد الخادم ولا مرتين عند
+  # تكرار الإشعار؛ ورفض المبلغ المختلف وطلب مستخدم آخر؛ واستحقاق واحد؛
+  # وعدم خصم عملات للتوثيق؛ وعدم منح شارة التوثيق؛ وبقاء Sandbox والهدايا
+  # بعيداً؛ وبطاقة Qi Mastercard وسيلة الدفع الوحيدة.
+  qi-purchases-edge:
+    name: Qi purchases Edge Functions (Deno)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Deno 2
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Deno check (qi-payments)
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno check qi-payments/index.ts qi-payment-webhook/index.ts
+
+      - name: Deno tests (denial, dedupe, verification purchase, no Qi protocol)
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno test --allow-read tests/qi-purchases-edge.test.ts
 
 
   # Verifies the conversation-settings privacy fix on a throwaway PostgreSQL.
