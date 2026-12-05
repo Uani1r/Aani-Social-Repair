@@ -92,7 +92,7 @@ test('نموذج الإبلاغ يرسل من داخل التطبيق بلا mai
     PROFILE_SOURCE.indexOf("settingsScreen === 'report'"),
     PROFILE_SOURCE.indexOf("settingsScreen === 'faq'"),
   );
-  assert.equal((form.match(/>إرسال</g) ?? []).length, 1, 'زر إرسال واحد فقط');
+  assert.equal((form.match(/'إرسال'/g) ?? []).length, 1, 'زر إرسال واحد فقط');
   const textarea = form.indexOf('support-report-description');
   const image = form.indexOf('support-report-image');
   assert.ok(textarea >= 0 && image > textarea, 'اختيار الصورة يجب أن يكون أسفل الوصف');

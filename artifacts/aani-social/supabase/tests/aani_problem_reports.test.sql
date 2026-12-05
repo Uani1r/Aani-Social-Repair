@@ -64,6 +64,10 @@ end;
 $$;
 
 -- مستخدم A يرسل بلاغه: بلا صورة، ثم مع صورة في مجلده.
+insert into auth.users (id) values
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'),
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+
 insert into public.profiles (id, full_name, username) values
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'المستخدم أ', 'user_a'),
   ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'المستخدم ب', 'user_b');
