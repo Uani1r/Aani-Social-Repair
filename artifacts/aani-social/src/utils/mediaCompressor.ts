@@ -33,6 +33,7 @@ export type MediaPreset =
   | 'cover'
   | 'feedImage'
   | 'appealImage'
+  | 'problemReportImage'
   | 'highlightCover'
   | 'storyImage'
   | 'chatImage'
@@ -46,6 +47,8 @@ export const IMAGE_PRESETS = new Set<MediaPreset>([
   'cover',
   'feedImage',
   'appealImage',
+  // صورة بلاغ المشكلة: 1600px وهدف ≤1.5MB (حاوية problem-reports: 5MB)
+  'problemReportImage',
   'highlightCover',
   'storyImage',
   'chatImage',
@@ -56,6 +59,7 @@ export type ImagePreset =
   | 'cover'
   | 'feedImage'
   | 'appealImage'
+  | 'problemReportImage'
   | 'highlightCover'
   | 'storyImage'
   | 'chatImage';
@@ -571,6 +575,9 @@ const IMAGE_TARGETS: Record<ImagePreset, {
   feedImage: { maxSide: 1440, targetBytes: 300 * 1024, startQuality: 0.82, minQuality: 0.6 },
   // صور الطعون: 1920px للضلع الأطول بجودة ~82% (WebP حيث يدعمه المتصفح)
   appealImage: { maxSide: 1920, targetBytes: 400 * 1024, startQuality: 0.82, minQuality: 0.6 },
+  // صورة بلاغ المشكلة: أقصى ضلع 1600px وهدف ≤1.5MB داخل حد الحاوية (5MB)،
+  // والشفافية محفوظة (WebP يدعمها، وPNG بديل عند غياب الترميز).
+  problemReportImage: { maxSide: 1600, targetBytes: 1.5 * 1024 * 1024, startQuality: 0.85, minQuality: 0.6 },
   // صور الرسائل والتعليقات والملصقات: 1280px للضلع الأطول (الشفافية محفوظة عبر WebP/PNG)
   // جودة مستهدفة 75-80% — لا ننزلق تحت 75% حفاظاً على الوضوح
   chatImage: { maxSide: 1280, targetBytes: 250 * 1024, startQuality: 0.80, minQuality: 0.75 },
