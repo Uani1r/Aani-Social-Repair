@@ -274,10 +274,11 @@ begin
   end if;
 
   insert into public.aani_qi_purchase_orders (
-    user_id, kind, item_code, title_ar, coin_amount, price_iqd, service_code
+    user_id, kind, item_code, title_ar, coin_amount, price_iqd, service_code,
+    idempotency_key
   ) values (
     v_user_id, v_item.kind, v_item.code, v_item.title_ar, v_item.coin_amount,
-    v_item.price_iqd, v_item.service_code
+    v_item.price_iqd, v_item.service_code, p_idempotency_key
   )
   returning * into v_order;
 

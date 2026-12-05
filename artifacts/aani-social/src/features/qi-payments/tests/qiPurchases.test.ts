@@ -75,13 +75,29 @@ test('الكتالوج يُقرأ من المصدر المعتمد ولا يُخ
   assert.equal(formatIqd(0), '—');
 });
 
-test('حالة الطلب والاسترداد معروضة بأمانة ولا نجاح من العميل', () => {
-  assert.equal(parseOrder({ ...order(), id: 'not-a-uuid' }), null);
-  assert.equal(parseOrder({ ...order(), status: 'paid_locally' }), null);
-  assert.equal(parseOrder({ ...order(), price_iqd: 0 }), null);
-  assert.equal(parseOrder({ ...order(), kind: 'service', coin_amount: 5, service_code: null }), null);
+/** صف قاعدة كما تقرأه الشاشة (snake_case)، لا شكل النموذج بعد التحليل. */
+function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: '11111111-1111-4111-8111-111111111111',
+    kind: 'coin_pack',
+    title_ar: 'باقة',
+    coin_amount: 500,
+    price_iqd: 25000,
+    status: 'pending',
+    service_code: null,
+    created_at: '2028-01-01T00:00:00.000Z',
+    paid_at: null,
+    ...overrides,
+  };
+}
 
-  const paid = parseOrder({ ...order(), status: 'paid' });
+test('حالة الطلب والاسترداد معروضة بأمانة ولا نجاح من العميل', () => {
+  assert.equal(parseOrder({ ...row(), id: 'not-a-uuid' }), null);
+  assert.equal(parseOrder({ ...row(), status: 'paid_locally' }), null);
+  assert.equal(parseOrder({ ...row(), price_iqd: 0 }), null);
+  assert.equal(parseOrder({ ...row(), kind: 'service', coin_amount: 5, service_code: null }), null);
+
+  const paid = parseOrder({ ...row(), status: 'paid' });
   assert.ok(paid);
   assert.equal(paid?.status, 'paid');
   assert.equal(parseOrderRows([{ bogus: true }]).length, 0);
