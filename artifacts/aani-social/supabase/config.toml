@@ -46,3 +46,14 @@ verify_jwt = false
 # push-outbox. الإعداد هنا لم يُغيَّر كي لا يتغيّر نشر قديم قائم.
 [functions.send-push-notification]
 verify_jwt = false
+
+# مشتريات Qi: التحقق من JWT على البوابة إلزامي، ثم تتحقق الدالة من الجلسة
+# نفسها قبل إنشاء أي طلب. لا دفع ولا منح من هنا: التأكيد الخادمي وحده يمنح.
+[functions.qi-payments]
+verify_jwt = true
+
+# إشعار الدفع من Qi: نداء خارجي بلا جلسة Supabase، فلا JWT على البوابة.
+# التحقق من الإشعار داخل الدالة نفسها، وهي ترفض كل إشعار حتى وثائق المزوّد،
+# فلا تُمنح عملات من هذا المسار قبل اعتماد توقيع رسمي.
+[functions.qi-payment-webhook]
+verify_jwt = false
