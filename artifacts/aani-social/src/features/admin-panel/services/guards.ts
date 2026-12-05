@@ -15,10 +15,19 @@ import {
   type AdminRole,
 } from '../permissions/catalog';
 
-/** هل يُسمح للشخص بدخول لوحة الإدارة المجتمعية؟ (الحسابات الإدارية فقط). */
+/**
+ * هل يُسمح للشخص بدخول لوحة الإدارة المجتمعية؟
+ *
+ * الحساب الإداري المعتمد يدخلها، وكذلك الحساب المسجّل الذي مُنح صلاحية إدارية
+ * فعّالة واحدة على الأقل (`panelAccess` من الخادم). المالي والرسمي لا يدخلانها
+ * أبداً (الخادم يعيد panelAccess=false لهما)، ولا تُشتق صلاحية من الواجهة.
+ */
 export function canAccessAdminPanel(actor: AdminActor | null): boolean {
   if (!actor || !actor.authenticated) return false;
-  return adminCanAccessPanel(actor.capability);
+  // النطاقان المالي والرسمي لا يدخلان اللوحة أبداً، ولو أرسل الخادم غير ذلك.
+  if (actor.capability === 'financial' || actor.capability === 'official') return false;
+  if (adminCanAccessPanel(actor.capability)) return true;
+  return actor.panelAccess === true;
 }
 
 /** هل يُسمح للشخص بالدخول إلى القسم المالي؟ (الحساب المالي فقط). */

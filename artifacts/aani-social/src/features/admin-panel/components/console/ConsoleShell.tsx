@@ -250,8 +250,10 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
 
         {panel.actor ? (
           <ResultLine>
-            جلستك الحالية: حساب إداري معتمد — {new Intl.NumberFormat('ar').format(panel.actor.permissions.length)}{' '}
-            صلاحية فعلية.
+            {panel.actor.capability === 'admin'
+              ? 'جلستك الحالية: حساب إداري معتمد'
+              : 'جلستك الحالية: حساب مُنح صلاحيات إدارية فردية'}{' '}
+            — {new Intl.NumberFormat('ar').format(panel.actor.permissions.length)} صلاحية فعلية.
           </ResultLine>
         ) : null}
 

@@ -129,8 +129,30 @@ src/features/admin-panel/
 | دولة الحساب | لا يوجد حقل دولة في `profiles`. |
 | عناوين IP | لا تُجمع من المتصفح ولا يوجد جدول سجلات اتصال. |
 | الحذف النهائي | لا توجد سياسة احتفاظ/حذف معتمدة؛ الزر معطّل ويشرح السبب، ولا يُستدعى الحذف بنقرة. |
-| حفظ الصلاحيات (التفويض) | `aani_admin_grant_permission` / `aani_admin_revoke_permission` تعيدان `ok=false`؛ تُعرض رسالة الرفض من الخادم. |
 | مراجعة الرسائل | بلاغ رسالة حقيقي فقط: لا قائمة محادثات ولا بحث يفتح رسائل، والفتح بسبب إلزامي وتسجيل وصول قبل المحتوى، وسياق 25 رسالة كحد أقصى من المحادثة نفسها (20271227000000). الطعن وحده لا يفتح رسائل، ونسخة `message_content` تُحذف بعد ساعة كاملة من الحسم فقط (جدولة كل 10 دقائق). |
+
+## الأدوار والصلاحيات: إدارة الصلاحيات الفردية (20280102000000)
+
+- **البحث**: `aani_admin_search_permission_accounts` يبحث في **كل الحسابات
+  المسجّلة** (اسم المستخدم + الاسم الكامل + بريد `auth.users`) لا في الحسابات
+  الإدارية وحدها، ويعيد لكل صف الصورة والاسم واسم المستخدم والنطاق والصلاحيات
+  الفعلية، و`protected` للحسابات الثلاثة المعتمدة.
+- **المنح/السحب**: `aani_admin_grant_permission` / `aani_admin_revoke_permission`
+  مفعّلان خادمياً: صف واحد في `aani_admin_permissions` لكل صلاحية، والصلاحية
+  الفعلية = الافتراضية (دون المسحوبة) + الممنوحة غير المنتهية. السحب يمسّ صفّ
+  الصلاحية المطلوبة وحده، فلا تتغيّر بقية الصلاحيات.
+- **الحدود المفروضة خادمياً**: لا تُمنح `financial.*` ولا `core.official.*` ولا
+  `admin.roles.delegate`؛ لا منح للذات ولا لحساب معتمد محمي؛ لا منح لما لا يملكه
+  المفوّض (لا تصعيد)؛ والمنح لحساب إداري يملك `admin.roles.delegate` وحده.
+- **الفصل محفوظ**: `financial` و`official` نطاقان افتراضيان فقط، ولا يقبلان صف
+  تفويض حتى لو كُتب يدوياً؛ ولا يدخلان لوحة الإدارة (`panelAccess=false`).
+- **سجل التدقيق**: كل منح/سحب يُكتب في `aani_admin_audit_log` داخل المعاملة
+  نفسها (`grant_permission` / `revoke_permission`، الفاعل، الهدف، الصلاحية،
+  السبب، النتيجة)، وفشل الكتابة يُرجع التغيير كله.
+- **الواجهة**: قسم الأدوار يعرض «الحسابات الإدارية» مع حقل بحث بجانبه، وثلاثية
+  نقاط لكل حساب تفتح **كل أقسام الصلاحيات في النظام** (ثمانية مجتمعية + الخزينة
+  المحمي للتوضيح)، ومربع اختيار مستقل لكل صلاحية، و«حفظ الصلاحيات» يرسل الفروق
+  ثم يعيد قراءة حالة الخادم. الحماية خادمية، والواجهة تعرض ما يُعاد لها فقط.
 
 ## الأمان
 
@@ -156,6 +178,7 @@ src/features/admin-panel/
 - `supabase/migrations/20271201000001_aani_admin_panel_actions.sql` (قائم)
 - `supabase/migrations/20271201000003_aani_admin_unify_rbac.sql` (قائم)
 - `supabase/migrations/20271201000004_aani_admin_suspension_enforcement.sql` (قائم)
+- `supabase/migrations/20280102000000_aani_admin_permission_management.sql` (جديد — للمراجعة فقط)
 - `supabase/migrations/20261129155915_aani_admin_console.sql` (**مطبَّق على الإنتاج**)
 
 > `20261129155915` مطبَّق فعلاً على مشروع Supabase الإنتاجي بهذا الإصدار نفسه.
@@ -172,7 +195,8 @@ pnpm --filter @workspace/aani-social exec tsx --test \
   ./src/features/admin-panel/tests/client.test.ts \
   ./src/features/admin-panel/tests/suspensionGate.test.ts \
   ./src/features/admin-panel/tests/mySuspension.test.ts \
-  ./src/features/admin-panel/tests/console.test.ts
+  ./src/features/admin-panel/tests/console.test.ts \
+  ./src/features/admin-panel/tests/permissionManagement.test.ts
 ```
 
 اختبار SQL/RLS: `supabase/tests/aani_admin_console.test.sql` مع
@@ -181,3 +205,10 @@ pnpm --filter @workspace/aani-social exec tsx --test \
 حماية الحسابات الأساسية، التعطيل/إعادة التفعيل، محادثة الطعن والقرار، سجل
 الترويج، حسم البلاغ، رفض مراجعة الرسائل، رفض التفويض (مالي/ذات)، سجل التدقيق،
 فحص النظام، ومنع المالي/الرسمي/العادي من كل دالة جديدة.
+
+اختبار إدارة الصلاحيات الفردية: `supabase/tests/aani_admin_permission_management.test.sql`
+مع `supabase/tests/harness/aani_admin_permission_management_schema.sql` (وظيفة
+`admin-permission-management-sql`). يغطي: البحث في كل الحسابات المسجّلة، منح
+صلاحية فردية صارت فعّالة، استقلال الصلاحيات عند السحب، رفض المالية والرسمية
+وإدارة الأدوار ومنح الذات والحسابات المحمية، رفض من لا يملك الصلاحية (42501)،
+سجل تدقيق لكل تغيير، وفصل النطاقين المالي والرسمي محفوظ.

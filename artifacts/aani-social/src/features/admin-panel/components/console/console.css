@@ -1225,3 +1225,87 @@
   max-width: none;
   margin: auto;
 }
+
+
+/* ——— إدارة الصلاحيات الفردية ——— */
+
+/* رأس القسم: العنوان وحقل البحث بجانبه. */
+.aani-console-section-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.aani-console-section-head__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.aani-console-section-head .aani-console-search {
+  flex: 1;
+  min-width: 0;
+}
+
+/* صفّ الحساب: زرّ فتح الصلاحيات + زرّ القائمة الثلاثية النقاط بجانبه. */
+.aani-console-row__open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.aani-console-row__open .aani-console-row__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.aani-console-row__menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  border-radius: 10px;
+  border: 1px solid var(--aani-admin-border-strong);
+  background: var(--aani-admin-raised);
+  color: var(--aani-admin-text);
+  cursor: pointer;
+}
+
+.aani-console-row__menu:focus-visible {
+  outline: 2px solid var(--aani-admin-text);
+  outline-offset: 2px;
+}
+
+/* عدّاد صلاحيات القسم الممنوحة من أصل صلاحياته. */
+.aani-console-permission__count {
+  font-size: 12px;
+  color: var(--aani-admin-faint);
+  line-height: 1.5;
+}
+
+/* مربع اختيار صلاحية واحدة: مستقل تماماً عن البقية. */
+.aani-console-checkbox {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: #ffffff;
+  cursor: pointer;
+}
+
+.aani-console-checkbox:disabled {
+  cursor: default;
+  opacity: 0.5;
+}

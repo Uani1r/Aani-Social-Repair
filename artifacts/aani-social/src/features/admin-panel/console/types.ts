@@ -416,7 +416,32 @@ export interface AdminSystemHealth {
   checkedAt: string;
   messageReviewEnabled: false;
   finalDeleteEnabled: false;
-  delegationEnabled: false;
+  /** التفويض الفردي مفعّل خادمياً منذ 20280102000000. */
+  delegationEnabled: boolean;
+}
+
+/**
+ * صفّ حساب مسجّل في قسم الأدوار والصلاحيات (بحث خادمي في كل الحسابات).
+ *
+ * `permissions` هي الصلاحيات الفعلية كما يحسبها الخادم (الافتراضية + الممنوحة
+ * فعّالةً)؛ لا تُشتق في الواجهة ولا تُخترع.
+ */
+export interface AdminPermissionAccount {
+  userId: string;
+  username: string | null;
+  fullName: string | null;
+  avatarUrl: string | null;
+  capability: 'admin' | 'financial' | 'official' | 'none';
+  /** الحسابات الثلاثة المعتمدة: نطاقها ثابت ولا تُعدَّل صلاحياتها من اللوحة. */
+  protected: boolean;
+  permissions: string[];
+}
+
+export interface AdminPermissionAccountPage {
+  total: number;
+  limit: number;
+  offset: number;
+  rows: AdminPermissionAccount[];
 }
 
 export interface AdminConsoleAccount {
