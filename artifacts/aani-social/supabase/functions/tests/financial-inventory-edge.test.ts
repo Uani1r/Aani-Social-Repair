@@ -116,6 +116,17 @@ Deno.test("يرفض غير المسجّل بلا أي نداء للخادم", as
   assertEquals(calls.length, 0);
 });
 
+Deno.test("غياب Bearer يعيد 401 حتى مع غياب إعداد البيئة وبلا أي نداء خارجي", async () => {
+  const { handle, calls } = handler({ env: () => undefined });
+  const response = await handle(new Request("https://functions.local/financial-inventory", {
+    method: "GET",
+    headers: { origin: "https://aani.app" },
+  }));
+  assertEquals(response.status, 401);
+  assertEquals(((await response.json()) as { error: string }).error, INVENTORY_UNAUTHORIZED_MESSAGE);
+  assertEquals(calls.length, 0);
+});
+
 Deno.test("يرفض كل دور غير founder قبل أي قراءة مخزن", async () => {
   for (const role of ["admin", "official", "user", "founder "]) {
     const { handle, calls } = handler({ roleBody: role });
@@ -193,7 +204,7 @@ Deno.test("فشل قراءة الحاوية أو محتواها غير الصا�
   }
 });
 
-Deno.test("غياب إعداد الخادم يعود 500 بلا أي نداء", async () => {
+Deno.test("غياب إعداد الخادم مع وجود Bearer يعود 500 بلا أي نداء", async () => {
   const { handle, calls } = handler({
     env: (name) => (name === "SUPABASE_URL" ? SUPABASE_URL : undefined),
   });

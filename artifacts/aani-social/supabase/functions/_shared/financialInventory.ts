@@ -4,15 +4,16 @@
 // فيُضمَّن في حزمة العميل، فحص React لا يحمي شيئاً. الآن:
 // 1) المحتوى **لا** يوجد هنا: يُحفظ في حاوية Supabase Storage خاصة،
 //    ولا يوجد نصّه في هذا الملف ولا في أي ملف عميل أو ترحيل عام.
-// 2) الهوية من رمز الجلسة (`Authorization: Bearer`) فقط، ولا معرّف من الجسم.
-// 3) الدور من `aani_current_account_role` (الصلاحية القائمة) ويجب أن يكون
-//    `founder`، قبل أي قراءة مخزن.
-// 4) الصلاحية القائمة `core.founder.financial.read` عبر `aani_has_permission`،
-//    قبل أي قراءة مخزن. أي فشل أو غياب → 401/403 بلا قراءة.
-// 5) قراءة الحاوية الخاصة بمفتاح الخدمة بعد التحقق وحده. المفتاح لا يُعاد
+// 2) الهوية أولاً من رمز الجلسة (`Authorization: Bearer`) فقط، ولا معرّف من الجسم.
+//    غياب الرمز → 401 حتى لو غابت إعدادات البيئة، وبلا أي نداء خارجي.
+// 3) ثم إعداد الخادم (URL + anon + service role) بعد وجود الهوية فقط؛ غيابه → 500.
+// 4) ثم الدور من `aani_current_account_role` ويجب أن يكون `founder`، قبل أي قراءة مخزن.
+// 5) ثم الصلاحية القائمة `core.founder.financial.read` عبر `aani_has_permission`،
+//    قبل أي قراءة مخزن. أي فشل أو غياب → 403 بلا قراءة.
+// 6) قراءة الحاوية الخاصة بمفتاح الخدمة بعد التحقق وحده. المفتاح لا يُعاد
 //    للعميل ولا يُطبع، ولا يُستخدم لتقييم صلاحية المستدعي.
-// 6) الرد 200 محتواه كما هو من المصدر الخاص، بلا تخزين مؤقت (no-store).
-// 7) غياب الملف → 404 صريح (إعداد يدوي مطلوب)، وغياب الإعداد → 500.
+// 7) الرد 200 محتواه كما هو من المصدر الخاص، بلا تخزين مؤقت (no-store).
+// 8) غياب الملف → 404 صريح (إعداد يدوي مطلوب)، والفشل أو محتوى غير صالح → 502.
 
 export const FINANCIAL_INVENTORY_FUNCTION = "financial-inventory";
 export const FINANCIAL_INVENTORY_PERMISSION = "core.founder.financial.read";
@@ -89,6 +90,13 @@ export function createFinancialInventoryHandler(deps: Deps): (request: Request) 
       return jsonResponse({ error: "Method not allowed." }, 405, origin);
     }
 
+    // 1) الهوية أولاً: لا رمز جلسة → 401 فوراً، بلا أي نداء خارجي.
+    const accessToken = requireBearerToken(request.headers.get("authorization"));
+    if (!accessToken) {
+      return jsonResponse({ error: INVENTORY_UNAUTHORIZED_MESSAGE }, 401, origin);
+    }
+
+    // 2) ثم الإعداد: بعد وجود الهوية فقط، غياب الإعداد → 500 بلا أي نداء خارجي.
     const supabaseUrl = deps.env("SUPABASE_URL")?.replace(/\/+$/, "");
     const anonKey = deps.env("SUPABASE_ANON_KEY");
     const serviceRoleKey = deps.env("SUPABASE_SERVICE_ROLE_KEY");
@@ -96,12 +104,7 @@ export function createFinancialInventoryHandler(deps: Deps): (request: Request) 
       return jsonResponse({ error: INVENTORY_CONFIG_MESSAGE }, 500, origin);
     }
 
-    const accessToken = requireBearerToken(request.headers.get("authorization"));
-    if (!accessToken) {
-      return jsonResponse({ error: INVENTORY_UNAUTHORIZED_MESSAGE }, 401, origin);
-    }
-
-    // الدور من الخادم: مؤسس مالي فقط، قبل أي قراءة مخزن.
+    // 3) ثم الدور من الخادم: مؤسس مالي فقط، قبل أي قراءة مخزن.
     const role = await callRpc(supabaseUrl, anonKey, accessToken, "aani_current_account_role", {});
     if (!role.ok) {
       return jsonResponse({ error: INVENTORY_FORBIDDEN_MESSAGE }, 403, origin);

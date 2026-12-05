@@ -213,10 +213,15 @@ test('الحارس الخادمي يتحقق من الجلسة والدور وا
   const permissionCheck = EDGE_SOURCE.indexOf('"aani_has_permission"');
   const storageRead = EDGE_SOURCE.indexOf('/storage/v1/object');
   const unauthorized = EDGE_SOURCE.indexOf('INVENTORY_UNAUTHORIZED_MESSAGE }, 401');
+  const configCheck = EDGE_SOURCE.indexOf('INVENTORY_CONFIG_MESSAGE }, 500');
 
   assert.ok(roleCheck >= 0, 'الحارس لا يقرأ الدور خادمياً');
   assert.ok(permissionCheck > roleCheck, 'الصلاحية تُفحص قبل الدور');
-  assert.ok(unauthorized >= 0 && unauthorized < roleCheck, 'غياب الجلسة لا يُرفض قبل أي نداء');
+  assert.ok(
+    unauthorized >= 0 && configCheck > unauthorized,
+    'الهوية تُفحص قبل الإعداد، وغياب الرمز يُرفض قبل أي نداء',
+  );
+  assert.ok(unauthorized < roleCheck, 'غياب الجلسة لا يُرفض قبل أي نداء');
   assert.ok(storageRead > permissionCheck, 'قراءة الحاوية الخاصة قبل التحقق');
   assert.ok(EDGE_SOURCE.includes('"founder"'), 'الدور founder غير مفحوص خادمياً');
   assert.ok(EDGE_SOURCE.includes('allowed.data !== true'), 'الصلاحية غير مفحوصة خادمياً');
