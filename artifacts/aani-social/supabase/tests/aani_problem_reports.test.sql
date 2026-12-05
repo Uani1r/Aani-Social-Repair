@@ -47,9 +47,11 @@ begin
   if has_function_privilege('anon', 'public.aani_problem_report_submit(text, text)', 'EXECUTE') then
     raise exception 'anon لا يرسل بلاغاً';
   end if;
-  if has_function_privilege('authenticated', 'public.aani_admin_problem_reports(text, integer, integer)', 'EXECUTE')
-     or has_function_privilege('anon', 'public.aani_admin_problem_reports(text, integer, integer)', 'EXECUTE') then
-    raise exception 'القراءة الإدارية لم تُسحب من العملاء';
+  if has_function_privilege('anon', 'public.aani_admin_problem_reports(text, integer, integer)', 'EXECUTE') then
+    raise exception 'anon لا يقرأ البلاغات الإدارية';
+  end if;
+  if not has_function_privilege('authenticated', 'public.aani_admin_problem_reports(text, integer, integer)', 'EXECUTE') then
+    raise exception 'لوحة الإدارة تُدعى من جلسة المستخدم ثم تُرفض خادمياً';
   end if;
   if has_table_privilege('authenticated', 'public.aani_problem_reports', 'INSERT') then
     raise exception 'الإرسال المباشر في الجدول يجب أن يُمنع';
