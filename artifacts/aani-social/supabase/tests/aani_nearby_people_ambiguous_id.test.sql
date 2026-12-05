@@ -23,7 +23,17 @@
 do $$
 declare
   v_args text;
-  v_out text;
+  v_expected text[] := array[
+    'id:uuid',
+    'username:text',
+    'full_name:text',
+    'display_name:text',
+    'avatar_url:text',
+    'governorate_name_ar:text',
+    'district_name_ar:text',
+    'sub_district_name_ar:text'
+  ];
+  v_actual text[];
 begin
   if to_regprocedure('public.aani_nearby_people_by_location(uuid, uuid, uuid, integer)') is null then
     raise exception 'ASSERT: the nearby people function is missing';
@@ -36,16 +46,18 @@ begin
     raise exception 'ASSERT: the function must not accept client coordinates';
   end if;
 
-  select string_agg(parameter_name || ':' || data_type, ',' order by ordinal_position)
-    into v_out
+  -- العقد الكامل: ثمانية مخرجات بأسمائها وأنواعها بالترتيب نفسه.
+  select array_agg(parameter_name || ':' || data_type order by ordinal_position)
+    into v_actual
   from information_schema.parameters
   where specific_schema = 'public' and specific_name = 'aani_nearby_people_by_location'
     and parameter_mode = 'OUT';
-  if position('distance_meters' in v_out) > 0 then
-    raise exception 'ASSERT: distance_meters must not be returned';
-  end if;
-  if position('latitude' in v_out) > 0 or position('longitude' in v_out) > 0 then
-    raise exception 'ASSERT: coordinates must not be returned';
+
+  if v_actual is null
+     or array_length(v_actual, 1) is distinct from 8
+     or v_actual is distinct from v_expected then
+    raise exception 'ASSERT: the RPC outputs must match the eight-column contract (got %)',
+      coalesce(v_actual::text, 'NULL');
   end if;
 
   if has_function_privilege('anon', 'public.aani_nearby_people_by_location(uuid, uuid, uuid, integer)', 'EXECUTE') then
@@ -84,7 +96,8 @@ insert into auth.users (id, email) values
   ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'visible@example.com'),
   ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'hidden@example.com'),
   ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'disabled@example.com'),
-  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'othergov@example.com')
+  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'othergov@example.com'),
+  ('ffffffff-ffff-4fff-8fff-ffffffffffff', 'nosaved@example.com')
 on conflict (id) do nothing;
 
 insert into public.profiles
@@ -93,7 +106,8 @@ insert into public.profiles
   ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'visible_user', 'ظاهر قريب', 'ظاهر قريب', null, true, false),
   ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'hidden_user', 'مخفي الظهور', 'مخفي الظهور', null, false, false),
   ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'disabled_user', 'حساب معطّل', 'حساب معطّل', null, true, true),
-  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'othergov_user', 'قريب في محافظة أخرى', 'قريب في محافظة أخرى', null, true, false)
+  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'othergov_user', 'قريب في محافظة أخرى', 'قريب في محافظة أخرى', null, true, false),
+  ('ffffffff-ffff-4fff-8fff-ffffffffffff', 'nosaved_user', 'مستخدم نشط بلا موقع', 'مستخدم نشط بلا موقع', null, true, false)
 on conflict (id) do update set
   username = excluded.username,
   display_name = excluded.display_name,
@@ -180,22 +194,34 @@ end
 $$;
 
 -- ---------------------------------------------------------------------
--- 5) بلا موقع محفوظ: نتيجة فارغة دون خطأ
+-- 5) بلا موقع محفوظ: مستخدم مصادق نشط (لا حساب معطّل) → نتيجة فارغة
 -- ---------------------------------------------------------------------
 do $$
 declare
   v_count bigint;
 begin
-  perform set_config('request.jwt.claim.sub', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', false);
-  delete from public.user_nearby_locations where user_id = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
-
+  -- المستخدم نشط ومصادق ولا صف موقع له في user_nearby_locations.
+  perform set_config('request.jwt.claim.sub', 'ffffffff-ffff-4fff-8fff-ffffffffffff', false);
   set role authenticated;
   select count(*) into v_count
   from public.aani_nearby_people_by_location(null, null, null, 200);
   reset role;
 
   if v_count <> 0 then
-    raise exception 'ASSERT: an actor without a saved location must get no rows (got %)', v_count;
+    raise exception 'ASSERT: an active actor without a saved location must get no rows (got %)', v_count;
+  end if;
+  if exists (
+    select 1 from public.user_nearby_locations
+    where user_id = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+  ) then
+    raise exception 'ASSERT: the no-saved-location actor must not have a location row';
+  end if;
+  if not exists (
+    select 1 from public.profiles
+    where id = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+      and not coalesce(is_deactivated, false)
+  ) then
+    raise exception 'ASSERT: the no-saved-location actor must be an active account';
   end if;
 end
 $$;
