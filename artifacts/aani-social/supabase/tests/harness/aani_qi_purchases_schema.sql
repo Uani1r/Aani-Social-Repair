@@ -35,6 +35,12 @@ create table public.user_wallets (
   updated_at timestamptz not null default now()
 );
 
+-- كما في الإنتاج (20261124181406): المستخدم يقرأ رصيده وحده.
+alter table public.user_wallets enable row level security;
+create policy aani_user_wallets_select_own on public.user_wallets
+  for select to authenticated using (auth.uid() = user_id);
+grant select on public.user_wallets to authenticated;
+
 -- جداول قائمة يجب ألّا يمسّها الترحيل (لقطة قبل/بعد في الاختبار).
 create table public.gifts (
   id uuid primary key default gen_random_uuid(),

@@ -120,6 +120,9 @@ select public.aani_qi_create_purchase_order(
   'coin_pack', 'q1', '10000000-0000-4000-8000-000000000005'
 );
 
+-- الفحوص هنا بدور المالك: الجداول الحساسة (الأحداث) ليست مقروءة للمستخدم.
+reset role;
+
 do $$
 begin
   if (select count(*) from public.aani_qi_purchase_orders) <> 5 then
@@ -154,7 +157,6 @@ end;
 $$;
 
 -- إنشاء طلب مرتبط بمستخدم آخر لا يمكن: كل الطلبات المنشأة تخص صاحب الجلسة.
-reset role;
 
 -- عضو آخر لا يرى طلبات غيره (RLS).
 set local role authenticated;
