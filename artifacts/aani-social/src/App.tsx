@@ -31,6 +31,7 @@ import SuspensionScreen from '@/features/admin-panel/components/SuspensionScreen
 import { useMySuspension } from '@/features/admin-panel/hooks/useMySuspension';
 import { resolveSuspensionGate } from '@/features/admin-panel/services/suspensionGate';
 import FounderPanel from '@/features/core-accounts/components/FounderPanel';
+import { FinancialInventoryPage } from '@/features/core-accounts/treasury-inventory';
 import AdminDashboard from '@/features/core-accounts/components/AdminDashboard';
 import OfficialComposer from '@/features/core-accounts/components/OfficialComposer';
 import useAppSession from '@/hooks/useAppSession';
@@ -442,6 +443,9 @@ function App() {
               <Route path="/admin/sandbox"><AdminSandbox key={user.id} /></Route>
               <Route path="/admin/panel"><AdminPanel key={user.id} /></Route>
               <Route path="/admin/notification-diagnostics"><NotificationDiagnosticsRoute /></Route>
+              <Route path="/core/founder/financial-inventory">
+                <FinancialInventoryPage key={user.id} />
+              </Route>
               <Route path="/core/founder"><FounderPanel key={user.id} /></Route>
               <Route path="/core/admin"><AdminDashboard key={user.id} /></Route>
               <Route path="/core/official"><OfficialComposer key={user.id} /></Route>

@@ -16,6 +16,11 @@ extra_search_path = ["public", "extensions"]
 [functions.delete-account]
 verify_jwt = true
 
+# الجرد المالي: التحقق من JWT على البوابة إلزامي صراحةً قبل أي تنفيذ، ثم
+# تبقى التحققات الخادمية داخل الدالة (الدور والصلاحية) شرطاً إضافياً لا بديلاً.
+[functions.financial-inventory]
+verify_jwt = true
+
 # حالة التحقق بخطوتين: تُشتق من عوامل Auth وتُكتب في app_metadata من الخادم.
 [functions.account-mfa]
 verify_jwt = true
