@@ -112,11 +112,11 @@ function reset(): void {
 
 // ——— 1) الأقسام الثمانية ———
 
-test('الأقسام ثمانية وبهذا الترتيب الحرفي', () => {
-  assert.equal(CONSOLE_SECTIONS.length, 8);
+test('الأقسام تسعة وبهذا الترتيب الحرفي', () => {
+  assert.equal(CONSOLE_SECTIONS.length, 9);
   assert.deepEqual(
     CONSOLE_SECTIONS.map((section) => section.id),
-    ['accounts', 'appeals', 'content', 'reports', 'messages', 'roles', 'audit', 'diagnostics'],
+    ['accounts', 'appeals', 'content', 'reports', 'messages', 'roles', 'audit', 'diagnostics', 'problem-reports'],
   );
   assert.deepEqual(
     CONSOLE_SECTIONS.map((section) => section.label),
@@ -129,11 +129,12 @@ test('الأقسام ثمانية وبهذا الترتيب الحرفي', () =>
       'الأدوار والصلاحيات',
       'سجلات التدقيق',
       'فحص النظام والإشعارات',
+      'بلاغات المشاكل',
     ],
   );
   assert.deepEqual(
     CONSOLE_SECTIONS.map((section) => section.order),
-    [1, 2, 3, 4, 5, 6, 7, 8],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9],
   );
   assert.ok(Object.isFrozen(CONSOLE_SECTIONS), 'قائمة الأقسام مجمدة');
 });
@@ -257,8 +258,8 @@ test('فلاتر سجل التدقيق أربعة بترتيب المرجع', ()
 
 // ——— 4) مجموعات الصلاحيات الثماني ———
 
-test('مجموعات الصلاحيات ثماني وبالترتيب المطلوب', () => {
-  assert.equal(ROLE_PERMISSION_GROUPS.length, 8);
+test('مجموعات الصلاحيات تسع وبالترتيب المطلوب', () => {
+  assert.equal(ROLE_PERMISSION_GROUPS.length, 9);
   assert.deepEqual(
     ROLE_PERMISSION_GROUPS.map((group) => group.label),
     [
@@ -267,6 +268,7 @@ test('مجموعات الصلاحيات ثماني وبالترتيب المطل
       'إدارة المحتوى',
       'التوصية والترويج',
       'مراجعة البلاغات',
+      'بلاغات المشاكل',
       'مراجعة الرسائل',
       'سجلات التدقيق',
       'فحص النظام والإشعارات',

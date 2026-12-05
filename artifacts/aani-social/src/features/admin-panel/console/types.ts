@@ -466,3 +466,28 @@ export interface AdminReportDecisionResult {
   action: AdminReportDecision;
   suspended: boolean;
 }
+
+
+/** بلاغ مشكلة في لوحة الإدارة — قسم مستقل عن بلاغات المنشورات والمحتوى. */
+export interface AdminProblemReportReporter {
+  userId: string;
+  fullName: string | null;
+  username: string | null;
+  avatarUrl: string | null;
+}
+
+export interface AdminProblemReportRow {
+  id: string;
+  description: string;
+  imagePath: string | null;
+  status: 'new' | 'in_review' | 'resolved' | 'rejected';
+  createdAt: string;
+  reporter: AdminProblemReportReporter | null;
+}
+
+export interface AdminProblemReportPage {
+  total: number;
+  rows: AdminProblemReportRow[];
+  limit: number;
+  offset: number;
+}

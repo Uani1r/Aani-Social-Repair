@@ -22,6 +22,8 @@ import type {
   AdminMessageReportQueuePage,
   AdminMessageReview,
   AdminPermissionAccountPage,
+  AdminProblemReportPage,
+  AdminProblemReportRow,
   AdminSystemHealth,
   AdminUserDetails,
   AdminUserFilter,
@@ -387,5 +389,54 @@ export async function consoleMessageReviewAttempt(): Promise<AdminRpcResult<neve
     return { ok: false, error: reason ?? 'رفض الخادم عرض سجل الرسائل.', code: 'review_disabled' };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
+}
+
+
+// ——— بلاغات المشاكل (20280105000000): قسم مستقل عن بلاغات المنشورات ———
+export const CONSOLE_PROBLEM_REPORTS_RPC = 'aani_admin_problem_reports';
+export const CONSOLE_PROBLEM_REPORT_DETAILS_RPC = 'aani_admin_problem_report_details';
+
+export function consoleProblemReports(
+  search: string,
+  limit: number,
+  offset: number,
+): Promise<AdminRpcResult<AdminProblemReportPage>> {
+  return callConsoleRpc(
+    CONSOLE_PROBLEM_REPORTS_RPC,
+    { p_search: search || null, p_limit: limit, p_offset: offset },
+    (data) =>
+      isRecord(data) && Array.isArray(data.rows) && typeof data.total === 'number'
+        ? (data as unknown as AdminProblemReportPage)
+        : null,
+  );
+}
+
+export function consoleProblemReportDetails(
+  reportId: string,
+): Promise<AdminRpcResult<AdminProblemReportRow>> {
+  return callConsoleRpc(CONSOLE_PROBLEM_REPORT_DETAILS_RPC, { p_report_id: reportId }, (data) =>
+    isRecord(data) && typeof data.id === 'string'
+      ? (data as unknown as AdminProblemReportRow)
+      : null,
+  );
+}
+
+/** رابط موقّع لصورة بلاغ (60 ثانية) بحسب صلاحية القراءة الخادمية. */
+export async function consoleProblemReportImageUrl(
+  imagePath: string,
+): Promise<AdminRpcResult<{ url: string }>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ لم تُقرأ الصورة.' };
+  try {
+    const { data, error } = await supabase.storage
+      .from('problem-reports')
+      .createSignedUrl(imagePath, 60);
+    if (error || !data?.signedUrl) {
+      return { ok: false, error: 'تعذّر تجهيز رابط موقّع للصورة.' };
+    }
+    return { ok: true, data: { url: data.signedUrl } };
+  } catch {
+    return { ok: false, error: 'استثناء غير متوقع أثناء قراءة الصورة.' };
   }
 }

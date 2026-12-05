@@ -30,6 +30,7 @@ import AppealsSection from './AppealsSection';
 import ContentSection from './ContentSection';
 import MessagesReviewSection from './MessagesReviewSection';
 import ReportsSection from './ReportsSection';
+import ProblemReportsSection from './ProblemReportsSection';
 import RolesSection from './RolesSection';
 import AuditSection from './AuditSection';
 import DiagnosticsSection from './DiagnosticsSection';
@@ -55,6 +56,9 @@ function countForSection(id: ConsoleSectionId, counts: ConsoleCounts | null): nu
       return counts.audit;
     case 'diagnostics':
       return counts.devices;
+    case 'problem-reports':
+      // لا عدّاد لبلاغات المشاكل في RPC الأعداد؛ لا يُخترع رقم.
+      return null;
     default:
       return null;
   }
@@ -78,6 +82,8 @@ function countLabel(id: ConsoleSectionId): string {
       return 'سجلات التدقيق';
     case 'diagnostics':
       return 'أجهزة نشطة';
+    case 'problem-reports':
+      return 'لا عدّاد';
     default:
       return 'عدد';
   }
@@ -186,6 +192,7 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
               {openId === 'roles' ? <RolesSection /> : null}
               {openId === 'audit' ? <AuditSection panel={panel} /> : null}
               {openId === 'diagnostics' ? <DiagnosticsSection /> : null}
+              {openId === 'problem-reports' ? <ProblemReportsSection panel={panel} /> : null}
             </>
           ) : (
             <Notice tone="strong">

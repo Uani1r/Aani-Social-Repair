@@ -44,6 +44,7 @@ export type AdminPermissionKey =
   | 'admin.content.moderate'
   | 'admin.posts.recommend'
   | 'admin.reports.review'
+  | 'admin.problem_reports.read'
   | 'admin.messages.review'
   | 'admin.roles.delegate'
   | 'admin.system.diagnostics'
@@ -73,6 +74,7 @@ export const ADMIN_PERMISSIONS: ReadonlyArray<AdminPermissionDefinition> = Objec
   { key: 'admin.content.moderate', label: 'إدارة المحتوى', description: 'إدارة المنشورات والقصص والتعليقات وحذف المخالف.', capability: 'admin' },
   { key: 'admin.posts.recommend', label: 'توصية المنشورات وترويجها', description: 'توصية المنشورات وترويجها وترتيب أولويتها.', capability: 'admin' },
   { key: 'admin.reports.review', label: 'البلاغات والمراجعة القانونية', description: 'مراجعة البلاغات الرسمية وحلّها.', capability: 'admin' },
+  { key: 'admin.problem_reports.read', label: 'قراءة بلاغات المشاكل', description: 'الاطلاع على بلاغات المشاكل والأعطال التي يرسلها المستخدمون وصورها.', capability: 'admin', sensitive: true },
   { key: 'admin.messages.review', label: 'مراجعة الرسائل المصرح بها', description: 'الاطلاع على الرسائل فقط بمرجع قانوني/بلاغ موثّق.', capability: 'admin', sensitive: true },
   { key: 'admin.roles.delegate', label: 'إدارة الأدوار والصلاحيات', description: 'منح/سحب صلاحيات مفوّضة مضبوطة.', capability: 'admin', sensitive: true },
   { key: 'admin.system.diagnostics', label: 'أدوات فحص النظام والإشعارات', description: 'مراقبة الإشعارات وتشخيص النظام.', capability: 'admin' },
