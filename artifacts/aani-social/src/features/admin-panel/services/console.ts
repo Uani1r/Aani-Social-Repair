@@ -21,6 +21,7 @@ import type {
   AdminReportSource,
   AdminMessageReportQueuePage,
   AdminMessageReview,
+  AdminPermissionAccountPage,
   AdminSystemHealth,
   AdminUserDetails,
   AdminUserFilter,
@@ -49,6 +50,12 @@ export const CONSOLE_REVIEW_QUEUE_RPC = 'aani_admin_message_review_queue';
 export const CONSOLE_AUDIT_PAGE_RPC = 'aani_admin_read_audit_page';
 export const CONSOLE_SYSTEM_HEALTH_RPC = 'aani_admin_system_health';
 export const CONSOLE_ADMIN_ACCOUNTS_RPC = 'aani_admin_list_admin_accounts';
+/**
+ * بحث كل الحسابات المسجّلة لقسم الأدوار والصلاحيات (20280102000000): يعيد
+ * النطاق والصلاحيات الفعلية لكل صف، والمحمي منها موسوم. لا يقرأ الحسابات
+ * الإدارية وحدها.
+ */
+export const CONSOLE_PERMISSION_ACCOUNTS_RPC = 'aani_admin_search_permission_accounts';
 /** دالة الجلب القائمة لمراجعة الرسائل (منحة صالحة يملكها المسؤول فقط). */
 export const CONSOLE_MESSAGE_REVIEW_ATTEMPT_RPC = 'aani_admin_message_review_fetch';
 /** فتح مراجعة بلاغ رسالة حقيقي: التحقق والتسجيل ثم سياق 25 رسالة. */
@@ -340,6 +347,22 @@ export function consoleSystemHealth(): Promise<AdminRpcResult<AdminSystemHealth>
 export function consoleAdminAccounts(): Promise<AdminRpcResult<AdminConsoleAccount[]>> {
   return callConsoleRpc(CONSOLE_ADMIN_ACCOUNTS_RPC, {}, (data) =>
     Array.isArray(data) ? (data as AdminConsoleAccount[]) : null,
+  );
+}
+
+/**
+ * بحث الحسابات المسجّلة (كل الحسابات لا الإدارية وحدها) مع الصلاحيات الفعلية.
+ * البحث والتقسيم يطبّقهما الخادم؛ الواجهة تُرسل النص والصفحة فقط.
+ */
+export function consolePermissionAccounts(
+  search: string,
+  limit: number,
+  offset: number,
+): Promise<AdminRpcResult<AdminPermissionAccountPage>> {
+  return callConsoleRpc(
+    CONSOLE_PERMISSION_ACCOUNTS_RPC,
+    { p_search: search || null, p_limit: limit, p_offset: offset },
+    asPage<AdminPermissionAccountPage>,
   );
 }
 

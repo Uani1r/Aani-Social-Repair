@@ -19,6 +19,11 @@ export interface AdminActor {
   permissions: AdminPermissionKey[];
   /** هل الجلسة صالحة ومصادقة؟ */
   authenticated: boolean;
+  /**
+   * هل يدخل لوحة الإدارة خادمياً؟ حساب إداري معتمد، أو حساب مسجّل مُنح
+   * صلاحية إدارية واحدة على الأقل (من 20280102000000). لا يُشتق في الواجهة.
+   */
+  panelAccess?: boolean;
 }
 
 /** نتيجة استدعاء RPC إداري موحّدة (fail-closed). */

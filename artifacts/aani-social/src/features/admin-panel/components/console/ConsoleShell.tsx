@@ -250,14 +250,17 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
 
         {panel.actor ? (
           <ResultLine>
-            جلستك الحالية: حساب إداري معتمد — {new Intl.NumberFormat('ar').format(panel.actor.permissions.length)}{' '}
-            صلاحية فعلية.
+            {panel.actor.capability === 'admin'
+              ? 'جلستك الحالية: حساب إداري معتمد'
+              : 'جلستك الحالية: حساب مُنح صلاحيات إدارية فردية'}{' '}
+            — {new Intl.NumberFormat('ar').format(panel.actor.permissions.length)} صلاحية فعلية.
           </ResultLine>
         ) : null}
 
         <Notice>
           الأعداد من قاعدة البيانات، وكل إجراء يتحقق خادمياً ويُسجَّل في سجل التدقيق. ما لا مصدر له
-          (التوثيق، الدولة، عنوان IP، مراجعة الرسائل، الحذف النهائي، التفويض) يُعرض معطّلاً بسببه.
+          (التوثيق، الدولة، عنوان IP، مراجعة الرسائل، الحذف النهائي) يُعرض معطّلاً بسببه، والتفويض
+          الفردي للصلاحيات مفعّل خادمياً منذ 20280102000000.
         </Notice>
       </div>
     </ConsoleSurface>

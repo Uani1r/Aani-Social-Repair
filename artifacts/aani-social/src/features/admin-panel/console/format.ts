@@ -82,9 +82,9 @@ export const IP_UNAVAILABLE_REASON = 'لا يُجمع عنوان IP ولا بص�
 export const FINAL_DELETE_DISABLED_REASON =
   'الحذف النهائي معطّل: لا توجد سياسة احتفاظ/حذف معتمدة من الخادم. لا يُحذف أي حساب أو بياناته من الواجهة.';
 
-/** لماذا التفويض معطّل. */
-export const DELEGATION_DISABLED_REASON =
-  'التفويض معطّل خادمياً: دالتا المنح والسحب تعيدان رفضاً صريحاً بدل تغيير وهمي.';
+/** حدود التفويض الفردي كما يفرضها الخادم. */
+export const DELEGATION_RULES_REASON =
+  'المنح والسحب الفرديان مفعّلان خادمياً: تُمنح صلاحيات المجتمع وحدها، ولا تُمنح المالية ولا الرسمية ولا إدارة الأدوار، ولا تُمس الحسابات المعتمدة الثلاثة، وكل تغيير يُكتب في سجل التدقيق.';
 
 /** حدود مراجعة الرسائل: بلاغ رسالة حقيقي فقط، وسياق 25 رسالة كحد أقصى. */
 export const MESSAGE_REVIEW_DISABLED_REASON =
@@ -242,6 +242,8 @@ const AUDIT_ACTION_LABELS: ReadonlyMap<string, string> = new Map<string, string>
   ['message_review_close', 'إغلاق مراجعة رسائل'],
   ['grant_permission_blocked', 'منح صلاحية مرفوض'],
   ['revoke_permission_blocked', 'سحب صلاحية مرفوض'],
+  ['grant_permission', 'منح صلاحية'],
+  ['revoke_permission', 'سحب صلاحية'],
 ]);
 
 /** مسمّى الفعل كما يُسجَّل في السجل؛ الفعل غير المعروف يبقى كما هو. */
@@ -291,9 +293,28 @@ export function displayUsername(username: string | null | undefined): string {
   return handle ? `@${handle}` : 'بدون اسم مستخدم';
 }
 
+/**
+ * اسم حساب مسجّل في قسم الأدوار: الاسم الكامل ثم اسم المستخدم، وإن غاب صف
+ * profiles (الحساب مسجّل فقط) فالبريد بديلاً لا يُخترع منه اسم. الصورة عند
+ * غيابها هي الصورة الافتراضية في `ConsoleAvatar`.
+ */
+export function displayAccountName(
+  fullName: string | null | undefined,
+  username: string | null | undefined,
+  email: string | null | undefined,
+): string {
+  const name = displayName(fullName, username);
+  if (name !== 'بدون اسم') return name;
+  const mail = (email ?? '').trim();
+  return mail ? mail : 'حساب مسجّل بلا ملف شخصي';
+}
+
 /** مجموعة صلاحيات واحدة في قسم الأدوار والصلاحيات. */
 export interface ConsolePermissionGroup {
-  /** نفس ترتيب المجموعات الثماني في المرجع. */
+  /**
+   * نفس ترتيب المجموعات الثماني في المرجع، ثم قسم إدارة الأدوار وقسم الخزينة
+   * لأداء الفصل. لا مفاتيح جديدة.
+   */
   id:
     | 'accounts'
     | 'moderation'
@@ -302,11 +323,18 @@ export interface ConsolePermissionGroup {
     | 'reports'
     | 'messages'
     | 'audit'
-    | 'diagnostics';
+    | 'diagnostics'
+    | 'delegation'
+    | 'treasury';
   label: string;
   description: string;
   /** مفاتيح الكتالوج الحقيقية التي تمثّلها هذه المجموعة. */
   permissions: ReadonlyArray<AdminPermissionKey>;
+  /**
+   * هل تُمنح صلاحيات هذا القسم من اللوحة؟ `false` لقسم الخزينة: يُعرض للتوضيح
+   * (كل أقسام النظام) ولا تُمنح صلاحياته أبداً — الخادم يرفضها.
+   */
+  delegable?: boolean;
 }
 
 /**
@@ -367,6 +395,51 @@ export const ROLE_PERMISSION_GROUPS: ReadonlyArray<ConsolePermissionGroup> = Obj
 /** هل كل صلاحيات المجموعة ممنوحة للحساب؟ */
 export function groupEnabled(group: ConsolePermissionGroup, granted: ReadonlyArray<string>): boolean {
   return group.permissions.every((permission) => granted.includes(permission));
+}
+
+/** عدد صلاحيات المجموعة الممنوحة فعلاً (لعرض الحالة الجزئية). */
+export function groupGrantedCount(
+  group: ConsolePermissionGroup,
+  granted: ReadonlyArray<string>,
+): number {
+  return group.permissions.filter((permission) => granted.includes(permission)).length;
+}
+
+/**
+ * كل أقسام الصلاحيات في النظام — قائمة القائمة الثلاثية النقاط في قسم الأدوار:
+ * الثمانية المجتمعية (من الكتالوج نفسه) + إدارة الأدوار (المفتاح الوحيد الذي لا
+ * تغطيه المجموعات الثماني، ولا يُفوَّض) + قسم الخزينة المالية المحمي. يُعرض
+ * الكل للتوضيح، ولا يُمنح منه إلا ما يقبله الخادم. لا كتالوج موازٍ.
+ */
+export const PERMISSION_SECTIONS: ReadonlyArray<ConsolePermissionGroup> = Object.freeze([
+  ...ROLE_PERMISSION_GROUPS,
+  {
+    id: 'delegation',
+    label: 'إدارة الأدوار والصلاحيات',
+    description:
+      'منح الصلاحيات الفردية وسحبها على الحسابات المسجّلة؛ محصورة في الحساب الإداري المعتمد ولا تُمنح لغيره.',
+    permissions: ['admin.roles.delegate'],
+    delegable: false,
+  },
+  {
+    id: 'treasury',
+    label: 'الخزينة والمالية',
+    description:
+      'صلاحيات مالية محصورة في الحساب المالي المعتمد؛ تُعرض كاملة في القائمة ولا تُمنح من اللوحة.',
+    permissions: [
+      'financial.balance.read',
+      'financial.payments.read',
+      'financial.transfers.write',
+      'financial.withdrawals.manage',
+      'financial.records.read',
+    ],
+    delegable: false,
+  },
+] as ReadonlyArray<ConsolePermissionGroup>);
+
+/** هل يمكن منح صلاحيات هذا القسم من اللوحة (الخزينة لا تُمنح)؟ */
+export function sectionDelegable(section: ConsolePermissionGroup): boolean {
+  return section.delegable !== false;
 }
 
 /** هل توجد أي صلاحية من المجموعة ممنوحة (لتمييز الحالة الجزئية)؟ */

@@ -125,6 +125,8 @@ export async function fetchAdminActor(): Promise<AdminActor | null> {
       capability,
       permissions,
       authenticated: data.authenticated === true,
+      // الدخول الخادمي للوحة: حساب إداري، أو حساب مُنح صلاحية إدارية فعّالة.
+      panelAccess: data.panelAccess === true,
     };
   } catch {
     return null;

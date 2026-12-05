@@ -1,27 +1,38 @@
 /**
- * القسم 6 — الأدوار والصلاحيات.
+ * القسم 6 — الأدوار والصلاحيات وإدارة الصلاحيات الفردية.
  *
- * يعرض الحسابات الإدارية المعتمدة من الخادم (نطاقها وصلاحياتها الفعلية)، وثماني
- * مجموعات صلاحيات كل واحدة تُخطَّط إلى مفاتيح `permissions/catalog.ts` الحقيقية.
- * «حفظ الصلاحيات» يستدعي دالتي المنح/السحب القائمتين فعلاً؛ وهما معطّلتان
- * خادمياً اليوم، فيُعرض رفض الخادم كما هو — لا نجاح وهمي، ولا تغيير محلي.
- * لا يمكن تفويض صلاحية مالية، ولا إدارة الأدوار، ولا منح الذات.
+ * البحث هنا يغطي **كل الحسابات المسجّلة** لا الحسابات الإدارية وحدها: يعيد
+ * الخادم (aani_admin_search_permission_accounts) الصورة والاسم الكامل واسم
+ * المستخدم والنطاق والصلاحيات الفعلية لكل حساب، والمحمي منها موسوم.
+ *
+ * القائمة الثلاثية النقاط بجانب كل حساب تعرض **كل أقسام الصلاحيات في النظام**
+ * (مجموعات الكتالوج الثمانية + قسم الخزينة المحمي للتوضيح)، واختيار قسم يعرض
+ * صلاحياته الدقيقة، ولكل صلاحية مربع اختيار مستقل: واحدة أو أكثر تُختار أو
+ * تُسحب بلا مسّ الأخرى.
+ *
+ * «حفظ الصلاحيات» لا يغيّر الواجهة: يستدعي دالتي المنح/السحب الخادميتين
+ * لكل فرق فقط، ثم يعيد قراءة حالة الخادم الحقيقية ويُظهر نتيجتها. الحماية
+ * كلها خادمية (SECURITY DEFINER + سجل التدقيق)، والواجهة تعرض ما يُعاد لها.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
-import type { AdminConsoleAccount } from '../../console/types';
+import { useCallback, useEffect, useState } from 'react';
+import { ChevronLeft, MoreHorizontal, RefreshCw } from 'lucide-react';
+import type { AdminPermissionAccount, AdminPermissionAccountPage } from '../../console/types';
 import type { AdminPermissionKey } from '../../types';
 import { ADMIN_PERMISSION_BY_KEY } from '../../permissions/catalog';
 import {
-  DELEGATION_DISABLED_REASON,
-  ROLE_PERMISSION_GROUPS,
+  CONSOLE_PAGE_SIZE,
+  DELEGATION_RULES_REASON,
+  PERMISSION_SECTIONS,
   capabilityLabel,
-  displayName,
+  displayAccountName,
   displayUsername,
-  groupEnabled,
+  groupGrantedCount,
+  pageOffset,
+  sectionDelegable,
+  type ConsolePermissionGroup,
 } from '../../console/format';
-import { consoleAdminAccounts } from '../../services/console';
+import { consolePermissionAccounts } from '../../services/console';
 import { grantPermission, revokePermission } from '../../services/rpc';
 import {
   ConsoleAvatar,
@@ -30,76 +41,97 @@ import {
   EmptyState,
   LoadingLine,
   Notice,
+  Pagination,
   ResultLine,
   SearchField,
   StatusPill,
-  Toggle,
 } from './ui';
 
-const SAVE_REASON = 'تعديل صلاحيات من لوحة الإدارة';
+const SAVE_REASON = 'تعديل صلاحيات فردية من لوحة الإدارة';
+
+/** مفاتيح الكتالوج الحقيقية فقط؛ أي نص آخر لا يُعرض ولا يُرسل. */
+function toPermissionKeys(permissions: ReadonlyArray<string>): AdminPermissionKey[] {
+  return permissions.filter((permission): permission is AdminPermissionKey =>
+    ADMIN_PERMISSION_BY_KEY.has(permission as AdminPermissionKey),
+  );
+}
 
 export default function RolesSection() {
-  const [accounts, setAccounts] = useState<AdminConsoleAccount[] | null>(null);
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<AdminPermissionAccountPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
 
-  const [selected, setSelected] = useState<AdminConsoleAccount | null>(null);
+  /** قائمة الأقسام لحساب (ثلاثية النقاط). */
+  const [menuFor, setMenuFor] = useState<AdminPermissionAccount | null>(null);
+  /** الحساب المفتوح وقسمه المختار. */
+  const [selected, setSelected] = useState<AdminPermissionAccount | null>(null);
+  const [sectionId, setSectionId] = useState<ConsolePermissionGroup['id'] | null>(null);
   const [draft, setDraft] = useState<AdminPermissionKey[]>([]);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  // البحث خادمي بتأجيل قصير: لا يُطلق طلباً مع كل محرف.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setQuery(search.trim());
+      setPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const load = useCallback(async (term: string, nextPage: number): Promise<void> => {
     setLoading(true);
     setError(null);
-    const response = await consoleAdminAccounts();
+    const response = await consolePermissionAccounts(term, CONSOLE_PAGE_SIZE, pageOffset(nextPage));
     if (response.ok) {
-      setAccounts(response.data);
+      setData(response.data);
     } else {
-      setAccounts(null);
+      setData(null);
       setError(response.error);
     }
     setLoading(false);
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void load(query, page);
+  }, [load, query, page]);
 
-  const openAccount = useCallback((account: AdminConsoleAccount) => {
+  /** فتح قائمة الأقسام لحساب. */
+  const openSections = useCallback((account: AdminPermissionAccount) => {
     setResult(null);
-    setDraft(
-      account.permissions.filter((permission): permission is AdminPermissionKey =>
-        ADMIN_PERMISSION_BY_KEY.has(permission as AdminPermissionKey),
-      ),
-    );
+    setSelected(null);
+    setSectionId(null);
+    setMenuFor(account);
+  }, []);
+
+  /** اختيار قسم: تُعرض صلاحياته الدقيقة بمربعات اختيار مستقلة. */
+  const openSection = useCallback((account: AdminPermissionAccount, section: ConsolePermissionGroup) => {
+    setMenuFor(null);
+    setResult(null);
+    setDraft(toPermissionKeys(account.permissions));
+    setSectionId(section.id);
     setSelected(account);
   }, []);
 
-  const filtered = useMemo(() => {
-    const list = accounts ?? [];
-    const term = search.trim().toLowerCase();
-    if (!term) return list;
-    return list.filter(
-      (account) =>
-        (account.username ?? '').toLowerCase().includes(term) ||
-        (account.fullName ?? '').toLowerCase().includes(term),
-    );
-  }, [accounts, search]);
-
-  const toggleGroup = useCallback((permissions: ReadonlyArray<AdminPermissionKey>, next: boolean) => {
+  /** تبديل صلاحية واحدة لا يمسّ البقية. */
+  const toggle = useCallback((permission: AdminPermissionKey, next: boolean) => {
     setDraft((current) => {
-      const without = current.filter((permission) => !permissions.includes(permission));
-      return next ? [...without, ...permissions] : without;
+      const without = current.filter((key) => key !== permission);
+      return next ? [...without, permission] : without;
     });
   }, []);
 
   const submit = useCallback(async () => {
     if (!selected) return;
-    const initial = new Set(selected.permissions);
+    const initial = new Set(toPermissionKeys(selected.permissions));
     const changes: { permission: AdminPermissionKey; grant: boolean }[] = [];
-    for (const group of ROLE_PERMISSION_GROUPS) {
-      for (const permission of group.permissions) {
+    // الفرق يُحسب على أقسام الصلاحيات القابلة للمنح فقط (لا الخزينة).
+    for (const section of PERMISSION_SECTIONS) {
+      if (!sectionDelegable(section)) continue;
+      for (const permission of section.permissions) {
         const wasEnabled = initial.has(permission);
         const isEnabled = draft.includes(permission);
         if (wasEnabled !== isEnabled) changes.push({ permission, grant: isEnabled });
@@ -127,7 +159,8 @@ export default function RolesSection() {
             reason: SAVE_REASON,
           });
       if (!response.ok) {
-        refusals.push(`${ADMIN_PERMISSION_BY_KEY.get(change.permission)?.label ?? change.permission}: ${response.error}`);
+        const label = ADMIN_PERMISSION_BY_KEY.get(change.permission)?.label ?? change.permission;
+        refusals.push(`${label}: ${response.error}`);
       }
     }
     setSaving(false);
@@ -136,125 +169,232 @@ export default function RolesSection() {
         ? `رفض الخادم حفظ الصلاحيات: ${refusals.join(' — ')}`
         : 'تم تحديث الصلاحيات خادمياً وأُضيف السجل إلى التدقيق.',
     );
+
     // القراءة بعد المحاولة تُظهر حالة الخادم الحقيقية، لا حالة التبديل المحلية.
-    setLoading(true);
-    const refreshed = await consoleAdminAccounts();
+    const refreshed = await consolePermissionAccounts(query, CONSOLE_PAGE_SIZE, pageOffset(page));
     if (refreshed.ok) {
-      setAccounts(refreshed.data);
-      const same = refreshed.data.find((account) => account.userId === selected.userId);
+      setData(refreshed.data);
+      const same = refreshed.data.rows.find((account) => account.userId === selected.userId);
       if (same) {
         setSelected(same);
-        setDraft(
-          same.permissions.filter((permission): permission is AdminPermissionKey =>
-            ADMIN_PERMISSION_BY_KEY.has(permission as AdminPermissionKey),
-          ),
-        );
+        setDraft(toPermissionKeys(same.permissions));
       }
     } else {
-      setAccounts(null);
+      setData(null);
       setError(refreshed.error);
     }
-    setLoading(false);
-  }, [draft, selected]);
+  }, [draft, page, query, selected]);
+
+  const rows = data?.rows ?? [];
+  const currentSection =
+    sectionId === null
+      ? null
+      : (PERMISSION_SECTIONS.find((section) => section.id === sectionId) ?? null);
+  const selectedProtected = selected?.protected === true;
+  const sectionLocked = currentSection !== null && !sectionDelegable(currentSection);
 
   return (
     <div className="aani-console-section">
-      <SearchField
-        value={search}
-        onChange={setSearch}
-        placeholder="بحث في الحسابات الإدارية"
-        ariaLabel="بحث الحسابات الإدارية"
-      />
+      <div className="aani-console-section-head">
+        <h2 className="aani-console-section-head__title">الحسابات الإدارية</h2>
+        <SearchField
+          value={search}
+          onChange={setSearch}
+          placeholder="بحث في كل الحسابات المسجّلة"
+          ariaLabel="بحث الحسابات المسجّلة"
+        />
+      </div>
 
       <div className="aani-console-pagination">
         <span className="aani-console-pagination__label">
-          {accounts ? `${new Intl.NumberFormat('ar').format(filtered.length)} حساب معتمد` : 'جارٍ تحميل الحسابات…'}
+          {data
+            ? `${new Intl.NumberFormat('ar').format(data.total)} حساب مسجّل`
+            : 'جارٍ تحميل الحسابات…'}
         </span>
-        <ConsoleButton variant="ghost" disabled={loading} onClick={() => void load()}>
+        <ConsoleButton variant="ghost" disabled={loading} onClick={() => void load(query, page)}>
           <RefreshCw size={14} aria-hidden="true" />
           تحديث
         </ConsoleButton>
       </div>
 
-      {error ? <Notice tone="strong">تعذّر تحميل الحسابات الإدارية: {error}</Notice> : null}
-      {loading && !accounts ? <LoadingLine text="جارٍ تحميل الحسابات الإدارية…" /> : null}
-      {!loading && filtered.length === 0 && !error ? (
-        <EmptyState>لا حسابات مطابقة. القائمة تأتي من جدول الحسابات المعتمدة وحده.</EmptyState>
+      {error ? <Notice tone="strong">تعذّر تحميل الحسابات: {error}</Notice> : null}
+      {loading && !data ? <LoadingLine text="جارٍ تحميل الحسابات المسجّلة…" /> : null}
+      {!loading && rows.length === 0 && !error ? (
+        <EmptyState>
+          لا حسابات مطابقة. البحث يشمل كل الحسابات المسجّلة لا الإدارية وحدها.
+        </EmptyState>
       ) : null}
 
-      {filtered.length > 0 ? (
+      {rows.length > 0 ? (
         <ul className="aani-console-rowlist">
-          {filtered.map((account) => (
+          {rows.map((account) => (
             <li key={account.userId}>
-              <button type="button" className="aani-console-row" onClick={() => openAccount(account)}>
-                <ConsoleAvatar url={account.avatarUrl} />
-                <div className="aani-console-row__main">
-                  <span className="aani-console-row__name">
-                    {displayName(account.fullName, account.username)}
-                  </span>
-                  <span className="aani-console-row__meta">{displayUsername(account.username)}</span>
-                  <span className="aani-console-row__meta">
-                    {new Intl.NumberFormat('ar').format(account.permissions.length)} صلاحية فعلية
-                  </span>
-                </div>
-                <StatusPill>{capabilityLabel(account.capability)}</StatusPill>
-              </button>
+              <div className="aani-console-row">
+                <button
+                  type="button"
+                  className="aani-console-row__open"
+                  data-testid={`permission-account-${account.userId}`}
+                  onClick={() => openSections(account)}
+                >
+                  <ConsoleAvatar url={account.avatarUrl} />
+                  <div className="aani-console-row__main">
+                    <span className="aani-console-row__name">
+                      {displayAccountName(account.fullName, account.username, account.email)}
+                    </span>
+                    <span className="aani-console-row__meta">{displayUsername(account.username)}</span>
+                    {account.username === null && account.fullName === null ? (
+                      <span className="aani-console-row__meta">حساب مسجّل بلا ملف شخصي</span>
+                    ) : null}
+                    <span className="aani-console-row__meta">
+                      {new Intl.NumberFormat('ar').format(account.permissions.length)} صلاحية فعلية
+                      {account.protected ? ' — حساب معتمد محمي' : ''}
+                    </span>
+                  </div>
+                  <StatusPill>{capabilityLabel(account.capability)}</StatusPill>
+                </button>
+                <button
+                  type="button"
+                  className="aani-console-row__menu"
+                  aria-label={`أقسام صلاحيات ${displayAccountName(account.fullName, account.username, account.email)}`}
+                  data-testid={`permission-menu-${account.userId}`}
+                  onClick={() => openSections(account)}
+                >
+                  <MoreHorizontal size={18} aria-hidden="true" />
+                </button>
+              </div>
             </li>
           ))}
         </ul>
       ) : null}
 
-      <Notice>{DELEGATION_DISABLED_REASON}</Notice>
+      {data && data.total > CONSOLE_PAGE_SIZE ? (
+        <Pagination page={page} total={data.total} loading={loading} onChange={setPage} />
+      ) : null}
 
+      <Notice>{DELEGATION_RULES_REASON}</Notice>
+
+      {/* قائمة الأقسام: كل أقسام الصلاحيات في النظام. */}
       <ConsoleSheet
-        open={selected !== null}
-        title={selected ? displayName(selected.fullName, selected.username) : 'الصلاحيات'}
-        onClose={() => setSelected(null)}
+        open={menuFor !== null}
+        title={
+          menuFor ? displayAccountName(menuFor.fullName, menuFor.username, menuFor.email) : 'أقسام الصلاحيات'
+        }
+        onClose={() => setMenuFor(null)}
       >
-        {selected ? (
+        {menuFor ? (
           <>
+            <Notice>أقسام الصلاحيات في النظام. اختر قسماً لعرض صلاحياته الفردية ومنحها أو سحبها.</Notice>
+            <ul className="aani-console-rowlist">
+              {PERMISSION_SECTIONS.map((section) => (
+                <li key={section.id}>
+                  <button
+                    type="button"
+                    className="aani-console-row"
+                    data-testid={`permission-section-${section.id}`}
+                    onClick={() => openSection(menuFor, section)}
+                  >
+                    <div className="aani-console-row__main">
+                      <span className="aani-console-row__name">{section.label}</span>
+                      <span className="aani-console-row__meta">{section.description}</span>
+                      <span className="aani-console-permission__count">
+                        {new Intl.NumberFormat('ar').format(
+                          groupGrantedCount(section, menuFor.permissions),
+                        )}{' '}
+                        من {new Intl.NumberFormat('ar').format(section.permissions.length)} ممنوحة
+                        {sectionDelegable(section) ? '' : ' — لا تُمنح من اللوحة'}
+                      </span>
+                    </div>
+                    <ChevronLeft size={16} aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+      </ConsoleSheet>
+
+      {/* صلاحيات قسم واحد: مربع اختيار مستقل لكل صلاحية. */}
+      <ConsoleSheet
+        open={selected !== null && currentSection !== null}
+        title={
+          selected
+            ? `${displayAccountName(selected.fullName, selected.username, selected.email)} — ${currentSection?.label ?? ''}`
+            : 'الصلاحيات'
+        }
+        onClose={() => {
+          setSelected(null);
+          setSectionId(null);
+        }}
+      >
+        {selected && currentSection ? (
+          <>
+            <ConsoleButton
+              variant="ghost"
+              onClick={() => {
+                setSelected(null);
+                setSectionId(null);
+                setMenuFor(selected);
+              }}
+            >
+              <ChevronLeft size={14} aria-hidden="true" />
+              كل الأقسام
+            </ConsoleButton>
+
             <Notice>
-              {capabilityLabel(selected.capability)} — الصلاحيات المعروضة هي ما يعيده الخادم
-              (`_aani_admin_default_permissions`). لا تُضاف صلاحيات مالية إلى حساب إداري، ولا صلاحيات
-              مجتمعية إلى حساب مالي.
+              {capabilityLabel(selected.capability)} — الصلاحيات المعروضة هي ما يحسبه الخادم
+              (`_aani_admin_effective_permissions`). كل صلاحية مستقلة: منح واحدة لا يمسّ الأخرى.
             </Notice>
 
-            {ROLE_PERMISSION_GROUPS.map((group) => {
-              const enabled = groupEnabled(group, draft);
+            {selectedProtected ? (
+              <Notice tone="strong">
+                هذا حساب معتمد محمي: لا تُمنح صلاحياته ولا تُسحب من اللوحة، ويرفض الخادم أي تعديل.
+              </Notice>
+            ) : null}
+
+            {sectionLocked ? (
+              <Notice tone="strong">
+                {currentSection.id === 'treasury'
+                  ? 'صلاحيات الخزينة محصورة في الحساب المالي المعتمد ولا تُمنح من اللوحة؛ تُعرض هنا لتغطية كل أقسام النظام فقط.'
+                  : 'إدارة الأدوار لا تُفوَّض: يملكها الحساب الإداري المعتمد افتراضاً ولا تُمنح لغيره، وتُعرض هنا للتوضيح فقط.'}
+              </Notice>
+            ) : null}
+
+            {currentSection.permissions.map((permission) => {
+              const definition = ADMIN_PERMISSION_BY_KEY.get(permission);
+              const enabled = draft.includes(permission);
               return (
-                <div key={group.id} className="aani-console-permission">
-                  <div className="aani-console-permission__main">
-                    <span className="aani-console-permission__label">{group.label}</span>
-                    <span className="aani-console-permission__description">{group.description}</span>
-                    <span className="aani-console-permission__description">
-                      {enabled ? 'ممنوحة' : 'غير ممنوحة'} —{' '}
-                      {group.permissions
-                        .map((permission) => ADMIN_PERMISSION_BY_KEY.get(permission)?.key ?? permission)
-                        .join(', ')}
-                    </span>
-                  </div>
-                  <Toggle
+                <label key={permission} className="aani-console-permission">
+                  <input
+                    type="checkbox"
+                    className="aani-console-checkbox"
+                    data-testid={`permission-toggle-${permission}`}
+                    aria-label={definition?.label ?? permission}
                     checked={enabled}
-                    label={group.label}
-                    disabled={saving}
-                    onChange={(next) => toggleGroup(group.permissions, next)}
+                    disabled={saving || selectedProtected || sectionLocked}
+                    onChange={(event) => toggle(permission, event.target.checked)}
                   />
-                </div>
+                  <span className="aani-console-permission__main">
+                    <span className="aani-console-permission__label">
+                      {definition?.label ?? permission}
+                    </span>
+                    <span className="aani-console-permission__description">
+                      {definition?.description ?? 'صلاحية من الكتالوج المعتمد.'}
+                    </span>
+                    <span className="aani-console-permission__description">
+                      {permission} — {enabled ? 'ممنوحة' : 'غير ممنوحة'}
+                    </span>
+                  </span>
+                </label>
               );
             })}
 
-            <Notice>سبب التعديل المحفوظ في السجل: {SAVE_REASON}.</Notice>
-
-            <ConsoleButton block disabled={saving} onClick={() => void submit()}>
+            <ConsoleButton block disabled={saving || selectedProtected} onClick={() => void submit()}>
               حفظ الصلاحيات
             </ConsoleButton>
 
             {result ? <ResultLine>{result}</ResultLine> : null}
 
-            <Notice>
-              لا تغيير في نطاق الحساب الأساسي ولا إضافة دور رابع. المالية لا تُفوّض، وإدارة الأدوار
-              لا تُفوّض، ولا يمنح المفوّض نفسه صلاحية.
-            </Notice>
+            <Notice>سبب التعديل المحفوظ في السجل: {SAVE_REASON}.</Notice>
           </>
         ) : null}
       </ConsoleSheet>
