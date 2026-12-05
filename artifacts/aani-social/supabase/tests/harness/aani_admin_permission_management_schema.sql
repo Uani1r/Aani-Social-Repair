@@ -60,14 +60,17 @@ revoke all on table public.profiles from public, anon;
 grant select on table public.profiles to authenticated;
 
 -- الحسابات: مالي / إداري / رسمي (المعتمدة الثلاثة، تُشتق نطاقاتها من الترحيل
--- بالبريد) + ثلاثة حسابات عادية بلا نطاق، اثنان منها هدفان للمنح.
+-- بالبريد) + ثلاثة حسابات عادية بلا نطاق، اثنان منها هدفان للمنح، وحساب سابع
+-- مسجّل في auth.users **بلا صف profiles**: يثبت أن البحث يبدأ من auth.users
+-- فلا يُستبعد أي حساب مسجّل عند غياب ملفه الشخصي.
 insert into auth.users (id, email, phone, last_sign_in_at, created_at) values
   ('a0000000-0000-0000-0000-000000000001', 'anilaw2000@gmail.com', '+9647700000001', now() - interval '3 hours', now() - interval '90 days'),
   ('a0000000-0000-0000-0000-000000000002', 'ani.mohammed2000@gmail.com', '+9647700000002', now() - interval '2 hours', now() - interval '80 days'),
   ('a0000000-0000-0000-0000-000000000003', 'ilawyerm.a.a@gmail.com', '+9647700000003', now() - interval '1 hours', now() - interval '70 days'),
   ('a0000000-0000-0000-0000-000000000004', 'normal@example.com', null, now() - interval '40 minutes', now() - interval '30 days'),
   ('a0000000-0000-0000-0000-000000000005', 'second@example.com', null, now() - interval '30 minutes', now() - interval '20 days'),
-  ('a0000000-0000-0000-0000-000000000006', 'third@example.com', null, now() - interval '20 minutes', now() - interval '10 days')
+  ('a0000000-0000-0000-0000-000000000006', 'third@example.com', null, now() - interval '20 minutes', now() - interval '10 days'),
+  ('a0000000-0000-0000-0000-000000000007', 'noprofile@example.com', null, now() - interval '10 minutes', now() - interval '5 days')
 on conflict (id) do nothing;
 
 insert into public.profiles (id, username, full_name, avatar_url, city, created_at) values

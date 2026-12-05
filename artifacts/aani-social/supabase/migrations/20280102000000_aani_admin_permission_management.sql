@@ -21,7 +21,12 @@
 --   5) كل منح/سحب يُكتب في aani_admin_audit_log داخل المعاملة نفسها قبل
 --      العودة، وفشلُ الكتابة يُرجع التغيير كله.
 --   6) يُضيف قراءة الحسابات المسجّلة (بحث) لأن قائمة الحسابات الإدارية وحدها
---      لا تغطي الحسابات العادية المطلوب منحها صلاحيات.
+--      لا تغطي الحسابات العادية المطلوب منحها صلاحيات. مصدر البحث auth.users
+--      مع left join profiles: لا يُستبعد حساب مسجّل بلا صف ملف شخصي، والبريد
+--      بديلاً للاسم والصورة الافتراضية.
+--   7) محاولات المنح/السحب المرفوضة من جلسة موثقة (غير مخوّلة أو معطّلة) تُكتب
+--      في سجل التدقيق وتُرفض بـok=false بلا تغيير؛ الاستثناء 42501 كان يُرجع
+--      المعاملة كلها فتضيع سطور الرفض. الجلسة غير الموثقة تُرفض بلا تدقيق.
 -- =====================================================================
 
 begin;
@@ -219,8 +224,38 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------
+-- 5ب) رفض منظّم يُسجَّل في التدقيق: الاستثناء 42501 كان يُرجع المعاملة كلها
+--     فتُفقد معها سطور الرفض. الرفض هنا يعيد ok=false ويُبقي المعاملة حيّة
+--     (فيُحفظ سطر التدقيق)، ولا يغيّر أي صلاحية. الجلسة غير الموثقة لا تُسجَّل
+--     أبداً: auth.uid() = null لا يكتب تدقيقاً ولا يُقبل كجلسة موثقة.
+-- ---------------------------------------------------------------------
+create or replace function public._aani_admin_refuse(
+  p_action text,
+  p_target_id uuid,
+  p_permission text,
+  p_reason text,
+  p_message text
+)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is not null then
+    perform public._aani_admin_write_audit(
+      p_action, 'user', p_target_id, coalesce(p_reason, ''),
+      'error', 'permission', p_permission, true);
+  end if;
+  return jsonb_build_object('ok', false, 'error', p_message);
+end;
+$$;
+
+-- ---------------------------------------------------------------------
 -- 6) المنح: حساب إداري يملك إدارة الأدوار، لصلاحية قابلة للتفويض، على حساب
---    مسجّل غير محمي وغير نفسه. رفض منظّم (ok=false) يبقى مسجّلاً في التدقيق.
+--    مسجّل غير محمي وغير نفسه. كل رفض (غير مصرّح أو معطّل أو مقيّد) يُسجَّل في
+--    التدقيق ويعيد ok=false بلا تغيير، وهو الحدّ الخادمي نفسه لا تجاوز له.
 -- ---------------------------------------------------------------------
 create or replace function public.aani_admin_grant_permission(
   p_user_id uuid,
@@ -238,50 +273,57 @@ declare
   v_target uuid := p_user_id;
   v_reason text := nullif(btrim(coalesce(p_reason, '')), '');
 begin
-  perform public._aani_admin_require('admin.roles.delegate');
-
-  if not public._aani_admin_is_delegable(p_permission) then
-    perform public._aani_admin_write_audit(
-      'grant_permission', 'user', v_target, coalesce(p_reason, ''),
-      'error', 'permission', p_permission, true);
+  -- الجلسة غير الموثقة: رفض بلا تدقيق (لا تُسجَّل محاولة مجهولة كموثقة).
+  if auth.uid() is null then
     return jsonb_build_object(
       'ok', false,
-      'error', 'هذه الصلاحية غير قابلة للتفويض: المالية والرسمية وإدارة الأدوار لا تُمنح من اللوحة.');
+      'error', 'الجلسة غير موثقة: لا تُعدَّل الصلاحيات.');
+  end if;
+
+  -- حساب معطّل فعّالاً أو بلا إدارة الأدوار: رفض يُسجَّل ثم لا تغيير.
+  if not public.aani_admin_has_permission('admin.roles.delegate') then
+    return public._aani_admin_refuse(
+      'grant_permission', v_target, p_permission, p_reason,
+      'لا تملك صلاحية إدارة الأدوار: لا منح ولا تغيير.');
+  end if;
+  if public.aani_admin_is_suspended(auth.uid()) then
+    return public._aani_admin_refuse(
+      'grant_permission', v_target, p_permission, p_reason,
+      'الحساب معطّل: لا منح للصلاحيات حتى يُلغى التعطيل.');
+  end if;
+
+  if not public._aani_admin_is_delegable(p_permission) then
+    return public._aani_admin_refuse(
+      'grant_permission', v_target, p_permission, p_reason,
+      'هذه الصلاحية غير قابلة للتفويض: المالية والرسمية وإدارة الأدوار لا تُمنح من اللوحة.');
   end if;
 
   if v_target is null
      or not exists (select 1 from auth.users u where u.id = v_target) then
-    raise exception 'target account not found' using errcode = 'P0002';
+    return public._aani_admin_refuse(
+      'grant_permission', v_target, p_permission, p_reason,
+      'الحساب الهدف غير مسجّل: لا يُمنح صلاحية.');
   end if;
 
   -- لا منح الذات: المسؤول يمنح غيره فقط.
   if v_target = auth.uid() then
-    perform public._aani_admin_write_audit(
-      'grant_permission', 'user', v_target, coalesce(p_reason, ''),
-      'error', 'permission', p_permission, true);
-    return jsonb_build_object(
-      'ok', false,
-      'error', 'لا يمنح المسؤول صلاحية لنفسه: المنح لغيره وحده.');
+    return public._aani_admin_refuse(
+      'grant_permission', v_target, p_permission, p_reason,
+      'لا يمنح المسؤول صلاحية لنفسه: المنح لغيره وحده.');
   end if;
 
   -- الحسابات الثلاثة المعتمدة محمية: نطاقها ثابت ولا يُمس من اللوحة.
   if public._aani_admin_is_protected(v_target) then
-    perform public._aani_admin_write_audit(
-      'grant_permission', 'user', v_target, coalesce(p_reason, ''),
-      'error', 'permission', p_permission, true);
-    return jsonb_build_object(
-      'ok', false,
-      'error', 'الحسابات المعتمدة الثلاثة محمية: لا تُمنح ولا تُسحب صلاحياتها من اللوحة.');
+    return public._aani_admin_refuse(
+      'grant_permission', v_target, p_permission, p_reason,
+      'الحسابات المعتمدة الثلاثة محمية: لا تُمنح ولا تُسحب صلاحياتها من اللوحة.');
   end if;
 
   -- لا تصعيد: المفوّض لا يمنح ما لا يملكه هو.
   if not public.aani_admin_has_permission(p_permission) then
-    perform public._aani_admin_write_audit(
-      'grant_permission', 'user', v_target, coalesce(p_reason, ''),
-      'error', 'permission', p_permission, true);
-    return jsonb_build_object(
-      'ok', false,
-      'error', 'المفوّض لا يملك هذه الصلاحية ليمنحها.');
+    return public._aani_admin_refuse(
+      'grant_permission', v_target, p_permission, p_reason,
+      'المفوّض لا يملك هذه الصلاحية ليمنحها.');
   end if;
 
   insert into public.aani_admin_permissions
@@ -328,50 +370,56 @@ declare
   v_reason text := coalesce(nullif(btrim(coalesce(p_reason, '')), ''), '');
   v_target_cap text;
 begin
-  perform public._aani_admin_require('admin.roles.delegate');
-
-  if not public._aani_admin_is_delegable(p_permission) then
-    perform public._aani_admin_write_audit(
-      'revoke_permission', 'user', v_target, v_reason,
-      'error', 'permission', p_permission, true);
+  -- الجلسة غير الموثقة: رفض بلا تدقيق (لا تُسجَّل محاولة مجهولة كموثقة).
+  if auth.uid() is null then
     return jsonb_build_object(
       'ok', false,
-      'error', 'هذه الصلاحية غير قابلة للتفويض: المالية والرسمية وإدارة الأدوار لا تُسحب من اللوحة.');
+      'error', 'الجلسة غير موثقة: لا تُعدَّل الصلاحيات.');
+  end if;
+
+  if not public.aani_admin_has_permission('admin.roles.delegate') then
+    return public._aani_admin_refuse(
+      'revoke_permission', v_target, p_permission, p_reason,
+      'لا تملك صلاحية إدارة الأدوار: لا سحب ولا تغيير.');
+  end if;
+  if public.aani_admin_is_suspended(auth.uid()) then
+    return public._aani_admin_refuse(
+      'revoke_permission', v_target, p_permission, p_reason,
+      'الحساب معطّل: لا سحب للصلاحيات حتى يُلغى التعطيل.');
+  end if;
+
+  if not public._aani_admin_is_delegable(p_permission) then
+    return public._aani_admin_refuse(
+      'revoke_permission', v_target, p_permission, p_reason,
+      'هذه الصلاحية غير قابلة للتفويض: المالية والرسمية وإدارة الأدوار لا تُسحب من اللوحة.');
   end if;
 
   if v_target is null
      or not exists (select 1 from auth.users u where u.id = v_target) then
-    raise exception 'target account not found' using errcode = 'P0002';
+    return public._aani_admin_refuse(
+      'revoke_permission', v_target, p_permission, p_reason,
+      'الحساب الهدف غير مسجّل: لا يُسحب منه صلاحية.');
   end if;
 
   if v_target = auth.uid() then
-    perform public._aani_admin_write_audit(
-      'revoke_permission', 'user', v_target, v_reason,
-      'error', 'permission', p_permission, true);
-    return jsonb_build_object(
-      'ok', false,
-      'error', 'لا يسحب المسؤول صلاحية من نفسه: السحب من غيره وحده.');
+    return public._aani_admin_refuse(
+      'revoke_permission', v_target, p_permission, p_reason,
+      'لا يسحب المسؤول صلاحية من نفسه: السحب من غيره وحده.');
   end if;
 
   if public._aani_admin_is_protected(v_target) then
-    perform public._aani_admin_write_audit(
-      'revoke_permission', 'user', v_target, v_reason,
-      'error', 'permission', p_permission, true);
-    return jsonb_build_object(
-      'ok', false,
-      'error', 'الحسابات المعتمدة الثلاثة محمية: لا تُمنح ولا تُسحب صلاحياتها من اللوحة.');
+    return public._aani_admin_refuse(
+      'revoke_permission', v_target, p_permission, p_reason,
+      'الحسابات المعتمدة الثلاثة محمية: لا تُمنح ولا تُسحب صلاحياتها من اللوحة.');
   end if;
 
   v_target_cap := coalesce(public._aani_admin_capability_of(v_target), 'none');
 
   -- لا سحب لصلاحية غير فعّالة (لا صف يُنشأ بلا أثر).
   if not (p_permission = any (public._aani_admin_effective_permissions(v_target, v_target_cap))) then
-    perform public._aani_admin_write_audit(
-      'revoke_permission', 'user', v_target, v_reason,
-      'error', 'permission', p_permission, true);
-    return jsonb_build_object(
-      'ok', false,
-      'error', 'لا صلاحية فعّالة بهذا المفتاح على هذا الحساب لسحبها.');
+    return public._aani_admin_refuse(
+      'revoke_permission', v_target, p_permission, p_reason,
+      'لا صلاحية فعّالة بهذا المفتاح على هذا الحساب لسحبها.');
   end if;
 
   insert into public.aani_admin_permissions
@@ -421,24 +469,25 @@ begin
   perform public._aani_admin_require('admin.roles.delegate');
 
   with matched as (
+    -- المصدر auth.users: كل حساب مسجّل مضمون الظهور حتى لو غاب صف profiles
+    -- (الملف الشخصي قد لا يكون قد أُنشئ بعد). الاسم والصورة من profiles إن
+    -- وُجدت، والبريد بديلاً للاسم، والواجهة تعرض الصورة الافتراضية عند غيابها.
     select
-      p.id,
+      u.id,
       p.username,
       p.full_name,
       p.avatar_url,
-      p.created_at,
+      u.email,
+      coalesce(p.created_at, u.created_at) as created_at,
       coalesce(a.capability, 'none') as capability,
-      public._aani_admin_is_protected(p.id) as protected
-    from public.profiles p
-    left join public.aani_admin_accounts a on a.user_id = p.id
+      public._aani_admin_is_protected(u.id) as protected
+    from auth.users u
+    left join public.profiles p on p.id = u.id
+    left join public.aani_admin_accounts a on a.user_id = u.id
     where v_search is null
        or p.username ilike '%' || v_search || '%'
        or p.full_name ilike '%' || v_search || '%'
-       or exists (
-         select 1 from auth.users u
-         where u.id = p.id
-           and u.email ilike '%' || v_search || '%'
-       )
+       or u.email ilike '%' || v_search || '%'
   ),
   ordered as (
     select
@@ -458,6 +507,7 @@ begin
           'username', o.username,
           'fullName', o.full_name,
           'avatarUrl', o.avatar_url,
+          'email', o.email,
           'capability', o.capability,
           'protected', o.protected,
           'permissions', to_jsonb(public._aani_admin_effective_permissions(o.id, o.capability))
@@ -570,6 +620,7 @@ revoke all on function public._aani_admin_delegable_permissions() from public, a
 revoke all on function public._aani_admin_is_delegable(text) from public, anon, authenticated;
 revoke all on function public._aani_admin_override_state(uuid, text) from public, anon, authenticated;
 revoke all on function public._aani_admin_effective_permissions(uuid, text) from public, anon, authenticated;
+revoke all on function public._aani_admin_refuse(text, uuid, text, text, text) from public, anon, authenticated;
 
 revoke all on function public.aani_admin_actor() from public, anon;
 grant execute on function public.aani_admin_actor() to authenticated;

@@ -423,14 +423,18 @@ export interface AdminSystemHealth {
 /**
  * صفّ حساب مسجّل في قسم الأدوار والصلاحيات (بحث خادمي في كل الحسابات).
  *
- * `permissions` هي الصلاحيات الفعلية كما يحسبها الخادم (الافتراضية + الممنوحة
- * فعّالةً)؛ لا تُشتق في الواجهة ولا تُخترع.
+ * المصدر `auth.users` مع `left join profiles`: يظهر الحساب ولو غاب ملفه الشخصي،
+ * فتبقى `username`/`fullName`/`avatarUrl` فارغة و`email` بديلاً للاسم والصورة
+ * الافتراضية. `permissions` هي الصلاحيات الفعلية كما يحسبها الخادم (الافتراضية
+ * + الممنوحة فعّالةً)؛ لا تُشتق في الواجهة ولا تُخترع.
  */
 export interface AdminPermissionAccount {
   userId: string;
   username: string | null;
   fullName: string | null;
   avatarUrl: string | null;
+  /** بريد الحساب المسجّل (بديل الاسم عند غياب صف profiles). */
+  email: string | null;
   capability: 'admin' | 'financial' | 'official' | 'none';
   /** الحسابات الثلاثة المعتمدة: نطاقها ثابت ولا تُعدَّل صلاحياتها من اللوحة. */
   protected: boolean;

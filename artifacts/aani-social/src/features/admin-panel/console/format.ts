@@ -293,6 +293,22 @@ export function displayUsername(username: string | null | undefined): string {
   return handle ? `@${handle}` : 'بدون اسم مستخدم';
 }
 
+/**
+ * اسم حساب مسجّل في قسم الأدوار: الاسم الكامل ثم اسم المستخدم، وإن غاب صف
+ * profiles (الحساب مسجّل فقط) فالبريد بديلاً لا يُخترع منه اسم. الصورة عند
+ * غيابها هي الصورة الافتراضية في `ConsoleAvatar`.
+ */
+export function displayAccountName(
+  fullName: string | null | undefined,
+  username: string | null | undefined,
+  email: string | null | undefined,
+): string {
+  const name = displayName(fullName, username);
+  if (name !== 'بدون اسم') return name;
+  const mail = (email ?? '').trim();
+  return mail ? mail : 'حساب مسجّل بلا ملف شخصي';
+}
+
 /** مجموعة صلاحيات واحدة في قسم الأدوار والصلاحيات. */
 export interface ConsolePermissionGroup {
   /**

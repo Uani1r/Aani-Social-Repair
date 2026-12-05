@@ -44,6 +44,7 @@ begin
   -- الدوال الداخلية لا تُستدعى من أي دور عميل.
   if has_function_privilege('authenticated', 'public._aani_admin_effective_permissions(uuid,text)', 'execute')
      or has_function_privilege('authenticated', 'public._aani_admin_override_state(uuid,text)', 'execute')
+     or has_function_privilege('authenticated', 'public._aani_admin_refuse(text,uuid,text,text,text)', 'execute')
      or has_function_privilege('authenticated', 'public._aani_admin_delegable_permissions()', 'execute') then
     raise exception 'ASSERT: the internal helpers must not be callable by a client role';
   end if;
@@ -284,25 +285,33 @@ begin
 end
 $$;
 
--- 7) حساب بلا صلاحية لا يعدّل الصلاحيات: رفض خادمي صريح (42501).
+-- 7) حساب بلا صلاحية إدارة الأدوار لا يعدّل الصلاحيات: رفض منظّم (ok=false)
+--    يُسجَّل في التدقيق ولا يغيّر شيئاً، والقراءة وحدها تبقى استثناء 42501.
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'fin', false);
 do $$
+declare
+  v jsonb;
 begin
-  begin
-    perform public.aani_admin_grant_permission(
-      'a0000000-0000-0000-0000-000000000005', 'admin.content.moderate', 'محاولة مالي', null);
+  v := public.aani_admin_grant_permission(
+    'a0000000-0000-0000-0000-000000000005', 'admin.content.moderate', 'محاولة مالي', null);
+  if (v ->> 'ok')::boolean then
     raise exception 'ASSERT: the financial account must not grant permissions';
-  exception
-    when insufficient_privilege then null;
-  end;
-  begin
-    perform public.aani_admin_revoke_permission(
-      'a0000000-0000-0000-0000-000000000004', 'admin.reports.review', 'محاولة مالي');
+  end if;
+  if coalesce(v ->> 'error', '') = '' then
+    raise exception 'ASSERT: the unauthorized refusal must state a reason';
+  end if;
+
+  v := public.aani_admin_revoke_permission(
+    'a0000000-0000-0000-0000-000000000004', 'admin.reports.review', 'محاولة مالي');
+  if (v ->> 'ok')::boolean then
     raise exception 'ASSERT: the financial account must not revoke permissions';
-  exception
-    when insufficient_privilege then null;
-  end;
+  end if;
+  if coalesce(v ->> 'error', '') = '' then
+    raise exception 'ASSERT: the unauthorized revoke must state a reason';
+  end if;
+
+  -- القراءة تبقى استثناءً (لا تُسجَّل محاولة قراءة كمحاولة منح).
   begin
     perform public.aani_admin_search_permission_accounts(null, 20, 0);
     raise exception 'ASSERT: the financial account must not list permission accounts';
@@ -314,18 +323,47 @@ $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
+-- المحاولتان محفوظتان في التدقيق: الفاعل حسابه، والهدف والصلاحية مذكوران.
+do $$
+begin
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'grant_permission'
+      and result = 'error'
+      and actor_user_id = 'a0000000-0000-0000-0000-000000000001'
+      and target_id = 'a0000000-0000-0000-0000-000000000005'
+      and ref_id = 'admin.content.moderate'
+  ) then
+    raise exception 'ASSERT: the unauthorized grant attempt must be audited';
+  end if;
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'revoke_permission'
+      and result = 'error'
+      and actor_user_id = 'a0000000-0000-0000-0000-000000000001'
+      and target_id = 'a0000000-0000-0000-0000-000000000004'
+      and ref_id = 'admin.reports.review'
+  ) then
+    raise exception 'ASSERT: the unauthorized revoke attempt must be audited';
+  end if;
+end
+$$;
+
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'usr', false);
 do $$
+declare
+  v jsonb;
 begin
-  -- الحساب العادي الممنوح صلاحية لا يصبح مفوّضاً.
-  begin
-    perform public.aani_admin_grant_permission(
-      'a0000000-0000-0000-0000-000000000006', 'admin.users.manage', 'محاولة عادي', null);
+  -- الحساب العادي الممنوح صلاحية لا يصبح مفوّضاً، والمحاولة تُسجَّل.
+  v := public.aani_admin_grant_permission(
+    'a0000000-0000-0000-0000-000000000006', 'admin.users.manage', 'محاولة عادي', null);
+  if (v ->> 'ok')::boolean then
     raise exception 'ASSERT: a delegated account must not become a delegator';
-  exception
-    when insufficient_privilege then null;
-  end;
+  end if;
+  if coalesce(v ->> 'error', '') = '' then
+    raise exception 'ASSERT: the delegated account refusal must state a reason';
+  end if;
 end
 $$;
 reset role;
@@ -333,6 +371,16 @@ select set_config('request.jwt.claim.sub', '', false);
 
 do $$
 begin
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'grant_permission'
+      and result = 'error'
+      and actor_user_id = 'a0000000-0000-0000-0000-000000000004'
+      and target_id = 'a0000000-0000-0000-0000-000000000006'
+  ) then
+    raise exception 'ASSERT: the delegated account attempt must be audited';
+  end if;
+  -- ولم ينتج عن أي محاولة مرفوضة صف صلاحية (لا تصعيد ولا نجاح وهمي).
   if exists (
     select 1 from public.aani_admin_permissions
     where user_id in (
@@ -340,6 +388,113 @@ begin
       'a0000000-0000-0000-0000-000000000006')
   ) then
     raise exception 'ASSERT: a refused actor must not create a row';
+  end if;
+end
+$$;
+
+-- 7ب) حساب معطّل: محاولة المنح/السحب تُرفض وتُسجَّل، ولا تُغيّر شيئاً.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'adm', false);
+do $$
+declare
+  v jsonb;
+begin
+  v := public.aani_admin_suspend_user(
+    'a0000000-0000-0000-0000-000000000006', 'تعطيل للاختبار', null);
+  if (v ->> 'ok')::boolean is not true then
+    raise exception 'ASSERT: suspending the third account must succeed, got %', v;
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'usr3', false);
+do $$
+declare
+  v jsonb;
+begin
+  v := public.aani_admin_grant_permission(
+    'a0000000-0000-0000-0000-000000000005', 'admin.content.moderate', 'محاولة معطّل', null);
+  if (v ->> 'ok')::boolean then
+    raise exception 'ASSERT: a suspended account must not grant permissions';
+  end if;
+  if coalesce(v ->> 'error', '') = '' then
+    raise exception 'ASSERT: the suspended refusal must state a reason';
+  end if;
+
+  v := public.aani_admin_revoke_permission(
+    'a0000000-0000-0000-0000-000000000005', 'admin.content.moderate', 'محاولة معطّل');
+  if (v ->> 'ok')::boolean then
+    raise exception 'ASSERT: a suspended account must not revoke permissions';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+do $$
+begin
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'grant_permission'
+      and result = 'error'
+      and actor_user_id = 'a0000000-0000-0000-0000-000000000006'
+      and target_id = 'a0000000-0000-0000-0000-000000000005'
+  ) then
+    raise exception 'ASSERT: the suspended account attempt must be audited';
+  end if;
+  if exists (
+    select 1 from public.aani_admin_permissions
+    where user_id = 'a0000000-0000-0000-0000-000000000005'
+      and permission = 'admin.content.moderate'
+  ) then
+    raise exception 'ASSERT: a suspended account must not create a row';
+  end if;
+end
+$$;
+
+-- 7ج) جلسة غير موثقة (لا هوية): رفض بلا تدقيق ولا تغيير، وanon بلا تنفيذ.
+select set_config(
+  'target.audit_before',
+  (select count(*)::text from public.aani_admin_audit_log),
+  false);
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', '', false);
+do $$
+declare
+  v jsonb;
+begin
+  v := public.aani_admin_grant_permission(
+    'a0000000-0000-0000-0000-000000000005', 'admin.content.moderate', 'محاولة مجهولة', null);
+  if (v ->> 'ok')::boolean then
+    raise exception 'ASSERT: an unauthenticated session must not grant permissions';
+  end if;
+  if coalesce(v ->> 'error', '') = '' then
+    raise exception 'ASSERT: the unauthenticated refusal must state a reason';
+  end if;
+
+  v := public.aani_admin_revoke_permission(
+    'a0000000-0000-0000-0000-000000000004', 'admin.reports.review', 'محاولة مجهولة');
+  if (v ->> 'ok')::boolean then
+    raise exception 'ASSERT: an unauthenticated session must not revoke permissions';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+do $$
+begin
+  -- المحاولة المجهولة لا تُكتب كأنها محاولة حساب موثق.
+  if (select count(*) from public.aani_admin_audit_log)
+     <> current_setting('target.audit_before')::bigint then
+    raise exception 'ASSERT: an unauthenticated attempt must not be audited';
+  end if;
+  if has_function_privilege('anon', 'public.aani_admin_grant_permission(uuid,text,text,timestamptz)', 'execute') then
+    raise exception 'ASSERT: anon must not execute the grant RPC';
   end if;
 end
 $$;
@@ -421,7 +576,17 @@ $$;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
--- 10) البحث يغطي كل الحسابات المسجّلة (لا الإدارية وحدها) مع النطاق والصلاحيات.
+-- 10) البحث يغطي كل الحسابات المسجّلة (لا الإدارية وحدها) مع النطاق والصلاحيات،
+--     ومصدره auth.users فلا يُستبعد حساب مسجّل بلا صف profiles.
+do $$
+begin
+  if (select count(*) from auth.users) <> 7
+     or (select count(*) from public.profiles) <> 6 then
+    raise exception 'ASSERT: the harness needs seven registered accounts and six profiles';
+  end if;
+end
+$$;
+
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'adm', false);
 do $$
@@ -431,11 +596,12 @@ declare
   v_total integer;
   v_normal jsonb;
   v_third jsonb;
+  v_no_profile jsonb;
   v_protected integer := 0;
 begin
   v := public.aani_admin_search_permission_accounts(null, 20, 0);
   v_total := (v ->> 'total')::int;
-  if v_total <> 6 then
+  if v_total <> 7 then
     raise exception 'ASSERT: every registered account must be listed, got %', v_total;
   end if;
 
@@ -447,9 +613,14 @@ begin
       v_normal := v_row;
     elsif v_row ->> 'userId' = 'a0000000-0000-0000-0000-000000000006' then
       v_third := v_row;
+    elsif v_row ->> 'userId' = 'a0000000-0000-0000-0000-000000000007' then
+      v_no_profile := v_row;
     end if;
-    if coalesce(v_row ->> 'username', '') = '' and coalesce(v_row ->> 'fullName', '') = '' then
-      raise exception 'ASSERT: a result row must show the profile, the name and the username';
+    -- لكل صف بديل صالح: اسم أو اسم مستخدم، أو بريد الحساب عند غياب الملف.
+    if coalesce(v_row ->> 'username', '') = ''
+       and coalesce(v_row ->> 'fullName', '') = ''
+       and coalesce(v_row ->> 'email', '') = '' then
+      raise exception 'ASSERT: every row must carry a name, a username or the account email';
     end if;
   end loop;
 
@@ -469,7 +640,27 @@ begin
     raise exception 'ASSERT: only the effective permissions must be listed, got %', v_normal -> 'permissions';
   end if;
 
-  -- بحث باسم المستخدم + بالاسم الكامل + بالبريد.
+  -- الحساب المسجّل بلا صف profiles: يظهر بالبريد وحده، بلا اسم أو صورة أو نطاق.
+  if v_no_profile is null then
+    raise exception 'ASSERT: a registered account without a profile row must still be listed';
+  end if;
+  if v_no_profile ->> 'username' is not null
+     or v_no_profile ->> 'fullName' is not null
+     or v_no_profile ->> 'avatarUrl' is not null then
+    raise exception 'ASSERT: the account without a profile must have no name, username or avatar';
+  end if;
+  if (v_no_profile ->> 'email') is distinct from 'noprofile@example.com' then
+    raise exception 'ASSERT: the email must be the fallback of the profile-less account';
+  end if;
+  if (v_no_profile ->> 'capability') is distinct from 'none'
+     or (v_no_profile ->> 'protected')::boolean then
+    raise exception 'ASSERT: the profile-less account is a normal, unprotected account';
+  end if;
+  if jsonb_array_length(v_no_profile -> 'permissions') <> 0 then
+    raise exception 'ASSERT: the profile-less account must have no permission';
+  end if;
+
+  -- بحث باسم المستخدم + بالاسم الكامل + بالبريد (مع الحساب بلا ملف).
   v := public.aani_admin_search_permission_accounts('normal_user', 20, 0);
   if (v ->> 'total')::int <> 1 then
     raise exception 'ASSERT: searching by username must find exactly one account';
@@ -485,6 +676,13 @@ begin
   if (v -> 'rows' -> 0 ->> 'userId') is distinct from 'a0000000-0000-0000-0000-000000000006' then
     raise exception 'ASSERT: the email search must return that account';
   end if;
+  v := public.aani_admin_search_permission_accounts('noprofile@example.com', 20, 0);
+  if (v ->> 'total')::int <> 1 then
+    raise exception 'ASSERT: searching by email must find the account without a profile';
+  end if;
+  if (v -> 'rows' -> 0 ->> 'userId') is distinct from 'a0000000-0000-0000-0000-000000000007' then
+    raise exception 'ASSERT: the email search must return the profile-less account';
+  end if;
 
   -- لا حسابات إدارية فقط: البحث الفارغ يعيد الحسابات العادية أيضاً.
   if jsonb_array_length(v -> 'rows') = 0 then
@@ -493,7 +691,7 @@ begin
 
   -- الصفحة والإزاحة: total حقيقي مع صفر صفوف للإزاحة البعيدة.
   v := public.aani_admin_search_permission_accounts(null, 20, 100);
-  if (v ->> 'total')::int <> 6 or jsonb_array_length(v -> 'rows') <> 0 then
+  if (v ->> 'total')::int <> 7 or jsonb_array_length(v -> 'rows') <> 0 then
     raise exception 'ASSERT: an offset beyond the end must keep the real total with no rows';
   end if;
   v := public.aani_admin_search_permission_accounts(null, 500, 0);
@@ -626,6 +824,7 @@ do $$
 declare
   v_ok integer;
   v_refused integer;
+  v_actor uuid;
 begin
   select count(*) into v_ok
   from public.aani_admin_audit_log
@@ -659,6 +858,31 @@ begin
       )
   ) then
     raise exception 'ASSERT: every applied change must record the actor, the target and the permission';
+  end if;
+
+  -- رفض المحاولات من الحسابات الموثقة (غير المخولة + المعطلة) محفوظ بالفاعل.
+  for v_actor in select unnest(array[
+    'a0000000-0000-0000-0000-000000000001',
+    'a0000000-0000-0000-0000-000000000004',
+    'a0000000-0000-0000-0000-000000000006']) loop
+    if not exists (
+      select 1 from public.aani_admin_audit_log
+      where action in ('grant_permission', 'revoke_permission')
+        and result = 'error'
+        and actor_user_id = v_actor
+    ) then
+      raise exception 'ASSERT: the refusal of % must be audited', v_actor;
+    end if;
+  end loop;
+
+  -- ولا نجاح من غير الحساب الإداري (لا تصعيد ولا تجاوز).
+  if exists (
+    select 1 from public.aani_admin_audit_log
+    where action in ('grant_permission', 'revoke_permission')
+      and result = 'ok'
+      and actor_user_id <> 'a0000000-0000-0000-0000-000000000002'
+  ) then
+    raise exception 'ASSERT: only the approved admin account may apply a change';
   end if;
 end
 $$;

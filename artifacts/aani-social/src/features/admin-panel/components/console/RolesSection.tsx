@@ -25,7 +25,7 @@ import {
   DELEGATION_RULES_REASON,
   PERMISSION_SECTIONS,
   capabilityLabel,
-  displayName,
+  displayAccountName,
   displayUsername,
   groupGrantedCount,
   pageOffset,
@@ -239,9 +239,12 @@ export default function RolesSection() {
                   <ConsoleAvatar url={account.avatarUrl} />
                   <div className="aani-console-row__main">
                     <span className="aani-console-row__name">
-                      {displayName(account.fullName, account.username)}
+                      {displayAccountName(account.fullName, account.username, account.email)}
                     </span>
                     <span className="aani-console-row__meta">{displayUsername(account.username)}</span>
+                    {account.username === null && account.fullName === null ? (
+                      <span className="aani-console-row__meta">حساب مسجّل بلا ملف شخصي</span>
+                    ) : null}
                     <span className="aani-console-row__meta">
                       {new Intl.NumberFormat('ar').format(account.permissions.length)} صلاحية فعلية
                       {account.protected ? ' — حساب معتمد محمي' : ''}
@@ -252,7 +255,7 @@ export default function RolesSection() {
                 <button
                   type="button"
                   className="aani-console-row__menu"
-                  aria-label={`أقسام صلاحيات ${displayName(account.fullName, account.username)}`}
+                  aria-label={`أقسام صلاحيات ${displayAccountName(account.fullName, account.username, account.email)}`}
                   data-testid={`permission-menu-${account.userId}`}
                   onClick={() => openSections(account)}
                 >
@@ -273,7 +276,9 @@ export default function RolesSection() {
       {/* قائمة الأقسام: كل أقسام الصلاحيات في النظام. */}
       <ConsoleSheet
         open={menuFor !== null}
-        title={menuFor ? displayName(menuFor.fullName, menuFor.username) : 'أقسام الصلاحيات'}
+        title={
+          menuFor ? displayAccountName(menuFor.fullName, menuFor.username, menuFor.email) : 'أقسام الصلاحيات'
+        }
         onClose={() => setMenuFor(null)}
       >
         {menuFor ? (
@@ -313,7 +318,7 @@ export default function RolesSection() {
         open={selected !== null && currentSection !== null}
         title={
           selected
-            ? `${displayName(selected.fullName, selected.username)} — ${currentSection?.label ?? ''}`
+            ? `${displayAccountName(selected.fullName, selected.username, selected.email)} — ${currentSection?.label ?? ''}`
             : 'الصلاحيات'
         }
         onClose={() => {

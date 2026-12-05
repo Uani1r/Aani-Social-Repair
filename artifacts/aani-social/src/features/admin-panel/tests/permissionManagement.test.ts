@@ -31,6 +31,7 @@ import {
   PERMISSION_SECTIONS,
   ROLE_PERMISSION_GROUPS,
   adminActionLabel,
+  displayAccountName,
   groupGrantedCount,
   sectionDelegable,
 } from '../console/format';
@@ -58,6 +59,7 @@ const PAGE: AdminPermissionAccountPage = {
       username: 'normal_user',
       fullName: 'مستخدم عادي',
       avatarUrl: null,
+      email: 'normal@example.com',
       capability: 'none',
       protected: false,
       permissions: ['admin.reports.review'],
@@ -67,6 +69,7 @@ const PAGE: AdminPermissionAccountPage = {
       username: 'founder_fin',
       fullName: null,
       avatarUrl: null,
+      email: null,
       capability: 'financial',
       protected: true,
       permissions: ['financial.balance.read'],
@@ -154,6 +157,14 @@ test('سجل التدقيق يسمّي المنح والسحب الفرديين 
   assert.equal(adminActionLabel('revoke_permission'), 'سحب صلاحية');
   // الأفعال القديمة المرفوضة تبقى مميّزة، فلا يُخلط بينها وبين المنح الفعلي.
   assert.equal(adminActionLabel('grant_permission_blocked'), 'منح صلاحية مرفوض');
+});
+
+test('اسم الحساب: الاسم ثم اسم المستخدم، والبريد بديلاً عند غياب الملف الشخصي', () => {
+  assert.equal(displayAccountName('مستخدم عادي', 'normal_user', 'normal@example.com'), 'مستخدم عادي');
+  assert.equal(displayAccountName(null, 'normal_user', 'normal@example.com'), '@normal_user');
+  // حساب مسجّل بلا صف profiles: البريد بديل الاسم، والصورة الافتراضية في الواجهة.
+  assert.equal(displayAccountName(null, null, 'noprofile@example.com'), 'noprofile@example.com');
+  assert.equal(displayAccountName('  ', '  ', '  '), 'حساب مسجّل بلا ملف شخصي');
 });
 
 // ——— 2) الخدمة: بحث خادمي fail-closed ———
