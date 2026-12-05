@@ -18,8 +18,11 @@ const DEFINITIONS_SOURCE = readFileSync(
   'utf8',
 );
 
+// نأخذ آخر ورود للعنوان: الأول قد يكون تعليقاً توثيقياً لا صفّ الإعدادات نفسه.
+const ENTRY_LABEL = 'تقرير الجرد المالي';
+
 test('الخيار موجود في إعدادات الملف الشخصي ويسبق الإدارة والحساب والخصوصية', () => {
-  const entry = PROFILE_SOURCE.indexOf('تقرير الجرد المالي');
+  const entry = PROFILE_SOURCE.lastIndexOf(ENTRY_LABEL);
   const admin = PROFILE_SOURCE.indexOf('<span>الإدارة</span>');
   const privacy = PROFILE_SOURCE.indexOf('الحساب والخصوصية');
   assert.ok(entry >= 0, 'الخيار غير موجود في الإعدادات');
@@ -28,7 +31,7 @@ test('الخيار موجود في إعدادات الملف الشخصي ويس
 });
 
 test('التصميم أبيض/أسود بنفس صفوف الإعدادات وأيقونة FileChartColumn', () => {
-  const entry = PROFILE_SOURCE.indexOf('تقرير الجرد المالي');
+  const entry = PROFILE_SOURCE.lastIndexOf(ENTRY_LABEL);
   assert.ok(entry > 0, 'الخيار غير موجود');
   const block = PROFILE_SOURCE.slice(Math.max(0, entry - 900), entry + 200);
   assert.match(block, /#FFFFFF/);
