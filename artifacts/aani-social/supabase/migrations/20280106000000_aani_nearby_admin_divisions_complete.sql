@@ -69,15 +69,17 @@ $$;
 -- ---------------------------------------------------------------------
 -- 1) مفاتيح طبيعية تمنع التكرار عند إعادة التطبيق أو إضافة بيانات لاحقة
 -- ---------------------------------------------------------------------
+-- إصلاح اسم تالف من الترحيل الأولي (خطأ إدخال: 'السمawa') — قبل الفهرس
+-- الفريد حتى لا يتعارض الإصلاح مع صف 'السماوة' الصحيح إن وُجد.
+update public.iq_districts
+   set name_ar = 'السماوة'
+ where name_ar = 'السمawa';
+
+-- مفاتيح طبيعية تمنع التكرار عند إعادة التطبيق أو إضافة بيانات لاحقة.
 create unique index if not exists iq_districts_governorate_name_uidx
   on public.iq_districts (governorate_id, name_ar);
 create unique index if not exists iq_sub_districts_district_name_uidx
   on public.iq_sub_districts (district_id, name_ar);
-
--- إصلاح اسم تالف من الترحيل الأولي (خطأ إدخال: 'السمawa').
-update public.iq_districts
-   set name_ar = 'السماوة'
- where name_ar = 'السمawa';
 
 -- ---------------------------------------------------------------------
 -- 2) المحافظات الـ19 — مركز تقريبي لكل محافظة
