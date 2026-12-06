@@ -3338,6 +3338,120 @@ jobs:
 
 
 
+  # استيراد حدود OCHA/HDX (ADM1 + ADM2) إلى آني: يُبنى مخطط مصغّر على صورة
+  # postgis (جداول التقسيم + عمودا boundary + حارسا التعطيل + بذور)، وتُجرَّب
+  # أدوات الاستيراد على ملفات fixtures (وحدة)، ثم يُصدَّر من القاعدة لقطة
+  # المحافظات والأقضية والنواحي، ويُولَّد التقرير وimport.sql، ويُطبَّق مرتين،
+  # ثم تُتحقق الهندسة والتبعية واستثناء حلبجة. بعد ذلك يُطبَّق 20280106000000
+  # نفسه (المدموج في main) على القاعدة نفسها، ويُتحقق أن دالة التحديد بالاحتواء
+  # تعيد المعرفات الصحيحة للنقاط داخل الحدود المستوردة، وبلا نتائج خارجها.
+  iraq-admin-boundaries-import:
+    name: Iraq admin boundaries import
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_iraq_boundaries_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_iraq_boundaries_test
+      TOOL_DIR: artifacts/aani-social/supabase/tools/iraq_admin_boundaries
+      OUT_DIR: /tmp/iraq-admin-boundaries
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Unit tests (normalize, geometry, matching, SQL build, run)
+        run: node --test "$TOOL_DIR"/tests/*.test.mjs
+
+      - name: Build the reduced schema and seed
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/iraq_admin_boundaries_import_schema.sql
+
+      - name: Export the database snapshot
+        run: |
+          mkdir -p "$OUT_DIR/snapshot"
+          psql -At -c "select coalesce(json_agg(row_to_json(t) order by t.id), '[]'::json) from (select id, name_ar, name_en, code from public.iq_governorates) t" > "$OUT_DIR/snapshot/governorates.json"
+          psql -At -c "select coalesce(json_agg(row_to_json(t) order by t.id), '[]'::json) from (select id, governorate_id, name_ar, name_en from public.iq_districts) t" > "$OUT_DIR/snapshot/districts.json"
+          psql -At -c "select coalesce(json_agg(row_to_json(t) order by t.id), '[]'::json) from (select id, district_id, name_ar, name_en from public.iq_sub_districts) t" > "$OUT_DIR/snapshot/sub-districts.json"
+          node -e "const fs=require('fs');for(const f of ['governorates','districts','sub-districts']){const p=process.env.OUT_DIR+'/snapshot/'+f+'.json';const rows=JSON.parse(fs.readFileSync(p,'utf8'));if(!Array.isArray(rows)||rows.length===0){throw new Error('snapshot vide: '+f);}}"
+
+      - name: Generate the audit report and the import file
+        run: |
+          node "$TOOL_DIR/run.mjs" \
+            --adm1 "$TOOL_DIR/fixtures/irq_admin1.fixture.geojson" \
+            --adm2 "$TOOL_DIR/fixtures/irq_admin2.fixture.geojson" \
+            --governorates "$OUT_DIR/snapshot/governorates.json" \
+            --districts "$OUT_DIR/snapshot/districts.json" \
+            --sub-districts "$OUT_DIR/snapshot/sub-districts.json" \
+            --out "$OUT_DIR/out"
+          node -e "const r=require(process.env.OUT_DIR+'/out/report.json');if(r.updates.governorates!==18||r.updates.districts!==6){throw new Error('عدد التحديثات غير متوقع: '+JSON.stringify(r.updates));}if(r.districts.ambiguous.length!==1||r.districts.unmatched.length!==1||r.districts.excluded.length!==1){throw new Error('تصنيف الأقضية غير متوقع');}console.log('report: 18 governorates / 6 districts; ambiguous 1, unmatched 1, excluded 1');"
+
+      - name: Refuse to import when a match is ambiguous
+        run: |
+          if node "$TOOL_DIR/run.mjs" \
+            --adm1 "$TOOL_DIR/fixtures/irq_admin1.fixture.geojson" \
+            --adm2 "$TOOL_DIR/fixtures/irq_admin2.fixture.geojson" \
+            --governorates "$OUT_DIR/snapshot/governorates.json" \
+            --districts "$OUT_DIR/snapshot/districts.json" \
+            --sub-districts "$OUT_DIR/snapshot/sub-districts.json" \
+            --out "$OUT_DIR/strict" \
+            --require-clean; then
+            echo "expected the ambiguous match to block the import" >&2
+            exit 1
+          fi
+          if [ -f "$OUT_DIR/strict/import.sql" ]; then
+            echo "the strict run must not write import.sql" >&2
+            exit 1
+          fi
+
+      - name: Apply the generated import
+        run: psql -v ON_ERROR_STOP=1 -f "$OUT_DIR/out/import.sql"
+
+      - name: Re-apply the import (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f "$OUT_DIR/out/import.sql"
+
+      - name: Assert geometry, parents, Halabja and containment
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/iraq_admin_boundaries_import.test.sql
+
+      - name: Reject a stale snapshot and roll back
+        run: bash "$TOOL_DIR/tests/stale-snapshot.sh" "$OUT_DIR/out/import.sql" "$OUT_DIR"
+
+      - name: Apply the admin divisions migration on the same database
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280106000000_aani_nearby_admin_divisions_complete.sql
+
+      - name: Assert the boundary resolver returns the imported ids
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/iraq_admin_boundaries_resolver.test.sql
+
+
+
   # الأشخاص القريبون على PostgreSQL مؤقتة: يُبنى مخطط مصغّر (profiles +
   # جداول التقسيم + جدول المواقع + حارسا التعطيل + النسخة القديمة من
   # aani_upsert_nearby_location)، ويُطبَّق الترحيل مرتين، ثم يُشغَّل الاختبار:

@@ -1,0 +1,23 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"type":"Feature","properties":{"adm1_name1":"الانبار","adm1_name":"Al-Anbar","adm1_pcode":"IQG01","center_lat":33.25,"center_lon":41.5},"geometry":{"type":"Polygon","coordinates":[[[41.0,33.0],[42.0,33.0],[42.0,33.5],[41.0,33.5],[41.0,33.0]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"البصرة","adm1_name":"Al-Basrah","adm1_pcode":"IQG02","center_lat":30.3,"center_lon":47.3},"geometry":{"type":"Polygon","coordinates":[[[47.0,30.0],[47.6,30.0],[47.6,30.6],[47.0,30.6],[47.0,30.0]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"المثنى","adm1_name":"Al-Muthanna","adm1_pcode":"IQG03","center_lat":30.25,"center_lon":45.1},"geometry":{"type":"Polygon","coordinates":[[[44.8,30.0],[45.4,30.0],[45.4,30.5],[44.8,30.5],[44.8,30.0]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"النجف","adm1_name":"Al-Najaf","adm1_pcode":"IQG04","center_lat":31.7,"center_lon":43.8},"geometry":{"type":"Polygon","coordinates":[[[43.6,31.4],[44.0,31.4],[44.0,32.0],[43.6,32.0],[43.6,31.4]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"القادسية","adm1_name":"Al-Qadissiya","adm1_pcode":"IQG05","center_lat":31.5,"center_lon":44.9},"geometry":{"type":"Polygon","coordinates":[[[44.6,31.2],[45.2,31.2],[45.2,31.8],[44.6,31.8],[44.6,31.2]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"السليمانية","adm1_name":"Al-Sulaymaniyah","adm1_pcode":"IQG06","center_lat":35.3,"center_lon":45.7},"geometry":{"type":"Polygon","coordinates":[[[45.4,35.0],[46.0,35.0],[46.0,35.6],[45.4,35.6],[45.4,35.0]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"بابل","adm1_name":"Babil","adm1_pcode":"IQG07","center_lat":32.5,"center_lon":44.3},"geometry":{"type":"Polygon","coordinates":[[[44.0,32.2],[44.6,32.2],[44.6,32.8],[44.0,32.8],[44.0,32.2]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"بغداد","adm1_name":"Baghdad","adm1_pcode":"IQG08","center_lat":33.25,"center_lon":44.3},"geometry":{"type":"Polygon","coordinates":[[[44.0,33.0],[44.6,33.0],[44.6,33.5],[44.0,33.5],[44.0,33.0]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"دهوك","adm1_name":"Duhok","adm1_pcode":"IQG09","center_lat":37.0,"center_lon":42.3},"geometry":{"type":"Polygon","coordinates":[[[42.0,36.8],[42.6,36.8],[42.6,37.2],[42.0,37.2],[42.0,36.8]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"ديالى","adm1_name":"Diyala","adm1_pcode":"IQG10","center_lat":33.9,"center_lon":44.9},"geometry":{"type":"Polygon","coordinates":[[[44.6,33.6],[45.2,33.6],[45.2,34.2],[44.6,34.2],[44.6,33.6]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"اربيل","adm1_name":"Erbil","adm1_pcode":"IQG11","center_lat":36.3,"center_lon":44.3},"geometry":{"type":"Polygon","coordinates":[[[44.0,36.0],[44.6,36.0],[44.6,36.6],[44.0,36.6],[44.0,36.0]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"كربلاء","adm1_name":"Kerbala","adm1_pcode":"IQG12","center_lat":32.25,"center_lon":43.8},"geometry":{"type":"Polygon","coordinates":[[[43.6,32.0],[44.0,32.0],[44.0,32.5],[43.6,32.5],[43.6,32.0]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"كركوك","adm1_name":"Kirkuk","adm1_pcode":"IQG13","center_lat":35.2,"center_lon":44.2},"geometry":{"type":"Polygon","coordinates":[[[44.0,35.0],[44.4,35.0],[44.4,35.4],[44.0,35.4],[44.0,35.0]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"ميسان","adm1_name":"Maysan","adm1_pcode":"IQG14","center_lat":31.9,"center_lon":47.3},"geometry":{"type":"Polygon","coordinates":[[[47.0,31.6],[47.6,31.6],[47.6,32.2],[47.0,32.2],[47.0,31.6]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"نينوى","adm1_name":"Ninewa","adm1_pcode":"IQG15","center_lat":36.25,"center_lon":43.3},"geometry":{"type":"Polygon","coordinates":[[[43.0,36.0],[43.6,36.0],[43.6,36.5],[43.0,36.5],[43.0,36.0]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"صلاح الدين","adm1_name":"Salah Al-Din","adm1_pcode":"IQG16","center_lat":34.3,"center_lon":43.3},"geometry":{"type":"Polygon","coordinates":[[[43.0,34.0],[43.6,34.0],[43.6,34.6],[43.0,34.6],[43.0,34.0]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"ذي قار","adm1_name":"Thi Qar","adm1_pcode":"IQG17","center_lat":30.9,"center_lon":46.3},"geometry":{"type":"Polygon","coordinates":[[[46.0,30.6],[46.6,30.6],[46.6,31.2],[46.0,31.2],[46.0,30.6]]]}},
+    {"type":"Feature","properties":{"adm1_name1":"واسط","adm1_name":"Wassit","adm1_pcode":"IQG18","center_lat":32.3,"center_lon":45.9},"geometry":{"type":"Polygon","coordinates":[[[45.6,32.0],[46.2,32.0],[46.2,32.6],[45.6,32.6],[45.6,32.0]]]}}
+  ]
+}

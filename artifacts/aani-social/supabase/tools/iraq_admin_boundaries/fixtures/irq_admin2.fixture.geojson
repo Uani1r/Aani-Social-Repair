@@ -1,0 +1,14 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"type":"Feature","properties":{"adm2_name1":"الكرخ","adm2_name":"Al-Karkh","adm2_pcode":"IQG08D01","adm1_name1":"بغداد","adm1_name":"Baghdad","adm1_pcode":"IQG08"},"geometry":{"type":"Polygon","coordinates":[[[44.1,33.1],[44.2,33.1],[44.2,33.2],[44.1,33.2],[44.1,33.1]]]}},
+    {"type":"Feature","properties":{"adm2_name1":"الرصافة","adm2_name":"Al-Rusafa","adm2_pcode":"IQG08D02","adm1_name1":"بغداد","adm1_name":"Baghdad","adm1_pcode":"IQG08"},"geometry":{"type":"Polygon","coordinates":[[[44.3,33.1],[44.4,33.1],[44.4,33.2],[44.3,33.2],[44.3,33.1]]]}},
+    {"type":"Feature","properties":{"adm2_name1":"السماوة","adm2_name":"Al-Samawa","adm2_pcode":"IQG03D01","adm1_name1":"المثنى","adm1_name":"Al-Muthanna","adm1_pcode":"IQG03"},"geometry":{"type":"Polygon","coordinates":[[[44.9,30.1],[45.0,30.1],[45.0,30.2],[44.9,30.2],[44.9,30.1]]]}},
+    {"type":"Feature","properties":{"adm2_name1":"الخضر","adm2_name":"Al-Khidhir","adm2_pcode":"IQG03D02","adm1_name1":"المثنى","adm1_name":"Al-Muthanna","adm1_pcode":"IQG03"},"geometry":{"type":"Polygon","coordinates":[[[45.1,30.1],[45.2,30.1],[45.2,30.2],[45.1,30.2],[45.1,30.1]]]}},
+    {"type":"Feature","properties":{"adm2_name1":"هيت","adm2_name":"Heet","adm2_pcode":"IQG01D02","adm1_name1":"الانبار","adm1_name":"Al-Anbar","adm1_pcode":"IQG01"},"geometry":{"type":"Polygon","coordinates":[[[41.2,33.2],[41.3,33.2],[41.3,33.3],[41.2,33.3],[41.2,33.2]]]}},
+    {"type":"Feature","properties":{"adm2_name1":"الموصل","adm2_name":"Mosul","adm2_pcode":"IQG15D01","adm1_name1":"نينوى","adm1_name":"Ninewa","adm1_pcode":"IQG15"},"geometry":{"type":"Polygon","coordinates":[[[43.1,36.1],[43.2,36.1],[43.2,36.2],[43.1,36.2],[43.1,36.1]]]}},
+    {"type":"Feature","properties":{"adm2_name1":"حلبجة","adm2_name":"Halabja","adm2_pcode":"IQG06D09","adm1_name1":"السليمانية","adm1_name":"Al-Sulaymaniyah","adm1_pcode":"IQG06"},"geometry":{"type":"Polygon","coordinates":[[[45.5,35.1],[45.6,35.1],[45.6,35.2],[45.5,35.2],[45.5,35.1]]]}},
+    {"type":"Feature","properties":{"adm2_name1":"الرمادي","adm2_name":"Ramadi","adm2_pcode":"IQG01D01","adm1_name1":"الانبار","adm1_name":"Al-Anbar","adm1_pcode":"IQG01"},"geometry":{"type":"Polygon","coordinates":[[[41.4,33.2],[41.5,33.2],[41.5,33.3],[41.4,33.3],[41.4,33.2]]]}},
+    {"type":"Feature","properties":{"adm2_name1":"قضاء لا يوجد","adm2_name":"Missing District","adm2_pcode":"IQG12D99","adm1_name1":"كربلاء","adm1_name":"Kerbala","adm1_pcode":"IQG12"},"geometry":{"type":"Polygon","coordinates":[[[43.7,32.1],[43.8,32.1],[43.8,32.2],[43.7,32.2],[43.7,32.1]]]}}
+  ]
+}
