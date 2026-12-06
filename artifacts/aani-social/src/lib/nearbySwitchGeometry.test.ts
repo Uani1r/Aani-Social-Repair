@@ -83,8 +83,11 @@ test('طلب الموقع تلقائي عند الفتح، والتحديث ال
 
 test('على الهاتف (≤360px) يبقى مفتاح الظهور بحجمه ولا يُخفى', () => {
   const css = read('../index.css');
-  const mediaStart = css.indexOf('@media (max-width: 360px)');
-  assert.equal(mediaStart > 0, true, 'استعلام الهاتف غير موجود');
+  const switchStart = css.indexOf('.nearby-users-switch {');
+  assert.equal(switchStart > 0, true, 'قاعدة المفتاح غير موجودة');
+  // استعلام الهاتف الخاص بهذه الشاشة هو الذي يلي قاعدة المفتاح (لا استعلام آخر أسبق).
+  const mediaStart = css.indexOf('@media (max-width: 360px)', switchStart);
+  assert.equal(mediaStart > switchStart, true, 'استعلام الهاتف غير موجود');
   const mediaEnd = css.indexOf('/* Temporary video-test mode', mediaStart);
   assert.equal(mediaEnd > mediaStart, true);
   const mediaBlock = css.slice(mediaStart, mediaEnd);
@@ -93,7 +96,6 @@ test('على الهاتف (≤360px) يبقى مفتاح الظهور بحجمه
   assert.equal(mediaBlock.includes('nearby-users-switch'), false);
   assert.equal(mediaBlock.includes('display: none'), false);
 
-  const switchStart = css.indexOf('.nearby-users-switch {');
   const switchEnd = css.indexOf('.nearby-users-switch[data-state="checked"]', switchStart);
   const switchBlock = css.slice(switchStart, switchEnd);
   // لا ينضغط داخل الشريط الضيق، ويبقى حجمه من الحدود وحدها.
