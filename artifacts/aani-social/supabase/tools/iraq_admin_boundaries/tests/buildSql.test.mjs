@@ -66,6 +66,26 @@ test('الاستيراد مقيّد بالمعرّف والاسم، والقضا
   assert.ok(built.sql.includes('not st_isvalid(boundary)'));
 });
 
+test('كل تحديث يتطلب صفاً واحداً بالضبط وإلا تُلغى المعاملة', () => {
+  // 18 محافظة + 6 أقضية: بعد كل update قراءة عدد الصفوف المتأثرة.
+  assert.equal((built.sql.match(/get diagnostics v_rows = row_count;/g) ?? []).length, 24);
+  assert.equal((built.sql.match(/if v_rows <> 1 then/g) ?? []).length, 24);
+  assert.equal((built.sql.match(/raise exception 'boundary import: governorate /g) ?? []).length, 18);
+  assert.equal((built.sql.match(/raise exception 'boundary import: district /g) ?? []).length, 6);
+  // كل تحديث يتبعه الفحص مباشرة: صفر صفوف لا يمرّ أبداً.
+  const guarded = built.sql.match(
+    /\n {2}update public\.(?:iq_governorates|iq_districts)\n[\s\S]*?;\n {2}get diagnostics v_rows = row_count;\n {2}if v_rows <> 1 then\n {4}raise exception 'boundary import: (?:governorate|district) [^']*', '[^']*', v_rows;\n {2}end if;/g,
+  );
+  assert.equal((guarded ?? []).length, 24, 'كل تحديث يتبعه الفحص مباشرة');
+  // الفحص يرفض أي عدد غير 1، لا صفراً ولا أكثر من واحد.
+  assert.equal(built.sql.includes('v_rows < 1'), false);
+  assert.equal(built.sql.includes('v_rows > 1'), false);
+  // كل التحديثات والفحوص والمعاملة الواحدة في كتلة do واحدة قبل commit.
+  assert.equal((built.sql.match(/^begin;$/gm) ?? []).length, 1);
+  assert.equal((built.sql.match(/^commit;$/gm) ?? []).length, 1);
+  assert.ok(built.sql.indexOf('if v_rows <> 1 then') < built.sql.indexOf('\ncommit;'));
+});
+
 test('الاستيراد لا يمسّ حلبجة ولا السجلات الملتبسة', () => {
   const halabjaIds = [
     '10000000-0000-4000-8000-000000000007',

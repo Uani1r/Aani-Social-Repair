@@ -65,9 +65,12 @@ artifacts/aani-social/supabase/data/iraq_admin_boundaries/
      والمستثناة، وعدد الحدود التي ستُحدَّث، وحكم `ready` أو `blocked`.
    - `import.sql`: ملف مراجعة يكتب عمود `boundary` وحده في
      `iq_governorates` و`iq_districts`، كل تحديث مقيّد بالمعرّف والاسم
-     (وللقضاء بمحافظته الأم)، مع فحص ختامي يلغي المعاملة إن لم يأخذ أي صف
-     حدوداً صحيحة. لا إدخال، ولا حذف، ولا تعديل أسماء أو معرفات أو علاقات،
-     ولا مساس بجدول آخر.
+     (وللقضاء بمحافظته الأم)، ويتبعه `GET DIAGNOSTICS … ROW_COUNT`، فإن لم
+     يطابق الشرط **صفاً واحداً بالضبط** (صفراً كان أو أكثر) رُفع استثناء وأُلغيت
+     المعاملة كلها فوراً؛ فلا يمرّ صف لم يُحدَّث لأن الفحص الختامي وجد حدوداً
+     قديمة صالحة. بعد التحديثات فحص ختامي يلغي المعاملة إن لم يأخذ أي صف حدوداً
+     صحيحة. لا إدخال، ولا حذف، ولا تعديل أسماء أو معرفات أو علاقات، ولا مساس
+     بجدول آخر.
 
 ## 4) التشغيل
 
@@ -110,9 +113,13 @@ node --test artifacts/aani-social/supabase/tools/iraq_admin_boundaries/tests/*.t
 - `match.test.mjs`: 18 محافظة و6 أقضية على ملفات fixtures، والالتباس
   والنقص والاستثناء، ومنع التكرار، وشرط المحافظة الأم.
 - `buildSql.test.mjs`: 18+6 تحديثاً، و`boundary` وحده، ولا إدخال/حذف/تعديل
-  بنية، وبلا حلبجة ولا الملتبس، وحتمية التوليد.
+  بنية، وبلا حلبجة ولا الملتبس، وحتمية التوليد، و`GET DIAGNOSTICS` بعد كل
+  تحديث يرفض أي عدد صفوف غير 1.
 - `run.test.mjs`: التشغيل الكامل على fixtures، والحكم `blocked`، ورفض
   `--require-clean`.
+- `stale-snapshot.sh`: يعدّل اسم محافظة في القاعدة بعد تصدير اللقطة (ولصف آخر
+  حدوداً قديمة صالحة)، فيجب أن يفشل الاستيراد كله ويتراجع (صفر صفوف لا يمرّ)،
+  ثم يُعيد الاسم ويقبل الاستيراد.
 
 اختبار SQL في CI على صورة `postgis/postgis`:
 
@@ -120,6 +127,8 @@ node --test artifacts/aani-social/supabase/tools/iraq_admin_boundaries/tests/*.t
 psql -f artifacts/aani-social/supabase/tests/harness/iraq_admin_boundaries_import_schema.sql
 # ثم توليد import.sql من fixtures ولقطة القاعدة، وتطبيقه مرتين
 psql -f artifacts/aani-social/supabase/tests/iraq_admin_boundaries_import.test.sql
+# ثم لقطة قديمة: تغيير اسم صف بعد التصدير يجب أن يُفشل الاستيراد ويتراجع
+bash artifacts/aani-social/supabase/tools/iraq_admin_boundaries/tests/stale-snapshot.sh <import.sql> <out dir>
 # ثم تطبيق الترحيل المدموج نفسه، واختبار دالة التحديد عليه
 psql -f artifacts/aani-social/supabase/migrations/20280106000000_aani_nearby_admin_divisions_complete.sql
 psql -f artifacts/aani-social/supabase/tests/iraq_admin_boundaries_resolver.test.sql

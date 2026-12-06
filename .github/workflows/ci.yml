@@ -3441,6 +3441,9 @@ jobs:
       - name: Assert geometry, parents, Halabja and containment
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/iraq_admin_boundaries_import.test.sql
 
+      - name: Reject a stale snapshot and roll back
+        run: bash "$TOOL_DIR/tests/stale-snapshot.sh" "$OUT_DIR/out/import.sql" "$OUT_DIR"
+
       - name: Apply the admin divisions migration on the same database
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280106000000_aani_nearby_admin_divisions_complete.sql
 

@@ -68,33 +68,54 @@ export function buildImportSql({ result, governorateFeatures, districtFeatures }
   lines.push('$$;');
   lines.push('');
 
+  lines.push('-- 1) التحديثات: كل صف مرة واحدة بالضبط، وإلا تُلغى المعاملة كلها.');
+  lines.push('--    أي شرط WHERE لا يطابق صفاً (تغيّر اسم أو معرّف أو محافظة أم بعد');
+  lines.push('--    اللقطة) يُرفض فوراً بـGET DIAGNOSTICS، فلا يبقى استيراد جزئي،');
+  lines.push('--    ولا ينجح الفحص الختامي بسبب boundary قديم صالح.');
+  lines.push('do $$');
+  lines.push('declare');
+  lines.push('  v_rows integer;');
+  lines.push('begin');
+
   if (governorates.length > 0) {
-    lines.push(`-- 1) المحافظات (${governorates.length}) — MultiPolygon SRID 4326 من ADM1.`);
+    lines.push('');
+    lines.push(`  -- المحافظات (${governorates.length}) — MultiPolygon SRID 4326 من ADM1.`);
     for (const entry of governorates) {
       const feature = governorateFeatures[entry.featureIndex];
-      lines.push('update public.iq_governorates');
-      lines.push(`   set boundary = st_setsrid(st_multi(st_geomfromgeojson(${TAG}${geometryText(feature, 'governorate', entry.featureIndex)}${TAG})), 4326)`);
-      lines.push(` where id = '${entry.row.id}'::uuid`);
-      lines.push(`   and name_ar = '${quote(entry.row.name_ar)}';`);
+      lines.push('  update public.iq_governorates');
+      lines.push(`     set boundary = st_setsrid(st_multi(st_geomfromgeojson(${TAG}${geometryText(feature, 'governorate', entry.featureIndex)}${TAG})), 4326)`);
+      lines.push(`   where id = '${entry.row.id}'::uuid`);
+      lines.push(`     and name_ar = '${quote(entry.row.name_ar)}';`);
+      lines.push('  get diagnostics v_rows = row_count;');
+      lines.push('  if v_rows <> 1 then');
+      lines.push(`    raise exception 'boundary import: governorate % affected % rows, expected exactly 1 — the snapshot no longer matches the database', '${quote(entry.row.name_ar)}', v_rows;`);
+      lines.push('  end if;');
       lines.push('');
     }
   }
 
   if (districts.length > 0) {
-    lines.push(`-- 2) الأقضية (${districts.length}) — MultiPolygon SRID 4326 من ADM2.`);
-    lines.push('--    كل تحديث مقيّد بمعرّف القضاء واسمه ومحافظته الأم المطابقة.');
+    lines.push(`  -- الأقضية (${districts.length}) — MultiPolygon SRID 4326 من ADM2.`);
+    lines.push('  -- كل تحديث مقيّد بمعرّف القضاء واسمه ومحافظته الأم المطابقة.');
     for (const entry of districts) {
       const feature = districtFeatures[entry.featureIndex];
-      lines.push('update public.iq_districts');
-      lines.push(`   set boundary = st_setsrid(st_multi(st_geomfromgeojson(${TAG}${geometryText(feature, 'district', entry.featureIndex)}${TAG})), 4326)`);
-      lines.push(` where id = '${entry.row.id}'::uuid`);
-      lines.push(`   and name_ar = '${quote(entry.row.name_ar)}'`);
-      lines.push(`   and governorate_id = '${entry.row.governorate_id}'::uuid;`);
+      lines.push('  update public.iq_districts');
+      lines.push(`     set boundary = st_setsrid(st_multi(st_geomfromgeojson(${TAG}${geometryText(feature, 'district', entry.featureIndex)}${TAG})), 4326)`);
+      lines.push(`   where id = '${entry.row.id}'::uuid`);
+      lines.push(`     and name_ar = '${quote(entry.row.name_ar)}'`);
+      lines.push(`     and governorate_id = '${entry.row.governorate_id}'::uuid;`);
+      lines.push('  get diagnostics v_rows = row_count;');
+      lines.push('  if v_rows <> 1 then');
+      lines.push(`    raise exception 'boundary import: district % affected % rows, expected exactly 1 — the snapshot no longer matches the database', '${quote(entry.row.name_ar)}', v_rows;`);
+      lines.push('  end if;');
       lines.push('');
     }
   }
 
-  lines.push('-- 3) فحص ختامي: كل صف مستهدف أخذ حدوداً صحيحة، وإلا تُلغى المعاملة.');
+  lines.push('end');
+  lines.push('$$;');
+  lines.push('');
+  lines.push('-- 2) فحص ختامي: كل صف مستهدف أخذ حدوداً صالحة، وإلا تُلغى المعاملة.');
   lines.push('do $$');
   lines.push('declare');
   lines.push('  v_gov_bad integer;');
