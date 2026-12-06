@@ -47,7 +47,6 @@ import {
   regionForGovernorate,
   regionForSubDistrict,
   regionKey,
-  regionLevel,
   regionQuery,
   type DivisionLevel,
   type NearbyPhase,
