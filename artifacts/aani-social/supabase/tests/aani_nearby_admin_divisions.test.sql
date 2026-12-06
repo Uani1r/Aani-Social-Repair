@@ -193,6 +193,14 @@ declare
   v_sub uuid;
   v_stored uuid;
 begin
+  -- الحساب والملف الشخصي أولاً (مفتاح خارجي على profiles).
+  insert into auth.users (id, email) values
+    ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'actor@example.com')
+  on conflict (id) do nothing;
+  insert into public.profiles (id, username, full_name, display_name) values
+    ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'actor', 'المستخدم الحالي', 'المستخدم الحالي')
+  on conflict (id) do nothing;
+
   perform set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
   set role authenticated;
 
@@ -270,7 +278,7 @@ declare
 begin
   select d.governorate_id, d.district_id, d.sub_district_id
     into v_gov, v_dist, v_sub
-  from public.aani_resolve_admin_division(33.3152, 44.3661) as d;
+  from public._aani_resolve_division_impl(33.3152, 44.3661) as d;
 
   insert into public.user_nearby_locations
     (user_id, latitude, longitude, accuracy, governorate_id, district_id, sub_district_id) values
@@ -333,7 +341,7 @@ declare
 begin
   select d.governorate_id, d.district_id
     into v_gov, v_dist
-  from public.aani_resolve_admin_division(33.3152, 44.3661) as d;
+  from public._aani_resolve_division_impl(33.3152, 44.3661) as d;
 
   perform set_config('aani.test_uid', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
   set role authenticated;
