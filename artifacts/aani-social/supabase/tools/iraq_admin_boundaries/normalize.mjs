@@ -37,6 +37,7 @@ export function normalizeEnglish(value) {
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
+    .trim()
     .replace(/[’'`]/g, '')
     .replace(/[‐-‒–—−]/g, '-')
     .replace(/^al[\s-]+/, '')
