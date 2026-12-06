@@ -63,3 +63,10 @@ Thumbs.db
 test-results/
 playwright-report/
 playwright/.cache/
+
+
+# OCHA/HDX Iraq administrative boundaries: البيانات الخام ثقيلة ولا تُحفظ في
+# المستودع. يُنزّل الملف الرسمي ويُفكّ محلياً في هذا المجلد (انظر
+# artifacts/aani-social/supabase/tools/iraq_admin_boundaries/README_AR.md)،
+# ويُحفظ الناتج (التقرير وملف الاستيراد) خارج المستودع أيضاً.
+artifacts/aani-social/supabase/data/iraq_admin_boundaries/
