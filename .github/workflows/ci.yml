@@ -3390,7 +3390,7 @@ jobs:
           fi
 
       - name: Unit tests (normalize, geometry, matching, SQL build, run)
-        run: node --test "$TOOL_DIR/tests/"
+        run: node --test "$TOOL_DIR"/tests/*.test.mjs
 
       - name: Build the reduced schema and seed
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/iraq_admin_boundaries_import_schema.sql

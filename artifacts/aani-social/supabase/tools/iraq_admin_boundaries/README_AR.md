@@ -101,7 +101,7 @@ node artifacts/aani-social/supabase/tools/iraq_admin_boundaries/run.mjs ... --re
 ## 5) الاختبارات
 
 ```bash
-node --test artifacts/aani-social/supabase/tools/iraq_admin_boundaries/tests/
+node --test artifacts/aani-social/supabase/tools/iraq_admin_boundaries/tests/*.test.mjs
 ```
 
 - `normalize.test.mjs`: التطبيع العربي والإنجليزي ومفاتيح الأسماء وحلبجة.
