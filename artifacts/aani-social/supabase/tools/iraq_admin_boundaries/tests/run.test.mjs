@@ -74,8 +74,8 @@ test('--require-clean يمنع التنفيذ عند الالتباس ولا ي�
   const result = run(dir, ['--require-clean']);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /BLOCKED/);
-  assert.equal(existsSync(join(dir, 'strict', 'import.sql')), false);
-  assert.equal(existsSync(join(dir, 'strict.report.json')), true);
+  assert.equal(existsSync(join(dir, 'out', 'import.sql')), false);
+  assert.equal(existsSync(join(dir, 'out.report.json')), true);
 });
 
 test('وسيط ناقص يُفشل التشغيل برسالة صريحة', () => {
