@@ -296,6 +296,12 @@ jobs:
       - name: Unit tests @workspace/aani-social (problem reports)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/problemReports.test.ts
 
+      # الأشخاص القريبون: طلب الموقع تلقائياً عند الحاجة فقط، ورفض الموقع
+      # القديم، وتنقّل محافظة→قضاء→ناحية، والبحث العربي، والعدّاد، والفلترة
+      # بمعرّفات التقسيم لا بالأسماء.
+      - name: Unit tests @workspace/aani-social (nearby people)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/nearbyLocationPolicy.test.ts ./src/lib/nearbyLocation.test.ts ./src/lib/nearbyLocationFlow.test.ts ./src/lib/nearbySwitchGeometry.test.ts
+
       # إعدادات الحساب: تغيير البريد (قبل التأكيد لا يتغيّر شيء)، فرض MFA
       # بقرار aal2 وحالات الفشل، جلسات الحساب وإبطال الجلسات الأخرى، وتعطيل
       # الحساب وحذفه (لا نجاح قبل رد الخادم، ولا حذف لوسائط من العميل).
@@ -3329,3 +3335,62 @@ jobs:
 
       - name: Assert submit, RLS, admin permission and separation
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_problem_reports.test.sql
+
+
+
+  # الأشخاص القريبون على PostgreSQL مؤقتة: يُبنى مخطط مصغّر (profiles +
+  # جداول التقسيم + جدول المواقع + حارسا التعطيل + النسخة القديمة من
+  # aani_upsert_nearby_location)، ويُطبَّق الترحيل مرتين، ثم يُشغَّل الاختبار:
+  # الأعداد الفعلية (19/148/251 ولكل محافظة، و37 قضاءً بلا ناحية)، لا حد أدنى؛
+  # وتحديد المنطقة باحتواء الحدود وحدها (صورة postgis لتحميل حدود اختبارية):
+  # بلا حدود NULL بلا تقريب مراكز، وكل مستوى يُفحص بحدوده، والتقسيم يُحسب
+  # خادمياً لا من العميل، والظهور الصريح فقط، واستبعاد الموقوف والمعطّل
+  # والمستخدم نفسه. لا Supabase.
+  aani-nearby-admin-divisions-sql:
+    name: Nearby people admin divisions SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_nearby_divisions_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_nearby_divisions_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_nearby_admin_divisions_schema.sql
+
+      - name: Apply the admin divisions migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280106000000_aani_nearby_admin_divisions_complete.sql
+
+      - name: Re-apply the admin divisions migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280106000000_aani_nearby_admin_divisions_complete.sql
+
+      - name: Assert divisions, resolution, visibility and privacy
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_nearby_admin_divisions.test.sql
