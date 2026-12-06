@@ -21,6 +21,9 @@ export const LOCATION_FRESH_MS = 6 * 60 * 60 * 1000;
 /**
  * أقصى دقة مقبولة (متر) للموقع المحفوظ. قراءة Wi-Fi/شبكة بلا GPS قد
  * تعطي كيلومترات؛ نعتبرها غير موثوقة ونطلب قراءة GPS جديدة.
+ *
+ * الدقة المجهولة (null أو غائبة أو غير صالحة) لا تُعدّ دقيقة أبداً: قراءة
+ * قديمة لا تعرف جهازها لا تصلح أساساً لموقع «حديث» (fail-closed).
  */
 export const LOCATION_MAX_ACCURACY_M = 5000;
 
@@ -36,7 +39,8 @@ export type LocationFreshness = 'missing' | 'stale' | 'imprecise' | 'fresh';
 
 /**
  * تصنيف الموقع المحفوظ. لا يُعدّ الموقع حديثاً لمجرد وجوده في الكاش:
- * العمر والدقة يُفحصان صراحةً.
+ * العمر والدقة يُفحصان صراحةً، والدقة المجهولة تُرفض كما تُرفض
+ * غير الدقيقة — لا تُقبل «حديثاً» بلا دقة معروفة.
  */
 export function locationFreshness(
   saved: SavedLocationLike | null | undefined,
@@ -51,7 +55,12 @@ export function locationFreshness(
   if (!capturedAt || now - capturedAt > LOCATION_FRESH_MS || capturedAt > now + 60_000) {
     return 'stale';
   }
-  if (typeof saved.accuracy === 'number' && saved.accuracy > LOCATION_MAX_ACCURACY_M) {
+  // دقة مجهولة أو غير صالحة (null / غائبة / ≤0) = غير دقيقة.
+  const accuracy =
+    typeof saved.accuracy === 'number' && Number.isFinite(saved.accuracy) && saved.accuracy > 0
+      ? saved.accuracy
+      : null;
+  if (accuracy === null || accuracy > LOCATION_MAX_ACCURACY_M) {
     return 'imprecise';
   }
   return 'fresh';

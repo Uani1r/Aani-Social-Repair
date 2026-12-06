@@ -89,6 +89,23 @@ test('الموقع المحفوظ القديم أو غير الدقيق لا ي�
   // وقت في المستقبل البعيد لا يُقبل «حديثاً».
   assert.equal(locationFreshness(coords({ timestamp: NOW + 10 * 60_000 }), NOW), 'stale');
 
+  // الدقة المجهولة لا تُقبل «حديثاً»: null / غائبة / NaN / صفر أو سالبة.
+  assert.equal(
+    locationFreshness({ latitude: 33.3152, longitude: 44.3661, accuracy: null, timestamp: NOW }, NOW),
+    'imprecise',
+  );
+  assert.equal(
+    locationFreshness({ latitude: 33.3152, longitude: 44.3661, timestamp: NOW }, NOW),
+    'imprecise',
+  );
+  for (const accuracy of [NaN, 0, -1]) {
+    assert.equal(locationFreshness(coords({ accuracy }), NOW), 'imprecise');
+  }
+  // الحد نفسه يُقبل، وما فوقه لا: لا «تقريب» عند المقارنة.
+  assert.equal(locationFreshness(coords({ accuracy: LOCATION_MAX_ACCURACY_M }), NOW), 'fresh');
+  // الدقة المجهولة تُطلب معها قراءة موقع فعلية، لا تُعتمد محفوظة.
+  assert.equal(shouldAutoLocate({ latitude: 33.3152, longitude: 44.3661, accuracy: null, timestamp: NOW }, NOW), true);
+
   // الكاش لا يُستخدم إلا بحداثة، والكتابة بعد نجاح الحفظ فقط.
   assert.equal(SHEET_SOURCE.includes("locationFreshness(cached) === 'fresh'"), true);
   assert.equal(SHEET_SOURCE.includes("locationFreshness(saved.coords) === 'fresh'"), true);
@@ -169,11 +186,11 @@ test('المحافظة الصحيحة: لا يُختار قضاء من محاف�
   assert.deepEqual(regionQuery(region), { governorateId: 'g-bg', districtId: null, subDistrictId: null });
   assert.equal(canGoUp(region), true);
 
-  // الترحيل يشترط القضاء داخل المحافظة المحددة.
+  // الترحيل يشترط القضاء داخل المحافظة المحددة وبحدوده هو.
   assert.equal(
-    MIGRATION_SOURCE.includes('where d.governorate_id = v_gov_id'),
+    MIGRATION_SOURCE.includes('where d.governorate_id = %L and d.boundary is not null'),
     true,
-    'القضاء يجب أن يتبع المحافظة المحددة',
+    'القضاء يجب أن يتبع المحافظة المحددة وأن يُثبت بحدوده',
   );
 });
 
@@ -186,7 +203,7 @@ test('القضاء الصحيح: تابع لمحافظته ويُفلتر بمع
   assert.deepEqual(regionQuery(region), { governorateId: 'g-bg', districtId: 'd-karkh', subDistrictId: null });
   // قضاء بلا محافظة لا يُنتج منطقة (تسلسل إلزامي).
   assert.deepEqual(regionForDistrict(null, distKarkh), EMPTY_REGION);
-  assert.equal(MIGRATION_SOURCE.includes('where s.district_id = v_dist_id'), true);
+  assert.equal(MIGRATION_SOURCE.includes('where s.district_id = %L and s.boundary is not null'), true);
 });
 
 // ——— 8) الناحية الصحيحة ———
@@ -222,6 +239,30 @@ test('لا تقسيم إداري خارج التسلسل: بلا محافظة ل
   assert.equal(LOCATION_SOURCE.includes('sub.district_id !== ids.districtId'), true);
 });
 
+// ——— 9ب) التحديد بالحدود وحدها — لا مسافات مراكز ولا راية عامة ———
+
+test('التحديد بحدود الاحتواء وحدها: لا مسافة مركز، وكل مستوى بفحصه', () => {
+  const resolver = MIGRATION_SOURCE.slice(
+    MIGRATION_SOURCE.indexOf('create or replace function public._aani_resolve_division_impl'),
+    MIGRATION_SOURCE.indexOf('-- 6ب) الدالة العامة'),
+  );
+  assert.ok(resolver.length > 0, 'نواة التحديد غير موجودة');
+
+  // لا تقريب مراكز: لا مسافة ولا حدّ كيلومتري — القرب ليس دليلاً.
+  for (const marker of ['150000', '20000', '10000', '6371000', 'acos(']) {
+    assert.equal(resolver.includes(marker), false, `لا مسافة مراكز في التحديد (${marker})`);
+  }
+
+  // كل مستوى يُثبت بحدوده: ثلاث رايات مستقلة، لا راية عامة واحدة.
+  for (const flag of ['v_gov_has_boundary', 'v_dist_has_boundary', 'v_sub_has_boundary']) {
+    assert.ok(resolver.includes(flag), `فحص حدود المستوى ${flag} مفقود`);
+  }
+  assert.ok(resolver.includes('st_contains'), 'الاحتواء هو دليل التقسيم');
+
+  // المستوى غير المُثبت NULL: النتيجة تُعاد دائماً بلا اختراع تقسيم.
+  assert.ok(resolver.includes('v_gov_id, v_gov_name, v_dist_id, v_dist_name, v_sub_id, v_sub_name'));
+});
+
 // ——— 10) المحافظات الـ19 في البيانات المرجعية ———
 
 test('البيانات المرجعية تضم المحافظات الـ19 كلها بلا تكرار', () => {
@@ -255,8 +296,9 @@ test('كل محافظة لها أقضية، والأقضية والنواحي م
   const districtRows = [...districtBlock.matchAll(/\('([A-Z]{2})',\s*'[^']+',\s*'[^']+',\s*-?\d/g)].map((m) => m[1]);
   const subRows = [...subBlock.matchAll(/\('([A-Z]{2})',\s*'[^']+',\s*'[^']+',\s*'[^']+',/g)].map((m) => m[1]);
 
-  assert.ok(districtRows.length >= 140, `الأقضية ${districtRows.length}`);
-  assert.ok(subRows.length >= 200, `النواحي ${subRows.length}`);
+  // الأعداد الفعلية (لا حد أدنى تقريبي): 148 قضاءً و251 ناحية.
+  assert.equal(districtRows.length, 148, `الأقضية ${districtRows.length}`);
+  assert.equal(subRows.length, 251, `النواحي ${subRows.length}`);
 
   for (const code of ['BG', 'BA', 'NI', 'ER', 'SU', 'DA', 'HA', 'KI', 'SD', 'DI', 'AN', 'BB', 'KA', 'NA', 'QA', 'MU', 'DQ', 'MA', 'WA']) {
     assert.ok(districtRows.includes(code), `المحافظة ${code} بلا أقضية`);

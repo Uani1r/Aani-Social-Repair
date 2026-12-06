@@ -13,24 +13,57 @@
 --
 -- نطاق التغطية بصراحة (لا ادّعاء اكتمال):
 --   * المحافظات: 19/19.
---   * الأقضية: كل قضاء مذكور في صفحة «أقضية العراق».
---   * النواحي: النواحي المذكورة في صفحة «قائمة نواحي العراق» وحدها. الصفحة
---     نفسها لا تُدرج النواحي الـ394 كلها، فما لم يُذكر فيها لا يُخترع هنا،
---     ويبقى التحديد اليدوي متاحاً للمستوى الموجود فعلاً.
---   * إحداثيات المحافظات والأقضية **مراكز تقريبية** (±2–5 كم) للتقريب فقط،
---     وليست حدوداً إدارية. إحداثيات النواحي تُترك NULL ما لم تكن معروفة
---     بثقة: لا يُخترع إحداثي لناحية.
---   * الحدود الفعلية (Polygons) لا تُخترع: إن كان PostGIS مثبتاً يُضاف عمود
---     `boundary` فارغ لكل مستوى، ويُستخدم ST_Contains تلقائياً بعد تحميل
---     حدود موثوقة يدوياً (انظر القسم 5). بلا حدود يعمل تقريب المراكز
---     الموثّق أدناه، ويُعاد المستوى الموثوق فقط.
+--   * الأقضية: 148 قضاءً — كل قضاء مذكور في صفحة «أقضية العراق».
+--   * النواحي: 251 ناحية — النواحي المذكورة في صفحة «قائمة نواحي العراق»
+--     وحدها. الصفحة نفسها لا تُدرج النواحي الـ394 كلها، فـ251 **ليست
+--     تغطية كاملة**، وما لم يُذكر فيها لا يُخترع هنا، ويبقى التحديد اليدوي
+--     متاحاً للمستوى الموجود فعلاً.
+--   * 36 من الأقضية الـ148 لا تذكر لها الصفحة أي ناحية (ومعها 112 قضاءً
+--     لها ناحية أو أكثر): هذا نقص موثّق في المصدر، لا اختراع ولا ادّعاء تغطية.
+--
+-- الأعداد الفعلية لكل محافظة (مقروءة من قوائم القسمين 3 و4، ومُتحقَّق منها
+-- بالاختبار: 19 محافظة، 148 قضاءً، 251 ناحية، بلا حد أدنى تقريبي):
+--   المحافظة   | الأقضية | النواحي
+--   بغداد      |   14    |   23
+--   البصرة      |   10    |    9
+--   نينوى       |   10    |   22
+--   أربيل        |    9    |   24
+--   السليمانية  |   13    |   27
+--   دهوك        |    6    |    9
+--   حلبجة       |    1    |    3
+--   كركوك       |    4    |   12
+--   صلاح الدين |    8    |   14
+--   ديالى        |    9    |   20
+--   الأنبار      |   12    |   12
+--   بابل         |    8    |   14
+--   كربلاء      |    3    |    4
+--   النجف        |    4    |    8
+--   القادسية    |    4    |   11
+--   المثنى       |    5    |    7
+--   ذي قار       |   13    |   14
+--   ميسان        |    6    |    9
+--   واسط         |    9    |    9
+--   المجموع      |  148    |  251
+-- عدد نواحي كل قضاء = عدد صفوفه تحت القضاء نفسه في القسم 4 (1–7 صفوف)؛
+-- ولا يُنسب إلى قضاء صفٌّ ليس له.
+--
+-- الإحداثيات في هذا الملف **مراكز تقريبية** (±2–5 كم) للمرجعية والعرض
+-- فقط: لا تُستخدم أبداً لإثبات تقسيم إداري (انظر القسم 6). إحداثيات
+-- النواحي تُترك NULL ما لم تكن معروفة بثقة: لا يُخترع إحداثي لناحية.
+--
+-- الحدود الفعلية (Polygons) لا تُخترع: إن كان PostGIS مثبتاً يُضاف عمود
+-- `boundary` فارغ لكل مستوى (القسم 5)، ويُستخدم ST_Contains بعد تحميل
+-- حدود موثوقة يدوياً. هذه الحدود هي **السبيل الوحيد** لإثبات تقسيم:
+-- بلا حدود محمّلة يُعاد المستوى NULL (لا تقسيم مخمّن)، ويبقى التحديد
+-- اليدوي في الشاشة هو المرجع.
 --
 -- ما يصلحه هذا الترحيل:
 --   1) بيانات ناقصة (6 محافظات، 4 أقضية، ناحية واحدة) واسم تالف
 --      ('السمawa') — تُصلح وتُضاف بلا تكرار (مفاتيح طبيعية + upsert).
 --   2) aani_resolve_admin_division كانت تختار أقرب مركز بمسافات 200/100/50
 --      كم بلا حدود ولا تحقق من القرب الفعلي → تقسيم خاطئ مؤكد (بغداد ←
---      الكرخ لمستخدم في الأنبار مثلاً).
+--      الكرخ لمستخدم في الأنبار مثلاً). أُزيل تقريب المراكز تماماً: القرب
+--      من مركز ليس دليلاً، وكل مستوى يُثبت بحدوده وحدها.
 --   3) aani_upsert_nearby_location كانت تحفظ تقسيم العميل وتبقي القديم عند
 --      الانتقال (coalesce) → قسم إداري قديم/مزوّر على موقع جديد.
 --   4) aani_nearby_people_by_location كانت تُظهر من لم يُفعّل الظهور
@@ -82,7 +115,7 @@ create unique index if not exists iq_sub_districts_district_name_uidx
   on public.iq_sub_districts (district_id, name_ar);
 
 -- ---------------------------------------------------------------------
--- 2) المحافظات الـ19 — مركز تقريبي لكل محافظة
+-- 2) المحافظات الـ19 — إحداثيات المركز للمرجعية فقط (وليست دليلاً على تقسيم)
 -- ---------------------------------------------------------------------
 insert into public.iq_governorates (name_ar, name_en, code, latitude, longitude) values
   ('بغداد', 'Baghdad', 'BG', 33.3152, 44.3661),
@@ -117,7 +150,7 @@ on conflict (code) do update set
 insert into public.iq_districts (governorate_id, name_ar, name_en, latitude, longitude)
 select g.id, v.name_ar, v.name_en, v.lat, v.lon
 from (values
-  -- الأنبار (10)
+  -- الأنبار (12)
   ('AN', 'الرمادي', 'Ramadi', 33.4258, 43.3078),
   ('AN', 'هيت', 'Hit', 33.6386, 42.8250),
   ('AN', 'الفلوجة', 'Fallujah', 33.3500, 43.7833),
@@ -246,7 +279,7 @@ from (values
   ('SD', 'الدور', 'Dour', 34.4500, 43.7300),
   ('SD', 'الشرقاط', 'Shirqat', 35.5000, 43.2300),
   ('SD', 'الدجيل', 'Dujail', 33.8500, 44.2300),
-  -- السليمانية (12)
+  -- السليمانية (13)
   ('SU', 'السليمانية', 'Sulaymaniyah', 35.5532, 45.4367),
   ('SU', 'قره داغ', 'Qaradagh', 35.2900, 45.3700),
   ('SU', 'شاربازير', 'Sharazur', 35.3000, 45.7500),
@@ -293,6 +326,15 @@ on conflict (governorate_id, name_ar) do update set
 
 -- ---------------------------------------------------------------------
 -- 4) النواحي — المذكورة في «قائمة نواحي العراق» وحدها
+--    251 صفاً (مجموع صفوف كل محافظة في جدول صدر هذا الملف):
+--      الأنبار 12، بابل 14، بغداد 23، البصرة 9، ديالى 20، دهوك 9،
+--      أربيل 24، حلبجة 3، كربلاء 4، كركوك 12، ميسان 9، المثنى 7،
+--      النجف 8، نينوى 22، القادسية 11، صلاح الدين 14، السليمانية 27،
+--      ذي قار 14، واسط 9.
+--    عدد نواحي كل قضاء = عدد صفوفه أسفل اسمه هنا؛ و36 قضاءً من الـ148
+--    لا ناحية لها في الصفحة (نقص موثّق في المصدر، لا اختراع).
+--    كل صف يحمل (كود المحافظة، اسم قضاءها) ويُوصل بقضائه الفعلي: صف
+--    لا يجد قضاءه لا يُدرج (لا نسبة إلى قضاء آخر).
 --    الإحداثي NULL حيث لا يُعرف بثقة: لا يُخترع موقع لناحية.
 -- ---------------------------------------------------------------------
 insert into public.iq_sub_districts (district_id, name_ar, name_en, latitude, longitude)
@@ -390,7 +432,6 @@ from (values
   ('DA', 'العمادية', 'سرسنك', 'Sarsing', null, null),
   ('DA', 'العمادية', 'كاني ماسي', 'Kani Masi', null, null),
   ('DA', 'العمادية', 'ديرلوك', 'Dereluk', null, null),
-  ('DA', 'الشيخان', 'قصروك', 'Qasrok', null, null),
   ('DA', 'بردرش', 'دارتو', 'Dartu', null, null),
   -- أربيل
   ('ER', 'أربيل', 'بحركة', 'Baharka', null, null),
@@ -484,6 +525,7 @@ from (values
   ('NI', 'مخمور', 'كنديناوة', 'Kandinawe', null, null),
   ('NI', 'مخمور', 'قراج', 'Qaraj', null, null),
   ('NI', 'الشيخان', 'زيلكان', 'Zelkan', null, null),
+  ('NI', 'الشيخان', 'قصروك', 'Qasrok', null, null),
   -- القادسية
   ('QA', 'الديوانية', 'السنية', 'Saniya', null, null),
   ('QA', 'الديوانية', 'الشافعية', 'Shafiya', null, null),
@@ -577,41 +619,59 @@ on conflict (district_id, name_ar) do update set
   longitude = coalesce(excluded.longitude, public.iq_sub_districts.longitude);
 
 -- ---------------------------------------------------------------------
--- 5) حدود جغرافية اختيارية (PostGIS) — لا تُخترع، تُحمَّل يدوياً
+-- 5) حدود جغرافية موثوقة (PostGIS) — لا تُخترع، تُحمَّل يدوياً
 --    يُضاف العمود فقط إن كان الامتداد مثبتاً، ويبقى NULL حتى تُحمَّل حدود
---    موثوقة. GIST لاستعلام الاحتواء.
+--    موثوقة. هذه الحدود هي السبيل الوحيد لإثبات تقسيم (انظر القسم 6):
+--    بلا حدود محمّلة يُعاد المستوى NULL، والتحديد اليدوي يبقى المرجع.
+--    النوع يُؤهَّل بمخطط الامتداد نفسه (public أو extensions في Supabase).
 -- ---------------------------------------------------------------------
 do $$
+declare
+  v_postgis_schema text;
 begin
-  if exists (select 1 from pg_extension where extname = 'postgis') then
-    execute 'alter table public.iq_governorates add column if not exists boundary geometry(MultiPolygon, 4326)';
-    execute 'alter table public.iq_districts add column if not exists boundary geometry(MultiPolygon, 4326)';
-    execute 'alter table public.iq_sub_districts add column if not exists boundary geometry(MultiPolygon, 4326)';
+  select n.nspname
+    into v_postgis_schema
+  from pg_extension as e
+  join pg_namespace as n on n.oid = e.extnamespace
+  where e.extname = 'postgis'
+  limit 1;
+
+  if v_postgis_schema is not null then
+    execute format('alter table public.iq_governorates add column if not exists boundary %I.geometry(MultiPolygon, 4326)', v_postgis_schema);
+    execute format('alter table public.iq_districts add column if not exists boundary %I.geometry(MultiPolygon, 4326)', v_postgis_schema);
+    execute format('alter table public.iq_sub_districts add column if not exists boundary %I.geometry(MultiPolygon, 4326)', v_postgis_schema);
     execute 'create index if not exists iq_governorates_boundary_gix on public.iq_governorates using gist (boundary)';
     execute 'create index if not exists iq_districts_boundary_gix on public.iq_districts using gist (boundary)';
     execute 'create index if not exists iq_sub_districts_boundary_gix on public.iq_sub_districts using gist (boundary)';
-    raise notice 'PostGIS متاح: أُضيف عمود boundary. حمّل الحدود الموثوقة لتفعيل الاحتواء تلقائياً.';
+    raise notice 'PostGIS متاح: أُضيف عمود boundary. حمّل الحدود الموثوقة: التحديد يعمل بها وحدها، وما لم يُحمَّل يبقى NULL.';
   else
-    raise warning 'PostGIS غير مثبت: لا احتواء حدود؛ سيُستخدم تقريب المراكز الموثّق، ويُعاد المستوى الموثوق فقط.';
+    raise warning 'PostGIS غير مثبت: لا احتواء حدود أصلاً، فلا يُعاد أي تقسيم من الإحداثيات (NULL) ويبقى التحديد اليدوي.';
   end if;
 end
 $$;
 
 -- ---------------------------------------------------------------------
--- 6) تحديد المنطقة من الإحداثيات — احتواء الحدود أولاً، ثم تقريب موثّق
+-- 6) تحديد المنطقة من الإحداثيات — احتواء الحدود وحده، بلا تقريب مراكز
 --
 --    قواعد القرار (fail-closed):
---    a) إن كانت حدود المتعدد أضلاع محمّلة: المحافظة = الضلع المحتوي للنقطة؛
---       القضاء = الضلع المحتوي **التابع لتلك المحافظة**؛ الناحية = الضلع
---       المحتوي **التابع لذلك القضاء**. لا يُختار مستوى لا يحتوي النقطة.
---    b) بلا حدود: المحافظة = أقرب مركز ضمن 150 كم؛ القضاء = أقرب مركز
---       **داخل تلك المحافظة** ضمن 20 كم فقط؛ الناحية = أقرب مركز **داخل ذلك
---       القضاء** ضمن 10 كم فقط. ما يجاوز الحد لا يُعاد (لا تخمين).
+--    a) كل مستوى يُثبت بحدوده هو، وبفحص مستقل عن الآخر:
+--       * المحافظة = الضلع المحتوي للنقطة، إن كانت **أي** محافظة لها حدود؛
+--       * القضاء = الضلع المحتوي للنقطة **داخل المحافظة المحتوية**، إن كانت
+--         **تلك المحافظة** لها أقضية بحدود؛
+--       * الناحية = الضلع المحتوي للنقطة **داخل القضاء المحتوي**، إن كان
+--         **ذلك القضاء** له نواحٍ بحدود.
+--       فتحميل حدود محافظة واحدة لا يعطّل بقية المحافظات، وتحميل حدود
+--       الأقضية لا يعطّل النواحي ولا العكس (لا راية عامة واحدة).
+--    b) بلا حدود موثوقة تحتوي النقطة: يُعاد المستوى **NULL** — لا تقسيم
+--       مخمّن. القرب من مركز محافظة/قضاء ليس دليلاً على التقسيم، ولا
+--       يُستخدم هنا إطلاقاً (لا 150 ولا 20 ولا 10 كم).
 --    c) التسلسل محفوظ دائماً: لا قضاء بلا محافظة، ولا ناحية بلا قضاء.
+--       فمستوى لم تُثبته حدوده يبقى NULL ويُوقف المستويات الأدنى معه.
+--    d) التحديد اليدوي في الشاشة يبقى المرجع: هذه الدالة لا تُخمّن، والمستخدم
+--       يختار محافظته/قضاؤه/ناحيته عندما لا تُثبت الحدود المستوى.
 --
---    حدود الاحتياط الموثقة: مراكز تقريبية ±2–5 كم؛ فقد يُخطئ القضاء عند
---    حدود المراكز المتقاربة داخل المحافظة نفسها (بغداد، البصرة). لذلك
---    يُعاد المستوى الأدنى فقط عند القرب الفعلي، والتحديد اليدوي يبقى المرجع.
+--    ملاحظة على المصدر: الحدود تُحمّل يدوياً من مصدر موثوق (انظر القسم 5)؛
+--    المراكز التقريبية في هذا الملف ليست حدوداً ولا تُقرأ هنا.
 -- ---------------------------------------------------------------------
 -- 6أ) نواة التحديد: بلا فحص هوية (تُستدعى من الدالة العامة ومن ملء البيانات).
 create or replace function public._aani_resolve_division_impl(
@@ -632,17 +692,18 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_has_boundary boolean := false;
+  -- مخطط امتداد PostGIS كما هو مثبت فعلاً (public أو extensions في Supabase).
+  v_postgis_schema text;
   v_point text;
+  v_gov_has_boundary boolean := false;
+  v_dist_has_boundary boolean := false;
+  v_sub_has_boundary boolean := false;
   v_gov_id uuid;
   v_gov_name text;
-  v_gov_dist double precision;
   v_dist_id uuid;
   v_dist_name text;
-  v_dist_dist double precision;
   v_sub_id uuid;
   v_sub_name text;
-  v_sub_dist double precision;
 begin
   if p_latitude is null or p_longitude is null
      or p_latitude < -90 or p_latitude > 90
@@ -650,101 +711,81 @@ begin
     return;
   end if;
 
-  -- هل توجد حدود محمّلة فعلاً (لا مجرد وجود الامتداد)؟
-  if exists (select 1 from pg_extension where extname = 'postgis') then
-    execute 'select exists (select 1 from public.iq_governorates where boundary is not null)'
-      into v_has_boundary;
-  end if;
+  -- مخطط PostGIS كما هو مثبت فعلاً: public في PostgreSQL، وextensions في Supabase.
+  select n.nspname
+    into v_postgis_schema
+  from pg_extension as e
+  join pg_namespace as n on n.oid = e.extnamespace
+  where e.extname = 'postgis'
+  limit 1;
 
-  if v_has_boundary then
-    v_point := format('SRID=4326;POINT(%s %s)', p_longitude, p_latitude);
+  -- بلا PostGIS لا حدود أصلاً: لا تقسيم مؤكد، ولا تقريب مراكز بديل.
+  if v_postgis_schema is not null then
+    v_point := format(
+      '%I.st_setsrid(%I.st_makepoint(%s, %s), 4326)',
+      v_postgis_schema, v_postgis_schema, p_longitude, p_latitude
+    );
 
-    execute format(
-      'select g.id, g.name_ar from public.iq_governorates g
-        where g.boundary is not null and st_contains(g.boundary, %L::geometry)
-        limit 1', v_point
-    ) into v_gov_id, v_gov_name;
+    -- (أ) المحافظة: حدها وحدها. تحميل حدود بعض المحافظات لا يعطّل الباقي،
+    --     ومحافظة بلا حدود محمّلة لا تُنسب إلى النقطة (لا أقرب مركز).
+    select exists (
+      select 1 from public.iq_governorates as g where g.boundary is not null
+    ) into v_gov_has_boundary;
 
-    if v_gov_id is null then
-      return; -- النقطة خارج كل الحدود المحمّلة: لا تقسيم مؤكد.
-    end if;
-
-    execute format(
-      'select d.id, d.name_ar from public.iq_districts d
-        where d.governorate_id = %L and d.boundary is not null
-          and st_contains(d.boundary, %L::geometry)
-        limit 1', v_gov_id, v_point
-    ) into v_dist_id, v_dist_name;
-
-    if v_dist_id is not null then
+    if v_gov_has_boundary then
       execute format(
-        'select s.id, s.name_ar from public.iq_sub_districts s
-          where s.district_id = %L and s.boundary is not null
-            and st_contains(s.boundary, %L::geometry)
-          limit 1', v_dist_id, v_point
-      ) into v_sub_id, v_sub_name;
+        'select g.id, g.name_ar from public.iq_governorates as g
+          where g.boundary is not null
+            and %I.st_contains(g.boundary, %s)
+          order by g.code
+          limit 1',
+        v_postgis_schema, v_point
+      ) into v_gov_id, v_gov_name;
     end if;
 
-    return query select v_gov_id, v_gov_name, v_dist_id, v_dist_name, v_sub_id, v_sub_name;
-    return;
-  end if;
+    -- (ب) القضاء: حدود أقضية **المحافظة المحتوية** وحدها، بفحص مستقل.
+    if v_gov_id is not null then
+      select exists (
+        select 1 from public.iq_districts as d
+        where d.governorate_id = v_gov_id and d.boundary is not null
+      ) into v_dist_has_boundary;
 
-  -- (ب) بلا حدود: تقريب موثّق بحدود قرب صريحة.
-  select g.id, g.name_ar,
-         6371000 * acos(least(1, greatest(-1,
-           cos(radians(p_latitude)) * cos(radians(g.latitude)) *
-           cos(radians(p_longitude) - radians(g.longitude)) +
-           sin(radians(p_latitude)) * sin(radians(g.latitude))
-         ))) as distance_m
-    into v_gov_id, v_gov_name, v_gov_dist
-  from public.iq_governorates g
-  where g.latitude is not null and g.longitude is not null
-  order by distance_m
-  limit 1;
+      if v_dist_has_boundary then
+        execute format(
+          'select d.id, d.name_ar from public.iq_districts as d
+            where d.governorate_id = %L and d.boundary is not null
+              and %I.st_contains(d.boundary, %s)
+            order by d.name_ar
+            limit 1',
+          v_gov_id, v_postgis_schema, v_point
+        ) into v_dist_id, v_dist_name;
+      end if;
+    end if;
 
-  if v_gov_id is null or v_gov_dist > 150000 then
-    return;
-  end if;
+    -- (ج) الناحية: حدود نواحي **القضاء المحتوي** وحدها، بفحص مستقل.
+    if v_dist_id is not null then
+      select exists (
+        select 1 from public.iq_sub_districts as s
+        where s.district_id = v_dist_id and s.boundary is not null
+      ) into v_sub_has_boundary;
 
-  select d.id, d.name_ar,
-         6371000 * acos(least(1, greatest(-1,
-           cos(radians(p_latitude)) * cos(radians(d.latitude)) *
-           cos(radians(p_longitude) - radians(d.longitude)) +
-           sin(radians(p_latitude)) * sin(radians(d.latitude))
-         ))) as distance_m
-    into v_dist_id, v_dist_name, v_dist_dist
-  from public.iq_districts d
-  where d.governorate_id = v_gov_id
-    and d.latitude is not null and d.longitude is not null
-  order by distance_m
-  limit 1;
-
-  if v_dist_id is not null and v_dist_dist > 20000 then
-    v_dist_id := null;
-    v_dist_name := null;
-  end if;
-
-  if v_dist_id is not null then
-    select s.id, s.name_ar,
-           6371000 * acos(least(1, greatest(-1,
-             cos(radians(p_latitude)) * cos(radians(s.latitude)) *
-             cos(radians(p_longitude) - radians(s.longitude)) +
-             sin(radians(p_latitude)) * sin(radians(s.latitude))
-           ))) as distance_m
-      into v_sub_id, v_sub_name, v_sub_dist
-    from public.iq_sub_districts s
-    where s.district_id = v_dist_id
-      and s.latitude is not null and s.longitude is not null
-    order by distance_m
-    limit 1;
-
-    if v_sub_id is not null and v_sub_dist > 10000 then
-      v_sub_id := null;
-      v_sub_name := null;
+      if v_sub_has_boundary then
+        execute format(
+          'select s.id, s.name_ar from public.iq_sub_districts as s
+            where s.district_id = %L and s.boundary is not null
+              and %I.st_contains(s.boundary, %s)
+            order by s.name_ar
+            limit 1',
+          v_dist_id, v_postgis_schema, v_point
+        ) into v_sub_id, v_sub_name;
+      end if;
     end if;
   end if;
 
-  return query select v_gov_id, v_gov_name, v_dist_id, v_dist_name, v_sub_id, v_sub_name;
+  -- كل مستوى يُعاد كما أُثبت بحدوده: غير المُثبت NULL (لا تقسيم مخمّن، ولا
+  -- تقريب مراكز). التسلسل مضمون: القضاء والناحية لا يُحسبان إلا بعد الأب.
+  return query select
+    v_gov_id, v_gov_name, v_dist_id, v_dist_name, v_sub_id, v_sub_name;
 end;
 $$;
 
@@ -793,7 +834,9 @@ grant execute on function public.aani_resolve_admin_division(double precision, d
 -- ---------------------------------------------------------------------
 -- 7) حفظ الموقع: التقسيم يُحسب خادمياً ولا يُقبل من العميل
 --    (المعاملات القديمة تبقى للتوقيع فقط وتُهمَل — لا قسم مزوّر من العميل)
---    وعند تغيير الإحداثيات يُستبدل التقسيم القديم، لا يُبقى بـcoalesce.
+--    وعند تغيير الإحداثيات يُستبدل التقسيم القديم، لا يُبقى بـcoalesce —
+--    حتى إن لم تُثبت الحدود مستوى في الموقع الجديد: يُكتب NULL، فلا يبقى
+--    تقسيم قديم على موقع جديد (والاختيار اليدوي يبقى في الشاشة).
 -- ---------------------------------------------------------------------
 -- نوع الإرجاع تغيّر من void إلى table، وPostgreSQL يمنع create or replace
 -- حينها: تُسقط النسخة القديمة أولاً (إعادة التطبيق آمنة: if exists).
@@ -1040,6 +1083,9 @@ grant execute on function public.aani_nearby_people_by_location(uuid, uuid, uuid
 
 -- ---------------------------------------------------------------------
 -- 10) تحقق ختامي: 19 محافظة، تسلسل سليم، بلا تكرار
+--     الأعداد الفعلية (19/148/251، ولكل محافظة) تُتحقَّق في الاختبار
+--     supabase/tests/aani_nearby_admin_divisions.test.sql بأعدادها نفسها،
+--     لا بحد أدنى تقريبي.
 -- ---------------------------------------------------------------------
 do $$
 declare
@@ -1049,8 +1095,16 @@ declare
   v_duplicates integer;
 begin
   select count(*) into v_governorates from public.iq_governorates;
-  if v_governorates < 19 then
+  if v_governorates <> 19 then
     raise exception 'ASSERT: 19 governorates expected, got %', v_governorates;
+  end if;
+
+  -- كل محافظة لها قضاء واحد على الأقل (لا محافظة بلا أقضية).
+  if exists (
+    select 1 from public.iq_governorates as g
+    where not exists (select 1 from public.iq_districts as d where d.governorate_id = g.id)
+  ) then
+    raise exception 'ASSERT: a governorate without districts';
   end if;
 
   select count(*) into v_orphan_districts
@@ -1087,8 +1141,12 @@ commit;
 -- =====================================================================
 -- خطوات التطبيق اليدوي (لا تُنفَّذ من هذه المهمة):
 --   1. طبّق هذا الملف في SQL Editor على مشروع Supabase.
---   2. تحقق: select count(*) from public.iq_governorates;  -- 19
---   3. لتفعيل احتواء الحدود: ثبّت PostGIS ثم حمّل MultiPolygon لكل محافظة
---      وقضاء وناحية في العمود boundary (GeoJSON موثوق، SRID 4326).
---      بعد التحميل تتحول الدالة تلقائياً إلى ST_Contains بلا أي تغيير في العميل.
+--   2. تحقق: select count(*) from public.iq_governorates;    -- 19
+--            select count(*) from public.iq_districts;      -- 148
+--            select count(*) from public.iq_sub_districts;  -- 251
+--      (251 ليست تغطية كاملة: 36 قضاءً بلا ناحية في المصدر.)
+--   3. لتفعيل تحديد المنطقة: ثبّت PostGIS ثم حمّل MultiPolygon لكل
+--      محافظة وقضاء وناحية في العمود boundary (GeoJSON موثوق، SRID 4326).
+--      الدالة تستخدم ST_Contains على الحدود المحمّلة وحدها، وتفحص كل مستوى
+--      مستقلاً؛ ما لم تُحمَّل حدوده يبقى NULL ويُختار يدوياً في الشاشة.
 -- =====================================================================
