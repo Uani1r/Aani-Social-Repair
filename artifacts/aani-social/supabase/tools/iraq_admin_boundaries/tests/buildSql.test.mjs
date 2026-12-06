@@ -21,8 +21,8 @@ const built = buildImportSql({ result, governorateFeatures, districtFeatures });
 test('الاستيراد: 18 تحديث محافظة و6 تحديث قضاء، والمعاملة واحدة', () => {
   assert.equal(built.counts.governorates, 18);
   assert.equal(built.counts.districts, 6);
-  assert.equal((built.sql.match(/^update public\.iq_governorates$/gm) ?? []).length, 18);
-  assert.equal((built.sql.match(/^update public\.iq_districts$/gm) ?? []).length, 6);
+  assert.equal((built.sql.match(/^ {2}update public\.iq_governorates$/gm) ?? []).length, 18);
+  assert.equal((built.sql.match(/^ {2}update public\.iq_districts$/gm) ?? []).length, 6);
   assert.ok(built.sql.startsWith('-- '));
   assert.ok(built.sql.includes('\nbegin;'));
   assert.ok(built.sql.includes('\ncommit;'));
