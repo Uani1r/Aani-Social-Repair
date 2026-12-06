@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, MapPin, RefreshCw } from 'lucide-react';
+import { ArrowRight, ChevronLeft, Loader2, MapPin, Search, X } from 'lucide-react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { useLocation } from 'wouter';
 import { toast } from 'sonner';
@@ -14,31 +14,44 @@ import { releaseOverlayBackForNavigation } from '@/lib/overlayBack';
 import { registerRealtimeReconnect } from '@/lib/realtimeReconnect';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { displayName, type Profile } from '@/lib/types';
+import { LOCATION_GENERIC_MESSAGE, runNearbyLocationRequest } from '@/lib/nearbyLocationFlow';
 import {
-  LOCATION_GENERIC_MESSAGE,
-  LOCATION_REQUEST_LABEL,
-  LOCATION_RETRY_LABEL,
-  initialLocationPhase,
-  runNearbyLocationRequest,
-} from '@/lib/nearbyLocationFlow';
-import {
+  divisionNamesFor,
+  fetchDistricts,
+  fetchGovernorates,
+  fetchNearbyPeople,
+  fetchSubDistricts,
+  getMyLocationState,
   readCachedRegion,
+  requestCurrentLocation,
+  resolveAdminDivision,
+  saveMyLocation,
   writeCachedRegion,
-  type NearbyLocationStatus,
   type AdminDivision,
-  type NearbyRegion,
   type NearbyCoords,
   type NearbyPerson,
-  requestCurrentLocation,
-  saveMyLocation,
-  getMyLocation,
-  resolveAdminDivision,
-  fetchNearbyPeople,
-  fetchGovernorates,
-  fetchDistricts,
-  fetchSubDistricts,
-  regionDisplayName,
+  type NearbyRegion,
 } from '@/lib/nearbyLocation';
+import {
+  EMPTY_REGION,
+  UNSUPPORTED_MESSAGE,
+  areaLabel,
+  canGoUp,
+  filterDivisions,
+  locationFreshness,
+  parentRegion,
+  peopleCountLabel,
+  personAreaLabel,
+  phaseMessage,
+  regionForDistrict,
+  regionForGovernorate,
+  regionForSubDistrict,
+  regionKey,
+  regionLevel,
+  regionQuery,
+  type DivisionLevel,
+  type NearbyPhase,
+} from '@/lib/nearbyLocationPolicy';
 
 type NearbyUsersSheetProps = {
   open: boolean;
@@ -49,33 +62,26 @@ type NearbyUsersSheetProps = {
   onProfileUpdate: (next: Profile) => void;
 };
 
-/** حالة تحميل القائمة. */
 type PeopleState =
   | { status: 'loading'; people: NearbyPerson[]; errorText: '' }
   | { status: 'ready'; people: NearbyPerson[]; errorText: '' }
   | { status: 'empty'; people: []; errorText: '' }
   | { status: 'error'; people: NearbyPerson[]; errorText: string };
 
-// فحص دوري صامت أثناء فتح الشاشة والتبويب ظاهر.
-const REFRESH_INTERVAL_MS = 6000;
-// جمع تحديثات Realtime المتقاربة في طلب واحد.
+// فحص دوري صامت أثناء فتح الشاشة والتبويب ظاهر — بلا أي طلب موقع أو إذن.
+const REFRESH_INTERVAL_MS = 8000;
 const REALTIME_DEBOUNCE_MS = 600;
-// أقل مدة بين محاولتي إعادة بناء قناة Realtime.
 const CHANNEL_REBUILD_COOLDOWN_MS = 5000;
 
 /**
- * شاشة «الأشخاص القريبون».
+ * شاشة «الأشخاص القريبون» — RTL، خلفية سوداء، صفوف بلا بطاقات.
  *
- * determinism:
- *   - الموقع يُحدَّد عبر Geolocation API ويُحفظ في جدول مستقل
- *     (public.user_nearby_locations) بعيداً عن profiles.city/location.
- *   - لا يُشترط وجود مدينة في الملف الشخصي، ولا يُعدّل أي ملف شخصي.
- *   - المفتاح (is_nearby_visible) يُحدّث متفائلاً مع التراجع عند الفشل،
- *     ويمنع النقر المتزامن أثناء الحفظ.
- *   - شريط التنقل العلوي يسمح التنقل بين المحافظة/القضاء/الناحية مع
- *     تمييز المستوى النشط وإمكانية الرجوع للمستوى الأعلى.
- *   - Realtime على الملفات الشخصية + فحص دوري صامت كل 6 ثوانٍ لتحديث
- *     القائمة عند تغير الموقع/الظهور/التعطيل، مع تجاهل نتائج الطلبات القديمة.
+ * دورة البيانات:
+ *   geolocation → aani_upsert_nearby_location (الخادم يحسب التقسيم) →
+ *   منطقة محفوظة → aani_nearby_people_by_location(معرّفات التقسيم).
+ *
+ * الموقع يُطلب **تلقائياً** عند الفتح إن لم يوجد موقع حديث موثوق، مرة واحدة
+ * لكل فتح؛ التحديث الدوري وRealtime لا يطلبان موقعاً ولا إذناً.
  */
 export default function NearbyUsersSheet({
   open,
@@ -84,108 +90,89 @@ export default function NearbyUsersSheet({
   currentProfile,
   onProfileUpdate,
 }: NearbyUsersSheetProps) {
-  // زر الرجوع (الهاتف/المتصفح) يغلق الشاشة ويعيدك لنفس المكان
   useOverlayBack(open, onClose);
   const [, navigate] = useLocation();
 
-  // ---------- مراجع ----------
-  const cityRef = useRef<NearbyRegion | null>(null);
-  const hasPeopleRef = useRef(false);
   const requestSeqRef = useRef(0);
   const debounceRef = useRef<number | null>(null);
-  const locationLockRef = useRef(false);
+  const locateGuardRef = useRef(false);
+  const autoLocateTriedRef = useRef(false);
+  const regionRef = useRef<NearbyRegion>(EMPTY_REGION);
 
-  // ---------- حالة تحديد الموقع ----------
-  const [locationStatus, setLocationStatus] = useState<NearbyLocationStatus>('idle');
-  // رسالة عربية واحدة لسبب الفشل (رفض/تعذر GPS/مهلة/فشل الحفظ).
-  const [locationError, setLocationError] = useState('');
-  // اختيار المنطقة يدوياً بدل انتظار الموقع.
-  const [manualMode, setManualMode] = useState(false);
-  const [coords, setCoords] = useState<NearbyCoords | null>(null);
-  const [region, setRegion] = useState<NearbyRegion | null>(null);
-  // المنطقة المطبقة فعلياً في الجلب (قد تختلف عن region المعروضة أثناء التنقل اليدوي)
-  const [activeRegion, setActiveRegion] = useState<NearbyRegion | null>(null);
-  // مستوى التنقل الحالي في شريط المناطق
-  const [navLevel, setNavLevel] = useState<'governorate' | 'district' | 'sub_district' | null>(null);
-  // المحافظات المتاحة لاختيار يدوي
-  const [governorates, setGovernorates] = useState<AdminDivision[]>([]);
-  const [districts, setDistricts] = useState<AdminDivision[]>([]);
-  const [subDistricts, setSubDistricts] = useState<AdminDivision[]>([]);
+  const [phase, setPhase] = useState<NearbyPhase>('idle');
+  const [phaseError, setPhaseError] = useState('');
+  const [region, setRegion] = useState<NearbyRegion>(EMPTY_REGION);
 
-  // ---------- حالة الظهور ----------
-  const [nearbyVisible, setNearbyVisible] = useState(() => currentProfile?.is_nearby_visible !== false);
+  const [nearbyVisible, setNearbyVisible] = useState(() => currentProfile?.is_nearby_visible === true);
   const [togglingVisible, setTogglingVisible] = useState(false);
 
-  // ---------- حالة القائمة ----------
   const [peopleState, setPeopleState] = useState<PeopleState>({
     status: 'loading',
     people: [],
     errorText: '',
   });
 
-  // مزامنة المفتاح مع الملف الشخصي إذا تغيّر من مكان آخر
+  // ---------- النافذة اليدوية ----------
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualLevel, setManualLevel] = useState<DivisionLevel>('governorate');
+  const [manualGovernorate, setManualGovernorate] = useState<AdminDivision | null>(null);
+  const [manualDistrict, setManualDistrict] = useState<AdminDivision | null>(null);
+  const [manualSearch, setManualSearch] = useState('');
+  const [governorates, setGovernorates] = useState<AdminDivision[]>([]);
+  const [districts, setDistricts] = useState<AdminDivision[]>([]);
+  const [subDistricts, setSubDistricts] = useState<AdminDivision[]>([]);
+  const [manualLoading, setManualLoading] = useState(false);
+  const [manualError, setManualError] = useState('');
+
   useEffect(() => {
     if (togglingVisible) return;
-    setNearbyVisible(currentProfile?.is_nearby_visible !== false);
+    setNearbyVisible(currentProfile?.is_nearby_visible === true);
   }, [currentProfile?.is_nearby_visible, togglingVisible]);
 
-  const commitPeople = useCallback((people: NearbyPerson[]) => {
-    hasPeopleRef.current = people.length > 0;
-    // تحديث مباشر للقائمة دون إعادة الشاشة إلى loading — فلا يهتز التمرير
-    setPeopleState({ status: 'ready', people, errorText: '' });
-  }, []);
-
-  const setError = useCallback((message: string, keep: boolean = false) => {
-    setPeopleState((previous) => {
-      if (keep && previous.status === 'ready') return previous;
-      return {
-        status: 'error',
-        people: previous.status === 'ready' ? previous.people : [],
-        errorText: message,
-      };
-    });
+  const applyRegion = useCallback((next: NearbyRegion) => {
+    regionRef.current = next;
+    setRegion(next);
   }, []);
 
   // ---------- جلب القائمة ----------
   const refresh = useCallback(async () => {
     if (!supabaseConfigured) {
-      setError('إعدادات الاتصال بقاعدة البيانات غير مكتملة.', true);
+      setPeopleState({ status: 'error', people: [], errorText: 'إعدادات الاتصال بقاعدة البيانات غير مكتملة.' });
       return;
     }
 
-    const region = cityRef.current;
-    if (!region) return; // لا منطقة → لا جلب (لا يُطلب من المستخدم مدينة)
+    const query = regionQuery(regionRef.current);
+    if (!query.governorateId) {
+      // لا منطقة موثوقة بعد: لا جلب بلا فلترة (فلا نتائج من كل العراق).
+      setPeopleState({ status: 'empty', people: [], errorText: '' });
+      return;
+    }
 
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
+    const key = regionKey(regionRef.current);
 
-    try {
-      const { data, error } = await fetchNearbyPeople({
-        governorateId: region.governorate?.id ?? null,
-        districtId: region.district?.id ?? null,
-        subDistrictId: region.subDistrict?.id ?? null,
-        limit: 50,
-      });
-      if (error) throw new Error(error);
-      if (seq !== requestSeqRef.current) return;
+    const { data, error } = await fetchNearbyPeople({ ...query, limit: 100 });
+    // نتيجة طلب قديم (تغيّرت المنطقة أو بدأ طلب أحدث) لا تُعرض.
+    if (seq !== requestSeqRef.current || key !== regionKey(regionRef.current)) return;
 
-      if (data.length === 0) {
-        setPeopleState({ status: 'empty', people: [], errorText: '' });
-      } else {
-        commitPeople(data);
-      }
-    } catch (error) {
-      if (seq !== requestSeqRef.current) return;
-      console.warn('[nearby] تعذر تحديث قائمة الأشخاص القريبين:', error);
-      if (!hasPeopleRef.current) {
-        setPeopleState({
-          status: 'error',
-          people: [],
-          errorText: 'تعذر تحميل الأشخاص القريبين. تحقق من الاتصال ثم أعد المحاولة.',
-        });
-      }
+    if (error) {
+      console.warn('[nearby] تعذر تحديث القائمة:', error);
+      setPeopleState((previous) =>
+        previous.status === 'ready'
+          ? previous
+          : {
+              status: 'error',
+              people: [],
+              errorText: 'تعذر تحميل الأشخاص القريبين. تحقق من الاتصال ثم أعد المحاولة.',
+            },
+      );
+      return;
     }
-  }, [commitPeople, setError]);
+
+    if (data.length === 0) setPeopleState({ status: 'empty', people: [], errorText: '' });
+    else setPeopleState({ status: 'ready', people: data, errorText: '' });
+  }, []);
 
   const scheduleRefresh = useCallback(() => {
     if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
@@ -195,90 +182,122 @@ export default function NearbyUsersSheet({
     }, REALTIME_DEBOUNCE_MS);
   }, [refresh]);
 
-  // ---------- تحميل المحافظات للاختيار اليدوي ----------
-  const loadGovernorates = useCallback(async () => {
-    const { data, error } = await fetchGovernorates();
-    if (!error && data) setGovernorates(data);
-  }, []);
+  // ---------- تحديد الموقع (تلقائي مرة واحدة لكل فتح) ----------
+  const locate = useCallback(async () => {
+    if (locateGuardRef.current || !supabaseConfigured) return;
+    locateGuardRef.current = true;
+    setPhaseError('');
 
-  // ---------- استعادة الموقع / تحديد الموقع ----------
-  // تسلسل:
-  //   1. كاش region محلي (فوري)
-  //   2. آخر موقع محفوظ في الجدول المستقل (aani_my_nearby_location)
-  //   3. طلب إذن Geolocation → حفظ → تحديد區域
-  // 실패 مؤقت لا يمسح الموقع المحفوظ.
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setPhase('unsupported');
+      setPhaseError(UNSUPPORTED_MESSAGE);
+      locateGuardRef.current = false;
+      return;
+    }
+
+    setPhase('locating');
+
+    try {
+      // الطلب ثم الحفظ: لا يُعدّ الموقع محفوظاً قبل تأكيد الخادم،
+      // ولا يُكتب في الكاش موقع لم يُحفظ.
+      const outcome = await runNearbyLocationRequest({
+        request: requestCurrentLocation,
+        save: async (position) => {
+          const saved = await saveMyLocation({
+            latitude: position.latitude,
+            longitude: position.longitude,
+            accuracy: position.accuracy,
+          });
+          return { error: saved.error };
+        },
+      });
+
+      if (outcome.status !== 'located') {
+        setPhase(outcome.status);
+        setPhaseError(outcome.message);
+        return;
+      }
+
+      const position = outcome.coords;
+
+      // التقسيم: من الصف المحفوظ على الخادم، وإلا من دالة التحديد.
+      let nextRegion = EMPTY_REGION;
+      const savedState = await getMyLocationState();
+      if (savedState.regionIds.governorateId) {
+        nextRegion = await divisionNamesFor(savedState.regionIds);
+      }
+      if (!nextRegion.governorate) {
+        const { data: division } = await resolveAdminDivision(position.latitude, position.longitude);
+        nextRegion = division ?? EMPTY_REGION;
+      }
+
+      applyRegion(nextRegion);
+      setPhase('located');
+
+      // الكاش بعد نجاح الحفظ فقط، وبوقت القراءة الفعلي.
+      writeCachedRegion(currentUserId, {
+        ...nextRegion,
+        latitude: position.latitude,
+        longitude: position.longitude,
+        accuracy: position.accuracy ?? null,
+        timestamp: position.timestamp,
+        capturedAt: new Date(position.timestamp || Date.now()).toISOString(),
+      });
+
+      void refresh();
+    } catch (error) {
+      console.error('[nearby] تعذر تحديد الموقع:', error);
+      setPhase('failed');
+      setPhaseError(LOCATION_GENERIC_MESSAGE);
+    } finally {
+      locateGuardRef.current = false;
+    }
+  }, [applyRegion, currentUserId, refresh]);
+
+  // فتح الشاشة: كاش حديث → صف محفوظ حديث → طلب تلقائي.
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) {
+      autoLocateTriedRef.current = false;
+      return undefined;
+    }
+    if (autoLocateTriedRef.current) return undefined;
+    autoLocateTriedRef.current = true;
+
     let active = true;
 
     const init = async () => {
-      // (1) كاش فوري
-      const cached = readCachedRegion(currentUserId);
-      if (cached) {
-        setRegion(cached);
-        setActiveRegion(cached);
-        cityRef.current = cached;
-        if (typeof cached.latitude === 'number' && typeof cached.longitude === 'number') {
-          setCoords({
-            latitude: cached.latitude,
-            longitude: cached.longitude,
-            accuracy: cached.accuracy,
-            timestamp: cached.timestamp || 0,
-          });
-        }
-        setLocationStatus('located');
-        setPeopleState((previous) =>
-          previous.status === 'ready' ? previous : { status: 'loading', people: [], errorText: '' },
-        );
-        void refresh();
-        void loadGovernorates();
-        return;
-      }
-
-      // (2) آخر موقع محفوظ في المصدر المستقل
-      setLocationStatus('locating');
       setPeopleState({ status: 'loading', people: [], errorText: '' });
-      const { data: saved, error: savedError } = await getMyLocation();
-      if (!active) return;
-      if (savedError || !saved) {
-        // (3) لا موقع محفوظ: لا حالة انتظار وهمية. يبقى الطلب مربوطاً بضغطة
-        // المستخدم على «السماح بتحديد موقعي»، فلا يُطلب الإذن من useEffect.
-        setLocationStatus(initialLocationPhase(null) === 'saved' ? 'located' : 'idle');
-        setLocationError('');
-        return;
-      }
 
-      setCoords(saved);
-      const emptyRegion: NearbyRegion = { governorate: null, district: null, subDistrict: null };
-      setRegion(emptyRegion);
-      setActiveRegion(emptyRegion);
-      cityRef.current = emptyRegion;
-      setLocationStatus('located');
-
-      // تحديد المنطقة الإدارية من الإحداثيات
-      const { data: division, error: divError } = await resolveAdminDivision(saved.latitude, saved.longitude);
-      if (!active) return;
-      if (divError || !division) {
-        // الإحداثيات محفوظة والمنطقة غير مؤكدة → عرض على أساس الإحداثيات مع خيار يدوي
+      // (1) كاش حديث فقط — لا يُعتمد القديم موقعاً حالياً.
+      const cached = readCachedRegion(currentUserId);
+      if (cached && locationFreshness(cached) === 'fresh' && cached.governorate) {
+        applyRegion({
+          governorate: cached.governorate,
+          district: cached.district ?? null,
+          subDistrict: cached.subDistrict ?? null,
+        });
+        setPhase('located');
         void refresh();
-        void loadGovernorates();
         return;
       }
 
-      setRegion(division);
-      setActiveRegion(division);
-      cityRef.current = division;
-      writeCachedRegion(currentUserId, { ...division, ...saved });
-      await saveMyLocation({
-        latitude: saved.latitude,
-        longitude: saved.longitude,
-        accuracy: saved.accuracy,
-        governorateId: division.governorate?.id ?? null,
-        districtId: division.district?.id ?? null,
-        subDistrictId: division.subDistrict?.id ?? null,
-      });
-      void refresh();
-      void loadGovernorates();
+      // (2) الموقع المحفوظ على الخادم: حديث ودقيق فقط.
+      const saved = await getMyLocationState();
+      if (!active) return;
+
+      if (saved.coords && locationFreshness(saved.coords) === 'fresh') {
+        const savedRegion = saved.regionIds.governorateId
+          ? await divisionNamesFor(saved.regionIds)
+          : EMPTY_REGION;
+        if (!active) return;
+        applyRegion(savedRegion);
+        setPhase('located');
+        void refresh();
+        return;
+      }
+
+      // (3) لا موقع حديث: طلب تلقائي فعلي (مرة واحدة لكل فتح).
+      void locate();
     };
 
     void init();
@@ -286,180 +305,9 @@ export default function NearbyUsersSheet({
     return () => {
       active = false;
     };
-  }, [open, currentUserId, refresh, loadGovernorates]);
+  }, [open, currentUserId, applyRegion, refresh, locate]);
 
-  // ---------- طلب الإذن وتحديد الموقع (من ضغطة المستخدم فقط) ----------
-  const handleRequestLocation = useCallback(async () => {
-    if (locationLockRef.current || !supabaseConfigured) return;
-    locationLockRef.current = true;
-    setManualMode(false);
-    setLocationError('');
-    setLocationStatus('requesting');
-
-    try {
-      // طلب فعلي مرتبط بالضغطة، ثم حفظ الإحداثيات — لا تُعتبر محددة قبل
-      // نجاح الحفظ، ولا يُكتب في الكاش موقع لم يُحفظ.
-      const outcome = await runNearbyLocationRequest({
-        request: requestCurrentLocation,
-        save: async (position) =>
-          saveMyLocation({
-            latitude: position.latitude,
-            longitude: position.longitude,
-            accuracy: position.accuracy,
-          }),
-      });
-
-      if (outcome.status !== 'located') {
-        setLocationStatus(outcome.status);
-        setLocationError(outcome.message);
-        return;
-      }
-
-      const position = outcome.coords;
-      setCoords(position);
-      setLocationStatus('locating');
-
-      // تحديد المنطقة الإدارية من الإحداثيات المحفوظة
-      const { data: division, error: divError } = await resolveAdminDivision(position.latitude, position.longitude);
-      if (divError || !division) {
-        const emptyRegion: NearbyRegion = { governorate: null, district: null, subDistrict: null };
-        setRegion(emptyRegion);
-        setActiveRegion(emptyRegion);
-        cityRef.current = emptyRegion;
-        setLocationStatus('located');
-        writeCachedRegion(currentUserId, { governorate: null, district: null, subDistrict: null, ...position });
-        void refresh();
-        void loadGovernorates();
-        return;
-      }
-
-      setRegion(division);
-      setActiveRegion(division);
-      cityRef.current = division;
-      setLocationStatus('located');
-      writeCachedRegion(currentUserId, { ...division, ...position });
-      // تحديث المنطقة على الموقع المحفوظ (فشله لا يلغي نجاح حفظ الإحداثيات).
-      try {
-        await saveMyLocation({
-          latitude: position.latitude,
-          longitude: position.longitude,
-          accuracy: position.accuracy,
-          governorateId: division.governorate?.id ?? null,
-          districtId: division.district?.id ?? null,
-          subDistrictId: division.subDistrict?.id ?? null,
-        });
-      } catch (error) {
-        console.warn('[nearby] تعذر تحديث المنطقة على الموقع المحفوظ:', error);
-      }
-      void refresh();
-      void loadGovernorates();
-    } catch (error) {
-      console.error('[nearby] تعذر تحديد الموقع:', error);
-      setLocationStatus('failed');
-      setLocationError(LOCATION_GENERIC_MESSAGE);
-    } finally {
-      locationLockRef.current = false;
-    }
-  }, [supabaseConfigured, currentUserId, loadGovernorates, refresh]);
-
-  const handleRetryLocation = useCallback(() => {
-    setLocationError('');
-    void handleRequestLocation();
-  }, [handleRequestLocation]);
-
-  const handleManualRegion = useCallback(() => {
-    setManualMode(true);
-    setLocationError('');
-    void loadGovernorates();
-  }, [loadGovernorates]);
-
-  // ---------- التنقل بين المستويات الإدارية ----------
-  const handleSelectGovernorate = useCallback((gov: AdminDivision) => {
-    const next: NearbyRegion = { governorate: gov, district: null, subDistrict: null };
-    setRegion(next);
-    setActiveRegion(next);
-    cityRef.current = next;
-    setNavLevel('governorate');
-    writeCachedRegion(currentUserId, { ...next, ...(coords || {}) });
-    void refresh();
-  }, [currentUserId, coords]);
-
-  const handleSelectDistrict = useCallback((dist: AdminDivision) => {
-    if (!activeRegion?.governorate) return;
-    const next: NearbyRegion = { governorate: activeRegion.governorate, district: dist, subDistrict: null };
-    setRegion(next);
-    setActiveRegion(next);
-    cityRef.current = next;
-    setNavLevel('district');
-    writeCachedRegion(currentUserId, { ...next, ...(coords || {}) });
-    void refresh();
-  }, [activeRegion, currentUserId, coords]);
-
-  const handleSelectSubDistrict = useCallback((sub: AdminDivision) => {
-    if (!activeRegion?.district) return;
-    const next: NearbyRegion = {
-      governorate: activeRegion.governorate,
-      district: activeRegion.district,
-      subDistrict: sub,
-    };
-    setRegion(next);
-    setActiveRegion(next);
-    cityRef.current = next;
-    setNavLevel('sub_district');
-    writeCachedRegion(currentUserId, { ...next, ...(coords || {}) });
-    void refresh();
-  }, [activeRegion, currentUserId, coords]);
-
-  const handleGoUp = useCallback(() => {
-    let next: NearbyRegion | null;
-    if (navLevel === 'sub_district') {
-      setNavLevel('district');
-      next = {
-        governorate: activeRegion?.governorate ?? null,
-        district: activeRegion?.district ?? null,
-        subDistrict: null,
-      };
-    } else if (navLevel === 'district') {
-      setNavLevel('governorate');
-      next = { governorate: activeRegion?.governorate ?? null, district: null, subDistrict: null };
-    } else {
-      setNavLevel(null);
-      next = null;
-    }
-    setActiveRegion(next);
-    cityRef.current = next;
-    void refresh();
-  }, [navLevel, activeRegion, refresh]);
-
-  // ---------- الأقضية / النواحي للمستوى النشط ----------
-  useEffect(() => {
-    if (!activeRegion?.governorate) {
-      setDistricts([]);
-      setSubDistricts([]);
-      return;
-    }
-    const governorate = activeRegion.governorate;
-    if (!governorate) return;
-    void (async () => {
-      const { data } = await fetchDistricts(governorate.id);
-      setDistricts(data || []);
-    })();
-  }, [activeRegion?.governorate]);
-
-  useEffect(() => {
-    if (!activeRegion?.district) {
-      setSubDistricts([]);
-      return;
-    }
-    const district = activeRegion.district;
-    if (!district) return;
-    void (async () => {
-      const { data } = await fetchSubDistricts(district.id);
-      setSubDistricts(data || []);
-    })();
-  }, [activeRegion?.district]);
-
-  // ---------- التحديث التلقائي: Realtime + فحص دوري صامت + عودة التبويب ----------
+  // Realtime + فحص دوري: تحديث القائمة فقط، بلا طلب موقع أو إذن.
   useEffect(() => {
     if (!open || !supabaseConfigured) return undefined;
 
@@ -473,7 +321,7 @@ export default function NearbyUsersSheet({
         .channel(`aani-nearby-${currentUserId}`)
         .on(
           'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'profiles' },
+          { event: '*', schema: 'public', table: 'user_nearby_locations' },
           () => scheduleRefresh(),
         )
         .on(
@@ -488,8 +336,8 @@ export default function NearbyUsersSheet({
 
     const rebuildChannel = () => {
       if (disposed) return;
-      const channelState: string = channel ? channel.state : '';
-      if (channelState === 'joined' || channelState === 'joining') return;
+      const state: string = channel ? channel.state : '';
+      if (state === 'joined' || state === 'joining') return;
       const now = Date.now();
       if (now - lastRebuildAt < CHANNEL_REBUILD_COOLDOWN_MS) return;
       lastRebuildAt = now;
@@ -505,9 +353,9 @@ export default function NearbyUsersSheet({
       void refresh();
     });
 
-    const isVisible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
+    const visible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
     const interval = window.setInterval(() => {
-      if (!isVisible()) return;
+      if (!visible()) return;
       void refresh();
     }, REFRESH_INTERVAL_MS);
 
@@ -523,11 +371,98 @@ export default function NearbyUsersSheet({
     };
   }, [open, currentUserId, refresh, scheduleRefresh]);
 
-  // ---------- مفتاح الظهور (متفائل مع التراجع، منع النقر المتزامن) ----------
+  // ---------- النافذة اليدوية: تحميل المستوى الحالي ----------
+  useEffect(() => {
+    if (!manualOpen) return undefined;
+    let active = true;
+
+    const load = async () => {
+      setManualLoading(true);
+      setManualError('');
+      if (manualLevel === 'governorate') {
+        const { data, error } = await fetchGovernorates();
+        if (!active) return;
+        if (error) setManualError('تعذر تحميل المحافظات. تحقق من الاتصال.');
+        setGovernorates(data);
+      } else if (manualLevel === 'district' && manualGovernorate) {
+        const { data, error } = await fetchDistricts(manualGovernorate.id);
+        if (!active) return;
+        if (error) setManualError('تعذر تحميل الأقضية. تحقق من الاتصال.');
+        setDistricts(data);
+      } else if (manualLevel === 'sub_district' && manualDistrict) {
+        const { data, error } = await fetchSubDistricts(manualDistrict.id);
+        if (!active) return;
+        if (error) setManualError('تعذر تحميل النواحي. تحقق من الاتصال.');
+        setSubDistricts(data);
+      }
+      if (active) setManualLoading(false);
+    };
+
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [manualOpen, manualLevel, manualGovernorate, manualDistrict]);
+
+  const openManual = useCallback(() => {
+    const level = regionLevel(regionRef.current);
+    // يبدأ الاختيار من مستوى فوق المحفوظ كي يكون متدرجاً فعلاً.
+    setManualLevel(level === 'sub_district' ? 'district' : 'governorate');
+    setManualGovernorate(regionRef.current.governorate ?? null);
+    setManualDistrict(null);
+    setManualSearch('');
+    setManualError('');
+    setManualOpen(true);
+  }, []);
+
+  const closeManual = useCallback(() => setManualOpen(false), []);
+
+  const manualGoUp = useCallback(() => {
+    setManualSearch('');
+    if (manualLevel === 'sub_district') {
+      setManualLevel('district');
+      setManualDistrict(null);
+      return;
+    }
+    if (manualLevel === 'district') {
+      setManualLevel('governorate');
+      setManualGovernorate(null);
+      setManualDistrict(null);
+    }
+  }, [manualLevel]);
+
+  const applyManualRegion = useCallback((next: NearbyRegion) => {
+    applyRegion(next);
+    setManualOpen(false);
+    void refresh();
+  }, [applyRegion, refresh]);
+
+  const handleSelectGovernorate = useCallback((governorate: AdminDivision) => {
+    setManualGovernorate(governorate);
+    setManualDistrict(null);
+    setManualLevel('district');
+    setManualSearch('');
+  }, []);
+
+  const handleSelectDistrict = useCallback((district: AdminDivision) => {
+    setManualDistrict(district);
+    setManualLevel('sub_district');
+    setManualSearch('');
+  }, []);
+
+  const handleSelectSubDistrict = useCallback((sub: AdminDivision) => {
+    applyManualRegion(regionForSubDistrict(manualGovernorate, manualDistrict, sub));
+  }, [applyManualRegion, manualDistrict, manualGovernorate]);
+
+  const goUpRegion = useCallback(() => {
+    applyRegion(parentRegion(regionRef.current));
+    void refresh();
+  }, [applyRegion, refresh]);
+
+  // ---------- مفتاح الظهور ----------
   const handleToggleNearbyVisible = async (next: boolean) => {
     if (togglingVisible || !supabaseConfigured || !currentProfile) return;
     const previous = nearbyVisible;
-
     setNearbyVisible(next);
     setTogglingVisible(true);
 
@@ -539,57 +474,47 @@ export default function NearbyUsersSheet({
 
     if (error) {
       setNearbyVisible(previous);
-      toast.error(
-        next
-          ? 'تعذر تشغيل الظهور في الأشخاص القريبين. حاول مرة أخرى.'
-          : 'تعذر إيقاف الظهور في الأشخاص القريبين. حاول مرة أخرى.',
-      );
+      toast.error(next ? 'تعذر تشغيل الظهور. حاول مرة أخرى.' : 'تعذر إيقاف الظهور. حاول مرة أخرى.');
       return;
     }
 
     onProfileUpdate({ ...currentProfile, is_nearby_visible: next });
-    toast.success(
-      next
-        ? 'أصبح ملفك ظاهراً في قائمة الأشخاص القريبين في منطقتك.'
-        : 'تم إخفاء ملفك من قائمة الأشخاص القريبين عند الجميع.',
-    );
+    toast.success(next ? 'أصبح ملفك ظاهراً لمن حولك.' : 'تم إخفاء ملفك من قائمة الأشخاص القريبين.');
+    void refresh();
   };
 
-  // فتح الملف الشخصي
   const openProfile = (personId: string) => {
     releaseOverlayBackForNavigation();
     onClose();
     navigate(`/profile/${encodeURIComponent(personId)}`);
   };
 
+  const manualItems = useMemo(() => {
+    if (manualLevel === 'governorate') return filterDivisions(governorates, manualSearch);
+    if (manualLevel === 'district') return filterDivisions(districts, manualSearch);
+    return filterDivisions(subDistricts, manualSearch);
+  }, [manualLevel, governorates, districts, subDistricts, manualSearch]);
+
   if (!open) return null;
 
-  const activeLabel = regionDisplayName(activeRegion) || 'لم يتم تحديد منطقة';
-  const peopleCount =
-    peopleState.status === 'ready' ? peopleState.people.length : 0;
-  const isLocatingOrRequesting = locationStatus === 'locating' || locationStatus === 'requesting';
+  const area = areaLabel(region);
+  const people = peopleState.people;
+  const locating = phase === 'locating' || phase === 'idle';
+  const manualTitle =
+    manualLevel === 'governorate' ? 'المحافظات' : manualLevel === 'district' ? 'الأقضية' : 'النواحي';
 
   return createPortal(
-    <div
-      className="nearby-users-screen"
-      role="dialog"
-      aria-modal="true"
-      aria-label="الأشخاص القريبون"
-      dir="rtl"
-    >
-      <header className="nearby-users-header">
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="رجوع"
-          className="nearby-users-back"
-        >
-          <ArrowRight size={24} />
-        </button>
-        <h1 className="nearby-users-title">الأشخاص القريبون</h1>
+    <div className="nearby-screen" role="dialog" aria-modal="true" aria-label="الأشخاص القريبون" dir="rtl">
+      <header className="nearby-top">
+        <div className="nearby-top__start">
+          <button type="button" onClick={onClose} aria-label="رجوع" className="nearby-icon-btn">
+            <ArrowRight size={22} />
+          </button>
+          <h1 className="nearby-title">الأشخاص القريبون</h1>
+        </div>
 
-        <div className="nearby-users-toggle">
-          <span className="nearby-users-toggle-label">الظهور</span>
+        <div className="nearby-top__end">
+          <span className="nearby-visibility-label">الظهور</span>
           <Switch
             dir="ltr"
             className="nearby-users-switch"
@@ -598,223 +523,211 @@ export default function NearbyUsersSheet({
             onCheckedChange={(value) => void handleToggleNearbyVisible(value)}
             aria-label="الظهور في قائمة الأشخاص القريبين"
           />
-        </div>
-
-        <div className="nearby-users-region">
-          <MapPin size={12} aria-hidden="true" />
-          <span className="nearby-users-region-name" title={activeLabel}>
-            {activeLabel}
+          <span className="nearby-area" title={area || 'لم تُحدد منطقتك'}>
+            {locating ? (
+              <Loader2 size={12} className="nearby-area__spin" aria-hidden="true" />
+            ) : (
+              <MapPin size={12} aria-hidden="true" />
+            )}
+            <span className="nearby-area__name">{area || 'لم تُحدد منطقتك'}</span>
           </span>
-          {isLocatingOrRequesting && (
-            <RefreshCw size={12} className="nearby-users-region-spinner" aria-label="جاري تحديد الموقع" />
-          )}
         </div>
       </header>
 
-      {/* ---------- شريط التنقل بين المناطق ---------- */}
-      <nav className="nearby-users-region-bar" aria-label="التنقل بين المناطق الإدارية">
+      <nav className="nearby-bar" aria-label="فلترة المنطقة">
         <button
           type="button"
-          onClick={handleGoUp}
-          disabled={navLevel === null}
-          aria-label="الرجوع للمستوى الأعلى"
-          className="nearby-users-region-up"
+          onClick={goUpRegion}
+          disabled={!canGoUp(region)}
+          aria-label="المستوى الإداري الأعلى"
+          className="nearby-bar__back"
         >
-          <ArrowRight size={18} />
+          <ChevronLeft size={18} />
         </button>
-
-        <div className="nearby-users-region-path">
-          {activeRegion?.governorate && (
-            <button
-              type="button"
-              onClick={() => handleSelectGovernorate(activeRegion.governorate!)}
-              aria-current={navLevel === 'governorate' ? 'true' : undefined}
-              className={`nearby-users-region-chip ${navLevel === 'governorate' ? 'nearby-users-region-chip--active' : ''}`}
-            >
-              كل {activeRegion.governorate.nameAr}
-            </button>
-          )}
-          {activeRegion?.district && (
-            <>
-              <span className="nearby-users-region-separator">›</span>
-              <button
-                type="button"
-                onClick={() => handleSelectDistrict(activeRegion.district!)}
-                aria-current={navLevel === 'district' ? 'true' : undefined}
-                className={`nearby-users-region-chip ${navLevel === 'district' ? 'nearby-users-region-chip--active' : ''}`}
-              >
-                {activeRegion.district.nameAr}
-              </button>
-            </>
-          )}
-          {activeRegion?.subDistrict && (
-            <>
-              <span className="nearby-users-region-separator">›</span>
-              <button
-                type="button"
-                onClick={() => handleSelectSubDistrict(activeRegion.subDistrict!)}
-                aria-current={navLevel === 'sub_district' ? 'true' : undefined}
-                className={`nearby-users-region-chip ${navLevel === 'sub_district' ? 'nearby-users-region-chip--active' : ''}`}
-              >
-                {activeRegion.subDistrict.nameAr}
-              </button>
-            </>
-          )}
-        </div>
-
-        <span className="nearby-users-region-count">{peopleCount} شخص</span>
-
-        <button
-          type="button"
-          onClick={handleManualRegion}
-          className="nearby-users-region-manual"
-          aria-label="تحديد المنطقة يدوياً"
-        >
+        <span className="nearby-bar__count">{peopleCountLabel(people.length)}</span>
+        <button type="button" onClick={openManual} className="nearby-bar__manual">
           تحديد يدوياً
         </button>
       </nav>
 
-      {/* ---------- أخطية الأقضية / النواحي للمستوى النشط ---------- */}
-      {navLevel === 'governorate' && districts.length > 0 && (
-        <div className="nearby-users-level-list">
-          <span className="nearby-users-level-title">أقضية المنطقة:</span>
-          <div className="nearby-users-level-options">
-            {districts.map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                onClick={() => handleSelectDistrict(d)}
-                className="nearby-users-level-option"
-              >
-                {d.nameAr}
+      <div className="nearby-rows">
+        {locating && people.length === 0 ? (
+          <div className="nearby-note">
+            <Loader2 size={22} className="nearby-area__spin" aria-hidden="true" />
+            <p>{phaseMessage(phase, phaseError)}</p>
+          </div>
+        ) : null}
+
+        {!locating && (phase === 'denied' || phase === 'failed' || phase === 'unsupported') && people.length === 0 ? (
+          <div className="nearby-note">
+            <MapPin size={22} aria-hidden="true" />
+            <p role="alert">{phaseMessage(phase, phaseError)}</p>
+            <div className="nearby-note__actions">
+              {phase !== 'unsupported' ? (
+                <button type="button" className="nearby-link" onClick={() => void locate()}>
+                  إعادة المحاولة
+                </button>
+              ) : null}
+              <button type="button" className="nearby-link" onClick={openManual}>
+                تحديد يدوياً
               </button>
-            ))}
+            </div>
           </div>
-        </div>
-      )}
+        ) : null}
 
-      {navLevel === 'district' && subDistricts.length > 0 && (
-        <div className="nearby-users-level-list">
-          <span className="nearby-users-level-title">نواحي القضاء:</span>
-          <div className="nearby-users-level-options">
-            {subDistricts.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => handleSelectSubDistrict(s)}
-                className="nearby-users-level-option"
-              >
-                {s.nameAr}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+        {peopleState.status === 'loading' && people.length === 0 && !locating ? (
+          <ListSkeleton count={8} avatarClass="h-12 w-12" className="px-4 py-2" />
+        ) : null}
 
-      <div className="nearby-users-list">
-        {/* حالات تحديد الموقع: طلب صريح بضغطة، بلا انتظار وهمي */}
-        {isLocatingOrRequesting && !hasPeopleRef.current && (
-          <div className="nearby-users-note">
-            <RefreshCw size={26} />
-            <p>{locationStatus === 'requesting' ? 'جاري طلب إذن الموقع…' : 'جاري تحديد الموقع…'}</p>
-          </div>
-        )}
+        {peopleState.status === 'error' ? (
+          <p role="alert" className="nearby-error">{peopleState.errorText}</p>
+        ) : null}
 
-        {!isLocatingOrRequesting
-          && !manualMode
-          && (locationStatus === 'idle' || locationStatus === 'denied' || locationStatus === 'failed') && (
-          <div className="nearby-users-note">
-            <MapPin size={26} />
-            <p role={locationStatus === 'idle' ? undefined : 'alert'}>
-              {locationError || 'لرؤية من حولك، اسمح بالوصول إلى موقعك.'}
+        {peopleState.status === 'empty' && !locating && phase === 'located' ? (
+          <div className="nearby-note">
+            <MapPin size={22} aria-hidden="true" />
+            {/* بلا منطقة موثوقة لا ندّعي نتيجة فارغة في «كل العراق». */}
+            <p>
+              {area
+                ? 'لا يوجد أشخاص في هذه المنطقة حالياً.'
+                : 'لم نتمكن من تحديد منطقتك بدقة. اختر منطقتك يدوياً.'}
             </p>
-            <button
-              type="button"
-              className="nearby-users-retry"
-              disabled={!supabaseConfigured}
-              onClick={() => {
-                if (locationStatus === 'idle') void handleRequestLocation();
-                else handleRetryLocation();
-              }}
-            >
-              {locationStatus === 'idle' ? LOCATION_REQUEST_LABEL : LOCATION_RETRY_LABEL}
-            </button>
-            <button
-              type="button"
-              className="nearby-users-retry"
-              onClick={handleManualRegion}
-            >
-              تحديد المنطقة يدوياً
-            </button>
+            {canGoUp(region) ? (
+              <button type="button" className="nearby-link" onClick={goUpRegion}>
+                عرض المستوى الأعلى
+              </button>
+            ) : null}
+            {!area ? (
+              <button type="button" className="nearby-link" onClick={openManual}>
+                تحديد يدوياً
+              </button>
+            ) : null}
           </div>
-        )}
+        ) : null}
 
-        {manualMode && (
-          <div className="nearby-users-note">
-            <p>اختر محافظتك لعرض الأشخاص القريبين.</p>
-            {governorates.length > 0 ? (
-              <div className="nearby-users-level-options">
-                {governorates.map((gov) => (
-                  <button
-                    key={gov.id}
-                    type="button"
-                    onClick={() => handleSelectGovernorate(gov)}
-                    className="nearby-users-level-option"
-                  >
-                    {gov.nameAr}
+        {people.length > 0 ? (
+          <ul className="nearby-list">
+            {people.map((person) => {
+              const areaOfPerson = personAreaLabel(person);
+              return (
+                <li key={person.id} className="nearby-list__item">
+                  <button type="button" className="nearby-row" onClick={() => openProfile(person.id)}>
+                    <Avatar profile={person} large />
+                    <UserIdentity
+                      name={displayName(person)}
+                      username={person.username}
+                      className="min-w-0 flex-1"
+                      nameClassName="nearby-row__name"
+                      usernameClassName="nearby-row__username"
+                    />
+                    {areaOfPerson ? (
+                      <span className="nearby-row__area">
+                        <MapPin size={11} aria-hidden="true" />
+                        {areaOfPerson}
+                      </span>
+                    ) : null}
                   </button>
-                ))}
-              </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+      </div>
+
+      {/* ---------- نافذة التحديد اليدوي ---------- */}
+      {manualOpen ? (
+        <div
+          className="nearby-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label="التقسيم الإداري للعراق"
+          dir="rtl"
+        >
+          <header className="nearby-sheet__head">
+            <div className="nearby-sheet__head-start">
+              <button type="button" onClick={closeManual} aria-label="إغلاق" className="nearby-icon-btn">
+                <X size={20} />
+              </button>
+              {manualLevel !== 'governorate' ? (
+                <button type="button" onClick={manualGoUp} aria-label="المستوى السابق" className="nearby-icon-btn">
+                  <ArrowRight size={20} />
+                </button>
+              ) : null}
+            </div>
+            <h2 className="nearby-sheet__title">التقسيم الإداري للعراق</h2>
+          </header>
+
+          <div className="nearby-sheet__path">
+            {manualGovernorate ? (
+              <span className="nearby-sheet__crumb">{manualGovernorate.nameAr}</span>
             ) : (
-              <p>جارٍ تحميل المحافظات…</p>
+              <span className="nearby-sheet__crumb nearby-sheet__crumb--active">العراق</span>
+            )}
+            {manualDistrict ? <span className="nearby-sheet__crumb">{manualDistrict.nameAr}</span> : null}
+          </div>
+
+          <div className="nearby-sheet__search">
+            <Search size={16} aria-hidden="true" />
+            <input
+              type="search"
+              value={manualSearch}
+              onChange={(event) => setManualSearch(event.target.value)}
+              placeholder={`ابحث في ${manualTitle}...`}
+              aria-label={`بحث في ${manualTitle}`}
+              inputMode="search"
+            />
+          </div>
+
+          <div className="nearby-sheet__body">
+            {manualLevel === 'district' && manualGovernorate ? (
+              <button
+                type="button"
+                className="nearby-sheet__all"
+                onClick={() => applyManualRegion(regionForGovernorate(manualGovernorate))}
+              >
+                كل {manualGovernorate.nameAr}
+              </button>
+            ) : null}
+
+            {manualLevel === 'sub_district' && manualGovernorate && manualDistrict ? (
+              <button
+                type="button"
+                className="nearby-sheet__all"
+                onClick={() => applyManualRegion(regionForDistrict(manualGovernorate, manualDistrict))}
+              >
+                كل {manualDistrict.nameAr}
+              </button>
+            ) : null}
+
+            {manualLoading ? (
+              <p className="nearby-sheet__hint">جارٍ التحميل…</p>
+            ) : manualError ? (
+              <p className="nearby-sheet__hint" role="alert">{manualError}</p>
+            ) : manualItems.length === 0 ? (
+              <p className="nearby-sheet__hint">لا نتائج مطابقة.</p>
+            ) : (
+              <ul className="nearby-sheet__list">
+                {manualItems.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className="nearby-sheet__item"
+                      onClick={() => {
+                        if (manualLevel === 'governorate') handleSelectGovernorate(item);
+                        else if (manualLevel === 'district') handleSelectDistrict(item);
+                        else handleSelectSubDistrict(item);
+                      }}
+                    >
+                      <span>{item.nameAr}</span>
+                      {manualLevel !== 'sub_district' ? <ChevronLeft size={16} aria-hidden="true" /> : null}
+                    </button>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
-        )}
-
-        {peopleState.status === 'loading' && !hasPeopleRef.current && (
-          <ListSkeleton count={8} avatarClass="h-12 w-12" className="px-4 py-2" />
-        )}
-
-        {peopleState.status === 'error' && !hasPeopleRef.current && (
-          <p role="alert" className="nearby-users-error">{peopleState.errorText}</p>
-        )}
-
-        {peopleState.status === 'empty' && (
-          <div className="nearby-users-note">
-            <MapPin size={26} />
-            <p>لا يوجد أشخاص في هذه المنطقة حالياً.</p>
-          </div>
-        )}
-
-        {peopleState.status === 'ready' && peopleState.people.length > 0 && (
-          <ul>
-            {peopleState.people.map((person) => (
-              <li key={person.id}>
-                <button
-                  type="button"
-                  className="nearby-users-row"
-                  onClick={() => openProfile(person.id)}
-                >
-                  <Avatar profile={person} large />
-                  <UserIdentity
-                    name={displayName(person)}
-                    username={person.username}
-                    className="min-w-0 flex-1"
-                    nameClassName="text-sm font-semibold text-white"
-                    usernameClassName="text-xs text-zinc-400"
-                  />
-                  {(person.governorate_name_ar || person.district_name_ar || person.sub_district_name_ar) && (
-                    <span className="nearby-users-chip">
-                      <MapPin size={11} />
-                      {person.governorate_name_ar || person.district_name_ar || person.sub_district_name_ar}
-                    </span>
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+        </div>
+      ) : null}
     </div>,
     document.body,
   );

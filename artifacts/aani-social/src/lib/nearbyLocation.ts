@@ -141,55 +141,132 @@ export async function requestCurrentLocation(): Promise<NearbyCoords> {
   });
 }
 
-/** حفظ موقع المستخدم الخاص (المصدر المستقل عن الملف الشخصي). */
+/**
+ * حفظ موقع المستخدم الخاص (المصدر المستقل عن الملف الشخصي).
+ *
+ * الخادم هو من يحدد التقسيم الإداري من الإحداثيات (لا يُقبل قسم من العميل)،
+ * ويعيده هنا ليُعرض فوراً بدل انتظار قراءة لاحقة. المعاملات الإدارية تبقى
+ * في التوقيع للتوافق فقط، ولا يعتمد عليها الخادم.
+ */
 export async function saveMyLocation(params: {
   latitude: number;
   longitude: number;
   accuracy?: number | null;
-  governorateId?: string | null;
-  districtId?: string | null;
-  subDistrictId?: string | null;
-}): Promise<{ error: string | null }> {
+}): Promise<{ region: NearbyRegion | null; error: string | null }> {
   if (!supabaseConfigured) {
-    return { error: 'إعدادات الاتصال بقاعدة البيانات غير مكتملة.' };
+    return { region: null, error: 'إعدادات الاتصال بقاعدة البيانات غير مكتملة.' };
   }
 
-  const { error } = await supabase.rpc('aani_upsert_nearby_location', {
+  const { data, error } = await supabase.rpc('aani_upsert_nearby_location', {
     p_latitude: params.latitude,
     p_longitude: params.longitude,
     p_accuracy: params.accuracy ?? null,
-    p_governorate_id: params.governorateId ?? null,
-    p_district_id: params.districtId ?? null,
-    p_sub_district_id: params.subDistrictId ?? null,
   });
 
-  if (error) return { error: error.message ?? 'فشل حفظ الموقع.' };
-  return { error: null };
-}
-
-/** قراءة آخر موقع محفوظ للمستخدم الخاص. */
-export async function getMyLocation(): Promise<{ data: NearbyCoords | null; error: string | null }> {
-  if (!supabaseConfigured) {
-    return { data: null, error: 'إعدادات الاتصال بقاعدة البيانات غير مكتملة.' };
-  }
-
-  const { data, error } = await supabase.rpc('aani_my_nearby_location');
-  if (error) return { data: null, error: error.message ?? 'فشل قراءة الموقع.' };
+  if (error) return { region: null, error: error.message ?? 'فشل حفظ الموقع.' };
 
   const row = (Array.isArray(data) ? data[0] : data) as
-    | { latitude?: number | null; longitude?: number | null; accuracy?: number | null; captured_at?: string | null }
+    | { governorate_id?: string | null; district_id?: string | null; sub_district_id?: string | null }
     | null;
 
-  if (!row || row.latitude == null || row.longitude == null) {
-    return { data: null, error: null };
+  // الدالة القديمة كانت void: بلا صف يُعاد null ويُقرأ التقسيم من الـRPC.
+  if (!row) return { region: null, error: null };
+
+  const region = await divisionNamesFor({
+    governorateId: row.governorate_id ?? null,
+    districtId: row.district_id ?? null,
+    subDistrictId: row.sub_district_id ?? null,
+  });
+
+  return { region, error: null };
+}
+
+/**
+ * أسماء التقسيم لمعرفات محفوظة: تُقرأ من جداول البيانات المرجعية (قراءة
+ * للمصادقين) بلا أي RPC إضافي. التسلسل محفوظ: قضاء بلا محافظة أو ناحية
+ * بلا قضاء لا يُعرض.
+ */
+export async function divisionNamesFor(ids: {
+  governorateId: string | null;
+  districtId: string | null;
+  subDistrictId: string | null;
+}): Promise<NearbyRegion> {
+  if (!supabaseConfigured || !ids.governorateId) {
+    return { governorate: null, district: null, subDistrict: null };
+  }
+
+  const { data: gov } = await supabase
+    .from('iq_governorates')
+    .select('id, name_ar, name_en')
+    .eq('id', ids.governorateId)
+    .maybeSingle();
+  if (!gov) return { governorate: null, district: null, subDistrict: null };
+
+  const governorate: AdminDivision = { id: gov.id, nameAr: gov.name_ar, nameEn: gov.name_en ?? undefined };
+
+  if (!ids.districtId) return { governorate, district: null, subDistrict: null };
+
+  const { data: dist } = await supabase
+    .from('iq_districts')
+    .select('id, name_ar, name_en, governorate_id')
+    .eq('id', ids.districtId)
+    .maybeSingle();
+  // قضاء لا يتبع المحافظة المحفوظة لا يُعرض (تسلسل إداري سليم فقط).
+  if (!dist || dist.governorate_id !== ids.governorateId) {
+    return { governorate, district: null, subDistrict: null };
+  }
+  const district: AdminDivision = { id: dist.id, nameAr: dist.name_ar, nameEn: dist.name_en ?? undefined };
+
+  if (!ids.subDistrictId) return { governorate, district, subDistrict: null };
+
+  const { data: sub } = await supabase
+    .from('iq_sub_districts')
+    .select('id, name_ar, name_en, district_id')
+    .eq('id', ids.subDistrictId)
+    .maybeSingle();
+  if (!sub || sub.district_id !== ids.districtId) {
+    return { governorate, district, subDistrict: null };
   }
 
   return {
-    data: {
-      latitude: row.latitude,
-      longitude: row.longitude,
-      accuracy: row.accuracy ?? null,
-      timestamp: row.captured_at ? new Date(row.captured_at).getTime() : Date.now(),
+    governorate,
+    district,
+    subDistrict: { id: sub.id, nameAr: sub.name_ar, nameEn: sub.name_en ?? undefined },
+  };
+}
+
+/** قراءة موقع المستدعي وتقسيمه المحفوظين (صفّه وحده عبر RLS). */
+export async function getMyLocationState(): Promise<{
+  coords: NearbyCoords | null;
+  regionIds: { governorateId: string | null; districtId: string | null; subDistrictId: string | null };
+  error: string | null;
+}> {
+  const empty = { governorateId: null, districtId: null, subDistrictId: null };
+  if (!supabaseConfigured) {
+    return { coords: null, regionIds: empty, error: 'إعدادات الاتصال بقاعدة البيانات غير مكتملة.' };
+  }
+
+  const { data, error } = await supabase
+    .from('user_nearby_locations')
+    .select('latitude, longitude, accuracy, captured_at, governorate_id, district_id, sub_district_id')
+    .maybeSingle();
+
+  if (error) return { coords: null, regionIds: empty, error: error.message ?? 'فشل قراءة الموقع.' };
+  if (!data || data.latitude == null || data.longitude == null) {
+    return { coords: null, regionIds: empty, error: null };
+  }
+
+  return {
+    coords: {
+      latitude: data.latitude,
+      longitude: data.longitude,
+      accuracy: data.accuracy ?? null,
+      timestamp: data.captured_at ? new Date(data.captured_at).getTime() : 0,
+    },
+    regionIds: {
+      governorateId: data.governorate_id ?? null,
+      districtId: data.district_id ?? null,
+      subDistrictId: data.sub_district_id ?? null,
     },
     error: null,
   };
