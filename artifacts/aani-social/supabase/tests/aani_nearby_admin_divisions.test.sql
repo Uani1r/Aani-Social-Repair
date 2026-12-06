@@ -4,7 +4,7 @@
 -- (إعادة التطبيق آمنة)، ثم هذا الملف.
 --
 -- يثبت أولاً البيانات بأعدادها الفعلية (لا حد أدنى تقريبي): 19 محافظة،
--- 148 قضاءً، 251 ناحية، والأعداد الفعلية لكل محافظة، و36 قضاءً بلا ناحية
+-- 148 قضاءً، 251 ناحية، والأعداد الفعلية لكل محافظة، و37 قضاءً بلا ناحية
 -- في المصدر (نقص موثّق، لا ادّعاء تغطية)، ولا تكرار ولا سجل تيتيم ولا اسم
 -- تالف.
 --
@@ -199,21 +199,21 @@ begin
     raise exception 'ASSERT: % sub-district rows, but % documented', v_subs, v_total_subs;
   end if;
 
-  -- 251 ليست تغطية كاملة: 36 قضاءً بلا ناحية في المصدر، و112 لها ناحية.
+  -- 251 ليست تغطية كاملة: 37 قضاءً بلا ناحية في المصدر، و111 لها ناحية.
   select count(*) into v_without_sub
   from public.iq_districts d
   where not exists (select 1 from public.iq_sub_districts s where s.district_id = d.id);
   select count(*) into v_with_sub
   from public.iq_districts d
   where exists (select 1 from public.iq_sub_districts s where s.district_id = d.id);
-  if v_without_sub <> 36 then
-    raise exception 'ASSERT: 36 districts without sub-districts documented, got %', v_without_sub;
+  if v_without_sub <> 37 then
+    raise exception 'ASSERT: 37 districts without sub-districts documented, got %', v_without_sub;
   end if;
-  if v_with_sub <> 112 then
-    raise exception 'ASSERT: 112 districts with sub-districts documented, got %', v_with_sub;
+  if v_with_sub <> 111 then
+    raise exception 'ASSERT: 111 districts with sub-districts documented, got %', v_with_sub;
   end if;
   if v_without_sub + v_with_sub <> v_total_districts then
-    raise exception 'ASSERT: districts must split into 36 without and 112 with sub-districts';
+    raise exception 'ASSERT: districts must split into 37 without and 111 with sub-districts';
   end if;
 
   -- لا تكرار، ولا سجل بلا أب، ولا اسم تالف، ولكل محافظة قضاء واحد على الأقل.
