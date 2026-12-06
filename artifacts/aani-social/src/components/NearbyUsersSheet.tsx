@@ -405,11 +405,18 @@ export default function NearbyUsersSheet({
   }, [manualOpen, manualLevel, manualGovernorate, manualDistrict]);
 
   const openManual = useCallback(() => {
-    const level = regionLevel(regionRef.current);
-    // يبدأ الاختيار من مستوى فوق المحفوظ كي يكون متدرجاً فعلاً.
-    setManualLevel(level === 'sub_district' ? 'district' : 'governorate');
-    setManualGovernorate(regionRef.current.governorate ?? null);
-    setManualDistrict(null);
+    const current = regionRef.current;
+    // متدرج من المنطقة المحفوظة: محافظة معروفة → أقضيتها، قضاء معروف → نواحيه،
+    // ولا شيء معروف → المحافظات.
+    if (current.governorate && current.district) {
+      setManualLevel('sub_district');
+    } else if (current.governorate) {
+      setManualLevel('district');
+    } else {
+      setManualLevel('governorate');
+    }
+    setManualGovernorate(current.governorate ?? null);
+    setManualDistrict(current.governorate ? (current.district ?? null) : null);
     setManualSearch('');
     setManualError('');
     setManualOpen(true);
