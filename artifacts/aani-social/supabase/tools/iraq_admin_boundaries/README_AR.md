@@ -120,6 +120,9 @@ node --test artifacts/aani-social/supabase/tools/iraq_admin_boundaries/tests/
 psql -f artifacts/aani-social/supabase/tests/harness/iraq_admin_boundaries_import_schema.sql
 # ثم توليد import.sql من fixtures ولقطة القاعدة، وتطبيقه مرتين
 psql -f artifacts/aani-social/supabase/tests/iraq_admin_boundaries_import.test.sql
+# ثم تطبيق الترحيل المدموج نفسه، واختبار دالة التحديد عليه
+psql -f artifacts/aani-social/supabase/migrations/20280106000000_aani_nearby_admin_divisions_complete.sql
+psql -f artifacts/aani-social/supabase/tests/iraq_admin_boundaries_resolver.test.sql
 ```
 
 ويثبت: عمودَي `boundary` بنوع `geometry(MultiPolygon,4326)`، و18 محافظة
@@ -127,11 +130,15 @@ psql -f artifacts/aani-social/supabase/tests/iraq_admin_boundaries_import.test.s
 داخل محافظته الأم (بالاحتواء لا بالاسم)، وأن `ST_Contains` يحدد المحافظة
 والقضاء الصحيحين، وأن نقطة خارج الحدود لا تُنسب إلى شيء.
 
-**اختبار دالة التحديد:** `aani_resolve_admin_division` تُختبر فقط إن كانت
-نسخة الاحتواء موجودة في القاعدة (تُنشئها `20280106000000`، وهي في مراجعة
-مستقلة PR #201). على فرع مبني من `main` تُطبع الرسالة
-`SKIP: ...` ولا تُدَّعى النتيجة. بعد دمج `20280106000000` يُشغَّل الاختبار
-تلقائياً على نقاط `ST_PointOnSurface` للحدود المستوردة.
+**اختبار دالة التحديد:** بعد اختبار البيانات يُطبَّق
+`20280106000000_aani_nearby_admin_divisions_complete.sql` نفسه (المدموج في
+`main`) على القاعدة نفسها، ثم يُشغَّل
+`supabase/tests/iraq_admin_boundaries_resolver.test.sql`، الذي يثبت على
+النقاط المستوردة: `_aani_resolve_division_impl` تعمل بـ`ST_Contains` ولا
+بمسافات مراكز، وكل قضاء من الستة يعيد محافظته الأم وقضاءه نفسه، وكل محافظة
+تعيد نفسها، ونقطة داخل محافظة وخارج كل الأقضية تعيد المحافظة بلا قضاء، ونقطة
+خارج كل الحدود بلا تقسيم، والدالة العامة بالهوية تعيد مثل النواة وبلا هوية
+لا شيء.
 
 ## 6) الأعداد على fixtures
 

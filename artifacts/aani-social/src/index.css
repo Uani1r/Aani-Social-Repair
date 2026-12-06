@@ -8295,206 +8295,277 @@ select,
   outline-offset: 2px;
 }
 
-/* ===== شاشة الأشخاص القريبون (Nearby Users) ===== */
-.nearby-users-screen {
+/* ===== شاشة الأشخاص القريبون (Nearby Users) =====
+   خلفية سوداء صافية، فواصل رفيعة #181818، بلا بطاقات ولا ظلال. */
+.nearby-screen {
   position: fixed;
   inset: 0;
   z-index: 1100;
   display: flex;
   flex-direction: column;
-  background: #000;
-  color: #fff;
+  background: #000000;
+  color: #ffffff;
 }
 
-/* الشريط العلوي: أربعة عناصر في صف أفقي واحد بلا التفاف على عروض iPhone.
-   الزر والعنوان والمفتاح والشارة كلها الآن في صف nowrap، والعنوان وحده هو
-   العنصر المرن (flex: 1 1 auto + min-width: 0) فيتقلص بدل أن يدفع غيره. */
-.nearby-users-header {
+/* الشريط العلوي: رجوع + العنوان يميناً، الظهور + المفتاح + كبسولة المنطقة يساراً. */
+.nearby-top {
   display: flex;
   flex: 0 0 auto;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 10px;
   min-width: 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+  padding: calc(8px + env(safe-area-inset-top)) 14px 10px;
+  border-bottom: 1px solid #181818;
 }
 
-.nearby-users-back {
+.nearby-top__start {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.nearby-top__end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.nearby-icon-btn {
   display: grid;
   width: 34px;
   height: 34px;
   flex: 0 0 34px;
-  /* تقليل المسافة بين الزر والعنوان دون تصغير مساحة اللمس */
-  margin-inline-end: -2px;
   place-items: center;
   border: 0;
   border-radius: 50%;
-  color: #fff;
+  color: #ffffff;
   background: transparent;
   cursor: pointer;
 }
 
-.nearby-users-back:hover {
-  background: rgba(255, 255, 255, 0.1);
+.nearby-icon-btn:active {
+  background: #181818;
 }
 
-.nearby-users-title {
-  flex: 1 1 auto;
-  min-width: 0;
+.nearby-title {
   margin: 0;
-  /* سطر واحد حصراً: لا التفاف، ويُقتطع النص إن ضاق العرض */
-  white-space: nowrap;
+  min-width: 0;
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 13.5px;
+  color: #ffffff;
+  font-size: 17px;
   font-weight: 700;
   line-height: 1.2;
 }
 
-.nearby-users-city {
-  display: inline-flex;
+.nearby-visibility-label {
   flex: 0 0 auto;
-  align-items: center;
-  gap: 3px;
-  /* حد أقصى آمن لأسماء المدن الطويلة بدل دفع الشريط خارج الشاشة */
-  max-width: 38vw;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
-  padding: 3px 7px;
-  color: #c9c9cf;
-  font-size: 11px;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.nearby-users-city svg {
-  flex: 0 0 auto;
-}
-
-.nearby-users-city-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nearby-users-list {
-  min-height: 0;
-  flex: 1 1 auto;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.nearby-users-row {
-  display: flex;
-  width: 100%;
-  min-height: 68px;
-  align-items: center;
-  gap: 12px;
-  border: 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  padding: 8px 16px;
-  color: inherit;
-  background: transparent;
-  cursor: pointer;
-  font: inherit;
-  text-align: right;
-  transition: background-color 140ms ease, opacity 140ms ease;
-}
-
-.nearby-users-row:hover,
-.nearby-users-row:focus-visible {
-  outline: none;
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.nearby-users-row:active {
-  opacity: 0.85;
-}
-
-.nearby-users-chip {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 3px;
-  border-radius: 999px;
-  padding: 3px 8px;
-  color: #a1a1aa;
-  background: rgba(255, 255, 255, 0.06);
-  font-size: 10px;
-}
-
-.nearby-users-note {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 48px 24px;
-  color: #a1a1aa;
-  text-align: center;
-}
-
-.nearby-users-note p {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.7;
-}
-
-.nearby-users-error {
-  padding: 24px 16px;
-  color: #fda4af;
-  font-size: 14px;
-  text-align: center;
-}
-
-/* مفتاح الظهور في قائمة الأشخاص القريبين — حاوية مستقلة (div) بجانب العنوان.
-   النص والمفتاح منفصلان بمسافة صريحة، ولا يتداخلان ولا يلتفان. */
-.nearby-users-toggle {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 8px;
-  margin-inline-start: 2px;
-  color: #c9c9cf;
+  color: #8e8e93;
   font-size: 12px;
   line-height: 1;
   white-space: nowrap;
   user-select: none;
 }
 
-.nearby-users-toggle-label {
+/* كبسولة المنطقة: أيقونة + اسم المنطقة الحالية فقط، بلا عدّاد ولا أزرار. */
+.nearby-area {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 34vw;
+  border-radius: 999px;
+  padding: 5px 10px;
+  background: #181818;
+  color: #c9c9cf;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.nearby-area svg {
   flex: 0 0 auto;
+}
+
+.nearby-area__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* شاشات ضيقة (iPhone SE / 320px): تصغير طفيف فقط، بلا إخفاء أي عنصر */
-@media (max-width: 360px) {
-  .nearby-users-header {
-    gap: 5px;
-    padding-inline: 10px;
-  }
+.nearby-area__spin {
+  flex: 0 0 auto;
+  animation: nearby-spin 1s linear infinite;
+}
 
-  .nearby-users-back {
-    width: 32px;
-    height: 32px;
-    flex-basis: 32px;
+@keyframes nearby-spin {
+  to {
+    transform: rotate(360deg);
   }
+}
 
-  .nearby-users-title {
-    font-size: 12.5px;
-  }
+/* شريط الفلترة: رجوع للمستوى الأعلى + عدّاد عربي + تحديد يدوياً (بلا اسم منطقة). */
+.nearby-bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid #181818;
+}
 
-  .nearby-users-toggle {
-    gap: 6px;
-    font-size: 11px;
-  }
+.nearby-bar__back {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  place-items: center;
+  border: 1px solid #181818;
+  border-radius: 50%;
+  color: #ffffff;
+  background: transparent;
+  cursor: pointer;
+}
 
-  .nearby-users-city {
-    max-width: 32vw;
-    padding: 2px 6px;
-    font-size: 10px;
-  }
+.nearby-bar__back:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.nearby-bar__count {
+  color: #c9c9cf;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.nearby-bar__manual {
+  margin-inline-start: auto;
+  flex: 0 0 auto;
+  border: 1px solid #181818;
+  border-radius: 999px;
+  padding: 5px 12px;
+  color: #ffffff;
+  background: transparent;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nearby-bar__manual:active {
+  background: #181818;
+}
+
+/* القائمة: صفوف بسيطة بفواصل رفيعة، بلا بطاقات. */
+.nearby-rows {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.nearby-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nearby-list__item + .nearby-list__item {
+  border-top: 1px solid #181818;
+}
+
+.nearby-row {
+  display: flex;
+  width: 100%;
+  min-height: 64px;
+  align-items: center;
+  gap: 12px;
+  border: 0;
+  padding: 10px 14px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: right;
+}
+
+.nearby-row:active {
+  background: #181818;
+}
+
+.nearby-row__name {
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.nearby-row__username {
+  color: #8e8e93;
+  font-size: 12px;
+}
+
+/* كبسولة موقع الشخص: أدق منطقة متوفرة له وحده. */
+.nearby-row__area {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  max-width: 34%;
+  border-radius: 999px;
+  padding: 4px 9px;
+  background: #181818;
+  color: #c9c9cf;
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nearby-note {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 48px 24px;
+  color: #8e8e93;
+  text-align: center;
+}
+
+.nearby-note p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.nearby-note__actions {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+
+.nearby-link {
+  border: 0;
+  padding: 0;
+  color: #34d399;
+  background: transparent;
+  font-size: 14px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.nearby-error {
+  padding: 24px 16px;
+  color: #fda4af;
+  font-size: 14px;
+  text-align: center;
 }
 
 /* ===== مفتاح الظهور: آلية واحدة لتحريك الدائرة — موضع مطلق، بلا transform =====
@@ -8567,193 +8638,189 @@ select,
   transform: none;
 }
 
-/* ===== منطقة العرض في الرأس (بدلاً من المدينة السابقة) ===== */
-.nearby-users-region {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 34vw;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
-  padding: 3px 7px;
-  color: #c9c9cf;
-  font-size: 11px;
-  line-height: 1;
-  white-space: nowrap;
-  overflow: hidden;
+/* ===== نافذة التحديد اليدوي (Bottom Sheet) ===== */
+.nearby-sheet {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 1200;
+  display: flex;
+  max-height: 82vh;
+  flex-direction: column;
+  border-top-left-radius: 18px;
+  border-top-right-radius: 18px;
+  background: #000000;
+  border-top: 1px solid #181818;
+  padding-bottom: env(safe-area-inset-bottom);
+  box-shadow: none;
 }
 
-.nearby-users-region-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nearby-users-region-spinner {
+.nearby-sheet__head {
+  display: flex;
   flex: 0 0 auto;
-  animation: nearby-spin 1s linear infinite;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #181818;
 }
 
-@keyframes nearby-spin {
-  to {
-    transform: rotate(360deg);
+.nearby-sheet__head-start {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.nearby-sheet__title {
+  flex: 1 1 auto;
+  margin: 0;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.nearby-sheet__path {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px 0;
+  overflow-x: auto;
+  color: #8e8e93;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.nearby-sheet__crumb {
+  flex: 0 0 auto;
+}
+
+.nearby-sheet__crumb + .nearby-sheet__crumb::before {
+  content: "‹";
+  margin-inline-end: 6px;
+  color: #3a3a3c;
+}
+
+.nearby-sheet__crumb--active {
+  color: #ffffff;
+}
+
+.nearby-sheet__search {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 14px;
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: #181818;
+  color: #8e8e93;
+}
+
+.nearby-sheet__search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: #ffffff;
+  font-size: 14px;
+  outline: none;
+}
+
+.nearby-sheet__search input::placeholder {
+  color: #636366;
+}
+
+.nearby-sheet__body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 12px;
+}
+
+.nearby-sheet__all {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid #181818;
+  padding: 14px;
+  color: #34d399;
+  background: transparent;
+  font-size: 14px;
+  text-align: right;
+  cursor: pointer;
+}
+
+.nearby-sheet__hint {
+  margin: 0;
+  padding: 24px 16px;
+  color: #8e8e93;
+  font-size: 13px;
+  text-align: center;
+}
+
+.nearby-sheet__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nearby-sheet__item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 0;
+  border-bottom: 1px solid #181818;
+  padding: 14px;
+  color: #ffffff;
+  background: transparent;
+  font-size: 14px;
+  text-align: right;
+  cursor: pointer;
+}
+
+.nearby-sheet__item:active {
+  background: #181818;
+}
+
+.nearby-sheet__item svg {
+  flex: 0 0 auto;
+  color: #636366;
+}
+
+/* شاشات ضيقة (iPhone SE / 320px): تصغير طفيف فقط، بلا إخفاء أي عنصر */
+@media (max-width: 360px) {
+  .nearby-top {
+    gap: 6px;
+    padding-inline: 10px;
+  }
+
+  .nearby-title {
+    font-size: 15px;
+  }
+
+  .nearby-top__end {
+    gap: 6px;
+  }
+
+  .nearby-visibility-label {
+    font-size: 11px;
+  }
+
+  .nearby-area {
+    max-width: 30vw;
+    padding: 4px 8px;
+    font-size: 10px;
   }
 }
 
-/* ===== شريط التنقل بين المناطق (محافظة → قضاء → ناحية) ===== */
-.nearby-users-region-bar {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 6px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(0, 0, 0, 0.35);
-  overflow-x: auto;
-  overscroll-behavior: contain;
-}
 
-.nearby-users-region-up {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
-  place-items: center;
-  border: 0;
-  border-radius: 50%;
-  color: #fff;
-  background: rgba(255, 255, 255, 0.1);
-  cursor: pointer;
-  font-size: 16px;
-  line-height: 1;
-}
 
-.nearby-users-region-up:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
 
-.nearby-users-region-path {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  overflow-x: auto;
-}
-
-.nearby-users-region-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
-  padding: 2px 8px;
-  color: #fff;
-  font-size: 11px;
-  white-space: nowrap;
-  cursor: pointer;
-  background: rgba(255, 255, 255, 0.05);
-  transition: background-color 120ms ease, border-color 120ms ease;
-  flex: 0 0 auto;
-}
-
-.nearby-users-region-chip:hover {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.nearby-users-region-chip--active {
-  border-color: #34d399;
-  background: rgba(52, 211, 153, 0.15);
-  color: #a7f3d0;
-}
-
-.nearby-users-region-separator {
-  flex: 0 0 auto;
-  color: #6b7280;
-  font-size: 12px;
-  user-select: none;
-}
-
-.nearby-users-region-count {
-  flex: 0 0 auto;
-  color: #c9c9cf;
-  font-size: 11px;
-  white-space: nowrap;
-  margin-inline-start: auto;
-}
-
-.nearby-users-region-manual {
-  flex: 0 0 auto;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
-  padding: 2px 10px;
-  color: #c9c9cf;
-  font-size: 11px;
-  background: transparent;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.nearby-users-region-manual:hover {
-  color: #fff;
-  border-color: rgba(255, 255, 255, 0.3);
-}
-
-/* ===== خيارات المستوى الفرعي (أقضية / نواحٍ) ===== */
-.nearby-users-level-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  color: #a1a1aa;
-  font-size: 12px;
-}
-
-.nearby-users-level-title {
-  flex: 0 0 auto;
-  font-weight: 700;
-  color: #c9c9cf;
-}
-
-.nearby-users-level-options {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 8px;
-  overflow-x: auto;
-  padding-top: 4px;
-}
-
-.nearby-users-level-option {
-  flex: 0 0 auto;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
-  padding: 3px 10px;
-  color: #fff;
-  font-size: 11px;
-  background: rgba(255, 255, 255, 0.05);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.nearby-users-level-option:hover {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-/* حالة فشل التحديد مع زر إعادة المحاولة */
-.nearby-users-retry {
-  color: #34d399;
-  cursor: pointer;
-  text-decoration: underline;
-  font-size: 14px;
-}
-
-.nearby-users-retry:hover {
-  color: #a7f3d0;
-}
 
 /* Temporary video-test mode: suppress noisy nonessential fetch fallbacks. */
 html[data-video-test-mode='true'] [role='alert']:not([data-video-test-visible]),

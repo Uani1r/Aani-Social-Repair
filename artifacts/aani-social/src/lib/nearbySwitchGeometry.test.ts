@@ -22,7 +22,7 @@ function read(relative: string): string {
 test('الكبسولة 44×24 والدائرة 20 تبقى داخل الحدود في ON وOFF', () => {
   const css = read('../index.css');
   const start = css.indexOf('.nearby-users-switch {');
-  const end = css.indexOf('/* ===== منطقة العرض في الرأس', start);
+  const end = css.indexOf('/* ===== نافذة التحديد اليدوي', start);
   assert.equal(start > 0 && end > start, true);
   const block = css.slice(start, end);
 
@@ -61,17 +61,21 @@ test('المكوّن يعتمد الآلية الواحدة: بلا كلاسات
   assert.equal(switchTag.includes('p-0.5'), false);
 });
 
-test('طلب الموقع لا يُطلق من useEffect: الطلب مرتبط بضغطة زر', () => {
+test('طلب الموقع تلقائي عند الفتح، والتحديث الدوري لا يطلبه', () => {
   const sheet = read('../components/NearbyUsersSheet.tsx');
 
-  // لا استدعاء تلقائي لطلب الموقع من أي useEffect: الطلب من onClick وحده.
-  assert.equal(sheet.includes("setLocationStatus('requesting')"), true);
-  assert.equal(sheet.includes('LOCATION_REQUEST_LABEL'), true);
+  // الطلب الفعلي يبقى في دالة locate وحدها، ويُستدعى من مسار الفتح التلقائي.
   assert.equal(sheet.includes('runNearbyLocationRequest'), true);
+  assert.equal(sheet.includes('requestCurrentLocation'), true);
+  assert.equal(sheet.includes('shouldAutoLocate'), false, 'الحداثة تُفحص عبر locationFreshness');
+  assert.equal(sheet.includes('locationFreshness('), true);
+  assert.equal(sheet.includes('autoLocateTriedRef'), true, 'طلب تلقائي واحد لكل فتح');
 
   const effectCalls = sheet.match(/useEffect\(\(\) => \{[\s\S]*?\}, \[/g) ?? [];
-  for (const effect of effectCalls) {
-    assert.equal(effect.includes('handleRequestLocation()'), false);
-    assert.equal(effect.includes('requestCurrentLocation('), false);
-  }
+  // تأثير التحديث الدوري/Realtime لا يطلب موقعاً ولا إذناً.
+  const refreshEffect = effectCalls.find((effect) => effect.includes('REFRESH_INTERVAL_MS'));
+  assert.ok(refreshEffect, 'تأثير التحديث الدوري غير موجود');
+  assert.equal(refreshEffect.includes('requestCurrentLocation('), false);
+  assert.equal(refreshEffect.includes('locate()'), false);
+  assert.equal(refreshEffect.includes('saveMyLocation('), false);
 });

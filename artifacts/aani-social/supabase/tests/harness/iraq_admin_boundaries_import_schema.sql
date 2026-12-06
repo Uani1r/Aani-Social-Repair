@@ -4,10 +4,10 @@
 -- المرجعية بشكلها في الإنتاج (name_ar/name_en/code/الوالد)، وعمودَي boundary
 -- كما يضيفهما 20280106000000 (MultiPolygon, 4326) مع فهارس GIST.
 --
--- ملاحظة: هذا الفرع مبني على main، و20280106000000 (أعمدة الحدود ودالة
--- التحديد بالاحتواء) لا يزال في مراجعة مستقلة. لذلك يُنشئ هذا المخطط العمودين
--- بنفس التعريف المطلوب، ولا يُنشئ دالة تحديد وهمية: اختبار الدالة يعمل فقط
--- إذا كانت الدالة الحقيقية في القاعدة (انظر iraq_admin_boundaries_import.test.sql).
+-- بعد اختبار البيانات يُطبَّق 20280106000000 نفسه (المدموج في main) على القاعدة
+-- نفسها لتشغيل دالة التحديد بالاحتواء؛ لذلك يُنشئ هذا المخطط المتطلبات التي
+-- يفحصها: profiles، user_nearby_locations، aani_assert_not_suspended()،
+-- aani_admin_is_suspended(uuid) — نسخ اختبارية بسيطة، لا منطق إنتاج.
 --
 -- البيانات هنا بيانات اختبارية مصطنعة (لا حدود العراق الحقيقية): الحدود تأتي
 -- من ملف المصدر الرسمي، وهذا الملف يبني السجلات المرجعية فقط.
@@ -146,3 +146,61 @@ insert into public.iq_sub_districts (id, district_id, name_ar, name_en, latitude
   ('30000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', 'المنصور', 'Al-Mansour', 33.3150, 44.3400),
   ('30000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000005', 'حلبجة', 'Halabja', 35.1778, 45.9861)
 on conflict (id) do nothing;
+
+
+
+-- 4) متطلبات 20280106000000 (يُطبَّق بعد اختبار البيانات لتشغيل التحديد):
+--    profiles وuser_nearby_locations وحارسا التعطيل — نسخ اختبارية بسيطة.
+create table if not exists public.profiles (
+  id uuid primary key,
+  username text,
+  full_name text,
+  display_name text,
+  avatar_url text,
+  is_nearby_visible boolean not null default true,
+  is_deactivated boolean not null default false
+);
+
+create table if not exists public.user_nearby_locations (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null unique references public.profiles (id) on delete cascade,
+  latitude double precision not null,
+  longitude double precision not null,
+  accuracy double precision,
+  captured_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  governorate_id uuid references public.iq_governorates (id),
+  district_id uuid references public.iq_districts (id),
+  sub_district_id uuid references public.iq_sub_districts (id)
+);
+
+alter table public.user_nearby_locations enable row level security;
+revoke all on table public.user_nearby_locations from public, anon, authenticated;
+grant select on public.user_nearby_locations to authenticated;
+
+create or replace function public.aani_assert_not_suspended()
+returns void
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  return;
+end;
+$$;
+
+grant execute on function public.aani_assert_not_suspended() to authenticated;
+
+create or replace function public.aani_admin_is_suspended(p_user_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select false;
+$$;
+
+revoke all on function public.aani_admin_is_suspended(uuid) from public, anon;
+grant execute on function public.aani_admin_is_suspended(uuid) to authenticated;

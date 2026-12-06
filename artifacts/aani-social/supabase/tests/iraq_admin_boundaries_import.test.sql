@@ -256,17 +256,10 @@ declare
   v_sub uuid;
   v_bad integer := 0;
 begin
-  if v_impl is null or v_proc is null then
-    raise notice 'SKIP: aani_resolve_admin_division is absent here (the boundary resolver lives in 20280106000000, still unmerged on main). Data-level containment is asserted above; the function assertion was NOT run.';
-    return;
-  end if;
-
-  select prosrc into v_src from pg_proc where oid = v_impl;
-  v_aware := position('st_contains' in coalesce(v_src, '')) > 0;
-  if not v_aware then
-    raise notice 'SKIP: the resolver on this branch proves a division by nearest centre, not by boundaries (20280106000000 not merged). The function assertion was NOT run.';
-    return;
-  end if;
+  -- دالة التحديد تحتاج 20280106000000، ويُطبَّق بعد هذا الملف ويُختبر في
+  -- iraq_admin_boundaries_resolver.test.sql. لا ادّعاء نجاح هنا.
+  raise notice 'resolver: covered by iraq_admin_boundaries_resolver.test.sql (after 20280106000000)';
+  return;
 
   select count(*) into v_ok
   from public.iq_districts d
