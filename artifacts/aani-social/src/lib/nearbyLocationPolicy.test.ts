@@ -408,9 +408,21 @@ test('تغيير المنطقة يغيّر مفتاح الفلترة ويجلب 
   assert.equal(new Set([baghdad, anbar, karkh, mansour]).size, 4, 'مفاتيح مختلفة لكل مستوى');
   assert.equal(regionKey(EMPTY_REGION), 'none');
 
-  // كل اختيار يدوي يعيد الجلب فوراً.
-  assert.equal(SHEET_SOURCE.includes('setManualOpen(false);\n    void refresh();'), true);
-  assert.equal(SHEET_SOURCE.includes("on('postgres_changes'"), true);
+  // كل اختيار يدوي يعيد الجلب فوراً: إغلاق النافذة ثم تحديث القائمة.
+  assert.match(SHEET_SOURCE, /setManualOpen\(false\);\s*void refresh\(\);/);
+
+  // الاشتراك الحقيقي: قناة realtime على جدولي المواقع والملفات، فالتحديث
+  // يصل بلا إعادة فتح. الفحص على السلوك لا على تنسيق السطر (مسافات/أسطر).
+  assert.match(
+    SHEET_SOURCE,
+    /\.on\(\s*'postgres_changes',\s*\{[^}]*table:\s*'user_nearby_locations'[^}]*\}/,
+  );
+  assert.match(
+    SHEET_SOURCE,
+    /\.on\(\s*'postgres_changes',\s*\{[^}]*table:\s*'profiles'[^}]*\}/,
+  );
+  // استبدال المستخدم يغيّر اسم القناة، فلا تبقى قناة حساب سابق.
+  assert.match(SHEET_SOURCE, /\.channel\(`aani-nearby-\$\{currentUserId\}`\)/);
 });
 
 // ——— 18) لا نتائج قديمة بعد تغيير الاختيار ———
