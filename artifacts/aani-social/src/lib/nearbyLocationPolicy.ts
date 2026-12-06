@@ -24,6 +24,14 @@ export const LOCATION_FRESH_MS = 6 * 60 * 60 * 1000;
  */
 export const LOCATION_MAX_ACCURACY_M = 5000;
 
+/** جزء الموقع المحفوظ الذي يُفحص: الإحداثيات قد تغيب في الكاش القديم. */
+export type SavedLocationLike = {
+  latitude?: number | null;
+  longitude?: number | null;
+  accuracy?: number | null;
+  timestamp?: number | null;
+};
+
 export type LocationFreshness = 'missing' | 'stale' | 'imprecise' | 'fresh';
 
 /**
@@ -31,13 +39,15 @@ export type LocationFreshness = 'missing' | 'stale' | 'imprecise' | 'fresh';
  * العمر والدقة يُفحصان صراحةً.
  */
 export function locationFreshness(
-  saved: NearbyCoords | null | undefined,
+  saved: SavedLocationLike | null | undefined,
   now: number = Date.now(),
 ): LocationFreshness {
   if (!saved || !Number.isFinite(saved.latitude) || !Number.isFinite(saved.longitude)) {
     return 'missing';
   }
-  const capturedAt = Number.isFinite(saved.timestamp) ? saved.timestamp : 0;
+  const capturedAt = typeof saved.timestamp === 'number' && Number.isFinite(saved.timestamp)
+    ? saved.timestamp
+    : 0;
   if (!capturedAt || now - capturedAt > LOCATION_FRESH_MS || capturedAt > now + 60_000) {
     return 'stale';
   }
@@ -49,7 +59,7 @@ export function locationFreshness(
 
 /** هل يلزم طلب موقع فعلي تلقائياً عند فتح الشاشة؟ */
 export function shouldAutoLocate(
-  saved: NearbyCoords | null | undefined,
+  saved: SavedLocationLike | null | undefined,
   now: number = Date.now(),
 ): boolean {
   return locationFreshness(saved, now) !== 'fresh';
