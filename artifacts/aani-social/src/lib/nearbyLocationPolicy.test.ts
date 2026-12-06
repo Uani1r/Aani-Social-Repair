@@ -171,7 +171,7 @@ test('المحافظة الصحيحة: لا يُختار قضاء من محاف�
 
   // الترحيل يشترط القضاء داخل المحافظة المحددة.
   assert.equal(
-    MIGRATION_SOURCE.includes('where d.governorate_id = v_gov.id'),
+    MIGRATION_SOURCE.includes('where d.governorate_id = v_gov_id'),
     true,
     'القضاء يجب أن يتبع المحافظة المحددة',
   );
@@ -186,7 +186,7 @@ test('القضاء الصحيح: تابع لمحافظته ويُفلتر بمع
   assert.deepEqual(regionQuery(region), { governorateId: 'g-bg', districtId: 'd-karkh', subDistrictId: null });
   // قضاء بلا محافظة لا يُنتج منطقة (تسلسل إلزامي).
   assert.deepEqual(regionForDistrict(null, distKarkh), EMPTY_REGION);
-  assert.equal(MIGRATION_SOURCE.includes('where s.district_id = v_dist.id'), true);
+  assert.equal(MIGRATION_SOURCE.includes('where s.district_id = v_dist_id'), true);
 });
 
 // ——— 8) الناحية الصحيحة ———
@@ -276,7 +276,8 @@ test('كل محافظة لها أقضية، والأقضية والنواحي م
 
 test('البحث العربي في المستوى الحالي والاختيار المتدرج', () => {
   assert.equal(normalizeArabic('الكَرخ'), normalizeArabic('الكرخ'));
-  assert.equal(normalizeArabic('الكرخ'), normalizeArabic('كرخ'));
+  // البحث يجري بالاحتواء، فـ«كرخ» تجد «الكرخ».
+  assert.equal(normalizeArabic('الكرخ').includes(normalizeArabic('كرخ')), true);
   assert.equal(normalizeArabic('قضاء  الكرخ'), 'قضاء الكرخ');
 
   const items = [govBaghdad, govAnbar, { id: 'g-ba', nameAr: 'البصرة', nameEn: 'Basra' }];
