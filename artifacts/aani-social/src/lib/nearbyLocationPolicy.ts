@@ -195,6 +195,74 @@ export function regionQuery(region: NearbyRegion | null): {
 }
 
 /* ------------------------------------------------------------------ */
+/* التحديد اليدوي: المحافظات دائماً ثم الأقضية ثم النواحي                 */
+/* ------------------------------------------------------------------ */
+
+/** اختيار النافذة اليدوية: المستوى المعروض والوالدان المختاران. */
+export type ManualSelection = {
+  level: DivisionLevel;
+  governorate: AdminDivision | null;
+  district: AdminDivision | null;
+};
+
+/**
+ * فتح النافذة اليدوية: المحافظات الـ19 دائماً، بصرف النظر عن الموقع
+ * الحالي أو الاختيار السابق — ولا يُنتقل تلقائياً إلى محافظة الموقع.
+ */
+export const MANUAL_ROOT_SELECTION: ManualSelection = {
+  level: 'governorate',
+  governorate: null,
+  district: null,
+};
+
+/** اختيار محافظة: تُعرض أقضيتها وحدها، بلا قضاء محدد بعد. */
+export function manualAfterGovernorate(governorate: AdminDivision): ManualSelection {
+  return { level: 'district', governorate, district: null };
+}
+
+/** اختيار قضاء: تُعرض نواحيه وحدها، ولا يُختار قضاء بلا محافظته. */
+export function manualAfterDistrict(
+  governorate: AdminDivision | null,
+  district: AdminDivision | null,
+): ManualSelection {
+  if (!governorate || !district) return MANUAL_ROOT_SELECTION;
+  return { level: 'sub_district', governorate, district };
+}
+
+/**
+ * زر الاختيار الكامل: «اختيار محافظة … كاملة» في مستوى الأقضية،
+ * و«اختيار القضاء كاملاً» في مستوى النواحي. لا زر في المستوى الأول.
+ */
+export function manualAllLabel(selection: ManualSelection): string {
+  if (selection.level === 'district' && selection.governorate) {
+    return `اختيار محافظة ${selection.governorate.nameAr} كاملة`;
+  }
+  if (selection.level === 'sub_district' && selection.governorate && selection.district) {
+    return 'اختيار القضاء كاملاً';
+  }
+  return '';
+}
+
+/** منطقة زر الاختيار الكامل: المحافظة وحدها أو القضاء تابعاً لمحافظته. */
+export function manualAllRegion(selection: ManualSelection): NearbyRegion {
+  if (selection.level === 'district' && selection.governorate) {
+    return regionForGovernorate(selection.governorate);
+  }
+  if (selection.level === 'sub_district' && selection.governorate && selection.district) {
+    return regionForDistrict(selection.governorate, selection.district);
+  }
+  return EMPTY_REGION;
+}
+
+/** المستوى السابق في النافذة اليدوية: ناحية → قضاء → محافظة، ثم المحافظات. */
+export function manualParentSelection(selection: ManualSelection): ManualSelection {
+  if (selection.level === 'sub_district' && selection.governorate) {
+    return { level: 'district', governorate: selection.governorate, district: null };
+  }
+  return MANUAL_ROOT_SELECTION;
+}
+
+/* ------------------------------------------------------------------ */
 /* البحث العربي                                                        */
 /* ------------------------------------------------------------------ */
 

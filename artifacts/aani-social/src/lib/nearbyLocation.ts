@@ -182,6 +182,52 @@ export async function saveMyLocation(params: {
 }
 
 /**
+ * نتيجة حفظ مفتاح الظهور: لا نجاح إلا بصف أعاده الخادم بقيمة مطابقة
+ * للمطلوب. الخطأ أو الصف الغائب أو القيمة المختلفة فشل، فتُعاد حالة المفتاح
+ * السابقة ولا يُحدَّث الملف المحلي.
+ */
+export function interpretVisibilitySave(params: {
+  error: { message?: string | null } | null;
+  row: { id?: string | null; is_nearby_visible?: boolean | null } | null;
+  expected: boolean;
+}): { ok: boolean; error: string | null } {
+  if (params.error) {
+    return { ok: false, error: params.error.message || 'فشل حفظ مفتاح الظهور.' };
+  }
+  const row = params.row;
+  if (!row || !row.id || typeof row.is_nearby_visible !== 'boolean') {
+    return { ok: false, error: 'لم يؤكد الخادم حفظ مفتاح الظهور.' };
+  }
+  if (row.is_nearby_visible !== params.expected) {
+    return { ok: false, error: 'لم يطابق الخادم قيمة مفتاح الظهور المطلوبة.' };
+  }
+  return { ok: true, error: null };
+}
+
+/**
+ * حفظ مفتاح الظهور: update ثم إعادة الصف المحدَّث وحده (select ثم maybeSingle).
+ * لا يُستدعى تحديث الملف المحلي قبل تأكيد الحفظ من الخادم.
+ */
+export async function saveNearbyVisibility(
+  userId: string,
+  visible: boolean,
+): Promise<{ ok: boolean; error: string | null }> {
+  if (!supabaseConfigured) {
+    return { ok: false, error: 'إعدادات الاتصال بقاعدة البيانات غير مكتملة.' };
+  }
+  if (!userId) return { ok: false, error: 'تعذر تحديد الحساب.' };
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .update({ is_nearby_visible: visible })
+    .eq('id', userId)
+    .select('id,is_nearby_visible')
+    .maybeSingle();
+
+  return interpretVisibilitySave({ error, row: data, expected: visible });
+}
+
+/**
  * أسماء التقسيم لمعرفات محفوظة: تُقرأ من جداول البيانات المرجعية (قراءة
  * للمصادقين) بلا أي RPC إضافي. التسلسل محفوظ: قضاء بلا محافظة أو ناحية
  * بلا قضاء لا يُعرض.

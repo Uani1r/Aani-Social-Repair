@@ -79,3 +79,26 @@ test('طلب الموقع تلقائي عند الفتح، والتحديث ال
   assert.equal(refreshEffect.includes('locate()'), false);
   assert.equal(refreshEffect.includes('saveMyLocation('), false);
 });
+
+
+test('على الهاتف (≤360px) يبقى مفتاح الظهور بحجمه ولا يُخفى', () => {
+  const css = read('../index.css');
+  const mediaStart = css.indexOf('@media (max-width: 360px)');
+  assert.equal(mediaStart > 0, true, 'استعلام الهاتف غير موجود');
+  const mediaEnd = css.indexOf('/* Temporary video-test mode', mediaStart);
+  assert.equal(mediaEnd > mediaStart, true);
+  const mediaBlock = css.slice(mediaStart, mediaEnd);
+
+  // تصغير العناوين والكبسولة فقط: المفتاح لا يتغيّر ولا يُخفى على الهاتف.
+  assert.equal(mediaBlock.includes('nearby-users-switch'), false);
+  assert.equal(mediaBlock.includes('display: none'), false);
+
+  const switchStart = css.indexOf('.nearby-users-switch {');
+  const switchEnd = css.indexOf('.nearby-users-switch[data-state="checked"]', switchStart);
+  const switchBlock = css.slice(switchStart, switchEnd);
+  // لا ينضغط داخل الشريط الضيق، ويبقى حجمه من الحدود وحدها.
+  assert.equal(switchBlock.includes('flex: 0 0 auto;'), true);
+  assert.equal(switchBlock.includes('box-sizing: border-box;'), true);
+  assert.equal(switchBlock.includes('width: 44px;'), true);
+  assert.equal(switchBlock.includes('height: 24px;'), true);
+});

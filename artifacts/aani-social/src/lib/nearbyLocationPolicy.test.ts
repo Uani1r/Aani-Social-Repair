@@ -12,15 +12,22 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import type { NearbyCoords, NearbyRegion } from './nearbyLocation';
+import { interpretVisibilitySave } from './nearbyLocation';
 import {
   EMPTY_REGION,
   LOCATION_FRESH_MS,
   LOCATION_MAX_ACCURACY_M,
+  MANUAL_ROOT_SELECTION,
   UNSUPPORTED_MESSAGE,
   areaLabel,
   canGoUp,
   filterDivisions,
   locationFreshness,
+  manualAfterDistrict,
+  manualAfterGovernorate,
+  manualAllLabel,
+  manualAllRegion,
+  manualParentSelection,
   normalizeArabic,
   parentRegion,
   peopleCountLabel,
@@ -353,36 +360,145 @@ test('الرجوع مستوى واحداً: ناحية → قضاء → محاف
 
   // الشريط يستخدم parentRegion، والنافذة ترجع بمستوى واحد.
   assert.equal(SHEET_SOURCE.includes('parentRegion(regionRef.current)'), true);
-  assert.equal(SHEET_SOURCE.includes("setManualLevel('district')"), true);
-  assert.equal(SHEET_SOURCE.includes("setManualLevel('governorate')"), true);
+  assert.equal(SHEET_SOURCE.includes('manualParentSelection('), true);
+  assert.match(SHEET_SOURCE, /setManualLevel\(next\.level\)/);
 });
 
-// ——— 14) اختيار كل المحافظة وكل القضاء ———
+// ——— 13ب) فتح التحديد اليدوي: المحافظات الـ19 دائماً ———
 
-test('«كل المحافظة» و«كل القضاء» يطبقان المستوى الصحيح', () => {
-  assert.deepEqual(regionForGovernorate(govBaghdad), {
+test('فتح التحديد اليدوي: المحافظات الـ19 دائماً بصرف النظر عن الموقع', () => {
+  // الجذر ثابت: مستوى المحافظات بلا محافظة أو قضاء محددين.
+  assert.deepEqual(MANUAL_ROOT_SELECTION, {
+    level: 'governorate',
+    governorate: null,
+    district: null,
+  });
+  assert.equal(MANUAL_ROOT_SELECTION.level, 'governorate');
+
+  const openBlock = SHEET_SOURCE.slice(
+    SHEET_SOURCE.indexOf('const openManual = useCallback('),
+    SHEET_SOURCE.indexOf('const closeManual = useCallback('),
+  );
+  assert.ok(openBlock.length > 0, 'دالة فتح التحديد اليدوي غير موجودة');
+  // لا اعتماد على المنطقة الحالية: تُفتح المحافظات دائماً.
+  assert.equal(openBlock.includes('regionRef'), false, 'الفتح يجب ألا يعتمد على الموقع الحالي');
+  assert.equal(openBlock.includes('MANUAL_ROOT_SELECTION'), true);
+  assert.equal(openBlock.includes('setManualOpen(true)'), true);
+  // القائمة المعروضة في المستوى الأول هي المحافظات الـ19 (بلا فلترة مبدئية).
+  assert.equal(SHEET_SOURCE.includes("manualLevel === 'governorate' ? 'المحافظات'"), true);
+  assert.equal(SHEET_SOURCE.includes('filterDivisions(governorates, manualSearch)'), true);
+});
+
+// ——— 14) اختيار المحافظة والقضاء كاملين ———
+
+test('«اختيار المحافظة كاملة» و«اختيار القضاء كاملاً» يطبقان المستوى الصحيح', () => {
+  const governorateSelection = manualAfterGovernorate(govBaghdad);
+  assert.equal(governorateSelection.level, 'district');
+  assert.equal(governorateSelection.governorate, govBaghdad);
+  assert.equal(governorateSelection.district, null);
+  assert.equal(manualAllLabel(governorateSelection), 'اختيار محافظة بغداد كاملة');
+  assert.deepEqual(manualAllRegion(governorateSelection), regionForGovernorate(govBaghdad));
+
+  const districtSelection = manualAfterDistrict(govBaghdad, distMansour);
+  assert.equal(districtSelection.level, 'sub_district');
+  assert.equal(districtSelection.district, distMansour);
+  assert.equal(manualAllLabel(districtSelection), 'اختيار القضاء كاملاً');
+  assert.deepEqual(manualAllRegion(districtSelection), regionForDistrict(govBaghdad, distMansour));
+
+  // المستوى الأول بلا زر اختيار كامل (لا محافظة محددة بعد).
+  assert.equal(manualAllLabel(MANUAL_ROOT_SELECTION), '');
+  assert.deepEqual(manualAllRegion(MANUAL_ROOT_SELECTION), EMPTY_REGION);
+
+  // الرجوع: ناحية → قضاء → محافظة → المحافظات.
+  assert.deepEqual(manualParentSelection(districtSelection), {
+    level: 'district',
     governorate: govBaghdad,
     district: null,
-    subDistrict: null,
   });
-  assert.deepEqual(regionForDistrict(govBaghdad, distMansour), {
-    governorate: govBaghdad,
-    district: distMansour,
-    subDistrict: null,
-  });
-  assert.equal(SHEET_SOURCE.includes('كل {manualGovernorate.nameAr}'), true);
-  assert.equal(SHEET_SOURCE.includes('كل {manualDistrict.nameAr}'), true);
+  assert.deepEqual(manualParentSelection(governorateSelection), MANUAL_ROOT_SELECTION);
+
+  // كل اختيار يطبّق فوراً ويغلق النافذة، والمكوّن يعرض الزر من الدالة نفسها.
+  assert.equal(SHEET_SOURCE.includes('manualAllLabel(manualSelection)'), true);
+  assert.equal(SHEET_SOURCE.includes('manualAllRegion(manualSelection)'), true);
+  const applyBlock = SHEET_SOURCE.slice(
+    SHEET_SOURCE.indexOf('const applyManualRegion = useCallback('),
+    SHEET_SOURCE.indexOf('const handleSelectGovernorate = useCallback('),
+  );
+  assert.match(applyBlock, /applyRegion\(next\);\s*setManualOpen\(false\);\s*void refresh\(\);/);
+  assert.equal(SHEET_SOURCE.includes('manualAfterGovernorate(governorate)'), true);
+  assert.equal(SHEET_SOURCE.includes('manualAfterDistrict(manualGovernorate, district)'), true);
+  // قائمة المستوى التالي تُفرَّغ حتى لا تظهر أقضية محافظة سابقة.
+  assert.equal(SHEET_SOURCE.includes('setDistricts([]);'), true);
+  assert.equal(SHEET_SOURCE.includes('setSubDistricts([]);'), true);
 });
 
 // ——— 15) تشغيل وإيقاف الظهور ———
 
 test('مفتاح الظهور: يكتب is_nearby_visible ويتزامن مع الملف', () => {
-  assert.equal(SHEET_SOURCE.includes('update({ is_nearby_visible: next })'), true);
+  // التحديث في طبقة البيانات: update ثم select للصف وحده بعد التحديث.
+  assert.equal(LOCATION_SOURCE.includes('update({ is_nearby_visible: visible })'), true);
+  assert.equal(LOCATION_SOURCE.includes(".select('id,is_nearby_visible')"), true);
+  assert.equal(LOCATION_SOURCE.includes('.maybeSingle()'), true);
+  const updateAt = LOCATION_SOURCE.indexOf('update({ is_nearby_visible: visible })');
+  const selectAt = LOCATION_SOURCE.indexOf(".select('id,is_nearby_visible')", updateAt);
+  const singleAt = LOCATION_SOURCE.indexOf('.maybeSingle()', selectAt);
+  assert.ok(updateAt > 0 && selectAt > updateAt && singleAt > selectAt, 'الترتيب: update ثم select ثم maybeSingle');
+
+  assert.equal(SHEET_SOURCE.includes('saveNearbyVisibility(currentUserId, next)'), true);
   assert.equal(SHEET_SOURCE.includes('onProfileUpdate({ ...currentProfile, is_nearby_visible: next })'), true);
   // الافتراضي عند غياب القيمة: مخفي (لا ظهور بلا تفعيل صريح).
   assert.equal(SHEET_SOURCE.includes("currentProfile?.is_nearby_visible === true"), true);
   // القائمة تُحدَّث بعد التغيير.
   assert.equal(SHEET_SOURCE.includes('void refresh();'), true);
+});
+
+// ——— 15ب) فشل حفظ مفتاح الظهور ———
+
+test('فشل حفظ مفتاح الظهور: لا نجاح بلا صف مطابق ولا تحديث محلي', () => {
+  // خطأ من الخادم.
+  assert.equal(interpretVisibilitySave({ error: { message: 'RLS' }, row: null, expected: true }).ok, false);
+  // لا صف (تحديث لم يطابق شيئاً).
+  assert.equal(interpretVisibilitySave({ error: null, row: null, expected: true }).ok, false);
+  // صف بلا معرّف.
+  assert.equal(
+    interpretVisibilitySave({ error: null, row: { id: null, is_nearby_visible: true }, expected: true }).ok,
+    false,
+  );
+  // قيمة مختلفة عن المطلوبة (الخادم لم يطبّق التغيير).
+  assert.equal(
+    interpretVisibilitySave({ error: null, row: { id: 'u1', is_nearby_visible: false }, expected: true }).ok,
+    false,
+  );
+  // قيمة غير منطقية لا تُعدّ تأكيداً.
+  assert.equal(
+    interpretVisibilitySave({
+      error: null,
+      row: { id: 'u1', is_nearby_visible: 'true' as unknown as boolean },
+      expected: true,
+    }).ok,
+    false,
+  );
+  // الصف المطابق وحده نجاح.
+  assert.deepEqual(
+    interpretVisibilitySave({ error: null, row: { id: 'u1', is_nearby_visible: true }, expected: true }),
+    { ok: true, error: null },
+  );
+  assert.equal(
+    interpretVisibilitySave({ error: null, row: { id: 'u1', is_nearby_visible: false }, expected: false }).ok,
+    true,
+  );
+
+  // المكوّن يُعيد الحالة السابقة ويعرض الفشل، ولا يحدّث الملف المحلي قبل التأكيد.
+  const toggle = SHEET_SOURCE.slice(
+    SHEET_SOURCE.indexOf('const handleToggleNearbyVisible'),
+    SHEET_SOURCE.indexOf('const openProfile'),
+  );
+  assert.ok(toggle.length > 0, 'معالج مفتاح الظهور غير موجود');
+  assert.equal(toggle.includes('if (!outcome.ok)'), true);
+  const revertAt = toggle.indexOf('setNearbyVisible(previous)');
+  const profileAt = toggle.indexOf('onProfileUpdate({ ...currentProfile, is_nearby_visible: next })');
+  assert.ok(revertAt > 0 && profileAt > revertAt, 'الإرجاع قبل أي تحديث للملف المحلي');
+  assert.equal(toggle.includes('toast.error('), true);
 });
 
 // ——— 16) عدم ظهور الحساب المخفي أو المعطّل أو الموقوف ———
