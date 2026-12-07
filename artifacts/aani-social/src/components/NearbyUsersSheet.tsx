@@ -472,7 +472,16 @@ export default function NearbyUsersSheet({
 
   // ---------- مفتاح الظهور ----------
   const handleToggleNearbyVisible = async (next: boolean) => {
-    if (togglingVisible || !supabaseConfigured || !currentProfile) return;
+    if (togglingVisible) return;
+    // بلا ملف محمّل لا يتوقف المعالج بصمت: رسالة فشل واضحة، ولا حفظ ولا تراجع.
+    if (!currentProfile) {
+      toast.error('تعذر تغيير الظهور قبل تحميل ملفك. حاول مرة أخرى.');
+      return;
+    }
+    if (!supabaseConfigured) {
+      toast.error('إعدادات الاتصال بقاعدة البيانات غير مكتملة.');
+      return;
+    }
     const previous = nearbyVisible;
     setNearbyVisible(next);
     setTogglingVisible(true);
@@ -534,7 +543,7 @@ export default function NearbyUsersSheet({
             dir="ltr"
             className="nearby-users-switch"
             checked={nearbyVisible}
-            disabled={togglingVisible || !supabaseConfigured}
+            disabled={togglingVisible || !supabaseConfigured || !currentProfile}
             onCheckedChange={(value) => void handleToggleNearbyVisible(value)}
             aria-label="الظهور في قائمة الأشخاص القريبين"
           />

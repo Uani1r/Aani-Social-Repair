@@ -501,6 +501,32 @@ test('فشل حفظ مفتاح الظهور: لا نجاح بلا صف مطاب�
   assert.equal(toggle.includes('toast.error('), true);
 });
 
+// ——— 15ج) مفتاح الظهور بلا ملف محمّل ———
+
+test('مفتاح الظهور بلا ملف: معطّل ورسالة فشل واضحة، بلا توقف صامت', () => {
+  const toggle = SHEET_SOURCE.slice(
+    SHEET_SOURCE.indexOf('const handleToggleNearbyVisible'),
+    SHEET_SOURCE.indexOf('const openProfile'),
+  );
+  assert.ok(toggle.length > 0, 'معالج مفتاح الظهور غير موجود');
+
+  // لا توقف صامت عند غياب الملف: الحارس القديم `|| !currentProfile) return;` لم يبق.
+  assert.equal(toggle.includes('|| !currentProfile) return;'), false);
+
+  const profileAt = toggle.indexOf('if (!currentProfile) {');
+  const failureAt = toggle.indexOf('toast.error(', profileAt);
+  const saveAt = toggle.indexOf('saveNearbyVisibility(');
+  assert.ok(profileAt > 0, 'فحص الملف مفقود');
+  assert.ok(failureAt > profileAt, 'رسالة فشل واضحة عند غياب الملف');
+  assert.ok(saveAt > failureAt, 'لا حفظ قبل التأكد من وجود الملف');
+
+  // المفتاح نفسه يُعطّل عندما لا يتوفر currentProfile.
+  const switchStart = SHEET_SOURCE.indexOf('<Switch');
+  const switchTag = SHEET_SOURCE.slice(switchStart, SHEET_SOURCE.indexOf('/>', switchStart));
+  assert.equal(switchTag.includes('!currentProfile'), true, 'المفتاح يُعطّل بلا ملف');
+  assert.equal(switchTag.includes('disabled={togglingVisible || !supabaseConfigured || !currentProfile}'), true);
+});
+
 // ——— 16) عدم ظهور الحساب المخفي أو المعطّل أو الموقوف ———
 
 test('القائمة تستبعد المخفي والمعطّل والموقوف وتستبعد المستخدم نفسه', () => {
