@@ -164,7 +164,7 @@ export function bytesToBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export function base64UrlToBytes(value: string): Uint8Array | null {
+export function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> | null {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) return null;
   const padded = value.replace(/-/g, "+").replace(/_/g, "/") +
     "=".repeat((4 - (value.length % 4)) % 4);
@@ -184,7 +184,9 @@ export function base64UrlToBytes(value: string): Uint8Array | null {
  * Web Crypto يتوقع توقيع ECDSA كـr||s (64 بايت)، وتوقيع Google DER.
  * هنا تحويل DER → raw برفض أي DER غير مطابق (لا قبول توقيع غامض).
  */
-export function derSignatureToRaw(der: Uint8Array): Uint8Array | null {
+export function derSignatureToRaw(
+  der: Uint8Array<ArrayBuffer>,
+): Uint8Array<ArrayBuffer> | null {
   if (der.length < 8 || der[0] !== 0x30) return null;
   let offset = 1;
   let length = der[offset];
@@ -252,7 +254,7 @@ export async function verifyAdRewardSignature(input: {
   const raw = derSignatureToRaw(signatureBytes);
   if (!raw) return false;
 
-  let keyBytes: Uint8Array;
+  let keyBytes: Uint8Array<ArrayBuffer>;
   try {
     keyBytes = Uint8Array.from(atob(input.publicKeyBase64), (char) => char.charCodeAt(0));
   } catch {
