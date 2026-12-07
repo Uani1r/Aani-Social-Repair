@@ -18,7 +18,7 @@ concurrency:
 jobs:
   verify:
     name: iOS registration, build and runtime availability
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 75
 
     env:
