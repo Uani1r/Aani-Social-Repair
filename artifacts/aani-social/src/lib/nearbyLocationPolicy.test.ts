@@ -140,7 +140,7 @@ test('رفض الإذن: رسالة عربية واضحة، بلا حفظ وبل
   if (outcome.status !== 'located') assert.equal(outcome.message, LOCATION_DENIED_MESSAGE);
   assert.equal(saved, 0);
   assert.equal(phaseMessage('denied', LOCATION_DENIED_MESSAGE), LOCATION_DENIED_MESSAGE);
-  assert.equal(SHEET_SOURCE.includes('تحديد يدوياً'), true, 'بديل يدوي متاح بعد الرفض');
+  assert.equal(SHEET_SOURCE.includes('openPicker'), true, 'واجهة اختيار الموقع متاحة بعد الرفض');
 });
 
 // ——— 4) فشل GPS وانتهاء المهلة ———
