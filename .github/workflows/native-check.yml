@@ -1,6 +1,6 @@
-# وظيفة مؤقتة (تُحذف بعد الاستخدام): توليد pnpm-lock.yaml بإضافة
-# @capacitor-community/admob، والتحقق من تسجيل الإضافة الأصلية على Android
-# وiOS عبر `cap sync`، وبناء Android فعلياً. لا تدفع شيئاً ولا تنشر.
+# وظيفة مؤقتة (تُحذف بعد الاستخدام): تُحدّث pnpm-lock.yaml بـpnpm، تُسجّل
+# إضافة AdMob في مشروعَي Android وiOS عبر `cap sync`، تحفظ الملفات المولّدة،
+# وتبني Android فعلياً. لا تنشر شيئاً ولا تلمس أي خدمة.
 name: Lockfile and native check (temporary)
 
 on:
@@ -9,7 +9,7 @@ on:
     branches: [feat/ad-reward-ssv]
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: native-check-${{ github.ref }}
@@ -17,13 +17,15 @@ concurrency:
 
 jobs:
   lockfile-and-android:
-    name: Lockfile diff, cap sync and Android build
+    name: Lockfile, cap sync and Android build
     runs-on: ubuntu-latest
     timeout-minutes: 40
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up pnpm 10.33.3
         uses: pnpm/action-setup@v4
@@ -39,17 +41,23 @@ jobs:
       - name: Resolve the lockfile with the new dependency
         run: pnpm install --lockfile-only --no-frozen-lockfile
 
-      - name: Lockfile diff (1/4)
-        run: git --no-pager diff -- pnpm-lock.yaml | sed -n '1,200p'
-      - name: Lockfile diff (2/4)
-        run: git --no-pager diff -- pnpm-lock.yaml | sed -n '201,400p'
-      - name: Lockfile diff (3/4)
-        run: git --no-pager diff -- pnpm-lock.yaml | sed -n '401,600p'
-      - name: Lockfile diff (4/4)
-        run: git --no-pager diff -- pnpm-lock.yaml | sed -n '601,800p'
+      - name: Diff stat
+        run: git --no-pager diff --stat
+
+      - name: Commit and push the lockfile
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- pnpm-lock.yaml artifacts/aani-social/package.json; then
+            echo "lockfile already up to date"
+            exit 0
+          fi
+          git add pnpm-lock.yaml artifacts/aani-social/package.json
+          git commit -m "chore(native): refresh the pnpm lockfile for the AdMob plugin"
+          git push origin HEAD:feat/ad-reward-ssv
 
       - name: Install dependencies fully
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Build the web assets Capacitor copies
         run: pnpm --filter @workspace/aani-social run build
@@ -58,7 +66,7 @@ jobs:
         working-directory: artifacts/aani-social
         run: npx cap sync android ios
 
-      - name: Native registration files (diff)
+      - name: Native registration diff
         run: |
           git --no-pager diff --stat -- \
             artifacts/aani-social/android/capacitor.settings.gradle \
@@ -67,7 +75,21 @@ jobs:
           git --no-pager diff -- \
             artifacts/aani-social/android/capacitor.settings.gradle \
             artifacts/aani-social/android/app/capacitor.build.gradle \
-            artifacts/aani-social/ios/App/CapApp-SPM/Package.swift | sed -n '1,200p'
+            artifacts/aani-social/ios/App/CapApp-SPM/Package.swift
+
+      - name: Commit and push the native registration files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add artifacts/aani-social/android/capacitor.settings.gradle \
+            artifacts/aani-social/android/app/capacitor.build.gradle \
+            artifacts/aani-social/ios/App/CapApp-SPM/Package.swift
+          if git diff --cached --quiet; then
+            echo "native registration already up to date"
+            exit 0
+          fi
+          git commit -m "chore(native): register the AdMob plugin in the native projects"
+          git push origin HEAD:feat/ad-reward-ssv
 
       - name: Plugin is registered for Android
         working-directory: artifacts/aani-social
@@ -75,7 +97,7 @@ jobs:
 
       - name: Plugin is registered for iOS
         working-directory: artifacts/aani-social
-        run: grep -R "admob" ios/App/CapApp-SPM/Package.swift
+        run: grep -i "admob" ios/App/CapApp-SPM/Package.swift
 
       - name: Build Android debug
         working-directory: artifacts/aani-social/android
@@ -85,10 +107,14 @@ jobs:
     name: iOS build
     runs-on: macos-latest
     timeout-minutes: 45
+    needs: lockfile-and-android
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: feat/ad-reward-ssv
+          fetch-depth: 0
 
       - name: Set up pnpm 10.33.3
         uses: pnpm/action-setup@v4
@@ -102,14 +128,17 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Build the web assets Capacitor copies
         run: pnpm --filter @workspace/aani-social run build
 
-      - name: Sync the native projects with Capacitor
+      - name: Sync iOS with Capacitor
         working-directory: artifacts/aani-social
         run: npx cap sync ios
+
+      - name: iOS registration diff
+        run: git --no-pager diff -- artifacts/aani-social/ios/App/CapApp-SPM/Package.swift
 
       - name: Resolve Swift packages
         working-directory: artifacts/aani-social/ios/App
