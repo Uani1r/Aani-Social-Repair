@@ -247,7 +247,13 @@ Deno.test("مفتاح الإيقاف: true الحرفية فقط تُفعّل", 
   assertEquals(readAdRewardServerEnabled(env({ AD_REWARD_SERVER_ENABLED: "yes" })), false);
   assertEquals(readAdRewardServerEnabled(env({ AD_REWARD_SERVER_ENABLED: undefined })), false);
   // مفتاح العميل لا يُقرأ خادمياً إطلاقاً.
-  assertEquals(readAdRewardServerEnabled(env({ VITE_AD_REWARDS_ENABLED: "true" })), false);
+  assertEquals(
+    readAdRewardServerEnabled(env({
+      AD_REWARD_SERVER_ENABLED: undefined,
+      VITE_AD_REWARDS_ENABLED: "true",
+    })),
+    false,
+  );
 });
 
 // ---------------------------------------------------------------------------
