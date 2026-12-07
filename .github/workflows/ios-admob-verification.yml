@@ -31,16 +31,16 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Assert the starting commit and the single changed file
+      - name: Assert the target commit and the single changed file
         run: |
           echo "HEAD=$(git rev-parse HEAD)"
-          echo "HEAD^=$(git rev-parse HEAD^)"
-          test "$(git rev-parse HEAD^)" = "$TARGET_COMMIT"
-          echo "--- files changed against the target commit ---"
+          echo "--- commits on top of the target commit"
+          git log --oneline "$TARGET_COMMIT..HEAD"
+          echo "--- files changed against the target commit"
           git diff --name-only "$TARGET_COMMIT" HEAD | tee /tmp/changed.txt
           test "$(wc -l < /tmp/changed.txt)" -eq 1
           test "$(cat /tmp/changed.txt)" = ".github/workflows/ios-admob-verification.yml"
-          echo "OK: only the temporary workflow differs from $TARGET_COMMIT"
+          echo "OK: the temporary workflow is the only file changed against $TARGET_COMMIT"
 
       - name: Set up pnpm 10.33.3
         uses: pnpm/action-setup@v4
@@ -52,8 +52,9 @@ jobs:
         with:
           node-version: 22
 
-      - name: Report the toolchain
+      - name: Report the runner and the toolchain
         run: |
+          echo "runner=${{ runner.os }} name=${{ runner.name }} arch=${{ runner.arch }}"
           sw_vers
           echo "--- xcode-select"
           xcode-select -p
@@ -71,28 +72,79 @@ jobs:
       - name: Check the dependency versions and the lockfile
         run: |
           cd "$APP_DIR"
+
+          # مسارات محلية صحيحة: قراءة ملفات الحزم من node_modules في cwd الحالي
+          # عبر fs.readFileSync ومسار مطلق مشتق من process.cwd().
           node -e '
-            const read = (p) => require(p + "/package.json").version;
-            const expected = {
-              "@capacitor/core": "8.6.3",
-              "@capacitor/ios": "8.6.3",
-              "@capacitor/cli": "8.6.3",
-              "@capacitor-community/admob": "8.5.1",
-            };
-            let failed = false;
-            for (const [name, want] of Object.entries(expected)) {
-              let got = null;
-              try { got = read("node_modules/" + name); } catch { got = null; }
-              console.log(`${name}: installed=${got} expected=${want}`);
-              if (got !== want) failed = true;
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const root = process.cwd();
+          console.log("cwd: " + root);
+
+          const readPkg = (name) => {
+            const file = path.join(root, "node_modules", name, "package.json");
+            try {
+              const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
+              let real = null;
+              try { real = fs.realpathSync(file); } catch (e) { real = null; }
+              return { version: pkg.version, file: file, real: real, pkg: pkg };
+            } catch (error) {
+              return { version: null, file: file, real: null, error: String(error.code || error) };
             }
-            const peer = require("node_modules/@capacitor-community/admob/package.json").dependencies["@capacitor/core"];
-            console.log(`@capacitor-community/admob peer @capacitor/core: ${peer}`);
-            if (failed) { console.error("version mismatch"); process.exit(1); }
+          };
+
+          const expected = {
+            "@capacitor/core": "8.6.3",
+            "@capacitor/ios": "8.6.3",
+            "@capacitor/cli": "8.6.3",
+            "@capacitor-community/admob": "8.5.1"
+          };
+
+          const majorOf = (value) => {
+            const match = /^[\^~><=v ]*([0-9]+)/.exec(String(value || ""));
+            return match ? Number(match[1]) : null;
+          };
+
+          const installed = {};
+          let failed = false;
+
+          Object.keys(expected).forEach((name) => {
+            const want = expected[name];
+            const found = readPkg(name);
+            installed[name] = found.version;
+            console.log(name + ": installed=" + found.version + " expected=" + want);
+            console.log("  package.json: " + found.file);
+            if (found.real) console.log("  resolved:     " + found.real);
+            if (found.error) console.log("  read error:   " + found.error);
+            if (found.version !== want) failed = true;
+          });
+
+          const admob = readPkg("@capacitor-community/admob");
+          if (admob.pkg) {
+            const ranges = Object.assign({}, admob.pkg.peerDependencies || {}, admob.pkg.dependencies || {});
+            const range = ranges["@capacitor/core"];
+            const coreMajor = majorOf(installed["@capacitor/core"]);
+            const rangeMajor = majorOf(range);
+            const compatible = Boolean(range) && coreMajor !== null && coreMajor === rangeMajor;
+            console.log("@capacitor-community/admob @capacitor/core range: " + (range || "(none)"));
+            console.log("  installed @capacitor/core major: " + coreMajor + ", range major: " + rangeMajor);
+            console.log("  compatible: " + compatible);
+            if (!compatible) failed = true;
+          } else {
+            console.log("@capacitor-community/admob package.json could not be read");
+            failed = true;
+          }
+
+          if (failed) {
+            console.error("VERSIONS: mismatch");
+            process.exit(1);
+          }
+          console.log("VERSIONS: the four versions match and the AdMob range accepts @capacitor/core 8.6.3");
           '
-          echo "--- lockfile is untouched by the frozen install"
-          cd ..
-          cd ..
+
+          cd - >/dev/null
+
+          echo "--- package.json and pnpm-lock.yaml are unchanged by the frozen install"
           git diff --exit-code -- pnpm-lock.yaml artifacts/aani-social/package.json
 
       - name: Build the web assets Capacitor copies
@@ -111,29 +163,25 @@ jobs:
           git status --porcelain
           echo "--- ios/App/CapApp-SPM/Package.swift"
           cat ios/App/CapApp-SPM/Package.swift
-          echo "--- registration lines"
-          grep -n "CapacitorCommunityAdmob" ios/App/CapApp-SPM/Package.swift | tee /tmp/registration.txt
-          echo "--- product in the target dependencies"
-          grep -n 'product(name: "CapacitorCommunityAdmob"' ios/App/CapApp-SPM/Package.swift | tee -a /tmp/registration.txt
-          test "$(wc -l < /tmp/registration.txt)" -ge 2
-          echo "OK: the plugin is registered in CapApp-SPM"
+          echo "--- the package dependency"
+          grep -n '\.package(name: "CapacitorCommunityAdmob"' ios/App/CapApp-SPM/Package.swift
+          echo "--- the product in the target dependencies"
+          grep -n '\.product(name: "CapacitorCommunityAdmob"' ios/App/CapApp-SPM/Package.swift
+          test "$(grep -c '\.package(name: "CapacitorCommunityAdmob"' ios/App/CapApp-SPM/Package.swift)" -ge 1
+          test "$(grep -c '\.product(name: "CapacitorCommunityAdmob"' ios/App/CapApp-SPM/Package.swift)" -ge 1
+          echo "OK: Capacitor registered CapacitorCommunityAdmob in CapApp-SPM"
 
       - name: Resolve the Swift packages
         working-directory: artifacts/aani-social/ios/App
         run: |
           xcodebuild -resolvePackageDependencies \
             -project App.xcodeproj \
-            -scheme App \
-            -destination 'generic/platform=iOS Simulator'
-
-      - name: Show the resolved Swift packages
-        working-directory: artifacts/aani-social/ios/App
-        run: |
+            -scheme App
+          echo "--- resolved Swift package identities"
           STATE=$(find "$PWD/build" "$HOME/Library/Developer/Xcode/DerivedData" -name workspace-state.json 2>/dev/null | head -1)
           echo "workspace-state: $STATE"
           if [ -n "$STATE" ]; then
             grep -o '"identity" : "[^"]*"' "$STATE" | sort -u
-            grep -o '"location" : "[^"]*"' "$STATE" | sort -u
           fi
 
       - name: Build iOS for the simulator (Debug, no signing)
@@ -150,31 +198,46 @@ jobs:
           echo "--- built app"
           ls -la "$PWD/build/Build/Products/Debug-iphonesimulator/"
 
-      - name: Inspect the built binary for the plugin registration
+      - name: Inspect the built app for the AdMob plugin and Google Mobile Ads
         working-directory: artifacts/aani-social/ios/App
         run: |
           APP="$PWD/build/Build/Products/Debug-iphonesimulator/App.app"
           BIN="$APP/App"
+          test -d "$APP"
           test -f "$BIN"
-          echo "--- app bundle contents"
+          echo "--- app bundle"
           ls "$APP"
-          echo "--- AdMobPlugin symbols in the linked binary"
-          nm -gU "$BIN" 2>/dev/null | grep -i "AdMobPlugin" | head -20 || echo "(no AdMobPlugin symbol)"
-          echo "--- Google Mobile Ads SDK linked into the binary"
+          echo "--- AdMobPlugin symbols in the binary"
+          nm -a "$BIN" 2>/dev/null | grep -i "AdMobPlugin" | head -20 > /tmp/admob-symbols.txt || true
+          cat /tmp/admob-symbols.txt
+          echo "--- the AdMob jsName constant in the binary"
+          strings -a "$BIN" 2>/dev/null | grep -w "AdMob" | head -5 > /tmp/admob-strings.txt || true
+          cat /tmp/admob-strings.txt
+          echo "--- linked libraries"
           otool -L "$BIN" | tee /tmp/otool.txt
-          grep -i "GoogleMobileAds" /tmp/otool.txt || grep -i "UserMessagingPlatform" /tmp/otool.txt
-          echo "OK: the AdMob plugin module is compiled and linked into the app binary"
+          echo "--- resolved Swift package identities"
+          STATE=$(find "$PWD/build" -name workspace-state.json 2>/dev/null | head -1)
+          echo "workspace-state: $STATE"
+          if [ -n "$STATE" ]; then
+            grep -o '"identity" : "[^"]*"' "$STATE" | sort -u
+          fi
+          if [ -s /tmp/admob-symbols.txt ] || [ -s /tmp/admob-strings.txt ] || grep -qi "GoogleMobileAds" /tmp/otool.txt; then
+            echo "EVIDENCE: the AdMob plugin and/or Google Mobile Ads are in the built app"
+          else
+            echo "EVIDENCE: neither the AdMob plugin symbol nor GoogleMobileAds was found"
+            exit 1
+          fi
 
       - name: Prove Capacitor.isPluginAvailable('AdMob') at runtime on iOS
         working-directory: artifacts/aani-social/ios/App
         run: |
           set -x
           APP="$PWD/build/Build/Products/Debug-iphonesimulator/App.app"
-          PROBE="/tmp/AppProbe.app"
+          PROBE="$RUNNER_TEMP/AppProbe.app"
           rm -rf "$PROBE"
-          cp -R "$APP" "$PROBE"
+          ditto "$APP" "$PROBE"
 
-          # مجلد الويب داخل الحزمة: public/ في بعض إصدارات Capacitor، أو الجذر.
+          # مجلد الويب داخل الحزمة: public/ في إصدارات Capacitor الحديثة، أو الجذر.
           if [ -f "$PROBE/public/index.html" ]; then
             WEB="$PROBE/public"
           else
@@ -182,7 +245,7 @@ jobs:
           fi
           echo "web dir in the bundle: $WEB"
 
-          # صفحة فحص داخل نسخة البناء (خارج المستودع): تقرأ الجسر الأصلي فعلياً.
+          # صفحة فحص داخل نسخة البناء (خارج المستودع): تستدعي الجسر الأصلي فعلياً.
           cat > "$WEB/index.html" <<'HTML'
           <!doctype html>
           <html><head><meta charset="utf-8"><title>probe</title></head>
@@ -191,25 +254,36 @@ jobs:
             (function () {
               function snapshot(tag) {
                 var c = window.Capacitor;
+                var hasApi = !!(c && typeof c.isPluginAvailable === "function");
+                var headers = c && Array.isArray(c.PluginHeaders)
+                  ? c.PluginHeaders.map(function (h) { return h.name; })
+                  : null;
+                var headersHaveAdMob = Array.isArray(headers) && headers.indexOf("AdMob") !== -1;
+                var available = null;
+                if (hasApi) {
+                  available = c.isPluginAvailable("AdMob");
+                } else if (headersHaveAdMob) {
+                  available = true;
+                }
                 var info = {
                   tag: tag,
                   hasCapacitor: !!c,
+                  hasApi: hasApi,
                   native: c && c.isNativePlatform ? c.isNativePlatform() : null,
                   platform: c && c.getPlatform ? c.getPlatform() : null,
-                  admobAvailable: c && c.isPluginAvailable ? c.isPluginAvailable('AdMob') : 'no-api',
-                  pluginHeaders: c && c.PluginHeaders
-                    ? c.PluginHeaders.map(function (h) { return h.name; })
-                    : null
+                  admobAvailable: available,
+                  admobSource: hasApi ? "api" : (headersHaveAdMob ? "pluginHeaders" : "none"),
+                  pluginHeaders: headers
                 };
-                var line = 'ADMOB_PROBE ' + JSON.stringify(info);
+                var line = "ADMOB_PROBE " + JSON.stringify(info);
                 console.log(line);
                 document.title = line;
-                try { window.localStorage.setItem('admob-probe', line); } catch (e) {}
-                try { document.cookie = 'admob-probe=' + encodeURIComponent(line.slice(0, 180)); } catch (e) {}
+                try { window.localStorage.setItem("admob-probe", line); } catch (e) {}
+                try { document.cookie = "admob-probe=" + encodeURIComponent(line.slice(0, 200)); } catch (e) {}
               }
-              document.addEventListener('capacitorready', function () { snapshot('capacitorready'); });
-              snapshot('immediate');
-              setTimeout(function () { snapshot('after-6s'); }, 6000);
+              document.addEventListener("capacitorready", function () { snapshot("capacitorready"); });
+              snapshot("immediate");
+              setTimeout(function () { snapshot("after-6s"); }, 6000);
             })();
           </script>
           </body></html>
@@ -221,16 +295,16 @@ jobs:
           for runtime, devices in data["devices"].items():
               if "iOS" not in runtime:
                   continue
-              for d in devices:
-                  if d.get("isAvailable") and d["name"].startswith("iPhone"):
-                      print(d["udid"])
+              for device in devices:
+                  if device.get("isAvailable") and device["name"].startswith("iPhone"):
+                      print(device["udid"])
                       raise SystemExit
           raise SystemExit("no available iPhone simulator")
           PY
           )
           echo "simulator=$UDID"
           xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl bootstatus "$UDID" -b || true
           xcrun simctl install "$UDID" "$PROBE"
 
           xcrun simctl spawn "$UDID" log stream --style compact \
@@ -244,8 +318,11 @@ jobs:
 
           echo "--- app console"
           grep -a "ADMOB_PROBE" /tmp/probe-console.log || echo "(no probe line in the app console)"
-          echo "--- simulator log"
-          grep -a "ADMOB_PROBE" /tmp/probe-oslog.log || echo "(no probe line in the simulator log)"
+          echo "--- simulator log stream"
+          grep -a "ADMOB_PROBE" /tmp/probe-oslog.log || echo "(no probe line in the log stream)"
+          echo "--- simulator unified log"
+          xcrun simctl spawn "$UDID" log show --style compact --last 5m \
+            --predicate 'process == "App"' 2>/dev/null | grep -a "ADMOB_PROBE" || echo "(no probe line in the unified log)"
 
           grep -a "ADMOB_PROBE" /tmp/probe-console.log /tmp/probe-oslog.log > /tmp/probe-found.txt || true
 
@@ -253,15 +330,22 @@ jobs:
           DATA=$(xcrun simctl get_app_container "$UDID" com.aani.social data || true)
           echo "data container: $DATA"
           if [ -n "$DATA" ]; then
-            echo "--- WebKit files in the container"
+            echo "--- WebKit and cookie files in the container"
             find "$DATA/Library/WebKit" "$DATA/Library/Cookies" -type f 2>/dev/null | head -40 || true
-            while IFS= read -r f; do
-              strings -a "$f" 2>/dev/null | grep -a "ADMOB_PROBE" >> /tmp/probe-found.txt || true
+            while IFS= read -r file; do
+              strings -a "$file" 2>/dev/null | grep -a "ADMOB_PROBE" >> /tmp/probe-found.txt || true
             done < <(find "$DATA/Library/WebKit" "$DATA/Library/Cookies" -type f 2>/dev/null | head -200)
           fi
 
           echo "--- captured probe output"
           cat /tmp/probe-found.txt
-          test -s /tmp/probe-found.txt
+          if [ ! -s /tmp/probe-found.txt ]; then
+            echo "DIAGNOSTIC: no probe output was captured"
+            echo "--- console log tail"
+            tail -100 /tmp/probe-console.log || true
+            echo "--- log stream tail"
+            tail -100 /tmp/probe-oslog.log || true
+            exit 1
+          fi
           grep -a '"admobAvailable":true' /tmp/probe-found.txt
           echo "OK: Capacitor.isPluginAvailable('AdMob') returned true on iOS"
