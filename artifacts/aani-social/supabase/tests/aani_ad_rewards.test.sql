@@ -3,6 +3,7 @@
 --
 -- التشغيل (وظيفة aani-ad-rewards-sql في CI، على PostgreSQL مؤقت):
 --   gifts_test_harness.sql
+--   -> 20261124181406_aani_gifts_popularity_final.sql (user_wallets)
 --   -> 20280107000000_aani_wallet_balance_sources.sql
 --   -> harness/aani_ad_rewards_schema.sql (تعطيل الحساب)
 --   -> 20280108000000_aani_ad_rewards.sql

@@ -530,6 +530,11 @@ jobs:
       - name: Build the reduced schema
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/gifts_test_harness.sql
 
+      # ترحيل الهدايا يُنشئ user_wallets وgift_transactions اللذين يعتمد
+      # عليهما ترحيل مصادر الأرصدة (وإلا لم يوجد user_wallets).
+      - name: Apply the gifts migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261124181406_aani_gifts_popularity_final.sql
+
       - name: Apply the wallet balance sources migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280107000000_aani_wallet_balance_sources.sql
 
