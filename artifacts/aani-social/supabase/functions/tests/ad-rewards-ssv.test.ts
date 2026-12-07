@@ -479,8 +479,8 @@ Deno.test("key_id مجهول بعد تحديث واحد: رفض آمن بلا م
 });
 
 Deno.test("فشل جلب المفاتيح عند التحديث: خطأ مؤقت 500 بلا منح", async () => {
-  const fetchImpl = (async () => new Response("down", { status: 503 }))
-    as unknown as typeof fetch;
+  const fetchImpl = (async () =>
+    new Response("down", { status: 503 })) as unknown as typeof fetch;
   const { repository, calls } = recorder();
   const handler = createAdRewardSsvHandler({
     fetchImpl,

@@ -27,14 +27,16 @@ values
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'ad_a@test.local', '', now(), now(), now()),
   ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'ad_b@test.local', '', now(), now(), now()),
   ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'ad_c@test.local', '', now(), now(), now()),
-  ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'ad_d@test.local', '', now(), now(), now())
+  ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'ad_d@test.local', '', now(), now(), now()),
+  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'ad_e@test.local', '', now(), now(), now())
 on conflict (id) do nothing;
 
 insert into public.profiles (id, username, is_private) values
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'ad_a', false),
   ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'ad_b', false),
   ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'ad_c', false),
-  ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'ad_d', false)
+  ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'ad_d', false),
+  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'ad_e', false)
 on conflict (id) do nothing;
 
 insert into public.user_wallets (user_id, free_balance, legacy_balance, paid_balance, balance)
