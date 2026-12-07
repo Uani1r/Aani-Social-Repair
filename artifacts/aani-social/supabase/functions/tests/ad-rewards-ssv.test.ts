@@ -5,8 +5,9 @@
 // والتكرار لا يمنح ثانياً؛ وخطأ القاعدة يُرجع الخطأ المؤقت؛ وبلا إعدادات لا
 // منح. ويثبت كذلك: مفتاح الإيقاف الخادمي المغلق، ووحدتين مستقلتين للمنصتين
 // واختيارهما من ترويسة الطلب لا من الجسم، وربط المنصة في custom_data،
-// ووحدة الزمن المعلنة صراحةً (ms/us)، وتحديث المفاتيح مرة واحدة عند key_id
-// مجهول. لا شبكة: كل النداءات عبر fetch وهمي.
+// ووحدة الزمن milliseconds (ms) حصراً بلا تحويل ولا استنتاج من عدد الخانات،
+// وتحديث المفاتيح مرة واحدة عند key_id مجهول. لا شبكة: كل النداءات عبر fetch
+// وهمي.
 
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
@@ -18,6 +19,7 @@ import {
   parseAdRewardTimestamp,
   readAdRewardConfiguration,
   readAdRewardServerEnabled,
+  readAdRewardTimestampUnit,
   detectAdRewardPlatform,
   signAdRewardCustomData,
   verifyAdRewardCustomData,
@@ -371,53 +373,105 @@ Deno.test("بلا إعداد وحدة لمنصة: fail-closed (503) بلا من�
 });
 
 // ---------------------------------------------------------------------------
-// 4) وحدة الزمن: معلنة صراحةً، ولا تخمين من عدد الخانات
+// 4) وحدة الزمن: milliseconds (ms) حصراً، بلا تحويل ولا استنتاج من الخانات
 // ---------------------------------------------------------------------------
 
-Deno.test("timestamp بوحدة معلنة: ms صحيح وus صحيح", () => {
+Deno.test("timestamp بوحدة ms: مقبول داخل النافذة", () => {
   const now = Date.now();
-  const ms = parseAdRewardTimestamp({ raw: String(now), unit: "ms", now });
-  assertEquals(ms, { ms: now });
-  const us = parseAdRewardTimestamp({ raw: String(now * 1000), unit: "us", now });
-  assertEquals(us, { ms: now });
+  assertEquals(parseAdRewardTimestamp({ raw: String(now), now }), { ms: now });
+  assertEquals(readAdRewardTimestampUnit(env()), "ms");
+  assertEquals(
+    readAdRewardTimestampUnit(env({ AD_REWARD_TIMESTAMP_UNIT: " MS " })),
+    "ms",
+  );
 });
 
-Deno.test("timestamp: قديم ومستقبلي وغير رقمي وحدود النافذة", () => {
+Deno.test("timestamp بوحدة us: مرفوض (لا مسار ميكروثانية)", async () => {
+  const now = Date.now();
+  // قيمة بوحدة الميكروثانية تُفسَّر ms فتخرج عن الهامش المستقبلي.
+  assertEquals(
+    parseAdRewardTimestamp({ raw: String(now * 1000), now }),
+    { code: "callback_future" },
+  );
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const response = await handler(
+    new Request(await buildUrl({ timestamp: String(now * 1000) })),
+  );
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).code, "callback_future");
+  assertEquals(calls.length, 0);
+  // وإعداد `us` نفسه مرفوض: لا وحدة زمن معتمدة ولا إعدادات.
+  assertEquals(
+    readAdRewardTimestampUnit(env({ AD_REWARD_TIMESTAMP_UNIT: "us" })),
+    null,
+  );
+  assertEquals(
+    readAdRewardConfiguration(env({ AD_REWARD_TIMESTAMP_UNIT: "us" })),
+    null,
+  );
+});
+
+Deno.test("timestamp: إعداد مفقود أو غير صحيح → لا إعدادات ولا منح", async () => {
+  for (const unit of [undefined, "us", "seconds", "s", "", " ms/us "]) {
+    const { repository, calls } = recorder();
+    const handler = createAdRewardSsvHandler({
+      ...sameOptions({ AD_REWARD_TIMESTAMP_UNIT: unit }),
+      repository,
+    });
+    const response = await handler(new Request(await buildUrl()));
+    assertEquals(response.status, 503);
+    assertEquals((await response.json()).code, "configuration_missing");
+    assertEquals(calls.length, 0);
+  }
+});
+
+Deno.test("timestamp مفقود أو غير رقمي: رفض بلا منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  for (const raw of ["", "not-a-number", "1507770365237823x", "-1507770365237"]) {
+    const response = await handler(new Request(await buildUrl({ timestamp: raw })));
+    assertEquals(response.status, 200);
+    assertEquals((await response.json()).code, "callback_malformed");
+  }
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("timestamp قديم خارج النافذة: رفض بلا منح", () => {
   const now = Date.now();
   assertEquals(
-    parseAdRewardTimestamp({ raw: String(now - 61 * 60 * 1000), unit: "ms", now }),
+    parseAdRewardTimestamp({ raw: String(now - 61 * 60 * 1000), now }),
     { code: "callback_stale" },
   );
   assertEquals(
-    parseAdRewardTimestamp({ raw: String(now + 2 * 60 * 1000), unit: "ms", now }),
-    { code: "callback_future" },
+    parseAdRewardTimestamp({ raw: String(now - 2 * 60 * 60 * 1000), now }),
+    { code: "callback_stale" },
   );
-  assertEquals(
-    parseAdRewardTimestamp({ raw: "not-a-number", unit: "ms", now }),
-    { code: "callback_malformed" },
-  );
-  assertEquals(
-    parseAdRewardTimestamp({ raw: "", unit: "ms", now }),
-    { code: "callback_malformed" },
-  );
-  const atEdge = parseAdRewardTimestamp({
-    raw: String(now - 60 * 60 * 1000 + 1000),
-    unit: "ms",
-    now,
-  });
-  assert("ms" in atEdge);
 });
 
-Deno.test("timestamp بوحدة غير معلنة: لا إعدادات ولا منح", async () => {
-  const { repository, calls } = recorder();
-  const handler = createAdRewardSsvHandler({
-    ...sameOptions({ AD_REWARD_TIMESTAMP_UNIT: undefined }),
-    repository,
-  });
-  const response = await handler(new Request(await buildUrl()));
-  assertEquals(response.status, 503);
-  assertEquals((await response.json()).code, "configuration_missing");
-  assertEquals(calls.length, 0);
+Deno.test("timestamp مستقبلي خارج هامش السماح: رفض بلا منح", () => {
+  const now = Date.now();
+  assertEquals(
+    parseAdRewardTimestamp({ raw: String(now + 2 * 60 * 1000), now }),
+    { code: "callback_future" },
+  );
+});
+
+Deno.test("حدود النافذة: الطرفان مقبولان، وميلي ثانية واحدة خارجهما مرفوضة", () => {
+  // زمن ثابت: الحدود تُختبر بلا ساعة متحركة.
+  const now = 1_800_000_000_000;
+  const oldest = now - 60 * 60 * 1000;
+  assertEquals(parseAdRewardTimestamp({ raw: String(oldest), now }), { ms: oldest });
+  assertEquals(
+    parseAdRewardTimestamp({ raw: String(oldest - 1), now }),
+    { code: "callback_stale" },
+  );
+  const newest = now + 60 * 1000;
+  assertEquals(parseAdRewardTimestamp({ raw: String(newest), now }), { ms: newest });
+  assertEquals(
+    parseAdRewardTimestamp({ raw: String(newest + 1), now }),
+    { code: "callback_future" },
+  );
 });
 
 // ---------------------------------------------------------------------------

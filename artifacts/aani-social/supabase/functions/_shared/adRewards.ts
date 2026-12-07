@@ -5,7 +5,8 @@
 //   1) قراءة معلمات إشعار SSV من Google بالترتيب الرسمي (signature ثم key_id).
 //   2) التحقق من التوقيع ECDSA (P-256، SHA-256، DER، base64url) بالمفتاح
 //      العام المطابق لـkey_id من خادم مفاتيح AdMob.
-//   3) التحقق من الحدث زمنياً بوحدة timestamp معلنة صراحةً (لا تخمين).
+//   3) التحقق من الحدث زمنياً بوحدة milliseconds (ms) المعتمدة حصراً (لا
+//      تحويل ولا استنتاج من عدد الخانات).
 //   4) التحقق من وحدة الإعلان المطابقة للمنصة والقيمة والعنصر من الخادم.
 //   5) ربط الجلسة بالمستخدم والمنصة عبر custom_data موقّع بـHMAC (لا يقبله
 //      العميل ولا يمكن تغيير هوية المستفيد أو منصته بعد بدء الإعلان).
@@ -52,13 +53,14 @@ export const AD_REWARD_AD_UNIT_ANDROID_ENV = "AD_REWARD_AD_UNIT_ID_ANDROID";
 export const AD_REWARD_AD_UNIT_IOS_ENV = "AD_REWARD_AD_UNIT_ID_IOS";
 
 /**
- * وحدة `timestamp` في إشعار SSV. وثائق Google تصفها "Epoch بالملي ثانية"
- * لكن مثالها `1507770365237823` طوله 16 خانة (أي ميكروثانية)، فالتعارض
- * ظاهر ولا يمكن حسمه من الوثائق وحدها. لذلك تُضبط صراحةً `ms` أو `us`،
- * وبلا ضبط صريح يكون التحقق مرفوضاً (fail-closed) ولا نخمّن من عدد الخانات.
+ * وحدة `timestamp` في إشعار SSV: milliseconds (ms) حصراً، كما تصفها وثائق
+ * Google الرسمية (Android وiOS وFlutter وUnity). المثال المنشور
+ * `1507770365237823` يبدو متعارضاً مع الوصف عند قراءته ميلي ثانية، لكنه لا
+ * يثبت وحدة أخرى، ولا تُستنتج الوحدة من عدد الخانات. لذلك لا تُقبل إلا `ms`،
+ * وأي قيمة أخرى أو غياب الإعداد = لا تحقق (fail-closed).
  */
 export const AD_REWARD_TIMESTAMP_UNIT_ENV = "AD_REWARD_TIMESTAMP_UNIT";
-export type AdRewardTimestampUnit = "ms" | "us";
+export type AdRewardTimestampUnit = "ms";
 
 /** صلاحية الحدث: ساعة واحدة، وهامش مستقبلي دقيقة واحدة. */
 export const AD_REWARD_MAX_AGE_MS = 60 * 60 * 1000;
@@ -128,13 +130,13 @@ export function readAdRewardServerEnabled(
     "true";
 }
 
-/** وحدة الزمن المعلنة صراحةً، أو null (فلا تحقق) عند غيابها أو جهلها. */
+/** الوحدة المعتمدة `ms` وحدها؛ غيرها أو غيابها → null (فلا تحقق ولا منح). */
 export function readAdRewardTimestampUnit(
   env: (name: string) => string | undefined,
 ): AdRewardTimestampUnit | null {
   const raw = (env(AD_REWARD_TIMESTAMP_UNIT_ENV) ?? "").trim().toLowerCase();
-  if (raw === "ms" || raw === "us") return raw;
-  return null;
+  // `us` مرفوضة صراحةً كأي قيمة أخرى: ms هي الوحدة المعتمدة وحدها.
+  return raw === "ms" ? "ms" : null;
 }
 
 /** إعدادات الخادم: تُقرأ من البيئة، ولا تُشتق من العميل. */
@@ -147,7 +149,7 @@ export function readAdRewardConfiguration(
   const rewardItem = (env(AD_REWARD_ITEM_ENV) ?? AD_REWARD_ITEM).trim();
   const timestampUnit = readAdRewardTimestampUnit(env);
   // fail-closed: بلا وحدة إعلان لكل منصة أو بلا سر جلسة أو بلا وحدة زمن
-  // معلنة لا يوجد مسار منح.
+  // معتمدة (`ms`) لا يوجد مسار منح.
   if (!androidUnit || !iosUnit || !sessionSecret) return null;
   if (!rewardItem || !timestampUnit) return null;
   return {
@@ -233,23 +235,19 @@ export function parseAdRewardQuery(
 }
 
 /**
- * يحوّل `timestamp` إلى ميلي ثانية حسب وحدة معلنة صراحةً، ثم يتحقق من
- * النافذة. لا استنتاج للوحدة من عدد الخانات: وحدة خاطئة تُرفض لأن القيمة
- * تخرج عن النافذة، ووحدة غائبة تُرفض قبل ذلك في `readAdRewardConfiguration`.
+ * يقرأ `timestamp` بوحدة milliseconds المعتمدة (ms) كما هي: لا تحويل ولا
+ * استنتاج من عدد الخانات. ثم يتحقق من النافذة: العمر الأقصى والهامش المستقبلي
+ * دون تغيير. غير الرقمي أو غير الصحيح أو القيمة خارج النافذة = رفض.
  */
 export function parseAdRewardTimestamp(input: {
   raw: string;
-  unit: AdRewardTimestampUnit;
   now: number;
 }): { ms: number } | { code: AdRewardRejectionCode } {
   const raw = input.raw.trim();
-  // أرقام فقط، وبطول معقول لأي من الوحدتين (10 خانات ثانية … 19 خانات نانو).
+  // أرقام فقط. الطول حارس شكلي (10 خانات ثانية … 19 خانة)، وليس استنتاجاً
+  // للوحدة: القيمة نفسها تُفسَّر ميلي ثانية دائماً.
   if (!/^[0-9]{10,19}$/.test(raw)) return { code: "callback_malformed" };
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    return { code: "callback_malformed" };
-  }
-  const ms = input.unit === "ms" ? value : Math.floor(value / 1000);
+  const ms = Number(raw);
   if (!Number.isSafeInteger(ms) || ms <= 0) {
     return { code: "callback_malformed" };
   }
@@ -480,7 +478,6 @@ export async function evaluateAdRewardCallback(input: {
 
   const timestamp = parseAdRewardTimestamp({
     raw: params.timestamp,
-    unit: configuration.timestampUnit,
     now,
   });
   if ("code" in timestamp) return { ok: false, code: timestamp.code };
