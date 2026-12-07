@@ -1,5 +1,6 @@
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import type { Profile } from '@/lib/types';
+import type { WalletBalances } from '@/lib/walletBalances';
 
 /** صفحة واحدة من الهدايا المستلمة عند العرض في النافذة السفلية. */
 export const GIFT_PAGE_SIZE = 20;
@@ -188,19 +189,44 @@ export async function fetchPopularity(userId: string): Promise<number | null> {
   return typeof data === 'number' ? data : 0;
 }
 
-/** رصيد العملات الخاص بالمستخدم الحالي (صف المحفظة خاص به عبر RLS). */
-export async function fetchMyBalance(userId: string): Promise<number> {
-  if (!supabaseConfigured || !userId) return 0;
+/**
+ * أرصدة المستخدم الحالي: المصادر الثلاثة مع الإجمالي المتوافق `balance`.
+ *
+ * `balance` = free_balance + legacy_balance + paid_balance، ويبقى هو الإجمالي
+ * الذي تقرأه المسارات القديمة. القراءة عبر RLS لصاحب الصف وحده، ولا كتابة هنا.
+ */
+export async function fetchMyWalletBalances(userId: string): Promise<WalletBalances> {
+  const empty: WalletBalances = {
+    free_balance: 0,
+    legacy_balance: 0,
+    paid_balance: 0,
+    balance: 0,
+  };
+  if (!supabaseConfigured || !userId) return empty;
   const { data, error } = await supabase
     .from('user_wallets')
-    .select('balance')
+    .select('free_balance, legacy_balance, paid_balance, balance')
     .eq('user_id', userId)
     .maybeSingle();
   if (error) {
-    console.warn('[gifts] تعذر جلب الرصيد:', error);
-    return 0;
+    console.warn('[gifts] تعذر جلب أرصدة المحفظة:', error);
+    return empty;
   }
-  return typeof data?.balance === 'number' ? data.balance : 0;
+  if (!data) return empty;
+  const row = data as Partial<Record<keyof WalletBalances, unknown>>;
+  const amount = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  return {
+    free_balance: amount(row.free_balance),
+    legacy_balance: amount(row.legacy_balance),
+    paid_balance: amount(row.paid_balance),
+    balance: amount(row.balance),
+  };
+}
+
+/** الرصيد الإجمالي المتوافق (free + legacy + paid) للمسارات القديمة. */
+export async function fetchMyBalance(userId: string): Promise<number> {
+  return (await fetchMyWalletBalances(userId)).balance;
 }
 
 /** كتالوج الهدايا النشطة للعرض عند اختيار هدية للإرسال. */

@@ -1,15 +1,30 @@
 -- =====================================================================
--- اختبار SQL لملف الهدايا (الشعبية/الهدايا) — يُشغَّل على PostgreSQL حقيقي.
+-- اختبار SQL لمصادر أرصدة المحفظة (free / legacy / paid) وإرسال الهدايا.
 --
--- التشغيل (بعد تطبيق الترحيلات على قاعدة اختبارية):
---   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/gifts_send_rls.test.sql
+-- التشغيل (وظيفة aani-wallet-sources-sql في CI، على PostgreSQL مؤقت):
+--   supabase/tests/gifts_test_harness.sql
+--   -> supabase/migrations/20280103000000_aani_qi_purchases.sql (جداول Qi)
+--   -> supabase/migrations/20261124181406_aani_gifts_popularity_final.sql
+--   -> supabase/tests/harness/aani_wallet_balance_sources_historical.sql
+--   -> supabase/migrations/20280107000000_aani_wallet_balance_sources.sql
+--   -> supabase/tests/harness/aani_wallet_balance_sources_post_migration.sql
+--   -> إعادة تطبيق 20280107000000_aani_wallet_balance_sources.sql
+--   -> هذا الملف
 --
 -- يغطي:
 --   1) منع الإرسال للنفس (22023).
---   2) الرصيد غير الكافي (42001) وعدم الخصم.
+--   2) الرصيد غير الكافي (42001) مع بقاء المصادر الثلاثة بلا تغيير.
 --   3) منع الإرسال لمستخدم محظور (42501).
 --   4) idempotency: نفس المفتاح مرتين → معاملة واحدة وخصم واحد.
 --   5) قراءة RLS: خاص/غير متابع = 0، متابع = يرى، محظور = 0.
+--   6) إعادة المحاولة بنفس المفتاح بعد حظر → duplicate بلا خصم إضافي.
+--   7) ترتيب الخصم: free ثم legacy ثم paid.
+--   8) الخصم من paid وحده بعد نفاد free/legacy.
+--   9) رفض عدم كفاية المجموع بلا خصم ولا معاملة ولا سجل.
+--  10) سجل الحركات: صف لكل مصدر استُخدم، وأرصدة بعد صحيحة، ومفتاح فريد.
+--  11) السجل إضافة فقط: لا تحديث/حذف حتى للمالك، ولا كتابة للعميل،
+--      وقراءة الصاحب فقط عبر RLS.
+--  12) قيد المصادر: صف لا يطابق إجماليه مصادره يُرفض (إدراج وتحديث).
 --
 -- يعمل داخل معاملة ويُعيد التراجع (rollback)؛ لا يغيّر بيانات دائمة.
 -- اختبار التزامن الحقيقي (جلستان) في gifts_concurrency.sh.
@@ -34,9 +49,11 @@ insert into public.gifts (id, name, price, popularity_points, is_active)
 values ('55555555-5555-5555-5555-555555555555', 'TEST_GIFT', 10, 2, true)
 on conflict (id) do nothing;
 
-insert into public.user_wallets (user_id, balance)
-values ('11111111-1111-1111-1111-111111111111', 100)
-on conflict (user_id) do update set balance = 100;
+-- محفظة المرسل: ثلاثة مصادر متطابقة الإجمالي (60 + 30 + 10 = 100).
+insert into public.user_wallets (user_id, free_balance, legacy_balance, paid_balance, balance)
+values ('11111111-1111-1111-1111-111111111111', 60, 30, 10, 100)
+on conflict (user_id) do update
+  set free_balance = 60, legacy_balance = 30, paid_balance = 10, balance = 100;
 
 -- ---------------------------------------------------------------------
 -- 1) منع الإرسال للنفس → 22023
@@ -60,12 +77,14 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
--- 2) الرصيد غير الكافي → 42001 وعدم الخصم
+-- 2) الرصيد غير الكافي → 42001 وعدم الخصم من أي مصدر
 -- ---------------------------------------------------------------------
 do $$
-declare v_balance integer; v_code text;
+declare v_wallet public.user_wallets%rowtype; v_code text;
 begin
-  update public.user_wallets set balance = 5 where user_id = '11111111-1111-1111-1111-111111111111';
+  update public.user_wallets
+  set free_balance = 5, legacy_balance = 0, paid_balance = 0, balance = 5
+  where user_id = '11111111-1111-1111-1111-111111111111';
   perform set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111"}', true);
   begin
     perform public.aani_send_gift(
@@ -77,8 +96,12 @@ begin
     raise exception 'FAIL: insufficient balance did not raise';
   exception when sqlstate '42001' then v_code := '42001';
   end;
-  select balance into v_balance from public.user_wallets where user_id = '11111111-1111-1111-1111-111111111111';
-  if v_balance <> 5 then raise exception 'FAIL: balance changed on insufficient (got %)', v_balance; end if;
+  select * into v_wallet from public.user_wallets where user_id = '11111111-1111-1111-1111-111111111111';
+  if v_wallet.balance <> 5 or v_wallet.free_balance <> 5
+     or v_wallet.legacy_balance <> 0 or v_wallet.paid_balance <> 0 then
+    raise exception 'FAIL: balance changed on insufficient (free %, legacy %, paid %, total %)',
+      v_wallet.free_balance, v_wallet.legacy_balance, v_wallet.paid_balance, v_wallet.balance;
+  end if;
   raise notice 'PASS: insufficient balance (42001) with no debit';
 end $$;
 
@@ -88,7 +111,9 @@ end $$;
 do $$
 declare v_code text;
 begin
-  update public.user_wallets set balance = 100 where user_id = '11111111-1111-1111-1111-111111111111';
+  update public.user_wallets
+  set free_balance = 100, legacy_balance = 0, paid_balance = 0, balance = 100
+  where user_id = '11111111-1111-1111-1111-111111111111';
   insert into public.user_blocks (blocker_id, blocked_user_id)
   values ('22222222-2222-2222-2222-222222222222', '11111111-1111-1111-1111-111111111111')
   on conflict do nothing;
@@ -112,9 +137,15 @@ end $$;
 -- 4) idempotency: نفس المفتاح مرتين → معاملة واحدة وخصم واحد
 -- ---------------------------------------------------------------------
 do $$
-declare v_bal integer; v_count integer; v_dup boolean; v_result jsonb;
+declare
+  v_wallet public.user_wallets%rowtype;
+  v_count integer;
+  v_dup boolean;
+  v_result jsonb;
 begin
-  update public.user_wallets set balance = 100 where user_id = '11111111-1111-1111-1111-111111111111';
+  update public.user_wallets
+  set free_balance = 100, legacy_balance = 0, paid_balance = 0, balance = 100
+  where user_id = '11111111-1111-1111-1111-111111111111';
   perform set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111"}', true);
 
   v_result := public.aani_send_gift(
@@ -133,14 +164,18 @@ begin
   );
   v_dup := (v_result->>'duplicate')::boolean;
 
-  select balance into v_bal from public.user_wallets where user_id = '11111111-1111-1111-1111-111111111111';
+  select * into v_wallet from public.user_wallets where user_id = '11111111-1111-1111-1111-111111111111';
   select count(*) into v_count from public.gift_transactions
     where sender_id = '11111111-1111-1111-1111-111111111111' and idempotency_key = 'idem-key-1';
 
-  if v_bal <> 90 then raise exception 'FAIL: balance not single-debited (got %)', v_bal; end if;
+  if v_wallet.balance <> 90 then raise exception 'FAIL: balance not single-debited (got %)', v_wallet.balance; end if;
+  if v_wallet.free_balance <> 90 or v_wallet.legacy_balance <> 0 or v_wallet.paid_balance <> 0 then
+    raise exception 'FAIL: sources after single debit (free %, legacy %, paid %)',
+      v_wallet.free_balance, v_wallet.legacy_balance, v_wallet.paid_balance;
+  end if;
   if v_count <> 1 then raise exception 'FAIL: expected 1 transaction (got %)', v_count; end if;
   if v_dup is not true then raise exception 'FAIL: second call not marked duplicate (% )', v_result; end if;
-  raise notice 'PASS: idempotency single debit/single tx (balance=%, count=%)', v_bal, v_count;
+  raise notice 'PASS: idempotency single debit/single tx (balance=%, count=%)', v_wallet.balance, v_count;
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -201,9 +236,16 @@ end $$;
 --    مع بقاء منع الإرسال الجديد للمحظور.
 -- ---------------------------------------------------------------------
 do $$
-declare v_bal integer; v_count integer; v_result jsonb; v_dup boolean; v_code text;
+declare
+  v_wallet public.user_wallets%rowtype;
+  v_count integer;
+  v_result jsonb;
+  v_dup boolean;
+  v_code text;
 begin
-  update public.user_wallets set balance = 100 where user_id = '11111111-1111-1111-1111-111111111111';
+  update public.user_wallets
+  set free_balance = 100, legacy_balance = 0, paid_balance = 0, balance = 100
+  where user_id = '11111111-1111-1111-1111-111111111111';
   delete from public.gift_transactions where idempotency_key = 'retry-after-block-1';
   perform set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111"}', true);
 
@@ -229,13 +271,13 @@ begin
     'retry-after-block-1'
   );
   v_dup := (v_result->>'duplicate')::boolean;
-  select balance into v_bal from public.user_wallets where user_id = '11111111-1111-1111-1111-111111111111';
+  select * into v_wallet from public.user_wallets where user_id = '11111111-1111-1111-1111-111111111111';
   select count(*) into v_count from public.gift_transactions
     where sender_id = '11111111-1111-1111-1111-111111111111' and idempotency_key = 'retry-after-block-1';
   if v_dup is not true then raise exception 'FAIL: retry after block not duplicate: %', v_result; end if;
-  if v_bal <> 90 then raise exception 'FAIL: retry after block debited again (balance=%)', v_bal; end if;
+  if v_wallet.balance <> 90 then raise exception 'FAIL: retry after block debited again (balance=%)', v_wallet.balance; end if;
   if v_count <> 1 then raise exception 'FAIL: retry after block created extra tx (%)', v_count; end if;
-  raise notice 'PASS: retry same key after block -> duplicate, balance=%, count=%', v_bal, v_count;
+  raise notice 'PASS: retry same key after block -> duplicate, balance=%, count=%', v_wallet.balance, v_count;
 
   -- إرسال جديد (مفتاح مختلف) إلى نفس المستلم المحظور → 42501.
   begin
@@ -254,6 +296,326 @@ begin
   delete from public.user_blocks
   where blocker_id = '22222222-2222-2222-2222-222222222222'
     and blocked_user_id = '11111111-1111-1111-1111-111111111111';
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 7) ترتيب الخصم: free ثم legacy ثم paid
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_wallet public.user_wallets%rowtype;
+  v_result jsonb;
+begin
+  update public.user_wallets
+  set free_balance = 5, legacy_balance = 100, paid_balance = 100, balance = 205
+  where user_id = '11111111-1111-1111-1111-111111111111';
+  perform set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111"}', true);
+
+  v_result := public.aani_send_gift(
+    '11111111-1111-1111-1111-111111111111',
+    '22222222-2222-2222-2222-222222222222',
+    '55555555-5555-5555-5555-555555555555',
+    'order-free-first-1'
+  );
+  if (v_result->>'ok')::boolean is not true then raise exception 'FAIL: free-first send not ok: %', v_result; end if;
+  if (v_result->>'balance')::integer <> 195 then raise exception 'FAIL: total after deduction: %', v_result; end if;
+  if (v_result->>'free_balance')::integer <> 0
+     or (v_result->>'legacy_balance')::integer <> 95
+     or (v_result->>'paid_balance')::integer <> 100 then
+    raise exception 'FAIL: deduction order wrong: %', v_result;
+  end if;
+  if (v_result->'deducted'->>'free_balance')::integer <> 5
+     or (v_result->'deducted'->>'legacy_balance')::integer <> 5
+     or (v_result->'deducted'->>'paid_balance')::integer <> 0 then
+    raise exception 'FAIL: deducted per source wrong: %', v_result;
+  end if;
+  if (v_result->>'total_deducted')::integer <> 10 then
+    raise exception 'FAIL: total deducted wrong: %', v_result;
+  end if;
+
+  select * into v_wallet from public.user_wallets where user_id = '11111111-1111-1111-1111-111111111111';
+  if v_wallet.free_balance <> 0 or v_wallet.legacy_balance <> 95
+     or v_wallet.paid_balance <> 100 or v_wallet.balance <> 195 then
+    raise exception 'FAIL: stored wallet after free-first send (free %, legacy %, paid %, total %)',
+      v_wallet.free_balance, v_wallet.legacy_balance, v_wallet.paid_balance, v_wallet.balance;
+  end if;
+  raise notice 'PASS: free first then legacy (5 + 5), paid untouched';
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 8) الخصم من paid وحده بعد نفاد free/legacy
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_wallet public.user_wallets%rowtype;
+  v_result jsonb;
+begin
+  update public.user_wallets
+  set free_balance = 0, legacy_balance = 0, paid_balance = 100, balance = 100
+  where user_id = '11111111-1111-1111-1111-111111111111';
+  perform set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111"}', true);
+
+  v_result := public.aani_send_gift(
+    '11111111-1111-1111-1111-111111111111',
+    '22222222-2222-2222-2222-222222222222',
+    '55555555-5555-5555-5555-555555555555',
+    'paid-only-1'
+  );
+  if (v_result->>'ok')::boolean is not true then raise exception 'FAIL: paid-only send not ok: %', v_result; end if;
+  if (v_result->>'free_balance')::integer <> 0
+     or (v_result->>'legacy_balance')::integer <> 0
+     or (v_result->>'paid_balance')::integer <> 90
+     or (v_result->>'balance')::integer <> 90 then
+    raise exception 'FAIL: paid-only deduction wrong: %', v_result;
+  end if;
+  if (v_result->'deducted'->>'paid_balance')::integer <> 10
+     or (v_result->'deducted'->>'free_balance')::integer <> 0
+     or (v_result->'deducted'->>'legacy_balance')::integer <> 0 then
+    raise exception 'FAIL: paid-only deducted per source wrong: %', v_result;
+  end if;
+
+  select * into v_wallet from public.user_wallets where user_id = '11111111-1111-1111-1111-111111111111';
+  if v_wallet.free_balance <> 0 or v_wallet.legacy_balance <> 0
+     or v_wallet.paid_balance <> 90 or v_wallet.balance <> 90 then
+    raise exception 'FAIL: stored wallet after paid-only send';
+  end if;
+  raise notice 'PASS: paid only after free/legacy ran out';
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 9) رفض عدم كفاية المجموع بلا خصم ولا معاملة ولا سجل
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_wallet public.user_wallets%rowtype;
+  v_code text;
+begin
+  update public.user_wallets
+  set free_balance = 4, legacy_balance = 3, paid_balance = 2, balance = 9
+  where user_id = '11111111-1111-1111-1111-111111111111';
+  perform set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111"}', true);
+  begin
+    perform public.aani_send_gift(
+      '11111111-1111-1111-1111-111111111111',
+      '22222222-2222-2222-2222-222222222222',
+      '55555555-5555-5555-5555-555555555555',
+      'insufficient-split-1'
+    );
+    raise exception 'FAIL: split insufficient total did not raise';
+  exception when sqlstate '42001' then v_code := '42001';
+  end;
+  if v_code is distinct from '42001' then raise exception 'FAIL: split insufficient code %', v_code; end if;
+
+  select * into v_wallet from public.user_wallets where user_id = '11111111-1111-1111-1111-111111111111';
+  if v_wallet.free_balance <> 4 or v_wallet.legacy_balance <> 3
+     or v_wallet.paid_balance <> 2 or v_wallet.balance <> 9 then
+    raise exception 'FAIL: insufficient split changed sources (free %, legacy %, paid %, total %)',
+      v_wallet.free_balance, v_wallet.legacy_balance, v_wallet.paid_balance, v_wallet.balance;
+  end if;
+  if exists (
+    select 1 from public.gift_transactions
+    where sender_id = '11111111-1111-1111-1111-111111111111'
+      and idempotency_key = 'insufficient-split-1'
+  ) then
+    raise exception 'FAIL: insufficient total created a transaction';
+  end if;
+  if exists (
+    select 1 from public.aani_wallet_ledger
+    where idempotency_key like 'insufficient-split-1%'
+  ) then
+    raise exception 'FAIL: insufficient total wrote a ledger row';
+  end if;
+  raise notice 'PASS: insufficient total rejected with no debit/tx/ledger';
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 10) سجل الحركات: صف لكل مصدر استُخدم وأرصدة بعد صحيحة ومفتاح فريد
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_tx uuid;
+  v_wallet public.user_wallets%rowtype;
+  v_rows integer;
+  v_sum integer;
+begin
+  update public.user_wallets
+  set free_balance = 4, legacy_balance = 3, paid_balance = 20, balance = 27
+  where user_id = '11111111-1111-1111-1111-111111111111';
+  perform set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111"}', true);
+
+  perform public.aani_send_gift(
+    '11111111-1111-1111-1111-111111111111',
+    '22222222-2222-2222-2222-222222222222',
+    '55555555-5555-5555-5555-555555555555',
+    'ledger-three-sources-1'
+  );
+
+  select id into v_tx from public.gift_transactions
+  where sender_id = '11111111-1111-1111-1111-111111111111'
+    and idempotency_key = 'ledger-three-sources-1';
+  if v_tx is null then raise exception 'FAIL: ledger test transaction missing'; end if;
+
+  select count(*), coalesce(sum(amount), 0) into v_rows, v_sum
+  from public.aani_wallet_ledger
+  where reference = v_tx
+    and movement_type = 'gift_deduction'
+    and operation_reference = 'gift';
+  if v_rows <> 3 then raise exception 'FAIL: expected 3 ledger rows (got %)', v_rows; end if;
+  if v_sum <> 10 then raise exception 'FAIL: ledger amount sum % (expected 10)', v_sum; end if;
+
+  if (select count(distinct idempotency_key) from public.aani_wallet_ledger where reference = v_tx) <> 3 then
+    raise exception 'FAIL: ledger idempotency keys are not unique per row';
+  end if;
+  if exists (
+    select 1 from public.aani_wallet_ledger as ledger
+    where ledger.reference = v_tx
+      and (
+        ledger.balance_after <> 17
+        or ledger.free_after <> 0
+        or ledger.legacy_after <> 0
+        or ledger.paid_after <> 17
+      )
+  ) then
+    raise exception 'FAIL: ledger balances after do not match the resulting wallet';
+  end if;
+  if (select count(*) from public.aani_wallet_ledger where reference = v_tx and source = 'free_balance' and amount = 4) <> 1
+     or (select count(*) from public.aani_wallet_ledger where reference = v_tx and source = 'legacy_balance' and amount = 3) <> 1
+     or (select count(*) from public.aani_wallet_ledger where reference = v_tx and source = 'paid_balance' and amount = 3) <> 1 then
+    raise exception 'FAIL: ledger amounts do not match the deduction per source';
+  end if;
+
+  select * into v_wallet from public.user_wallets where user_id = '11111111-1111-1111-1111-111111111111';
+  if v_wallet.free_balance <> 0 or v_wallet.legacy_balance <> 0
+     or v_wallet.paid_balance <> 17 or v_wallet.balance <> 17 then
+    raise exception 'FAIL: wallet after three-source deduction (free %, legacy %, paid %, total %)',
+      v_wallet.free_balance, v_wallet.legacy_balance, v_wallet.paid_balance, v_wallet.balance;
+  end if;
+  raise notice 'PASS: 3 ledger rows (4 + 3 + 3), balances after = 17';
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 11) السجل إضافة فقط: لا تحديث/حذف حتى للمالك، ولا كتابة للعميل، وقراءة
+--     الصاحب فقط
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_tx uuid;
+  v_rejected boolean;
+  v_count integer;
+begin
+  select id into v_tx from public.gift_transactions
+  where sender_id = '11111111-1111-1111-1111-111111111111'
+    and idempotency_key = 'ledger-three-sources-1';
+  if v_tx is null then raise exception 'FAIL: ledger append-only fixture missing'; end if;
+
+  -- المالك نفسه لا يعدّل صفاً في السجل (المشغّل يرفض).
+  v_rejected := false;
+  begin
+    update public.aani_wallet_ledger set amount = 0 where reference = v_tx;
+    raise exception 'FAIL: ledger update allowed';
+  exception when sqlstate '42501' then v_rejected := true;
+  end;
+  if not v_rejected then raise exception 'FAIL: ledger update not rejected'; end if;
+
+  v_rejected := false;
+  begin
+    delete from public.aani_wallet_ledger where reference = v_tx;
+    raise exception 'FAIL: ledger delete allowed';
+  exception when sqlstate '42501' then v_rejected := true;
+  end;
+  if not v_rejected then raise exception 'FAIL: ledger delete not rejected'; end if;
+
+  if (select count(*) from public.aani_wallet_ledger where reference = v_tx) <> 3 then
+    raise exception 'FAIL: ledger rows changed by rejected update/delete';
+  end if;
+  raise notice 'PASS: ledger rejects update and delete (append-only, 42501)';
+
+  -- العميل لا يكتب في السجل مباشرة.
+  perform set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111"}', true);
+  execute 'set local role authenticated';
+  v_rejected := false;
+  begin
+    insert into public.aani_wallet_ledger (
+      user_id, movement_type, source, amount, balance_after,
+      free_after, legacy_after, paid_after, idempotency_key
+    ) values (
+      '11111111-1111-1111-1111-111111111111', 'gift_deduction', 'free_balance',
+      1, 1, 1, 0, 0, 'client-forged-1'
+    );
+    raise exception 'FAIL: client inserted a ledger row';
+  exception when insufficient_privilege then v_rejected := true;
+  end;
+  if not v_rejected then raise exception 'FAIL: client insert not rejected'; end if;
+
+  v_rejected := false;
+  begin
+    update public.aani_wallet_ledger set amount = amount
+    where user_id = '11111111-1111-1111-1111-111111111111';
+    raise exception 'FAIL: client updated a ledger row';
+  exception when insufficient_privilege then v_rejected := true;
+  end;
+  if not v_rejected then raise exception 'FAIL: client update not rejected'; end if;
+  execute 'reset role';
+  raise notice 'PASS: client cannot insert or update the ledger';
+
+  -- قراءة الصاحب فقط: مستخدم آخر يرى 0، والصاحب يرى صفوفه.
+  perform set_config('request.jwt.claims', '{"sub":"33333333-3333-3333-3333-333333333333"}', true);
+  execute 'set local role authenticated';
+  select count(*) into v_count from public.aani_wallet_ledger
+    where user_id = '11111111-1111-1111-1111-111111111111';
+  execute 'reset role';
+  if v_count <> 0 then raise exception 'FAIL: other user read ledger rows (%)', v_count; end if;
+  raise notice 'PASS: other user sees 0 ledger rows';
+
+  perform set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111"}', true);
+  execute 'set local role authenticated';
+  select count(*) into v_count from public.aani_wallet_ledger
+    where user_id = '11111111-1111-1111-1111-111111111111';
+  execute 'reset role';
+  if v_count < 1 then raise exception 'FAIL: owner cannot read own ledger'; end if;
+  raise notice 'PASS: owner reads own ledger rows (%)', v_count;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 12) قيد المصادر: صف لا يطابق إجماليه مصادره يُرفض (إدراج وتحديث)
+-- ---------------------------------------------------------------------
+do $$
+declare v_rejected boolean;
+begin
+  -- إدراج صف جديد بإجمالي بلا مصادر → رفض.
+  v_rejected := false;
+  begin
+    insert into public.user_wallets (user_id, balance)
+    values ('33333333-3333-3333-3333-333333333333', 10);
+    raise exception 'FAIL: wallet row with total <> sources accepted';
+  exception when check_violation then v_rejected := true;
+  end;
+  if not v_rejected then raise exception 'FAIL: wallet sources constraint not enforced on insert'; end if;
+
+  -- تحديث الإجمالي وحده → رفض.
+  v_rejected := false;
+  begin
+    update public.user_wallets
+    set balance = balance + 5
+    where user_id = '11111111-1111-1111-1111-111111111111';
+    raise exception 'FAIL: total changed without sources';
+  exception when check_violation then v_rejected := true;
+  end;
+  if not v_rejected then raise exception 'FAIL: wallet sources constraint not enforced on update'; end if;
+
+  -- مصدر سالب → رفض.
+  v_rejected := false;
+  begin
+    update public.user_wallets
+    set free_balance = free_balance - 1,
+        balance = balance - 1
+    where user_id = '11111111-1111-1111-1111-111111111111';
+    raise exception 'FAIL: negative source accepted';
+  exception when check_violation then v_rejected := true;
+  end;
+  if not v_rejected then raise exception 'FAIL: negative source constraint not enforced'; end if;
+
+  raise notice 'PASS: wallet sources constraints enforced on insert and update';
 end $$;
 
 rollback;
