@@ -22,7 +22,7 @@
 --   6) سجل المراجعة موجود، مراجعة مفتوحة واحدة لكل (مستخدم، سبب)،
 --      وقراءة الصاحب فقط، وبلا كتابة للعميل.
 --   7) سجل الحركات موجود، مفتاح idempotency فريد، إضافة فقط، قراءة الصاحب
---      فقط، وبلا كتابة للعميل.
+--      فقط، وبلا كتابة للعميل، وبلا مفتاح خارجي متتابع من profiles.
 --   8) دوال الإرسال/التأكيد/الاسترداد تحمل توزيع المصادر الجديد وصلاحياتها.
 --   9) الهدايا (gifts / gift_transactions) لم تتغيّر.
 --
@@ -242,6 +242,15 @@ begin
       and not tgisinternal
   ) then
     raise exception 'FAIL: ledger append-only trigger is missing';
+  end if;
+
+  -- لا مفتاح خارجي إلى profiles: حذف الحساب لا يحذف السجل بالتتابع.
+  if exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.aani_wallet_ledger'::regclass
+      and contype = 'f'
+  ) then
+    raise exception 'FAIL: the ledger still has a foreign key that could cascade from profiles';
   end if;
 
   -- السجل لا يُكتب عليه مباشرة من العميل.

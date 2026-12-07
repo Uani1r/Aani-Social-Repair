@@ -397,7 +397,9 @@ jobs:
   # التأكيد والاسترداد)، ثم ترحيل الهدايا، ثم يُنشأ صف تاريخي برصيد واحد
   # (70) قبل الترحيل الجديد، ثم يُطبَّق ترحيل المصادر، ثم يُنشأ صف بمصادر
   # صريحة بعده، ثم يُعاد تطبيق الترحيل، ثم تُشغَّل اختبارات الترحيل والإرسال
-  # والتزامن. يثبت: نقل الرصيد التاريخي إلى legacy بلا تصفير ولا تصنيف
+  # والتزامن، ثم اختبار حذف الحساب: السجل بلا مفتاح خارجي متتابع من profiles،
+  # فحذف الحساب ينجح ويحذف المحفظة والمعاملات ولا يحذف سجل الحركات ولا يسمح
+  # بتعديله. يثبت: نقل الرصيد التاريخي إلى legacy بلا تصفير ولا تصنيف
   # free/paid بالتخمين، وعدم إعادة التصنيف عند إعادة التطبيق، والخصم بالترتيب
   # free ثم legacy ثم paid، وسجلاً دائماً للإضافة فقط، وقيود المصادر، ورفض
   # عدم كفاية المجموع بلا خصم. لا Supabase حقيقي ولا شبكة.
@@ -472,6 +474,9 @@ jobs:
 
       - name: Assert the deduction order, the ledger and the constraints
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/gifts_send_rls.test.sql
+
+      - name: Account deletion keeps the wallet ledger
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_wallet_ledger_account_deletion.test.sql
 
       - name: Two concurrent sends with the same idempotency key
         run: bash artifacts/aani-social/supabase/tests/gifts_concurrency.sh

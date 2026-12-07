@@ -22,6 +22,8 @@
 --      يحتاج تدقيقاً يُسجَّل فيه كذلك.
 --   5) سجل حركات دائم aani_wallet_ledger: إضافة فقط (لا تعديل ولا حذف)، صف
 --      لكل مصدر مستخدم في الحركة، بمفتاح idempotency فريد، وقراءة الصاحب فقط.
+--      السجل غير مرتبط بـprofiles بمفتاح خارجي: حذف الحساب لا يحذف سجل حركاته
+--      ولا يتعارض مع قاعدة الإضافة فقط.
 --   6) استبدال aani_send_gift: الخصم بالترتيب الإلزامي free ثم legacy ثم
 --      paid في معاملة واحدة، مع الحفاظ الكامل على التحقق من الهوية والمفتاح
 --      والتكرار وقفل الحظر وقفل advisory وقفل صف المحفظة والإشعار الاختياري.
@@ -167,7 +169,9 @@ on conflict (user_id, reason) where resolved_at is null do nothing;
 -- =====================================================================
 create table if not exists public.aani_wallet_ledger (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references public.profiles (id) on delete cascade,
+  -- لا مفتاح خارجي إلى profiles: السجل يبقى بعد حذف الحساب، فلا يُحذف
+  -- بالتتابع (ON DELETE CASCADE) ولا يتعارض حذف الحساب مع قاعدة الإضافة فقط.
+  user_id uuid not null,
   movement_type text not null
     check (movement_type in ('gift_deduction', 'qi_credit', 'qi_reversal', 'admin_review')),
   source text
@@ -189,6 +193,11 @@ create table if not exists public.aani_wallet_ledger (
   details jsonb,
   created_at timestamptz not null default now()
 );
+
+-- أي نسخة سابقة من هذا الجدول ربطته بـprofiles بمفتاح خارجي متتابع: يُزال
+-- الآن، فيبقى السجل بعد حذف الحساب ولا يفشل الحذف بسبب قاعدة الإضافة فقط.
+alter table public.aani_wallet_ledger
+  drop constraint if exists aani_wallet_ledger_user_id_fkey;
 
 create index if not exists aani_wallet_ledger_user_idx
   on public.aani_wallet_ledger (user_id, created_at desc);
