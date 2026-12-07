@@ -49,32 +49,41 @@
   `supabase/functions/_shared/adRewards.ts`.
 - لا مفاتيح ولا أسرار ولا معرّفات إنتاج في المستودع.
 
-## العائق الحالي (صريح)
+## حالة التسجيل الأصلي
 
-حزمة `@capacitor-community/admob` **غير مثبّتة**: إضافتها تحتاج `pnpm add`
-لتحديث `pnpm-lock.yaml`، وCI يستخدم `pnpm install --frozen-lockfile`، ولا
-توجد طرفية أو قاعدة محلية في بيئة العمل هذه. لم أعدّل `package.json` حتى لا
-يُكسر CI بقفل غير مُحدَّث. لذلك:
+- الحزمة `@capacitor-community/admob@8.5.1` مثبّتة في `package.json`، و`pnpm-lock.yaml`
+  محدَّث (نُشرت الحزمة من `capacitor-community/admob` عبر GitHub Actions مع
+  provenance، وv9.0.0 مستبعدة لأنها تحتاج Capacitor 9).
+- **Android**: مسجَّلة في المشروع الأصلي — `android/capacitor.settings.gradle`
+  و`android/app/capacitor.build.gradle` — مع `playServicesAdsVersion = 23.6.0`
+  في `android/variables.gradle`، ومعرّف التطبيق الاختباري في `AndroidManifest.xml`
+  و`strings.xml`. بناء `assembleDebug` نجح (BUILD SUCCESSFUL وAPK ناتج)،
+  ومهام `:capacitor-community-admob` نُفِّذت داخل البناء.
+- **iOS**: الحزمة تدعم SPM (`Package.swift` في جذر الحزمة، منتج
+  `CapacitorCommunityAdmob`)، والتسجيل في `ios/App/CapApp-SPM/Package.swift`
+  يتم بـ`npx cap sync ios`؛ نتيجة ذلك مسجَّلة في «نتائج البناء» أدناه.
+- المفتاح `VITE_AD_REWARDS_ENABLED` غير مضبوط، فالزر لا يشغّل إعلاناً في أي
+  بيئة إنتاجية حتى يُفعَّل صراحةً.
 
-- `Capacitor.isPluginAvailable('AdMob')` تعيد `false`؛
-- `isAdRewardAvailable()` تعيد `false`؛
-- الزر يعرض «خدمة الإعلان غير متوفرة الآن» ولا يمنح شيئاً؛
-- بناء Android/iOS لم يُشغَّل هنا، ولا يمكن الجزم بنتيجته.
+## نتائج البناء (تحقق آلي)
+
+- Android (`assembleDebug` على JDK 21): نجح (BUILD SUCCESSFUL، و`app-debug.apk` ناتج).
+- iOS (`xcodebuild` للمحاكي بلا توقيع): قيد التحقق في GitHub Actions.
 
 ## خطوات التفعيل (خارج هذه المهمة)
 
-1. `pnpm --filter @workspace/aani-social add @capacitor-community/admob@8.5.1`
-   (مدعوم على Capacitor 8؛ v9 مخصص لـCapacitor 9 ولا يُستخدم).
-2. `pnpm install` لتحديث القفل، ثم `npx cap sync android` و`npx cap sync ios`.
-3. في AdMob: وحدة إعلان مكافأة إنتاجية + تفعيل SSV + تسجيل رابط المعاودة
+1. ضبط بيئة الدوال: `AD_REWARD_AD_UNIT_ID`، `AD_REWARD_SESSION_SECRET`
+   (سر عشوائي طويل)، واختيارياً `AD_REWARD_ITEM` (افتراضياً `coins`).
+2. في AdMob: وحدة إعلان مكافأة إنتاجية + تفعيل SSV + تسجيل رابط المعاودة
    `https://<project>.supabase.co/functions/v1/ad-reward-ssv` على الpath
    المطابق لـ`ad-reward-ssv`.
-4. ضبط بيئة الدوال: `AD_REWARD_AD_UNIT_ID`، `AD_REWARD_SESSION_SECRET`
-   (سر عشوائي طويل)، واختيارياً `AD_REWARD_ITEM` (افتراضياً `coins`).
-5. نشر الدالتين `ad-reward-session` و`ad-reward-ssv` (خارج هذه المهمة).
-6. تفعيل مفتاح البناء `VITE_AD_REWARDS_ENABLED=true`.
-7. التحقق من SSV على إعلان إنتاجي فقط: **إشعارات SSV لا تُرسل للإعلانات
+3. نشر الدالتين `ad-reward-session` و`ad-reward-ssv` (خارج هذه المهمة).
+4. تفعيل مفتاح البناء `VITE_AD_REWARDS_ENABLED=true`.
+5. التحقق من SSV على إعلان إنتاجي فقط: **إشعارات SSV لا تُرسل للإعلانات
    الاختبارية**، فلا يُختبر المنح الكامل إلا بإعلان إنتاجي.
+
+(التثبيت وتسجيل المنصتين تمّا في هذه المهمة: `pnpm-lock.yaml` محدَّث، و
+`npx cap sync android` / `ios` هما ما يولّد ملفات التسجيل.)
 
 ## ملاحظات
 

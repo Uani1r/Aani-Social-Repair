@@ -6,8 +6,8 @@
  * - الجلسة (custom_data الموقّع) تأتي من `ad-reward-session`، ولا يأتي
  *   user_id من العميل.
  * - نجاح الواجهة يُعرض فقط بعد قراءة صف مطالبة مؤكَّد بقيمة 5.
- * - إن لم تكن مكتبة AdMob الأصلية مثبّتة في المشروع (لا تبعية npm بعد)،
- *   فالمسار يعيد «غير متوفر» ولا يمنح شيئاً ولا يدّعي مشاهدة إعلان.
+ * - إن لم تكن مكتبة AdMob الأصلية متاحة على الجهاز، فالمسار يعيد «غير متوفر»
+ *   ولا يمنح شيئاً ولا يدّعي مشاهدة إعلان.
  */
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
@@ -38,9 +38,9 @@ type AdMobPlugin = {
 
 /**
  * الجسر الأصلي الموافق لاسم وحدة AdMob في Capacitor 8.
- * ملاحظة صريحة: هذا تسجيل جسر فقط؛ الحزمة الأصلية `@capacitor-community/admob`
- * غير مثبّتة في package.json بعد (تحتاج `pnpm add` + `npx cap sync`)، لذلك
- * `Capacitor.isPluginAvailable('AdMob')` تعيد false ويُعرض «غير متوفر».
+ * `@capacitor-community/admob@8.5.1` مثبّتة ومسجَّلة في مشروعي Android (Gradle)
+ * وiOS (SPM)، والتحقق الفعلي من `Capacitor.isPluginAvailable('AdMob')` يتم في
+ * وقت التشغيل على الجهاز.
  */
 const AdMob = registerPlugin<AdMobPlugin>('AdMob');
 
