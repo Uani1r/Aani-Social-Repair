@@ -26,6 +26,7 @@ import {
   requestCurrentLocation,
   resolveAdminDivision,
   saveMyLocation,
+  saveNearbyVisibility,
   writeCachedRegion,
   type AdminDivision,
   type NearbyCoords,
@@ -34,21 +35,26 @@ import {
 } from '@/lib/nearbyLocation';
 import {
   EMPTY_REGION,
+  MANUAL_ROOT_SELECTION,
   UNSUPPORTED_MESSAGE,
   areaLabel,
   canGoUp,
   filterDivisions,
   locationFreshness,
+  manualAfterDistrict,
+  manualAfterGovernorate,
+  manualAllLabel,
+  manualAllRegion,
+  manualParentSelection,
   parentRegion,
   peopleCountLabel,
   personAreaLabel,
   phaseMessage,
-  regionForDistrict,
-  regionForGovernorate,
   regionForSubDistrict,
   regionKey,
   regionQuery,
   type DivisionLevel,
+  type ManualSelection,
   type NearbyPhase,
 } from '@/lib/nearbyLocationPolicy';
 
@@ -403,19 +409,11 @@ export default function NearbyUsersSheet({
     };
   }, [manualOpen, manualLevel, manualGovernorate, manualDistrict]);
 
+  // فتح التحديد اليدوي: المحافظات الـ19 دائماً، بصرف النظر عن الموقع الحالي.
   const openManual = useCallback(() => {
-    const current = regionRef.current;
-    // متدرج من المنطقة المحفوظة: محافظة معروفة → أقضيتها، قضاء معروف → نواحيه،
-    // ولا شيء معروف → المحافظات.
-    if (current.governorate && current.district) {
-      setManualLevel('sub_district');
-    } else if (current.governorate) {
-      setManualLevel('district');
-    } else {
-      setManualLevel('governorate');
-    }
-    setManualGovernorate(current.governorate ?? null);
-    setManualDistrict(current.governorate ? (current.district ?? null) : null);
+    setManualLevel(MANUAL_ROOT_SELECTION.level);
+    setManualGovernorate(MANUAL_ROOT_SELECTION.governorate);
+    setManualDistrict(MANUAL_ROOT_SELECTION.district);
     setManualSearch('');
     setManualError('');
     setManualOpen(true);
@@ -424,18 +422,17 @@ export default function NearbyUsersSheet({
   const closeManual = useCallback(() => setManualOpen(false), []);
 
   const manualGoUp = useCallback(() => {
+    const parent = manualParentSelection({
+      level: manualLevel,
+      governorate: manualGovernorate,
+      district: manualDistrict,
+    });
     setManualSearch('');
-    if (manualLevel === 'sub_district') {
-      setManualLevel('district');
-      setManualDistrict(null);
-      return;
-    }
-    if (manualLevel === 'district') {
-      setManualLevel('governorate');
-      setManualGovernorate(null);
-      setManualDistrict(null);
-    }
-  }, [manualLevel]);
+    setManualError('');
+    setManualLevel(parent.level);
+    setManualGovernorate(parent.governorate);
+    setManualDistrict(parent.district);
+  }, [manualLevel, manualGovernorate, manualDistrict]);
 
   const applyManualRegion = useCallback((next: NearbyRegion) => {
     applyRegion(next);
@@ -444,17 +441,25 @@ export default function NearbyUsersSheet({
   }, [applyRegion, refresh]);
 
   const handleSelectGovernorate = useCallback((governorate: AdminDivision) => {
-    setManualGovernorate(governorate);
-    setManualDistrict(null);
-    setManualLevel('district');
+    const next = manualAfterGovernorate(governorate);
+    setManualGovernorate(next.governorate);
+    setManualDistrict(next.district);
+    setManualLevel(next.level);
+    setDistricts([]);
+    setSubDistricts([]);
     setManualSearch('');
+    setManualError('');
   }, []);
 
   const handleSelectDistrict = useCallback((district: AdminDivision) => {
-    setManualDistrict(district);
-    setManualLevel('sub_district');
+    const next = manualAfterDistrict(manualGovernorate, district);
+    setManualGovernorate(next.governorate);
+    setManualDistrict(next.district);
+    setManualLevel(next.level);
+    setSubDistricts([]);
     setManualSearch('');
-  }, []);
+    setManualError('');
+  }, [manualGovernorate]);
 
   const handleSelectSubDistrict = useCallback((sub: AdminDivision) => {
     applyManualRegion(regionForSubDistrict(manualGovernorate, manualDistrict, sub));
@@ -467,18 +472,25 @@ export default function NearbyUsersSheet({
 
   // ---------- مفتاح الظهور ----------
   const handleToggleNearbyVisible = async (next: boolean) => {
-    if (togglingVisible || !supabaseConfigured || !currentProfile) return;
+    if (togglingVisible) return;
+    // بلا ملف محمّل لا يتوقف المعالج بصمت: رسالة فشل واضحة، ولا حفظ ولا تراجع.
+    if (!currentProfile) {
+      toast.error('تعذر تغيير الظهور قبل تحميل ملفك. حاول مرة أخرى.');
+      return;
+    }
+    if (!supabaseConfigured) {
+      toast.error('إعدادات الاتصال بقاعدة البيانات غير مكتملة.');
+      return;
+    }
     const previous = nearbyVisible;
     setNearbyVisible(next);
     setTogglingVisible(true);
 
-    const { error } = await supabase
-      .from('profiles')
-      .update({ is_nearby_visible: next })
-      .eq('id', currentUserId);
+    const outcome = await saveNearbyVisibility(currentUserId, next);
     setTogglingVisible(false);
 
-    if (error) {
+    // لا نجاح إلا بتأكيد الخادم: الخطأ أو الصف الغائب يُعيد المفتاح لحاله.
+    if (!outcome.ok) {
       setNearbyVisible(previous);
       toast.error(next ? 'تعذر تشغيل الظهور. حاول مرة أخرى.' : 'تعذر إيقاف الظهور. حاول مرة أخرى.');
       return;
@@ -508,6 +520,12 @@ export default function NearbyUsersSheet({
   const locating = phase === 'locating' || phase === 'idle';
   const manualTitle =
     manualLevel === 'governorate' ? 'المحافظات' : manualLevel === 'district' ? 'الأقضية' : 'النواحي';
+  const manualSelection: ManualSelection = {
+    level: manualLevel,
+    governorate: manualGovernorate,
+    district: manualDistrict,
+  };
+  const manualAllAction = manualAllLabel(manualSelection);
 
   return createPortal(
     <div className="nearby-screen" role="dialog" aria-modal="true" aria-label="الأشخاص القريبون" dir="rtl">
@@ -525,7 +543,7 @@ export default function NearbyUsersSheet({
             dir="ltr"
             className="nearby-users-switch"
             checked={nearbyVisible}
-            disabled={togglingVisible || !supabaseConfigured}
+            disabled={togglingVisible || !supabaseConfigured || !currentProfile}
             onCheckedChange={(value) => void handleToggleNearbyVisible(value)}
             aria-label="الظهور في قائمة الأشخاص القريبين"
           />
@@ -685,23 +703,13 @@ export default function NearbyUsersSheet({
           </div>
 
           <div className="nearby-sheet__body">
-            {manualLevel === 'district' && manualGovernorate ? (
+            {manualAllAction ? (
               <button
                 type="button"
                 className="nearby-sheet__all"
-                onClick={() => applyManualRegion(regionForGovernorate(manualGovernorate))}
+                onClick={() => applyManualRegion(manualAllRegion(manualSelection))}
               >
-                كل {manualGovernorate.nameAr}
-              </button>
-            ) : null}
-
-            {manualLevel === 'sub_district' && manualGovernorate && manualDistrict ? (
-              <button
-                type="button"
-                className="nearby-sheet__all"
-                onClick={() => applyManualRegion(regionForDistrict(manualGovernorate, manualDistrict))}
-              >
-                كل {manualDistrict.nameAr}
+                {manualAllAction}
               </button>
             ) : null}
 
