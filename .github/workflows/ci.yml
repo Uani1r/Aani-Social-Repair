@@ -323,10 +323,13 @@ jobs:
 
   # مشتريات Qi على قاعدة PostgreSQL مؤقتة: يُبنى مخطط مصغّر (profiles +
   # user_wallets + gift_transactions + sandbox.top_ups)، ويُطبَّق الترحيل
-  # مرتين، ثم يُشغَّل الاختبار: لا أسعار مبذورة، ولا كتابة للعميل، ولا منح
-  # قبل التأكيد الخادمي، ورفض المبلغ/المستخدم المختلف، ومنع التكرار، وإعادة
-  # المحاولة بنفس الطلب، والاسترداد الكامل ورفض الجزئي، وشراء التوثيق بلا
-  # خصم عملات وبلا شارة، وعزل Sandbox. لا Supabase حقيقي ولا شبكة.
+  # مرتين، ثم ترحيل مصادر الأرصدة 20280107000000 (يستبدل دوال Qi بحيث تضيف
+  # إلى paid_balance وحده وتعكس منه وحده)، ثم يُشغَّل الاختبار: لا أسعار
+  # مبذورة، ولا كتابة للعميل، ولا منح قبل التأكيد الخادمي، ورفض المبلغ/
+  # المستخدم المختلف، ومنع التكرار، وإعادة المحاولة بنفس الطلب، والاسترداد
+  # الكامل ورفض الجزئي، وشراء التوثيق بلا خصم عملات وبلا شارة، وعزل Sandbox،
+  # ومصادر الأرصدة: التأكيد إلى paid وحده والاسترداد لا يمسّ free/legacy ولا
+  # يجعل paid سالباً ويُسجَّل للمراجعة عند النقص. لا Supabase حقيقي ولا شبكة.
   #
   # موضوع هنا بعد أول وظيفة كي يبدأ باكراً قبل عشرات الوظائف: التشغيل يُلغى
   # عند كل دفع جديد (concurrency)، ووظيفة في آخر الملف تبقى في الطابور ولا
@@ -377,8 +380,106 @@ jobs:
       - name: Re-apply the Qi purchases migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280103000000_aani_qi_purchases.sql
 
-      - name: Assert the contract, grants, crediting rules and isolation
+      # مصادر الأرصدة: يُطبَّق بعد ترحيل Qi لأنه يستبدل دوال التأكيد
+      # والاسترداد ليخصّا paid_balance وحده، ويضيف سجل الحركات وسجل المراجعة.
+      - name: Apply the wallet balance sources migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280107000000_aani_wallet_balance_sources.sql
+
+      - name: Re-apply the wallet balance sources migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280107000000_aani_wallet_balance_sources.sql
+
+      - name: Assert the contract, grants, crediting rules, sources and isolation
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_qi_purchases.test.sql
+
+
+  # مصادر أرصدة المحفظة (free / legacy / paid) على PostgreSQL مؤقت: تُبنى
+  # بيئة الهدايا المصغّرة، ثم جداول Qi (لأن ترحيل المصادر يستبدل دالتي
+  # التأكيد والاسترداد)، ثم ترحيل الهدايا، ثم يُنشأ صف تاريخي برصيد واحد
+  # (70) قبل الترحيل الجديد، ثم يُطبَّق ترحيل المصادر، ثم يُنشأ صف بمصادر
+  # صريحة بعده، ثم يُعاد تطبيق الترحيل، ثم تُشغَّل اختبارات الترحيل والإرسال
+  # والتزامن، ثم اختبار حذف الحساب: السجل بلا مفتاح خارجي متتابع من profiles،
+  # فحذف الحساب ينجح ويحذف المحفظة والمعاملات ولا يحذف سجل الحركات ولا يسمح
+  # بتعديله. يثبت: نقل الرصيد التاريخي إلى legacy بلا تصفير ولا تصنيف
+  # free/paid بالتخمين، وعدم إعادة التصنيف عند إعادة التطبيق، والخصم بالترتيب
+  # free ثم legacy ثم paid، وسجلاً دائماً للإضافة فقط، وقيود المصادر، ورفض
+  # عدم كفاية المجموع بلا خصم. لا Supabase حقيقي ولا شبكة.
+  #
+  # لماذا يُضاف إلى CI (سبب تقني): اختبارا الهدايا (gifts_send_rls و
+  # gifts_concurrency) لم يكونا يُشغَّلان في أي وظيفة، ولا يوجد طرفية ولا قاعدة
+  # بيانات محلية هنا، فالتشغيل على PostgreSQL داخل CI هو الطريق الوحيد لتنفيذ
+  # هذين الاختبارين فعلياً بدل الاكتفاء بكتابتهما.
+  aani-wallet-sources-sql:
+    name: Wallet balance sources SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_wallet_sources_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_wallet_sources_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/gifts_test_harness.sql
+
+      # ترحيل Qi أولاً: يُنشئ جداول مشتريات Qi التي تستبدل دالتيها في ترحيل
+      # مصادر الأرصدة (وإلا لم تُنشأ الدالتان لأن جداولهما غير موجودة).
+      # لا يُشغَّل أي مسار دفع هنا، والجداول تبقى فارغة.
+      - name: Apply the Qi purchases migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280103000000_aani_qi_purchases.sql
+
+      - name: Apply the gifts migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261124181406_aani_gifts_popularity_final.sql
+
+      - name: Seed a historical wallet before the sources migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_wallet_balance_sources_historical.sql
+
+      - name: Apply the wallet balance sources migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280107000000_aani_wallet_balance_sources.sql
+
+      - name: Seed a wallet created after the sources migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_wallet_balance_sources_post_migration.sql
+
+      - name: Re-apply the wallet balance sources migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280107000000_aani_wallet_balance_sources.sql
+
+      - name: Assert migration safety, the ledger and the reviews
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_wallet_balance_sources.test.sql
+
+      - name: Assert the deduction order, the ledger and the constraints
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/gifts_send_rls.test.sql
+
+      - name: Account deletion keeps the wallet ledger
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_wallet_ledger_account_deletion.test.sql
+
+      - name: Two concurrent sends with the same idempotency key
+        run: bash artifacts/aani-social/supabase/tests/gifts_concurrency.sh
 
 
   # Applies the messages reply-compat migration to a throwaway PostgreSQL and

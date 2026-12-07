@@ -8,6 +8,9 @@
 --   * شراء التوثيق لا يخصم عملات ولا يمنح شارة التوثيق (profiles.is_verified).
 --   * Sandbox والهدايا والمحفظة القائمة: القراءة/الإضافة فقط عند التأكيد،
 --     ولا مساس بجداول Sandbox أو الهدايا.
+--   * مصادر الأرصدة (بعد 20280107000000): التأكيد يضيف إلى paid_balance وحده،
+--     والاسترداد يعكس من paid فقط ولا يمسّ free/legacy ولا يجعل paid سالباً،
+--     وعند نقص المدفوع يتوقف ويُسجَّل للمراجعة الإدارية بلا عكس جزئي.
 
 begin;
 
@@ -467,6 +470,131 @@ begin
   if (select count(*) from public.aani_qi_refunds) <> 2
      or (select count(distinct order_id) from public.aani_qi_refunds) <> 2 then
     raise exception 'صف استرداد واحد فقط لكل طلب مردود';
+  end if;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
+-- 11) مصادر الأرصدة: التأكيد يضيف إلى paid وحده، والاسترداد لا يمسّ
+--     free/legacy ولا يجعل paid سالباً، والنقص يُسجَّل للمراجعة
+--     (بعد تطبيق 20280107000000_aani_wallet_balance_sources.sql)
+-- ---------------------------------------------------------------------
+insert into public.profiles (id, is_verified) values
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', false);
+
+insert into public.user_wallets (user_id, free_balance, legacy_balance, paid_balance, balance)
+values ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 300, 200, 0, 500);
+
+set local role authenticated;
+select set_config('aani.test_uid', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', true);
+select public.aani_qi_create_purchase_order(
+  'coin_pack', 'q1', '10000000-0000-4000-8000-000000000006'
+);
+reset role;
+
+do $$
+declare
+  v_order uuid := (select id from public.aani_qi_purchase_orders where idempotency_key = '10000000-0000-4000-8000-000000000006');
+  v_wallet public.user_wallets%rowtype;
+  v_result jsonb;
+begin
+  v_result := public.aani_qi_confirm_payment(
+    v_order, 'qi-ref-4', 25000, 'evt-sources-credit-1', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+  );
+  if (v_result ->> 'credited')::boolean is not true then
+    raise exception 'التأكيد يجب أن يضيف العملات: %', v_result;
+  end if;
+
+  select * into v_wallet from public.user_wallets where user_id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  if v_wallet.paid_balance <> 500 then
+    raise exception 'التأكيد يضيف إلى paid فقط (paid=%)', v_wallet.paid_balance;
+  end if;
+  if v_wallet.free_balance <> 300 or v_wallet.legacy_balance <> 200 then
+    raise exception 'التأكيد يجب ألّا يمسّ free/legacy (free %, legacy %)',
+      v_wallet.free_balance, v_wallet.legacy_balance;
+  end if;
+  if v_wallet.balance <> 1000
+     or v_wallet.balance <> v_wallet.free_balance + v_wallet.legacy_balance + v_wallet.paid_balance then
+    raise exception 'الإجمالي بعد التأكيد لا يطابق المصادر (balance=%)', v_wallet.balance;
+  end if;
+
+  if (select count(*) from public.aani_wallet_ledger
+      where reference = v_order and movement_type = 'qi_credit' and source = 'paid_balance'
+        and amount = 500 and balance_after = 1000) <> 1 then
+    raise exception 'سجل التأكيد يجب أن يكون صفاً واحداً على paid_balance = 500';
+  end if;
+  if exists (select 1 from public.aani_wallet_ledger
+             where reference = v_order and movement_type = 'qi_credit'
+               and source in ('free_balance', 'legacy_balance')) then
+    raise exception 'سجل التأكيد يجب ألّا يمسّ free/legacy';
+  end if;
+end;
+$$;
+
+do $$
+declare
+  v_order uuid := (select id from public.aani_qi_purchase_orders where idempotency_key = '10000000-0000-4000-8000-000000000006');
+  v_wallet public.user_wallets%rowtype;
+  v_result jsonb;
+  v_again jsonb;
+begin
+  -- استهلاك جزء من المدفوع (كما يفعل إرسال الهدايا) قبل الاسترداد.
+  update public.user_wallets
+  set paid_balance = 100, balance = 600
+  where user_id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+  v_result := public.aani_qi_refund_payment(v_order, 'evt-sources-refund-1', 'qi-refund-sources-1', 25000);
+  if (v_result ->> 'status') <> 'refunded' then
+    raise exception 'حالة الطلب بعد الاسترداد غير صحيحة: %', v_result;
+  end if;
+  if (v_result ->> 'coins_reversed')::integer <> 0 then
+    raise exception 'لا عكس جزئي عند نقص المدفوع: %', v_result;
+  end if;
+  if (v_result ->> 'coins_shortfall')::integer <> 400 then
+    raise exception 'النقص = ما تبقّى من عملات الطلب غير المدفوع (400): %', v_result;
+  end if;
+  if (v_result ->> 'review_required')::boolean is not true then
+    raise exception 'الاسترداد المتعذر يجب أن يُسجَّل للمراجعة: %', v_result;
+  end if;
+
+  select * into v_wallet from public.user_wallets where user_id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  if v_wallet.free_balance <> 300 or v_wallet.legacy_balance <> 200 then
+    raise exception 'الاسترداد يجب ألّا يمسّ free/legacy (free %, legacy %)',
+      v_wallet.free_balance, v_wallet.legacy_balance;
+  end if;
+  if v_wallet.paid_balance <> 100 or v_wallet.balance <> 600 then
+    raise exception 'الاسترداد يجب ألّا يخصم من paid عند النقص (paid %, balance %)',
+      v_wallet.paid_balance, v_wallet.balance;
+  end if;
+
+  if (select count(*) from public.aani_qi_refunds where order_id = v_order
+        and coins_reversed = 0 and coins_shortfall = 400) <> 1 then
+    raise exception 'صف استرداد واحد فقط بنقص 400';
+  end if;
+  if (select count(*) from public.aani_wallet_balance_reviews
+      where user_id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+        and reason = 'refund_shortfall' and required_amount = 500) <> 1 then
+    raise exception 'مراجعة إدارية واحدة فقط للنقص';
+  end if;
+  if (select count(*) from public.aani_wallet_ledger
+      where reference = v_order and movement_type = 'admin_review'
+        and source = 'paid_balance' and amount = 0) <> 1 then
+    raise exception 'حركة مراجعة واحدة فقط في السجل';
+  end if;
+
+  -- الحدث نفسه/الطلب المسترد لا يُسجَّل مرتين ولا يكرر المراجعة.
+  v_again := public.aani_qi_refund_payment(v_order, 'evt-sources-refund-2', 'qi-refund-sources-2', 25000);
+  if (v_again ->> 'duplicate')::boolean is not true then
+    raise exception 'إعادة الاسترداد يجب أن تكون duplicate: %', v_again;
+  end if;
+  if (select count(*) from public.aani_wallet_balance_reviews
+      where user_id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+        and reason = 'refund_shortfall') <> 1 then
+    raise exception 'إعادة الاسترداد يجب ألّا تكرر المراجعة';
+  end if;
+  if (select count(*) from public.aani_wallet_ledger
+      where reference = v_order and movement_type = 'admin_review') <> 1 then
+    raise exception 'إعادة الاسترداد يجب ألّا تكرر حركة المراجعة';
   end if;
 end;
 $$;
