@@ -74,6 +74,7 @@ function env(overrides: Record<string, string | undefined> = {}) {
     AD_REWARD_ITEM: AD_REWARD_ITEM,
     AD_REWARD_SESSION_SECRET: SECRET,
     SUPABASE_URL: "https://db.test",
+    SUPABASE_ANON_KEY: "anon-test-key",
     SUPABASE_SERVICE_ROLE_KEY: "service-role-test",
     ...overrides,
   };

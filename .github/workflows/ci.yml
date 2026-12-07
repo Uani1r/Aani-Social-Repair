@@ -535,6 +535,11 @@ jobs:
       - name: Apply the gifts migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261124181406_aani_gifts_popularity_final.sql
 
+      # ترحيل Qi يُنشئ جداول مشتريات Qi التي تستبدل دالتيها في ترحيل
+      # مصادر الأرصدة (وإلا فشل إنشاء الدالتين لأن جداولهما غير موجودة).
+      - name: Apply the Qi purchases migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280103000000_aani_qi_purchases.sql
+
       - name: Apply the wallet balance sources migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280107000000_aani_wallet_balance_sources.sql
 
