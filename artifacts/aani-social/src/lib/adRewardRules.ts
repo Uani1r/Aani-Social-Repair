@@ -1,0 +1,112 @@
+/**
+ * قواعد مكافأة الإعلان — وحدة نقية بلا شبكة وبلا قاعدة (قابلة للاختبار).
+ *
+ * المبدأ: لا نجاح من callback العميل. النجاح يُعرض فقط بعد أن يقرأ العميل
+ * صف مطالبة مؤكَّداً من الخادم (RLS لصاحبه) بقيمة 5 بالضبط. أي شيء آخر
+ * (غياب الصف، قيمة مختلفة، خطأ قراءة) ليس نجاحاً ولا يُضاف رصيد محلياً.
+ */
+
+/** المكافأة الثابتة: 5 عملات مجانية إلى free_balance فقط. */
+export const AD_REWARD_AMOUNT = 5;
+
+export const AD_REWARD_MESSAGES = {
+  disabled: "خدمة الربح المجاني غير متاحة حالياً.",
+  unavailable: "خدمة الإعلان غير متوفرة الآن. حاول لاحقاً.",
+  failed: "تعذّر تحميل الإعلان. لم تُضف أي عملات.",
+  dismissed: "لم يكتمل الإعلان. لم تُضف أي عملات.",
+  pending: "لم يصل تأكيد الخادم بعد. لا تُضاف عملات قبل التأكيد.",
+  unauthenticated: "يجب تسجيل الدخول للمشاركة.",
+} as const;
+
+export type AdRewardOutcome =
+  | { kind: "success"; reward: number }
+  | { kind: "pending" }
+  | { kind: "unavailable" }
+  | { kind: "disabled" }
+  | { kind: "failed" }
+  | { kind: "dismissed" }
+  | { kind: "unauthenticated" };
+
+export type AdRewardMessage = {
+  message: string;
+  tone: "success" | "info" | "error";
+};
+
+/** نص الرسالة ونبرتها من نتيجة المسار — لا نص نجاح بلا تأكيد خادم. */
+export function describeAdRewardOutcome(outcome: AdRewardOutcome): AdRewardMessage {
+  switch (outcome.kind) {
+    case "success":
+      return {
+        message: `حصلت على ${outcome.reward} عملات مجانية بعد تأكيد الخادم.`,
+        tone: "success",
+      };
+    case "pending":
+      return { message: AD_REWARD_MESSAGES.pending, tone: "info" };
+    case "unavailable":
+      return { message: AD_REWARD_MESSAGES.unavailable, tone: "info" };
+    case "disabled":
+      return { message: AD_REWARD_MESSAGES.disabled, tone: "info" };
+    case "unauthenticated":
+      return { message: AD_REWARD_MESSAGES.unauthenticated, tone: "error" };
+    case "dismissed":
+      return { message: AD_REWARD_MESSAGES.dismissed, tone: "info" };
+    default:
+      return { message: AD_REWARD_MESSAGES.failed, tone: "error" };
+  }
+}
+
+/** جلسة إعلان كما يعيدها الخادم: تُقبل فقط بحقولها الكاملة. */
+export type AdRewardSession = {
+  sessionId: string;
+  adUnitId: string;
+  customData: string;
+  rewardAmount: number;
+};
+
+/**
+ * يقرأ ردّ دالة الجلسة. أي حقل ناقص أو قيمة مكافأة غير 5 → null
+ * (لا يُعاد استخدام جسم ناقص لتشغيل إعلان).
+ */
+export function parseAdRewardSession(payload: unknown): AdRewardSession | null {
+  if (!payload || typeof payload !== "object") return null;
+  const record = payload as Record<string, unknown>;
+  if (record.ok !== true) return null;
+  const sessionId = typeof record.session_id === "string" ? record.session_id : "";
+  const adUnitId = typeof record.ad_unit_id === "string" ? record.ad_unit_id : "";
+  const customData = typeof record.custom_data === "string" ? record.custom_data : "";
+  const rewardAmount = record.reward_amount;
+  if (!sessionId || !adUnitId || !customData) return null;
+  if (rewardAmount !== AD_REWARD_AMOUNT) return null;
+  return { sessionId, adUnitId, customData, rewardAmount };
+}
+
+/** قراءة صف المطالبة: ناجحة فقط بحالة granted وبقيمة 5 بالضبط. */
+export function interpretAdRewardClaim(row: unknown): AdRewardOutcome {
+  if (!row || typeof row !== "object") return { kind: "pending" };
+  const record = row as Record<string, unknown>;
+  if (record.status !== "granted") return { kind: "pending" };
+  if (record.reward_amount !== AD_REWARD_AMOUNT) return { kind: "pending" };
+  return { kind: "success", reward: AD_REWARD_AMOUNT };
+}
+
+export type AdRewardClaimReader = () => Promise<AdRewardOutcome>;
+
+/**
+ * انتظار تأكيد الخادم بعد إغلاق الإعلان: قراءة متكررة بمهلة محدودة.
+ * الإعلان المغلق ليس دليلاً؛ إن لم يصل صف مؤكَّد فالنتيجة pending بلا منح.
+ */
+export async function waitForConfirmedReward(input: {
+  read: AdRewardClaimReader;
+  wait: (ms: number) => Promise<void>;
+  attempts: number;
+  intervalMs: number;
+}): Promise<AdRewardOutcome> {
+  for (let attempt = 0; attempt < input.attempts; attempt += 1) {
+    const outcome = await input.read();
+    if (outcome.kind === "success") return outcome;
+    if (attempt < input.attempts - 1) {
+      await input.wait(input.intervalMs);
+    }
+  }
+  return { kind: "pending" };
+}

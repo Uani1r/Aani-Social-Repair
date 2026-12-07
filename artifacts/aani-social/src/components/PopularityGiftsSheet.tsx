@@ -27,6 +27,8 @@ import {
   type SendAttempt,
   type SendGiftResult,
 } from '@/lib/gifts';
+import { describeAdRewardOutcome } from '@/lib/adRewardRules';
+import { earnAdReward } from '@/lib/adRewards';
 import { toast } from 'sonner';
 
 type PopularityGiftsSheetProps = {
@@ -86,6 +88,8 @@ export default function PopularityGiftsSheet({
   // العملية المعلّقة (إن وُجدة) تقفل اختيار الهدية وتحمل مفتاح عملية الإرسال.
   const [attempt, setAttempt] = useState<SendAttempt | null>(null);
   const sending = attempt?.status === 'sending';
+  // مشاهدة إعلان المكافأة جارية: لا نقرتان متزامنتان ولا نجاح محلي.
+  const [earning, setEarning] = useState(false);
 
   // عملية شحن الرصيد معطلة إلى حين تكامل مزود دفع فعّال من جهة الخادم.
   // لا يُسمح بإدخال مبلغ أو مرجع دفع أو مزود من واجهة المستخدم؛ لا يُضاف أي رصيد.
@@ -249,13 +253,29 @@ export default function PopularityGiftsSheet({
     toast.info('خدمة شحن الرصيد غير متاحة حالياً.');
   };
 
-  const onEarnFree = () => {
-    // لا يوجد مزود إعلانات مكافأة متكامل في المشروع: لا تُمنح عملات وهمية
-    // ولا يُ Claim أن مشاهدة إعلان تعمل. قبل تفعيل هذه الميزة، يجب:
-    //   1. اختيار مزود إعلانات مكافأة (مثلاً AdMob rewarded ads).
-    //   2. إضافة مسار خادم آمن يتحقق من اكتمال مشاهدة الإعلان ويمنع التكرار/التزوير.
-    //   3. إضافة دالة RPC تمنح العملات فقط بعد التحقق من جهة الخادم.
-    toast.info('خدمة الربح المجاني غير متاحة حالياً.');
+  const onEarnFree = async () => {
+    // لا منح من callback العميل: المسار يطلب جلسة موقّعة، يشغّل إعلان مكافأة
+    // أصلياً، ثم يعرض النتيجة بعد قراءة تأكيد الخادم (aani_ad_reward_claims)
+    // فقط. بلا تكامل AdMob مثبّت أو بلا تفعيل، تُعرض رسالة «غير متوفر».
+    if (earning || sending) return;
+    setEarning(true);
+    try {
+      const outcome = await earnAdReward({ userId: currentUserId });
+      const view = describeAdRewardOutcome(outcome);
+      if (view.tone === 'success') {
+        await refresh();
+        toast.success(view.message);
+      } else if (view.tone === 'error') {
+        toast.error(view.message);
+      } else {
+        toast.info(view.message);
+      }
+    } catch (error) {
+      console.error('[popularity sheet] تعذر مسار الربح المجاني:', error);
+      toast.info('خدمة الربح المجاني غير متاحة حالياً.');
+    } finally {
+      setEarning(false);
+    }
   };
 
   const handleSend = async () => {
@@ -497,7 +517,7 @@ export default function PopularityGiftsSheet({
             {/* زر الربح المجاني على اليسار */}
             <button
               type="button"
-              disabled={sending}
+              disabled={sending || earning}
               onClick={onEarnFree}
               className="flex items-center gap-2 rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] px-3 py-2 text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
             >

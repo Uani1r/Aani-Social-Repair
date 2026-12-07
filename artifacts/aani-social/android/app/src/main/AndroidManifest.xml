@@ -30,6 +30,12 @@
 
         </activity>
 
+        <!-- AdMob (مكافأة إعلان): المعرّف من strings.xml وهو اختباري موثق،
+             ولا يُستخدم معرّف إنتاجي هنا. الإعلان غير مفعّل: المفتاح VITE_* مغلق. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="@string/admob_app_id" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

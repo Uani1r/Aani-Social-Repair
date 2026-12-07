@@ -482,6 +482,96 @@ jobs:
         run: bash artifacts/aani-social/supabase/tests/gifts_concurrency.sh
 
 
+  # مكافأة إعلان المكافأة على PostgreSQL مؤقت: بيئة الهدايا + ترحيل مصادر
+  # الأرصدة + تعطيل الحساب، ثم ترحيل مكافأة الإعلان مرتين، ثم الاختبار:
+  # منح 5 إلى free فقط، ورفض التكرار وإعادة الاستخدام والوحدة/القيمة/العنصر
+  # والجلسة المنتهية والحساب الموقوف، وتراجع كامل عند فشل السجل، وبلا كتابة
+  # للعميل. لا Supabase حقيقي ولا شبكة.
+  #
+  # لماذا يُضاف إلى CI (سبب تقني): لا توجد طرفية ولا قاعدة محلية هنا،
+  # فالتشغيل على PostgreSQL داخل CI هو الطريق الوحيد لتنفيذ هذا الاختبار.
+  aani-ad-rewards-sql:
+    name: Ad reward SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_ad_rewards_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_ad_rewards_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/gifts_test_harness.sql
+
+      - name: Apply the wallet balance sources migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280107000000_aani_wallet_balance_sources.sql
+
+      - name: Add the suspension check for the test
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_ad_rewards_schema.sql
+
+      - name: Apply the ad reward migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280108000000_aani_ad_rewards.sql
+
+      - name: Re-apply the ad reward migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280108000000_aani_ad_rewards.sql
+
+      - name: Assert the reward path, replay and rollback rules
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_ad_rewards.test.sql
+
+  # مكافأة إعلان المكافأة على Deno: التحقق من توقيع SSV (DER → raw،
+  # ECDSA P-256 SHA-256)، والزمن، والوحدة، والقيمة، وربط الجلسة بـHMAC،
+  # ومنع التكرار والتزوير. بلا شبكة ولا أسرار (مفاتيح اختبارية تُولَّد في
+  # الاختبار نفسه) وبلا قاعدة بيانات.
+  aani-ad-rewards-edge:
+    name: Ad reward Edge Functions (Deno)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Deno check
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno check _shared/adRewards.ts ad-reward-ssv/index.ts ad-reward-session/index.ts
+
+      - name: Deno tests (SSV, replay, HMAC binding, client session)
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno test --allow-read tests/ad-rewards-ssv.test.ts
+
+
   # Applies the messages reply-compat migration to a throwaway PostgreSQL and
   # runs the reply compatibility SQL test against it. The harness builds only
   # the part of the schema the migration and the test touch, so this proves the
