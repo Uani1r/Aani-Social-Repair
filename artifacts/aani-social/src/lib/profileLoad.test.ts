@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { applyLoadedVerification, mergeLoadedProfile } from './profileLoad';
+import { applyLoadedVerification, mergeLoadedProfile, shouldPreserveLoadedProfile } from './profileLoad';
 
 // اختبار رجعي: الشارة المقروءة من `fetchProfileVerification` تُضاف إلى صف الملف
 // (`profileRow`)، ويجب أن تصل إلى حالة الملف بعد الدمج مع الحقول الشرطية
@@ -135,4 +135,85 @@ test('صفحة الملف تقرأ التوثيق منفصلاً وتطبّقه 
   const publicColumns = /export const PUBLIC_PROFILE_COLUMNS = \[([\s\S]*?)\]\.join/.exec(fields)?.[1] ?? '';
   assert.ok(publicColumns.length > 0, 'قائمة الأعمدة العامة موجودة');
   assert.doesNotMatch(publicColumns, /is_verified/);
+});
+
+
+// السبب الجذري لعودة مفتاح الظهور إلى «مطفأ» عند العودة إلى التطبيق:
+// `onAuthStateChange` كان يُفرّغ الملف عند كل حدث، ومنها TOKEN_REFRESHED،
+// وبما أن تأثير إعادة التحميل يعتمد على حقول المستخدم وحدها لم يكن الملف
+// يُعاد جلبه، فيبقى null ويظهر المفتاح مطفأً ومعطّلاً بلا طلب المستخدم.
+// الملف المحمّل لنفس المستخدم يبقى عند التجديد؛ ولا يُفرَّغ إلا بخروج أو
+// تبديل حساب، والملف المفقود يُعاد جلبه من المصدر.
+
+test('ملف محمّل لنفس المستخدم يبقى عند تجديد الرمز أو العودة إلى التطبيق', () => {
+  assert.equal(
+    shouldPreserveLoadedProfile({
+      event: 'TOKEN_REFRESHED',
+      previousUserId: 'u1',
+      nextUserId: 'u1',
+      profileLoaded: true,
+    }),
+    true,
+    'تجديد الرمز لا يُفرّغ الملف',
+  );
+  assert.equal(
+    shouldPreserveLoadedProfile({
+      event: 'SIGNED_IN',
+      previousUserId: 'u1',
+      nextUserId: 'u1',
+      profileLoaded: true,
+    }),
+    true,
+    'دخول جديد لنفس الحساب لا يُفرّغ الملف',
+  );
+  assert.equal(
+    shouldPreserveLoadedProfile({
+      event: 'USER_UPDATED',
+      previousUserId: 'u1',
+      nextUserId: 'u1',
+      profileLoaded: true,
+    }),
+    true,
+  );
+
+  // لا ملف محمّل: لا شيء يُحفظ، ويُعاد الجلب من المصدر.
+  assert.equal(
+    shouldPreserveLoadedProfile({
+      event: 'TOKEN_REFRESHED',
+      previousUserId: 'u1',
+      nextUserId: 'u1',
+      profileLoaded: false,
+    }),
+    false,
+  );
+  // خروج أو تبديل حساب: يُفرَّغ.
+  assert.equal(
+    shouldPreserveLoadedProfile({
+      event: 'SIGNED_OUT',
+      previousUserId: 'u1',
+      nextUserId: null,
+      profileLoaded: true,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldPreserveLoadedProfile({
+      event: 'SIGNED_IN',
+      previousUserId: 'u1',
+      nextUserId: 'u2',
+      profileLoaded: true,
+    }),
+    false,
+  );
+});
+
+test('الخطاف لا يُفرّغ الملف عند كل حدث، ويعيد جلبه إن كان مفقوداً', () => {
+  const source = readFileSync(new URL('../hooks/useAppSession.ts', import.meta.url), 'utf8');
+
+  assert.match(source, /shouldPreserveLoadedProfile\(\{/);
+  assert.match(source, /profileLoaded: profileRef\.current !== null/);
+  assert.match(source, /const preserveProfile = shouldPreserveLoadedProfile/);
+  assert.match(source, /if \(!preserveProfile\) \{\s*setProfile\(null\);/);
+  assert.match(source, /setProfileReloadToken\(token => token \+ 1\)/);
+  assert.match(source, /profileReloadToken/);
 });

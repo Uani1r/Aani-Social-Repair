@@ -17,28 +17,33 @@ import {
   EMPTY_REGION,
   LOCATION_FRESH_MS,
   LOCATION_MAX_ACCURACY_M,
-  MANUAL_ROOT_SELECTION,
+  LOCATION_PICKER_ROOT,
   UNSUPPORTED_MESSAGE,
   areaLabel,
   canGoUp,
   filterDivisions,
+  generalRegion,
+  governorateOnlyRegion,
   locationFreshness,
-  manualAfterDistrict,
-  manualAfterGovernorate,
-  manualAllLabel,
-  manualAllRegion,
-  manualParentSelection,
   normalizeArabic,
   parentRegion,
   peopleCountLabel,
   personAreaLabel,
   phaseMessage,
+  pickerAfterGovernorate,
+  pickerAllLabel,
+  pickerAllRegion,
+  pickerParentView,
+  pickerTitle,
+  pickerViewForRegion,
   regionForDistrict,
   regionForGovernorate,
   regionForSubDistrict,
   regionKey,
   regionLevel,
   regionQuery,
+  resetGeneralRegion,
+  resolveNearbyVisible,
   shouldAutoLocate,
   toArabicDigits,
 } from './nearbyLocationPolicy';
@@ -135,7 +140,7 @@ test('رفض الإذن: رسالة عربية واضحة، بلا حفظ وبل
   if (outcome.status !== 'located') assert.equal(outcome.message, LOCATION_DENIED_MESSAGE);
   assert.equal(saved, 0);
   assert.equal(phaseMessage('denied', LOCATION_DENIED_MESSAGE), LOCATION_DENIED_MESSAGE);
-  assert.equal(SHEET_SOURCE.includes('تحديد يدوياً'), true, 'بديل يدوي متاح بعد الرفض');
+  assert.equal(SHEET_SOURCE.includes('openPicker'), true, 'واجهة اختيار الموقع متاحة بعد الرفض');
 });
 
 // ——— 4) فشل GPS وانتهاء المهلة ———
@@ -335,12 +340,17 @@ test('البحث العربي في المستوى الحالي والاختيا�
   assert.deepEqual(filterDivisions(items, 'بغدا').map((i) => i.nameAr), ['بغداد']);
   assert.deepEqual(filterDivisions(items, 'basra').map((i) => i.nameAr), ['البصرة']);
 
-  // النافذة تعرض مستوى واحداً في المرة، والبحث في المستوى الحالي فقط.
-  assert.equal(SHEET_SOURCE.includes('التقسيم الإداري للعراق'), true);
-  assert.equal(SHEET_SOURCE.includes('manualLevel'), true);
-  assert.equal(SHEET_SOURCE.includes('filterDivisions(governorates, manualSearch)'), true);
-  assert.equal(SHEET_SOURCE.includes('filterDivisions(districts, manualSearch)'), true);
-  assert.equal(SHEET_SOURCE.includes('filterDivisions(subDistricts, manualSearch)'), true);
+  // الواجهة تعرض مستوى واحداً في المرة، والبحث في المستوى الحالي فقط.
+  assert.equal(SHEET_SOURCE.includes('اختيار الموقع'), true);
+  assert.equal(SHEET_SOURCE.includes('pickerView.mode'), true);
+  assert.equal(SHEET_SOURCE.includes('filterDivisions(governorates, pickerSearch)'), true);
+  assert.equal(SHEET_SOURCE.includes('filterDivisions(districts, pickerSearch)'), true);
+  // لا اختيار نواحٍ أو مناطق فرعية في الواجهة.
+  assert.equal(SHEET_SOURCE.includes('subDistricts'), false);
+  assert.equal(SHEET_SOURCE.includes('fetchSubDistricts'), false);
+  // لا زر «تحديد يدوياً» القديم ولا مساره.
+  assert.equal(SHEET_SOURCE.includes('تحديد يدوياً'), false);
+  assert.equal(SHEET_SOURCE.includes('openManual'), false);
 });
 
 // ——— 13) الرجوع من الناحية إلى القضاء ومن القضاء إلى المحافظة ———
@@ -358,78 +368,178 @@ test('الرجوع مستوى واحداً: ناحية → قضاء → محاف
   assert.deepEqual(parentRegion(gov), EMPTY_REGION);
   assert.equal(canGoUp(EMPTY_REGION), false);
 
-  // الشريط يستخدم parentRegion، والنافذة ترجع بمستوى واحد.
+  // الشريط يستخدم parentRegion، والواجهة ترجع من الأقضية إلى المحافظات.
   assert.equal(SHEET_SOURCE.includes('parentRegion(regionRef.current)'), true);
-  assert.equal(SHEET_SOURCE.includes('manualParentSelection('), true);
-  assert.match(SHEET_SOURCE, /setManualLevel\(next\.level\)/);
+  assert.equal(SHEET_SOURCE.includes('pickerParentView()'), true);
+  assert.equal(SHEET_SOURCE.includes('manualParentSelection('), false);
 });
 
-// ——— 13ب) فتح التحديد اليدوي: المحافظات الـ19 دائماً ———
+// ——— 13ب) فتح واجهة اختيار الموقع ———
 
-test('فتح التحديد اليدوي: المحافظات الـ19 دائماً بصرف النظر عن الموقع', () => {
-  // الجذر ثابت: مستوى المحافظات بلا محافظة أو قضاء محددين.
-  assert.deepEqual(MANUAL_ROOT_SELECTION, {
-    level: 'governorate',
-    governorate: null,
-    district: null,
-  });
-  assert.equal(MANUAL_ROOT_SELECTION.level, 'governorate');
+test('فتح الواجهة: أقضية المحافظة الحالية أو المحافظات الـ19', () => {
+  // بلا محافظة معروفة: المحافظات الـ19.
+  assert.deepEqual(LOCATION_PICKER_ROOT, { mode: 'governorate', governorate: null });
+  assert.deepEqual(pickerViewForRegion(EMPTY_REGION), LOCATION_PICKER_ROOT);
+  assert.deepEqual(pickerViewForRegion(null), LOCATION_PICKER_ROOT);
+  assert.equal(pickerTitle(LOCATION_PICKER_ROOT), 'المحافظات');
 
+  // محافظة معروفة: أقضيتها وحدها.
+  const view = pickerViewForRegion(regionForGovernorate(govBaghdad));
+  assert.deepEqual(view, { mode: 'district', governorate: govBaghdad });
+  assert.equal(pickerTitle(view), 'الأقضية');
+
+  // الضغط على اسم الموقع (بجانب «الظهور») يفتح الواجهة.
+  assert.match(SHEET_SOURCE, /className="nearby-area"[\s\S]*?onClick=\{openPicker\}/);
   const openBlock = SHEET_SOURCE.slice(
-    SHEET_SOURCE.indexOf('const openManual = useCallback('),
-    SHEET_SOURCE.indexOf('const closeManual = useCallback('),
+    SHEET_SOURCE.indexOf('const openPicker = useCallback('),
+    SHEET_SOURCE.indexOf('const closePicker = useCallback('),
   );
-  assert.ok(openBlock.length > 0, 'دالة فتح التحديد اليدوي غير موجودة');
-  // لا اعتماد على المنطقة الحالية: تُفتح المحافظات دائماً.
-  assert.equal(openBlock.includes('regionRef'), false, 'الفتح يجب ألا يعتمد على الموقع الحالي');
-  assert.equal(openBlock.includes('MANUAL_ROOT_SELECTION'), true);
-  assert.equal(openBlock.includes('setManualOpen(true)'), true);
-  // القائمة المعروضة في المستوى الأول هي المحافظات الـ19 (بلا فلترة مبدئية).
-  assert.equal(SHEET_SOURCE.includes("manualLevel === 'governorate' ? 'المحافظات'"), true);
-  assert.equal(SHEET_SOURCE.includes('filterDivisions(governorates, manualSearch)'), true);
+  assert.ok(openBlock.length > 0, 'دالة فتح الواجهة غير موجودة');
+  assert.equal(openBlock.includes('pickerViewForRegion(regionRef.current)'), true);
+  assert.equal(openBlock.includes('setPickerOpen(true)'), true);
+  // لا زر «تحديد يدوياً» ولا مسار اختيار نواحٍ.
+  assert.equal(SHEET_SOURCE.includes('تحديد يدوياً'), false);
+  assert.equal(SHEET_SOURCE.includes('manual'), false);
 });
 
-// ——— 14) اختيار المحافظة والقضاء كاملين ———
+// ——— 14) اختيار المحافظة كاملة واختيار القضاء ———
 
-test('«اختيار المحافظة كاملة» و«اختيار القضاء كاملاً» يطبقان المستوى الصحيح', () => {
-  const governorateSelection = manualAfterGovernorate(govBaghdad);
-  assert.equal(governorateSelection.level, 'district');
-  assert.equal(governorateSelection.governorate, govBaghdad);
-  assert.equal(governorateSelection.district, null);
-  assert.equal(manualAllLabel(governorateSelection), 'اختيار محافظة بغداد كاملة');
-  assert.deepEqual(manualAllRegion(governorateSelection), regionForGovernorate(govBaghdad));
+test('اختيار محافظة: أقضيتها فقط، و«كل المحافظة» يعتمد المحافظة كاملة', () => {
+  // اختيار محافظة يعرض أقضيتها وحدها، بلا قضاء أو ناحية.
+  const view = pickerAfterGovernorate(govBaghdad);
+  assert.deepEqual(view, { mode: 'district', governorate: govBaghdad });
+  assert.equal(pickerTitle(view), 'الأقضية');
+  // البحث في الأقضية من قائمة الأقضية وحدها.
+  assert.equal(SHEET_SOURCE.includes('handleSelectGovernorate(item)'), true);
+  const selectBlock = SHEET_SOURCE.slice(
+    SHEET_SOURCE.indexOf('const handleSelectGovernorate = useCallback('),
+    SHEET_SOURCE.indexOf('const handleSelectDistrict = useCallback('),
+  );
+  assert.equal(selectBlock.includes('pickerAfterGovernorate(governorate)'), true);
+  assert.equal(selectBlock.includes('setDistricts([]);'), true);
+  // الجلب: أقضية المحافظة المختارة وحدها.
+  assert.match(SHEET_SOURCE, /fetchDistricts\(pickerView\.governorate\.id\)/);
 
-  const districtSelection = manualAfterDistrict(govBaghdad, distMansour);
-  assert.equal(districtSelection.level, 'sub_district');
-  assert.equal(districtSelection.district, distMansour);
-  assert.equal(manualAllLabel(districtSelection), 'اختيار القضاء كاملاً');
-  assert.deepEqual(manualAllRegion(districtSelection), regionForDistrict(govBaghdad, distMansour));
+  // «كل المحافظة»: المحافظة وحدها موقعاً عاماً.
+  assert.equal(pickerAllLabel(view), 'كل بغداد');
+  assert.deepEqual(pickerAllRegion(view), regionForGovernorate(govBaghdad));
+  assert.deepEqual(generalRegion(govBaghdad), regionForGovernorate(govBaghdad));
+  assert.deepEqual(generalRegion(null), EMPTY_REGION);
+  // المحافظة تعني جميع مناطقها: أي قضاء محفوظ لا يُبقي الموقع العام أضيق.
+  assert.deepEqual(
+    governorateOnlyRegion(regionForDistrict(govBaghdad, distMansour)),
+    regionForGovernorate(govBaghdad),
+  );
+  assert.equal(SHEET_SOURCE.includes('handleAllGovernorate'), true);
 
-  // المستوى الأول بلا زر اختيار كامل (لا محافظة محددة بعد).
-  assert.equal(manualAllLabel(MANUAL_ROOT_SELECTION), '');
-  assert.deepEqual(manualAllRegion(MANUAL_ROOT_SELECTION), EMPTY_REGION);
+  // المستوى الأول بلا زر «كل المحافظة» (لا محافظة محددة بعد).
+  assert.equal(pickerAllLabel(LOCATION_PICKER_ROOT), '');
+  assert.deepEqual(pickerAllRegion(LOCATION_PICKER_ROOT), EMPTY_REGION);
+});
 
-  // الرجوع: ناحية → قضاء → محافظة → المحافظات.
-  assert.deepEqual(manualParentSelection(districtSelection), {
-    level: 'district',
-    governorate: govBaghdad,
-    district: null,
+test('اختيار قضاء: يُعتمد ويُغلق الاختيار، والرجوع إلى المحافظات متاح', () => {
+  const region = regionForDistrict(govBaghdad, distKarkh);
+  assert.equal(regionLevel(region), 'district');
+  assert.deepEqual(region, { governorate: govBaghdad, district: distKarkh, subDistrict: null });
+  assert.deepEqual(regionQuery(region), {
+    governorateId: 'g-bg',
+    districtId: 'd-karkh',
+    subDistrictId: null,
   });
-  assert.deepEqual(manualParentSelection(governorateSelection), MANUAL_ROOT_SELECTION);
 
-  // كل اختيار يطبّق فوراً ويغلق النافذة، والمكوّن يعرض الزر من الدالة نفسها.
-  assert.equal(SHEET_SOURCE.includes('manualAllLabel(manualSelection)'), true);
-  assert.equal(SHEET_SOURCE.includes('manualAllRegion(manualSelection)'), true);
+  const districtBlock = SHEET_SOURCE.slice(
+    SHEET_SOURCE.indexOf('const handleSelectDistrict = useCallback('),
+    SHEET_SOURCE.indexOf('const handleAllGovernorate = useCallback('),
+  );
+  assert.equal(districtBlock.includes('regionForDistrict(pickerView.governorate, district)'), true);
+  assert.equal(districtBlock.includes('applyPickedRegion('), true);
+
   const applyBlock = SHEET_SOURCE.slice(
-    SHEET_SOURCE.indexOf('const applyManualRegion = useCallback('),
+    SHEET_SOURCE.indexOf('const applyPickedRegion = useCallback('),
     SHEET_SOURCE.indexOf('const handleSelectGovernorate = useCallback('),
   );
-  assert.match(applyBlock, /applyRegion\(next\);\s*setManualOpen\(false\);\s*void refresh\(\);/);
-  assert.equal(SHEET_SOURCE.includes('manualAfterGovernorate(governorate)'), true);
-  assert.equal(SHEET_SOURCE.includes('manualAfterDistrict(manualGovernorate, district)'), true);
-  // قائمة المستوى التالي تُفرَّغ حتى لا تظهر أقضية محافظة سابقة.
-  assert.equal(SHEET_SOURCE.includes('setDistricts([]);'), true);
-  assert.equal(SHEET_SOURCE.includes('setSubDistricts([]);'), true);
+  assert.match(applyBlock, /applyRegion\(next\);\s*setPickerOpen\(false\);\s*void refresh\(\);/);
+
+  // الرجوع: أقضية → المحافظات الـ19.
+  assert.deepEqual(pickerParentView(), LOCATION_PICKER_ROOT);
+  assert.equal(SHEET_SOURCE.includes('pickerGoUp'), true);
+  assert.match(SHEET_SOURCE, /onClick=\{pickerGoUp\}/);
+});
+
+// ——— 14ب) إعادة تعيين الموقع عبر GPS ———
+
+test('إعادة التعيين: قراءة GPS جديدة وحفظها، ومحافظة وحدها موقعاً عاماً', () => {
+  // المحافظة من الصف المحفوظ أولاً، وإلا من دالة التحديد — بلا قضاء.
+  assert.deepEqual(
+    resetGeneralRegion(regionForGovernorate(govAnbar), regionForGovernorate(govBaghdad)),
+    regionForGovernorate(govAnbar),
+  );
+  assert.deepEqual(
+    resetGeneralRegion(regionForDistrict(govBaghdad, distMansour), null),
+    regionForGovernorate(govBaghdad),
+  );
+  assert.deepEqual(
+    resetGeneralRegion(EMPTY_REGION, regionForGovernorate(govBaghdad)),
+    regionForGovernorate(govBaghdad),
+  );
+  assert.deepEqual(resetGeneralRegion(null, null), EMPTY_REGION);
+
+  const resetBlock = SHEET_SOURCE.slice(
+    SHEET_SOURCE.indexOf('const resetLocation = useCallback('),
+    SHEET_SOURCE.indexOf('const goUpRegion = useCallback('),
+  );
+  assert.ok(resetBlock.length > 0, 'دالة إعادة التعيين غير موجودة');
+  // قراءة GPS جديدة عبر المسار المعتمد، ولا اعتماد على الكاش وحده.
+  assert.equal(resetBlock.includes('requestCurrentLocation'), true);
+  assert.equal(resetBlock.includes('runNearbyLocationRequest'), true);
+  assert.equal(resetBlock.includes('saveMyLocation'), true);
+  assert.equal(resetBlock.includes('readCachedRegion'), false);
+  // المحافظة وحدها، والكاش والواجهة بعد نجاح الحفظ فقط، ثم الإغلاق.
+  assert.equal(resetBlock.includes('resetGeneralRegion(savedRegion, resolvedRegion)'), true);
+  const saveAt = resetBlock.indexOf('runNearbyLocationRequest(');
+  const applyAt = resetBlock.indexOf('applyRegion(general)');
+  const cacheAt = resetBlock.indexOf('writeCachedRegion(currentUserId, {');
+  const closeAt = resetBlock.indexOf('setPickerOpen(false)');
+  assert.ok(saveAt > 0 && applyAt > saveAt && cacheAt > applyAt && closeAt > cacheAt);
+  // الفشل: رسالة واضحة واختيار سابق محفوظ، بلا تطبيق أو كتابة كاش أو إغلاق.
+  assert.match(resetBlock, /if \(outcome\.status !== 'located'\) \{[\s\S]*?setPickerError\(outcome\.message\);[\s\S]*?return;/);
+  const failureBlock = resetBlock.slice(
+    resetBlock.indexOf("if (outcome.status !== 'located')"),
+    resetBlock.indexOf('const position = outcome.coords;'),
+  );
+  assert.equal(failureBlock.includes('applyRegion('), false);
+  assert.equal(failureBlock.includes('writeCachedRegion('), false);
+  assert.equal(failureBlock.includes('setPickerOpen(false)'), false);
+
+  // زر إعادة التعيين أسفل الواجهة، ولا يُغلق عند الفشل.
+  assert.match(SHEET_SOURCE, /nearby-sheet__footer[\s\S]*?إعادة تعيين الموقع/);
+  assert.equal(SHEET_SOURCE.includes('resettingLocation'), true);
+});
+
+// ——— 14ج) فشل GPS أو الحفظ: رسالة والاختيار السابق ———
+
+test('فشل GPS أو الحفظ: الاختيار السابق يبقى ولا تُغلق الواجهة', async () => {
+  const gpsFailure = await runNearbyLocationRequest({
+    request: async () => {
+      throw new Error('الموقع غير متاح حالياً.');
+    },
+    save: async () => ({ error: null }),
+  });
+  assert.equal(gpsFailure.status, 'failed');
+
+  const saveFailure = await runNearbyLocationRequest({
+    request: async () => coords(),
+    save: async () => ({ error: 'فشل حفظ الموقع.' }),
+  });
+  assert.equal(saveFailure.status, 'failed');
+  assert.equal(saveFailure.status !== 'located' && saveFailure.message, LOCATION_SAVE_FAILED_MESSAGE);
+
+  // لا تطبيق للاختيار ولا كتابة كاش قبل نتيجة ناجحة من الحفظ.
+  const resetBlock = SHEET_SOURCE.slice(
+    SHEET_SOURCE.indexOf('const resetLocation = useCallback('),
+    SHEET_SOURCE.indexOf('const goUpRegion = useCallback('),
+  );
+  assert.match(resetBlock, /setPickerError\(outcome\.message\)/);
 });
 
 // ——— 15) تشغيل وإيقاف الظهور ———
@@ -446,10 +556,39 @@ test('مفتاح الظهور: يكتب is_nearby_visible ويتزامن مع ا
 
   assert.equal(SHEET_SOURCE.includes('saveNearbyVisibility(currentUserId, next)'), true);
   assert.equal(SHEET_SOURCE.includes('onProfileUpdate({ ...currentProfile, is_nearby_visible: next })'), true);
-  // الافتراضي عند غياب القيمة: مخفي (لا ظهور بلا تفعيل صريح).
-  assert.equal(SHEET_SOURCE.includes("currentProfile?.is_nearby_visible === true"), true);
+  // القيمة المنطقية المحفوظة وحدها تُعتمد؛ الغياب المؤقت لا يُطفئ الظهور.
+  assert.equal(
+    SHEET_SOURCE.includes('resolveNearbyVisible(currentProfile?.is_nearby_visible, false)'),
+    true,
+  );
+  assert.equal(SHEET_SOURCE.includes("typeof currentProfile?.is_nearby_visible !== 'boolean'"), true);
+  assert.equal(SHEET_SOURCE.includes('setNearbyVisible(false)'), false, 'لا إطفاء تلقائي');
+  assert.equal(SHEET_SOURCE.includes('setNearbyVisible(true)'), false, 'لا تشغيل تلقائي');
   // القائمة تُحدَّث بعد التغيير.
   assert.equal(SHEET_SOURCE.includes('void refresh();'), true);
+});
+
+test('حالة الظهور تُقرأ من الملف وتبقى عبر إعادة التحميل، ولا يُطفئها الموقع', () => {
+  assert.equal(resolveNearbyVisible(true, false), true);
+  assert.equal(resolveNearbyVisible(false, true), false);
+  assert.equal(resolveNearbyVisible(null, true), true, 'غياب القيمة لا يُطفئ');
+  assert.equal(resolveNearbyVisible(undefined, false), false);
+  assert.equal(resolveNearbyVisible('true', true), true, 'القيمة غير المنطقية لا تُعتمد');
+
+  // التحديث الدوري وRealtime وفتح الشاشة لا يغيّرون الحالة.
+  const refreshEffect = SHEET_SOURCE.slice(
+    SHEET_SOURCE.indexOf('// Realtime + فحص دوري'),
+    SHEET_SOURCE.indexOf('// ---------- واجهة اختيار الموقع'),
+  );
+  assert.equal(refreshEffect.includes('setNearbyVisible('), false);
+  assert.equal(refreshEffect.includes('saveNearbyVisibility('), false);
+  assert.equal(refreshEffect.includes('is_nearby_visible'), false);
+  // تغيير المنطقة أو إعادة تعيين الموقع لا يُطفئ الظهور.
+  const pickerBlock = SHEET_SOURCE.slice(
+    SHEET_SOURCE.indexOf('const resetLocation = useCallback('),
+    SHEET_SOURCE.indexOf('const goUpRegion = useCallback('),
+  );
+  assert.equal(pickerBlock.includes('setNearbyVisible('), false);
 });
 
 // ——— 15ب) فشل حفظ مفتاح الظهور ———
@@ -545,13 +684,12 @@ test('تغيير المنطقة يغيّر مفتاح الفلترة ويجلب 
   const baghdad = regionKey(regionForGovernorate(govBaghdad));
   const anbar = regionKey(regionForGovernorate(govAnbar));
   const karkh = regionKey(regionForDistrict(govBaghdad, distKarkh));
-  const mansour = regionKey(regionForSubDistrict(govBaghdad, distMansour, subMansour));
 
-  assert.equal(new Set([baghdad, anbar, karkh, mansour]).size, 4, 'مفاتيح مختلفة لكل مستوى');
+  assert.equal(new Set([baghdad, anbar, karkh]).size, 3, 'مفاتيح مختلفة لكل اختيار');
   assert.equal(regionKey(EMPTY_REGION), 'none');
 
-  // كل اختيار يدوي يعيد الجلب فوراً: إغلاق النافذة ثم تحديث القائمة.
-  assert.match(SHEET_SOURCE, /setManualOpen\(false\);\s*void refresh\(\);/);
+  // كل اختيار يعيد الجلب فوراً: إغلاق الواجهة ثم تحديث القائمة.
+  assert.match(SHEET_SOURCE, /setPickerOpen\(false\);\s*void refresh\(\);/);
 
   // الاشتراك الحقيقي: قناة realtime على جدولي المواقع والملفات، فالتحديث
   // يصل بلا إعادة فتح. الفحص على السلوك لا على تنسيق السطر (مسافات/أسطر).
@@ -604,9 +742,10 @@ test('العدّاد عربي واسم المنطقة أدق مستوى موثو
   assert.equal(peopleCountLabel(3), '٣ أشخاص');
   assert.equal(peopleCountLabel(15), '١٥ شخصاً');
 
-  assert.equal(areaLabel(regionForSubDistrict(govBaghdad, distMansour, subMansour)), 'المنصور');
   assert.equal(areaLabel(regionForDistrict(govBaghdad, distKarkh)), 'الكرخ');
   assert.equal(areaLabel(regionForGovernorate(govAnbar)), 'الأنبار');
+  // الموقع العام محافظة: القضاء المحفوظ لا يضيّق اسم المنطقة العامة.
+  assert.equal(areaLabel(governorateOnlyRegion(regionForDistrict(govBaghdad, distKarkh))), 'بغداد');
 
   // كبسولة الشخص: أدق مستوى متوفر له وحده، بلا خلط مستويات.
   assert.equal(personAreaLabel({ sub_district_name_ar: 'المنصور', district_name_ar: 'الكرخ', governorate_name_ar: 'بغداد' }), 'المنصور');

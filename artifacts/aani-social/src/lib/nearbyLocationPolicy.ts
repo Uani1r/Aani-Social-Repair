@@ -195,71 +195,86 @@ export function regionQuery(region: NearbyRegion | null): {
 }
 
 /* ------------------------------------------------------------------ */
-/* التحديد اليدوي: المحافظات دائماً ثم الأقضية ثم النواحي                 */
+/* اختيار الموقع: المحافظة هي الموقع العام، والقضاء اختيار أدق           */
 /* ------------------------------------------------------------------ */
 
-/** اختيار النافذة اليدوية: المستوى المعروض والوالدان المختاران. */
-export type ManualSelection = {
-  level: DivisionLevel;
+/** وضع واجهة اختيار الموقع: قائمة المحافظات أو أقضية محافظة محددة. */
+export type LocationPickerMode = 'governorate' | 'district';
+
+export type LocationPickerView = {
+  mode: LocationPickerMode;
   governorate: AdminDivision | null;
-  district: AdminDivision | null;
 };
 
-/**
- * فتح النافذة اليدوية: المحافظات الـ19 دائماً، بصرف النظر عن الموقع
- * الحالي أو الاختيار السابق — ولا يُنتقل تلقائياً إلى محافظة الموقع.
- */
-export const MANUAL_ROOT_SELECTION: ManualSelection = {
-  level: 'governorate',
+/** جذر الواجهة: المحافظات العراقية الـ19 بلا محافظة مختارة. */
+export const LOCATION_PICKER_ROOT: LocationPickerView = {
+  mode: 'governorate',
   governorate: null,
-  district: null,
 };
 
-/** اختيار محافظة: تُعرض أقضيتها وحدها، بلا قضاء محدد بعد. */
-export function manualAfterGovernorate(governorate: AdminDivision): ManualSelection {
-  return { level: 'district', governorate, district: null };
+/**
+ * الموقع العام: المحافظة وحدها. «المثنى» تعني جميع مناطق المثنى، ولا يُعتمد
+ * قضاء أو ناحية موقعاً عاماً في هذه الشاشة.
+ */
+export function generalRegion(governorate: AdminDivision | null | undefined): NearbyRegion {
+  return governorate ? regionForGovernorate(governorate) : EMPTY_REGION;
 }
 
-/** اختيار قضاء: تُعرض نواحيه وحدها، ولا يُختار قضاء بلا محافظته. */
-export function manualAfterDistrict(
-  governorate: AdminDivision | null,
-  district: AdminDivision | null,
-): ManualSelection {
-  if (!governorate || !district) return MANUAL_ROOT_SELECTION;
-  return { level: 'sub_district', governorate, district };
+/** يُسقط أي مستوى أدنى من المحافظة (قضاء/ناحية): العام محافظة وحدها. */
+export function governorateOnlyRegion(region: NearbyRegion | null | undefined): NearbyRegion {
+  return generalRegion(region?.governorate ?? null);
+}
+
+/** فتح الواجهة: أقضية المحافظة الحالية إن عُرفت، وإلا المحافظات الـ19. */
+export function pickerViewForRegion(region: NearbyRegion | null | undefined): LocationPickerView {
+  if (region?.governorate) return { mode: 'district', governorate: region.governorate };
+  return LOCATION_PICKER_ROOT;
+}
+
+/** اختيار محافظة: تُعرض أقضيتها وحدها، بلا تحديد بعد. */
+export function pickerAfterGovernorate(governorate: AdminDivision): LocationPickerView {
+  return { mode: 'district', governorate };
+}
+
+/** الرجوع من الأقضية إلى المحافظات الـ19. */
+export function pickerParentView(): LocationPickerView {
+  return LOCATION_PICKER_ROOT;
+}
+
+/** عنوان الواجهة: المحافظات أو الأقضية. */
+export function pickerTitle(view: LocationPickerView): string {
+  return view.mode === 'district' ? 'الأقضية' : 'المحافظات';
+}
+
+/** اسم الزر: «كل المحافظة» يعيد المحافظة كاملة. لا زر في قائمة المحافظات. */
+export function pickerAllLabel(view: LocationPickerView): string {
+  return view.mode === 'district' && view.governorate ? `كل ${view.governorate.nameAr}` : '';
+}
+
+/** منطقة «كل المحافظة»: المحافظة وحدها بلا قضاء. */
+export function pickerAllRegion(view: LocationPickerView): NearbyRegion {
+  return generalRegion(view.governorate);
 }
 
 /**
- * زر الاختيار الكامل: «اختيار محافظة … كاملة» في مستوى الأقضية،
- * و«اختيار القضاء كاملاً» في مستوى النواحي. لا زر في المستوى الأول.
+ * منطقة إعادة تعيين الموقع: المحافظة من الصف المحفوظ أولاً، وإلا من دالة
+ * التحديد — ولا يُعتمد أي مستوى أدنى منها.
  */
-export function manualAllLabel(selection: ManualSelection): string {
-  if (selection.level === 'district' && selection.governorate) {
-    return `اختيار محافظة ${selection.governorate.nameAr} كاملة`;
-  }
-  if (selection.level === 'sub_district' && selection.governorate && selection.district) {
-    return 'اختيار القضاء كاملاً';
-  }
-  return '';
-}
-
-/** منطقة زر الاختيار الكامل: المحافظة وحدها أو القضاء تابعاً لمحافظته. */
-export function manualAllRegion(selection: ManualSelection): NearbyRegion {
-  if (selection.level === 'district' && selection.governorate) {
-    return regionForGovernorate(selection.governorate);
-  }
-  if (selection.level === 'sub_district' && selection.governorate && selection.district) {
-    return regionForDistrict(selection.governorate, selection.district);
+export function resetGeneralRegion(
+  ...regions: Array<NearbyRegion | null | undefined>
+): NearbyRegion {
+  for (const region of regions) {
+    if (region?.governorate) return generalRegion(region.governorate);
   }
   return EMPTY_REGION;
 }
 
-/** المستوى السابق في النافذة اليدوية: ناحية → قضاء → محافظة، ثم المحافظات. */
-export function manualParentSelection(selection: ManualSelection): ManualSelection {
-  if (selection.level === 'sub_district' && selection.governorate) {
-    return { level: 'district', governorate: selection.governorate, district: null };
-  }
-  return MANUAL_ROOT_SELECTION;
+/**
+ * حالة الظهور المعروضة: قيمة منطقية من الملف وحدها تُعتمد. الغياب المؤقت
+ * (ملف لم يكتمل تحميله) لا يُطفئ الظهور ولا يستبدل الحالة السابقة.
+ */
+export function resolveNearbyVisible(profileValue: unknown, previous: boolean): boolean {
+  return typeof profileValue === 'boolean' ? profileValue : previous;
 }
 
 /* ------------------------------------------------------------------ */
