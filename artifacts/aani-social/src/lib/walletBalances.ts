@@ -77,13 +77,13 @@ function validatePrice(value: unknown): WalletBalanceError | null {
 export function walletTotal(wallet: WalletBalances | null | undefined): WalletTotalResult {
   if (!wallet || typeof wallet !== 'object') return { ok: false, error: 'invalid_balance' };
 
-  const sources: Array<[WalletBalanceSource, unknown]> = [
-    ['free_balance', wallet.free_balance],
-    ['legacy_balance', wallet.legacy_balance],
-    ['paid_balance', wallet.paid_balance],
-    ['balance', wallet.balance],
+  const amounts: unknown[] = [
+    wallet.free_balance,
+    wallet.legacy_balance,
+    wallet.paid_balance,
+    wallet.balance,
   ];
-  for (const [, value] of sources) {
+  for (const value of amounts) {
     const error = validateAmount(value);
     if (error) return { ok: false, error };
   }
