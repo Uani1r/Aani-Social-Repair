@@ -258,26 +258,52 @@ jobs:
         working-directory: artifacts/aani-social/ios/App
         run: |
           APP="$PWD/build/Build/Products/Debug-iphonesimulator/App.app"
-          BIN="$APP/App"
           test -d "$APP"
-          test -f "$BIN"
           echo "--- app bundle"
           ls "$APP"
-          echo "--- AdMobPlugin symbols in the binary"
-          nm -a "$BIN" 2>/dev/null | grep -i "AdMobPlugin" | head -20 > /tmp/admob-symbols.txt || true
+
+          # بناء Debug يضع الكود في App.debug.dylib ويترك App مُشغِّلاً رقيقاً،
+          # لذلك يُفحص كل ملف Mach-O داخل الحزمة لا الملف App وحده.
+          echo "--- Mach-O files in the bundle"
+          find "$APP" -maxdepth 2 -type f \( -name "App" -o -name "*.dylib" -o -name "*.framework" \) | sort
+          BINS=$(find "$APP" -maxdepth 2 -type f \( -name "App" -o -name "*.dylib" \) | sort)
+          echo "$BINS"
+
+          : > /tmp/admob-symbols.txt
+          : > /tmp/admob-strings.txt
+          : > /tmp/otool.txt
+          for BIN in $BINS; do
+            echo "=== $BIN"
+            nm -a "$BIN" 2>/dev/null | grep -i "AdMobPlugin" | head -20 >> /tmp/admob-symbols.txt || true
+            strings -a "$BIN" 2>/dev/null | grep -E "^(AdMob)$" | head -5 >> /tmp/admob-strings.txt || true
+            strings -a "$BIN" 2>/dev/null | grep -i "AdMobPlugin" | head -5 >> /tmp/admob-strings.txt || true
+            otool -L "$BIN" 2>/dev/null >> /tmp/otool.txt || true
+          done
+
+          echo "--- AdMobPlugin symbols"
           cat /tmp/admob-symbols.txt
-          echo "--- the AdMob jsName constant in the binary"
-          strings -a "$BIN" 2>/dev/null | grep -w "AdMob" | head -5 > /tmp/admob-strings.txt || true
+          echo "--- AdMob identifiers"
           cat /tmp/admob-strings.txt
           echo "--- linked libraries"
-          otool -L "$BIN" | tee /tmp/otool.txt
+          cat /tmp/otool.txt
+
+          echo "--- the plugin resource bundle Capacitor copies"
+          ls -la "$APP" | grep -i "admob" || true
+          test -d "$APP/CapacitorCommunityAdmob_AdMobPlugin.bundle"
+          echo "plugin bundle: $(ls -la "$APP/CapacitorCommunityAdmob_AdMobPlugin.bundle" | head -5)"
+
           echo "--- resolved Swift package identities"
           STATE=$(find "$PWD/build" -name workspace-state.json 2>/dev/null | head -1)
           echo "workspace-state: $STATE"
           if [ -n "$STATE" ]; then
             grep -o '"identity" : "[^"]*"' "$STATE" | sort -u
+            grep -o '"identity" : "admob"' "$STATE" | head -1
+            grep -o '"identity" : "swift-package-manager-google-mobile-ads"' "$STATE" | head -1
           fi
-          if [ -s /tmp/admob-symbols.txt ] || [ -s /tmp/admob-strings.txt ] || grep -qi "GoogleMobileAds" /tmp/otool.txt; then
+
+          if [ -s /tmp/admob-symbols.txt ] || [ -s /tmp/admob-strings.txt ] \
+            || grep -qi "GoogleMobileAds" /tmp/otool.txt \
+            || [ -d "$APP/CapacitorCommunityAdmob_AdMobPlugin.bundle" ]; then
             echo "EVIDENCE: the AdMob plugin and/or Google Mobile Ads are in the built app"
           else
             echo "EVIDENCE: neither the AdMob plugin symbol nor GoogleMobileAds was found"
@@ -365,3 +391,20 @@ jobs:
           fi
           grep -a '"admobAvailable":true' /tmp/probe-found.txt
           echo "OK: Capacitor.isPluginAvailable('AdMob') returned true on iOS"
+
+
+      - name: Report the runner, macOS and Xcode (end of the job)
+        if: always()
+        run: |
+          echo "runner=${{ runner.os }} name=${{ runner.name }} arch=${{ runner.arch }}"
+          echo "uname=$(uname -mrs)"
+          sw_vers
+          echo "--- xcode-select"
+          xcode-select -p
+          echo "--- xcodebuild"
+          xcodebuild -version
+          echo "--- simulator runtimes"
+          xcrun simctl list runtimes
+          echo "--- node/pnpm"
+          node -v
+          pnpm -v
