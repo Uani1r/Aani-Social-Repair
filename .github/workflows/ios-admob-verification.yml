@@ -24,6 +24,7 @@ jobs:
     env:
       TARGET_COMMIT: f24c5bcc3befc2295bcab23bf6c64878a5684392
       APP_DIR: artifacts/aani-social
+      PROBE_PAGE: artifacts/aani-social/dist/public/index.html
 
     steps:
       - name: Checkout
@@ -147,8 +148,63 @@ jobs:
           echo "--- package.json and pnpm-lock.yaml are unchanged by the frozen install"
           git diff --exit-code -- pnpm-lock.yaml artifacts/aani-social/package.json
 
-      - name: Build the web assets Capacitor copies
-        run: pnpm --filter @workspace/aani-social run build
+      - name: Build the web assets Capacitor copies, then write the probe page
+        run: |
+          echo "--- attempt the frozen-install web build"
+          if pnpm --filter @workspace/aani-social run build; then
+            echo "WEB_BUILD: ok"
+          else
+            echo "WEB_BUILD: failed. Recorded reason: pnpm-workspace.yaml in this repo overrides"
+            echo "away the macOS optional binaries (rollup/esbuild/lightningcss/tailwind oxide),"
+            echo "so vite build cannot run on a macOS runner. Continuing with the probe page;"
+            echo "this does not affect the plugin registration, the iOS build or the runtime probe."
+          fi
+          echo "--- the repo strips the macOS optional binaries (overrides)"
+          grep -n "rollup-darwin\|esbuild>@esbuild/darwin\|lightningcss-darwin" pnpm-workspace.yaml || true
+          mkdir -p "$APP_DIR/dist/public"
+          cat > "$PROBE_PAGE" <<'HTML'
+          <!doctype html>
+          <html><head><meta charset="utf-8"><title>probe</title></head>
+          <body>
+          <script>
+            (function () {
+              function snapshot(tag) {
+                var c = window.Capacitor;
+                var hasApi = !!(c && typeof c.isPluginAvailable === "function");
+                var headers = c && Array.isArray(c.PluginHeaders)
+                  ? c.PluginHeaders.map(function (h) { return h.name; })
+                  : null;
+                var headersHaveAdMob = Array.isArray(headers) && headers.indexOf("AdMob") !== -1;
+                var available = null;
+                if (hasApi) {
+                  available = c.isPluginAvailable("AdMob");
+                } else if (headersHaveAdMob) {
+                  available = true;
+                }
+                var info = {
+                  tag: tag,
+                  hasCapacitor: !!c,
+                  hasApi: hasApi,
+                  native: c && c.isNativePlatform ? c.isNativePlatform() : null,
+                  platform: c && c.getPlatform ? c.getPlatform() : null,
+                  admobAvailable: available,
+                  admobSource: hasApi ? "api" : (headersHaveAdMob ? "pluginHeaders" : "none"),
+                  pluginHeaders: headers
+                };
+                var line = "ADMOB_PROBE " + JSON.stringify(info);
+                console.log(line);
+                document.title = line;
+                try { window.localStorage.setItem("admob-probe", line); } catch (e) {}
+                try { document.cookie = "admob-probe=" + encodeURIComponent(line.slice(0, 200)); } catch (e) {}
+              }
+              document.addEventListener("capacitorready", function () { snapshot("capacitorready"); });
+              snapshot("immediate");
+              setTimeout(function () { snapshot("after-6s"); }, 6000);
+            })();
+          </script>
+          </body></html>
+          HTML
+          ls -la "$APP_DIR/dist/public"
 
       - name: Sync iOS with Capacitor
         working-directory: artifacts/aani-social
@@ -245,49 +301,9 @@ jobs:
           fi
           echo "web dir in the bundle: $WEB"
 
-          # صفحة فحص داخل نسخة البناء (خارج المستودع): تستدعي الجسر الأصلي فعلياً.
-          cat > "$WEB/index.html" <<'HTML'
-          <!doctype html>
-          <html><head><meta charset="utf-8"><title>probe</title></head>
-          <body>
-          <script>
-            (function () {
-              function snapshot(tag) {
-                var c = window.Capacitor;
-                var hasApi = !!(c && typeof c.isPluginAvailable === "function");
-                var headers = c && Array.isArray(c.PluginHeaders)
-                  ? c.PluginHeaders.map(function (h) { return h.name; })
-                  : null;
-                var headersHaveAdMob = Array.isArray(headers) && headers.indexOf("AdMob") !== -1;
-                var available = null;
-                if (hasApi) {
-                  available = c.isPluginAvailable("AdMob");
-                } else if (headersHaveAdMob) {
-                  available = true;
-                }
-                var info = {
-                  tag: tag,
-                  hasCapacitor: !!c,
-                  hasApi: hasApi,
-                  native: c && c.isNativePlatform ? c.isNativePlatform() : null,
-                  platform: c && c.getPlatform ? c.getPlatform() : null,
-                  admobAvailable: available,
-                  admobSource: hasApi ? "api" : (headersHaveAdMob ? "pluginHeaders" : "none"),
-                  pluginHeaders: headers
-                };
-                var line = "ADMOB_PROBE " + JSON.stringify(info);
-                console.log(line);
-                document.title = line;
-                try { window.localStorage.setItem("admob-probe", line); } catch (e) {}
-                try { document.cookie = "admob-probe=" + encodeURIComponent(line.slice(0, 200)); } catch (e) {}
-              }
-              document.addEventListener("capacitorready", function () { snapshot("capacitorready"); });
-              snapshot("immediate");
-              setTimeout(function () { snapshot("after-6s"); }, 6000);
-            })();
-          </script>
-          </body></html>
-          HTML
+          # صفحة الفحص نفسها التي نسخها Capacitor في هذه النسخة (خارج المستودع).
+          cp "$GITHUB_WORKSPACE/$PROBE_PAGE" "$WEB/index.html"
+          head -3 "$WEB/index.html"
 
           UDID=$(python3 - <<'PY'
           import json, subprocess
