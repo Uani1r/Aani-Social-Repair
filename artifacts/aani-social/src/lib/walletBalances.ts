@@ -12,12 +12,12 @@
 /** مصادر الأرصدة الثلاثة، بالترتيب الإلزامي للخصم. */
 export type WalletBalanceSource = 'free_balance' | 'legacy_balance' | 'paid_balance';
 
-/** ترتيب الخصم الإلزامي: المجاني ثم القديم ثم المدفوع. */
-export const WALLET_DEDUCTION_ORDER: readonly WalletBalanceSource[] = [
+/** ترتيب الخصم الإلزامي: المجاني ثم القديم ثم المدفوع (مجمّد وقت التشغيل). */
+export const WALLET_DEDUCTION_ORDER: readonly WalletBalanceSource[] = Object.freeze([
   'free_balance',
   'legacy_balance',
   'paid_balance',
-];
+]);
 
 /** كائن أرصدة المحفظة: المصادر الثلاثة والإجمالي المخزّن. */
 export type WalletBalances = {
@@ -51,18 +51,20 @@ export type WalletDeductionResult =
   | ({ readonly ok: true } & WalletDeduction)
   | { readonly ok: false; readonly error: WalletBalanceError };
 
-/** تحقق داخلي لقيمة رصيد واحدة: صحيحة وغير سالبة وليست كسراً. */
+/** تحقق داخلي لقيمة رصيد واحدة: آمنة (safe integer) وغير سالبة. */
 function validateAmount(value: unknown): WalletBalanceError | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 'invalid_balance';
-  if (!Number.isInteger(value)) return 'fractional_balance';
+  // الكسور تُرفض وحدها؛ والأعداد الأكبر من MAX_SAFE_INTEGER غير آمنة.
+  if (value % 1 !== 0) return 'fractional_balance';
+  if (!Number.isSafeInteger(value)) return 'invalid_balance';
   if (value < 0) return 'negative_balance';
   return null;
 }
 
-/** تحقق داخلي لسعر الخصم: صحيح وموجب (لا صفر ولا سالب ولا كسر). */
+/** تحقق داخلي لسعر الخصم: آمن (safe integer) وموجب (لا صفر ولا سالب). */
 function validatePrice(value: unknown): WalletBalanceError | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 'invalid_price';
-  if (!Number.isInteger(value)) return 'invalid_price';
+  if (!Number.isSafeInteger(value)) return 'invalid_price';
   if (value <= 0) return 'invalid_price';
   return null;
 }

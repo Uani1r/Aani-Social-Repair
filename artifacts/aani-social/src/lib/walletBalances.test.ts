@@ -5,6 +5,7 @@ import {
   WALLET_DEDUCTION_ORDER,
   allocateWalletDeduction,
   walletTotal,
+  type WalletBalanceSource,
   type WalletBalances,
 } from './walletBalances';
 
@@ -212,4 +213,63 @@ test('رفض الأرصدة غير الصحيحة والسعر غير الصال
       `سعر غير صالح: ${String(price)}`,
     );
   }
+});
+
+
+test('رفض الأعداد الأكبر من MAX_SAFE_INTEGER في الأرصدة والإجمالي والسعر', () => {
+  const unsafe = Number.MAX_SAFE_INTEGER + 1;
+
+  // أي مصدر أكبر من MAX_SAFE_INTEGER غير آمن ويُرفض.
+  for (const source of ['free_balance', 'legacy_balance', 'paid_balance'] as const) {
+    const walletWithUnsafeSource: WalletBalances = {
+      free_balance: source === 'free_balance' ? unsafe : 0,
+      legacy_balance: source === 'legacy_balance' ? unsafe : 0,
+      paid_balance: source === 'paid_balance' ? unsafe : 0,
+      balance: unsafe,
+    };
+    assert.deepEqual(
+      walletTotal(walletWithUnsafeSource),
+      { ok: false, error: 'invalid_balance' },
+      `مصدر غير آمن: ${source}`,
+    );
+  }
+
+  // الإجمالي المخزّن أكبر من MAX_SAFE_INTEGER يُرفض كذلك.
+  const unsafeTotal: WalletBalances = {
+    free_balance: Number.MAX_SAFE_INTEGER,
+    legacy_balance: 0,
+    paid_balance: 0,
+    balance: unsafe,
+  };
+  assert.deepEqual(walletTotal(unsafeTotal), { ok: false, error: 'invalid_balance' });
+
+  // مجموع المصادر يتجاوز MAX_SAFE_INTEGER والإجمالي غير آمن: يُرفض.
+  const unsafeSum: WalletBalances = {
+    free_balance: Number.MAX_SAFE_INTEGER,
+    legacy_balance: 1,
+    paid_balance: 0,
+    balance: unsafe,
+  };
+  assert.deepEqual(walletTotal(unsafeSum), { ok: false, error: 'invalid_balance' });
+
+  // السعر الأكبر من MAX_SAFE_INTEGER غير صالح.
+  const valid = wallet(100, 50, 25);
+  assert.deepEqual(allocateWalletDeduction(valid, unsafe), { ok: false, error: 'invalid_price' });
+  assert.deepEqual(allocateWalletDeduction(valid, Number.MAX_SAFE_INTEGER + 42), {
+    ok: false,
+    error: 'invalid_price',
+  });
+});
+
+test('ترتيب الخصم مجمّد ولا يمكن تغييره', () => {
+  assert.equal(Object.isFrozen(WALLET_DEDUCTION_ORDER), true);
+
+  const mutable = WALLET_DEDUCTION_ORDER as WalletBalanceSource[];
+  assert.throws(() => {
+    mutable[0] = 'paid_balance';
+  }, TypeError);
+  assert.throws(() => {
+    mutable.push('free_balance');
+  }, TypeError);
+  assert.deepEqual(WALLET_DEDUCTION_ORDER, ['free_balance', 'legacy_balance', 'paid_balance']);
 });
