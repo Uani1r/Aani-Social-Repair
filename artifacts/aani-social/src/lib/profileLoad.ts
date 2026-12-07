@@ -2,6 +2,29 @@ import type { PublicProfileRow } from '@/lib/profileFields';
 import type { Profile } from '@/lib/types';
 
 /**
+ * هل يبقى الملف المحمّل عند حدث مصادقة؟
+ *
+ * السبب الجذري لعودة مفتاح الظهور إلى «مطفأ» عند العودة إلى التطبيق:
+ * `onAuthStateChange` كان يُفرّغ الملف عند كل حدث، ومنها TOKEN_REFRESHED
+ * الذي يصل عند استئناف التطبيق أو تجديد الرمز. وبما أن تأثير إعادة التحميل
+ * يعتمد على حقول المستخدم وحدها، فلا يُعاد الجلب بعد الإفراغ، ويبقى
+ * `currentProfile === null`؛ فتظهر الشاشة مفتاحاً مطفأً ومعطّلاً.
+ *
+ * القاعدة: ملف محمّل لنفس المستخدم يبقى عند التجديد أو العودة؛ ويُفرَّغ فقط
+ * عند خروج أو تبديل حساب. لا يُخترع ظهور ولا يُطفأ بلا طلب المستخدم.
+ */
+export function shouldPreserveLoadedProfile(params: {
+  event: string;
+  previousUserId: string | null;
+  nextUserId: string | null;
+  profileLoaded: boolean;
+}): boolean {
+  if (!params.profileLoaded) return false;
+  if (!params.nextUserId || params.nextUserId !== params.previousUserId) return false;
+  return params.event !== 'SIGNED_OUT';
+}
+
+/**
  * دمج صف الملف المقروء مع الحقول الشرطية والتفضيلات الشخصية.
  *
  * الخطأ الذي يمنعه: `fetchProfileVerification` يقرأ الشارة ويضيفها إلى صف الملف

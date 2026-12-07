@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { resetMessagesConversationMembershipCache } from '@/lib/messagesConversationMembership';
 import { fetchConditionalProfileFields, fetchMyPreferences, fetchProfileVerification, PUBLIC_PROFILE_COLUMNS, type PublicProfileRow } from '@/lib/profileFields';
-import { mergeLoadedProfile } from '@/lib/profileLoad';
+import { mergeLoadedProfile, shouldPreserveLoadedProfile } from '@/lib/profileLoad';
 import { STORY_VIEWER_PLACEHOLDER_NAMES } from '@/lib/appShared';
 import { flushUploadLedgerQueue } from '@/lib/uploadLedgerQueue';
 import { deviceSignOutDeps } from '@/lib/pushNotifications';
@@ -34,6 +34,12 @@ export default function useAppSession() {
   // لا تُحوّل حالة المصادقة غير المحسومة إلى "مستخدم غير مسجل".
   const [authResolved, setAuthResolved] = useState(false);
   const [profile, setProfile] = useState<Profile | null>(null);
+  // آخر ملف محمّل: يُميّز «ملف موجود» من «ملف لم يُحمَّل بعد» عند أحداث
+  // المصادقة، فلا يُفرَّغ ملف صالح عند تجديد الرمز أو العودة إلى التطبيق.
+  const profileRef = useRef<Profile | null>(null);
+  profileRef.current = profile;
+  // إعادة تحميل الملف عند الحاجة (ملف مفقود بعد حدث مصادقة لنفس المستخدم).
+  const [profileReloadToken, setProfileReloadToken] = useState(0);
   // جلسة استعادة كلمة المرور: تصل من رابط التحقق في البريد (PASSWORD_RECOVERY)،
   // وتُستخدم لتعيين كلمة مرور بعد إثبات ملكية البريد — بلا signOut ولا ربط
   // هوية جديد. تُطفأ بعد الحفظ أو الإغلاق.
@@ -109,9 +115,25 @@ export default function useAppSession() {
       // رابط استعادة كلمة المرور: يُفتح نموذج التعيين بلا تسجيل خروج.
       if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true);
       // قبل تطبيق الجلسة الجديدة: أي طلب عضوية تابع للجلسة السابقة يُلغى.
-      syncMembershipOwner(nextSession?.user?.id ?? null);
+      const nextUserId = nextSession?.user?.id ?? null;
+      const previousUserId = sessionUserRef.current?.id ?? null;
+      syncMembershipOwner(nextUserId);
       setSession(nextSession);
-      setProfile(null);
+
+      // تجديد الرمز أو العودة إلى التطبيق لا يُفرّغ ملفاً محمّلاً لنفس المستخدم:
+      // إفراغه يُعيد مفتاح الظهور إلى «مطفأ» بلا طلب المستخدم. الخروج أو
+      // تبديل الحساب وحدهما يُفرّغان الملف، والملف الغائب يُعاد جلبه فعلياً.
+      const preserveProfile = shouldPreserveLoadedProfile({
+        event,
+        previousUserId,
+        nextUserId,
+        profileLoaded: profileRef.current !== null,
+      });
+      if (!preserveProfile) {
+        setProfile(null);
+        if (nextUserId && event !== 'SIGNED_OUT') setProfileReloadToken(token => token + 1);
+      }
+
       if (event === 'SIGNED_IN' && nextSession?.user?.id) {
         // سجل الرفع: إعادة محاولة تسجيل الروابط المعلقة فور توفر جلسة جديدة
         void flushUploadLedgerQueue().catch(() => undefined);
@@ -243,7 +265,7 @@ export default function useAppSession() {
   useEffect(() => {
     sessionUserRef.current = user ?? null;
     void loadProfileData();
-  }, [user?.id, user?.email, user?.user_metadata?.full_name, user?.user_metadata?.name, user?.user_metadata?.username, loadProfileData]);
+  }, [user?.id, user?.email, user?.user_metadata?.full_name, user?.user_metadata?.name, user?.user_metadata?.username, profileReloadToken, loadProfileData]);
 
   /**
    * إعادة تحميل الملف من قاعدة البيانات (بعد إكمال التسجيل أو إعادة المحاولة).

@@ -20,7 +20,6 @@ import {
   fetchDistricts,
   fetchGovernorates,
   fetchNearbyPeople,
-  fetchSubDistricts,
   getMyLocationState,
   readCachedRegion,
   requestCurrentLocation,
@@ -35,26 +34,30 @@ import {
 } from '@/lib/nearbyLocation';
 import {
   EMPTY_REGION,
-  MANUAL_ROOT_SELECTION,
+  LOCATION_PICKER_ROOT,
   UNSUPPORTED_MESSAGE,
   areaLabel,
   canGoUp,
   filterDivisions,
+  generalRegion,
+  governorateOnlyRegion,
   locationFreshness,
-  manualAfterDistrict,
-  manualAfterGovernorate,
-  manualAllLabel,
-  manualAllRegion,
-  manualParentSelection,
   parentRegion,
   peopleCountLabel,
   personAreaLabel,
   phaseMessage,
-  regionForSubDistrict,
+  pickerAfterGovernorate,
+  pickerAllLabel,
+  pickerAllRegion,
+  pickerParentView,
+  pickerTitle,
+  pickerViewForRegion,
+  regionForDistrict,
   regionKey,
   regionQuery,
-  type DivisionLevel,
-  type ManualSelection,
+  resetGeneralRegion,
+  resolveNearbyVisible,
+  type LocationPickerView,
   type NearbyPhase,
 } from '@/lib/nearbyLocationPolicy';
 
@@ -101,6 +104,7 @@ export default function NearbyUsersSheet({
   const requestSeqRef = useRef(0);
   const debounceRef = useRef<number | null>(null);
   const locateGuardRef = useRef(false);
+  const resetGuardRef = useRef(false);
   const autoLocateTriedRef = useRef(false);
   const regionRef = useRef<NearbyRegion>(EMPTY_REGION);
 
@@ -108,7 +112,10 @@ export default function NearbyUsersSheet({
   const [phaseError, setPhaseError] = useState('');
   const [region, setRegion] = useState<NearbyRegion>(EMPTY_REGION);
 
-  const [nearbyVisible, setNearbyVisible] = useState(() => currentProfile?.is_nearby_visible === true);
+  // الحالة من قيمة منطقية محفوظة وحدها؛ غياب الملف المؤقت لا يُطفئ الظهور.
+  const [nearbyVisible, setNearbyVisible] = useState(() =>
+    resolveNearbyVisible(currentProfile?.is_nearby_visible, false),
+  );
   const [togglingVisible, setTogglingVisible] = useState(false);
 
   const [peopleState, setPeopleState] = useState<PeopleState>({
@@ -117,21 +124,21 @@ export default function NearbyUsersSheet({
     errorText: '',
   });
 
-  // ---------- النافذة اليدوية ----------
-  const [manualOpen, setManualOpen] = useState(false);
-  const [manualLevel, setManualLevel] = useState<DivisionLevel>('governorate');
-  const [manualGovernorate, setManualGovernorate] = useState<AdminDivision | null>(null);
-  const [manualDistrict, setManualDistrict] = useState<AdminDivision | null>(null);
-  const [manualSearch, setManualSearch] = useState('');
+  // ---------- واجهة اختيار الموقع ----------
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerView, setPickerView] = useState<LocationPickerView>(LOCATION_PICKER_ROOT);
+  const [pickerSearch, setPickerSearch] = useState('');
   const [governorates, setGovernorates] = useState<AdminDivision[]>([]);
   const [districts, setDistricts] = useState<AdminDivision[]>([]);
-  const [subDistricts, setSubDistricts] = useState<AdminDivision[]>([]);
-  const [manualLoading, setManualLoading] = useState(false);
-  const [manualError, setManualError] = useState('');
+  const [pickerLoading, setPickerLoading] = useState(false);
+  const [pickerError, setPickerError] = useState('');
+  const [resettingLocation, setResettingLocation] = useState(false);
 
   useEffect(() => {
     if (togglingVisible) return;
-    setNearbyVisible(currentProfile?.is_nearby_visible === true);
+    // لا قيمة مؤقتة مطفأة: الغياب لا يُغيّر الحالة المعروفة.
+    if (typeof currentProfile?.is_nearby_visible !== 'boolean') return;
+    setNearbyVisible(currentProfile.is_nearby_visible);
   }, [currentProfile?.is_nearby_visible, togglingVisible]);
 
   const applyRegion = useCallback((next: NearbyRegion) => {
@@ -236,12 +243,14 @@ export default function NearbyUsersSheet({
         nextRegion = division ?? EMPTY_REGION;
       }
 
-      applyRegion(nextRegion);
+      // الموقع العام محافظة وحدها: «المثنى» تعني جميع مناطق المثنى.
+      const general = governorateOnlyRegion(nextRegion);
+      applyRegion(general);
       setPhase('located');
 
       // الكاش بعد نجاح الحفظ فقط، وبوقت القراءة الفعلي.
       writeCachedRegion(currentUserId, {
-        ...nextRegion,
+        ...general,
         latitude: position.latitude,
         longitude: position.longitude,
         accuracy: position.accuracy ?? null,
@@ -276,11 +285,7 @@ export default function NearbyUsersSheet({
       // (1) كاش حديث فقط — لا يُعتمد القديم موقعاً حالياً.
       const cached = readCachedRegion(currentUserId);
       if (cached && locationFreshness(cached) === 'fresh' && cached.governorate) {
-        applyRegion({
-          governorate: cached.governorate,
-          district: cached.district ?? null,
-          subDistrict: cached.subDistrict ?? null,
-        });
+        applyRegion(generalRegion(cached.governorate));
         setPhase('located');
         void refresh();
         return;
@@ -295,7 +300,7 @@ export default function NearbyUsersSheet({
           ? await divisionNamesFor(saved.regionIds)
           : EMPTY_REGION;
         if (!active) return;
-        applyRegion(savedRegion);
+        applyRegion(generalRegion(savedRegion.governorate));
         setPhase('located');
         void refresh();
         return;
@@ -376,94 +381,148 @@ export default function NearbyUsersSheet({
     };
   }, [open, currentUserId, refresh, scheduleRefresh]);
 
-  // ---------- النافذة اليدوية: تحميل المستوى الحالي ----------
+  // ---------- واجهة اختيار الموقع: تحميل القائمة الحالية ----------
   useEffect(() => {
-    if (!manualOpen) return undefined;
+    if (!pickerOpen) return undefined;
     let active = true;
 
     const load = async () => {
-      setManualLoading(true);
-      setManualError('');
-      if (manualLevel === 'governorate') {
+      setPickerLoading(true);
+      setPickerError('');
+      if (pickerView.mode === 'district' && pickerView.governorate) {
+        const { data, error } = await fetchDistricts(pickerView.governorate.id);
+        if (!active) return;
+        if (error) setPickerError('تعذر تحميل الأقضية. تحقق من الاتصال.');
+        setDistricts(data);
+      } else {
         const { data, error } = await fetchGovernorates();
         if (!active) return;
-        if (error) setManualError('تعذر تحميل المحافظات. تحقق من الاتصال.');
+        if (error) setPickerError('تعذر تحميل المحافظات. تحقق من الاتصال.');
         setGovernorates(data);
-      } else if (manualLevel === 'district' && manualGovernorate) {
-        const { data, error } = await fetchDistricts(manualGovernorate.id);
-        if (!active) return;
-        if (error) setManualError('تعذر تحميل الأقضية. تحقق من الاتصال.');
-        setDistricts(data);
-      } else if (manualLevel === 'sub_district' && manualDistrict) {
-        const { data, error } = await fetchSubDistricts(manualDistrict.id);
-        if (!active) return;
-        if (error) setManualError('تعذر تحميل النواحي. تحقق من الاتصال.');
-        setSubDistricts(data);
       }
-      if (active) setManualLoading(false);
+      if (active) setPickerLoading(false);
     };
 
     void load();
     return () => {
       active = false;
     };
-  }, [manualOpen, manualLevel, manualGovernorate, manualDistrict]);
+  }, [pickerOpen, pickerView.mode, pickerView.governorate?.id]);
 
-  // فتح التحديد اليدوي: المحافظات الـ19 دائماً، بصرف النظر عن الموقع الحالي.
-  const openManual = useCallback(() => {
-    setManualLevel(MANUAL_ROOT_SELECTION.level);
-    setManualGovernorate(MANUAL_ROOT_SELECTION.governorate);
-    setManualDistrict(MANUAL_ROOT_SELECTION.district);
-    setManualSearch('');
-    setManualError('');
-    setManualOpen(true);
+  // الضغط على اسم الموقع يفتح الواجهة: أقضية المحافظة الحالية إن عُرفت.
+  const openPicker = useCallback(() => {
+    setPickerView(pickerViewForRegion(regionRef.current));
+    setPickerSearch('');
+    setPickerError('');
+    setDistricts([]);
+    setPickerOpen(true);
   }, []);
 
-  const closeManual = useCallback(() => setManualOpen(false), []);
+  const closePicker = useCallback(() => setPickerOpen(false), []);
 
-  const manualGoUp = useCallback(() => {
-    const parent = manualParentSelection({
-      level: manualLevel,
-      governorate: manualGovernorate,
-      district: manualDistrict,
-    });
-    setManualSearch('');
-    setManualError('');
-    setManualLevel(parent.level);
-    setManualGovernorate(parent.governorate);
-    setManualDistrict(parent.district);
-  }, [manualLevel, manualGovernorate, manualDistrict]);
+  // الرجوع من الأقضية إلى المحافظات الـ19.
+  const pickerGoUp = useCallback(() => {
+    setPickerView(pickerParentView());
+    setPickerSearch('');
+    setPickerError('');
+    setDistricts([]);
+  }, []);
 
-  const applyManualRegion = useCallback((next: NearbyRegion) => {
+  // اختيار المحافظة كاملة أو القضاء يطبّق فوراً ويغلق الواجهة.
+  const applyPickedRegion = useCallback((next: NearbyRegion) => {
     applyRegion(next);
-    setManualOpen(false);
+    setPickerOpen(false);
     void refresh();
   }, [applyRegion, refresh]);
 
   const handleSelectGovernorate = useCallback((governorate: AdminDivision) => {
-    const next = manualAfterGovernorate(governorate);
-    setManualGovernorate(next.governorate);
-    setManualDistrict(next.district);
-    setManualLevel(next.level);
+    setPickerView(pickerAfterGovernorate(governorate));
     setDistricts([]);
-    setSubDistricts([]);
-    setManualSearch('');
-    setManualError('');
+    setPickerSearch('');
+    setPickerError('');
   }, []);
 
   const handleSelectDistrict = useCallback((district: AdminDivision) => {
-    const next = manualAfterDistrict(manualGovernorate, district);
-    setManualGovernorate(next.governorate);
-    setManualDistrict(next.district);
-    setManualLevel(next.level);
-    setSubDistricts([]);
-    setManualSearch('');
-    setManualError('');
-  }, [manualGovernorate]);
+    if (!pickerView.governorate) return;
+    applyPickedRegion(regionForDistrict(pickerView.governorate, district));
+  }, [applyPickedRegion, pickerView.governorate]);
 
-  const handleSelectSubDistrict = useCallback((sub: AdminDivision) => {
-    applyManualRegion(regionForSubDistrict(manualGovernorate, manualDistrict, sub));
-  }, [applyManualRegion, manualDistrict, manualGovernorate]);
+  const handleAllGovernorate = useCallback(() => {
+    if (!pickerView.governorate) return;
+    applyPickedRegion(pickerAllRegion(pickerView));
+  }, [applyPickedRegion, pickerView]);
+
+  /**
+   * إعادة تعيين الموقع: قراءة GPS جديدة تُحفظ عبر المسار المعتمد، ثم تُعتمد
+   * المحافظة وحدها موقعاً عاماً. الاختيار السابق يبقى عند أي فشل، والواجهة
+   * لا تُغلق تلقائياً، والكاش والواجهة لا يتحدثان قبل نجاح الحفظ.
+   */
+  const resetLocation = useCallback(async () => {
+    if (resetGuardRef.current) return;
+    resetGuardRef.current = true;
+    setResettingLocation(true);
+    setPickerError('');
+
+    try {
+      const outcome = await runNearbyLocationRequest({
+        request: requestCurrentLocation,
+        save: async (position) => {
+          const saved = await saveMyLocation({
+            latitude: position.latitude,
+            longitude: position.longitude,
+            accuracy: position.accuracy,
+          });
+          return { error: saved.error };
+        },
+      });
+
+      if (outcome.status !== 'located') {
+        // فشل GPS أو الحفظ: لا تغيير في الاختيار ولا إغلاق للواجهة.
+        setPickerError(outcome.message);
+        return;
+      }
+
+      const position = outcome.coords;
+
+      let savedRegion = EMPTY_REGION;
+      const savedState = await getMyLocationState();
+      if (savedState.regionIds.governorateId) {
+        savedRegion = await divisionNamesFor(savedState.regionIds);
+      }
+      let resolvedRegion = EMPTY_REGION;
+      if (!savedRegion.governorate) {
+        const { data: division } = await resolveAdminDivision(position.latitude, position.longitude);
+        resolvedRegion = division ?? EMPTY_REGION;
+      }
+
+      // الموقع العام محافظة وحدها: القضاء أو الناحية لا يُعتمدان عاماً.
+      const general = resetGeneralRegion(savedRegion, resolvedRegion);
+      if (!general.governorate) {
+        setPickerError('تعذر تحديد محافظتك من الموقع الجديد. حاول مرة أخرى.');
+        return;
+      }
+
+      applyRegion(general);
+      setPhase('located');
+      setPhaseError('');
+      writeCachedRegion(currentUserId, {
+        ...general,
+        latitude: position.latitude,
+        longitude: position.longitude,
+        accuracy: position.accuracy ?? null,
+        timestamp: position.timestamp,
+        capturedAt: new Date(position.timestamp || Date.now()).toISOString(),
+      });
+      setPickerOpen(false);
+      void refresh();
+    } catch (error) {
+      console.error('[nearby] تعذر إعادة تعيين الموقع:', error);
+      setPickerError(LOCATION_GENERIC_MESSAGE);
+    } finally {
+      setResettingLocation(false);
+      resetGuardRef.current = false;
+    }
+  }, [applyRegion, currentUserId, refresh]);
 
   const goUpRegion = useCallback(() => {
     applyRegion(parentRegion(regionRef.current));
@@ -507,25 +566,18 @@ export default function NearbyUsersSheet({
     navigate(`/profile/${encodeURIComponent(personId)}`);
   };
 
-  const manualItems = useMemo(() => {
-    if (manualLevel === 'governorate') return filterDivisions(governorates, manualSearch);
-    if (manualLevel === 'district') return filterDivisions(districts, manualSearch);
-    return filterDivisions(subDistricts, manualSearch);
-  }, [manualLevel, governorates, districts, subDistricts, manualSearch]);
+  const pickerItems = useMemo(() => {
+    if (pickerView.mode === 'district') return filterDivisions(districts, pickerSearch);
+    return filterDivisions(governorates, pickerSearch);
+  }, [pickerView.mode, districts, governorates, pickerSearch]);
 
   if (!open) return null;
 
   const area = areaLabel(region);
   const people = peopleState.people;
   const locating = phase === 'locating' || phase === 'idle';
-  const manualTitle =
-    manualLevel === 'governorate' ? 'المحافظات' : manualLevel === 'district' ? 'الأقضية' : 'النواحي';
-  const manualSelection: ManualSelection = {
-    level: manualLevel,
-    governorate: manualGovernorate,
-    district: manualDistrict,
-  };
-  const manualAllAction = manualAllLabel(manualSelection);
+  const pickerHeading = pickerTitle(pickerView);
+  const pickerAllAction = pickerAllLabel(pickerView);
 
   return createPortal(
     <div className="nearby-screen" role="dialog" aria-modal="true" aria-label="الأشخاص القريبون" dir="rtl">
@@ -547,14 +599,21 @@ export default function NearbyUsersSheet({
             onCheckedChange={(value) => void handleToggleNearbyVisible(value)}
             aria-label="الظهور في قائمة الأشخاص القريبين"
           />
-          <span className="nearby-area" title={area || 'لم تُحدد منطقتك'}>
+          {/* اسم الموقع يفتح واجهة الاختيار: المحافظة هي الموقع العام. */}
+          <button
+            type="button"
+            className="nearby-area"
+            onClick={openPicker}
+            title={area || 'لم تُحدد منطقتك'}
+            aria-label={`اختيار الموقع${area ? ` (${area})` : ''}`}
+          >
             {locating ? (
               <Loader2 size={12} className="nearby-area__spin" aria-hidden="true" />
             ) : (
               <MapPin size={12} aria-hidden="true" />
             )}
             <span className="nearby-area__name">{area || 'لم تُحدد منطقتك'}</span>
-          </span>
+          </button>
         </div>
       </header>
 
@@ -569,9 +628,6 @@ export default function NearbyUsersSheet({
           <ChevronLeft size={18} />
         </button>
         <span className="nearby-bar__count">{peopleCountLabel(people.length)}</span>
-        <button type="button" onClick={openManual} className="nearby-bar__manual">
-          تحديد يدوياً
-        </button>
       </nav>
 
       <div className="nearby-rows">
@@ -592,9 +648,6 @@ export default function NearbyUsersSheet({
                   إعادة المحاولة
                 </button>
               ) : null}
-              <button type="button" className="nearby-link" onClick={openManual}>
-                تحديد يدوياً
-              </button>
             </div>
           </div>
         ) : null}
@@ -614,16 +667,11 @@ export default function NearbyUsersSheet({
             <p>
               {area
                 ? 'لا يوجد أشخاص في هذه المنطقة حالياً.'
-                : 'لم نتمكن من تحديد منطقتك بدقة. اختر منطقتك يدوياً.'}
+                : 'لم نتمكن من تحديد منطقتك. اضغط اسم المنطقة بجانب «الظهور» لاختيارها.'}
             </p>
             {canGoUp(region) ? (
               <button type="button" className="nearby-link" onClick={goUpRegion}>
                 عرض المستوى الأعلى
-              </button>
-            ) : null}
-            {!area ? (
-              <button type="button" className="nearby-link" onClick={openManual}>
-                تحديد يدوياً
               </button>
             ) : null}
           </div>
@@ -658,87 +706,104 @@ export default function NearbyUsersSheet({
         ) : null}
       </div>
 
-      {/* ---------- نافذة التحديد اليدوي ---------- */}
-      {manualOpen ? (
+      {/* ---------- واجهة اختيار الموقع ---------- */}
+      {pickerOpen ? (
         <div
           className="nearby-sheet"
           role="dialog"
           aria-modal="true"
-          aria-label="التقسيم الإداري للعراق"
+          aria-label="اختيار الموقع"
           dir="rtl"
         >
           <header className="nearby-sheet__head">
             <div className="nearby-sheet__head-start">
-              <button type="button" onClick={closeManual} aria-label="إغلاق" className="nearby-icon-btn">
+              <button type="button" onClick={closePicker} aria-label="إغلاق" className="nearby-icon-btn">
                 <X size={20} />
               </button>
-              {manualLevel !== 'governorate' ? (
-                <button type="button" onClick={manualGoUp} aria-label="المستوى السابق" className="nearby-icon-btn">
+              {pickerView.mode === 'district' ? (
+                <button type="button" onClick={pickerGoUp} aria-label="قائمة المحافظات" className="nearby-icon-btn">
                   <ArrowRight size={20} />
                 </button>
               ) : null}
             </div>
-            <h2 className="nearby-sheet__title">التقسيم الإداري للعراق</h2>
+            <h2 className="nearby-sheet__title">{pickerHeading}</h2>
           </header>
 
           <div className="nearby-sheet__path">
-            {manualGovernorate ? (
-              <span className="nearby-sheet__crumb">{manualGovernorate.nameAr}</span>
+            {pickerView.mode === 'district' ? (
+              <button
+                type="button"
+                onClick={pickerGoUp}
+                className="nearby-sheet__crumb nearby-sheet__crumb--link"
+              >
+                العراق
+              </button>
             ) : (
               <span className="nearby-sheet__crumb nearby-sheet__crumb--active">العراق</span>
             )}
-            {manualDistrict ? <span className="nearby-sheet__crumb">{manualDistrict.nameAr}</span> : null}
+            {pickerView.governorate ? (
+              <span className="nearby-sheet__crumb nearby-sheet__crumb--active">
+                {pickerView.governorate.nameAr}
+              </span>
+            ) : null}
           </div>
 
           <div className="nearby-sheet__search">
             <Search size={16} aria-hidden="true" />
             <input
               type="search"
-              value={manualSearch}
-              onChange={(event) => setManualSearch(event.target.value)}
-              placeholder={`ابحث في ${manualTitle}...`}
-              aria-label={`بحث في ${manualTitle}`}
+              value={pickerSearch}
+              onChange={(event) => setPickerSearch(event.target.value)}
+              placeholder={`ابحث في ${pickerHeading}...`}
+              aria-label={`بحث في ${pickerHeading}`}
               inputMode="search"
             />
           </div>
 
           <div className="nearby-sheet__body">
-            {manualAllAction ? (
-              <button
-                type="button"
-                className="nearby-sheet__all"
-                onClick={() => applyManualRegion(manualAllRegion(manualSelection))}
-              >
-                {manualAllAction}
+            {pickerAllAction ? (
+              <button type="button" className="nearby-sheet__all" onClick={handleAllGovernorate}>
+                {pickerAllAction}
               </button>
             ) : null}
 
-            {manualLoading ? (
+            {pickerLoading ? (
               <p className="nearby-sheet__hint">جارٍ التحميل…</p>
-            ) : manualError ? (
-              <p className="nearby-sheet__hint" role="alert">{manualError}</p>
-            ) : manualItems.length === 0 ? (
+            ) : pickerError ? (
+              <p className="nearby-sheet__hint" role="alert">{pickerError}</p>
+            ) : pickerItems.length === 0 ? (
               <p className="nearby-sheet__hint">لا نتائج مطابقة.</p>
             ) : (
               <ul className="nearby-sheet__list">
-                {manualItems.map((item) => (
+                {pickerItems.map((item) => (
                   <li key={item.id}>
                     <button
                       type="button"
                       className="nearby-sheet__item"
                       onClick={() => {
-                        if (manualLevel === 'governorate') handleSelectGovernorate(item);
-                        else if (manualLevel === 'district') handleSelectDistrict(item);
-                        else handleSelectSubDistrict(item);
+                        if (pickerView.mode === 'governorate') handleSelectGovernorate(item);
+                        else handleSelectDistrict(item);
                       }}
                     >
                       <span>{item.nameAr}</span>
-                      {manualLevel !== 'sub_district' ? <ChevronLeft size={16} aria-hidden="true" /> : null}
+                      {pickerView.mode === 'governorate' ? <ChevronLeft size={16} aria-hidden="true" /> : null}
                     </button>
                   </li>
                 ))}
               </ul>
             )}
+          </div>
+
+          <div className="nearby-sheet__footer">
+            <button
+              type="button"
+              className="nearby-sheet__reset"
+              disabled={resettingLocation}
+              onClick={() => void resetLocation()}
+            >
+              <MapPin size={16} aria-hidden="true" />
+              {resettingLocation ? 'جارٍ تحديد الموقع…' : 'إعادة تعيين الموقع'}
+            </button>
           </div>
         </div>
       ) : null}

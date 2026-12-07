@@ -8372,7 +8372,7 @@ select,
   user-select: none;
 }
 
-/* كبسولة المنطقة: أيقونة + اسم المنطقة الحالية فقط، بلا عدّاد ولا أزرار. */
+/* كبسولة المنطقة: زر يفتح واجهة الاختيار — أيقونة + اسم الموقع العام. */
 .nearby-area {
   display: inline-flex;
   flex: 0 1 auto;
@@ -8380,14 +8380,21 @@ select,
   gap: 4px;
   min-width: 0;
   max-width: 34vw;
+  border: 0;
   border-radius: 999px;
   padding: 5px 10px;
   background: #181818;
   color: #c9c9cf;
+  font: inherit;
   font-size: 11px;
   line-height: 1;
   white-space: nowrap;
   overflow: hidden;
+  cursor: pointer;
+}
+
+.nearby-area:active {
+  background: #2c2c2e;
 }
 
 .nearby-area svg {
@@ -8412,7 +8419,7 @@ select,
   }
 }
 
-/* شريط الفلترة: رجوع للمستوى الأعلى + عدّاد عربي + تحديد يدوياً (بلا اسم منطقة). */
+/* شريط الفلترة: رجوع للمستوى الأعلى + عدّاد عربي (بلا زر تحديد قديم). */
 .nearby-bar {
   display: flex;
   flex: 0 0 auto;
@@ -8444,23 +8451,6 @@ select,
   color: #c9c9cf;
   font-size: 12px;
   white-space: nowrap;
-}
-
-.nearby-bar__manual {
-  margin-inline-start: auto;
-  flex: 0 0 auto;
-  border: 1px solid #181818;
-  border-radius: 999px;
-  padding: 5px 12px;
-  color: #ffffff;
-  background: transparent;
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.nearby-bar__manual:active {
-  background: #181818;
 }
 
 /* القائمة: صفوف بسيطة بفواصل رفيعة، بلا بطاقات. */
@@ -8568,19 +8558,22 @@ select,
   text-align: center;
 }
 
-/* ===== مفتاح الظهور: آلية واحدة لتحريك الدائرة — موضع مطلق، بلا transform =====
-   الكبسولة 44×24 مع box-sizing: border-box وpadding 2px وبلا حد، والدائرة 20×20
-   موضوعة مطلقاً: left 2px عند الإيقاف وleft 22px عند التفعيل، فتبقى داخل الحدود
-   في الحالتين: 2 + 20 + 20 + 2 = 44. لا translate ولا transform إطلاقاً، فلا
-   تعارض مع كلاسات Radix الافتراضية، وoverflow: hidden يمنع أي خروج. */
+/* ===== مفتاح الظهور: هندسة واحدة مضمونة — المقبض داخل الفقاعة دائماً =====
+   الكبسولة 44×24 بحدود داخلية 2px، والمقبض دائرة 20×20 موضوعة مطلقاً:
+   الإيقاف left 2px → 2+20 = 22، والتفعيل left 22px → 22+20 = 42، ويبقى 2px
+   يميناً في الحالتين (2+20+20+2 = 44). القيم الهندسية محمية بـ!important
+   من utility translate/transform في Radix، فلا يخرج المقبض ولا يُقص على أي
+   مقاس شاشة، ولا تغيّر استعلامات الهاتف مقاسه. */
 .nearby-users-switch {
   position: relative;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
   justify-content: flex-start;
-  width: 44px;
-  height: 24px;
+  width: 44px !important;
+  height: 24px !important;
+  min-width: 44px;
+  min-height: 24px;
   padding: 2px;
   margin: 0;
   box-sizing: border-box;
@@ -8588,6 +8581,8 @@ select,
   border-radius: 999px;
   overflow: hidden;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color 180ms ease;
 }
 
@@ -8604,41 +8599,45 @@ select,
   opacity: 0.5;
 }
 
-/* الدائرة: 20×20، بيضاء بظل وانتقال على left فقط (الآلية الوحيدة).
-   translate: none وtransform: none يلغيان أي utility ترجمة من المكوّن، فلا إزاحة
-   مضاعفة، ويبقى الموضع من هذه القاعدة وحدها. */
-.nearby-users-switch > span {
+/* المقبض: 20×20، وموضعه الأفقي من left وحده (لا translate/transform/scale).
+   top وleft محميان أيضاً، فلا تزحزحه utility خارج المسار في أي حالة. */
+.nearby-users-switch > span,
+.nearby-users-switch[data-state] > span {
   position: absolute;
-  top: 2px;
-  left: 2px;
+  top: 2px !important;
+  left: 2px !important;
+  right: auto !important;
   display: block;
-  width: 20px;
-  height: 20px;
-  margin: 0;
+  width: 20px !important;
+  height: 20px !important;
+  min-width: 20px !important;
+  min-height: 20px !important;
+  margin: 0 !important;
   flex: 0 0 20px;
   border-radius: 50%;
   background-color: #ffffff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
   transition: left 180ms ease;
-  translate: none;
-  transform: none;
+  translate: none !important;
+  transform: none !important;
+  scale: none !important;
 }
 
-/* عند التفعيل (dir="ltr"): الدائرة إلى أقصى اليمين داخل الكبسولة. */
+/* عند التفعيل (dir="ltr"): المقبض إلى أقصى اليمين داخل الكبسولة. */
 .nearby-users-switch[data-state="checked"] > span {
-  left: 22px;
-  translate: none;
-  transform: none;
+  left: 22px !important;
+  translate: none !important;
+  transform: none !important;
 }
 
-/* عند الإيقاف: الدائرة إلى أقصى اليسار داخل الكبسولة. */
+/* عند الإيقاف: المقبض إلى أقصى اليسار داخل الكبسولة. */
 .nearby-users-switch[data-state="unchecked"] > span {
-  left: 2px;
-  translate: none;
-  transform: none;
+  left: 2px !important;
+  translate: none !important;
+  transform: none !important;
 }
 
-/* ===== نافذة التحديد اليدوي (Bottom Sheet) ===== */
+/* ===== واجهة اختيار الموقع (Bottom Sheet) ===== */
 .nearby-sheet {
   position: fixed;
   inset-inline: 0;
@@ -8705,6 +8704,20 @@ select,
   color: #ffffff;
 }
 
+.nearby-sheet__crumb--link {
+  border: 0;
+  padding: 0;
+  color: #8e8e93;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.nearby-sheet__crumb--link:active {
+  color: #ffffff;
+}
+
 .nearby-sheet__search {
   display: flex;
   flex: 0 0 auto;
@@ -8759,6 +8772,36 @@ select,
   color: #8e8e93;
   font-size: 13px;
   text-align: center;
+}
+
+/* تذييل الواجهة: زر إعادة تعيين الموقع وحده، بلا أي عنصر آخر. */
+.nearby-sheet__footer {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid #181818;
+}
+
+.nearby-sheet__reset {
+  display: inline-flex;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid #181818;
+  border-radius: 999px;
+  padding: 11px 16px;
+  color: #34d399;
+  background: transparent;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.nearby-sheet__reset:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .nearby-sheet__list {
