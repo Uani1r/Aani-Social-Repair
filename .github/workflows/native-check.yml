@@ -1,0 +1,127 @@
+# وظيفة مؤقتة (تُحذف بعد الاستخدام): توليد pnpm-lock.yaml بإضافة
+# @capacitor-community/admob، والتحقق من تسجيل الإضافة الأصلية على Android
+# وiOS عبر `cap sync`، وبناء Android فعلياً. لا تدفع شيئاً ولا تنشر.
+name: Lockfile and native check (temporary)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/ad-reward-ssv]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lockfile-and-android:
+    name: Lockfile diff, cap sync and Android build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Resolve the lockfile with the new dependency
+        run: pnpm install --lockfile-only --no-frozen-lockfile
+
+      - name: Lockfile diff (1/4)
+        run: git --no-pager diff -- pnpm-lock.yaml | sed -n '1,200p'
+      - name: Lockfile diff (2/4)
+        run: git --no-pager diff -- pnpm-lock.yaml | sed -n '201,400p'
+      - name: Lockfile diff (3/4)
+        run: git --no-pager diff -- pnpm-lock.yaml | sed -n '401,600p'
+      - name: Lockfile diff (4/4)
+        run: git --no-pager diff -- pnpm-lock.yaml | sed -n '601,800p'
+
+      - name: Install dependencies fully
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Build the web assets Capacitor copies
+        run: pnpm --filter @workspace/aani-social run build
+
+      - name: Sync the native projects with Capacitor
+        working-directory: artifacts/aani-social
+        run: npx cap sync android ios
+
+      - name: Native registration files (diff)
+        run: |
+          git --no-pager diff --stat -- \
+            artifacts/aani-social/android/capacitor.settings.gradle \
+            artifacts/aani-social/android/app/capacitor.build.gradle \
+            artifacts/aani-social/ios/App/CapApp-SPM/Package.swift
+          git --no-pager diff -- \
+            artifacts/aani-social/android/capacitor.settings.gradle \
+            artifacts/aani-social/android/app/capacitor.build.gradle \
+            artifacts/aani-social/ios/App/CapApp-SPM/Package.swift | sed -n '1,200p'
+
+      - name: Plugin is registered for Android
+        working-directory: artifacts/aani-social
+        run: grep -R "admob" android/capacitor.settings.gradle android/app/capacitor.build.gradle
+
+      - name: Plugin is registered for iOS
+        working-directory: artifacts/aani-social
+        run: grep -R "admob" ios/App/CapApp-SPM/Package.swift
+
+      - name: Build Android debug
+        working-directory: artifacts/aani-social/android
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+  ios-build:
+    name: iOS build
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Build the web assets Capacitor copies
+        run: pnpm --filter @workspace/aani-social run build
+
+      - name: Sync the native projects with Capacitor
+        working-directory: artifacts/aani-social
+        run: npx cap sync ios
+
+      - name: Resolve Swift packages
+        working-directory: artifacts/aani-social/ios/App
+        run: xcodebuild -resolvePackageDependencies -project App.xcodeproj -scheme App
+
+      - name: Build iOS for the simulator (no signing)
+        working-directory: artifacts/aani-social/ios/App
+        run: |
+          xcodebuild build \
+            -project App.xcodeproj \
+            -scheme App \
+            -sdk iphonesimulator \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO

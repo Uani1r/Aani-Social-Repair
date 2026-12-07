@@ -82,6 +82,7 @@
     "zod": "catalog:"
   },
   "dependencies": {
+    "@capacitor-community/admob": "8.5.1",
     "@capacitor/android": "^8.6.3",
     "@capacitor/app": "^8.1.2",
     "@capacitor/browser": "^8.0.5",
