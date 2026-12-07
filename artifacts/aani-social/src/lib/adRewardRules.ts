@@ -12,6 +12,7 @@ export const AD_REWARD_AMOUNT = 5;
 export const AD_REWARD_MESSAGES = {
   disabled: "خدمة الربح المجاني غير متاحة حالياً.",
   unavailable: "خدمة الإعلان غير متوفرة الآن. حاول لاحقاً.",
+  consent: "لم تُمنح موافقة الإعلانات بعد. اضبط خيارات الخصوصية ثم حاول.",
   failed: "تعذّر تحميل الإعلان. لم تُضف أي عملات.",
   dismissed: "لم يكتمل الإعلان. لم تُضف أي عملات.",
   pending: "لم يصل تأكيد الخادم بعد. لا تُضاف عملات قبل التأكيد.",
@@ -23,6 +24,7 @@ export type AdRewardOutcome =
   | { kind: "pending" }
   | { kind: "unavailable" }
   | { kind: "disabled" }
+  | { kind: "consent" }
   | { kind: "failed" }
   | { kind: "dismissed" }
   | { kind: "unauthenticated" };
@@ -46,6 +48,8 @@ export function describeAdRewardOutcome(outcome: AdRewardOutcome): AdRewardMessa
       return { message: AD_REWARD_MESSAGES.unavailable, tone: "info" };
     case "disabled":
       return { message: AD_REWARD_MESSAGES.disabled, tone: "info" };
+    case "consent":
+      return { message: AD_REWARD_MESSAGES.consent, tone: "info" };
     case "unauthenticated":
       return { message: AD_REWARD_MESSAGES.unauthenticated, tone: "error" };
     case "dismissed":
@@ -90,6 +94,43 @@ export function interpretAdRewardClaim(row: unknown): AdRewardOutcome {
 }
 
 export type AdRewardClaimReader = () => Promise<AdRewardOutcome>;
+
+/** صورة معلومات الموافقة كما تعيدها UMP (الحقول اختيارية دفاعياً). */
+export type AdConsentSnapshot = {
+  canRequestAds?: boolean;
+  isConsentFormAvailable?: boolean;
+  privacyOptionsRequirementStatus?: string;
+};
+
+/** هل يُعرض نموذج الموافقة؟ فقط عندما تعلن UMP توفّره. */
+export function shouldShowConsentForm(info: AdConsentSnapshot | null | undefined): boolean {
+  return info?.isConsentFormAvailable === true;
+}
+
+/**
+ * هل يُسمح بطلب إعلان؟ فقط بـ`canRequestAds === true` صريحة من UMP.
+ * غياب الحقل أو فشل القراءة = لا إعلان (fail-closed).
+ */
+export function canRequestAdsAfterConsent(
+  info: AdConsentSnapshot | null | undefined,
+): boolean {
+  return info?.canRequestAds === true;
+}
+
+/** هل يجب إظهار مدخل خيارات الخصوصية؟ (UMP: required) */
+export function isPrivacyOptionsRequired(
+  info: AdConsentSnapshot | null | undefined,
+): boolean {
+  return info?.privacyOptionsRequirementStatus === "required";
+}
+
+/**
+ * ATT على iOS: يُطلب فقط في حالة `notDetermined`.
+ * رفض التتبع لا يمنع الإعلان غير المخصص، ولذلك لا يُعدّ شرطاً هنا.
+ */
+export function shouldRequestTracking(status: string | null | undefined): boolean {
+  return status === "notDetermined";
+}
 
 /**
  * انتظار تأكيد الخادم بعد إغلاق الإعلان: قراءة متكررة بمهلة محدودة.

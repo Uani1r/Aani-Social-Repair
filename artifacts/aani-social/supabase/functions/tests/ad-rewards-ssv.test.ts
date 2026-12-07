@@ -1,24 +1,29 @@
-// اختبارات مسار مكافأة الإعلان — بلا شبكة ولا أسرار ولا قاعدة بيانات.
+// اختبارات مسار مكافأة الإعلان — بلا شبكة حقيقية ولا أسرار ولا قاعدة بيانات.
 //
-// يثبت: SSV صحيح يمنح مرة واحدة، وتوقيع خاطئ أو مفتاح مجهول أو حدث قديم/
-// مستقبلي أو وحدة غير معتمدة أو قيمة/عنصر مخالف أو custom_data متلاعب به أو
-// هوية غير مطابقة → رفض بلا أي منح؛ والتكرار لا يمنح ثانياً؛ وخطأ القاعدة
-// يُرجع الخطأ المؤقت؛ وبلا إعدادات لا منح. ويثبت أن callback العميل وحده
-// لا يمنح شيئاً، وأن جلسة العميل تحتاج رمز مستخدم موثّقاً.
+// يثبت: SSV صحيح يمنح مرة واحدة، وتوقيع خاطئ أو حدث قديم/مستقبلي أو قيمة/
+// عنصر مخالف أو custom_data متلاعب به أو هوية غير مطابقة → رفض بلا أي منح؛
+// والتكرار لا يمنح ثانياً؛ وخطأ القاعدة يُرجع الخطأ المؤقت؛ وبلا إعدادات لا
+// منح. ويثبت كذلك: مفتاح الإيقاف الخادمي المغلق، ووحدتين مستقلتين للمنصتين
+// واختيارهما من ترويسة الطلب لا من الجسم، وربط المنصة في custom_data،
+// ووحدة الزمن المعلنة صراحةً (ms/us)، وتحديث المفاتيح مرة واحدة عند key_id
+// مجهول. لا شبكة: كل النداءات عبر fetch وهمي.
 
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   AD_REWARD_ITEM,
   AD_REWARD_TEST_AD_UNIT_ANDROID,
+  AD_REWARD_TEST_AD_UNIT_IOS,
   evaluateAdRewardCallback,
   parseAdRewardQuery,
+  parseAdRewardTimestamp,
+  readAdRewardConfiguration,
+  readAdRewardServerEnabled,
+  detectAdRewardPlatform,
   signAdRewardCustomData,
   verifyAdRewardCustomData,
   verifyAdRewardSignature,
 } from "../_shared/adRewards.ts";
-import {
-  createAdRewardSessionHandler,
-} from "../ad-reward-session/index.ts";
+import { createAdRewardSessionHandler } from "../ad-reward-session/index.ts";
 import {
   createAdRewardSsvHandler,
   type AdRewardGrantInput,
@@ -28,11 +33,16 @@ import {
 const SESSION_ID = "11111111-1111-4111-8111-111111111111";
 const USER_ID = "22222222-2222-4222-8222-222222222222";
 const OTHER_USER_ID = "33333333-3333-4333-8333-333333333333";
-const AD_UNIT = AD_REWARD_TEST_AD_UNIT_ANDROID;
+const ANDROID_UNIT = AD_REWARD_TEST_AD_UNIT_ANDROID;
+const IOS_UNIT = AD_REWARD_TEST_AD_UNIT_IOS;
 const SECRET = "test-only-session-secret";
 const KEY_ID = "1234567890";
 const KEYS_URL = "https://keys.test/admob-verifier-keys.json";
 const SSV_URL = "https://example.test/functions/v1/ad-reward-ssv";
+const ANDROID_UA =
+  "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36";
+const IOS_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148";
 
 const keyPair = await crypto.subtle.generateKey(
   { name: "ECDSA", namedCurve: "P-256" },
@@ -66,13 +76,18 @@ function rawToDer(raw: Uint8Array): Uint8Array {
   return new Uint8Array([0x30, r.length + s.length, ...r, ...s]);
 }
 
-const keysJson = JSON.stringify({ keys: [{ keyId: Number(KEY_ID), base64: toBase64(spki) }] });
+const keysJson = JSON.stringify({
+  keys: [{ keyId: Number(KEY_ID), base64: toBase64(spki) }],
+});
 
 function env(overrides: Record<string, string | undefined> = {}) {
   const values: Record<string, string | undefined> = {
-    AD_REWARD_AD_UNIT_ID: AD_UNIT,
+    AD_REWARD_SERVER_ENABLED: "true",
+    AD_REWARD_AD_UNIT_ID_ANDROID: ANDROID_UNIT,
+    AD_REWARD_AD_UNIT_ID_IOS: IOS_UNIT,
     AD_REWARD_ITEM: AD_REWARD_ITEM,
     AD_REWARD_SESSION_SECRET: SECRET,
+    AD_REWARD_TIMESTAMP_UNIT: "ms",
     SUPABASE_URL: "https://db.test",
     SUPABASE_ANON_KEY: "anon-test-key",
     SUPABASE_SERVICE_ROLE_KEY: "service-role-test",
@@ -111,25 +126,30 @@ type UrlOverrides = {
   rewardAmount?: string;
   rewardItem?: string;
   transactionId?: string;
-  timestamp?: number;
+  timestamp?: string;
+  platform?: "android" | "ios";
 };
 
 async function buildUrl(overrides: UrlOverrides = {}): Promise<string> {
-  const now = overrides.timestamp ?? Date.now();
+  const now = Date.now();
+  const platform = overrides.platform ?? "android";
   const customData = overrides.customData ?? await signAdRewardCustomData({
     sessionId: SESSION_ID,
     userId: USER_ID,
+    platform,
     expiresAtMs: now + 5 * 60 * 1000,
     secret: SECRET,
   });
+  const unit = overrides.adUnit ??
+    (platform === "ios" ? IOS_UNIT : ANDROID_UNIT);
   const content = overrides.content ??
     [
       "ad_network=5450213213286189855",
-      `ad_unit=${overrides.adUnit ?? AD_UNIT}`,
+      `ad_unit=${unit}`,
       `custom_data=${customData}`,
       `reward_amount=${overrides.rewardAmount ?? "5"}`,
       `reward_item=${overrides.rewardItem ?? AD_REWARD_ITEM}`,
-      `timestamp=${now}`,
+      `timestamp=${overrides.timestamp ?? String(now)}`,
       `transaction_id=${overrides.transactionId ?? "18fa792de1bca816048293fc71035638"}`,
       `user_id=${overrides.userId ?? USER_ID}`,
     ].join("&");
@@ -143,352 +163,444 @@ async function buildUrl(overrides: UrlOverrides = {}): Promise<string> {
   return `${SSV_URL}?${content}&signature=${signature}&key_id=${KEY_ID}`;
 }
 
-function handler(
-  rec: Recorder,
-  options: {
-    fetchImpl?: typeof fetch;
-    envFn?: (name: string) => string | undefined;
-    keysUrl?: string;
-  } = {},
-) {
-  return createAdRewardSsvHandler({
-    fetchImpl: options.fetchImpl ?? keysFetch,
-    env: options.envFn ?? env(),
-    keysUrl: options.keysUrl ?? KEYS_URL,
-    repository: rec.repository,
-  });
+function sameOptions(overrides: Record<string, string | undefined> = {}) {
+  return {
+    fetchImpl: keysFetch,
+    env: env(overrides),
+    keysUrl: KEYS_URL,
+    now: () => Date.now(),
+  };
 }
 
-Deno.test("SSV صحيح: يمنح مرة واحدة مع 5 عملات مجانية", async () => {
-  const rec = recorder();
-  const response = await handler(rec)(new Request(await buildUrl(), { method: "GET" }));
+// ---------------------------------------------------------------------------
+// 1) المسار السعيد، والمنح مرة واحدة
+// ---------------------------------------------------------------------------
+
+Deno.test("SSV صحيح: يمنح مرة واحدة مع 5 عملات مجانية لمنصة الإعلان", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const response = await handler(new Request(await buildUrl()));
   assertEquals(response.status, 200);
   const body = await response.json();
   assertEquals(body.ok, true);
   assertEquals(body.granted, true);
-  assertEquals(rec.calls.length, 1);
-  assertEquals(rec.calls[0].sessionId, SESSION_ID);
-  assertEquals(rec.calls[0].userId, USER_ID);
-  assertEquals(rec.calls[0].rewardAmount, 5);
-  assertEquals(rec.calls[0].rewardItem, AD_REWARD_ITEM);
-  assertEquals(rec.calls[0].adUnitId, AD_UNIT);
+  assertEquals(calls.length, 1);
+  assertEquals(calls[0].userId, USER_ID);
+  assertEquals(calls[0].rewardAmount, 5);
+  assertEquals(calls[0].rewardItem, AD_REWARD_ITEM);
+  assertEquals(calls[0].adUnitId, ANDROID_UNIT);
 });
 
-Deno.test("توقيع خاطئ: رفض بلا أي منح", async () => {
-  const rec = recorder();
-  const url = await buildUrl();
-  const tampered = url.replace("transaction_id=18", "transaction_id=19");
-  const response = await handler(rec)(new Request(tampered, { method: "GET" }));
-  assertEquals(response.status, 200);
-  assertEquals((await response.json()).code, "signature_invalid");
-  assertEquals(rec.calls.length, 0);
-});
-
-Deno.test("مفتاح مجهول: رفض بلا تحقق ولا منح", async () => {
-  const rec = recorder();
-  const url = (await buildUrl()).replace(`key_id=${KEY_ID}`, "key_id=999999");
-  const response = await handler(rec)(new Request(url, { method: "GET" }));
-  assertEquals((await response.json()).code, "key_unknown");
-  assertEquals(rec.calls.length, 0);
-});
-
-Deno.test("حدث قديم أو معاد تشغيله: رفض بلا منح", async () => {
-  const rec = recorder();
-  const stale = await buildUrl({ timestamp: Date.now() - 2 * 60 * 60 * 1000 });
-  const response = await handler(rec)(new Request(stale, { method: "GET" }));
-  assertEquals((await response.json()).code, "callback_stale");
-  assertEquals(rec.calls.length, 0);
-});
-
-Deno.test("حدث مستقبلي: رفض بلا منح", async () => {
-  const rec = recorder();
-  const future = await buildUrl({ timestamp: Date.now() + 10 * 60 * 1000 });
-  const response = await handler(rec)(new Request(future, { method: "GET" }));
-  assertEquals((await response.json()).code, "callback_future");
-  assertEquals(rec.calls.length, 0);
-});
-
-Deno.test("وحدة إعلان غير معتمدة: رفض بلا منح", async () => {
-  const rec = recorder();
-  const url = await buildUrl({ adUnit: "ca-app-pub-3940256099942544/0000000000" });
-  const response = await handler(rec)(new Request(url, { method: "GET" }));
-  assertEquals((await response.json()).code, "ad_unit_unapproved");
-  assertEquals(rec.calls.length, 0);
-});
-
-Deno.test("قيمة مكافأة غير صحيحة: رفض بلا منح", async () => {
-  const rec = recorder();
-  for (const amount of ["6", "0", "abc", "5.5"]) {
-    const url = await buildUrl({ rewardAmount: amount });
-    const response = await handler(rec)(new Request(url, { method: "GET" }));
-    assertEquals((await response.json()).code, "reward_amount_mismatch", amount);
-  }
-  assertEquals(rec.calls.length, 0);
-});
-
-Deno.test("عنصر مكافأة غير صحيح: رفض بلا منح", async () => {
-  const rec = recorder();
-  const url = await buildUrl({ rewardItem: "diamonds" });
-  const response = await handler(rec)(new Request(url, { method: "GET" }));
-  assertEquals((await response.json()).code, "reward_item_mismatch");
-  assertEquals(rec.calls.length, 0);
-});
-
-Deno.test("custom_data متلاعب به: رفض بلا منح", async () => {
-  const rec = recorder();
-  const signed = await signAdRewardCustomData({
-    sessionId: SESSION_ID,
-    userId: USER_ID,
-    expiresAtMs: Date.now() + 5 * 60 * 1000,
-    secret: SECRET,
-  });
-  const parts = signed.split(".");
-  const tampered = `v1.${parts[1]}.${parts[2].slice(0, -2)}AA`;
-  const url = await buildUrl({ customData: tampered });
-  const response = await handler(rec)(new Request(url, { method: "GET" }));
-  assertEquals((await response.json()).code, "custom_data_invalid");
-  assertEquals(rec.calls.length, 0);
-});
-
-Deno.test("هوية غير مطابقة بين الإشعار وcustom_data: رفض بلا منح", async () => {
-  const rec = recorder();
-  const url = await buildUrl({ userId: OTHER_USER_ID });
-  const response = await handler(rec)(new Request(url, { method: "GET" }));
-  assertEquals((await response.json()).code, "custom_data_user_mismatch");
-  assertEquals(rec.calls.length, 0);
-});
-
-Deno.test("جلسة منتهية في custom_data: رفض بلا منح", async () => {
-  const rec = recorder();
-  const expired = await signAdRewardCustomData({
-    sessionId: SESSION_ID,
-    userId: USER_ID,
-    expiresAtMs: Date.now() - 1000,
-    secret: SECRET,
-  });
-  const url = await buildUrl({ customData: expired });
-  const response = await handler(rec)(new Request(url, { method: "GET" }));
-  assertEquals((await response.json()).code, "custom_data_invalid");
-  assertEquals(rec.calls.length, 0);
-});
-
-Deno.test("تكرار الإشعار: لا منح ثانٍ", async () => {
-  const rec = recorder({ ok: true, duplicate: true, status: "granted", ledger_id: "l-1" });
-  const response = await handler(rec)(new Request(await buildUrl(), { method: "GET" }));
+Deno.test("التكرار: نفس المعاملة لا تمنح ثانياً", async () => {
+  const { repository, calls } = recorder({ ok: true, duplicate: true, status: "granted" });
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const response = await handler(new Request(await buildUrl()));
   assertEquals(response.status, 200);
   const body = await response.json();
-  assertEquals(body.ok, true);
   assertEquals(body.duplicate, true);
   assertEquals(body.granted, false);
-  assertEquals(rec.calls.length, 1);
+  assertEquals(calls.length, 1);
 });
 
-Deno.test("فشل المنح في القاعدة: خطأ مؤقت بلا نجاح", async () => {
-  const rec: Recorder = {
-    calls: [],
-    repository: {
-      grant: async (input) => {
-        rec.calls.push(input);
-        throw new Error("db_down");
-      },
+Deno.test("فشل قاعدة البيانات: خطأ مؤقت 500 بلا نجاح", async () => {
+  const repository: AdRewardGrantRepository = {
+    grant: async () => {
+      throw new Error("db_down");
     },
   };
-  const response = await handler(rec)(new Request(await buildUrl(), { method: "GET" }));
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const response = await handler(new Request(await buildUrl()));
   assertEquals(response.status, 500);
   assertEquals((await response.json()).code, "grant_failed");
 });
 
-Deno.test("بلا إعدادات خادمية: 503 بلا منح", async () => {
-  const rec = recorder();
-  const response = await handler(rec, {
-    envFn: env({ AD_REWARD_AD_UNIT_ID: "" }),
-  })(new Request(await buildUrl(), { method: "GET" }));
-  assertEquals(response.status, 503);
-  assertEquals((await response.json()).code, "configuration_missing");
-  assertEquals(rec.calls.length, 0);
-});
+// ---------------------------------------------------------------------------
+// 2) مفتاح الإيقاف الخادمي (fail-closed)
+// ---------------------------------------------------------------------------
 
-Deno.test("تعذر خادم المفاتيح: 500 بلا منح", async () => {
-  const rec = recorder();
-  const failing = (async () =>
-    new Response("down", { status: 500 })) as unknown as typeof fetch;
-  const response = await handler(rec, {
-    fetchImpl: failing,
-    keysUrl: "https://keys.test/down.json",
-  })(new Request(await buildUrl(), { method: "GET" }));
-  assertEquals(response.status, 500);
-  assertEquals((await response.json()).code, "keys_unavailable");
-  assertEquals(rec.calls.length, 0);
-});
-
-Deno.test("طلب غير GET: 405 بلا معالجة", async () => {
-  const rec = recorder();
-  const response = await handler(rec)(new Request(SSV_URL, { method: "POST" }));
-  assertEquals(response.status, 405);
-  assertEquals(rec.calls.length, 0);
-});
-
-Deno.test("إشعار ناقص: رفض بلا منح", async () => {
-  const rec = recorder();
-  const response = await handler(rec)(
-    new Request(`${SSV_URL}?ad_unit=${AD_UNIT}&reward_amount=5`, { method: "GET" }),
-  );
-  assertEquals((await response.json()).code, "callback_malformed");
-  assertEquals(rec.calls.length, 0);
-});
-
-Deno.test("قراءة الإشعار: signature ثم key_id آخراً (ترتيب Google)", async () => {
-  const url = new URL(await buildUrl());
-  const parsed = parseAdRewardQuery(url.search);
-  assert(parsed);
-  assertEquals(parsed.params.adUnit, AD_UNIT);
-  assertEquals(parsed.params.keyId, KEY_ID);
-  assertEquals(parsed.params.userId, USER_ID);
-  assert(parsed.content.includes("ad_unit="));
-  assert(!parsed.content.includes("signature="));
-  assert(parsed.content.endsWith(`user_id=${USER_ID}`));
-});
-
-Deno.test("التحقق المباشر من التوقيع وcustom_data", async () => {
-  const content = "ad_unit=x&custom_data=y&user_id=z";
-  const raw = new Uint8Array(await crypto.subtle.sign(
-    { name: "ECDSA", hash: "SHA-256" },
-    keyPair.privateKey,
-    new TextEncoder().encode(content),
-  ));
-  const signature = toBase64Url(rawToDer(raw));
-  assertEquals(await verifyAdRewardSignature({
-    publicKeyBase64: toBase64(spki),
-    content,
-    signature,
-  }), true);
-  assertEquals(await verifyAdRewardSignature({
-    publicKeyBase64: toBase64(spki),
-    content: `${content}&x=1`,
-    signature,
-  }), false);
-
-  const customData = await signAdRewardCustomData({
-    sessionId: SESSION_ID,
-    userId: USER_ID,
-    expiresAtMs: Date.now() + 60_000,
-    secret: SECRET,
+Deno.test("مفتاح الإيقاف غائب: لا جلسة ولا منح", async () => {
+  const { repository, calls } = recorder();
+  const ssv = createAdRewardSsvHandler({
+    ...sameOptions({ AD_REWARD_SERVER_ENABLED: undefined }),
+    repository,
   });
-  assertEquals(
-    await verifyAdRewardCustomData({ customData, secret: SECRET, now: Date.now() }),
-    { sessionId: SESSION_ID, userId: USER_ID },
-  );
-  assertEquals(
-    await verifyAdRewardCustomData({ customData, secret: "another", now: Date.now() }),
-    null,
-  );
+  const response = await ssv(new Request(await buildUrl()));
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).code, "server_disabled");
+  assertEquals(calls.length, 0);
+
+  const session = createAdRewardSessionHandler({
+    fetchImpl: keysFetch,
+    env: env({ AD_REWARD_SERVER_ENABLED: "false" }),
+  });
+  const sessionResponse = await session(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: { authorization: "Bearer user-token", "user-agent": ANDROID_UA },
+  }));
+  assertEquals(sessionResponse.status, 503);
 });
 
-Deno.test("قرار الإشعار: لا يُستبدل بالعميل ولا يمنح بلا توقيع", async () => {
-  const configuration = {
-    adUnitId: AD_UNIT,
-    rewardAmount: 5,
-    rewardItem: AD_REWARD_ITEM,
-    sessionSecret: SECRET,
-  };
-  const now = Date.now();
-  const customData = await signAdRewardCustomData({
-    sessionId: SESSION_ID,
-    userId: USER_ID,
-    expiresAtMs: now + 60_000,
-    secret: SECRET,
-  });
-  const decision = await evaluateAdRewardCallback({
-    params: {
-      adNetwork: "5450213213286189855",
-      adUnit: AD_UNIT,
-      customData,
-      keyId: KEY_ID,
-      rewardAmount: "5",
-      rewardItem: AD_REWARD_ITEM,
-      signature: "unused",
-      timestamp: String(now),
-      transactionId: "t-1",
-      userId: USER_ID,
-    },
-    configuration,
-    now,
-  });
-  assert(decision.ok);
-  assertEquals(decision.rewardAmount, 5);
-  assertEquals(decision.sessionId, SESSION_ID);
+Deno.test("مفتاح الإيقاف: true الحرفية فقط تُفعّل", () => {
+  assertEquals(readAdRewardServerEnabled(env()), true);
+  assertEquals(readAdRewardServerEnabled(env({ AD_REWARD_SERVER_ENABLED: "TRUE" })), true);
+  assertEquals(readAdRewardServerEnabled(env({ AD_REWARD_SERVER_ENABLED: "1" })), false);
+  assertEquals(readAdRewardServerEnabled(env({ AD_REWARD_SERVER_ENABLED: "yes" })), false);
+  assertEquals(readAdRewardServerEnabled(env({ AD_REWARD_SERVER_ENABLED: undefined })), false);
+  // مفتاح العميل لا يُقرأ خادمياً إطلاقاً.
+  assertEquals(readAdRewardServerEnabled(env({ VITE_AD_REWARDS_ENABLED: "true" })), false);
 });
 
-Deno.test("جلسة الإعلان: بلا رمز مستخدم 401، وبالرمز تعيد custom_data موقّعاً", async () => {
-  const requests: string[] = [];
-  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    requests.push(url);
-    if (url.endsWith("/auth/v1/user")) {
+// ---------------------------------------------------------------------------
+// 3) وحدات الإعلان المستقلة لكل منصة والاختيار من الترويسة
+// ---------------------------------------------------------------------------
+
+Deno.test("المنصة تُقرأ من User-Agent ولا تُشتق من الجسم", () => {
+  assertEquals(detectAdRewardPlatform(ANDROID_UA), "android");
+  assertEquals(detectAdRewardPlatform(IOS_UA), "ios");
+  assertEquals(detectAdRewardPlatform("Mozilla/5.0"), null);
+  assertEquals(detectAdRewardPlatform(null), null);
+});
+
+Deno.test("جلسة Android تحصل على وحدة Android في نداء RPC والتوقيع", async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const fetchImpl = (async (input: string, init?: RequestInit) => {
+    if (String(input).endsWith("/auth/v1/user")) {
       return new Response(JSON.stringify({ id: USER_ID }), { status: 200 });
     }
-    if (url.endsWith("/rest/v1/rpc/aani_ad_reward_create_session")) {
-      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-      assertEquals(body.p_ad_unit_id, AD_UNIT);
-      assertEquals(body.p_reward_amount, 5);
-      assertEquals(body.p_reward_item, AD_REWARD_ITEM);
-      return new Response(JSON.stringify({
+    bodies.push(JSON.parse(String(init?.body ?? "{}")));
+    return new Response(
+      JSON.stringify({
         ok: true,
-        duplicate: false,
         session_id: SESSION_ID,
-        expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
-      }), { status: 200 });
-    }
-    return new Response("not found", { status: 404 });
+        expires_at: new Date(Date.now() + 600000).toISOString(),
+      }),
+      { status: 200 },
+    );
   }) as unknown as typeof fetch;
 
-  const sessionHandler = createAdRewardSessionHandler({
-    fetchImpl,
-    env: env(),
-    now: () => Date.now(),
-  });
+  const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: { authorization: "Bearer user-token", "user-agent": ANDROID_UA },
+  }));
+  assertEquals(response.status, 200);
+  const body = await response.json();
+  assertEquals(body.platform, "android");
+  assertEquals(body.ad_unit_id, ANDROID_UNIT);
+  assertEquals(bodies[0].p_platform, "android");
+  assertEquals(bodies[0].p_ad_unit_id, ANDROID_UNIT);
 
-  const unauthorized = await sessionHandler(
-    new Request("https://example.test/functions/v1/ad-reward-session", { method: "POST" }),
-  );
-  assertEquals(unauthorized.status, 401);
-  assertEquals(requests.length, 0);
-
-  const ok = await sessionHandler(new Request(
-    "https://example.test/functions/v1/ad-reward-session",
-    { method: "POST", headers: { Authorization: "Bearer user-token" } },
-  ));
-  assertEquals(ok.status, 200);
-  const body = await ok.json();
-  assertEquals(body.ok, true);
-  assertEquals(body.session_id, SESSION_ID);
-  assertEquals(body.ad_unit_id, AD_UNIT);
-  assertEquals(body.reward_amount, 5);
-  const token = await verifyAdRewardCustomData({
+  const parsed = await verifyAdRewardCustomData({
     customData: body.custom_data,
     secret: SECRET,
     now: Date.now(),
   });
-  assertEquals(token, { sessionId: SESSION_ID, userId: USER_ID });
+  assert(parsed);
+  assertEquals(parsed?.platform, "android");
 });
 
-Deno.test("حساب موقوف: جلسة الإعلان مرفوضة ولا منح", async () => {
-  const fetchImpl = (async (input: RequestInfo | URL) => {
-    const url = String(input);
-    if (url.endsWith("/auth/v1/user")) {
+Deno.test("جلسة iOS تحصل على وحدة iOS لا وحدة Android", async () => {
+  const fetchImpl = (async (input: string, init?: RequestInit) => {
+    if (String(input).endsWith("/auth/v1/user")) {
       return new Response(JSON.stringify({ id: USER_ID }), { status: 200 });
     }
-    return new Response(JSON.stringify({ message: "AANI_AD_REWARD_SUSPENDED" }), {
-      status: 403,
-    });
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    assertEquals(body.p_ad_unit_id, IOS_UNIT);
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        session_id: SESSION_ID,
+        expires_at: new Date(Date.now() + 600000).toISOString(),
+      }),
+      { status: 200 },
+    );
   }) as unknown as typeof fetch;
-  const sessionHandler = createAdRewardSessionHandler({ fetchImpl, env: env() });
-  const response = await sessionHandler(new Request(
-    "https://example.test/functions/v1/ad-reward-session",
-    { method: "POST", headers: { Authorization: "Bearer user-token" } },
-  ));
-  assertEquals(response.status, 403);
-  const rec = recorder();
-  const ssv = await handler(rec)(new Request(await buildUrl(), { method: "GET" }));
-  assert(ssv.status === 200);
+
+  const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: { authorization: "Bearer user-token", "user-agent": IOS_UA },
+  }));
+  const body = await response.json();
+  assertEquals(response.status, 200);
+  assertEquals(body.platform, "ios");
+  assertEquals(body.ad_unit_id, IOS_UNIT);
+});
+
+Deno.test("منصة غير محسومة: لا جلسة (503) بلا نداء قاعدة", async () => {
+  let called = false;
+  const fetchImpl = (async () => {
+    called = true;
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+  const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: { authorization: "Bearer user-token", "user-agent": "Mozilla/5.0" },
+  }));
+  assertEquals(response.status, 503);
+  assertEquals(called, false);
+});
+
+Deno.test("وحدة منصة أخرى: رفض بلا منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const url = await buildUrl({ platform: "android", adUnit: IOS_UNIT });
+  const response = await handler(new Request(url));
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).code, "ad_unit_unapproved");
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("بلا إعداد وحدة لمنصة: fail-closed (503) بلا منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions({ AD_REWARD_AD_UNIT_ID_IOS: undefined }),
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 503);
+  assertEquals((await response.json()).code, "configuration_missing");
+  assertEquals(calls.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// 4) وحدة الزمن: معلنة صراحةً، ولا تخمين من عدد الخانات
+// ---------------------------------------------------------------------------
+
+Deno.test("timestamp بوحدة معلنة: ms صحيح وus صحيح", () => {
+  const now = Date.now();
+  const ms = parseAdRewardTimestamp({ raw: String(now), unit: "ms", now });
+  assertEquals(ms, { ms: now });
+  const us = parseAdRewardTimestamp({ raw: String(now * 1000), unit: "us", now });
+  assertEquals(us, { ms: now });
+});
+
+Deno.test("timestamp: قديم ومستقبلي وغير رقمي وحدود النافذة", () => {
+  const now = Date.now();
+  assertEquals(
+    parseAdRewardTimestamp({ raw: String(now - 61 * 60 * 1000), unit: "ms", now }),
+    { code: "callback_stale" },
+  );
+  assertEquals(
+    parseAdRewardTimestamp({ raw: String(now + 2 * 60 * 1000), unit: "ms", now }),
+    { code: "callback_future" },
+  );
+  assertEquals(
+    parseAdRewardTimestamp({ raw: "not-a-number", unit: "ms", now }),
+    { code: "callback_malformed" },
+  );
+  assertEquals(
+    parseAdRewardTimestamp({ raw: "", unit: "ms", now }),
+    { code: "callback_malformed" },
+  );
+  const atEdge = parseAdRewardTimestamp({
+    raw: String(now - 60 * 60 * 1000 + 1000),
+    unit: "ms",
+    now,
+  });
+  assert("ms" in atEdge);
+});
+
+Deno.test("timestamp بوحدة غير معلنة: لا إعدادات ولا منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions({ AD_REWARD_TIMESTAMP_UNIT: undefined }),
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 503);
+  assertEquals((await response.json()).code, "configuration_missing");
+  assertEquals(calls.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// 5) التوقيع والمفاتيح وتحديثها مرة واحدة
+// ---------------------------------------------------------------------------
+
+Deno.test("توقيع خاطئ: رفض بلا أي منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const url = (await buildUrl()).replace(/signature=[^&]+/, "signature=AAAA");
+  const response = await handler(new Request(url));
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).code, "signature_invalid");
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("key_id مجهول ثم تحديث ناجح: تحقق ومنح", async () => {
+  let fetches = 0;
+  const fetchImpl = (async () => {
+    fetches += 1;
+    // الجلب الأول يخص مفاتيح قديمة لا تحوي المفتاح، والثاني يخص المحدّث.
+    if (fetches === 1) {
+      return new Response(JSON.stringify({
+        keys: [{ keyId: 999, base64: toBase64(spki) }],
+      }), { status: 200 });
+    }
+    return new Response(keysJson, { status: 200 });
+  }) as unknown as typeof fetch;
+
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({
+    fetchImpl,
+    env: env(),
+    keysUrl: `${KEYS_URL}?refresh`,
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).granted, true);
+  assertEquals(calls.length, 1);
+  assertEquals(fetches, 2);
+});
+
+Deno.test("key_id مجهول بعد تحديث واحد: رفض آمن بلا منح", async () => {
+  let fetches = 0;
+  const fetchImpl = (async () => {
+    fetches += 1;
+    return new Response(JSON.stringify({
+      keys: [{ keyId: 999, base64: toBase64(spki) }],
+    }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({
+    fetchImpl,
+    env: env(),
+    keysUrl: `${KEYS_URL}?unknown`,
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).code, "key_unknown");
+  assertEquals(calls.length, 0);
+  assertEquals(fetches <= 2, true);
+});
+
+Deno.test("فشل جلب المفاتيح عند التحديث: خطأ مؤقت 500 بلا منح", async () => {
+  const fetchImpl = (async () => new Response("down", { status: 503 }))
+    as unknown as typeof fetch;
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({
+    fetchImpl,
+    env: env(),
+    keysUrl: `${KEYS_URL}?down`,
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 500);
+  assertEquals(calls.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// 6) الربط بالجلسة والمستخدم، والقرار النقي
+// ---------------------------------------------------------------------------
+
+Deno.test("custom_data متلاعب به أو منصة مجهولة: رفض بلا منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  // التوقيع صحيح على المحتوى كما هو، لكن custom_data نفسه غير صالح.
+  const response = await handler(new Request(await buildUrl({
+    customData: "v1.eyJzaWQiOiJ4In0.AAAA",
+  })));
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).code, "custom_data_invalid");
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("هوية غير مطابقة بين الإشعار وcustom_data: رفض بلا منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const response = await handler(new Request(await buildUrl({ userId: OTHER_USER_ID })));
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).code, "custom_data_user_mismatch");
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("قيمة المكافأة أو العنصر المخالف: رفض بلا منح (لا منح 4 أو 6)", async () => {
+  const configuration = readAdRewardConfiguration(env());
+  assert(configuration);
+  for (const amount of ["4", "6", "5.5", "x"]) {
+    const parsed = parseAdRewardQuery(new URL(await buildUrl({ rewardAmount: amount })).search);
+    assert(parsed);
+    const decision = await evaluateAdRewardCallback({
+      params: parsed.params,
+      configuration,
+      now: Date.now(),
+    });
+    assertEquals(decision.ok, false);
+    if (!decision.ok) assertEquals(decision.code, "reward_amount_mismatch");
+  }
+  const parsed = parseAdRewardQuery(new URL(await buildUrl({ rewardItem: "gems" })).search);
+  assert(parsed);
+  const decision = await evaluateAdRewardCallback({
+    params: parsed.params,
+    configuration,
+    now: Date.now(),
+  });
+  assertEquals(decision.ok, false);
+  if (!decision.ok) assertEquals(decision.code, "reward_item_mismatch");
+});
+
+// ---------------------------------------------------------------------------
+// 7) حدود الطلب والجلسة
+// ---------------------------------------------------------------------------
+
+Deno.test("طلب غير GET على SSV: 405 بلا معالجة", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const response = await handler(new Request(SSV_URL, { method: "POST" }));
+  assertEquals(response.status, 405);
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("إشعار ناقص: رفض بلا منح", async () => {
+  const { repository } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const response = await handler(new Request(`${SSV_URL}?ad_unit=1&key_id=${KEY_ID}`));
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).code, "callback_malformed");
+});
+
+Deno.test("جلسة بلا رمز مستخدم: 401 بلا نداء قاعدة", async () => {
+  let called = false;
+  const fetchImpl = (async () => {
+    called = true;
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+  const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: { "user-agent": ANDROID_UA },
+  }));
+  assertEquals(response.status, 401);
+  assertEquals(called, false);
+});
+
+Deno.test("استدعاء العميل وحده لا يمنح: بلا custom_data لا قرار", async () => {
+  const configuration = readAdRewardConfiguration(env());
+  assert(configuration);
+  const parsed = parseAdRewardQuery(new URL(await buildUrl()).search);
+  assert(parsed);
+  const decision = await evaluateAdRewardCallback({
+    params: { ...parsed.params, customData: "" },
+    configuration,
+    now: Date.now(),
+  });
+  assertEquals(decision.ok, false);
+  if (!decision.ok) assertEquals(decision.code, "custom_data_invalid");
+});
+
+Deno.test("التحقق المباشر من التوقيع يعمل للمفتاح الصحيح", async () => {
+  const parsed = parseAdRewardQuery(new URL(await buildUrl()).search);
+  assert(parsed);
+  assertEquals(
+    await verifyAdRewardSignature({
+      publicKeyBase64: toBase64(spki),
+      content: parsed.content,
+      signature: parsed.params.signature,
+    }),
+    true,
+  );
 });

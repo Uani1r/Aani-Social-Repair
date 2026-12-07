@@ -1,14 +1,19 @@
 // إنشاء جلسة إعلان مكافأة موقّعة — بجلسة المستخدم فقط.
 //
+// - مفتاح إيقاف خادمي مستقل: بلا `AD_REWARD_SERVER_ENABLED=true` لا جلسة.
 // - الهوية من رمز الجلسة الموثّق (`/auth/v1/user`)، ولا user_id من الجسم.
-// - وحدة الإعلان والقيمة والعنصر من إعدادات الخادم وحدها، لا من العميل.
+// - المنصة من ترويسة الطلب (User-Agent) لا من جسم يرسله العميل، ووحدات
+//   الإعلان مستقلة لكل منصة، والقيمة والعنصر من إعدادات الخادم وحدها.
 // - الجلسة تُنشأ بدالة قاعدة البيانات بصاحب الجلسة نفسه، ثم تُوقّع
-//   custom_data بـHMAC-SHA256 (السر في بيئة الدالة وحدها).
+//   custom_data بـHMAC-SHA256 (السر في بيئة الدالة وحدها) مع المنصة.
 // - لا عملات هنا ولا نجاح: الجلسة تسمح بطلب إعلان، والمنح يبقى في
 //   `ad-reward-ssv` بعد تحقق SSV فقط.
 
 import {
+  detectAdRewardPlatform,
+  readAdRewardAdUnitForPlatform,
   readAdRewardConfiguration,
+  readAdRewardServerEnabled,
   signAdRewardCustomData,
 } from "../_shared/adRewards.ts";
 
@@ -18,6 +23,8 @@ export const AD_REWARD_SESSION_UNAUTHORIZED =
   "يجب تسجيل الدخول للمشاركة.";
 export const AD_REWARD_SESSION_UNAVAILABLE =
   "خدمة الإعلان غير متوفرة حالياً.";
+export const AD_REWARD_SESSION_PLATFORM_UNRESOLVED =
+  "خدمة الإعلان غير متوفرة الآن على هذا الجهاز.";
 
 type Deps = {
   fetchImpl: typeof fetch;
@@ -46,12 +53,27 @@ export function createAdRewardSessionHandler(
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 405);
     }
 
+    // المفتاح الخادمي أولاً: تعطيله يعني لا جلسات جديدة مهما كان العميل.
+    if (!readAdRewardServerEnabled(deps.env)) {
+      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
+    }
+
     const supabaseUrl = deps.env("SUPABASE_URL")?.replace(/\/+$/, "");
     const anonKey = deps.env("SUPABASE_ANON_KEY");
     const configuration = readAdRewardConfiguration(deps.env);
     if (!supabaseUrl || !anonKey || !configuration) {
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
     }
+
+    // المنصة من الطلب نفسه: غير محسومة → لا جلسة (بدل وحدة منصة أخرى).
+    const platform = detectAdRewardPlatform(request.headers.get("user-agent"));
+    if (!platform) {
+      return jsonResponse(
+        { ok: false, error: AD_REWARD_SESSION_PLATFORM_UNRESOLVED },
+        503,
+      );
+    }
+    const adUnitId = readAdRewardAdUnitForPlatform(configuration, platform);
 
     const accessToken = requireBearerToken(request.headers.get("authorization"));
     if (!accessToken) {
@@ -83,7 +105,8 @@ export function createAdRewardSessionHandler(
             Authorization: `Bearer ${accessToken}`,
           },
           body: JSON.stringify({
-            p_ad_unit_id: configuration.adUnitId,
+            p_platform: platform,
+            p_ad_unit_id: adUnitId,
             p_reward_amount: configuration.rewardAmount,
             p_reward_item: configuration.rewardItem,
           }),
@@ -117,6 +140,7 @@ export function createAdRewardSessionHandler(
       const customData = await signAdRewardCustomData({
         sessionId,
         userId,
+        platform,
         expiresAtMs: Number.isFinite(expiresAtMs) ? expiresAtMs : now + 10 * 60 * 1000,
         secret: configuration.sessionSecret,
       });
@@ -125,7 +149,8 @@ export function createAdRewardSessionHandler(
         {
           ok: true,
           session_id: sessionId,
-          ad_unit_id: configuration.adUnitId,
+          platform,
+          ad_unit_id: adUnitId,
           reward_amount: configuration.rewardAmount,
           reward_item: configuration.rewardItem,
           custom_data: customData,

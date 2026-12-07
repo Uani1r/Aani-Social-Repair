@@ -84,10 +84,10 @@ begin
   if not has_function_privilege('service_role', 'public.aani_ad_reward_grant(uuid,text,text,integer,text)', 'EXECUTE') then
     raise exception 'FAIL: service_role must execute the grant';
   end if;
-  if not has_function_privilege('authenticated', 'public.aani_ad_reward_create_session(text,integer,text)', 'EXECUTE') then
+  if not has_function_privilege('authenticated', 'public.aani_ad_reward_create_session(text,text,integer,text)', 'EXECUTE') then
     raise exception 'FAIL: the session must be created by the signed-in user';
   end if;
-  if has_function_privilege('anon', 'public.aani_ad_reward_create_session(text,integer,text)', 'EXECUTE') then
+  if has_function_privilege('anon', 'public.aani_ad_reward_create_session(text,text,integer,text)', 'EXECUTE') then
     raise exception 'FAIL: anon must not create an ad reward session';
   end if;
 
@@ -111,7 +111,7 @@ declare
 begin
   perform set_config('request.jwt.claims', '{"sub":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}', true);
   v_first := public.aani_ad_reward_create_session(
-    'ca-app-pub-3940256099942544/5224354917', 5, 'coins'
+    'android', 'ca-app-pub-3940256099942544/5224354917', 5, 'coins'
   );
   if (v_first ->> 'ok')::boolean is not true then
     raise exception 'FAIL: session not created: %', v_first;
@@ -121,7 +121,7 @@ begin
   end if;
 
   v_again := public.aani_ad_reward_create_session(
-    'ca-app-pub-3940256099942544/5224354917', 5, 'coins'
+    'android', 'ca-app-pub-3940256099942544/5224354917', 5, 'coins'
   );
   if (v_again ->> 'duplicate')::boolean is not true then
     raise exception 'FAIL: repeated request must reuse the open session: %', v_again;
@@ -136,6 +136,74 @@ begin
     raise exception 'FAIL: expected one open session (got %)', v_count;
   end if;
   raise notice 'PASS: one signed session per user';
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 2b) المنصة مثبتة في الجلسة، والجلسة غير المتطابقة تُغلق ولا تُعاد
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_first jsonb;
+  v_switched jsonb;
+  v_legacy jsonb;
+  v_platform text;
+  v_count integer;
+begin
+  -- العمود موجود بقيد القيمتين فقط.
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'aani_ad_reward_sessions'
+      and column_name = 'platform'
+  ) then
+    raise exception 'FAIL: the session table has no platform column';
+  end if;
+
+  perform set_config('request.jwt.claims', '{"sub":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"}', true);
+  v_first := public.aani_ad_reward_create_session(
+    'android', 'ca-app-pub-3940256099942544/5224354917', 5, 'coins'
+  );
+  if (v_first ->> 'platform') <> 'android' then
+    raise exception 'FAIL: the session must record its platform: %', v_first;
+  end if;
+
+  -- نفس المستخدم يطلب منصة أخرى: لا تُعاد جلسة Android، وتُغلق وتُنشأ iOS.
+  v_switched := public.aani_ad_reward_create_session(
+    'ios', 'ca-app-pub-3940256099942544/1712485313', 5, 'coins'
+  );
+  if (v_switched ->> 'duplicate')::boolean is not false then
+    raise exception 'FAIL: a mismatched session was reused: %', v_switched;
+  end if;
+  if (v_switched ->> 'platform') <> 'ios' then
+    raise exception 'FAIL: the new session must be for iOS: %', v_switched;
+  end if;
+  if (v_switched ->> 'session_id') = (v_first ->> 'session_id') then
+    raise exception 'FAIL: the mismatched session was not replaced';
+  end if;
+  select status into v_platform from public.aani_ad_reward_sessions
+  where id = (v_first ->> 'session_id')::uuid;
+  if v_platform <> 'expired' then
+    raise exception 'FAIL: the mismatched session must be expired (got %)', v_platform;
+  end if;
+
+  -- جلسة قديمة بلا منصة (قبل العمود) لا تُعاد أيضاً.
+  update public.aani_ad_reward_sessions
+  set platform = null
+  where user_id = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' and status = 'open';
+  v_legacy := public.aani_ad_reward_create_session(
+    'ios', 'ca-app-pub-3940256099942544/1712485313', 5, 'coins'
+  );
+  if (v_legacy ->> 'duplicate')::boolean is not false then
+    raise exception 'FAIL: a session without a platform was reused: %', v_legacy;
+  end if;
+
+  -- ولا جلسة ثانية مفتوحة في النهاية.
+  select count(*) into v_count from public.aani_ad_reward_sessions
+  where user_id = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' and status = 'open';
+  if v_count <> 1 then
+    raise exception 'FAIL: expected exactly one open session after the switch (got %)', v_count;
+  end if;
+  raise notice 'PASS: platform is bound, and mismatched or legacy sessions are expired';
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -252,7 +320,7 @@ declare
 begin
   perform set_config('request.jwt.claims', '{"sub":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}', true);
   perform public.aani_ad_reward_create_session(
-    'ca-app-pub-3940256099942544/5224354917', 5, 'coins'
+    'android', 'ca-app-pub-3940256099942544/5224354917', 5, 'coins'
   );
   select id into v_session from public.aani_ad_reward_sessions
   where user_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' and status = 'open';
@@ -340,7 +408,7 @@ begin
 
   -- جلسة قبل الإيقاف، ثم الإيقاف، ثم محاولة المنح.
   perform public.aani_ad_reward_create_session(
-    'ca-app-pub-3940256099942544/5224354917', 5, 'coins'
+    'android', 'ca-app-pub-3940256099942544/5224354917', 5, 'coins'
   );
   select id into v_session from public.aani_ad_reward_sessions
   where user_id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' and status = 'open';
@@ -361,7 +429,7 @@ begin
   v_rejected := false;
   begin
     perform public.aani_ad_reward_create_session(
-      'ca-app-pub-3940256099942544/5224354917', 5, 'coins'
+      'android', 'ca-app-pub-3940256099942544/5224354917', 5, 'coins'
     );
     raise exception 'FAIL: a suspended account created a new session';
   exception when sqlstate '42501' then v_rejected := true;
@@ -386,7 +454,7 @@ declare
 begin
   perform set_config('request.jwt.claims', '{"sub":"dddddddd-dddd-4ddd-8ddd-dddddddddddd"}', true);
   perform public.aani_ad_reward_create_session(
-    'ca-app-pub-3940256099942544/5224354917', 5, 'coins'
+    'android', 'ca-app-pub-3940256099942544/5224354917', 5, 'coins'
   );
   select id into v_session from public.aani_ad_reward_sessions
   where user_id = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' and status = 'open';
@@ -461,10 +529,10 @@ begin
 
   v_rejected := false;
   begin
-    insert into public.aani_ad_reward_sessions (user_id, ad_unit_id, reward_amount, reward_item, expires_at)
+    insert into public.aani_ad_reward_sessions (user_id, platform, ad_unit_id, reward_amount, reward_item, expires_at)
     values (
       'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-      'ca-app-pub-3940256099942544/5224354917', 5, 'coins', now() + interval '10 minutes'
+      'android', 'ca-app-pub-3940256099942544/5224354917', 5, 'coins', now() + interval '10 minutes'
     );
     raise exception 'FAIL: the client inserted a session';
   exception when insufficient_privilege then v_rejected := true;

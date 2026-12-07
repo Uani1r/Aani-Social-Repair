@@ -4,9 +4,13 @@ import test from 'node:test';
 import {
   AD_REWARD_AMOUNT,
   AD_REWARD_MESSAGES,
+  canRequestAdsAfterConsent,
   describeAdRewardOutcome,
   interpretAdRewardClaim,
+  isPrivacyOptionsRequired,
   parseAdRewardSession,
+  shouldRequestTracking,
+  shouldShowConsentForm,
   waitForConfirmedReward,
   type AdRewardOutcome,
 } from './adRewardRules';
@@ -23,6 +27,7 @@ test('لا نص نجاح لأي نتيجة غير مؤكدة', () => {
     { kind: 'pending' },
     { kind: 'unavailable' },
     { kind: 'disabled' },
+    { kind: 'consent' },
     { kind: 'failed' },
     { kind: 'dismissed' },
     { kind: 'unauthenticated' },
@@ -34,8 +39,39 @@ test('لا نص نجاح لأي نتيجة غير مؤكدة', () => {
   }
   assert.equal(describeAdRewardOutcome({ kind: 'pending' }).message, AD_REWARD_MESSAGES.pending);
   assert.equal(describeAdRewardOutcome({ kind: 'disabled' }).message, AD_REWARD_MESSAGES.disabled);
+  assert.equal(describeAdRewardOutcome({ kind: 'consent' }).message, AD_REWARD_MESSAGES.consent);
   assert.equal(describeAdRewardOutcome({ kind: 'unavailable' }).message, AD_REWARD_MESSAGES.unavailable);
   assert.equal(describeAdRewardOutcome({ kind: 'failed' }).tone, 'error');
+});
+
+test('موافقة UMP: لا طلب إعلان إلا بـcanRequestAds صريحة', () => {
+  assert.equal(canRequestAdsAfterConsent({ canRequestAds: true }), true);
+  assert.equal(canRequestAdsAfterConsent({ canRequestAds: false }), false);
+  assert.equal(canRequestAdsAfterConsent({}), false);
+  assert.equal(canRequestAdsAfterConsent(null), false);
+  assert.equal(canRequestAdsAfterConsent(undefined), false);
+});
+
+test('نموذج الموافقة يُعرض فقط عند توفره', () => {
+  assert.equal(shouldShowConsentForm({ isConsentFormAvailable: true }), true);
+  assert.equal(shouldShowConsentForm({ isConsentFormAvailable: false }), false);
+  assert.equal(shouldShowConsentForm({}), false);
+  assert.equal(shouldShowConsentForm(null), false);
+});
+
+test('خيارات الخصوصية مطلوبة فقط بحالة required', () => {
+  assert.equal(isPrivacyOptionsRequired({ privacyOptionsRequirementStatus: 'required' }), true);
+  assert.equal(isPrivacyOptionsRequired({ privacyOptionsRequirementStatus: 'notRequired' }), false);
+  assert.equal(isPrivacyOptionsRequired({}), false);
+});
+
+test('ATT يُطلب فقط في notDetermined ولا يمنع الإعلان عند الرفض', () => {
+  assert.equal(shouldRequestTracking('notDetermined'), true);
+  assert.equal(shouldRequestTracking('denied'), false);
+  assert.equal(shouldRequestTracking('restricted'), false);
+  assert.equal(shouldRequestTracking('authorized'), false);
+  assert.equal(shouldRequestTracking(''), false);
+  assert.equal(shouldRequestTracking(undefined), false);
 });
 
 test('جلسة الإعلان: تُقبل فقط بحقولها الكاملة وقيمة 5', () => {

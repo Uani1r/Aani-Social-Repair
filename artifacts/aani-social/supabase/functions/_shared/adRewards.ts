@@ -1,13 +1,14 @@
 // منطق مكافأة الإعلان الخادمي — نقي وقابل للاختبار (بلا شبكة ولا قاعدة).
 //
 // يثبت هذا الملف ما يلي، كله بلا اعتماد على callback العميل:
+//   0) مفتاح إيقاف خادمي مستقل عن مفتاح العميل، ووحدة إعلان لكل منصة.
 //   1) قراءة معلمات إشعار SSV من Google بالترتيب الرسمي (signature ثم key_id).
 //   2) التحقق من التوقيع ECDSA (P-256، SHA-256، DER، base64url) بالمفتاح
 //      العام المطابق لـkey_id من خادم مفاتيح AdMob.
-//   3) التحقق من الحدث زمنياً (رفض القديم والمستقبلي).
-//   4) التحقق من وحدة الإعلان والقيمة والعنصر من إعدادات الخادم.
-//   5) ربط الجلسة بالمستخدم عبر custom_data موقّع بـHMAC (لا يقبله العميل
-//      ولا يمكن تغيير هوية المستفيد بعد بدء الإعلان).
+//   3) التحقق من الحدث زمنياً بوحدة timestamp معلنة صراحةً (لا تخمين).
+//   4) التحقق من وحدة الإعلان المطابقة للمنصة والقيمة والعنصر من الخادم.
+//   5) ربط الجلسة بالمستخدم والمنصة عبر custom_data موقّع بـHMAC (لا يقبله
+//      العميل ولا يمكن تغيير هوية المستفيد أو منصته بعد بدء الإعلان).
 //
 // لا أسرار في هذا الملف: السر يأتي من بيئة الدالة وحدها.
 
@@ -17,9 +18,14 @@ export const AD_REWARD_AMOUNT = 5;
 /** عنصر المكافأة كما يُضبط في وحدة الإعلان. */
 export const AD_REWARD_ITEM = "coins";
 
+/** المنصتان المدعومتان، ولكل واحدة وحدة إعلان مستقلة في إعدادات الخادم. */
+export const AD_REWARD_PLATFORMS = ["android", "ios"] as const;
+export type AdRewardPlatform = (typeof AD_REWARD_PLATFORMS)[number];
+
 /**
  * وحدات إعلان اختبارية موثقة من Google (ليست إنتاجية، ولا تمنح SSV:
  * إشعارات SSV لا تُرسل للإعلانات الاختبارية، بل للإنتاجية فقط).
+ * تبقى للتوثيق والاختبارات فقط؛ الخادم يقرأ وحدات الإنتاج من البيئة.
  */
 export const AD_REWARD_TEST_AD_UNIT_ANDROID =
   "ca-app-pub-3940256099942544/5224354917";
@@ -32,18 +38,38 @@ export const ADMOB_VERIFIER_KEYS_URL =
 
 /** إعدادات الدوال (أسماء متغيرات البيئة، بلا قيم هنا). */
 export const AD_REWARD_SECRET_ENV = "AD_REWARD_SESSION_SECRET";
-export const AD_REWARD_AD_UNIT_ENV = "AD_REWARD_AD_UNIT_ID";
 export const AD_REWARD_ITEM_ENV = "AD_REWARD_ITEM";
+
+/**
+ * مفتاح الإيقاف الخادمي: مستقل تماماً عن `VITE_AD_REWARDS_ENABLED` (مفتاح
+ * العميل الذي يُخفي الزر). لا جلسة ولا منح إلا إذا كانت قيمته "true" حرفياً،
+ * وغيابه أو أي قيمة أخرى يعني تعطيلاً كاملاً (fail-closed).
+ */
+export const AD_REWARD_SERVER_ENABLED_ENV = "AD_REWARD_SERVER_ENABLED";
+
+/** وحدة إعلان المكافأة لكل منصة (مستقلة، ولا تُشتق من وحدة الأخرى). */
+export const AD_REWARD_AD_UNIT_ANDROID_ENV = "AD_REWARD_AD_UNIT_ID_ANDROID";
+export const AD_REWARD_AD_UNIT_IOS_ENV = "AD_REWARD_AD_UNIT_ID_IOS";
+
+/**
+ * وحدة `timestamp` في إشعار SSV. وثائق Google تصفها "Epoch بالملي ثانية"
+ * لكن مثالها `1507770365237823` طوله 16 خانة (أي ميكروثانية)، فالتعارض
+ * ظاهر ولا يمكن حسمه من الوثائق وحدها. لذلك تُضبط صراحةً `ms` أو `us`،
+ * وبلا ضبط صريح يكون التحقق مرفوضاً (fail-closed) ولا نخمّن من عدد الخانات.
+ */
+export const AD_REWARD_TIMESTAMP_UNIT_ENV = "AD_REWARD_TIMESTAMP_UNIT";
+export type AdRewardTimestampUnit = "ms" | "us";
 
 /** صلاحية الحدث: ساعة واحدة، وهامش مستقبلي دقيقة واحدة. */
 export const AD_REWARD_MAX_AGE_MS = 60 * 60 * 1000;
 export const AD_REWARD_FUTURE_SKEW_MS = 60 * 1000;
 
 export type AdRewardConfiguration = {
-  adUnitId: string;
+  adUnitByPlatform: Record<AdRewardPlatform, string>;
   rewardAmount: number;
   rewardItem: string;
   sessionSecret: string;
+  timestampUnit: AdRewardTimestampUnit;
 };
 
 export type AdRewardCallbackParams = {
@@ -62,6 +88,7 @@ export type AdRewardCallbackParams = {
 export type AdRewardRejectionCode =
   | "callback_malformed"
   | "configuration_missing"
+  | "server_disabled"
   | "signature_invalid"
   | "key_unknown"
   | "callback_stale"
@@ -80,6 +107,7 @@ export type AdRewardDecision =
     userId: string;
     sessionId: string;
     transactionId: string;
+    platform: AdRewardPlatform;
     adUnitId: string;
     rewardAmount: number;
     rewardItem: string;
@@ -89,24 +117,70 @@ export type AdRewardDecision =
 export type AdRewardSessionToken = {
   sessionId: string;
   userId: string;
+  platform: AdRewardPlatform;
 };
+
+/** المفتاح الخادمي: true فقط بقيمة "true" حرفية؛ أي شيء آخر تعطيل. */
+export function readAdRewardServerEnabled(
+  env: (name: string) => string | undefined,
+): boolean {
+  return (env(AD_REWARD_SERVER_ENABLED_ENV) ?? "").trim().toLowerCase() ===
+    "true";
+}
+
+/** وحدة الزمن المعلنة صراحةً، أو null (فلا تحقق) عند غيابها أو جهلها. */
+export function readAdRewardTimestampUnit(
+  env: (name: string) => string | undefined,
+): AdRewardTimestampUnit | null {
+  const raw = (env(AD_REWARD_TIMESTAMP_UNIT_ENV) ?? "").trim().toLowerCase();
+  if (raw === "ms" || raw === "us") return raw;
+  return null;
+}
 
 /** إعدادات الخادم: تُقرأ من البيئة، ولا تُشتق من العميل. */
 export function readAdRewardConfiguration(
   env: (name: string) => string | undefined,
 ): AdRewardConfiguration | null {
-  const adUnitId = env(AD_REWARD_AD_UNIT_ENV)?.trim() ?? "";
-  const sessionSecret = env(AD_REWARD_SECRET_ENV)?.trim() ?? "";
+  const androidUnit = (env(AD_REWARD_AD_UNIT_ANDROID_ENV) ?? "").trim();
+  const iosUnit = (env(AD_REWARD_AD_UNIT_IOS_ENV) ?? "").trim();
+  const sessionSecret = (env(AD_REWARD_SECRET_ENV) ?? "").trim();
   const rewardItem = (env(AD_REWARD_ITEM_ENV) ?? AD_REWARD_ITEM).trim();
-  // fail-closed: بلا وحدة إعلان أو سر جلسة لا يوجد مسار منح.
-  if (!adUnitId || !sessionSecret) return null;
-  if (!rewardItem) return null;
+  const timestampUnit = readAdRewardTimestampUnit(env);
+  // fail-closed: بلا وحدة إعلان لكل منصة أو بلا سر جلسة أو بلا وحدة زمن
+  // معلنة لا يوجد مسار منح.
+  if (!androidUnit || !iosUnit || !sessionSecret) return null;
+  if (!rewardItem || !timestampUnit) return null;
   return {
-    adUnitId,
+    adUnitByPlatform: { android: androidUnit, ios: iosUnit },
     rewardAmount: AD_REWARD_AMOUNT,
     rewardItem,
     sessionSecret,
+    timestampUnit,
   };
+}
+
+/** وحدة الإعلان المتوقعة لمنصة بعينها من إعدادات الخادم. */
+export function readAdRewardAdUnitForPlatform(
+  configuration: AdRewardConfiguration,
+  platform: AdRewardPlatform,
+): string {
+  return configuration.adUnitByPlatform[platform];
+}
+
+/**
+ * المنصة من ترويسة الطلب (User-Agent) لا من جسم يرسله العميل.
+ * غير محسومة (لا iOS ولا Android، أو الاثنان معاً) → null فلا جلسة.
+ */
+export function detectAdRewardPlatform(
+  userAgent: string | null | undefined,
+): AdRewardPlatform | null {
+  const value = (userAgent ?? "").toLowerCase();
+  if (!value) return null;
+  const ios = value.includes("iphone") || value.includes("ipad") ||
+    value.includes("ipod");
+  const android = value.includes("android");
+  if (ios === android) return null;
+  return ios ? "ios" : "android";
 }
 
 function readParam(query: string, name: string): string {
@@ -156,6 +230,34 @@ export function parseAdRewardQuery(
 
   if (!signature || !keyId) return null;
   return { params, content };
+}
+
+/**
+ * يحوّل `timestamp` إلى ميلي ثانية حسب وحدة معلنة صراحةً، ثم يتحقق من
+ * النافذة. لا استنتاج للوحدة من عدد الخانات: وحدة خاطئة تُرفض لأن القيمة
+ * تخرج عن النافذة، ووحدة غائبة تُرفض قبل ذلك في `readAdRewardConfiguration`.
+ */
+export function parseAdRewardTimestamp(input: {
+  raw: string;
+  unit: AdRewardTimestampUnit;
+  now: number;
+}): { ms: number } | { code: AdRewardRejectionCode } {
+  const raw = input.raw.trim();
+  // أرقام فقط، وبطول معقول لأي من الوحدتين (10 خانات ثانية … 19 خانات نانو).
+  if (!/^[0-9]{10,19}$/.test(raw)) return { code: "callback_malformed" };
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    return { code: "callback_malformed" };
+  }
+  const ms = input.unit === "ms" ? value : Math.floor(value / 1000);
+  if (!Number.isSafeInteger(ms) || ms <= 0) {
+    return { code: "callback_malformed" };
+  }
+  if (input.now - ms > AD_REWARD_MAX_AGE_MS) return { code: "callback_stale" };
+  if (ms - input.now > AD_REWARD_FUTURE_SKEW_MS) {
+    return { code: "callback_future" };
+  }
+  return { ms };
 }
 
 export function bytesToBase64Url(bytes: Uint8Array): string {
@@ -292,17 +394,19 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
 
 /**
  * custom_data = v1.<base64url(payload)>.<base64url(HMAC)>
- * payload = {"sid": sessionId, "uid": userId, "exp": epoch ms}
+ * payload = {"sid": sessionId, "uid": userId, "plat": "android"|"ios", "exp": ms}
  */
 export async function signAdRewardCustomData(input: {
   sessionId: string;
   userId: string;
+  platform: AdRewardPlatform;
   expiresAtMs: number;
   secret: string;
 }): Promise<string> {
   const payload = JSON.stringify({
     sid: input.sessionId,
     uid: input.userId,
+    plat: input.platform,
     exp: input.expiresAtMs,
   });
   const encoded = bytesToBase64Url(new TextEncoder().encode(payload));
@@ -314,7 +418,10 @@ export async function signAdRewardCustomData(input: {
   return `v1.${encoded}.${bytesToBase64Url(new Uint8Array(signature))}`;
 }
 
-/** يتحقق من custom_data ويستخرج الجلسة والمستخدم؛ null عند أي تلاعب. */
+/**
+ * يتحقق من custom_data ويستخرج الجلسة والمستخدم والمنصة؛
+ * null عند أي تلاعب أو منصة غير معروفة.
+ */
 export async function verifyAdRewardCustomData(input: {
   customData: string;
   secret: string;
@@ -340,7 +447,7 @@ export async function verifyAdRewardCustomData(input: {
 
   const payloadBytes = base64UrlToBytes(parts[1]);
   if (!payloadBytes) return null;
-  let payload: { sid?: unknown; uid?: unknown; exp?: unknown };
+  let payload: { sid?: unknown; uid?: unknown; plat?: unknown; exp?: unknown };
   try {
     payload = JSON.parse(new TextDecoder().decode(payloadBytes));
   } catch {
@@ -349,15 +456,17 @@ export async function verifyAdRewardCustomData(input: {
   const sessionId = typeof payload.sid === "string" ? payload.sid : "";
   const userId = typeof payload.uid === "string" ? payload.uid : "";
   const expiresAt = typeof payload.exp === "number" ? payload.exp : 0;
+  const platform = payload.plat;
   if (!sessionId || !userId) return null;
   if (!Number.isFinite(expiresAt) || expiresAt <= input.now) return null;
-  return { sessionId, userId };
+  if (platform !== "android" && platform !== "ios") return null;
+  return { sessionId, userId, platform };
 }
 
 /**
  * قرار الإشعار: التوقيع يُتحقق خارج هذا القرار (يحتاج المفتاح العام)،
- * وهذا يتحقق من الحدث نفسه: الزمن، الوحدة، القيمة، العنصر، ثم الربط
- * الموقّع بالجلسة والمستخدم.
+ * وهذا يتحقق من الحدث نفسه: الزمن، والقيمة، والعنصر، ثم الربط الموقّع
+ * بالجلسة والمستخدم والمنصة، ثم مطابقة الوحدة لوحدة تلك المنصة.
  */
 export async function evaluateAdRewardCallback(input: {
   params: AdRewardCallbackParams;
@@ -369,20 +478,13 @@ export async function evaluateAdRewardCallback(input: {
   if (!params.transactionId.trim()) return { ok: false, code: "transaction_invalid" };
   if (!params.userId.trim()) return { ok: false, code: "user_missing" };
 
-  const timestamp = Number(params.timestamp);
-  if (!Number.isFinite(timestamp) || timestamp <= 0) {
-    return { ok: false, code: "callback_malformed" };
-  }
-  if (now - timestamp > AD_REWARD_MAX_AGE_MS) {
-    return { ok: false, code: "callback_stale" };
-  }
-  if (timestamp - now > AD_REWARD_FUTURE_SKEW_MS) {
-    return { ok: false, code: "callback_future" };
-  }
+  const timestamp = parseAdRewardTimestamp({
+    raw: params.timestamp,
+    unit: configuration.timestampUnit,
+    now,
+  });
+  if ("code" in timestamp) return { ok: false, code: timestamp.code };
 
-  if (params.adUnit.trim() !== configuration.adUnitId) {
-    return { ok: false, code: "ad_unit_unapproved" };
-  }
   const rewardAmount = Number(params.rewardAmount);
   if (!Number.isInteger(rewardAmount) || rewardAmount !== configuration.rewardAmount) {
     return { ok: false, code: "reward_amount_mismatch" };
@@ -404,13 +506,18 @@ export async function evaluateAdRewardCallback(input: {
   if (token.userId !== params.userId.trim()) {
     return { ok: false, code: "custom_data_user_mismatch" };
   }
+  // الوحدة تُقارن بوحدة المنصة المثبتة في الجلسة الموقّعة، لا بأي وحدة أخرى.
+  if (params.adUnit.trim() !== readAdRewardAdUnitForPlatform(configuration, token.platform)) {
+    return { ok: false, code: "ad_unit_unapproved" };
+  }
 
   return {
     ok: true,
     userId: token.userId,
     sessionId: token.sessionId,
     transactionId: params.transactionId.trim(),
-    adUnitId: configuration.adUnitId,
+    platform: token.platform,
+    adUnitId: readAdRewardAdUnitForPlatform(configuration, token.platform),
     rewardAmount: configuration.rewardAmount,
     rewardItem: configuration.rewardItem,
   };

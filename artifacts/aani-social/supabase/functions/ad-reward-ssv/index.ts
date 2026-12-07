@@ -1,14 +1,17 @@
 // استقبال إشعار AdMob SSV — نقطة نهاية خارجية (بلا JWT مستخدم).
 //
 // الخطوات بالترتيب (لا منح قبل اكتمالها جميعاً):
+//   0) مفتاح الإيقاف الخادمي: معطّل → لا تحقق ولا منح (200 لوقف الإعادة).
 //   1) الطلب GET فقط، ومعلمات إشعار SSV الرسمية.
-//   2) الإعدادات من بيئة الدالة وحدها (وحدة الإعلان والقيمة والعنصر والسر):
-//      بلا إعدادات → 503، ولا منح.
+//   2) الإعدادات من بيئة الدالة وحدها (وحدتا المنصتين والقيمة والعنصر
+//      والسر ووحدة الزمن): بلا إعدادات → 503، ولا منح.
 //   3) التوقيع ECDSA بالمفتاح العام المطابق لـkey_id من خادم مفاتيح AdMob
-//      (مخزّن مؤقتاً أقل من 24 ساعة كما توصي Google).
-//   4) الحدث زمنياً، ووحدة الإعلان والقيمة والعنصر من الخادم لا من العميل.
-//   5) custom_data موقّع بـHMAC: يربط الجلسة بالمستخدم، ولا يقبله العميل.
-//   6) user_id في الإشعار يجب أن يطابق المستخدم في custom_data.
+//      (مخزّن مؤقتاً أقل من 24 ساعة). key_id مجهول → تحديث إجباري واحد
+//      للمفاتيح ثم محاولة ثانية فقط؛ فشل الجلب → 500 قابل لإعادة المحاولة.
+//   4) الحدث زمنياً بوحدة timestamp المعلنة، ثم القيمة والعنصر.
+//   5) custom_data موقّع بـHMAC: يربط الجلسة بالمستخدم والمنصة.
+//   6) user_id في الإشعار يجب أن يطابق المستخدم في custom_data، ووحدة
+//      الإعلان يجب أن تطابق وحدة منصة الجلسة نفسها.
 //   7) aani_ad_reward_grant (service_role وحده) يمنح مرة واحدة.
 //
 // الاستجابات: 200 للإشعار المؤكد أو المرفوض نهائياً (لا إعادة محاولة عبثية)،
@@ -20,6 +23,7 @@ import {
   evaluateAdRewardCallback,
   parseAdRewardQuery,
   readAdRewardConfiguration,
+  readAdRewardServerEnabled,
   readVerifierKey,
   verifyAdRewardSignature,
   type AdRewardConfiguration,
@@ -105,9 +109,17 @@ function createGrantRepository(deps: Deps): AdRewardGrantRepository | null {
   };
 }
 
-async function readKeys(deps: Deps, now: number): Promise<string | null> {
+/** قراءة المفاتيح من الذاكرة أو من خادم AdMob؛ `force` لتحديث إجباري واحد. */
+async function readKeys(
+  deps: Deps,
+  now: number,
+  force: boolean,
+): Promise<string | null> {
   const url = deps.keysUrl ?? ADMOB_VERIFIER_KEYS_URL;
-  if (keysCache && keysCache.url === url && now - keysCache.fetchedAt < KEYS_MAX_AGE_MS) {
+  if (
+    !force && keysCache && keysCache.url === url &&
+    now - keysCache.fetchedAt < KEYS_MAX_AGE_MS
+  ) {
     return keysCache.json;
   }
   try {
@@ -132,6 +144,11 @@ export function createAdRewardSsvHandler(
       return jsonResponse({ ok: false, code: "method_not_allowed" }, 405);
     }
 
+    // المفتاح الخادمي قبل أي تحقق: 200 ليتوقف الإرسال المتكرر بلا منح.
+    if (!readAdRewardServerEnabled(deps.env)) {
+      return jsonResponse({ ok: false, code: "server_disabled" }, 200);
+    }
+
     const configuration: AdRewardConfiguration | null = readAdRewardConfiguration(
       deps.env,
     );
@@ -147,16 +164,24 @@ export function createAdRewardSsvHandler(
     }
 
     const now = (deps.now ?? Date.now)();
-    const keysJson = await readKeys(deps, now);
+    let keysJson = await readKeys(deps, now, false);
     if (!keysJson) {
       // تعذر خادم المفاتيح: خطأ مؤقت، فلا منح ولا رفض نهائي.
       return jsonResponse({ ok: false, code: "keys_unavailable" }, 500);
     }
 
-    const publicKeyBase64 = readVerifierKey(keysJson, parsed.params.keyId);
+    let publicKeyBase64 = readVerifierKey(keysJson, parsed.params.keyId);
     if (!publicKeyBase64) {
-      // مفتاح غير معروف: لا نتحقق، ولا منح، والرفض نهائي (لا إعادة محاولة).
-      return jsonResponse({ ok: false, code: "key_unknown" }, 200);
+      // key_id مجهول: تحديث إجباري واحد فقط ثم محاولة ثانية.
+      keysJson = await readKeys(deps, now, true);
+      if (!keysJson) {
+        return jsonResponse({ ok: false, code: "keys_unavailable" }, 500);
+      }
+      publicKeyBase64 = readVerifierKey(keysJson, parsed.params.keyId);
+      if (!publicKeyBase64) {
+        // بعد تحديث ناجح ما زال المفتاح مجهولاً: رفض آمن نهائي.
+        return jsonResponse({ ok: false, code: "key_unknown" }, 200);
+      }
     }
 
     const signatureValid = await verifyAdRewardSignature({

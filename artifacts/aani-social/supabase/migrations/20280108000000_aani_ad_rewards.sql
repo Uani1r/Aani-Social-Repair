@@ -67,6 +67,17 @@ create unique index if not exists aani_ad_reward_sessions_open_uidx
   on public.aani_ad_reward_sessions (user_id)
   where status = 'open';
 
+-- المنصة التي طُلبت لها الجلسة (android أو ios). تبقى قابلة للفراغ فقط
+-- للجلسات القديمة قبل هذا العمود؛ وأي جلسة جديدة تُثبت منصتها، والجلسة
+-- القديمة أو غير المتوافقة تُغلق عند أول طلب جديد.
+alter table public.aani_ad_reward_sessions
+  add column if not exists platform text;
+alter table public.aani_ad_reward_sessions
+  drop constraint if exists aani_ad_reward_sessions_platform_check;
+alter table public.aani_ad_reward_sessions
+  add constraint aani_ad_reward_sessions_platform_check
+  check (platform is null or platform in ('android', 'ios'));
+
 create index if not exists aani_ad_reward_sessions_user_idx
   on public.aani_ad_reward_sessions (user_id, created_at desc);
 
@@ -116,7 +127,11 @@ grant select on public.aani_ad_reward_claims to authenticated;
 -- =====================================================================
 -- 4) إنشاء جلسة إعلان — المستخدم نفسه فقط (auth.uid)
 -- =====================================================================
+-- التوقيع القديم (بلا منصة) يُسقط حتى لا يبقى مسار يسمح بجلسة بلا منصة.
+drop function if exists public.aani_ad_reward_create_session(text, integer, text);
+
 create or replace function public.aani_ad_reward_create_session(
+  p_platform text,
   p_ad_unit_id text,
   p_reward_amount integer,
   p_reward_item text
@@ -129,18 +144,24 @@ set search_path = ''
 as $$
 declare
   v_user_id uuid := auth.uid();
+  v_platform text := lower(btrim(coalesce(p_platform, '')));
+  v_ad_unit_id text := btrim(coalesce(p_ad_unit_id, ''));
+  v_reward_item text := btrim(coalesce(p_reward_item, ''));
   v_session public.aani_ad_reward_sessions%rowtype;
 begin
   if v_user_id is null then
     raise exception 'AANI_AD_REWARD_AUTH_REQUIRED' using errcode = '42501';
   end if;
-  if p_ad_unit_id is null or length(btrim(p_ad_unit_id)) = 0 then
+  if v_platform not in ('android', 'ios') then
+    raise exception 'AANI_AD_REWARD_PLATFORM_INVALID' using errcode = '22023';
+  end if;
+  if length(v_ad_unit_id) = 0 then
     raise exception 'AANI_AD_REWARD_AD_UNIT_REQUIRED' using errcode = '22023';
   end if;
   if p_reward_amount is null or p_reward_amount <= 0 or p_reward_amount > 100 then
     raise exception 'AANI_AD_REWARD_AMOUNT_INVALID' using errcode = '22023';
   end if;
-  if p_reward_item is null or length(btrim(p_reward_item)) = 0 then
+  if length(v_reward_item) = 0 then
     raise exception 'AANI_AD_REWARD_ITEM_REQUIRED' using errcode = '22023';
   end if;
 
@@ -149,10 +170,18 @@ begin
     raise exception 'AANI_AD_REWARD_SUSPENDED' using errcode = '42501';
   end if;
 
-  -- تُغلق الجلسات المنتهية وحدها؛ الجلسة الصالحة لا تُمسّ.
+  -- تُغلق الجلسات المنتهية، والقديمة بلا منصة، وكل جلسة لا تطابق إعدادات
+  -- الخادم الحالية (منصة/وحدة/قيمة/عنصر): فلا تُعاد جلسة غير متوافقة.
   update public.aani_ad_reward_sessions
   set status = 'expired'
-  where user_id = v_user_id and status = 'open' and expires_at <= now();
+  where user_id = v_user_id and status = 'open'
+    and (
+      expires_at <= now()
+      or platform is distinct from v_platform
+      or ad_unit_id <> v_ad_unit_id
+      or reward_amount <> p_reward_amount
+      or reward_item <> v_reward_item
+    );
 
   select * into v_session
   from public.aani_ad_reward_sessions
@@ -161,11 +190,13 @@ begin
   limit 1;
 
   if found then
-    -- إعادة المحاولة تعيد الجلسة نفسها: لا جلسات مفتوحة مكررة.
+    -- إعادة المحاولة تعيد الجلسة نفسها بعد التأكد أنها مطابقة لإعدادات
+    -- الخادم: لا جلسات مفتوحة مكررة ولا جلسة من منصة أخرى.
     return jsonb_build_object(
       'ok', true,
       'duplicate', true,
       'session_id', v_session.id,
+      'platform', v_session.platform,
       'ad_unit_id', v_session.ad_unit_id,
       'reward_amount', v_session.reward_amount,
       'reward_item', v_session.reward_item,
@@ -174,9 +205,9 @@ begin
   end if;
 
   insert into public.aani_ad_reward_sessions (
-    user_id, ad_unit_id, reward_amount, reward_item, expires_at
+    user_id, platform, ad_unit_id, reward_amount, reward_item, expires_at
   ) values (
-    v_user_id, btrim(p_ad_unit_id), p_reward_amount, btrim(p_reward_item),
+    v_user_id, v_platform, v_ad_unit_id, p_reward_amount, v_reward_item,
     now() + interval '10 minutes'
   )
   returning * into v_session;
@@ -185,6 +216,7 @@ begin
     'ok', true,
     'duplicate', false,
     'session_id', v_session.id,
+    'platform', v_session.platform,
     'ad_unit_id', v_session.ad_unit_id,
     'reward_amount', v_session.reward_amount,
     'reward_item', v_session.reward_item,
@@ -192,9 +224,9 @@ begin
   );
 end;
 $$;
-revoke all on function public.aani_ad_reward_create_session(text, integer, text)
+revoke all on function public.aani_ad_reward_create_session(text, text, integer, text)
   from public, anon, authenticated;
-grant execute on function public.aani_ad_reward_create_session(text, integer, text)
+grant execute on function public.aani_ad_reward_create_session(text, text, integer, text)
   to authenticated;
 
 -- =====================================================================

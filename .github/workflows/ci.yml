@@ -581,6 +581,111 @@ jobs:
         working-directory: artifacts/aani-social/supabase/functions
         run: deno test --allow-read tests/ad-rewards-ssv.test.ts
 
+  # أصول ويب تطبيق آني الفعلية تُبنى على Linux: pnpm-workspace.yaml يحذف
+  # حزم darwin الاختيارية (rollup/esbuild/lightningcss/tailwind oxide) عبر
+  # overrides، فلا يعمل vite build على macOS. تُرفع الأصول كـartifact.
+  aani-ad-rewards-web:
+    name: Ad reward web assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the web assets Capacitor copies
+        env:
+          VITE_TURNSTILE_SITE_KEY: 0x4AAAAAAAciBuildArgCheck
+          VITE_AUTH_ALLOWED_ORIGINS: https://ci-build-arg-check.example
+        run: pnpm --filter @workspace/aani-social run build
+
+      - name: Upload the built web assets for the macOS job
+        uses: actions/upload-artifact@v4
+        with:
+          name: aani-web-dist
+          path: artifacts/aani-social/dist/public
+          if-no-files-found: error
+          retention-days: 1
+
+  # iOS Simulator بأصول التطبيق الفعلية: تُنزّل أصول البناء من وظيفة Linux
+  # ثم cap sync ios وبناء المحاكي. لا probe اصطناعي ولا بناء ويب على macOS.
+  aani-ad-rewards-ios:
+    name: Ad reward iOS build
+    needs: aani-ad-rewards-web
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download the built web assets
+        uses: actions/download-artifact@v4
+        with:
+          name: aani-web-dist
+          path: artifacts/aani-social/dist/public
+
+      - name: Sync iOS with Capacitor
+        working-directory: artifacts/aani-social
+        run: |
+          npx cap --version
+          npx cap sync ios
+          grep -n 'CapacitorCommunityAdmob' ios/App/CapApp-SPM/Package.swift
+
+      - name: Build iOS for the simulator (Debug, no signing)
+        working-directory: artifacts/aani-social/ios/App
+        run: |
+          xcodebuild build \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Prove the real app assets and the AdMob plugin are in the app
+        working-directory: artifacts/aani-social/ios/App
+        run: |
+          APP="$PWD/build/Build/Products/Debug-iphonesimulator/App.app"
+          test -d "$APP"
+          test -d "$APP/CapacitorCommunityAdmob_AdMobPlugin.bundle"
+          if [ -d "$APP/public" ]; then WEB="$APP/public"; else WEB="$APP"; fi
+          echo "web dir in the bundle: $WEB"
+          test -f "$WEB/index.html"
+          grep -qi 'aani' "$WEB/index.html"
+          ls "$WEB" | head -20
+          test "$(find "$WEB/assets" -name '*.js' | head -1)" != ""
+          echo "OK: the real Aani web assets and the AdMob plugin are bundled"
+
 
   # Applies the messages reply-compat migration to a throwaway PostgreSQL and
   # runs the reply compatibility SQL test against it. The harness builds only

@@ -6,37 +6,77 @@
 ## المسار
 
 1. المستخدم يضغط «اكسب مجاناً» في `PopularityGiftsSheet.tsx`.
-2. العميل (`src/lib/adRewards.ts`) يستدعي `ad-reward-session` بجلسة المستخدم:
-   الدالة تقرأ الهوية من `/auth/v1/user`، وتنشئ جلسة بقيمة 5 عبر
-   `aani_ad_reward_create_session` (وحدة الإعلان والقيمة والعنصر من إعدادات
-   الخادم، لا من العميل)، ثم توقّع `custom_data` بـHMAC-SHA256
-   (سر `AD_REWARD_SESSION_SECRET` في بيئة الدالة فقط).
-3. العميل يشغّل الإعلان الأصلي عبر جسر AdMob (`prepareRewardVideoAd` ثم
+2. العميل (`src/lib/adRewards.ts`) يهيّئ AdMob ويطلب الموافقة **قبل أي
+   إعلان**: `initialize()` ثم ATT على iOS عند `notDetermined` فقط، ثم
+   `requestConsentInfo()`، ثم `showConsentForm()` عند توفّرها، ولا يُطلب
+   إعلان إلا بـ`canRequestAds === true`. التهيئة وعد واحد مشترك لكل تشغيل،
+   فلا تكرار ولا طلب قبل جاهزية SDK. أي رفض أو فشل = لا طلب إعلان، ويبقى
+   استخدام التطبيق طبيعياً (رسالة `consent`).
+3. العميل يستدعي `ad-reward-session` بجلسة المستخدم: الدالة تتحقق أولاً من
+   **المفتاح الخادمي** `AD_REWARD_SERVER_ENABLED`، ثم تقرأ الهوية من
+   `/auth/v1/user`، وتحدّد المنصة من ترويسة الطلب (`User-Agent`) لا من
+   الجسم، وتنشئ جلسة بقيمة 5 عبر `aani_ad_reward_create_session`
+   (المنصة ووحدة تلك المنصة والقيمة والعنصر من إعدادات الخادم)، ثم توقّع
+   `custom_data` بـHMAC-SHA256 (سر `AD_REWARD_SESSION_SECRET` في بيئة
+   الدالة فقط) مع المنصة داخل التوقيع.
+4. العميل يشغّل الإعلان الأصلي عبر جسر AdMob (`prepareRewardVideoAd` ثم
    `showRewardVideoAd`) مع `ssv.userId` و`ssv.customData`.
-4. Google يرسل إشعار SSV (GET) إلى `ad-reward-ssv`:
+5. Google يرسل إشعار SSV (GET) إلى `ad-reward-ssv`:
    - توقيع ECDSA P-256/SHA-256 مع `key_id` ومفتاح من
      `https://gstatic.com/admob/reward/verifier-keys.json` (مخزّن مؤقتاً أقل
      من 24 ساعة كما توصي Google)، والتوقيع DER بترميز base64url.
-   - الحدث زمنياً (أقدم من ساعة أو مستقبلي = رفض)، والوحدة والقيمة
-     والعنصر من إعدادات الخادم.
-   - `custom_data` موقّع ويربط الجلسة بالمستخدم، و`user_id` في الإشعار يجب
-     أن يطابق المستخدم في `custom_data`.
-5. `aani_ad_reward_grant` (service_role وحده) يمنح **5 عملات إلى
+     `key_id` مجهول → **تحديث إجباري واحد** للمفاتيح ثم محاولة ثانية؛ فشل
+     الجلب = 500 قابل لإعادة المحاولة، وبقاء المفتاح مجهولاً بعد التحديث =
+     رفض آمن.
+   - الحدث زمنياً بوحدة `timestamp` المعلنة، والقيمة والعنصر من إعدادات
+     الخادم.
+   - `custom_data` موقّع ويربط الجلسة بالمستخدم **والمنصة**، و`user_id` في
+     الإشعار يجب أن يطابق المستخدم في `custom_data`، ووحدة الإعلان يجب أن
+     تطابق وحدة منصة الجلسة نفسها.
+6. `aani_ad_reward_grant` (service_role وحده) يمنح **5 عملات إلى
    `free_balance` فقط**، ويحدّث `balance` في العبارة نفسها، ويسجّل حركة
    `ad_reward` في `aani_wallet_ledger`، ويسجّل المطالبة، ويستهلك الجلسة —
    كلها في معاملة واحدة (أي فشل = تراجع كامل).
-6. العميل يقرأ `aani_ad_reward_claims` (RLS لصاحبه) ويعرض النجاح **فقط**
+7. العميل يقرأ `aani_ad_reward_claims` (RLS لصاحبه) ويعرض النجاح **فقط**
    بعد صف مؤكَّد بقيمة 5. callback العميل وحده لا يمنح ولا يعرض نجاحاً.
+
+## مفتاح التشغيل الخادمي
+
+- `AD_REWARD_SERVER_ENABLED=true` مطلوب لإنشاء أي جلسة ولأي منح؛ غيابه أو أي
+  قيمة أخرى = تعطيل كامل (fail-closed). إخفاء الزر أو `VITE_AD_REWARDS_ENABLED`
+  ليس حماية.
+- SSV عند التعطيل يعيد 200 برمز `server_disabled` (بلا منح) ليتوقف إرسال
+  Google المتكرر.
+
+## وحدات الإعلان لكل منصة
+
+- `AD_REWARD_AD_UNIT_ID_ANDROID` و`AD_REWARD_AD_UNIT_ID_IOS` مستقلتان؛ غياب
+  إحداهما = لا منح لأي منصة (`configuration_missing`).
+- المنصة تُستنتج من `User-Agent` فقط؛ غير محسومة = لا جلسة. الوحدة المُعادة
+  هي وحدة تلك المنصة حصراً، ولا يمكن للعميل اختيار وحدة منصة أخرى.
+
+## وحدة الزمن في SSV — غير محسومة بعد
+
+وثائق Google تصف `timestamp` بأنه «Epoch بالملي ثانية»، لكن مثالها
+`1507770365237823` بطول 16 خانة (أي ميكروثانية)؛ التعارض ظاهر ولا يُحسم من
+الوثائق وحدها. لذلك:
+
+- يُضبط `AD_REWARD_TIMESTAMP_UNIT` صراحةً على `ms` أو `us`.
+- بلا ضبط صريح يكون التحقق **مغلقاً** (`configuration_missing`) ولا منح.
+- لا يوجد أي استنتاج للوحدة من عدد الخانات.
+- حسمها نهائياً يحتاج عيّنة callback إنتاجية موثقة.
 
 ## منع التكرار والتزوير
 
 - `aani_ad_reward_claims.session_id` فريد، و`provider_transaction_id` فريد:
   لا منح ثانٍ للجلسة أو للحدث، حتى مع إشعارات متزامنة.
 - الجلسة المفتوحة واحدة لكل مستخدم، ومدتها 10 دقائق؛ إعادة الطلب تعيد
-  الجلسة نفسها ولا تنشئ جلسة ثانية.
+  الجلسة نفسها **فقط** إذا طابقت المنصة والوحدة والقيمة والعنصر إعدادات
+  الخادم، وإلا تُعلَّم `expired` وتُنشأ جلسة جديدة متوافقة.
 - العميل لا يكتب في `aani_ad_reward_sessions` ولا `aani_ad_reward_claims`
   ولا `user_wallets` ولا `aani_wallet_ledger` (منح SELECT فقط).
 - الحساب الموقوف يُفحص خادمياً لحظة الجلسة ولحظة المنح (`aani_admin_is_suspended`).
+
 
 ## معرّفات الاختبار المستخدمة (ليست إنتاجية)
 
@@ -55,10 +95,11 @@
   محدَّث (نُشرت الحزمة من `capacitor-community/admob` عبر GitHub Actions مع
   provenance، وv9.0.0 مستبعدة لأنها تحتاج Capacitor 9).
 - **Android**: مسجَّلة في المشروع الأصلي — `android/capacitor.settings.gradle`
-  و`android/app/capacitor.build.gradle` — مع `playServicesAdsVersion = 23.6.0`
-  في `android/variables.gradle`، ومعرّف التطبيق الاختباري في `AndroidManifest.xml`
-  و`strings.xml`. بناء `assembleDebug` نجح (BUILD SUCCESSFUL وAPK ناتج)،
-  ومهام `:capacitor-community-admob` نُفِّذت داخل البناء.
+  و`android/app/capacitor.build.gradle` — مع `playServicesAdsVersion = 25.4.0`
+  و`userMessagingPlatformVersion = 4.0.0` و`androidxCoreKTXVersion = 1.15.0`
+  في `android/variables.gradle` (وهي افتراضيات الإضافة 8.5.1)، ومعرّف التطبيق
+  الاختباري في `AndroidManifest.xml` و`strings.xml`. بناء `assembleDebug` نجح
+  (BUILD SUCCESSFUL وAPK ناتج)، ومهام `:capacitor-community-admob` نُفِّذت.
 - **iOS**: الحزمة تدعم SPM (`Package.swift` في جذر الحزمة، منتج
   `CapacitorCommunityAdmob`)، والتسجيل في `ios/App/CapApp-SPM/Package.swift`
   يتم بـ`npx cap sync ios`؛ نتيجة ذلك مسجَّلة في «نتائج البناء» أدناه.
@@ -68,12 +109,26 @@
 ## نتائج البناء (تحقق آلي)
 
 - Android (`assembleDebug` على JDK 21): نجح (BUILD SUCCESSFUL، و`app-debug.apk` ناتج).
-- iOS (`xcodebuild` للمحاكي بلا توقيع): قيد التحقق في GitHub Actions.
+- iOS (`xcodebuild` للمحاكي بلا توقيع): نجح على `macos-15-intel`، وأثبت
+  `Capacitor.isPluginAvailable('AdMob') === true` وقت التشغيل.
+- مسار CI الحالي (`Ad reward iOS build`): يبني أصول ويب آني الفعلية على
+  Linux ويرفعها كـartifact، ثم ينزّلها على macOS قبل `cap sync ios` وبناء
+  المحاكي — بلا صفحة probe اصطناعية.
+
+## مدخل خيارات الخصوصية
+
+`src/components/AdPrivacyOptionsButton.tsx` جاهز (لا يظهر إلا عندما تعلن UMP
+`privacyOptionsRequirementStatus === "required"`)، لكنه **غير مُثبَّت في أي
+شاشة**: تركيبه يحتاج تعديل ملف واجهة مشترك (مثل `SettingsModal.tsx`) بموافقة
+منفصلة.
 
 ## خطوات التفعيل (خارج هذه المهمة)
 
-1. ضبط بيئة الدوال: `AD_REWARD_AD_UNIT_ID`، `AD_REWARD_SESSION_SECRET`
-   (سر عشوائي طويل)، واختيارياً `AD_REWARD_ITEM` (افتراضياً `coins`).
+1. ضبط بيئة الدوال: `AD_REWARD_SERVER_ENABLED=true`،
+   `AD_REWARD_AD_UNIT_ID_ANDROID`، `AD_REWARD_AD_UNIT_ID_IOS`،
+   `AD_REWARD_SESSION_SECRET` (سر عشوائي طويل)، `AD_REWARD_TIMESTAMP_UNIT`
+   (`ms` أو `us` بعد حسمها بعيّنة callback)، واختيارياً `AD_REWARD_ITEM`
+   (افتراضياً `coins`).
 2. في AdMob: وحدة إعلان مكافأة إنتاجية + تفعيل SSV + تسجيل رابط المعاودة
    `https://<project>.supabase.co/functions/v1/ad-reward-ssv` على الpath
    المطابق لـ`ad-reward-ssv`.
