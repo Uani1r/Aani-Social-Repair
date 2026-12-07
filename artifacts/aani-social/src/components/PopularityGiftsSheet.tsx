@@ -256,7 +256,8 @@ export default function PopularityGiftsSheet({
   const onEarnFree = async () => {
     // لا منح من callback العميل: المسار يطلب جلسة موقّعة، يشغّل إعلان مكافأة
     // أصلياً، ثم يعرض النتيجة بعد قراءة تأكيد الخادم (aani_ad_reward_claims)
-    // فقط. بلا تكامل AdMob مثبّت أو بلا تفعيل، تُعرض رسالة «غير متوفر».
+    // فقط. إن لم يتوفر جسر AdMob على الجهاز أو لم يُفعَّل المفتاح، تُعرض
+    // رسالة «غير متوفر».
     if (earning || sending) return;
     setEarning(true);
     try {
