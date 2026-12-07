@@ -107,6 +107,10 @@ jobs:
       - name: Unit tests @workspace/aani-social (nearby location, switch and profile state)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/nearbyLocationFlow.test.ts ./src/lib/nearbySwitchGeometry.test.ts ./src/lib/profileLoad.test.ts
 
+      # محفظة آني: وحدة حساب أرصدة نقية بلا قاعدة بيانات ولا واجهة (المرحلة 1).
+      - name: Unit tests @workspace/aani-social (wallet balances)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/walletBalances.test.ts
+
       # مراجعة الرسائل بنطاق البلاغ: الخدمات ترسل البلاغ والسبب وحدهما، وتقبل
       # سياقاً محدوداً فقط، ولا تخزين محلي ولا مسار طعن لفتح الرسائل.
       - name: Unit tests @workspace/aani-social (message review)
