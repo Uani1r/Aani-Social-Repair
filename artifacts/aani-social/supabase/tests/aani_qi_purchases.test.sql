@@ -550,8 +550,8 @@ begin
   if (v_result ->> 'coins_reversed')::integer <> 0 then
     raise exception 'لا عكس جزئي عند نقص المدفوع: %', v_result;
   end if;
-  if (v_result ->> 'coins_shortfall')::integer <> 500 then
-    raise exception 'النقص يجب أن يُسجَّل كاملاً (500): %', v_result;
+  if (v_result ->> 'coins_shortfall')::integer <> 400 then
+    raise exception 'النقص = ما تبقّى من عملات الطلب غير المدفوع (400): %', v_result;
   end if;
   if (v_result ->> 'review_required')::boolean is not true then
     raise exception 'الاسترداد المتعذر يجب أن يُسجَّل للمراجعة: %', v_result;
@@ -568,8 +568,8 @@ begin
   end if;
 
   if (select count(*) from public.aani_qi_refunds where order_id = v_order
-        and coins_reversed = 0 and coins_shortfall = 500) <> 1 then
-    raise exception 'صف استرداد واحد فقط بنقص 500';
+        and coins_reversed = 0 and coins_shortfall = 400) <> 1 then
+    raise exception 'صف استرداد واحد فقط بنقص 400';
   end if;
   if (select count(*) from public.aani_wallet_balance_reviews
       where user_id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
