@@ -142,10 +142,27 @@ iOS، Flutter، Unity). لذلك:
 
 ## مدخل خيارات الخصوصية
 
-`src/components/AdPrivacyOptionsButton.tsx` جاهز (لا يظهر إلا عندما تعلن UMP
-`privacyOptionsRequirementStatus === "required"`)، لكنه **غير مُثبَّت في أي
-شاشة**: تركيبه يحتاج تعديل ملف واجهة مشترك (مثل `SettingsModal.tsx`) بموافقة
-منفصلة.
+`src/components/AdPrivacyOptionsButton.tsx` **مُثبَّت ومُستخدم فعلاً** في
+`src/components/SettingsModal.tsx` داخل شاشة «الخصوصية والأمان»
+(`view === 'privacy'`، السطر 314)، بعد بطاقة «حساب خاص» وسطرها التوضيحي، ضمن
+حاوية `mt-4` (الأسطر 313–315).
+
+شرط الظهور كما يثبته الكود، ولا شيء غيره:
+
+- الزر يُرجع `null` ما لم تصبح حالته `required === true`، وهي تُقرأ مرة واحدة
+  عند التثبيت (`useEffect`) من `isAdPrivacyOptionsRequired()`.
+- `isAdPrivacyOptionsRequired()` تُرجع `false` إذا لم يكن التطبيق على منصة أصلية
+  (`Capacitor.isNativePlatform()`) أو لم يكن جسر `AdMob` متاحاً
+  (`Capacitor.isPluginAvailable('AdMob')`)، أو فشل
+  `AdMob.requestConsentInfo()`؛ وإلا فهي `isPrivacyOptionsRequired(info)` أي
+  `privacyOptionsRequirementStatus === "required"` حصراً.
+- لذلك لا يظهر على الويب، ولا يظهر على جهاز أصلي بلا جسر AdMob، ولا يظهر حين
+  تقول UMP إن خيارات الخصوصية غير مطلوبة.
+- بالضغط يُستدعى `showAdPrivacyOptions()`: يُرجع `false` بلا جسر AdMob أو إذا لم
+  تطلب UMP النموذج، ويُظهر `showPrivacyOptionsForm()` عند الطلب.
+
+هذا المدخل مستقل عن مسار مكافأة الإعلان: ظهوره في `SettingsModal` لا يعني أن
+مسار المكافأة موصول بواجهة المستخدم (انظر «حالة ربط الواجهة» أدناه).
 
 ## حالة ربط الواجهة
 
@@ -155,7 +172,8 @@ iOS، Flutter، Unity). لذلك:
   `earnAdReward`، `showAdPrivacyOptions`)، وقواعد نقيّة في
   `src/lib/adRewardRules.ts`، والدالتان `ad-reward-session` و`ad-reward-ssv`،
   وترحيل `aani_ad_rewards` مع `aani_ad_reward_grant`. وجودها لا يجعل نقطة
-  الدخول موصولة أو متاحة.
+  دخول مكافأة الإعلان موصولة أو متاحة (بخلاف مدخل خيارات الخصوصية الموصول في
+  `SettingsModal`).
 - ربط الواجهة مستقبلاً (زر أو مكوّن يستدعي `earnAdReward` ويعرض النتيجة) مهمة
   **مستقلة** تحتاج موافقة على الملف المشترك ومراجعة منفصلة، ولا يتم في هذه
   الوثيقة ولا تلقائياً.
@@ -171,8 +189,10 @@ iOS، Flutter، Unity). لذلك:
    `https://<project>.supabase.co/functions/v1/ad-reward-ssv` على الpath
    المطابق لـ`ad-reward-ssv`.
 3. نشر الدالتين `ad-reward-session` و`ad-reward-ssv` (خارج هذه المهمة).
-4. ربط نقطة الدخول في الواجهة: لا توجد اليوم أي نقطة دخول موصولة (انظر
-   «ما يحتاجه ربط الواجهة مستقبلاً» أدناه)؛ الربط مهمة مستقلة بمراجعة منفصلة.
+4. ربط نقطة دخول **مكافأة الإعلان** في الواجهة: لا توجد اليوم أي نقطة دخول
+   موصولة لهذا المسار (انظر «ما يحتاجه ربط الواجهة مستقبلاً» أدناه)؛ الربط مهمة
+   مستقلة بمراجعة منفصلة. (هذا لا يخص مدخل خيارات الخصوصية الموصول في
+   `SettingsModal`.)
 5. تفعيل مفتاح البناء `VITE_AD_REWARDS_ENABLED=true`.
 6. التحقق من SSV على إعلان إنتاجي فقط: **إشعارات SSV لا تُرسل للإعلانات
    الاختبارية**، فلا يُختبر المنح الكامل إلا بإعلان إنتاجي.
