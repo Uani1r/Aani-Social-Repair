@@ -7,12 +7,15 @@
 //      والسر ووحدة الزمن): بلا إعدادات → 503، ولا منح.
 //   3) التوقيع ECDSA بالمفتاح العام المطابق لـkey_id من خادم مفاتيح AdMob
 //      (مخزّن مؤقتاً أقل من 24 ساعة). key_id مجهول → تحديث إجباري واحد
-//      للمفاتيح ثم محاولة ثانية فقط؛ فشل الجلب → 500 قابل لإعادة المحاولة.
+//      للمفاتيح ثم محاولة ثانية فقط؛ فشل الجلب أو مهلة صريحة (1700ms لكل
+//      محاولة) → 500 سريع بلا منح ليعيد Google المحاولة.
 //   4) الحدث زمنياً بوحدة timestamp المعلنة، ثم القيمة والعنصر.
 //   5) custom_data موقّع بـHMAC: يربط الجلسة بالمستخدم والمنصة.
 //   6) user_id في الإشعار يجب أن يطابق المستخدم في custom_data، ووحدة
-//      الإعلان يجب أن تطابق وحدة منصة الجلسة نفسها.
-//   7) aani_ad_reward_grant (service_role وحده) يمنح مرة واحدة.
+//      الإعلان يجب أن تطابق وحدة منصة الجلسة نفسها. إشعار بتوقيع صحيح بلا
+//      user_id أو بلا custom_data → 200 سريع بلا منح وبلا نداء RPC.
+//   7) aani_ad_reward_grant (service_role وحده) يمنح مرة واحدة، بمهلة صريحة
+//      (5000ms)؛ تعليق القاعدة = 500 مؤقت بلا منح.
 //
 // الاستجابات: 200 للإشعار المؤكد أو المرفوض نهائياً (لا إعادة محاولة عبثية)،
 // و500/503 عند خطأ مؤقت (Google يعيد المحاولة). لا أسرار ولا مفاتيح تُطبع،
@@ -20,11 +23,14 @@
 
 import {
   ADMOB_VERIFIER_KEYS_URL,
+  AD_REWARD_GRANT_TIMEOUT_MS,
+  AD_REWARD_KEYS_TIMEOUT_MS,
   evaluateAdRewardCallback,
   parseAdRewardQuery,
   readAdRewardConfiguration,
   readAdRewardServerEnabled,
   readVerifierKey,
+  runWithAdRewardTimeout,
   verifyAdRewardSignature,
   type AdRewardConfiguration,
 } from "../_shared/adRewards.ts";
@@ -59,6 +65,10 @@ type Deps = {
   now?: () => number;
   keysUrl?: string;
   repository?: AdRewardGrantRepository;
+  /** مهلة جلب المفاتيح (افتراضياً `AD_REWARD_KEYS_TIMEOUT_MS`). */
+  keysTimeoutMs?: number;
+  /** مهلة نداء RPC للمنح (افتراضياً `AD_REWARD_GRANT_TIMEOUT_MS`). */
+  grantTimeoutMs?: number;
 };
 
 const KEYS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -79,32 +89,44 @@ function createGrantRepository(deps: Deps): AdRewardGrantRepository | null {
 
   return {
     grant: async (input) => {
-      const response = await deps.fetchImpl(
-        `${supabaseUrl}/rest/v1/rpc/aani_ad_reward_grant`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            apikey: serviceRoleKey,
-            Authorization: `Bearer ${serviceRoleKey}`,
-          },
-          body: JSON.stringify({
-            p_session_id: input.sessionId,
-            p_provider_transaction_id: input.transactionId,
-            p_ad_unit_id: input.adUnitId,
-            p_reward_amount: input.rewardAmount,
-            p_reward_item: input.rewardItem,
-          }),
+      // مهلة صريحة على نداء RPC: تعليق القاعدة لا يعلّق إشعار SSV،
+      // والنتيجة خطأ مؤقت (500) بلا منح ليُعيد Google المحاولة.
+      const outcome = await runWithAdRewardTimeout({
+        timeoutMs: deps.grantTimeoutMs ?? AD_REWARD_GRANT_TIMEOUT_MS,
+        run: async (signal) => {
+          const response = await deps.fetchImpl(
+            `${supabaseUrl}/rest/v1/rpc/aani_ad_reward_grant`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                apikey: serviceRoleKey,
+                Authorization: `Bearer ${serviceRoleKey}`,
+              },
+              body: JSON.stringify({
+                p_session_id: input.sessionId,
+                p_provider_transaction_id: input.transactionId,
+                p_ad_unit_id: input.adUnitId,
+                p_reward_amount: input.rewardAmount,
+                p_reward_item: input.rewardItem,
+              }),
+              signal,
+            },
+          );
+          if (!response.ok) {
+            throw new Error(`ad_reward_grant_failed:${response.status}`);
+          }
+          const payload = await response.json() as AdRewardGrantResult | null;
+          if (!payload || payload.ok !== true) {
+            throw new Error("ad_reward_grant_rejected");
+          }
+          return payload;
         },
-      );
-      if (!response.ok) {
-        throw new Error(`ad_reward_grant_failed:${response.status}`);
+      });
+      if (!outcome.ok) {
+        throw new Error(`ad_reward_grant_${outcome.code}`);
       }
-      const payload = await response.json() as AdRewardGrantResult | null;
-      if (!payload || payload.ok !== true) {
-        throw new Error("ad_reward_grant_rejected");
-      }
-      return payload;
+      return outcome.value;
     },
   };
 }
@@ -123,13 +145,22 @@ async function readKeys(
     return keysCache.json;
   }
   try {
-    const response = await deps.fetchImpl(url, {
-      headers: { "Cache-Control": "no-store" },
+    // مهلة صريحة على جلب المفاتيح: تعليق خادم AdMob لا يترك الإشعار
+    // منتظراً حتى مهلة Supabase (150 ثانية).
+    const outcome = await runWithAdRewardTimeout({
+      timeoutMs: deps.keysTimeoutMs ?? AD_REWARD_KEYS_TIMEOUT_MS,
+      run: async (signal) => {
+        const response = await deps.fetchImpl(url, {
+          headers: { "Cache-Control": "no-store" },
+          signal,
+        });
+        if (!response.ok) return null;
+        return await response.text();
+      },
     });
-    if (!response.ok) return null;
-    const json = await response.text();
-    keysCache = { url, json, fetchedAt: now };
-    return json;
+    if (!outcome.ok || !outcome.value) return null;
+    keysCache = { url, json: outcome.value, fetchedAt: now };
+    return outcome.value;
   } catch {
     return null;
   }
@@ -191,6 +222,15 @@ export function createAdRewardSsvHandler(
     });
     if (!signatureValid) {
       return jsonResponse({ ok: false, code: "signature_invalid" }, 200);
+    }
+
+    // بعد توقيع صحيح: إشعار بلا user_id أو بلا custom_data ليس مكافأة حقيقية
+    // (مثل طلب تحقق من لوحة AdMob) → 200 سريع بلا منح وبلا نداء RPC.
+    if (!parsed.params.userId.trim()) {
+      return jsonResponse({ ok: false, code: "user_missing" }, 200);
+    }
+    if (!parsed.params.customData.trim()) {
+      return jsonResponse({ ok: false, code: "custom_data_invalid" }, 200);
     }
 
     const decision = await evaluateAdRewardCallback({
