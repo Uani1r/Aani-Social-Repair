@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 
 import AdPrivacyOptionsButton from '@/components/AdPrivacyOptionsButton';
 import Avatar from '@/components/Avatar';
+import EarnFreeAdButton from '@/components/EarnFreeAdButton';
 import UserIdentity from '@/components/UserIdentity';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
 import type { SettingsModalProps } from '@/lib/appShared';
@@ -234,6 +235,11 @@ export default function SettingsModal({
                   <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">المظهر</span><span className="mt-0.5 block text-[11px] text-zinc-500">المظهر الداكن</span></span>
                   <ChevronLeft size={17} className="shrink-0 text-zinc-600" />
                 </button>
+              </div>
+
+              <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] p-3.5">
+                <p className="mb-2.5 text-[11px] leading-5 text-zinc-500">شاهد إعلاناً قصيراً واحصل على 5 عملات مجانية بعد تأكيد الخادم.</p>
+                <EarnFreeAdButton currentUserId={currentProfile?.id ?? ''} />
               </div>
             </div>
             <div className="shrink-0 border-t border-white/[0.07] bg-[#111113] p-4">
