@@ -554,6 +554,108 @@ Deno.test("فشل جلب المفاتيح عند التحديث: خطأ مؤقت
 });
 
 // ---------------------------------------------------------------------------
+// 8) مهل صريحة (جلب المفاتيح وRPC)، وطلب تحقق بلا user_id/custom_data
+// ---------------------------------------------------------------------------
+
+Deno.test("مهلة جلب المفاتيح: 500 سريع بلا منح", async () => {
+  // جلب لا ينتهي أبداً: المهلة الصريحة وحدها هي التي تُنهيه.
+  const fetchImpl =
+    (async () => new Promise<Response>(() => {})) as unknown as typeof fetch;
+  const { repository, calls } = recorder();
+  const started = Date.now();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions(),
+    fetchImpl,
+    keysUrl: `${KEYS_URL}?timeout`,
+    keysTimeoutMs: 20,
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 500);
+  assertEquals((await response.json()).code, "keys_unavailable");
+  assertEquals(calls.length, 0);
+  assert(Date.now() - started < 1000, "المهلة لا تنتظر مهلة Supabase");
+});
+
+Deno.test("مهلة نداء RPC المنح: 500 مؤقت بلا منح", async () => {
+  const rpcCalls: string[] = [];
+  const fetchImpl = (async (input: string | URL | Request) => {
+    if (String(input).startsWith(KEYS_URL)) {
+      return new Response(keysJson, { status: 200 });
+    }
+    // نداء RPC لا ينتهي: المهلة الصريحة تُنهيه بلا أي منح.
+    rpcCalls.push(String(input));
+    return new Promise<Response>(() => {});
+  }) as unknown as typeof fetch;
+  const handler = createAdRewardSsvHandler({
+    fetchImpl,
+    env: env(),
+    keysUrl: `${KEYS_URL}?rpc-timeout`,
+    grantTimeoutMs: 20,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 500);
+  assertEquals((await response.json()).code, "grant_failed");
+  assertEquals(rpcCalls.length, 1);
+  assert(rpcCalls[0].includes("/rpc/aani_ad_reward_grant"));
+});
+
+Deno.test("طلب تحقق من لوحة AdMob: توقيع صحيح بلا user_id/custom_data → 200 بلا منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+
+  const withoutBoth = await handler(
+    new Request(await buildUrl({ userId: "", customData: "" })),
+  );
+  assertEquals(withoutBoth.status, 200);
+  assertEquals((await withoutBoth.json()).code, "user_missing");
+
+  const withoutCustomData = await handler(
+    new Request(await buildUrl({ customData: "" })),
+  );
+  assertEquals(withoutCustomData.status, 200);
+  assertEquals((await withoutCustomData.json()).code, "custom_data_invalid");
+
+  // ولا نداء RPC ولا منح في الحالتين.
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("الطلبات الاختبارية أو غير الصالحة: لا منح مطلقاً", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const cases: UrlOverrides[] = [
+    { userId: "" },
+    { customData: "" },
+    { userId: "test_user_123", customData: "test_session_001" },
+    { transactionId: "" },
+    { adUnit: IOS_UNIT },
+    { rewardAmount: "4" },
+  ];
+  for (const overrides of cases) {
+    const response = await handler(new Request(await buildUrl(overrides)));
+    assertEquals(response.status, 200);
+    const body = await response.json();
+    assertEquals(body.granted, undefined);
+    assertEquals(body.ok, false);
+  }
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("إشعار صحيح وموقّع: منح واحد بقيمة 5 وحركة free_balance كما هي", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).granted, true);
+  assertEquals(calls.length, 1);
+  assertEquals(calls[0].rewardAmount, 5);
+  assertEquals(calls[0].rewardItem, AD_REWARD_ITEM);
+  assertEquals(calls[0].userId, USER_ID);
+  assertEquals(calls[0].transactionId, "18fa792de1bca816048293fc71035638");
+});
+
+
+// ---------------------------------------------------------------------------
 // 6) الربط بالجلسة والمستخدم، والقرار النقي
 // ---------------------------------------------------------------------------
 

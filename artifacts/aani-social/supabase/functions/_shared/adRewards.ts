@@ -66,6 +66,53 @@ export type AdRewardTimestampUnit = "ms";
 export const AD_REWARD_MAX_AGE_MS = 60 * 60 * 1000;
 export const AD_REWARD_FUTURE_SKEW_MS = 60 * 1000;
 
+/**
+ * مهلة جلب مفاتيح AdMob لكل محاولة: 1700ms. أقل بكثير من مهلة Supabase
+ * (150 ثانية)، فلا يبقى إشعار SSV معلّقاً منتظراً خادم المفاتيح.
+ */
+export const AD_REWARD_KEYS_TIMEOUT_MS = 1700;
+
+/** مهلة نداء `aani_ad_reward_grant` البعيد (RPC واحد): 5000ms. */
+export const AD_REWARD_GRANT_TIMEOUT_MS = 5000;
+
+export type AdRewardTimeoutOutcome<T> =
+  | { ok: true; value: T }
+  | { ok: false; code: "timeout" | "failed" };
+
+/**
+ * ينفّذ وعداً بمهلة صريحة: عند بلوغها يُلغى الطلب (`AbortSignal`) وتُعاد
+ * `timeout` فوراً، فلا انتظار لمهلة Supabase. أي خطأ آخر يعود `failed`.
+ * لا رفض غير معالَج يخرج من هنا (المحاولة تُحوِّل خطأها إلى نتيجة).
+ */
+export async function runWithAdRewardTimeout<T>(input: {
+  timeoutMs: number;
+  run: (signal: AbortSignal) => Promise<T>;
+}): Promise<AdRewardTimeoutOutcome<T>> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<AdRewardTimeoutOutcome<T>>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve({ ok: false, code: "timeout" });
+    }, input.timeoutMs);
+  });
+  const attempt = (async (): Promise<AdRewardTimeoutOutcome<T>> => {
+    try {
+      return { ok: true, value: await input.run(controller.signal) };
+    } catch {
+      return {
+        ok: false,
+        code: controller.signal.aborted ? "timeout" : "failed",
+      };
+    }
+  })();
+  try {
+    return await Promise.race([attempt, deadline]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export type AdRewardConfiguration = {
   adUnitByPlatform: Record<AdRewardPlatform, string>;
   rewardAmount: number;
