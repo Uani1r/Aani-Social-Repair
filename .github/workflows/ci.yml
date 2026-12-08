@@ -482,6 +482,211 @@ jobs:
         run: bash artifacts/aani-social/supabase/tests/gifts_concurrency.sh
 
 
+  # مكافأة إعلان المكافأة على PostgreSQL مؤقت: بيئة الهدايا + ترحيل مصادر
+  # الأرصدة + تعطيل الحساب، ثم ترحيل مكافأة الإعلان مرتين، ثم الاختبار:
+  # منح 5 إلى free فقط، ورفض التكرار وإعادة الاستخدام والوحدة/القيمة/العنصر
+  # والجلسة المنتهية والحساب الموقوف، وتراجع كامل عند فشل السجل، وبلا كتابة
+  # للعميل. لا Supabase حقيقي ولا شبكة.
+  #
+  # لماذا يُضاف إلى CI (سبب تقني): لا توجد طرفية ولا قاعدة محلية هنا،
+  # فالتشغيل على PostgreSQL داخل CI هو الطريق الوحيد لتنفيذ هذا الاختبار.
+  aani-ad-rewards-sql:
+    name: Ad reward SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_ad_rewards_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_ad_rewards_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/gifts_test_harness.sql
+
+      # ترحيل الهدايا يُنشئ user_wallets وgift_transactions اللذين يعتمد
+      # عليهما ترحيل مصادر الأرصدة (وإلا لم يوجد user_wallets).
+      - name: Apply the gifts migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261124181406_aani_gifts_popularity_final.sql
+
+      # ترحيل Qi يُنشئ جداول مشتريات Qi التي تستبدل دالتيها في ترحيل
+      # مصادر الأرصدة (وإلا فشل إنشاء الدالتين لأن جداولهما غير موجودة).
+      - name: Apply the Qi purchases migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280103000000_aani_qi_purchases.sql
+
+      - name: Apply the wallet balance sources migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280107000000_aani_wallet_balance_sources.sql
+
+      - name: Add the suspension check for the test
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_ad_rewards_schema.sql
+
+      - name: Apply the ad reward migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280108000000_aani_ad_rewards.sql
+
+      - name: Re-apply the ad reward migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280108000000_aani_ad_rewards.sql
+
+      - name: Assert the reward path, replay and rollback rules
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_ad_rewards.test.sql
+
+  # مكافأة إعلان المكافأة على Deno: التحقق من توقيع SSV (DER → raw،
+  # ECDSA P-256 SHA-256)، والزمن، والوحدة، والقيمة، وربط الجلسة بـHMAC،
+  # ومنع التكرار والتزوير. بلا شبكة ولا أسرار (مفاتيح اختبارية تُولَّد في
+  # الاختبار نفسه) وبلا قاعدة بيانات.
+  aani-ad-rewards-edge:
+    name: Ad reward Edge Functions (Deno)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Deno check
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno check _shared/adRewards.ts ad-reward-ssv/index.ts ad-reward-session/index.ts
+
+      - name: Deno tests (SSV, replay, HMAC binding, client session)
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno test --allow-read tests/ad-rewards-ssv.test.ts
+
+  # أصول ويب تطبيق آني الفعلية تُبنى على Linux: pnpm-workspace.yaml يحذف
+  # حزم darwin الاختيارية (rollup/esbuild/lightningcss/tailwind oxide) عبر
+  # overrides، فلا يعمل vite build على macOS. تُرفع الأصول كـartifact.
+  aani-ad-rewards-web:
+    name: Ad reward web assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the web assets Capacitor copies
+        env:
+          VITE_TURNSTILE_SITE_KEY: 0x4AAAAAAAciBuildArgCheck
+          VITE_AUTH_ALLOWED_ORIGINS: https://ci-build-arg-check.example
+        run: pnpm --filter @workspace/aani-social run build
+
+      - name: Upload the built web assets for the macOS job
+        uses: actions/upload-artifact@v4
+        with:
+          name: aani-web-dist
+          path: artifacts/aani-social/dist/public
+          if-no-files-found: error
+          retention-days: 1
+
+  # iOS Simulator بأصول التطبيق الفعلية: تُنزّل أصول البناء من وظيفة Linux
+  # ثم cap sync ios وبناء المحاكي. لا probe اصطناعي ولا بناء ويب على macOS.
+  aani-ad-rewards-ios:
+    name: Ad reward iOS build
+    needs: aani-ad-rewards-web
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download the built web assets
+        uses: actions/download-artifact@v4
+        with:
+          name: aani-web-dist
+          path: artifacts/aani-social/dist/public
+
+      - name: Sync iOS with Capacitor
+        working-directory: artifacts/aani-social
+        run: |
+          npx cap --version
+          npx cap sync ios
+          grep -n 'CapacitorCommunityAdmob' ios/App/CapApp-SPM/Package.swift
+
+      - name: Build iOS for the simulator (Debug, no signing)
+        working-directory: artifacts/aani-social/ios/App
+        run: |
+          xcodebuild build \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Prove the real app assets and the AdMob plugin are in the app
+        working-directory: artifacts/aani-social/ios/App
+        run: |
+          APP="$PWD/build/Build/Products/Debug-iphonesimulator/App.app"
+          test -d "$APP"
+          test -d "$APP/CapacitorCommunityAdmob_AdMobPlugin.bundle"
+          if [ -d "$APP/public" ]; then WEB="$APP/public"; else WEB="$APP"; fi
+          echo "web dir in the bundle: $WEB"
+          test -f "$WEB/index.html"
+          grep -qi 'aani' "$WEB/index.html"
+          ls "$WEB" | head -20
+          test "$(find "$WEB/assets" -name '*.js' | head -1)" != ""
+          echo "OK: the real Aani web assets and the AdMob plugin are bundled"
+
+
   # Applies the messages reply-compat migration to a throwaway PostgreSQL and
   # runs the reply compatibility SQL test against it. The harness builds only
   # the part of the schema the migration and the test touch, so this proves the

@@ -1,0 +1,235 @@
+/**
+ * عميل مكافأة الإعلان — تهيئة AdMob وموافقة UMP/ATT، ثم إعلان مكافأة
+ * أصلي، ثم نجاح من تأكيد الخادم وحده.
+ *
+ * - لا يمنح أي عملات: المنح في `aani_ad_reward_grant` (service_role) بعد
+ *   تحقق SSV من Google فقط.
+ * - لا طلب إعلان قبل تهيئة AdMob واكتمال الموافقة المطلوبة
+ *   (`canRequestAds`)، ولا تهيئة مكررة (وعد واحد مشترك).
+ * - ATT على iOS يُطلَب مرة واحدة عند `notDetermined`، ورفض التتبع لا يمنع
+ *   الإعلان غير المخصص ولا يُعدّ فشلاً للمسار.
+ * - الجلسة (custom_data الموقّع) تأتي من `ad-reward-session`، ولا يأتي
+ *   user_id من العميل.
+ * - نجاح الواجهة يُعرض فقط بعد قراءة صف مطالبة مؤكَّد بقيمة 5.
+ * - إن لم تكن مكتبة AdMob الأصلية متاحة على الجهاز، فالمسار يعيد «غير متوفر»
+ *   ولا يمنح شيئاً ولا يدّعي مشاهدة إعلان.
+ */
+import { Capacitor, registerPlugin } from '@capacitor/core';
+
+import {
+  AD_REWARD_AMOUNT,
+  canRequestAdsAfterConsent,
+  interpretAdRewardClaim,
+  isPrivacyOptionsRequired,
+  parseAdRewardSession,
+  shouldRequestTracking,
+  shouldShowConsentForm,
+  waitForConfirmedReward,
+  type AdRewardOutcome,
+} from '@/lib/adRewardRules';
+import { supabase, supabaseConfigured } from '@/lib/supabase';
+
+export const AD_REWARD_SESSION_FUNCTION = 'ad-reward-session';
+
+/** مفتاح العميل: يبقى معطلاً ما لم يُفعَّل صراحةً في بيئة البناء. */
+export const AD_REWARDS_ENABLED =
+  import.meta.env.VITE_AD_REWARDS_ENABLED === 'true';
+
+type RewardedAdOptions = {
+  adId: string;
+  ssv: { userId: string; customData: string };
+};
+
+type AdMobConsentInfo = {
+  status?: string;
+  isConsentFormAvailable?: boolean;
+  canRequestAds?: boolean;
+  privacyOptionsRequirementStatus?: string;
+};
+
+type TrackingAuthorizationStatus = { status?: string };
+
+type AdMobPlugin = {
+  initialize(): Promise<void>;
+  requestConsentInfo(): Promise<AdMobConsentInfo>;
+  showConsentForm(): Promise<void>;
+  getConsentInfo(): Promise<AdMobConsentInfo>;
+  showPrivacyOptionsForm(): Promise<void>;
+  trackingAuthorizationStatus(): Promise<TrackingAuthorizationStatus>;
+  requestTrackingAuthorization(): Promise<void>;
+  prepareRewardVideoAd(options: RewardedAdOptions): Promise<{ adUnitId: string }>;
+  showRewardVideoAd(): Promise<{ amount: number; type: string }>;
+};
+
+/**
+ * الجسر الأصلي الموافق لاسم وحدة AdMob في Capacitor 8.
+ * `@capacitor-community/admob@8.5.1` مثبّتة ومسجَّلة في مشروعي Android (Gradle)
+ * وiOS (SPM)، والتحقق الفعلي من `Capacitor.isPluginAvailable('AdMob')` يتم في
+ * وقت التشغيل على الجهاز.
+ */
+const AdMob = registerPlugin<AdMobPlugin>('AdMob');
+
+/** هل جسر AdMob الأصلي موجود على هذا الجهاز؟ (لا يشترط مفتاح التشغيل) */
+function isAdMobBridgeAvailable(): boolean {
+  if (!Capacitor.isNativePlatform()) return false;
+  try {
+    return Capacitor.isPluginAvailable('AdMob');
+  } catch {
+    return false;
+  }
+}
+
+/** هل التكامل الأصلي متاح والمفتاح مفعّل؟ */
+export function isAdRewardAvailable(): boolean {
+  if (!AD_REWARDS_ENABLED) return false;
+  return isAdMobBridgeAvailable();
+}
+
+function readTrackingStatus(value: TrackingAuthorizationStatus | undefined): string {
+  const raw = value?.status;
+  return typeof raw === 'string' ? raw : '';
+}
+
+/**
+ * ATT على iOS: يُطلب مرة واحدة فقط عندما تكون الحالة `notDetermined`.
+ * نتيجة الرفض لا توقف الإعلان غير المخصص ولا تفشل المسار.
+ */
+async function requestTrackingIfNeeded(): Promise<void> {
+  if (Capacitor.getPlatform() !== 'ios') return;
+  try {
+    const current = await AdMob.trackingAuthorizationStatus();
+    if (!shouldRequestTracking(readTrackingStatus(current))) return;
+    await AdMob.requestTrackingAuthorization();
+  } catch {
+    // تعذّر ATT لا يمنع المتابعة: الموافقة المطلوبة هي UMP.
+  }
+}
+
+/**
+ * التهيئة والموافقة: تُنفَّذ مرة واحدة لكل تشغيل (وعد مشترك)، وبلا أي
+ * طلب إعلان قبل انتهائها. تعيد `canRequestAds` من UMP وحده.
+ */
+let consentFlow: Promise<boolean> | null = null;
+
+export function ensureAdConsent(): Promise<boolean> {
+  if (!consentFlow) {
+    consentFlow = runConsentFlow().catch(() => false);
+  }
+  return consentFlow;
+}
+
+async function runConsentFlow(): Promise<boolean> {
+  if (!isAdMobBridgeAvailable()) return false;
+  try {
+    // 1) تهيئة SDK أولاً، ثم ATT، ثم معلومات الموافقة.
+    await AdMob.initialize();
+    await requestTrackingIfNeeded();
+
+    let info = await AdMob.requestConsentInfo();
+    // 2) نموذج الموافقة عند توفره (لا يُعرض مرتين: الوعد المشترك).
+    if (shouldShowConsentForm(info)) {
+      await AdMob.showConsentForm();
+      info = await AdMob.getConsentInfo();
+    }
+    // 3) لا طلب إعلان إلا بعد `canRequestAds` صريحة.
+    return canRequestAdsAfterConsent(info);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * مسار خيارات الخصوصية لاحقاً: يُعرض النموذج فقط عندما تطلب UMP ذلك.
+ * يعيد true إذا عُرض النموذج فعلاً.
+ */
+export async function showAdPrivacyOptions(): Promise<boolean> {
+  if (!isAdMobBridgeAvailable()) return false;
+  try {
+    const info = await AdMob.requestConsentInfo();
+    if (!isPrivacyOptionsRequired(info)) return false;
+    await AdMob.showPrivacyOptionsForm();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** هل يجب إظهار مدخل خيارات الخصوصية الآن؟ (UMP: required) */
+export async function isAdPrivacyOptionsRequired(): Promise<boolean> {
+  if (!isAdMobBridgeAvailable()) return false;
+  try {
+    const info = await AdMob.requestConsentInfo();
+    return isPrivacyOptionsRequired(info);
+  } catch {
+    return false;
+  }
+}
+
+async function requestSession(): Promise<ReturnType<typeof parseAdRewardSession>> {
+  if (!supabaseConfigured) return null;
+  try {
+    const { data, error } = await supabase.functions.invoke(
+      AD_REWARD_SESSION_FUNCTION,
+      { body: {} },
+    );
+    if (error) return null;
+    return parseAdRewardSession(data);
+  } catch {
+    return null;
+  }
+}
+
+/** قراءة صف المطالبة لهذه الجلسة (RLS: صاحب الصف وحده). */
+async function readClaim(sessionId: string): Promise<AdRewardOutcome> {
+  if (!supabaseConfigured) return { kind: 'pending' };
+  const { data, error } = await supabase
+    .from('aani_ad_reward_claims')
+    .select('status, reward_amount')
+    .eq('session_id', sessionId)
+    .maybeSingle();
+  if (error || !data) return { kind: 'pending' };
+  return interpretAdRewardClaim(data);
+}
+
+const wait = (ms: number) => new Promise<void>((resolve) => {
+  setTimeout(resolve, ms);
+});
+
+/**
+ * المسار الكامل لزر «اكسب مجاناً».
+ * لا يغيّر أي رصيد في العميل، ولا يعرض نجاحاً قبل تأكيد الخادم.
+ */
+export async function earnAdReward(input: {
+  userId: string;
+}): Promise<AdRewardOutcome> {
+  if (!input.userId) return { kind: 'unauthenticated' };
+  if (!AD_REWARDS_ENABLED) return { kind: 'disabled' };
+  if (!isAdRewardAvailable()) return { kind: 'unavailable' };
+
+  // لا إعلان قبل تهيئة SDK واكتمال الموافقة المطلوبة.
+  if (!(await ensureAdConsent())) return { kind: 'consent' };
+
+  const session = await requestSession();
+  if (!session) return { kind: 'unavailable' };
+
+  try {
+    await AdMob.prepareRewardVideoAd({
+      adId: session.adUnitId,
+      ssv: { userId: input.userId, customData: session.customData },
+    });
+    const reward = await AdMob.showRewardVideoAd();
+    // callback العميل لا يمنح: يُقبل فقط كإشارة لمحاولة قراءة التأكيد.
+    if (Number(reward?.amount) !== AD_REWARD_AMOUNT) {
+      return { kind: 'dismissed' };
+    }
+  } catch {
+    return { kind: 'failed' };
+  }
+
+  return await waitForConfirmedReward({
+    read: () => readClaim(session.sessionId),
+    wait,
+    attempts: 14,
+    intervalMs: 1500,
+  });
+}

@@ -13,4 +13,10 @@ ext {
     androidxJunitVersion = '1.3.0'
     androidxEspressoCoreVersion = '3.7.0'
     cordovaAndroidVersion = '14.0.1'
+    // إصدارات AdMob المطلوبة لـ@capacitor-community/admob 8.5.1: الإضافة
+    // تطلب افتراضياً play-services-ads 25.4.+ وuser-messaging-platform 4.0.0
+    // وcore-ktx 1.15.0. القيم القديمة (23.6.0 / 1.13.1) كانت أقل من ذلك.
+    playServicesAdsVersion = '25.4.0'
+    userMessagingPlatformVersion = '4.0.0'
+    androidxCoreKTXVersion = '1.15.0'
 }

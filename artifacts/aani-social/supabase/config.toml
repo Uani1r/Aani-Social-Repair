@@ -57,3 +57,14 @@ verify_jwt = true
 # فلا تُمنح عملات من هذا المسار قبل اعتماد توقيع رسمي.
 [functions.qi-payment-webhook]
 verify_jwt = false
+
+# مكافأة إعلان المكافأة: إنشاء جلسة موقّعة يحتاج جلسة المستخدم نفسه،
+# والهوية تُقرأ من الرمز داخل الدالة. لا منح هنا.
+[functions.ad-reward-session]
+verify_jwt = true
+
+# إشعار AdMob SSV: نداء خارجي بلا جلسة Supabase، فلا JWT على البوابة.
+# التحقق (توقيع ECDSA + ربط الجلسة + الزمن + الوحدة + القيمة) داخل الدالة
+# نفسها، والمنح من RPC خدمي وحده. لا منح من العميل.
+[functions.ad-reward-ssv]
+verify_jwt = false

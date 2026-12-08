@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import AdPrivacyOptionsButton from '@/components/AdPrivacyOptionsButton';
 import Avatar from '@/components/Avatar';
 import UserIdentity from '@/components/UserIdentity';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
@@ -309,6 +310,9 @@ export default function SettingsModal({
               </button>
             </div>
             <p className="mt-4 text-[11px] leading-5 text-zinc-600">يمكنك تغيير خصوصية الحساب في أي وقت. يظل محتوى الحساب العام متاحاً للجميع.</p>
+            <div className="mt-4">
+              <AdPrivacyOptionsButton />
+            </div>
           </div>
         )}
 
