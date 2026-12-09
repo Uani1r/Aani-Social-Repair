@@ -20,6 +20,11 @@ name: Android Release
 #     للاستعادة على جهاز المستخدم، ثم يُثبت أنه يستعيدها داخل التشغيل نفسه.
 #     يحتاج سراً خامساً `ANDROID_KEYSTORE_BACKUP_PASSPHRASE` (عبارة طويلة
 #     يحفظها المستخدم خارج GitHub) لتشفير النسخة الاحتياطية وحدها.
+#     ولا يعمل إلا بـ`confirm_new_key=true`، ويرفض العمل إن كان مفتاح توقيع
+#     محفوظاً في `ANDROID_KEYSTORE_BASE64`، فلا يُنشأ مفتاح ثانٍ بالخطأ.
+#
+# تنبيه: المستودع عام، فملف النسخة الاحتياطية المشفّر يستطيع أي شخص ينزّله من
+# صفحة التشغيل؛ حمايته عبارة التشفير وحدها، وهي تُحفظ خارج GitHub.
 on:
   workflow_dispatch:
     inputs:
@@ -30,6 +35,11 @@ on:
         options:
           - build
           - generate-keystore
+
+      confirm_new_key:
+        description: 'اكتب true فقط لإنشاء مفتاح جديد؛ ممنوع إن كان مفتاح التوقيع محفوظاً'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,17 +63,35 @@ jobs:
     steps:
       # لا نستخدم GITHUB_TOKEN لكتابة Secrets: لا يملك هذه الصلاحية. لذلك
       # تُضاف الأسرار الأربعة يدوياً من النسخة المشفّرة كما في التوثيق.
-      - name: Check the backup passphrase is a repository secret
+      # حارسان قبل أي مفتاح جديد، حتى لا يُنشأ مفتاح ثانٍ بالخطأ:
+      #   1) تأكيد صريح `confirm_new_key=true`.
+      #   2) لا يوجد مفتاح محفوظ: وجود `ANDROID_KEYSTORE_BASE64` يمنع الإنشاء،
+      #      لأن المفتاح الجديد شهادة مختلفة تُبطل استمرارية توقيع
+      #      `com.aani.social`، ولا يُستبدل أي سر توقيع تلقائياً.
+      - name: Refuse a second key unless it is confirmed and none exists
         env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_BACKUP_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
+          CONFIRM_NEW_KEY: ${{ inputs.confirm_new_key }}
         run: |
           set -euo pipefail
+          if [ "$CONFIRM_NEW_KEY" != "true" ]; then
+            echo "::error::confirm_new_key is not true"
+            echo "this mode creates a new signing certificate: set confirm_new_key=true in the Run workflow dialog only if that is what you intend."
+            exit 1
+          fi
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "::error::a signing key is already stored in ANDROID_KEYSTORE_BASE64"
+            echo "a new key would be a different certificate and would break signing continuity for com.aani.social."
+            echo "restore the existing key instead; this workflow never replaces a stored signing key by itself."
+            exit 1
+          fi
           if [ -z "${ANDROID_KEYSTORE_BACKUP_PASSPHRASE:-}" ]; then
             echo "::error::missing secret ANDROID_KEYSTORE_BACKUP_PASSPHRASE"
             echo "add it under Settings -> Secrets and variables -> Actions (a long passphrase you keep offline), then run mode=generate-keystore again."
             exit 1
           fi
-          echo "OK: the backup passphrase secret is present (its value is never printed)"
+          echo "OK: confirmed, no stored signing key yet, backup passphrase present (values are never printed)"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -115,25 +143,32 @@ jobs:
             printf 'restore: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in aani-keystore-backup.tar.gz.enc -pass stdin | tar -xz\n'
           } > "${WORK}/keystore-info.txt"
 
+          # النسخة base64 تُحسب هنا مرة واحدة وتوضع داخل النسخة المشفّرة فقط،
+          # ليَنسخ المستخدم قيمتها من الملف كما هي إلى GitHub Secrets من الهاتف،
+          # بلا تنفيذ base64 ولا أي أمر shell. لا تظهر في السجل ولا في الملخص.
+          KS_BASE64="$(base64 -w0 "$KS")"
+          test -n "$KS_BASE64"
+
           # كلمات المرور داخل النسخة المشفّرة وحدها، لا في التوثيق ولا في السجل.
           {
             printf 'Aani Android release signing — keep this copy outside GitHub\n'
             printf '\n'
             printf 'keystore file: aani-release.keystore\n'
             printf 'alias: %s\n' "$ALIAS"
-            printf 'ANDROID_KEYSTORE_PASSWORD=%s\n' "$STORE_PASS"
-            printf 'ANDROID_KEY_PASSWORD=%s\n' "$KEY_PASS"
             printf 'certificate SHA-256: %s\n' "$cert_sha"
             printf 'created (UTC): %s\n' "$created"
             printf 'valid until: %s\n' "$valid_until"
             printf '\n'
-            printf 'GitHub secrets to add by hand (same values):\n'
-            printf '  ANDROID_KEYSTORE_BASE64     = base64 -w0 aani-release.keystore\n'
-            printf '  ANDROID_KEY_ALIAS           = %s\n' "$ALIAS"
-            printf '  ANDROID_KEYSTORE_PASSWORD   = the value above\n'
-            printf '  ANDROID_KEY_PASSWORD        = the value above\n'
+            printf 'GitHub secrets — copy each value exactly as it appears on its line:\n'
+            printf 'ANDROID_KEY_ALIAS=%s\n' "$ALIAS"
+            printf 'ANDROID_KEYSTORE_PASSWORD=%s\n' "$STORE_PASS"
+            printf 'ANDROID_KEY_PASSWORD=%s\n' "$KEY_PASS"
+            printf 'ANDROID_KEYSTORE_BASE64=%s\n' "$KS_BASE64"
             printf '\n'
-            printf 'Never commit this file and never paste its passwords into an issue or a chat.\n'
+            printf 'ANDROID_KEYSTORE_BASE64 above is the keystore itself, already base64 in one line.\n'
+            printf 'No command is needed: select the value only and copy it.\n'
+            printf '\n'
+            printf 'Never commit this file and never paste its values into an issue or a chat.\n'
           } > "${WORK}/credentials.txt"
 
           tar -czf "${WORK}/aani-keystore-backup.tar.gz" -C "$WORK" \
@@ -170,12 +205,16 @@ jobs:
             echo "- created (UTC): ${created}"
             echo "- valid until: ${valid_until}"
             echo ""
-            echo "### Next, on the phone"
-            echo "1. Download the \`aani-keystore-backup\` artifact of this run and decrypt it with the same passphrase you stored offline."
-            echo "2. Add the four signing secrets from \`credentials.txt\` (values are inside the encrypted copy only)."
+            echo "### Keep the backup"
+            echo "- Download \`aani-keystore-backup\` and keep it outside GitHub. This repository is public, so anyone who can open the run page can download that encrypted file; the passphrase is its only protection and must never be shared."
+            echo "- The artifact expires after 14 days: the copy you keep is the independent backup."
+            echo ""
+            echo "### Next"
+            echo "1. Decrypt the backup and open \`credentials.txt\`."
+            echo "2. Copy each of the four values exactly as it appears on its line (ANDROID_KEYSTORE_BASE64 is already one line, no command needed) into Settings -> Secrets and variables -> Actions."
             echo "3. Run this workflow with mode=build to get the signed app-release.apk."
             echo ""
-            echo "No password is in this summary, in the logs or in the repository."
+            echo "No password and no base64 value is in this summary, in the logs or in the repository."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the encrypted backup only

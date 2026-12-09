@@ -6,7 +6,9 @@
 
 > **الحالة كما هي الآن:** المفتاح **لم يُنشأ بعد**، والأسرار الأربعة **لم
 > تُضف**. لا توجد نسخة احتياطية بعد، ولذلك لا يُعتبر أي مفتاح إنتاجياً ولا
-> يُبنى APK إنتاجي حتى تنفَّذ الخطوات الخمس في «الترتيب الكامل» أدناه.
+> يُبنى APK إنتاجي حتى تنفَّذ خطوات «الترتيب الكامل» أدناه. وفكّ النسخة
+> المشفّرة على iPhone وحده **غير محسوم بعد** (انظر «فكّ التشفير على iPhone»
+> أدناه) وهو يحتاج قرارك قبل اعتماد المفتاح.
 
 ## الملفات والأسرار
 
@@ -18,19 +20,22 @@ Workflow واحد فقط: `.github/workflows/android-release.yml`، يُشغَّ
   `assembleRelease` بـJDK 17 وAndroid SDK 36 / build-tools 36.0.0، ثم
   `zipalign -p 4`، ثم `apksigner sign` (v1+v2+v3)، ثم
   `apksigner verify --verbose --print-certs` ومقارنة بصمة شهادة APK ببصمة شهادة
-  الـKeystore نفسه، ثم يرفع `app-release.apk` كـartifact خاص بالمستودع.
+  الـKeystore نفسه، ثم يرفع `app-release.apk` كـartifact (متاح للمستودع، لا
+  للمتجر).
 - `generate-keystore`: ينشئ المفتاح مرة واحدة بـ`keytool` (PKCS12، RSA 4096،
   validity 10000 يوم، alias ثابت `aani-release`)، بكلمات مرور عشوائية قوية
   تُقنَّع بـ`::add-mask::` فور توليدها، وينتج
   `aani-keystore-backup.tar.gz.enc` — نسخة احتياطية **مشفّرة** بـ
   `openssl enc -aes-256-cbc -pbkdf2 -iter 200000` — ثم يفكّها داخل التشغيل
   نفسه ويقارن بصمة الشهادة، فإثبات الاستعادة جزء من التشغيل لا وعد.
+  ولا يُسمح به إلا بـ`confirm_new_key=true`، و**يُرفَض** إن كان مفتاح توقيع
+  محفوظاً في `ANDROID_KEYSTORE_BASE64` (انظر «مفتاح واحد فقط» أدناه).
 
 ### الأسرار في GitHub (Settings → Secrets and variables → Actions)
 
 | الاسم | الاستخدام |
 | --- | --- |
-| `ANDROID_KEYSTORE_BASE64` | الـKeystore مُرمَّزاً base64 (`base64 -w0 aani-release.keystore`). يُفكّ في `$RUNNER_TEMP` خارج المستودع. |
+| `ANDROID_KEYSTORE_BASE64` | الـKeystore نفسه في سطر base64 واحد، **تولّده الوظيفة وتضعه داخل `credentials.txt`**، فيُنسخ من الملف كما هو بلا أي أمر. يُفكّ في `$RUNNER_TEMP` خارج المستودع. |
 | `ANDROID_KEY_ALIAS` | `aani-release` (ثابت). |
 | `ANDROID_KEYSTORE_PASSWORD` | كلمة سر الـKeystore (تُولَّد عشوائية، داخل النسخة المشفّرة فقط). |
 | `ANDROID_KEY_PASSWORD` | كلمة سر المفتاح (نفسها مع PKCS12). |
@@ -41,6 +46,54 @@ Workflow واحد فقط: `.github/workflows/android-release.yml`، يُشغَّ
 لازمة هي fine-grained PAT على هذا المستودع وحده بصلاحية **Secrets: write** —
 تُستخدم مؤقتاً وتُحذف بعد المهمة، ولا تُحفظ في المستودع. هذه المهمة لم تستخدم
 أي PAT.
+
+## خصوصية النسخة الاحتياطية — المستودع عام
+
+- المستودع **عام**، وartifacts تشغيلاته يستطيع تنزيلها أي شخص يملك رابط التشغيل
+  ويسجّل الدخول. لذلك `aani-keystore-backup` **ليست خاصة ولا محجوبة عن
+  الغير**: هي مشفّرة فقط، وحمايتها الوحيدة عبارة `ANDROID_KEYSTORE_BACKUP_PASSPHRASE`،
+  ولا يجوز مشاركتها أو كتابتها في محادثة أو issue أو ملف في المستودع.
+- الـKeystore لا يُرفع أبداً بلا تشفير، ولا تُرفع كلمات المرور أو
+  `ANDROID_KEYSTORE_BASE64` في أي ملف غير مشفّر، ولا في ملخص التشغيل ولا في
+  السجلات ولا في تعليق PR.
+- مدة الـartifact 14 يوماً **للتنزيل المؤقت فقط**. النسخة المعتمدة هي نسخة
+  مستقلة محفوظة خارج GitHub (قرص مشفّر أو مدير ملفات محمي)؛ وبلا تلك النسخة
+  لا يوجد مفتاح مستعاد.
+
+## فكّ التشفير على iPhone — غير محسوم ويحتاج قرارك
+
+النسخة الاحتياطية ملف `.enc` بـAES-256-CBC + PBKDF2 يحتوي أرشيف tar. ما أُثبت:
+
+- تطبيق الملفات (Files) على iOS لا يفكّ AES ولا يستخرج tar.
+- Safari لا يفكّه، ولا يوجد `openssl` على iOS لتشغيله من هذا التطبيق.
+- فكّه **بلا كمبيوتر** يحتاج إما تطبيق terminal على الهاتف (مثل iSH مع
+  `apk add openssl`) أو تطبيق فكّ تشفير خاص بـAES/PBKDF2.
+
+لذلك **لا تُعتبر النسخة الاحتياطية قابلة للاستعادة من iPhone وحده بعد**،
+وصيغة التشفير بقيت كما هي بلا تغيير، بانتظار قرارك بين:
+
+- (أ) إبقاء AES-256 كما هو واعتماد تطبيق فكّ تشفير على الهاتف (iSH أو
+  تطبيق AES/PBKDF2): أقوى حماية، لكنه يشترط تثبيت تطبيق وتشغيل أوامر عليه.
+- (ب) تحويل النسخة إلى PDF محمي بكلمة سر (يفتحه Books على iOS بلا تطبيق
+  إضافي) يحوي القيم الأربعة نصاً قابلاً للنسخ: مناسب للهاتف، لكن حماية كلمة
+  سر الـPDF أضعف من AES-256-CBC/PBKDF2.
+- (ج) إبقاء AES-256 ونقل النسخة المشفّرة إلى release asset في مستودع خاص
+  (يُرفع من الهاتف عبر واجهة GitHub)، ثم يقرأ الـworkflow الـKeystore من
+  هناك بلا نسخ `ANDROID_KEYSTORE_BASE64` بيد المستخدم: لا فكّ على الهاتف، لكنه
+  يضيف مستودعاً خاصاً ويغيّر تصميم الأسرار الأربعة.
+
+لا يُغيَّر شيء من هذا حتى تختار.
+
+## مفتاح واحد فقط
+
+- إعادة تشغيل `generate-keystore` تنشئ **شهادة مختلفة** (مفتاح RSA جديد)،
+  فلا تصلح للتحديث فوق APK موقّع بالمفتاح الأول.
+- يحرس الـworkflow ذلك بشرطين: `confirm_new_key=true` مطلوب صراحةً، ووجود
+  `ANDROID_KEYSTORE_BASE64` يمنع الإنشاء كلياً.
+- لا يستبدل الـworkflow أي سر توقيع تلقائياً: لا يكتب Secrets (`GITHUB_TOKEN`
+  لا يملك هذه الصلاحية)، فأي استبدال يدوي بقرار المستخدم وحده.
+- بعد اعتماد مفتاح الإنتاج الأول لا يُعتمد مفتاح آخر لنفس
+  `com.aani.social` إلا بطلب تغيير مفتاح من Google Play.
 
 ## بيانات المفتاح
 
@@ -60,20 +113,21 @@ Workflow واحد فقط: `.github/workflows/android-release.yml`، يُشغَّ
 ## الترتيب الكامل (من الهاتف)
 
 1. أضف السر `ANDROID_KEYSTORE_BACKUP_PASSPHRASE` وحده بعبارة طويلة تحفظها
-   خارج GitHub (مدير كلمات مرور أو ورقة بعيداً عن الجهاز).
-2. Actions → **Android Release** → Run workflow → `mode = generate-keystore`.
-   يقرأ ملخص التشغيل: ملف المفتاح، Alias، بصمة SHA-256، تاريخ الإنشاء
-   والصلاحية — ويثبت أن النسخة المشفّرة تستعيد الشهادة نفسها.
-3. نزّل الـartifact `aani-keystore-backup` (يحتفظ به 14 يوماً)، وفكّ تشفيره
-   بعبارة الخطوة 1:
-   `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in aani-keystore-backup.tar.gz.enc -pass stdin | tar -xz`
-   فيظهر `aani-release.keystore` و`credentials.txt` و`keystore-info.txt`.
-   احفظ هذه النسخة خارج GitHub (قرص مشفّر أو مدير ملفات محمي) — هي النسخة
-   الاحتياطية الوحيدة المستقلة.
-4. أضف الأسرار الأربعة من `credentials.txt`: `ANDROID_KEY_ALIAS` =
-   `aani-release`، والكلمتان كما هما، و`ANDROID_KEYSTORE_BASE64` =
-   `base64 -w0 aani-release.keystore`. لا تُلصق أي كلمة مرور في محادثة أو
-   issue أو ملف في المستودع.
+   خارج GitHub (مدير كلمات مرور، أو ورقة بعيداً عن الجهاز).
+2. Actions → **Android Release** → Run workflow → `mode = generate-keystore` مع
+   `confirm_new_key = true`. يرفض التشغيل نفسه إن كان مفتاح محفوظاً. يقرأ ملخصه:
+   ملف المفتاح، Alias، بصمة SHA-256، تاريخ الإنشاء والصلاحية — ويثبت أن
+   النسخة المشفّرة تستعيد الشهادة نفسها.
+3. نزّل الـartifact `aani-keystore-backup` (14 يوماً) وفكّ تشفيره. **هذه
+   الخطوة هي غير المحسومة على iPhone وحده** (انظر «فكّ التشفير على iPhone»)،
+   وتنتظر قرارك. الناتج: `aani-release.keystore` و`credentials.txt`
+   و`keystore-info.txt`، وتُحفظ هذه النسخة خارج GitHub — هي النسخة الاحتياطية
+   المستقلة.
+4. من `credentials.txt` تُنسخ القيم الأربعة **كما هي على أسطرها** إلى
+   Settings → Secrets and variables → Actions: `ANDROID_KEY_ALIAS`،
+   `ANDROID_KEYSTORE_PASSWORD`، `ANDROID_KEY_PASSWORD`، و
+   `ANDROID_KEYSTORE_BASE64` — والأخير سطر base64 جاهز، لا يُنفَّذ عليه أي
+   أمر. لا تُلصق أي قيمة في محادثة أو issue أو ملف في المستودع.
 5. Actions → **Android Release** → Run workflow → `mode = build`. في نهايته
    نزّل الـartifact `app-release-apk` وفيه `app-release.apk` موقّعاً بمفتاح
    Aani، ومعه من سجل التشغيل: `Signed by the Aani certificate, package
@@ -92,14 +146,19 @@ Workflow واحد فقط: `.github/workflows/android-release.yml`، يُشغَّ
 
 ## الاستعادة والتحقق
 
-- استعادة المفتاح من النسخة الاحتياطية: فكّ التشفير بالأمر أعلاه، ثم
-  `keytool -list -v -keystore aani-release.keystore -alias aani-release`
+الأوامر التالية **مرجعية على كمبيوتر**؛ على iPhone تحتاج الطريقةَ التي ستختارها
+في «فكّ التشفير على iPhone» أعلاه.
+
+- استعادة المفتاح من النسخة الاحتياطية: فكّ التشفير:
+  `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in aani-keystore-backup.tar.gz.enc -pass stdin | tar -xz`
+  ثم `keytool -list -v -keystore aani-release.keystore -alias aani-release`
   (سيسأل عن كلمة السر الموجودة في `credentials.txt`)، وقارن `SHA256` بالبصمة
   المسجَّلة. تطابق البصمة = المفتاح نفسه.
 - استعادة الأسرار: أعد إضافة القيم نفسها من `credentials.txt`؛ لا حاجة
-  لإعادة توليد المفتاح.
-- إعادة إصدار `ANDROID_KEYSTORE_BASE64` من النسخة الاحتياطية:
-  `base64 -w0 aani-release.keystore`.
+  لإعادة توليد المفتاح، و`ANDROID_KEYSTORE_BASE64` موجود هناك سطراً جاهزاً.
+- إعادة إصدار `ANDROID_KEYSTORE_BASE64` ضرورية فقط لو ضاع السطر من
+  `credentials.txt`؛ حينها `base64 -w0 aani-release.keystore` من النسخة
+  المستعادة.
 - تحذير: بعد رفع APK موقّع بمفتاح ما إلى Google Play، لا يمكن استبدال المفتاح
   لتلك الحزمة إلا بطلب تغيير مفتاح من Google. لذلك تُحفظ النسخة الاحتياطية
   قبل أي نشر.
