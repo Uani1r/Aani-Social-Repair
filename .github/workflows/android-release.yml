@@ -472,11 +472,15 @@ jobs:
           fi
           echo "OK: the four signing secrets are present (their values are never printed)"
 
-      - name: Set up JDK 17
+      # وحدة capacitor-android تُصرّح sourceCompatibility = JavaVersion.VERSION_21،
+      # فمع JDK 17 يفشل :capacitor-android:compileReleaseJavaWithJavac برسالة
+      # error: invalid source release: 21 (Android Release run #9). لذلك تُبنى
+      # هذه المهمة بـJDK 21 من Temurin. مهمة إنشاء المفتاح تبقى على JDK 17.
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       # الإعداد الافتراضي لهذا الأكشن هو "tools platform-tools"، وحزمة "tools"
       # القديمة لم تعد موجودة في مستودع Google، فيفشل sdkmanager داخل الأكشن
