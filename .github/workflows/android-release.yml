@@ -85,7 +85,6 @@ jobs:
           CONFIRM_NEW_KEY: ${{ inputs.confirm_new_key }}
           ANDROID_KEYSTORE_BACKUP_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           if [ "$CONFIRM_NEW_KEY" != "true" ]; then
@@ -93,28 +92,27 @@ jobs:
             echo "this mode creates a new signing certificate: set confirm_new_key=true in the Run workflow dialog only if that is what you intend."
             exit 1
           fi
-          if gh release view "$KEYSTORE_RELEASE_TAG" --json assets \
-            --jq '.assets[].name' 2>/dev/null | grep -qx "$KEYSTORE_ASSET_NAME"; then
-            echo "::error::an encrypted keystore backup already exists: ${KEYSTORE_RELEASE_TAG}/${KEYSTORE_ASSET_NAME}"
+          if gh release view "$KEYSTORE_RELEASE_TAG" >/dev/null 2>&1; then
+            echo "::error::a signing backup release already exists: ${KEYSTORE_RELEASE_TAG}"
             echo "a new key would be a different certificate and would break signing continuity for com.aani.social."
-            echo "restore or re-upload the existing backup instead; this workflow never creates a second key by itself."
+            echo "if that release has no ${KEYSTORE_ASSET_NAME} because publishing failed, delete the release (or its tag) on the Releases page, then run mode=generate-keystore again."
+            echo "otherwise restore or re-upload the existing backup; this workflow never creates a second key by itself."
             exit 1
           fi
           missing=""
           for name in \
             ANDROID_KEYSTORE_BACKUP_PASSPHRASE \
-            ANDROID_KEYSTORE_PASSWORD \
-            ANDROID_KEY_PASSWORD; do
+            ANDROID_KEYSTORE_PASSWORD; do
             if [ -z "${!name:-}" ]; then
               missing="$missing $name"
             fi
           done
           if [ -n "$missing" ]; then
             echo "::error::missing secrets:$missing"
-            echo "add them under Settings -> Secrets and variables -> Actions first: a long backup passphrase you keep offline, and the two keystore passwords you choose (24 characters or more)."
+            echo "add them under Settings -> Secrets and variables -> Actions first: a long backup passphrase you keep offline, and the single keystore password you choose (24 characters or more)."
             exit 1
           fi
-          echo "OK: confirmed, no stored backup yet, the passphrase and the two chosen passwords are present (values are never printed)"
+          echo "OK: confirmed, no stored backup yet, the passphrase and the chosen password are present (values are never printed)"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -127,7 +125,6 @@ jobs:
         env:
           ANDROID_KEYSTORE_BACKUP_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
@@ -135,24 +132,22 @@ jobs:
           mkdir -p "$WORK"
           KS="${WORK}/aani-release.keystore"
           ALIAS="aani-release"
-          # الكلمتان يختارهما المستخدم ويضعهما كأسرار قبل التشغيل، فلا يحتاج
-          # أحد لقراءة سر من النسخة الاحتياطية على الهاتف.
-          STORE_PASS="${ANDROID_KEYSTORE_PASSWORD:?missing secret ANDROID_KEYSTORE_PASSWORD}"
-          KEY_PASS="${ANDROID_KEY_PASSWORD:?missing secret ANDROID_KEY_PASSWORD}"
-          test "${#STORE_PASS}" -ge 24 || { echo "::error::ANDROID_KEYSTORE_PASSWORD is shorter than 24 characters"; exit 1; }
-          test "${#KEY_PASS}" -ge 24 || { echo "::error::ANDROID_KEY_PASSWORD is shorter than 24 characters"; exit 1; }
-          # تُقنَّع القيم قبل أي احتمال لظهورها في السجل.
-          echo "::add-mask::${STORE_PASS}"
-          echo "::add-mask::${KEY_PASS}"
+          # PKCS12 يستخدم كلمة سر واحدة للـstore وللمفتاح معاً، فلا سرّان مختلفان
+          # يمكن أن يختلفا: قيمة واحدة يختارها المستخدم ويضعها كسر قبل التشغيل،
+          # فلا يحتاج أحد لقراءة سر من النسخة الاحتياطية على الهاتف.
+          PASS="${ANDROID_KEYSTORE_PASSWORD:?missing secret ANDROID_KEYSTORE_PASSWORD}"
+          test "${#PASS}" -ge 24 || { echo "::error::ANDROID_KEYSTORE_PASSWORD is shorter than 24 characters"; exit 1; }
+          # تُقنَّع القيمة قبل أي احتمال لظهورها في السجل.
+          echo "::add-mask::${PASS}"
 
           keytool -genkeypair -v \
             -keystore "$KS" -storetype PKCS12 \
             -alias "$ALIAS" \
             -keyalg RSA -keysize 4096 -validity 10000 \
-            -storepass "$STORE_PASS" -keypass "$STORE_PASS" \
+            -storepass "$PASS" -keypass "$PASS" \
             -dname "CN=Aani Social, OU=Aani, O=Aani Social, L=Baghdad, C=IQ"
 
-          list="$(keytool -list -v -keystore "$KS" -alias "$ALIAS" -storepass "$STORE_PASS")"
+          list="$(keytool -list -v -keystore "$KS" -alias "$ALIAS" -storepass "$PASS")"
           cert_sha="$(printf '%s\n' "$list" | sed -n 's/.*SHA256: //p' | head -1)"
           valid_until="$(printf '%s\n' "$list" | sed -n 's/^Valid from: .* until: //p' | head -1)"
           created="$(date -u +%Y-%m-%d)"
@@ -190,10 +185,11 @@ jobs:
             printf '\n'
             printf 'GitHub secrets — copy each value exactly as it appears on its line:\n'
             printf 'ANDROID_KEY_ALIAS=%s\n' "$ALIAS"
-            printf 'ANDROID_KEYSTORE_PASSWORD=%s\n' "$STORE_PASS"
-            printf 'ANDROID_KEY_PASSWORD=%s\n' "$KEY_PASS"
+            printf 'ANDROID_KEYSTORE_PASSWORD=%s\n' "$PASS"
             printf 'ANDROID_KEYSTORE_BASE64=%s\n' "$KS_BASE64"
             printf '\n'
+            printf 'PKCS12 uses the single password above for both the store and the key,\n'
+            printf 'so the signing step and this keystore cannot disagree.\n'
             printf 'ANDROID_KEYSTORE_BASE64 above is the keystore itself, already base64 in one line.\n'
             printf 'No command is needed: select the value only and copy it.\n'
             printf '\n'
@@ -217,7 +213,7 @@ jobs:
           test -s "${RESTORE}/aani-release.keystore"
           test -s "${RESTORE}/credentials.txt"
           restored_sha="$(keytool -list -v -keystore "${RESTORE}/aani-release.keystore" \
-            -alias "$ALIAS" -storepass "$STORE_PASS" | sed -n 's/.*SHA256: //p' | head -1)"
+            -alias "$ALIAS" -storepass "$PASS" | sed -n 's/.*SHA256: //p' | head -1)"
           if [ "$restored_sha" != "$cert_sha" ]; then
             echo "::error::the encrypted backup does not restore the same certificate"
             exit 1
@@ -239,12 +235,64 @@ jobs:
             echo "- Keep your own copy outside GitHub as well (encrypted disk or a protected file manager). The build refuses to run unless this asset restores the certificate below."
             echo ""
             echo "### Next (to publish a signed APK)"
-            echo "1. Add these secrets under Settings -> Secrets and variables -> Actions: \`ANDROID_KEY_ALIAS\` = \`${ALIAS}\`, \`ANDROID_KEYSTORE_PASSWORD\` and \`ANDROID_KEY_PASSWORD\` (both inside \`credentials.txt\` in the encrypted backup), \`ANDROID_KEYSTORE_CERT_SHA256\` = \`${cert_sha}\`, and \`ANDROID_KEYSTORE_BACKUP_PASSPHRASE\` (already set before this run)."
+            echo "1. Add these secrets under Settings -> Secrets and variables -> Actions: \`ANDROID_KEY_ALIAS\` = \`${ALIAS}\`, \`ANDROID_KEYSTORE_PASSWORD\` (inside \`credentials.txt\` in the encrypted backup; PKCS12 uses this single password for the store and the key), \`ANDROID_KEYSTORE_CERT_SHA256\` = \`${cert_sha}\`, and \`ANDROID_KEYSTORE_BACKUP_PASSPHRASE\` (already set before this run)."
             echo "2. Run this workflow with mode=build: it downloads and decrypts the backup itself, compares this SHA-256 before any build, then signs the APK."
             echo "3. No Terminal is needed: upload, replace and download happen from the GitHub app or Safari on the phone."
             echo ""
             echo "No password and no base64 value is in this summary, in the logs or in the repository: the fingerprint above is public."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # اختبار ذاتي آلي قبل النشر: يستعيد الملف المشفّر كما سيفعل البناء، يفتح
+      # PKCS12 بالكلمة الواحدة، يستخرج المفتاح والشهادة، يوقّع ملفاً ويتحقق من
+      # التوقيع بالشهادة، ويقارن بصمتها. نجاحه = المفتاح قابل للاستعادة
+      # والاستخدام فعلاً، وسقوطه يمنع النشر (فلا "نسخة محفوظة" غير مجرَّبة).
+      - name: Self-test the PKCS12 backup (restore, key and certificate)
+        env:
+          ANDROID_KEYSTORE_BACKUP_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          WORK="${RUNNER_TEMP}/aani-keystore"
+          TEST="${WORK}/selftest"
+          mkdir -p "$TEST"
+          PASS="${ANDROID_KEYSTORE_PASSWORD:?missing secret ANDROID_KEYSTORE_PASSWORD}"
+          echo "::add-mask::${PASS}"
+          KS="${WORK}/aani-release.keystore"
+          ALIAS="aani-release"
+
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -in "${RUNNER_TEMP}/aani-keystore-backup.tar.gz.enc" \
+            -pass env:ANDROID_KEYSTORE_BACKUP_PASSPHRASE | tar -xzf - -C "$TEST"
+          test -s "${TEST}/aani-release.keystore" \
+            || { echo "::error::self-test: the backup did not restore a keystore"; exit 1; }
+
+          # PKCS12 بكلمة واحدة: المفتاح والشهادة يُفتحان بها معاً.
+          openssl pkcs12 -in "${TEST}/aani-release.keystore" -nokeys -clcerts \
+            -passin env:ANDROID_KEYSTORE_PASSWORD -out "${TEST}/cert.pem"
+          openssl pkcs12 -in "${TEST}/aani-release.keystore" -nocerts -nodes \
+            -passin env:ANDROID_KEYSTORE_PASSWORD -out "${TEST}/key.pem"
+          test -s "${TEST}/cert.pem" || { echo "::error::self-test: no certificate in the PKCS12"; exit 1; }
+          test -s "${TEST}/key.pem" || { echo "::error::self-test: no private key in the PKCS12"; exit 1; }
+
+          # توقيع مُجرَّب فعلاً: توقيع ملف ثم التحقق بالشهادة نفسها.
+          printf 'aani keystore self-test\n' > "${TEST}/probe.txt"
+          openssl dgst -sha256 -sign "${TEST}/key.pem" -out "${TEST}/probe.sig" "${TEST}/probe.txt"
+          openssl dgst -sha256 -verify "${TEST}/cert.pem" \
+            -signature "${TEST}/probe.sig" "${TEST}/probe.txt" \
+            | grep -q 'Verified OK' \
+            || { echo "::error::self-test: the restored key cannot sign for its certificate"; exit 1; }
+
+          restored_sha="$(keytool -printcert -file "${TEST}/cert.pem" | sed -n 's/.*SHA256: //p' | head -1 | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')"
+          original_sha="$(keytool -list -v -keystore "$KS" -alias "$ALIAS" -storepass "$PASS" \
+            | sed -n 's/.*SHA256: //p' | head -1 | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')"
+          test -n "$restored_sha" || { echo "::error::self-test: could not read the restored fingerprint"; exit 1; }
+          if [ "$restored_sha" != "$original_sha" ]; then
+            echo "::error::self-test: the restored certificate differs from the generated one"
+            exit 1
+          fi
+          rm -rf "$TEST"
+          echo "OK: self-test passed — the encrypted backup restores a PKCS12 whose single password opens the key and the certificate, and the key signs while the certificate verifies"
 
       # النسخة الدائمة: تُرفع النسخة المشفّرة وحدها كـrelease asset، فلا يُرفع
       # المفتاح بلا تشفير ولا يُرفع أي ملف فيه كلمات المرور إلا داخل التشفير.
@@ -264,7 +312,23 @@ jobs:
               --notes "Encrypted backup of the Aani Android release signing keystore (AES-256-CBC, PBKDF2). The file is public: its passphrase is the only protection and it must never be shared. Restore and renewal steps: artifacts/aani-social/docs/ANDROID_RELEASE_SIGNING_AR.md" \
               "$BUNDLE"
           fi
-          echo "OK: the encrypted backup is published on the ${KEYSTORE_RELEASE_TAG} release as ${KEYSTORE_ASSET_NAME}"
+          # التحقق بعد الرفع: وجود الملف وحجمه المطابق. فشل الرفع لا يُترك
+          # كأنه نجاح، والخطوة تفشل برسالة واضحة.
+          actual_size="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${KEYSTORE_RELEASE_TAG}" \
+            --jq '.assets[] | select(.name == "'"${KEYSTORE_ASSET_NAME}"'") | .size' 2>/dev/null | head -1)"
+          expected_size="$(stat -c '%s' "$BUNDLE")"
+          if [ -z "$actual_size" ]; then
+            echo "::error::the backup is not on the release after uploading: ${KEYSTORE_RELEASE_TAG}/${KEYSTORE_ASSET_NAME}"
+            echo "publishing did not succeed, so nothing here is a saved backup."
+            echo "delete that release (or its tag) from the Releases page, then run mode=generate-keystore again."
+            exit 1
+          fi
+          if [ "$actual_size" != "$expected_size" ]; then
+            echo "::error::the uploaded backup size (${actual_size}) does not match the file (${expected_size})"
+            echo "delete the asset from the Releases page, then run mode=generate-keystore again."
+            exit 1
+          fi
+          echo "OK: the encrypted backup is published on the ${KEYSTORE_RELEASE_TAG} release as ${KEYSTORE_ASSET_NAME} (${actual_size} bytes, size verified)"
 
       - name: Remove the temporary key material
         if: always()
@@ -297,13 +361,13 @@ jobs:
       # سر ناقص = توقف واضح بأسماء المتغيرات فقط، بلا أي قيمة وبلا تفاصيل.
       # المفتاح لم يبقَ في سر base64: مصدره النسخة المشفّرة في release asset،
       # والبصمة المتوقعة سر مستقل يُثبت أنها المفتاح المعتمد لا مفتاح آخر.
-      - name: Check the five signing secrets are present
+      # PKCS12 يستخدم كلمة سر واحدة للـstore وللمفتاح، فلا سرّان قد يختلفان.
+      - name: Check the four signing secrets are present
         env:
           ANDROID_KEYSTORE_BACKUP_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
           ANDROID_KEYSTORE_CERT_SHA256: ${{ secrets.ANDROID_KEYSTORE_CERT_SHA256 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           missing=""
@@ -311,8 +375,7 @@ jobs:
             ANDROID_KEYSTORE_BACKUP_PASSPHRASE \
             ANDROID_KEYSTORE_CERT_SHA256 \
             ANDROID_KEY_ALIAS \
-            ANDROID_KEYSTORE_PASSWORD \
-            ANDROID_KEY_PASSWORD; do
+            ANDROID_KEYSTORE_PASSWORD; do
             if [ -z "${!name:-}" ]; then
               missing="$missing $name"
             fi
@@ -323,7 +386,7 @@ jobs:
             echo "ANDROID_KEYSTORE_BACKUP_PASSPHRASE and ANDROID_KEYSTORE_CERT_SHA256 come from the generate-keystore run (the fingerprint is also in its run summary)."
             exit 1
           fi
-          echo "OK: the five signing secrets are present (their values are never printed)"
+          echo "OK: the four signing secrets are present (their values are never printed)"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -474,7 +537,6 @@ jobs:
         env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           BT="$ANDROID_HOME/build-tools/36.0.0"
@@ -488,11 +550,12 @@ jobs:
           "$BT/zipalign" -c -v 4 "$ALIGNED" | tail -2
 
           # كلمات المرور تُقرأ من البيئة فقط: لا تُطبع ولا تُمرَّر على سطر السجل.
+          # PKCS12 يستخدم الكلمة نفسها للـstore وللمفتاح، فلا قيمتان قد تختلفان.
           "$BT/apksigner" sign \
             --ks "$KS" \
             --ks-key-alias "$ANDROID_KEY_ALIAS" \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
-            --key-pass env:ANDROID_KEY_PASSWORD \
+            --key-pass env:ANDROID_KEYSTORE_PASSWORD \
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \

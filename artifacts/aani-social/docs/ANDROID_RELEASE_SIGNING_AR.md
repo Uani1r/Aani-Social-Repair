@@ -10,19 +10,35 @@ Actions وحدها: لا مفتاح في المستودع، ولا كلمة مر
 > تنفَّذ خطوات «الترتيب الكامل» أدناه. كل شيء جاهز في الـworkflow وينتظر
 > تشغيلك.
 
+## كلمة سر واحدة لأن النوع PKCS12
+
+الـKeystore من نوع **PKCS12**، وهذا النوع يستخدم **كلمة سر واحدة** لفتح
+الـstore وللمفتاح معاً؛ لا يدعم كلمتين مختلفتين. لذلك:
+
+- سر واحد فقط: `ANDROID_KEYSTORE_PASSWORD`، ويُستعمل نفسه في
+  `keytool -storepass` و`-keypass`، وفي `apksigner --ks-pass` و`--key-pass`، وفي
+  `keytool -list` وقت التحقق.
+- **لا يوجد سر `ANDROID_KEY_PASSWORD`** ولا تُطلب قيمتان، فلا يمكن أن تختلفا
+  أصلاً. (المشروع السابق الذي طلب سرّين كان عرضةً لفشل التوقيع؛ أُزيل.)
+- الشرط الوحيد على القيمة: **24 حرفاً أو أكثر**، ويفحص الـworkflow الطول قبل
+  إنشاء أي مفتاح ويفشل برسالة واضحة إن كانت أقصر.
+
 ## الوضعان (workflow_dispatch فقط)
 
 Workflow واحد: `.github/workflows/android-release.yml`.
 
 - `mode=generate-keystore` — ينشئ المفتاح مرة واحدة بـ`keytool` (PKCS12، RSA
-  4096، صلاحية 10000 يوم، alias ثابت `aani-release`) بكلمتَي المرور اللتين
-  اخترتهما ووضعتهما كأسرار، ثم ينتج `aani-keystore-backup.tar.gz.enc` مشفّراً
-  بـ`openssl enc -aes-256-cbc -pbkdf2 -iter 200000`، ويفكّه داخل التشغيل نفسه
-  ويطابق بصمته، ثم **ينشر الملف المشفّر كـrelease asset** (وسم ثابت
-  `keystore-backup`). لا يُرفع المفتاح بلا تشفير، ولا تُرفع كلمة مرور إلا داخل
-  التشفير.
-- `mode=build` — **ينزّل الملف المشفّر من release asset** ويفكّه داخل المشغّل
-  بالعبارة من السر، ويقارن بصمة شهادة SHA-256 بالسر
+  4096، صلاحية 10000 يوم، alias ثابت `aani-release`) بكلمة السر الواحدة، ثم:
+  1. ينتج `aani-keystore-backup.tar.gz.enc` مشفّراً بـ
+     `openssl enc -aes-256-cbc -pbkdf2 -iter 200000`.
+  2. **اختبار ذاتي آلي:** يفكّ النسخة المشفّرة، يفتح PKCS12 بالكلمة نفسها،
+     يستخرج المفتاح والشهادة، يوقّع ملفاً صغيراً ويتحقق من التوقيع بالشهادة،
+     ويقارن بصمة الشهادة بالأصل. سقوط أي خطوة يمنع النشر.
+  3. **ينشر** الملف المشفّر كـrelease asset (وسم ثابت `keystore-backup`)، ثم
+     **يتحقق بعد الرفع** من وجود الملف وحجمه المطابق؛ فشل الرفع يُنهي التشغيل
+     برسالة صريحة، فلا حالة توحي بأن نسخة محفوظة وقد فشل رفعها.
+- `mode=build` — ينزّل الملف المشفّر من release asset بـ`gh release download`
+  ويفكّه داخل المشغّل بالعبارة من السر، ويقارن بصمة شهادة SHA-256 بالسر
   `ANDROID_KEYSTORE_CERT_SHA256`، ويرفض البناء إن اختلفت (نسخة أخرى أو تالفة).
   ثم: `vite build` (mode=production) ← التحقق من `VITE_AD_REWARDS_ENABLED=true`
   ← `npx cap sync android` ← `assembleRelease` بـJDK 17 وAndroid SDK 36 /
@@ -30,24 +46,20 @@ Workflow واحد: `.github/workflows/android-release.yml`.
   `apksigner verify --verbose --print-certs` ومقارنة شهادة APK بشهادة الـKeystore
   ← رفض `debuggable` ورفض حزمة غير `com.aani.social` ← رفع `app-release.apk`.
 
-## الأسرار المطلوبة
+## الأسرار المطلوبة (أربعة)
 
 | الاسم | الاستخدام | متى يُضاف |
 | --- | --- | --- |
 | `ANDROID_KEYSTORE_BACKUP_PASSPHRASE` | تشفير النسخة الاحتياطية وفكّها وحدها؛ تحفظها خارج GitHub. | قبل `generate` |
-| `ANDROID_KEYSTORE_PASSWORD` | كلمة سر الـKeystore (تختارها، 24 حرفاً أو أكثر). | قبل `generate` |
-| `ANDROID_KEY_PASSWORD` | كلمة سر المفتاح (تختارها، 24 حرفاً أو أكثر). | قبل `generate` |
+| `ANDROID_KEYSTORE_PASSWORD` | كلمة السر الواحدة للـKeystore والمفتاح معاً (تختارها، 24 حرفاً أو أكثر). | قبل `generate` |
 | `ANDROID_KEY_ALIAS` | `aani-release` (ثابت). | قبل `build` |
 | `ANDROID_KEYSTORE_CERT_SHA256` | بصمة شهادة SHA-256 المعتمدة؛ بوابة التحقق قبل البناء (قيمة عامة، لا سر). | بعد `generate` |
 
-- لا `ANDROID_KEYSTORE_BASE64` في التوقيع: المفتاح لم يبقَ في سر base64، بل في
-  النسخة المشفّرة على release asset. السطر `ANDROID_KEYSTORE_BASE64=` يبقى داخل
-  `credentials.txt` **داخل** النسخة المشفّرة لاستعادة المفتاح يدوياً إن لزم، ولا
-  يُنسخ ولا يُلصق في أي مكان.
+- لا `ANDROID_KEY_PASSWORD` ولا `ANDROID_KEYSTORE_BASE64` في التوقيع: المفتاح في
+  النسخة المشفّرة على release asset، وسطر `ANDROID_KEYSTORE_BASE64=` يبقى داخل
+  `credentials.txt` **داخل** النسخة المشفّرة لاستعادة يدوية إن لزم، ولا يُنسخ.
 - لا تُكتب كلمة مرور ولا قيمة base64 في محادثة أو issue أو ملف في المستودع ولا في
   سجل التشغيل ولا في ملخصه. البصمة (SHA-256) وحدها قيمة عامة تظهر في الملخص.
-- كلمتا المرور تختارهما أنت وتضعهما كأسرار قبل التشغيل، فلا يحتاج أحد لقراءة سر
-  من النسخة الاحتياطية على الهاتف.
 
 ## كيف يصل المفتاح: release asset مشفّر
 
@@ -58,7 +70,7 @@ Workflow واحد: `.github/workflows/android-release.yml`.
   يجوز مشاركة العبارة مع أحد.
 - **الرفع أو الاستبدال من iPhone بلا Terminal:** Safari ← المستودع ← Releases ←
   وسم `keystore-backup` ← Edit ← Attach binaries ← اختر الملف من تطبيق الملفات
-  (بنفس الاسم ليُستبدل). أو ارفعه عبر تطبيق GitHub. لا فكّ ولا أمر مطلوب.
+  (بنفس الاسم ليُستبدل). أو ارفعه عبر تطبيق GitHub.
 - **النسخة الدائمة الحقيقية:** نزّل الملف مرة واحدة من Releases واحفظه خارج
   GitHub (قرص مشفّر أو مدير ملفات محمي). بلا تلك النسخة لا يوجد مفتاح مستعاد.
 
@@ -66,8 +78,10 @@ Workflow واحد: `.github/workflows/android-release.yml`.
 
 - إعادة تشغيل `generate-keystore` تنشئ **شهادة مختلفة** (RSA جديد)، فلا تصلح
   للتحديث فوق APK موقّع بالمفتاح الأول.
-- يحرس الـworkflow ذلك بشرطين: `confirm_new_key=true` مطلوب صراحةً، ووجود release
-  asset باسم `aani-keystore-backup.tar.gz.enc` **يمنع الإنشاء كلياً**.
+- يحرس الـworkflow ذلك بشرطين: `confirm_new_key=true` مطلوب صراحةً، ووجود وسم
+  release `keystore-backup` (بملف أو بدونه) **يمنع الإنشاء كلياً**. إن كان الوسم
+  موجوداً بلا ملف لأن رفعاً سابقاً فشل، فالرسالة تطلب حذف ذلك الـrelease ثم
+  إعادة التشغيل — لا مفتاح ثانٍ.
 - لا يستبدل الـworkflow أي سر توقيع تلقائياً: لا يكتب Secrets (`GITHUB_TOKEN` لا
   يملك هذه الصلاحية)، فلا يُستبدل أي سر إلا يدوياً بقرار المستخدم.
 - بعد اعتماد مفتاح الإنتاج الأول لا يُعتمد مفتاح آخر لنفس `com.aani.social` إلا
@@ -89,13 +103,13 @@ Workflow واحد: `.github/workflows/android-release.yml`.
 
 ## الترتيب الكامل (من iPhone)
 
-1. أضف الأسرار الثلاثة أولاً: `ANDROID_KEYSTORE_BACKUP_PASSPHRASE` (عبارة طويلة
-   تحفظها خارج GitHub)، `ANDROID_KEYSTORE_PASSWORD` و`ANDROID_KEY_PASSWORD`
-   (كلمتان قويتان تختارهما، 24 حرفاً أو أكثر لكل واحدة).
+1. أضف سرّين أولاً: `ANDROID_KEYSTORE_BACKUP_PASSPHRASE` (عبارة طويلة تحفظها
+   خارج GitHub) و`ANDROID_KEYSTORE_PASSWORD` (كلمة سر واحدة قوية، 24 حرفاً أو
+   أكثر، للـKeystore والمفتاح معاً).
 2. Actions → **Android Release** → Run workflow → `mode = generate-keystore` مع
    `confirm_new_key = true`. يقرأ ملخص التشغيل: اسم الملف، Alias، بصمة SHA-256،
-   تاريخ الإنشاء والصلاحية، ويؤكد أن النسخة المشفّرة استعادت الشهادة نفسها، وأنه
-   نشرها على release `keystore-backup`.
+   تاريخ الإنشاء والصلاحية، وأن الاختبار الذاتي نجح (فكّ + توقيع + تحقق)، وأن
+   الرفع تُحقّق حجمه.
 3. انسخ بصمة SHA-256 من الملخص وأضفها سراً: `ANDROID_KEYSTORE_CERT_SHA256`، وأضف
    `ANDROID_KEY_ALIAS` = `aani-release`. (البصمة عامة، لا سر فيها.)
 4. نزّل `aani-keystore-backup.tar.gz.enc` من Releases واحفظ نسخة منه خارج GitHub.
@@ -105,8 +119,8 @@ Workflow واحد: `.github/workflows/android-release.yml`.
    السجل: `Signed by the Aani certificate, package com.aani.social, no debuggable
    flag`.
 6. للتحقق من النسخة الاحتياطية في أي وقت: شغّل `mode = build`؛ نجاحه هو الدليل أن
-   الملف المشفّر استعاد الشهادة المعتمدة. وإن فشل باختلاف البصمة، أوقف كل شيء ولا
-   تُنشئ مفتاحاً جديداً بلا قرار.
+   الملف المشفّر استعاد الشهادة المعتمدة ووقّع به. وإن فشل باختلاف البصمة، أوقف كل
+   شيء ولا تُنشئ مفتاحاً جديداً بلا قرار.
 
 ## التجديد والاستعادة
 
@@ -118,12 +132,17 @@ Workflow واحد: `.github/workflows/android-release.yml`.
   إنشاؤه إلا بقرارك وبعلم أن الشهادة ستكون مختلفة (وبطلب تغيير مفتاح من Google
   Play إن كان التطبيق منشوراً).
 
-## ما يثبته البناء وما لا يثبته
+## ما يثبته الـworkflow وما لا يثبته
 
-- يثبت: النسخة المشفّرة نُزّلت وفُكّت داخل المشغّل، وبصمة شهادة المفتاح المستعاد
-  تساوي `ANDROID_KEYSTORE_CERT_SHA256`.
-- يثبت: `apksigner verify --verbose --print-certs` ينجح، وشهادة APK تساوي شهادة
-  الـKeystore نفسه، والحزمة `com.aani.social`، ولا `application-debuggable`.
+- يثبت في `generate`: الملف المشفّر يُستعاد، PKCS12 يُفتح بالكلمة الواحدة، ويخرج
+  منه المفتاح والشهادة، والمفتاح **يوقّع** والشهادة **تتحقق**، وبصمة الشهادة تساوي
+  الأصل.
+- يثبت في `generate` بعد الرفع: الملف موجود على الـrelease وبالحجم نفسه، وإلا يفشل
+  التشغيل ولا يُدّعى حفظ.
+- يثبت في `build`: النسخة المشفّرة نُزّلت وفُكّت، وبصمة الشهادة تساوي
+  `ANDROID_KEYSTORE_CERT_SHA256`، و`apksigner verify --verbose --print-certs`
+  ينجح، وشهادة APK تساوي شهادة الـKeystore، والحزمة `com.aani.social`، ولا
+  `application-debuggable`.
 - يثبت: `VITE_AD_REWARDS_ENABLED=true` مقروء بـ`loadEnv` ومحشوّ في `dist/public`
   وفي `android/app/src/main/assets/public`.
 - لا يثبت: عرض إعلان على جهاز (يحتاج جسر AdMob وموافقة UMP)، ولا وصول SSV (لا
@@ -135,8 +154,8 @@ Workflow واحد: `.github/workflows/android-release.yml`.
 هذه الخطوات ليست مطلوبة في الخيار المعتمد، وهي مرجع لمن يفكّ النسخة على كمبيوتر:
 
 - `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in aani-keystore-backup.tar.gz.enc -pass stdin | tar -xz`
-- `keytool -list -v -keystore aani-release.keystore -alias aani-release`، وقارن
-  `SHA256` بالبصمة المسجّلة.
+- `keytool -list -v -keystore aani-release.keystore -alias aani-release` بكلمة السر
+  الواحدة نفسها، وقارن `SHA256` بالبصمة المسجّلة.
 - `base64 -w0 aani-release.keystore` فقط لو أراد أحد إضافة `ANDROID_KEYSTORE_BASE64`
   يدوياً بدل release asset.
 
@@ -145,6 +164,7 @@ Workflow واحد: `.github/workflows/android-release.yml`.
 - مجلد المفتاح المؤقت `${RUNNER_TEMP}/aani-keystore` يُحذف في نهاية كل تشغيل حتى
   عند الفشل (`if: always()`)، ويُتحقق بعده من عدم بقاء نسخة داخل المستودع
   (`git status` بلا `.jks` أو `.keystore`).
-- كلمات المرور تُقرأ من البيئة فقط: لا تُطبع، ولا تُمرَّر على سطر أوامر ظاهر.
+- كلمة السر والعبارة تُقرآن من البيئة فقط: لا تُطبعان، ولا تُمرَّران على سطر أوامر
+  ظاهر، ولا تُكتبان في أي ملف غير مشفّر.
 - لا يُرفع الـKeystore نفسه كـartifact ولا كـrelease asset؛ المرفوع هو النسخة
   المشفّرة وحدها.
