@@ -478,8 +478,16 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # الإعداد الافتراضي لهذا الأكشن هو "tools platform-tools"، وحزمة "tools"
+      # القديمة لم تعد موجودة في مستودع Google، فيفشل sdkmanager داخل الأكشن
+      # برسالة Failed to find package 'tools' (Android Release run #8).
+      # القائمة أدناه لا تطلب "tools" إطلاقاً: حزمة واحدة موجودة فعلاً، فتُثبَّت
+      # وحدها ويبقى ANDROID_HOME جاهزاً، وتبقى الحزم المطلوبة مثبّتة صراحةً
+      # في الخطوة التالية: platform-tools وplatform 36 وbuild-tools 36.
       - name: Set up the Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       # المشروع يبني بـcompileSdk/targetSdk 36 (android/variables.gradle)،
       # وzipalign/apksigner من build-tools نفس الإصدار.
