@@ -22,6 +22,7 @@ import type { AdPlacement, AdProvider, AdResult, AdsSettings } from './types';
 export * from './types';
 export {
   activePlacementSettings,
+  adSlotDecision,
   adSlotKey,
   buildReelsSequence,
   createAdSlotController,

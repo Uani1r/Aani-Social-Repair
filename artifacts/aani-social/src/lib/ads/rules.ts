@@ -426,3 +426,45 @@ export function storyAdDue(input: StoryAdDueInput): boolean {
   const groups = Math.max(0, Math.trunc(input.groupsSinceAd));
   return groups > 0 && groups >= gap;
 }
+
+
+
+// ——— قرار بطاقة إعلان واحدة قبل أي طلب ———
+
+/**
+ * قرار بطاقة إعلان: تُطلب، أو لا تظهر فلا تبقى شريحة فارغة في التسلسل.
+ *
+ * `reason: null` تعني أن الإعدادات لم تصل بعد: لا قرار ولا إبلاغ، فوصولها
+ * لاحقاً يجب أن يبدأ الطلب (لا تُحسم البطاقة لمجرد أنها لم تُطلب بعد).
+ */
+export type AdSlotDecision =
+  | { canRequest: true }
+  | { canRequest: false; reason: AdNoAdReason | null };
+
+/**
+ * يقرّر مصير بطاقة إعلان قبل الشبكة، بنفس ترتيب `requestAd` تماماً.
+ *
+ * - الإعدادات لم تصل → لا قرار (reason = null).
+ * - المفتاح العام مغلق → global_disabled. الموضع مغلق → placement_disabled.
+ * - لا مزوّد/وحدة لهذا الموضع → no_provider (ويشمل `unsupported` الأصلي:
+ *   الموضع غير المربوط في هذه النسخة لا وحدة له).
+ *
+ * الغرض: كل بطاقة لا يمكن أن تُعرض تُبلَّغ للمكوّن الأب كـ«لا إعلان»، فتُسقط
+ * Reels شريحتها وحدها بدل أن تبقى شريحة سوداء فارغة.
+ */
+export function adSlotDecision(input: {
+  settings: AdsSettings | null | undefined;
+  placement: AdPlacement;
+  /** هل يملك المزوّد وحدة صالحة لهذا الموضع؟ (`hasUnitFor`) */
+  hasUnit: boolean;
+}): AdSlotDecision {
+  if (!input.settings) return { canRequest: false, reason: null };
+  if (!input.settings.globalEnabled) {
+    return { canRequest: false, reason: 'global_disabled' };
+  }
+  if (!activePlacementSettings(input.settings, input.placement)) {
+    return { canRequest: false, reason: 'placement_disabled' };
+  }
+  if (!input.hasUnit) return { canRequest: false, reason: 'no_provider' };
+  return { canRequest: true };
+}

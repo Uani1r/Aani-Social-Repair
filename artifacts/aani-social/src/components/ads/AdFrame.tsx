@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { activePlacementSettings, createAdSlotController, requestAd, selectAdProvider } from '@/lib/ads';
+import { adSlotDecision, createAdSlotController, requestAd, selectAdProvider } from '@/lib/ads';
 import type { AdPlacement, AdResult, AdsSettings } from '@/lib/ads/types';
 
 type AdFrameProps = {
   placement: AdPlacement;
-  /** إعدادات الخادم؛ null يعني لا إعلان إطلاقاً. */
+  /** إعدادات الخادم؛ null يعني أن الإعدادات لم تصل بعد. */
   settings: AdsSettings | null;
   /**
-   * نتيجة الطلب للمكوّن الأب: Reels يُسقط شريحة الإعلان إذا لم يظهر إعلان.
-   * لا تُستدعى عند إلغاء التركيب قبل انتهاء الطلب.
+   * نتيجة الموضع للمكوّن الأب، مرة واحدة لكل بطاقة: Reels يُسقط شريحة الإعلان
+   * إذا لم يظهر إعلان (لا مزوّد/لا وحدة/فشل/مهلة/إلغاء/لا مخزون).
+   * لا تُستدعى لإعلان أُزيلت بطاقته قبل انتهاء طلبه، ولا لإعلان ظهر فعلاً.
    */
   onResult?: (result: AdResult) => void;
 };
@@ -20,23 +21,30 @@ const START_MARGIN_PX = 200;
 /**
  * بطاقة إعلان واحدة داخل التدفق (الصفحة الرئيسية أو Reels).
  *
- * - لا تُطلب ولا تُعرض إذا كان المفتاح العام أو الموضع مغلقاً، أو لا مزوّد/وحدة.
- * - الطلب كسول: لا يبدأ إلا عند اقتراب البطاقة من منطقة العرض، فتحميل صفحة
- *   فيها أربعة مواضع إعلانية لا يُطلق أربعة طلبات فوراً.
+ * - كل قرار يُبلَّغ للمكوّن الأب مرة واحدة: البطاقة التي لا يمكن أن تُعرض
+ *   (لا مزوّد/لا وحدة/مفتاح أو موضع مغلق) تُبلَّغ كـ«لا إعلان» فتُسقط Reels
+ *   شريحتها وحدها، ولا تبقى شريحة سوداء فارغة.
+ * - الطلب كسول: لا يبدأ إلا عند اقتراب البطاقة من منطقة العرض.
  * - طلب واحد لكل بطاقة: إعادة الرسم والتمرير لا تكرران الطلب، والموضع الذي
  *   فشل أو أُلغي لا يُعاد طلبه.
  * - عند فشل التحميل تُطوى البطاقة تماماً: لا بطاقة فارغة ولا تأثير على
  *   تحميل المنشورات أو التمرير.
  * - الابتعاد عن النطاق لا يُلغي طلباً بدأ (لا يُقطع إعلان ظهر)؛ الإلغاء عند
- *   إزالة البطاقة وحدها، فلا يُثبَّت ظهور لم يقع.
+ *   إزالة البطاقة وحدها، وإزالتها ليست ظهوراً إعلانياً.
  */
 export default function AdFrame({ placement, settings, onResult }: AdFrameProps) {
   const frameRef = useRef<HTMLElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
 
-  const canRequest = Boolean(activePlacementSettings(settings, placement))
-    && selectAdProvider().hasUnitFor(placement);
+  const decision = adSlotDecision({
+    settings,
+    placement,
+    hasUnit: selectAdProvider().hasUnitFor(placement),
+  });
+  const canRequest = decision.canRequest;
+  // سبب الإغلاق المبكر، أو null إذا لم تصل الإعدادات بعد (لا حسم ولا إبلاغ).
+  const blockedReason = decision.canRequest ? null : decision.reason;
 
   // مُمتلك واحد لكل تركيب: طلب واحد لكل موضع، وقرار واحد لا يُعاد.
   const controllerRef = useRef<ReturnType<typeof createAdSlotController> | null>(null);
@@ -49,6 +57,8 @@ export default function AdFrame({ placement, settings, onResult }: AdFrameProps)
   settingsRef.current = settings;
   const onResultRef = useRef(onResult);
   onResultRef.current = onResult;
+  // نتيجة واحدة لكل بطاقة: لا إبلاغ مكرر للطلب نفسه.
+  const reportedRef = useRef(false);
 
   useEffect(() => () => {
     abortRef.current?.abort();
@@ -56,18 +66,27 @@ export default function AdFrame({ placement, settings, onResult }: AdFrameProps)
 
   useEffect(() => {
     if (!canRequest) {
-      // لا بطاقة ولا مراقب: الإعدادات لم تصل بعد أو المفتاح/الموضع/المزوّد مغلق.
-      // لا تُثبَّت الحالة نهائياً هنا، فوصول الإعدادات لاحقاً يجب أن يبدأ الطلب.
-      setState('idle');
+      // الإعدادات لم تصل بعد: لا حسم ولا إبلاغ، فوصولها لاحقاً يبدأ الطلب.
+      if (!blockedReason) {
+        setState('idle');
+        return undefined;
+      }
+      // بطاقة لا يمكن أن تُعرض: تُحسم بلا طلب وتُبلَّغ للأب كي يُسقطها وحدها.
+      if (!reportedRef.current) {
+        reportedRef.current = true;
+        controllerRef.current?.settle(placement, 'none');
+        onResultRef.current?.({ kind: 'none', reason: blockedReason });
+      }
+      setState('none');
       return undefined;
     }
-    const slotKey = placement;
+
     const start = () => {
       const controller = controllerRef.current;
       const abort = abortRef.current;
       if (!controller || !abort || abort.signal.aborted) return;
       // موضع سبق طلبه أو حُسم لا يُطلب ثانية (لا طلب مكرر عند التمرير).
-      if (!controller.claim(slotKey)) return;
+      if (!controller.claim(placement)) return;
       void (async () => {
         const result = await requestAd({
           settings: settingsRef.current,
@@ -75,9 +94,10 @@ export default function AdFrame({ placement, settings, onResult }: AdFrameProps)
           container: containerRef.current,
           signal: abort.signal,
         });
-        controller.settle(slotKey, result.kind === 'ad' ? 'ad' : 'none');
+        controller.settle(placement, result.kind === 'ad' ? 'ad' : 'none');
         // أُزيلت البطاقة: لا حالة للعرض ولا نتيجة لأبٍ لم يعد موجوداً.
-        if (abort.signal.aborted) return;
+        if (abort.signal.aborted || reportedRef.current) return;
+        reportedRef.current = true;
         onResultRef.current?.(result);
         setState(result.kind === 'ad' ? 'ad' : 'none');
       })();
@@ -99,7 +119,7 @@ export default function AdFrame({ placement, settings, onResult }: AdFrameProps)
     return () => {
       observer.disconnect();
     };
-  }, [canRequest, placement]);
+  }, [blockedReason, canRequest, placement]);
 
   if (!canRequest || state === 'none') return null;
 

@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { gptLoadOnce, requestSlotRender, type Googletag } from './providerWeb';
+import { awaitGptLoad, gptLoadOnce, requestSlotRender, type Googletag } from './providerWeb';
 import type { AdResult } from './types';
 
 type FakeSlot = {
@@ -355,4 +355,80 @@ test('طلب مُلغى سلفاً لا يُنشئ slot ولا مستمعاً', 
   assert.equal(fake.slots.length, 0, 'أُنشئ slot لطلب مُلغى');
   assert.equal(fake.handlerCount(), 0);
   assert.deepEqual(fake.destroyedSlots, []);
+});
+
+
+
+// ——— إلغاء انتظار تحميل GPT: نهاية فورية بلا انتظار المهلة ———
+
+/** وعد تحميل لا ينتهي حتى نُنهيه يدوياً (يحاكي شبكة بطيئة أو حجباً صامتاً). */
+function createPendingLoad() {
+  let settle: (loaded: boolean) => void = () => undefined;
+  const promise = new Promise<boolean>((resolve) => {
+    settle = resolve;
+  });
+  return { promise, settle: (loaded: boolean) => settle(loaded) };
+}
+
+test('إلغاء أثناء تحميل GPT ينهي الانتظار فوراً بلا انتظار المهلة', async () => {
+  const pending = createPendingLoad();
+  const controller = new AbortController();
+  const waiting = awaitGptLoad(pending.promise, controller.signal);
+
+  controller.abort();
+  // لا نُنهي التحميل أبداً: الوعد يجب أن ينتهي بالإلغاء وحده.
+  assert.equal(await waiting, 'cancelled', 'الانتظار لم ينتهِ عند الإلغاء');
+
+  // نتيجة متأخرة بعد الإلغاء لا تغيّر شيئاً (الوعد انتهى مرة واحدة).
+  pending.settle(true);
+  await Promise.resolve();
+});
+
+test('إلغاء قبل بدء الانتظار يعيد cancelled بلا انتظار', async () => {
+  const pending = createPendingLoad();
+  const controller = new AbortController();
+  controller.abort();
+
+  assert.equal(await awaitGptLoad(pending.promise, controller.signal), 'cancelled');
+  pending.settle(true);
+});
+
+test('اكتمال التحميل قبل الإلغاء يبقى loaded والإلغاء بعده لا يقلبه', async () => {
+  const pending = createPendingLoad();
+  const controller = new AbortController();
+  const waiting = awaitGptLoad(pending.promise, controller.signal);
+
+  pending.settle(true);
+  assert.equal(await waiting, 'loaded');
+  // إلغاء بعد الانتهاء: لا يقلب النتيجة ولا يترك مستمعاً يرمي.
+  controller.abort();
+  assert.equal(await waiting, 'loaded');
+});
+
+test('فشل تحميل GPT أو مهلته يُعيد failed بلا التباس', async () => {
+  const failed = createPendingLoad();
+  const failedWaiting = awaitGptLoad(failed.promise);
+  failed.settle(false);
+  assert.equal(await failedWaiting, 'failed');
+
+  const passed = createPendingLoad();
+  const passedWaiting = awaitGptLoad(passed.promise, new AbortController().signal);
+  passed.settle(true);
+  assert.equal(await passedWaiting, 'loaded');
+});
+
+test('طلبان متزامنان: إلغاء أحدهما لا يؤثر في الآخر ولا في التحميل المشترك', async () => {
+  const pending = createPendingLoad();
+  const first = new AbortController();
+  const second = new AbortController();
+
+  const firstWaiting = awaitGptLoad(pending.promise, first.signal);
+  const secondWaiting = awaitGptLoad(pending.promise, second.signal);
+
+  first.abort();
+  assert.equal(await firstWaiting, 'cancelled');
+
+  // الطلب الآخر ما زال ينتظر التحميل المشترك نفسه وينجح.
+  pending.settle(true);
+  assert.equal(await secondWaiting, 'loaded');
 });

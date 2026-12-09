@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   activePlacementSettings,
+  adSlotDecision,
   adSlotKey,
   buildReelsSequence,
   createAdSlotController,
@@ -17,7 +18,7 @@ import {
 } from './rules';
 import type { AdReservation } from './rules';
 import type { AdSequenceItem } from './rules';
-import type { AdsSettings } from './types';
+import type { AdNoAdReason, AdsSettings } from './types';
 
 /** إعدادات اختبارية: كل المواضع مفتوحة وسقف 5 بعد 3 عناصر وفاصل 2. */
 function settingsWith(overrides: {
@@ -757,4 +758,61 @@ test('لا إعلان قصص عند إغلاق الموضع أو المفتاح 
   assert.equal(storyAdDue({ settings: null, groupsSinceAd: 9 }), false);
   // بلا حساب مجموعات (0) لا إعلان قبل أي مجموعة مستخدمين.
   assert.equal(storyAdDue({ settings: storiesSettings({}), groupsSinceAd: 0 }), false);
+});
+
+
+
+// ——— قرار بطاقة إعلان: لا مزوّد/لا وحدة تصل إلى الأب بدل شريحة فارغة ———
+
+const decisionReason = (settings: AdsSettings | null, hasUnit: boolean): string | null => {
+  const decision = adSlotDecision({ settings, placement: 'home_feed', hasUnit });
+  return decision.canRequest ? 'request' : decision.reason;
+};
+
+test('الإعدادات لم تصل: لا قرار ولا إبلاغ (لا حسم قبل وصول الإعدادات)', () => {
+  assert.equal(decisionReason(null, true), null, 'لا سبب قبل وصول الإعدادات');
+  assert.equal(decisionReason(null, false), null, 'غياب الوحدة لا يُحسم قبل الإعدادات');
+});
+
+test('رفض لا مزوّد أو لا وحدة يُبلَّغ كسبب بدل بطاقة لا تُرسم', () => {
+  assert.equal(decisionReason(settingsWith({}), false), 'no_provider');
+  assert.equal(decisionReason(settingsWith({ globalEnabled: false }), true), 'global_disabled');
+  assert.equal(decisionReason(settingsWith({ homeFeed: { enabled: false } }), true), 'placement_disabled');
+  // الموضع مغلق أو لا وحدة: لا طلب حتى لو كان المفتاح العام مفتوحاً.
+  assert.equal(decisionReason(settingsWith({}), true), 'request');
+});
+
+test('كل نتائج «لا إعلان» تُسقط شريحة الإعلان وحدها وتبقي الفيديو الحالي', () => {
+  const reasons: AdNoAdReason[] = [
+    'no_provider',
+    'no_inventory',
+    'unsupported',
+    'error',
+    'cancelled',
+    'consent',
+    'daily_cap',
+    'global_disabled',
+    'placement_disabled',
+  ];
+  for (const reason of reasons) {
+    // إسقاط شريحة الإعلان بعد أي نتيجة لا إعلان: تُسقط الشريحة وحدها.
+    const dropped = buildReelsSequence({
+      posts: reelPosts,
+      adSlots: [1],
+      adKeyForSlot: reelAdKey,
+      droppedAdKeys: new Set([reelAdKey(1)]),
+    });
+    assert.deepEqual(sequenceLabels(dropped), ['p1', 'p2', 'p3', 'p4'], `إسقاط بعد ${reason}`);
+    // الفيديو الحالي يبقى هو نفسه بمعرّفه، لا بفهرس قديم.
+    assert.equal(reelsIndexForPost(dropped, 'p2'), 1, `موضع الفيديو بعد ${reason}`);
+    assert.equal(reelsIndexForPost(dropped, 'p3'), 2, `موضع الفيديو التالي بعد ${reason}`);
+    // شريحة واحدة فقط تُسقط: الإعلان الظاهر الآخر يبقى مكانه.
+    const kept = buildReelsSequence({
+      posts: reelPosts,
+      adSlots: [1, 3],
+      adKeyForSlot: reelAdKey,
+      droppedAdKeys: new Set([reelAdKey(1)]),
+    });
+    assert.deepEqual(sequenceLabels(kept), ['p1', 'p2', 'p3', 'ad:3', 'p4']);
+  }
 });

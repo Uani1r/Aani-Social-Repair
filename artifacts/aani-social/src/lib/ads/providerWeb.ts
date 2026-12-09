@@ -162,6 +162,46 @@ export function gptLoadOnce(input: GptLoadInput): Promise<boolean> {
   });
 }
 
+/** نتيجة انتظار تحميل GPT لطلب واحد. */
+export type GptLoadOutcome = 'loaded' | 'failed' | 'cancelled';
+
+/**
+ * ينتظر نتيجة تحميل GPT مع إلغاء فوري.
+ *
+ * - بلا إشارة: نتيجة التحميل كما هي (loaded/failed).
+ * - إلغاء قبل الانتظار أو أثناءه: `cancelled` فوراً، بلا انتظار مهلة الثماني
+ *   ثوانٍ، فلا يبقى طلب مُلغى معلقاً حتى تنتهي المهلة.
+ * - لا يُلغي التحميل المشترك ولا كاشه: طلب آخر قد يستخدمه، والتحميل يكمل
+ *   وينظّف مؤقته ومستمعيه بنفسه عند انتهائه أو مهلته.
+ * - ينتهي مرة واحدة فقط، ويُزال مستمع الإلغاء في كل الحالات، فحدث أو نتيجة
+ *   متأخرة بعد الإلغاء لا تُنشئ slot ولا تثبّت ظهوراً.
+ */
+export function awaitGptLoad(
+  pending: Promise<boolean>,
+  signal?: AbortSignal,
+): Promise<GptLoadOutcome> {
+  if (!signal) {
+    return pending.then((loaded) => (loaded ? 'loaded' : 'failed'));
+  }
+  if (signal.aborted) return Promise.resolve('cancelled');
+
+  return new Promise<GptLoadOutcome>((resolve) => {
+    let settled = false;
+    const finish = (outcome: GptLoadOutcome) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      resolve(outcome);
+    };
+    function onAbort() {
+      finish('cancelled');
+    }
+
+    signal.addEventListener('abort', onAbort);
+    void pending.then((loaded) => finish(loaded ? 'loaded' : 'failed'));
+  });
+}
+
 /** تحميل GPT مرة واحدة فقط؛ فشل الشبكة أو الحجب أو المهلة يعيد false. */
 let gptLoad: Promise<boolean> | null = null;
 
@@ -326,10 +366,15 @@ export function createWebAdProvider(): AdProvider {
       if (!isWebAdConfigured(placement)) return { kind: 'none', reason: 'no_provider' };
       // أُلغي قبل التحميل: لا تحميل مكتبة ولا طلب وحدة.
       if (signal?.aborted) return { kind: 'none', reason: 'cancelled' };
-      const loaded = await loadGpt();
-      if (!loaded) return { kind: 'none', reason: 'error' };
-      // أُلغي أثناء التحميل: لا طلب وحدة، والحجز يُحرَّر في المسار.
+
+      // الإشارة تدخل مرحلة انتظار التحميل نفسها: إلغاء أثناءها ينهي الطلب
+      // فوراً بلا انتظار مهلة الثماني ثوانٍ، ولا يمسّ التحميل المشترك.
+      const outcome = await awaitGptLoad(loadGpt(), signal);
+      if (outcome === 'cancelled') return { kind: 'none', reason: 'cancelled' };
+      if (outcome === 'failed') return { kind: 'none', reason: 'error' };
+      // أُلغي بعد اكتمال التحميل وقبل العرض: لا طلب وحدة، والحجز يُحرَّر.
       if (signal?.aborted) return { kind: 'none', reason: 'cancelled' };
+
       const config = readWebAdsConfig();
       const path = `/${config.networkCode}/${config.units[placement]}`;
       return displaySlot(path, container, placement, signal);
