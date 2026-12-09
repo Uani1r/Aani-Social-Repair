@@ -271,12 +271,64 @@ jobs:
           test -s "${TEST}/key.pem" || { echo "::error::self-test: no private key in the PKCS12"; exit 1; }
 
           # توقيع مُجرَّب فعلاً: توقيع ملف ثم التحقق بالشهادة نفسها.
+          #
+          # ما يُثبته المصدر (openssl-3.0.13/apps/dgst.c، do_fp): نجاح التحقق
+          # يُكتب "Verified OK"، وفشله "Verification failure" (بf صغيرة)، وكلاهما
+          # على stdout عبر `out`، وأخطاء التشغيل على stderr؛ و exit code يفشل عند
+          # عدم التطابق. ومع ذلك لا نعتمد على النص وحده: نلتقط stdout وstderr
+          # معاً (`2>&1`) ونشترط **exit code = 0** مع النص، فإن فشل الأمر لم
+          # يُعدّ وجود النص نجاحاً. وأي فشل سابق كان يعني أن التحقق نفسه فشل،
+          # ولهذا يُضاف أدناه فحص تطابق المفتاح بالشهادة ليكشف السبب الحقيقي.
           printf 'aani keystore self-test\n' > "${TEST}/probe.txt"
           openssl dgst -sha256 -sign "${TEST}/key.pem" -out "${TEST}/probe.sig" "${TEST}/probe.txt"
-          openssl dgst -sha256 -verify "${TEST}/cert.pem" \
-            -signature "${TEST}/probe.sig" "${TEST}/probe.txt" \
-            | grep -q 'Verified OK' \
-            || { echo "::error::self-test: the restored key cannot sign for its certificate"; exit 1; }
+
+          verify_signature() {
+            local out rc
+            set +e
+            out="$(openssl dgst -sha256 -verify "$1" -signature "$2" "$3" 2>&1)"
+            rc=$?
+            set -e
+            VERIFY_OUT="$out"
+            VERIFY_RC="$rc"
+          }
+
+          verify_signature "${TEST}/cert.pem" "${TEST}/probe.sig" "${TEST}/probe.txt"
+          if [ "$VERIFY_RC" -ne 0 ] || ! printf '%s\n' "$VERIFY_OUT" | grep -q 'Verified OK'; then
+            echo "::error::self-test: the restored key cannot sign for its certificate (verify exit ${VERIFY_RC})"
+            exit 1
+          fi
+
+          # المفتاح المستخرج هو مفتاح الشهادة المستخرجة نفسها: يُقارن المفتاح
+          # العام المشتق من الاثنين بـhash، فلا يُطبع أي مفتاح ولا أي سر.
+          key_pub="$(openssl pkey -in "${TEST}/key.pem" -pubout | openssl dgst -sha256 | sed 's/^.*= //')"
+          cert_pub="$(openssl x509 -in "${TEST}/cert.pem" -pubkey -noout | openssl dgst -sha256 | sed 's/^.*= //')"
+          test -n "$key_pub" || { echo "::error::self-test: could not read the public key of the private key"; exit 1; }
+          test -n "$cert_pub" || { echo "::error::self-test: could not read the public key of the certificate"; exit 1; }
+          if [ "$key_pub" != "$cert_pub" ]; then
+            echo "::error::self-test: the restored private key does not match the restored certificate"
+            exit 1
+          fi
+
+          # اختبار سلبي 1: الملف نفسه بعد تعديله يجب أن يُرفض بنفس التوقيع.
+          printf 'aani keystore self-test tampered\n' > "${TEST}/tampered.txt"
+          verify_signature "${TEST}/cert.pem" "${TEST}/probe.sig" "${TEST}/tampered.txt"
+          if [ "$VERIFY_RC" -eq 0 ]; then
+            echo "::error::self-test: a tampered file was accepted by the restored certificate"
+            exit 1
+          fi
+
+          # اختبار سلبي 2: شهادة أخرى تُولَّد هنا في المجلد المؤقت (ليست مفتاح
+          # الإنتاج) يجب ألا تتحقق من توقيع مفتاحنا.
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj "/CN=aani self-test foreign" \
+            -keyout "${TEST}/foreign-key.pem" -out "${TEST}/foreign-cert.pem" >/dev/null 2>&1
+          test -s "${TEST}/foreign-cert.pem" \
+            || { echo "::error::self-test: could not create the foreign test certificate"; exit 1; }
+          verify_signature "${TEST}/foreign-cert.pem" "${TEST}/probe.sig" "${TEST}/probe.txt"
+          if [ "$VERIFY_RC" -eq 0 ]; then
+            echo "::error::self-test: a mismatched certificate was accepted"
+            exit 1
+          fi
 
           restored_sha="$(keytool -printcert -file "${TEST}/cert.pem" | sed -n 's/.*SHA256: //p' | head -1 | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')"
           original_sha="$(keytool -list -v -keystore "$KS" -alias "$ALIAS" -storepass "$PASS" \
@@ -287,7 +339,7 @@ jobs:
             exit 1
           fi
           rm -rf "$TEST"
-          echo "OK: self-test passed — the encrypted backup restores a PKCS12 whose single password opens the key and the certificate, and the key signs while the certificate verifies"
+          echo "OK: self-test passed — the backup restores a PKCS12 whose single password opens the key and the certificate, the key matches that certificate and signs for it (exit code and 'Verified OK'), and a tampered file and a foreign certificate are both rejected"
 
       # النسخة الدائمة: تُرفع النسخة المشفّرة وحدها كـrelease asset، فلا يُرفع
       # المفتاح بلا تشفير ولا يُرفع أي ملف فيه كلمات المرور إلا داخل التشفير.
