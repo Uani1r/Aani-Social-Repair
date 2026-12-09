@@ -183,13 +183,18 @@ jobs:
             printf 'created (UTC): %s\n' "$created"
             printf 'valid until: %s\n' "$valid_until"
             printf '\n'
-            printf 'GitHub secrets to add from this file (two of the four):\n'
-            printf 'ANDROID_KEY_ALIAS=%s\n' "$ALIAS"
+            printf 'Manual restore record only — inside the encrypted backup:\n'
+            printf 'This file is meant for a manual restore on a computer. It is not where\n'
+            printf 'the secrets come from: ANDROID_KEYSTORE_PASSWORD was chosen by you and\n'
+            printf 'added as a GitHub secret before this run, and it must be kept outside\n'
+            printf 'GitHub. Do not read passwords from this file on the phone.\n'
+            printf '\n'
+            printf 'alias: %s\n' "$ALIAS"
             printf 'ANDROID_KEYSTORE_PASSWORD=%s\n' "$PASS"
             printf '\n'
-            printf 'PKCS12 uses this single password for both the store and the key,\n'
-            printf 'so the signing step and this keystore cannot disagree.\n'
-            printf 'The backup passphrase and the certificate fingerprint are separate.\n'
+            printf 'PKCS12 uses this single password for both the store and the key, so the\n'
+            printf 'signing step and this keystore cannot disagree. The backup passphrase and\n'
+            printf 'the certificate fingerprint are separate secrets.\n'
             printf '\n'
             printf 'NOT a build secret: the line below is for a manual restore on a computer only.\n'
             printf 'ANDROID_KEYSTORE_BASE64=%s\n' "$KS_BASE64"
@@ -341,7 +346,7 @@ jobs:
             echo "- Keep your own copy outside GitHub as well (encrypted disk or a protected file manager)."
             echo ""
             echo "### Next (to publish a signed APK)"
-            echo "1. Add these secrets under Settings -> Secrets and variables -> Actions: \`ANDROID_KEY_ALIAS\` = \`${AANI_ALIAS}\`, \`ANDROID_KEYSTORE_PASSWORD\` (the single password from \`credentials.txt\` in the encrypted backup, used for the store and the key), and \`ANDROID_KEYSTORE_CERT_SHA256\` = \`${AANI_CERT_SHA256}\`. \`ANDROID_KEYSTORE_BACKUP_PASSPHRASE\` was already set before this run."
+            echo "1. Add these secrets under Settings -> Secrets and variables -> Actions: \`ANDROID_KEY_ALIAS\` = \`${AANI_ALIAS}\`, \`ANDROID_KEYSTORE_PASSWORD\` (the single password **you chose and added before this generate run**, kept outside GitHub and used for the store and the key), and \`ANDROID_KEYSTORE_CERT_SHA256\` = \`${AANI_CERT_SHA256}\`. \`ANDROID_KEYSTORE_BACKUP_PASSPHRASE\` was already set before this run. \`credentials.txt\` inside the encrypted backup is for a manual restore on a computer only, not for reading passwords on the phone."
             echo "2. Run this workflow with mode=build: it downloads and decrypts the backup itself, compares this SHA-256 before any build, then signs the APK."
             echo "3. No Terminal is needed: upload, replace and download happen from the GitHub app or Safari on the phone."
             echo ""

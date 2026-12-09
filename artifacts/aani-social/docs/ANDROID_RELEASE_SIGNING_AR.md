@@ -54,13 +54,17 @@ Workflow واحد: `.github/workflows/android-release.yml`.
 | الاسم | الاستخدام | متى يُضاف |
 | --- | --- | --- |
 | `ANDROID_KEYSTORE_BACKUP_PASSPHRASE` | تشفير النسخة الاحتياطية وفكّها وحدها؛ تحفظها خارج GitHub. | قبل `generate` |
-| `ANDROID_KEYSTORE_PASSWORD` | كلمة السر الواحدة للـKeystore والمفتاح معاً (تختارها، 24 حرفاً أو أكثر). | قبل `generate` |
+| `ANDROID_KEYSTORE_PASSWORD` | كلمة السر الواحدة للـKeystore والمفتاح معاً: **تختارها أنت وتضيفها كسر قبل `generate`**، وتحفظها خارج GitHub (مدير كلمات مرور أو ورقة)؛ 24 حرفاً أو أكثر. | قبل `generate` |
 | `ANDROID_KEY_ALIAS` | `aani-release` (ثابت). | قبل `build` |
 | `ANDROID_KEYSTORE_CERT_SHA256` | بصمة شهادة SHA-256 المعتمدة؛ بوابة التحقق قبل البناء (قيمة عامة، لا سر). | بعد `generate` |
 
 - لا `ANDROID_KEY_PASSWORD` ولا `ANDROID_KEYSTORE_BASE64` في التوقيع: المفتاح في
   النسخة المشفّرة على release asset، وسطر `ANDROID_KEYSTORE_BASE64=` يبقى داخل
   `credentials.txt` **داخل** النسخة المشفّرة لاستعادة يدوية إن لزم، ولا يُنسخ.
+- `credentials.txt` **داخل** النسخة المشفّرة مخصّص **للاستعادة اليدوية على كمبيوتر
+  فقط**: يسجّل القيم للمرجع، وليس مصدراً لإضافة الأسرار من الهاتف. `ANDROID_KEYSTORE_PASSWORD`
+  ليست فيه لتُستخرج منه: هي كلمة مرور تختارها أنت وتكتبها كسر قبل `generate`، وتحفظها
+  خارج GitHub. لا تُفكّ النسخة على الهاتف ولا تُطلب منها أي قيمة.
 - لا تُكتب كلمة مرور ولا قيمة base64 في محادثة أو issue أو ملف في المستودع ولا في
   سجل التشغيل ولا في ملخصه. البصمة (SHA-256) وحدها قيمة عامة تظهر في الملخص.
 
@@ -107,8 +111,9 @@ Workflow واحد: `.github/workflows/android-release.yml`.
 ## الترتيب الكامل (من iPhone)
 
 1. أضف سرّين أولاً: `ANDROID_KEYSTORE_BACKUP_PASSPHRASE` (عبارة طويلة تحفظها
-   خارج GitHub) و`ANDROID_KEYSTORE_PASSWORD` (كلمة سر واحدة قوية، 24 حرفاً أو
-   أكثر، للـKeystore والمفتاح معاً).
+   خارج GitHub) و`ANDROID_KEYSTORE_PASSWORD` (كلمة سر واحدة **تختارها أنت**، 24
+   حرفاً أو أكثر، للـKeystore والمفتاح معاً، وتحفظها خارج GitHub). تُدخلها هنا
+   كسر قبل التشغيل؛ لا تُستخرج من `credentials.txt` على الهاتف.
 2. Actions → **Android Release** → Run workflow → `mode = generate-keystore` مع
    `confirm_new_key = true`. يقرأ ملخص التشغيل: اسم الملف، Alias، بصمة SHA-256،
    تاريخ الإنشاء والصلاحية، وأن الاختبار الذاتي نجح (فكّ + توقيع + تحقق)، وأن
