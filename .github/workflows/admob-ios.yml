@@ -8,6 +8,10 @@ name: AdMob iOS
 # الأصول: cap sync ios يحتاج dist/public، والأصول تُبنى على Linux
 # (pnpm-workspace.yaml يحذف حزم darwin الاختيارية، فلا يعمل vite build على
 # macOS)، فتُبنى في وظيفة Linux وتُنزَّل هنا كـartifact.
+#
+# ويُتحقق أيضاً من مفتاح بناء مكافأة الإعلان `VITE_AD_REWARDS_ENABLED`: قيمته
+# تُقرأ بأداة Vite نفسها (loadEnv)، ثم تُقارن نسختا Android وiOS بالأصول
+# المبنية بايت ببايت، فلا يُفترض أن المفتاح وصل بلا دليل.
 on:
   pull_request:
     branches: [main]
@@ -22,7 +26,7 @@ concurrency:
 
 jobs:
   web-assets:
-    name: AdMob iOS web assets
+    name: AdMob native web assets
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -50,13 +54,86 @@ jobs:
           VITE_AUTH_ALLOWED_ORIGINS: https://ci-build-arg-check.example
         run: pnpm --filter @workspace/aani-social run build
 
-      - name: Upload the built web assets for the macOS job
+      # القيمة التي يحشوها البناء: تُقرأ بأداة Vite نفسها (loadEnv) من المجلد
+      # الذي يقرأ منه vite.config.ts نفسه، فلا تُستنتج من نص. وهي المصدر الوحيد
+      # لأصول Android وiOS معاً.
+      - name: Assert the ad-rewards flag reaches the production assets
+        working-directory: artifacts/aani-social
+        run: |
+          set -euo pipefail
+          node --input-type=module -e "
+          import { loadEnv } from 'vite';
+          const value = loadEnv('production', '.', 'VITE_').VITE_AD_REWARDS_ENABLED;
+          console.log('VITE_AD_REWARDS_ENABLED =', value);
+          if (value !== 'true') {
+            console.error('the production build does not read VITE_AD_REWARDS_ENABLED=true');
+            process.exit(1);
+          }
+          "
+          if grep -rl 'import.meta.env.VITE_AD_REWARDS_ENABLED' dist/public >/dev/null; then
+            echo 'the flag was not inlined into the built assets'
+            exit 1
+          fi
+          echo 'OK: the production assets were built with VITE_AD_REWARDS_ENABLED=true'
+
+      - name: Upload the built web assets for the native copies
         uses: actions/upload-artifact@v4
         with:
           name: admob-ios-web-dist
           path: artifacts/aani-social/dist/public
           if-no-files-found: error
           retention-days: 1
+
+  # نسخة Android: `cap copy android` ينسخ dist/public نفسها إلى مشروع Android،
+  # فالمقارنة تثبت أن الأصول المفعَّلة هي ما دخل نسخة Android الإنتاجية، بلا
+  # بناء APK ولا نشر.
+  admob-android-assets:
+    name: AdMob Android assets
+    needs: web-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download the built web assets
+        uses: actions/download-artifact@v4
+        with:
+          name: admob-ios-web-dist
+          path: artifacts/aani-social/dist/public
+
+      - name: Copy the production assets into the Android project
+        working-directory: artifacts/aani-social
+        run: |
+          set -euo pipefail
+          npx cap --version
+          npx cap copy android
+          WEB="android/app/src/main/assets/public"
+          test -f "$WEB/index.html"
+          test "$(find "$WEB/assets" -name '*.js' | head -1)" != ""
+          # النسخة هي البناء نفسه لا نسخة أخرى: مقارنة بايت ببايت.
+          diff -r dist/public/assets "$WEB/assets"
+          if grep -rl 'import.meta.env.VITE_AD_REWARDS_ENABLED' "$WEB" >/dev/null; then
+            echo 'the flag was not inlined into the Android copy'
+            exit 1
+          fi
+          ls "$WEB" | head -20
+          echo 'OK: the Android copy is the build made with VITE_AD_REWARDS_ENABLED=true'
 
   admob-ios-build:
     name: AdMob iOS Build
@@ -133,6 +210,22 @@ jobs:
           npx cap --version
           npx cap sync ios
           grep -n 'CapacitorCommunityAdmob' ios/App/CapApp-SPM/Package.swift
+
+      # نسخة iOS: cap sync ينسخ dist/public نفسها إلى مشروع iOS، فالمقارنة
+      # بايت ببايت تثبت أن الأصول المفعَّلة هي ما دخل نسخة iOS الإنتاجية.
+      - name: Verify the iOS copy carries the production assets
+        working-directory: artifacts/aani-social
+        run: |
+          set -euo pipefail
+          WEB="ios/App/App/public"
+          test -f "$WEB/index.html"
+          test "$(find "$WEB/assets" -name '*.js' | head -1)" != ""
+          diff -r dist/public/assets "$WEB/assets"
+          if grep -rl 'import.meta.env.VITE_AD_REWARDS_ENABLED' "$WEB" >/dev/null; then
+            echo 'the flag was not inlined into the iOS copy'
+            exit 1
+          fi
+          echo 'OK: the iOS copy is the build made with VITE_AD_REWARDS_ENABLED=true'
 
       # البناء الفعلي: بلا توقيع (CODE_SIGNING_ALLOWED=NO) وبلا نشر.
       - name: Build iOS for the simulator (Debug, no signing)
