@@ -639,12 +639,13 @@ jobs:
       - name: Two concurrent reservations at the daily cap
         run: bash artifacts/aani-social/supabase/tests/aani_ads_reservations_concurrency.sh
 
-  # صلاحية إدارة الإعلانات خادمياً على PostgreSQL مؤقت: بيئة لوحة الإدارة
+  # صلاحية إدارة الإعلانات خادمياً على PostgreSQL مؤقت: بيئة إدارة الصلاحيات
   # (auth + profiles + RBAC) ثم ترحيل RBAC وترحيل سجل التدقيق، ثم ترحيل
-  # إعدادات الإعلانات الحقيقي، ثم ترحيل الإصلاح مرتين (idempotency)، ثم
-  # الاختبار: المفتاح في الافتراضي الإداري وحده (11)، وبلا صف تفويض، والحساب
-  # الإداري يقرأ ويعدّل فعلياً ويُسجَّل التدقيق، والمالي والرسمي والعادي
-  # يُرفضون خادمياً (42501) بلا تغيير أي إعداد. لا Supabase ولا شبكة.
+  # الصلاحيات الفعلية الذي تستخدمه اللوحة (20280102000000)، ثم ترحيل إعدادات
+  # الإعلانات الحقيقي، ثم ترحيل الإصلاح مرتين (idempotency)، ثم الاختبار:
+  # المفتاح في الافتراضي الإداري وحده (11)، وبلا صف تفويض، والحساب الإداري
+  # يقرأ ويعدّل فعلياً ويُسجَّل التدقيق، والمالي والرسمي والعادي يُرفضون
+  # خادمياً (42501) بلا تغيير أي إعداد. لا Supabase ولا شبكة.
   #
   # لماذا يُضاف إلى CI (سبب تقني): لا توجد طرفية ولا قاعدة محلية هنا، فالتشغيل
   # على PostgreSQL داخل CI هو الطريق الوحيد لتنفيذ السماح والرفض فعلياً بدل
@@ -686,14 +687,20 @@ jobs:
             sudo apt-get install -y postgresql-client
           fi
 
-      - name: Build the admin panel test schema
-        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_admin_panel_schema.sql
+      - name: Build the permission management test schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_admin_permission_management_schema.sql
 
       - name: Apply the admin RBAC migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
 
       - name: Apply the admin actions and audit migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      # الصلاحيات الفعلية التي تستخدمها اللوحة تأتي من هذا الترحيل
+      # (`aani_admin_actor` = الافتراضية + المفوّضة)، فهو مسار الإنتاج الحقيقي؛
+      # بدونه يعيد الممثل صلاحيات فارغة ولا يُثبت شيء عن القسم العاشر.
+      - name: Apply the admin permission management migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280102000000_aani_admin_permission_management.sql
 
       - name: Apply the ads settings migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280109000000_aani_ads_settings.sql
