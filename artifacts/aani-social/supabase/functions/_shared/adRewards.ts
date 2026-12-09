@@ -72,8 +72,23 @@ export const AD_REWARD_FUTURE_SKEW_MS = 60 * 1000;
  */
 export const AD_REWARD_KEYS_TIMEOUT_MS = 1700;
 
-/** مهلة نداء `aani_ad_reward_grant` البعيد (RPC واحد): 5000ms. */
-export const AD_REWARD_GRANT_TIMEOUT_MS = 5000;
+/** مهلة نداء `aani_ad_reward_grant` البعيد (RPC واحد): 3000ms. */
+export const AD_REWARD_GRANT_TIMEOUT_MS = 3000;
+
+/**
+ * مهلة التحقق من توقيع Google (استيراد المفتاح + `crypto.subtle.verify`).
+ * Web Crypto لا يقبل إلغاءً، لكن هذه المهلة تمنع أن ينتظر الطلب أبداً.
+ */
+export const AD_REWARD_SIGNATURE_TIMEOUT_MS = 1500;
+
+/** مهلة تقييم الإشعار (الزمن + HMAC لـcustom_data + مطابقة الوحدة). */
+export const AD_REWARD_VERIFY_TIMEOUT_MS = 1500;
+
+/**
+ * السقف الصارم للطلب كله: أي مسار (جلب مفاتيح، تشفير، تقييم، RPC) لا
+ * يتجاوزه، فتُعاد استجابة 500 مؤقتة قبل مهلة Supabase (150 ثانية) بكثير.
+ */
+export const AD_REWARD_REQUEST_DEADLINE_MS = 8000;
 
 export type AdRewardTimeoutOutcome<T> =
   | { ok: true; value: T }
@@ -83,19 +98,41 @@ export type AdRewardTimeoutOutcome<T> =
  * ينفّذ وعداً بمهلة صريحة: عند بلوغها يُلغى الطلب (`AbortSignal`) وتُعاد
  * `timeout` فوراً، فلا انتظار لمهلة Supabase. أي خطأ آخر يعود `failed`.
  * لا رفض غير معالَج يخرج من هنا (المحاولة تُحوِّل خطأها إلى نتيجة).
+ *
+ * `parent` (اختياري): إشارة إلغاء أعلى (مهلة الطلب الشاملة). عند إلغائها
+ * تُحسم النتيجة `timeout` **فوراً** (لا انتظار للمهلة الداخلية)، ويُلغى العمل
+ * حيث يدعم الإلغاء (fetch). العمل الذي لا يدعم الإلغاء (Web Crypto) قد يستمر
+ * بعد الإلغاء، لذلك لا يُعتبر انتهاؤه دليلاً على أي منح، وعلى المستدعي فحص
+ * `signal.aborted` قبل الانتقال إلى مرحلة تالية.
  */
 export async function runWithAdRewardTimeout<T>(input: {
   timeoutMs: number;
   run: (signal: AbortSignal) => Promise<T>;
+  parent?: AbortSignal;
 }): Promise<AdRewardTimeoutOutcome<T>> {
   const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let settle: ((outcome: AdRewardTimeoutOutcome<T>) => void) | undefined;
   const deadline = new Promise<AdRewardTimeoutOutcome<T>>((resolve) => {
+    settle = resolve;
+  });
+  const onParentAbort = () => {
+    // إلغاء الأب يُنهي الانتظار فوراً، ولو كان العمل الداخلي لا يقبل الإلغاء.
+    controller.abort();
+    settle?.({ ok: false, code: "timeout" });
+  };
+  if (input.parent) {
+    if (input.parent.aborted) onParentAbort();
+    else {
+      input.parent.addEventListener("abort", onParentAbort, { once: true });
+    }
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (!controller.signal.aborted) {
     timer = setTimeout(() => {
       controller.abort();
-      resolve({ ok: false, code: "timeout" });
+      settle?.({ ok: false, code: "timeout" });
     }, input.timeoutMs);
-  });
+  }
   const attempt = (async (): Promise<AdRewardTimeoutOutcome<T>> => {
     try {
       return { ok: true, value: await input.run(controller.signal) };
@@ -110,6 +147,7 @@ export async function runWithAdRewardTimeout<T>(input: {
     return await Promise.race([attempt, deadline]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    input.parent?.removeEventListener("abort", onParentAbort);
   }
 }
 
