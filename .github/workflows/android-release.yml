@@ -359,10 +359,10 @@ jobs:
           set -euo pipefail
           BUNDLE="${RUNNER_TEMP}/aani-keystore-backup.tar.gz.enc"
           test -s "$BUNDLE" || { echo "::error::the encrypted backup is missing"; exit 1; }
-          if gh release view "$KEYSTORE_RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$KEYSTORE_RELEASE_TAG" "$BUNDLE" --clobber
+          if gh release view "$KEYSTORE_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$KEYSTORE_RELEASE_TAG" "$BUNDLE" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$KEYSTORE_RELEASE_TAG" \
+            gh release create "$KEYSTORE_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
               --title "Aani Android signing: encrypted keystore backup" \
               --notes "Encrypted backup of the Aani Android release signing keystore (AES-256-CBC, PBKDF2). The file is public: its passphrase is the only protection and it must never be shared. Restore and renewal steps: artifacts/aani-social/docs/ANDROID_RELEASE_SIGNING_AR.md" \
               "$BUNDLE"
