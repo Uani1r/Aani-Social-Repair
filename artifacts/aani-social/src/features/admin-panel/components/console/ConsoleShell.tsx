@@ -34,6 +34,7 @@ import ProblemReportsSection from './ProblemReportsSection';
 import RolesSection from './RolesSection';
 import AuditSection from './AuditSection';
 import DiagnosticsSection from './DiagnosticsSection';
+import AdsSection from './AdsSection';
 
 /** العدد الحقيقي المعروض لكل قسم (من RPC الأعداد وحده). */
 function countForSection(id: ConsoleSectionId, counts: ConsoleCounts | null): number | null {
@@ -193,6 +194,7 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
               {openId === 'audit' ? <AuditSection panel={panel} /> : null}
               {openId === 'diagnostics' ? <DiagnosticsSection /> : null}
               {openId === 'problem-reports' ? <ProblemReportsSection panel={panel} /> : null}
+              {openId === 'ads' ? <AdsSection /> : null}
             </>
           ) : (
             <Notice tone="strong">

@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 
 import FeedPostCard from '../components/FeedPostCard';
+import AdFrame from '@/components/ads/AdFrame';
 import { FeedSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
+import { fetchAdsSettings, planAdSlots } from '@/lib/ads';
+import type { AdsSettings } from '@/lib/ads/types';
 import { firstMediaUrlOfPost, preloadMediaList } from '@/lib/mediaPreload';
 import { isHorizontalGestureArea } from '@/lib/appShared';
 import { usePosts } from '@/hooks/usePosts';
@@ -98,6 +101,25 @@ export default function FeedPage({
   const feedVideoPosts = visiblePosts.filter(post => post.type === 'reel');
   const feedVideoIndexById = new Map(feedVideoPosts.map((post, index) => [post.id, index] as const));
   const pendingById = new Map(userPendingPosts.map(item => [item.id, item] as const));
+
+  // إعلانات الصفحة الرئيسية: الإعدادات والسقف من الخادم، والمواضع تُحسب محلياً
+  // من الإعدادات وحدها. أي فشل قراءة = لا إعلان ولا تأثير على المنشورات.
+  const [adsSettings, setAdsSettings] = useState<AdsSettings | null>(null);
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const settings = await fetchAdsSettings();
+      if (active) setAdsSettings(settings);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+  const adSlots = planAdSlots({
+    settings: adsSettings,
+    placement: 'home_feed',
+    itemCount: visiblePosts.length,
+  });
 
   // تحميل مسبق لأول 9 وسائط في التغذية (صور + تهيئة الفيديوهات)
   // حتى تفتح البطاقات فوراً من ذاكرة المتصفح بلا انتظار الشبكة.
@@ -278,22 +300,26 @@ export default function FeedPage({
 
       {visiblePosts.length > 0 && (
         <div className="posts-list space-y-3 content-fade-in">
-          {visiblePosts.map(post => {
+          {visiblePosts.map((post, index) => {
             const pending = pendingById.get(post.id);
             return (
-              <FeedPostCard
-                key={`${post.id}:${post.reposter_id || 'original'}`}
-                post={post}
-                currentUserId={userId}
-                isMainFeed
-                feedVideoPosts={post.type === 'reel' ? feedVideoPosts : undefined}
-                initialVideoIndex={feedVideoIndexById.get(post.id) ?? 0}
-                onRefresh={() => void refresh()}
-                onOpenComments={onOpenComments}
-                pendingState={pending}
-                onRetryPending={() => retryPendingPost(post.id)}
-                onDismissPending={() => removePendingPost(post.id)}
-              />
+              <Fragment key={`${post.id}:${post.reposter_id || 'original'}`}>
+                <FeedPostCard
+                  post={post}
+                  currentUserId={userId}
+                  isMainFeed
+                  feedVideoPosts={post.type === 'reel' ? feedVideoPosts : undefined}
+                  initialVideoIndex={feedVideoIndexById.get(post.id) ?? 0}
+                  onRefresh={() => void refresh()}
+                  onOpenComments={onOpenComments}
+                  pendingState={pending}
+                  onRetryPending={() => retryPendingPost(post.id)}
+                  onDismissPending={() => removePendingPost(post.id)}
+                />
+                {adSlots.includes(index) ? (
+                  <AdFrame placement="home_feed" settings={adsSettings} />
+                ) : null}
+              </Fragment>
             );
           })}
         </div>

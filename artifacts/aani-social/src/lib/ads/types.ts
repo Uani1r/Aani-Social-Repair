@@ -1,0 +1,64 @@
+/**
+ * أنواع الإعلانات العادية (Feed / Reels / Stories).
+ *
+ * - المفتاح العام `globalEnabled` يتحكم في الإعلانات العادية فقط، ولا علاقة له
+ *   بـ«اكسب مجاناً» ولا بإعلانات المكافأة ولا بمنح العملات.
+ * - كل موضع له إعداد مستقل: تشغيل، سقف يومي، عدد العناصر قبل الإعلان، والفاصل
+ *   الأدنى بين إعلانين.
+ * - أي غياب بيانات أو فشل قراءة = لا إعلان (fail-closed)، ولا بطاقة فارغة.
+ */
+
+export const AD_PLACEMENTS = ['home_feed', 'reels', 'stories'] as const;
+
+export type AdPlacement = (typeof AD_PLACEMENTS)[number];
+
+export interface AdPlacementSettings {
+  placement: AdPlacement;
+  /** تشغيل الموضع (يُدمج مع المفتاح العام من الخادم). */
+  enabled: boolean;
+  /** أقصى عدد إعلانات للمستخدم في اليوم (يوم العراق) — قيمة خادمية. */
+  maxPerDay: number;
+  /** عدد العناصر العادية قبل إدراج الإعلان الأول. */
+  insertAfterItems: number;
+  /** أقل فاصل بالعناصر العادية بين إعلانين. */
+  minIntervalItems: number;
+  /** عدد ما عُرض للمستخدم اليوم في هذا الموضع (من الخادم). */
+  usedToday: number;
+}
+
+export interface AdsSettings {
+  globalEnabled: boolean;
+  placements: Record<AdPlacement, AdPlacementSettings>;
+}
+
+/** سبب عدم عرض إعلان. لا يعني خطأً في التطبيق ولا يوقف المحتوى العادي. */
+export type AdNoAdReason =
+  | 'global_disabled'
+  | 'placement_disabled'
+  | 'daily_cap'
+  | 'no_provider'
+  | 'no_inventory'
+  | 'consent'
+  | 'unsupported'
+  | 'error';
+
+export type AdResult =
+  | { kind: 'ad'; provider: AdProviderName; adUnit: string }
+  | { kind: 'none'; reason: AdNoAdReason };
+
+export type AdProviderName = 'gam' | 'admob';
+
+/**
+ * واجهة مزوّد الإعلانات الموحدة: تنفيذ الويب وAdMob الأصلي منفصلان تماماً،
+ * ولا يُحمَّل أي منهما على المنصة الأخرى.
+ */
+export interface AdProvider {
+  readonly name: AdProviderName;
+  /** هل يملك المزوّد وحدة إعلان صالحة لهذا الموضع؟ (بلا وحدة لا طلب إطلاقاً) */
+  hasUnitFor(placement: AdPlacement): boolean;
+  /**
+   * يعرض إعلاناً للموضع: في الحاوية (ويب/عنصر داخل التدفق)، أو ملء الشاشة
+   * (أصلي). يعيد `none` عند أي فشل، ولا يعرض نجاحاً وهمياً.
+   */
+  show(placement: AdPlacement, container: HTMLElement | null): Promise<AdResult>;
+}

@@ -2,11 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 
 import ReelSlide from '@/components/ReelSlide';
+import AdFrame from '@/components/ads/AdFrame';
 import { ReelsSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
 import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostCoverUrl, getPostDestination } from '@/lib/types';
+import { adSlotKey, fetchAdsSettings, planAdSlots } from '@/lib/ads';
+import type { AdsSettings } from '@/lib/ads/types';
+
+/** عنصر واحد في تسلسل Reels: ريل عادي أو موضع إعلان. */
+type SequenceItem =
+  | { kind: 'reel'; post: ReturnType<typeof usePosts>['posts'][number] }
+  | { kind: 'ad'; key: string };
 import { preloadImage, releaseVideoPreloadCandidate, setVideoPreloadCandidate } from '@/lib/mediaPreload';
 import { startReelsViewingSession } from '@/lib/reelsViewingSession';
 
@@ -94,13 +102,48 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
     ...userPendingPosts.map(item => item.post),
     ...posts.filter(post => !userPendingPosts.some(item => item.id === post.id)),
   ];
-  const currentPost = visiblePosts[activeIndex];
-  const nextPost = visiblePosts[activeIndex + 1];
+
+  // إعلانات Reels: الإعدادات والسقف من الخادم وحده، والتسلسل المختلط
+  // (ريل/إعلان) يُبنى هنا. إعلان لا يظهر إذا كان المفتاح أو الموضع مغلقاً أو
+  // بلغ المستخدم السقف، ولا يقاطع التمرير إن فشل تحميله.
+  const [adsSettings, setAdsSettings] = useState<AdsSettings | null>(null);
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const settings = await fetchAdsSettings();
+      if (active) setAdsSettings(settings);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+  const adSlots = planAdSlots({
+    settings: adsSettings,
+    placement: 'reels',
+    itemCount: visiblePosts.length,
+  });
+  const sequence: SequenceItem[] = [];
+  visiblePosts.forEach((post, index) => {
+    sequence.push({ kind: 'reel', post });
+    if (adSlots.includes(index)) {
+      sequence.push({
+        kind: 'ad',
+        key: adSlotKey('reels', index, adsSettings?.placements.reels.usedToday ?? 0),
+      });
+    }
+  });
+  const currentPost = sequence[activeIndex]?.kind === 'reel'
+    ? (sequence[activeIndex] as { kind: 'reel'; post: typeof visiblePosts[number] }).post
+    : undefined;
+  const nextSequenceItem = sequence[activeIndex + 1];
+  const nextPost = nextSequenceItem?.kind === 'reel'
+    ? (nextSequenceItem as { kind: 'reel'; post: typeof visiblePosts[number] }).post
+    : undefined;
   const currentPosterUrl = currentPost ? getPostCoverUrl(currentPost) : null;
   const nextPosterUrl = nextPost ? getPostCoverUrl(nextPost) : null;
   const nextMediaUrl = nextPost?.media_url || nextPost?.media_urls?.[0] || null;
   const currentPostId = currentPost?.id || 'start';
-  const visiblePostsSignature = visiblePosts.map(post => post.id).join(',');
+  const visiblePostsSignature = sequence.map(item => item.kind === 'reel' ? item.post.id : item.key).join(',');
 
   useEffect(() => {
     if (loading) return;
@@ -123,7 +166,7 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
     if (!openReelId) return;
     const container = scrollRef.current;
     if (!container) return;
-    const index = visiblePosts.findIndex(post => post.id === openReelId);
+    const index = sequence.findIndex(item => item.kind === 'reel' && item.post.id === openReelId);
     if (index < 0) return;
     container.scrollTop = index * container.clientHeight;
     activeIndexRef.current = index;
@@ -156,10 +199,19 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
       {!loading && !error && !visiblePosts.length && (
         <EmptyState className="h-full" />
       )}
-      {visiblePosts.map((post, index) => {
+      {sequence.map((item, index) => {
         if (Math.abs(index - activeIndex) > 1) {
-          return <div key={`${post.id}:${post.reposter_id || 'original'}`} className="reel-slide" aria-hidden="true" />;
+          const hiddenKey = item.kind === 'reel' ? `${item.post.id}:${item.post.reposter_id || 'original'}` : item.key;
+          return <div key={hiddenKey} className="reel-slide" aria-hidden="true" />;
         }
+        if (item.kind === 'ad') {
+          return (
+            <div key={item.key} className="reel-slide flex items-center justify-center bg-black">
+              <AdFrame placement="reels" settings={adsSettings} />
+            </div>
+          );
+        }
+        const post = item.post;
         const pending = pendingById.get(post.id);
         return (
           <ReelSlide

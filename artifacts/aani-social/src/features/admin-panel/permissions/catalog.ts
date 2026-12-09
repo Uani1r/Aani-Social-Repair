@@ -48,6 +48,7 @@ export type AdminPermissionKey =
   | 'admin.messages.review'
   | 'admin.roles.delegate'
   | 'admin.system.diagnostics'
+  | 'admin.ads.manage'
   | 'admin.audit.read';
 
 export interface AdminPermissionDefinition {
@@ -78,6 +79,7 @@ export const ADMIN_PERMISSIONS: ReadonlyArray<AdminPermissionDefinition> = Objec
   { key: 'admin.messages.review', label: 'مراجعة الرسائل المصرح بها', description: 'الاطلاع على الرسائل فقط بمرجع قانوني/بلاغ موثّق.', capability: 'admin', sensitive: true },
   { key: 'admin.roles.delegate', label: 'إدارة الأدوار والصلاحيات', description: 'منح/سحب صلاحيات مفوّضة مضبوطة.', capability: 'admin', sensitive: true },
   { key: 'admin.system.diagnostics', label: 'أدوات فحص النظام والإشعارات', description: 'مراقبة الإشعارات وتشخيص النظام.', capability: 'admin' },
+  { key: 'admin.ads.manage', label: 'إدارة الإعلانات', description: 'تشغيل/إيقاف الإعلانات العادية وحدودها لكل موضع (لا علاقة لها بالمكافأة).', capability: 'admin' },
   { key: 'admin.audit.read', label: 'سجلات التدقيق', description: 'الاطلاع على سجل التدقيق الإداري.', capability: 'admin', sensitive: true },
 ] as ReadonlyArray<AdminPermissionDefinition>);
 

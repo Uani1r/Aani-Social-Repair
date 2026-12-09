@@ -8,6 +8,9 @@ import { pauseInstant, playInstant, resumeInstant, stopInstant } from '@/lib/ins
 import { resolveMediaUrl } from '@/lib/mediaAccess';
 import { displayName } from '@/lib/types';
 import type { Profile } from '@/lib/types';
+import StoryAdOverlay from '@/components/ads/StoryAdOverlay';
+import { activePlacementSettings, fetchAdsSettings, remainingToday } from '@/lib/ads';
+import type { AdsSettings } from '@/lib/ads/types';
 import { notifySeenStoryIdsChanged, readSeenStoryIds, writeSeenStoryIds } from '@/lib/seenStories';
 import {
   clampCanvas,
@@ -241,6 +244,31 @@ export default function StoriesBar({
   const [isLiked, setIsLiked] = useState(false);
   const [isLikeSaving, setIsLikeSaving] = useState(false);
   const [storyViewsOpen, setStoryViewsOpen] = useState(false);
+
+  // إعلانات القصص: إعلان عمودي بين مجموعات المستخدمين وفق إعدادات الخادم.
+  // لا يلمس المؤقّت ولا الانتقال: يظهر فوق العارض، وعند الإغلاق يكمل العارض.
+  const [adsSettings, setAdsSettings] = useState<AdsSettings | null>(null);
+  const [storyAdOpen, setStoryAdOpen] = useState(false);
+  const storyGroupsSinceAdRef = useRef(0);
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const settings = await fetchAdsSettings();
+      if (active) setAdsSettings(settings);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+  const maybeShowStoryAd = useCallback(() => {
+    const entry = activePlacementSettings(adsSettings, 'stories');
+    if (!entry) return;
+    storyGroupsSinceAdRef.current += 1;
+    if (storyGroupsSinceAdRef.current < entry.insertAfterItems) return;
+    if (remainingToday(adsSettings, 'stories') <= 0) return;
+    storyGroupsSinceAdRef.current = 0;
+    setStoryAdOpen(true);
+  }, [adsSettings]);
   const [storyViewsLoading, setStoryViewsLoading] = useState(false);
   const [storyViewsError, setStoryViewsError] = useState(false);
   const [storyViewsCount, setStoryViewsCount] = useState(0);
@@ -2445,6 +2473,13 @@ export default function StoriesBar({
         />
       )}
 
+      {storyAdOpen ? (
+        <StoryAdOverlay
+          settings={adsSettings}
+          onDone={() => setStoryAdOpen(false)}
+        />
+      ) : null}
+
       {currentStory && (
         <StoryViewer
           currentStory={currentStory}
@@ -2456,7 +2491,7 @@ export default function StoriesBar({
           storyVideoRef={storyVideoRef}
           currentTimeSec={currentTimeSec}
           showUI={showUI}
-          isPaused={isPaused}
+          isPaused={isPaused || storyAdOpen}
           isStoryOwner={isStoryOwner}
           isArchivedStory={archiveViewerOpen}
           originalStoryAuthor={originalStoryAuthor}
@@ -2489,7 +2524,10 @@ export default function StoriesBar({
           onNextStory={handleNextStory}
           onPreviousStory={handlePrevStory}
           onPreviousUser={goToPreviousUserStart}
-          onNextUser={goToNextUserStart}
+          onNextUser={() => {
+            maybeShowStoryAd();
+            goToNextUserStart();
+          }}
           onToggleShowUI={() => setShowUI(!showUI)}
           onPauseChange={setIsPaused}
           onVideoMetadata={handleStoryVideoMetadata}

@@ -1,0 +1,131 @@
+/**
+ * قواعد الإعلانات العادية — وحدة نقية بلا شبكة وبلا قاعدة (قابلة للاختبار).
+ *
+ * - الإدراج يُحسب هنا من إعدادات الخادم وحدها: لا رقم ثابت في الكود.
+ * - لا إعلان إذا: المفتاح العام مغلق، أو الموضع مغلق، أو بلغ المستخدم السقف
+ *   اليومي، أو لم يبق عنصر عادي بعد موضع الإدراج.
+ * - الإعلان لا يكون أول عنصر ولا آخر عنصر، ويُحترم الفاصل الأدنى بين إعلانين.
+ */
+
+import {
+  AD_PLACEMENTS,
+  type AdPlacement,
+  type AdPlacementSettings,
+  type AdsSettings,
+} from './types';
+
+const PLACEMENT_SET: ReadonlySet<string> = new Set<string>(AD_PLACEMENTS);
+
+const DISABLED_PLACEMENT = (placement: AdPlacement): AdPlacementSettings => ({
+  placement,
+  enabled: false,
+  maxPerDay: 0,
+  insertAfterItems: 3,
+  minIntervalItems: 2,
+  usedToday: 0,
+});
+
+function readCount(value: unknown, min: number, max: number, fallback: number): number {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  const rounded = Math.trunc(parsed);
+  if (rounded < min || rounded > max) return fallback;
+  return rounded;
+}
+
+/**
+ * يقرأ رد `aani_ads_client_config`. أي حقل ناقص أو نوع خاطئ → null (fail-closed):
+ * فتصبح كل المواضع مغلقة ولا يُعرض إعلان.
+ */
+export function parseAdsSettings(payload: unknown): AdsSettings | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const record = payload as Record<string, unknown>;
+  if (record.ok !== true) return null;
+  if (typeof record.global_enabled !== 'boolean') return null;
+
+  const rawPlacements = record.placements;
+  const placements = {} as Record<AdPlacement, AdPlacementSettings>;
+  for (const placement of AD_PLACEMENTS) {
+    const raw =
+      rawPlacements && typeof rawPlacements === 'object'
+        ? (rawPlacements as Record<string, unknown>)[placement]
+        : null;
+    if (!raw || typeof raw !== 'object') {
+      placements[placement] = DISABLED_PLACEMENT(placement);
+      continue;
+    }
+    const entry = raw as Record<string, unknown>;
+    placements[placement] = {
+      placement,
+      enabled: entry.enabled === true,
+      maxPerDay: readCount(entry.max_ads_per_user_per_day, 0, 50, 0),
+      insertAfterItems: readCount(entry.insert_after_items, 1, 50, 3),
+      minIntervalItems: readCount(entry.min_interval_items, 1, 50, 2),
+      usedToday: readCount(entry.used_today, 0, 50, 0),
+    };
+  }
+
+  return { globalEnabled: record.global_enabled === true, placements };
+}
+
+/** إعدادات الموضع الفعّالة، أو null إذا كان مغلقاً بالمفتاح العام أو بالموضع. */
+export function activePlacementSettings(
+  settings: AdsSettings | null | undefined,
+  placement: AdPlacement,
+): AdPlacementSettings | null {
+  if (!settings || !settings.globalEnabled) return null;
+  const entry = settings.placements[placement];
+  if (!entry || !PLACEMENT_SET.has(entry.placement) || !entry.enabled) return null;
+  return entry;
+}
+
+/** كم إعلاناً بقي للمستخدم اليوم في هذا الموضع (0 إذا كان مغلقاً). */
+export function remainingToday(
+  settings: AdsSettings | null | undefined,
+  placement: AdPlacement,
+): number {
+  const entry = activePlacementSettings(settings, placement);
+  if (!entry) return 0;
+  return Math.max(0, entry.maxPerDay - entry.usedToday);
+}
+
+export interface AdSlotPlanInput {
+  settings: AdsSettings | null | undefined;
+  placement: AdPlacement;
+  /** عدد العناصر العادية المحمّلة الآن (منشورات/ريلز/قصص). */
+  itemCount: number;
+}
+
+/**
+ * مواضع الإدراج: فهرس العنصر العادي الذي يُعرض الإعلان بعده (0-based).
+ * القائمة الناتجة حتمية ومحصورة بالسقف المتبقي اليوم.
+ */
+export function planAdSlots({
+  settings,
+  placement,
+  itemCount,
+}: AdSlotPlanInput): number[] {
+  const entry = activePlacementSettings(settings, placement);
+  if (!entry) return [];
+  const total = Math.max(0, Math.trunc(itemCount));
+  const remaining = Math.max(0, entry.maxPerDay - entry.usedToday);
+  if (remaining === 0) return [];
+
+  // لا إعلان قبل العنصر الأول ولا بعده بلا عنصر: نحتاج عنصراً عادياً بعده.
+  const first = entry.insertAfterItems - 1;
+  if (first < 0 || first >= total - 1) return [];
+
+  const step = Math.max(entry.insertAfterItems, entry.minIntervalItems);
+  const slots: number[] = [];
+  let cursor = first;
+  while (cursor < total - 1 && slots.length < remaining) {
+    slots.push(cursor);
+    cursor += step;
+  }
+  return slots;
+}
+
+/** مفتاح ثابت للعنصر الإعلاني: لا يتكرر عند إعادة رسم القائمة نفسها. */
+export function adSlotKey(placement: AdPlacement, index: number, usedToday: number): string {
+  return `ad:${placement}:${index}:${usedToday}`;
+}

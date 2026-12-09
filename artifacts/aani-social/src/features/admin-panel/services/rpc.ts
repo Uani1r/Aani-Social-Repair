@@ -527,3 +527,81 @@ export async function fetchMySuspension(): Promise<MySuspensionResult> {
     return { ok: false, error: err instanceof Error ? err.message : 'خطأ غير متوقع' };
   }
 }
+
+// ——— إعلانات عادية (القسم 10): قراءة وتحديث بصلاحية admin.ads.manage ———
+
+export const ADMIN_ADS_SETTINGS_RPC = 'aani_admin_ads_settings';
+export const ADMIN_ADS_UPDATE_SETTINGS_RPC = 'aani_admin_ads_update_settings';
+
+export interface AdminAdsPlacementSetting {
+  placement: string;
+  enabled: boolean;
+  maxPerDay: number;
+  insertAfterItems: number;
+  minIntervalItems: number;
+}
+
+export interface AdminAdsSettings {
+  globalEnabled: boolean;
+  updatedAt: string | null;
+  placements: AdminAdsPlacementSetting[];
+}
+
+function readBoundedAdsNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  const rounded = Math.trunc(parsed);
+  return rounded < min || rounded > max ? fallback : rounded;
+}
+
+/** يقرأ رد الإعدادات الإداري؛ أي صف غير صالح → null (fail-closed). */
+export function parseAdminAdsSettings(data: unknown): AdminAdsSettings | null {
+  if (!isRecord(data)) return null;
+  if (data.ok !== true) return null;
+  const raw = data.placements;
+  if (!isRecord(raw)) return null;
+  const placements: AdminAdsPlacementSetting[] = [];
+  for (const key of Object.keys(raw)) {
+    const entry = raw[key];
+    if (!isRecord(entry)) continue;
+    placements.push({
+      placement: typeof entry.placement === 'string' ? entry.placement : key,
+      enabled: entry.enabled === true,
+      maxPerDay: readBoundedAdsNumber(entry.max_ads_per_user_per_day, 0, 50, 0),
+      insertAfterItems: readBoundedAdsNumber(entry.insert_after_items, 1, 50, 3),
+      minIntervalItems: readBoundedAdsNumber(entry.min_interval_items, 1, 50, 2),
+    });
+  }
+  if (placements.length === 0) return null;
+  return {
+    globalEnabled: data.global_enabled === true,
+    updatedAt: typeof data.updated_at === 'string' ? data.updated_at : null,
+    placements,
+  };
+}
+
+/** حالة إعدادات الإعلانات (المفتاح العام والمواضع) — للقسم العاشر. */
+export async function adminAdsSettings(): Promise<AdminRpcResult<AdminAdsSettings>> {
+  return callRpc(ADMIN_ADS_SETTINGS_RPC, {}, parseAdminAdsSettings);
+}
+
+/** تحديث إعدادات الإعلانات: التحقق والتدقيق خادمياً وحدها. */
+export async function adminAdsUpdateSettings(input: {
+  globalEnabled: boolean;
+  placements: AdminAdsPlacementSetting[];
+}): Promise<AdminRpcResult<AdminAdsSettings>> {
+  return callRpc(
+    ADMIN_ADS_UPDATE_SETTINGS_RPC,
+    {
+      p_global_enabled: input.globalEnabled,
+      p_placements: input.placements.map((item) => ({
+        placement: item.placement,
+        enabled: item.enabled,
+        max_ads_per_user_per_day: item.maxPerDay,
+        insert_after_items: item.insertAfterItems,
+        min_interval_items: item.minIntervalItems,
+      })),
+    },
+    parseAdminAdsSettings,
+  );
+}

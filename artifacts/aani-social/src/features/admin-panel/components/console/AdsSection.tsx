@@ -1,0 +1,217 @@
+/**
+ * القسم 10 — إدارة الإعلانات.
+ *
+ * تحكم مركزي واحد للإعلانات العادية (الصفحة الرئيسية، Reels، Stories):
+ * مفتاح عام، ومفتاح مستقل لكل موضع، وسقف يومي وفاصل إدراج لكل موضع.
+ *
+ * - كل قراءة وكتابة عبر RPC خادم يتحقق من `admin.ads.manage` ويسجّل التدقيق.
+ * - لا علاقة لهذا القسم بـ«اكسب مجاناً» ولا بإعلانات المكافأة ولا بمنح العملات.
+ * - حالة المزوّد تُعرض كما هي من بيئة البناء: بلا معرّفات لا إعلان ولا ادّعاء.
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+
+import { Capacitor } from '@capacitor/core';
+
+import { isNativeAdBound, isWebAdConfigured } from '@/lib/ads';
+import { formatAdminDate } from '../../console/format';
+import { adminAdsSettings, adminAdsUpdateSettings, type AdminAdsPlacementSetting, type AdminAdsSettings } from '../../services/rpc';
+import { ConsoleButton, EmptyState, LoadingLine, Notice, ResultLine, StatusPill } from './ui';
+
+const PLACEMENT_LABELS: Record<string, string> = {
+  home_feed: 'الصفحة الرئيسية',
+  reels: 'Reels',
+  stories: 'Stories',
+};
+
+type DraftPlacement = AdminAdsPlacementSetting;
+
+export default function AdsSection() {
+  const [settings, setSettings] = useState<AdminAdsSettings | null>(null);
+  const [globalEnabled, setGlobalEnabled] = useState(false);
+  const [draft, setDraft] = useState<DraftPlacement[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+
+  const apply = useCallback((next: AdminAdsSettings) => {
+    setSettings(next);
+    setGlobalEnabled(next.globalEnabled);
+    setDraft(next.placements);
+  }, []);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const result = await adminAdsSettings();
+    if (result.ok) apply(result.data);
+    else setError(result.error);
+    setLoading(false);
+  }, [apply]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const updatePlacement = (placement: string, patch: Partial<DraftPlacement>) => {
+    setDraft((prev) => prev.map((item) => (
+      item.placement === placement ? { ...item, ...patch } : item
+    )));
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    const result = await adminAdsUpdateSettings({
+      globalEnabled,
+      placements: draft.map((item) => ({
+        placement: item.placement,
+        enabled: item.enabled,
+        maxPerDay: item.maxPerDay,
+        insertAfterItems: item.insertAfterItems,
+        minIntervalItems: item.minIntervalItems,
+      })),
+    });
+    if (result.ok) {
+      // تُعرض الحالة الفعلية المقروءة من الخادم بعد الحفظ، لا مسودة الواجهة.
+      apply(result.data);
+      setSavedAt(new Date().toISOString());
+    } else {
+      setError(result.error);
+    }
+    setSaving(false);
+  };
+
+  const platform = Capacitor.isNativePlatform() ? 'native' : 'web';
+
+  return (
+    <div className="aani-console-section">
+      <div className="aani-console-pagination">
+        <span className="aani-console-pagination__label">
+          آخر تحديث: {settings?.updatedAt ? formatAdminDate(settings.updatedAt) : 'غير متاح'}
+        </span>
+        <ConsoleButton disabled={loading || saving} onClick={() => void load()}>
+          {loading ? 'جارٍ القراءة…' : 'إعادة القراءة'}
+        </ConsoleButton>
+      </div>
+
+      {loading && !settings ? <LoadingLine text="جارٍ قراءة إعدادات الإعلانات من الخادم…" /> : null}
+      {error ? <Notice tone="strong">رفض الخادم العملية: {error}</Notice> : null}
+
+      <div className="aani-console-card">
+        <h3 className="aani-console-card__title">التحكم العام</h3>
+        <label className="aani-console-inline">
+          <input
+            type="checkbox"
+            checked={globalEnabled}
+            disabled={saving}
+            onChange={(event) => setGlobalEnabled(event.target.checked)}
+            data-testid="ads-global-enabled"
+          />
+          <span>تشغيل الإعلانات العامة</span>
+        </label>
+        <Notice>
+          إيقافه يُخفي الإعلانات العادية من الصفحة الرئيسية وReels وStories على الويب
+          والتطبيقين، ولا يوقف «اكسب مجاناً» ولا إعلانات المكافأة ولا منح العملات.
+        </Notice>
+      </div>
+
+      {draft.map((item) => (
+        <div className="aani-console-card" key={item.placement}>
+          <h3 className="aani-console-card__title">
+            إعدادات {PLACEMENT_LABELS[item.placement] ?? item.placement}
+          </h3>
+          <label className="aani-console-inline">
+            <input
+              type="checkbox"
+              checked={item.enabled}
+              disabled={saving}
+              onChange={(event) => updatePlacement(item.placement, { enabled: event.target.checked })}
+              data-testid={`ads-enabled-${item.placement}`}
+            />
+            <span>تشغيل إعلانات هذا الموضع</span>
+          </label>
+
+          <label className="aani-console-inline">
+            <span>أقصى عدد إعلانات لكل مستخدم يومياً (0–50)</span>
+            <input
+              type="number"
+              min={0}
+              max={50}
+              value={item.maxPerDay}
+              disabled={saving}
+              onChange={(event) => updatePlacement(item.placement, {
+                maxPerDay: Number(event.target.value),
+              })}
+              data-testid={`ads-max-${item.placement}`}
+            />
+          </label>
+
+          <label className="aani-console-inline">
+            <span>إدراج إعلان بعد عدد العناصر (1–50)</span>
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={item.insertAfterItems}
+              disabled={saving}
+              onChange={(event) => updatePlacement(item.placement, {
+                insertAfterItems: Number(event.target.value),
+              })}
+              data-testid={`ads-after-${item.placement}`}
+            />
+          </label>
+
+          <label className="aani-console-inline">
+            <span>أقل فاصل بين إعلانين بالعناصر (1–50)</span>
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={item.minIntervalItems}
+              disabled={saving}
+              onChange={(event) => updatePlacement(item.placement, {
+                minIntervalItems: Number(event.target.value),
+              })}
+              data-testid={`ads-interval-${item.placement}`}
+            />
+          </label>
+        </div>
+      ))}
+
+      <div className="aani-console-pagination">
+        <ConsoleButton disabled={saving || loading} onClick={() => void save()}>
+          {saving ? 'جارٍ الحفظ…' : 'حفظ إعدادات الإعلانات'}
+        </ConsoleButton>
+      </div>
+      {savedAt ? (
+        <ResultLine>حُفظت الإعدادات وأُعيدت قراءتها من الخادم: {formatAdminDate(savedAt)}</ResultLine>
+      ) : null}
+
+      <div className="aani-console-card">
+        <h3 className="aani-console-card__title">حالة النظام</h3>
+        <div className="aani-console-inline">
+          <StatusPill>التحكم العام: {globalEnabled ? 'مفعّل' : 'موقوف'}</StatusPill>
+          {draft.map((item) => (
+            <StatusPill key={`status-${item.placement}`}>
+              {PLACEMENT_LABELS[item.placement] ?? item.placement}: {item.enabled ? 'مفعّل' : 'موقوف'}
+            </StatusPill>
+          ))}
+        </div>
+        <Notice>
+          المنصة الحالية: {platform === 'native' ? 'تطبيق أصلي (AdMob)' : 'ويب (Google Ad Manager)'} —
+          الويب: {isWebAdConfigured('home_feed') ? 'مزوّد مضبوط' : 'بلا معرّفات شبكة/وحدة'}؛ الأصلية
+          (Stories): {isNativeAdBound('stories') ? 'وحدة مضبوطة' : 'بلا وحدة إعلان'}. بلا معرّفات
+          صالحة لا يُعرض إعلان، ولا تُحسب هذه الحالة نجاحاً.
+        </Notice>
+        <Notice>
+          تسجيل الظهور والحد اليومي خادميان (يوم العراق Asia/Baghdad)، والعميل لا يعدّل العدّاد
+          ولا يتجاوز السقف.
+        </Notice>
+      </div>
+
+      {!settings && !loading && !error ? <EmptyState>لا إعدادات مقروءة.</EmptyState> : null}
+    </div>
+  );
+}
