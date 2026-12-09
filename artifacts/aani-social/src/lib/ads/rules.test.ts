@@ -806,13 +806,14 @@ test('كل نتائج «لا إعلان» تُسقط شريحة الإعلان �
     // الفيديو الحالي يبقى هو نفسه بمعرّفه، لا بفهرس قديم.
     assert.equal(reelsIndexForPost(dropped, 'p2'), 1, `موضع الفيديو بعد ${reason}`);
     assert.equal(reelsIndexForPost(dropped, 'p3'), 2, `موضع الفيديو التالي بعد ${reason}`);
-    // شريحة واحدة فقط تُسقط: الإعلان الظاهر الآخر يبقى مكانه.
+    // شريحة واحدة فقط تُسقط: الإعلان الآخر يبقى بعد عنصره (الفهرس 3 = p4)،
+    // ويبقى بعده عنصر عادي فلا يقع الإعلان آخر التسلسل.
     const kept = buildReelsSequence({
-      posts: reelPosts,
+      posts: [...reelPosts, { id: 'p5' }],
       adSlots: [1, 3],
       adKeyForSlot: reelAdKey,
       droppedAdKeys: new Set([reelAdKey(1)]),
     });
-    assert.deepEqual(sequenceLabels(kept), ['p1', 'p2', 'p3', 'ad:3', 'p4']);
+    assert.deepEqual(sequenceLabels(kept), ['p1', 'p2', 'p3', 'p4', 'ad:3', 'p5']);
   }
 });
