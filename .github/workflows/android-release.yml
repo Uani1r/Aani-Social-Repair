@@ -221,26 +221,15 @@ jobs:
           rm -rf "$RESTORE"
           echo "OK: the encrypted backup restores the same certificate"
 
+          # قيم غير سرية فقط تُحفظ لخطوات لاحقة. **لا يُكتب أي ملخص هنا:** ملخص
+          # «أُنشئ المفتاح وحُفظت النسخة» يُكتب بعد نجاح الاختبار الذاتي ونجاح
+          # الرفع والتحقق من وجود الملف وحجمه، فلا يظهر إعلان حفظ قبل ذلك.
           {
-            echo "## Aani signing key — created in this run"
-            echo ""
-            echo "- keystore: \`aani-release.keystore\` (PKCS12, RSA 4096, 10000 days)"
-            echo "- alias: \`${ALIAS}\`"
-            echo "- certificate SHA-256: \`${cert_sha}\`"
-            echo "- created (UTC): ${created}"
-            echo "- valid until: ${valid_until}"
-            echo ""
-            echo "### Where the backup lives"
-            echo "- The encrypted file is published on the \`${KEYSTORE_RELEASE_TAG}\` release as \`${KEYSTORE_ASSET_NAME}\`: public but encrypted with AES-256-CBC/PBKDF2, and its passphrase is its only protection. Never share the passphrase, and never attach the unencrypted keystore to anything."
-            echo "- Keep your own copy outside GitHub as well (encrypted disk or a protected file manager). The build refuses to run unless this asset restores the certificate below."
-            echo ""
-            echo "### Next (to publish a signed APK)"
-            echo "1. Add these secrets under Settings -> Secrets and variables -> Actions: \`ANDROID_KEY_ALIAS\` = \`${ALIAS}\`, \`ANDROID_KEYSTORE_PASSWORD\` (inside \`credentials.txt\` in the encrypted backup; PKCS12 uses this single password for the store and the key), \`ANDROID_KEYSTORE_CERT_SHA256\` = \`${cert_sha}\`, and \`ANDROID_KEYSTORE_BACKUP_PASSPHRASE\` (already set before this run)."
-            echo "2. Run this workflow with mode=build: it downloads and decrypts the backup itself, compares this SHA-256 before any build, then signs the APK."
-            echo "3. No Terminal is needed: upload, replace and download happen from the GitHub app or Safari on the phone."
-            echo ""
-            echo "No password and no base64 value is in this summary, in the logs or in the repository: the fingerprint above is public."
-          } >> "$GITHUB_STEP_SUMMARY"
+            printf 'AANI_ALIAS=%s\n' "$ALIAS"
+            printf 'AANI_CERT_SHA256=%s\n' "$cert_sha"
+            printf 'AANI_CREATED=%s\n' "$created"
+            printf 'AANI_VALID_UNTIL=%s\n' "$valid_until"
+          } >> "$GITHUB_ENV"
 
       # اختبار ذاتي آلي قبل النشر: يستعيد الملف المشفّر كما سيفعل البناء، يفتح
       # PKCS12 بالكلمة الواحدة، يستخرج المفتاح والشهادة، يوقّع ملفاً ويتحقق من
@@ -329,6 +318,35 @@ jobs:
             exit 1
           fi
           echo "OK: the encrypted backup is published on the ${KEYSTORE_RELEASE_TAG} release as ${KEYSTORE_ASSET_NAME} (${actual_size} bytes, size verified)"
+
+          # الملخص بعد ثلاث نجاحات فقط: الاختبار الذاتي، والرفع، والتحقق من وجود
+          # الملف وحجمه. أي فشل سابق أوقف التشغيل قبل هذا الموضع، فلا يظهر
+          # إعلان بأن النسخة الاحتياطية حُفظت بلا دليل.
+          {
+            echo "## Aani signing key — created, self-tested and published"
+            echo ""
+            echo "- keystore: \`aani-release.keystore\` (PKCS12, RSA 4096, 10000 days)"
+            echo "- alias: \`${AANI_ALIAS}\`"
+            echo "- certificate SHA-256: \`${AANI_CERT_SHA256}\`"
+            echo "- created (UTC): ${AANI_CREATED}"
+            echo "- valid until: ${AANI_VALID_UNTIL}"
+            echo ""
+            echo "### Verified in this run"
+            echo "- self-test passed: the encrypted backup restores the PKCS12 with the single password, and the restored key signs while its certificate verifies."
+            echo "- upload verified: the backup is on the \`${KEYSTORE_RELEASE_TAG}\` release as \`${KEYSTORE_ASSET_NAME}\` and its size matches the local file (${actual_size} bytes)."
+            echo ""
+            echo "### Where the backup lives"
+            echo "- The file is public but encrypted with AES-256-CBC/PBKDF2; the passphrase is its only protection and must never be shared, and the unencrypted keystore must never be attached anywhere."
+            echo "- Keep your own copy outside GitHub as well (encrypted disk or a protected file manager)."
+            echo ""
+            echo "### Next (to publish a signed APK)"
+            echo "1. Add these secrets under Settings -> Secrets and variables -> Actions: \`ANDROID_KEY_ALIAS\` = \`${AANI_ALIAS}\`, \`ANDROID_KEYSTORE_PASSWORD\` (the single password from \`credentials.txt\` in the encrypted backup, used for the store and the key), and \`ANDROID_KEYSTORE_CERT_SHA256\` = \`${AANI_CERT_SHA256}\`. \`ANDROID_KEYSTORE_BACKUP_PASSPHRASE\` was already set before this run."
+            echo "2. Run this workflow with mode=build: it downloads and decrypts the backup itself, compares this SHA-256 before any build, then signs the APK."
+            echo "3. No Terminal is needed: upload, replace and download happen from the GitHub app or Safari on the phone."
+            echo ""
+            echo "No password and no base64 value is in this summary, in the logs or in the repository: the fingerprint above is public."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "OK: summary written only after the self-test and the upload verification"
 
       - name: Remove the temporary key material
         if: always()
