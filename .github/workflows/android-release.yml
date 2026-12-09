@@ -1,0 +1,443 @@
+name: Android Release
+
+# APK إنتاجي موقّع بمفتاح Aani الأصلي، يُشغَّل يدوياً فقط (workflow_dispatch):
+# لا دفع تلقائي ولا نشر ولا رفع إلى متجر.
+#
+# الترتيب: بناء الواجهة بـ`vite build` (mode=production، فيقرأ
+# `artifacts/aani-social/.env.production`) → `cap sync android` → بناء Gradle
+# Release بـJDK 17 وAndroid SDK 36 → `zipalign` → `apksigner sign` →
+# `apksigner verify` ومقارنة شهادة التوقيع بشهادة الـKeystore نفسه → رفع
+# `app-release.apk` كـartifact.
+#
+# الـKeystore من أسرار المستودع وحدها، ويُفكّ ترميزه في مجلد مؤقت **خارج**
+# المستودع، ويُحذف في نهاية المهمة حتى عند الفشل. لا تُطبع كلماته ولا محتواه ولا
+# تظهر قيمه في السجل: تُقرأ من البيئة فقط.
+#
+# الوضعان (workflow_dispatch فقط):
+#   - `build`: يبني APK إنتاجياً ويوقّعه بالأسرار الأربعة (المسار الافتراضي).
+#   - `generate-keystore`: ينشئ مفتاح Aani مرة واحدة بـkeytool (RSA 4096، 10000
+#     يوم، alias ثابت `aani-release`) وينتج نسخة احتياطية **مشفّرة** قابلة
+#     للاستعادة على جهاز المستخدم، ثم يُثبت أنه يستعيدها داخل التشغيل نفسه.
+#     يحتاج سراً خامساً `ANDROID_KEYSTORE_BACKUP_PASSPHRASE` (عبارة طويلة
+#     يحفظها المستخدم خارج GitHub) لتشفير النسخة الاحتياطية وحدها.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'build = APK إنتاجي موقّع | generate-keystore = مفتاح جديد + نسخة احتياطية مشفّرة'
+        type: choice
+        default: build
+        options:
+          - build
+          - generate-keystore
+
+permissions:
+  contents: read
+
+# بناء واحد في الوقت نفسه: منع بناءين متوازيين يتنازعان على المخرجات.
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  # إنشاء المفتاح مرة واحدة: keytool داخل المشغّل، وكلمات مرور عشوائية قوية
+  # تُقنَّع فور توليدها ولا تُطبع. النسخة الاحتياطية مشفّرة بعبارة من الأسرار
+  # (`ANDROID_KEYSTORE_BACKUP_PASSPHRASE`)، فالمفتاح في GitHub Secrets نسخة
+  # ثانية لا النسخة الوحيدة، والنسخة المشفّرة هي القابلة للاستعادة.
+  generate-keystore:
+    name: Generate the Aani keystore and an encrypted backup
+    if: inputs.mode == 'generate-keystore'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      # لا نستخدم GITHUB_TOKEN لكتابة Secrets: لا يملك هذه الصلاحية. لذلك
+      # تُضاف الأسرار الأربعة يدوياً من النسخة المشفّرة كما في التوثيق.
+      - name: Check the backup passphrase is a repository secret
+        env:
+          ANDROID_KEYSTORE_BACKUP_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BACKUP_PASSPHRASE:-}" ]; then
+            echo "::error::missing secret ANDROID_KEYSTORE_BACKUP_PASSPHRASE"
+            echo "add it under Settings -> Secrets and variables -> Actions (a long passphrase you keep offline), then run mode=generate-keystore again."
+            exit 1
+          fi
+          echo "OK: the backup passphrase secret is present (its value is never printed)"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # المفتاح يبقى في مجلد المشغّل المؤقت: لا داخل المستودع، ولا يُرفع كما هو.
+      - name: Create the keystore, its metadata and the encrypted backup
+        env:
+          ANDROID_KEYSTORE_BACKUP_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          WORK="${RUNNER_TEMP}/aani-keystore"
+          mkdir -p "$WORK"
+          KS="${WORK}/aani-release.keystore"
+          ALIAS="aani-release"
+          STORE_PASS="$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 40)"
+          KEY_PASS="$STORE_PASS"
+          # تُقنَّع القيم قبل أي احتمال لظهورها في السجل.
+          echo "::add-mask::${STORE_PASS}"
+          echo "::add-mask::${KEY_PASS}"
+
+          keytool -genkeypair -v \
+            -keystore "$KS" -storetype PKCS12 \
+            -alias "$ALIAS" \
+            -keyalg RSA -keysize 4096 -validity 10000 \
+            -storepass "$STORE_PASS" -keypass "$STORE_PASS" \
+            -dname "CN=Aani Social, OU=Aani, O=Aani Social, L=Baghdad, C=IQ"
+
+          list="$(keytool -list -v -keystore "$KS" -alias "$ALIAS" -storepass "$STORE_PASS")"
+          cert_sha="$(printf '%s\n' "$list" | sed -n 's/.*SHA256: //p' | head -1)"
+          valid_until="$(printf '%s\n' "$list" | sed -n 's/^Valid from: .* until: //p' | head -1)"
+          created="$(date -u +%Y-%m-%d)"
+          test -n "$cert_sha" || { echo "::error::could not read the certificate SHA-256"; exit 1; }
+          test -n "$valid_until" || { echo "::error::could not read the certificate validity"; exit 1; }
+
+          # بيانات المفتاح غير السرية مع تعليمات الاستعادة.
+          {
+            printf 'Aani Android release signing\n'
+            printf 'keystore file: aani-release.keystore\n'
+            printf 'keystore type: PKCS12\n'
+            printf 'alias: %s\n' "$ALIAS"
+            printf 'key: RSA 4096\n'
+            printf 'certificate SHA-256: %s\n' "$cert_sha"
+            printf 'created (UTC): %s\n' "$created"
+            printf 'valid until: %s\n' "$valid_until"
+            printf 'restore: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in aani-keystore-backup.tar.gz.enc -pass stdin | tar -xz\n'
+          } > "${WORK}/keystore-info.txt"
+
+          # كلمات المرور داخل النسخة المشفّرة وحدها، لا في التوثيق ولا في السجل.
+          {
+            printf 'Aani Android release signing — keep this copy outside GitHub\n'
+            printf '\n'
+            printf 'keystore file: aani-release.keystore\n'
+            printf 'alias: %s\n' "$ALIAS"
+            printf 'ANDROID_KEYSTORE_PASSWORD=%s\n' "$STORE_PASS"
+            printf 'ANDROID_KEY_PASSWORD=%s\n' "$KEY_PASS"
+            printf 'certificate SHA-256: %s\n' "$cert_sha"
+            printf 'created (UTC): %s\n' "$created"
+            printf 'valid until: %s\n' "$valid_until"
+            printf '\n'
+            printf 'GitHub secrets to add by hand (same values):\n'
+            printf '  ANDROID_KEYSTORE_BASE64     = base64 -w0 aani-release.keystore\n'
+            printf '  ANDROID_KEY_ALIAS           = %s\n' "$ALIAS"
+            printf '  ANDROID_KEYSTORE_PASSWORD   = the value above\n'
+            printf '  ANDROID_KEY_PASSWORD        = the value above\n'
+            printf '\n'
+            printf 'Never commit this file and never paste its passwords into an issue or a chat.\n'
+          } > "${WORK}/credentials.txt"
+
+          tar -czf "${WORK}/aani-keystore-backup.tar.gz" -C "$WORK" \
+            aani-release.keystore credentials.txt keystore-info.txt
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+            -in "${WORK}/aani-keystore-backup.tar.gz" \
+            -out "${RUNNER_TEMP}/aani-keystore-backup.tar.gz.enc" \
+            -pass env:ANDROID_KEYSTORE_BACKUP_PASSPHRASE
+
+          # إثبات الاستعادة: نفكّ النسخة المشفّرة الآن ونقارن البصمة نفسها.
+          RESTORE="${WORK}/restore"
+          mkdir -p "$RESTORE"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -in "${RUNNER_TEMP}/aani-keystore-backup.tar.gz.enc" \
+            -pass env:ANDROID_KEYSTORE_BACKUP_PASSPHRASE \
+            | tar -xzf - -C "$RESTORE"
+          test -s "${RESTORE}/aani-release.keystore"
+          test -s "${RESTORE}/credentials.txt"
+          restored_sha="$(keytool -list -v -keystore "${RESTORE}/aani-release.keystore" \
+            -alias "$ALIAS" -storepass "$STORE_PASS" | sed -n 's/.*SHA256: //p' | head -1)"
+          if [ "$restored_sha" != "$cert_sha" ]; then
+            echo "::error::the encrypted backup does not restore the same certificate"
+            exit 1
+          fi
+          rm -rf "$RESTORE"
+          echo "OK: the encrypted backup restores the same certificate"
+
+          {
+            echo "## Aani signing key — created in this run"
+            echo ""
+            echo "- keystore: \`aani-release.keystore\` (PKCS12, RSA 4096, 10000 days)"
+            echo "- alias: \`${ALIAS}\`"
+            echo "- certificate SHA-256: \`${cert_sha}\`"
+            echo "- created (UTC): ${created}"
+            echo "- valid until: ${valid_until}"
+            echo ""
+            echo "### Next, on the phone"
+            echo "1. Download the \`aani-keystore-backup\` artifact of this run and decrypt it with the same passphrase you stored offline."
+            echo "2. Add the four signing secrets from \`credentials.txt\` (values are inside the encrypted copy only)."
+            echo "3. Run this workflow with mode=build to get the signed app-release.apk."
+            echo ""
+            echo "No password is in this summary, in the logs or in the repository."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the encrypted backup only
+        uses: actions/upload-artifact@v4
+        with:
+          name: aani-keystore-backup
+          path: ${{ runner.temp }}/aani-keystore-backup.tar.gz.enc
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove the temporary key material
+        if: always()
+        run: |
+          set +e
+          rm -rf "${RUNNER_TEMP}/aani-keystore"
+          rm -f "${RUNNER_TEMP}/aani-keystore-backup.tar.gz.enc"
+          if [ -e "${RUNNER_TEMP}/aani-keystore" ]; then
+            echo "::error::the temporary key material could not be removed"
+            exit 1
+          fi
+          echo "OK: no plain keystore is left on the runner"
+
+  release:
+    name: Signed Android release APK
+    if: inputs.mode == 'build'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # سر ناقص = توقف واضح بأسماء المتغيرات فقط، بلا أي قيمة وبلا تفاصيل.
+      - name: Check the four signing secrets are present
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=""
+          for name in \
+            ANDROID_KEYSTORE_BASE64 \
+            ANDROID_KEY_ALIAS \
+            ANDROID_KEYSTORE_PASSWORD \
+            ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              missing="$missing $name"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::missing signing secrets:$missing"
+            echo "add them under Settings -> Secrets and variables -> Actions, then run this workflow again."
+            exit 1
+          fi
+          echo "OK: the four signing secrets are present (their values are never printed)"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@v3
+
+      # المشروع يبني بـcompileSdk/targetSdk 36 (android/variables.gradle)،
+      # وzipalign/apksigner من build-tools نفس الإصدار.
+      - name: Install Android SDK 36 and build tools 36
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+          echo "installed platforms:"; ls "$ANDROID_HOME/platforms"
+          echo "installed build tools:"; ls "$ANDROID_HOME/build-tools"
+          test -d "$ANDROID_HOME/platforms/android-36"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/zipalign"
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # القيم العامة من `.env.production` المشحون وحده؛ لا أسرار ولا قيم وهمية.
+      - name: Build the web assets
+        run: pnpm --filter @workspace/aani-social run build
+
+      # مفتاح مكافأة الإعلان جزء من أصول الإنتاج: يُقرأ بأداة Vite نفسها
+      # (loadEnv) ويُشترط `true`، ويُتحقق أنه حُشِي فعلاً في dist، فلا يُفترض
+      # وصوله بلا دليل.
+      - name: Assert VITE_AD_REWARDS_ENABLED=true reached the production assets
+        working-directory: artifacts/aani-social
+        run: |
+          set -euo pipefail
+          node --input-type=module -e "
+          import { loadEnv } from 'vite';
+          const value = loadEnv('production', '.', 'VITE_').VITE_AD_REWARDS_ENABLED;
+          console.log('VITE_AD_REWARDS_ENABLED =', value);
+          if (value !== 'true') {
+            console.error('the production build does not read VITE_AD_REWARDS_ENABLED=true');
+            process.exit(1);
+          }
+          "
+          if grep -rl 'import.meta.env.VITE_AD_REWARDS_ENABLED' dist/public >/dev/null; then
+            echo 'the flag was not inlined into the built assets'
+            exit 1
+          fi
+          echo 'OK: the APK assets are built with VITE_AD_REWARDS_ENABLED=true'
+
+      - name: Sync the web assets into the Android project
+        working-directory: artifacts/aani-social
+        run: |
+          set -euo pipefail
+          npx cap --version
+          npx cap sync android
+          WEB="android/app/src/main/assets/public"
+          test -f "$WEB/index.html"
+          test "$(find "$WEB/assets" -name '*.js' | head -1)" != ""
+          # النسخة هي بناء الإنتاج نفسه، ومفتاح المكافأة محشوّ فيها لا نصاً.
+          diff -r dist/public/assets "$WEB/assets"
+          if grep -rl 'import.meta.env.VITE_AD_REWARDS_ENABLED' "$WEB" >/dev/null; then
+            echo 'the flag was not inlined into the Android copy'
+            exit 1
+          fi
+          echo "OK: the Android project carries the built web assets with the flag inlined"
+
+      # فكّ الترميز إلى مجلد المشغّل المؤقت وحده، بصلاحية 600، وبلا أي طباعة
+      # لمحتوى الـKeystore.
+      - name: Decode the Aani keystore into the runner temp directory
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KS="${RUNNER_TEMP}/aani-release.keystore"
+          case "$KS" in
+            "$GITHUB_WORKSPACE"/*)
+              echo "::error::the keystore must stay outside the repository"
+              exit 1
+              ;;
+          esac
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS"
+          chmod 600 "$KS"
+          test -s "$KS"
+          echo "OK: the keystore is a temporary file outside the repository"
+
+      # بلا signingConfig في android/app/build.gradle: الناتج غير موقّع، فنوقّعه
+      # نحن بعد zipalign.
+      - name: Build the unsigned release APK
+        working-directory: artifacts/aani-social/android
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon
+          APK_DIR="app/build/outputs/apk/release"
+          ls -l "$APK_DIR"
+          test -f "$APK_DIR/app-release-unsigned.apk"
+          echo "OK: assembleRelease produced app-release-unsigned.apk"
+
+      - name: Align with zipalign and sign with apksigner
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          KS="${RUNNER_TEMP}/aani-release.keystore"
+          APK_DIR="${GITHUB_WORKSPACE}/artifacts/aani-social/android/app/build/outputs/apk/release"
+          UNSIGNED="${APK_DIR}/app-release-unsigned.apk"
+          ALIGNED="${RUNNER_TEMP}/app-release-aligned.apk"
+          SIGNED="${RUNNER_TEMP}/app-release.apk"
+
+          "$BT/zipalign" -p -f 4 "$UNSIGNED" "$ALIGNED"
+          "$BT/zipalign" -c -v 4 "$ALIGNED" | tail -2
+
+          # كلمات المرور تُقرأ من البيئة فقط: لا تُطبع ولا تُمرَّر على سطر السجل.
+          "$BT/apksigner" sign \
+            --ks "$KS" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$SIGNED" "$ALIGNED"
+
+          test -s "$SIGNED"
+          echo "OK: app-release.apk was produced by zipalign then apksigner sign"
+
+      - name: Verify the signature and the Aani certificate
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          KS="${RUNNER_TEMP}/aani-release.keystore"
+          SIGNED="${RUNNER_TEMP}/app-release.apk"
+
+          # 1) التحقق من التوقيع: يفشل الأمر عند توقيع تالف أو غير موقّع.
+          "$BT/apksigner" verify --verbose --print-certs "$SIGNED"
+
+          # 2) شهادة الـAPK يجب أن تكون شهادة الـKeystore نفسه.
+          apk_sha="$("$BT/apksigner" verify --print-certs "$SIGNED" \
+            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
+          ks_sha="$(keytool -list -v -keystore "$KS" -alias "$ANDROID_KEY_ALIAS" \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" 2>/dev/null \
+            | sed -n 's/.*SHA256: //p' | head -1)"
+          apk_norm="$(printf '%s' "$apk_sha" | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          ks_norm="$(printf '%s' "$ks_sha" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')"
+          test -n "$apk_norm" || { echo "::error::could not read the APK certificate"; exit 1; }
+          test -n "$ks_norm" || { echo "::error::could not read the keystore certificate"; exit 1; }
+          echo "APK certificate SHA-256:      ${apk_norm}"
+          echo "Keystore certificate SHA-256: ${ks_norm}"
+          if [ "$apk_norm" != "$ks_norm" ]; then
+            echo "::error::the APK is not signed with the Aani keystore certificate"
+            exit 1
+          fi
+
+          # 3) نسخة إنتاجية لا تجريبية: الحزمة المتوقعة وبلا debuggable.
+          badging="$("$BT/aapt2" dump badging "$SIGNED")"
+          printf '%s\n' "$badging" | grep -q "^package: name='com.aani.social'" \
+            || { echo "::error::unexpected package name in the APK"; exit 1; }
+          if printf '%s\n' "$badging" | grep -q "application-debuggable"; then
+            echo "::error::the APK is debuggable, so it is not a production release"
+            exit 1
+          fi
+          echo "OK: signed by the Aani certificate, package com.aani.social, no debuggable flag"
+
+      - name: Upload app-release.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-apk
+          path: ${{ runner.temp }}/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      # التنظيف حتى عند فشل أي خطوة سابقة، ويشمل التحقق من أن الـKeystore
+      # لم يدخل المستودع.
+      - name: Remove the temporary keystore
+        if: always()
+        run: |
+          set +e
+          rm -f "${RUNNER_TEMP}/aani-release.keystore" "${RUNNER_TEMP}/app-release-aligned.apk"
+          if [ -e "${RUNNER_TEMP}/aani-release.keystore" ]; then
+            echo "::error::the temporary keystore could not be removed"
+            exit 1
+          fi
+          if git status --porcelain --untracked-files=all | grep -Eiq '\.(jks|keystore)$'; then
+            echo "::error::a keystore file was written inside the repository"
+            exit 1
+          fi
+          echo "OK: no keystore copy is left behind"
