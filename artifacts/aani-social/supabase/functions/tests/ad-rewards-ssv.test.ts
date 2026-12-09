@@ -27,6 +27,7 @@ import {
   type AdRewardDecision,
 } from "../_shared/adRewards.ts";
 import {
+  AD_REWARD_SESSION_LISTENER_AT_IMPORT,
   AD_REWARD_SESSION_UNAUTHORIZED,
   createAdRewardSessionHandler,
   createAdRewardSessionServeHandler,
@@ -1042,8 +1043,9 @@ Deno.test("serveAdRewardSession يسجّل مستمعاً واحداً بالم�
 });
 
 Deno.test("استيراد الوحدة في الاختبار لا يسجّل مستمعاً ولا يحجز منفذاً", async () => {
-  // الوحدة مستوردة أعلى الملف: لو سجّل الاستيراد مستمعاً لتغيّرت هذه القيمة.
-  assertEquals(isAdRewardSessionListenerStarted(), false);
+  // الحالة مقروءة لحظة تحميل الوحدة (قبل أي serveAdRewardSession)، فلا تتأثر
+  // باستدعاءات الاختبارات السابقة: لو سجّل الاستيراد مستمعاً لكانت true.
+  assertEquals(AD_REWARD_SESSION_LISTENER_AT_IMPORT, false);
   // والاختبارات تعمل بـ--allow-read وحدها: أي Deno.serve حقيقي عند الاستيراد
   // كان سيرمي PermissionDenied قبل الوصول إلى هنا.
   const net = await Deno.permissions.query({ name: "net" });

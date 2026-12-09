@@ -183,6 +183,14 @@ export function createAdRewardSessionServeHandler(deps: Deps) {
 /** هل سُجّل مستمع HTTP فعلاً؟ (يثبت أن الاستيراد وحده لا يسجّل). */
 let adRewardSessionListenerStarted = false;
 
+/**
+ * حالة الاستيراد نفسها: تُقرأ لحظة تحميل الوحدة وقبل أي `serveAdRewardSession`،
+ * فلا تتأثر باستدعاءات لاحقة في الاختبارات. `false` تعني أن الاستيراد وحده
+ * لم يسجّل مستمعاً.
+ */
+export const AD_REWARD_SESSION_LISTENER_AT_IMPORT =
+  adRewardSessionListenerStarted;
+
 export function isAdRewardSessionListenerStarted(): boolean {
   return adRewardSessionListenerStarted;
 }
