@@ -14,17 +14,18 @@ name: Android Release
 # تظهر قيمه في السجل: تُقرأ من البيئة فقط.
 #
 # الوضعان (workflow_dispatch فقط):
-#   - `build`: يبني APK إنتاجياً ويوقّعه بالأسرار الأربعة (المسار الافتراضي).
+#   - `build`: ينزّل النسخة المشفّرة من release asset ويفكّها داخل المشغّل،
+#     ويقارن بصمة شهادة SHA-256 بالسر `ANDROID_KEYSTORE_CERT_SHA256` قبل أي
+#     بناء، ثم يبني APK إنتاجياً ويوقّعه (المسار الافتراضي).
 #   - `generate-keystore`: ينشئ مفتاح Aani مرة واحدة بـkeytool (RSA 4096، 10000
-#     يوم، alias ثابت `aani-release`) وينتج نسخة احتياطية **مشفّرة** قابلة
-#     للاستعادة على جهاز المستخدم، ثم يُثبت أنه يستعيدها داخل التشغيل نفسه.
-#     يحتاج سراً خامساً `ANDROID_KEYSTORE_BACKUP_PASSPHRASE` (عبارة طويلة
-#     يحفظها المستخدم خارج GitHub) لتشفير النسخة الاحتياطية وحدها.
-#     ولا يعمل إلا بـ`confirm_new_key=true`، ويرفض العمل إن كان مفتاح توقيع
-#     محفوظاً في `ANDROID_KEYSTORE_BASE64`، فلا يُنشأ مفتاح ثانٍ بالخطأ.
+#     يوم، alias ثابت `aani-release`) وينشر نسخة احتياطية **مشفّرة** كـrelease
+#     asset دائم نسبياً، ويثبت داخل التشغيل نفسه أنه يستعيدها وتطابق بصمتها.
+#     يحتاج سراً `ANDROID_KEYSTORE_BACKUP_PASSPHRASE` (عبارة طويلة خارج
+#     GitHub) للتشفير والفكّ فقط، ولا يعمل إلا بـ`confirm_new_key=true`،
+#     ويرفض العمل إن كانت نسخة احتياطية منشورة، فلا يُنشأ مفتاح ثانٍ بالخطأ.
 #
 # تنبيه: المستودع عام، فملف النسخة الاحتياطية المشفّر يستطيع أي شخص ينزّله من
-# صفحة التشغيل؛ حمايته عبارة التشفير وحدها، وهي تُحفظ خارج GitHub.
+# صفحة Releases؛ حمايته عبارة التشفير وحدها، وهي تُحفظ خارج GitHub.
 on:
   workflow_dispatch:
     inputs:
@@ -50,29 +51,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # إنشاء المفتاح مرة واحدة: keytool داخل المشغّل، وكلمات مرور عشوائية قوية
-  # تُقنَّع فور توليدها ولا تُطبع. النسخة الاحتياطية مشفّرة بعبارة من الأسرار
-  # (`ANDROID_KEYSTORE_BACKUP_PASSPHRASE`)، فالمفتاح في GitHub Secrets نسخة
-  # ثانية لا النسخة الوحيدة، والنسخة المشفّرة هي القابلة للاستعادة.
+  # إنشاء المفتاح مرة واحدة: keytool داخل المشغّل بكلمتَي المرور اللتين يختارهما
+  # المستخدم ويضعهما كأسرار، والنسخة الاحتياطية تُشفّر بعبارة من الأسرار وتُنشر
+  # كـrelease asset دائم نسبياً (الخيار المعتمد أ). لا تُطبع كلمة مرور ولا base64،
+  # ولا يُقرأ أي سر من النسخة على الهاتف: الـworkflow يفكّها ويقارن بصمتها.
   generate-keystore:
     name: Generate the Aani keystore and an encrypted backup
     if: inputs.mode == 'generate-keystore'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
+    # الـrelease asset يُنشأ ويُرفع بـGITHUB_TOKEN (صلاحية المستودع وحده)، لا
+    # بـPAT ولا بأي توكن خارجي.
+    permissions:
+      contents: write
+
+    env:
+      KEYSTORE_RELEASE_TAG: keystore-backup
+      KEYSTORE_ASSET_NAME: aani-keystore-backup.tar.gz.enc
+
     steps:
-      # لا نستخدم GITHUB_TOKEN لكتابة Secrets: لا يملك هذه الصلاحية. لذلك
-      # تُضاف الأسرار الأربعة يدوياً من النسخة المشفّرة كما في التوثيق.
+      # لا نستخدم GITHUB_TOKEN لكتابة Secrets: لا يملك هذه الصلاحية. لذلك تُضاف
+      # الأسرار يدوياً، وكلمتا المرور تُضافان **قبل** التشغيل، فلا يُقرأ أي سر من
+      # النسخة الاحتياطية على الهاتف.
       # حارسان قبل أي مفتاح جديد، حتى لا يُنشأ مفتاح ثانٍ بالخطأ:
       #   1) تأكيد صريح `confirm_new_key=true`.
-      #   2) لا يوجد مفتاح محفوظ: وجود `ANDROID_KEYSTORE_BASE64` يمنع الإنشاء،
-      #      لأن المفتاح الجديد شهادة مختلفة تُبطل استمرارية توقيع
-      #      `com.aani.social`، ولا يُستبدل أي سر توقيع تلقائياً.
-      - name: Refuse a second key unless it is confirmed and none exists
+      #   2) لا نسخة احتياطية قائمة: وجود الـrelease asset يعني مفتاحاً معتمداً
+      #      (المفتاح الجديد شهادة مختلفة تُبطل استمرارية `com.aani.social`)،
+      #      ولا يُستبدل أي سر توقيع تلقائياً.
+      - name: Refuse a second key unless it is confirmed and no backup exists
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_BACKUP_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CONFIRM_NEW_KEY: ${{ inputs.confirm_new_key }}
+          ANDROID_KEYSTORE_BACKUP_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           if [ "$CONFIRM_NEW_KEY" != "true" ]; then
@@ -80,18 +93,28 @@ jobs:
             echo "this mode creates a new signing certificate: set confirm_new_key=true in the Run workflow dialog only if that is what you intend."
             exit 1
           fi
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            echo "::error::a signing key is already stored in ANDROID_KEYSTORE_BASE64"
+          if gh release view "$KEYSTORE_RELEASE_TAG" --json assets \
+            --jq '.assets[].name' 2>/dev/null | grep -qx "$KEYSTORE_ASSET_NAME"; then
+            echo "::error::an encrypted keystore backup already exists: ${KEYSTORE_RELEASE_TAG}/${KEYSTORE_ASSET_NAME}"
             echo "a new key would be a different certificate and would break signing continuity for com.aani.social."
-            echo "restore the existing key instead; this workflow never replaces a stored signing key by itself."
+            echo "restore or re-upload the existing backup instead; this workflow never creates a second key by itself."
             exit 1
           fi
-          if [ -z "${ANDROID_KEYSTORE_BACKUP_PASSPHRASE:-}" ]; then
-            echo "::error::missing secret ANDROID_KEYSTORE_BACKUP_PASSPHRASE"
-            echo "add it under Settings -> Secrets and variables -> Actions (a long passphrase you keep offline), then run mode=generate-keystore again."
+          missing=""
+          for name in \
+            ANDROID_KEYSTORE_BACKUP_PASSPHRASE \
+            ANDROID_KEYSTORE_PASSWORD \
+            ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              missing="$missing $name"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::missing secrets:$missing"
+            echo "add them under Settings -> Secrets and variables -> Actions first: a long backup passphrase you keep offline, and the two keystore passwords you choose (24 characters or more)."
             exit 1
           fi
-          echo "OK: confirmed, no stored signing key yet, backup passphrase present (values are never printed)"
+          echo "OK: confirmed, no stored backup yet, the passphrase and the two chosen passwords are present (values are never printed)"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -103,6 +126,8 @@ jobs:
       - name: Create the keystore, its metadata and the encrypted backup
         env:
           ANDROID_KEYSTORE_BACKUP_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
@@ -110,8 +135,12 @@ jobs:
           mkdir -p "$WORK"
           KS="${WORK}/aani-release.keystore"
           ALIAS="aani-release"
-          STORE_PASS="$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 40)"
-          KEY_PASS="$STORE_PASS"
+          # الكلمتان يختارهما المستخدم ويضعهما كأسرار قبل التشغيل، فلا يحتاج
+          # أحد لقراءة سر من النسخة الاحتياطية على الهاتف.
+          STORE_PASS="${ANDROID_KEYSTORE_PASSWORD:?missing secret ANDROID_KEYSTORE_PASSWORD}"
+          KEY_PASS="${ANDROID_KEY_PASSWORD:?missing secret ANDROID_KEY_PASSWORD}"
+          test "${#STORE_PASS}" -ge 24 || { echo "::error::ANDROID_KEYSTORE_PASSWORD is shorter than 24 characters"; exit 1; }
+          test "${#KEY_PASS}" -ge 24 || { echo "::error::ANDROID_KEY_PASSWORD is shorter than 24 characters"; exit 1; }
           # تُقنَّع القيم قبل أي احتمال لظهورها في السجل.
           echo "::add-mask::${STORE_PASS}"
           echo "::add-mask::${KEY_PASS}"
@@ -205,25 +234,37 @@ jobs:
             echo "- created (UTC): ${created}"
             echo "- valid until: ${valid_until}"
             echo ""
-            echo "### Keep the backup"
-            echo "- Download \`aani-keystore-backup\` and keep it outside GitHub. This repository is public, so anyone who can open the run page can download that encrypted file; the passphrase is its only protection and must never be shared."
-            echo "- The artifact expires after 14 days: the copy you keep is the independent backup."
+            echo "### Where the backup lives"
+            echo "- The encrypted file is published on the \`${KEYSTORE_RELEASE_TAG}\` release as \`${KEYSTORE_ASSET_NAME}\`: public but encrypted with AES-256-CBC/PBKDF2, and its passphrase is its only protection. Never share the passphrase, and never attach the unencrypted keystore to anything."
+            echo "- Keep your own copy outside GitHub as well (encrypted disk or a protected file manager). The build refuses to run unless this asset restores the certificate below."
             echo ""
-            echo "### Next"
-            echo "1. Decrypt the backup and open \`credentials.txt\`."
-            echo "2. Copy each of the four values exactly as it appears on its line (ANDROID_KEYSTORE_BASE64 is already one line, no command needed) into Settings -> Secrets and variables -> Actions."
-            echo "3. Run this workflow with mode=build to get the signed app-release.apk."
+            echo "### Next (to publish a signed APK)"
+            echo "1. Add these secrets under Settings -> Secrets and variables -> Actions: \`ANDROID_KEY_ALIAS\` = \`${ALIAS}\`, \`ANDROID_KEYSTORE_PASSWORD\` and \`ANDROID_KEY_PASSWORD\` (both inside \`credentials.txt\` in the encrypted backup), \`ANDROID_KEYSTORE_CERT_SHA256\` = \`${cert_sha}\`, and \`ANDROID_KEYSTORE_BACKUP_PASSPHRASE\` (already set before this run)."
+            echo "2. Run this workflow with mode=build: it downloads and decrypts the backup itself, compares this SHA-256 before any build, then signs the APK."
+            echo "3. No Terminal is needed: upload, replace and download happen from the GitHub app or Safari on the phone."
             echo ""
-            echo "No password and no base64 value is in this summary, in the logs or in the repository."
+            echo "No password and no base64 value is in this summary, in the logs or in the repository: the fingerprint above is public."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload the encrypted backup only
-        uses: actions/upload-artifact@v4
-        with:
-          name: aani-keystore-backup
-          path: ${{ runner.temp }}/aani-keystore-backup.tar.gz.enc
-          if-no-files-found: error
-          retention-days: 14
+      # النسخة الدائمة: تُرفع النسخة المشفّرة وحدها كـrelease asset، فلا يُرفع
+      # المفتاح بلا تشفير ولا يُرفع أي ملف فيه كلمات المرور إلا داخل التشفير.
+      # (يمكن للمستخدم رفع/استبدال الملف نفسه من الهاتف عبر واجهة GitHub أيضاً.)
+      - name: Publish the encrypted backup as a release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BUNDLE="${RUNNER_TEMP}/aani-keystore-backup.tar.gz.enc"
+          test -s "$BUNDLE" || { echo "::error::the encrypted backup is missing"; exit 1; }
+          if gh release view "$KEYSTORE_RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$KEYSTORE_RELEASE_TAG" "$BUNDLE" --clobber
+          else
+            gh release create "$KEYSTORE_RELEASE_TAG" \
+              --title "Aani Android signing: encrypted keystore backup" \
+              --notes "Encrypted backup of the Aani Android release signing keystore (AES-256-CBC, PBKDF2). The file is public: its passphrase is the only protection and it must never be shared. Restore and renewal steps: artifacts/aani-social/docs/ANDROID_RELEASE_SIGNING_AR.md" \
+              "$BUNDLE"
+          fi
+          echo "OK: the encrypted backup is published on the ${KEYSTORE_RELEASE_TAG} release as ${KEYSTORE_ASSET_NAME}"
 
       - name: Remove the temporary key material
         if: always()
@@ -243,14 +284,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
+    env:
+      # النسخة المشفّرة الدائمة: release asset ثابت الاسم والوسم، يرفعه المستخدم
+      # من الهاتف، ويقرأه الـworkflow هنا بدل نسخ base64 بيده.
+      KEYSTORE_RELEASE_TAG: keystore-backup
+      KEYSTORE_ASSET_NAME: aani-keystore-backup.tar.gz.enc
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       # سر ناقص = توقف واضح بأسماء المتغيرات فقط، بلا أي قيمة وبلا تفاصيل.
-      - name: Check the four signing secrets are present
+      # المفتاح لم يبقَ في سر base64: مصدره النسخة المشفّرة في release asset،
+      # والبصمة المتوقعة سر مستقل يُثبت أنها المفتاح المعتمد لا مفتاح آخر.
+      - name: Check the five signing secrets are present
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_BACKUP_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
+          ANDROID_KEYSTORE_CERT_SHA256: ${{ secrets.ANDROID_KEYSTORE_CERT_SHA256 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -258,7 +308,8 @@ jobs:
           set -euo pipefail
           missing=""
           for name in \
-            ANDROID_KEYSTORE_BASE64 \
+            ANDROID_KEYSTORE_BACKUP_PASSPHRASE \
+            ANDROID_KEYSTORE_CERT_SHA256 \
             ANDROID_KEY_ALIAS \
             ANDROID_KEYSTORE_PASSWORD \
             ANDROID_KEY_PASSWORD; do
@@ -269,9 +320,10 @@ jobs:
           if [ -n "$missing" ]; then
             echo "::error::missing signing secrets:$missing"
             echo "add them under Settings -> Secrets and variables -> Actions, then run this workflow again."
+            echo "ANDROID_KEYSTORE_BACKUP_PASSPHRASE and ANDROID_KEYSTORE_CERT_SHA256 come from the generate-keystore run (the fingerprint is also in its run summary)."
             exit 1
           fi
-          echo "OK: the four signing secrets are present (their values are never printed)"
+          echo "OK: the five signing secrets are present (their values are never printed)"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -352,25 +404,58 @@ jobs:
           fi
           echo "OK: the Android project carries the built web assets with the flag inlined"
 
-      # فكّ الترميز إلى مجلد المشغّل المؤقت وحده، بصلاحية 600، وبلا أي طباعة
-      # لمحتوى الـKeystore.
-      - name: Decode the Aani keystore into the runner temp directory
+      # النسخة المشفّرة تُنزّل من release asset إلى مجلد المشغّل المؤقت (خارج
+      # المستودع) وتُفكّ هناك بالعبارة من الأسرار. لا يُطبع المفتاح ولا العبارة،
+      # وبصمة الشهادة وحدها (قيمة عامة) تُطبع للمقارنة.
+      - name: Download and decrypt the encrypted keystore backup
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANDROID_KEYSTORE_BACKUP_PASSPHRASE: ${{ secrets.ANDROID_KEYSTORE_BACKUP_PASSPHRASE }}
+          ANDROID_KEYSTORE_CERT_SHA256: ${{ secrets.ANDROID_KEYSTORE_CERT_SHA256 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
-          KS="${RUNNER_TEMP}/aani-release.keystore"
-          case "$KS" in
+          WORK="${RUNNER_TEMP}/aani-keystore"
+          mkdir -p "$WORK"
+          case "$WORK" in
             "$GITHUB_WORKSPACE"/*)
               echo "::error::the keystore must stay outside the repository"
               exit 1
               ;;
           esac
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS"
+          BUNDLE="${WORK}/${KEYSTORE_ASSET_NAME}"
+
+          if ! gh release download "$KEYSTORE_RELEASE_TAG" \
+            --pattern "$KEYSTORE_ASSET_NAME" --dir "$WORK" --clobber; then
+            echo "::error::could not download the encrypted keystore backup"
+            echo "upload ${KEYSTORE_ASSET_NAME} to the ${KEYSTORE_RELEASE_TAG} release first (steps are in docs/ANDROID_RELEASE_SIGNING_AR.md)."
+            exit 1
+          fi
+          test -s "$BUNDLE" || { echo "::error::the downloaded backup is empty"; exit 1; }
+
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -in "$BUNDLE" -pass env:ANDROID_KEYSTORE_BACKUP_PASSPHRASE \
+            | tar -xzf - -C "$WORK"
+          KS="${WORK}/aani-release.keystore"
+          test -s "$KS" || { echo "::error::the backup did not restore a keystore"; exit 1; }
           chmod 600 "$KS"
-          test -s "$KS"
-          echo "OK: the keystore is a temporary file outside the repository"
+
+          # المفتاح المستعاد يجب أن يكون الشهادة المعتمدة نفسها: البصمة من السر
+          # المستقل، فلا تُقبل نسخة أخرى ولا نسخة تالفة.
+          ks_sha="$(keytool -list -v -keystore "$KS" -alias "$ANDROID_KEY_ALIAS" \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" 2>/dev/null \
+            | sed -n 's/.*SHA256: //p' | head -1)"
+          actual="$(printf '%s' "$ks_sha" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')"
+          expected="$(printf '%s' "$ANDROID_KEYSTORE_CERT_SHA256" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')"
+          test -n "$actual" || { echo "::error::could not read the restored certificate"; exit 1; }
+          echo "restored certificate SHA-256: ${actual}"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::the restored keystore is not the adopted Aani certificate"
+            exit 1
+          fi
+          echo "OK: the backup restored the adopted certificate and the keystore is a temporary file outside the repository"
 
       # بلا signingConfig في android/app/build.gradle: الناتج غير موقّع، فنوقّعه
       # نحن بعد zipalign.
@@ -393,7 +478,7 @@ jobs:
         run: |
           set -euo pipefail
           BT="$ANDROID_HOME/build-tools/36.0.0"
-          KS="${RUNNER_TEMP}/aani-release.keystore"
+          KS="${RUNNER_TEMP}/aani-keystore/aani-release.keystore"
           APK_DIR="${GITHUB_WORKSPACE}/artifacts/aani-social/android/app/build/outputs/apk/release"
           UNSIGNED="${APK_DIR}/app-release-unsigned.apk"
           ALIGNED="${RUNNER_TEMP}/app-release-aligned.apk"
@@ -423,7 +508,7 @@ jobs:
         run: |
           set -euo pipefail
           BT="$ANDROID_HOME/build-tools/36.0.0"
-          KS="${RUNNER_TEMP}/aani-release.keystore"
+          KS="${RUNNER_TEMP}/aani-keystore/aani-release.keystore"
           SIGNED="${RUNNER_TEMP}/app-release.apk"
 
           # 1) التحقق من التوقيع: يفشل الأمر عند توقيع تالف أو غير موقّع.
@@ -464,14 +549,15 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # التنظيف حتى عند فشل أي خطوة سابقة، ويشمل التحقق من أن الـKeystore
-      # لم يدخل المستودع.
+      # التنظيف حتى عند فشل أي خطوة سابقة: مجلد المفتاح المؤقت كله، ويشمل
+      # التحقق من أن الـKeystore لم يدخل المستودع.
       - name: Remove the temporary keystore
         if: always()
         run: |
           set +e
-          rm -f "${RUNNER_TEMP}/aani-release.keystore" "${RUNNER_TEMP}/app-release-aligned.apk"
-          if [ -e "${RUNNER_TEMP}/aani-release.keystore" ]; then
+          rm -rf "${RUNNER_TEMP}/aani-keystore"
+          rm -f "${RUNNER_TEMP}/app-release-aligned.apk"
+          if [ -e "${RUNNER_TEMP}/aani-keystore" ]; then
             echo "::error::the temporary keystore could not be removed"
             exit 1
           fi
