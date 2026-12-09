@@ -212,6 +212,13 @@ async function handleSsvRequest(
     return jsonResponse({ ok: false, code: "method_not_allowed" }, 405);
   }
 
+  // إلغاء الطلب (السقف الشامل) يُنهى المسار فوراً عند أي نقطة: العمل الذي
+  // لا يقبل الإلغاء (Web Crypto/HMAC) قد ينتهي متأخراً، فلا يجوز أن يتابع
+  // إلى مرحلة تالية — وخصوصاً إلى منح المكافأة.
+  const aborted = (): Response =>
+    jsonResponse({ ok: false, code: "deadline_exceeded" }, 500);
+  if (signal.aborted) return aborted();
+
   // المفتاح الخادمي قبل أي تحقق: 200 ليتوقف الإرسال المتكرر بلا منح.
   if (!readAdRewardServerEnabled(deps.env)) {
     return jsonResponse({ ok: false, code: "server_disabled" }, 200);
@@ -232,7 +239,9 @@ async function handleSsvRequest(
   }
 
   const now = (deps.now ?? Date.now)();
+  if (signal.aborted) return aborted();
   let keysJson = await readKeys(deps, now, false, signal);
+  if (signal.aborted) return aborted();
   if (!keysJson) {
     // تعذر خادم المفاتيح: خطأ مؤقت، فلا منح ولا رفض نهائي.
     return jsonResponse({ ok: false, code: "keys_unavailable" }, 500);
@@ -252,6 +261,7 @@ async function handleSsvRequest(
     }
   }
 
+  if (signal.aborted) return aborted();
   // التحقق من التوقيع تحت مهلة مستقلة: تعليق Web Crypto لا يمنح شيئاً.
   const verifySignature = deps.verifySignature ?? verifyAdRewardSignature;
   const signature = await runWithAdRewardTimeout({
@@ -275,6 +285,8 @@ async function handleSsvRequest(
   if (!signature.value) {
     return jsonResponse({ ok: false, code: "signature_invalid" }, 200);
   }
+  // اكتمال Web Crypto بعد إلغاء الطلب لا يُتابع إلى تقييم أو منح.
+  if (signal.aborted) return aborted();
 
   // بعد توقيع صحيح: إشعار بلا user_id أو بلا custom_data ليس مكافأة حقيقية
   // (مثل طلب تحقق من لوحة AdMob) → 200 سريع بلا منح وبلا نداء RPC.
@@ -306,10 +318,17 @@ async function handleSsvRequest(
     return jsonResponse({ ok: false, code: decision.code }, 200);
   }
 
+  // فحص صريح قبل أي انتقال إلى مرحلة المنح: اكتمال HMAC بعد إلغاء الطلب
+  // لا يُتابع إلى RPC ولا يُنشئ مستودع منح.
+  if (signal.aborted) return aborted();
+
   const repository = deps.repository ?? createGrantRepository(deps, signal);
   if (!repository) {
     return jsonResponse({ ok: false, code: "grant_unavailable" }, 503);
   }
+
+  // الفحص الأخير قبل النداء نفسه: لا منح بعد إلغاء الطلب بأي حال.
+  if (signal.aborted) return aborted();
 
   try {
     const result = await repository.grant({

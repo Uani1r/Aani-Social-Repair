@@ -100,9 +100,10 @@ export type AdRewardTimeoutOutcome<T> =
  * لا رفض غير معالَج يخرج من هنا (المحاولة تُحوِّل خطأها إلى نتيجة).
  *
  * `parent` (اختياري): إشارة إلغاء أعلى (مهلة الطلب الشاملة). عند إلغائها
- * يُلغى هذا العمل أيضاً حيث يدعم الإلغاء (fetch)، فلا يبقى عمل جارٍ بلا فائدة.
- * إن كان العمل لا يدعم الإلغاء (Web Crypto) فالسقف الأب يمنع الانتظار على أي
- * حال، ولا يُعتبر انتهاؤه دليلاً على نجاح أو فشل المنح.
+ * تُحسم النتيجة `timeout` **فوراً** (لا انتظار للمهلة الداخلية)، ويُلغى العمل
+ * حيث يدعم الإلغاء (fetch). العمل الذي لا يدعم الإلغاء (Web Crypto) قد يستمر
+ * بعد الإلغاء، لذلك لا يُعتبر انتهاؤه دليلاً على أي منح، وعلى المستدعي فحص
+ * `signal.aborted` قبل الانتقال إلى مرحلة تالية.
  */
 export async function runWithAdRewardTimeout<T>(input: {
   timeoutMs: number;
@@ -110,18 +111,28 @@ export async function runWithAdRewardTimeout<T>(input: {
   parent?: AbortSignal;
 }): Promise<AdRewardTimeoutOutcome<T>> {
   const controller = new AbortController();
-  const onParentAbort = () => controller.abort();
+  let settle: ((outcome: AdRewardTimeoutOutcome<T>) => void) | undefined;
+  const deadline = new Promise<AdRewardTimeoutOutcome<T>>((resolve) => {
+    settle = resolve;
+  });
+  const onParentAbort = () => {
+    // إلغاء الأب يُنهي الانتظار فوراً، ولو كان العمل الداخلي لا يقبل الإلغاء.
+    controller.abort();
+    settle?.({ ok: false, code: "timeout" });
+  };
   if (input.parent) {
-    if (input.parent.aborted) controller.abort();
-    else input.parent.addEventListener("abort", onParentAbort, { once: true });
+    if (input.parent.aborted) onParentAbort();
+    else {
+      input.parent.addEventListener("abort", onParentAbort, { once: true });
+    }
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<AdRewardTimeoutOutcome<T>>((resolve) => {
+  if (!controller.signal.aborted) {
     timer = setTimeout(() => {
       controller.abort();
-      resolve({ ok: false, code: "timeout" });
+      settle?.({ ok: false, code: "timeout" });
     }, input.timeoutMs);
-  });
+  }
   const attempt = (async (): Promise<AdRewardTimeoutOutcome<T>> => {
     try {
       return { ok: true, value: await input.run(controller.signal) };

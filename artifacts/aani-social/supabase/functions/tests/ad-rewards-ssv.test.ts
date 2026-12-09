@@ -24,6 +24,7 @@ import {
   signAdRewardCustomData,
   verifyAdRewardCustomData,
   verifyAdRewardSignature,
+  type AdRewardDecision,
 } from "../_shared/adRewards.ts";
 import { createAdRewardSessionHandler } from "../ad-reward-session/index.ts";
 import {
@@ -804,6 +805,77 @@ Deno.test("إعادة إرسال المعاملة بنفس المعرّف: dupli
   assertEquals(body.duplicate, true);
   assertEquals(body.granted, false);
   assertEquals(calls.length, 1);
+});
+
+Deno.test("إلغاء الطلب قبل انتهاء مهلة التحقق: اكتمال التحقق بعده لا يمنح", async () => {
+  let releaseVerify!: (valid: boolean) => void;
+  const pendingVerify = new Promise<boolean>((resolve) => {
+    releaseVerify = resolve;
+  });
+  let verifyCalls = 0;
+  const { repository, calls } = recorder();
+  const started = Date.now();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions(),
+    deadlineMs: 40, // إلغاء الطلب (السقف الشامل) أولاً
+    signatureTimeoutMs: 60_000, // المهلة الداخلية أطول بكثير
+    verifySignature: () => {
+      verifyCalls += 1;
+      return pendingVerify;
+    },
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 500);
+  assertEquals((await response.json()).code, "deadline_exceeded");
+  assertEquals(verifyCalls, 1);
+  assertEquals(calls.length, 0, "لا منح قبل اكتمال التحقق");
+  assert(Date.now() - started < 1000, "الإلغاء لا ينتظر المهلة الداخلية");
+
+  // الآن يكتمل التحقق بنجاح بعد إلغاء الطلب: لا انتقال إلى المنح.
+  releaseVerify(true);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assertEquals(calls.length, 0, "اكتمال WebCrypto بعد الإلغاء لا يمنح");
+});
+
+Deno.test("إلغاء الطلب أثناء تقييم HMAC: اكتماله بعده لا يمنح", async () => {
+  let releaseEvaluate!: (decision: AdRewardDecision) => void;
+  const pendingEvaluate = new Promise<AdRewardDecision>((resolve) => {
+    releaseEvaluate = resolve;
+  });
+  let evaluateCalls = 0;
+  const { repository, calls } = recorder();
+  const started = Date.now();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions(),
+    deadlineMs: 40, // إلغاء الطلب أولاً
+    verifyTimeoutMs: 60_000, // مهلة التقييم الداخلية أطول بكثير
+    evaluate: () => {
+      evaluateCalls += 1;
+      return pendingEvaluate;
+    },
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 500);
+  assertEquals((await response.json()).code, "deadline_exceeded");
+  assertEquals(evaluateCalls, 1);
+  assertEquals(calls.length, 0);
+  assert(Date.now() - started < 1000);
+
+  // تقييم HMAC يكتمل بعد الإلغاء: لا انتقال إلى المنح.
+  releaseEvaluate({
+    ok: true,
+    userId: USER_ID,
+    sessionId: SESSION_ID,
+    transactionId: "tx-after-abort",
+    platform: "android",
+    adUnitId: ANDROID_UNIT,
+    rewardAmount: 5,
+    rewardItem: AD_REWARD_ITEM,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assertEquals(calls.length, 0, "اكتمال HMAC بعد الإلغاء لا يمنح");
 });
 
 
