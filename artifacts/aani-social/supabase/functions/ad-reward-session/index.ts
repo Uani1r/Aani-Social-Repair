@@ -1,5 +1,8 @@
 // إنشاء جلسة إعلان مكافأة موقّعة — بجلسة المستخدم فقط.
 //
+// - نقطة Deno: `Deno.serve` في آخر الملف (كان غائباً فلا مستمع HTTP إطلاقاً،
+//   فينتظر الطلب حتى مهلة Supabase ثم يفشل). Edge Runtime يحمّله كوحدة رئيسية
+//   فيكون `import.meta.main` صحيحاً، ولا يُسجَّل المستمع عند الاستيراد للاختبار.
 // - مفتاح إيقاف خادمي مستقل: بلا `AD_REWARD_SERVER_ENABLED=true` لا جلسة.
 // - الهوية من رمز الجلسة الموثّق (`/auth/v1/user`)، ولا user_id من الجسم.
 // - المنصة من ترويسة الطلب (User-Agent) لا من جسم يرسله العميل، ووحدات
@@ -162,4 +165,36 @@ export function createAdRewardSessionHandler(
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
     }
   };
+}
+
+/**
+ * المعالج الذي يسجّله مستمع HTTP — نفس `createAdRewardSessionHandler` تماماً.
+ * وُجد كدالة مستقلة ليُتحقق من ربط المستمع بالمعالج نفسه بلا تشغيل منفذ.
+ */
+export function createAdRewardSessionServeHandler(deps: Deps) {
+  return createAdRewardSessionHandler(deps);
+}
+
+/**
+ * تسجيل مستمع HTTP لهذه الدالة (بلا JWT من المنصة: التوثيق داخل المعالج).
+ *
+ * سبب جذري كان يعطّل الدالة: لم يكن هنا `Deno.serve` إطلاقاً، فلا مستمع،
+ * فينتظر الطلب في العامل حتى مهلة Supabase ثم يفشل. Edge Runtime يحمّل هذا
+ * الملف كوحدة Deno الرئيسية (`load_main_es_module` في deno_core)، فـ
+ * `import.meta.main` صحيح هناك ويُسجَّل المستمع. وعند استيراد الملف في
+ * الاختبارات يكون خطأً، فلا يُشغَّل مستمع ولا يُحجز منفذ.
+ *
+ * لا سلوك جلسة يتغيّر هنا: نفس المعالج ونفس عقود الطلب والاستجابة والصلاحيات
+ * (المفتاح الخادمي، الهوية من الرمز، المنصة من الترويسة، الوحدة والقيمة
+ * والعنصر من الخادم، والتوقيع بـHMAC).
+ */
+export function serveAdRewardSession(deps: Deps): void {
+  Deno.serve(createAdRewardSessionServeHandler(deps));
+}
+
+if (import.meta.main) {
+  serveAdRewardSession({
+    fetchImpl: fetch,
+    env: (name: string) => Deno.env.get(name),
+  });
 }
