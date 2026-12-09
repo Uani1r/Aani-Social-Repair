@@ -654,6 +654,158 @@ Deno.test("إشعار صحيح وموقّع: منح واحد بقيمة 5 وحر
   assertEquals(calls[0].transactionId, "18fa792de1bca816048293fc71035638");
 });
 
+// ---------------------------------------------------------------------------
+// 9) السقف الزمني الشامل للطلب، ومهل كل عملية غير متزامنة
+// ---------------------------------------------------------------------------
+
+Deno.test("تعليق جلب المفاتيح: السقف الشامل ينهي الطلب بسرعة بلا منح", async () => {
+  const fetchImpl =
+    (async () => new Promise<Response>(() => {})) as unknown as typeof fetch;
+  const { repository, calls } = recorder();
+  const started = Date.now();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions(),
+    fetchImpl,
+    keysUrl: `${KEYS_URL}?hard-deadline`,
+    keysTimeoutMs: 60_000,
+    deadlineMs: 40,
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 500);
+  assertEquals((await response.json()).code, "deadline_exceeded");
+  assertEquals(calls.length, 0);
+  assert(Date.now() - started < 1000, "لا انتظار حتى مهلة Supabase");
+});
+
+Deno.test("تعليق قراءة جسم استجابة المفاتيح (JSON) لا يعلق الطلب", async () => {
+  const fetchImpl =
+    (async () =>
+      ({
+        ok: true,
+        text: () => new Promise<string>(() => {}),
+      }) as unknown as Response) as unknown as typeof fetch;
+  const { repository, calls } = recorder();
+  const started = Date.now();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions(),
+    fetchImpl,
+    keysUrl: `${KEYS_URL}?body-hang`,
+    keysTimeoutMs: 20,
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 500);
+  assertEquals((await response.json()).code, "keys_unavailable");
+  assertEquals(calls.length, 0);
+  assert(Date.now() - started < 1000);
+});
+
+Deno.test("تعليق التحقق من التوقيع: مهلة مستقلة، بلا منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions(),
+    signatureTimeoutMs: 20,
+    verifySignature: () => new Promise<never>(() => {}),
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 500);
+  assertEquals((await response.json()).code, "verification_timeout");
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("تعليق التحقق من التوقيع: السقف الشامل ينهي الطلب بلا منح", async () => {
+  const { repository, calls } = recorder();
+  const started = Date.now();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions(),
+    deadlineMs: 40,
+    signatureTimeoutMs: 60_000,
+    verifySignature: () => new Promise<never>(() => {}),
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 500);
+  assertEquals((await response.json()).code, "deadline_exceeded");
+  assertEquals(calls.length, 0);
+  assert(Date.now() - started < 1000);
+});
+
+Deno.test("تعليق التحقق من custom_data/HMAC: مهلة مستقلة بلا منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions(),
+    evaluate: () => new Promise<never>(() => {}),
+    verifyTimeoutMs: 20,
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 500);
+  assertEquals((await response.json()).code, "verification_timeout");
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("تعليق منح المكافأة (RPC): استجابة مؤقتة آمنة بلا إعلان نجاح", async () => {
+  const rpcCalls: string[] = [];
+  const fetchImpl = (async (input: string | URL | Request) => {
+    if (String(input).startsWith(KEYS_URL)) {
+      return new Response(keysJson, { status: 200 });
+    }
+    rpcCalls.push(String(input));
+    return new Promise<Response>(() => {});
+  }) as unknown as typeof fetch;
+  const started = Date.now();
+  const handler = createAdRewardSsvHandler({
+    fetchImpl,
+    env: env(),
+    keysUrl: `${KEYS_URL}?rpc-hang`,
+    grantTimeoutMs: 60_000,
+    deadlineMs: 40,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  const body = await response.json();
+  assertEquals(response.status, 500);
+  assertEquals(body.code, "deadline_exceeded");
+  assertEquals(body.granted, undefined, "لا إعلان منح بعد انتهاء المهلة");
+  assertEquals(body.ok, false);
+  assertEquals(rpcCalls.length, 1);
+  assert(Date.now() - started < 1000);
+});
+
+Deno.test("انتهاء المهلة أثناء المنح: لا رسالة نجاح ولا تكرار مسموح به", async () => {
+  // مستودع لا ينتهي: الطلب يُقطع بالسقف الشامل بلا نجاح مزعوم.
+  const repository: AdRewardGrantRepository = {
+    grant: () => new Promise<never>(() => {}),
+  };
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions(),
+    deadlineMs: 40,
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl()));
+  const body = await response.json();
+  assertEquals(response.status, 500);
+  assertEquals(body.granted, undefined);
+  assertEquals(body.ok, false);
+});
+
+Deno.test("إعادة إرسال المعاملة بنفس المعرّف: duplicate بلا منح ثانٍ", async () => {
+  const { repository, calls } = recorder({
+    ok: true,
+    duplicate: true,
+    status: "granted",
+  });
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const url = await buildUrl();
+  const response = await handler(new Request(url));
+  const body = await response.json();
+  assertEquals(response.status, 200);
+  assertEquals(body.duplicate, true);
+  assertEquals(body.granted, false);
+  assertEquals(calls.length, 1);
+});
+
 
 // ---------------------------------------------------------------------------
 // 6) الربط بالجلسة والمستخدم، والقرار النقي

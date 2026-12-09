@@ -72,8 +72,23 @@ export const AD_REWARD_FUTURE_SKEW_MS = 60 * 1000;
  */
 export const AD_REWARD_KEYS_TIMEOUT_MS = 1700;
 
-/** مهلة نداء `aani_ad_reward_grant` البعيد (RPC واحد): 5000ms. */
-export const AD_REWARD_GRANT_TIMEOUT_MS = 5000;
+/** مهلة نداء `aani_ad_reward_grant` البعيد (RPC واحد): 3000ms. */
+export const AD_REWARD_GRANT_TIMEOUT_MS = 3000;
+
+/**
+ * مهلة التحقق من توقيع Google (استيراد المفتاح + `crypto.subtle.verify`).
+ * Web Crypto لا يقبل إلغاءً، لكن هذه المهلة تمنع أن ينتظر الطلب أبداً.
+ */
+export const AD_REWARD_SIGNATURE_TIMEOUT_MS = 1500;
+
+/** مهلة تقييم الإشعار (الزمن + HMAC لـcustom_data + مطابقة الوحدة). */
+export const AD_REWARD_VERIFY_TIMEOUT_MS = 1500;
+
+/**
+ * السقف الصارم للطلب كله: أي مسار (جلب مفاتيح، تشفير، تقييم، RPC) لا
+ * يتجاوزه، فتُعاد استجابة 500 مؤقتة قبل مهلة Supabase (150 ثانية) بكثير.
+ */
+export const AD_REWARD_REQUEST_DEADLINE_MS = 8000;
 
 export type AdRewardTimeoutOutcome<T> =
   | { ok: true; value: T }
@@ -83,12 +98,23 @@ export type AdRewardTimeoutOutcome<T> =
  * ينفّذ وعداً بمهلة صريحة: عند بلوغها يُلغى الطلب (`AbortSignal`) وتُعاد
  * `timeout` فوراً، فلا انتظار لمهلة Supabase. أي خطأ آخر يعود `failed`.
  * لا رفض غير معالَج يخرج من هنا (المحاولة تُحوِّل خطأها إلى نتيجة).
+ *
+ * `parent` (اختياري): إشارة إلغاء أعلى (مهلة الطلب الشاملة). عند إلغائها
+ * يُلغى هذا العمل أيضاً حيث يدعم الإلغاء (fetch)، فلا يبقى عمل جارٍ بلا فائدة.
+ * إن كان العمل لا يدعم الإلغاء (Web Crypto) فالسقف الأب يمنع الانتظار على أي
+ * حال، ولا يُعتبر انتهاؤه دليلاً على نجاح أو فشل المنح.
  */
 export async function runWithAdRewardTimeout<T>(input: {
   timeoutMs: number;
   run: (signal: AbortSignal) => Promise<T>;
+  parent?: AbortSignal;
 }): Promise<AdRewardTimeoutOutcome<T>> {
   const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  if (input.parent) {
+    if (input.parent.aborted) controller.abort();
+    else input.parent.addEventListener("abort", onParentAbort, { once: true });
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<AdRewardTimeoutOutcome<T>>((resolve) => {
     timer = setTimeout(() => {
@@ -110,6 +136,7 @@ export async function runWithAdRewardTimeout<T>(input: {
     return await Promise.race([attempt, deadline]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    input.parent?.removeEventListener("abort", onParentAbort);
   }
 }
 
