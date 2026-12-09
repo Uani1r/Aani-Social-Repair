@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { activePlacementSettings, requestAd } from '@/lib/ads';
+import { activePlacementSettings, createStoryAdRequestGate, requestAd } from '@/lib/ads';
 import type { AdsSettings } from '@/lib/ads/types';
 
 type StoryAdOverlayProps = {
@@ -23,11 +23,22 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
   const [visible, setVisible] = useState(false);
   const canRequest = Boolean(activePlacementSettings(settings, 'stories'));
 
+  // الإغلاق في مرجع: إعادة الرسم تُنتج دالة جديدة، فلو كان في تبعيات الأثر
+  // لأُعيد تنفيذ الطلب وتكرر الإعلان. المرجع يبقي الطلب مرة واحدة لكل فتح.
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  const requestGateRef = useRef<ReturnType<typeof createStoryAdRequestGate> | null>(null);
+  if (!requestGateRef.current) requestGateRef.current = createStoryAdRequestGate();
+  const close = () => onDoneRef.current();
+
   useEffect(() => {
     if (!canRequest) {
-      onDone();
+      onDoneRef.current();
       return undefined;
     }
+    // طلب واحد لكل فتح للعارض: إعادة الرسم بعد بدء الطلب لا تطلب إعلاناً ثانياً.
+    if (!requestGateRef.current?.shouldRequest()) return undefined;
+
     let active = true;
     void (async () => {
       const result = await requestAd({
@@ -37,12 +48,13 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
       });
       if (!active) return;
       if (result.kind === 'ad') setVisible(true);
-      else onDone();
+      // تعذّر التحميل أو غياب المخزون: يُغلق الإعلان وتُستأنف القصة.
+      else onDoneRef.current();
     })();
     return () => {
       active = false;
     };
-  }, [canRequest, onDone, settings]);
+  }, [canRequest, settings]);
 
   if (!canRequest) return null;
 
@@ -58,7 +70,7 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
         <span className="rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">إعلان</span>
         <button
           type="button"
-          onClick={onDone}
+          onClick={close}
           className="rounded-full bg-white/15 px-3 py-1.5 text-sm font-semibold text-white"
         >
           تخطّي

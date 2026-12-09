@@ -22,8 +22,10 @@ export * from './types';
 export {
   activePlacementSettings,
   adSlotKey,
+  createStoryAdRequestGate,
   parseAdsSettings,
   planAdSlots,
+  reelActiveIndex,
   remainingToday,
 } from './rules';
 export { fetchAdsSettings, recordAdImpression } from './settings';

@@ -269,6 +269,8 @@ export default function StoriesBar({
     storyGroupsSinceAdRef.current = 0;
     setStoryAdOpen(true);
   }, [adsSettings]);
+  // إغلاق مستقر: مرجع ثابت لا يتغير مع إعادة الرسم، فلا يُعاد طلب الإعلان.
+  const closeStoryAd = useCallback(() => setStoryAdOpen(false), []);
   const [storyViewsLoading, setStoryViewsLoading] = useState(false);
   const [storyViewsError, setStoryViewsError] = useState(false);
   const [storyViewsCount, setStoryViewsCount] = useState(0);
@@ -2476,7 +2478,7 @@ export default function StoriesBar({
       {storyAdOpen ? (
         <StoryAdOverlay
           settings={adsSettings}
-          onDone={() => setStoryAdOpen(false)}
+          onDone={closeStoryAd}
         />
       ) : null}
 

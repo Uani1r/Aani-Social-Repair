@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { activePlacementSettings, adSlotKey, parseAdsSettings, planAdSlots, remainingToday } from './rules';
+import { activePlacementSettings, adSlotKey, createStoryAdRequestGate, parseAdsSettings, planAdSlots, reelActiveIndex, remainingToday } from './rules';
 import type { AdsSettings } from './types';
 
 /** إعدادات اختبارية: كل المواضع مفتوحة وسقف 5 بعد 3 عناصر وفاصل 2. */
@@ -150,4 +150,69 @@ test('مواضع القصص (Stories) مستقلة عن التغذية والر�
   assert.equal(planAdSlots({ settings, placement: 'stories', itemCount: 30 }).length, 0,
     'الموضع مغلق في هذه الإعدادات');
   assert.ok(planAdSlots({ settings, placement: 'home_feed', itemCount: 30 }).length > 0);
+});
+
+
+test('فهرس Reels يعتمد عدد شرائح التسلسل الفعلي (ريل + إعلان)', () => {
+  const reels = 7;
+  const placements = planAdSlots({
+    settings: settingsWith({ reels: { maxPerDay: 5, insertAfterItems: 3, minIntervalItems: 2 } }),
+    placement: 'reels',
+    itemCount: reels,
+  });
+  assert.ok(placements.length > 0, 'لا مواضع إعلان في هذا الاختبار');
+  const sequenceLength = reels + placements.length;
+
+  // آخر شريحة في التسلسل (قد تكون إعلاناً) يجب أن تُبلَغ بالتمرير.
+  const lastIndex = reelActiveIndex({
+    scrollTop: (sequenceLength - 1) * 800,
+    slideHeight: 800,
+    itemCount: sequenceLength,
+  });
+  assert.equal(lastIndex, sequenceLength - 1);
+  // لو حُسب الفهرس بعدد الريلز وحده لتوقّف التمرير قبل آخر الشرائح.
+  assert.ok(lastIndex > reels - 1, 'الفهرس القديم كان يتوقف عند عدد الريلز');
+});
+
+test('فهرس Reels يُقيَّد ضمن التسلسل ولا يُخرج قيمة سالبة', () => {
+  assert.equal(reelActiveIndex({ scrollTop: 0, slideHeight: 800, itemCount: 5 }), 0);
+  assert.equal(reelActiveIndex({ scrollTop: -400, slideHeight: 800, itemCount: 5 }), 0);
+  assert.equal(reelActiveIndex({ scrollTop: 99_999, slideHeight: 800, itemCount: 5 }), 4);
+  // حاوية بلا ارتفاع بعد: لا قسمة على صفر.
+  assert.equal(reelActiveIndex({ scrollTop: 0, slideHeight: 0, itemCount: 3 }), 0);
+  // تسلسل فارغ (لا ريلز ولا إعلانات): الفهرس صفر بلا كسر.
+  assert.equal(reelActiveIndex({ scrollTop: 1600, slideHeight: 800, itemCount: 0 }), 0);
+});
+
+test('فتح ريل بواسطة openReel يجد الشريحة الصحيحة بعد إدراج الإعلانات', () => {
+  // محاكاة بناء التسلسل نفسه في ReelsPage: ريل، ثم إعلان، ثم ريل…
+  const reels = ['r1', 'r2', 'r3', 'r4'];
+  const placements = [0, 2];
+  const sequence: Array<{ kind: 'reel'; id: string } | { kind: 'ad'; key: string }> = [];
+  reels.forEach((id, index) => {
+    sequence.push({ kind: 'reel', id });
+    if (placements.includes(index)) sequence.push({ kind: 'ad', key: `ad-${index}` });
+  });
+
+  const target = 'r4';
+  const index = sequence.findIndex(item => item.kind === 'reel' && item.id === target);
+  assert.equal(index, 5, 'الريل الرابع بعد إعلانين يجب أن يكون في الفهرس 5');
+  const resolved = reelActiveIndex({
+    scrollTop: index * 900,
+    slideHeight: 900,
+    itemCount: sequence.length,
+  });
+  assert.equal(resolved, index, 'موضع التمرير المستعاد يجب أن يطابق الشريحة نفسها');
+});
+
+test('بوّابة إعلان القصص تسمح بطلب واحد فقط حتى إعادة الفتح', () => {
+  const gate = createStoryAdRequestGate();
+  assert.equal(gate.hasRequested(), false);
+  assert.equal(gate.shouldRequest(), true, 'الطلب الأول مسموح');
+  assert.equal(gate.hasRequested(), true);
+  // إعادة الرسم تستدعي الأثر مرة أخرى: لا طلب ثانٍ ولا إعلان مكرر.
+  assert.equal(gate.shouldRequest(), false);
+  assert.equal(gate.shouldRequest(), false);
+  gate.reset();
+  assert.equal(gate.shouldRequest(), true, 'فتح جديد يسمح بطلب جديد');
 });

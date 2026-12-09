@@ -8,7 +8,7 @@ import EmptyState from '@/components/EmptyState';
 import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostCoverUrl, getPostDestination } from '@/lib/types';
-import { adSlotKey, fetchAdsSettings, planAdSlots } from '@/lib/ads';
+import { adSlotKey, fetchAdsSettings, planAdSlots, reelActiveIndex } from '@/lib/ads';
 import type { AdsSettings } from '@/lib/ads/types';
 
 /** عنصر واحد في تسلسل Reels: ريل عادي أو موضع إعلان. */
@@ -180,7 +180,13 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
       onScroll={event => {
         const container = event.currentTarget;
         saveReelsScrollPosition(userId, container.scrollTop);
-        const index = Math.min(visiblePosts.length - 1, Math.max(0, Math.round(container.scrollTop / Math.max(1, container.clientHeight))));
+        // الفهرس من عدد شرائح التسلسل الفعلي (ريل وإعلان)، فلا يتوقف التمرير
+        // قبل آخر شريحة بعد إدراج الإعلانات.
+        const index = reelActiveIndex({
+          scrollTop: container.scrollTop,
+          slideHeight: container.clientHeight,
+          itemCount: sequence.length,
+        });
         if (index !== activeIndexRef.current) {
           activeIndexRef.current = index;
           setActiveIndex(index);

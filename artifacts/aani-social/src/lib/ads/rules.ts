@@ -129,3 +129,49 @@ export function planAdSlots({
 export function adSlotKey(placement: AdPlacement, index: number, usedToday: number): string {
   return `ad:${placement}:${index}:${usedToday}`;
 }
+
+/**
+ * فهرس الشريحة الحالية في Reels من موضع التمرير.
+ *
+ * يعتمد عدد عناصر التسلسل الفعلي (الريلز والإعلانات معاً) لا عدد الريلز وحده:
+ * تثبيت الحد على عدد الريلز يمنع الوصول إلى آخر الشرائح بعد إدراج الإعلانات.
+ */
+export function reelActiveIndex(input: {
+  scrollTop: number;
+  slideHeight: number;
+  itemCount: number;
+}): number {
+  const count = Math.max(0, Math.trunc(input.itemCount));
+  if (count === 0) return 0;
+  const height = input.slideHeight > 0 ? input.slideHeight : 1;
+  const raw = Math.round(input.scrollTop / height);
+  return Math.min(count - 1, Math.max(0, raw));
+}
+
+/**
+ * بوّابة طلب إعلان القصص: طلب واحد لكل فتح للعارض.
+ *
+ * إعادة الرسم تُنتج مرجع `onDone` جديداً في كل مرة، فربط الطلب به يعيد تنفيذه
+ * ويطلب إعلاناً ثانياً. البوّابة تفصل الطلب عن مراجع إعادة الرسم: أول نداء
+ * يسمح، وما بعده يُرفض حتى `reset` (فتح جديد).
+ */
+export function createStoryAdRequestGate(): {
+  shouldRequest: () => boolean;
+  hasRequested: () => boolean;
+  reset: () => void;
+} {
+  let requested = false;
+  return {
+    shouldRequest(): boolean {
+      if (requested) return false;
+      requested = true;
+      return true;
+    },
+    hasRequested(): boolean {
+      return requested;
+    },
+    reset(): void {
+      requested = false;
+    },
+  };
+}
