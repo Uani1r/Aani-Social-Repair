@@ -9,7 +9,7 @@ import { resolveMediaUrl } from '@/lib/mediaAccess';
 import { displayName } from '@/lib/types';
 import type { Profile } from '@/lib/types';
 import StoryAdOverlay from '@/components/ads/StoryAdOverlay';
-import { activePlacementSettings, fetchAdsSettings, remainingToday } from '@/lib/ads';
+import { fetchAdsSettings, storyAdDue } from '@/lib/ads';
 import type { AdsSettings } from '@/lib/ads/types';
 import { notifySeenStoryIdsChanged, readSeenStoryIds, writeSeenStoryIds } from '@/lib/seenStories';
 import {
@@ -261,11 +261,11 @@ export default function StoriesBar({
     };
   }, []);
   const maybeShowStoryAd = useCallback(() => {
-    const entry = activePlacementSettings(adsSettings, 'stories');
-    if (!entry) return;
+    // الإعلان بين مجموعات المستخدمين وحده (لا داخل شرائح القصة نفسها)،
+    // والفاصل = max(insertAfterItems, minIntervalItems): لو كان الحد الأدنى
+    // أكبر من عدد العناصر قبل الإعلان فلا يتقارب إعلانان أكثر من المسموح.
     storyGroupsSinceAdRef.current += 1;
-    if (storyGroupsSinceAdRef.current < entry.insertAfterItems) return;
-    if (remainingToday(adsSettings, 'stories') <= 0) return;
+    if (!storyAdDue({ settings: adsSettings, groupsSinceAd: storyGroupsSinceAdRef.current })) return;
     storyGroupsSinceAdRef.current = 0;
     setStoryAdOpen(true);
   }, [adsSettings]);

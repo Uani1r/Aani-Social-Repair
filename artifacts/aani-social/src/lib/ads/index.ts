@@ -23,12 +23,16 @@ export * from './types';
 export {
   activePlacementSettings,
   adSlotKey,
+  buildReelsSequence,
+  createAdSlotController,
   createStoryAdRequestGate,
   parseAdsSettings,
   planAdSlots,
   reelActiveIndex,
+  reelsIndexForPost,
   remainingToday,
   runReservedAdFlow,
+  storyAdDue,
 } from './rules';
 export {
   cancelAdImpression,

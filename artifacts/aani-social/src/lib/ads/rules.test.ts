@@ -1,8 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { activePlacementSettings, adSlotKey, createStoryAdRequestGate, parseAdsSettings, planAdSlots, reelActiveIndex, remainingToday, runReservedAdFlow } from './rules';
+import {
+  activePlacementSettings,
+  adSlotKey,
+  buildReelsSequence,
+  createAdSlotController,
+  createStoryAdRequestGate,
+  parseAdsSettings,
+  planAdSlots,
+  reelActiveIndex,
+  reelsIndexForPost,
+  remainingToday,
+  runReservedAdFlow,
+  storyAdDue,
+} from './rules';
 import type { AdReservation } from './rules';
+import type { AdSequenceItem } from './rules';
 import type { AdsSettings } from './types';
 
 /** إعدادات اختبارية: كل المواضع مفتوحة وسقف 5 بعد 3 عناصر وفاصل 2. */
@@ -602,4 +616,145 @@ test('المهلة والملكية يُحسمان في الخادم: العمي
   });
   assert.equal(result.kind, 'ad');
   assert.deepEqual(confirmed, ['imp-server'], 'معرّف الحجز وحده يمرّ للتثبيت');
+});
+
+
+
+// ——— طلب كسول لموضع إعلاني: بعيد لا يُطلب، وقريب يُطلب مرة واحدة ———
+
+test('الموضع البعيد لا يُطلب، والقريب يُطلب مرة واحدة فقط', () => {
+  const controller = createAdSlotController();
+
+  // بطاقة بعيدة: لم يصلها المراقب، فلا طلب ولا حالة.
+  assert.equal(controller.stateOf('home_feed:0'), 'idle');
+  assert.equal(controller.decided('home_feed:0'), false);
+
+  // بطاقة اقتربت: أول مطالبة تنجح، وما بعدها لا يكرر الطلب.
+  assert.equal(controller.claim('home_feed:0'), true, 'الموضع القريب يجب أن يُطلب');
+  assert.equal(controller.claim('home_feed:0'), false, 'طلب مكرر للموضع نفسه');
+  assert.equal(controller.stateOf('home_feed:0'), 'requested');
+
+  controller.settle('home_feed:0', 'ad');
+  assert.equal(controller.stateOf('home_feed:0'), 'ad');
+  assert.equal(controller.decided('home_feed:0'), true);
+  assert.equal(controller.claim('home_feed:0'), false, 'موضع ظهر فيه إعلان لا يُعاد طلبه');
+
+  // موضع آخر مستقل تماماً: البعيد لا يتأثر بقرار الأول.
+  assert.equal(controller.claim('home_feed:3'), true);
+});
+
+test('موضع فشل أو أُلغي لا يُعاد طلبه عند العودة إليه', () => {
+  const controller = createAdSlotController();
+  assert.equal(controller.claim('home_feed:1'), true);
+  controller.settle('home_feed:1', 'none');
+
+  // عودة إلى النطاق بعد فشل أو إلغاء: لا طلب ثانٍ.
+  assert.equal(controller.claim('home_feed:1'), false, 'أُعيد طلب موضع فشل');
+  assert.equal(controller.decided('home_feed:1'), true);
+
+  // عدة بطاقات في صفحة واحدة: طلب لكل موضع، ولا تكرار لأي منها.
+  const claims = ['home_feed:4', 'home_feed:5', 'home_feed:4', 'home_feed:5', 'home_feed:4'];
+  assert.deepEqual(claims.map((key) => controller.claim(key)), [true, true, false, false, false]);
+});
+
+// ——— تسلسل Reels: لا شريحة إعلان فارغة ولا ريل محذوف ———
+
+const reelPosts = [{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }, { id: 'p4' }];
+const reelAdKey = (index: number) => `ad:${index}`;
+
+const sequenceLabels = (sequence: AdSequenceItem<{ id: string }>[]) =>
+  sequence.map((item) => (item.kind === 'reel' ? item.post.id : item.key));
+
+test('إعلان لم يظهر تُسقط شريحته وحدها، وتبقى كل الريلز بترتيبها', () => {
+  const full = buildReelsSequence({ posts: reelPosts, adSlots: [1], adKeyForSlot: reelAdKey });
+  assert.deepEqual(sequenceLabels(full), ['p1', 'p2', 'ad:1', 'p3', 'p4']);
+
+  const dropped = buildReelsSequence({
+    posts: reelPosts,
+    adSlots: [1],
+    adKeyForSlot: reelAdKey,
+    droppedAdKeys: new Set(['ad:1']),
+  });
+  // لا شريحة إعلان فارغة (سوداء)، ولا ريل أو منشور محذوف.
+  assert.deepEqual(sequenceLabels(dropped), ['p1', 'p2', 'p3', 'p4']);
+});
+
+test('إظهار إعلان يُبقيه في مكانه، وبلا مواضع لا إعلانات', () => {
+  const shown = buildReelsSequence({ posts: reelPosts, adSlots: [0, 2], adKeyForSlot: reelAdKey });
+  assert.deepEqual(sequenceLabels(shown), ['p1', 'ad:0', 'p2', 'p3', 'ad:2', 'p4']);
+
+  const none = buildReelsSequence({ posts: reelPosts, adSlots: [], adKeyForSlot: reelAdKey });
+  assert.deepEqual(sequenceLabels(none), ['p1', 'p2', 'p3', 'p4']);
+});
+
+test('إسقاط شريحة إعلان يُثبّت التمرير على الفيديو نفسه', () => {
+  const full = buildReelsSequence({ posts: [{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }], adSlots: [0], adKeyForSlot: reelAdKey });
+  // التسلسل: p1, ad:0, p2, p3 — والمستخدم على p2 في الفهرس 2.
+  assert.equal(reelsIndexForPost(full, 'p2'), 2);
+
+  const dropped = buildReelsSequence({
+    posts: [{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }],
+    adSlots: [0],
+    adKeyForSlot: reelAdKey,
+    droppedAdKeys: new Set(['ad:0']),
+  });
+  // بعد الإسقاط: p1, p2, p3 — الفهرس الجديد للفيديو نفسه 1، لا 0 ولا 2.
+  assert.equal(reelsIndexForPost(dropped, 'p2'), 1, 'التمرير يجب أن يتبع الفيديو نفسه');
+
+  // فيديو غير موجود (تبدّل الدفعة) أو بلا معرّف: البداية بلا رمي.
+  assert.equal(reelsIndexForPost(dropped, 'missing'), 0);
+  assert.equal(reelsIndexForPost(dropped, null), 0);
+});
+
+// ——— إعلان القصص: الفاصل الأدنى ———
+
+function storiesSettings(overrides: {
+  globalEnabled?: boolean;
+  enabled?: boolean;
+  maxPerDay?: number;
+  insertAfter?: number;
+  minInterval?: number;
+  usedToday?: number;
+}): AdsSettings {
+  const disabled = { enabled: false, maxPerDay: 0, insertAfterItems: 3, minIntervalItems: 2, usedToday: 0 };
+  return {
+    globalEnabled: overrides.globalEnabled ?? true,
+    placements: {
+      home_feed: { placement: 'home_feed', ...disabled },
+      reels: { placement: 'reels', ...disabled },
+      stories: {
+        placement: 'stories',
+        enabled: overrides.enabled ?? true,
+        maxPerDay: overrides.maxPerDay ?? 5,
+        insertAfterItems: overrides.insertAfter ?? 2,
+        minIntervalItems: overrides.minInterval ?? 4,
+        usedToday: overrides.usedToday ?? 0,
+      },
+    },
+  };
+}
+
+test('الفاصل الأدنى أكبر من عدد العناصر قبل الإعلان يمنع التقارب', () => {
+  // insertAfterItems = 2 لكن minIntervalItems = 4: الفاصل الفعلي 4.
+  const settings = storiesSettings({ insertAfter: 2, minInterval: 4 });
+  assert.equal(storyAdDue({ settings, groupsSinceAd: 0 }), false);
+  assert.equal(storyAdDue({ settings, groupsSinceAd: 1 }), false);
+  assert.equal(storyAdDue({ settings, groupsSinceAd: 2 }), false, 'insertAfterItems وحده لا يكفي');
+  assert.equal(storyAdDue({ settings, groupsSinceAd: 3 }), false);
+  assert.equal(storyAdDue({ settings, groupsSinceAd: 4 }), true, 'الإعلان بعد أربع مجموعات');
+});
+
+test('عدد العناصر قبل الإعلان أكبر من الفاصل الأدنى يمنع التقارب أيضاً', () => {
+  const settings = storiesSettings({ insertAfter: 5, minInterval: 1 });
+  assert.equal(storyAdDue({ settings, groupsSinceAd: 4 }), false);
+  assert.equal(storyAdDue({ settings, groupsSinceAd: 5 }), true);
+});
+
+test('لا إعلان قصص عند إغلاق الموضع أو المفتاح العام أو بلوغ السقف', () => {
+  assert.equal(storyAdDue({ settings: storiesSettings({ enabled: false }), groupsSinceAd: 9 }), false);
+  assert.equal(storyAdDue({ settings: storiesSettings({ globalEnabled: false }), groupsSinceAd: 9 }), false);
+  assert.equal(storyAdDue({ settings: storiesSettings({ maxPerDay: 3, usedToday: 3 }), groupsSinceAd: 9 }), false);
+  assert.equal(storyAdDue({ settings: null, groupsSinceAd: 9 }), false);
+  // بلا حساب مجموعات (0) لا إعلان قبل أي مجموعة مستخدمين.
+  assert.equal(storyAdDue({ settings: storiesSettings({}), groupsSinceAd: 0 }), false);
 });

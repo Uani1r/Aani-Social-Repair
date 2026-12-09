@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { requestSlotRender, type Googletag } from './providerWeb';
+import { gptLoadOnce, requestSlotRender, type Googletag } from './providerWeb';
 import type { AdResult } from './types';
 
 type FakeSlot = {
@@ -197,4 +197,162 @@ test('حدث وحدة ثالثة غير معروفة لا يُنهي طلباً 
   fake.emit({ isEmpty: false, slot: foreign });
   await Promise.resolve();
   assert.equal(settled, false, 'حدث وحدة أخرى أنهى الطلب');
+});
+
+
+
+// ——— تحميل GPT: مهلة وفشل وإلغاء بلا وعد معلّق ———
+
+type FakeScript = {
+  handle: { addEventListener(name: 'load' | 'error', handler: () => void): void; removeEventListener(name: 'load' | 'error', handler: () => void): void };
+  emit: (name: 'load' | 'error') => void;
+  listenerCount: () => number;
+};
+
+function createFakeScript(): FakeScript {
+  const listeners = new Map<string, Set<() => void>>();
+  const all = () => new Set([...(listeners.get('load') ?? []), ...(listeners.get('error') ?? [])]);
+  return {
+    handle: {
+      addEventListener(name, handler) {
+        const current = listeners.get(name) ?? new Set<() => void>();
+        current.add(handler);
+        listeners.set(name, current);
+      },
+      removeEventListener(name, handler) {
+        listeners.get(name)?.delete(handler);
+      },
+    },
+    emit(name) {
+      for (const handler of [...(listeners.get(name) ?? [])]) handler();
+    },
+    listenerCount: () => all().size,
+  };
+}
+
+test('مهلة تحميل GPT تُنظّف المستمع والمؤقت وتُعيد false', async () => {
+  const script = createFakeScript();
+  let scheduled: (() => void) | null = null;
+  let cancelled = 0;
+  const pending = gptLoadOnce({
+    ready: () => false,
+    existing: () => script.handle,
+    create: () => script.handle,
+    schedule: (callback) => {
+      scheduled = callback;
+      return 7;
+    },
+    cancelSchedule: () => {
+      cancelled += 1;
+      scheduled = null;
+    },
+  });
+
+  assert.equal(script.listenerCount(), 2, 'مستمعان: load و error');
+  assert.ok(scheduled, 'لم تُجدول مهلة التحميل');
+  (scheduled as () => void)();
+
+  assert.equal(await pending, false, 'المهلة يجب أن تُنهي الوعد بـfalse');
+  assert.equal(script.listenerCount(), 0, 'المستمعان لم يُزالا بعد المهلة');
+  assert.equal(cancelled, 1, 'مؤقت التحميل لم يُلغَ');
+
+  // حدث متأخر بعد المهلة لا يغيّر النتيجة ولا يعيد تركيب مستمع.
+  script.emit('load');
+  assert.equal(script.listenerCount(), 0);
+});
+
+test('فشل تحميل المكتبة (error) يُعيد false بلا انتظار المهلة', async () => {
+  const script = createFakeScript();
+  let cancelled = 0;
+  const pending = gptLoadOnce({
+    ready: () => false,
+    existing: () => script.handle,
+    create: () => script.handle,
+    schedule: () => 1,
+    cancelSchedule: () => {
+      cancelled += 1;
+    },
+  });
+
+  script.emit('error');
+  assert.equal(await pending, false);
+  assert.equal(script.listenerCount(), 0, 'المستمعان لم يُزالا بعد الفشل');
+  assert.equal(cancelled, 1, 'مهلة الفشل لم تُلغَ');
+});
+
+test('load بلا مكتبة جاهزة فعلاً لا يُعدّ نجاحاً', async () => {
+  const script = createFakeScript();
+  const pending = gptLoadOnce({
+    ready: () => false,
+    existing: () => script.handle,
+    create: () => script.handle,
+    schedule: () => 1,
+    cancelSchedule: () => undefined,
+  });
+  script.emit('load');
+  assert.equal(await pending, false, 'load وحده بلا googletag ليس نجاحاً');
+  assert.equal(script.listenerCount(), 0);
+});
+
+test('مكتبة جاهزة مسبقاً تُعيد true بلا سكربت ولا مستمع', async () => {
+  let created = 0;
+  const loaded = await gptLoadOnce({
+    ready: () => true,
+    existing: () => null,
+    create: () => {
+      created += 1;
+      return createFakeScript().handle;
+    },
+  });
+  assert.equal(loaded, true);
+  assert.equal(created, 0, 'لا يُنشأ سكربت إذا كانت المكتبة جاهزة');
+});
+
+test('إلغاء الطلب قبل بدء العرض ينهي الطلب ويكشف الموارد', async () => {
+  const fake = createFakeGpt();
+  const controller = new AbortController();
+  let cancelledTimer = 0;
+  const pending = requestSlotRender({
+    gpt: fake.gpt,
+    path: '/net/feed',
+    elementId: 'el-abort',
+    signal: controller.signal,
+    schedule: () => 3,
+    cancelSchedule: () => {
+      cancelledTimer += 1;
+    },
+  });
+
+  assert.equal(fake.handlerCount(), 1);
+  controller.abort();
+
+  const result = await pending;
+  assert.equal(result.kind, 'none');
+  assert.equal(result.kind === 'none' ? result.reason : null, 'cancelled');
+  assert.equal(fake.handlerCount(), 0, 'المستمع بقي بعد الإلغاء');
+  assert.deepEqual(fake.destroyedSlots, [fake.slotFor('el-abort').id], 'الـslot لم يُدمَّر');
+  assert.equal(cancelledTimer, 1, 'مؤقت العرض لم يُلغَ');
+
+  // حدث متأخر بعد الإلغاء لا يثبّت ظهوراً.
+  fake.emit({ isEmpty: false, slot: fake.slotFor('el-abort') });
+  assert.equal(fake.handlerCount(), 0);
+});
+
+test('طلب مُلغى سلفاً لا يُنشئ slot ولا مستمعاً', async () => {
+  const fake = createFakeGpt();
+  const controller = new AbortController();
+  controller.abort();
+  const result = await requestSlotRender({
+    gpt: fake.gpt,
+    path: '/net/reels',
+    elementId: 'el-preset',
+    signal: controller.signal,
+    schedule: () => 1,
+    cancelSchedule: () => undefined,
+  });
+  assert.equal(result.kind, 'none');
+  assert.equal(result.kind === 'none' ? result.reason : null, 'cancelled');
+  assert.equal(fake.slots.length, 0, 'أُنشئ slot لطلب مُلغى');
+  assert.equal(fake.handlerCount(), 0);
+  assert.deepEqual(fake.destroyedSlots, []);
 });

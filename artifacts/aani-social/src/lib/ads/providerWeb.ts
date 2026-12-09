@@ -75,31 +75,119 @@ export function isWebAdConfigured(placement: AdPlacement): boolean {
   return Boolean(config.networkCode && config.units[placement]);
 }
 
-/** تحميل GPT مرة واحدة فقط؛ فشل الشبكة أو الحجب يعيد false. */
+/**
+ * مهلة تحميل مكتبة GPT: مستقلة تماماً عن مهلة انتظار حدث الوحدة، فلا يبقى
+ * وعد التحميل معلقاً إذا لم يصل حدث load ولا error (شبكة بطيئة أو حجب صامت).
+ */
+export const GPT_LOAD_TIMEOUT_MS = 8000;
+
+/** مقبض سكربت تحميل GPT (يُستبدل في الاختبارات بسكربت اصطناعي). */
+export interface GptScriptHandle {
+  addEventListener(name: 'load' | 'error', handler: () => void, options?: { once: boolean }): void;
+  removeEventListener?(name: 'load' | 'error', handler: () => void): void;
+}
+
+export interface GptLoadInput {
+  /** هل المكتبة جاهزة الآن؟ */
+  ready: () => boolean;
+  /** سكربت التحميل الموجود على الصفحة، أو null. */
+  existing: () => GptScriptHandle | null;
+  /** ينشئ سكربت التحميل ويعيد مقبضه (يُستدعى فقط عند غياب السكربت). */
+  create: () => GptScriptHandle;
+  timeoutMs?: number;
+  schedule?: (callback: () => void, ms: number) => number;
+  cancelSchedule?: (id: number) => void;
+}
+
+/**
+ * ينتظر تحميل GPT بمهلة محددة، فلا يبقى الوعد معلقاً أبداً.
+ *
+ * - جاهز مسبقاً → true فوراً بلا مستمعات.
+ * - load → true فقط إذا صارت المكتبة جاهزة فعلاً؛ error → false.
+ * - انتهاء المهلة → false، ويُزال المستمع ويُلغى المؤقت (لا تراكم).
+ * - ينتهي مرة واحدة فقط: أي حدث متأخر بعد الانتهاء لا يغيّر النتيجة ولا
+ *   يثبّت ظهوراً لإعلان لم يبدأ.
+ */
+export function gptLoadOnce(input: GptLoadInput): Promise<boolean> {
+  const timeoutMs = input.timeoutMs ?? GPT_LOAD_TIMEOUT_MS;
+  const schedule = input.schedule
+    ?? ((callback: () => void, ms: number) => globalThis.setTimeout(callback, ms) as unknown as number);
+  const cancelSchedule = input.cancelSchedule
+    ?? ((id: number) => globalThis.clearTimeout(id));
+
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let timer: number | null = null;
+    let script: GptScriptHandle | null = null;
+
+    try {
+      if (input.ready()) {
+        resolve(true);
+        return;
+      }
+      script = input.existing() ?? input.create();
+    } catch {
+      resolve(false);
+      return;
+    }
+    if (!script) {
+      resolve(false);
+      return;
+    }
+
+    const cleanup = () => {
+      if (timer !== null) {
+        cancelSchedule(timer);
+        timer = null;
+      }
+      script?.removeEventListener?.('load', onLoad);
+      script?.removeEventListener?.('error', onError);
+    };
+    const finish = (loaded: boolean) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(loaded);
+    };
+    function onLoad() {
+      finish(input.ready());
+    }
+    function onError() {
+      finish(false);
+    }
+
+    script.addEventListener('load', onLoad, { once: true });
+    script.addEventListener('error', onError, { once: true });
+    timer = schedule(() => finish(false), timeoutMs);
+  });
+}
+
+/** تحميل GPT مرة واحدة فقط؛ فشل الشبكة أو الحجب أو المهلة يعيد false. */
 let gptLoad: Promise<boolean> | null = null;
 
-function loadGpt(): Promise<boolean> {
+export function loadGpt(
+  options: Partial<Omit<GptLoadInput, 'ready' | 'existing' | 'create'>> = {},
+): Promise<boolean> {
   if (gptLoad) return gptLoad;
-  gptLoad = new Promise<boolean>((resolve) => {
-    if (gpt()) {
-      resolve(true);
-      return;
-    }
-    const existing = document.getElementById(GPT_SCRIPT_ID) as HTMLScriptElement | null;
-    if (existing) {
-      existing.addEventListener('load', () => resolve(Boolean(gpt())), { once: true });
-      existing.addEventListener('error', () => resolve(false), { once: true });
-      return;
-    }
-    const script = document.createElement('script');
-    script.id = GPT_SCRIPT_ID;
-    script.async = true;
-    script.src = GPT_SCRIPT_SRC;
-    script.addEventListener('load', () => resolve(Boolean(gpt())), { once: true });
-    script.addEventListener('error', () => resolve(false), { once: true });
-    document.head.appendChild(script);
+  const pending = gptLoadOnce({
+    ready: () => Boolean(gpt()),
+    existing: () => document.getElementById(GPT_SCRIPT_ID) as unknown as GptScriptHandle | null,
+    create: () => {
+      const script = document.createElement('script');
+      script.id = GPT_SCRIPT_ID;
+      script.async = true;
+      script.src = GPT_SCRIPT_SRC;
+      document.head.appendChild(script);
+      return script as unknown as GptScriptHandle;
+    },
+    ...options,
+  }).then((loaded) => {
+    // فشل أو مهلة: يُسقط الكاش فتُتاح محاولة لاحقة بدل تعليق كل المواضع.
+    if (!loaded) gptLoad = null;
+    return loaded;
   });
-  return gptLoad;
+  gptLoad = pending;
+  return pending;
 }
 
 let containerSeq = 0;
@@ -119,6 +207,8 @@ export interface SlotRenderRequest {
   timeoutMs?: number;
   schedule?: (callback: () => void, ms: number) => number;
   cancelSchedule?: (id: number) => void;
+  /** إلغاء الطلب (إلغاء التركيب أو تغيّر الموضع): يُنهي الطلب وينظّف موارده. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -126,11 +216,13 @@ export interface SlotRenderRequest {
  *
  * - يُنشأ slot واحد لهذا الطلب، ولا يُقبل `slotRenderEnded` إلا عندما
  *   `event.slot === targetSlot`، فلا تُخلط نتيجة وحدة أخرى بنتيجة هذا الطلب.
- * - عند انتهاء الطلب (نجاح/فشل/مهلة) يُزال المستمع ويُدمَّر الـslot، فلا
- *   تتراكم المستمعات والوحدات عند إعادة الرسم أو تغيير الشاشة.
+ * - عند انتهاء الطلب (نجاح/فشل/مهلة/إلغاء) يُزال المستمع ويُدمَّر الـslot
+ *   ويُلغى المؤقت، فلا تتراكم المستمعات والوحدات عند إعادة الرسم أو التنقل.
+ * - الإلغاء يُنهي الطلب بـ`cancelled` فوراً، وأي حدث متأخر بعده لا يُغيّر
+ *   النتيجة، فلا يُثبَّت ظهور إعلان أُلغي أو أُزيل موضعه.
  */
 export function requestSlotRender(request: SlotRenderRequest): Promise<AdResult> {
-  const { gpt: api, path, elementId } = request;
+  const { gpt: api, path, elementId, signal } = request;
   const timeoutMs = request.timeoutMs ?? RENDER_TIMEOUT_MS;
   const schedule = request.schedule
     ?? ((callback: () => void, ms: number) => globalThis.setTimeout(callback, ms) as unknown as number);
@@ -142,11 +234,16 @@ export function requestSlotRender(request: SlotRenderRequest): Promise<AdResult>
     let targetSlot: GptSlot | null = null;
     let pubads: GptPubAds | null = null;
     let timer: number | null = null;
+    let abortListener: (() => void) | null = null;
 
     const cleanup = () => {
       if (timer !== null) {
         cancelSchedule(timer);
         timer = null;
+      }
+      if (signal && abortListener) {
+        signal.removeEventListener('abort', abortListener);
+        abortListener = null;
       }
       if (pubads) {
         pubads.removeEventListener?.('slotRenderEnded', handler);
@@ -173,6 +270,16 @@ export function requestSlotRender(request: SlotRenderRequest): Promise<AdResult>
         : { kind: 'none', reason: 'no_inventory' });
     }
 
+    // إلغاء قبل أي طلب: لا slot ولا مؤقت ولا مستمع.
+    if (signal?.aborted) {
+      finish({ kind: 'none', reason: 'cancelled' });
+      return;
+    }
+    if (signal) {
+      abortListener = () => finish({ kind: 'none', reason: 'cancelled' });
+      signal.addEventListener('abort', abortListener);
+    }
+
     timer = schedule(() => finish({ kind: 'none', reason: 'no_inventory' }), timeoutMs);
 
     api.cmd.push(() => {
@@ -193,13 +300,19 @@ export function requestSlotRender(request: SlotRenderRequest): Promise<AdResult>
 }
 
 /** يعرض وحدة ويب في الحاوية ويعيد نتيجتها من حدث وحدتها وحدها. */
-function displaySlot(path: string, container: HTMLElement, placement: AdPlacement): Promise<AdResult> {
+function displaySlot(
+  path: string,
+  container: HTMLElement,
+  placement: AdPlacement,
+  signal?: AbortSignal,
+): Promise<AdResult> {
   const api = gpt();
   if (!api) return Promise.resolve({ kind: 'none', reason: 'no_provider' });
   return requestSlotRender({
     gpt: api,
     path,
     elementId: containerIdFor(container, placement),
+    signal,
   });
 }
 
@@ -207,15 +320,19 @@ export function createWebAdProvider(): AdProvider {
   return {
     name: 'gam',
     hasUnitFor: (placement) => isWebAdConfigured(placement),
-    async show(placement, container): Promise<AdResult> {
+    async show(placement, container, signal): Promise<AdResult> {
       // الويب يعرض داخل عنصر في الصفحة؛ بلا حاوية لا إعلان.
       if (!container) return { kind: 'none', reason: 'unsupported' };
       if (!isWebAdConfigured(placement)) return { kind: 'none', reason: 'no_provider' };
+      // أُلغي قبل التحميل: لا تحميل مكتبة ولا طلب وحدة.
+      if (signal?.aborted) return { kind: 'none', reason: 'cancelled' };
       const loaded = await loadGpt();
       if (!loaded) return { kind: 'none', reason: 'error' };
+      // أُلغي أثناء التحميل: لا طلب وحدة، والحجز يُحرَّر في المسار.
+      if (signal?.aborted) return { kind: 'none', reason: 'cancelled' };
       const config = readWebAdsConfig();
       const path = `/${config.networkCode}/${config.units[placement]}`;
-      return displaySlot(path, container, placement);
+      return displaySlot(path, container, placement, signal);
     },
   };
 }

@@ -639,6 +639,74 @@ jobs:
       - name: Two concurrent reservations at the daily cap
         run: bash artifacts/aani-social/supabase/tests/aani_ads_reservations_concurrency.sh
 
+  # صلاحية إدارة الإعلانات خادمياً على PostgreSQL مؤقت: بيئة لوحة الإدارة
+  # (auth + profiles + RBAC) ثم ترحيل RBAC وترحيل سجل التدقيق، ثم ترحيل
+  # إعدادات الإعلانات الحقيقي، ثم ترحيل الإصلاح مرتين (idempotency)، ثم
+  # الاختبار: المفتاح في الافتراضي الإداري وحده (11)، وبلا صف تفويض، والحساب
+  # الإداري يقرأ ويعدّل فعلياً ويُسجَّل التدقيق، والمالي والرسمي والعادي
+  # يُرفضون خادمياً (42501) بلا تغيير أي إعداد. لا Supabase ولا شبكة.
+  #
+  # لماذا يُضاف إلى CI (سبب تقني): لا توجد طرفية ولا قاعدة محلية هنا، فالتشغيل
+  # على PostgreSQL داخل CI هو الطريق الوحيد لتنفيذ السماح والرفض فعلياً بدل
+  # الاكتفاء بفحص الواجهة.
+  aani-ads-admin-permission-sql:
+    name: Ads admin permission SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_ads_admin_permission_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_ads_admin_permission_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the admin panel test schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_admin_panel_schema.sql
+
+      - name: Apply the admin RBAC migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+
+      - name: Apply the admin actions and audit migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      - name: Apply the ads settings migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280109000000_aani_ads_settings.sql
+
+      - name: Apply the ads admin permission migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280111000000_aani_ads_admin_permission.sql
+
+      - name: Re-apply the ads admin permission migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280111000000_aani_ads_admin_permission.sql
+
+      - name: Assert the admin allowance and the financial/official/normal refusals
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_ads_admin_permission.test.sql
+
   # مكافأة إعلان المكافأة على Deno: التحقق من توقيع SSV (DER → raw،
   # ECDSA P-256 SHA-256)، والزمن، والوحدة، والقيمة، وربط الجلسة بـHMAC،
   # ومنع التكرار والتزوير. بلا شبكة ولا أسرار (مفاتيح اختبارية تُولَّد في
@@ -3668,8 +3736,16 @@ jobs:
       - name: Apply the permission management migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280102000000_aani_admin_permission_management.sql
 
+      # صلاحية إدارة الإعلانات: تُضاف إلى الافتراضي الإداري وحده، فتتغيّر
+      # حصيلة صلاحيات الحساب الإداري من 10 إلى 11 (والاختبار يتحقق).
+      - name: Apply the ads admin permission migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280111000000_aani_ads_admin_permission.sql
+
       - name: Re-apply the permission management migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280102000000_aani_admin_permission_management.sql
+
+      - name: Re-apply the ads admin permission migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280111000000_aani_ads_admin_permission.sql
 
       - name: Assert the individual permissions are granted, revoked and audited
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_permission_management.test.sql

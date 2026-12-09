@@ -301,3 +301,128 @@ export async function runReservedAdFlow(
   await releaseReservation(flow, impressionId);
   return result;
 }
+
+
+// ——— طلب كسول لموضع إعلاني واحد ———
+
+/** حالة طلب موضع إعلاني واحد داخل تركيب واحد. */
+export type AdSlotState = 'idle' | 'requested' | 'ad' | 'none';
+
+export interface AdSlotController {
+  /**
+   * يحجز الحق في بدء طلب الموضع. يعيد true مرة واحدة فقط لكل موضع:
+   * الطلب البعيد لم يبدأ، والمرئي يبدأ مرة، والمقرَّر لا يُعاد طلبه أبداً.
+   */
+  claim(key: string): boolean;
+  /** يثبّت نتيجة الموضع بعد انتهاء طلبه (ظهر إعلان أو لا). */
+  settle(key: string, outcome: 'ad' | 'none'): void;
+  stateOf(key: string): AdSlotState;
+  /** هل حُسم الموضع؟ (لا طلب آخر بعده). */
+  decided(key: string): boolean;
+}
+
+/**
+ * مُمتلك طلبات الإعلانات لتركيب واحد: طلب واحد لكل موضع، وقرار واحد لا يُعاد.
+ *
+ * لا يعرف الشبكة ولا الزمن؛ الغرض منه منع الطلبات المكررة عند إعادة الرسم
+ * والتمرير والتنقل، ومنع إعادة طلب موضع فشل أو أُلغي، فلا تتضاعف الطلبات
+ * ولا تُستهلك حجوزات بلا عرض.
+ */
+export function createAdSlotController(): AdSlotController {
+  const states = new Map<string, AdSlotState>();
+  const stateOf = (key: string): AdSlotState => states.get(key) ?? 'idle';
+  return {
+    claim(key: string): boolean {
+      if (stateOf(key) !== 'idle') return false;
+      states.set(key, 'requested');
+      return true;
+    },
+    settle(key: string, outcome: 'ad' | 'none'): void {
+      states.set(key, outcome);
+    },
+    stateOf,
+    decided(key: string): boolean {
+      const state = stateOf(key);
+      return state === 'ad' || state === 'none';
+    },
+  };
+}
+
+// ——— تسلسل Reels المختلط (ريل/إعلان) ———
+
+export type AdSequenceItem<Post> =
+  | { kind: 'reel'; post: Post }
+  | { kind: 'ad'; key: string };
+
+export interface ReelsSequenceInput<Post> {
+  posts: Post[];
+  /** فهارس المنشورات التي يُدرج إعلان بعدها (0-based). */
+  adSlots: number[];
+  /** مفتاح ثابت لموضع الإعلان. */
+  adKeyForSlot: (index: number) => string;
+  /** مواضع إعلان بلا إعلان فعلي: تُسقَط فلا تبقى شريحة سوداء فارغة. */
+  droppedAdKeys?: ReadonlySet<string>;
+}
+
+/**
+ * يبني تسلسل Reels: كل ريل يتبعه إعلان إن كان موضعه مخططاً ولم يُسقط.
+ *
+ * - ترتيب الريلز كما هو، ولا يُحذف ريل أو منشور بسبب إعلان.
+ * - الإعلان يُسقط إذا لم يظهر (فشل/مهلة/لا مخزون/إلغاء)، فلا شريحة فارغة.
+ * - النتيجة تُستخدم في الرسم وفي حساب فهرس التمرير معاً، فلا ينفصل الاثنان.
+ */
+export function buildReelsSequence<Post>(input: ReelsSequenceInput<Post>): AdSequenceItem<Post>[] {
+  const dropped = input.droppedAdKeys ?? new Set<string>();
+  const slots = new Set(input.adSlots);
+  const sequence: AdSequenceItem<Post>[] = [];
+  input.posts.forEach((post, index) => {
+    sequence.push({ kind: 'reel', post });
+    if (!slots.has(index)) return;
+    const key = input.adKeyForSlot(index);
+    if (dropped.has(key)) return;
+    sequence.push({ kind: 'ad', key });
+  });
+  return sequence;
+}
+
+/**
+ * فهرس الريل الظاهر بعد تغيّر التسلسل (إسقاط إعلان لم يظهر).
+ *
+ * يُثبَّت على الفيديو نفسه بمعرّفه، فلا يقفز التمرير إلى ريل آخر ولا يضيع
+ * مكان المستخدم عند إسقاط شريحة إعلان.
+ */
+export function reelsIndexForPost<Post extends { id: string }>(
+  sequence: AdSequenceItem<Post>[],
+  postId: string | null | undefined,
+): number {
+  if (!postId) return 0;
+  const index = sequence.findIndex(
+    (item) => item.kind === 'reel' && item.post.id === postId,
+  );
+  return index < 0 ? 0 : index;
+}
+
+// ——— إعلان القصص: الفاصل الأدنى ———
+
+export interface StoryAdDueInput {
+  settings: AdsSettings | null | undefined;
+  /** مجموعات المستخدمين المفتوحة منذ آخر إعلان (تُصفَّر بعد كل إعلان). */
+  groupsSinceAd: number;
+}
+
+/**
+ * هل يُعرض إعلان قصص الآن بين مجموعتي مستخدمين؟
+ *
+ * - المفتاح العام والموضع والسقف اليومي من الخادم: أي إغلاق → لا إعلان.
+ * - الفاصل = `max(insertAfterItems, minIntervalItems)`: لا يكفي
+ *   `insertAfterItems` إذا كان أصغر من الحد الأدنى، فلا يتقارب إعلانان.
+ * - الإعلان بين مجموعات المستخدمين دائماً، لا داخل شرائح القصة نفسها.
+ */
+export function storyAdDue(input: StoryAdDueInput): boolean {
+  const entry = activePlacementSettings(input.settings, 'stories');
+  if (!entry) return false;
+  if (remainingToday(input.settings, 'stories') <= 0) return false;
+  const gap = Math.max(entry.insertAfterItems, entry.minIntervalItems);
+  const groups = Math.max(0, Math.trunc(input.groupsSinceAd));
+  return groups > 0 && groups >= gap;
+}
