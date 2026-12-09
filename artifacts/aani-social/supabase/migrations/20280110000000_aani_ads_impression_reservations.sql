@@ -13,7 +13,8 @@
 --      `impression_id`، ويحذف الحجوزات المنتهية قبل العدّ.
 --   3) `aani_ads_confirm_impression(id)`: يحوّل حجزاً سارياً إلى `shown`،
 --      ويُعيد `already = true` عند تكرار التثبيت بلا تعديل أي صف.
---   4) `aani_ads_cancel_impression(id)`: يحذف حجزاً لم يظهر (لا يمسّ `shown`).
+--   4) `aani_ads_cancel_impression(id)`: يحذف حجزاً سارياً لم يظهر (`shown`
+--      والمنتهي لا يُمسّان).
 --   5) `aani_ads_record_impression(placement, provider)`: نفس الدالة القديمة
 --      بنفس الاحتساب والسقف والصلاحيات، ويُصحّح تسلسلها إلى `max(seq)+1`
 --      فلا يصطدم بالمفتاح الفريد بعد تحرير حجز أو حذف صف (فجوة في `seq`).
@@ -233,10 +234,13 @@ begin
     raise exception 'AANI_ADS_IMPRESSION_REQUIRED' using errcode = '22023';
   end if;
 
+  -- التحرير لحجز سارٍ فقط: المنتهي ليس حجزاً فعلياً (يُحذف تلقائياً قبل العدّ
+  -- في الحجز والتسجيل)، وصف `shown` لا يُمسّ إطلاقاً.
   delete from public.aani_ads_impressions i
   where i.id = p_impression_id
     and i.user_id = v_user_id
-    and i.status = 'reserved';
+    and i.status = 'reserved'
+    and (i.expires_at is null or i.expires_at > now());
   get diagnostics v_deleted = row_count;
 
   return jsonb_build_object('cancelled', v_deleted > 0);

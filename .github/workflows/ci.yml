@@ -567,6 +567,78 @@ jobs:
       - name: Assert the reward path, replay and rollback rules
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_ad_rewards.test.sql
 
+  # حجوزات ظهور الإعلانات على PostgreSQL مؤقت: بيئة الهدايا المصغّرة (الأدوار
+  # وauth.uid() وprofiles)، ثم بدائل الإدارة التي يشير إليها ترحيل الإعدادات
+  # (فحص الصلاحية وسجل التدقيق)، ثم ترحيل إعدادات الإعلانات الحقيقي، ثم ترحيل
+  # الحجوزات مرتين (idempotency)، ثم الاختبار: السقف اليومي، والمهلة دقيقتان،
+  # والحجز المنتهي لا يُحتسب، ورفض حجز/تثبيت/تحرير مستخدم آخر، وتكرار التثبيت
+  # والتحرير بأمان، وعدم حذف/تعديل صفوف shown، وعدم تصادم seq بعد حذف أو فجوة،
+  # وبقاء احتساب العميل القديم. ثم جلستان متزامنتان بسقف 1: واحدة تحجز
+  # والأخرى تُرفض، وصف واحد فقط. لا Supabase حقيقي ولا شبكة ولا إنتاج.
+  #
+  # لماذا يُضاف إلى CI (سبب تقني): لا توجد طرفية ولا قاعدة بيانات محلية هنا،
+  # فالتشغيل على PostgreSQL داخل CI هو الطريق الوحيد لتنفيذ هذه القواعد فعلياً
+  # بدل الاكتفاء بكتابتها.
+  aani-ads-impressions-sql:
+    name: Ads impressions SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_ads_impressions_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_ads_impressions_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/gifts_test_harness.sql
+
+      # بدائل الإدارة فقط: قاعدة الاختبار بلا مستخدم إداري، والاختبار لا يمسّ
+      # مسار الإدارة، لكن ترحيل الإعدادات يشير إلى الدالتين فيجب أن توجدا.
+      - name: Add the admin permission and audit stubs
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_ads_schema.sql
+
+      - name: Apply the ads settings migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280109000000_aani_ads_settings.sql
+
+      - name: Apply the ads impression reservations migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280110000000_aani_ads_impression_reservations.sql
+
+      - name: Re-apply the ads impression reservations migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280110000000_aani_ads_impression_reservations.sql
+
+      - name: Assert the cap, expiry, ownership, shown rows and seq
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_ads_impression_reservations.test.sql
+
+      - name: Two concurrent reservations at the daily cap
+        run: bash artifacts/aani-social/supabase/tests/aani_ads_reservations_concurrency.sh
+
   # مكافأة إعلان المكافأة على Deno: التحقق من توقيع SSV (DER → raw،
   # ECDSA P-256 SHA-256)، والزمن، والوحدة، والقيمة، وربط الجلسة بـHMAC،
   # ومنع التكرار والتزوير. بلا شبكة ولا أسرار (مفاتيح اختبارية تُولَّد في

@@ -89,7 +89,7 @@ export async function requestAd({
   return runReservedAdFlow(
     {
       reserve: () => reserveAdImpression(placement, provider.name),
-      show: () => provider.show(placement, container ?? null),
+      show: () => provider.show(placement, container ?? null, signal),
       confirm: (impressionId) => confirmAdImpression(impressionId),
       cancel: (impressionId) => cancelAdImpression(impressionId),
     },

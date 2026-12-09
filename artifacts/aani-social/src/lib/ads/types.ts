@@ -66,6 +66,13 @@ export interface AdProvider {
   /**
    * يعرض إعلاناً للموضع: في الحاوية (ويب/عنصر داخل التدفق)، أو ملء الشاشة
    * (أصلي). يعيد `none` عند أي فشل، ولا يعرض نجاحاً وهمياً.
+   *
+   * `signal` إلغاء الطلب: مزوّد الأجهزة يفحصه بعد الموافقة وبعد تحضير
+   * الإعلان وقبل بدء العرض، فلا يبدأ عرض لطلب أُلغي (ويعيد `cancelled`).
    */
-  show(placement: AdPlacement, container: HTMLElement | null): Promise<AdResult>;
+  show(
+    placement: AdPlacement,
+    container: HTMLElement | null,
+    signal?: AbortSignal,
+  ): Promise<AdResult>;
 }
