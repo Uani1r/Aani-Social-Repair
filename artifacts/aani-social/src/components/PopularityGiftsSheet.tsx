@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { Plus, X } from 'lucide-react';
 
 import { ListSkeleton } from '@/components/Skeletons';
+import EarnFreeAdButton from '@/components/EarnFreeAdButton';
 import { cn } from '@/lib/utils';
 import { SignedImage } from '@/components/SignedMedia';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
@@ -42,8 +43,6 @@ type PopularityGiftsSheetProps = {
 };
 
 /* ---------- ثوابت التصميم ---------- */
-
-const GREEN_COLOR = '#22C55E'; // لون نص الربح المجاني
 
 /* رموز الهدايا الاحتياطية عند عدم توفر صورة من كتالوج قاعدة البيانات. */
 const giftEmoji = (name: string): string => {
@@ -247,15 +246,6 @@ export default function PopularityGiftsSheet({
     // عملية الشحن معطلة إلى حين تكامل مزود دفع فعّال من جهة الخادم.
     // لا يُضف أي رصيد، ولا يُستدعى أي مسار شحن من واجهة المستخدم.
     toast.info('خدمة شحن الرصيد غير متاحة حالياً.');
-  };
-
-  const onEarnFree = () => {
-    // لا يوجد مزود إعلانات مكافأة متكامل في المشروع: لا تُمنح عملات وهمية
-    // ولا يُ Claim أن مشاهدة إعلان تعمل. قبل تفعيل هذه الميزة، يجب:
-    //   1. اختيار مزود إعلانات مكافأة (مثلاً AdMob rewarded ads).
-    //   2. إضافة مسار خادم آمن يتحقق من اكتمال مشاهدة الإعلان ويمنع التكرار/التزوير.
-    //   3. إضافة دالة RPC تمنح العملات فقط بعد التحقق من جهة الخادم.
-    toast.info('خدمة الربح المجاني غير متاحة حالياً.');
   };
 
   const handleSend = async () => {
@@ -494,16 +484,11 @@ export default function PopularityGiftsSheet({
               </span>
             </button>
 
-            {/* زر الربح المجاني على اليسار */}
-            <button
-              type="button"
-              disabled={sending}
-              onClick={onEarnFree}
-              className="flex items-center gap-2 rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] px-3 py-2 text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <span className="text-lg">🎬</span>
-              <span className={`font-bold ${GREEN_COLOR}`}>اكسب مجاناً</span>
-            </button>
+            {/* زر الربح المجاني على اليسار: نفس مكوّن الإعدادات، مربوط بإعلان
+                AdMob المكافأة (5 عملات) وبتحقق Google SSV من جهة الخادم. */}
+            <div className={cn('min-w-0 flex-1', sending ? 'pointer-events-none opacity-50' : undefined)}>
+              <EarnFreeAdButton currentUserId={currentUserId} />
+            </div>
           </div>
 
           {/* ===== شبكة الهدايا ===== */}
