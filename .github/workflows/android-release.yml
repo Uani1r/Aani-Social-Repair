@@ -183,15 +183,16 @@ jobs:
             printf 'created (UTC): %s\n' "$created"
             printf 'valid until: %s\n' "$valid_until"
             printf '\n'
-            printf 'GitHub secrets — copy each value exactly as it appears on its line:\n'
+            printf 'GitHub secrets to add from this file (two of the four):\n'
             printf 'ANDROID_KEY_ALIAS=%s\n' "$ALIAS"
             printf 'ANDROID_KEYSTORE_PASSWORD=%s\n' "$PASS"
-            printf 'ANDROID_KEYSTORE_BASE64=%s\n' "$KS_BASE64"
             printf '\n'
-            printf 'PKCS12 uses the single password above for both the store and the key,\n'
+            printf 'PKCS12 uses this single password for both the store and the key,\n'
             printf 'so the signing step and this keystore cannot disagree.\n'
-            printf 'ANDROID_KEYSTORE_BASE64 above is the keystore itself, already base64 in one line.\n'
-            printf 'No command is needed: select the value only and copy it.\n'
+            printf 'The backup passphrase and the certificate fingerprint are separate.\n'
+            printf '\n'
+            printf 'NOT a build secret: the line below is for a manual restore on a computer only.\n'
+            printf 'ANDROID_KEYSTORE_BASE64=%s\n' "$KS_BASE64"
             printf '\n'
             printf 'Never commit this file and never paste its values into an issue or a chat.\n'
           } > "${WORK}/credentials.txt"
