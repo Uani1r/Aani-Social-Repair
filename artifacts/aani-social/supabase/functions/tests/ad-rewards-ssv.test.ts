@@ -35,10 +35,11 @@ import {
   serveAdRewardSession,
 } from "../ad-reward-session/index.ts";
 import {
+  AD_REWARD_SSV_FUNCTION,
   createAdRewardSsvHandler,
   type AdRewardGrantInput,
   type AdRewardGrantRepository,
-} from "../ad-reward-ssv/index.ts";
+} from "../_shared/adRewards.ts";
 
 const SESSION_ID = "11111111-1111-4111-8111-111111111111";
 const USER_ID = "22222222-2222-4222-8222-222222222222";
@@ -998,6 +999,115 @@ Deno.test("التحقق المباشر من التوقيع يعمل للمفتا
   );
 });
 
+// ---------------------------------------------------------------------------
+// 10) سبب التعليق الجذري: نقطة Deno بلا مستمع، وتسجيل آمن للمرحلة
+// ---------------------------------------------------------------------------
+
+Deno.test("نقطة الدنو تسجّل Deno.serve والمنطق في _shared (سبب 150 ثانية)", async () => {
+  const entry = await Deno.readTextFile(
+    new URL("../ad-reward-ssv/index.ts", import.meta.url),
+  );
+  const shared = await Deno.readTextFile(
+    new URL("../_shared/adRewards.ts", import.meta.url),
+  );
+  // بلا Deno.serve لا مستمع HTTP، فينتظر الطلب حتى مهلة العامل ثم 546.
+  assert(entry.includes("Deno.serve("), "نقطة الدنو يجب أن تسجّل Deno.serve");
+  assert(entry.includes("createAdRewardSsvHandler("), "تسجيل معالج SSV");
+  assertEquals(
+    entry.includes("verifyAdRewardSignature"),
+    false,
+    "المنطق في _shared لا في نقطة الدنو",
+  );
+  assert(
+    shared.includes("export function createAdRewardSsvHandler("),
+    "المعالج في الوحدة المشتركة ليُختبر بلا شبكة",
+  );
+  assertEquals(AD_REWARD_SSV_FUNCTION, "ad-reward-ssv");
+});
+
+Deno.test("سجل آمن: المرحلة والنتيجة والمدة فقط بلا محتوى حساس", async () => {
+  const lines: string[] = [];
+  const fetchImpl = (async (input: string | URL | Request) => {
+    if (String(input).startsWith(KEYS_URL)) {
+      return new Response(keysJson, { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      ok: true,
+      duplicate: false,
+      status: "granted",
+      balance: 105,
+      free_balance: 5,
+    }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions(),
+    fetchImpl,
+    keysUrl: `${KEYS_URL}?log-safe`,
+    log: (line) => lines.push(line),
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 200);
+  assert(lines.length >= 1, "لا بد من سطر لكل مرحلة انتظار");
+
+  const stages = ["keys", "signature", "evaluate", "grant", "request"];
+  for (const line of lines) {
+    assert(
+      /^\[ad-reward\] stage=(keys|keys_refresh|signature|evaluate|grant|request) outcome=(ok|timeout|failed) elapsed_ms=\d+$/
+        .test(line),
+      `سطر غير مطابق: ${line}`,
+    );
+    for (const forbidden of [
+      USER_ID,
+      SESSION_ID,
+      OTHER_USER_ID,
+      SECRET,
+      KEY_ID,
+      KEYS_URL,
+      SSV_URL,
+      "custom_data=",
+      "signature=",
+      "user_id=",
+      "transaction_id=",
+    ]) {
+      assertEquals(
+        line.includes(forbidden),
+        false,
+        `تسريب محتوى حساس في السجل: ${line}`,
+      );
+    }
+  }
+  for (const stage of stages) {
+    assert(
+      lines.some((line) => line.includes(`stage=${stage} `)),
+      `المرحلة ${stage} غير مسجلة`,
+    );
+  }
+});
+
+Deno.test("السجل يحدّد المرحلة التي توقف عندها الطلب", async () => {
+  const lines: string[] = [];
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions(),
+    deadlineMs: 40,
+    keysTimeoutMs: 60_000,
+    fetchImpl: (async () =>
+      new Promise<Response>(() => {})) as unknown as typeof fetch,
+    keysUrl: `${KEYS_URL}?log-timeout`,
+    repository: recorder().repository,
+    log: (line) => lines.push(line),
+  });
+  const response = await handler(new Request(await buildUrl()));
+  assertEquals(response.status, 500);
+  assertEquals((await response.json()).code, "deadline_exceeded");
+  assert(
+    lines.some((line) => line.includes("stage=keys outcome=timeout")),
+    "مرحلة جلب المفاتيح هي التي علّقت",
+  );
+  assert(
+    lines.some((line) => line.includes("stage=request outcome=timeout")),
+    "والسقف الشامل هو الذي أنهى الطلب",
+  );
+});
 
 // ---------------------------------------------------------------------------
 // 11) نقطة Deno لإنشاء الجلسة: مستمع HTTP مربوط بالمعالج نفسه
