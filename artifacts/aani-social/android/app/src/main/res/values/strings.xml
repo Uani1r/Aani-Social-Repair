@@ -4,7 +4,7 @@
     <string name="title_activity_main">Aani Social</string>
     <string name="package_name">com.aani.social</string>
     <string name="custom_url_scheme">com.aani.social</string>
-    <!-- معرّف تطبيق AdMob الاختباري الموثق من Google (ليس إنتاجياً).
-         لا يُستبدل بمعرّف إنتاج إلا بعد اعتماد الإعلانات ونشرها. -->
-    <string name="admob_app_id" translatable="false">ca-app-pub-3940256099942544~3347511713</string>
+    <!-- معرّف تطبيق AdMob الإنتاجي لمنصة Android لهذا التطبيق.
+         وحدات الإعلان لا تُكرَّر هنا: الخادم يقرأها من متغيرات بيئة الدوال. -->
+    <string name="admob_app_id" translatable="false">ca-app-pub-9250862386959827~9622418030</string>
 </resources>

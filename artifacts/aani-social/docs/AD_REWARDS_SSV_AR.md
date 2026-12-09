@@ -102,16 +102,20 @@ iOS، Flutter، Unity). لذلك:
 - الحساب الموقوف يُفحص خادمياً لحظة الجلسة ولحظة المنح (`aani_admin_is_suspended`).
 
 
-## معرّفات الاختبار المستخدمة (ليست إنتاجية)
+## معرّفات AdMob المعتمدة
 
-- تطبيق Android: `ca-app-pub-3940256099942544~3347511713`
-  (`android/app/src/main/res/values/strings.xml`).
-- تطبيق iOS: `ca-app-pub-3940256099942544~1458002511`
-  (`ios/App/App/Info.plist`).
-- وحدة إعلان مكافأة اختبارية: `ca-app-pub-3940256099942544/5224354917`
-  (Android) و`ca-app-pub-3940256099942544/1712485313` (iOS) في
-  `supabase/functions/_shared/adRewards.ts`.
-- لا مفاتيح ولا أسرار ولا معرّفات إنتاج في المستودع.
+- تطبيق Android: `ca-app-pub-9250862386959827~9622418030`
+  (`android/app/src/main/res/values/strings.xml`، ويقرأه
+  `AndroidManifest.xml` عبر `@string/admob_app_id`).
+- تطبيق iOS: `ca-app-pub-9250862386959827~3226715860`
+  (`ios/App/App/Info.plist` في `GADApplicationIdentifier`).
+- وحدات إعلان المكافأة الإنتاجية **لا تُخزَّن في المستودع**: يقرأها الخادم من
+  متغيرَي البيئة `AD_REWARD_AD_UNIT_ID_ANDROID` و`AD_REWARD_AD_UNIT_ID_IOS`،
+  ولكل منصة وحدتها ولا تُشتق واحدة من الأخرى.
+- الثابتان `AD_REWARD_TEST_AD_UNIT_ANDROID` و`AD_REWARD_TEST_AD_UNIT_IOS` في
+  `supabase/functions/_shared/adRewards.ts` اختباريان للاختبارات وحدها، ولا
+  يُستخدمان في الإنتاج (ولا تُرسل إشعارات SSV للإعلانات الاختبارية).
+- لا مفاتيح ولا أسرار في المستودع؛ سر الجلسة في بيئة الدوال وحدها.
 
 ## حالة التسجيل الأصلي
 
@@ -122,7 +126,7 @@ iOS، Flutter، Unity). لذلك:
   و`android/app/capacitor.build.gradle` — مع `playServicesAdsVersion = 25.4.0`
   و`userMessagingPlatformVersion = 4.0.0` و`androidxCoreKTXVersion = 1.15.0`
   في `android/variables.gradle` (وهي افتراضيات الإضافة 8.5.1)، ومعرّف التطبيق
-  الاختباري في `AndroidManifest.xml` و`strings.xml`. بناء `assembleDebug` نجح
+  الإنتاجي في `AndroidManifest.xml` و`strings.xml`. بناء `assembleDebug` نجح
   (BUILD SUCCESSFUL وAPK ناتج)، ومهام `:capacitor-community-admob` نُفِّذت.
 - **iOS**: الحزمة تدعم SPM (`Package.swift` في جذر الحزمة، منتج
   `CapacitorCommunityAdmob`)، والتسجيل في `ios/App/CapApp-SPM/Package.swift`
