@@ -333,3 +333,273 @@ test('حجز بلا معرّف لا يُعدّ حجزاً صالحاً فلا ع
   assert.equal(result.kind === 'none' ? result.reason : null, 'error');
   assert.equal(shown, 0);
 });
+
+// ——— إلغاء الطلب واستثناءاته: لا عرض ولا ظهور وهمي ولا وعد مرفوض ———
+
+test('إلغاء قبل بدء الطلب: لا حجز ولا عرض ولا تثبيت', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let reserved = 0;
+  let shown = 0;
+
+  const result = await runReservedAdFlow(
+    {
+      reserve: async () => {
+        reserved += 1;
+        return { allowed: true, impressionId: 'imp-late' };
+      },
+      show: async () => {
+        shown += 1;
+        return { kind: 'ad', provider: 'gam', adUnit: '/net/feed' };
+      },
+      confirm: async () => true,
+      cancel: async () => true,
+    },
+    { signal: controller.signal },
+  );
+
+  assert.equal(result.kind, 'none');
+  assert.equal(result.kind === 'none' ? result.reason : null, 'cancelled');
+  assert.equal(reserved, 0, 'لا حجز بعد الإلغاء');
+  assert.equal(shown, 0, 'لا عرض بعد الإلغاء');
+});
+
+test('إلغاء بين الحجز والعرض: يحرّر الحجز ولا يعرض ولا يثبّت', async () => {
+  const controller = new AbortController();
+  const confirmed: string[] = [];
+  const cancelled: string[] = [];
+  let shown = 0;
+
+  const result = await runReservedAdFlow(
+    {
+      reserve: async () => {
+        // أُلغي الطلب بعد وصول الحجز وقبل العرض (تغيّر موضع/إلغاء تركيب).
+        controller.abort();
+        return { allowed: true, impressionId: 'imp-gap' };
+      },
+      show: async () => {
+        shown += 1;
+        return { kind: 'ad', provider: 'gam', adUnit: '/net/feed' };
+      },
+      confirm: async (id) => {
+        confirmed.push(id);
+        return true;
+      },
+      cancel: async (id) => {
+        cancelled.push(id);
+        return true;
+      },
+    },
+    { signal: controller.signal },
+  );
+
+  assert.equal(result.kind, 'none');
+  assert.equal(result.kind === 'none' ? result.reason : null, 'cancelled');
+  assert.equal(shown, 0, 'لا عرض إعلان ملغى');
+  assert.deepEqual(confirmed, [], 'لا تثبيت لإعلان لم يُعرض');
+  assert.deepEqual(cancelled, ['imp-gap'], 'الحجز يُحرَّر فلا يعلق السقف');
+});
+
+test('إلغاء أثناء العرض بعد ظهور داخل التدفق: لا يثبّت ظهوراً أُزيلت حاويته', async () => {
+  const controller = new AbortController();
+  const confirmed: string[] = [];
+  const cancelled: string[] = [];
+
+  const result = await runReservedAdFlow(
+    {
+      reserve: async () => ({ allowed: true, impressionId: 'imp-shown' }),
+      show: async () => {
+        controller.abort();
+        // المزوّد رمى الظهور بعد أن أُزيلت الحاوية (إلغاء تركيب/تغيّر موضع).
+        return { kind: 'ad', provider: 'gam', adUnit: '/net/reels' };
+      },
+      confirm: async (id) => {
+        confirmed.push(id);
+        return true;
+      },
+      cancel: async (id) => {
+        cancelled.push(id);
+        return true;
+      },
+    },
+    { signal: controller.signal },
+  );
+
+  assert.equal(result.kind, 'none', 'إعلان أُزيلت حاويته لا يُعرض كظهور');
+  assert.equal(result.kind === 'none' ? result.reason : null, 'cancelled');
+  assert.deepEqual(confirmed, [], 'لا تثبيت ظهور لإعلان لم يعد معروضاً');
+  assert.deepEqual(cancelled, ['imp-shown'], 'الحجز يُحرَّر فلا تُحسب حصة');
+});
+
+test('إلغاء أثناء عرض ملء الشاشة: الظهور وقع فعلاً فيُثبَّت', async () => {
+  const controller = new AbortController();
+  const confirmed: string[] = [];
+  const cancelled: string[] = [];
+
+  const result = await runReservedAdFlow(
+    {
+      reserve: async () => ({ allowed: true, impressionId: 'imp-full' }),
+      show: async () => {
+        controller.abort();
+        // Interstitial أصلي عرض نفسه فوق التطبيق وانتهى.
+        return { kind: 'ad', provider: 'admob', adUnit: 'ca-app-pub-1/2', fullscreen: true };
+      },
+      confirm: async (id) => {
+        confirmed.push(id);
+        return true;
+      },
+      cancel: async (id) => {
+        cancelled.push(id);
+        return true;
+      },
+    },
+    { signal: controller.signal },
+  );
+
+  assert.equal(result.kind, 'ad', 'ظهور ملء الشاشة وقع فعلاً');
+  assert.deepEqual(confirmed, ['imp-full'], 'يُثبَّت الظهور الواقع');
+  assert.deepEqual(cancelled, [], 'لا يُحرَّر ظهور وقع');
+});
+
+test('إلغاء أثناء العرض بلا ظهور: يحرّر الحجز ولا يثبّت', async () => {
+  const controller = new AbortController();
+  const confirmed: string[] = [];
+  const cancelled: string[] = [];
+
+  const result = await runReservedAdFlow(
+    {
+      reserve: async () => ({ allowed: true, impressionId: 'imp-cancel' }),
+      show: async () => {
+        controller.abort();
+        return { kind: 'none', reason: 'cancelled' };
+      },
+      confirm: async (id) => {
+        confirmed.push(id);
+        return true;
+      },
+      cancel: async (id) => {
+        cancelled.push(id);
+        return true;
+      },
+    },
+    { signal: controller.signal },
+  );
+
+  assert.equal(result.kind, 'none');
+  assert.equal(result.kind === 'none' ? result.reason : null, 'cancelled');
+  assert.deepEqual(confirmed, []);
+  assert.deepEqual(cancelled, ['imp-cancel'], 'لا تُستهلك حصة على إعلان ملغى');
+});
+
+test('استثناء الحجز أو العرض: error بلا وعد مرفوض وبلا عرض', async () => {
+  let reservedShown = 0;
+  const reserveThrew = await runReservedAdFlow({
+    reserve: async () => {
+      throw new Error('network');
+    },
+    show: async () => {
+      reservedShown += 1;
+      return { kind: 'ad', provider: 'gam', adUnit: '/net/feed' };
+    },
+    confirm: async () => true,
+    cancel: async () => true,
+  });
+  // الاستثناء لا يخرج من المسار كوعد مرفوض: النتيجة قيمة لا رمي.
+  assert.equal(reserveThrew.kind, 'none');
+  assert.equal(reserveThrew.kind === 'none' ? reserveThrew.reason : null, 'error');
+  assert.equal(reservedShown, 0, 'لا عرض بلا حجز');
+
+  const cancelled: string[] = [];
+  const showThrew = await runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-throw' }),
+    show: async () => {
+      throw new Error('gpt');
+    },
+    confirm: async () => true,
+    cancel: async (id) => {
+      cancelled.push(id);
+      return true;
+    },
+  });
+  assert.equal(showThrew.kind, 'none');
+  assert.equal(showThrew.kind === 'none' ? showThrew.reason : null, 'error');
+  assert.deepEqual(cancelled, ['imp-throw'], 'الحجز يُحرَّر بعد استثناء العرض');
+});
+
+test('فشل التحرير أو التثبيت لا يترك وعداً مرفوضاً ولا يقلب النتيجة', async () => {
+  const released = await runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-r1' }),
+    show: async () => ({ kind: 'none', reason: 'no_inventory' }),
+    confirm: async () => true,
+    cancel: async () => {
+      throw new Error('network');
+    },
+  });
+  assert.equal(released.kind, 'none');
+  assert.equal(released.kind === 'none' ? released.reason : null, 'no_inventory');
+
+  const confirmedFail = await runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-r2' }),
+    show: async () => ({ kind: 'ad', provider: 'admob', adUnit: 'ca-app-pub-1/2', fullscreen: true }),
+    confirm: async () => {
+      throw new Error('network');
+    },
+    cancel: async () => {
+      throw new Error('network');
+    },
+  });
+  // ظهور وقع: فشل التثبيت لا يجعله «لم يُعرض» ولا يحرّره.
+  assert.equal(confirmedFail.kind, 'ad');
+});
+
+test('تثبيت أو تحرير مرة واحدة فقط لكل مسار', async () => {
+  const calls: string[] = [];
+  await runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-once' }),
+    show: async () => ({ kind: 'ad', provider: 'gam', adUnit: '/net/feed' }),
+    confirm: async (id) => {
+      calls.push(`confirm:${id}`);
+      return true;
+    },
+    cancel: async (id) => {
+      calls.push(`cancel:${id}`);
+      return true;
+    },
+  });
+  assert.deepEqual(calls, ['confirm:imp-once'], 'تثبيت واحد بلا تكرار');
+
+  const noneCalls: string[] = [];
+  await runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-once-none' }),
+    show: async () => ({ kind: 'none', reason: 'no_inventory' }),
+    confirm: async (id) => {
+      noneCalls.push(`confirm:${id}`);
+      return true;
+    },
+    cancel: async (id) => {
+      noneCalls.push(`cancel:${id}`);
+      return true;
+    },
+  });
+  assert.deepEqual(noneCalls, ['cancel:imp-once-none'], 'تحرير واحد بلا تكرار');
+});
+
+test('المهلة والملكية يُحسمان في الخادم: العميل يرسل معرّف الحجز وحده', async () => {
+  // العميل لا يعرف صاحبه ولا تاريخ انتهاء الحجز ولا يمرّر أي معرّف مستخدم؛
+  // الملكية (auth.uid()) والمهلة (دقيقتان) والسقف كلها في دوال الخادم:
+  // reserve(placement, provider) ثم confirm/cancel(impression_id).
+  // لا قاعدة بيانات ولا اتصال Supabase هنا، فحالات «حجز مستخدم آخر» و«حجز
+  // منتهٍ» لا يمكن اختبارها في هذه البيئة — تُختبر في الخادم وحده.
+  const confirmed: string[] = [];
+  const result = await runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-server' }),
+    show: async () => ({ kind: 'ad', provider: 'gam', adUnit: '/net/feed' }),
+    confirm: async (id) => {
+      confirmed.push(id);
+      return true;
+    },
+    cancel: async () => true,
+  });
+  assert.equal(result.kind, 'ad');
+  assert.deepEqual(confirmed, ['imp-server'], 'معرّف الحجز وحده يمرّ للتثبيت');
+});

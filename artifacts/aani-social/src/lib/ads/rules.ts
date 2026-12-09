@@ -197,15 +197,67 @@ export interface ReservedAdFlow {
   cancel: (impressionId: string) => Promise<boolean>;
 }
 
+export interface ReservedAdFlowOptions {
+  /** إلغاء الطلب: إلغاء تركيب المكوّن أو تغيّر الموضع/الإعدادات. */
+  signal?: AbortSignal;
+}
+
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
+/** يحرّر الحجز بأمان: فشل التحرير لا يمنع إكمال المسار (الحجز ينتهي بمهلته). */
+async function releaseReservation(
+  flow: ReservedAdFlow,
+  impressionId: string,
+): Promise<boolean> {
+  try {
+    return await flow.cancel(impressionId);
+  } catch {
+    return false;
+  }
+}
+
+/** يثبّت الظهور بأمان: فشل التثبيت لا يقلب ظهوراً وقع إلى فشل. */
+async function confirmImpression(
+  flow: ReservedAdFlow,
+  impressionId: string,
+): Promise<boolean> {
+  try {
+    return await flow.confirm(impressionId);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * حجز ثم عرض ثم تثبيت — لا تُستهلك الحصة اليومية إلا بظهور فعلي.
  *
  * - رفض الحجز (السقف أو الإعداد) → لا عرض إطلاقاً.
  * - ظهور إعلان → تثبيت الظهور (وفشل التثبيت لا يُلغي ظهوراً وقع).
  * - لا مخزون/حجب/فشل/مهلة → تحرير الحجز فلا تُحسب على المستخدم.
+ * - إلغاء قبل بدء الطلب أو بين الحجز والعرض → لا عرض ولا تثبيت، وتحرير الحجز.
+ * - إلغاء أثناء العرض: إن كانت حاوية الإعلان أُزيلت فلا تثبيت ويُحرَّر الحجز،
+ *   وإن كان الإعلان ملء الشاشة (أصلي) عرض نفسه فعلاً فيُثبَّت ظهوره.
+ * - أي استثناء من الحجز/العرض → `error` بلا رفض غير معالَج، مع تحرير آمن.
+ *
+ * التحرير والتثبيت لا يُطلقان وعداً مرفوضاً أبداً، فالحجز ينتهي بمهلته
+ * (دقيقتان) حتى لو فشل التحرير، ولا يتوقف تحميل المحتوى على أي منهما.
  */
-export async function runReservedAdFlow(flow: ReservedAdFlow): Promise<AdResult> {
-  const reservation = await flow.reserve();
+export async function runReservedAdFlow(
+  flow: ReservedAdFlow,
+  options: ReservedAdFlowOptions = {},
+): Promise<AdResult> {
+  const signal = options.signal;
+  // أُلغي قبل أي شبكة: لا حجز ولا عرض.
+  if (isAborted(signal)) return { kind: 'none', reason: 'cancelled' };
+
+  let reservation: AdReservation;
+  try {
+    reservation = await flow.reserve();
+  } catch {
+    return { kind: 'none', reason: 'error' };
+  }
   if (!reservation.allowed) {
     return { kind: 'none', reason: reservation.reason };
   }
@@ -214,14 +266,38 @@ export async function runReservedAdFlow(flow: ReservedAdFlow): Promise<AdResult>
     return { kind: 'none', reason: 'error' };
   }
 
-  const result = await flow.show();
+  const impressionId = reservation.impressionId;
+
+  // أُلغي بين الحجز والعرض: لا عرض ولا تثبيت، والحجز يُحرَّر فوراً.
+  if (isAborted(signal)) {
+    await releaseReservation(flow, impressionId);
+    return { kind: 'none', reason: 'cancelled' };
+  }
+
+  let result: AdResult;
+  try {
+    result = await flow.show();
+  } catch {
+    // العرض رمى استثناءً: لم يقع ظهور → تحرير آمن.
+    await releaseReservation(flow, impressionId);
+    return { kind: 'none', reason: 'error' };
+  }
+
   if (result.kind === 'ad') {
-    // الظهور وقع فعلاً: يُثبَّت، وفشل التثبيت لا يُحوّل الظهور إلى فشل.
-    await flow.confirm(reservation.impressionId).catch(() => false);
+    // الإعلان ظهر فعلاً، لكن إلغاء الطلب أثناء العرض يعني أن حاوية الإعلان
+    // (في التدفق) أُزيلت مع تركيب المكوّن: ظهورها لم يعد قائماً، فلا يُثبَّت
+    // ظهور لم يره المستخدم، ويُحرَّر الحجز بدلاً منه.
+    // إعلان ملء الشاشة (أصلي) استثناء: عرض نفسه فوق التطبيق فعلاً، فيُثبَّت
+    // ظهوره ولو أُلغي الطلب بعده، وفشل التثبيت لا يُحوّله إلى فشل.
+    if (isAborted(signal) && result.fullscreen !== true) {
+      await releaseReservation(flow, impressionId);
+      return { kind: 'none', reason: 'cancelled' };
+    }
+    await confirmImpression(flow, impressionId);
     return result;
   }
 
   // لا ظهور: يُحرَّر الحجز، وفشل التحرير لا يمنع إكمال المسار.
-  await flow.cancel(reservation.impressionId).catch(() => false);
+  await releaseReservation(flow, impressionId);
   return result;
 }

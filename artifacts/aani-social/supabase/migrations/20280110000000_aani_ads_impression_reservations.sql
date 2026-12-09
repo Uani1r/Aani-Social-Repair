@@ -11,14 +11,19 @@
 --   2) `aani_ads_reserve_impression(placement, provider)`: حجز ذرّي بمهلة
 --      دقيقتين يحترم المفتاح العام وإعداد الموضع والسقف اليومي، ويعيد
 --      `impression_id`، ويحذف الحجوزات المنتهية قبل العدّ.
---   3) `aani_ads_confirm_impression(id)`: يحوّل حجزاً سارياً إلى `shown`.
+--   3) `aani_ads_confirm_impression(id)`: يحوّل حجزاً سارياً إلى `shown`،
+--      ويُعيد `already = true` عند تكرار التثبيت بلا تعديل أي صف.
 --   4) `aani_ads_cancel_impression(id)`: يحذف حجزاً لم يظهر (لا يمسّ `shown`).
+--   5) `aani_ads_record_impression(placement, provider)`: نفس الدالة القديمة
+--      بنفس الاحتساب والسقف والصلاحيات، ويُصحّح تسلسلها إلى `max(seq)+1`
+--      فلا يصطدم بالمفتاح الفريد بعد تحرير حجز أو حذف صف (فجوة في `seq`).
 --
 -- الحد اليومي = صفوف اليوم (المثبتة + الحجوزات السارية)؛ الحجز المنتهي أو
 -- المحرَّر لا يُحتسب. اليوم بتوقيت العراق من now() في الخادم وحده.
 --
--- `aani_ads_record_impression` تبقى كما هي للتوافق مع عملاء قدامى (تُدرج
--- `shown` مباشرة)، والعميل الحالي لا يستخدمها.
+-- الصفوف القديمة `shown` لا تُحذف ولا تُعدّل هنا؛ ولا يتغيّر أي احتساب أو سقف.
+-- العملاء القدامى يبقون على `aani_ads_record_impression` بلا كسر، والعميل
+-- الحالي يستخدم حجز ← عرض ← تثبيت.
 -- =====================================================================
 begin;
 
@@ -176,10 +181,28 @@ begin
   returning i.id into v_id;
 
   if v_id is null then
-    return jsonb_build_object('confirmed', false);
+    -- تكرار التثبيت آمن: صف ظهر فعلاً لهذا المستخدم يُعاد «مثبَّت سابقاً»
+    -- بلا أي تعديل عليه. حجز منتهٍ أو محرَّر أو حجز مستخدم آخر → false.
+    select i.id into v_id
+    from public.aani_ads_impressions i
+    where i.id = p_impression_id
+      and i.user_id = v_user_id
+      and i.status = 'shown';
+    if v_id is null then
+      return jsonb_build_object('confirmed', false);
+    end if;
+    return jsonb_build_object(
+      'confirmed', true,
+      'impression_id', v_id,
+      'already', true
+    );
   end if;
 
-  return jsonb_build_object('confirmed', true, 'impression_id', v_id);
+  return jsonb_build_object(
+    'confirmed', true,
+    'impression_id', v_id,
+    'already', false
+  );
 end;
 $$;
 revoke all on function public.aani_ads_confirm_impression(uuid)
@@ -222,6 +245,109 @@ $$;
 revoke all on function public.aani_ads_cancel_impression(uuid)
   from public, anon, authenticated;
 grant execute on function public.aani_ads_cancel_impression(uuid)
+  to authenticated;
+
+-- =====================================================================
+-- 4) التوافق: `aani_ads_record_impression` كما هي، مع تصحيح التسلسل
+--
+-- المشكلة: النسخة القديمة تُدرج `seq = عدد اليوم + 1`، فيصطدم المفتاح الفريد
+-- (user_id, placement, impression_day, seq) متى وُجدت فجوة في التسلسل (حجز
+-- محرَّر أو صف قديم محذوف) — فيفشل الإدراج بخطأ قيد، ويضيع الظهور.
+--
+-- ما يتغيّر هنا فقط: `seq = max(seq) + 1`، وحذف الحجوزات المنتهية قبل العدّ
+-- (فلا يُحتسب حجز منتهٍ على عميل قديم). الاحتساب والسقف والمفتاح العام
+-- والموضع والصلاحيات والنتيجة كما هي تماماً، والصفوف `shown` لا تُمسّ.
+-- =====================================================================
+create or replace function public.aani_ads_record_impression(
+  p_placement text,
+  p_provider text default 'unknown'
+)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_placement text := lower(btrim(coalesce(p_placement, '')));
+  v_provider text := lower(btrim(coalesce(nullif(p_provider, ''), 'unknown')));
+  v_day date := public.aani_ads_day();
+  v_global boolean;
+  v_placement_row public.aani_ads_placements%rowtype;
+  v_used integer;
+  v_seq integer;
+begin
+  if v_user_id is null then
+    raise exception 'AANI_ADS_AUTH_REQUIRED' using errcode = '42501';
+  end if;
+  if v_placement not in ('home_feed', 'reels', 'stories') then
+    raise exception 'AANI_ADS_PLACEMENT_INVALID' using errcode = '22023';
+  end if;
+
+  select s.global_enabled into v_global
+  from public.aani_ads_settings s where s.id = 1;
+  if not coalesce(v_global, false) then
+    return jsonb_build_object('allowed', false, 'reason', 'global_disabled');
+  end if;
+
+  select * into v_placement_row
+  from public.aani_ads_placements p where p.placement = v_placement;
+  if not found or not v_placement_row.enabled then
+    return jsonb_build_object('allowed', false, 'reason', 'placement_disabled');
+  end if;
+
+  -- قفل تسلسلي لكل (مستخدم، موضع): طلبان متزامنان لا يتجاوزان السقف.
+  perform pg_advisory_xact_lock(
+    hashtext('aani_ads:' || v_user_id::text || ':' || v_placement)
+  );
+
+  -- الحجوزات المنتهية لا تُحتسب: تُحذف قبل العدّ (لم يظهر معها إعلان).
+  delete from public.aani_ads_impressions i
+  where i.user_id = v_user_id
+    and i.placement = v_placement
+    and i.impression_day = v_day
+    and i.status = 'reserved'
+    and (i.expires_at is null or i.expires_at <= now());
+
+  select count(*)::int into v_used
+  from public.aani_ads_impressions i
+  where i.user_id = v_user_id
+    and i.placement = v_placement
+    and i.impression_day = v_day;
+
+  if v_used >= v_placement_row.max_ads_per_user_per_day then
+    return jsonb_build_object(
+      'allowed', false,
+      'reason', 'daily_cap',
+      'shown_today', v_used,
+      'remaining', 0
+    );
+  end if;
+
+  -- التسلسل لا يُعاد استخدامه بعد التحرير أو الحذف: max(seq) + 1.
+  select coalesce(max(i.seq), 0) + 1 into v_seq
+  from public.aani_ads_impressions i
+  where i.user_id = v_user_id
+    and i.placement = v_placement
+    and i.impression_day = v_day;
+
+  insert into public.aani_ads_impressions (
+    user_id, placement, impression_day, seq, provider, status, confirmed_at
+  ) values (
+    v_user_id, v_placement, v_day, v_seq, v_provider, 'shown', now()
+  );
+
+  return jsonb_build_object(
+    'allowed', true,
+    'shown_today', v_used + 1,
+    'remaining', v_placement_row.max_ads_per_user_per_day - (v_used + 1)
+  );
+end;
+$$;
+revoke all on function public.aani_ads_record_impression(text, text)
+  from public, anon, authenticated;
+grant execute on function public.aani_ads_record_impression(text, text)
   to authenticated;
 
 commit;

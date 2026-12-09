@@ -57,6 +57,8 @@ export interface RequestAdInput {
   placement: AdPlacement;
   /** حاوية العرض للويب (وفي الأصلية تُترك null للإعلان ملء الشاشة). */
   container?: HTMLElement | null;
+  /** إلغاء الطلب عند إلغاء تركيب المكوّن أو تغيّر الموضع/الإعدادات. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -64,11 +66,16 @@ export interface RequestAdInput {
  *
  * «حجز ثم عرض ثم تثبيت»: الحجز يمنع تجاوز السقف تحت التزامن، ولا يُحتسب
  * ظهورٌ لم يقع — فشل التحميل أو غياب المخزون أو الحجب يحرّر الحجز.
+ *
+ * `signal` يلغي الطلب في أي مرحلة: قبل الحجز، أو بين الحجز والعرض (فيُحرَّر
+ * الحجز بلا عرض)، أو أثناء العرض (فلا يُثبَّت ظهور أُزيلت حاويته، ويُثبَّت
+ * ظهور ملء الشاشة الذي عرض نفسه فعلاً.
  */
 export async function requestAd({
   settings,
   placement,
   container,
+  signal,
 }: RequestAdInput): Promise<AdResult> {
   if (!settings) return { kind: 'none', reason: 'error' };
   if (!settings.globalEnabled) return { kind: 'none', reason: 'global_disabled' };
@@ -79,10 +86,13 @@ export async function requestAd({
   const provider = selectAdProvider();
   if (!provider.hasUnitFor(placement)) return { kind: 'none', reason: 'no_provider' };
 
-  return runReservedAdFlow({
-    reserve: () => reserveAdImpression(placement, provider.name),
-    show: () => provider.show(placement, container ?? null),
-    confirm: (impressionId) => confirmAdImpression(impressionId),
-    cancel: (impressionId) => cancelAdImpression(impressionId),
-  });
+  return runReservedAdFlow(
+    {
+      reserve: () => reserveAdImpression(placement, provider.name),
+      show: () => provider.show(placement, container ?? null),
+      confirm: (impressionId) => confirmAdImpression(impressionId),
+      cancel: (impressionId) => cancelAdImpression(impressionId),
+    },
+    { signal },
+  );
 }

@@ -39,11 +39,18 @@ export type AdNoAdReason =
   | 'no_provider'
   | 'no_inventory'
   | 'consent'
+  | 'cancelled'
   | 'unsupported'
   | 'error';
 
 export type AdResult =
-  | { kind: 'ad'; provider: AdProviderName; adUnit: string }
+  | {
+    kind: 'ad';
+    provider: AdProviderName;
+    adUnit: string;
+    /** إعلان ملء الشاشة (أصلي) انتهى بنفسه: لا تُبقى حاوية ظاهرة بعده. */
+    fullscreen?: boolean;
+  }
   | { kind: 'none'; reason: AdNoAdReason };
 
 export type AdProviderName = 'gam' | 'admob';

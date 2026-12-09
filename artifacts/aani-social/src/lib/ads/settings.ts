@@ -65,6 +65,7 @@ const NO_AD_REASONS: ReadonlySet<string> = new Set<string>([
   'no_provider',
   'no_inventory',
   'consent',
+  'cancelled',
   'unsupported',
   'error',
 ]);

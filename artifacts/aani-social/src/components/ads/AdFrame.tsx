@@ -16,6 +16,8 @@ type AdFrameProps = {
  * - العلامة «إعلان» ظاهرة دائماً، والإعلان منفصل عن محتوى المستخدمين.
  * - عند فشل التحميل تُطوى البطاقة تماماً: لا بطاقة فارغة ولا تأثير على
  *   تحميل المنشورات أو التمرير.
+ * - عند إلغاء تركيب البطاقة أو تغيّر الموضع/الإعدادات يُلغى الطلب: لا حجز
+ *   يبقى معلقاً، ولا تثبيت لإعلان لم يعد معروضاً.
  */
 export default function AdFrame({ placement, settings }: AdFrameProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -29,18 +31,21 @@ export default function AdFrame({ placement, settings }: AdFrameProps) {
       setState('none');
       return undefined;
     }
-    let active = true;
+    // مُمتلك واحد لكل تركيب: إعادة الرسم أو التمرير لا تكرر الطلب،
+    // وإلغاء التركيب يُلغي الطلب الجاري (ويعيد النتيجة بلا عرض إعلان).
+    const controller = new AbortController();
     void (async () => {
       const result = await requestAd({
         settings,
         placement,
         container: containerRef.current,
+        signal: controller.signal,
       });
-      if (!active) return;
+      if (controller.signal.aborted) return;
       setState(result.kind === 'ad' ? 'ad' : 'none');
     })();
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [canRequest, placement, settings]);
 

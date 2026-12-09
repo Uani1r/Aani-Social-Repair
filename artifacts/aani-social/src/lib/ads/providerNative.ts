@@ -58,15 +58,23 @@ export function createNativeAdProvider(): AdProvider {
       if (!adId) return { kind: 'none', reason: 'no_provider' };
 
       // الموافقة (UMP/ATT) شرط قبل أي طلب إعلان؛ غيابها لا يُعدّ فشلاً للشاشة.
-      if (!(await ensureAdConsent())) return { kind: 'none', reason: 'consent' };
+      // استثناء إدارة الموافقة يُعامل كرفض: لا طلب ولا وعد مرفوض بلا معالجة.
+      let consented = false;
+      try {
+        consented = await ensureAdConsent();
+      } catch {
+        consented = false;
+      }
+      if (!consented) return { kind: 'none', reason: 'consent' };
 
       try {
         const { AdMob } = await import('@capacitor-community/admob');
         await AdMob.prepareInterstitial({ adId });
         await AdMob.showInterstitial();
-        return { kind: 'ad', provider: 'admob', adUnit: adId };
+        // Interstitial يعرض ملء الشاشة بنفسه وينتهي: الغلاف لا يُبقى ظاهراً بعده.
+        return { kind: 'ad', provider: 'admob', adUnit: adId, fullscreen: true };
       } catch {
-        // حجب/شبكة/لا مخزون: لا إعلان ولا نجاح.
+        // حجب/شبكة/لا مخزون/إغلاق قبل الظهور: لا إعلان ولا نجاح.
         return { kind: 'none', reason: 'no_inventory' };
       }
     },

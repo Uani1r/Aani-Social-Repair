@@ -17,6 +17,9 @@ type StoryAdOverlayProps = {
  * - لا يلمس مؤقّت القصص ولا الانتقال: يظهر فوق العارض، وعند الإغلاق يكمل
  *   العارض من حيث توقف.
  * - عند غياب المزوّد/المخزون ينتهي فوراً بلا إعلان وهمي وبلا بطاقة فارغة.
+ * - الإعلان الأصلي ملء الشاشة (Interstitial) يعرض نفسه فوق التطبيق: بعد انتهائه
+ *   يُغلق الغلاف ويعود إلى القصص، فلا تبقى حاوية فارغة ظاهرة.
+ * - إلغاء تركيب الغلاف يلغي الطلب: لا تثبيت لإعلان لم يعد معروضاً، ولا حجز معلّق.
  */
 export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -39,20 +42,28 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
     // طلب واحد لكل فتح للعارض: إعادة الرسم بعد بدء الطلب لا تطلب إعلاناً ثانياً.
     if (!requestGateRef.current?.shouldRequest()) return undefined;
 
-    let active = true;
+    const controller = new AbortController();
     void (async () => {
       const result = await requestAd({
         settings,
         placement: 'stories',
         container: containerRef.current,
+        signal: controller.signal,
       });
-      if (!active) return;
-      if (result.kind === 'ad') setVisible(true);
-      // تعذّر التحميل أو غياب المخزون: يُغلق الإعلان وتُستأنف القصة.
-      else onDoneRef.current();
+      // أُلغي الغلاف: لا حالة تُعرض ولا إغلاق مكرر (الطلب ألغى نفسه).
+      if (controller.signal.aborted) return;
+      if (result.kind === 'ad' && result.fullscreen) {
+        // الإعلان الأصلي عرض نفسه وانتهى: لا حاوية ولا حالة ظاهرة بعده.
+        onDoneRef.current();
+      } else if (result.kind === 'ad') {
+        setVisible(true);
+      } else {
+        // تعذّر التحميل أو غياب المخزون أو الإلغاء: يُغلق الإعلان وتُستأنف القصة.
+        onDoneRef.current();
+      }
     })();
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [canRequest, settings]);
 
