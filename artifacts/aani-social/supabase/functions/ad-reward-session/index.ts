@@ -33,6 +33,11 @@ type Deps = {
   fetchImpl: typeof fetch;
   env: (name: string) => string | undefined;
   now?: () => number;
+  /**
+   * للاختبار فقط: بديل `Deno.serve` يلتقط المعالج بلا فتح منفذ ولا شبكة.
+   * غيابه يعني `Deno.serve` في الإنتاج كما هو.
+   */
+  serve?: (handler: (request: Request) => Promise<Response>) => unknown;
 };
 
 function jsonResponse(body: Record<string, unknown>, status: number): Response {
@@ -175,6 +180,13 @@ export function createAdRewardSessionServeHandler(deps: Deps) {
   return createAdRewardSessionHandler(deps);
 }
 
+/** هل سُجّل مستمع HTTP فعلاً؟ (يثبت أن الاستيراد وحده لا يسجّل). */
+let adRewardSessionListenerStarted = false;
+
+export function isAdRewardSessionListenerStarted(): boolean {
+  return adRewardSessionListenerStarted;
+}
+
 /**
  * تسجيل مستمع HTTP لهذه الدالة (بلا JWT من المنصة: التوثيق داخل المعالج).
  *
@@ -184,12 +196,22 @@ export function createAdRewardSessionServeHandler(deps: Deps) {
  * `import.meta.main` صحيح هناك ويُسجَّل المستمع. وعند استيراد الملف في
  * الاختبارات يكون خطأً، فلا يُشغَّل مستمع ولا يُحجز منفذ.
  *
+ * `deps.serve` (اختياري، للاختبار فقط): بديل `Deno.serve` يلتقط المعالج بلا
+ * فتح منفذ ولا اتصال شبكي، فيُتحقق من التسجيل الفعلي ومن استجابة المعالج
+ * المسجّل. وفي الإنتاج يُستخدم `Deno.serve` نفسه بلا تغيير.
+ *
  * لا سلوك جلسة يتغيّر هنا: نفس المعالج ونفس عقود الطلب والاستجابة والصلاحيات
  * (المفتاح الخادمي، الهوية من الرمز، المنصة من الترويسة، الوحدة والقيمة
  * والعنصر من الخادم، والتوقيع بـHMAC).
  */
-export function serveAdRewardSession(deps: Deps): void {
-  Deno.serve(createAdRewardSessionServeHandler(deps));
+export function serveAdRewardSession(
+  deps: Deps,
+): (request: Request) => Promise<Response> {
+  const handler = createAdRewardSessionServeHandler(deps);
+  adRewardSessionListenerStarted = true;
+  const serve = deps.serve ?? ((listener: typeof handler) => Deno.serve(listener));
+  serve(handler);
+  return handler;
 }
 
 if (import.meta.main) {
@@ -198,3 +220,4 @@ if (import.meta.main) {
     env: (name: string) => Deno.env.get(name),
   });
 }
+

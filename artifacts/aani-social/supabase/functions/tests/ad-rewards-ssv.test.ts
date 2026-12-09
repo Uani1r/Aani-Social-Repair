@@ -30,6 +30,8 @@ import {
   AD_REWARD_SESSION_UNAUTHORIZED,
   createAdRewardSessionHandler,
   createAdRewardSessionServeHandler,
+  isAdRewardSessionListenerStarted,
+  serveAdRewardSession,
 } from "../ad-reward-session/index.ts";
 import {
   createAdRewardSsvHandler,
@@ -1006,27 +1008,61 @@ function sessionRequest(headers: Record<string, string>): Request {
   return new Request(SESSION_URL, { method: "POST", headers });
 }
 
-Deno.test("نقطة الدنو تسجّل Deno.serve مربوطاً بالمعالج (بلا مستمع عند الاستيراد)", async () => {
+Deno.test("serveAdRewardSession يسجّل مستمعاً واحداً بالمعالج الصحيح (بلا منفذ)", async () => {
+  const registered: Array<(request: Request) => Promise<Response>> = [];
+  const handler = serveAdRewardSession({
+    fetchImpl: keysFetch,
+    env: env(),
+    // اعتماد وهمي لـDeno.serve: يلتقط المعالج بلا فتح منفذ ولا شبكة.
+    serve: (listener) => {
+      registered.push(listener);
+    },
+  });
+  // التسجيل حدث فعلاً: مرة واحدة، وبالمعالج نفسه المُعاد من الدالة.
+  assertEquals(registered.length, 1, "تسجيل واحد لكل استدعاء");
+  assertEquals(registered[0], handler, "نفس المعالج في المستمع والمُعاد");
+  assertEquals(isAdRewardSessionListenerStarted(), true);
+
+  // المعالج المسجّل يستجيب فعلاً للطلبات المتوقعة.
+  assertEquals((await registered[0](new Request(SESSION_URL))).status, 405);
+  const noToken = await registered[0](
+    sessionRequest({ "user-agent": ANDROID_UA }),
+  );
+  assertEquals(noToken.status, 401);
+  assertEquals((await noToken.json()).error, AD_REWARD_SESSION_UNAUTHORIZED);
+
+  // استدعاء ثانٍ يسجّل مستمعاً ثانياً (واحد لكل استدعاء، وبمعالج جديد).
+  serveAdRewardSession({
+    fetchImpl: keysFetch,
+    env: env(),
+    serve: (listener) => registered.push(listener),
+  });
+  assertEquals(registered.length, 2);
+  assertEquals(registered[1] === handler, false, "معالج جديد لكل تسجيل");
+});
+
+Deno.test("استيراد الوحدة في الاختبار لا يسجّل مستمعاً ولا يحجز منفذاً", async () => {
+  // الوحدة مستوردة أعلى الملف: لو سجّل الاستيراد مستمعاً لتغيّرت هذه القيمة.
+  assertEquals(isAdRewardSessionListenerStarted(), false);
+  // والاختبارات تعمل بـ--allow-read وحدها: أي Deno.serve حقيقي عند الاستيراد
+  // كان سيرمي PermissionDenied قبل الوصول إلى هنا.
+  const net = await Deno.permissions.query({ name: "net" });
+  assertEquals(net.state === "granted", false, "بلا صلاحية شبكة في الاختبار");
+
+  // والتسجيل الإنتاجي محروس: نداء `Deno.serve` واحد داخل الحارس.
   const entry = await Deno.readTextFile(
     new URL("../ad-reward-session/index.ts", import.meta.url),
   );
-  // بلا Deno.serve لا مستمع HTTP، فينتظر الطلب حتى مهلة Supabase ثم يفشل.
-  assert(entry.includes("Deno.serve("), "نقطة الدنو يجب أن تسجّل Deno.serve");
-  assert(
-    entry.includes("Deno.serve(createAdRewardSessionServeHandler(deps))"),
-    "المستمع مربوط بدالة المعالج نفسها",
+  assertEquals(
+    entry.split("Deno.serve(").length - 1,
+    1,
+    "نداء Deno.serve واحد فقط في الملف",
   );
+  assert(entry.includes("if (import.meta.main) {"), "حارس التسجيل الإنتاجي");
   assert(
-    entry.includes("export function serveAdRewardSession("),
-    "دالة التسجيل موجودة",
+    entry.includes("serveAdRewardSession({"),
+    "الحارس يستدعي دالة التسجيل نفسها",
   );
-  // الحارس يمنع تشغيل منفذ عند استيراد الملف في الاختبارات.
-  assert(entry.includes("if (import.meta.main)"), "التسجيل محروس بالوحدة الرئيسية");
-  assert(
-    entry.includes("createAdRewardSessionHandler("),
-    "نفس المعالج الحالي بلا نسخة ثانية",
-  );
-  assert(entry.includes("AD_REWARD_SESSION_FUNCTION"), "معرّف الدالة كما هو");
 });
 
 Deno.test("المستمع يستدعي المعالج الصحيح: نفس الاستجابة ونفس الرفض", async () => {
