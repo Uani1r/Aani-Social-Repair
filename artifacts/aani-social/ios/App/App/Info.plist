@@ -66,11 +66,11 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
-	<!-- AdMob (مكافأة إعلان): معرّف تطبيق اختباري موثق من Google وليس إنتاجياً. -->
+	<!-- AdMob (مكافأة إعلان): معرّف تطبيق AdMob الإنتاجي لمنصة iOS لهذا التطبيق. -->
 	<key>GADIsAdManagerApp</key>
 	<true/>
 	<key>GADApplicationIdentifier</key>
-	<string>ca-app-pub-3940256099942544~1458002511</string>
+	<string>ca-app-pub-9250862386959827~3226715860</string>
 	<key>SKAdNetworkItems</key>
 	<array>
 		<dict>

@@ -1,0 +1,164 @@
+name: AdMob iOS
+
+# بناء iOS فعلي لأجل معرّفات AdMob: يُبنى تطبيق آني على محاكي iOS بـxcodebuild
+# بلا توقيع ولا نشر، ويُتحقق من معرّف تطبيق iOS في Info.plist — في الملف
+# المشحون وفي Info.plist داخل الحزمة المبنية — ومن وجود جسر AdMob الأصلي في
+# الحزمة. لا يكفي فحص النصوص: الخطوة الحاسمة هي نجاح xcodebuild نفسه.
+#
+# الأصول: cap sync ios يحتاج dist/public، والأصول تُبنى على Linux
+# (pnpm-workspace.yaml يحذف حزم darwin الاختيارية، فلا يعمل vite build على
+# macOS)، فتُبنى في وظيفة Linux وتُنزَّل هنا كـartifact.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: admob-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web-assets:
+    name: AdMob iOS web assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the web assets Capacitor copies
+        env:
+          VITE_TURNSTILE_SITE_KEY: 0x4AAAAAAAciBuildArgCheck
+          VITE_AUTH_ALLOWED_ORIGINS: https://ci-build-arg-check.example
+        run: pnpm --filter @workspace/aani-social run build
+
+      - name: Upload the built web assets for the macOS job
+        uses: actions/upload-artifact@v4
+        with:
+          name: admob-ios-web-dist
+          path: artifacts/aani-social/dist/public
+          if-no-files-found: error
+          retention-days: 1
+
+  admob-ios-build:
+    name: AdMob iOS Build
+    needs: web-assets
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+
+    env:
+      # المعرّفان المعتمدان: يُقارَن بهما ما في المستودع وما في الحزمة المبنية،
+      # فأي انحراف في Info.plist يُفشل الفحص.
+      ADMOB_IOS_APP_ID: ca-app-pub-9250862386959827~3226715860
+      ADMOB_ANDROID_APP_ID: ca-app-pub-9250862386959827~9622418030
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # CapApp-SPM يشير إلى node_modules عبر مسارات نسبية، فالتثبيت شرط للبناء.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download the built web assets
+        uses: actions/download-artifact@v4
+        with:
+          name: admob-ios-web-dist
+          path: artifacts/aani-social/dist/public
+
+      # فحص الإعداد المشحون قبل أي بناء: يُقرأ Info.plist بأداة Apple نفسها
+      # (PlistBuddy) لا بمطابقة نص، ويُرفض أي معرّف اختباري من Google.
+      - name: Verify the committed AdMob app IDs
+        working-directory: artifacts/aani-social
+        run: |
+          set -euo pipefail
+          PLIST="ios/App/App/Info.plist"
+          TEST_PREFIX="ca-app-pub-3940256099942544"
+          test -f "$PLIST"
+
+          ios_id=$(/usr/libexec/PlistBuddy -c "Print :GADApplicationIdentifier" "$PLIST")
+          echo "GADApplicationIdentifier = $ios_id"
+          test "$ios_id" = "$ADMOB_IOS_APP_ID"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :GADIsAdManagerApp' "$PLIST")" = "true"
+          test -n "$(/usr/libexec/PlistBuddy -c 'Print :NSUserTrackingUsageDescription' "$PLIST")"
+          if grep -q "$TEST_PREFIX" "$PLIST"; then
+            echo "the Google test app ID is still in Info.plist"
+            exit 1
+          fi
+
+          ANDROID="android/app/src/main/res/values/strings.xml"
+          test -f "$ANDROID"
+          grep -q 'name="admob_app_id"' "$ANDROID"
+          grep -q "$ADMOB_ANDROID_APP_ID" "$ANDROID"
+          if grep -q "$TEST_PREFIX" "$ANDROID"; then
+            echo "the Google test app ID is still in strings.xml"
+            exit 1
+          fi
+          grep -q '@string/admob_app_id' android/app/src/main/AndroidManifest.xml
+
+          echo "OK: each platform has its own AdMob app ID, no Google test ID left"
+
+      - name: Sync iOS with Capacitor
+        working-directory: artifacts/aani-social
+        run: |
+          npx cap --version
+          npx cap sync ios
+          grep -n 'CapacitorCommunityAdmob' ios/App/CapApp-SPM/Package.swift
+
+      # البناء الفعلي: بلا توقيع (CODE_SIGNING_ALLOWED=NO) وبلا نشر.
+      - name: Build iOS for the simulator (Debug, no signing)
+        working-directory: artifacts/aani-social/ios/App
+        run: |
+          set -x
+          xcodebuild build \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      # الدليل من ناتج البناء نفسه: المعرّف داخل App.app هو المعرّف الإنتاجي،
+      # وجسر AdMob الأصلي موجود في الحزمة.
+      - name: Verify the built app carries the AdMob app ID
+        working-directory: artifacts/aani-social/ios/App
+        run: |
+          set -euo pipefail
+          APP="$PWD/build/Build/Products/Debug-iphonesimulator/App.app"
+          test -d "$APP"
+          built_id=$(/usr/libexec/PlistBuddy -c "Print :GADApplicationIdentifier" "$APP/Info.plist")
+          echo "built GADApplicationIdentifier = $built_id"
+          test "$built_id" = "$ADMOB_IOS_APP_ID"
+          test -d "$APP/CapacitorCommunityAdmob_AdMobPlugin.bundle"
+          ls -d "$APP"/*.bundle
+          echo "OK: xcodebuild produced App.app with the production AdMob app ID and the AdMob plugin"
