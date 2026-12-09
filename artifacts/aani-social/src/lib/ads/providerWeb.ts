@@ -26,15 +26,19 @@ export const WEB_UNIT_ENV: Record<AdPlacement, string> = {
 };
 
 type GptSlot = { getSlotElementId(): string; addService(service: unknown): GptSlot };
+type SlotRenderEndedEvent = { isEmpty?: boolean; slot?: GptSlot };
 type GptPubAds = {
-  addEventListener(name: string, handler: (event: { isEmpty?: boolean }) => void): void;
+  addEventListener(name: string, handler: (event: SlotRenderEndedEvent) => void): void;
+  /** إزالة المستمع اختيارية في بعض النسخ؛ تُستخدم عند توفرها فقط. */
+  removeEventListener?(name: string, handler: (event: SlotRenderEndedEvent) => void): void;
 };
-type Googletag = {
+/** يصدَّر للاختبارات: بديل GPT اصطناعي يلعب دور المكتبة بلا شبكة. */
+export type Googletag = {
   cmd: { push(fn: () => void): void };
   pubads(): GptPubAds;
   enableServices(): void;
   display(elementId: string): void;
-  destroySlots(slots: GptSlot[]): void;
+  destroySlots?(slots: GptSlot[]): void;
   defineSlot(path: string, size: Array<number[] | string>, elementId: string): GptSlot | null;
 };
 
@@ -108,45 +112,94 @@ function containerIdFor(container: HTMLElement, placement: AdPlacement): string 
   return container.id;
 }
 
-/** يعرض وحدة ويب في الحاوية ويعيد نتيجتها بعد `slotRenderEnded` أو المهلة. */
-function displaySlot(path: string, container: HTMLElement, placement: AdPlacement): Promise<AdResult> {
-  const api = gpt();
-  if (!api) return Promise.resolve({ kind: 'none', reason: 'no_provider' });
-  const elementId = containerIdFor(container, placement);
+export interface SlotRenderRequest {
+  gpt: Googletag;
+  path: string;
+  elementId: string;
+  timeoutMs?: number;
+  schedule?: (callback: () => void, ms: number) => number;
+  cancelSchedule?: (id: number) => void;
+}
+
+/**
+ * يعرض وحدة إعلان واحدة ويعيد نتيجتها من حدثها هي فقط.
+ *
+ * - يُنشأ slot واحد لهذا الطلب، ولا يُقبل `slotRenderEnded` إلا عندما
+ *   `event.slot === targetSlot`، فلا تُخلط نتيجة وحدة أخرى بنتيجة هذا الطلب.
+ * - عند انتهاء الطلب (نجاح/فشل/مهلة) يُزال المستمع ويُدمَّر الـslot، فلا
+ *   تتراكم المستمعات والوحدات عند إعادة الرسم أو تغيير الشاشة.
+ */
+export function requestSlotRender(request: SlotRenderRequest): Promise<AdResult> {
+  const { gpt: api, path, elementId } = request;
+  const timeoutMs = request.timeoutMs ?? RENDER_TIMEOUT_MS;
+  const schedule = request.schedule
+    ?? ((callback: () => void, ms: number) => globalThis.setTimeout(callback, ms) as unknown as number);
+  const cancelSchedule = request.cancelSchedule
+    ?? ((id: number) => globalThis.clearTimeout(id));
 
   return new Promise<AdResult>((resolve) => {
     let settled = false;
+    let targetSlot: GptSlot | null = null;
+    let pubads: GptPubAds | null = null;
     let timer: number | null = null;
+
+    const cleanup = () => {
+      if (timer !== null) {
+        cancelSchedule(timer);
+        timer = null;
+      }
+      if (pubads) {
+        pubads.removeEventListener?.('slotRenderEnded', handler);
+        pubads = null;
+      }
+      if (targetSlot) {
+        api.destroySlots?.([targetSlot]);
+        targetSlot = null;
+      }
+    };
+
     const finish = (result: AdResult) => {
       if (settled) return;
       settled = true;
-      if (timer !== null) window.clearTimeout(timer);
+      cleanup();
       resolve(result);
     };
-    timer = window.setTimeout(() => finish({ kind: 'none', reason: 'no_inventory' }), RENDER_TIMEOUT_MS);
+
+    function handler(event: SlotRenderEndedEvent) {
+      // حدث وحدة أخرى لا يعنينا: لا ينهي الطلب ولا يزيل المستمع.
+      if (!targetSlot || event?.slot !== targetSlot) return;
+      finish(event.isEmpty === false
+        ? { kind: 'ad', provider: 'gam', adUnit: path }
+        : { kind: 'none', reason: 'no_inventory' });
+    }
+
+    timer = schedule(() => finish({ kind: 'none', reason: 'no_inventory' }), timeoutMs);
 
     api.cmd.push(() => {
-      const g = gpt();
-      if (!g) {
-        finish({ kind: 'none', reason: 'no_provider' });
-        return;
-      }
-      g.pubads().addEventListener('slotRenderEnded', (event) => {
-        finish(
-          event?.isEmpty === false
-            ? { kind: 'ad', provider: 'gam', adUnit: path }
-            : { kind: 'none', reason: 'no_inventory' },
-        );
-      });
-      const slot = g.defineSlot(path, [[320, 100], 'fluid'], elementId);
+      if (settled) return;
+      const slot = api.defineSlot(path, [[320, 100], 'fluid'], elementId);
       if (!slot) {
         finish({ kind: 'none', reason: 'no_provider' });
         return;
       }
-      slot.addService(g.pubads());
-      g.enableServices();
-      g.display(elementId);
+      targetSlot = slot;
+      pubads = api.pubads();
+      pubads.addEventListener('slotRenderEnded', handler);
+      slot.addService(pubads);
+      api.enableServices();
+      api.display(elementId);
     });
+  });
+}
+
+/** يعرض وحدة ويب في الحاوية ويعيد نتيجتها من حدث وحدتها وحدها. */
+function displaySlot(path: string, container: HTMLElement, placement: AdPlacement): Promise<AdResult> {
+  const api = gpt();
+  if (!api) return Promise.resolve({ kind: 'none', reason: 'no_provider' });
+  return requestSlotRender({
+    gpt: api,
+    path,
+    elementId: containerIdFor(container, placement),
   });
 }
 
