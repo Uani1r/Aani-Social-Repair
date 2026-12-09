@@ -9,8 +9,10 @@
 
 import {
   AD_PLACEMENTS,
+  type AdNoAdReason,
   type AdPlacement,
   type AdPlacementSettings,
+  type AdResult,
   type AdsSettings,
 } from './types';
 
@@ -174,4 +176,52 @@ export function createStoryAdRequestGate(): {
       requested = false;
     },
   };
+}
+
+
+/**
+ * نتيجة الحجز على السقف اليومي: حجز مسبق بمهلة قصيرة (لا استهلاك قبل الظهور).
+ */
+export type AdReservation =
+  | { allowed: true; impressionId: string }
+  | { allowed: false; reason: AdNoAdReason };
+
+export interface ReservedAdFlow {
+  /** حجز مكان في السقف اليومي (خادمي، ذرّي، بمهلة دقيقتين). */
+  reserve: () => Promise<AdReservation>;
+  /** عرض الإعلان فعلياً. */
+  show: () => Promise<AdResult>;
+  /** تثبيت الظهور بعد أن وقع فعلاً. */
+  confirm: (impressionId: string) => Promise<boolean>;
+  /** تحرير الحجز عند عدم ظهور أي إعلان. */
+  cancel: (impressionId: string) => Promise<boolean>;
+}
+
+/**
+ * حجز ثم عرض ثم تثبيت — لا تُستهلك الحصة اليومية إلا بظهور فعلي.
+ *
+ * - رفض الحجز (السقف أو الإعداد) → لا عرض إطلاقاً.
+ * - ظهور إعلان → تثبيت الظهور (وفشل التثبيت لا يُلغي ظهوراً وقع).
+ * - لا مخزون/حجب/فشل/مهلة → تحرير الحجز فلا تُحسب على المستخدم.
+ */
+export async function runReservedAdFlow(flow: ReservedAdFlow): Promise<AdResult> {
+  const reservation = await flow.reserve();
+  if (!reservation.allowed) {
+    return { kind: 'none', reason: reservation.reason };
+  }
+  if (!reservation.impressionId) {
+    // بلا معرّف حجز لا يمكن تثبيت الظهور ولا تحريره → لا عرض (fail-closed).
+    return { kind: 'none', reason: 'error' };
+  }
+
+  const result = await flow.show();
+  if (result.kind === 'ad') {
+    // الظهور وقع فعلاً: يُثبَّت، وفشل التثبيت لا يُحوّل الظهور إلى فشل.
+    await flow.confirm(reservation.impressionId).catch(() => false);
+    return result;
+  }
+
+  // لا ظهور: يُحرَّر الحجز، وفشل التحرير لا يمنع إكمال المسار.
+  await flow.cancel(reservation.impressionId).catch(() => false);
+  return result;
 }

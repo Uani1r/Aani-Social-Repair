@@ -2,20 +2,21 @@
  * واجهة الإعلانات العادية الموحّدة (Feed / Reels / Stories).
  *
  * المسار: إعدادات الخادم ← حساب مواضع الإدراج (rules) ← اختيار المزوّد
- * (ويب GAM أو أصلي AdMob) ← تسجيل الظهور خادمياً ← عرض الإعلان.
+ * (ويب GAM أو أصلي AdMob) ← حجز مكان في السقف ← عرض الإعلان ← تثبيت الظهور
+ * عند وقوعه فعلاً، أو تحرير الحجز عند عدم وقوعه.
  *
  * - لا إعلان إذا: المفتاح العام مغلق، أو الموضع مغلق، أو بلغ السقف اليومي،
- *   أو لا مزوّد/وحدة، أو رفض الخادم تسجيل الظهور.
+ *   أو لا مزوّد/وحدة، أو رفض الخادم الحجز.
  * - لا نجاح وهمي: النتيجة `no_ad` تُعرض كلا شيء، ولا توقف تحميل المحتوى.
  * - مستقل تماماً عن «اكسب مجاناً» (Rewarded + SSV) وعن وسم الشعبية.
  */
 
 import { Capacitor } from '@capacitor/core';
 
-import { activePlacementSettings } from './rules';
+import { activePlacementSettings, runReservedAdFlow } from './rules';
 import { createNativeAdProvider } from './providerNative';
 import { createWebAdProvider } from './providerWeb';
-import { recordAdImpression } from './settings';
+import { cancelAdImpression, confirmAdImpression, reserveAdImpression } from './settings';
 import type { AdPlacement, AdProvider, AdResult, AdsSettings } from './types';
 
 export * from './types';
@@ -27,8 +28,15 @@ export {
   planAdSlots,
   reelActiveIndex,
   remainingToday,
+  runReservedAdFlow,
 } from './rules';
-export { fetchAdsSettings, recordAdImpression } from './settings';
+export {
+  cancelAdImpression,
+  confirmAdImpression,
+  fetchAdsSettings,
+  recordAdImpression,
+  reserveAdImpression,
+} from './settings';
 export { isWebAdConfigured } from './providerWeb';
 export { isNativeAdBound } from './providerNative';
 
@@ -54,9 +62,8 @@ export interface RequestAdInput {
 /**
  * يطلب إعلاناً واحداً للموضع ويعيد نتيجته.
  *
- * التسجيل الخادمي يسبق العرض (fail-closed): لا يمكن للعميل تجاوز السقف اليومي،
- * وإن رفض الخادم فلا عرض. وإن فشل العرض بعد التسجيل يبقى الظهور محسوباً
- * (لا يتجاوز السقف) ولا تُعرض بطاقة فارغة.
+ * «حجز ثم عرض ثم تثبيت»: الحجز يمنع تجاوز السقف تحت التزامن، ولا يُحتسب
+ * ظهورٌ لم يقع — فشل التحميل أو غياب المخزون أو الحجب يحرّر الحجز.
  */
 export async function requestAd({
   settings,
@@ -72,8 +79,10 @@ export async function requestAd({
   const provider = selectAdProvider();
   if (!provider.hasUnitFor(placement)) return { kind: 'none', reason: 'no_provider' };
 
-  const allowed = await recordAdImpression(placement, provider.name);
-  if (!allowed) return { kind: 'none', reason: 'daily_cap' };
-
-  return provider.show(placement, container ?? null);
+  return runReservedAdFlow({
+    reserve: () => reserveAdImpression(placement, provider.name),
+    show: () => provider.show(placement, container ?? null),
+    confirm: (impressionId) => confirmAdImpression(impressionId),
+    cancel: (impressionId) => cancelAdImpression(impressionId),
+  });
 }

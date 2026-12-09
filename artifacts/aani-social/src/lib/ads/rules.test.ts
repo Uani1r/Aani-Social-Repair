@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { activePlacementSettings, adSlotKey, createStoryAdRequestGate, parseAdsSettings, planAdSlots, reelActiveIndex, remainingToday } from './rules';
+import { activePlacementSettings, adSlotKey, createStoryAdRequestGate, parseAdsSettings, planAdSlots, reelActiveIndex, remainingToday, runReservedAdFlow } from './rules';
+import type { AdReservation } from './rules';
 import type { AdsSettings } from './types';
 
 /** إعدادات اختبارية: كل المواضع مفتوحة وسقف 5 بعد 3 عناصر وفاصل 2. */
@@ -215,4 +216,120 @@ test('بوّابة إعلان القصص تسمح بطلب واحد فقط حت�
   assert.equal(gate.shouldRequest(), false);
   gate.reset();
   assert.equal(gate.shouldRequest(), true, 'فتح جديد يسمح بطلب جديد');
+});
+
+
+test('رفض الحجز يمنع العرض ولا يثبّت ولا يحرّر شيئاً', async () => {
+  let shown = 0;
+  const confirmed: string[] = [];
+  const cancelled: string[] = [];
+
+  const result = await runReservedAdFlow({
+    reserve: async () => ({ allowed: false, reason: 'daily_cap' }),
+    show: async () => {
+      shown += 1;
+      return { kind: 'ad', provider: 'gam', adUnit: '/net/feed' };
+    },
+    confirm: async (id) => {
+      confirmed.push(id);
+      return true;
+    },
+    cancel: async (id) => {
+      cancelled.push(id);
+      return true;
+    },
+  });
+
+  assert.equal(result.kind, 'none');
+  assert.equal(result.kind === 'none' ? result.reason : null, 'daily_cap');
+  assert.equal(shown, 0, 'لا عرض إعلان بعد رفض الحجز');
+  assert.deepEqual(confirmed, []);
+  assert.deepEqual(cancelled, []);
+});
+
+test('ظهور إعلان فعلي يُثبّت الظهور ولا يحرّر الحجز', async () => {
+  const confirmed: string[] = [];
+  const cancelled: string[] = [];
+
+  const result = await runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-1' }),
+    show: async () => ({ kind: 'ad', provider: 'gam', adUnit: '/net/reels' }),
+    confirm: async (id) => {
+      confirmed.push(id);
+      return true;
+    },
+    cancel: async (id) => {
+      cancelled.push(id);
+      return true;
+    },
+  });
+
+  assert.equal(result.kind, 'ad');
+  assert.deepEqual(confirmed, ['imp-1'], 'يُثبَّت الظهور بعد وقوعه');
+  assert.deepEqual(cancelled, [], 'لا يُحرَّر حجز استُهلك بظهور فعلي');
+});
+
+test('عدم توفر مخزون يحرّر الحجز ولا يُثبّت ظهوراً', async () => {
+  const confirmed: string[] = [];
+  const cancelled: string[] = [];
+
+  const result = await runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-2' }),
+    show: async () => ({ kind: 'none', reason: 'no_inventory' }),
+    confirm: async (id) => {
+      confirmed.push(id);
+      return true;
+    },
+    cancel: async (id) => {
+      cancelled.push(id);
+      return true;
+    },
+  });
+
+  assert.equal(result.kind, 'none');
+  assert.equal(result.kind === 'none' ? result.reason : null, 'no_inventory');
+  assert.deepEqual(confirmed, [], 'لا تثبيت بلا ظهور');
+  assert.deepEqual(cancelled, ['imp-2'], 'الحجز يُحرَّر فلا تُستهلك الحصة');
+});
+
+test('فشل التثبيت أو التحرير لا يُسقط المسار ولا يقلب النتيجة', async () => {
+  const shown = await runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-3' }),
+    show: async () => ({ kind: 'ad', provider: 'gam', adUnit: '/net/feed' }),
+    confirm: async () => {
+      throw new Error('network');
+    },
+    cancel: async () => true,
+  });
+  // ظهور وقع فعلاً: فشل التثبيت لا يحوّله إلى فشل.
+  assert.equal(shown.kind, 'ad');
+
+  const missing = await runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-4' }),
+    show: async () => ({ kind: 'none', reason: 'no_inventory' }),
+    confirm: async () => true,
+    cancel: async () => {
+      throw new Error('network');
+    },
+  });
+  // لا ظهور: فشل التحرير لا يمنع إكمال المسار، والحجز ينتهي بمهلته.
+  assert.equal(missing.kind, 'none');
+});
+
+test('حجز بلا معرّف لا يُعدّ حجزاً صالحاً فلا عرض', async () => {
+  let shown = 0;
+  const reservation: AdReservation = { allowed: true, impressionId: '' };
+  const result = await runReservedAdFlow({
+    reserve: async () => reservation,
+    show: async () => {
+      shown += 1;
+      return { kind: 'ad', provider: 'gam', adUnit: '/net/feed' };
+    },
+    confirm: async () => true,
+    cancel: async () => true,
+  });
+  // بلا معرّف لا يمكن تثبيت الظهور ولا تحريره → لا عرض.
+  assert.equal(result.kind, 'none');
+  assert.equal(result.kind === 'none' ? result.reason : null, 'error');
+  assert.equal(shown, 0);
 });
