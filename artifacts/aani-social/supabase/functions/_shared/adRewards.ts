@@ -95,6 +95,22 @@ export type AdRewardTimeoutOutcome<T> =
   | { ok: false; code: "timeout" | "failed" };
 
 /**
+ * سطر سجل آمن لمراحل الانتظار: اسم المرحلة والنتيجة والمدة فقط.
+ * لا معرّفات ولا `user_id` ولا `custom_data` ولا تواقيع ولا `key_id` ولا أسرار
+ * ولا URL — فلا يُسجَّل أي شيء حساس عند تشخيص التعليق.
+ */
+export function formatAdRewardLogLine(input: {
+  stage: string;
+  outcome: string;
+  elapsedMs: number;
+}): string {
+  const elapsed = Number.isFinite(input.elapsedMs)
+    ? Math.max(0, Math.round(input.elapsedMs))
+    : 0;
+  return `[ad-reward] stage=${input.stage} outcome=${input.outcome} elapsed_ms=${elapsed}`;
+}
+
+/**
  * ينفّذ وعداً بمهلة صريحة: عند بلوغها يُلغى الطلب (`AbortSignal`) وتُعاد
  * `timeout` فوراً، فلا انتظار لمهلة Supabase. أي خطأ آخر يعود `failed`.
  * لا رفض غير معالَج يخرج من هنا (المحاولة تُحوِّل خطأها إلى نتيجة).
@@ -104,12 +120,18 @@ export type AdRewardTimeoutOutcome<T> =
  * حيث يدعم الإلغاء (fetch). العمل الذي لا يدعم الإلغاء (Web Crypto) قد يستمر
  * بعد الإلغاء، لذلك لا يُعتبر انتهاؤه دليلاً على أي منح، وعلى المستدعي فحص
  * `signal.aborted` قبل الانتقال إلى مرحلة تالية.
+ *
+ * `stage`/`log` (اختياريان): تسجيل آمن للمرحلة ونتيجتها ومدتها ليُعرف بدليل
+ * أين يتوقف المسار، بلا أي محتوى حساس.
  */
 export async function runWithAdRewardTimeout<T>(input: {
   timeoutMs: number;
   run: (signal: AbortSignal) => Promise<T>;
   parent?: AbortSignal;
+  stage?: string;
+  log?: (line: string) => void;
 }): Promise<AdRewardTimeoutOutcome<T>> {
+  const startedAt = Date.now();
   const controller = new AbortController();
   let settle: ((outcome: AdRewardTimeoutOutcome<T>) => void) | undefined;
   const deadline = new Promise<AdRewardTimeoutOutcome<T>>((resolve) => {
@@ -144,7 +166,15 @@ export async function runWithAdRewardTimeout<T>(input: {
     }
   })();
   try {
-    return await Promise.race([attempt, deadline]);
+    const outcome = await Promise.race([attempt, deadline]);
+    if (input.stage && input.log) {
+      input.log(formatAdRewardLogLine({
+        stage: input.stage,
+        outcome: outcome.ok ? "ok" : outcome.code,
+        elapsedMs: Date.now() - startedAt,
+      }));
+    }
+    return outcome;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     input.parent?.removeEventListener("abort", onParentAbort);
@@ -602,5 +632,375 @@ export async function evaluateAdRewardCallback(input: {
     adUnitId: readAdRewardAdUnitForPlatform(configuration, token.platform),
     rewardAmount: configuration.rewardAmount,
     rewardItem: configuration.rewardItem,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// مسار إشعار AdMob SSV
+// ---------------------------------------------------------------------------
+//
+// سبب جذري مُصلَح: كان هذا المسار كله داخل `ad-reward-ssv/index.ts` بلا
+// `Deno.serve` إطلاقاً، فلا مستمع HTTP في العامل. لذلك لم تكن أي مهلة في هذا
+// الملف تُنفَّذ أصلاً: الطلب ينتظر في العامل حتى مهلة Supabase (نحو 150 ثانية)
+// ثم يعود 546 (`WallClockTime` + `WORKER_RESOURCE_LIMIT`). نُقل المنطق هنا
+// (مثل بقية الدوال في المستودع) وبقي `index.ts` نقطة `Deno.serve` وحدها.
+//
+// كل مرحلة انتظار محدودة بمهلة صريحة، وقابلة للإلغاء حيث يدعم الإلغاء (fetch)،
+// وفوقها سقف صارم للطلب كله، وتُسجَّل المرحلة والنتيجة والمدة فقط بلا أي
+// محتوى حساس. ولا منح إلا بعد نجاح التحقق كاملاً، والتكرار محمي بالقاعدة.
+
+export type AdRewardGrantInput = {
+  sessionId: string;
+  userId: string;
+  transactionId: string;
+  adUnitId: string;
+  rewardAmount: number;
+  rewardItem: string;
+};
+
+export type AdRewardGrantResult = {
+  ok: boolean;
+  duplicate: boolean;
+  status?: string;
+  balance?: number;
+  free_balance?: number;
+  ledger_id?: string;
+};
+
+export type AdRewardGrantRepository = {
+  grant(input: AdRewardGrantInput): Promise<AdRewardGrantResult>;
+};
+
+export type AdRewardSsvDeps = {
+  fetchImpl: typeof fetch;
+  env: (name: string) => string | undefined;
+  now?: () => number;
+  keysUrl?: string;
+  repository?: AdRewardGrantRepository;
+  /** مهلة جلب المفاتيح (افتراضياً `AD_REWARD_KEYS_TIMEOUT_MS`). */
+  keysTimeoutMs?: number;
+  /** مهلة نداء RPC للمنح (افتراضياً `AD_REWARD_GRANT_TIMEOUT_MS`). */
+  grantTimeoutMs?: number;
+  /** مهلة التحقق من التوقيع (افتراضياً `AD_REWARD_SIGNATURE_TIMEOUT_MS`). */
+  signatureTimeoutMs?: number;
+  /** مهلة تقييم الإشعار/HMAC (افتراضياً `AD_REWARD_VERIFY_TIMEOUT_MS`). */
+  verifyTimeoutMs?: number;
+  /** السقف الصارم للطلب كله (افتراضياً `AD_REWARD_REQUEST_DEADLINE_MS`). */
+  deadlineMs?: number;
+  /** سجل آمن للمراحل (افتراضياً `console.log`؛ لا محتوى حساس). */
+  log?: (line: string) => void;
+  /** للاختبار: استبدال خطوة التحقق من التوقيع. */
+  verifySignature?: typeof verifyAdRewardSignature;
+  /** للاختبار: استبدال خطوة تقييم الإشعار (الزمن وHMAC). */
+  evaluate?: typeof evaluateAdRewardCallback;
+};
+
+export const AD_REWARD_SSV_FUNCTION = "ad-reward-ssv";
+
+const AD_REWARD_KEYS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+let adRewardKeysCache: {
+  url: string;
+  json: string;
+  fetchedAt: number;
+} | null = null;
+
+function adRewardJsonResponse(
+  body: Record<string, unknown>,
+  status: number,
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+  });
+}
+
+/**
+ * مستودع المنح: نداء RPC واحد بمفتاح الخدمة، لا نداء من العميل.
+ *
+ * انتهاء مهلة النداء (أو مهلة الطلب) يُلغي الجلب إن أمكن، لكنه **لا يُثبت**
+ * أن القاعدة لم تُنفّذ المنح: الاستجابة قد تضيع بعد التنفيذ. لذلك لا يُعلن
+ * نجاح هنا، وإعادة Google المحاولة بنفس `transaction_id` تصطدم بالقيود
+ * الفريدة فتكون `duplicate` بلا منح ثانٍ.
+ */
+function createAdRewardSsvGrantRepository(
+  deps: AdRewardSsvDeps,
+  parent: AbortSignal,
+  log?: (line: string) => void,
+): AdRewardGrantRepository | null {
+  const supabaseUrl = deps.env("SUPABASE_URL")?.replace(/\/+$/, "");
+  const serviceRoleKey = deps.env("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !serviceRoleKey) return null;
+
+  return {
+    grant: async (input) => {
+      const outcome = await runWithAdRewardTimeout({
+        timeoutMs: deps.grantTimeoutMs ?? AD_REWARD_GRANT_TIMEOUT_MS,
+        parent,
+        stage: "grant",
+        log,
+        run: async (signal) => {
+          const response = await deps.fetchImpl(
+            `${supabaseUrl}/rest/v1/rpc/aani_ad_reward_grant`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                apikey: serviceRoleKey,
+                Authorization: `Bearer ${serviceRoleKey}`,
+              },
+              body: JSON.stringify({
+                p_session_id: input.sessionId,
+                p_provider_transaction_id: input.transactionId,
+                p_ad_unit_id: input.adUnitId,
+                p_reward_amount: input.rewardAmount,
+                p_reward_item: input.rewardItem,
+              }),
+              signal,
+            },
+          );
+          if (!response.ok) {
+            throw new Error(`ad_reward_grant_failed:${response.status}`);
+          }
+          const payload = await response.json() as AdRewardGrantResult | null;
+          if (!payload || payload.ok !== true) {
+            throw new Error("ad_reward_grant_rejected");
+          }
+          return payload;
+        },
+      });
+      if (!outcome.ok) {
+        throw new Error(`ad_reward_grant_${outcome.code}`);
+      }
+      return outcome.value;
+    },
+  };
+}
+
+/** قراءة المفاتيح من الذاكرة أو من خادم AdMob؛ `force` لتحديث إجباري واحد. */
+async function readAdRewardVerifierKeys(
+  deps: AdRewardSsvDeps,
+  now: number,
+  force: boolean,
+  parent: AbortSignal,
+  log?: (line: string) => void,
+): Promise<string | null> {
+  const url = deps.keysUrl ?? ADMOB_VERIFIER_KEYS_URL;
+  if (
+    !force && adRewardKeysCache && adRewardKeysCache.url === url &&
+    now - adRewardKeysCache.fetchedAt < AD_REWARD_KEYS_MAX_AGE_MS
+  ) {
+    return adRewardKeysCache.json;
+  }
+  try {
+    // المهلة تغطي الجلب **وقراءة الجسم** معاً (response.text)، فالتعليق في
+    // أي منهما ينتهي عندها، ويُلغى الجلب عبر الإشارة.
+    const outcome = await runWithAdRewardTimeout({
+      timeoutMs: deps.keysTimeoutMs ?? AD_REWARD_KEYS_TIMEOUT_MS,
+      parent,
+      stage: force ? "keys_refresh" : "keys",
+      log,
+      run: async (signal) => {
+        const response = await deps.fetchImpl(url, {
+          headers: { "Cache-Control": "no-store" },
+          signal,
+        });
+        if (!response.ok) return null;
+        return await response.text();
+      },
+    });
+    if (!outcome.ok || !outcome.value) return null;
+    adRewardKeysCache = { url, json: outcome.value, fetchedAt: now };
+    return outcome.value;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * مسار الطلب كاملاً. يُستدعى دائماً داخل سقف زمني شامل، وإشارة الإلغاء
+ * الخاصة به تُمرَّر إلى كل نداء يدعم الإلغاء.
+ */
+async function handleAdRewardSsvRequest(
+  deps: AdRewardSsvDeps,
+  request: Request,
+  signal: AbortSignal,
+): Promise<Response> {
+  const log = deps.log;
+  // إشعار AdMob SSV يأتي بـGET؛ غيره لا يُقبل.
+  if (request.method !== "GET") {
+    return adRewardJsonResponse({ ok: false, code: "method_not_allowed" }, 405);
+  }
+
+  // إلغاء الطلب (السقف الشامل) يُنهى المسار فوراً عند أي نقطة: العمل الذي
+  // لا يقبل الإلغاء (Web Crypto/HMAC) قد ينتهي متأخراً، فلا يجوز أن يتابع
+  // إلى مرحلة تالية — وخصوصاً إلى منح المكافأة.
+  const aborted = (): Response =>
+    adRewardJsonResponse({ ok: false, code: "deadline_exceeded" }, 500);
+  if (signal.aborted) return aborted();
+
+  // المفتاح الخادمي قبل أي تحقق: 200 ليتوقف الإرسال المتكرر بلا منح.
+  if (!readAdRewardServerEnabled(deps.env)) {
+    return adRewardJsonResponse({ ok: false, code: "server_disabled" }, 200);
+  }
+
+  const configuration: AdRewardConfiguration | null = readAdRewardConfiguration(
+    deps.env,
+  );
+  if (!configuration) {
+    // fail-closed: بلا إعدادات خادمية لا منح، ولا يُعدّ هذا رفضاً نهائياً.
+    return adRewardJsonResponse({ ok: false, code: "configuration_missing" }, 503);
+  }
+
+  const url = new URL(request.url);
+  const parsed = parseAdRewardQuery(url.search);
+  if (!parsed) {
+    return adRewardJsonResponse({ ok: false, code: "callback_malformed" }, 200);
+  }
+
+  const now = (deps.now ?? Date.now)();
+  if (signal.aborted) return aborted();
+  let keysJson = await readAdRewardVerifierKeys(deps, now, false, signal, log);
+  if (signal.aborted) return aborted();
+  if (!keysJson) {
+    // تعذر خادم المفاتيح: خطأ مؤقت، فلا منح ولا رفض نهائي.
+    return adRewardJsonResponse({ ok: false, code: "keys_unavailable" }, 500);
+  }
+
+  let publicKeyBase64 = readVerifierKey(keysJson, parsed.params.keyId);
+  if (!publicKeyBase64) {
+    // key_id مجهول: تحديث إجباري واحد فقط ثم محاولة ثانية.
+    keysJson = await readAdRewardVerifierKeys(deps, now, true, signal, log);
+    if (!keysJson) {
+      return adRewardJsonResponse({ ok: false, code: "keys_unavailable" }, 500);
+    }
+    publicKeyBase64 = readVerifierKey(keysJson, parsed.params.keyId);
+    if (!publicKeyBase64) {
+      // بعد تحديث ناجح ما زال المفتاح مجهولاً: رفض آمن نهائي.
+      return adRewardJsonResponse({ ok: false, code: "key_unknown" }, 200);
+    }
+  }
+
+  if (signal.aborted) return aborted();
+  // التحقق من التوقيع تحت مهلة مستقلة: تعليق Web Crypto لا يمنح شيئاً.
+  const verifySignature = deps.verifySignature ?? verifyAdRewardSignature;
+  const signature = await runWithAdRewardTimeout({
+    timeoutMs: deps.signatureTimeoutMs ?? AD_REWARD_SIGNATURE_TIMEOUT_MS,
+    parent: signal,
+    stage: "signature",
+    log,
+    run: () =>
+      verifySignature({
+        publicKeyBase64,
+        content: parsed.content,
+        signature: parsed.params.signature,
+      }),
+  });
+  if (!signature.ok) {
+    return adRewardJsonResponse({
+      ok: false,
+      code: signature.code === "timeout"
+        ? "verification_timeout"
+        : "verification_failed",
+    }, 500);
+  }
+  if (!signature.value) {
+    return adRewardJsonResponse({ ok: false, code: "signature_invalid" }, 200);
+  }
+  // اكتمال Web Crypto بعد إلغاء الطلب لا يُتابع إلى تقييم أو منح.
+  if (signal.aborted) return aborted();
+
+  // بعد توقيع صحيح: إشعار بلا user_id أو بلا custom_data ليس مكافأة حقيقية
+  // (مثل طلب تحقق من لوحة AdMob) → 200 سريع بلا منح وبلا نداء RPC.
+  if (!parsed.params.userId.trim()) {
+    return adRewardJsonResponse({ ok: false, code: "user_missing" }, 200);
+  }
+  if (!parsed.params.customData.trim()) {
+    return adRewardJsonResponse(
+      { ok: false, code: "custom_data_invalid" },
+      200,
+    );
+  }
+
+  // تقييم الإشعار (الزمن، القيمة، العنصر، HMAC لـcustom_data) تحت مهلة
+  // مستقلة أيضاً: تعليق التحقق من HMAC لا يمنح شيئاً.
+  const evaluate = deps.evaluate ?? evaluateAdRewardCallback;
+  const evaluation = await runWithAdRewardTimeout({
+    timeoutMs: deps.verifyTimeoutMs ?? AD_REWARD_VERIFY_TIMEOUT_MS,
+    parent: signal,
+    stage: "evaluate",
+    log,
+    run: () => evaluate({ params: parsed.params, configuration, now }),
+  });
+  if (!evaluation.ok) {
+    return adRewardJsonResponse({
+      ok: false,
+      code: evaluation.code === "timeout"
+        ? "verification_timeout"
+        : "verification_failed",
+    }, 500);
+  }
+  const decision = evaluation.value;
+  if (!decision.ok) {
+    return adRewardJsonResponse({ ok: false, code: decision.code }, 200);
+  }
+
+  // فحص صريح قبل أي انتقال إلى مرحلة المنح: اكتمال HMAC بعد إلغاء الطلب
+  // لا يُتابع إلى RPC ولا يُنشئ مستودع منح.
+  if (signal.aborted) return aborted();
+
+  const repository = deps.repository ??
+    createAdRewardSsvGrantRepository(deps, signal, log);
+  if (!repository) {
+    return adRewardJsonResponse({ ok: false, code: "grant_unavailable" }, 503);
+  }
+
+  // الفحص الأخير قبل النداء نفسه: لا منح بعد إلغاء الطلب بأي حال.
+  if (signal.aborted) return aborted();
+
+  try {
+    const result = await repository.grant({
+      sessionId: decision.sessionId,
+      userId: decision.userId,
+      transactionId: decision.transactionId,
+      adUnitId: decision.adUnitId,
+      rewardAmount: decision.rewardAmount,
+      rewardItem: decision.rewardItem,
+    });
+    return adRewardJsonResponse(
+      {
+        ok: true,
+        duplicate: result.duplicate === true,
+        granted: result.duplicate !== true,
+        status: result.status ?? "granted",
+        balance: result.balance ?? null,
+        free_balance: result.free_balance ?? null,
+      },
+      200,
+    );
+  } catch {
+    // فشل قاعدة البيانات أو انتهاء مهلة النداء: لا إعلان نجاح هنا (قد يكون
+    // المنح نُفّذ وضاعت الاستجابة، والتكرار يمنعه القيد الفريد). خطأ مؤقت.
+    return adRewardJsonResponse({ ok: false, code: "grant_failed" }, 500);
+  }
+}
+
+export function createAdRewardSsvHandler(
+  deps: AdRewardSsvDeps,
+): (request: Request) => Promise<Response> {
+  return async (request: Request): Promise<Response> => {
+    // سقف صارم للطلب كله: أي تعليق (مفاتيح، JSON، Web Crypto، HMAC، RPC)
+    // ينتهي هنا باستجابة 500 سريعة، لا عند مهلة Supabase البالغة 150 ثانية.
+    // الإلغاء يُمرَّر إلى النداءات التي تدعمه (fetch) عبر `signal`.
+    const outcome = await runWithAdRewardTimeout({
+      timeoutMs: deps.deadlineMs ?? AD_REWARD_REQUEST_DEADLINE_MS,
+      stage: "request",
+      log: deps.log,
+      run: (signal) => handleAdRewardSsvRequest(deps, request, signal),
+    });
+    if (outcome.ok) return outcome.value;
+    return adRewardJsonResponse({
+      ok: false,
+      code: outcome.code === "timeout" ? "deadline_exceeded" : "deadline_failed",
+    }, 500);
   };
 }
