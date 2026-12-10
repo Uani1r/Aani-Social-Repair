@@ -307,7 +307,7 @@ test('عدم توفر مخزون يحرّر الحجز ولا يُثبّت ظه�
   assert.deepEqual(cancelled, ['imp-2'], 'الحجز يُحرَّر فلا تُستهلك الحصة');
 });
 
-test('فشل التثبيت أو التحرير لا يُسقط المسار ولا يقلب النتيجة', async () => {
+test('فشل التثبيت fail-closed، وفشل التحرير لا يُسقط المسار', async () => {
   const shown = await runReservedAdFlow({
     reserve: async () => ({ allowed: true, impressionId: 'imp-3' }),
     show: async () => ({ kind: 'ad', provider: 'gam', adUnit: '/net/feed' }),
@@ -316,8 +316,9 @@ test('فشل التثبيت أو التحرير لا يُسقط المسار و�
     },
     cancel: async () => true,
   });
-  // ظهور وقع فعلاً: فشل التثبيت لا يحوّله إلى فشل.
-  assert.equal(shown.kind, 'ad');
+  // ظهور وقع لكن الخادم لم يثبّته: لا نجاح إعلان (fail-closed).
+  assert.equal(shown.kind, 'none');
+  assert.equal(shown.kind === 'none' ? shown.reason : null, 'error');
 
   const missing = await runReservedAdFlow({
     reserve: async () => ({ allowed: true, impressionId: 'imp-4' }),
