@@ -136,3 +136,19 @@ test('الأصلي: بلا وحدة AdMob لا «مفعّل» حتى لو كان
   assert.match(describeAdPlacementState(result.placements[0]), /وحدة غير مضبوطة/);
   assert.equal(result.rewardedWeb, 'unit_missing');
 });
+
+
+test('مكافأة الويب مستقلة عن حالة المواضع العادية', () => {
+  const result = adsDiagnostics({
+    platform: 'native',
+    // موضع التدفق بلا وحدة، والقصص موقوفة: لا يمسّ ذلك مكافأة الويب.
+    settings: settings({ enabled: { stories: false } }),
+    webUnitFor: () => false,
+    nativeUnitFor: (placement) => (placement === 'stories' ? 'ca-app-pub-9/9' : ''),
+    rewardedWebConfigured: true,
+  });
+  assert.deepEqual(states(result), ['unit_missing', 'unsupported', 'disabled']);
+  assert.equal(result.rewardedWeb, 'configured');
+  // ولا موضع عادي يُعرض «مفعّل» بلا وحدته، ولو كانت مكافأة الويب جاهزة.
+  assert.equal(result.placements.some((item) => item.state === 'enabled'), false);
+});
