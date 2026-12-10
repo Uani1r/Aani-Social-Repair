@@ -9,11 +9,17 @@
  * - حالة المزوّد تُعرض كما هي من بيئة البناء: بلا معرّفات لا إعلان ولا ادّعاء.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Capacitor } from '@capacitor/core';
 
-import { isNativeAdBound, isWebAdConfigured } from '@/lib/ads';
+import { isWebAdConfigured, isWebRewardedConfigured } from '@/lib/ads';
+import {
+  adPlacementFormatLabel,
+  adsDiagnostics,
+  describeAdPlacementState,
+} from '@/lib/ads/diagnostics';
+import { readNativeUnit } from '@/lib/ads/providerNative';
 import { formatAdminDate } from '../../console/format';
 import { adminAdsSettings, adminAdsUpdateSettings, type AdminAdsPlacementSetting, type AdminAdsSettings } from '../../services/rpc';
 import { ConsoleButton, EmptyState, LoadingLine, Notice, ResultLine, StatusPill } from './ui';
@@ -84,6 +90,20 @@ export default function AdsSection() {
   };
 
   const platform = Capacitor.isNativePlatform() ? 'native' : 'web';
+
+  // حالة كل موضع من إعداداته ووحدته وحدها: لا موضع يُعلن سليماً بفحص موضع آخر،
+  // ولا تُعرض «مفعّل» إذا كانت وحدته غير مضبوطة. لا معرّفات ولا أسرار هنا.
+  const diagnostics = useMemo(
+    () =>
+      adsDiagnostics({
+        platform,
+        settings,
+        webUnitFor: (placement) => isWebAdConfigured(placement),
+        nativeUnitFor: (placement) => readNativeUnit(placement),
+        rewardedWebConfigured: isWebRewardedConfigured(),
+      }),
+    [platform, settings],
+  );
 
   return (
     <div className="aani-console-section">
@@ -190,26 +210,44 @@ export default function AdsSection() {
       ) : null}
 
       <div className="aani-console-card">
-        <h3 className="aani-console-card__title">حالة النظام</h3>
+        <h3 className="aani-console-card__title">حالة النظام لكل موضع</h3>
         <div className="aani-console-inline">
-          <StatusPill>التحكم العام: {globalEnabled ? 'مفعّل' : 'موقوف'}</StatusPill>
-          {draft.map((item) => (
-            <StatusPill key={`status-${item.placement}`}>
-              {PLACEMENT_LABELS[item.placement] ?? item.placement}: {item.enabled ? 'مفعّل' : 'موقوف'}
-            </StatusPill>
-          ))}
+          <StatusPill>التحكم العام: {diagnostics.globalEnabled ? 'مفعّل' : 'موقوف'}</StatusPill>
+          <StatusPill data-testid="ads-status-rewarded-web">
+            مكافأة الويب: {diagnostics.rewardedWeb === 'configured'
+              ? 'وحدة مضبوطة'
+              : 'وحدة غير مضبوطة'}
+          </StatusPill>
         </div>
         <Notice>
-          المنصة الحالية: {platform === 'native' ? 'تطبيق أصلي (AdMob)' : 'ويب (Google Ad Manager)'} —
-          الويب: {isWebAdConfigured('home_feed') ? 'مزوّد مضبوط' : 'بلا معرّفات شبكة/وحدة'}؛ الأصلية
-          (Stories): {isNativeAdBound('stories') ? 'وحدة مضبوطة' : 'بلا وحدة إعلان'}. بلا معرّفات
-          صالحة لا يُعرض إعلان، ولا تُحسب هذه الحالة نجاحاً.
+          المنصة الحالية: {platform === 'native'
+            ? 'تطبيق أصلي (AdMob)'
+            : 'ويب (Google Ad Manager)'} — وحدات المواضع تُقرأ من بيئة البناء بلا طباعة
+          معرّفاتها. «مفعّل» لا تُعرض إلا إذا كانت وحدة هذا الموضع نفسه مضبوطة.
         </Notice>
         <Notice>
           تسجيل الظهور والحد اليومي خادميان (يوم العراق Asia/Baghdad)، والعميل لا يعدّل العدّاد
           ولا يتجاوز السقف.
         </Notice>
       </div>
+
+      {diagnostics.placements.map((item) => (
+        <div className="aani-console-card" key={`status-${item.placement}`}>
+          <h3 className="aani-console-card__title">
+            {PLACEMENT_LABELS[item.placement] ?? item.placement}
+          </h3>
+          <div className="aani-console-inline">
+            <StatusPill data-testid={`ads-status-${item.placement}`}>
+              {item.provider === 'gam' ? 'ويب GAM' : 'أصلي AdMob'}
+            </StatusPill>
+            <StatusPill>{describeAdPlacementState(item)}</StatusPill>
+          </div>
+          <Notice>
+            صيغة الموضع على الأجهزة: {adPlacementFormatLabel(item.placement)}. الحالة هنا من
+            إعدادات هذا الموضع ووحدته وحدها، لا من فحص موضع آخر.
+          </Notice>
+        </div>
+      ))}
 
       {!settings && !loading && !error ? <EmptyState>لا إعدادات مقروءة.</EmptyState> : null}
     </div>

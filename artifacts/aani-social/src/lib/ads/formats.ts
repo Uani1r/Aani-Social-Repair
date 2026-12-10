@@ -99,6 +99,11 @@ export const WEB_SDK_FORMATS: readonly AdFormat[] = ['banner', 'native', 'reward
  * إن التمرير الافتراضي (virtual scroll) غير مدعوم بعد، وأن الإعلان يُرسم فوق
  * WebView بمقاس ثابت (Medium ‏320px) مع pause/resume لكل التدفق. لذلك لا
  * يُستخدم لإعلان بين المقاطع، وإلا توقف الفيديو أو تغيّر ترتيبه.
+ *
+ * البديل الآمن لإعلان Reels أصلي هو Interstitial بين المقاطع بعد إيقاف
+ * الفيديو مؤقتاً وحفظ `activeIndex` واستئنافه عند الإغلاق — وهذا يحتاج
+ * تنفيذاً واختباراً على جهاز حقيقي، ولم يُنفَّذ هنا. لذلك يبقى Reels أصلي
+ * `unsupported` صراحةً، ولا يُعلن مكتملاً.
  */
 export const NATIVE_FEED_PLACEMENTS: readonly AdPlacement[] = ['home_feed'];
 

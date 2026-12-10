@@ -53,6 +53,17 @@ export {
   webSlotSizes,
 } from './formats';
 export type { NativeSupportIssue, SlotAspect, WebSlotSize } from './formats';
+export {
+  AD_PLACEMENT_ORDER,
+  adPlacementFormatLabel,
+  adsDiagnostics,
+  describeAdPlacementState,
+} from './diagnostics';
+export type {
+  AdPlacementDiagnostic,
+  AdPlacementState,
+  AdsDiagnostics,
+} from './diagnostics';
 export { openNativeFeed } from './nativeFeed';
 export type {
   NativeFeedApi,
@@ -88,7 +99,7 @@ export type {
   WebRewardedShowInput as WebRewardShowInput,
   WebRewardedShowResult,
 } from './webRewarded';
-export { isNativeAdBound } from './providerNative';
+export { isNativeAdBound, readNativeUnit } from './providerNative';
 
 let selectedProvider: AdProvider | null = null;
 

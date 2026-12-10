@@ -2,9 +2,9 @@
  * مزوّد الإعلانات الأصلية (Android / iOS) — AdMob عبر جسر Capacitor.
  *
  * - لا يُحمَّل هنا أي شيء على الويب، ولا تُحمَّل أي مكتبة ويب على الأجهزة.
- * - الإعلان العادي داخل التدفق (Native Ad view) لم يُربط بعد: يحتاج وحدات
- *   إعلان عادية في AdMob وواجهة العرض الأصلية للإضافة، ولذلك يعيد
- *   `unsupported` صراحةً بلا طلب ولا نجاح وهمي.
+ * - إعلان التدفق (home_feed) Native عبر `NativeAdFeed` في `NativeAdFrame`،
+ *   لا في هذا المزوّد: `AdFrame` يوجّهه قبل الطلب. إعلان Reels أصلي غير
+ *   مدعوم في 8.5.1 (عارض pager لا تدفق تمرير)، فيعيد `unsupported` صراحةً.
  * - إعلان القصص (ملء الشاشة 9:16) مبني على Interstitial، ويحتاج وحدة
  *   إعلان خاصة به في بيئة البناء؛ غيابها = `no_provider` بلا طلب.
  * - الطلب القابل للإلغاء: يُفحص `signal` بعد الموافقة وبعد الاستيراد وبعد
@@ -45,11 +45,10 @@ export function readNativeUnit(placement: AdPlacement): string {
 }
 
 /**
- * الإعلانات المدعومة في SDK الأصلي المثبَّت:
- * القصص فقط (Interstitial ملء الشاشة). Feed وReels يحتاجان «Native Advanced»
- * وهو غير موجود في @capacitor-community/admob: يتطلب واجهة عرض أصلية
- * (Android NativeAdView / iOS GADNativeAdView) ووحدات Native Ad.
- * لذلك يعيدان `unsupported` صراحةً، ولا يُدّعى إعلان أصلي داخل التدفق.
+ * هل يمكن لهذا المزوّد عرض الموضع (بلا حجز بعد)؟
+ *
+ * Feed → `NativeAdFeed` في `NativeAdFrame` (لا هنا)، Stories → Interstitial هنا،
+ * وReels → false (عارض pager لا تدفق تمرير)، فيعيد `unsupported`.
  */
 export function isNativeAdBound(placement: AdPlacement): boolean {
   if (!Capacitor.isNativePlatform()) return false;
