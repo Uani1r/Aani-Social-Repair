@@ -541,7 +541,7 @@ test('استثناء الحجز أو العرض: error بلا وعد مرفوض 
   assert.deepEqual(cancelled, ['imp-throw'], 'الحجز يُحرَّر بعد استثناء العرض');
 });
 
-test('فشل التحرير أو التثبيت لا يترك وعداً مرفوضاً ولا يقلب النتيجة', async () => {
+test('فشل التحرير لا يترك وعداً مرفوضاً، وفشل التثبيت لا يُبقي ظهوراً معتمداً', async () => {
   const released = await runReservedAdFlow({
     reserve: async () => ({ allowed: true, impressionId: 'imp-r1' }),
     show: async () => ({ kind: 'none', reason: 'no_inventory' }),
@@ -553,18 +553,22 @@ test('فشل التحرير أو التثبيت لا يترك وعداً مرف�
   assert.equal(released.kind, 'none');
   assert.equal(released.kind === 'none' ? released.reason : null, 'no_inventory');
 
+  const cancelled: string[] = [];
   const confirmedFail = await runReservedAdFlow({
     reserve: async () => ({ allowed: true, impressionId: 'imp-r2' }),
     show: async () => ({ kind: 'ad', provider: 'admob', adUnit: 'ca-app-pub-1/2', fullscreen: true }),
     confirm: async () => {
       throw new Error('network');
     },
-    cancel: async () => {
-      throw new Error('network');
+    cancel: async (id) => {
+      cancelled.push(id);
+      return true;
     },
   });
-  // ظهور وقع: فشل التثبيت لا يجعله «لم يُعرض» ولا يحرّره.
-  assert.equal(confirmedFail.kind, 'ad');
+  // الظهور لم يُثبَّت خادمياً: لا نجاح إعلان ولا ظهور معتمد، وتُجرَّب التحرير.
+  assert.equal(confirmedFail.kind, 'none');
+  assert.equal(confirmedFail.kind === 'none' ? confirmedFail.reason : null, 'error');
+  assert.deepEqual(cancelled, ['imp-r2'], 'يُحرَّر الحجز بعد فشل التثبيت');
 });
 
 test('تثبيت أو تحرير مرة واحدة فقط لكل مسار', async () => {
@@ -816,4 +820,85 @@ test('كل نتائج «لا إعلان» تُسقط شريحة الإعلان �
     });
     assert.deepEqual(sequenceLabels(kept), ['p1', 'p2', 'p3', 'p4', 'ad:3', 'p5']);
   }
+});
+
+
+
+// ——— تثبيت الظهور شرط الاعتماد: فشلُه fail-closed ———
+
+test('رفض التثبيت (حجز منتهٍ أو غير صالح) يعيد لا إعلان ولا يبقي الظهور معتمداً', async () => {
+  const calls: string[] = [];
+  const result = await runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-rejected' }),
+    show: async () => ({ kind: 'ad', provider: 'gam', adUnit: '/net/feed' }),
+    confirm: async (id) => {
+      calls.push(`confirm:${id}`);
+      // الخادم رفض: حجز منتهٍ أو غير صالح أو غير مملوك.
+      return false;
+    },
+    cancel: async (id) => {
+      calls.push(`cancel:${id}`);
+      return true;
+    },
+  });
+  assert.equal(result.kind, 'none');
+  assert.equal(result.kind === 'none' ? result.reason : null, 'error');
+  assert.deepEqual(
+    calls,
+    ['confirm:imp-rejected', 'cancel:imp-rejected'],
+    'يحاول التثبيت ثم التحرير مرة واحدة',
+  );
+});
+
+test('فشل التثبيت والتحرير معاً لا يرفع استثناءً ولا يعتمد ظهوراً', async () => {
+  const result = await runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-both-fail' }),
+    show: async () => ({ kind: 'ad', provider: 'gam', adUnit: '/net/reels' }),
+    confirm: async () => {
+      throw new Error('network');
+    },
+    cancel: async () => {
+      throw new Error('network');
+    },
+  });
+  // لا وعد مرفوض ولا نجاح وهمي: النتيجة قيمة `none`.
+  assert.equal(result.kind, 'none');
+  assert.equal(result.kind === 'none' ? result.reason : null, 'error');
+});
+
+test('نجاح التثبيت وحده يعتمد الإعلان ولا يحرّر الحجز', async () => {
+  const calls: string[] = [];
+  const result = await runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-ok' }),
+    show: async () => ({ kind: 'ad', provider: 'gam', adUnit: '/net/feed' }),
+    confirm: async (id) => {
+      calls.push(`confirm:${id}`);
+      return true;
+    },
+    cancel: async (id) => {
+      calls.push(`cancel:${id}`);
+      return true;
+    },
+  });
+  assert.equal(result.kind, 'ad');
+  assert.deepEqual(calls, ['confirm:imp-ok'], 'لا تحرير بعد تثبيت ناجح');
+});
+
+test('ملء الشاشة أُلغي طلبه: يُعتمد فقط إذا نجح التثبيت', async () => {
+  const controller = new AbortController();
+  const result = await runReservedAdFlow(
+    {
+      reserve: async () => ({ allowed: true, impressionId: 'imp-fullscreen' }),
+      show: async () => {
+        controller.abort();
+        return { kind: 'ad', provider: 'admob', adUnit: 'ca-app-pub-1/2', fullscreen: true };
+      },
+      confirm: async () => false,
+      cancel: async () => true,
+    },
+    { signal: controller.signal },
+  );
+  // أُلغي بعد العرض، والظهور لم يُثبَّت خادمياً → لا نجاح.
+  assert.equal(result.kind, 'none');
+  assert.equal(result.kind === 'none' ? result.reason : null, 'error');
 });

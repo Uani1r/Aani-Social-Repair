@@ -545,4 +545,96 @@ begin
   raise notice 'PASS: the legacy client keeps the same counting, cap and response keys';
 end $$;
 
+-- ---------------------------------------------------------------------
+-- 9) `aani_ads_client_config`: used_today = المثبّت + الحجوزات السارية فقط
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_used integer;
+  v_server jsonb;
+  v_id uuid;
+  v_due uuid;
+begin
+  perform set_config('request.jwt.claims', '{"sub":"aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"}', true);
+  delete from public.aani_ads_impressions
+  where user_id = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa' and placement = 'home_feed';
+  update public.aani_ads_placements set max_ads_per_user_per_day = 3 where placement = 'home_feed';
+
+  -- بلا صفوف: صفر.
+  v_used := (public.aani_ads_client_config() #>> '{placements,home_feed,used_today}')::integer;
+  if v_used <> 0 then
+    raise exception 'FAIL: used_today must start at 0, got %', v_used;
+  end if;
+
+  -- حجز سارٍ: يُحتسب لأنه يحتل مكاناً في السقف.
+  v_id := (public.aani_ads_reserve_impression('home_feed', 'gam') ->> 'impression_id')::uuid;
+  v_used := (public.aani_ads_client_config() #>> '{placements,home_feed,used_today}')::integer;
+  if v_used <> 1 then
+    raise exception 'FAIL: an active reservation must be counted once, got %', v_used;
+  end if;
+
+  -- ظهور مثبّت: يبقى 1 (لا يُحتسب مرتين).
+  perform public.aani_ads_confirm_impression(v_id);
+  v_used := (public.aani_ads_client_config() #>> '{placements,home_feed,used_today}')::integer;
+  if v_used <> 1 then
+    raise exception 'FAIL: the shown impression must be counted once, got %', v_used;
+  end if;
+
+  -- ظهور مثبّت + حجز سارٍ: 2.
+  v_id := (public.aani_ads_reserve_impression('home_feed', 'gam') ->> 'impression_id')::uuid;
+  v_used := (public.aani_ads_client_config() #>> '{placements,home_feed,used_today}')::integer;
+  if v_used <> 2 then
+    raise exception 'FAIL: shown + active reservation must be 2, got %', v_used;
+  end if;
+
+  -- الحجز المنتهي لا يُحتسب: 1.
+  update public.aani_ads_impressions
+  set reserved_at = now() - interval '3 minutes',
+      expires_at = now() - interval '1 minute'
+  where id = v_id;
+  v_used := (public.aani_ads_client_config() #>> '{placements,home_feed,used_today}')::integer;
+  if v_used <> 1 then
+    raise exception 'FAIL: an expired reservation must not be counted, got %', v_used;
+  end if;
+
+  -- المحرَّر لا يُحتسب: يُحجز (فتُحذف المنتهية) ثم يُحرَّر فيعود 1.
+  v_due := (public.aani_ads_reserve_impression('home_feed', 'gam') ->> 'impression_id')::uuid;
+  v_used := (public.aani_ads_client_config() #>> '{placements,home_feed,used_today}')::integer;
+  if v_used <> 2 then
+    raise exception 'FAIL: the replacement reservation must be counted, got %', v_used;
+  end if;
+  perform public.aani_ads_cancel_impression(v_due);
+  v_used := (public.aani_ads_client_config() #>> '{placements,home_feed,used_today}')::integer;
+  if v_used <> 1 then
+    raise exception 'FAIL: a released reservation must not be counted, got %', v_used;
+  end if;
+
+  -- التوافق مع عدّ السقف: العميل والخادم يتفقان (المثبّت + الساري).
+  v_id := (public.aani_ads_reserve_impression('home_feed', 'gam') ->> 'impression_id')::uuid;
+  v_server := public.aani_ads_reserve_impression('home_feed', 'gam');
+  if (v_server ->> 'allowed')::boolean is not true then
+    raise exception 'FAIL: the cap 3 must still allow the third slot: %', v_server;
+  end if;
+  v_used := (public.aani_ads_client_config() #>> '{placements,home_feed,used_today}')::integer;
+  if v_used <> (v_server ->> 'used_today')::integer then
+    raise exception 'FAIL: the client used_today (%) must match the server cap (%)',
+      v_used, v_server ->> 'used_today';
+  end if;
+
+  -- السقف لا يُتجاوز: صف واحد مثبّت وسقف 1.
+  perform public.aani_ads_cancel_impression((v_server ->> 'impression_id')::uuid);
+  perform public.aani_ads_cancel_impression(v_id);
+  update public.aani_ads_placements set max_ads_per_user_per_day = 1 where placement = 'home_feed';
+  v_used := (public.aani_ads_client_config() #>> '{placements,home_feed,used_today}')::integer;
+  if v_used <> 1 then
+    raise exception 'FAIL: used_today must be exactly the shown impression, got %', v_used;
+  end if;
+  v_server := public.aani_ads_reserve_impression('home_feed', 'gam');
+  if (v_server ->> 'allowed')::boolean is not false or v_server ->> 'reason' <> 'daily_cap' then
+    raise exception 'FAIL: the daily cap must still deny the extra slot: %', v_server;
+  end if;
+
+  raise notice 'PASS: used_today counts shown and active reservations only, never exceeds the cap';
+end $$;
+
 rollback;

@@ -8,7 +8,9 @@
 --      مع قيود تمنع السالب وتحدّ السقف اليومي والفاصل بين إعلانين.
 --   3) aani_ads_impressions: عدد الظهور الموثوق خادمياً (يوم + تسلسل)،
 --      والمفتاح (user_id, placement, impression_day, seq) يمنع العدّ المزدوج.
---   4) aani_ads_client_config(): قراءة للسويت (عام + مواضع + المستخدم اليوم).
+--   4) aani_ads_client_config(): قراءة للسويت (عام + مواضع + المستخدم اليوم)،
+--      و`used_today` يحسب الظهور المثبّت والحجوزات السارية فقط: الحجز
+--      المنتهي أو المحرَّر لا يُحتسب، تماماً كعدّ السقف في 20280110000000.
 --   5) aani_ads_record_impression(text): تسجيل ذرّي يفرض السقف والموضع.
 --   6) aani_admin_ads_settings() وaani_admin_ads_update_settings(...)
 --      بصلاحية admin.ads.manage وحدها، مع سجل تدقيق.
@@ -151,9 +153,19 @@ begin
   into v_placements
   from public.aani_ads_placements p
   left join (
+    -- `used_today` = الظهور المثبّت (`shown`) + الحجوزات السارية فقط.
+    -- الحجز المنتهي أو المحرَّر لا يُحتسب، تماماً كعدّ السقف في
+    -- `aani_ads_reserve_impression` (20280110000000) الذي يحذف الحجوزات
+    -- المنتهية قبل العدّ ولا يحذف صفوف `shown`.
+    -- (العمودان `status` و`expires_at` يُضيفهما 20280110000000.)
     select i.placement, count(*)::int as used_today
     from public.aani_ads_impressions i
-    where i.user_id = v_user_id and i.impression_day = v_day
+    where i.user_id = v_user_id
+      and i.impression_day = v_day
+      and (
+        i.status = 'shown'
+        or (i.status = 'reserved' and (i.expires_at is null or i.expires_at > now()))
+      )
     group by i.placement
   ) used on used.placement = p.placement;
 
