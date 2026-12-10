@@ -50,6 +50,11 @@ export type AdResult =
     adUnit: string;
     /** إعلان ملء الشاشة (أصلي) انتهى بنفسه: لا تُبقى حاوية ظاهرة بعده. */
     fullscreen?: boolean;
+    /**
+     * وعد الظهور الفعلي (`impressionViewable` في GAM): العرض وحده ليس ظهوراً،
+     * ولا يُثبَّت الظهور الخادمي قبله. غيابه يعني أن العرض ظهور (ملء الشاشة).
+     */
+    viewable?: Promise<void>;
   }
   | { kind: 'none'; reason: AdNoAdReason };
 

@@ -74,9 +74,25 @@ export function createAdRewardSessionHandler(
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
     }
 
-    // الهوية أولاً: بلا رمز مستخدم لا جلسة ولا تفاوض على منصة.
+    // الهوية أولاً: يُتحقق من صلاحية الرمز فعلياً قبل أي خطأ منصة، فالرمز غير
+    // الصالح يعيد 401 حتى لو كانت ترويسة المنصة خاطئة (لا يُكشف شيء عنها).
     const accessToken = requireBearerToken(request.headers.get("authorization"));
     if (!accessToken) {
+      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAUTHORIZED }, 401);
+    }
+    let userId = "";
+    try {
+      const userResponse = await deps.fetchImpl(`${supabaseUrl}/auth/v1/user`, {
+        headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}` },
+      });
+      if (userResponse.ok) {
+        const sessionUser = await userResponse.json() as { id?: unknown };
+        userId = typeof sessionUser?.id === "string" ? sessionUser.id : "";
+      }
+    } catch {
+      userId = "";
+    }
+    if (!userId) {
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAUTHORIZED }, 401);
     }
 
@@ -105,19 +121,6 @@ export function createAdRewardSessionHandler(
     }
 
     try {
-      // الهوية من الرمز نفسه: لا تُقبل من الجسم.
-      const userResponse = await deps.fetchImpl(`${supabaseUrl}/auth/v1/user`, {
-        headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}` },
-      });
-      if (!userResponse.ok) {
-        return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAUTHORIZED }, 401);
-      }
-      const sessionUser = await userResponse.json() as { id?: unknown };
-      const userId = typeof sessionUser?.id === "string" ? sessionUser.id : "";
-      if (!userId) {
-        return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAUTHORIZED }, 401);
-      }
-
       // الجلسة تُنشأ بصلاحية المستخدم نفسه (RLS وauth.uid في الدالة).
       const createResponse = await deps.fetchImpl(
         `${supabaseUrl}/rest/v1/rpc/aani_ad_reward_create_session`,

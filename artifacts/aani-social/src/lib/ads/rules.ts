@@ -297,6 +297,44 @@ export async function runReservedAdFlow(
     // التثبيت شرط اعتماد الظهور: فشلُه أو رفضُه (حجز منتهٍ أو غير صالح أو
     // غير مملوك) يعني أن الخادم لم يثبّت ظهوراً، فلا يُعاد نجاح إعلان ولا
     // يُبقى الظهور معتمداً — النتيجة `none` (fail-closed).
+    if (result.viewable) {
+      // إعلان الويب: العرض ليس ظهوراً. `viewable` يُحل عند `impressionViewable`
+      // وحده، والتثبيت يقع بعده فقط. لا يُنتظر هنا فلا يتعلق عرض المحتوى به.
+      // إلغاء التركيب بعد العرض (وقبل impressionViewable) يحرّر الحجز فوراً،
+      // فلا يبقى حجز معلّقاً حتى انتهاء مدته، ولا يُثبَّت ظهور لم يره المستخدم.
+      let finished = false;
+      const releaseNow = async () => {
+        if (finished) return;
+        finished = true;
+        signal?.removeEventListener('abort', onAbort);
+        await releaseReservation(flow, impressionId);
+      };
+      function onAbort() {
+        void releaseNow();
+      }
+      if (isAborted(signal)) {
+        await releaseNow();
+        return { ...result, viewable: result.viewable };
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+      void result.viewable.then(
+        async () => {
+          if (finished) return;
+          finished = true;
+          signal?.removeEventListener('abort', onAbort);
+          if (isAborted(signal)) {
+            await releaseReservation(flow, impressionId);
+            return;
+          }
+          if (await confirmImpression(flow, impressionId)) return;
+          await releaseReservation(flow, impressionId);
+        },
+        async () => {
+          await releaseNow();
+        },
+      );
+      return result;
+    }
     if (await confirmImpression(flow, impressionId)) return result;
     // محاولة تحرير الحجز: ليست نجاحاً، وفشلها لا يُغيّر النتيجة (المهلة
     // تُنهي الحجز وحده).
@@ -407,6 +445,26 @@ export function reelsIndexForPost<Post extends { id: string }>(
     (item) => item.kind === 'reel' && item.post.id === postId,
   );
   return index < 0 ? 0 : index;
+}
+
+/**
+ * فهرس الريل نفسه بعد تغيّر التسلسل: وصول إعدادات الإعلانات (إدراج مواضع)
+ * أو إسقاط شريحة إعلان لم تظهر.
+ *
+ * - يُعاد الضبط بمعرّف الريل لا برقم الفهرس، فلا يقفز التمرير إلى ريل آخر.
+ * - بلا معرّف سابق (أول رسم) أو بمعرّف لم يعد في التسلسل: الفهرس الحالي
+ *   كما هو، فلا يُقفز المستخدم إلى أول ريل ولا يتحرك بلا سبب.
+ */
+export function reelsAnchorIndex<Post extends { id: string }>(
+  sequence: AdSequenceItem<Post>[],
+  anchorPostId: string | null | undefined,
+  currentIndex: number,
+): number {
+  if (!anchorPostId) return currentIndex;
+  const index = sequence.findIndex(
+    (item) => item.kind === 'reel' && item.post.id === anchorPostId,
+  );
+  return index < 0 ? currentIndex : index;
 }
 
 // ——— إعلان القصص: الفاصل الأدنى ———

@@ -7,12 +7,14 @@
  * - قالب Medium يدعم الفيديو (Small لا يدعمه ويفشل تحميله) — نستخدم Medium.
  * - هذا الإصدار يدعم تدفق التمرير فقط ولا يدعم virtual scroll: لذلك
  *   Feed وحده، وReels (pager بملء الشاشة) يبقى `unsupported`.
- * - مدير واحد لكل شاشة (الإضافة تسمح بمديرين)، ويُدمَّر مع الشاشة مع
- *   detach وإزالة مستمعي الدفع والظهور: لا تسرّب موارد.
- * - بلا وحدة إعلان → `no_provider`، وفشل الإنشاء → `error` بلا إعلان وهمي.
+ * - مدير واحد لكل شاشة Feed (الإضافة تسمح بمديرين): كل بطاقة تُرفق عنصرها
+ *   بمفتاح شريحة ثابت وفريد، ولا يُنشأ مدير لكل بطاقة.
+ * - إعلانات الإضافة تمضي فوق كل نوافذ التطبيق، فلا بد من pause عند فتح
+ *   نافذة/قائمة تغطي الإعلان وresume عند إغلاقها (يُدار ذلك هنا).
  * - الظهور لا يُؤكَّد عند الإنشاء ولا عند الإرفاق: `nativeAdImpression`
  *   (NativeAdPluginEvents.AdImpression في 8.5.1) هو حدث الظهور الموثّق
- *   الوحيد، و`nativeAdPaid` حدث إيراد لا ظهور فلا يُترجم إلى ظهور.
+ *   الوحيد، و`nativeAdPaid` حدث إيراد لا ظهور، و`nativeAdFailedToLoad`
+ *   فشل تحميل يُخفي البطاقة ويحرّر حجزها.
  */
 
 /**
@@ -45,8 +47,8 @@ export interface NativeFeedImpressionTracker {
  * - لا تأكيد بلا حدث ظهور، ولا تأكيد مرتين لنفس الحجز، ولا تحرير بعد تأكيد.
  * - تكرار حدث الظهور لا يزيد التأكيد، وفشل التأكيد لا يتحول إلى ظهور موثّق.
  * - التحرير مرة واحدة فقط، وبعد التأكيد لا معنى له فلا يُرسل.
- * - إزالة البطاقة أثناء الحجز: يُحرَّر الحجز **بعد** وصوله، فلا يبقى حجز
- *   معلّقاً حتى انتهاء مدته، ولا تأكيد بعد ذلك.
+ * - إزالة البطاقة أثناء الحجز: يُحرَّر الحجز بعد وصوله، فلا يبقى حجز معلّقاً
+ *   حتى انتهاء مدته، ولا تأكيد بعد ذلك.
  */
 export function createNativeFeedImpressionTracker(
   deps: NativeFeedImpressionDeps,
@@ -114,7 +116,16 @@ export interface NativeFeedPaidEvent {
   currencyCode?: string;
 }
 
-export interface NativeFeedPaidHandle {
+/**
+ * حدث ظهور Native موثّق (NativeAdPluginEvents.AdImpression = ‏'nativeAdImpression'
+ * في 8.5.1): يحمل feedId وslotKey معرّف الشريحة المنطقي.
+ */
+export interface NativeFeedImpressionEvent {
+  feedId?: unknown;
+  slotKey?: unknown;
+}
+
+export interface NativeFeedHandle {
   remove(): Promise<void>;
 }
 
@@ -123,8 +134,8 @@ export interface NativeFeedSessionHandle {
   detach?(element: unknown): Promise<void> | void;
   addListener?(
     event: string,
-    listener: (event: NativeFeedPaidEvent) => void,
-  ): Promise<NativeFeedPaidHandle>;
+    listener: (event: unknown) => void,
+  ): Promise<NativeFeedHandle>;
   pause?(): Promise<void>;
   resume?(): void;
   destroy(): Promise<void>;
@@ -142,47 +153,34 @@ export interface NativeFeedApi {
   mediumTemplate: unknown;
 }
 
-/**
- * حدث ظهور Native موثّق (NativeAdPluginEvents.AdImpression = ‏'nativeAdImpression'
- * في 8.5.1): يحمل `feedId` و`slotKey` معرّف الشريحة المنطقي.
- */
-export interface NativeFeedImpressionEvent {
-  feedId?: unknown;
-  slotKey?: unknown;
-}
-
 export type NativeFeedReason = 'unsupported' | 'no_provider' | 'error';
 
-export interface NativeFeedSession {
-  slotKey: string;
+/** معالجات شريحة واحدة: تُنسب إليها الأحداث بعد التحقق من هويتها. */
+export interface NativeFeedSlotHandlers {
+  onImpression?: (event: NativeFeedImpressionEvent) => void;
+  onPaid?: (event: NativeFeedPaidEvent) => void;
+  /** فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر حجزها. */
+  onFailed?: () => void;
+}
+
+export interface NativeFeedManager {
+  readonly feedId: string;
+  /**
+   * يرفق عنصر شريحة بمفتاح ثابت وفريد. يعيد false إذا تعذّر الرفق
+   * (فلا إعلان ولا بطاقة فارغة).
+   */
+  attach(
+    slotKey: string,
+    element: unknown,
+    handlers?: NativeFeedSlotHandlers,
+  ): Promise<boolean>;
+  detach(slotKey: string): Promise<void>;
   pause(): Promise<void>;
   resume(): void;
   destroy(): Promise<void>;
+  /** عدد الشرائح المرفقة (تشخيص واختبار). */
+  attached(): number;
 }
-
-export interface OpenNativeFeedInput {
-  /** واجهة الإضافة، أو null على الويب/عند فشل الاستيراد. */
-  api: NativeFeedApi | null;
-  /** معرّف وحدة Native Ad من البيئة (فارغ = لا طلب). */
-  unitId: string;
-  /** معرّف ثابت للتدفق (لا يتغيّر بين إعادة التركيب). */
-  feedId: string;
-  /** مفتاح منطقي ثابت للشريحة (لا فهرس القائمة). */
-  slotKey: string;
-  /** العنصر الذي يرسم فوقه الإعلان. */
-  element: unknown;
-  /** حدث الدفع من SDK جوجل: يُسجَّل فقط، ولا يمنح شيئاً بذاته. */
-  onPaid?: (event: NativeFeedPaidEvent) => void;
-  /**
-   * حدث الظهور الموثّق من SDK جوجل (`nativeAdImpression`): هو وحده يسمح
-   * بتأكيد الظهور الخادمي — لا الإنشاء ولا الإرفاق ولا `nativeAdPaid`.
-   */
-  onImpression?: (event: NativeFeedImpressionEvent) => void;
-}
-
-export type OpenNativeFeedResult =
-  | { ok: true; session: NativeFeedSession }
-  | { ok: false; reason: NativeFeedReason };
 
 /** تنظيف لا يرمي: فشل detach/remove/destroy لا يُسقط التخلص من الموارد. */
 async function quietly(run: () => Promise<void> | void): Promise<void> {
@@ -193,37 +191,250 @@ async function quietly(run: () => Promise<void> | void): Promise<void> {
   }
 }
 
-/** مفتاح الشريحة ومعرّف التدفق من حدث SDK (بلا افتراض شكل الحدث). */
-function readImpressionIdentity(
+/** هوية الحدث: تدفق + شريحة معاً. غياب أحدهما = حدث غير موثوق. */
+function readEventIdentity(
   event: unknown,
 ): { feedId: string; slotKey: string } | null {
   if (!event || typeof event !== 'object') return null;
   const record = event as { feedId?: unknown; slotKey?: unknown };
   const feedId = typeof record.feedId === 'string' ? record.feedId.trim() : '';
   const slotKey = typeof record.slotKey === 'string' ? record.slotKey.trim() : '';
-  // بلا التدفق والشريحة معاً لا هوية: الحدث غير موثوق.
   if (!feedId || !slotKey) return null;
   return { feedId, slotKey };
 }
 
+/** عناصر الإيراد من الحدث (بلا افتراض شكل الحدث). */
+function readPaidEvent(event: unknown): NativeFeedPaidEvent {
+  if (!event || typeof event !== 'object') return {};
+  const record = event as { valueMicros?: unknown; currencyCode?: unknown };
+  return {
+    valueMicros: typeof record.valueMicros === 'number' ? record.valueMicros : undefined,
+    currencyCode: typeof record.currencyCode === 'string' ? record.currencyCode : undefined,
+  };
+}
+
 /**
- * يفتح جلسة Native لتدفق واحد ويعيد دورة حياتها.
+ * مدير إعلانات تدفق واحد — نقي: يُنشأ حول مقبض جلسة مُحقون.
  *
- * - الويب أو غياب واجهة الإضافة → `unsupported` (بلا عنصر فارغ).
- * - بلا وحدة إعلان → `no_provider` (لا طلب ولا إعلان وهمي).
- * - فشل `create` (لا مخزون/حجب/شبكة) → `error`، ولا شريحة إعلان.
- * - `destroy()` مرة واحدة: detach ثم إزالة مستمع الدفع ثم destroy، وفشل
- *   أيٍّ منها لا يرمي ولا يعيد المحاولة.
+ * - مستمعو الإضافة يُسجَّلون مرة واحدة للمدير، وتُزال كلها عند destroy.
+ * - حدث أي شريحة لا يمسّ شريحة أخرى: يُتحقق من feedId وslotKey معاً.
+ * - فشل التحميل (nativeAdFailedToLoad) يُبلَّغ لشريحته وحدها.
+ * - pause/resume يُمرَّران للإضافة، وفتح أي نافذة/قائمة يوقف العرض.
  */
-export async function openNativeFeed(
-  input: OpenNativeFeedInput,
-): Promise<OpenNativeFeedResult> {
+export function createNativeFeedManager(input: {
+  feedId: string;
+  handle: NativeFeedSessionHandle;
+}): NativeFeedManager {
+  const feedId = input.feedId.trim();
+  const handle = input.handle;
+  const slots = new Map<string, {
+    element: unknown;
+    handlers: NativeFeedSlotHandlers;
+  }>();
+  const listeners: NativeFeedHandle[] = [];
+  let listening: Promise<void> | null = null;
+  let destroyed = false;
+
+  const dispatch = (
+    event: unknown,
+    kind: 'impression' | 'paid' | 'failed',
+  ): void => {
+    const identity = readEventIdentity(event);
+    if (!identity) return;
+    // تدفق آخر أو شريحة غير مرفقة: لا تُعالج ولا تُوكَّل لبطاقة أخرى.
+    if (identity.feedId !== feedId) return;
+    const slot = slots.get(identity.slotKey);
+    if (!slot) return;
+    if (kind === 'impression') {
+      slot.handlers.onImpression?.({
+        feedId: identity.feedId,
+        slotKey: identity.slotKey,
+      });
+      return;
+    }
+    if (kind === 'failed') {
+      slot.handlers.onFailed?.();
+      return;
+    }
+    slot.handlers.onPaid?.(readPaidEvent(event));
+  };
+
+  const ensureListeners = (): Promise<void> => {
+    if (listening) return listening;
+    listening = (async () => {
+      if (!handle.addListener) return;
+      const addListener = handle.addListener.bind(handle);
+      const register = async (
+        event: string,
+        kind: 'impression' | 'paid' | 'failed',
+      ): Promise<void> => {
+        try {
+          listeners.push(await addListener(event, (payload) => {
+            dispatch(payload, kind);
+          }));
+        } catch {
+          // فشل تسجيل مستمع لا يمنع الإعلان ولا يُخترع حدث بديل.
+        }
+      };
+      await register('nativeAdImpression', 'impression');
+      await register('nativeAdFailedToLoad', 'failed');
+      await register('nativeAdPaid', 'paid');
+    })();
+    return listening;
+  };
+
+  return {
+    feedId,
+    async attach(slotKey, element, handlers = {}) {
+      const key = slotKey.trim();
+      if (destroyed || !feedId || !key) return false;
+      await ensureListeners();
+      if (destroyed) return false;
+      slots.set(key, { element, handlers });
+      if (handle.attach) {
+        try {
+          await handle.attach(key, element);
+        } catch {
+          slots.delete(key);
+          return false;
+        }
+      }
+      return true;
+    },
+    async detach(slotKey) {
+      const key = slotKey.trim();
+      const slot = slots.get(key);
+      if (!slot) return;
+      slots.delete(key);
+      if (handle.detach) await quietly(() => handle.detach?.(slot.element));
+    },
+    async pause() {
+      if (destroyed || slots.size === 0) return;
+      await quietly(() => handle.pause?.());
+    },
+    resume() {
+      if (destroyed || slots.size === 0) return;
+      try {
+        handle.resume?.();
+      } catch {
+        // فشل الاستئناف لا يرمي: الإضافة تُعيد العرض عند تحديثها التالي.
+      }
+    },
+    async destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      slots.clear();
+      for (const listener of listeners) await quietly(() => listener.remove());
+      listeners.length = 0;
+      await quietly(() => handle.destroy());
+    },
+    attached() {
+      return slots.size;
+    },
+  };
+}
+
+// ——— مدير واحد لكل تدفق على الشاشة + إيقاف عند النوافذ المغطية ———
+
+interface FeedManagerEntry {
+  manager: NativeFeedManager;
+  users: number;
+}
+
+const feedManagers = new Map<string, FeedManagerEntry>();
+let overlayObserver: MutationObserver | null = null;
+let overlayOpen = false;
+
+/** أي نافذة/قائمة تغطي الإعلان (Radix dialog/sheet/menu/listbox). */
+const OVERLAY_SELECTOR = [
+  '[role="dialog"]:not([aria-hidden="true"]):not([data-state="closed"])',
+  '[role="alertdialog"]:not([aria-hidden="true"]):not([data-state="closed"])',
+  '[role="menu"]:not([data-state="closed"])',
+  '[role="listbox"]:not([data-state="closed"])',
+].join(',');
+
+function hasOpenOverlay(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    return Boolean(document.querySelector(OVERLAY_SELECTOR));
+  } catch {
+    return false;
+  }
+}
+
+function applyOverlayState(): void {
+  const open = hasOpenOverlay();
+  if (open === overlayOpen) return;
+  overlayOpen = open;
+  for (const entry of feedManagers.values()) {
+    if (open) {
+      void entry.manager.pause().catch(() => undefined);
+    } else {
+      entry.manager.resume();
+    }
+  }
+}
+
+function startOverlayWatch(): void {
+  if (overlayObserver || typeof document === 'undefined') return;
+  if (typeof MutationObserver === 'undefined') return;
+  overlayOpen = hasOpenOverlay();
+  overlayObserver = new MutationObserver(() => applyOverlayState());
+  overlayObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['aria-hidden', 'data-state', 'role'],
+  });
+}
+
+function stopOverlayWatch(): void {
+  overlayObserver?.disconnect();
+  overlayObserver = null;
+  overlayOpen = false;
+}
+
+async function releaseManager(feedId: string): Promise<void> {
+  const entry = feedManagers.get(feedId);
+  if (!entry) return;
+  entry.users -= 1;
+  if (entry.users > 0) return;
+  feedManagers.delete(feedId);
+  if (feedManagers.size === 0) stopOverlayWatch();
+  await entry.manager.destroy();
+}
+
+export type OpenNativeFeedManagerResult =
+  | { ok: true; manager: NativeFeedManager; release: () => void }
+  | { ok: false; reason: NativeFeedReason };
+
+/**
+ * يحصل على مدير التدفق المشترك لهذه الشاشة (يُنشأ مرة واحدة لكل feedId).
+ *
+ * - بلا واجهة إضافة (الويب) → unsupported، وبلا وحدة → no_provider.
+ * - كل بطاقة تستدعي release مرة واحدة عند إزالتها؛ يُدمَّر المدير مع آخر
+ *   بطاقة فقط، فلا مدير لكل بطاقة ولا مدير متروك.
+ */
+export async function acquireNativeFeedManager(input: {
+  api: NativeFeedApi | null;
+  unitId: string;
+  feedId: string;
+}): Promise<OpenNativeFeedManagerResult> {
   if (!input.api) return { ok: false, reason: 'unsupported' };
   const unitId = input.unitId.trim();
   if (!unitId) return { ok: false, reason: 'no_provider' };
   const feedId = input.feedId.trim();
-  const slotKey = input.slotKey.trim();
-  if (!feedId || !slotKey) return { ok: false, reason: 'error' };
+  if (!feedId) return { ok: false, reason: 'error' };
+
+  const existing = feedManagers.get(feedId);
+  if (existing) {
+    existing.users += 1;
+    return {
+      ok: true,
+      manager: existing.manager,
+      release: () => void releaseManager(feedId),
+    };
+  }
 
   let handle: NativeFeedSessionHandle;
   try {
@@ -236,68 +447,20 @@ export async function openNativeFeed(
     return { ok: false, reason: 'error' };
   }
 
-  // المستمعان باسميهما الموثّقين في 8.5.1: `nativeAdImpression` للظهور
-  // و`nativeAdPaid` للإيراد (لا يُترجم إلى ظهور). فشل تسجيل أي مستمع لا
-  // يمنع الإعلان لكنه لا يُخترع حدثاً بديلاً.
-  const listeners: NativeFeedPaidHandle[] = [];
-  if (handle.addListener) {
-    if (input.onImpression) {
-      try {
-        const listener = await handle.addListener('nativeAdImpression', (event) => {
-          // الحدث يجب أن يحمل التدفق والشريحة معاً؛ غياب أحدهما أو مخالفته
-          // لشريحة هذه البطاقة أو لتدفقها = حدث غير موثوق فلا يُحتسب.
-          const identity = readImpressionIdentity(event);
-          if (!identity) return;
-          if (identity.feedId !== feedId || identity.slotKey !== slotKey) return;
-          input.onImpression?.({ feedId: identity.feedId, slotKey: identity.slotKey });
-        });
-        listeners.push(listener);
-      } catch {
-        // بلا مستمع ظهور لا تأكيد خادمي: البطاقة تُعرض ولا تُحتسب ظهوراً.
-      }
-    }
-    if (input.onPaid) {
-      try {
-        const listener = await handle.addListener('nativeAdPaid', (event) => {
-          input.onPaid?.(event);
-        });
-        listeners.push(listener);
-      } catch {
-        // حدث الإيراد للتشخيص فقط: غيابه لا يغيّر مسار الظهور.
-      }
-    }
-  }
-
-  if (handle.attach) {
-    try {
-      await handle.attach(slotKey, input.element);
-    } catch {
-      // تعذّر الإرفاق: تُدمَّر الجلسة ولا تُترك نصف مفتوحة، والحجز يُحرَّر.
-      for (const listener of listeners) await quietly(() => listener.remove());
-      await quietly(() => handle.destroy());
-      return { ok: false, reason: 'error' };
-    }
-  }
-
-  let destroyed = false;
+  const manager = createNativeFeedManager({ feedId, handle });
+  feedManagers.set(feedId, { manager, users: 1 });
+  startOverlayWatch();
   return {
     ok: true,
-    session: {
-      slotKey,
-      async pause() {
-        await quietly(() => handle.pause?.());
-      },
-      resume() {
-        handle.resume?.();
-      },
-      async destroy() {
-        if (destroyed) return;
-        destroyed = true;
-        if (handle.detach) await quietly(() => handle.detach?.(input.element));
-        // إزالة كل مستمع مرة واحدة: لا تسرّب ولا حدث بعد التدمير.
-        for (const listener of listeners) await quietly(() => listener.remove());
-        await quietly(() => handle.destroy());
-      },
-    },
+    manager,
+    release: () => void releaseManager(feedId),
   };
+}
+
+/** للاختبار: يُدمّر كل المديرين المشتركين (لا يُستدعى في الإنتاج). */
+export async function destroyNativeFeedManagers(): Promise<void> {
+  const managers = [...feedManagers.values()];
+  feedManagers.clear();
+  stopOverlayWatch();
+  for (const entry of managers) await quietly(() => entry.manager.destroy());
 }

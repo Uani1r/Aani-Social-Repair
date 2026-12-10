@@ -30,6 +30,7 @@ export {
   parseAdsSettings,
   planAdSlots,
   reelActiveIndex,
+  reelsAnchorIndex,
   reelsIndexForPost,
   remainingToday,
   runReservedAdFlow,
@@ -64,14 +65,21 @@ export type {
   AdPlacementState,
   AdsDiagnostics,
 } from './diagnostics';
-export { openNativeFeed } from './nativeFeed';
+export {
+  acquireNativeFeedManager,
+  createNativeFeedManager,
+  destroyNativeFeedManagers,
+} from './nativeFeed';
 export type {
   NativeFeedApi,
+  NativeFeedHandle,
+  NativeFeedImpressionEvent,
+  NativeFeedManager,
+  NativeFeedPaidEvent,
   NativeFeedReason,
-  NativeFeedSession,
   NativeFeedSessionHandle,
-  OpenNativeFeedInput,
-  OpenNativeFeedResult,
+  NativeFeedSlotHandlers,
+  OpenNativeFeedManagerResult,
 } from './nativeFeed';
 export {
   cancelAdImpression,

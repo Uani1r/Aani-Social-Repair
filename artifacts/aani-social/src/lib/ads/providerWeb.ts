@@ -264,19 +264,26 @@ export interface SlotRenderRequest {
   timeoutMs?: number;
   schedule?: (callback: () => void, ms: number) => number;
   cancelSchedule?: (id: number) => void;
-  /** إلغاء الطلب (إلغاء التركيب أو تغيّر الموضع): يُنهي الطلب وينظّف موارده. */
+  /** إلغاء الطلب (إلغاء التركيب أو تغيّر الموضع): يُنهي الطلب ويُدمّر الوحدة. */
   signal?: AbortSignal;
+  /**
+   * يُستدعى عند `impressionViewable` للوحدة نفسها: ظهور فعلي (لا مجرد عرض).
+   * لا يُستدعى لحدث وحدة أخرى ولا أكثر من مرة.
+   */
+  onViewable?: () => void;
 }
 
 /**
  * يعرض وحدة إعلان واحدة ويعيد نتيجتها من حدثها هي فقط.
  *
- * - يُنشأ slot واحد لهذا الطلب، ولا يُقبل `slotRenderEnded` إلا عندما
- *   `event.slot === targetSlot`، فلا تُخلط نتيجة وحدة أخرى بنتيجة هذا الطلب.
- * - عند انتهاء الطلب (نجاح/فشل/مهلة/إلغاء) يُزال المستمع ويُدمَّر الـslot
- *   ويُلغى المؤقت، فلا تتراكم المستمعات والوحدات عند إعادة الرسم أو التنقل.
- * - الإلغاء يُنهي الطلب بـ`cancelled` فوراً، وأي حدث متأخر بعده لا يُغيّر
- *   النتيجة، فلا يُثبَّت ظهور إعلان أُلغي أو أُزيل موضعه.
+ * - يُنشأ slot واحد لهذا الطلب، ولا يُقبل `slotRenderEnded` ولا
+ *   `impressionViewable` إلا عندما `event.slot === targetSlot`.
+ * - **لعرض ليس ظهوراً**: `slotRenderEnded` يُنهي وعد العرض فقط، ولا يدمّر
+ *   الوحدة ولا يُستدعى `onViewable`؛ الظهور يُبلَّغ عند `impressionViewable`
+ *   وحده، فالتثبيت الخادمي لا يقع عند العرض.
+ * - الإعلان الذي ظهر يبقى حياً حتى انتهاء عمر العنصر: التدمير عند إلغاء
+ *   التركيب (`signal`) وحده، لا عند `slotRenderEnded`.
+ * - لا مخزون/فشل/مهلة/إلغاء: تُدمَّر الوحدة فوراً ولا تبقى حاوية فارغة.
  */
 export function requestSlotRender(request: SlotRenderRequest): Promise<AdResult> {
   const { gpt: api, path, elementId, signal } = request;
@@ -290,22 +297,25 @@ export function requestSlotRender(request: SlotRenderRequest): Promise<AdResult>
 
   return new Promise<AdResult>((resolve) => {
     let settled = false;
+    let destroyed = false;
+    let viewableReported = false;
     let targetSlot: GptSlot | null = null;
     let pubads: GptPubAds | null = null;
     let timer: number | null = null;
     let abortListener: (() => void) | null = null;
+    let keptAbort: (() => void) | null = null;
 
-    const cleanup = () => {
-      if (timer !== null) {
-        cancelSchedule(timer);
-        timer = null;
-      }
-      if (signal && abortListener) {
-        signal.removeEventListener('abort', abortListener);
-        abortListener = null;
+    /** يدمّر الوحدة مرة واحدة: بعد إلغاء التركيب أو عند غياب المخزون. */
+    const destroySlot = () => {
+      if (destroyed) return;
+      destroyed = true;
+      if (signal && keptAbort) {
+        signal.removeEventListener('abort', keptAbort);
+        keptAbort = null;
       }
       if (pubads) {
-        pubads.removeEventListener?.('slotRenderEnded', handler);
+        pubads.removeEventListener?.('slotRenderEnded', onRenderEnded);
+        pubads.removeEventListener?.('impressionViewable', onViewable);
         pubads = null;
       }
       if (targetSlot) {
@@ -317,16 +327,40 @@ export function requestSlotRender(request: SlotRenderRequest): Promise<AdResult>
     const finish = (result: AdResult) => {
       if (settled) return;
       settled = true;
-      cleanup();
+      if (timer !== null) {
+        cancelSchedule(timer);
+        timer = null;
+      }
+      if (signal && abortListener) {
+        signal.removeEventListener('abort', abortListener);
+        abortListener = null;
+      }
+      if (result.kind === 'ad') {
+        // الإعلان ظهر على الشاشة: يبقى حياً حتى يزول عنصره.
+        if (signal) {
+          keptAbort = () => destroySlot();
+          signal.addEventListener('abort', keptAbort);
+        }
+      } else {
+        destroySlot();
+      }
       resolve(result);
     };
 
-    function handler(event: GptEvent) {
-      // حدث وحدة أخرى لا يعنينا: لا ينهي الطلب ولا يزيل المستمع.
+    function onRenderEnded(event: GptEvent) {
+      // حدث وحدة أخرى لا يعنينا: لا ينهي الطلب ولا يمسّ الوحدة.
       if (!targetSlot || event?.slot !== targetSlot) return;
       finish(event.isEmpty === false
         ? { kind: 'ad', provider: 'gam', adUnit: path }
         : { kind: 'none', reason: 'no_inventory' });
+    }
+
+    function onViewable(event: GptEvent) {
+      // الظهور يُبلَّغ لوحدة هذا الطلب وحدها، ومرة واحدة.
+      if (!targetSlot || event?.slot !== targetSlot) return;
+      if (viewableReported) return;
+      viewableReported = true;
+      request.onViewable?.();
     }
 
     // إلغاء قبل أي طلب: لا slot ولا مؤقت ولا مستمع.
@@ -350,7 +384,8 @@ export function requestSlotRender(request: SlotRenderRequest): Promise<AdResult>
       }
       targetSlot = slot;
       pubads = api.pubads();
-      pubads.addEventListener('slotRenderEnded', handler);
+      pubads.addEventListener('slotRenderEnded', onRenderEnded);
+      pubads.addEventListener('impressionViewable', onViewable);
       slot.addService(pubads);
       api.enableServices();
       api.display(elementId);
@@ -358,7 +393,12 @@ export function requestSlotRender(request: SlotRenderRequest): Promise<AdResult>
   });
 }
 
-/** يعرض وحدة ويب في الحاوية ويعيد نتيجتها من حدث وحدتها وحدها. */
+/**
+ * يعرض وحدة ويب في الحاوية ويعيد نتيجتها، مع وعد الظهور الفعلي.
+ *
+ * `viewable` يُحل عند `impressionViewable` فقط: وعد العرض ليس ظهوراً، ولا
+ * يُثبَّت الظهور الخادمي قبله.
+ */
 function displaySlot(
   path: string,
   container: HTMLElement,
@@ -367,14 +407,22 @@ function displaySlot(
 ): Promise<AdResult> {
   const api = gpt();
   if (!api) return Promise.resolve({ kind: 'none', reason: 'no_provider' });
+  let markViewable: (() => void) | null = null;
+  const viewable = new Promise<void>((resolve) => {
+    markViewable = resolve;
+  });
+  const elementId = containerIdFor(container, placement);
   return requestSlotRender({
     gpt: api,
     path,
-    elementId: containerIdFor(container, placement),
+    elementId,
     // أحجام الموضع نفسه: القصص عمودية 9:16، والتدفق والريلز fluid.
     sizes: webSlotSizes(placement),
     signal,
-  });
+    onViewable: () => markViewable?.(),
+  }).then((result) => (
+    result.kind === 'ad' ? { ...result, viewable } : result
+  ));
 }
 
 export function createWebAdProvider(): AdProvider {

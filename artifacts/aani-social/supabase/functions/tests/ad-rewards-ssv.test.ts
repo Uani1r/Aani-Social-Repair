@@ -1244,6 +1244,36 @@ Deno.test("جلسة بلا رمز مستخدم: 401 بلا منصة ولا وح�
   assertEquals("session_id" in body, false);
 });
 
+Deno.test("رمز غير صالح مع ترويسة منصة غير صالحة: 401 بلا كشف المنصة", async () => {
+  let authCalls = 0;
+  const fetchImpl = (async (input: string | URL | Request) => {
+    if (String(input).endsWith("/auth/v1/user")) {
+      authCalls += 1;
+      return new Response("{}", { status: 401 });
+    }
+    throw new Error("لا نداء قاعدة بعد رمز غير صالح");
+  }) as unknown as typeof fetch;
+
+  const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: {
+      // الرمز غير صالح وترويسة المنصة غير صالحة معاً: الصلاحية أولاً.
+      authorization: "Bearer expired-token",
+      "user-agent": IOS_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "linux",
+    },
+  }));
+  assertEquals(response.status, 401);
+  const body = await response.json();
+  assertEquals(body.error, AD_REWARD_SESSION_UNAUTHORIZED);
+  // لا رمز منصة ولا وحدة ولا جلسة في رد الرمز غير الصالح.
+  assertEquals("code" in body, false, "ظهر رمز منصة في رد 401");
+  assertEquals("platform" in body, false);
+  assertEquals("ad_unit_id" in body, false);
+  assertEquals(authCalls, 1, "لم يُتحقق من الرمز مرة واحدة");
+});
+
 Deno.test("استدعاء العميل وحده لا يمنح: بلا custom_data لا قرار", async () => {
   const configuration = readAdRewardConfiguration(env());
   assert(configuration);

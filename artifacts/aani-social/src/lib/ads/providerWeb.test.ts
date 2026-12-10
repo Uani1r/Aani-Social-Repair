@@ -27,20 +27,26 @@ type FakeSlot = {
 type RenderEvent = { isEmpty?: boolean; slot?: FakeSlot };
 
 function createFakeGpt() {
-  const handlers: Array<(event: RenderEvent) => void> = [];
+  const handlers = new Map<string, Array<(event: RenderEvent) => void>>();
   const slots: FakeSlot[] = [];
   const destroyedSlots: string[] = [];
   const displayed: string[] = [];
   let seq = 0;
 
+  const list = (name: string) => {
+    const found = handlers.get(name) ?? [];
+    handlers.set(name, found);
+    return found;
+  };
+
   const pubads = {
     addEventListener(name: string, handler: (event: RenderEvent) => void) {
-      if (name === 'slotRenderEnded') handlers.push(handler);
+      list(name).push(handler);
     },
     removeEventListener(name: string, handler: (event: RenderEvent) => void) {
-      if (name !== 'slotRenderEnded') return;
-      const index = handlers.indexOf(handler);
-      if (index >= 0) handlers.splice(index, 1);
+      const found = list(name);
+      const index = found.indexOf(handler);
+      if (index >= 0) found.splice(index, 1);
     },
   };
 
@@ -70,19 +76,26 @@ function createFakeGpt() {
     },
   };
 
+  const emitTo = (name: string, event: RenderEvent) => {
+    for (const handler of [...list(name)]) handler(event);
+  };
+
   return {
     gpt: api as unknown as Googletag,
     slots,
     destroyedSlots,
     displayed,
-    handlerCount: () => handlers.length,
+    handlerCount: (name = 'slotRenderEnded') => list(name).length,
     slotFor: (elementId: string): FakeSlot => {
       const slot = slots.find((item) => item.elementId === elementId);
       assert.ok(slot, `لم تُعرَّف وحدة للحاوية ${elementId}`);
       return slot as FakeSlot;
     },
     emit(event: RenderEvent) {
-      for (const handler of [...handlers]) handler(event);
+      emitTo('slotRenderEnded', event);
+    },
+    emitViewable(event: RenderEvent) {
+      emitTo('impressionViewable', event);
     },
   };
 }
@@ -120,22 +133,76 @@ test('حدث وحدة أخرى لا يُنهي طلب هذه الوحدة ولا
   );
 });
 
-test('يُزال المستمع ويُدمَّر الـslot بعد انتهاء كل طلب', async () => {
+test('slotRenderEnded يُنهي وعد العرض ولا يدمّر الوحدة التي ظهرت', async () => {
   const fake = createFakeGpt();
   const first = requestSlotRender({ gpt: fake.gpt, path: '/net/feed', elementId: 'el-a' });
   assert.equal(fake.handlerCount(), 1, 'مستمع واحد لكل طلب');
   fake.emit({ isEmpty: false, slot: fake.slotFor('el-a') });
   assert.equal((await first).kind, 'ad');
+  // العرض ليس نهاية حياة العنصر: المستمع يُزال والوحدة تبقى حيّة.
   assert.equal(fake.handlerCount(), 0, 'المستمع لم يُزل بعد الانتهاء');
-  assert.deepEqual(fake.destroyedSlots, [fake.slotFor('el-a').id], 'الـslot لم يُدمَّر');
+  assert.equal(fake.handlerCount('impressionViewable'), 1, 'مستمع الظهور لم يُسجَّل');
+  assert.deepEqual(fake.destroyedSlots, [], 'دُمّرت وحدة إعلان ظهر');
 
   // طلب ثانٍ لا يترك مستمعاً متراكماً من الطلب الأول.
   const second = requestSlotRender({ gpt: fake.gpt, path: '/net/reels', elementId: 'el-b' });
-  assert.equal(fake.handlerCount(), 1);
+  assert.equal(fake.handlerCount('slotRenderEnded'), 1);
   fake.emit({ isEmpty: false, slot: fake.slotFor('el-b') });
   assert.equal((await second).kind, 'ad');
-  assert.equal(fake.handlerCount(), 0);
-  assert.equal(fake.destroyedSlots.length, 2);
+  assert.equal(fake.handlerCount('slotRenderEnded'), 0);
+  assert.equal(fake.destroyedSlots.length, 0, 'دُمّرت وحدة ثانية ظهرت');
+});
+
+test('إلغاء التركيب بعد ظهور الإعلان يدمّر الوحدة مرة واحدة', async () => {
+  const fake = createFakeGpt();
+  const controller = new AbortController();
+  const pending = requestSlotRender({
+    gpt: fake.gpt,
+    path: '/net/feed',
+    elementId: 'el-life',
+    signal: controller.signal,
+  });
+  fake.emit({ isEmpty: false, slot: fake.slotFor('el-life') });
+  await pending;
+  assert.deepEqual(fake.destroyedSlots, [], 'دُمّرت الوحدة عند العرض لا عند الإزالة');
+
+  // إزالة العنصر (unmount) وحدها تنظّف الوحدة والمستمع.
+  controller.abort();
+  assert.deepEqual(fake.destroyedSlots, [fake.slotFor('el-life').id]);
+  assert.equal(fake.handlerCount('impressionViewable'), 0, 'مستمع الظهور بقي بعد الإزالة');
+  assert.equal(fake.handlerCount('slotRenderEnded'), 0);
+});
+
+test('الظهور لا يُبلَّغ عند العرض، بل عند impressionViewable لوحدة الطلب وحدها', async () => {
+  const fake = createFakeGpt();
+  const viewable: string[] = [];
+  const other = requestSlotRender({
+    gpt: fake.gpt,
+    path: '/net/reels',
+    elementId: 'el-other',
+    onViewable: () => viewable.push('other'),
+  });
+  const mine = requestSlotRender({
+    gpt: fake.gpt,
+    path: '/net/feed',
+    elementId: 'el-mine',
+    onViewable: () => viewable.push('mine'),
+  });
+
+  fake.emit({ isEmpty: false, slot: fake.slotFor('el-mine') });
+  fake.emit({ isEmpty: false, slot: fake.slotFor('el-other') });
+  assert.equal((await mine).kind, 'ad');
+  assert.equal((await other).kind, 'ad');
+  // العرض وحده ليس ظهوراً.
+  assert.deepEqual(viewable, []);
+
+  // حدث وحدة أخرى لا يُبلَّغ لطلب هذه الوحدة.
+  fake.emitViewable({ slot: fake.slotFor('el-other') });
+  assert.deepEqual(viewable, ['other']);
+
+  fake.emitViewable({ slot: fake.slotFor('el-mine') });
+  fake.emitViewable({ slot: fake.slotFor('el-mine') });
+  assert.deepEqual(viewable, ['other', 'mine'], 'الظهور أُبلغ مرتين');
 });
 
 test('مهلة العرض تُنظّف المستمع والـslot وتُعيد no_inventory', async () => {

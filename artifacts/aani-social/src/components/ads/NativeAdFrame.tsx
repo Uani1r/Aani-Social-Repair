@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 
+import { ensureAdConsent } from '@/lib/adRewards';
 import { activePlacementSettings, cancelAdImpression, confirmAdImpression, reserveAdImpression } from '@/lib/ads';
 import { nativeFormatFor, nativePlacementSupported } from '@/lib/ads/formats';
 import {
+  acquireNativeFeedManager,
   createNativeFeedImpressionTracker,
-  openNativeFeed,
-  type NativeFeedPaidEvent,
-  type NativeFeedSession,
+  type NativeFeedApi,
+  type NativeFeedManager,
   type NativeFeedSessionHandle,
 } from '@/lib/ads/nativeFeed';
 import { readNativeUnit } from '@/lib/ads/providerNative';
@@ -19,25 +20,36 @@ type NativeAdFrameProps = {
   settings: AdsSettings | null;
 };
 
+/** عدّاد مفاتيح الشرائح: مفتاح فريد ثابت لكل بطاقة (لا فهرس القائمة). */
+let slotSequence = 0;
+
 /**
  * إعلان Native داخل تدفق Feed على Android/iOS (NativeAdFeed).
  *
  * - التكامل عبر SDK جوجل داخل الإضافة (NativeAdView)، والعنصر أدناه هو
  *   الحاوية التي يرسم فوقها الإعلان بمقاس Medium (320px، يدعم الفيديو).
- * - بلا وحدة إعلان أو بموضع غير مدعوم → لا بطاقة (`none`) بلا إعلان وهمي.
+ * - بلا وحدة إعلان أو بموضع غير مدعوم → لا بطاقة (none) بلا إعلان وهمي.
+ * - الموافقة والتهيئة قبل أي إنشاء: بلا `canRequestAds` صريحة لا إعلان ولا
+ *   تجاوز لإعدادات الخصوصية.
  * - السقف اليومي خادمي: حجز قبل الإنشاء، وتأكيد واحد على حدث الظهور
  *   الموثّق (`nativeAdImpression`)، وتحرير عند الفشل أو الإزالة بلا ظهور.
  *   لا يُؤكَّد الظهور عند إنشاء الجلسة ولا عند إرفاق العنصر، و`nativeAdPaid`
- *   حدث إيراد لا يُعدّ ظهوراً.
- * - مدير واحد لكل بطاقة، يُدمَّر عند إزالة البطاقة (detach + remove + destroy):
- *   لا تسرّب موارد ولا طلب مكرر عند إعادة الرسم.
- * - لا يمنع تحميل المنشورات: حالة الإعلان منفصلة، وفشله لا يرمي.
+ *   حدث إيراد لا يُعدّ ظهوراً، و`nativeAdFailedToLoad` يُخفي البطاقة.
+ * - مدير واحد مشترك لكل شاشة Feed: البطاقة تُرفق عنصرها بمفتاحها الثابت
+ *   وتفصل عند إزالتها، ولا يُنشأ مدير لكل بطاقة.
+ * - مديرو الإضافة يمضون فوق نوافذ التطبيق: `pause` عند فتح نافذة/قائمة
+ *   تغطي الإعلان و`resume` عند إغلاقها (في `nativeFeed`).
  * - علامة «إعلان» ظاهرة دائماً وتمييزه عن محتوى المستخدمين.
  */
 export default function NativeAdFrame({ placement, settings }: NativeAdFrameProps) {
   const elementRef = useRef<HTMLDivElement | null>(null);
-  const sessionRef = useRef<NativeFeedSession | null>(null);
   const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
+  // مفتاح الشريحة ومفتاح المدير: ثابتان لهذه البطاقة عبر إعادة الرسم.
+  const slotKeyRef = useRef<string | null>(null);
+  if (!slotKeyRef.current) {
+    slotSequence += 1;
+    slotKeyRef.current = `aani-${placement}-slot-${slotSequence}`;
+  }
 
   const canShow = Capacitor.isNativePlatform()
     && nativeFormatFor(placement) === 'native'
@@ -51,7 +63,8 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
       return undefined;
     }
     const element = elementRef.current;
-    if (!element) return undefined;
+    const slotKey = slotKeyRef.current;
+    if (!element || !slotKey) return undefined;
 
     // متتبع واحد لكل تركيب: حجز ← ظهور موثّق ← تأكيد، أو تحرير.
     const tracker = createNativeFeedImpressionTracker({
@@ -61,7 +74,22 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
     });
 
     let active = true;
+    let attached: { manager: NativeFeedManager; release: () => void } | null = null;
+
     void (async () => {
+      // الموافقة والتهيئة قبل أي إنشاء: لا تجاوز لإعدادات الخصوصية.
+      let consented = false;
+      try {
+        consented = await ensureAdConsent();
+      } catch {
+        consented = false;
+      }
+      if (!active) return;
+      if (!consented) {
+        setState('none');
+        return;
+      }
+
       // الحجز قبل أي إنشاء: بلا حجز (السقف اليومي/الموضع/الشبكة) لا إعلان.
       const reservation = await tracker.start();
       if (!reservation.allowed) {
@@ -75,7 +103,7 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
       }
 
       // استيراد الإضافة عند الحاجة فقط: لا تُحمَّل مكتبة أصلية على الويب.
-      let api: Parameters<typeof openNativeFeed>[0]['api'] = null;
+      let api: NativeFeedApi | null = null;
       try {
         const mod = await import('@capacitor-community/admob') as unknown as {
           NativeAdFeed?: { create(options: unknown): Promise<NativeFeedSessionHandle> };
@@ -97,43 +125,65 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
         return;
       }
 
-      const result = await openNativeFeed({
+      // مدير واحد مشترك لكل شاشة Feed: لا مدير لكل بطاقة.
+      const acquired = await acquireNativeFeedManager({
         api,
         unitId: readNativeUnit(placement),
         feedId: `aani-${placement}`,
-        slotKey: `aani-${placement}-slot`,
-        element,
-        onPaid: (_event: NativeFeedPaidEvent) => {
-          // حدث دفع SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
-        },
-        onImpression: () => {
-          // الحدث الموثّق الوحيد للظهور: يؤكد الحجز مرة واحدة في الخادم.
-          void tracker.impression();
-        },
       });
-
       if (!active) {
-        // أُزيلت البطاقة قبل الجهوزية: لا ظهور، والحجز يُحرَّر.
-        if (result.ok) void result.session.destroy();
+        if (acquired.ok) acquired.release();
         void tracker.cancel();
         return;
       }
-      if (!result.ok) {
-        // فشل الإنشاء أو الإرفاق: لا ظهور ولا احتساب، والحجز يُحرَّر.
+      if (!acquired.ok) {
+        // فشل الإنشاء: لا ظهور ولا احتساب، والحجز يُحرَّر.
         void tracker.cancel();
         setState('none');
         return;
       }
-      sessionRef.current = result.session;
+      attached = { manager: acquired.manager, release: acquired.release };
+
+      const attachedOk = await acquired.manager.attach(slotKey, element, {
+        // الحدث الموثّق الوحيد للظهور: يؤكد الحجز مرة واحدة في الخادم.
+        onImpression: () => {
+          void tracker.impression();
+        },
+        // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز.
+        onFailed: () => {
+          void tracker.cancel();
+          if (active) setState('none');
+        },
+        // حدث إيراد SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
+        onPaid: () => undefined,
+      });
+
+      if (!active) {
+        void acquired.manager.detach(slotKey);
+        acquired.release();
+        attached = null;
+        void tracker.cancel();
+        return;
+      }
+      if (!attachedOk) {
+        // تعذّر الإرفاق: لا ظهور ولا بطاقة فارغة، والحجز يُحرَّر.
+        acquired.release();
+        attached = null;
+        void tracker.cancel();
+        setState('none');
+        return;
+      }
       setState('ad');
     })();
 
     return () => {
       active = false;
-      const session = sessionRef.current;
-      sessionRef.current = null;
-      void session?.destroy();
-      // بلا ظهور وقع: يُحرَّر الحجز؛ وبعد التأكيد لا يُرسل شيء.
+      // فصل الشريحة وتحرير المدير المشترك، ثم تحرير الحجز إن لم يقع ظهور.
+      if (attached) {
+        void attached.manager.detach(slotKey);
+        attached.release();
+        attached = null;
+      }
       void tracker.cancel();
     };
   }, [canShow, placement]);

@@ -8,7 +8,7 @@ import EmptyState from '@/components/EmptyState';
 import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostCoverUrl, getPostDestination } from '@/lib/types';
-import { adSlotKey, buildReelsSequence, fetchAdsSettings, planAdSlots, reelActiveIndex, reelsIndexForPost } from '@/lib/ads';
+import { adSlotKey, buildReelsSequence, fetchAdsSettings, planAdSlots, reelActiveIndex, reelsAnchorIndex } from '@/lib/ads';
 import type { AdResult, AdsSettings } from '@/lib/ads/types';
 
 import { preloadImage, releaseVideoPreloadCandidate, setVideoPreloadCandidate } from '@/lib/mediaPreload';
@@ -163,28 +163,33 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
   const nextMediaUrl = nextPost?.media_url || nextPost?.media_urls?.[0] || null;
   const currentPostId = currentPost?.id || 'start';
   const visiblePostsSignature = sequence.map(item => item.kind === 'reel' ? item.post.id : item.key).join(',');
-
-  // تغيّر التسلسل: إن كان بسبب إسقاط شريحة إعلان قبل الشريحة الظاهرة يُعاد
-  // ضبط التمرير على الريل نفسه بمعرّفه (لا برقم الفهرس)، فلا يقفز إلى ريل آخر
-  // ولا يضيع مكان المستخدم. وإلا يُثبَّت آخر ريل ظاهر كما هو.
+  // تغيّر التسلسل: إسقاط شريحة إعلان (لم تظهر) أو إدراج مواضع إعلان بعد
+  // وصول الإعدادات. في الحالتين يُعاد ضبط التمرير على الريل نفسه بمعرّفه
+  // (لا برقم الفهرس)، فلا يقفز المستخدم إلى ريل آخر ولا يضيع مكانه.
   const trackedSignatureRef = useRef<string | null>(null);
   useEffect(() => {
+    // البصمة تشمل شرائح الإعلان أيضاً: إدراج موضع إعلان أو إسقاطه يغيّرها.
     if (trackedSignatureRef.current === visiblePostsSignature) return;
+    const previous = trackedSignatureRef.current;
     trackedSignatureRef.current = visiblePostsSignature;
-    if (pendingShiftRef.current === 0) {
-      const item = sequence[activeIndex];
-      if (item?.kind === 'reel') currentReelIdRef.current = item.post.id;
-      return;
-    }
     pendingShiftRef.current = 0;
     const container = scrollRef.current;
-    if (!container) return;
-    const index = reelsIndexForPost(sequence, currentReelIdRef.current);
+    const anchorId = currentReelIdRef.current;
+    // أول رسم: يُسجّل الريل الظاهر بلا تحريك التمرير.
+    if (!container || !previous) return;
+    // الريل نفسه يُعاد إيجاده بعد إدراج/إسقاط شرائح الإعلان: لا رقم الفهرس.
+    const index = reelsAnchorIndex(sequence, anchorId, activeIndexRef.current);
+    if (index === activeIndexRef.current) return;
     container.scrollTop = index * container.clientHeight;
     activeIndexRef.current = index;
     setActiveIndex(index);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visiblePostsSignature]);
+
+  // آخر ريل ظاهر يُحفظ دائماً، حتى عند وصول الإعدادات أو إسقاط إعلان قبله.
+  useEffect(() => {
+    if (currentItem?.kind === 'reel') currentReelIdRef.current = currentItem.post.id;
+  }, [currentItem]);
 
   useEffect(() => {
     if (loading) return;
