@@ -366,7 +366,8 @@ test('فشل مستمع الظهور: لا مدير صالح ولا إرفاق،
   assert.equal(result.ok, false, 'مدير بلا مستمع ظهور');
   assert.equal(result.ok === false ? result.reason : null, 'error');
   assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُدمَّر بعد فشل المستمع');
-  assert.deepEqual(fake.listenersRemoved, [], 'لا مستمع جزئي مسجَّل هنا');
+  // مستمع الفشل سُجّل ثم أُزيل مع الفشل الجزئي: لا تسريب.
+  assert.deepEqual(fake.listenersRemoved, ['nativeAdFailedToLoad'], 'تسريب مستمع جزئي');
   await destroyNativeFeedManagers();
 
   // إعادة المحاولة بمقبض يعمل: مستمع الظهور يُسجَّل وتُرفق البطاقة.
