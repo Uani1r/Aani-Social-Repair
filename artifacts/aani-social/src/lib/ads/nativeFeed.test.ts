@@ -164,6 +164,8 @@ test('فشل attach يدمّر الجلسة ويعيد error', async () => {
     feedId: 'aani-home_feed',
     slotKey: 'aani-home_feed-slot',
     element,
+    // المكوّن يرصد حدث الدفع دائماً؛ فشل الإرفاق يجب أن يزيل مستمعه.
+    onPaid: () => undefined,
   });
   assert.equal(result.ok, false);
   assert.equal(result.ok === false ? result.reason : null, 'error');
