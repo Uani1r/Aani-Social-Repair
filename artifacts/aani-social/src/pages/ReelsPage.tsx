@@ -8,7 +8,7 @@ import EmptyState from '@/components/EmptyState';
 import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostCoverUrl, getPostDestination } from '@/lib/types';
-import { adSlotKey, buildReelsSequence, fetchAdsSettings, planAdSlots, reelActiveIndex, reelsAnchorIndex } from '@/lib/ads';
+import { adSlotKey, buildReelsSequence, fetchAdsSettings, nextReelIdAfter, planAdSlots, reelActiveIndex, reelsAnchorIndex } from '@/lib/ads';
 import type { AdResult, AdsSettings } from '@/lib/ads/types';
 
 import { preloadImage, releaseVideoPreloadCandidate, setVideoPreloadCandidate } from '@/lib/mediaPreload';
@@ -140,6 +140,13 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
     const droppedIndex = sequenceRef.current.findIndex(
       (item) => item.kind === 'ad' && item.key === key,
     );
+    // فشل الإعلان الذي يشغل الشريحة الظاهرة: الريل التالي يحل مكانه في
+    // الموضع نفسه. يُثبَّت المعرّف عليه قبل الإسقاط، فلا يعود التمرير إلى
+    // الريل السابق ولا يقفز إلى مقطع آخر. بلا ريل تالٍ يبقى الموضع كما هو.
+    if (droppedIndex >= 0 && droppedIndex === activeIndexRef.current) {
+      const nextReelId = nextReelIdAfter(sequenceRef.current, droppedIndex);
+      if (nextReelId) currentReelIdRef.current = nextReelId;
+    }
     // شريحة قبل الشريحة الظاهرة تقصّر التسلسل، فيُنقص التمرير بمقدار شريحة
     // واحدة ليبقى الفيديو نفسه. وإذا كانت هي الشريحة الظاهرة فلا يُحرَّك
     // التمرير: الريل التالي يحل مكانها في الموضع نفسه.

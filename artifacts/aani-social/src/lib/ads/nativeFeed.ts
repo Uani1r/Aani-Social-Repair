@@ -17,6 +17,8 @@
  *   فشل تحميل يُخفي البطاقة ويحرّر حجزها.
  */
 
+import { AD_RESERVATION_TTL_MS } from './types';
+
 /**
  * حجز الظهور وربطه بدورة حياة Native Feed: حجز قبل الإنشاء، وتأكيد واحد عند
  * حدث الظهور الموثّق، وتحرير عند الفشل أو الإزالة بلا ظهور.
@@ -29,7 +31,11 @@ export interface NativeFeedImpressionDeps {
   reserve: () => Promise<NativeFeedReservation>;
   confirm: (impressionId: string) => Promise<boolean>;
   cancel: (impressionId: string) => Promise<boolean>;
+  /** ساعة قابلة للحقن (اختبار انتهاء الصلاحية). */
+  now?: () => number;
 }
+
+/** مهلة الحجز في الخادم: دقيقتان في `aani_ads_reserve_impression`. */
 
 export interface NativeFeedImpressionTracker {
   /** يحجز مكاناً في السقف اليومي؛ لا إعلان إن رُفض الحجز. */
@@ -59,6 +65,13 @@ export function createNativeFeedImpressionTracker(
   let confirmAttempted = false;
   let cancelAttempted = false;
   let cancelRequested = false;
+  let reservedAt = 0;
+  const now = deps.now ?? Date.now;
+
+  /** هل انتهت صلاحية الحجز (مهلة الخادم)؟ بعدها لا تأكيد. */
+  const expired = (): boolean => (
+    reservedAt > 0 && now() - reservedAt >= AD_RESERVATION_TTL_MS
+  );
 
   /** يحرّر الحجز مرة واحدة إن وُجد ولم يُثبَّت (بعد التأكيد لا يُرسل). */
   async function release(): Promise<void> {
@@ -80,6 +93,7 @@ export function createNativeFeedImpressionTracker(
         .catch((): NativeFeedReservation => ({ allowed: false, reason: 'error' }))
         .then(async (result) => {
           reservation = result;
+          if (result.allowed) reservedAt = now();
           // أُزيلت البطاقة أثناء الحجز: يُحرَّر ما وصل الآن، ولا إعلان.
           if (cancelRequested) await release();
           return result;
@@ -92,12 +106,23 @@ export function createNativeFeedImpressionTracker(
       if (confirmedFlag || confirmAttempted || cancelAttempted || cancelRequested) {
         return;
       }
+      // انتهت صلاحية الحجز: لا يُثبَّت ظهور بعدها، ويُحرَّر الحجز.
+      if (expired()) {
+        await release();
+        return;
+      }
       confirmAttempted = true;
       try {
         const confirmed = await deps.confirm(reservation.impressionId);
-        if (confirmed) confirmedFlag = true;
+        if (confirmed) {
+          confirmedFlag = true;
+          return;
+        }
+        // رفض الخادم (حجز منتهٍ/غير مملوك/شبكة): تحرير لا انتظار.
+        await release();
       } catch {
         // فشل التأكيد لا يُعلن ظهوراً: الصف يبقى حجزاً حتى انتهاء مدته.
+        await release();
       }
     },
     async cancel() {
@@ -166,8 +191,14 @@ export interface NativeFeedSlotHandlers {
 export interface NativeFeedManager {
   readonly feedId: string;
   /**
-   * يرفق عنصر شريحة بمفتاح ثابت وفريد. يعيد false إذا تعذّر الرفق
-   * (فلا إعلان ولا بطاقة فارغة).
+   * يسجّل المستمعات الأساسية مرة واحدة. يعيد false إذا فشل تسجيل
+   * `nativeAdImpression` أو `nativeAdFailedToLoad`، فلا يُرفق إعلان ولا تظهر
+   * بطاقة، ويُعاد الإنشاء عند المحاولة التالية.
+   */
+  ready(): Promise<boolean>;
+  /**
+   * يرفق عنصر شريحة بمفتاح ثابت وفريد. يعيد false إذا تعذّرالرفق أو فشل
+   * تسجيل المستمعات (فلا إعلان ولا بطاقة فارغة).
    */
   attach(
     slotKey: string,
@@ -177,6 +208,8 @@ export interface NativeFeedManager {
   detach(slotKey: string): Promise<void>;
   pause(): Promise<void>;
   resume(): void;
+  /** تغيّر تغطية النوافذ: إيقاف متزامن/استئناف مرة واحدة لكل تحوّل. */
+  markOverlay(open: boolean): void;
   destroy(): Promise<void>;
   /** عدد الشرائح المرفقة (تشخيص واختبار). */
   attached(): number;
@@ -213,13 +246,24 @@ function readPaidEvent(event: unknown): NativeFeedPaidEvent {
   };
 }
 
+/** شبكة تغطية الإعلان: تُحقن في الاختبارات بدل مراقب الصفحة. */
+export interface NativeFeedOverlayState {
+  /** هل توجد نافذة/قائمة تغطي الإعلان الآن؟ */
+  open(): boolean;
+  /** يُشترك في تغيّر الحالة؛ يعيد دالة إلغاء الاشتراك. */
+  watch?(listener: (open: boolean) => void): () => void;
+}
+
 /**
  * مدير إعلانات تدفق واحد — نقي: يُنشأ حول مقبض جلسة مُحقون.
  *
  * - مستمعو الإضافة يُسجَّلون مرة واحدة للمدير، وتُزال كلها عند destroy.
+ * - فشل تسجيل `nativeAdImpression` أو `nativeAdFailedToLoad` يجعل المدير
+ *   غير صالح: لا إرفاق ولا بطاقة، وتُزال المستمعات الجزئية ويُدمَّر المقبض
+ *   (فيُعاد الإنشاء عند المحاولة التالية). `nativeAdPaid` اختياري.
  * - حدث أي شريحة لا يمسّ شريحة أخرى: يُتحقق من feedId وslotKey معاً.
- * - فشل التحميل (nativeAdFailedToLoad) يُبلَّغ لشريحته وحدها.
- * - pause/resume يُمرَّران للإضافة، وفتح أي نافذة/قائمة يوقف العرض.
+ * - pause/resume يُمرَّران للإضافة مرة واحدة لكل تحوّل، وفتح نافذة/قائمة
+ *   يوقف العرض قبل الإرفاق ويبقى موقوفاً حتى إغلاق آخر نافذة.
  */
 export function createNativeFeedManager(input: {
   feedId: string;
@@ -232,8 +276,11 @@ export function createNativeFeedManager(input: {
     handlers: NativeFeedSlotHandlers;
   }>();
   const listeners: NativeFeedHandle[] = [];
-  let listening: Promise<void> | null = null;
+  let readyState: 'idle' | 'ready' | 'failed' = 'idle';
+  let readyPromise: Promise<boolean> | null = null;
   let destroyed = false;
+  let paused = false;
+  let pausePromise: Promise<void> | null = null;
 
   const dispatch = (
     event: unknown,
@@ -259,37 +306,80 @@ export function createNativeFeedManager(input: {
     slot.handlers.onPaid?.(readPaidEvent(event));
   };
 
-  const ensureListeners = (): Promise<void> => {
-    if (listening) return listening;
-    listening = (async () => {
-      if (!handle.addListener) return;
+  /** يسجّل المستمعات مرة واحدة؛ فشل مستمع أساسي = مدير غير صالح. */
+  const ensureReady = (): Promise<boolean> => {
+    if (readyState === 'ready') return Promise.resolve(true);
+    if (readyState === 'failed') return Promise.resolve(false);
+    if (readyPromise) return readyPromise;
+    readyPromise = (async (): Promise<boolean> => {
+      if (!handle.addListener) {
+        readyState = 'failed';
+        return false;
+      }
       const addListener = handle.addListener.bind(handle);
       const register = async (
         event: string,
         kind: 'impression' | 'paid' | 'failed',
-      ): Promise<void> => {
+      ): Promise<boolean> => {
         try {
           listeners.push(await addListener(event, (payload) => {
             dispatch(payload, kind);
           }));
+          return true;
         } catch {
-          // فشل تسجيل مستمع لا يمنع الإعلان ولا يُخترع حدث بديل.
+          return false;
         }
       };
-      await register('nativeAdImpression', 'impression');
-      await register('nativeAdFailedToLoad', 'failed');
+      // المستمعان الأساسيان: بلا أحدهما لا احتساب ولا إخفاء عند الفشل.
+      const impressionOk = await register('nativeAdImpression', 'impression');
+      const failedOk = await register('nativeAdFailedToLoad', 'failed');
+      if (!impressionOk || !failedOk) {
+        // تنظيف جزئي: لا مستمع يبقى ولا مقبض يعيش بلا احتساب.
+        for (const listener of listeners) await quietly(() => listener.remove());
+        listeners.length = 0;
+        readyState = 'failed';
+        return false;
+      }
+      // الإيراد اختياري: فشله لا يمسّ الظهور.
       await register('nativeAdPaid', 'paid');
+      readyState = 'ready';
+      return true;
     })();
-    return listening;
+    return readyPromise;
+  };
+
+  /** يوقف مرة واحدة وينتظر اكتمال الإيقاف (لا استدعاءات متكررة). */
+  const pauseNow = async (): Promise<void> => {
+    if (destroyed) return;
+    if (!pausePromise) {
+      paused = true;
+      pausePromise = quietly(() => handle.pause?.());
+    }
+    await pausePromise;
+  };
+
+  /** يستأنف مرة واحدة فقط إن كان موقوفاً. */
+  const resumeNow = (): void => {
+    if (destroyed || !paused) return;
+    paused = false;
+    pausePromise = null;
+    try {
+      handle.resume?.();
+    } catch {
+      // فشل الاستئناف لا يرمي: الإضافة تُعيد العرض عند تحديثها التالي.
+    }
   };
 
   return {
     feedId,
+    ready: ensureReady,
     async attach(slotKey, element, handlers = {}) {
       const key = slotKey.trim();
       if (destroyed || !feedId || !key) return false;
-      await ensureListeners();
-      if (destroyed) return false;
+      const ready = await ensureReady();
+      if (!ready || destroyed) return false;
+      // نافذة مفتوحة: يُنتظر اكتمال الإيقاف قبل الإرفاق، فلا يظهر فوقها.
+      if (paused) await pauseNow();
       slots.set(key, { element, handlers });
       if (handle.attach) {
         try {
@@ -310,20 +400,25 @@ export function createNativeFeedManager(input: {
     },
     async pause() {
       if (destroyed || slots.size === 0) return;
-      await quietly(() => handle.pause?.());
+      await pauseNow();
     },
     resume() {
       if (destroyed || slots.size === 0) return;
-      try {
-        handle.resume?.();
-      } catch {
-        // فشل الاستئناف لا يرمي: الإضافة تُعيد العرض عند تحديثها التالي.
+      resumeNow();
+    },
+    markOverlay(open: boolean) {
+      if (open) {
+        void pauseNow();
+        return;
       }
+      resumeNow();
     },
     async destroy() {
       if (destroyed) return;
       destroyed = true;
       slots.clear();
+      paused = false;
+      pausePromise = null;
       for (const listener of listeners) await quietly(() => listener.remove());
       listeners.length = 0;
       await quietly(() => handle.destroy());
@@ -336,14 +431,27 @@ export function createNativeFeedManager(input: {
 
 // ——— مدير واحد لكل تدفق على الشاشة + إيقاف عند النوافذ المغطية ———
 
+type ManagerCreation =
+  | { ok: true; manager: NativeFeedManager; unwatch: () => void }
+  | { ok: false; reason: NativeFeedReason };
+
 interface FeedManagerEntry {
   manager: NativeFeedManager;
+  users: number;
+  unwatch: () => void;
+}
+
+/** إنشاء جارٍ لكل تدفق: كل الطلبات المتزامنة تنتظر الوعد نفسه. */
+interface PendingManager {
+  promise: Promise<ManagerCreation>;
   users: number;
 }
 
 const feedManagers = new Map<string, FeedManagerEntry>();
+const pendingManagers = new Map<string, PendingManager>();
 let overlayObserver: MutationObserver | null = null;
 let overlayOpen = false;
+const overlayListeners = new Set<(open: boolean) => void>();
 
 /** أي نافذة/قائمة تغطي الإعلان (Radix dialog/sheet/menu/listbox). */
 const OVERLAY_SELECTOR = [
@@ -366,11 +474,11 @@ function applyOverlayState(): void {
   const open = hasOpenOverlay();
   if (open === overlayOpen) return;
   overlayOpen = open;
-  for (const entry of feedManagers.values()) {
-    if (open) {
-      void entry.manager.pause().catch(() => undefined);
-    } else {
-      entry.manager.resume();
+  for (const listener of [...overlayListeners]) {
+    try {
+      listener(open);
+    } catch {
+      // فشل مستمع تغطية لا يمنع بقية المدراء من الإيقاف/الاستئناف.
     }
   }
 }
@@ -394,14 +502,64 @@ function stopOverlayWatch(): void {
   overlayOpen = false;
 }
 
+/** مراقب الصفحة الافتراضي: مصدر واحد لكل المدراء. */
+const documentOverlay: NativeFeedOverlayState = {
+  open: () => hasOpenOverlay(),
+  watch: (listener) => {
+    startOverlayWatch();
+    overlayListeners.add(listener);
+    return () => {
+      overlayListeners.delete(listener);
+    };
+  },
+};
+
 async function releaseManager(feedId: string): Promise<void> {
   const entry = feedManagers.get(feedId);
   if (!entry) return;
   entry.users -= 1;
   if (entry.users > 0) return;
   feedManagers.delete(feedId);
+  entry.unwatch();
   if (feedManagers.size === 0) stopOverlayWatch();
   await entry.manager.destroy();
+}
+
+/**
+ * ينشئ المدير مرة واحدة: مقبض + مستمعات أساسية + إيقاف إن كانت نافذة مفتوحة.
+ * أي فشل يُدمّر ما أُنشئ ويعيد `error` (فيمكن إعادة المحاولة).
+ */
+async function createManagerOnce(input: {
+  api: NativeFeedApi | null;
+  unitId: string;
+  feedId: string;
+  overlay: NativeFeedOverlayState;
+}): Promise<ManagerCreation> {
+  if (!input.api) return { ok: false, reason: 'unsupported' };
+  let handle: NativeFeedSessionHandle;
+  try {
+    handle = await input.api.create({
+      feedId: input.feedId,
+      adId: input.unitId.trim(),
+      template: input.api.mediumTemplate,
+    });
+  } catch {
+    return { ok: false, reason: 'error' };
+  }
+
+  const manager = createNativeFeedManager({ feedId: input.feedId, handle });
+  // لا مدير صالح بلا مستمعَي الظهور والفشل: يُدمَّر المقبض كله.
+  const ready = await manager.ready();
+  if (!ready) {
+    await manager.destroy();
+    return { ok: false, reason: 'error' };
+  }
+
+  // نافذة مفتوحة عند الإنشاء: يُنتظر اكتمال الإيقاف قبل أي إرفاق.
+  if (input.overlay.open()) await manager.pause();
+
+  const unwatch = input.overlay.watch?.((open) => manager.markOverlay(open)) ?? (() => undefined);
+  return { ok: true, manager, unwatch };
 }
 
 export type OpenNativeFeedManagerResult =
@@ -412,19 +570,26 @@ export type OpenNativeFeedManagerResult =
  * يحصل على مدير التدفق المشترك لهذه الشاشة (يُنشأ مرة واحدة لكل feedId).
  *
  * - بلا واجهة إضافة (الويب) → unsupported، وبلا وحدة → no_provider.
- * - كل بطاقة تستدعي release مرة واحدة عند إزالتها؛ يُدمَّر المدير مع آخر
- *   بطاقة فقط، فلا مدير لكل بطاقة ولا مدير متروك.
+ * - **إنشاء واحد لكل تدفق**: وعد الإنشاء يُخزَّن قبل أول await، وكل الطلبات
+ *   المتزامنة تنتظر الوعد نفسه وتتشارك المدير نفسه. فشل الإنشاء يُزيل الوعد
+ *   من الخريطة فتُعاد المحاولة بإنشاء جديد.
+ * - كل طلب يزيد عدّاد المراجع مرة واحدة، و`release` ينقصه مرة واحدة؛ يُدمَّر
+ *   المدير مع آخر مرجع فقط.
  */
 export async function acquireNativeFeedManager(input: {
   api: NativeFeedApi | null;
   unitId: string;
   feedId: string;
+  /** مصدر تغطية النوافذ (يُحقن في الاختبارات). */
+  overlay?: NativeFeedOverlayState;
 }): Promise<OpenNativeFeedManagerResult> {
   if (!input.api) return { ok: false, reason: 'unsupported' };
   const unitId = input.unitId.trim();
   if (!unitId) return { ok: false, reason: 'no_provider' };
   const feedId = input.feedId.trim();
   if (!feedId) return { ok: false, reason: 'error' };
+
+  const overlay = input.overlay ?? documentOverlay;
 
   const existing = feedManagers.get(feedId);
   if (existing) {
@@ -436,23 +601,40 @@ export async function acquireNativeFeedManager(input: {
     };
   }
 
-  let handle: NativeFeedSessionHandle;
-  try {
-    handle = await input.api.create({
-      feedId,
-      adId: unitId,
-      template: input.api.mediumTemplate,
-    });
-  } catch {
-    return { ok: false, reason: 'error' };
+  let pending = pendingManagers.get(feedId);
+  if (!pending) {
+    const slot: PendingManager = {
+      users: 0,
+      promise: Promise.resolve({ ok: false, reason: 'error' }),
+    };
+    pendingManagers.set(feedId, slot);
+    slot.promise = createManagerOnce({ ...input, unitId, feedId, overlay })
+      .catch((): ManagerCreation => ({ ok: false, reason: 'error' }))
+      .then((result) => {
+        // الوعد يُزال بعد الحسم: نجاح يترك المدير في الخريطة، وفشل يسمح بإعادة
+        // المحاولة بإنشاء جديد.
+        if (pendingManagers.get(feedId) === slot) pendingManagers.delete(feedId);
+        if (!result.ok) return result;
+        feedManagers.set(feedId, {
+          manager: result.manager,
+          users: slot.users,
+          unwatch: result.unwatch,
+        });
+        return result;
+      });
+    pending = slot;
   }
+  // يُحجز المرجع قبل الانتظار: كل طلب يملك مرجعاً واحداً بغض النظر عن ترتيب
+  // اكتمال الإنشاء.
+  pending.users += 1;
 
-  const manager = createNativeFeedManager({ feedId, handle });
-  feedManagers.set(feedId, { manager, users: 1 });
-  startOverlayWatch();
+  const creation = await pending.promise;
+  if (!creation.ok) return { ok: false, reason: creation.reason };
+  const entry = feedManagers.get(feedId);
+  if (!entry) return { ok: false, reason: 'error' };
   return {
     ok: true,
-    manager,
+    manager: entry.manager,
     release: () => void releaseManager(feedId),
   };
 }
@@ -461,6 +643,11 @@ export async function acquireNativeFeedManager(input: {
 export async function destroyNativeFeedManagers(): Promise<void> {
   const managers = [...feedManagers.values()];
   feedManagers.clear();
+  pendingManagers.clear();
   stopOverlayWatch();
-  for (const entry of managers) await quietly(() => entry.manager.destroy());
+  overlayListeners.clear();
+  for (const entry of managers) {
+    entry.unwatch();
+    await quietly(() => entry.manager.destroy());
+  }
 }

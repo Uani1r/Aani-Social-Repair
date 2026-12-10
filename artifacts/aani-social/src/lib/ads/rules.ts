@@ -9,6 +9,8 @@
 
 import {
   AD_PLACEMENTS,
+  AD_RESERVATION_TTL_MS,
+  AD_VIEWABLE_TIMEOUT_MS,
   type AdNoAdReason,
   type AdPlacement,
   type AdPlacementSettings,
@@ -200,6 +202,13 @@ export interface ReservedAdFlow {
 export interface ReservedAdFlowOptions {
   /** إلغاء الطلب: إلغاء تركيب المكوّن أو تغيّر الموضع/الإعدادات. */
   signal?: AbortSignal;
+  /** مهلة انتظار الظهور الفعلي بعد العرض (`AD_VIEWABLE_TIMEOUT_MS`). */
+  viewableTimeoutMs?: number;
+  /** مؤقّت قابل للحقن (اختبار المهلة). */
+  schedule?: (callback: () => void, ms: number) => number;
+  cancelSchedule?: (id: number) => void;
+  /** ساعة قابلة للحقن (اختبار انتهاء الحجز). */
+  now?: () => number;
 }
 
 function isAborted(signal: AbortSignal | undefined): boolean {
@@ -250,6 +259,7 @@ export async function runReservedAdFlow(
   options: ReservedAdFlowOptions = {},
 ): Promise<AdResult> {
   const signal = options.signal;
+  const clock = options.now ?? Date.now;
   // أُلغي قبل أي شبكة: لا حجز ولا عرض.
   if (isAborted(signal)) return { kind: 'none', reason: 'cancelled' };
 
@@ -268,6 +278,8 @@ export async function runReservedAdFlow(
   }
 
   const impressionId = reservation.impressionId;
+  // لحظة الحجز: انتهاء صلاحيته (دقيقتان) يمنع أي تثبيت ظهور بعده.
+  const reservedAtMs = clock();
 
   // أُلغي بين الحجز والعرض: لا عرض ولا تثبيت، والحجز يُحرَّر فوراً.
   if (isAborted(signal)) {
@@ -300,12 +312,24 @@ export async function runReservedAdFlow(
     if (result.viewable) {
       // إعلان الويب: العرض ليس ظهوراً. `viewable` يُحل عند `impressionViewable`
       // وحده، والتثبيت يقع بعده فقط. لا يُنتظر هنا فلا يتعلق عرض المحتوى به.
-      // إلغاء التركيب بعد العرض (وقبل impressionViewable) يحرّر الحجز فوراً،
-      // فلا يبقى حجز معلّقاً حتى انتهاء مدته، ولا يُثبَّت ظهور لم يره المستخدم.
+      // مهلة الظهور مستقلة عن مهلة تحميل الإعلان، وإلغاء التركيب أو انتهاء
+      // صلاحية الحجز يحرّر الحجز بلا تثبيت ظهور لم يره المستخدم.
+      const schedule = options.schedule
+        ?? ((callback: () => void, ms: number) => globalThis.setTimeout(callback, ms) as unknown as number);
+      const cancelSchedule = options.cancelSchedule
+        ?? ((id: number) => globalThis.clearTimeout(id));
+      const waitTimeout = options.viewableTimeoutMs ?? AD_VIEWABLE_TIMEOUT_MS;
       let finished = false;
+      let timer: number | null = null;
+      const clearTimer = () => {
+        if (timer === null) return;
+        cancelSchedule(timer);
+        timer = null;
+      };
       const releaseNow = async () => {
         if (finished) return;
         finished = true;
+        clearTimer();
         signal?.removeEventListener('abort', onAbort);
         await releaseReservation(flow, impressionId);
       };
@@ -314,15 +338,25 @@ export async function runReservedAdFlow(
       }
       if (isAborted(signal)) {
         await releaseNow();
-        return { ...result, viewable: result.viewable };
+        return result;
       }
       signal?.addEventListener('abort', onAbort, { once: true });
+      // مهلة الظهور: لا تثبيت بلا `impressionViewable` قبلها.
+      timer = schedule(() => {
+        void releaseNow();
+      }, waitTimeout);
       void result.viewable.then(
         async () => {
           if (finished) return;
           finished = true;
+          clearTimer();
           signal?.removeEventListener('abort', onAbort);
           if (isAborted(signal)) {
+            await releaseReservation(flow, impressionId);
+            return;
+          }
+          // انتهت صلاحية الحجز قبل الظهور: لا تثبيت، ويُحرَّر الحجز.
+          if (clock() - reservedAtMs >= AD_RESERVATION_TTL_MS) {
             await releaseReservation(flow, impressionId);
             return;
           }
@@ -465,6 +499,24 @@ export function reelsAnchorIndex<Post extends { id: string }>(
     (item) => item.kind === 'reel' && item.post.id === anchorPostId,
   );
   return index < 0 ? currentIndex : index;
+}
+
+/**
+ * الريل التالي بعد موضع في التسلسل: يُستخدم عند فشل إعلان هو الشريحة الظاهرة،
+ * فيُثبَّت المعرّف على الريل التالي قبل إسقاط الإعلان (لا على الريل السابق).
+ *
+ * يعيد null إن لم يبق ريل تالٍ: يبقى الموضع الحالي كما هو بلا قفز.
+ */
+export function nextReelIdAfter<Post extends { id: string }>(
+  sequence: AdSequenceItem<Post>[],
+  index: number,
+): string | null {
+  if (!Number.isFinite(index) || index < 0) return null;
+  for (let next = index + 1; next < sequence.length; next += 1) {
+    const item = sequence[next];
+    if (item.kind === 'reel') return item.post.id;
+  }
+  return null;
 }
 
 // ——— إعلان القصص: الفاصل الأدنى ———

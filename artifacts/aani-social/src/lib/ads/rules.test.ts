@@ -13,6 +13,7 @@ import {
   reelActiveIndex,
   reelsAnchorIndex,
   reelsIndexForPost,
+  nextReelIdAfter,
   remainingToday,
   runReservedAdFlow,
   storyAdDue,
@@ -455,6 +456,126 @@ test('وعد ظهور يُرفض (لا يتحقق): يُحرَّر الحجز ب
   assert.deepEqual(cancelled, ['imp-reject']);
 });
 
+test('مهلة انتظار الظهور: لا تثبيت ويُحرَّر الحجز بعدها', async () => {
+  const confirmed: string[] = [];
+  const cancelled: string[] = [];
+  const timers: Array<{ callback: () => void; ms: number }> = [];
+  let markViewable: (() => void) | null = null;
+  const viewable = new Promise<void>((resolve) => {
+    markViewable = resolve;
+  });
+
+  const result = await runReservedAdFlow(
+    {
+      reserve: async () => ({ allowed: true, impressionId: 'imp-timeout' }),
+      show: async () => ({ kind: 'ad', provider: 'gam', adUnit: '/net/feed', viewable }),
+      confirm: async (id) => {
+        confirmed.push(id);
+        return true;
+      },
+      cancel: async (id) => {
+        cancelled.push(id);
+        return true;
+      },
+    },
+    {
+      viewableTimeoutMs: 9000,
+      // مؤقّت مستقل عن مهلة تحميل الإعلان، ويُحقن في الاختبار.
+      schedule: (callback, ms) => {
+        timers.push({ callback, ms });
+        return timers.length;
+      },
+      cancelSchedule: () => undefined,
+    },
+  );
+  assert.equal(result.kind, 'ad');
+  assert.equal(timers.length, 1, 'لم تُجدول مهلة الظهور');
+  assert.equal(timers[0].ms, 9000, 'مهلة الظهور ليست المستقلة المضبوطة');
+
+  // انتهت المهلة بلا impressionViewable: تحرير بلا تثبيت.
+  timers[0].callback();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(cancelled, ['imp-timeout']);
+  assert.deepEqual(confirmed, [], 'ثُبّت ظهور بعد انتهاء المهلة');
+
+  // حدث ظهور متأخر بعد المهلة لا يثبّت.
+  markViewable?.();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(confirmed, []);
+  assert.deepEqual(cancelled, ['imp-timeout']);
+});
+
+test('انتهاء صلاحية الحجز قبل الظهور: لا تثبيت ويُحرَّر الحجز', async () => {
+  const confirmed: string[] = [];
+  const cancelled: string[] = [];
+  let now = 10_000;
+  let markViewable: (() => void) | null = null;
+  const viewable = new Promise<void>((resolve) => {
+    markViewable = resolve;
+  });
+
+  const result = await runReservedAdFlow(
+    {
+      reserve: async () => ({ allowed: true, impressionId: 'imp-expired' }),
+      show: async () => ({ kind: 'ad', provider: 'gam', adUnit: '/net/feed', viewable }),
+      confirm: async (id) => {
+        confirmed.push(id);
+        return true;
+      },
+      cancel: async (id) => {
+        cancelled.push(id);
+        return true;
+      },
+    },
+    {
+      now: () => now,
+      schedule: () => 1,
+      cancelSchedule: () => undefined,
+      viewableTimeoutMs: 60_000,
+    },
+  );
+  assert.equal(result.kind, 'ad');
+
+  // مضت مهلة الحجز (دقيقتان) قبل ظهور فعلي: لا تثبيت.
+  now += 2 * 60 * 1000 + 1;
+  markViewable?.();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(confirmed, [], 'ثُبّت ظهور بعد انتهاء صلاحية الحجز');
+  assert.deepEqual(cancelled, ['imp-expired']);
+});
+
+test('الظهور قبل انتهاء الحجز يثبّت الظهور مرة واحدة', async () => {
+  const confirmed: string[] = [];
+  const cancelled: string[] = [];
+  let now = 1_000;
+  const viewable = Promise.resolve();
+
+  const result = await runReservedAdFlow(
+    {
+      reserve: async () => ({ allowed: true, impressionId: 'imp-in-time' }),
+      show: async () => ({ kind: 'ad', provider: 'gam', adUnit: '/net/feed', viewable }),
+      confirm: async (id) => {
+        confirmed.push(id);
+        return true;
+      },
+      cancel: async (id) => {
+        cancelled.push(id);
+        return true;
+      },
+    },
+    {
+      now: () => now,
+      schedule: () => 1,
+      cancelSchedule: () => undefined,
+    },
+  );
+  assert.equal(result.kind, 'ad');
+  now += 30_000;
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(confirmed, ['imp-in-time']);
+  assert.deepEqual(cancelled, []);
+});
+
 // ——— وصول إعدادات الإعلانات بعد بدء التصفح: الريل نفسه ———
 
 test('وصول إعدادات الإعلانات بعد بدء التصفح لا يغيّر الريل الظاهر', () => {
@@ -489,6 +610,37 @@ test('وصول إعدادات الإعلانات بعد بدء التصفح لا
     droppedAdKeys: new Set([keyFor(0)]),
   });
   assert.equal(reelsAnchorIndex(dropped, 'b', 1), 1);
+});
+
+test('فشل الإعلان الظاهر: الريل التالي يحل مكانه لا السابق', () => {
+  const posts = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  const keyFor = (index: number) => `ad-current-${index}`;
+  const sequence = buildReelsSequence({ posts, adSlots: [0], adKeyForSlot: keyFor });
+  // التسلسل: a, ad, b, c ⇒ الإعلان في الفهرس 1 هو الشريحة الظاهرة.
+  assert.equal(sequence[1].kind, 'ad');
+  assert.equal(nextReelIdAfter(sequence, 1), 'b', 'الريل التالي لم يُحدَّد');
+
+  // بعد إسقاطه، الريل b يأخذ الموضع نفسه (1) ولا يعود التمرير إلى a.
+  const afterDrop = sequence.filter((_item, index) => index !== 1);
+  const nextAfterDrop = afterDrop[1];
+  assert.equal(
+    nextAfterDrop.kind === 'reel' ? nextAfterDrop.post.id : null,
+    nextReelIdAfter(sequence, 1),
+    'الموضع بعد الإسقاط ليس الريل التالي',
+  );
+  assert.equal(reelsAnchorIndex(afterDrop, 'b', 1), 1);
+
+  // إعلان أخير بلا ريل تالٍ: لا انتقال (null)، فيبقى الموضع كما هو.
+  const last = buildReelsSequence({ posts, adSlots: [2], adKeyForSlot: keyFor });
+  assert.equal(last[3].kind, 'ad');
+  assert.equal(nextReelIdAfter(last, 3), null);
+
+  // لا ريل تالٍ بعد الإعلان الظاهر: لا قفز ولا تكرار مقطع.
+  assert.equal(
+    nextReelIdAfter<{ id: string }>([{ kind: 'ad', key: 'x' }], 0),
+    null,
+  );
+  assert.equal(nextReelIdAfter(sequence, -1), null);
 });
 
 // ——— إلغاء الطلب واستثناءاته: لا عرض ولا ظهور وهمي ولا وعد مرفوض ———

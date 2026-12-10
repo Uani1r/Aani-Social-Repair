@@ -130,7 +130,7 @@ jobs:
       - name: Unit tests @workspace/aani-social (web ads slots and limits)
         run: |
           set +e
-          pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/ads/diagnostics.test.ts ./src/lib/ads/formats.test.ts ./src/lib/ads/nativeFeed.test.ts ./src/lib/ads/rules.test.ts ./src/lib/ads/providerWeb.test.ts ./src/lib/ads/webRewarded.test.ts > "$RUNNER_TEMP/ads-tests.log" 2>&1
+          pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/ads/consentFlow.test.ts ./src/lib/ads/diagnostics.test.ts ./src/lib/ads/formats.test.ts ./src/lib/ads/nativeFeed.test.ts ./src/lib/ads/rules.test.ts ./src/lib/ads/providerWeb.test.ts ./src/lib/ads/webRewarded.test.ts > "$RUNNER_TEMP/ads-tests.log" 2>&1
           rc=$?
           # أسماء الاختبارات الفاشلة وحدها في السجل، ثم ذيل النتيجة للتشخيص.
           grep -E '^not ok' "$RUNNER_TEMP/ads-tests.log" | head -40 || true

@@ -32,6 +32,7 @@ export {
   reelActiveIndex,
   reelsAnchorIndex,
   reelsIndexForPost,
+  nextReelIdAfter,
   remainingToday,
   runReservedAdFlow,
   storyAdDue,

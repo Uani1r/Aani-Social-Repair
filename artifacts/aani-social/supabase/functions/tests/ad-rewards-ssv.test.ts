@@ -1281,6 +1281,63 @@ Deno.test("رمز غير صالح مع ترويسة منصة غير صالحة: 
   assertEquals(authCalls, 1, "لم يُتحقق من الرمز مرة واحدة");
 });
 
+Deno.test("رمز مفقود مع خادم معطل: 401 قبل فحص المفتاح الخادمي", async () => {
+  let called = false;
+  const handler = createAdRewardSessionHandler({
+    fetchImpl: (async () => {
+      called = true;
+      return new Response("{}");
+    }) as unknown as typeof fetch,
+    env: env({ AD_REWARD_SERVER_ENABLED: "false" }),
+  });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: { "user-agent": IOS_UA },
+  }));
+  assertEquals(response.status, 401);
+  assertEquals(called, false, "نُودي الخادم قبل إثبات الهوية");
+});
+
+Deno.test("رمز غير صالح مع إعدادات ناقصة: 401 بلا كشف الإعدادات", async () => {
+  let called = false;
+  const handler = createAdRewardSessionHandler({
+    fetchImpl: (async () => {
+      called = true;
+      return new Response("{}", { status: 401 });
+    }) as unknown as typeof fetch,
+    env: env({ SUPABASE_URL: undefined }),
+  });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer expired-token",
+      "user-agent": IOS_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "ios",
+    },
+  }));
+  assertEquals(response.status, 401);
+  assertEquals(called, false, "نُودي عنوان غير موجود");
+  const body = await response.json();
+  assertEquals(body.error, AD_REWARD_SESSION_UNAUTHORIZED);
+});
+
+Deno.test("رمز صالح مع منصة غير صالحة: 503 بعد إثبات الهوية", async () => {
+  const { fetchImpl, calls } = sessionAuthFetch();
+  const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer valid-token",
+      "user-agent": IOS_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "linux",
+    },
+  }));
+  assertEquals(response.status, 503);
+  const body = await response.json();
+  assertEquals(body.code, "platform_invalid");
+  assertEquals(calls.length, 0, "أُنشئت جلسة بمنصة غير صالحة");
+});
+
 Deno.test("استدعاء العميل وحده لا يمنح: بلا custom_data لا قرار", async () => {
   const configuration = readAdRewardConfiguration(env());
   assert(configuration);
@@ -1512,8 +1569,8 @@ Deno.test("المستمع يستدعي المعالج الصحيح: نفس ال�
   assertEquals(notPost.status, 405);
 });
 
-Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا صلاحيات مغيّرة", async () => {
-  // بلا إعدادات خادمية → 503.
+Deno.test("أخطاء الجلسة: 405 و401 و503 و403 بلا جلسة ولا صلاحيات مغيّرة", async () => {
+  // إعدادات اتصال ناقصة مع رمز موجود: لا يمكن التحقق ⇒ 401 (لا كشف إعدادات).
   const missing = createAdRewardSessionServeHandler({
     fetchImpl: keysFetch,
     env: env({ SUPABASE_URL: undefined }),
@@ -1525,15 +1582,11 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
       [AD_REWARD_PLATFORM_HEADER]: "android",
     }),
   );
-  assertEquals(missingResponse.status, 503);
+  assertEquals(missingResponse.status, 401);
 
-  // المفتاح الخادمي معطّل → 503 بلا أي نداء.
-  let called = false;
+  // المفتاح الخادمي معطّل مع رمز صالح مُتحقَّق منه → 503 بلا أي نداء قاعدة.
   const off = createAdRewardSessionServeHandler({
-    fetchImpl: (async () => {
-      called = true;
-      return new Response("{}");
-    }) as unknown as typeof fetch,
+    fetchImpl: sessionAuthFetch().fetchImpl,
     env: env({ AD_REWARD_SERVER_ENABLED: "false" }),
   });
   const offResponse = await off(
@@ -1544,7 +1597,6 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
     }),
   );
   assertEquals(offResponse.status, 503);
-  assertEquals(called, false);
 
   // رمز غير صالح → 401.
   const unauthorizedFetch =

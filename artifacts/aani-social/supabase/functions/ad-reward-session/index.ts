@@ -62,24 +62,23 @@ export function createAdRewardSessionHandler(
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 405);
     }
 
-    // المفتاح الخادمي أولاً: تعطيله يعني لا جلسات جديدة مهما كان العميل.
-    if (!readAdRewardServerEnabled(deps.env)) {
-      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
-    }
-
-    const supabaseUrl = deps.env("SUPABASE_URL")?.replace(/\/+$/, "");
-    const anonKey = deps.env("SUPABASE_ANON_KEY");
-    const configuration = readAdRewardConfiguration(deps.env);
-    if (!supabaseUrl || !anonKey || !configuration) {
-      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
-    }
-
-    // الهوية أولاً: يُتحقق من صلاحية الرمز فعلياً قبل أي خطأ منصة، فالرمز غير
-    // الصالح يعيد 401 حتى لو كانت ترويسة المنصة خاطئة (لا يُكشف شيء عنها).
+    // الهوية أولاً: يُتحقق من صلاحية الرمز فعلياً قبل مفتاح التشغيل وأي خطأ
+    // منصة. الرمز الغائب أو غير الصالح أو الذي يتعذّر التحقق منه = 401 دائماً
+    // (لا كشف لحالة الخادم ولا للمنصة ولا للوحدة).
     const accessToken = requireBearerToken(request.headers.get("authorization"));
     if (!accessToken) {
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAUTHORIZED }, 401);
     }
+
+    // إعدادات الاتصال بالخادم: بلاها لا يمكن التحقق من الرمز، فالرد 401
+    // (لا كشف لإعدادات الخادم ولا جلسة بلا هوية مثبتة).
+    const supabaseUrl = deps.env("SUPABASE_URL")?.replace(/\/+$/, "");
+    const anonKey = deps.env("SUPABASE_ANON_KEY");
+    if (!supabaseUrl || !anonKey) {
+      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAUTHORIZED }, 401);
+    }
+
+    // التحقق الفعلي من الرمز: الهوية من الرمز نفسه لا من الجسم.
     let userId = "";
     try {
       const userResponse = await deps.fetchImpl(`${supabaseUrl}/auth/v1/user`, {
@@ -94,6 +93,15 @@ export function createAdRewardSessionHandler(
     }
     if (!userId) {
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAUTHORIZED }, 401);
+    }
+
+    // بعد نجاح المصادقة فقط: مفتاح تشغيل الخادم، ثم إعدادات المكافأة.
+    if (!readAdRewardServerEnabled(deps.env)) {
+      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
+    }
+    const configuration = readAdRewardConfiguration(deps.env);
+    if (!configuration) {
+      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
     }
 
     // المنصة: إشارة صريحة من العميل (ios/android/web من Capacitor) تُقارن

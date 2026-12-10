@@ -180,3 +180,102 @@ export function adRewardPlatformHeaders(
   if (value !== 'ios' && value !== 'android' && value !== 'web') return null;
   return { [AD_REWARD_PLATFORM_HEADER]: value };
 }
+
+
+/**
+ * ترتيب تهيئة AdMob والموافقة قبل أي إعلان (وفق وثائق الإضافة المثبَّتة
+ * `@capacitor-community/admob@8.5.1`: التهيئة أولاً، ثم معلومات الموافقة، ثم
+ * النموذج عند توفره، ثم `canRequestAds`، ثم ATT على iOS وحده).
+ *
+ * - التهيئة أولاً: واجهات الموافقة في الإضافة تتطلب SDK مهيأً، وهي نفسها
+ *   التهيئة المطلوبة قبل إنشاء Native Feed أو تحميل أي إعلان.
+ * - النموذج يُعرض فقط عند `isConsentFormAvailable`، ثم تُعاد قراءة المعلومات.
+ * - `canRequestAds !== true` = لا إعلان (fail-closed)، ولا يُطلب ATT بعده.
+ * - ATT يُطلب على iOS فقط، وبحالة `notDetermined` وحدها: لا تكرار ولا تجاوز
+ *   للخصوصية. فشل ATT لا يمنع الإعلان غير المخصص إذا سمحت UMP.
+ * - أي فشل في التهيئة/الموافقة يعيد `canRequestAds: false`.
+ */
+export interface AdConsentFlowSteps {
+  /** منصة Capacitor: `ios` | `android` | `web`. */
+  platform: string;
+  initialize: () => Promise<void>;
+  requestConsentInfo: () => Promise<AdConsentSnapshot | null | undefined>;
+  showConsentForm: () => Promise<void>;
+  getConsentInfo: () => Promise<AdConsentSnapshot | null | undefined>;
+  /** حالة ATT الحالية (iOS فقط تُقرأ). */
+  trackingStatus: () => Promise<string>;
+  requestTracking: () => Promise<void>;
+}
+
+export interface AdConsentFlowResult {
+  canRequestAds: boolean;
+  consentFormShown: boolean;
+  trackingRequested: boolean;
+}
+
+export async function runAdConsentFlow(
+  steps: AdConsentFlowSteps,
+): Promise<AdConsentFlowResult> {
+  const stopped: AdConsentFlowResult = {
+    canRequestAds: false,
+    consentFormShown: false,
+    trackingRequested: false,
+  };
+
+  // 1) التهيئة: شرط وثائق الإضافة قبل واجهات الموافقة وقبل أي إعلان.
+  try {
+    await steps.initialize();
+  } catch {
+    return stopped;
+  }
+
+  // 2) معلومات الموافقة.
+  let info: AdConsentSnapshot | null | undefined;
+  try {
+    info = await steps.requestConsentInfo();
+  } catch {
+    return stopped;
+  }
+
+  // 3) نموذج الموافقة عند توفره، ثم قراءة الحالة بعد النموذج.
+  let consentFormShown = false;
+  if (shouldShowConsentForm(info)) {
+    try {
+      await steps.showConsentForm();
+      consentFormShown = true;
+    } catch {
+      return stopped;
+    }
+    try {
+      info = await steps.getConsentInfo();
+    } catch {
+      return stopped;
+    }
+  }
+
+  // 4) لا إعلان بلا `canRequestAds === true`، ولا ATT قبلها.
+  if (!canRequestAdsAfterConsent(info)) {
+    return { canRequestAds: false, consentFormShown, trackingRequested: false };
+  }
+
+  // 5) ATT على iOS وحده، وبحالة notDetermined وحدها؛ فشله لا يمنع الإعلان.
+  let trackingRequested = false;
+  if (steps.platform === 'ios') {
+    let status = '';
+    try {
+      status = await steps.trackingStatus();
+    } catch {
+      status = '';
+    }
+    if (shouldRequestTracking(status)) {
+      try {
+        await steps.requestTracking();
+        trackingRequested = true;
+      } catch {
+        trackingRequested = false;
+      }
+    }
+  }
+
+  return { canRequestAds: true, consentFormShown, trackingRequested };
+}

@@ -31,8 +31,7 @@ export interface AdsSettings {
   placements: Record<AdPlacement, AdPlacementSettings>;
 }
 
-/** سبب عدم عرض إعلان. لا يعني خطأً في التطبيق ولا يوقف المحتوى العادي. */
-export type AdNoAdReason =
+/** سبب عدم عرض إعلان. لا يعني خطأً في التطبيق ولا يوقف المحتوى العادي. */export type AdNoAdReason =
   | 'global_disabled'
   | 'placement_disabled'
   | 'daily_cap'
@@ -87,3 +86,16 @@ export interface AdProvider {
     signal?: AbortSignal,
   ): Promise<AdResult>;
 }
+
+
+/**
+ * مهلة الحجز في الخادم: دقيقتان (`aani_ads_reserve_impression`). بعدها لا
+ * يُثبَّت ظهور، ويُحرَّر الحجز أو ينتهي في الخادم.
+ */
+export const AD_RESERVATION_TTL_MS = 2 * 60 * 1000;
+
+/**
+ * مهلة انتظار الظهور الفعلي (`impressionViewable`): مستقلة تماماً عن مهلة
+ * تحميل الإعلان (`RENDER_TIMEOUT_MS`). بعدها لا تثبيت ويُحرَّر الحجز.
+ */
+export const AD_VIEWABLE_TIMEOUT_MS = 10 * 1000;

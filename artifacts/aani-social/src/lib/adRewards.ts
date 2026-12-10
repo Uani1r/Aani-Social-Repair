@@ -20,12 +20,10 @@ import {
   AD_REWARD_AMOUNT,
   AD_REWARD_SESSION_FUNCTION,
   adRewardPlatformHeaders,
-  canRequestAdsAfterConsent,
   interpretAdRewardClaim,
   isPrivacyOptionsRequired,
   parseAdRewardSession,
-  shouldRequestTracking,
-  shouldShowConsentForm,
+  runAdConsentFlow,
   waitForConfirmedReward,
   type AdRewardOutcome,
 } from '@/lib/adRewardRules';
@@ -94,23 +92,10 @@ function readTrackingStatus(value: TrackingAuthorizationStatus | undefined): str
 }
 
 /**
- * ATT على iOS: يُطلب مرة واحدة فقط عندما تكون الحالة `notDetermined`.
- * نتيجة الرفض لا توقف الإعلان غير المخصص ولا تفشل المسار.
- */
-async function requestTrackingIfNeeded(): Promise<void> {
-  if (Capacitor.getPlatform() !== 'ios') return;
-  try {
-    const current = await AdMob.trackingAuthorizationStatus();
-    if (!shouldRequestTracking(readTrackingStatus(current))) return;
-    await AdMob.requestTrackingAuthorization();
-  } catch {
-    // تعذّر ATT لا يمنع المتابعة: الموافقة المطلوبة هي UMP.
-  }
-}
-
-/**
  * التهيئة والموافقة: تُنفَّذ مرة واحدة لكل تشغيل (وعد مشترك)، وبلا أي
- * طلب إعلان قبل انتهائها. تعيد `canRequestAds` من UMP وحده.
+ * طلب إعلان قبل انتهائها. الترتيب في `runAdConsentFlow` (نقي ومُختبر):
+ * التهيئة → معلومات الموافقة → النموذج عند توفره → `canRequestAds` → ATT
+ * على iOS وحده وبحالة notDetermined. تعيد `canRequestAds` من UMP وحدها.
  */
 let consentFlow: Promise<boolean> | null = null;
 
@@ -123,22 +108,18 @@ export function ensureAdConsent(): Promise<boolean> {
 
 async function runConsentFlow(): Promise<boolean> {
   if (!isAdMobBridgeAvailable()) return false;
-  try {
-    // 1) تهيئة SDK أولاً، ثم ATT، ثم معلومات الموافقة.
-    await AdMob.initialize();
-    await requestTrackingIfNeeded();
-
-    let info = await AdMob.requestConsentInfo();
-    // 2) نموذج الموافقة عند توفره (لا يُعرض مرتين: الوعد المشترك).
-    if (shouldShowConsentForm(info)) {
-      await AdMob.showConsentForm();
-      info = await AdMob.getConsentInfo();
-    }
-    // 3) لا طلب إعلان إلا بعد `canRequestAds` صريحة.
-    return canRequestAdsAfterConsent(info);
-  } catch {
-    return false;
-  }
+  const result = await runAdConsentFlow({
+    platform: Capacitor.getPlatform(),
+    initialize: () => AdMob.initialize(),
+    requestConsentInfo: () => AdMob.requestConsentInfo(),
+    showConsentForm: () => AdMob.showConsentForm(),
+    getConsentInfo: () => AdMob.getConsentInfo(),
+    trackingStatus: async () => readTrackingStatus(
+      await AdMob.trackingAuthorizationStatus(),
+    ),
+    requestTracking: () => AdMob.requestTrackingAuthorization(),
+  });
+  return result.canRequestAds;
 }
 
 /**
