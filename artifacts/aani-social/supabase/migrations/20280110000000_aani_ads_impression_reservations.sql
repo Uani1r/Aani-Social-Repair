@@ -252,6 +252,72 @@ grant execute on function public.aani_ads_cancel_impression(uuid)
   to authenticated;
 
 -- =====================================================================
+-- 3-ب) إعادة تعريف قراءة العميل: `used_today` = المثبّت + الحجوزات السارية
+--
+-- السبب: `aani_ads_client_config` عُرِّفت في 20280109000000 قبل وجود
+-- `status`/`expires_at`، فتعدّ كل صف ظهوراً. هنا تُعاد التعريف بعد إضافة
+-- العمودين، فالحجز المنتهي أو المحرَّر لا يُحتسب — تماماً كعدّ السقف في
+-- `aani_ads_reserve_impression` الذي يحذف الحجوزات المنتهية قبل العدّ.
+-- الصفوف `shown` لا تُمسّ، ولا يتغيّر أي شكل آخر في الرد.
+-- =====================================================================
+create or replace function public.aani_ads_client_config()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_day date := public.aani_ads_day();
+  v_global boolean;
+  v_placements jsonb;
+begin
+  if v_user_id is null then
+    raise exception 'AANI_ADS_AUTH_REQUIRED' using errcode = '42501';
+  end if;
+
+  select s.global_enabled into v_global
+  from public.aani_ads_settings s where s.id = 1;
+  v_global := coalesce(v_global, false);
+
+  select coalesce(jsonb_object_agg(
+    p.placement,
+    jsonb_build_object(
+      'placement', p.placement,
+      'enabled', p.enabled and v_global,
+      'max_ads_per_user_per_day', p.max_ads_per_user_per_day,
+      'insert_after_items', p.insert_after_items,
+      'min_interval_items', p.min_interval_items,
+      'used_today', coalesce(used.used_today, 0)
+    )
+  ), '{}'::jsonb)
+  into v_placements
+  from public.aani_ads_placements p
+  left join (
+    select i.placement, count(*)::int as used_today
+    from public.aani_ads_impressions i
+    where i.user_id = v_user_id
+      and i.impression_day = v_day
+      and (
+        i.status = 'shown'
+        or (i.status = 'reserved' and (i.expires_at is null or i.expires_at > now()))
+      )
+    group by i.placement
+  ) used on used.placement = p.placement;
+
+  return jsonb_build_object(
+    'ok', true,
+    'global_enabled', v_global,
+    'day', v_day,
+    'placements', v_placements
+  );
+end;
+$$;
+revoke all on function public.aani_ads_client_config() from public, anon, authenticated;
+grant execute on function public.aani_ads_client_config() to authenticated;
+
+-- =====================================================================
 -- 4) التوافق: `aani_ads_record_impression` كما هي، مع تصحيح التسلسل
 --
 -- المشكلة: النسخة القديمة تُدرج `seq = عدد اليوم + 1`، فيصطدم المفتاح الفريد
