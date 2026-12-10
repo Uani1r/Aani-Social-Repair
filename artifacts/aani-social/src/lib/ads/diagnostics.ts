@@ -12,7 +12,17 @@ import {
   nativeFormatFor,
   nativePlacementIssue,
 } from './formats';
-import type { AdPlacement, AdsSettings } from './types';
+import type { AdPlacement } from './types';
+
+/**
+ * ما يحتاجه التشخيص من إعدادات الخادم، بصيغة مستقلة عن شكل قراءة العميل أو
+ * الإدارة: المفتاح العام، وتشغيل كل موضع.
+ */
+export interface AdsDiagnosticSettings {
+  globalEnabled: boolean;
+  /** هل مفتاح هذا الموضع مفعّل؟ (من صف الموضع أو كائن المواضع). */
+  placementEnabled: (placement: AdPlacement) => boolean;
+}
 
 /** ترتيب المواضع في التشخيص (نفس ترتيب الواجهة). */
 export const AD_PLACEMENT_ORDER: readonly AdPlacement[] = [
@@ -55,7 +65,7 @@ export interface AdsDiagnostics {
  */
 export function adsDiagnostics(input: {
   platform: 'web' | 'native';
-  settings: AdsSettings | null;
+  settings: AdsDiagnosticSettings | null;
   webUnitFor: (placement: AdPlacement) => boolean;
   nativeUnitFor: (placement: AdPlacement) => string;
   rewardedWebConfigured: boolean;
@@ -66,8 +76,7 @@ export function adsDiagnostics(input: {
   const placements = AD_PLACEMENT_ORDER.map((placement): AdPlacementDiagnostic => {
     const provider = input.platform === 'web' ? 'gam' : 'admob';
     if (!settings) return { placement, provider, state: 'settings_missing' };
-    const placementEnabled = settings.placements[placement]?.enabled === true;
-    if (!globalEnabled || !placementEnabled) {
+    if (!globalEnabled || !settings.placementEnabled(placement)) {
       return { placement, provider, state: 'disabled' };
     }
     if (input.platform === 'web') {

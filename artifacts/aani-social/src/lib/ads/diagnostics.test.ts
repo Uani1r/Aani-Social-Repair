@@ -18,30 +18,19 @@ import {
   adPlacementFormatLabel,
   adsDiagnostics,
   describeAdPlacementState,
+  type AdsDiagnosticSettings,
   type AdPlacementState,
 } from './diagnostics';
-import type { AdPlacement, AdsSettings } from './types';
+import type { AdPlacement } from './types';
 
 function settings(overrides: {
   globalEnabled?: boolean;
   enabled?: Partial<Record<AdPlacement, boolean>>;
-} = {}): AdsSettings {
+} = {}): AdsDiagnosticSettings {
   const enabled = overrides.enabled ?? {};
-  const build = (placement: AdPlacement) => ({
-    placement,
-    enabled: enabled[placement] ?? true,
-    maxPerDay: 3,
-    insertAfterItems: 3,
-    minIntervalItems: 2,
-    usedToday: 0,
-  });
   return {
     globalEnabled: overrides.globalEnabled ?? true,
-    placements: {
-      home_feed: build('home_feed'),
-      reels: build('reels'),
-      stories: build('stories'),
-    },
+    placementEnabled: (placement) => enabled[placement] ?? true,
   };
 }
 

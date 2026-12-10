@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Capacitor } from '@capacitor/core';
 
-import { isWebAdConfigured, isWebRewardedConfigured } from '@/lib/ads';
+import { isWebAdConfigured, isWebRewardedConfigured, type AdPlacement } from '@/lib/ads';
 import {
   adPlacementFormatLabel,
   adsDiagnostics,
@@ -91,18 +91,33 @@ export default function AdsSection() {
 
   const platform = Capacitor.isNativePlatform() ? 'native' : 'web';
 
+  // إعدادات التشخيص من قراءة الإدارة نفسها: المفتاح العام ومفتاح كل موضع.
+  const diagnosticSettings = useMemo(
+    () =>
+      settings
+        ? {
+            globalEnabled: settings.globalEnabled,
+            placementEnabled: (placement: AdPlacement) =>
+              settings.placements.some(
+                (item) => item.placement === placement && item.enabled,
+              ),
+          }
+        : null,
+    [settings],
+  );
+
   // حالة كل موضع من إعداداته ووحدته وحدها: لا موضع يُعلن سليماً بفحص موضع آخر،
   // ولا تُعرض «مفعّل» إذا كانت وحدته غير مضبوطة. لا معرّفات ولا أسرار هنا.
   const diagnostics = useMemo(
     () =>
       adsDiagnostics({
         platform,
-        settings,
+        settings: diagnosticSettings,
         webUnitFor: (placement) => isWebAdConfigured(placement),
         nativeUnitFor: (placement) => readNativeUnit(placement),
         rewardedWebConfigured: isWebRewardedConfigured(),
       }),
-    [platform, settings],
+    [platform, diagnosticSettings],
   );
 
   return (
