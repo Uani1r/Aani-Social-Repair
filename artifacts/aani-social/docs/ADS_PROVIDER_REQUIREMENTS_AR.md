@@ -1,47 +1,50 @@
-# متطلبات مزوّد الإعلانات — حالة النواقص الستة
+# متطلبات مزوّد الإعلانات — الحالة بعد التحقق من الإصدارات
 
-مرجع للتكامل الحالي في `src/lib/ads`. لا يحتوي أي سر ولا معرّف إعلاني.
+تحقُّق الإصدارات المثبَّتة: `@capacitor-community/admob@8.5.1` مع
+`@capacitor/core@8.6.3` (Android/iOS). المرجع: `docs/native-ads.md` في الوسم
+`v8.5.1` ووثيقة Ad Manager «Set up & traffic rewarded ads for web».
 
 ## ما هو منفَّذ فعلاً في الكود
 
-- **Web GPT (`providerWeb.ts`)**: تحميل واحد للمكتبة بمهلة 8 ثوانٍ مستقلة عن مهلة
-  الوحدة، إلغاء فوري أثناء التحميل، دورة حياة slot (إنشاء/تدمير/إزالة مستمع)،
-  منع الطلبات المكررة، ونتائج `no_provider`/`no_inventory`/`error`/`cancelled`.
-- **أحجام المواضع (`formats.ts`)**: القصص عمودية (360×640 و320×480 = 9:16 و2:3)،
-  والتدفق والريلز `fluid` بلا نسبة مفروضة. لا يُمدَّد بانر أفقي ولا يُقصّ ليبدو
-  عمودياً؛ وغياب كرييتيف عمودي = `no_inventory` بلا ادعاء 9:16.
-- **Native القصص (`providerNative.ts`)**: Interstitial ملء الشاشة عبر AdMob، مع
-  الموافقة قبل الطلب وبوابة إلغاء قبل بدء العرض.
-- **الاحتساب (`20280109000000`/`20280110000000`)**: حجز ← عرض ← تثبيت، مهلة
-  دقيقتين، سقف يومي، `used_today` = المثبت + الساري فقط، وSSV خادمي للمكافأة.
+- **Native Feed (Android/iOS)**: `NativeAdFeed` عبر `nativeFeed.ts` و
+  `NativeAdFrame.tsx` داخل `AdFrame` لموضع `home_feed`. قالب Medium (يدعم
+  الفيديو)، مفتاح شريحة ثابت، `attach`، حدث `adPaid` للرصد، `pause/resume`
+  للأغلفة، و`destroy` مرة واحدة (detach + إزالة المستمع + destroy).
+- **إعلان مكافأة الويب**: `requestRewardedSlot` عبر GPT:
+  `defineOutOfPageSlot(path, OutOfPageFormat.REWARDED)` ثم `rewardedSlotReady`
+  → `makeRewardedVisible()`، و`rewardedSlotGranted`، و`rewardedSlotClosed`، مع
+  مهلة وإلغاء وتنظيف slot. `showWebRewarded` يمرّ بمسار جلسة الخادم ولا يمنح
+  أي عملة من العميل (SSV على الخادم وحده).
+- **Web GAM (Feed/Reels/Stories)**: تحميل GPT بمهلة 8s، إلغاء فوري، دورة slot،
+  وأحجام الموضع (القصص 9:16).
+- **الاحتساب**: حجز ← عرض ← تثبيت، مهلة دقيقتين، سقف يومي، و`used_today` =
+  المثبت + الساري فقط.
+
+## ما لا يدعمه الإصدار المثبَّت (ولا يُدّعى)
+
+- **Native داخل Reels**: `NativeAdFeed` لتدفق التمرير، وليس عارض pager بملء
+  الشاشة؛ والتمرير الافتراضي (virtual scroll) غير مدعوم في 8.5.1. لذلك
+  `nativePlacementSupported('reels') === false`، ويعيد `unsupported` بدل إدعاء
+  دعم قد يوقف الفيديو أو يغيّر ترتيب المقاطع.
+- **Interstitial ويب**: غير متوفر على الويب (الأصلي فقط).
 
 ## القيم الخارجية المطلوبة (لا تُخترع)
 
-| القيمة | المتغير | من أين تُستخرج | لماذا |
+| القيمة | المتغير | من أين | لماذا |
 | --- | --- | --- | --- |
 | Network Code | `VITE_ADS_WEB_NETWORK_CODE` | Ad Manager → Admin → Network settings | مسار الوحدة `/net/<code>/<unit>` |
-| وحدة تدفق ويب | `VITE_ADS_WEB_UNIT_HOME_FEED` | Ad Manager → Inventory → Ad units | موضع Feed |
-| وحدة ريلز ويب | `VITE_ADS_WEB_UNIT_REELS` | Ad Manager → Inventory → Ad units | موضع Reels |
-| وحدة قصص ويب | `VITE_ADS_WEB_UNIT_STORIES` | Ad Manager → Inventory → Ad units (كرييتيف عمودي 9:16) | موضع Stories |
-| وحدة قصص أصلية | `VITE_ADS_NATIVE_UNIT_STORIES` | AdMob → Apps → Ad units (Interstitial) | إعلان القصص على Android/iOS |
-| وحدة تدفق أصلية | `VITE_ADS_NATIVE_UNIT_HOME_FEED` | AdMob → Ad units (Native) | Feed أصلي |
-| وحدة ريلز أصلية | `VITE_ADS_NATIVE_UNIT_REELS` | AdMob → Ad units (Native) | Reels أصلي |
+| وحدة تدفق ويب | `VITE_ADS_WEB_UNIT_HOME_FEED` | Ad Manager → Inventory → Ad units | Feed |
+| وحدة ريلز ويب | `VITE_ADS_WEB_UNIT_REELS` | Ad Manager → Inventory → Ad units | Reels |
+| وحدة قصص ويب | `VITE_ADS_WEB_UNIT_STORIES` | Ad Manager → Inventory → Ad units (كرييتيف عمودي 9:16) | Stories |
+| وحدة مكافأة ويب | `VITE_ADS_WEB_UNIT_REWARDED` | Ad Manager → Inventory → Ad units (Rewarded مع SSV URL) | Web rewarded |
+| وحدة تدفق أصلية | `VITE_ADS_NATIVE_UNIT_HOME_FEED` | AdMob → Ad units (Native، Medium) | Native Feed |
+| وحدة قصص أصلية | `VITE_ADS_NATIVE_UNIT_STORIES` | AdMob → Ad units (Interstitial) | Stories |
 
-بدون القيم: الويب `no_provider` (لا GPT ولا slot)، والأصلي `no_provider` أو
-`unsupported`، ولا يظهر إعلان وهمي في أي حالة.
+بدون القيم: الويب `no_provider` بلا GPT ولا slot، والأصلي `no_provider`، ولا
+يظهر إعلان وهمي في أي حالة.
 
-## النواقص الستة — الحالة
+## يحتاج موافقة منفصلة (نطاق المكافأة/SSV)
 
-1. **Web + Google Ad Manager**: التكامل منفَّذ (تحميل/إلغاء/slots/أحجام)؛ ينتظر
-   Network Code ومسارات الوحدات أعلاه فقط.
-2. **Native Feed (Android/iOS)**: **متوقف بمحدد مزوّد**: حزمة
-   `@capacitor-community/admob` المثبَّتة لا توفّر Native Advanced. يحتاج إضافة
-   Capacitor أصلية (Android `NativeAdView`، iOS `GADNativeAdView`) + وحدات Native.
-   الكود يعيد `unsupported` صراحةً ولا يدّعي إعلاناً.
-3. **Native Reels (Android/iOS)**: **متوقف** للسبب نفسه (إعلان Native داخل التدفق).
-4. **Stories عمودية حقيقية**: الطلب صار عمودياً 9:16/2:3 بدل `[[320,100],'fluid']`؛
-   الظهور الفعلي يعتمد على كرييتيف عمودي في GAM؛ بلا مخزون عمودي = لا إعلان.
-5. **المواضع الثلاثة على المنصتين**: القصص تعمل أصلياً وويب؛ Feed/Reels ويب يعملان
-   بالقيم أعلاه؛ Feed/Reels أصلياً متوقفان (البندان 2 و3).
-6. **Web Rewarded + SSV**: **متوقف بمحدد مزوّد**: Google لا يوفّر صيغة Rewarded على
-   الويب. المكافأة تبقى في التطبيقات عبر SSV الخادمي وحده، ولا منح من المتصفح.
+ربط `showWebRewarded` بواجهة «اكسب مجاناً» (إنشاء جلسة الخادم، وانتظار SSV،
+ومنح العملات) يمسّ مسار المكافأة والمحفظة الحالي: توقفتُ عند طبقة الإعلان
+والنتائج، ولم أغيّر `adRewards.ts` ولا SSV ولا المحفظة.
