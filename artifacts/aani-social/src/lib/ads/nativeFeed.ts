@@ -8,9 +8,91 @@
  * - هذا الإصدار يدعم تدفق التمرير فقط ولا يدعم virtual scroll: لذلك
  *   Feed وحده، وReels (pager بملء الشاشة) يبقى `unsupported`.
  * - مدير واحد لكل شاشة (الإضافة تسمح بمديرين)، ويُدمَّر مع الشاشة مع
- *   detach وإزالة مستمع الدفع: لا تسرّب موارد.
+ *   detach وإزالة مستمعي الدفع والظهور: لا تسرّب موارد.
  * - بلا وحدة إعلان → `no_provider`، وفشل الإنشاء → `error` بلا إعلان وهمي.
+ * - الظهور لا يُؤكَّد عند الإنشاء ولا عند الإرفاق: `nativeAdImpression`
+ *   (NativeAdPluginEvents.AdImpression في 8.5.1) هو حدث الظهور الموثّق
+ *   الوحيد، و`nativeAdPaid` حدث إيراد لا ظهور فلا يُترجم إلى ظهور.
  */
+
+/**
+ * حجز الظهور وربطه بدورة حياة Native Feed: حجز قبل الإنشاء، وتأكيد واحد عند
+ * حدث الظهور الموثّق، وتحرير عند الفشل أو الإزالة بلا ظهور.
+ */
+export type NativeFeedReservation =
+  | { allowed: true; impressionId: string }
+  | { allowed: false; reason: string };
+
+export interface NativeFeedImpressionDeps {
+  reserve: () => Promise<NativeFeedReservation>;
+  confirm: (impressionId: string) => Promise<boolean>;
+  cancel: (impressionId: string) => Promise<boolean>;
+}
+
+export interface NativeFeedImpressionTracker {
+  /** يحجز مكاناً في السقف اليومي؛ لا إعلان إن رُفض الحجز. */
+  start(): Promise<NativeFeedReservation>;
+  /** يؤكد الظهور مرة واحدة بعد `nativeAdImpression` فقط. */
+  impression(): Promise<void>;
+  /** يحرّر الحجز إن لم يقع ظهور (فشل/إزالة/إلغاء). */
+  cancel(): Promise<void>;
+  confirmed(): boolean;
+}
+
+/**
+ * متتبع ظهور Native Feed — نقي بلا SDK ولا شبكة (يُختبر بدوال محقونة).
+ *
+ * - لا تأكيد بلا حدث ظهور، ولا تأكيد مرتين لنفس الحجز، ولا تحرير بعد تأكيد.
+ * - تكرار حدث الظهور لا يزيد التأكيد، وفشل التأكيد لا يتحول إلى ظهور موثّق.
+ * - التحرير مرة واحدة فقط، وبعد التأكيد لا معنى له فلا يُرسل.
+ */
+export function createNativeFeedImpressionTracker(
+  deps: NativeFeedImpressionDeps,
+): NativeFeedImpressionTracker {
+  let reservation: NativeFeedReservation | null = null;
+  let starting: Promise<NativeFeedReservation> | null = null;
+  let confirmedFlag = false;
+  let confirmAttempted = false;
+  let cancelAttempted = false;
+
+  return {
+    start() {
+      if (reservation) return Promise.resolve(reservation);
+      if (starting) return starting;
+      starting = deps.reserve()
+        .catch((): NativeFeedReservation => ({ allowed: false, reason: 'error' }))
+        .then((result) => {
+          reservation = result;
+          return result;
+        });
+      return starting;
+    },
+    async impression() {
+      if (!reservation || !reservation.allowed) return;
+      if (confirmedFlag || confirmAttempted) return;
+      confirmAttempted = true;
+      try {
+        const confirmed = await deps.confirm(reservation.impressionId);
+        if (confirmed) confirmedFlag = true;
+      } catch {
+        // فشل التأكيد لا يُعلن ظهوراً: الصف يبقى حجزاً حتى انتهاء مدته.
+      }
+    },
+    async cancel() {
+      if (!reservation || !reservation.allowed) return;
+      if (confirmedFlag || cancelAttempted) return;
+      cancelAttempted = true;
+      try {
+        await deps.cancel(reservation.impressionId);
+      } catch {
+        // فشل التحرير يترك الحجز ينتهي بمدته (دقيقتان) ولا يُحتسب ظهوراً.
+      }
+    },
+    confirmed() {
+      return confirmedFlag;
+    },
+  };
+}
 
 export interface NativeFeedPaidEvent {
   valueMicros?: number;
@@ -45,6 +127,15 @@ export interface NativeFeedApi {
   mediumTemplate: unknown;
 }
 
+/**
+ * حدث ظهور Native موثّق (NativeAdPluginEvents.AdImpression = ‏'nativeAdImpression'
+ * في 8.5.1): يحمل `feedId` و`slotKey` معرّف الشريحة المنطقي.
+ */
+export interface NativeFeedImpressionEvent {
+  feedId?: unknown;
+  slotKey?: unknown;
+}
+
 export type NativeFeedReason = 'unsupported' | 'no_provider' | 'error';
 
 export interface NativeFeedSession {
@@ -67,6 +158,11 @@ export interface OpenNativeFeedInput {
   element: unknown;
   /** حدث الدفع من SDK جوجل: يُسجَّل فقط، ولا يمنح شيئاً بذاته. */
   onPaid?: (event: NativeFeedPaidEvent) => void;
+  /**
+   * حدث الظهور الموثّق من SDK جوجل (`nativeAdImpression`): هو وحده يسمح
+   * بتأكيد الظهور الخادمي — لا الإنشاء ولا الإرفاق ولا `nativeAdPaid`.
+   */
+  onImpression?: (event: NativeFeedImpressionEvent) => void;
 }
 
 export type OpenNativeFeedResult =
@@ -80,6 +176,13 @@ async function quietly(run: () => Promise<void> | void): Promise<void> {
   } catch {
     // التنظيف فشل: لا شيء يُعاد، والموارد تبقى مسؤولية الإضافة.
   }
+}
+
+/** مفتاح الشريحة من حدث SDK (بلا افتراض شكل الحدث). */
+function readSlotKey(event: unknown): string {
+  if (!event || typeof event !== 'object') return '';
+  const value = (event as { slotKey?: unknown }).slotKey;
+  return typeof value === 'string' ? value.trim() : '';
 }
 
 /**
@@ -112,14 +215,33 @@ export async function openNativeFeed(
     return { ok: false, reason: 'error' };
   }
 
-  let paid: NativeFeedPaidHandle | null = null;
-  if (input.onPaid && handle.addListener) {
-    try {
-      paid = await handle.addListener('adPaid', (event) => {
-        input.onPaid?.(event);
-      });
-    } catch {
-      paid = null;
+  // المستمعان باسميهما الموثّقين في 8.5.1: `nativeAdImpression` للظهور
+  // و`nativeAdPaid` للإيراد (لا يُترجم إلى ظهور). فشل تسجيل أي مستمع لا
+  // يمنع الإعلان لكنه لا يُخترع حدثاً بديلاً.
+  const listeners: NativeFeedPaidHandle[] = [];
+  if (handle.addListener) {
+    if (input.onImpression) {
+      try {
+        const listener = await handle.addListener('nativeAdImpression', (event) => {
+          const key = readSlotKey(event);
+          // حدث شريحة أخرى لا يؤكد هذه الشريحة.
+          if (key && key !== slotKey) return;
+          input.onImpression?.({ slotKey: key });
+        });
+        listeners.push(listener);
+      } catch {
+        // بلا مستمع ظهور لا تأكيد خادمي: البطاقة تُعرض ولا تُحتسب ظهوراً.
+      }
+    }
+    if (input.onPaid) {
+      try {
+        const listener = await handle.addListener('nativeAdPaid', (event) => {
+          input.onPaid?.(event);
+        });
+        listeners.push(listener);
+      } catch {
+        // حدث الإيراد للتشخيص فقط: غيابه لا يغيّر مسار الظهور.
+      }
     }
   }
 
@@ -127,8 +249,8 @@ export async function openNativeFeed(
     try {
       await handle.attach(slotKey, input.element);
     } catch {
-      // تعذّر الإرفاق: تُدمَّر الجلسة ولا تُترك نصف مفتوحة.
-      await quietly(() => paid?.remove());
+      // تعذّر الإرفاق: تُدمَّر الجلسة ولا تُترك نصف مفتوحة، والحجز يُحرَّر.
+      for (const listener of listeners) await quietly(() => listener.remove());
       await quietly(() => handle.destroy());
       return { ok: false, reason: 'error' };
     }
@@ -149,7 +271,8 @@ export async function openNativeFeed(
         if (destroyed) return;
         destroyed = true;
         if (handle.detach) await quietly(() => handle.detach?.(input.element));
-        if (paid) await quietly(() => paid?.remove());
+        // إزالة كل مستمع مرة واحدة: لا تسرّب ولا حدث بعد التدمير.
+        for (const listener of listeners) await quietly(() => listener.remove());
         await quietly(() => handle.destroy());
       },
     },

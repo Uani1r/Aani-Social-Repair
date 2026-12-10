@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 
-import { activePlacementSettings } from '@/lib/ads';
+import { activePlacementSettings, cancelAdImpression, confirmAdImpression, reserveAdImpression } from '@/lib/ads';
 import { nativeFormatFor, nativePlacementSupported } from '@/lib/ads/formats';
 import {
+  createNativeFeedImpressionTracker,
   openNativeFeed,
   type NativeFeedPaidEvent,
   type NativeFeedSession,
@@ -24,6 +25,10 @@ type NativeAdFrameProps = {
  * - التكامل عبر SDK جوجل داخل الإضافة (NativeAdView)، والعنصر أدناه هو
  *   الحاوية التي يرسم فوقها الإعلان بمقاس Medium (320px، يدعم الفيديو).
  * - بلا وحدة إعلان أو بموضع غير مدعوم → لا بطاقة (`none`) بلا إعلان وهمي.
+ * - السقف اليومي خادمي: حجز قبل الإنشاء، وتأكيد واحد على حدث الظهور
+ *   الموثّق (`nativeAdImpression`)، وتحرير عند الفشل أو الإزالة بلا ظهور.
+ *   لا يُؤكَّد الظهور عند إنشاء الجلسة ولا عند إرفاق العنصر، و`nativeAdPaid`
+ *   حدث إيراد لا يُعدّ ظهوراً.
  * - مدير واحد لكل بطاقة، يُدمَّر عند إزالة البطاقة (detach + remove + destroy):
  *   لا تسرّب موارد ولا طلب مكرر عند إعادة الرسم.
  * - لا يمنع تحميل المنشورات: حالة الإعلان منفصلة، وفشله لا يرمي.
@@ -48,8 +53,22 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
     const element = elementRef.current;
     if (!element) return undefined;
 
+    // متتبع واحد لكل تركيب: حجز ← ظهور موثّق ← تأكيد، أو تحرير.
+    const tracker = createNativeFeedImpressionTracker({
+      reserve: () => reserveAdImpression(placement, 'admob'),
+      confirm: confirmAdImpression,
+      cancel: cancelAdImpression,
+    });
+
     let active = true;
     void (async () => {
+      // الحجز قبل أي إنشاء: بلا حجز (السقف اليومي/الموضع/الشبكة) لا إعلان.
+      const reservation = await tracker.start();
+      if (!reservation.allowed) {
+        if (active) setState('none');
+        return;
+      }
+
       // استيراد الإضافة عند الحاجة فقط: لا تُحمَّل مكتبة أصلية على الويب.
       let api: Parameters<typeof openNativeFeed>[0]['api'] = null;
       try {
@@ -76,13 +95,21 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
         onPaid: (_event: NativeFeedPaidEvent) => {
           // حدث دفع SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
         },
+        onImpression: () => {
+          // الحدث الموثّق الوحيد للظهور: يؤكد الحجز مرة واحدة في الخادم.
+          void tracker.impression();
+        },
       });
 
       if (!active) {
+        // أُزيلت البطاقة قبل الجهوزية: لا ظهور، والحجز يُحرَّر.
         if (result.ok) void result.session.destroy();
+        void tracker.cancel();
         return;
       }
       if (!result.ok) {
+        // فشل الإنشاء أو الإرفاق: لا ظهور ولا احتساب، والحجز يُحرَّر.
+        void tracker.cancel();
         setState('none');
         return;
       }
@@ -95,6 +122,8 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
       const session = sessionRef.current;
       sessionRef.current = null;
       void session?.destroy();
+      // بلا ظهور وقع: يُحرَّر الحجز؛ وبعد التأكيد لا يُرسل شيء.
+      void tracker.cancel();
     };
   }, [canShow, placement]);
 

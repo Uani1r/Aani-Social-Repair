@@ -6,25 +6,33 @@
  *  2. بلا وحدة إعلان → `no_provider` بلا `create`.
  *  3. فشل `create` (لا مخزون/حجب/شبكة) → `error` بلا إعلان.
  *  4. النجاح: `create` بوحدة الموضع وقالب Medium، ثم `attach` بمفتاح ثابت،
- *     و`destroy` مرة واحدة: detach ثم إزالة مستمع الدفع ثم destroy.
+ *     و`destroy` مرة واحدة: detach ثم إزالة المستمعين ثم destroy.
  *  5. `pause`/`resume` يُمرَّران للإضافة (إخفاء أثناء الغلاف).
- *  6. فشل `attach` يُدمّر الجلسة ويعيد `error`.
- *  7. حدث دفع SDK يُمرَّر للرصد فقط، ولا يمنح شيئاً بذاته.
+ *  6. فشل `attach` يُدمّر الجلسة ويعيد `error` ويُزيل المستمعين.
+ *  7. حدث الظهور الموثّق `nativeAdImpression` وحده يُرصد، وحدث شريحة أخرى
+ *     لا يؤكد هذه الشريحة، و`nativeAdPaid` حدث إيراد لا ظهور.
+ *  8. متتبع الحجز: لا تأكيد بلا حدث، ولا تأكيد مرتين، ولا تحرير بعد تأكيد،
+ *     ولا إعلان إذا رُفض الحجز (السقف اليومي).
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  createNativeFeedImpressionTracker,
   openNativeFeed,
   type NativeFeedApi,
+  type NativeFeedImpressionEvent,
+  type NativeFeedReservation,
   type NativeFeedSessionHandle,
 } from './nativeFeed';
 
+type Listener = (event: unknown) => void;
+
 function createFakeApi(overrides: { failCreate?: boolean; failAttach?: boolean } = {}) {
   const calls: string[] = [];
-  let paidListener: ((event: { valueMicros?: number }) => void) | null = null;
-  let removed = 0;
+  const listeners = new Map<string, Listener>();
+  const removed: string[] = [];
 
   const handle: NativeFeedSessionHandle = {
     attach(slotKey, element) {
@@ -36,11 +44,11 @@ function createFakeApi(overrides: { failCreate?: boolean; failAttach?: boolean }
     },
     async addListener(event, listener) {
       calls.push(`listen:${event}`);
-      paidListener = listener;
+      listeners.set(event, listener as unknown as Listener);
       return {
         async remove() {
-          removed += 1;
-          calls.push('remove-paid');
+          removed.push(event);
+          calls.push(`remove:${event}`);
         },
       };
     },
@@ -67,14 +75,41 @@ function createFakeApi(overrides: { failCreate?: boolean; failAttach?: boolean }
   return {
     api,
     calls,
-    removed: () => removed,
-    emitPaid(event: { valueMicros?: number }) {
-      paidListener?.(event);
+    removed,
+    emit(event: string, payload: { valueMicros?: number; slotKey?: string }) {
+      listeners.get(event)?.(payload);
     },
   };
 }
 
 const element = { id: 'native-slot' };
+
+const ALLOWED: NativeFeedReservation = { allowed: true, impressionId: 'imp-1' };
+
+function createReservationFakes(reservation: NativeFeedReservation = ALLOWED) {
+  const calls: string[] = [];
+  let confirmResult = true;
+  return {
+    calls,
+    deps: {
+      reserve: async () => {
+        calls.push('reserve');
+        return reservation;
+      },
+      confirm: async (impressionId: string) => {
+        calls.push(`confirm:${impressionId}`);
+        return confirmResult;
+      },
+      cancel: async (impressionId: string) => {
+        calls.push(`cancel:${impressionId}`);
+        return true;
+      },
+    },
+    failConfirm(value: boolean) {
+      confirmResult = value;
+    },
+  };
+}
 
 test('على الويب (بلا واجهة إضافة) لا إعلان Native: unsupported', async () => {
   const result = await openNativeFeed({
@@ -133,12 +168,12 @@ test('النجاح: Medium بوحدة الموضع، attach بمفتاح ثاب�
   assert.equal(result.ok, true);
   assert.deepEqual(fake.calls, [
     'create:ca-app-pub-1/2:aani-home_feed:Medium',
-    'listen:adPaid',
+    'listen:nativeAdPaid',
     'attach:aani-home_feed-slot:element',
   ]);
 
   if (!result.ok) return;
-  fake.emitPaid({ valueMicros: 1200 });
+  fake.emit('nativeAdPaid', { valueMicros: 1200 });
   assert.deepEqual(paid, [1200], 'حدث الدفع لم يُرصد');
   await result.session.pause();
   result.session.resume();
@@ -146,7 +181,7 @@ test('النجاح: Medium بوحدة الموضع، attach بمفتاح ثاب�
   assert.ok(fake.calls.includes('resume'));
 
   await result.session.destroy();
-  assert.equal(fake.removed(), 1, 'مستمع الدفع لم يُزل');
+  assert.deepEqual(fake.removed, ['nativeAdPaid'], 'مستمع الدفع لم يُزل');
   assert.ok(fake.calls.includes('detach:element'), 'detach لم يُستدع قبل التدمير');
   assert.ok(fake.calls.includes('destroy'), 'destroy لم يُستدع');
 
@@ -156,7 +191,7 @@ test('النجاح: Medium بوحدة الموضع، attach بمفتاح ثاب�
   assert.equal(fake.calls.length, before, 'تدمير مكرر');
 });
 
-test('فشل attach يدمّر الجلسة ويعيد error', async () => {
+test('فشل attach يدمّر الجلسة ويعيد error ويُزيل المستمعين', async () => {
   const fake = createFakeApi({ failAttach: true });
   const result = await openNativeFeed({
     api: fake.api,
@@ -164,11 +199,96 @@ test('فشل attach يدمّر الجلسة ويعيد error', async () => {
     feedId: 'aani-home_feed',
     slotKey: 'aani-home_feed-slot',
     element,
-    // المكوّن يرصد حدث الدفع دائماً؛ فشل الإرفاق يجب أن يزيل مستمعه.
+    // المكوّن يرصد الحدثين؛ فشل الإرفاق يجب أن يزيل مستمعيهما.
     onPaid: () => undefined,
+    onImpression: () => undefined,
   });
   assert.equal(result.ok, false);
   assert.equal(result.ok === false ? result.reason : null, 'error');
-  assert.ok(fake.calls.includes('remove-paid'), 'مستمع الدفع بقي بعد فشل الإرفاق');
+  assert.deepEqual(
+    [...fake.removed].sort(),
+    ['nativeAdImpression', 'nativeAdPaid'],
+    'مستمع بقي بعد فشل الإرفاق',
+  );
   assert.ok(fake.calls.includes('destroy'), 'الجلسة لم تُدمَّر بعد فشل الإرفاق');
+});
+
+test('حدث الظهور الموثّق وحده: شريحة أخرى لا تؤكد هذه الشريحة', async () => {
+  const fake = createFakeApi();
+  const impressions: NativeFeedImpressionEvent[] = [];
+  const result = await openNativeFeed({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId: 'aani-home_feed',
+    slotKey: 'aani-home_feed-slot',
+    element,
+    onImpression: (event) => impressions.push(event),
+  });
+  assert.equal(result.ok, true);
+  assert.ok(fake.calls.includes('listen:nativeAdImpression'));
+
+  // حدث شريحة أخرى من التدفق نفسه لا يُحتسب ظهوراً لهذه البطاقة.
+  fake.emit('nativeAdImpression', { slotKey: 'aani-home_feed-slot-2' });
+  assert.deepEqual(impressions, []);
+
+  fake.emit('nativeAdImpression', { slotKey: 'aani-home_feed-slot' });
+  assert.equal(impressions.length, 1);
+
+  // حدث الدفع ليس حدث ظهور: لا يزيد عدّ الظهور ولا يستدعيه.
+  fake.emit('nativeAdPaid', { valueMicros: 900 });
+  assert.equal(impressions.length, 1, 'الدفع عُدّ ظهوراً');
+  assert.deepEqual(fake.removed, []);
+});
+
+test('المتتبع: لا تأكيد بلا حجز مسموح، وتكرار حدث الظهور يؤكد مرة واحدة', async () => {
+  const denied = createReservationFakes({ allowed: false, reason: 'daily_cap' });
+  const deniedTracker = createNativeFeedImpressionTracker(denied.deps);
+  assert.deepEqual(await deniedTracker.start(), { allowed: false, reason: 'daily_cap' });
+  await deniedTracker.impression();
+  await deniedTracker.cancel();
+  assert.deepEqual(denied.calls, ['reserve'], 'تأكيد أو تحرير بلا حجز');
+
+  const fakes = createReservationFakes();
+  const tracker = createNativeFeedImpressionTracker(fakes.deps);
+  assert.deepEqual(await tracker.start(), ALLOWED);
+  assert.equal(tracker.confirmed(), false);
+  // لا تأكيد عند الحجز ولا عند الإنشاء أو الإرفاق: الحدث وحده يؤكد.
+  assert.deepEqual(fakes.calls, ['reserve']);
+
+  await tracker.impression();
+  await tracker.impression();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1']);
+  assert.equal(tracker.confirmed(), true);
+
+  // بعد التأكيد لا تحرير: الصف صار ظهوراً محتسباً.
+  await tracker.cancel();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1']);
+});
+
+test('المتتبع: تحرير الحجز عند الفشل أو الإزالة، ولا تأكيد بعد التحرير', async () => {
+  const fakes = createReservationFakes();
+  const tracker = createNativeFeedImpressionTracker(fakes.deps);
+  await tracker.start();
+  // إزالة البطاقة قبل الظهور: تحرير واحد فقط.
+  await tracker.cancel();
+  await tracker.cancel();
+  assert.deepEqual(fakes.calls, ['reserve', 'cancel:imp-1']);
+  // حدث ظهور متأخر بعد التحرير لا يمنح ظهوراً.
+  await tracker.impression();
+  assert.deepEqual(fakes.calls, ['reserve', 'cancel:imp-1']);
+  assert.equal(tracker.confirmed(), false);
+});
+
+test('المتتبع: فشل تأكيد الشبكة لا يعلن ظهوراً ولا يعيد المحاولة', async () => {
+  const fakes = createReservationFakes();
+  fakes.failConfirm(false);
+  const tracker = createNativeFeedImpressionTracker(fakes.deps);
+  await tracker.start();
+  await tracker.impression();
+  await tracker.impression();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1']);
+  assert.equal(tracker.confirmed(), false);
+  // بقاء الحجز بلا تأكيد يعني انتهاءه بمدته دقيقتين في الخادم.
+  await tracker.cancel();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1', 'cancel:imp-1']);
 });
