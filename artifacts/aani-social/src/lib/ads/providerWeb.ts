@@ -566,7 +566,6 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
     let targetSlot: GptSlot | null = null;
     let pubads: GptPubAds | null = null;
     let timer: number | null = null;
-    let closeTimer: number | null = null;
     let abortListener: (() => void) | null = null;
     let grantedPayload: string | null = null;
     /** جهوزية واحدة لكل طلب: تكرار `rewardedSlotReady` لا يعرض مرتين. */
@@ -578,10 +577,6 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
       if (timer !== null) {
         cancelSchedule(timer);
         timer = null;
-      }
-      if (closeTimer !== null) {
-        cancelSchedule(closeTimer);
-        closeTimer = null;
       }
       if (signal && abortListener) {
         signal.removeEventListener('abort', abortListener);
@@ -649,15 +644,15 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
     function onClosed(event: GptEvent) {
       if (!belongsToRequest(event) || closedSeen) return;
       closedSeen = true;
-      // قد يصل `rewardedSlotGranted` بعد `rewardedSlotClosed` بجزء من الثانية:
-      // يُؤجَّل الحسم دورة واحدة، فلا تُفقد مكافأة وقعت ولا تُمنح مرتين
-      // (المنح الفعلي على الخادم عبر SSV في كل الأحوال).
-      closeTimer = schedule(() => {
-        closeTimer = null;
+      // قد يصل `rewardedSlotGranted` بعد `rewardedSlotClosed` في الدورة نفسها:
+      // يُؤجَّل الحسم ميكروتاسك واحداً (لا مؤقتاً محقوناً ولا مهلة زمنية)، فلا
+      // تُفقد مكافأة وقعت ولا تُمنح مرتين، ولا يبقى الوعد معلقاً إن لم تُشغَّل
+      // مؤقتات الاختبار. المنح الفعلي على الخادم عبر SSV في كل الأحوال.
+      void Promise.resolve().then(() => {
         finish(grantedPayload !== null
           ? { status: 'granted', payload: grantedPayload }
           : { status: 'closed' });
-      }, 0);
+      });
     }
     function onRenderEnded(event: GptEvent) {
       if (!belongsToRequest(event)) return;
