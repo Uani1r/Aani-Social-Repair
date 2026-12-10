@@ -213,11 +213,13 @@ export default function AdsSection() {
         <h3 className="aani-console-card__title">حالة النظام لكل موضع</h3>
         <div className="aani-console-inline">
           <StatusPill>التحكم العام: {diagnostics.globalEnabled ? 'مفعّل' : 'موقوف'}</StatusPill>
-          <StatusPill data-testid="ads-status-rewarded-web">
-            مكافأة الويب: {diagnostics.rewardedWeb === 'configured'
-              ? 'وحدة مضبوطة'
-              : 'وحدة غير مضبوطة'}
-          </StatusPill>
+          <span data-testid="ads-status-rewarded-web">
+            <StatusPill>
+              مكافأة الويب: {diagnostics.rewardedWeb === 'configured'
+                ? 'وحدة مضبوطة'
+                : 'وحدة غير مضبوطة'}
+            </StatusPill>
+          </span>
         </div>
         <Notice>
           المنصة الحالية: {platform === 'native'
@@ -232,14 +234,16 @@ export default function AdsSection() {
       </div>
 
       {diagnostics.placements.map((item) => (
-        <div className="aani-console-card" key={`status-${item.placement}`}>
+        <div
+          className="aani-console-card"
+          key={`status-${item.placement}`}
+          data-testid={`ads-status-${item.placement}`}
+        >
           <h3 className="aani-console-card__title">
             {PLACEMENT_LABELS[item.placement] ?? item.placement}
           </h3>
           <div className="aani-console-inline">
-            <StatusPill data-testid={`ads-status-${item.placement}`}>
-              {item.provider === 'gam' ? 'ويب GAM' : 'أصلي AdMob'}
-            </StatusPill>
+            <StatusPill>{item.provider === 'gam' ? 'ويب GAM' : 'أصلي AdMob'}</StatusPill>
             <StatusPill>{describeAdPlacementState(item)}</StatusPill>
           </div>
           <Notice>
