@@ -264,6 +264,97 @@ test('خمسة طلبات متزامنة: إنشاء واحد، المدير ن�
   await destroyNativeFeedManagers();
 });
 
+test('تحرير مستهلك مرتين لا يدمّر المدير ولا يمسّ مستهلكاً آخر', async () => {
+  const feedId = 'aani-test-release-idempotent';
+  const fake = createFakeApi();
+  const first = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  const second = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  if (!first.ok || !second.ok) return;
+  assert.equal(fake.createCalls(), 1, 'مديران لتدفق واحد');
+  assert.equal(first.manager, second.manager);
+
+  // تحرير المستهلك الأول ثلاث مرات: مرة واحدة فقط تُحتسب.
+  first.release();
+  first.release();
+  first.release();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(fake.destroyCalls(), 0, 'دُمّر المدير ومستهلك آخر يستخدمه');
+
+  // المدير ما زال صالحاً للمستهلك الثاني.
+  assert.equal(await second.manager.attach('slot-b', element), true);
+  assert.equal(second.manager.attached(), 1);
+
+  // تحرير المستهلك الثاني مرة واحدة: تدمير واحد فقط.
+  second.release();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(fake.destroyCalls(), 1, 'المدير لم يُدمَّر مع آخر مرجع');
+
+  // تحرير لاحق من أي مستهلك لا يدمّر مرة ثانية.
+  second.release();
+  first.release();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(fake.destroyCalls(), 1, 'تدمير مكرر بعد آخر مرجع');
+  await destroyNativeFeedManagers();
+});
+
+test('تكرار تحرير المرجع لا يجعل العدّاد سالباً ولا يمنع إنشاءً جديداً', async () => {
+  const feedId = 'aani-test-release-counter';
+  const fake = createFakeApi();
+  const first = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+
+  // تحرير المرجع نفسه مرتين: الأولى تُدمّر، والثانية لا تنقص العدّاد تحت الصفر.
+  first.release();
+  first.release();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(fake.destroyCalls(), 1);
+
+  // العدّاد صفر لا سالب: الحصول التالي ينشئ مديراً جديداً ويعمل.
+  const second = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  assert.equal(second.ok, true);
+  assert.equal(fake.createCalls(), 2, 'العدّاد السالب منع الإنشاء الجديد');
+  if (!second.ok) return;
+  assert.equal(await second.manager.attach('slot-new', element), true);
+  assert.equal(second.manager.attached(), 1);
+
+  // مستهلك ثالث على المدير الجديد: تحرير الثاني لا يدمّره.
+  const third = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  assert.equal(third.ok, true);
+  second.release();
+  second.release();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(fake.destroyCalls(), 1, 'دُمّر المدير الجديد ومستهلك آخر يستخدمه');
+  if (third.ok) {
+    third.release();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+  assert.equal(fake.destroyCalls(), 2, 'المدير الجديد لم يُدمَّر مع آخر مرجع');
+  await destroyNativeFeedManagers();
+});
+
 test('مفاتيح شرائح فريدة: إرفاق وفصل كل شريحة بمفتاحها', async () => {
   await withManager('aani-test-slots', async ({ manager, fake }) => {
     assert.equal(await manager.attach('slot-a', { id: 'a' }), true);

@@ -517,12 +517,27 @@ const documentOverlay: NativeFeedOverlayState = {
 async function releaseManager(feedId: string): Promise<void> {
   const entry = feedManagers.get(feedId);
   if (!entry) return;
-  entry.users -= 1;
+  // العدّاد لا ينزل تحت الصفر: تحرير زائد لا يؤثر في مستهلك آخر.
+  entry.users = Math.max(0, entry.users - 1);
   if (entry.users > 0) return;
   feedManagers.delete(feedId);
   entry.unwatch();
   if (feedManagers.size === 0) stopOverlayWatch();
   await entry.manager.destroy();
+}
+
+/**
+ * مرجع تحرير واحد لكل مستهلك: أول استدعاء فقط ينقص عدّاد المراجع، والتكرار
+ * لا يفعل شيئاً، فلا يستطيع مستهلك إنقاص عدّاد غيره أو تدمير المدير وهو
+ * ما زال مستخدماً.
+ */
+function createRelease(feedId: string): () => void {
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    void releaseManager(feedId);
+  };
 }
 
 /**
@@ -597,7 +612,7 @@ export async function acquireNativeFeedManager(input: {
     return {
       ok: true,
       manager: existing.manager,
-      release: () => void releaseManager(feedId),
+      release: createRelease(feedId),
     };
   }
 
@@ -635,7 +650,7 @@ export async function acquireNativeFeedManager(input: {
   return {
     ok: true,
     manager: entry.manager,
-    release: () => void releaseManager(feedId),
+    release: createRelease(feedId),
   };
 }
 
