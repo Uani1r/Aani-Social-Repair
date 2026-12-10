@@ -44,7 +44,53 @@ type Deps = {
 function jsonResponse(body: Record<string, unknown>, status: number): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      "Access-Control-Allow-Origin": "*",
+    },
+  });
+}
+
+/**
+ * الترويسات التي يرسلها `supabase.functions.invoke` فعلياً، فتُذكر في
+ * `Access-Control-Request-Headers` عند preflight:
+ *
+ * - `authorization` و`apikey`: مصادقة العميل (Bearer) ومفتاح anon.
+ * - `content-type`: جسم POST من نوع JSON.
+ * - `x-client-info`: يضيفها supabase-js على كل نداء دالة، وبلا السماح بها
+ *   يُرفض preflight قبل وصول الطلب.
+ * - `x-aani-ad-platform`: ترويسة المنصة المخصّصة (`web`/`android`/`ios`).
+ *
+ * لا ترويسة أخرى: القائمة ثابتة وواحدة، فلا يُسمح بما لا يُستخدم.
+ */
+const CORS_ALLOWED_HEADERS = [
+  "authorization",
+  "apikey",
+  "content-type",
+  "x-client-info",
+  AD_REWARD_PLATFORM_HEADER,
+].join(", ");
+
+/**
+ * ترويسات CORS لطلب السفاري على iPhone: ترويسة المنصة المخصّصة
+ * (`x-aani-ad-platform`) وترويسة `x-client-info` والـAuthorization تُخرجان
+ * الطلب عن «الطلب البسيط»، فيسبق كل نداء Safari عُرفُ OPTIONS (preflight).
+ * بلا ردّ preflight صحيح يُرفض الطلب قبل وصوله إلى المعالج إطلاقاً، فلا جلسة
+ * ولا إعلان في Safari.
+ *
+ * لا أسرار هنا: لا تُقرأ هوية المستخدم ولا تُنشأ جلسة في OPTIONS، ولا تُسمح
+ * المصادر إلا بالترويسات المطلوبة وحدها.
+ */
+function corsPreflightResponse(): Response {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "POST, OPTIONS",
+      "Access-Control-Allow-Headers": CORS_ALLOWED_HEADERS,
+      "Access-Control-Max-Age": "600",
+    },
   });
 }
 
@@ -58,6 +104,8 @@ export function createAdRewardSessionHandler(
   deps: Deps,
 ): (request: Request) => Promise<Response> {
   return async (request: Request): Promise<Response> => {
+    // preflight السفاري: ردّ قبل أي مصادقة وقبل أي نداء (لا جلسة هنا).
+    if (request.method === "OPTIONS") return corsPreflightResponse();
     if (request.method !== "POST") {
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 405);
     }
