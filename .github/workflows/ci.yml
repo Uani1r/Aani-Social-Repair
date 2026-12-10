@@ -125,7 +125,14 @@ jobs:
       # ويب عبر out-of-page slot في GAM مع SSV خادمي، وReels native غير مدعوم
       # (عارض pager لا تدفق تمرير في هذا الإصدار). نقية بلا Capacitor ولا شبكة.
       - name: Unit tests @workspace/aani-social (web ads slots and limits)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/ads/formats.test.ts ./src/lib/ads/nativeFeed.test.ts ./src/lib/ads/rules.test.ts ./src/lib/ads/providerWeb.test.ts
+        run: |
+          set +e
+          pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/ads/formats.test.ts ./src/lib/ads/nativeFeed.test.ts ./src/lib/ads/rules.test.ts ./src/lib/ads/providerWeb.test.ts > "$RUNNER_TEMP/ads-tests.log" 2>&1
+          rc=$?
+          # أسماء الاختبارات الفاشلة وحدها في السجل، ثم ذيل النتيجة للتشخيص.
+          grep -E '^not ok' "$RUNNER_TEMP/ads-tests.log" | head -40 || true
+          tail -n 20 "$RUNNER_TEMP/ads-tests.log" || true
+          exit $rc
 
       # مراجعة الرسائل بنطاق البلاغ: الخدمات ترسل البلاغ والسبب وحدهما، وتقبل
       # سياقاً محدوداً فقط، ولا تخزين محلي ولا مسار طعن لفتح الرسائل.

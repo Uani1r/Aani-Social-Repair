@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { awaitGptLoad, gptLoadOnce, requestSlotRender, type Googletag } from './providerWeb';
+import { awaitGptLoad, gptLoadOnce, requestRewardedSlot, requestSlotRender, type Googletag } from './providerWeb';
 import { isVerticalSlotSize, webSlotSizes, type WebSlotSize } from './formats';
 import type { AdResult } from './types';
 
