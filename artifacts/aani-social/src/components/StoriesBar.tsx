@@ -260,17 +260,35 @@ export default function StoriesBar({
       active = false;
     };
   }, []);
-  const maybeShowStoryAd = useCallback(() => {
+  const maybeShowStoryAd = useCallback((): boolean => {
     // الإعلان بين مجموعات المستخدمين وحده (لا داخل شرائح القصة نفسها)،
     // والفاصل = max(insertAfterItems, minIntervalItems): لو كان الحد الأدنى
     // أكبر من عدد العناصر قبل الإعلان فلا يتقارب إعلانان أكثر من المسموح.
     storyGroupsSinceAdRef.current += 1;
-    if (!storyAdDue({ settings: adsSettings, groupsSinceAd: storyGroupsSinceAdRef.current })) return;
+    if (!storyAdDue({ settings: adsSettings, groupsSinceAd: storyGroupsSinceAdRef.current })) return false;
     storyGroupsSinceAdRef.current = 0;
     setStoryAdOpen(true);
+    return true;
   }, [adsSettings]);
-  // إغلاق مستقر: مرجع ثابت لا يتغير مع إعادة الرسم، فلا يُعاد طلب الإعلان.
+  // انتقال مؤجَّل بعد إعلان القصص: يُنفَّذ مرة واحدة عند إغلاق الإعلان، فلا
+  // تبدأ قصة المجموعة التالية تحت الإعلان ولا يفقد المستخدم موضعه.
+  const pendingStoryAdAdvanceRef = useRef(false);
+  const advanceAfterStoryAdRef = useRef<() => void>(() => undefined);
+  const storyAdWasOpenRef = useRef(false);
+  // إغلاق مستقر: مرجع ثابت لا يتغيّر مع إعادة الرسم، فلا يُعاد طلب الإعلان.
   const closeStoryAd = useCallback(() => setStoryAdOpen(false), []);
+  useEffect(() => {
+    if (storyAdOpen) {
+      storyAdWasOpenRef.current = true;
+      return;
+    }
+    // لم يُفتح إعلان في هذه الجلسة: لا انتقال مؤجَّل.
+    if (!storyAdWasOpenRef.current) return;
+    storyAdWasOpenRef.current = false;
+    if (!pendingStoryAdAdvanceRef.current) return;
+    pendingStoryAdAdvanceRef.current = false;
+    advanceAfterStoryAdRef.current();
+  }, [storyAdOpen]);
   const [storyViewsLoading, setStoryViewsLoading] = useState(false);
   const [storyViewsError, setStoryViewsError] = useState(false);
   const [storyViewsCount, setStoryViewsCount] = useState(0);
@@ -2082,6 +2100,9 @@ export default function StoriesBar({
     setProgress(0);
     setCurrentTimeSec(0);
   };
+  // أحدث دالة انتقال للمجموعة التالية: تُحفظ في مرجع ليُستدعى الانتقال
+  // المؤجَّل بعد إغلاق إعلان القصص بلا مرجع قديم من إعادة الرسم.
+  advanceAfterStoryAdRef.current = goToNextUserStart;
 
   const handleDeleteStory = async () => {
     if (!supabaseConfigured || !currentStory) return;
@@ -2527,7 +2548,12 @@ export default function StoriesBar({
           onPreviousStory={handlePrevStory}
           onPreviousUser={goToPreviousUserStart}
           onNextUser={() => {
-            maybeShowStoryAd();
+            // بين مجموعتين: إن استحقّ إعلان فُتح أولاً وأُجّل الانتقال إلى ما
+            // بعد إغلاقه، فلا تبدأ قصة المجموعة التالية تحت الإعلان.
+            if (maybeShowStoryAd()) {
+              pendingStoryAdAdvanceRef.current = true;
+              return;
+            }
             goToNextUserStart();
           }}
           onToggleShowUI={() => setShowUI(!showUI)}

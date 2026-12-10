@@ -121,16 +121,16 @@ jobs:
       # ولا تداخل بين وحدتين، ويُزال المستمع ويُدمَّر slot بعد كل انتهاء أو مهلة.
       # وإعدادات الإدراج والسقف اليومي تُختبر نقية بلا شبكة ولا قاعدة.
       # وأحجام الموضع: القصص عمودية 9:16 (لا بانر أفقي يُمدَّد)، والتدفق fluid،
-      # ومصفوفة الصيغ: Native على المنصتين عبر NativeAdFeed (Feed)، وRewarded
-      # ويب عبر out-of-page slot في GAM مع SSV خادمي، وReels native غير مدعوم
-      # (عارض pager لا تدفق تمرير في هذا الإصدار). نقية بلا Capacitor ولا شبكة.
+      # ومصفوفة الصيغ: Native على المنصتين عبر NativeAdFeed (Feed وحده)، وRewarded
+      # ويب عبر out-of-page slot في GAM مع SSV خادمي، وReels Interstitial بين
+      # المقاطع على Android وحده (لا شريحة إعلان في الـpager، ولا تغيير لسلوك iOS).
       # ومكافأة الويب مربوطة بجلسة الخادم: الجلسة قبل العرض، و`custom_data`
       # الموقّع يُمرَّر إلى GAM، و`rewardedSlotGranted` حدث متصفح لا دليل،
       # والنجاح من صف مطالبة خادمي مؤكَّد بعد SSV وحده (5 عملات في free_balance).
       - name: Unit tests @workspace/aani-social (web ads slots and limits)
         run: |
           set +e
-          pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/ads/adRaceRegressions.test.ts ./src/lib/ads/consentFlow.test.ts ./src/lib/ads/diagnostics.test.ts ./src/lib/ads/formats.test.ts ./src/lib/ads/nativeFeed.test.ts ./src/lib/ads/rules.test.ts ./src/lib/ads/providerWeb.test.ts ./src/lib/ads/webRewarded.test.ts > "$RUNNER_TEMP/ads-tests.log" 2>&1
+          pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/ads/adRaceRegressions.test.ts ./src/lib/ads/consentFlow.test.ts ./src/lib/ads/diagnostics.test.ts ./src/lib/ads/formats.test.ts ./src/lib/ads/nativeFeed.test.ts ./src/lib/ads/popularityBanner.test.ts ./src/lib/ads/reelsInterstitial.test.ts ./src/lib/ads/rules.test.ts ./src/lib/ads/providerWeb.test.ts ./src/lib/ads/webRewarded.test.ts ./src/lib/androidPermissions.test.ts > "$RUNNER_TEMP/ads-tests.log" 2>&1
           rc=$?
           # أسماء الاختبارات الفاشلة وحدها في السجل، ثم كتلة TAP الكاملة لكل
           # فاشل (error/stack/cause/code) لأن الاسم وحده لا يشخّص السبب.

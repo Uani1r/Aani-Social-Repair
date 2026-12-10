@@ -3,9 +3,11 @@
  *
  * - لا يُحمَّل هنا أي شيء على الويب، ولا تُحمَّل أي مكتبة ويب على الأجهزة.
  * - إعلان التدفق (home_feed) Native عبر `NativeAdFeed` في `NativeAdFrame`،
- *   لا في هذا المزوّد: `AdFrame` يوجّهه قبل الطلب. إعلان Reels أصلي غير
- *   مدعوم في 8.5.1 (عارض pager لا تدفق تمرير)، فيعيد `unsupported` صراحةً.
- * - إعلان القصص (ملء الشاشة 9:16) مبني على Interstitial، ويحتاج وحدة
+ *   لا في هذا المزوّد: `AdFrame` يوجّهه قبل الطلب.
+ * - إعلان Reels هو Interstitial **بين المقاطع** (Android وحده الآن)، لا
+ *   `NativeAdFeed`: العارض pager لا تدفق تمرير. الإيقاف والاستئناف يديرهما
+ *   `ReelsInterstitial` + `activeVideo`، فلا شريحة إعلان داخل الـpager.
+ * - إعلان القصص (ملء الشاشة 9:16) مبني على Interstitial أيضاً، ويحتاج وحدة
  *   إعلان خاصة به في بيئة البناء؛ غيابها = `no_provider` بلا طلب.
  * - الطلب القابل للإلغاء: يُفحص `signal` بعد الموافقة وبعد الاستيراد وبعد
  *   تحضير الإعلان (أي قبل بدء العرض)، فلا يبدأ عرض لطلب أُلغي، ويُحرَّر
@@ -22,6 +24,19 @@ import type { AdPlacement, AdProvider, AdResult } from './types';
 
 /** نتيجة إلغاء الطلب قبل بدء العرض: لا إعلان، ولا تثبيت ظهور، ويُحرَّر الحجز. */
 const CANCELLED: AdResult = { kind: 'none', reason: 'cancelled' };
+
+/**
+ * المنصات التي يُعرض عليها إعلان Reels (Interstitial بين المقاطع).
+ *
+ * iOS يبقى كما هو في هذا الإصدار (بلا إعلان Reels): لا توسيع بلا اختبار جهاز.
+ */
+export const REELS_INTERSTITIAL_PLATFORMS: readonly string[] = ['android'];
+
+/** هل يُسمح بإعلان Reels على هذه المنصة الآن؟ (Android أصلي وحده) */
+export function reelsInterstitialAllowed(): boolean {
+  return Capacitor.isNativePlatform()
+    && REELS_INTERSTITIAL_PLATFORMS.includes(Capacitor.getPlatform());
+}
 
 /** هل أُلغي الطلب؟ (بلا إشارة = لا إلغاء). */
 function isCancelled(signal: AbortSignal | undefined): boolean {
@@ -47,12 +62,13 @@ export function readNativeUnit(placement: AdPlacement): string {
 /**
  * هل يمكن لهذا المزوّد عرض الموضع (بلا حجز بعد)؟
  *
- * Feed → `NativeAdFeed` في `NativeAdFrame` (لا هنا)، Stories → Interstitial هنا،
- * وReels → false (عارض pager لا تدفق تمرير)، فيعيد `unsupported`.
+ * Feed → `NativeAdFeed` في `NativeAdFrame` (لا هنا)، Stories/Reels → Interstitial
+ * هنا. Reels مقيّد بالمنصات المعلنة (Android) فلا يتغيّر سلوك iOS.
  */
 export function isNativeAdBound(placement: AdPlacement): boolean {
   if (!Capacitor.isNativePlatform()) return false;
   if (!nativePlacementSupported(placement)) return false;
+  if (placement === 'reels' && !reelsInterstitialAllowed()) return false;
   return Boolean(readNativeUnit(placement));
 }
 
@@ -63,7 +79,11 @@ export function createNativeAdProvider(): AdProvider {
     async show(placement, _container, signal): Promise<AdResult> {
       if (!Capacitor.isNativePlatform()) return { kind: 'none', reason: 'unsupported' };
       if (!nativePlacementSupported(placement)) {
-        // Feed/Reels: صيغة Native Advanced غير مدعومة في SDK المثبَّت.
+        // Feed بلا NativeAdFeed (يوجّهه AdFrame) أو موضع لم يعد Interstitial.
+        return { kind: 'none', reason: 'unsupported' };
+      }
+      if (placement === 'reels' && !reelsInterstitialAllowed()) {
+        // iOS: Reels بلا إعلان أصلي في هذا الإصدار (سلوكه الحالي كما هو).
         return { kind: 'none', reason: 'unsupported' };
       }
       const adId = readNativeUnit(placement);

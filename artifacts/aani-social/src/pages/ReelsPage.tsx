@@ -3,12 +3,13 @@ import { useLocation } from 'wouter';
 
 import ReelSlide from '@/components/ReelSlide';
 import AdFrame from '@/components/ads/AdFrame';
+import ReelsInterstitial from '@/components/ads/ReelsInterstitial';
 import { ReelsSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
 import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostCoverUrl, getPostDestination } from '@/lib/types';
-import { adSlotKey, buildReelsSequence, fetchAdsSettings, nextReelIdAfter, planAdSlots, reelActiveIndex, reelsAnchorIndex } from '@/lib/ads';
+import { adSlotKey, buildReelsSequence, fetchAdsSettings, nextReelIdAfter, planAdSlots, reelActiveIndex, reelsAnchorIndex, reelsInterstitialAllowed, reelsInterstitialSlot } from '@/lib/ads';
 import type { AdResult, AdsSettings } from '@/lib/ads/types';
 
 import { preloadImage, releaseVideoPreloadCandidate, setVideoPreloadCandidate } from '@/lib/mediaPreload';
@@ -125,14 +126,37 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
     placement: 'reels',
     itemCount: visiblePosts.length,
   });
+  // Reels على Android: Interstitial بين المقاطع، لا شريحة إعلان في الـpager
+  // (NativeAdFeed لا يدعم عارض Reels). الويب وiOS كما هما: شرائح GAM داخل
+  // التسلسل عند استحقاقها.
+  const reelsInterstitial = reelsInterstitialAllowed();
+  const sequenceAdSlots = reelsInterstitial ? [] : adSlots;
+  const adSlotsKey = adSlots.join(',');
   const sequence = buildReelsSequence({
     posts: visiblePosts,
-    adSlots,
+    adSlots: sequenceAdSlots,
     adKeyForSlot: (index) => adSlotKey('reels', index, adsSettings?.placements.reels.usedToday ?? 0),
     droppedAdKeys,
   });
   const sequenceRef = useRef(sequence);
   sequenceRef.current = sequence;
+
+  // الموضع المستحق لإعلان Reels بين المقاطع (Android): يُحسب من الريل الظاهر
+  // وحده، ولا يُفتح إعلان جديد قبل انتهاء الإعلان الحالي (`previous ?? slot`).
+  const [interstitialSlot, setInterstitialSlot] = useState<number | null>(null);
+  useEffect(() => {
+    if (!reelsInterstitial) return;
+    const item = sequenceRef.current[activeIndexRef.current];
+    const reelId = item?.kind === 'reel' ? item.post.id : null;
+    const slot = reelsInterstitialSlot({
+      slotIndices: adSlots,
+      activeIndex: activeIndexRef.current,
+      reelId,
+    });
+    if (slot === null) return;
+    setInterstitialSlot(previous => previous ?? slot);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeIndex, adSlotsKey, reelsInterstitial]);
 
   const handleAdResult = useCallback((key: string, result: AdResult) => {
     // ظهور إعلان يبقى في مكانه؛ وما لم يظهر تُسقط شريحته وحدها.
@@ -250,6 +274,16 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
         if (item?.kind === 'reel') currentReelIdRef.current = item.post.id;
       }}
     >
+      {/* إعلان Reels: Interstitial بين المقاطع على Android — بلا شريحة إعلان
+          في الـpager، والفيديو الحالي يُوقف ويُستأنف حوله. */}
+      {reelsInterstitial ? (
+        <ReelsInterstitial
+          settings={adsSettings}
+          slot={interstitialSlot}
+          reelId={currentPost?.id ?? null}
+          onDone={() => setInterstitialSlot(null)}
+        />
+      ) : null}
       {loading && <ReelsSkeleton />}
       {!loading && error && (
         <div role="alert" data-video-test-visible="true" className="status-box flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-white">

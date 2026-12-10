@@ -1,0 +1,108 @@
+import { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+
+import { ensureAdConsent } from '@/lib/adRewards';
+import {
+  POPULARITY_BANNER_UNIT_ENV,
+  createPopularityBannerController,
+  popularityBannerDecision,
+  readPopularityBannerUnit,
+} from '@/lib/ads/popularityBanner';
+
+/**
+ * الارتفاع المحجوز قبل معرفة مقاس البانر (بكسل منطقي).
+ * القيمة تُصحّح عند `SizeChanged` من الإضافة، وتُصفَّر عند الفشل أو الإغلاق.
+ */
+const BANNER_FALLBACK_HEIGHT = 50;
+
+/**
+ * بانر الشعبية: يعيد ارتفاع المساحة التي يجب حجزها أسفل النافذة (0 = لا بانر).
+ *
+ * - Android وحده، وبعد الموافقة، وبوحدة `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER`.
+ *   بلا وحدة: لا طلب ولا مساحة محجوزة (لا إعلان وهمي).
+ * - البانر apple-native يُرسم فوق WebView أسفل الشاشة، فتُدفع النافذة بمقداره
+ *   فلا يغطي الأزرار أو المحتوى، مع احترام المساحة الآمنة أسفل الشاشة.
+ * - بانر واحد لكل فتح: المتحكّم يمنع الطلب المكرر عند إعادة الرسم، والإغلاق
+ *   يزيل البانر ويحرّر مستمعاته.
+ */
+export function usePopularityBanner(open: boolean): number {
+  const [reserve, setReserve] = useState(0);
+
+  useEffect(() => {
+    if (!open) {
+      setReserve(0);
+      return undefined;
+    }
+    const env = import.meta.env as unknown as Record<string, unknown>;
+    const decision = popularityBannerDecision({
+      platform: Capacitor.getPlatform(),
+      unit: readPopularityBannerUnit(env[POPULARITY_BANNER_UNIT_ENV]),
+      // الموافقة تُسأل داخل المتحكّم بعد التأكد من المنصة والوحدة.
+      consentGranted: true,
+    });
+    if (!decision.show) {
+      setReserve(0);
+      return undefined;
+    }
+
+    let active = true;
+    const listeners: Array<{ remove: () => Promise<void> | void }> = [];
+    const controller = createPopularityBannerController({
+      ensureConsent: () => ensureAdConsent(),
+      show: async (unit: string) => {
+        const { AdMob, BannerAdPosition, BannerAdSize } = await import(
+          '@capacitor-community/admob'
+        );
+        await AdMob.showBanner({
+          adId: unit,
+          adSize: BannerAdSize.ADAPTIVE_BANNER,
+          position: BannerAdPosition.BOTTOM_CENTER,
+          margin: 0,
+          npa: true,
+        });
+        return true;
+      },
+      remove: async () => {
+        const { AdMob } = await import('@capacitor-community/admob');
+        await AdMob.removeBanner();
+      },
+    });
+
+    void (async () => {
+      try {
+        const { AdMob, BannerAdPluginEvents } = await import(
+          '@capacitor-community/admob'
+        );
+        if (!active) return;
+        // مستمعان فقط: المقاس (لحجز المساحة) وفشل التحميل (لإخلاء المساحة).
+        listeners.push(
+          await AdMob.addListener(BannerAdPluginEvents.SizeChanged, (size) => {
+            if (!active) return;
+            setReserve(size.height > 0 ? size.height : BANNER_FALLBACK_HEIGHT);
+          }),
+        );
+        listeners.push(
+          await AdMob.addListener(BannerAdPluginEvents.FailedToLoad, () => {
+            if (active) setReserve(0);
+          }),
+        );
+        const outcome = await controller.present(decision.unit);
+        if (!active) return;
+        setReserve(outcome === 'shown' ? BANNER_FALLBACK_HEIGHT : 0);
+      } catch {
+        // فشل الاستيراد/الاستماع: لا بانر ولا مساحة محجوزة.
+        if (active) setReserve(0);
+      }
+    })();
+
+    return () => {
+      active = false;
+      void controller.dismiss();
+      for (const listener of listeners) void listener.remove();
+      listeners.length = 0;
+      setReserve(0);
+    };
+  }, [open]);
+
+  return reserve;
+}

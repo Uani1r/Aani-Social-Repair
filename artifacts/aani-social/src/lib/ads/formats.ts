@@ -62,10 +62,10 @@ export function slotSizesMatchPlacement(placement: AdPlacement): boolean {
   return sizes.every((size) => size === 'fluid');
 }
 
-/** صيغة كل موضع على الأجهزة (القصص = Interstitial ملء الشاشة). */
+/** صيغة كل موضع على الأجهزة (القصص والريلز = Interstitial ملء الشاشة). */
 export const PLACEMENT_FORMATS: Record<AdPlacement, AdFormat> = {
   home_feed: 'native',
-  reels: 'native',
+  reels: 'interstitial',
   stories: 'interstitial',
 };
 
@@ -98,12 +98,11 @@ export const WEB_SDK_FORMATS: readonly AdFormat[] = ['banner', 'native', 'reward
  * Reels عارض عمودي بملء الشاشة (pager) وليس تدفق تمرير: الإضافة تقول صراحةً
  * إن التمرير الافتراضي (virtual scroll) غير مدعوم بعد، وأن الإعلان يُرسم فوق
  * WebView بمقاس ثابت (Medium ‏320px) مع pause/resume لكل التدفق. لذلك لا
- * يُستخدم لإعلان بين المقاطع، وإلا توقف الفيديو أو تغيّر ترتيبه.
+ * يُستخدم NativeAdFeed لإعلان بين المقاطع، وإلا توقف الفيديو أو تغيّر ترتيبه.
  *
- * البديل الآمن لإعلان Reels أصلي هو Interstitial بين المقاطع بعد إيقاف
- * الفيديو مؤقتاً وحفظ `activeIndex` واستئنافه عند الإغلاق — وهذا يحتاج
- * تنفيذاً واختباراً على جهاز حقيقي، ولم يُنفَّذ هنا. لذلك يبقى Reels أصلي
- * `unsupported` صراحةً، ولا يُعلن مكتملاً.
+ * البديل المختار لإعلان Reels هو Interstitial بين المقاطع (انظر
+ * `reelsInterstitial.ts`): يُوقف الفيديو مؤقتاً ويُستأنف بعد إغلاق الإعلان، بلا
+ * شريحة إعلان داخل الـpager. على iOS يبقى Reels بلا إعلان أصلي كما هو.
  */
 export const NATIVE_FEED_PLACEMENTS: readonly AdPlacement[] = ['home_feed'];
 
@@ -131,8 +130,9 @@ export function nativePlacementIssue(placement: AdPlacement): NativeSupportIssue
 /**
  * هل يستطيع SDK الأصلي عرض صيغة هذا الموضع؟
  *
- * Feed → NativeAdFeed (Medium، يدعم الفيديو). Stories → Interstitial.
- * Reels → false صراحةً (عارض pager لا تدفق تمرير)، فيعيد المزوّد `unsupported`.
+ * Feed → NativeAdFeed (Medium، يدعم الفيديو). Stories وReels → Interstitial.
+ * قيود المنصة (Reels على Android وحده) ليست هنا بل في `providerNative.ts`،
+ * لأنها تخص تشغيل المزوّد لا صيغة الإعلان.
  */
 export function nativePlacementSupported(placement: AdPlacement): boolean {
   return nativePlacementIssue(placement) === null;

@@ -108,7 +108,32 @@ export type {
   WebRewardedShowInput as WebRewardShowInput,
   WebRewardedShowResult,
 } from './webRewarded';
-export { isNativeAdBound, readNativeUnit } from './providerNative';
+export {
+  REELS_INTERSTITIAL_PLATFORMS,
+  isNativeAdBound,
+  readNativeUnit,
+  reelsInterstitialAllowed,
+} from './providerNative';
+export {
+  REELS_INTERSTITIAL_SUSPENSION,
+  createReelsInterstitialGate,
+  reelsInterstitialKey,
+  reelsInterstitialSlot,
+} from './reelsInterstitial';
+export {
+  POPULARITY_BANNER_PLATFORMS,
+  POPULARITY_BANNER_UNIT_ENV,
+  createPopularityBannerController,
+  popularityBannerDecision,
+  readPopularityBannerUnit,
+} from './popularityBanner';
+export type {
+  PopularityBannerApi,
+  PopularityBannerController,
+  PopularityBannerDecision,
+  PopularityBannerOutcome,
+  PopularityBannerSkipReason,
+} from './popularityBanner';
 
 let selectedProvider: AdProvider | null = null;
 
