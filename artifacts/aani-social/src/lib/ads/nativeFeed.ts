@@ -399,11 +399,11 @@ export function createNativeFeedManager(input: {
       if (handle.detach) await quietly(() => handle.detach?.(slot.element));
     },
     async pause() {
-      if (destroyed || slots.size === 0) return;
+      if (destroyed) return;
       await pauseNow();
     },
     resume() {
-      if (destroyed || slots.size === 0) return;
+      if (destroyed) return;
       resumeNow();
     },
     markOverlay(open: boolean) {

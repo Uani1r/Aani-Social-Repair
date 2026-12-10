@@ -270,7 +270,8 @@ Deno.test("مفتاح الإيقاف غائب: لا جلسة ولا منح", asy
   assertEquals(calls.length, 0);
 
   const session = createAdRewardSessionHandler({
-    fetchImpl: keysFetch,
+    // رمز صالح مُتحقَّق منه أولاً، ثم مفتاح الإيقاف المغلق ⇒ 503.
+    fetchImpl: sessionAuthFetch().fetchImpl,
     env: env({ AD_REWARD_SERVER_ENABLED: "false" }),
   });
   const sessionResponse = await session(new Request("https://example.test/ad-reward-session", {

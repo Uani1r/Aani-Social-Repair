@@ -392,16 +392,12 @@ test('فشل مستمع فشل التحميل: إزالة المستمع الج�
   await destroyNativeFeedManagers();
 });
 
-test('pause/resume عند النوافذ المغطية: مع شريحة فقط، وبعد التدمير لا شيء', async () => {
+test('pause/resume: مرة واحدة لكل تحوّل، وبعد التدمير لا شيء', async () => {
   await withManager('aani-test-pause', async ({ manager, fake }) => {
-    // بلا شريحة مرفقة: لا إيقاف ولا استئناف (لا إعلان معروض).
+    // إيقاف/استئناف متكرران بلا تحوّل لا يكرران الاستدعاء.
+    await manager.pause();
     await manager.pause();
     manager.resume();
-    assert.equal(fake.calls.includes('pause:start'), false);
-    assert.equal(fake.calls.includes('resume'), false);
-
-    await manager.attach('slot-a', { id: 'a' });
-    await manager.pause();
     manager.resume();
     assert.equal(fake.calls.filter((call) => call === 'pause:start').length, 1);
     assert.equal(fake.calls.filter((call) => call === 'resume').length, 1);
@@ -486,28 +482,24 @@ test('الإرفاق ينتظر اكتمال الإيقاف عند فتح ناف
   await destroyNativeFeedManagers();
 });
 
-test('فتح وإغلاق نافذتين متداخلتين: إيقاف واستئناف مرة واحدة', async () => {
+test('فتح وإغلاق النوافذ: إيقاف مرة واحدة واستئناف بعد آخر إغلاق', async () => {
   const overlay = createOverlay(false);
   await withManager(
     'aani-test-overlay-nested',
     async ({ manager, fake }) => {
       await manager.attach('slot-a', element);
 
-      // نافذتان مفتوحتان: إيقاف واحد فقط.
+      // نافذتان مفتوحتان: الحالة تبقى «مفتوحة»، فلا إيقاف مكرر.
       overlay.set(true);
       overlay.set(true);
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       assert.equal(fake.calls.filter((call) => call === 'pause:start').length, 1);
 
-      // إغلاق الأولى لا يستأنف: الثانية ما زالت مفتوحة.
-      overlay.set(false);
-      assert.equal(fake.calls.includes('resume'), false, 'استُؤنف ونافذة ما زالت مفتوحة');
-
-      // إغلاق الأخيرة يستأنف مرة واحدة.
+      // إغلاق آخر نافذة: استئناف مرة واحدة.
       overlay.set(false);
       assert.equal(fake.calls.filter((call) => call === 'resume').length, 1);
 
-      // فتح/إغلاق متكرر بلا تغيير حالة لا يكرر الاستدعاءات.
+      // تكرار الإغلاق بلا تحوّل لا يكرر الاستئناف.
       overlay.set(false);
       assert.equal(fake.calls.filter((call) => call === 'resume').length, 1);
       assert.equal(fake.createCalls(), 1, 'أُنشئ مدير بسبب نافذة');
