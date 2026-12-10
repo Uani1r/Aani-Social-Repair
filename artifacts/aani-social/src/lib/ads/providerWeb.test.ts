@@ -489,6 +489,7 @@ function createRewardedGpt() {
   let created: { id: string; addService(service: unknown): unknown } | null = null;
 
   const targeting: Array<{ key: string; value: string }> = [];
+  const cleared: string[] = [];
 
   const pubads = {
     addEventListener(name: string, handler: (event: RewardedEvent) => void) {
@@ -503,6 +504,9 @@ function createRewardedGpt() {
     },
     setTargeting(key: string, value: string) {
       targeting.push({ key, value });
+    },
+    clearTargeting(key: string) {
+      cleared.push(key);
     },
   };
 
@@ -546,6 +550,7 @@ function createRewardedGpt() {
     totalHandlers: () => [...handlers.values()].reduce((sum, list) => sum + list.length, 0),
     destroyedCount: () => destroyed,
     targeting: () => targeting,
+    clearedKeys: () => cleared,
   };
 }
 
@@ -685,6 +690,8 @@ test('custom_data الموقّع يُمرَّر استهدافاً إلى GAM و
   const outcome = await pending;
   // الوصف هنا ليس دليلاً: SSV في الخادم وحده يتحقق من الجلسة ويمنح.
   assert.equal(outcome.status, 'closed');
+  // جلسة هذه المكافأة وحدها: لا يبقى custom_data استهدافاً لطلب لاحق.
+  assert.deepEqual(fake.clearedKeys(), ['custom_data']);
   assert.equal(fake.destroyedCount(), 1);
   assert.equal(fake.totalHandlers(), 0);
 });

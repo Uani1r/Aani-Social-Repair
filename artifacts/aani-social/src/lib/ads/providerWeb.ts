@@ -41,6 +41,8 @@ type GptPubAds = {
   removeEventListener?(name: string, handler: (event: GptEvent) => void): void;
   /** مفتاح استهداف على مستوى الصفحة (custom_data لجلسة المكافأة). */
   setTargeting?(key: string, value: string): void;
+  /** إزالة استهداف الصفحة بعد الإعلان: لا يتسرّب custom_data لطلب لاحق. */
+  clearTargeting?(key: string): void;
 };
 /** يصدَّر للاختبارات: بديل GPT اصطناعي يلعب دور المكتبة بلا شبكة. */
 export type Googletag = {
@@ -477,6 +479,8 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
         abortListener = null;
       }
       if (pubads) {
+        // جلسة هذه المكافأة وحدها: لا يبقى custom_data استهدافاً لطلب لاحق.
+        if (request.customData) pubads.clearTargeting?.('custom_data');
         pubads.removeEventListener?.('rewardedSlotReady', onReady);
         pubads.removeEventListener?.('rewardedSlotGranted', onGranted);
         pubads.removeEventListener?.('rewardedSlotClosed', onClosed);
