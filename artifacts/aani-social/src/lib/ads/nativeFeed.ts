@@ -69,7 +69,8 @@ export function createNativeFeedImpressionTracker(
     },
     async impression() {
       if (!reservation || !reservation.allowed) return;
-      if (confirmedFlag || confirmAttempted) return;
+      // بعد تحرير الحجز (فشل/إزالة) لا ظهور: الصف لم يبق ليُثبَّت.
+      if (confirmedFlag || confirmAttempted || cancelAttempted) return;
       confirmAttempted = true;
       try {
         const confirmed = await deps.confirm(reservation.impressionId);
