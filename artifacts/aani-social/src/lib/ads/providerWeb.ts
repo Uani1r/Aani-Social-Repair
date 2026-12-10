@@ -335,6 +335,9 @@ export function requestSlotRender(request: SlotRenderRequest): Promise<AdResult>
         signal.removeEventListener('abort', abortListener);
         abortListener = null;
       }
+      // انتهى وعد العرض: لا حاجة لمستمع `slotRenderEnded` بعد الآن (حدث
+      // واحد لكل وحدة). مستمع الظهور يبقى حتى تزول الوحدة.
+      pubads?.removeEventListener?.('slotRenderEnded', onRenderEnded);
       if (result.kind === 'ad') {
         // الإعلان ظهر على الشاشة: يبقى حياً حتى يزول عنصره.
         if (signal) {
