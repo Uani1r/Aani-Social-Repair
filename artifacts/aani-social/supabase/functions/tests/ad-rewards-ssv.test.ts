@@ -115,6 +115,23 @@ function env(overrides: Record<string, string | undefined> = {}) {
 
 const keysFetch = (async () => new Response(keysJson, { status: 200 })) as unknown as typeof fetch;
 
+/**
+ * fetch يجيب على `/auth/v1/user` بهوية صالحة، ويعدّ نداءات القاعدة (RPC) فقط.
+ * بهذا تُختبر أخطاء المنصة بعد التحقق الفعلي من الرمز.
+ */
+function sessionAuthFetch(rpc?: () => Response) {
+  const calls: string[] = [];
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("/auth/v1/user")) {
+      return new Response(JSON.stringify({ id: USER_ID }), { status: 200 });
+    }
+    calls.push(url);
+    return rpc ? rpc() : new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+  return { fetchImpl, calls };
+}
+
 type Recorder = { repository: AdRewardGrantRepository; calls: AdRewardGrantInput[] };
 
 function recorder(result?: Record<string, unknown>): Recorder {
@@ -428,11 +445,7 @@ Deno.test("جلسة iOS تحصل على وحدة iOS لا وحدة Android", asy
 });
 
 Deno.test("متصفح بلا وحدة ويب: لا جلسة (503) بلا نداء قاعدة", async () => {
-  let called = false;
-  const fetchImpl = (async () => {
-    called = true;
-    return new Response("{}", { status: 200 });
-  }) as unknown as typeof fetch;
+  const { fetchImpl, calls } = sessionAuthFetch();
   // وحدة الويب اختيارية في الإعدادات، وبلا وحدة لا جلسة ويب ولا مكافأة.
   const handler = createAdRewardSessionHandler({
     fetchImpl,
@@ -447,15 +460,12 @@ Deno.test("متصفح بلا وحدة ويب: لا جلسة (503) بلا ندا�
     },
   }));
   assertEquals(response.status, 503);
-  assertEquals(called, false);
+  // التحقق من الرمز حدث، ولا نداء قاعدة ولا جلسة بلا وحدة.
+  assertEquals(calls.length, 0);
 });
 
 Deno.test("منصة غير محسومة (iOS وAndroid معاً): لا جلسة (503) بلا نداء قاعدة", async () => {
-  let called = false;
-  const fetchImpl = (async () => {
-    called = true;
-    return new Response("{}", { status: 200 });
-  }) as unknown as typeof fetch;
+  const { fetchImpl, calls } = sessionAuthFetch();
   const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
   const response = await handler(new Request("https://example.test/ad-reward-session", {
     method: "POST",
@@ -466,7 +476,7 @@ Deno.test("منصة غير محسومة (iOS وAndroid معاً): لا جلسة 
     },
   }));
   assertEquals(response.status, 503);
-  assertEquals(called, false);
+  assertEquals(calls.length, 0);
 });
 
 Deno.test("بلا إشارة منصة أو بتزوير منصة: لا جلسة (503) بلا نداء قاعدة", async () => {
@@ -486,11 +496,7 @@ Deno.test("بلا إشارة منصة أو بتزوير منصة: لا جلسة 
   ];
 
   for (const item of cases) {
-    let called = false;
-    const fetchImpl = (async () => {
-      called = true;
-      return new Response("{}", { status: 200 });
-    }) as unknown as typeof fetch;
+    const { fetchImpl, calls } = sessionAuthFetch();
     const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
     const headers: Record<string, string> = {
       authorization: "Bearer user-token",
@@ -510,7 +516,8 @@ Deno.test("بلا إشارة منصة أو بتزوير منصة: لا جلسة 
       body.code === "platform_invalid" || body.code === "platform_conflict",
       JSON.stringify(item),
     );
-    assertEquals(called, false, JSON.stringify(item));
+    // لا نداء قاعدة ولا جلسة بلا منصة موثوقة.
+    assertEquals(calls.length, 0, JSON.stringify(item));
   }
 });
 
@@ -1618,6 +1625,7 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
     503,
   );
 
+  // فشل شبكة عند التحقق من الرمز: لا إثبات هوية ⇒ 401 (لا جلسة ولا كشف).
   const throwingFetch = (async () => {
     throw new Error("network_down");
   }) as unknown as typeof fetch;
@@ -1632,6 +1640,28 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
       "user-agent": ANDROID_UA,
       [AD_REWARD_PLATFORM_HEADER]: "android",
     }),
+    )).status,
+    401,
+  );
+
+  // فشل شبكة عند إنشاء الجلسة (بعد تحقق الرمز): 503.
+  const rpcThrowingFetch = (async (input: string | URL | Request) => {
+    if (String(input).endsWith("/auth/v1/user")) {
+      return new Response(JSON.stringify({ id: USER_ID }), { status: 200 });
+    }
+    throw new Error("network_down");
+  }) as unknown as typeof fetch;
+  const rpcThrowing = createAdRewardSessionServeHandler({
+    fetchImpl: rpcThrowingFetch,
+    env: env(),
+  });
+  assertEquals(
+    (await rpcThrowing(
+      sessionRequest({
+        authorization: "Bearer token",
+        "user-agent": ANDROID_UA,
+        [AD_REWARD_PLATFORM_HEADER]: "android",
+      }),
     )).status,
     503,
   );
