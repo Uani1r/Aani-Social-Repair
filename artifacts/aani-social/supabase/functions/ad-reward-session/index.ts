@@ -44,7 +44,33 @@ type Deps = {
 function jsonResponse(body: Record<string, unknown>, status: number): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      "Access-Control-Allow-Origin": "*",
+    },
+  });
+}
+
+/**
+ * ترويسات CORS لطلب السفاري على iPhone: ترويسة المنصة المخصّصة
+ * (`x-aani-ad-platform`) والـAuthorization تُخرجان الطلب عن «الطلب البسيط»، فيسبق
+ * كل نداء Safari عُرفُ OPTIONS (preflight). بلا ردّ preflight صحيح يُرفض الطلب
+ * قبل وصوله إلى المعالج إطلاقاً، فلا جلسة ولا إعلان في Safari.
+ *
+ * لا أسرار هنا: لا تُقرأ هوية المستخدم ولا تُنشأ جلسة في OPTIONS، ولا تُسمح
+ * المصادر إلا بالترويسات المطلوبة وحدها.
+ */
+function corsPreflightResponse(): Response {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "POST, OPTIONS",
+      "Access-Control-Allow-Headers":
+        `authorization, apikey, content-type, ${AD_REWARD_PLATFORM_HEADER}`,
+      "Access-Control-Max-Age": "600",
+    },
   });
 }
 
@@ -58,6 +84,8 @@ export function createAdRewardSessionHandler(
   deps: Deps,
 ): (request: Request) => Promise<Response> {
   return async (request: Request): Promise<Response> => {
+    // preflight السفاري: ردّ قبل أي مصادقة وقبل أي نداء (لا جلسة هنا).
+    if (request.method === "OPTIONS") return corsPreflightResponse();
     if (request.method !== "POST") {
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 405);
     }

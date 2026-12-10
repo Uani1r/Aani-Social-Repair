@@ -831,9 +831,9 @@ jobs:
         working-directory: artifacts/aani-social/supabase/functions
         run: deno check _shared/adRewards.ts ad-reward-ssv/index.ts ad-reward-session/index.ts
 
-      - name: Deno tests (SSV, replay, HMAC binding, client session, concurrent sessions)
+      - name: Deno tests (SSV, replay, HMAC binding, client session, concurrent sessions, Safari preflight)
         working-directory: artifacts/aani-social/supabase/functions
-        run: deno test --allow-read tests/ad-rewards-ssv.test.ts tests/ad-reward-session-concurrency.test.ts
+        run: deno test --allow-read tests/ad-rewards-ssv.test.ts tests/ad-reward-session-concurrency.test.ts tests/ad-reward-session-cors.test.ts
 
   # أصول ويب تطبيق آني الفعلية تُبنى على Linux: pnpm-workspace.yaml يحذف
   # حزم darwin الاختيارية (rollup/esbuild/lightningcss/tailwind oxide) عبر
