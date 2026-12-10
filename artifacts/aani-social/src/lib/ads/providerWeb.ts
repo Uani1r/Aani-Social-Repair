@@ -610,12 +610,17 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
     };
 
     /**
-     * حدث وحدة أخرى لا يمسّ هذا الطلب: الوحدة الهدف وحدها تُقبل.
-     * بلا هذه البوابة قد يعرض/يُغلق طلبٌ حدثاً يخصّ طلباً آخر أو Slots آخر.
+     * حدث وحدة أخرى لا يمسّ هذا الطلب. إن حمل الحدث `slot` فيجب أن يكون وحدة
+     * هذا الطلب نفسها؛ وإن لم يحمله (أحداث مكافأة في GAM قد تُرسل بلا slot)
+     * فيُقبل لأنه لا ينسب نفسه لوحدة أخرى. بلا هذه البوابة قد يُعرض أو يُغلق
+     * طلبٌ حدثاً يخصّ طلباً آخر.
      */
-    const belongsToRequest = (event: GptEvent): boolean => (
-      Boolean(targetSlot) && event?.slot === targetSlot
-    );
+    const belongsToRequest = (event: GptEvent): boolean => {
+      if (!targetSlot) return false;
+      const slot = (event as { slot?: unknown }).slot;
+      if (slot === undefined || slot === null) return true;
+      return slot === targetSlot;
+    };
 
     function onReady(event: GptEvent) {
       if (!belongsToRequest(event) || readyHandled) return;

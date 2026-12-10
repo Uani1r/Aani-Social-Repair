@@ -360,8 +360,9 @@ export async function runReservedAdFlow(
       }, waitTimeout);
       void result.viewable.then(
         async (seen) => {
-          // مزوّد أبلغ أن الظهور لم يقع (إزالة/إلغاء/لا مخزون): تحرير واحد.
-          if (!seen) {
+          // مزوّد قديم يُحل الوعد بلا قيمة (Promise<void>) = ظهور. الفشل
+          // الصريح `false` وحده يعني عدم ظهور (إزالة/إلغاء/لا مخزون).
+          if (seen === false) {
             await releaseNow();
             return;
           }
