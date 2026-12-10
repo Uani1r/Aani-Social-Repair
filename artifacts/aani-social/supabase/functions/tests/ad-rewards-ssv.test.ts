@@ -3,8 +3,10 @@
 // يثبت: SSV صحيح يمنح مرة واحدة، وتوقيع خاطئ أو حدث قديم/مستقبلي أو قيمة/
 // عنصر مخالف أو custom_data متلاعب به أو هوية غير مطابقة → رفض بلا أي منح؛
 // والتكرار لا يمنح ثانياً؛ وخطأ القاعدة يُرجع الخطأ المؤقت؛ وبلا إعدادات لا
-// منح. ويثبت كذلك: مفتاح الإيقاف الخادمي المغلق، ووحدتين مستقلتين للمنصتين
-// واختيارهما من ترويسة الطلب لا من الجسم، وربط المنصة في custom_data،
+// منح. ويثبت كذلك: مفتاح الإيقاف الخادمي المغلق، وثلاث منصات مستقلة
+// (android/ios/web) واختيار وحدتها من إعدادات الخادم، وتمييز المتصفح عن
+// التطبيق بإشارة منصة صريحة تُقارن بترويسة الطلب (Safari على iPhone ليس
+// تطبيق iOS)، وربط المنصة والوحدة والجلسة في custom_data الموقّع،
 // ووحدة الزمن milliseconds (ms) حصراً بلا تحويل ولا استنتاج من عدد الخانات،
 // وتحديث المفاتيح مرة واحدة عند key_id مجهول. لا شبكة: كل النداءات عبر fetch
 // وهمي.
@@ -12,15 +14,17 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   AD_REWARD_ITEM,
+  AD_REWARD_PLATFORM_HEADER,
   AD_REWARD_TEST_AD_UNIT_ANDROID,
   AD_REWARD_TEST_AD_UNIT_IOS,
+  AD_REWARD_TEST_AD_UNIT_WEB,
   evaluateAdRewardCallback,
   parseAdRewardQuery,
   parseAdRewardTimestamp,
   readAdRewardConfiguration,
   readAdRewardServerEnabled,
   readAdRewardTimestampUnit,
-  detectAdRewardPlatform,
+  resolveAdRewardPlatform,
   signAdRewardCustomData,
   verifyAdRewardCustomData,
   verifyAdRewardSignature,
@@ -46,6 +50,7 @@ const USER_ID = "22222222-2222-4222-8222-222222222222";
 const OTHER_USER_ID = "33333333-3333-4333-8333-333333333333";
 const ANDROID_UNIT = AD_REWARD_TEST_AD_UNIT_ANDROID;
 const IOS_UNIT = AD_REWARD_TEST_AD_UNIT_IOS;
+const WEB_UNIT = AD_REWARD_TEST_AD_UNIT_WEB;
 const SECRET = "test-only-session-secret";
 const KEY_ID = "1234567890";
 const KEYS_URL = "https://keys.test/admob-verifier-keys.json";
@@ -96,6 +101,7 @@ function env(overrides: Record<string, string | undefined> = {}) {
     AD_REWARD_SERVER_ENABLED: "true",
     AD_REWARD_AD_UNIT_ID_ANDROID: ANDROID_UNIT,
     AD_REWARD_AD_UNIT_ID_IOS: IOS_UNIT,
+    AD_REWARD_AD_UNIT_ID_WEB: WEB_UNIT,
     AD_REWARD_ITEM: AD_REWARD_ITEM,
     AD_REWARD_SESSION_SECRET: SECRET,
     AD_REWARD_TIMESTAMP_UNIT: "ms",
@@ -108,6 +114,23 @@ function env(overrides: Record<string, string | undefined> = {}) {
 }
 
 const keysFetch = (async () => new Response(keysJson, { status: 200 })) as unknown as typeof fetch;
+
+/**
+ * fetch يجيب على `/auth/v1/user` بهوية صالحة، ويعدّ نداءات القاعدة (RPC) فقط.
+ * بهذا تُختبر أخطاء المنصة بعد التحقق الفعلي من الرمز.
+ */
+function sessionAuthFetch(rpc?: () => Response) {
+  const calls: string[] = [];
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("/auth/v1/user")) {
+      return new Response(JSON.stringify({ id: USER_ID }), { status: 200 });
+    }
+    calls.push(url);
+    return rpc ? rpc() : new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+  return { fetchImpl, calls };
+}
 
 type Recorder = { repository: AdRewardGrantRepository; calls: AdRewardGrantInput[] };
 
@@ -138,21 +161,27 @@ type UrlOverrides = {
   rewardItem?: string;
   transactionId?: string;
   timestamp?: string;
-  platform?: "android" | "ios";
+  platform?: "android" | "ios" | "web";
 };
 
 async function buildUrl(overrides: UrlOverrides = {}): Promise<string> {
   const now = Date.now();
   const platform = overrides.platform ?? "android";
+  // الوحدة تُحسب قبل التوقيع: الجلسة تُوقَّع بالوحدة التي سيقارنها SSV.
+  const unit = overrides.adUnit ??
+    (platform === "ios"
+      ? IOS_UNIT
+      : platform === "web"
+      ? WEB_UNIT
+      : ANDROID_UNIT);
   const customData = overrides.customData ?? await signAdRewardCustomData({
     sessionId: SESSION_ID,
     userId: USER_ID,
     platform,
+    adUnitId: unit,
     expiresAtMs: now + 5 * 60 * 1000,
     secret: SECRET,
   });
-  const unit = overrides.adUnit ??
-    (platform === "ios" ? IOS_UNIT : ANDROID_UNIT);
   const content = overrides.content ??
     [
       "ad_network=5450213213286189855",
@@ -241,7 +270,8 @@ Deno.test("مفتاح الإيقاف غائب: لا جلسة ولا منح", asy
   assertEquals(calls.length, 0);
 
   const session = createAdRewardSessionHandler({
-    fetchImpl: keysFetch,
+    // رمز صالح مُتحقَّق منه أولاً، ثم مفتاح الإيقاف المغلق ⇒ 503.
+    fetchImpl: sessionAuthFetch().fetchImpl,
     env: env({ AD_REWARD_SERVER_ENABLED: "false" }),
   });
   const sessionResponse = await session(new Request("https://example.test/ad-reward-session", {
@@ -271,11 +301,73 @@ Deno.test("مفتاح الإيقاف: true الحرفية فقط تُفعّل", 
 // 3) وحدات الإعلان المستقلة لكل منصة والاختيار من الترويسة
 // ---------------------------------------------------------------------------
 
-Deno.test("المنصة تُقرأ من User-Agent ولا تُشتق من الجسم", () => {
-  assertEquals(detectAdRewardPlatform(ANDROID_UA), "android");
-  assertEquals(detectAdRewardPlatform(IOS_UA), "ios");
-  assertEquals(detectAdRewardPlatform("Mozilla/5.0"), null);
-  assertEquals(detectAdRewardPlatform(null), null);
+Deno.test("المنصة: Safari على iPhone وChrome على Android كلاهما متصفح (web)", () => {
+  // ترويسة iPhone وحدها لا تعني تطبيق iOS، وترويسة Android لا تعني تطبيق
+  // Android: الإشارة الصريحة من العميل هي التي تفصل المتصفح من التطبيق.
+  assertEquals(
+    resolveAdRewardPlatform({ userAgent: IOS_UA, declared: "web" }),
+    { ok: true, platform: "web" },
+  );
+  assertEquals(
+    resolveAdRewardPlatform({ userAgent: ANDROID_UA, declared: "web" }),
+    { ok: true, platform: "web" },
+  );
+  assertEquals(
+    resolveAdRewardPlatform({
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+      declared: "web",
+    }),
+    { ok: true, platform: "web" },
+  );
+});
+
+Deno.test("المنصة: تطبيق Capacitor يُعلن ios أو android صريحاً", () => {
+  assertEquals(
+    resolveAdRewardPlatform({ userAgent: IOS_UA, declared: "ios" }),
+    { ok: true, platform: "ios" },
+  );
+  assertEquals(
+    resolveAdRewardPlatform({ userAgent: ANDROID_UA, declared: "android" }),
+    { ok: true, platform: "android" },
+  );
+});
+
+Deno.test("المنصة: ترويسة فارغة أو متعارضة أو إشارة غائبة/مزوّرة → رفض", () => {
+  // User-Agent فارغ أو غائب: لا منصة ولا جلسة.
+  assertEquals(
+    resolveAdRewardPlatform({ userAgent: null, declared: "web" }),
+    { ok: false, code: "platform_unresolved" },
+  );
+  assertEquals(
+    resolveAdRewardPlatform({ userAgent: "   ", declared: "ios" }),
+    { ok: false, code: "platform_unresolved" },
+  );
+  // ترويسة تحمل المنصتين معاً: غير محسومة.
+  assertEquals(
+    resolveAdRewardPlatform({
+      userAgent: `${IOS_UA} Android 15`,
+      declared: "web",
+    }),
+    { ok: false, code: "platform_conflict" },
+  );
+  // تزوير المنصة: ios بترويسة Android، وandroid بترويسة iPhone.
+  assertEquals(
+    resolveAdRewardPlatform({ userAgent: ANDROID_UA, declared: "ios" }),
+    { ok: false, code: "platform_conflict" },
+  );
+  assertEquals(
+    resolveAdRewardPlatform({ userAgent: IOS_UA, declared: "android" }),
+    { ok: false, code: "platform_conflict" },
+  );
+  // بلا إشارة أو بإشارة غير معروفة: لا جلسة.
+  assertEquals(
+    resolveAdRewardPlatform({ userAgent: IOS_UA, declared: null }),
+    { ok: false, code: "platform_invalid" },
+  );
+  assertEquals(
+    resolveAdRewardPlatform({ userAgent: IOS_UA, declared: "linux" }),
+    { ok: false, code: "platform_invalid" },
+  );
 });
 
 Deno.test("جلسة Android تحصل على وحدة Android في نداء RPC والتوقيع", async () => {
@@ -298,7 +390,11 @@ Deno.test("جلسة Android تحصل على وحدة Android في نداء RPC �
   const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
   const response = await handler(new Request("https://example.test/ad-reward-session", {
     method: "POST",
-    headers: { authorization: "Bearer user-token", "user-agent": ANDROID_UA },
+    headers: {
+      authorization: "Bearer user-token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    },
   }));
   assertEquals(response.status, 200);
   const body = await response.json();
@@ -314,6 +410,7 @@ Deno.test("جلسة Android تحصل على وحدة Android في نداء RPC �
   });
   assert(parsed);
   assertEquals(parsed?.platform, "android");
+  assertEquals(parsed?.adUnitId, ANDROID_UNIT);
 });
 
 Deno.test("جلسة iOS تحصل على وحدة iOS لا وحدة Android", async () => {
@@ -336,7 +433,11 @@ Deno.test("جلسة iOS تحصل على وحدة iOS لا وحدة Android", asy
   const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
   const response = await handler(new Request("https://example.test/ad-reward-session", {
     method: "POST",
-    headers: { authorization: "Bearer user-token", "user-agent": IOS_UA },
+    headers: {
+      authorization: "Bearer user-token",
+      "user-agent": IOS_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "ios",
+    },
   }));
   const body = await response.json();
   assertEquals(response.status, 200);
@@ -344,19 +445,125 @@ Deno.test("جلسة iOS تحصل على وحدة iOS لا وحدة Android", asy
   assertEquals(body.ad_unit_id, IOS_UNIT);
 });
 
-Deno.test("منصة غير محسومة: لا جلسة (503) بلا نداء قاعدة", async () => {
-  let called = false;
-  const fetchImpl = (async () => {
-    called = true;
-    return new Response("{}", { status: 200 });
-  }) as unknown as typeof fetch;
+Deno.test("متصفح بلا وحدة ويب: لا جلسة (503) بلا نداء قاعدة", async () => {
+  const { fetchImpl, calls } = sessionAuthFetch();
+  // وحدة الويب اختيارية في الإعدادات، وبلا وحدة لا جلسة ويب ولا مكافأة.
+  const handler = createAdRewardSessionHandler({
+    fetchImpl,
+    env: env({ AD_REWARD_AD_UNIT_ID_WEB: undefined }),
+  });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer user-token",
+      "user-agent": "Mozilla/5.0",
+      [AD_REWARD_PLATFORM_HEADER]: "web",
+    },
+  }));
+  assertEquals(response.status, 503);
+  // التحقق من الرمز حدث، ولا نداء قاعدة ولا جلسة بلا وحدة.
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("منصة غير محسومة (iOS وAndroid معاً): لا جلسة (503) بلا نداء قاعدة", async () => {
+  const { fetchImpl, calls } = sessionAuthFetch();
   const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
   const response = await handler(new Request("https://example.test/ad-reward-session", {
     method: "POST",
-    headers: { authorization: "Bearer user-token", "user-agent": "Mozilla/5.0" },
+    headers: {
+      authorization: "Bearer user-token",
+      "user-agent": `${IOS_UA} Android 15`,
+      [AD_REWARD_PLATFORM_HEADER]: "ios",
+    },
   }));
   assertEquals(response.status, 503);
-  assertEquals(called, false);
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("بلا إشارة منصة أو بتزوير منصة: لا جلسة (503) بلا نداء قاعدة", async () => {
+  const cases: Array<{ ua: string; declared?: string }> = [
+    // عميل قديم بلا ترويسة المنصة: لا تُحسم منصة Safari/التطبيق.
+    { ua: IOS_UA },
+    { ua: ANDROID_UA },
+    // تزوير: تطبيق iOS يُعلن android، وتطبيق Android يُعلن ios، ومتصفح يُعلن ios.
+    { ua: IOS_UA, declared: "android" },
+    { ua: ANDROID_UA, declared: "ios" },
+    { ua: "Mozilla/5.0 (Windows NT 10.0)", declared: "ios" },
+    // إشارة غير معروفة أو فارغة أو مكررة (الترويسة المكررة تُدمج بـ", ").
+    { ua: IOS_UA, declared: "unknown" },
+    { ua: ANDROID_UA, declared: "" },
+    { ua: IOS_UA, declared: "ios, ios" },
+    { ua: ANDROID_UA, declared: "web, android" },
+  ];
+
+  for (const item of cases) {
+    const { fetchImpl, calls } = sessionAuthFetch();
+    const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
+    const headers: Record<string, string> = {
+      authorization: "Bearer user-token",
+      "user-agent": item.ua,
+    };
+    if (item.declared !== undefined) {
+      headers[AD_REWARD_PLATFORM_HEADER] = item.declared;
+    }
+    const response = await handler(new Request("https://example.test/ad-reward-session", {
+      method: "POST",
+      headers,
+    }));
+    assertEquals(response.status, 503, JSON.stringify(item));
+    const body = await response.json();
+    assertEquals(body.ok, false, JSON.stringify(item));
+    assert(
+      body.code === "platform_invalid" || body.code === "platform_conflict",
+      JSON.stringify(item),
+    );
+    // لا نداء قاعدة ولا جلسة بلا منصة موثوقة.
+    assertEquals(calls.length, 0, JSON.stringify(item));
+  }
+});
+
+Deno.test("جلسة ويب: وحدة الويب تمرَّر للخادم وتُوقَّع بمنصة web", async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const fetchImpl = (async (input: string, init?: RequestInit) => {
+    if (String(input).endsWith("/auth/v1/user")) {
+      return new Response(JSON.stringify({ id: USER_ID }), { status: 200 });
+    }
+    bodies.push(JSON.parse(String(init?.body ?? "{}")));
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        session_id: SESSION_ID,
+        expires_at: new Date(Date.now() + 600000).toISOString(),
+      }),
+      { status: 200 },
+    );
+  }) as unknown as typeof fetch;
+
+  const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer user-token",
+      "user-agent": "Mozilla/5.0",
+      [AD_REWARD_PLATFORM_HEADER]: "web",
+    },
+  }));
+  assertEquals(response.status, 200);
+  const body = await response.json();
+  assertEquals(body.platform, "web");
+  assertEquals(body.ad_unit_id, WEB_UNIT);
+  assertEquals(bodies[0].p_platform, "web");
+  assertEquals(bodies[0].p_ad_unit_id, WEB_UNIT);
+
+  // التوقيع يحمل منصة web ووحدة الويب، وSSV يتحقق منهما لا من جسم العميل.
+  const parsed = await verifyAdRewardCustomData({
+    customData: body.custom_data,
+    secret: SECRET,
+    now: Date.now(),
+  });
+  assert(parsed);
+  assertEquals(parsed?.platform, "web");
+  assertEquals(parsed?.adUnitId, WEB_UNIT);
 });
 
 Deno.test("وحدة منصة أخرى: رفض بلا منح", async () => {
@@ -377,6 +584,58 @@ Deno.test("بلا إعداد وحدة لمنصة: fail-closed (503) بلا من�
   });
   const response = await handler(new Request(await buildUrl()));
   assertEquals(response.status, 503);
+  assertEquals((await response.json()).code, "configuration_missing");
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("SSV لجلسة ويب: منح واحد بـ5 عملات لوحدة الويب", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const response = await handler(new Request(await buildUrl({ platform: "web" })));
+  assertEquals(response.status, 200);
+  const body = await response.json();
+  assertEquals(body.ok, true);
+  assertEquals(body.granted, true);
+  assertEquals(calls.length, 1);
+  assertEquals(calls[0].userId, USER_ID);
+  assertEquals(calls[0].adUnitId, WEB_UNIT);
+  assertEquals(calls[0].rewardAmount, 5);
+  assertEquals(calls[0].rewardItem, AD_REWARD_ITEM);
+});
+
+Deno.test("SSV لجلسة ويب بوحدة تطبيق: رفض بلا منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const response = await handler(
+    new Request(await buildUrl({ platform: "web", adUnit: ANDROID_UNIT })),
+  );
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).code, "ad_unit_unapproved");
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("SSV بجلسة وُقّعت لوحدة غير وحدة الخادم: رفض بلا منح", async () => {
+  const { repository, calls } = recorder();
+  // الوحدة في توقيع الجلسة (والإشعار) وحدة اختبارية، والمضبوطة في الخادم
+  // مختلفة: الوحدة الموقّعة لا تُقبل إلا إن طابقت إعدادات الخادم.
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions({ AD_REWARD_AD_UNIT_ID_WEB: "ca-test-web-configured" }),
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl({ platform: "web" })));
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).code, "ad_unit_unapproved");
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("SSV لجلسة ويب بلا وحدة ويب مضبوطة: رفض بلا منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions({ AD_REWARD_AD_UNIT_ID_WEB: undefined }),
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl({ platform: "web" })));
+  assertEquals(response.status, 200);
   assertEquals((await response.json()).code, "configuration_missing");
   assertEquals(calls.length, 0);
 });
@@ -972,6 +1231,114 @@ Deno.test("جلسة بلا رمز مستخدم: 401 بلا نداء قاعدة",
   assertEquals(called, false);
 });
 
+Deno.test("جلسة بلا رمز مستخدم: 401 بلا منصة ولا وحدة في الرد", async () => {
+  const fetchImpl = keysFetch;
+  const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: {
+      // منصة صحيحة وترويسة صحيحة: الرد يبقى 401 بلا أي كشف.
+      "user-agent": IOS_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "web",
+    },
+  }));
+  assertEquals(response.status, 401);
+  const body = await response.json();
+  assertEquals(body.ok, false);
+  // لا منصة ولا وحدة إعلان ولا توقيع جلسة في رد غير المسجّل.
+  assertEquals("platform" in body, false);
+  assertEquals("ad_unit_id" in body, false);
+  assertEquals("custom_data" in body, false);
+  assertEquals("session_id" in body, false);
+});
+
+Deno.test("رمز غير صالح مع ترويسة منصة غير صالحة: 401 بلا كشف المنصة", async () => {
+  let authCalls = 0;
+  const fetchImpl = (async (input: string | URL | Request) => {
+    if (String(input).endsWith("/auth/v1/user")) {
+      authCalls += 1;
+      return new Response("{}", { status: 401 });
+    }
+    throw new Error("لا نداء قاعدة بعد رمز غير صالح");
+  }) as unknown as typeof fetch;
+
+  const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: {
+      // الرمز غير صالح وترويسة المنصة غير صالحة معاً: الصلاحية أولاً.
+      authorization: "Bearer expired-token",
+      "user-agent": IOS_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "linux",
+    },
+  }));
+  assertEquals(response.status, 401);
+  const body = await response.json();
+  assertEquals(body.error, AD_REWARD_SESSION_UNAUTHORIZED);
+  // لا رمز منصة ولا وحدة ولا جلسة في رد الرمز غير الصالح.
+  assertEquals("code" in body, false, "ظهر رمز منصة في رد 401");
+  assertEquals("platform" in body, false);
+  assertEquals("ad_unit_id" in body, false);
+  assertEquals(authCalls, 1, "لم يُتحقق من الرمز مرة واحدة");
+});
+
+Deno.test("رمز مفقود مع خادم معطل: 401 قبل فحص المفتاح الخادمي", async () => {
+  let called = false;
+  const handler = createAdRewardSessionHandler({
+    fetchImpl: (async () => {
+      called = true;
+      return new Response("{}");
+    }) as unknown as typeof fetch,
+    env: env({ AD_REWARD_SERVER_ENABLED: "false" }),
+  });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: { "user-agent": IOS_UA },
+  }));
+  assertEquals(response.status, 401);
+  assertEquals(called, false, "نُودي الخادم قبل إثبات الهوية");
+});
+
+Deno.test("رمز غير صالح مع إعدادات ناقصة: 401 بلا كشف الإعدادات", async () => {
+  let called = false;
+  const handler = createAdRewardSessionHandler({
+    fetchImpl: (async () => {
+      called = true;
+      return new Response("{}", { status: 401 });
+    }) as unknown as typeof fetch,
+    env: env({ SUPABASE_URL: undefined }),
+  });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer expired-token",
+      "user-agent": IOS_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "ios",
+    },
+  }));
+  assertEquals(response.status, 401);
+  assertEquals(called, false, "نُودي عنوان غير موجود");
+  const body = await response.json();
+  assertEquals(body.error, AD_REWARD_SESSION_UNAUTHORIZED);
+});
+
+Deno.test("رمز صالح مع منصة غير صالحة: 503 بعد إثبات الهوية", async () => {
+  const { fetchImpl, calls } = sessionAuthFetch();
+  const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer valid-token",
+      "user-agent": IOS_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "linux",
+    },
+  }));
+  assertEquals(response.status, 503);
+  const body = await response.json();
+  assertEquals(body.code, "platform_invalid");
+  assertEquals(calls.length, 0, "أُنشئت جلسة بمنصة غير صالحة");
+});
+
 Deno.test("استدعاء العميل وحده لا يمنح: بلا custom_data لا قرار", async () => {
   const configuration = readAdRewardConfiguration(env());
   assert(configuration);
@@ -1203,31 +1570,34 @@ Deno.test("المستمع يستدعي المعالج الصحيح: نفس ال�
   assertEquals(notPost.status, 405);
 });
 
-Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا صلاحيات مغيّرة", async () => {
-  // بلا إعدادات خادمية → 503.
+Deno.test("أخطاء الجلسة: 405 و401 و503 و403 بلا جلسة ولا صلاحيات مغيّرة", async () => {
+  // إعدادات اتصال ناقصة مع رمز موجود: لا يمكن التحقق ⇒ 401 (لا كشف إعدادات).
   const missing = createAdRewardSessionServeHandler({
     fetchImpl: keysFetch,
     env: env({ SUPABASE_URL: undefined }),
   });
   const missingResponse = await missing(
-    sessionRequest({ authorization: "Bearer token", "user-agent": ANDROID_UA }),
+    sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    }),
   );
-  assertEquals(missingResponse.status, 503);
+  assertEquals(missingResponse.status, 401);
 
-  // المفتاح الخادمي معطّل → 503 بلا أي نداء.
-  let called = false;
+  // المفتاح الخادمي معطّل مع رمز صالح مُتحقَّق منه → 503 بلا أي نداء قاعدة.
   const off = createAdRewardSessionServeHandler({
-    fetchImpl: (async () => {
-      called = true;
-      return new Response("{}");
-    }) as unknown as typeof fetch,
+    fetchImpl: sessionAuthFetch().fetchImpl,
     env: env({ AD_REWARD_SERVER_ENABLED: "false" }),
   });
   const offResponse = await off(
-    sessionRequest({ authorization: "Bearer token", "user-agent": ANDROID_UA }),
+    sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    }),
   );
   assertEquals(offResponse.status, 503);
-  assertEquals(called, false);
 
   // رمز غير صالح → 401.
   const unauthorizedFetch =
@@ -1237,7 +1607,11 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
     env: env(),
   });
   const unauthorizedResponse = await unauthorized(
-    sessionRequest({ authorization: "Bearer token", "user-agent": ANDROID_UA }),
+    sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    }),
   );
   assertEquals(unauthorizedResponse.status, 401);
 
@@ -1253,7 +1627,11 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
     env: env(),
   });
   const forbiddenResponse = await forbidden(
-    sessionRequest({ authorization: "Bearer token", "user-agent": ANDROID_UA }),
+    sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    }),
   );
   assertEquals(forbiddenResponse.status, 403);
 
@@ -1270,7 +1648,11 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
   });
   assertEquals(
     (await temporary(
-      sessionRequest({ authorization: "Bearer token", "user-agent": ANDROID_UA }),
+      sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    }),
     )).status,
     503,
   );
@@ -1287,11 +1669,16 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
   });
   assertEquals(
     (await emptySession(
-      sessionRequest({ authorization: "Bearer token", "user-agent": ANDROID_UA }),
+      sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    }),
     )).status,
     503,
   );
 
+  // فشل شبكة عند التحقق من الرمز: لا إثبات هوية ⇒ 401 (لا جلسة ولا كشف).
   const throwingFetch = (async () => {
     throw new Error("network_down");
   }) as unknown as typeof fetch;
@@ -1301,7 +1688,33 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
   });
   assertEquals(
     (await throwing(
-      sessionRequest({ authorization: "Bearer token", "user-agent": ANDROID_UA }),
+      sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    }),
+    )).status,
+    401,
+  );
+
+  // فشل شبكة عند إنشاء الجلسة (بعد تحقق الرمز): 503.
+  const rpcThrowingFetch = (async (input: string | URL | Request) => {
+    if (String(input).endsWith("/auth/v1/user")) {
+      return new Response(JSON.stringify({ id: USER_ID }), { status: 200 });
+    }
+    throw new Error("network_down");
+  }) as unknown as typeof fetch;
+  const rpcThrowing = createAdRewardSessionServeHandler({
+    fetchImpl: rpcThrowingFetch,
+    env: env(),
+  });
+  assertEquals(
+    (await rpcThrowing(
+      sessionRequest({
+        authorization: "Bearer token",
+        "user-agent": ANDROID_UA,
+        [AD_REWARD_PLATFORM_HEADER]: "android",
+      }),
     )).status,
     503,
   );
@@ -1325,7 +1738,11 @@ Deno.test("نجاح الجلسة كما هو: نفس الحقول، 5 عملات
   }) as unknown as typeof fetch;
   const handler = createAdRewardSessionServeHandler({ fetchImpl, env: env() });
   const response = await handler(
-    sessionRequest({ authorization: "Bearer token", "user-agent": IOS_UA }),
+    sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": IOS_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "ios",
+    }),
   );
   const body = await response.json();
   assertEquals(response.status, 200);

@@ -393,8 +393,8 @@ export const ROLE_PERMISSION_GROUPS: ReadonlyArray<ConsolePermissionGroup> = Obj
   {
     id: 'diagnostics',
     label: 'فحص النظام والإشعارات',
-    description: 'مراقبة الإشعارات وتشخيص النظام.',
-    permissions: ['admin.system.diagnostics'],
+    description: 'مراقبة الإشعارات وتشخيص النظام، وتشغيل الإعلانات العادية وحدود إدارتها.',
+    permissions: ['admin.system.diagnostics', 'admin.ads.manage'],
   },
 ] as ReadonlyArray<ConsolePermissionGroup>);
 

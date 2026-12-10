@@ -18,18 +18,20 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 
 import {
   AD_REWARD_AMOUNT,
-  canRequestAdsAfterConsent,
+  AD_REWARD_SESSION_FUNCTION,
+  adRewardPlatformHeaders,
+  createSharedInitializer,
   interpretAdRewardClaim,
   isPrivacyOptionsRequired,
   parseAdRewardSession,
-  shouldRequestTracking,
-  shouldShowConsentForm,
+  runAdConsentFlow,
   waitForConfirmedReward,
   type AdRewardOutcome,
 } from '@/lib/adRewardRules';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 
-export const AD_REWARD_SESSION_FUNCTION = 'ad-reward-session';
+/** اسم الدالة ثابت واحد في `adRewardRules` ويُعاد تصديره هنا للتوافق. */
+export { AD_REWARD_SESSION_FUNCTION };
 
 /** مفتاح العميل: يبقى معطلاً ما لم يُفعَّل صراحةً في بيئة البناء. */
 export const AD_REWARDS_ENABLED =
@@ -91,25 +93,15 @@ function readTrackingStatus(value: TrackingAuthorizationStatus | undefined): str
 }
 
 /**
- * ATT على iOS: يُطلب مرة واحدة فقط عندما تكون الحالة `notDetermined`.
- * نتيجة الرفض لا توقف الإعلان غير المخصص ولا تفشل المسار.
- */
-async function requestTrackingIfNeeded(): Promise<void> {
-  if (Capacitor.getPlatform() !== 'ios') return;
-  try {
-    const current = await AdMob.trackingAuthorizationStatus();
-    if (!shouldRequestTracking(readTrackingStatus(current))) return;
-    await AdMob.requestTrackingAuthorization();
-  } catch {
-    // تعذّر ATT لا يمنع المتابعة: الموافقة المطلوبة هي UMP.
-  }
-}
-
-/**
- * التهيئة والموافقة: تُنفَّذ مرة واحدة لكل تشغيل (وعد مشترك)، وبلا أي
- * طلب إعلان قبل انتهائها. تعيد `canRequestAds` من UMP وحده.
+ * التهيئة والموافقة: يُنفَّذ الترتيب في `runAdConsentFlow` (نقي ومُختبر):
+ * معلومات الموافقة → النموذج عند توفره → `canRequestAds` → التهيئة مرة واحدة
+ * → ATT على iOS وحده وبحالة notDetermined. الوعد مشترك لكل تشغيل، والتهيئة
+ * مشتركة كذلك فلا تهيئة متزامنة أو متكررة.
  */
 let consentFlow: Promise<boolean> | null = null;
+
+/** تهيئة AdMob مرة واحدة مشتركة (وثائق 8.5.1: بعد canRequestAds). */
+const initializeAdMob = createSharedInitializer(() => AdMob.initialize());
 
 export function ensureAdConsent(): Promise<boolean> {
   if (!consentFlow) {
@@ -120,22 +112,18 @@ export function ensureAdConsent(): Promise<boolean> {
 
 async function runConsentFlow(): Promise<boolean> {
   if (!isAdMobBridgeAvailable()) return false;
-  try {
-    // 1) تهيئة SDK أولاً، ثم ATT، ثم معلومات الموافقة.
-    await AdMob.initialize();
-    await requestTrackingIfNeeded();
-
-    let info = await AdMob.requestConsentInfo();
-    // 2) نموذج الموافقة عند توفره (لا يُعرض مرتين: الوعد المشترك).
-    if (shouldShowConsentForm(info)) {
-      await AdMob.showConsentForm();
-      info = await AdMob.getConsentInfo();
-    }
-    // 3) لا طلب إعلان إلا بعد `canRequestAds` صريحة.
-    return canRequestAdsAfterConsent(info);
-  } catch {
-    return false;
-  }
+  const result = await runAdConsentFlow({
+    platform: Capacitor.getPlatform(),
+    initialize: initializeAdMob,
+    requestConsentInfo: () => AdMob.requestConsentInfo(),
+    showConsentForm: () => AdMob.showConsentForm(),
+    getConsentInfo: () => AdMob.getConsentInfo(),
+    trackingStatus: async () => readTrackingStatus(
+      await AdMob.trackingAuthorizationStatus(),
+    ),
+    requestTracking: () => AdMob.requestTrackingAuthorization(),
+  });
+  return result.canRequestAds;
 }
 
 /**
@@ -167,10 +155,14 @@ export async function isAdPrivacyOptionsRequired(): Promise<boolean> {
 
 async function requestSession(): Promise<ReturnType<typeof parseAdRewardSession>> {
   if (!supabaseConfigured) return null;
+  // المنصة صريحة من التطبيق الأصلي: لا يُختار من User-Agent وحده (Safari عليه
+  // يبدو كتطبيق iOS). الوحدة والقيمة والهوية تبقى من الخادم وحده.
+  const headers = adRewardPlatformHeaders(Capacitor.getPlatform());
+  if (!headers) return null;
   try {
     const { data, error } = await supabase.functions.invoke(
       AD_REWARD_SESSION_FUNCTION,
-      { body: {} },
+      { body: {}, headers },
     );
     if (error) return null;
     return parseAdRewardSession(data);

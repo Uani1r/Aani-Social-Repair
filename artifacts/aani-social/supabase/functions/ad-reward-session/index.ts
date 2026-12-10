@@ -13,10 +13,11 @@
 //   `ad-reward-ssv` بعد تحقق SSV فقط.
 
 import {
-  detectAdRewardPlatform,
+  AD_REWARD_PLATFORM_HEADER,
   readAdRewardAdUnitForPlatform,
   readAdRewardConfiguration,
   readAdRewardServerEnabled,
+  resolveAdRewardPlatform,
   signAdRewardCustomData,
 } from "../_shared/adRewards.ts";
 
@@ -61,49 +62,75 @@ export function createAdRewardSessionHandler(
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 405);
     }
 
-    // المفتاح الخادمي أولاً: تعطيله يعني لا جلسات جديدة مهما كان العميل.
-    if (!readAdRewardServerEnabled(deps.env)) {
-      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
-    }
-
-    const supabaseUrl = deps.env("SUPABASE_URL")?.replace(/\/+$/, "");
-    const anonKey = deps.env("SUPABASE_ANON_KEY");
-    const configuration = readAdRewardConfiguration(deps.env);
-    if (!supabaseUrl || !anonKey || !configuration) {
-      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
-    }
-
-    // المنصة من الطلب نفسه: غير محسومة → لا جلسة (بدل وحدة منصة أخرى).
-    const platform = detectAdRewardPlatform(request.headers.get("user-agent"));
-    if (!platform) {
-      return jsonResponse(
-        { ok: false, error: AD_REWARD_SESSION_PLATFORM_UNRESOLVED },
-        503,
-      );
-    }
-    const adUnitId = readAdRewardAdUnitForPlatform(configuration, platform);
-
+    // الهوية أولاً: يُتحقق من صلاحية الرمز فعلياً قبل مفتاح التشغيل وأي خطأ
+    // منصة. الرمز الغائب أو غير الصالح أو الذي يتعذّر التحقق منه = 401 دائماً
+    // (لا كشف لحالة الخادم ولا للمنصة ولا للوحدة).
     const accessToken = requireBearerToken(request.headers.get("authorization"));
     if (!accessToken) {
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAUTHORIZED }, 401);
     }
 
+    // إعدادات الاتصال بالخادم: بلاها لا يمكن التحقق من الرمز، فالرد 401
+    // (لا كشف لإعدادات الخادم ولا جلسة بلا هوية مثبتة).
+    const supabaseUrl = deps.env("SUPABASE_URL")?.replace(/\/+$/, "");
+    const anonKey = deps.env("SUPABASE_ANON_KEY");
+    if (!supabaseUrl || !anonKey) {
+      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAUTHORIZED }, 401);
+    }
+
+    // التحقق الفعلي من الرمز: الهوية من الرمز نفسه لا من الجسم.
+    let userId = "";
     try {
-      // الهوية من الرمز نفسه: لا تُقبل من الجسم.
       const userResponse = await deps.fetchImpl(`${supabaseUrl}/auth/v1/user`, {
         headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}` },
       });
-      if (!userResponse.ok) {
-        return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAUTHORIZED }, 401);
+      if (userResponse.ok) {
+        const sessionUser = await userResponse.json() as { id?: unknown };
+        userId = typeof sessionUser?.id === "string" ? sessionUser.id : "";
       }
-      const sessionUser = await userResponse.json() as { id?: unknown };
-      const userId = typeof sessionUser?.id === "string" ? sessionUser.id : "";
-      if (!userId) {
-        return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAUTHORIZED }, 401);
-      }
+    } catch {
+      userId = "";
+    }
+    if (!userId) {
+      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAUTHORIZED }, 401);
+    }
 
+    // بعد نجاح المصادقة فقط: مفتاح تشغيل الخادم، ثم إعدادات المكافأة.
+    if (!readAdRewardServerEnabled(deps.env)) {
+      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
+    }
+    const configuration = readAdRewardConfiguration(deps.env);
+    if (!configuration) {
+      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
+    }
+
+    // المنصة: إشارة صريحة من العميل (ios/android/web من Capacitor) تُقارن
+    // بترويسة الطلب؛ التعارض أو الغياب أو الترويسة الفارغة → لا جلسة (بدل
+    // وحدة منصة أخرى). لا يختار العميل الوحدة ولا القيمة ولا الهوية.
+    const resolved = resolveAdRewardPlatform({
+      userAgent: request.headers.get("user-agent"),
+      declared: request.headers.get(AD_REWARD_PLATFORM_HEADER),
+    });
+    if (!resolved.ok) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: AD_REWARD_SESSION_PLATFORM_UNRESOLVED,
+          code: resolved.code,
+        },
+        503,
+      );
+    }
+    const platform = resolved.platform;
+    const adUnitId = readAdRewardAdUnitForPlatform(configuration, platform);
+    // منصة بلا وحدة إعلان (مكافأة ويب قبل ضبط وحدة GAM) → لا جلسة ولا نداء.
+    if (!adUnitId) {
+      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
+    }
+
+    try {
       // الجلسة تُنشأ بصلاحية المستخدم نفسه (RLS وauth.uid في الدالة).
-      const createResponse = await deps.fetchImpl(
+      const createOnce = () => deps.fetchImpl(
         `${supabaseUrl}/rest/v1/rpc/aani_ad_reward_create_session`,
         {
           method: "POST",
@@ -120,6 +147,39 @@ export function createAdRewardSessionHandler(
           }),
         },
       );
+
+      /**
+       * تعارض «جلسة مفتوحة واحدة لكل مستخدم»: الدالة تقرأ ثم تُدخل، والقراءة
+       * والإدراج ليسا ذريين، فطلبان متزامنان للمستخدم نفسه قد يصطدمان على
+       * فهرس `aani_ad_reward_sessions_open_uidx` (23505). المحاولة الثانية
+       * تجد الجلسة التي أنشأها الفائز وتعيدها (`duplicate: true`)، فلا تُنشأ
+       * جلسة ثانية ولا يُتجاوَز قيد الجلسة المفتوحة. الرمز يُفحص في جسم
+       * الردّ فقط، ولا يُعاد أي تفصيل من قاعدة البيانات إلى العميل.
+       */
+      const isOpenSessionConflict = async (response: Response): Promise<boolean> => {
+        if (response.status === 409) return true;
+        if (response.status !== 500) return false;
+        let detail = "";
+        try {
+          detail = await response.clone().text();
+        } catch {
+          return false;
+        }
+        return detail.includes("23505") || detail.includes("duplicate key");
+      };
+
+      let createResponse = await createOnce();
+      if (await isOpenSessionConflict(createResponse)) {
+        // محاولة واحدة فقط: الفائز أنشأ الجلسة، وهذه تجدها.
+        createResponse = await createOnce();
+        if (await isOpenSessionConflict(createResponse)) {
+          // تعارض مستمر: استجابة قابلة لإعادة المحاولة بلا كشف داخلي.
+          return jsonResponse(
+            { ok: false, error: AD_REWARD_SESSION_UNAVAILABLE, code: "session_conflict" },
+            409,
+          );
+        }
+      }
       if (!createResponse.ok) {
         // 403 من الدالة = حساب موقوف أو ممنوع: لا جلسة ولا منح.
         const forbidden = createResponse.status === 403 || createResponse.status === 401;
@@ -149,6 +209,7 @@ export function createAdRewardSessionHandler(
         sessionId,
         userId,
         platform,
+        adUnitId,
         expiresAtMs: Number.isFinite(expiresAtMs) ? expiresAtMs : now + 10 * 60 * 1000,
         secret: configuration.sessionSecret,
       });

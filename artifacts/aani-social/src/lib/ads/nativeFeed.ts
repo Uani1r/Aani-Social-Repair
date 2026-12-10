@@ -1,0 +1,813 @@
+/**
+ * إعلان Native داخل تدفق Feed على Android/iOS عبر `NativeAdFeed` في
+ * `@capacitor-community/admob@8.5.1` (موثَّق رسمياً في docs/native-ads.md).
+ *
+ * - الإضافة ترسم أصول الإعلان داخل SDK جوجل (NativeAdView) فوق WebView،
+ *   والتكامل عنصر عادي يُمرَّر إلى `attach(slotKey, element)`.
+ * - قالب Medium يدعم الفيديو (Small لا يدعمه ويفشل تحميله) — نستخدم Medium.
+ * - هذا الإصدار يدعم تدفق التمرير فقط ولا يدعم virtual scroll: لذلك
+ *   Feed وحده، وReels (pager بملء الشاشة) يبقى `unsupported`.
+ * - مدير واحد لكل شاشة Feed (الإضافة تسمح بمديرين): كل بطاقة تُرفق عنصرها
+ *   بمفتاح شريحة ثابت وفريد، ولا يُنشأ مدير لكل بطاقة.
+ * - إعلانات الإضافة تمضي فوق كل نوافذ التطبيق، فلا بد من pause عند فتح
+ *   نافذة/قائمة تغطي الإعلان وresume عند إغلاقها (يُدار ذلك هنا).
+ * - الظهور لا يُؤكَّد عند الإنشاء ولا عند الإرفاق: `nativeAdImpression`
+ *   (NativeAdPluginEvents.AdImpression في 8.5.1) هو حدث الظهور الموثّق
+ *   الوحيد، و`nativeAdPaid` حدث إيراد لا ظهور، و`nativeAdFailedToLoad`
+ *   فشل تحميل يُخفي البطاقة ويحرّر حجزها.
+ */
+
+import { AD_RESERVATION_TTL_MS } from './types';
+
+/**
+ * حجز الظهور وربطه بدورة حياة Native Feed: حجز قبل الإنشاء، وتأكيد واحد عند
+ * حدث الظهور الموثّق، وتحرير عند الفشل أو الإزالة بلا ظهور.
+ */
+export type NativeFeedReservation =
+  | { allowed: true; impressionId: string }
+  | { allowed: false; reason: string };
+
+export interface NativeFeedImpressionDeps {
+  reserve: () => Promise<NativeFeedReservation>;
+  confirm: (impressionId: string) => Promise<boolean>;
+  cancel: (impressionId: string) => Promise<boolean>;
+  /** ساعة قابلة للحقن (اختبار انتهاء الصلاحية). */
+  now?: () => number;
+}
+
+/** مهلة الحجز في الخادم: دقيقتان في `aani_ads_reserve_impression`. */
+
+export interface NativeFeedImpressionTracker {
+  /** يحجز مكاناً في السقف اليومي؛ لا إعلان إن رُفض الحجز. */
+  start(): Promise<NativeFeedReservation>;
+  /** يؤكد الظهور مرة واحدة بعد `nativeAdImpression` فقط. */
+  impression(): Promise<void>;
+  /** يحرّر الحجز إن لم يقع ظهور (فشل/إزالة/إلغاء). */
+  cancel(): Promise<void>;
+  confirmed(): boolean;
+}
+
+/**
+ * متتبع ظهور Native Feed — نقي بلا SDK ولا شبكة (يُختبر بدوال محقونة).
+ *
+ * - لا تأكيد بلا حدث ظهور، ولا تأكيد مرتين لنفس الحجز، ولا تحرير بعد تأكيد.
+ * - تكرار حدث الظهور لا يزيد التأكيد، وفشل التأكيد لا يتحول إلى ظهور موثّق.
+ * - التحرير مرة واحدة فقط، وبعد التأكيد لا معنى له فلا يُرسل.
+ * - إزالة البطاقة أثناء الحجز: يُحرَّر الحجز بعد وصوله، فلا يبقى حجز معلّقاً
+ *   حتى انتهاء مدته، ولا تأكيد بعد ذلك.
+ */
+export function createNativeFeedImpressionTracker(
+  deps: NativeFeedImpressionDeps,
+): NativeFeedImpressionTracker {
+  let reservation: NativeFeedReservation | null = null;
+  let starting: Promise<NativeFeedReservation> | null = null;
+  let confirmedFlag = false;
+  let confirmAttempted = false;
+  /** تأكيد ظهر جارٍ: نتيجته هي المرجع، فلا يُرسل تحرير متعارض معه. */
+  let confirmPending = false;
+  let cancelAttempted = false;
+  let cancelRequested = false;
+  let reservedAt = 0;
+  const now = deps.now ?? Date.now;
+
+  /** هل انتهت صلاحية الحجز (مهلة الخادم)؟ بعدها لا تأكيد. */
+  const expired = (): boolean => (
+    reservedAt > 0 && now() - reservedAt >= AD_RESERVATION_TTL_MS
+  );
+
+  /** يحرّر الحجز مرة واحدة إن وُجد ولم يُثبَّت (بعد التأكيد لا يُرسل). */
+  async function release(): Promise<void> {
+    if (!reservation || !reservation.allowed) return;
+    // تأكيد ظهور جارٍ على الخادم: لا يُرسل تحرير الآن، لأن إرسال تحرير
+    // وهمي متزامن قد يلغي حجزاً سيُثبَّت، أو يحتسب الظهور مرتين. نتيجة
+    // التأكيد هي المرجع، وهو يحرّر بنفسه إن فشل.
+    if (confirmPending) return;
+    if (confirmedFlag || cancelAttempted) return;
+    cancelAttempted = true;
+    try {
+      await deps.cancel(reservation.impressionId);
+    } catch {
+      // فشل التحرير يترك الحجز ينتهي بمدته (دقيقتان) ولا يُحتسب ظهوراً.
+    }
+  }
+
+  return {
+    start() {
+      if (reservation) return Promise.resolve(reservation);
+      if (starting) return starting;
+      starting = deps.reserve()
+        .catch((): NativeFeedReservation => ({ allowed: false, reason: 'error' }))
+        .then(async (result) => {
+          reservation = result;
+          if (result.allowed) reservedAt = now();
+          // أُزيلت البطاقة أثناء الحجز: يُحرَّر ما وصل الآن، ولا إعلان.
+          if (cancelRequested) await release();
+          return result;
+        });
+      return starting;
+    },
+    async impression() {
+      if (!reservation || !reservation.allowed) return;
+      // بعد تحرير الحجز (فشل/إزالة) أو طلبه لا ظهور: الصف لم يبق ليُثبَّت.
+      if (confirmedFlag || confirmAttempted || cancelAttempted || cancelRequested) {
+        return;
+      }
+      // انتهت صلاحية الحجز: لا يُثبَّت ظهور بعدها، ويُحرَّر الحجز.
+      if (expired()) {
+        await release();
+        return;
+      }
+      confirmAttempted = true;
+      confirmPending = true;
+      let confirmed = false;
+      try {
+        confirmed = await deps.confirm(reservation.impressionId);
+      } catch {
+        // فشل التأكيد لا يُعلن ظهوراً: يُحرَّر الحجز بعده مرة واحدة.
+        confirmed = false;
+      } finally {
+        // انتهى طلب التأكيد: يُسمح بالتحرير بعده فقط، ونتيجته هي المرجع.
+        confirmPending = false;
+      }
+      if (confirmed) {
+        confirmedFlag = true;
+        return;
+      }
+      // رفض الخادم (حجز منتهٍ/غير مملوك/شبكة) أو فشل: تحرير واحد لا انتظار.
+      await release();
+    },
+    async cancel() {
+      // يُسجَّل الطلب أولاً: إزالة البطاقة أثناء الحجز تُحرَّر عند وصوله.
+      cancelRequested = true;
+      await release();
+    },
+    confirmed() {
+      return confirmedFlag;
+    },
+  };
+}
+
+export interface NativeFeedPaidEvent {
+  valueMicros?: number;
+  currencyCode?: string;
+}
+
+/**
+ * حدث ظهور Native موثّق (NativeAdPluginEvents.AdImpression = ‏'nativeAdImpression'
+ * في 8.5.1): يحمل feedId وslotKey معرّف الشريحة المنطقي.
+ */
+export interface NativeFeedImpressionEvent {
+  feedId?: unknown;
+  slotKey?: unknown;
+}
+
+export interface NativeFeedHandle {
+  remove(): Promise<void>;
+}
+
+export interface NativeFeedSessionHandle {
+  attach?(slotKey: string, element: unknown): Promise<void> | void;
+  detach?(element: unknown): Promise<void> | void;
+  addListener?(
+    event: string,
+    listener: (event: unknown) => void,
+  ): Promise<NativeFeedHandle>;
+  pause?(): Promise<void>;
+  resume?(): void;
+  destroy(): Promise<void>;
+}
+
+export interface NativeFeedApi {
+  /** `NativeAdFeed.create` من الإضافة (Medium template في القالب). */
+  create(options: {
+    feedId: string;
+    adId: string;
+    template: unknown;
+    style?: Record<string, unknown>;
+  }): Promise<NativeFeedSessionHandle>;
+  /** `NativeAdTemplate.Medium` (المقاس 320px ويدعم الفيديو). */
+  mediumTemplate: unknown;
+}
+
+export type NativeFeedReason = 'unsupported' | 'no_provider' | 'error';
+
+/** معالجات شريحة واحدة: تُنسب إليها الأحداث بعد التحقق من هويتها. */
+export interface NativeFeedSlotHandlers {
+  onImpression?: (event: NativeFeedImpressionEvent) => void;
+  onPaid?: (event: NativeFeedPaidEvent) => void;
+  /** فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر حجزها. */
+  onFailed?: () => void;
+}
+
+export interface NativeFeedManager {
+  readonly feedId: string;
+  /**
+   * يسجّل المستمعات الأساسية مرة واحدة. يعيد false إذا فشل تسجيل
+   * `nativeAdImpression` أو `nativeAdFailedToLoad`، فلا يُرفق إعلان ولا تظهر
+   * بطاقة، ويُعاد الإنشاء عند المحاولة التالية.
+   */
+  ready(): Promise<boolean>;
+  /**
+   * يرفق عنصر شريحة بمفتاح ثابت وفريد. يعيد false إذا تعذّرالرفق أو فشل
+   * تسجيل المستمعات (فلا إعلان ولا بطاقة فارغة).
+   */
+  attach(
+    slotKey: string,
+    element: unknown,
+    handlers?: NativeFeedSlotHandlers,
+  ): Promise<boolean>;
+  detach(slotKey: string): Promise<void>;
+  /**
+   * يوقف الإعلان وينتظر اكتمال الإخفاء. يعيد false إذا فشل `handle.pause()`،
+   * فلا يُعدّ الإيقاف ناجحاً ويُمنع الإرفاق والاستئناف حتى تنجح محاولة تالية.
+   */
+  pause(): Promise<boolean>;
+  /**
+   * يستأنف إن كان موقوفاً ونجح إيقافه، ولا يستأنف قبل اكتمال إخفاء جارٍ أو
+   * بعد فشله أو مع نافذة مفتوحة. يعيد true فقط إذا وقع الاستئناف الآن؛
+   * وإلا false (الطلب مؤجَّل حتى ينتهي الإخفاء الجاري).
+   */
+  resume(): boolean;
+  /** هل فشل الإيقاف فمنع الاستئناف (حالة آمنة: لا إعلان فوق نافذة)؟ */
+  blocked(): boolean;
+  /** تغيّر تغطية النوافذ: إيقاف متزامن/استئناف مرة واحدة لكل تحوّل. */
+  markOverlay(open: boolean): void;
+  destroy(): Promise<void>;
+  /** عدد الشرائح المرفقة (تشخيص واختبار). */
+  attached(): number;
+}
+
+/** تنظيف لا يرمي: فشل detach/remove/destroy لا يُسقط التخلص من الموارد. */
+async function quietly(run: () => Promise<void> | void): Promise<void> {
+  try {
+    await run();
+  } catch {
+    // التنظيف فشل: لا شيء يُعاد، والموارد تبقى مسؤولية الإضافة.
+  }
+}
+
+/** هوية الحدث: تدفق + شريحة معاً. غياب أحدهما = حدث غير موثوق. */
+function readEventIdentity(
+  event: unknown,
+): { feedId: string; slotKey: string } | null {
+  if (!event || typeof event !== 'object') return null;
+  const record = event as { feedId?: unknown; slotKey?: unknown };
+  const feedId = typeof record.feedId === 'string' ? record.feedId.trim() : '';
+  const slotKey = typeof record.slotKey === 'string' ? record.slotKey.trim() : '';
+  if (!feedId || !slotKey) return null;
+  return { feedId, slotKey };
+}
+
+/** عناصر الإيراد من الحدث (بلا افتراض شكل الحدث). */
+function readPaidEvent(event: unknown): NativeFeedPaidEvent {
+  if (!event || typeof event !== 'object') return {};
+  const record = event as { valueMicros?: unknown; currencyCode?: unknown };
+  return {
+    valueMicros: typeof record.valueMicros === 'number' ? record.valueMicros : undefined,
+    currencyCode: typeof record.currencyCode === 'string' ? record.currencyCode : undefined,
+  };
+}
+
+/** شبكة تغطية الإعلان: تُحقن في الاختبارات بدل مراقب الصفحة. */
+export interface NativeFeedOverlayState {
+  /** هل توجد نافذة/قائمة تغطي الإعلان الآن؟ */
+  open(): boolean;
+  /** يُشترك في تغيّر الحالة؛ يعيد دالة إلغاء الاشتراك. */
+  watch?(listener: (open: boolean) => void): () => void;
+}
+
+/**
+ * مدير إعلانات تدفق واحد — نقي: يُنشأ حول مقبض جلسة مُحقون.
+ *
+ * - مستمعو الإضافة يُسجَّلون مرة واحدة للمدير، وتُزال كلها عند destroy.
+ * - فشل تسجيل `nativeAdImpression` أو `nativeAdFailedToLoad` يجعل المدير
+ *   غير صالح: لا إرفاق ولا بطاقة، وتُزال المستمعات الجزئية ويُدمَّر المقبض
+ *   (فيُعاد الإنشاء عند المحاولة التالية). `nativeAdPaid` اختياري.
+ * - حدث أي شريحة لا يمسّ شريحة أخرى: يُتحقق من feedId وslotKey معاً.
+ * - pause/resume يُمرَّران للإضافة مرة واحدة لكل تحوّل، وفتح نافذة/قائمة
+ *   يوقف العرض قبل الإرفاق ويبقى موقوفاً حتى إغلاق آخر نافذة.
+ * - سباق الإغلاق أثناء الإخفاء: إغلاق آخر نافذة و`handle.pause()` جارٍ لا
+ *   يستدعي `handle.resume()` قبل اكتماله؛ يُؤجَّل الطلب ثم تُقرأ حالة النوافذ
+ *   من جديد، فلا استئناف مبكر ولا استئناف مكرر.
+ */
+export function createNativeFeedManager(input: {
+  feedId: string;
+  handle: NativeFeedSessionHandle;
+}): NativeFeedManager {
+  const feedId = input.feedId.trim();
+  const handle = input.handle;
+  const slots = new Map<string, {
+    element: unknown;
+    handlers: NativeFeedSlotHandlers;
+  }>();
+  const listeners: NativeFeedHandle[] = [];
+  let readyState: 'idle' | 'ready' | 'failed' = 'idle';
+  let readyPromise: Promise<boolean> | null = null;
+  let destroyed = false;
+  let paused = false;
+  let pauseAttempt: Promise<boolean> | null = null;
+  /** فشل إخفاء الإعلان: يمنع الاستئناف والإرفاق حتى تنجح محاولة تالية. */
+  let pauseFailed = false;
+  /** تمّ الإخفاء فعلاً في هذه النوبة: لا استدعاء pause مكرر بلا تحوّل. */
+  let pauseDone = false;
+  /** آخر حالة معروفة للنوافذ المغطية: مصدر الحقيقة بعد انتهاء الإخفاء. */
+  let overlayOpen = false;
+  /**
+   * طُلب استئناف أثناء إخفاء جارٍ: لا يُستدعى `handle.resume()` قبل اكتماله،
+   * ويُعاد فحص حالة النوافذ عند اكتماله (فتُلغى الحاجة إن بقيت نافذة مفتوحة).
+   */
+  let resumeDeferred = false;
+
+  const dispatch = (
+    event: unknown,
+    kind: 'impression' | 'paid' | 'failed',
+  ): void => {
+    const identity = readEventIdentity(event);
+    if (!identity) return;
+    // تدفق آخر أو شريحة غير مرفقة: لا تُعالج ولا تُوكَّل لبطاقة أخرى.
+    if (identity.feedId !== feedId) return;
+    const slot = slots.get(identity.slotKey);
+    if (!slot) return;
+    if (kind === 'impression') {
+      slot.handlers.onImpression?.({
+        feedId: identity.feedId,
+        slotKey: identity.slotKey,
+      });
+      return;
+    }
+    if (kind === 'failed') {
+      slot.handlers.onFailed?.();
+      return;
+    }
+    slot.handlers.onPaid?.(readPaidEvent(event));
+  };
+
+  /** يسجّل المستمعات مرة واحدة؛ فشل مستمع أساسي = مدير غير صالح. */
+  const ensureReady = (): Promise<boolean> => {
+    if (readyState === 'ready') return Promise.resolve(true);
+    if (readyState === 'failed') return Promise.resolve(false);
+    if (readyPromise) return readyPromise;
+    readyPromise = (async (): Promise<boolean> => {
+      if (!handle.addListener) {
+        readyState = 'failed';
+        return false;
+      }
+      const addListener = handle.addListener.bind(handle);
+      const register = async (
+        event: string,
+        kind: 'impression' | 'paid' | 'failed',
+      ): Promise<boolean> => {
+        try {
+          listeners.push(await addListener(event, (payload) => {
+            dispatch(payload, kind);
+          }));
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      // المستمعان الأساسيان: بلا أحدهما لا احتساب ولا إخفاء عند الفشل.
+      const impressionOk = await register('nativeAdImpression', 'impression');
+      const failedOk = await register('nativeAdFailedToLoad', 'failed');
+      if (!impressionOk || !failedOk) {
+        // تنظيف جزئي: لا مستمع يبقى ولا مقبض يعيش بلا احتساب.
+        for (const listener of listeners) await quietly(() => listener.remove());
+        listeners.length = 0;
+        readyState = 'failed';
+        return false;
+      }
+      // الإيراد اختياري: فشله لا يمسّ الظهور.
+      await register('nativeAdPaid', 'paid');
+      readyState = 'ready';
+      return true;
+    })();
+    return readyPromise;
+  };
+
+  /**
+   * يوقف الإعلان وينتظر اكتمال الإخفاء. يعيد false إذا رفض handle.pause():
+   * لا يُعدّ الإيقاف ناجحاً، ويُمنع الإرفاق والاستئناف حتى تنجح محاولة تالية.
+   * الخطأ لا يُبتلع صامتاً: يُسجَّل سطر آمن بلا محتوى حساس.
+   */
+  const pauseNow = (): Promise<boolean> => {
+    if (destroyed) return Promise.resolve(false);
+    if (pauseAttempt) return pauseAttempt;
+    // موقوف فعلاً ونجح إخفاؤه: لا استدعاء مكرر بلا تحوّل (نفس الإيقاف).
+    if (paused && !pauseFailed && pauseDone) return Promise.resolve(true);
+    paused = true;
+    pauseAttempt = (async (): Promise<boolean> => {
+      try {
+        await handle.pause?.();
+        pauseFailed = false;
+        pauseDone = true;
+        return true;
+      } catch (error) {
+        // مدير مُدمَّر أثناء المحاولة: لا معنى لحالة حجب بعده.
+        if (!destroyed) {
+          pauseFailed = true;
+          pauseDone = false;
+          try {
+            console.warn('[ads] native feed pause failed', error);
+          } catch {
+            // حتى تعذّر التسجيل لا يُعدّ الإيقاف ناجحاً.
+          }
+        }
+        return false;
+      } finally {
+        // المحاولة انتهت: يُسمح بمحاولة تالية (الفشل يبقى في pauseFailed)،
+        // ويُفصل أي استئناف كان ينتظر اكتمال هذا الإخفاء.
+        pauseAttempt = null;
+        settleDeferredResume();
+      }
+    })();
+    return pauseAttempt;
+  };
+
+  /**
+   * يستأنف مرة واحدة فقط إن كان موقوفاً، ولا يستأنف أبداً قبل معالجة فشل
+   * الإخفاء (فلا يظهر إعلان فوق نافذة). يعيد true إذا صار غير موقوف.
+   */
+  const resumeNow = (): boolean => {
+    if (destroyed) return false;
+    // حالة آمنة: لا استئناف بعد فشل pause، ولا استئناف بعد فشل resume.
+    if (pauseFailed) return false;
+    if (!paused) return true;
+    try {
+      handle.resume?.();
+    } catch (error) {
+      // فشل الاستئناف: يبقى الإعلان موقوفاً (لا حالة متناقضة) ويُسجَّل الفشل.
+      paused = true;
+      pauseFailed = true;
+      pauseDone = false;
+      try {
+        console.warn('[ads] native feed resume failed', error);
+      } catch {
+        // تعذّر التسجيل لا يغيّر الحالة الآمنة.
+      }
+      return false;
+    }
+    paused = false;
+    pauseFailed = false;
+    pauseDone = false;
+    return true;
+  };
+
+  /**
+   * يفصل استئنافاً مؤجلاً بعد انتهاء الإخفاء: لا استئناف قبل اكتمال
+   * `handle.pause()`، ولا استئناف إن فُتحت نافذة أخرى أثناء الانتظار، ولا
+   * استئناف بعد فشل الإخفاء (يبقى مؤجلاً حتى تنجح محاولة تالية).
+   */
+  const settleDeferredResume = (): void => {
+    if (destroyed || !resumeDeferred) return;
+    // إخفاء جديد بدأ: يبقى مؤجلاً حتى ينتهي هو أيضاً.
+    if (pauseAttempt) return;
+    if (overlayOpen) {
+      // نافذة مفتوحة الآن: لا استئناف (فلا يظهر إعلان فوقها).
+      resumeDeferred = false;
+      return;
+    }
+    // فشل الإخفاء: تبقى الحالة المحجوبة، ويبقى الطلب مؤجلاً لمحاولة تالية.
+    if (pauseFailed) return;
+    resumeDeferred = false;
+    resumeNow();
+  };
+
+  /**
+   * يطلب استئنافاً آمناً. يعيد true فقط إذا وقع الاستئناف الآن؛ وأثناء إخفاء
+   * جارٍ يُؤجَّل الطلب (false) ويُعاد فحص الحالة عند اكتمال الإخفاء، فلا
+   * يُرتَّب resume قبل pause على الإضافة.
+   */
+  const requestResume = (): boolean => {
+    if (destroyed) return false;
+    if (pauseAttempt) {
+      // إخفاء قيد التنفيذ: ينتظر اكتماله قبل أي resume.
+      resumeDeferred = true;
+      return false;
+    }
+    resumeDeferred = false;
+    // نافذة مفتوحة الآن: لا استئناف.
+    if (overlayOpen) return false;
+    return resumeNow();
+  };
+
+  return {
+    feedId,
+    ready: ensureReady,
+    async attach(slotKey, element, handlers = {}) {
+      const key = slotKey.trim();
+      if (destroyed || !feedId || !key) return false;
+      const ready = await ensureReady();
+      if (!ready || destroyed) return false;
+      // نافذة مفتوحة أو إخفاء جارٍ/فاشل: يُنتظر اكتمال الإيقاف قبل الإرفاق،
+      // فلا يظهر إعلان فوق نافذة، ولا يُرفق إعلان بعد فشل الإخفاء.
+      if (overlayOpen || paused || pauseFailed) {
+        const pausedOk = await pauseNow();
+        if (!pausedOk || destroyed) return false;
+      }
+      slots.set(key, { element, handlers });
+      if (handle.attach) {
+        try {
+          await handle.attach(key, element);
+        } catch {
+          slots.delete(key);
+          return false;
+        }
+      }
+      return true;
+    },
+    async detach(slotKey) {
+      const key = slotKey.trim();
+      const slot = slots.get(key);
+      if (!slot) return;
+      slots.delete(key);
+      if (handle.detach) await quietly(() => handle.detach?.(slot.element));
+    },
+    pause() {
+      if (destroyed) return Promise.resolve(false);
+      return pauseNow();
+    },
+    resume() {
+      if (destroyed) return false;
+      // إخفاء جارٍ أو نافذة مفتوحة: لا استئناف الآن (يُؤجَّل عند الأول).
+      return requestResume();
+    },
+    blocked() {
+      return pauseFailed;
+    },
+    markOverlay(open: boolean) {
+      overlayOpen = open;
+      if (open) {
+        // نافذة مفتوحة: يُلغى أي استئناف مؤجل ويُطلب الإخفاء فوراً.
+        resumeDeferred = false;
+        void pauseNow();
+        return;
+      }
+      // إغلاق آخر نافذة: لا استئناف قبل اكتمال إخفاء جارٍ (يُؤجَّل ويُعاد
+      // فحص حالة النوافذ عند اكتماله)، فترتيب pause ثم resume مضمون.
+      requestResume();
+    },
+    async destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      slots.clear();
+      paused = false;
+      pauseAttempt = null;
+      // التدمير لا يُلغي حقيقة فشل سابق، لكن لا مقبض بعده فلا معنى للحالة.
+      pauseFailed = false;
+      pauseDone = false;
+      overlayOpen = false;
+      resumeDeferred = false;
+      for (const listener of listeners) await quietly(() => listener.remove());
+      listeners.length = 0;
+      await quietly(() => handle.destroy());
+    },
+    attached() {
+      return slots.size;
+    },
+  };
+}
+
+// ——— مدير واحد لكل تدفق على الشاشة + إيقاف عند النوافذ المغطية ———
+
+type ManagerCreation =
+  | { ok: true; manager: NativeFeedManager; unwatch: () => void }
+  | { ok: false; reason: NativeFeedReason };
+
+interface FeedManagerEntry {
+  manager: NativeFeedManager;
+  users: number;
+  unwatch: () => void;
+}
+
+/** إنشاء جارٍ لكل تدفق: كل الطلبات المتزامنة تنتظر الوعد نفسه. */
+interface PendingManager {
+  promise: Promise<ManagerCreation>;
+  users: number;
+}
+
+const feedManagers = new Map<string, FeedManagerEntry>();
+const pendingManagers = new Map<string, PendingManager>();
+let overlayObserver: MutationObserver | null = null;
+let overlayOpen = false;
+const overlayListeners = new Set<(open: boolean) => void>();
+
+/** أي نافذة/قائمة تغطي الإعلان (Radix dialog/sheet/menu/listbox). */
+const OVERLAY_SELECTOR = [
+  '[role="dialog"]:not([aria-hidden="true"]):not([data-state="closed"])',
+  '[role="alertdialog"]:not([aria-hidden="true"]):not([data-state="closed"])',
+  '[role="menu"]:not([data-state="closed"])',
+  '[role="listbox"]:not([data-state="closed"])',
+].join(',');
+
+function hasOpenOverlay(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    return Boolean(document.querySelector(OVERLAY_SELECTOR));
+  } catch {
+    return false;
+  }
+}
+
+function applyOverlayState(): void {
+  const open = hasOpenOverlay();
+  if (open === overlayOpen) return;
+  overlayOpen = open;
+  for (const listener of [...overlayListeners]) {
+    try {
+      listener(open);
+    } catch {
+      // فشل مستمع تغطية لا يمنع بقية المدراء من الإيقاف/الاستئناف.
+    }
+  }
+}
+
+function startOverlayWatch(): void {
+  if (overlayObserver || typeof document === 'undefined') return;
+  if (typeof MutationObserver === 'undefined') return;
+  overlayOpen = hasOpenOverlay();
+  overlayObserver = new MutationObserver(() => applyOverlayState());
+  overlayObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['aria-hidden', 'data-state', 'role'],
+  });
+}
+
+function stopOverlayWatch(): void {
+  overlayObserver?.disconnect();
+  overlayObserver = null;
+  overlayOpen = false;
+}
+
+/** مراقب الصفحة الافتراضي: مصدر واحد لكل المدراء. */
+const documentOverlay: NativeFeedOverlayState = {
+  open: () => hasOpenOverlay(),
+  watch: (listener) => {
+    startOverlayWatch();
+    overlayListeners.add(listener);
+    return () => {
+      overlayListeners.delete(listener);
+    };
+  },
+};
+
+async function releaseManager(feedId: string): Promise<void> {
+  const entry = feedManagers.get(feedId);
+  if (!entry) return;
+  // العدّاد لا ينزل تحت الصفر: تحرير زائد لا يؤثر في مستهلك آخر.
+  entry.users = Math.max(0, entry.users - 1);
+  if (entry.users > 0) return;
+  feedManagers.delete(feedId);
+  entry.unwatch();
+  if (feedManagers.size === 0) stopOverlayWatch();
+  await entry.manager.destroy();
+}
+
+/**
+ * مرجع تحرير واحد لكل مستهلك: أول استدعاء فقط ينقص عدّاد المراجع، والتكرار
+ * لا يفعل شيئاً، فلا يستطيع مستهلك إنقاص عدّاد غيره أو تدمير المدير وهو
+ * ما زال مستخدماً.
+ */
+function createRelease(feedId: string): () => void {
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    void releaseManager(feedId);
+  };
+}
+
+/**
+ * ينشئ المدير مرة واحدة: مقبض + مستمعات أساسية + إيقاف إن كانت نافذة مفتوحة.
+ * أي فشل يُدمّر ما أُنشئ ويعيد `error` (فيمكن إعادة المحاولة).
+ */
+async function createManagerOnce(input: {
+  api: NativeFeedApi | null;
+  unitId: string;
+  feedId: string;
+  overlay: NativeFeedOverlayState;
+}): Promise<ManagerCreation> {
+  if (!input.api) return { ok: false, reason: 'unsupported' };
+  let handle: NativeFeedSessionHandle;
+  try {
+    handle = await input.api.create({
+      feedId: input.feedId,
+      adId: input.unitId.trim(),
+      template: input.api.mediumTemplate,
+    });
+  } catch {
+    return { ok: false, reason: 'error' };
+  }
+
+  const manager = createNativeFeedManager({ feedId: input.feedId, handle });
+  // لا مدير صالح بلا مستمعَي الظهور والفشل: يُدمَّر المقبض كله.
+  const ready = await manager.ready();
+  if (!ready) {
+    await manager.destroy();
+    return { ok: false, reason: 'error' };
+  }
+
+  // نافذة مفتوحة عند الإنشاء: يُنتظر اكتمال الإيقاف قبل أي إرفاق، وفشله
+  // يجعل الإنشاء فاشلاً (يُدمَّر المقبض) فلا إعلان فوق نافذة مفتوحة.
+  if (input.overlay.open()) {
+    const pausedOk = await manager.pause();
+    if (!pausedOk) {
+      await manager.destroy();
+      return { ok: false, reason: 'error' };
+    }
+  }
+
+  const unwatch = input.overlay.watch?.((open) => manager.markOverlay(open)) ?? (() => undefined);
+  return { ok: true, manager, unwatch };
+}
+
+export type OpenNativeFeedManagerResult =
+  | { ok: true; manager: NativeFeedManager; release: () => void }
+  | { ok: false; reason: NativeFeedReason };
+
+/**
+ * يحصل على مدير التدفق المشترك لهذه الشاشة (يُنشأ مرة واحدة لكل feedId).
+ *
+ * - بلا واجهة إضافة (الويب) → unsupported، وبلا وحدة → no_provider.
+ * - **إنشاء واحد لكل تدفق**: وعد الإنشاء يُخزَّن قبل أول await، وكل الطلبات
+ *   المتزامنة تنتظر الوعد نفسه وتتشارك المدير نفسه. فشل الإنشاء يُزيل الوعد
+ *   من الخريطة فتُعاد المحاولة بإنشاء جديد.
+ * - كل طلب يزيد عدّاد المراجع مرة واحدة، و`release` ينقصه مرة واحدة؛ يُدمَّر
+ *   المدير مع آخر مرجع فقط.
+ */
+export async function acquireNativeFeedManager(input: {
+  api: NativeFeedApi | null;
+  unitId: string;
+  feedId: string;
+  /** مصدر تغطية النوافذ (يُحقن في الاختبارات). */
+  overlay?: NativeFeedOverlayState;
+}): Promise<OpenNativeFeedManagerResult> {
+  if (!input.api) return { ok: false, reason: 'unsupported' };
+  const unitId = input.unitId.trim();
+  if (!unitId) return { ok: false, reason: 'no_provider' };
+  const feedId = input.feedId.trim();
+  if (!feedId) return { ok: false, reason: 'error' };
+
+  const overlay = input.overlay ?? documentOverlay;
+
+  const existing = feedManagers.get(feedId);
+  if (existing) {
+    existing.users += 1;
+    return {
+      ok: true,
+      manager: existing.manager,
+      release: createRelease(feedId),
+    };
+  }
+
+  let pending = pendingManagers.get(feedId);
+  if (!pending) {
+    const slot: PendingManager = {
+      users: 0,
+      promise: Promise.resolve({ ok: false, reason: 'error' }),
+    };
+    pendingManagers.set(feedId, slot);
+    slot.promise = createManagerOnce({ ...input, unitId, feedId, overlay })
+      .catch((): ManagerCreation => ({ ok: false, reason: 'error' }))
+      .then((result) => {
+        // الوعد يُزال بعد الحسم: نجاح يترك المدير في الخريطة، وفشل يسمح بإعادة
+        // المحاولة بإنشاء جديد.
+        if (pendingManagers.get(feedId) === slot) pendingManagers.delete(feedId);
+        if (!result.ok) return result;
+        feedManagers.set(feedId, {
+          manager: result.manager,
+          users: slot.users,
+          unwatch: result.unwatch,
+        });
+        return result;
+      });
+    pending = slot;
+  }
+  // يُحجز المرجع قبل الانتظار: كل طلب يملك مرجعاً واحداً بغض النظر عن ترتيب
+  // اكتمال الإنشاء.
+  pending.users += 1;
+
+  const creation = await pending.promise;
+  if (!creation.ok) return { ok: false, reason: creation.reason };
+  const entry = feedManagers.get(feedId);
+  if (!entry) return { ok: false, reason: 'error' };
+  return {
+    ok: true,
+    manager: entry.manager,
+    release: createRelease(feedId),
+  };
+}
+
+/** للاختبار: يُدمّر كل المديرين المشتركين (لا يُستدعى في الإنتاج). */
+export async function destroyNativeFeedManagers(): Promise<void> {
+  const managers = [...feedManagers.values()];
+  feedManagers.clear();
+  pendingManagers.clear();
+  stopOverlayWatch();
+  overlayListeners.clear();
+  for (const entry of managers) {
+    entry.unwatch();
+    await quietly(() => entry.manager.destroy());
+  }
+}

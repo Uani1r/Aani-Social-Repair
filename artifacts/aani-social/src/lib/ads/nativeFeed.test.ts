@@ -1,0 +1,1133 @@
+/**
+ * اختبار مدير NativeAdFeed المشترك — نقي بلا Capacitor وبلا شبكة.
+ *
+ * يثبت:
+ *  1. الويب أو غياب واجهة الإضافة → `unsupported`، وبلا وحدة → `no_provider`.
+ *  2. فشل `create` → `error` بلا مدير ولا إرفاق، وإعادة المحاولة تعمل.
+ *  3. **إنشاء واحد لكل تدفق**: خمسة طلبات متزامنة تنتظر وعد الإنشاء نفسه،
+ *     وتتشارك المدير نفسه، ولا يُدمَّر إلا بعد تحرير آخر مرجع، مرة واحدة.
+ *  4. مفتاح شريحة ثابت وفريد: شرائح متعددة تُرفق وتُفصل بمفاتيحها.
+ *  5. حدث `nativeAdImpression` يُقبل بتدفق الشريحة ومفتاحها فقط.
+ *  6. `nativeAdFailedToLoad` يُبلَّغ لشريحته وحدها، و`nativeAdPaid` إيراد فقط.
+ *  7. فشل تسجيل مستمع أساسي (الظهور أو الفشل) يجعل المدير غير صالح: لا
+ *     إرفاق، وتُزال المستمعات الجزئية، ويُدمَّر المقبض، وتُعاد المحاولة.
+ *  8. تغطية النوافذ: إنشاء ونافذة مفتوحة ⇒ إيقاف مكتمل قبل الإرفاق، وفتح/
+ *     إغلاق متداخل ⇒ إيقاف واستئناف مرة واحدة، وبلا مدير إضافي.
+ *  9. متتبع الحجز: لا تأكيد بلا حدث، ولا تأكيد بعد التحرير أو انتهاء الصلاحية.
+ * 10. فشل `handle.pause()` لا يُعدّ إيقافاً: لا إرفاق ولا استئناف حتى تنجح
+ *     محاولة تالية، ويُسجَّل الخطأ ولا يُبتلع.
+ * 11. سباق الإغلاق أثناء الإخفاء: إغلاق آخر نافذة و`handle.pause()` جارٍ لا
+ *     يستدعي `handle.resume()` قبل اكتماله، ويُعاد فحص النوافذ بعده، فلا
+ *     استئناف مبكر ولا مكرر — بنجاح الإخفاء أو بفشله أو بنافذة ثانية.
+ */
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  acquireNativeFeedManager,
+  createNativeFeedImpressionTracker,
+  destroyNativeFeedManagers,
+  type NativeFeedApi,
+  type NativeFeedManager,
+  type NativeFeedOverlayState,
+  type NativeFeedReservation,
+  type NativeFeedSessionHandle,
+} from './nativeFeed';
+
+type Listener = (event: unknown) => void;
+
+function createFakeApi(options: {
+  createFailures?: number;
+  failEvents?: string[];
+} = {}) {
+  const calls: string[] = [];
+  const listeners = new Map<string, Listener[]>();
+  const listenersRemoved: string[] = [];
+  let createCalls = 0;
+  let createFailures = options.createFailures ?? 0;
+  let destroyCalls = 0;
+  let pauseBlocked = false;
+  let pauseFails = false;
+  let releasePause: ((failed: boolean) => void) | null = null;
+
+  const handle: NativeFeedSessionHandle = {
+    attach(slotKey, element) {
+      calls.push(`attach:${slotKey}:${element === null ? 'null' : 'element'}`);
+    },
+    detach(element) {
+      calls.push(`detach:${element === null ? 'null' : 'element'}`);
+    },
+    async addListener(event, listener) {
+      calls.push(`listen:${event}`);
+      if (options.failEvents?.includes(event)) throw new Error(`listen:${event}`);
+      const list = listeners.get(event) ?? [];
+      list.push(listener as Listener);
+      listeners.set(event, list);
+      return {
+        async remove() {
+          listenersRemoved.push(event);
+          calls.push(`remove:${event}`);
+        },
+      };
+    },
+    async pause() {
+      calls.push('pause:start');
+      if (pauseFails) {
+        calls.push('pause:fail');
+        throw new Error('pause failed');
+      }
+      if (!pauseBlocked) {
+        calls.push('pause:end');
+        return;
+      }
+      const failed = await new Promise<boolean>((resolve) => {
+        releasePause = resolve;
+      });
+      // حسم الإخفاء الجاري: نجاح (pause:end) أو رفض (pause:fail).
+      if (failed) {
+        calls.push('pause:fail');
+        throw new Error('pause failed');
+      }
+      calls.push('pause:end');
+    },
+    resume() {
+      calls.push('resume');
+    },
+    async destroy() {
+      destroyCalls += 1;
+      calls.push('destroy');
+    },
+  };
+
+  const api: NativeFeedApi = {
+    async create(createOptions) {
+      createCalls += 1;
+      calls.push(`create:${createOptions.adId}:${createOptions.feedId}:${String(createOptions.template)}`);
+      if (createFailures > 0) {
+        createFailures -= 1;
+        throw new Error('create');
+      }
+      return handle;
+    },
+    mediumTemplate: 'Medium',
+  };
+
+  return {
+    api,
+    calls,
+    listenersRemoved,
+    createCalls: () => createCalls,
+    destroyCalls: () => destroyCalls,
+    emit(event: string, payload: unknown) {
+      for (const listener of [...(listeners.get(event) ?? [])]) listener(payload);
+    },
+    listenerCount: (event: string) => (listeners.get(event) ?? []).length,
+    blockPause() {
+      pauseBlocked = true;
+    },
+    /** يفشل `handle.pause()` ما دام مفعّلاً (لفحص منع الإعلان وعدم الابتلاع). */
+    setPauseFails(next: boolean) {
+      pauseFails = next;
+    },
+    finishPause(failed = false) {
+      pauseBlocked = false;
+      const finish = releasePause;
+      releasePause = null;
+      finish?.(failed);
+    },
+  };
+}
+
+/** مصدر تغطية قابل للتحكم: يدفع الحالة إلى المشتركين كما تفعل الصفحة. */
+function createOverlay(initial = false) {
+  let open = initial;
+  const listeners = new Set<(open: boolean) => void>();
+  const overlay: NativeFeedOverlayState = {
+    open: () => open,
+    watch(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  return {
+    overlay,
+    set(next: boolean) {
+      open = next;
+      for (const listener of [...listeners]) listener(next);
+    },
+    watchers: () => listeners.size,
+  };
+}
+
+const element = { id: 'native-slot' };
+
+/** يدع الميكروتاسكات (وعد مؤجل، finally، then) تكتمل قبل الفحص. */
+function tick(): Promise<void> {
+  return new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * سجل زمني مقتصر على الأحداث المهمة: يثبت الترتيب لا العدد وحده
+ * (`pause:start` ← `pause:end`/`pause:fail` ← `resume` ← `attach`).
+ */
+function trace(calls: string[], names: string[]): string[] {
+  return calls.filter((call) => names.includes(call));
+}
+
+/** مدير واحد لتدفق اختباري، مع تنظيف مضمون بعد الاختبار. */
+async function withManager(
+  feedId: string,
+  run: (input: {
+    manager: NativeFeedManager;
+    fake: ReturnType<typeof createFakeApi>;
+  }) => Promise<void>,
+  options: {
+    failCreate?: boolean;
+    failEvents?: string[];
+    overlay?: NativeFeedOverlayState;
+  } = {},
+): Promise<void> {
+  const fake = createFakeApi({
+    createFailures: options.failCreate ? 1 : 0,
+    failEvents: options.failEvents,
+  });
+  const acquired = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+    overlay: options.overlay,
+  });
+  try {
+    if (!acquired.ok) throw new Error(`manager was not acquired: ${acquired.reason}`);
+    await run({ manager: acquired.manager, fake });
+  } finally {
+    if (acquired.ok) {
+      await acquired.manager.destroy();
+      acquired.release();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+    await destroyNativeFeedManagers();
+  }
+}
+
+test('على الويب (بلا واجهة إضافة) لا مدير Native: unsupported', async () => {
+  const result = await acquireNativeFeedManager({
+    api: null,
+    unitId: 'ca-app-pub-1/2',
+    feedId: 'aani-test-unsupported',
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.ok === false ? result.reason : null, 'unsupported');
+});
+
+test('بلا وحدة إعلان: no_provider بلا create', async () => {
+  const fake = createFakeApi();
+  const result = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: '   ',
+    feedId: 'aani-test-no-provider',
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.ok === false ? result.reason : null, 'no_provider');
+  assert.deepEqual(fake.calls, [], 'طُلب مدير بلا وحدة');
+});
+
+test('فشل create يعيد error ثم تُعاد المحاولة بإنشاء جديد', async () => {
+  const feedId = 'aani-test-create-retry';
+  const fake = createFakeApi({ createFailures: 1 });
+  const first = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  assert.equal(first.ok, false);
+  assert.equal(first.ok === false ? first.reason : null, 'error');
+  assert.equal(fake.createCalls(), 1);
+  assert.equal(fake.calls.some((call) => call.startsWith('attach:')), false);
+
+  // الفشل أُزيل من الخريطة: المحاولة التالية تنشئ مديراً جديداً وتنجح.
+  const second = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  assert.equal(second.ok, true);
+  assert.equal(fake.createCalls(), 2);
+
+  if (second.ok) {
+    await second.manager.attach('slot-retry', element);
+    assert.equal(second.manager.attached(), 1);
+    await second.manager.destroy();
+    second.release();
+  }
+  await destroyNativeFeedManagers();
+});
+
+test('خمسة طلبات متزامنة: إنشاء واحد، المدير نفسه، وتدمير مع آخر مرجع', async () => {
+  const feedId = 'aani-test-concurrent';
+  const fake = createFakeApi();
+  const results = await Promise.all(Array.from({ length: 5 }, () => (
+    acquireNativeFeedManager({ api: fake.api, unitId: 'ca-app-pub-1/2', feedId })
+  )));
+
+  assert.equal(fake.createCalls(), 1, 'أُنشئ أكثر من مدير لطلبات متزامنة');
+  const managers = results.map((result) => (result.ok ? result.manager : null));
+  assert.equal(managers.every((manager) => manager === managers[0]), true, 'مدراء مختلفون');
+  const first = results[0];
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  assert.equal(first.manager.feedId, feedId);
+
+  // تحرير أربعة مراجع لا يدمّر المدير.
+  for (const result of results.slice(0, 4)) {
+    if (result.ok) result.release();
+  }
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(fake.destroyCalls(), 0, 'دُمّر المدير وبطاقة ما زالت تستخدمه');
+
+  // المرجع الأخير يدمّره مرة واحدة.
+  const last = results[4];
+  if (last.ok) last.release();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(fake.destroyCalls(), 1, 'المدير لم يُدمَّر مع آخر مرجع');
+  await destroyNativeFeedManagers();
+});
+
+test('تحرير مستهلك مرتين لا يدمّر المدير ولا يمسّ مستهلكاً آخر', async () => {
+  const feedId = 'aani-test-release-idempotent';
+  const fake = createFakeApi();
+  const first = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  const second = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  if (!first.ok || !second.ok) return;
+  assert.equal(fake.createCalls(), 1, 'مديران لتدفق واحد');
+  assert.equal(first.manager, second.manager);
+
+  // تحرير المستهلك الأول ثلاث مرات: مرة واحدة فقط تُحتسب.
+  first.release();
+  first.release();
+  first.release();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(fake.destroyCalls(), 0, 'دُمّر المدير ومستهلك آخر يستخدمه');
+
+  // المدير ما زال صالحاً للمستهلك الثاني.
+  assert.equal(await second.manager.attach('slot-b', element), true);
+  assert.equal(second.manager.attached(), 1);
+
+  // تحرير المستهلك الثاني مرة واحدة: تدمير واحد فقط.
+  second.release();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(fake.destroyCalls(), 1, 'المدير لم يُدمَّر مع آخر مرجع');
+
+  // تحرير لاحق من أي مستهلك لا يدمّر مرة ثانية.
+  second.release();
+  first.release();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(fake.destroyCalls(), 1, 'تدمير مكرر بعد آخر مرجع');
+  await destroyNativeFeedManagers();
+});
+
+test('تكرار تحرير المرجع لا يجعل العدّاد سالباً ولا يمنع إنشاءً جديداً', async () => {
+  const feedId = 'aani-test-release-counter';
+  const fake = createFakeApi();
+  const first = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+
+  // تحرير المرجع نفسه مرتين: الأولى تُدمّر، والثانية لا تنقص العدّاد تحت الصفر.
+  first.release();
+  first.release();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(fake.destroyCalls(), 1);
+
+  // العدّاد صفر لا سالب: الحصول التالي ينشئ مديراً جديداً ويعمل.
+  const second = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  assert.equal(second.ok, true);
+  assert.equal(fake.createCalls(), 2, 'العدّاد السالب منع الإنشاء الجديد');
+  if (!second.ok) return;
+  assert.equal(await second.manager.attach('slot-new', element), true);
+  assert.equal(second.manager.attached(), 1);
+
+  // مستهلك ثالث على المدير الجديد: تحرير الثاني لا يدمّره.
+  const third = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  assert.equal(third.ok, true);
+  second.release();
+  second.release();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(fake.destroyCalls(), 1, 'دُمّر المدير الجديد ومستهلك آخر يستخدمه');
+  if (third.ok) {
+    third.release();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+  assert.equal(fake.destroyCalls(), 2, 'المدير الجديد لم يُدمَّر مع آخر مرجع');
+  await destroyNativeFeedManagers();
+});
+
+test('مفاتيح شرائح فريدة: إرفاق وفصل كل شريحة بمفتاحها', async () => {
+  await withManager('aani-test-slots', async ({ manager, fake }) => {
+    assert.equal(await manager.attach('slot-a', { id: 'a' }), true);
+    assert.equal(await manager.attach('slot-b', { id: 'b' }), true);
+    assert.equal(manager.attached(), 2);
+    assert.ok(fake.calls.includes('attach:slot-a:element'));
+    assert.ok(fake.calls.includes('attach:slot-b:element'));
+
+    await manager.detach('slot-a');
+    assert.equal(manager.attached(), 1, 'فُصلت شريحة أخرى');
+
+    await manager.detach('slot-b');
+    assert.equal(manager.attached(), 0);
+  });
+});
+
+test('حدث الظهور: التدفق والشريحة معاً فقط، ولا حدث لشريحة غير مرفقة', async () => {
+  await withManager('aani-test-impression', async ({ manager, fake }) => {
+    const impressions: string[] = [];
+    const failures: string[] = [];
+    await manager.attach('slot-a', { id: 'a' }, {
+      onImpression: (event) => impressions.push(`${event.feedId}:${event.slotKey}`),
+      onFailed: () => failures.push('slot-a'),
+    });
+    await manager.attach('slot-b', { id: 'b' }, {
+      onImpression: (event) => impressions.push(`${event.feedId}:${event.slotKey}`),
+    });
+    assert.equal(fake.listenerCount('nativeAdImpression'), 1, 'مستمع واحد لكل مدير');
+
+    // حدث ناقص الهوية أو لتدفق آخر أو لشريحة غير مرفقة: لا يُحتسب.
+    fake.emit('nativeAdImpression', { slotKey: 'slot-a' });
+    fake.emit('nativeAdImpression', { feedId: 'aani-test-impression' });
+    fake.emit('nativeAdImpression', { feedId: 'aani-other', slotKey: 'slot-a' });
+    fake.emit('nativeAdImpression', {
+      feedId: 'aani-test-impression',
+      slotKey: 'slot-missing',
+    });
+    assert.deepEqual(impressions, []);
+
+    fake.emit('nativeAdImpression', {
+      feedId: 'aani-test-impression',
+      slotKey: 'slot-b',
+    });
+    assert.deepEqual(impressions, ['aani-test-impression:slot-b']);
+    assert.deepEqual(failures, [], 'فشل بلا فشل تحميل');
+  });
+});
+
+test('فشل التحميل والدفع: كل حدث لشريحته وحدها', async () => {
+  await withManager('aani-test-failed', async ({ manager, fake }) => {
+    const failed: string[] = [];
+    const paid: string[] = [];
+    await manager.attach('slot-a', { id: 'a' }, {
+      onFailed: () => failed.push('slot-a'),
+      onPaid: (event) => paid.push(`${event.valueMicros ?? 0}`),
+    });
+    await manager.attach('slot-b', { id: 'b' }, {
+      onFailed: () => failed.push('slot-b'),
+    });
+    assert.equal(fake.listenerCount('nativeAdFailedToLoad'), 1, 'مستمعان لفشل التحميل');
+
+    fake.emit('nativeAdFailedToLoad', {
+      feedId: 'aani-test-failed',
+      slotKey: 'slot-b',
+    });
+    assert.deepEqual(failed, ['slot-b'], 'فشل شريحة أُبلغ عن شريحة أخرى');
+
+    fake.emit('nativeAdFailedToLoad', {
+      feedId: 'aani-other',
+      slotKey: 'slot-a',
+    });
+    fake.emit('nativeAdFailedToLoad', { slotKey: 'slot-a' });
+    assert.deepEqual(failed, ['slot-b'], 'فشل بلا هوية أو لتدفق آخر');
+
+    fake.emit('nativeAdFailedToLoad', {
+      feedId: 'aani-test-failed',
+      slotKey: 'slot-a',
+    });
+    assert.deepEqual(failed, ['slot-b', 'slot-a']);
+
+    // الدفع إيراد فقط: لا يظهر ظهوراً ولا فشلاً.
+    fake.emit('nativeAdPaid', {
+      feedId: 'aani-test-failed',
+      slotKey: 'slot-a',
+      valueMicros: 1200,
+    });
+    assert.deepEqual(paid, ['1200']);
+    assert.deepEqual(failed, ['slot-b', 'slot-a'], 'الدفع عُدّ فشلاً');
+  });
+});
+
+test('فشل مستمع الظهور: لا مدير صالح ولا إرفاق، وتُعاد المحاولة', async () => {
+  const feedId = 'aani-test-impression-listener-fails';
+  const fake = createFakeApi({ failEvents: ['nativeAdImpression'] });
+  const result = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  assert.equal(result.ok, false, 'مدير بلا مستمع ظهور');
+  assert.equal(result.ok === false ? result.reason : null, 'error');
+  assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُدمَّر بعد فشل المستمع');
+  // مستمع الفشل سُجّل ثم أُزيل مع الفشل الجزئي: لا تسريب.
+  assert.deepEqual(fake.listenersRemoved, ['nativeAdFailedToLoad'], 'تسريب مستمع جزئي');
+  await destroyNativeFeedManagers();
+
+  // إعادة المحاولة بمقبض يعمل: مستمع الظهور يُسجَّل وتُرفق البطاقة.
+  await withManager(feedId, async ({ manager }) => {
+    assert.equal(await manager.attach('slot-ok', element), true);
+    assert.equal(manager.attached(), 1);
+  });
+});
+
+test('فشل مستمع فشل التحميل: إزالة المستمع الجزئي ثم لا مدير', async () => {
+  const feedId = 'aani-test-failed-listener-fails';
+  const fake = createFakeApi({ failEvents: ['nativeAdFailedToLoad'] });
+  const result = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  assert.equal(result.ok, false);
+  // مستمع الظهور سُجّل ثم أُزيل: لا تسريب عند الفشل الجزئي.
+  assert.deepEqual(fake.listenersRemoved, ['nativeAdImpression'], 'تسريب مستمع جزئي');
+  assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُدمَّر بعد الفشل الجزئي');
+  await destroyNativeFeedManagers();
+});
+
+test('pause/resume: مرة واحدة لكل تحوّل، وبعد التدمير لا شيء', async () => {
+  await withManager('aani-test-pause', async ({ manager, fake }) => {
+    // إيقاف/استئناف متكرران بلا تحوّل لا يكرران الاستدعاء.
+    assert.equal(await manager.pause(), true, 'الإيقاف الناجح لم يُعدّ نجاحاً');
+    assert.equal(await manager.pause(), true);
+    assert.equal(manager.blocked(), false, 'حالة حجب بلا فشل إيقاف');
+    assert.equal(manager.resume(), true);
+    assert.equal(manager.resume(), true);
+    assert.equal(fake.calls.filter((call) => call === 'pause:start').length, 1);
+    assert.equal(fake.calls.filter((call) => call === 'resume').length, 1);
+
+    await manager.destroy();
+    assert.equal(await manager.pause(), false, 'إيقاف بعد التدمير');
+    assert.equal(manager.resume(), false, 'استئناف بعد التدمير');
+    assert.equal(fake.calls.filter((call) => call === 'pause:start').length, 1, 'إيقاف بعد التدمير');
+    assert.equal(fake.calls.filter((call) => call === 'resume').length, 1, 'استئناف بعد التدمير');
+  });
+});
+
+test('إنشاء ونافذة مفتوحة: إيقاف واحد عند الإنشاء قبل أي إرفاق', async () => {
+  const overlay = createOverlay(true);
+  const feedId = 'aani-test-overlay-create';
+  const fake = createFakeApi();
+  const acquired = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+    overlay: overlay.overlay,
+  });
+  assert.equal(acquired.ok, true);
+  if (!acquired.ok) return;
+
+  // الإيقاف وقع عند الإنشاء (نافذة مفتوحة) قبل أي إرفاق، ومرة واحدة.
+  assert.equal(
+    fake.calls.filter((call) => call === 'pause:start').length,
+    1,
+    'لم يُوقف المدير عند الإنشاء ونافذة مفتوحة',
+  );
+  assert.equal(await acquired.manager.attach('slot-a', element), true);
+  assert.equal(
+    fake.calls.indexOf('pause:start') < fake.calls.indexOf('attach:slot-a:element'),
+    true,
+    'أُرفق الإعلان قبل الإيقاف',
+  );
+  assert.equal(
+    fake.calls.filter((call) => call === 'pause:start').length,
+    1,
+    'تكرر الإيقاف مع كل إرفاق',
+  );
+
+  await acquired.manager.destroy();
+  acquired.release();
+  await destroyNativeFeedManagers();
+  assert.equal(overlay.watchers(), 0, 'اشتراك التغطية لم يُلغَ');
+});
+
+test('الإرفاق ينتظر اكتمال الإيقاف عند فتح نافذة', async () => {
+  const overlay = createOverlay(false);
+  const feedId = 'aani-test-overlay-wait';
+  const fake = createFakeApi();
+  const acquired = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+    overlay: overlay.overlay,
+  });
+  assert.equal(acquired.ok, true);
+  if (!acquired.ok) return;
+  assert.equal(await acquired.manager.attach('slot-a', element), true);
+
+  // نافذة فُتحت والإيقاف ما زال جارياً: الإرفاق الثاني ينتظره.
+  fake.blockPause();
+  overlay.set(true);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const attaching = acquired.manager.attach('slot-b', element);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(
+    fake.calls.includes('attach:slot-b:element'),
+    false,
+    'أُرفق الإعلان قبل اكتمال الإيقاف',
+  );
+
+  fake.finishPause();
+  assert.equal(await attaching, true);
+  assert.ok(fake.calls.includes('attach:slot-b:element'));
+
+  await acquired.manager.destroy();
+  acquired.release();
+  await destroyNativeFeedManagers();
+});
+
+test('فتح وإغلاق النوافذ: إيقاف مرة واحدة واستئناف بعد آخر إغلاق', async () => {
+  const overlay = createOverlay(false);
+  await withManager(
+    'aani-test-overlay-nested',
+    async ({ manager, fake }) => {
+      await manager.attach('slot-a', element);
+
+      // نافذتان مفتوحتان: الحالة تبقى «مفتوحة»، فلا إيقاف مكرر.
+      overlay.set(true);
+      overlay.set(true);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      assert.equal(fake.calls.filter((call) => call === 'pause:start').length, 1);
+
+      // إغلاق آخر نافذة: استئناف مرة واحدة.
+      overlay.set(false);
+      assert.equal(fake.calls.filter((call) => call === 'resume').length, 1);
+
+      // تكرار الإغلاق بلا تحوّل لا يكرر الاستئناف.
+      overlay.set(false);
+      assert.equal(fake.calls.filter((call) => call === 'resume').length, 1);
+      assert.equal(fake.createCalls(), 1, 'أُنشئ مدير بسبب نافذة');
+    },
+    { overlay: overlay.overlay },
+  );
+});
+
+/** يفشل `handle.pause()` فلا إعلان فوق نافذة، والخطأ يُسجَّل ولا يُبتلع. */
+test('فشل الإيقاف: لا إرفاق ولا استئناف، والخطأ يُسجَّل بلا ابتلاع', async () => {
+  const overlay = createOverlay(false);
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map((arg) => String(arg)).join(' '));
+  };
+  try {
+    await withManager(
+      'aani-test-pause-fails',
+      async ({ manager, fake }) => {
+        assert.equal(await manager.attach('slot-a', element), true);
+
+        fake.setPauseFails(true);
+        overlay.set(true);
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+        // الإيقاف لم يُعدّ ناجحاً: الحالة غير آمنة لعرض إعلان.
+        assert.equal(manager.blocked(), true, 'فشل الإيقاف لم يُسجَّل كحالة آمنة');
+        assert.equal(
+          warnings.some((line) => line.includes('native feed pause failed')),
+          true,
+          'فشل الإيقاف ابتُلع صامتاً',
+        );
+
+        // لا إرفاق فوق نافذة مفتوحة ما دام الإخفاء فاشلاً.
+        assert.equal(await manager.attach('slot-b', element), false);
+        assert.equal(fake.calls.includes('attach:slot-b:element'), false, 'أُرفق إعلان بعد فشل الإيقاف');
+        assert.equal(manager.attached(), 1, 'بطاقة أُضيفت بعد فشل الإيقاف');
+
+        // إغلاق النافذة لا يستأنف قبل معالجة الفشل.
+        overlay.set(false);
+        assert.equal(fake.calls.filter((call) => call === 'resume').length, 0, 'استئناف بعد فشل الإيقاف');
+        assert.equal(manager.resume(), false, 'الاستئناف نجح مع فشل الإيقاف');
+
+        // معالجة الفشل بمحاولة إيقاف ناجحة تسمح بالاستئناف مرة واحدة.
+        fake.setPauseFails(false);
+        assert.equal(await manager.pause(), true, 'المحاولة التالية لم تنجح');
+        assert.equal(manager.blocked(), false, 'الحالة بقيت محجوبة بعد النجاح');
+        assert.equal(manager.resume(), true);
+        assert.equal(fake.calls.filter((call) => call === 'resume').length, 1, 'الاستئناف لم يقع مرة واحدة');
+      },
+      { overlay: overlay.overlay },
+    );
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test('إنشاء ونافذة مفتوحة وفشل الإيقاف: لا مدير ويُدمَّر المقبض', async () => {
+  const overlay = createOverlay(true);
+  const originalWarn = console.warn;
+  console.warn = () => undefined;
+  try {
+    const fake = createFakeApi();
+    fake.setPauseFails(true);
+    const acquired = await acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-test-pause-create-fails',
+      overlay: overlay.overlay,
+    });
+    assert.equal(acquired.ok, false, 'مدير أُنشئ رغم فشل الإيقاف');
+    assert.equal(acquired.ok === false ? acquired.reason : null, 'error');
+    assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُدمَّر بعد فشل الإيقاف');
+    assert.equal(overlay.watchers(), 0, 'اشتراك تغطية بقي بلا مدير');
+    await destroyNativeFeedManagers();
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test('سباق الإغلاق أثناء الإخفاء: لا resume قبل اكتمال pause ثم مرة واحدة', async () => {
+  const overlay = createOverlay(false);
+  await withManager(
+    'aani-test-close-during-pause',
+    async ({ manager, fake }) => {
+      assert.equal(await manager.attach('slot-a', element), true);
+
+      // نافذة مفتوحة وإخفاء معلّق: وعد `handle.pause()` لم يُحسم بعد.
+      fake.blockPause();
+      overlay.set(true);
+      await tick();
+      assert.deepEqual(
+        trace(fake.calls, ['pause:start', 'pause:end', 'resume']),
+        ['pause:start'],
+        'لم يبدأ الإخفاء عند فتح النافذة',
+      );
+
+      // إغلاق آخر نافذة قبل اكتمال الإخفاء: لا استئناف قبل الحسم.
+      overlay.set(false);
+      assert.equal(manager.resume(), false, 'استُدعي resume أثناء pause جارٍ');
+      assert.equal(fake.calls.includes('resume'), false, 'resume قبل اكتمال pause');
+
+      // اكتمال الإخفاء بنجاح: يُفصل الاستئناف المؤجل مرة واحدة بعده.
+      fake.finishPause();
+      await tick();
+      assert.deepEqual(
+        trace(fake.calls, ['pause:start', 'pause:end', 'resume']),
+        ['pause:start', 'pause:end', 'resume'],
+        'ترتيب pause ثم resume غير محفوظ',
+      );
+      assert.equal(fake.calls.filter((call) => call === 'resume').length, 1, 'استئناف مكرر');
+      assert.equal(manager.blocked(), false, 'حالة حجب بلا فشل إخفاء');
+      // لا إرفاق غير آمن أثناء السباق: البطاقة المرفقة بقيت واحدة.
+      assert.equal(manager.attached(), 1, 'إرفاق غير آمن أثناء السباق');
+      assert.equal(fake.calls.includes('attach:slot-b:element'), false);
+    },
+    { overlay: overlay.overlay },
+  );
+});
+
+test('سباق الإغلاق مع فشل الإخفاء: لا استئناف ويبقى الحجب حتى محاولة ناجحة', async () => {
+  const overlay = createOverlay(false);
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map((arg) => String(arg)).join(' '));
+  };
+  try {
+    await withManager(
+      'aani-test-close-pause-fails',
+      async ({ manager, fake }) => {
+        assert.equal(await manager.attach('slot-a', element), true);
+
+        fake.blockPause();
+        overlay.set(true);
+        await tick();
+
+        // إغلاق النافذة أثناء الإخفاء: لا resume قبل الحسم.
+        overlay.set(false);
+        assert.equal(fake.calls.includes('resume'), false, 'resume قبل اكتمال pause');
+
+        // الإخفاء الجاري يرفض: لا استئناف والحالة تبقى محجوبة.
+        fake.setPauseFails(true);
+        fake.finishPause(true);
+        await tick();
+        assert.equal(fake.calls.includes('resume'), false, 'استئناف بعد فشل الإخفاء');
+        assert.equal(manager.blocked(), true, 'فشل الإخفاء لم يحجب الاستئناف');
+        assert.equal(
+          warnings.some((line) => line.includes('native feed pause failed')),
+          true,
+          'فشل الإخفاء ابتُلع صامتاً',
+        );
+
+        // محجوب: لا إرفاق جديد ولا استئناف قبل معالجة الفشل.
+        assert.equal(await manager.attach('slot-b', element), false);
+        assert.equal(fake.calls.includes('attach:slot-b:element'), false, 'إرفاق بعد فشل الإخفاء');
+        assert.equal(manager.attached(), 1, 'بطاقة أُضيفت بعد فشل الإخفاء');
+        assert.equal(fake.calls.includes('resume'), false, 'استئناف قبل معالجة الفشل');
+
+        // محاولة إخفاء لاحقة ناجحة: التعافي وفق حالة النوافذ (كلها مغلقة).
+        fake.setPauseFails(false);
+        assert.equal(await manager.pause(), true, 'المحاولة التالية لم تنجح');
+        assert.equal(manager.blocked(), false, 'الحجب بقي بعد نجاح الإخفاء');
+        assert.equal(
+          fake.calls.filter((call) => call === 'resume').length,
+          1,
+          'لم يقع استئناف واحد بعد التعافي',
+        );
+        assert.ok(
+          fake.calls.lastIndexOf('pause:end') < fake.calls.indexOf('resume'),
+          'استئناف مبكر قبل اكتمال الإخفاء',
+        );
+      },
+      { overlay: overlay.overlay },
+    );
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test('نافذة ثانية أثناء انتظار الإخفاء: لا استئناف حتى إغلاقها ثم مرة واحدة', async () => {
+  const overlay = createOverlay(false);
+  await withManager(
+    'aani-test-nested-during-pause',
+    async ({ manager, fake }) => {
+      assert.equal(await manager.attach('slot-a', element), true);
+
+      fake.blockPause();
+      overlay.set(true);
+      await tick();
+      assert.equal(fake.calls.filter((call) => call === 'pause:start').length, 1);
+
+      // إغلاق الأولى وفتح ثانية قبل اكتمال pause: لا استئناف ولا إخفاء مكرر.
+      overlay.set(false);
+      overlay.set(true);
+      assert.equal(fake.calls.includes('resume'), false, 'استئناف قبل اكتمال pause');
+
+      fake.finishPause();
+      await tick();
+      assert.equal(fake.calls.includes('resume'), false, 'استئناف ونافذة ثانية مفتوحة');
+      assert.deepEqual(
+        trace(fake.calls, ['pause:start', 'pause:end', 'resume']),
+        ['pause:start', 'pause:end'],
+        'ترتيب إخفاء/استئناف غير صحيح مع نافذة ثانية',
+      );
+
+      // إغلاق النافذة الثانية: استئناف واحد فقط وبلا إخفاء إضافي.
+      overlay.set(false);
+      assert.deepEqual(
+        trace(fake.calls, ['pause:start', 'pause:end', 'resume']),
+        ['pause:start', 'pause:end', 'resume'],
+        'لم يقع الاستئناف مرة واحدة بعد إغلاق النافذة الثانية',
+      );
+      assert.equal(fake.calls.filter((call) => call === 'pause:start').length, 1, 'إخفاء مكرر');
+      assert.equal(manager.blocked(), false);
+      assert.equal(manager.attached(), 1);
+    },
+    { overlay: overlay.overlay },
+  );
+});
+
+test('التدمير: إزالة المستمعين مرة واحدة، والأحداث المتأخرة لا تُبلَّغ', async () => {
+  await withManager('aani-test-destroy', async ({ manager, fake }) => {
+    const impressions: string[] = [];
+    await manager.attach('slot-a', { id: 'a' }, {
+      onImpression: (event) => impressions.push(String(event.slotKey)),
+    });
+    await manager.destroy();
+    await manager.destroy();
+
+    assert.equal(fake.destroyCalls(), 1, 'تدمير مكرر');
+    assert.deepEqual(
+      fake.listenersRemoved,
+      ['nativeAdImpression', 'nativeAdFailedToLoad', 'nativeAdPaid'],
+      'مستمع لم يُزل أو أُزيل مرتين',
+    );
+
+    fake.emit('nativeAdImpression', {
+      feedId: 'aani-test-destroy',
+      slotKey: 'slot-a',
+    });
+    assert.deepEqual(impressions, [], 'حدث بعد التدمير');
+    assert.equal(await manager.attach('slot-b', { id: 'b' }), false, 'إرفاق بعد التدمير');
+  });
+});
+
+const ALLOWED: NativeFeedReservation = { allowed: true, impressionId: 'imp-1' };
+
+function createReservationFakes(reservation: NativeFeedReservation = ALLOWED) {
+  const calls: string[] = [];
+  let confirmResult = true;
+  return {
+    calls,
+    deps: {
+      reserve: async () => {
+        calls.push('reserve');
+        return reservation;
+      },
+      confirm: async (impressionId: string) => {
+        calls.push(`confirm:${impressionId}`);
+        return confirmResult;
+      },
+      cancel: async (impressionId: string) => {
+        calls.push(`cancel:${impressionId}`);
+        return true;
+      },
+    },
+    failConfirm(value: boolean) {
+      confirmResult = value;
+    },
+  };
+}
+
+test('المتتبع: لا تأكيد بلا حجز مسموح، وتكرار حدث الظهور يؤكد مرة واحدة', async () => {
+  const denied = createReservationFakes({ allowed: false, reason: 'daily_cap' });
+  const deniedTracker = createNativeFeedImpressionTracker(denied.deps);
+  assert.deepEqual(await deniedTracker.start(), { allowed: false, reason: 'daily_cap' });
+  await deniedTracker.impression();
+  await deniedTracker.cancel();
+  assert.deepEqual(denied.calls, ['reserve'], 'تأكيد أو تحرير بلا حجز');
+
+  const fakes = createReservationFakes();
+  const tracker = createNativeFeedImpressionTracker(fakes.deps);
+  assert.deepEqual(await tracker.start(), ALLOWED);
+  assert.deepEqual(fakes.calls, ['reserve'], 'تأكيد قبل حدث الظهور');
+
+  await tracker.impression();
+  await tracker.impression();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1']);
+  assert.equal(tracker.confirmed(), true);
+
+  // بعد التأكيد لا تحرير: الصف صار ظهوراً محتسباً.
+  await tracker.cancel();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1']);
+});
+
+test('المتتبع: تحرير الحجز عند الفشل أو الإزالة، ولا تأكيد بعد التحرير', async () => {
+  const fakes = createReservationFakes();
+  const tracker = createNativeFeedImpressionTracker(fakes.deps);
+  await tracker.start();
+  await tracker.cancel();
+  await tracker.cancel();
+  assert.deepEqual(fakes.calls, ['reserve', 'cancel:imp-1']);
+
+  await tracker.impression();
+  assert.deepEqual(fakes.calls, ['reserve', 'cancel:imp-1']);
+  assert.equal(tracker.confirmed(), false);
+});
+
+test('المتتبع: فشل تأكيد الشبكة لا يعلن ظهوراً ويحرّر الحجز مرة واحدة', async () => {
+  const fakes = createReservationFakes();
+  fakes.failConfirm(false);
+  const tracker = createNativeFeedImpressionTracker(fakes.deps);
+  await tracker.start();
+  await tracker.impression();
+  await tracker.impression();
+  // فشل التأكيد لا يُعلن ظهوراً، والحجز يُحرَّر مرة واحدة فقط.
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1', 'cancel:imp-1']);
+  assert.equal(tracker.confirmed(), false);
+});
+
+test('الإزالة أثناء الحجز: تحرير بعد وصوله، ولا تأكيد بعده', async () => {
+  const calls: string[] = [];
+  let settle: ((value: NativeFeedReservation) => void) | undefined;
+  const tracker = createNativeFeedImpressionTracker({
+    reserve: () => {
+      calls.push('reserve');
+      return new Promise<NativeFeedReservation>((resolve) => {
+        settle = resolve;
+      });
+    },
+    confirm: async (impressionId: string) => {
+      calls.push(`confirm:${impressionId}`);
+      return true;
+    },
+    cancel: async (impressionId: string) => {
+      calls.push(`cancel:${impressionId}`);
+      return true;
+    },
+  });
+
+  const first = tracker.start();
+  const second = tracker.start();
+  assert.equal(first, second, 'حجزان متزامنان لنفس البطاقة');
+  assert.deepEqual(calls, ['reserve']);
+
+  // أُزيلت البطاقة قبل وصول الحجز: لا إنشاء ولا تأكيد، ويُحرَّر عند وصوله.
+  await tracker.cancel();
+  assert.deepEqual(calls, ['reserve']);
+
+  settle?.(ALLOWED);
+  assert.deepEqual(await first, ALLOWED);
+  assert.deepEqual(await second, ALLOWED);
+  assert.deepEqual(calls, ['reserve', 'cancel:imp-1']);
+
+  await tracker.impression();
+  assert.deepEqual(calls, ['reserve', 'cancel:imp-1']);
+  assert.equal(tracker.confirmed(), false);
+});
+
+test('انتهاء صلاحية الحجز قبل الظهور: لا تأكيد ويُحرَّر الحجز', async () => {
+  const calls: string[] = [];
+  let now = 1_000;
+  const tracker = createNativeFeedImpressionTracker({
+    reserve: async () => {
+      calls.push('reserve');
+      return ALLOWED;
+    },
+    confirm: async (impressionId: string) => {
+      calls.push(`confirm:${impressionId}`);
+      return true;
+    },
+    cancel: async (impressionId: string) => {
+      calls.push(`cancel:${impressionId}`);
+      return true;
+    },
+    now: () => now,
+  });
+
+  await tracker.start();
+  // مضت مهلة الحجز (دقيقتان) قبل أي حدث ظهور.
+  now += 2 * 60 * 1000 + 1;
+  await tracker.impression();
+  assert.deepEqual(calls, ['reserve', 'cancel:imp-1'], 'تأكيد بعد انتهاء الصلاحية');
+  assert.equal(tracker.confirmed(), false);
+});
+
+test('انتهاء الصلاحية أثناء الانتظار: لا تأكيد بعد الحد', async () => {
+  const calls: string[] = [];
+  let now = 5_000;
+  const tracker = createNativeFeedImpressionTracker({
+    reserve: async () => {
+      calls.push('reserve');
+      return ALLOWED;
+    },
+    confirm: async (impressionId: string) => {
+      calls.push(`confirm:${impressionId}`);
+      return true;
+    },
+    cancel: async (impressionId: string) => {
+      calls.push(`cancel:${impressionId}`);
+      return true;
+    },
+    now: () => now,
+  });
+
+  await tracker.start();
+  now += 60_000;
+  // الحد لم يُبلغ بعد: التأكيد يقع.
+  await tracker.impression();
+  assert.deepEqual(calls, ['reserve', 'confirm:imp-1']);
+  assert.equal(tracker.confirmed(), true);
+});
+
+
+/** متتبع بيد تحكم كامل في توقيت نتيجة التأكيد (سباق تأكيد/تحرير). */
+function createDeferredTracker(confirmMode: 'resolve' | 'reject' = 'resolve') {
+  const calls: string[] = [];
+  let settleConfirm: ((confirmed: boolean) => void) | null = null;
+  const tracker = createNativeFeedImpressionTracker({
+    reserve: async () => {
+      calls.push('reserve');
+      return { allowed: true, impressionId: 'imp-1' };
+    },
+    confirm: (impressionId: string) => {
+      calls.push(`confirm:${impressionId}`);
+      if (confirmMode === 'reject') return Promise.reject(new Error('confirm failed'));
+      return new Promise<boolean>((resolve) => {
+        settleConfirm = resolve;
+      });
+    },
+    cancel: async (impressionId: string) => {
+      calls.push(`cancel:${impressionId}`);
+      return true;
+    },
+  });
+  return {
+    calls,
+    tracker,
+    settle(confirmed: boolean) {
+      const settle = settleConfirm;
+      settleConfirm = null;
+      settle?.(confirmed);
+    },
+  };
+}
+
+test('سباق التأكيد: إلغاء أثناء تأكيد جارٍ لا يرسل تحريراً ولا يلغي حجزاً مثبتاً', async () => {
+  const fakes = createDeferredTracker();
+  await fakes.tracker.start();
+  const pending = fakes.tracker.impression();
+  // التأكيد صار جارياً على الخادم: أي إلغاء الآن لا يُرسل تحريراً متعارضاً.
+  fakes.tracker.cancel();
+  await Promise.resolve();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1'], 'تحرير أُرسل أثناء تأكيد جارٍ');
+  fakes.settle(true);
+  await pending;
+  assert.equal(fakes.tracker.confirmed(), true);
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1'], 'حجز مثبت لم يبق محفوظاً');
+  // إلغاء بعد التثبيت لا يحرّر حجزاً مؤكداً.
+  await fakes.tracker.cancel();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1'], 'تحرير بعد تثبيت الظهور');
+});
+
+test('سباق التأكيد: رفض التأكيد يحرّر الحجز مرة واحدة بعد انتهائه', async () => {
+  const fakes = createDeferredTracker();
+  await fakes.tracker.start();
+  const pending = fakes.tracker.impression();
+  fakes.tracker.cancel();
+  fakes.tracker.cancel();
+  await Promise.resolve();
+  assert.equal(
+    fakes.calls.filter((call) => call.startsWith('cancel')).length,
+    0,
+    'تحرير قبل نتيجة التأكيد',
+  );
+  fakes.settle(false);
+  await pending;
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1', 'cancel:imp-1'], 'تحرير مكرر أو ناقص');
+  assert.equal(fakes.tracker.confirmed(), false);
+  await fakes.tracker.cancel();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1', 'cancel:imp-1'], 'تحرير مكرر');
+});
+
+test('سباق التأكيد: فشل التأكيد يحرّر مرة واحدة ولا يُعلن ظهوراً', async () => {
+  const fakes = createDeferredTracker('reject');
+  await fakes.tracker.start();
+  // التأكيد يبدأ أولاً، ثم يأتي الإلغاء أثناءه، فلا تحرير قبل نتيجته.
+  const pending = fakes.tracker.impression();
+  fakes.tracker.cancel();
+  await pending;
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1', 'cancel:imp-1'], 'فشل التأكيد لم يحرر');
+  assert.equal(fakes.tracker.confirmed(), false, 'فشل التأكيد أُعلن ظهوراً');
+  await fakes.tracker.cancel();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1', 'cancel:imp-1'], 'تحرير مكرر');
+});
+
+test('سباق التأكيد: التحرير المتزامن مع التأكيد لا يكرر نداء الخادم', async () => {
+  const fakes = createDeferredTracker();
+  await fakes.tracker.start();
+  const first = fakes.tracker.impression();
+  // نداء ظهور ثانٍ أثناء التأكيد لا يكرر طلب الخادم.
+  await fakes.tracker.impression();
+  fakes.settle(true);
+  await first;
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1'], 'تأكيد مكرر');
+  assert.equal(fakes.tracker.confirmed(), true);
+});

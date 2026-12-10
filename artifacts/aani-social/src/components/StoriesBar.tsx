@@ -8,6 +8,9 @@ import { pauseInstant, playInstant, resumeInstant, stopInstant } from '@/lib/ins
 import { resolveMediaUrl } from '@/lib/mediaAccess';
 import { displayName } from '@/lib/types';
 import type { Profile } from '@/lib/types';
+import StoryAdOverlay from '@/components/ads/StoryAdOverlay';
+import { fetchAdsSettings, storyAdDue } from '@/lib/ads';
+import type { AdsSettings } from '@/lib/ads/types';
 import { notifySeenStoryIdsChanged, readSeenStoryIds, writeSeenStoryIds } from '@/lib/seenStories';
 import {
   clampCanvas,
@@ -241,6 +244,33 @@ export default function StoriesBar({
   const [isLiked, setIsLiked] = useState(false);
   const [isLikeSaving, setIsLikeSaving] = useState(false);
   const [storyViewsOpen, setStoryViewsOpen] = useState(false);
+
+  // إعلانات القصص: إعلان عمودي بين مجموعات المستخدمين وفق إعدادات الخادم.
+  // لا يلمس المؤقّت ولا الانتقال: يظهر فوق العارض، وعند الإغلاق يكمل العارض.
+  const [adsSettings, setAdsSettings] = useState<AdsSettings | null>(null);
+  const [storyAdOpen, setStoryAdOpen] = useState(false);
+  const storyGroupsSinceAdRef = useRef(0);
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const settings = await fetchAdsSettings();
+      if (active) setAdsSettings(settings);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+  const maybeShowStoryAd = useCallback(() => {
+    // الإعلان بين مجموعات المستخدمين وحده (لا داخل شرائح القصة نفسها)،
+    // والفاصل = max(insertAfterItems, minIntervalItems): لو كان الحد الأدنى
+    // أكبر من عدد العناصر قبل الإعلان فلا يتقارب إعلانان أكثر من المسموح.
+    storyGroupsSinceAdRef.current += 1;
+    if (!storyAdDue({ settings: adsSettings, groupsSinceAd: storyGroupsSinceAdRef.current })) return;
+    storyGroupsSinceAdRef.current = 0;
+    setStoryAdOpen(true);
+  }, [adsSettings]);
+  // إغلاق مستقر: مرجع ثابت لا يتغير مع إعادة الرسم، فلا يُعاد طلب الإعلان.
+  const closeStoryAd = useCallback(() => setStoryAdOpen(false), []);
   const [storyViewsLoading, setStoryViewsLoading] = useState(false);
   const [storyViewsError, setStoryViewsError] = useState(false);
   const [storyViewsCount, setStoryViewsCount] = useState(0);
@@ -2445,6 +2475,13 @@ export default function StoriesBar({
         />
       )}
 
+      {storyAdOpen ? (
+        <StoryAdOverlay
+          settings={adsSettings}
+          onDone={closeStoryAd}
+        />
+      ) : null}
+
       {currentStory && (
         <StoryViewer
           currentStory={currentStory}
@@ -2456,7 +2493,7 @@ export default function StoriesBar({
           storyVideoRef={storyVideoRef}
           currentTimeSec={currentTimeSec}
           showUI={showUI}
-          isPaused={isPaused}
+          isPaused={isPaused || storyAdOpen}
           isStoryOwner={isStoryOwner}
           isArchivedStory={archiveViewerOpen}
           originalStoryAuthor={originalStoryAuthor}
@@ -2489,7 +2526,10 @@ export default function StoriesBar({
           onNextStory={handleNextStory}
           onPreviousStory={handlePrevStory}
           onPreviousUser={goToPreviousUserStart}
-          onNextUser={goToNextUserStart}
+          onNextUser={() => {
+            maybeShowStoryAd();
+            goToNextUserStart();
+          }}
           onToggleShowUI={() => setShowUI(!showUI)}
           onPauseChange={setIsPaused}
           onVideoMetadata={handleStoryVideoMetadata}

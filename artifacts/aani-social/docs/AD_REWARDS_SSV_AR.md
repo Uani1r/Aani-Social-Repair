@@ -28,11 +28,12 @@
    إعلان، ويبقى استخدام التطبيق طبيعياً (رسالة `consent`).
 3. العميل يستدعي `ad-reward-session` بجلسة المستخدم: الدالة تتحقق أولاً من
    **المفتاح الخادمي** `AD_REWARD_SERVER_ENABLED`، ثم تقرأ الهوية من
-   `/auth/v1/user`، وتحدّد المنصة من ترويسة الطلب (`User-Agent`) لا من
-   الجسم، وتنشئ جلسة بقيمة 5 عبر `aani_ad_reward_create_session`
-   (المنصة ووحدة تلك المنصة والقيمة والعنصر من إعدادات الخادم)، ثم توقّع
-   `custom_data` بـHMAC-SHA256 (سر `AD_REWARD_SESSION_SECRET` في بيئة
-   الدالة فقط) مع المنصة داخل التوقيع.
+   `/auth/v1/user`، وتحدّد المنصة من ترويسة صريحة (`x-aani-ad-platform`)
+   تُقارن بترويسة الطلب لا بالجسم، وتنشئ جلسة بقيمة 5 عبر
+   `aani_ad_reward_create_session` (المنصة ووحدة تلك المنصة والقيمة والعنصر
+   من إعدادات الخادم)، ثم توقّع `custom_data` بـHMAC-SHA256 (سر
+   `AD_REWARD_SESSION_SECRET` في بيئة الدالة فقط) مع المنصة والوحدة والجلسة
+   والمستخدم وانتهاء الصلاحية داخل التوقيع.
 4. العميل يشغّل الإعلان الأصلي عبر جسر AdMob (`prepareRewardVideoAd` ثم
    `showRewardVideoAd`) مع `ssv.userId` و`ssv.customData` — داخل
    `earnAdReward` أيضاً، ولا يصل الطلب إلى هنا إلا بمفتاح البناء `true` وجسر
@@ -70,8 +71,19 @@
 
 - `AD_REWARD_AD_UNIT_ID_ANDROID` و`AD_REWARD_AD_UNIT_ID_IOS` مستقلتان؛ غياب
   إحداهما = لا منح لأي منصة (`configuration_missing`).
-- المنصة تُستنتج من `User-Agent` فقط؛ غير محسومة = لا جلسة. الوحدة المُعادة
-  هي وحدة تلك المنصة حصراً، ولا يمكن للعميل اختيار وحدة منصة أخرى.
+- `AD_REWARD_AD_UNIT_ID_WEB` وحدة مكافأة الويب (GAM: out-of-page REWARDED)
+  واختيارية: غيابها = لا جلسة ويب ولا منح ويب (`configuration_missing`)، ولا
+  تكسر منصتي التطبيق.
+- المنصة لا تُستنتج من `User-Agent` وحده: ترويسة iPhone تُطابق Safari على
+  iPhone وتطبيق iOS معاً، وترويسة Android تُطابق Chrome على Android وتطبيق
+  Android معاً. لذلك يرسل العميل ترويسة `x-aani-ad-platform` صريحة (`web`
+  من المتصفح، و`ios`/`android` من `Capacitor.getPlatform()` في التطبيق)،
+  ويقارنها الخادم بترويسة الطلب: `ios` بترويسة Android أو `android`
+  بترويسة iPhone = رفض تعارض، وترويسة فارغة أو تحمل المنصتين أو ترويسة
+  غائبة = لا جلسة. الوحدة المُعادة هي وحدة تلك المنصة حصراً، ولا يختار
+  العميل وحدة منصة أخرى.
+- جلسة الويب تُوقَّع بمنصة `web` والوحدة في `custom_data`، وSSV يقارن
+  `ad_unit` بالوحدة الموقّعة وبوحدة `web` من إعدادات الخادم، لا بوحدة أخرى.
 
 ## وحدة الزمن في SSV — milliseconds (ms)
 
@@ -113,11 +125,13 @@ iOS، Flutter، Unity). لذلك:
 - تطبيق iOS: `ca-app-pub-9250862386959827~3226715860`
   (`ios/App/App/Info.plist` في `GADApplicationIdentifier`).
 - وحدات إعلان المكافأة الإنتاجية **لا تُخزَّن في المستودع**: يقرأها الخادم من
-  متغيرَي البيئة `AD_REWARD_AD_UNIT_ID_ANDROID` و`AD_REWARD_AD_UNIT_ID_IOS`،
-  ولكل منصة وحدتها ولا تُشتق واحدة من الأخرى.
-- الثابتان `AD_REWARD_TEST_AD_UNIT_ANDROID` و`AD_REWARD_TEST_AD_UNIT_IOS` في
-  `supabase/functions/_shared/adRewards.ts` اختباريان للاختبارات وحدها، ولا
-  يُستخدمان في الإنتاج (ولا تُرسل إشعارات SSV للإعلانات الاختبارية).
+  متغيرات البيئة `AD_REWARD_AD_UNIT_ID_ANDROID` و`AD_REWARD_AD_UNIT_ID_IOS`
+  و`AD_REWARD_AD_UNIT_ID_WEB` (اختيارية)، ولكل منصة وحدتها ولا تُشتق واحدة
+  من الأخرى.
+- الثوابت `AD_REWARD_TEST_AD_UNIT_ANDROID` و`AD_REWARD_TEST_AD_UNIT_IOS`
+  و`AD_REWARD_TEST_AD_UNIT_WEB` في
+  `supabase/functions/_shared/adRewards.ts` اختبارية للاختبارات وحدها، ولا
+  تُستخدم في الإنتاج (ولا تُرسل إشعارات SSV للإعلانات الاختبارية).
 - لا مفاتيح ولا أسرار في المستودع؛ سر الجلسة في بيئة الدوال وحدها.
 
 ## حالة التسجيل الأصلي
@@ -203,17 +217,26 @@ iOS، Flutter، Unity). لذلك:
    `AD_REWARD_AD_UNIT_ID_ANDROID`، `AD_REWARD_AD_UNIT_ID_IOS`،
    `AD_REWARD_SESSION_SECRET` (سر عشوائي طويل)، `AD_REWARD_TIMESTAMP_UNIT`
    (`ms` وحدها، وهي الوحدة المعتمدة)، واختيارياً `AD_REWARD_ITEM`
-   (افتراضياً `coins`).
+   (افتراضياً `coins`)، واختيارياً `AD_REWARD_AD_UNIT_ID_WEB` لوحدة مكافأة
+   الويب في GAM (غيابها = لا جلسة ويب ولا منح ويب).
 2. في AdMob: وحدة إعلان مكافأة إنتاجية + تفعيل SSV + تسجيل رابط المعاودة
    `https://<project>.supabase.co/functions/v1/ad-reward-ssv` على الpath
-   المطابق لـ`ad-reward-ssv`.
+   المطابق لـ`ad-reward-ssv`. ولإعلان مكافأة الويب: وحدة GAM بصيغة
+   Rewarded مع SSV مسجَّل على الرابط نفسه.
 3. نشر الدالتين `ad-reward-session` و`ad-reward-ssv` (خارج هذه المهمة).
 4. الواجهة: **لا خطوة متبقية** — زر «اكسب مجاناً» موصول في `SettingsModal.tsx`
-   (الأسطر 240–243) ويصل إلى `earnAdReward`، ومفتاح البناء مفعَّل في البند 5
-   أدناه. يبقى التحقق على جهاز أصلي بعد نشر الدالتين.
+   (الأسطر 240–243) ويصل إلى `earnAdReward` على التطبيق، وإلى `earnWebAdReward`
+   في المتصفح (جلسة خادمية ثم GAM ثم انتظار تأكيد SSV)، ومفتاح البناء مفعَّل
+   في البند 5 أدناه. يبقى التحقق على جهاز أصلي وبمتصفح بعد نشر الدالتين.
 5. مفتاح البناء `VITE_AD_REWARDS_ENABLED=true`: مضبوط في `.env.production`،
    فلا يحتاج خطوة — هو نفسه الذي يصل إلى نسختَي Android وiOS عبر الأصول.
-6. التحقق من SSV على إعلان إنتاجي فقط: **إشعارات SSV لا تُرسل للإعلانات
+6. الويب يحتاج كذلك `VITE_ADS_WEB_NETWORK_CODE` و`VITE_ADS_WEB_UNIT_REWARDED`
+   في بيئة البناء (قيم عامة فقط)، وبلا أي منهما يعيد المسار `no_provider`
+   بلا طلب إعلان ولا منح.
+7. جلسة الويب تحتاج ترحيل `20280112000000_aani_ad_reward_web_platform.sql`
+   مطبَّقاً (مصدره في المستودع ولم يُطبَّق من هذه المهمة)؛ بدونه ترفض القاعدة
+   منصة `web` فيبقى إعلان مكافأة الويب بلا جلسة وبلا منح.
+8. التحقق من SSV على إعلان إنتاجي فقط: **إشعارات SSV لا تُرسل للإعلانات
    الاختبارية**، فلا يُختبر المنح الكامل إلا بإعلان إنتاجي.
 
 (التثبيت وتسجيل المنصتين تمّا في هذه المهمة: `pnpm-lock.yaml` محدَّث، و
@@ -227,6 +250,9 @@ iOS، Flutter، Unity). لذلك:
   يُختبر بإعلان إنتاجي بعد نشر الدالتين وتفعيل `AD_REWARD_SERVER_ENABLED`.
 - `PopularityGiftsSheet.tsx` مطابق لـ`main` عمداً: أي زر هناك مهمة مستقلة،
   وليس شرطاً لعمل المسار من الإعدادات.
+- مكافأة الويب لم تُعرض فعلياً في متصفح هنا: الوحدات تُضبط في بيئة البناء،
+  ووصول `custom_data` مع إشعار SSV من GAM لا يُثبته إلا إعلان إنتاجي حقيقي
+  مع وحدة Rewarded وSSV مسجَّل على رابط الدالة.
 
 ## ملاحظات
 

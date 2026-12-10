@@ -1,12 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 
 import ReelSlide from '@/components/ReelSlide';
+import AdFrame from '@/components/ads/AdFrame';
 import { ReelsSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
 import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostCoverUrl, getPostDestination } from '@/lib/types';
+import { adSlotKey, buildReelsSequence, fetchAdsSettings, nextReelIdAfter, planAdSlots, reelActiveIndex, reelsAnchorIndex } from '@/lib/ads';
+import type { AdResult, AdsSettings } from '@/lib/ads/types';
+
 import { preloadImage, releaseVideoPreloadCandidate, setVideoPreloadCandidate } from '@/lib/mediaPreload';
 import { startReelsViewingSession } from '@/lib/reelsViewingSession';
 
@@ -94,13 +98,105 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
     ...userPendingPosts.map(item => item.post),
     ...posts.filter(post => !userPendingPosts.some(item => item.id === post.id)),
   ];
-  const currentPost = visiblePosts[activeIndex];
-  const nextPost = visiblePosts[activeIndex + 1];
+
+  // إعلانات Reels: الإعدادات والسقف من الخادم وحده، والتسلسل المختلط
+  // (ريل/إعلان) يُبنى هنا. إعلان لا يظهر إذا كان المفتاح أو الموضع مغلقاً أو
+  // بلغ المستخدم السقف، ولا يقاطع التمرير إن فشل تحميله.
+  const [adsSettings, setAdsSettings] = useState<AdsSettings | null>(null);
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const settings = await fetchAdsSettings();
+      if (active) setAdsSettings(settings);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+  // مواضع إعلان لم يظهر فيها إعلان (فشل/مهلة/لا مخزون/إلغاء): تُسقط من
+  // التسلسل، فلا تبقى شريحة إعلان سوداء فارغة بين الريلز.
+  const [droppedAdKeys, setDroppedAdKeys] = useState<ReadonlySet<string>>(() => new Set<string>());
+  // عدد الشرائح المسقَطة قبل الشريحة الظاهرة: يُنقص التمرير بمقدارها فقط.
+  const pendingShiftRef = useRef(0);
+  // آخر ريل ظهر للمستخدم: يُستخدم لتثبيت الموضع بعد إسقاط شريحة قبله.
+  const currentReelIdRef = useRef<string | null>(null);
+  const adSlots = planAdSlots({
+    settings: adsSettings,
+    placement: 'reels',
+    itemCount: visiblePosts.length,
+  });
+  const sequence = buildReelsSequence({
+    posts: visiblePosts,
+    adSlots,
+    adKeyForSlot: (index) => adSlotKey('reels', index, adsSettings?.placements.reels.usedToday ?? 0),
+    droppedAdKeys,
+  });
+  const sequenceRef = useRef(sequence);
+  sequenceRef.current = sequence;
+
+  const handleAdResult = useCallback((key: string, result: AdResult) => {
+    // ظهور إعلان يبقى في مكانه؛ وما لم يظهر تُسقط شريحته وحدها.
+    if (result.kind === 'ad') return;
+    const droppedIndex = sequenceRef.current.findIndex(
+      (item) => item.kind === 'ad' && item.key === key,
+    );
+    // فشل الإعلان الذي يشغل الشريحة الظاهرة: الريل التالي يحل مكانه في
+    // الموضع نفسه. يُثبَّت المعرّف عليه قبل الإسقاط، فلا يعود التمرير إلى
+    // الريل السابق ولا يقفز إلى مقطع آخر. بلا ريل تالٍ يبقى الموضع كما هو.
+    if (droppedIndex >= 0 && droppedIndex === activeIndexRef.current) {
+      const nextReelId = nextReelIdAfter(sequenceRef.current, droppedIndex);
+      if (nextReelId) currentReelIdRef.current = nextReelId;
+    }
+    // شريحة قبل الشريحة الظاهرة تقصّر التسلسل، فيُنقص التمرير بمقدار شريحة
+    // واحدة ليبقى الفيديو نفسه. وإذا كانت هي الشريحة الظاهرة فلا يُحرَّك
+    // التمرير: الريل التالي يحل مكانها في الموضع نفسه.
+    if (droppedIndex >= 0 && droppedIndex < activeIndexRef.current) {
+      pendingShiftRef.current += 1;
+    }
+    setDroppedAdKeys((previous) => {
+      if (previous.has(key)) return previous;
+      const next = new Set(previous);
+      next.add(key);
+      return next;
+    });
+  }, []);
+
+  const currentItem = sequence[activeIndex];
+  const currentPost = currentItem?.kind === 'reel' ? currentItem.post : undefined;
+  const nextItem = sequence[activeIndex + 1];
+  const nextPost = nextItem?.kind === 'reel' ? nextItem.post : undefined;
   const currentPosterUrl = currentPost ? getPostCoverUrl(currentPost) : null;
   const nextPosterUrl = nextPost ? getPostCoverUrl(nextPost) : null;
   const nextMediaUrl = nextPost?.media_url || nextPost?.media_urls?.[0] || null;
   const currentPostId = currentPost?.id || 'start';
-  const visiblePostsSignature = visiblePosts.map(post => post.id).join(',');
+  const visiblePostsSignature = sequence.map(item => item.kind === 'reel' ? item.post.id : item.key).join(',');
+  // تغيّر التسلسل: إسقاط شريحة إعلان (لم تظهر) أو إدراج مواضع إعلان بعد
+  // وصول الإعدادات. في الحالتين يُعاد ضبط التمرير على الريل نفسه بمعرّفه
+  // (لا برقم الفهرس)، فلا يقفز المستخدم إلى ريل آخر ولا يضيع مكانه.
+  const trackedSignatureRef = useRef<string | null>(null);
+  useEffect(() => {
+    // البصمة تشمل شرائح الإعلان أيضاً: إدراج موضع إعلان أو إسقاطه يغيّرها.
+    if (trackedSignatureRef.current === visiblePostsSignature) return;
+    const previous = trackedSignatureRef.current;
+    trackedSignatureRef.current = visiblePostsSignature;
+    pendingShiftRef.current = 0;
+    const container = scrollRef.current;
+    const anchorId = currentReelIdRef.current;
+    // أول رسم: يُسجّل الريل الظاهر بلا تحريك التمرير.
+    if (!container || !previous) return;
+    // الريل نفسه يُعاد إيجاده بعد إدراج/إسقاط شرائح الإعلان: لا رقم الفهرس.
+    const index = reelsAnchorIndex(sequence, anchorId, activeIndexRef.current);
+    if (index === activeIndexRef.current) return;
+    container.scrollTop = index * container.clientHeight;
+    activeIndexRef.current = index;
+    setActiveIndex(index);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visiblePostsSignature]);
+
+  // آخر ريل ظاهر يُحفظ دائماً، حتى عند وصول الإعدادات أو إسقاط إعلان قبله.
+  useEffect(() => {
+    if (currentItem?.kind === 'reel') currentReelIdRef.current = currentItem.post.id;
+  }, [currentItem]);
 
   useEffect(() => {
     if (loading) return;
@@ -123,10 +219,11 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
     if (!openReelId) return;
     const container = scrollRef.current;
     if (!container) return;
-    const index = visiblePosts.findIndex(post => post.id === openReelId);
+    const index = sequence.findIndex(item => item.kind === 'reel' && item.post.id === openReelId);
     if (index < 0) return;
     container.scrollTop = index * container.clientHeight;
     activeIndexRef.current = index;
+    currentReelIdRef.current = openReelId;
     setActiveIndex(index);
   }, [loading, location, visiblePostsSignature]);
 
@@ -137,11 +234,20 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
       onScroll={event => {
         const container = event.currentTarget;
         saveReelsScrollPosition(userId, container.scrollTop);
-        const index = Math.min(visiblePosts.length - 1, Math.max(0, Math.round(container.scrollTop / Math.max(1, container.clientHeight))));
+        // الفهرس من عدد شرائح التسلسل الفعلي (ريل وإعلان)، فلا يتوقف التمرير
+        // قبل آخر شريحة بعد إدراج الإعلانات.
+        const index = reelActiveIndex({
+          scrollTop: container.scrollTop,
+          slideHeight: container.clientHeight,
+          itemCount: sequence.length,
+        });
         if (index !== activeIndexRef.current) {
           activeIndexRef.current = index;
           setActiveIndex(index);
         }
+        // آخر ريل ظهر: يُستخدم لتثبيت الموضع إذا أُسقطت شريحة إعلان قبله.
+        const item = sequence[index];
+        if (item?.kind === 'reel') currentReelIdRef.current = item.post.id;
       }}
     >
       {loading && <ReelsSkeleton />}
@@ -156,10 +262,24 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
       {!loading && !error && !visiblePosts.length && (
         <EmptyState className="h-full" />
       )}
-      {visiblePosts.map((post, index) => {
-        if (Math.abs(index - activeIndex) > 1) {
-          return <div key={`${post.id}:${post.reposter_id || 'original'}`} className="reel-slide" aria-hidden="true" />;
+      {sequence.map((item, index) => {
+        if (item.kind === 'ad') {
+          // شريحة الإعلان تبقى مركّبة حتى مع الابتعاد، فلا يُعاد طلب الموضع
+          // عند التنقل ذهاباً وإياباً؛ والطلب يبدأ مرة واحدة عند ظهورها (كسول).
+          return (
+            <div key={item.key} className="reel-slide flex items-center justify-center bg-black">
+              <AdFrame
+                placement="reels"
+                settings={adsSettings}
+                onResult={(result) => handleAdResult(item.key, result)}
+              />
+            </div>
+          );
         }
+        if (Math.abs(index - activeIndex) > 1) {
+          return <div key={`${item.post.id}:${item.post.reposter_id || 'original'}`} className="reel-slide" aria-hidden="true" />;
+        }
+        const post = item.post;
         const pending = pendingById.get(post.id);
         return (
           <ReelSlide

@@ -19,8 +19,8 @@ export const AD_REWARD_AMOUNT = 5;
 /** عنصر المكافأة كما يُضبط في وحدة الإعلان. */
 export const AD_REWARD_ITEM = "coins";
 
-/** المنصتان المدعومتان، ولكل واحدة وحدة إعلان مستقلة في إعدادات الخادم. */
-export const AD_REWARD_PLATFORMS = ["android", "ios"] as const;
+/** المنصات المدعومة، ولكل واحدة وحدة إعلان مستقلة في إعدادات الخادم. */
+export const AD_REWARD_PLATFORMS = ["android", "ios", "web"] as const;
 export type AdRewardPlatform = (typeof AD_REWARD_PLATFORMS)[number];
 
 /**
@@ -32,6 +32,12 @@ export const AD_REWARD_TEST_AD_UNIT_ANDROID =
   "ca-app-pub-3940256099942544/5224354917";
 export const AD_REWARD_TEST_AD_UNIT_IOS =
   "ca-app-pub-3940256099942544/1712485313";
+/**
+ * وحدة مكافأة الويب للاختبارات فقط (GAM: out-of-page REWARDED).
+ * ليست وحدة إعلان حقيقية ولا تُستخدم في الإنتاج: الخادم يقرأ وحدة الويب من
+ * `AD_REWARD_AD_UNIT_ID_WEB`، وغيابها يعني لا جلسة ولا منح على الويب.
+ */
+export const AD_REWARD_TEST_AD_UNIT_WEB = "test-only-web-rewarded-unit";
 
 /** خادم المفاتيح العام الرسمي لـAdMob SSV. */
 export const ADMOB_VERIFIER_KEYS_URL =
@@ -51,6 +57,11 @@ export const AD_REWARD_SERVER_ENABLED_ENV = "AD_REWARD_SERVER_ENABLED";
 /** وحدة إعلان المكافأة لكل منصة (مستقلة، ولا تُشتق من وحدة الأخرى). */
 export const AD_REWARD_AD_UNIT_ANDROID_ENV = "AD_REWARD_AD_UNIT_ID_ANDROID";
 export const AD_REWARD_AD_UNIT_IOS_ENV = "AD_REWARD_AD_UNIT_ID_IOS";
+/**
+ * وحدة مكافأة الويب (Google Ad Manager: out-of-page REWARDED).
+ * اختيارية: غيابها يعني لا جلسة مكافأة على الويب (بلا كسر لمنصتي التطبيق).
+ */
+export const AD_REWARD_AD_UNIT_WEB_ENV = "AD_REWARD_AD_UNIT_ID_WEB";
 
 /**
  * وحدة `timestamp` في إشعار SSV: milliseconds (ms) حصراً، كما تصفها وثائق
@@ -235,6 +246,8 @@ export type AdRewardSessionToken = {
   sessionId: string;
   userId: string;
   platform: AdRewardPlatform;
+  /** وحدة الإعلان التي وُقّعت مع الجلسة: SSV يقارنها بوحدة الإشعار. */
+  adUnitId: string;
 };
 
 /** المفتاح الخادمي: true فقط بقيمة "true" حرفية؛ أي شيء آخر تعطيل. */
@@ -260,6 +273,9 @@ export function readAdRewardConfiguration(
 ): AdRewardConfiguration | null {
   const androidUnit = (env(AD_REWARD_AD_UNIT_ANDROID_ENV) ?? "").trim();
   const iosUnit = (env(AD_REWARD_AD_UNIT_IOS_ENV) ?? "").trim();
+  // وحدة الويب اختيارية: لا تكسر مسار التطبيق عند غيابها، وبلا وحدة ويب
+  // يُرفض طلب جلسة الويب (لا مكافأة على الويب بلا وحدة GAM).
+  const webUnit = (env(AD_REWARD_AD_UNIT_WEB_ENV) ?? "").trim();
   const sessionSecret = (env(AD_REWARD_SECRET_ENV) ?? "").trim();
   const rewardItem = (env(AD_REWARD_ITEM_ENV) ?? AD_REWARD_ITEM).trim();
   const timestampUnit = readAdRewardTimestampUnit(env);
@@ -268,7 +284,7 @@ export function readAdRewardConfiguration(
   if (!androidUnit || !iosUnit || !sessionSecret) return null;
   if (!rewardItem || !timestampUnit) return null;
   return {
-    adUnitByPlatform: { android: androidUnit, ios: iosUnit },
+    adUnitByPlatform: { android: androidUnit, ios: iosUnit, web: webUnit },
     rewardAmount: AD_REWARD_AMOUNT,
     rewardItem,
     sessionSecret,
@@ -285,19 +301,70 @@ export function readAdRewardAdUnitForPlatform(
 }
 
 /**
- * المنصة من ترويسة الطلب (User-Agent) لا من جسم يرسله العميل.
- * غير محسومة (لا iOS ولا Android، أو الاثنان معاً) → null فلا جلسة.
+ * المنصة المعلنة من العميل في ترويسة صريحة.
+ *
+ * السبب الجذري: الـUser-Agent وحده لا يميّز Safari على iPhone عن تطبيق iOS
+ * الأصلي، ولا Chrome على Android عن تطبيق Android الأصلي؛ فكان المتصفح يُعامل
+ * كتطبيق (وحدة AdMob) أو العكس. لذلك يعلن العميل منصته (من
+ * `Capacitor.getPlatform()`: ios/android/web)، والخادم يتحقق من توافقها مع
+ * ترويسة الطلب ويرفض أي تعارض أو غياب. الوحدة والقيمة والعنصر والهوية تبقى
+ * من إعدادات الخادم ورمز الجلسة وحده، ولا يختارها العميل.
  */
-export function detectAdRewardPlatform(
+export const AD_REWARD_PLATFORM_HEADER = "x-aani-ad-platform";
+
+export type AdRewardPlatformResolution =
+  | { ok: true; platform: AdRewardPlatform }
+  | {
+    ok: false;
+    code: "platform_unresolved" | "platform_invalid" | "platform_conflict";
+  };
+
+/** صنف ترويسة الطلب: لا يميّز المتصفح من التطبيق على المنصتين. */
+export function readAdRewardUaClass(
   userAgent: string | null | undefined,
-): AdRewardPlatform | null {
+): "empty" | "ios" | "android" | "ambiguous" | "desktop" {
   const value = (userAgent ?? "").toLowerCase();
-  if (!value) return null;
+  if (!value.trim()) return "empty";
   const ios = value.includes("iphone") || value.includes("ipad") ||
     value.includes("ipod");
   const android = value.includes("android");
-  if (ios === android) return null;
-  return ios ? "ios" : "android";
+  if (ios && android) return "ambiguous";
+  if (ios) return "ios";
+  if (android) return "android";
+  return "desktop";
+}
+
+/**
+ * قرار المنصة: الإشارة الصريحة تفصل المتصفح من التطبيق، ثم تُقارن بترويسة
+ * الطلب فلا تُقبل منصة تخالفها:
+ *
+ * - `ios` تُقبل فقط بترويسة iPhone/iPad/iPod.
+ * - `android` تُقبل فقط بترويسة Android.
+ * - `web` متصفح: ترويسة iOS أو Android أو حاسوب كلها متصفحات.
+ * - ترويسة فارغة أو تحمل المنصتين معاً أو إشارة غائبة/غير معروفة → رفض.
+ */
+export function resolveAdRewardPlatform(input: {
+  userAgent: string | null | undefined;
+  declared: string | null | undefined;
+}): AdRewardPlatformResolution {
+  const ua = readAdRewardUaClass(input.userAgent);
+  if (ua === "empty") return { ok: false, code: "platform_unresolved" };
+  if (ua === "ambiguous") return { ok: false, code: "platform_conflict" };
+  const declared = (input.declared ?? "").trim().toLowerCase();
+  if (declared !== "android" && declared !== "ios" && declared !== "web") {
+    return { ok: false, code: "platform_invalid" };
+  }
+  if (declared === "ios") {
+    return ua === "ios"
+      ? { ok: true, platform: "ios" }
+      : { ok: false, code: "platform_conflict" };
+  }
+  if (declared === "android") {
+    return ua === "android"
+      ? { ok: true, platform: "android" }
+      : { ok: false, code: "platform_conflict" };
+  }
+  return { ok: true, platform: "web" };
 }
 
 function readParam(query: string, name: string): string {
@@ -507,12 +574,14 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
 
 /**
  * custom_data = v1.<base64url(payload)>.<base64url(HMAC)>
- * payload = {"sid": sessionId, "uid": userId, "plat": "android"|"ios", "exp": ms}
+ * payload = {"sid": sessionId, "uid": userId, "plat": "android"|"ios"|"web",
+ *            "unit": adUnitId, "exp": ms}
  */
 export async function signAdRewardCustomData(input: {
   sessionId: string;
   userId: string;
   platform: AdRewardPlatform;
+  adUnitId: string;
   expiresAtMs: number;
   secret: string;
 }): Promise<string> {
@@ -520,6 +589,7 @@ export async function signAdRewardCustomData(input: {
     sid: input.sessionId,
     uid: input.userId,
     plat: input.platform,
+    unit: input.adUnitId,
     exp: input.expiresAtMs,
   });
   const encoded = bytesToBase64Url(new TextEncoder().encode(payload));
@@ -560,7 +630,13 @@ export async function verifyAdRewardCustomData(input: {
 
   const payloadBytes = base64UrlToBytes(parts[1]);
   if (!payloadBytes) return null;
-  let payload: { sid?: unknown; uid?: unknown; plat?: unknown; exp?: unknown };
+  let payload: {
+    sid?: unknown;
+    uid?: unknown;
+    plat?: unknown;
+    unit?: unknown;
+    exp?: unknown;
+  };
   try {
     payload = JSON.parse(new TextDecoder().decode(payloadBytes));
   } catch {
@@ -570,10 +646,13 @@ export async function verifyAdRewardCustomData(input: {
   const userId = typeof payload.uid === "string" ? payload.uid : "";
   const expiresAt = typeof payload.exp === "number" ? payload.exp : 0;
   const platform = payload.plat;
+  const adUnitId = typeof payload.unit === "string" ? payload.unit.trim() : "";
   if (!sessionId || !userId) return null;
   if (!Number.isFinite(expiresAt) || expiresAt <= input.now) return null;
-  if (platform !== "android" && platform !== "ios") return null;
-  return { sessionId, userId, platform };
+  if (platform !== "android" && platform !== "ios" && platform !== "web") return null;
+  // الوحدة موقّعة مع الجلسة: لا تُقبل جلسة بلا وحدة (وإلا صار تغييرها ممكناً).
+  if (!adUnitId) return null;
+  return { sessionId, userId, platform, adUnitId };
 }
 
 /**
@@ -619,7 +698,15 @@ export async function evaluateAdRewardCallback(input: {
     return { ok: false, code: "custom_data_user_mismatch" };
   }
   // الوحدة تُقارن بوحدة المنصة المثبتة في الجلسة الموقّعة، لا بأي وحدة أخرى.
-  if (params.adUnit.trim() !== readAdRewardAdUnitForPlatform(configuration, token.platform)) {
+  // وبلا وحدة مضبوطة لهذه المنصة (مكافأة ويب قبل ضبط وحدة GAM) لا قرار ولا
+  // منح: الرفض fail-closed بلا أي تعديل رصيد.
+  const expectedAdUnit = readAdRewardAdUnitForPlatform(configuration, token.platform);
+  if (!expectedAdUnit) return { ok: false, code: "configuration_missing" };
+  // الوحدة الموقّعة والوحدة المضبوطة والإشعار: ثلاثتها واحدة، وإلا لا منح.
+  if (token.adUnitId !== expectedAdUnit) {
+    return { ok: false, code: "ad_unit_unapproved" };
+  }
+  if (params.adUnit.trim() !== token.adUnitId) {
     return { ok: false, code: "ad_unit_unapproved" };
   }
 
@@ -629,7 +716,7 @@ export async function evaluateAdRewardCallback(input: {
     sessionId: token.sessionId,
     transactionId: params.transactionId.trim(),
     platform: token.platform,
-    adUnitId: readAdRewardAdUnitForPlatform(configuration, token.platform),
+    adUnitId: expectedAdUnit,
     rewardAmount: configuration.rewardAmount,
     rewardItem: configuration.rewardItem,
   };

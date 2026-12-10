@@ -717,8 +717,8 @@ begin
   end if;
   for v_row in select * from jsonb_array_elements(v) loop
     if (v_row ->> 'capability') = 'admin'
-       and jsonb_array_length(v_row -> 'permissions') <> 10 then
-      raise exception 'ASSERT: the admin account must keep its ten effective permissions, got %',
+       and jsonb_array_length(v_row -> 'permissions') <> 11 then
+      raise exception 'ASSERT: the admin account must keep its eleven effective permissions (ten + admin.ads.manage), got %',
         v_row -> 'permissions';
     end if;
     if (v_row ->> 'capability') = 'financial'
