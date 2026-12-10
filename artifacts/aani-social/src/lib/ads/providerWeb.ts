@@ -5,8 +5,9 @@
  * - لا تُحمَّل مكتبة GPT ولا تُعرَّف ANY وحدة قبل وجود معرّف الشبكة ومعرّف
  *   الوحدة في بيئة البناء؛ بلا هذه القيم النتيجة `no_provider` بلا طلب.
  * - فشل التحميل أو الحجب (adblock) أو غياب المخزون → `none` بلا نجاح وهمي.
- * - إعلان المكافأة على الويب يحتاج وحدة GAM مكافأة مع تحقق خادمي مُفعّل،
- *   ولم يُربط بعد: الدالة `rewarded()` تعيد `unsupported` صراحةً.
+ * - إعلان المكافأة على الويب يحتاج وحدة GAM مكافأة مع تحقق خادمي مُفعّل.
+ *   الربط الكامل في `webRewarded.ts`: جلسة خادمية قبل العرض، و`custom_data`
+ *   الموقّع يُمرَّر استهدافاً فيصل مع إشعار SSV، والمنح على الخادم وحده.
  */
 
 import type { AdNoAdReason, AdPlacement, AdProvider, AdResult } from './types';
@@ -38,6 +39,8 @@ type GptPubAds = {
   addEventListener(name: string, handler: (event: GptEvent) => void): void;
   /** إزالة المستمع اختيارية في بعض النسخ؛ تُستخدم عند توفرها فقط. */
   removeEventListener?(name: string, handler: (event: GptEvent) => void): void;
+  /** مفتاح استهداف على مستوى الصفحة (custom_data لجلسة المكافأة). */
+  setTargeting?(key: string, value: string): void;
 };
 /** يصدَّر للاختبارات: بديل GPT اصطناعي يلعب دور المكتبة بلا شبكة. */
 export type Googletag = {
@@ -421,6 +424,11 @@ export interface RewardedSlotRequest {
   schedule?: (callback: () => void, ms: number) => number;
   cancelSchedule?: (id: number) => void;
   signal?: AbortSignal;
+  /**
+   * `custom_data` الموقّع من جلسة المكافأة الخادمية: يُمرَّر استهدافاً في
+   * الطلب، وSSV في الخادم يتحقق منه ويمنح. لا يُقرأ هنا ولا يمنح شيئاً.
+   */
+  customData?: string;
 }
 
 function payloadText(value: unknown): string {
@@ -541,6 +549,10 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
       }
       targetSlot = created;
       pubads = api.pubads();
+      // ربط الجلسة الموقّعة بالطلب: SSV يتحقق منها في الخادم وحده.
+      if (request.customData) {
+        pubads.setTargeting?.('custom_data', request.customData);
+      }
       pubads.addEventListener('rewardedSlotReady', onReady);
       pubads.addEventListener('rewardedSlotGranted', onGranted);
       pubads.addEventListener('rewardedSlotClosed', onClosed);
@@ -563,6 +575,8 @@ export interface WebRewardedShowInput {
   onReady: () => boolean | Promise<boolean>;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** `custom_data` الموقّع من جلسة المكافأة الخادمية (ربط SSV). */
+  customData?: string;
 }
 
 /**
@@ -588,5 +602,6 @@ export async function showWebRewarded(input: WebRewardedShowInput): Promise<Rewa
     onReady: input.onReady,
     timeoutMs: input.timeoutMs,
     signal: input.signal,
+    customData: input.customData,
   });
 }

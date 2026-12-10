@@ -14,6 +14,7 @@ import {
   AD_REWARD_ITEM,
   AD_REWARD_TEST_AD_UNIT_ANDROID,
   AD_REWARD_TEST_AD_UNIT_IOS,
+  AD_REWARD_TEST_AD_UNIT_WEB,
   evaluateAdRewardCallback,
   parseAdRewardQuery,
   parseAdRewardTimestamp,
@@ -46,6 +47,7 @@ const USER_ID = "22222222-2222-4222-8222-222222222222";
 const OTHER_USER_ID = "33333333-3333-4333-8333-333333333333";
 const ANDROID_UNIT = AD_REWARD_TEST_AD_UNIT_ANDROID;
 const IOS_UNIT = AD_REWARD_TEST_AD_UNIT_IOS;
+const WEB_UNIT = AD_REWARD_TEST_AD_UNIT_WEB;
 const SECRET = "test-only-session-secret";
 const KEY_ID = "1234567890";
 const KEYS_URL = "https://keys.test/admob-verifier-keys.json";
@@ -96,6 +98,7 @@ function env(overrides: Record<string, string | undefined> = {}) {
     AD_REWARD_SERVER_ENABLED: "true",
     AD_REWARD_AD_UNIT_ID_ANDROID: ANDROID_UNIT,
     AD_REWARD_AD_UNIT_ID_IOS: IOS_UNIT,
+    AD_REWARD_AD_UNIT_ID_WEB: WEB_UNIT,
     AD_REWARD_ITEM: AD_REWARD_ITEM,
     AD_REWARD_SESSION_SECRET: SECRET,
     AD_REWARD_TIMESTAMP_UNIT: "ms",
@@ -138,7 +141,7 @@ type UrlOverrides = {
   rewardItem?: string;
   transactionId?: string;
   timestamp?: string;
-  platform?: "android" | "ios";
+  platform?: "android" | "ios" | "web";
 };
 
 async function buildUrl(overrides: UrlOverrides = {}): Promise<string> {
@@ -152,7 +155,11 @@ async function buildUrl(overrides: UrlOverrides = {}): Promise<string> {
     secret: SECRET,
   });
   const unit = overrides.adUnit ??
-    (platform === "ios" ? IOS_UNIT : ANDROID_UNIT);
+    (platform === "ios"
+      ? IOS_UNIT
+      : platform === "web"
+      ? WEB_UNIT
+      : ANDROID_UNIT);
   const content = overrides.content ??
     [
       "ad_network=5450213213286189855",
@@ -274,7 +281,7 @@ Deno.test("مفتاح الإيقاف: true الحرفية فقط تُفعّل", 
 Deno.test("المنصة تُقرأ من User-Agent ولا تُشتق من الجسم", () => {
   assertEquals(detectAdRewardPlatform(ANDROID_UA), "android");
   assertEquals(detectAdRewardPlatform(IOS_UA), "ios");
-  assertEquals(detectAdRewardPlatform("Mozilla/5.0"), null);
+  assertEquals(detectAdRewardPlatform("Mozilla/5.0"), "web");
   assertEquals(detectAdRewardPlatform(null), null);
 });
 
@@ -344,7 +351,26 @@ Deno.test("جلسة iOS تحصل على وحدة iOS لا وحدة Android", asy
   assertEquals(body.ad_unit_id, IOS_UNIT);
 });
 
-Deno.test("منصة غير محسومة: لا جلسة (503) بلا نداء قاعدة", async () => {
+Deno.test("متصفح بلا وحدة ويب: لا جلسة (503) بلا نداء قاعدة", async () => {
+  let called = false;
+  const fetchImpl = (async () => {
+    called = true;
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+  // وحدة الويب اختيارية في الإعدادات، وبلا وحدة لا جلسة ويب ولا مكافأة.
+  const handler = createAdRewardSessionHandler({
+    fetchImpl,
+    env: env({ AD_REWARD_AD_UNIT_ID_WEB: undefined }),
+  });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: { authorization: "Bearer user-token", "user-agent": "Mozilla/5.0" },
+  }));
+  assertEquals(response.status, 503);
+  assertEquals(called, false);
+});
+
+Deno.test("منصة غير محسومة (iOS وAndroid معاً): لا جلسة (503) بلا نداء قاعدة", async () => {
   let called = false;
   const fetchImpl = (async () => {
     called = true;
@@ -353,10 +379,52 @@ Deno.test("منصة غير محسومة: لا جلسة (503) بلا نداء ق�
   const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
   const response = await handler(new Request("https://example.test/ad-reward-session", {
     method: "POST",
-    headers: { authorization: "Bearer user-token", "user-agent": "Mozilla/5.0" },
+    headers: {
+      authorization: "Bearer user-token",
+      "user-agent": `${IOS_UA} Android 15`,
+    },
   }));
   assertEquals(response.status, 503);
   assertEquals(called, false);
+});
+
+Deno.test("جلسة ويب: وحدة الويب تمرَّر للخادم وتُوقَّع بمنصة web", async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const fetchImpl = (async (input: string, init?: RequestInit) => {
+    if (String(input).endsWith("/auth/v1/user")) {
+      return new Response(JSON.stringify({ id: USER_ID }), { status: 200 });
+    }
+    bodies.push(JSON.parse(String(init?.body ?? "{}")));
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        session_id: SESSION_ID,
+        expires_at: new Date(Date.now() + 600000).toISOString(),
+      }),
+      { status: 200 },
+    );
+  }) as unknown as typeof fetch;
+
+  const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: { authorization: "Bearer user-token", "user-agent": "Mozilla/5.0" },
+  }));
+  assertEquals(response.status, 200);
+  const body = await response.json();
+  assertEquals(body.platform, "web");
+  assertEquals(body.ad_unit_id, WEB_UNIT);
+  assertEquals(bodies[0].p_platform, "web");
+  assertEquals(bodies[0].p_ad_unit_id, WEB_UNIT);
+
+  // التوقيع يحمل منصة web، وSSV يتحقق منها لا من جسم يرسله العميل.
+  const parsed = await verifyAdRewardCustomData({
+    customData: body.custom_data,
+    secret: SECRET,
+    now: Date.now(),
+  });
+  assert(parsed);
+  assertEquals(parsed?.platform, "web");
 });
 
 Deno.test("وحدة منصة أخرى: رفض بلا منح", async () => {
@@ -377,6 +445,44 @@ Deno.test("بلا إعداد وحدة لمنصة: fail-closed (503) بلا من�
   });
   const response = await handler(new Request(await buildUrl()));
   assertEquals(response.status, 503);
+  assertEquals((await response.json()).code, "configuration_missing");
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("SSV لجلسة ويب: منح واحد بـ5 عملات لوحدة الويب", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const response = await handler(new Request(await buildUrl({ platform: "web" })));
+  assertEquals(response.status, 200);
+  const body = await response.json();
+  assertEquals(body.ok, true);
+  assertEquals(body.granted, true);
+  assertEquals(calls.length, 1);
+  assertEquals(calls[0].userId, USER_ID);
+  assertEquals(calls[0].adUnitId, WEB_UNIT);
+  assertEquals(calls[0].rewardAmount, 5);
+  assertEquals(calls[0].rewardItem, AD_REWARD_ITEM);
+});
+
+Deno.test("SSV لجلسة ويب بوحدة تطبيق: رفض بلا منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const response = await handler(
+    new Request(await buildUrl({ platform: "web", adUnit: ANDROID_UNIT })),
+  );
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).code, "ad_unit_unapproved");
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("SSV لجلسة ويب بلا وحدة ويب مضبوطة: رفض بلا منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions({ AD_REWARD_AD_UNIT_ID_WEB: undefined }),
+    repository,
+  });
+  const response = await handler(new Request(await buildUrl({ platform: "web" })));
+  assertEquals(response.status, 200);
   assertEquals((await response.json()).code, "configuration_missing");
   assertEquals(calls.length, 0);
 });

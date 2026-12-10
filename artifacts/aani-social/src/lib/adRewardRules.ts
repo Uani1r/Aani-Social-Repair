@@ -9,6 +9,12 @@
 /** المكافأة الثابتة: 5 عملات مجانية إلى free_balance فقط. */
 export const AD_REWARD_AMOUNT = 5;
 
+/**
+ * اسم دالة Edge التي تُنشئ جلسة المكافأة (لا وحدة إعلان ولا مفتاح هنا).
+ * ثابت نقي في هذا الملف ليُستخدم من مساري التطبيق والويب بلا استيراد عميل.
+ */
+export const AD_REWARD_SESSION_FUNCTION = 'ad-reward-session';
+
 export const AD_REWARD_MESSAGES = {
   disabled: "خدمة الربح المجاني غير متاحة حالياً.",
   unavailable: "خدمة الإعلان غير متوفرة الآن. حاول لاحقاً.",

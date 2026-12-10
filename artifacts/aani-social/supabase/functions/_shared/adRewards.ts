@@ -19,8 +19,8 @@ export const AD_REWARD_AMOUNT = 5;
 /** عنصر المكافأة كما يُضبط في وحدة الإعلان. */
 export const AD_REWARD_ITEM = "coins";
 
-/** المنصتان المدعومتان، ولكل واحدة وحدة إعلان مستقلة في إعدادات الخادم. */
-export const AD_REWARD_PLATFORMS = ["android", "ios"] as const;
+/** المنصات المدعومة، ولكل واحدة وحدة إعلان مستقلة في إعدادات الخادم. */
+export const AD_REWARD_PLATFORMS = ["android", "ios", "web"] as const;
 export type AdRewardPlatform = (typeof AD_REWARD_PLATFORMS)[number];
 
 /**
@@ -32,6 +32,12 @@ export const AD_REWARD_TEST_AD_UNIT_ANDROID =
   "ca-app-pub-3940256099942544/5224354917";
 export const AD_REWARD_TEST_AD_UNIT_IOS =
   "ca-app-pub-3940256099942544/1712485313";
+/**
+ * وحدة مكافأة الويب للاختبارات فقط (GAM: out-of-page REWARDED).
+ * ليست وحدة إعلان حقيقية ولا تُستخدم في الإنتاج: الخادم يقرأ وحدة الويب من
+ * `AD_REWARD_AD_UNIT_ID_WEB`، وغيابها يعني لا جلسة ولا منح على الويب.
+ */
+export const AD_REWARD_TEST_AD_UNIT_WEB = "test-only-web-rewarded-unit";
 
 /** خادم المفاتيح العام الرسمي لـAdMob SSV. */
 export const ADMOB_VERIFIER_KEYS_URL =
@@ -51,6 +57,11 @@ export const AD_REWARD_SERVER_ENABLED_ENV = "AD_REWARD_SERVER_ENABLED";
 /** وحدة إعلان المكافأة لكل منصة (مستقلة، ولا تُشتق من وحدة الأخرى). */
 export const AD_REWARD_AD_UNIT_ANDROID_ENV = "AD_REWARD_AD_UNIT_ID_ANDROID";
 export const AD_REWARD_AD_UNIT_IOS_ENV = "AD_REWARD_AD_UNIT_ID_IOS";
+/**
+ * وحدة مكافأة الويب (Google Ad Manager: out-of-page REWARDED).
+ * اختيارية: غيابها يعني لا جلسة مكافأة على الويب (بلا كسر لمنصتي التطبيق).
+ */
+export const AD_REWARD_AD_UNIT_WEB_ENV = "AD_REWARD_AD_UNIT_ID_WEB";
 
 /**
  * وحدة `timestamp` في إشعار SSV: milliseconds (ms) حصراً، كما تصفها وثائق
@@ -260,6 +271,9 @@ export function readAdRewardConfiguration(
 ): AdRewardConfiguration | null {
   const androidUnit = (env(AD_REWARD_AD_UNIT_ANDROID_ENV) ?? "").trim();
   const iosUnit = (env(AD_REWARD_AD_UNIT_IOS_ENV) ?? "").trim();
+  // وحدة الويب اختيارية: لا تكسر مسار التطبيق عند غيابها، وبلا وحدة ويب
+  // يُرفض طلب جلسة الويب (لا مكافأة على الويب بلا وحدة GAM).
+  const webUnit = (env(AD_REWARD_AD_UNIT_WEB_ENV) ?? "").trim();
   const sessionSecret = (env(AD_REWARD_SECRET_ENV) ?? "").trim();
   const rewardItem = (env(AD_REWARD_ITEM_ENV) ?? AD_REWARD_ITEM).trim();
   const timestampUnit = readAdRewardTimestampUnit(env);
@@ -268,7 +282,7 @@ export function readAdRewardConfiguration(
   if (!androidUnit || !iosUnit || !sessionSecret) return null;
   if (!rewardItem || !timestampUnit) return null;
   return {
-    adUnitByPlatform: { android: androidUnit, ios: iosUnit },
+    adUnitByPlatform: { android: androidUnit, ios: iosUnit, web: webUnit },
     rewardAmount: AD_REWARD_AMOUNT,
     rewardItem,
     sessionSecret,
@@ -286,7 +300,11 @@ export function readAdRewardAdUnitForPlatform(
 
 /**
  * المنصة من ترويسة الطلب (User-Agent) لا من جسم يرسله العميل.
- * غير محسومة (لا iOS ولا Android، أو الاثنان معاً) → null فلا جلسة.
+ *
+ * - التطبيقان أولاً: iPhone/iPad/iPod → ios، وAndroid → android.
+ * - متصفح بلا أي منهما → web (مكافأة الويب عبر GAM + SSV). وحدة الويب
+ *   تُشترط في إعدادات الخادم، وبلا وحدة لا جلسة ولا مكافأة.
+ * - غير محسومة (لا شيء أعلاه، أو الاثنان معاً) → null فلا جلسة.
  */
 export function detectAdRewardPlatform(
   userAgent: string | null | undefined,
@@ -296,8 +314,12 @@ export function detectAdRewardPlatform(
   const ios = value.includes("iphone") || value.includes("ipad") ||
     value.includes("ipod");
   const android = value.includes("android");
-  if (ios === android) return null;
-  return ios ? "ios" : "android";
+  // ترويسة تحمل المنصتين معاً غير محسومة (لا تخمين).
+  if (ios && android) return null;
+  if (ios) return "ios";
+  if (android) return "android";
+  // متصفح حاسوب/جهاز لوحي بلا ترويسة تطبيق: مكافأة ويب.
+  return "web";
 }
 
 function readParam(query: string, name: string): string {
@@ -572,7 +594,7 @@ export async function verifyAdRewardCustomData(input: {
   const platform = payload.plat;
   if (!sessionId || !userId) return null;
   if (!Number.isFinite(expiresAt) || expiresAt <= input.now) return null;
-  if (platform !== "android" && platform !== "ios") return null;
+  if (platform !== "android" && platform !== "ios" && platform !== "web") return null;
   return { sessionId, userId, platform };
 }
 
@@ -619,7 +641,11 @@ export async function evaluateAdRewardCallback(input: {
     return { ok: false, code: "custom_data_user_mismatch" };
   }
   // الوحدة تُقارن بوحدة المنصة المثبتة في الجلسة الموقّعة، لا بأي وحدة أخرى.
-  if (params.adUnit.trim() !== readAdRewardAdUnitForPlatform(configuration, token.platform)) {
+  // وبلا وحدة مضبوطة لهذه المنصة (مكافأة ويب قبل ضبط وحدة GAM) لا قرار ولا
+  // منح: الرفض fail-closed بلا أي تعديل رصيد.
+  const expectedAdUnit = readAdRewardAdUnitForPlatform(configuration, token.platform);
+  if (!expectedAdUnit) return { ok: false, code: "configuration_missing" };
+  if (params.adUnit.trim() !== expectedAdUnit) {
     return { ok: false, code: "ad_unit_unapproved" };
   }
 
@@ -629,7 +655,7 @@ export async function evaluateAdRewardCallback(input: {
     sessionId: token.sessionId,
     transactionId: params.transactionId.trim(),
     platform: token.platform,
-    adUnitId: readAdRewardAdUnitForPlatform(configuration, token.platform),
+    adUnitId: expectedAdUnit,
     rewardAmount: configuration.rewardAmount,
     rewardItem: configuration.rewardItem,
   };

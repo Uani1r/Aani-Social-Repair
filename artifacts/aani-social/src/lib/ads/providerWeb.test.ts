@@ -488,6 +488,8 @@ function createRewardedGpt() {
   let visibleCalls = 0;
   let created: { id: string; addService(service: unknown): unknown } | null = null;
 
+  const targeting: Array<{ key: string; value: string }> = [];
+
   const pubads = {
     addEventListener(name: string, handler: (event: RewardedEvent) => void) {
       const list = handlers.get(name) ?? [];
@@ -498,6 +500,9 @@ function createRewardedGpt() {
       const list = handlers.get(name) ?? [];
       const index = list.indexOf(handler);
       if (index >= 0) list.splice(index, 1);
+    },
+    setTargeting(key: string, value: string) {
+      targeting.push({ key, value });
     },
   };
 
@@ -540,6 +545,7 @@ function createRewardedGpt() {
     handlerCount: (name: string) => (handlers.get(name) ?? []).length,
     totalHandlers: () => [...handlers.values()].reduce((sum, list) => sum + list.length, 0),
     destroyedCount: () => destroyed,
+    targeting: () => targeting,
   };
 }
 
@@ -653,4 +659,58 @@ test('عدم المخزون ورفض makeRewardedVisible والمهلة: لا إ
   assert.equal(timedOutOutcome.status === 'none' ? timedOutOutcome.reason : null, 'no_inventory');
   assert.equal(timedOut.destroyedCount(), 1);
   assert.equal(timedOut.totalHandlers(), 0);
+});
+
+
+test('custom_data الموقّع يُمرَّر استهدافاً إلى GAM ولا يمنح شيئاً', async () => {
+  const fake = createRewardedGpt();
+  const pending = requestRewardedSlot({
+    gpt: fake.gpt,
+    path: '/net/rewarded',
+    customData: 'signed-session-data',
+    onReady: () => true,
+    timeoutMs: 1000,
+    schedule: () => 1,
+    cancelSchedule: () => undefined,
+  });
+
+  assert.deepEqual(fake.targeting(), [
+    { key: 'custom_data', value: 'signed-session-data' },
+  ]);
+
+  fake.emit('rewardedSlotReady', { makeRewardedVisible: fake.makeVisible });
+  await Promise.resolve();
+  await Promise.resolve();
+  fake.emit('rewardedSlotClosed', {});
+  const outcome = await pending;
+  // الوصف هنا ليس دليلاً: SSV في الخادم وحده يتحقق من الجلسة ويمنح.
+  assert.equal(outcome.status, 'closed');
+  assert.equal(fake.destroyedCount(), 1);
+  assert.equal(fake.totalHandlers(), 0);
+});
+
+test('تكرار rewardedSlotGranted لا يضاعف النتيجة ولا يعيد العرض', async () => {
+  const fake = createRewardedGpt();
+  const pending = requestRewardedSlot({
+    gpt: fake.gpt,
+    path: '/net/rewarded',
+    customData: 'signed-session-data',
+    onReady: () => true,
+    timeoutMs: 1000,
+    schedule: () => 1,
+    cancelSchedule: () => undefined,
+  });
+
+  fake.emit('rewardedSlotReady', { makeRewardedVisible: fake.makeVisible });
+  await Promise.resolve();
+  await Promise.resolve();
+  fake.emit('rewardedSlotGranted', { payload: { reward_amount: '5' } });
+  fake.emit('rewardedSlotGranted', { payload: { reward_amount: '5' } });
+  fake.emit('rewardedSlotClosed', {});
+  const outcome = await pending;
+  assert.equal(outcome.status, 'granted');
+  // حدثان لا يعنيان مكافأتين: لا شيء يُضاف هنا، والمنح على الخادم وحده.
+  assert.equal(fake.visibleCalls(), 1, 'عُرض الإعلان أكثر من مرة');
+  assert.equal(fake.destroyedCount(), 1);
+  assert.equal(fake.totalHandlers(), 0);
 });

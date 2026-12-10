@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { toast } from 'sonner';
 
 import { createAdRewardPressController } from '@/lib/adRewardUi';
@@ -10,20 +11,27 @@ type EarnFreeAdButtonProps = {
 };
 
 /**
- * مدخل «اكسب مجاناً» في الإعدادات (خارج واجهة الشعبية والهدايا).
+ * يختار مسار المكافأة بحسب المنصة:
  *
- * - لا يمنح أي عملات ولا يعرض نجاحاً بنفسه: النجاح يأتي من `earnAdReward`
- *   فقط بعد تأكيد خادمي (`aani_ad_reward_claims`).
- * - ضغطة واحدة أثناء التنفيذ تُقفل الزر ويمنعها المتحكم أيضاً، فلا إعلان ثانٍ
- *   ولا طلب مكافأة متزامن.
- * - رسائل عربية للحالات: التحميل، النجاح، الإلغاء، الفشل، وعدم التوفّر.
+ * - التطبيق (Android/iOS): `earnAdReward` كما هو (AdMob أصلي + SSV)، بلا تغيير.
+ * - المتصفح: `earnWebAdReward` (جلسة خادمية ثم GAM Rewarded Web ثم SSV)،
+ *   ويُستورد عند الطلب فقط حتى لا تُحمَّل مكتبة ويب داخل التطبيق.
+ *
+ * في الحالتين لا يمنح العميل شيئاً: النجاح لا يأتي إلا من صف مطالبة خادمي
+ * مؤكَّد بعد تحقق SSV.
  */
 export default function EarnFreeAdButton({ currentUserId }: EarnFreeAdButtonProps) {
   const [busy, setBusy] = useState(false);
   const controller = useMemo(
     () =>
       createAdRewardPressController({
-        earn: () => earnAdReward({ userId: currentUserId }),
+        earn: async () => {
+          if (Capacitor.isNativePlatform()) {
+            return earnAdReward({ userId: currentUserId });
+          }
+          const { earnWebAdReward } = await import('@/lib/ads/webRewarded');
+          return earnWebAdReward();
+        },
       }),
     [currentUserId],
   );

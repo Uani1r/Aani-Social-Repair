@@ -18,6 +18,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 
 import {
   AD_REWARD_AMOUNT,
+  AD_REWARD_SESSION_FUNCTION,
   canRequestAdsAfterConsent,
   interpretAdRewardClaim,
   isPrivacyOptionsRequired,
@@ -29,7 +30,8 @@ import {
 } from '@/lib/adRewardRules';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 
-export const AD_REWARD_SESSION_FUNCTION = 'ad-reward-session';
+/** اسم الدالة ثابت واحد في `adRewardRules` ويُعاد تصديره هنا للتوافق. */
+export { AD_REWARD_SESSION_FUNCTION };
 
 /** مفتاح العميل: يبقى معطلاً ما لم يُفعَّل صراحةً في بيئة البناء. */
 export const AD_REWARDS_ENABLED =

@@ -82,6 +82,10 @@ export function createAdRewardSessionHandler(
       );
     }
     const adUnitId = readAdRewardAdUnitForPlatform(configuration, platform);
+    // منصة بلا وحدة إعلان (مكافأة ويب قبل ضبط وحدة GAM) → لا جلسة ولا نداء.
+    if (!adUnitId) {
+      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
+    }
 
     const accessToken = requireBearerToken(request.headers.get("authorization"));
     if (!accessToken) {

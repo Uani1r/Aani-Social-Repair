@@ -76,6 +76,18 @@ export {
   showWebRewarded,
 } from './providerWeb';
 export type { RewardedOutcome, RewardedSlotRequest, WebRewardedShowInput } from './providerWeb';
+export {
+  WEB_REWARD_ENABLED,
+  createWebRewardSession,
+  earnWebAdReward,
+  earnWebReward,
+  readWebRewardClaim,
+} from './webRewarded';
+export type {
+  WebRewardDeps,
+  WebRewardedShowInput as WebRewardShowInput,
+  WebRewardedShowResult,
+} from './webRewarded';
 export { isNativeAdBound } from './providerNative';
 
 let selectedProvider: AdProvider | null = null;
