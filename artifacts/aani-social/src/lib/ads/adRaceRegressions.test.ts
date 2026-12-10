@@ -122,6 +122,9 @@ test('مهلة الظهور: تحرير واحد بلا تثبيت، ووصول 
     viewableTimeoutMs: 10_000,
     schedule: (callback) => timers.schedule(callback),
     cancelSchedule: (id) => timers.cancelSchedule(id),
+    // نافذة تسوية قصيرة في الاختبار: الإنتاج يستخدم 1500ms افتراضياً،
+    // والاختبار يتحقق من نتيجة الإغلاق لا من طول النافذة.
+    grantGraceMs: 0,
   });
   if (result.kind !== 'ad') {
     assert.fail('لم يُعرض إعلان الويب');
@@ -151,6 +154,9 @@ test('ظهور قبل المهلة: تثبيت واحد والوعد true، وا
     viewableTimeoutMs: 10_000,
     schedule: (callback) => timers.schedule(callback),
     cancelSchedule: (id) => timers.cancelSchedule(id),
+    // نافذة تسوية قصيرة في الاختبار: الإنتاج يستخدم 1500ms افتراضياً،
+    // والاختبار يتحقق من نتيجة الإغلاق لا من طول النافذة.
+    grantGraceMs: 0,
   });
   if (result.kind !== 'ad') {
     assert.fail('لم يُعرض إعلان الويب');
@@ -189,6 +195,9 @@ test('فشل التثبيت الخادمي: تحرير واحد والوعد fal
     viewableTimeoutMs: 10_000,
     schedule: (callback) => timers.schedule(callback),
     cancelSchedule: (id) => timers.cancelSchedule(id),
+    // نافذة تسوية قصيرة في الاختبار: الإنتاج يستخدم 1500ms افتراضياً،
+    // والاختبار يتحقق من نتيجة الإغلاق لا من طول النافذة.
+    grantGraceMs: 0,
   });
   if (result.kind !== 'ad') {
     assert.fail('لم يُعرض إعلان الويب');
@@ -212,6 +221,9 @@ test('إلغاء أثناء انتظار الظهور: تحرير واحد وا�
     viewableTimeoutMs: 10_000,
     schedule: (callback) => timers.schedule(callback),
     cancelSchedule: (id) => timers.cancelSchedule(id),
+    // نافذة تسوية قصيرة في الاختبار: الإنتاج يستخدم 1500ms افتراضياً،
+    // والاختبار يتحقق من نتيجة الإغلاق لا من طول النافذة.
+    grantGraceMs: 0,
   });
   if (result.kind !== 'ad') {
     assert.fail('لم يُعرض إعلان الويب');
@@ -315,6 +327,9 @@ test('مكافأة الويب: حدث وحدة أخرى لا يعرض ولا ي�
     customData: 'signed-session',
     schedule: (callback) => timers.schedule(callback),
     cancelSchedule: (id) => timers.cancelSchedule(id),
+    // نافذة تسوية قصيرة في الاختبار: الإنتاج يستخدم 1500ms افتراضياً،
+    // والاختبار يتحقق من نتيجة الإغلاق لا من طول النافذة.
+    grantGraceMs: 0,
   });
   const other = { id: 'other-slot', makeRewardedVisible: () => true };
   fake.emit('rewardedSlotReady', {
@@ -343,7 +358,7 @@ test('مكافأة الويب: حدث وحدة أخرى لا يعرض ولا ي�
   fake.emit('rewardedSlotGranted', { slot: target, payload: 'target' });
   fake.emit('rewardedSlotClosed', { slot: target });
   // الإغلاق يفتح نافذة تسوية محدودة: تُنفَّذ وحدها (لا مهلة العرض).
-  timers.runLast();
+  // الإغلاق يُحسم مؤقتاً حقيقياً قصيراً (grantGraceMs: 0): يُنتظر الطلب.
   assert.deepEqual(await pending, { status: 'granted', payload: 'target' });
   // تنظيف كامل: الاستهداف أُزيل والوحدة دُمّرت والمستمعات أُزيلت.
   assert.deepEqual(fake.targeting, ['custom_data=signed-session', 'custom_data=cleared']);
@@ -361,6 +376,9 @@ test('مكافأة الويب: منح متأخر بعد الإغلاق لا يُ
     onReady: () => true,
     schedule: (callback) => timers.schedule(callback),
     cancelSchedule: (id) => timers.cancelSchedule(id),
+    // نافذة تسوية قصيرة في الاختبار: الإنتاج يستخدم 1500ms افتراضياً،
+    // والاختبار يتحقق من نتيجة الإغلاق لا من طول النافذة.
+    grantGraceMs: 0,
   });
   const target = fake.slot();
   assert.ok(target);
@@ -384,12 +402,14 @@ test('إغلاق بلا منح: لا مكافأة ولا استهداف متبق
     customData: 'signed-session',
     schedule: (callback) => timers.schedule(callback),
     cancelSchedule: (id) => timers.cancelSchedule(id),
+    // نافذة تسوية قصيرة في الاختبار: الإنتاج يستخدم 1500ms افتراضياً،
+    // والاختبار يتحقق من نتيجة الإغلاق لا من طول النافذة.
+    grantGraceMs: 0,
   });
   const target = fake.slot();
   assert.ok(target);
   fake.emit('rewardedSlotClosed', { slot: target });
   // بلا منح داخل نافذة التسوية: ينتهي الطلب بـclosed بلا مكافأة.
-  timers.runLast();
   assert.deepEqual(await pending, { status: 'closed' });
   assert.deepEqual(fake.targeting, ['custom_data=signed-session', 'custom_data=cleared']);
 });
@@ -457,6 +477,9 @@ test('مكافأة الويب: حدث بلا slot لا يُقبل كحدث مو�
     },
     schedule: (callback) => timers.schedule(callback),
     cancelSchedule: (id) => timers.cancelSchedule(id),
+    // نافذة تسوية قصيرة في الاختبار: الإنتاج يستخدم 1500ms افتراضياً،
+    // والاختبار يتحقق من نتيجة الإغلاق لا من طول النافذة.
+    grantGraceMs: 0,
   });
   // بلا هوية وحدة: لا جهوزية ولا منح ولا إغلاق يُنسب إلى الطلب.
   fake.emit('rewardedSlotReady', { makeRewardedVisible: () => true });
@@ -468,7 +491,7 @@ test('مكافأة الويب: حدث بلا slot لا يُقبل كحدث مو�
   const target = fake.slot();
   assert.ok(target);
   fake.emit('rewardedSlotClosed', { slot: target });
-  timers.runLast();
+  // الإغلاق يُحسم مؤقتاً حقيقياً قصيراً (grantGraceMs: 0): يُنتظر الطلب.
   assert.deepEqual(await pending, { status: 'closed' });
 });
 
@@ -481,11 +504,14 @@ test('مكافأة الويب: حدث متأخر بعد انتهاء الطلب 
     onReady: () => true,
     schedule: (callback) => timers.schedule(callback),
     cancelSchedule: (id) => timers.cancelSchedule(id),
+    // نافذة تسوية قصيرة في الاختبار: الإنتاج يستخدم 1500ms افتراضياً،
+    // والاختبار يتحقق من نتيجة الإغلاق لا من طول النافذة.
+    grantGraceMs: 0,
   });
   const target = fake.slot();
   assert.ok(target);
   fake.emit('rewardedSlotClosed', { slot: target });
-  timers.runLast();
+  // الإغلاق يُحسم مؤقتاً حقيقياً قصيراً (grantGraceMs: 0): يُنتظر الطلب.
   assert.deepEqual(await pending, { status: 'closed' });
   // منح متأخر بعد الحسم: لا يغيّر النتيجة المحسومة ولا يعيد فتح الطلب.
   fake.emit('rewardedSlotGranted', { slot: target, payload: 'late' });

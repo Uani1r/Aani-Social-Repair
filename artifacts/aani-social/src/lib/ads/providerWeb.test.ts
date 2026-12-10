@@ -633,13 +633,16 @@ test('إعلان مكافأة ويب: جهوز → عرض → منح → إغل�
   });
 
   assert.ok(fake.created(), 'لم يُنشأ slot المكافأة');
-  fake.emit('rewardedSlotReady', { makeRewardedVisible: fake.makeVisible });
+  fake.emit('rewardedSlotReady', { slot: fake.created(), makeRewardedVisible: fake.makeVisible });
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(fake.visibleCalls(), 1, 'makeRewardedVisible يُستدعى مرة واحدة');
 
-  fake.emit('rewardedSlotGranted', { payload: { reward_amount: '5', reward_type: 'coins' } });
-  fake.emit('rewardedSlotClosed', {});
+  fake.emit('rewardedSlotGranted', {
+    slot: fake.created(),
+    payload: { reward_amount: '5', reward_type: 'coins' },
+  });
+  fake.emit('rewardedSlotClosed', { slot: fake.created() });
   const outcome = await pending;
   assert.equal(outcome.status, 'granted');
   assert.equal(outcome.status === 'granted' ? outcome.payload.includes('5') : false, true);
@@ -658,7 +661,7 @@ test('رفض العرض في الواجهة (onReady=false) يلغي الطلب 
     cancelSchedule: () => undefined,
   });
 
-  fake.emit('rewardedSlotReady', { makeRewardedVisible: fake.makeVisible });
+  fake.emit('rewardedSlotReady', { slot: fake.created(), makeRewardedVisible: fake.makeVisible });
   const outcome = await pending;
   assert.equal(outcome.status, 'none');
   assert.equal(outcome.status === 'none' ? outcome.reason : null, 'cancelled');
@@ -677,9 +680,9 @@ test('إغلاق بلا منح يعيد closed ولا يدّعي مكافأة', 
     cancelSchedule: () => undefined,
   });
 
-  fake.emit('rewardedSlotReady', { makeRewardedVisible: fake.makeVisible });
+  fake.emit('rewardedSlotReady', { slot: fake.created(), makeRewardedVisible: fake.makeVisible });
   await Promise.resolve();
-  fake.emit('rewardedSlotClosed', {});
+  fake.emit('rewardedSlotClosed', { slot: fake.created() });
   const outcome = await pending;
   assert.equal(outcome.status, 'closed');
   assert.equal(fake.destroyedCount(), 1);
@@ -708,7 +711,7 @@ test('عدم المخزون ورفض makeRewardedVisible والمهلة: لا إ
     schedule: () => 1,
     cancelSchedule: () => undefined,
   });
-  refused.emit('rewardedSlotReady', { makeRewardedVisible: () => false });
+  refused.emit('rewardedSlotReady', { slot: refused.created(), makeRewardedVisible: () => false });
   const refusedOutcome = await refusedPending;
   assert.equal(refusedOutcome.status, 'none');
   assert.equal(refusedOutcome.status === 'none' ? refusedOutcome.reason : null, 'no_inventory');
@@ -750,10 +753,10 @@ test('custom_data الموقّع يُمرَّر استهدافاً إلى GAM و
     { key: 'custom_data', value: 'signed-session-data' },
   ]);
 
-  fake.emit('rewardedSlotReady', { makeRewardedVisible: fake.makeVisible });
+  fake.emit('rewardedSlotReady', { slot: fake.created(), makeRewardedVisible: fake.makeVisible });
   await Promise.resolve();
   await Promise.resolve();
-  fake.emit('rewardedSlotClosed', {});
+  fake.emit('rewardedSlotClosed', { slot: fake.created() });
   const outcome = await pending;
   // الوصف هنا ليس دليلاً: SSV في الخادم وحده يتحقق من الجلسة ويمنح.
   assert.equal(outcome.status, 'closed');
@@ -775,12 +778,12 @@ test('تكرار rewardedSlotGranted لا يضاعف النتيجة ولا يع�
     cancelSchedule: () => undefined,
   });
 
-  fake.emit('rewardedSlotReady', { makeRewardedVisible: fake.makeVisible });
+  fake.emit('rewardedSlotReady', { slot: fake.created(), makeRewardedVisible: fake.makeVisible });
   await Promise.resolve();
   await Promise.resolve();
-  fake.emit('rewardedSlotGranted', { payload: { reward_amount: '5' } });
-  fake.emit('rewardedSlotGranted', { payload: { reward_amount: '5' } });
-  fake.emit('rewardedSlotClosed', {});
+  fake.emit('rewardedSlotGranted', { slot: fake.created(), payload: { reward_amount: '5' } });
+  fake.emit('rewardedSlotGranted', { slot: fake.created(), payload: { reward_amount: '5' } });
+  fake.emit('rewardedSlotClosed', { slot: fake.created() });
   const outcome = await pending;
   assert.equal(outcome.status, 'granted');
   // حدثان لا يعنيان مكافأتين: لا شيء يُضاف هنا، والمنح على الخادم وحده.

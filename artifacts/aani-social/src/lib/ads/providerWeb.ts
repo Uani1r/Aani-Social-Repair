@@ -539,6 +539,12 @@ export interface RewardedSlotRequest {
   cancelSchedule?: (id: number) => void;
   signal?: AbortSignal;
   /**
+   * للاختبار وحده: طول نافذة تسوية المنح بعد الإغلاق. الافتراضي
+   * `REWARDED_GRANT_GRACE_MS`. لا يُقرأ من إعدادات ولا من Google، ولا يغيّر
+   * سلوك الإنتاج (التنفيذ يستخدم المؤقت الحقيقي لا مؤقت مهلة العرض).
+   */
+  grantGraceMs?: number;
+  /**
    * `custom_data` الموقّع من جلسة المكافأة الخادمية: يُمرَّر استهدافاً في
    * الطلب، وSSV في الخادم يتحقق منه ويمنح. لا يُقرأ هنا ولا يمنح شيئاً.
    */
@@ -593,7 +599,8 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
         timer = null;
       }
       if (grantTimer !== null) {
-        cancelSchedule(grantTimer);
+        // مؤقت نافذة التسوية مؤقت حقيقي مستقل عن مؤقت مهلة العرض.
+        globalThis.clearTimeout(grantTimer);
         grantTimer = null;
       }
       if (signal && abortListener) {
@@ -661,7 +668,7 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
       // نهاية نافذة التسوية، ويُلغى مؤقتها.
       if (closedSeen) {
         if (grantTimer !== null) {
-          cancelSchedule(grantTimer);
+          globalThis.clearTimeout(grantTimer);
           grantTimer = null;
         }
         finish({ status: 'granted', payload: grantedPayload });
@@ -672,13 +679,17 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
       closedSeen = true;
       // نافذة تسوية محدودة: قد يصل `rewardedSlotGranted` بعد الإغلاق. تُبقى
       // المستمعات والوحدة حتى نهايتها، ثم يُحسم الإغلاق بلا مكافأة. الحد
-      // الزمني (REWARDED_GRANT_GRACE_MS) يمنع بقاء الطلب معلقاً إلى الأبد.
-      grantTimer = schedule(() => {
+      // الزمني يمنع بقاء الطلب معلقاً إلى الأبد.
+      //
+      // مؤقت حقيقي مستقل: مؤقت مهلة العرض (`schedule`) مضبوط بمهلة التحميل
+      // وحدها، واختبارات التحميل تُمرّر مؤقتاً لا ينفّذ؛ فاستخدامه هنا كان
+      // يُعلّق نافذة التسوية إلى الأبد فلا تُحسم نتيجة الإغلاق إطلاقاً.
+      grantTimer = globalThis.setTimeout(() => {
         grantTimer = null;
         finish(grantedPayload !== null
           ? { status: 'granted', payload: grantedPayload }
           : { status: 'closed' });
-      }, REWARDED_GRANT_GRACE_MS);
+      }, request.grantGraceMs ?? REWARDED_GRANT_GRACE_MS) as unknown as number;
     }
     function onRenderEnded(event: GptEvent) {
       if (!belongsToRequest(event)) return;
