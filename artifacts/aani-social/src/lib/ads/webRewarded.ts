@@ -12,6 +12,7 @@
 
 import {
   AD_REWARD_SESSION_FUNCTION,
+  adRewardPlatformHeaders,
   interpretAdRewardClaim,
   parseAdRewardSession,
   waitForConfirmedReward,
@@ -116,13 +117,17 @@ export async function earnWebReward(deps: WebRewardDeps): Promise<AdRewardOutcom
   });
 }
 
-/** جلسة مكافأة ويب من الخادم (بلا user_id من العميل). */
+/** جلسة مكافأة ويب من الخادم (بلا user_id من العميل، وبمنصة web صريحة). */
 export async function createWebRewardSession(): Promise<AdRewardSession | null> {
   if (!supabaseConfigured) return null;
+  // Safari على iPhone يحمل User-Agent يشبه تطبيق iOS، فالمنصة تُرسل صريحة:
+  // المتصفح يعلن web، والخادم يرفض أي تعارض مع الترويسة.
+  const headers = adRewardPlatformHeaders('web');
+  if (!headers) return null;
   try {
     const { data, error } = await supabase.functions.invoke(
       AD_REWARD_SESSION_FUNCTION,
-      { body: {} },
+      { body: {}, headers },
     );
     if (error) return null;
     return parseAdRewardSession(data);

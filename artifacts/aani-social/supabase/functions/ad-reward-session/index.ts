@@ -13,10 +13,11 @@
 //   `ad-reward-ssv` بعد تحقق SSV فقط.
 
 import {
-  detectAdRewardPlatform,
+  AD_REWARD_PLATFORM_HEADER,
   readAdRewardAdUnitForPlatform,
   readAdRewardConfiguration,
   readAdRewardServerEnabled,
+  resolveAdRewardPlatform,
   signAdRewardCustomData,
 } from "../_shared/adRewards.ts";
 
@@ -73,14 +74,24 @@ export function createAdRewardSessionHandler(
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
     }
 
-    // المنصة من الطلب نفسه: غير محسومة → لا جلسة (بدل وحدة منصة أخرى).
-    const platform = detectAdRewardPlatform(request.headers.get("user-agent"));
-    if (!platform) {
+    // المنصة: إشارة صريحة من العميل (ios/android/web من Capacitor) تُقارن
+    // بترويسة الطلب؛ التعارض أو الغياب أو الترويسة الفارغة → لا جلسة (بدل
+    // وحدة منصة أخرى). لا يختار العميل الوحدة ولا القيمة ولا الهوية.
+    const resolved = resolveAdRewardPlatform({
+      userAgent: request.headers.get("user-agent"),
+      declared: request.headers.get(AD_REWARD_PLATFORM_HEADER),
+    });
+    if (!resolved.ok) {
       return jsonResponse(
-        { ok: false, error: AD_REWARD_SESSION_PLATFORM_UNRESOLVED },
+        {
+          ok: false,
+          error: AD_REWARD_SESSION_PLATFORM_UNRESOLVED,
+          code: resolved.code,
+        },
         503,
       );
     }
+    const platform = resolved.platform;
     const adUnitId = readAdRewardAdUnitForPlatform(configuration, platform);
     // منصة بلا وحدة إعلان (مكافأة ويب قبل ضبط وحدة GAM) → لا جلسة ولا نداء.
     if (!adUnitId) {
@@ -153,6 +164,7 @@ export function createAdRewardSessionHandler(
         sessionId,
         userId,
         platform,
+        adUnitId,
         expiresAtMs: Number.isFinite(expiresAtMs) ? expiresAtMs : now + 10 * 60 * 1000,
         secret: configuration.sessionSecret,
       });

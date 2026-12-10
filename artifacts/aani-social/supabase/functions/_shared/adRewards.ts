@@ -246,6 +246,8 @@ export type AdRewardSessionToken = {
   sessionId: string;
   userId: string;
   platform: AdRewardPlatform;
+  /** وحدة الإعلان التي وُقّعت مع الجلسة: SSV يقارنها بوحدة الإشعار. */
+  adUnitId: string;
 };
 
 /** المفتاح الخادمي: true فقط بقيمة "true" حرفية؛ أي شيء آخر تعطيل. */
@@ -299,27 +301,70 @@ export function readAdRewardAdUnitForPlatform(
 }
 
 /**
- * المنصة من ترويسة الطلب (User-Agent) لا من جسم يرسله العميل.
+ * المنصة المعلنة من العميل في ترويسة صريحة.
  *
- * - التطبيقان أولاً: iPhone/iPad/iPod → ios، وAndroid → android.
- * - متصفح بلا أي منهما → web (مكافأة الويب عبر GAM + SSV). وحدة الويب
- *   تُشترط في إعدادات الخادم، وبلا وحدة لا جلسة ولا مكافأة.
- * - غير محسومة (لا شيء أعلاه، أو الاثنان معاً) → null فلا جلسة.
+ * السبب الجذري: الـUser-Agent وحده لا يميّز Safari على iPhone عن تطبيق iOS
+ * الأصلي، ولا Chrome على Android عن تطبيق Android الأصلي؛ فكان المتصفح يُعامل
+ * كتطبيق (وحدة AdMob) أو العكس. لذلك يعلن العميل منصته (من
+ * `Capacitor.getPlatform()`: ios/android/web)، والخادم يتحقق من توافقها مع
+ * ترويسة الطلب ويرفض أي تعارض أو غياب. الوحدة والقيمة والعنصر والهوية تبقى
+ * من إعدادات الخادم ورمز الجلسة وحده، ولا يختارها العميل.
  */
-export function detectAdRewardPlatform(
+export const AD_REWARD_PLATFORM_HEADER = "x-aani-ad-platform";
+
+export type AdRewardPlatformResolution =
+  | { ok: true; platform: AdRewardPlatform }
+  | {
+    ok: false;
+    code: "platform_unresolved" | "platform_invalid" | "platform_conflict";
+  };
+
+/** صنف ترويسة الطلب: لا يميّز المتصفح من التطبيق على المنصتين. */
+export function readAdRewardUaClass(
   userAgent: string | null | undefined,
-): AdRewardPlatform | null {
+): "empty" | "ios" | "android" | "ambiguous" | "desktop" {
   const value = (userAgent ?? "").toLowerCase();
-  if (!value) return null;
+  if (!value.trim()) return "empty";
   const ios = value.includes("iphone") || value.includes("ipad") ||
     value.includes("ipod");
   const android = value.includes("android");
-  // ترويسة تحمل المنصتين معاً غير محسومة (لا تخمين).
-  if (ios && android) return null;
+  if (ios && android) return "ambiguous";
   if (ios) return "ios";
   if (android) return "android";
-  // متصفح حاسوب/جهاز لوحي بلا ترويسة تطبيق: مكافأة ويب.
-  return "web";
+  return "desktop";
+}
+
+/**
+ * قرار المنصة: الإشارة الصريحة تفصل المتصفح من التطبيق، ثم تُقارن بترويسة
+ * الطلب فلا تُقبل منصة تخالفها:
+ *
+ * - `ios` تُقبل فقط بترويسة iPhone/iPad/iPod.
+ * - `android` تُقبل فقط بترويسة Android.
+ * - `web` متصفح: ترويسة iOS أو Android أو حاسوب كلها متصفحات.
+ * - ترويسة فارغة أو تحمل المنصتين معاً أو إشارة غائبة/غير معروفة → رفض.
+ */
+export function resolveAdRewardPlatform(input: {
+  userAgent: string | null | undefined;
+  declared: string | null | undefined;
+}): AdRewardPlatformResolution {
+  const ua = readAdRewardUaClass(input.userAgent);
+  if (ua === "empty") return { ok: false, code: "platform_unresolved" };
+  if (ua === "ambiguous") return { ok: false, code: "platform_conflict" };
+  const declared = (input.declared ?? "").trim().toLowerCase();
+  if (declared !== "android" && declared !== "ios" && declared !== "web") {
+    return { ok: false, code: "platform_invalid" };
+  }
+  if (declared === "ios") {
+    return ua === "ios"
+      ? { ok: true, platform: "ios" }
+      : { ok: false, code: "platform_conflict" };
+  }
+  if (declared === "android") {
+    return ua === "android"
+      ? { ok: true, platform: "android" }
+      : { ok: false, code: "platform_conflict" };
+  }
+  return { ok: true, platform: "web" };
 }
 
 function readParam(query: string, name: string): string {
@@ -529,12 +574,14 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
 
 /**
  * custom_data = v1.<base64url(payload)>.<base64url(HMAC)>
- * payload = {"sid": sessionId, "uid": userId, "plat": "android"|"ios", "exp": ms}
+ * payload = {"sid": sessionId, "uid": userId, "plat": "android"|"ios"|"web",
+ *            "unit": adUnitId, "exp": ms}
  */
 export async function signAdRewardCustomData(input: {
   sessionId: string;
   userId: string;
   platform: AdRewardPlatform;
+  adUnitId: string;
   expiresAtMs: number;
   secret: string;
 }): Promise<string> {
@@ -542,6 +589,7 @@ export async function signAdRewardCustomData(input: {
     sid: input.sessionId,
     uid: input.userId,
     plat: input.platform,
+    unit: input.adUnitId,
     exp: input.expiresAtMs,
   });
   const encoded = bytesToBase64Url(new TextEncoder().encode(payload));
@@ -582,7 +630,13 @@ export async function verifyAdRewardCustomData(input: {
 
   const payloadBytes = base64UrlToBytes(parts[1]);
   if (!payloadBytes) return null;
-  let payload: { sid?: unknown; uid?: unknown; plat?: unknown; exp?: unknown };
+  let payload: {
+    sid?: unknown;
+    uid?: unknown;
+    plat?: unknown;
+    unit?: unknown;
+    exp?: unknown;
+  };
   try {
     payload = JSON.parse(new TextDecoder().decode(payloadBytes));
   } catch {
@@ -592,10 +646,13 @@ export async function verifyAdRewardCustomData(input: {
   const userId = typeof payload.uid === "string" ? payload.uid : "";
   const expiresAt = typeof payload.exp === "number" ? payload.exp : 0;
   const platform = payload.plat;
+  const adUnitId = typeof payload.unit === "string" ? payload.unit.trim() : "";
   if (!sessionId || !userId) return null;
   if (!Number.isFinite(expiresAt) || expiresAt <= input.now) return null;
   if (platform !== "android" && platform !== "ios" && platform !== "web") return null;
-  return { sessionId, userId, platform };
+  // الوحدة موقّعة مع الجلسة: لا تُقبل جلسة بلا وحدة (وإلا صار تغييرها ممكناً).
+  if (!adUnitId) return null;
+  return { sessionId, userId, platform, adUnitId };
 }
 
 /**
@@ -645,7 +702,11 @@ export async function evaluateAdRewardCallback(input: {
   // منح: الرفض fail-closed بلا أي تعديل رصيد.
   const expectedAdUnit = readAdRewardAdUnitForPlatform(configuration, token.platform);
   if (!expectedAdUnit) return { ok: false, code: "configuration_missing" };
-  if (params.adUnit.trim() !== expectedAdUnit) {
+  // الوحدة الموقّعة والوحدة المضبوطة والإشعار: ثلاثتها واحدة، وإلا لا منح.
+  if (token.adUnitId !== expectedAdUnit) {
+    return { ok: false, code: "ad_unit_unapproved" };
+  }
+  if (params.adUnit.trim() !== token.adUnitId) {
     return { ok: false, code: "ad_unit_unapproved" };
   }
 

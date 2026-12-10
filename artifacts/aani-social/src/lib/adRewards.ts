@@ -19,6 +19,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import {
   AD_REWARD_AMOUNT,
   AD_REWARD_SESSION_FUNCTION,
+  adRewardPlatformHeaders,
   canRequestAdsAfterConsent,
   interpretAdRewardClaim,
   isPrivacyOptionsRequired,
@@ -169,10 +170,14 @@ export async function isAdPrivacyOptionsRequired(): Promise<boolean> {
 
 async function requestSession(): Promise<ReturnType<typeof parseAdRewardSession>> {
   if (!supabaseConfigured) return null;
+  // المنصة صريحة من التطبيق الأصلي: لا يُختار من User-Agent وحده (Safari عليه
+  // يبدو كتطبيق iOS). الوحدة والقيمة والهوية تبقى من الخادم وحده.
+  const headers = adRewardPlatformHeaders(Capacitor.getPlatform());
+  if (!headers) return null;
   try {
     const { data, error } = await supabase.functions.invoke(
       AD_REWARD_SESSION_FUNCTION,
-      { body: {} },
+      { body: {}, headers },
     );
     if (error) return null;
     return parseAdRewardSession(data);

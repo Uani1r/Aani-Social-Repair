@@ -157,3 +157,26 @@ export async function waitForConfirmedReward(input: {
   }
   return { kind: "pending" };
 }
+
+
+/**
+ * ترويسة المنصة الصريحة.
+ *
+ * السبب: الـUser-Agent وحده لا يميّز Safari على iPhone عن تطبيق iOS الأصلي، ولا
+ * Chrome على Android عن تطبيق Android الأصلي. لذلك يُرسل العميل منصته صريحة
+ * (من `Capacitor.getPlatform()`)، والخادم يتحقق من توافقها مع الـUser-Agent
+ * ويرفض أي تعارض. لا يختار العميل وحدة الإعلان ولا قيمتها ولا هوية المستخدم.
+ */
+export const AD_REWARD_PLATFORM_HEADER = 'x-aani-ad-platform';
+
+/**
+ * ترويسة المنصة لقيمة `Capacitor.getPlatform()`؛ غير المعروفة تعيد null فلا
+ * يُرسل طلب جلسة بلا منصة موثوقة.
+ */
+export function adRewardPlatformHeaders(
+  platform: string,
+): Record<string, string> | null {
+  const value = typeof platform === 'string' ? platform.trim().toLowerCase() : '';
+  if (value !== 'ios' && value !== 'android' && value !== 'web') return null;
+  return { [AD_REWARD_PLATFORM_HEADER]: value };
+}

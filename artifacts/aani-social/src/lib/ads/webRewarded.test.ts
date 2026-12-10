@@ -23,6 +23,8 @@ import {
   type WebRewardedShowResult,
 } from './webRewarded';
 import {
+  AD_REWARD_PLATFORM_HEADER,
+  adRewardPlatformHeaders,
   interpretAdRewardClaim,
   type AdRewardOutcome,
   type AdRewardSession,
@@ -277,4 +279,23 @@ test('الإلغاء بين الجلسة والجهوزية: onReady يرفض ا
   assert.equal(harness.claimReads(), 0);
   // الجلسة أُنشئت مرة واحدة فقط، ولا عرض ثانٍ ولا مطالبة.
   assert.deepEqual(harness.calls.slice(0, 1), ['session']);
+});
+
+
+test('ترويسة المنصة: web وios وandroid فقط، وأي قيمة أخرى تُرفض', () => {
+  // المتصفح يعلن web صريحاً لأن Safari على iPhone يشبه تطبيق iOS.
+  assert.deepEqual(adRewardPlatformHeaders('web'), {
+    [AD_REWARD_PLATFORM_HEADER]: 'web',
+  });
+  // التطبيقان يعلنان منصتهما من Capacitor.getPlatform().
+  assert.deepEqual(adRewardPlatformHeaders(' IOS '), {
+    [AD_REWARD_PLATFORM_HEADER]: 'ios',
+  });
+  assert.deepEqual(adRewardPlatformHeaders('android'), {
+    [AD_REWARD_PLATFORM_HEADER]: 'android',
+  });
+  // منصة غير معروفة أو فارغة: لا ترويسة ولا طلب جلسة.
+  assert.equal(adRewardPlatformHeaders(''), null);
+  assert.equal(adRewardPlatformHeaders('   '), null);
+  assert.equal(adRewardPlatformHeaders('linux'), null);
 });
