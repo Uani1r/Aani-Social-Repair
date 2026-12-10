@@ -68,6 +68,11 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
         if (active) setState('none');
         return;
       }
+      // أُزيلت البطاقة أثناء الحجز: يُحرَّر الحجز، ولا استيراد ولا إنشاء إعلان.
+      if (!active) {
+        void tracker.cancel();
+        return;
+      }
 
       // استيراد الإضافة عند الحاجة فقط: لا تُحمَّل مكتبة أصلية على الويب.
       let api: Parameters<typeof openNativeFeed>[0]['api'] = null;
@@ -84,6 +89,12 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
         }
       } catch {
         api = null;
+      }
+
+      // أُزيلت البطاقة أثناء الاستيراد: لا إنشاء بعد الإلغاء ولا إزالة.
+      if (!active) {
+        void tracker.cancel();
+        return;
       }
 
       const result = await openNativeFeed({

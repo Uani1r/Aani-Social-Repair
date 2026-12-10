@@ -76,7 +76,7 @@ function createFakeApi(overrides: { failCreate?: boolean; failAttach?: boolean }
     api,
     calls,
     removed,
-    emit(event: string, payload: { valueMicros?: number; slotKey?: string }) {
+    emit(event: string, payload: { valueMicros?: number; feedId?: string; slotKey?: string }) {
       listeners.get(event)?.(payload);
     },
   };
@@ -213,7 +213,7 @@ test('فشل attach يدمّر الجلسة ويعيد error ويُزيل الم
   assert.ok(fake.calls.includes('destroy'), 'الجلسة لم تُدمَّر بعد فشل الإرفاق');
 });
 
-test('حدث الظهور الموثّق وحده: شريحة أخرى لا تؤكد هذه الشريحة', async () => {
+test('حدث الظهور يجب أن يحمل التدفق والشريحة الصحيحين', async () => {
   const fake = createFakeApi();
   const impressions: NativeFeedImpressionEvent[] = [];
   const result = await openNativeFeed({
@@ -227,12 +227,30 @@ test('حدث الظهور الموثّق وحده: شريحة أخرى لا تؤ
   assert.equal(result.ok, true);
   assert.ok(fake.calls.includes('listen:nativeAdImpression'));
 
-  // حدث شريحة أخرى من التدفق نفسه لا يُحتسب ظهوراً لهذه البطاقة.
-  fake.emit('nativeAdImpression', { slotKey: 'aani-home_feed-slot-2' });
+  // حدث بلا شريحة أو بلا تدفق: غير موثوق فلا يُحتسب.
+  fake.emit('nativeAdImpression', { feedId: 'aani-home_feed' });
+  fake.emit('nativeAdImpression', { slotKey: 'aani-home_feed-slot' });
   assert.deepEqual(impressions, []);
 
-  fake.emit('nativeAdImpression', { slotKey: 'aani-home_feed-slot' });
-  assert.equal(impressions.length, 1);
+  // تدفق آخر أو شريحة أخرى: لا يُحتسب لهذه البطاقة.
+  fake.emit('nativeAdImpression', {
+    feedId: 'aani-reels',
+    slotKey: 'aani-home_feed-slot',
+  });
+  fake.emit('nativeAdImpression', {
+    feedId: 'aani-home_feed',
+    slotKey: 'aani-home_feed-slot-2',
+  });
+  assert.deepEqual(impressions, []);
+
+  // التدفق والشريحة الصحيحان: ظهور واحد.
+  fake.emit('nativeAdImpression', {
+    feedId: 'aani-home_feed',
+    slotKey: 'aani-home_feed-slot',
+  });
+  assert.deepEqual(impressions, [
+    { feedId: 'aani-home_feed', slotKey: 'aani-home_feed-slot' },
+  ]);
 
   // حدث الدفع ليس حدث ظهور: لا يزيد عدّ الظهور ولا يستدعيه.
   fake.emit('nativeAdPaid', { valueMicros: 900 });
@@ -291,4 +309,48 @@ test('المتتبع: فشل تأكيد الشبكة لا يعلن ظهوراً 
   // بقاء الحجز بلا تأكيد يعني انتهاءه بمدته دقيقتين في الخادم.
   await tracker.cancel();
   assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1', 'cancel:imp-1']);
+});
+
+
+test('الإزالة أثناء الحجز: تحرير بعد وصوله، ولا تأكيد بعده', async () => {
+  const calls: string[] = [];
+  let settle: ((value: NativeFeedReservation) => void) | undefined;
+  const tracker = createNativeFeedImpressionTracker({
+    reserve: () => {
+      calls.push('reserve');
+      return new Promise<NativeFeedReservation>((resolve) => {
+        settle = resolve;
+      });
+    },
+    confirm: async (impressionId: string) => {
+      calls.push(`confirm:${impressionId}`);
+      return true;
+    },
+    cancel: async (impressionId: string) => {
+      calls.push(`cancel:${impressionId}`);
+      return true;
+    },
+  });
+
+  // طلبان متزامنان لا يكرران الحجز.
+  const first = tracker.start();
+  const second = tracker.start();
+  assert.equal(first, second, 'حجزان متزامنان لنفس البطاقة');
+  assert.deepEqual(calls, ['reserve']);
+
+  // أُزيلت البطاقة قبل وصول الحجز: لا إنشاء ولا تأكيد، ويُحرَّر عند وصوله.
+  await tracker.cancel();
+  assert.equal(tracker.confirmed(), false);
+  assert.deepEqual(calls, ['reserve']);
+
+  settle?.(ALLOWED);
+  assert.deepEqual(await first, ALLOWED);
+  assert.deepEqual(await second, ALLOWED);
+  // التحرير وقع بعد وصول الحجز، مرة واحدة.
+  assert.deepEqual(calls, ['reserve', 'cancel:imp-1']);
+
+  // حدث ظهور متأخر بعد الإزالة: لا تأكيد.
+  await tracker.impression();
+  assert.deepEqual(calls, ['reserve', 'cancel:imp-1']);
+  assert.equal(tracker.confirmed(), false);
 });

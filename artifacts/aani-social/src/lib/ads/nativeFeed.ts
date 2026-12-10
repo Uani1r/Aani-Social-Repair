@@ -45,6 +45,8 @@ export interface NativeFeedImpressionTracker {
  * - لا تأكيد بلا حدث ظهور، ولا تأكيد مرتين لنفس الحجز، ولا تحرير بعد تأكيد.
  * - تكرار حدث الظهور لا يزيد التأكيد، وفشل التأكيد لا يتحول إلى ظهور موثّق.
  * - التحرير مرة واحدة فقط، وبعد التأكيد لا معنى له فلا يُرسل.
+ * - إزالة البطاقة أثناء الحجز: يُحرَّر الحجز **بعد** وصوله، فلا يبقى حجز
+ *   معلّقاً حتى انتهاء مدته، ولا تأكيد بعد ذلك.
  */
 export function createNativeFeedImpressionTracker(
   deps: NativeFeedImpressionDeps,
@@ -54,6 +56,19 @@ export function createNativeFeedImpressionTracker(
   let confirmedFlag = false;
   let confirmAttempted = false;
   let cancelAttempted = false;
+  let cancelRequested = false;
+
+  /** يحرّر الحجز مرة واحدة إن وُجد ولم يُثبَّت (بعد التأكيد لا يُرسل). */
+  async function release(): Promise<void> {
+    if (!reservation || !reservation.allowed) return;
+    if (confirmedFlag || cancelAttempted) return;
+    cancelAttempted = true;
+    try {
+      await deps.cancel(reservation.impressionId);
+    } catch {
+      // فشل التحرير يترك الحجز ينتهي بمدته (دقيقتان) ولا يُحتسب ظهوراً.
+    }
+  }
 
   return {
     start() {
@@ -61,16 +76,20 @@ export function createNativeFeedImpressionTracker(
       if (starting) return starting;
       starting = deps.reserve()
         .catch((): NativeFeedReservation => ({ allowed: false, reason: 'error' }))
-        .then((result) => {
+        .then(async (result) => {
           reservation = result;
+          // أُزيلت البطاقة أثناء الحجز: يُحرَّر ما وصل الآن، ولا إعلان.
+          if (cancelRequested) await release();
           return result;
         });
       return starting;
     },
     async impression() {
       if (!reservation || !reservation.allowed) return;
-      // بعد تحرير الحجز (فشل/إزالة) لا ظهور: الصف لم يبق ليُثبَّت.
-      if (confirmedFlag || confirmAttempted || cancelAttempted) return;
+      // بعد تحرير الحجز (فشل/إزالة) أو طلبه لا ظهور: الصف لم يبق ليُثبَّت.
+      if (confirmedFlag || confirmAttempted || cancelAttempted || cancelRequested) {
+        return;
+      }
       confirmAttempted = true;
       try {
         const confirmed = await deps.confirm(reservation.impressionId);
@@ -80,14 +99,9 @@ export function createNativeFeedImpressionTracker(
       }
     },
     async cancel() {
-      if (!reservation || !reservation.allowed) return;
-      if (confirmedFlag || cancelAttempted) return;
-      cancelAttempted = true;
-      try {
-        await deps.cancel(reservation.impressionId);
-      } catch {
-        // فشل التحرير يترك الحجز ينتهي بمدته (دقيقتان) ولا يُحتسب ظهوراً.
-      }
+      // يُسجَّل الطلب أولاً: إزالة البطاقة أثناء الحجز تُحرَّر عند وصوله.
+      cancelRequested = true;
+      await release();
     },
     confirmed() {
       return confirmedFlag;
@@ -179,11 +193,17 @@ async function quietly(run: () => Promise<void> | void): Promise<void> {
   }
 }
 
-/** مفتاح الشريحة من حدث SDK (بلا افتراض شكل الحدث). */
-function readSlotKey(event: unknown): string {
-  if (!event || typeof event !== 'object') return '';
-  const value = (event as { slotKey?: unknown }).slotKey;
-  return typeof value === 'string' ? value.trim() : '';
+/** مفتاح الشريحة ومعرّف التدفق من حدث SDK (بلا افتراض شكل الحدث). */
+function readImpressionIdentity(
+  event: unknown,
+): { feedId: string; slotKey: string } | null {
+  if (!event || typeof event !== 'object') return null;
+  const record = event as { feedId?: unknown; slotKey?: unknown };
+  const feedId = typeof record.feedId === 'string' ? record.feedId.trim() : '';
+  const slotKey = typeof record.slotKey === 'string' ? record.slotKey.trim() : '';
+  // بلا التدفق والشريحة معاً لا هوية: الحدث غير موثوق.
+  if (!feedId || !slotKey) return null;
+  return { feedId, slotKey };
 }
 
 /**
@@ -224,10 +244,12 @@ export async function openNativeFeed(
     if (input.onImpression) {
       try {
         const listener = await handle.addListener('nativeAdImpression', (event) => {
-          const key = readSlotKey(event);
-          // حدث شريحة أخرى لا يؤكد هذه الشريحة.
-          if (key && key !== slotKey) return;
-          input.onImpression?.({ slotKey: key });
+          // الحدث يجب أن يحمل التدفق والشريحة معاً؛ غياب أحدهما أو مخالفته
+          // لشريحة هذه البطاقة أو لتدفقها = حدث غير موثوق فلا يُحتسب.
+          const identity = readImpressionIdentity(event);
+          if (!identity) return;
+          if (identity.feedId !== feedId || identity.slotKey !== slotKey) return;
+          input.onImpression?.({ feedId: identity.feedId, slotKey: identity.slotKey });
         });
         listeners.push(listener);
       } catch {
