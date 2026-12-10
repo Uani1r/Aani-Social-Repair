@@ -23,6 +23,7 @@ import {
   setGlobalErrorClientStamp,
   setGlobalErrorServerVersion,
 } from '@/lib/globalErrorStore';
+import { describeApiBaseProblem, resolveApiUrl } from '@/lib/apiBase';
 
 export type MediaDiagnosticStage =
   | 'الرفع إلى ImageKit'
@@ -75,9 +76,22 @@ export async function checkMediaServers(): Promise<ServerCheckResult> {
   try {
     const result: ServerCheckResult = { running: false };
 
+    // العنوان من مصدر واحد (apiBase): نسبي على الويب، ومطلق على الأجهزة.
+    // بلا عنوان صالح على الجهاز لا طلب إلى https://localhost/api، ويُعلن
+    // السبب صراحةً في الفحص بدل فشل صامت.
+    const uploadTarget = resolveApiUrl('/api/media/upload');
+    const authTarget = resolveApiUrl('/api/media/imagekit-auth');
+    // بلا عنوان صالح على الجهاز: سبب صريح في الفحص (لا طلب إلى localhost).
+    if (!uploadTarget.ok) {
+      return { running: false, error: describeApiBaseProblem(uploadTarget.problem) };
+    }
+    if (!authTarget.ok) {
+      return { running: false, error: describeApiBaseProblem(authTarget.problem) };
+    }
+
     const [uploadResponse, authResponse] = await Promise.all([
-      fetch('/api/media/upload', { cache: 'no-store' }).catch(error => ({ error }) as unknown as Response & { error?: unknown }),
-      fetch('/api/media/imagekit-auth', { cache: 'no-store' }).catch(error => ({ error }) as unknown as Response & { error?: unknown }),
+      fetch(uploadTarget.url, { cache: 'no-store' }).catch(error => ({ error }) as unknown as Response & { error?: unknown }),
+      fetch(authTarget.url, { cache: 'no-store' }).catch(error => ({ error }) as unknown as Response & { error?: unknown }),
     ]);
 
     try {

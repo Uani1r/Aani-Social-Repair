@@ -8,6 +8,10 @@
  *  4. MainActivity يبقى BridgeActivity ويُركّب WebChromeClient مخصّصاً بعده.
  *  5. الـWebChromeClient يرث سلوك Capacitor (منتقي الملفات) ولا يستبدله،
  *     ويرفض طلبات الأصول غير الموثوقة ولا يمنح كل موارد WebView.
+ *  6. جدول القرار الفعلي للأصل والموارد: المسموح والمرفوض، مشتقاً من قيم
+ *     المصدر نفسه (المضيف والمخططان والموارد)، لا من مجرد أسماء الدوال.
+ *  7. التعليقات لا تُحسب شيفرة: البحث يجري في المصدر بلا تعليقات، والتعليق
+ *     التوثيقي المفيد يبقى.
  *
  * التغطية الحقيقية على جهاز: تثبيت Release APK ثم رفع صورة من الكاميرا،
  * تسجيل رسالة صوتية، وفتح «قريب منك» — وتلك خطوة يدوية لا يثبتها هذا الملف.
@@ -28,6 +32,18 @@ const mainActivity = read(join('java', 'com', 'aani', 'social', 'MainActivity.ja
 const chromeClient = read(
   join('java', 'com', 'aani', 'social', 'AaniWebChromeClient.java'),
 );
+
+/**
+ * مصدر Java بلا تعليقات: اسم دالة داخل تعليق توثيقي ليس تجاوزاً فعلياً،
+ * ولا يجوز حذف التعليق المفيد لتمرير فحص.
+ */
+function stripJavaComments(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+}
+
+const chromeCode = stripJavaComments(chromeClient);
 
 test('الأذونات الضرورية معلنة والزائدة غائبة', () => {
   for (const permission of [
@@ -86,23 +102,112 @@ test('MainActivity يبقي BridgeActivity ويركّب WebChromeClient بعده
 });
 
 test('الـWebChromeClient يرث سلوك Capacitor ولا يستبدل منتقي الملفات', () => {
-  assert.match(chromeClient, /extends BridgeWebChromeClient/);
-  // لا تجاوز لمنتقي الملفات: سلوك Capacitor يبقى كما هو (رفع الصور/الفيديو).
-  assert.doesNotMatch(chromeClient, /onShowFileChooser/);
-  assert.doesNotMatch(chromeClient, /class\s+AaniWebChromeClient\s+extends\s+WebChromeClient\b/);
+  // الوراثة من Capacitor، لا WebChromeClient عادي.
+  assert.match(
+    chromeCode,
+    /class\s+AaniWebChromeClient\s+extends\s+BridgeWebChromeClient\b/,
+  );
+  assert.doesNotMatch(
+    chromeCode,
+    /class\s+AaniWebChromeClient\s+extends\s+WebChromeClient\b/,
+  );
+  // لا تجاوز لمنتقي الملفات في الشيفرة: سلوك Capacitor يبقى كما هو
+  // (رفع الصور/الفيديو)، أما التعليق التوثيقي فيبقى مفيداً ولا يُحذف.
+  assert.doesNotMatch(chromeCode, /onShowFileChooser/);
+  assert.match(chromeClient, /onShowFileChooser/);
 });
 
 test('طلبات الكاميرا والميكروفون والموقع من الأصل الموثوق وحده', () => {
   // رفض صريح للأصل غير الموثوق، ثم تفويض Capacitor (أذونات وقت التشغيل).
-  assert.match(chromeClient, /onPermissionRequest\(/);
-  assert.match(chromeClient, /request\.deny\(\)/);
-  assert.match(chromeClient, /super\.onPermissionRequest\(request\)/);
-  assert.match(chromeClient, /onGeolocationPermissionsShowPrompt\(/);
-  assert.match(chromeClient, /callback\.invoke\(origin, false, false\)/);
+  assert.match(chromeCode, /onPermissionRequest\s*\(/);
+  assert.match(chromeCode, /request\.deny\(\)/);
+  assert.match(chromeCode, /super\.onPermissionRequest\(request\)/);
+  // الرفض يقع قبل التفويض: لا تفويض لأصل غير موثوق.
+  assert.ok(
+    chromeCode.indexOf('request.deny()') < chromeCode.indexOf('super.onPermissionRequest(request)'),
+    'التفويض قبل الرفض',
+  );
+  assert.match(chromeCode, /onGeolocationPermissionsShowPrompt\s*\(/);
+  assert.match(chromeCode, /callback\.invoke\(origin, false, false\)/);
   // لا منح شامل لكل موارد WebView.
-  assert.doesNotMatch(chromeClient, /grant\(request\.getResources\(\)\)/);
+  assert.doesNotMatch(chromeCode, /grant\(request\.getResources\(\)\)/);
   // المضيف الموثوق محدَّد: localhost مع https/capacitor فقط.
-  assert.match(chromeClient, /"localhost"/);
-  assert.match(chromeClient, /"https"\.equals\(scheme\)/);
-  assert.match(chromeClient, /"capacitor"\.equals\(scheme\)/);
+  assert.match(chromeCode, /"localhost"/);
+  assert.match(chromeCode, /"https"\.equals\(scheme\)/);
+  assert.match(chromeCode, /"capacitor"\.equals\(scheme\)/);
+});
+
+/**
+ * جدول قرار الأصل مبني على القيم المعلنة في المصدر نفسه (المضيف والمخططان)،
+ * فيتحقق من السلوك المسموح والمرفوض لا من وجود اسم الدالة.
+ */
+const trustedHost = /TRUSTED_HOST\s*=\s*"([^"]+)"/.exec(chromeCode)?.[1] ?? '';
+const trustedSchemes = [...chromeCode.matchAll(/"([a-z]+)"\.equals\(scheme\)/g)]
+  .map((match) => match[1]);
+
+const originAllowed = (origin: string): boolean => {
+  try {
+    const url = new URL(origin);
+    const scheme = url.protocol.replace(':', '');
+    return Boolean(trustedHost)
+      && url.hostname === trustedHost
+      && trustedSchemes.includes(scheme);
+  } catch {
+    return false;
+  }
+};
+
+test('جدول الأصل: المسموح والمرفوض', () => {
+  assert.equal(trustedHost, 'localhost');
+  assert.deepEqual([...trustedSchemes].sort(), ['capacitor', 'https']);
+  // مسموح: أصل التطبيق داخل الـWebView.
+  assert.equal(originAllowed('https://localhost'), true);
+  assert.equal(originAllowed('capacitor://localhost'), true);
+  // مرفوض: صفحة خارجية، أو http، أو مضيف يشبه المضيف الموثوق.
+  assert.equal(originAllowed('https://evil.example'), false);
+  assert.equal(originAllowed('http://localhost'), false);
+  assert.equal(originAllowed('https://localhost.evil.example'), false);
+  assert.equal(originAllowed('https://example.com/capacitor://localhost'), false);
+  assert.equal(originAllowed(''), false);
+});
+
+/**
+ * جدول قرار الموارد مبني على الموارد المعلنة في المصدر: الكاميرا والميكروفون
+ * وحدهما، وأي مورد آخر أو طلب بلا موارد مرفوض.
+ */
+const supportedResources = [...chromeCode.matchAll(/PermissionRequest\.(RESOURCE_[A-Z_]+)/g)]
+  .map((match) => match[1]);
+const supportedSet = new Set(supportedResources);
+
+const resourcesAllowed = (resources: string[]): boolean =>
+  resources.length > 0 && resources.every((resource) => supportedSet.has(resource));
+
+test('جدول الموارد: المسموح والمرفوض', () => {
+  assert.deepEqual(
+    [...supportedSet].sort(),
+    ['RESOURCE_AUDIO_CAPTURE', 'RESOURCE_VIDEO_CAPTURE'],
+  );
+  // مسموح: كاميرا/ميكروفون (رفع صورة أو فيديو وتسجيل رسالة صوتية).
+  assert.equal(resourcesAllowed(['RESOURCE_VIDEO_CAPTURE']), true);
+  assert.equal(resourcesAllowed(['RESOURCE_AUDIO_CAPTURE']), true);
+  assert.equal(
+    resourcesAllowed(['RESOURCE_VIDEO_CAPTURE', 'RESOURCE_AUDIO_CAPTURE']),
+    true,
+  );
+  // مرفوض: موارد لا يحتاجها التطبيق، أو طلب بلا موارد معروفة.
+  assert.equal(resourcesAllowed(['RESOURCE_MIDI_SYSEX']), false);
+  assert.equal(resourcesAllowed(['RESOURCE_PROTECTED_MEDIA_ID']), false);
+  assert.equal(
+    resourcesAllowed(['RESOURCE_AUDIO_CAPTURE', 'RESOURCE_MIDI_SYSEX']),
+    false,
+    'منح جزئي لمورد غير مطلوب',
+  );
+  assert.equal(resourcesAllowed([]), false);
+  // الحاجز موجود في الشيفرة ويسبق تفويض Capacitor.
+  assert.match(chromeCode, /hasOnlySupportedResources\s*\(/);
+  assert.ok(
+    chromeCode.indexOf('hasOnlySupportedResources(request.getResources())')
+      < chromeCode.indexOf('super.onPermissionRequest(request)'),
+    'فحص الموارد بعد التفويض',
+  );
 });

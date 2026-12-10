@@ -7,27 +7,45 @@ import android.webkit.PermissionRequest;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeWebChromeClient;
 
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
+
 /**
- * WebChromeClient للتطبيق: يحفظ سلوك Capacitor الافتراضي كاملاً، ويضيف قيداً
- * واحداً عليه.
+ * WebChromeClient للتطبيق: يحفظ سلوك Capacitor الافتراضي كاملاً، ويضيف قيدين
+ * عليه: الأصل الموثوق، والموارد التي يحتاجها التطبيق وحده.
  *
  * لماذا الوراثة لا الاستبدال: `BridgeWebChromeClient` هو المسؤول عن منتقي
  * الملفات ورفع الصور والفيديو (`onShowFileChooser` + FileProvider)، وعن حوارات
  * JS، وعن العرض ملء الشاشة، وعن طلب أذونات Android وقت التشغيل للكاميرا
  * والميكروفون والموقع. استبداله بـ WebChromeClient عادي يكسر اختيار الملفات
- * ورفع الوسائط داخل التطبيق. هنا نستدعي الأصل بعد فحص الأصل (origin) فقط.
+ * ورفع الوسائط داخل التطبيق. هنا نستدعي الأصل بعد فحص الأصل (origin) والموارد
+ * فقط.
  *
- * القيد: طلب الكاميرا/الميكروفون (`onPermissionRequest`) وطلب الموقع
+ * القيد الأول: طلب الكاميرا/الميكروفون (`onPermissionRequest`) وطلب الموقع
  * (`onGeolocationPermissionsShowPrompt`) يُقبلان من أصل التطبيق الموثوق وحده
  * (https://localhost أو capacitor://localhost، وهو أصل الـWebView داخل التطبيق).
- * أي أصل آخر يُرفض صراحةً، ولا تُمنح موارد WebView تلقائياً. وبعد التحقق من
- * الأصل تمرّ الطلبات إلى Capacitor الذي يطلب إذن Android ويستدعي المستخدم،
- * فلا تصبح الأذونات عامة لكل صفحة.
+ * أي أصل آخر يُرفض صراحةً، ولا تُمنح موارد WebView تلقائياً.
+ *
+ * القيد الثاني: الموارد المسموحة في `onPermissionRequest` هي الكاميرا
+ * والميكروفون وحدهما (رفع صورة/فيديو وتسجيل الرسائل الصوتية). أي مورد آخر أو
+ * غير معروف (MIDI، وسائط محمية، …) يُرفض الطلب كاملاً، فلا تُمنح موارد لا
+ * يحتاجها التطبيق. وبعد القيدين تمرّ الطلبات إلى Capacitor الذي يطلب إذن
+ * Android وقت التشغيل ويستدعي المستخدم، فلا تصبح الأذونات عامة لكل صفحة.
  */
 public class AaniWebChromeClient extends BridgeWebChromeClient {
 
     /** أصل الـWebView داخل التطبيق (capacitor.config.ts: androidScheme=https). */
     private static final String TRUSTED_HOST = "localhost";
+
+    /**
+     * الموارد الوحيدة التي يحتاجها التطبيق من WebView. ما عداها (مثل
+     * RESOURCE_MIDI_SYSEX أو RESOURCE_PROTECTED_MEDIA_ID) مرفوض صراحةً.
+     */
+    private static final Set<String> SUPPORTED_RESOURCES = new HashSet<>(Arrays.asList(
+        PermissionRequest.RESOURCE_VIDEO_CAPTURE,
+        PermissionRequest.RESOURCE_AUDIO_CAPTURE
+    ));
 
     public AaniWebChromeClient(Bridge bridge) {
         super(bridge);
@@ -43,8 +61,14 @@ public class AaniWebChromeClient extends BridgeWebChromeClient {
             request.deny();
             return;
         }
-        // الأصل موثوق: المسار الافتراضي في Capacitor يطلب إذن Android وقت
-        // التشغيل ويمنح الموارد عند الموافقة وحدها.
+        if (!hasOnlySupportedResources(request.getResources())) {
+            // مورد غير مطلوب أو غير معروف: رفض الطلب كاملاً، فلا منح جزئي ولا
+            // تجاوز لفحوص Capacitor الأمنية.
+            request.deny();
+            return;
+        }
+        // الأصل موثوق والموارد مطلوبة: المسار الافتراضي في Capacitor يطلب إذن
+        // Android وقت التشغيل ويمنح الموارد عند الموافقة وحدها.
         super.onPermissionRequest(request);
     }
 
@@ -63,6 +87,22 @@ public class AaniWebChromeClient extends BridgeWebChromeClient {
         }
         // الأصل موثوق: Capacitor يطلب ACCESS_COARSE/FINE_LOCATION وقت التشغيل.
         super.onGeolocationPermissionsShowPrompt(origin, callback);
+    }
+
+    /**
+     * هل موارد الطلب كلها من الموارد المطلوبة (وواحد على الأقل)؟
+     * طلب بلا موارد أو بمورد غير معروف يُعامل كطلب غير مطلوب.
+     */
+    private static boolean hasOnlySupportedResources(String[] resources) {
+        if (resources == null || resources.length == 0) {
+            return false;
+        }
+        for (String resource : resources) {
+            if (resource == null || !SUPPORTED_RESOURCES.contains(resource)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

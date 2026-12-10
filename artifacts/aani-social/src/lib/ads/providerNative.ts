@@ -19,23 +19,32 @@
 import { Capacitor } from '@capacitor/core';
 
 import { ensureAdConsent } from '@/lib/adRewards';
-import { nativePlacementSupported } from './formats';
+import {
+  REELS_INTERSTITIAL_PLATFORMS,
+  nativePlatformOf,
+  nativePlacementSupported,
+  type NativePlatform,
+} from './formats';
 import type { AdPlacement, AdProvider, AdResult } from './types';
 
 /** نتيجة إلغاء الطلب قبل بدء العرض: لا إعلان، ولا تثبيت ظهور، ويُحرَّر الحجز. */
 const CANCELLED: AdResult = { kind: 'none', reason: 'cancelled' };
 
 /**
- * المنصات التي يُعرض عليها إعلان Reels (Interstitial بين المقاطع).
+ * منصة التشغيل الأصلية الفعلية (`android` أو `ios`)، أو null على الويب.
  *
- * iOS يبقى كما هو في هذا الإصدار (بلا إعلان Reels): لا توسيع بلا اختبار جهاز.
+ * تُقرأ من Capacitor.getPlatform() لا من isNativePlatform(): الأخيرة تعطي
+ * «native» واحدة تجمع Android وiOS، فيُحكم لـAndroid بحكم iOS.
  */
-export const REELS_INTERSTITIAL_PLATFORMS: readonly string[] = ['android'];
+export function nativePlatform(): NativePlatform | null {
+  if (!Capacitor.isNativePlatform()) return null;
+  return nativePlatformOf(Capacitor.getPlatform());
+}
 
 /** هل يُسمح بإعلان Reels على هذه المنصة الآن؟ (Android أصلي وحده) */
 export function reelsInterstitialAllowed(): boolean {
-  return Capacitor.isNativePlatform()
-    && REELS_INTERSTITIAL_PLATFORMS.includes(Capacitor.getPlatform());
+  const platform = nativePlatform();
+  return platform !== null && REELS_INTERSTITIAL_PLATFORMS.includes(platform);
 }
 
 /** هل أُلغي الطلب؟ (بلا إشارة = لا إلغاء). */
@@ -63,12 +72,13 @@ export function readNativeUnit(placement: AdPlacement): string {
  * هل يمكن لهذا المزوّد عرض الموضع (بلا حجز بعد)؟
  *
  * Feed → `NativeAdFeed` في `NativeAdFrame` (لا هنا)، Stories/Reels → Interstitial
- * هنا. Reels مقيّد بالمنصات المعلنة (Android) فلا يتغيّر سلوك iOS.
+ * هنا. دعم الموضع يُقاس بمنصة التشغيل الفعلية: Reels على Android وحده، وiOS
+ * يُعلن `unsupported` صراحةً فلا يُحسب «مفعّلاً» بلا وحدة أو بلا دعم.
  */
 export function isNativeAdBound(placement: AdPlacement): boolean {
-  if (!Capacitor.isNativePlatform()) return false;
-  if (!nativePlacementSupported(placement)) return false;
-  if (placement === 'reels' && !reelsInterstitialAllowed()) return false;
+  const platform = nativePlatform();
+  if (!platform) return false;
+  if (!nativePlacementSupported(placement, platform)) return false;
   return Boolean(readNativeUnit(placement));
 }
 
@@ -77,13 +87,11 @@ export function createNativeAdProvider(): AdProvider {
     name: 'admob',
     hasUnitFor: (placement) => isNativeAdBound(placement),
     async show(placement, _container, signal): Promise<AdResult> {
-      if (!Capacitor.isNativePlatform()) return { kind: 'none', reason: 'unsupported' };
-      if (!nativePlacementSupported(placement)) {
-        // Feed بلا NativeAdFeed (يوجّهه AdFrame) أو موضع لم يعد Interstitial.
-        return { kind: 'none', reason: 'unsupported' };
-      }
-      if (placement === 'reels' && !reelsInterstitialAllowed()) {
-        // iOS: Reels بلا إعلان أصلي في هذا الإصدار (سلوكه الحالي كما هو).
+      const platform = nativePlatform();
+      if (!platform) return { kind: 'none', reason: 'unsupported' };
+      if (!nativePlacementSupported(placement, platform)) {
+        // Feed بلا NativeAdFeed (يوجّهه AdFrame)، أو Reels على iOS في هذا
+        // الإصدار: لا إعلان، ولا ادعاء دعم.
         return { kind: 'none', reason: 'unsupported' };
       }
       const adId = readNativeUnit(placement);

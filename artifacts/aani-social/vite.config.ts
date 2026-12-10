@@ -7,6 +7,7 @@ import { defineConfig, loadEnv, type Plugin, type ViteDevServer } from 'vite';
 import { applyHtmlNoStoreInterceptors, type HttpResponseLike } from './src/utils/htmlNoStore';
 import {
   API_PROXY_TARGET_ENV,
+  DEFAULT_API_PROXY_TARGET,
   NETLIFY_REDIRECTS_FILE,
   buildNetlifyRedirects,
   normalizeApiProxyTarget,
@@ -34,6 +35,9 @@ const PUBLIC_ENV_KEYS = [
   // (Render/Docker ARG) تصل إلى process.env ثم إلى import.meta.env في الحزمة.
   'VITE_TURNSTILE_SITE_KEY',
   'VITE_AUTH_ALLOWED_ORIGINS',
+  // عنوان خدمة الـAPI داخل التطبيق الأصلي (https فقط). بلا قيمة يستعمل
+  // src/lib/apiBase.ts العنوان المؤكَّد نفسه — لا كسر لسلوك الويب أو Netlify.
+  'VITE_API_BASE_URL',
 ] as const;
 
 export default defineConfig(async ({ mode }) => {
@@ -71,6 +75,35 @@ export default defineConfig(async ({ mode }) => {
 
   const rawPort = process.env.PORT || '5000';
   const port = Number(rawPort) || 5000;
+
+  // عنوان خدمة الـAPI داخل التطبيق الأصلي: `VITE_API_BASE_URL` إن كانت صالحة
+  // (https فقط)، وإلا العنوان المؤكَّد نفسه (`DEFAULT_API_PROXY_TARGET`) — لا
+  // عنوان ثانٍ ولا مخترع. يُحقن في index.html ليقرأه public/boot-guard.js
+  // (ملف عادي لا يمرّ بـVite). الاسم هنا مطابق لـAPI_BASE_URL_ENV و
+  // API_BASE_META_NAME في src/lib/apiBase.ts (يثبته apiBase.test.ts).
+  const rawApiBaseUrl = String(
+    process.env.VITE_API_BASE_URL || allEnv.VITE_API_BASE_URL || '',
+  ).trim();
+  const apiBaseForBuild = normalizeApiProxyTarget(rawApiBaseUrl) ?? DEFAULT_API_PROXY_TARGET;
+  if (rawApiBaseUrl && normalizeApiProxyTarget(rawApiBaseUrl) === null) {
+    console.warn(
+      '[vite] VITE_API_BASE_URL غير صالح (https فقط، بلا شرطة مائلة أخيرة) — '
+        + 'يُستخدم العنوان المؤكَّد:',
+      apiBaseForBuild,
+    );
+  }
+
+  // وسم عنوان الـAPI لملف boot-guard.js: قيمة واحدة محقونة، بلا طلب إلى
+  // https://localhost/api داخل التطبيق.
+  const apiBaseMetaPlugin: Plugin = {
+    name: 'aani-api-base-meta',
+    transformIndexHtml(html) {
+      const meta = `<meta name="aani-api-base" content="${apiBaseForBuild}">`;
+      return html.includes('aani-api-base')
+        ? html
+        : html.replace('</head>', `    ${meta}\n  </head>`);
+    },
+  };
 
   // منع تخزين HTML فقط — على كل استجابة HTML فعلية (شاملة مسارات SPA مثل
   // /feed و /profile و /messages التي يُقدَّم فيها index.html). المنطق
@@ -141,6 +174,7 @@ export default defineConfig(async ({ mode }) => {
       tailwindcss(),
       htmlNoStorePlugin,
       netlifyRedirectsPlugin,
+      apiBaseMetaPlugin,
 
       ...(process.env.NODE_ENV !== 'production' &&
       process.env.REPL_ID !== undefined

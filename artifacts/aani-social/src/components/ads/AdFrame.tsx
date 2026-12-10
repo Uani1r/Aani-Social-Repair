@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 
 import NativeAdFrame from './NativeAdFrame';
 import { adSlotDecision, createAdSlotController, requestAd, selectAdProvider } from '@/lib/ads';
-import { nativeFormatFor, nativePlacementSupported } from '@/lib/ads/formats';
+import { nativeFormatFor, nativePlacementSupported, nativePlatformOf } from '@/lib/ads/formats';
 import type { AdPlacement, AdResult, AdsSettings } from '@/lib/ads/types';
 
 type AdFrameProps = {
@@ -52,9 +52,13 @@ export default function AdFrame({ placement, settings, onResult }: AdFrameProps)
   // الشرط يشمل دعم الموضع فعلاً: Reels على الأجهزة غير مدعوم في 8.5.1، فلا
   // يُسلَّم إلى NativeAdFrame (كان يعيد null بلا إبلاغ فتبقى شريحة سوداء)، بل
   // يُحسم هنا كـ«لا إعلان» فيُبلغ الأب مرة واحدة ويُسقط شريحته.
-  const nativeFeed = Capacitor.isNativePlatform()
+  // منصة التشغيل الفعلية (Android أو iOS)، لا قيمة «native» واحدة.
+  const nativePlatform = Capacitor.isNativePlatform()
+    ? nativePlatformOf(Capacitor.getPlatform())
+    : null;
+  const nativeFeed = nativePlatform !== null
     && nativeFormatFor(placement) === 'native'
-    && nativePlacementSupported(placement);
+    && nativePlacementSupported(placement, nativePlatform);
 
   // مُمتلك واحد لكل تركيب: طلب واحد لكل موضع، وقرار واحد لا يُعاد.
   const controllerRef = useRef<ReturnType<typeof createAdSlotController> | null>(null);

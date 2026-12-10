@@ -1,0 +1,181 @@
+/**
+ * عنوان خدمة الـAPI — مصدر واحد لكل منصة.
+ *
+ * - الويب وNetlify: يبقى المسار نسبياً (`/api/...`) كما هو اليوم، ويوجّهه
+ *   `public/_redirects` إلى خدمة الـAPI (`netlifyApiProxy.ts`) أو وسيط Vite في
+ *   التطوير. لا عنوان مطلق هنا، فلا كسر للـproxy ولا لسلوك Netlify.
+ * - Android/iOS: الـWebView أصله `https://localhost`، فالمسار النسبي `fetch`
+ *   يذهب إلى الـWebView نفسه ولا خادم API هناك (خطأ Release APK الموثّق).
+ *   لذلك يُبنى عنوان مطلق من `VITE_API_BASE_URL` على الأجهزة وحدها.
+ * - القيمة لا تُخترع: عند غياب `VITE_API_BASE_URL` يُستخدم العنوان المؤكَّد
+ *   المذكور في `netlifyApiProxy.ts` (`DEFAULT_API_PROXY_TARGET`)، وإن كانت
+ *   القيمة المضبوطة غير صالحة (http أو بلا مضيف) يُعلن خطأ تشخيصي صريح بدل
+ *   فشل صامت — ولا يُستبدل الخطأ بعنوان آخر بلا إبلاغ.
+ * - الوحدة نقية (بلا React ولا حزمة Capacitor): المنصة تُقرأ من كائن
+ *   `window.Capacitor` الذي يحقنه التشغيل (نفس ما يقرأه public/boot-guard.js)،
+ *   أو تُحقن في الاختبار — فلا اعتماد على `@capacitor/core` في مسار بلا WebView.
+ */
+
+import { DEFAULT_API_PROXY_TARGET } from './netlifyApiProxy';
+
+/** متغير البناء العام لعنوان خدمة الـAPI (قيمة عامة لا سرّ). */
+export const API_BASE_URL_ENV = 'VITE_API_BASE_URL';
+
+/** العنوان المؤكَّد من مالك النشر — نفس عنوان توجيه Netlify، لا عنوان ثانٍ. */
+export const DEFAULT_API_BASE_URL = DEFAULT_API_PROXY_TARGET;
+
+/** اسم وسم index.html الذي يقرأه public/boot-guard.js (ملف عادي بلا Vite). */
+export const API_BASE_META_NAME = 'aani-api-base';
+
+/** مسار فحص صحة الخدمة على كل منصة. */
+export const API_HEALTH_PATH = '/api/health';
+
+export type ApiBaseProblem = 'not_https' | 'invalid_url';
+
+/** المنصات التي تحتاج عنواناً مطلقاً: WebView أصله localhost. */
+export function needsAbsoluteApiBase(platform: string): boolean {
+  return platform === 'android' || platform === 'ios';
+}
+
+/**
+ * يطبّع عنوان خدمة الـAPI: https فقط، بلا مسافات ولا شرطة مائلة أخيرة ولا
+ * استعلام. أي قيمة أخرى تُرفض ('').
+ */
+export function normalizeApiBaseUrl(raw: unknown): string {
+  const value = typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : '';
+  if (!value) return '';
+  return /^https:\/\/[a-z0-9.-]+(?::\d{1,5})?(?:\/[A-Za-z0-9._~%+-]+)*$/i.test(value)
+    ? value
+    : '';
+}
+
+/** سبب رفض القيمة المضبوطة، أو null إن كانت صالحة أو غائبة. */
+export function apiBaseProblem(raw: unknown): ApiBaseProblem | null {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  if (!value) return null;
+  if (/^http:\/\//i.test(value)) return 'not_https';
+  return normalizeApiBaseUrl(value) ? null : 'invalid_url';
+}
+
+export interface ApiBaseResolution {
+  /** القاعدة المستخدمة، أو '' عند رفض القيمة المضبوطة. */
+  base: string;
+  /** سبب رفض القيمة المضبوطة، أو null. */
+  problem: ApiBaseProblem | null;
+  /** هل جاءت القاعدة من VITE_API_BASE_URL (لا من العنوان المؤكَّد)؟ */
+  configured: boolean;
+}
+
+/**
+ * القاعدة الفعلية: قيمة صالحة من البيئة، وإلا العنوان المؤكَّد، وإلا خطأ صريح
+ * (قيمة مضبوطة غير صالحة — لا تُستبدل بصمت).
+ */
+export function resolveApiBase(configured: unknown): ApiBaseResolution {
+  const problem = apiBaseProblem(configured);
+  if (problem) return { base: '', problem, configured: true };
+  const normalized = normalizeApiBaseUrl(configured);
+  if (normalized) return { base: normalized, problem: null, configured: true };
+  return { base: DEFAULT_API_BASE_URL, problem: null, configured: false };
+}
+
+export type ApiUrlResolution =
+  | { ok: true; url: string }
+  | { ok: false; problem: ApiBaseProblem };
+
+export interface ApiUrlInput {
+  /** منصة Capacitor؛ تُقرأ تلقائياً إن غابت (يُحقن في الاختبار). */
+  platform?: string;
+  /** قيمة VITE_API_BASE_URL؛ تُقرأ من import.meta.env إن غابت. */
+  configured?: unknown;
+}
+
+/** ما يحقنه تشغيل Capacitor في الـWebView (وغائبه على الويب). */
+interface CapacitorRuntime {
+  isNativePlatform?: () => boolean;
+  getPlatform?: () => string;
+}
+
+function currentPlatform(): string {
+  try {
+    const capacitor = (globalThis as { Capacitor?: CapacitorRuntime }).Capacitor;
+    if (capacitor && typeof capacitor.isNativePlatform === 'function'
+      && capacitor.isNativePlatform() === true) {
+      const platform = typeof capacitor.getPlatform === 'function'
+        ? capacitor.getPlatform()
+        : 'web';
+      return typeof platform === 'string' ? platform : 'web';
+    }
+  } catch {
+    // بيئة بلا تشغيل Capacitor (اختبار/بناء): الويب هو الافتراضي.
+  }
+  return 'web';
+}
+
+function configuredApiBase(): unknown {
+  try {
+    return (import.meta.env as unknown as Record<string, unknown>)[API_BASE_URL_ENV];
+  } catch {
+    return '';
+  }
+}
+
+/** يوحّد المسار: يبدأ بشرطة مائلة واحدة ويحفظ الاستعلام كما هو. */
+function normalizeApiPath(path: string): string {
+  const value = typeof path === 'string' ? path.trim() : '';
+  if (!value) return '/';
+  return value.startsWith('/') ? value : `/${value}`;
+}
+
+/**
+ * عنوان الطلب: نسبي على الويب (كما هو اليوم)، ومطلق على الأجهزة.
+ *
+ * `ok: false` تعني أن القيمة المضبوطة غير صالحة: لا طلب إلى https://localhost
+ * ولا عنوان مخترع بديل.
+ */
+export function resolveApiUrl(
+  path: string,
+  input: ApiUrlInput = {},
+): ApiUrlResolution {
+  const target = normalizeApiPath(path);
+  const platform = input.platform ?? currentPlatform();
+  // الويب (ووسيط التطوير/Netlify): السلوك الحالي كما هو، بلا عنوان مطلق.
+  if (!needsAbsoluteApiBase(platform)) return { ok: true, url: target };
+
+  const base = resolveApiBase(
+    input.configured === undefined ? configuredApiBase() : input.configured,
+  );
+  if (base.problem) return { ok: false, problem: base.problem };
+  return { ok: true, url: `${base.base}${target}` };
+}
+
+/** رسالة عربية صريحة لخطأ عنوان الـAPI — تُعرض للمستخدم لا تُخفى. */
+export function describeApiBaseProblem(problem: ApiBaseProblem): string {
+  const reason = problem === 'not_https'
+    ? 'العنوان ليس https'
+    : 'العنوان غير صالح (بلا مضيف صالح)';
+  return `عنوان خدمة الـAPI غير مضبوط لهذا البناء: ${reason}. `
+    + `اضبط ${API_BASE_URL_ENV} على عنوان خدمة الـAPI (https فقط، بلا شرطة مائلة أخيرة)، `
+    + 'أو أعد بناء التطبيق بالعنوان المؤكَّد.';
+}
+
+/** خطأ عنوان الـAPI: يوقف الطلب برسالة واضحة بدل فشل صامت. */
+export class ApiBaseError extends Error {
+  readonly problem: ApiBaseProblem;
+
+  constructor(problem: ApiBaseProblem) {
+    super(describeApiBaseProblem(problem));
+    this.name = 'ApiBaseError';
+    this.problem = problem;
+  }
+}
+
+/**
+ * يبني العنوان أو يرمي `ApiBaseError` برسالته العربية الواضحة.
+ *
+ * على الويب يعيد المسار النسبي نفسه، فلا كسر للـproxy ولا لسلوك Netlify.
+ */
+export function apiUrl(path: string, input: ApiUrlInput = {}): string {
+  const resolution = resolveApiUrl(path, input);
+  if (resolution.ok) return resolution.url;
+  throw new ApiBaseError(resolution.problem);
+}

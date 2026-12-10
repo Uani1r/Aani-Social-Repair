@@ -5,9 +5,15 @@
  *  1. كل موضع يُقاس بوحدته هو: وحدة موضع آخر لا تجعله «مفعّلاً».
  *  2. المفتاح العام المغلق يوقف كل المواضع، ومفتاح الموضع يوقف موضعه وحده.
  *  3. غياب إعدادات الخادم لا يُعلن أي موضع سليماً.
- *  4. Reels أصلي «غير مدعوم» صراحةً (لا ادعاء دعم) ولو كانت وحدته مضبوطة.
- *  5. مكافأة الويب تُعرض منفصلة عن المواضع العادية.
- *  6. لا معرّفات ولا وحدات إعلان في نتيجة التشخيص.
+ *  4. المنصة ثلاث لا واحدة: Android يختلف عن iOS، والويب GAM.
+ *  5. Reels Interstitial على Android، وiOS «غير مدعوم» في هذا الإصدار ولو
+ *     كانت وحدته مضبوطة.
+ *  6. غياب وحدة Android يعطي `unit_missing` لا `enabled`.
+ *  7. بانر وسم الشعبية: مفعّل على Android بوحدته، وحدة مفقودة بلا معرّف،
+ *     وغير مدعوم على iOS والويب.
+ *  8. مكافأة الويب منفصلة عن مكافأة الأجهزة: الأولى من الإعداد العام،
+ *     والثانية تحتاج تحققاً خادمياً صريحاً.
+ *  9. لا معرّفات ولا وحدات إعلان في نتيجة التشخيص.
  */
 
 import assert from 'node:assert/strict';
@@ -18,10 +24,13 @@ import {
   adPlacementFormatLabel,
   adsDiagnostics,
   describeAdPlacementState,
+  describePopularityBannerState,
   type AdsDiagnosticSettings,
   type AdPlacementState,
 } from './diagnostics';
 import type { AdPlacement } from './types';
+
+const UNIT = 'ca-app-pub-1/2';
 
 function settings(overrides: {
   globalEnabled?: boolean;
@@ -49,18 +58,28 @@ test('الويب: كل موضع بوحدة موضعه وحدها', () => {
   });
 
   assert.deepEqual(AD_PLACEMENT_ORDER, ['home_feed', 'reels', 'stories']);
+  assert.equal(result.platform, 'web');
   assert.deepEqual(states(result), ['enabled', 'unit_missing', 'unit_missing']);
   assert.deepEqual(
     result.placements.map((item) => item.provider),
     ['gam', 'gam', 'gam'],
   );
   assert.equal(result.rewardedWeb, 'unit_missing');
-  // لا معرّفات ولا وحدات في النتيجة: حالة واحدة لكل موضع فقط.
+  // الويب بلا مكافأة أجهزة: لا موضع مكافأة أصلية فيه.
+  assert.equal(result.rewardedNative, 'unsupported');
+  // لا معرّفات ولا وحدات في النتيجة: حالة وصيغة ومنصة ومزوّد فقط.
   assert.deepEqual(Object.keys(result.placements[0]).sort(), [
+    'format',
     'placement',
+    'platform',
     'provider',
     'state',
   ]);
+  assert.equal(
+    result.placements.some((item) => item.format.includes(UNIT)),
+    false,
+    'معرّف وحدة في التشخيص',
+  );
 });
 
 test('الويب: المفتاح العام المغلق يوقف كل موضع ولو كانت الوحدات مضبوطة', () => {
@@ -87,68 +106,179 @@ test('الويب: مفتاح موضع واحد لا يوقف بقية الموا
   assert.equal(result.rewardedWeb, 'configured');
 });
 
-test('بلا إعدادات خادم: لا موضع يُعلن سليماً', () => {
-  const result = adsDiagnostics({
-    platform: 'web',
-    settings: null,
-    webUnitFor: () => true,
-    nativeUnitFor: () => 'ca-app-pub-1/2',
-    rewardedWebConfigured: true,
-  });
-  assert.deepEqual(states(result), [
-    'settings_missing',
-    'settings_missing',
-    'settings_missing',
-  ]);
-  assert.equal(result.globalEnabled, false);
+test('بلا إعدادات خادم: لا موضع يُعلن سليماً على أي منصة', () => {
+  for (const platform of ['web', 'android', 'ios'] as const) {
+    const result = adsDiagnostics({
+      platform,
+      settings: null,
+      webUnitFor: () => true,
+      nativeUnitFor: () => UNIT,
+      popularityBannerUnit: UNIT,
+      rewardedWebConfigured: true,
+    });
+    assert.deepEqual(
+      states(result),
+      ['settings_missing', 'settings_missing', 'settings_missing'],
+      `منصة ${platform}`,
+    );
+    assert.equal(result.globalEnabled, false);
+  }
 });
 
-test('الأصلي: Reels غير مدعوم صراحةً ولا يُعرض كمفعّل', () => {
+test('Android: المواضع الثلاثة مفعّلة بوحداتها وصيغها', () => {
   const result = adsDiagnostics({
-    platform: 'native',
+    platform: 'android',
     settings: settings(),
-    webUnitFor: () => true,
-    nativeUnitFor: () => 'ca-app-pub-1/2',
+    webUnitFor: () => false,
+    nativeUnitFor: () => UNIT,
+    popularityBannerUnit: UNIT,
     rewardedWebConfigured: true,
   });
-  assert.deepEqual(states(result), ['enabled', 'unsupported', 'enabled']);
+
+  assert.equal(result.platform, 'android');
+  assert.deepEqual(states(result), ['enabled', 'enabled', 'enabled']);
   assert.deepEqual(
     result.placements.map((item) => item.provider),
     ['admob', 'admob', 'admob'],
   );
-  // النص يشرح المتطلب بدل ادعاء الدعم.
-  const reels = result.placements[1];
-  assert.match(describeAdPlacementState(reels), /غير مدعوم/);
-  assert.match(describeAdPlacementState(reels), /بين المقاطع/);
-  assert.equal(adPlacementFormatLabel('reels'), 'Native');
+  assert.equal(adPlacementFormatLabel('home_feed'), 'Native');
+  // Reels Interstitial بين المقاطع، لا NativeAdFeed.
+  assert.equal(adPlacementFormatLabel('reels'), 'Interstitial (ملء الشاشة)');
   assert.equal(adPlacementFormatLabel('stories'), 'Interstitial (ملء الشاشة)');
+  // مكافأة الأجهزة لا تُثبت جهوزيتها من العميل، وإعداد مكافأة الويب لا يكفي.
+  assert.equal(result.rewardedNative, 'server_verification_required');
 });
 
-test('الأصلي: بلا وحدة AdMob لا «مفعّل» حتى لو كان المفتاح مفتوحاً', () => {
+test('Android: غياب وحدة الموضع يعطي unit_missing لا enabled', () => {
   const result = adsDiagnostics({
-    platform: 'native',
+    platform: 'android',
     settings: settings(),
     webUnitFor: () => true,
-    nativeUnitFor: (placement) => (placement === 'home_feed' ? '' : 'ca-app-pub-1/2'),
+    nativeUnitFor: (placement) => (placement === 'reels' ? '' : UNIT),
+    popularityBannerUnit: '',
+    rewardedWebConfigured: true,
+  });
+  assert.deepEqual(states(result), ['enabled', 'unit_missing', 'enabled']);
+  assert.match(describeAdPlacementState(result.placements[1]), /وحدة غير مضبوطة/);
+  // الوحدة الفارغة (مسافات) مثل الغياب تماماً.
+  const blank = adsDiagnostics({
+    platform: 'android',
+    settings: settings(),
+    webUnitFor: () => false,
+    nativeUnitFor: () => '   ',
+    popularityBannerUnit: UNIT,
     rewardedWebConfigured: false,
   });
-  assert.deepEqual(states(result), ['unit_missing', 'unsupported', 'enabled']);
-  assert.match(describeAdPlacementState(result.placements[0]), /وحدة غير مضبوطة/);
-  assert.equal(result.rewardedWeb, 'unit_missing');
+  assert.deepEqual(states(blank), ['unit_missing', 'unit_missing', 'unit_missing']);
 });
 
+test('iOS: Reels غير مدعوم في هذا الإصدار ولو كانت وحدته مضبوطة', () => {
+  const result = adsDiagnostics({
+    platform: 'ios',
+    settings: settings(),
+    webUnitFor: () => true,
+    nativeUnitFor: () => UNIT,
+    popularityBannerUnit: UNIT,
+    rewardedWebConfigured: false,
+  });
+
+  assert.equal(result.platform, 'ios');
+  // Feed وStories مدعومان، وReels لا: لا «مفعّل» ولا «وحدة مفقودة».
+  assert.deepEqual(states(result), ['enabled', 'unsupported', 'enabled']);
+  const reels = result.placements[1];
+  assert.equal(reels.format, 'Interstitial (ملء الشاشة)');
+  assert.match(describeAdPlacementState(reels), /غير مدعوم/);
+  assert.match(describeAdPlacementState(reels), /iOS/);
+  assert.match(describeAdPlacementState(reels), /بين المقاطع/);
+  // لا موضع «مفعّل» بلا وحدة، ومكافأة الأجهزة تحتاج تحققاً خادمياً.
+  assert.equal(result.rewardedNative, 'server_verification_required');
+});
 
 test('مكافأة الويب مستقلة عن حالة المواضع العادية', () => {
   const result = adsDiagnostics({
-    platform: 'native',
+    platform: 'android',
     // موضع التدفق بلا وحدة، والقصص موقوفة: لا يمسّ ذلك مكافأة الويب.
     settings: settings({ enabled: { stories: false } }),
     webUnitFor: () => false,
-    nativeUnitFor: (placement) => (placement === 'stories' ? 'ca-app-pub-9/9' : ''),
+    nativeUnitFor: (placement) => (placement === 'stories' ? UNIT : ''),
+    popularityBannerUnit: '',
     rewardedWebConfigured: true,
   });
-  assert.deepEqual(states(result), ['unit_missing', 'unsupported', 'disabled']);
+  assert.deepEqual(states(result), ['unit_missing', 'unit_missing', 'disabled']);
   assert.equal(result.rewardedWeb, 'configured');
   // ولا موضع عادي يُعرض «مفعّل» بلا وحدته، ولو كانت مكافأة الويب جاهزة.
   assert.equal(result.placements.some((item) => item.state === 'enabled'), false);
+});
+
+test('بانر وسم الشعبية: Android بوحدته، وغير مدعوم على المنصتين الأخريين', () => {
+  const android = adsDiagnostics({
+    platform: 'android',
+    settings: settings(),
+    webUnitFor: () => false,
+    nativeUnitFor: () => UNIT,
+    popularityBannerUnit: UNIT,
+    rewardedWebConfigured: false,
+  });
+  assert.deepEqual(android.popularityBanner, {
+    state: 'enabled',
+    format: 'Banner متكيّف',
+  });
+  assert.match(describePopularityBannerState(android.popularityBanner), /مفعّل/);
+
+  const androidNoUnit = adsDiagnostics({
+    platform: 'android',
+    settings: settings(),
+    webUnitFor: () => false,
+    nativeUnitFor: () => UNIT,
+    popularityBannerUnit: '  ',
+    rewardedWebConfigured: false,
+  });
+  assert.equal(androidNoUnit.popularityBanner.state, 'unit_missing');
+  assert.match(
+    describePopularityBannerState(androidNoUnit.popularityBanner),
+    /وحدة غير مضبوطة/,
+  );
+
+  for (const platform of ['ios', 'web'] as const) {
+    const result = adsDiagnostics({
+      platform,
+      settings: settings(),
+      webUnitFor: () => true,
+      nativeUnitFor: () => UNIT,
+      popularityBannerUnit: UNIT,
+      rewardedWebConfigured: true,
+    });
+    assert.equal(result.popularityBanner.state, 'unsupported', `منصة ${platform}`);
+    assert.match(
+      describePopularityBannerState(result.popularityBanner),
+      /غير مدعوم/,
+    );
+  }
+});
+
+test('نص الحالة يسمّي المنصة ولا يخلط Android بـiOS', () => {
+  const android = adsDiagnostics({
+    platform: 'android',
+    settings: settings(),
+    webUnitFor: () => false,
+    nativeUnitFor: () => UNIT,
+    popularityBannerUnit: UNIT,
+    rewardedWebConfigured: true,
+  });
+  assert.match(describeAdPlacementState(android.placements[0]), /Android/);
+  assert.match(describeAdPlacementState(android.placements[0]), /مفعّل/);
+
+  const ios = adsDiagnostics({
+    platform: 'ios',
+    settings: settings(),
+    webUnitFor: () => false,
+    nativeUnitFor: () => UNIT,
+    popularityBannerUnit: UNIT,
+    rewardedWebConfigured: true,
+  });
+  assert.match(describeAdPlacementState(ios.placements[0]), /iOS/);
+  assert.equal(
+    describeAdPlacementState(ios.placements[1]).includes('مفعّل'),
+    false,
+  );
 });

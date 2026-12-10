@@ -21,6 +21,7 @@
 import { useEffect, useState } from 'react';
 
 import { storageBucket, supabase, supabaseConfigured } from '@/lib/supabase';
+import { resolveApiUrl } from '@/lib/apiBase';
 
 /** مدة صلاحية الرابط الموقّع بالثواني. */
 const SIGNED_URL_TTL_SECONDS = 60 * 60;
@@ -182,7 +183,21 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
       // بلا جلسة لا يوجد توقيع: فشل مغلق لا رابط عام.
       if (!accessToken) return null;
 
-      const response = await fetch(`/api/media/imagekit-sign?path=${encodeURIComponent(path)}`, {
+      // العنوان من مصدر واحد (apiBase): نسبي على الويب (يوجّهه Netlify/وسيط
+      // التطوير)، ومطلق على الأجهزة. بلا عنوان صالح على الجهاز: فشل مغلق
+      // (null) بدل طلب إلى https://localhost/api.
+      const target = resolveApiUrl(
+        `/api/media/imagekit-sign?path=${encodeURIComponent(path)}`,
+      );
+      if (!target.ok) {
+        console.warn('[media] عنوان خدمة الـAPI غير مضبوط لهذا البناء', {
+          problem: target.problem,
+        });
+        signFailures.set(key, Date.now());
+        return null;
+      }
+
+      const response = await fetch(target.url, {
         headers: { authorization: `Bearer ${accessToken}` },
       });
       if (!response.ok) {

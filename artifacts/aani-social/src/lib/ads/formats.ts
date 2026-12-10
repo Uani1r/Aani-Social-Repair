@@ -106,6 +106,24 @@ export const WEB_SDK_FORMATS: readonly AdFormat[] = ['banner', 'native', 'reward
  */
 export const NATIVE_FEED_PLACEMENTS: readonly AdPlacement[] = ['home_feed'];
 
+/** منصات التطبيق الأصلي — لا قيمة «native» واحدة تجمع Android وiOS. */
+export type NativePlatform = 'android' | 'ios';
+
+/**
+ * منصات إعلان Reels (Interstitial بين المقاطع).
+ *
+ * Android وحده الآن: iOS بلا إعلان Reels في هذا الإصدار حتى يُختبر على جهاز،
+ * فترفضه `nativePlacementIssue` صراحةً (`unsupported_platform`) ولا تُعلنه
+ * «مفعّلاً» بلا اختبار جهاز.
+ */
+export const REELS_INTERSTITIAL_PLATFORMS: readonly NativePlatform[] = ['android'];
+
+/** منصة التشغيل الأصلية من قيمة Capacitor.getPlatform()، أو null على الويب. */
+export function nativePlatformOf(platform: string): NativePlatform | null {
+  if (platform === 'android' || platform === 'ios') return platform;
+  return null;
+}
+
 export function isNativeFormatSupported(format: AdFormat): boolean {
   return NATIVE_SDK_FORMATS.includes(format);
 }
@@ -114,26 +132,44 @@ export function isWebFormatSupported(format: AdFormat): boolean {
   return WEB_SDK_FORMATS.includes(format);
 }
 
-/** سبب تعذّر إعلان الموضع على الأجهزة، أو null إذا كان مدعوماً. */
-export type NativeSupportIssue = 'unsupported_placement';
+/**
+ * سبب تعذّر إعلان الموضع على الأجهزة، أو null إذا كان مدعوماً.
+ *
+ * - `unsupported_placement`: صيغة الموضع نفسها ليست في SDK الأصلي أو تحتاج
+ *   NativeAdFeed وهي ليست للتدفق.
+ * - `unsupported_platform`: الصيغة مدعومة لكن المنصة ليست من منصاتها المعلنة
+ *   (Reels Interstitial على Android وحده في هذا الإصدار).
+ */
+export type NativeSupportIssue = 'unsupported_placement' | 'unsupported_platform';
 
-export function nativePlacementIssue(placement: AdPlacement): NativeSupportIssue | null {
+export function nativePlacementIssue(
+  placement: AdPlacement,
+  platform: NativePlatform,
+): NativeSupportIssue | null {
   const format = nativeFormatFor(placement);
   if (!isNativeFormatSupported(format)) return 'unsupported_placement';
   // Native يحتاج NativeAdFeed، وهو للتدفق وحده في الإصدار المثبَّت.
   if (format === 'native' && !NATIVE_FEED_PLACEMENTS.includes(placement)) {
     return 'unsupported_placement';
   }
+  // Interstitial بين المقاطع على المنصات المعلنة وحدها (Android الآن).
+  if (format === 'interstitial' && placement === 'reels'
+    && !REELS_INTERSTITIAL_PLATFORMS.includes(platform)) {
+    return 'unsupported_platform';
+  }
   return null;
 }
 
 /**
- * هل يستطيع SDK الأصلي عرض صيغة هذا الموضع؟
+ * هل يستطيع SDK الأصلي عرض صيغة هذا الموضع على هذه المنصة؟
  *
  * Feed → NativeAdFeed (Medium، يدعم الفيديو). Stories وReels → Interstitial.
- * قيود المنصة (Reels على Android وحده) ليست هنا بل في `providerNative.ts`،
- * لأنها تخص تشغيل المزوّد لا صيغة الإعلان.
+ * المنصة تُمرَّر صراحةً فلا يُحكم لـAndroid بحكم iOS: التشغيل نفسه في
+ * `providerNative.ts` يفحص منصة Capacitor الفعلية.
  */
-export function nativePlacementSupported(placement: AdPlacement): boolean {
-  return nativePlacementIssue(placement) === null;
+export function nativePlacementSupported(
+  placement: AdPlacement,
+  platform: NativePlatform,
+): boolean {
+  return nativePlacementIssue(placement, platform) === null;
 }

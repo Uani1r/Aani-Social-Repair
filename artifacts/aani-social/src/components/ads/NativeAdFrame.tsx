@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 
 import { ensureAdConsent } from '@/lib/adRewards';
 import { activePlacementSettings, cancelAdImpression, confirmAdImpression, reserveAdImpression } from '@/lib/ads';
-import { nativeFormatFor, nativePlacementSupported } from '@/lib/ads/formats';
+import { nativeFormatFor, nativePlacementSupported, nativePlatformOf } from '@/lib/ads/formats';
 import {
   acquireNativeFeedManager,
   createNativeFeedImpressionTracker,
@@ -73,9 +73,14 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
     slotKeyRef.current = `aani-${placement}-slot-${slotSequence}`;
   }
 
-  const canShow = Capacitor.isNativePlatform()
+  // منصة التشغيل الفعلية: NativeAdFeed على Android وiOS، ودعم الموضع يُحكم
+  // بمنصته هو لا بقيمة «native» واحدة.
+  const nativePlatform = Capacitor.isNativePlatform()
+    ? nativePlatformOf(Capacitor.getPlatform())
+    : null;
+  const canShow = nativePlatform !== null
     && nativeFormatFor(placement) === 'native'
-    && nativePlacementSupported(placement)
+    && nativePlacementSupported(placement, nativePlatform)
     && Boolean(activePlacementSettings(settings, placement))
     && Boolean(readNativeUnit(placement));
 

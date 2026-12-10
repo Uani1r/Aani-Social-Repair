@@ -103,11 +103,40 @@
     return 'لا أخطاء حقيقية مسجلة من نطاق التطبيق.';
   }
 
+  // عنوان خدمة الـAPI: على الويب يبقى المسار نسبياً (/api) ويوجّهه Netlify أو
+  // وسيط التطوير. داخل تطبيق Android/iOS أصل الـWebView هو https://localhost،
+  // فلا خادم API هناك: يُقرأ العنوان المطلق من وسم aani-api-base الذي يُحقنه
+  // البناء (src/lib/apiBase.ts). بلا عنوان على الأجهزة لا طلب إلى localhost.
+  var API_HEALTH_PATH = '/api/health';
+
+  function isNativeRuntime() {
+    try {
+      return Boolean(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function'
+        && window.Capacitor.isNativePlatform());
+    } catch (error) { return false; }
+  }
+
+  function apiHealthUrl() {
+    if (!isNativeRuntime()) return API_HEALTH_PATH;
+    var meta = document.querySelector('meta[name="aani-api-base"]');
+    var base = (meta && meta.getAttribute('content') ? meta.getAttribute('content') : '').trim();
+    base = base.replace(/\/+$/, '');
+    // https فقط: لا عنوان نسبي ولا مضيف آخر يُخترع.
+    if (!/^https:\/\/[a-z0-9.-]/i.test(base)) return '';
+    return base + API_HEALTH_PATH;
+  }
+
   function probeHealth() {
+    var url = apiHealthUrl();
+    if (!url) {
+      healthLine.textContent = 'الخادم الخلفي /api/health: عنوان خدمة الـAPI غير مضبوط '
+        + 'في بناء التطبيق (VITE_API_BASE_URL).';
+      return;
+    }
     try {
       var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       var timer = controller ? window.setTimeout(function () { controller.abort(); }, 4000) : 0;
-      fetch('/api/health', { cache: 'no-store', signal: controller ? controller.signal : undefined })
+      fetch(url, { cache: 'no-store', signal: controller ? controller.signal : undefined })
         .then(function (response) {
           var ok = response.status >= 200 && response.status < 300;
           healthLine.textContent = 'الخادم الخلفي /api/health: HTTP ' + response.status + (ok ? ' — يستجيب' : ' — استجابة غير سليمة');

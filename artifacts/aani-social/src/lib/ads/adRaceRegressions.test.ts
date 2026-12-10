@@ -23,7 +23,12 @@ import {
   type RewardedOutcome,
 } from './providerWeb';
 import { adSlotDecision, runReservedAdFlow } from './rules';
-import { nativeFormatFor, nativePlacementSupported } from './formats';
+import {
+  NATIVE_FEED_PLACEMENTS,
+  nativeFormatFor,
+  nativePlacementIssue,
+  nativePlacementSupported,
+} from './formats';
 import { adNoAdReason } from './types';
 import type { AdResult, AdsSettings } from './types';
 
@@ -242,16 +247,47 @@ test('إلغاء أثناء انتظار الظهور: تحرير واحد وا�
   assert.equal(calls.confirm, 0, 'تثبيت بعد الإلغاء');
 });
 
-test('Reels الأصلية: الموضع غير مدعوم فلا مسار Native ولا وحدة', () => {
-  assert.equal(nativeFormatFor('reels'), 'native');
-  assert.equal(nativePlacementSupported('reels'), false, 'Reels الأصلية مدعومة زوراً');
-  // نفس قرار البطاقة: بلا وحدة صالحة تُبلَّغ «لا إعلان» ويُسقط الأب شريحتها.
-  const decision = adSlotDecision({
+test('Reels الأصلية: Interstitial على Android وحده، لا NativeAdFeed ولا إعلان على iOS', () => {
+  // الصيغة الجديدة: Interstitial بين المقاطع، لا Native (NativeAdFeed لا يدعم pager).
+  assert.equal(nativeFormatFor('reels'), 'interstitial');
+  assert.notEqual(nativeFormatFor('reels'), 'native');
+  // NativeAdFeed يبقى للتدفق وحده: Reels لا يُسلم إليه.
+  assert.equal(NATIVE_FEED_PLACEMENTS.includes('reels'), false);
+  // Android: Interstitial مدعوم. iOS: غير مدعوم في هذا الإصدار ولو كانت الوحدة مضبوطة.
+  assert.equal(nativePlacementSupported('reels', 'android'), true);
+  assert.equal(nativePlacementIssue('reels', 'android'), null);
+  assert.equal(nativePlacementIssue('reels', 'ios'), 'unsupported_platform');
+  assert.equal(nativePlacementSupported('reels', 'ios'), false, 'Reels على iOS مدعومة زوراً');
+  // سلوك Feed وStories لم يتغيّر: Feed أصلي على المنصتين، وStories Interstitial.
+  assert.equal(nativeFormatFor('home_feed'), 'native');
+  assert.equal(nativeFormatFor('stories'), 'interstitial');
+  for (const platform of ['android', 'ios'] as const) {
+    assert.equal(nativePlacementSupported('home_feed', platform), true, platform);
+    assert.equal(nativePlacementSupported('stories', platform), true, platform);
+  }
+
+  // بطاقة الإعلان تتبع القرار نفسه: بلا وحدة أو بلا دعم منصة تُبلَّغ «لا إعلان»
+  // فيُسقط الأب شريحتها، ولا يبقى مسار إعلان معلّقاً.
+  const iosDecision = adSlotDecision({
     settings: settingsFor('reels'),
     placement: 'reels',
-    hasUnit: nativePlacementSupported('reels'),
+    hasUnit: nativePlacementSupported('reels', 'ios'),
   });
-  assert.deepEqual(decision, { canRequest: false, reason: 'no_provider' });
+  assert.deepEqual(iosDecision, { canRequest: false, reason: 'no_provider' });
+
+  const androidNoUnit = adSlotDecision({
+    settings: settingsFor('reels'),
+    placement: 'reels',
+    hasUnit: false,
+  });
+  assert.deepEqual(androidNoUnit, { canRequest: false, reason: 'no_provider' });
+
+  const androidWithUnit = adSlotDecision({
+    settings: settingsFor('reels'),
+    placement: 'reels',
+    hasUnit: nativePlacementSupported('reels', 'android'),
+  });
+  assert.deepEqual(androidWithUnit, { canRequest: true });
 });
 
 type RewardedSlot = { id: string; addService: (service: unknown) => RewardedSlot };

@@ -26,6 +26,7 @@ import { createRealtimeChannelLifecycle, createRealtimeChannelSupervisor } from 
 import { USE_SOUND_EVENT } from '@/lib/sounds';
 import { playInstant, warmAudioContext } from '@/lib/instantAudio';
 import { resolveMediaUrl } from '@/lib/mediaAccess';
+import { apiUrl, resolveApiUrl } from '@/lib/apiBase';
 import { resumeBackgroundMedia, suspendBackgroundMedia } from '@/lib/activeVideo';
 import { pickDefaultSound, warmDefaultSounds } from '@/lib/defaultSounds';
 import { fetchUnreadMessagesCount } from '@/lib/unreadMessages';
@@ -85,7 +86,8 @@ type MediaProcessingStatusResponse = {
 const waitForMediaProcessing = async (accessToken: string, mediaAssetId: string): Promise<void> => {
   const deadline = Date.now() + 10 * 60 * 1000;
   while (Date.now() < deadline) {
-    const response = await fetch(`/api/media/${encodeURIComponent(mediaAssetId)}/status`, {
+    // العنوان من مصدر واحد (apiBase): نسبي على الويب، ومطلق على الأجهزة.
+    const response = await fetch(apiUrl(`/api/media/${encodeURIComponent(mediaAssetId)}/status`), {
       headers: { authorization: `Bearer ${accessToken}` },
     });
     const result = await response.json().catch(() => null) as MediaProcessingStatusResponse | null;
@@ -1966,11 +1968,19 @@ export default function Shell({
       const waitForBackendAwake = async (): Promise<void> => {
         const lastAwakeAt = backendAwakeRef.current;
         if (lastAwakeAt > 0 && Date.now() - lastAwakeAt < BACKEND_AWAKE_TTL_MS) return;
+        // بلا عنوان صالح على الجهاز لا فحص (ولا طلب إلى https://localhost/api):
+        // يكمل النشر كما هو، فالفحص لا يمنع النشر أصلاً.
+        const health = resolveApiUrl('/api/health');
+        if (!health.ok) {
+          console.warn('[publish] عنوان خدمة الـAPI غير مضبوط:', health.problem);
+          backendAwakeRef.current = 0;
+          return;
+        }
         const delays = [2000, 4000, 8000];
         for (let index = 0; index <= delays.length; index += 1) {
           ensureAttemptAlive();
           try {
-            const response = await fetch('/api/health', { signal: attemptSignal, cache: 'no-store' });
+            const response = await fetch(health.url, { signal: attemptSignal, cache: 'no-store' });
             if (response.ok) {
               backendAwakeRef.current = Date.now();
               return;
@@ -2550,7 +2560,7 @@ export default function Shell({
             const accessToken = sessionData.session?.access_token;
             if (sessionError || !accessToken) throw new Error('تعذر التحقق من جلسة المستخدم لبدء معالجة الفيديو.');
 
-            const response = await fetch('/api/media/process', {
+            const response = await fetch(apiUrl('/api/media/process'), {
               method: 'POST',
               headers: {
                 authorization: `Bearer ${accessToken}`,

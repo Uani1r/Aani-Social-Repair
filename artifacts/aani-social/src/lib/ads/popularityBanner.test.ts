@@ -5,8 +5,11 @@
  *  1. البانر على Android وحده، وبلا وحدة لا طلب ولا مساحة وهمية.
  *  2. غياب الوحدة يُحسم قبل سؤال الموافقة.
  *  3. الموافقة شرط للعرض، ورفضها يعني لا بانر.
- *  4. بانر واحد لكل فتح: الاستدعاء الثاني عند إعادة الرسم لا يطلب ثانياً.
+ *  4. بانر واحد لكل فتح: الطلب المتزامن أو الثاني عند إعادة الرسم لا يطلب ثانياً.
  *  5. فشل العرض يزيل أي بقايا ويعيد `error`، والإغلاق يزيل البانر.
+ *  6. الإغلاق idempotent: الإغلاق الثاني لا ينفّذ `remove` آخر.
+ *  7. الإغلاق أثناء انتظار الموافقة: لا عرض ولا إزالة (لا شيء أُنشئ بعد).
+ *  8. الإغلاق أثناء العرض: إزالة واحدة، ولا بانر يبقى بعد إغلاق النافذة.
  */
 
 import assert from 'node:assert/strict';
@@ -64,24 +67,40 @@ test('الموافقة شرط العرض', () => {
   );
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+/** ينتظر دورة مهام دقيقة: يحسم وعود المتحكّم الداخلية بلا مؤقتات. */
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 function api(options: {
   consent?: boolean;
   shown?: boolean;
   consentThrows?: boolean;
   showThrows?: boolean;
-}) {
-  const calls = { consent: 0, show: 0, remove: 0 };
+  consentGate?: Promise<boolean>;
+  showGate?: Promise<boolean>;
+} = {}) {
+  const calls = { consent: 0, show: 0, remove: 0, units: [] as string[] };
   return {
     calls,
     api: {
       ensureConsent: () => {
         calls.consent += 1;
         if (options.consentThrows) return Promise.reject(new Error('consent'));
+        if (options.consentGate) return options.consentGate;
         return Promise.resolve(options.consent ?? true);
       },
-      show: () => {
+      show: (unit: string) => {
         calls.show += 1;
+        calls.units.push(unit);
         if (options.showThrows) return Promise.reject(new Error('show'));
+        if (options.showGate) return options.showGate;
         return Promise.resolve(options.shown ?? true);
       },
       remove: () => {
@@ -101,6 +120,23 @@ test('بانر واحد لكل فتح: إعادة الرسم لا تطلب با�
   assert.equal(await controller.present(UNIT), 'already_presented');
   assert.equal(calls.show, 1, 'طلب البانر أكثر من مرة');
   assert.equal(calls.consent, 1);
+  assert.deepEqual(calls.units, [UNIT]);
+});
+
+test('الطلب المتزامن لا يبدأ محاولة ثانية', async () => {
+  const gate = deferred<boolean>();
+  const { api: bannerApi, calls } = api({ consentGate: gate.promise });
+  const controller = createPopularityBannerController(bannerApi);
+
+  const first = controller.present(UNIT);
+  const second = controller.present(UNIT);
+  assert.equal(await second, 'already_presented');
+  assert.equal(calls.consent, 1, 'محاولة موافقة مكررة');
+  assert.equal(calls.show, 0);
+
+  gate.resolve(true);
+  assert.equal(await first, 'shown');
+  assert.equal(calls.show, 1);
 });
 
 test('فشل العرض يزيل أي بقايا ويعيد error بلا استثناء', async () => {
@@ -110,6 +146,9 @@ test('فشل العرض يزيل أي بقايا ويعيد error بلا است�
   assert.equal(await controller.present(UNIT), 'error');
   assert.equal(controller.isPresented(), false);
   assert.equal(calls.remove, 1, 'لم تُزل بقايا بانر فاشل');
+  // بعد الإزالة لا إزالة أخرى عند الإغلاق.
+  assert.equal(await controller.dismiss(), false);
+  assert.equal(calls.remove, 1);
 });
 
 test('استثناء المزوّد يُحوَّل إلى نتيجة لا إلى رمي', async () => {
@@ -133,4 +172,51 @@ test('الإغلاق يزيل البانر ولا يُعيده، والإغلا�
   // إغلاق نافذة لم يُعرض فيها بانر: لا إزالة عبثية.
   assert.equal(await controller.dismiss(), false);
   assert.equal(calls.remove, 1);
+});
+
+test('الإغلاق أثناء انتظار الموافقة: لا عرض ولا إزالة', async () => {
+  const gate = deferred<boolean>();
+  const { api: bannerApi, calls } = api({ consentGate: gate.promise });
+  const controller = createPopularityBannerController(bannerApi);
+
+  const presenting = controller.present(UNIT);
+  // النافذة أُغلقت قبل أن تنتهي الموافقة.
+  assert.equal(await controller.dismiss(), false);
+  gate.resolve(true);
+  assert.equal(await presenting, 'dismissed');
+  assert.equal(calls.show, 0, 'عرض بعد إغلاق النافذة');
+  assert.equal(calls.remove, 0, 'إزالة بلا بانر');
+  assert.equal(controller.isPresented(), false);
+});
+
+test('الإغلاق أثناء العرض: إزالة واحدة ولا بانر يبقى بعده', async () => {
+  const gate = deferred<boolean>();
+  const { api: bannerApi, calls } = api({ showGate: gate.promise });
+  const controller = createPopularityBannerController(bannerApi);
+
+  const presenting = controller.present(UNIT);
+  // حتى تصل الموافقة وتُنادى show
+  await flush();
+  assert.equal(calls.show, 1);
+
+  await controller.dismiss();
+  assert.equal(calls.remove, 1, 'لم تُزل بقايا العرض الجاري');
+  gate.resolve(true);
+  assert.equal(await presenting, 'dismissed');
+  assert.equal(calls.remove, 1, 'إزالة مكررة بعد الإغلاق');
+  assert.equal(controller.isPresented(), false);
+
+  // إغلاق ثالث بلا بانر: لا إزالة جديدة.
+  assert.equal(await controller.dismiss(), false);
+  assert.equal(calls.remove, 1);
+});
+
+test('بلا وحدة لا يبدأ المتحكّم أي عرض ولا إزالة', async () => {
+  const { api: bannerApi, calls } = api({});
+  const controller = createPopularityBannerController(bannerApi);
+
+  assert.equal(await controller.present('   '), 'no_provider');
+  assert.equal(calls.consent, 0);
+  assert.equal(calls.show, 0);
+  assert.equal(calls.remove, 0);
 });
