@@ -62,7 +62,7 @@ function at(calls: string[], name: string): number {
   return calls.indexOf(name);
 }
 
-test('الترتيب: معلومات ثم نموذج ثم إعادة قراءة ثم تهيئة ثم ATT', async () => {
+test('الترتيب: معلومات ثم نموذج ثم إعادة قراءة ثم تهيئة', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls));
 
@@ -71,13 +71,11 @@ test('الترتيب: معلومات ثم نموذج ثم إعادة قراءة 
     'showConsentForm',
     'getConsentInfo',
     'initialize',
-    'trackingStatus',
-    'requestTracking',
   ]);
   assert.deepEqual(result, {
     canRequestAds: true,
     consentFormShown: true,
-    trackingRequested: true,
+    trackingRequested: false,
   });
 });
 
@@ -123,8 +121,15 @@ test('بلا نموذج متاح: لا نموذج ولا إعادة قراءة،
   assert.equal(calls.includes('showConsentForm'), false, 'عُرض نموذج غير متاح');
   assert.equal(calls.includes('getConsentInfo'), false, 'قُرئت الحالة بلا نموذج');
   assert.ok(at(calls, 'requestConsentInfo') < at(calls, 'initialize'), 'التهيئة قبل الموافقة');
+  // بلا نموذج UMP: ATT يُطلب بعد التهيئة وبحالة notDetermined.
+  assert.ok(at(calls, 'initialize') < at(calls, 'trackingStatus'), 'ATT قبل التهيئة');
+  assert.ok(
+    at(calls, 'trackingStatus') < at(calls, 'requestTracking'),
+    'طُلب ATT قبل قراءة حالته',
+  );
   assert.equal(result.canRequestAds, true);
   assert.equal(result.consentFormShown, false);
+  assert.equal(result.trackingRequested, true);
 });
 
 test('canRequestAds=false: لا تهيئة ولا ATT ولا إعلان (fail-closed)', async () => {

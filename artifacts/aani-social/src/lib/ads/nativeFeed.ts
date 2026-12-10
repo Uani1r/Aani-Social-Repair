@@ -290,6 +290,8 @@ export function createNativeFeedManager(input: {
   let pauseAttempt: Promise<boolean> | null = null;
   /** فشل إخفاء الإعلان: يمنع الاستئناف والإرفاق حتى تنجح محاولة تالية. */
   let pauseFailed = false;
+  /** تمّ الإخفاء فعلاً في هذه النوبة: لا استدعاء pause مكرر بلا تحوّل. */
+  let pauseDone = false;
 
   const dispatch = (
     event: unknown,
@@ -365,16 +367,20 @@ export function createNativeFeedManager(input: {
   const pauseNow = (): Promise<boolean> => {
     if (destroyed) return Promise.resolve(false);
     if (pauseAttempt) return pauseAttempt;
+    // موقوف فعلاً ونجح إخفاؤه: لا استدعاء مكرر بلا تحوّل (نفس الإيقاف).
+    if (paused && !pauseFailed && pauseDone) return Promise.resolve(true);
     paused = true;
     pauseAttempt = (async (): Promise<boolean> => {
       try {
         await handle.pause?.();
         pauseFailed = false;
+        pauseDone = true;
         return true;
       } catch (error) {
         // مدير مُدمَّر أثناء المحاولة: لا معنى لحالة حجب بعده.
         if (!destroyed) {
           pauseFailed = true;
+          pauseDone = false;
           try {
             console.warn('[ads] native feed pause failed', error);
           } catch {
@@ -405,6 +411,7 @@ export function createNativeFeedManager(input: {
       // فشل الاستئناف: يبقى الإعلان موقوفاً (لا حالة متناقضة) ويُسجَّل الفشل.
       paused = true;
       pauseFailed = true;
+      pauseDone = false;
       try {
         console.warn('[ads] native feed resume failed', error);
       } catch {
@@ -413,6 +420,8 @@ export function createNativeFeedManager(input: {
       return false;
     }
     paused = false;
+    pauseFailed = false;
+    pauseDone = false;
     return true;
   };
 
@@ -474,6 +483,7 @@ export function createNativeFeedManager(input: {
       pauseAttempt = null;
       // التدمير لا يُلغي حقيقة فشل سابق، لكن لا مقبض بعده فلا معنى للحالة.
       pauseFailed = false;
+      pauseDone = false;
       for (const listener of listeners) await quietly(() => listener.remove());
       listeners.length = 0;
       await quietly(() => handle.destroy());
