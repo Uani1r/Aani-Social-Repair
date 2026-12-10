@@ -63,6 +63,8 @@ export function createNativeFeedImpressionTracker(
   let starting: Promise<NativeFeedReservation> | null = null;
   let confirmedFlag = false;
   let confirmAttempted = false;
+  /** تأكيد ظهر جارٍ: نتيجته هي المرجع، فلا يُرسل تحرير متعارض معه. */
+  let confirmPending = false;
   let cancelAttempted = false;
   let cancelRequested = false;
   let reservedAt = 0;
@@ -76,6 +78,10 @@ export function createNativeFeedImpressionTracker(
   /** يحرّر الحجز مرة واحدة إن وُجد ولم يُثبَّت (بعد التأكيد لا يُرسل). */
   async function release(): Promise<void> {
     if (!reservation || !reservation.allowed) return;
+    // تأكيد ظهور جارٍ على الخادم: لا يُرسل تحرير الآن، لأن إرسال تحرير
+    // وهمي متزامن قد يلغي حجزاً سيُثبَّت، أو يحتسب الظهور مرتين. نتيجة
+    // التأكيد هي المرجع، وهو يحرّر بنفسه إن فشل.
+    if (confirmPending) return;
     if (confirmedFlag || cancelAttempted) return;
     cancelAttempted = true;
     try {
@@ -112,18 +118,23 @@ export function createNativeFeedImpressionTracker(
         return;
       }
       confirmAttempted = true;
+      confirmPending = true;
+      let confirmed = false;
       try {
-        const confirmed = await deps.confirm(reservation.impressionId);
-        if (confirmed) {
-          confirmedFlag = true;
-          return;
-        }
-        // رفض الخادم (حجز منتهٍ/غير مملوك/شبكة): تحرير لا انتظار.
-        await release();
+        confirmed = await deps.confirm(reservation.impressionId);
       } catch {
-        // فشل التأكيد لا يُعلن ظهوراً: الصف يبقى حجزاً حتى انتهاء مدته.
-        await release();
+        // فشل التأكيد لا يُعلن ظهوراً: يُحرَّر الحجز بعده مرة واحدة.
+        confirmed = false;
+      } finally {
+        // انتهى طلب التأكيد: يُسمح بالتحرير بعده فقط، ونتيجته هي المرجع.
+        confirmPending = false;
       }
+      if (confirmed) {
+        confirmedFlag = true;
+        return;
+      }
+      // رفض الخادم (حجز منتهٍ/غير مملوك/شبكة) أو فشل: تحرير واحد لا انتظار.
+      await release();
     },
     async cancel() {
       // يُسجَّل الطلب أولاً: إزالة البطاقة أثناء الحجز تُحرَّر عند وصوله.

@@ -728,6 +728,78 @@ jobs:
       - name: Assert the admin allowance and the financial/official/normal refusals
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_ads_admin_permission.test.sql
 
+  # منصة مكافأة الويب في جلسة المكافأة: الترحيل 20280112 يُطبَّق فعلياً على
+  # PostgreSQL مؤقت، ثم يُعاد تطبيقه (idempotency)، ثم يُنفَّذ اختباره.
+  #
+  # السبب: لا شيء في CI كان يُطبّق هذا الترحيل، فقبول `web` في
+  # `aani_ad_reward_create_session` وقيد منصته لم يكن مُثبتاً بأي تشغيل.
+  # لا Supabase ولا شبكة ولا قاعدة إنتاج: خدمة postgres محلية مؤقتة فقط.
+  #
+  # يعتمد على 20280108 (جداول الجلسات والمطالبات والدالة) وعلى بنية المحفظة
+  # والبروفايلات التي يوفّرها gifts_test_harness + ترحيل مصادر الأرصدة،
+  # وكلها ملفات مستودع تُطبَّق بالترتيب الرسمي نفسه المستخدم في اختبار
+  # `aani_ad_rewards.test.sql`.
+  aani-ad-reward-web-platform-sql:
+    name: Ad reward web platform SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_ad_reward_web_platform_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_ad_reward_web_platform_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the shared test harness
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/gifts_test_harness.sql
+
+      - name: Apply the wallets migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261124181406_aani_gifts_popularity_final.sql
+
+      - name: Apply the wallet balance sources migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280107000000_aani_wallet_balance_sources.sql
+
+      - name: Build the ad reward test schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_ad_rewards_schema.sql
+
+      - name: Apply the ad rewards migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280108000000_aani_ad_rewards.sql
+
+      - name: Apply the ad reward web platform migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280112000000_aani_ad_reward_web_platform.sql
+
+      - name: Re-apply the ad reward web platform migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280112000000_aani_ad_reward_web_platform.sql
+
+      - name: Assert the web platform, the original platforms and the one-open-session rule
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_ad_reward_web_platform.test.sql
+
   # مكافأة إعلان المكافأة على Deno: التحقق من توقيع SSV (DER → raw،
   # ECDSA P-256 SHA-256)، والزمن، والوحدة، والقيمة، وربط الجلسة بـHMAC،
   # ومنع التكرار والتزوير. بلا شبكة ولا أسرار (مفاتيح اختبارية تُولَّد في
@@ -750,9 +822,9 @@ jobs:
         working-directory: artifacts/aani-social/supabase/functions
         run: deno check _shared/adRewards.ts ad-reward-ssv/index.ts ad-reward-session/index.ts
 
-      - name: Deno tests (SSV, replay, HMAC binding, client session)
+      - name: Deno tests (SSV, replay, HMAC binding, client session, concurrent sessions)
         working-directory: artifacts/aani-social/supabase/functions
-        run: deno test --allow-read tests/ad-rewards-ssv.test.ts
+        run: deno test --allow-read tests/ad-rewards-ssv.test.ts tests/ad-reward-session-concurrency.test.ts
 
   # أصول ويب تطبيق آني الفعلية تُبنى على Linux: pnpm-workspace.yaml يحذف
   # حزم darwin الاختيارية (rollup/esbuild/lightningcss/tailwind oxide) عبر

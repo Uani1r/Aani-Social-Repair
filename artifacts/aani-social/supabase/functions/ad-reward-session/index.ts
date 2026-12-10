@@ -130,7 +130,7 @@ export function createAdRewardSessionHandler(
 
     try {
       // الجلسة تُنشأ بصلاحية المستخدم نفسه (RLS وauth.uid في الدالة).
-      const createResponse = await deps.fetchImpl(
+      const createOnce = () => deps.fetchImpl(
         `${supabaseUrl}/rest/v1/rpc/aani_ad_reward_create_session`,
         {
           method: "POST",
@@ -147,6 +147,39 @@ export function createAdRewardSessionHandler(
           }),
         },
       );
+
+      /**
+       * تعارض «جلسة مفتوحة واحدة لكل مستخدم»: الدالة تقرأ ثم تُدخل، والقراءة
+       * والإدراج ليسا ذريين، فطلبان متزامنان للمستخدم نفسه قد يصطدمان على
+       * فهرس `aani_ad_reward_sessions_open_uidx` (23505). المحاولة الثانية
+       * تجد الجلسة التي أنشأها الفائز وتعيدها (`duplicate: true`)، فلا تُنشأ
+       * جلسة ثانية ولا يُتجاوَز قيد الجلسة المفتوحة. الرمز يُفحص في جسم
+       * الردّ فقط، ولا يُعاد أي تفصيل من قاعدة البيانات إلى العميل.
+       */
+      const isOpenSessionConflict = async (response: Response): Promise<boolean> => {
+        if (response.status === 409) return true;
+        if (response.status !== 500) return false;
+        let detail = "";
+        try {
+          detail = await response.clone().text();
+        } catch {
+          return false;
+        }
+        return detail.includes("23505") || detail.includes("duplicate key");
+      };
+
+      let createResponse = await createOnce();
+      if (await isOpenSessionConflict(createResponse)) {
+        // محاولة واحدة فقط: الفائز أنشأ الجلسة، وهذه تجدها.
+        createResponse = await createOnce();
+        if (await isOpenSessionConflict(createResponse)) {
+          // تعارض مستمر: استجابة قابلة لإعادة المحاولة بلا كشف داخلي.
+          return jsonResponse(
+            { ok: false, error: AD_REWARD_SESSION_UNAVAILABLE, code: "session_conflict" },
+            409,
+          );
+        }
+      }
       if (!createResponse.ok) {
         // 403 من الدالة = حساب موقوف أو ممنوع: لا جلسة ولا منح.
         const forbidden = createResponse.status === 403 || createResponse.status === 401;

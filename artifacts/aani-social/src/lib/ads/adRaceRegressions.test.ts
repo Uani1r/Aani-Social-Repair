@@ -80,6 +80,11 @@ function manualTimers() {
       const pending = queue.splice(0, queue.length);
       for (const entry of pending) entry.callback();
     },
+    /** ينفّذ آخر مؤقت مُجدول وحده (نافذة تسوية المنح) بلا مهلة العرض. */
+    runLast(): void {
+      const entry = queue.pop();
+      entry?.callback();
+    },
     size: () => queue.length,
   };
 }
@@ -337,7 +342,8 @@ test('مكافأة الويب: حدث وحدة أخرى لا يعرض ولا ي�
   assert.equal(readyCalls, 1, 'جهوزية مكررة عُوملت');
   fake.emit('rewardedSlotGranted', { slot: target, payload: 'target' });
   fake.emit('rewardedSlotClosed', { slot: target });
-  // الإغلاق يُحسم ميكروتاسكاً واحداً (لا مؤقت): لا تُشغّل مهلة العرض هنا.
+  // الإغلاق يفتح نافذة تسوية محدودة: تُنفَّذ وحدها (لا مهلة العرض).
+  timers.runLast();
   assert.deepEqual(await pending, { status: 'granted', payload: 'target' });
   // تنظيف كامل: الاستهداف أُزيل والوحدة دُمّرت والمستمعات أُزيلت.
   assert.deepEqual(fake.targeting, ['custom_data=signed-session', 'custom_data=cleared']);
@@ -382,6 +388,8 @@ test('إغلاق بلا منح: لا مكافأة ولا استهداف متبق
   const target = fake.slot();
   assert.ok(target);
   fake.emit('rewardedSlotClosed', { slot: target });
+  // بلا منح داخل نافذة التسوية: ينتهي الطلب بـclosed بلا مكافأة.
+  timers.runLast();
   assert.deepEqual(await pending, { status: 'closed' });
   assert.deepEqual(fake.targeting, ['custom_data=signed-session', 'custom_data=cleared']);
 });
@@ -433,4 +441,55 @@ test('تحميل GPT: سكربت ميت لا يُستخدم والمحاولة �
   gptReady = true;
   loadedListener?.();
   assert.equal(await second, true, 'المحاولة التالية لم تنجح');
+});
+
+
+test('مكافأة الويب: حدث بلا slot لا يُقبل كحدث موثوق للطلب', async () => {
+  const fake = createRewardedGpt();
+  const timers = manualTimers();
+  let readyCalls = 0;
+  const pending = requestRewardedSlot({
+    gpt: fake.api,
+    path: '/net/rewarded',
+    onReady: () => {
+      readyCalls += 1;
+      return true;
+    },
+    schedule: (callback) => timers.schedule(callback),
+    cancelSchedule: (id) => timers.cancelSchedule(id),
+  });
+  // بلا هوية وحدة: لا جهوزية ولا منح ولا إغلاق يُنسب إلى الطلب.
+  fake.emit('rewardedSlotReady', { makeRewardedVisible: () => true });
+  fake.emit('rewardedSlotGranted', { payload: 'anon' });
+  fake.emit('rewardedSlotClosed', {});
+  await Promise.resolve();
+  assert.equal(readyCalls, 0, 'حدث بلا slot عُومل كجهوزية');
+  // الوحدة الحقيقية تُغلق الطلب بلا مكافأة.
+  const target = fake.slot();
+  assert.ok(target);
+  fake.emit('rewardedSlotClosed', { slot: target });
+  timers.runLast();
+  assert.deepEqual(await pending, { status: 'closed' });
+});
+
+test('مكافأة الويب: حدث متأخر بعد انتهاء الطلب لا يمنح ولا يعيد فتحه', async () => {
+  const fake = createRewardedGpt();
+  const timers = manualTimers();
+  const pending = requestRewardedSlot({
+    gpt: fake.api,
+    path: '/net/rewarded',
+    onReady: () => true,
+    schedule: (callback) => timers.schedule(callback),
+    cancelSchedule: (id) => timers.cancelSchedule(id),
+  });
+  const target = fake.slot();
+  assert.ok(target);
+  fake.emit('rewardedSlotClosed', { slot: target });
+  timers.runLast();
+  assert.deepEqual(await pending, { status: 'closed' });
+  // منح متأخر بعد الحسم: لا يغيّر النتيجة المحسومة ولا يعيد فتح الطلب.
+  fake.emit('rewardedSlotGranted', { slot: target, payload: 'late' });
+  await Promise.resolve();
+  assert.deepEqual(await pending, { status: 'closed' });
+  assert.deepEqual(fake.destroyed, [target.id], 'الوحدة دُمّرت أكثر من مرة');
 });

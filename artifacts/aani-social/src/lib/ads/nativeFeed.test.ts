@@ -1036,3 +1036,96 @@ test('انتهاء الصلاحية أثناء الانتظار: لا تأكيد
   assert.deepEqual(calls, ['reserve', 'confirm:imp-1']);
   assert.equal(tracker.confirmed(), true);
 });
+
+
+/** متتبع بيد تحكم كامل في توقيت نتيجة التأكيد (سباق تأكيد/تحرير). */
+function createDeferredTracker(confirmMode: 'resolve' | 'reject' = 'resolve') {
+  const calls: string[] = [];
+  let settleConfirm: ((confirmed: boolean) => void) | null = null;
+  const tracker = createNativeFeedImpressionTracker({
+    reserve: async () => {
+      calls.push('reserve');
+      return { allowed: true, impressionId: 'imp-1' };
+    },
+    confirm: (impressionId: string) => {
+      calls.push(`confirm:${impressionId}`);
+      if (confirmMode === 'reject') return Promise.reject(new Error('confirm failed'));
+      return new Promise<boolean>((resolve) => {
+        settleConfirm = resolve;
+      });
+    },
+    cancel: async (impressionId: string) => {
+      calls.push(`cancel:${impressionId}`);
+      return true;
+    },
+  });
+  return {
+    calls,
+    tracker,
+    settle(confirmed: boolean) {
+      const settle = settleConfirm;
+      settleConfirm = null;
+      settle?.(confirmed);
+    },
+  };
+}
+
+test('سباق التأكيد: إلغاء أثناء تأكيد جارٍ لا يرسل تحريراً ولا يلغي حجزاً مثبتاً', async () => {
+  const fakes = createDeferredTracker();
+  await fakes.tracker.start();
+  const pending = fakes.tracker.impression();
+  // التأكيد صار جارياً على الخادم: أي إلغاء الآن لا يُرسل تحريراً متعارضاً.
+  fakes.tracker.cancel();
+  await Promise.resolve();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1'], 'تحرير أُرسل أثناء تأكيد جارٍ');
+  fakes.settle(true);
+  await pending;
+  assert.equal(fakes.tracker.confirmed(), true);
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1'], 'حجز مثبت لم يبق محفوظاً');
+  // إلغاء بعد التثبيت لا يحرّر حجزاً مؤكداً.
+  await fakes.tracker.cancel();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1'], 'تحرير بعد تثبيت الظهور');
+});
+
+test('سباق التأكيد: رفض التأكيد يحرّر الحجز مرة واحدة بعد انتهائه', async () => {
+  const fakes = createDeferredTracker();
+  await fakes.tracker.start();
+  const pending = fakes.tracker.impression();
+  fakes.tracker.cancel();
+  fakes.tracker.cancel();
+  await Promise.resolve();
+  assert.equal(
+    fakes.calls.filter((call) => call.startsWith('cancel')).length,
+    0,
+    'تحرير قبل نتيجة التأكيد',
+  );
+  fakes.settle(false);
+  await pending;
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1', 'cancel:imp-1'], 'تحرير مكرر أو ناقص');
+  assert.equal(fakes.tracker.confirmed(), false);
+  await fakes.tracker.cancel();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1', 'cancel:imp-1'], 'تحرير مكرر');
+});
+
+test('سباق التأكيد: فشل التأكيد يحرّر مرة واحدة ولا يُعلن ظهوراً', async () => {
+  const fakes = createDeferredTracker('reject');
+  await fakes.tracker.start();
+  fakes.tracker.cancel();
+  await fakes.tracker.impression();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1', 'cancel:imp-1'], 'فشل التأكيد لم يحرر');
+  assert.equal(fakes.tracker.confirmed(), false, 'فشل التأكيد أُعلن ظهوراً');
+  await fakes.tracker.cancel();
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1', 'cancel:imp-1'], 'تحرير مكرر');
+});
+
+test('سباق التأكيد: التحرير المتزامن مع التأكيد لا يكرر نداء الخادم', async () => {
+  const fakes = createDeferredTracker();
+  await fakes.tracker.start();
+  const first = fakes.tracker.impression();
+  // نداء ظهور ثانٍ أثناء التأكيد لا يكرر طلب الخادم.
+  await fakes.tracker.impression();
+  fakes.settle(true);
+  await first;
+  assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1'], 'تأكيد مكرر');
+  assert.equal(fakes.tracker.confirmed(), true);
+});

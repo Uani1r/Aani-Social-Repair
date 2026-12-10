@@ -16,6 +16,18 @@ import { webSlotSizes, type WebSlotSize } from './formats';
 const GPT_SCRIPT_SRC = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js';
 const GPT_SCRIPT_ID = 'aani-gam-gpt';
 const RENDER_TIMEOUT_MS = 8000;
+/**
+ * نافذة تسوية مكافأة الويب بعد `rewardedSlotClosed`: Google قد تُرسل
+ * `rewardedSlotGranted` بعد الإغلاق بقليل، فلا يُعتبر الإغلاق وحده دليلاً على
+ * عدم الاستحقاق. تُبقي هذه النافذة المستمعات والوحدة حيّة حتى نهايتها، وحدّها
+ * الأقصى يمنع بقاء الطلب معلقاً. لا تُغيّر أي إعداد في Google.
+ *
+ * المرجع: أحداث GPT المكافأة (`rewardedSlotReady`, `rewardedSlotGranted`,
+ * `rewardedSlotClosed`) في `@types/google-publisher-tag` المستخدمة في المشروع؛
+ * لا يضمن العقد ترتيباً ثابتاً بين المنح والإغلاق.
+ */
+export const REWARDED_GRANT_GRACE_MS = 1500;
+
 
 /** معرّف الشبكة (Network Code) — قيمة عامة تُضبط في بيئة البناء وحدها. */
 export const WEB_NETWORK_CODE_ENV = 'VITE_ADS_WEB_NETWORK_CODE';
@@ -566,6 +578,8 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
     let targetSlot: GptSlot | null = null;
     let pubads: GptPubAds | null = null;
     let timer: number | null = null;
+    /** مؤقت نافذة تسوية المنح بعد الإغلاق (مكافأة الويب). */
+    let grantTimer: number | null = null;
     let abortListener: (() => void) | null = null;
     let grantedPayload: string | null = null;
     /** جهوزية واحدة لكل طلب: تكرار `rewardedSlotReady` لا يعرض مرتين. */
@@ -577,6 +591,10 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
       if (timer !== null) {
         cancelSchedule(timer);
         timer = null;
+      }
+      if (grantTimer !== null) {
+        cancelSchedule(grantTimer);
+        grantTimer = null;
       }
       if (signal && abortListener) {
         signal.removeEventListener('abort', abortListener);
@@ -605,16 +623,15 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
     };
 
     /**
-     * حدث وحدة أخرى لا يمسّ هذا الطلب. إن حمل الحدث `slot` فيجب أن يكون وحدة
-     * هذا الطلب نفسها؛ وإن لم يحمله (أحداث مكافأة في GAM قد تُرسل بلا slot)
-     * فيُقبل لأنه لا ينسب نفسه لوحدة أخرى. بلا هذه البوابة قد يُعرض أو يُغلق
-     * طلبٌ حدثاً يخصّ طلباً آخر.
+     * هوية الحدث من وحدته: في `@types/google-publisher-tag` تحمل أحداث
+     * `rewardedSlotReady/Granted/Closed` حقل `slot` للوحدة التي أنشأتها.
+     * لذلك الحدث بلا `slot` ليس حدثاً موثوقاً لهذا الطلب (لا يُنسب إليه)،
+     * وحدث وحدة أخرى يُرفض — فلا يتداخل طلبان ولا يُنسب حدث خاطئ.
      */
     const belongsToRequest = (event: GptEvent): boolean => {
       if (!targetSlot) return false;
       const slot = (event as { slot?: unknown }).slot;
-      if (slot === undefined || slot === null) return true;
-      return slot === targetSlot;
+      return Boolean(slot) && slot === targetSlot;
     };
 
     function onReady(event: GptEvent) {
@@ -640,19 +657,28 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
       // أول منح يُحفظ، ولا يُستبدل ولا يُضاعف.
       if (grantedPayload !== null) return;
       grantedPayload = payloadText(event?.payload);
+      // منح وصل بعد الإغلاق: هو المرجع، فيُنهى الطلب بمكافأة بلا انتظار
+      // نهاية نافذة التسوية، ويُلغى مؤقتها.
+      if (closedSeen) {
+        if (grantTimer !== null) {
+          cancelSchedule(grantTimer);
+          grantTimer = null;
+        }
+        finish({ status: 'granted', payload: grantedPayload });
+      }
     }
     function onClosed(event: GptEvent) {
       if (!belongsToRequest(event) || closedSeen) return;
       closedSeen = true;
-      // قد يصل `rewardedSlotGranted` بعد `rewardedSlotClosed` في الدورة نفسها:
-      // يُؤجَّل الحسم ميكروتاسك واحداً (لا مؤقتاً محقوناً ولا مهلة زمنية)، فلا
-      // تُفقد مكافأة وقعت ولا تُمنح مرتين، ولا يبقى الوعد معلقاً إن لم تُشغَّل
-      // مؤقتات الاختبار. المنح الفعلي على الخادم عبر SSV في كل الأحوال.
-      void Promise.resolve().then(() => {
+      // نافذة تسوية محدودة: قد يصل `rewardedSlotGranted` بعد الإغلاق. تُبقى
+      // المستمعات والوحدة حتى نهايتها، ثم يُحسم الإغلاق بلا مكافأة. الحد
+      // الزمني (REWARDED_GRANT_GRACE_MS) يمنع بقاء الطلب معلقاً إلى الأبد.
+      grantTimer = schedule(() => {
+        grantTimer = null;
         finish(grantedPayload !== null
           ? { status: 'granted', payload: grantedPayload }
           : { status: 'closed' });
-      });
+      }, REWARDED_GRANT_GRACE_MS);
     }
     function onRenderEnded(event: GptEvent) {
       if (!belongsToRequest(event)) return;
