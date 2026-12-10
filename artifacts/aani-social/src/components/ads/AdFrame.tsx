@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 
 import NativeAdFrame from './NativeAdFrame';
 import { adSlotDecision, createAdSlotController, requestAd, selectAdProvider } from '@/lib/ads';
-import { nativeFormatFor } from '@/lib/ads/formats';
+import { nativeFormatFor, nativePlacementSupported } from '@/lib/ads/formats';
 import type { AdPlacement, AdResult, AdsSettings } from '@/lib/ads/types';
 
 type AdFrameProps = {
@@ -49,7 +49,12 @@ export default function AdFrame({ placement, settings, onResult }: AdFrameProps)
   // سبب الإغلاق المبكر، أو null إذا لم تصل الإعدادات بعد (لا حسم ولا إبلاغ).
   const blockedReason = decision.canRequest ? null : decision.reason;
   // Native على الأجهزة: البطاقة يديرها NativeAdFrame (NativeAdFeed)، لا الويب.
-  const nativeFeed = Capacitor.isNativePlatform() && nativeFormatFor(placement) === 'native';
+  // الشرط يشمل دعم الموضع فعلاً: Reels على الأجهزة غير مدعوم في 8.5.1، فلا
+  // يُسلَّم إلى NativeAdFrame (كان يعيد null بلا إبلاغ فتبقى شريحة سوداء)، بل
+  // يُحسم هنا كـ«لا إعلان» فيُبلغ الأب مرة واحدة ويُسقط شريحته.
+  const nativeFeed = Capacitor.isNativePlatform()
+    && nativeFormatFor(placement) === 'native'
+    && nativePlacementSupported(placement);
 
   // مُمتلك واحد لكل تركيب: طلب واحد لكل موضع، وقرار واحد لا يُعاد.
   const controllerRef = useRef<ReturnType<typeof createAdSlotController> | null>(null);
@@ -64,6 +69,8 @@ export default function AdFrame({ placement, settings, onResult }: AdFrameProps)
   onResultRef.current = onResult;
   // نتيجة واحدة لكل بطاقة: لا إبلاغ مكرر للطلب نفسه.
   const reportedRef = useRef(false);
+  // إسقاط البطاقة بعد عرض بلا ظهور محتسب: مرة واحدة فقط.
+  const droppedRef = useRef(false);
 
   useEffect(() => () => {
     abortRef.current?.abort();
@@ -107,6 +114,16 @@ export default function AdFrame({ placement, settings, onResult }: AdFrameProps)
         reportedRef.current = true;
         onResultRef.current?.(result);
         setState(result.kind === 'ad' ? 'ad' : 'none');
+        // مهلة الظهور أو إلغاؤه بعد العرض: تُسقط البطاقة وتُبلَّغ مرة واحدة،
+        // فلا تبقى بطاقة إعلان معروضة بلا ظهور محتسب ولا حجز معلّق.
+        const viewable = result.kind === 'ad' ? result.viewable : undefined;
+        if (!viewable) return;
+        void viewable.then((seen) => {
+          if (seen || abort.signal.aborted || droppedRef.current) return;
+          droppedRef.current = true;
+          onResultRef.current?.({ kind: 'none', reason: 'no_inventory' });
+          setState('none');
+        });
       })();
     };
 
@@ -128,7 +145,7 @@ export default function AdFrame({ placement, settings, onResult }: AdFrameProps)
     };
   }, [blockedReason, canRequest, nativeFeed, placement]);
 
-  if (nativeFeed) return <NativeAdFrame placement={placement} settings={settings} />;
+  if (nativeFeed) return <NativeAdFrame placement={placement} settings={settings} onResult={onResult} />;
   if (!canRequest || state === 'none') return null;
 
   return (

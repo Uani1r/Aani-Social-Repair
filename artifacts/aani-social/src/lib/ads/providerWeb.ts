@@ -219,26 +219,58 @@ export function awaitGptLoad(
 
 /** تحميل GPT مرة واحدة فقط؛ فشل الشبكة أو الحجب أو المهلة يعيد false. */
 let gptLoad: Promise<boolean> | null = null;
+/** السكربت الذي أنشأناه: بعد فشل التحميل يُزال، فلا تُعاد محاولة على عنصر ميت. */
+let gptScript: HTMLScriptElement | null = null;
+
+/**
+ * يُزيل سكربت التحميل الفاشل من الصفحة.
+ *
+ * السبب الجذري لعيب إعادة المحاولة: عنصر `<script>` فاشل يبقى في DOM بالمعرّف
+ * نفسه، فمحاولة لاحقة تجده وتنتظر حدث `load` لن يقع أبداً حتى تنتهي المهلة،
+ * فتُفشل كل المحاولات. الإزالة تجعل المحاولة التالية تُنشئ تحميلاً صالحاً،
+ * ولا تترك نسختين من GPT في الصفحة.
+ */
+function dropGptScript(): void {
+  const owned = gptScript;
+  gptScript = null;
+  if (owned?.parentNode) owned.parentNode.removeChild(owned);
+  // نسخة أخرى بالمعرّف نفسه (تركيب سابق فشل): تُزال أيضاً فلا تتعدد النسخ.
+  const stale = document.getElementById(GPT_SCRIPT_ID);
+  if (stale?.parentNode) stale.parentNode.removeChild(stale);
+}
+
+/** رقم المحاولة: فشل محاولة قديمة لا يُلغي محاولة أحدث بدأت بعدها. */
+let gptAttemptSeq = 0;
 
 export function loadGpt(
   options: Partial<Omit<GptLoadInput, 'ready' | 'existing' | 'create'>> = {},
 ): Promise<boolean> {
   if (gptLoad) return gptLoad;
+  gptAttemptSeq += 1;
+  const attempt = gptAttemptSeq;
   const pending = gptLoadOnce({
     ready: () => Boolean(gpt()),
-    existing: () => document.getElementById(GPT_SCRIPT_ID) as unknown as GptScriptHandle | null,
+    // سكربت فاشل سابق لا يُستخدم: غيابه يجعل المحاولة تنشئ تحميلاً جديداً.
+    existing: () => {
+      const current = document.getElementById(GPT_SCRIPT_ID);
+      return current as unknown as GptScriptHandle | null;
+    },
     create: () => {
       const script = document.createElement('script');
       script.id = GPT_SCRIPT_ID;
       script.async = true;
       script.src = GPT_SCRIPT_SRC;
       document.head.appendChild(script);
+      gptScript = script;
       return script as unknown as GptScriptHandle;
     },
     ...options,
   }).then((loaded) => {
-    // فشل أو مهلة: يُسقط الكاش فتُتاح محاولة لاحقة بدل تعليق كل المواضع.
-    if (!loaded) gptLoad = null;
+    // فشل أو مهلة: يُسقط الكاش ويُزال السكربت الفاشل فتُتاح محاولة صالحة.
+    if (!loaded && attempt === gptAttemptSeq) {
+      gptLoad = null;
+      dropGptScript();
+    }
     return loaded;
   });
   gptLoad = pending;
@@ -410,10 +442,20 @@ function displaySlot(
 ): Promise<AdResult> {
   const api = gpt();
   if (!api) return Promise.resolve({ kind: 'none', reason: 'no_provider' });
-  let markViewable: (() => void) | null = null;
-  const viewable = new Promise<void>((resolve) => {
-    markViewable = resolve;
+  let reported = false;
+  let markViewable: ((seen: boolean) => void) | null = null;
+  // وعد الظهور يُحل دائماً: true عند `impressionViewable`، وfalse عند إزالة
+  // الوحدة أو الإلغاء بلا ظهور، فلا يبقى وعد معلقاً ولا بطاقة بلا قرار.
+  const viewable = new Promise<boolean>((resolve) => {
+    markViewable = (seen: boolean) => {
+      if (reported) return;
+      reported = true;
+      resolve(seen);
+    };
   });
+  const settleViewable = (seen: boolean) => {
+    markViewable?.(seen);
+  };
   const elementId = containerIdFor(container, placement);
   return requestSlotRender({
     gpt: api,
@@ -422,10 +464,17 @@ function displaySlot(
     // أحجام الموضع نفسه: القصص عمودية 9:16، والتدفق والريلز fluid.
     sizes: webSlotSizes(placement),
     signal,
-    onViewable: () => markViewable?.(),
-  }).then((result) => (
-    result.kind === 'ad' ? { ...result, viewable } : result
-  ));
+    onViewable: () => settleViewable(true),
+  }).then((result) => {
+    if (result.kind !== 'ad') {
+      // لا إعلان: لا ظهور، والوعد يُحل false فلا ينتظر أحد ظهوراً لن يقع.
+      settleViewable(false);
+      return result;
+    }
+    // إلغاء بعد العرض: الوحدة تُدمَّر بلا ظهور، والوعد يُحل false.
+    signal?.addEventListener('abort', () => settleViewable(false), { once: true });
+    return { ...result, viewable };
+  });
 }
 
 export function createWebAdProvider(): AdProvider {
@@ -517,13 +566,22 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
     let targetSlot: GptSlot | null = null;
     let pubads: GptPubAds | null = null;
     let timer: number | null = null;
+    let closeTimer: number | null = null;
     let abortListener: (() => void) | null = null;
     let grantedPayload: string | null = null;
+    /** جهوزية واحدة لكل طلب: تكرار `rewardedSlotReady` لا يعرض مرتين. */
+    let readyHandled = false;
+    /** إغلاق واحد: التكرار لا يكرر الحسم. */
+    let closedSeen = false;
 
     const cleanup = () => {
       if (timer !== null) {
         cancelSchedule(timer);
         timer = null;
+      }
+      if (closeTimer !== null) {
+        cancelSchedule(closeTimer);
+        closeTimer = null;
       }
       if (signal && abortListener) {
         signal.removeEventListener('abort', abortListener);
@@ -551,7 +609,17 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
       resolve(outcome);
     };
 
+    /**
+     * حدث وحدة أخرى لا يمسّ هذا الطلب: الوحدة الهدف وحدها تُقبل.
+     * بلا هذه البوابة قد يعرض/يُغلق طلبٌ حدثاً يخصّ طلباً آخر أو Slots آخر.
+     */
+    const belongsToRequest = (event: GptEvent): boolean => (
+      Boolean(targetSlot) && event?.slot === targetSlot
+    );
+
     function onReady(event: GptEvent) {
+      if (!belongsToRequest(event) || readyHandled) return;
+      readyHandled = true;
       void Promise.resolve()
         .then(() => request.onReady())
         .then((proceed) => {
@@ -567,16 +635,27 @@ export function requestRewardedSlot(request: RewardedSlotRequest): Promise<Rewar
         .catch(() => finish({ status: 'none', reason: 'error' }));
     }
     function onGranted(event: GptEvent) {
+      if (!belongsToRequest(event)) return;
       // منح جوجل للمكافأة يُسجَّل فقط؛ SSV على الخادم هو من يمنح العملات.
+      // أول منح يُحفظ، ولا يُستبدل ولا يُضاعف.
+      if (grantedPayload !== null) return;
       grantedPayload = payloadText(event?.payload);
     }
-    function onClosed() {
-      finish(grantedPayload !== null
-        ? { status: 'granted', payload: grantedPayload }
-        : { status: 'closed' });
+    function onClosed(event: GptEvent) {
+      if (!belongsToRequest(event) || closedSeen) return;
+      closedSeen = true;
+      // قد يصل `rewardedSlotGranted` بعد `rewardedSlotClosed` بجزء من الثانية:
+      // يُؤجَّل الحسم دورة واحدة، فلا تُفقد مكافأة وقعت ولا تُمنح مرتين
+      // (المنح الفعلي على الخادم عبر SSV في كل الأحوال).
+      closeTimer = schedule(() => {
+        closeTimer = null;
+        finish(grantedPayload !== null
+          ? { status: 'granted', payload: grantedPayload }
+          : { status: 'closed' });
+      }, 0);
     }
     function onRenderEnded(event: GptEvent) {
-      if (!targetSlot || event?.slot !== targetSlot) return;
+      if (!belongsToRequest(event)) return;
       if (event.isEmpty !== false) finish({ status: 'none', reason: 'no_inventory' });
     }
 
@@ -635,28 +714,47 @@ export interface WebRewardedShowInput {
 }
 
 /**
+ * قفل صفحة واحد لطلب المكافأة: لا طلبان متزامنان، فلا يتداخل `custom_data`
+ * ولا يُستبدل slot طلبٍ بآخر. يُحرَّر في كل المسارات (نجاح/فشل/إغلاق/إلغاء).
+ */
+let webRewardedBusy = false;
+
+/** للاختبار: هل هناك طلب مكافأة ويب جارٍ الآن؟ */
+export function isWebRewardedBusy(): boolean {
+  return webRewardedBusy;
+}
+
+/**
  * يعرض إعلان مكافأة ويب عبر GAM ويعيد نتيجته من أحداثه وحدها.
  *
  * - بلا شبكة أو وحدة مكافأة → `no_provider` بلا تحميل GPT ولا طلب.
+ * - طلب متزامن ثانٍ → `cancelled` بلا عرض وبلا لمس slot الطلب الجاري.
  * - لا يمنح أي عملة: المنح على الخادم عبر SSV بعد مشاهدة فعلية.
  * - الإلغاء يُنهي الطلب فوراً بلا انتظار، وينظّف slot والمستمعات.
  */
 export async function showWebRewarded(input: WebRewardedShowInput): Promise<RewardedOutcome> {
   if (input.signal?.aborted) return { status: 'none', reason: 'cancelled' };
   if (!isWebRewardedConfigured()) return { status: 'none', reason: 'no_provider' };
-  const outcome = await awaitGptLoad(loadGpt(), input.signal);
-  if (outcome === 'cancelled') return { status: 'none', reason: 'cancelled' };
-  if (outcome === 'failed') return { status: 'none', reason: 'error' };
-  const api = gpt();
-  if (!api) return { status: 'none', reason: 'no_provider' };
-  const config = readWebAdsConfig();
-  const unit = envText(import.meta.env[WEB_REWARDED_UNIT_ENV]);
-  return requestRewardedSlot({
-    gpt: api,
-    path: `/${config.networkCode}/${unit}`,
-    onReady: input.onReady,
-    timeoutMs: input.timeoutMs,
-    signal: input.signal,
-    customData: input.customData,
-  });
+  // Single-flight: الطلب الثاني يُرفض فوراً، ولا يشارك slot ولا custom_data.
+  if (webRewardedBusy) return { status: 'none', reason: 'cancelled' };
+  webRewardedBusy = true;
+  try {
+    const outcome = await awaitGptLoad(loadGpt(), input.signal);
+    if (outcome === 'cancelled') return { status: 'none', reason: 'cancelled' };
+    if (outcome === 'failed') return { status: 'none', reason: 'error' };
+    const api = gpt();
+    if (!api) return { status: 'none', reason: 'no_provider' };
+    const config = readWebAdsConfig();
+    const unit = envText(import.meta.env[WEB_REWARDED_UNIT_ENV]);
+    return await requestRewardedSlot({
+      gpt: api,
+      path: `/${config.networkCode}/${unit}`,
+      onReady: input.onReady,
+      timeoutMs: input.timeoutMs,
+      signal: input.signal,
+      customData: input.customData,
+    });
+  } finally {
+    webRewardedBusy = false;
+  }
 }

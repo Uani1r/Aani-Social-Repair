@@ -1,0 +1,428 @@
+/**
+ * انحدارات مسارات الإعلانات السباقية — نقي بلا شبكة وبلا DOM.
+ *
+ * يثبت:
+ *  1. مهلة الظهور في الويب: تحرير حجز واحد، بلا تثبيت ظهور، والوعد يُحل false
+ *     فتسقط البطاقة؛ ووصول ظهور متأخر بعد المهلة لا يثبت ولا يحرر ثانياً.
+ *  2. ظهور قبل المهلة: تثبيت واحد والوعد true؛ وفشل التثبيت يُحرر مرة واحدة.
+ *  3. إلغاء أثناء انتظار الظهور: تحرير واحد والوعد false بلا تثبيت.
+ *  4. مكافأة الويب: حدث وحدة أخرى لا يعرض ولا يغلق ولا يمنح، وطلب واحد
+ *     للجهوزية، والإغلاق يُحسم بعد منح متأخر بلا فقد ولا تكرار.
+ *  5. تحميل GPT: سكربت ميت لا يُستخدم لاحقاً، والمحاولة التالية تُنشئ تحميلاً
+ *     صالحاً وتنجح.
+ */
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  gptLoadOnce,
+  requestRewardedSlot,
+  type GptScriptHandle,
+  type Googletag,
+  type RewardedOutcome,
+} from './providerWeb';
+import { adSlotDecision, runReservedAdFlow } from './rules';
+import { nativeFormatFor, nativePlacementSupported } from './formats';
+import type { AdResult, AdsSettings } from './types';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function settingsFor(placement: 'home_feed' | 'reels' | 'stories'): AdsSettings {
+  const base = {
+    enabled: true,
+    maxPerDay: 10,
+    insertAfterItems: 2,
+    minIntervalItems: 2,
+    usedToday: 0,
+  };
+  return {
+    globalEnabled: true,
+    placements: {
+      home_feed: { ...base, placement: 'home_feed' },
+      reels: { ...base, placement: 'reels' },
+      stories: { ...base, placement: 'stories' },
+    },
+  };
+}
+
+/** مؤقّت يدوي: يُسجّل الاستدعاءات ولا ينفّذها إلا عند الطلب. */
+function manualTimers() {
+  const queue: Array<{ id: number; callback: () => void }> = [];
+  let seq = 0;
+  return {
+    schedule(callback: () => void): number {
+      seq += 1;
+      queue.push({ id: seq, callback });
+      return seq;
+    },
+    cancelSchedule(id: number): void {
+      const index = queue.findIndex((entry) => entry.id === id);
+      if (index >= 0) queue.splice(index, 1);
+    },
+    runAll(): void {
+      const pending = queue.splice(0, queue.length);
+      for (const entry of pending) entry.callback();
+    },
+    size: () => queue.length,
+  };
+}
+
+function webFlow(viewable: Promise<boolean>) {
+  const calls = { reserve: 0, confirm: 0, cancel: 0 };
+  return {
+    calls,
+    flow: {
+      async reserve() {
+        calls.reserve += 1;
+        return { allowed: true as const, impressionId: 'imp-1' };
+      },
+      async show(): Promise<AdResult> {
+        return { kind: 'ad', provider: 'gam', adUnit: '/net/unit', viewable };
+      },
+      async confirm() {
+        calls.confirm += 1;
+        return true;
+      },
+      async cancel() {
+        calls.cancel += 1;
+        return true;
+      },
+    },
+  };
+}
+
+test('مهلة الظهور: تحرير واحد بلا تثبيت، ووصول متأخر لا يثبت', async () => {
+  const viewable = deferred<boolean>();
+  const timers = manualTimers();
+  const { flow, calls } = webFlow(viewable.promise);
+
+  const result = await runReservedAdFlow(flow, {
+    viewableTimeoutMs: 10_000,
+    schedule: (callback) => timers.schedule(callback),
+    cancelSchedule: (id) => timers.cancelSchedule(id),
+  });
+  if (result.kind !== 'ad') {
+    assert.fail('لم يُعرض إعلان الويب');
+    return;
+  }
+  const seen = result.viewable;
+  assert.ok(seen, 'لا وعد ظهور للواجهة');
+
+  timers.runAll();
+  assert.equal(await seen, false, 'المهلة لم تُسقط البطاقة');
+  assert.equal(calls.confirm, 0, 'تثبيت ظهور بلا ظهور');
+  assert.equal(calls.cancel, 1, 'تحرير الحجز لم يقع مرة واحدة');
+
+  // ظهور متأخر بعد المهلة: لا تثبيت ولا تحرير ثانٍ.
+  viewable.resolve(true);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(calls.confirm, 0, 'تثبيت بعد انتهاء المهلة');
+  assert.equal(calls.cancel, 1, 'تحرير مكرر');
+});
+
+test('ظهور قبل المهلة: تثبيت واحد والوعد true، والمهلة بعده لا تحرر', async () => {
+  const viewable = deferred<boolean>();
+  const timers = manualTimers();
+  const { flow, calls } = webFlow(viewable.promise);
+
+  const result = await runReservedAdFlow(flow, {
+    viewableTimeoutMs: 10_000,
+    schedule: (callback) => timers.schedule(callback),
+    cancelSchedule: (id) => timers.cancelSchedule(id),
+  });
+  if (result.kind !== 'ad') {
+    assert.fail('لم يُعرض إعلان الويب');
+    return;
+  }
+  assert.ok(result.viewable);
+  viewable.resolve(true);
+  assert.equal(await result.viewable, true, 'الظهور الموثّق لم يُعتمد');
+  assert.equal(calls.confirm, 1, 'تثبيت الظهور لم يقع مرة واحدة');
+  assert.equal(calls.cancel, 0, 'تحرير بعد تثبيت ناجح');
+
+  timers.runAll();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(calls.cancel, 0, 'تحرير بعد تثبيت ناجح');
+  assert.equal(calls.confirm, 1, 'تثبيت مكرر');
+});
+
+test('فشل التثبيت الخادمي: تحرير واحد والوعد false', async () => {
+  const viewable = deferred<boolean>();
+  const timers = manualTimers();
+  const calls = { confirm: 0, cancel: 0 };
+  const result = await runReservedAdFlow({
+    reserve: async () => ({ allowed: true as const, impressionId: 'imp-2' }),
+    show: async (): Promise<AdResult> => ({
+      kind: 'ad', provider: 'gam', adUnit: '/net/unit', viewable: viewable.promise,
+    }),
+    async confirm() {
+      calls.confirm += 1;
+      return false;
+    },
+    async cancel() {
+      calls.cancel += 1;
+      return true;
+    },
+  }, {
+    viewableTimeoutMs: 10_000,
+    schedule: (callback) => timers.schedule(callback),
+    cancelSchedule: (id) => timers.cancelSchedule(id),
+  });
+  if (result.kind !== 'ad') {
+    assert.fail('لم يُعرض إعلان الويب');
+    return;
+  }
+  assert.ok(result.viewable);
+  viewable.resolve(true);
+  assert.equal(await result.viewable, false, 'رفض التثبيت لم يُسقط البطاقة');
+  assert.equal(calls.confirm, 1, 'تثبيت مكرر');
+  assert.equal(calls.cancel, 1, 'تحرير الحجز لم يقع');
+});
+
+test('إلغاء أثناء انتظار الظهور: تحرير واحد والوعد false', async () => {
+  const viewable = deferred<boolean>();
+  const timers = manualTimers();
+  const controller = new AbortController();
+  const { flow, calls } = webFlow(viewable.promise);
+
+  const result = await runReservedAdFlow(flow, {
+    signal: controller.signal,
+    viewableTimeoutMs: 10_000,
+    schedule: (callback) => timers.schedule(callback),
+    cancelSchedule: (id) => timers.cancelSchedule(id),
+  });
+  if (result.kind !== 'ad') {
+    assert.fail('لم يُعرض إعلان الويب');
+    return;
+  }
+  assert.ok(result.viewable);
+  controller.abort();
+  assert.equal(await result.viewable, false, 'الإلغاء لم يُسقط البطاقة');
+  assert.equal(calls.cancel, 1, 'تحرير الحجز لم يقع');
+  assert.equal(calls.confirm, 0, 'تثبيت بعد الإلغاء');
+
+  viewable.resolve(true);
+  timers.runAll();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(calls.cancel, 1, 'تحرير مكرر بعد الإلغاء');
+  assert.equal(calls.confirm, 0, 'تثبيت بعد الإلغاء');
+});
+
+test('Reels الأصلية: الموضع غير مدعوم فلا مسار Native ولا وحدة', () => {
+  assert.equal(nativeFormatFor('reels'), 'native');
+  assert.equal(nativePlacementSupported('reels'), false, 'Reels الأصلية مدعومة زوراً');
+  // نفس قرار البطاقة: بلا وحدة صالحة تُبلَّغ «لا إعلان» ويُسقط الأب شريحتها.
+  const decision = adSlotDecision({
+    settings: settingsFor('reels'),
+    placement: 'reels',
+    hasUnit: nativePlacementSupported('reels'),
+  });
+  assert.deepEqual(decision, { canRequest: false, reason: 'no_provider' });
+});
+
+type RewardedSlot = { id: string; addService: (service: unknown) => RewardedSlot };
+
+function createRewardedGpt() {
+  const handlers = new Map<string, Array<(event: unknown) => void>>();
+  const destroyed: string[] = [];
+  const targeting: string[] = [];
+  let seq = 0;
+  let lastSlot: RewardedSlot | null = null;
+  const pubads = {
+    addEventListener(name: string, handler: (event: unknown) => void) {
+      const list = handlers.get(name) ?? [];
+      list.push(handler);
+      handlers.set(name, list);
+    },
+    removeEventListener(name: string, handler: (event: unknown) => void) {
+      const list = handlers.get(name) ?? [];
+      const index = list.indexOf(handler);
+      if (index >= 0) list.splice(index, 1);
+    },
+    setTargeting(key: string, value: string) {
+      targeting.push(`${key}=${value}`);
+    },
+    clearTargeting(key: string) {
+      targeting.push(`${key}=cleared`);
+    },
+  };
+  const api = {
+    cmd: { push: (fn: () => void) => fn() },
+    pubads: () => pubads,
+    enableServices() {
+      /* لا شيء */
+    },
+    display() {
+      /* لا شيء */
+    },
+    destroySlots(slots: RewardedSlot[]) {
+      for (const slot of slots) destroyed.push(slot.id);
+    },
+    defineOutOfPageSlot() {
+      seq += 1;
+      const slot: RewardedSlot = { id: `slot-${seq}`, addService: () => slot };
+      lastSlot = slot;
+      return slot;
+    },
+    enums: { OutOfPageFormat: { REWARDED: 'REWARDED' } },
+  };
+  return {
+    api: api as unknown as Googletag,
+    targeting,
+    destroyed,
+    slot: () => lastSlot,
+    emit(name: string, event: unknown) {
+      for (const handler of [...(handlers.get(name) ?? [])]) handler(event);
+    },
+    handlerCount: (name: string) => (handlers.get(name) ?? []).length,
+  };
+}
+
+test('مكافأة الويب: حدث وحدة أخرى لا يعرض ولا يغلق ولا يمنح', async () => {
+  const fake = createRewardedGpt();
+  const timers = manualTimers();
+  let readyCalls = 0;
+  let visibleCalls = 0;
+  const pending = requestRewardedSlot({
+    gpt: fake.api,
+    path: '/net/rewarded',
+    onReady: () => {
+      readyCalls += 1;
+      return true;
+    },
+    customData: 'signed-session',
+    schedule: (callback) => timers.schedule(callback),
+    cancelSchedule: (id) => timers.cancelSchedule(id),
+  });
+  const other = { id: 'other-slot', makeRewardedVisible: () => true };
+  fake.emit('rewardedSlotReady', {
+    slot: other,
+    makeRewardedVisible: () => {
+      visibleCalls += 1;
+      return true;
+    },
+  });
+  fake.emit('rewardedSlotGranted', { slot: other, payload: 'other' });
+  fake.emit('rewardedSlotClosed', { slot: other });
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(readyCalls, 0, 'جهوزية وحدة أخرى استُخدمت');
+  assert.equal(visibleCalls, 0, 'عرض وحدة أخرى استُخدم');
+  assert.deepEqual(fake.targeting, ['custom_data=signed-session']);
+
+  const target = fake.slot();
+  assert.ok(target);
+  fake.emit('rewardedSlotReady', { slot: target, makeRewardedVisible: () => true });
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(readyCalls, 1, 'الجهوزية لم تُعالج مرة واحدة');
+  // جهوزية مكررة: لا قرار ثانٍ.
+  fake.emit('rewardedSlotReady', { slot: target, makeRewardedVisible: () => true });
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(readyCalls, 1, 'جهوزية مكررة عُوملت');
+  fake.emit('rewardedSlotGranted', { slot: target, payload: 'target' });
+  fake.emit('rewardedSlotClosed', { slot: target });
+  timers.runAll();
+  assert.deepEqual(await pending, { status: 'granted', payload: 'target' });
+  // تنظيف كامل: الاستهداف أُزيل والوحدة دُمّرت والمستمعات أُزيلت.
+  assert.deepEqual(fake.targeting, ['custom_data=signed-session', 'custom_data=cleared']);
+  assert.deepEqual(fake.destroyed, [target.id]);
+  assert.equal(fake.handlerCount('rewardedSlotReady'), 0, 'مستمع جهوزية بقي');
+  assert.equal(fake.handlerCount('rewardedSlotClosed'), 0, 'مستمع إغلاق بقي');
+});
+
+test('مكافأة الويب: منح متأخر بعد الإغلاق لا يُفقد ولا يُكرر', async () => {
+  const fake = createRewardedGpt();
+  const timers = manualTimers();
+  const pending = requestRewardedSlot({
+    gpt: fake.api,
+    path: '/net/rewarded',
+    onReady: () => true,
+    schedule: (callback) => timers.schedule(callback),
+    cancelSchedule: (id) => timers.cancelSchedule(id),
+  });
+  const target = fake.slot();
+  assert.ok(target);
+  // الإغلاق يصل قبل المنح: الحسم مؤجل دورة واحدة، فلا تُفقد مكافأة وقعت.
+  fake.emit('rewardedSlotClosed', { slot: target });
+  fake.emit('rewardedSlotGranted', { slot: target, payload: 'late' });
+  fake.emit('rewardedSlotGranted', { slot: target, payload: 'again' });
+  fake.emit('rewardedSlotClosed', { slot: target });
+  timers.runAll();
+  const outcome: RewardedOutcome = await pending;
+  assert.deepEqual(outcome, { status: 'granted', payload: 'late' });
+  assert.deepEqual(fake.destroyed, [target.id], 'الوحدة لم تُدمر مرة واحدة');
+});
+
+test('إغلاق بلا منح: لا مكافأة ولا استهداف متبقٍّ', async () => {
+  const fake = createRewardedGpt();
+  const timers = manualTimers();
+  const pending = requestRewardedSlot({
+    gpt: fake.api,
+    path: '/net/rewarded',
+    onReady: () => true,
+    customData: 'signed-session',
+    schedule: (callback) => timers.schedule(callback),
+    cancelSchedule: (id) => timers.cancelSchedule(id),
+  });
+  const target = fake.slot();
+  assert.ok(target);
+  fake.emit('rewardedSlotClosed', { slot: target });
+  timers.runAll();
+  assert.deepEqual(await pending, { status: 'closed' });
+  assert.deepEqual(fake.targeting, ['custom_data=signed-session', 'custom_data=cleared']);
+});
+
+test('تحميل GPT: سكربت ميت لا يُستخدم والمحاولة التالية تنجح', async () => {
+  const timers = manualTimers();
+  let created = 0;
+  const dead: GptScriptHandle = {
+    addEventListener() {
+      /* سكربت ميت: لا حدث load ولا error */
+    },
+  };
+
+  // المحاولة الأولى: تجد سكربتاً ميتاً في الصفحة → مهلة بلا انتظار حقيقي.
+  const first = gptLoadOnce({
+    ready: () => false,
+    existing: () => dead,
+    create: () => {
+      created += 1;
+      return dead;
+    },
+    timeoutMs: 8000,
+    schedule: (callback) => timers.schedule(callback),
+    cancelSchedule: (id) => timers.cancelSchedule(id),
+  });
+  timers.runAll();
+  assert.equal(await first, false, 'السكربت الميت نجح زوراً');
+  assert.equal(created, 0, 'أُنشئ تحميل ثانٍ مع وجود سكربت');
+
+  // المحاولة الثانية (بعد إزالة السكربت الفاشل): تحميل جديد وينجح.
+  let loadedListener: (() => void) | null = null;
+  let gptReady = false;
+  const second = gptLoadOnce({
+    ready: () => gptReady,
+    existing: () => null,
+    create: () => {
+      created += 1;
+      return {
+        addEventListener(name, handler) {
+          if (name === 'load') loadedListener = handler;
+        },
+      };
+    },
+    timeoutMs: 8000,
+    schedule: (callback) => timers.schedule(callback),
+    cancelSchedule: (id) => timers.cancelSchedule(id),
+  });
+  assert.equal(created, 1, 'لم يُنشأ تحميل صالح بعد الفشل');
+  gptReady = true;
+  loadedListener?.();
+  assert.equal(await second, true, 'المحاولة التالية لم تنجح');
+});

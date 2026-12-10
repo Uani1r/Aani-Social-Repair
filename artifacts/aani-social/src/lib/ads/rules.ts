@@ -321,6 +321,17 @@ export async function runReservedAdFlow(
       const waitTimeout = options.viewableTimeoutMs ?? AD_VIEWABLE_TIMEOUT_MS;
       let finished = false;
       let timer: number | null = null;
+      let reportOutcome: ((seen: boolean) => void) | null = null;
+      // نتيجة الظهور للواجهة: true فقط بعد تثبيت خادمي ناجح قبل المهلة.
+      // false تعني: مهلة/إلغاء/انتهاء صلاحية/فشل تثبيت — تُسقط البطاقة.
+      const viewed = new Promise<boolean>((resolve) => {
+        reportOutcome = resolve;
+      });
+      const report = (seen: boolean) => {
+        const settle = reportOutcome;
+        reportOutcome = null;
+        settle?.(seen);
+      };
       const clearTimer = () => {
         if (timer === null) return;
         cancelSchedule(timer);
@@ -332,42 +343,55 @@ export async function runReservedAdFlow(
         clearTimer();
         signal?.removeEventListener('abort', onAbort);
         await releaseReservation(flow, impressionId);
+        // لا ظهور محتسب: الواجهة تُسقط البطاقة ولا تنتظر ظهوراً لن يقع.
+        report(false);
       };
       function onAbort() {
         void releaseNow();
       }
       if (isAborted(signal)) {
         await releaseNow();
-        return result;
+        return { ...result, viewable: viewed };
       }
       signal?.addEventListener('abort', onAbort, { once: true });
-      // مهلة الظهور: لا تثبيت بلا `impressionViewable` قبلها.
+      // مهلة الظهور: لا تثبيت بلا `impressionViewable` قبلها، وتحرير واحد.
       timer = schedule(() => {
         void releaseNow();
       }, waitTimeout);
       void result.viewable.then(
-        async () => {
+        async (seen) => {
+          // مزوّد أبلغ أن الظهور لم يقع (إزالة/إلغاء/لا مخزون): تحرير واحد.
+          if (!seen) {
+            await releaseNow();
+            return;
+          }
           if (finished) return;
           finished = true;
           clearTimer();
           signal?.removeEventListener('abort', onAbort);
           if (isAborted(signal)) {
             await releaseReservation(flow, impressionId);
+            report(false);
             return;
           }
           // انتهت صلاحية الحجز قبل الظهور: لا تثبيت، ويُحرَّر الحجز.
           if (clock() - reservedAtMs >= AD_RESERVATION_TTL_MS) {
             await releaseReservation(flow, impressionId);
+            report(false);
             return;
           }
-          if (await confirmImpression(flow, impressionId)) return;
+          if (await confirmImpression(flow, impressionId)) {
+            report(true);
+            return;
+          }
           await releaseReservation(flow, impressionId);
+          report(false);
         },
         async () => {
           await releaseNow();
         },
       );
-      return result;
+      return { ...result, viewable: viewed };
     }
     if (await confirmImpression(flow, impressionId)) return result;
     // محاولة تحرير الحجز: ليست نجاحاً، وفشلها لا يُغيّر النتيجة (المهلة

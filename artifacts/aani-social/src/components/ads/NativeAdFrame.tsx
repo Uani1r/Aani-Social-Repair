@@ -12,12 +12,17 @@ import {
   type NativeFeedSessionHandle,
 } from '@/lib/ads/nativeFeed';
 import { readNativeUnit } from '@/lib/ads/providerNative';
-import type { AdPlacement, AdsSettings } from '@/lib/ads/types';
+import type { AdPlacement, AdResult, AdsSettings } from '@/lib/ads/types';
 
 type NativeAdFrameProps = {
   placement: AdPlacement;
   /** إعدادات الخادم؛ null يعني لا إعلان إطلاقاً. */
   settings: AdsSettings | null;
+  /**
+   * نتيجة البطاقة للمكوّن الأب، مرة واحدة لكل بطاقة: `ad` عند ظهورها، و`none`
+   * عند تعذّرها. بلا هذا الإبلاغ تبقى شريحة الإعلان في التسلسل فارغة سوداء.
+   */
+  onResult?: (result: AdResult) => void;
 };
 
 /** عدّاد مفاتيح الشرائح: مفتاح فريد ثابت لكل بطاقة (لا فهرس القائمة). */
@@ -41,9 +46,25 @@ let slotSequence = 0;
  *   تغطي الإعلان و`resume` عند إغلاقها (في `nativeFeed`).
  * - علامة «إعلان» ظاهرة دائماً وتمييزه عن محتوى المستخدمين.
  */
-export default function NativeAdFrame({ placement, settings }: NativeAdFrameProps) {
+export default function NativeAdFrame({ placement, settings, onResult }: NativeAdFrameProps) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
+  // نتيجة واحدة لكل بطاقة، وإسقاط واحد بعد عرض بلا ظهور: لا إبلاغ مكرر.
+  const reportedRef = useRef(false);
+  const droppedRef = useRef(false);
+  const onResultRef = useRef(onResult);
+  onResultRef.current = onResult;
+  const report = (result: AdResult) => {
+    if (reportedRef.current) return;
+    reportedRef.current = true;
+    onResultRef.current?.(result);
+  };
+  // إسقاط البطاقة بعد عرض فشل (حدث فشل التحميل الأصلي): مرة واحدة.
+  const drop = () => {
+    if (droppedRef.current) return;
+    droppedRef.current = true;
+    onResultRef.current?.({ kind: 'none', reason: 'no_inventory' });
+  };
   // مفتاح الشريحة ومفتاح المدير: ثابتان لهذه البطاقة عبر إعادة الرسم.
   const slotKeyRef = useRef<string | null>(null);
   if (!slotKeyRef.current) {
@@ -59,6 +80,8 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
 
   useEffect(() => {
     if (!canShow) {
+      // لا إعلان لهذا الموضع: إبلاغ واحد يُسقط شريحة الإعلان وحدها.
+      report({ kind: 'none', reason: 'unsupported' });
       setState('none');
       return undefined;
     }
@@ -86,6 +109,7 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
       }
       if (!active) return;
       if (!consented) {
+        report({ kind: 'none', reason: 'consent' });
         setState('none');
         return;
       }
@@ -93,6 +117,7 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
       // الحجز قبل أي إنشاء: بلا حجز (السقف اليومي/الموضع/الشبكة) لا إعلان.
       const reservation = await tracker.start();
       if (!reservation.allowed) {
+        report({ kind: 'none', reason: reservation.reason });
         if (active) setState('none');
         return;
       }
@@ -137,7 +162,8 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
         return;
       }
       if (!acquired.ok) {
-        // فشل الإنشاء: لا ظهور ولا احتساب، والحجز يُحرَّر.
+        // فشل الإنشاء: لا ظهور ولا احتساب، والحجز يُحرَّر، ويُبلَّغ الأب.
+        report({ kind: 'none', reason: acquired.reason });
         void tracker.cancel();
         setState('none');
         return;
@@ -149,10 +175,13 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
         onImpression: () => {
           void tracker.impression();
         },
-        // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز.
+        // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز وتُسقط الشريحة.
         onFailed: () => {
           void tracker.cancel();
-          if (active) setState('none');
+          if (active) {
+            drop();
+            setState('none');
+          }
         },
         // حدث إيراد SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
         onPaid: () => undefined,
@@ -166,13 +195,16 @@ export default function NativeAdFrame({ placement, settings }: NativeAdFrameProp
         return;
       }
       if (!attachedOk) {
-        // تعذّر الإرفاق: لا ظهور ولا بطاقة فارغة، والحجز يُحرَّر.
+        // تعذّر الإرفاق: لا ظهور ولا بطاقة فارغة، والحجز يُحرَّر ويُبلَّغ الأب.
+        report({ kind: 'none', reason: 'error' });
         acquired.release();
         attached = null;
         void tracker.cancel();
         setState('none');
         return;
       }
+      // ظهور البطاقة: إبلاغ واحد للأب (لا شريحة سوداء بلا حالة).
+      report({ kind: 'ad', provider: 'admob', adUnit: readNativeUnit(placement) });
       setState('ad');
     })();
 
