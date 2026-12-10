@@ -74,6 +74,12 @@ export function createAdRewardSessionHandler(
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
     }
 
+    // الهوية أولاً: بلا رمز مستخدم لا جلسة ولا تفاوض على منصة.
+    const accessToken = requireBearerToken(request.headers.get("authorization"));
+    if (!accessToken) {
+      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAUTHORIZED }, 401);
+    }
+
     // المنصة: إشارة صريحة من العميل (ios/android/web من Capacitor) تُقارن
     // بترويسة الطلب؛ التعارض أو الغياب أو الترويسة الفارغة → لا جلسة (بدل
     // وحدة منصة أخرى). لا يختار العميل الوحدة ولا القيمة ولا الهوية.
@@ -96,11 +102,6 @@ export function createAdRewardSessionHandler(
     // منصة بلا وحدة إعلان (مكافأة ويب قبل ضبط وحدة GAM) → لا جلسة ولا نداء.
     if (!adUnitId) {
       return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAVAILABLE }, 503);
-    }
-
-    const accessToken = requireBearerToken(request.headers.get("authorization"));
-    if (!accessToken) {
-      return jsonResponse({ ok: false, error: AD_REWARD_SESSION_UNAUTHORIZED }, 401);
     }
 
     try {

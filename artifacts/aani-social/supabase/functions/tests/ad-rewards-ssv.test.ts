@@ -1459,7 +1459,11 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
     env: env({ SUPABASE_URL: undefined }),
   });
   const missingResponse = await missing(
-    sessionRequest({ authorization: "Bearer token", "user-agent": ANDROID_UA }),
+    sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    }),
   );
   assertEquals(missingResponse.status, 503);
 
@@ -1473,7 +1477,11 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
     env: env({ AD_REWARD_SERVER_ENABLED: "false" }),
   });
   const offResponse = await off(
-    sessionRequest({ authorization: "Bearer token", "user-agent": ANDROID_UA }),
+    sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    }),
   );
   assertEquals(offResponse.status, 503);
   assertEquals(called, false);
@@ -1486,7 +1494,11 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
     env: env(),
   });
   const unauthorizedResponse = await unauthorized(
-    sessionRequest({ authorization: "Bearer token", "user-agent": ANDROID_UA }),
+    sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    }),
   );
   assertEquals(unauthorizedResponse.status, 401);
 
@@ -1502,7 +1514,11 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
     env: env(),
   });
   const forbiddenResponse = await forbidden(
-    sessionRequest({ authorization: "Bearer token", "user-agent": ANDROID_UA }),
+    sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    }),
   );
   assertEquals(forbiddenResponse.status, 403);
 
@@ -1519,7 +1535,11 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
   });
   assertEquals(
     (await temporary(
-      sessionRequest({ authorization: "Bearer token", "user-agent": ANDROID_UA }),
+      sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    }),
     )).status,
     503,
   );
@@ -1536,7 +1556,11 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
   });
   assertEquals(
     (await emptySession(
-      sessionRequest({ authorization: "Bearer token", "user-agent": ANDROID_UA }),
+      sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    }),
     )).status,
     503,
   );
@@ -1550,7 +1574,11 @@ Deno.test("أخطاء الجلسة: 405 و503 و401 و403 بلا جلسة ولا
   });
   assertEquals(
     (await throwing(
-      sessionRequest({ authorization: "Bearer token", "user-agent": ANDROID_UA }),
+      sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": ANDROID_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "android",
+    }),
     )).status,
     503,
   );
@@ -1574,7 +1602,11 @@ Deno.test("نجاح الجلسة كما هو: نفس الحقول، 5 عملات
   }) as unknown as typeof fetch;
   const handler = createAdRewardSessionServeHandler({ fetchImpl, env: env() });
   const response = await handler(
-    sessionRequest({ authorization: "Bearer token", "user-agent": IOS_UA }),
+    sessionRequest({
+      authorization: "Bearer token",
+      "user-agent": IOS_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "ios",
+    }),
   );
   const body = await response.json();
   assertEquals(response.status, 200);
