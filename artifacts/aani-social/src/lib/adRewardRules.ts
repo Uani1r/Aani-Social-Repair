@@ -183,17 +183,19 @@ export function adRewardPlatformHeaders(
 
 
 /**
- * ترتيب تهيئة AdMob والموافقة قبل أي إعلان (وفق وثائق الإضافة المثبَّتة
- * `@capacitor-community/admob@8.5.1`: التهيئة أولاً، ثم معلومات الموافقة، ثم
- * النموذج عند توفره، ثم `canRequestAds`، ثم ATT على iOS وحده).
+ * ترتيب الموافقة والتهيئة قبل أي إعلان — وفق `docs/consent.md` في
+ * `@capacitor-community/admob@8.5.1` (v8.5.1): المعلومات ثم النموذج ثم
+ * `canRequestAds` ثم التهيئة مرة واحدة، ثم ATT على iOS وحده.
  *
- * - التهيئة أولاً: واجهات الموافقة في الإضافة تتطلب SDK مهيأً، وهي نفسها
- *   التهيئة المطلوبة قبل إنشاء Native Feed أو تحميل أي إعلان.
- * - النموذج يُعرض فقط عند `isConsentFormAvailable`، ثم تُعاد قراءة المعلومات.
- * - `canRequestAds !== true` = لا إعلان (fail-closed)، ولا يُطلب ATT بعده.
- * - ATT يُطلب على iOS فقط، وبحالة `notDetermined` وحدها: لا تكرار ولا تجاوز
- *   للخصوصية. فشل ATT لا يمنع الإعلان غير المخصص إذا سمحت UMP.
- * - أي فشل في التهيئة/الموافقة يعيد `canRequestAds: false`.
+ * 1. `requestConsentInfo()` عند بدء دورة الموافقة (قبل أي تهيئة).
+ * 2. `showConsentForm()` فقط عند `isConsentFormAvailable`.
+ * 3. إعادة قراءة معلومات الموافقة بعد النموذج.
+ * 4. `canRequestAds === true` صريحة، وإلا لا تهيئة ولا إعلان (fail-closed).
+ * 5. `initialize()` مرة واحدة بعد الموافقة وقبل تحميل أي إعلان.
+ * 6. ATT على iOS فقط، وبحالة `notDetermined`، وفقط إن لم يُعرض نموذج UMP
+ *    (رسائل IDFA في UMP تتولى المطالبة، فلا مطالبتان). فشل ATT لا يمنح
+ *    موافقة ولا يمنع الإعلان غير المخصص إذا سمحت UMP.
+ * - أي فشل في المعلومات/النموذج/إعادة القراءة/التهيئة = `canRequestAds: false`.
  */
 export interface AdConsentFlowSteps {
   /** منصة Capacitor: `ios` | `android` | `web`. */
@@ -222,14 +224,7 @@ export async function runAdConsentFlow(
     trackingRequested: false,
   };
 
-  // 1) التهيئة: شرط وثائق الإضافة قبل واجهات الموافقة وقبل أي إعلان.
-  try {
-    await steps.initialize();
-  } catch {
-    return stopped;
-  }
-
-  // 2) معلومات الموافقة.
+  // 1) معلومات الموافقة أولاً: قبل التهيئة وقبل أي إعلان.
   let info: AdConsentSnapshot | null | undefined;
   try {
     info = await steps.requestConsentInfo();
@@ -237,7 +232,7 @@ export async function runAdConsentFlow(
     return stopped;
   }
 
-  // 3) نموذج الموافقة عند توفره، ثم قراءة الحالة بعد النموذج.
+  // 2) النموذج عند توفره، ثم 3) إعادة القراءة بعده — كلها قبل التهيئة.
   let consentFormShown = false;
   if (shouldShowConsentForm(info)) {
     try {
@@ -253,14 +248,21 @@ export async function runAdConsentFlow(
     }
   }
 
-  // 4) لا إعلان بلا `canRequestAds === true`، ولا ATT قبلها.
+  // 4) لا تهيئة ولا إعلان بلا `canRequestAds === true`.
   if (!canRequestAdsAfterConsent(info)) {
     return { canRequestAds: false, consentFormShown, trackingRequested: false };
   }
 
-  // 5) ATT على iOS وحده، وبحالة notDetermined وحدها؛ فشله لا يمنع الإعلان.
+  // 5) التهيئة مرة واحدة بعد الموافقة: فشلها يمنع تحميل أي إعلان.
+  try {
+    await steps.initialize();
+  } catch {
+    return { canRequestAds: false, consentFormShown, trackingRequested: false };
+  }
+
+  // 6) ATT على iOS وحده، وبحالة notDetermined، وبلا مطالبة ثانية بعد UMP.
   let trackingRequested = false;
-  if (steps.platform === 'ios') {
+  if (steps.platform === 'ios' && !consentFormShown) {
     let status = '';
     try {
       status = await steps.trackingStatus();
@@ -278,4 +280,23 @@ export async function runAdConsentFlow(
   }
 
   return { canRequestAds: true, consentFormShown, trackingRequested };
+}
+
+/**
+ * تهيئة مشتركة واحدة: أول نداء ينشئ الوعد، والنداءات المتزامنة تنتظره،
+ * وفشل التهيئة يُزيل الوعد فتُعاد المحاولة. فبلا تهيئة متكررة أو متزامنة.
+ */
+export function createSharedInitializer(
+  initialize: () => Promise<void>,
+): () => Promise<void> {
+  let pending: Promise<void> | null = null;
+  return () => {
+    if (!pending) {
+      pending = initialize().catch((error) => {
+        pending = null;
+        throw error;
+      });
+    }
+    return pending;
+  };
 }

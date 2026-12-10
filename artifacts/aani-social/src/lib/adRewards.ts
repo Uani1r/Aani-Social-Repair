@@ -20,6 +20,7 @@ import {
   AD_REWARD_AMOUNT,
   AD_REWARD_SESSION_FUNCTION,
   adRewardPlatformHeaders,
+  createSharedInitializer,
   interpretAdRewardClaim,
   isPrivacyOptionsRequired,
   parseAdRewardSession,
@@ -92,12 +93,15 @@ function readTrackingStatus(value: TrackingAuthorizationStatus | undefined): str
 }
 
 /**
- * التهيئة والموافقة: تُنفَّذ مرة واحدة لكل تشغيل (وعد مشترك)، وبلا أي
- * طلب إعلان قبل انتهائها. الترتيب في `runAdConsentFlow` (نقي ومُختبر):
- * التهيئة → معلومات الموافقة → النموذج عند توفره → `canRequestAds` → ATT
- * على iOS وحده وبحالة notDetermined. تعيد `canRequestAds` من UMP وحدها.
+ * التهيئة والموافقة: يُنفَّذ الترتيب في `runAdConsentFlow` (نقي ومُختبر):
+ * معلومات الموافقة → النموذج عند توفره → `canRequestAds` → التهيئة مرة واحدة
+ * → ATT على iOS وحده وبحالة notDetermined. الوعد مشترك لكل تشغيل، والتهيئة
+ * مشتركة كذلك فلا تهيئة متزامنة أو متكررة.
  */
 let consentFlow: Promise<boolean> | null = null;
+
+/** تهيئة AdMob مرة واحدة مشتركة (وثائق 8.5.1: بعد canRequestAds). */
+const initializeAdMob = createSharedInitializer(() => AdMob.initialize());
 
 export function ensureAdConsent(): Promise<boolean> {
   if (!consentFlow) {
@@ -110,7 +114,7 @@ async function runConsentFlow(): Promise<boolean> {
   if (!isAdMobBridgeAvailable()) return false;
   const result = await runAdConsentFlow({
     platform: Capacitor.getPlatform(),
-    initialize: () => AdMob.initialize(),
+    initialize: initializeAdMob,
     requestConsentInfo: () => AdMob.requestConsentInfo(),
     showConsentForm: () => AdMob.showConsentForm(),
     getConsentInfo: () => AdMob.getConsentInfo(),

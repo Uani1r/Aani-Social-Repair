@@ -1,19 +1,30 @@
 /**
- * اختبار ترتيب تهيئة AdMob والموافقة — نقي بلا SDK وبلا شبكة.
+ * اختبار ترتيب الموافقة وتهيئة AdMob — نقي بلا SDK وبلا شبكة.
+ *
+ * الترتيب المفروض من `docs/consent.md` في `@capacitor-community/admob@8.5.1`:
+ * معلومات الموافقة → النموذج عند توفره → إعادة القراءة → `canRequestAds` →
+ * تهيئة واحدة → ATT على iOS وحده.
  *
  * يثبت:
- *  1. الترتيب: التهيئة → معلومات الموافقة → النموذج عند توفره → canRequestAds
- *     → ATT على iOS وحده وبحالة notDetermined وحدها.
- *  2. لا نموذج عندما لا تعلن UMP توفّره، ولا ATT إذا رفضت الموافقة.
- *  3. فشل التهيئة أو معلومات الموافقة أو النموذج أو قراءتها → لا إعلان.
- *  4. فشل ATT أو رفض التتبع لا يمنع الإعلان غير المخصص.
- *  5. لا ATT على Android، ولا طلب تتبع عندما تكون الحالة غير notDetermined.
+ *  1. `requestConsentInfo` قبل التهيئة دائماً.
+ *  2. النموذج وإعادة القراءة بعده قبل التهيئة.
+ *  3. `canRequestAds === true` شرط للتهيئة والتحميل (fail-closed).
+ *  4. فشل المعلومات أو النموذج أو إعادة القراءة يمنع التهيئة والإعلان.
+ *  5. فشل التهيئة يمنع تحميل الإعلان.
+ *  6. ATT على iOS وحده، وبحالة notDetermined وحدها، وبلا مطالبة ثانية إن
+ *     عُرض نموذج UMP (رسائل IDFA تتولى المطالبة).
+ *  7. فشل ATT لا يمنع الإعلان غير المخصص.
+ *  8. التهيئة المشتركة تُنفَّذ مرة واحدة، وفشلها يسمح بمحاولة تالية.
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { runAdConsentFlow, type AdConsentFlowSteps } from '@/lib/adRewardRules';
+import {
+  createSharedInitializer,
+  runAdConsentFlow,
+  type AdConsentFlowSteps,
+} from '@/lib/adRewardRules';
 
 function baseSteps(
   calls: string[],
@@ -46,15 +57,20 @@ function baseSteps(
   };
 }
 
-test('الترتيب: تهيئة ثم موافقة ثم نموذج ثم canRequestAds ثم ATT', async () => {
+/** موضع الاستدعاء في السجل، أو -1 إن لم يقع. */
+function at(calls: string[], name: string): number {
+  return calls.indexOf(name);
+}
+
+test('الترتيب: معلومات ثم نموذج ثم إعادة قراءة ثم تهيئة ثم ATT', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls));
 
   assert.deepEqual(calls, [
-    'initialize',
     'requestConsentInfo',
     'showConsentForm',
     'getConsentInfo',
+    'initialize',
     'trackingStatus',
     'requestTracking',
   ]);
@@ -65,7 +81,37 @@ test('الترتيب: تهيئة ثم موافقة ثم نموذج ثم canReque
   });
 });
 
-test('بلا نموذج متاح: لا يُعرض النموذج ولا تُعاد قراءة الحالة', async () => {
+test('معلومات الموافقة قبل التهيئة دائماً', async () => {
+  const calls: string[] = [];
+  await runAdConsentFlow(baseSteps(calls));
+
+  assert.ok(at(calls, 'requestConsentInfo') >= 0, 'لم تُطلب معلومات الموافقة');
+  assert.ok(
+    at(calls, 'requestConsentInfo') < at(calls, 'initialize'),
+    'سُبقت التهيئة لمعلومات الموافقة',
+  );
+});
+
+test('النموذج وإعادة القراءة بعده قبل التهيئة', async () => {
+  const calls: string[] = [];
+  await runAdConsentFlow(baseSteps(calls));
+
+  assert.ok(at(calls, 'showConsentForm') >= 0, 'لم يُعرض النموذج المتاح');
+  assert.ok(
+    at(calls, 'showConsentForm') < at(calls, 'initialize'),
+    'سُبقت التهيئة لعرض النموذج',
+  );
+  assert.ok(
+    at(calls, 'showConsentForm') < at(calls, 'getConsentInfo'),
+    'لم تُعد قراءة الموافقة بعد النموذج',
+  );
+  assert.ok(
+    at(calls, 'getConsentInfo') < at(calls, 'initialize'),
+    'سُبقت التهيئة لإعادة قراءة الموافقة',
+  );
+});
+
+test('بلا نموذج متاح: لا نموذج ولا إعادة قراءة، والتهيئة بعد الموافقة', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
     requestConsentInfo: async () => {
@@ -76,11 +122,12 @@ test('بلا نموذج متاح: لا يُعرض النموذج ولا تُعا
 
   assert.equal(calls.includes('showConsentForm'), false, 'عُرض نموذج غير متاح');
   assert.equal(calls.includes('getConsentInfo'), false, 'قُرئت الحالة بلا نموذج');
+  assert.ok(at(calls, 'requestConsentInfo') < at(calls, 'initialize'), 'التهيئة قبل الموافقة');
   assert.equal(result.canRequestAds, true);
   assert.equal(result.consentFormShown, false);
 });
 
-test('رفض الموافقة: لا إعلان ولا ATT (fail-closed)', async () => {
+test('canRequestAds=false: لا تهيئة ولا ATT ولا إعلان (fail-closed)', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
     getConsentInfo: async () => {
@@ -91,11 +138,54 @@ test('رفض الموافقة: لا إعلان ولا ATT (fail-closed)', async 
 
   assert.equal(result.canRequestAds, false);
   assert.equal(result.consentFormShown, true);
+  assert.equal(calls.includes('initialize'), false, 'تهيئة بلا موافقة');
   assert.equal(calls.includes('trackingStatus'), false, 'قُرئت ATT بعد رفض الموافقة');
   assert.equal(calls.includes('requestTracking'), false, 'طُلب ATT بعد رفض الموافقة');
 });
 
-test('فشل التهيئة: لا معلومات موافقة ولا إعلان', async () => {
+test('فشل معلومات الموافقة: لا تهيئة ولا إعلان', async () => {
+  const calls: string[] = [];
+  const result = await runAdConsentFlow(baseSteps(calls, {
+    requestConsentInfo: async () => {
+      calls.push('requestConsentInfo');
+      throw new Error('consent');
+    },
+  }));
+
+  assert.equal(result.canRequestAds, false);
+  assert.equal(result.consentFormShown, false);
+  assert.deepEqual(calls, ['requestConsentInfo']);
+});
+
+test('فشل نموذج الموافقة: لا تهيئة ولا إعلان', async () => {
+  const calls: string[] = [];
+  const result = await runAdConsentFlow(baseSteps(calls, {
+    showConsentForm: async () => {
+      calls.push('showConsentForm');
+      throw new Error('form');
+    },
+  }));
+
+  assert.equal(result.canRequestAds, false);
+  assert.equal(result.consentFormShown, false);
+  assert.equal(calls.includes('initialize'), false, 'تهيئة بعد فشل النموذج');
+  assert.equal(calls.includes('trackingStatus'), false);
+});
+
+test('فشل إعادة قراءة الموافقة بعد النموذج: لا تهيئة ولا إعلان', async () => {
+  const calls: string[] = [];
+  const result = await runAdConsentFlow(baseSteps(calls, {
+    getConsentInfo: async () => {
+      calls.push('getConsentInfo');
+      throw new Error('reread');
+    },
+  }));
+
+  assert.equal(result.canRequestAds, false);
+  assert.deepEqual(calls, ['requestConsentInfo', 'showConsentForm', 'getConsentInfo']);
+});
+
+test('فشل التهيئة: لا تحميل إعلان', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
     initialize: async () => {
@@ -105,39 +195,13 @@ test('فشل التهيئة: لا معلومات موافقة ولا إعلان'
   }));
 
   assert.equal(result.canRequestAds, false);
-  assert.deepEqual(calls, ['initialize']);
-});
-
-test('فشل معلومات الموافقة أو النموذج أو قراءتها: لا إعلان', async () => {
-  const infoCalls: string[] = [];
-  const info = await runAdConsentFlow(baseSteps(infoCalls, {
-    requestConsentInfo: async () => {
-      infoCalls.push('requestConsentInfo');
-      throw new Error('consent');
-    },
-  }));
-  assert.equal(info.canRequestAds, false);
-  assert.deepEqual(infoCalls, ['initialize', 'requestConsentInfo']);
-
-  const formCalls: string[] = [];
-  const form = await runAdConsentFlow(baseSteps(formCalls, {
-    showConsentForm: async () => {
-      formCalls.push('showConsentForm');
-      throw new Error('form');
-    },
-  }));
-  assert.equal(form.canRequestAds, false);
-  assert.equal(form.consentFormShown, false);
-  assert.equal(formCalls.includes('trackingStatus'), false);
-
-  const rereadCalls: string[] = [];
-  const reread = await runAdConsentFlow(baseSteps(rereadCalls, {
-    getConsentInfo: async () => {
-      rereadCalls.push('getConsentInfo');
-      throw new Error('reread');
-    },
-  }));
-  assert.equal(reread.canRequestAds, false);
+  assert.equal(calls.includes('trackingStatus'), false, 'ATT بعد فشل التهيئة');
+  assert.deepEqual(calls, [
+    'requestConsentInfo',
+    'showConsentForm',
+    'getConsentInfo',
+    'initialize',
+  ]);
 });
 
 test('Android: لا ATT إطلاقاً', async () => {
@@ -150,9 +214,24 @@ test('Android: لا ATT إطلاقاً', async () => {
   assert.equal(calls.includes('requestTracking'), false);
 });
 
+test('iOS بعد عرض نموذج UMP: لا مطالبة ATT ثانية', async () => {
+  const calls: string[] = [];
+  const result = await runAdConsentFlow(baseSteps(calls));
+
+  // نموذج UMP عُرض (رسائل IDFA تتولى المطالبة) فلا مطالبة ثانية.
+  assert.equal(result.consentFormShown, true);
+  assert.equal(result.trackingRequested, false);
+  assert.equal(calls.includes('trackingStatus'), false, 'قُرئت ATT بعد نموذج UMP');
+  assert.equal(calls.includes('requestTracking'), false, 'طُلب ATT بعد نموذج UMP');
+});
+
 test('ATT على iOS: لا طلب عندما تكون الحالة غير notDetermined', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
+    requestConsentInfo: async () => {
+      calls.push('requestConsentInfo');
+      return { canRequestAds: true, isConsentFormAvailable: false };
+    },
     trackingStatus: async () => {
       calls.push('trackingStatus');
       return 'denied';
@@ -167,6 +246,10 @@ test('ATT على iOS: لا طلب عندما تكون الحالة غير notDet
 test('فشل ATT لا يمنع الإعلان غير المخصص', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
+    requestConsentInfo: async () => {
+      calls.push('requestConsentInfo');
+      return { canRequestAds: true, isConsentFormAvailable: false };
+    },
     requestTracking: async () => {
       calls.push('requestTracking');
       throw new Error('att');
@@ -177,44 +260,25 @@ test('فشل ATT لا يمنع الإعلان غير المخصص', async () => 
   assert.equal(result.trackingRequested, false);
 });
 
-test('التهيئة قبل كل استدعاء موافقة', async () => {
-  const calls: string[] = [];
-  let initialized = false;
-  const mark = (name: string) => `${name}:${initialized ? 'after-init' : 'before-init'}`;
-
-  const result = await runAdConsentFlow({
-    platform: 'ios',
-    async initialize() {
-      initialized = true;
-      calls.push('initialize');
-    },
-    async requestConsentInfo() {
-      calls.push(mark('requestConsentInfo'));
-      return { canRequestAds: false, isConsentFormAvailable: true };
-    },
-    async showConsentForm() {
-      calls.push(mark('showConsentForm'));
-    },
-    async getConsentInfo() {
-      calls.push(mark('getConsentInfo'));
-      return { canRequestAds: true, isConsentFormAvailable: true };
-    },
-    async trackingStatus() {
-      calls.push(mark('trackingStatus'));
-      return 'notDetermined';
-    },
-    async requestTracking() {
-      calls.push(mark('requestTracking'));
-    },
+test('التهيئة المشتركة: نداء واحد والنداءات المتزامنة تنتظره', async () => {
+  let runs = 0;
+  const initialize = createSharedInitializer(async () => {
+    runs += 1;
   });
 
-  assert.equal(result.canRequestAds, true);
-  assert.deepEqual(calls, [
-    'initialize',
-    'requestConsentInfo:after-init',
-    'showConsentForm:after-init',
-    'getConsentInfo:after-init',
-    'trackingStatus:after-init',
-    'requestTracking:after-init',
-  ]);
+  await Promise.all([initialize(), initialize()]);
+  await initialize();
+  assert.equal(runs, 1, 'تهيئة متكررة أو متزامنة');
+});
+
+test('التهيئة المشتركة: فشلها يسمح بمحاولة تالية', async () => {
+  let runs = 0;
+  const initialize = createSharedInitializer(async () => {
+    runs += 1;
+    if (runs === 1) throw new Error('init');
+  });
+
+  await assert.rejects(() => initialize(), 'فشل التهيئة لم يُبلَّغ');
+  await initialize();
+  assert.equal(runs, 2, 'لم تُعد المحاولة بعد الفشل');
 });
