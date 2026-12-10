@@ -42,34 +42,47 @@ interface Harness {
   showCalls: () => number;
 }
 
+/**
+ * حزمة اختبار: التسجيل في الغلاف لا في التنفيذ الافتراضي، فالبديل الذي
+ * يعيد نتيجة ثابتة (جلسة null، إغلاق، مطالبة معلّقة) يبقى مُسجَّلاً أيضاً.
+ */
 function createHarness(overrides: Partial<WebRewardDeps> = {}): Harness {
   const calls: string[] = [];
   let claimReads = 0;
   let showCalls = 0;
 
-  const deps: WebRewardDeps = {
+  const base: WebRewardDeps = {
     enabled: true,
     available: true,
+    createSession: async () => session,
+    showRewarded: async () => ({ status: 'granted' }),
+    readClaim: async () => ({ kind: 'success', reward: 5 }),
+    wait: async () => undefined,
+    attempts: 3,
+    intervalMs: 10,
+  };
+  const merged: WebRewardDeps = { ...base, ...overrides };
+
+  const deps: WebRewardDeps = {
+    ...merged,
     async createSession() {
       calls.push('session');
-      return session;
+      return merged.createSession();
     },
     async showRewarded(input) {
       showCalls += 1;
       calls.push(`show:${input.customData}:${input.onReady() ? 'ready' : 'hold'}`);
-      return { status: 'granted' };
+      return merged.showRewarded(input);
     },
     async readClaim(sessionId) {
       claimReads += 1;
       calls.push(`claim:${sessionId}`);
-      return { kind: 'success', reward: 5 };
+      return merged.readClaim(sessionId);
     },
     async wait(ms) {
       calls.push(`wait:${ms}`);
+      return merged.wait(ms);
     },
-    attempts: 3,
-    intervalMs: 10,
-    ...overrides,
   };
 
   return {
