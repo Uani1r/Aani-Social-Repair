@@ -131,7 +131,13 @@ export function adsDiagnostics(input: {
   const placements = AD_PLACEMENT_ORDER.map((placement): AdPlacementDiagnostic => {
     const provider = input.platform === 'web' ? 'gam' : 'admob';
     const format = adPlacementFormatLabel(placement);
-    const base = { placement, platform: input.platform, provider, format };
+    // نوع صريح: الكائن الحرفي العادي يوسّع `provider` إلى string بلا هذا النوع.
+    const base: Omit<AdPlacementDiagnostic, 'state'> = {
+      placement,
+      platform: input.platform,
+      provider,
+      format,
+    };
     // إعدادات الخادم لم تُقرأ: لا حكم على أي موضع.
     if (!settings) return { ...base, state: 'settings_missing' };
     if (!globalEnabled || !settings.placementEnabled(placement)) {
