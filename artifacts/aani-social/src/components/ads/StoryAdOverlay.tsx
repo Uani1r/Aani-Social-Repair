@@ -71,7 +71,7 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
 
   return (
     <div
-      className="fixed inset-0 z-[130] flex flex-col bg-black text-white"
+      className="fixed inset-0 z-[130] flex flex-col bg-black pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-white"
       role="dialog"
       aria-modal="true"
       aria-label="إعلان القصص"

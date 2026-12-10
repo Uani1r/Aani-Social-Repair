@@ -17,6 +17,7 @@
 import { Capacitor } from '@capacitor/core';
 
 import { ensureAdConsent } from '@/lib/adRewards';
+import { nativePlacementSupported } from './formats';
 import type { AdPlacement, AdProvider, AdResult } from './types';
 
 /** نتيجة إلغاء الطلب قبل بدء العرض: لا إعلان، ولا تثبيت ظهور، ويُحرَّر الحجز. */
@@ -44,15 +45,15 @@ export function readNativeUnit(placement: AdPlacement): string {
 }
 
 /**
- * الإعلانات العادية المربوطة في هذه النسخة: القصص فقط (Interstitial ملء الشاشة).
- * الصفحة الرئيسية وReels تحتاجان إعلاناً داخل التدفق عبر واجهة العرض الأصلية
- * للإضافة، وهي غير مربوطة حتى الآن — فلا تُدّعى.
+ * الإعلانات المدعومة في SDK الأصلي المثبَّت:
+ * القصص فقط (Interstitial ملء الشاشة). Feed وReels يحتاجان «Native Advanced»
+ * وهو غير موجود في @capacitor-community/admob: يتطلب واجهة عرض أصلية
+ * (Android NativeAdView / iOS GADNativeAdView) ووحدات Native Ad.
+ * لذلك يعيدان `unsupported` صراحةً، ولا يُدّعى إعلان أصلي داخل التدفق.
  */
-const NATIVE_BOUND_PLACEMENTS: ReadonlySet<AdPlacement> = new Set<AdPlacement>(['stories']);
-
 export function isNativeAdBound(placement: AdPlacement): boolean {
   if (!Capacitor.isNativePlatform()) return false;
-  if (!NATIVE_BOUND_PLACEMENTS.has(placement)) return false;
+  if (!nativePlacementSupported(placement)) return false;
   return Boolean(readNativeUnit(placement));
 }
 
@@ -62,7 +63,8 @@ export function createNativeAdProvider(): AdProvider {
     hasUnitFor: (placement) => isNativeAdBound(placement),
     async show(placement, _container, signal): Promise<AdResult> {
       if (!Capacitor.isNativePlatform()) return { kind: 'none', reason: 'unsupported' };
-      if (!NATIVE_BOUND_PLACEMENTS.has(placement)) {
+      if (!nativePlacementSupported(placement)) {
+        // Feed/Reels: صيغة Native Advanced غير مدعومة في SDK المثبَّت.
         return { kind: 'none', reason: 'unsupported' };
       }
       const adId = readNativeUnit(placement);

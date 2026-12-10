@@ -120,8 +120,10 @@ jobs:
       # إعلانات الويب (Google Ad Manager): نتيجة كل طلب من حدث وحدتها هي فقط،
       # ولا تداخل بين وحدتين، ويُزال المستمع ويُدمَّر slot بعد كل انتهاء أو مهلة.
       # وإعدادات الإدراج والسقف اليومي تُختبر نقية بلا شبكة ولا قاعدة.
+      # وأحجام الموضع: القصص عمودية 9:16 (لا بانر أفقي يُمدَّد)، والتدفق fluid،
+      # ومصفوفة الصيغ توضّح ما يدعمه SDK المثبَّت فعلاً وما لا يدعمه.
       - name: Unit tests @workspace/aani-social (web ads slots and limits)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/ads/rules.test.ts ./src/lib/ads/providerWeb.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/ads/formats.test.ts ./src/lib/ads/rules.test.ts ./src/lib/ads/providerWeb.test.ts
 
       # مراجعة الرسائل بنطاق البلاغ: الخدمات ترسل البلاغ والسبب وحدهما، وتقبل
       # سياقاً محدوداً فقط، ولا تخزين محلي ولا مسار طعن لفتح الرسائل.

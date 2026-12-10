@@ -56,6 +56,12 @@ export type AdResult =
 export type AdProviderName = 'gam' | 'admob';
 
 /**
+ * صيغة الإعلان المطلوبة للموضع: التدفق والريلز يحتاجان Native، والقصص
+ * Interstitial ملء الشاشة (أو صيغة عمودية رسمية للويب).
+ */
+export type AdFormat = 'banner' | 'native' | 'interstitial' | 'rewarded';
+
+/**
  * واجهة مزوّد الإعلانات الموحدة: تنفيذ الويب وAdMob الأصلي منفصلان تماماً،
  * ولا يُحمَّل أي منهما على المنصة الأخرى.
  */

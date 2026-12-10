@@ -36,6 +36,19 @@ export {
   storyAdDue,
 } from './rules';
 export {
+  PLACEMENT_FORMATS,
+  VERTICAL_STORY_ASPECT,
+  WEB_SLOT_SIZES,
+  isVerticalSlotSize,
+  isWebFormatSupported,
+  nativeFormatFor,
+  nativePlacementSupported,
+  slotAspect,
+  slotSizesMatchPlacement,
+  webSlotSizes,
+} from './formats';
+export type { SlotAspect, WebSlotSize } from './formats';
+export {
   cancelAdImpression,
   confirmAdImpression,
   fetchAdsSettings,

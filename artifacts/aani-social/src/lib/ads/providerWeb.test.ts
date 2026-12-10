@@ -13,12 +13,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { awaitGptLoad, gptLoadOnce, requestSlotRender, type Googletag } from './providerWeb';
+import { isVerticalSlotSize, webSlotSizes, type WebSlotSize } from './formats';
 import type { AdResult } from './types';
 
 type FakeSlot = {
   id: string;
   path: string;
   elementId: string;
+  sizes: WebSlotSize[];
   addService: (service: unknown) => FakeSlot;
 };
 
@@ -54,12 +56,13 @@ function createFakeGpt() {
     destroySlots(targets: FakeSlot[]) {
       for (const slot of targets) destroyedSlots.push(slot.id);
     },
-    defineSlot(path: string, _size: unknown, elementId: string): FakeSlot {
+    defineSlot(path: string, size: unknown, elementId: string): FakeSlot {
       seq += 1;
       const slot: FakeSlot = {
         id: `${elementId}#${seq}`,
         path,
         elementId,
+        sizes: Array.isArray(size) ? (size as WebSlotSize[]) : [],
         addService: () => slot,
       };
       slots.push(slot);
@@ -431,4 +434,39 @@ test('طلبان متزامنان: إلغاء أحدهما لا يؤثر في ا
   // الطلب الآخر ما زال ينتظر التحميل المشترك نفسه وينجح.
   pending.settle(true);
   assert.equal(await secondWaiting, 'loaded');
+});
+
+
+
+// ——— أحجام الموضع: القصص عمودية 9:16 والتدفق fluid ———
+
+test('حجم الوحدة يأتي من إعداد الموضع: القصص عمودية والتدفق بلا نسبة', async () => {
+  const fake = createFakeGpt();
+  const stories = requestSlotRender({
+    gpt: fake.gpt,
+    path: '/net/stories',
+    elementId: 'el-stories',
+    sizes: webSlotSizes('stories'),
+  });
+  const feed = requestSlotRender({
+    gpt: fake.gpt,
+    path: '/net/feed',
+    elementId: 'el-feed',
+    sizes: webSlotSizes('home_feed'),
+  });
+
+  const storiesSlot = fake.slotFor('el-stories');
+  assert.deepEqual(storiesSlot.sizes, [[360, 640], [320, 480]]);
+  // لا بانر أفقي يُمدَّد أو يُقصّ ليبدو عمودياً.
+  for (const size of storiesSlot.sizes) {
+    assert.equal(isVerticalSlotSize(size), true, `مقاس غير عمودي في القصص: ${String(size)}`);
+    assert.notDeepEqual(size, [320, 100], 'بانر أفقي مُرِّر لإعلان القصص');
+  }
+  assert.deepEqual(fake.slotFor('el-feed').sizes, ['fluid'], 'التدفق لا نسبة مفروضة له');
+
+  // إغلاق الطلبين بحدثيهما: لا مؤقت معلّق.
+  fake.emit({ isEmpty: true, slot: storiesSlot });
+  fake.emit({ isEmpty: true, slot: fake.slotFor('el-feed') });
+  assert.equal((await stories).kind, 'none');
+  assert.equal((await feed).kind, 'none');
 });

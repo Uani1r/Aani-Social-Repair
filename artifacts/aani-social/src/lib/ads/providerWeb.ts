@@ -10,6 +10,7 @@
  */
 
 import type { AdPlacement, AdProvider, AdResult } from './types';
+import { webSlotSizes, type WebSlotSize } from './formats';
 
 const GPT_SCRIPT_SRC = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js';
 const GPT_SCRIPT_ID = 'aani-gam-gpt';
@@ -244,6 +245,8 @@ export interface SlotRenderRequest {
   gpt: Googletag;
   path: string;
   elementId: string;
+  /** أحجام الوحدة: القصص عمودية من `webSlotSizes`، والتدفق 'fluid'. */
+  sizes?: WebSlotSize[];
   timeoutMs?: number;
   schedule?: (callback: () => void, ms: number) => number;
   cancelSchedule?: (id: number) => void;
@@ -263,6 +266,8 @@ export interface SlotRenderRequest {
  */
 export function requestSlotRender(request: SlotRenderRequest): Promise<AdResult> {
   const { gpt: api, path, elementId, signal } = request;
+  // أحجام الموضع من مصدرها الواحد: القصص عمودية، والتدفق fluid (بلا تمديد).
+  const sizes: WebSlotSize[] = request.sizes ?? ['fluid'];
   const timeoutMs = request.timeoutMs ?? RENDER_TIMEOUT_MS;
   const schedule = request.schedule
     ?? ((callback: () => void, ms: number) => globalThis.setTimeout(callback, ms) as unknown as number);
@@ -324,7 +329,7 @@ export function requestSlotRender(request: SlotRenderRequest): Promise<AdResult>
 
     api.cmd.push(() => {
       if (settled) return;
-      const slot = api.defineSlot(path, [[320, 100], 'fluid'], elementId);
+      const slot = api.defineSlot(path, sizes, elementId);
       if (!slot) {
         finish({ kind: 'none', reason: 'no_provider' });
         return;
@@ -352,6 +357,8 @@ function displaySlot(
     gpt: api,
     path,
     elementId: containerIdFor(container, placement),
+    // أحجام الموضع نفسه: القصص عمودية 9:16، والتدفق والريلز fluid.
+    sizes: webSlotSizes(placement),
     signal,
   });
 }
