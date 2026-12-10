@@ -779,6 +779,13 @@ jobs:
       - name: Build the shared test harness
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/gifts_test_harness.sql
 
+      # مخطط Qi قبل ترحيل المصادر: ترحيل `20280107` يستبدل دالتي التأكيد
+      # والاسترداد المرتبطتين بجدول `aani_qi_purchase_orders`، فبلا جدول Qi
+      # يتوقف الترحيل بـ`relation "public.aani_qi_purchase_orders" does not exist`.
+      # ويُطبَّق قبل ترحيل الهدايا كما في وظيفة مصادر الأرصدة القائمة.
+      - name: Apply the Qi purchases migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280103000000_aani_qi_purchases.sql
+
       - name: Apply the wallets migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261124181406_aani_gifts_popularity_final.sql
 

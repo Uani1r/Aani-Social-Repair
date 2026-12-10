@@ -30,6 +30,9 @@ function deps(env: Record<string, string | undefined> = {}) {
     AD_REWARD_SERVER_ENABLED: "true",
     AD_REWARD_SESSION_SECRET: SESSION_SECRET,
     AD_REWARD_ITEM: "coins",
+    // وحدة الزمن معتمدة `ms` وحدها؛ غيابها يجعل الإعدادات غير صالحة (fail-closed)
+    // فلا جلسة إطلاقاً، وهو سبب فشل هذا الاختبار قبل إضافتها.
+    AD_REWARD_TIMESTAMP_UNIT: "ms",
     AD_REWARD_AD_UNIT_ID_WEB: AD_REWARD_TEST_AD_UNIT_WEB,
     AD_REWARD_AD_UNIT_ID_ANDROID: AD_REWARD_TEST_AD_UNIT_WEB,
     AD_REWARD_AD_UNIT_ID_IOS: AD_REWARD_TEST_AD_UNIT_WEB,

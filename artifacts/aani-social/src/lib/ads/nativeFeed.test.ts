@@ -1110,8 +1110,10 @@ test('سباق التأكيد: رفض التأكيد يحرّر الحجز مر�
 test('سباق التأكيد: فشل التأكيد يحرّر مرة واحدة ولا يُعلن ظهوراً', async () => {
   const fakes = createDeferredTracker('reject');
   await fakes.tracker.start();
+  // التأكيد يبدأ أولاً، ثم يأتي الإلغاء أثناءه، فلا تحرير قبل نتيجته.
+  const pending = fakes.tracker.impression();
   fakes.tracker.cancel();
-  await fakes.tracker.impression();
+  await pending;
   assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1', 'cancel:imp-1'], 'فشل التأكيد لم يحرر');
   assert.equal(fakes.tracker.confirmed(), false, 'فشل التأكيد أُعلن ظهوراً');
   await fakes.tracker.cancel();
