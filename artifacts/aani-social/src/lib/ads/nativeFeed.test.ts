@@ -16,6 +16,9 @@
  *  9. متتبع الحجز: لا تأكيد بلا حدث، ولا تأكيد بعد التحرير أو انتهاء الصلاحية.
  * 10. فشل `handle.pause()` لا يُعدّ إيقافاً: لا إرفاق ولا استئناف حتى تنجح
  *     محاولة تالية، ويُسجَّل الخطأ ولا يُبتلع.
+ * 11. سباق الإغلاق أثناء الإخفاء: إغلاق آخر نافذة و`handle.pause()` جارٍ لا
+ *     يستدعي `handle.resume()` قبل اكتماله، ويُعاد فحص النوافذ بعده، فلا
+ *     استئناف مبكر ولا مكرر — بنجاح الإخفاء أو بفشله أو بنافذة ثانية.
  */
 
 import assert from 'node:assert/strict';
@@ -46,7 +49,7 @@ function createFakeApi(options: {
   let destroyCalls = 0;
   let pauseBlocked = false;
   let pauseFails = false;
-  let releasePause: (() => void) | null = null;
+  let releasePause: ((failed: boolean) => void) | null = null;
 
   const handle: NativeFeedSessionHandle = {
     attach(slotKey, element) {
@@ -78,12 +81,15 @@ function createFakeApi(options: {
         calls.push('pause:end');
         return;
       }
-      await new Promise<void>((resolve) => {
-        releasePause = () => {
-          calls.push('pause:end');
-          resolve();
-        };
+      const failed = await new Promise<boolean>((resolve) => {
+        releasePause = resolve;
       });
+      // حسم الإخفاء الجاري: نجاح (pause:end) أو رفض (pause:fail).
+      if (failed) {
+        calls.push('pause:fail');
+        throw new Error('pause failed');
+      }
+      calls.push('pause:end');
     },
     resume() {
       calls.push('resume');
@@ -124,11 +130,11 @@ function createFakeApi(options: {
     setPauseFails(next: boolean) {
       pauseFails = next;
     },
-    finishPause() {
+    finishPause(failed = false) {
       pauseBlocked = false;
       const finish = releasePause;
       releasePause = null;
-      finish?.();
+      finish?.(failed);
     },
   };
 }
@@ -155,6 +161,19 @@ function createOverlay(initial = false) {
 }
 
 const element = { id: 'native-slot' };
+
+/** يدع الميكروتاسكات (وعد مؤجل، finally، then) تكتمل قبل الفحص. */
+function tick(): Promise<void> {
+  return new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * سجل زمني مقتصر على الأحداث المهمة: يثبت الترتيب لا العدد وحده
+ * (`pause:start` ← `pause:end`/`pause:fail` ← `resume` ← `attach`).
+ */
+function trace(calls: string[], names: string[]): string[] {
+  return calls.filter((call) => names.includes(call));
+}
 
 /** مدير واحد لتدفق اختباري، مع تنظيف مضمون بعد الاختبار. */
 async function withManager(
@@ -682,6 +701,147 @@ test('إنشاء ونافذة مفتوحة وفشل الإيقاف: لا مدي�
   } finally {
     console.warn = originalWarn;
   }
+});
+
+test('سباق الإغلاق أثناء الإخفاء: لا resume قبل اكتمال pause ثم مرة واحدة', async () => {
+  const overlay = createOverlay(false);
+  await withManager(
+    'aani-test-close-during-pause',
+    async ({ manager, fake }) => {
+      assert.equal(await manager.attach('slot-a', element), true);
+
+      // نافذة مفتوحة وإخفاء معلّق: وعد `handle.pause()` لم يُحسم بعد.
+      fake.blockPause();
+      overlay.set(true);
+      await tick();
+      assert.deepEqual(
+        trace(fake.calls, ['pause:start', 'pause:end', 'resume']),
+        ['pause:start'],
+        'لم يبدأ الإخفاء عند فتح النافذة',
+      );
+
+      // إغلاق آخر نافذة قبل اكتمال الإخفاء: لا استئناف قبل الحسم.
+      overlay.set(false);
+      assert.equal(manager.resume(), false, 'استُدعي resume أثناء pause جارٍ');
+      assert.equal(fake.calls.includes('resume'), false, 'resume قبل اكتمال pause');
+
+      // اكتمال الإخفاء بنجاح: يُفصل الاستئناف المؤجل مرة واحدة بعده.
+      fake.finishPause();
+      await tick();
+      assert.deepEqual(
+        trace(fake.calls, ['pause:start', 'pause:end', 'resume']),
+        ['pause:start', 'pause:end', 'resume'],
+        'ترتيب pause ثم resume غير محفوظ',
+      );
+      assert.equal(fake.calls.filter((call) => call === 'resume').length, 1, 'استئناف مكرر');
+      assert.equal(manager.blocked(), false, 'حالة حجب بلا فشل إخفاء');
+      // لا إرفاق غير آمن أثناء السباق: البطاقة المرفقة بقيت واحدة.
+      assert.equal(manager.attached(), 1, 'إرفاق غير آمن أثناء السباق');
+      assert.equal(fake.calls.includes('attach:slot-b:element'), false);
+    },
+    { overlay: overlay.overlay },
+  );
+});
+
+test('سباق الإغلاق مع فشل الإخفاء: لا استئناف ويبقى الحجب حتى محاولة ناجحة', async () => {
+  const overlay = createOverlay(false);
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map((arg) => String(arg)).join(' '));
+  };
+  try {
+    await withManager(
+      'aani-test-close-pause-fails',
+      async ({ manager, fake }) => {
+        assert.equal(await manager.attach('slot-a', element), true);
+
+        fake.blockPause();
+        overlay.set(true);
+        await tick();
+
+        // إغلاق النافذة أثناء الإخفاء: لا resume قبل الحسم.
+        overlay.set(false);
+        assert.equal(fake.calls.includes('resume'), false, 'resume قبل اكتمال pause');
+
+        // الإخفاء الجاري يرفض: لا استئناف والحالة تبقى محجوبة.
+        fake.setPauseFails(true);
+        fake.finishPause(true);
+        await tick();
+        assert.equal(fake.calls.includes('resume'), false, 'استئناف بعد فشل الإخفاء');
+        assert.equal(manager.blocked(), true, 'فشل الإخفاء لم يحجب الاستئناف');
+        assert.equal(
+          warnings.some((line) => line.includes('native feed pause failed')),
+          true,
+          'فشل الإخفاء ابتُلع صامتاً',
+        );
+
+        // محجوب: لا إرفاق جديد ولا استئناف قبل معالجة الفشل.
+        assert.equal(await manager.attach('slot-b', element), false);
+        assert.equal(fake.calls.includes('attach:slot-b:element'), false, 'إرفاق بعد فشل الإخفاء');
+        assert.equal(manager.attached(), 1, 'بطاقة أُضيفت بعد فشل الإخفاء');
+        assert.equal(fake.calls.includes('resume'), false, 'استئناف قبل معالجة الفشل');
+
+        // محاولة إخفاء لاحقة ناجحة: التعافي وفق حالة النوافذ (كلها مغلقة).
+        fake.setPauseFails(false);
+        assert.equal(await manager.pause(), true, 'المحاولة التالية لم تنجح');
+        assert.equal(manager.blocked(), false, 'الحجب بقي بعد نجاح الإخفاء');
+        assert.equal(
+          fake.calls.filter((call) => call === 'resume').length,
+          1,
+          'لم يقع استئناف واحد بعد التعافي',
+        );
+        assert.ok(
+          fake.calls.lastIndexOf('pause:end') < fake.calls.indexOf('resume'),
+          'استئناف مبكر قبل اكتمال الإخفاء',
+        );
+      },
+      { overlay: overlay.overlay },
+    );
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test('نافذة ثانية أثناء انتظار الإخفاء: لا استئناف حتى إغلاقها ثم مرة واحدة', async () => {
+  const overlay = createOverlay(false);
+  await withManager(
+    'aani-test-nested-during-pause',
+    async ({ manager, fake }) => {
+      assert.equal(await manager.attach('slot-a', element), true);
+
+      fake.blockPause();
+      overlay.set(true);
+      await tick();
+      assert.equal(fake.calls.filter((call) => call === 'pause:start').length, 1);
+
+      // إغلاق الأولى وفتح ثانية قبل اكتمال pause: لا استئناف ولا إخفاء مكرر.
+      overlay.set(false);
+      overlay.set(true);
+      assert.equal(fake.calls.includes('resume'), false, 'استئناف قبل اكتمال pause');
+
+      fake.finishPause();
+      await tick();
+      assert.equal(fake.calls.includes('resume'), false, 'استئناف ونافذة ثانية مفتوحة');
+      assert.deepEqual(
+        trace(fake.calls, ['pause:start', 'pause:end', 'resume']),
+        ['pause:start', 'pause:end'],
+        'ترتيب إخفاء/استئناف غير صحيح مع نافذة ثانية',
+      );
+
+      // إغلاق النافذة الثانية: استئناف واحد فقط وبلا إخفاء إضافي.
+      overlay.set(false);
+      assert.deepEqual(
+        trace(fake.calls, ['pause:start', 'pause:end', 'resume']),
+        ['pause:start', 'pause:end', 'resume'],
+        'لم يقع الاستئناف مرة واحدة بعد إغلاق النافذة الثانية',
+      );
+      assert.equal(fake.calls.filter((call) => call === 'pause:start').length, 1, 'إخفاء مكرر');
+      assert.equal(manager.blocked(), false);
+      assert.equal(manager.attached(), 1);
+    },
+    { overlay: overlay.overlay },
+  );
 });
 
 test('التدمير: إزالة المستمعين مرة واحدة، والأحداث المتأخرة لا تُبلَّغ', async () => {

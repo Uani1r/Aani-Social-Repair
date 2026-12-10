@@ -211,7 +211,11 @@ export interface NativeFeedManager {
    * فلا يُعدّ الإيقاف ناجحاً ويُمنع الإرفاق والاستئناف حتى تنجح محاولة تالية.
    */
   pause(): Promise<boolean>;
-  /** يستأنف إن كان موقوفاً ونجح إيقافه؛ يعيد false إذا رُفض الاستئناف. */
+  /**
+   * يستأنف إن كان موقوفاً ونجح إيقافه، ولا يستأنف قبل اكتمال إخفاء جارٍ أو
+   * بعد فشله أو مع نافذة مفتوحة. يعيد true فقط إذا وقع الاستئناف الآن؛
+   * وإلا false (الطلب مؤجَّل حتى ينتهي الإخفاء الجاري).
+   */
   resume(): boolean;
   /** هل فشل الإيقاف فمنع الاستئناف (حالة آمنة: لا إعلان فوق نافذة)؟ */
   blocked(): boolean;
@@ -271,6 +275,9 @@ export interface NativeFeedOverlayState {
  * - حدث أي شريحة لا يمسّ شريحة أخرى: يُتحقق من feedId وslotKey معاً.
  * - pause/resume يُمرَّران للإضافة مرة واحدة لكل تحوّل، وفتح نافذة/قائمة
  *   يوقف العرض قبل الإرفاق ويبقى موقوفاً حتى إغلاق آخر نافذة.
+ * - سباق الإغلاق أثناء الإخفاء: إغلاق آخر نافذة و`handle.pause()` جارٍ لا
+ *   يستدعي `handle.resume()` قبل اكتماله؛ يُؤجَّل الطلب ثم تُقرأ حالة النوافذ
+ *   من جديد، فلا استئناف مبكر ولا استئناف مكرر.
  */
 export function createNativeFeedManager(input: {
   feedId: string;
@@ -292,6 +299,13 @@ export function createNativeFeedManager(input: {
   let pauseFailed = false;
   /** تمّ الإخفاء فعلاً في هذه النوبة: لا استدعاء pause مكرر بلا تحوّل. */
   let pauseDone = false;
+  /** آخر حالة معروفة للنوافذ المغطية: مصدر الحقيقة بعد انتهاء الإخفاء. */
+  let overlayOpen = false;
+  /**
+   * طُلب استئناف أثناء إخفاء جارٍ: لا يُستدعى `handle.resume()` قبل اكتماله،
+   * ويُعاد فحص حالة النوافذ عند اكتماله (فتُلغى الحاجة إن بقيت نافذة مفتوحة).
+   */
+  let resumeDeferred = false;
 
   const dispatch = (
     event: unknown,
@@ -389,8 +403,10 @@ export function createNativeFeedManager(input: {
         }
         return false;
       } finally {
-        // المحاولة انتهت: يُسمح بمحاولة تالية (الفشل يبقى في pauseFailed).
+        // المحاولة انتهت: يُسمح بمحاولة تالية (الفشل يبقى في pauseFailed)،
+        // ويُفصل أي استئناف كان ينتظر اكتمال هذا الإخفاء.
         pauseAttempt = null;
+        settleDeferredResume();
       }
     })();
     return pauseAttempt;
@@ -425,6 +441,44 @@ export function createNativeFeedManager(input: {
     return true;
   };
 
+  /**
+   * يفصل استئنافاً مؤجلاً بعد انتهاء الإخفاء: لا استئناف قبل اكتمال
+   * `handle.pause()`، ولا استئناف إن فُتحت نافذة أخرى أثناء الانتظار، ولا
+   * استئناف بعد فشل الإخفاء (يبقى مؤجلاً حتى تنجح محاولة تالية).
+   */
+  const settleDeferredResume = (): void => {
+    if (destroyed || !resumeDeferred) return;
+    // إخفاء جديد بدأ: يبقى مؤجلاً حتى ينتهي هو أيضاً.
+    if (pauseAttempt) return;
+    if (overlayOpen) {
+      // نافذة مفتوحة الآن: لا استئناف (فلا يظهر إعلان فوقها).
+      resumeDeferred = false;
+      return;
+    }
+    // فشل الإخفاء: تبقى الحالة المحجوبة، ويبقى الطلب مؤجلاً لمحاولة تالية.
+    if (pauseFailed) return;
+    resumeDeferred = false;
+    resumeNow();
+  };
+
+  /**
+   * يطلب استئنافاً آمناً. يعيد true فقط إذا وقع الاستئناف الآن؛ وأثناء إخفاء
+   * جارٍ يُؤجَّل الطلب (false) ويُعاد فحص الحالة عند اكتمال الإخفاء، فلا
+   * يُرتَّب resume قبل pause على الإضافة.
+   */
+  const requestResume = (): boolean => {
+    if (destroyed) return false;
+    if (pauseAttempt) {
+      // إخفاء قيد التنفيذ: ينتظر اكتماله قبل أي resume.
+      resumeDeferred = true;
+      return false;
+    }
+    resumeDeferred = false;
+    // نافذة مفتوحة الآن: لا استئناف.
+    if (overlayOpen) return false;
+    return resumeNow();
+  };
+
   return {
     feedId,
     ready: ensureReady,
@@ -433,9 +487,9 @@ export function createNativeFeedManager(input: {
       if (destroyed || !feedId || !key) return false;
       const ready = await ensureReady();
       if (!ready || destroyed) return false;
-      // نافذة مفتوحة: يُنتظر اكتمال الإيقاف قبل الإرفاق، فلا يظهر فوقها.
-      // فشل الإيقاف يمنع الإرفاق: لا إعلان فوق نافذة مفتوحة.
-      if (paused || pauseFailed) {
+      // نافذة مفتوحة أو إخفاء جارٍ/فاشل: يُنتظر اكتمال الإيقاف قبل الإرفاق،
+      // فلا يظهر إعلان فوق نافذة، ولا يُرفق إعلان بعد فشل الإخفاء.
+      if (overlayOpen || paused || pauseFailed) {
         const pausedOk = await pauseNow();
         if (!pausedOk || destroyed) return false;
       }
@@ -463,17 +517,23 @@ export function createNativeFeedManager(input: {
     },
     resume() {
       if (destroyed) return false;
-      return resumeNow();
+      // إخفاء جارٍ أو نافذة مفتوحة: لا استئناف الآن (يُؤجَّل عند الأول).
+      return requestResume();
     },
     blocked() {
       return pauseFailed;
     },
     markOverlay(open: boolean) {
+      overlayOpen = open;
       if (open) {
+        // نافذة مفتوحة: يُلغى أي استئناف مؤجل ويُطلب الإخفاء فوراً.
+        resumeDeferred = false;
         void pauseNow();
         return;
       }
-      resumeNow();
+      // إغلاق آخر نافذة: لا استئناف قبل اكتمال إخفاء جارٍ (يُؤجَّل ويُعاد
+      // فحص حالة النوافذ عند اكتماله)، فترتيب pause ثم resume مضمون.
+      requestResume();
     },
     async destroy() {
       if (destroyed) return;
@@ -484,6 +544,8 @@ export function createNativeFeedManager(input: {
       // التدمير لا يُلغي حقيقة فشل سابق، لكن لا مقبض بعده فلا معنى للحالة.
       pauseFailed = false;
       pauseDone = false;
+      overlayOpen = false;
+      resumeDeferred = false;
       for (const listener of listeners) await quietly(() => listener.remove());
       listeners.length = 0;
       await quietly(() => handle.destroy());
