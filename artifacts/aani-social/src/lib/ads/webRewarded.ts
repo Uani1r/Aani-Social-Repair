@@ -105,8 +105,28 @@ export async function earnWebReward(deps: WebRewardDeps): Promise<AdRewardOutcom
       ? { kind: 'dismissed' }
       : { kind: 'failed' };
   }
-  // إغلاق بلا منح: لا مكافأة ولا قراءة مطالبة.
-  if (shown.status === 'closed') return { kind: 'dismissed' };
+  // إغلاق دون منح في المتصفح: الإغلاق ليس دليلاً على عدم الاستحقاق.
+  // `rewardedSlotClosed` قد يصل قبل `rewardedSlotGranted` أو قبل تأكيد SSV في
+  // الخادم، فلا يُحكم بـdismissed قبل تحقق محدود من صف المطالبة (بمهلة ومحاولات
+  // محدودة، ويحترم الإلغاء). لا منح محلي في أي حال: النجاح يبقى من الصف.
+  if (shown.status === 'closed') {
+    if (deps.signal?.aborted) return { kind: 'dismissed' };
+    const aborted = () => deps.signal?.aborted === true;
+    const outcome = await waitForConfirmedReward({
+      // إلغاء المسار يوقف الانتظار: لا قراءة شبكة بعد مغادرة الشاشة.
+      read: async () => (aborted() ? { kind: 'pending' } : deps.readClaim(session.sessionId)),
+      wait: async (ms) => {
+        if (aborted()) return;
+        await deps.wait(ms);
+      },
+      attempts: deps.attempts ?? 14,
+      intervalMs: deps.intervalMs ?? 1500,
+    });
+    // إلغاء صار بعد إغلاق الإعلان: لا نجاح ولا منح، والنتيجة بلا تأكيد.
+    if (aborted() && outcome.kind !== 'success') return { kind: 'dismissed' };
+    // بلا صف مؤكَّد بعد المحاولات: `pending` (لا منح) وليس dismissal نهائياً.
+    return outcome;
+  }
 
   // حدث `rewardedSlotGranted` ليس دليلاً: النجاح من صف المطالبة وحده.
   return waitForConfirmedReward({

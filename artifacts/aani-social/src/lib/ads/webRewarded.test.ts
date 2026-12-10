@@ -8,7 +8,8 @@
  *  4. الجلسة تُنشأ قبل العرض و`custom_data` الموقّع يُمرَّر إليه.
  *  5. النجاح فقط بعد صف مطالبة خادمي `granted` بقيمة 5.
  *  6. بلا تأكيد خادم → `pending` (قراءة متكررة بمهلة، ولا منح).
- *  7. إغلاق دون مكافأة → `dismissed` بلا قراءة مطالبة.
+ *  7. إغلاق دون منح → تحقق خادمي محدود من المطالبة (لا dismissal فوري)،
+ *     والنجاح إن تأكد الصف، و`pending` إن لم يتأكد، و`dismissed` عند الإلغاء.
  *  8. الإلغاء → `dismissed`، وفشل الشبكة/المهلة/لا مخزون → `failed`.
  *  9. تأكيد متأخر/مكرر → نجاح واحد بقيمة 5 وقراءات بلا تكرار المنح.
  * 10. الإلغاء قبل الجلسة أو بعدها وقبل العرض → لا عرض ولا منح.
@@ -147,14 +148,57 @@ test('بلا صف مطالبة مؤكَّد يبقى pending ولا يُمنح �
   ]);
 });
 
-test('إغلاق الإعلان دون مكافأة يعيد dismissed بلا قراءة مطالبة', async () => {
+test('إغلاق قبل المنح: تأكيد SSV اللاحق يعيد نجاحاً واحداً بقيمة 5', async () => {
+  let reads = 0;
   const harness = createHarness({
+    attempts: 3,
+    // الإغلاق يسبق وصول المنح/تأكيد SSV: القراءة الأولى معلّقة، والثانية مؤكَّدة.
+    readClaim: async () => {
+      reads += 1;
+      return reads < 2
+        ? { kind: 'pending' }
+        : interpretAdRewardClaim({ status: 'granted', reward_amount: 5 });
+    },
     showRewarded: async (): Promise<WebRewardedShowResult> => ({ status: 'closed' }),
   });
   const outcome = await earnWebReward(harness.deps);
+  // لا منح محلي: النجاح من صف المطالبة الخادمي بعد الإغلاق فقط.
+  assert.deepEqual(outcome, { kind: 'success', reward: 5 });
+  assert.equal(reads, 2, 'لم تُقرأ المطالبة حتى تأكيدها');
+  assert.equal(harness.claimReads(), 2);
+  assert.deepEqual(harness.calls, [
+    'session',
+    'show:signed-custom-data:ready',
+    'claim:session-1',
+    'wait:10',
+    'claim:session-1',
+  ]);
+});
+
+test('إغلاق بلا تأكيد بعد المحاولات: pending بلا منح ولا dismissal نهائي', async () => {
+  const harness = createHarness({
+    attempts: 3,
+    readClaim: async () => ({ kind: 'pending' }),
+    showRewarded: async (): Promise<WebRewardedShowResult> => ({ status: 'closed' }),
+  });
+  const outcome = await earnWebReward(harness.deps);
+  // لم يصل تأكيد: لا عملات، والنتيجة عدم تأكيد لا إغلاق نهائي.
+  assert.deepEqual(outcome, { kind: 'pending' });
+  assert.equal(harness.claimReads(), 3, 'التحقق لم يُستنفد مرة واحدة');
+});
+
+test('إغلاق مع إلغاء قبل التحقق: dismissed بلا قراءة مطالبة', async () => {
+  const controller = new AbortController();
+  const harness = createHarness({
+    signal: controller.signal,
+    showRewarded: async (): Promise<WebRewardedShowResult> => {
+      controller.abort();
+      return { status: 'closed' };
+    },
+  });
+  const outcome = await earnWebReward(harness.deps);
   assert.deepEqual(outcome, { kind: 'dismissed' });
-  assert.deepEqual(harness.calls, ['session', 'show:signed-custom-data:ready']);
-  assert.equal(harness.claimReads(), 0);
+  assert.equal(harness.claimReads(), 0, 'قُرئت المطالبة بعد الإلغاء');
 });
 
 test('الإلغاء dismissed، وفشل الشبكة أو المهلة أو غياب المخزون failed', async () => {
@@ -298,4 +342,49 @@ test('ترويسة المنصة: web وios وandroid فقط، وأي قيمة أ
   assert.equal(adRewardPlatformHeaders(''), null);
   assert.equal(adRewardPlatformHeaders('   '), null);
   assert.equal(adRewardPlatformHeaders('linux'), null);
+});
+
+
+test('تأكيد في المحاولة الأخيرة بعد الإغلاق: نجاح واحد بقيمة 5', async () => {
+  let reads = 0;
+  const harness = createHarness({
+    attempts: 3,
+    readClaim: async () => {
+      reads += 1;
+      return reads < 3
+        ? { kind: 'pending' }
+        : interpretAdRewardClaim({ status: 'granted', reward_amount: 5 });
+    },
+    showRewarded: async (): Promise<WebRewardedShowResult> => ({ status: 'closed' }),
+  });
+  const outcome = await earnWebReward(harness.deps);
+  assert.deepEqual(outcome, { kind: 'success', reward: 5 });
+  assert.equal(reads, 3, 'التحقق لم يصل إلى المحاولة الأخيرة');
+  // لا قراءة ولا انتظار بعد النجاح: المسار ينتهي عند أول صف مؤكَّد.
+  assert.equal(harness.claimReads(), 3);
+});
+
+test('الإغلاق مع تكرار الأحداث: لا يفتح تحققاً ثانياً ولا يضاعف المكافأة', async () => {
+  let showCalls = 0;
+  let reads = 0;
+  const harness = createHarness({
+    attempts: 2,
+    readClaim: async () => {
+      reads += 1;
+      return reads < 2
+        ? { kind: 'pending' }
+        : interpretAdRewardClaim({ status: 'granted', reward_amount: 5 });
+    },
+    showRewarded: async (input) => {
+      showCalls += 1;
+      // إغلاق مكرر ومنح مكرر بعد الإغلاق: نتيجة واحدة فقط.
+      input.onReady();
+      input.onReady();
+      return { status: 'closed' };
+    },
+  });
+  const outcome = await earnWebReward(harness.deps);
+  assert.deepEqual(outcome, { kind: 'success', reward: 5 });
+  assert.equal(showCalls, 1, 'عُرض الإعلان أكثر من مرة');
+  assert.equal(reads, 2, 'فُتح تحقق ثانٍ أو تكررت القراءة');
 });
