@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 
+import NativeAdFrame from './NativeAdFrame';
 import { adSlotDecision, createAdSlotController, requestAd, selectAdProvider } from '@/lib/ads';
+import { nativeFormatFor } from '@/lib/ads/formats';
 import type { AdPlacement, AdResult, AdsSettings } from '@/lib/ads/types';
 
 type AdFrameProps = {
@@ -45,6 +48,8 @@ export default function AdFrame({ placement, settings, onResult }: AdFrameProps)
   const canRequest = decision.canRequest;
   // سبب الإغلاق المبكر، أو null إذا لم تصل الإعدادات بعد (لا حسم ولا إبلاغ).
   const blockedReason = decision.canRequest ? null : decision.reason;
+  // Native على الأجهزة: البطاقة يديرها NativeAdFrame (NativeAdFeed)، لا الويب.
+  const nativeFeed = Capacitor.isNativePlatform() && nativeFormatFor(placement) === 'native';
 
   // مُمتلك واحد لكل تركيب: طلب واحد لكل موضع، وقرار واحد لا يُعاد.
   const controllerRef = useRef<ReturnType<typeof createAdSlotController> | null>(null);
@@ -65,6 +70,8 @@ export default function AdFrame({ placement, settings, onResult }: AdFrameProps)
   }, []);
 
   useEffect(() => {
+    // على الأجهزة: NativeAdFrame يتولى الطلب والتنظيف، فلا طلب ويب هنا.
+    if (nativeFeed) return undefined;
     if (!canRequest) {
       // الإعدادات لم تصل بعد: لا حسم ولا إبلاغ، فوصولها لاحقاً يبدأ الطلب.
       if (!blockedReason) {
@@ -119,8 +126,9 @@ export default function AdFrame({ placement, settings, onResult }: AdFrameProps)
     return () => {
       observer.disconnect();
     };
-  }, [blockedReason, canRequest, placement]);
+  }, [blockedReason, canRequest, nativeFeed, placement]);
 
+  if (nativeFeed) return <NativeAdFrame placement={placement} settings={settings} />;
   if (!canRequest || state === 'none') return null;
 
   return (

@@ -9,7 +9,7 @@
  *   ولم يُربط بعد: الدالة `rewarded()` تعيد `unsupported` صراحةً.
  */
 
-import type { AdPlacement, AdProvider, AdResult } from './types';
+import type { AdNoAdReason, AdPlacement, AdProvider, AdResult } from './types';
 import { webSlotSizes, type WebSlotSize } from './formats';
 
 const GPT_SCRIPT_SRC = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js';
@@ -28,19 +28,28 @@ export const WEB_UNIT_ENV: Record<AdPlacement, string> = {
 
 type GptSlot = { getSlotElementId(): string; addService(service: unknown): GptSlot };
 type SlotRenderEndedEvent = { isEmpty?: boolean; slot?: GptSlot };
+/** حدث إعلان مكافأة الويب: الجهوزية تحمل `makeRewardedVisible`. */
+type RewardedSlotEvent = {
+  makeRewardedVisible?: () => boolean;
+  payload?: unknown;
+};
+type GptEvent = SlotRenderEndedEvent & RewardedSlotEvent;
 type GptPubAds = {
-  addEventListener(name: string, handler: (event: SlotRenderEndedEvent) => void): void;
+  addEventListener(name: string, handler: (event: GptEvent) => void): void;
   /** إزالة المستمع اختيارية في بعض النسخ؛ تُستخدم عند توفرها فقط. */
-  removeEventListener?(name: string, handler: (event: SlotRenderEndedEvent) => void): void;
+  removeEventListener?(name: string, handler: (event: GptEvent) => void): void;
 };
 /** يصدَّر للاختبارات: بديل GPT اصطناعي يلعب دور المكتبة بلا شبكة. */
 export type Googletag = {
   cmd: { push(fn: () => void): void };
   pubads(): GptPubAds;
   enableServices(): void;
-  display(elementId: string): void;
+  display(target: string | GptSlot): void;
   destroySlots?(slots: GptSlot[]): void;
   defineSlot(path: string, size: Array<number[] | string>, elementId: string): GptSlot | null;
+  /** إعلان مكافأة الويب: slot خارج الصفحة بصيغة REWARDED. */
+  defineOutOfPageSlot?(path: string, format: unknown): GptSlot | null;
+  enums?: { OutOfPageFormat?: { REWARDED?: unknown } };
 };
 
 function gpt(): Googletag | null {
@@ -307,7 +316,7 @@ export function requestSlotRender(request: SlotRenderRequest): Promise<AdResult>
       resolve(result);
     };
 
-    function handler(event: SlotRenderEndedEvent) {
+    function handler(event: GptEvent) {
       // حدث وحدة أخرى لا يعنينا: لا ينهي الطلب ولا يزيل المستمع.
       if (!targetSlot || event?.slot !== targetSlot) return;
       finish(event.isEmpty === false
@@ -389,11 +398,195 @@ export function createWebAdProvider(): AdProvider {
   };
 }
 
+// ——— إعلان مكافأة الويب: GAM out-of-page REWARDED + SSV خادمي ———
+
+/** وحدة مكافأة الويب في GAM — مستقلة عن وحدات الإعلانات العادية. */
+export const WEB_REWARDED_UNIT_ENV = 'VITE_ADS_WEB_UNIT_REWARDED';
+
+/** نتيجة إعلان مكافأة الويب: لا منح من العميل، وSSV وحده يمنح المكافأة. */
+export type RewardedOutcome =
+  | { status: 'granted'; payload: string }
+  | { status: 'closed' }
+  | { status: 'none'; reason: AdNoAdReason };
+
+export interface RewardedSlotRequest {
+  gpt: Googletag;
+  path: string;
+  /**
+   * يُستدعى عند جهوز الإعلان (نافذة الموافقة على المكافأة): true → عرض،
+   * false → إلغاء بلا عرض. لا يُمنح أي عملة هنا.
+   */
+  onReady: () => boolean | Promise<boolean>;
+  timeoutMs?: number;
+  schedule?: (callback: () => void, ms: number) => number;
+  cancelSchedule?: (id: number) => void;
+  signal?: AbortSignal;
+}
+
+function payloadText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return '';
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return '';
+  }
+}
+
 /**
- * إعلان مكافأة على الويب: غير مُنفَّذ. يحتاج وحدة GAM مكافأة مع تحقق خادمي
- * (SSV) مفعّل، وربطها بمسار `ad-reward-session`/`ad-reward-ssv` المستقل عن
- * AdMob. لا يُعرض نجاح ولا تُمنح عملات من هنا.
+ * إعلان مكافأة ويب واحد عبر GPT: out-of-page slot بصيغة REWARDED.
+ *
+ * - `rewardedSlotReady` → `makeRewardedVisible()` بعد قرار الواجهة.
+ * - `rewardedSlotGranted` يُسجَّل، و`rewardedSlotClosed` يُنهي الطلب: يُعاد
+ *   `granted` إذا منح جوجل المكافأة فعلاً، وإلا `closed` (بلا مكافأة).
+ * - لا يُمنح أي شيء من العميل: العملات تُمنح على الخادم عبر SSV وحده.
+ * - إعلان واحد في الوقت نفسه: slot واحد لكل طلب، ولا طلب ثانٍ قبل انتهائه.
+ * - المهلة/الإلغاء/عدم المخزون/فشل GPT تُنظّف المستمعات والمؤقت والـslot.
  */
-export function webRewardedUnsupported(): AdResult {
-  return { kind: 'none', reason: 'unsupported' };
+export function requestRewardedSlot(request: RewardedSlotRequest): Promise<RewardedOutcome> {
+  const { gpt: api, path, signal } = request;
+  const timeoutMs = request.timeoutMs ?? RENDER_TIMEOUT_MS;
+  const schedule = request.schedule
+    ?? ((callback: () => void, ms: number) => globalThis.setTimeout(callback, ms) as unknown as number);
+  const cancelSchedule = request.cancelSchedule
+    ?? ((id: number) => globalThis.clearTimeout(id));
+
+  return new Promise<RewardedOutcome>((resolve) => {
+    let settled = false;
+    let targetSlot: GptSlot | null = null;
+    let pubads: GptPubAds | null = null;
+    let timer: number | null = null;
+    let abortListener: (() => void) | null = null;
+    let grantedPayload: string | null = null;
+
+    const cleanup = () => {
+      if (timer !== null) {
+        cancelSchedule(timer);
+        timer = null;
+      }
+      if (signal && abortListener) {
+        signal.removeEventListener('abort', abortListener);
+        abortListener = null;
+      }
+      if (pubads) {
+        pubads.removeEventListener?.('rewardedSlotReady', onReady);
+        pubads.removeEventListener?.('rewardedSlotGranted', onGranted);
+        pubads.removeEventListener?.('rewardedSlotClosed', onClosed);
+        pubads.removeEventListener?.('slotRenderEnded', onRenderEnded);
+        pubads = null;
+      }
+      if (targetSlot) {
+        api.destroySlots?.([targetSlot]);
+        targetSlot = null;
+      }
+    };
+
+    const finish = (outcome: RewardedOutcome) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(outcome);
+    };
+
+    function onReady(event: GptEvent) {
+      void Promise.resolve()
+        .then(() => request.onReady())
+        .then((proceed) => {
+          if (settled) return;
+          if (!proceed) {
+            finish({ status: 'none', reason: 'cancelled' });
+            return;
+          }
+          if (event?.makeRewardedVisible?.() === false) {
+            finish({ status: 'none', reason: 'no_inventory' });
+          }
+        })
+        .catch(() => finish({ status: 'none', reason: 'error' }));
+    }
+    function onGranted(event: GptEvent) {
+      // منح جوجل للمكافأة يُسجَّل فقط؛ SSV على الخادم هو من يمنح العملات.
+      grantedPayload = payloadText(event?.payload);
+    }
+    function onClosed() {
+      finish(grantedPayload !== null
+        ? { status: 'granted', payload: grantedPayload }
+        : { status: 'closed' });
+    }
+    function onRenderEnded(event: GptEvent) {
+      if (!targetSlot || event?.slot !== targetSlot) return;
+      if (event.isEmpty !== false) finish({ status: 'none', reason: 'no_inventory' });
+    }
+
+    if (signal?.aborted) {
+      finish({ status: 'none', reason: 'cancelled' });
+      return;
+    }
+    if (signal) {
+      abortListener = () => finish({ status: 'none', reason: 'cancelled' });
+      signal.addEventListener('abort', abortListener);
+    }
+    timer = schedule(() => finish({ status: 'none', reason: 'no_inventory' }), timeoutMs);
+
+    api.cmd.push(() => {
+      if (settled) return;
+      if (!api.defineOutOfPageSlot) {
+        finish({ status: 'none', reason: 'no_provider' });
+        return;
+      }
+      const format = api.enums?.OutOfPageFormat?.REWARDED ?? 'REWARDED';
+      const created = api.defineOutOfPageSlot(path, format);
+      if (!created) {
+        finish({ status: 'none', reason: 'no_provider' });
+        return;
+      }
+      targetSlot = created;
+      pubads = api.pubads();
+      pubads.addEventListener('rewardedSlotReady', onReady);
+      pubads.addEventListener('rewardedSlotGranted', onGranted);
+      pubads.addEventListener('rewardedSlotClosed', onClosed);
+      pubads.addEventListener('slotRenderEnded', onRenderEnded);
+      created.addService(pubads);
+      api.enableServices();
+      api.display(created);
+    });
+  });
+}
+
+/** هل وحدة مكافأة الويب مضبوطة (شبكة + وحدة)؟ */
+export function isWebRewardedConfigured(): boolean {
+  const config = readWebAdsConfig();
+  return Boolean(config.networkCode && envText(import.meta.env[WEB_REWARDED_UNIT_ENV]));
+}
+
+export interface WebRewardedShowInput {
+  /** قرار الواجهة قبل العرض؛ true → عرض الإعلان. */
+  onReady: () => boolean | Promise<boolean>;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+/**
+ * يعرض إعلان مكافأة ويب عبر GAM ويعيد نتيجته من أحداثه وحدها.
+ *
+ * - بلا شبكة أو وحدة مكافأة → `no_provider` بلا تحميل GPT ولا طلب.
+ * - لا يمنح أي عملة: المنح على الخادم عبر SSV بعد مشاهدة فعلية.
+ * - الإلغاء يُنهي الطلب فوراً بلا انتظار، وينظّف slot والمستمعات.
+ */
+export async function showWebRewarded(input: WebRewardedShowInput): Promise<RewardedOutcome> {
+  if (input.signal?.aborted) return { status: 'none', reason: 'cancelled' };
+  if (!isWebRewardedConfigured()) return { status: 'none', reason: 'no_provider' };
+  const outcome = await awaitGptLoad(loadGpt(), input.signal);
+  if (outcome === 'cancelled') return { status: 'none', reason: 'cancelled' };
+  if (outcome === 'failed') return { status: 'none', reason: 'error' };
+  const api = gpt();
+  if (!api) return { status: 'none', reason: 'no_provider' };
+  const config = readWebAdsConfig();
+  const unit = envText(import.meta.env[WEB_REWARDED_UNIT_ENV]);
+  return requestRewardedSlot({
+    gpt: api,
+    path: `/${config.networkCode}/${unit}`,
+    onReady: input.onReady,
+    timeoutMs: input.timeoutMs,
+    signal: input.signal,
+  });
 }

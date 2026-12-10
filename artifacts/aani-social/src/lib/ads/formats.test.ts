@@ -16,13 +16,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  NATIVE_FEED_PLACEMENTS,
   PLACEMENT_FORMATS,
   VERTICAL_STORY_ASPECT,
   WEB_SDK_FORMATS,
   WEB_SLOT_SIZES,
+  isNativeFormatSupported,
   isVerticalSlotSize,
   isWebFormatSupported,
   nativeFormatFor,
+  nativePlacementIssue,
   nativePlacementSupported,
   slotAspect,
   slotSizesMatchPlacement,
@@ -70,18 +73,26 @@ test('صيغة كل موضع: القصص Interstitial والتدفق والري�
   assert.deepEqual(Object.keys(PLACEMENT_FORMATS).sort(), [...AD_PLACEMENTS].sort());
 });
 
-test('SDK الأصلي المثبَّت لا يدعم Native Advanced: Feed/Reels unsupported', () => {
-  // القصص (Interstitial) مدعومة، والتدفق والريلز تحتاج واجهة عرض أصلية.
+test('الإضافة المثبَّتة (8.5.1) تدعم Native على المنصتين: Feed فقط عبر NativeAdFeed', () => {
+  // NativeAdFeed موجود في الإضافة ويدعم iOS وAndroid: Feed مدعوم فعلاً.
+  assert.equal(nativePlacementSupported('home_feed'), true);
+  assert.equal(nativePlacementIssue('home_feed'), null);
+  // القصص Interstitial مدعوم.
   assert.equal(nativePlacementSupported('stories'), true);
-  assert.equal(nativePlacementSupported('home_feed'), false);
+  // Reels عارض pager لا تدفق تمرير، وNativeAdFeed لا يدعم virtual scroll
+  // في هذا الإصدار: يبقى unsupported بلا إدعاء دعم.
   assert.equal(nativePlacementSupported('reels'), false);
+  assert.equal(nativePlacementIssue('reels'), 'unsupported_placement');
+  assert.deepEqual([...NATIVE_FEED_PLACEMENTS], ['home_feed']);
+  // الصيغ الأصلية تشمل native صراحةً.
+  assert.ok(isNativeFormatSupported('native'));
 });
 
-test('الويب: Banner وNative مدعومان ولا صيغة مكافأة ويب', () => {
+test('الويب: Banner وNative وRewarded مدعومة عبر GPT ولا Interstitial ويب', () => {
   assert.equal(isWebFormatSupported('banner'), true);
   assert.equal(isWebFormatSupported('native'), true);
+  // Rewarded للويب من Ad Manager عبر out-of-page slot + SSV خادمي.
+  assert.equal(isWebFormatSupported('rewarded'), true);
   assert.equal(isWebFormatSupported('interstitial'), false);
-  // لا Rewarded على الويب من Google: المكافأة خادمية عبر SSV للتطبيقات.
-  assert.equal(isWebFormatSupported('rewarded'), false);
-  assert.deepEqual([...WEB_SDK_FORMATS], ['banner', 'native']);
+  assert.deepEqual([...WEB_SDK_FORMATS], ['banner', 'native', 'rewarded']);
 });

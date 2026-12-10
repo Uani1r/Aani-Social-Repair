@@ -36,18 +36,32 @@ export {
   storyAdDue,
 } from './rules';
 export {
+  NATIVE_FEED_PLACEMENTS,
+  NATIVE_SDK_FORMATS,
   PLACEMENT_FORMATS,
   VERTICAL_STORY_ASPECT,
+  WEB_SDK_FORMATS,
   WEB_SLOT_SIZES,
+  isNativeFormatSupported,
   isVerticalSlotSize,
   isWebFormatSupported,
   nativeFormatFor,
+  nativePlacementIssue,
   nativePlacementSupported,
   slotAspect,
   slotSizesMatchPlacement,
   webSlotSizes,
 } from './formats';
-export type { SlotAspect, WebSlotSize } from './formats';
+export type { NativeSupportIssue, SlotAspect, WebSlotSize } from './formats';
+export { openNativeFeed } from './nativeFeed';
+export type {
+  NativeFeedApi,
+  NativeFeedReason,
+  NativeFeedSession,
+  NativeFeedSessionHandle,
+  OpenNativeFeedInput,
+  OpenNativeFeedResult,
+} from './nativeFeed';
 export {
   cancelAdImpression,
   confirmAdImpression,
@@ -55,7 +69,13 @@ export {
   recordAdImpression,
   reserveAdImpression,
 } from './settings';
-export { isWebAdConfigured } from './providerWeb';
+export {
+  isWebAdConfigured,
+  isWebRewardedConfigured,
+  requestRewardedSlot,
+  showWebRewarded,
+} from './providerWeb';
+export type { RewardedOutcome, RewardedSlotRequest, WebRewardedShowInput } from './providerWeb';
 export { isNativeAdBound } from './providerNative';
 
 let selectedProvider: AdProvider | null = null;

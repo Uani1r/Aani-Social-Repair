@@ -470,3 +470,187 @@ test('حجم الوحدة يأتي من إعداد الموضع: القصص عم
   assert.equal((await stories).kind, 'none');
   assert.equal((await feed).kind, 'none');
 });
+
+
+
+// ——— إعلان مكافأة الويب: out-of-page REWARDED (GAM) ———
+
+type RewardedEvent = {
+  makeRewardedVisible?: () => boolean;
+  payload?: unknown;
+  isEmpty?: boolean;
+  slot?: unknown;
+};
+
+function createRewardedGpt() {
+  const handlers = new Map<string, Array<(event: RewardedEvent) => void>>();
+  let destroyed = 0;
+  let visibleCalls = 0;
+  let created: { id: string; addService(service: unknown): unknown } | null = null;
+
+  const pubads = {
+    addEventListener(name: string, handler: (event: RewardedEvent) => void) {
+      const list = handlers.get(name) ?? [];
+      list.push(handler);
+      handlers.set(name, list);
+    },
+    removeEventListener(name: string, handler: (event: RewardedEvent) => void) {
+      const list = handlers.get(name) ?? [];
+      const index = list.indexOf(handler);
+      if (index >= 0) list.splice(index, 1);
+    },
+  };
+
+  const api: Googletag = {
+    cmd: { push: (fn) => fn() },
+    pubads: () => pubads,
+    enableServices() {
+      /* لا شيء: المكتبة الحقيقية تفعّل الخدمات فقط. */
+    },
+    display(target: string | { getSlotElementId(): string }) {
+      void target;
+    },
+    destroySlots(slots) {
+      destroyed += slots.length;
+    },
+    defineSlot: () => null,
+    defineOutOfPageSlot: () => {
+      const slot = {
+        id: 'rewarded-slot',
+        addService: () => slot,
+        getSlotElementId: () => 'rewarded',
+      };
+      created = slot;
+      return slot;
+    },
+    enums: { OutOfPageFormat: { REWARDED: 'REWARDED' } },
+  };
+
+  return {
+    gpt: api,
+    makeVisible() {
+      visibleCalls += 1;
+      return true;
+    },
+    visibleCalls: () => visibleCalls,
+    created: () => created,
+    emit(name: string, event: RewardedEvent) {
+      for (const handler of [...(handlers.get(name) ?? [])]) handler(event);
+    },
+    handlerCount: (name: string) => (handlers.get(name) ?? []).length,
+    totalHandlers: () => [...handlers.values()].reduce((sum, list) => sum + list.length, 0),
+    destroyedCount: () => destroyed,
+  };
+}
+
+test('إعلان مكافأة ويب: جهوز → عرض → منح → إغلاق يعيد granted بلا منح من العميل', async () => {
+  const fake = createRewardedGpt();
+  const pending = requestRewardedSlot({
+    gpt: fake.gpt,
+    path: '/net/rewarded',
+    onReady: () => true,
+    timeoutMs: 1000,
+    schedule: () => 1,
+    cancelSchedule: () => undefined,
+  });
+
+  assert.ok(fake.created(), 'لم يُنشأ slot المكافأة');
+  fake.emit('rewardedSlotReady', { makeRewardedVisible: fake.makeVisible });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(fake.visibleCalls(), 1, 'makeRewardedVisible يُستدعى مرة واحدة');
+
+  fake.emit('rewardedSlotGranted', { payload: { reward_amount: '5', reward_type: 'coins' } });
+  fake.emit('rewardedSlotClosed', {});
+  const outcome = await pending;
+  assert.equal(outcome.status, 'granted');
+  assert.equal(outcome.status === 'granted' ? outcome.payload.includes('5') : false, true);
+  // لا منح من العميل: النتيجة وصف فقط، والعملات تُمنح على الخادم عبر SSV.
+  assert.equal(fake.totalHandlers(), 0, 'المستمعات لم تُنظّف');
+  assert.equal(fake.destroyedCount(), 1, 'slot المكافأة لم يُدمَّر');
+});
+
+test('رفض العرض في الواجهة (onReady=false) يلغي الطلب ويدمّر slot بلا عرض', async () => {
+  const fake = createRewardedGpt();
+  const pending = requestRewardedSlot({
+    gpt: fake.gpt,
+    path: '/net/rewarded',
+    onReady: () => false,
+    schedule: () => 1,
+    cancelSchedule: () => undefined,
+  });
+
+  fake.emit('rewardedSlotReady', { makeRewardedVisible: fake.makeVisible });
+  const outcome = await pending;
+  assert.equal(outcome.status, 'none');
+  assert.equal(outcome.status === 'none' ? outcome.reason : null, 'cancelled');
+  assert.equal(fake.visibleCalls(), 0, 'عُرض إعلان بعد رفض الواجهة');
+  assert.equal(fake.destroyedCount(), 1);
+  assert.equal(fake.totalHandlers(), 0);
+});
+
+test('إغلاق بلا منح يعيد closed ولا يدّعي مكافأة', async () => {
+  const fake = createRewardedGpt();
+  const pending = requestRewardedSlot({
+    gpt: fake.gpt,
+    path: '/net/rewarded',
+    onReady: () => true,
+    schedule: () => 1,
+    cancelSchedule: () => undefined,
+  });
+
+  fake.emit('rewardedSlotReady', { makeRewardedVisible: fake.makeVisible });
+  await Promise.resolve();
+  fake.emit('rewardedSlotClosed', {});
+  const outcome = await pending;
+  assert.equal(outcome.status, 'closed');
+  assert.equal(fake.destroyedCount(), 1);
+});
+
+test('عدم المخزون ورفض makeRewardedVisible والمهلة: لا إعلان ولا مكافأة', async () => {
+  const empty = createRewardedGpt();
+  const emptyPending = requestRewardedSlot({
+    gpt: empty.gpt,
+    path: '/net/rewarded',
+    onReady: () => true,
+    schedule: () => 1,
+    cancelSchedule: () => undefined,
+  });
+  empty.emit('slotRenderEnded', { isEmpty: true, slot: empty.created() });
+  const emptyOutcome = await emptyPending;
+  assert.equal(emptyOutcome.status, 'none');
+  assert.equal(emptyOutcome.status === 'none' ? emptyOutcome.reason : null, 'no_inventory');
+  assert.equal(empty.destroyedCount(), 1);
+
+  const refused = createRewardedGpt();
+  const refusedPending = requestRewardedSlot({
+    gpt: refused.gpt,
+    path: '/net/rewarded',
+    onReady: () => true,
+    schedule: () => 1,
+    cancelSchedule: () => undefined,
+  });
+  refused.emit('rewardedSlotReady', { makeRewardedVisible: () => false });
+  const refusedOutcome = await refusedPending;
+  assert.equal(refusedOutcome.status, 'none');
+  assert.equal(refusedOutcome.status === 'none' ? refusedOutcome.reason : null, 'no_inventory');
+
+  const timedOut = createRewardedGpt();
+  let fireTimeout: (() => void) | null = null;
+  const timedOutPending = requestRewardedSlot({
+    gpt: timedOut.gpt,
+    path: '/net/rewarded',
+    onReady: () => true,
+    schedule: (callback) => {
+      fireTimeout = callback;
+      return 1;
+    },
+    cancelSchedule: () => undefined,
+  });
+  (fireTimeout as (() => void) | null)?.();
+  const timedOutOutcome = await timedOutPending;
+  assert.equal(timedOutOutcome.status, 'none');
+  assert.equal(timedOutOutcome.status === 'none' ? timedOutOutcome.reason : null, 'no_inventory');
+  assert.equal(timedOut.destroyedCount(), 1);
+  assert.equal(timedOut.totalHandlers(), 0);
+});
