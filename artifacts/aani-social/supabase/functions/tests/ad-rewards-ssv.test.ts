@@ -478,9 +478,11 @@ Deno.test("بلا إشارة منصة أو بتزوير منصة: لا جلسة 
     { ua: IOS_UA, declared: "android" },
     { ua: ANDROID_UA, declared: "ios" },
     { ua: "Mozilla/5.0 (Windows NT 10.0)", declared: "ios" },
-    // إشارة غير معروفة أو فارغة.
+    // إشارة غير معروفة أو فارغة أو مكررة (الترويسة المكررة تُدمج بـ", ").
     { ua: IOS_UA, declared: "unknown" },
     { ua: ANDROID_UA, declared: "" },
+    { ua: IOS_UA, declared: "ios, ios" },
+    { ua: ANDROID_UA, declared: "web, android" },
   ];
 
   for (const item of cases) {
@@ -1219,6 +1221,27 @@ Deno.test("جلسة بلا رمز مستخدم: 401 بلا نداء قاعدة",
   }));
   assertEquals(response.status, 401);
   assertEquals(called, false);
+});
+
+Deno.test("جلسة بلا رمز مستخدم: 401 بلا منصة ولا وحدة في الرد", async () => {
+  const fetchImpl = keysFetch;
+  const handler = createAdRewardSessionHandler({ fetchImpl, env: env() });
+  const response = await handler(new Request("https://example.test/ad-reward-session", {
+    method: "POST",
+    headers: {
+      // منصة صحيحة وترويسة صحيحة: الرد يبقى 401 بلا أي كشف.
+      "user-agent": IOS_UA,
+      [AD_REWARD_PLATFORM_HEADER]: "web",
+    },
+  }));
+  assertEquals(response.status, 401);
+  const body = await response.json();
+  assertEquals(body.ok, false);
+  // لا منصة ولا وحدة إعلان ولا توقيع جلسة في رد غير المسجّل.
+  assertEquals("platform" in body, false);
+  assertEquals("ad_unit_id" in body, false);
+  assertEquals("custom_data" in body, false);
+  assertEquals("session_id" in body, false);
 });
 
 Deno.test("استدعاء العميل وحده لا يمنح: بلا custom_data لا قرار", async () => {
