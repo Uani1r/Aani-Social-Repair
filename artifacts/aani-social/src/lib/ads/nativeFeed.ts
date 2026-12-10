@@ -206,8 +206,15 @@ export interface NativeFeedManager {
     handlers?: NativeFeedSlotHandlers,
   ): Promise<boolean>;
   detach(slotKey: string): Promise<void>;
-  pause(): Promise<void>;
-  resume(): void;
+  /**
+   * يوقف الإعلان وينتظر اكتمال الإخفاء. يعيد false إذا فشل `handle.pause()`،
+   * فلا يُعدّ الإيقاف ناجحاً ويُمنع الإرفاق والاستئناف حتى تنجح محاولة تالية.
+   */
+  pause(): Promise<boolean>;
+  /** يستأنف إن كان موقوفاً ونجح إيقافه؛ يعيد false إذا رُفض الاستئناف. */
+  resume(): boolean;
+  /** هل فشل الإيقاف فمنع الاستئناف (حالة آمنة: لا إعلان فوق نافذة)؟ */
+  blocked(): boolean;
   /** تغيّر تغطية النوافذ: إيقاف متزامن/استئناف مرة واحدة لكل تحوّل. */
   markOverlay(open: boolean): void;
   destroy(): Promise<void>;
@@ -280,7 +287,9 @@ export function createNativeFeedManager(input: {
   let readyPromise: Promise<boolean> | null = null;
   let destroyed = false;
   let paused = false;
-  let pausePromise: Promise<void> | null = null;
+  let pauseAttempt: Promise<boolean> | null = null;
+  /** فشل إخفاء الإعلان: يمنع الاستئناف والإرفاق حتى تنجح محاولة تالية. */
+  let pauseFailed = false;
 
   const dispatch = (
     event: unknown,
@@ -348,26 +357,63 @@ export function createNativeFeedManager(input: {
     return readyPromise;
   };
 
-  /** يوقف مرة واحدة وينتظر اكتمال الإيقاف (لا استدعاءات متكررة). */
-  const pauseNow = async (): Promise<void> => {
-    if (destroyed) return;
-    if (!pausePromise) {
-      paused = true;
-      pausePromise = quietly(() => handle.pause?.());
-    }
-    await pausePromise;
+  /**
+   * يوقف الإعلان وينتظر اكتمال الإخفاء. يعيد false إذا رفض handle.pause():
+   * لا يُعدّ الإيقاف ناجحاً، ويُمنع الإرفاق والاستئناف حتى تنجح محاولة تالية.
+   * الخطأ لا يُبتلع صامتاً: يُسجَّل سطر آمن بلا محتوى حساس.
+   */
+  const pauseNow = (): Promise<boolean> => {
+    if (destroyed) return Promise.resolve(false);
+    if (pauseAttempt) return pauseAttempt;
+    paused = true;
+    pauseAttempt = (async (): Promise<boolean> => {
+      try {
+        await handle.pause?.();
+        pauseFailed = false;
+        return true;
+      } catch (error) {
+        // مدير مُدمَّر أثناء المحاولة: لا معنى لحالة حجب بعده.
+        if (!destroyed) {
+          pauseFailed = true;
+          try {
+            console.warn('[ads] native feed pause failed', error);
+          } catch {
+            // حتى تعذّر التسجيل لا يُعدّ الإيقاف ناجحاً.
+          }
+        }
+        return false;
+      } finally {
+        // المحاولة انتهت: يُسمح بمحاولة تالية (الفشل يبقى في pauseFailed).
+        pauseAttempt = null;
+      }
+    })();
+    return pauseAttempt;
   };
 
-  /** يستأنف مرة واحدة فقط إن كان موقوفاً. */
-  const resumeNow = (): void => {
-    if (destroyed || !paused) return;
-    paused = false;
-    pausePromise = null;
+  /**
+   * يستأنف مرة واحدة فقط إن كان موقوفاً، ولا يستأنف أبداً قبل معالجة فشل
+   * الإخفاء (فلا يظهر إعلان فوق نافذة). يعيد true إذا صار غير موقوف.
+   */
+  const resumeNow = (): boolean => {
+    if (destroyed) return false;
+    // حالة آمنة: لا استئناف بعد فشل pause، ولا استئناف بعد فشل resume.
+    if (pauseFailed) return false;
+    if (!paused) return true;
     try {
       handle.resume?.();
-    } catch {
-      // فشل الاستئناف لا يرمي: الإضافة تُعيد العرض عند تحديثها التالي.
+    } catch (error) {
+      // فشل الاستئناف: يبقى الإعلان موقوفاً (لا حالة متناقضة) ويُسجَّل الفشل.
+      paused = true;
+      pauseFailed = true;
+      try {
+        console.warn('[ads] native feed resume failed', error);
+      } catch {
+        // تعذّر التسجيل لا يغيّر الحالة الآمنة.
+      }
+      return false;
     }
+    paused = false;
+    return true;
   };
 
   return {
@@ -379,7 +425,11 @@ export function createNativeFeedManager(input: {
       const ready = await ensureReady();
       if (!ready || destroyed) return false;
       // نافذة مفتوحة: يُنتظر اكتمال الإيقاف قبل الإرفاق، فلا يظهر فوقها.
-      if (paused) await pauseNow();
+      // فشل الإيقاف يمنع الإرفاق: لا إعلان فوق نافذة مفتوحة.
+      if (paused || pauseFailed) {
+        const pausedOk = await pauseNow();
+        if (!pausedOk || destroyed) return false;
+      }
       slots.set(key, { element, handlers });
       if (handle.attach) {
         try {
@@ -398,13 +448,16 @@ export function createNativeFeedManager(input: {
       slots.delete(key);
       if (handle.detach) await quietly(() => handle.detach?.(slot.element));
     },
-    async pause() {
-      if (destroyed) return;
-      await pauseNow();
+    pause() {
+      if (destroyed) return Promise.resolve(false);
+      return pauseNow();
     },
     resume() {
-      if (destroyed) return;
-      resumeNow();
+      if (destroyed) return false;
+      return resumeNow();
+    },
+    blocked() {
+      return pauseFailed;
     },
     markOverlay(open: boolean) {
       if (open) {
@@ -418,7 +471,9 @@ export function createNativeFeedManager(input: {
       destroyed = true;
       slots.clear();
       paused = false;
-      pausePromise = null;
+      pauseAttempt = null;
+      // التدمير لا يُلغي حقيقة فشل سابق، لكن لا مقبض بعده فلا معنى للحالة.
+      pauseFailed = false;
       for (const listener of listeners) await quietly(() => listener.remove());
       listeners.length = 0;
       await quietly(() => handle.destroy());
@@ -570,8 +625,15 @@ async function createManagerOnce(input: {
     return { ok: false, reason: 'error' };
   }
 
-  // نافذة مفتوحة عند الإنشاء: يُنتظر اكتمال الإيقاف قبل أي إرفاق.
-  if (input.overlay.open()) await manager.pause();
+  // نافذة مفتوحة عند الإنشاء: يُنتظر اكتمال الإيقاف قبل أي إرفاق، وفشله
+  // يجعل الإنشاء فاشلاً (يُدمَّر المقبض) فلا إعلان فوق نافذة مفتوحة.
+  if (input.overlay.open()) {
+    const pausedOk = await manager.pause();
+    if (!pausedOk) {
+      await manager.destroy();
+      return { ok: false, reason: 'error' };
+    }
+  }
 
   const unwatch = input.overlay.watch?.((open) => manager.markOverlay(open)) ?? (() => undefined);
   return { ok: true, manager, unwatch };

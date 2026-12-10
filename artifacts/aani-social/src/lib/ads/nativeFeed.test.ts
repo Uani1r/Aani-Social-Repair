@@ -14,6 +14,8 @@
  *  8. تغطية النوافذ: إنشاء ونافذة مفتوحة ⇒ إيقاف مكتمل قبل الإرفاق، وفتح/
  *     إغلاق متداخل ⇒ إيقاف واستئناف مرة واحدة، وبلا مدير إضافي.
  *  9. متتبع الحجز: لا تأكيد بلا حدث، ولا تأكيد بعد التحرير أو انتهاء الصلاحية.
+ * 10. فشل `handle.pause()` لا يُعدّ إيقافاً: لا إرفاق ولا استئناف حتى تنجح
+ *     محاولة تالية، ويُسجَّل الخطأ ولا يُبتلع.
  */
 
 import assert from 'node:assert/strict';
@@ -43,6 +45,7 @@ function createFakeApi(options: {
   let createFailures = options.createFailures ?? 0;
   let destroyCalls = 0;
   let pauseBlocked = false;
+  let pauseFails = false;
   let releasePause: (() => void) | null = null;
 
   const handle: NativeFeedSessionHandle = {
@@ -67,6 +70,10 @@ function createFakeApi(options: {
     },
     async pause() {
       calls.push('pause:start');
+      if (pauseFails) {
+        calls.push('pause:fail');
+        throw new Error('pause failed');
+      }
       if (!pauseBlocked) {
         calls.push('pause:end');
         return;
@@ -112,6 +119,10 @@ function createFakeApi(options: {
     listenerCount: (event: string) => (listeners.get(event) ?? []).length,
     blockPause() {
       pauseBlocked = true;
+    },
+    /** يفشل `handle.pause()` ما دام مفعّلاً (لفحص منع الإعلان وعدم الابتلاع). */
+    setPauseFails(next: boolean) {
+      pauseFails = next;
     },
     finishPause() {
       pauseBlocked = false;
@@ -486,16 +497,17 @@ test('فشل مستمع فشل التحميل: إزالة المستمع الج�
 test('pause/resume: مرة واحدة لكل تحوّل، وبعد التدمير لا شيء', async () => {
   await withManager('aani-test-pause', async ({ manager, fake }) => {
     // إيقاف/استئناف متكرران بلا تحوّل لا يكرران الاستدعاء.
-    await manager.pause();
-    await manager.pause();
-    manager.resume();
-    manager.resume();
+    assert.equal(await manager.pause(), true, 'الإيقاف الناجح لم يُعدّ نجاحاً');
+    assert.equal(await manager.pause(), true);
+    assert.equal(manager.blocked(), false, 'حالة حجب بلا فشل إيقاف');
+    assert.equal(manager.resume(), true);
+    assert.equal(manager.resume(), true);
     assert.equal(fake.calls.filter((call) => call === 'pause:start').length, 1);
     assert.equal(fake.calls.filter((call) => call === 'resume').length, 1);
 
     await manager.destroy();
-    await manager.pause();
-    manager.resume();
+    assert.equal(await manager.pause(), false, 'إيقاف بعد التدمير');
+    assert.equal(manager.resume(), false, 'استئناف بعد التدمير');
     assert.equal(fake.calls.filter((call) => call === 'pause:start').length, 1, 'إيقاف بعد التدمير');
     assert.equal(fake.calls.filter((call) => call === 'resume').length, 1, 'استئناف بعد التدمير');
   });
@@ -597,6 +609,79 @@ test('فتح وإغلاق النوافذ: إيقاف مرة واحدة واست�
     },
     { overlay: overlay.overlay },
   );
+});
+
+/** يفشل `handle.pause()` فلا إعلان فوق نافذة، والخطأ يُسجَّل ولا يُبتلع. */
+test('فشل الإيقاف: لا إرفاق ولا استئناف، والخطأ يُسجَّل بلا ابتلاع', async () => {
+  const overlay = createOverlay(false);
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map((arg) => String(arg)).join(' '));
+  };
+  try {
+    await withManager(
+      'aani-test-pause-fails',
+      async ({ manager, fake }) => {
+        assert.equal(await manager.attach('slot-a', element), true);
+
+        fake.setPauseFails(true);
+        overlay.set(true);
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+        // الإيقاف لم يُعدّ ناجحاً: الحالة غير آمنة لعرض إعلان.
+        assert.equal(manager.blocked(), true, 'فشل الإيقاف لم يُسجَّل كحالة آمنة');
+        assert.equal(
+          warnings.some((line) => line.includes('native feed pause failed')),
+          true,
+          'فشل الإيقاف ابتُلع صامتاً',
+        );
+
+        // لا إرفاق فوق نافذة مفتوحة ما دام الإخفاء فاشلاً.
+        assert.equal(await manager.attach('slot-b', element), false);
+        assert.equal(fake.calls.includes('attach:slot-b:element'), false, 'أُرفق إعلان بعد فشل الإيقاف');
+        assert.equal(manager.attached(), 1, 'بطاقة أُضيفت بعد فشل الإيقاف');
+
+        // إغلاق النافذة لا يستأنف قبل معالجة الفشل.
+        overlay.set(false);
+        assert.equal(fake.calls.filter((call) => call === 'resume').length, 0, 'استئناف بعد فشل الإيقاف');
+        assert.equal(manager.resume(), false, 'الاستئناف نجح مع فشل الإيقاف');
+
+        // معالجة الفشل بمحاولة إيقاف ناجحة تسمح بالاستئناف مرة واحدة.
+        fake.setPauseFails(false);
+        assert.equal(await manager.pause(), true, 'المحاولة التالية لم تنجح');
+        assert.equal(manager.blocked(), false, 'الحالة بقيت محجوبة بعد النجاح');
+        assert.equal(manager.resume(), true);
+        assert.equal(fake.calls.filter((call) => call === 'resume').length, 1, 'الاستئناف لم يقع مرة واحدة');
+      },
+      { overlay: overlay.overlay },
+    );
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test('إنشاء ونافذة مفتوحة وفشل الإيقاف: لا مدير ويُدمَّر المقبض', async () => {
+  const overlay = createOverlay(true);
+  const originalWarn = console.warn;
+  console.warn = () => undefined;
+  try {
+    const fake = createFakeApi();
+    fake.setPauseFails(true);
+    const acquired = await acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-test-pause-create-fails',
+      overlay: overlay.overlay,
+    });
+    assert.equal(acquired.ok, false, 'مدير أُنشئ رغم فشل الإيقاف');
+    assert.equal(acquired.ok === false ? acquired.reason : null, 'error');
+    assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُدمَّر بعد فشل الإيقاف');
+    assert.equal(overlay.watchers(), 0, 'اشتراك تغطية بقي بلا مدير');
+    await destroyNativeFeedManagers();
+  } finally {
+    console.warn = originalWarn;
+  }
 });
 
 test('التدمير: إزالة المستمعين مرة واحدة، والأحداث المتأخرة لا تُبلَّغ', async () => {
