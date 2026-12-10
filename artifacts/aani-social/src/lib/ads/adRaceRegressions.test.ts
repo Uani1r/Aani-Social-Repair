@@ -337,7 +337,7 @@ test('مكافأة الويب: حدث وحدة أخرى لا يعرض ولا ي�
   assert.equal(readyCalls, 1, 'جهوزية مكررة عُوملت');
   fake.emit('rewardedSlotGranted', { slot: target, payload: 'target' });
   fake.emit('rewardedSlotClosed', { slot: target });
-  timers.runAll();
+  // الإغلاق يُحسم ميكروتاسكاً واحداً (لا مؤقت): لا تُشغّل مهلة العرض هنا.
   assert.deepEqual(await pending, { status: 'granted', payload: 'target' });
   // تنظيف كامل: الاستهداف أُزيل والوحدة دُمّرت والمستمعات أُزيلت.
   assert.deepEqual(fake.targeting, ['custom_data=signed-session', 'custom_data=cleared']);
@@ -363,7 +363,6 @@ test('مكافأة الويب: منح متأخر بعد الإغلاق لا يُ
   fake.emit('rewardedSlotGranted', { slot: target, payload: 'late' });
   fake.emit('rewardedSlotGranted', { slot: target, payload: 'again' });
   fake.emit('rewardedSlotClosed', { slot: target });
-  timers.runAll();
   const outcome: RewardedOutcome = await pending;
   assert.deepEqual(outcome, { status: 'granted', payload: 'late' });
   assert.deepEqual(fake.destroyed, [target.id], 'الوحدة لم تُدمر مرة واحدة');
@@ -383,7 +382,6 @@ test('إغلاق بلا منح: لا مكافأة ولا استهداف متبق
   const target = fake.slot();
   assert.ok(target);
   fake.emit('rewardedSlotClosed', { slot: target });
-  timers.runAll();
   assert.deepEqual(await pending, { status: 'closed' });
   assert.deepEqual(fake.targeting, ['custom_data=signed-session', 'custom_data=cleared']);
 });
