@@ -1,11 +1,12 @@
-// اختبار سافاري على iPhone: ردّ preflight CORS وقبل المصادقة — بلا شبكة ولا أسرار.
+// اختبار سافاري على iPhone: preflight كما يرسله المتصفح فعلاً — بلا شبكة ولا أسرار.
 //
 // يثبت:
-//   1. طلب OPTIONS يُرَدّ قبل أي مصادقة وقبل أي نداء خادمي (لا جلسة ولا شبكة).
-//   2. الترويسات تسمح بالترويسة المخصّصة `x-aani-ad-platform` والـAuthorization
-//      وPOST، وإلا يرفض السفاري الطلب قبل وصوله إلى المعالج.
-//   3. الردود العادية تحمل `Access-Control-Allow-Origin` أيضاً.
-//   4. طلب غير POST وغير OPTIONS يبقى 405، وبلا رمز يبقى 401.
+//   1. طلب OPTIONS يُرَدّ 204 قبل أي مصادقة وقبل أي نداء خادمي (لا جلسة ولا شبكة).
+//   2. `Access-Control-Allow-Headers` يسمّي كل ترويسة يطلبها supabase-js في
+//      `Access-Control-Request-Headers`: authorization، apikey، content-type،
+//      x-client-info، x-aani-ad-platform — والمطابقة بلا حساسية لحالة الأحرف.
+//   3. `Access-Control-Allow-Methods` تسمح بـPOST وOPTIONS، والرد يحمل Origin.
+//   4. الردود العادية (401 و405) تحمل `Access-Control-Allow-Origin` أيضاً.
 
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
@@ -15,6 +16,18 @@ import {
 import { createAdRewardSessionHandler } from "../ad-reward-session/index.ts";
 
 const SUPABASE_URL = "https://test.supabase.local";
+
+const SAFARI_IPHONE_USER_AGENT =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1";
+
+/** الترويسات التي يطلبها نداء supabase-js فعلياً من هذه الدالة. */
+const SUPABASE_JS_PREFLIGHT_HEADERS = [
+  "authorization",
+  "apikey",
+  "content-type",
+  "x-client-info",
+  AD_REWARD_PLATFORM_HEADER,
+];
 
 function deps(calls: string[] = []) {
   const env: Record<string, string> = {
@@ -38,10 +51,22 @@ function deps(calls: string[] = []) {
   };
 }
 
+/** preflight متصفح حقيقي: Origin وطريقة مطلوبة وترويسات مطلوبة. */
+function preflightRequest(requestedHeaders: string[]): Request {
+  return new Request(`${SUPABASE_URL}/functions/v1/ad-reward-session`, {
+    method: "OPTIONS",
+    headers: new Headers({
+      "user-agent": SAFARI_IPHONE_USER_AGENT,
+      origin: "https://aani-social.test",
+      "access-control-request-method": "POST",
+      "access-control-request-headers": requestedHeaders.join(", "),
+    }),
+  });
+}
+
 function request(method: string, bearer = false): Request {
   const headers = new Headers({
-    "user-agent":
-      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1",
+    "user-agent": SAFARI_IPHONE_USER_AGENT,
     [AD_REWARD_PLATFORM_HEADER]: "web",
     origin: "https://aani-social.test",
   });
@@ -52,27 +77,73 @@ function request(method: string, bearer = false): Request {
   });
 }
 
-Deno.test("سفاري: preflight OPTIONS يُرَدّ قبل المصادقة وبلا أي نداء خادمي", async () => {
+/**
+ * أسماء الترويسات في ترويسة الرد، مفصولة بفواصل وبلا حساسية لحالة الأحرف:
+ * `Authorization` و`authorization` اسم واحد، فلا يكفي فحص وجود نص الترويسة.
+ */
+function listedNames(response: Response, header: string): Set<string> {
+  const raw = response.headers.get(header) ?? "";
+  return new Set(
+    raw
+      .split(",")
+      .map((name) => name.trim().toLowerCase())
+      .filter((name) => name.length > 0),
+  );
+}
+
+Deno.test("سفاري: preflight OPTIONS يُرَدّ 204 قبل المصادقة وبلا أي نداء خادمي", async () => {
   const calls: string[] = [];
   const handler = createAdRewardSessionHandler(deps(calls));
-  const response = await handler(request("OPTIONS"));
+  const response = await handler(preflightRequest(SUPABASE_JS_PREFLIGHT_HEADERS));
 
   assertEquals(response.status, 204);
-  const headers = response.headers;
-  const allowed = headers.get("access-control-allow-headers") ?? "";
-  assert(allowed.includes("authorization"), "الترويسة لا تسمح بالـAuthorization");
-  assert(
-    allowed.includes(AD_REWARD_PLATFORM_HEADER),
-    "الترويسة لا تسمح بترويسة المنصة المخصّصة",
-  );
-  assert(
-    (headers.get("access-control-allow-methods") ?? "").includes("POST"),
-    "الطريقة POST غير مسموحة في preflight",
-  );
-  assertEquals(headers.get("access-control-allow-origin"), "*");
+  assertEquals(response.headers.get("access-control-allow-origin"), "*");
+
+  const methods = listedNames(response, "access-control-allow-methods");
+  assert(methods.has("post"), "الطريقة POST غير مسموحة في preflight");
+  assert(methods.has("options"), "الطريقة OPTIONS غير مسموحة في preflight");
+
+  const allowed = listedNames(response, "access-control-allow-headers");
+  for (const name of SUPABASE_JS_PREFLIGHT_HEADERS) {
+    assert(
+      allowed.has(name),
+      `الترويسة المطلوبة ${name} غير مسموحة في preflight`,
+    );
+  }
+
   // بلا مصادقة وبلا أي نداء: preflight لا ينشئ جلسة ولا يتحقق من رمز.
-  assertEquals(calls.length, 0, "preflight أجرى نداء خادمياً");
-  assertEquals(await response.text(), "");
+  assertEquals(calls.length, 0, "preflight أجرى نداءً خادمياً");
+  assertEquals(await response.text(), "", "preflight أرجع جسماً");
+});
+
+Deno.test("سفاري: الترويسات تُطابَق بالاسم بلا حساسية لحالة الأحرف", async () => {
+  const calls: string[] = [];
+  const handler = createAdRewardSessionHandler(deps(calls));
+  // المتصفح يرسل الأسماء كما يشاء: المطابقة بالاسم لا بالنص الحرفي.
+  const requested = [
+    "Authorization",
+    "APIKEY",
+    "Content-Type",
+    "X-Client-Info",
+    "X-Aani-Ad-Platform",
+  ];
+  const response = await handler(preflightRequest(requested));
+
+  assertEquals(response.status, 204);
+  const allowed = listedNames(response, "access-control-allow-headers");
+  for (const name of requested) {
+    assert(
+      allowed.has(name.toLowerCase()),
+      `الترويسة ${name} غير مسموحة في preflight`,
+    );
+  }
+
+  // القائمة هي الترويسات المطلوبة وحدها: لا ترويسة زائدة تُسمح بلا استخدام.
+  const expected = SUPABASE_JS_PREFLIGHT_HEADERS
+    .map((name) => name.toLowerCase())
+    .sort();
+  assertEquals([...allowed].sort(), expected);
+  assertEquals(calls.length, 0, "preflight أجرى نداءً خادمياً");
 });
 
 Deno.test("سفاري: بلا رمز 401، وكل رد يحمل ترويسة CORS", async () => {
@@ -81,7 +152,7 @@ Deno.test("سفاري: بلا رمز 401، وكل رد يحمل ترويسة COR
   const response = await handler(request("POST"));
   assertEquals(response.status, 401);
   assertEquals(response.headers.get("access-control-allow-origin"), "*");
-  assertEquals(calls.length, 0, "تحقق بلا رمز أجرى نداء خادمياً");
+  assertEquals(calls.length, 0, "تحقق بلا رمز أجرى نداءً خادمياً");
 });
 
 Deno.test("طريقة غير POST: 405 بلا مصادقة ولا نداء", async () => {

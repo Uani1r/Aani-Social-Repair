@@ -53,10 +53,31 @@ function jsonResponse(body: Record<string, unknown>, status: number): Response {
 }
 
 /**
+ * الترويسات التي يرسلها `supabase.functions.invoke` فعلياً، فتُذكر في
+ * `Access-Control-Request-Headers` عند preflight:
+ *
+ * - `authorization` و`apikey`: مصادقة العميل (Bearer) ومفتاح anon.
+ * - `content-type`: جسم POST من نوع JSON.
+ * - `x-client-info`: يضيفها supabase-js على كل نداء دالة، وبلا السماح بها
+ *   يُرفض preflight قبل وصول الطلب.
+ * - `x-aani-ad-platform`: ترويسة المنصة المخصّصة (`web`/`android`/`ios`).
+ *
+ * لا ترويسة أخرى: القائمة ثابتة وواحدة، فلا يُسمح بما لا يُستخدم.
+ */
+const CORS_ALLOWED_HEADERS = [
+  "authorization",
+  "apikey",
+  "content-type",
+  "x-client-info",
+  AD_REWARD_PLATFORM_HEADER,
+].join(", ");
+
+/**
  * ترويسات CORS لطلب السفاري على iPhone: ترويسة المنصة المخصّصة
- * (`x-aani-ad-platform`) والـAuthorization تُخرجان الطلب عن «الطلب البسيط»، فيسبق
- * كل نداء Safari عُرفُ OPTIONS (preflight). بلا ردّ preflight صحيح يُرفض الطلب
- * قبل وصوله إلى المعالج إطلاقاً، فلا جلسة ولا إعلان في Safari.
+ * (`x-aani-ad-platform`) وترويسة `x-client-info` والـAuthorization تُخرجان
+ * الطلب عن «الطلب البسيط»، فيسبق كل نداء Safari عُرفُ OPTIONS (preflight).
+ * بلا ردّ preflight صحيح يُرفض الطلب قبل وصوله إلى المعالج إطلاقاً، فلا جلسة
+ * ولا إعلان في Safari.
  *
  * لا أسرار هنا: لا تُقرأ هوية المستخدم ولا تُنشأ جلسة في OPTIONS، ولا تُسمح
  * المصادر إلا بالترويسات المطلوبة وحدها.
@@ -67,8 +88,7 @@ function corsPreflightResponse(): Response {
     headers: {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers":
-        `authorization, apikey, content-type, ${AD_REWARD_PLATFORM_HEADER}`,
+      "Access-Control-Allow-Headers": CORS_ALLOWED_HEADERS,
       "Access-Control-Max-Age": "600",
     },
   });
