@@ -104,3 +104,31 @@ export const AD_RESERVATION_TTL_MS = 2 * 60 * 1000;
  * تحميل الإعلان (`RENDER_TIMEOUT_MS`). بعدها لا تثبيت ويُحرَّر الحجز.
  */
 export const AD_VIEWABLE_TIMEOUT_MS = 10 * 1000;
+
+
+/** أسباب «لا إعلان» المعروفة (مصدر تحقق واحد لأي سبب قادم من طبقة أخرى). */
+const AD_NO_AD_REASONS: ReadonlySet<string> = new Set<string>([
+  'global_disabled',
+  'placement_disabled',
+  'daily_cap',
+  'no_provider',
+  'no_inventory',
+  'consent',
+  'cancelled',
+  'unsupported',
+  'error',
+]);
+
+/**
+ * يضيّق سبب «لا إعلان» القادم من طبقة أخرى (مزود/مدير) إلى نوعه المعروف.
+ *
+ * السبب: `NativeFeedReservation.reason` نص حر من الإضافة، ونقله كما هو إلى
+ * `AdResult` يكسر النوع ويُدخل سبباً غير معروف إلى التشخيص. أي سبب غير معروف
+ * يصبح `error` (fail-closed) بلا `any` ولا تحويل أعمى.
+ */
+export function adNoAdReason(value: unknown): AdNoAdReason {
+  if (typeof value === 'string' && AD_NO_AD_REASONS.has(value)) {
+    return value as AdNoAdReason;
+  }
+  return 'error';
+}

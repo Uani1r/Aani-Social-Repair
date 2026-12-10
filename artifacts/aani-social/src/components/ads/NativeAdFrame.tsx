@@ -13,6 +13,7 @@ import {
 } from '@/lib/ads/nativeFeed';
 import { readNativeUnit } from '@/lib/ads/providerNative';
 import type { AdPlacement, AdResult, AdsSettings } from '@/lib/ads/types';
+import { adNoAdReason } from '@/lib/ads/types';
 
 type NativeAdFrameProps = {
   placement: AdPlacement;
@@ -117,7 +118,7 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       // الحجز قبل أي إنشاء: بلا حجز (السقف اليومي/الموضع/الشبكة) لا إعلان.
       const reservation = await tracker.start();
       if (!reservation.allowed) {
-        report({ kind: 'none', reason: reservation.reason });
+        report({ kind: 'none', reason: adNoAdReason(reservation.reason) });
         if (active) setState('none');
         return;
       }

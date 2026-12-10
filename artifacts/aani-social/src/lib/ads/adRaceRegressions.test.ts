@@ -24,7 +24,17 @@ import {
 } from './providerWeb';
 import { adSlotDecision, runReservedAdFlow } from './rules';
 import { nativeFormatFor, nativePlacementSupported } from './formats';
+import { adNoAdReason } from './types';
 import type { AdResult, AdsSettings } from './types';
+
+test('سبب «لا إعلان» من طبقة أخرى يُضبط إلى نوعه المعروف', () => {
+  assert.equal(adNoAdReason('daily_cap'), 'daily_cap');
+  assert.equal(adNoAdReason('no_provider'), 'no_provider');
+  // سبب حر غير معروف أو غير نصي: error (fail-closed) لا تمرير أعمى.
+  assert.equal(adNoAdReason('weird'), 'error');
+  assert.equal(adNoAdReason(undefined), 'error');
+  assert.equal(adNoAdReason(3), 'error');
+});
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

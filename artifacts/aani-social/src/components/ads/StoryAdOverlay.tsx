@@ -30,13 +30,20 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
   // لأُعيد تنفيذ الطلب وتكرر الإعلان. المرجع يبقي الطلب مرة واحدة لكل فتح.
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
+  // إغلاق واحد لكل غلاف: الإلغاء ونتيجة الوعد لا يُغلقان مرتين.
+  const closedRef = useRef(false);
+  const finish = () => {
+    if (closedRef.current) return;
+    closedRef.current = true;
+    onDoneRef.current();
+  };
   const requestGateRef = useRef<ReturnType<typeof createStoryAdRequestGate> | null>(null);
   if (!requestGateRef.current) requestGateRef.current = createStoryAdRequestGate();
-  const close = () => onDoneRef.current();
+  const close = () => finish();
 
   useEffect(() => {
     if (!canRequest) {
-      onDoneRef.current();
+      finish();
       return undefined;
     }
     // طلب واحد لكل فتح للعارض: إعادة الرسم بعد بدء الطلب لا تطلب إعلاناً ثانياً.
@@ -54,13 +61,25 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
       if (controller.signal.aborted) return;
       if (result.kind === 'ad' && result.fullscreen) {
         // الإعلان الأصلي عرض نفسه وانتهى: لا حاوية ولا حالة ظاهرة بعده.
-        onDoneRef.current();
-      } else if (result.kind === 'ad') {
-        setVisible(true);
-      } else {
-        // تعذّر التحميل أو غياب المخزون أو الإلغاء: يُغلق الإعلان وتُستأنف القصة.
-        onDoneRef.current();
+        finish();
+        return;
       }
+      if (result.kind === 'ad') {
+        // إعلان ويب داخل الحاوية: يُعرض، ثم يُحسم ظهوره.
+        setVisible(true);
+        const viewable = result.viewable;
+        if (!viewable) return;
+        void viewable.then((seen) => {
+          if (controller.signal.aborted) return;
+          // ظهور مثبت: يبقى الإعلان معروضاً وزر «تخطّي» يُغلق الغلاف (لا مدة
+          // إغلاق اعتباطية لإعلان ناجح). وعدم الظهور (مهلة/إلغاء/فشل تثبيت):
+          // يُغلق الغلاف ويُستأنف المشاهد مرة واحدة، فلا غلاف فارغ ولا توقف.
+          if (!seen) finish();
+        });
+        return;
+      }
+      // تعذّر التحميل أو غياب المخزون أو الإلغاء: يُغلق الإعلان وتُستأنف القصة.
+      finish();
     })();
     return () => {
       controller.abort();
