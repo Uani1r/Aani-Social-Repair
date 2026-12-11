@@ -183,7 +183,9 @@ export function ProfileRoseBadgeInline({ editor, stageRef }: EditorProps) {
       const timer = window.setTimeout(() => {
         pressRef.current = null;
         // الموضع الأولي من مكان الوردة الحالي نفسه، فلا تقفز عند بدء التعديل.
-        const seed = rosePercentFromRects(roseRef.current, stageRef.current);
+        const roseRect = roseRef.current?.getBoundingClientRect() ?? null;
+        const stageRect = stageRef.current?.getBoundingClientRect() ?? null;
+        const seed = rosePercentFromRects(roseRect, stageRect);
         if (!seed) return;
         editor.begin(seed);
       }, ROSE_BADGE_LONG_PRESS_MS);
@@ -319,7 +321,9 @@ export function ProfileRoseBadgeLayer({ editor, stageRef }: EditorProps) {
         const timer = window.setTimeout(() => {
           if (gestureRef.current) gestureRef.current.pressTimer = null;
           const saved = editor.placement;
-          const seed = saved ?? rosePercentFromRects(roseRef.current, stageRef.current);
+          const roseRect = roseRef.current?.getBoundingClientRect() ?? null;
+          const stageRect = stageRef.current?.getBoundingClientRect() ?? null;
+          const seed = saved ?? rosePercentFromRects(roseRect, stageRect);
           if (!seed) return;
           editor.begin(seed);
         }, ROSE_BADGE_LONG_PRESS_MS);
