@@ -288,3 +288,56 @@ export function createPopularityBannerController(
     },
   };
 }
+
+/** مستمع من الإضافة (المقاس/فشل التحميل) — يُزال عند إغلاق النافذة. */
+export interface PopularityBannerListener {
+  remove: () => Promise<void> | void;
+}
+
+export interface PopularityBannerStartInput {
+  /** هل النافذة ما زالت مفتوحة؟ يُفحص بعد كل `await` وقبل العرض. */
+  isActive: () => boolean;
+  /** مستمعو البانر بالترتيب؛ تسجيل كل واحد قد يتأخر. */
+  listeners: ReadonlyArray<() => Promise<PopularityBannerListener>>;
+  /** يضمّ المستمع المسجَّل إلى قائمة إزالة الإغلاق. */
+  keep: (listener: PopularityBannerListener) => void;
+  /** عرض البانر — لا يُستدعى بعد إغلاق النافذة. */
+  present: () => Promise<PopularityBannerOutcome>;
+}
+
+/** إزالة مستمع متأخر بلا رمي: التنظيف لا يفشل الإغلاق ولا التطبيق. */
+async function removePopularityBannerListener(
+  listener: PopularityBannerListener,
+): Promise<void> {
+  try {
+    await listener.remove();
+  } catch {
+    // الإزالة لا تفشل التطبيق.
+  }
+}
+
+/**
+ * تسلسل فتح بانر الشعبية: تسجيل المستمعين ثم العرض.
+ *
+ * - إغلاق النافذة أثناء تسجيل مستمع: المستمع المتأخر يُزال **فوراً** ولا
+ *   يُحفظ، ولا يُستدعى `present` بعد الإغلاق (`dismissed`) — فلا بانر يظهر
+ *   بعد إغلاق الواجهة ولا مستمع يتسرّب.
+ * - إغلاق بين اكتمال التسجيل وقبل العرض: `dismissed` أيضاً بلا عرض.
+ * - فشل تسجيل مستمع: يُرمى كما هو، فيُخلّي الخطّاف المساحة المحجوزة.
+ */
+export async function startPopularityBanner(
+  input: PopularityBannerStartInput,
+): Promise<PopularityBannerOutcome> {
+  for (const register of input.listeners) {
+    const listener = await register();
+    if (!input.isActive()) {
+      // النافذة أُغلقت أثناء التسجيل: لا يُحفظ المتأخر، ويُزال الآن.
+      await removePopularityBannerListener(listener);
+      return 'dismissed';
+    }
+    input.keep(listener);
+  }
+  // أُغلقت النافذة بعد التسجيل وقبل العرض: لا بانر بعد الإغلاق.
+  if (!input.isActive()) return 'dismissed';
+  return input.present();
+}

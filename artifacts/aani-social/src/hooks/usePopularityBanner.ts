@@ -8,7 +8,9 @@ import {
   createPopularityBannerController,
   popularityBannerDecision,
   readPopularityBannerUnit,
+  startPopularityBanner,
   type PopularityBannerController,
+  type PopularityBannerListener,
 } from '@/lib/ads/popularityBanner';
 
 /**
@@ -54,7 +56,7 @@ export function usePopularityBanner(open: boolean): number {
     }
 
     let active = true;
-    const listeners: Array<{ remove: () => Promise<void> | void }> = [];
+    const listeners: PopularityBannerListener[] = [];
     if (!controllerRef.current) {
       controllerRef.current = createPopularityBannerController(
         {
@@ -91,24 +93,31 @@ export function usePopularityBanner(open: boolean): number {
         const { AdMob, BannerAdPluginEvents } = await import(
           '@capacitor-community/admob'
         );
+        // أُغلقت النافذة أثناء استيراد الإضافة: لا تسجيل ولا عرض.
         if (!active) return;
-        // مستمعان فقط: المقاس (لحجز المساحة) وفشل التحميل (لإخلاء المساحة).
-        listeners.push(
-          await AdMob.addListener(BannerAdPluginEvents.SizeChanged, (size) => {
-            if (!active) return;
-            setReserve(size.height > 0 ? size.height : BANNER_FALLBACK_HEIGHT);
-          }),
-        );
-        listeners.push(
-          await AdMob.addListener(BannerAdPluginEvents.FailedToLoad, () => {
-            if (active) setReserve(0);
-          }),
-        );
-        const outcome = await controller.present(decision.unit);
+        const outcome = await startPopularityBanner({
+          isActive: () => active,
+          // مستمعان فقط: المقاس (لحجز المساحة) وفشل التحميل (لإخلاء المساحة).
+          listeners: [
+            () => AdMob.addListener(BannerAdPluginEvents.SizeChanged, (size) => {
+              if (!active) return;
+              setReserve(size.height > 0 ? size.height : BANNER_FALLBACK_HEIGHT);
+            }),
+            () => AdMob.addListener(BannerAdPluginEvents.FailedToLoad, () => {
+              if (active) setReserve(0);
+            }),
+          ],
+          // المستمع المتأخر بعد الإغلاق يُزال داخل `startPopularityBanner`
+          // فوراً ولا يُحفظ هنا، فلا تسرّب.
+          keep: (listener) => {
+            listeners.push(listener);
+          },
+          present: () => controller.present(decision.unit),
+        });
         if (!active) return;
         setReserve(outcome === 'shown' ? BANNER_FALLBACK_HEIGHT : 0);
       } catch {
-        // فشل الاستيراد/الاستماع: لا بانر ولا مساحة محجوزة.
+        // فشل الاستيراد/التسجيل: لا بانر ولا مساحة محجوزة.
         if (active) setReserve(0);
       }
     })();

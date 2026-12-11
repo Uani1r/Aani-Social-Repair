@@ -19,6 +19,9 @@
  * 12. رمي متزامن من `removeBanner` لا يُفقد الحالة: الإعادة تبقى ممكنة.
  * 13. لا عرض جديد قبل تنظيف البانر القديم، والإزالة الجارية واحدة يشاركها
  *     كل نداء — فلا عرض جديد فوق بانر قديم.
+ * 14. إغلاق النافذة أثناء تسجيل مستمع: المستمع المتأخر يُزال فوراً ولا
+ *     يُحفظ، ولا يُستدعى العرض بعد الإغلاق.
+ * 15. إغلاق بين اكتمال التسجيل وقبل العرض: لا عرض أيضاً.
  */
 
 import assert from 'node:assert/strict';
@@ -29,6 +32,8 @@ import {
   createPopularityBannerController,
   popularityBannerDecision,
   readPopularityBannerUnit,
+  startPopularityBanner,
+  type PopularityBannerListener,
 } from './popularityBanner';
 
 const UNIT = 'ca-app-pub-0000000000000000/1111111111';
@@ -513,4 +518,108 @@ test('رمي متزامن من removeBanner لا يُفقد الحالة', async
     'عرض بدأ قبل انتهاء تنظيف البانر القديم',
   );
   assert.equal(banner.state.visible, true);
+});
+
+test('إغلاق النافذة أثناء تسجيل مستمع: لا عرض ولا مستمع متأخر', async () => {
+  const late = deferred<PopularityBannerListener>();
+  const kept: PopularityBannerListener[] = [];
+  const removed: string[] = [];
+  let active = true;
+  let presentCount = 0;
+
+  const running = startPopularityBanner({
+    isActive: () => active,
+    listeners: [
+      async () => ({
+        remove: () => {
+          removed.push('sizes');
+        },
+      }),
+      // تسجيل متأخر: يحاكي `AdMob.addListener` لم يكتمل بعد.
+      () => late.promise,
+    ],
+    keep: (listener) => {
+      kept.push(listener);
+    },
+    present: async () => {
+      presentCount += 1;
+      return 'shown';
+    },
+  });
+
+  // المستمع الأول سُجّل، والثاني ما زال معلّقاً.
+  await flush();
+  assert.equal(kept.length, 1);
+  assert.equal(presentCount, 0);
+
+  // النافذة أُغلقت قبل اكتمال التسجيل.
+  active = false;
+  late.resolve({
+    remove: () => {
+      removed.push('failed');
+    },
+  });
+
+  assert.equal(await running, 'dismissed');
+  assert.equal(presentCount, 0, 'عُرض البانر بعد إغلاق النافذة');
+  assert.equal(kept.length, 1, 'حُفظ المستمع المتأخر بعد الإغلاق');
+  // المتأخر أُزيل فوراً، فلا تسرّب مستمعين.
+  assert.deepEqual(removed, ['failed'], 'لم يُزل المستمع المتأخر فوراً');
+});
+
+test('إغلاق بين اكتمال التسجيل وقبل العرض: لا عرض', async () => {
+  const kept: PopularityBannerListener[] = [];
+  const removed: string[] = [];
+  let active = true;
+  let presentCount = 0;
+
+  const running = startPopularityBanner({
+    isActive: () => active,
+    listeners: [
+      async () => ({ remove: () => { removed.push('sizes'); } }),
+      async () => ({ remove: () => { removed.push('failed'); } }),
+    ],
+    keep: (listener) => {
+      kept.push(listener);
+      // النافذة أُغلقت بعد آخر تسجيل وقبل بدء العرض.
+      if (kept.length === 2) active = false;
+    },
+    present: async () => {
+      presentCount += 1;
+      return 'shown';
+    },
+  });
+
+  assert.equal(await running, 'dismissed');
+  assert.equal(kept.length, 2);
+  assert.equal(presentCount, 0, 'عُرض البانر بعد إغلاق النافذة');
+  // الإزالة تبقى على الإغلاق: لا إزالة داخل محاولة أُغلقت بعد التسجيل.
+  assert.deepEqual(removed, []);
+});
+
+test('بعد اكتمال التسجيل يُعرض البانر مرة واحدة', async () => {
+  const kept: PopularityBannerListener[] = [];
+  const removed: string[] = [];
+  let active = true;
+  let presentCount = 0;
+
+  const running = startPopularityBanner({
+    isActive: () => active,
+    listeners: [
+      async () => ({ remove: () => { removed.push('sizes'); } }),
+      async () => ({ remove: () => { removed.push('failed'); } }),
+    ],
+    keep: (listener) => {
+      kept.push(listener);
+    },
+    present: async () => {
+      presentCount += 1;
+      return 'shown';
+    },
+  });
+
+  assert.equal(await running, 'shown');
+  assert.equal(presentCount, 1, 'لم يُعرض البانر مرة واحدة');
+  assert.equal(kept.length, 2, 'لم يُحفظ المستمعان قبل العرض');
+  assert.deepEqual(removed, []);
 });
