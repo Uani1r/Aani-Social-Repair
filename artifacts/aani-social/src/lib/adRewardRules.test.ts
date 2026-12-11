@@ -5,14 +5,18 @@ import {
   AD_REWARD_AMOUNT,
   AD_REWARD_MESSAGES,
   canRequestAdsAfterConsent,
+  createSharedConsentGate,
   describeAdRewardOutcome,
   interpretAdRewardClaim,
   isPrivacyOptionsRequired,
   parseAdRewardSession,
   shouldRequestTracking,
   shouldShowConsentForm,
+  runAdConsentFlow,
+  usesAndroidConsentGate,
   waitForConfirmedReward,
   type AdRewardOutcome,
+  type ConsentRead,
 } from './adRewardRules';
 
 test('رسالة النجاح تُعرض فقط بقيمة 5 عملات مؤكدة', () => {
@@ -161,4 +165,146 @@ test('خطأ قراءة المطالبة لا يُحوَّل إلى نجاح', a
     intervalMs: 1,
   }).catch(() => ({ kind: 'failed' as const }));
   assert.notEqual(outcome.kind, 'success');
+});
+
+
+test('بوّابة الموافقة: قراءة واحدة مشتركة، والرفض الصريح يُحفظ حتى خيارات الخصوصية', async () => {
+  // ردّان بالترتيب: رفض صريح أولاً ثم منح بعد أن يغيّر المستخدم خيارات الخصوصية.
+  const answers: ConsentRead[] = ['denied', 'granted'];
+  let runs = 0;
+  const gate = createSharedConsentGate(async () => {
+    const answer = answers[runs] ?? 'failed';
+    runs += 1;
+    return answer;
+  });
+
+  // نداءان متزامنان (Feed وReels مثلاً): قراءة UMP واحدة لا قراءتان.
+  const [first, second] = await Promise.all([gate.ensure(), gate.ensure()]);
+  assert.equal(runs, 1, 'نداءان متزامنان يفتحان قراءتين');
+  assert.equal(first, false);
+  assert.equal(second, false);
+
+  // رفض صريح محفوظ: لا نموذج موافقة جديد على كل إعلان.
+  assert.equal(await gate.ensure(), false);
+  assert.equal(runs, 1, 'الرفض المحفوظ أعاد السؤال');
+
+  // بعد نموذج خيارات الخصوصية: تُقرأ الموافقة من جديد وتُحترم المنح.
+  gate.reset();
+  assert.equal(await gate.ensure(), true);
+  assert.equal(runs, 2);
+
+  // المنح محفوظ أيضاً: لا سؤال ثالث قبل كل إعلان.
+  assert.equal(await gate.ensure(), true);
+  assert.equal(runs, 2);
+});
+
+test('فشل قراءة الموافقة ليس رفضاً محفوظاً', async () => {
+  // فشل قراءة، فشل نموذج، فشل إعادة قراءة، ثم نجاح: كل فشل يعيد المحاولة.
+  const answers: ConsentRead[] = ['failed', 'failed', 'failed', 'granted'];
+  let runs = 0;
+  const gate = createSharedConsentGate(async () => {
+    const answer = answers[runs] ?? 'granted';
+    runs += 1;
+    return answer;
+  });
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    assert.equal(await gate.ensure(), false);
+    assert.equal(runs, attempt + 1, 'الفشل المؤقت مُنع من إعادة المحاولة');
+  }
+  assert.equal(await gate.ensure(), true);
+  assert.equal(runs, 4);
+});
+
+test('reset أثناء قراءة معلّقة: النتيجة القديمة لا تُخزَّن بعدها', async () => {
+  // القراءة القديمة تُكمل بالرفض بعد reset، والقراءة الجديدة تمنح.
+  let runs = 0;
+  const pendingReads: Array<(read: ConsentRead) => void> = [];
+  const gate = createSharedConsentGate(() => {
+    runs += 1;
+    return new Promise<ConsentRead>((resolve) => {
+      pendingReads.push(resolve);
+    });
+  });
+
+  // 1) قراءة قديمة معلّقة.
+  const stale = gate.ensure();
+  assert.equal(runs, 1);
+
+  // 2) reset أثناء تعليقها: يُبطل قرارها.
+  gate.reset();
+
+  // 3) إغلاق القراءة القديمة بالرفض بعد reset: لا تُخزَّن.
+  pendingReads[0]?.('denied');
+  assert.equal(await stale, false);
+  assert.equal(runs, 1, 'القراءة القديمة لم تُكمل بعد');
+
+  // 4) قراءة جديدة تمنح الموافقة: هي وحدها التي تُحفظ.
+  const fresh = gate.ensure();
+  assert.equal(runs, 2, 'القراءة الجديدة لم تبدأ');
+  pendingReads[1]?.('granted');
+  assert.equal(await fresh, true);
+
+  // الرفض القديم لم يُخزَّن: المحاولة التالية تُقرأ من القرار الجديد (منح).
+  assert.equal(await gate.ensure(), true);
+  assert.equal(runs, 2, 'القرار القديم أُعيد تخزينه أو قُرئت الموافقة ثالثاً');
+});
+
+test('iOS والويب بلا تغيير: البوّابة لـAndroid وحده، والفشل يُحفظ كما كان', async () => {
+  // Android وحده يقرأ ببوّابة الموافقة الجديدة.
+  assert.equal(usesAndroidConsentGate('android'), true);
+  assert.equal(usesAndroidConsentGate('ios'), false, 'تغيّر مسار iOS');
+  assert.equal(usesAndroidConsentGate('web'), false, 'تغيّر مسار الويب');
+  assert.equal(usesAndroidConsentGate(''), false);
+
+  // سلوك iOS والويب السابق: وعد واحد يُحفظ حتى الفشل، وبلا إعادة محاولة.
+  let runs = 0;
+  const legacy = createSharedConsentGate(async () => {
+    runs += 1;
+    return 'failed';
+  }, { keepFailureAsDenial: true });
+
+  assert.equal(await legacy.ensure(), false);
+  assert.equal(await legacy.ensure(), false);
+  assert.equal(runs, 1, 'الفشل لم يُحفظ كما كان في iOS والويب');
+});
+
+
+test('canRequestAds=false بلا نموذج: فشل مؤقت لا تحفظه بوابة Android رفضاً', async () => {
+  // قراءة تمرّ بترتيب UMP الحقيقي: لا نموذج متاح، و`canRequestAds` false.
+  let consent = false;
+  let reads = 0;
+  const gate = createSharedConsentGate(async (): Promise<ConsentRead> => {
+    reads += 1;
+    const result = await runAdConsentFlow({
+      platform: 'android',
+      async initialize() {},
+      async requestConsentInfo() {
+        return { canRequestAds: consent, isConsentFormAvailable: false };
+      },
+      async showConsentForm() {
+        throw new Error('نموذج موافقة غير متاح');
+      },
+      async getConsentInfo() {
+        return { canRequestAds: consent, isConsentFormAvailable: false };
+      },
+      async trackingStatus() {
+        return 'notDetermined';
+      },
+      async requestTracking() {},
+    });
+    return result.outcome;
+  });
+
+  // الطلب الأول: بلا نموذج = فشل مؤقت، فلا إعلان الآن.
+  assert.equal(await gate.ensure(), false);
+
+  // لم يُحفظ رفضاً: الطلب التالي يقرأ الموافقة من جديد فيحترم المنح.
+  consent = true;
+  assert.equal(await gate.ensure(), true);
+  assert.equal(reads, 2, 'الفشل حُفظ رفضاً فلم تُقرأ الموافقة مرة ثانية');
+
+  // والمنح محفوظ بعد ذلك: لا قراءة ثالثة.
+  assert.equal(await gate.ensure(), true);
+  assert.equal(reads, 2);
 });

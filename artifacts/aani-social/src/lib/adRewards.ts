@@ -21,12 +21,15 @@ import {
   AD_REWARD_SESSION_FUNCTION,
   adRewardPlatformHeaders,
   createSharedInitializer,
+  createSharedConsentGate,
   interpretAdRewardClaim,
   isPrivacyOptionsRequired,
   parseAdRewardSession,
   runAdConsentFlow,
+  usesAndroidConsentGate,
   waitForConfirmedReward,
   type AdRewardOutcome,
+  type ConsentRead,
 } from '@/lib/adRewardRules';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 
@@ -95,40 +98,65 @@ function readTrackingStatus(value: TrackingAuthorizationStatus | undefined): str
 /**
  * التهيئة والموافقة: يُنفَّذ الترتيب في `runAdConsentFlow` (نقي ومُختبر):
  * معلومات الموافقة → النموذج عند توفره → `canRequestAds` → التهيئة مرة واحدة
- * → ATT على iOS وحده وبحالة notDetermined. الوعد مشترك لكل تشغيل، والتهيئة
- * مشتركة كذلك فلا تهيئة متزامنة أو متكررة.
+ * → ATT على iOS وحده وبحالة notDetermined. التهيئة مشتركة فلا تكرار ولا تزامن.
+ *
+ * Android وحده يقرأ الموافقة ببوّابة: القرار الصريح (منح أو رفض) وحده يُحفظ،
+ * والفشل المؤقت (معلومات/نموذج/إعادة قراءة/تهيئة) لا يُحفظ فتُعاد المحاولة،
+ * و`reset` بعد خيارات الخصوصية يُبطل القرار وأي قراءة معلّقة معه — فلا يبقى
+ * رفض قديم يمنع الإعلان حتى إعادة تشغيل التطبيق.
+ *
+ * iOS والويب يبقيان على سلوكهما السابق تماماً: وعد واحد مشترك يُحفظ حتى الفشل،
+ * وبلا إعادة ضبط. لذلك البوّابة لا تُستخدم هناك (`usesAndroidConsentGate`).
  */
-let consentFlow: Promise<boolean> | null = null;
+const androidConsentGate = createSharedConsentGate(() => runConsentFlow());
+
+/** مسار iOS والويب: وعد واحد مشترك كما كان (يُحفظ حتى الفشل، وبلا إعادة ضبط). */
+let legacyConsentFlow: Promise<boolean> | null = null;
 
 /** تهيئة AdMob مرة واحدة مشتركة (وثائق 8.5.1: بعد canRequestAds). */
 const initializeAdMob = createSharedInitializer(() => AdMob.initialize());
 
 export function ensureAdConsent(): Promise<boolean> {
-  if (!consentFlow) {
-    consentFlow = runConsentFlow().catch(() => false);
+  if (usesAndroidConsentGate(Capacitor.getPlatform())) {
+    return androidConsentGate.ensure();
   }
-  return consentFlow;
+  if (!legacyConsentFlow) {
+    legacyConsentFlow = runConsentFlow()
+      .then((read) => read === 'granted')
+      .catch(() => false);
+  }
+  return legacyConsentFlow;
 }
 
-async function runConsentFlow(): Promise<boolean> {
-  if (!isAdMobBridgeAvailable()) return false;
-  const result = await runAdConsentFlow({
-    platform: Capacitor.getPlatform(),
-    initialize: initializeAdMob,
-    requestConsentInfo: () => AdMob.requestConsentInfo(),
-    showConsentForm: () => AdMob.showConsentForm(),
-    getConsentInfo: () => AdMob.getConsentInfo(),
-    trackingStatus: async () => readTrackingStatus(
-      await AdMob.trackingAuthorizationStatus(),
-    ),
-    requestTracking: () => AdMob.requestTrackingAuthorization(),
-  });
-  return result.canRequestAds;
+/** قراءة موافقة واحدة: منح صريح، رفض صريح، أو فشل مؤقت (يُعاد لاحقاً). */
+async function runConsentFlow(): Promise<ConsentRead> {
+  if (!isAdMobBridgeAvailable()) return 'failed';
+  try {
+    const result = await runAdConsentFlow({
+      platform: Capacitor.getPlatform(),
+      initialize: initializeAdMob,
+      requestConsentInfo: () => AdMob.requestConsentInfo(),
+      showConsentForm: () => AdMob.showConsentForm(),
+      getConsentInfo: () => AdMob.getConsentInfo(),
+      trackingStatus: async () => readTrackingStatus(
+        await AdMob.trackingAuthorizationStatus(),
+      ),
+      requestTracking: () => AdMob.requestTrackingAuthorization(),
+    });
+    return result.outcome;
+  } catch {
+    // انتهاء غير متوقع خارج الترتيب: فشل مؤقت لا رفض.
+    return 'failed';
+  }
 }
 
 /**
  * مسار خيارات الخصوصية لاحقاً: يُعرض النموذج فقط عندما تطلب UMP ذلك.
  * يعيد true إذا عُرض النموذج فعلاً.
+ *
+ * Android وحده: بعد النموذج يُمسح القرار المحفوظ، فالمستخدم قد يمنح الآن ما
+ * رفضه سابقاً، والطلب التالي يقرأ `canRequestAds` من جديد ولا يبقى محروماً حتى
+ * إعادة التشغيل. iOS والويب: لا مسح، فالسلوك السابق كما هو.
  */
 export async function showAdPrivacyOptions(): Promise<boolean> {
   if (!isAdMobBridgeAvailable()) return false;
@@ -136,6 +164,9 @@ export async function showAdPrivacyOptions(): Promise<boolean> {
     const info = await AdMob.requestConsentInfo();
     if (!isPrivacyOptionsRequired(info)) return false;
     await AdMob.showPrivacyOptionsForm();
+    if (usesAndroidConsentGate(Capacitor.getPlatform())) {
+      androidConsentGate.reset();
+    }
     return true;
   } catch {
     return false;

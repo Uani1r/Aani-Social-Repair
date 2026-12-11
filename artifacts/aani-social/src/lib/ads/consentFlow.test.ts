@@ -76,6 +76,7 @@ test('الترتيب: معلومات ثم نموذج ثم إعادة قراءة 
     canRequestAds: true,
     consentFormShown: true,
     trackingRequested: false,
+    outcome: 'granted',
   });
 });
 
@@ -143,6 +144,8 @@ test('canRequestAds=false: لا تهيئة ولا ATT ولا إعلان (fail-cl
 
   assert.equal(result.canRequestAds, false);
   assert.equal(result.consentFormShown, true);
+  // رفض صريح أعلنته UMP: قرار محفوظ لا فشل مؤقت.
+  assert.equal(result.outcome, 'denied');
   assert.equal(calls.includes('initialize'), false, 'تهيئة بلا موافقة');
   assert.equal(calls.includes('trackingStatus'), false, 'قُرئت ATT بعد رفض الموافقة');
   assert.equal(calls.includes('requestTracking'), false, 'طُلب ATT بعد رفض الموافقة');
@@ -159,6 +162,8 @@ test('فشل معلومات الموافقة: لا تهيئة ولا إعلان'
 
   assert.equal(result.canRequestAds, false);
   assert.equal(result.consentFormShown, false);
+  // فشل طلب المعلومات: فشل مؤقت، لا رفض محفوظ.
+  assert.equal(result.outcome, 'failed');
   assert.deepEqual(calls, ['requestConsentInfo']);
 });
 
@@ -173,6 +178,7 @@ test('فشل نموذج الموافقة: لا تهيئة ولا إعلان', as
 
   assert.equal(result.canRequestAds, false);
   assert.equal(result.consentFormShown, false);
+  assert.equal(result.outcome, 'failed');
   assert.equal(calls.includes('initialize'), false, 'تهيئة بعد فشل النموذج');
   assert.equal(calls.includes('trackingStatus'), false);
 });
@@ -187,6 +193,7 @@ test('فشل إعادة قراءة الموافقة بعد النموذج: لا 
   }));
 
   assert.equal(result.canRequestAds, false);
+  assert.equal(result.outcome, 'failed');
   assert.deepEqual(calls, ['requestConsentInfo', 'showConsentForm', 'getConsentInfo']);
 });
 
@@ -200,6 +207,8 @@ test('فشل التهيئة: لا تحميل إعلان', async () => {
   }));
 
   assert.equal(result.canRequestAds, false);
+  // فشل التهيئة بعد موافقة صريحة: فشل مؤقت، لا رفض.
+  assert.equal(result.outcome, 'failed');
   assert.equal(calls.includes('trackingStatus'), false, 'ATT بعد فشل التهيئة');
   assert.deepEqual(calls, [
     'requestConsentInfo',
@@ -286,4 +295,24 @@ test('التهيئة المشتركة: فشلها يسمح بمحاولة تال
   await assert.rejects(() => initialize(), 'فشل التهيئة لم يُبلَّغ');
   await initialize();
   assert.equal(runs, 2, 'لم تُعد المحاولة بعد الفشل');
+});
+
+
+test('canRequestAds=false بلا نموذج متاح: فشل مؤقت لا رفض', async () => {
+  // UMP يعلن عدم توفر النموذج ويرفض الطلب: لا دليل على رفض أعلنه المستخدم.
+  const calls: string[] = [];
+  const result = await runAdConsentFlow(baseSteps(calls, {
+    requestConsentInfo: async () => {
+      calls.push('requestConsentInfo');
+      return { canRequestAds: false, isConsentFormAvailable: false };
+    },
+  }));
+
+  assert.equal(result.canRequestAds, false);
+  assert.equal(result.consentFormShown, false);
+  // لا نموذج عُرض: فشل مؤقت يُعاد، لا رفض يُحفظ في بوابة Android.
+  assert.equal(result.outcome, 'failed');
+  assert.equal(calls.includes('showConsentForm'), false, 'عُرض نموذج غير متاح');
+  assert.equal(calls.includes('initialize'), false, 'تهيئة بلا موافقة');
+  assert.deepEqual(calls, ['requestConsentInfo']);
 });
