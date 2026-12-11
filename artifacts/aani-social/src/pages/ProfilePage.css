@@ -1694,6 +1694,23 @@
   cursor: grabbing;
 }
 
+/* طبقة الأدوات: تُعاكَس فيها زاوية الدوران ومعامل التكبير، فتبقى الأدوات
+   معتدلة وبحجم ثابت مهما دوّر صاحب الحساب الوردة أو كبّرها، ولا تخرج عن
+   الشاشة عند الدوران. */
+.aani-profile-rose__decor {
+  position: absolute;
+  inset: 0;
+  transform:
+    rotate(var(--aani-rose-rotate-inverse, 0deg))
+    scale(var(--aani-rose-scale-inverse, 1));
+  pointer-events: none;
+}
+
+.aani-profile-rose__decor > .aani-profile-rose__handle,
+.aani-profile-rose__decor > .aani-profile-rose__tools {
+  pointer-events: auto;
+}
+
 /* إطار التحديد بعد النقر: خط خفيف وبلا ملء، فلا يغطّي الوردة. */
 .aani-profile-rose__frame {
   position: absolute;

@@ -678,11 +678,16 @@ export function ProfileRoseBadgeLayer({ editor, stageRef }: EditorProps) {
 
   if (!placement) return null;
 
+  const rotation = placement.rotation ?? DEFAULT_ROSE_BADGE_ROTATION;
   const style = {
     left: `${placement.x}%`,
     top: `${placement.y}%`,
     '--aani-rose-scale': String(placement.scale),
-    '--aani-rose-rotate': `${placement.rotation ?? DEFAULT_ROSE_BADGE_ROTATION}deg`,
+    '--aani-rose-rotate': `${rotation}deg`,
+    // الإطار والمقبض والأدوات لا تدور ولا تتكبّر مع الوردة: تُعاكَس القيمتان
+    // فتبقى معتدلة وبحجم ثابت مهما دوّر صاحب الحساب الوردة أو كبّرها.
+    '--aani-rose-rotate-inverse': `${-rotation}deg`,
+    '--aani-rose-scale-inverse': String(1 / placement.scale),
   } as CSSProperties;
 
   return (
@@ -708,42 +713,40 @@ export function ProfileRoseBadgeLayer({ editor, stageRef }: EditorProps) {
     >
       <RoseBadgeArtwork />
       {editing && selected ? (
-        <span className="aani-profile-rose__frame" aria-hidden="true" />
-      ) : null}
-      {editing && selected ? (
-        <button
-          type="button"
-          className="aani-profile-rose__handle"
-          data-testid="rose-badge-handle"
-          aria-label="تكبير وتدوير الوردة"
-          onPointerDown={handleGripStart}
-          onPointerMove={handleGripMove}
-          onPointerUp={handleGripEnd}
-          onPointerCancel={handleGripEnd}
-        />
-      ) : null}
-      {editing && selected ? (
-        <span
-          className="aani-profile-rose__tools"
-          data-testid="rose-badge-tools"
-          onPointerDown={(event) => event.stopPropagation()}
-        >
+        <span className="aani-profile-rose__decor">
+          <span className="aani-profile-rose__frame" aria-hidden="true" />
           <button
             type="button"
-            className="aani-profile-rose__tool aani-profile-rose__tool--danger"
-            data-testid="rose-badge-remove"
-            onClick={removePlacement}
+            className="aani-profile-rose__handle"
+            data-testid="rose-badge-handle"
+            aria-label="تكبير وتدوير الوردة"
+            onPointerDown={handleGripStart}
+            onPointerMove={handleGripMove}
+            onPointerUp={handleGripEnd}
+            onPointerCancel={handleGripEnd}
+          />
+          <span
+            className="aani-profile-rose__tools"
+            data-testid="rose-badge-tools"
+            onPointerDown={(event) => event.stopPropagation()}
           >
-            حذف الموضع
-          </button>
-          <button
-            type="button"
-            className="aani-profile-rose__tool"
-            data-testid="rose-badge-reset"
-            onClick={resetPlacement}
-          >
-            إعادة ضبط
-          </button>
+            <button
+              type="button"
+              className="aani-profile-rose__tool aani-profile-rose__tool--danger"
+              data-testid="rose-badge-remove"
+              onClick={removePlacement}
+            >
+              حذف الموضع
+            </button>
+            <button
+              type="button"
+              className="aani-profile-rose__tool"
+              data-testid="rose-badge-reset"
+              onClick={resetPlacement}
+            >
+              إعادة ضبط
+            </button>
+          </span>
         </span>
       ) : null}
       {editing ? (
