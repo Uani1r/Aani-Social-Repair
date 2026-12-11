@@ -3491,7 +3491,8 @@ export default function ProfilePage({
             )}
           </div>
           <div className="flex items-center gap-1 pb-2">
-            <h1 className="text-xl font-black text-white">{displayName(person)}</h1>
+            {/* مرساة الاسم: يُقاس إليها الموضع الافتراضي للوردة والالتقاط الذكي */}
+            <h1 className="text-xl font-black text-white" data-rose-anchor="name">{displayName(person)}</h1>
             {(person as { is_verified?: boolean }).is_verified === true ? <VerifiedBadge /> : null}
             {/* الترتيب الافتراضي: الاسم ← شارة التوثيق ← وسام الوردة */}
             {showRoseBadgeInline ? (

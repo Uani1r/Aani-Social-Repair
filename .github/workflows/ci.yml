@@ -1019,6 +1019,14 @@ jobs:
       - name: Re-apply the corrective table-level UPDATE revoke migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271232000100_aani_profile_rose_badge_table_update_revoke.sql
 
+      # عمود الدوران (20271232000200): يُطبَّق فعلياً على PostgreSQL مؤقت بعد
+      # أعمدة الوسام، ثم يُعاد تطبيقه (idempotency) ليثبت أن إعادة التطبيق آمنة.
+      - name: Apply the rose badge rotation migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271232000200_aani_profile_rose_badge_rotation.sql
+
+      - name: Re-apply the rose badge rotation migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271232000200_aani_profile_rose_badge_rotation.sql
+
       - name: Assert the columns, the grants, the guard and the admin grant/revoke
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_rose_badge.test.sql
 
