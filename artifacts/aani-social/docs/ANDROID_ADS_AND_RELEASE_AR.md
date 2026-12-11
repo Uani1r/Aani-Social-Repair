@@ -173,12 +173,12 @@ CDN)، وكود HTTP، والمرحلة — بلا `Bearer` ولا معرّف ح
 
 ## 6. الاختبارات في CI
 
-الخطوة `pnpm --filter @workspace/aani-social exec tsx --test ...` (web ads
-slots and limits) تشمل: `adRaceRegressions.test.ts`، `formats.test.ts`،
-`diagnostics.test.ts`، `reelsInterstitial.test.ts`، `popularityBanner.test.ts`،
-`androidPermissions.test.ts`، مع بقية اختبارات الإعلانات القائمة. وخطوة
-مستقلة تشغّل `apiBase.test.ts` (عنوان الـAPI على الويب وAndroid). Typecheck
-وBuild في CI نفسه.
+الخطوة `pnpm --filter @workspace/aani-social run test:ads` (web ads slots
+and limits) تشغّل قائمة `test:ads` في `package.json` وحدها: `adRaceRegressions.test.ts`،
+`admobUnits.test.ts`، `formats.test.ts`، `diagnostics.test.ts`،
+`reelsInterstitial.test.ts`، `popularityBanner.test.ts`، `androidPermissions.test.ts`،
+مع بقية اختبارات الإعلانات القائمة. وخطوة مستقلة تشغّل `apiBase.test.ts`
+(عنوان الـAPI على الويب وAndroid). Typecheck وBuild في CI نفسه.
 
 ## 7. تشخيص الإعلانات في لوحة الإدارة
 
@@ -230,3 +230,56 @@ slots and limits) تشمل: `adRaceRegressions.test.ts`، `formats.test.ts`،
 
 `androidPermissions.test.ts` يثبت الجدولين: الأصل (مسموح/مرفوض) والموارد
 (مسموح/مرفوض)، ويقرأ الشيفرة بلا تعليقات حتى لا يمرّ اسم دالة مذكور في شرح.
+
+
+## 10. ربط الوحدات النهائي وAPK Debug للاختبار الفعلي
+
+### الوحدات المربوطة (قيم عميل عامة، لا أسرار)
+
+| المتغير | المعرّف | الموضع |
+|---|---|---|
+| `VITE_ADS_ANDROID_UNIT_HOME_FEED` | `ca-app-pub-9250862386959827/8670094712` | Feed — NativeAdFeed |
+| `VITE_ADS_ANDROID_UNIT_REELS` | `ca-app-pub-9250862386959827/8478523020` | Reels — Interstitial بين المقاطع |
+| `VITE_ADS_ANDROID_UNIT_STORIES` | `ca-app-pub-9250862386959827/9551223700` | Stories — Interstitial بين المجموعات |
+| `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` | `ca-app-pub-9250862386959827/8781775355` | بانر نافذة وسم الشعبية |
+
+- معرّف التطبيق `ca-app-pub-9250862386959827~9622418030` في
+  `android/app/src/main/res/values/strings.xml` وحده، والبيان يشير إليه بـ
+  `@string/admob_app_id` — لم يُكرَّر، ولا يُستخدم وحدة إعلان (صيغته `~` لا `/`).
+- القيم الأربع تُحشى في البناء من `.github/workflows/android-debug-apk.yml`،
+  ويمكن تجاوز أي منها بـ Repository variable بالاسم نفسه من
+  Settings → Secrets and variables → Actions → Variables.
+- وحدات iOS (`VITE_ADS_IOS_UNIT_*`) تبقى فارغة في هذه المرحلة: هذا البناء
+  لـAndroid وحده، وReels على iOS غير مدعومة في هذا الإصدار.
+- `src/lib/ads/admobUnits.test.ts` يثبت: الأسماء والمعرّفات الأربع، وأن أي
+  معرّف وحدة خامس (وحدة المكافأة الخادمية) في مصدر العميل أو سكربت البناء
+  يُفشل الاختبار، وأن `.env.example` يحمل الأسماء فارغة بلا قيم.
+
+### معرّف مكافأة Rewarded — خادمي وحده (خطوة خارج المستودع، لم تُنفَّذ)
+
+اسم المتغير `AD_REWARD_AD_UNIT_ID_ANDROID` في بيئة Supabase Edge Function.
+لا يُكتب في `VITE_*` ولا في APK ولا في أي ملف في المستودع، ولا تُفعَّل
+`AD_REWARD_SERVER_ENABLED` من هنا. الخطوات اليدوية المطلوبة:
+
+1. Supabase → Project Settings → Edge Functions secrets: ضبط
+   `AD_REWARD_AD_UNIT_ID_ANDROID` بمعرّف وحدة Rewarded، و
+   `AD_REWARD_SERVER_ENABLED=true` عند الرغبة في تفعيل المكافأة.
+2. ضبط رابط SSV في AdMob Console على دالة `ad-reward-ssv` لهذه الوحدة.
+3. لا منح عملات من العميل: المنح بعد تحقق SSV خادمي مرة واحدة لكل إشعار
+   (إعادة الإرسال لا تكرر المنح) — وهذا مُثبت في اختبارات `ad-rewards-ssv`
+   وعلى القاعدة (`aani_ad_rewards`).
+
+### بناء APK Debug وتنزيله
+
+- `.github/workflows/android-debug-apk.yml`: عند الطلب (`workflow_dispatch`)
+  أو عند دفع يغيّر ملفات الإعلانات/إعداد Android على هذا الفرع.
+- الخطوات: JDK 21 → Android SDK 36 → `pnpm install` → بناء حزمة الواجهة
+  بالوحدات الأربع → تحقق أن الأربعة وحدها في الحزمة → `cap sync android` →
+  `:app:assembleDebug` → التحقق من `app-debug.apk` نفسه (ZIP سليم، البيان
+  المدمج فيه معرّف التطبيق، والحزمة تحمل الوحدات الأربع وحدها) → رفع الملف.
+- الـArtifact: `aani-android-debug-apk`، ويُحمَّل من صفحة تشغيل الـworkflow
+  (Run → Artifacts → `aani-android-debug-apk.zip`).
+- التثبيت: فك الضغط ثم تثبيت `app-debug.apk` على جهاز Android (السماح
+  بالتثبيت من مصادر غير معروفة). يُوقَّع Debug تلقائياً بمفتاح Debug الافتراضي
+  من Android SDK: لا يحتاج مفتاحاً شخصياً ولا مفتاح Release.
+- لا Release هنا: `:app:assembleDebug` وحده، ولا نشر للمتجر.

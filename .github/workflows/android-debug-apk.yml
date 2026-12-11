@@ -1,0 +1,201 @@
+# بناء APK Debug قابل للتثبيت، مع وحدات AdMob الأربع لـAndroid مُحشاة في الحزمة.
+#
+# - عند الطلب (`workflow_dispatch`) أو عند دفع على هذا الفرع يغيّر الإعلانات أو
+#   إعداد Android أو هذا الملف. لا بناء على `main`.
+# - معرّفات الوحدات أدناه **قيم عميل عامة**: تظهر داخل كل APK وتُرسل مع طلب
+#   الإعلان، وليست أسراراً ولا تمنح صلاحية. يمكن تجاوز أي منها بـ
+#   Repository variable بالاسم نفسه (Settings → Secrets and variables → Actions
+#   → Variables) فيُستخدم بدل القيمة الافتراضية هنا.
+# - معرّف مكافأة Rewarded **خادمي وحده** (Supabase Edge Function): لا يُكتب
+#   هنا ولا في أي ملف عميل، ولا يُحشى في الـAPK. الخطوتان أدناه تقارنان كل
+#   معرّفات الوحدات الموجودة في الحزمة بهذه الأربعة، فأي معرّف خامس يفشل البناء.
+# - Debug وحده: `:app:assembleDebug`، بلا بناء Release وبلا نشر. و`app-debug.apk`
+#   يُوقَّع تلقائياً بمفتاح Debug الافتراضي من Android SDK، فلا يحتاج مفتاحاً
+#   شخصياً ولا مفتاح إنتاجي — للاختبار اليدوي وحده.
+name: Android debug APK (AdMob units)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/android-admob-units-and-debug-apk
+    paths:
+      - '.github/workflows/android-debug-apk.yml'
+      - 'artifacts/aani-social/src/lib/ads/**'
+      - 'artifacts/aani-social/src/components/ads/**'
+      - 'artifacts/aani-social/src/hooks/usePopularityBanner.ts'
+      - 'artifacts/aani-social/android/**'
+
+env:
+  # Feed — NativeAdFeed (قالب Medium) على Android.
+  VITE_ADS_ANDROID_UNIT_HOME_FEED: ${{ vars.VITE_ADS_ANDROID_UNIT_HOME_FEED || 'ca-app-pub-9250862386959827/8670094712' }}
+  # Reels — Interstitial بين المقاطع على Android وحده.
+  VITE_ADS_ANDROID_UNIT_REELS: ${{ vars.VITE_ADS_ANDROID_UNIT_REELS || 'ca-app-pub-9250862386959827/8478523020' }}
+  # Stories — Interstitial بين مجموعات القصص على Android.
+  VITE_ADS_ANDROID_UNIT_STORIES: ${{ vars.VITE_ADS_ANDROID_UNIT_STORIES || 'ca-app-pub-9250862386959827/9551223700' }}
+  # بانر نافذة وسم الشعبية — Banner متكيّف على Android وحده.
+  VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: ${{ vars.VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER || 'ca-app-pub-9250862386959827/8781775355' }}
+
+jobs:
+  debug-apk:
+    name: Build and verify the debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # capacitor-android تُصرّح sourceCompatibility 21، فالتجميع يحتاج JDK 21.
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      # المشروع يبني بـcompileSdk/targetSdk 36 (android/variables.gradle).
+      - name: Install Android SDK 36 and build tools 36
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+          test -d "$ANDROID_HOME/platforms/android-36"
+          test -d "$ANDROID_HOME/build-tools/36.0.0"
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # البناء يحشو متغيّرات VITE_* من بيئة الخطوة، فتدخل معرّفات الوحدات في
+      # حزمة الواجهة ثم في assets داخل الـAPK.
+      - name: Build the web assets with the Android ad units
+        run: pnpm --filter @workspace/aani-social run build
+
+      - name: Assert the four units reached the assets and that no other unit did
+        run: |
+          set -euo pipefail
+          DIST="artifacts/aani-social/dist/public"
+          test -d "$DIST/assets"
+          EXPECTED="$(printf '%s\n' \
+            "$VITE_ADS_ANDROID_UNIT_HOME_FEED" \
+            "$VITE_ADS_ANDROID_UNIT_REELS" \
+            "$VITE_ADS_ANDROID_UNIT_STORIES" \
+            "$VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER" | sort -u)"
+          for unit in $EXPECTED; do
+            grep -rqF "$unit" "$DIST/assets" || {
+              echo "::error::$unit did not reach the built assets"
+              exit 1
+            }
+            echo "OK: $unit is inlined into the built assets"
+          done
+          # أي معرّف وحدة خامس في الحزمة (مثل وحدة المكافأة الخادمية) يُفشل البناء.
+          FOUND="$(grep -rhoE 'ca-app-pub-[0-9]+/[0-9]+' "$DIST/assets" | sort -u || true)"
+          test "$FOUND" = "$EXPECTED" || {
+            echo '::error::the built assets hold ad unit ids other than the four Android units'
+            printf '%s\n' "$FOUND"
+            exit 1
+          }
+          echo 'OK: the four Android ad units are the only unit ids in the built assets'
+
+      # `cap sync` ينسخ حزمة الواجهة إلى assets/public ويحدّث إعدادات Android.
+      - name: Sync Capacitor into the Android project
+        working-directory: artifacts/aani-social
+        run: |
+          set -euo pipefail
+          npx cap --version
+          npx cap sync android
+          test -f android/app/src/main/assets/public/index.html
+
+      # التجميع نفسه: يترجم ملفات Java ويُدمج البيان في ناتج debug بلا توقيع.
+      - name: Assemble the Android debug build
+        working-directory: artifacts/aani-social/android
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      # التحقق من الملف نفسه: APK موجود، ZIP سليم، وفيه الحزمة والبيان المدمج
+      # ومعرّفات الوحدات الأربع وحدها.
+      - name: Verify the APK file, its manifest and its embedded units
+        working-directory: artifacts/aani-social/android
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          unzip -tqq "$APK" > /dev/null
+          SIZE="$(stat -c%s "$APK")"
+          test "$SIZE" -gt 1000000
+          unzip -l "$APK" | grep -q 'assets/public/index.html'
+          unzip -l "$APK" | grep -q 'assets/public/assets/'
+          MANIFEST="$(find app/build -path '*merged_manifest*' -name AndroidManifest.xml -print -quit)"
+          test -n "$MANIFEST"
+          grep -q 'com.google.android.gms.ads.APPLICATION_ID' "$MANIFEST"
+          grep -q 'com.aani.social.MainActivity' "$MANIFEST"
+          # معرّف التطبيق: في strings.xml وحده، بصيغة `~` لا بصيغة وحدة `/`.
+          test "$(grep -c 'admob_app_id' app/src/main/res/values/strings.xml)" -ge 1
+          grep -qF 'ca-app-pub-9250862386959827~9622418030' app/src/main/res/values/strings.xml
+          EXPECTED="$(printf '%s\n' \
+            "$VITE_ADS_ANDROID_UNIT_HOME_FEED" \
+            "$VITE_ADS_ANDROID_UNIT_REELS" \
+            "$VITE_ADS_ANDROID_UNIT_STORIES" \
+            "$VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER" | sort -u)"
+          for unit in $EXPECTED; do
+            case "$unit" in
+              *'~'*) echo "::error::$unit looks like an app id, not an ad unit id"; exit 1 ;;
+            esac
+            test "${unit#ca-app-pub-9250862386959827/}" != "$unit" || {
+              echo "::error::$unit is not an Android ad unit id"
+              exit 1
+            }
+            unzip -p "$APK" 'assets/public/assets/*.js' | grep -qF "$unit" || {
+              echo "::error::$unit is not inside the APK assets"
+              exit 1
+            }
+            echo "OK: $unit is inside the APK"
+          done
+          FOUND="$(unzip -p "$APK" 'assets/public/assets/*.js' | grep -oE 'ca-app-pub-[0-9]+/[0-9]+' | sort -u || true)"
+          test "$FOUND" = "$EXPECTED" || {
+            echo '::error::the APK holds ad unit ids other than the four Android units'
+            printf '%s\n' "$FOUND"
+            exit 1
+          }
+          echo "OK: app-debug.apk is a valid archive of $SIZE bytes with the four Android units only"
+
+      - name: Write the APK summary
+        working-directory: artifacts/aani-social/android
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          {
+            echo '### app-debug.apk'
+            echo ''
+            echo '| البند | القيمة |'
+            echo '|---|---|'
+            echo "| الحجم | $(stat -c%s "$APK") بايت |"
+            echo "| SHA-256 | \`$(sha256sum "$APK" | cut -d' ' -f1)\` |"
+            echo '| الحزمة | com.aani.social |'
+            echo '| Artifact | `aani-android-debug-apk` |'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload app-debug.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: aani-android-debug-apk
+          path: artifacts/aani-social/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
