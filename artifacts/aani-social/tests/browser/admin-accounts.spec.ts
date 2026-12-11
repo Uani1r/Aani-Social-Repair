@@ -288,3 +288,109 @@ test.describe('تبديل التعطيل والتوثيق من الزر نفسه
     await expect(page.locator('[data-testid="account-label-verify"]')).toHaveText('توثيق الحساب');
   });
 });
+
+
+// نافذة تأكيد وسام الوردة تُفتح من **داخل** تفاصيل الحساب (لا من قائمة ⋯ التي
+// تُغلق قبل التأكيد)، فكانت طبقتها المضمّنة (60) تحت بوابة النافذة
+// (2147483000): تُركَّب ولا تُرى. هذا الاختبار يقيس الطبقة المحسوبة في الصفحة
+// ونقطة النقر نفسها، ثم مساري الإلغاء والتأكيد على الخادم المحقون.
+test.describe('تأكيد وسام الوردة فوق تفاصيل الحساب 390×844', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  const TOGGLE = '[data-testid="account-rose-badge-toggle"]';
+  const CONFIRM = '[data-testid="console-confirm"]';
+  const CONFIRM_OVERLAY = '[data-testid="confirm-overlay"]';
+  const ACCEPT = '[data-testid="confirm-accept"]';
+  const CANCEL = '[data-testid="confirm-cancel"]';
+
+  /** نداءات المنح والسحب وحدها من سجل نداءات الخادم في صفحة الاختبار. */
+  async function roseRpcNames(page: Page): Promise<string[]> {
+    return page.evaluate(() => {
+      const calls =
+        (window as unknown as { __aaniRpcCalls?: Array<{ name: string }> }).__aaniRpcCalls ?? [];
+      return calls
+        .map((call) => call.name)
+        .filter(
+          (name) =>
+            name === 'aani_admin_grant_rose_badge' || name === 'aani_admin_revoke_rose_badge',
+        );
+    });
+  }
+
+  /** الطبقة المحسوبة للعنصر نفسه. */
+  async function layerOf(page: Page, selector: string): Promise<number> {
+    return page.locator(selector).evaluate((node) => Number(getComputedStyle(node).zIndex));
+  }
+
+  /** الطبقة المحسوبة لبوابة النافذة التي يتبعها العنصر. */
+  async function portalLayerOf(page: Page, selector: string): Promise<number> {
+    return page.locator(selector).evaluate((node) => {
+      const portal = node.closest('.aani-console-portal');
+      return portal ? Number(getComputedStyle(portal).zIndex) : 0;
+    });
+  }
+
+  test('التأكيد فوق التفاصيل: الإلغاء بلا نداء، والتأكيد يعرض حالة الخادم', async ({ page }) => {
+    await openAccounts(page);
+
+    // التفاصيل تُفتح بالنقر على اسم الصف («Account 25» أحدث حساب، بلا وسام).
+    const row = page.locator('[data-testid="account-row"][data-name="Account 25"]');
+    await expect(row).toBeVisible();
+    await row.locator('.aani-console-row__name').click();
+
+    const details = page.locator(MODAL);
+    await expect(details).toBeVisible();
+    const toggle = page.locator(TOGGLE);
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).toHaveText('منح وردة');
+
+    // الإلغاء: التأكيد ظاهر فوق التفاصيل بطبقة أعلى، وفيه زرّا تأكيد وإلغاء.
+    const beforeCancel = await roseRpcNames(page);
+    await toggle.click();
+    const confirm = page.locator(CONFIRM);
+    await expect(confirm).toBeVisible();
+    await expect(confirm).toContainText('هل تريد منح وسام الوردة لهذا الحساب؟');
+    await expect(page.locator(ACCEPT)).toBeVisible();
+    await expect(page.locator(CANCEL)).toBeVisible();
+    expect(await layerOf(page, CONFIRM_OVERLAY)).toBeGreaterThan(
+      await portalLayerOf(page, MODAL),
+    );
+    // والطبقة وحدها لا تكفي: وسط زر التأكيد يستقبل النقر لا خلفية التفاصيل تحته.
+    await expect
+      .poll(async () =>
+        page.locator(ACCEPT).evaluate((node) => {
+          const rect = node.getBoundingClientRect();
+          const top = document.elementFromPoint(
+            rect.left + rect.width / 2,
+            rect.top + rect.height / 2,
+          );
+          return Boolean(top && node.contains(top));
+        }),
+      )
+      .toBe(true);
+
+    await page.locator(CANCEL).click();
+    await expect(confirm).toHaveCount(0);
+    await expect(details).toBeVisible();
+    expect(await roseRpcNames(page)).toEqual(beforeCancel);
+
+    // التأكيد: إجراء المنح الخادمي مرة واحدة، ثم الحالة التي أعادها الخادم.
+    await toggle.click();
+    await expect(confirm).toBeVisible();
+    await page.locator(ACCEPT).click();
+    await expect(confirm).toHaveCount(0);
+    await expect.poll(async () => roseRpcNames(page)).toEqual(['aani_admin_grant_rose_badge']);
+    await expect(details.getByText('مملوك', { exact: true })).toBeVisible();
+    await expect(toggle).toHaveText('سحب الوردة');
+
+    // والسحب من الزر نفسه: التأكيد نفسه، والحالة تعود من الخادم.
+    await toggle.click();
+    await expect(confirm).toContainText('هل تريد سحب وسام الوردة من هذا الحساب؟');
+    await page.locator(ACCEPT).click();
+    await expect
+      .poll(async () => roseRpcNames(page))
+      .toEqual(['aani_admin_grant_rose_badge', 'aani_admin_revoke_rose_badge']);
+    await expect(details.getByText('غير مملوك', { exact: true })).toBeVisible();
+    await expect(toggle).toHaveText('منح وردة');
+  });
+});
