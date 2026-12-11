@@ -86,13 +86,18 @@ test('both API calls are same-origin relative paths, so one rule serves them', (
   const upload = read('./lib/storyUpload.ts');
   const voice = read('./lib/messagesVoiceServer.ts');
 
-  // توقيع رفع الوسائط (الصور والفيديو والرسائل الصوتية) من نفس المضيف
-  assert.equal(upload.includes("fetch('/api/media/imagekit-auth'"), true);
+  // توقيع رفع الوسائط (الصور والفيديو والرسائل الصوتية) من نفس المضيف:
+  // العنوان يُبنى من مصدر واحد (apiBase) فيبقى نسبياً على الويب.
+  assert.equal(upload.includes("apiUrl('/api/media/imagekit-auth')"), true);
   // تحويل الرسالة الصوتية من نفس المضيف
-  assert.equal(voice.includes("fetch('/api/media/voice'"), true);
+  assert.equal(voice.includes("resolveApiUrl('/api/media/voice')"), true);
   // لا عنوان API مطلق في أي منهما
   assert.equal(/fetch\(\s*['"`]https?:\/\//.test(upload), false);
   assert.equal(/fetch\(\s*['"`]https?:\/\//.test(voice), false);
+  // ولا مسار نسبي مكتوب مباشرة في fetch (كان يذهب إلى https://localhost/api
+  // داخل التطبيق) — العنوان من apiBase وحده.
+  assert.equal(/fetch\(\s*['"`]\/api\//.test(upload), false);
+  assert.equal(/fetch\(\s*['"`]\/api\//.test(voice), false);
 });
 
 test('the committed public redirects file stays free of any host', () => {

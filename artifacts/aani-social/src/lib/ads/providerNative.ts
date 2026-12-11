@@ -3,10 +3,16 @@
  *
  * - لا يُحمَّل هنا أي شيء على الويب، ولا تُحمَّل أي مكتبة ويب على الأجهزة.
  * - إعلان التدفق (home_feed) Native عبر `NativeAdFeed` في `NativeAdFrame`،
- *   لا في هذا المزوّد: `AdFrame` يوجّهه قبل الطلب. إعلان Reels أصلي غير
- *   مدعوم في 8.5.1 (عارض pager لا تدفق تمرير)، فيعيد `unsupported` صراحةً.
- * - إعلان القصص (ملء الشاشة 9:16) مبني على Interstitial، ويحتاج وحدة
+ *   لا في هذا المزوّد: `AdFrame` يوجّهه قبل الطلب.
+ * - إعلان Reels هو Interstitial **بين المقاطع** (Android وحده الآن)، لا
+ *   `NativeAdFeed`: العارض pager لا تدفق تمرير. الإيقاف والاستئناف يديرهما
+ *   `ReelsInterstitial` + `activeVideo`، فلا شريحة إعلان داخل الـpager.
+ * - إعلان القصص (ملء الشاشة 9:16) مبني على Interstitial أيضاً، ويحتاج وحدة
  *   إعلان خاصة به في بيئة البناء؛ غيابها = `no_provider` بلا طلب.
+ * - وحدة كل موضع على **منصته** (`NATIVE_UNIT_ENV` في formats.ts):
+ *   `VITE_ADS_ANDROID_UNIT_*` و`VITE_ADS_IOS_UNIT_*`. معرّف Android لا
+ *   يُستخدم على iOS والعكس، والمتغيّر القديم `VITE_ADS_NATIVE_UNIT_*` توافق
+ *   Android وحده ولا يُقرأ لـiOS أبداً.
  * - الطلب القابل للإلغاء: يُفحص `signal` بعد الموافقة وبعد الاستيراد وبعد
  *   تحضير الإعلان (أي قبل بدء العرض)، فلا يبدأ عرض لطلب أُلغي، ويُحرَّر
  *   الحجز في المسار. بعد بدء العرض فعلياً يبقى ظهوره محسوباً.
@@ -17,43 +23,64 @@
 import { Capacitor } from '@capacitor/core';
 
 import { ensureAdConsent } from '@/lib/adRewards';
-import { nativePlacementSupported } from './formats';
+import {
+  REELS_INTERSTITIAL_PLATFORMS,
+  nativePlatformOf,
+  nativePlacementSupported,
+  readNativeUnitFor,
+  type NativePlatform,
+} from './formats';
 import type { AdPlacement, AdProvider, AdResult } from './types';
 
 /** نتيجة إلغاء الطلب قبل بدء العرض: لا إعلان، ولا تثبيت ظهور، ويُحرَّر الحجز. */
 const CANCELLED: AdResult = { kind: 'none', reason: 'cancelled' };
+
+/**
+ * منصة التشغيل الأصلية الفعلية (`android` أو `ios`)، أو null على الويب.
+ *
+ * تُقرأ من Capacitor.getPlatform() لا من isNativePlatform(): الأخيرة تعطي
+ * «native» واحدة تجمع Android وiOS، فيُحكم لـAndroid بحكم iOS.
+ */
+export function nativePlatform(): NativePlatform | null {
+  if (!Capacitor.isNativePlatform()) return null;
+  return nativePlatformOf(Capacitor.getPlatform());
+}
+
+/** هل يُسمح بإعلان Reels على هذه المنصة الآن؟ (Android أصلي وحده) */
+export function reelsInterstitialAllowed(): boolean {
+  const platform = nativePlatform();
+  return platform !== null && REELS_INTERSTITIAL_PLATFORMS.includes(platform);
+}
 
 /** هل أُلغي الطلب؟ (بلا إشارة = لا إلغاء). */
 function isCancelled(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
 
-/** معرّف وحدة الإعلان الأصلية لكل موضع (قيمة عامة في بيئة البناء). */
-export const NATIVE_UNIT_ENV: Record<AdPlacement, string> = {
-  home_feed: 'VITE_ADS_NATIVE_UNIT_HOME_FEED',
-  reels: 'VITE_ADS_NATIVE_UNIT_REELS',
-  stories: 'VITE_ADS_NATIVE_UNIT_STORIES',
-};
-
-function envText(value: unknown): string {
-  return typeof value === 'string' ? value.trim() : '';
-}
-
-/** وحدة الإعلان الأصلية لهذا الموضع (فارغة = لا طلب إطلاقاً). */
-export function readNativeUnit(placement: AdPlacement): string {
-  return envText(import.meta.env[NATIVE_UNIT_ENV[placement]]);
+/** وحدة الإعلان الأصلية لهذا الموضع على هذه المنصة وحدها (فارغة = لا طلب). */
+export function readNativeUnit(
+  placement: AdPlacement,
+  platform: NativePlatform,
+): string {
+  return readNativeUnitFor(
+    placement,
+    platform,
+    import.meta.env as unknown as Record<string, unknown>,
+  );
 }
 
 /**
  * هل يمكن لهذا المزوّد عرض الموضع (بلا حجز بعد)؟
  *
- * Feed → `NativeAdFeed` في `NativeAdFrame` (لا هنا)، Stories → Interstitial هنا،
- * وReels → false (عارض pager لا تدفق تمرير)، فيعيد `unsupported`.
+ * Feed → `NativeAdFeed` في `NativeAdFrame` (لا هنا)، Stories/Reels → Interstitial
+ * هنا. دعم الموضع يُقاس بمنصة التشغيل الفعلية: Reels على Android وحده، وiOS
+ * يُعلن `unsupported` صراحةً فلا يُحسب «مفعّلاً» بلا وحدة أو بلا دعم.
  */
 export function isNativeAdBound(placement: AdPlacement): boolean {
-  if (!Capacitor.isNativePlatform()) return false;
-  if (!nativePlacementSupported(placement)) return false;
-  return Boolean(readNativeUnit(placement));
+  const platform = nativePlatform();
+  if (!platform) return false;
+  if (!nativePlacementSupported(placement, platform)) return false;
+  return Boolean(readNativeUnit(placement, platform));
 }
 
 export function createNativeAdProvider(): AdProvider {
@@ -61,12 +88,15 @@ export function createNativeAdProvider(): AdProvider {
     name: 'admob',
     hasUnitFor: (placement) => isNativeAdBound(placement),
     async show(placement, _container, signal): Promise<AdResult> {
-      if (!Capacitor.isNativePlatform()) return { kind: 'none', reason: 'unsupported' };
-      if (!nativePlacementSupported(placement)) {
-        // Feed/Reels: صيغة Native Advanced غير مدعومة في SDK المثبَّت.
+      const platform = nativePlatform();
+      if (!platform) return { kind: 'none', reason: 'unsupported' };
+      if (!nativePlacementSupported(placement, platform)) {
+        // Feed بلا NativeAdFeed (يوجّهه AdFrame)، أو Reels على iOS في هذا
+        // الإصدار: لا إعلان، ولا ادعاء دعم.
         return { kind: 'none', reason: 'unsupported' };
       }
-      const adId = readNativeUnit(placement);
+      // وحدة منصة هذا العرض وحدها: لا معرّف Android على iOS ولا العكس.
+      const adId = readNativeUnit(placement, platform);
       if (!adId) return { kind: 'none', reason: 'no_provider' };
       // أُلغي الطلب قبل أي عمل: لا موافقة ولا تحضير ولا عرض.
       if (isCancelled(signal)) return CANCELLED;

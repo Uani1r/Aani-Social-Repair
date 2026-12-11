@@ -1,0 +1,232 @@
+# إعلانات Android وأذونات الجهاز وRelease APK
+
+هذا الملف يوثّق ما نُفِّذ في مسار إعلانات Android وصلاحياته، وما لم يُنفَّذ،
+وما يحتاج وحدة إعلان أو اختباراً على جهاز. **لا يحتوي أي سرّ.**
+
+## 1. الوحدات (قيم عامة في بيئة البناء — وحدة لكل منصة)
+
+| المتغير | الموضع | الصيغة | المنصة |
+|---|---|---|---|
+| `VITE_ADS_ANDROID_UNIT_HOME_FEED` | التدفق (Feed) | NativeAdFeed — قالب Medium | Android |
+| `VITE_ADS_IOS_UNIT_HOME_FEED` | التدفق (Feed) | NativeAdFeed — قالب Medium | iOS |
+| `VITE_ADS_ANDROID_UNIT_REELS` | Reels | Interstitial بين المقاطع | Android وحده |
+| `VITE_ADS_ANDROID_UNIT_STORIES` | Stories | Interstitial بين المجموعات | Android |
+| `VITE_ADS_IOS_UNIT_STORIES` | Stories | Interstitial بين المجموعات | iOS |
+| `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` | نافذة وسم الشعبية | Banner متكيّف أسفل الشاشة | Android وحده |
+
+- معرّف Android لا يُستخدم على iOS والعكس: `readNativeUnit(placement, platform)`
+  في `providerNative.ts` يقرأ متغيّر منصة الموضع وحده (`NATIVE_UNIT_ENV` في
+  `formats.ts`)، وغياب وحدة منصة = لا إعلان في ذلك الموضع **عليها وحدها**،
+  ولا تُستعار وحدة منصة أخرى مكانها.
+- المتغيرات القديمة `VITE_ADS_NATIVE_UNIT_*` (بلا منصة) توافق **Android وحده**:
+  تُقرأ لـAndroid فقط إذا كان متغير Android الجديد فارغاً، ولا تُقرأ لـiOS أبداً.
+- كلها **فارغة افتراضياً** في `.env.example`. بلا قيمة: لا يُطلب إعلان في ذلك
+  الموضع، ويبقى `no_provider` صراحةً — لا إعلان وهمي ولا مساحة محجوزة فارغة.
+- وحدة إعلان المكافأة **خادمية وحدها**: `AD_REWARD_AD_UNIT_ID_ANDROID` في بيئة
+  Edge Function، ولا تُقرأ من العميل ولا تُحشى في الحزمة.
+- لا معرّفات اختبار في الإنتاج، ولا معرّفات مخترعة في الكود.
+
+## 2. ما نُفِّذ
+
+### Feed
+`NativeAdFeed` (قالب Medium) يبقى كما هو في `src/components/ads/NativeAdFrame.tsx`
+و`src/lib/ads/nativeFeed.ts`، بوحدة منصة البطاقة وحدها
+(`VITE_ADS_ANDROID_UNIT_HOME_FEED` على Android و`VITE_ADS_IOS_UNIT_HOME_FEED`
+على iOS)، وبالموافقة قبل الطلب والحجز والتأكيد والتحرير الحالية (`src/lib/ads`).
+
+### Reels — Interstitial بين المقاطع (Android وحده)
+- صيغة Reels في `src/lib/ads/formats.ts` أصبحت `interstitial` بدل `native`:
+  لا ادعاء أن `NativeAdFeed` يدعم عارض pager.
+- `src/lib/ads/reelsInterstitial.ts` (نقي): `reelsInterstitialSlot` يحدد الموضع
+  المستحق بين مقطعين، و`createReelsInterstitialGate` تمنع تكرار الإعلان لنفس
+  الموضع/الريل في الجلسة.
+- `src/components/ads/ReelsInterstitial.tsx`: يوقف الفيديو الحالي بـ
+  `suspendBackgroundMedia` قبل العرض، ويستأنف بـ`resumeBackgroundMedia` بعده.
+  `ReelSlide` نفسه يحفظ (`wasPlaying`/`wasManuallyPaused`) فلا يُستأنف فيديو كان
+  موقوفاً يدوياً. معرّف الريل وموضع التمرير لا يُلمسان: لا إعادة بناء للتسلسل ولا
+  تحريك للـpager، ولا شريحة إعلان سوداء عند الفشل.
+- الحدود: التغيير على **Android وحده** (`REELS_INTERSTITIAL_PLATFORMS`)، وسلوك
+  iOS وشرائح GAM على الويب كما هما.
+
+### Stories
+- الإعلان بين مجموعات المستخدمين فقط: `storyAdDue` في `src/lib/ads/rules.ts`
+  والفاصل `max(insertAfterItems, minIntervalItems)` مع السقف اليومي.
+- في `src/components/StoriesBar.tsx`: عند استحقاق الإعلان يُفتح `StoryAdOverlay`
+  أولاً ويُؤجَّل الانتقال إلى المجموعة التالية حتى إغلاقه
+  (`pendingStoryAdAdvanceRef`)، فلا تبدأ قصة المجموعة التالية تحت الإعلان.
+- الحجز والتأكيد والتحرير والسقف اليومي كلها في `requestAd` كما هي.
+
+### Banner الشعبية (Android وحده)
+- `src/lib/ads/popularityBanner.ts` (نقي): قرار المنصة ثم الوحدة ثم الموافقة
+  (الوحدة قبل سؤال الموافقة)، ومتحكّم واحد لكل فتح: بانر واحد، وإزالة عند
+  الإغلاق، وفشل العرض يُزيل أي بقايا ويعيد `error`.
+- `src/hooks/usePopularityBanner.ts`: يستخدم واجهة Banner الموثّقة في
+  `@capacitor-community/admob@8.5.1` (`AdMob.showBanner` مع
+  `BannerAdSize.ADAPTIVE_BANNER` و`BannerAdPosition.BOTTOM_CENTER`، ثم
+  `AdMob.removeBanner`)، ويستمع إلى `BannerAdPluginEvents.SizeChanged` و
+  `FailedToLoad` ويزيل مستمعاته عند الإغلاق. يعيد ارتفاع المساحة المحجوزة.
+- `src/components/PopularityGiftsSheet.tsx`: استُبدلت مساحة «إعلان» الشكلية
+  بمقدار محجوز فعلي (`paddingBottom`) بمقاس البانر، فلا يغطي الأزرار أو المحتوى،
+  مع مساحة آمنة أسفل الشاشة. لا شيء يُحجز عند غياب الوحدة أو الفشل.
+- `EarnFreeAdButton` و`earnAdReward` وجلسة `ad-reward-session` وSSV وقراءة
+  المطالبة المؤكدة **لم تتغيّر**، والمكافأة 5 عملات إلى `free_balance` بعد تأكيد
+  الخادم كما هي.
+
+## 3. أذونات Android
+
+`android/app/src/main/AndroidManifest.xml` يعلن:
+
+| الإذن | لماذا |
+|---|---|
+| `INTERNET` و`ACCESS_NETWORK_STATE` | الشبكة وحالة الاتصال |
+| `CAMERA` | التقاط صورة/فيديو من الكاميرا (منتقي الملفات وgetUserMedia) |
+| `RECORD_AUDIO` | الرسائل الصوتية وgetUserMedia |
+| `MODIFY_AUDIO_SETTINGS` | يطلبه WebChromeClient في Capacitor مع RECORD_AUDIO؛ بلا تعريفه يُرفض طلب الصوت كاملاً |
+| `ACCESS_COARSE_LOCATION` و`ACCESS_FINE_LOCATION` | «قريب منك» (geolocation) |
+
+- **لا أذونات تخزين ولا وسائط** (`READ_MEDIA_*`، `READ_EXTERNAL_STORAGE`،
+  `MANAGE_EXTERNAL_STORAGE`): اختيار الملفات يمر عبر منتقي النظام (SAF).
+- الكاميرا والميكروفون `android:required="false"` فلا يُمنع التثبيت.
+- لا `usesCleartextTraffic` ولا `networkSecurityConfig` ولا `http` صريح.
+
+### دورة الحياة وقت التشغيل
+`MainActivity` يبقى `BridgeActivity`، ويُركّب `AaniWebChromeClient` بعده (بعد
+`super.onCreate`، حين يكون الجسر والـWebView موجودين). `AaniWebChromeClient`
+**يرث** `BridgeWebChromeClient`: منتقي الملفات ورفع الصور/الفيديو وحوارات JS
+والعرض ملء الشاشة كلها من Capacitor كما هي، ويضيف قيداً واحداً:
+
+- `onPermissionRequest`: يُرفض (`request.deny()`) أي أصل غير موثوق، ثم يُفوَّض
+  إلى Capacitor (`super`) الذي يطلب إذن Android وقت التشغيل ويمنح عند الموافقة.
+- `onGeolocationPermissionsShowPrompt`: الأصل غير الموثوق يُرفض صراحةً
+  (`callback.invoke(origin, false, false)`)، والموثوق يُفوَّض إلى Capacitor.
+- الأصل الموثوق: `https://localhost` أو `capacitor://localhost` وحده.
+- لا `grant(request.getResources())` شامل: لا تُمنح موارد WebView تلقائياً.
+
+## 4. Release APK — ما فُحص وما لم يُحسم
+
+### ما فُحص في المستودع (دليل ثابت)
+1. مسار البناء: `pnpm build` → `vite build` بمخرج `dist/public` (انظر
+   `vite.config.ts` و`capacitor.config.ts`)، ثم `cap sync android`، ثم Gradle
+   Release. أي `cap sync` قبل `vite build` ينسخ حزمة قديمة.
+2. قيم `VITE_*` تُحشى وقت البناء؛ وبلا `VITE_SUPABASE_*` يستعمل
+   `src/lib/supabase.ts` قيماً احتياطية عامة مكتوبة في الكود، فلا تمنع تحميل
+   البيانات بمجرد غياب `.env` من جهاز البناء.
+3. **أُصلح في هذا الفرع — عنوان خدمة الـAPI**: كان كل نداء إلى `/api/...`
+   نسبياً، وداخل الـWebView أصله `https://localhost`، فلا يوجد خادم API هناك
+   (`storyUpload.ts`، `uploadLedgerQueue.ts`، `mediaAccess.ts`،
+   `messagesVoiceServer.ts`، `components/shell/Shell.tsx`، `hooks/usePosts.ts`،
+   `mediaDiagnostics.ts`، و`public/boot-guard.js`).
+   الأثر: توقيع رفع ImageKit، وسجل الرفع، وتوقيع عرض الوسائط الخاصة، وتحويل
+   الرسائل الصوتية، وتشخيصات الـAPI — تفشل داخل APK. وقاعدة `/api/*` في
+   `public/_redirects` تعمل على Netlify وحده، لا داخل التطبيق.
+   الإصلاح: مصدر واحد `src/lib/apiBase.ts` — الويب يبقى على المسار النسبي كما
+   هو (Netlify/وسيط Vite بلا تغيير)، وAndroid/iOS يبنيان عنواناً مطلقاً من
+   `VITE_API_BASE_URL` (https فقط). بلا قيمة يُستخدم العنوان المؤكَّد
+   `https://aani-social-repair.onrender.com` نفسه، وإن كانت القيمة غير صالحة
+   يُعلن خطأ تشخيصي واضح بدل فشل صامت. القاعدة `/api/*` في `_redirects` لم
+   تُمس. الترويسات (Bearer token) وسلوك إعادة المحاولة لم يتغيّرا.
+
+### ما لم يُحسم
+تسجيل الدخول وتحميل المنشورات والصور من Supabase/R2 يتم بروابط مطلقة، فلا
+يفسّره خلل `/api` وحده. **سبب تعذّر تحميل بيانات الحساب والمنشورات والصور داخل
+APK المثبَّت لم يُحدَّد**، و**إصلاح `/api` لا يُدّعى أنه يحلّه**. لا سجل جهاز ولا
+Console متاح في هذا المسار، ولم يُشغَّل بناء APK هنا. لا يُخمَّن السبب ولا
+تُغيَّر إعدادات أمان (cleartext أو شهادة أو شبكة) بلا دليل.
+
+### تشخيص آمن يفصل المصدر (بلا رموز جلسات ولا بيانات مستخدم)
+`src/lib/mediaDiagnostics.ts` يسجّل لكل فشل: نقطة النهاية (API أو ImageKit أو
+CDN)، وكود HTTP، والمرحلة — بلا `Bearer` ولا معرّف حساب. عند تعذّر الوصول إلى
+السجل تُقرأ حالة الفحص الحيّ في لوحة الوسائط:
+- فشل `/api/...` (أو عنوان API غير مضبوط) → الطلب لم يخرج من التطبيق.
+- 401/403 من مسار API → جلسة غير مصرّح بها (Supabase).
+- فشل `upload.imagekit.io` أو نطاق CDN آخر → الرفع/العرض عند مزوّد الوسائط.
+- فشل `*.supabase.co` → طلب Supabase نفسه (شبكة أو مفتاح)، لا API ولا CDN.
+
+### الدليل المطلوب قبل أي إصلاح إضافي (خطوة يدوية)
+1. بناء Release APK وتثبيته، ثم فتحه مع `chrome://inspect` (أو `adb logcat`) ونسخ
+   أول خطأ شبكة/Console بالكامل.
+2. التحقق من أن الحزمة تحمل عنوان Supabase:
+   `unzip -p app-release.apk 'assets/public/assets/*.js' | grep -o 'auqqqwfjxrxizlmeweka.supabase.co' | head -1`
+3. تسجيل: هل الطلب إلى Supabase خرج فعلاً (رمز/شبكة) أم لم يخرج (حجب/مفتاح)؟
+
+بعد وصول هذا الدليل يُصلَح السبب الحقيقي وحده.
+
+## 5. ما يحتاج إعداداً خارجياً يدوياً
+
+1. إنشاء وحدات AdMob لكل منصة: Feed (Native، Medium) على Android وiOS،
+   Interstitial لـReels على Android، Interstitial للقصص على Android وiOS،
+   وBanner (متكيّف) لبانر الشعبية على Android. ثم وضع معرّفاتها في
+   `VITE_ADS_ANDROID_UNIT_*` و`VITE_ADS_IOS_UNIT_*` في بيئة البناء (أو في
+   `.env` المحلي قبل البناء — لا تُرفع القيم إلى المستودع). معرّف منصة لا
+   يُستخدم مكان معرّف منصة أخرى.
+2. وحدة Rewarded على Android (وiOS) في AdMob + ربط SSV، وقيمة
+   `AD_REWARD_AD_UNIT_ID_ANDROID` في بيئة Edge Function (خادمية وحدها، ولا
+   تُقرأ من العميل ولا تُحشى في الحزمة). **معرّف التطبيق
+   `com.google.android.gms.ads.APPLICATION_ID` ليس Ad Unit ID** — لا يُستخدم
+   مكان وحدة إعلان.
+3. ضبط `VITE_API_BASE_URL` على عنوان خدمة الـAPI إن لم يكن الافتراضي المؤكَّد
+   هو المطلوب (https فقط). بلا قيمة يُستخدم العنوان المؤكَّد نفسه، فلا حاجة
+   لإعداد إضافي في الحالة العادية.
+4. بناء Release APK وتثبيته، واختبار الأربعة: Feed، Reels بين مقطعين، Stories
+   بين مجموعتين، وبانر الشعبية — مع الموافقة والكاميرا والميكروفون والموقع.
+5. قراءة سجل الجهاز لحسم مشكلة تحميل البيانات (القسم 4).
+
+## 6. الاختبارات في CI
+
+الخطوة `pnpm --filter @workspace/aani-social exec tsx --test ...` (web ads
+slots and limits) تشمل: `adRaceRegressions.test.ts`، `formats.test.ts`،
+`diagnostics.test.ts`، `reelsInterstitial.test.ts`، `popularityBanner.test.ts`،
+`androidPermissions.test.ts`، مع بقية اختبارات الإعلانات القائمة. وخطوة
+مستقلة تشغّل `apiBase.test.ts` (عنوان الـAPI على الويب وAndroid). Typecheck
+وBuild في CI نفسه.
+
+## 7. تشخيص الإعلانات في لوحة الإدارة
+
+`src/lib/ads/diagnostics.ts` نقي (بلا شبكة وبلا Capacitor) ويحكم لكل موضع
+على منصته هو. `AdsSection.tsx` يقرأ المنصة من `Capacitor.getPlatform()`
+(`android` و`ios` و`web` منفصلة)، لا من `isNativePlatform()`.
+
+| الموضع | الويب | Android | iOS |
+|---|---|---|---|
+| Feed | GAM Native | AdMob Native (NativeAdFeed) | AdMob Native |
+| Reels | GAM (fluid) | Interstitial بين المقاطع | **غير مدعوم** في هذا الإصدار |
+| Stories | GAM عمودي 9:16 | Interstitial بين المجموعات | Interstitial |
+| بانر وسم الشعبية | غير مدعوم | Banner متكيّف (بوحدته) | غير مدعوم |
+
+- الحالات خمس: `enabled`، `disabled`، `unsupported`، `unit_missing`،
+  `settings_missing`. «مفعّل» لا تظهر إلا إذا كانت وحدة ذلك الموضع نفسه مضبوطة
+  ومفتاحه مفتوح.
+- مكافأة الويب (`rewardedWeb`) من إعداد المكافأة العام. مكافأة الأجهزة
+  (`rewardedNative`) تُعلن `server_verification_required`: حكمها في الخادم
+  (جلسة `ad-reward-session` + SSV)، ولا يصير Android جاهزاً لأن إعداد مكافأة
+  الويب موجود.
+- لا تُطبع معرّفات وحدات ولا أسرار في اللوحة: الحالة والصيغة والمنصة فقط.
+
+## 8. دورة حياة بانر الشعبية
+
+`src/lib/ads/popularityBanner.ts` (متحكّم واحد لكل فتح):
+
+- `idle → presenting → presented → idle`. الطلب المتزامن أو إعادة الرسم تُعيد
+  `already_presented` ولا تطلب بانراً ثانياً.
+- `dismiss()` idempotent: إغلاق ثانٍ بلا بانر لا ينفّذ `remove()` آخر.
+- الإغلاق أثناء انتظار الموافقة: لا عرض إطلاقاً (`dismissed`)، ولا إزالة لأن
+  شيئاً لم يُنشأ.
+- الإغلاق أثناء العرض: إزالة واحدة فقط، ولا بانر يبقى بعد إغلاق النافذة.
+- فشل العرض: تُزال أي بقايا مرة واحدة ويُعاد `error`. غياب الوحدة يُحسم قبل
+  سؤال الموافقة، فلا نافذة موافقة بلا إعلان ولا مساحة محجوزة.
+- `usePopularityBanner` يزيل المستمعين عند الإغلاق ولا يعدّل المحتوى تحته.
+
+## 9. أذونات WebView (WebChromeClient)
+
+`AaniWebChromeClient` **يرث** `BridgeWebChromeClient` ولا يستبدل منتقي الملفات
+(رفع الصور/الفيديو كما هو). قيدان فقط:
+
+1. الأصل الموثوق: `https://localhost` أو `capacitor://localhost` وحدهما؛ أي أصل
+   آخر يُرفض صريحاً (`request.deny()` و`callback.invoke(origin, false, false)`).
+2. الموارد المسموحة في `onPermissionRequest`: الكاميرا والميكروفون وحدهما. أي
+   مورد آخر أو غير معروف (MIDI، وسائط محمية) يُرفض الطلب كاملاً، ثم يمرّ الطلب
+   المسموح إلى Capacitor الذي يطلب إذن Android وقت التشغيل — بلا منح شامل
+   (`grant(request.getResources())` غير موجود).
+
+`androidPermissions.test.ts` يثبت الجدولين: الأصل (مسموح/مرفوض) والموارد
+(مسموح/مرفوض)، ويقرأ الشيفرة بلا تعليقات حتى لا يمرّ اسم دالة مذكور في شرح.

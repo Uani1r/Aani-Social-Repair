@@ -15,10 +15,15 @@ import { Capacitor } from '@capacitor/core';
 
 import { isWebAdConfigured, isWebRewardedConfigured, type AdPlacement } from '@/lib/ads';
 import {
-  adPlacementFormatLabel,
   adsDiagnostics,
   describeAdPlacementState,
+  describePopularityBannerState,
+  type AdsDiagnosticPlatform,
 } from '@/lib/ads/diagnostics';
+import {
+  POPULARITY_BANNER_UNIT_ENV,
+  readPopularityBannerUnit,
+} from '@/lib/ads/popularityBanner';
 import { readNativeUnit } from '@/lib/ads/providerNative';
 import { formatAdminDate } from '../../console/format';
 import { adminAdsSettings, adminAdsUpdateSettings, type AdminAdsPlacementSetting, type AdminAdsSettings } from '../../services/rpc';
@@ -28,6 +33,13 @@ const PLACEMENT_LABELS: Record<string, string> = {
   home_feed: 'الصفحة الرئيسية',
   reels: 'Reels',
   stories: 'Stories',
+};
+
+/** اسم المنصة الفعلية كما تُقرأ من Capacitor.getPlatform(). */
+const PLATFORM_LABELS: Record<AdsDiagnosticPlatform, string> = {
+  android: 'Android (AdMob)',
+  ios: 'iOS (AdMob)',
+  web: 'الويب (Google Ad Manager)',
 };
 
 type DraftPlacement = AdminAdsPlacementSetting;
@@ -89,7 +101,11 @@ export default function AdsSection() {
     setSaving(false);
   };
 
-  const platform = Capacitor.isNativePlatform() ? 'native' : 'web';
+  // منصة Capacitor الفعلية: android وios منفصلتان — لا قيمة «native» واحدة
+  // تجمع المنصتين، فلا يُعرض Reels «مدعوماً» على iOS بحكم Android.
+  const platform: AdsDiagnosticPlatform = Capacitor.isNativePlatform()
+    ? (Capacitor.getPlatform() === 'ios' ? 'ios' : 'android')
+    : 'web';
 
   // إعدادات التشخيص من قراءة الإدارة نفسها: المفتاح العام ومفتاح كل موضع.
   const diagnosticSettings = useMemo(
@@ -114,7 +130,14 @@ export default function AdsSection() {
         platform,
         settings: diagnosticSettings,
         webUnitFor: (placement) => isWebAdConfigured(placement),
-        nativeUnitFor: (placement) => readNativeUnit(placement),
+        // وحدة منصة هذا التشخيص وحدها: لا معرّف Android يُحسب لإعلان iOS.
+        nativeUnitFor: (placement, nativePlatform) =>
+          readNativeUnit(placement, nativePlatform),
+        popularityBannerUnit: readPopularityBannerUnit(
+          (import.meta.env as unknown as Record<string, unknown>)[
+            POPULARITY_BANNER_UNIT_ENV
+          ],
+        ),
         rewardedWebConfigured: isWebRewardedConfigured(),
       }),
     [platform, diagnosticSettings],
@@ -235,12 +258,30 @@ export default function AdsSection() {
                 : 'وحدة غير مضبوطة'}
             </StatusPill>
           </span>
+          <span data-testid="ads-status-rewarded-native">
+            <StatusPill>
+              مكافأة الأجهزة: {diagnostics.rewardedNative === 'server_verification_required'
+                ? 'تحتاج تحققاً خادمياً (SSV)'
+                : 'غير مدعومة على الويب'}
+            </StatusPill>
+          </span>
+          <span data-testid="ads-status-popularity-banner">
+            <StatusPill>
+              بانر الشعبية ({diagnostics.popularityBanner.format}):{' '}
+              {describePopularityBannerState(diagnostics.popularityBanner)}
+            </StatusPill>
+          </span>
         </div>
         <Notice>
-          المنصة الحالية: {platform === 'native'
-            ? 'تطبيق أصلي (AdMob)'
-            : 'ويب (Google Ad Manager)'} — وحدات المواضع تُقرأ من بيئة البناء بلا طباعة
-          معرّفاتها. «مفعّل» لا تُعرض إلا إذا كانت وحدة هذا الموضع نفسه مضبوطة.
+          المنصة الحالية: {PLATFORM_LABELS[diagnostics.platform]} — وحدات المواضع تُقرأ
+          من بيئة البناء بلا طباعة معرّفاتها. «مفعّل» لا تُعرض إلا إذا كانت وحدة هذا
+          الموضع نفسه مضبوطة، وReels Interstitial بين المقاطع على Android وحده (iOS غير
+          مدعوم في هذا الإصدار).
+        </Notice>
+        <Notice>
+          مكافأة الويب تُقرأ من إعداد المكافأة العام، ومكافأة الأجهزة لا تُثبت جهوزيتها
+          من العميل: حكمها في الخادم (جلسة ad-reward-session وSSV)، فلا يُعلن Android
+          جاهزاً لأن إعداد مكافأة الويب موجود.
         </Notice>
         <Notice>
           تسجيل الظهور والحد اليومي خادميان (يوم العراق Asia/Baghdad)، والعميل لا يعدّل العدّاد
@@ -259,11 +300,13 @@ export default function AdsSection() {
           </h3>
           <div className="aani-console-inline">
             <StatusPill>{item.provider === 'gam' ? 'ويب GAM' : 'أصلي AdMob'}</StatusPill>
+            <StatusPill>{PLATFORM_LABELS[item.platform]}</StatusPill>
             <StatusPill>{describeAdPlacementState(item)}</StatusPill>
           </div>
           <Notice>
-            صيغة الموضع على الأجهزة: {adPlacementFormatLabel(item.placement)}. الحالة هنا من
-            إعدادات هذا الموضع ووحدته وحدها، لا من فحص موضع آخر.
+            صيغة الموضع على هذه المنصة: {item.format}. الحالة هنا
+            من إعدادات هذا الموضع ووحدته وحدها، لا من فحص موضع آخر، ولا تُعرض «مفعّل» بلا
+            وحدة مضبوطة.
           </Notice>
         </div>
       ))}

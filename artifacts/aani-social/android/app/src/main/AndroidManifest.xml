@@ -50,4 +50,24 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- الكاميرا والميكروفون: رفع صورة/فيديو من الكاميرا وتسجيل الرسائل
+         الصوتية عبر getUserMedia داخل WebView. تُطلب وقت التشغيل عند أول
+         استخدام فقط (WebChromeClient في AaniWebChromeClient). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- MODIFY_AUDIO_SETTINGS يطلبه WebChromeClient في Capacitor مع
+         RECORD_AUDIO لالتقاط الصوت؛ وبلا تعريفه في البيان يُرفض الطلب كاملاً
+         فيُمنع الميكروفون. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- الموقع: شريط «قريب منك» وصفحة الأشخاص القريبين (geolocation في
+         WebView). الدقة التقريبية كافية، والدقيقة تُطلب إن منحها المستخدم. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <!-- الكاميرا والميكروفون غير إلزاميين: لا يُمنع تثبيت التطبيق على جهاز
+         بلا كاميرا. لا أذونات تخزين: اختيار الصور والفيديو يمر عبر منتقي
+         النظام (Storage Access Framework) فلا حاجة إلى قراءة الوسائط. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 </manifest>

@@ -103,11 +103,72 @@
     return 'لا أخطاء حقيقية مسجلة من نطاق التطبيق.';
   }
 
+  // عنوان خدمة الـAPI: على الويب يبقى المسار نسبياً (/api) ويوجّهه Netlify أو
+  // وسيط التطوير. داخل تطبيق Android/iOS أصل الـWebView هو https://localhost،
+  // فلا خادم API هناك: يُقرأ العنوان من وسم aani-api-base الذي يُحقنه البناء
+  // (src/lib/apiBase.ts) بنفس سياسة runtime:
+  // - الغياب: سياسة runtime نفسها (الغياب = العنوان المؤكَّد) — يُقرأ العنوان
+  //   المؤكَّد من وسم aani-api-base-default الذي يكتبه البناء دائماً، فلا عنوان
+  //   ثانٍ مكتوب هنا. بلا وسمين (بناء أقدم من الوسمين) لا عنوان مؤكَّد يُفحص.
+  // - القيمة الصالحة: الوسم يحملها.
+  // - القيمة غير الصالحة (أو الوسم الحاضر الفارغ): الوسم يحمل سبب الرفض في
+  //   data-problem أو محتوى فارغاً، فلا fallback هنا أيضاً — لا فحص لعنوان
+  //   سيرفضه runtime. الغياب ليس حاضراً فارغاً: هذا يُرفض، وذاك يستعمل العنوان.
+  var API_HEALTH_PATH = '/api/health';
+  var API_BASE_META_NAME = 'aani-api-base';
+  var API_BASE_PROBLEM_ATTRIBUTE = 'data-problem';
+
+  function isNativeRuntime() {
+    try {
+      return Boolean(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function'
+        && window.Capacitor.isNativePlatform());
+    } catch (error) { return false; }
+  }
+
+  // قاعدة https صالحة من محتوى وسم، أو '' (لا عنوان نسبي ولا مضيف مخترع).
+  function metaBase(meta) {
+    if (!meta) return '';
+    var base = (meta.getAttribute('content') || '').trim().replace(/\/+$/, '');
+    return /^https:\/\/[a-z0-9.-]/i.test(base) ? base : '';
+  }
+
+  /**
+   * هدف فحص الصحة من الوسم: {url, problem}. على الويب نسبي، وعلى الأجهزة
+   * يُقرأ الوسم بنفس سياسة apiBase.ts بلا fallback للقيمة غير الصالحة.
+   */
+  function apiHealthTarget() {
+    if (!isNativeRuntime()) return { url: API_HEALTH_PATH, problem: '' };
+    var meta = document.querySelector('meta[name="aani-api-base"]');
+    // وسم غائب: سياسة runtime نفسها (الغياب = العنوان المؤكَّد) — القاعدة من
+    // وسم العنوان المؤكَّد الذي يكتبه البناء، لا من عنوان مكتوب في هذا الملف.
+    if (!meta) {
+      var fallbackBase = metaBase(document.querySelector('meta[name="aani-api-base-default"]'));
+      if (!fallbackBase) return { url: '', problem: 'meta_missing' };
+      return { url: fallbackBase + API_HEALTH_PATH, problem: '' };
+    }
+    var problem = (meta.getAttribute(API_BASE_PROBLEM_ATTRIBUTE) || '').trim();
+    if (problem) return { url: '', problem: problem };
+    // https فقط: لا عنوان نسبي ولا مضيف آخر يُخترع. الوسم الحاضر الفارغ ليس
+    // غياباً: يُرفض صراحةً بدل استعمال العنوان المؤكَّد.
+    var base = metaBase(meta);
+    if (!base) return { url: '', problem: 'invalid_url' };
+    return { url: base + API_HEALTH_PATH, problem: '' };
+  }
+
   function probeHealth() {
+    var target = apiHealthTarget();
+    if (target.problem || !target.url) {
+      // السياسة نفسها في runtime: القيمة المضبوطة غير الصالحة لا تُستبدل بعنوان
+      // بديل، والوسم الحاضر بسبب رفض أو فارغاً يعني بناءً بعنوان غير صالح.
+      healthLine.textContent = 'الخادم الخلفي /api/health: عنوان خدمة الـAPI غير صالح '
+        + 'في بناء التطبيق (' + (target.problem || 'invalid_url') + ') '
+        + '— لا فحص ولا عنوان بديل غير المؤكَّد.';
+      return;
+    }
     try {
       var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       var timer = controller ? window.setTimeout(function () { controller.abort(); }, 4000) : 0;
-      fetch('/api/health', { cache: 'no-store', signal: controller ? controller.signal : undefined })
+      fetch(target.url, { cache: 'no-store', signal: controller ? controller.signal : undefined })
         .then(function (response) {
           var ok = response.status >= 200 && response.status < 300;
           healthLine.textContent = 'الخادم الخلفي /api/health: HTTP ' + response.status + (ok ? ' — يستجيب' : ' — استجابة غير سليمة');

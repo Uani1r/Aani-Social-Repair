@@ -9,6 +9,7 @@
 //      التسجيل في الجهاز مع إعادة المحاولة.
 
 import { supabase } from '@/lib/supabase';
+import { resolveApiUrl } from '@/lib/apiBase';
 import { uploadMedia } from '@/lib/storyUpload';
 import {
   buildVoiceCompressionMetrics,
@@ -62,9 +63,17 @@ export async function transcodeVoiceMessageOnServer(
   const accessToken = await readAccessToken();
   if (!accessToken) return null;
 
+  // العنوان من مصدر واحد (apiBase): نسبي على الويب، ومطلق على الأجهزة.
+  // بلا عنوان صالح على الجهاز لا طلب إلى https://localhost/api، ويُعلن الفشل.
+  const target = resolveApiUrl('/api/media/voice');
+  if (!target.ok) {
+    console.warn('[messages] عنوان خدمة الـAPI غير مضبوط لهذا البناء:', target.problem);
+    return null;
+  }
+
   let response: Response;
   try {
-    response = await fetch('/api/media/voice', {
+    response = await fetch(target.url, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${accessToken}`,

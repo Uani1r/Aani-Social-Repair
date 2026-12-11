@@ -41,6 +41,7 @@ export {
   NATIVE_FEED_PLACEMENTS,
   NATIVE_SDK_FORMATS,
   PLACEMENT_FORMATS,
+  REELS_INTERSTITIAL_PLATFORMS,
   VERTICAL_STORY_ASPECT,
   WEB_SDK_FORMATS,
   WEB_SLOT_SIZES,
@@ -50,21 +51,31 @@ export {
   nativeFormatFor,
   nativePlacementIssue,
   nativePlacementSupported,
+  nativePlatformOf,
   slotAspect,
   slotSizesMatchPlacement,
   webSlotSizes,
 } from './formats';
-export type { NativeSupportIssue, SlotAspect, WebSlotSize } from './formats';
+export type {
+  NativePlatform,
+  NativeSupportIssue,
+  SlotAspect,
+  WebSlotSize,
+} from './formats';
 export {
   AD_PLACEMENT_ORDER,
   adPlacementFormatLabel,
   adsDiagnostics,
   describeAdPlacementState,
+  describePopularityBannerState,
 } from './diagnostics';
 export type {
   AdPlacementDiagnostic,
   AdPlacementState,
+  AdsDiagnosticPlatform,
   AdsDiagnostics,
+  PopularityBannerDiagnostic,
+  PopularityBannerState,
 } from './diagnostics';
 export {
   acquireNativeFeedManager,
@@ -108,7 +119,32 @@ export type {
   WebRewardedShowInput as WebRewardShowInput,
   WebRewardedShowResult,
 } from './webRewarded';
-export { isNativeAdBound, readNativeUnit } from './providerNative';
+export {
+  isNativeAdBound,
+  nativePlatform,
+  readNativeUnit,
+  reelsInterstitialAllowed,
+} from './providerNative';
+export {
+  REELS_INTERSTITIAL_SUSPENSION,
+  createReelsInterstitialGate,
+  reelsInterstitialKey,
+  reelsInterstitialSlot,
+} from './reelsInterstitial';
+export {
+  POPULARITY_BANNER_PLATFORMS,
+  POPULARITY_BANNER_UNIT_ENV,
+  createPopularityBannerController,
+  popularityBannerDecision,
+  readPopularityBannerUnit,
+} from './popularityBanner';
+export type {
+  PopularityBannerApi,
+  PopularityBannerController,
+  PopularityBannerDecision,
+  PopularityBannerOutcome,
+  PopularityBannerSkipReason,
+} from './popularityBanner';
 
 let selectedProvider: AdProvider | null = null;
 

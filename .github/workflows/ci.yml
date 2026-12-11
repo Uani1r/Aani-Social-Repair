@@ -17,6 +17,90 @@ permissions:
   contents: read
 
 jobs:
+  # تجميع Android Debug حقيقي: مزامنة Capacitor ثم `:app:assembleDebug`.
+  # الهدف إثبات أن MainActivity.java وAaniWebChromeClient.java و
+  # AndroidManifest.xml تُترجم وتُدمج فعلاً — لا مجرد قراءة أسماء في اختبار.
+  # لا Release APK هنا: لا `assembleRelease`، ولا مفاتيح توقيع، ولا نشر إصدار.
+  android-debug-build:
+    name: Android debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # وحدة capacitor-android تُصرّح sourceCompatibility 21، فالتجميع يحتاج
+      # JDK 21 (نفس ما يثبته مسار Release في android-release.yml).
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # لا نطلب حزمة "tools" القديمة (لم تعد في مستودع Google).
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      # المشروع يبني بـcompileSdk/targetSdk 36 (android/variables.gradle).
+      - name: Install Android SDK 36 and build tools 36
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+          test -d "$ANDROID_HOME/platforms/android-36"
+          test -d "$ANDROID_HOME/build-tools/36.0.0"
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the web assets
+        run: pnpm --filter @workspace/aani-social run build
+
+      # `cap sync` ينسخ حزمة الواجهة إلى assets/public ويحدّث إعدادات Android.
+      - name: Sync Capacitor into the Android project
+        working-directory: artifacts/aani-social
+        run: |
+          set -euo pipefail
+          npx cap --version
+          npx cap sync android
+          test -f android/app/src/main/assets/public/index.html
+
+      # التجميع نفسه: يترجم ملفات Java ويُدمج البيان في ناتج debug بلا توقيع.
+      - name: Assemble the Android debug build
+        working-directory: artifacts/aani-social/android
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      # الدليل من ناتج التجميع نفسه: فئتا الـJava والبيان المدمج وملف APK debug.
+      - name: Assert the app classes, the merged manifest and the debug APK
+        working-directory: artifacts/aani-social/android
+        run: |
+          set -euo pipefail
+          test -f app/build/outputs/apk/debug/app-debug.apk
+          test -n "$(find app/build -name 'MainActivity.class' -print -quit)"
+          test -n "$(find app/build -name 'AaniWebChromeClient.class' -print -quit)"
+          MANIFEST="$(find app/build -path '*merged_manifest*' -name AndroidManifest.xml -print -quit)"
+          test -n "$MANIFEST"
+          grep -q 'com.aani.social.MainActivity' "$MANIFEST"
+          grep -q 'com.google.android.gms.ads.APPLICATION_ID' "$MANIFEST"
+          echo "OK: debug build compiled the activity, the WebChromeClient and the manifest"
+
   typecheck-and-build:
     name: Typecheck and build
     runs-on: ubuntu-latest
@@ -121,16 +205,16 @@ jobs:
       # ولا تداخل بين وحدتين، ويُزال المستمع ويُدمَّر slot بعد كل انتهاء أو مهلة.
       # وإعدادات الإدراج والسقف اليومي تُختبر نقية بلا شبكة ولا قاعدة.
       # وأحجام الموضع: القصص عمودية 9:16 (لا بانر أفقي يُمدَّد)، والتدفق fluid،
-      # ومصفوفة الصيغ: Native على المنصتين عبر NativeAdFeed (Feed)، وRewarded
-      # ويب عبر out-of-page slot في GAM مع SSV خادمي، وReels native غير مدعوم
-      # (عارض pager لا تدفق تمرير في هذا الإصدار). نقية بلا Capacitor ولا شبكة.
+      # ومصفوفة الصيغ: Native على المنصتين عبر NativeAdFeed (Feed وحده)، وRewarded
+      # ويب عبر out-of-page slot في GAM مع SSV خادمي، وReels Interstitial بين
+      # المقاطع على Android وحده (لا شريحة إعلان في الـpager، ولا تغيير لسلوك iOS).
       # ومكافأة الويب مربوطة بجلسة الخادم: الجلسة قبل العرض، و`custom_data`
       # الموقّع يُمرَّر إلى GAM، و`rewardedSlotGranted` حدث متصفح لا دليل،
       # والنجاح من صف مطالبة خادمي مؤكَّد بعد SSV وحده (5 عملات في free_balance).
       - name: Unit tests @workspace/aani-social (web ads slots and limits)
         run: |
           set +e
-          pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/ads/adRaceRegressions.test.ts ./src/lib/ads/consentFlow.test.ts ./src/lib/ads/diagnostics.test.ts ./src/lib/ads/formats.test.ts ./src/lib/ads/nativeFeed.test.ts ./src/lib/ads/rules.test.ts ./src/lib/ads/providerWeb.test.ts ./src/lib/ads/webRewarded.test.ts > "$RUNNER_TEMP/ads-tests.log" 2>&1
+          pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/ads/adRaceRegressions.test.ts ./src/lib/ads/adsIntegration.test.ts ./src/lib/ads/consentFlow.test.ts ./src/lib/ads/diagnostics.test.ts ./src/lib/ads/formats.test.ts ./src/lib/ads/nativeFeed.test.ts ./src/lib/ads/popularityBanner.test.ts ./src/lib/ads/reelsInterstitial.test.ts ./src/lib/ads/rules.test.ts ./src/lib/ads/providerWeb.test.ts ./src/lib/ads/webRewarded.test.ts ./src/lib/androidPermissions.test.ts > "$RUNNER_TEMP/ads-tests.log" 2>&1
           rc=$?
           # أسماء الاختبارات الفاشلة وحدها في السجل، ثم كتلة TAP الكاملة لكل
           # فاشل (error/stack/cause/code) لأن الاسم وحده لا يشخّص السبب.
@@ -138,6 +222,19 @@ jobs:
           grep -A 40 -E '^not ok' "$RUNNER_TEMP/ads-tests.log" | head -400 || true
           tail -n 20 "$RUNNER_TEMP/ads-tests.log" || true
           exit $rc
+
+      # عنوان خدمة الـAPI على الويب وAndroid: الويب يحتفظ بالمسار النسبي /api
+      # ويوجّهه Netlify (قاعدة _redirects كما هي)، وAndroid/iOS يبنيان عنواناً
+      # مطلقاً من VITE_API_BASE_URL فلا يرسلان /api إلى https://localhost.
+      # وبلا عنوان صالح: خطأ تشخيصي واضح بدل فشل صامت.
+      - name: Unit tests @workspace/aani-social (API base URL on web and Android)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/apiBase.test.ts
+
+      # عقد المسارات: العنوان الافتراضي https (العنوان المؤكد في المستودع)،
+      # وكل /api يستدعيه التطبيق مسجَّل فعلاً في راوتر الخادم
+      # (artifacts/api-server) — لا مسار مخترع في العميل ولا منسي في الخادم.
+      - name: Unit tests @workspace/aani-social (API endpoints vs server routes)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/apiEndpoints.test.ts
 
       # مراجعة الرسائل بنطاق البلاغ: الخدمات ترسل البلاغ والسبب وحدهما، وتقبل
       # سياقاً محدوداً فقط، ولا تخزين محلي ولا مسار طعن لفتح الرسائل.
@@ -159,6 +256,13 @@ jobs:
       # بـindex.html، وغير GET/HEAD مرفوض.
       - name: Unit tests @workspace/api-server (SPA fallback)
         run: pnpm --filter @workspace/api-server exec tsx --test ./src/lib/spaFallback.test.ts
+
+      # الأصل الموثوق للتطبيق: طلبات WebView من https://localhost و
+      # capacitor://localhost تُقبل (OPTIONS وPOST) مع ترويسات authorization
+      # وapikey وx-client-info وcontent-type، ولا ترويسة تُسقط الـpreflight.
+      # الاختبار يشغّل Express الحقيقي على منفذ عابر بلا أي خدمة خارجية.
+      - name: Unit tests @workspace/api-server (app origin CORS)
+        run: pnpm --filter @workspace/api-server exec tsx --test ./src/routes/apiCors.integration.test.ts
 
       # مسارات الإشعارات القديمة متقاعدة: كل مسار وكل طريقة تردّ 410 برمز
       # PUSH_ENDPOINT_RETIRED، ولا مسار يستدعي FCM، والإقلاع لا يعلن Webhook

@@ -13,6 +13,7 @@
 // الرابط العام الناتج يُسجَّل في supabase.ts فيُرجعه getPublicUrl.
 
 import { supabase, registerUploadedMediaUrl } from '@/lib/supabase';
+import { apiUrl } from '@/lib/apiBase';
 import { isImageKitPrivateUploadEnabled } from '@/lib/mediaAccess';
 import { safeExecute } from '@/lib/appErrors';
 import { recordUploadLedgerReliably } from '@/lib/uploadLedgerQueue';
@@ -82,9 +83,12 @@ async function fetchImageKitAuth(signal?: AbortSignal): Promise<ImageKitAuthPara
   // صمود أمام نافذة إقلاع الخادم بعد إعادة التشغيل: 502/503/504 من الوسيط
   // تعني أن عملية api-server لم تنتهِ من البناء بعد — نعيد المحاولة مرتين
   // قبل الإعلان عن الفشل (لا تُعاد المحاولة عند أخطاء 4xx أو نجاح).
+  // العنوان من مصدر واحد (apiBase): نسبي على الويب، ومطلق على Android/iOS حيث
+  // الـWebView أصله https://localhost فلا خادم API هناك.
+  const authUrl = apiUrl('/api/media/imagekit-auth');
   let response!: Response;
   for (let attempt = 0; ; attempt += 1) {
-    response = await fetch('/api/media/imagekit-auth', {
+    response = await fetch(authUrl, {
       headers: { authorization: `Bearer ${accessToken}` },
       // ترويسات تمنع أي تخزين مؤقت على مستوى الشبكة أيضاً
       cache: 'no-store',
@@ -352,9 +356,11 @@ async function uploadMediaUnsafe({
     if (!accessToken) throw new Error('يجب تسجيل الدخول قبل رفع الوسائط.');
 
     // صمود أمام نافذة إقلاع الخادم: إعادة محاولة واحدة على أخطاء 5xx
+    // العنوان من مصدر واحد (apiBase)، فلا مسار نسبي داخل WebView على الأجهزة.
+    const uploadUrl = apiUrl('/api/media/upload');
     let response!: Response;
     for (let attempt = 0; ; attempt += 1) {
-      response = await fetch('/api/media/upload', {
+      response = await fetch(uploadUrl, {
         method: 'POST',
         headers: {
           authorization: `Bearer ${accessToken}`,

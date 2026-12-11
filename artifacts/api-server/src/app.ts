@@ -27,7 +27,26 @@ app.use(
   }),
 );
 
-app.use(cors());
+// سياسة CORS واحدة لهذا الـAPI.
+//
+// - تعكس أصل الطلب (`origin: true`) كما كان `cors()` الافتراضي، فلا يتغيّر أي
+//   عميل ويب أو Netlify، ويُقبل أصل الـWebView داخل التطبيق
+//   (`https://localhost` من androidScheme=https، و`capacitor://localhost` على iOS)
+//   بلا قائمة أصول يدوية قد تُنسى عند تغيير المضيف.
+// - الطرق صريحة، وترويسات الطلب تُعكس من `Access-Control-Request-Headers` كما
+//   هي (لا قائمة صلبة تُسقط ترويسة يحتاجها العميل: authorization وapikey
+//   وx-client-info وcontent-type وx-aani-*)، فطلب OPTIONS لا يُرفض بسبب ترويسة.
+// - لا أسرار ولا أصول إنتاج مخترعة هنا؛ الحماية بالمصادقة داخل كل مسار.
+const CORS_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+
+app.use(
+  cors({
+    origin: true,
+    methods: CORS_METHODS,
+    // بلا `allowedHeaders`: يعكس cors() الترويسات المطلوبة نفسها في الرد.
+    maxAge: 600,
+  }),
+);
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 

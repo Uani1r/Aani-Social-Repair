@@ -24,6 +24,7 @@
 // فشل التسجيل لا يفشل الرفع أبداً — الدوال هنا تبتلع أخطائها داخلياً (مع تحذير).
 
 import { supabase } from '@/lib/supabase';
+import { resolveApiUrl } from '@/lib/apiBase';
 
 const MAX_RETRY_DELAY_MS = 6 * 60 * 60 * 1000; // سقف الـ Backoff: 6 ساعات
 const BASE_RETRY_DELAY_MS = 30 * 1000;
@@ -328,11 +329,18 @@ export async function flushUploadLedgerQueue(): Promise<void> {
     const token = await getSessionToken();
     if (!token) return; // الجلسة غير متاحة — المحفزات القادمة ستحاول من جديد
 
-    const post = (url: string) => fetch('/api/media/upload-ledger', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({ url }),
-    }).then(response => response.ok).catch(() => false);
+    // العنوان من مصدر واحد (apiBase): نسبي على الويب، ومطلق على الأجهزة.
+    // بلا عنوان صالح على الجهاز لا طلب إلى https://localhost/api: الإدخال يبقى
+    // في الطابور لمحاولة قادمة (لا نجاح وهمي ولا إسقاط).
+    const target = resolveApiUrl('/api/media/upload-ledger');
+    const post = (url: string) => {
+      if (!target.ok) return Promise.resolve(false);
+      return fetch(target.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ url }),
+      }).then(response => response.ok).catch(() => false);
+    };
 
     for (let cycle = 0; cycle < MAX_FLUSH_CYCLES; cycle += 1) {
       const result = await runFlushCycle(store, post, Date.now());
@@ -418,12 +426,15 @@ export async function recordUploadLedgerReliably(url: string): Promise<void> {
 
 async function postDirect(url: string, token: string): Promise<boolean> {
   try {
-    const response = await fetch('/api/media/upload-ledger', {
+    // العنوان المطلق على الأجهزة، والنسبي على الويب — مصدر واحد (apiBase).
+    const target = resolveApiUrl('/api/media/upload-ledger');
+    if (!target.ok) return false;
+    const response = await fetch(target.url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
       body: JSON.stringify({ url }),
     });
-    return response.ok; // التأكيد الخادمي فقط — 2xx وحده يعني سُجل فعلاً
+    return response.ok; // التأكيد الخادمي فقط — 2xx وحده يعني أن السجل حُفظ فعلاً
   } catch {
     return false;
   }

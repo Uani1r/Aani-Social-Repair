@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 
 import { ensureAdConsent } from '@/lib/adRewards';
 import { activePlacementSettings, cancelAdImpression, confirmAdImpression, reserveAdImpression } from '@/lib/ads';
-import { nativeFormatFor, nativePlacementSupported } from '@/lib/ads/formats';
+import { nativeFormatFor, nativePlacementSupported, nativePlatformOf } from '@/lib/ads/formats';
 import {
   acquireNativeFeedManager,
   createNativeFeedImpressionTracker,
@@ -73,11 +73,18 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
     slotKeyRef.current = `aani-${placement}-slot-${slotSequence}`;
   }
 
-  const canShow = Capacitor.isNativePlatform()
+  // منصة التشغيل الفعلية: NativeAdFeed على Android وiOS، ودعم الموضع يُحكم
+  // بمنصته هو لا بقيمة «native» واحدة.
+  const nativePlatform = Capacitor.isNativePlatform()
+    ? nativePlatformOf(Capacitor.getPlatform())
+    : null;
+  // وحدة منصة هذه البطاقة وحدها: لا معرّف Android على iOS ولا العكس.
+  const unitId = nativePlatform ? readNativeUnit(placement, nativePlatform) : '';
+  const canShow = nativePlatform !== null
     && nativeFormatFor(placement) === 'native'
-    && nativePlacementSupported(placement)
+    && nativePlacementSupported(placement, nativePlatform)
     && Boolean(activePlacementSettings(settings, placement))
-    && Boolean(readNativeUnit(placement));
+    && Boolean(unitId);
 
   useEffect(() => {
     if (!canShow) {
@@ -154,7 +161,7 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       // مدير واحد مشترك لكل شاشة Feed: لا مدير لكل بطاقة.
       const acquired = await acquireNativeFeedManager({
         api,
-        unitId: readNativeUnit(placement),
+        unitId,
         feedId: `aani-${placement}`,
       });
       if (!active) {
@@ -205,7 +212,7 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
         return;
       }
       // ظهور البطاقة: إبلاغ واحد للأب (لا شريحة سوداء بلا حالة).
-      report({ kind: 'ad', provider: 'admob', adUnit: readNativeUnit(placement) });
+      report({ kind: 'ad', provider: 'admob', adUnit: unitId });
       setState('ad');
     })();
 
@@ -219,7 +226,7 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       }
       void tracker.cancel();
     };
-  }, [canShow, placement]);
+  }, [canShow, placement, unitId]);
 
   if (!canShow || state === 'none') return null;
 

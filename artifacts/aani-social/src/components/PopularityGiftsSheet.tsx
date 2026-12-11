@@ -9,6 +9,7 @@ import { Plus, X } from 'lucide-react';
 
 import { ListSkeleton } from '@/components/Skeletons';
 import EarnFreeAdButton from '@/components/EarnFreeAdButton';
+import { usePopularityBanner } from '@/hooks/usePopularityBanner';
 import { cn } from '@/lib/utils';
 import { SignedImage } from '@/components/SignedMedia';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
@@ -64,6 +65,10 @@ export default function PopularityGiftsSheet({
   onPopularityChange,
 }: PopularityGiftsSheetProps) {
   useOverlayBack(open, onClose);
+  // بانر AdMob حقيقي أسفل الشاشة على Android وحده (وحدة مستقلة من بيئة البناء).
+  // الارتفاع المحجوز يُدفع به محتوى النافذة، فلا يغطي البانر الأزرار ولا المحتوى،
+  // ويُصفَّر عند الإغلاق أو غياب الوحدة أو الفشل (لا إعلان وهمي ولا مساحة فارغة).
+  const bannerReserve = usePopularityBanner(open);
   const [showLog, setShowLog] = useState(false);
   // حالات دخول/خروج للحركة السلسة (صعود وهبوط خلال 0.4s)
   const [entering, setEntering] = useState(false);
@@ -369,7 +374,7 @@ export default function PopularityGiftsSheet({
 
       <section
         className="popularity-sheet-panel fixed left-0 right-0 bottom-0 z-[2010] h-[68dvh] max-h-[68dvh] rounded-t-[24px] bg-[#121214] overflow-hidden flex flex-col shadow-2xl"
-        style={panelEnterStyle}
+        style={bannerReserve > 0 ? { ...panelEnterStyle, paddingBottom: bannerReserve } : panelEnterStyle}
         onClick={stop}
         onPointerDown={stop}
         onPointerMove={stop}
@@ -422,20 +427,6 @@ export default function PopularityGiftsSheet({
         </header>
 
         <div className="flex-1 overflow-y-auto px-4 space-y-4 pb-[env(safe-area-inset-bottom)] pt-1">
-          {/* ===== شريط الإعلان ===== */}
-          <div className="w-full flex justify-center">
-            <div
-              className="relative w-full border border-[#3A3A3E] bg-gradient-to-r from-[#1A1A1E] to-[#2A2A2E] rounded-[25px] h-[50px]"
-            >
-              <span className="absolute left-1/2 -translate-x-1/2 text-xs font-medium text-zinc-200">
-                مساحة إعلانية
-              </span>
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-[#DC2626] px-2 py-0.5 text-[10px] font-bold text-white">
-                إعلان
-              </span>
-            </div>
-          </div>
-
           {/* ===== بطاقة وسم الشعبية ===== */}
           <div className="rounded-xl border border-[#333] bg-[#101012] p-3">
             <div className="flex flex-row justify-between gap-2">

@@ -12,6 +12,11 @@ import {
   normalizeApiProxyTarget,
   resolveApiProxyTarget,
 } from './src/lib/netlifyApiProxy';
+import {
+  API_BASE_URL_ENV,
+  DEFAULT_API_BASE_URL,
+  apiBaseMetaForBuild,
+} from './src/lib/apiBase';
 
 const appDir = path.resolve(import.meta.dirname);
 // The pnpm workspace root. A .env file may live here as well as in the app
@@ -34,6 +39,9 @@ const PUBLIC_ENV_KEYS = [
   // (Render/Docker ARG) تصل إلى process.env ثم إلى import.meta.env في الحزمة.
   'VITE_TURNSTILE_SITE_KEY',
   'VITE_AUTH_ALLOWED_ORIGINS',
+  // عنوان خدمة الـAPI داخل التطبيق الأصلي (https فقط). بلا قيمة يستعمل
+  // src/lib/apiBase.ts العنوان المؤكَّد نفسه — لا كسر لسلوك الويب أو Netlify.
+  'VITE_API_BASE_URL',
 ] as const;
 
 export default defineConfig(async ({ mode }) => {
@@ -71,6 +79,47 @@ export default defineConfig(async ({ mode }) => {
 
   const rawPort = process.env.PORT || '5000';
   const port = Number(rawPort) || 5000;
+
+  // عنوان خدمة الـAPI داخل التطبيق الأصلي: سياسة واحدة مع runtime في
+  // `src/lib/apiBase.ts` (لا نسخة ثانية من التحقق هنا):
+  // - غياب `VITE_API_BASE_URL`: العنوان المؤكَّد.
+  // - قيمة صالحة (https فقط): هي نفسها.
+  // - قيمة غير صالحة: **لا fallback**؛ يُكتب سبب الرفض في الوسم وحده، فيرفض
+  //   boot-guard ما يرفضه runtime، ولا يفحص عنواناً لن يستعمله التطبيق.
+  const rawApiBaseUrl = String(
+    process.env[API_BASE_URL_ENV] || allEnv[API_BASE_URL_ENV] || '',
+  ).trim();
+  const apiBaseMeta = apiBaseMetaForBuild(rawApiBaseUrl);
+  if (apiBaseMeta.problem) {
+    console.warn(
+      '[vite] VITE_API_BASE_URL غير صالح (https فقط، بلا شرطة مائلة أخيرة) — '
+        + 'لا fallback: طلبات التطبيق وفحص الإقلاع سيُعلنان الخطأ نفسه:',
+      apiBaseMeta.problem,
+    );
+  }
+
+  // وسم عنوان الـAPI لملف boot-guard.js: القاعدة وسَبب الرفض (إن وُجد) —
+  // بلا طلب إلى https://localhost/api داخل التطبيق. الاسم والسمة هنا مطابقان
+  // لـAPI_BASE_META_NAME وAPI_BASE_PROBLEM_ATTRIBUTE في apiBase.ts
+  // (يثبتهما apiBase.test.ts).
+  //
+  // ووسم العنوان المؤكَّد يُكتب دائماً: يقرأه boot-guard عند غياب وسم
+  // aani-api-base، فتكون سياسة الغياب نفسها في runtime وبوابة الإقلاع
+  // (الغياب = DEFAULT_API_BASE_URL). العنوان يأتي من apiBase.ts وحده،
+  // فpublic/boot-guard.js يبقى بلا عنوان مطلق مكتوب.
+  const apiBaseDefaultMeta = `<meta name="aani-api-base-default" content="${DEFAULT_API_BASE_URL}">`;
+  const apiBaseMetaPlugin: Plugin = {
+    name: 'aani-api-base-meta',
+    transformIndexHtml(html) {
+      const attributes = apiBaseMeta.problem
+        ? ` content="" data-problem="${apiBaseMeta.problem}"`
+        : ` content="${apiBaseMeta.content}"`;
+      const meta = `<meta name="aani-api-base"${attributes}>`;
+      return html.includes('aani-api-base')
+        ? html
+        : html.replace('</head>', `    ${meta}\n    ${apiBaseDefaultMeta}\n  </head>`);
+    },
+  };
 
   // منع تخزين HTML فقط — على كل استجابة HTML فعلية (شاملة مسارات SPA مثل
   // /feed و /profile و /messages التي يُقدَّم فيها index.html). المنطق
@@ -141,6 +190,7 @@ export default defineConfig(async ({ mode }) => {
       tailwindcss(),
       htmlNoStorePlugin,
       netlifyRedirectsPlugin,
+      apiBaseMetaPlugin,
 
       ...(process.env.NODE_ENV !== 'production' &&
       process.env.REPL_ID !== undefined

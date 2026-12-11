@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { decoratePost, hydratePostRows, useInteractionsVersion } from '@/lib/interactions';
 import { handleAppError } from '@/lib/appErrors';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { resolveApiUrl } from '@/lib/apiBase';
 import { normalizePostMetadata, type Post, type PostRow, type Profile } from '@/lib/types';
 import { resolvePostMediaUrls } from '@/lib/postMedia';
 import { registerContentRefreshRequest } from '@/lib/contentRefresh';
@@ -481,7 +482,10 @@ function reportFeedDiagnostic(diagnostic: FeedRankingDiagnostic): void {
       const accessToken = data.session?.access_token;
       // بلا جلسة لا إرسال: نقطة التشخيص ترفض الطلب غير الموثّق أصلاً.
       if (!accessToken) return;
-      await fetch('/api/feed-diagnostics', {
+      // العنوان من مصدر واحد (apiBase): نسبي على الويب، ومطلق على الأجهزة.
+      const target = resolveApiUrl('/api/feed-diagnostics');
+      if (!target.ok) return;
+      await fetch(target.url, {
         method: 'POST',
         headers: {
           authorization: `Bearer ${accessToken}`,
