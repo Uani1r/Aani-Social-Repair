@@ -20,11 +20,14 @@ import {
   AD_REWARD_AMOUNT,
   AD_REWARD_SESSION_FUNCTION,
   adRewardPlatformHeaders,
+  consentOutcomeForAdReward,
   createSharedInitializer,
   createSharedConsentGate,
+  describeAdConsentDiagnostic,
   interpretAdRewardClaim,
   isPrivacyOptionsRequired,
   parseAdRewardSession,
+  readAdConsentDiagnostic,
   runAdConsentFlow,
   usesAndroidConsentGate,
   waitForConfirmedReward,
@@ -57,8 +60,12 @@ type TrackingAuthorizationStatus = { status?: string };
 type AdMobPlugin = {
   initialize(): Promise<void>;
   requestConsentInfo(): Promise<AdMobConsentInfo>;
-  showConsentForm(): Promise<void>;
-  getConsentInfo(): Promise<AdMobConsentInfo>;
+  /**
+   * عرض النموذج: يعيد قيم UMP بعده — عقد الجسر (`AdmobConsentDefinitions`)
+   * وفيه `showConsentForm(): Promise<AdmobConsentInfo>`. ولا يوجد على الجسر
+   * `getConsentInfo`، فطلب قراءة ثانية يرفض على Android دائماً.
+   */
+  showConsentForm(): Promise<AdMobConsentInfo>;
   showPrivacyOptionsForm(): Promise<void>;
   trackingAuthorizationStatus(): Promise<TrackingAuthorizationStatus>;
   requestTrackingAuthorization(): Promise<void>;
@@ -101,7 +108,7 @@ function readTrackingStatus(value: TrackingAuthorizationStatus | undefined): str
  * → ATT على iOS وحده وبحالة notDetermined. التهيئة مشتركة فلا تكرار ولا تزامن.
  *
  * Android وحده يقرأ الموافقة ببوّابة: القرار الصريح (منح أو رفض) وحده يُحفظ،
- * والفشل المؤقت (معلومات/نموذج/إعادة قراءة/تهيئة) لا يُحفظ فتُعاد المحاولة،
+ * والفشل المؤقت (معلومات/نموذج/تهيئة) لا يُحفظ فتُعاد المحاولة،
  * و`reset` بعد خيارات الخصوصية يُبطل القرار وأي قراءة معلّقة معه — فلا يبقى
  * رفض قديم يمنع الإعلان حتى إعادة تشغيل التطبيق.
  *
@@ -116,6 +123,12 @@ let legacyConsentFlow: Promise<boolean> | null = null;
 /** تهيئة AdMob مرة واحدة مشتركة (وثائق 8.5.1: بعد canRequestAds). */
 const initializeAdMob = createSharedInitializer(() => AdMob.initialize());
 
+/** آخر قراءة موافقة: منح صريح، أو رفض صريح، أو فشل مؤقت. */
+let lastConsentRead: ConsentRead = 'failed';
+
+/** تشخيص آخر قراءة: سطر آمن بلا بيانات شخصية (المرحلة والقيم الحقيقية). */
+let lastConsentDiagnostic = '';
+
 export function ensureAdConsent(): Promise<boolean> {
   if (usesAndroidConsentGate(Capacitor.getPlatform())) {
     return androidConsentGate.ensure();
@@ -128,24 +141,65 @@ export function ensureAdConsent(): Promise<boolean> {
   return legacyConsentFlow;
 }
 
+/**
+ * قراءة الموافقة مع نتيجتها وتشخيصها — لمسار «اكسب مجاناً» وحده الذي يميّز
+ * الرفض الصريح من الفشل المؤقت. سائر المواضع تكفيها `ensureAdConsent`.
+ *
+ * البوّابة المشتركة هي نفسها لكل المواضع: لا منطق موافقة ثانٍ لهذا المسار.
+ */
+export async function readAdConsent(): Promise<{
+  read: ConsentRead;
+  diagnostic: string;
+}> {
+  if (!isAdMobBridgeAvailable()) {
+    lastConsentRead = 'failed';
+    lastConsentDiagnostic = describeAdConsentDiagnostic(
+      readAdConsentDiagnostic('bridge', undefined),
+    );
+    return { read: 'failed', diagnostic: lastConsentDiagnostic };
+  }
+  const allowed = await ensureAdConsent();
+  if (allowed) return { read: 'granted', diagnostic: '' };
+  // منح سابق لا يفسّر منعاً الآن (بعد خيارات الخصوصية لم تُقرأ الموافقة بعد):
+  // هذا فشل مؤقت لا رفض.
+  const read: ConsentRead = lastConsentRead === 'granted' ? 'failed' : lastConsentRead;
+  return { read, diagnostic: lastConsentDiagnostic };
+}
+
 /** قراءة موافقة واحدة: منح صريح، رفض صريح، أو فشل مؤقت (يُعاد لاحقاً). */
 async function runConsentFlow(): Promise<ConsentRead> {
-  if (!isAdMobBridgeAvailable()) return 'failed';
+  if (!isAdMobBridgeAvailable()) {
+    lastConsentRead = 'failed';
+    lastConsentDiagnostic = describeAdConsentDiagnostic(
+      readAdConsentDiagnostic('bridge', undefined),
+    );
+    return 'failed';
+  }
   try {
     const result = await runAdConsentFlow({
       platform: Capacitor.getPlatform(),
       initialize: initializeAdMob,
       requestConsentInfo: () => AdMob.requestConsentInfo(),
+      // قيم النموذج المُعادة هي قراءة ما بعده (عقد الجسر، ولا قراءة ثانية).
       showConsentForm: () => AdMob.showConsentForm(),
-      getConsentInfo: () => AdMob.getConsentInfo(),
       trackingStatus: async () => readTrackingStatus(
         await AdMob.trackingAuthorizationStatus(),
       ),
       requestTracking: () => AdMob.requestTrackingAuthorization(),
     });
+    lastConsentRead = result.outcome;
+    lastConsentDiagnostic = describeAdConsentDiagnostic(result.diagnostic);
+    // تشخيص مؤقت للجهاز (بلا بيانات شخصية) يُقرأ في سجل WebView ورسالة الفشل.
+    if (result.outcome !== 'granted') {
+      console.info('[ads][ump]', lastConsentDiagnostic);
+    }
     return result.outcome;
   } catch {
     // انتهاء غير متوقع خارج الترتيب: فشل مؤقت لا رفض.
+    lastConsentRead = 'failed';
+    lastConsentDiagnostic = describeAdConsentDiagnostic(
+      readAdConsentDiagnostic('decision', undefined, 'consent flow rejected'),
+    );
     return 'failed';
   }
 }
@@ -166,6 +220,9 @@ export async function showAdPrivacyOptions(): Promise<boolean> {
     await AdMob.showPrivacyOptionsForm();
     if (usesAndroidConsentGate(Capacitor.getPlatform())) {
       androidConsentGate.reset();
+      // قرار قديم أو تشخيصه لا يُعرض بعد نموذج خيارات الخصوصية.
+      lastConsentRead = 'failed';
+      lastConsentDiagnostic = '';
     }
     return true;
   } catch {
@@ -229,8 +286,11 @@ export async function earnAdReward(input: {
   if (!AD_REWARDS_ENABLED) return { kind: 'disabled' };
   if (!isAdRewardAvailable()) return { kind: 'unavailable' };
 
-  // لا إعلان قبل تهيئة SDK واكتمال الموافقة المطلوبة.
-  if (!(await ensureAdConsent())) return { kind: 'consent' };
+  // لا إعلان قبل تهيئة SDK واكتمال الموافقة المطلوبة. الرفض الصريح وحده
+  // يُعرض رسالة خيارات الخصوصية؛ والفشل المؤقت يُعرض رسالة إعادة محاولة.
+  const consent = await readAdConsent();
+  const blocked = consentOutcomeForAdReward(consent.read, consent.diagnostic);
+  if (blocked) return blocked;
 
   const session = await requestSession();
   if (!session) return { kind: 'unavailable' };
