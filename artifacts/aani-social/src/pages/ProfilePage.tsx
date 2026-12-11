@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Ban, Briefcase, Cake, Camera, Check, ChevronLeft, ChevronRight, Copy, CreditCard, Eye, EyeOff, FileChartColumn, Flag, Lock, MapPin, MessageCircle, Play, ShieldCheck, X } from 'lucide-react';
 import { Link, useLocation } from 'wouter';
@@ -6,6 +6,13 @@ import { toast } from 'sonner';
 import FollowButton from '@/components/FollowButton';
 import PopularityGiftsSheet from '@/components/PopularityGiftsSheet';
 import VerifiedBadge from '@/components/VerifiedBadge';
+import { ProfileRoseBadgeInline, ProfileRoseBadgeLayer, useRoseBadgeEditor } from '@/components/ProfileRoseBadge';
+import {
+  fetchProfileRoseBadge,
+  saveMyRoseBadgePlacement,
+  type RoseBadgePlacement,
+  type RoseBadgeState,
+} from '@/lib/roseBadge';
 import { setFollowState } from '@/lib/followState';
 import { fetchPopularity, formatPopularity } from '@/lib/gifts';
 
@@ -533,6 +540,41 @@ export default function ProfilePage({
   const lastVerifiedRef = useRef<boolean | null>(
     typeof profile?.is_verified === 'boolean' ? profile.is_verified : null,
   );
+  // وسام الوردة: حالة وموضع مستقلان عن بقية بيانات الملف، بتحميل متسامح
+  // مستقل (نمط شارة التوثيق) فلا يُفشل غياب أعمدة الترحيل تحميل الملف.
+  // لا يُشتق امتلاك الوسام من أي مصدر عميل: `rose_badge_enabled` وحده.
+  const [roseBadge, setRoseBadge] = useState<RoseBadgeState | null>(null);
+  // مساحة رأس الملف التي تُقاس بها إحداثيات الوردة النسبية.
+  const roseStageRef = useRef<HTMLDivElement | null>(null);
+  // الحفظ من صاحب الحساب وحده، وبعد تأكيد الخادم فقط.
+  const saveRoseBadgePlacement = useCallback(async (next: RoseBadgePlacement) => {
+    if (!currentUserId) {
+      toast.error('لا جلسة؛ لم يُحفظ موضع الوردة.');
+      return false;
+    }
+    const result = await saveMyRoseBadgePlacement(currentUserId, next);
+    if (!result.ok) {
+      toast.error(result.error);
+      return false;
+    }
+    setRoseBadge(current => ({
+      enabled: current?.enabled === true,
+      placement: result.placement,
+    }));
+    toast.success('حُفظ موضع الوردة وحجمها.');
+    return true;
+  }, [currentUserId]);
+  const roseEditor = useRoseBadgeEditor({
+    // التعديل لصاحب الحساب نفسه فقط: الزائر والمسؤول لا يعدّلان وردة غيرهما.
+    canEdit: own && Boolean(currentUserId),
+    placement: roseBadge?.placement ?? null,
+    onSave: saveRoseBadgePlacement,
+  });
+  const roseBadgeOwned = roseBadge?.enabled === true;
+  // الافتراضي (بلا إحداثيات محفوظة): الوردة داخل سطر الاسم بعد شارة التوثيق.
+  // وبعد الحفظ (أو أثناء التعديل): طبقة داخل مساحة الرأس بالإحداثيات النسبية.
+  const showRoseBadgeInline = roseBadgeOwned && roseEditor.placement === null && !roseEditor.editing;
+  const showRoseBadgeLayer = roseBadgeOwned && (roseEditor.placement !== null || roseEditor.editing);
   const [followers, setFollowers] = useState(0);
   const [following, setFollowing] = useState(0);
   const [isFollowing, setIsFollowing] = useState(false);
@@ -1329,14 +1371,19 @@ export default function ProfilePage({
         // حالة التوثيق تُقرأ منفصلة وبالتوازي: PUBLIC_PROFILE_COLUMNS تستثني
         // is_verified، وsetPerson يستبدل الحالة كلها فيُسقط الشارة المحمّلة.
         // القراءة بـ activeUserId وحده، فتعمل لصاحب الحساب ولغيره.
-        const [preferences, conditionalFields, verifiedFlag] = await Promise.all([
+        const [preferences, conditionalFields, verifiedFlag, roseState] = await Promise.all([
           own ? fetchMyPreferences() : Promise.resolve(null),
           fetchConditionalProfileFields(activeUserId),
           fetchProfileVerification(activeUserId),
+          // قراءة الوسام مستقلة ومتسامحة: لا ترمي، وتُعيد null عند أي خطأ،
+          // فلا يتعطّل تحميل الملف إن غابت أعمدة الترحيل.
+          fetchProfileRoseBadge(activeUserId),
         ]);
         if (!active) return;
         // قراءة ناجحة تُحدّث آخر قيمة معروفة، وقراءة فاشلة (null) تُبقيها.
         if (verifiedFlag !== null) lastVerifiedRef.current = verifiedFlag;
+        // الحالة المقروءة وحدها تُطبَّق؛ الفشل يُبقي الحالة السابقة بلا وسام مخترع.
+        if (roseState !== null) setRoseBadge(roseState);
         setPerson(applyLoadedVerification(
           mergeLoadedProfile(prof, conditionalFields, preferences),
           verifiedFlag,
@@ -3358,6 +3405,8 @@ export default function ProfilePage({
         {username && <div className="username-text absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none" data-username={username}>{username}</div>}
       </div>
 
+      {/* مساحة رأس الملف: مرجع ثابت لإحداثيات الوردة النسبية (الغلاف + الاسم) */}
+      <div ref={roseStageRef} className="aani-profile-hero relative" data-rose-stage="true">
       <div
         className={`relative h-[135px] w-full overflow-hidden bg-[#18181b] ${isEditingProfile && coverPreview ? 'cursor-grab touch-none active:cursor-grabbing' : ''}`}
         onPointerDown={handleCoverPointerDown}
@@ -3444,8 +3493,17 @@ export default function ProfilePage({
           <div className="flex items-center gap-1 pb-2">
             <h1 className="text-xl font-black text-white">{displayName(person)}</h1>
             {(person as { is_verified?: boolean }).is_verified === true ? <VerifiedBadge /> : null}
+            {/* الترتيب الافتراضي: الاسم ← شارة التوثيق ← وسام الوردة */}
+            {showRoseBadgeInline ? (
+              <ProfileRoseBadgeInline editor={roseEditor} stageRef={roseStageRef} />
+            ) : null}
           </div>
         </div>
+      </div>
+
+      {showRoseBadgeLayer ? (
+        <ProfileRoseBadgeLayer editor={roseEditor} stageRef={roseStageRef} />
+      ) : null}
       </div>
 
       <div className="mt-3 px-4">

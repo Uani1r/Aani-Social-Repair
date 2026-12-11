@@ -69,6 +69,14 @@ const appealState: { status: string } = { status: 'new' };
 /** بلاغ واحد قابل للحسم: القرار يغيّر ما تعيده القائمة بعده. */
 const REPORT_ID = '80000000-0000-4000-8000-000000000001';
 const reportState: { status: string } = { status: 'pending' };
+/**
+ * حالة وسام الوردة لكل حساب كما يعيدها الخادم: تُقرأ لتحديد الزر، ويغيّرها
+ * المنح والسحب فقط. لا تُخترع حالة من الواجهة.
+ */
+const roseBadgeState = new Map<
+  string,
+  { enabled: boolean; x: number | null; y: number | null; scale: number | null }
+>();
 
 /**
  * كل نداء RPC يُسجَّل بوسائطه حتى يتحقق الاختبار مما أُرسل فعلاً (مثل
@@ -240,6 +248,38 @@ const fakeClient = {
       if (!row) return { data: null, error: { message: 'user not found' } };
       row.is_verified = name === 'aani_admin_verify_user';
       return { data: { ok: true, changed: true, user_id: row.id }, error: null };
+    }
+
+    // وسام الوردة: الحالة تُحاكى في الذاكرة كما في الخادم (عمود واحد لكل حساب)،
+    // والمنح والسحب يغيّرانها ثم تعيد القراءة الحالة الفعلية.
+    if (name === 'aani_admin_rose_badge_state') {
+      const row = findRow(String(query.p_user_id ?? ''));
+      if (!row) return { data: null, error: { message: 'user not found' } };
+      const placement = roseBadgeState.get(row.id);
+      return {
+        data: {
+          ok: true,
+          user_id: row.id,
+          enabled: placement ? placement.enabled : false,
+          x: placement ? placement.x : null,
+          y: placement ? placement.y : null,
+          scale: placement ? placement.scale : null,
+        },
+        error: null,
+      };
+    }
+
+    if (name === 'aani_admin_grant_rose_badge' || name === 'aani_admin_revoke_rose_badge') {
+      const row = findRow(String(query.p_user_id ?? ''));
+      if (!row) return { data: null, error: { message: 'user not found' } };
+      const enabled = name === 'aani_admin_grant_rose_badge';
+      const current = roseBadgeState.get(row.id) ?? { enabled: false, x: null, y: null, scale: null };
+      const changed = current.enabled !== enabled;
+      roseBadgeState.set(row.id, { ...current, enabled });
+      return {
+        data: { ok: true, user_id: row.id, rose_badge_enabled: enabled, changed },
+        error: null,
+      };
     }
 
     if (name === 'aani_admin_suspend_user') {
