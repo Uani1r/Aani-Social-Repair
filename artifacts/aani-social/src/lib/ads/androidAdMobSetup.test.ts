@@ -12,10 +12,6 @@
  *     (`debugRuntimeClasspath`)، فتغيير واجهة الإضافة يفشل البناء هنا.
  *  4. «اكسب مجاناً» يُفتح في APK بمفتاح العميل `VITE_AD_REWARDS_ENABLED` نفسه
  *     الذي يقرأه `adRewards.ts`، وملف الإنتاج عام بلا معرّف إعلان.
- *  5. مشروع Android مربوط بنسخة الإضافة نفسها في `package.json`، فلا يبقى
- *     `android/` على نسخة قديمة بعد `cap sync` ناقص.
- *  6. كل موضع Android يقرأ الموافقة من البوّابة المشتركة وحدها، ولا قراءة
- *     `getConsentInfo` لأن الجسر لا يعرفها.
  *
  * معرّف التطبيق والوحدات الأربع وحدها موضعها `admobUnits.test.ts`: هذا الملف
  * يقيس الربط والبناء وحدهما، فلا نسخة ثانية من الفحص نفسه.
@@ -39,11 +35,6 @@ const settingsGradle = read('android/capacitor.settings.gradle');
 const appGradle = read('android/app/capacitor.build.gradle');
 const productionEnv = read('.env.production');
 const adRewards = read('src/lib/adRewards.ts');
-const adRewardRules = read('src/lib/adRewardRules.ts');
-const providerNative = read('src/lib/ads/providerNative.ts');
-const nativeAdFrame = read('src/components/ads/NativeAdFrame.tsx');
-const popularityBannerHook = read('src/hooks/usePopularityBanner.ts');
-const popularityBanner = read('src/lib/ads/popularityBanner.ts');
 
 test('إضافة AdMob: تبعية تشغيل ومشروع Gradle يعتمده التطبيق', () => {
   // تبعية تشغيل لا تبعية تطوير: تُحزَّم داخل APK.
@@ -134,54 +125,4 @@ test('سكربت APK: ملف بيئة الإنتاج نفسه ضمن مسارا�
   // لا بد أن يُطلق البناء على PR وعلى الدفع مثل بقية ملفات الإعلانات.
   const occurrences = workflow.split("'artifacts/aani-social/.env.production'").length - 1;
   assert.equal(occurrences, 2, '.env.production غائب عن مسارات PR أو الدفع');
-});
-
-
-test('نسخة الإضافة في مشروع Android هي نفسها في package.json', () => {
-  // APK يُبنى من مشروع Android: نسخة قديمة هناك تعني سلوكاً قديماً على الجهاز
-  // وإن كان الكود في `src` محدَّثاً.
-  const declared = packageJson.match(/"@capacitor-community\/admob": "([^"]+)"/);
-  assert.ok(declared, 'تبعية AdMob غير معلنة في package.json');
-  const version = declared[1].replace(/^[^0-9]*/, '');
-  assert.ok(version.length > 0, 'نسخة الإضافة غير مقروءة');
-  assert.equal(
-    settingsGradle.includes(`@capacitor-community+admob@${version}`),
-    true,
-    'مشروع Android مربوط بنسخة إضافة أخرى — cap sync مطلوب',
-  );
-});
-
-test('لا تُطلب قراءة موافقة غير موجودة على الجسر', () => {
-  // عقد `AdmobConsentDefinitions` في 8.5.1: `requestConsentInfo` ثم
-  // `showConsentForm` (يعيد قيم UMP بعده) ثم `showPrivacyOptionsForm`
-  // و`resetConsentInfo`. و`getConsentInfo` غير موجودة، فطلبها يرفض المسار
-  // دائماً على Android ولا يصل إلى قرار منح.
-  assert.equal(adRewards.includes('getConsentInfo'), false, 'طلب قراءة غير موجودة على الجسر');
-  assert.equal(adRewardRules.includes('getConsentInfo'), false, 'قراءة موافقة غير موجودة');
-  // قراءة ما بعد النموذج من قيم الجسر المُعادة وحدها.
-  assert.equal(adRewards.includes('showConsentForm: () => AdMob.showConsentForm()'), true);
-  // وقيم النموذج تُقرأ من عائده في الخطوة النقية.
-  assert.equal(adRewardRules.includes('shown = await steps.showConsentForm()'), true);
-});
-
-test('بوّابة الموافقة المشتركة تخدم كل مواضع Android', () => {
-  // التدفق (NativeAdFrame) والمزوّد (Stories/Reels) وبانر الشعبية: كلها
-  // البوّابة نفسها، فلا منطق موافقة ثانٍ لكل موضع.
-  assert.equal(nativeAdFrame.includes('await ensureAdConsent()'), true, 'إعلان التدفق بلا البوّابة');
-  assert.equal(providerNative.includes('await ensureAdConsent()'), true, 'مزوّد Android بلا البوّابة');
-  assert.equal(
-    popularityBannerHook.includes('ensureConsent: () => ensureAdConsent()'),
-    true,
-    'بانر الشعبية بلا البوّابة',
-  );
-  // «اكسب مجاناً» يقرأ البوّابة نفسها بقراءة تُفرّق الرفض الصريح من الفشل المؤقت.
-  assert.equal(adRewards.includes('androidConsentGate.ensure()'), true);
-  assert.equal(
-    adRewards.includes('consentOutcomeForAdReward(consent.read, consent.diagnostic)'),
-    true,
-    'مسار المكافأة لا يميّز الرفض من الفشل',
-  );
-  // بانر الشعبية يستقبل الموافقة من البوّابة، ولا يقرأ UMP بنفسه.
-  assert.equal(popularityBanner.includes('await api.ensureConsent()'), true);
-  assert.equal(popularityBanner.includes('requestConsentInfo'), false, 'قراءة UMP ثانية في البانر');
 });

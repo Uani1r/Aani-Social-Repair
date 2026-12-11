@@ -19,11 +19,6 @@ export const AD_REWARD_MESSAGES = {
   disabled: "خدمة الربح المجاني غير متاحة حالياً.",
   unavailable: "خدمة الإعلان غير متوفرة الآن. حاول لاحقاً.",
   consent: "لم تُمنح موافقة الإعلانات بعد. اضبط خيارات الخصوصية ثم حاول.",
-  /**
-   * فشل مؤقت في قراءة الموافقة (معلومات أو نموذج أو تهيئة): لا يُقال للمستخدم
-   * إنه رفض، ولا يُوجَّه إلى خيارات الخصوصية — يُعاد الطلب وحده.
-   */
-  consentRetry: "تعذّر التحقق من موافقة الإعلانات الآن. أعد المحاولة.",
   failed: "تعذّر تحميل الإعلان. لم تُضف أي عملات.",
   dismissed: "لم يكتمل الإعلان. لم تُضف أي عملات.",
   pending: "لم يصل تأكيد الخادم بعد. لا تُضاف عملات قبل التأكيد.",
@@ -35,19 +30,10 @@ export type AdRewardOutcome =
   | { kind: "pending" }
   | { kind: "unavailable" }
   | { kind: "disabled" }
-  /** رفض صريح أعلنته UMP (نموذج عُرض ولم يُمنح): خيارات الخصوصية هي الحل. */
-  | { kind: "consent"; diagnostic?: string }
-  /** فشل مؤقت: يُعاد الطلب، ولا يُحفظ رفضاً، ولا ادّعاء أن المستخدم رفض. */
-  | { kind: "consent_retry"; diagnostic?: string }
+  | { kind: "consent" }
   | { kind: "failed" }
   | { kind: "dismissed" }
   | { kind: "unauthenticated" };
-
-/** يضيف التشخيص إلى نص الرسالة عند وجوده (تشخيص مؤقت بلا بيانات شخصية). */
-function withAdConsentDiagnostic(message: string, diagnostic?: string): string {
-  const detail = typeof diagnostic === "string" ? diagnostic.trim() : "";
-  return detail ? `${message} (${detail})` : message;
-}
 
 export type AdRewardMessage = {
   message: string;
@@ -69,16 +55,7 @@ export function describeAdRewardOutcome(outcome: AdRewardOutcome): AdRewardMessa
     case "disabled":
       return { message: AD_REWARD_MESSAGES.disabled, tone: "info" };
     case "consent":
-      return {
-        message: withAdConsentDiagnostic(AD_REWARD_MESSAGES.consent, outcome.diagnostic),
-        tone: "info",
-      };
-    case "consent_retry":
-      // فشل مؤقت: لا رسالة رفض ولا «اضبط خيارات الخصوصية» — إعادة المحاولة وحدها.
-      return {
-        message: withAdConsentDiagnostic(AD_REWARD_MESSAGES.consentRetry, outcome.diagnostic),
-        tone: "info",
-      };
+      return { message: AD_REWARD_MESSAGES.consent, tone: "info" };
     case "unauthenticated":
       return { message: AD_REWARD_MESSAGES.unauthenticated, tone: "error" };
     case "dismissed":
@@ -136,87 +113,6 @@ export type AdConsentSnapshot = {
 /** هل يُعرض نموذج الموافقة؟ فقط عندما تعلن UMP توفّره. */
 export function shouldShowConsentForm(info: AdConsentSnapshot | null | undefined): boolean {
   return info?.isConsentFormAvailable === true;
-}
-
-/**
- * مرحلة مسار الموافقة التي توقّف عندها — اسم واحد من عقد الإضافة:
- * `requestConsentInfo` → `showConsentForm` (يعيد قيم UMP بعد النموذج) → `initialize`.
- */
-export type AdConsentStage =
-  /** جسر AdMob الأصلي غير متاح على هذا الجهاز. */
-  | 'bridge'
-  /** `requestConsentInfo()` رفض: فشل مؤقت بلا رفض. */
-  | 'request_info'
-  /** `showConsentForm()` رفض (تحميل النموذج). */
-  | 'form'
-  /** `showConsentForm()` نجح بلا قيم UMP بعده. */
-  | 'read_after_form'
-  /** `initialize()` رفض بعد منح الموافقة. */
-  | 'initialize'
-  /** القرار النهائي من قيم UMP (منح أو رفض أو فشل مؤقت). */
-  | 'decision'
-  /** اكتمل المسار ومنح UMP طلب الإعلان. */
-  | 'granted';
-
-/**
- * تشخيص مؤقت آمن لمسار الموافقة: المرحلة والقيم الحقيقية التي أعادها UMP.
- *
- * لا بيانات شخصية ولا أسرار ولا معرّفات: حالة UMP وقيمها المنطقية ورسالة الجسر
- * الرفض مقصوصةً. الغرض إثبات سبب التوقف على الجهاز، ثم يُقرأ من الرسالة نفسها.
- */
-export interface AdConsentDiagnostic {
-  stage: AdConsentStage;
-  /** `status` كما وصلت من UMP، أو 'missing'. */
-  status: string;
-  /** `canRequestAds` كما وصلت، أو 'missing'. */
-  canRequestAds: string;
-  /** `isConsentFormAvailable` كما وصلت، أو 'missing'. */
-  formAvailable: string;
-  /** `privacyOptionsRequirementStatus` كما وصلت، أو 'missing'. */
-  privacyOptions: string;
-  /** رسالة رفض الجسر مقصوصة (80 حرفاً) بلا أسطر، أو ''. */
-  error: string;
-}
-
-/** يقرأ القيم الحقيقية في تشخيص آمن؛ الغائب أو غير المتوقع يظهر 'missing'. */
-export function readAdConsentDiagnostic(
-  stage: AdConsentStage,
-  info: AdConsentSnapshot | null | undefined,
-  error?: unknown,
-): AdConsentDiagnostic {
-  const text = (value: unknown): string =>
-    typeof value === 'string' && value.trim() ? value.trim() : 'missing';
-  const flag = (value: unknown): string =>
-    typeof value === 'boolean' ? String(value) : 'missing';
-  const message = typeof error === 'string'
-    ? error
-    : error instanceof Error
-      ? error.message
-      : '';
-  return {
-    stage,
-    status: text(info?.status),
-    canRequestAds: flag(info?.canRequestAds),
-    formAvailable: flag(info?.isConsentFormAvailable),
-    privacyOptions: text(info?.privacyOptionsRequirementStatus),
-    error: message.replace(/\s+/g, ' ').trim().slice(0, 80),
-  };
-}
-
-/** سطر واحد آمن للتشخيص (يُعرض مع رسالة الفشل ويُسجَّل): لا بيانات شخصية. */
-export function describeAdConsentDiagnostic(
-  diagnostic: AdConsentDiagnostic | null | undefined,
-): string {
-  if (!diagnostic) return '';
-  const parts = [
-    `stage=${diagnostic.stage}`,
-    `status=${diagnostic.status}`,
-    `canRequestAds=${diagnostic.canRequestAds}`,
-    `form=${diagnostic.formAvailable}`,
-    `privacy=${diagnostic.privacyOptions}`,
-  ];
-  if (diagnostic.error) parts.push(`error=${diagnostic.error}`);
-  return `UMP ${parts.join(' ')}`;
 }
 
 /**
@@ -352,33 +248,26 @@ export function adRewardPlatformHeaders(
 
 /**
  * ترتيب الموافقة والتهيئة قبل أي إعلان — وفق `docs/consent.md` في
- * `@capacitor-community/admob@8.5.1` (v8.5.1) وعقد جسرها على Android
- * (`AdConsentExecutor.java`): المعلومات ثم النموذج (وهو يعيد قيم UMP بعده) ثم
+ * `@capacitor-community/admob@8.5.1` (v8.5.1): المعلومات ثم النموذج ثم
  * `canRequestAds` ثم التهيئة مرة واحدة، ثم ATT على iOS وحده.
  *
  * 1. `requestConsentInfo()` عند بدء دورة الموافقة (قبل أي تهيئة).
- * 2. `showConsentForm()` فقط عند `isConsentFormAvailable`، وقيمه المُعادة هي
- *    قراءة ما بعد النموذج (عقد الجسر: `showConsentForm` يُعيد `AdmobConsentInfo`).
- *    ولا يوجد على الجسر `getConsentInfo`، فطلبُ قراءة ثانية يرفض المسار دائماً.
- * 3. `canRequestAds === true` صريحة أو `NOT_REQUIRED`/`OBTAINED` على Android،
- *    وإلا لا تهيئة ولا إعلان (fail-closed).
- * 4. `initialize()` مرة واحدة بعد الموافقة وقبل تحميل أي إعلان.
- * 5. ATT على iOS فقط، وبحالة `notDetermined`، وفقط إن لم يُعرض نموذج UMP
+ * 2. `showConsentForm()` فقط عند `isConsentFormAvailable`.
+ * 3. إعادة قراءة معلومات الموافقة بعد النموذج.
+ * 4. `canRequestAds === true` صريحة، وإلا لا تهيئة ولا إعلان (fail-closed).
+ * 5. `initialize()` مرة واحدة بعد الموافقة وقبل تحميل أي إعلان.
+ * 6. ATT على iOS فقط، وبحالة `notDetermined`، وفقط إن لم يُعرض نموذج UMP
  *    (رسائل IDFA في UMP تتولى المطالبة، فلا مطالبتان). فشل ATT لا يمنح
  *    موافقة ولا يمنع الإعلان غير المخصص إذا سمحت UMP.
- * - أي فشل في المعلومات/النموذج/التهيئة = `canRequestAds: false` وفشل مؤقت
- *   مع تشخيص آمن يسمّي المرحلة والقيم الحقيقية (لا بيانات شخصية).
+ * - أي فشل في المعلومات/النموذج/إعادة القراءة/التهيئة = `canRequestAds: false`.
  */
 export interface AdConsentFlowSteps {
   /** منصة Capacitor: `ios` | `android` | `web`. */
   platform: string;
   initialize: () => Promise<void>;
   requestConsentInfo: () => Promise<AdConsentSnapshot | null | undefined>;
-  /**
-   * نموذج الموافقة. يعيد قيم UMP **بعد** النموذج كما يفعل الجسر
-   * (`showConsentForm` → `AdmobConsentInfo`)، فتُقرأ منها القراءة الثانية.
-   */
-  showConsentForm: () => Promise<AdConsentSnapshot | null | undefined>;
+  showConsentForm: () => Promise<void>;
+  getConsentInfo: () => Promise<AdConsentSnapshot | null | undefined>;
   /** حالة ATT الحالية (iOS فقط تُقرأ). */
   trackingStatus: () => Promise<string>;
   requestTracking: () => Promise<void>;
@@ -386,7 +275,7 @@ export interface AdConsentFlowSteps {
 
 /**
  * نتيجة الموافقة: `granted` منح صريح، و`denied` رفض صريح أعلنته UMP،
- * و`failed` فشل مؤقت (طلب المعلومات أو النموذج أو التهيئة).
+ * و`failed` فشل مؤقت (طلب المعلومات أو النموذج أو إعادة القراءة أو التهيئة).
  * التمييز ضروري: الفشل المؤقت لا يُحفظ رفضاً دائماً فتُعاد المحاولة.
  */
 export type AdConsentOutcome = 'granted' | 'denied' | 'failed';
@@ -396,83 +285,74 @@ export interface AdConsentFlowResult {
   consentFormShown: boolean;
   trackingRequested: boolean;
   outcome: AdConsentOutcome;
-  /** تشخيص مؤقت آمن: المرحلة والقيم الحقيقية (مفيد في النجاح أيضاً). */
-  diagnostic: AdConsentDiagnostic;
-}
-
-/** توقف المسار: لا تهيئة ولا إعلان، وفشل مؤقت (أو رفض) مع تشخيصه. */
-function stoppedConsentFlow(
-  stage: AdConsentStage,
-  info: AdConsentSnapshot | null | undefined,
-  error: unknown,
-  consentFormShown: boolean,
-  outcome: AdConsentOutcome = 'failed',
-): AdConsentFlowResult {
-  return {
-    canRequestAds: false,
-    consentFormShown,
-    trackingRequested: false,
-    outcome,
-    diagnostic: readAdConsentDiagnostic(stage, info, error),
-  };
 }
 
 export async function runAdConsentFlow(
   steps: AdConsentFlowSteps,
 ): Promise<AdConsentFlowResult> {
+  const stopped: AdConsentFlowResult = {
+    canRequestAds: false,
+    consentFormShown: false,
+    trackingRequested: false,
+    outcome: 'failed',
+  };
+
   // 1) معلومات الموافقة أولاً: قبل التهيئة وقبل أي إعلان.
   let info: AdConsentSnapshot | null | undefined;
   try {
     info = await steps.requestConsentInfo();
-  } catch (error) {
-    return stoppedConsentFlow('request_info', undefined, error, false);
+  } catch {
+    return stopped;
   }
 
-  // 2) النموذج عند توفره وقيمُه المُعادة هي قراءة ما بعده — كلها قبل التهيئة.
+  // 2) النموذج عند توفره، ثم 3) إعادة القراءة بعده — كلها قبل التهيئة.
   // على Android لا يُعرض النموذج إذا كانت UMP تسمح بلا موافقة (`NOT_REQUIRED`)،
   // فلا نموذج بلا سبب ولا رفض من غيابه. iOS والويب كما كانا.
   let consentFormShown = false;
   const formNeeded = shouldShowConsentForm(info)
     && consentDecision(steps.platform, info, false) !== 'granted';
   if (formNeeded) {
-    let shown: AdConsentSnapshot | null | undefined;
     try {
-      shown = await steps.showConsentForm();
+      await steps.showConsentForm();
       consentFormShown = true;
-    } catch (error) {
-      return stoppedConsentFlow('form', info, error, false);
+    } catch {
+      return stopped;
     }
-    // الجسر يعيد الحالة بعد النموذج؛ غيابها فشل مؤقت لا منح.
-    if (!shown || typeof shown !== 'object') {
-      return stoppedConsentFlow('read_after_form', info, new Error('no consent info after form'), consentFormShown);
+    try {
+      info = await steps.getConsentInfo();
+    } catch {
+      return stopped;
     }
-    info = shown;
   }
 
-  // 3) قرار الموافقة: على Android حالة UMP هي الحاكم، فـ`NOT_REQUIRED` تسمح
+  // 4) قرار الموافقة: على Android حالة UMP هي الحاكم، فـ`NOT_REQUIRED` تسمح
   // بطلب الإعلان بلا نموذج، و`REQUIRED` لا تسمح قبل اكتمال مسار الموافقة.
   // وعلى iOS والويب `canRequestAds` وحدها كما كانت. والرفض لا يُحفظ إلا بعد
   // نموذج عُرض، وما سواه فشل مؤقت يُعاد ولا يُحفظ.
   const decision = consentDecision(steps.platform, info, consentFormShown);
   if (decision !== 'granted') {
-    return stoppedConsentFlow(
-      'decision',
-      info,
-      undefined,
+    return {
+      canRequestAds: false,
       consentFormShown,
-      decision === 'denied' ? 'denied' : 'failed',
-    );
+      trackingRequested: false,
+      outcome: decision === 'denied' ? 'denied' : 'failed',
+    };
   }
 
-  // 4) التهيئة مرة واحدة بعد الموافقة: فشلها يمنع تحميل أي إعلان، وهو فشل
+  // 5) التهيئة مرة واحدة بعد الموافقة: فشلها يمنع تحميل أي إعلان، وهو فشل
   // مؤقت لا رفض، فتُعاد المحاولة في الطلب التالي.
   try {
     await steps.initialize();
-  } catch (error) {
-    return stoppedConsentFlow('initialize', info, error, consentFormShown);
+  } catch {
+    return {
+      canRequestAds: false,
+      consentFormShown,
+      trackingRequested: false,
+      outcome: 'failed',
+    };
   }
 
-  // 5) ATT على iOS وحده، وبحالة notDetermined، وبلا مطالبة ثانية بعد UMP.
+  // 6) ATT على iOS وحده، وبحالة notDetermined، وبلا مطالبة ثانية بعد UMP.
   let trackingRequested = false;
   if (steps.platform === 'ios' && !consentFormShown) {
     let status = '';
@@ -496,7 +376,6 @@ export async function runAdConsentFlow(
     consentFormShown,
     trackingRequested,
     outcome: 'granted',
-    diagnostic: readAdConsentDiagnostic('granted', info),
   };
 }
 
@@ -537,11 +416,6 @@ export type ConsentRead = 'granted' | 'denied' | 'failed';
 export interface SharedConsentGate {
   /** الموافقة الحالية؛ قراءة واحدة مشتركة لكل المحاولات المتزامنة. */
   ensure: () => Promise<boolean>;
-  /**
-   * القرار المحفوظ: `granted`/`denied` بعد قراءة صريحة، أو `null` بلا قرار
-   * (فشل مؤقت لم يُحفظ، أو قراءة معلّقة). يُستخدم للتمييز بين رفض وفشل.
-   */
-  snapshot: () => ConsentRead | null;
   /** مسح القرار المحفوظ (بعد نموذج خيارات الخصوصية وحده). */
   reset: () => void;
 }
@@ -561,7 +435,7 @@ export interface SharedConsentGateOptions {
  * - نداء جارٍ: النداءات المتزامنة تنتظره، فلا نموذجان أو قراءتان متوازيتان.
  * - منح صريح يُحفظ فلا سؤال UMP قبل كل إعلان، ورفض صريح يُحفظ أيضاً فلا
  *   يُعاد عرض النموذج على كل طلب.
- * - فشل مؤقت (معلومات/نموذج/تهيئة) لا يُحفظ رفضاً دائماً:
+ * - فشل مؤقت (معلومات/نموذج/إعادة قراءة/تهيئة) لا يُحفظ رفضاً دائماً:
  *   الطلب التالي يعيد المحاولة (`keepFailureAsDenial` يحفظه لسلوك iOS السابق).
  * - `reset` بعد خيارات الخصوصية يُبطل القرار **وأي قراءة معلّقة**: قراءة بدأت
  *   قبله لا تُخزَّن نتيجتها بعده، فقراءة جديدة وحدها تقرر.
@@ -571,7 +445,7 @@ export function createSharedConsentGate(
   options: SharedConsentGateOptions = {},
 ): SharedConsentGate {
   /** القرار المحفوظ: `null` تعني لا قرار صريح بعد. */
-  let decision: ConsentRead | null = null;
+  let decision: boolean | null = null;
   /** القراءة الجارية: كل نداء متزامن يشاركها. */
   let pending: Promise<boolean> | null = null;
   /** رمز القراءة الجارية: قراءة بدأت قبل `reset` لا تُنهي قراءة أحدث. */
@@ -581,7 +455,7 @@ export function createSharedConsentGate(
 
   return {
     ensure(): Promise<boolean> {
-      if (decision !== null) return Promise.resolve(decision === 'granted');
+      if (decision !== null) return Promise.resolve(decision);
       if (pending) return pending;
       const token = {};
       const startedAt = generation;
@@ -600,14 +474,11 @@ export function createSharedConsentGate(
           pendingToken = null;
         }
         const settled = read !== 'failed' || options.keepFailureAsDenial === true;
-        if (settled && startedAt === generation) decision = read;
+        if (settled && startedAt === generation) decision = read === 'granted';
         return read === 'granted';
       })();
       pending = attempt;
       return attempt;
-    },
-    snapshot(): ConsentRead | null {
-      return decision;
     },
     reset(): void {
       generation += 1;
@@ -617,23 +488,4 @@ export function createSharedConsentGate(
       pendingToken = null;
     },
   };
-}
-
-/**
- * نتيجة «اكسب مجاناً» من قراءة الموافقة — تمييز صريح بين الرفض والفشل المؤقت.
- *
- * - `granted` → `null`: يُكمل الطلب.
- * - `denied` (نموذج عُرض ولم يُمنح): رسالة خيارات الخصوصية وحدها.
- * - `failed` (طلب المعلومات أو النموذج أو التهيئة، أو حالة UMP غير معروفة):
- *   رسالة إعادة محاولة، فلا يُقال للمستخدم إنه رفض ما لم يرفض.
- */
-export function consentOutcomeForAdReward(
-  read: ConsentRead,
-  diagnostic = '',
-): AdRewardOutcome | null {
-  if (read === 'granted') return null;
-  const detail = typeof diagnostic === 'string' ? diagnostic.trim() : '';
-  return read === 'denied'
-    ? { kind: 'consent', diagnostic: detail }
-    : { kind: 'consent_retry', diagnostic: detail };
 }

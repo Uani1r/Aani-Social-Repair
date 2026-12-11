@@ -1,24 +1,20 @@
 /**
  * اختبار ترتيب الموافقة وتهيئة AdMob — نقي بلا SDK وبلا شبكة.
  *
- * العقد الفعلي في `@capacitor-community/admob@8.5.1` (v8.5.1) على Android
- * (`AdConsentExecutor.java` و`src/consent/consent-definition.interface.ts`):
- *   - `requestConsentInfo()` يعيد `{ status, isConsentFormAvailable, canRequestAds,
- *     privacyOptionsRequirementStatus }`، و`status` واحدة من NOT_REQUIRED أو
- *     OBTAINED أو REQUIRED أو UNKNOWN.
- *   - `showConsentForm()` يعيد قيم UMP **بعد** النموذج، ويحمّل النموذج ويعرضه
- *     فقط عندما تطلبه UMP.
- *   - لا يوجد على الجسر `getConsentInfo` إطلاقاً، فطلب قراءة ثانية بعد النموذج
- *     يُرفض دائماً على Android (وهذا سبب فشل الموافقة الدائم قبل هذا الإصلاح).
+ * الترتيب المفروض من `docs/consent.md` في `@capacitor-community/admob@8.5.1`:
+ * معلومات الموافقة → النموذج عند توفره → إعادة القراءة → `canRequestAds` →
+ * تهيئة واحدة → ATT على iOS وحده.
  *
  * يثبت:
  *  1. `requestConsentInfo` قبل التهيئة دائماً.
- *  2. النموذج قبل التهيئة، وقيمه المُعادة هي قراءة ما بعده: لا قراءة ثانية.
- *  3. قيمة UMP الحقيقية تقرر: NOT_REQUIRED/OBTAINED تسمح بلا نموذج، وREQUIRED
- *     لا تسمح قبل النموذج، وUNKNOWN أو قيم غائبة أو غير متوقعة = فشل مؤقت.
- *  4. فشل المعلومات أو النموذج أو التهيئة يمنع التهيئة والإعلان، ولا يُحفظ رفضاً.
- *  5. ATT على iOS وحده، وبحالة notDetermined، وبلا مطالبة ثانية إن عُرض نموذج.
- *  6. التشخيص يسمّي المرحلة والقيم الحقيقية بلا بيانات شخصية.
+ *  2. النموذج وإعادة القراءة بعده قبل التهيئة.
+ *  3. `canRequestAds === true` شرط للتهيئة والتحميل (fail-closed).
+ *  4. فشل المعلومات أو النموذج أو إعادة القراءة يمنع التهيئة والإعلان.
+ *  5. فشل التهيئة يمنع تحميل الإعلان.
+ *  6. ATT على iOS وحده، وبحالة notDetermined وحدها، وبلا مطالبة ثانية إن
+ *     عُرض نموذج UMP (رسائل IDFA تتولى المطالبة).
+ *  7. فشل ATT لا يمنع الإعلان غير المخصص.
+ *  8. التهيئة المشتركة تُنفَّذ مرة واحدة، وفشلها يسمح بمحاولة تالية.
  */
 
 import assert from 'node:assert/strict';
@@ -26,8 +22,6 @@ import test from 'node:test';
 
 import {
   createSharedInitializer,
-  describeAdConsentDiagnostic,
-  readAdConsentDiagnostic,
   runAdConsentFlow,
   type AdConsentFlowSteps,
 } from '@/lib/adRewardRules';
@@ -47,8 +41,10 @@ function baseSteps(
     },
     async showConsentForm() {
       calls.push('showConsentForm');
-      // عقد الجسر: النموذج يعيد حالة UMP بعده، وهي قراءة ما بعد النموذج.
-      return { status: 'OBTAINED', canRequestAds: true, isConsentFormAvailable: true };
+    },
+    async getConsentInfo() {
+      calls.push('getConsentInfo');
+      return { canRequestAds: true, isConsentFormAvailable: true };
     },
     async trackingStatus() {
       calls.push('trackingStatus');
@@ -66,17 +62,22 @@ function at(calls: string[], name: string): number {
   return calls.indexOf(name);
 }
 
-test('الترتيب: معلومات ثم نموذج (وقيمه بعده) ثم تهيئة', async () => {
+test('الترتيب: معلومات ثم نموذج ثم إعادة قراءة ثم تهيئة', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls));
 
-  // لا قراءة ثانية بعد النموذج: قيمه المُعادة هي القراءة (عقد الجسر).
-  assert.deepEqual(calls, ['requestConsentInfo', 'showConsentForm', 'initialize']);
-  assert.equal(result.canRequestAds, true);
-  assert.equal(result.consentFormShown, true);
-  assert.equal(result.trackingRequested, false);
-  assert.equal(result.outcome, 'granted');
-  assert.equal(result.diagnostic.stage, 'granted');
+  assert.deepEqual(calls, [
+    'requestConsentInfo',
+    'showConsentForm',
+    'getConsentInfo',
+    'initialize',
+  ]);
+  assert.deepEqual(result, {
+    canRequestAds: true,
+    consentFormShown: true,
+    trackingRequested: false,
+    outcome: 'granted',
+  });
 });
 
 test('معلومات الموافقة قبل التهيئة دائماً', async () => {
@@ -90,7 +91,7 @@ test('معلومات الموافقة قبل التهيئة دائماً', async
   );
 });
 
-test('النموذج قبل التهيئة، وبلا قراءة ثانية بعده', async () => {
+test('النموذج وإعادة القراءة بعده قبل التهيئة', async () => {
   const calls: string[] = [];
   await runAdConsentFlow(baseSteps(calls));
 
@@ -99,11 +100,17 @@ test('النموذج قبل التهيئة، وبلا قراءة ثانية بع
     at(calls, 'showConsentForm') < at(calls, 'initialize'),
     'سُبقت التهيئة لعرض النموذج',
   );
-  // لا نداء ثالث لقراءة الحالة: الجسر لا يعرف `getConsentInfo`.
-  assert.equal(calls.length, 3, 'قراءة ثانية بعد النموذج');
+  assert.ok(
+    at(calls, 'showConsentForm') < at(calls, 'getConsentInfo'),
+    'لم تُعد قراءة الموافقة بعد النموذج',
+  );
+  assert.ok(
+    at(calls, 'getConsentInfo') < at(calls, 'initialize'),
+    'سُبقت التهيئة لإعادة قراءة الموافقة',
+  );
 });
 
-test('بلا نموذج متاح: لا نموذج، والتهيئة بعد الموافقة', async () => {
+test('بلا نموذج متاح: لا نموذج ولا إعادة قراءة، والتهيئة بعد الموافقة', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
     requestConsentInfo: async () => {
@@ -113,6 +120,7 @@ test('بلا نموذج متاح: لا نموذج، والتهيئة بعد ال
   }));
 
   assert.equal(calls.includes('showConsentForm'), false, 'عُرض نموذج غير متاح');
+  assert.equal(calls.includes('getConsentInfo'), false, 'قُرئت الحالة بلا نموذج');
   assert.ok(at(calls, 'requestConsentInfo') < at(calls, 'initialize'), 'التهيئة قبل الموافقة');
   // بلا نموذج UMP: ATT يُطلب بعد التهيئة وبحالة notDetermined.
   assert.ok(at(calls, 'initialize') < at(calls, 'trackingStatus'), 'ATT قبل التهيئة');
@@ -125,12 +133,12 @@ test('بلا نموذج متاح: لا نموذج، والتهيئة بعد ال
   assert.equal(result.trackingRequested, true);
 });
 
-test('canRequestAds=false بعد النموذج: رفض صريح لا تهيئة ولا ATT', async () => {
+test('canRequestAds=false: لا تهيئة ولا ATT ولا إعلان (fail-closed)', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
-    showConsentForm: async () => {
-      calls.push('showConsentForm');
-      return { status: 'REQUIRED', canRequestAds: false, isConsentFormAvailable: true };
+    getConsentInfo: async () => {
+      calls.push('getConsentInfo');
+      return { canRequestAds: false, isConsentFormAvailable: true };
     },
   }));
 
@@ -143,12 +151,12 @@ test('canRequestAds=false بعد النموذج: رفض صريح لا تهيئة
   assert.equal(calls.includes('requestTracking'), false, 'طُلب ATT بعد رفض الموافقة');
 });
 
-test('فشل معلومات الموافقة: فشل مؤقت وتشخيصه بمرحلة الطلب', async () => {
+test('فشل معلومات الموافقة: لا تهيئة ولا إعلان', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
     requestConsentInfo: async () => {
       calls.push('requestConsentInfo');
-      throw new Error('Timeout. Check your connection.');
+      throw new Error('consent');
     },
   }));
 
@@ -157,14 +165,9 @@ test('فشل معلومات الموافقة: فشل مؤقت وتشخيصه ب�
   // فشل طلب المعلومات: فشل مؤقت، لا رفض محفوظ.
   assert.equal(result.outcome, 'failed');
   assert.deepEqual(calls, ['requestConsentInfo']);
-  // التشخيص يسمّي المرحلة والقيم: القيم غابت ورسالة الرفض محفوظة.
-  assert.equal(result.diagnostic.stage, 'request_info');
-  assert.equal(result.diagnostic.status, 'missing');
-  assert.equal(result.diagnostic.canRequestAds, 'missing');
-  assert.equal(result.diagnostic.error, 'Timeout. Check your connection.');
 });
 
-test('فشل نموذج الموافقة: فشل مؤقت لا تهيئة', async () => {
+test('فشل نموذج الموافقة: لا تهيئة ولا إعلان', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
     showConsentForm: async () => {
@@ -176,27 +179,25 @@ test('فشل نموذج الموافقة: فشل مؤقت لا تهيئة', asyn
   assert.equal(result.canRequestAds, false);
   assert.equal(result.consentFormShown, false);
   assert.equal(result.outcome, 'failed');
-  assert.equal(result.diagnostic.stage, 'form');
   assert.equal(calls.includes('initialize'), false, 'تهيئة بعد فشل النموذج');
   assert.equal(calls.includes('trackingStatus'), false);
 });
 
-test('نموذج نجح بلا قيم UMP بعده: فشل مؤقت لا منح', async () => {
+test('فشل إعادة قراءة الموافقة بعد النموذج: لا تهيئة ولا إعلان', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
-    showConsentForm: async () => {
-      calls.push('showConsentForm');
-      return undefined;
+    getConsentInfo: async () => {
+      calls.push('getConsentInfo');
+      throw new Error('reread');
     },
   }));
 
   assert.equal(result.canRequestAds, false);
   assert.equal(result.outcome, 'failed');
-  assert.equal(result.diagnostic.stage, 'read_after_form');
-  assert.deepEqual(calls, ['requestConsentInfo', 'showConsentForm']);
+  assert.deepEqual(calls, ['requestConsentInfo', 'showConsentForm', 'getConsentInfo']);
 });
 
-test('فشل التهيئة: فشل مؤقت لا تحميل إعلان', async () => {
+test('فشل التهيئة: لا تحميل إعلان', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
     initialize: async () => {
@@ -208,9 +209,13 @@ test('فشل التهيئة: فشل مؤقت لا تحميل إعلان', async 
   assert.equal(result.canRequestAds, false);
   // فشل التهيئة بعد موافقة صريحة: فشل مؤقت، لا رفض.
   assert.equal(result.outcome, 'failed');
-  assert.equal(result.diagnostic.stage, 'initialize');
   assert.equal(calls.includes('trackingStatus'), false, 'ATT بعد فشل التهيئة');
-  assert.deepEqual(calls, ['requestConsentInfo', 'showConsentForm', 'initialize']);
+  assert.deepEqual(calls, [
+    'requestConsentInfo',
+    'showConsentForm',
+    'getConsentInfo',
+    'initialize',
+  ]);
 });
 
 test('Android: لا ATT إطلاقاً', async () => {
@@ -292,6 +297,7 @@ test('التهيئة المشتركة: فشلها يسمح بمحاولة تال
   assert.equal(runs, 2, 'لم تُعد المحاولة بعد الفشل');
 });
 
+
 test('canRequestAds=false بلا نموذج متاح: فشل مؤقت لا رفض', async () => {
   // UMP يعلن عدم توفر النموذج ويرفض الطلب: لا دليل على رفض أعلنه المستخدم.
   const calls: string[] = [];
@@ -308,46 +314,31 @@ test('canRequestAds=false بلا نموذج متاح: فشل مؤقت لا رف�
   assert.equal(result.outcome, 'failed');
   assert.equal(calls.includes('showConsentForm'), false, 'عُرض نموذج غير متاح');
   assert.equal(calls.includes('initialize'), false, 'تهيئة بلا موافقة');
+  assert.deepEqual(calls, ['requestConsentInfo']);
 });
 
-test('Android بلا حاجة إلى نموذج (NOT_REQUIRED): لا يُمنع الإعلان', async () => {
+
+test('Android بلا حاجة إلى نموذج (NOT_REQUIRED): لا يُمنع الإعلان وcanRequestAds=false', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
     platform: 'android',
     requestConsentInfo: async () => {
       calls.push('requestConsentInfo');
-      // قيمة UMP الحقيقية في منطقة لا تتطلب نموذجاً: NOT_REQUIRED.
+      // منطقة لا تتطلب نموذج موافقة: الحالة NOT_REQUIRED، وcanRequestAds false.
       return { status: 'NOT_REQUIRED', canRequestAds: false, isConsentFormAvailable: false };
     },
   }));
 
-  // غياب النموذج ليس رفضاً: لا نموذج ولا قراءة ثانية.
+  // غياب النموذج ليس رفضاً: لا نموذج ولا إعادة قراءة.
   assert.equal(calls.includes('showConsentForm'), false, 'عُرض نموذج لا تتطلبه المنطقة');
+  assert.equal(calls.includes('getConsentInfo'), false, 'قُرئت الحالة بلا نموذج');
+  // UMP تقول: لا موافقة مطلوبة، فيُكمل الطلب بعد التهيئة.
   assert.equal(result.canRequestAds, true);
   assert.equal(result.outcome, 'granted');
   assert.equal(calls.includes('initialize'), true, 'لا تهيئة بعد سماح UMP');
-  // التشخيص يثبت القيم التي وصلت: حالة صريحة بلا نموذج.
-  assert.equal(result.diagnostic.stage, 'granted');
-  assert.equal(result.diagnostic.status, 'NOT_REQUIRED');
-  assert.equal(result.diagnostic.formAvailable, 'false');
 });
 
-test('Android موافقة مكتسبة (OBTAINED) بلا نموذج: تُكمل بالتهيئة', async () => {
-  const calls: string[] = [];
-  const result = await runAdConsentFlow(baseSteps(calls, {
-    platform: 'android',
-    requestConsentInfo: async () => {
-      calls.push('requestConsentInfo');
-      return { status: 'OBTAINED', canRequestAds: true, isConsentFormAvailable: false };
-    },
-  }));
-
-  assert.equal(result.outcome, 'granted');
-  assert.equal(calls.includes('showConsentForm'), false, 'عُرض نموذج بعد موافقة مكتسبة');
-  assert.equal(result.diagnostic.status, 'OBTAINED');
-});
-
-test('Android REQUIRED وفشل النموذج: فشل مؤقت لا رفض', async () => {
+test('Android مطالب بالموافقة وفشل النموذج: فشل مؤقت لا رفض', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
     platform: 'android',
@@ -363,11 +354,10 @@ test('Android REQUIRED وفشل النموذج: فشل مؤقت لا رفض', as
 
   assert.equal(result.canRequestAds, false);
   assert.equal(result.outcome, 'failed');
-  assert.equal(result.diagnostic.stage, 'form');
   assert.equal(calls.includes('initialize'), false, 'تهيئة قبل اكتمال الموافقة');
 });
 
-test('Android REQUIRED ورفض بعد النموذج: لا طلب إعلان', async () => {
+test('Android مطالب بالموافقة ورفض بعد النموذج: لا طلب إعلان', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
     platform: 'android',
@@ -375,9 +365,8 @@ test('Android REQUIRED ورفض بعد النموذج: لا طلب إعلان', 
       calls.push('requestConsentInfo');
       return { status: 'REQUIRED', canRequestAds: false, isConsentFormAvailable: true };
     },
-    // قيم الجسر بعد النموذج: لا منح بعد النموذج.
-    showConsentForm: async () => {
-      calls.push('showConsentForm');
+    getConsentInfo: async () => {
+      calls.push('getConsentInfo');
       return { status: 'REQUIRED', canRequestAds: false, isConsentFormAvailable: true };
     },
   }));
@@ -388,7 +377,7 @@ test('Android REQUIRED ورفض بعد النموذج: لا طلب إعلان', 
   assert.equal(calls.includes('initialize'), false, 'طلب إعلان بـcanRequestAds=false');
 });
 
-test('Android حالة موافقة غير محددة (UNKNOWN): فشل مؤقت يُعاد', async () => {
+test('Android حالة موافقة غير محددة: فشل مؤقت يُعاد', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
     platform: 'android',
@@ -400,61 +389,5 @@ test('Android حالة موافقة غير محددة (UNKNOWN): فشل مؤقت
 
   assert.equal(result.canRequestAds, false);
   assert.equal(result.outcome, 'failed');
-  assert.equal(result.diagnostic.stage, 'decision');
-  assert.equal(result.diagnostic.status, 'UNKNOWN');
   assert.equal(calls.includes('initialize'), false, 'تهيئة بلا قرار موافقة');
-});
-
-test('قيم جسر غير متوقعة أو غائبة: فشل مؤقت لا منح', async () => {
-  const calls: string[] = [];
-  const result = await runAdConsentFlow(baseSteps(calls, {
-    platform: 'android',
-    requestConsentInfo: async () => {
-      calls.push('requestConsentInfo');
-      // قيمة غير منطقية من الجسر: نص 'true' وحالة غائبة ونموذج غائب.
-      return {
-        status: undefined,
-        canRequestAds: 'true' as unknown as boolean,
-        isConsentFormAvailable: undefined,
-      };
-    },
-  }));
-
-  assert.equal(result.canRequestAds, false);
-  assert.equal(result.outcome, 'failed');
-  assert.equal(calls.includes('initialize'), false, 'تهيئة بقيم غير متوقعة');
-  assert.equal(result.diagnostic.status, 'missing');
-  assert.equal(result.diagnostic.canRequestAds, 'missing');
-  assert.equal(result.diagnostic.formAvailable, 'missing');
-});
-
-test('التشخيص آمن: حقول محددة، بلا بيانات شخصية، ونص مقصوص', () => {
-  const diagnostic = readAdConsentDiagnostic(
-    'request_info',
-    { status: 'REQUIRED', canRequestAds: false, isConsentFormAvailable: true },
-    new Error('Error: timeout\nin aani.social/user@example.com ' + 'x'.repeat(200)),
-  );
-
-  assert.deepEqual(Object.keys(diagnostic).sort(), [
-    'canRequestAds',
-    'error',
-    'formAvailable',
-    'privacyOptions',
-    'stage',
-    'status',
-  ]);
-  assert.equal(diagnostic.stage, 'request_info');
-  assert.equal(diagnostic.status, 'REQUIRED');
-  assert.equal(diagnostic.canRequestAds, 'false');
-  assert.equal(diagnostic.formAvailable, 'true');
-  assert.equal(diagnostic.privacyOptions, 'missing');
-  // الرسالة مقصوصة على 80 حرفاً وبلا أسطر، فلا تتسع لبيانات شخصية.
-  assert.equal(diagnostic.error.length, 80);
-  assert.equal(diagnostic.error.includes('\n'), false);
-
-  const line = describeAdConsentDiagnostic(diagnostic);
-  assert.ok(line.startsWith('UMP stage=request_info'), line);
-  assert.ok(line.includes('status=REQUIRED'), line);
-  assert.ok(line.includes('canRequestAds=false'), line);
-  assert.equal(describeAdConsentDiagnostic(null), '', 'تشخيص غائب ينتج سطراً');
 });
