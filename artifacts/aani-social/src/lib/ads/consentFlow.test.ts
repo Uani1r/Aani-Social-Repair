@@ -216,7 +216,14 @@ test('فشل التهيئة: فشل مؤقت لا تحميل إعلان', async 
 
 test('Android: لا ATT إطلاقاً', async () => {
   const calls: string[] = [];
-  const result = await runAdConsentFlow(baseSteps(calls, { platform: 'android' }));
+  // Android بحالته الصريحة: موافقة مطلوبة ونموذج متاح، ثم منح بعده.
+  const result = await runAdConsentFlow(baseSteps(calls, {
+    platform: 'android',
+    requestConsentInfo: async () => {
+      calls.push('requestConsentInfo');
+      return { status: 'REQUIRED', canRequestAds: false, isConsentFormAvailable: true };
+    },
+  }));
 
   assert.equal(result.canRequestAds, true);
   assert.equal(result.trackingRequested, false);
