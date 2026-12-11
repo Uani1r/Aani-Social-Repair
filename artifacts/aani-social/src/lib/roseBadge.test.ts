@@ -33,6 +33,7 @@ import {
   parseRoseBadgePlacement,
   parseRoseBadgeState,
   pointerDistance,
+  rebaseRoseGestureAfterPointerLift,
   rosePercentFromRects,
   saveMyRoseBadgePlacement,
   type RoseBadgeClient,
@@ -316,6 +317,102 @@ test('إيماءة الإصبعين: معامل واحد للعرض والارت
   assert.equal(computePinchedRoseScale({ startScale: 1.2, startDistance: 0, nextDistance: 40 }), 1.2);
 
   assert.equal(pointerDistance({ x: 0, y: 0 }, { x: 3, y: 4 }), 5);
+});
+
+test('رفع إصبع من إيماءة إصبعين: تُعاد المرساة من الحالة الحالية', () => {
+  const one = rebaseRoseGestureAfterPointerLift({
+    placement: { x: 40, y: 50, scale: 1.8 },
+    remaining: [{ x: 220, y: 140 }],
+  });
+  assert.ok(one);
+  // المركز والحجم من الحالة الحالية نفسها، ونقطة البداية من الإصبع المتبقي.
+  assert.deepEqual(one!.center, { x: 40, y: 50 });
+  assert.equal(one!.scale, 1.8);
+  assert.deepEqual(one!.startPoint, { x: 220, y: 140 });
+  assert.equal(one!.startDistance, 0);
+
+  // إصبعان بعد رفع الثالث: تُعاد مسافة التكبير من موضعهما الحالي.
+  const two = rebaseRoseGestureAfterPointerLift({
+    placement: { x: 10, y: 20, scale: 1.2 },
+    remaining: [{ x: 0, y: 0 }, { x: 30, y: 40 }],
+  });
+  assert.ok(two);
+  assert.deepEqual(two!.center, { x: 10, y: 20 });
+  assert.equal(two!.scale, 1.2);
+  assert.equal(two!.startDistance, 50);
+
+  // بلا إصبع متبقٍّ أو بموضع غير صالح: لا مرساة مخترعة.
+  assert.equal(
+    rebaseRoseGestureAfterPointerLift({ placement: { x: 10, y: 10, scale: 1 }, remaining: [] }),
+    null,
+  );
+  assert.equal(
+    rebaseRoseGestureAfterPointerLift({
+      placement: { x: Number.NaN, y: 10, scale: 1 },
+      remaining: [{ x: 1, y: 1 }],
+    }),
+    null,
+  );
+});
+
+test('انتقال الإيماءة من pinch إلى drag: لا قفزة، والسحب يكمل من موضع الإصبع المتبقي', () => {
+  const stage = { stageWidth: 400, stageHeight: 200, roseWidth: 40, roseHeight: 40 };
+
+  // إيماءة إصبعين كبّرت الوردة من 1 إلى 1.8 دون تحريك مركزها.
+  const afterPinch = {
+    x: 40,
+    y: 50,
+    scale: computePinchedRoseScale({ startScale: 1, startDistance: 50, nextDistance: 90 }),
+  };
+  assert.equal(afterPinch.scale, 1.8);
+
+  const remaining = { x: 220, y: 140 };
+  // المرساة القديمة (قبل التكبير) كانت عند هذه النقطة.
+  const staleCursor = { x: 120, y: 120 };
+
+  // بالقفزة القديمة: أول تحرّك يُحسب من نقطة قديمة فينزلق الموضع بلا حركة يد.
+  const staleJump = computeDraggedRosePercent({
+    ...stage,
+    start: afterPinch,
+    deltaX: remaining.x - staleCursor.x,
+    deltaY: remaining.y - staleCursor.y,
+  });
+  assert.notDeepEqual(staleJump, { x: afterPinch.x, y: afterPinch.y });
+
+  const anchor = rebaseRoseGestureAfterPointerLift({ placement: afterPinch, remaining: [remaining] });
+  assert.ok(anchor);
+
+  // بعد الرفع بلا إزاحة: الموضع نفسه تماماً (لا قفزة).
+  const held = computeDraggedRosePercent({
+    ...stage,
+    start: anchor!.center,
+    deltaX: 0,
+    deltaY: 0,
+  });
+  assert.deepEqual(held, { x: afterPinch.x, y: afterPinch.y });
+
+  // ثم سحب الإصبع المتبقي 20 يميناً و20 أسفل: إزاحة 5% أفقياً و10% عمودياً فقط.
+  const dragged = computeDraggedRosePercent({
+    ...stage,
+    start: anchor!.center,
+    deltaX: 20,
+    deltaY: 20,
+  });
+  assert.deepEqual(dragged, { x: 45, y: 60 });
+  // الحجم الذي بلغه التكبير يبقى كما هو أثناء السحب.
+  assert.equal(anchor!.scale, afterPinch.scale);
+});
+
+test('المكوّن يمرّر رفع الإصبع وpointercancel إلى الانتقال نفسه', () => {
+  const component = readFileSync(new URL('../components/ProfileRoseBadge.tsx', import.meta.url), 'utf8');
+
+  assert.match(component, /rebaseRoseGestureAfterPointerLift/);
+  assert.match(component, /const remaining = \[\.\.\.pointersRef\.current\.values\(\)\];/);
+  assert.match(component, /gesture\.point = anchor\.startPoint/);
+  assert.match(component, /gesture\.startDistance = anchor\.startDistance/);
+  // المسار نفسه للإلغاء والرفع، فالانتقال لا يعتمد على نوع نهاية المؤشر.
+  assert.match(component, /onPointerUp=\{handlePointerEnd\}/);
+  assert.match(component, /onPointerCancel=\{handlePointerEnd\}/);
 });
 
 test('بدء التعديل من موضع الوردة الحالي: نسب صحيحة بلا قفزة', () => {

@@ -336,6 +336,52 @@ export function rosePercentFromRects(
   return clampRoseBadgePlacement({ x, y, scale: DEFAULT_ROSE_BADGE_SCALE });
 }
 
+/** نقطة إصبع على الشاشة. */
+export interface RosePointer {
+  x: number;
+  y: number;
+}
+
+/** مرساة إيماءة الوردة: مركز نسبي وحجم ونقطة بداية السحب ومسافة إصبعين. */
+export interface RoseGestureAnchor {
+  center: RosePointer;
+  scale: number;
+  startPoint: RosePointer;
+  startDistance: number;
+}
+
+/**
+ * إعادة ضبط مرساة الإيماءة عند رفع إصبع من إيماءة إصبعين (أو pointercancel).
+ *
+ * الخطأ الذي يمنعه: بعد التكبير بإصبعين، رفع أحدهما يترك الإصبع المتبقي يتابع
+ * السحب بمرساة قديمة (نقطة بداية ما قبل التكبير، ومركز/حجم ما قبل التكبير)،
+ * فيحسب أول تحرّك إزاحةً من نقطة قديمة فتنتقل الوردة قفزةً كبيرة.
+ *
+ * لذلك تُبنى المرساة الجديدة من **الحالة الحالية نفسها**: مركز الوردة وحجمها
+ * من الموضع الجاري تعديله، ونقطة بداية السحب من موضع الإصبع المتبقي الآن.
+ * فأول تحرّك بعد الرفع بلا إزاحة يعطي الموضع نفسه، وأي إزاحة تنتقل بمقدارها
+ * وحده. إن بقيت إصبعان فتُعاد مسافة التكبير من موضعهما الحالي بالطريقة نفسها.
+ */
+export function rebaseRoseGestureAfterPointerLift(params: {
+  placement: RoseBadgePlacement;
+  remaining: RosePointer[];
+}): RoseGestureAnchor | null {
+  const remaining = params.remaining ?? [];
+  if (remaining.length === 0) return null;
+
+  const clamped = clampRoseBadgePlacement(params.placement);
+  if (!clamped) return null;
+
+  const startPoint = { x: remaining[0].x, y: remaining[0].y };
+  return {
+    center: { x: clamped.x, y: clamped.y },
+    scale: clamped.scale,
+    startPoint,
+    // إصبعان: تُقاس المسافة من موضعهما الآن؛ إصبع واحد: لا مسافة تكبير.
+    startDistance: remaining.length >= 2 ? pointerDistance(remaining[0], remaining[1]) : 0,
+  };
+}
+
 /** هل الموضعان متساويان بعد التقريب إلى ثلاث خانات (بلا حفظ بلا تغيير)؟ */
 export function isSameRoseBadgePlacement(
   a: RoseBadgePlacement | null,

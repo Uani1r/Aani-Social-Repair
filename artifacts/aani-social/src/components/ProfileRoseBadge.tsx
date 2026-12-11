@@ -37,6 +37,7 @@ import {
   computePinchedRoseScale,
   isSameRoseBadgePlacement,
   pointerDistance,
+  rebaseRoseGestureAfterPointerLift,
   rosePercentFromRects,
   type RoseBadgePlacement,
 } from '@/lib/roseBadge';
@@ -350,6 +351,9 @@ export function ProfileRoseBadgeLayer({ editor, stageRef }: EditorProps) {
       const gesture = gestureRef.current;
       if (!gesture) return;
       if (points.length >= 2) {
+        // تبدأ إيماءة الإصبعين من الحالة الحالية، ونقطة إصبع صحيحة من البداية
+        // حتى لو رُفع أحد الإصبعين قبل أي تحريك.
+        gesture.point = points[0];
         gesture.startDistance = pointerDistance(points[0], points[1]);
         gesture.center = editor.draft ?? gesture.center;
         gesture.scale = editor.draft?.scale ?? gesture.scale;
@@ -409,6 +413,13 @@ export function ProfileRoseBadgeLayer({ editor, stageRef }: EditorProps) {
     [editing, editor],
   );
 
+  /**
+   * نهاية إصبع (رفع أو pointercancel).
+   *
+   * عند رفع إصبع من إيماءة إصبعين تُعاد المرساة كاملةً من الحالة الحالية
+   * وموضع الإصبع المتبقي، فيكمل الإصبع المتبقي سحباً من موضعه بلا قفزة.
+   * المسار نفسه يخدم pointercancel، فالانتقال لا يعتمد على نوع النهاية.
+   */
   const handlePointerEnd = useCallback((event: ReactPointerEvent<HTMLSpanElement>) => {
     const gesture = gestureRef.current;
     if (gesture?.pressTimer) {
@@ -416,11 +427,29 @@ export function ProfileRoseBadgeLayer({ editor, stageRef }: EditorProps) {
       gesture.pressTimer = null;
     }
     pointersRef.current.delete(event.pointerId);
-    if (pointersRef.current.size === 0 && gesture) {
-      // تبقى المدة الأولى للضغط المطوّل قبل التعديل، وتُصفَّر بعد بدئه.
-      gesture.startDistance = 0;
+
+    if (!gesture) return;
+    const remaining = [...pointersRef.current.values()];
+
+    if (remaining.length > 0) {
+      const placement = editor.draft ?? {
+        x: gesture.center.x,
+        y: gesture.center.y,
+        scale: gesture.scale,
+      };
+      const anchor = rebaseRoseGestureAfterPointerLift({ placement, remaining });
+      if (anchor) {
+        gesture.center = anchor.center;
+        gesture.scale = anchor.scale;
+        gesture.point = anchor.startPoint;
+        gesture.startDistance = anchor.startDistance;
+      }
+      return;
     }
-  }, []);
+
+    // بقيت اليد فارغة: تُصفَّر مسافة التكبير استعداداً لإيماءة جديدة.
+    gesture.startDistance = 0;
+  }, [editor.draft]);
 
   if (!placement) return null;
 
