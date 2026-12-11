@@ -15,7 +15,6 @@ import { Capacitor } from '@capacitor/core';
 
 import { isWebAdConfigured, isWebRewardedConfigured, type AdPlacement } from '@/lib/ads';
 import {
-  adPlacementFormatLabel,
   adsDiagnostics,
   describeAdPlacementState,
   describePopularityBannerState,
@@ -303,7 +302,7 @@ export default function AdsSection() {
             <StatusPill>{describeAdPlacementState(item)}</StatusPill>
           </div>
           <Notice>
-            صيغة الموضع على هذه المنصة: {adPlacementFormatLabel(item.placement)}. الحالة هنا
+            صيغة الموضع على هذه المنصة: {item.format}. الحالة هنا
             من إعدادات هذا الموضع ووحدته وحدها، لا من فحص موضع آخر، ولا تُعرض «مفعّل» بلا
             وحدة مضبوطة.
           </Notice>

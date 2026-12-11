@@ -4,6 +4,12 @@
  * - المنصة الفعلية ثلاث: `web` و`android` و`ios`. لا تُجمع Android وiOS في
  *   قيمة «native» واحدة، فحكم كل موضع يُبنى على منصته: Reels Interstitial على
  *   Android وحده، وiOS «غير مدعوم» في هذا الإصدار، والويب GAM.
+ * - صيغة الموضع تُعرض من منصته لا من صيغة منصة أخرى: الأجهزة (Android/iOS)
+ *   بصيغة AdMob المعتمدة (`nativeFormatFor`: Native للتدفق، Interstitial بين
+ *   المقاطع/القصص — مع حالة «غير مدعوم» على iOS حيث لا إعلان Reels بعد)،
+ *   والويب بوحدة GAM الفعلية (`WEB_SLOT_SIZES`: Native داخل التدفق، Banner
+ *   عمودي في القصص). فلا تُعرض صيغة الويب (GAM) على الأجهزة، ولا Interstitial
+ *   ملء الشاشة (غير متوفر في GAM هنا) على الويب.
  * - كل موضع يُقاس بمزوّده ووحدته هو: فحص موضع آخر لا يجعل هذا «سليماً»، ولا
  *   تُعرض حالة «مفعّل» إذا كانت وحدة ذلك الموضع غير مضبوطة.
  * - مكافأة الويب منفصلة تماماً عن مكافأة الأجهزة: وجود إعداد مكافأة الويب لا
@@ -16,6 +22,9 @@
  */
 
 import {
+  WEB_SLOT_SIZES,
+  isNativeFormatSupported,
+  isWebFormatSupported,
   nativeFormatFor,
   nativePlacementIssue,
   type NativePlatform,
@@ -24,7 +33,7 @@ import {
   POPULARITY_BANNER_PLATFORMS,
   readPopularityBannerUnit,
 } from './popularityBanner';
-import type { AdPlacement } from './types';
+import type { AdFormat, AdPlacement } from './types';
 
 /** المنصة الفعلية للتشخيص (من Capacitor.getPlatform، لا isNativePlatform). */
 export type AdsDiagnosticPlatform = 'web' | 'android' | 'ios';
@@ -98,9 +107,39 @@ function platformLabel(platform: AdsDiagnosticPlatform): string {
   return 'الويب';
 }
 
-/** صيغة الموضع على الأجهزة، للعرض في التشخيص فقط. */
-export function adPlacementFormatLabel(placement: AdPlacement): string {
+/**
+ * صيغة وحدة GAM للموضع من أحجام وحدة الويب نفسها (`WEB_SLOT_SIZES`): وحدة
+ * تدفق `fluid` (Feed وReels) إعلان داخل التدفق (Native)، ووحدة بمقاسات ثابتة
+ * (Stories) Banner. لا Interstitial ملء الشاشة على الويب في هذا الإصدار.
+ */
+function webFormatFor(placement: AdPlacement): AdFormat {
+  const sizes = WEB_SLOT_SIZES[placement];
+  return sizes.length > 0 && sizes.every((size) => size !== 'fluid')
+    ? 'banner'
+    : 'native';
+}
+
+/**
+ * صيغة الموضع على منصته المعطاة، للعرض في التشخيص فقط.
+ *
+ * - Android/iOS: صيغة AdMob الفعلية للموضع (`nativeFormatFor`): Native للتدفق،
+ *   وInterstitial بين المقاطع/القصص. Reels على iOS غير مدعومة في هذا الإصدار،
+ *   فتُعرض الصيغة المعتمدة للموضع مع حالة «غير مدعوم» (لا صيغة ويب مكانها).
+ * - الويب: صيغة وحدة GAM الفعلية: Native داخل التدفق، وBanner عمودي في القصص.
+ *   فلا تُعرض صيغة الأجهزة (Interstitial) على الويب، ولا صيغة الويب (GAM) على
+ *   الأجهزة — كل منصة بصيغتها وحدها.
+ */
+export function adPlacementFormatLabel(
+  placement: AdPlacement,
+  platform: AdsDiagnosticPlatform,
+): string {
+  if (platform === 'web') {
+    const webFormat = webFormatFor(placement);
+    if (!isWebFormatSupported(webFormat)) return 'غير مدعومة على الويب';
+    return webFormat === 'banner' ? 'Banner عمودي (GAM)' : 'Native (GAM في التدفق)';
+  }
   const format = nativeFormatFor(placement);
+  if (!isNativeFormatSupported(format)) return 'غير مدعومة على الأجهزة';
   if (format === 'interstitial') return 'Interstitial (ملء الشاشة)';
   if (format === 'native') return 'Native';
   if (format === 'banner') return 'Banner متكيّف';
@@ -130,7 +169,8 @@ export function adsDiagnostics(input: {
 
   const placements = AD_PLACEMENT_ORDER.map((placement): AdPlacementDiagnostic => {
     const provider = input.platform === 'web' ? 'gam' : 'admob';
-    const format = adPlacementFormatLabel(placement);
+    // الصيغة من منصة الموضع نفسه: لا صيغة أجهزة على الويب ولا العكس.
+    const format = adPlacementFormatLabel(placement, input.platform);
     // نوع صريح: الكائن الحرفي العادي يوسّع `provider` إلى string بلا هذا النوع.
     const base: Omit<AdPlacementDiagnostic, 'state'> = {
       placement,

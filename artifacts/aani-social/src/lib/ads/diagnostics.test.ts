@@ -14,6 +14,9 @@
  *  8. مكافأة الويب منفصلة عن مكافأة الأجهزة: الأولى من الإعداد العام،
  *     والثانية تحتاج تحققاً خادمياً صريحاً.
  *  9. لا معرّفات ولا وحدات إعلان في نتيجة التشخيص.
+ * 10. صيغة الموضع من منصته: Reels وStories على المنصات الثلاث — الأجهزة
+ *     بصيغة AdMob (Native/Interstitial)، والويب بوحدة GAM (Native في التدفق،
+ *     Banner عمودي في القصص) — بلا إظهار صيغة منصة أخرى.
  */
 
 import assert from 'node:assert/strict';
@@ -141,10 +144,10 @@ test('Android: المواضع الثلاثة مفعّلة بوحداتها وص�
     result.placements.map((item) => item.provider),
     ['admob', 'admob', 'admob'],
   );
-  assert.equal(adPlacementFormatLabel('home_feed'), 'Native');
+  assert.equal(adPlacementFormatLabel('home_feed', 'android'), 'Native');
   // Reels Interstitial بين المقاطع، لا NativeAdFeed.
-  assert.equal(adPlacementFormatLabel('reels'), 'Interstitial (ملء الشاشة)');
-  assert.equal(adPlacementFormatLabel('stories'), 'Interstitial (ملء الشاشة)');
+  assert.equal(adPlacementFormatLabel('reels', 'android'), 'Interstitial (ملء الشاشة)');
+  assert.equal(adPlacementFormatLabel('stories', 'android'), 'Interstitial (ملء الشاشة)');
   // مكافأة الأجهزة لا تُثبت جهوزيتها من العميل، وإعداد مكافأة الويب لا يكفي.
   assert.equal(result.rewardedNative, 'server_verification_required');
 });
@@ -281,4 +284,90 @@ test('نص الحالة يسمّي المنصة ولا يخلط Android بـiOS'
     describeAdPlacementState(ios.placements[1]).includes('مفعّل'),
     false,
   );
+});
+
+test('صيغة الموضع من منصته: لا صيغة ويب على الأجهزة ولا صيغة أجهزة على الويب', () => {
+  // الويب GAM: تدفق Native في Feed وReels، وبانر عمودي في Stories.
+  const web = adsDiagnostics({
+    platform: 'web',
+    settings: settings(),
+    webUnitFor: () => true,
+    nativeUnitFor: () => UNIT,
+    popularityBannerUnit: UNIT,
+    rewardedWebConfigured: true,
+  });
+  assert.deepEqual(
+    web.placements.map((item) => [item.placement, item.format]),
+    [
+      ['home_feed', 'Native (GAM في التدفق)'],
+      ['reels', 'Native (GAM في التدفق)'],
+      ['stories', 'Banner عمودي (GAM)'],
+    ],
+  );
+  // لا Interstitial ملء الشاشة على الويب (غير متوفر في GAM هنا).
+  assert.equal(
+    web.placements.some((item) => item.format.includes('Interstitial')),
+    false,
+    'صيغة أجهزة معروضة على الويب',
+  );
+
+  for (const platform of ['android', 'ios'] as const) {
+    const native = adsDiagnostics({
+      platform,
+      settings: settings(),
+      webUnitFor: () => true,
+      nativeUnitFor: () => UNIT,
+      popularityBannerUnit: UNIT,
+      rewardedWebConfigured: true,
+    });
+    // الأجهزة: صيغة AdMob الفعلية للموضع، ولا صيغة وحدة GAM عليها.
+    assert.deepEqual(
+      native.placements.map((item) => item.format),
+      ['Native', 'Interstitial (ملء الشاشة)', 'Interstitial (ملء الشاشة)'],
+      `منصة ${platform}`,
+    );
+    assert.equal(
+      native.placements.some((item) => item.format.includes('GAM')),
+      false,
+      `صيغة ويب معروضة على ${platform}`,
+    );
+  }
+
+  // Reels: Interstitial على Android وحدها، وiOS غير مدعومة في هذا الإصدار.
+  const android = adsDiagnostics({
+    platform: 'android',
+    settings: settings(),
+    webUnitFor: () => false,
+    nativeUnitFor: () => UNIT,
+    rewardedWebConfigured: true,
+  });
+  assert.equal(android.placements[1].state, 'enabled');
+  const ios = adsDiagnostics({
+    platform: 'ios',
+    settings: settings(),
+    webUnitFor: () => false,
+    nativeUnitFor: () => UNIT,
+    rewardedWebConfigured: true,
+  });
+  assert.equal(ios.placements[1].state, 'unsupported');
+
+  // الدالة المباشرة: كل موضع على كل منصة، بلا خلط بين الصيغ.
+  for (const placement of AD_PLACEMENT_ORDER) {
+    const webLabel = adPlacementFormatLabel(placement, 'web');
+    assert.equal(webLabel.includes('Interstitial'), false, `ويب ${placement}`);
+    assert.equal(
+      adPlacementFormatLabel(placement, 'android'),
+      adPlacementFormatLabel(placement, 'ios'),
+      `Android وiOS يختلفان في ${placement}`,
+    );
+  }
+  assert.equal(adPlacementFormatLabel('reels', 'web'), 'Native (GAM في التدفق)');
+  assert.equal(adPlacementFormatLabel('reels', 'android'), 'Interstitial (ملء الشاشة)');
+  assert.equal(adPlacementFormatLabel('reels', 'ios'), 'Interstitial (ملء الشاشة)');
+  assert.equal(adPlacementFormatLabel('stories', 'web'), 'Banner عمودي (GAM)');
+  assert.equal(adPlacementFormatLabel('stories', 'android'), 'Interstitial (ملء الشاشة)');
+  assert.equal(adPlacementFormatLabel('stories', 'ios'), 'Interstitial (ملء الشاشة)');
+  assert.equal(adPlacementFormatLabel('home_feed', 'web'), 'Native (GAM في التدفق)');
+  assert.equal(adPlacementFormatLabel('home_feed', 'android'), 'Native');
+  assert.equal(adPlacementFormatLabel('home_feed', 'ios'), 'Native');
 });
