@@ -25,7 +25,9 @@ import java.util.Set;
  * القيد الأول: طلب الكاميرا/الميكروفون (`onPermissionRequest`) وطلب الموقع
  * (`onGeolocationPermissionsShowPrompt`) يُقبلان من أصل التطبيق الموثوق وحده
  * (https://localhost أو capacitor://localhost، وهو أصل الـWebView داخل التطبيق).
- * أي أصل آخر يُرفض صراحةً، ولا تُمنح موارد WebView تلقائياً.
+ * الأصل يُقارن كاملاً: المخطط والمضيف **والمنفذ** — فمنفذ غير افتراضي
+ * (`https://localhost:8443` مثلاً) ليس أصل التطبيق ويُرفض. أي أصل آخر يُرفض
+ * صراحةً، ولا تُمنح موارد WebView تلقائياً.
  *
  * القيد الثاني: الموارد المسموحة في `onPermissionRequest` هي الكاميرا
  * والميكروفون وحدهما (رفع صورة/فيديو وتسجيل الرسائل الصوتية). أي مورد آخر أو
@@ -37,6 +39,15 @@ public class AaniWebChromeClient extends BridgeWebChromeClient {
 
     /** أصل الـWebView داخل التطبيق (capacitor.config.ts: androidScheme=https). */
     private static final String TRUSTED_HOST = "localhost";
+
+    /** Uri يعيد -1 عندما لا يُذكر منفذ في الأصل. */
+    private static final int NO_PORT = -1;
+
+    /** منفذ https الافتراضي: الأصل `https://localhost` بلا منفذ أو بـ443. */
+    private static final int HTTPS_PORT = 443;
+
+    /** منفذ capacitor الافتراضي: الأصل `capacitor://localhost` بلا منفذ أو بـ80. */
+    private static final int CAPACITOR_PORT = 80;
 
     /**
      * الموارد الوحيدة التي يحتاجها التطبيق من WebView. ما عداها (مثل
@@ -107,7 +118,9 @@ public class AaniWebChromeClient extends BridgeWebChromeClient {
 
     /**
      * هل الأصل أصل التطبيق الموثوق؟ يُقبل `https` أو `capacitor` مع المضيف
-     * `localhost` وحده، فلا تُقبل صفحات خارجية ولا مضيفات أخرى.
+     * `localhost` **والمنفذ الافتراضي وحده** (بلا منفذ، أو 443 لـhttps و80
+     * لـcapacitor)، فلا تُقبل صفحات خارجية ولا مضيفات أخرى ولا منفذ غير موثوق
+     * مثل `https://localhost:8443`.
      */
     private static boolean isTrustedOrigin(Uri origin) {
         if (origin == null) {
@@ -118,6 +131,18 @@ public class AaniWebChromeClient extends BridgeWebChromeClient {
         if (scheme == null || host == null || !TRUSTED_HOST.equals(host)) {
             return false;
         }
-        return "https".equals(scheme) || "capacitor".equals(scheme);
+        final int port = origin.getPort();
+        if ("https".equals(scheme)) {
+            return isDefaultPort(port, HTTPS_PORT);
+        }
+        if ("capacitor".equals(scheme)) {
+            return isDefaultPort(port, CAPACITOR_PORT);
+        }
+        return false;
+    }
+
+    /** منفذ الأصل الافتراضي للمخطط وحده (أو بلا منفذ أصلاً). */
+    private static boolean isDefaultPort(int port, int schemePort) {
+        return port == NO_PORT || port == schemePort;
     }
 }

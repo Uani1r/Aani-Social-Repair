@@ -9,7 +9,9 @@
  *  5. الـWebChromeClient يرث سلوك Capacitor (منتقي الملفات) ولا يستبدله،
  *     ويرفض طلبات الأصول غير الموثوقة ولا يمنح كل موارد WebView.
  *  6. جدول القرار الفعلي للأصل والموارد: المسموح والمرفوض، مشتقاً من قيم
- *     المصدر نفسه (المضيف والمخططان والموارد)، لا من مجرد أسماء الدوال.
+ *     المصدر نفسه (المضيف والمخططان **والمنفذان** والموارد)، لا من مجرد أسماء
+ *     الدوال. الأصل يُقارن كاملاً: منفذ غير افتراضي (مثل https://localhost:8443)
+ *     يُرفض.
  *  7. التعليقات لا تُحسب شيفرة: البحث يجري في المصدر بلا تعليقات، والتعليق
  *     التوثيقي المفيد يبقى.
  *
@@ -131,27 +133,51 @@ test('طلبات الكاميرا والميكروفون والموقع من ا�
   assert.match(chromeCode, /callback\.invoke\(origin, false, false\)/);
   // لا منح شامل لكل موارد WebView.
   assert.doesNotMatch(chromeCode, /grant\(request\.getResources\(\)\)/);
-  // المضيف الموثوق محدَّد: localhost مع https/capacitor فقط.
+  // المضيف والمخططان والمنفذان محدَّدة في المصدر: localhost مع https/capacitor
+  // وبمنفذ كل مخطط الافتراضي وحده.
   assert.match(chromeCode, /"localhost"/);
   assert.match(chromeCode, /"https"\.equals\(scheme\)/);
   assert.match(chromeCode, /"capacitor"\.equals\(scheme\)/);
 });
 
+test('الأصل يُقارن كاملاً بمنفذه: لا منفذ غير موثوق', () => {
+  // المنفذ جزء من القرار لا المضيف والمخطط وحدهما.
+  assert.match(chromeCode, /origin\.getPort\(\)/);
+  assert.match(chromeCode, /isDefaultPort\(port, HTTPS_PORT\)/);
+  assert.match(chromeCode, /isDefaultPort\(port, CAPACITOR_PORT\)/);
+  // فحص المنفذ بعد المضيف والمخطط وقبل التفويض إلى Capacitor.
+  assert.ok(
+    chromeCode.indexOf('origin.getPort()') < chromeCode.indexOf('super.onPermissionRequest(request)'),
+    'تفويض قبل فحص المنفذ',
+  );
+});
+
 /**
- * جدول قرار الأصل مبني على القيم المعلنة في المصدر نفسه (المضيف والمخططان)،
- * فيتحقق من السلوك المسموح والمرفوض لا من وجود اسم الدالة.
+ * جدول قرار الأصل مبني على القيم المعلنة في المصدر نفسه (المضيف والمخططان
+ * والمنفذان)، فيتحقق من السلوك المسموح والمرفوض لا من وجود اسم الدالة.
  */
 const trustedHost = /TRUSTED_HOST\s*=\s*"([^"]+)"/.exec(chromeCode)?.[1] ?? '';
 const trustedSchemes = [...chromeCode.matchAll(/"([a-z]+)"\.equals\(scheme\)/g)]
   .map((match) => match[1]);
+/** المنفذ الذي يعيده Uri عند غياب المنفذ في الأصل. */
+const noPort = Number(/NO_PORT\s*=\s*(-?\d+)/.exec(chromeCode)?.[1] ?? Number.NaN);
+/** المنفذ الافتراضي لكل مخطط: https=443 وcapacitor=80. */
+const schemePorts: Record<string, number> = {
+  https: Number(/HTTPS_PORT\s*=\s*(\d+)/.exec(chromeCode)?.[1] ?? Number.NaN),
+  capacitor: Number(/CAPACITOR_PORT\s*=\s*(\d+)/.exec(chromeCode)?.[1] ?? Number.NaN),
+};
 
 const originAllowed = (origin: string): boolean => {
   try {
     const url = new URL(origin);
     const scheme = url.protocol.replace(':', '');
-    return Boolean(trustedHost)
-      && url.hostname === trustedHost
-      && trustedSchemes.includes(scheme);
+    if (!trustedHost || url.hostname !== trustedHost) return false;
+    if (!trustedSchemes.includes(scheme)) return false;
+    const schemePort = schemePorts[scheme];
+    if (!Number.isFinite(schemePort)) return false;
+    // المنفذ جزء من القرار: بلا منفذ أو المنفذ الافتراضي للمخطط وحده.
+    const port = url.port === '' ? noPort : Number(url.port);
+    return port === noPort || port === schemePort;
   } catch {
     return false;
   }
@@ -160,12 +186,29 @@ const originAllowed = (origin: string): boolean => {
 test('جدول الأصل: المسموح والمرفوض', () => {
   assert.equal(trustedHost, 'localhost');
   assert.deepEqual([...trustedSchemes].sort(), ['capacitor', 'https']);
-  // مسموح: أصل التطبيق داخل الـWebView.
+  // المنافذ المقروءة من المصدر: بلا منفذ = -1، و443/80 الافتراضي.
+  assert.equal(noPort, -1);
+  assert.equal(schemePorts.https, 443);
+  assert.equal(schemePorts.capacitor, 80);
+
+  // مسموح: أصل التطبيق داخل الـWebView — بلا منفذ أو بمنفذه الافتراضي.
   assert.equal(originAllowed('https://localhost'), true);
+  assert.equal(originAllowed('https://localhost:443'), true);
   assert.equal(originAllowed('capacitor://localhost'), true);
+  assert.equal(originAllowed('capacitor://localhost:80'), true);
+
+  // مرفوض: منفذ غير افتراضي، أو منفذ مخطط آخر على الأصل نفسه.
+  assert.equal(originAllowed('https://localhost:8443'), false, 'منفذ غير موثوق');
+  assert.equal(originAllowed('https://localhost:3000'), false, 'منفذ تطوير');
+  assert.equal(originAllowed('https://localhost:80'), false, 'منفذ capacitor على https');
+  assert.equal(originAllowed('capacitor://localhost:8443'), false, 'منفذ غير موثوق');
+  assert.equal(originAllowed('capacitor://localhost:443'), false, 'منفذ https على capacitor');
+
   // مرفوض: صفحة خارجية، أو http، أو مضيف يشبه المضيف الموثوق.
   assert.equal(originAllowed('https://evil.example'), false);
+  assert.equal(originAllowed('https://evil.example:443'), false);
   assert.equal(originAllowed('http://localhost'), false);
+  assert.equal(originAllowed('http://localhost:443'), false);
   assert.equal(originAllowed('https://localhost.evil.example'), false);
   assert.equal(originAllowed('https://example.com/capacitor://localhost'), false);
   assert.equal(originAllowed(''), false);
