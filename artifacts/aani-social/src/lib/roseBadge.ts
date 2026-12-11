@@ -22,6 +22,9 @@
  *    فقط، ولا يُرسل `rose_badge_enabled` إطلاقاً. تغيير الحالة يمرّ عبر إجراء
  *    إداري خادمي (aani_admin_grant_rose_badge / aani_admin_revoke_rose_badge)،
  *    ويحرسه trigger على الجدول يرفض أي تغيير من جلسة عميل.
+ *
+ * 4) الدوران: `rose_badge_rotation` (درجات، -180..180) يُكتب مع الإحداثيات
+ *    والحجم بمنح العمود نفسه (UPDATE عمودي لصاحب الحساب وحده، في 20271232000200).
  */
 
 import { supabase, supabaseConfigured } from '@/lib/supabase';
@@ -30,23 +33,37 @@ import { supabase, supabaseConfigured } from '@/lib/supabase';
 export const ROSE_BADGE_SRC = '/badges/rose-badge.svg';
 
 /** أعمدة حالة الوسام وموضعه (تُقرأ منفصلة عن أعمدة الملف العامة). */
-export const ROSE_BADGE_COLUMNS = 'id, rose_badge_enabled, rose_badge_x, rose_badge_y, rose_badge_scale';
+export const ROSE_BADGE_COLUMNS =
+  'id, rose_badge_enabled, rose_badge_x, rose_badge_y, rose_badge_scale, rose_badge_rotation';
 
-/** أعمدة الحفظ: الإحداثيات والحجم وحدها — لا الحالة. */
-export const ROSE_BADGE_PLACEMENT_COLUMNS = 'id, rose_badge_x, rose_badge_y, rose_badge_scale';
+/** أعمدة الحفظ: الإحداثيات والحجم والدوران وحدها — لا الحالة. */
+export const ROSE_BADGE_PLACEMENT_COLUMNS =
+  'id, rose_badge_x, rose_badge_y, rose_badge_scale, rose_badge_rotation';
 
-/** حدود الخادم نفسها (قيود CHECK في الترحيل 20271232000000). */
+/** حدود الخادم نفسها (قيود CHECK في الترحيلين 20271232000000 و20271232000200). */
 export const MIN_ROSE_BADGE_PERCENT = 0;
 export const MAX_ROSE_BADGE_PERCENT = 100;
 export const MIN_ROSE_BADGE_SCALE = 0.6;
 export const MAX_ROSE_BADGE_SCALE = 2.2;
 export const DEFAULT_ROSE_BADGE_SCALE = 1;
+export const MIN_ROSE_BADGE_ROTATION = -180;
+export const MAX_ROSE_BADGE_ROTATION = 180;
+export const DEFAULT_ROSE_BADGE_ROTATION = 0;
 
-/** موضع الوردة: مركزها نسبةً من مساحة الرأس، وحجمها معاملاً للشارة. */
+/** خطوة الالتقاط الذكي للدوران (درجات)، وهامشه. */
+export const ROSE_BADGE_ROTATION_STEP = 15;
+export const ROSE_BADGE_ROTATION_SNAP_TOLERANCE = 4;
+
+/** هامش الالتقاط الذكي للإحداثيات: نسبة من مساحة الرأس. */
+export const ROSE_BADGE_POSITION_SNAP_PERCENT = 2.5;
+
+/** موضع الوردة: مركزها نسبةً من مساحة الرأس، وحجمها معاملاً، ودورانها بالدرجات. */
 export interface RoseBadgePlacement {
   x: number;
   y: number;
   scale: number;
+  /** الدوران بالدرجات؛ غيابه يعني صفراً (بلا دوران). */
+  rotation?: number;
 }
 
 /** حالة الوسام كما قرأها العميل: امتلاك، وموضع اختياري (null = بجانب الاسم). */
@@ -115,6 +132,21 @@ export function clampRoseBadgeScale(value: unknown): number | null {
   return Math.min(MAX_ROSE_BADGE_SCALE, Math.max(MIN_ROSE_BADGE_SCALE, parsed));
 }
 
+/** يقصّ زاوية الدوران إلى [-180, 180]؛ غير الرقم → null. */
+export function clampRoseBadgeRotation(value: unknown): number | null {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.min(MAX_ROSE_BADGE_ROTATION, Math.max(MIN_ROSE_BADGE_ROTATION, parsed));
+}
+
+/** زاوية من بكسل إلى درجات في [-180, 180) (الدوران الحر). */
+export function normalizeRoseBadgeDegrees(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_ROSE_BADGE_ROTATION;
+  let next = ((value + 180) % 360 + 360) % 360 - 180;
+  if (next === -180) next = 180;
+  return next;
+}
+
 /**
  * موضع صالح للحفظ، أو null إن كان الإدخال غير رقمي.
  * القيم الخارجة عن الحدود تُقصّ ولا تُرفض: السحب والتكبير قد يبلغان الحد
@@ -125,8 +157,10 @@ export function clampRoseBadgePlacement(input: unknown): RoseBadgePlacement | nu
   const x = clampRoseBadgePercent(input.x);
   const y = clampRoseBadgePercent(input.y);
   const scale = clampRoseBadgeScale(input.scale ?? DEFAULT_ROSE_BADGE_SCALE);
-  if (x === null || y === null || scale === null) return null;
-  return { x, y, scale };
+  const rotation = clampRoseBadgeRotation(input.rotation ?? DEFAULT_ROSE_BADGE_ROTATION);
+  if (x === null || y === null || scale === null || rotation === null) return null;
+  // الدوران صفر لا يُكتب في الكائن: الموضع الافتراضي يبقى كما كان تماماً.
+  return rotation === 0 ? { x, y, scale } : { x, y, scale, rotation };
 }
 
 /** موضع صف القراءة، أو null إذا لم تُحفظ إحداثيات بعد (الافتراضي بجانب الاسم). */
@@ -138,6 +172,7 @@ export function parseRoseBadgePlacement(row: unknown): RoseBadgePlacement | null
     x: row.rose_badge_x,
     y: row.rose_badge_y,
     scale: row.rose_badge_scale ?? DEFAULT_ROSE_BADGE_SCALE,
+    rotation: row.rose_badge_rotation ?? DEFAULT_ROSE_BADGE_ROTATION,
   });
 }
 
@@ -224,6 +259,7 @@ export async function saveMyRoseBadgePlacement(
         rose_badge_x: next.x,
         rose_badge_y: next.y,
         rose_badge_scale: next.scale,
+        rose_badge_rotation: next.rotation ?? DEFAULT_ROSE_BADGE_ROTATION,
       })
       .eq('id', userId)
       .select(ROSE_BADGE_PLACEMENT_COLUMNS)
@@ -333,7 +369,12 @@ export function rosePercentFromRects(
   if (!(stage.width > 0) || !(stage.height > 0)) return null;
   const x = ((rose.left + rose.width / 2 - stage.left) / stage.width) * 100;
   const y = ((rose.top + rose.height / 2 - stage.top) / stage.height) * 100;
-  return clampRoseBadgePlacement({ x, y, scale: DEFAULT_ROSE_BADGE_SCALE });
+  return clampRoseBadgePlacement({
+    x,
+    y,
+    scale: DEFAULT_ROSE_BADGE_SCALE,
+    rotation: DEFAULT_ROSE_BADGE_ROTATION,
+  });
 }
 
 /** نقطة إصبع على الشاشة. */
@@ -342,10 +383,11 @@ export interface RosePointer {
   y: number;
 }
 
-/** مرساة إيماءة الوردة: مركز نسبي وحجم ونقطة بداية السحب ومسافة إصبعين. */
+/** مرساة إيماءة الوردة: مركز نسبي وحجم ودوران ونقطة بداية السحب ومسافة إصبعين. */
 export interface RoseGestureAnchor {
   center: RosePointer;
   scale: number;
+  rotation: number;
   startPoint: RosePointer;
   startDistance: number;
 }
@@ -376,6 +418,7 @@ export function rebaseRoseGestureAfterPointerLift(params: {
   return {
     center: { x: clamped.x, y: clamped.y },
     scale: clamped.scale,
+    rotation: clamped.rotation ?? DEFAULT_ROSE_BADGE_ROTATION,
     startPoint,
     // إصبعان: تُقاس المسافة من موضعهما الآن؛ إصبع واحد: لا مسافة تكبير.
     startDistance: remaining.length >= 2 ? pointerDistance(remaining[0], remaining[1]) : 0,
@@ -390,5 +433,81 @@ export function isSameRoseBadgePlacement(
   if (!a || !b) return a === b;
   return Math.abs(a.x - b.x) < 0.05
     && Math.abs(a.y - b.y) < 0.05
-    && Math.abs(a.scale - b.scale) < 0.005;
+    && Math.abs(a.scale - b.scale) < 0.005
+    && Math.abs(
+      normalizeRoseBadgeDegrees(a.rotation ?? DEFAULT_ROSE_BADGE_ROTATION)
+        - normalizeRoseBadgeDegrees(b.rotation ?? DEFAULT_ROSE_BADGE_ROTATION),
+    ) < 0.5;
+}
+
+/** زاوية الخط من مركز الوردة إلى نقطة، بالدرجات. */
+export function angleBetweenPoints(center: RosePointer, point: RosePointer): number {
+  return (Math.atan2(point.y - center.y, point.x - center.x) * 180) / Math.PI;
+}
+
+/**
+ * الدوران بعد إيماءة إصبعين أو مقبض الزاوية: زاوية البداية زائد مقدار الدوران
+ * بين الزاويتين، مطوية إلى [-180, 180] كي لا تتراكم اللفّات.
+ */
+export function computeRotatedRoseDegrees(params: {
+  startRotation: number;
+  startAngle: number;
+  nextAngle: number;
+}): number {
+  const start = clampRoseBadgeRotation(params.startRotation) ?? DEFAULT_ROSE_BADGE_ROTATION;
+  const delta = normalizeRoseBadgeDegrees(params.nextAngle - params.startAngle);
+  return clampRoseBadgeRotation(normalizeRoseBadgeDegrees(start + delta)) ?? start;
+}
+
+/** هل النسبة قريبة من هدف الالتقاط (بهامش معطى)؟ */
+export function isNearRoseBadgePercent(value: number, target: number, tolerance: number): boolean {
+  return Number.isFinite(value) && Number.isFinite(target) && Math.abs(value - target) <= tolerance;
+}
+
+/** هل الزاوية قريبة من خطوة التقاط (مضاعفات 15°)؟ */
+export function isNearRoseBadgeRotationStep(
+  value: number,
+  tolerance = ROSE_BADGE_ROTATION_SNAP_TOLERANCE,
+): boolean {
+  if (!Number.isFinite(value)) return false;
+  const nearest = Math.round(value / ROSE_BADGE_ROTATION_STEP) * ROSE_BADGE_ROTATION_STEP;
+  return Math.abs(normalizeRoseBadgeDegrees(value) - normalizeRoseBadgeDegrees(nearest)) <= tolerance;
+}
+
+/**
+ * الالتقاط الذكي للدوران: تقريب إلى مضاعفات 15° حين تكون الزاوية قريبة،
+ * وإلا تُترك كما هي. الاهتزاز الخفيف يقود المتصفح لا هذا الحساب.
+ */
+export function snapRoseBadgeDegrees(
+  value: number,
+  tolerance = ROSE_BADGE_ROTATION_SNAP_TOLERANCE,
+): number {
+  const normalized = normalizeRoseBadgeDegrees(value);
+  if (!isNearRoseBadgeRotationStep(normalized, tolerance)) return normalized;
+  const nearest = Math.round(normalized / ROSE_BADGE_ROTATION_STEP) * ROSE_BADGE_ROTATION_STEP;
+  return clampRoseBadgeRotation(normalizeRoseBadgeDegrees(nearest)) ?? normalized;
+}
+
+
+/**
+ * الالتقاط الذكي للموضع: تُقرَّب النسبة إلى أقرب هدف (مرساة الاسم أو المركز)
+ * حين تكون داخل الهامش، وإلا تُترك كما هي. `snapped` يقود الاهتزاز الخفيف.
+ */
+export function snapRoseBadgePercent(
+  value: number,
+  targets: readonly number[],
+  tolerance = ROSE_BADGE_POSITION_SNAP_PERCENT,
+): { value: number; snapped: boolean } {
+  if (!Number.isFinite(value)) return { value, snapped: false };
+  let best = value;
+  let bestDistance = tolerance;
+  for (const target of targets) {
+    if (!Number.isFinite(target)) continue;
+    const distance = Math.abs(value - target);
+    if (distance <= bestDistance && distance > 0) {
+      best = target;
+      bestDistance = distance;
+    }
+  }
+  return best === value ? { value, snapped: false } : { value: best, snapped: true };
 }

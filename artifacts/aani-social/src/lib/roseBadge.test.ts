@@ -209,10 +209,10 @@ test('الحفظ يرسل الإحداثيات والحجم فقط إلى صف �
   assert.equal(calls.length, 1);
   assert.equal(calls[0].kind, 'update');
   assert.equal(calls[0].table, 'profiles');
-  // ثلاثة أعمدة لا غير: لا rose_badge_enabled ولا أي عمود آخر.
+  // ثلاثة أعمدة للموضع وعمود الدوران، لا rose_badge_enabled ولا أي عمود آخر.
   assert.deepEqual(
     Object.keys(calls[0].values ?? {}).sort(),
-    ['rose_badge_scale', 'rose_badge_x', 'rose_badge_y'],
+    ['rose_badge_rotation', 'rose_badge_scale', 'rose_badge_x', 'rose_badge_y'],
   );
   assert.equal('rose_badge_enabled' in (calls[0].values ?? {}), false, 'الحالة لا تُرسل من العميل');
   // الصف المقصود هو صاحب الجلسة نفسه.
@@ -227,7 +227,12 @@ test('الحفظ يُقصّ القيم الخارجة إلى الحدود قبل
   const result = await saveMyRoseBadgePlacement('u1', { x: 400, y: -30, scale: 10 }, client);
 
   assert.equal(result.ok, true);
-  assert.deepEqual(calls[0].values, { rose_badge_x: 100, rose_badge_y: 0, rose_badge_scale: 2.2 });
+  assert.deepEqual(calls[0].values, {
+    rose_badge_x: 100,
+    rose_badge_y: 0,
+    rose_badge_scale: 2.2,
+    rose_badge_rotation: 0,
+  });
 });
 
 test('لا نجاح قبل تأكيد الخادم: الخطأ والصف الغائب يُعيدان ok:false', async () => {

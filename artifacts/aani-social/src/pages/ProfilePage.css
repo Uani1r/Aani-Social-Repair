@@ -1661,30 +1661,91 @@
   touch-action: manipulation;
 }
 
-/* الموضع المحفوظ: طبقة مطلقة داخل مساحة الرأس بإحداثيات نسبية. */
+/* الموضع المحفوظ: طبقة مطلقة داخل مساحة الرأس بإحداثيات نسبية.
+   التحويل كله على GPU (نقل ثلاثي الأبعاد + دوران + تكبير)، فتبقى الحركة
+   سلسة 60fps ولا يُعاد تخطيط الصفحة أثناء السحب. */
 .aani-profile-rose--layer {
   position: absolute;
   z-index: 30;
-  width: calc(clamp(26px, 7vw, 36px) * var(--aani-rose-scale, 1));
-  height: calc(clamp(26px, 7vw, 36px) * var(--aani-rose-scale, 1));
-  transform: translate(-50%, -50%);
+  width: clamp(26px, 7vw, 36px);
+  height: clamp(26px, 7vw, 36px);
+  transform:
+    translate3d(-50%, -50%, 0)
+    rotate(var(--aani-rose-rotate, 0deg))
+    scale(var(--aani-rose-scale, 1));
   transition: transform 120ms ease-out;
   touch-action: manipulation;
+  will-change: transform;
+  backface-visibility: hidden;
 }
 
-/* وضع التعديل: تحديد بصري خفيف حول الوردة وحدها، بلا صفحة ولا نافذة. */
+/* وضع التعديل: اللمس معزول تماماً عن تمرير الصفحة، والحركة بلا انتقال. */
 .aani-profile-rose--editing {
-  outline: 1px dashed rgb(255 255 255 / 65%);
-  outline-offset: 3px;
-  border-radius: 4px;
+  border-radius: 6px;
   overflow: visible;
-  /* داخل الوردة أثناء التعديل وحده: السحب لا يُمرّر الصفحة. */
   touch-action: none;
+  overscroll-behavior: contain;
+  transition: none;
   cursor: grab;
+  will-change: transform;
 }
 
 .aani-profile-rose--editing:active {
   cursor: grabbing;
+}
+
+/* إطار التحديد بعد النقر: خط خفيف وبلا ملء، فلا يغطّي الوردة. */
+.aani-profile-rose__frame {
+  position: absolute;
+  inset: -6px;
+  border: 1px solid rgb(255 255 255 / 80%);
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgb(10 10 10 / 55%);
+  pointer-events: none;
+}
+
+/* مقبض الزاوية: تكبير وتدوير بإصبع واحد، ذهبي ليُرى فوق أي خلفية. */
+.aani-profile-rose__handle {
+  position: absolute;
+  inset-inline-end: -13px;
+  inset-block-end: -13px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid #b07e22;
+  border-radius: 999px;
+  background: linear-gradient(#f6d98a, #e0b34a);
+  box-shadow: 0 1px 3px rgb(10 10 10 / 55%);
+  touch-action: none;
+  cursor: nwse-resize;
+}
+
+/* أدوات التعديل: حذف الموضع وإعادة الضبط، أسفل الوردة لا فوقها. */
+.aani-profile-rose__tools {
+  position: absolute;
+  inset-inline-start: 50%;
+  top: calc(100% + 14px);
+  display: flex;
+  gap: 6px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.aani-profile-rose__tool {
+  padding: 4px 9px;
+  border: 1px solid rgb(255 255 255 / 45%);
+  border-radius: 999px;
+  background: rgb(10 10 10 / 78%);
+  color: #ffffff;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.aani-profile-rose__tool--danger {
+  border-color: #b07e22;
 }
 
 .aani-profile-rose--owned {
