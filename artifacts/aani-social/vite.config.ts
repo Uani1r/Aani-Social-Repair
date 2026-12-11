@@ -13,8 +13,6 @@ import {
   resolveApiProxyTarget,
 } from './src/lib/netlifyApiProxy';
 import {
-  API_BASE_META_NAME,
-  API_BASE_PROBLEM_ATTRIBUTE,
   API_BASE_URL_ENV,
   apiBaseMetaForBuild,
 } from './src/lib/apiBase';
@@ -100,15 +98,17 @@ export default defineConfig(async ({ mode }) => {
   }
 
   // وسم عنوان الـAPI لملف boot-guard.js: القاعدة وسَبب الرفض (إن وُجد) —
-  // بلا طلب إلى https://localhost/api داخل التطبيق.
+  // بلا طلب إلى https://localhost/api داخل التطبيق. الاسم والسمة هنا مطابقان
+  // لـAPI_BASE_META_NAME وAPI_BASE_PROBLEM_ATTRIBUTE في apiBase.ts
+  // (يثبتهما apiBase.test.ts).
   const apiBaseMetaPlugin: Plugin = {
     name: 'aani-api-base-meta',
     transformIndexHtml(html) {
       const attributes = apiBaseMeta.problem
-        ? ` content="" ${API_BASE_PROBLEM_ATTRIBUTE}="${apiBaseMeta.problem}"`
+        ? ` content="" data-problem="${apiBaseMeta.problem}"`
         : ` content="${apiBaseMeta.content}"`;
-      const meta = `<meta name="${API_BASE_META_NAME}"${attributes}>`;
-      return html.includes(API_BASE_META_NAME)
+      const meta = `<meta name="aani-api-base"${attributes}>`;
+      return html.includes('aani-api-base')
         ? html
         : html.replace('</head>', `    ${meta}\n  </head>`);
     },
