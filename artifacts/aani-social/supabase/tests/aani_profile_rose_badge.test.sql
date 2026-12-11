@@ -18,6 +18,8 @@
 --   -> إعادة تطبيق الترحيل نفسه (idempotency)
 --   -> 20271232000100_aani_profile_rose_badge_table_update_revoke.sql
 --   -> إعادة تطبيق الترحيل التصحيحي (idempotency)
+--   -> 20271232000200_aani_profile_rose_badge_rotation.sql
+--   -> إعادة تطبيق ترحيل الدوران (idempotency)
 --   -> هذا الملف
 --
 -- يثبت:
@@ -26,6 +28,8 @@
 --        على أعمدة الملف، بلا is_verified وبلا أي منح لـanon، فلا يعتمد تعديل
 --        الملف على منح الجدول الذي أُزيل من schema.sql.
 --   2. حدود الإحداثيات والحجم ترفض القيم الخارجة (23514).
+--   2-ب. عمود الدوران (20271232000200): numeric(5,1) not null افتراضه 0، وحدوده
+--        [-180, 180] ترفض ما خرج عنهما (23514)، ومنحه لصاحب الحساب وحده.
 --   3. منح الأعمدة: قراءة للجميع، وكتابة الإحداثيات والحجم لصاحب الحساب وحده،
 --      ولا منح على rose_badge_enabled لأي دور عميل، ولا منح UPDATE على مستوى
 --      الجدول لـPUBLIC أو anon أو authenticated (20271232000100): منح الجدول
@@ -170,6 +174,83 @@ begin
   end if;
 
   raise notice 'PASS: the coordinates and the scale stay inside the safe bounds';
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 2-ب) عمود الدوران: النوع والافتراضي وحدوده ومنحه
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_type text;
+  v_nullable text;
+  v_default text;
+  v_rotation numeric;
+  v_refused boolean;
+begin
+  select data_type, is_nullable, column_default
+    into v_type, v_nullable, v_default
+  from information_schema.columns
+  where table_schema = 'public'
+    and table_name = 'profiles'
+    and column_name = 'rose_badge_rotation';
+
+  if v_type is null then
+    raise exception 'ASSERT: rose_badge_rotation must exist';
+  end if;
+  if v_type <> 'numeric' or v_nullable <> 'NO' or v_default not like '0%' then
+    raise exception 'ASSERT: rose_badge_rotation must be numeric NOT NULL default 0, got (%, %, %)',
+      v_type, v_nullable, v_default;
+  end if;
+
+  -- الصفوف القائمة: صفر، فلا تُدوَّر وردة كانت بلا دوران.
+  select p.rose_badge_rotation into v_rotation
+  from public.profiles p
+  where p.id = 'a0000000-0000-4000-8000-0000000c0004';
+  if v_rotation is distinct from 0 then
+    raise exception 'ASSERT: existing rows must keep rotation 0, got %', v_rotation;
+  end if;
+
+  -- ما خرج عن [-180, 180] يُرفض بالقيد نفسه.
+  v_refused := false;
+  begin
+    update public.profiles set rose_badge_rotation = 181
+     where id = 'a0000000-0000-4000-8000-0000000c0004';
+  exception when sqlstate '23514' then v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'ASSERT: rose_badge_rotation above 180 must be refused';
+  end if;
+
+  v_refused := false;
+  begin
+    update public.profiles set rose_badge_rotation = -180.1
+     where id = 'a0000000-0000-4000-8000-0000000c0004';
+  exception when sqlstate '23514' then v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'ASSERT: rose_badge_rotation below -180 must be refused';
+  end if;
+
+  -- الحدّان نفسهما مقبولان (قيد مغلق)، ثم يُعاد الصفر.
+  update public.profiles set rose_badge_rotation = 180
+   where id = 'a0000000-0000-4000-8000-0000000c0004';
+  update public.profiles set rose_badge_rotation = -180
+   where id = 'a0000000-0000-4000-8000-0000000c0004';
+  update public.profiles set rose_badge_rotation = 0
+   where id = 'a0000000-0000-4000-8000-0000000c0004';
+
+  -- المنح: قراءة وكتابة عمود الدوران لصاحب الحساب وحده، ولا كتابة لـanon.
+  if not has_column_privilege('authenticated', 'public.profiles', 'rose_badge_rotation', 'SELECT') then
+    raise exception 'ASSERT: the rotation column must be readable to render the badge';
+  end if;
+  if not has_column_privilege('authenticated', 'public.profiles', 'rose_badge_rotation', 'UPDATE') then
+    raise exception 'ASSERT: the account owner must be able to save the rotation';
+  end if;
+  if has_column_privilege('anon', 'public.profiles', 'rose_badge_rotation', 'UPDATE') then
+    raise exception 'ASSERT: anon must not write the rotation column';
+  end if;
+
+  raise notice 'PASS: the rotation column keeps its type, default, bounds and column grants';
 end $$;
 
 -- ---------------------------------------------------------------------

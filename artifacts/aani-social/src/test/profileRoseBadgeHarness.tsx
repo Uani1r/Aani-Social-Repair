@@ -78,7 +78,11 @@ function Harness() {
             gap: 4,
           }}
         >
-          <h1 style={{ fontSize: 20, fontWeight: 900, color: '#fff', margin: 0 }} data-testid="rose-name">
+          <h1
+            style={{ fontSize: 20, fontWeight: 900, color: '#fff', margin: 0 }}
+            data-testid="rose-name"
+            data-rose-anchor="name"
+          >
             Aani
           </h1>
           {showInline ? <ProfileRoseBadgeInline editor={editor} stageRef={stageRef} /> : null}
@@ -93,6 +97,9 @@ function Harness() {
       </p>
       <p data-testid="rose-placement" style={{ fontSize: 12 }}>
         {placement ? `${placement.x.toFixed(2)}:${placement.y.toFixed(2)}:${placement.scale.toFixed(3)}` : 'none'}
+      </p>
+      <p data-testid="rose-saved-rotation" style={{ fontSize: 12 }}>
+        {String(placement?.rotation ?? 0)}
       </p>
       <p data-testid="rose-saves" style={{ fontSize: 12 }}>
         {String(saves)}
