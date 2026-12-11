@@ -14,6 +14,11 @@
  *  9. إعادة الفتح بعد الإغلاق، وإعادة الفتح قبل انتهاء إزالة المحاولة السابقة:
  *     التسلسل يحفظ الترتيب فلا بانر قديم يظهر بعد بانر جديد.
  * 10. ترتيب عمليات الـSDK: لا `show` بعد `remove`، وآخر عملية بعد الإغلاق إزالة.
+ * 11. فشل الإزالة لا يُعلن نجاحاً: «قد يوجد بانر» يبقى حتى نجاح `remove`،
+ *     والإزالة تُعاد في إغلاق لاحق بلا إزالتين متوازيتين.
+ * 12. رمي متزامن من `removeBanner` لا يُفقد الحالة: الإعادة تبقى ممكنة.
+ * 13. لا عرض جديد قبل تنظيف البانر القديم، والإزالة الجارية واحدة يشاركها
+ *     كل نداء — فلا عرض جديد فوق بانر قديم.
  */
 
 import assert from 'node:assert/strict';
@@ -87,7 +92,9 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
  *  - `show` يصبح البانر ظاهراً عند اكتمال العرض الناجح فقط، ويمكن أن يُعلَّق
  *    (بوّابة) أو يفشل أو يرمي.
  *  - `remove` يزيل أي بانر ظاهر الآن، ولا يقدر أن يُلغي `show` معلّقاً — وهذا
- *    بالضبط سبب السباق الذي يغطيه الاختبار.
+ *    بالضبط سبب السباق الذي يغطيه الاختبار. يمكن أن يُعلَّق (بوّابة) أو يرمي
+ *    متزامناً ('throw') أو يرفض وعده ('reject') فيبقى البانر ظاهراً.
+ *  - `options` نفسها مكشوفة: تغييرها بين المحاولات يحاكي زوال سبب الفشل.
  */
 function nativeBanner(options: {
   consent?: boolean;
@@ -95,6 +102,8 @@ function nativeBanner(options: {
   consentGate?: Promise<boolean>;
   showMode?: 'ok' | 'false' | 'throw';
   showGate?: Promise<boolean>;
+  removeMode?: 'ok' | 'throw' | 'reject';
+  removeGate?: Promise<boolean>;
 } = {}) {
   const state = {
     /** هل البانر ظاهر على الشاشة الآن؟ (الحالة النهائية المقصودة) */
@@ -107,6 +116,7 @@ function nativeBanner(options: {
   };
   return {
     state,
+    options,
     api: {
       ensureConsent: () => {
         state.consentCount += 1;
@@ -132,11 +142,26 @@ function nativeBanner(options: {
         if (shown) state.visible = true;
         return shown;
       },
-      remove: async () => {
+      remove: () => {
         state.removeCount += 1;
         state.ops.push('remove:start');
-        state.visible = false;
-        state.ops.push('remove:end');
+        // رمي متزامن (بلا وعد): يجب ألا يُفقد الحالة في المتحكّم.
+        if (options.removeMode === 'throw') {
+          state.ops.push('remove:threw');
+          throw new Error('remove');
+        }
+        const finish = (): void => {
+          // رفض الوعد: البانر قد يبقى ظاهراً، والإزالة تبقى قابلة للإعادة.
+          if (options.removeMode === 'reject') {
+            state.ops.push('remove:failed');
+            throw new Error('remove');
+          }
+          state.visible = false;
+          state.ops.push('remove:end');
+        };
+        return options.removeGate
+          ? options.removeGate.then(finish)
+          : Promise.resolve().then(finish);
       },
     },
   };
@@ -385,4 +410,107 @@ test('بلا وحدة لا يبدأ المتحكّم أي عرض ولا إزال
   assert.equal(state.consentCount, 0);
   assert.equal(state.showCount, 0);
   assert.equal(state.removeCount, 0);
+});
+
+test('الإزالة لا تُعلن نجاحها قبل اكتمال removeBanner', async () => {
+  const gate = deferred<boolean>();
+  const banner = nativeBanner({ removeGate: gate.promise });
+  const controller = createPopularityBannerController(banner.api);
+
+  assert.equal(await controller.present(UNIT), 'shown');
+  const closing = controller.dismiss();
+  await flush();
+  // الإزالة جارية: «قد يوجد بانر» لم يُمسح قبل نجاحها.
+  assert.equal(banner.state.removeCount, 1);
+  assert.equal(
+    banner.state.ops.includes('remove:end'),
+    false,
+    'نجاح الإزالة أُعلن قبل اكتمال removeBanner',
+  );
+
+  // نداء إزالة ثانٍ يشارك الإزالة الجارية: لا إزالتان متوازيتان.
+  const again = controller.dismiss();
+  await flush();
+  assert.equal(banner.state.removeCount, 1, 'إزالتان متوازيتان على البانر نفسه');
+
+  gate.resolve(true);
+  assert.equal(await closing, true);
+  assert.equal(await again, false);
+  // الحالة النهائية وترتيب عمليات الـSDK، لا عدّ الاستدعاءات وحده.
+  assert.deepEqual(banner.state.ops, [
+    'consent',
+    'show:start',
+    'show:end',
+    'remove:start',
+    'remove:end',
+  ]);
+  assert.equal(banner.state.visible, false);
+
+  // بعد النجاح المؤكَّد: عرض جديد بلا إزالة إضافية قبل show.
+  assert.equal(await controller.present(UNIT), 'shown');
+  assert.equal(banner.state.removeCount, 1, 'إزالة بعد تأكيد النجاح');
+  assert.equal(banner.state.visible, true);
+});
+
+test('فشل الإزالة يُبقي الإعادة ممكنة ولا يعلن نجاح تنظيف', async () => {
+  const failures: unknown[] = [];
+  const banner = nativeBanner({ removeMode: 'reject' });
+  const controller = createPopularityBannerController(banner.api, ({ target, error }) => {
+    assert.equal(target, 'AdMob.removeBanner');
+    failures.push(error);
+  });
+
+  assert.equal(await controller.present(UNIT), 'shown');
+  // رفض وعد removeBanner: لا ادّعاء نجاح ولا إهمال صامت.
+  assert.equal(await controller.dismiss(), true);
+  assert.equal(controller.isPresented(), false);
+  assert.equal(banner.state.removeCount, 1);
+  assert.equal(banner.state.visible, true, 'البانر قد يكون ظاهراً بعد فشل الإزالة');
+  assert.equal(failures.length, 1, 'فشل الإزالة لم يُبلَّغ');
+
+  // إغلاق متكرر بعد الفشل: الإزالة تُعاد فعلاً ولا تُفقد الحالة.
+  banner.options.removeMode = 'ok';
+  assert.equal(await controller.dismiss(), false);
+  assert.equal(banner.state.removeCount, 2, 'لم تُعَد الإزالة بعد الفشل');
+  assert.equal(banner.state.visible, false, 'البانر بقي ظاهراً بعد نجاح الإعادة');
+  assert.equal(banner.state.ops[banner.state.ops.length - 1], 'remove:end');
+
+  // الحالة انتهت نظيفة: عرض جديد واحد بلا إزالة إضافية.
+  assert.equal(await controller.present(UNIT), 'shown');
+  assert.equal(banner.state.removeCount, 2);
+  assert.equal(banner.state.showCount, 2);
+  assert.equal(banner.state.visible, true);
+});
+
+test('رمي متزامن من removeBanner لا يُفقد الحالة', async () => {
+  const reported: unknown[] = [];
+  const banner = nativeBanner({ removeMode: 'throw' });
+  const controller = createPopularityBannerController(banner.api, ({ target, error }) => {
+    assert.equal(target, 'AdMob.removeBanner');
+    reported.push(error);
+  });
+
+  assert.equal(await controller.present(UNIT), 'shown');
+  assert.equal(await controller.dismiss(), true);
+  assert.equal(banner.state.ops.includes('remove:threw'), true);
+  assert.equal(reported.length, 1);
+
+  // لا عرض جديد فوق بانر قديم: التنظيف أولاً، وفشله يعني «error» بلا show.
+  assert.equal(await controller.present(UNIT), 'error');
+  assert.equal(banner.state.showCount, 1, 'عرض جديد فوق بانر قديم');
+  assert.equal(banner.state.removeCount, 2, 'لم تُعَد الإزالة قبل العرض');
+  assert.equal(reported.length, 2);
+
+  // بعد زوال سبب الفشل: العرض التالي ينظّف أولاً ثم يعرض بالترتيب.
+  banner.options.removeMode = 'ok';
+  assert.equal(await controller.present(UNIT), 'shown');
+  assert.equal(banner.state.removeCount, 3);
+  assert.equal(banner.state.showCount, 2);
+  const ops = banner.state.ops;
+  assert.equal(
+    ops.lastIndexOf('remove:end') < ops.lastIndexOf('show:start'),
+    true,
+    'عرض بدأ قبل انتهاء تنظيف البانر القديم',
+  );
+  assert.equal(banner.state.visible, true);
 });

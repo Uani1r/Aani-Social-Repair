@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 
 import { ensureAdConsent } from '@/lib/adRewards';
+import { pushGlobalError } from '@/lib/globalErrorStore';
 import {
   POPULARITY_BANNER_UNIT_ENV,
   createPopularityBannerController,
@@ -55,26 +56,33 @@ export function usePopularityBanner(open: boolean): number {
     let active = true;
     const listeners: Array<{ remove: () => Promise<void> | void }> = [];
     if (!controllerRef.current) {
-      controllerRef.current = createPopularityBannerController({
-        ensureConsent: () => ensureAdConsent(),
-        show: async (unit: string) => {
-          const { AdMob, BannerAdPosition, BannerAdSize } = await import(
-            '@capacitor-community/admob'
-          );
-          await AdMob.showBanner({
-            adId: unit,
-            adSize: BannerAdSize.ADAPTIVE_BANNER,
-            position: BannerAdPosition.BOTTOM_CENTER,
-            margin: 0,
-            npa: true,
-          });
-          return true;
+      controllerRef.current = createPopularityBannerController(
+        {
+          ensureConsent: () => ensureAdConsent(),
+          show: async (unit: string) => {
+            const { AdMob, BannerAdPosition, BannerAdSize } = await import(
+              '@capacitor-community/admob'
+            );
+            await AdMob.showBanner({
+              adId: unit,
+              adSize: BannerAdSize.ADAPTIVE_BANNER,
+              position: BannerAdPosition.BOTTOM_CENTER,
+              margin: 0,
+              npa: true,
+            });
+            return true;
+          },
+          remove: async () => {
+            const { AdMob } = await import('@capacitor-community/admob');
+            await AdMob.removeBanner();
+          },
         },
-        remove: async () => {
-          const { AdMob } = await import('@capacitor-community/admob');
-          await AdMob.removeBanner();
+        ({ target, error }) => {
+          // فشل الإزالة تشخيص لا يوقف النافذة: يُسجَّل في سجل الأخطاء الشامل،
+          // والمتحكّم يُبقي الإزالة قابلة للإعادة ولا يُعلن نجاح تنظيف.
+          pushGlobalError({ screen: 'بانر الشعبية', target, error });
         },
-      });
+      );
     }
     const controller = controllerRef.current;
 
@@ -108,8 +116,9 @@ export function usePopularityBanner(open: boolean): number {
     return () => {
       active = false;
       // الإغلاق: يُبطل المحاولة الجارية ويُزيل البانر بعد اكتمال أي `show`
-      // معلّق، فينتهي بـ«لا بانر ظاهر ولا مساحة محجوزة له» — والمساحة تُصفَّر
-      // الآن فلا تبقى فارغة أثناء انتظار الإزالة.
+      // معلّق. المساحة تُصفَّر الآن فلا تبقى فارغة أثناء انتظار الإزالة، وإن
+      // فشلت الإزالة بقي البانر محتملاً داخل المتحكّم فيُعاد تنظيفه في الفتح
+      // التالي (`present` ينظّف قبل أي عرض) — بلا مساحة محجوزة هنا.
       void controller.dismiss();
       for (const listener of listeners) void listener.remove();
       listeners.length = 0;

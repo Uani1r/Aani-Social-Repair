@@ -19,6 +19,11 @@
  * فيمكن أن يكتمل العرض بعد الإزالة ويُبقي البانر ظاهراً بعد إغلاق النافذة.
  * بفضل التسلسل يصير البانر ظاهراً عند اكتمال `show` ثم تُزال فوراً بعده،
  * فالحالة النهائية بعد الإغلاق: لا بانر ظاهر ولا مساحة محجوزة.
+ *
+ * حالات الإزالة منفصلة عمداً: «قد يوجد بانر» و«إزالة جارية» و«إزالة
+ * مؤكَّدة». لا تُمسح حالة «قد يوجد» قبل نجاح `removeBanner` نفسه: فشل الإزالة
+ * يُبقي الإعادة ممكنة ولا يُعلن نجاح تنظيف، والعرض التالي يجرّب التنظيف أولاً
+ * — فلا عرض جديد فوق بانر قديم.
  */
 
 /** متغير البناء العام لوحدة بانر الشعبية (قيمة عامة لا سرّ). */
@@ -90,6 +95,17 @@ export interface PopularityBannerApi {
   remove: () => Promise<void>;
 }
 
+/**
+ * تقرير فشل الإزالة — يمرّره الخطّاف من مسار أخطاء المشروع
+ * (`pushGlobalError`)، فلا استيراد React ولا سجل الأخطاء في هذا الملف النقي.
+ * بلا تقرير يُسجَّل الخطأ في `console.error`: فشل الإزالة لا يُهمَل بصمت.
+ */
+export type PopularityBannerFailureReport = (input: {
+  /** العملية التي فشلت (`AdMob.removeBanner`). */
+  target: string;
+  error: unknown;
+}) => void;
+
 export interface PopularityBannerController {
   /**
    * يعرض البانر مرة واحدة لكل فتح. الاستدعاء المتزامن أو الثاني أثناء العرض
@@ -100,7 +116,8 @@ export interface PopularityBannerController {
   /**
    * يزيل البانر: إغلاق النافذة أو إزالة المكوّن. إغلاق ثانٍ لا ينفّذ إزالة
    * أخرى. ينتهي بعد اكتمال `show` المعلّق وإزالته معاً، فالحالة النهائية:
-   * لا بانر ظاهر ولا مساحة محجوزة.
+   * لا بانر ظاهر ولا مساحة محجوزة. فشل الإزالة لا يلغيها: الإزالة تبقى ممكنة
+   * في إغلاق لاحق أو قبل العرض التالي.
    */
   dismiss: () => Promise<boolean>;
   /** هل البانر معروض الآن؟ (يمنع الطلب المكرر عند إعادة الرسم) */
@@ -110,9 +127,14 @@ export interface PopularityBannerController {
 /**
  * متحكّم واحد لكل تركيب: لا بانر ثانٍ عند إعادة الرسم، ولا بانر معلّق بعد
  * الإغلاق. كل استثناء من المزوّد يُحوَّل إلى نتيجة لا إلى رمي.
+ *
+ * الإزالة: «قد يوجد بانر» (`providerBanner`) لا يُمسح قبل نجاح `api.remove`
+ * وحده، وفشلها يُبقي الإعادة ممكنة (`removalConfirmed` تبقى false) بلا ادّعاء
+ * نجاح تنظيف.
  */
 export function createPopularityBannerController(
   api: PopularityBannerApi,
+  report?: PopularityBannerFailureReport,
 ): PopularityBannerController {
   /** المحاولة الجارية أو البانر المعروض أو لا شيء. */
   let state: 'idle' | 'presenting' | 'presented' = 'idle';
@@ -120,9 +142,14 @@ export function createPopularityBannerController(
   let generation = 0;
   /**
    * هل قد يكون لدى المزوّد بانر الآن؟ يُعلَّم قبل `show` (قد ينشئه ثم يفشل أو
-   * يتأخر)، ويُمسح عند جدولة الإزالة — فلا إزالة بلا بانر محتمل.
+   * يتأخر) ويُمسح **بعد** نجاح `remove` وحده — فلا إزالة بلا بانر محتمل، ولا
+   * إزالة معلنة قبل نجاحها.
    */
   let providerBanner = false;
+  /** آخر إزالة اكتملت بنجاح: لا يُعلَن نجاح تنظيف قبل اكتمال `remove`. */
+  let removalConfirmed = true;
+  /** الإزالة الجارية: كل نداء يشاركها، فلا إزالتان متوازيتان. */
+  let removalInFlight: Promise<boolean> | null = null;
   /**
    * تسلسل عمليات الـSDK: `removeBanner` لا يسبق `showBanner` المعلّق أبداً.
    * هذا هو الإصلاح الجوهري: الإزالة تُنفَّذ بعد اكتمال العرض المتأخر، فلا
@@ -137,20 +164,53 @@ export function createPopularityBannerController(
     return result;
   }
 
+  /** فشل الإزالة يُبلَّغ في مسار أخطاء المشروع — لا يُهمَل بصمت. */
+  function reportRemovalFailure(error: unknown): void {
+    try {
+      if (report) {
+        report({ target: 'AdMob.removeBanner', error });
+        return;
+      }
+      console.error(
+        'بانر الشعبية: تعذّرت إزالة البانر — ستُعاد المحاولة في الإغلاق أو الفتح التالي.',
+        error,
+      );
+    } catch {
+      // التقرير نفسه لا يُفشل الإزالة ولا التطبيق.
+    }
+  }
+
   /**
    * إزالة واحدة لبانر قد يكون موجوداً — في التسلسل بعد أي `show` جارٍ.
-   * بلا بانر محتمل لا استدعاء إطلاقاً (لا إزالة عبثية).
+   * - بلا بانر محتمل: لا استدعاء إطلاقاً (لا إزالة عبثية) وتُعدّ ناجحة.
+   * - إزالة جارية: النداء يشاركها بلا بدء ثانية (لا إزالتان متوازيتان).
+   * - الفشل: «قد يوجد بانر» يبقى صحيحاً و«إزالة مؤكَّدة» تبقى false، فيُعاد
+   *   في نداء لاحق (إغلاق تالٍ أو قبل العرض التالي) — بلا حلقة إعادة تلقائية.
    */
-  async function removeProviderBanner(): Promise<void> {
-    if (!providerBanner) return;
-    providerBanner = false;
-    await enqueue(async () => {
+  function removeProviderBanner(): Promise<boolean> {
+    if (removalInFlight) return removalInFlight;
+    if (!providerBanner) return Promise.resolve(true);
+
+    const removal = (async (): Promise<boolean> => {
       try {
-        await api.remove();
-      } catch {
-        // فشل الإزالة لا يُبقي الحالة «معروضاً»: البانر لن يُعاد طلبه بعد الإغلاق.
+        await enqueue(() => api.remove());
+      } catch (error) {
+        // البانر قد يكون ما زال ظاهراً: لا مسح للحالة ولا ادّعاء نجاح.
+        removalConfirmed = false;
+        reportRemovalFailure(error);
+        return false;
       }
-    });
+      providerBanner = false;
+      removalConfirmed = true;
+      return true;
+    })();
+    removalInFlight = removal;
+    // بعد الانتهاء تُحرَّر خانة «إزالة جارية» فلا تُشارَك إزالة انتهت.
+    const done = (): void => {
+      if (removalInFlight === removal) removalInFlight = null;
+    };
+    void removal.then(done, done);
+    return removal;
   }
 
   return {
@@ -160,6 +220,18 @@ export function createPopularityBannerController(
       if (!readPopularityBannerUnit(unit)) return 'no_provider';
       const attempt = generation;
       state = 'presenting';
+
+      // بانر سابق لم تُؤكَّد إزالته (فشلت إزالتها أو الإغلاق لم يكتمل):
+      // يُنظَّف أولاً — لا عرض جديد فوق بانر قديم، والإزالة الجارية تُشارَك.
+      if (!removalConfirmed) {
+        const cleaned = await removeProviderBanner();
+        if (attempt !== generation) return 'dismissed';
+        if (!cleaned) {
+          // لا ادّعاء نجاح تنظيف: الحالة تعود idle والإزالة تبقى قابلة للإعادة.
+          state = 'idle';
+          return 'error';
+        }
+      }
 
       let consented = false;
       try {
@@ -176,6 +248,7 @@ export function createPopularityBannerController(
 
       // المزوّد قد ينشئ البانر ثم يفشل أو يتأخر: العلامة قبل show.
       providerBanner = true;
+      removalConfirmed = false;
       let shown = false;
       try {
         shown = await enqueue(() => api.show(unit));
@@ -198,13 +271,14 @@ export function createPopularityBannerController(
     async dismiss(): Promise<boolean> {
       const wasPresented = state === 'presented';
       const attemptRunning = state === 'presenting';
-      // لا بانر ولا محاولة: إغلاق زائد لا ينفّذ إزالة عبثية.
+      // لا بانر ولا محاولة ولا بانر محتمل: إغلاق زائد لا ينفّذ إزالة عبثية.
       if (!wasPresented && !attemptRunning && !providerBanner) return false;
       state = 'idle';
       // يُبطل المحاولة الجارية: لا show بعد إغلاق نافذة الشعبية.
       generation += 1;
-      // الإزالة تُنفَّذ بعد أي show معلّق، فينتهي الإغلاق وحده بحالة نهائية
-      // مضمونة: لا بانر ظاهر ولا مساحة محجوزة له.
+      // الإزالة تُنفَّذ بعد أي show معلّق، فينتهي الإغلاق وحده بحالة نهائية:
+      // لا بانر ظاهر ولا مساحة محجوزة له. إن فشلت الإزالة بقيت الحالة
+      // «قد يوجد بانر» فهي قابلة للإعادة، ولا يُعلن هنا نجاح تنظيف.
       await removeProviderBanner();
       return wasPresented;
     },
