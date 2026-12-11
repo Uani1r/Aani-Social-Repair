@@ -22,8 +22,8 @@ import { DEFAULT_API_BASE_URL } from './apiBase';
 
 /** جذر تطبيق الواجهة: artifacts/aani-social */
 const APP_ROOT = new URL('../..', import.meta.url);
-/** جذر خدمة الـAPI: artifacts/api-server/src */
-const API_SERVER_ROOT = new URL('../../../api-server/src/', APP_ROOT);
+/** جذر خدمة الـAPI: artifacts/api-server/src (شقيقة aani-social داخل artifacts) */
+const API_SERVER_ROOT = new URL('../api-server/src/', APP_ROOT);
 
 const readApp = (path: string): string =>
   readFileSync(fileURLToPath(new URL(path, APP_ROOT)), 'utf8');
