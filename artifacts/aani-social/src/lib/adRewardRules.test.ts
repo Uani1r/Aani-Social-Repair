@@ -4,7 +4,9 @@ import test from 'node:test';
 import {
   AD_REWARD_AMOUNT,
   AD_REWARD_MESSAGES,
+  adConsentDecision,
   canRequestAdsAfterConsent,
+  consentDecision,
   createSharedConsentGate,
   describeAdRewardOutcome,
   interpretAdRewardClaim,
@@ -307,4 +309,66 @@ test('canRequestAds=false بلا نموذج: فشل مؤقت لا تحفظه ب�
   // والمنح محفوظ بعد ذلك: لا قراءة ثالثة.
   assert.equal(await gate.ensure(), true);
   assert.equal(reads, 2);
+});
+
+
+test('قرار موافقة Android: NOT_REQUIRED/OBTAINED تسمح، وREQUIRED لا تسمح قبل النموذج', () => {
+  // منطقة لا تتطلب نموذج موافقة: غياب النموذج ليس رفضاً، وcanRequestAds وحدها
+  // لا تمنع الطلب.
+  assert.equal(adConsentDecision({ status: 'NOT_REQUIRED', canRequestAds: false }, false), 'granted');
+  assert.equal(adConsentDecision({ status: 'OBTAINED', canRequestAds: false }, false), 'granted');
+  assert.equal(adConsentDecision({ canRequestAds: true }, false), 'granted');
+
+  // نموذج مطلوب: لا منح قبل عرضه، والرفض لا يُعلَن قبل عرضه.
+  assert.equal(
+    adConsentDecision({ status: 'REQUIRED', isConsentFormAvailable: true, canRequestAds: false }, false),
+    'required',
+  );
+  assert.equal(
+    adConsentDecision({ status: 'REQUIRED', isConsentFormAvailable: true, canRequestAds: false }, true),
+    'denied',
+  );
+  // نموذج مطلوب وغير متاح، أو حالة غير معروفة: فشل مؤقت يُعاد.
+  assert.equal(
+    adConsentDecision({ status: 'REQUIRED', isConsentFormAvailable: false, canRequestAds: false }, false),
+    'failed',
+  );
+  assert.equal(adConsentDecision({ status: 'UNKNOWN', canRequestAds: false }, false), 'failed');
+  assert.equal(adConsentDecision(null, false), 'failed');
+});
+
+test('iOS والويب: canRequestAds وحدها، وحالة UMP لا تغيّر قرارهما', () => {
+  assert.equal(consentDecision('ios', { status: 'NOT_REQUIRED', canRequestAds: false }, false), 'failed');
+  assert.equal(consentDecision('web', { status: 'NOT_REQUIRED', canRequestAds: false }, false), 'failed');
+  assert.equal(consentDecision('ios', { canRequestAds: true }, false), 'granted');
+  assert.equal(consentDecision('ios', { canRequestAds: false }, true), 'denied');
+});
+
+test('بوّابة Android: NOT_REQUIRED تُحفظ منحاً فلا تُقرأ UMP قبل كل إعلان', async () => {
+  let reads = 0;
+  const gate = createSharedConsentGate(async (): Promise<ConsentRead> => {
+    reads += 1;
+    const result = await runAdConsentFlow({
+      platform: 'android',
+      async initialize() {},
+      async requestConsentInfo() {
+        return { status: 'NOT_REQUIRED', canRequestAds: false, isConsentFormAvailable: false };
+      },
+      async showConsentForm() {
+        throw new Error('نموذج غير متاح في هذه المنطقة');
+      },
+      async getConsentInfo() {
+        return { status: 'NOT_REQUIRED', canRequestAds: false, isConsentFormAvailable: false };
+      },
+      async trackingStatus() {
+        return 'notDetermined';
+      },
+      async requestTracking() {},
+    });
+    return result.outcome;
+  });
+
+  assert.equal(await gate.ensure(), true);
+  assert.equal(await gate.ensure(), true);
+  assert.equal(reads, 1, 'أُعيدت قراءة UMP بعد منح لا يتغيّر');
 });

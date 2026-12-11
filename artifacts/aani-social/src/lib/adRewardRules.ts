@@ -106,6 +106,8 @@ export type AdConsentSnapshot = {
   canRequestAds?: boolean;
   isConsentFormAvailable?: boolean;
   privacyOptionsRequirementStatus?: string;
+  /** `ConsentStatus` كما تعيده UMP: UNKNOWN أو REQUIRED أو NOT_REQUIRED أو OBTAINED. */
+  status?: string;
 };
 
 /** هل يُعرض نموذج الموافقة؟ فقط عندما تعلن UMP توفّره. */
@@ -121,6 +123,68 @@ export function canRequestAdsAfterConsent(
   info: AdConsentSnapshot | null | undefined,
 ): boolean {
   return info?.canRequestAds === true;
+}
+
+/** حالة الموافقة كما تعيدها UMP (ConsentStatus)، أو `unknown` بلا قراءة صالحة. */
+export type AdConsentStatus = 'unknown' | 'required' | 'not_required' | 'obtained';
+
+export function readAdConsentStatus(
+  info: AdConsentSnapshot | null | undefined,
+): AdConsentStatus {
+  const raw = typeof info?.status === 'string' ? info.status.trim().toUpperCase() : '';
+  if (raw === 'OBTAINED') return 'obtained';
+  if (raw === 'NOT_REQUIRED') return 'not_required';
+  if (raw === 'REQUIRED') return 'required';
+  return 'unknown';
+}
+
+/**
+ * قرار الموافقة قبل أي طلب إعلان: `granted` يسمح بالطلب، و`required` يمنعه
+ * حتى يكتمل مسار الموافقة، و`denied` رفض صريح بعد نموذج عُرض، و`failed` فشل
+ * مؤقت يُعاد ولا يُحفظ رفضاً.
+ */
+export type AdConsentDecision = 'granted' | 'required' | 'denied' | 'failed';
+
+/**
+ * قرار الموافقة على Android: حالة UMP هي الحاكم لا `canRequestAds` وحدها.
+ *
+ * - `OBTAINED` أو `NOT_REQUIRED` أو `canRequestAds === true` → `granted`:
+ *   المستخدم غير مطالب بنموذج في منطقته، فغياب النموذج ليس رفضاً ولا يمنع
+ *   الإعلان (كان `canRequestAds` وحدها تُمنع في منطقة لا تتطلب موافقة).
+ * - `REQUIRED` بعد نموذج عُرض → `denied` (رفض صريح يُحفظ).
+ * - `REQUIRED` بلا نموذج عُرض: `required` إن كان النموذج متاحاً (يُعرض أولاً)،
+ *   و`failed` إن لم يكن متاحاً (فشل مؤقت يُعاد).
+ * - `UNKNOWN` أو بلا حالة → `failed`.
+ */
+export function adConsentDecision(
+  info: AdConsentSnapshot | null | undefined,
+  consentFormShown: boolean,
+): AdConsentDecision {
+  if (canRequestAdsAfterConsent(info)) return 'granted';
+  const status = readAdConsentStatus(info);
+  if (status === 'obtained' || status === 'not_required') return 'granted';
+  if (status === 'required') {
+    if (consentFormShown) return 'denied';
+    return info?.isConsentFormAvailable === true ? 'required' : 'failed';
+  }
+  return 'failed';
+}
+
+/**
+ * قرار الموافقة بحسب المنصة.
+ *
+ * - Android: `adConsentDecision` (حالة UMP تحكم، وNOT_REQUIRED تسمح).
+ * - iOS والويب: سلوكهما السابق تماماً — `canRequestAds === true` وحدها، والرفض
+ *   لا يُعلَن إلا بعد نموذج عُرض، وما عداه فشل مؤقت.
+ */
+export function consentDecision(
+  platform: string,
+  info: AdConsentSnapshot | null | undefined,
+  consentFormShown: boolean,
+): AdConsentDecision {
+  if (platform === 'android') return adConsentDecision(info, consentFormShown);
+  if (canRequestAdsAfterConsent(info)) return 'granted';
+  return consentFormShown ? 'denied' : 'failed';
 }
 
 /** هل يجب إظهار مدخل خيارات الخصوصية؟ (UMP: required) */
@@ -242,8 +306,12 @@ export async function runAdConsentFlow(
   }
 
   // 2) النموذج عند توفره، ثم 3) إعادة القراءة بعده — كلها قبل التهيئة.
+  // على Android لا يُعرض النموذج إذا كانت UMP تسمح بلا موافقة (`NOT_REQUIRED`)،
+  // فلا نموذج بلا سبب ولا رفض من غيابه. iOS والويب كما كانا.
   let consentFormShown = false;
-  if (shouldShowConsentForm(info)) {
+  const formNeeded = shouldShowConsentForm(info)
+    && consentDecision(steps.platform, info, false) !== 'granted';
+  if (formNeeded) {
     try {
       await steps.showConsentForm();
       consentFormShown = true;
@@ -257,16 +325,17 @@ export async function runAdConsentFlow(
     }
   }
 
-  // 4) لا تهيئة ولا إعلان بلا `canRequestAds === true`.
-  // رفض محفوظ لا يكون إلا مثبتاً: نموذج موافقة عُرض فعلاً ثم بقي `canRequestAds`
-  // false. وبلا نموذج (لا نموذج متاح) لا دليل على رفض: فشل مؤقت يُعاد ولا يُحفظ،
-  // فلا يبقى المستخدم محروماً من إعلان بلا رفض أعلنه UMP.
-  if (!canRequestAdsAfterConsent(info)) {
+  // 4) قرار الموافقة: على Android حالة UMP هي الحاكم، فـ`NOT_REQUIRED` تسمح
+  // بطلب الإعلان بلا نموذج، و`REQUIRED` لا تسمح قبل اكتمال مسار الموافقة.
+  // وعلى iOS والويب `canRequestAds` وحدها كما كانت. والرفض لا يُحفظ إلا بعد
+  // نموذج عُرض، وما سواه فشل مؤقت يُعاد ولا يُحفظ.
+  const decision = consentDecision(steps.platform, info, consentFormShown);
+  if (decision !== 'granted') {
     return {
       canRequestAds: false,
       consentFormShown,
       trackingRequested: false,
-      outcome: consentFormShown ? 'denied' : 'failed',
+      outcome: decision === 'denied' ? 'denied' : 'failed',
     };
   }
 
