@@ -343,7 +343,13 @@ export function ProfileRoseBadgeLayer({ editor, stageRef }: EditorProps) {
       // وضع التعديل: تُلتقط الإيماءة على الوردة وحدها.
       event.preventDefault();
       event.stopPropagation();
-      event.currentTarget.setPointerCapture?.(event.pointerId);
+      // قد يرفض المتصفح التقاط مؤشر غير فعّال (حدث مُرسل برمجياً أو مؤشر
+      // انتهى للتوّ): يُتجاهل الرفض، فالسحب يعمل بحركة المؤشر نفسها.
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      } catch {
+        /* بلا التقاط: تبقى أحداث المؤشر على العنصر نفسه */
+      }
       pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
 
       const points = [...pointersRef.current.values()];

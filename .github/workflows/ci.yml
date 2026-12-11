@@ -1636,6 +1636,13 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/suspension-appeal.spec.ts
 
+      # وسام الوردة: إيماءة إصبعين ثم رفع إصبع (أو pointercancel) ثم سحب الإصبع
+      # المتبقي — بأحداث مؤشر حقيقية على المكوّن نفسه، فيُثبت أن الموضع والحجم
+      # لا يقفزان عند الانتقال من التكبير إلى السحب.
+      - name: Run the profile rose badge gesture browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/profile-rose-badge.spec.ts
+
 
   # Applies the account phone alias migration to a throwaway PostgreSQL with a
   # reduced auth schema (auth.users without columns, Supabase roles) and
