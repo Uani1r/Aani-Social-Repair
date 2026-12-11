@@ -9,15 +9,21 @@
 --   -> 20271201000000_aani_admin_panel_rbac.sql
 --   -> 20271201000001_aani_admin_panel_actions.sql      (سجل التدقيق)
 --   -> 20280102000000_aani_admin_permission_management.sql
+--   -> منح UPDATE على مستوى الجدول لـPUBLIC وanon وauthenticated (كما في
+--      الإنتاج، schema.sql: grant insert, update on public.profiles)
 --   -> 20271232000000_aani_profile_rose_badge.sql
 --   -> إعادة تطبيق الترحيل نفسه (idempotency)
+--   -> 20271232000100_aani_profile_rose_badge_table_update_revoke.sql
+--   -> إعادة تطبيق الترحيل التصحيحي (idempotency)
 --   -> هذا الملف
 --
 -- يثبت:
 --   1. الأعمدة الأربعة وافتراضياتها (غير مملوك، بلا إحداثيات، حجم 1).
 --   2. حدود الإحداثيات والحجم ترفض القيم الخارجة (23514).
 --   3. منح الأعمدة: قراءة للجميع، وكتابة الإحداثيات والحجم لصاحب الحساب وحده،
---      ولا منح على rose_badge_enabled لأي دور عميل.
+--      ولا منح على rose_badge_enabled لأي دور عميل، ولا منح UPDATE على مستوى
+--      الجدول لـPUBLIC أو anon أو authenticated (20271232000100): منح الجدول
+--      يمنح كل الأعمدة، فلا يكفي سحب منح العمود وحده.
 --   4. الحارس يرفض تغيير الحالة من جلسة عميل (42501) حتى لو مُنح العمود.
 --   5. صاحب الحساب يحدّث إحداثياته وحده، ولا يمسّ صفّ حساب آخر.
 --   6. المنح والسحب من إجراء إداري واحد: الصلاحية، والحسابات المحمية، والتدقيق.
@@ -176,9 +182,33 @@ begin
      or has_column_privilege('anon', 'public.profiles', 'rose_badge_enabled', 'UPDATE') then
     raise exception 'ASSERT: anon must not write any rose badge column';
   end if;
-  if has_table_privilege('anon', 'public.profiles', 'UPDATE')
-     or has_table_privilege('authenticated', 'public.profiles', 'UPDATE') then
-    raise exception 'ASSERT: no table-level UPDATE privilege may be granted on profiles';
+  -- منح الجدول يقوم مقام منح كل الأعمدة، فسحب منح العمود وحده لا يكفي.
+  -- يُفحص ACL الجدول نفسه: PUBLIC (grantee = 0) وanon وauthenticated.
+  -- (هنا يمرّ الفحص لأن الترحيل التصحيحي 20271232000100 سحب المنح بعد أن
+  -- منحته CI قبل ترحيل الوسام، لا لخلوّ قاعدة الاختبار منه ابتداءً.)
+  if exists (
+    select 1
+    from pg_class c
+    cross join lateral aclexplode(coalesce(c.relacl, '{}'::aclitem[])) a
+    left join pg_roles r on r.oid = a.grantee
+    where c.oid = 'public.profiles'::regclass
+      and a.privilege_type = 'UPDATE'
+      and coalesce(r.rolname, 'PUBLIC') in ('PUBLIC', 'anon', 'authenticated')
+  ) then
+    raise exception 'ASSERT: no table-level UPDATE privilege may be granted on profiles to PUBLIC, anon or authenticated';
+  end if;
+
+  -- ولا منح على أعمدة الوسام لـPUBLIC (منح الجدول يُسحب أعلاه، والعمود بلا منح).
+  if exists (
+    select 1
+    from pg_attribute
+    cross join lateral aclexplode(coalesce(pg_attribute.attacl, '{}'::aclitem[])) a
+    where pg_attribute.attrelid = 'public.profiles'::regclass
+      and pg_attribute.attname in ('rose_badge_enabled', 'rose_badge_x', 'rose_badge_y', 'rose_badge_scale')
+      and a.privilege_type = 'UPDATE'
+      and a.grantee = 0
+  ) then
+    raise exception 'ASSERT: PUBLIC must not write any rose badge column';
   end if;
 
   if not has_column_privilege('authenticated', 'public.profiles', 'rose_badge_enabled', 'SELECT') then

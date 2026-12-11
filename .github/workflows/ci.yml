@@ -838,11 +838,16 @@ jobs:
 
   # وسام الوردة (20271232000000) على PostgreSQL مؤقت: بيئة إدارة الصلاحيات
   # (auth + profiles + RBAC)، ثم ترحيل RBAC وترحيل الإجراءات وسجل التدقيق،
-  # ثم ترحيل الصلاحيات الفعلية (20280102000000)، ثم ترحيل الوسام مرتين
-  # (idempotency)، ثم الاختبار: الأعمدة والافتراضيات والحدود، ومنح الأعمدة
-  # (الإحداثيات والحجم لصاحب الحساب وحده)، وحارس الحالة من جلسة عميل (42501)،
-  # وحدود صف صاحب الحساب (لا حساب آخر)، والمنح والسحب الإداري بالصلاحية
-  # والتدقيق، ورفض الحسابات المحمية والحساب العادي، وبقاء الموضع محفوظاً.
+  # ثم ترحيل الصلاحيات الفعلية (20280102000000)، ثم **منح UPDATE على مستوى
+  # الجدول** كما في الإنتاج (schema.sql: grant insert, update on
+  # public.profiles to authenticated) لأن المنح تُجمع ولا تُطرح، ثم ترحيل
+  # الوسام مرتين (idempotency)، ثم الترحيل التصحيحي
+  # 20271232000100 (سحب منح الجدول من PUBLIC وanon وauthenticated) مرتين،
+  # ثم الاختبار: الأعمدة والافتراضيات والحدود، ومنح الأعمدة (الإحداثيات والحجم
+  # لصاحب الحساب وحده)، وغياب منح الجدول ومنح الحالة من أي دور عميل، وحارس
+  # الحالة من جلسة عميل (42501)، وحدود صف صاحب الحساب (لا حساب آخر)، والمنح
+  # والسحب الإداري بالصلاحية والتدقيق، ورفض الحسابات المحمية والحساب العادي،
+  # وبقاء الموضع محفوظاً.
   #
   # لماذا يُضاف إلى CI (سبب تقني): لا توجد طرفية ولا قاعدة محلية هنا، ولا
   # يجوز تطبيق أي ترحيل على الإنتاج، فالتشغيل على PostgreSQL داخل CI هو
@@ -897,11 +902,52 @@ jobs:
       - name: Apply the admin permission management migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280102000000_aani_admin_permission_management.sql
 
+      # الإنتاج يمنح UPDATE على مستوى الجدول (schema.sql: grant insert, update on
+      # public.profiles to authenticated). المنح تُجمع ولا تُطرح: منح الجدول يمنح
+      # rose_badge_enabled أيضاً مهما سُحب عموده. يُحاكى هذا المنح قبل الترحيل
+      # حتى يثبت التصحيحي 20271232000100 أنه يسحبه فعلاً، لا أن يمرّ الفحص
+      # بسبب خلوّ قاعدة الاختبار منه.
+      - name: Seed the table-level UPDATE grant that production has
+        run: >-
+          psql -v ON_ERROR_STOP=1 -c "grant update on table public.profiles
+          to public, anon, authenticated;"
+
+      # تحقق من أن المنح المحاكى وقع فعلاً: بدونه يصير فحص منح الجدول في
+      # الاختبار فحصاً فارغاً يمرّ دائماً.
+      - name: Assert the seeded table-level grant landed
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          begin
+            if not has_table_privilege('anon', 'public.profiles', 'UPDATE')
+               or not has_table_privilege('authenticated', 'public.profiles', 'UPDATE')
+               or not exists (
+                 select 1
+                 from pg_class c
+                 cross join lateral aclexplode(coalesce(c.relacl, '{}'::aclitem[])) a
+                 where c.oid = 'public.profiles'::regclass
+                   and a.privilege_type = 'UPDATE'
+                   and a.grantee = 0
+               ) then
+              raise exception 'the seeded table-level UPDATE did not land';
+            end if;
+          end
+          $$;
+          SQL
+
       - name: Apply the profile rose badge migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271232000000_aani_profile_rose_badge.sql
 
       - name: Re-apply the profile rose badge migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271232000000_aani_profile_rose_badge.sql
+
+      # الترحيل التصحيحي: سحب منح الجدول بعد ترحيل الوسام، ثم إعادة تطبيقه
+      # (idempotency) قبل الاختبار.
+      - name: Apply the corrective table-level UPDATE revoke migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271232000100_aani_profile_rose_badge_table_update_revoke.sql
+
+      - name: Re-apply the corrective table-level UPDATE revoke migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271232000100_aani_profile_rose_badge_table_update_revoke.sql
 
       - name: Assert the columns, the grants, the guard and the admin grant/revoke
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_rose_badge.test.sql
