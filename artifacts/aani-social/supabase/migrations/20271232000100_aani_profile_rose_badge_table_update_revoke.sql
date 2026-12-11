@@ -7,11 +7,12 @@
 --
 -- الفجوة التي يسدّها:
 --   في PostgreSQL المنح تُجمع ولا تُطرح: منح UPDATE على **الجدول** يمنح كل
---   أعمدته، وسحب منح عمود بعده لا يزيل منح الجدول. فإذا بقي
---   `grant update on public.profiles ...` (كما في schema.sql:
---   grant insert, update on public.profiles to authenticated) بقي
+--   أعمدته، وسحب منح عمود بعده لا يزيل منح الجدول. وقد كان schema.sql يمنحه
+--   (`grant insert, update on public.profiles to authenticated`)، فبقي
 --   rose_badge_enabled وis_verified قابلين للكتابة من العميل رغم سحب عمودهما،
 --   وكان الحارس وحده هو ما يردّ الطلب — أي طبقة واحدة لا اثنتان.
+--   صُحّح السطر في schema.sql وفي fresh_schema_cloudflare_r2.sql إلى
+--   `grant insert` وحده، وهذا الترحيل يغلق أثره في قاعدة قائمة.
 --   الترحيل 20271232000000 سحب منح الجدول من anon وحده، فلم يكن يضمن غياب
 --   منح الجدول من PUBLIC ولا من authenticated إن كانا موجودين قبله.
 --

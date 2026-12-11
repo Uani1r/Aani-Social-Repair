@@ -9,10 +9,11 @@
 --   -> 20271201000000_aani_admin_panel_rbac.sql
 --   -> 20271201000001_aani_admin_panel_actions.sql      (سجل التدقيق)
 --   -> 20280102000000_aani_admin_permission_management.sql
---   -> حالة ما بعد 20271201000005 (منح UPDATE على أعمدة الملف الشخصي
---      لـauthenticated وحدها، بلا is_verified)، ثم منح UPDATE على مستوى
---      الجدول لـPUBLIC وanon وauthenticated كما في schema.sql
---      (grant insert, update on public.profiles)
+--   -> مسار القاعدة الجديدة: أعمدة الملف (display_name, bio) تُضاف، ثم
+--      20271201000005 يُطبَّق فعلياً (منح UPDATE على أعمدة الملف لـauthenticated
+--      وحدها، بلا is_verified) ويُتحقق منه قبل أي منح جدول
+--   -> سيناريو الانحدار: منح UPDATE على مستوى الجدول لـPUBLIC وanon
+--      وauthenticated (ما كان schema.sql يمنحه، وصار grant insert وحده)
 --   -> 20271232000000_aani_profile_rose_badge.sql
 --   -> إعادة تطبيق الترحيل نفسه (idempotency)
 --   -> 20271232000100_aani_profile_rose_badge_table_update_revoke.sql
@@ -21,6 +22,9 @@
 --
 -- يثبت:
 --   1. الأعمدة الأربعة وافتراضياتها (غير مملوك، بلا إحداثيات، حجم 1).
+--   1-ب. مسار القاعدة الجديدة: 20271201000005 وحده يمنح authenticated UPDATE
+--        على أعمدة الملف، بلا is_verified وبلا أي منح لـanon، فلا يعتمد تعديل
+--        الملف على منح الجدول الذي أُزيل من schema.sql.
 --   2. حدود الإحداثيات والحجم ترفض القيم الخارجة (23514).
 --   3. منح الأعمدة: قراءة للجميع، وكتابة الإحداثيات والحجم لصاحب الحساب وحده،
 --      ولا منح على rose_badge_enabled لأي دور عميل، ولا منح UPDATE على مستوى
@@ -284,10 +288,12 @@ begin
     raise exception 'ASSERT: the owner must update his own placement, rows=%', v_rows;
   end if;
 
-  -- (أ-2) تعديل الملف الشخصي العادي بمنح 20271201000005 (الاسم والمدينة):
-  --       بقي مسموحاً بعد الترحيل التصحيحي — منح الأعمدة لم تُمسّ.
+  -- (أ-2) تعديل الملف الشخصي العادي بمنح 20271201000005 (الاسم الظاهر
+  --       والسيرة والمدينة): بقي مسموحاً بعد الترحيل التصحيحي — منح الأعمدة
+  --       لم تُمسّ، ولا يعتمد على منح الجدول.
   update public.profiles
-     set full_name = 'مستخدم عادي', city = 'البصرة'
+     set full_name = 'مستخدم عادي', display_name = 'أهلاً',
+         bio = 'سيرة قصيرة', city = 'البصرة'
    where id = 'a0000000-0000-4000-8000-0000000c0004';
   get diagnostics v_rows = row_count;
   if v_rows <> 1 then
@@ -344,6 +350,14 @@ begin
            or p.rose_badge_y is distinct from 60 or p.rose_badge_scale is distinct from 1.5)
   ) then
     raise exception 'ASSERT: the refused flag change must not alter the row';
+  end if;
+  -- الحقول المسموحة احتفظت بما كتبه صاحب الحساب (لا تُلغى ولا تُعاد ضبطاً).
+  if not exists (
+    select 1 from public.profiles p
+    where p.id = 'a0000000-0000-4000-8000-0000000c0004'
+      and p.display_name = 'أهلاً' and p.bio = 'سيرة قصيرة'
+  ) then
+    raise exception 'ASSERT: the allowed profile fields must keep the owner values';
   end if;
   if exists (
     select 1 from public.profiles p
