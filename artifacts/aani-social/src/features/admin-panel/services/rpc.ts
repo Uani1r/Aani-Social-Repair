@@ -278,6 +278,85 @@ export function unverifyUser(params: {
   }, parseActionResult);
 }
 
+// ——— وسام الوردة (الترحيل 20271232000000) ———
+
+export const ADMIN_GRANT_ROSE_BADGE_RPC = 'aani_admin_grant_rose_badge';
+export const ADMIN_REVOKE_ROSE_BADGE_RPC = 'aani_admin_revoke_rose_badge';
+export const ADMIN_ROSE_BADGE_STATE_RPC = 'aani_admin_rose_badge_state';
+
+/** حالة الوسام الفعلية كما يقرأها الخادم (تحدّد الزر: منح أو سحب). */
+export interface AdminRoseBadgeState {
+  enabled: boolean;
+  /** مركز الوردة نسبةً من مساحة رأس الملف (null = الافتراضي بجانب الاسم). */
+  x: number | null;
+  y: number | null;
+  scale: number | null;
+}
+
+/** نتيجة المنح أو السحب: الحالة الفعلية بعد التنفيذ، وهل تغيّرت فعلاً. */
+export interface AdminRoseBadgeResult {
+  enabled: boolean;
+  changed: boolean;
+}
+
+function readRoseNumber(value: unknown): number | null {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** يقرأ رد حالة الوسام؛ أي صف غير صالح → null (fail-closed). */
+export function parseAdminRoseBadgeState(data: unknown): AdminRoseBadgeState | null {
+  if (!isRecord(data) || data.ok !== true) return null;
+  return {
+    enabled: data.enabled === true,
+    x: readRoseNumber(data.x),
+    y: readRoseNumber(data.y),
+    scale: readRoseNumber(data.scale),
+  };
+}
+
+/** منح/سحب: النتيجة المقروءة من الخادم فقط، لا قيمة يفترضها العميل. */
+export function parseAdminRoseBadgeResult(data: unknown): AdminRoseBadgeResult | null {
+  if (!isRecord(data) || data.ok !== true) return null;
+  return {
+    enabled: data.rose_badge_enabled === true,
+    changed: data.changed === true,
+  };
+}
+
+/**
+ * قراءة حالة الوسام لحساب — الصلاحية admin.users.manage خادمياً.
+ * تُقرأ من العمود وحده، ولا تُشتق من واجهة محلية.
+ */
+export function adminRoseBadgeState(userId: string): Promise<AdminRpcResult<AdminRoseBadgeState>> {
+  return callRpc(ADMIN_ROSE_BADGE_STATE_RPC, { p_user_id: userId }, parseAdminRoseBadgeState);
+}
+
+/**
+ * منح وسام الوردة — إجراء خادمي وحده يغيّر `rose_badge_enabled`.
+ *
+ * لا يرسل العميل الحالة ولا هوية المسؤول: الخادم يستمد الهوية من auth.uid()
+ * ويتحقق من الصلاحية ومن الحسابات المحمية، ويسجّل التدقيق، ويعيد الحالة الفعلية.
+ */
+export function grantRoseBadge(params: {
+  userId: string;
+}): Promise<AdminRpcResult<AdminRoseBadgeResult>> {
+  return callRpc(ADMIN_GRANT_ROSE_BADGE_RPC, {
+    p_user_id: params.userId,
+    p_reason: ADMIN_DEFAULT_ACTION_REASON,
+  }, parseAdminRoseBadgeResult);
+}
+
+/** سحب وسام الوردة — بالصلاحية نفسها وبالتدقيق نفسه. */
+export function revokeRoseBadge(params: {
+  userId: string;
+}): Promise<AdminRpcResult<AdminRoseBadgeResult>> {
+  return callRpc(ADMIN_REVOKE_ROSE_BADGE_RPC, {
+    p_user_id: params.userId,
+    p_reason: ADMIN_DEFAULT_ACTION_REASON,
+  }, parseAdminRoseBadgeResult);
+}
+
 /**
  * حذف إداري: يتحقق الخادم من الصلاحية وعبارة التأكيد والحسابات المحمية، ثم
  * يُخفي الهوية ويعطّل الحساب تعطيلاً دائماً ويُسجّل التدقيق.

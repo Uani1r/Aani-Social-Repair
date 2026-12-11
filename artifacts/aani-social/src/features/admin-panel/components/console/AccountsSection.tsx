@@ -37,11 +37,15 @@ import { consoleListUsers, consoleUserDetails } from '../../services/console';
 import {
   ADMIN_DEFAULT_ACTION_REASON,
   ADMIN_DELETE_CONFIRMATION_PHRASE,
+  adminRoseBadgeState,
   deleteUser,
+  grantRoseBadge,
   reinstateUser,
+  revokeRoseBadge,
   suspendUser,
   unverifyUser,
   verifyUser,
+  type AdminRoseBadgeState,
 } from '../../services/rpc';
 import VerifiedBadge from '@/components/VerifiedBadge';
 import {
@@ -110,6 +114,13 @@ export default function AccountsSection() {
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
 
+  // وسام الوردة: الحالة تُقرأ من الخادم وحده (aani_admin_rose_badge_state)
+  // وتحدّد الزر: «منح وردة» أو «سحب الوردة». لا حالة محلية تُفترض.
+  const [roseBadge, setRoseBadge] = useState<AdminRoseBadgeState | null>(null);
+  const [roseLoading, setRoseLoading] = useState(false);
+  const [roseError, setRoseError] = useState<string | null>(null);
+  const [roseFor, setRoseFor] = useState<AdminUserRow | null>(null);
+
   const action = useServerAction();
 
   // حماية من النقر المزدوج: النقر الثاني أثناء الطلب لا يطلق عملية أخرى
@@ -169,6 +180,33 @@ export default function AccountsSection() {
         setDetailsError(result.error);
       }
       setDetailsLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [detailsFor]);
+
+  // حالة وسام الوردة للحساب المفتوح: قراءة خادمية مستقلة عن التفاصيل، فلا
+  // يُخفي فشلها بقية البيانات ولا يُفترض امتلاك.
+  useEffect(() => {
+    if (!detailsFor) {
+      setRoseBadge(null);
+      setRoseError(null);
+      setRoseLoading(false);
+      return;
+    }
+    let active = true;
+    setRoseLoading(true);
+    setRoseError(null);
+    void adminRoseBadgeState(detailsFor.id).then((result) => {
+      if (!active) return;
+      if (result.ok) {
+        setRoseBadge(result.data);
+      } else {
+        setRoseBadge(null);
+        setRoseError(result.error);
+      }
+      setRoseLoading(false);
     });
     return () => {
       active = false;
@@ -268,6 +306,46 @@ export default function AccountsSection() {
       verifyInFlight.current = false;
     }
   }, [action, applyRowState, load, verifyFor]);
+
+  /**
+   * منح/سحب وسام الوردة: تأكيد صغير ثم RPC خادمي يتحقق من الصلاحية والهوية
+   * من الجلسة، ويرفض الحسابات المحمية، ويسجّل التدقيق.
+   *
+   * لا كتابة مباشرة على profiles من هنا: الحالة تُقرأ من الخادم بعد التنفيذ
+   * وتُعرض وحدها، فالواجهة لا تسبق الخادم ولا تفترض نتيجة.
+   */
+  const submitRoseBadge = useCallback(async () => {
+    if (!roseFor || roseBadge === null || verifyInFlight.current) return;
+    verifyInFlight.current = true;
+    const target = roseFor;
+    const granting = roseBadge.enabled !== true;
+    try {
+      const ok = await action.run(
+        async () => {
+          const result = granting
+            ? await grantRoseBadge({ userId: target.id })
+            : await revokeRoseBadge({ userId: target.id });
+          if (!result.ok) return result;
+          return adminRoseBadgeState(target.id);
+        },
+        granting
+          ? 'مُنح وسام الوردة، والعملية مسجّلة في سجل التدقيق.'
+          : 'سُحب وسام الوردة، والعملية مسجّلة في سجل التدقيق.',
+      );
+      if (ok) {
+        setRoseFor(null);
+        const state = await adminRoseBadgeState(target.id);
+        if (state.ok) {
+          setRoseBadge(state.data);
+          setRoseError(null);
+        } else {
+          setRoseError(state.error);
+        }
+      }
+    } finally {
+      verifyInFlight.current = false;
+    }
+  }, [action, roseBadge, roseFor]);
 
   // إلغاء التعطيل من الزر نفسه: يُقرأ معرّف التعطيل الفعّال من الخادم
   // (aani_admin_user_details) ثم يُلغى بالسبب الافتراضي المسجّل في التدقيق.
@@ -538,6 +616,21 @@ export default function AccountsSection() {
         onConfirm={() => void submitReinstateFromRow()}
       />
 
+      {/* وسام الوردة: تأكيد صغير بلا سبب مكتوب (القرار الإداري الافتراضي في الخدمة) */}
+      <ConsoleConfirm
+        open={roseFor !== null}
+        message={
+          roseBadge?.enabled === true
+            ? 'هل تريد سحب وسام الوردة من هذا الحساب؟'
+            : 'هل تريد منح وسام الوردة لهذا الحساب؟'
+        }
+        confirmLabel={roseBadge?.enabled === true ? 'تأكيد سحب الوردة' : 'تأكيد منح الوردة'}
+        busy={action.busy}
+        error={action.failed ? action.message : null}
+        onCancel={() => setRoseFor(null)}
+        onConfirm={() => void submitRoseBadge()}
+      />
+
       {/* حذف نهائي */}
       <ConsoleModal
         open={deleteFor !== null}
@@ -627,6 +720,42 @@ export default function AccountsSection() {
                   />
                 ))
               )}
+            </DetailGroup>
+
+            <DetailGroup title="وسام الوردة">
+              <DetailRow
+                label="الحالة"
+                value={
+                  roseLoading
+                    ? 'جارٍ التحقق من الخادم…'
+                    : roseBadge?.enabled === true
+                      ? 'مملوك'
+                      : 'غير مملوك'
+                }
+              />
+              {roseBadge?.enabled === true && roseBadge.x !== null && roseBadge.y !== null ? (
+                <DetailRow
+                  label="الموضع"
+                  value={`${Math.round(roseBadge.x)}% / ${Math.round(roseBadge.y)}%${roseBadge.scale !== null ? ` — الحجم ${roseBadge.scale.toFixed(2)}` : ''}`}
+                />
+              ) : null}
+              {roseError ? <DetailRow label="ملاحظة" value={roseError} /> : null}
+              <ConsoleButton
+                block
+                testId="account-rose-badge-toggle"
+                disabled={action.busy || roseLoading || roseBadge === null}
+                onClick={() => {
+                  action.reset();
+                  setRoseFor(detailsFor);
+                }}
+              >
+                {roseBadge?.enabled === true ? 'سحب الوردة' : 'منح وردة'}
+              </ConsoleButton>
+              <Notice>
+                المنح والسحب إجراءان خادميان بصلاحية admin.users.manage، ويُسجَّلان في سجل
+                التدقيق. حالة الوسام لا تُعدَّل من الواجهة مباشرة، وصاحب الحساب يحدّد الموضع
+                والحجم وحده.
+              </Notice>
             </DetailGroup>
 
             <DetailGroup title="حالة التعطيل">

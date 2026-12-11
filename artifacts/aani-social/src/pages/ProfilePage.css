@@ -1613,3 +1613,86 @@
     animation-duration: 1ms;
   }
 }
+
+
+/* ——— وسام الوردة ———
+   صورة الوردة وحدها: بلا إطار ولا خلفية ولا بطاقة، متناسقة مع خلفية الملف.
+   الحجم معامل واحد للعرض والارتفاع معاً فلا تتغيّر نسب أبعادها، والموضع
+   المحفوظ نسبي إلى مساحة رأس الملف فلا يتغيّر خطأً بين أحجام الشاشات. */
+
+.aani-profile-hero {
+  /* مرجع ثابت لإحداثيات الوردة النسبية (الغلاف + سطر الاسم). */
+  position: relative;
+  isolation: isolate;
+}
+
+.aani-profile-rose {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  line-height: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  vertical-align: middle;
+}
+
+.aani-profile-rose__image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: transparent;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+/* الافتراضي: داخل سطر الاسم بعد شارة التوثيق، بمقاس من ارتفاع الخط
+   (أصغر من ارتفاع السطر فلا يزيد ارتفاع الرأس ولا يزحزح الاسم). */
+.aani-profile-rose--inline {
+  width: calc(1.15em * var(--aani-rose-scale, 1));
+  height: calc(1.15em * var(--aani-rose-scale, 1));
+  /* اللمس العادي يبقى تمريراً؛ الضغط المطوّل لا يمنع التمرير. */
+  touch-action: manipulation;
+}
+
+/* الموضع المحفوظ: طبقة مطلقة داخل مساحة الرأس بإحداثيات نسبية. */
+.aani-profile-rose--layer {
+  position: absolute;
+  z-index: 30;
+  width: calc(clamp(26px, 7vw, 36px) * var(--aani-rose-scale, 1));
+  height: calc(clamp(26px, 7vw, 36px) * var(--aani-rose-scale, 1));
+  transform: translate(-50%, -50%);
+  transition: transform 120ms ease-out;
+  touch-action: manipulation;
+}
+
+/* وضع التعديل: تحديد بصري خفيف حول الوردة وحدها، بلا صفحة ولا نافذة. */
+.aani-profile-rose--editing {
+  outline: 1px dashed rgb(255 255 255 / 65%);
+  outline-offset: 3px;
+  border-radius: 4px;
+  overflow: visible;
+  /* داخل الوردة أثناء التعديل وحده: السحب لا يُمرّر الصفحة. */
+  touch-action: none;
+  cursor: grab;
+}
+
+.aani-profile-rose--editing:active {
+  cursor: grabbing;
+}
+
+.aani-profile-rose--owned {
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aani-profile-rose--layer {
+    transition: none;
+  }
+}
