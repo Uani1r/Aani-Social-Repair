@@ -107,8 +107,15 @@
 | وحدة مكافأة ويب (عميل) | `VITE_ADS_WEB_UNIT_REWARDED` | Ad Manager → Inventory → Ad units (Rewarded مع SSV URL) | Web rewarded |
 | وحدة مكافأة ويب (خادم) | `AD_REWARD_AD_UNIT_ID_WEB` | Ad Manager → Inventory → Ad units (نفس وحدة GAM أعلاه) | تُثبت في الجلسة الموقّعة ويُتحقق منها في SSV؛ غيابها = لا جلسة ويب ولا منح |
 | مفتاح المكافأة | `VITE_AD_REWARDS_ENABLED` + `AD_REWARD_SERVER_ENABLED` | إعداد النشر | المفتاح مغلق افتراضياً؛ بلا تفعيل لا عرض ولا منح |
-| وحدة تدفق أصلية | `VITE_ADS_NATIVE_UNIT_HOME_FEED` | AdMob → Ad units (Native، Medium) | Native Feed |
-| وحدة قصص أصلية | `VITE_ADS_NATIVE_UNIT_STORIES` | AdMob → Ad units (Interstitial) | Stories |
+| وحدة تدفق Android | `VITE_ADS_ANDROID_UNIT_HOME_FEED` | AdMob → Ad units (Native، Medium) | Native Feed على Android |
+| وحدة تدفق iOS | `VITE_ADS_IOS_UNIT_HOME_FEED` | AdMob → Ad units (Native، Medium) | Native Feed على iOS |
+| وحدة قصص Android | `VITE_ADS_ANDROID_UNIT_STORIES` | AdMob → Ad units (Interstitial) | Stories على Android |
+| وحدة قصص iOS | `VITE_ADS_IOS_UNIT_STORIES` | AdMob → Ad units (Interstitial) | Stories على iOS |
+| وحدة ريلز Android | `VITE_ADS_ANDROID_UNIT_REELS` | AdMob → Ad units (Interstitial) | Reels على Android وحده (iOS غير مدعوم في هذا الإصدار) |
+
+معرّف Android لا يُستخدم على iOS والعكس، وغياب وحدة منصة يعني `no_provider`
+في ذلك الموضع عليها وحدها. المتغيرات القديمة `VITE_ADS_NATIVE_UNIT_*` توافق
+Android وحده، ولا تُقرأ لـiOS أبداً.
 
 بدون القيم: الويب `no_provider` بلا GPT ولا slot، والأصلي `no_provider`، ولا
 يظهر إعلان وهمي في أي حالة.

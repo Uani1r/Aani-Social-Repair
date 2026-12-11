@@ -124,6 +124,68 @@ export function nativePlatformOf(platform: string): NativePlatform | null {
   return null;
 }
 
+/**
+ * متغيّر وحدة كل موضع على **منصته** — معرّف Android لا يُستخدم على iOS والعكس.
+ *
+ * Reels على iOS غير مدعومة في هذا الإصدار (`REELS_INTERSTITIAL_PLATFORMS`)،
+ * فلا متغيّر لها، ولا يُقرأ متغيّر Android مكانها.
+ */
+export const NATIVE_UNIT_ENV: Record<
+  NativePlatform,
+  Partial<Record<AdPlacement, string>>
+> = {
+  android: {
+    home_feed: 'VITE_ADS_ANDROID_UNIT_HOME_FEED',
+    reels: 'VITE_ADS_ANDROID_UNIT_REELS',
+    stories: 'VITE_ADS_ANDROID_UNIT_STORIES',
+  },
+  ios: {
+    home_feed: 'VITE_ADS_IOS_UNIT_HOME_FEED',
+    stories: 'VITE_ADS_IOS_UNIT_STORIES',
+  },
+};
+
+/**
+ * متغيّرات الوحدات القديمة (بلا منصة): توافق **Android وحده**.
+ * لا تُقرأ لـiOS أبداً، فلا يصير معرّف Android بديلاً لمعرّف iOS.
+ */
+export const LEGACY_NATIVE_UNIT_ENV: Record<AdPlacement, string> = {
+  home_feed: 'VITE_ADS_NATIVE_UNIT_HOME_FEED',
+  reels: 'VITE_ADS_NATIVE_UNIT_REELS',
+  stories: 'VITE_ADS_NATIVE_UNIT_STORIES',
+};
+
+function envText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** اسم متغيّر وحدة الموضع على منصته، أو '' إذا لم يكن للموضع وحدة عليها. */
+export function nativeUnitEnvName(
+  placement: AdPlacement,
+  platform: NativePlatform,
+): string {
+  return NATIVE_UNIT_ENV[platform][placement] ?? '';
+}
+
+/**
+ * وحدة الإعلان الأصلية لهذا الموضع على هذه المنصة وحدها (فارغة = لا طلب).
+ *
+ * - iOS لا يقرأ متغيّر Android ولا المتغيّر القديم.
+ * - Android لا يقرأ متغيّر iOS، ويقرأ المتغيّر القديم كتوافق خلفي وحده إذا
+ *   كان متغيّره الجديد فارغاً.
+ */
+export function readNativeUnitFor(
+  placement: AdPlacement,
+  platform: NativePlatform,
+  env: Record<string, unknown>,
+): string {
+  const name = nativeUnitEnvName(placement, platform);
+  const unit = name ? envText(env[name]) : '';
+  if (unit) return unit;
+  if (platform !== 'android') return '';
+  return envText(env[LEGACY_NATIVE_UNIT_ENV[placement]]);
+}
+
 export function isNativeFormatSupported(format: AdFormat): boolean {
   return NATIVE_SDK_FORMATS.includes(format);
 }

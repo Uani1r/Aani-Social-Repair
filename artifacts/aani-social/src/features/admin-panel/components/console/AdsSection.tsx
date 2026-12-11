@@ -130,7 +130,9 @@ export default function AdsSection() {
         platform,
         settings: diagnosticSettings,
         webUnitFor: (placement) => isWebAdConfigured(placement),
-        nativeUnitFor: (placement) => readNativeUnit(placement),
+        // وحدة منصة هذا التشخيص وحدها: لا معرّف Android يُحسب لإعلان iOS.
+        nativeUnitFor: (placement, nativePlatform) =>
+          readNativeUnit(placement, nativePlatform),
         popularityBannerUnit: readPopularityBannerUnit(
           (import.meta.env as unknown as Record<string, unknown>)[
             POPULARITY_BANNER_UNIT_ENV

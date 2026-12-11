@@ -10,6 +10,8 @@
  *   والويب بوحدة GAM الفعلية (`WEB_SLOT_SIZES`: Native داخل التدفق، Banner
  *   عمودي في القصص). فلا تُعرض صيغة الويب (GAM) على الأجهزة، ولا Interstitial
  *   ملء الشاشة (غير متوفر في GAM هنا) على الويب.
+ * - وحدة كل موضع تُقرأ **لمنصته** وحدها: وحدة Android لا تُحسب لإعلان iOS ولا
+ *   العكس، وغياب وحدة منصة = `unit_missing` لذلك الموضع عليها لا `enabled`.
  * - كل موضع يُقاس بمزوّده ووحدته هو: فحص موضع آخر لا يجعل هذا «سليماً»، ولا
  *   تُعرض حالة «مفعّل» إذا كانت وحدة ذلك الموضع غير مضبوطة.
  * - مكافأة الويب منفصلة تماماً عن مكافأة الأجهزة: وجود إعداد مكافأة الويب لا
@@ -156,7 +158,8 @@ export function adsDiagnostics(input: {
   platform: AdsDiagnosticPlatform;
   settings: AdsDiagnosticSettings | null;
   webUnitFor: (placement: AdPlacement) => boolean;
-  nativeUnitFor: (placement: AdPlacement) => string;
+  /** وحدة الموضع على **منصته** (`android`/`ios`) — لا وحدة منصة أخرى. */
+  nativeUnitFor: (placement: AdPlacement, platform: NativePlatform) => string;
   /** وحدة بانر وسم الشعبية (فارغة = لا وحدة، فحالة صريحة لا «مفعّل»). */
   popularityBannerUnit?: string;
   rewardedWebConfigured: boolean;
@@ -197,7 +200,8 @@ export function adsDiagnostics(input: {
     }
     return {
       ...base,
-      state: input.nativeUnitFor(placement).trim() ? 'enabled' : 'unit_missing',
+      // وحدة منصة الموضع وحدها: غياب وحدة منصّة أخرى لا يجعل هذا «مفعّلاً».
+      state: input.nativeUnitFor(placement, nativePlatform).trim() ? 'enabled' : 'unit_missing',
     };
   });
 

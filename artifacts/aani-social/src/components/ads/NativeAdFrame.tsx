@@ -78,11 +78,13 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
   const nativePlatform = Capacitor.isNativePlatform()
     ? nativePlatformOf(Capacitor.getPlatform())
     : null;
+  // وحدة منصة هذه البطاقة وحدها: لا معرّف Android على iOS ولا العكس.
+  const unitId = nativePlatform ? readNativeUnit(placement, nativePlatform) : '';
   const canShow = nativePlatform !== null
     && nativeFormatFor(placement) === 'native'
     && nativePlacementSupported(placement, nativePlatform)
     && Boolean(activePlacementSettings(settings, placement))
-    && Boolean(readNativeUnit(placement));
+    && Boolean(unitId);
 
   useEffect(() => {
     if (!canShow) {
@@ -159,7 +161,7 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       // مدير واحد مشترك لكل شاشة Feed: لا مدير لكل بطاقة.
       const acquired = await acquireNativeFeedManager({
         api,
-        unitId: readNativeUnit(placement),
+        unitId,
         feedId: `aani-${placement}`,
       });
       if (!active) {
@@ -210,7 +212,7 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
         return;
       }
       // ظهور البطاقة: إبلاغ واحد للأب (لا شريحة سوداء بلا حالة).
-      report({ kind: 'ad', provider: 'admob', adUnit: readNativeUnit(placement) });
+      report({ kind: 'ad', provider: 'admob', adUnit: unitId });
       setState('ad');
     })();
 
@@ -224,7 +226,7 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       }
       void tracker.cancel();
     };
-  }, [canShow, placement]);
+  }, [canShow, placement, unitId]);
 
   if (!canShow || state === 'none') return null;
 

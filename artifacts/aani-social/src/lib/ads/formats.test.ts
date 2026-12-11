@@ -10,13 +10,17 @@
  *  4. دعم المنصة صريح: Reels Interstitial على Android، وغير مدعوم على iOS
  *     في هذا الإصدار، وFeed وStories مدعومان على المنصتين.
  *  5. الويب يدعم Banner/Native عبر GPT، ولا يدعم Interstitial ويب.
+ *  6. وحدة كل موضع من منصته وحدها: معرّف Android لا يُستخدم على iOS ولا
+ *     العكس، والمتغيّر القديم توافق Android وحده ولا يُقرأ لـiOS.
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  LEGACY_NATIVE_UNIT_ENV,
   NATIVE_FEED_PLACEMENTS,
+  NATIVE_UNIT_ENV,
   PLACEMENT_FORMATS,
   REELS_INTERSTITIAL_PLATFORMS,
   VERTICAL_STORY_ASPECT,
@@ -28,6 +32,8 @@ import {
   nativeFormatFor,
   nativePlacementIssue,
   nativePlacementSupported,
+  nativeUnitEnvName,
+  readNativeUnitFor,
   slotAspect,
   slotSizesMatchPlacement,
   webSlotSizes,
@@ -103,4 +109,49 @@ test('الويب: Banner وNative وRewarded مدعومة عبر GPT ولا Inte
   assert.equal(isWebFormatSupported('rewarded'), true);
   assert.equal(isWebFormatSupported('interstitial'), false);
   assert.deepEqual([...WEB_SDK_FORMATS], ['banner', 'native', 'rewarded']);
+});
+
+test('وحدة كل موضع من منصته: معرّف Android لا يُستخدم على iOS والعكس', () => {
+  // أسماء المتغيرات: وحدة لكل منصة، ولا متغيّر لـReels على iOS.
+  assert.equal(nativeUnitEnvName('home_feed', 'android'), 'VITE_ADS_ANDROID_UNIT_HOME_FEED');
+  assert.equal(nativeUnitEnvName('home_feed', 'ios'), 'VITE_ADS_IOS_UNIT_HOME_FEED');
+  assert.equal(nativeUnitEnvName('stories', 'android'), 'VITE_ADS_ANDROID_UNIT_STORIES');
+  assert.equal(nativeUnitEnvName('stories', 'ios'), 'VITE_ADS_IOS_UNIT_STORIES');
+  assert.equal(nativeUnitEnvName('reels', 'android'), 'VITE_ADS_ANDROID_UNIT_REELS');
+  assert.equal(nativeUnitEnvName('reels', 'ios'), '');
+  assert.equal(NATIVE_UNIT_ENV.ios.reels, undefined, 'متغيّر Reels لـiOS موجود');
+  // المتغيرات القديمة تغطي المواضع الثلاثة كتوافق Android وحده.
+  assert.deepEqual(Object.keys(LEGACY_NATIVE_UNIT_ENV).sort(), [...AD_PLACEMENTS].sort());
+
+  // معرّف Android لا يُستخدم على iOS.
+  const androidOnly = { VITE_ADS_ANDROID_UNIT_HOME_FEED: 'android-feed' };
+  assert.equal(readNativeUnitFor('home_feed', 'android', androidOnly), 'android-feed');
+  assert.equal(readNativeUnitFor('home_feed', 'ios', androidOnly), '', 'معرّف Android على iOS');
+  assert.equal(readNativeUnitFor('reels', 'ios', androidOnly), '', 'معرّف Reels Android على iOS');
+  assert.equal(readNativeUnitFor('stories', 'ios', androidOnly), '', 'معرّف قصص Android على iOS');
+
+  // معرّف iOS لا يُستخدم على Android.
+  const iosOnly = { VITE_ADS_IOS_UNIT_HOME_FEED: 'ios-feed' };
+  assert.equal(readNativeUnitFor('home_feed', 'ios', iosOnly), 'ios-feed');
+  assert.equal(readNativeUnitFor('home_feed', 'android', iosOnly), '', 'معرّف iOS على Android');
+  assert.equal(readNativeUnitFor('stories', 'android', iosOnly), '', 'معرّف قصص iOS على Android');
+
+  // المتغيّر القديم توافق Android وحده، ولا يُقرأ لـiOS أبداً.
+  const legacyOnly = { VITE_ADS_NATIVE_UNIT_HOME_FEED: 'legacy-feed' };
+  assert.equal(readNativeUnitFor('home_feed', 'ios', legacyOnly), '', 'التوافق القديم على iOS');
+  assert.equal(readNativeUnitFor('home_feed', 'android', legacyOnly), 'legacy-feed');
+  // ولا يسبق متغيّر Android الجديد.
+  assert.equal(
+    readNativeUnitFor('home_feed', 'android', {
+      VITE_ADS_ANDROID_UNIT_HOME_FEED: 'android-feed',
+      VITE_ADS_NATIVE_UNIT_HOME_FEED: 'legacy-feed',
+    }),
+    'android-feed',
+    'التوافق القديم سبق متغيّر Android',
+  );
+
+  // مسافات = غياب وحدة، ولا سقوط إلى منصة أخرى.
+  assert.equal(readNativeUnitFor('stories', 'ios', { VITE_ADS_IOS_UNIT_STORIES: '   ' }), '');
+  assert.equal(readNativeUnitFor('stories', 'android', { VITE_ADS_IOS_UNIT_STORIES: 'ios-x' }), '');
+  assert.equal(readNativeUnitFor('stories', 'ios', { VITE_ADS_ANDROID_UNIT_STORIES: 'android-x' }), '');
 });

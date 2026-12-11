@@ -3,15 +3,23 @@
 هذا الملف يوثّق ما نُفِّذ في مسار إعلانات Android وصلاحياته، وما لم يُنفَّذ،
 وما يحتاج وحدة إعلان أو اختباراً على جهاز. **لا يحتوي أي سرّ.**
 
-## 1. الوحدات الأربع (قيم عامة في بيئة البناء)
+## 1. الوحدات (قيم عامة في بيئة البناء — وحدة لكل منصة)
 
-| المتغير | الموضع | الصيغة | المنصات |
+| المتغير | الموضع | الصيغة | المنصة |
 |---|---|---|---|
-| `VITE_ADS_NATIVE_UNIT_HOME_FEED` | التدفق (Feed) | NativeAdFeed — قالب Medium | Android وiOS |
-| `VITE_ADS_NATIVE_UNIT_REELS` | Reels | Interstitial بين المقاطع | Android وحده |
-| `VITE_ADS_NATIVE_UNIT_STORIES` | Stories | Interstitial بين المجموعات | Android وiOS |
+| `VITE_ADS_ANDROID_UNIT_HOME_FEED` | التدفق (Feed) | NativeAdFeed — قالب Medium | Android |
+| `VITE_ADS_IOS_UNIT_HOME_FEED` | التدفق (Feed) | NativeAdFeed — قالب Medium | iOS |
+| `VITE_ADS_ANDROID_UNIT_REELS` | Reels | Interstitial بين المقاطع | Android وحده |
+| `VITE_ADS_ANDROID_UNIT_STORIES` | Stories | Interstitial بين المجموعات | Android |
+| `VITE_ADS_IOS_UNIT_STORIES` | Stories | Interstitial بين المجموعات | iOS |
 | `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` | نافذة وسم الشعبية | Banner متكيّف أسفل الشاشة | Android وحده |
 
+- معرّف Android لا يُستخدم على iOS والعكس: `readNativeUnit(placement, platform)`
+  في `providerNative.ts` يقرأ متغيّر منصة الموضع وحده (`NATIVE_UNIT_ENV` في
+  `formats.ts`)، وغياب وحدة منصة = لا إعلان في ذلك الموضع **عليها وحدها**،
+  ولا تُستعار وحدة منصة أخرى مكانها.
+- المتغيرات القديمة `VITE_ADS_NATIVE_UNIT_*` (بلا منصة) توافق **Android وحده**:
+  تُقرأ لـAndroid فقط إذا كان متغير Android الجديد فارغاً، ولا تُقرأ لـiOS أبداً.
 - كلها **فارغة افتراضياً** في `.env.example`. بلا قيمة: لا يُطلب إعلان في ذلك
   الموضع، ويبقى `no_provider` صراحةً — لا إعلان وهمي ولا مساحة محجوزة فارغة.
 - وحدة إعلان المكافأة **خادمية وحدها**: `AD_REWARD_AD_UNIT_ID_ANDROID` في بيئة
@@ -22,8 +30,9 @@
 
 ### Feed
 `NativeAdFeed` (قالب Medium) يبقى كما هو في `src/components/ads/NativeAdFrame.tsx`
-و`src/lib/ads/nativeFeed.ts`، بوحدة `VITE_ADS_NATIVE_UNIT_HOME_FEED`، وبالموافقة
-قبل الطلب والحجز والتأكيد والتحرير الحالية (`src/lib/ads`).
+و`src/lib/ads/nativeFeed.ts`، بوحدة منصة البطاقة وحدها
+(`VITE_ADS_ANDROID_UNIT_HOME_FEED` على Android و`VITE_ADS_IOS_UNIT_HOME_FEED`
+على iOS)، وبالموافقة قبل الطلب والحجز والتأكيد والتحرير الحالية (`src/lib/ads`).
 
 ### Reels — Interstitial بين المقاطع (Android وحده)
 - صيغة Reels في `src/lib/ads/formats.ts` أصبحت `interstitial` بدل `native`:
@@ -144,9 +153,12 @@ CDN)، وكود HTTP، والمرحلة — بلا `Bearer` ولا معرّف ح
 
 ## 5. ما يحتاج إعداداً خارجياً يدوياً
 
-1. إنشاء وحدة Native (Feed) ووحدتين Interstitial (Reels وStories) ووحدة Banner
-   (نافذة وسم الشعبية) في AdMob، ثم وضع معرّفاتها في `VITE_ADS_NATIVE_UNIT_*`
-   في بيئة البناء (أو في `.env` المحلي قبل البناء — لا تُرفع القيم إلى المستودع).
+1. إنشاء وحدات AdMob لكل منصة: Feed (Native، Medium) على Android وiOS،
+   Interstitial لـReels على Android، Interstitial للقصص على Android وiOS،
+   وBanner (متكيّف) لبانر الشعبية على Android. ثم وضع معرّفاتها في
+   `VITE_ADS_ANDROID_UNIT_*` و`VITE_ADS_IOS_UNIT_*` في بيئة البناء (أو في
+   `.env` المحلي قبل البناء — لا تُرفع القيم إلى المستودع). معرّف منصة لا
+   يُستخدم مكان معرّف منصة أخرى.
 2. وحدة Rewarded على Android (وiOS) في AdMob + ربط SSV، وقيمة
    `AD_REWARD_AD_UNIT_ID_ANDROID` في بيئة Edge Function (خادمية وحدها، ولا
    تُقرأ من العميل ولا تُحشى في الحزمة). **معرّف التطبيق

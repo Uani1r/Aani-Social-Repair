@@ -17,6 +17,8 @@
  * 10. صيغة الموضع من منصته: Reels وStories على المنصات الثلاث — الأجهزة
  *     بصيغة AdMob (Native/Interstitial)، والويب بوحدة GAM (Native في التدفق،
  *     Banner عمودي في القصص) — بلا إظهار صيغة منصة أخرى.
+ * 11. وحدة كل موضع تُقرأ لمنصته وحدها: وحدة Android لا تجعله مفعّلاً على iOS
+ *     ولا العكس، وغياب وحدة منصته = `unit_missing` لا `enabled`.
  */
 
 import assert from 'node:assert/strict';
@@ -32,6 +34,7 @@ import {
   type AdPlacementState,
 } from './diagnostics';
 import type { AdPlacement } from './types';
+import { readNativeUnitFor } from './formats';
 
 const UNIT = 'ca-app-pub-1/2';
 
@@ -370,4 +373,65 @@ test('صيغة الموضع من منصته: لا صيغة ويب على الأ�
   assert.equal(adPlacementFormatLabel('home_feed', 'web'), 'Native (GAM في التدفق)');
   assert.equal(adPlacementFormatLabel('home_feed', 'android'), 'Native');
   assert.equal(adPlacementFormatLabel('home_feed', 'ios'), 'Native');
+});
+
+test('وحدة منصة أخرى لا تجعل الموضع مفعّلاً: unit_missing لا enabled', () => {
+  // متغيّر Android وحده مضبوط، ولا وحدة لـiOS في البيئة.
+  const androidEnv = { VITE_ADS_ANDROID_UNIT_HOME_FEED: 'android-feed' };
+  const forPlatform = (platform: 'android' | 'ios') =>
+    adsDiagnostics({
+      platform,
+      settings: settings(),
+      webUnitFor: () => false,
+      nativeUnitFor: (placement, nativePlatform) =>
+        readNativeUnitFor(placement, nativePlatform, androidEnv),
+      popularityBannerUnit: '',
+      rewardedWebConfigured: false,
+    });
+
+  // Android: التدفق بوحدة Android، وReels/Stories بلا وحدة → unit_missing.
+  assert.deepEqual(states(forPlatform('android')), ['enabled', 'unit_missing', 'unit_missing']);
+  // iOS: وحدة Android لا تُحسب، وReels غير مدعومة في هذا الإصدار.
+  assert.deepEqual(states(forPlatform('ios')), ['unit_missing', 'unsupported', 'unit_missing']);
+
+  // وحدة iOS وحدها لا تجعل أي موضع مفعّلاً على Android.
+  const iosEnv = { VITE_ADS_IOS_UNIT_HOME_FEED: 'ios-feed' };
+  const iosFeed = adsDiagnostics({
+    platform: 'ios',
+    settings: settings(),
+    webUnitFor: () => false,
+    nativeUnitFor: (placement, nativePlatform) =>
+      readNativeUnitFor(placement, nativePlatform, iosEnv),
+    rewardedWebConfigured: false,
+  });
+  assert.equal(iosFeed.placements[0].state, 'enabled');
+  const androidFeed = adsDiagnostics({
+    platform: 'android',
+    settings: settings(),
+    webUnitFor: () => false,
+    nativeUnitFor: (placement, nativePlatform) =>
+      readNativeUnitFor(placement, nativePlatform, iosEnv),
+    rewardedWebConfigured: false,
+  });
+  assert.equal(androidFeed.placements[0].state, 'unit_missing', 'وحدة iOS على Android');
+
+  // لا «مفعّل» بلا وحدة منصة الموضع، وبانر الشعبية يبقى Android فقط.
+  assert.equal(
+    forPlatform('android').placements.some((item) => item.state === 'enabled'),
+    true,
+  );
+  assert.equal(
+    forPlatform('ios').placements.filter((item) => item.state === 'enabled').length,
+    0,
+    'موضع مفعّل على iOS بلا وحدته',
+  );
+  const bannerIos = adsDiagnostics({
+    platform: 'ios',
+    settings: settings(),
+    webUnitFor: () => false,
+    nativeUnitFor: () => UNIT,
+    popularityBannerUnit: UNIT,
+    rewardedWebConfigured: false,
+  });
+  assert.equal(bannerIos.popularityBanner.state, 'unsupported');
 });

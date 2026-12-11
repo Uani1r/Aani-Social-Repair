@@ -9,6 +9,10 @@
  *   `ReelsInterstitial` + `activeVideo`، فلا شريحة إعلان داخل الـpager.
  * - إعلان القصص (ملء الشاشة 9:16) مبني على Interstitial أيضاً، ويحتاج وحدة
  *   إعلان خاصة به في بيئة البناء؛ غيابها = `no_provider` بلا طلب.
+ * - وحدة كل موضع على **منصته** (`NATIVE_UNIT_ENV` في formats.ts):
+ *   `VITE_ADS_ANDROID_UNIT_*` و`VITE_ADS_IOS_UNIT_*`. معرّف Android لا
+ *   يُستخدم على iOS والعكس، والمتغيّر القديم `VITE_ADS_NATIVE_UNIT_*` توافق
+ *   Android وحده ولا يُقرأ لـiOS أبداً.
  * - الطلب القابل للإلغاء: يُفحص `signal` بعد الموافقة وبعد الاستيراد وبعد
  *   تحضير الإعلان (أي قبل بدء العرض)، فلا يبدأ عرض لطلب أُلغي، ويُحرَّر
  *   الحجز في المسار. بعد بدء العرض فعلياً يبقى ظهوره محسوباً.
@@ -23,6 +27,7 @@ import {
   REELS_INTERSTITIAL_PLATFORMS,
   nativePlatformOf,
   nativePlacementSupported,
+  readNativeUnitFor,
   type NativePlatform,
 } from './formats';
 import type { AdPlacement, AdProvider, AdResult } from './types';
@@ -52,20 +57,16 @@ function isCancelled(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
 
-/** معرّف وحدة الإعلان الأصلية لكل موضع (قيمة عامة في بيئة البناء). */
-export const NATIVE_UNIT_ENV: Record<AdPlacement, string> = {
-  home_feed: 'VITE_ADS_NATIVE_UNIT_HOME_FEED',
-  reels: 'VITE_ADS_NATIVE_UNIT_REELS',
-  stories: 'VITE_ADS_NATIVE_UNIT_STORIES',
-};
-
-function envText(value: unknown): string {
-  return typeof value === 'string' ? value.trim() : '';
-}
-
-/** وحدة الإعلان الأصلية لهذا الموضع (فارغة = لا طلب إطلاقاً). */
-export function readNativeUnit(placement: AdPlacement): string {
-  return envText(import.meta.env[NATIVE_UNIT_ENV[placement]]);
+/** وحدة الإعلان الأصلية لهذا الموضع على هذه المنصة وحدها (فارغة = لا طلب). */
+export function readNativeUnit(
+  placement: AdPlacement,
+  platform: NativePlatform,
+): string {
+  return readNativeUnitFor(
+    placement,
+    platform,
+    import.meta.env as unknown as Record<string, unknown>,
+  );
 }
 
 /**
@@ -79,7 +80,7 @@ export function isNativeAdBound(placement: AdPlacement): boolean {
   const platform = nativePlatform();
   if (!platform) return false;
   if (!nativePlacementSupported(placement, platform)) return false;
-  return Boolean(readNativeUnit(placement));
+  return Boolean(readNativeUnit(placement, platform));
 }
 
 export function createNativeAdProvider(): AdProvider {
@@ -94,7 +95,8 @@ export function createNativeAdProvider(): AdProvider {
         // الإصدار: لا إعلان، ولا ادعاء دعم.
         return { kind: 'none', reason: 'unsupported' };
       }
-      const adId = readNativeUnit(placement);
+      // وحدة منصة هذا العرض وحدها: لا معرّف Android على iOS ولا العكس.
+      const adId = readNativeUnit(placement, platform);
       if (!adId) return { kind: 'none', reason: 'no_provider' };
       // أُلغي الطلب قبل أي عمل: لا موافقة ولا تحضير ولا عرض.
       if (isCancelled(signal)) return CANCELLED;
