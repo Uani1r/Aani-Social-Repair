@@ -83,7 +83,9 @@ async function longPressRose(page: Page, selector: string, pointerId: number) {
   const clientY = box.y + box.height / 2;
   await dispatchPointer(page, selector, 'pointerdown', { pointerId, clientX, clientY });
   await expect(editing(page)).toHaveText('yes');
-  await dispatchPointer(page, selector, 'pointerup', { pointerId, clientX, clientY });
+  // تُرفع اليد عن الوردة المعروضة في مساحة الرأس: الوردة الافتراضية تختفي
+  // ويظهر مكانها الطبقة، فيبدأ التكبير التالي بإصبعين نظيفين.
+  await dispatchPointer(page, layerSelector, 'pointerup', { pointerId, clientX, clientY });
   return { clientX, clientY };
 }
 
