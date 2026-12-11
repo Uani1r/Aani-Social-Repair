@@ -141,14 +141,29 @@ test('طلبات الكاميرا والميكروفون والموقع من ا�
 });
 
 test('الأصل يُقارن كاملاً بمنفذه: لا منفذ غير موثوق', () => {
-  // المنفذ جزء من القرار لا المضيف والمخطط وحدهما.
+  // المنفذ جزء من القرار لا المضيف والمخطط وحدهما، وفحصه داخل `isTrustedOrigin`.
   assert.match(chromeCode, /origin\.getPort\(\)/);
   assert.match(chromeCode, /isDefaultPort\(port, HTTPS_PORT\)/);
   assert.match(chromeCode, /isDefaultPort\(port, CAPACITOR_PORT\)/);
-  // فحص المنفذ بعد المضيف والمخطط وقبل التفويض إلى Capacitor.
+  const trustedStart = chromeCode.indexOf('private static boolean isTrustedOrigin');
+  const trustedEnd = chromeCode.indexOf('private static boolean isDefaultPort');
+  assert.ok(trustedStart > -1 && trustedEnd > trustedStart, 'دالة الأصل غير موجودة');
+  const trustedMethod = chromeCode.slice(trustedStart, trustedEnd);
+  // المضيف والمخطط أولاً، ثم المنفذ: كلها في قرار الأصل نفسه.
+  assert.match(trustedMethod, /TRUSTED_HOST\.equals\(host\)/);
+  assert.match(trustedMethod, /origin\.getPort\(\)/);
+  assert.match(trustedMethod, /isDefaultPort\(port, (HTTPS|CAPACITOR)_PORT\)/);
+
+  // والفحص يسبق التفويض إلى Capacitor داخل `onPermissionRequest` نفسه.
+  const requestStart = chromeCode.indexOf('public void onPermissionRequest');
+  const requestEnd = chromeCode.indexOf('public void onGeolocationPermissionsShowPrompt');
+  assert.ok(requestStart > -1 && requestEnd > requestStart, 'دالة الطلب غير موجودة');
+  const requestMethod = chromeCode.slice(requestStart, requestEnd);
+  const trustedIndex = requestMethod.indexOf('isTrustedOrigin(');
+  const delegateIndex = requestMethod.indexOf('super.onPermissionRequest(request)');
   assert.ok(
-    chromeCode.indexOf('origin.getPort()') < chromeCode.indexOf('super.onPermissionRequest(request)'),
-    'تفويض قبل فحص المنفذ',
+    trustedIndex > -1 && delegateIndex > trustedIndex,
+    'تفويض قبل فحص الأصل كاملاً',
   );
 });
 
