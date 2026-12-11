@@ -12,8 +12,10 @@ import {
   parseAdRewardSession,
   shouldRequestTracking,
   shouldShowConsentForm,
+  usesAndroidConsentGate,
   waitForConfirmedReward,
   type AdRewardOutcome,
+  type ConsentRead,
 } from './adRewardRules';
 
 test('رسالة النجاح تُعرض فقط بقيمة 5 عملات مؤكدة', () => {
@@ -165,12 +167,12 @@ test('خطأ قراءة المطالبة لا يُحوَّل إلى نجاح', a
 });
 
 
-test('بوّابة الموافقة: قراءة واحدة مشتركة، والرفض يُحفظ حتى خيارات الخصوصية', async () => {
-  // ردّان بالترتيب: رفض أولاً ثم منح بعد أن يغيّر المستخدم خيارات الخصوصية.
-  const answers = [false, true];
+test('بوّابة الموافقة: قراءة واحدة مشتركة، والرفض الصريح يُحفظ حتى خيارات الخصوصية', async () => {
+  // ردّان بالترتيب: رفض صريح أولاً ثم منح بعد أن يغيّر المستخدم خيارات الخصوصية.
+  const answers: ConsentRead[] = ['denied', 'granted'];
   let runs = 0;
   const gate = createSharedConsentGate(async () => {
-    const answer = answers[runs] ?? false;
+    const answer = answers[runs] ?? 'failed';
     runs += 1;
     return answer;
   });
@@ -181,7 +183,7 @@ test('بوّابة الموافقة: قراءة واحدة مشتركة، وال
   assert.equal(first, false);
   assert.equal(second, false);
 
-  // رفض محفوظ: لا نموذج موافقة جديد على كل إعلان.
+  // رفض صريح محفوظ: لا نموذج موافقة جديد على كل إعلان.
   assert.equal(await gate.ensure(), false);
   assert.equal(runs, 1, 'الرفض المحفوظ أعاد السؤال');
 
@@ -196,15 +198,72 @@ test('بوّابة الموافقة: قراءة واحدة مشتركة، وال
 });
 
 test('فشل قراءة الموافقة ليس رفضاً محفوظاً', async () => {
+  // فشل قراءة، فشل نموذج، فشل إعادة قراءة، ثم نجاح: كل فشل يعيد المحاولة.
+  const answers: ConsentRead[] = ['failed', 'failed', 'failed', 'granted'];
   let runs = 0;
   const gate = createSharedConsentGate(async () => {
+    const answer = answers[runs] ?? 'granted';
     runs += 1;
-    if (runs === 1) throw new Error('ump');
-    return true;
+    return answer;
   });
 
-  // فشل UMP: لا إعلان الآن، ولا رفض يُحفظ فيمنع المحاولة التالية.
-  assert.equal(await gate.ensure(), false);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    assert.equal(await gate.ensure(), false);
+    assert.equal(runs, attempt + 1, 'الفشل المؤقت مُنع من إعادة المحاولة');
+  }
   assert.equal(await gate.ensure(), true);
-  assert.equal(runs, 2);
+  assert.equal(runs, 4);
+});
+
+test('reset أثناء قراءة معلّقة: النتيجة القديمة لا تُخزَّن بعدها', async () => {
+  // القراءة القديمة تُكمل بالرفض بعد reset، والقراءة الجديدة تمنح.
+  let runs = 0;
+  const pendingReads: Array<(read: ConsentRead) => void> = [];
+  const gate = createSharedConsentGate(() => {
+    runs += 1;
+    return new Promise<ConsentRead>((resolve) => {
+      pendingReads.push(resolve);
+    });
+  });
+
+  // 1) قراءة قديمة معلّقة.
+  const stale = gate.ensure();
+  assert.equal(runs, 1);
+
+  // 2) reset أثناء تعليقها: يُبطل قرارها.
+  gate.reset();
+
+  // 3) إغلاق القراءة القديمة بالرفض بعد reset: لا تُخزَّن.
+  pendingReads[0]?.('denied');
+  assert.equal(await stale, false);
+  assert.equal(runs, 1, 'القراءة القديمة لم تُكمل بعد');
+
+  // 4) قراءة جديدة تمنح الموافقة: هي وحدها التي تُحفظ.
+  const fresh = gate.ensure();
+  assert.equal(runs, 2, 'القراءة الجديدة لم تبدأ');
+  pendingReads[1]?.('granted');
+  assert.equal(await fresh, true);
+
+  // الرفض القديم لم يُخزَّن: المحاولة التالية تُقرأ من القرار الجديد (منح).
+  assert.equal(await gate.ensure(), true);
+  assert.equal(runs, 2, 'القرار القديم أُعيد تخزينه أو قُرئت الموافقة ثالثاً');
+});
+
+test('iOS والويب بلا تغيير: البوّابة لـAndroid وحده، والفشل يُحفظ كما كان', async () => {
+  // Android وحده يقرأ ببوّابة الموافقة الجديدة.
+  assert.equal(usesAndroidConsentGate('android'), true);
+  assert.equal(usesAndroidConsentGate('ios'), false, 'تغيّر مسار iOS');
+  assert.equal(usesAndroidConsentGate('web'), false, 'تغيّر مسار الويب');
+  assert.equal(usesAndroidConsentGate(''), false);
+
+  // سلوك iOS والويب السابق: وعد واحد يُحفظ حتى الفشل، وبلا إعادة محاولة.
+  let runs = 0;
+  const legacy = createSharedConsentGate(async () => {
+    runs += 1;
+    return 'failed';
+  }, { keepFailureAsDenial: true });
+
+  assert.equal(await legacy.ensure(), false);
+  assert.equal(await legacy.ensure(), false);
+  assert.equal(runs, 1, 'الفشل لم يُحفظ كما كان في iOS والويب');
 });

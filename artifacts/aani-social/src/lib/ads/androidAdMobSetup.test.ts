@@ -103,3 +103,26 @@ test('«اكسب مجاناً» يُفتح في APK بمفتاح العميل ن
   // ملف الإنتاج عام: لا سرّ ولا معرّف وحدة فيه (معرّف المكافأة خادمي).
   assert.equal(/ca-app-pub-/.test(productionEnv), false, 'معرّف إعلان في ملف الإنتاج');
 });
+
+
+test('بوّابة الموافقة على Android وحدها، وiOS والويب على مسارهما السابق', () => {
+  // اسم المفتاح في العميل: بوّابة قراءة الموافقة تُستخدم في طلب الموافقة وفي
+  // إعادة الضبط بعد نموذج خيارات الخصوصية — كليهما على Android وحده.
+  const gateUses = adRewards.split('usesAndroidConsentGate(Capacitor.getPlatform())').length - 1;
+  assert.equal(gateUses, 2, 'البوّابة أو إعادة الضبط ليست على Android وحده');
+  // مسار iOS والويب السابق: وعد واحد مشترك يُحفظ حتى الفشل، وبلا إعادة ضبط.
+  assert.equal(
+    adRewards.includes('legacyConsentFlow'),
+    true,
+    'مسار iOS والويب السابق غائب',
+  );
+  // `adRewards.ts` يقرأ المنصة من Capacitor لا من قيمة واحدة تجمع المنصتين.
+  assert.equal(adRewards.includes('Capacitor.getPlatform()'), true);
+});
+
+test('سكربت APK: ملف بيئة الإنتاج نفسه ضمن مساراته', () => {
+  // `.env.production` يحمل مفتاح تشغيل المكافأة، فتغييره يغيّر الحزمة نفسها:
+  // لا بد أن يُطلق البناء على PR وعلى الدفع مثل بقية ملفات الإعلانات.
+  const occurrences = workflow.split("'artifacts/aani-social/.env.production'").length - 1;
+  assert.equal(occurrences, 2, '.env.production غائب عن مسارات PR أو الدفع');
+});

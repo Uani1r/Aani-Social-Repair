@@ -27,6 +27,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/android-debug-apk.yml'
+      - 'artifacts/aani-social/.env.production'
       - 'artifacts/aani-social/package.json'
       - 'artifacts/aani-social/src/lib/ads/**'
       - 'artifacts/aani-social/src/lib/adReward*.ts'
@@ -42,6 +43,7 @@ on:
       - 'feat/android*'
     paths:
       - '.github/workflows/android-debug-apk.yml'
+      - 'artifacts/aani-social/.env.production'
       - 'artifacts/aani-social/package.json'
       - 'artifacts/aani-social/src/lib/ads/**'
       - 'artifacts/aani-social/src/lib/adReward*.ts'

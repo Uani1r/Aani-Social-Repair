@@ -209,10 +209,18 @@ export interface AdConsentFlowSteps {
   requestTracking: () => Promise<void>;
 }
 
+/**
+ * نتيجة الموافقة: `granted` منح صريح، و`denied` رفض صريح أعلنته UMP،
+ * و`failed` فشل مؤقت (طلب المعلومات أو النموذج أو إعادة القراءة أو التهيئة).
+ * التمييز ضروري: الفشل المؤقت لا يُحفظ رفضاً دائماً فتُعاد المحاولة.
+ */
+export type AdConsentOutcome = 'granted' | 'denied' | 'failed';
+
 export interface AdConsentFlowResult {
   canRequestAds: boolean;
   consentFormShown: boolean;
   trackingRequested: boolean;
+  outcome: AdConsentOutcome;
 }
 
 export async function runAdConsentFlow(
@@ -222,6 +230,7 @@ export async function runAdConsentFlow(
     canRequestAds: false,
     consentFormShown: false,
     trackingRequested: false,
+    outcome: 'failed',
   };
 
   // 1) معلومات الموافقة أولاً: قبل التهيئة وقبل أي إعلان.
@@ -249,15 +258,27 @@ export async function runAdConsentFlow(
   }
 
   // 4) لا تهيئة ولا إعلان بلا `canRequestAds === true`.
+  // الرفض هنا صريح من UMP (قراءة ناجحة بلا موافقة): يُحفظ فلا يُعاد النموذج.
   if (!canRequestAdsAfterConsent(info)) {
-    return { canRequestAds: false, consentFormShown, trackingRequested: false };
+    return {
+      canRequestAds: false,
+      consentFormShown,
+      trackingRequested: false,
+      outcome: 'denied',
+    };
   }
 
-  // 5) التهيئة مرة واحدة بعد الموافقة: فشلها يمنع تحميل أي إعلان.
+  // 5) التهيئة مرة واحدة بعد الموافقة: فشلها يمنع تحميل أي إعلان، وهو فشل
+  // مؤقت لا رفض، فتُعاد المحاولة في الطلب التالي.
   try {
     await steps.initialize();
   } catch {
-    return { canRequestAds: false, consentFormShown, trackingRequested: false };
+    return {
+      canRequestAds: false,
+      consentFormShown,
+      trackingRequested: false,
+      outcome: 'failed',
+    };
   }
 
   // 6) ATT على iOS وحده، وبحالة notDetermined، وبلا مطالبة ثانية بعد UMP.
@@ -279,7 +300,12 @@ export async function runAdConsentFlow(
     }
   }
 
-  return { canRequestAds: true, consentFormShown, trackingRequested };
+  return {
+    canRequestAds: true,
+    consentFormShown,
+    trackingRequested,
+    outcome: 'granted',
+  };
 }
 
 /**
@@ -303,16 +329,19 @@ export function createSharedInitializer(
 
 
 /**
- * بوّابة موافقة مشتركة بين كل مسارات الإعلان في الجلسة (Feed وReels وStories
- * وبانر الشعبية و«اكسب مجاناً»): تُقرأ الموافقة مرة واحدة لا مرة لكل إعلان.
+ * هل تُقرأ موافقة هذا المسار ببوّابة Android؟
  *
- * - نداء جارٍ: النداءات المتزامنة تنتظره، فلا نموذجان أو قراءتان متوازيتان.
- * - منح (`canRequestAds` صريحة) يُحفظ فلا سؤال UMP قبل كل إعلان.
- * - رفض يُحفظ أيضاً فلا يُعاد عرض النموذج على كل طلب، ويُمسح بـ`reset` بعد أن
- *   يغيّر المستخدم خيارات الخصوصية (`showPrivacyOptionsForm`): فتقرأ المحاولة
- *   التالية `canRequestAds` من جديد وتُحترم الموافقة الجديدة بلا إعادة تشغيل التطبيق.
- * - فشل قراءة الموافقة/النموذج ليس رفضاً محفوظاً: المحاولة التالية تعيد السؤال.
+ * `true` لـAndroid وحده: حفظ القرار الصريح، وإعادة المحاولة بعد الفشل المؤقت،
+ * وإعادة الضبط بعد خيارات الخصوصية. وiOS والويب `false`: يبقى سلوكهما السابق
+ * (وعد واحد مشترك يُحفظ حتى الفشل، وبلا إعادة ضبط) كما هو بلا تغيير.
  */
+export function usesAndroidConsentGate(platform: string): boolean {
+  return platform === 'android';
+}
+
+/** قراءة موافقة واحدة: منح صريح، أو رفض صريح، أو فشل مؤقت (لا قرار). */
+export type ConsentRead = 'granted' | 'denied' | 'failed';
+
 export interface SharedConsentGate {
   /** الموافقة الحالية؛ قراءة واحدة مشتركة لكل المحاولات المتزامنة. */
   ensure: () => Promise<boolean>;
@@ -320,36 +349,72 @@ export interface SharedConsentGate {
   reset: () => void;
 }
 
+export interface SharedConsentGateOptions {
+  /**
+   * حفظ الفشل المؤقت كرفض محفوظ — سلوك iOS والويب السابق. الافتراضي `false`
+   * (Android): الفشل لا يُحفظ فتُعاد المحاولة في الطلب التالي.
+   */
+  keepFailureAsDenial?: boolean;
+}
+
+/**
+ * بوّابة موافقة مشتركة بين كل مسارات الإعلان في الجلسة (Feed وReels وStories
+ * وبانر الشعبية و«اكسب مجاناً»): تُقرأ الموافقة مرة واحدة لا مرة لكل إعلان.
+ *
+ * - نداء جارٍ: النداءات المتزامنة تنتظره، فلا نموذجان أو قراءتان متوازيتان.
+ * - منح صريح يُحفظ فلا سؤال UMP قبل كل إعلان، ورفض صريح يُحفظ أيضاً فلا
+ *   يُعاد عرض النموذج على كل طلب.
+ * - فشل مؤقت (معلومات/نموذج/إعادة قراءة/تهيئة) لا يُحفظ رفضاً دائماً:
+ *   الطلب التالي يعيد المحاولة (`keepFailureAsDenial` يحفظه لسلوك iOS السابق).
+ * - `reset` بعد خيارات الخصوصية يُبطل القرار **وأي قراءة معلّقة**: قراءة بدأت
+ *   قبله لا تُخزَّن نتيجتها بعده، فقراءة جديدة وحدها تقرر.
+ */
 export function createSharedConsentGate(
-  run: () => Promise<boolean>,
+  run: () => Promise<ConsentRead>,
+  options: SharedConsentGateOptions = {},
 ): SharedConsentGate {
-  /** القرار المحفوظ: `null` تعني لا قرار بعد. */
+  /** القرار المحفوظ: `null` تعني لا قرار صريح بعد. */
   let decision: boolean | null = null;
   /** القراءة الجارية: كل نداء متزامن يشاركها. */
   let pending: Promise<boolean> | null = null;
-
-  async function attempt(): Promise<boolean> {
-    try {
-      const granted = await run();
-      decision = granted;
-      return granted;
-    } catch {
-      // فشل UMP لا يُحفظ رفضاً دائماً.
-      return false;
-    } finally {
-      pending = null;
-    }
-  }
+  /** رمز القراءة الجارية: قراءة بدأت قبل `reset` لا تُنهي قراءة أحدث. */
+  let pendingToken: object | null = null;
+  /** رقم إعادة الضبط: قراءة من جيل سابق لا تُخزَّن نتيجتها. */
+  let generation = 0;
 
   return {
     ensure(): Promise<boolean> {
       if (decision !== null) return Promise.resolve(decision);
       if (pending) return pending;
-      pending = attempt();
-      return pending;
+      const token = {};
+      const startedAt = generation;
+      pendingToken = token;
+      const attempt = (async (): Promise<boolean> => {
+        let read: ConsentRead = 'failed';
+        try {
+          read = await run();
+        } catch {
+          // فشل القراءة نفسها ليس قراراً.
+          read = 'failed';
+        }
+        // قراءة انتهت بعد `reset`: لا تُنهي قراءة أحدث ولا تُخزِّن قراراً.
+        if (pendingToken === token) {
+          pending = null;
+          pendingToken = null;
+        }
+        const settled = read !== 'failed' || options.keepFailureAsDenial === true;
+        if (settled && startedAt === generation) decision = read === 'granted';
+        return read === 'granted';
+      })();
+      pending = attempt;
+      return attempt;
     },
     reset(): void {
+      generation += 1;
       decision = null;
+      // القراءة المعلّقة تُترك بلا أثر: لا تحجب قراءة جديدة ولا تُخزَّن نتيجتها.
+      pending = null;
+      pendingToken = null;
     },
   };
 }
