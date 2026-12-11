@@ -154,10 +154,13 @@ test('نسخة الإضافة في مشروع Android هي نفسها في packa
 test('لا تُطلب قراءة موافقة غير موجودة على الجسر', () => {
   // عقد `AdmobConsentDefinitions` في 8.5.1: `requestConsentInfo` ثم
   // `showConsentForm` (يعيد قيم UMP بعده) ثم `showPrivacyOptionsForm`
-  // و`resetConsentInfo`. و`getConsentInfo` غير موجودة، فطلبها يرفض المسار
-  // دائماً على Android ولا يصل إلى قرار منح.
-  assert.equal(adRewards.includes('getConsentInfo'), false, 'طلب قراءة غير موجودة على الجسر');
-  assert.equal(adRewardRules.includes('getConsentInfo'), false, 'قراءة موافقة غير موجودة');
+  // و`resetConsentInfo`. ونداء `getConsentInfo` غير موجود، فطلبه يرفض المسار
+  // دائماً على Android ولا يصل إلى قرار منح. الفحص على الشيفرة لا على التعليق
+  // الذي يشرح السبب.
+  assert.equal(/AdMob\.getConsentInfo\s*\(/.test(adRewards), false, 'نداء قراءة غير موجود');
+  assert.equal(/getConsentInfo\s*:/.test(adRewards), false, 'خطوة قراءة غير موجودة');
+  assert.equal(/steps\.getConsentInfo\s*\(/.test(adRewardRules), false, 'قراءة موافقة غير موجودة');
+  assert.equal(/getConsentInfo\s*:/.test(adRewardRules), false, 'حقل قراءة في الخطوات النقية');
   // قراءة ما بعد النموذج من قيم الجسر المُعادة وحدها.
   assert.equal(adRewards.includes('showConsentForm: () => AdMob.showConsentForm()'), true);
   // وقيم النموذج تُقرأ من عائده في الخطوة النقية.
