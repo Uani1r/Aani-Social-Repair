@@ -316,3 +316,78 @@ test('canRequestAds=false بلا نموذج متاح: فشل مؤقت لا رف�
   assert.equal(calls.includes('initialize'), false, 'تهيئة بلا موافقة');
   assert.deepEqual(calls, ['requestConsentInfo']);
 });
+
+
+test('Android بلا حاجة إلى نموذج (NOT_REQUIRED): لا يُمنع الإعلان وcanRequestAds=false', async () => {
+  const calls: string[] = [];
+  const result = await runAdConsentFlow(baseSteps(calls, {
+    platform: 'android',
+    requestConsentInfo: async () => {
+      calls.push('requestConsentInfo');
+      // منطقة لا تتطلب نموذج موافقة: الحالة NOT_REQUIRED، وcanRequestAds false.
+      return { status: 'NOT_REQUIRED', canRequestAds: false, isConsentFormAvailable: false };
+    },
+  }));
+
+  // غياب النموذج ليس رفضاً: لا نموذج ولا إعادة قراءة.
+  assert.equal(calls.includes('showConsentForm'), false, 'عُرض نموذج لا تتطلبه المنطقة');
+  assert.equal(calls.includes('getConsentInfo'), false, 'قُرئت الحالة بلا نموذج');
+  // UMP تقول: لا موافقة مطلوبة، فيُكمل الطلب بعد التهيئة.
+  assert.equal(result.canRequestAds, true);
+  assert.equal(result.outcome, 'granted');
+  assert.equal(calls.includes('initialize'), true, 'لا تهيئة بعد سماح UMP');
+});
+
+test('Android مطالب بالموافقة وفشل النموذج: فشل مؤقت لا رفض', async () => {
+  const calls: string[] = [];
+  const result = await runAdConsentFlow(baseSteps(calls, {
+    platform: 'android',
+    requestConsentInfo: async () => {
+      calls.push('requestConsentInfo');
+      return { status: 'REQUIRED', canRequestAds: false, isConsentFormAvailable: true };
+    },
+    showConsentForm: async () => {
+      calls.push('showConsentForm');
+      throw new Error('form load failed');
+    },
+  }));
+
+  assert.equal(result.canRequestAds, false);
+  assert.equal(result.outcome, 'failed');
+  assert.equal(calls.includes('initialize'), false, 'تهيئة قبل اكتمال الموافقة');
+});
+
+test('Android مطالب بالموافقة ورفض بعد النموذج: لا طلب إعلان', async () => {
+  const calls: string[] = [];
+  const result = await runAdConsentFlow(baseSteps(calls, {
+    platform: 'android',
+    requestConsentInfo: async () => {
+      calls.push('requestConsentInfo');
+      return { status: 'REQUIRED', canRequestAds: false, isConsentFormAvailable: true };
+    },
+    getConsentInfo: async () => {
+      calls.push('getConsentInfo');
+      return { status: 'REQUIRED', canRequestAds: false, isConsentFormAvailable: true };
+    },
+  }));
+
+  assert.equal(result.canRequestAds, false);
+  assert.equal(result.outcome, 'denied');
+  assert.equal(calls.includes('showConsentForm'), true, 'لم يُعرض النموذج المطلوب');
+  assert.equal(calls.includes('initialize'), false, 'طلب إعلان بـcanRequestAds=false');
+});
+
+test('Android حالة موافقة غير محددة: فشل مؤقت يُعاد', async () => {
+  const calls: string[] = [];
+  const result = await runAdConsentFlow(baseSteps(calls, {
+    platform: 'android',
+    requestConsentInfo: async () => {
+      calls.push('requestConsentInfo');
+      return { status: 'UNKNOWN', canRequestAds: false, isConsentFormAvailable: false };
+    },
+  }));
+
+  assert.equal(result.canRequestAds, false);
+  assert.equal(result.outcome, 'failed');
+  assert.equal(calls.includes('initialize'), false, 'تهيئة بلا قرار موافقة');
+});
