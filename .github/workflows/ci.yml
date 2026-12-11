@@ -221,6 +221,8 @@ jobs:
           # أسماء الاختبارات الفاشلة وحدها في السجل، ثم كتلة TAP الكاملة لكل
           # فاشل (error/stack/cause/code) لأن الاسم وحده لا يشخّص السبب.
           grep -E '^not ok' "$RUNNER_TEMP/ads-tests.log" | head -40 || true
+          # والاسم نفسه كتعليق على التشغيل، فلا يبقى مدفوناً في سجل طويل.
+          grep -E '^not ok' "$RUNNER_TEMP/ads-tests.log" | head -40 | sed 's/^/::error::/' || true
           grep -A 40 -E '^not ok' "$RUNNER_TEMP/ads-tests.log" | head -400 || true
           tail -n 20 "$RUNNER_TEMP/ads-tests.log" || true
           exit $rc
