@@ -310,26 +310,72 @@ test('canRequestAds=false بلا نموذج متاح: فشل مؤقت لا رف�
   assert.equal(calls.includes('initialize'), false, 'تهيئة بلا موافقة');
 });
 
-test('Android بلا حاجة إلى نموذج (NOT_REQUIRED): لا يُمنع الإعلان', async () => {
+test('Android بلا حاجة إلى نموذج (NOT_REQUIRED) وبلا إذن: فشل مؤقت لا منح ولا رفض', async () => {
   const calls: string[] = [];
   const result = await runAdConsentFlow(baseSteps(calls, {
     platform: 'android',
     requestConsentInfo: async () => {
       calls.push('requestConsentInfo');
-      // قيمة UMP الحقيقية في منطقة لا تتطلب نموذجاً: NOT_REQUIRED.
+      // حالة المنطقة NOT_REQUIRED، لكن UMP لم تمنح الإذن: canRequestAds=false.
       return { status: 'NOT_REQUIRED', canRequestAds: false, isConsentFormAvailable: false };
     },
   }));
 
-  // غياب النموذج ليس رفضاً: لا نموذج ولا قراءة ثانية.
+  // الحالة وحدها ليست إذناً: لا إعلان، ولا نموذج بلا سبب، ولا رفض مُلفَّق.
   assert.equal(calls.includes('showConsentForm'), false, 'عُرض نموذج لا تتطلبه المنطقة');
-  assert.equal(result.canRequestAds, true);
-  assert.equal(result.outcome, 'granted');
-  assert.equal(calls.includes('initialize'), true, 'لا تهيئة بعد سماح UMP');
-  // التشخيص يثبت القيم التي وصلت: حالة صريحة بلا نموذج.
-  assert.equal(result.diagnostic.stage, 'granted');
+  assert.equal(result.canRequestAds, false);
+  assert.equal(result.outcome, 'failed');
+  assert.equal(calls.includes('initialize'), false, 'تهيئة بلا إذن من UMP');
+  // التشخيص يثبت القيم التي وصلت: حالة صريحة بلا إذن.
+  assert.equal(result.diagnostic.stage, 'decision');
   assert.equal(result.diagnostic.status, 'NOT_REQUIRED');
+  assert.equal(result.diagnostic.canRequestAds, 'false');
   assert.equal(result.diagnostic.formAvailable, 'false');
+});
+
+test('Android: الحالات الأربع مع canRequestAds=false لا تسمح أبداً', async () => {
+  // `false` لا يُحوَّل إلى `true`، وNOT_REQUIRED/OBTAINED ليستا إذناً بذاتهما.
+  for (const status of ['NOT_REQUIRED', 'OBTAINED', 'REQUIRED', 'UNKNOWN']) {
+    const calls: string[] = [];
+    const result = await runAdConsentFlow(baseSteps(calls, {
+      platform: 'android',
+      requestConsentInfo: async () => {
+        calls.push('requestConsentInfo');
+        return { status, canRequestAds: false, isConsentFormAvailable: false };
+      },
+      showConsentForm: async () => {
+        calls.push('showConsentForm');
+        throw new Error('نموذج مطلوب وغير متاح');
+      },
+    }));
+
+    assert.equal(result.canRequestAds, false, `${status}: سماح بلا إذن`);
+    assert.notEqual(result.outcome, 'granted', `${status}: منح بلا إذن`);
+    assert.equal(calls.includes('initialize'), false, `${status}: تهيئة بلا إذن`);
+    assert.equal(result.diagnostic.canRequestAds, 'false', `${status}: تشخيص خاطئ`);
+    // الحالات التي لا تطلب UMP فيها نموذجاً أو لا تُعلم الحالة: فشل مؤقت لا رفض.
+    if (status !== 'REQUIRED') {
+      assert.equal(result.outcome, 'failed', `${status}: لُفظ رفضاً بلا رفض`);
+    }
+  }
+});
+
+test('Android: الحالات الأربع مع canRequestAds=true تسمح وتُكمل بالتهيئة', async () => {
+  for (const status of ['NOT_REQUIRED', 'OBTAINED', 'REQUIRED', 'UNKNOWN']) {
+    const calls: string[] = [];
+    const result = await runAdConsentFlow(baseSteps(calls, {
+      platform: 'android',
+      requestConsentInfo: async () => {
+        calls.push('requestConsentInfo');
+        return { status, canRequestAds: true, isConsentFormAvailable: false };
+      },
+    }));
+
+    assert.equal(result.outcome, 'granted', `${status}: لم تُمنح مع canRequestAds=true`);
+    assert.equal(calls.includes('initialize'), true, `${status}: لا تهيئة بعد الإذن`);
+    assert.equal(result.diagnostic.status, status);
+    assert.equal(result.diagnostic.canRequestAds, 'true');
+  }
 });
 
 test('Android موافقة مكتسبة (OBTAINED) بلا نموذج: تُكمل بالتهيئة', async () => {
