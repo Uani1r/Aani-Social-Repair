@@ -90,17 +90,29 @@ export function apiBaseMetaForBuild(configured: unknown): ApiBaseMeta {
 }
 
 /**
- * قرار الإقلاع من الوسم نفسه — مطابق لدلالة runtime تماماً.
- *
- * الوسم الغائب (بناء قديم) يُعامل كغياب القيمة: العنوان المؤكَّد. والوسم الذي
- * يحمل سبب رفض يُرفض بدل استخدام عنوان بديل.
+ * قرار فحص الإقلاع: القاعدة وسبب الرفض وحدهما — الوسم لا يحمل علم «مضبوطة»
+ * الذي يحمله runtime (`configured`)، فلا يُدّعى تمييزٌ لا وجود له في الوسم.
  */
-export function resolveApiBaseFromMeta(meta: ApiBaseMeta | null): ApiBaseResolution {
-  if (!meta) return resolveApiBase(undefined);
-  if (meta.problem) return { base: '', problem: meta.problem, configured: true };
+export interface ApiBaseMetaResolution {
+  /** القاعدة المستخدمة، أو '' عند الرفض. */
+  base: string;
+  /** سبب رفض القيمة المضبوطة، أو null. */
+  problem: ApiBaseProblem | null;
+}
+
+/**
+ * قرار الإقلاع من الوسم نفسه — نفس سياسة runtime: الغياب = العنوان المؤكَّد،
+ * والقيمة غير الصالحة = رفض بلا fallback.
+ */
+export function resolveApiBaseFromMeta(
+  meta: ApiBaseMeta | null,
+): ApiBaseMetaResolution {
+  if (!meta) return { base: DEFAULT_API_BASE_URL, problem: null };
+  if (meta.problem) return { base: '', problem: meta.problem };
   const content = typeof meta.content === 'string' ? meta.content.trim() : '';
-  if (!content) return { base: '', problem: 'invalid_url', configured: true };
-  return resolveApiBase(content);
+  if (!content) return { base: '', problem: 'invalid_url' };
+  const resolution = resolveApiBase(content);
+  return { base: resolution.base, problem: resolution.problem };
 }
 
 export interface ApiBaseResolution {

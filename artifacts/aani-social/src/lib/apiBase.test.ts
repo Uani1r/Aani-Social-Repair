@@ -335,7 +335,10 @@ test('سياسة واحدة للقيمة المضبوطة: Vite وboot-guard وr
   assert.deepEqual(missing, { content: DEFAULT_API_BASE_URL, problem: null });
   assert.deepEqual(apiBaseMetaForBuild(''), missing);
   assert.deepEqual(apiBaseMetaForBuild('   '), missing);
-  assert.deepEqual(resolveApiBaseFromMeta(missing), resolveApiBase(undefined));
+  assert.deepEqual(
+    resolveApiBaseFromMeta(missing),
+    { base: DEFAULT_API_BASE_URL, problem: null },
+  );
   assert.equal(resolveApiBaseFromMeta(missing).base, DEFAULT_API_BASE_URL);
 
   const runtimeMissing = resolveApiUrl('/api/health', {
@@ -351,7 +354,10 @@ test('سياسة واحدة للقيمة المضبوطة: Vite وboot-guard وr
   // 2) قيمة صالحة: هي نفسها في المسارات الثلاثة.
   const valid = apiBaseMetaForBuild('https://api.example.com/');
   assert.deepEqual(valid, { content: 'https://api.example.com', problem: null });
-  assert.deepEqual(resolveApiBaseFromMeta(valid), resolveApiBase('https://api.example.com/'));
+  assert.deepEqual(
+    resolveApiBaseFromMeta(valid),
+    { base: 'https://api.example.com', problem: null },
+  );
   assert.equal(resolveApiBaseFromMeta(valid).base, 'https://api.example.com');
 
   const runtimeValid = resolveApiUrl('/api/health', {
@@ -386,7 +392,6 @@ test('قيمة غير صالحة: رفض صريح بلا fallback في Vite وbo
     assert.deepEqual(resolveApiBaseFromMeta(meta), {
       base: '',
       problem,
-      configured: true,
     });
     assert.deepEqual(
       resolveApiUrl('/api/health', { platform: 'android', configured: invalid }),
@@ -409,7 +414,10 @@ test('وسم غائب (بناء قديم): رسالة صريحة ولا عنوا
   // البناء يكتب الوسم دائماً؛ غيابه يعني بناءً قديماً. runtime يبقى على سياسة
   // «لا قيمة = العنوان المؤكَّد»، وبوابة الإقلاع لا تخترع عنواناً بلا وسم، بل
   // تُعلن الخطأ صراحةً (لا عنوان ثانٍ مكتوب في boot-guard.js).
-  assert.deepEqual(resolveApiBaseFromMeta(null), resolveApiBase(undefined));
+  assert.deepEqual(
+    resolveApiBaseFromMeta(null),
+    { base: DEFAULT_API_BASE_URL, problem: null },
+  );
   const boot = await runBootGuard({ native: true, meta: null });
   assert.equal(boot.requested, false, 'وسم غائب لا يخترع عنواناً');
   assert.match(boot.message, /غير صالح/);
