@@ -10,8 +10,9 @@
  *  3. معرّف تطبيق AdMob في إعداد Android مرة واحدة، ولا يُستخدم وحدة إعلان،
  *     والوحدات ليست معرّفات تطبيقات.
  *  4. `.env.example` يحمل أسماء وحدات Android فارغة: لا قيمة إعلان مكتوبة فيه.
- *  5. سكربت APK Debug: عند الطلب، بلا Release ولا توقيع، ويتحقق من ملف APK
- *     نفسه ويرفعه كـ artifact قابل للتنزيل.
+ *  5. سكربت APK Debug: عند الطلب، بلا Release ولا توقيع إنتاجي، ويتحقق من ملف
+ *     APK نفسه ويرفعه كـ artifact قابل للتنزيل. الحكم على شيفرة السكربت وحدها:
+ *     أسطر التعليقات (`#`) تُسقَط قبل الفحص، فلا كلمة في شرح تُفشل الاختبار.
  */
 
 import assert from 'node:assert/strict';
@@ -55,6 +56,17 @@ function clientSources(dir: string, found: string[] = []): string[] {
     if (/\.(ts|tsx|js|jsx|json|html)$/.test(entry.name)) found.push(full);
   }
   return found;
+}
+
+/**
+ * شيفرة السكربت وحدها: كل سطر يبدأ بـ`#` بعد المسافات تعليق ويُسقَط، فلا يمرّ
+ * اسم مذكور في شرح (Release أو مفتاح توقيع) كأنه إعداد فعلي.
+ */
+function workflowCode(source: string): string {
+  return source
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('#'))
+    .join('\n');
 }
 
 test('الوحدات الأربع بأسمائها المحددة ومعرّفاتها في بناء APK Debug', () => {
@@ -141,18 +153,20 @@ test('.env.example يحمل أسماء وحدات Android فارغة بلا قي
 });
 
 test('سكربت APK Debug: عند الطلب، بلا Release، ويرفع artifact قابلاً للتنزيل', () => {
-  assert.equal(workflow.includes('workflow_dispatch:'), true, 'البناء ليس عند الطلب');
-  assert.equal(workflow.includes('assembleDebug'), true, 'لا بناء Debug');
-  // لا Release ولا توقيع في هذه المرحلة.
-  assert.equal(workflow.includes('assembleRelease'), false, 'بناء Release في سكربت Debug');
-  assert.equal(workflow.includes('signingConfig'), false, 'توقيع في سكربت Debug');
-  assert.equal(workflow.includes('keystore'), false, 'keystore في سكربت Debug');
+  // التعليقات خارج الحكم: الفحص على شيفرة السكربت نفسها.
+  const code = workflowCode(workflow);
+  assert.equal(code.includes('workflow_dispatch:'), true, 'البناء ليس عند الطلب');
+  assert.equal(code.includes('assembleDebug'), true, 'لا بناء Debug');
+  // بناء Debug وحده: لا تجميع Release ولا توقيع إنتاجي (مفتاح Debug الافتراضي وحده).
+  assert.equal(code.includes('assembleRelease'), false, 'بناء Release في سكربت Debug');
+  assert.equal(code.includes('signingConfig'), false, 'توقيع إنتاجي في سكربت Debug');
+  assert.equal(code.includes('storeFile'), false, 'signingConfig في سكربت Debug');
   // القيم الافتراضية تُتجاوز بمتغيرات المستودع بالاسم نفسه.
   for (const name of Object.keys(UNITS)) {
     assert.equal(workflow.includes(`vars.${name}`), true, `${name} غير قابل للتجاوز`);
   }
   // التحقق من ملف APK نفسه، لا الاكتفاء بنجاح Gradle.
-  assert.equal(workflow.includes('app-debug.apk'), true);
+  assert.equal(code.includes('app-debug.apk'), true);
   assert.equal(workflow.includes('unzip -tqq'), true, 'لا فحص لصلاحية ملف APK');
   assert.equal(
     workflow.includes("grep -q 'com.google.android.gms.ads.APPLICATION_ID'"),

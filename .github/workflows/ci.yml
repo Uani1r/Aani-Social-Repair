@@ -211,10 +211,12 @@ jobs:
       # ومكافأة الويب مربوطة بجلسة الخادم: الجلسة قبل العرض، و`custom_data`
       # الموقّع يُمرَّر إلى GAM، و`rewardedSlotGranted` حدث متصفح لا دليل،
       # والنجاح من صف مطالبة خادمي مؤكَّد بعد SSV وحده (5 عملات في free_balance).
+      # القائمة في `test:ads` وحدها (package.json) فلا تبقى نسخة ثانية هنا،
+      # و`admobUnits.test.ts` (ربط وحدات AdMob وسكربت APK Debug) بينها.
       - name: Unit tests @workspace/aani-social (web ads slots and limits)
         run: |
           set +e
-          pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/ads/adRaceRegressions.test.ts ./src/lib/ads/adsIntegration.test.ts ./src/lib/ads/consentFlow.test.ts ./src/lib/ads/diagnostics.test.ts ./src/lib/ads/formats.test.ts ./src/lib/ads/nativeFeed.test.ts ./src/lib/ads/popularityBanner.test.ts ./src/lib/ads/reelsInterstitial.test.ts ./src/lib/ads/rules.test.ts ./src/lib/ads/providerWeb.test.ts ./src/lib/ads/webRewarded.test.ts ./src/lib/androidPermissions.test.ts > "$RUNNER_TEMP/ads-tests.log" 2>&1
+          pnpm --filter @workspace/aani-social run test:ads > "$RUNNER_TEMP/ads-tests.log" 2>&1
           rc=$?
           # أسماء الاختبارات الفاشلة وحدها في السجل، ثم كتلة TAP الكاملة لكل
           # فاشل (error/stack/cause/code) لأن الاسم وحده لا يشخّص السبب.

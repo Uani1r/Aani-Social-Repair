@@ -173,12 +173,12 @@ CDN)، وكود HTTP، والمرحلة — بلا `Bearer` ولا معرّف ح
 
 ## 6. الاختبارات في CI
 
-الخطوة `pnpm --filter @workspace/aani-social exec tsx --test ...` (web ads
-slots and limits) تشمل: `adRaceRegressions.test.ts`، `formats.test.ts`،
-`diagnostics.test.ts`، `reelsInterstitial.test.ts`، `popularityBanner.test.ts`،
-`androidPermissions.test.ts`، مع بقية اختبارات الإعلانات القائمة. وخطوة
-مستقلة تشغّل `apiBase.test.ts` (عنوان الـAPI على الويب وAndroid). Typecheck
-وBuild في CI نفسه.
+الخطوة `pnpm --filter @workspace/aani-social run test:ads` (web ads slots
+and limits) تشغّل قائمة `test:ads` في `package.json` وحدها: `adRaceRegressions.test.ts`،
+`admobUnits.test.ts`، `formats.test.ts`، `diagnostics.test.ts`،
+`reelsInterstitial.test.ts`، `popularityBanner.test.ts`، `androidPermissions.test.ts`،
+مع بقية اختبارات الإعلانات القائمة. وخطوة مستقلة تشغّل `apiBase.test.ts`
+(عنوان الـAPI على الويب وAndroid). Typecheck وBuild في CI نفسه.
 
 ## 7. تشخيص الإعلانات في لوحة الإدارة
 
@@ -280,5 +280,6 @@ slots and limits) تشمل: `adRaceRegressions.test.ts`، `formats.test.ts`،
 - الـArtifact: `aani-android-debug-apk`، ويُحمَّل من صفحة تشغيل الـworkflow
   (Run → Artifacts → `aani-android-debug-apk.zip`).
 - التثبيت: فك الضغط ثم تثبيت `app-debug.apk` على جهاز Android (السماح
-  بالتثبيت من مصادر غير معروفة). لا يحتاج keystore: بناء Debug غير موقَّع.
-- لا Release هنا: لا `assembleRelease` ولا توقيع إنتاجي ولا نشر للمتجر.
+  بالتثبيت من مصادر غير معروفة). يُوقَّع Debug تلقائياً بمفتاح Debug الافتراضي
+  من Android SDK: لا يحتاج مفتاحاً شخصياً ولا مفتاح Release.
+- لا Release هنا: `:app:assembleDebug` وحده، ولا نشر للمتجر.
