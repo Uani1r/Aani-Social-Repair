@@ -838,11 +838,21 @@ jobs:
 
   # وسام الوردة (20271232000000) على PostgreSQL مؤقت: بيئة إدارة الصلاحيات
   # (auth + profiles + RBAC)، ثم ترحيل RBAC وترحيل الإجراءات وسجل التدقيق،
-  # ثم ترحيل الصلاحيات الفعلية (20280102000000)، ثم ترحيل الوسام مرتين
-  # (idempotency)، ثم الاختبار: الأعمدة والافتراضيات والحدود، ومنح الأعمدة
-  # (الإحداثيات والحجم لصاحب الحساب وحده)، وحارس الحالة من جلسة عميل (42501)،
-  # وحدود صف صاحب الحساب (لا حساب آخر)، والمنح والسحب الإداري بالصلاحية
-  # والتدقيق، ورفض الحسابات المحمية والحساب العادي، وبقاء الموضع محفوظاً.
+  # ثم ترحيل الصلاحيات الفعلية (20280102000000)، ثم **مسار إنشاء قاعدة
+  # جديدة**: أعمدة الملف التي يعدّلها صاحب الحساب تُضاف، ثم يُطبَّق
+  # 20271201000005 فعلياً على قاعدة نظيفة (بلا منح UPDATE على الجدول) ويُتحقق
+  # أن منح الأعمدة وحده هو ما يمنح التعديل، بلا is_verified ولا anon، ثم يُحاكى
+  # سيناريو الانحدار: منح UPDATE على مستوى الجدول الذي كان schema.sql يمنحه
+  # (grant insert, update on public.profiles، وصار grant insert وحده) لأن المنح
+  # تُجمع ولا تُطرح: منح الجدول يجعل is_verified قابلاً للكتابة رغم استثنائه،
+  # ثم ترحيل الوسام مرتين (idempotency)، ثم الترحيل التصحيحي
+  # 20271232000100 (سحب منح الجدول من PUBLIC وanon وauthenticated) مرتين،
+  # ثم الاختبار: الأعمدة والافتراضيات والحدود، ومنح الأعمدة (الإحداثيات والحجم
+  # لصاحب الحساب وحده)، وبقاء منح تعديل الملف بعد سحب منح الجدول، وغياب منح
+  # الجدول ومنح الحالة ومنح التوثيق من أي دور عميل، وحارس الحالة من جلسة عميل
+  # (42501)، وحدود صف صاحب الحساب (لا حساب آخر)، والمنح والسحب الإداري
+  # بالصلاحية والتدقيق، ورفض الحسابات المحمية والحساب العادي، وبقاء الموضع
+  # محفوظاً.
   #
   # لماذا يُضاف إلى CI (سبب تقني): لا توجد طرفية ولا قاعدة محلية هنا، ولا
   # يجوز تطبيق أي ترحيل على الإنتاج، فالتشغيل على PostgreSQL داخل CI هو
@@ -897,11 +907,117 @@ jobs:
       - name: Apply the admin permission management migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280102000000_aani_admin_permission_management.sql
 
+      # أعمدة الملف التي يعدّلها صاحب الحساب في الإنتاج. بيئة الاختبار تبني
+      # profiles بأعمدة أقل، فتُضاف قبل الترحيل حتى يشملها منح الأعمدة الديناميكي.
+      - name: Add the profile edit columns that production has
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          alter table public.profiles
+            add column if not exists display_name text not null default 'New member';
+          alter table public.profiles
+            add column if not exists bio text not null default '';
+          SQL
+
+      # مسار إنشاء قاعدة جديدة: schema.sql يمنح INSERT وSELECT بأعمدة محددة
+      # فقط، ولا يمنح UPDATE على الجدول. منح UPDATE على أعمدة الملف يأتي من
+      # هذا الترحيل المعتمد وحده (كل الأعمدة إلا is_verified وis_deactivated
+      # وid وcreated_at وupdated_at). يُطبَّق هنا فعلياً على قاعدة نظيفة
+      # (البيئة تمنح SELECT وحده) لإثبات أن تعديل الملف يعمل بلا منح جدول.
+      - name: Apply the profile verification and deletion migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000005_aani_admin_verify_and_delete.sql
+
+      # إثبات مسار القاعدة الجديدة: منح الأعمدة موجود، ومنح الجدول غير موجود،
+      # والأعمدة المحمية والمعرّف وأعمدة الوقت غير ممنوحة لأي دور عميل.
+      - name: Assert the fresh database grants the profile edit columns
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          declare
+            v_column record;
+          begin
+            if exists (
+              select 1
+              from pg_class c
+              cross join lateral aclexplode(coalesce(c.relacl, '{}'::aclitem[])) a
+              left join pg_roles r on r.oid = a.grantee
+              where c.oid = 'public.profiles'::regclass
+                and a.privilege_type = 'UPDATE'
+                and coalesce(r.rolname, 'PUBLIC') in ('PUBLIC', 'anon', 'authenticated')
+            ) then
+              raise exception 'the fresh path must not grant table-level UPDATE on profiles';
+            end if;
+
+            for v_column in
+              select a.attname
+              from pg_attribute a
+              where a.attrelid = 'public.profiles'::regclass
+                and a.attnum > 0
+                and not a.attisdropped
+            loop
+              if v_column.attname in ('id', 'created_at', 'updated_at', 'is_verified', 'is_deactivated') then
+                if has_column_privilege('authenticated', 'public.profiles', v_column.attname, 'UPDATE') then
+                  raise exception 'the fresh path must not grant UPDATE on %', v_column.attname;
+                end if;
+              elsif not has_column_privilege('authenticated', 'public.profiles', v_column.attname, 'UPDATE') then
+                raise exception 'the fresh path must grant UPDATE on %', v_column.attname;
+              end if;
+
+              if has_column_privilege('anon', 'public.profiles', v_column.attname, 'UPDATE') then
+                raise exception 'the fresh path must not grant anon UPDATE on %', v_column.attname;
+              end if;
+            end loop;
+          end
+          $$;
+          SQL
+
+      # سيناريو الانحدار: schema.sql كان يمنح UPDATE على الجدول لـauthenticated،
+      # ومنح الجدول يتجاوز منح الأعمدة ويمنح is_verified أيضاً، فكان الحارس وحده
+      # يردّ الطلب. يُحاكى ذلك قبل ترحيل الوسام حتى يثبت التصحيحي أنه يسحبه
+      # ولا يمسّ منح تعديل الملف.
+      - name: Seed the table-level UPDATE that schema.sql used to grant
+        run: >-
+          psql -v ON_ERROR_STOP=1 -c "grant update on table public.profiles
+          to public, anon, authenticated;"
+
+      - name: Assert the seeded table grant landed
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          begin
+            if not has_table_privilege('anon', 'public.profiles', 'UPDATE')
+               or not has_table_privilege('authenticated', 'public.profiles', 'UPDATE')
+               or not exists (
+                 select 1
+                 from pg_class c
+                 cross join lateral aclexplode(coalesce(c.relacl, '{}'::aclitem[])) a
+                 where c.oid = 'public.profiles'::regclass
+                   and a.privilege_type = 'UPDATE'
+                   and a.grantee = 0
+               ) then
+              raise exception 'the seeded table-level UPDATE did not land';
+            end if;
+
+            -- منح الجدول يمنح العمود المحمي أيضاً: الثغرة قائمة قبل التصحيحي.
+            if not has_column_privilege('authenticated', 'public.profiles', 'is_verified', 'UPDATE') then
+              raise exception 'the seeded table grant must confer the verified column';
+            end if;
+          end
+          $$;
+          SQL
+
       - name: Apply the profile rose badge migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271232000000_aani_profile_rose_badge.sql
 
       - name: Re-apply the profile rose badge migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271232000000_aani_profile_rose_badge.sql
+
+      # الترحيل التصحيحي: سحب منح الجدول بعد ترحيل الوسام، ثم إعادة تطبيقه
+      # (idempotency) قبل الاختبار.
+      - name: Apply the corrective table-level UPDATE revoke migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271232000100_aani_profile_rose_badge_table_update_revoke.sql
+
+      - name: Re-apply the corrective table-level UPDATE revoke migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271232000100_aani_profile_rose_badge_table_update_revoke.sql
 
       - name: Assert the columns, the grants, the guard and the admin grant/revoke
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_rose_badge.test.sql

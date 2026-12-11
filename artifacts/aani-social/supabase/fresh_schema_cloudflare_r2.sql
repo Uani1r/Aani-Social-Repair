@@ -784,7 +784,7 @@ grant select (
   hd_uploads, data_saver, font_preference, gender, is_private, is_deactivated,
   is_nearby_visible, created_at, updated_at
 ) on table public.profiles to authenticated;
-grant insert, update on public.profiles to authenticated;
+grant insert on public.profiles to authenticated;
 
 grant select, insert, update, delete on public.posts to authenticated;
 grant select, insert, update, delete on public.media_assets to authenticated;
