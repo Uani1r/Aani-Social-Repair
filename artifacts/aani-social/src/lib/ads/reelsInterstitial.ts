@@ -7,6 +7,8 @@
  * - لا يُعرض الإعلان قبل أول ريل ولا على شريحة بلا معرّف ريل (شريحة تحميل).
  * - المفتاح يعتمد على معرّف الريل لا رقم الفهرس: إعادة الرسم أو إعادة الترتيب
  *   لا تكرران الإعلان نفسه.
+ * - هوية الريل تُثبَّت عند بدء الطلب، فلا يُعاد ربط الطلب المعلّق بمقطع جديد
+ *   عند تغيير `activeIndex`، ويُلغى الطلب ويُصفَّر الموضع إن تبدّل المقطع.
  * - هذا الملف نقي: لا SDK ولا شبكة ولا React، فالاختبار يغطيه كاملاً.
  */
 
@@ -40,6 +42,47 @@ export function reelsInterstitialSlot(input: ReelsInterstitialSlotInput): number
 /** مفتاح ثابت للإعلان: الموضع + الريل الذي وصل إليه المستخدم. */
 export function reelsInterstitialKey(slot: number, reelId: string): string {
   return `reels:interstitial:${slot}:${reelId}`;
+}
+
+/** محاولة إعلان واحدة: الموضع والريل المثبَّت عند بدء الطلب. */
+export interface ReelsInterstitialAttempt {
+  slot: number;
+  reelId: string;
+}
+
+/**
+ * بدء محاولة إعلان: هوية الريل تُثبَّت هنا عند بدء الطلب، فلا يُعاد ربط
+ * الطلب المعلّق بمقطع جديد عند تغيير `activeIndex`، ولا يبدأ طلب ثانٍ قبل
+ * انتهاء الأول. بلا موضع أو بلا معرّف ريل لا محاولة (شريحة تحميل).
+ */
+export function beginReelsInterstitialAttempt(input: {
+  slot: number | null;
+  reelId: string | null | undefined;
+  /** المحاولة الجارية الآن، أو null. */
+  active: ReelsInterstitialAttempt | null;
+}): ReelsInterstitialAttempt | null {
+  if (input.active) return null;
+  if (input.slot === null) return null;
+  const reelId = typeof input.reelId === 'string' ? input.reelId.trim() : '';
+  if (!reelId) return null;
+  return { slot: input.slot, reelId };
+}
+
+/**
+ * هل تبدّل المقطع الظاهر عن مقطع المحاولة الجارية؟ يقرّر **الإلغاء** وحده،
+ * فلا يُعرض الإعلان لمقطع لم يبدأ الطلب من أجله.
+ *
+ * بلا محاولة جارية، أو بشريحة بلا معرّف ريل (تحميل) لا تبديل مؤكَّد — فلا
+ * إلغاء عبثي أثناء إعادة الرسم.
+ */
+export function reelsInterstitialMoved(
+  attempt: ReelsInterstitialAttempt | null,
+  reelId: string | null | undefined,
+): boolean {
+  if (!attempt) return false;
+  const next = typeof reelId === 'string' ? reelId.trim() : '';
+  if (!next) return false;
+  return next !== attempt.reelId;
 }
 
 /**
