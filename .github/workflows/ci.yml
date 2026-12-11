@@ -838,16 +838,19 @@ jobs:
 
   # وسام الوردة (20271232000000) على PostgreSQL مؤقت: بيئة إدارة الصلاحيات
   # (auth + profiles + RBAC)، ثم ترحيل RBAC وترحيل الإجراءات وسجل التدقيق،
-  # ثم ترحيل الصلاحيات الفعلية (20280102000000)، ثم **منح UPDATE على مستوى
-  # الجدول** كما في الإنتاج (schema.sql: grant insert, update on
-  # public.profiles to authenticated) لأن المنح تُجمع ولا تُطرح، ثم ترحيل
+  # ثم ترحيل الصلاحيات الفعلية (20280102000000)، ثم **حالة ما بعد
+  # 20271201000005** (منح UPDATE على أعمدة تعديل الملف لـauthenticated وحدها،
+  # بلا is_verified) **زائد منح UPDATE على مستوى الجدول** كما في schema.sql
+  # (grant insert, update on public.profiles) لأن المنح تُجمع ولا تُطرح: منح
+  # الجدول يجعل is_verified قابلاً للكتابة رغم استثنائه، ثم ترحيل
   # الوسام مرتين (idempotency)، ثم الترحيل التصحيحي
   # 20271232000100 (سحب منح الجدول من PUBLIC وanon وauthenticated) مرتين،
   # ثم الاختبار: الأعمدة والافتراضيات والحدود، ومنح الأعمدة (الإحداثيات والحجم
-  # لصاحب الحساب وحده)، وغياب منح الجدول ومنح الحالة من أي دور عميل، وحارس
-  # الحالة من جلسة عميل (42501)، وحدود صف صاحب الحساب (لا حساب آخر)، والمنح
-  # والسحب الإداري بالصلاحية والتدقيق، ورفض الحسابات المحمية والحساب العادي،
-  # وبقاء الموضع محفوظاً.
+  # لصاحب الحساب وحده)، وبقاء منح تعديل الملف بعد سحب منح الجدول، وغياب منح
+  # الجدول ومنح الحالة ومنح التوثيق من أي دور عميل، وحارس الحالة من جلسة عميل
+  # (42501)، وحدود صف صاحب الحساب (لا حساب آخر)، والمنح والسحب الإداري
+  # بالصلاحية والتدقيق، ورفض الحسابات المحمية والحساب العادي، وبقاء الموضع
+  # محفوظاً.
   #
   # لماذا يُضاف إلى CI (سبب تقني): لا توجد طرفية ولا قاعدة محلية هنا، ولا
   # يجوز تطبيق أي ترحيل على الإنتاج، فالتشغيل على PostgreSQL داخل CI هو
@@ -902,19 +905,62 @@ jobs:
       - name: Apply the admin permission management migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280102000000_aani_admin_permission_management.sql
 
-      # الإنتاج يمنح UPDATE على مستوى الجدول (schema.sql: grant insert, update on
-      # public.profiles to authenticated). المنح تُجمع ولا تُطرح: منح الجدول يمنح
-      # rose_badge_enabled أيضاً مهما سُحب عموده. يُحاكى هذا المنح قبل الترحيل
-      # حتى يثبت التصحيحي 20271232000100 أنه يسحبه فعلاً، لا أن يمرّ الفحص
-      # بسبب خلوّ قاعدة الاختبار منه.
-      - name: Seed the table-level UPDATE grant that production has
-        run: >-
-          psql -v ON_ERROR_STOP=1 -c "grant update on table public.profiles
-          to public, anon, authenticated;"
+      # حالة ما بعد 20271201000005 (التوثيق والحذف الآمن): يسحب UPDATE على مستوى
+      # الجدول وعلى كل الأعمدة من anon وauthenticated، ثم يمنح authenticated
+      # UPDATE على كل عمود إلا (is_verified, is_deactivated, id, created_at,
+      # updated_at) — وهي منح تعديل الملف الشخصي التي يعتمد عليها التطبيق.
+      # يُحاكى ناتج ذلك هنا قبل ترحيل الوسام، ويُضاف إليه منح UPDATE على مستوى
+      # الجدول الذي يبقى في schema.sql (grant insert, update on public.profiles):
+      # المنح تُجمع ولا تُطرح، فمنح الجدول يجعل كل الأعمدة (ومعها is_verified)
+      # قابلة للكتابة حتى لو مُنحت أعمدة بعينها. الترحيل التصحيحي 20271232000100
+      # هو ما يسحب منح الجدول، فيجب أن يُثبت أنه يزيله ولا يمسّ منح الأعمدة.
+      - name: Seed the ACL that 20271201000005 leaves, plus the table grant
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          alter table public.profiles
+            add column if not exists is_verified boolean not null default false;
 
-      # تحقق من أن المنح المحاكى وقع فعلاً: بدونه يصير فحص منح الجدول في
-      # الاختبار فحصاً فارغاً يمرّ دائماً.
-      - name: Assert the seeded table-level grant landed
+          do $$
+          declare
+            v_all_columns text;
+            v_allowed_columns text;
+          begin
+            execute 'revoke update on table public.profiles from anon, authenticated';
+
+            select string_agg(format('%I', a.attname), ', ') into v_all_columns
+            from pg_attribute a
+            where a.attrelid = 'public.profiles'::regclass
+              and a.attnum > 0
+              and not a.attisdropped;
+
+            if v_all_columns is not null then
+              execute format(
+                'revoke update (%s) on table public.profiles from anon, authenticated',
+                v_all_columns);
+            end if;
+
+            select string_agg(format('%I', a.attname), ', ') into v_allowed_columns
+            from pg_attribute a
+            where a.attrelid = 'public.profiles'::regclass
+              and a.attnum > 0
+              and not a.attisdropped
+              and a.attname not in ('is_verified', 'is_deactivated', 'id', 'created_at', 'updated_at');
+
+            if v_allowed_columns is not null then
+              execute format(
+                'grant update (%s) on public.profiles to authenticated',
+                v_allowed_columns);
+            end if;
+
+            execute 'grant update on table public.profiles to public, anon, authenticated';
+          end
+          $$;
+          SQL
+
+      # تحقق من أن الحالة المحاكاة وقعت فعلاً: بدونه يصير فحص منح الجدول ومنح
+      # الأعمدة في الاختبار فحصاً فارغاً يمرّ دائماً. منح الجدول وحده يجعل
+      # is_verified قابلاً للكتابة — وهذا هو أثر المنح الواسع الذي يُغلقه التصحيحي.
+      - name: Assert the seeded ACL landed
         run: |
           psql -v ON_ERROR_STOP=1 <<'SQL'
           do $$
@@ -930,6 +976,19 @@ jobs:
                    and a.grantee = 0
                ) then
               raise exception 'the seeded table-level UPDATE did not land';
+            end if;
+
+            -- منح تعديل الملف كما يتركها 20271201000005.
+            if not has_column_privilege('authenticated', 'public.profiles', 'username', 'UPDATE')
+               or not has_column_privilege('authenticated', 'public.profiles', 'full_name', 'UPDATE')
+               or not has_column_privilege('authenticated', 'public.profiles', 'avatar_url', 'UPDATE')
+               or not has_column_privilege('authenticated', 'public.profiles', 'city', 'UPDATE') then
+              raise exception 'the seeded profile edit grants did not land';
+            end if;
+
+            -- منح الجدول يمنح العمود المحمي أيضاً: الثغرة قائمة قبل التصحيحي.
+            if not has_column_privilege('authenticated', 'public.profiles', 'is_verified', 'UPDATE') then
+              raise exception 'the seeded table grant must confer the verified column';
             end if;
           end
           $$;
