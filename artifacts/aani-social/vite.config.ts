@@ -14,6 +14,7 @@ import {
 } from './src/lib/netlifyApiProxy';
 import {
   API_BASE_URL_ENV,
+  DEFAULT_API_BASE_URL,
   apiBaseMetaForBuild,
 } from './src/lib/apiBase';
 
@@ -101,6 +102,12 @@ export default defineConfig(async ({ mode }) => {
   // بلا طلب إلى https://localhost/api داخل التطبيق. الاسم والسمة هنا مطابقان
   // لـAPI_BASE_META_NAME وAPI_BASE_PROBLEM_ATTRIBUTE في apiBase.ts
   // (يثبتهما apiBase.test.ts).
+  //
+  // ووسم العنوان المؤكَّد يُكتب دائماً: يقرأه boot-guard عند غياب وسم
+  // aani-api-base، فتكون سياسة الغياب نفسها في runtime وبوابة الإقلاع
+  // (الغياب = DEFAULT_API_BASE_URL). العنوان يأتي من apiBase.ts وحده،
+  // فpublic/boot-guard.js يبقى بلا عنوان مطلق مكتوب.
+  const apiBaseDefaultMeta = `<meta name="aani-api-base-default" content="${DEFAULT_API_BASE_URL}">`;
   const apiBaseMetaPlugin: Plugin = {
     name: 'aani-api-base-meta',
     transformIndexHtml(html) {
@@ -110,7 +117,7 @@ export default defineConfig(async ({ mode }) => {
       const meta = `<meta name="aani-api-base"${attributes}>`;
       return html.includes('aani-api-base')
         ? html
-        : html.replace('</head>', `    ${meta}\n  </head>`);
+        : html.replace('</head>', `    ${meta}\n    ${apiBaseDefaultMeta}\n  </head>`);
     },
   };
 

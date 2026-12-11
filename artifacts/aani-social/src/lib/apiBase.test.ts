@@ -13,6 +13,9 @@
  *  5. كل طلبات `/api` في التطبيق تمرّ من المصدر الواحد (apiBase)،
  *     وpublic/boot-guard.js يقرأ العنوان من وسم index.html بلا مسار نسبي
  *     على الأجهزة.
+ *  6. وسم غائب = العنوان المؤكَّد نفسه في runtime وبوابة الإقلاع (من وسم
+ *     البناء `aani-api-base-default`)، والوسم الحاضر الفارغ أو غير الصالح =
+ *     رفض صريح بلا عنوان بديل (متمايزان).
  */
 
 import assert from 'node:assert/strict';
@@ -22,9 +25,11 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
 import {
+  API_BASE_DEFAULT_META_NAME,
   API_BASE_META_NAME,
   API_BASE_PROBLEM_ATTRIBUTE,
   API_BASE_URL_ENV,
+  API_HEALTH_PATH,
   ApiBaseError,
   DEFAULT_API_BASE_URL,
   apiBaseMetaForBuild,
@@ -36,6 +41,7 @@ import {
   resolveApiBase,
   resolveApiBaseFromMeta,
   resolveApiUrl,
+  type ApiBaseMeta,
 } from './apiBase';
 
 const srcRoot = new URL('..', import.meta.url);
@@ -240,6 +246,8 @@ function bootElement(attributes: Record<string, string> = {}): BootElement {
 async function runBootGuard(options: {
   native: boolean;
   meta?: { content: string; problem?: string | null } | null;
+  /** وسم العنوان المؤكَّد الذي يكتبه البناء دائماً (يُقرأ عند غياب الوسم). */
+  defaultMeta?: { content: string } | null;
 }): Promise<{ requested: boolean; url: string; message: string }> {
   const created: BootElement[] = [];
   const timers: Array<() => void> = [];
@@ -253,14 +261,20 @@ async function runBootGuard(options: {
     }
     meta = bootElement(attributes);
   }
+  let defaultMeta: BootElement | null = null;
+  if (options.defaultMeta) {
+    defaultMeta = bootElement({ content: options.defaultMeta.content });
+  }
 
   const documentStub = {
     readyState: 'complete',
     body: bootElement(),
     getElementById: (id: string) => (id === 'root' ? { childElementCount: 0 } : null),
-    querySelector: (selector: string) => (
-      selector === `meta[name="${API_BASE_META_NAME}"]` ? meta : null
-    ),
+    querySelector: (selector: string) => {
+      if (selector === `meta[name="${API_BASE_META_NAME}"]`) return meta;
+      if (selector === `meta[name="${API_BASE_DEFAULT_META_NAME}"]`) return defaultMeta;
+      return null;
+    },
     createElement: (tagName: string) => {
       const element = bootElement({ tag: tagName });
       created.push(element);
@@ -329,6 +343,19 @@ test('سياسة واحدة للقيمة المضبوطة: Vite وboot-guard وr
   );
   // بوابة الإقلاع تقرأ السبب نفسه من الوسم.
   assert.equal(bootGuardSource.includes(API_BASE_PROBLEM_ATTRIBUTE), true);
+  // والبناء يكتب وسم العنوان المؤكَّد دائماً (يقرأه boot-guard عند الغياب)،
+  // والبوابة تقرؤه ولا تحمل عنواناً مطلقاً مكتوباً بنفسها.
+  assert.equal(
+    config.includes(`name="${API_BASE_DEFAULT_META_NAME}"`),
+    true,
+    'البناء لا يكتب وسم العنوان المؤكَّد',
+  );
+  assert.equal(config.includes('DEFAULT_API_BASE_URL'), true);
+  assert.equal(
+    bootGuardSource.includes(`meta[name="${API_BASE_DEFAULT_META_NAME}"]`),
+    true,
+  );
+  assert.equal(bootGuardSource.includes(DEFAULT_API_BASE_URL), false);
 
   // 1) بلا قيمة: العنوان المؤكَّد في المسارات الثلاثة.
   const missing = apiBaseMetaForBuild(undefined);
@@ -410,16 +437,130 @@ test('قيمة غير صالحة: رفض صريح بلا fallback في Vite وbo
   }
 });
 
-test('وسم غائب (بناء قديم): رسالة صريحة ولا عنوان مخترع', async () => {
-  // البناء يكتب الوسم دائماً؛ غيابه يعني بناءً قديماً. runtime يبقى على سياسة
-  // «لا قيمة = العنوان المؤكَّد»، وبوابة الإقلاع لا تخترع عنواناً بلا وسم، بل
-  // تُعلن الخطأ صراحةً (لا عنوان ثانٍ مكتوب في boot-guard.js).
+/**
+ * قرار runtime على الوسم نفسه: عنوان الفحص المتوقَّع، أو '' عند الرفض.
+ * كل حالة تُقارن بقرار بوابة الإقلاع، فلا سياسة ثانية ولا عنوانان.
+ */
+function metaHealthUrl(meta: ApiBaseMeta | null): string {
+  const resolution = resolveApiBaseFromMeta(meta);
+  return resolution.problem ? '' : `${resolution.base}${API_HEALTH_PATH}`;
+}
+
+/**
+ * وسم العنوان المؤكَّد كما يكتبه البناء: `DEFAULT_API_BASE_URL` من apiBase.ts
+ * عبر vite.config.ts. البوابة تقرؤه عند غياب وسم `aani-api-base`، فلا عنوان
+ * مطلق مكتوب في public/boot-guard.js.
+ */
+const BUILD_DEFAULT_META = { content: DEFAULT_API_BASE_URL };
+
+test('وسم غائب: العنوان المؤكَّد نفسه في runtime وبوابة الإقلاع', async () => {
+  // الوسم قد يغيب (وسم أُزيل أو صفحة بلا الوسم). سياسة runtime: «لا قيمة =
+  // العنوان المؤكَّد»، وبوابة الإقلاع تقرأ العنوان المؤكَّد من وسم البناء نفسه
+  // — لا رفض ولا عنوان مخترع ولا مسار نسبي على الأجهزة.
   assert.deepEqual(
     resolveApiBaseFromMeta(null),
     { base: DEFAULT_API_BASE_URL, problem: null },
   );
-  const boot = await runBootGuard({ native: true, meta: null });
-  assert.equal(boot.requested, false, 'وسم غائب لا يخترع عنواناً');
+  assert.equal(metaHealthUrl(null), `${DEFAULT_API_BASE_URL}${API_HEALTH_PATH}`);
+
+  const runtime = resolveApiUrl('/api/health', { platform: 'android', configured: '' });
+  assert.equal(runtime.ok, true);
+  const boot = await runBootGuard({
+    native: true,
+    meta: null,
+    defaultMeta: BUILD_DEFAULT_META,
+  });
+  assert.equal(boot.requested, true, 'وسم غائب لم يفحص العنوان المؤكَّد');
+  assert.equal(boot.url, runtime.ok ? runtime.url : '');
+  assert.equal(boot.url, `${DEFAULT_API_BASE_URL}${API_HEALTH_PATH}`);
+  assert.equal(boot.url.includes('localhost'), false);
+  assert.equal(boot.message.includes('غير صالح'), false);
+});
+
+test('وسم حاضر فارغ: رفض صريح ومميَّز عن الغياب (لا عنوان بديل)', async () => {
+  // الفارغ الحاضر ليس غياباً: runtime يرفضه (invalid_url)، وبوابة الإقلاع
+  // ترفضه أيضاً بلا فحص — ولا تستعمل العنوان المؤكَّد مكانه ولو كان وسمه حاضراً.
+  const empty: ApiBaseMeta = { content: '', problem: null };
+  assert.deepEqual(
+    resolveApiBaseFromMeta(empty),
+    { base: '', problem: 'invalid_url' },
+  );
+  assert.equal(metaHealthUrl(empty), '');
+  // الغياب يعطي العنوان المؤكَّد — فالقراران مختلفان فعلاً.
+  assert.notEqual(metaHealthUrl(null), metaHealthUrl(empty));
+
+  const boot = await runBootGuard({
+    native: true,
+    meta: { content: '' },
+    defaultMeta: BUILD_DEFAULT_META,
+  });
+  assert.equal(boot.requested, false, 'الوسم الفارغ استعمل عنواناً بديلاً');
+  assert.equal(boot.url, metaHealthUrl(empty));
+  assert.match(boot.message, /غير صالح/);
+  assert.match(boot.message, /invalid_url/);
+  assert.equal(boot.message.includes(DEFAULT_API_BASE_URL), false);
+});
+
+test('كل حالة: قرار بوابة الإقلاع = قرار runtime (غياب/صالح/فارغ/غير صالح)', async () => {
+  const cases: Array<{
+    name: string;
+    meta: ApiBaseMeta | null;
+    bootMeta: { content: string; problem?: string | null } | null;
+  }> = [
+    {
+      name: 'غياب',
+      meta: null,
+      bootMeta: null,
+    },
+    {
+      name: 'صالح',
+      meta: apiBaseMetaForBuild('https://api.example.com/'),
+      bootMeta: apiBaseMetaForBuild('https://api.example.com/'),
+    },
+    {
+      name: 'فارغ حاضر',
+      meta: { content: '', problem: null },
+      bootMeta: { content: '' },
+    },
+    {
+      name: 'http غير صالح',
+      meta: apiBaseMetaForBuild('http://api.example.com'),
+      bootMeta: apiBaseMetaForBuild('http://api.example.com'),
+    },
+    {
+      name: 'بلا مضيف غير صالح',
+      meta: apiBaseMetaForBuild('api.example.com'),
+      bootMeta: apiBaseMetaForBuild('api.example.com'),
+    },
+  ];
+
+  for (const entry of cases) {
+    const boot = await runBootGuard({
+      native: true,
+      meta: entry.bootMeta,
+      defaultMeta: BUILD_DEFAULT_META,
+    });
+    // العنوان الذي طلبه فحص الإقلاع = العنوان الذي يقوله قرار runtime نفسه.
+    assert.equal(boot.url, metaHealthUrl(entry.meta), `${entry.name}: عنوان مختلف`);
+    assert.equal(
+      boot.requested,
+      metaHealthUrl(entry.meta) !== '',
+      `${entry.name}: فحص بلا عنوان أو عنوان بلا فحص`,
+    );
+    // الحالة النهائية الرسالة: لا عنوان بديل عند الرفض.
+    if (!boot.requested) assert.match(boot.message, /غير صالح/);
+  }
+
+  // والويب يبقى نسبياً في كل الحالات (بلا عنوان مطلق).
+  const web = await runBootGuard({ native: false, meta: null });
+  assert.equal(web.url, API_HEALTH_PATH);
+});
+
+test('بلا أي وسم (بناء أقدم من الوسمين): رفض صريح بلا عنوان مخترع', async () => {
+  // هذا البناء لا يحمل العنوان المؤكَّد في أي وسم، فلا عنوان مؤكَّد يُفحص:
+  // رفض صريح (meta_missing) بدل اختراع عنوان أو فحص عنوان لن يستعمله التطبيق.
+  const boot = await runBootGuard({ native: true, meta: null, defaultMeta: null });
+  assert.equal(boot.requested, false, 'فحص بلا عنوان مؤكَّد');
   assert.match(boot.message, /غير صالح/);
   assert.match(boot.message, /meta_missing/);
 });

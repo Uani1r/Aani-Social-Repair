@@ -14,6 +14,11 @@
  * - البناء (`vite.config.ts`) وبوابة الإقلاع (`public/boot-guard.js`) تستعملان
  *   السياسة نفسها: غياب القيمة = العنوان المؤكَّد، والقيمة غير الصالحة = رفض
  *   بلا fallback (`apiBaseMetaForBuild`)، فلا ينجح فحص الإقلاع ثم تفشل الطلبات.
+ *   وسم غائب (بناء قديم أو وسم أُزيل) = العنوان المؤكَّد في البوابة أيضاً:
+ *   تقرؤه من وسم `aani-api-base-default` الذي يكتبه البناء من
+ *   `DEFAULT_API_BASE_URL`، فلا عنوان مطلق مكتوب في `public/boot-guard.js`
+ *   (يمنعه apiEndpoints.test.ts). والوسم الحاضر الفارغ يُرفض ولا يُعدّ غياباً،
+ *   كما في `resolveApiBaseFromMeta`.
  * - الوحدة نقية (بلا React ولا حزمة Capacitor): المنصة تُقرأ من كائن
  *   `window.Capacitor` الذي يحقنه التشغيل (نفس ما يقرأه public/boot-guard.js)،
  *   أو تُحقن في الاختبار — فلا اعتماد على `@capacitor/core` في مسار بلا WebView.
@@ -29,6 +34,13 @@ export const DEFAULT_API_BASE_URL = DEFAULT_API_PROXY_TARGET;
 
 /** اسم وسم index.html الذي يقرأه public/boot-guard.js (ملف عادي بلا Vite). */
 export const API_BASE_META_NAME = 'aani-api-base';
+
+/**
+ * وسم العنوان المؤكَّد الذي يكتبه البناء دائماً: يقرأه public/boot-guard.js عند
+ * غياب `API_BASE_META_NAME`، فتكون سياسة الغياب نفسها في البوابة وruntime.
+ * العنوان نفسه `DEFAULT_API_BASE_URL`، فلا عنوان مطلق مكتوب في البوابة.
+ */
+export const API_BASE_DEFAULT_META_NAME = 'aani-api-base-default';
 
 /** مسار فحص صحة الخدمة على كل منصة. */
 export const API_HEALTH_PATH = '/api/health';
