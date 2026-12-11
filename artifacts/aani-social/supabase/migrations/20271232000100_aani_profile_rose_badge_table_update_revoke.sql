@@ -10,21 +10,24 @@
 --   أعمدته، وسحب منح عمود بعده لا يزيل منح الجدول. فإذا بقي
 --   `grant update on public.profiles ...` (كما في schema.sql:
 --   grant insert, update on public.profiles to authenticated) بقي
---   rose_badge_enabled قابلاً للكتابة من العميل رغم سحب عموده، وكان الحارس
---   وحده هو ما يردّ الطلب — أي طبقة واحدة لا اثنتان.
+--   rose_badge_enabled وis_verified قابلين للكتابة من العميل رغم سحب عمودهما،
+--   وكان الحارس وحده هو ما يردّ الطلب — أي طبقة واحدة لا اثنتان.
 --   الترحيل 20271232000000 سحب منح الجدول من anon وحده، فلم يكن يضمن غياب
 --   منح الجدول من PUBLIC ولا من authenticated إن كانا موجودين قبله.
 --
 -- ما يفعله هذا الملف:
 --   1) سحب UPDATE على مستوى الجدول من PUBLIC وanon وauthenticated.
---   2) إعادة تثبيت منح الأعمدة الثلاثة (rose_badge_x, rose_badge_y,
---      rose_badge_scale) لـauthenticated بعد السحب: منح الجدول قد يكون سابقاً
---      لمنح العمود عند بعض الترتيبات، فلا يُترك حفظ موضع الوردة للاحتمال.
---      rose_badge_enabled لا يُمنح لأي دور عميل — لا هنا ولا في 20271232000000.
---   3) لا يمسّ منح UPDATE على بقية أعمدة الملف الشخصي، ولا منح SELECT.
---   4) لا يمسّ سياسات RLS ولا الدوال ولا الحارس ولا صفوف data.
---   5) idempotent: إعادة التطبيق لا تُفشل الترحيل (سحب منح غير موجود تحذير
---      لا خطأ، وإعادة المنح لا تغيّر شيئاً).
+--   2) إعادة تثبيت منح أعمدة تعديل الملف لـauthenticated بعد السحب: القائمة
+--      نفسها التي يمنحها 20271201000005 (كل الأعمدة إلا is_verified
+--      وis_deactivated وid وcreated_at وupdated_at)، ويُستثنى معها
+--      rose_badge_enabled فلا يُكتب من أي دور عميل.
+--      السبب: الترحيل 20271201000005 يمنح الأعمدة قبل أن يوجد منح الجدول في
+--      بعض الترتيبات، ومنح الجدول يجعلها زائدة فلا تبقى بعد سحبه. أثبت اختبار
+--      CI ذلك: بعد سحب منح الجدول وحده فقد صاحب الحساب UPDATE على username.
+--   3) لا يمسّ منح SELECT ولا سياسات RLS ولا الدوال ولا الحارس ولا الصفوف،
+--      ولا يُنشئ منحاً لأي عمود محمي (is_verified, is_deactivated,
+--      rose_badge_enabled, id, created_at, updated_at).
+--   4) idempotent: إعادة التطبيق تحذير لا خطأ، وإعادة المنح لا تغيّر شيئاً.
 --
 -- الشرط: يُطبَّق بعد 20271232000000 (أعمدة الوسام ومنح الأعمدة).
 -- =====================================================================
@@ -58,10 +61,33 @@ $$;
 revoke update on table public.profiles from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------
--- 2) تثبيت منح الأعمدة الثلاثة لصاحب الحساب
+-- 2) إعادة تثبيت منح تعديل الملف، ثم منح الإحداثيات والحجم
 -- ---------------------------------------------------------------------
--- هذا هو المنح الوحيد للكتابة على أعمدة الوسام، وهو ما يحفظ به صاحب الحساب
--- موضع وردته وحجمها. rose_badge_enabled غير مشمول إطلاقاً.
+-- القائمة نفسها التي يمنحها 20271201000005، ومعها استثناء عمود الوسام.
+-- تُحسب من الأعمدة الفعلية فلا تفشل إن غاب عمود (is_deactivated مثلاً).
+do $$
+declare
+  v_allowed_columns text;
+begin
+  select string_agg(format('%I', a.attname), ', ') into v_allowed_columns
+  from pg_attribute a
+  where a.attrelid = 'public.profiles'::regclass
+    and a.attnum > 0
+    and not a.attisdropped
+    and a.attname not in (
+      'is_verified', 'is_deactivated', 'id', 'created_at', 'updated_at',
+      'rose_badge_enabled'
+    );
+
+  if v_allowed_columns is not null then
+    execute format(
+      'grant update (%s) on public.profiles to authenticated',
+      v_allowed_columns);
+  end if;
+end
+$$;
+
+-- منح صريح لأعمدة الوسام الثلاثة (مشمولة أعلاه، ويُبقى للتوثيق والضمان).
 grant update (rose_badge_x, rose_badge_y, rose_badge_scale)
   on table public.profiles to authenticated;
 
@@ -82,15 +108,17 @@ begin
     raise exception 'the table-level UPDATE revoke on public.profiles did not take effect';
   end if;
 
-  if not has_column_privilege('authenticated', 'public.profiles', 'rose_badge_x', 'UPDATE')
+  if not has_column_privilege('authenticated', 'public.profiles', 'full_name', 'UPDATE')
+     or not has_column_privilege('authenticated', 'public.profiles', 'rose_badge_x', 'UPDATE')
      or not has_column_privilege('authenticated', 'public.profiles', 'rose_badge_y', 'UPDATE')
      or not has_column_privilege('authenticated', 'public.profiles', 'rose_badge_scale', 'UPDATE') then
-    raise exception 'the account owner must keep saving the rose placement';
+    raise exception 'the account owner must keep editing the profile and saving the rose placement';
   end if;
 
   if has_column_privilege('authenticated', 'public.profiles', 'rose_badge_enabled', 'UPDATE')
+     or has_column_privilege('authenticated', 'public.profiles', 'is_verified', 'UPDATE')
      or has_column_privilege('anon', 'public.profiles', 'rose_badge_enabled', 'UPDATE') then
-    raise exception 'no client role may write rose_badge_enabled';
+    raise exception 'no client role may write the rose flag or the verified flag';
   end if;
 end
 $$;
