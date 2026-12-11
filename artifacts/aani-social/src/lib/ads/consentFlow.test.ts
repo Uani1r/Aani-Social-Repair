@@ -296,3 +296,23 @@ test('التهيئة المشتركة: فشلها يسمح بمحاولة تال
   await initialize();
   assert.equal(runs, 2, 'لم تُعد المحاولة بعد الفشل');
 });
+
+
+test('canRequestAds=false بلا نموذج متاح: فشل مؤقت لا رفض', async () => {
+  // UMP يعلن عدم توفر النموذج ويرفض الطلب: لا دليل على رفض أعلنه المستخدم.
+  const calls: string[] = [];
+  const result = await runAdConsentFlow(baseSteps(calls, {
+    requestConsentInfo: async () => {
+      calls.push('requestConsentInfo');
+      return { canRequestAds: false, isConsentFormAvailable: false };
+    },
+  }));
+
+  assert.equal(result.canRequestAds, false);
+  assert.equal(result.consentFormShown, false);
+  // لا نموذج عُرض: فشل مؤقت يُعاد، لا رفض يُحفظ في بوابة Android.
+  assert.equal(result.outcome, 'failed');
+  assert.equal(calls.includes('showConsentForm'), false, 'عُرض نموذج غير متاح');
+  assert.equal(calls.includes('initialize'), false, 'تهيئة بلا موافقة');
+  assert.deepEqual(calls, ['requestConsentInfo']);
+});

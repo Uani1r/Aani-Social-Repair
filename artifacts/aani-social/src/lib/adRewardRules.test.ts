@@ -12,6 +12,7 @@ import {
   parseAdRewardSession,
   shouldRequestTracking,
   shouldShowConsentForm,
+  runAdConsentFlow,
   usesAndroidConsentGate,
   waitForConfirmedReward,
   type AdRewardOutcome,
@@ -266,4 +267,44 @@ test('iOS والويب بلا تغيير: البوّابة لـAndroid وحده�
   assert.equal(await legacy.ensure(), false);
   assert.equal(await legacy.ensure(), false);
   assert.equal(runs, 1, 'الفشل لم يُحفظ كما كان في iOS والويب');
+});
+
+
+test('canRequestAds=false بلا نموذج: فشل مؤقت لا تحفظه بوابة Android رفضاً', async () => {
+  // قراءة تمرّ بترتيب UMP الحقيقي: لا نموذج متاح، و`canRequestAds` false.
+  let consent = false;
+  let reads = 0;
+  const gate = createSharedConsentGate(async (): Promise<ConsentRead> => {
+    reads += 1;
+    const result = await runAdConsentFlow({
+      platform: 'android',
+      async initialize() {},
+      async requestConsentInfo() {
+        return { canRequestAds: consent, isConsentFormAvailable: false };
+      },
+      async showConsentForm() {
+        throw new Error('نموذج موافقة غير متاح');
+      },
+      async getConsentInfo() {
+        return { canRequestAds: consent, isConsentFormAvailable: false };
+      },
+      async trackingStatus() {
+        return 'notDetermined';
+      },
+      async requestTracking() {},
+    });
+    return result.outcome;
+  });
+
+  // الطلب الأول: بلا نموذج = فشل مؤقت، فلا إعلان الآن.
+  assert.equal(await gate.ensure(), false);
+
+  // لم يُحفظ رفضاً: الطلب التالي يقرأ الموافقة من جديد فيحترم المنح.
+  consent = true;
+  assert.equal(await gate.ensure(), true);
+  assert.equal(reads, 2, 'الفشل حُفظ رفضاً فلم تُقرأ الموافقة مرة ثانية');
+
+  // والمنح محفوظ بعد ذلك: لا قراءة ثالثة.
+  assert.equal(await gate.ensure(), true);
+  assert.equal(reads, 2);
 });

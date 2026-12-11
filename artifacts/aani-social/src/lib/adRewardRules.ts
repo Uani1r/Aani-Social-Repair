@@ -258,13 +258,15 @@ export async function runAdConsentFlow(
   }
 
   // 4) لا تهيئة ولا إعلان بلا `canRequestAds === true`.
-  // الرفض هنا صريح من UMP (قراءة ناجحة بلا موافقة): يُحفظ فلا يُعاد النموذج.
+  // رفض محفوظ لا يكون إلا مثبتاً: نموذج موافقة عُرض فعلاً ثم بقي `canRequestAds`
+  // false. وبلا نموذج (لا نموذج متاح) لا دليل على رفض: فشل مؤقت يُعاد ولا يُحفظ،
+  // فلا يبقى المستخدم محروماً من إعلان بلا رفض أعلنه UMP.
   if (!canRequestAdsAfterConsent(info)) {
     return {
       canRequestAds: false,
       consentFormShown,
       trackingRequested: false,
-      outcome: 'denied',
+      outcome: consentFormShown ? 'denied' : 'failed',
     };
   }
 
