@@ -12,8 +12,13 @@
  * دورة الحياة في المتحكّم (لا في الخطّاف):
  *   idle ──present──► presenting ──show──► presented ──dismiss──► idle
  *                          └──dismiss (أثناء الموافقة أو العرض)──► idle
- * الإغلاق يُبطل المحاولة الجارية (لا عرض بعد إغلاق النافذة)، ولا يقع
- * `remove` إلا لبانر قد يكون موجوداً فعلاً: إغلاق ثانٍ بلا بانر لا يفعل شيئاً.
+ *
+ * ترتيب عمليات الـSDK: `showBanner` و`removeBanner` لا يتداخلان. كلتاهما
+ * تمرّ في **تسلسل واحد**، فالإزالة تُنفَّذ بعد `showBanner` المعلّق نفسه. هذا
+ * يمنع السباق الفعلي: `removeBanner` وحدها لا تُلغي طلب `showBanner` معلّقاً،
+ * فيمكن أن يكتمل العرض بعد الإزالة ويُبقي البانر ظاهراً بعد إغلاق النافذة.
+ * بفضل التسلسل يصير البانر ظاهراً عند اكتمال `show` ثم تُزال فوراً بعده،
+ * فالحالة النهائية بعد الإغلاق: لا بانر ظاهر ولا مساحة محجوزة.
  */
 
 /** متغير البناء العام لوحدة بانر الشعبية (قيمة عامة لا سرّ). */
@@ -94,7 +99,8 @@ export interface PopularityBannerController {
   present: (unit: string) => Promise<PopularityBannerOutcome>;
   /**
    * يزيل البانر: إغلاق النافذة أو إزالة المكوّن. إغلاق ثانٍ لا ينفّذ إزالة
-   * أخرى، والمحاولة الجارية تُبطل فلا يظهر بانر بعد الإغلاق.
+   * أخرى. ينتهي بعد اكتمال `show` المعلّق وإزالته معاً، فالحالة النهائية:
+   * لا بانر ظاهر ولا مساحة محجوزة.
    */
   dismiss: () => Promise<boolean>;
   /** هل البانر معروض الآن؟ (يمنع الطلب المكرر عند إعادة الرسم) */
@@ -112,18 +118,39 @@ export function createPopularityBannerController(
   let state: 'idle' | 'presenting' | 'presented' = 'idle';
   /** كل إغلاق يزيد الرقم فيُبطل محاولة جارية (لا عرض بعد الإغلاق). */
   let generation = 0;
-  /** هل قد يكون لدى المزوّد بانر يجب إزالته؟ (يُعلَّم قبل show وحده) */
+  /**
+   * هل قد يكون لدى المزوّد بانر الآن؟ يُعلَّم قبل `show` (قد ينشئه ثم يفشل أو
+   * يتأخر)، ويُمسح عند جدولة الإزالة — فلا إزالة بلا بانر محتمل.
+   */
   let providerBanner = false;
+  /**
+   * تسلسل عمليات الـSDK: `removeBanner` لا يسبق `showBanner` المعلّق أبداً.
+   * هذا هو الإصلاح الجوهري: الإزالة تُنفَّذ بعد اكتمال العرض المتأخر، فلا
+   * يبقى بانر ظاهراً بعد إغلاق النافذة.
+   */
+  let sdkQueue: Promise<void> = Promise.resolve();
 
-  /** إزالة واحدة فقط لكل بانر قد يكون موجوداً — لا استدعاء بلا بانر. */
+  /** يضمّ العملية إلى التسلسل: تُنفَّذ بالترتيب وتُكمل حتى بعد فشل سابق. */
+  function enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const result = sdkQueue.then(task, task);
+    sdkQueue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  /**
+   * إزالة واحدة لبانر قد يكون موجوداً — في التسلسل بعد أي `show` جارٍ.
+   * بلا بانر محتمل لا استدعاء إطلاقاً (لا إزالة عبثية).
+   */
   async function removeProviderBanner(): Promise<void> {
     if (!providerBanner) return;
     providerBanner = false;
-    try {
-      await api.remove();
-    } catch {
-      // فشل الإزالة لا يُبقي الحالة «معروضاً»: البانر لن يُعاد طلبه بعد الإغلاق.
-    }
+    await enqueue(async () => {
+      try {
+        await api.remove();
+      } catch {
+        // فشل الإزالة لا يُبقي الحالة «معروضاً»: البانر لن يُعاد طلبه بعد الإغلاق.
+      }
+    });
   }
 
   return {
@@ -131,8 +158,8 @@ export function createPopularityBannerController(
       // محاولة جارية أو بانر معروض: لا طلب ثانٍ (إعادة الرسم أو النداء المتزامن).
       if (state !== 'idle') return 'already_presented';
       if (!readPopularityBannerUnit(unit)) return 'no_provider';
-      state = 'presenting';
       const attempt = generation;
+      state = 'presenting';
 
       let consented = false;
       try {
@@ -140,32 +167,27 @@ export function createPopularityBannerController(
       } catch {
         consented = false;
       }
-      // أُغلقت النافذة أثناء انتظار الموافقة: لا عرض إطلاقاً.
-      if (attempt !== generation) {
-        state = 'idle';
-        return 'dismissed';
-      }
+      // أُغلقت النافذة أثناء انتظار الموافقة: لا عرض إطلاقاً (لم يُنشأ شيء بعد).
+      if (attempt !== generation) return 'dismissed';
       if (!consented) {
         state = 'idle';
         return 'consent';
       }
 
-      // المزوّد قد ينشئ البانر ثم يفشل: العلامة قبل show لتُزال بقاياه مرة واحدة.
+      // المزوّد قد ينشئ البانر ثم يفشل أو يتأخر: العلامة قبل show.
       providerBanner = true;
       let shown = false;
       try {
-        shown = await api.show(unit);
+        shown = await enqueue(() => api.show(unit));
       } catch {
         shown = false;
       }
-      // أُغلق أثناء العرض: الإغلاق أزال ما أُنشئ، فلا إزالة ثانية ولا عرض بعده.
-      if (attempt !== generation) {
-        state = 'idle';
-        await removeProviderBanner();
-        return 'dismissed';
-      }
+      // أُغلق أثناء العرض: الإغلاق جدول الإزالة بعد show في التسلسل نفسه، فلا
+      // نكرّرها هنا ولا نلمس حالة محاولة أحدث بدأت بعد الإغلاق.
+      if (attempt !== generation) return 'dismissed';
       if (!shown) {
         state = 'idle';
+        // فشل العرض/بقايا المزوّد: إزالة واحدة بعد show في التسلسل.
         await removeProviderBanner();
         return 'error';
       }
@@ -175,11 +197,14 @@ export function createPopularityBannerController(
 
     async dismiss(): Promise<boolean> {
       const wasPresented = state === 'presented';
+      const attemptRunning = state === 'presenting';
       // لا بانر ولا محاولة: إغلاق زائد لا ينفّذ إزالة عبثية.
-      if (!wasPresented && state !== 'presenting' && !providerBanner) return false;
+      if (!wasPresented && !attemptRunning && !providerBanner) return false;
       state = 'idle';
-      // يُبطل أي محاولة جارية: لا يظهر بانر بعد إغلاق نافذة الشعبية.
+      // يُبطل المحاولة الجارية: لا show بعد إغلاق نافذة الشعبية.
       generation += 1;
+      // الإزالة تُنفَّذ بعد أي show معلّق، فينتهي الإغلاق وحده بحالة نهائية
+      // مضمونة: لا بانر ظاهر ولا مساحة محجوزة له.
       await removeProviderBanner();
       return wasPresented;
     },

@@ -105,9 +105,15 @@
 
   // عنوان خدمة الـAPI: على الويب يبقى المسار نسبياً (/api) ويوجّهه Netlify أو
   // وسيط التطوير. داخل تطبيق Android/iOS أصل الـWebView هو https://localhost،
-  // فلا خادم API هناك: يُقرأ العنوان المطلق من وسم aani-api-base الذي يُحقنه
-  // البناء (src/lib/apiBase.ts). بلا عنوان على الأجهزة لا طلب إلى localhost.
+  // فلا خادم API هناك: يُقرأ العنوان من وسم aani-api-base الذي يُحقنه البناء
+  // (src/lib/apiBase.ts) بنفس سياسة runtime:
+  // - الغياب (قيمة VITE_API_BASE_URL غير مضبوطة): الوسم يحمل العنوان المؤكَّد.
+  // - القيمة الصالحة: الوسم يحملها.
+  // - القيمة غير الصالحة: الوسم يحمل سبب الرفض في data-problem، فلا fallback
+  //   هنا أيضاً — لا فحص لعنوان سيرفضه runtime.
   var API_HEALTH_PATH = '/api/health';
+  var API_BASE_META_NAME = 'aani-api-base';
+  var API_BASE_PROBLEM_ATTRIBUTE = 'data-problem';
 
   function isNativeRuntime() {
     try {
@@ -116,27 +122,36 @@
     } catch (error) { return false; }
   }
 
-  function apiHealthUrl() {
-    if (!isNativeRuntime()) return API_HEALTH_PATH;
+  /**
+   * هدف فحص الصحة من الوسم: {url, problem}. على الويب نسبي، وعلى الأجهزة
+   * يُقرأ الوسم بنفس سياسة apiBase.ts بلا fallback للقيمة غير الصالحة.
+   */
+  function apiHealthTarget() {
+    if (!isNativeRuntime()) return { url: API_HEALTH_PATH, problem: '' };
     var meta = document.querySelector('meta[name="aani-api-base"]');
-    var base = (meta && meta.getAttribute('content') ? meta.getAttribute('content') : '').trim();
-    base = base.replace(/\/+$/, '');
+    if (!meta) return { url: '', problem: 'meta_missing' };
+    var problem = (meta.getAttribute(API_BASE_PROBLEM_ATTRIBUTE) || '').trim();
+    if (problem) return { url: '', problem: problem };
+    var base = (meta.getAttribute('content') || '').trim().replace(/\/+$/, '');
     // https فقط: لا عنوان نسبي ولا مضيف آخر يُخترع.
-    if (!/^https:\/\/[a-z0-9.-]/i.test(base)) return '';
-    return base + API_HEALTH_PATH;
+    if (!/^https:\/\/[a-z0-9.-]/i.test(base)) return { url: '', problem: 'invalid_url' };
+    return { url: base + API_HEALTH_PATH, problem: '' };
   }
 
   function probeHealth() {
-    var url = apiHealthUrl();
-    if (!url) {
-      healthLine.textContent = 'الخادم الخلفي /api/health: عنوان خدمة الـAPI غير مضبوط '
-        + 'في بناء التطبيق (VITE_API_BASE_URL).';
+    var target = apiHealthTarget();
+    if (target.problem || !target.url) {
+      // السياسة نفسها في runtime: القيمة المضبوطة غير الصالحة لا تُستبدل بعنوان
+      // بديل، وهذا الوسم غائب يعني بناءً قديماً بلا عنوان للأجهزة.
+      healthLine.textContent = 'الخادم الخلفي /api/health: عنوان خدمة الـAPI غير صالح '
+        + 'في بناء التطبيق (' + (target.problem || 'invalid_url') + ') '
+        + '— لا فحص ولا عنوان بديل غير المؤكَّد.';
       return;
     }
     try {
       var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       var timer = controller ? window.setTimeout(function () { controller.abort(); }, 4000) : 0;
-      fetch(url, { cache: 'no-store', signal: controller ? controller.signal : undefined })
+      fetch(target.url, { cache: 'no-store', signal: controller ? controller.signal : undefined })
         .then(function (response) {
           var ok = response.status >= 200 && response.status < 300;
           healthLine.textContent = 'الخادم الخلفي /api/health: HTTP ' + response.status + (ok ? ' — يستجيب' : ' — استجابة غير سليمة');

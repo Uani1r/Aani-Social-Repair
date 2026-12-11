@@ -19,18 +19,22 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 import {
   API_BASE_META_NAME,
+  API_BASE_PROBLEM_ATTRIBUTE,
   API_BASE_URL_ENV,
   ApiBaseError,
   DEFAULT_API_BASE_URL,
+  apiBaseMetaForBuild,
   apiBaseProblem,
   apiUrl,
   describeApiBaseProblem,
   needsAbsoluteApiBase,
   normalizeApiBaseUrl,
   resolveApiBase,
+  resolveApiBaseFromMeta,
   resolveApiUrl,
 } from './apiBase';
 
@@ -179,4 +183,235 @@ test('كل طلبات /api في التطبيق تمرّ من المصدر الو
       `${relativePath}: لا يستخدم مصدر العنوان الموحّد`,
     );
   }
+});
+
+
+/**
+ * مصدر بوابة الإقلاع: تُشغَّل فعلاً في sandbox (بلا DOM حقيقي ولا شبكة)،
+ * فيُقارن قرارها بقرار runtime على القيمة نفسها.
+ */
+const bootGuardSource = read('../public/boot-guard.js');
+
+interface BootElement {
+  style: Record<string, unknown>;
+  textContent: string;
+  tagName: string;
+  children: BootElement[];
+  parentNode: BootElement | null;
+  setAttribute: (name: string, value: string) => void;
+  getAttribute: (name: string) => string | null;
+  appendChild: (child: BootElement) => BootElement;
+  addEventListener: () => void;
+  removeChild: (child: BootElement) => void;
+}
+
+function bootElement(attributes: Record<string, string> = {}): BootElement {
+  const values: Record<string, string> = { ...attributes };
+  const element: BootElement = {
+    style: {},
+    textContent: '',
+    tagName: values.tag ?? 'div',
+    children: [],
+    parentNode: null,
+    setAttribute(name: string, value: string) {
+      values[name] = value;
+    },
+    getAttribute(name: string) {
+      return Object.prototype.hasOwnProperty.call(values, name) ? values[name]! : null;
+    },
+    appendChild(child: BootElement) {
+      child.parentNode = element;
+      element.children.push(child);
+      return child;
+    },
+    addEventListener() {
+      // لا حاجة لمستمعات في هذه الحالة: البطاقة تُبنى عند #root فارغ.
+    },
+    removeChild(child: BootElement) {
+      const index = element.children.indexOf(child);
+      if (index >= 0) element.children.splice(index, 1);
+      child.parentNode = null;
+    },
+  };
+  return element;
+}
+
+/** يشغّل boot-guard الفعلي على وسم معطى ويعيد قراره (طلب أم لا، وأي عنوان). */
+async function runBootGuard(options: {
+  native: boolean;
+  meta?: { content: string; problem?: string | null } | null;
+}): Promise<{ requested: boolean; url: string; message: string }> {
+  const created: BootElement[] = [];
+  const timers: Array<() => void> = [];
+  const fetched: string[] = [];
+
+  let meta: BootElement | null = null;
+  if (options.meta) {
+    const attributes: Record<string, string> = { content: options.meta.content };
+    if (options.meta.problem) {
+      attributes[API_BASE_PROBLEM_ATTRIBUTE] = options.meta.problem;
+    }
+    meta = bootElement(attributes);
+  }
+
+  const documentStub = {
+    readyState: 'complete',
+    body: bootElement(),
+    getElementById: (id: string) => (id === 'root' ? { childElementCount: 0 } : null),
+    querySelector: (selector: string) => (
+      selector === `meta[name="${API_BASE_META_NAME}"]` ? meta : null
+    ),
+    createElement: (tagName: string) => {
+      const element = bootElement({ tag: tagName });
+      created.push(element);
+      return element;
+    },
+  };
+  const windowStub = {
+    location: { href: 'https://localhost/', origin: 'https://localhost' },
+    addEventListener() {
+      // لا حاجة: المكوّن يُبنى عند #root فارغ بلا أخطاء مسجلة.
+    },
+    setTimeout(callback: () => void) {
+      timers.push(callback);
+      return timers.length;
+    },
+    clearTimeout() {
+      // المؤقّتات في هذا الاختبار لا تعمل تلقائياً.
+    },
+    Capacitor: {
+      isNativePlatform: () => options.native,
+      getPlatform: () => (options.native ? 'android' : 'web'),
+    },
+  };
+
+  runInNewContext(
+    bootGuardSource,
+    {
+      window: windowStub,
+      document: documentStub,
+      URL,
+      AbortController,
+      console: { log: () => undefined, warn: () => undefined, error: () => undefined },
+      fetch: (url: string) => {
+        fetched.push(String(url));
+        return Promise.resolve({ status: 200 });
+      },
+    },
+    { timeout: 2000 },
+  );
+
+  // `schedule` سجّل فحص #root عبر window.setTimeout: يُشغَّل مرة واحدة هنا.
+  const check = timers.shift();
+  check?.();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  const healthLine = created.find((element) => (
+    element.textContent.startsWith('الخادم الخلفي /api/health:')
+  ));
+  return {
+    requested: fetched.length > 0,
+    url: fetched[0] ?? '',
+    message: healthLine?.textContent ?? '',
+  };
+}
+
+test('سياسة واحدة للقيمة المضبوطة: Vite وboot-guard وruntime', async () => {
+  const config = read('../vite.config.ts');
+  // Vite يستخدم دالة apiBase المشتركة، ولا نسخة تحقق ثانية ولا fallback محلياً.
+  assert.equal(config.includes('apiBaseMetaForBuild'), true, 'Vite بلا السياسة المشتركة');
+  assert.equal(config.includes('from \'./src/lib/apiBase\''), true);
+  assert.equal(config.includes(API_BASE_PROBLEM_ATTRIBUTE), true);
+  assert.equal(
+    config.includes('normalizeApiProxyTarget(rawApiBaseUrl)'),
+    false,
+    'Vite يستبدل القيمة غير الصالحة بعنوان بديل',
+  );
+  // بوابة الإقلاع تقرأ السبب نفسه من الوسم.
+  assert.equal(bootGuardSource.includes(API_BASE_PROBLEM_ATTRIBUTE), true);
+
+  // 1) بلا قيمة: العنوان المؤكَّد في المسارات الثلاثة.
+  const missing = apiBaseMetaForBuild(undefined);
+  assert.deepEqual(missing, { content: DEFAULT_API_BASE_URL, problem: null });
+  assert.deepEqual(apiBaseMetaForBuild(''), missing);
+  assert.deepEqual(apiBaseMetaForBuild('   '), missing);
+  assert.deepEqual(resolveApiBaseFromMeta(missing), resolveApiBase(undefined));
+  assert.equal(resolveApiBaseFromMeta(missing).base, DEFAULT_API_BASE_URL);
+
+  const runtimeMissing = resolveApiUrl('/api/health', {
+    platform: 'android',
+    configured: '',
+  });
+  assert.equal(runtimeMissing.ok, true);
+  const bootMissing = await runBootGuard({ native: true, meta: missing });
+  assert.equal(bootMissing.requested, true);
+  assert.equal(bootMissing.url, runtimeMissing.ok ? runtimeMissing.url : '');
+  assert.equal(bootMissing.url, `${DEFAULT_API_BASE_URL}/api/health`);
+
+  // 2) قيمة صالحة: هي نفسها في المسارات الثلاثة.
+  const valid = apiBaseMetaForBuild('https://api.example.com/');
+  assert.deepEqual(valid, { content: 'https://api.example.com', problem: null });
+  assert.deepEqual(resolveApiBaseFromMeta(valid), resolveApiBase('https://api.example.com/'));
+  assert.equal(resolveApiBaseFromMeta(valid).base, 'https://api.example.com');
+
+  const runtimeValid = resolveApiUrl('/api/health', {
+    platform: 'android',
+    configured: 'https://api.example.com/',
+  });
+  assert.equal(runtimeValid.ok, true);
+  const bootValid = await runBootGuard({ native: true, meta: valid });
+  assert.equal(bootValid.requested, true);
+  assert.equal(bootValid.url, runtimeValid.ok ? runtimeValid.url : '');
+  assert.equal(bootValid.url, 'https://api.example.com/api/health');
+
+  // الويب يبقى نسبياً في الاثنين (بلا عنوان مطلق).
+  assert.deepEqual(
+    resolveApiUrl('/api/health', { platform: 'web', configured: 'https://api.example.com/' }),
+    { ok: true, url: '/api/health' },
+  );
+  const bootWeb = await runBootGuard({ native: false, meta: valid });
+  assert.equal(bootWeb.url, '/api/health');
+});
+
+test('قيمة غير صالحة: رفض صريح بلا fallback في Vite وboot-guard وruntime', async () => {
+  for (const [invalid, problem] of [
+    ['http://api.example.com', 'not_https'],
+    ['api.example.com', 'invalid_url'],
+  ] as const) {
+    const meta = apiBaseMetaForBuild(invalid);
+    // Vite يكتب سبب الرفض وحده — لا العنوان المؤكَّد بدلاً منها.
+    assert.deepEqual(meta, { content: '', problem }, `${invalid}: fallback في الوسم`);
+
+    // runtime يرفض ولا يستبدل.
+    assert.deepEqual(resolveApiBaseFromMeta(meta), {
+      base: '',
+      problem,
+      configured: true,
+    });
+    assert.deepEqual(
+      resolveApiUrl('/api/health', { platform: 'android', configured: invalid }),
+      { ok: false, problem },
+    );
+    assert.throws(
+      () => apiUrl('/api/health', { platform: 'android', configured: invalid }),
+      (error: unknown) => error instanceof ApiBaseError && error.problem === problem,
+    );
+
+    // boot-guard يرفض الفحص نفسه — لا طلب إلى عنوان بديل.
+    const boot = await runBootGuard({ native: true, meta });
+    assert.equal(boot.requested, false, `${invalid}: فحص الإقلاع استخدم عنواناً بديلاً`);
+    assert.match(boot.message, /غير صالح/);
+    assert.match(boot.message, new RegExp(problem));
+  }
+});
+
+test('وسم غائب (بناء قديم): رسالة صريحة ولا عنوان مخترع', async () => {
+  // البناء يكتب الوسم دائماً؛ غيابه يعني بناءً قديماً. runtime يبقى على سياسة
+  // «لا قيمة = العنوان المؤكَّد»، وبوابة الإقلاع لا تخترع عنواناً بلا وسم، بل
+  // تُعلن الخطأ صراحةً (لا عنوان ثانٍ مكتوب في boot-guard.js).
+  assert.deepEqual(resolveApiBaseFromMeta(null), resolveApiBase(undefined));
+  const boot = await runBootGuard({ native: true, meta: null });
+  assert.equal(boot.requested, false, 'وسم غائب لا يخترع عنواناً');
+  assert.match(boot.message, /غير صالح/);
+  assert.match(boot.message, /meta_missing/);
 });

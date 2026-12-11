@@ -11,6 +11,9 @@
  *   المذكور في `netlifyApiProxy.ts` (`DEFAULT_API_PROXY_TARGET`)، وإن كانت
  *   القيمة المضبوطة غير صالحة (http أو بلا مضيف) يُعلن خطأ تشخيصي صريح بدل
  *   فشل صامت — ولا يُستبدل الخطأ بعنوان آخر بلا إبلاغ.
+ * - البناء (`vite.config.ts`) وبوابة الإقلاع (`public/boot-guard.js`) تستعملان
+ *   السياسة نفسها: غياب القيمة = العنوان المؤكَّد، والقيمة غير الصالحة = رفض
+ *   بلا fallback (`apiBaseMetaForBuild`)، فلا ينجح فحص الإقلاع ثم تفشل الطلبات.
  * - الوحدة نقية (بلا React ولا حزمة Capacitor): المنصة تُقرأ من كائن
  *   `window.Capacitor` الذي يحقنه التشغيل (نفس ما يقرأه public/boot-guard.js)،
  *   أو تُحقن في الاختبار — فلا اعتماد على `@capacitor/core` في مسار بلا WebView.
@@ -55,6 +58,49 @@ export function apiBaseProblem(raw: unknown): ApiBaseProblem | null {
   if (!value) return null;
   if (/^http:\/\//i.test(value)) return 'not_https';
   return normalizeApiBaseUrl(value) ? null : 'invalid_url';
+}
+
+/** سمة سبب الرفض في وسم boot-guard (كلمة حالة، لا سرّ ولا عنوان). */
+export const API_BASE_PROBLEM_ATTRIBUTE = 'data-problem';
+
+/**
+ * الوسم الذي يُحقنه البناء وتقرأه public/boot-guard.js.
+ *
+ * `content` القاعدة نفسها، و`problem` سبب رفض `VITE_API_BASE_URL`. الويب لا
+ * يستعمل هذا الوسم (المسار النسبي كما هو)، والأجهزة تقرأ منه.
+ */
+export interface ApiBaseMeta {
+  /** القاعدة المكتوبة في الوسم: المؤكَّدة عند الغياب، والصالحة عند الضبط. */
+  content: string;
+  /** سبب رفض القيمة المضبوطة، أو null (غائبة أو صالحة). */
+  problem: ApiBaseProblem | null;
+}
+
+/**
+ * وسم boot-guard من قيمة `VITE_API_BASE_URL` — سياسة واحدة مع runtime:
+ * - غياب القيمة: العنوان المؤكَّد (نفس `resolveApiBase`).
+ * - قيمة صالحة: هي نفسها.
+ * - قيمة غير صالحة: **لا fallback**؛ يُكتب سبب الرفض وحده في الوسم، فيرفض
+ *   فحص الإقلاع ما سيرفضه runtime، ولا يفحص عنواناً لن يستعمله التطبيق.
+ */
+export function apiBaseMetaForBuild(configured: unknown): ApiBaseMeta {
+  const problem = apiBaseProblem(configured);
+  if (problem) return { content: '', problem };
+  return { content: resolveApiBase(configured).base, problem: null };
+}
+
+/**
+ * قرار الإقلاع من الوسم نفسه — مطابق لدلالة runtime تماماً.
+ *
+ * الوسم الغائب (بناء قديم) يُعامل كغياب القيمة: العنوان المؤكَّد. والوسم الذي
+ * يحمل سبب رفض يُرفض بدل استخدام عنوان بديل.
+ */
+export function resolveApiBaseFromMeta(meta: ApiBaseMeta | null): ApiBaseResolution {
+  if (!meta) return resolveApiBase(undefined);
+  if (meta.problem) return { base: '', problem: meta.problem, configured: true };
+  const content = typeof meta.content === 'string' ? meta.content.trim() : '';
+  if (!content) return { base: '', problem: 'invalid_url', configured: true };
+  return resolveApiBase(content);
 }
 
 export interface ApiBaseResolution {

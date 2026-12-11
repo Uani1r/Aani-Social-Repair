@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 
 import { ensureAdConsent } from '@/lib/adRewards';
@@ -7,6 +7,7 @@ import {
   createPopularityBannerController,
   popularityBannerDecision,
   readPopularityBannerUnit,
+  type PopularityBannerController,
 } from '@/lib/ads/popularityBanner';
 
 /**
@@ -27,6 +28,12 @@ const BANNER_FALLBACK_HEIGHT = 50;
  */
 export function usePopularityBanner(open: boolean): number {
   const [reserve, setReserve] = useState(0);
+  /**
+   * متحكّم واحد لكل مكوّن، يبقى بين الإغلاق وإعادة الفتح: تسلسل عمليات SDK
+   * (`show` ثم `remove`) لا يُقطع، فلا يبقى بانر من محاولة سابقة بعد إعادة الفتح.
+   * كل استثناء داخله يُحوَّل إلى نتيجة، فلا رمي من تنظيف التركيب.
+   */
+  const controllerRef = useRef<PopularityBannerController | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -47,26 +54,29 @@ export function usePopularityBanner(open: boolean): number {
 
     let active = true;
     const listeners: Array<{ remove: () => Promise<void> | void }> = [];
-    const controller = createPopularityBannerController({
-      ensureConsent: () => ensureAdConsent(),
-      show: async (unit: string) => {
-        const { AdMob, BannerAdPosition, BannerAdSize } = await import(
-          '@capacitor-community/admob'
-        );
-        await AdMob.showBanner({
-          adId: unit,
-          adSize: BannerAdSize.ADAPTIVE_BANNER,
-          position: BannerAdPosition.BOTTOM_CENTER,
-          margin: 0,
-          npa: true,
-        });
-        return true;
-      },
-      remove: async () => {
-        const { AdMob } = await import('@capacitor-community/admob');
-        await AdMob.removeBanner();
-      },
-    });
+    if (!controllerRef.current) {
+      controllerRef.current = createPopularityBannerController({
+        ensureConsent: () => ensureAdConsent(),
+        show: async (unit: string) => {
+          const { AdMob, BannerAdPosition, BannerAdSize } = await import(
+            '@capacitor-community/admob'
+          );
+          await AdMob.showBanner({
+            adId: unit,
+            adSize: BannerAdSize.ADAPTIVE_BANNER,
+            position: BannerAdPosition.BOTTOM_CENTER,
+            margin: 0,
+            npa: true,
+          });
+          return true;
+        },
+        remove: async () => {
+          const { AdMob } = await import('@capacitor-community/admob');
+          await AdMob.removeBanner();
+        },
+      });
+    }
+    const controller = controllerRef.current;
 
     void (async () => {
       try {
@@ -97,6 +107,9 @@ export function usePopularityBanner(open: boolean): number {
 
     return () => {
       active = false;
+      // الإغلاق: يُبطل المحاولة الجارية ويُزيل البانر بعد اكتمال أي `show`
+      // معلّق، فينتهي بـ«لا بانر ظاهر ولا مساحة محجوزة له» — والمساحة تُصفَّر
+      // الآن فلا تبقى فارغة أثناء انتظار الإزالة.
       void controller.dismiss();
       for (const listener of listeners) void listener.remove();
       listeners.length = 0;

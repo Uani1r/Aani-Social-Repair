@@ -7,12 +7,17 @@ import { defineConfig, loadEnv, type Plugin, type ViteDevServer } from 'vite';
 import { applyHtmlNoStoreInterceptors, type HttpResponseLike } from './src/utils/htmlNoStore';
 import {
   API_PROXY_TARGET_ENV,
-  DEFAULT_API_PROXY_TARGET,
   NETLIFY_REDIRECTS_FILE,
   buildNetlifyRedirects,
   normalizeApiProxyTarget,
   resolveApiProxyTarget,
 } from './src/lib/netlifyApiProxy';
+import {
+  API_BASE_META_NAME,
+  API_BASE_PROBLEM_ATTRIBUTE,
+  API_BASE_URL_ENV,
+  apiBaseMetaForBuild,
+} from './src/lib/apiBase';
 
 const appDir = path.resolve(import.meta.dirname);
 // The pnpm workspace root. A .env file may live here as well as in the app
@@ -76,30 +81,34 @@ export default defineConfig(async ({ mode }) => {
   const rawPort = process.env.PORT || '5000';
   const port = Number(rawPort) || 5000;
 
-  // عنوان خدمة الـAPI داخل التطبيق الأصلي: `VITE_API_BASE_URL` إن كانت صالحة
-  // (https فقط)، وإلا العنوان المؤكَّد نفسه (`DEFAULT_API_PROXY_TARGET`) — لا
-  // عنوان ثانٍ ولا مخترع. يُحقن في index.html ليقرأه public/boot-guard.js
-  // (ملف عادي لا يمرّ بـVite). الاسم هنا مطابق لـAPI_BASE_URL_ENV و
-  // API_BASE_META_NAME في src/lib/apiBase.ts (يثبته apiBase.test.ts).
+  // عنوان خدمة الـAPI داخل التطبيق الأصلي: سياسة واحدة مع runtime في
+  // `src/lib/apiBase.ts` (لا نسخة ثانية من التحقق هنا):
+  // - غياب `VITE_API_BASE_URL`: العنوان المؤكَّد.
+  // - قيمة صالحة (https فقط): هي نفسها.
+  // - قيمة غير صالحة: **لا fallback**؛ يُكتب سبب الرفض في الوسم وحده، فيرفض
+  //   boot-guard ما يرفضه runtime، ولا يفحص عنواناً لن يستعمله التطبيق.
   const rawApiBaseUrl = String(
-    process.env.VITE_API_BASE_URL || allEnv.VITE_API_BASE_URL || '',
+    process.env[API_BASE_URL_ENV] || allEnv[API_BASE_URL_ENV] || '',
   ).trim();
-  const apiBaseForBuild = normalizeApiProxyTarget(rawApiBaseUrl) ?? DEFAULT_API_PROXY_TARGET;
-  if (rawApiBaseUrl && normalizeApiProxyTarget(rawApiBaseUrl) === null) {
+  const apiBaseMeta = apiBaseMetaForBuild(rawApiBaseUrl);
+  if (apiBaseMeta.problem) {
     console.warn(
       '[vite] VITE_API_BASE_URL غير صالح (https فقط، بلا شرطة مائلة أخيرة) — '
-        + 'يُستخدم العنوان المؤكَّد:',
-      apiBaseForBuild,
+        + 'لا fallback: طلبات التطبيق وفحص الإقلاع سيُعلنان الخطأ نفسه:',
+      apiBaseMeta.problem,
     );
   }
 
-  // وسم عنوان الـAPI لملف boot-guard.js: قيمة واحدة محقونة، بلا طلب إلى
-  // https://localhost/api داخل التطبيق.
+  // وسم عنوان الـAPI لملف boot-guard.js: القاعدة وسَبب الرفض (إن وُجد) —
+  // بلا طلب إلى https://localhost/api داخل التطبيق.
   const apiBaseMetaPlugin: Plugin = {
     name: 'aani-api-base-meta',
     transformIndexHtml(html) {
-      const meta = `<meta name="aani-api-base" content="${apiBaseForBuild}">`;
-      return html.includes('aani-api-base')
+      const attributes = apiBaseMeta.problem
+        ? ` content="" ${API_BASE_PROBLEM_ATTRIBUTE}="${apiBaseMeta.problem}"`
+        : ` content="${apiBaseMeta.content}"`;
+      const meta = `<meta name="${API_BASE_META_NAME}"${attributes}>`;
+      return html.includes(API_BASE_META_NAME)
         ? html
         : html.replace('</head>', `    ${meta}\n  </head>`);
     },
