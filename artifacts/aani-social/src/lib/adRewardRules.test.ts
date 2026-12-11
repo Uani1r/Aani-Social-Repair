@@ -5,6 +5,7 @@ import {
   AD_REWARD_AMOUNT,
   AD_REWARD_MESSAGES,
   canRequestAdsAfterConsent,
+  createSharedConsentGate,
   describeAdRewardOutcome,
   interpretAdRewardClaim,
   isPrivacyOptionsRequired,
@@ -161,4 +162,49 @@ test('خطأ قراءة المطالبة لا يُحوَّل إلى نجاح', a
     intervalMs: 1,
   }).catch(() => ({ kind: 'failed' as const }));
   assert.notEqual(outcome.kind, 'success');
+});
+
+
+test('بوّابة الموافقة: قراءة واحدة مشتركة، والرفض يُحفظ حتى خيارات الخصوصية', async () => {
+  // ردّان بالترتيب: رفض أولاً ثم منح بعد أن يغيّر المستخدم خيارات الخصوصية.
+  const answers = [false, true];
+  let runs = 0;
+  const gate = createSharedConsentGate(async () => {
+    const answer = answers[runs] ?? false;
+    runs += 1;
+    return answer;
+  });
+
+  // نداءان متزامنان (Feed وReels مثلاً): قراءة UMP واحدة لا قراءتان.
+  const [first, second] = await Promise.all([gate.ensure(), gate.ensure()]);
+  assert.equal(runs, 1, 'نداءان متزامنان يفتحان قراءتين');
+  assert.equal(first, false);
+  assert.equal(second, false);
+
+  // رفض محفوظ: لا نموذج موافقة جديد على كل إعلان.
+  assert.equal(await gate.ensure(), false);
+  assert.equal(runs, 1, 'الرفض المحفوظ أعاد السؤال');
+
+  // بعد نموذج خيارات الخصوصية: تُقرأ الموافقة من جديد وتُحترم المنح.
+  gate.reset();
+  assert.equal(await gate.ensure(), true);
+  assert.equal(runs, 2);
+
+  // المنح محفوظ أيضاً: لا سؤال ثالث قبل كل إعلان.
+  assert.equal(await gate.ensure(), true);
+  assert.equal(runs, 2);
+});
+
+test('فشل قراءة الموافقة ليس رفضاً محفوظاً', async () => {
+  let runs = 0;
+  const gate = createSharedConsentGate(async () => {
+    runs += 1;
+    if (runs === 1) throw new Error('ump');
+    return true;
+  });
+
+  // فشل UMP: لا إعلان الآن، ولا رفض يُحفظ فيمنع المحاولة التالية.
+  assert.equal(await gate.ensure(), false);
+  assert.equal(await gate.ensure(), true);
+  assert.equal(runs, 2);
 });

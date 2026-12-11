@@ -21,6 +21,7 @@ import {
   AD_REWARD_SESSION_FUNCTION,
   adRewardPlatformHeaders,
   createSharedInitializer,
+  createSharedConsentGate,
   interpretAdRewardClaim,
   isPrivacyOptionsRequired,
   parseAdRewardSession,
@@ -97,17 +98,18 @@ function readTrackingStatus(value: TrackingAuthorizationStatus | undefined): str
  * معلومات الموافقة → النموذج عند توفره → `canRequestAds` → التهيئة مرة واحدة
  * → ATT على iOS وحده وبحالة notDetermined. الوعد مشترك لكل تشغيل، والتهيئة
  * مشتركة كذلك فلا تهيئة متزامنة أو متكررة.
+ *
+ * القرار (منح أو رفض) محفوظ في الجلسة، ويُمسح بعد نموذج خيارات الخصوصية وحده
+ * (`showAdPrivacyOptions`)، فلا يبقى رفض قديم يمنع الإعلان بعد أن منح المستخدم
+ * الموافقة من النموذج حتى إعادة تشغيل التطبيق.
  */
-let consentFlow: Promise<boolean> | null = null;
+const consentGate = createSharedConsentGate(() => runConsentFlow());
 
 /** تهيئة AdMob مرة واحدة مشتركة (وثائق 8.5.1: بعد canRequestAds). */
 const initializeAdMob = createSharedInitializer(() => AdMob.initialize());
 
 export function ensureAdConsent(): Promise<boolean> {
-  if (!consentFlow) {
-    consentFlow = runConsentFlow().catch(() => false);
-  }
-  return consentFlow;
+  return consentGate.ensure();
 }
 
 async function runConsentFlow(): Promise<boolean> {
@@ -129,6 +131,9 @@ async function runConsentFlow(): Promise<boolean> {
 /**
  * مسار خيارات الخصوصية لاحقاً: يُعرض النموذج فقط عندما تطلب UMP ذلك.
  * يعيد true إذا عُرض النموذج فعلاً.
+ *
+ * بعد النموذج تُمسح الموافقة المحفوظة: المستخدم قد يمنح الآن ما رفضه سابقاً،
+ * فالطلب التالي يقرأ `canRequestAds` من جديد ولا يبقى محروماً حتى إعادة التشغيل.
  */
 export async function showAdPrivacyOptions(): Promise<boolean> {
   if (!isAdMobBridgeAvailable()) return false;
@@ -136,6 +141,7 @@ export async function showAdPrivacyOptions(): Promise<boolean> {
     const info = await AdMob.requestConsentInfo();
     if (!isPrivacyOptionsRequired(info)) return false;
     await AdMob.showPrivacyOptionsForm();
+    consentGate.reset();
     return true;
   } catch {
     return false;

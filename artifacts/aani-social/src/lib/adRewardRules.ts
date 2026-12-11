@@ -300,3 +300,56 @@ export function createSharedInitializer(
     return pending;
   };
 }
+
+
+/**
+ * بوّابة موافقة مشتركة بين كل مسارات الإعلان في الجلسة (Feed وReels وStories
+ * وبانر الشعبية و«اكسب مجاناً»): تُقرأ الموافقة مرة واحدة لا مرة لكل إعلان.
+ *
+ * - نداء جارٍ: النداءات المتزامنة تنتظره، فلا نموذجان أو قراءتان متوازيتان.
+ * - منح (`canRequestAds` صريحة) يُحفظ فلا سؤال UMP قبل كل إعلان.
+ * - رفض يُحفظ أيضاً فلا يُعاد عرض النموذج على كل طلب، ويُمسح بـ`reset` بعد أن
+ *   يغيّر المستخدم خيارات الخصوصية (`showPrivacyOptionsForm`): فتقرأ المحاولة
+ *   التالية `canRequestAds` من جديد وتُحترم الموافقة الجديدة بلا إعادة تشغيل التطبيق.
+ * - فشل قراءة الموافقة/النموذج ليس رفضاً محفوظاً: المحاولة التالية تعيد السؤال.
+ */
+export interface SharedConsentGate {
+  /** الموافقة الحالية؛ قراءة واحدة مشتركة لكل المحاولات المتزامنة. */
+  ensure: () => Promise<boolean>;
+  /** مسح القرار المحفوظ (بعد نموذج خيارات الخصوصية وحده). */
+  reset: () => void;
+}
+
+export function createSharedConsentGate(
+  run: () => Promise<boolean>,
+): SharedConsentGate {
+  /** القرار المحفوظ: `null` تعني لا قرار بعد. */
+  let decision: boolean | null = null;
+  /** القراءة الجارية: كل نداء متزامن يشاركها. */
+  let pending: Promise<boolean> | null = null;
+
+  async function attempt(): Promise<boolean> {
+    try {
+      const granted = await run();
+      decision = granted;
+      return granted;
+    } catch {
+      // فشل UMP لا يُحفظ رفضاً دائماً.
+      return false;
+    } finally {
+      pending = null;
+    }
+  }
+
+  return {
+    ensure(): Promise<boolean> {
+      if (decision !== null) return Promise.resolve(decision);
+      if (pending) return pending;
+      pending = attempt();
+      return pending;
+    },
+    reset(): void {
+      decision = null;
+    },
+  };
+}

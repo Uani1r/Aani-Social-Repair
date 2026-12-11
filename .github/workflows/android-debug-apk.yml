@@ -1,7 +1,8 @@
 # بناء APK Debug قابل للتثبيت، مع وحدات AdMob الأربع لـAndroid مُحشاة في الحزمة.
 #
-# - عند الطلب (`workflow_dispatch`) أو عند دفع على هذا الفرع يغيّر الإعلانات أو
-#   إعداد Android أو هذا الملف. لا بناء على `main`.
+# - عند الطلب (`workflow_dispatch`)، أو على كل PR يغيّر الإعلانات أو إعداد
+#   Android أو هذا الملف، أو عند دفع على فرع `feat/android*` يغيّرها. لا بناء
+#   على `main`.
 # - معرّفات الوحدات أدناه **قيم عميل عامة**: تظهر داخل كل APK وتُرسل مع طلب
 #   الإعلان، وليست أسراراً ولا تمنح صلاحية. يمكن تجاوز أي منها بـ
 #   Repository variable بالاسم نفسه (Settings → Secrets and variables → Actions
@@ -12,19 +13,44 @@
 # - Debug وحده: `:app:assembleDebug`، بلا بناء Release وبلا نشر. و`app-debug.apk`
 #   يُوقَّع تلقائياً بمفتاح Debug الافتراضي من Android SDK، فلا يحتاج مفتاحاً
 #   شخصياً ولا مفتاح إنتاجي — للاختبار اليدوي وحده.
+# - عقود الإضافة المثبَّتة تُفحص هنا قبل التجميع: `NativeAdFeed` و
+#   `prepareRewardVideoAd` وخيار `ssv` في حزمة `@capacitor-community/admob`
+#   المثبَّتة، ثم وجود المشروع في مخطط Gradle. نسخة لا تُمرّر SSV تُفشل البناء
+#   هنا لا على الجهاز. و«اكسب مجاناً» يُفتح بمفتاح العميل
+#   `VITE_AD_REWARDS_ENABLED=true` في `.env.production` (وهو ملف عام)، والمنح
+#   يبقى بعد SSV خادمي وحده.
 name: Android debug APK (AdMob units)
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - feat/android-admob-units-and-debug-apk
+  # كل PR يغيّر الإعلانات أو إعداد Android: بناء ملف APK والتحقق منه تلقائياً.
+  pull_request:
     paths:
       - '.github/workflows/android-debug-apk.yml'
+      - 'artifacts/aani-social/package.json'
       - 'artifacts/aani-social/src/lib/ads/**'
+      - 'artifacts/aani-social/src/lib/adReward*.ts'
       - 'artifacts/aani-social/src/components/ads/**'
+      - 'artifacts/aani-social/src/components/EarnFreeAdButton.tsx'
+      - 'artifacts/aani-social/src/components/AdPrivacyOptionsButton.tsx'
       - 'artifacts/aani-social/src/hooks/usePopularityBanner.ts'
       - 'artifacts/aani-social/android/**'
+      - 'pnpm-lock.yaml'
+  push:
+    # أي فرع عمل على Android؛ `main` تبنيه بوابة ci.yml ولا يحتاج artifact.
+    branches:
+      - 'feat/android*'
+    paths:
+      - '.github/workflows/android-debug-apk.yml'
+      - 'artifacts/aani-social/package.json'
+      - 'artifacts/aani-social/src/lib/ads/**'
+      - 'artifacts/aani-social/src/lib/adReward*.ts'
+      - 'artifacts/aani-social/src/components/ads/**'
+      - 'artifacts/aani-social/src/components/EarnFreeAdButton.tsx'
+      - 'artifacts/aani-social/src/components/AdPrivacyOptionsButton.tsx'
+      - 'artifacts/aani-social/src/hooks/usePopularityBanner.ts'
+      - 'artifacts/aani-social/android/**'
+      - 'pnpm-lock.yaml'
 
 env:
   # Feed — NativeAdFeed (قالب Medium) على Android.
@@ -81,6 +107,25 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # عقود الإضافة المثبَّتة فعلاً: التدفق الأصلي (NativeAdFeed)، وإعلان
+      # المكافأة مع خيار SSV، والبانر. تغيّر الدالة أو حذف `ssv` في نسخة جديدة
+      # يُفشل البناء هنا، فلا يظهر الفشل على الجهاز وحده.
+      - name: Assert the installed AdMob plugin exposes the APIs this build uses
+        run: |
+          set -euo pipefail
+          PKG="$(dirname "$(find node_modules/.pnpm -type f \
+            -path '*@capacitor-community+admob@*/node_modules/@capacitor-community/admob/package.json' \
+            -print -quit)")"
+          test -f "$PKG/package.json"
+          test -d "$PKG/dist"
+          for symbol in 'NativeAdFeed' 'prepareRewardVideoAd' 'showRewardVideoAd' 'ssv' 'showBanner' 'removeBanner'; do
+            grep -rqiF "$symbol" "$PKG/dist" || {
+              echo "::error::the installed @capacitor-community/admob has no $symbol"
+              exit 1
+            }
+            echo "OK: the installed AdMob plugin exposes $symbol"
+          done
+
       # البناء يحشو متغيّرات VITE_* من بيئة الخطوة، فتدخل معرّفات الوحدات في
       # حزمة الواجهة ثم في assets داخل الـAPK.
       - name: Build the web assets with the Android ad units
@@ -120,6 +165,21 @@ jobs:
           npx cap --version
           npx cap sync android
           test -f android/app/src/main/assets/public/index.html
+
+      # الإضافة مشروع Gradle فعلي في التطبيق لا سطراً في package.json وحده:
+      # مخطط `debugRuntimeClasspath` بعد `cap sync` يعرض مشروعها، وغيابه يوقف البناء.
+      - name: Assert the AdMob plugin is in the app's Gradle graph
+        working-directory: artifacts/aani-social/android
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew -q :app:dependencies --configuration debugRuntimeClasspath \
+            > "$RUNNER_TEMP/app-dependencies.txt"
+          grep -qF 'capacitor-community-admob' "$RUNNER_TEMP/app-dependencies.txt" || {
+            echo '::error::the AdMob plugin is not in the app debugRuntimeClasspath'
+            exit 1
+          }
+          echo 'OK: the AdMob plugin is in the app Gradle graph'
 
       # التجميع نفسه: يترجم ملفات Java ويُدمج البيان في ناتج debug بلا توقيع.
       - name: Assemble the Android debug build
