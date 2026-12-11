@@ -911,6 +911,23 @@ test('الورقة والنافذة وتأكيد التوثيق تُعرض في 
   assert.match(ui, /data-testid="console-confirm"/);
   assert.match(ui, /data-testid="confirm-accept"/);
   assert.match(ui, /data-testid="confirm-cancel"/);
+  // الطبقة: التأكيد أعلى من بوابة الورقة/النافذة ودون عارض المرفقات، فلا يُحجب
+  // خلف تفاصيل الحساب (طبقة 60 كانت تحته) ولا يحجب العارض. الأرقام من CSS نفسه.
+  assert.match(ui, /className="aani-console-confirm"/);
+  assert.equal(ui.includes('zIndex: 60'), false, 'لا طبقة مضمّنة في نافذة التأكيد');
+  const consoleCss = readFileSync(
+    new URL('../components/console/console.css', import.meta.url),
+    'utf8',
+  );
+  const layerOf = (matcher: RegExp): number => Number(matcher.exec(consoleCss)?.[1] ?? NaN);
+  const portalLayer = layerOf(/\.aani-console-portal \{[^}]*z-index:\s*(\d+)/);
+  const confirmLayer = layerOf(/\.aani-console-confirm \{[^}]*z-index:\s*(\d+)/);
+  const viewerLayer = layerOf(/\.aani-console-viewer \{[^}]*z-index:\s*(\d+)/);
+  assert.ok(
+    confirmLayer > portalLayer,
+    `التأكيد فوق الورقة/النافذة: ${confirmLayer} > ${portalLayer}`,
+  );
+  assert.ok(confirmLayer < viewerLayer, `التأكيد دون العارض: ${confirmLayer} < ${viewerLayer}`);
   assert.equal(
     (ui.match(/onClick=\{onCancel\}/g) ?? []).length,
     2,

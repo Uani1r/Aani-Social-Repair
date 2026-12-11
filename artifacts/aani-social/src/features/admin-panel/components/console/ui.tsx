@@ -407,6 +407,9 @@ export function ConsoleModal({
  * الهوية أبيض/أسود صريحة وبلا ظلال أو ألوان أخرى: الخلفية #0A0A0A، النص
  * #FFFFFF، التأكيد أبيض بنص أسود #0A0A0A، والإلغاء #151515 بحد #333333.
  * Escape والنقر خارج النافذة يغلقانها كما في ConsoleModal.
+ *
+ * الطبقة (‎.aani-console-confirm) أعلى من الورقة/النافذة ودون عارض المرفقات،
+ * فتُفتح من تفاصيل الحساب وتظهر فوقها لا خلفها.
  */
 export function ConsoleConfirm({
   open,
@@ -430,6 +433,7 @@ export function ConsoleConfirm({
   if (typeof document === 'undefined') return null;
   return createPortal(
     <div
+      className="aani-console-confirm"
       data-testid="confirm-overlay"
       role="presentation"
       onClick={onCancel}
@@ -441,7 +445,6 @@ export function ConsoleConfirm({
         justifyContent: 'center',
         padding: 16,
         backgroundColor: 'rgba(10, 10, 10, 0.72)',
-        zIndex: 60,
       }}
     >
       <div
