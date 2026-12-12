@@ -150,7 +150,7 @@ test('تأخر SSV أو انقطاع: pending بلا نجاح ولا منح ول
   assert.equal(calls.claim, 1);
   const view = describeAdRewardOutcome(outcome);
   assert.equal(view.tone, 'info');
-  assert.equal(view.message.includes('لم تُضف'), true);
+  assert.equal(view.message.includes('تُضاف'), true);
 });
 
 test('رفض الموافقة أو فشلها المؤقت: لا جلسة ولا تحميل ولا عرض', async () => {
