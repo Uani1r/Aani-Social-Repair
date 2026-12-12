@@ -691,7 +691,8 @@ export async function compressImage(
       try {
         // أبعاد الرسم من دالة نقية واحدة تُختبر وحدها (نسبة الأبعاد محفوظة، ولا
         // تكبير)، فلا تتغيّر النسبة بين المصدر والناتج بسبب حساب داخل الضغط.
-        const { width: drawWidth, height: drawHeight } = scaledImageSize(width, height, preset);
+        // `let` لأن حلقة الجودة تُصغّر الأبعاد تدريجياً عند تجاوز الحجم الهدف.
+        let { width: drawWidth, height: drawHeight } = scaledImageSize(width, height, preset);
 
         const formats = hasAlpha
           ? (supportsWebpEncode() ? ['image/webp'] : ['image/png'])
