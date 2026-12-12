@@ -311,21 +311,80 @@ export function resolveMediaUrlSync(raw: string | null | undefined): string | nu
  * عند تفعيل التوقيع الإلزامي تكون القيمة null حتى يصل الموقّع، وتبقى null إن
  * فشل التوقيع — فيُعرض بدل الوسيط عنصر محايد (انظر SignedImage) بدل طلب
  * الرابط العام أو كسر الصورة.
+ *
+ * `nonce`: يغيّر رقمه زر «إعادة المحاولة» فيُعاد الطلب بعد `forgetMediaFailure`.
  */
-export function useMediaUrl(raw: string | null | undefined): string | null {
+export function useMediaUrl(raw: string | null | undefined, nonce = 0): string | null {
+  return useMediaUrlState(raw, nonce).url;
+}
+
+/**
+ * حالة العرض: `pending` قبل انتهاء المحاولة، و`failed` بعد انتهائها بلا رابط،
+ * و`ready` عند وصول الرابط. الفصل ضروري: العنصر الشفاف كان يُعرض في الحالتين
+ * فلا يُعرف أفشل التوقيع أم أنه لم يصل بعد، ولا يمكن إظهار فشل واضح.
+ */
+export function mediaDisplayState(
+  resolved: string | null | undefined,
+  settled: boolean,
+): 'ready' | 'pending' | 'failed' {
+  if (resolved) return 'ready';
+  return settled ? 'failed' : 'pending';
+}
+
+/**
+ * نسخة React مع الحالة: `settled` تصبح true بعد انتهاء أول محاولة توقيع/تحميل،
+ * فتعرض SignedImage فشلاً واضحاً بدل بكسل يُظنّ نجاحاً.
+ */
+export function useMediaUrlState(
+  raw: string | null | undefined,
+  nonce = 0,
+): { url: string | null; settled: boolean } {
   const [resolved, setResolved] = useState<string | null>(() => resolveMediaUrlSync(raw));
+  const [settled, setSettled] = useState<boolean>(() => resolveMediaUrlSync(raw) !== null);
 
   useEffect(() => {
     let active = true;
-    setResolved(resolveMediaUrlSync(raw));
+    const immediate = resolveMediaUrlSync(raw);
+    setResolved(immediate);
+    setSettled(immediate !== null);
     void resolveMediaUrl(raw).then(url => {
-      // null يعني فشل التوقيع: يُثبَّت null ولا يُستبدل بالرابط العام.
-      if (active) setResolved(url);
+      if (!active) return;
+      // null يعني فشل التوقيع: يُثبَّت null ولا يُستبدل بالرابط العام، وتُعلن
+      // الحالة فشلاً صريحاً بدل بكسل شفاف يوهم بالنجاح.
+      setResolved(url);
+      setSettled(true);
     });
     return () => {
       active = false;
     };
-  }, [raw]);
+  }, [raw, nonce]);
 
-  return resolved;
+  return { url: resolved, settled };
 }
+
+/**
+ * يمحو تهدئة الفشل والذاكرة لهذا الوسيط وحده، ثم يُعاد الطلب في المحاولة
+ * التالية (زر «إعادة المحاولة» في SignedImage/SignedVideo). لا يغيّر أي صلاحية:
+ * الفشل المغلق يبقى مغلقاً، ويُمنح الرابط عند نجاح التوقيع وحده.
+ */
+export function forgetMediaFailure(raw: string | null | undefined): void {
+  if (typeof raw !== 'string') return;
+  const value = raw.trim();
+  if (!value) return;
+
+  const imageKitPath = parseImageKitPath(value);
+  if (imageKitPath) {
+    const key = `imagekit:${imageKitPath}`;
+    signFailures.delete(key);
+    urlCache.delete(key);
+    pendingImageKitRequests.delete(key);
+    return;
+  }
+
+  const ref = parseStorageRef(value);
+  if (!ref) return;
+  const key = cacheKeyOf(ref.bucket, ref.path);
+  urlCache.delete(key);
+  pendingRequests.delete(key);
+}
+
