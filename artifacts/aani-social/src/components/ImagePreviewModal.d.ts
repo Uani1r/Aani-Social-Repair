@@ -1,10 +1,9 @@
 import type { ComponentType } from 'react';
+import type { PhotoPublishItem } from '../lib/photoPublish';
 import type { PostMetadataTag } from '../lib/types';
 
-type ImagePreviewItem = {
-  file: File;
-  dataUrl: string;
-};
+/** عنصر النشر: الملف نفسه + معاينته — التعريف الواحد في lib/photoPublish.ts */
+type ImagePreviewItem = PhotoPublishItem;
 
 type SelectedLibrarySound = {
   id: string;

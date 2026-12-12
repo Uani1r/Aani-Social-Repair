@@ -12,6 +12,7 @@ import { OPEN_SOUND_PICKER_EVENT, openSoundPicker } from '@/lib/sounds';
 import { preview as previewAudio, stop as stopAudioEngine } from '@/audio/AudioEngine';
 import { resumeInstantIfSame } from '@/lib/instantAudio';
 import { appendVideoTrimFragment, DEFAULT_IMAGE_ASPECT_LABEL, IMAGE_ASPECT_OPTIONS } from '@/lib/videoMedia';
+import { unchangedPhotoItem } from '@/lib/photoPublish';
 import { supabase } from '@/lib/supabase';
 import { displayName } from '@/lib/types';
 
@@ -445,7 +446,11 @@ export default function ImagePreviewModal({
         // ترميز على Canvas، فلا يُفقد أي جزء منها ولا تتغيّر نسبتها. والقص
         // (4:5 أو 3:4 أو 9:16) يبقى لمن اختاره صراحةً وحده.
         if (!mode) {
-          croppedImages.push(images[index].file);
+          // الملف الأصلي كما هو (بلا قص) لكن داخل عنصر المعاينة نفسه:
+          // عنصر النشر هو { file, dataUrl }، وFile عارٍ يجعل Shell يقرأ
+          // image.file = undefined فينشئ objectURL لِـundefined أثناء الرسم
+          // ويسقط التطبيق في Error Boundary عند الضغط على «نشر».
+          croppedImages.push(unchangedPhotoItem(images[index]));
           continue;
         }
         const view = cropViewsRef.current.get(index) || { scale: MIN_ZOOM, x: 0, y: 0 };
