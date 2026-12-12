@@ -196,19 +196,6 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
         return;
       }
 
-      // الحجز قبل أي إنشاء: بلا حجز (السقف اليومي/الموضع/الشبكة) لا إعلان.
-      const reservation = await tracker.start();
-      if (!reservation.allowed) {
-        report({ kind: 'none', reason: adNoAdReason(reservation.reason) });
-        if (active) setState('none');
-        return;
-      }
-      // أُزيلت البطاقة أثناء الحجز: يُحرَّر الحجز، ولا استيراد ولا إنشاء إعلان.
-      if (!active) {
-        void tracker.cancel();
-        return;
-      }
-
       // استيراد الإضافة عند الحاجة فقط: لا تُحمَّل مكتبة أصلية على الويب.
       let api: NativeFeedApi | null = null;
       try {
@@ -257,6 +244,19 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       const queuedLoad = adPreloadQueue.prepare(preloadKey, async () => {
         queueStarted = true;
         try {
+          // الحجز داخل الطابور: صلاحيته (دقيقتان) تبدأ عند بدء التحميل لا عند
+          // انتظار المقعد، فلا يصل إعلان بحجز انتهى أثناء الانتظار.
+          const reservation = await tracker.start();
+          if (!reservation.allowed) {
+            report({ kind: 'none', reason: adNoAdReason(reservation.reason) });
+            if (active) setState('none');
+            return false;
+          }
+          // أُزيلت البطاقة أثناء الحجز: يُحرَّر الحجز، ولا إرفاق ولا طلب.
+          if (!active) {
+            void tracker.cancel();
+            return false;
+          }
           const attachedOk = await acquired.manager.attach(slotKey, element, {
             // الحدث الموثّق الوحيد للظهور: يؤكد الحجز مرة واحدة في الخادم.
             onImpression: () => {
@@ -264,7 +264,12 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
             },
             // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز وتُسقط الشريحة.
             onFailed: handleLoadFailure,
-            onLoadSettled: settleLoad,
+            // نهاية التحميل (Loaded/FailedToLoad أو مهلة آمنة): مهلة أو فشل بعد
+            // الإرفاق تُخفي البطاقة وتُحرّر الحجز، فلا مساحة سوداء ولا حجز معلّق.
+            onLoadSettled: (outcome) => {
+              settleLoad(outcome);
+              if (outcome === 'failed') handleLoadFailure();
+            },
             // حدث إيراد SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
             onPaid: () => undefined,
           });

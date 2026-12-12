@@ -326,12 +326,25 @@ export interface NativeFeedOverlayState {
  *   يستدعي `handle.resume()` قبل اكتماله؛ يُؤجَّل الطلب ثم تُقرأ حالة النوافذ
  *   من جديد، فلا استئناف مبكر ولا استئناف مكرر.
  */
+/**
+ * مهلة تحميل إعلان Native: إن لم يصل حدث نهاية التحميل (`nativeAdLoaded` أو
+ * `nativeAdFailedToLoad`) تُحسم الشريحة بفشل، فيُحرَّر مقعد الطابور ولا يبقى
+ * تحميل معلّق يمنع الإعلانات التالية. وهي أقصر من صلاحية حجز الظهور في الخادم
+ * (دقيقتان)، فلا يظهر إعلان بحجز منتهٍ.
+ */
+export const NATIVE_FEED_LOAD_TIMEOUT_MS = 10_000;
+
 export function createNativeFeedManager(input: {
   feedId: string;
   handle: NativeFeedSessionHandle;
+  /** مهلة التحميل بالمللي ثانية؛ الافتراضي `NATIVE_FEED_LOAD_TIMEOUT_MS`. */
+  loadTimeoutMs?: number;
 }): NativeFeedManager {
   const feedId = input.feedId.trim();
   const handle = input.handle;
+  const loadTimeoutMs = Number.isFinite(input.loadTimeoutMs)
+    ? Math.max(0, Math.trunc(input.loadTimeoutMs as number))
+    : NATIVE_FEED_LOAD_TIMEOUT_MS;
   const slots = new Map<string, {
     element: unknown;
     handlers: NativeFeedSlotHandlers;
@@ -340,17 +353,28 @@ export function createNativeFeedManager(input: {
     promise: Promise<NativeFeedLoadOutcome>;
     settle: (outcome: NativeFeedLoadOutcome) => void;
     onLoadSettled: (outcome: NativeFeedLoadOutcome) => void;
+    /** مهلة التحميل: تُنهي الانتظار بفشل آمن فلا يبقى مقعد الطابور محجوزاً. */
+    timeout: ReturnType<typeof setTimeout> | null;
   }>();
   const listeners: NativeFeedHandle[] = [];
   const settleLoad = (slotKey: string, outcome: NativeFeedLoadOutcome): void => {
     const pending = pendingLoads.get(slotKey);
     if (!pending) return;
     pendingLoads.delete(slotKey);
+    if (pending.timeout !== null) clearTimeout(pending.timeout);
     try {
       pending.onLoadSettled(outcome);
     } finally {
       pending.settle(outcome);
     }
+  };
+  /**
+   * مهلة تحميل آمنة: إن لم يصل `nativeAdLoaded` ولا `nativeAdFailedToLoad`
+   * تُحسم الشريحة بفشل، فينتهي وعدها ويُحرَّر مقعد الطابور، فلا تعلق
+   * الإعلانات التالية على تحميل لم يكتمل أبداً.
+   */
+  const timeoutLoad = (slotKey: string): void => {
+    settleLoad(slotKey, 'failed');
   };
   let readyState: 'idle' | 'ready' | 'failed' = 'idle';
   let readyPromise: Promise<boolean> | null = null;
@@ -574,7 +598,13 @@ export function createNativeFeedManager(input: {
         const promise = new Promise<NativeFeedLoadOutcome>((resolve) => {
           settle = resolve;
         });
-        pendingLoads.set(key, { promise, settle, onLoadSettled: handlers.onLoadSettled });
+        const timeout = setTimeout(() => timeoutLoad(key), loadTimeoutMs);
+        pendingLoads.set(key, {
+          promise,
+          settle,
+          onLoadSettled: handlers.onLoadSettled,
+          timeout,
+        });
       }
       if (handle.attach) {
         try {
@@ -592,6 +622,9 @@ export function createNativeFeedManager(input: {
       const slot = slots.get(key);
       if (!slot) return;
       slots.delete(key);
+      // فصل عنصر ما زال تحميله جارياً: تُحسم الشريحة بفشل الآن، فمهمة الطابور
+      // المنتظرة تنتهي ويُحرَّر مقعدها، ولا تبقى معلّقة على حدث لن يصل.
+      settleLoad(key, 'failed');
       if (handle.detach) await quietly(() => handle.detach?.(slot.element));
     },
     async reload(slotKey) {
@@ -656,6 +689,9 @@ export function createNativeFeedManager(input: {
     async destroy() {
       if (destroyed) return;
       destroyed = true;
+      // تحميل لم ينته بعد: يُحسم بفشل الآن (ومهلته تُلغى)، فلا يتعلّق التدمير
+      // على حدث لن يصل، ويُحرَّر مقعد الطابور المنتظر.
+      for (const key of [...pendingLoads.keys()]) settleLoad(key, 'failed');
       // لا نزيل مستمع الحدث ولا نهدم الجلسة قبل نهاية تحميل بدأه الطابور.
       await Promise.all([...pendingLoads.values()].map((pending) => pending.promise));
       slots.clear();
@@ -840,6 +876,8 @@ async function createManagerOnce(input: {
     visibleArea?: () => NativeFeedVisibleArea;
     template?: unknown;
   };
+  /** مهلة التحميل بالمللي ثانية؛ تمرَّر إلى المدير (تُحقن في الاختبار). */
+  loadTimeoutMs?: number;
 }): Promise<ManagerCreation> {
   if (!input.api) return { ok: false, reason: 'unsupported' };
   let handle: NativeFeedSessionHandle;
@@ -855,7 +893,11 @@ async function createManagerOnce(input: {
     return { ok: false, reason: 'error' };
   }
 
-  const manager = createNativeFeedManager({ feedId: input.feedId, handle });
+  const manager = createNativeFeedManager({
+    feedId: input.feedId,
+    handle,
+    loadTimeoutMs: input.loadTimeoutMs,
+  });
   // لا مدير صالح بلا مستمعَي الظهور والفشل: يُدمَّر المقبض كله.
   const ready = await manager.ready();
   if (!ready) {
@@ -908,6 +950,8 @@ export async function acquireNativeFeedManager(input: {
     /** القالب المطلوب لهذا الموضع (Small داخل نافذة الشعبية)؛ غيابه = Medium. */
     template?: unknown;
   };
+  /** مهلة التحميل بالمللي ثانية (اختبار)؛ الافتراضي `NATIVE_FEED_LOAD_TIMEOUT_MS`. */
+  loadTimeoutMs?: number;
 }): Promise<OpenNativeFeedManagerResult> {
   if (!input.api) return { ok: false, reason: 'unsupported' };
   const unitId = input.unitId.trim();

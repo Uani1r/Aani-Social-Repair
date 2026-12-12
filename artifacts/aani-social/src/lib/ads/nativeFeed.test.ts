@@ -19,6 +19,10 @@
  * 11. سباق الإغلاق أثناء الإخفاء: إغلاق آخر نافذة و`handle.pause()` جارٍ لا
  *     يستدعي `handle.resume()` قبل اكتماله، ويُعاد فحص النوافذ بعده، فلا
  *     استئناف مبكر ولا مكرر — بنجاح الإخفاء أو بفشله أو بنافذة ثانية.
+ * 12. مهلة التحميل: إن لم يصل `nativeAdLoaded` ولا `nativeAdFailedToLoad`
+ *     تُحسم الشريحة بفشل مرة واحدة، ويُحرَّر مقعد الطابور فتستمر المهمة التالية.
+ * 13. فصل المكوّن أو تدمير المدير أثناء تحميل معلّق يحسم الوعد فوراً، فلا
+ *     يبقى مقعد محجوزاً على حدث لن يصل.
  */
 
 import assert from 'node:assert/strict';
@@ -29,11 +33,14 @@ import {
   createNativeFeedImpressionTracker,
   destroyNativeFeedManagers,
   type NativeFeedApi,
+  type NativeFeedLoadOutcome,
   type NativeFeedManager,
   type NativeFeedOverlayState,
   type NativeFeedReservation,
   type NativeFeedSessionHandle,
 } from './nativeFeed';
+import { createAdPreloadQueue } from './preload';
+import { AD_RESERVATION_TTL_MS } from './types';
 
 type Listener = (event: unknown) => void;
 
@@ -189,6 +196,8 @@ async function withManager(
     failCreate?: boolean;
     failEvents?: string[];
     overlay?: NativeFeedOverlayState;
+    /** مهلة التحميل بالمللي ثانية (اختبار المهلة والفصل أثناء التحميل). */
+    loadTimeoutMs?: number;
   } = {},
 ): Promise<void> {
   const fake = createFakeApi({
@@ -200,6 +209,7 @@ async function withManager(
     unitId: 'ca-app-pub-1/2',
     feedId,
     overlay: options.overlay,
+    loadTimeoutMs: options.loadTimeoutMs,
   });
   try {
     if (!acquired.ok) throw new Error(`manager was not acquired: ${acquired.reason}`);
@@ -1182,4 +1192,131 @@ test('سباق التأكيد: التحرير المتزامن مع التأكي
   await first;
   assert.deepEqual(fakes.calls, ['reserve', 'confirm:imp-1'], 'تأكيد مكرر');
   assert.equal(fakes.tracker.confirmed(), true);
+});
+
+
+test('مهلة التحميل: بلا حدث نهاية تُحسم الشريحة بفشل مرة واحدة', async () => {
+  await withManager('aani-test-load-timeout', async ({ manager, fake }) => {
+    const outcomes: NativeFeedLoadOutcome[] = [];
+    let settle!: (outcome: NativeFeedLoadOutcome) => void;
+    const settled = new Promise<NativeFeedLoadOutcome>((resolve) => {
+      settle = resolve;
+    });
+    assert.equal(await manager.attach('slot-timeout', element, {
+      onLoadSettled: (outcome) => {
+        outcomes.push(outcome);
+        settle(outcome);
+      },
+    }), true);
+    assert.equal(await manager.reload('slot-timeout'), true);
+    // لا `nativeAdLoaded` ولا `nativeAdFailedToLoad`: المهلة تحسم الشريحة بفشل.
+    assert.equal(await settled, 'failed', 'المهلة لم تحسم التحميل');
+    assert.deepEqual(outcomes, ['failed'], 'إبلاغ نهاية أكثر من مرة');
+    // حدث متأخر بعد المهلة لا يكرر الإبلاغ ولا يغيّر الحالة.
+    fake.emit('nativeAdLoaded', { feedId: 'aani-test-load-timeout', slotKey: 'slot-timeout' });
+    assert.deepEqual(outcomes, ['failed'], 'تكرار الإبلاغ بعد المهلة');
+  }, { loadTimeoutMs: 10 });
+});
+
+test('مهلة التحميل: يُحرَّر مقعد الطابور فتستمر المهمة التالية', async () => {
+  const feedId = 'aani-test-load-timeout-seat';
+  const fake = createFakeApi();
+  const acquired = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+    loadTimeoutMs: 10,
+  });
+  assert.equal(acquired.ok, true);
+  if (!acquired.ok) return;
+
+  const queue = createAdPreloadQueue(1);
+  const first = queue.prepare('timeout-slot', async () => {
+    let settle!: (outcome: NativeFeedLoadOutcome) => void;
+    const settled = new Promise<NativeFeedLoadOutcome>((resolve) => {
+      settle = resolve;
+    });
+    const attached = await acquired.manager.attach('slot-queue', element, {
+      onLoadSettled: (outcome) => settle(outcome),
+    });
+    if (!attached) return false;
+    await acquired.manager.reload('slot-queue');
+    return (await settled) === 'loaded';
+  });
+  // المقعد محجوز لمهمة لا تصل نهايتها إلا بالمهلة.
+  assert.equal(queue.running(), 1, 'مقعد الطابور غير محجوز');
+  assert.equal(await first, false, 'المهمة لم تُحسم بفشل بعد المهلة');
+  assert.equal(queue.running(), 0, 'مقعد الطابور لم يُحرَّر بعد المهلة');
+  // المهمة التالية تبدأ فوراً ولا تعلق خلف تحميل لن ينتهي.
+  assert.equal(await queue.prepare('after-timeout', async () => true), true);
+
+  await acquired.manager.destroy();
+  acquired.release();
+  await destroyNativeFeedManagers();
+});
+
+test('فصل المكوّن أثناء التحميل: الوعد يُحسم والمقعد يُحرَّر', async () => {
+  await withManager('aani-test-detach-pending', async ({ manager }) => {
+    const outcomes: NativeFeedLoadOutcome[] = [];
+    assert.equal(await manager.attach('slot-detach', element, {
+      onLoadSettled: (outcome) => outcomes.push(outcome),
+    }), true);
+    assert.equal(await manager.reload('slot-detach'), true);
+    // إزالة المكوّن قبل أي حدث نهاية: يُحسم الوعد بفشل فوراً، فلا ينتظر
+    // الطابور حدثاً لن يصل.
+    await manager.detach('slot-detach');
+    assert.deepEqual(outcomes, ['failed'], 'الفصل لم يحسم التحميل المعلّق');
+    assert.equal(manager.attached(), 0);
+  }, { loadTimeoutMs: 60_000 });
+});
+
+test('تدمير المدير أثناء تحميل معلّق ينتهي بلا تعلّق', async () => {
+  const feedId = 'aani-test-destroy-pending';
+  const fake = createFakeApi();
+  const acquired = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+    loadTimeoutMs: 60_000,
+  });
+  assert.equal(acquired.ok, true);
+  if (!acquired.ok) return;
+
+  const outcomes: NativeFeedLoadOutcome[] = [];
+  assert.equal(await acquired.manager.attach('slot-destroy', element, {
+    onLoadSettled: (outcome) => outcomes.push(outcome),
+  }), true);
+  assert.equal(await acquired.manager.reload('slot-destroy'), true);
+  // التدمير يُحسم التحميل بفشل وينتهي بلا انتظار حدث لن يصل.
+  await acquired.manager.destroy();
+  assert.deepEqual(outcomes, ['failed'], 'التدمير لم يحسم التحميل المعلّق');
+  acquired.release();
+  await destroyNativeFeedManagers();
+});
+
+
+test('حجز انتهى أثناء انتظار الطابور: لا تأكيد ظهور ولا احتساب غير حقيقي', async () => {
+  const calls: string[] = [];
+  let now = 1_000;
+  const tracker = createNativeFeedImpressionTracker({
+    reserve: async () => {
+      calls.push('reserve');
+      return { allowed: true, impressionId: 'imp-ttl' };
+    },
+    confirm: async (impressionId: string) => {
+      calls.push(`confirm:${impressionId}`);
+      return true;
+    },
+    cancel: async (impressionId: string) => {
+      calls.push(`cancel:${impressionId}`);
+      return true;
+    },
+    now: () => now,
+  });
+  await tracker.start();
+  // تأخّر الإعلان أطول من صلاحية الحجز (دقيقتان): لا يُثبَّت ظهور لم يقع.
+  now += AD_RESERVATION_TTL_MS;
+  await tracker.impression();
+  assert.deepEqual(calls, ['reserve', 'cancel:imp-ttl'], 'تأكيد ظهور بحجز منتهٍ');
+  assert.equal(tracker.confirmed(), false, 'احتساب ظهور غير مؤكد');
 });

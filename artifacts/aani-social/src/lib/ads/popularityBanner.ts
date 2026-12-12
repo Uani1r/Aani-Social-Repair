@@ -2,13 +2,12 @@
  * إعلان نافذة وسم الشعبية — Native حقيقي على Android وحده.
  *
  * - الوحدة وحدة Native، لا Banner: وحدة Banner القديمة لهذا الموضع لا تُطلب فيه
- *   أبداً (ولا معرّفها في المصدر: القيم المسموحة وحدها أدناه).
+ *   أبداً (ولا معرّفها في المصدر).
  * - متغير البناء العام نفسه: `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER`، وقيمته
- *   **الإنتاجية** وحدة Feed الأصلية (`ca-app-pub-9250862386959827/8670094712`).
- *   وقيمة بناء الاختبار هي معرّف Google الرسمي للـNative الاختباري، يأتي من
- *   بيئة بنائه (`VITE_AD_TEST_UNITS=true`) ولا ثابتاً هنا — انظر
- *   `popularityBannerUnit`.
- * - بلا قيمة معروفة = لا إعلان وبلا مكان محجوز (لا إعلان وهمي ولا مساحة فارغة).
+ *   من السكربت وحده: معرّف Google الاختباري في بناء APK Debug، ووحدة Native
+ *   الإنتاجية (وحدة Feed الأصلية) في إصدار الإنتاج. لا معرّف إنتاج ولا اختباري
+ *   في هذا الملف، وكل سكربت يرفض وحدة الآخر قبل البناء.
+ * - بلا قيمة = لا إعلان وبلا مكان محجوز (لا إعلان وهمي ولا مساحة فارغة).
  * - الموافقة (UMP/ATT) شرط قبل أي طلب، كما في بقية المواضع.
  * - بانر واحد لكل فتح للنافذة: إعادة الرسم لا تُظهر بانراً ثانياً، والإغلاق
  *   يزيله (`removeBanner`) فلا يبقى فوق شاشة أخرى.
@@ -39,26 +38,10 @@ export const POPULARITY_BANNER_UNIT_ENV = 'VITE_ADS_NATIVE_UNIT_POPULARITY_BANNE
 export const POPULARITY_BANNER_PLATFORMS: readonly string[] = ['android'];
 
 /**
- * وحدة الإنتاج لهذا الموضع: وحدة Feed الأصلية نفسها (Native،
- * `ca-app-pub-9250862386959827/8670094712`) — لا معرّف Banner على هذه النافذة.
+ * وحدة الإنتاج لهذا الموضع: وحدة Feed الأصلية نفسها (Native) وليست Banner.
+ * القيمة نفسها تُمرّرها بيئة بناء الإصدار (`android-release.yml`)، ولا تُكتب
+ * هنا: لا معرّف إنتاج ولا اختباري في الكود، فتبقى كل حزمة نظيفة من وحدة الآخر.
  */
-export const POPULARITY_BANNER_PRODUCTION_UNIT =
-  'ca-app-pub-9250862386959827/8670094712';
-
-/**
- * راية بناء الاختبار: `true` في بناء APK Debug وحده، ولا تُضبط في إصدار
- * إنتاجي أبداً (سكربت الإصدار يرفضها، والاختيار هنا لا يقبل غير وحدة الإنتاج
- * في بنائه).
- */
-export const POPULARITY_BANNER_TEST_FLAG = 'VITE_AD_TEST_UNITS';
-
-/** هل هذا بناء اختبار صريح (`VITE_AD_TEST_UNITS=true`)؟ */
-export function readPopularityBannerTestMode(
-  env: Record<string, unknown>,
-): boolean {
-  const value = env[POPULARITY_BANNER_TEST_FLAG];
-  return typeof value === 'string' && value.trim() === 'true';
-}
 
 /** سبب عدم عرض البانر — لا يعني خطأً في التطبيق ولا يوقف النافذة. */
 export type PopularityBannerSkipReason =
@@ -89,29 +72,11 @@ export function readPopularityBannerUnit(value: unknown): string {
 }
 
 /**
- * وحدة إعلان النافذة بحسب **نوع البناء**، لا بحسب القيمة وحدها.
- *
- * - بناء اختبار (`test: true`، من `VITE_AD_TEST_UNITS=true` أو
- *   `import.meta.env.DEV`): تُستخدم القيمة التي يمرّرها بناؤه (معرّف Google
- *   الاختباري)، وسكربت APK Debug يتحقق أنها المعرّف المحدد بالحرف.
- * - بناء إنتاجي: **وحدة الإنتاج وحدها** (`POPULARITY_BANNER_PRODUCTION_UNIT`).
- *   أي قيمة أخرى — معرّف اختبار أو وحدة Banner أو غيرها — تُرفض ولا تُمرَّر إلى
- *   `NativeAdFeed`، فحتى لو غيّرت متغيّرات المستودع القيمة لا يُطلب إلا وحدة
- *   الإنتاج، وبلا قيمة معروفة: لا إعلان ولا مساحة.
- * - معرّف الاختبار ليس ثابتاً في هذه الوحدة: يأتي من بيئة بناء الاختبار وحدها،
- *   فلا يدخل حزمة إصدار إنتاجي إطلاقاً.
+ * وحدة إعلان النافذة: قيمة بناء واحدة، يمرّرها السكربت المناسب وحده —
+ * معرّف Google الاختباري في بناء APK Debug، ووحدة Native الإنتاجية في إصدار
+ * الإنتاج. كل سكربت يتحقق من وحدته قبل البناء ويرفض غيرها، فلا وحدة إنتاج في
+ * Debug ولا معرّف اختباري في Release، ولا معرّف Banner في أي منهما.
  */
-export function popularityBannerUnit(input: {
-  /** قيمة `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` في بيئة البناء. */
-  value: unknown;
-  /** هل هذا بناء تطوير/اختبار؟ */
-  test: boolean;
-}): string {
-  const unit = readPopularityBannerUnit(input.value);
-  if (!unit) return '';
-  if (input.test) return unit;
-  return unit === POPULARITY_BANNER_PRODUCTION_UNIT ? unit : '';
-}
 
 export interface PopularityBannerDecisionInput {
   /** منصة Capacitor الحالية (`android`/`ios`/`web`). */

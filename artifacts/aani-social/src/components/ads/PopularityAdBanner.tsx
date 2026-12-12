@@ -11,10 +11,9 @@
  *   إعلانها عند فتحها، ويُوقفه عند فتح أي نافذة أخرى فوقها (السجل).
  * - دورة الحياة في `popularitySlot`: فتح ← تحميل واحد ← عرض، وإغلاق ← فصل
  *   وتحرير، وخلفية ← إخفاء، وعودة ← استئناف. لا ظهور محسوب في الخلفية.
- * - بلا وحدة إعلان معروفة أو على غير Android: لا طلب ولا مساحة. والوحدة
- *   تُختار في `popularityBannerUnit` بحسب نوع البناء: الإنتاج لا يقبل إلا وحدة
- *   Native الإنتاجية، وبناء التطوير/الاختبار يستخدم قيمته (معرّف Google
- *   الاختباري من بيئته، لا ثابتاً في هذه الوحدة)، ومعرّف Banner مرفوض دائماً.
+ * - بلا وحدة أو على غير Android: لا طلب ولا مساحة. الوحدة تأتي من بيئة البناء
+ *   وحدها: معرّف Google الاختباري في نسخة Debug، ووحدة Native الإنتاجية في
+ *   Release — وكل سكربت يرفض وحدة الآخر قبل البناء، ومعرّف Banner مرفوض دائماً.
  * - مستقل عن «اكسب مجاناً»: لا جلسة مكافأة ولا SSV ولا منح أي عملة.
  */
 
@@ -25,8 +24,7 @@ import { ensureAdConsent } from '@/lib/adRewards';
 import {
   POPULARITY_BANNER_PLATFORMS,
   POPULARITY_BANNER_UNIT_ENV,
-  popularityBannerUnit,
-  readPopularityBannerTestMode,
+  readPopularityBannerUnit,
 } from '@/lib/ads/popularityBanner';
 import {
   acquireNativeFeedManager,
@@ -65,18 +63,17 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
   const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
 
   // منصة التشغيل الفعلية ووحدة البناء: بطاقة واحدة تحكم الطلب كله، فبلا
-  // وحدة معروفة أو على غير Android لا إعلان ولا مساحة محجوزة (لا إعلان وهمي).
-  // بناء التطوير/الاختبار يستخدم قيمة بنائه (معرّف Google الاختباري)، وبناء
-  // الإنتاج لا يقبل إلا وحدة Native الإنتاجية — فلا معرّف Banner ولا معرّف
-  // اختباري في إصدار (`popularityBannerUnit`).
-  const env = import.meta.env as unknown as Record<string, unknown>;
+  // وحدة أو على غير Android لا إعلان ولا مساحة محجوزة (لا إعلان وهمي).
+  // الوحدة من بيئة البناء وحدها: معرّف Google الاختباري في نسخة Debug، ووحدة
+  // Native الإنتاجية في Release؛ وكل سكربت يرفض وحدة الآخر قبل البناء.
   const platform = Capacitor.isNativePlatform()
     ? Capacitor.getPlatform()
     : 'web';
-  const unit = popularityBannerUnit({
-    value: env[POPULARITY_BANNER_UNIT_ENV],
-    test: import.meta.env.DEV === true || readPopularityBannerTestMode(env),
-  });
+  const unit = readPopularityBannerUnit(
+    (import.meta.env as unknown as Record<string, unknown>)[
+      POPULARITY_BANNER_UNIT_ENV
+    ],
+  );
   const canShow = POPULARITY_BANNER_PLATFORMS.includes(platform) && unit !== '';
 
   useEffect(() => {

@@ -200,17 +200,6 @@ export default function ReelAdSlide({
         return;
       }
 
-      const reservation = await tracker.start();
-      if (!reservation.allowed) {
-        report({ kind: 'none', reason: adNoAdReason(reservation.reason) });
-        if (mounted) setState('none');
-        return;
-      }
-      if (!mounted) {
-        void tracker.cancel();
-        return;
-      }
-
       let api: NativeFeedApi | null = null;
       try {
         const mod = await import('@capacitor-community/admob') as unknown as {
@@ -268,12 +257,28 @@ export default function ReelAdSlide({
       const queuedLoad = adPreloadQueue.prepare(preloadKey, async () => {
         queueStarted = true;
         try {
+          // الحجز داخل الطابور: صلاحيته تبدأ عند بدء التحميل لا عند انتظار
+          // المقعد، فلا يصل إعلان بحجز انتهى أثناء الانتظار.
+          const reservation = await tracker.start();
+          if (!reservation.allowed) {
+            report({ kind: 'none', reason: adNoAdReason(reservation.reason) });
+            if (mounted) setState('none');
+            return false;
+          }
+          if (!mounted) {
+            void tracker.cancel();
+            return false;
+          }
           const attachedOk = await acquired.manager.attach(adSlotKey, element, {
             onImpression: () => {
               void tracker.impression();
             },
             onFailed: handleLoadFailure,
-            onLoadSettled: settleLoad,
+            // مهلة أو فشل بعد الإرفاق: تُخفى الشريحة ويُحرَّر الحجز.
+            onLoadSettled: (outcome) => {
+              settleLoad(outcome);
+              if (outcome === 'failed') handleLoadFailure();
+            },
             // حدث إيراد SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
             onPaid: () => undefined,
           });
