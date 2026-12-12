@@ -207,6 +207,11 @@ jobs:
       - name: Unit tests @workspace/aani-social (media display state)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/mediaDisplayState.test.ts
 
+      # فشل الفيديو: مساحة محايدة مرئية بحجم العنصر الأصلي، ونص ظاهر، وضغطة
+      # واحدة تعيد طلب الرابط الموقّع — لا زر بلا مساحة ولا رابط عام.
+      - name: Unit tests @workspace/aani-social (signed video failure and retry)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/mediaFailure.test.ts
+
       - name: Unit tests @workspace/aani-social (compression aspect and targets)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/utils/mediaCompressorAspect.test.ts
 

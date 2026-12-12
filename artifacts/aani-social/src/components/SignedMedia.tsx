@@ -1,6 +1,14 @@
 import { useState, type ImgHTMLAttributes, type VideoHTMLAttributes } from 'react';
 
 import { forgetMediaFailure, mediaDisplayState, useMediaUrlState } from '@/lib/mediaAccess';
+import {
+  MEDIA_FAILED_LABEL,
+  MEDIA_RETRY_HINT,
+  mediaFailureText,
+  videoFailureClassName,
+} from '@/lib/mediaFailure';
+
+export { MEDIA_FAILED_LABEL };
 
 /** رمادي محايد أثناء الانتظار: لا يوهم بالنجاح ولا يكسر الحجم. */
 const MEDIA_PENDING_PLACEHOLDER =
@@ -22,9 +30,6 @@ const MEDIA_FAILED_PLACEHOLDER =
     + '<path d="M11 13h18v14H11z" fill="none" stroke="#71717a" stroke-width="2"/>'
     + '<path d="M14 20l3 3 4-5 5 6" fill="none" stroke="#71717a" stroke-width="2"/></svg>',
   );
-
-/** نص فشل الوسائط: واضح، بلا عنوان ولا رمز ولا بيانات شخصية. */
-export const MEDIA_FAILED_LABEL = 'تعذّر تحميل الوسائط';
 
 type SignedImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src'> & {
   src: string | null | undefined;
@@ -90,19 +95,37 @@ export function SignedVideo({ src, poster, ...rest }: SignedVideoProps) {
   // أثناء الانتظار لا يُعرض عنصر فيديو فارغ يشوّش المشغّل.
   if (state === 'pending') return null;
   if (state === 'failed' || !url) {
-    // فشل معلن بدل غياب صامت: زر إعادة محاولة لا يغيّر تخطيط الصفحة.
+    // فشل معلن بدل غياب صامت: مساحة مرئية محايدة تحفظ حجم الفيديو وأبعاده،
+    // ونص ظاهر، وضغطة واحدة تعيد طلب الرابط الموقّع (بلا أي رابط عام).
+    const label = mediaFailureText(rest['aria-label']);
     return (
       <button
         type="button"
         data-aani-media-state="failed"
-        title={`${MEDIA_FAILED_LABEL}. اضغط لإعادة المحاولة.`}
-        className={rest.className}
+        aria-label={`${label}. ${MEDIA_RETRY_HINT}`}
+        title={`${MEDIA_FAILED_LABEL}. ${MEDIA_RETRY_HINT}`}
+        className={videoFailureClassName(rest.className)}
+        style={rest.style}
         onClick={() => {
           forgetMediaFailure(src);
           setNonce(value => value + 1);
         }}
       >
-        <span className="sr-only">{MEDIA_FAILED_LABEL}</span>
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className="h-6 w-6 shrink-0"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <rect x="2.5" y="6.5" width="13" height="11" rx="2" />
+          <path d="M15.5 10.5 21.5 7.5v9l-6-3z" />
+          <path d="M4 3.5 20 20.5" />
+        </svg>
+        <span className="min-w-0">{label}</span>
       </button>
     );
   }
