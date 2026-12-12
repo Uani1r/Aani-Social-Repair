@@ -72,6 +72,17 @@ test('قالب 9:16 مع صورة 9:16: تغطية كاملة بلا إزاحة'
   );
 });
 
+test('قالب 3:4 مع صورة 16:9: نسبة المنشور هي نسبة القالب', () => {
+  const rect = cropSourceRect(1920, 1080, 450, 600, { scale: 1, x: 0, y: 0 });
+  near(rect.width / rect.height, 3 / 4, 'النسبة 3:4 لا 16:9');
+  near(rect.height, 1080, 'الارتفاع كامل');
+  near(rect.width, 810, 'العرض مقصوص');
+
+  const bounds = cropViewBounds(1920, 1080, 450, 600, 1);
+  near(bounds.maxY, 0, 'لا حركة رأسية');
+  near(bounds.maxX, (1920 * coverScale(1920, 1080, 450, 600) - 450) / 2, 'حركة أفقية بنصف الزائد');
+});
+
 test('التكبير يوسّع الإزاحة المسموحة، والقص يتقلص معه', () => {
   const boundsOne = cropViewBounds(1600, 900, 400, 500, 1);
   const boundsTwo = cropViewBounds(1600, 900, 400, 500, 2);
