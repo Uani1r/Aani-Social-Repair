@@ -6,7 +6,11 @@ import {
   interpretAdRewardClaim,
   type AdRewardOutcome,
 } from './adRewardRules';
-import { createAdRewardPressController } from './adRewardUi';
+import {
+  AD_REWARD_PHASE_LABELS,
+  adRewardPhaseLabel,
+  createAdRewardPressController,
+} from './adRewardUi';
 
 function pendingGate() {
   let release!: (outcome: AdRewardOutcome) => void;
@@ -149,4 +153,22 @@ test('لا نص نجاح ولا منح من العميل في أي نتيجة غ
     assert.notEqual(result?.tone, 'success', `نبرة خاطئة لـ${outcome.kind}`);
     assert.equal(result?.reward, null, `منح خاطئ لـ${outcome.kind}`);
   }
+});
+
+
+test('كل مرحلة انتظار لها نصها، ولا نص نجاح قبل التأكيد', () => {
+  // المراحل الخمس: موافقة، جلسة، تحميل، عرض، تحقق.
+  assert.deepEqual(
+    Object.keys(AD_REWARD_PHASE_LABELS).sort(),
+    ['consent', 'loading', 'session', 'showing', 'verifying'],
+  );
+  for (const phase of ['consent', 'session', 'loading', 'showing', 'verifying'] as const) {
+    const label = adRewardPhaseLabel(phase);
+    assert.ok(label.length > 0, `لا نص للمرحلة ${phase}`);
+    // لا نص نجاح ولا قيمة مكافأة في مرحلة انتظار.
+    assert.equal(/عملات|حصلت/.test(label), false, `نص نجاح في المرحلة ${phase}`);
+  }
+  // قبل أول مرحلة: نص تجهيز عام بلا ادعاء تقدم.
+  assert.equal(adRewardPhaseLabel(null), 'جارٍ تجهيز الإعلان…');
+  assert.equal(adRewardPhaseLabel(undefined), 'جارٍ تجهيز الإعلان…');
 });

@@ -62,10 +62,16 @@ export function slotSizesMatchPlacement(placement: AdPlacement): boolean {
   return sizes.every((size) => size === 'fluid');
 }
 
-/** صيغة كل موضع على الأجهزة (القصص والريلز = Interstitial ملء الشاشة). */
+/**
+ * صيغة كل موضع على الأجهزة.
+ *
+ * - التدفق والريلز: Native عبر `NativeAdFeed` — إعلان الريلز شريحة داخل التسلسل
+ *   العمودي نفسه، لا Interstitial ملء الشاشة فوق المستخدم.
+ * - القصص: Interstitial ملء الشاشة بين مجموعات المستخدمين (خارج الشريحة).
+ */
 export const PLACEMENT_FORMATS: Record<AdPlacement, AdFormat> = {
   home_feed: 'native',
-  reels: 'interstitial',
+  reels: 'native',
   stories: 'interstitial',
 };
 
@@ -93,30 +99,34 @@ export const NATIVE_SDK_FORMATS: readonly AdFormat[] = [
 export const WEB_SDK_FORMATS: readonly AdFormat[] = ['banner', 'native', 'rewarded'];
 
 /**
- * مواضع NativeAdFeed في الإصدار المثبَّت: تدفق التمرير فقط (Feed).
+ * مواضع NativeAdFeed في الإصدار المثبَّت (8.5.1): التدفق والريلز.
  *
- * Reels عارض عمودي بملء الشاشة (pager) وليس تدفق تمرير: الإضافة تقول صراحةً
- * إن التمرير الافتراضي (virtual scroll) غير مدعوم بعد، وأن الإعلان يُرسم فوق
- * WebView بمقاس ثابت (Medium ‏320px) مع pause/resume لكل التدفق. لذلك لا
- * يُستخدم NativeAdFeed لإعلان بين المقاطع، وإلا توقف الفيديو أو تغيّر ترتيبه.
+ * توثيق الإضافة (docs/native-ads.md) يقول إن التمرير الافتراضي (virtual scroll)
+ * غير مدعوم بعد، لكنه يحدّد شرطين آخرين لما يدعمه فعلاً، وكلاهما ينطبق على
+ * عارض الريلز: جذر تمرير عمودي واحد (`overflow: auto` بلا تعشيش) وشريحة
+ * بارتفاع ثابت. عارض الريلز عندنا جذر تمرير عمودي واحد (`.reels-container`)
+ * وشرائحه بارتفاع ثابت (`.reel-slide`)، فالإعلان شريحة كاملة الارتفاع داخل
+ * التسلسل نفسه.
  *
- * البديل المختار لإعلان Reels هو Interstitial بين المقاطع (انظر
- * `reelsInterstitial.ts`): يُوقف الفيديو مؤقتاً ويُستأنف بعد إغلاق الإعلان، بلا
- * شريحة إعلان داخل الـpager. على iOS يبقى Reels بلا إعلان أصلي كما هو.
+ * `androidScrollSnapshot` (Android) يجعل السحب الذي يبدأ فوق الإعلان يُسلَّم إلى
+ * WebView، فينتقل المستخدم بالتمرير العمودي إلى الإعلان ومنه بلا قفز ولا توقف
+ * للتمرير، ولا يوجد Interstitial ملء الشاشة بديلاً عن الشريحة.
+ *
+ * iOS يبقى بلا إعلان ريلز في هذا الإصدار: `REELS_NATIVE_PLATFORMS` أدناه.
  */
-export const NATIVE_FEED_PLACEMENTS: readonly AdPlacement[] = ['home_feed'];
+export const NATIVE_FEED_PLACEMENTS: readonly AdPlacement[] = ['home_feed', 'reels'];
 
 /** منصات التطبيق الأصلي — لا قيمة «native» واحدة تجمع Android وiOS. */
 export type NativePlatform = 'android' | 'ios';
 
 /**
- * منصات إعلان Reels (Interstitial بين المقاطع).
+ * منصات إعلان Reels الأصلي (NativeAdFeed داخل التسلسل).
  *
  * Android وحده الآن: iOS بلا إعلان Reels في هذا الإصدار حتى يُختبر على جهاز،
  * فترفضه `nativePlacementIssue` صراحةً (`unsupported_platform`) ولا تُعلنه
  * «مفعّلاً» بلا اختبار جهاز.
  */
-export const REELS_INTERSTITIAL_PLATFORMS: readonly NativePlatform[] = ['android'];
+export const REELS_NATIVE_PLATFORMS: readonly NativePlatform[] = ['android'];
 
 /** منصة التشغيل الأصلية من قيمة Capacitor.getPlatform()، أو null على الويب. */
 export function nativePlatformOf(platform: string): NativePlatform | null {
@@ -127,7 +137,7 @@ export function nativePlatformOf(platform: string): NativePlatform | null {
 /**
  * متغيّر وحدة كل موضع على **منصته** — معرّف Android لا يُستخدم على iOS والعكس.
  *
- * Reels على iOS غير مدعومة في هذا الإصدار (`REELS_INTERSTITIAL_PLATFORMS`)،
+ * Reels على iOS غير مدعومة في هذا الإصدار (`REELS_NATIVE_PLATFORMS`)،
  * فلا متغيّر لها، ولا يُقرأ متغيّر Android مكانها.
  */
 export const NATIVE_UNIT_ENV: Record<
@@ -198,9 +208,9 @@ export function isWebFormatSupported(format: AdFormat): boolean {
  * سبب تعذّر إعلان الموضع على الأجهزة، أو null إذا كان مدعوماً.
  *
  * - `unsupported_placement`: صيغة الموضع نفسها ليست في SDK الأصلي أو تحتاج
- *   NativeAdFeed وهي ليست للتدفق.
+ *   NativeAdFeed وهي ليست لموضع منها (Feed/Reels).
  * - `unsupported_platform`: الصيغة مدعومة لكن المنصة ليست من منصاتها المعلنة
- *   (Reels Interstitial على Android وحده في هذا الإصدار).
+ *   (إعلان Reels داخل التسلسل على Android وحده في هذا الإصدار).
  */
 export type NativeSupportIssue = 'unsupported_placement' | 'unsupported_platform';
 
@@ -210,13 +220,13 @@ export function nativePlacementIssue(
 ): NativeSupportIssue | null {
   const format = nativeFormatFor(placement);
   if (!isNativeFormatSupported(format)) return 'unsupported_placement';
-  // Native يحتاج NativeAdFeed، وهو للتدفق وحده في الإصدار المثبَّت.
+  // Native يحتاج NativeAdFeed، وهو لمواضع NATIVE_FEED_PLACEMENTS (Feed وReels).
   if (format === 'native' && !NATIVE_FEED_PLACEMENTS.includes(placement)) {
     return 'unsupported_placement';
   }
-  // Interstitial بين المقاطع على المنصات المعلنة وحدها (Android الآن).
-  if (format === 'interstitial' && placement === 'reels'
-    && !REELS_INTERSTITIAL_PLATFORMS.includes(platform)) {
+  // إعلان Reels داخل التسلسل على المنصات المعلنة وحدها (Android الآن).
+  if (format === 'native' && placement === 'reels'
+    && !REELS_NATIVE_PLATFORMS.includes(platform)) {
     return 'unsupported_platform';
   }
   return null;
@@ -225,7 +235,8 @@ export function nativePlacementIssue(
 /**
  * هل يستطيع SDK الأصلي عرض صيغة هذا الموضع على هذه المنصة؟
  *
- * Feed → NativeAdFeed (Medium، يدعم الفيديو). Stories وReels → Interstitial.
+ * Feed وReels → NativeAdFeed (Medium، يدعم الفيديو؛ الريلز شريحة داخل التسلسل
+ * العمودي). Stories → Interstitial بين المجموعات.
  * المنصة تُمرَّر صراحةً فلا يُحكم لـAndroid بحكم iOS: التشغيل نفسه في
  * `providerNative.ts` يفحص منصة Capacitor الفعلية.
  */

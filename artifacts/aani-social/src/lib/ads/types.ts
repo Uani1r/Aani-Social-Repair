@@ -65,9 +65,9 @@ export type AdResult =
 export type AdProviderName = 'gam' | 'admob';
 
 /**
- * صيغة الإعلان المطلوبة للموضع: التدفق Native عبر NativeAdFeed، والريلز
- * Interstitial بين المقاطع (Android وحده الآن)، والقصص Interstitial ملء الشاشة
- * (أو صيغة عمودية رسمية للويب).
+ * صيغة الإعلان المطلوبة للموضع: التدفق والريلز Native عبر NativeAdFeed (شريحة
+ * الريلز داخل التسلسل العمودي، لا ملء الشاشة فوقه)، والقصص Interstitial ملء
+ * الشاشة (أو صيغة عمودية رسمية للويب).
  */
 export type AdFormat = 'banner' | 'native' | 'interstitial' | 'rewarded';
 

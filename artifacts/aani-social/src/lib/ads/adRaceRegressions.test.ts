@@ -247,13 +247,12 @@ test('إلغاء أثناء انتظار الظهور: تحرير واحد وا�
   assert.equal(calls.confirm, 0, 'تثبيت بعد الإلغاء');
 });
 
-test('Reels الأصلية: Interstitial على Android وحده، لا NativeAdFeed ولا إعلان على iOS', () => {
-  // الصيغة الجديدة: Interstitial بين المقاطع، لا Native (NativeAdFeed لا يدعم pager).
-  assert.equal(nativeFormatFor('reels'), 'interstitial');
-  assert.notEqual(nativeFormatFor('reels'), 'native');
-  // NativeAdFeed يبقى للتدفق وحده: Reels لا يُسلم إليه.
-  assert.equal(NATIVE_FEED_PLACEMENTS.includes('reels'), false);
-  // Android: Interstitial مدعوم. iOS: غير مدعوم في هذا الإصدار ولو كانت الوحدة مضبوطة.
+test('Reels الأصلية: شريحة Native داخل التسلسل على Android وحده، ولا Interstitial', () => {
+  // الصيغة: Native داخل التسلسل العمودي نفسه (جذر تمرير واحد وشريحة ثابتة).
+  assert.equal(nativeFormatFor('reels'), 'native');
+  // NativeAdFeed يخدم التدفق والريلز، ولا Interstitial ملء الشاشة بديلاً.
+  assert.equal(NATIVE_FEED_PLACEMENTS.includes('reels'), true);
+  // Android: مدعوم. iOS: غير مدعوم في هذا الإصدار ولو كانت الوحدة مضبوطة.
   assert.equal(nativePlacementSupported('reels', 'android'), true);
   assert.equal(nativePlacementIssue('reels', 'android'), null);
   assert.equal(nativePlacementIssue('reels', 'ios'), 'unsupported_platform');

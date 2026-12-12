@@ -229,6 +229,42 @@ export async function fetchMyBalance(userId: string): Promise<number> {
   return (await fetchMyWalletBalances(userId)).balance;
 }
 
+/**
+ * أرصدة العرض في واجهة وسم الشعبية: الرصيد الحقيقي، أو null عند تعذّر القراءة.
+ *
+ * السبب: `fetchMyBalance` تعيد 0 عند فشل القراءة، و0 ليست «لا رصيد» بل «رقم
+ * لم يُقرأ». الواجهة التي تعرض 0 عند الفشل تُظهر رصيداً وهمياً. هنا يُفصل
+ * الحالان: صف محفظة للقراءة (وإن كان صفراً) أو null (لا عرض للرقم).
+ * لا كتابة ولا منح هنا: قراءة RLS لصاحب الصف وحده.
+ */
+export async function fetchMyWalletBalancesForDisplay(
+  userId: string,
+): Promise<WalletBalances | null> {
+  if (!supabaseConfigured || !userId) return null;
+  const { data, error } = await supabase
+    .from('user_wallets')
+    .select('free_balance, legacy_balance, paid_balance, balance')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error) {
+    console.warn('[gifts] تعذر جلب رصيد العرض:', error);
+    return null;
+  }
+  if (!data) {
+    // لا صف محفظة بعد: لا عملات ممنوحة (وهذا ليس فشل قراءة).
+    return { free_balance: 0, legacy_balance: 0, paid_balance: 0, balance: 0 };
+  }
+  const row = data as Partial<Record<keyof WalletBalances, unknown>>;
+  const amount = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  return {
+    free_balance: amount(row.free_balance),
+    legacy_balance: amount(row.legacy_balance),
+    paid_balance: amount(row.paid_balance),
+    balance: amount(row.balance),
+  };
+}
+
 /** كتالوج الهدايا النشطة للعرض عند اختيار هدية للإرسال. */
 export async function fetchGiftCatalog(): Promise<Gift[]> {
   if (!supabaseConfigured) return [];

@@ -124,9 +124,10 @@ function webFormatFor(placement: AdPlacement): AdFormat {
 /**
  * صيغة الموضع على منصته المعطاة، للعرض في التشخيص فقط.
  *
- * - Android/iOS: صيغة AdMob الفعلية للموضع (`nativeFormatFor`): Native للتدفق،
- *   وInterstitial بين المقاطع/القصص. Reels على iOS غير مدعومة في هذا الإصدار،
- *   فتُعرض الصيغة المعتمدة للموضع مع حالة «غير مدعوم» (لا صيغة ويب مكانها).
+ * - Android/iOS: صيغة AdMob الفعلية للموضع (`nativeFormatFor`): Native للتدفق
+ *   وللريلز (شريحة داخل التسلسل)، وInterstitial للقصص. Reels على iOS غير
+ *   مدعومة في هذا الإصدار، فتُعرض الصيغة المعتمدة للموضع مع حالة «غير مدعوم»
+ *   (لا صيغة ويب مكانها).
  * - الويب: صيغة وحدة GAM الفعلية: Native داخل التدفق، وBanner عمودي في القصص.
  *   فلا تُعرض صيغة الأجهزة (Interstitial) على الويب، ولا صيغة الويب (GAM) على
  *   الأجهزة — كل منصة بصيغتها وحدها.
@@ -246,10 +247,10 @@ export function describeAdPlacementState(
       return 'موقوف — المفتاح العام أو مفتاح الموضع مغلق';
     case 'unsupported':
       if (diagnostic.placement === 'reels' && diagnostic.platform === 'ios') {
-        return 'غير مدعوم على iOS في هذا الإصدار — Reels Interstitial بين المقاطع على Android وحده';
+        return 'غير مدعوم على iOS في هذا الإصدار — Reels Native داخل التسلسل على Android وحده';
       }
       if (diagnostic.placement === 'reels') {
-        return 'غير مدعوم على هذه المنصة — Reels Interstitial بين المقاطع';
+        return 'غير مدعوم على هذه المنصة — Reels Native داخل التسلسل';
       }
       return 'غير مدعوم في هذا الإصدار';
     case 'unit_missing':
