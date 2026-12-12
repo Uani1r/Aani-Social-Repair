@@ -5,10 +5,10 @@
  *  1. القصص تُطلب بأحجام عمودية فقط (9:16 و2:3)، فلا يُمدَّد بانر أفقي
  *     ولا يُقصّ ليبدو عمودياً.
  *  2. التدفق والريلز لا تُفرض عليهما نسبة (fluid).
- *  3. صيغة كل موضع: Feed أصلي (NativeAdFeed)، وReels وStories Interstitial
- *     ملء الشاشة — لا ادعاء أن NativeAdFeed يدعم عارض Reels.
- *  4. دعم المنصة صريح: Reels Interstitial على Android، وغير مدعوم على iOS
- *     في هذا الإصدار، وFeed وStories مدعومان على المنصتين.
+ *  3. صيغة كل موضع: Feed وReels أصلي (NativeAdFeed)، وStories Interstitial
+ *     ملء الشاشة — إعلان الريلز شريحة داخل التسلسل، لا Interstitial فوقه.
+ *  4. دعم المنصة صريح: إعلان Reels داخل التسلسل على Android، وغير مدعوم على
+ *     iOS في هذا الإصدار، وFeed وStories مدعومان على المنصتين.
  *  5. الويب يدعم Banner/Native عبر GPT، ولا يدعم Interstitial ويب.
  *  6. وحدة كل موضع من منصته وحدها: معرّف Android لا يُستخدم على iOS ولا
  *     العكس، والمتغيّر القديم توافق Android وحده ولا يُقرأ لـiOS.
@@ -22,7 +22,7 @@ import {
   NATIVE_FEED_PLACEMENTS,
   NATIVE_UNIT_ENV,
   PLACEMENT_FORMATS,
-  REELS_INTERSTITIAL_PLATFORMS,
+  REELS_NATIVE_PLATFORMS,
   VERTICAL_STORY_ASPECT,
   WEB_SDK_FORMATS,
   WEB_SLOT_SIZES,
@@ -73,15 +73,15 @@ test('إعلان أفقي لا يُقبل كإعلان قصص عمودي', () =>
   assert.equal(isVerticalSlotSize([360, 640]), true);
 });
 
-test('صيغة كل موضع: القصص والريلز Interstitial والتدفق Native', () => {
+test('صيغة كل موضع: القصص Interstitial والتدفق والريلز Native', () => {
   assert.equal(nativeFormatFor('stories'), 'interstitial');
   assert.equal(nativeFormatFor('home_feed'), 'native');
-  // Reels عارض pager: لا NativeAdFeed، بل Interstitial بين المقاطع.
-  assert.equal(nativeFormatFor('reels'), 'interstitial');
+  // Reels: شريحة Native داخل التسلسل العمودي نفسه، لا Interstitial فوقه.
+  assert.equal(nativeFormatFor('reels'), 'native');
   assert.deepEqual(Object.keys(PLACEMENT_FORMATS).sort(), [...AD_PLACEMENTS].sort());
 });
 
-test('الإضافة المثبَّتة (8.5.1) تدعم Native على المنصتين: Feed فقط عبر NativeAdFeed', () => {
+test('الإضافة المثبَّتة (8.5.1) تدعم Native على المنصتين: Feed وReels عبر NativeAdFeed', () => {
   // NativeAdFeed موجود في الإضافة ويدعم iOS وAndroid: Feed مدعوم فعلاً.
   assert.equal(nativePlacementSupported('home_feed', 'android'), true);
   assert.equal(nativePlacementSupported('home_feed', 'ios'), true);
@@ -89,15 +89,15 @@ test('الإضافة المثبَّتة (8.5.1) تدعم Native على المن�
   // القصص Interstitial مدعوم على المنصتين.
   assert.equal(nativePlacementSupported('stories', 'android'), true);
   assert.equal(nativePlacementSupported('stories', 'ios'), true);
-  // Reels ليس Native: صيغته Interstitial، وهي على Android وحده الآن
+  // Reels صيغته Native داخل التسلسل، وهي على Android وحده الآن
   // (iOS كما هو بلا إعلان Reels، فلا يُعلن دعماً بلا اختبار جهاز).
   assert.equal(nativePlacementSupported('reels', 'android'), true);
   assert.equal(nativePlacementIssue('reels', 'android'), null);
   assert.equal(nativePlacementIssue('reels', 'ios'), 'unsupported_platform');
   assert.equal(nativePlacementSupported('reels', 'ios'), false);
-  assert.deepEqual([...REELS_INTERSTITIAL_PLATFORMS], ['android']);
-  // NativeAdFeed يبقى للتدفق وحده، فلا يُدّعى أنه يدعم Reels.
-  assert.deepEqual([...NATIVE_FEED_PLACEMENTS], ['home_feed']);
+  assert.deepEqual([...REELS_NATIVE_PLATFORMS], ['android']);
+  // NativeAdFeed يخدم التدفق والريلز، ولا موضع آخر.
+  assert.deepEqual([...NATIVE_FEED_PLACEMENTS], ['home_feed', 'reels']);
   // الصيغ الأصلية تشمل native صراحةً.
   assert.ok(isNativeFormatSupported('native'));
 });

@@ -6,8 +6,8 @@
  *  2. المفتاح العام المغلق يوقف كل المواضع، ومفتاح الموضع يوقف موضعه وحده.
  *  3. غياب إعدادات الخادم لا يُعلن أي موضع سليماً.
  *  4. المنصة ثلاث لا واحدة: Android يختلف عن iOS، والويب GAM.
- *  5. Reels Interstitial على Android، وiOS «غير مدعوم» في هذا الإصدار ولو
- *     كانت وحدته مضبوطة.
+ *  5. Reels Native داخل التسلسل على Android، وiOS «غير مدعوم» في هذا الإصدار
+ *     ولو كانت وحدته مضبوطة.
  *  6. غياب وحدة Android يعطي `unit_missing` لا `enabled`.
  *  7. بانر وسم الشعبية: مفعّل على Android بوحدته، وحدة مفقودة بلا معرّف،
  *     وغير مدعوم على iOS والويب.
@@ -148,8 +148,8 @@ test('Android: المواضع الثلاثة مفعّلة بوحداتها وص�
     ['admob', 'admob', 'admob'],
   );
   assert.equal(adPlacementFormatLabel('home_feed', 'android'), 'Native');
-  // Reels Interstitial بين المقاطع، لا NativeAdFeed.
-  assert.equal(adPlacementFormatLabel('reels', 'android'), 'Interstitial (ملء الشاشة)');
+  // Reels شريحة Native داخل التسلسل، لا Interstitial ملء الشاشة.
+  assert.equal(adPlacementFormatLabel('reels', 'android'), 'Native');
   assert.equal(adPlacementFormatLabel('stories', 'android'), 'Interstitial (ملء الشاشة)');
   // مكافأة الأجهزة لا تُثبت جهوزيتها من العميل، وإعداد مكافأة الويب لا يكفي.
   assert.equal(result.rewardedNative, 'server_verification_required');
@@ -192,10 +192,12 @@ test('iOS: Reels غير مدعوم في هذا الإصدار ولو كانت و
   // Feed وStories مدعومان، وReels لا: لا «مفعّل» ولا «وحدة مفقودة».
   assert.deepEqual(states(result), ['enabled', 'unsupported', 'enabled']);
   const reels = result.placements[1];
-  assert.equal(reels.format, 'Interstitial (ملء الشاشة)');
+  // الصيغة من عقد الإعلانات الجديد: Reels شريحة Native داخل التسلسل على
+  // Android، وiOS غير مدعوم في هذا الإصدار (الصيغة نفسها لا تتغيّر).
+  assert.equal(reels.format, 'Native');
   assert.match(describeAdPlacementState(reels), /غير مدعوم/);
   assert.match(describeAdPlacementState(reels), /iOS/);
-  assert.match(describeAdPlacementState(reels), /بين المقاطع/);
+  assert.match(describeAdPlacementState(reels), /Native داخل التسلسل/);
   // لا موضع «مفعّل» بلا وحدة، ومكافأة الأجهزة تحتاج تحققاً خادمياً.
   assert.equal(result.rewardedNative, 'server_verification_required');
 });
@@ -326,7 +328,7 @@ test('صيغة الموضع من منصته: لا صيغة ويب على الأ�
     // الأجهزة: صيغة AdMob الفعلية للموضع، ولا صيغة وحدة GAM عليها.
     assert.deepEqual(
       native.placements.map((item) => item.format),
-      ['Native', 'Interstitial (ملء الشاشة)', 'Interstitial (ملء الشاشة)'],
+      ['Native', 'Native', 'Interstitial (ملء الشاشة)'],
       `منصة ${platform}`,
     );
     assert.equal(
@@ -336,7 +338,8 @@ test('صيغة الموضع من منصته: لا صيغة ويب على الأ�
     );
   }
 
-  // Reels: Interstitial على Android وحدها، وiOS غير مدعومة في هذا الإصدار.
+  // Reels: شريحة Native داخل التسلسل على Android وحدها، وiOS غير مدعومة في هذا
+  // الإصدار.
   const android = adsDiagnostics({
     platform: 'android',
     settings: settings(),
@@ -365,8 +368,8 @@ test('صيغة الموضع من منصته: لا صيغة ويب على الأ�
     );
   }
   assert.equal(adPlacementFormatLabel('reels', 'web'), 'Native (GAM في التدفق)');
-  assert.equal(adPlacementFormatLabel('reels', 'android'), 'Interstitial (ملء الشاشة)');
-  assert.equal(adPlacementFormatLabel('reels', 'ios'), 'Interstitial (ملء الشاشة)');
+  assert.equal(adPlacementFormatLabel('reels', 'android'), 'Native');
+  assert.equal(adPlacementFormatLabel('reels', 'ios'), 'Native');
   assert.equal(adPlacementFormatLabel('stories', 'web'), 'Banner عمودي (GAM)');
   assert.equal(adPlacementFormatLabel('stories', 'android'), 'Interstitial (ملء الشاشة)');
   assert.equal(adPlacementFormatLabel('stories', 'ios'), 'Interstitial (ملء الشاشة)');

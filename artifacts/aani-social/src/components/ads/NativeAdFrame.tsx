@@ -45,7 +45,11 @@ let slotSequence = 0;
  *   وتفصل عند إزالتها، ولا يُنشأ مدير لكل بطاقة.
  * - مديرو الإضافة يمضون فوق نوافذ التطبيق: `pause` عند فتح نافذة/قائمة
  *   تغطي الإعلان و`resume` عند إغلاقها (في `nativeFeed`).
- * - علامة «إعلان» ظاهرة دائماً وتمييزه عن محتوى المستخدمين.
+ * - البطاقة تلبس `post-card` نفسها التي تلبسها بطاقة المنشور (الحشو والزاوية
+ *   والحدود والخلفية والهامش)، ورأس «إعلان/ممول» في موضع رأس بطاقة المنشور،
+ *   ومساحة الأصول حيث وسائط المنشور. فلا إطار إعلاني منفصل ولا مساحة سوداء
+ *   غير متناسقة، ولا اسم حساب ولا إعجابات ولا تعليقات مُختلقة.
+ * - علامة «إعلان» و«ممول» ظاهرة دائماً ولا تُخفى الطبيعة الإعلانية.
  */
 export default function NativeAdFrame({ placement, settings, onResult }: NativeAdFrameProps) {
   const elementRef = useRef<HTMLDivElement | null>(null);
@@ -230,20 +234,27 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
 
   if (!canShow || state === 'none') return null;
 
+  // بطاقة بنفس بنية بطاقة المنشور: `post-card` (الحشو 16px، الزوايا 16px،
+  // الحدود والخلفية نفسها، وهوامش `posts-list`) مع رأس الإعلان في موضع رأس
+  // بطاقة المنشور، ثم مساحة الأصول التي يرسمها SDK جوجل. لا اسم حساب ولا صورة
+  // ولا إعجابات ولا تعليقات مُختلقة، ولا زر تفاعل وهمي: ما يعرضه الإعلان وحده.
   return (
     <article
-      className="card overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/60"
+      className="post-card fade-up relative ad-post-card"
       data-ad-placement={placement}
       aria-label="إعلان"
     >
-      <div className="flex items-center justify-between px-3 py-2">
-        <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-zinc-300">
-          إعلان
-        </span>
-      </div>
+      <header className="flex w-full items-start gap-4">
+        <div className="flex min-w-0 flex-1 items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-bold text-white">إعلان</p>
+            <p className="mt-0.5 text-xs text-zinc-500">ممول</p>
+          </div>
+        </div>
+      </header>
       <div
         ref={elementRef}
-        className="min-h-[320px] w-full"
+        className="mt-3 min-h-[320px] w-full overflow-hidden rounded-xl"
         data-ad-container={placement}
       />
     </article>

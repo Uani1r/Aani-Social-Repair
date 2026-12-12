@@ -49,9 +49,9 @@ export default function AdFrame({ placement, settings, onResult }: AdFrameProps)
   // سبب الإغلاق المبكر، أو null إذا لم تصل الإعدادات بعد (لا حسم ولا إبلاغ).
   const blockedReason = decision.canRequest ? null : decision.reason;
   // Native على الأجهزة: البطاقة يديرها NativeAdFrame (NativeAdFeed)، لا الويب.
-  // الشرط يشمل دعم الموضع فعلاً: Reels على الأجهزة غير مدعوم في 8.5.1، فلا
-  // يُسلَّم إلى NativeAdFrame (كان يعيد null بلا إبلاغ فتبقى شريحة سوداء)، بل
-  // يُحسم هنا كـ«لا إعلان» فيُبلغ الأب مرة واحدة ويُسقط شريحته.
+  // الشرط يشمل دعم الموضع فعلاً: إعلان الريلز على الأجهزة يُعرض في
+  // `ReelAdSlide` داخل التسلسل (لا هنا)، وعلى iOS يُحسم كـ«لا إعلان» فيُبلغ
+  // الأب مرة واحدة ويُسقط شريحته.
   // منصة التشغيل الفعلية (Android أو iOS)، لا قيمة «native» واحدة.
   const nativePlatform = Capacitor.isNativePlatform()
     ? nativePlatformOf(Capacitor.getPlatform())

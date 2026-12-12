@@ -13,6 +13,10 @@
  * - نجاح الواجهة يُعرض فقط بعد قراءة صف مطالبة مؤكَّد بقيمة 5.
  * - إن لم تكن مكتبة AdMob الأصلية متاحة على الجهاز، فالمسار يعيد «غير متوفر»
  *   ولا يمنح شيئاً ولا يدّعي مشاهدة إعلان.
+ * - لا تجهيز مسبق لجلسة المكافأة: الخادم يسمح بجلسة مفتوحة واحدة لكل مستخدم،
+ *   وتجهيزها قبل النقر يحتلها ويُبطلها بانتهاء صلاحيتها (10 دقائق)، فيصل الإعلان
+ *   بجلسة قديمة يرفضها SSV. لذلك تُنشأ الجلسة عند النقر مرة واحدة، ويُمنع
+ *   الطلب المتزامن أو المكرر في متحكّم الضغط (`adRewardUi`).
  */
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
@@ -42,6 +46,25 @@ export { AD_REWARD_SESSION_FUNCTION };
 /** مفتاح العميل: يبقى معطلاً ما لم يُفعَّل صراحةً في بيئة البناء. */
 export const AD_REWARDS_ENABLED =
   import.meta.env.VITE_AD_REWARDS_ENABLED === 'true';
+
+/**
+ * مراحل مسار «اكسب مجاناً» — لكل مرحلة انتظار حقيقي سببها الظاهر للمستخدم.
+ *
+ * كان الزر يعرض «جارٍ تجهيز الإعلان…» من النقر حتى نهاية التحقق الخادمي (حتى
+ * 21 ثانية)، فلا يعرف المستخدم هل ينتظر الموافقة أو الجلسة أو التحميل أو
+ * التحقق. المراحل هنا تصف الانتظار نفسه فقط، ولا تُعلن نجاحاً ولا منحاً.
+ */
+export type AdRewardPhase =
+  /** قراءة موافقة UMP/ATT قبل أي طلب إعلان. */
+  | 'consent'
+  /** إنشاء جلسة المكافأة الموقّعة من الخادم. */
+  | 'session'
+  /** تحميل إعلان المكافأة الأصلي. */
+  | 'loading'
+  /** عرض الإعلان (حتى يُغلق). */
+  | 'showing'
+  /** التحقق من المكافأة: قراءة صف المطالبة المؤكَّد بعد المشاهدة. */
+  | 'verifying';
 
 type RewardedAdOptions = {
   adId: string;
@@ -278,28 +301,43 @@ const wait = (ms: number) => new Promise<void>((resolve) => {
 /**
  * المسار الكامل لزر «اكسب مجاناً».
  * لا يغيّر أي رصيد في العميل، ولا يعرض نجاحاً قبل تأكيد الخادم.
+ *
+ * `onPhase` (اختياري): يُبلَّغ عنه قبل كل مرحلة انتظار ليُعرض سببها للمستخدم.
+ * غلطه لا يوقف المسار، ولا يغيّر أي شرط تحقق أو منح.
  */
 export async function earnAdReward(input: {
   userId: string;
+  onPhase?: (phase: AdRewardPhase) => void;
 }): Promise<AdRewardOutcome> {
+  const reportPhase = (phase: AdRewardPhase) => {
+    try {
+      input.onPhase?.(phase);
+    } catch {
+      // فشل الإبلاغ لا يغيّر المسار: المرحلة عرض واجهة وحدها.
+    }
+  };
   if (!input.userId) return { kind: 'unauthenticated' };
   if (!AD_REWARDS_ENABLED) return { kind: 'disabled' };
   if (!isAdRewardAvailable()) return { kind: 'unavailable' };
 
   // لا إعلان قبل تهيئة SDK واكتمال الموافقة المطلوبة. الرفض الصريح وحده
   // يُعرض رسالة خيارات الخصوصية؛ والفشل المؤقت يُعرض رسالة إعادة محاولة.
+  reportPhase('consent');
   const consent = await readAdConsent();
   const blocked = consentOutcomeForAdReward(consent.read, consent.diagnostic);
   if (blocked) return blocked;
 
+  reportPhase('session');
   const session = await requestSession();
   if (!session) return { kind: 'unavailable' };
 
   try {
+    reportPhase('loading');
     await AdMob.prepareRewardVideoAd({
       adId: session.adUnitId,
       ssv: { userId: input.userId, customData: session.customData },
     });
+    reportPhase('showing');
     const reward = await AdMob.showRewardVideoAd();
     // callback العميل لا يمنح: يُقبل فقط كإشارة لمحاولة قراءة التأكيد.
     if (Number(reward?.amount) !== AD_REWARD_AMOUNT) {
@@ -309,6 +347,8 @@ export async function earnAdReward(input: {
     return { kind: 'failed' };
   }
 
+  // لا نص نجاح قبل صف مطالبة مؤكَّد: المرحلة تبقى «تحقق» حتى نهاية الانتظار.
+  reportPhase('verifying');
   return await waitForConfirmedReward({
     read: () => readClaim(session.sessionId),
     wait,
