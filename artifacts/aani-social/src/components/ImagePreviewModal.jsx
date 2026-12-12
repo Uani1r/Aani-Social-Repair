@@ -425,12 +425,19 @@ export default function ImagePreviewModal({
     try {
       const croppedImages = [];
       for (let index = 0; index < images.length; index++) {
+        const mode = cropModes[index];
+        // النسبة الأصلية هي الافتراضية: الصورة تُنشر كما هي بلا قص ولا إعادة
+        // ترميز على Canvas، فلا يُفقد أي جزء منها ولا تتغيّر نسبتها. والقص
+        // (4:5 أو 3:4 أو 9:16) يبقى لمن اختاره صراحةً وحده.
+        if (!mode) {
+          croppedImages.push(images[index].file);
+          continue;
+        }
         const view = cropViewsRef.current.get(index) || { scale: MIN_ZOOM, x: 0, y: 0 };
         const frame = frameRefsRef.current[index];
         const bounds = frame?.getBoundingClientRect();
         if (!bounds) throw new Error('تعذر تجهيز مساحة القص.');
-        const label = cropModes[index] || DEFAULT_IMAGE_ASPECT_LABEL;
-        croppedImages.push(await cropImage(images[index], view, bounds, aspectFor(index), label));
+        croppedImages.push(await cropImage(images[index], view, bounds, aspectFor(index), mode));
       }
       onImagesChange(croppedImages);
       onPublish(croppedImages);
