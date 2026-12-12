@@ -358,14 +358,14 @@ export default function PopularityGiftsSheet({
   } as React.CSSProperties;
 
   const sheetRoot = (
+    // نافذة تحمل إعلانها داخلها: تُستثنى من الإيقاف العام لإعلانها هي وحدها
+    // (فتح نافذة السجل فوقها يبقى مُوقفاً) — العلامة في العنصر أدناه.
     <div
       className={cn('popularity-sheet-overlay fixed inset-0 z-[2000]', !open ? 'pointer-events-none' : undefined)}
       dir="rtl"
       role="dialog"
       aria-modal="true"
       aria-label="وسم الشعبية"
-      // نافذة تحمل إعلانها داخلها: تُستثنى من الإيقاف العام لإعلانها هي وحدها
-      // (فتح نافذة السجل فوقها يبقى مُوقفاً).
       data-ad-owner="popularity-sheet"
       onPointerDown={stop}
       onPointerMove={stop}
