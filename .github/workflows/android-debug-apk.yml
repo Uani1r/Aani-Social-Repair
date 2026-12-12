@@ -63,6 +63,9 @@ env:
   # يستخدم معرّف Google الرسمي للـNative الاختباري، لا معرّف Banner ولا وحدة
   # الإنتاج هنا (الإنتاج في android-release.yml).
   VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: ${{ vars.VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER || 'ca-app-pub-3940256099942544/2247696110' }}
+  # راية بناء الاختبار: بها يقبل اختيار وحدة الشعبية قيمة هذا البناء وحدها.
+  # لا تُضبط في إصدار إنتاجي، وسكربت الإصدار يرفضها.
+  VITE_AD_TEST_UNITS: 'true'
 
 jobs:
   debug-apk:
@@ -127,6 +130,24 @@ jobs:
             }
             echo "OK: the installed AdMob plugin exposes $symbol"
           done
+
+      # إعلان نافذة الشعبية في بناء الاختبار: معرّف Google الرسمي للـNative
+      # الاختباري وحده — لا وحدة إنتاج ولا وحدة Banner. أي قيمة أخرى تُرفض قبل
+      # البناء، حتى لو غيّر متغيّر المستودع القيمة الافتراضية.
+      - name: Assert the popularity sheet uses Google's native test unit
+        run: |
+          set -euo pipefail
+          TEST_UNIT='ca-app-pub-3940256099942544/2247696110'
+          test "$VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER" = "$TEST_UNIT" || {
+            echo "::error::the popularity sheet unit must be Google's native test unit ($TEST_UNIT) in a test build"
+            echo "value: $VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER"
+            exit 1
+          }
+          test "${VITE_AD_TEST_UNITS:-}" = 'true' || {
+            echo "::error::VITE_AD_TEST_UNITS must be true in a test build so the sheet uses the test unit"
+            exit 1
+          }
+          echo 'OK: the popularity sheet uses the native test unit in this build'
 
       # البناء يحشو متغيّرات VITE_* من بيئة الخطوة، فتدخل معرّفات الوحدات في
       # حزمة الواجهة ثم في assets داخل الـAPK.

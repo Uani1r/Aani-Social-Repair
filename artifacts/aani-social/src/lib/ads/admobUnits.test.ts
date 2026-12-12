@@ -5,9 +5,12 @@
  * يثبت:
  *  1. الوحدات الإنتاجية الثلاث مربوطة بأسمائها المحددة، ومعرّفاتها في بناء APK
  *     Debug (`android-debug-apk.yml`)، والأسماء تُقرأ من مصدرها في الكود.
- *  2. إعلان نافذة وسم الشعبية Native لا Banner: معرّف Google الاختباري في بناء
- *     الاختبار، ووحدة Native الإنتاجية (وحدة Feed نفسها) في إصدار الإنتاج،
- *     ومعرّف Banner القديم ممنوع في المصدر وفي سكربتَي البناء.
+ *  2. إعلان نافذة وسم الشعبية Native لا Banner: سكربت APK Debug يتحقق أن
+ *     الوحدة هي معرّف Google الرسمي للـNative الاختباري وحده (وراية بناء
+ *     الاختبار مطلوبة)، وسكربت الإصدار يتحقق أنها وحدة Native الإنتاجية وحدها
+ *     ويرفض راية الاختبار وأي معرّف اختباري في أصوله — حتى لو غيّرت متغيّرات
+ *     المستودع القيمة الافتراضية. ومعرّف الاختبار ليس في الكود، فلا يدخل حزمة
+ *     إنتاجية، ومعرّف Banner القديم ممنوع في المصدر وفي سكربتَي البناء.
  *  3. أي معرّف وحدة خامس (وحدة المكافأة الخادمية) في مصدر العميل أو سكربت
  *     البناء يُفشل هذا الاختبار — بلا كتابة قيمته هنا.
  *  4. معرّف تطبيق AdMob في إعداد Android مرة واحدة، ولا يُستخدم وحدة إعلان،
@@ -42,6 +45,8 @@ const UNITS: Record<string, string> = {
 const POPULARITY_UNIT_ENV = 'VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER';
 const POPULARITY_PRODUCTION_UNIT = 'ca-app-pub-9250862386959827/8670094712';
 const POPULARITY_TEST_UNIT = 'ca-app-pub-3940256099942544/2247696110';
+/** راية بناء الاختبار: تُضبط في سكربت APK Debug وحده، ويرفضها سكربت الإصدار. */
+const POPULARITY_TEST_FLAG = 'VITE_AD_TEST_UNITS';
 /** معرّف Banner القديم: ممنوع في العميل وفي سكربتات البناء كلها. */
 const LEGACY_BANNER_UNIT = 'ca-app-pub-9250862386959827/8781775355';
 
@@ -144,11 +149,51 @@ test('نافذة الشعبية: معرّف Native اختباري في بناء 
   );
   assert.equal(releaseLine.includes(POPULARITY_TEST_UNIT), false, 'معرّف اختبار في إصدار إنتاجي');
   assert.equal(releaseLine.includes(LEGACY_BANNER_UNIT), false, 'معرّف Banner القديم في الإصدار');
-  // الاختيار في الكود: الوحدة الإنتاجية أو معرّف الاختبار، وبلا معرّف Banner.
+  // الاختيار في الكود: الوحدة الإنتاجية وحدها، ولا معرّف اختبار في المصدر،
+  // فلا يدخل معرّف Google الاختباري حزمة إصدار إنتاجي إطلاقاً.
   const source = read('src/lib/ads/popularityBanner.ts');
   assert.equal(source.includes(`'${POPULARITY_PRODUCTION_UNIT}'`), true, 'الوحدة الإنتاجية غائبة');
-  assert.equal(source.includes(`'${POPULARITY_TEST_UNIT}'`), true, 'المعرّف الاختباري غائب');
+  assert.equal(source.includes(POPULARITY_TEST_UNIT), false, 'معرّف اختبار في المصدر');
   assert.equal(source.includes(LEGACY_BANNER_UNIT), false, 'معرّف Banner القديم في المصدر');
+  // تحقق صريح في سكربت الاختبار: الوحدة هي معرّف Native الاختباري المحدد،
+  // وراية بناء الاختبار مطلوبة.
+  assert.equal(
+    workflow.includes(`TEST_UNIT='${POPULARITY_TEST_UNIT}'`),
+    true,
+    'سكربت الاختبار لا يثبّت معرّف Native الاختباري',
+  );
+  assert.equal(
+    workflow.includes('test "$VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER" = "$TEST_UNIT"'),
+    true,
+    'سكربت الاختبار لا يرفض وحدة أخرى',
+  );
+  assert.equal(
+    workflow.includes('test "${VITE_AD_TEST_UNITS:-}" = \'true\''),
+    true,
+    'سكربت الاختبار لا يشترط راية بناء الاختبار',
+  );
+  // تحقق صريح في سكربت الإصدار: الوحدة الإنتاجية المحددة، وراية الاختبار
+  // مرفوضة، ومعرّف الاختبار مرفوض في أصول الإنتاج — حتى لو غيّرت vars القيمة.
+  assert.equal(
+    releaseWorkflow.includes(`PRODUCTION_UNIT='${POPULARITY_PRODUCTION_UNIT}'`),
+    true,
+    'سكربت الإصدار لا يثبّت الوحدة الإنتاجية',
+  );
+  assert.equal(
+    releaseWorkflow.includes('test "$VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER" = "$PRODUCTION_UNIT"'),
+    true,
+    'سكربت الإصدار لا يرفض وحدة أخرى',
+  );
+  assert.equal(
+    releaseWorkflow.includes('test "${VITE_AD_TEST_UNITS:-}" != \'true\''),
+    true,
+    'سكربت الإصدار لا يرفض راية بناء الاختبار',
+  );
+  assert.equal(
+    releaseWorkflow.includes(`grep -rqF 'ca-app-pub-3940256099942544/' "$DIST/assets"`),
+    true,
+    'سكربت الإصدار لا يفحص أصوله بحثاً عن معرّف اختباري',
+  );
 });
 
 test('لا معرّف وحدة خامس في العميل ولا في سكربت البناء: المكافأة خادمية', () => {
@@ -200,7 +245,7 @@ test('معرّف التطبيق في إعداد Android وحده ولا يُست
 });
 
 test('.env.example يحمل أسماء وحدات Android فارغة بلا قيم', () => {
-  for (const name of [...Object.keys(UNITS), POPULARITY_UNIT_ENV]) {
+  for (const name of [...Object.keys(UNITS), POPULARITY_UNIT_ENV, POPULARITY_TEST_FLAG]) {
     assert.match(
       envExample,
       new RegExp(`^${name}=$`, 'm'),

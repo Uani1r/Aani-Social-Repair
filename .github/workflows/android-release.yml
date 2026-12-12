@@ -438,7 +438,7 @@ jobs:
       KEYSTORE_RELEASE_TAG: keystore-backup
       KEYSTORE_ASSET_NAME: aani-keystore-backup.tar.gz.enc
       # إعلان نافذة وسم الشعبية في الإنتاج: وحدة Native الإنتاجية نفسها (وحدة
-      # Feed الأصلية)، ولا معرّف اختبار في إصدار إنتاجي.
+      # Feed الأصلية)، ولا معرّف اختبار في إصدار إنتاجي، ولا راية بناء اختبار.
       VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: ${{ vars.VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER || 'ca-app-pub-9250862386959827/8670094712' }}
 
     steps:
@@ -523,9 +523,45 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # إعلان نافذة الشعبية في إصدار الإنتاج: وحدة Native الإنتاجية وحدها.
+      # تُرفض أي قيمة أخرى — معرّف اختباري أو وحدة Banner — حتى لو غيّر متغيّر
+      # المستودع القيمة الافتراضية، ولا تُضبط راية بناء الاختبار هنا أبداً.
+      - name: Assert the popularity sheet uses only the production native unit
+        run: |
+          set -euo pipefail
+          PRODUCTION_UNIT='ca-app-pub-9250862386959827/8670094712'
+          test "$VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER" = "$PRODUCTION_UNIT" || {
+            echo "::error::the popularity sheet unit must be the production native unit ($PRODUCTION_UNIT)"
+            echo "value: $VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER"
+            exit 1
+          }
+          test "${VITE_AD_TEST_UNITS:-}" != 'true' || {
+            echo '::error::VITE_AD_TEST_UNITS must never be set in a release build'
+            exit 1
+          }
+          echo 'OK: the popularity sheet uses the production native unit only'
+
       # القيم العامة من `.env.production` المشحون وحده؛ لا أسرار ولا قيم وهمية.
       - name: Build the web assets
         run: pnpm --filter @workspace/aani-social run build
+
+      # الحزمة الإنتاجية لا تحمل معرّف إعلان اختباري: وحدة الإنتاج موجودة،
+      # وناشر Google الاختباري غائب تماماً (المعرّف الاختباري يأتي من بيئة بناء
+      # الاختبار وحده ولا يُحتفظ به في الكود).
+      - name: Assert the production assets hold no test ad unit
+        run: |
+          set -euo pipefail
+          DIST="artifacts/aani-social/dist/public"
+          test -d "$DIST/assets"
+          grep -rqF 'ca-app-pub-9250862386959827/8670094712' "$DIST/assets" || {
+            echo '::error::the production native unit did not reach the assets'
+            exit 1
+          }
+          if grep -rqF 'ca-app-pub-3940256099942544/' "$DIST/assets"; then
+            echo '::error::a test ad unit reached the production assets'
+            exit 1
+          fi
+          echo 'OK: the production assets hold the production native unit and no test unit'
 
       # مفتاح مكافأة الإعلان جزء من أصول الإنتاج: يُقرأ بأداة Vite نفسها
       # (loadEnv) ويُشترط `true`، ويُتحقق أنه حُشِي فعلاً في dist، فلا يُفترض

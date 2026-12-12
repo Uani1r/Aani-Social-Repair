@@ -5,8 +5,9 @@
  *   أبداً (ولا معرّفها في المصدر: القيم المسموحة وحدها أدناه).
  * - متغير البناء العام نفسه: `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER`، وقيمته
  *   **الإنتاجية** وحدة Feed الأصلية (`ca-app-pub-9250862386959827/8670094712`).
- *   وقيمة بناء الاختبار هي معرّف Google الرسمي لإعلانات Native الاختبارية
- *   (`ca-app-pub-3940256099942544/2247696110`) — انظر `popularityBannerUnit`.
+ *   وقيمة بناء الاختبار هي معرّف Google الرسمي للـNative الاختباري، يأتي من
+ *   بيئة بنائه (`VITE_AD_TEST_UNITS=true`) ولا ثابتاً هنا — انظر
+ *   `popularityBannerUnit`.
  * - بلا قيمة معروفة = لا إعلان وبلا مكان محجوز (لا إعلان وهمي ولا مساحة فارغة).
  * - الموافقة (UMP/ATT) شرط قبل أي طلب، كما في بقية المواضع.
  * - بانر واحد لكل فتح للنافذة: إعادة الرسم لا تُظهر بانراً ثانياً، والإغلاق
@@ -45,18 +46,19 @@ export const POPULARITY_BANNER_PRODUCTION_UNIT =
   'ca-app-pub-9250862386959827/8670094712';
 
 /**
- * معرّف Google الرسمي لإعلانات Native الاختبارية
- * (`ca-app-pub-3940256099942544/2247696110`): التطوير والاختبار وحدهما،
- * ولا يُطلب في إصدار إنتاجي أبداً.
+ * راية بناء الاختبار: `true` في بناء APK Debug وحده، ولا تُضبط في إصدار
+ * إنتاجي أبداً (سكربت الإصدار يرفضها، والاختيار هنا لا يقبل غير وحدة الإنتاج
+ * في بنائه).
  */
-export const POPULARITY_BANNER_TEST_UNIT =
-  'ca-app-pub-3940256099942544/2247696110';
+export const POPULARITY_BANNER_TEST_FLAG = 'VITE_AD_TEST_UNITS';
 
-/** الوحدتان المسموحتان لهذا الموضع وحدهما: الإنتاج والاختبار. */
-export const POPULARITY_BANNER_UNITS: readonly string[] = [
-  POPULARITY_BANNER_PRODUCTION_UNIT,
-  POPULARITY_BANNER_TEST_UNIT,
-];
+/** هل هذا بناء اختبار صريح (`VITE_AD_TEST_UNITS=true`)؟ */
+export function readPopularityBannerTestMode(
+  env: Record<string, unknown>,
+): boolean {
+  const value = env[POPULARITY_BANNER_TEST_FLAG];
+  return typeof value === 'string' && value.trim() === 'true';
+}
 
 /** سبب عدم عرض البانر — لا يعني خطأً في التطبيق ولا يوقف النافذة. */
 export type PopularityBannerSkipReason =
@@ -87,24 +89,28 @@ export function readPopularityBannerUnit(value: unknown): string {
 }
 
 /**
- * وحدة إعلان النافذة: القيمة الصريحة من بيئة البناء إذا كانت من الوحدتين
- * المسموحتين (الإنتاج أو اختبار Google)، وإلا معرّف Google الاختباري في بناء
- * تطويري وحده، وإلا لا إعلان (سلسلة فارغة).
+ * وحدة إعلان النافذة بحسب **نوع البناء**، لا بحسب القيمة وحدها.
  *
- * - أي قيمة أخرى — ومنها معرّف Banner القديم — تُرفض ولا تُمرَّر إلى
- *   `NativeAdFeed`، فلا طلب بصيغة Native على وحدة Banner.
- * - بلا قيمة في بناء غير تطويري: لا إعلان ولا مساحة محجوزة، فلا معرّف اختبار
- *   في إصدار إنتاجي ولا وحدة مخترعة.
+ * - بناء اختبار (`test: true`، من `VITE_AD_TEST_UNITS=true` أو
+ *   `import.meta.env.DEV`): تُستخدم القيمة التي يمرّرها بناؤه (معرّف Google
+ *   الاختباري)، وسكربت APK Debug يتحقق أنها المعرّف المحدد بالحرف.
+ * - بناء إنتاجي: **وحدة الإنتاج وحدها** (`POPULARITY_BANNER_PRODUCTION_UNIT`).
+ *   أي قيمة أخرى — معرّف اختبار أو وحدة Banner أو غيرها — تُرفض ولا تُمرَّر إلى
+ *   `NativeAdFeed`، فحتى لو غيّرت متغيّرات المستودع القيمة لا يُطلب إلا وحدة
+ *   الإنتاج، وبلا قيمة معروفة: لا إعلان ولا مساحة.
+ * - معرّف الاختبار ليس ثابتاً في هذه الوحدة: يأتي من بيئة بناء الاختبار وحدها،
+ *   فلا يدخل حزمة إصدار إنتاجي إطلاقاً.
  */
 export function popularityBannerUnit(input: {
   /** قيمة `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` في بيئة البناء. */
   value: unknown;
-  /** هل هذا بناء تطوير (`import.meta.env.DEV`)؟ */
-  dev: boolean;
+  /** هل هذا بناء تطوير/اختبار؟ */
+  test: boolean;
 }): string {
   const unit = readPopularityBannerUnit(input.value);
-  if (POPULARITY_BANNER_UNITS.includes(unit)) return unit;
-  return input.dev ? POPULARITY_BANNER_TEST_UNIT : '';
+  if (!unit) return '';
+  if (input.test) return unit;
+  return unit === POPULARITY_BANNER_PRODUCTION_UNIT ? unit : '';
 }
 
 export interface PopularityBannerDecisionInput {

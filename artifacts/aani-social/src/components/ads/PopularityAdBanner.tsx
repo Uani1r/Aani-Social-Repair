@@ -12,9 +12,9 @@
  * - دورة الحياة في `popularitySlot`: فتح ← تحميل واحد ← عرض، وإغلاق ← فصل
  *   وتحرير، وخلفية ← إخفاء، وعودة ← استئناف. لا ظهور محسوب في الخلفية.
  * - بلا وحدة إعلان معروفة أو على غير Android: لا طلب ولا مساحة. والوحدة
- *   تُختار في `popularityBannerUnit`: الإنتاج → وحدة Native الإنتاجية (وحدة
- *   Feed نفسها)، والتطوير/الاختبار → معرّف Google الاختباري، ومعرّف Banner
- *   القديم مرفوض فلا يُطلب بصيغة Native.
+ *   تُختار في `popularityBannerUnit` بحسب نوع البناء: الإنتاج لا يقبل إلا وحدة
+ *   Native الإنتاجية، وبناء التطوير/الاختبار يستخدم قيمته (معرّف Google
+ *   الاختباري من بيئته، لا ثابتاً في هذه الوحدة)، ومعرّف Banner مرفوض دائماً.
  * - مستقل عن «اكسب مجاناً»: لا جلسة مكافأة ولا SSV ولا منح أي عملة.
  */
 
@@ -26,6 +26,7 @@ import {
   POPULARITY_BANNER_PLATFORMS,
   POPULARITY_BANNER_UNIT_ENV,
   popularityBannerUnit,
+  readPopularityBannerTestMode,
 } from '@/lib/ads/popularityBanner';
 import {
   acquireNativeFeedManager,
@@ -65,16 +66,16 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
 
   // منصة التشغيل الفعلية ووحدة البناء: بطاقة واحدة تحكم الطلب كله، فبلا
   // وحدة معروفة أو على غير Android لا إعلان ولا مساحة محجوزة (لا إعلان وهمي).
-  // التطوير والاختبار → معرّف Google الاختباري، والإنتاج → وحدة Native
-  // الإنتاجية، ولا معرّف Banner في أي مسار (`popularityBannerUnit`).
+  // بناء التطوير/الاختبار يستخدم قيمة بنائه (معرّف Google الاختباري)، وبناء
+  // الإنتاج لا يقبل إلا وحدة Native الإنتاجية — فلا معرّف Banner ولا معرّف
+  // اختباري في إصدار (`popularityBannerUnit`).
+  const env = import.meta.env as unknown as Record<string, unknown>;
   const platform = Capacitor.isNativePlatform()
     ? Capacitor.getPlatform()
     : 'web';
   const unit = popularityBannerUnit({
-    value: (import.meta.env as unknown as Record<string, unknown>)[
-      POPULARITY_BANNER_UNIT_ENV
-    ],
-    dev: import.meta.env.DEV === true,
+    value: env[POPULARITY_BANNER_UNIT_ENV],
+    test: import.meta.env.DEV === true || readPopularityBannerTestMode(env),
   });
   const canShow = POPULARITY_BANNER_PLATFORMS.includes(platform) && unit !== '';
 

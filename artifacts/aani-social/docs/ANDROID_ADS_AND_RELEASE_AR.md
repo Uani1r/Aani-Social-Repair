@@ -76,13 +76,22 @@
 ### إعلان نافذة الشعبية (Android وحده)
 - `src/lib/ads/popularityBanner.ts` (نقي): قرار المنصة ثم الوحدة ثم الموافقة
   (الوحدة قبل سؤال الموافقة)، ومتحكّم واحد لكل فتح (يبقى للاختبار النقي).
-- **الوحدة Native لا Banner**: `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER`. الإنتاج
-  (`android-release.yml`) = وحدة Native الإنتاجية `ca-app-pub-9250862386959827/8670094712`
-  (وحدة Feed الأصلية نفسها)، والاختبار (`android-debug-apk.yml`، وبلا قيمة في
-  `import.meta.env.DEV`) = معرّف Google الرسمي للـNative الاختباري
-  `ca-app-pub-3940256099942544/2247696110`. أي قيمة أخرى — ومنها معرّف Banner
-  القديم `ca-app-pub-9250862386959827/8781775355` — تُرفض في
-  `popularityBannerUnit`، وبلا قيمة معروفة في بناء غير تطويري: لا إعلان ولا مساحة.
+- **الوحدة Native لا Banner**: `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER`، والاختيار
+  بحسب **نوع البناء** في `popularityBannerUnit`:
+  - الإنتاج (`android-release.yml`): وحدة Native الإنتاجية وحدها
+    `ca-app-pub-9250862386959827/8670094712` (وحدة Feed الأصلية نفسها). أي قيمة
+    أخرى — معرّف اختباري أو وحدة Banner أو غيرها — تُرفض، فلا إعلان.
+  - الاختبار (`android-debug-apk.yml` مع `VITE_AD_TEST_UNITS=true`، أو
+    `import.meta.env.DEV`): قيمة بناء الاختبار (معرّف Google الرسمي للـNative
+    الاختباري). والمعرّف **ليس ثابتاً في الكود**، فيأتي من بيئة بناء الاختبار
+    وحده ولا يدخل حزمة إنتاجية.
+- **تحقق صريح في السكربتين**: سكربت Debug يرفض أي وحدة غير المعرّف الاختباري
+  المحدد ويشترط `VITE_AD_TEST_UNITS=true`؛ وسكربت Release يرفض أي وحدة غير وحدة
+  الإنتاج المحددة، ويرفض راية الاختبار، ويفحص أصوله فلا يجد ناشر Google
+  الاختباري (`ca-app-pub-3940256099942544/`) — حتى لو غيّرت متغيّرات المستودع
+  القيمة الافتراضية. ومعرّف Banner القديم
+  (`ca-app-pub-9250862386959827/8781775355`) مرفوض في كل مسار ولا يبقى في
+  المصدر ولا في السكربتين.
 - `src/components/ads/PopularityAdBanner.tsx`: إعلان **Native** بقالب Small
   (120px) مرسوم داخل النافذة أسفل العنوان عبر `NativeAdFeed`، لا بانر AdMob على
   حافة الشاشة. التحميل عبر `adPreloadQueue` المشترك وبمدير واحد
@@ -285,7 +294,7 @@ and limits) تشغّل قائمة `test:ads` في `package.json` وحدها: `ad
 | `VITE_ADS_ANDROID_UNIT_HOME_FEED` | `ca-app-pub-9250862386959827/8670094712` | Feed — NativeAdFeed |
 | `VITE_ADS_ANDROID_UNIT_REELS` | `ca-app-pub-9250862386959827/8478523020` | Reels — Interstitial بين المقاطع |
 | `VITE_ADS_ANDROID_UNIT_STORIES` | `ca-app-pub-9250862386959827/9551223700` | Stories — Interstitial بين المجموعات |
-| `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` | `ca-app-pub-9250862386959827/8670094712` (اختبار: `ca-app-pub-3940256099942544/2247696110`) | إعلان نافذة وسم الشعبية — Native داخل النافذة، لا Banner |
+| `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` | `ca-app-pub-9250862386959827/8670094712` (اختبار: معرّف Google، ومع `VITE_AD_TEST_UNITS=true` فقط) | إعلان نافذة وسم الشعبية — Native داخل النافذة، لا Banner |
 
 - معرّف التطبيق `ca-app-pub-9250862386959827~9622418030` في
   `android/app/src/main/res/values/strings.xml` وحده، والبيان يشير إليه بـ
