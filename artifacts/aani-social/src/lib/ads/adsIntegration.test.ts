@@ -160,6 +160,8 @@ test('وسم الشعبية: إعلان Native داخل النافذة أسفل 
   assert.equal(popularityBanner.includes('createDocumentOverlayState('), true);
   assert.equal(popularityBanner.includes('smallTemplate'), true);
   assert.equal(popularityBanner.includes('NativeAdTemplate?.Small'), true);
+  // الوحدة تُختار في `popularityBannerUnit` (إنتاج/اختبار)، لا من قيمة خام.
+  assert.equal(popularityBanner.includes('popularityBannerUnit({'), true);
   // دورة الحياة: إغلاق يُفصل ويُحرّر، وخلفية/عودة عبر مستمع حالة التطبيق.
   assert.equal(popularityBanner.includes('createPopularitySlotLifecycle('), true);
   assert.equal(popularityBanner.includes("App.addListener('appStateChange'"), true);

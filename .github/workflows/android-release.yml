@@ -437,6 +437,9 @@ jobs:
       # من الهاتف، ويقرأه الـworkflow هنا بدل نسخ base64 بيده.
       KEYSTORE_RELEASE_TAG: keystore-backup
       KEYSTORE_ASSET_NAME: aani-keystore-backup.tar.gz.enc
+      # إعلان نافذة وسم الشعبية في الإنتاج: وحدة Native الإنتاجية نفسها (وحدة
+      # Feed الأصلية)، ولا معرّف اختبار في إصدار إنتاجي.
+      VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: ${{ vars.VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER || 'ca-app-pub-9250862386959827/8670094712' }}
 
     steps:
       - name: Checkout

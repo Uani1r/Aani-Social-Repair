@@ -3,14 +3,17 @@
  * بلا SDK ولا شبكة ولا Gradle.
  *
  * يثبت:
- *  1. الوحدات الأربع مربوطة بأسمائها المحددة، ومعرّفاتها في بناء APK Debug
- *     (`android-debug-apk.yml`)، والأسماء تُقرأ من مصدرها في الكود.
- *  2. الوحدات الأربع وحدها: أي معرّف وحدة خامس (وحدة المكافأة الخادمية) في
- *     مصدر العميل أو سكربت البناء يُفشل هذا الاختبار — بلا كتابة قيمته هنا.
- *  3. معرّف تطبيق AdMob في إعداد Android مرة واحدة، ولا يُستخدم وحدة إعلان،
+ *  1. الوحدات الإنتاجية الثلاث مربوطة بأسمائها المحددة، ومعرّفاتها في بناء APK
+ *     Debug (`android-debug-apk.yml`)، والأسماء تُقرأ من مصدرها في الكود.
+ *  2. إعلان نافذة وسم الشعبية Native لا Banner: معرّف Google الاختباري في بناء
+ *     الاختبار، ووحدة Native الإنتاجية (وحدة Feed نفسها) في إصدار الإنتاج،
+ *     ومعرّف Banner القديم ممنوع في المصدر وفي سكربتَي البناء.
+ *  3. أي معرّف وحدة خامس (وحدة المكافأة الخادمية) في مصدر العميل أو سكربت
+ *     البناء يُفشل هذا الاختبار — بلا كتابة قيمته هنا.
+ *  4. معرّف تطبيق AdMob في إعداد Android مرة واحدة، ولا يُستخدم وحدة إعلان،
  *     والوحدات ليست معرّفات تطبيقات.
- *  4. `.env.example` يحمل أسماء وحدات Android فارغة: لا قيمة إعلان مكتوبة فيه.
- *  5. سكربت APK Debug: عند الطلب، بلا Release ولا توقيع إنتاجي، ويتحقق من ملف
+ *  5. `.env.example` يحمل أسماء وحدات Android فارغة: لا قيمة إعلان مكتوبة فيه.
+ *  6. سكربت APK Debug: عند الطلب، بلا Release ولا توقيع إنتاجي، ويتحقق من ملف
  *     APK نفسه ويرفعه كـ artifact قابل للتنزيل. الحكم على شيفرة السكربت وحدها:
  *     أسطر التعليقات (`#`) تُسقَط قبل الفحص، فلا كلمة في شرح تُفشل الاختبار.
  */
@@ -26,20 +29,38 @@ const APP_DIR = fileURLToPath(new URL('../../..', import.meta.url));
 const REPO_DIR = join(APP_DIR, '..', '..');
 const read = (relative: string): string => readFileSync(join(APP_DIR, relative), 'utf8');
 
-/** الأسماء المحددة ومعرّفاتها — لا تُغيَّر الأسماء. */
+/** الأسماء المحددة ومعرّفاتها الإنتاجية — لا تُغيَّر الأسماء. */
 const UNITS: Record<string, string> = {
   VITE_ADS_ANDROID_UNIT_HOME_FEED: 'ca-app-pub-9250862386959827/8670094712',
   VITE_ADS_ANDROID_UNIT_REELS: 'ca-app-pub-9250862386959827/8478523020',
   VITE_ADS_ANDROID_UNIT_STORIES: 'ca-app-pub-9250862386959827/9551223700',
-  VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: 'ca-app-pub-9250862386959827/8781775355',
 };
-const UNIT_VALUES = Object.values(UNITS);
+/**
+ * إعلان نافذة وسم الشعبية: في الإنتاج وحدة Native الإنتاجية (وحدة Feed نفسها)،
+ * وفي بناء الاختبار معرّف Google الرسمي للـNative الاختباري.
+ */
+const POPULARITY_UNIT_ENV = 'VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER';
+const POPULARITY_PRODUCTION_UNIT = 'ca-app-pub-9250862386959827/8670094712';
+const POPULARITY_TEST_UNIT = 'ca-app-pub-3940256099942544/2247696110';
+/** معرّف Banner القديم: ممنوع في العميل وفي سكربتات البناء كلها. */
+const LEGACY_BANNER_UNIT = 'ca-app-pub-9250862386959827/8781775355';
+
+/** كل معرّفات الوحدات المسموح بها في العميل وسكربتات البناء (بلا تكرار). */
+const UNIT_VALUES = [
+  ...new Set([
+    ...Object.values(UNITS),
+    POPULARITY_PRODUCTION_UNIT,
+    POPULARITY_TEST_UNIT,
+  ]),
+];
 const UNIT_PATTERN = /ca-app-pub-\d+\/\d+/g;
 /** معرّف تطبيق: `~` بين الناشر والتطبيق، لا `/` كما في وحدة الإعلان. */
 const APP_ID = 'ca-app-pub-9250862386959827~9622418030';
 
 const WORKFLOW_PATH = join(REPO_DIR, '.github', 'workflows', 'android-debug-apk.yml');
 const workflow = readFileSync(WORKFLOW_PATH, 'utf8');
+const RELEASE_WORKFLOW_PATH = join(REPO_DIR, '.github', 'workflows', 'android-release.yml');
+const releaseWorkflow = readFileSync(RELEASE_WORKFLOW_PATH, 'utf8');
 const envExample = read('.env.example');
 const strings = read('android/app/src/main/res/values/strings.xml');
 const manifest = read('android/app/src/main/AndroidManifest.xml');
@@ -69,7 +90,7 @@ function workflowCode(source: string): string {
     .join('\n');
 }
 
-test('الوحدات الأربع بأسمائها المحددة ومعرّفاتها في بناء APK Debug', () => {
+test('الوحدات الإنتاجية بأسمائها المحددة ومعرّفاتها في بناء APK Debug', () => {
   for (const [name, value] of Object.entries(UNITS)) {
     assert.equal(workflow.includes(`${name}:`), true, `المتغير ${name} غير مربوط`);
     assert.equal(workflow.includes(value), true, `قيمة ${name} غير مربوطة`);
@@ -90,15 +111,53 @@ test('الوحدات الأربع بأسمائها المحددة ومعرّفا
     assert.equal(formats.includes(`'${name}'`), true, `${name} غير مقروء في formats.ts`);
   }
   assert.equal(
-    read('src/lib/ads/popularityBanner.ts').includes("'VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER'"),
+    read('src/lib/ads/popularityBanner.ts').includes(`'${POPULARITY_UNIT_ENV}'`),
     true,
-    'متغير بانر الشعبية غير مقروء في popularityBanner.ts',
+    'متغير إعلان نافذة الشعبية غير مقروء في popularityBanner.ts',
   );
+});
+
+test('نافذة الشعبية: معرّف Native اختباري في بناء الاختبار، وإنتاجي في الإصدار', () => {
+  const lineOf = (source: string): string =>
+    source.split('\n').find((line) => line.includes(`${POPULARITY_UNIT_ENV}:`)) ?? '';
+  // بناء الاختبار: معرّف Google الرسمي للـNative الاختباري، وقابل للتجاوز.
+  const debugLine = lineOf(workflow);
+  assert.notEqual(debugLine, '', 'المتغير غير مربوط في سكربت APK Debug');
+  assert.equal(
+    debugLine.includes(POPULARITY_TEST_UNIT),
+    true,
+    'معرّف الاختبار ليس افتراضي بناء الاختبار',
+  );
+  assert.equal(
+    debugLine.includes(`vars.${POPULARITY_UNIT_ENV}`),
+    true,
+    'المتغير غير قابل للتجاوز في بناء الاختبار',
+  );
+  assert.equal(debugLine.includes(LEGACY_BANNER_UNIT), false, 'معرّف Banner القديم في بناء الاختبار');
+  // إصدار الإنتاج: وحدة Native الإنتاجية نفسها، وبلا معرّف اختبار.
+  const releaseLine = lineOf(releaseWorkflow);
+  assert.notEqual(releaseLine, '', 'المتغير غير مربوط في سكربت إصدار الإنتاج');
+  assert.equal(
+    releaseLine.includes(POPULARITY_PRODUCTION_UNIT),
+    true,
+    'الوحدة الإنتاجية ليست افتراضي إصدار الإنتاج',
+  );
+  assert.equal(releaseLine.includes(POPULARITY_TEST_UNIT), false, 'معرّف اختبار في إصدار إنتاجي');
+  assert.equal(releaseLine.includes(LEGACY_BANNER_UNIT), false, 'معرّف Banner القديم في الإصدار');
+  // الاختيار في الكود: الوحدة الإنتاجية أو معرّف الاختبار، وبلا معرّف Banner.
+  const source = read('src/lib/ads/popularityBanner.ts');
+  assert.equal(source.includes(`'${POPULARITY_PRODUCTION_UNIT}'`), true, 'الوحدة الإنتاجية غائبة');
+  assert.equal(source.includes(`'${POPULARITY_TEST_UNIT}'`), true, 'المعرّف الاختباري غائب');
+  assert.equal(source.includes(LEGACY_BANNER_UNIT), false, 'معرّف Banner القديم في المصدر');
 });
 
 test('لا معرّف وحدة خامس في العميل ولا في سكربت البناء: المكافأة خادمية', () => {
   const found = new Set<string>();
-  for (const file of [...clientSources(join(APP_DIR, 'src')), WORKFLOW_PATH]) {
+  for (const file of [
+    ...clientSources(join(APP_DIR, 'src')),
+    WORKFLOW_PATH,
+    RELEASE_WORKFLOW_PATH,
+  ]) {
     for (const match of readFileSync(file, 'utf8').matchAll(UNIT_PATTERN)) {
       found.add(match[0]);
     }
@@ -106,7 +165,13 @@ test('لا معرّف وحدة خامس في العميل ولا في سكربت
   assert.deepEqual(
     [...found].sort(),
     [...UNIT_VALUES].sort(),
-    'معرّفات وحدات في العميل أو البناء غير الوحدات الأربع (وحدة المكافأة خادمية)',
+    'معرّفات وحدات في العميل أو البناء غير الوحدات المعتمدة',
+  );
+  // معرّف Banner القديم ممنوع في أي مسار: لا يُطلب بصيغة Native.
+  assert.equal(
+    [...found].includes(LEGACY_BANNER_UNIT),
+    false,
+    'معرّف Banner القديم ما زال في العميل أو سكربتات البناء',
   );
   // ولا قيمة وحدة ولا معرّف تطبيق في قالب البيئة، فالأسماء فيه وحدها.
   assert.equal(envExample.match(UNIT_PATTERN), null, 'قيمة وحدة مكتوبة في .env.example');
@@ -135,7 +200,7 @@ test('معرّف التطبيق في إعداد Android وحده ولا يُست
 });
 
 test('.env.example يحمل أسماء وحدات Android فارغة بلا قيم', () => {
-  for (const name of Object.keys(UNITS)) {
+  for (const name of [...Object.keys(UNITS), POPULARITY_UNIT_ENV]) {
     assert.match(
       envExample,
       new RegExp(`^${name}=$`, 'm'),
@@ -165,6 +230,11 @@ test('سكربت APK Debug: عند الطلب، بلا Release، ويرفع arti
   for (const name of Object.keys(UNITS)) {
     assert.equal(workflow.includes(`vars.${name}`), true, `${name} غير قابل للتجاوز`);
   }
+  assert.equal(
+    workflow.includes(`vars.${POPULARITY_UNIT_ENV}`),
+    true,
+    'متغير إعلان نافذة الشعبية غير قابل للتجاوز',
+  );
   // التحقق من ملف APK نفسه، لا الاكتفاء بنجاح Gradle.
   assert.equal(code.includes('app-debug.apk'), true);
   assert.equal(workflow.includes('unzip -tqq'), true, 'لا فحص لصلاحية ملف APK');

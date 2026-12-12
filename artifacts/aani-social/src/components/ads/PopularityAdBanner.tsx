@@ -11,7 +11,10 @@
  *   إعلانها عند فتحها، ويُوقفه عند فتح أي نافذة أخرى فوقها (السجل).
  * - دورة الحياة في `popularitySlot`: فتح ← تحميل واحد ← عرض، وإغلاق ← فصل
  *   وتحرير، وخلفية ← إخفاء، وعودة ← استئناف. لا ظهور محسوب في الخلفية.
- * - بلا وحدة إعلان في بيئة البناء أو على غير Android: لا طلب ولا مساحة.
+ * - بلا وحدة إعلان معروفة أو على غير Android: لا طلب ولا مساحة. والوحدة
+ *   تُختار في `popularityBannerUnit`: الإنتاج → وحدة Native الإنتاجية (وحدة
+ *   Feed نفسها)، والتطوير/الاختبار → معرّف Google الاختباري، ومعرّف Banner
+ *   القديم مرفوض فلا يُطلب بصيغة Native.
  * - مستقل عن «اكسب مجاناً»: لا جلسة مكافأة ولا SSV ولا منح أي عملة.
  */
 
@@ -22,7 +25,7 @@ import { ensureAdConsent } from '@/lib/adRewards';
 import {
   POPULARITY_BANNER_PLATFORMS,
   POPULARITY_BANNER_UNIT_ENV,
-  readPopularityBannerUnit,
+  popularityBannerUnit,
 } from '@/lib/ads/popularityBanner';
 import {
   acquireNativeFeedManager,
@@ -61,15 +64,18 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
   const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
 
   // منصة التشغيل الفعلية ووحدة البناء: بطاقة واحدة تحكم الطلب كله، فبلا
-  // وحدة أو على غير Android لا إعلان ولا مساحة محجوزة (لا إعلان وهمي).
+  // وحدة معروفة أو على غير Android لا إعلان ولا مساحة محجوزة (لا إعلان وهمي).
+  // التطوير والاختبار → معرّف Google الاختباري، والإنتاج → وحدة Native
+  // الإنتاجية، ولا معرّف Banner في أي مسار (`popularityBannerUnit`).
   const platform = Capacitor.isNativePlatform()
     ? Capacitor.getPlatform()
     : 'web';
-  const unit = readPopularityBannerUnit(
-    (import.meta.env as unknown as Record<string, unknown>)[
+  const unit = popularityBannerUnit({
+    value: (import.meta.env as unknown as Record<string, unknown>)[
       POPULARITY_BANNER_UNIT_ENV
     ],
-  );
+    dev: import.meta.env.DEV === true,
+  });
   const canShow = POPULARITY_BANNER_PLATFORMS.includes(platform) && unit !== '';
 
   useEffect(() => {

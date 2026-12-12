@@ -28,9 +28,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  POPULARITY_BANNER_PRODUCTION_UNIT,
+  POPULARITY_BANNER_TEST_UNIT,
   POPULARITY_BANNER_UNIT_ENV,
   createPopularityBannerController,
   popularityBannerDecision,
+  popularityBannerUnit,
   readPopularityBannerUnit,
   startPopularityBanner,
   type PopularityBannerListener,
@@ -46,6 +49,58 @@ test('متغير الوحدة العام معروف وقراءته آمنة', ()
   assert.equal(readPopularityBannerUnit('  ' + UNIT + ' '), UNIT);
   assert.equal(readPopularityBannerUnit(undefined), '');
   assert.equal(readPopularityBannerUnit(42), '');
+});
+
+test('اختيار الوحدة: الإنتاج وحدة Native، والتطوير معرّف Google الاختباري', () => {
+  // الإنتاج: وحدة Feed الأصلية نفسها (Native)، والاختبار: معرّف Google الرسمي.
+  assert.equal(
+    POPULARITY_BANNER_PRODUCTION_UNIT,
+    'ca-app-pub-9250862386959827/8670094712',
+  );
+  assert.equal(
+    POPULARITY_BANNER_TEST_UNIT,
+    'ca-app-pub-3940256099942544/2247696110',
+  );
+  // القيمة الصريحة من بيئة البناء تُستخدم كما هي (إنتاج أو اختبار).
+  assert.equal(
+    popularityBannerUnit({ value: POPULARITY_BANNER_PRODUCTION_UNIT, dev: false }),
+    POPULARITY_BANNER_PRODUCTION_UNIT,
+  );
+  assert.equal(
+    popularityBannerUnit({ value: POPULARITY_BANNER_TEST_UNIT, dev: false }),
+    POPULARITY_BANNER_TEST_UNIT,
+  );
+  // تطوير بلا قيمة: المعرّف الاختباري، فلا طلب إلى وحدة إنتاجية من جهاز مطوّر.
+  assert.equal(
+    popularityBannerUnit({ value: '', dev: true }),
+    POPULARITY_BANNER_TEST_UNIT,
+  );
+  assert.equal(
+    popularityBannerUnit({ value: undefined, dev: true }),
+    POPULARITY_BANNER_TEST_UNIT,
+  );
+  // بناء غير تطويري بلا قيمة: لا إعلان ولا مساحة (لا معرّف اختبار في إنتاج).
+  assert.equal(popularityBannerUnit({ value: '', dev: false }), '');
+  assert.equal(popularityBannerUnit({ value: undefined, dev: false }), '');
+});
+
+test('معرّف Banner القديم مرفوض: لا طلب بصيغة Native على وحدة Banner', () => {
+  const banner = 'ca-app-pub-9250862386959827/8781775355';
+  // في الإنتاج: لا إعلان إطلاقاً.
+  assert.equal(popularityBannerUnit({ value: banner, dev: false }), '');
+  // وفي التطوير: المعرّف الاختباري وحده، لا وحدة Banner.
+  assert.equal(
+    popularityBannerUnit({ value: banner, dev: true }),
+    POPULARITY_BANNER_TEST_UNIT,
+  );
+  // وأي وحدة أخرى (موضع آخر) تُرفض أيضاً ولا تُمرَّر إلى NativeAdFeed.
+  assert.equal(
+    popularityBannerUnit({
+      value: 'ca-app-pub-9250862386959827/9551223700',
+      dev: false,
+    }),
+    '',
+  );
 });
 
 test('Android وحده: iOS والويب بلا بانر', () => {

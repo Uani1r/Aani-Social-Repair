@@ -34,7 +34,6 @@ on:
       - 'artifacts/aani-social/src/components/ads/**'
       - 'artifacts/aani-social/src/components/EarnFreeAdButton.tsx'
       - 'artifacts/aani-social/src/components/AdPrivacyOptionsButton.tsx'
-      - 'artifacts/aani-social/src/hooks/usePopularityBanner.ts'
       - 'artifacts/aani-social/android/**'
       - 'pnpm-lock.yaml'
   push:
@@ -50,7 +49,6 @@ on:
       - 'artifacts/aani-social/src/components/ads/**'
       - 'artifacts/aani-social/src/components/EarnFreeAdButton.tsx'
       - 'artifacts/aani-social/src/components/AdPrivacyOptionsButton.tsx'
-      - 'artifacts/aani-social/src/hooks/usePopularityBanner.ts'
       - 'artifacts/aani-social/android/**'
       - 'pnpm-lock.yaml'
 
@@ -61,8 +59,10 @@ env:
   VITE_ADS_ANDROID_UNIT_REELS: ${{ vars.VITE_ADS_ANDROID_UNIT_REELS || 'ca-app-pub-9250862386959827/8478523020' }}
   # Stories — Interstitial بين مجموعات القصص على Android.
   VITE_ADS_ANDROID_UNIT_STORIES: ${{ vars.VITE_ADS_ANDROID_UNIT_STORIES || 'ca-app-pub-9250862386959827/9551223700' }}
-  # بانر نافذة وسم الشعبية — Banner متكيّف على Android وحده.
-  VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: ${{ vars.VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER || 'ca-app-pub-9250862386959827/8781775355' }}
+  # نافذة وسم الشعبية — Native داخل النافذة على Android وحده. بناء الاختبار
+  # يستخدم معرّف Google الرسمي للـNative الاختباري، لا معرّف Banner ولا وحدة
+  # الإنتاج هنا (الإنتاج في android-release.yml).
+  VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: ${{ vars.VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER || 'ca-app-pub-3940256099942544/2247696110' }}
 
 jobs:
   debug-apk:
@@ -133,7 +133,7 @@ jobs:
       - name: Build the web assets with the Android ad units
         run: pnpm --filter @workspace/aani-social run build
 
-      - name: Assert the four units reached the assets and that no other unit did
+      - name: Assert the configured units reached the assets and that no other unit did
         run: |
           set -euo pipefail
           DIST="artifacts/aani-social/dist/public"
@@ -153,11 +153,11 @@ jobs:
           # أي معرّف وحدة خامس في الحزمة (مثل وحدة المكافأة الخادمية) يُفشل البناء.
           FOUND="$(grep -rhoE 'ca-app-pub-[0-9]+/[0-9]+' "$DIST/assets" | sort -u || true)"
           test "$FOUND" = "$EXPECTED" || {
-            echo '::error::the built assets hold ad unit ids other than the four Android units'
+            echo '::error::the built assets hold ad unit ids other than the configured Android units'
             printf '%s\n' "$FOUND"
             exit 1
           }
-          echo 'OK: the four Android ad units are the only unit ids in the built assets'
+          echo 'OK: the configured Android ad units are the only unit ids in the built assets'
 
       # `cap sync` ينسخ حزمة الواجهة إلى assets/public ويحدّث إعدادات Android.
       - name: Sync Capacitor into the Android project
@@ -220,10 +220,12 @@ jobs:
             case "$unit" in
               *'~'*) echo "::error::$unit looks like an app id, not an ad unit id"; exit 1 ;;
             esac
-            test "${unit#ca-app-pub-9250862386959827/}" != "$unit" || {
-              echo "::error::$unit is not an Android ad unit id"
-              exit 1
-            }
+            # الناشر الإنتاجي للوحدات الإنتاجية، وناشر Google للوحدة الاختبارية
+            # وحدها (معرّف Native الاختباري في بناء الاختبار).
+            case "$unit" in
+              'ca-app-pub-9250862386959827/'*|'ca-app-pub-3940256099942544/'*) ;;
+              *) echo "::error::$unit is not an Android ad unit id"; exit 1 ;;
+            esac
             unzip -p "$APK" 'assets/public/assets/*.js' | grep -qF "$unit" || {
               echo "::error::$unit is not inside the APK assets"
               exit 1
@@ -232,11 +234,11 @@ jobs:
           done
           FOUND="$(unzip -p "$APK" 'assets/public/assets/*.js' | grep -oE 'ca-app-pub-[0-9]+/[0-9]+' | sort -u || true)"
           test "$FOUND" = "$EXPECTED" || {
-            echo '::error::the APK holds ad unit ids other than the four Android units'
+            echo '::error::the APK holds ad unit ids other than the configured Android units'
             printf '%s\n' "$FOUND"
             exit 1
           }
-          echo "OK: app-debug.apk is a valid archive of $SIZE bytes with the four Android units only"
+          echo "OK: app-debug.apk is a valid archive of $SIZE bytes with the configured Android units only"
 
       - name: Write the APK summary
         working-directory: artifacts/aani-social/android

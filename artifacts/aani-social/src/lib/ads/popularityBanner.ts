@@ -1,8 +1,13 @@
 /**
- * بانر الشعبية داخل نافذة وسم الشعبية — Banner حقيقي على Android وحده.
+ * إعلان نافذة وسم الشعبية — Native حقيقي على Android وحده.
  *
- * - الوحدة وحدة مستقلة بمتغير بناء عام جديد: `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER`.
- *   بلا قيمة = لا بانر وبلا مكان محجوز (لا إعلان وهمي ولا مساحة فارغة).
+ * - الوحدة وحدة Native، لا Banner: وحدة Banner القديمة لهذا الموضع لا تُطلب فيه
+ *   أبداً (ولا معرّفها في المصدر: القيم المسموحة وحدها أدناه).
+ * - متغير البناء العام نفسه: `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER`، وقيمته
+ *   **الإنتاجية** وحدة Feed الأصلية (`ca-app-pub-9250862386959827/8670094712`).
+ *   وقيمة بناء الاختبار هي معرّف Google الرسمي لإعلانات Native الاختبارية
+ *   (`ca-app-pub-3940256099942544/2247696110`) — انظر `popularityBannerUnit`.
+ * - بلا قيمة معروفة = لا إعلان وبلا مكان محجوز (لا إعلان وهمي ولا مساحة فارغة).
  * - الموافقة (UMP/ATT) شرط قبل أي طلب، كما في بقية المواضع.
  * - بانر واحد لكل فتح للنافذة: إعادة الرسم لا تُظهر بانراً ثانياً، والإغلاق
  *   يزيله (`removeBanner`) فلا يبقى فوق شاشة أخرى.
@@ -32,6 +37,27 @@ export const POPULARITY_BANNER_UNIT_ENV = 'VITE_ADS_NATIVE_UNIT_POPULARITY_BANNE
 /** المنصات التي يُعرض عليها البانر: Android وحده (iOS لا يتغيّر هنا). */
 export const POPULARITY_BANNER_PLATFORMS: readonly string[] = ['android'];
 
+/**
+ * وحدة الإنتاج لهذا الموضع: وحدة Feed الأصلية نفسها (Native،
+ * `ca-app-pub-9250862386959827/8670094712`) — لا معرّف Banner على هذه النافذة.
+ */
+export const POPULARITY_BANNER_PRODUCTION_UNIT =
+  'ca-app-pub-9250862386959827/8670094712';
+
+/**
+ * معرّف Google الرسمي لإعلانات Native الاختبارية
+ * (`ca-app-pub-3940256099942544/2247696110`): التطوير والاختبار وحدهما،
+ * ولا يُطلب في إصدار إنتاجي أبداً.
+ */
+export const POPULARITY_BANNER_TEST_UNIT =
+  'ca-app-pub-3940256099942544/2247696110';
+
+/** الوحدتان المسموحتان لهذا الموضع وحدهما: الإنتاج والاختبار. */
+export const POPULARITY_BANNER_UNITS: readonly string[] = [
+  POPULARITY_BANNER_PRODUCTION_UNIT,
+  POPULARITY_BANNER_TEST_UNIT,
+];
+
 /** سبب عدم عرض البانر — لا يعني خطأً في التطبيق ولا يوقف النافذة. */
 export type PopularityBannerSkipReason =
   | 'unsupported'
@@ -58,6 +84,27 @@ export type PopularityBannerOutcome =
 
 export function readPopularityBannerUnit(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+/**
+ * وحدة إعلان النافذة: القيمة الصريحة من بيئة البناء إذا كانت من الوحدتين
+ * المسموحتين (الإنتاج أو اختبار Google)، وإلا معرّف Google الاختباري في بناء
+ * تطويري وحده، وإلا لا إعلان (سلسلة فارغة).
+ *
+ * - أي قيمة أخرى — ومنها معرّف Banner القديم — تُرفض ولا تُمرَّر إلى
+ *   `NativeAdFeed`، فلا طلب بصيغة Native على وحدة Banner.
+ * - بلا قيمة في بناء غير تطويري: لا إعلان ولا مساحة محجوزة، فلا معرّف اختبار
+ *   في إصدار إنتاجي ولا وحدة مخترعة.
+ */
+export function popularityBannerUnit(input: {
+  /** قيمة `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` في بيئة البناء. */
+  value: unknown;
+  /** هل هذا بناء تطوير (`import.meta.env.DEV`)؟ */
+  dev: boolean;
+}): string {
+  const unit = readPopularityBannerUnit(input.value);
+  if (POPULARITY_BANNER_UNITS.includes(unit)) return unit;
+  return input.dev ? POPULARITY_BANNER_TEST_UNIT : '';
 }
 
 export interface PopularityBannerDecisionInput {
