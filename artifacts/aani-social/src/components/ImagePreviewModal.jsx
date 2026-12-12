@@ -7,6 +7,7 @@ import Avatar from '@/components/Avatar';
 import PostMetadataChips from '@/components/PostMetadataChips';
 import UserIdentity from '@/components/UserIdentity';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
+import { cropSourceRect, cropViewBounds } from '@/lib/imageCropView';
 import { OPEN_SOUND_PICKER_EVENT, openSoundPicker } from '@/lib/sounds';
 import { preview as previewAudio, stop as stopAudioEngine } from '@/audio/AudioEngine';
 import { resumeInstantIfSame } from '@/lib/instantAudio';
@@ -34,16 +35,11 @@ function getImageElement(frame) {
   return frame?.querySelector('img') || null;
 }
 
+// الإزاحة القصوى داخل إطار المعاينة: الحساب نفسه في lib/imageCropView يُختبر في CI
 function getImageBounds(frame, image, zoom) {
   if (!frame || !image?.naturalWidth || !image?.naturalHeight) return { maxX: 0, maxY: 0 };
   const frameBounds = frame.getBoundingClientRect();
-  const coverScale = Math.max(frameBounds.width / image.naturalWidth, frameBounds.height / image.naturalHeight);
-  const renderedWidth = image.naturalWidth * coverScale * zoom;
-  const renderedHeight = image.naturalHeight * coverScale * zoom;
-  return {
-    maxX: Math.max(0, (renderedWidth - frameBounds.width) / 2),
-    maxY: Math.max(0, (renderedHeight - frameBounds.height) / 2),
-  };
+  return cropViewBounds(image.naturalWidth, image.naturalHeight, frameBounds.width, frameBounds.height, zoom);
 }
 
 // القص وفق القالب المختار (4:5 / 3:4 / 9:16) وفق موضع الصورة وتكبيرها
@@ -55,12 +51,13 @@ async function cropImage(image, view, frameBounds, aspectValue, aspectLabel) {
     source.src = image.dataUrl;
   });
 
-  const coverScale = Math.max(frameBounds.width / source.naturalWidth, frameBounds.height / source.naturalHeight);
-  const renderedScale = coverScale * view.scale;
-  const sourceWidth = Math.min(source.naturalWidth, frameBounds.width / renderedScale);
-  const sourceHeight = Math.min(source.naturalHeight, frameBounds.height / renderedScale);
-  const sourceX = clamp((source.naturalWidth - sourceWidth) / 2 - view.x / renderedScale, 0, source.naturalWidth - sourceWidth);
-  const sourceY = clamp((source.naturalHeight - sourceHeight) / 2 - view.y / renderedScale, 0, source.naturalHeight - sourceHeight);
+  // نفس المنطقة المرئية في الإطار تماماً: الحساب في lib/imageCropView يُختبر في CI
+  const {
+    x: sourceX,
+    y: sourceY,
+    width: sourceWidth,
+    height: sourceHeight,
+  } = cropSourceRect(source.naturalWidth, source.naturalHeight, frameBounds.width, frameBounds.height, view);
   const canvas = document.createElement('canvas');
   canvas.width = OUTPUT_WIDTH;
   canvas.height = Math.round(OUTPUT_WIDTH / aspectValue);

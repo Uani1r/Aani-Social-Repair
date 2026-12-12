@@ -195,6 +195,15 @@ jobs:
       - name: Unit tests @workspace/aani-social (wallet balances)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/walletBalances.test.ts
 
+      # معاينة الوسائط ونشرها على الجهاز: الحساب النقي لهندسة القص (تغطية بلا
+      # قالب حركة، ونسبة الملف المنشور = نسبة القالب، والسحب لا يخرج عن حدود
+      # الصورة)، وحالة عرض الوسائط (انتظار/فشل/نجاح)، ونسبة الضغط المحفوظة،
+      # وأذونات البيان وInfo.plist وWebChromeClient التي تدخل بناء الجهاز.
+      # المكوّن ImagePreviewModal يستدعي imageCropView نفسه، فما يُختبر هنا هو
+      # ما يعمل في الشاشة لا نسخة ثانية منه.
+      - name: Unit tests @workspace/aani-social (native media, crop preview and permissions)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/imageCropView.test.ts ./src/lib/mediaDisplayState.test.ts ./src/utils/mediaCompressorAspect.test.ts ./src/lib/nativeAppPermissions.test.ts
+
       # ربط واجهة «اكسب مجاناً» بمسار مكافأة الإعلان: الضغط يبدأ نداءً واحداً،
       # والضغط المتكرر أثناء التنفيذ يُهمل، ولا نجاح ولا منح من العميل — النجاح
       # فقط بعد تأكيد خادمي بقيمة 5. منطق نقي بلا شبكة وبلا قاعدة.
