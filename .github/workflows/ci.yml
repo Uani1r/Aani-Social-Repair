@@ -224,6 +224,13 @@ jobs:
       - name: Unit tests @workspace/aani-social (preview modal guards)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/imagePreviewModalGuards.test.ts
 
+      # انهيار نشر منشور الصورة: شاشة المعاينة تُمرّر عناصر { file, dataUrl }
+      # لا File عارياً (File عارٍ ⇒ image.file = undefined ⇒
+      # URL.createObjectURL(undefined) أثناء الرسم ⇒ Error Boundary)، والرفع قبل
+      # الحفظ، والفشل لا يعلن نجاحاً، وإعادة المحاولة لا تكرر المنشور.
+      - name: Unit tests @workspace/aani-social (photo publish flow)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/photoPublish.test.ts
+
       # ربط واجهة «اكسب مجاناً» بمسار مكافأة الإعلان: الضغط يبدأ نداءً واحداً،
       # والضغط المتكرر أثناء التنفيذ يُهمل، ولا نجاح ولا منح من العميل — النجاح
       # فقط بعد تأكيد خادمي بقيمة 5. منطق نقي بلا شبكة وبلا قاعدة.
