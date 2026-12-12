@@ -309,7 +309,7 @@ export default function ImagePreviewModal({
   };
 
   const selectCropMode = mode => {
-    if (mode === (cropModes[activeIndex] || DEFAULT_IMAGE_ASPECT_LABEL)) return;
+    if (mode === cropModes[activeIndex]) return;
     setCropModes(current => ({ ...current, [activeIndex]: mode }));
     // إعادة ضبط موضع الصورة عند تغيير القالب
     cropViewsRef.current.delete(activeIndex);
@@ -571,13 +571,13 @@ export default function ImagePreviewModal({
                 onPointerUp={index === activeIndex ? endCropPointer : undefined}
                 onPointerCancel={index === activeIndex ? endCropPointer : undefined}
                 aria-label="حرّك الصورة داخل إطار القص واضبط التكبير"
-                style={{ aspectRatio: String(aspectFor(index)), touchAction: 'none' }}
+                style={{ aspectRatio: aspectFor(index) ? String(aspectFor(index)) : undefined, touchAction: 'none' }}
               >
                 <img
                   src={image.dataUrl}
                   alt={`الصورة ${index + 1}`}
                   draggable={false}
-                  className="absolute inset-0 h-full w-full select-none object-cover"
+                  className={`absolute inset-0 h-full w-full select-none ${cropModes[index] ? 'object-cover' : 'object-contain'}`}
                   style={index === activeIndex
                     ? { transform: `translate3d(${cropView.x}px, ${cropView.y}px, 0) scale(${cropView.scale})`, transformOrigin: 'center' }
                     : undefined}
@@ -761,7 +761,7 @@ export default function ImagePreviewModal({
                 <Plus size={18} />
               </button>
             </div>
-            <p className="mt-2 text-center text-[10px] text-white/40">القالب الافتراضي 4:5 — اسحب الصورة داخل الإطار أو استخدم الزوايا</p>
+            <p className="mt-2 text-center text-[10px] text-white/40">تُعرض الصورة بكامل أبعادها ما لم تختر قالب قص — اسحب الصورة داخل الإطار أو استخدم الزوايا</p>
           </div>
         )}
 
