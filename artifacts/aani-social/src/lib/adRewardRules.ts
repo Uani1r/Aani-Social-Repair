@@ -27,19 +27,40 @@ export const AD_REWARD_MESSAGES = {
   failed: "تعذّر تحميل الإعلان. لم تُضف أي عملات.",
   dismissed: "لم يكتمل الإعلان. لم تُضف أي عملات.",
   pending: "لم يصل تأكيد الخادم بعد. لا تُضاف عملات قبل التأكيد.",
+  /** إبلاغ مكرر عن جلسة سُوّيت مكافأتها: لا مكافأة ثانية ولا تحديث رصيد ثانٍ. */
+  settled: "تم تأكيد مكافأة هذه الجلسة مسبقاً. لم تُضف عملات جديدة.",
   unauthenticated: "يجب تسجيل الدخول للمشاركة.",
 } as const;
 
+/**
+ * مراحل مسار «اكسب مجاناً» — لكل مرحلة انتظار حقيقي سببها الظاهر للمستخدم.
+ *
+ * المراحل تصف الانتظار نفسه فقط، ولا تُعلن نجاحاً ولا منحاً.
+ */
+export type AdRewardPhase =
+  /** قراءة موافقة UMP/ATT قبل أي طلب إعلان. */
+  | 'consent'
+  /** إنشاء جلسة المكافأة الموقّعة من الخادم. */
+  | 'session'
+  /** تحميل إعلان المكافأة الأصلي. */
+  | 'loading'
+  /** عرض الإعلان (حتى يُغلق). */
+  | 'showing'
+  /** التحقق من المكافأة: قراءة صف المطالبة المؤكَّد بعد المشاهدة. */
+  | 'verifying';
+
 export type AdRewardOutcome =
-  | { kind: "success"; reward: number }
-  | { kind: "pending" }
-  | { kind: "unavailable" }
+  /** `duplicate` تعني إبلاغاً مكرراً عن جلسة سُوّيت: لا مكافأة ثانية ولا رصيد. */
+  | { kind: "success"; reward: number; duplicate?: true }
+  | { kind: "pending"; code?: string }
+  | { kind: "unavailable"; code?: string }
   | { kind: "disabled" }
   /** رفض صريح أعلنته UMP (نموذج عُرض ولم يُمنح): خيارات الخصوصية هي الحل. */
   | { kind: "consent"; diagnostic?: string }
   /** فشل مؤقت: يُعاد الطلب، ولا يُحفظ رفضاً، ولا ادّعاء أن المستخدم رفض. */
   | { kind: "consent_retry"; diagnostic?: string }
-  | { kind: "failed" }
+  /** فشل محدد برمز آمن من الجسر (تحميل/عرض): لا نجاح ولا منح. */
+  | { kind: "failed"; code?: string }
   | { kind: "dismissed" }
   | { kind: "unauthenticated" };
 
@@ -54,10 +75,23 @@ export type AdRewardMessage = {
   tone: "success" | "info" | "error";
 };
 
+/**
+ * يضيف رمز الفشل الآمن إلى نص الرسالة — ليعرف المستخدم سبباً حقيقياً بدل
+ * رسالة عامة. الرمز يمرّ عبر `adRewardErrorCode`، فلا URL ولا معرّف ولا سر.
+ */
+function withAdRewardCode(message: string, code?: string): string {
+  const clean = adRewardErrorCode(code);
+  return clean ? `${message} (${clean})` : message;
+}
+
 /** نص الرسالة ونبرتها من نتيجة المسار — لا نص نجاح بلا تأكيد خادم. */
 export function describeAdRewardOutcome(outcome: AdRewardOutcome): AdRewardMessage {
   switch (outcome.kind) {
     case "success":
+      // إبلاغ مكرر عن جلسة سُوّيت: لا مكافأة ثانية ولا تحديث رصيد ثانٍ.
+      if (outcome.duplicate === true) {
+        return { message: AD_REWARD_MESSAGES.settled, tone: "info" };
+      }
       return {
         message: `حصلت على ${outcome.reward} عملات مجانية بعد تأكيد الخادم.`,
         tone: "success",
@@ -65,7 +99,10 @@ export function describeAdRewardOutcome(outcome: AdRewardOutcome): AdRewardMessa
     case "pending":
       return { message: AD_REWARD_MESSAGES.pending, tone: "info" };
     case "unavailable":
-      return { message: AD_REWARD_MESSAGES.unavailable, tone: "info" };
+      return {
+        message: withAdRewardCode(AD_REWARD_MESSAGES.unavailable, outcome.code),
+        tone: "info",
+      };
     case "disabled":
       return { message: AD_REWARD_MESSAGES.disabled, tone: "info" };
     case "consent":
@@ -84,7 +121,10 @@ export function describeAdRewardOutcome(outcome: AdRewardOutcome): AdRewardMessa
     case "dismissed":
       return { message: AD_REWARD_MESSAGES.dismissed, tone: "info" };
     default:
-      return { message: AD_REWARD_MESSAGES.failed, tone: "error" };
+      return {
+        message: withAdRewardCode(AD_REWARD_MESSAGES.failed, outcome.code),
+        tone: "error",
+      };
   }
 }
 
@@ -328,23 +368,181 @@ export function shouldRequestTracking(status: string | null | undefined): boolea
 /**
  * انتظار تأكيد الخادم بعد إغلاق الإعلان: قراءة متكررة بمهلة محدودة.
  * الإعلان المغلق ليس دليلاً؛ إن لم يصل صف مؤكَّد فالنتيجة pending بلا منح.
+ *
+ * `fastAttempts`/`fastIntervalMs` (اختياريان): نافذة أولى أسرع — تأكيد SSV
+ * يصل عادةً خلال ثوانٍ من إغلاق الإعلان، فتُقصَّر المهلة الكلية دون إضعاف
+ * الشرط: لا نجاح إلا بصف مطالبة مؤكَّد، والعدد الكلي للقراءات يبقى محدوداً.
  */
 export async function waitForConfirmedReward(input: {
   read: AdRewardClaimReader;
   wait: (ms: number) => Promise<void>;
   attempts: number;
   intervalMs: number;
+  fastAttempts?: number;
+  fastIntervalMs?: number;
 }): Promise<AdRewardOutcome> {
-  for (let attempt = 0; attempt < input.attempts; attempt += 1) {
+  const total = Math.max(0, Math.trunc(input.attempts));
+  const fast = Math.min(total, Math.max(0, Math.trunc(input.fastAttempts ?? 0)));
+  const fastInterval = input.fastIntervalMs ?? input.intervalMs;
+  for (let attempt = 0; attempt < total; attempt += 1) {
     const outcome = await input.read();
     if (outcome.kind === "success") return outcome;
-    if (attempt < input.attempts - 1) {
-      await input.wait(input.intervalMs);
+    if (attempt < total - 1) {
+      await input.wait(attempt < fast ? fastInterval : input.intervalMs);
     }
   }
   return { kind: "pending" };
 }
 
+/**
+ * رمز خطأ آمن من الجسر أو الشبكة: رقم أو رمز قصير بلا مسافات.
+ *
+ * الغرض: إظهار سبب الفشل الحقيقي (لا رسالة عامة) دون تسريب عنوان أو معرّف أو
+ * رسالة جسر كاملة. أي قيمة غير مطابقة للصيغة الآمنة تعود '' — فلا يُعرض نص
+ * خام في واجهة المستخدم.
+ */
+export function adRewardErrorCode(error: unknown): string {
+  const sanitize = (value: string): string => {
+    const text = value.trim();
+    return /^[A-Za-z0-9_.:-]{1,40}$/.test(text) ? text : '';
+  };
+  if (typeof error === "number" && Number.isFinite(error)) {
+    return String(Math.trunc(error));
+  }
+  if (typeof error === "string") return sanitize(error);
+  if (error && typeof error === "object") {
+    const record = error as { code?: unknown; errorCode?: unknown };
+    for (const value of [record.code, record.errorCode]) {
+      if (typeof value === "number" && Number.isFinite(value)) {
+        return String(Math.trunc(value));
+      }
+      if (typeof value === "string") {
+        const code = sanitize(value);
+        if (code) return code;
+      }
+    }
+  }
+  return "";
+}
+
+/**
+ * هل يُعاد تحميل الإعلان بعد فشل مؤكد؟ مرة واحدة فقط، وقبل العرض وحده.
+ *
+ * فشل التحميل قبل العرض لم يُشاهد ولم يُحجز ظهوره، فإعادة تحميل آمنة بالجلسة
+ * نفسها (بلا جلسة خادمية ثانية وبلا مطالبة جديدة). وبعد بدء العرض لا إعادة
+ * أبداً: النتيجة غير المحسومة لا تُعاد تلقائياً.
+ */
+export function shouldRetryAdRewardLoad(input: {
+  attempt: number;
+  shown: boolean;
+}): boolean {
+  if (input.shown === true) return false;
+  return Math.trunc(input.attempt) === 0;
+}
+
+/**
+ * بوّابة تسوية واحدة لكل جلسة: الإبلاغ المكرر عن الجلسة نفسها لا يكرر المكافأة
+ * ولا يحرّض تحديث رصيد ثانٍ. المفتاح معرّف الجلسة الموقّعة، لا الجلسة المحلية.
+ */
+export function createAdRewardSettlementGate(): {
+  claim: (sessionId: string) => boolean;
+} {
+  const settled = new Set<string>();
+  return {
+    claim(sessionId: string): boolean {
+      const key = typeof sessionId === "string" ? sessionId.trim() : "";
+      if (!key || settled.has(key)) return false;
+      settled.add(key);
+      return true;
+    },
+  };
+}
+
+/** أثر الجلسة كما يعيدها الخادم (يُمرَّر بين خطوات المسار بلا إعادة قراءة). */
+export interface AdRewardFlowSession {
+  sessionId: string;
+  adUnitId: string;
+  customData: string;
+  rewardAmount: number;
+}
+
+/**
+ * خطوات مسار «اكسب مجاناً» — كلها قابلة للحقن، فالمسار يُختبر بلا جهاز:
+ * الموافقة ← الجلسة ← التحميل ← العرض ← التحقق الخادمي.
+ */
+export interface AdRewardFlowSteps {
+  consent: () => Promise<{ read: ConsentRead; diagnostic?: string }>;
+  session: () => Promise<
+    | { ok: true; session: AdRewardFlowSession }
+    | { ok: false; code?: string }
+  >;
+  prepare: (session: AdRewardFlowSession) => Promise<{ ok: boolean; code?: string }>;
+  show: (
+    session: AdRewardFlowSession,
+  ) => Promise<{ ok: true; amount: number } | { ok: false; code?: string }>;
+  readClaim: (session: AdRewardFlowSession) => Promise<AdRewardOutcome>;
+  onPhase?: (phase: AdRewardPhase) => void;
+  /** بوّابة التسوية (اختيارية): تمنع مكافأة ثانية للجلسة نفسها. */
+  settle?: (sessionId: string) => boolean;
+}
+
+/**
+ * مسار «اكسب مجاناً» الكامل — نقي بلا SDK ولا شبكة (يُختبر كاملاً).
+ *
+ * - لا نجاح قبل صف مطالبة مؤكَّد خادمياً؛ العرض وإغلاقه ليسا نجاحاً.
+ * - تحميل الإعلان: محاولة واحدة، وإعادة تحميل آمنة واحدة فقط عند فشل مؤكد
+ *   قبل العرض وبالجلسة نفسها (لا جلسة ثانية ولا مطالبة جديدة).
+ * - العرض مرة واحدة فقط: لا إعادة عرض تلقائية لأي نتيجة (فشل/إغلاق/غير محسوم).
+ * - منح واحد لكل جلسة: تكرار الإبلاغ يعود `duplicate` بلا مكافأة ثانية.
+ * - أي فشل يعود برمز آمن من الجسر (`adRewardErrorCode`) ليُعرض سببه الحقيقي.
+ */
+export async function runAdRewardFlow(
+  steps: AdRewardFlowSteps,
+): Promise<AdRewardOutcome> {
+  const phase = (next: AdRewardPhase) => {
+    try {
+      steps.onPhase?.(next);
+    } catch {
+      // فشل الإبلاغ لا يغيّر المسار: المرحلة عرض واجهة وحدها.
+    }
+  };
+
+  phase("consent");
+  let consent: { read: ConsentRead; diagnostic?: string } = { read: "failed" };
+  try {
+    consent = await steps.consent();
+  } catch {
+    consent = { read: "failed" };
+  }
+  const blocked = consentOutcomeForAdReward(consent.read, consent.diagnostic);
+  if (blocked) return blocked;
+
+  phase("session");
+  const created = await steps.session();
+  if (!created.ok) return { kind: "unavailable", code: created.code };
+  const session = created.session;
+
+  phase("loading");
+  let prepared = await steps.prepare(session);
+  if (!prepared.ok && shouldRetryAdRewardLoad({ attempt: 0, shown: false })) {
+    prepared = await steps.prepare(session);
+  }
+  if (!prepared.ok) return { kind: "failed", code: prepared.code };
+
+  phase("showing");
+  const shown = await steps.show(session);
+  if (!shown.ok) return { kind: "failed", code: shown.code };
+  if (shown.amount !== AD_REWARD_AMOUNT) return { kind: "dismissed" };
+
+  phase("verifying");
+  const outcome = await steps.readClaim(session);
+  if (outcome.kind !== "success") return outcome;
+  const settle = steps.settle ?? (() => true);
+  if (!settle(session.sessionId)) {
+    return { kind: "success", reward: outcome.reward, duplicate: true };
+  }
+  return outcome;
+}
 
 /**
  * ترويسة المنصة الصريحة.

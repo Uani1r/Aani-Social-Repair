@@ -183,8 +183,10 @@ test('بوّابة الموافقة المشتركة تخدم كل مواضع An
   );
   // «اكسب مجاناً» يقرأ البوّابة نفسها بقراءة تُفرّق الرفض الصريح من الفشل المؤقت.
   assert.equal(adRewards.includes('androidConsentGate.ensure()'), true);
+  // والتمييز نفسه في التدفّق النقي الذي يستقبل قراءة الموافقة.
+  assert.equal(adRewards.includes('consent: () => readAdConsent()'), true);
   assert.equal(
-    adRewards.includes('consentOutcomeForAdReward(consent.read, consent.diagnostic)'),
+    adRewardRules.includes('consentOutcomeForAdReward(consent.read, consent.diagnostic)'),
     true,
     'مسار المكافأة لا يميّز الرفض من الفشل',
   );

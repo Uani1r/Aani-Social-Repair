@@ -9,6 +9,7 @@ import { Plus, X } from 'lucide-react';
 
 import { ListSkeleton } from '@/components/Skeletons';
 import EarnFreeAdButton from '@/components/EarnFreeAdButton';
+import { useWalletBalance } from '@/hooks/useWalletBalance';
 import { usePopularityBanner } from '@/hooks/usePopularityBanner';
 import { cn } from '@/lib/utils';
 import { SignedImage } from '@/components/SignedMedia';
@@ -19,7 +20,6 @@ import { displayName, formatDate } from '@/lib/types';
 import {
   formatPopularity,
   fetchGiftCatalog,
-  fetchMyWalletBalancesForDisplay,
   fetchPopularity,
   fetchReceivedGifts,
   resolveSendAttempt,
@@ -29,7 +29,8 @@ import {
   type SendAttempt,
   type SendGiftResult,
 } from '@/lib/gifts';
-import type { WalletBalances } from '@/lib/walletBalances';
+import { refreshWalletBalance } from '@/lib/walletBalanceLive';
+import { walletBalanceBreakdown, walletBalanceLabel } from '@/lib/walletBalanceStore';
 import { toast } from 'sonner';
 
 type PopularityGiftsSheetProps = {
@@ -85,10 +86,6 @@ export default function PopularityGiftsSheet({
   const [loadingMore, setLoadingMore] = useState(false);
   const [catalog, setCatalog] = useState<Gift[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
-  const [balance, setBalance] = useState(0);
-  // هل الرصيد مقروء فعلاً من قاعدة البيانات؟ `false` تعني «لم يُقرأ» فلا يُعرض
-  // رقم (لا 0 وهمي عند فشل القراءة).
-  const [balanceKnown, setBalanceKnown] = useState(false);
   const [popularity, setPopularity] = useState(0);
   const [selectedGift, setSelectedGift] = useState<Gift | null>(null);
   // العملية المعلّقة (إن وُجدة) تقفل اختيار الهدية وتحمل مفتاح عملية الإرسال.
@@ -165,36 +162,24 @@ export default function PopularityGiftsSheet({
   }, [open]);
 
   /**
-   * يقرأ الرصيد الحقيقي من `user_wallets` ويعرضه. `null` (فشل قراءة أو لا
-   * محفظة للقراءة) لا يُعرض كرقم: لا 0 وهمي، ولا نجاح بلا تأكيد.
+   * رصيد المحفظة من المخزن المشترك وحده: قراءة واحدة عند الفتح وعند تبديل
+   * الحساب، وتحديث بعد تأكيد المكافأة من أي موضع يُستخدم فيه الزر — فلا
+   * قراءة لكل نافذة ولا قيمة محلية. فشل القراءة لا يعرض صفراً.
    */
-  const applyWallet = useCallback((wallet: WalletBalances | null) => {
-    if (!wallet) {
-      setBalanceKnown(false);
-      return;
-    }
-    setBalance(wallet.balance);
-    setBalanceKnown(true);
-  }, []);
-
-  /**
-   * تحديث الرصيد وحده بعد مكافأة مؤكَّدة خادمياً (5 عملات إلى free_balance):
-   * يُقرأ من قاعدة البيانات مباشرة، فلا يحتاج المستخدم إلى إغلاق النافذة وفتحها.
-   */
-  const refreshWallet = useCallback(async () => {
-    if (!supabaseConfigured) return;
-    applyWallet(await fetchMyWalletBalancesForDisplay(currentUserId));
-  }, [applyWallet, currentUserId]);
+  const wallet = useWalletBalance(currentUserId);
+  const balance = wallet?.balance ?? 0;
 
   const refresh = useCallback(async () => {
     if (!open || !supabaseConfigured) return;
     let active = true;
     try {
       setLoading(true);
-      const [popResult, walletResult, countResult, giftsResult] =
+      // الرصيد يُقرأ من جديد عند كل فتح (المصدر الحقيقي `user_wallets`)،
+      // والهوية تُمرَّر مع القراءة فلا تُقرأ بلا مستخدم.
+      void refreshWalletBalance(currentUserId);
+      const [popResult, countResult, giftsResult] =
         await Promise.all([
           fetchPopularity(userId),
-          fetchMyWalletBalancesForDisplay(currentUserId),
           supabase
             .from('gift_transactions')
             .select('*', { head: true, count: 'exact' })
@@ -207,7 +192,6 @@ export default function PopularityGiftsSheet({
         // مزامنة كبسولة الوسام أعلى الملف الشخصي بالقيمة الحقيقية من الخادم.
         onPopularityChange?.(popResult);
       }
-      applyWallet(walletResult);
       setTotalReceived(typeof countResult.count === 'number' ? countResult.count : 0);
       setItems(giftsResult.items);
       setHasMore(giftsResult.hasMore);
@@ -217,7 +201,7 @@ export default function PopularityGiftsSheet({
     } finally {
       if (active) setLoading(false);
     }
-  }, [open, userId, currentUserId, onPopularityChange, applyWallet]);
+  }, [open, userId, currentUserId, onPopularityChange]);
 
   useEffect(() => {
     if (!open) {
@@ -325,7 +309,7 @@ export default function PopularityGiftsSheet({
       // نجاح مؤكد من الخادم: تصفير المحاولة والاختيار وتحديث البيانات من المصدر الحقيقي.
       setSelectedGift(null);
       setAttempt(null);
-      if (typeof result.balance === 'number') setBalance(result.balance);
+      // الرصيد بعد الإرسال يُقرأ من الخادم عبر المخزن المشترك (لا قيمة محلية).
       await refresh();
       toast.success(
         result.duplicate
@@ -479,52 +463,54 @@ export default function PopularityGiftsSheet({
             </div>
           </div>
 
-          {/* ===== صف أزرار الشحن والربح المجاني ===== */}
+          {/* ===== الرصيد وزر الشحن: عنصر واحد متناسق =====
+              الرصيد الحقيقي من `user_wallets.balance` (مجاني + قديم + مدفوع)
+              في الجزء نفسه الذي فيه زر الشحن، بحدود وزاوية وخلفية واحدة، فلا
+              يبدو زركين منفصلين. وعند تعذّر القراءة يُعرض «—» لا صفر وهمي،
+              والتفصيل يوضّح المصادر الثلاثة في العنوان. */}
           <div className="flex gap-2">
-            {/* زر الشحن على اليمين (بداية الصف في اتجاه RTL) */}
-            <button
-              type="button"
-              disabled
-              onClick={onRecharge}
-              title="خدمة الشحن غير متاحة حتى اكتمال تكامل مزود دفع حقيقي"
-              style={{ background: 'linear-gradient(135deg, #52525b, #3f3f46)' }}
-              className="flex flex-col items-center gap-1 justify-center rounded-lg px-3 py-2 text-white/60 font-semibold shadow-sm opacity-50 cursor-not-allowed"
-            >
-              <div className="flex items-center gap-1.5">
-                <span className="w-5 h-5 rounded bg-white/20 flex items-center justify-center">
-                  <Plus size={10} className="text-white/60" />
-                </span>
-                <span className="text-sm leading-none">شحن</span>
-              </div>
-              <span className="text-[10px] leading-none text-white/50">
-                خدمة الشحن غير متاحة
-              </span>
-            </button>
-
-            {/* رصيد العملات بجانب زر الشحن: الإجمالي الحقيقي من
-                `user_wallets.balance` لا قيمة ثابتة. وعند تعذّر القراءة لا
-                يُعرض رقم إطلاقاً (— بدل 0 وهمي). */}
             <div
-              className="flex shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] px-3 py-2 text-white"
-              aria-label="رصيد العملات"
+              className="flex shrink-0 items-stretch overflow-hidden rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] text-white shadow-sm"
+              aria-label="العملات والشحن"
             >
-              <span className="flex items-center gap-1 text-sm font-bold leading-none tabular-nums">
-                <span aria-hidden="true">🪙</span>
-                <span data-wallet-balance>
-                  {balanceKnown ? balance.toLocaleString('en-US') : '—'}
+              {/* الرصيد: بداية العنصر في اتجاه RTL */}
+              <div
+                className="flex flex-col items-center justify-center gap-1 px-3 py-2"
+                aria-label="رصيد العملات"
+                title={walletBalanceBreakdown(wallet) || 'جارٍ قراءة الرصيد من الخادم'}
+              >
+                <span className="flex items-center gap-1 text-sm font-bold leading-none tabular-nums">
+                  <span aria-hidden="true">🪙</span>
+                  <span data-wallet-balance>{walletBalanceLabel(wallet)}</span>
                 </span>
-              </span>
-              <span className="text-[10px] leading-none text-white/50">رصيدك</span>
+                <span className="text-[10px] leading-none text-white/50">رصيدك</span>
+              </div>
+              {/* زر الشحن: الجزء الثاني من العنصر نفسه */}
+              <button
+                type="button"
+                disabled
+                onClick={onRecharge}
+                title="خدمة الشحن غير متاحة حتى اكتمال تكامل مزود دفع حقيقي"
+                className="flex flex-col items-center justify-center gap-1 border-r border-white/10 bg-white/[0.04] px-3 py-2 font-semibold text-white/60 opacity-60 cursor-not-allowed"
+              >
+                <div className="flex items-center gap-1.5">
+                  <span className="w-5 h-5 rounded bg-white/20 flex items-center justify-center">
+                    <Plus size={10} className="text-white/60" />
+                  </span>
+                  <span className="text-sm leading-none">شحن</span>
+                </div>
+                <span className="text-[10px] leading-none text-white/50">
+                  خدمة الشحن غير متاحة
+                </span>
+              </button>
             </div>
 
             {/* زر الربح المجاني على اليسار: نفس مكوّن الإعدادات، مربوط بإعلان
                 AdMob المكافأة (5 عملات) وبتحقق Google SSV من جهة الخادم.
-                وبعد تأكيد المطالبة يُقرأ الرصيد الحقيقي من جديد. */}
+                وبعد تأكيد المطالبة يُقرأ الرصيد الحقيقي من جديد في المخزن
+                المشترك، فيتحدّث هذا الرصيد وكل موضع آخر يستخدم الزر. */}
             <div className={cn('min-w-0 flex-1', sending ? 'pointer-events-none opacity-50' : undefined)}>
-              <EarnFreeAdButton
-                currentUserId={currentUserId}
-                onRewardGranted={() => void refreshWallet()}
-              />
+              <EarnFreeAdButton currentUserId={currentUserId} />
             </div>
           </div>
 
