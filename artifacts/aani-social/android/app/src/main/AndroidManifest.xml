@@ -64,6 +64,10 @@
          WebView). الدقة التقريبية كافية، والدقيقة تُطلب إن منحها المستخدم. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- الإشعارات من Android 13 (API 33): بلا هذا الإذن يرفض النظام إظهار
+         إشعارات التطبيق (push عبر الـservice worker وغيره)، فيبدو الوصول
+         صامتاً. يُطلب وقت التشغيل عند تفعيل الإشعارات من صفحة الإعدادات. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- الكاميرا والميكروفون غير إلزاميين: لا يُمنع تثبيت التطبيق على جهاز
          بلا كاميرا. لا أذونات تخزين: اختيار الصور والفيديو يمر عبر منتقي

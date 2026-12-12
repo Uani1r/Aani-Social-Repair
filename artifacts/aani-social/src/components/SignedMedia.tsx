@@ -1,13 +1,30 @@
-import type { ImgHTMLAttributes, VideoHTMLAttributes } from 'react';
+import { useState, type ImgHTMLAttributes, type VideoHTMLAttributes } from 'react';
 
-import { useMediaUrl } from '@/lib/mediaAccess';
+import { forgetMediaFailure, mediaDisplayState, useMediaUrlState } from '@/lib/mediaAccess';
+
+/** رمادي محايد أثناء الانتظار: لا يوهم بالنجاح ولا يكسر الحجم. */
+const MEDIA_PENDING_PLACEHOLDER =
+  'data:image/svg+xml;charset=utf-8,'
+  + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">'
+    + '<rect width="40" height="40" fill="#27272a"/></svg>',
+  );
 
 /**
- * بكسل شفاف مضمّن: يُعرض بدل الوسيط حين يتعذّر التوقيع، فلا يبقى إطار مكسور
- * ولا يُطلب الملف من ImageKit بلا توقيع، ولا يتغيّر حجم العنصر.
+ * بديل الفشل: رمادي مع علامة «صورة مقطوعة» — ظاهر ومميّز، فلا يُعرض بكسل
+ * شفاف يُظنّ نجاحاً ولا يبقى إطار مكسور صامت.
  */
-const TRANSPARENT_PIXEL =
-  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const MEDIA_FAILED_PLACEHOLDER =
+  'data:image/svg+xml;charset=utf-8,'
+  + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">'
+    + '<rect width="40" height="40" fill="#27272a"/>'
+    + '<path d="M11 13h18v14H11z" fill="none" stroke="#71717a" stroke-width="2"/>'
+    + '<path d="M14 20l3 3 4-5 5 6" fill="none" stroke="#71717a" stroke-width="2"/></svg>',
+  );
+
+/** نص فشل الوسائط: واضح، بلا عنوان ولا رمز ولا بيانات شخصية. */
+export const MEDIA_FAILED_LABEL = 'تعذّر تحميل الوسائط';
 
 type SignedImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src'> & {
   src: string | null | undefined;
@@ -20,27 +37,74 @@ type SignedVideoProps = Omit<VideoHTMLAttributes<HTMLVideoElement>, 'src' | 'pos
 
 /**
  * صورة/فيديو من وسائط قد تكون محمية (bucket خاص أو ImageKit موقّع).
- * عند تفعيل VITE_IMAGEKIT_SIGNED_URLS لا يُعرض شيء قبل وصول الرابط الموقّع،
- * ولا يُعرض شيء إن فشل التوقيع — الفشل المتوقع للمحتوى غير المسموح لا يُكشف.
+ * عند تفعيل التوقيع لا يُعرض شيء قبل وصول الرابط الموقّع، ولا يُعرض شيء إن
+ * فشل التوقيع. والفشل **يُعلن نفسه**: بديل ظاهر + سمة `data-aani-media-state`
+ * + ضغط واحد لإعادة المحاولة، فلا يبقى بكسل شفاف يوهم بأن الصورة وصلت.
  * تُستخدم داخل الخرائط (map) حيث لا يصح استدعاء الخطافات مباشرة.
  */
 export function SignedImage({ src, ...rest }: SignedImageProps) {
-  const resolved = useMediaUrl(src);
+  const [nonce, setNonce] = useState(0);
+  const { url, settled } = useMediaUrlState(src, nonce);
+  const state = mediaDisplayState(url, settled);
+  const label = rest.alt && rest.alt.trim() ? rest.alt : MEDIA_FAILED_LABEL;
+
+  if (state === 'ready' && url) {
+    return <img {...rest} src={url} alt={rest.alt ?? ''} data-aani-media-state="ready" />;
+  }
+
+  if (state === 'pending') {
+    return (
+      <img
+        {...rest}
+        src={MEDIA_PENDING_PLACEHOLDER}
+        alt={label}
+        aria-busy
+        data-aani-media-state="pending"
+        data-aani-media-pending=""
+      />
+    );
+  }
+
   return (
     <img
       {...rest}
-      src={resolved ?? TRANSPARENT_PIXEL}
-      alt={rest.alt ?? ''}
-      aria-busy={resolved ? undefined : true}
-      data-aani-media-pending={resolved ? undefined : ''}
+      src={MEDIA_FAILED_PLACEHOLDER}
+      alt={label}
+      title={`${MEDIA_FAILED_LABEL}. اضغط لإعادة المحاولة.`}
+      data-aani-media-state="failed"
+      onClick={event => {
+        rest.onClick?.(event);
+        if (event.defaultPrevented) return;
+        forgetMediaFailure(src);
+        setNonce(value => value + 1);
+      }}
     />
   );
 }
 
 export function SignedVideo({ src, poster, ...rest }: SignedVideoProps) {
-  const resolved = useMediaUrl(src);
-  const resolvedPoster = useMediaUrl(poster);
-  // بلا توقيع صالح لا يُعرض عنصر فيديو فارغ يشوّش المشغّل.
-  if (!resolved) return null;
-  return <video {...rest} src={resolved} poster={resolvedPoster ?? undefined} />;
+  const [nonce, setNonce] = useState(0);
+  const { url, settled } = useMediaUrlState(src, nonce);
+  const resolvedPoster = useMediaUrlState(poster, nonce).url;
+  const state = mediaDisplayState(url, settled);
+  // أثناء الانتظار لا يُعرض عنصر فيديو فارغ يشوّش المشغّل.
+  if (state === 'pending') return null;
+  if (state === 'failed' || !url) {
+    // فشل معلن بدل غياب صامت: زر إعادة محاولة لا يغيّر تخطيط الصفحة.
+    return (
+      <button
+        type="button"
+        data-aani-media-state="failed"
+        title={`${MEDIA_FAILED_LABEL}. اضغط لإعادة المحاولة.`}
+        className={rest.className}
+        onClick={() => {
+          forgetMediaFailure(src);
+          setNonce(value => value + 1);
+        }}
+      >
+        <span className="sr-only">{MEDIA_FAILED_LABEL}</span>
+      </button>
+    );
+  }
+  return <video {...rest} src={url} poster={resolvedPoster ?? undefined} data-aani-media-state="ready" />;
 }
