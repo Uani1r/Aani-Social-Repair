@@ -70,7 +70,7 @@ test('هوية المستخدم تُربط قبل أي قراءة رصيد، و�
   assert.equal(walletHook.includes('refreshWalletBalance(currentUserId)'), true);
   // الخروج أو تبديل الجلسة (معرّف فارغ) يمسح المعروض ويُبطل قراءات الحساب السابق.
   assert.equal(walletHook.includes("setWalletBalanceUser('')"), true);
-  assert.equal(walletLive.includes('if (!currentUserId)'), true, 'قراءة بلا هوية');
+  assert.equal(walletStore.includes('if (!currentUserId)'), true, 'قراءة بلا هوية');
   // المخزن الحيّ يربط الهوية داخل القراءة نفسها (لا اعتماد على نافذة مفتوحة).
   assert.equal(walletLive.includes('createWalletBalanceLive'), true);
   assert.equal(walletLive.includes('live.refresh(userId)'), true);
