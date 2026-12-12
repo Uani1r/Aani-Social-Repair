@@ -54,10 +54,14 @@ function tasks() {
   const pending: Array<{ label: string; resolve: (value: string) => void }> = [];
   let live = 0;
   let peak = 0;
-  const task = (label: string) => () => {
+  const task = (label: string, throwSynchronously = false) => () => {
     started.push(label);
     live += 1;
     peak = Math.max(peak, live);
+    if (throwSynchronously) {
+      live -= 1;
+      throw new Error('synchronous preload failure');
+    }
     return new Promise<string>((resolve) => {
       pending.push({ label, resolve });
     });
@@ -121,6 +125,38 @@ test('سقف التزامن 2 فعليًا: الثالث ينتظر مقعدًا
   assert.equal(await second, 'b');
   assert.equal(await third, 'c');
   assert.ok(t.peak() <= 2, `تجاوز السقف: ${t.peak()}`);
+  assert.equal(queue.running(), 0);
+  assert.equal(queue.size(), 0);
+});
+
+test('خطأ متزامن: الوعد null، ويبدأ المنتظر دون تجاوز سقف التحميلات', async () => {
+  const queue = createAdPreloadQueue();
+  const t = tasks();
+  const active = queue.prepare('a', t.task('a'));
+  const failed = queue.prepare('b', t.task('b', true));
+  const waiting = queue.prepare('c', t.task('c'));
+  const next = queue.prepare('d', t.task('d'));
+  assert.deepEqual(t.started, []);
+
+  await flush();
+  assert.deepEqual(t.started, ['a', 'b', 'c'], 'الخطأ يحرّر مقعدًا واحدًا فقط');
+  assert.equal(await failed, null);
+  assert.equal(queue.has('b'), false);
+  assert.equal(t.live(), 2);
+  assert.equal(queue.running(), 2);
+
+  t.resolveTask('c');
+  assert.equal(await waiting, 'c');
+  await flush();
+  assert.deepEqual(t.started, ['a', 'b', 'c', 'd']);
+  assert.equal(t.live(), 2);
+
+  t.resolveTask('d');
+  t.resolveTask('a');
+  assert.equal(await next, 'd');
+  assert.equal(await active, 'a');
+  assert.equal(t.live(), 0);
+  assert.equal(t.peak(), 2);
   assert.equal(queue.running(), 0);
   assert.equal(queue.size(), 0);
 });

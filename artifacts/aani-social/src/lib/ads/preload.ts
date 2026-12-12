@@ -102,19 +102,21 @@ export function createAdPreloadQueue(
     if (entry.started || entry.settled || entries.get(key) !== entry) return;
     entry.started = true;
     running += 1;
-    Promise.resolve()
-      .then(() => {
-        // أُسقط قبل أول microtask: لا تحميل حقيقي، فيُحرَّر المقعد فوراً.
-        if (entry.dropped) {
-          settleOnce(entry, null);
-          releaseSeat(entry);
-          return null;
-        }
-        return entry.run().then(
-          (value) => finish(key, entry, value),
-          () => finish(key, entry, null),
-        );
-      });
+    void Promise.resolve().then(async () => {
+      // أُسقط قبل أول microtask: لا تحميل حقيقي، فيُحرَّر المقعد فوراً.
+      if (entry.dropped) {
+        settleOnce(entry, null);
+        releaseSeat(entry);
+        return;
+      }
+      let value: unknown;
+      try {
+        value = await entry.run();
+      } catch {
+        value = null;
+      }
+      finish(key, entry, value);
+    });
   }
 
   const releaseNext = (): void => {
