@@ -9,8 +9,8 @@ import { Plus, X } from 'lucide-react';
 
 import { ListSkeleton } from '@/components/Skeletons';
 import EarnFreeAdButton from '@/components/EarnFreeAdButton';
+import PopularityAdBanner from '@/components/ads/PopularityAdBanner';
 import { useWalletBalance } from '@/hooks/useWalletBalance';
-import { usePopularityBanner } from '@/hooks/usePopularityBanner';
 import { cn } from '@/lib/utils';
 import { SignedImage } from '@/components/SignedMedia';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
@@ -67,10 +67,8 @@ export default function PopularityGiftsSheet({
   onPopularityChange,
 }: PopularityGiftsSheetProps) {
   useOverlayBack(open, onClose);
-  // بانر AdMob حقيقي أسفل الشاشة على Android وحده (وحدة مستقلة من بيئة البناء).
-  // الارتفاع المحجوز يُدفع به محتوى النافذة، فلا يغطي البانر الأزرار ولا المحتوى،
-  // ويُصفَّر عند الإغلاق أو غياب الوحدة أو الفشل (لا إعلان وهمي ولا مساحة فارغة).
-  const bannerReserve = usePopularityBanner(open);
+  // إعلان Native Banner داخل النافذة أسفل العنوان: مكوّنه يحجز مساحته بنفسه
+  // فلا يغطي أزرار الإرسال ولا المحتوى، ولا مساحة فارغة بلا إعلان.
   const [showLog, setShowLog] = useState(false);
   // حالات دخول/خروج للحركة السلسة (صعود وهبوط خلال 0.4s)
   const [entering, setEntering] = useState(false);
@@ -366,6 +364,9 @@ export default function PopularityGiftsSheet({
       role="dialog"
       aria-modal="true"
       aria-label="وسم الشعبية"
+      // نافذة تحمل إعلانها داخلها: تُستثنى من الإيقاف العام لإعلانها هي وحدها
+      // (فتح نافذة السجل فوقها يبقى مُوقفاً).
+      data-ad-owner="popularity-sheet"
       onPointerDown={stop}
       onPointerMove={stop}
       onPointerUp={stop}
@@ -384,7 +385,7 @@ export default function PopularityGiftsSheet({
 
       <section
         className="popularity-sheet-panel fixed left-0 right-0 bottom-0 z-[2010] h-[68dvh] max-h-[68dvh] rounded-t-[24px] bg-[#121214] overflow-hidden flex flex-col shadow-2xl"
-        style={bannerReserve > 0 ? { ...panelEnterStyle, paddingBottom: bannerReserve } : panelEnterStyle}
+        style={panelEnterStyle}
         onClick={stop}
         onPointerDown={stop}
         onPointerMove={stop}
@@ -435,6 +436,10 @@ export default function PopularityGiftsSheet({
           </button>
           <h2 className="flex-1 text-center text-lg font-bold text-white">وسم الشعبية</h2>
         </header>
+
+        {/* إعلان Native Banner داخل النافذة أسفل العنوان: مساحة محجوزة بحجمه،
+            ولا يغطي شبكة الهدايا ولا زر الإرسال. */}
+        <PopularityAdBanner open={open} />
 
         <div className="flex-1 overflow-y-auto px-4 space-y-3 pb-3 pt-1">
           {/* ===== بطاقة وسم الشعبية ===== */}

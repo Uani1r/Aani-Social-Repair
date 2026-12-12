@@ -42,7 +42,7 @@ const adRewards = read('src/lib/adRewards.ts');
 const adRewardRules = read('src/lib/adRewardRules.ts');
 const providerNative = read('src/lib/ads/providerNative.ts');
 const nativeAdFrame = read('src/components/ads/NativeAdFrame.tsx');
-const popularityBannerHook = read('src/hooks/usePopularityBanner.ts');
+const popularityAdBanner = read('src/components/ads/PopularityAdBanner.tsx');
 const popularityBanner = read('src/lib/ads/popularityBanner.ts');
 const reelAdSlide = read('src/components/ads/ReelAdSlide.tsx');
 const adsIndex = read('src/lib/ads/index.ts');
@@ -177,10 +177,11 @@ test('بوّابة الموافقة المشتركة تخدم كل مواضع An
   assert.equal(reelAdSlide.includes('await ensureAdConsent()'), true, 'إعلان الريلز بلا البوّابة');
   assert.equal(providerNative.includes('await ensureAdConsent()'), true, 'مزوّد Android بلا البوّابة');
   assert.equal(
-    popularityBannerHook.includes('ensureConsent: () => ensureAdConsent()'),
+    popularityAdBanner.includes('await ensureAdConsent()'),
     true,
     'بانر الشعبية بلا البوّابة',
   );
+  assert.equal(popularityAdBanner.includes('requestConsentInfo'), false, 'قراءة UMP في البانر');
   // «اكسب مجاناً» يقرأ البوّابة نفسها بقراءة تُفرّق الرفض الصريح من الفشل المؤقت.
   assert.equal(adRewards.includes('androidConsentGate.ensure()'), true);
   // والتمييز نفسه في التدفّق النقي الذي يستقبل قراءة الموافقة.

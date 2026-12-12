@@ -207,6 +207,11 @@ export interface NativeFeedApi {
   }): Promise<NativeFeedSessionHandle>;
   /** `NativeAdTemplate.Medium` (المقاس 320px ويدعم الفيديو). */
   mediumTemplate: unknown;
+  /**
+   * `NativeAdTemplate.Small` (المقاس 120px) لموضع داخل نافذة (بانر الشعبية)؛
+   * غيابه يعني Medium وحده، فلا يُمرَّر قالب غير موجود.
+   */
+  smallTemplate?: unknown;
 }
 
 export type NativeFeedReason = 'unsupported' | 'no_provider' | 'error';
@@ -692,8 +697,20 @@ interface PendingManager {
 const feedManagers = new Map<string, FeedManagerEntry>();
 const pendingManagers = new Map<string, PendingManager>();
 let overlayObserver: MutationObserver | null = null;
-let overlayOpen = false;
-const overlayListeners = new Set<(open: boolean) => void>();
+
+/**
+ * مستمع تغطية واحدة: كل مستمع له استثناؤه، فإعلان نافذة الشعبية لا يُوقفه
+ * فتحُ نافذته هو، ويُوقفه فتح نافذة أخرى فوقها (السجل).
+ */
+interface OverlayListenerEntry {
+  /** عناصر تُستثنى (نافذة تحمل إعلانها داخلها). */
+  ignore: string;
+  /** آخر حالة أُبلغ عنها، فلا إبلاغ بلا تحوّل. */
+  open: boolean;
+  notify: (open: boolean) => void;
+}
+
+const overlayListeners = new Set<OverlayListenerEntry>();
 
 /** أي نافذة/قائمة تغطي الإعلان (Radix dialog/sheet/menu/listbox). */
 const OVERLAY_SELECTOR = [
@@ -703,22 +720,31 @@ const OVERLAY_SELECTOR = [
   '[role="listbox"]:not([data-state="closed"])',
 ].join(',');
 
-function hasOpenOverlay(): boolean {
+/**
+ * هل توجد نافذة/قائمة تغطي الإعلان الآن؟ `ignore` يستثني نافذة بعينها
+ * (النافذة التي تحمل الإعلان داخلها) فلا تُوقف إعلانها هي.
+ */
+function hasOpenOverlay(ignore = ''): boolean {
   if (typeof document === 'undefined') return false;
   try {
-    return Boolean(document.querySelector(OVERLAY_SELECTOR));
+    const matches = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (const element of Array.from(matches)) {
+      if (ignore && element.matches(ignore)) continue;
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }
 }
 
 function applyOverlayState(): void {
-  const open = hasOpenOverlay();
-  if (open === overlayOpen) return;
-  overlayOpen = open;
-  for (const listener of [...overlayListeners]) {
+  for (const entry of [...overlayListeners]) {
+    const open = hasOpenOverlay(entry.ignore);
+    if (open === entry.open) continue;
+    entry.open = open;
     try {
-      listener(open);
+      entry.notify(open);
     } catch {
       // فشل مستمع تغطية لا يمنع بقية المدراء من الإيقاف/الاستئناف.
     }
@@ -728,7 +754,6 @@ function applyOverlayState(): void {
 function startOverlayWatch(): void {
   if (overlayObserver || typeof document === 'undefined') return;
   if (typeof MutationObserver === 'undefined') return;
-  overlayOpen = hasOpenOverlay();
   overlayObserver = new MutationObserver(() => applyOverlayState());
   overlayObserver.observe(document.body, {
     childList: true,
@@ -741,20 +766,35 @@ function startOverlayWatch(): void {
 function stopOverlayWatch(): void {
   overlayObserver?.disconnect();
   overlayObserver = null;
-  overlayOpen = false;
+}
+
+/**
+ * مصدر تغطية النوافذ لمكوّن واحد، مع استثناء اختياري: نافذة وسم الشعبية تحمل
+ * إعلانها داخل عنصرها، فتُستثنى من إيقاف مديرها هي وحدها — ويبقى إيقافه عند
+ * فتح أي نافذة أخرى فوقها (سجل الشعبية).
+ */
+export function createDocumentOverlayState(ignore?: string): NativeFeedOverlayState {
+  const filter = typeof ignore === 'string' ? ignore.trim() : '';
+  return {
+    open: () => hasOpenOverlay(filter),
+    watch: (listener) => {
+      const entry: OverlayListenerEntry = {
+        ignore: filter,
+        open: hasOpenOverlay(filter),
+        notify: listener,
+      };
+      overlayListeners.add(entry);
+      startOverlayWatch();
+      return () => {
+        overlayListeners.delete(entry);
+        if (overlayListeners.size === 0) stopOverlayWatch();
+      };
+    },
+  };
 }
 
 /** مراقب الصفحة الافتراضي: مصدر واحد لكل المدراء. */
-const documentOverlay: NativeFeedOverlayState = {
-  open: () => hasOpenOverlay(),
-  watch: (listener) => {
-    startOverlayWatch();
-    overlayListeners.add(listener);
-    return () => {
-      overlayListeners.delete(listener);
-    };
-  },
-};
+const documentOverlay: NativeFeedOverlayState = createDocumentOverlayState();
 
 async function releaseManager(feedId: string): Promise<void> {
   const entry = feedManagers.get(feedId);
@@ -791,20 +831,25 @@ async function createManagerOnce(input: {
   unitId: string;
   feedId: string;
   overlay: NativeFeedOverlayState;
-  /** خيارات إنشاء إضافية للموضع (لقطة تمرير Android ومنطقة العرض). */
+  /**
+   * خيارات إنشاء إضافية للموضع (لقطة تمرير Android ومنطقة العرض والقالب).
+   * `template` يُختار بالموضع: Small (120px) داخل نافذة الشعبية، وغيابه = Medium.
+   */
   createOptions?: {
     androidScrollSnapshot?: boolean;
     visibleArea?: () => NativeFeedVisibleArea;
+    template?: unknown;
   };
 }): Promise<ManagerCreation> {
   if (!input.api) return { ok: false, reason: 'unsupported' };
   let handle: NativeFeedSessionHandle;
+  const { template, ...createOptions } = input.createOptions ?? {};
   try {
     handle = await input.api.create({
       feedId: input.feedId,
       adId: input.unitId.trim(),
-      template: input.api.mediumTemplate,
-      ...(input.createOptions ?? {}),
+      template: template ?? input.api.mediumTemplate,
+      ...createOptions,
     });
   } catch {
     return { ok: false, reason: 'error' };
@@ -860,6 +905,8 @@ export async function acquireNativeFeedManager(input: {
   createOptions?: {
     androidScrollSnapshot?: boolean;
     visibleArea?: () => NativeFeedVisibleArea;
+    /** القالب المطلوب لهذا الموضع (Small داخل نافذة الشعبية)؛ غيابه = Medium. */
+    template?: unknown;
   };
 }): Promise<OpenNativeFeedManagerResult> {
   if (!input.api) return { ok: false, reason: 'unsupported' };

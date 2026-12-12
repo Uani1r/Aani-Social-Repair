@@ -12,7 +12,7 @@
 | `VITE_ADS_ANDROID_UNIT_REELS` | Reels | Interstitial بين المقاطع | Android وحده |
 | `VITE_ADS_ANDROID_UNIT_STORIES` | Stories | Interstitial بين المجموعات | Android |
 | `VITE_ADS_IOS_UNIT_STORIES` | Stories | Interstitial بين المجموعات | iOS |
-| `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` | نافذة وسم الشعبية | Banner متكيّف أسفل الشاشة | Android وحده |
+| `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` | نافذة وسم الشعبية | NativeAdFeed — قالب Small داخل النافذة أسفل العنوان | Android وحده |
 
 - معرّف Android لا يُستخدم على iOS والعكس: `readNativeUnit(placement, platform)`
   في `providerNative.ts` يقرأ متغيّر منصة الموضع وحده (`NATIVE_UNIT_ENV` في
@@ -73,18 +73,20 @@
   (`pendingStoryAdAdvanceRef`)، فلا تبدأ قصة المجموعة التالية تحت الإعلان.
 - الحجز والتأكيد والتحرير والسقف اليومي كلها في `requestAd` كما هي.
 
-### Banner الشعبية (Android وحده)
+### إعلان نافذة الشعبية (Android وحده)
 - `src/lib/ads/popularityBanner.ts` (نقي): قرار المنصة ثم الوحدة ثم الموافقة
-  (الوحدة قبل سؤال الموافقة)، ومتحكّم واحد لكل فتح: بانر واحد، وإزالة عند
-  الإغلاق، وفشل العرض يُزيل أي بقايا ويعيد `error`.
-- `src/hooks/usePopularityBanner.ts`: يستخدم واجهة Banner الموثّقة في
-  `@capacitor-community/admob@8.5.1` (`AdMob.showBanner` مع
-  `BannerAdSize.ADAPTIVE_BANNER` و`BannerAdPosition.BOTTOM_CENTER`، ثم
-  `AdMob.removeBanner`)، ويستمع إلى `BannerAdPluginEvents.SizeChanged` و
-  `FailedToLoad` ويزيل مستمعاته عند الإغلاق. يعيد ارتفاع المساحة المحجوزة.
-- `src/components/PopularityGiftsSheet.tsx`: استُبدلت مساحة «إعلان» الشكلية
-  بمقدار محجوز فعلي (`paddingBottom`) بمقاس البانر، فلا يغطي الأزرار أو المحتوى،
-  مع مساحة آمنة أسفل الشاشة. لا شيء يُحجز عند غياب الوحدة أو الفشل.
+  (الوحدة قبل سؤال الموافقة)، ومتحكّم واحد لكل فتح (يبقى للاختبار النقي).
+- `src/components/ads/PopularityAdBanner.tsx`: إعلان **Native** بقالب Small
+  (120px) مرسوم داخل النافذة أسفل العنوان عبر `NativeAdFeed`، لا بانر AdMob على
+  حافة الشاشة. التحميل عبر `adPreloadQueue` المشترك وبمدير واحد
+  (`acquireNativeFeedManager`)، ونافذة الشعبية مستثناة وحدها من الإيقاف العام
+  (`createDocumentOverlayState`)، فلا يُوقف إعلانها عند فتحها، ويُوقفه فتح نافذة
+  السجل فوقها.
+- `src/lib/ads/popularitySlot.ts` (نقي): فتح ← تحميل واحد ← عرض، وخلفية ←
+  إخفاء، وعودة ← استئناف، وإغلاق ← فصل وتحرير مرة واحدة، ولا إعادة تحميل بعد
+  فشل. مستمع `appStateChange` من `@capacitor/app` في المكوّن.
+- `src/components/PopularityGiftsSheet.tsx`: الإعلان بين العنوان وقائمة التمرير،
+  فمساحته محجوزة بحجمه ولا يغطي شبكة الهدايا ولا زر الإرسال.
 ### مكافأة «اكسب مجاناً» — سبب عدم المنح وسرعة التحميل
 - **السبب الجذري لعدم المنح** كان مقارنة `reward_item` الحساسة لحالة الأحرف:
   إشعار AdMob يحمل `reward_item=Coins` وقيمة `AD_REWARD_ITEM` الافتراضية
@@ -276,7 +278,7 @@ and limits) تشغّل قائمة `test:ads` في `package.json` وحدها: `ad
 | `VITE_ADS_ANDROID_UNIT_HOME_FEED` | `ca-app-pub-9250862386959827/8670094712` | Feed — NativeAdFeed |
 | `VITE_ADS_ANDROID_UNIT_REELS` | `ca-app-pub-9250862386959827/8478523020` | Reels — Interstitial بين المقاطع |
 | `VITE_ADS_ANDROID_UNIT_STORIES` | `ca-app-pub-9250862386959827/9551223700` | Stories — Interstitial بين المجموعات |
-| `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` | `ca-app-pub-9250862386959827/8781775355` | بانر نافذة وسم الشعبية |
+| `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` | `ca-app-pub-9250862386959827/8781775355` | إعلان نافذة وسم الشعبية — داخل النافذة أسفل العنوان |
 
 - معرّف التطبيق `ca-app-pub-9250862386959827~9622418030` في
   `android/app/src/main/res/values/strings.xml` وحده، والبيان يشير إليه بـ
