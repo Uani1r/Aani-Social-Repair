@@ -270,3 +270,69 @@ test('تبديل الحساب في المخزن الحيّ يُسقط نتيجة
   await currentAccount;
   assert.equal(walletBalanceLabel(live.store.snapshot()), '6');
 });
+
+
+test('تسجيل الخروج (معرّف فارغ) يمسح الرصيد ولا يبدأ قراءة', async () => {
+  const reader = createDeferredReader();
+  const asked: string[] = [];
+  const live = createWalletBalanceLive((userId) => {
+    asked.push(userId);
+    return reader.read();
+  });
+
+  // رصيد A مقروء ومعروض.
+  const first = live.refresh('user-a');
+  reader.resolve(0, wallet(12));
+  await first;
+  assert.equal(walletBalanceLabel(live.store.snapshot()), '12');
+
+  // قراءة A ثانية معلّقة، ثم تسجيل الخروج بمعرّف فارغ.
+  const pendingRead = live.refresh('user-a');
+  const signedOut = await live.refresh('');
+  assert.equal(signedOut.ok, false);
+  assert.equal(live.store.snapshot(), null, 'الرصيد لم يُمسح عند الخروج');
+  assert.equal(asked.length, 2, 'قراءة بدأت بلا هوية');
+
+  // نتيجة A تصل بعد الخروج: لا تعود إلى المعروض.
+  reader.resolve(1, wallet(12));
+  const stale = await pendingRead;
+  assert.equal(stale.ok, false);
+  assert.equal(stale.ok === false ? stale.stale : undefined, true, 'قراءة الخروج لم تُلغَ');
+  assert.equal(live.store.snapshot(), null, 'رصيد A ظهر بعد الخروج');
+});
+
+test('A ثم معرّف فارغ ثم B: قراءة A المتأخرة لا تظهر في B', async () => {
+  const reader = createDeferredReader();
+  const asked: string[] = [];
+  const live = createWalletBalanceLive((userId) => {
+    asked.push(userId);
+    return reader.read();
+  });
+
+  const readA = live.refresh('user-a');
+  const signedOut = await live.refresh('');
+  assert.equal(signedOut.ok, false);
+  assert.equal(live.store.snapshot(), null);
+  assert.equal(asked.length, 1, 'قراءة بعد الخروج');
+
+  // حساب B بعد الخروج: قراءة واحدة جديدة.
+  const readB = live.refresh('user-b');
+  assert.equal(asked.length, 2, 'قراءة B لم تبدأ');
+  assert.equal(asked[1], 'user-b');
+
+  // نتيجة A المتأخرة لا تكتب في المعروض.
+  reader.resolve(0, wallet(99));
+  const staleA = await readA;
+  assert.equal(staleA.ok, false);
+  assert.equal(staleA.ok === false ? staleA.stale : undefined, true);
+  assert.equal(live.store.snapshot(), null, 'رصيد A ظهر في B');
+
+  // finally للقراءة القديمة لم يمسح طلب B: الطلب الجديد يتشاركه.
+  const shared = live.refresh('user-b');
+  assert.equal(shared, readB, 'طلب B نفسه');
+  assert.equal(asked.length, 2, 'قراءة ثالثة بدأت');
+
+  reader.resolve(1, wallet(4));
+  await Promise.all([readB, shared]);
+  assert.equal(walletBalanceLabel(live.store.snapshot()), '4');
+});

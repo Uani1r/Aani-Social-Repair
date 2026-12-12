@@ -157,6 +157,9 @@ export function createWalletBalanceStore(
  * السبب: زر «اكسب مجاناً» يُستخدم في أكثر من موضع (نافذة وسم الشعبية،
  * الإعدادات)، وكان تحديث الرصيد يعتمد على نافذة ربطت المستخدم سابقاً. هنا
  * الربط جزء من القراءة نفسها، فحساب المستخدم الحالي يُحدَّث ولو لم تُفتح نافذة.
+ *
+ * - معرّف فارغ (تسجيل الخروج أو أثناء تبديل الجلسة) يعني **لا حساب**: يُمسح
+ *   المعروض، ويُرفع الجيل فتُسقط قراءة الحساب السابق، ولا تبدأ قراءة بلا هوية.
  */
 export function createWalletBalanceLive(
   readUser: (userId: string) => Promise<WalletBalances | null>,
@@ -173,7 +176,7 @@ export function createWalletBalanceLive(
     const next = typeof userId === 'string' ? userId.trim() : '';
     if (next === currentUserId) return;
     currentUserId = next;
-    // تبديل الحساب: جيل جديد يُفرّغ المعروض ويُسقط قراءة الحساب السابق.
+    // تبديل الحساب أو الخروج: جيل جديد يُفرّغ المعروض ويُسقط قراءة الحساب السابق.
     store.reset();
   };
 
@@ -181,8 +184,13 @@ export function createWalletBalanceLive(
     store,
     setUser,
     refresh(userId?: string) {
-      // الربط قبل القراءة: لا يعتمد الرصيد على نافذة ربطته سابقاً.
-      if (typeof userId === 'string' && userId.trim()) setUser(userId);
+      // الربط قبل القراءة: لا يعتمد الرصيد على نافذة ربطته سابقاً، والمُمرَّر
+      // الفارغ يُفرّغ المعروض (لا يبقى رصيد حساب خرج).
+      if (typeof userId === 'string') setUser(userId);
+      // لا قراءة بلا هوية مستخدم صحيحة: لا طلب ولا قيمة، والمعروض يبقى فارغاً.
+      if (!currentUserId) {
+        return Promise.resolve({ ok: false, wallet: store.snapshot() });
+      }
       return store.refresh();
     },
   };

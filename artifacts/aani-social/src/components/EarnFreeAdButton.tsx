@@ -50,9 +50,9 @@ export default function EarnFreeAdButton({ currentUserId }: EarnFreeAdButtonProp
   );
 
   useEffect(() => {
-    if (!currentUserId) return;
-    // الهوية تُربط قبل أي قراءة رصيد: لا يعتمد التحديث على نافذة أخرى مفتوحة.
+    // الهوية تُربط قبل أي قراءة رصيد، والفارغ (تسجيل الخروج) يمسح المعروض.
     setWalletBalanceUser(currentUserId);
+    if (!currentUserId) return;
     // تجهيز آمن عند التركيب (أجهزة فقط): موافقة وتهيئة، بلا جلسة مكافأة مسبقة.
     if (!Capacitor.isNativePlatform()) return;
     void warmUpAdReward();
