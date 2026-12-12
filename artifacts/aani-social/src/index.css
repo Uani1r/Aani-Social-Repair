@@ -138,6 +138,8 @@
 
 html, body, #root {
   width: 100%;
+  /* لا تمرير أفقي غير مقصود على مستوى التطبيق */
+  overflow-x: hidden;
   background-color: var(--app-canvas, #000) !important;
   color: var(--app-foreground, #fafafa) !important;
   min-height: 100vh;
@@ -165,8 +167,8 @@ body {
   max-height: 900px;
   min-height: min(100vh, 900px);
   margin: 0 auto;
-  border-left: 1px solid #2a2b33;
-  border-right: 1px solid #2a2b33;
+  /* بلا حدود جانبية: كانت الحدود تُظهر حافة فاصلة حول المنشورات والوسائط */
+  border: 0;
   box-sizing: border-box;
   background-color: var(--app-canvas, #000) !important;
   color: var(--app-foreground, #fafafa) !important;
@@ -386,6 +388,8 @@ body {
   overflow-x: auto;
   scroll-snap-type: x mandatory;
   scroll-behavior: smooth;
+  /* سحب المعرض الأفقي لا يمرر الصفحة ولا يفعّل إيماءة رجوع المتصفح */
+  overscroll-behavior-x: contain;
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
@@ -423,6 +427,7 @@ body {
   scrollbar-width: none;
   background: #000;
   touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
 }
 
 .feed-reel-viewer {
@@ -936,51 +941,19 @@ body.aani-chrome-hidden .mobile-nav {
   .mobile-nav {
     transition: none;
   }
-
-  .page-slide-forward,
-  .page-slide-backward {
-    animation: none;
-  }
 }
 
 
 
 /* =====================================================================
-   حركة التنقل بالسحب (بصرية فقط)
-   السحب من اليسار إلى اليمين = للأمام، والصفحة الجديدة تدخل من اليسار
+   إطار الصفحة الرئيسي
+   لا تنقل بين التبويبات بالسحب الأفقي، ولا تمرير أفقي على مستوى الصفحة.
+   touch-action يُترك للمتصفح (auto) حتى تبقى إيماءات معارض الصور الأفقية
+   داخل المنشور تعمل، والتمرير العمودي يبقى طبيعياً.
    ===================================================================== */
 .main-content {
-  touch-action: pan-y;
-}
-
-.page-slide-forward {
-  animation: aani-slide-from-left 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.page-slide-backward {
-  animation: aani-slide-from-right 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-@keyframes aani-slide-from-right {
-  from {
-    opacity: 0.35;
-    transform: translateX(28px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes aani-slide-from-left {
-  from {
-    opacity: 0.35;
-    transform: translateX(-28px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
+  overflow-x: clip;
+  max-width: 100%;
 }
 
 /* منحنى حركة ناعم لشريط التنقل ومنع الارتجاف */
@@ -990,9 +963,8 @@ body.aani-chrome-hidden .mobile-nav {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .page-slide-forward,
-  .page-slide-backward {
-    animation: none;
+  .mobile-nav {
+    transition: none;
   }
 }
 

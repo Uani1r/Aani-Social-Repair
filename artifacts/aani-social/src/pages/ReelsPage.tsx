@@ -34,6 +34,9 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
   const scrollRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const activeIndexRef = useRef(0);
+  // حفظ موضع الريلز مؤجّل: لا كتابة تخزين متزامنة داخل حدث التمرير.
+  const scrollTopRef = useRef(0);
+  const scrollSaveTimerRef = useRef<number | null>(null);
   // إعادة التمرير إلى أول ريل تحدث مرة واحدة فقط عند استبدال الدفعة، لا مع كل
   // تغيّر في حالة التحميل.
   const handledReelsResetRef = useRef(false);
@@ -90,9 +93,22 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
   // عند مغادرة الشاشة (أو تبديل الحساب) يُحفظ موضع التمرير لهذه الشاشة، فيُستعاد
   // عند العودة إليها. الحفظ في أثر التنظيف لا في الرسم.
   useEffect(() => () => {
+    if (scrollSaveTimerRef.current !== null) {
+      window.clearTimeout(scrollSaveTimerRef.current);
+      scrollSaveTimerRef.current = null;
+    }
     const container = scrollRef.current;
-    if (container) saveReelsScrollPosition(userId, container.scrollTop);
+    saveReelsScrollPosition(userId, container ? container.scrollTop : scrollTopRef.current);
   }, [userId]);
+
+  // حفظ مؤجّل (بعد توقف التمرير): يُبقي حدث التمرير خفيفاً وسلساً.
+  const scheduleScrollSave = () => {
+    if (scrollSaveTimerRef.current !== null) window.clearTimeout(scrollSaveTimerRef.current);
+    scrollSaveTimerRef.current = window.setTimeout(() => {
+      scrollSaveTimerRef.current = null;
+      saveReelsScrollPosition(userId, scrollTopRef.current);
+    }, 200);
+  };
 
   const userPendingPosts = pendingPosts.filter(item => item.post.user_id === userId && getPostDestination(item.post) === 'reels');
   const pendingById = new Map(userPendingPosts.map(item => [item.id, item] as const));
@@ -239,7 +255,8 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
       className="reels-container"
       onScroll={event => {
         const container = event.currentTarget;
-        saveReelsScrollPosition(userId, container.scrollTop);
+        scrollTopRef.current = container.scrollTop;
+        scheduleScrollSave();
         // الفهرس من عدد شرائح التسلسل الفعلي (ريل وإعلان)، فلا يتوقف التمرير
         // قبل آخر شريحة بعد إدراج الإعلانات.
         const index = reelActiveIndex({
