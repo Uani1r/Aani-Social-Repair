@@ -38,6 +38,9 @@ const popularityHook = read('./hooks/usePopularityBanner.ts');
 const earnButton = read('./components/EarnFreeAdButton.tsx');
 const rewardUi = read('./lib/adRewardUi.ts');
 const adRewards = read('./lib/adRewards.ts');
+const adRewardRules = read('./lib/adRewardRules.ts');
+const walletStore = read('./lib/walletBalanceStore.ts');
+const walletLive = read('./lib/walletBalanceLive.ts');
 
 test('Feed: NativeAdFeed (قالب Medium) يبقى بطاقة التدفق على الأجهزة', () => {
   // AdFrame يوجّه التدفق إلى NativeAdFrame، وNativeAdFrame يستخدم NativeAdFeed.
@@ -132,33 +135,65 @@ test('بانر الشعبية: موصول بالنافذة ويُزيل مستم
   assert.equal(popularityHook.includes('setReserve(0)'), true);
 });
 
-test('مكافأة الأجهزة كما هي: الزر ← المتحكّم ← earnAdReward الخادمي فقط', () => {
+test('مسار المكافأة على الأجهزة: زر ← متحكّم ← earnAdReward، وتدفّق نقي واحد', () => {
   assert.equal(earnButton.includes('earnAdReward'), true);
   assert.equal(earnButton.includes('createAdRewardPressController'), true);
   // لا نجاح محلي في العميل: كل مسار غير النجاح يعيد reward: null.
   assert.equal(rewardUi.includes('reward: null'), true);
   // النداء الخادمي وحده (جلسة المكافأة عبر Edge Function) لم يتغيّر.
   assert.equal(adRewards.includes('supabase.functions.invoke('), true);
+  // التدفّق كله في دالة نقية واحدة تُحقن خطواتها، فيُختبر دون جهاز.
+  assert.equal(adRewards.includes('runAdRewardFlow'), true);
+  assert.equal(adRewardRules.includes('export async function runAdRewardFlow('), true);
   // واجهة المستخدم تميّز مراحل الانتظار الحقيقية (موافقة ← جلسة ← تحميل ←
   // عرض ← تحقق) بدل «جارٍ تجهيز» من النقر حتى نهاية التحقق.
-  for (const phase of ["'consent'", "'session'", "'loading'", "'showing'", "'verifying'"]) {
-    assert.equal(adRewards.includes(`reportPhase(${phase})`), true, `مرحلة مفقودة: ${phase}`);
+  for (const phase of ['"consent"', '"session"', '"loading"', '"showing"', '"verifying"']) {
+    assert.equal(adRewardRules.includes(`phase(${phase})`), true, `مرحلة مفقودة: ${phase}`);
   }
   assert.equal(earnButton.includes('adRewardPhaseLabel(phase)'), true);
   assert.equal(rewardUi.includes('AD_REWARD_PHASE_LABELS'), true);
-  // ولا تجهيز مسبق لجلسة المكافأة (تحتل الجلسة المفتوحة الواحدة للخادم).
+  // ولا تجهيز مسبق لجلسة المكافأة (تحتل الجلسة المفتوحة الواحدة للخادم):
+  // التجهيز عند التركيب يقرأ الموافقة ويهيّئ AdMob فقط، بلا جلسة ولا تحميل.
   assert.equal(adRewards.includes('prefetch'), false, 'تجهيز مسبق للجلسة');
+  assert.equal(adRewards.includes('export async function warmUpAdReward'), true);
+  assert.equal(earnButton.includes('void warmUpAdReward();'), true);
+  assert.equal(adRewards.includes('requestSession'), true);
+  // إعادة محاولة واحدة آمنة للتحميل قبل العرض فقط، ولا إعادة للعرض أبداً.
+  assert.equal(
+    adRewardRules.includes('shouldRetryAdRewardLoad({ attempt: 0, shown: false })'),
+    true,
+  );
+  assert.equal(adRewardRules.includes('const shown = await steps.show(session);'), true);
+  assert.equal(adRewardRules.split('steps.show(session)').length - 1, 1, 'عرض واحد فقط');
+  // سبب الفشل الحقيقي من الجسر برمز آمن، لا رسالة عامة ولا نص خام.
+  assert.equal(adRewards.includes('adRewardErrorCode(error)'), true);
+  assert.equal(adRewards.includes("code: 'bridge_unavailable'"), true);
+  // انتظار التأكيد الخادمي: نافذة أولى سريعة ثم تباعد، والشرط الخادمي كما هو.
+  assert.equal(adRewards.includes('fastAttempts: 8'), true);
+  assert.equal(adRewards.includes('fastIntervalMs: 400'), true);
+  assert.equal(adRewards.includes('attempts: 20'), true);
+  // الإبلاغ المكرر عن الجلسة نفسها لا يكرر المكافأة.
+  assert.equal(adRewards.includes('settlementGate.claim(sessionId)'), true);
 });
 
 test('وسم الشعبية: الرصيد الحقيقي بجانب الشحن ويُحدَّث بعد المكافأة المؤكَّدة', () => {
-  // قراءة الرصيد من `user_wallets` عبر وحدة تفصل الفشل عن الصفر.
-  assert.equal(popularitySheet.includes('fetchMyWalletBalancesForDisplay'), true);
-  assert.equal(popularitySheet.includes('applyWallet'), true);
-  // الرصيد معروض برمز العملة، ولا رقم عند تعذّر القراءة.
+  // الرصيد من المخزن المشترك وحده: قراءة واحدة، وتحديث بعد التأكيد من أي زر.
+  assert.equal(popularitySheet.includes('useWalletBalance(currentUserId)'), true);
+  assert.equal(popularitySheet.includes('walletBalanceLabel(wallet)'), true);
+  assert.equal(popularitySheet.includes('walletBalanceBreakdown(wallet)'), true);
+  // لا حال رصيد محلية ولا رقم عند تعذّر القراءة (المخزن يعرض «—»).
+  assert.equal(popularitySheet.includes('balanceKnown'), false, 'حالة رصيد محلية');
+  assert.equal(popularitySheet.includes('setBalance'), false, 'رصيد محلي');
+  assert.equal(walletStore.includes("return '—';"), true);
+  // الرصيد وزر الشحن عنصر واحد: إطار وخلفية واحدة ونفس الحدود.
+  assert.equal(popularitySheet.includes('aria-label="العملات والشحن"'), true);
   assert.equal(popularitySheet.includes('data-wallet-balance'), true);
-  assert.equal(popularitySheet.includes("aria-hidden=\"true\">🪙<"), true);
-  assert.equal(popularitySheet.includes(': \'—\'}'), true);
   // زر الشحن يبقى معطّلاً حتى يكتمل تكامل Qi.
   assert.equal(popularitySheet.includes('خدمة الشحن غير متاحة'), true);
-  assert.equal(popularitySheet.includes('onRewardGranted={() => void refreshWallet()}'), true);
+  // بعد نجاح الخادم وحده يُقرأ الرصيد من جديد، لا من callback محلي.
+  assert.equal(earnButton.includes('refreshWalletBalance'), true);
+  assert.equal(popularitySheet.includes('refreshWalletBalance'), true);
+  assert.equal(walletLive.includes('refreshWalletBalance'), true);
+  assert.equal(popularitySheet.includes('onRewardGranted'), false, 'ربط الرصيد بالنافذة');
+  assert.equal(earnButton.includes('onRewardGranted'), false, 'callback محلي للرصيد');
 });
