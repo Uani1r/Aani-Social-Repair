@@ -28,8 +28,8 @@ import {
   type ReceivedGift,
   type SendAttempt,
   type SendGiftResult,
-  type WalletBalances,
 } from '@/lib/gifts';
+import type { WalletBalances } from '@/lib/walletBalances';
 import { toast } from 'sonner';
 
 type PopularityGiftsSheetProps = {
