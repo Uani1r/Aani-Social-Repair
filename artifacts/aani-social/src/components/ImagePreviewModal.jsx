@@ -567,7 +567,7 @@ export default function ImagePreviewModal({
                   src={image.dataUrl}
                   alt={`الصورة ${index + 1}`}
                   draggable={false}
-                  className="absolute inset-0 h-full w-full select-none object-cover"
+                  className="absolute inset-0 h-full w-full select-none object-contain"
                   style={index === activeIndex
                     ? { transform: `translate3d(${cropView.x}px, ${cropView.y}px, 0) scale(${cropView.scale})`, transformOrigin: 'center' }
                     : undefined}
