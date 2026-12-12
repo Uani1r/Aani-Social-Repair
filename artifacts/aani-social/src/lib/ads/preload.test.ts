@@ -130,7 +130,8 @@ test('تنظيف: drop وreset يُبطلان التجهيز، والفشل لا
   queue.drop('reels:slot');
   assert.equal(queue.has('reels:slot'), false);
   release('late-ad');
-  assert.equal(await dropped, 'late-ad', 'المهمة اكتملت لكن المفتاح أُسقط');
+  // بعد الإسقاط يُسوّى الوعد فوراً بـnull، والنتيجة المتأخرة تُهمل.
+  assert.equal(await dropped, null, 'نتيجة متأخرة بعد الإسقاط');
 
   // فشل المهمة يعيد null ولا يمنع محاولة لاحقة.
   assert.equal(await queue.prepare('stories:slot', async () => {
