@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 
 import { adRewardPhaseLabel, createAdRewardPressController } from '@/lib/adRewardUi';
 import { earnAdReward, warmUpAdReward, type AdRewardPhase } from '@/lib/adRewards';
-import { refreshWalletBalance } from '@/lib/walletBalanceLive';
+import { refreshWalletBalance, setWalletBalanceUser } from '@/lib/walletBalanceLive';
 
 type EarnFreeAdButtonProps = {
   /** معرّف المستخدم الحالي: الهوية من الجلسة هنا، لا من رد الإعلان. */
@@ -22,10 +22,12 @@ type EarnFreeAdButtonProps = {
  * مؤكَّد بعد تحقق SSV. والنص أثناء الانتظار يصف المرحلة الحقيقية (موافقة،
  * جلسة، تحميل، عرض، تحقق) لا نجاحاً ولا قيمة.
  *
- * - تجهيز آمن عند التركيب: الموافقة والتهيئة وحدها (بوّاباتهما المشتركة)، بلا
- *   جلسة مكافأة مسبقة، فيكون أول ضغط أسرع ولا تُحتجز الجلسة المفتوحة الواحدة.
+ * - تجهيز آمن عند التركيب: ربط الهوية أولاً، ثم الموافقة والتهيئة وحدها (بوّاباتهما
+ *   المشتركة)، بلا جلسة مكافأة مسبقة، فيكون أول ضغط أسرع ولا تُحتجز الجلسة
+ *   المفتوحة الواحدة.
  * - بعد النجاح المؤكَّد يُقرأ الرصيد الحقيقي من `user_wallets` عبر المخزن
- *   المشترك، فيُحدَّث في كل موضع يُستخدم فيه هذا الزر (لا callback محلي).
+ *   المشترك **بمعرّف المستخدم الحالي**، فيُحدَّث في كل موضع يُستخدم فيه هذا الزر
+ *   (نافذة الشعبية والإعدادات) بلا callback محلي، ولو لم تُفتح نافذة الشعبية.
  */
 export default function EarnFreeAdButton({ currentUserId }: EarnFreeAdButtonProps) {
   const [busy, setBusy] = useState(false);
@@ -47,11 +49,14 @@ export default function EarnFreeAdButton({ currentUserId }: EarnFreeAdButtonProp
     [currentUserId],
   );
 
-  // تجهيز آمن عند التركيب (أجهزة فقط): موافقة وتهيئة، بلا جلسة مكافأة مسبقة.
   useEffect(() => {
+    if (!currentUserId) return;
+    // الهوية تُربط قبل أي قراءة رصيد: لا يعتمد التحديث على نافذة أخرى مفتوحة.
+    setWalletBalanceUser(currentUserId);
+    // تجهيز آمن عند التركيب (أجهزة فقط): موافقة وتهيئة، بلا جلسة مكافأة مسبقة.
     if (!Capacitor.isNativePlatform()) return;
     void warmUpAdReward();
-  }, []);
+  }, [currentUserId]);
 
   return (
     <button
@@ -66,9 +71,10 @@ export default function EarnFreeAdButton({ currentUserId }: EarnFreeAdButtonProp
           if (result.tone === 'success') toast.success(result.message);
           else if (result.tone === 'error') toast.error(result.message);
           else toast.info(result.message);
-          // الرصيد يُحدَّث بالنتيجة المؤكَّدة وحدها: لا قيمة محلية ولا نجاح وهمي.
+          // الرصيد يُحدَّث بالنتيجة المؤكَّدة وحدها، ولهذا المستخدم نفسه:
+          // لا قيمة محلية ولا نجاح وهمي ولا رصيد حساب سابق.
           if (typeof result.reward === 'number') {
-            await refreshWalletBalance();
+            await refreshWalletBalance(currentUserId);
           }
         } finally {
           setBusy(false);

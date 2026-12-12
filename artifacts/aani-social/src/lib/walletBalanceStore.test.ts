@@ -15,6 +15,7 @@ import test from 'node:test';
 
 import type { WalletBalances } from './walletBalances';
 import {
+  createWalletBalanceLive,
   createWalletBalanceStore,
   sameWalletBalances,
   walletBalanceBreakdown,
@@ -27,6 +28,21 @@ const wallet = (free: number, legacy = 0, paid = 0): WalletBalances => ({
   paid_balance: paid,
   balance: free + legacy + paid,
 });
+
+/** قارئ قراءاته معلّقة: كل قراءة تُحلّ يدوياً لاحقاً (اختبار وصولها متأخرة). */
+function createDeferredReader() {
+  const resolvers: Array<(value: WalletBalances | null) => void> = [];
+  return {
+    read: () => new Promise<WalletBalances | null>((resolve) => {
+      resolvers.push(resolve);
+    }),
+    resolve(index: number, value: WalletBalances | null) {
+      const settle = resolvers[index];
+      if (settle) settle(value);
+    },
+    calls: () => resolvers.length,
+  };
+}
 
 test('قبل القراءة: «—» لا صفر وهمي', async () => {
   let reads = 0;
@@ -155,4 +171,102 @@ test('reset يفرغ المعروض ويُبلّغ، والمقارنة تفرّ
     false,
     'المصادر مختلفة والإجمالي واحد',
   );
+});
+
+
+test('قراءة بدأت قبل تبديل الحساب لا تُظهر رصيد الحساب السابق', async () => {
+  const reader = createDeferredReader();
+  const store = createWalletBalanceStore(reader.read);
+  let notifications = 0;
+  store.subscribe(() => {
+    notifications += 1;
+  });
+
+  // قراءة الحساب A معلّقة، ثم تبديل الحساب وبدء قراءة B.
+  const previousAccount = store.refresh();
+  store.reset();
+  const currentAccount = store.refresh();
+  assert.equal(reader.calls(), 2, 'قراءة B لم تبدأ');
+
+  // نتيجة A تصل متأخرة: لا تُكتب في المعروض ولا تُبلَّغ.
+  reader.resolve(0, wallet(99));
+  const stale = await previousAccount;
+  assert.equal(stale.ok, false);
+  assert.equal(stale.ok === false ? stale.stale : undefined, true, 'نتيجة A لم تُلغَ');
+  assert.equal(store.snapshot(), null, 'رصيد A ظهر بعد التبديل');
+  assert.equal(notifications, 0, 'إبلاغ برصيد حساب سابق');
+
+  // رصيد B وحده يُعرض، بإبلاغ واحد.
+  reader.resolve(1, wallet(7));
+  const fresh = await currentAccount;
+  assert.equal(fresh.ok, true);
+  assert.equal(walletBalanceLabel(store.snapshot()), '7');
+  assert.equal(notifications, 1);
+});
+
+test('finally لقراءة قديمة لا يمسح طلب القراءة الأحدث', async () => {
+  const reader = createDeferredReader();
+  const store = createWalletBalanceStore(reader.read);
+
+  const previousAccount = store.refresh();
+  store.reset();
+  const currentAccount = store.refresh();
+
+  // انتهاء قراءة A القديمة يمرّ في finally بعد بدء طلب B.
+  reader.resolve(0, wallet(99));
+  const stale = await previousAccount;
+  assert.equal(stale.ok, false);
+
+  // الطلب الجديد يتشارك طلب B المعلّق، لا قراءة ثالثة.
+  const shared = store.refresh();
+  assert.equal(shared, currentAccount, 'طلب B نفسه');
+  assert.equal(reader.calls(), 2, 'قراءة ثالثة بدأت');
+
+  reader.resolve(1, wallet(3));
+  await Promise.all([currentAccount, shared]);
+  assert.equal(walletBalanceLabel(store.snapshot()), '3');
+});
+
+test('ربط الهوية يسبق القراءة: المستخدم الحالي يُقرأ ولو لم تُفتح نافذة', async () => {
+  const reader = createDeferredReader();
+  const asked: string[] = [];
+  const live = createWalletBalanceLive((userId) => {
+    asked.push(userId);
+    return reader.read();
+  });
+
+  // زر «اكسب مجاناً» في الإعدادات: بلا `setUser` سابق من نافذة الشعبية.
+  const request = live.refresh('user-b');
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0], 'user-b', 'القراءة بلا هوية المستخدم الحالي');
+  reader.resolve(0, wallet(5));
+  const result = await request;
+  assert.equal(result.ok, true);
+  assert.equal(walletBalanceLabel(live.store.snapshot()), '5');
+});
+
+test('تبديل الحساب في المخزن الحيّ يُسقط نتيجة الحساب السابق', async () => {
+  const reader = createDeferredReader();
+  const asked: string[] = [];
+  const live = createWalletBalanceLive((userId) => {
+    asked.push(userId);
+    return reader.read();
+  });
+
+  const previousAccount = live.refresh('user-a');
+  const currentAccount = live.refresh('user-b');
+  assert.equal(asked.length, 2, 'قراءة الحساب الجديد لم تبدأ');
+  assert.equal(asked[1], 'user-b');
+  assert.equal(live.store.snapshot(), null, 'المعروض لم يُفرّغ عند التبديل');
+
+  // نتيجة A تصل بعد التبديل: لا تظهر في حساب B.
+  reader.resolve(0, wallet(99));
+  const stale = await previousAccount;
+  assert.equal(stale.ok, false);
+  assert.equal(stale.ok === false ? stale.stale : undefined, true);
+  assert.equal(live.store.snapshot(), null, 'رصيد A ظهر في حساب B');
+
+  reader.resolve(1, wallet(6));
+  await currentAccount;
+  assert.equal(walletBalanceLabel(live.store.snapshot()), '6');
 });

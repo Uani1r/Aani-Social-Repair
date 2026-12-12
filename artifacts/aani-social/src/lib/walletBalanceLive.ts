@@ -1,40 +1,37 @@
 /**
  * مخزن رصيد المحفظة الحيّ — القارئ الحقيقي من Supabase وحده (`user_wallets`).
  *
- * - قارئ واحد مشترك: كل موضع يعرض الرصيد (نافذة وسم الشعبية وغيره) يقرأ من
- *   هذا المخزن، فلا قراءة لكل موضع ولا قيمة محلية.
+ * - قارئ واحد مشترك: كل موضع يعرض الرصيد (نافذة وسم الشعبية والإعدادات) يقرأ
+ *   من هذا المخزن، فلا قراءة لكل موضع ولا قيمة محلية.
  * - `setWalletBalanceUser` يربط المخزن بالمستخدم الحالي، وتبديل الحساب يُفرّغ
- *   الرصيد المعروض فوراً (لا رصيد حساب آخر يُعرض لحساب جديد).
- * - `refreshWalletBalance` قراءة واحدة مشتركة، تُستدعى عند فتح النافذة وبعد
- *   تأكيد المكافأة الخادمي من أي موضع يُستخدم فيه زر «اكسب مجاناً».
+ *   الرصيد المعروض فوراً ويرفع جيل القراءة (لا رصيد حساب سابق في حساب جديد).
+ * - `refreshWalletBalance(userId)` يربط الهوية **قبل** القراءة: زر «اكسب مجاناً»
+ *   في الإعدادات يُحدّث رصيد المستخدم الحالي ولو لم تُفتح نافذة الشعبية أبداً.
  */
 import { fetchMyWalletBalancesForDisplay } from '@/lib/gifts';
 
 import {
-  createWalletBalanceStore,
+  createWalletBalanceLive,
   type WalletBalanceRefresh,
   type WalletBalanceStore,
 } from './walletBalanceStore';
 
-let currentUserId = '';
-
-const store = createWalletBalanceStore(async () => {
-  if (!currentUserId) return null;
-  return fetchMyWalletBalancesForDisplay(currentUserId);
-});
+const live = createWalletBalanceLive((userId) =>
+  fetchMyWalletBalancesForDisplay(userId),
+);
 
 /** المخزن المشترك نفسه: مرجعه ثابت لكل المستمعين. */
-export const walletBalanceStore: WalletBalanceStore = store;
+export const walletBalanceStore: WalletBalanceStore = live.store;
 
 /** يربط المخزن بالمستخدم الحالي؛ تغيّر الحساب يُفرّغ الرصيد المعروض. */
 export function setWalletBalanceUser(userId: string): void {
-  const next = typeof userId === 'string' ? userId.trim() : '';
-  if (next === currentUserId) return;
-  currentUserId = next;
-  store.reset();
+  live.setUser(userId);
 }
 
-/** قراءة رصيد واحدة مشتركة؛ فشلها لا يعرض صفراً ولا يمسّ المعروض. */
-export function refreshWalletBalance(): Promise<WalletBalanceRefresh> {
-  return store.refresh();
+/**
+ * قراءة رصيد واحدة مشتركة، مربوطة بالمستخدم المُمرَّر قبلها (إن مُرّر):
+ * فشلها لا يعرض صفراً ولا يمسّ المعروض، ونتيجة حساب سابق تُسقطها القراءة.
+ */
+export function refreshWalletBalance(userId?: string): Promise<WalletBalanceRefresh> {
+  return live.refresh(userId);
 }

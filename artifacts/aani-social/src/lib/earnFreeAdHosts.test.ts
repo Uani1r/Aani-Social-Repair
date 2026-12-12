@@ -62,6 +62,20 @@ test('التحديث بعد التأكيد من الزر نفسه، ومن كل 
   assert.equal(popularitySheet.includes('<EarnFreeAdButton'), true);
 });
 
+test('هوية المستخدم تُربط قبل أي قراءة رصيد، ولو لم تُفتح نافذة الشعبية', () => {
+  // الزر يربط المستخدم الحالي عند التركيب، والقراءة بعد المكافأة تحمل هويته.
+  assert.equal(earnButton.includes('setWalletBalanceUser(currentUserId)'), true);
+  assert.equal(earnButton.includes('refreshWalletBalance(currentUserId)'), true);
+  // والخطّاف يمرّر المستخدم نفسه مع القراءة، لا قراءة بلا هوية.
+  assert.equal(walletHook.includes('refreshWalletBalance(currentUserId)'), true);
+  // المخزن الحيّ يربط الهوية داخل القراءة نفسها (لا اعتماد على نافذة مفتوحة).
+  assert.equal(walletLive.includes('createWalletBalanceLive'), true);
+  assert.equal(walletLive.includes('live.refresh(userId)'), true);
+  // الإعدادات تستضيف الزر بمعرّف المستخدم الحالي، فالتحديث يخصّه.
+  assert.equal(settingsModal.includes('currentUserId={currentProfile?.id'), true);
+  assert.equal(settingsModal.includes('setWalletBalanceUser'), false, 'ربط مكرر في الإعدادات');
+});
+
 test('لا رصيد وهمي ولا صفر عند فشل القراءة', () => {
   // النص من المخزن: «—» قبل أي قراءة ناجحة، لا 0.
   assert.equal(walletStore.includes("return '—'"), true);

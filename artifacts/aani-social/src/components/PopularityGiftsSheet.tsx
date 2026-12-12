@@ -174,8 +174,9 @@ export default function PopularityGiftsSheet({
     let active = true;
     try {
       setLoading(true);
-      // الرصيد يُقرأ من جديد عند كل فتح (المصدر الحقيقي `user_wallets`).
-      void refreshWalletBalance();
+      // الرصيد يُقرأ من جديد عند كل فتح (المصدر الحقيقي `user_wallets`)،
+      // والهوية تُمرَّر مع القراءة فلا تُقرأ بلا مستخدم.
+      void refreshWalletBalance(currentUserId);
       const [popResult, countResult, giftsResult] =
         await Promise.all([
           fetchPopularity(userId),
