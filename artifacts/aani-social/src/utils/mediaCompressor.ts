@@ -630,6 +630,46 @@ function extensionFor(mimeType: string): string {
   return 'jpg';
 }
 
+/**
+ * أبعاد الرسم في Canvas من أبعاد المصدر والقالب — دالة نقية تُختبر وحدها.
+ *
+ * القواعد:
+ *   - لا تكبير لصورة أصغر من هدف القالب.
+ *   - نسبة الأبعاد محفوظة في كل قوالب المنشورات والقصص والرسائل، وتبقى كما هي
+ *     حين لا يحدّد القالب حجماً.
+ *   - القوالب المربعة التي تُعلن `centerCrop` صراحةً (الصورة الرمزية وغلاف
+ *     أبرز القصص) وحدها تُخرج مربعاً بطول الضلع الأقصر.
+ */
+export function scaledImageSize(
+  width: number,
+  height: number,
+  preset: ImagePreset,
+): { width: number; height: number } {
+  const sourceWidth = Math.max(0, Math.round(width));
+  const sourceHeight = Math.max(0, Math.round(height));
+  if (!(sourceWidth > 0) || !(sourceHeight > 0)) return { width: 1, height: 1 };
+
+  const target = IMAGE_TARGETS[preset];
+  if (target?.square) {
+    const sourceMinSide = Math.min(sourceWidth, sourceHeight);
+    const side = Math.max(1, Math.min(target.square, sourceMinSide));
+    return { width: side, height: side };
+  }
+  if (!target || (!target.maxSide && !target.maxShortSide)) {
+    return { width: sourceWidth, height: sourceHeight };
+  }
+
+  const scale = Math.min(
+    1,
+    target.maxSide ? target.maxSide / Math.max(sourceWidth, sourceHeight) : 1,
+    target.maxShortSide ? target.maxShortSide / Math.min(sourceWidth, sourceHeight) : 1,
+  );
+  return {
+    width: Math.max(1, Math.round(sourceWidth * scale)),
+    height: Math.max(1, Math.round(sourceHeight * scale)),
+  };
+}
+
 export async function compressImage(
   file: File,
   preset: ImagePreset,
@@ -649,23 +689,10 @@ export async function compressImage(
     try {
       const { source, width, height, release } = await loadImageSource(file);
       try {
-        let drawWidth = width;
-        let drawHeight = height;
-        if (target.square) {
-          // قاعدة صارمة: الناتج لا يتجاوز أبعاد المصدر أبداً — لا تكبير للصور الصغيرة
-          const sourceMinSide = Math.min(width, height);
-          drawWidth = Math.max(1, Math.min(target.square, sourceMinSide));
-          drawHeight = drawWidth;
-        } else if (target.maxSide || target.maxShortSide) {
-          // نُصغّر فقط — لا نكبّر صورة أصغر من هدفها — مع صون نسبة الأبعاد:
-          const scale = Math.min(
-            1,
-            target.maxSide ? target.maxSide / Math.max(width, height) : 1,
-            target.maxShortSide ? target.maxShortSide / Math.min(width, height) : 1,
-          );
-          drawWidth = Math.max(1, Math.round(width * scale));
-          drawHeight = Math.max(1, Math.round(height * scale));
-        }
+        // أبعاد الرسم من دالة نقية واحدة تُختبر وحدها (نسبة الأبعاد محفوظة، ولا
+        // تكبير)، فلا تتغيّر النسبة بين المصدر والناتج بسبب حساب داخل الضغط.
+        // `let` لأن حلقة الجودة تُصغّر الأبعاد تدريجياً عند تجاوز الحجم الهدف.
+        let { width: drawWidth, height: drawHeight } = scaledImageSize(width, height, preset);
 
         const formats = hasAlpha
           ? (supportsWebpEncode() ? ['image/webp'] : ['image/png'])

@@ -120,7 +120,7 @@ export default function ImagePreviewModal({
   const [cropError, setCropError] = useState('');
   const [isFinishing, setIsFinishing] = useState(false);
   const activeImage = images[activeIndex];
-  const activeMode = cropModes[activeIndex] || DEFAULT_IMAGE_ASPECT_LABEL;
+  const activeMode = cropModes[activeIndex] || null;
 
   // النوافذ السفلية: 'crop' | 'mention' | 'location' — تفتح فوق الشاشة الموحدة وتغلق للعودة إليها
   const [toolPanel, setToolPanel] = useState(null);
@@ -132,9 +132,14 @@ export default function ImagePreviewModal({
   const [tagError, setTagError] = useState('');
 
   const aspectFor = index => {
-    const label = cropModes[index] || DEFAULT_IMAGE_ASPECT_LABEL;
-    const option = IMAGE_ASPECT_OPTIONS.find(item => item.label === label);
-    return option ? option.value : 4 / 5;
+    // نسبة القالب المختار وحده عند اختياره؛ وبلا قالب نسبة الصورة الطبيعية من
+    // أبعادها الفعلية، فلا نسبة مفروضة ولا قص.
+    const label = cropModes[index];
+    if (label) {
+      const option = IMAGE_ASPECT_OPTIONS.find(item => item.label === label);
+      if (option) return option.value;
+    }
+    return naturalAspects[index];
   };
 
   const updateCropView = (index, view) => {
@@ -289,6 +294,16 @@ export default function ImagePreviewModal({
     };
   }, [toolPanel, mentionInput, userId]);
 
+  // نسبة أبعاد كل صورة الطبيعية (naturalWidth / naturalHeight) من onLoad:
+  // تُستخدم لنسبة إطار المعاينة حين لا يختار المستخدم قالب قص، فلا تُفترض نسبة.
+  const [naturalAspects, setNaturalAspects] = useState({});
+  const rememberNaturalAspect = index => event => {
+    const { naturalWidth, naturalHeight } = event.currentTarget;
+    if (!(naturalWidth > 0) || !(naturalHeight > 0)) return;
+    const ratio = naturalWidth / naturalHeight;
+    setNaturalAspects(current => (current[index] === ratio ? current : { ...current, [index]: ratio }));
+  };
+
   if (!open || images.length === 0 || !activeImage) return null;
 
   const handleScroll = () => {
@@ -306,7 +321,7 @@ export default function ImagePreviewModal({
   };
 
   const selectCropMode = mode => {
-    if (mode === (cropModes[activeIndex] || DEFAULT_IMAGE_ASPECT_LABEL)) return;
+    if (mode === cropModes[activeIndex]) return;
     setCropModes(current => ({ ...current, [activeIndex]: mode }));
     // إعادة ضبط موضع الصورة عند تغيير القالب
     cropViewsRef.current.delete(activeIndex);
@@ -425,12 +440,19 @@ export default function ImagePreviewModal({
     try {
       const croppedImages = [];
       for (let index = 0; index < images.length; index++) {
+        const mode = cropModes[index];
+        // النسبة الأصلية هي الافتراضية: الصورة تُنشر كما هي بلا قص ولا إعادة
+        // ترميز على Canvas، فلا يُفقد أي جزء منها ولا تتغيّر نسبتها. والقص
+        // (4:5 أو 3:4 أو 9:16) يبقى لمن اختاره صراحةً وحده.
+        if (!mode) {
+          croppedImages.push(images[index].file);
+          continue;
+        }
         const view = cropViewsRef.current.get(index) || { scale: MIN_ZOOM, x: 0, y: 0 };
         const frame = frameRefsRef.current[index];
         const bounds = frame?.getBoundingClientRect();
         if (!bounds) throw new Error('تعذر تجهيز مساحة القص.');
-        const label = cropModes[index] || DEFAULT_IMAGE_ASPECT_LABEL;
-        croppedImages.push(await cropImage(images[index], view, bounds, aspectFor(index), label));
+        croppedImages.push(await cropImage(images[index], view, bounds, aspectFor(index), mode));
       }
       onImagesChange(croppedImages);
       onPublish(croppedImages);
@@ -556,19 +578,20 @@ export default function ImagePreviewModal({
                   if (index === activeIndex) cropFrameRef.current = el;
                 }}
                 className="relative h-full max-h-full w-auto max-w-full shrink-0 overflow-hidden rounded-xl bg-black"
-                onPointerDown={index === activeIndex ? handleCropPointerDown : undefined}
-                onPointerMove={index === activeIndex ? handleCropPointerMove : undefined}
-                onPointerUp={index === activeIndex ? endCropPointer : undefined}
-                onPointerCancel={index === activeIndex ? endCropPointer : undefined}
-                aria-label="حرّك الصورة داخل إطار القص واضبط التكبير"
-                style={{ aspectRatio: String(aspectFor(index)), touchAction: 'none' }}
+                onPointerDown={index === activeIndex && cropModes[index] ? handleCropPointerDown : undefined}
+                onPointerMove={index === activeIndex && cropModes[index] ? handleCropPointerMove : undefined}
+                onPointerUp={index === activeIndex && cropModes[index] ? endCropPointer : undefined}
+                onPointerCancel={index === activeIndex && cropModes[index] ? endCropPointer : undefined}
+                aria-label={cropModes[index] ? 'حرّك الصورة داخل إطار القص واضبط التكبير' : 'معاينة الصورة بأبعادها الأصلية'}
+                style={{ aspectRatio: aspectFor(index) ? String(aspectFor(index)) : undefined, touchAction: cropModes[index] ? 'none' : undefined }}
               >
                 <img
                   src={image.dataUrl}
                   alt={`الصورة ${index + 1}`}
                   draggable={false}
-                  className="absolute inset-0 h-full w-full select-none object-cover"
-                  style={index === activeIndex
+                  onLoad={rememberNaturalAspect(index)}
+                  className={`absolute inset-0 h-full w-full select-none ${cropModes[index] ? 'object-cover' : 'object-contain'}`}
+                  style={index === activeIndex && cropModes[index]
                     ? { transform: `translate3d(${cropView.x}px, ${cropView.y}px, 0) scale(${cropView.scale})`, transformOrigin: 'center' }
                     : undefined}
                 />
@@ -751,7 +774,7 @@ export default function ImagePreviewModal({
                 <Plus size={18} />
               </button>
             </div>
-            <p className="mt-2 text-center text-[10px] text-white/40">القالب الافتراضي 4:5 — اسحب الصورة داخل الإطار أو استخدم الزوايا</p>
+            <p className="mt-2 text-center text-[10px] text-white/40">تُعرض الصورة بكامل أبعادها ما لم تختر قالب قص — اسحب الصورة داخل الإطار أو استخدم الزوايا</p>
           </div>
         )}
 
