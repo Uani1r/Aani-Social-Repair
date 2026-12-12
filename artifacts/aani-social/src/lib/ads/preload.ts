@@ -5,8 +5,10 @@
  *   الإضافة)، فلا تُحمَّل إعلانات كثيرة دفعة واحدة.
  * - مفتاح منطقي ثابت لكل موضع: طلب ثانٍ للمفتاح نفسه ينتظر الطلب الجاري ولا
  *   يبدأ تحميلاً ثانياً.
- * - `drop` يُسوّي وعد المفتاح بـnull. مهمة لم تبدأ: لا تُشغَّل أبداً ويُلغى
- *   دورها. ومهمة بدأت: يُحرَّر مقعدها فوراً، ونتيجتها المتأخرة تُهمل.
+ * - `drop` يُسوّي وعد المفتاح بـnull فوراً، ومهمة لم تبدأ لا تُشغَّل أبداً
+ *   ويُلغى دورها. ومهمة بدأت: **لا** يُحرَّر مقعدها قبل انتهاء العملية
+ *   الأصلية فعلاً، ونتيجتها المتأخرة تُهمل؛ فإعادة استخدام المفتاح تنتظر
+ *   مقعداً حقيقياً ولا يبدأ تحميل ثالث فوق السقف.
  * - `reset` يسوّي كل الوعود (منتظرة وجارية) ويمنع المهام القديمة من لمس
  *   الطابور الجديد؛ ومقاعد المهام الجارية تبقى محجوزة حتى تنتهي فعلاً، فلا
  *   يتجاوز عدد التحميلات الحقيقية السقف بعد `reset`.
@@ -47,10 +49,18 @@ export interface AdPreloadQueue {
   prepare<T>(key: string, run: () => Promise<T>): Promise<T | null>;
   has(key: string): boolean;
   size(): number;
+  /** عدد التحميلات الحقيقية الجارية فقط (لا يشمل وعوداً أُسوّيت). */
   running(): number;
-  /** يُسقط مفتاحاً: وعده يُسوّى null، ومقعد مهمته الجارية يُحرَّر فوراً. */
+  /**
+   * يُسقط مفتاحاً: وعده يُسوّى null فوراً. مهمة لم تبدأ تُلغى، ومهمة بدأت
+   * تحتفظ بمقعد تحميلها الحقيقي حتى تنتهي `finish`، فلا تحميل ثالث فوق السقف.
+   */
   drop(key: string): void;
-  /** يُفرّغ الطابور: كل وعد يُسوّى null، والمهام القديمة لا تمسّ الجديد. */
+  /**
+   * يُفرّغ الطابور: كل وعد يُسوّى null، والمهام القديمة لا تمسّ الجديد.
+   * مقاعد التحميلات الجارية فعلاً تبقى محجوزة حتى تنتهي، فلا يتجاوز
+   * عدد التحميلات الحقيقية السقف بعد `reset`.
+   */
   reset(): void;
 }
 
@@ -60,6 +70,8 @@ interface PreloadEntry {
   settle: (value: unknown) => void;
   started: boolean;
   settled: boolean;
+  /** أُسقط المفتاح: التحميل الحقيقي قد يكون جارياً، ونتيجته تُهمل. */
+  dropped: boolean;
   /** هل أُعيد مقعد التزامن؟ يمنع تحريره مرتين. */
   released: boolean;
 }
@@ -91,11 +103,18 @@ export function createAdPreloadQueue(
     entry.started = true;
     running += 1;
     Promise.resolve()
-      .then(entry.run)
-      .then(
-        (value) => finish(key, entry, value),
-        () => finish(key, entry, null),
-      );
+      .then(() => {
+        // أُسقط قبل أول microtask: لا تحميل حقيقي، فيُحرَّر المقعد فوراً.
+        if (entry.dropped) {
+          settleOnce(entry, null);
+          releaseSeat(entry);
+          return null;
+        }
+        return entry.run().then(
+          (value) => finish(key, entry, value),
+          () => finish(key, entry, null),
+        );
+      });
   }
 
   const releaseNext = (): void => {
@@ -132,6 +151,7 @@ export function createAdPreloadQueue(
         settle: (value) => resolveEntry(value),
         started: false,
         settled: false,
+        dropped: false,
         released: false,
       };
       entries.set(trimmed, entry);
@@ -156,9 +176,10 @@ export function createAdPreloadQueue(
       entries.delete(trimmed);
       const index = waiting.indexOf(trimmed);
       if (index >= 0) waiting.splice(index, 1);
+      entry.dropped = true;
       settleOnce(entry, null);
-      // مهمة بدأت فعلاً: يُحرَّر مقعدها الآن فلا تحتجزه، ونتيجتها المتأخرة تُهمل.
-      if (entry.started) releaseSeat(entry);
+      // مهمة لم تبدأ لا تُشغَّل أبداً؛ ومهمة بدأت تحتفظ بمقعد تحميلها الحقيقي
+      // حتى تنتهي العملية الأصلية، فنتيجتها المتأخرة لا تفتح الطريق لتحميل ثالث.
     },
     reset(): void {
       const all = [...entries.values()];

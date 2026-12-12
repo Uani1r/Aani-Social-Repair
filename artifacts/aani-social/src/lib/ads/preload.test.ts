@@ -5,11 +5,13 @@
  *  1. القرب: الشريحة الظاهرة والقريبة تُجهَّز، والبعيدة لا.
  *  2. سقف التزامن 2 فعليًا: لا يبدأ ثالث قبل تحرير مقعد، ولا يُتجاوز 2 أبدًا.
  *  3. `drop` قبل البدء: المهمة لا تُشغَّل أبدًا، ووعدها null، ودورها يزول.
- *  4. `drop` أثناء التنفيذ: يُسوّى الوعد فورًا، ويُحرَّر المقعد فورًا، والنتيجة
- *     المتأخرة تُهمل ولا تُحرّر مقعدًا ثانيًا.
+ *  4. `drop` أثناء التنفيذ: يُسوّى الوعد فورًا، لكن مقعد التحميل الحقيقي
+ *     لا يُحرَّر قبل انتهاء العملية الأصلية، فلا تحميل ثالث فوق السقف.
  *  5. `reset`: كل الوعود (منتظرة وجارية) تُسوّى، والمهام القديمة لا تمسّ
- *     مهام الجيل الجديد، ومقاعد التحميلات الحقيقية تبقى محجوزة حتى تنتهي.
- *  6. إعادة استخدام المفتاح بعد الإلغاء قبل انتهاء المهمة القديمة.
+ *     مهام الجيل الجديد، و`live`/`peak` للتحميلات الحقيقية يبقيان ≤ 2.
+ *  6. إعادة استخدام المفتاح بعد الإلغاء: لا تبدأ قبل تحرير مقعد حقيقي.
+ *  كل اختبارات التزامن تقيس `live` و`peak` لعمليات التحميل الفعلية، لا
+ *  عدّاد الطابور الداخلي وحده.
  *  7. إعلان القصص: تجهيز قبل موعد الاستحقاق بمجموعة، وبلا موافقة محفوظة لا
  *     تجهيز، و`clear` ثم `prepare` قبل انتهاء التحميل الأول.
  */
@@ -162,41 +164,46 @@ test('drop قبل البدء: لا تُشغَّل المهمة، والوعد nu
   assert.equal(await next, 'd');
 });
 
-test('drop أثناء التنفيذ: الوعد null فورًا، والمقعد يُحرَّر فورًا، والنتيجة تُهمل', async () => {
+test('drop أثناء التنفيذ: الوعد null فورًا، ولا يُحرَّر مقعد التحميل الحقيقي قبل انتهائه', async () => {
   const queue = createAdPreloadQueue(2);
   const t = tasks();
   const first = queue.prepare('a', t.task('a'));
   await flush();
-  assert.equal(queue.running(), 1);
+  assert.equal(t.live(), 1);
 
   // مهمة منتظرة بعد امتلاء المقاعد بمهمتين.
   void queue.prepare('b', t.task('b'));
   const waiting = queue.prepare('c', t.task('c'));
   await flush();
   assert.deepEqual(t.started, ['a', 'b']);
+  assert.equal(t.live(), 2, 'عدد التحميلات الحقيقية');
 
   queue.drop('a');
-  // يُسوّى الوعد فورًا، والمقعد يُحرَّر فورًا فيبدأ المنتظر 'c'.
+  // يُسوّى الوعد فورًا، والتحميل 'a' لا يزال جاريًا فعلًا: مقعده يبقى محجوزًا.
   assert.equal(await first, null);
   await flush();
-  assert.equal(queue.running(), 2, 'المقعد لم يُحرَّر أو تجاوز السقف');
-  assert.deepEqual(t.started, ['a', 'b', 'c'], 'المنتظر لم يبدأ بعد تحرير المقعد');
+  assert.equal(t.live(), 2, 'تحميل حقيقي أُلغي أو نُسي عند drop');
+  assert.equal(queue.running(), 2, 'حُرّر مقعد تحميل لا يزال جاريًا');
+  assert.deepEqual(t.started, ['a', 'b'], 'بدأ تحميل ثالث فوق السقف أثناء drop');
+  assert.ok(t.peak() <= AD_PRELOAD_CONCURRENCY, `تجاوز السقف: ${t.peak()}`);
 
-  // النتيجة المتأخرة لـ'a' تُهمل: لا تحرّر مقعدًا ثانيًا ولا تمسّ 'c'.
+  // انتهاء العملية الأصلية وحده يحرّر المقعد، فيبدأ المنتظر 'c'.
   t.resolveTask('a');
   await flush();
-  assert.equal(queue.running(), 2, 'نتيجة ملغاة حرّرت مقعدًا ثانيًا');
-  assert.equal(queue.has('c'), true);
+  assert.equal(t.live(), 2);
+  assert.deepEqual(t.started, ['a', 'b', 'c'], 'المنتظر لم يبدأ بعد انتهاء التحميل القديم');
+  assert.equal(queue.has('c'), true, 'نتيجة ملغاة مسحت مدخلًا حيًا');
+  assert.ok(t.peak() <= AD_PRELOAD_CONCURRENCY, `تجاوز السقف: ${t.peak()}`);
 
   t.resolveTask('b');
   t.resolveTask('c');
   assert.equal(await waiting, 'c');
-  // بعد إلغاء مهمة جارية يُحرَّر مقعدها فورًا (كما يُطلب)، فقد يعمل تحميلها
-  // القديم فعليًا حتى ينتهي؛ السقف المحسوب في الطابور يبقى 2.
-  assert.ok(queue.running() <= AD_PRELOAD_CONCURRENCY, 'الطابور تجاوز السقف');
+  await flush();
+  assert.equal(queue.running(), 0);
+  assert.ok(t.peak() <= AD_PRELOAD_CONCURRENCY, `تجاوز السقف: ${t.peak()}`);
 });
 
-test('reset مع مهام جارية ومنتظرة: كل الوعود null، والقديم لا يمسّ الجديد', async () => {
+test('reset مع مهام جارية ومنتظرة: كل الوعود null، وlive وpeak لا يتجاوزان 2', async () => {
   const queue = createAdPreloadQueue(2);
   const t = tasks();
   const first = queue.prepare('a', t.task('a'));
@@ -204,6 +211,7 @@ test('reset مع مهام جارية ومنتظرة: كل الوعود null، و
   const waiting = queue.prepare('c', t.task('c'));
   await flush();
   assert.deepEqual(t.started, ['a', 'b']);
+  assert.equal(t.live(), 2);
 
   queue.reset();
   assert.equal(await first, null);
@@ -211,44 +219,58 @@ test('reset مع مهام جارية ومنتظرة: كل الوعود null، و
   assert.equal(await waiting, null);
   assert.equal(queue.size(), 0);
   // مقاعد التحميلات الحقيقية تبقى محجوزة حتى تنتهي، فلا تجاوز بعد reset.
+  assert.equal(t.live(), 2, 'reset أوقف تحميلات حقيقية');
   assert.equal(queue.running(), 2);
 
   const fresh = queue.prepare('a', t.task('a-new'));
   await flush();
   assert.deepEqual(t.started, ['a', 'b'], 'مهمة جديدة بدأت فوق السقف الحقيقي');
+  assert.equal(t.live(), 2);
 
   // انتهاء مهمة قديمة يحرّر مقعدًا للمهمة الجديدة، ولا يمسّ مدخلها.
   t.resolveTask('a');
   await flush();
   assert.equal(queue.has('a'), true, 'مهمة قديمة مسحت مدخل الجديد');
   assert.deepEqual(t.started, ['a', 'b', 'a-new']);
+  assert.equal(t.live(), 2);
 
   t.resolveTask('a-new');
   assert.equal(await fresh, 'a-new');
   t.resolveTask('b');
   await flush();
+  assert.equal(queue.running(), 0);
   assert.ok(t.peak() <= 2, `تجاوز السقف: ${t.peak()}`);
 });
 
-test('إعادة استخدام المفتاح بعد drop قبل انتهاء المهمة القديمة', async () => {
+test('إعادة استخدام المفتاح لا تبدأ تحميلًا ثالثًا قبل انتهاء القديم', async () => {
   const queue = createAdPreloadQueue(2);
   const t = tasks();
   const old = queue.prepare('reels:slot', t.task('old'));
+  void queue.prepare('reels:other', t.task('other'));
   await flush();
+  assert.deepEqual(t.started, ['old', 'other']);
+  assert.equal(t.live(), 2);
 
   queue.drop('reels:slot');
   assert.equal(await old, null);
 
-  // المفتاح نفسه يُعاد استعماله فورًا (المقعد محرَّر)، والقديمة لم تنتهِ بعد.
+  // المفتاح نفسه يُعاد استعماله، والقديمة لا تزال جارية: الجديدة تنتظر مقعدًا.
   const again = queue.prepare('reels:slot', t.task('new'));
   await flush();
-  assert.deepEqual(t.started, ['old', 'new'], 'المفتاح لم يُعد استعماله');
+  assert.deepEqual(t.started, ['old', 'other'], 'المفتاح المعاد استعماله بدأ تحميلًا ثالثًا');
+  assert.equal(t.live(), 2, 'عدد التحميلات الحقيقية تجاوز السقف');
+  assert.equal(queue.has('reels:slot'), true);
+
+  // انتهاء القديمة يحرّر مقعدها فيبدأ الجديدة.
+  t.resolveTask('old');
+  await flush();
+  assert.deepEqual(t.started, ['old', 'other', 'new']);
+  assert.equal(t.live(), 2);
+  assert.ok(t.peak() <= AD_PRELOAD_CONCURRENCY, `تجاوز السقف: ${t.peak()}`);
 
   t.resolveTask('new');
+  t.resolveTask('other');
   assert.equal(await again, 'new');
-
-  // النتيجة المتأخرة للقديمة تُهمل ولا تحرّر مقعدًا إضافيًا.
-  t.resolveTask('old');
   await flush();
   assert.equal(queue.running(), 0);
   assert.ok(t.peak() <= 2, `تجاوز السقف: ${t.peak()}`);
