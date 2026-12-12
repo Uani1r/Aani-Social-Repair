@@ -689,6 +689,33 @@ export async function verifyAdRewardCustomData(input: {
 }
 
 /**
+ * هل وحدة الإشعار هي وحدة الجلسة الموقّعة؟
+ *
+ * AdMob يرسل في بعض إشعارات SSV **الجزء الرقمي** من معرّف الوحدة
+ * (`8116788307`) بدل المعرّف الكامل المخزن في الجلسة
+ * (`ca-app-pub-9250862386959827/8116788307`)، فترفضه المقارنة الحرفية برمز
+ * `ad_unit_unapproved` ولا يصل الطلب إلى المنح. يُقبل الرقمي **فقط** إذا كان
+ * أرقاماً فقط وطابق الجزء الأخير من معرّف الجلسة الموقّعة نفسه؛ وأي وحدة
+ * أخرى (كاملة مختلفة، أو رقمي لوحدة أخرى، أو وحدة بلا شرطة مائلة) تُرفض.
+ *
+ * ولا يُخفَّف فحص `token.adUnitId === expectedAdUnit` أبداً: وحدة الجلسة
+ * الموقّعة تبقى مطابقة لإعدادات الخادم شرطاً كاملاً.
+ */
+export function adUnitMatchesSession(input: {
+  adUnit: string;
+  sessionAdUnitId: string;
+}): boolean {
+  const adUnit = input.adUnit.trim();
+  const sessionAdUnit = input.sessionAdUnitId.trim();
+  if (!adUnit || !sessionAdUnit) return false;
+  if (adUnit === sessionAdUnit) return true;
+  const slash = sessionAdUnit.lastIndexOf("/");
+  if (slash < 0) return false;
+  const segment = sessionAdUnit.slice(slash + 1);
+  return /^[0-9]+$/.test(adUnit) && adUnit === segment;
+}
+
+/**
  * قرار الإشعار: التوقيع يُتحقق خارج هذا القرار (يحتاج المفتاح العام)،
  * وهذا يتحقق من الحدث نفسه: الزمن، والقيمة، والعنصر، ثم الربط الموقّع
  * بالجلسة والمستخدم والمنصة، ثم مطابقة الوحدة لوحدة تلك المنصة.
@@ -736,11 +763,17 @@ export async function evaluateAdRewardCallback(input: {
   // منح: الرفض fail-closed بلا أي تعديل رصيد.
   const expectedAdUnit = readAdRewardAdUnitForPlatform(configuration, token.platform);
   if (!expectedAdUnit) return { ok: false, code: "configuration_missing" };
-  // الوحدة الموقّعة والوحدة المضبوطة والإشعار: ثلاثتها واحدة، وإلا لا منح.
+  // الوحدة الموقّعة والوحدة المضبوطة: مطابقة كاملة وصارمة، وإلا لا منح.
   if (token.adUnitId !== expectedAdUnit) {
     return { ok: false, code: "ad_unit_unapproved" };
   }
-  if (params.adUnit.trim() !== token.adUnitId) {
+  // وحدة الإشعار: المعرّف الكامل، أو الجزء الرقمي منه الذي يطابق الجزء الأخير
+  // من وحدة الجلسة الموقّعة (AdMob يرسل 8116788307 بدل المعرّف الكامل).
+  // أي وحدة أخرى تُرفض، والفحصان السابقان لم يُخفَّفا.
+  if (!adUnitMatchesSession({
+    adUnit: params.adUnit,
+    sessionAdUnitId: token.adUnitId,
+  })) {
     return { ok: false, code: "ad_unit_unapproved" };
   }
 
