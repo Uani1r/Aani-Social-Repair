@@ -2,7 +2,14 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
-import { useMediaUrl } from '@/lib/mediaAccess';
+import { forgetMediaFailure, resolveMediaUrl, resolveMediaUrlSync } from '@/lib/mediaAccess';
+
+/** نص الفشل الظاهر — لا وصف داخلي ولا بيانات مستخدم. */
+const MEDIA_FAILED_LABEL = 'تعذّر تحميل الصورة';
+/** نص الانتظار: لا يوهم بالفشل قبل انتهاء المحاولة. */
+const MEDIA_LOADING_LABEL = 'جارٍ تحميل الصورة';
+/** نص إجراء المحاولة في تلميح العنصر وحده. */
+const MEDIA_RETRY_HINT = 'اضغط لإعادة المحاولة.';
 
 type Point = { x: number; y: number };
 type PinchStart = { distance: number; scale: number };
@@ -17,11 +24,26 @@ export default function PostImagePreview({ src, alt, className }: {
   className?: string;
 }) {
   // توقيع داخلي: بعض المستدعين يمرّرون رابطاً مخزّناً كما هو (شبكة المحفوظات،
-  // المشاركات)، وعند تفعيل التوقيع الإلزامي لا يجوز طلب الرابط العام.
-  // إن فشل التوقيع (null) نُبقي على الرابط المطلق الذي أرسله المستدعي فقط — وهو
-  // رابط موقّع أو رابط ImageKit جاهز — بدل إخفاء الصورة، ولا نبني رابطاً عاماً.
-  const absoluteSrc = /^https?:\/\//i.test(src) ? src : null;
-  const resolvedSrc = useMediaUrl(src) ?? absoluteSrc;
+  // المشاركات). عند تفعيل التوقيع الإلزامي لا يُعرض رابط مخزّن ميت بدل الصورة:
+  // الرابط الموقّع وحده، والفشل يُعلن نفسه بمساحة محايدة وضغطة إعادة محاولة.
+  const [nonce, setNonce] = useState(0);
+  const [resolvedSrc, setResolvedSrc] = useState<string | null>(() => resolveMediaUrlSync(src));
+  const [settled, setSettled] = useState<boolean>(() => resolveMediaUrlSync(src) !== null);
+  useEffect(() => {
+    let active = true;
+    const immediate = resolveMediaUrlSync(src);
+    setResolvedSrc(immediate);
+    setSettled(immediate !== null);
+    void resolveMediaUrl(src).then(url => {
+      if (!active) return;
+      // null يعني فشل التوقيع: يُثبَّت فشلاً صريحاً، ولا يُستبدل برابط مخزّن.
+      setResolvedSrc(url);
+      setSettled(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [src, nonce]);
   const [isOpen, setIsOpen] = useState(false);
   const [scale, setScale] = useState(1);
   const holdTimerRef = useRef<number | null>(null);
@@ -59,6 +81,40 @@ export default function PostImagePreview({ src, alt, className }: {
   useEffect(() => () => {
     if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
   }, []);
+
+  // حالة غير جاهزة: مساحة مرئية بنفس حجم الصورة بدل صورة مكسورة أو إطار
+  // فارغ. الانتظار بلا زر، والفشل بضغطة إعادة محاولة تعيد طلب الرابط الموقّع
+  // وحده — لا رابط عام ولا إخفاء صامت.
+  if (!resolvedSrc) {
+    if (!settled) {
+      return (
+        <span
+          data-aani-media-state="pending"
+          aria-busy="true"
+          className={`flex min-h-16 w-full items-center justify-center bg-zinc-900 ${className || ''}`}
+        >
+          <span className="text-xs text-zinc-500">{MEDIA_LOADING_LABEL}</span>
+        </span>
+      );
+    }
+    return (
+      <button
+        type="button"
+        data-aani-media-state="failed"
+        aria-label={`${MEDIA_FAILED_LABEL}. ${MEDIA_RETRY_HINT}`}
+        title={`${MEDIA_FAILED_LABEL}. ${MEDIA_RETRY_HINT}`}
+        className={`flex min-h-16 w-full items-center justify-center bg-zinc-900 ${className || ''}`}
+        // مسح تهدئة الفشل (30 ثانية) قبل الطلب: بدونه تُرَدّ إعادة المحاولة
+        // من الذاكرة بلا محاولة فعلية، فيبقى الزر بلا أثر ظاهر.
+        onClick={() => {
+          forgetMediaFailure(src);
+          setNonce(value => value + 1);
+        }}
+      >
+        <span className="text-xs text-zinc-400">{MEDIA_FAILED_LABEL}</span>
+      </button>
+    );
+  }
 
   const handleImagePointerDown = (event: ReactPointerEvent<HTMLImageElement>) => {
     if (!event.isPrimary) {
