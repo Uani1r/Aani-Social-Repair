@@ -57,8 +57,12 @@ test('بيان Android: لا أذونات تخزين قديمة ولا موقع 
     assert.equal(usesPermission(permission), false, `إذن غير مطلوب في البيان: ${permission}`);
   }
   // الكاميرا والميكروفون غير إلزاميين: لا يُمنع التثبيت على جهاز بلا كاميرا.
-  assert.match(manifest, /android:hardware\.camera"\s+android:required="false"/);
-  assert.match(manifest, /android:hardware\.microphone"\s+android:required="false"/);
+  // الكاميرا والميكروفون غير إلزاميين: لا يُمنع التثبيت على جهاز بلا كاميرا.
+  // اسم الميزة في البيان هو `android.hardware.camera` بنقطة لا بنقطتين، وهو
+  // ما يجعل الإذن CAMERA غير مشروط بميزة إلزامية (بدونه يستبعد Google Play
+  // الأجهزة بلا كاميرا خلفية).
+  assert.match(manifest, /android\.hardware\.camera"\s+android:required="false"/);
+  assert.match(manifest, /android\.hardware\.microphone"\s+android:required="false"/);
 });
 
 test('Info.plist: أوصاف استخدام الكاميرا والميكروفون والصور والموقع', () => {
