@@ -195,6 +195,12 @@ jobs:
       - name: Unit tests @workspace/aani-social (wallet balances)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/walletBalances.test.ts
 
+      # انهيار المعاينة وإنشاء المنشور: كل setter في ImagePreviewModal معلن أو
+      # مستورد (النداء المجهول يذهب إلى Error Boundary)، وصورة المنشور عند فشل
+      # التوقيع مساحة مرئية وإعادة محاولة بلا رابط مخزّن ميت.
+      - name: Unit tests @workspace/aani-social (preview modal guards)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/imagePreviewModalGuards.test.ts
+
       # ربط واجهة «اكسب مجاناً» بمسار مكافأة الإعلان: الضغط يبدأ نداءً واحداً،
       # والضغط المتكرر أثناء التنفيذ يُهمل، ولا نجاح ولا منح من العميل — النجاح
       # فقط بعد تأكيد خادمي بقيمة 5. منطق نقي بلا شبكة وبلا قاعدة.

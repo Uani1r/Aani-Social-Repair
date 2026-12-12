@@ -246,7 +246,10 @@ export default function ImagePreviewModal({
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setMentionLoading(true);
-      setMentionError('');
+      // خطأ البحث يُعرض في `tagError` نفسه: لا حالة `mentionError` في المكوّن،
+      // ونداء setter غير معرّف كان يرمي ReferenceError غير ملتقط فيُسقط الشاشة
+      // إلى Error Boundary بدل رسالة فشل داخل نافذة الإشارة.
+      setTagError('');
       void (async () => {
         try {
           const [usernameResult, nameResult] = await Promise.all([
