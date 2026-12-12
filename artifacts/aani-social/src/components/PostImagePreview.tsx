@@ -6,6 +6,8 @@ import { resolveMediaUrl, resolveMediaUrlSync } from '@/lib/mediaAccess';
 
 /** نص الفشل الظاهر — لا وصف داخلي ولا بيانات مستخدم. */
 const MEDIA_FAILED_LABEL = 'تعذّر تحميل الصورة';
+/** نص الانتظار: لا يوهم بالفشل قبل انتهاء المحاولة. */
+const MEDIA_LOADING_LABEL = 'جارٍ تحميل الصورة';
 /** نص إجراء المحاولة في تلميح العنصر وحده. */
 const MEDIA_RETRY_HINT = 'اضغط لإعادة المحاولة.';
 
@@ -91,7 +93,7 @@ export default function PostImagePreview({ src, alt, className }: {
           aria-busy="true"
           className={`flex min-h-16 w-full items-center justify-center bg-zinc-900 ${className || ''}`}
         >
-          <span className="text-xs text-zinc-500">{MEDIA_FAILED_LABEL}</span>
+          <span className="text-xs text-zinc-500">{MEDIA_LOADING_LABEL}</span>
         </span>
       );
     }

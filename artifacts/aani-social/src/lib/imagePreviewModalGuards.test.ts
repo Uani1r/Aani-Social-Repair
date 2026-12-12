@@ -45,9 +45,21 @@ function declaredLocalSetters(source: string): Set<string> {
   return setters;
 }
 
+/**
+ * دوال المنصّة (المؤقتات وغيرها) تُستدعى باسمها العام، وليست setters للمكوّن.
+ * تُعرف من البيئة نفسها، فلا قائمة استثناءات يدوية تخفي setter حقيقياً.
+ */
+function isPlatformGlobal(name: string): boolean {
+  return name in globalThis;
+}
+
 test('ImagePreviewModal: كل setter مستعمل معرّف أو مستورد', () => {
   const source = read('ImagePreviewModal.jsx');
-  const used = [...source.matchAll(/\b(set[A-Z][A-Za-z0-9_]*)\s*\(/g)].map(match => match[1]);
+  // النداء المستقل وحده setter للمكوّن: `setX(` في بداية تعبير.
+  // النداء على عضو (`ref.setX(`، `setPortraitCapture`) ليس setter للحالة.
+  const used = [...source.matchAll(/(?<![\w.$])(set[A-Z][A-Za-z0-9_]*)\s*\(/g)]
+    .map(match => match[1])
+    .filter(name => !isPlatformGlobal(name));
   assert.ok(used.length > 0, 'لا setters في الملف؟ الملف تغيّر كثيراً');
 
   const known = new Set([
@@ -74,4 +86,16 @@ test('PostImagePreview: الفشل مساحة مرئية وإعادة محاول
   assert.match(source, /\[src, nonce\]/, 'العداد يعيد الطلب');
   assert.match(source, /data-aani-media-state="failed"/, 'الفشل معلن');
   assert.match(source, /data-aani-media-state="pending"/, 'الانتظار معلن');
+  // الانتظار يعرض نص تحميل، والفشل وحده يعرض نص الفشل.
+  assert.match(source, /MEDIA_LOADING_LABEL/, 'نص الانتظار معرّف ومستعمل');
+  assert.match(
+    source,
+    /data-aani-media-state="pending"[\s\S]*?MEDIA_LOADING_LABEL/,
+    'حالة الانتظار تعرض نص التحميل لا نص الفشل',
+  );
+  assert.match(
+    source,
+    /data-aani-media-state="failed"[\s\S]*?MEDIA_FAILED_LABEL/,
+    'حالة الفشل تعرض نص الفشل',
+  );
 });
