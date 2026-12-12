@@ -21,10 +21,10 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 import {
-  AD_REWARD_AMOUNT,
   AD_REWARD_SESSION_FUNCTION,
+  adRewardErrorCode,
   adRewardPlatformHeaders,
-  consentOutcomeForAdReward,
+  createAdRewardSettlementGate,
   createSharedInitializer,
   createSharedConsentGate,
   describeAdConsentDiagnostic,
@@ -33,8 +33,11 @@ import {
   parseAdRewardSession,
   readAdConsentDiagnostic,
   runAdConsentFlow,
+  runAdRewardFlow,
   usesAndroidConsentGate,
   waitForConfirmedReward,
+  type AdRewardFlowSession,
+  type AdRewardPhase,
   type AdRewardOutcome,
   type ConsentRead,
 } from '@/lib/adRewardRules';
@@ -48,23 +51,10 @@ export const AD_REWARDS_ENABLED =
   import.meta.env.VITE_AD_REWARDS_ENABLED === 'true';
 
 /**
- * مراحل مسار «اكسب مجاناً» — لكل مرحلة انتظار حقيقي سببها الظاهر للمستخدم.
- *
- * كان الزر يعرض «جارٍ تجهيز الإعلان…» من النقر حتى نهاية التحقق الخادمي (حتى
- * 21 ثانية)، فلا يعرف المستخدم هل ينتظر الموافقة أو الجلسة أو التحميل أو
- * التحقق. المراحل هنا تصف الانتظار نفسه فقط، ولا تُعلن نجاحاً ولا منحاً.
+ * مراحل مسار «اكسب مجاناً» تُعرَّف في `adRewardRules` (مصدر واحد) وتُعاد هنا
+ * للتوافق مع مستورديها (الزر و`adRewardUi`).
  */
-export type AdRewardPhase =
-  /** قراءة موافقة UMP/ATT قبل أي طلب إعلان. */
-  | 'consent'
-  /** إنشاء جلسة المكافأة الموقّعة من الخادم. */
-  | 'session'
-  /** تحميل إعلان المكافأة الأصلي. */
-  | 'loading'
-  /** عرض الإعلان (حتى يُغلق). */
-  | 'showing'
-  /** التحقق من المكافأة: قراءة صف المطالبة المؤكَّد بعد المشاهدة. */
-  | 'verifying';
+export type { AdRewardPhase };
 
 type RewardedAdOptions = {
   adId: string;
@@ -264,21 +254,30 @@ export async function isAdPrivacyOptionsRequired(): Promise<boolean> {
   }
 }
 
-async function requestSession(): Promise<ReturnType<typeof parseAdRewardSession>> {
-  if (!supabaseConfigured) return null;
+/** خطوة الجلسة: نجاح بجلسة كاملة، أو فشل برمز آمن (بلا رسالة خادم خام). */
+type AdRewardSessionStep =
+  | { ok: true; session: AdRewardFlowSession }
+  | { ok: false; code?: string };
+
+async function requestSession(): Promise<AdRewardSessionStep> {
+  if (!supabaseConfigured) return { ok: false, code: 'session_unavailable' };
   // المنصة صريحة من التطبيق الأصلي: لا يُختار من User-Agent وحده (Safari عليه
   // يبدو كتطبيق iOS). الوحدة والقيمة والهوية تبقى من الخادم وحده.
   const headers = adRewardPlatformHeaders(Capacitor.getPlatform());
-  if (!headers) return null;
+  if (!headers) return { ok: false, code: 'platform_unresolved' };
   try {
     const { data, error } = await supabase.functions.invoke(
       AD_REWARD_SESSION_FUNCTION,
       { body: {}, headers },
     );
-    if (error) return null;
-    return parseAdRewardSession(data);
+    if (error) return { ok: false, code: 'session_unavailable' };
+    const session = parseAdRewardSession(data);
+    // جسم ناقص أو قيمة مكافأة غير 5: لا جلسة ولا إعلان.
+    return session
+      ? { ok: true, session }
+      : { ok: false, code: 'session_invalid' };
   } catch {
-    return null;
+    return { ok: false, code: 'session_unavailable' };
   }
 }
 
@@ -298,61 +297,80 @@ const wait = (ms: number) => new Promise<void>((resolve) => {
   setTimeout(resolve, ms);
 });
 
+/** بوّابة تسوية واحدة: الإبلاغ المكرر عن الجلسة نفسها لا يكرر المكافأة. */
+const settlementGate = createAdRewardSettlementGate();
+
+/**
+ * تجهيز آمن قبل النقر — بلا جلسة خادمية مسبقة.
+ *
+ * يقرأ الموافقة ويهيّئ AdMob عبر بوّاباتهما المشتركة وحدها (وعد واحد محفوظ)،
+ * فلا ينشئ جلسة مكافأة ولا يحمّل إعلاناً. بذلك لا تُحتجز الجلسة المفتوحة
+ * الواحدة مسبقاً ولا تنتهي صلاحيتها قبل النقر، ويُختصر انتظار الموافقة
+ * والتهيئة في أول محاولة. غياب المفتاح أو الجسر = لا تجهيز.
+ */
+export async function warmUpAdReward(): Promise<boolean> {
+  if (!AD_REWARDS_ENABLED) return false;
+  if (!isAdRewardAvailable()) return false;
+  try {
+    const consent = await readAdConsent();
+    return consent.read === 'granted';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * المسار الكامل لزر «اكسب مجاناً».
  * لا يغيّر أي رصيد في العميل، ولا يعرض نجاحاً قبل تأكيد الخادم.
  *
- * `onPhase` (اختياري): يُبلَّغ عنه قبل كل مرحلة انتظار ليُعرض سببها للمستخدم.
- * غلطه لا يوقف المسار، ولا يغيّر أي شرط تحقق أو منح.
+ * الخطوات تُحقن في `runAdRewardFlow` النقي: الموافقة ← الجلسة ← التحميل (مع
+ * إعادة محاولة آمنة واحدة قبل العرض) ← العرض مرة واحدة ← التحقق الخادمي.
+ * `onPhase` (اختياري): يُبلَّغ عنه قبل كل مرحلة انتظار.
  */
 export async function earnAdReward(input: {
   userId: string;
   onPhase?: (phase: AdRewardPhase) => void;
 }): Promise<AdRewardOutcome> {
-  const reportPhase = (phase: AdRewardPhase) => {
-    try {
-      input.onPhase?.(phase);
-    } catch {
-      // فشل الإبلاغ لا يغيّر المسار: المرحلة عرض واجهة وحدها.
-    }
-  };
   if (!input.userId) return { kind: 'unauthenticated' };
   if (!AD_REWARDS_ENABLED) return { kind: 'disabled' };
-  if (!isAdRewardAvailable()) return { kind: 'unavailable' };
+  // جسر AdMob غير متاح على الجهاز: لا طلب ولا ادعاء مشاهدة (رمز آمن).
+  if (!isAdRewardAvailable()) return { kind: 'unavailable', code: 'bridge_unavailable' };
 
-  // لا إعلان قبل تهيئة SDK واكتمال الموافقة المطلوبة. الرفض الصريح وحده
-  // يُعرض رسالة خيارات الخصوصية؛ والفشل المؤقت يُعرض رسالة إعادة محاولة.
-  reportPhase('consent');
-  const consent = await readAdConsent();
-  const blocked = consentOutcomeForAdReward(consent.read, consent.diagnostic);
-  if (blocked) return blocked;
-
-  reportPhase('session');
-  const session = await requestSession();
-  if (!session) return { kind: 'unavailable' };
-
-  try {
-    reportPhase('loading');
-    await AdMob.prepareRewardVideoAd({
-      adId: session.adUnitId,
-      ssv: { userId: input.userId, customData: session.customData },
-    });
-    reportPhase('showing');
-    const reward = await AdMob.showRewardVideoAd();
-    // callback العميل لا يمنح: يُقبل فقط كإشارة لمحاولة قراءة التأكيد.
-    if (Number(reward?.amount) !== AD_REWARD_AMOUNT) {
-      return { kind: 'dismissed' };
-    }
-  } catch {
-    return { kind: 'failed' };
-  }
-
-  // لا نص نجاح قبل صف مطالبة مؤكَّد: المرحلة تبقى «تحقق» حتى نهاية الانتظار.
-  reportPhase('verifying');
-  return await waitForConfirmedReward({
-    read: () => readClaim(session.sessionId),
-    wait,
-    attempts: 14,
-    intervalMs: 1500,
+  return runAdRewardFlow({
+    consent: () => readAdConsent(),
+    session: () => requestSession(),
+    prepare: async (session) => {
+      try {
+        await AdMob.prepareRewardVideoAd({
+          adId: session.adUnitId,
+          ssv: { userId: input.userId, customData: session.customData },
+        });
+        return { ok: true };
+      } catch (error) {
+        // رمز الفشل الحقيقي من الجسر (لا رسالة عامة ولا رسالة خام).
+        return { ok: false, code: adRewardErrorCode(error) };
+      }
+    },
+    show: async () => {
+      try {
+        const reward = await AdMob.showRewardVideoAd();
+        // callback العميل لا يمنح: يُقبل فقط كإشارة لمحاولة قراءة التأكيد.
+        return { ok: true, amount: Number(reward?.amount) };
+      } catch (error) {
+        return { ok: false, code: adRewardErrorCode(error) };
+      }
+    },
+    readClaim: (session) => waitForConfirmedReward({
+      read: () => readClaim(session.sessionId),
+      wait,
+      // نافذة أولى أسرع (8 × 400ms) ثم 1000ms: تأكيد SSV يصل عادةً خلال
+      // ثوانٍ، فلا يبقى المستخدم 21 ثانية، والشرط الخادمي كما هو.
+      attempts: 20,
+      intervalMs: 1000,
+      fastAttempts: 8,
+      fastIntervalMs: 400,
+    }),
+    onPhase: input.onPhase,
+    settle: (sessionId) => settlementGate.claim(sessionId),
   });
 }
