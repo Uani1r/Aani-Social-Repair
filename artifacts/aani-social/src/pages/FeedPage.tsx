@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 
 import FeedPostCard from '../components/FeedPostCard';
@@ -15,8 +15,13 @@ import { getPostDestination } from '@/lib/types';
 
 const savedFeedScrollPositions = new Map<string, number>();
 
-const saveFeedScrollPosition = (userId: string, scrollTop: number) => {
+/**
+ * يحفظ الموضع في الذاكرة دائماً. الكتابة إلى sessionStorage اختيارية لأنها
+ * متزامنة؛ أثناء التمرير تُحدَّث الذاكرة وحدها، والكتابة تحدث عند مغادرة الصفحة.
+ */
+const saveFeedScrollPosition = (userId: string, scrollTop: number, persist = true) => {
   savedFeedScrollPositions.set(userId, scrollTop);
+  if (!persist) return;
   try {
     window.sessionStorage.setItem(`aani:feed-scroll:${userId}`, String(scrollTop));
   } catch {
@@ -73,12 +78,22 @@ export default function FeedPage({
         saveFeedScrollPosition(userId, getPageScrollTop());
       }
     };
-    window.addEventListener('scroll', saveScrollPosition, { passive: true });
+    // أثناء التمرير: الذاكرة فقط (بلا كتابة تخزين متزامنة تُسبب تقطيع التمرير).
+    const trackScrollPosition = () => {
+      if (loadingRef.current || hasOpenFeedDialog()) return;
+      saveFeedScrollPosition(userId, getPageScrollTop(), false);
+    };
+    // عند مغادرة الصفحة أو إخفاء التطبيق: يُثبَّت الموضع في التخزين.
+    const persistScrollPosition = () => {
+      if (loadingRef.current || hasOpenFeedDialog()) return;
+      saveFeedScrollPosition(userId, getPageScrollTop());
+    };
+    window.addEventListener('scroll', trackScrollPosition, { passive: true });
+    window.addEventListener('pagehide', persistScrollPosition);
     return () => {
-      if (!loadingRef.current && !hasOpenFeedDialog()) {
-        saveFeedScrollPosition(userId, getPageScrollTop());
-      }
-      window.removeEventListener('scroll', saveScrollPosition);
+      persistScrollPosition();
+      window.removeEventListener('scroll', trackScrollPosition);
+      window.removeEventListener('pagehide', persistScrollPosition);
     };
   }, [userId]);
 
@@ -93,14 +108,25 @@ export default function FeedPage({
     return () => window.cancelAnimationFrame(frame);
   }, [loading, userId]);
 
-  const userPendingPosts = pendingPosts.filter(item => item.post.user_id === userId && getPostDestination(item.post) === 'feed');
-  const visiblePosts = [
+  const userPendingPosts = useMemo(
+    () => pendingPosts.filter(item => item.post.user_id === userId && getPostDestination(item.post) === 'feed'),
+    [pendingPosts, userId],
+  );
+  // قوائم مشتقة محفوظة: تغيّر حالة السحب للتحديث لا يُنشئ مصفوفات جديدة،
+  // فلا تُعاد بطاقات المنشورات رسمياً مع كل حركة إصبع أثناء السحب لأسفل.
+  const visiblePosts = useMemo(() => [
     ...userPendingPosts.map(item => item.post),
     ...posts.filter(post => !userPendingPosts.some(item => item.id === post.id)),
-  ];
-  const feedVideoPosts = visiblePosts.filter(post => post.type === 'reel');
-  const feedVideoIndexById = new Map(feedVideoPosts.map((post, index) => [post.id, index] as const));
-  const pendingById = new Map(userPendingPosts.map(item => [item.id, item] as const));
+  ], [userPendingPosts, posts]);
+  const feedVideoPosts = useMemo(() => visiblePosts.filter(post => post.type === 'reel'), [visiblePosts]);
+  const feedVideoIndexById = useMemo(
+    () => new Map(feedVideoPosts.map((post, index) => [post.id, index] as const)),
+    [feedVideoPosts],
+  );
+  const pendingById = useMemo(
+    () => new Map(userPendingPosts.map(item => [item.id, item] as const)),
+    [userPendingPosts],
+  );
 
   // إعلانات الصفحة الرئيسية: الإعدادات والسقف من الخادم، والمواضع تُحسب محلياً
   // من الإعدادات وحدها. أي فشل قراءة = لا إعلان ولا تأثير على المنشورات.
@@ -115,11 +141,11 @@ export default function FeedPage({
       active = false;
     };
   }, []);
-  const adSlots = planAdSlots({
+  const adSlots = useMemo(() => planAdSlots({
     settings: adsSettings,
     placement: 'home_feed',
     itemCount: visiblePosts.length,
-  });
+  }), [adsSettings, visiblePosts.length]);
 
   // تحميل مسبق لأول 9 وسائط في التغذية (صور + تهيئة الفيديوهات)
   // حتى تفتح البطاقات فوراً من ذاكرة المتصفح بلا انتظار الشبكة.
@@ -226,7 +252,9 @@ export default function FeedPage({
 
     const deltaY = touch.clientY - start.y;
     const deltaX = touch.clientX - start.x;
-    setPullDistance(deltaY > 0 && deltaY >= Math.abs(deltaX) * 0.55 ? Math.min(72, deltaY) : 0);
+    const nextDistance = deltaY > 0 && deltaY >= Math.abs(deltaX) * 0.55 ? Math.min(72, deltaY) : 0;
+    // تحديث المؤشر بخطوات صغيرة فقط: حركة إصبع مستمرة بلا إعادة رسم لكل بكسل.
+    setPullDistance(previous => (Math.abs(previous - nextDistance) < 3 ? previous : nextDistance));
   };
 
   const handlePullTouchEnd = (event: React.TouchEvent<HTMLElement>) => {
@@ -258,10 +286,39 @@ export default function FeedPage({
     setPullDistance(0);
   };
 
+  // قائمة المنشورات محفوظة كعناصر React: تغيير حالة مؤشر السحب لا يعيد رسم
+  // البطاقات ولا وسائطها، فيبقى التمرير العمودي والصورة طبيعيين.
+  const feedList = useMemo(() => (
+    <div className="posts-list space-y-3 content-fade-in">
+      {visiblePosts.map((post, index) => {
+        const pending = pendingById.get(post.id);
+        return (
+          <Fragment key={`${post.id}:${post.reposter_id || 'original'}`}>
+            <FeedPostCard
+              post={post}
+              currentUserId={userId}
+              isMainFeed
+              feedVideoPosts={post.type === 'reel' ? feedVideoPosts : undefined}
+              initialVideoIndex={feedVideoIndexById.get(post.id) ?? 0}
+              onRefresh={() => void refresh()}
+              onOpenComments={onOpenComments}
+              pendingState={pending}
+              onRetryPending={() => retryPendingPost(post.id)}
+              onDismissPending={() => removePendingPost(post.id)}
+            />
+            {adSlots.includes(index) ? (
+              <AdFrame placement="home_feed" settings={adsSettings} />
+            ) : null}
+          </Fragment>
+        );
+      })}
+    </div>
+  ), [visiblePosts, pendingById, adSlots, adsSettings, userId, refresh, onOpenComments, feedVideoPosts, feedVideoIndexById]);
+
   return (
     <section
-      className="new-view relative w-full max-w-lg mx-auto"
-      style={{ overscrollBehaviorY: 'contain', touchAction: 'pan-y' }}
+      className="new-view relative w-full"
+      style={{ overscrollBehaviorY: 'contain' }}
       onTouchStart={handlePullTouchStart}
       onTouchMove={handlePullTouchMove}
       onTouchEnd={handlePullTouchEnd}
@@ -298,32 +355,7 @@ export default function FeedPage({
         <EmptyState className="card rounded-2xl p-8" />
       )}
 
-      {visiblePosts.length > 0 && (
-        <div className="posts-list space-y-3 content-fade-in">
-          {visiblePosts.map((post, index) => {
-            const pending = pendingById.get(post.id);
-            return (
-              <Fragment key={`${post.id}:${post.reposter_id || 'original'}`}>
-                <FeedPostCard
-                  post={post}
-                  currentUserId={userId}
-                  isMainFeed
-                  feedVideoPosts={post.type === 'reel' ? feedVideoPosts : undefined}
-                  initialVideoIndex={feedVideoIndexById.get(post.id) ?? 0}
-                  onRefresh={() => void refresh()}
-                  onOpenComments={onOpenComments}
-                  pendingState={pending}
-                  onRetryPending={() => retryPendingPost(post.id)}
-                  onDismissPending={() => removePendingPost(post.id)}
-                />
-                {adSlots.includes(index) ? (
-                  <AdFrame placement="home_feed" settings={adsSettings} />
-                ) : null}
-              </Fragment>
-            );
-          })}
-        </div>
-      )}
+      {visiblePosts.length > 0 && feedList}
     </section>
   );
 }
