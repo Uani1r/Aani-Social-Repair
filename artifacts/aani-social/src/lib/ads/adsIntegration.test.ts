@@ -94,8 +94,12 @@ test('Reels: إعلان أصلي داخل التسلسل، ولا Interstitial �
   // ولا إعلان مكرر: طلب واحد بعد بدء الطلب، وإعادة قياس عند تبديل الشريحة.
   assert.equal(reelAdSlide.includes('if (!near || startedRef.current) return undefined;'), true);
   assert.equal(reelAdSlide.includes('managerRef.current?.invalidateLayout()'), true);
-  // علامة «إعلان» ظاهرة دائماً.
-  assert.equal(reelAdSlide.includes('>إعلان<'), true);
+  // علامة «إعلان» ظاهرة دائماً: نص العلامة نفسه في الشريحة (الفراغات
+  // والأسطر لا تغيّر النص المعروض)، والعنصر يحمل التسمية لقارئ الشاشة.
+  const rendered = reelAdSlide.replace(/\s+/g, '');
+  assert.equal(rendered.includes('>إعلان<'), true, 'علامة إعلان غير معروضة');
+  assert.equal(rendered.includes('>ممول<'), true, 'علامة ممول غير معروضة');
+  assert.equal(reelAdSlide.includes('aria-label="إعلان"'), true);
 });
 
 test('Stories: الإعلان بين المجموعات والانتقال مؤجَّل حتى إغلاقه', () => {

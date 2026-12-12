@@ -43,17 +43,31 @@ export function reelsAdNear(activeIndex: number, slotIndex: number): boolean {
   return slot === active || slot === active + 1;
 }
 
-/** مستطيل مقصوص على نافذة العرض (بكسل CSS): لا إعلان خارج الشاشة. */
+/**
+ * مستطيل مقصوص على نافذة العرض (بكسل CSS): لا إعلان خارج الشاشة.
+ *
+ * القصّ من **حواف المستطيل الأصلية** لا من الحافة المقصوصة: شريحة أعلاها -200
+ * وارتفاعها 844 في نافذة 844 تعطي ارتفاعاً 644 (الجزء الظاهر)، لا 844. وكان
+ * القصّ يقرأ `top` المقصوص أولاً ثم يضيف الارتفاع إليه، فيُظهر الشريحة كاملة
+ * ويترك الإعلان يُرسم خارج الشاشة. الشريحة الخارجة تماماً تعطي مساحة صفرية،
+ * وأصل المستطيل يبقى داخل النافذة دائماً.
+ */
 export function clipToViewport(
   rect: { left: number; top: number; width: number; height: number },
   viewport: { width: number; height: number },
 ): NativeFeedVisibleArea {
-  const width = Math.max(0, Math.trunc(viewport.width));
-  const height = Math.max(0, Math.trunc(viewport.height));
-  const left = Math.max(0, Math.trunc(rect.left));
-  const top = Math.max(0, Math.trunc(rect.top));
-  const right = Math.min(width, left + Math.max(0, Math.trunc(rect.width)));
-  const bottom = Math.min(height, top + Math.max(0, Math.trunc(rect.height)));
+  const safe = (value: number): number => (
+    Number.isFinite(value) ? Math.trunc(value) : 0
+  );
+  const width = Math.max(0, safe(viewport.width));
+  const height = Math.max(0, safe(viewport.height));
+  const clamp = (value: number, max: number): number => Math.min(max, Math.max(0, value));
+  const realLeft = safe(rect.left);
+  const realTop = safe(rect.top);
+  const left = clamp(realLeft, width);
+  const top = clamp(realTop, height);
+  const right = clamp(realLeft + Math.max(0, safe(rect.width)), width);
+  const bottom = clamp(realTop + Math.max(0, safe(rect.height)), height);
   return {
     x: left,
     y: top,
