@@ -148,8 +148,8 @@ test('Android: المواضع الثلاثة مفعّلة بوحداتها وص�
     ['admob', 'admob', 'admob'],
   );
   assert.equal(adPlacementFormatLabel('home_feed', 'android'), 'Native');
-  // Reels Interstitial بين المقاطع، لا NativeAdFeed.
-  assert.equal(adPlacementFormatLabel('reels', 'android'), 'Interstitial (ملء الشاشة)');
+  // Reels شريحة Native داخل التسلسل، لا Interstitial ملء الشاشة.
+  assert.equal(adPlacementFormatLabel('reels', 'android'), 'Native');
   assert.equal(adPlacementFormatLabel('stories', 'android'), 'Interstitial (ملء الشاشة)');
   // مكافأة الأجهزة لا تُثبت جهوزيتها من العميل، وإعداد مكافأة الويب لا يكفي.
   assert.equal(result.rewardedNative, 'server_verification_required');
@@ -365,8 +365,8 @@ test('صيغة الموضع من منصته: لا صيغة ويب على الأ�
     );
   }
   assert.equal(adPlacementFormatLabel('reels', 'web'), 'Native (GAM في التدفق)');
-  assert.equal(adPlacementFormatLabel('reels', 'android'), 'Interstitial (ملء الشاشة)');
-  assert.equal(adPlacementFormatLabel('reels', 'ios'), 'Interstitial (ملء الشاشة)');
+  assert.equal(adPlacementFormatLabel('reels', 'android'), 'Native');
+  assert.equal(adPlacementFormatLabel('reels', 'ios'), 'Native');
   assert.equal(adPlacementFormatLabel('stories', 'web'), 'Banner عمودي (GAM)');
   assert.equal(adPlacementFormatLabel('stories', 'android'), 'Interstitial (ملء الشاشة)');
   assert.equal(adPlacementFormatLabel('stories', 'ios'), 'Interstitial (ملء الشاشة)');
