@@ -20,7 +20,6 @@ import {
   LEGACY_NOTIFICATION_TYPE_FILTER,
   isLegacyMessageCallNotification,
 } from '@/lib/notificationVisibility';
-import { isHorizontalGestureArea } from '@/lib/appShared';
 import { registerRealtimeReconnect } from '@/lib/realtimeReconnect';
 import { createRealtimeChannelLifecycle, createRealtimeChannelSupervisor } from '@/lib/realtimeChannelHealth';
 import { USE_SOUND_EVENT } from '@/lib/sounds';
@@ -684,220 +683,37 @@ export default function Shell({
     };
   }, []);
 
-  // السحب الأفقي للتنقل بين الصفحات الرئيسية (حركة بصرية فقط)
-  const [swipeDirection, setSwipeDirection] = useState<'forward' | 'backward' | null>(null);
+  // لا يوجد تنقل بين التبويبات بالسحب الأفقي: التبويبات تُفتح من الشريط السفلي
+  // وحده، ولا تتحرك الصفحة أفقياً عند السحب. يبقى هنا إطار الصفحة (mainRef)
+  // وإيماءة الرجوع من الحافة اليمنى داخل الصفحات الفرعية للملف الشخصي فقط.
   const mainRef = useRef<HTMLElement | null>(null);
-  const swipeStartRef = useRef<{ x: number; y: number; axis: 'none' | 'x' | 'y'; dx: number; dy: number; pullCandidate: boolean; backEdge?: boolean } | null>(null);
-  const swipeTimerRef = useRef<number | null>(null);
-  const swipeAnimationFrameRef = useRef<number | null>(null);
+  const edgeBackRef = useRef<{ x: number; y: number; dx: number; dy: number } | null>(null);
 
-  useEffect(() => () => {
-    if (swipeTimerRef.current !== null) window.clearTimeout(swipeTimerRef.current);
-    if (swipeAnimationFrameRef.current !== null) window.cancelAnimationFrame(swipeAnimationFrameRef.current);
-  }, []);
-
-  // ترتيب صفحات التنقل بالسحب (نفس مسارات أزرار الشريط السفلي)
-  const swipeRoutes = useMemo(() => ['/feed', '/reels', '/search', '/messages', '/profile'], []);
-
-  const getRouteIndex = useCallback(
-    (target: string) => {
-      const normalized = target === '/' ? '/feed' : target;
-
-      return swipeRoutes.findIndex(route => {
-        if (normalized === route) return true;
-
-        // المسارات الفرعية تُحسب ضمن تبويبها (مثل /messages/:id و /profile/:id)
-        if (route !== '/feed' && normalized.startsWith(`${route}/`)) return true;
-
-        return false;
-      });
-    },
-    [swipeRoutes],
-  );
-
-  const setMainOffset = (offset: number, animated: boolean) => {
-    const node = mainRef.current;
-    if (!node) return;
-
-    node.style.transition = animated
-      ? 'transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1)'
-      : 'none';
-    node.style.transform = offset === 0 ? '' : `translate3d(${offset}px, 0, 0)`;
-  };
-
+  // إيماءة الرجوع من الحافة اليمنى داخل الصفحات الفرعية للملف الشخصي فقط.
+  // لا تُحرّك الصفحة أفقياً ولا تغيّر التبويب: تستهدف سجل الصفحات عند الإفلات.
   const handleSwipeStart = (event: ReactTouchEvent) => {
-    // التنقل بالسحب مخصص لتبويبات الشريط السفلي فقط، ولا يعمل داخل الشاشات المغطاة أو النوافذ المنبثقة
-    if (document.body.classList.contains('aani-immersive') || hasOpenModal()) {
-      swipeStartRef.current = null;
-      setMainOffset(0, true);
-      return;
-    }
-
+    edgeBackRef.current = null;
+    if (!isProfileSubView) return;
+    if (document.body.classList.contains('aani-immersive') || hasOpenModal()) return;
     const touch = event.touches[0];
     if (!touch) return;
-
-    // في الملفات الشخصية الفرعية: لا سحبة تبويبات إطلاقاً، ولا يُسلح إلا
-    // إيماءة الرجوع من الحافة اليمنى (تُقرر عند الإفلات وتستهدف سجل الصفحات)
-    if (isProfileSubView) {
-      if (touch.clientX >= window.innerWidth - 56) {
-        swipeStartRef.current = { x: touch.clientX, y: touch.clientY, axis: 'none', dx: 0, dy: 0, pullCandidate: false, backEdge: true };
-      } else {
-        swipeStartRef.current = null;
-      }
-      return;
-    }
-
-    const target = event.target as HTMLElement | null;
-    const reelVideo = target?.closest('.reel-slide video:not([controls])');
-    const isSearchPage = path === '/search';
-
-    // اسمح بالسحب من أي موضع في البحث، مع الحفاظ على المناطق التفاعلية في بقية الصفحات
-    if (!isSearchPage && isHorizontalGestureArea(target) && !reelVideo) {
-      swipeStartRef.current = null;
-      return;
-    }
-
-    const scrollTop = Math.max(
-      0,
-      window.scrollY || 0,
-      document.documentElement.scrollTop || 0,
-      document.body.scrollTop || 0,
-    );
-    const pullCandidate = (path === '/' || path === '/feed')
-      && scrollTop <= 2
-      && !target?.closest('button, a, input, textarea, select, [role="dialog"], [contenteditable="true"], .story-strip');
-
-    setMainOffset(0, false);
-    swipeStartRef.current = {
-      x: touch.clientX,
-      y: touch.clientY,
-      axis: 'none',
-      dx: 0,
-      dy: 0,
-      pullCandidate,
-    };
+    if (touch.clientX < window.innerWidth - 56) return;
+    edgeBackRef.current = { x: touch.clientX, y: touch.clientY, dx: 0, dy: 0 };
   };
 
   const handleSwipeMove = (event: ReactTouchEvent) => {
-    if (document.body.classList.contains('aani-immersive') || hasOpenModal()) {
-      swipeStartRef.current = null;
-      setMainOffset(0, true);
-      return;
-    }
-
-    const start = swipeStartRef.current;
-    if (!start) return;
-
+    const start = edgeBackRef.current;
     const touch = event.touches[0];
-    if (!touch) return;
-
-    const deltaX = touch.clientX - start.x;
-    const deltaY = touch.clientY - start.y;
-    const threshold = 50;
-    const horizontalDominant = Math.abs(deltaX) > Math.abs(deltaY);
-
-    start.dx = deltaX;
-    start.dy = deltaY;
-
-    if (start.pullCandidate && deltaY >= threshold && Math.abs(deltaY) > Math.abs(deltaX)) {
-      start.axis = 'y';
-      setMainOffset(0, false);
-      return;
-    }
-
-    if (Math.abs(deltaX) >= threshold && horizontalDominant) {
-      start.axis = 'x';
-    } else if (Math.abs(deltaY) >= threshold && !horizontalDominant) {
-      start.axis = 'y';
-    } else {
-      start.axis = 'none';
-    }
-
-    if (start.axis !== 'x') {
-      setMainOffset(0, false);
-      return;
-    }
-
-    // إيماءة الرجوع في الشاشات الفرعية: تُتتبع بلا سحب بصري وتُقرر عند الإفلات
-    if (start.backEdge) {
-      setMainOffset(0, false);
-      return;
-    }
-
-    // مقاومة عند الحدود: السحب من اليسار إلى اليمين يقدّم، ومن اليمين إلى اليسار يرجع
-    const index = getRouteIndex(path);
-    const atForwardLimit = index >= swipeRoutes.length - 1 && deltaX > 0;
-    const atBackwardLimit = index <= 0 && deltaX < 0;
-
-    setMainOffset(atForwardLimit || atBackwardLimit ? deltaX * 0.25 : deltaX, false);
+    if (!start || !touch) return;
+    start.dx = touch.clientX - start.x;
+    start.dy = touch.clientY - start.y;
   };
 
   const handleSwipeEnd = () => {
-    const start = swipeStartRef.current;
-    swipeStartRef.current = null;
-
-    if (document.body.classList.contains('aani-immersive') || hasOpenModal()) {
-      setMainOffset(0, true);
-      return;
-    }
-
-    // إيماءة السحب للرجوع في الشاشات الفرعية: تستهدف سجل الصفحات حصراً
-    // (يغلق أية شاشة كاملة مفتوحة عبر الرصة، أو يعود للمسار السابق) دون تغيير تبويب
-    if (start?.backEdge) {
-      if (start.dx <= -70 && Math.abs(start.dx) > Math.abs(start.dy)) goBackOrPush('/profile');
-      return;
-    }
-
-    const threshold = 50;
-    const horizontalSwipe = Boolean(start && start.axis === 'x');
-    const shouldNavigate = Boolean(
-      start && Math.abs(start.dx) >= threshold && Math.abs(start.dx) > Math.abs(start.dy),
-    );
-    let navigated = false;
-
-    if (shouldNavigate && start) {
-      const index = getRouteIndex(path);
-
-      if (index >= 0) {
-        // السحب من اليسار إلى اليمين (deltaX > 0) يقدّم، ومن اليمين إلى اليسار يرجع
-        const goingForward = start.dx > 0;
-        const nextIndex = goingForward ? index + 1 : index - 1;
-
-        if (nextIndex >= 0 && nextIndex < swipeRoutes.length) {
-          navigated = true;
-          const nextDirection = goingForward ? 'forward' : 'backward';
-          setSwipeDirection(null);
-          setLocation(swipeRoutes[nextIndex]);
-
-          // أعد تشغيل حركة الدخول حتى عند تكرار الاتجاه بسرعة بين عدة تبويبات
-          if (swipeTimerRef.current !== null) window.clearTimeout(swipeTimerRef.current);
-          if (swipeAnimationFrameRef.current !== null) window.cancelAnimationFrame(swipeAnimationFrameRef.current);
-          swipeAnimationFrameRef.current = window.requestAnimationFrame(() => {
-            swipeAnimationFrameRef.current = null;
-            setSwipeDirection(nextDirection);
-            swipeTimerRef.current = window.setTimeout(() => {
-              setSwipeDirection(null);
-              swipeTimerRef.current = null;
-            }, 420);
-          });
-
-          // بداية الصفحة الجديدة من الأعلى لتبدو الحركة انتقالًا حقيقيًا
-          window.scrollTo({ top: 0, behavior: 'auto' });
-        }
-      }
-    }
-
-    if (navigated) {
-      // إزالة التحريك اللحظي فورًا حتى لا يتعارض مع حركة دخول الصفحة الجديدة
-      const node = mainRef.current;
-      if (node) {
-        node.style.transition = 'none';
-        node.style.transform = '';
-      }
-    } else if (horizontalSwipe) {
-      // ارتداد ناعم إلى الموضع الأصلي عند عدم بلوغ العتبة
-      setMainOffset(0, true);
-    }
+    const start = edgeBackRef.current;
+    edgeBackRef.current = null;
+    if (!start) return;
+    if (start.dx <= -70 && Math.abs(start.dx) > Math.abs(start.dy)) goBackOrPush('/profile');
   };
 
   const [postText, setPostText] = useState('');
@@ -965,21 +781,14 @@ export default function Shell({
         document.body.style.position = 'static';
         document.body.style.overscrollBehavior = '';
         document.body.classList.remove('overflow-hidden', 'fixed', 'inset-0');
-        swipeStartRef.current = null;
-        setMainOffset(0, true);
-        if (mainRef.current) {
-          mainRef.current.style.transition = 'none';
-          mainRef.current.style.transform = '';
-        }
+        edgeBackRef.current = null;
       });
     };
   }, [isProfileSubView]);
 
-  // صفّر حالة السحب عند كل تغيير مسار حتى لا تُركَ تحريكة معلقة
+  // صفّر إيماءة الحافة عند كل تغيير مسار حتى لا تُركَ إيماءة معلقة
   useEffect(() => {
-    swipeStartRef.current = null;
-    setMainOffset(0, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    edgeBackRef.current = null;
   }, [path]);
   const [fileType, setFileType] = useState<'image' | 'video' | null>(null);
   const [destination, setDestination] = useState<PostDestination>('feed');
@@ -2856,22 +2665,11 @@ export default function Shell({
       <div className="content-shell" style={{ paddingBottom: isMessageThread || isAdminConsole ? 0 : 'calc(6rem + env(safe-area-inset-bottom))' }}>
         <main
           ref={mainRef}
-          className={`main-content ${
-            swipeDirection === 'forward'
-              ? 'page-slide-forward'
-              : swipeDirection === 'backward'
-                ? 'page-slide-backward'
-                : ''
-          }`}
-          style={{ touchAction: isProfileSubView ? 'pan-y' : undefined }}
-          onTouchStart={path === '/search' || isMessagesPath ? undefined : handleSwipeStart}
-          onTouchMove={path === '/search' || isMessagesPath ? undefined : handleSwipeMove}
-          onTouchEnd={path === '/search' || isMessagesPath ? undefined : handleSwipeEnd}
-          onTouchCancel={path === '/search' || isMessagesPath ? undefined : handleSwipeEnd}
-          onTouchStartCapture={path === '/search' && !isMessagesPath ? handleSwipeStart : undefined}
-          onTouchMoveCapture={path === '/search' && !isMessagesPath ? handleSwipeMove : undefined}
-          onTouchEndCapture={path === '/search' && !isMessagesPath ? handleSwipeEnd : undefined}
-          onTouchCancelCapture={path === '/search' && !isMessagesPath ? handleSwipeEnd : undefined}
+          className="main-content"
+          onTouchStart={isProfileSubView ? handleSwipeStart : undefined}
+          onTouchMove={isProfileSubView ? handleSwipeMove : undefined}
+          onTouchEnd={isProfileSubView ? handleSwipeEnd : undefined}
+          onTouchCancel={isProfileSubView ? handleSwipeEnd : undefined}
         >
           {children}
         </main>
