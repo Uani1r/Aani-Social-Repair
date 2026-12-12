@@ -108,8 +108,9 @@ export function createPopularitySlotLifecycle(
         } catch {
           loaded = false;
         }
-        // أُغلقت النافذة أثناء التحميل: الإغلاق تولّى التنظيف، ولا عرض بعده.
-        if (attempt !== generation || state === 'closed') return 'dismissed';
+        // أُغلقت النافذة أثناء التحميل (كل إغلاق يزيد الرقم): الإغلاق تولّى
+        // التنظيف، ولا عرض بعده.
+        if (attempt !== generation) return 'dismissed';
         if (!loaded) {
           state = 'hidden';
           return 'failed';

@@ -150,17 +150,30 @@ test('لا استئناف بعد إغلاق النافذة', async () => {
 });
 
 test('فشل الإخفاء لا يُعلن نجاح تنظيف ولا يمنع الإغلاق', async () => {
-  const { calls, lifecycle, settle } = setup({
+  let pauses = 0;
+  let disposes = 0;
+  let settleLoad: (loaded: boolean) => void = () => undefined;
+  const lifecycle = createPopularitySlotLifecycle({
+    load: () =>
+      new Promise<boolean>((resolve) => {
+        settleLoad = resolve;
+      }),
     pause: async () => {
-      calls.pause += 1;
+      pauses += 1;
       return false;
+    },
+    resume: () => true,
+    dispose: async () => {
+      disposes += 1;
     },
   });
   const outcome = lifecycle.start();
-  settle(true);
+  settleLoad(true);
   await outcome;
   lifecycle.background();
+  // فشل الإخفاء لا يعني إعلان ظهور: الإعلان لا يُعدّ مرئياً.
+  assert.equal(pauses, 1);
   assert.equal(lifecycle.shown(), false);
   await lifecycle.close();
-  assert.equal(calls.dispose, 1);
+  assert.equal(disposes, 1);
 });
