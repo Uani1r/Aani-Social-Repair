@@ -14,6 +14,7 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   AD_REWARD_ITEM,
+  adUnitMatchesSession,
   AD_REWARD_PLATFORM_HEADER,
   AD_REWARD_TEST_AD_UNIT_ANDROID,
   AD_REWARD_TEST_AD_UNIT_IOS,
@@ -601,6 +602,133 @@ Deno.test("SSV لجلسة ويب: منح واحد بـ5 عملات لوحدة ا
   assertEquals(calls[0].adUnitId, WEB_UNIT);
   assertEquals(calls[0].rewardAmount, 5);
   assertEquals(calls[0].rewardItem, AD_REWARD_ITEM);
+});
+
+// ---------------------------------------------------------------------------
+// 3-ب) وحدة الإشعار: المعرّف الكامل أو جزؤه الرقمي المطابق لوحدة الجلسة
+// ---------------------------------------------------------------------------
+//
+// AdMob يرسل أحياناً `ad_unit=8116788307` بينما الجلسة تحفظ المعرّف الكامل
+// `ca-app-pub-9250862386959827/8116788307`، فترفضه المقارنة الحرفية برمز
+// `ad_unit_unapproved` ولا يصل الطلب إلى المنح. يُقبل الرقمي إذا طابق الجزء
+// الأخير من وحدة الجلسة الموقّعة، وأي وحدة أخرى تُرفض، وتبقى مطابقة
+// `token.adUnitId === expectedAdUnit` كاملة وصارمة.
+
+const PRODUCTION_ANDROID_UNIT = "ca-app-pub-9250862386959827/8116788307";
+const PRODUCTION_ANDROID_NUMERIC = "8116788307";
+
+Deno.test("adUnitMatchesSession: المعرّف الكامل أو الجزء الرقمي المطابق فقط", () => {
+  const full = PRODUCTION_ANDROID_UNIT;
+  // المعرّف الكامل كما هو.
+  assertEquals(adUnitMatchesSession({ adUnit: full, sessionAdUnitId: full }), true);
+  // الجزء الرقمي الذي يطابق آخر جزء من وحدة الجلسة (بلا فراغات).
+  assertEquals(
+    adUnitMatchesSession({ adUnit: PRODUCTION_ANDROID_NUMERIC, sessionAdUnitId: full }),
+    true,
+  );
+  assertEquals(
+    adUnitMatchesSession({ adUnit: ` ${PRODUCTION_ANDROID_NUMERIC} `, sessionAdUnitId: full }),
+    true,
+  );
+  // وحدة مختلفة: معرّف كامل آخر أو رقمي آخر.
+  assertEquals(
+    adUnitMatchesSession({
+      adUnit: "ca-app-pub-9250862386959827/8116788308",
+      sessionAdUnitId: full,
+    }),
+    false,
+  );
+  assertEquals(
+    adUnitMatchesSession({ adUnit: "8116788308", sessionAdUnitId: full }),
+    false,
+  );
+  // وحدة بلا شرطة مائلة (وحدة ويب): لا جزء رقمي يُقبل منها.
+  assertEquals(
+    adUnitMatchesSession({ adUnit: PRODUCTION_ANDROID_NUMERIC, sessionAdUnitId: WEB_UNIT }),
+    false,
+  );
+  // مفتاح فارغ من أي جهة: لا مطابقة.
+  assertEquals(adUnitMatchesSession({ adUnit: "", sessionAdUnitId: full }), false);
+  assertEquals(adUnitMatchesSession({ adUnit: PRODUCTION_ANDROID_NUMERIC, sessionAdUnitId: "" }), false);
+});
+
+/** إشعار لوحدة جلسة كاملة موقّعة، ووحدة إشعار منفصلة كما يرسلها AdMob. */
+async function buildSplitUnitUrl(input: {
+  sessionUnit: string;
+  callbackUnit: string;
+}): Promise<string> {
+  const now = Date.now();
+  const customData = await signAdRewardCustomData({
+    sessionId: SESSION_ID,
+    userId: USER_ID,
+    platform: "android",
+    adUnitId: input.sessionUnit,
+    expiresAtMs: now + 5 * 60 * 1000,
+    secret: SECRET,
+  });
+  const content = [
+    "ad_network=5450213213286189855",
+    `ad_unit=${input.callbackUnit}`,
+    `custom_data=${customData}`,
+    "reward_amount=5",
+    `reward_item=${AD_REWARD_ITEM}`,
+    `timestamp=${now}`,
+    "transaction_id=18fa792de1bca816048293fc71035638",
+    `user_id=${USER_ID}`,
+  ].join("&");
+  return buildUrl({ content });
+}
+
+Deno.test("الجزء الرقمي للوحدة في الإشعار: يصل إلى المنح بالمعرّف الكامل", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions({ AD_REWARD_AD_UNIT_ID_ANDROID: PRODUCTION_ANDROID_UNIT }),
+    repository,
+  });
+  const response = await handler(new Request(await buildSplitUnitUrl({
+    sessionUnit: PRODUCTION_ANDROID_UNIT,
+    callbackUnit: PRODUCTION_ANDROID_NUMERIC,
+  })));
+  assertEquals(response.status, 200);
+  const body = await response.json();
+  assertEquals(body.ok, true);
+  assertEquals(body.granted, true);
+  // المنح بالمعرّف الكامل من الخادم، لا بالجزء الرقمي الذي وصل.
+  assertEquals(calls.length, 1);
+  assertEquals(calls[0].adUnitId, PRODUCTION_ANDROID_UNIT);
+  assertEquals(calls[0].rewardAmount, 5);
+  assertEquals(calls[0].rewardItem, AD_REWARD_ITEM);
+});
+
+Deno.test("المعرّف الكامل للوحدة في الإشعار: يصل إلى المنح كما كان", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions({ AD_REWARD_AD_UNIT_ID_ANDROID: PRODUCTION_ANDROID_UNIT }),
+    repository,
+  });
+  const response = await handler(new Request(await buildSplitUnitUrl({
+    sessionUnit: PRODUCTION_ANDROID_UNIT,
+    callbackUnit: PRODUCTION_ANDROID_UNIT,
+  })));
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).granted, true);
+  assertEquals(calls.length, 1);
+  assertEquals(calls[0].adUnitId, PRODUCTION_ANDROID_UNIT);
+});
+
+Deno.test("الجزء الرقمي لوحدة أخرى: رفض بلا منح", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions({ AD_REWARD_AD_UNIT_ID_ANDROID: PRODUCTION_ANDROID_UNIT }),
+    repository,
+  });
+  const response = await handler(new Request(await buildSplitUnitUrl({
+    sessionUnit: PRODUCTION_ANDROID_UNIT,
+    callbackUnit: "8116788308",
+  })));
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).code, "ad_unit_unapproved");
+  assertEquals(calls.length, 0);
 });
 
 Deno.test("SSV لجلسة ويب بوحدة تطبيق: رفض بلا منح", async () => {
