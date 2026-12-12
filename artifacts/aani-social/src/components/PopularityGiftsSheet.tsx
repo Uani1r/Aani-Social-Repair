@@ -436,7 +436,7 @@ export default function PopularityGiftsSheet({
           <h2 className="flex-1 text-center text-lg font-bold text-white">وسم الشعبية</h2>
         </header>
 
-        <div className="flex-1 overflow-y-auto px-4 space-y-4 pb-[env(safe-area-inset-bottom)] pt-1">
+        <div className="flex-1 overflow-y-auto px-4 space-y-3 pb-3 pt-1">
           {/* ===== بطاقة وسم الشعبية ===== */}
           <div className="rounded-xl border border-[#333] bg-[#101012] p-3">
             <div className="flex flex-row justify-between gap-2">
@@ -463,52 +463,34 @@ export default function PopularityGiftsSheet({
             </div>
           </div>
 
-          {/* ===== الرصيد وزر الشحن: عنصر واحد متناسق =====
-              الرصيد الحقيقي من `user_wallets.balance` (مجاني + قديم + مدفوع)
-              في الجزء نفسه الذي فيه زر الشحن، بحدود وزاوية وخلفية واحدة، فلا
-              يبدو زركين منفصلين. وعند تعذّر القراءة يُعرض «—» لا صفر وهمي،
-              والتفصيل يوضّح المصادر الثلاثة في العنوان. */}
-          <div className="flex gap-2">
+          {/* ===== الرصيد والشحن: خانة صغيرة مختصرة (رصيد ← + شحن) ===== */}
+          <div className="flex items-center gap-2">
             <div
-              className="flex shrink-0 items-stretch overflow-hidden rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] text-white shadow-sm"
+              dir="rtl"
+              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] px-2.5 py-1.5 text-white"
               aria-label="العملات والشحن"
             >
-              {/* الرصيد: بداية العنصر في اتجاه RTL */}
-              <div
-                className="flex flex-col items-center justify-center gap-1 px-3 py-2"
+              <span
+                className="flex items-center gap-1 text-sm font-bold leading-none tabular-nums"
                 aria-label="رصيد العملات"
                 title={walletBalanceBreakdown(wallet) || 'جارٍ قراءة الرصيد من الخادم'}
               >
-                <span className="flex items-center gap-1 text-sm font-bold leading-none tabular-nums">
-                  <span aria-hidden="true">🪙</span>
-                  <span data-wallet-balance>{walletBalanceLabel(wallet)}</span>
-                </span>
-                <span className="text-[10px] leading-none text-white/50">رصيدك</span>
-              </div>
-              {/* زر الشحن: الجزء الثاني من العنصر نفسه */}
+                <span aria-hidden="true">🪙</span>
+                <span data-wallet-balance>{walletBalanceLabel(wallet)}</span>
+              </span>
               <button
                 type="button"
                 disabled
                 onClick={onRecharge}
-                title="خدمة الشحن غير متاحة حتى اكتمال تكامل مزود دفع حقيقي"
-                className="flex flex-col items-center justify-center gap-1 border-r border-white/10 bg-white/[0.04] px-3 py-2 font-semibold text-white/60 opacity-60 cursor-not-allowed"
+                title="خدمة الشحن غير متاحة"
+                className="flex items-center gap-1 rounded bg-white/10 px-2 py-0.5 text-xs font-semibold text-white/70 disabled:opacity-70"
               >
-                <div className="flex items-center gap-1.5">
-                  <span className="w-5 h-5 rounded bg-white/20 flex items-center justify-center">
-                    <Plus size={10} className="text-white/60" />
-                  </span>
-                  <span className="text-sm leading-none">شحن</span>
-                </div>
-                <span className="text-[10px] leading-none text-white/50">
-                  خدمة الشحن غير متاحة
-                </span>
+                <Plus size={12} className="opacity-80" />
+                <span className="leading-none">شحن</span>
               </button>
             </div>
 
-            {/* زر الربح المجاني على اليسار: نفس مكوّن الإعدادات، مربوط بإعلان
-                AdMob المكافأة (5 عملات) وبتحقق Google SSV من جهة الخادم.
-                وبعد تأكيد المطالبة يُقرأ الرصيد الحقيقي من جديد في المخزن
-                المشترك، فيتحدّث هذا الرصيد وكل موضع آخر يستخدم الزر. */}
+            {/* زر الربح المجاني: نفس مكوّن الإعدادات (إعلان مكافأة + SSV). */}
             <div className={cn('min-w-0 flex-1', sending ? 'pointer-events-none opacity-50' : undefined)}>
               <EarnFreeAdButton currentUserId={currentUserId} />
             </div>
@@ -589,7 +571,10 @@ export default function PopularityGiftsSheet({
             </div>
           )}
 
-          {/* ===== زر إرسال الهدية ===== */}
+        </div>
+
+        {/* ===== زر إرسال الهدية: ثابت داخل النافذة، ظاهر فور الفتح بلا تمرير ===== */}
+        <div className="shrink-0 border-t border-white/10 bg-[#121214] px-4 pt-2 pb-[max(10px,env(safe-area-inset-bottom))]">
           <button
             type="button"
             disabled={!selectedGift || sending || selectedGift.price > balance}
