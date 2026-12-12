@@ -80,6 +80,18 @@
 	</array>
 	<key>NSUserTrackingUsageDescription</key>
 	<string>يُستخدم هذا المعرّف لعرض إعلانات مكافأة مناسبة لك.</string>
+	<!-- الكاميرا والميكروفون ومكتبة الصور والموقع: بلا وصف استخدام ترفض iOS
+	     الطلب من الـWebView ويُغلق التطبيق عند أول طلب (camera/microphone/
+	     photo library/geolocation). النصوص عربية ومختصرة وتشرح سبب الاستخدام
+	     وحده. الموقع أثناء الاستخدام فقط: لا توجد ميزة تعمل في الخلفية. -->
+	<key>NSCameraUsageDescription</key>
+	<string>تُستخدم الكاميرا لالتقاط صورة أو مقطع لرفعه في منشور أو قصة أو رسالة.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>يُستخدم الميكروفون لتسجيل الصوت مع مقاطع الفيديو والرسائل الصوتية.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>تُستخدم مكتبة الصور لاختيار صورة أو مقطع لرفعه في منشور أو قصة أو رسالة.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>يُستخدم موقعك أثناء استخدام التطبيق لعرض «قريب منك» والأشخاص القريبين.</string>
 <key>CFBundleURLTypes</key>
 	<array>
 		<dict>
