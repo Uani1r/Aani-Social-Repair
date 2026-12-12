@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
-import { resolveMediaUrl, resolveMediaUrlSync } from '@/lib/mediaAccess';
+import { forgetMediaFailure, resolveMediaUrl, resolveMediaUrlSync } from '@/lib/mediaAccess';
 
 /** نص الفشل الظاهر — لا وصف داخلي ولا بيانات مستخدم. */
 const MEDIA_FAILED_LABEL = 'تعذّر تحميل الصورة';
@@ -104,7 +104,12 @@ export default function PostImagePreview({ src, alt, className }: {
         aria-label={`${MEDIA_FAILED_LABEL}. ${MEDIA_RETRY_HINT}`}
         title={`${MEDIA_FAILED_LABEL}. ${MEDIA_RETRY_HINT}`}
         className={`flex min-h-16 w-full items-center justify-center bg-zinc-900 ${className || ''}`}
-        onClick={() => setNonce(value => value + 1)}
+        // مسح تهدئة الفشل (30 ثانية) قبل الطلب: بدونه تُرَدّ إعادة المحاولة
+        // من الذاكرة بلا محاولة فعلية، فيبقى الزر بلا أثر ظاهر.
+        onClick={() => {
+          forgetMediaFailure(src);
+          setNonce(value => value + 1);
+        }}
       >
         <span className="text-xs text-zinc-400">{MEDIA_FAILED_LABEL}</span>
       </button>

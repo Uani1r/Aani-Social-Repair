@@ -99,3 +99,23 @@ test('PostImagePreview: الفشل مساحة مرئية وإعادة محاول
     'حالة الفشل تعرض نص الفشل',
   );
 });
+
+test('PostImagePreview: إعادة المحاولة تمسح حالة الفشل ثم تطلب التوقيع', () => {
+  const source = read('PostImagePreview.tsx');
+
+  // المسح من mediaAccess نفسه: لا نسخة ثانية من منطق التهدئة داخل المكوّن.
+  assert.match(
+    source,
+    /import\s*\{[^}]*forgetMediaFailure[^}]*\}\s*from\s*'@\/lib\/mediaAccess'/,
+    'إعادة المحاولة تستعمل forgetMediaFailure من mediaAccess',
+  );
+
+  const failedAt = source.indexOf('data-aani-media-state="failed"');
+  const forgetAt = source.indexOf('forgetMediaFailure(src)');
+  const retryAt = source.indexOf('setNonce(value => value + 1)');
+  assert.ok(failedAt > -1, 'حالة الفشل معلنة');
+  assert.ok(forgetAt > failedAt, 'المسح داخل زر إعادة المحاولة وحده');
+  assert.ok(retryAt > -1, 'إعادة المحاولة تطلب التوقيع من جديد');
+  // المسح قبل الطلب: بدونه تردّ تهدئة 30 ثانية إعادة المحاولة بلا محاولة فعلية.
+  assert.ok(forgetAt < retryAt, 'المسح قبل الطلب لا بعده');
+});
