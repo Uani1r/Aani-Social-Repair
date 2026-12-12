@@ -9,7 +9,8 @@
  *   - الإيقاف المحلي بحسب جذر صفحة مخفية (`pauseMediaInPage` و`data-keepalive-page`).
  *
  * ويُثبت ما يجب أن يبقى في مسار الوسائط نفسه:
- *   - الصورة لا تُخفى إن فشل توقيعها: يُعرض الرابط المطلق الذي أرسله المستدعي،
+ *   - الصورة لا تُخفى إن فشل توقيعها: تبقى مساحة محايدة مرئية مع ضغطة إعادة
+ *     محاولة، ولا رجوع إلى رابط مخزّن ميت بدل الصورة،
  *   - فيديو المنشور يوقف نفسه عند خروجه من العرض بدل تعليق وسائط التغذية كلها.
  *
  * اختبار مصدر ثابت، بلا متصفح. التغطية الحقيقية في المتصفح:
@@ -130,18 +131,19 @@ test('PostVideoPreview does not suspend media when a post leaves the viewport', 
   );
 });
 
-test('PostImagePreview shows the absolute media URL and never builds a public one', () => {
+test('PostImagePreview shows the signed media URL and never builds a public one', () => {
   const source = read('components/PostImagePreview.tsx');
 
-  assert.match(
-    source,
-    /useMediaUrl\s*\(src\)\s*\?\?\s*absoluteSrc/,
-    'the image must fall back to the absolute URL when signing returns null',
-  );
+  // التوقيع وحده مصدر العرض: لا رابط مخزّن ميت بدل الصورة عند فشل التوقيع.
+  assert.match(source, /resolveMediaUrl\(src\)/, 'the signed URL is the only source');
+  assert.match(source, /resolveMediaUrlSync\(src\)/, 'a ready signed URL shows without a wait');
+  assert.doesNotMatch(source, /absoluteSrc/, 'no dead stored URL may be kept as a fallback');
   assert.doesNotMatch(
     source,
     /getPublicUrl/,
     'the feed image must never build a public storage URL',
   );
-  assert.match(source, /\^https\?:\\\/\\\//, 'only an absolute http(s) URL may be used');
+  // الفشل مرئي: مساحة محايدة وضغطة إعادة محاولة تطلب توقيعاً جديداً.
+  assert.match(source, /data-aani-media-state="failed"/, 'a failed image must stay visible');
+  assert.match(source, /\[nonce, setNonce\] = useState/, 'a retry asks for a new signed URL');
 });
