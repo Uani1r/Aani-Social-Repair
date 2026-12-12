@@ -21,8 +21,8 @@
  *     استئناف مبكر ولا مكرر — بنجاح الإخفاء أو بفشله أو بنافذة ثانية.
  * 12. مهلة التحميل: إن لم يصل `nativeAdLoaded` ولا `nativeAdFailedToLoad`
  *     تُحسم الشريحة بفشل مرة واحدة، ويُحرَّر مقعد الطابور فتستمر المهمة التالية.
- * 13. فصل المكوّن أو تدمير المدير أثناء تحميل معلّق يحسم الوعد فوراً، فلا
- *     يبقى مقعد محجوزاً على حدث لن يصل.
+ * 13. فصل المكوّن أو تدمير المدير أثناء تحميل معلّق: لا يُحرَّر المقعد قبل
+ *     نهاية التحميل (فلا تجاوز للسقف)، والمهلة الآمنة تحسم الوعد وتُحرِّره.
  */
 
 import assert from 'node:assert/strict';
@@ -1255,29 +1255,40 @@ test('مهلة التحميل: يُحرَّر مقعد الطابور فتستم
   await destroyNativeFeedManagers();
 });
 
-test('فصل المكوّن أثناء التحميل: الوعد يُحسم والمقعد يُحرَّر', async () => {
+test('فصل المكوّن أثناء التحميل: لا تجاوز للسقف، والمهلة تحسم وتُحرِّر', async () => {
   await withManager('aani-test-detach-pending', async ({ manager }) => {
     const outcomes: NativeFeedLoadOutcome[] = [];
+    let settle!: (outcome: NativeFeedLoadOutcome) => void;
+    const settled = new Promise<NativeFeedLoadOutcome>((resolve) => {
+      settle = resolve;
+    });
     assert.equal(await manager.attach('slot-detach', element, {
-      onLoadSettled: (outcome) => outcomes.push(outcome),
+      onLoadSettled: (outcome) => {
+        outcomes.push(outcome);
+        settle(outcome);
+      },
     }), true);
     assert.equal(await manager.reload('slot-detach'), true);
-    // إزالة المكوّن قبل أي حدث نهاية: يُحسم الوعد بفشل فوراً، فلا ينتظر
-    // الطابور حدثاً لن يصل.
     await manager.detach('slot-detach');
-    assert.deepEqual(outcomes, ['failed'], 'الفصل لم يحسم التحميل المعلّق');
+    // الفصل لا يُحرِّر المقعد قبل نهاية التحميل، فلا يبدأ تحميل ثالث فوق
+    // سقف التزامن لمجرد إزالة العنصر.
+    await tick();
+    assert.deepEqual(outcomes, [], 'حُسم التحميل عند الفصل فتجاوز السقف');
     assert.equal(manager.attached(), 0);
-  }, { loadTimeoutMs: 60_000 });
+    // المهلة الآمنة تحسم الشريحة بفشل وتُحرِّر المقعد.
+    assert.equal(await settled, 'failed', 'المهلة لم تحسم تحميل الشريحة المفصولة');
+    assert.deepEqual(outcomes, ['failed']);
+  }, { loadTimeoutMs: 20 });
 });
 
-test('تدمير المدير أثناء تحميل معلّق ينتهي بلا تعلّق', async () => {
+test('تدمير المدير أثناء تحميل معلّق ينتهي بالمهلة بلا تعلّق', async () => {
   const feedId = 'aani-test-destroy-pending';
   const fake = createFakeApi();
   const acquired = await acquireNativeFeedManager({
     api: fake.api,
     unitId: 'ca-app-pub-1/2',
     feedId,
-    loadTimeoutMs: 60_000,
+    loadTimeoutMs: 20,
   });
   assert.equal(acquired.ok, true);
   if (!acquired.ok) return;
@@ -1287,9 +1298,9 @@ test('تدمير المدير أثناء تحميل معلّق ينتهي بلا
     onLoadSettled: (outcome) => outcomes.push(outcome),
   }), true);
   assert.equal(await acquired.manager.reload('slot-destroy'), true);
-  // التدمير يُحسم التحميل بفشل وينتهي بلا انتظار حدث لن يصل.
+  // التدمير ينتظر نهاية التحميل، والمهلة تضمن نهايتها بفشل فلا يتعلّق.
   await acquired.manager.destroy();
-  assert.deepEqual(outcomes, ['failed'], 'التدمير لم يحسم التحميل المعلّق');
+  assert.deepEqual(outcomes, ['failed'], 'التدمير لم ينته بفشل محسوم');
   acquired.release();
   await destroyNativeFeedManagers();
 });

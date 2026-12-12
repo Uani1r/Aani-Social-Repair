@@ -19,6 +19,11 @@
  *   فشل تحميل يُخفي البطاقة ويحرّر حجزها.
  * - `invalidateLayout` يُمرَّر إلى الإضافة بعد تغيّر تخطيط يقوده التطبيق
  *   (تبديل الشريحة الظاهرة) فيُعاد القياس بلا إعادة إنشاء ولا طلب ثانٍ.
+ * - مهلة تحميل آمنة (`NATIVE_FEED_LOAD_TIMEOUT_MS`): إن لم يصل نهاية تحميل
+ *   (`nativeAdLoaded`/`nativeAdFailedToLoad`) تُحسم الشريحة بفشل مرة واحدة،
+ *   فينتهي وعدها ويُحرَّر مقعد الطابور، فلا يعلق إعلان تالٍ على تحميل ميت.
+ * - الحجز يقع في مسار الواجهة داخل مهمة الطابور (`NativeAdFrame`/`ReelAdSlide`)،
+ *   فتغطي صلاحيته (دقيقتان) التحميل نفسه لا انتظار المقعد.
  */
 
 import { AD_RESERVATION_TTL_MS } from './types';
@@ -622,9 +627,8 @@ export function createNativeFeedManager(input: {
       const slot = slots.get(key);
       if (!slot) return;
       slots.delete(key);
-      // فصل عنصر ما زال تحميله جارياً: تُحسم الشريحة بفشل الآن، فمهمة الطابور
-      // المنتظرة تنتهي ويُحرَّر مقعدها، ولا تبقى معلّقة على حدث لن يصل.
-      settleLoad(key, 'failed');
+      // التحميل الجاري لا يُحرَّر هنا: مقعده يبقى حتى حدث النهاية أو المهلة،
+      // فلا يبدأ تحميل ثالث فوق سقف التزامن لمجرد إزالة العنصر.
       if (handle.detach) await quietly(() => handle.detach?.(slot.element));
     },
     async reload(slotKey) {
@@ -689,10 +693,8 @@ export function createNativeFeedManager(input: {
     async destroy() {
       if (destroyed) return;
       destroyed = true;
-      // تحميل لم ينته بعد: يُحسم بفشل الآن (ومهلته تُلغى)، فلا يتعلّق التدمير
-      // على حدث لن يصل، ويُحرَّر مقعد الطابور المنتظر.
-      for (const key of [...pendingLoads.keys()]) settleLoad(key, 'failed');
-      // لا نزيل مستمع الحدث ولا نهدم الجلسة قبل نهاية تحميل بدأه الطابور.
+      // لا نزيل مستمع الحدث ولا نهدم الجلسة قبل نهاية تحميل بدأه الطابور:
+      // مهلة التحميل تضمن نهايته، فلا يتعلّق التدمير على حدث لن يصل.
       await Promise.all([...pendingLoads.values()].map((pending) => pending.promise));
       slots.clear();
       paused = false;
