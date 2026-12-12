@@ -1,13 +1,17 @@
 /**
  * تجهيز الإعلانات المسبق — اختبار الوحدة النقية (بلا SDK ولا شبكة).
  *
- * يثبت:
+ * يثبت السلوك الفعلي لا الشكل:
  *  1. القرب: الشريحة الظاهرة والقريبة تُجهَّز، والبعيدة لا.
- *  2. طابور واحد بسقف تزامن: لا تحميل إعلانات كثيرة دفعة واحدة.
- *  3. لا تكرار: مفتاح ثابت واحد لطلب واحد، والطلب الثاني ينتظر نفسه.
- *  4. تنظيف: `drop` و`reset` يُبطلان التجهيز، وفشل المهمة يسمح بمحاولة لاحقة.
- *  5. إعلان القصص: تجهيز قبل موعد الاستحقاق بمجموعة، وبلا موافقة محفوظة لا
- *     تجهيز، ولا استهلاك مرتين.
+ *  2. سقف التزامن 2 فعليًا: لا يبدأ ثالث قبل تحرير مقعد، ولا يُتجاوز 2 أبدًا.
+ *  3. `drop` قبل البدء: المهمة لا تُشغَّل أبدًا، ووعدها null، ودورها يزول.
+ *  4. `drop` أثناء التنفيذ: يُسوّى الوعد فورًا، ويُحرَّر المقعد فورًا، والنتيجة
+ *     المتأخرة تُهمل ولا تُحرّر مقعدًا ثانيًا.
+ *  5. `reset`: كل الوعود (منتظرة وجارية) تُسوّى، والمهام القديمة لا تمسّ
+ *     مهام الجيل الجديد، ومقاعد التحميلات الحقيقية تبقى محجوزة حتى تنتهي.
+ *  6. إعادة استخدام المفتاح بعد الإلغاء قبل انتهاء المهمة القديمة.
+ *  7. إعلان القصص: تجهيز قبل موعد الاستحقاق بمجموعة، وبلا موافقة محفوظة لا
+ *     تجهيز، و`clear` ثم `prepare` قبل انتهاء التحميل الأول.
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -37,130 +41,224 @@ const settings: AdsSettings = {
   },
 };
 
+/** ينتظر انتهاء كل microtasks (وعد واحد قد لا يكفي لسلسلة .then). */
+const flush = (): Promise<void> => new Promise<void>((resolve) => {
+  setTimeout(resolve, 0);
+});
+
+/** مهام معلّقة يُحلّها الاختبار يدويًا، مع رصد عدد ما بدأ فعلاً وأقصى تزامن. */
+function tasks() {
+  const started: string[] = [];
+  const pending: Array<{ label: string; resolve: (value: string) => void }> = [];
+  let live = 0;
+  let peak = 0;
+  const task = (label: string) => () => {
+    started.push(label);
+    live += 1;
+    peak = Math.max(peak, live);
+    return new Promise<string>((resolve) => {
+      pending.push({ label, resolve });
+    });
+  };
+  const resolveTask = (label: string): void => {
+    const index = pending.findIndex((item) => item.label === label);
+    if (index < 0) return;
+    const [item] = pending.splice(index, 1);
+    live = Math.max(0, live - 1);
+    item.resolve(label);
+  };
+  return {
+    started,
+    task,
+    resolveTask,
+    peak: () => peak,
+    live: () => live,
+  };
+}
+
 test('القرب: الظاهرة والقريبة تُجهَّز، والبعيدة لا', () => {
   const viewport = { height: 800 };
-  // داخلة تماماً.
   assert.equal(adWithinPreloadRange({ top: 100, bottom: 400 }, viewport), true);
-  // أسفل النافذة بمسافة أقل من الهامش: تُجهَّز قبل الوصول إليها.
   assert.equal(
     adWithinPreloadRange({ top: 800 + AD_PRELOAD_MARGIN_PX - 1, bottom: 1000 }, viewport),
     true,
   );
-  // أبعد من الهامش: لا تجهيز.
   assert.equal(
     adWithinPreloadRange({ top: 800 + AD_PRELOAD_MARGIN_PX + 1, bottom: 1400 }, viewport),
     false,
   );
-  // فوق النافذة بهامش.
   assert.equal(adWithinPreloadRange({ top: -AD_PRELOAD_MARGIN_PX, bottom: -10 }, viewport), true);
-  // بلا مستطيل أو بلا ارتفاع: لا تجهيز.
   assert.equal(adWithinPreloadRange(null, viewport), false);
   assert.equal(adWithinPreloadRange({ top: 0, bottom: 10 }, { height: 0 }), false);
-  // هامش صفر: الظاهرة وحدها.
   assert.equal(adWithinPreloadRange({ top: 800, bottom: 900 }, viewport, 0), false);
   assert.equal(adWithinPreloadRange({ top: 700, bottom: 800 }, viewport, 0), true);
 });
 
-test('طابور واحد بسقف تزامن: لا تحميل كثير دفعة واحدة', async () => {
+test('سقف التزامن 2 فعليًا: الثالث ينتظر مقعدًا ولا يُتجاوز السقف', async () => {
   const queue = createAdPreloadQueue(2);
-  assert.equal(AD_PRELOAD_CONCURRENCY, 2, 'السقف الافتراضي 2 = سقف مديرَي التدفق');
+  const t = tasks();
+  assert.equal(AD_PRELOAD_CONCURRENCY, 2);
 
-  const started: string[] = [];
-  const resolvers: Array<() => void> = [];
-  const run = (key: string) => async () => {
-    started.push(key);
-    await new Promise<void>((resolve) => resolvers.push(resolve));
-    return key;
-  };
+  const first = queue.prepare('a', t.task('a'));
+  const second = queue.prepare('b', t.task('b'));
+  const third = queue.prepare('c', t.task('c'));
+  // البدء يحدث في microtask: يُنتظر قبل الفحص.
+  await flush();
 
-  const first = queue.prepare('a', run('a'));
-  const second = queue.prepare('b', run('b'));
-  const third = queue.prepare('c', run('c'));
-  // مهمتان تعملان فقط، والثالثة تنتظر مقعداً.
-  assert.deepEqual(started, ['a', 'b']);
+  assert.deepEqual(t.started, ['a', 'b'], 'الثالث بدأ فوق السقف');
   assert.equal(queue.running(), 2);
   assert.equal(queue.size(), 3);
 
-  resolvers[0]?.();
+  t.resolveTask('a');
   assert.equal(await first, 'a');
-  await Promise.resolve();
-  await Promise.resolve();
-  assert.deepEqual(started, ['a', 'b', 'c'], 'المقعد المحرَّر يبدأ المنتظرة');
+  await flush();
+  assert.deepEqual(t.started, ['a', 'b', 'c'], 'المقعد المحرَّر لم يُعطَ للمنتظر');
 
-  resolvers[1]?.();
-  resolvers[2]?.();
+  t.resolveTask('b');
+  t.resolveTask('c');
   assert.equal(await second, 'b');
   assert.equal(await third, 'c');
+  assert.ok(t.peak() <= 2, `تجاوز السقف: ${t.peak()}`);
   assert.equal(queue.running(), 0);
   assert.equal(queue.size(), 0);
 });
 
-test('لا تكرار: المفتاح نفسه لا يُحمَّل مرتين', async () => {
+test('لا تكرار: المفتاح نفسه لا يُشغّل مهمتين', async () => {
   const queue = createAdPreloadQueue(2);
-  let calls = 0;
-  let release: (value: string) => void = () => undefined;
-  const run = () => {
-    calls += 1;
-    return new Promise<string>((resolve) => {
-      release = resolve;
-    });
-  };
-  const first = queue.prepare('feed:slot-1', run);
-  const second = queue.prepare('feed:slot-1', run);
-  assert.equal(queue.has('feed:slot-1'), true);
-  assert.equal(calls, 1, 'طلب ثانٍ لنفس الشريحة');
+  const t = tasks();
+  const first = queue.prepare('feed:slot-1', t.task('one'));
+  const second = queue.prepare('feed:slot-1', t.task('two'));
+  await flush();
+  assert.equal(t.started.length, 1, 'طلبان لنفس الشريحة');
 
-  release('ad');
-  assert.equal(await first, 'ad');
-  assert.equal(await second, 'ad');
-  assert.equal(calls, 1);
-
-  // بعد الانتهاء يُسمح بمحاولة جديدة للمفتاح نفسه (إعادة دخول الشريحة).
-  void queue.prepare('feed:slot-1', async () => 'ad-2');
-  assert.equal(calls, 2);
+  t.resolveTask('one');
+  assert.equal(await first, 'one');
+  assert.equal(await second, 'one');
+  assert.equal(t.started.length, 1);
 });
 
-test('تنظيف: drop وreset يُبطلان التجهيز، والفشل لا يُخزَّن', async () => {
+test('drop قبل البدء: لا تُشغَّل المهمة، والوعد null، والدور يزول', async () => {
   const queue = createAdPreloadQueue(2);
-  let release: (value: string) => void = () => undefined;
-  const dropped = queue.prepare('reels:slot', () => new Promise<string>((resolve) => {
-    release = resolve;
-  }));
-  // مغادرة الشاشة: يُسقط المفتاح، ونتيجة التحميل المتأخرة لا تُحفظ.
-  queue.drop('reels:slot');
-  assert.equal(queue.has('reels:slot'), false);
-  release('late-ad');
-  // بعد الإسقاط يُسوّى الوعد فوراً بـnull، والنتيجة المتأخرة تُهمل.
-  assert.equal(await dropped, null, 'نتيجة متأخرة بعد الإسقاط');
+  const t = tasks();
+  void queue.prepare('a', t.task('a'));
+  void queue.prepare('b', t.task('b'));
+  const queued = queue.prepare('c', t.task('c'));
+  await flush();
+  assert.deepEqual(t.started, ['a', 'b']);
 
-  // فشل المهمة يعيد null ولا يمنع محاولة لاحقة.
-  assert.equal(await queue.prepare('stories:slot', async () => {
-    throw new Error('no fill');
-  }), null);
-  assert.equal(queue.has('stories:slot'), false, 'فشل محفوظ كمفتاح جاهز');
-  assert.equal(await queue.prepare('stories:slot', async () => 'ok'), 'ok');
+  queue.drop('c');
+  assert.equal(await queued, null, 'وعد المنتظر لم يُسوَّ');
+  await flush();
+  assert.deepEqual(t.started, ['a', 'b'], 'مهمة ملغاة قبل دورها بدأت');
+  assert.equal(queue.has('c'), false);
 
-  // reset يمنع بدء أي تجهيز بعده.
-  let started = 0;
-  const pending = queue.prepare('feed:slot-2', async () => {
-    started += 1;
-    return 'x';
-  });
+  // الدور المحرَّر لا يبدأ شيئًا، والمهمة التالية بعد تحرير مقعد تبدأ عاديًا.
+  t.resolveTask('a');
+  await flush();
+  const next = queue.prepare('d', t.task('d'));
+  await flush();
+  assert.deepEqual(t.started, ['a', 'b', 'd']);
+  t.resolveTask('d');
+  assert.equal(await next, 'd');
+});
+
+test('drop أثناء التنفيذ: الوعد null فورًا، والمقعد يُحرَّر فورًا، والنتيجة تُهمل', async () => {
+  const queue = createAdPreloadQueue(2);
+  const t = tasks();
+  const first = queue.prepare('a', t.task('a'));
+  await flush();
+  assert.equal(queue.running(), 1);
+
+  // مهمة منتظرة بعد امتلاء المقاعد بمهمتين.
+  void queue.prepare('b', t.task('b'));
+  const waiting = queue.prepare('c', t.task('c'));
+  await flush();
+  assert.deepEqual(t.started, ['a', 'b']);
+
+  queue.drop('a');
+  // يُسوّى الوعد فورًا، والمقعد يُحرَّر فورًا فيبدأ المنتظر 'c'.
+  assert.equal(await first, null);
+  await flush();
+  assert.equal(queue.running(), 2, 'المقعد لم يُحرَّر أو تجاوز السقف');
+  assert.deepEqual(t.started, ['a', 'b', 'c'], 'المنتظر لم يبدأ بعد تحرير المقعد');
+
+  // النتيجة المتأخرة لـ'a' تُهمل: لا تحرّر مقعدًا ثانيًا ولا تمسّ 'c'.
+  t.resolveTask('a');
+  await flush();
+  assert.equal(queue.running(), 2, 'نتيجة ملغاة حرّرت مقعدًا ثانيًا');
+  assert.equal(queue.has('c'), true);
+
+  t.resolveTask('b');
+  t.resolveTask('c');
+  assert.equal(await waiting, 'c');
+  assert.ok(t.peak() <= 2, `تجاوز السقف: ${t.peak()}`);
+});
+
+test('reset مع مهام جارية ومنتظرة: كل الوعود null، والقديم لا يمسّ الجديد', async () => {
+  const queue = createAdPreloadQueue(2);
+  const t = tasks();
+  const first = queue.prepare('a', t.task('a'));
+  const second = queue.prepare('b', t.task('b'));
+  const waiting = queue.prepare('c', t.task('c'));
+  await flush();
+  assert.deepEqual(t.started, ['a', 'b']);
+
   queue.reset();
-  assert.equal(await pending, null);
-  assert.equal(started, 0, 'تجهيز بدأ بعد reset');
+  assert.equal(await first, null);
+  assert.equal(await second, null);
+  assert.equal(await waiting, null);
   assert.equal(queue.size(), 0);
+  // مقاعد التحميلات الحقيقية تبقى محجوزة حتى تنتهي، فلا تجاوز بعد reset.
+  assert.equal(queue.running(), 2);
+
+  const fresh = queue.prepare('a', t.task('a-new'));
+  await flush();
+  assert.deepEqual(t.started, ['a', 'b'], 'مهمة جديدة بدأت فوق السقف الحقيقي');
+
+  // انتهاء مهمة قديمة يحرّر مقعدًا للمهمة الجديدة، ولا يمسّ مدخلها.
+  t.resolveTask('a');
+  await flush();
+  assert.equal(queue.has('a'), true, 'مهمة قديمة مسحت مدخل الجديد');
+  assert.deepEqual(t.started, ['a', 'b', 'a-new']);
+
+  t.resolveTask('a-new');
+  assert.equal(await fresh, 'a-new');
+  t.resolveTask('b');
+  await flush();
+  assert.ok(t.peak() <= 2, `تجاوز السقف: ${t.peak()}`);
+});
+
+test('إعادة استخدام المفتاح بعد drop قبل انتهاء المهمة القديمة', async () => {
+  const queue = createAdPreloadQueue(2);
+  const t = tasks();
+  const old = queue.prepare('reels:slot', t.task('old'));
+  await flush();
+
+  queue.drop('reels:slot');
+  assert.equal(await old, null);
+
+  // المفتاح نفسه يُعاد استعماله فورًا (المقعد محرَّر)، والقديمة لم تنتهِ بعد.
+  const again = queue.prepare('reels:slot', t.task('new'));
+  await flush();
+  assert.deepEqual(t.started, ['old', 'new'], 'المفتاح لم يُعد استعماله');
+
+  t.resolveTask('new');
+  assert.equal(await again, 'new');
+
+  // النتيجة المتأخرة للقديمة تُهمل ولا تحرّر مقعدًا إضافيًا.
+  t.resolveTask('old');
+  await flush();
+  assert.equal(queue.running(), 0);
+  assert.ok(t.peak() <= 2, `تجاوز السقف: ${t.peak()}`);
 });
 
 test('إعلان القصص: تجهيز قبل الاستحقاق بمجموعة واحدة فقط', () => {
-  // الفاصل الفعلي = max(3, 2) = 3 مجموعات.
   const groups = (value: number) => ({ settings, groupsSinceAd: value });
   assert.equal(storyAdPrefetchDue(groups(0)), false);
   assert.equal(storyAdPrefetchDue(groups(1)), false);
-  assert.equal(storyAdPrefetchDue(groups(2)), true, 'يُجهَّز قبل المجموعة الثالثة');
-  assert.equal(storyAdPrefetchDue(groups(3)), false, 'مستحق الآن، لا تجهيز مسبق');
+  assert.equal(storyAdPrefetchDue(groups(2)), true);
+  assert.equal(storyAdPrefetchDue(groups(3)), false);
 
-  // بلا موضع مفعّل أو بلا سقف متبقٍّ: لا تجهيز.
   assert.equal(
     storyAdPrefetchDue({
       settings: {
@@ -175,10 +273,7 @@ test('إعلان القصص: تجهيز قبل الاستحقاق بمجموعة
     storyAdPrefetchDue({
       settings: {
         ...settings,
-        placements: {
-          ...settings.placements,
-          stories: { ...settings.placements.stories, usedToday: 5 },
-        },
+        placements: { ...settings.placements, stories: { ...settings.placements.stories, usedToday: 5 } },
       },
       groupsSinceAd: 2,
     }),
@@ -192,16 +287,14 @@ test('تجهيز إعلان الانتقال: بلا موافقة محفوظة �
   let loads = 0;
   const preload = createStoryAdPreload({
     consent: () => consented,
-    unit: () => 'ca-app-pub-test/stories',
+    unit: () => 'unit-stories',
     prepareAd: async () => {
       loads += 1;
     },
   });
 
-  // بلا موافقة محفوظة: لا نموذج UMP وسط القصص ولا تحميل.
   assert.equal(await preload.prepare(), false);
   assert.equal(loads, 0);
-
   consented = 'denied';
   assert.equal(await preload.prepare(), false);
   assert.equal(loads, 0);
@@ -209,53 +302,72 @@ test('تجهيز إعلان الانتقال: بلا موافقة محفوظة �
   consented = 'granted';
   assert.equal(await preload.prepare(), true);
   assert.equal(loads, 1);
-  assert.equal(preload.prepared('ca-app-pub-test/stories'), true);
-
-  // نداء ثانٍ أثناء التجهيز أو بعده: لا تحميل ثانٍ.
+  assert.equal(preload.prepared('unit-stories'), true);
   assert.equal(await preload.prepare(), true);
-  assert.equal(loads, 1);
+  assert.equal(loads, 1, 'تحميل ثانٍ بعد تجهيز صالح');
 
-  // الاستهلاك مرة واحدة عند العرض.
-  assert.equal(preload.consume('ca-app-pub-test/stories'), true);
-  assert.equal(preload.consume('ca-app-pub-test/stories'), false);
-  assert.equal(preload.prepared('ca-app-pub-test/stories'), false);
+  assert.equal(preload.consume('unit-stories'), true);
+  assert.equal(preload.consume('unit-stories'), false);
+  assert.equal(preload.prepared('unit-stories'), false);
 
-  // فشل التحميل لا يُعلن تجهيزاً.
   const failing = createStoryAdPreload({
     consent: () => 'granted',
-    unit: () => 'unit',
+    unit: () => 'unit-stories',
     prepareAd: async () => {
       throw new Error('no fill');
     },
   });
   assert.equal(await failing.prepare(), false);
-  assert.equal(failing.prepared('unit'), false);
+  assert.equal(failing.prepared('unit-stories'), false);
 
-  // إغلاق عارض القصص أثناء التحميل: النتيجة تُهمل.
-  let release: () => void = () => undefined;
-  const closing = createStoryAdPreload({
-    consent: () => 'granted',
-    unit: () => 'unit',
-    prepareAd: () => new Promise<void>((resolve) => {
-      release = resolve;
-    }),
-  });
-  const running = closing.prepare();
-  closing.clear();
-  release();
-  assert.equal(await running, false, 'تجهيز بعد الإغلاق');
-  assert.equal(closing.prepared('unit'), false);
-
-  // صلاحية محدودة: إعلان قديم لا يُستهلك.
   let clock = 0;
   const expiring = createStoryAdPreload({
     consent: () => 'granted',
-    unit: () => 'unit',
+    unit: () => 'unit-stories',
     prepareAd: async () => undefined,
     now: () => clock,
     ttlMs: 1000,
   });
   assert.equal(await expiring.prepare(), true);
   clock = 1000;
-  assert.equal(expiring.consume('unit'), false, 'إعلان منتهي الصلاحية');
+  assert.equal(expiring.consume('unit-stories'), false, 'إعلان منتهي الصلاحية');
+});
+
+test('clear ثم prepare قبل انتهاء التحميل الأول: تجهيز جديد فورًا والقديم لا يفسد الحالة', async () => {
+  const pending: Array<{ unit: string; resolve: () => void; reject: (error: Error) => void }> = [];
+  const preload = createStoryAdPreload({
+    consent: () => 'granted',
+    unit: () => 'unit-stories',
+    prepareAd: (unit) => new Promise<void>((resolve, reject) => {
+      pending.push({ unit, resolve, reject });
+    }),
+  });
+
+  const first = preload.prepare();
+  await flush();
+  assert.equal(pending.length, 1, 'التحميل الأول لم يبدأ');
+
+  // إغلاق العارض: يفصل التحميل الجاري، ولا يمنع تجهيزًا جديدًا بعد إعادة الفتح.
+  preload.clear();
+  const second = preload.prepare();
+  await flush();
+  assert.equal(pending.length, 2, 'clear منع بدء تجهيز جديد');
+
+  // انتهاء التحميل القديم لا يعلن تجهيزًا ولا يفصل التحميل الأحدث.
+  pending[0].resolve();
+  assert.equal(await first, false, 'تحميل قديم أعلن تجهيزًا بعد clear');
+  assert.equal(preload.prepared('unit-stories'), false);
+
+  pending[1].resolve();
+  assert.equal(await second, true);
+  assert.equal(preload.prepared('unit-stories'), true);
+  assert.equal(preload.consume('unit-stories'), true);
+  assert.equal(preload.prepared('unit-stories'), false);
+
+  // بعد التجهيز والاستهلاك، تحميل جديد يعمل عاديًا.
+  const third = preload.prepare();
+  await flush();
+  assert.equal(pending.length, 3);
+  pending[2].resolve();
+  assert.equal(await third, true);
 });

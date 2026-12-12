@@ -5,10 +5,13 @@
  *   الإضافة)، فلا تُحمَّل إعلانات كثيرة دفعة واحدة.
  * - مفتاح منطقي ثابت لكل موضع: طلب ثانٍ للمفتاح نفسه ينتظر الطلب الجاري ولا
  *   يبدأ تحميلاً ثانياً.
- * - `drop`/`reset` يسوّيان **كل** وعد منتظر (null) فما يبقى مستدعٍ معلّقاً،
- *   ونتيجة مهمة أُلغيت تُهمل ولا تصل إلى شاشة غادرها المستخدم.
- * - انتهاء مهمة قديمة لا يمسح حالة مهمة أحدث بالمفتاح نفسه، والمقعد الذي
- *   تحرّره يُعطى للمنتظر التالي بالترتيب.
+ * - `drop` يُسوّي وعد المفتاح بـnull. مهمة لم تبدأ: لا تُشغَّل أبداً ويُلغى
+ *   دورها. ومهمة بدأت: يُحرَّر مقعدها فوراً، ونتيجتها المتأخرة تُهمل.
+ * - `reset` يسوّي كل الوعود (منتظرة وجارية) ويمنع المهام القديمة من لمس
+ *   الطابور الجديد؛ ومقاعد المهام الجارية تبقى محجوزة حتى تنتهي فعلاً، فلا
+ *   يتجاوز عدد التحميلات الحقيقية السقف بعد `reset`.
+ * - `createStoryAdPreload.clear()` يفصل `inFlight` القديم عن الحالة الجديدة،
+ *   فيبدأ تجهيز جديد فور إعادة فتح القصص، ولا يفسد التحميل القديم حالته.
  */
 import { activePlacementSettings, remainingToday, storyAdDue } from './rules';
 import type { AdsSettings } from './types';
@@ -44,9 +47,9 @@ export interface AdPreloadQueue {
   has(key: string): boolean;
   size(): number;
   running(): number;
-  /** يُسقط مفتاحاً: كل وعد منتظر يُسوّى null، ونتيجة مهمته تُهمل. */
+  /** يُسقط مفتاحاً: وعده يُسوّى null، ومقعد مهمته الجارية يُحرَّر فوراً. */
   drop(key: string): void;
-  /** يُفرّغ الطابور: كل شيء يُسوّى null. */
+  /** يُفرّغ الطابور: كل وعد يُسوّى null، والمهام القديمة لا تمسّ الجديد. */
   reset(): void;
 }
 
@@ -56,6 +59,8 @@ interface PreloadEntry {
   settle: (value: unknown) => void;
   started: boolean;
   settled: boolean;
+  /** هل أُعيد مقعد التزامن؟ يمنع تحريره مرتين. */
+  released: boolean;
 }
 
 export function createAdPreloadQueue(
@@ -70,6 +75,14 @@ export function createAdPreloadQueue(
     if (entry.settled) return;
     entry.settled = true;
     entry.settle(value);
+  };
+
+  /** يُعيد المقعد مرة واحدة: لا نقصان مزدوج ولا تجاوز للسقف. */
+  const releaseSeat = (entry: PreloadEntry): void => {
+    if (entry.released) return;
+    entry.released = true;
+    running = Math.max(0, running - 1);
+    releaseNext();
   };
 
   function start(key: string, entry: PreloadEntry): void {
@@ -95,12 +108,10 @@ export function createAdPreloadQueue(
   };
 
   function finish(key: string, entry: PreloadEntry, value: unknown): void {
-    // النتيجة تُسلَّم مرة واحدة فقط: بعد drop/reset تُهمل.
     settleOnce(entry, value);
-    // مهمة قديمة لا تمسّ حالة مهمة أحدث تحمل المفتاح نفسه.
+    // مهمة قديمة (أُسقطت أو أُفرّغ الطابور) لا تمسّ مدخلاً أحدث بالمفتاح نفسه.
     if (entries.get(key) === entry) entries.delete(key);
-    running = Math.max(0, running - 1);
-    releaseNext();
+    releaseSeat(entry);
   }
 
   return {
@@ -108,7 +119,7 @@ export function createAdPreloadQueue(
       const trimmed = typeof key === 'string' ? key.trim() : '';
       if (!trimmed) return Promise.resolve(null);
       const existing = entries.get(trimmed);
-      if (existing) return existing.promise as Promise<T | null>;
+      if (existing && !existing.settled) return existing.promise as Promise<T | null>;
 
       let resolveEntry: (value: unknown) => void = () => undefined;
       const promise = new Promise<unknown>((resolve) => {
@@ -120,6 +131,7 @@ export function createAdPreloadQueue(
         settle: (value) => resolveEntry(value),
         started: false,
         settled: false,
+        released: false,
       };
       entries.set(trimmed, entry);
       if (running < cap) start(trimmed, entry);
@@ -144,11 +156,14 @@ export function createAdPreloadQueue(
       const index = waiting.indexOf(trimmed);
       if (index >= 0) waiting.splice(index, 1);
       settleOnce(entry, null);
+      // مهمة بدأت فعلاً: يُحرَّر مقعدها الآن فلا تحتجزه، ونتيجتها المتأخرة تُهمل.
+      if (entry.started) releaseSeat(entry);
     },
     reset(): void {
       const all = [...entries.values()];
       entries.clear();
       waiting.length = 0;
+      // كل وعد يُسوّى الآن، وأي مهمة قديمة لا تجد مدخلها فتُهمل نتيجتها.
       for (const entry of all) settleOnce(entry, null);
     },
   };
@@ -178,7 +193,7 @@ export interface StoryAdPreload {
   prepared(unit: string): boolean;
   /** يستهلك التجهيز مرة واحدة عند العرض فقط. */
   consume(unit: string): boolean;
-  /** يُلغي التجهيز ويُبطل أي تحميل جارٍ (إغلاق عارض القصص). */
+  /** يُلغي التجهيز ويفصل أي تحميل جارٍ (إغلاق عارض القصص). */
   clear(): void;
 }
 
@@ -188,8 +203,9 @@ export interface StoryAdPreload {
  * - الموافقة **المحفوظة** شرط: بلا `granted` لا تحميل، فلا نموذج UMP وسط
  *   القصص ولا مقاطعة.
  * - واحدة في المرة: نداء أثناء تحميل ينتظره ولا يبدأ ثانياً.
+ * - `clear` يفصل التحميل الجاري (رمز الجيل): إعادة فتح القصص تبدأ تجهيزاً
+ *   جديداً فوراً، ولا يستطيع التحميل القديم تغيير الحالة الجديدة.
  * - صلاحية `ttlMs`: إعلان قديم لا يُستهلك، فيُعرض من المسار العادي.
- * - `clear` أثناء التحميل يُبطل نتيجته، فلا تجهيز بعد إغلاق القصص.
  */
 export function createStoryAdPreload(input: {
   consent: () => AdPreloadConsent;
@@ -204,10 +220,36 @@ export function createStoryAdPreload(input: {
   let preparedAt = 0;
   let generation = 0;
   let inFlight: Promise<boolean> | null = null;
+  let inFlightToken: object | null = null;
 
   const fresh = (unit: string): boolean => (
     unit !== '' && preparedUnit === unit && now() - preparedAt < ttl
   );
+
+  const runPrepare = (unit: string, startedAt: number, token: object): Promise<boolean> => {
+    const attempt = (async (): Promise<boolean> => {
+      try {
+        await input.prepareAd(unit);
+      } catch {
+        return false;
+      }
+      // أُغلق العارض (clear) أثناء التحميل: النتيجة تُهمل ولا تُكتب.
+      if (startedAt !== generation) return false;
+      preparedUnit = unit;
+      preparedAt = now();
+      return true;
+    })();
+    const tracked = attempt.finally(() => {
+      // finally لتحميل قديم لا يفصل تحميلاً أحدث.
+      if (inFlightToken === token) {
+        inFlight = null;
+        inFlightToken = null;
+      }
+    });
+    inFlight = tracked;
+    inFlightToken = token;
+    return tracked;
+  };
 
   return {
     prepare(): Promise<boolean> {
@@ -216,21 +258,7 @@ export function createStoryAdPreload(input: {
       if (!unit) return Promise.resolve(false);
       if (fresh(unit)) return Promise.resolve(true);
       if (inFlight) return inFlight;
-      const startedAt = generation;
-      inFlight = (async (): Promise<boolean> => {
-        try {
-          await input.prepareAd(unit);
-        } catch {
-          return false;
-        }
-        if (startedAt !== generation) return false;
-        preparedUnit = unit;
-        preparedAt = now();
-        return true;
-      })().finally(() => {
-        inFlight = null;
-      });
-      return inFlight;
+      return runPrepare(unit, generation, {});
     },
     prepared(unit: string): boolean {
       return fresh(typeof unit === 'string' ? unit.trim() : '');
@@ -246,6 +274,9 @@ export function createStoryAdPreload(input: {
       generation += 1;
       preparedUnit = '';
       preparedAt = 0;
+      // فصل التحميل الجاري: تجهيز جديد يبدأ فوراً، ونتيجة القديم تُهمل أعلاه.
+      inFlight = null;
+      inFlightToken = null;
     },
   };
 }
