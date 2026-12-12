@@ -120,7 +120,7 @@ export default function ImagePreviewModal({
   const [cropError, setCropError] = useState('');
   const [isFinishing, setIsFinishing] = useState(false);
   const activeImage = images[activeIndex];
-  const activeMode = cropModes[activeIndex] || DEFAULT_IMAGE_ASPECT_LABEL;
+  const activeMode = cropModes[activeIndex] || null;
 
   // النوافذ السفلية: 'crop' | 'mention' | 'location' — تفتح فوق الشاشة الموحدة وتغلق للعودة إليها
   const [toolPanel, setToolPanel] = useState(null);
@@ -132,9 +132,12 @@ export default function ImagePreviewModal({
   const [tagError, setTagError] = useState('');
 
   const aspectFor = index => {
-    const label = cropModes[index] || DEFAULT_IMAGE_ASPECT_LABEL;
+    // بلا قالب مختار: لا نسبة مفروضة، فتبقى المعاينة بنسبة الصورة الأصلية
+    // (كما تُنشر تماماً) ولا يُعرض 4:5 على أنه القالب الافتراضي.
+    const label = cropModes[index];
+    if (!label) return undefined;
     const option = IMAGE_ASPECT_OPTIONS.find(item => item.label === label);
-    return option ? option.value : 4 / 5;
+    return option ? option.value : undefined;
   };
 
   const updateCropView = (index, view) => {
