@@ -86,6 +86,7 @@ export type {
   NativeFeedApi,
   NativeFeedHandle,
   NativeFeedImpressionEvent,
+  NativeFeedLoadOutcome,
   NativeFeedManager,
   NativeFeedPaidEvent,
   NativeFeedReason,
@@ -120,8 +121,10 @@ export type {
   WebRewardedShowResult,
 } from './webRewarded';
 export {
+  clearStoryInterstitialPreload,
   isNativeAdBound,
   nativePlatform,
+  prepareStoryInterstitialPreload,
   readNativeUnit,
   reelsNativeAdSupported,
 } from './providerNative';

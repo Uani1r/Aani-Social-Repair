@@ -239,6 +239,18 @@ test('drop أثناء التنفيذ: الوعد null فورًا، ولا يُح
   assert.ok(t.peak() <= AD_PRELOAD_CONCURRENCY, `تجاوز السقف: ${t.peak()}`);
 });
 
+test('reset قبل أول microtask يمنع المهمة القديمة من بدء تحميل', async () => {
+  const queue = createAdPreloadQueue(2);
+  const t = tasks();
+  const pending = queue.prepare('stale', t.task('stale'));
+  queue.reset();
+  assert.equal(await pending, null);
+  await flush();
+  assert.deepEqual(t.started, [], 'مهمة قديمة بدأت بعد reset');
+  assert.equal(queue.running(), 0);
+  assert.equal(queue.size(), 0);
+});
+
 test('reset مع مهام جارية ومنتظرة: كل الوعود null، وlive وpeak لا يتجاوزان 2', async () => {
   const queue = createAdPreloadQueue(2);
   const t = tasks();
@@ -363,6 +375,8 @@ test('تجهيز إعلان الانتقال: بلا موافقة محفوظة �
   assert.equal(await preload.prepare(), true);
   assert.equal(loads, 1);
   assert.equal(preload.prepared('unit-stories'), true);
+  assert.equal(preload.prepared('another-unit'), false);
+  assert.equal(preload.consume('another-unit'), false, 'استهلاك تجهيز وحدة مختلفة');
   assert.equal(await preload.prepare(), true);
   assert.equal(loads, 1, 'تحميل ثانٍ بعد تجهيز صالح');
 

@@ -188,10 +188,16 @@ export function createAdPreloadQueue(
       entries.clear();
       waiting.length = 0;
       // كل وعد يُسوّى الآن، وأي مهمة قديمة لا تجد مدخلها فتُهمل نتيجتها.
-      for (const entry of all) settleOnce(entry, null);
+      for (const entry of all) {
+        entry.dropped = true;
+        settleOnce(entry, null);
+      }
     },
   };
 }
+
+/** طابور واحد مشترك لكل مواضع Feed وReels وStories الأصلية. */
+export const adPreloadQueue = createAdPreloadQueue();
 
 /**
  * هل يُجهَّز إعلان الانتقال مسبقاً الآن؟ قبل موعد الاستحقاق بمجموعة واحدة،

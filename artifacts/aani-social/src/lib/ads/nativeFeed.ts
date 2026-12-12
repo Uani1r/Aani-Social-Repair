@@ -172,6 +172,8 @@ export interface NativeFeedHandle {
 export interface NativeFeedSessionHandle {
   attach?(slotKey: string, element: unknown): Promise<void> | void;
   detach?(element: unknown): Promise<void> | void;
+  /** `NativeAdFeed.reload`: explicitly starts the SDK load for a nearby slot. */
+  reload?(slotKey: string): Promise<void> | void;
   addListener?(
     event: string,
     listener: (event: unknown) => void,
@@ -210,11 +212,15 @@ export interface NativeFeedApi {
 export type NativeFeedReason = 'unsupported' | 'no_provider' | 'error';
 
 /** معالجات شريحة واحدة: تُنسب إليها الأحداث بعد التحقق من هويتها. */
+export type NativeFeedLoadOutcome = 'loaded' | 'failed';
+
 export interface NativeFeedSlotHandlers {
   onImpression?: (event: NativeFeedImpressionEvent) => void;
   onPaid?: (event: NativeFeedPaidEvent) => void;
   /** فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر حجزها. */
   onFailed?: () => void;
+  /** نهاية طلب SDK الفعلي، حتى لو فُصل العنصر قبل الحدث. */
+  onLoadSettled?: (outcome: NativeFeedLoadOutcome) => void;
 }
 
 export interface NativeFeedManager {
@@ -235,6 +241,8 @@ export interface NativeFeedManager {
     handlers?: NativeFeedSlotHandlers,
   ): Promise<boolean>;
   detach(slotKey: string): Promise<void>;
+  /** يبدأ طلب SDK لهذا الموضع صراحةً، ويعيد false عند تعذّر بدء التحميل. */
+  reload(slotKey: string): Promise<boolean>;
   /**
    * يوقف الإعلان وينتظر اكتمال الإخفاء. يعيد false إذا فشل `handle.pause()`،
    * فلا يُعدّ الإيقاف ناجحاً ويُمنع الإرفاق والاستئناف حتى تنجح محاولة تالية.
@@ -323,7 +331,22 @@ export function createNativeFeedManager(input: {
     element: unknown;
     handlers: NativeFeedSlotHandlers;
   }>();
+  const pendingLoads = new Map<string, {
+    promise: Promise<NativeFeedLoadOutcome>;
+    settle: (outcome: NativeFeedLoadOutcome) => void;
+    onLoadSettled: (outcome: NativeFeedLoadOutcome) => void;
+  }>();
   const listeners: NativeFeedHandle[] = [];
+  const settleLoad = (slotKey: string, outcome: NativeFeedLoadOutcome): void => {
+    const pending = pendingLoads.get(slotKey);
+    if (!pending) return;
+    pendingLoads.delete(slotKey);
+    try {
+      pending.onLoadSettled(outcome);
+    } finally {
+      pending.settle(outcome);
+    }
+  };
   let readyState: 'idle' | 'ready' | 'failed' = 'idle';
   let readyPromise: Promise<boolean> | null = null;
   let destroyed = false;
@@ -343,23 +366,31 @@ export function createNativeFeedManager(input: {
 
   const dispatch = (
     event: unknown,
-    kind: 'impression' | 'paid' | 'failed',
+    kind: 'impression' | 'paid' | 'failed' | 'loaded',
   ): void => {
     const identity = readEventIdentity(event);
     if (!identity) return;
     // تدفق آخر أو شريحة غير مرفقة: لا تُعالج ولا تُوكَّل لبطاقة أخرى.
     if (identity.feedId !== feedId) return;
     const slot = slots.get(identity.slotKey);
+    if (kind === 'loaded') {
+      settleLoad(identity.slotKey, 'loaded');
+      return;
+    }
+    if (kind === 'failed') {
+      try {
+        slot?.handlers.onFailed?.();
+      } finally {
+        settleLoad(identity.slotKey, 'failed');
+      }
+      return;
+    }
     if (!slot) return;
     if (kind === 'impression') {
       slot.handlers.onImpression?.({
         feedId: identity.feedId,
         slotKey: identity.slotKey,
       });
-      return;
-    }
-    if (kind === 'failed') {
-      slot.handlers.onFailed?.();
       return;
     }
     slot.handlers.onPaid?.(readPaidEvent(event));
@@ -378,7 +409,7 @@ export function createNativeFeedManager(input: {
       const addListener = handle.addListener.bind(handle);
       const register = async (
         event: string,
-        kind: 'impression' | 'paid' | 'failed',
+        kind: 'impression' | 'paid' | 'failed' | 'loaded',
       ): Promise<boolean> => {
         try {
           listeners.push(await addListener(event, (payload) => {
@@ -392,8 +423,9 @@ export function createNativeFeedManager(input: {
       // المستمعان الأساسيان: بلا أحدهما لا احتساب ولا إخفاء عند الفشل.
       const impressionOk = await register('nativeAdImpression', 'impression');
       const failedOk = await register('nativeAdFailedToLoad', 'failed');
-      if (!impressionOk || !failedOk) {
-        // تنظيف جزئي: لا مستمع يبقى ولا مقبض يعيش بلا احتساب.
+      const loadedOk = await register('nativeAdLoaded', 'loaded');
+      if (!impressionOk || !failedOk || !loadedOk) {
+        // تنظيف جزئي: لا مستمع يبقى ولا مقبض يعيش بلا احتساب أو ضبط تزامن.
         for (const listener of listeners) await quietly(() => listener.remove());
         listeners.length = 0;
         readyState = 'failed';
@@ -521,6 +553,10 @@ export function createNativeFeedManager(input: {
       if (destroyed || !feedId || !key) return false;
       const ready = await ensureReady();
       if (!ready || destroyed) return false;
+      // لا يُعاد استخدام مفتاح شريحة حتى ينتهي تحميله السابق فعلياً.
+      const previousLoad = pendingLoads.get(key);
+      if (previousLoad) await previousLoad.promise;
+      if (destroyed) return false;
       // نافذة مفتوحة أو إخفاء جارٍ/فاشل: يُنتظر اكتمال الإيقاف قبل الإرفاق،
       // فلا يظهر إعلان فوق نافذة، ولا يُرفق إعلان بعد فشل الإخفاء.
       if (overlayOpen || paused || pauseFailed) {
@@ -528,11 +564,19 @@ export function createNativeFeedManager(input: {
         if (!pausedOk || destroyed) return false;
       }
       slots.set(key, { element, handlers });
+      if (handlers.onLoadSettled) {
+        let settle!: (outcome: NativeFeedLoadOutcome) => void;
+        const promise = new Promise<NativeFeedLoadOutcome>((resolve) => {
+          settle = resolve;
+        });
+        pendingLoads.set(key, { promise, settle, onLoadSettled: handlers.onLoadSettled });
+      }
       if (handle.attach) {
         try {
           await handle.attach(key, element);
         } catch {
           slots.delete(key);
+          settleLoad(key, 'failed');
           return false;
         }
       }
@@ -544,6 +588,23 @@ export function createNativeFeedManager(input: {
       if (!slot) return;
       slots.delete(key);
       if (handle.detach) await quietly(() => handle.detach?.(slot.element));
+    },
+    async reload(slotKey) {
+      const key = slotKey.trim();
+      if (destroyed || !slots.has(key)) return false;
+      // اكتمل التحميل التلقائي أثناء الإرفاق: لا نُصدر طلباً ثانياً.
+      if (!pendingLoads.has(key)) return true;
+      if (!handle.reload) {
+        settleLoad(key, 'failed');
+        return false;
+      }
+      try {
+        await handle.reload(key);
+        return true;
+      } catch {
+        settleLoad(key, 'failed');
+        return false;
+      }
     },
     pause() {
       if (destroyed) return Promise.resolve(false);
@@ -590,6 +651,8 @@ export function createNativeFeedManager(input: {
     async destroy() {
       if (destroyed) return;
       destroyed = true;
+      // لا نزيل مستمع الحدث ولا نهدم الجلسة قبل نهاية تحميل بدأه الطابور.
+      await Promise.all([...pendingLoads.values()].map((pending) => pending.promise));
       slots.clear();
       paused = false;
       pauseAttempt = null;

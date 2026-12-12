@@ -58,6 +58,9 @@ function createFakeApi(options: {
     detach(element) {
       calls.push(`detach:${element === null ? 'null' : 'element'}`);
     },
+    async reload(slotKey) {
+      calls.push(`reload:${slotKey}`);
+    },
     async addListener(event, listener) {
       calls.push(`listen:${event}`);
       if (options.failEvents?.includes(event)) throw new Error(`listen:${event}`);
@@ -476,6 +479,37 @@ test('فشل التحميل والدفع: كل حدث لشريحته وحدها'
   });
 });
 
+test('Loaded/FailedToLoad يحرران تحميل الشريحة حتى بعد detach، وreload يبدأ SDK', async () => {
+  await withManager('aani-test-load-terminal', async ({ manager, fake }) => {
+    const outcomes: string[] = [];
+    const failedSlots: string[] = [];
+    assert.equal(await manager.attach('slot-a', { id: 'a' }, {
+      onFailed: () => failedSlots.push('slot-a'),
+      onLoadSettled: (outcome) => outcomes.push(`slot-a:${outcome}`),
+    }), true);
+    assert.equal(await manager.reload('slot-a'), true);
+    assert.equal(fake.calls.includes('reload:slot-a'), true);
+    await manager.detach('slot-a');
+    fake.emit('nativeAdLoaded', { feedId: 'aani-test-load-terminal', slotKey: 'slot-a' });
+    assert.deepEqual(outcomes, ['slot-a:loaded'], 'Loaded لم يحرر المهمة المفصولة');
+
+    assert.equal(await manager.attach('slot-b', { id: 'b' }, {
+      onFailed: () => failedSlots.push('slot-b'),
+      onLoadSettled: (outcome) => outcomes.push(`slot-b:${outcome}`),
+    }), true);
+    assert.equal(await manager.reload('slot-b'), true);
+    await manager.detach('slot-b');
+    const destroying = manager.destroy();
+    await tick();
+    assert.equal(fake.destroyCalls(), 0, 'دُمّر المدير قبل انتهاء تحميل SDK');
+    fake.emit('nativeAdFailedToLoad', { feedId: 'aani-test-load-terminal', slotKey: 'slot-b' });
+    await destroying;
+    assert.equal(fake.destroyCalls(), 1);
+    assert.deepEqual(outcomes, ['slot-a:loaded', 'slot-b:failed']);
+    assert.deepEqual(failedSlots, [], 'حدث الفشل استدعى معالج عنصر مفصول');
+  });
+});
+
 test('فشل مستمع الظهور: لا مدير صالح ولا إرفاق، وتُعاد المحاولة', async () => {
   const feedId = 'aani-test-impression-listener-fails';
   const fake = createFakeApi({ failEvents: ['nativeAdImpression'] });
@@ -488,7 +522,7 @@ test('فشل مستمع الظهور: لا مدير صالح ولا إرفاق،
   assert.equal(result.ok === false ? result.reason : null, 'error');
   assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُدمَّر بعد فشل المستمع');
   // مستمع الفشل سُجّل ثم أُزيل مع الفشل الجزئي: لا تسريب.
-  assert.deepEqual(fake.listenersRemoved, ['nativeAdFailedToLoad'], 'تسريب مستمع جزئي');
+  assert.deepEqual(fake.listenersRemoved, ['nativeAdFailedToLoad', 'nativeAdLoaded'], 'تسريب مستمع جزئي');
   await destroyNativeFeedManagers();
 
   // إعادة المحاولة بمقبض يعمل: مستمع الظهور يُسجَّل وتُرفق البطاقة.
@@ -508,8 +542,26 @@ test('فشل مستمع فشل التحميل: إزالة المستمع الج�
   });
   assert.equal(result.ok, false);
   // مستمع الظهور سُجّل ثم أُزيل: لا تسريب عند الفشل الجزئي.
-  assert.deepEqual(fake.listenersRemoved, ['nativeAdImpression'], 'تسريب مستمع جزئي');
+  assert.deepEqual(fake.listenersRemoved, ['nativeAdImpression', 'nativeAdLoaded'], 'تسريب مستمع جزئي');
   assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُدمَّر بعد الفشل الجزئي');
+  await destroyNativeFeedManagers();
+});
+
+test('فشل مستمع Loaded: لا مدير بلا إشارة نهاية التحميل', async () => {
+  const feedId = 'aani-test-loaded-listener-fails';
+  const fake = createFakeApi({ failEvents: ['nativeAdLoaded'] });
+  const result = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId,
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    fake.listenersRemoved,
+    ['nativeAdImpression', 'nativeAdFailedToLoad'],
+    'مستمع جزئي لم يُزل عند فشل Loaded',
+  );
+  assert.equal(fake.destroyCalls(), 1);
   await destroyNativeFeedManagers();
 });
 
@@ -856,7 +908,7 @@ test('التدمير: إزالة المستمعين مرة واحدة، والأ
     assert.equal(fake.destroyCalls(), 1, 'تدمير مكرر');
     assert.deepEqual(
       fake.listenersRemoved,
-      ['nativeAdImpression', 'nativeAdFailedToLoad', 'nativeAdPaid'],
+      ['nativeAdImpression', 'nativeAdFailedToLoad', 'nativeAdLoaded', 'nativeAdPaid'],
       'مستمع لم يُزل أو أُزيل مرتين',
     );
 

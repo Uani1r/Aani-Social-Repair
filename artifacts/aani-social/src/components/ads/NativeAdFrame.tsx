@@ -8,9 +8,11 @@ import {
   acquireNativeFeedManager,
   createNativeFeedImpressionTracker,
   type NativeFeedApi,
+  type NativeFeedLoadOutcome,
   type NativeFeedManager,
   type NativeFeedSessionHandle,
 } from '@/lib/ads/nativeFeed';
+import { AD_PRELOAD_MARGIN_PX, adPreloadQueue, adWithinPreloadRange } from '@/lib/ads/preload';
 import { readNativeUnit } from '@/lib/ads/providerNative';
 import type { AdPlacement, AdResult, AdsSettings } from '@/lib/ads/types';
 import { adNoAdReason } from '@/lib/ads/types';
@@ -54,6 +56,7 @@ let slotSequence = 0;
 export default function NativeAdFrame({ placement, settings, onResult }: NativeAdFrameProps) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
+  const [near, setNear] = useState(false);
   // نتيجة واحدة لكل بطاقة، وإسقاط واحد بعد عرض بلا ظهور: لا إبلاغ مكرر.
   const reportedRef = useRef(false);
   const droppedRef = useRef(false);
@@ -90,6 +93,37 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
     && Boolean(activePlacementSettings(settings, placement))
     && Boolean(unitId);
 
+  // لا يُحجز مقعد طابور لإعلان بعيد؛ القرب 600px يُستخدم مرة واحدة لكل بطاقة.
+  useEffect(() => {
+    if (!canShow) return undefined;
+    const element = elementRef.current;
+    if (!element) return undefined;
+    if (typeof IntersectionObserver !== 'undefined') {
+      const observer = new IntersectionObserver((entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        setNear(true);
+        observer.disconnect();
+      }, { rootMargin: `${AD_PRELOAD_MARGIN_PX}px 0px` });
+      observer.observe(element);
+      return () => observer.disconnect();
+    }
+
+    const checkRange = () => {
+      const rect = element.getBoundingClientRect();
+      if (!adWithinPreloadRange(rect, { height: window.innerHeight })) return;
+      setNear(true);
+      window.removeEventListener('scroll', checkRange, true);
+      window.removeEventListener('resize', checkRange);
+    };
+    checkRange();
+    window.addEventListener('scroll', checkRange, true);
+    window.addEventListener('resize', checkRange);
+    return () => {
+      window.removeEventListener('scroll', checkRange, true);
+      window.removeEventListener('resize', checkRange);
+    };
+  }, [canShow]);
+
   useEffect(() => {
     if (!canShow) {
       // لا إعلان لهذا الموضع: إبلاغ واحد يُسقط شريحة الإعلان وحدها.
@@ -97,6 +131,7 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       setState('none');
       return undefined;
     }
+    if (!near) return undefined;
     const element = elementRef.current;
     const slotKey = slotKeyRef.current;
     if (!element || !slotKey) return undefined;
@@ -109,7 +144,42 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
     });
 
     let active = true;
-    let attached: { manager: NativeFeedManager; release: () => void } | null = null;
+    let manager: NativeFeedManager | null = null;
+    let releaseManager: (() => void) | null = null;
+    let queueStarted = false;
+    let queueFinished = false;
+    let attached = false;
+    let loadOutcome: NativeFeedLoadOutcome | null = null;
+    let failedHandled = false;
+    let resolveLoad: (outcome: NativeFeedLoadOutcome) => void = () => undefined;
+    const loadPromise = new Promise<NativeFeedLoadOutcome>((resolve) => {
+      resolveLoad = resolve;
+    });
+    const settleLoad = (outcome: NativeFeedLoadOutcome) => {
+      if (loadOutcome !== null) return;
+      loadOutcome = outcome;
+      resolveLoad(outcome);
+    };
+    const releaseLease = () => {
+      const release = releaseManager;
+      releaseManager = null;
+      release?.();
+    };
+    const detachSlot = () => {
+      if (!attached || !manager) return;
+      attached = false;
+      void manager.detach(slotKey);
+    };
+    const handleLoadFailure = () => {
+      if (failedHandled) return;
+      failedHandled = true;
+      settleLoad('failed');
+      void tracker.cancel();
+      if (active) {
+        drop();
+        setState('none');
+      }
+    };
 
     void (async () => {
       // الموافقة والتهيئة قبل أي إنشاء: لا تجاوز لإعدادات الخصوصية.
@@ -180,57 +250,66 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
         setState('none');
         return;
       }
-      attached = { manager: acquired.manager, release: acquired.release };
+      manager = acquired.manager;
+      releaseManager = acquired.release;
 
-      const attachedOk = await acquired.manager.attach(slotKey, element, {
-        // الحدث الموثّق الوحيد للظهور: يؤكد الحجز مرة واحدة في الخادم.
-        onImpression: () => {
-          void tracker.impression();
-        },
-        // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز وتُسقط الشريحة.
-        onFailed: () => {
-          void tracker.cancel();
-          if (active) {
-            drop();
-            setState('none');
+      const preloadKey = `native:${placement}:${slotKey}`;
+      const queuedLoad = adPreloadQueue.prepare(preloadKey, async () => {
+        queueStarted = true;
+        try {
+          const attachedOk = await acquired.manager.attach(slotKey, element, {
+            // الحدث الموثّق الوحيد للظهور: يؤكد الحجز مرة واحدة في الخادم.
+            onImpression: () => {
+              void tracker.impression();
+            },
+            // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز وتُسقط الشريحة.
+            onFailed: handleLoadFailure,
+            onLoadSettled: settleLoad,
+            // حدث إيراد SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
+            onPaid: () => undefined,
+          });
+
+          if (!attachedOk) {
+            report({ kind: 'none', reason: 'error' });
+            void tracker.cancel();
+            if (active) setState('none');
+            settleLoad('failed');
+            return false;
           }
-        },
-        // حدث إيراد SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
-        onPaid: () => undefined,
+          attached = true;
+          if (active && loadOutcome !== 'failed') {
+            report({ kind: 'ad', provider: 'admob', adUnit: unitId });
+            setState('ad');
+          }
+          // يبدأ SDK التحميل الآن حتى لو كانت البطاقة في هامش التجهيز القريب.
+          void acquired.manager.reload(slotKey).then((started) => {
+            if (!started) handleLoadFailure();
+          });
+          return (await loadPromise) === 'loaded';
+        } catch {
+          settleLoad('failed');
+          handleLoadFailure();
+          return false;
+        } finally {
+          queueFinished = true;
+          if (!active || loadOutcome !== 'loaded') {
+            detachSlot();
+            releaseLease();
+          }
+        }
       });
-
-      if (!active) {
-        void acquired.manager.detach(slotKey);
-        acquired.release();
-        attached = null;
-        void tracker.cancel();
-        return;
-      }
-      if (!attachedOk) {
-        // تعذّر الإرفاق: لا ظهور ولا بطاقة فارغة، والحجز يُحرَّر ويُبلَّغ الأب.
-        report({ kind: 'none', reason: 'error' });
-        acquired.release();
-        attached = null;
-        void tracker.cancel();
-        setState('none');
-        return;
-      }
-      // ظهور البطاقة: إبلاغ واحد للأب (لا شريحة سوداء بلا حالة).
-      report({ kind: 'ad', provider: 'admob', adUnit: unitId });
-      setState('ad');
+      void queuedLoad;
     })();
 
     return () => {
       active = false;
-      // فصل الشريحة وتحرير المدير المشترك، ثم تحرير الحجز إن لم يقع ظهور.
-      if (attached) {
-        void attached.manager.detach(slotKey);
-        attached.release();
-        attached = null;
-      }
+      adPreloadQueue.drop(`native:${placement}:${slotKey}`);
+      // الفصل فوري، ومرجع المدير يبقى بيد التحميل الجاري حتى Loaded/FailedToLoad.
+      detachSlot();
+      if (!queueStarted || queueFinished) releaseLease();
       void tracker.cancel();
     };
-  }, [canShow, placement, unitId]);
+  }, [canShow, near, placement, unitId]);
 
   if (!canShow || state === 'none') return null;
 

@@ -9,9 +9,11 @@ import {
   acquireNativeFeedManager,
   createNativeFeedImpressionTracker,
   type NativeFeedApi,
+  type NativeFeedLoadOutcome,
   type NativeFeedManager,
   type NativeFeedSessionHandle,
 } from '@/lib/ads/nativeFeed';
+import { adPreloadQueue } from '@/lib/ads/preload';
 import { readNativeUnit } from '@/lib/ads/providerNative';
 import {
   REELS_AD_FEED_ID,
@@ -35,6 +37,8 @@ type ReelAdSlideProps = {
   /** نتيجة الموضع للأب مرة واحدة: تُسقط الشريحة وحدها إن لم يظهر إعلان. */
   onResult: (result: AdResult) => void;
 };
+
+let reelPreloadSequence = 0;
 
 /**
  * إعلان Reels أصلي داخل تسلسل الريلز — شريحة كاملة الارتفاع (9:16) بين
@@ -93,11 +97,15 @@ export default function ReelAdSlide({
     && Boolean(activePlacementSettings(settings, 'reels'))
     && Boolean(unitId);
   const adSlotKey = reelsAdSlotKey(slotKey);
+  const preloadKeyRef = useRef('');
+  if (!preloadKeyRef.current) {
+    reelPreloadSequence += 1;
+    preloadKeyRef.current = `native:${REELS_AD_FEED_ID}:${adSlotKey}:${reelPreloadSequence}`;
+  }
+  const preloadKey = preloadKeyRef.current;
 
   const managerRef = useRef<NativeFeedManager | null>(null);
   const startedRef = useRef(false);
-  // تنظيف واحد عند مغادرة الشاشة: لا مدير يبقى ولا حجز معلّق ولا فيديو موقوف.
-  const cleanupRef = useRef<(() => void) | null>(null);
 
   // ظهور الشريحة يعلّق فيديو الريل السابق، والمغادرة تستأنفه. الإعلان نفسه
   // (فيديوه/صورته) يعرضه SDK جوجل، ولا يوقف الشريحة الظاهرة.
@@ -114,13 +122,6 @@ export default function ReelAdSlide({
     if (!active) return;
     void managerRef.current?.invalidateLayout();
   }, [active]);
-
-  // تنظيف واحد عند مغادرة الشاشة أو عند تحوّل الموضع: لا مدير يبقى ولا حجز
-  // معلّق. إعادة الرسم والتمرير لا تُنظّف شيئاً (فلا طلب ثانٍ).
-  useEffect(() => () => {
-    cleanupRef.current?.();
-    cleanupRef.current = null;
-  }, []);
 
   useEffect(() => {
     if (!canShow || !adSlotKey) {
@@ -141,25 +142,49 @@ export default function ReelAdSlide({
 
     let mounted = true;
     let attached = false;
+    let queueStarted = false;
+    let queueFinished = false;
+    let loadOutcome: NativeFeedLoadOutcome | null = null;
+    let resolveLoad: (outcome: NativeFeedLoadOutcome) => void = () => undefined;
+    const loadPromise = new Promise<NativeFeedLoadOutcome>((resolve) => {
+      resolveLoad = resolve;
+    });
     const tracker = createNativeFeedImpressionTracker({
       reserve: () => reserveAdImpression('reels', 'admob'),
       confirm: confirmAdImpression,
       cancel: cancelAdImpression,
     });
 
-    const cleanup = (manager: NativeFeedManager | null, release: (() => void) | null) => {
+    const settleLoad = (outcome: NativeFeedLoadOutcome) => {
+      if (loadOutcome) return;
+      loadOutcome = outcome;
+      resolveLoad(outcome);
+    };
+    let failureHandled = false;
+    const handleLoadFailure = () => {
+      if (failureHandled) return;
+      failureHandled = true;
+      settleLoad('failed');
+      void tracker.cancel();
+      if (mounted) {
+        drop();
+        setState('none');
+      }
+    };
+    const cleanup = (
+      manager: NativeFeedManager | null,
+      release: (() => void) | null,
+      releaseLease: boolean,
+    ) => {
       if (attached && manager) void manager.detach(adSlotKey);
       attached = false;
-      release?.();
-      managerRef.current = null;
+      if (releaseLease) {
+        release?.();
+        managerRef.current = null;
+      }
       void tracker.cancel();
     };
     let releaseManager: (() => void) | null = null;
-    cleanupRef.current = () => {
-      mounted = false;
-      cleanup(managerRef.current, releaseManager);
-      releaseManager = null;
-    };
 
     void (async () => {
       let consented = false;
@@ -240,38 +265,57 @@ export default function ReelAdSlide({
       managerRef.current = acquired.manager;
       releaseManager = acquired.release;
 
-      const attachedOk = await acquired.manager.attach(adSlotKey, element, {
-        onImpression: () => {
-          void tracker.impression();
-        },
-        onFailed: () => {
-          void tracker.cancel();
-          if (mounted) {
-            drop();
-            setState('none');
+      const queuedLoad = adPreloadQueue.prepare(preloadKey, async () => {
+        queueStarted = true;
+        try {
+          const attachedOk = await acquired.manager.attach(adSlotKey, element, {
+            onImpression: () => {
+              void tracker.impression();
+            },
+            onFailed: handleLoadFailure,
+            onLoadSettled: settleLoad,
+            // حدث إيراد SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
+            onPaid: () => undefined,
+          });
+          if (!attachedOk) {
+            settleLoad('failed');
+            void tracker.cancel();
+            if (mounted) {
+              report({ kind: 'none', reason: 'error' });
+              setState('none');
+            }
+            return false;
           }
-        },
-        // حدث إيراد SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
-        onPaid: () => undefined,
+          attached = true;
+          if (mounted && loadOutcome !== 'failed') {
+            report({ kind: 'ad', provider: 'admob', adUnit: unitId });
+            setState('ad');
+          }
+          void acquired.manager.reload(adSlotKey).then((started) => {
+            if (!started) handleLoadFailure();
+          });
+          return (await loadPromise) === 'loaded';
+        } catch {
+          handleLoadFailure();
+          return false;
+        } finally {
+          queueFinished = true;
+          if (!mounted || loadOutcome !== 'loaded') {
+            cleanup(acquired.manager, releaseManager, true);
+            releaseManager = null;
+          }
+        }
       });
-      if (!mounted) {
-        cleanup(acquired.manager, acquired.release);
-        releaseManager = null;
-        return;
-      }
-      if (!attachedOk) {
-        report({ kind: 'none', reason: 'error' });
-        cleanup(acquired.manager, acquired.release);
-        releaseManager = null;
-        setState('none');
-        return;
-      }
-      attached = true;
-      report({ kind: 'ad', provider: 'admob', adUnit: unitId });
-      setState('ad');
+      void queuedLoad;
     })();
 
-    return undefined;
+    return () => {
+      mounted = false;
+      adPreloadQueue.drop(preloadKey);
+      const canRelease = !queueStarted || queueFinished;
+      cleanup(managerRef.current, releaseManager, canRelease);
+      if (canRelease) releaseManager = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canShow, near, adSlotKey, unitId]);
 

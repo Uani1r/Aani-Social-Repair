@@ -179,6 +179,11 @@ export async function readAdConsent(): Promise<{
   return { read, diagnostic: lastConsentDiagnostic };
 }
 
+/** Snapshot متزامن لقرار معروف فقط؛ لا يطلب معلومات ولا يفتح نموذج UMP. */
+export function readSavedAdConsent(): ConsentRead {
+  return lastConsentRead;
+}
+
 /** قراءة موافقة واحدة: منح صريح، رفض صريح، أو فشل مؤقت (يُعاد لاحقاً). */
 async function runConsentFlow(): Promise<ConsentRead> {
   if (!isAdMobBridgeAvailable()) {
