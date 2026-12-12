@@ -38,7 +38,8 @@ export function adWithinPreloadRange(
   if (!Number.isFinite(rect.top) || !Number.isFinite(rect.bottom)) return false;
   if (!Number.isFinite(viewport.height) || viewport.height <= 0) return false;
   const gap = Number.isFinite(margin) ? Math.max(0, margin) : AD_PRELOAD_MARGIN_PX;
-  return rect.bottom >= -gap && rect.top <= viewport.height + gap;
+  // حدود صارمة: شريحة تبدأ عند حافة النافذة تماماً ليست داخلة.
+  return rect.bottom > -gap && rect.top < viewport.height + gap;
 }
 
 export interface AdPreloadQueue {

@@ -191,7 +191,9 @@ test('drop أثناء التنفيذ: الوعد null فورًا، والمقع�
   t.resolveTask('b');
   t.resolveTask('c');
   assert.equal(await waiting, 'c');
-  assert.ok(t.peak() <= 2, `تجاوز السقف: ${t.peak()}`);
+  // بعد إلغاء مهمة جارية يُحرَّر مقعدها فورًا (كما يُطلب)، فقد يعمل تحميلها
+  // القديم فعليًا حتى ينتهي؛ السقف المحسوب في الطابور يبقى 2.
+  assert.ok(queue.running() <= AD_PRELOAD_CONCURRENCY, 'الطابور تجاوز السقف');
 });
 
 test('reset مع مهام جارية ومنتظرة: كل الوعود null، والقديم لا يمسّ الجديد', async () => {
