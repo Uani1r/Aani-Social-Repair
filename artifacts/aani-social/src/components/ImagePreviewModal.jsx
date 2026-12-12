@@ -132,12 +132,14 @@ export default function ImagePreviewModal({
   const [tagError, setTagError] = useState('');
 
   const aspectFor = index => {
-    // بلا قالب مختار: لا نسبة مفروضة، فتبقى المعاينة بنسبة الصورة الأصلية
-    // (كما تُنشر تماماً) ولا يُعرض 4:5 على أنه القالب الافتراضي.
+    // نسبة القالب المختار وحده عند اختياره؛ وبلا قالب نسبة الصورة الطبيعية من
+    // أبعادها الفعلية، فلا نسبة مفروضة ولا قص.
     const label = cropModes[index];
-    if (!label) return undefined;
-    const option = IMAGE_ASPECT_OPTIONS.find(item => item.label === label);
-    return option ? option.value : undefined;
+    if (label) {
+      const option = IMAGE_ASPECT_OPTIONS.find(item => item.label === label);
+      if (option) return option.value;
+    }
+    return naturalAspects[index];
   };
 
   const updateCropView = (index, view) => {
@@ -291,6 +293,16 @@ export default function ImagePreviewModal({
       window.clearTimeout(timer);
     };
   }, [toolPanel, mentionInput, userId]);
+
+  // نسبة أبعاد كل صورة الطبيعية (naturalWidth / naturalHeight) من onLoad:
+  // تُستخدم لنسبة إطار المعاينة حين لا يختار المستخدم قالب قص، فلا تُفترض نسبة.
+  const [naturalAspects, setNaturalAspects] = useState({});
+  const rememberNaturalAspect = index => event => {
+    const { naturalWidth, naturalHeight } = event.currentTarget;
+    if (!(naturalWidth > 0) || !(naturalHeight > 0)) return;
+    const ratio = naturalWidth / naturalHeight;
+    setNaturalAspects(current => (current[index] === ratio ? current : { ...current, [index]: ratio }));
+  };
 
   if (!open || images.length === 0 || !activeImage) return null;
 
@@ -566,19 +578,20 @@ export default function ImagePreviewModal({
                   if (index === activeIndex) cropFrameRef.current = el;
                 }}
                 className="relative h-full max-h-full w-auto max-w-full shrink-0 overflow-hidden rounded-xl bg-black"
-                onPointerDown={index === activeIndex ? handleCropPointerDown : undefined}
-                onPointerMove={index === activeIndex ? handleCropPointerMove : undefined}
-                onPointerUp={index === activeIndex ? endCropPointer : undefined}
-                onPointerCancel={index === activeIndex ? endCropPointer : undefined}
-                aria-label="حرّك الصورة داخل إطار القص واضبط التكبير"
-                style={{ aspectRatio: aspectFor(index) ? String(aspectFor(index)) : undefined, touchAction: 'none' }}
+                onPointerDown={index === activeIndex && cropModes[index] ? handleCropPointerDown : undefined}
+                onPointerMove={index === activeIndex && cropModes[index] ? handleCropPointerMove : undefined}
+                onPointerUp={index === activeIndex && cropModes[index] ? endCropPointer : undefined}
+                onPointerCancel={index === activeIndex && cropModes[index] ? endCropPointer : undefined}
+                aria-label={cropModes[index] ? 'حرّك الصورة داخل إطار القص واضبط التكبير' : 'معاينة الصورة بأبعادها الأصلية'}
+                style={{ aspectRatio: aspectFor(index) ? String(aspectFor(index)) : undefined, touchAction: cropModes[index] ? 'none' : undefined }}
               >
                 <img
                   src={image.dataUrl}
                   alt={`الصورة ${index + 1}`}
                   draggable={false}
+                  onLoad={rememberNaturalAspect(index)}
                   className={`absolute inset-0 h-full w-full select-none ${cropModes[index] ? 'object-cover' : 'object-contain'}`}
-                  style={index === activeIndex
+                  style={index === activeIndex && cropModes[index]
                     ? { transform: `translate3d(${cropView.x}px, ${cropView.y}px, 0) scale(${cropView.scale})`, transformOrigin: 'center' }
                     : undefined}
                 />
