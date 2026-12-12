@@ -13,6 +13,27 @@ import {
   type AdRewardMessage,
   type AdRewardOutcome,
 } from './adRewardRules';
+import type { AdRewardPhase } from './adRewards';
+
+/**
+ * نص كل مرحلة انتظار في زر «اكسب مجاناً».
+ *
+ * المرحلة تصف الانتظار الحقيقي وحده (موافقة ← جلسة ← تحميل ← عرض ← تحقق)،
+ * ولا تحمل نجاحاً ولا قيمة مكافأة: ذلك لا يأتي إلا بعد تأكيد خادمي.
+ */
+export const AD_REWARD_PHASE_LABELS: Record<AdRewardPhase, string> = {
+  consent: 'جارٍ التحقق من موافقة الإعلانات…',
+  session: 'جارٍ إنشاء جلسة المكافأة…',
+  loading: 'جارٍ تحميل الإعلان…',
+  showing: 'جارٍ عرض الإعلان…',
+  verifying: 'جارٍ التحقق من المكافأة بعد المشاهدة…',
+};
+
+/** نص المرحلة، أو نص التجهيز العام قبل أول مرحلة (بلا ادعاء تقدم). */
+export function adRewardPhaseLabel(phase: AdRewardPhase | null | undefined): string {
+  if (!phase) return 'جارٍ تجهيز الإعلان…';
+  return AD_REWARD_PHASE_LABELS[phase] ?? 'جارٍ تجهيز الإعلان…';
+}
 
 export type AdRewardPressResult = AdRewardMessage & {
   /** 5 فقط عند نتيجة `success` المؤكَّدة خادمياً؛ `null` في كل ما عداها. */

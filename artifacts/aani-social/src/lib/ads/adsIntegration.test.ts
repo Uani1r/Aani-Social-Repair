@@ -2,17 +2,19 @@
  * اختبار تكامل مسارات الإعلانات — يثبت أن الأجزاء موصولة فعلاً، لا الدوال وحدها.
  *
  * يثبت:
- *  1. Feed: بطاقة NativeAdFeed (Medium) تبقى للتدفق على الأجهزة.
- *  2. Reels: Interstitial بين المقاطع على Android — لا شريحة إعلان في الـpager،
- *     والإيقاف قبل العرض والاستئناف بعده، وطلب واحد لكل موضع/ريل.
- *  3. Stories: الإعلان بين مجموعات القصص، والانتقال يُؤجَّل حتى إغلاقه.
+ *  1. Feed: بطاقة NativeAdFeed (Medium) تلبس تخطيط بطاقة المنشور مع علامة
+ *     «إعلان/ممول»، وبلا اسم أو صورة أو إعجابات مُختلقة، وبحجز ظهور.
+ *  2. Reels: إعلان أصلي كامل الارتفاع داخل التسلسل العمودي على Android —
+ *     بلا Interstitial ملء الشاشة، وبإيقاف فيديو الريل السابق واستئنافه.
+ *  3. Stories: الإعلان بين مجموعات القصص، والانتقال يُؤجَّل حتى إغلاقه،
+ *     والإغلاق/التخطي عند الفشل بلا شاشة سوداء.
  *  4. بانر الشعبية: موصول بنافذة الوسم ويحجز مساحة بدل تغطية الأزرار،
- *     ويُزال مع مستمعاته عند الإغلاق.
- *  5. مسار المكافأة على الأجهزة كما هو: زر ← متحكّم ← earnAdReward الخادمي،
- *     ولا منح من العميل.
+ *     ويُزال مع مستمعاته عند الإغلاق، ويعرض الرصيد الحقيقي.
+ *  5. مسار المكافأة على الأجهزة: زر ← متحكّم ← earnAdReward الخادمي،
+ *     ولا منح من العميل، والرصيد يُقرأ من جديد بعد التأكيد.
  *
  * الاختبار يقرأ المصدر (لا DOM ولا SDK) لأن هذه الملفات مكوّنات React،
- * فقراراتها النقية مغطاة في formats/diagnostics/reelsInterstitial/popularityBanner.
+ * فقراراتها النقية مغطاة في formats/reelsNativeAd/diagnostics/rules.
  */
 
 import assert from 'node:assert/strict';
@@ -25,9 +27,11 @@ const read = (relativePath: string): string =>
   readFileSync(fileURLToPath(new URL(relativePath, srcRoot)), 'utf8');
 
 const reelsPage = read('./pages/ReelsPage.tsx');
-const reelsInterstitial = read('./components/ads/ReelsInterstitial.tsx');
+const reelAdSlide = read('./components/ads/ReelAdSlide.tsx');
+const reelsNativeAd = read('./lib/ads/reelsNativeAd.ts');
 const adFrame = read('./components/ads/AdFrame.tsx');
 const nativeAdFrame = read('./components/ads/NativeAdFrame.tsx');
+const storyAdOverlay = read('./components/ads/StoryAdOverlay.tsx');
 const storiesBar = read('./components/StoriesBar.tsx');
 const popularitySheet = read('./components/PopularityGiftsSheet.tsx');
 const popularityHook = read('./hooks/usePopularityBanner.ts');
@@ -44,34 +48,54 @@ test('Feed: NativeAdFeed (قالب Medium) يبقى بطاقة التدفق عل
   assert.equal(nativeAdFrame.includes('Medium'), true);
 });
 
-test('Reels: Interstitial بين المقاطع على Android وحده، بلا شريحة في الـpager', () => {
-  // Android: شرائح الإعلان داخل التسلسل تُلغى، والإعلان ملء الشاشة بين المقاطع.
-  assert.equal(reelsPage.includes('reelsInterstitialAllowed()'), true);
-  assert.equal(
-    reelsPage.includes('const sequenceAdSlots = reelsInterstitial ? [] : adSlots;'),
-    true,
-  );
-  assert.equal(reelsPage.includes('<ReelsInterstitial'), true);
-  assert.equal(reelsPage.includes('settings={adsSettings}'), true);
-  assert.equal(reelsPage.includes('slot={interstitialSlot}'), true);
-  assert.equal(reelsPage.includes('reelId={currentPost?.id ?? null}'), true);
-  assert.equal(reelsPage.includes('onDone={() => setInterstitialSlot(null)}'), true);
+test('Feed: بطاقة الإعلان تلبس تخطيط بطاقة المنشور مع علامة إعلان ظاهرة', () => {
+  // نفس صنف بطاقة المنشور (الحشو والزاوية والحدود والخلفية والهامش).
+  assert.equal(nativeAdFrame.includes('post-card fade-up relative ad-post-card'), true);
+  // الرأس في موضع رأس بطاقة المنشور، ثم مساحة الأصول حيث وسائط المنشور.
+  assert.equal(nativeAdFrame.includes('flex w-full items-start gap-4'), true);
+  assert.equal(nativeAdFrame.includes('mt-3 min-h-[320px] w-full overflow-hidden rounded-xl'), true);
+  // العلامتان ظاهرتان، ولا إطار إعلاني منفصل ولا خلفية سوداء غير متناسقة.
+  assert.equal(nativeAdFrame.includes('>إعلان<'), true);
+  assert.equal(nativeAdFrame.includes('>ممول<'), true);
+  assert.equal(nativeAdFrame.includes('bg-zinc-900/60'), false, 'إطار إعلاني منفصل');
+  // ولا اسم مستخدم أو صورة حساب أو إعجابات أو تعليقات مُختلقة.
+  for (const fabricated of ['Avatar', 'displayName', 'likes', 'comments', 'Heart']) {
+    assert.equal(
+      nativeAdFrame.includes(fabricated),
+      false,
+      `عنصر مُختلق في بطاقة الإعلان: ${fabricated}`,
+    );
+  }
+  // الحجز والظهور والسقف اليومي لم تتغيّر: حجز قبل الإنشاء وتأكيد عند الظهور.
+  assert.equal(nativeAdFrame.includes('reserveAdImpression'), true);
+  assert.equal(nativeAdFrame.includes('confirmAdImpression'), true);
+  assert.equal(nativeAdFrame.includes('cancelAdImpression'), true);
+});
 
-  // المكوّن لا يرسم شريحة (لا div): الإعلان ملء الشاشة من المزوّد وحده.
-  assert.equal(reelsInterstitial.includes('<div'), false);
-  // الإيقاف قبل الطلب، والاستئناف بعده — والفيديو لا يبقى موقوفاً.
-  const suspendIndex = reelsInterstitial.indexOf(
-    'suspendBackgroundMedia(REELS_INTERSTITIAL_SUSPENSION)',
-  );
-  const requestIndex = reelsInterstitial.indexOf('await requestAd(');
-  assert.ok(suspendIndex > -1 && suspendIndex < requestIndex, 'الطلب قبل الإيقاف');
-  assert.equal(
-    reelsInterstitial.includes('resumeBackgroundMedia(REELS_INTERSTITIAL_SUSPENSION)'),
-    true,
-  );
-  // إلغاء عند مغادرة الشاشة، وإعلان واحد لكل موضع/ريل في الجلسة.
-  assert.equal(reelsInterstitial.includes('controller.abort()'), true);
-  assert.equal(reelsInterstitial.includes('gateRef.current?.claim(key)'), true);
+test('Reels: إعلان أصلي داخل التسلسل، ولا Interstitial بديلاً عنه', () => {
+  // Android: شريحة إعلان داخل التسلسل نفسه، والموضع غير المدعوم يُسقط.
+  assert.equal(reelsPage.includes('reelsNativeAdSupported()'), true);
+  assert.equal(reelsPage.includes('<ReelAdSlide'), true);
+  assert.equal(reelsPage.includes('active={index === activeIndex}'), true);
+  assert.equal(reelsPage.includes('near={reelsAdNear(activeIndex, index)}'), true);
+  // لا Interstitial ولا استدعاء requestAd لموضع Reels.
+  assert.equal(reelsPage.includes('ReelsInterstitial'), false, 'Interstitial ما زال مستخدماً');
+  assert.equal(reelsPage.includes('reelsInterstitialAllowed'), false, 'بوّابة Interstitial ما زالت');
+  assert.equal(reelAdSlide.includes('requestAd('), false, 'طلب التدفق العام في شريحة الريلز');
+  // الشريحة كاملة الارتفاع: نفس صنف شريحة الريل.
+  assert.equal(reelAdSlide.includes('reel-slide'), true);
+  assert.equal(reelsNativeAd.includes("export const REELS_AD_SUSPENSION"), true);
+  // الإيقاف والاستئناف كما في ReelSlide: ظهور الشريحة يوقف فيديو الريل السابق.
+  assert.equal(reelAdSlide.includes('suspendBackgroundMedia(REELS_AD_SUSPENSION)'), true);
+  assert.equal(reelAdSlide.includes('resumeBackgroundMedia(REELS_AD_SUSPENSION)'), true);
+  // لا قفز في التمرير: لقطة تمرير Android تُسلّم السحب إلى WebView.
+  assert.equal(reelAdSlide.includes('androidScrollSnapshot: usesScrollSnapshot('), true);
+  assert.equal(reelAdSlide.includes('clipToViewport('), true);
+  // ولا إعلان مكرر: طلب واحد بعد بدء الطلب، وإعادة قياس عند تبديل الشريحة.
+  assert.equal(reelAdSlide.includes('if (!near || startedRef.current) return undefined;'), true);
+  assert.equal(reelAdSlide.includes('managerRef.current?.invalidateLayout()'), true);
+  // علامة «إعلان» ظاهرة دائماً.
+  assert.equal(reelAdSlide.includes('>إعلان<'), true);
 });
 
 test('Stories: الإعلان بين المجموعات والانتقال مؤجَّل حتى إغلاقه', () => {
@@ -83,6 +107,15 @@ test('Stories: الإعلان بين المجموعات والانتقال مؤ�
     storiesBar.includes('if (!pendingStoryAdAdvanceRef.current) return;'),
     true,
   );
+  // مشاهدة القصة الحالية تُوقف أثناء الإعلان وتُستأنف بعده، ولا يفقد المستخدم موضعه.
+  assert.equal(storiesBar.includes('isPaused={isPaused || storyAdOpen}'), true);
+  // الإغلاق والتخطي عند الفشل أو غياب المخزون: لا شاشة سوداء ولا تعليق انتقال.
+  assert.equal(storyAdOverlay.includes('if (result.kind === \'ad\' && result.fullscreen)'), true);
+  assert.equal(storyAdOverlay.includes('if (!seen) finish();'), true);
+  assert.equal(storyAdOverlay.includes('onClick={close}'), true);
+  // طلب واحد لكل فتح، وإلغاء عند إزالة الغلاف.
+  assert.equal(storyAdOverlay.includes('requestGateRef.current?.shouldRequest()'), true);
+  assert.equal(storyAdOverlay.includes('controller.abort()'), true);
 });
 
 test('بانر الشعبية: موصول بالنافذة ويُزيل مستمعاته عند الإغلاق', () => {
@@ -102,4 +135,26 @@ test('مكافأة الأجهزة كما هي: الزر ← المتحكّم ←
   assert.equal(rewardUi.includes('reward: null'), true);
   // النداء الخادمي وحده (جلسة المكافأة عبر Edge Function) لم يتغيّر.
   assert.equal(adRewards.includes('supabase.functions.invoke('), true);
+  // واجهة المستخدم تميّز مراحل الانتظار الحقيقية (موافقة ← جلسة ← تحميل ←
+  // عرض ← تحقق) بدل «جارٍ تجهيز» من النقر حتى نهاية التحقق.
+  for (const phase of ["'consent'", "'session'", "'loading'", "'showing'", "'verifying'"]) {
+    assert.equal(adRewards.includes(`reportPhase(${phase})`), true, `مرحلة مفقودة: ${phase}`);
+  }
+  assert.equal(earnButton.includes('adRewardPhaseLabel(phase)'), true);
+  assert.equal(rewardUi.includes('AD_REWARD_PHASE_LABELS'), true);
+  // ولا تجهيز مسبق لجلسة المكافأة (تحتل الجلسة المفتوحة الواحدة للخادم).
+  assert.equal(adRewards.includes('prefetch'), false, 'تجهيز مسبق للجلسة');
+});
+
+test('وسم الشعبية: الرصيد الحقيقي بجانب الشحن ويُحدَّث بعد المكافأة المؤكَّدة', () => {
+  // قراءة الرصيد من `user_wallets` عبر وحدة تفصل الفشل عن الصفر.
+  assert.equal(popularitySheet.includes('fetchMyWalletBalancesForDisplay'), true);
+  assert.equal(popularitySheet.includes('applyWallet'), true);
+  // الرصيد معروض برمز العملة، ولا رقم عند تعذّر القراءة.
+  assert.equal(popularitySheet.includes('data-wallet-balance'), true);
+  assert.equal(popularitySheet.includes("aria-hidden=\"true\">🪙<"), true);
+  assert.equal(popularitySheet.includes(': \'—\'}'), true);
+  // زر الشحن يبقى معطّلاً حتى يكتمل تكامل Qi.
+  assert.equal(popularitySheet.includes('خدمة الشحن غير متاحة'), true);
+  assert.equal(popularitySheet.includes('onRewardGranted={() => void refreshWallet()}'), true);
 });

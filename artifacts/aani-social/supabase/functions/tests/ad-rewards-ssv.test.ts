@@ -1767,3 +1767,142 @@ Deno.test("نجاح الجلسة كما هو: نفس الحقول، 5 عملات
   assertEquals(bodies[0].p_platform, "ios");
   assertEquals(bodies[0].p_ad_unit_id, IOS_UNIT);
 });
+
+
+// ---------------------------------------------------------------------------
+// 12) عنصر المكافأة: قيمة AdMob «Coins» مع الإعداد «coins»، والانتقال إلى المنح
+// ---------------------------------------------------------------------------
+//
+// سبب جذري لعدم المنح: إشعار AdMob الفعلي يحمل `reward_item=Coins` بينما
+// `AD_REWARD_ITEM` الافتراضي `coins`، وكانت المقارنة حساسة لحالة الأحرف، فيُرفض
+// الإشعار الصحيح بالتوقيع والهوية برمز `reward_item_mismatch` ويُعاد 200، فلا
+// تصل المرحلة إلى `aani_ad_reward_grant` أبداً. هذه الاختبارات تثبت أن الحالة
+// الواحدة لا تمنع المنح، وأن أي اسم آخر ما زال يُرفض كما كان.
+
+Deno.test("عنصر Coins من AdMob مع الإعداد coins: يصل إلى المنح بقيمة 5", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const response = await handler(new Request(await buildUrl({ rewardItem: "Coins" })));
+  assertEquals(response.status, 200);
+  const body = await response.json();
+  assertEquals(body.ok, true);
+  assertEquals(body.granted, true);
+  assertEquals(body.free_balance, 5);
+  // المنح بالقيمة المعتمدة من الخادم لا بالحالة التي وصلت.
+  assertEquals(calls.length, 1);
+  assertEquals(calls[0].rewardItem, AD_REWARD_ITEM);
+  assertEquals(calls[0].rewardAmount, 5);
+  assertEquals(calls[0].adUnitId, ANDROID_UNIT);
+});
+
+Deno.test("عنصر مكافأة آخر ما زال يُرفض بلا منح (fail-closed)", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  for (const rewardItem of ["gems", "Coins2", "", "coin"]) {
+    const response = await handler(new Request(await buildUrl({ rewardItem })));
+    // 200 لإيقاف إعادة إرسال الإشعار، ومعها رفض صريح بلا منح.
+    assertEquals(response.status, 200);
+    const body = await response.json();
+    assertEquals(body.ok, false);
+    assertEquals(body.code, "reward_item_mismatch");
+  }
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("التحقق الناجح ينتقل فعلاً إلى aani_ad_reward_grant", async () => {
+  const lines: string[] = [];
+  const rpcCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith(KEYS_URL)) {
+      return new Response(keysJson, { status: 200 });
+    }
+    rpcCalls.push({
+      url,
+      body: init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {},
+    });
+    return new Response(JSON.stringify({
+      ok: true,
+      duplicate: false,
+      status: "granted",
+      balance: 105,
+      free_balance: 5,
+    }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions(),
+    fetchImpl,
+    keysUrl: `${KEYS_URL}?grant-stage`,
+    log: (line) => lines.push(line),
+  });
+  const response = await handler(new Request(await buildUrl({ rewardItem: "Coins" })));
+  assertEquals(response.status, 200);
+  const body = await response.json();
+  assertEquals(body.ok, true);
+  assertEquals(body.granted, true);
+  // نداء RPC واحد فقط، بوسائط الخادم المعتمدة (5 عملات وعنصر coins).
+  assertEquals(rpcCalls.length, 1);
+  assertEquals(rpcCalls[0].url.endsWith("/rest/v1/rpc/aani_ad_reward_grant"), true);
+  assertEquals(rpcCalls[0].body.p_reward_amount, 5);
+  assertEquals(rpcCalls[0].body.p_reward_item, AD_REWARD_ITEM);
+  assertEquals(rpcCalls[0].body.p_ad_unit_id, ANDROID_UNIT);
+  assertEquals(rpcCalls[0].body.p_session_id, SESSION_ID);
+  // مرحلة المنح مسجّلة: المسار لم يتوقف قبلها.
+  assert(
+    lines.some((line) => line.includes("stage=grant outcome=ok")),
+    "مرحلة grant غير مسجلة",
+  );
+});
+
+Deno.test("رفض التقييم يُسجَّل برمزه وحده بلا محتوى حساس", async () => {
+  const lines: string[] = [];
+  const handler = createAdRewardSsvHandler({
+    ...sameOptions(),
+    repository: recorder().repository,
+    log: (line) => lines.push(line),
+  });
+  const response = await handler(new Request(await buildUrl({ rewardItem: "gems" })));
+  assertEquals(response.status, 200);
+  assertEquals((await response.json()).code, "reward_item_mismatch");
+  // سطر تشخيص رفض واحد على الأقل، وفي صيغته الآمنة وحدها.
+  const rejection = lines.filter((line) => line.includes("outcome=rejected"));
+  assert(rejection.length >= 1, "لا سطر رفض في السجل");
+  for (const line of rejection) {
+    assert(
+      /^\[ad-reward\] stage=[a-z_]+ outcome=rejected code=[a-z_]+$/.test(line),
+      `سطر رفض غير مطابق: ${line}`,
+    );
+    assertEquals(line.includes("code=reward_item_mismatch"), true);
+    for (const forbidden of [
+      USER_ID,
+      SESSION_ID,
+      SECRET,
+      KEY_ID,
+      "custom_data=",
+      "signature=",
+      "user_id=",
+      "transaction_id=",
+      "ad_unit=",
+    ]) {
+      assertEquals(
+        line.includes(forbidden),
+        false,
+        `تسريب محتوى حساس في سطر الرفض: ${line}`,
+      );
+    }
+  }
+});
+
+Deno.test("توقيع مغيّر: 200 مع رفض صريح بلا منح ولا انتقال إلى RPC", async () => {
+  const { repository, calls } = recorder();
+  const handler = createAdRewardSsvHandler({ ...sameOptions(), repository });
+  const signed = await buildUrl();
+  // تغيير custom_data بعد التوقيع يُبطل التوقيع (لا يُعاد توقيع المحتوى).
+  const tampered = signed.replace(/custom_data=[^&]+/, "custom_data=v1.tampered.value");
+  const response = await handler(new Request(tampered));
+  assertEquals(response.status, 200);
+  const body = await response.json();
+  assertEquals(body.ok, false);
+  assertEquals(body.code, "signature_invalid");
+  assertEquals(calls.length, 0);
+});

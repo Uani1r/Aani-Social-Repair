@@ -44,7 +44,7 @@ const providerNative = read('src/lib/ads/providerNative.ts');
 const nativeAdFrame = read('src/components/ads/NativeAdFrame.tsx');
 const popularityBannerHook = read('src/hooks/usePopularityBanner.ts');
 const popularityBanner = read('src/lib/ads/popularityBanner.ts');
-const reelsInterstitial = read('src/lib/ads/reelsInterstitial.ts');
+const reelAdSlide = read('src/components/ads/ReelAdSlide.tsx');
 const adsIndex = read('src/lib/ads/index.ts');
 
 test('إضافة AdMob: تبعية تشغيل ومشروع Gradle يعتمده التطبيق', () => {
@@ -174,6 +174,7 @@ test('بوّابة الموافقة المشتركة تخدم كل مواضع An
   // وNative (المزوّد نفسه) وRewarded (adRewards) وبانر الشعبية — كلها البوّابة
   // نفسها، فلا منطق موافقة ثانٍ لكل موضع.
   assert.equal(nativeAdFrame.includes('await ensureAdConsent()'), true, 'إعلان التدفق بلا البوّابة');
+  assert.equal(reelAdSlide.includes('await ensureAdConsent()'), true, 'إعلان الريلز بلا البوّابة');
   assert.equal(providerNative.includes('await ensureAdConsent()'), true, 'مزوّد Android بلا البوّابة');
   assert.equal(
     popularityBannerHook.includes('ensureConsent: () => ensureAdConsent()'),
@@ -190,10 +191,9 @@ test('بوّابة الموافقة المشتركة تخدم كل مواضع An
   // بانر الشعبية يستقبل الموافقة من البوّابة، ولا يقرأ UMP بنفسه.
   assert.equal(popularityBanner.includes('await api.ensureConsent()'), true);
   assert.equal(popularityBanner.includes('requestConsentInfo'), false, 'قراءة UMP ثانية في البانر');
-  // Reels إعلان بين المقاطع: منطق الموضع وحده بلا موافقة خاصة به، فطلبه يمرّ
-  // عبر المزوّد المشترك وبوّابته.
-  assert.equal(reelsInterstitial.includes('ensureAdConsent'), false, 'موافقة ثانية في Reels');
-  assert.equal(reelsInterstitial.includes('requestConsentInfo'), false, 'قراءة UMP في Reels');
+  // إعلان الريلز داخل التسلسل: البوّابة المشتركة وحدها، ولا قراءة UMP خاصة به.
+  assert.equal(reelAdSlide.includes('ensureAdConsent'), true, 'إعلان الريلز بلا البوّابة المشتركة');
+  assert.equal(reelAdSlide.includes('requestConsentInfo'), false, 'قراءة UMP في إعلان الريلز');
   // والمواضع الأصلية تُوجَّه إلى المزوّد الأصلي نفسه (بوّابة واحدة).
   assert.equal(adsIndex.includes('createNativeAdProvider()'), true, 'لا مزوّد أصلي موحَّد');
   assert.equal(adsIndex.includes('provider.show(placement'), true, 'العرض لا يمرّ بالمزوّد');

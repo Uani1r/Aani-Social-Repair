@@ -19,7 +19,7 @@ import { displayName, formatDate } from '@/lib/types';
 import {
   formatPopularity,
   fetchGiftCatalog,
-  fetchMyBalance,
+  fetchMyWalletBalancesForDisplay,
   fetchPopularity,
   fetchReceivedGifts,
   resolveSendAttempt,
@@ -28,6 +28,7 @@ import {
   type ReceivedGift,
   type SendAttempt,
   type SendGiftResult,
+  type WalletBalances,
 } from '@/lib/gifts';
 import { toast } from 'sonner';
 
@@ -85,6 +86,9 @@ export default function PopularityGiftsSheet({
   const [catalog, setCatalog] = useState<Gift[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [balance, setBalance] = useState(0);
+  // هل الرصيد مقروء فعلاً من قاعدة البيانات؟ `false` تعني «لم يُقرأ» فلا يُعرض
+  // رقم (لا 0 وهمي عند فشل القراءة).
+  const [balanceKnown, setBalanceKnown] = useState(false);
   const [popularity, setPopularity] = useState(0);
   const [selectedGift, setSelectedGift] = useState<Gift | null>(null);
   // العملية المعلّقة (إن وُجدة) تقفل اختيار الهدية وتحمل مفتاح عملية الإرسال.
@@ -160,15 +164,37 @@ export default function PopularityGiftsSheet({
     }
   }, [open]);
 
+  /**
+   * يقرأ الرصيد الحقيقي من `user_wallets` ويعرضه. `null` (فشل قراءة أو لا
+   * محفظة للقراءة) لا يُعرض كرقم: لا 0 وهمي، ولا نجاح بلا تأكيد.
+   */
+  const applyWallet = useCallback((wallet: WalletBalances | null) => {
+    if (!wallet) {
+      setBalanceKnown(false);
+      return;
+    }
+    setBalance(wallet.balance);
+    setBalanceKnown(true);
+  }, []);
+
+  /**
+   * تحديث الرصيد وحده بعد مكافأة مؤكَّدة خادمياً (5 عملات إلى free_balance):
+   * يُقرأ من قاعدة البيانات مباشرة، فلا يحتاج المستخدم إلى إغلاق النافذة وفتحها.
+   */
+  const refreshWallet = useCallback(async () => {
+    if (!supabaseConfigured) return;
+    applyWallet(await fetchMyWalletBalancesForDisplay(currentUserId));
+  }, [applyWallet, currentUserId]);
+
   const refresh = useCallback(async () => {
     if (!open || !supabaseConfigured) return;
     let active = true;
     try {
       setLoading(true);
-      const [popResult, balanceResult, countResult, giftsResult] =
+      const [popResult, walletResult, countResult, giftsResult] =
         await Promise.all([
           fetchPopularity(userId),
-          fetchMyBalance(currentUserId),
+          fetchMyWalletBalancesForDisplay(currentUserId),
           supabase
             .from('gift_transactions')
             .select('*', { head: true, count: 'exact' })
@@ -181,7 +207,7 @@ export default function PopularityGiftsSheet({
         // مزامنة كبسولة الوسام أعلى الملف الشخصي بالقيمة الحقيقية من الخادم.
         onPopularityChange?.(popResult);
       }
-      setBalance(typeof balanceResult === 'number' ? balanceResult : 0);
+      applyWallet(walletResult);
       setTotalReceived(typeof countResult.count === 'number' ? countResult.count : 0);
       setItems(giftsResult.items);
       setHasMore(giftsResult.hasMore);
@@ -191,7 +217,7 @@ export default function PopularityGiftsSheet({
     } finally {
       if (active) setLoading(false);
     }
-  }, [open, userId, currentUserId, onPopularityChange]);
+  }, [open, userId, currentUserId, onPopularityChange, applyWallet]);
 
   useEffect(() => {
     if (!open) {
@@ -475,10 +501,30 @@ export default function PopularityGiftsSheet({
               </span>
             </button>
 
+            {/* رصيد العملات بجانب زر الشحن: الإجمالي الحقيقي من
+                `user_wallets.balance` لا قيمة ثابتة. وعند تعذّر القراءة لا
+                يُعرض رقم إطلاقاً (— بدل 0 وهمي). */}
+            <div
+              className="flex shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] px-3 py-2 text-white"
+              aria-label="رصيد العملات"
+            >
+              <span className="flex items-center gap-1 text-sm font-bold leading-none tabular-nums">
+                <span aria-hidden="true">🪙</span>
+                <span data-wallet-balance>
+                  {balanceKnown ? balance.toLocaleString('en-US') : '—'}
+                </span>
+              </span>
+              <span className="text-[10px] leading-none text-white/50">رصيدك</span>
+            </div>
+
             {/* زر الربح المجاني على اليسار: نفس مكوّن الإعدادات، مربوط بإعلان
-                AdMob المكافأة (5 عملات) وبتحقق Google SSV من جهة الخادم. */}
+                AdMob المكافأة (5 عملات) وبتحقق Google SSV من جهة الخادم.
+                وبعد تأكيد المطالبة يُقرأ الرصيد الحقيقي من جديد. */}
             <div className={cn('min-w-0 flex-1', sending ? 'pointer-events-none opacity-50' : undefined)}>
-              <EarnFreeAdButton currentUserId={currentUserId} />
+              <EarnFreeAdButton
+                currentUserId={currentUserId}
+                onRewardGranted={() => void refreshWallet()}
+              />
             </div>
           </div>
 

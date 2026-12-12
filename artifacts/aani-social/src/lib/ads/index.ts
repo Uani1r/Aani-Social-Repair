@@ -41,7 +41,7 @@ export {
   NATIVE_FEED_PLACEMENTS,
   NATIVE_SDK_FORMATS,
   PLACEMENT_FORMATS,
-  REELS_INTERSTITIAL_PLATFORMS,
+  REELS_NATIVE_PLATFORMS,
   VERTICAL_STORY_ASPECT,
   WEB_SDK_FORMATS,
   WEB_SLOT_SIZES,
@@ -123,14 +123,16 @@ export {
   isNativeAdBound,
   nativePlatform,
   readNativeUnit,
-  reelsInterstitialAllowed,
+  reelsNativeAdSupported,
 } from './providerNative';
 export {
-  REELS_INTERSTITIAL_SUSPENSION,
-  createReelsInterstitialGate,
-  reelsInterstitialKey,
-  reelsInterstitialSlot,
-} from './reelsInterstitial';
+  REELS_AD_FEED_ID,
+  REELS_AD_SUSPENSION,
+  clipToViewport,
+  reelsAdNear,
+  reelsAdSlotKey,
+  usesScrollSnapshot,
+} from './reelsNativeAd';
 export {
   POPULARITY_BANNER_PLATFORMS,
   POPULARITY_BANNER_UNIT_ENV,

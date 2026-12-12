@@ -19,6 +19,24 @@ export const AD_REWARD_AMOUNT = 5;
 /** عنصر المكافأة كما يُضبط في وحدة الإعلان. */
 export const AD_REWARD_ITEM = "coins";
 
+/**
+ * تطبيع اسم عنصر المكافأة قبل المقارنة — بلا تخفيف للتحقق.
+ *
+ * سبب جذري لعدم المنح: AdMob يرسل `reward_item` كما ضُبط في وحدة الإعلان،
+ * ووصل في الإشعار الفعلي `Coins` بينما قيمة `AD_REWARD_ITEM` الافتراضية
+ * `coins`. المقارنة الحساسة لحالة الأحرف كانت ترفض إشعاراً صحيحاً التوقيع
+ * والهوية برمز `reward_item_mismatch` وتُعيد 200، فلا يصل الطلب إلى
+ * `aani_ad_reward_grant` أبداً ولا تُمنح العملات.
+ *
+ * التطبيع يزيل الفراغات الطرفية وحالة الأحرف فقط (`toLowerCase` على ASCII فلا
+ * يغيّر حرفاً عربياً)، والقيمة نفسها تبقى شرطاً: أي اسم آخر (`gems`) يُرفض كما
+ * كان. ولا يمسّ التحقق من التوقيع ولا `custom_data` ولا الهوية ولا وحدة الإعلان
+ * ولا المبلغ ولا الطابع الزمني.
+ */
+export function normalizeAdRewardItem(value: string): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
 /** المنصات المدعومة، ولكل واحدة وحدة إعلان مستقلة في إعدادات الخادم. */
 export const AD_REWARD_PLATFORMS = ["android", "ios", "web"] as const;
 export type AdRewardPlatform = (typeof AD_REWARD_PLATFORMS)[number];
@@ -119,6 +137,21 @@ export function formatAdRewardLogLine(input: {
     ? Math.max(0, Math.round(input.elapsedMs))
     : 0;
   return `[ad-reward] stage=${input.stage} outcome=${input.outcome} elapsed_ms=${elapsed}`;
+}
+
+/**
+ * سطر تشخيص آمن لرمز الرفض — بلا أي محتوى حساس.
+ *
+ * الغرض: معرفة أي تحقق رفض الإشعار من السجل وحده (كان السجل يثبت نجاح
+ * `keys`/`signature`/`evaluate` ثم لا يذكر سبب توقف المنح). السطر يحمل اسم
+ * المرحلة ورمز الرفض فقط: لا `user_id` ولا `custom_data` ولا توقيع ولا `key_id`
+ * ولا سر ولا وحدة إعلان ولا معرّف جلسة أو معاملة.
+ */
+export function formatAdRewardRejectionLine(input: {
+  stage: string;
+  code: string;
+}): string {
+  return `[ad-reward] stage=${input.stage} outcome=rejected code=${input.code}`;
 }
 
 /**
@@ -680,7 +713,8 @@ export async function evaluateAdRewardCallback(input: {
   if (!Number.isInteger(rewardAmount) || rewardAmount !== configuration.rewardAmount) {
     return { ok: false, code: "reward_amount_mismatch" };
   }
-  if (params.rewardItem.trim() !== configuration.rewardItem) {
+  if (normalizeAdRewardItem(params.rewardItem) !==
+    normalizeAdRewardItem(configuration.rewardItem)) {
     return { ok: false, code: "reward_item_mismatch" };
   }
 
@@ -913,6 +947,18 @@ async function handleAdRewardSsvRequest(
   signal: AbortSignal,
 ): Promise<Response> {
   const log = deps.log;
+  /**
+   * رفض آمن برمز واحد، وبتشخيص آمن في السجل.
+   *
+   * بعض حالات الرفض تُعيد 200 لإيقاف إعادة إرسال الإشعار من Google، فلا يُعدّ
+   * HTTP 200 من SSV وحده دليلاً على منح (الاستجابة تحمل `ok:false` والرمز).
+   * ويُسجَّل رمز الرفض وحده — بلا `user_id` ولا `custom_data` ولا توقيع ولا سر —
+   * لأن السجل كان يثبت نجاح المراحل ولا يذكر سبب توقف المنح.
+   */
+  const rejectWithCode = (code: string, stage = "evaluate"): Response => {
+    log?.(formatAdRewardRejectionLine({ stage, code }));
+    return adRewardJsonResponse({ ok: false, code }, 200);
+  };
   // إشعار AdMob SSV يأتي بـGET؛ غيره لا يُقبل.
   if (request.method !== "GET") {
     return adRewardJsonResponse({ ok: false, code: "method_not_allowed" }, 405);
@@ -941,7 +987,7 @@ async function handleAdRewardSsvRequest(
   const url = new URL(request.url);
   const parsed = parseAdRewardQuery(url.search);
   if (!parsed) {
-    return adRewardJsonResponse({ ok: false, code: "callback_malformed" }, 200);
+    return rejectWithCode("callback_malformed", "callback");
   }
 
   const now = (deps.now ?? Date.now)();
@@ -963,7 +1009,7 @@ async function handleAdRewardSsvRequest(
     publicKeyBase64 = readVerifierKey(keysJson, parsed.params.keyId);
     if (!publicKeyBase64) {
       // بعد تحديث ناجح ما زال المفتاح مجهولاً: رفض آمن نهائي.
-      return adRewardJsonResponse({ ok: false, code: "key_unknown" }, 200);
+      return rejectWithCode("key_unknown", "signature");
     }
   }
 
@@ -991,7 +1037,7 @@ async function handleAdRewardSsvRequest(
     }, 500);
   }
   if (!signature.value) {
-    return adRewardJsonResponse({ ok: false, code: "signature_invalid" }, 200);
+    return rejectWithCode("signature_invalid", "signature");
   }
   // اكتمال Web Crypto بعد إلغاء الطلب لا يُتابع إلى تقييم أو منح.
   if (signal.aborted) return aborted();
@@ -999,13 +1045,10 @@ async function handleAdRewardSsvRequest(
   // بعد توقيع صحيح: إشعار بلا user_id أو بلا custom_data ليس مكافأة حقيقية
   // (مثل طلب تحقق من لوحة AdMob) → 200 سريع بلا منح وبلا نداء RPC.
   if (!parsed.params.userId.trim()) {
-    return adRewardJsonResponse({ ok: false, code: "user_missing" }, 200);
+    return rejectWithCode("user_missing");
   }
   if (!parsed.params.customData.trim()) {
-    return adRewardJsonResponse(
-      { ok: false, code: "custom_data_invalid" },
-      200,
-    );
+    return rejectWithCode("custom_data_invalid");
   }
 
   // تقييم الإشعار (الزمن، القيمة، العنصر، HMAC لـcustom_data) تحت مهلة
@@ -1028,7 +1071,9 @@ async function handleAdRewardSsvRequest(
   }
   const decision = evaluation.value;
   if (!decision.ok) {
-    return adRewardJsonResponse({ ok: false, code: decision.code }, 200);
+    // رمز رفض التقييم وحده في السجل: سبب توقف المنح (عنصر/مبلغ/وحدة/هوية/
+    // توقيع/زمن) بلا أي بيانات شخصية أو سرية.
+    return rejectWithCode(decision.code);
   }
 
   // فحص صريح قبل أي انتقال إلى مرحلة المنح: اكتمال HMAC بعد إلغاء الطلب

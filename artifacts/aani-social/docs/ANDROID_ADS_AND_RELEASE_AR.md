@@ -29,24 +29,41 @@
 ## 2. ما نُفِّذ
 
 ### Feed
-`NativeAdFeed` (قالب Medium) يبقى كما هو في `src/components/ads/NativeAdFrame.tsx`
+`NativeAdFeed` (قالب Medium) في `src/components/ads/NativeAdFrame.tsx`
 و`src/lib/ads/nativeFeed.ts`، بوحدة منصة البطاقة وحدها
 (`VITE_ADS_ANDROID_UNIT_HOME_FEED` على Android و`VITE_ADS_IOS_UNIT_HOME_FEED`
 على iOS)، وبالموافقة قبل الطلب والحجز والتأكيد والتحرير الحالية (`src/lib/ads`).
+والبطاقة تلبس `post-card` نفسها التي تلبسها بطاقة المنشور (الحشو 16px والزاوية
+16px والحدود والخلفية والهامش)، ورأس «إعلان/ممول» في موضع رأس بطاقة المنشور،
+ومساحة الأصول حيث وسائط المنشور — بلا إطار إعلاني منفصل ولا مساحة سوداء، وبلا
+اسم حساب أو صورة أو إعجابات أو تعليقات مُختلقة.
 
-### Reels — Interstitial بين المقاطع (Android وحده)
-- صيغة Reels في `src/lib/ads/formats.ts` أصبحت `interstitial` بدل `native`:
-  لا ادعاء أن `NativeAdFeed` يدعم عارض pager.
-- `src/lib/ads/reelsInterstitial.ts` (نقي): `reelsInterstitialSlot` يحدد الموضع
-  المستحق بين مقطعين، و`createReelsInterstitialGate` تمنع تكرار الإعلان لنفس
-  الموضع/الريل في الجلسة.
-- `src/components/ads/ReelsInterstitial.tsx`: يوقف الفيديو الحالي بـ
-  `suspendBackgroundMedia` قبل العرض، ويستأنف بـ`resumeBackgroundMedia` بعده.
-  `ReelSlide` نفسه يحفظ (`wasPlaying`/`wasManuallyPaused`) فلا يُستأنف فيديو كان
-  موقوفاً يدوياً. معرّف الريل وموضع التمرير لا يُلمسان: لا إعادة بناء للتسلسل ولا
-  تحريك للـpager، ولا شريحة إعلان سوداء عند الفشل.
-- الحدود: التغيير على **Android وحده** (`REELS_INTERSTITIAL_PLATFORMS`)، وسلوك
-  iOS وشرائح GAM على الويب كما هما.
+### Reels — إعلان أصلي داخل التسلسل (Android وحده)
+- صيغة Reels في `src/lib/ads/formats.ts` صارت `native`، والموضعان في
+  `NATIVE_FEED_PLACEMENTS` (`home_feed` و`reels`)، ومنصته في
+  `REELS_NATIVE_PLATFORMS` (`android` وحده؛ iOS كما هو بلا إعلان ريلز).
+- توثيق `@capacitor-community/admob@8.5.1` (`docs/native-ads.md`) يحدّد ما
+  يدعمه فعلاً: جذر تمرير عمودي واحد (`overflow: auto` بلا تعشيش) وشريحة
+  بارتفاع ثابت — وهذا وصف `.reels-container` و`.reel-slide` عندنا، فيصلح
+  `NativeAdFeed` لإعلان داخل التسلسل بلا جسر Android مخصص. و`NativeAdFeed`
+  يبقى **غير داعم** للتمرير الافتراضي (virtual scroll)، فلا يُعاد استخدام
+  عنصر لشريحة أخرى ولا يُطلب إعلان لفهرس مُعاد استخدامه.
+- `src/lib/ads/reelsNativeAd.ts` (نقي): مفتاح الشريحة من الموضع المنطقي
+  (`reelsAdSlotKey`)، والتجهيز عند اقتراب الشريحة (`reelsAdNear`)، وقصّ منطقة
+  العرض على النافذة (`clipToViewport`)، ولقطة التمرير على Android
+  (`usesScrollSnapshot`).
+- `src/components/ads/ReelAdSlide.tsx`: شريحة `.reel-slide` كاملة الارتفاع
+  (100vw × 100dvh، 9:16) بين مقاطع المستخدمين، والمستخدم ينتقل إليها بالتمرير
+  العمودي كأي ريل. ظهور الشريحة يعلّق فيديو الريل السابق بـ
+  `suspendBackgroundMedia(REELS_AD_SUSPENSION)` ومغادرتها تستأنفه بـ
+  `resumeBackgroundMedia`، فدورة الحياة هي دورة `ReelSlide` نفسها.
+- `androidScrollSnapshot` على Android: السحب الذي يبدأ فوق الإعلان يُسلَّم إلى
+  WebView فلا يتوقف التمرير ولا يقفز ولا يتغيّر ترتيب الشرائح. و`invalidateLayout`
+  بعد تبديل الشريحة يعيد القياس بلا طلب إعلان جديد.
+- لا `Interstitial` ولا إعلان ملء الشاشة بديلاً عن الشريحة: حُذف
+  `ReelsInterstitial.tsx` و`reelsInterstitial.ts`، والحجز والتأكيد والتحرير
+  والسقف اليومي وعلامة «إعلان» بقيت كما هي.
+- الحدود: التغيير على **Android وحده**؛ iOS وشرائح GAM على الويب كما هما.
 
 ### Stories
 - الإعلان بين مجموعات المستخدمين فقط: `storyAdDue` في `src/lib/ads/rules.ts`
@@ -68,6 +85,24 @@
 - `src/components/PopularityGiftsSheet.tsx`: استُبدلت مساحة «إعلان» الشكلية
   بمقدار محجوز فعلي (`paddingBottom`) بمقاس البانر، فلا يغطي الأزرار أو المحتوى،
   مع مساحة آمنة أسفل الشاشة. لا شيء يُحجز عند غياب الوحدة أو الفشل.
+### مكافأة «اكسب مجاناً» — سبب عدم المنح وسرعة التحميل
+- **السبب الجذري لعدم المنح** كان مقارنة `reward_item` الحساسة لحالة الأحرف:
+  إشعار AdMob يحمل `reward_item=Coins` وقيمة `AD_REWARD_ITEM` الافتراضية
+  `coins`، فكان `evaluateAdRewardCallback` يرفض الإشعار الصحيح برمز
+  `reward_item_mismatch` ويُعيد 200، فلا يصل الطلب إلى
+  `aani_ad_reward_grant` أبداً (لهذا ظهرت مراحل `keys`/`signature`/`evaluate`
+  في السجل بلا `grant`). أُضيف `normalizeAdRewardItem` (فراغات وحالة أحرف
+  فقط، والقيمة نفسها شرط)، فبقي `gems` وغيره مرفوضاً كما كان، ولم يتغيّر أي
+  شرط توقيع أو `custom_data` أو هوية أو وحدة إعلان أو مبلغ أو طابع زمني.
+- تشخيص آمن جديد: كل رفض يُسجَّل بسطر `[ad-reward] stage=… outcome=rejected
+  code=…` (رمز الرفض وحده، بلا `user_id` أو `custom_data` أو توقيع أو سر).
+- واجهة الزر تميّز خمس مراحل انتظار حقيقية: موافقة ← جلسة ← تحميل ← عرض ←
+  تحقق (`AdRewardPhase` و`AD_REWARD_PHASE_LABELS`)، ولا نص نجاح قبل المطالبة
+  المؤكَّدة. ولا تجهيز مسبق لجلسة المكافأة (الجلسة المفتوحة واحدة لكل مستخدم
+  وتنتهي صلاحيتها)، ويُمنع الطلب المتزامن أو المكرر في متحكّم الضغط.
+- وسم الشعبية يعرض رصيد العملات (🪙) بجانب زر الشحن من `user_wallets.balance`
+  الحقيقي، ويُقرأ من جديد بعد تأكيد المكافأة (`onRewardGranted`)، ولا يُعرض رقم
+  عند تعذّر القراءة. زر الشحن يبقى معطّلاً حتى يكتمل تكامل Qi.
 - `EarnFreeAdButton` و`earnAdReward` وجلسة `ad-reward-session` وSSV وقراءة
   المطالبة المؤكدة **لم تتغيّر**، والمكافأة 5 عملات إلى `free_balance` بعد تأكيد
   الخادم كما هي.
@@ -167,7 +202,7 @@ CDN)، وكود HTTP، والمرحلة — بلا `Bearer` ولا معرّف ح
 3. ضبط `VITE_API_BASE_URL` على عنوان خدمة الـAPI إن لم يكن الافتراضي المؤكَّد
    هو المطلوب (https فقط). بلا قيمة يُستخدم العنوان المؤكَّد نفسه، فلا حاجة
    لإعداد إضافي في الحالة العادية.
-4. بناء Release APK وتثبيته، واختبار الأربعة: Feed، Reels بين مقطعين، Stories
+4. بناء Release APK وتثبيته، واختبار الأربعة: Feed، Reels داخل التسلسل، Stories
    بين مجموعتين، وبانر الشعبية — مع الموافقة والكاميرا والميكروفون والموقع.
 5. قراءة سجل الجهاز لحسم مشكلة تحميل البيانات (القسم 4).
 
@@ -176,7 +211,7 @@ CDN)، وكود HTTP، والمرحلة — بلا `Bearer` ولا معرّف ح
 الخطوة `pnpm --filter @workspace/aani-social run test:ads` (web ads slots
 and limits) تشغّل قائمة `test:ads` في `package.json` وحدها: `adRaceRegressions.test.ts`،
 `admobUnits.test.ts`، `formats.test.ts`، `diagnostics.test.ts`،
-`reelsInterstitial.test.ts`، `popularityBanner.test.ts`، `androidPermissions.test.ts`،
+`reelsNativeAd.test.ts`، `popularityBanner.test.ts`، `androidPermissions.test.ts`،
 مع بقية اختبارات الإعلانات القائمة. وخطوة مستقلة تشغّل `apiBase.test.ts`
 (عنوان الـAPI على الويب وAndroid). Typecheck وBuild في CI نفسه.
 
@@ -189,7 +224,7 @@ and limits) تشغّل قائمة `test:ads` في `package.json` وحدها: `ad
 | الموضع | الويب | Android | iOS |
 |---|---|---|---|
 | Feed | GAM Native | AdMob Native (NativeAdFeed) | AdMob Native |
-| Reels | GAM (fluid) | Interstitial بين المقاطع | **غير مدعوم** في هذا الإصدار |
+| Reels | GAM (fluid) | AdMob Native داخل التسلسل (NativeAdFeed) | **غير مدعوم** في هذا الإصدار |
 | Stories | GAM عمودي 9:16 | Interstitial بين المجموعات | Interstitial |
 | بانر وسم الشعبية | غير مدعوم | Banner متكيّف (بوحدته) | غير مدعوم |
 

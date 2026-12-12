@@ -1,13 +1,15 @@
 /**
- * إعلان Native داخل تدفق Feed على Android/iOS عبر `NativeAdFeed` في
- * `@capacitor-community/admob@8.5.1` (موثَّق رسمياً في docs/native-ads.md).
+ * إعلان Native داخل تدفق Feed وشريحة Reels على Android/iOS عبر `NativeAdFeed`
+ * في `@capacitor-community/admob@8.5.1` (موثَّق رسمياً في docs/native-ads.md).
  *
  * - الإضافة ترسم أصول الإعلان داخل SDK جوجل (NativeAdView) فوق WebView،
  *   والتكامل عنصر عادي يُمرَّر إلى `attach(slotKey, element)`.
  * - قالب Medium يدعم الفيديو (Small لا يدعمه ويفشل تحميله) — نستخدم Medium.
- * - هذا الإصدار يدعم تدفق التمرير فقط ولا يدعم virtual scroll: لذلك
- *   Feed وحده، وReels (pager بملء الشاشة) يبقى `unsupported`.
- * - مدير واحد لكل شاشة Feed (الإضافة تسمح بمديرين): كل بطاقة تُرفق عنصرها
+ * - هذا الإصدار لا يدعم virtual scroll: لذلك لا تُعاد شرائح مفكوكة ولا تُطلب
+ *   إعلانات لعناصر مُعادة الاستخدام. الشريحة الواحدة في الريلز عنصر ثابت
+ *   الارتفاع داخل جذر تمرير عمودي واحد، و`androidScrollSnapshot` على Android
+ *   يجعل السحب الذي يبدأ فوق الإعلان يُسلَّم إلى WebView فلا يتوقف التمرير.
+ * - مدير واحد لكل شاشة (الإضافة تسمح بمديرين): كل بطاقة تُرفق عنصرها
  *   بمفتاح شريحة ثابت وفريد، ولا يُنشأ مدير لكل بطاقة.
  * - إعلانات الإضافة تمضي فوق كل نوافذ التطبيق، فلا بد من pause عند فتح
  *   نافذة/قائمة تغطي الإعلان وresume عند إغلاقها (يُدار ذلك هنا).
@@ -15,6 +17,8 @@
  *   (NativeAdPluginEvents.AdImpression في 8.5.1) هو حدث الظهور الموثّق
  *   الوحيد، و`nativeAdPaid` حدث إيراد لا ظهور، و`nativeAdFailedToLoad`
  *   فشل تحميل يُخفي البطاقة ويحرّر حجزها.
+ * - `invalidateLayout` يُمرَّر إلى الإضافة بعد تغيّر تخطيط يقوده التطبيق
+ *   (تبديل الشريحة الظاهرة) فيُعاد القياس بلا إعادة إنشاء ولا طلب ثانٍ.
  */
 
 import { AD_RESERVATION_TTL_MS } from './types';
@@ -174,7 +178,17 @@ export interface NativeFeedSessionHandle {
   ): Promise<NativeFeedHandle>;
   pause?(): Promise<void>;
   resume?(): void;
+  /** إعادة قياس بعد تغيّر تخطيط يقوده التطبيق (بلا طلب إعلان جديد). */
+  invalidateLayout?(): Promise<void>;
   destroy(): Promise<void>;
+}
+
+/** مستطيل منطقة العرض المتاحة للإعلان (بكسل CSS). */
+export interface NativeFeedVisibleArea {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface NativeFeedApi {
@@ -184,6 +198,10 @@ export interface NativeFeedApi {
     adId: string;
     template: unknown;
     style?: Record<string, unknown>;
+    /** Android وحده: صورة مؤقتة أثناء التمرير حتى يتوقف. */
+    androidScrollSnapshot?: boolean;
+    /** منطقة العرض المتاحة؛ تُقرأ عند كل تحديث موضع. */
+    visibleArea?: () => NativeFeedVisibleArea;
   }): Promise<NativeFeedSessionHandle>;
   /** `NativeAdTemplate.Medium` (المقاس 320px ويدعم الفيديو). */
   mediumTemplate: unknown;
@@ -232,6 +250,11 @@ export interface NativeFeedManager {
   blocked(): boolean;
   /** تغيّر تغطية النوافذ: إيقاف متزامن/استئناف مرة واحدة لكل تحوّل. */
   markOverlay(open: boolean): void;
+  /**
+   * يعيد القياس بعد تغيّر تخطيط يقوده التطبيق (تبديل الشريحة الظاهرة). يعيد
+   * true فقط إذا وقع القياس؛ ولا يطلب إعلاناً جديداً ولا يمسّ الحجز.
+   */
+  invalidateLayout(): Promise<boolean>;
   destroy(): Promise<void>;
   /** عدد الشرائح المرفقة (تشخيص واختبار). */
   attached(): number;
@@ -546,6 +569,24 @@ export function createNativeFeedManager(input: {
       // فحص حالة النوافذ عند اكتماله)، فترتيب pause ثم resume مضمون.
       requestResume();
     },
+    async invalidateLayout() {
+      // مدير مُدمَّر أو إضافة بلا إعادة قياس: لا شيء يُعاد قياسه.
+      if (destroyed) return false;
+      const invalidate = handle.invalidateLayout;
+      if (!invalidate) return false;
+      try {
+        await invalidate.call(handle);
+        return true;
+      } catch (error) {
+        // فشل إعادة القياس لا يُسقط الإعلان ولا يغيّر حجزه.
+        try {
+          console.warn('[ads] native feed invalidateLayout failed', error);
+        } catch {
+          // حتى تعذّر التسجيل لا يتغيّر شيء.
+        }
+        return false;
+      }
+    },
     async destroy() {
       if (destroyed) return;
       destroyed = true;
@@ -687,6 +728,11 @@ async function createManagerOnce(input: {
   unitId: string;
   feedId: string;
   overlay: NativeFeedOverlayState;
+  /** خيارات إنشاء إضافية للموضع (لقطة تمرير Android ومنطقة العرض). */
+  createOptions?: {
+    androidScrollSnapshot?: boolean;
+    visibleArea?: () => NativeFeedVisibleArea;
+  };
 }): Promise<ManagerCreation> {
   if (!input.api) return { ok: false, reason: 'unsupported' };
   let handle: NativeFeedSessionHandle;
@@ -695,6 +741,7 @@ async function createManagerOnce(input: {
       feedId: input.feedId,
       adId: input.unitId.trim(),
       template: input.api.mediumTemplate,
+      ...(input.createOptions ?? {}),
     });
   } catch {
     return { ok: false, reason: 'error' };
@@ -742,6 +789,15 @@ export async function acquireNativeFeedManager(input: {
   feedId: string;
   /** مصدر تغطية النوافذ (يُحقن في الاختبارات). */
   overlay?: NativeFeedOverlayState;
+  /**
+   * خيارات إنشاء الموضع: `androidScrollSnapshot` يجعل السحب الذي يبدأ فوق
+   * الإعلان يُسلَّم إلى WebView (شريحة الريلز)، و`visibleArea` يقصّ الإعلان على
+   * منطقة العرض بين الشريط العلوي وشريط التنقّل.
+   */
+  createOptions?: {
+    androidScrollSnapshot?: boolean;
+    visibleArea?: () => NativeFeedVisibleArea;
+  };
 }): Promise<OpenNativeFeedManagerResult> {
   if (!input.api) return { ok: false, reason: 'unsupported' };
   const unitId = input.unitId.trim();
