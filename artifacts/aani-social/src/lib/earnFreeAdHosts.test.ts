@@ -41,7 +41,10 @@ test('وسم الشعبية: الرصيد وزر الشحن عنصر واحد ب
   // عنصر واحد: الرصيد وزر الشحن في حاوية واحدة بحدود وزاوية واحدة.
   assert.equal(popularitySheet.includes('aria-label="العملات والشحن"'), true);
   assert.equal(popularitySheet.includes('aria-label="رصيد العملات"'), true);
-  assert.equal(popularitySheet.includes('border-r border-white/10'), true);
+  // خانة صغيرة: الرصيد ثم «شحن» وعلامة + وحدها، بلا شرح إضافي ظاهر.
+  assert.equal(popularitySheet.includes('border-r border-white/10'), false, 'خانة كبيرة');
+  assert.equal(popularitySheet.includes('<Plus size={12}'), true);
+  assert.equal(popularitySheet.includes('>رصيدك<'), false, 'شرح داخل الخانة');
   // زر الشحن يبقى معطّلاً حتى يكتمل تكامل Qi.
   assert.equal(popularitySheet.includes('خدمة الشحن غير متاحة'), true);
 });

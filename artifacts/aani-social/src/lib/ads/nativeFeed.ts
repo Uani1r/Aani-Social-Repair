@@ -19,6 +19,11 @@
  *   فشل تحميل يُخفي البطاقة ويحرّر حجزها.
  * - `invalidateLayout` يُمرَّر إلى الإضافة بعد تغيّر تخطيط يقوده التطبيق
  *   (تبديل الشريحة الظاهرة) فيُعاد القياس بلا إعادة إنشاء ولا طلب ثانٍ.
+ * - مهلة تحميل آمنة (`NATIVE_FEED_LOAD_TIMEOUT_MS`): إن لم يصل نهاية تحميل
+ *   (`nativeAdLoaded`/`nativeAdFailedToLoad`) تُحسم الشريحة بفشل مرة واحدة،
+ *   فينتهي وعدها ويُحرَّر مقعد الطابور، فلا يعلق إعلان تالٍ على تحميل ميت.
+ * - الحجز يقع في مسار الواجهة داخل مهمة الطابور (`NativeAdFrame`/`ReelAdSlide`)،
+ *   فتغطي صلاحيته (دقيقتان) التحميل نفسه لا انتظار المقعد.
  */
 
 import { AD_RESERVATION_TTL_MS } from './types';
@@ -172,6 +177,8 @@ export interface NativeFeedHandle {
 export interface NativeFeedSessionHandle {
   attach?(slotKey: string, element: unknown): Promise<void> | void;
   detach?(element: unknown): Promise<void> | void;
+  /** `NativeAdFeed.reload`: explicitly starts the SDK load for a nearby slot. */
+  reload?(slotKey: string): Promise<void> | void;
   addListener?(
     event: string,
     listener: (event: unknown) => void,
@@ -205,16 +212,25 @@ export interface NativeFeedApi {
   }): Promise<NativeFeedSessionHandle>;
   /** `NativeAdTemplate.Medium` (المقاس 320px ويدعم الفيديو). */
   mediumTemplate: unknown;
+  /**
+   * `NativeAdTemplate.Small` (المقاس 120px) لموضع داخل نافذة (بانر الشعبية)؛
+   * غيابه يعني Medium وحده، فلا يُمرَّر قالب غير موجود.
+   */
+  smallTemplate?: unknown;
 }
 
 export type NativeFeedReason = 'unsupported' | 'no_provider' | 'error';
 
 /** معالجات شريحة واحدة: تُنسب إليها الأحداث بعد التحقق من هويتها. */
+export type NativeFeedLoadOutcome = 'loaded' | 'failed';
+
 export interface NativeFeedSlotHandlers {
   onImpression?: (event: NativeFeedImpressionEvent) => void;
   onPaid?: (event: NativeFeedPaidEvent) => void;
   /** فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر حجزها. */
   onFailed?: () => void;
+  /** نهاية طلب SDK الفعلي، حتى لو فُصل العنصر قبل الحدث. */
+  onLoadSettled?: (outcome: NativeFeedLoadOutcome) => void;
 }
 
 export interface NativeFeedManager {
@@ -235,6 +251,8 @@ export interface NativeFeedManager {
     handlers?: NativeFeedSlotHandlers,
   ): Promise<boolean>;
   detach(slotKey: string): Promise<void>;
+  /** يبدأ طلب SDK لهذا الموضع صراحةً، ويعيد false عند تعذّر بدء التحميل. */
+  reload(slotKey: string): Promise<boolean>;
   /**
    * يوقف الإعلان وينتظر اكتمال الإخفاء. يعيد false إذا فشل `handle.pause()`،
    * فلا يُعدّ الإيقاف ناجحاً ويُمنع الإرفاق والاستئناف حتى تنجح محاولة تالية.
@@ -313,17 +331,56 @@ export interface NativeFeedOverlayState {
  *   يستدعي `handle.resume()` قبل اكتماله؛ يُؤجَّل الطلب ثم تُقرأ حالة النوافذ
  *   من جديد، فلا استئناف مبكر ولا استئناف مكرر.
  */
+/**
+ * مهلة تحميل إعلان Native: إن لم يصل حدث نهاية التحميل (`nativeAdLoaded` أو
+ * `nativeAdFailedToLoad`) تُحسم الشريحة بفشل، فيُحرَّر مقعد الطابور ولا يبقى
+ * تحميل معلّق يمنع الإعلانات التالية. وهي أقصر من صلاحية حجز الظهور في الخادم
+ * (دقيقتان)، فلا يظهر إعلان بحجز منتهٍ.
+ */
+export const NATIVE_FEED_LOAD_TIMEOUT_MS = 10_000;
+
 export function createNativeFeedManager(input: {
   feedId: string;
   handle: NativeFeedSessionHandle;
+  /** مهلة التحميل بالمللي ثانية؛ الافتراضي `NATIVE_FEED_LOAD_TIMEOUT_MS`. */
+  loadTimeoutMs?: number;
 }): NativeFeedManager {
   const feedId = input.feedId.trim();
   const handle = input.handle;
+  const loadTimeoutMs = Number.isFinite(input.loadTimeoutMs)
+    ? Math.max(0, Math.trunc(input.loadTimeoutMs as number))
+    : NATIVE_FEED_LOAD_TIMEOUT_MS;
   const slots = new Map<string, {
     element: unknown;
     handlers: NativeFeedSlotHandlers;
   }>();
+  const pendingLoads = new Map<string, {
+    promise: Promise<NativeFeedLoadOutcome>;
+    settle: (outcome: NativeFeedLoadOutcome) => void;
+    onLoadSettled: (outcome: NativeFeedLoadOutcome) => void;
+    /** مهلة التحميل: تُنهي الانتظار بفشل آمن فلا يبقى مقعد الطابور محجوزاً. */
+    timeout: ReturnType<typeof setTimeout> | null;
+  }>();
   const listeners: NativeFeedHandle[] = [];
+  const settleLoad = (slotKey: string, outcome: NativeFeedLoadOutcome): void => {
+    const pending = pendingLoads.get(slotKey);
+    if (!pending) return;
+    pendingLoads.delete(slotKey);
+    if (pending.timeout !== null) clearTimeout(pending.timeout);
+    try {
+      pending.onLoadSettled(outcome);
+    } finally {
+      pending.settle(outcome);
+    }
+  };
+  /**
+   * مهلة تحميل آمنة: إن لم يصل `nativeAdLoaded` ولا `nativeAdFailedToLoad`
+   * تُحسم الشريحة بفشل، فينتهي وعدها ويُحرَّر مقعد الطابور، فلا تعلق
+   * الإعلانات التالية على تحميل لم يكتمل أبداً.
+   */
+  const timeoutLoad = (slotKey: string): void => {
+    settleLoad(slotKey, 'failed');
+  };
   let readyState: 'idle' | 'ready' | 'failed' = 'idle';
   let readyPromise: Promise<boolean> | null = null;
   let destroyed = false;
@@ -343,23 +400,31 @@ export function createNativeFeedManager(input: {
 
   const dispatch = (
     event: unknown,
-    kind: 'impression' | 'paid' | 'failed',
+    kind: 'impression' | 'paid' | 'failed' | 'loaded',
   ): void => {
     const identity = readEventIdentity(event);
     if (!identity) return;
     // تدفق آخر أو شريحة غير مرفقة: لا تُعالج ولا تُوكَّل لبطاقة أخرى.
     if (identity.feedId !== feedId) return;
     const slot = slots.get(identity.slotKey);
+    if (kind === 'loaded') {
+      settleLoad(identity.slotKey, 'loaded');
+      return;
+    }
+    if (kind === 'failed') {
+      try {
+        slot?.handlers.onFailed?.();
+      } finally {
+        settleLoad(identity.slotKey, 'failed');
+      }
+      return;
+    }
     if (!slot) return;
     if (kind === 'impression') {
       slot.handlers.onImpression?.({
         feedId: identity.feedId,
         slotKey: identity.slotKey,
       });
-      return;
-    }
-    if (kind === 'failed') {
-      slot.handlers.onFailed?.();
       return;
     }
     slot.handlers.onPaid?.(readPaidEvent(event));
@@ -378,7 +443,7 @@ export function createNativeFeedManager(input: {
       const addListener = handle.addListener.bind(handle);
       const register = async (
         event: string,
-        kind: 'impression' | 'paid' | 'failed',
+        kind: 'impression' | 'paid' | 'failed' | 'loaded',
       ): Promise<boolean> => {
         try {
           listeners.push(await addListener(event, (payload) => {
@@ -392,8 +457,9 @@ export function createNativeFeedManager(input: {
       // المستمعان الأساسيان: بلا أحدهما لا احتساب ولا إخفاء عند الفشل.
       const impressionOk = await register('nativeAdImpression', 'impression');
       const failedOk = await register('nativeAdFailedToLoad', 'failed');
-      if (!impressionOk || !failedOk) {
-        // تنظيف جزئي: لا مستمع يبقى ولا مقبض يعيش بلا احتساب.
+      const loadedOk = await register('nativeAdLoaded', 'loaded');
+      if (!impressionOk || !failedOk || !loadedOk) {
+        // تنظيف جزئي: لا مستمع يبقى ولا مقبض يعيش بلا احتساب أو ضبط تزامن.
         for (const listener of listeners) await quietly(() => listener.remove());
         listeners.length = 0;
         readyState = 'failed';
@@ -521,6 +587,10 @@ export function createNativeFeedManager(input: {
       if (destroyed || !feedId || !key) return false;
       const ready = await ensureReady();
       if (!ready || destroyed) return false;
+      // لا يُعاد استخدام مفتاح شريحة حتى ينتهي تحميله السابق فعلياً.
+      const previousLoad = pendingLoads.get(key);
+      if (previousLoad) await previousLoad.promise;
+      if (destroyed) return false;
       // نافذة مفتوحة أو إخفاء جارٍ/فاشل: يُنتظر اكتمال الإيقاف قبل الإرفاق،
       // فلا يظهر إعلان فوق نافذة، ولا يُرفق إعلان بعد فشل الإخفاء.
       if (overlayOpen || paused || pauseFailed) {
@@ -528,11 +598,25 @@ export function createNativeFeedManager(input: {
         if (!pausedOk || destroyed) return false;
       }
       slots.set(key, { element, handlers });
+      if (handlers.onLoadSettled) {
+        let settle!: (outcome: NativeFeedLoadOutcome) => void;
+        const promise = new Promise<NativeFeedLoadOutcome>((resolve) => {
+          settle = resolve;
+        });
+        const timeout = setTimeout(() => timeoutLoad(key), loadTimeoutMs);
+        pendingLoads.set(key, {
+          promise,
+          settle,
+          onLoadSettled: handlers.onLoadSettled,
+          timeout,
+        });
+      }
       if (handle.attach) {
         try {
           await handle.attach(key, element);
         } catch {
           slots.delete(key);
+          settleLoad(key, 'failed');
           return false;
         }
       }
@@ -543,7 +627,26 @@ export function createNativeFeedManager(input: {
       const slot = slots.get(key);
       if (!slot) return;
       slots.delete(key);
+      // التحميل الجاري لا يُحرَّر هنا: مقعده يبقى حتى حدث النهاية أو المهلة،
+      // فلا يبدأ تحميل ثالث فوق سقف التزامن لمجرد إزالة العنصر.
       if (handle.detach) await quietly(() => handle.detach?.(slot.element));
+    },
+    async reload(slotKey) {
+      const key = slotKey.trim();
+      if (destroyed || !slots.has(key)) return false;
+      // اكتمل التحميل التلقائي أثناء الإرفاق: لا نُصدر طلباً ثانياً.
+      if (!pendingLoads.has(key)) return true;
+      if (!handle.reload) {
+        settleLoad(key, 'failed');
+        return false;
+      }
+      try {
+        await handle.reload(key);
+        return true;
+      } catch {
+        settleLoad(key, 'failed');
+        return false;
+      }
     },
     pause() {
       if (destroyed) return Promise.resolve(false);
@@ -590,6 +693,9 @@ export function createNativeFeedManager(input: {
     async destroy() {
       if (destroyed) return;
       destroyed = true;
+      // لا نزيل مستمع الحدث ولا نهدم الجلسة قبل نهاية تحميل بدأه الطابور:
+      // مهلة التحميل تضمن نهايته، فلا يتعلّق التدمير على حدث لن يصل.
+      await Promise.all([...pendingLoads.values()].map((pending) => pending.promise));
       slots.clear();
       paused = false;
       pauseAttempt = null;
@@ -629,8 +735,20 @@ interface PendingManager {
 const feedManagers = new Map<string, FeedManagerEntry>();
 const pendingManagers = new Map<string, PendingManager>();
 let overlayObserver: MutationObserver | null = null;
-let overlayOpen = false;
-const overlayListeners = new Set<(open: boolean) => void>();
+
+/**
+ * مستمع تغطية واحدة: كل مستمع له استثناؤه، فإعلان نافذة الشعبية لا يُوقفه
+ * فتحُ نافذته هو، ويُوقفه فتح نافذة أخرى فوقها (السجل).
+ */
+interface OverlayListenerEntry {
+  /** عناصر تُستثنى (نافذة تحمل إعلانها داخلها). */
+  ignore: string;
+  /** آخر حالة أُبلغ عنها، فلا إبلاغ بلا تحوّل. */
+  open: boolean;
+  notify: (open: boolean) => void;
+}
+
+const overlayListeners = new Set<OverlayListenerEntry>();
 
 /** أي نافذة/قائمة تغطي الإعلان (Radix dialog/sheet/menu/listbox). */
 const OVERLAY_SELECTOR = [
@@ -640,22 +758,31 @@ const OVERLAY_SELECTOR = [
   '[role="listbox"]:not([data-state="closed"])',
 ].join(',');
 
-function hasOpenOverlay(): boolean {
+/**
+ * هل توجد نافذة/قائمة تغطي الإعلان الآن؟ `ignore` يستثني نافذة بعينها
+ * (النافذة التي تحمل الإعلان داخلها) فلا تُوقف إعلانها هي.
+ */
+function hasOpenOverlay(ignore = ''): boolean {
   if (typeof document === 'undefined') return false;
   try {
-    return Boolean(document.querySelector(OVERLAY_SELECTOR));
+    const matches = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (const element of Array.from(matches)) {
+      if (ignore && element.matches(ignore)) continue;
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }
 }
 
 function applyOverlayState(): void {
-  const open = hasOpenOverlay();
-  if (open === overlayOpen) return;
-  overlayOpen = open;
-  for (const listener of [...overlayListeners]) {
+  for (const entry of [...overlayListeners]) {
+    const open = hasOpenOverlay(entry.ignore);
+    if (open === entry.open) continue;
+    entry.open = open;
     try {
-      listener(open);
+      entry.notify(open);
     } catch {
       // فشل مستمع تغطية لا يمنع بقية المدراء من الإيقاف/الاستئناف.
     }
@@ -665,7 +792,6 @@ function applyOverlayState(): void {
 function startOverlayWatch(): void {
   if (overlayObserver || typeof document === 'undefined') return;
   if (typeof MutationObserver === 'undefined') return;
-  overlayOpen = hasOpenOverlay();
   overlayObserver = new MutationObserver(() => applyOverlayState());
   overlayObserver.observe(document.body, {
     childList: true,
@@ -678,20 +804,35 @@ function startOverlayWatch(): void {
 function stopOverlayWatch(): void {
   overlayObserver?.disconnect();
   overlayObserver = null;
-  overlayOpen = false;
+}
+
+/**
+ * مصدر تغطية النوافذ لمكوّن واحد، مع استثناء اختياري: نافذة وسم الشعبية تحمل
+ * إعلانها داخل عنصرها، فتُستثنى من إيقاف مديرها هي وحدها — ويبقى إيقافه عند
+ * فتح أي نافذة أخرى فوقها (سجل الشعبية).
+ */
+export function createDocumentOverlayState(ignore?: string): NativeFeedOverlayState {
+  const filter = typeof ignore === 'string' ? ignore.trim() : '';
+  return {
+    open: () => hasOpenOverlay(filter),
+    watch: (listener) => {
+      const entry: OverlayListenerEntry = {
+        ignore: filter,
+        open: hasOpenOverlay(filter),
+        notify: listener,
+      };
+      overlayListeners.add(entry);
+      startOverlayWatch();
+      return () => {
+        overlayListeners.delete(entry);
+        if (overlayListeners.size === 0) stopOverlayWatch();
+      };
+    },
+  };
 }
 
 /** مراقب الصفحة الافتراضي: مصدر واحد لكل المدراء. */
-const documentOverlay: NativeFeedOverlayState = {
-  open: () => hasOpenOverlay(),
-  watch: (listener) => {
-    startOverlayWatch();
-    overlayListeners.add(listener);
-    return () => {
-      overlayListeners.delete(listener);
-    };
-  },
-};
+const documentOverlay: NativeFeedOverlayState = createDocumentOverlayState();
 
 async function releaseManager(feedId: string): Promise<void> {
   const entry = feedManagers.get(feedId);
@@ -728,26 +869,37 @@ async function createManagerOnce(input: {
   unitId: string;
   feedId: string;
   overlay: NativeFeedOverlayState;
-  /** خيارات إنشاء إضافية للموضع (لقطة تمرير Android ومنطقة العرض). */
+  /**
+   * خيارات إنشاء إضافية للموضع (لقطة تمرير Android ومنطقة العرض والقالب).
+   * `template` يُختار بالموضع: Small (120px) داخل نافذة الشعبية، وغيابه = Medium.
+   */
   createOptions?: {
     androidScrollSnapshot?: boolean;
     visibleArea?: () => NativeFeedVisibleArea;
+    template?: unknown;
   };
+  /** مهلة التحميل بالمللي ثانية؛ تمرَّر إلى المدير (تُحقن في الاختبار). */
+  loadTimeoutMs?: number;
 }): Promise<ManagerCreation> {
   if (!input.api) return { ok: false, reason: 'unsupported' };
   let handle: NativeFeedSessionHandle;
+  const { template, ...createOptions } = input.createOptions ?? {};
   try {
     handle = await input.api.create({
       feedId: input.feedId,
       adId: input.unitId.trim(),
-      template: input.api.mediumTemplate,
-      ...(input.createOptions ?? {}),
+      template: template ?? input.api.mediumTemplate,
+      ...createOptions,
     });
   } catch {
     return { ok: false, reason: 'error' };
   }
 
-  const manager = createNativeFeedManager({ feedId: input.feedId, handle });
+  const manager = createNativeFeedManager({
+    feedId: input.feedId,
+    handle,
+    loadTimeoutMs: input.loadTimeoutMs,
+  });
   // لا مدير صالح بلا مستمعَي الظهور والفشل: يُدمَّر المقبض كله.
   const ready = await manager.ready();
   if (!ready) {
@@ -797,7 +949,11 @@ export async function acquireNativeFeedManager(input: {
   createOptions?: {
     androidScrollSnapshot?: boolean;
     visibleArea?: () => NativeFeedVisibleArea;
+    /** القالب المطلوب لهذا الموضع (Small داخل نافذة الشعبية)؛ غيابه = Medium. */
+    template?: unknown;
   };
+  /** مهلة التحميل بالمللي ثانية (اختبار)؛ الافتراضي `NATIVE_FEED_LOAD_TIMEOUT_MS`. */
+  loadTimeoutMs?: number;
 }): Promise<OpenNativeFeedManagerResult> {
   if (!input.api) return { ok: false, reason: 'unsupported' };
   const unitId = input.unitId.trim();

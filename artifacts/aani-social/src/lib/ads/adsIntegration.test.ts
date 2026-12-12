@@ -8,8 +8,9 @@
  *     بلا Interstitial ملء الشاشة، وبإيقاف فيديو الريل السابق واستئنافه.
  *  3. Stories: الإعلان بين مجموعات القصص، والانتقال يُؤجَّل حتى إغلاقه،
  *     والإغلاق/التخطي عند الفشل بلا شاشة سوداء.
- *  4. بانر الشعبية: موصول بنافذة الوسم ويحجز مساحة بدل تغطية الأزرار،
- *     ويُزال مع مستمعاته عند الإغلاق، ويعرض الرصيد الحقيقي.
+ *  4. وسم الشعبية: إعلان Native Banner داخل النافذة أسفل العنوان عبر الطابور
+ *     المشترك ومدير واحد، بدورة حياة تُخفيه في الخلفية وتُفرّغه عند الإغلاق،
+ *     ويعرض الرصيد الحقيقي.
  *  5. مسار المكافأة على الأجهزة: زر ← متحكّم ← earnAdReward الخادمي،
  *     ولا منح من العميل، والرصيد يُقرأ من جديد بعد التأكيد.
  *
@@ -31,10 +32,14 @@ const reelAdSlide = read('./components/ads/ReelAdSlide.tsx');
 const reelsNativeAd = read('./lib/ads/reelsNativeAd.ts');
 const adFrame = read('./components/ads/AdFrame.tsx');
 const nativeAdFrame = read('./components/ads/NativeAdFrame.tsx');
+const nativeFeed = read('./lib/ads/nativeFeed.ts');
+const preload = read('./lib/ads/preload.ts');
+const providerNative = read('./lib/ads/providerNative.ts');
 const storyAdOverlay = read('./components/ads/StoryAdOverlay.tsx');
 const storiesBar = read('./components/StoriesBar.tsx');
 const popularitySheet = read('./components/PopularityGiftsSheet.tsx');
-const popularityHook = read('./hooks/usePopularityBanner.ts');
+const popularityBanner = read('./components/ads/PopularityAdBanner.tsx');
+const popularitySlot = read('./lib/ads/popularitySlot.ts');
 const earnButton = read('./components/EarnFreeAdButton.tsx');
 const rewardUi = read('./lib/adRewardUi.ts');
 const adRewards = read('./lib/adRewards.ts');
@@ -49,6 +54,10 @@ test('Feed: NativeAdFeed (قالب Medium) يبقى بطاقة التدفق عل
   assert.equal(nativeAdFrame.includes('NativeAdFeed'), true);
   assert.equal(nativeAdFrame.includes('NativeAdTemplate'), true);
   assert.equal(nativeAdFrame.includes('Medium'), true);
+  assert.equal(nativeAdFrame.includes('adPreloadQueue.prepare(preloadKey'), true);
+  assert.equal(nativeAdFrame.includes('await loadPromise'), true);
+  assert.equal(nativeFeed.includes("register('nativeAdLoaded', 'loaded')"), true);
+  assert.equal(nativeFeed.includes('handle.reload(key)'), true);
 });
 
 test('Feed: بطاقة الإعلان تلبس تخطيط بطاقة المنشور مع علامة إعلان ظاهرة', () => {
@@ -96,6 +105,9 @@ test('Reels: إعلان أصلي داخل التسلسل، ولا Interstitial �
   assert.equal(reelAdSlide.includes('clipToViewport('), true);
   // ولا إعلان مكرر: طلب واحد بعد بدء الطلب، وإعادة قياس عند تبديل الشريحة.
   assert.equal(reelAdSlide.includes('if (!near || startedRef.current) return undefined;'), true);
+  assert.equal(reelAdSlide.includes('adPreloadQueue.prepare(preloadKey'), true);
+  assert.equal(reelAdSlide.includes('await loadPromise'), true);
+  assert.equal(reelAdSlide.includes('manager.reload(adSlotKey)'), true);
   assert.equal(reelAdSlide.includes('managerRef.current?.invalidateLayout()'), true);
   // علامة «إعلان» ظاهرة دائماً: نص العلامة نفسه في الشريحة (الفراغات
   // والأسطر لا تغيّر النص المعروض)، والعنصر يحمل التسمية لقارئ الشاشة.
@@ -107,6 +119,14 @@ test('Reels: إعلان أصلي داخل التسلسل، ولا Interstitial �
 
 test('Stories: الإعلان بين المجموعات والانتقال مؤجَّل حتى إغلاقه', () => {
   assert.equal(storiesBar.includes('storyAdDue('), true);
+  assert.equal(storiesBar.includes('storyAdPrefetchDue('), true);
+  assert.equal(storiesBar.includes('prepareStoryInterstitialPreload()'), true);
+  assert.equal(storiesBar.includes('clearStoryInterstitialPreload()'), true);
+  assert.equal(providerNative.includes('readSavedAdConsent'), true);
+  assert.equal(providerNative.includes('storyInterstitialPreload.consume(adId)'), true);
+  assert.equal(providerNative.includes('adPreloadQueue.prepare(`stories:${unit}`'), true);
+  assert.equal(providerNative.includes('adPreloadQueue.drop(`stories:${unit}`)'), true);
+  assert.equal(preload.includes('export const adPreloadQueue'), true);
   assert.equal(storiesBar.includes('<StoryAdOverlay'), true);
   // الاستحقاق يُسجَّل مؤجَّلاً، والانتقال لا يقع قبل إغلاق الإعلان.
   assert.equal(storiesBar.includes('pendingStoryAdAdvanceRef.current = true;'), true);
@@ -125,14 +145,37 @@ test('Stories: الإعلان بين المجموعات والانتقال مؤ�
   assert.equal(storyAdOverlay.includes('controller.abort()'), true);
 });
 
-test('بانر الشعبية: موصول بالنافذة ويُزيل مستمعاته عند الإغلاق', () => {
-  assert.equal(popularitySheet.includes('usePopularityBanner(open)'), true);
-  assert.equal(popularitySheet.includes('paddingBottom: bannerReserve'), true);
-  // الخطّاف: متحكّم واحد، إغلاق يُزيل البانر، وإزالة المستمعين والمساحة.
-  assert.equal(popularityHook.includes('createPopularityBannerController'), true);
-  assert.equal(popularityHook.includes('void controller.dismiss();'), true);
-  assert.equal(popularityHook.includes('void listener.remove();'), true);
-  assert.equal(popularityHook.includes('setReserve(0)'), true);
+test('وسم الشعبية: إعلان Native داخل النافذة أسفل العنوان بدورة حياة محكمة', () => {
+  // المكوّن داخل النافذة أسفل العنوان، ولا بانر على حافة الشاشة ولا مساحة سفلية.
+  assert.equal(popularitySheet.includes('<PopularityAdBanner open={open} />'), true);
+  assert.equal(popularitySheet.includes('usePopularityBanner('), false, 'بانر حافة الشاشة');
+  assert.equal(popularitySheet.includes('paddingBottom: bannerReserve'), false);
+  // النافذة تحمل إعلانها: تُستثنى من الإيقاف العام لإعلانها هي وحدها،
+  // ونافذة السجل فوقها تُوقف الإعلان (ليست مستثناة).
+  assert.equal(popularitySheet.includes('data-ad-owner="popularity-sheet"'), true);
+  // التحميل عبر الطابور المشترك ومدير واحد، وقالب Small داخل النافذة.
+  assert.equal(popularityBanner.includes('adPreloadQueue.prepare('), true);
+  assert.equal(popularityBanner.includes('adPreloadQueue.drop(preloadKey)'), true);
+  assert.equal(popularityBanner.includes('acquireNativeFeedManager('), true);
+  assert.equal(popularityBanner.includes('createDocumentOverlayState('), true);
+  assert.equal(popularityBanner.includes('smallTemplate'), true);
+  assert.equal(popularityBanner.includes('NativeAdTemplate?.Small'), true);
+  // الوحدة تُقرأ من بيئة البناء التي يعزلها سكربت Debug عن الإنتاج.
+  assert.equal(popularityBanner.includes('readPopularityBannerUnit('), true);
+  // دورة الحياة: إغلاق يُفصل ويُحرّر، وخلفية/عودة عبر مستمع حالة التطبيق.
+  assert.equal(popularityBanner.includes('createPopularitySlotLifecycle('), true);
+  assert.equal(popularityBanner.includes("App.addListener('appStateChange'"), true);
+  assert.equal(popularityBanner.includes('lifecycle.background()'), true);
+  assert.equal(popularityBanner.includes('lifecycle.foreground()'), true);
+  assert.equal(popularityBanner.includes('void lifecycle.close();'), true);
+  // منع التحميل المكرر والفشل المخفي في الدورة النقية.
+  assert.equal(popularitySlot.includes('if (pending) return pending;'), true);
+  assert.equal(popularitySlot.includes('await disposeOnce();'), true);
+  // علامتا الإعلان ظاهرتان، ولا وحدة إعلان مكتوبة في المكوّن (بيئة البناء).
+  const rendered = popularityBanner.replace(/\s+/g, '');
+  assert.equal(rendered.includes('>إعلان<'), true, 'علامة إعلان غير معروضة');
+  assert.equal(rendered.includes('>ممول<'), true);
+  assert.equal(popularityBanner.includes('ca-app-pub-'), false, 'وحدة مكتوبة في المكوّن');
 });
 
 test('مسار المكافأة على الأجهزة: زر ← متحكّم ← earnAdReward، وتدفّق نقي واحد', () => {

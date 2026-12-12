@@ -81,10 +81,10 @@ export default function EarnFreeAdButton({ currentUserId }: EarnFreeAdButtonProp
           setPhase(null);
         }
       }}
-      className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#3A3A3E] bg-[#1A1A1E] px-4 py-3.5 text-sm font-bold text-[#22C55E] transition hover:bg-[#222226] disabled:cursor-not-allowed disabled:opacity-60"
+      className="flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl border border-[#3A3A3E] bg-[#1A1A1E] px-3 py-3 text-[13px] font-bold text-[#22C55E] transition hover:bg-[#222226] disabled:cursor-not-allowed disabled:opacity-60"
     >
       <span aria-hidden="true">🎬</span>
-      <span>{busy ? adRewardPhaseLabel(phase) : 'اكسب مجاناً'}</span>
+      <span className="whitespace-nowrap">{busy ? adRewardPhaseLabel(phase) : 'اكسب مجاناً'}</span>
     </button>
   );
 }

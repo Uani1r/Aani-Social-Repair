@@ -1,13 +1,18 @@
 /**
- * بانر الشعبية داخل نافذة وسم الشعبية — Banner حقيقي على Android وحده.
+ * إعلان نافذة وسم الشعبية — Native حقيقي على Android وحده.
  *
- * - الوحدة وحدة مستقلة بمتغير بناء عام جديد: `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER`.
- *   بلا قيمة = لا بانر وبلا مكان محجوز (لا إعلان وهمي ولا مساحة فارغة).
+ * - الوحدة وحدة Native، لا Banner: وحدة Banner القديمة لهذا الموضع لا تُطلب فيه
+ *   أبداً (ولا معرّفها في المصدر).
+ * - متغير البناء العام نفسه: `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER`، وقيمته
+ *   من السكربت وحده: معرّف Google الاختباري في بناء APK Debug، ووحدة Native
+ *   الإنتاجية (وحدة Feed الأصلية) في إصدار الإنتاج. لا معرّف إنتاج ولا اختباري
+ *   في هذا الملف، وكل سكربت يرفض وحدة الآخر قبل البناء.
+ * - بلا قيمة = لا إعلان وبلا مكان محجوز (لا إعلان وهمي ولا مساحة فارغة).
  * - الموافقة (UMP/ATT) شرط قبل أي طلب، كما في بقية المواضع.
  * - بانر واحد لكل فتح للنافذة: إعادة الرسم لا تُظهر بانراً ثانياً، والإغلاق
  *   يزيله (`removeBanner`) فلا يبقى فوق شاشة أخرى.
- * - هذا الملف نقي: البانر نفسه يُرسم بواجهة الإضافة في الخطّاف
- *   (`usePopularityBanner`)، فلا SDK ولا React هنا.
+ * - هذا الملف نقي بلا SDK وبلا React: قرار الوحدة/المنصة والتحكّم بالعرض هنا،
+ *   ورسم الإعلان داخل النافذة في `PopularityAdBanner` (NativeAdFeed — Small).
  *
  * دورة الحياة في المتحكّم (لا في الخطّاف):
  *   idle ──present──► presenting ──show──► presented ──dismiss──► idle
@@ -31,6 +36,12 @@ export const POPULARITY_BANNER_UNIT_ENV = 'VITE_ADS_NATIVE_UNIT_POPULARITY_BANNE
 
 /** المنصات التي يُعرض عليها البانر: Android وحده (iOS لا يتغيّر هنا). */
 export const POPULARITY_BANNER_PLATFORMS: readonly string[] = ['android'];
+
+/**
+ * وحدة الإنتاج لهذا الموضع: وحدة Feed الأصلية نفسها (Native) وليست Banner.
+ * القيمة نفسها تُمرّرها بيئة بناء الإصدار (`android-release.yml`)، ولا تُكتب
+ * هنا: لا معرّف إنتاج ولا اختباري في الكود، فتبقى كل حزمة نظيفة من وحدة الآخر.
+ */
 
 /** سبب عدم عرض البانر — لا يعني خطأً في التطبيق ولا يوقف النافذة. */
 export type PopularityBannerSkipReason =
@@ -59,6 +70,13 @@ export type PopularityBannerOutcome =
 export function readPopularityBannerUnit(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
+
+/**
+ * وحدة إعلان النافذة: قيمة بناء واحدة، يمرّرها السكربت المناسب وحده —
+ * معرّف Google الاختباري في بناء APK Debug، ووحدة Native الإنتاجية في إصدار
+ * الإنتاج. كل سكربت يتحقق من وحدته قبل البناء ويرفض غيرها، فلا وحدة إنتاج في
+ * Debug ولا معرّف اختباري في Release، ولا معرّف Banner في أي منهما.
+ */
 
 export interface PopularityBannerDecisionInput {
   /** منصة Capacitor الحالية (`android`/`ios`/`web`). */

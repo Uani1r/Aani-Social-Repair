@@ -21,7 +21,8 @@
 
 import { Capacitor } from '@capacitor/core';
 
-import { ensureAdConsent } from '@/lib/adRewards';
+import { ensureAdConsent, readSavedAdConsent } from '@/lib/adRewards';
+import { adPreloadQueue, createStoryAdPreload } from './preload';
 import {
   nativeFormatFor,
   nativePlatformOf,
@@ -66,6 +67,40 @@ export function readNativeUnit(
     platform,
     import.meta.env as unknown as Record<string, unknown>,
   );
+}
+
+let storyInterstitialPreloadUnit = '';
+
+function readStoryInterstitialUnit(): string {
+  const platform = nativePlatform();
+  storyInterstitialPreloadUnit = platform ? readNativeUnit('stories', platform) : '';
+  return storyInterstitialPreloadUnit;
+}
+
+const storyInterstitialPreload = createStoryAdPreload({
+  consent: readSavedAdConsent,
+  unit: readStoryInterstitialUnit,
+  prepareAd: async (unit) => {
+    const loaded = await adPreloadQueue.prepare(`stories:${unit}`, async () => {
+      const { AdMob } = await import('@capacitor-community/admob');
+      await AdMob.prepareInterstitial({ adId: unit });
+      return true;
+    });
+    if (loaded !== true) throw new Error('Story interstitial preload failed');
+  },
+});
+
+/** تجهيز اختياري لا يقرأ الموافقة ولا يبدأ UMP؛ يستخدم قراراً محفوظاً فقط. */
+export function prepareStoryInterstitialPreload(): Promise<boolean> {
+  return storyInterstitialPreload.prepare();
+}
+
+/** فصل التجهيز غير المستهلك عند إغلاق عارض القصص. */
+export function clearStoryInterstitialPreload(): void {
+  storyInterstitialPreload.clear();
+  const unit = storyInterstitialPreloadUnit;
+  storyInterstitialPreloadUnit = '';
+  if (unit) adPreloadQueue.drop(`stories:${unit}`);
 }
 
 /**
@@ -124,7 +159,17 @@ export function createNativeAdProvider(): AdProvider {
         const { AdMob } = await import('@capacitor-community/admob');
         // أُلغي أثناء استيراد الجسر: لا نحمّل إعلاناً لطلب لم يعد مطلوباً.
         if (isCancelled(signal)) return CANCELLED;
-        await AdMob.prepareInterstitial({ adId });
+        // تجهيز القصص يمر بالطابور المشترك، ويستهلك الإعلان المحضَّر للوحدة
+        // المطابقة فقط؛ وعند غيابه ينتظر التحميل الفعلي قبل بدء العرض.
+        let prepared = storyInterstitialPreload.consume(adId);
+        if (!prepared) {
+          prepared = await storyInterstitialPreload.prepare();
+          if (!prepared) return { kind: 'none', reason: 'no_inventory' };
+          // الإلغاء بعد التحميل يترك الإعلان المحضَّر صالحاً للاستخدام التالي.
+          if (isCancelled(signal)) return CANCELLED;
+          prepared = storyInterstitialPreload.consume(adId);
+        }
+        if (!prepared) return { kind: 'none', reason: 'no_inventory' };
         // أُلغي بعد التحضير: لا عرض إطلاقاً، والإعلان المحضَّر يُهمل بلا حساب
         // ظهور (هذا الفحص هو الأخير قبل showInterstitial مباشرة).
         if (isCancelled(signal)) return CANCELLED;

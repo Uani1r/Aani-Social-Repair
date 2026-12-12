@@ -9,7 +9,8 @@ import { resolveMediaUrl } from '@/lib/mediaAccess';
 import { displayName } from '@/lib/types';
 import type { Profile } from '@/lib/types';
 import StoryAdOverlay from '@/components/ads/StoryAdOverlay';
-import { fetchAdsSettings, storyAdDue } from '@/lib/ads';
+import { clearStoryInterstitialPreload, fetchAdsSettings, prepareStoryInterstitialPreload, storyAdDue } from '@/lib/ads';
+import { storyAdPrefetchDue } from '@/lib/ads/preload';
 import type { AdsSettings } from '@/lib/ads/types';
 import { notifySeenStoryIdsChanged, readSeenStoryIds, writeSeenStoryIds } from '@/lib/seenStories';
 import {
@@ -265,11 +266,21 @@ export default function StoriesBar({
     // والفاصل = max(insertAfterItems, minIntervalItems): لو كان الحد الأدنى
     // أكبر من عدد العناصر قبل الإعلان فلا يتقارب إعلانان أكثر من المسموح.
     storyGroupsSinceAdRef.current += 1;
+    if (storyAdPrefetchDue({ settings: adsSettings, groupsSinceAd: storyGroupsSinceAdRef.current })) {
+      // لا يُقرأ UMP هنا: يجهّز فقط إن كان قرار الموافقة المحفوظ مسبقاً granted.
+      void prepareStoryInterstitialPreload();
+    }
     if (!storyAdDue({ settings: adsSettings, groupsSinceAd: storyGroupsSinceAdRef.current })) return false;
     storyGroupsSinceAdRef.current = 0;
     setStoryAdOpen(true);
     return true;
   }, [adsSettings]);
+
+  // الإغلاق أو مغادرة العارض يفصل أي تجهيز غير مستهلك؛ إعادة فتحه تبدأ جيلاً جديداً.
+  useEffect(() => {
+    if (!activeUserGroup && !archiveViewerOpen) clearStoryInterstitialPreload();
+  }, [activeUserGroup, archiveViewerOpen]);
+  useEffect(() => () => clearStoryInterstitialPreload(), []);
   // انتقال مؤجَّل بعد إعلان القصص: يُنفَّذ مرة واحدة عند إغلاق الإعلان، فلا
   // تبدأ قصة المجموعة التالية تحت الإعلان ولا يفقد المستخدم موضعه.
   const pendingStoryAdAdvanceRef = useRef(false);
