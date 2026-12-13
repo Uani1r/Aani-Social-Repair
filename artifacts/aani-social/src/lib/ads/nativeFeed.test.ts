@@ -76,6 +76,14 @@ function createFakeApi(options: {
     async addListener(event, listener) {
       calls.push(`listen:${event}`);
       if (options.failEvents?.includes(event)) throw new Error(`listen:${event}`);
+      /** إزالة حقيقية: المستمع يزول من الجلسة أيضاً، لا يُسجَّل الإزالة فقط. */
+      const remove = async (): Promise<void> => {
+        const current = listeners.get(event) ?? [];
+        const index = current.indexOf(listener as Listener);
+        if (index >= 0) current.splice(index, 1);
+        listenersRemoved.push(event);
+        calls.push(`remove:${event}`);
+      };
       // تسجيل معلّق: لا يُحسم حتى يُحرَّر، فمهلة التجهيز تُنهي الإرفاق أولاً.
       if (options.hangEvents?.includes(event) && !hangUsed) {
         hangUsed = true;
@@ -85,24 +93,14 @@ function createFakeApi(options: {
             const list = listeners.get(event) ?? [];
             list.push(listener as Listener);
             listeners.set(event, list);
-            resolve({
-              async remove() {
-                listenersRemoved.push(event);
-                calls.push(`remove:${event}`);
-              },
-            });
+            resolve({ remove });
           };
         });
       }
       const list = listeners.get(event) ?? [];
       list.push(listener as Listener);
       listeners.set(event, list);
-      return {
-        async remove() {
-          listenersRemoved.push(event);
-          calls.push(`remove:${event}`);
-        },
-      };
+      return { remove };
     },
     async pause() {
       calls.push('pause:start');
@@ -713,6 +711,122 @@ test('إلغاء أثناء pause: الإرفاق المتأخر لا يبدأ �
     await manager.destroy();
     await destroyNativeFeedManagers();
   }
+});
+
+test('تجهيز معلّق ثم destroy: يُزال المستمع المتأخر ولا يُهدم المقبض تحته', async () => {
+  const fake = createFakeApi({ hangEvents: ['nativeAdImpression'] });
+  const manager = createDirectManager({
+    feedId: 'aani-test-destroy-prepare',
+    fake,
+    prepareTimeoutMs: 20,
+  });
+  // الإرفاق ينتهي بمهلة التجهيز: لا شريحة ولا طلب SDK.
+  assert.equal(await manager.attach('slot-a', element), false, 'الإرفاق لم يُحسم بمهلة التجهيز');
+  assert.equal(fake.calls.includes('attach:slot-a:element'), false, 'طلب SDK بعد مهلة التجهيز');
+
+  // التدمير والتسجيل ما زال معلّقاً: ينتهي دون هدم المقبض تحته.
+  await manager.destroy();
+  assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض أثناء تسجيل جارٍ');
+
+  // التسجيل يعود بعد التدمير: يُزال فوراً ولا يُسجَّل مستمع جديد بعده.
+  fake.releaseHang();
+  await tick();
+  assert.equal(fake.listenerCount('nativeAdImpression'), 0, 'مستمع متأخر بقي مسجّلاً');
+  assert.equal(
+    fake.calls.filter((call) => call === 'remove:nativeAdImpression').length,
+    1,
+    'المستمع المتأخر لم يُزل مرة واحدة',
+  );
+  assert.equal(
+    fake.calls.filter((call) => call.startsWith('listen:')).length,
+    1,
+    'تسجيل مستمع جديد بعد التدمير',
+  );
+  // نهاية التسجيل تُهدم المقبض مرة واحدة، ولا تنظيف مكرر بعده.
+  await tick();
+  assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم بعد نهاية التسجيل');
+  await manager.destroy();
+  await tick();
+  assert.equal(fake.destroyCalls(), 1, 'تدمير مكرر بعد النهاية');
+  await destroyNativeFeedManagers();
+});
+
+test('pause معلّق ثم destroy: لا هدم أثناء الإخفاء ولا استئناف بعده', async () => {
+  const fake = createFakeApi();
+  const manager = createDirectManager({
+    feedId: 'aani-test-destroy-pause',
+    fake,
+    prepareTimeoutMs: 20,
+  });
+  fake.blockPause();
+  void manager.pause();
+  await tick();
+  // تدمير والإخفاء جارٍ: لا يُهدم المقبض تحته.
+  await manager.destroy();
+  assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض أثناء إخفاء جارٍ');
+  // اكتمال الإخفاء بعد التدمير: لا استئناف ولا حالة حجب، ويُهدم المقبض مرة.
+  fake.finishPause();
+  await tick(20);
+  assert.equal(fake.calls.includes('resume'), false, 'استئناف بعد التدمير');
+  assert.equal(manager.blocked(), false, 'حالة حجب بعد التدمير');
+  assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم بعد نهاية الإخفاء');
+  await manager.destroy();
+  await tick();
+  assert.equal(fake.destroyCalls(), 1, 'تدمير مكرر بعد نهاية الإخفاء');
+  await destroyNativeFeedManagers();
+});
+
+test('بعد التدمير: لا تسجيل مستمع ولا إرفاق ولا تحميل جديد', async () => {
+  const fake = createFakeApi();
+  const manager = createDirectManager({
+    feedId: 'aani-test-after-destroy',
+    fake,
+    prepareTimeoutMs: 20,
+  });
+  assert.equal(await manager.attach('slot-a', element), true);
+  const listens = fake.calls.filter((call) => call.startsWith('listen:')).length;
+  await manager.destroy();
+  assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم عند التدمير');
+
+  // لا إرفاق ولا تحميل بعد التدمير، ولا تسجيل مستمع جديد.
+  assert.equal(await manager.attach('slot-b', element), false, 'إرفاق بعد التدمير');
+  assert.equal(await manager.reload('slot-a'), false, 'تحميل بعد التدمير');
+  await manager.destroy();
+  assert.equal(
+    fake.calls.filter((call) => call.startsWith('listen:')).length,
+    listens,
+    'تسجيل مستمع بعد التدمير',
+  );
+  assert.equal(fake.destroyCalls(), 1, 'تدمير مكرر');
+  await destroyNativeFeedManagers();
+});
+
+test('تدمير مدير لا يمسّ مديراً آخر ولا مقعده', async () => {
+  const firstFake = createFakeApi();
+  const secondFake = createFakeApi();
+  const first = createDirectManager({
+    feedId: 'aani-test-destroy-a',
+    fake: firstFake,
+    prepareTimeoutMs: 20,
+  });
+  const second = createDirectManager({
+    feedId: 'aani-test-destroy-b',
+    fake: secondFake,
+    prepareTimeoutMs: 20,
+  });
+  assert.equal(await first.attach('slot-a', element), true);
+  assert.equal(await second.attach('slot-a', element), true);
+
+  await first.destroy();
+  assert.equal(firstFake.destroyCalls(), 1, 'مقبض المدير الأول لم يُهدم');
+  assert.equal(second.attached(), 1, 'تدمير مدير أفرغ مديراً آخر');
+  assert.equal(secondFake.destroyCalls(), 0, 'هُدم مقبض المدير الآخر');
+  assert.equal(await second.attach('slot-b', element), true, 'إرفاق في المدير الآخر بعد التدمير');
+  assert.equal(second.attached(), 2, 'الشريحة الثانية لم تُرفق');
+
+  await second.destroy();
+  assert.equal(secondFake.destroyCalls(), 1, 'تدمير المدير الآخر ليس مرة واحدة');
+  await destroyNativeFeedManagers();
 });
 
 test('Loaded/FailedToLoad يحرران تحميل الشريحة حتى بعد detach، وreload يبدأ SDK', async () => {
