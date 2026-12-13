@@ -128,6 +128,18 @@ test('Stories: الإعلان بين المجموعات والانتقال مؤ�
   assert.equal(providerNative.includes('adPreloadQueue.prepare(`stories:${unit}`'), true);
   assert.equal(providerNative.includes('adPreloadQueue.drop(`stories:${unit}`)'), true);
   assert.equal(preload.includes('export const adPreloadQueue'), true);
+  // التجهيز محكوم بحدّ العملية الأصلية نفسها لا بالطلب الخارجي وحده: الجسر لا
+  // يعطي إلغاءً لـ`prepareInterstitial`، فالحدّ ينهي الانتظار ويترك المقعد.
+  assert.equal(
+    providerNative.includes('deadlineMs: AD_NATIVE_PREPARE_DEADLINE_MS'),
+    true,
+    'تجهيز القصص بلا حدّ للعملية الأصلية',
+  );
+  assert.equal(
+    preload.includes('onExpire: () => expireTask(trimmed, entry)'),
+    true,
+    'الطابور لا ينهي المهمة عند حدّها',
+  );
   assert.equal(storiesBar.includes('<StoryAdOverlay'), true);
   // الاستحقاق يُسجَّل مؤجَّلاً، والانتقال لا يقع قبل إغلاق الإعلان.
   assert.equal(storiesBar.includes('pendingStoryAdAdvanceRef.current = true;'), true);

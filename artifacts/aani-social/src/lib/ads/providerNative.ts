@@ -15,6 +15,11 @@
  * - الطلب القابل للإلغاء: يُفحص `signal` بعد الموافقة وبعد الاستيراد وبعد
  *   تحضير الإعلان (أي قبل بدء العرض)، فلا يبدأ عرض لطلب أُلغي، ويُحرَّر
  *   الحجز في المسار. بعد بدء العرض فعلياً يبقى ظهوره محسوباً.
+ * - **حدّ تجهيز القصص**: `prepareInterstitial` عملية أصلية لا تُلغى من الجسر،
+ *   فقد تبقى معلّقة بلا نهاية وتحجز مقعد الطابور. التجهيز يمر بحدّ
+ *   (`AD_NATIVE_PREPARE_DEADLINE_MS`) ينهي الانتظار ويُهمل الإعلان المتأخر
+ *   (لا عرض ولا ظهور محسوب)، ويترك مقعد العملية محجوزاً حتى تنتهي فعلاً، فلا
+ *   تحميل ثانٍ فوق عملية ما زالت تعمل ولا سقف يتجاوز.
  * - المسار مستقل تماماً عن «اكسب مجاناً» (Rewarded + SSV) ولا يُنشئ جلسة مكافأة
  *   ولا يمنح أي عملة.
  */
@@ -22,6 +27,7 @@
 import { Capacitor } from '@capacitor/core';
 
 import { ensureAdConsent, readSavedAdConsent } from '@/lib/adRewards';
+import { AD_NATIVE_PREPARE_DEADLINE_MS } from './loadGate';
 import { adPreloadQueue, createStoryAdPreload } from './preload';
 import {
   nativeFormatFor,
@@ -81,10 +87,16 @@ const storyInterstitialPreload = createStoryAdPreload({
   consent: readSavedAdConsent,
   unit: readStoryInterstitialUnit,
   prepareAd: async (unit) => {
+    // حدّ **العملية الأصلية** نفسها لا الطلب الخارجي وحده: الجسر لا يعطي إلغاءً
+    // لـ`prepareInterstitial`، فانتهاء الحدّ ينهي انتظار المهمة (فلا تجهيز معلّق
+    // بلا نهاية ولا مفتاح مقفول) ويترك مقعدها محجوزاً حتى تنتهي فعلاً — فلا
+    // تحميل ثانٍ فوق عملية ما زالت تعمل، وإعلانها المتأخر لا يُستهلك ولا يُعرض.
     const loaded = await adPreloadQueue.prepare(`stories:${unit}`, async () => {
       const { AdMob } = await import('@capacitor-community/admob');
       await AdMob.prepareInterstitial({ adId: unit });
       return true;
+    }, {
+      deadlineMs: AD_NATIVE_PREPARE_DEADLINE_MS,
     });
     if (loaded !== true) throw new Error('Story interstitial preload failed');
   },
