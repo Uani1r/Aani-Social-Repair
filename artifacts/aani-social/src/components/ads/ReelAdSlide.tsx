@@ -5,7 +5,7 @@ import { resumeBackgroundMedia, suspendBackgroundMedia } from '@/lib/activeVideo
 import { ensureAdConsent } from '@/lib/adRewards';
 import { activePlacementSettings, cancelAdImpression, confirmAdImpression, reserveAdImpression } from '@/lib/ads';
 import { nativeFormatFor, nativePlacementSupported, nativePlatformOf } from '@/lib/ads/formats';
-import { createAdDeadline } from '@/lib/ads/loadGate';
+import { createPlacementRun, type PlacementLease } from '@/lib/ads/placementRun';
 import {
   acquireNativeFeedManager,
   createNativeFeedImpressionTracker,
@@ -75,20 +75,15 @@ export default function ReelAdSlide({
 }: ReelAdSlideProps) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
-  // نتيجة واحدة لكل شريحة، وإسقاط واحد بعد عرض بلا ظهور: لا إبلاغ مكرر.
+  // نتيجة واحدة لكل شريحة: حرس ثانٍ فوق نهاية الدورة الواحدة في `placementRun`،
+  // فلا إبلاغ مكرر بين نجاح وفشل وإلغاء ومهلة.
   const reportedRef = useRef(false);
-  const droppedRef = useRef(false);
   const onResultRef = useRef(onResult);
   onResultRef.current = onResult;
   const report = (result: AdResult) => {
     if (reportedRef.current) return;
     reportedRef.current = true;
     onResultRef.current(result);
-  };
-  const drop = () => {
-    if (droppedRef.current) return;
-    droppedRef.current = true;
-    onResultRef.current({ kind: 'none', reason: 'no_inventory' });
   };
 
   const nativePlatform = Capacitor.isNativePlatform()
@@ -144,79 +139,75 @@ export default function ReelAdSlide({
       return undefined;
     }
 
-    let mounted = true;
-    let attached = false;
-    let queueStarted = false;
-    let queueFinished = false;
-    let loadOutcome: NativeFeedLoadOutcome | null = null;
-    let resolveLoad: (outcome: NativeFeedLoadOutcome) => void = () => undefined;
-    const loadPromise = new Promise<NativeFeedLoadOutcome>((resolve) => {
-      resolveLoad = resolve;
-    });
+    // متتبع واحد لكل شريحة: حجز ← ظهور موثّق ← تأكيد، أو تحرير.
     const tracker = createNativeFeedImpressionTracker({
       reserve: () => reserveAdImpression('reels', 'admob'),
       confirm: confirmAdImpression,
       cancel: cancelAdImpression,
     });
-
+    let manager: NativeFeedManager | null = null;
+    let releaseManager: (() => void) | null = null;
+    let attached = false;
+    let loadOutcome: NativeFeedLoadOutcome | null = null;
+    let resolveLoad: (outcome: NativeFeedLoadOutcome) => void = () => undefined;
+    const loadPromise = new Promise<NativeFeedLoadOutcome>((resolve) => {
+      resolveLoad = resolve;
+    });
     const settleLoad = (outcome: NativeFeedLoadOutcome) => {
-      if (loadOutcome) return;
+      if (loadOutcome !== null) return;
       loadOutcome = outcome;
       resolveLoad(outcome);
     };
-    let failureHandled = false;
-    const handleLoadFailure = () => {
-      if (failureHandled) return;
-      failureHandled = true;
-      settleLoad('failed');
-      void tracker.cancel();
-      if (mounted) {
-        drop();
-        setState('none');
-      }
-    };
+
     /**
-     * حدّ الطلب الشامل كما في `NativeAdFrame`: يغطي ما لا تغطيه مهلة تحميل SDK
-     * (الموافقة، استيراد الإضافة، حصول المدير، مقعد الطابور)، فلا تبقى شريحة
-     * الإعلان معلّقة إلى الأبد. انتهاؤه إلغاء: الشريحة تُخفى، والحجز غير
-     * المؤكَّد يُحرَّر، واستجابة تحميل متأخرة لا تعرض شيئاً.
+     * عقد المدير لهذه الشريحة: إرفاق ← بدء التحميل ← انتظار نهايته، وتفريغ
+     * واحد (فصل العنصر + تحرير مرجع المدير + تحرير الحجز). لا يُفرَّغ قبل نهاية
+     * التحميل، فمقعد الطابور لا يُحرَّر قبل نهاية طلب SDK الفعلي.
      */
-    const deadline = createAdDeadline({
-      onExpire: () => {
-        handleLoadFailure();
-        mounted = false;
+    const lease: PlacementLease = {
+      async attach() {
+        if (!manager) return false;
+        const attachedOk = await manager.attach(adSlotKey, element, {
+          onImpression: () => {
+            void tracker.impression();
+          },
+          onFailed: () => settleLoad('failed'),
+          // مهلة أو فشل بعد الإرفاق: تُخفى الشريحة ويُحرَّر الحجز.
+          onLoadSettled: (outcome) => settleLoad(outcome),
+          // حدث إيراد SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
+          onPaid: () => undefined,
+        });
+        if (attachedOk) {
+          attached = true;
+          managerRef.current = manager;
+        }
+        return attachedOk;
       },
-    });
-    deadline.start();
-    const cleanup = (
-      manager: NativeFeedManager | null,
-      release: (() => void) | null,
-      releaseLease: boolean,
-    ) => {
-      if (attached && manager) void manager.detach(adSlotKey);
-      attached = false;
-      if (releaseLease) {
-        release?.();
+      async reload() {
+        if (!manager) return false;
+        return manager.reload(adSlotKey);
+      },
+      loaded: () => loadPromise,
+      async dispose() {
+        if (attached && manager) {
+          attached = false;
+          try {
+            await manager.detach(adSlotKey);
+          } catch {
+            // فصل فاشل لا يمنع تحرير المدير والحجز.
+          }
+        }
         managerRef.current = null;
-      }
-      void tracker.cancel();
+        const release = releaseManager;
+        releaseManager = null;
+        manager = null;
+        release?.();
+        await tracker.cancel();
+      },
     };
-    let releaseManager: (() => void) | null = null;
 
-    void (async () => {
-      let consented = false;
-      try {
-        consented = await ensureAdConsent();
-      } catch {
-        consented = false;
-      }
-      if (!mounted) return;
-      if (!consented) {
-        report({ kind: 'none', reason: 'consent' });
-        setState('none');
-        return;
-      }
-
+    /** استيراد الإضافة عند الحاجة فقط، ثم المدير الواحد لتدفق الريلز. */
+    const acquire = async (): Promise<PlacementLease | null> => {
       let api: NativeFeedApi | null = null;
       try {
         const mod = await import('@capacitor-community/admob') as unknown as {
@@ -232,11 +223,7 @@ export default function ReelAdSlide({
       } catch {
         api = null;
       }
-      if (!mounted) {
-        void tracker.cancel();
-        return;
-      }
-
+      if (!api) return null;
       const acquired = await acquireNativeFeedManager({
         api,
         unitId,
@@ -257,105 +244,41 @@ export default function ReelAdSlide({
           },
         },
       });
-      if (!mounted) {
-        if (acquired.ok) acquired.release();
-        void tracker.cancel();
-        return;
-      }
-      if (!acquired.ok) {
-        report({ kind: 'none', reason: acquired.reason });
-        void tracker.cancel();
-        setState('none');
-        return;
-      }
-      managerRef.current = acquired.manager;
+      if (!acquired.ok) return null;
+      manager = acquired.manager;
       releaseManager = acquired.release;
+      return lease;
+    };
 
-      const queuedLoad = adPreloadQueue.prepare(preloadKey, async () => {
-        queueStarted = true;
-        try {
-          // الحجز داخل الطابور: صلاحيته تبدأ عند بدء التحميل لا عند انتظار
-          // المقعد، فلا يصل إعلان بحجز انتهى أثناء الانتظار.
-          const reservation = await tracker.start();
-          if (!reservation.allowed) {
-            report({ kind: 'none', reason: adNoAdReason(reservation.reason) });
-            if (mounted) setState('none');
-            return false;
-          }
-          if (!mounted) {
-            void tracker.cancel();
-            return false;
-          }
-          const attachedOk = await acquired.manager.attach(adSlotKey, element, {
-            onImpression: () => {
-              void tracker.impression();
-            },
-            onFailed: handleLoadFailure,
-            // مهلة أو فشل بعد الإرفاق: تُخفى الشريحة ويُحرَّر الحجز.
-            onLoadSettled: (outcome) => {
-              settleLoad(outcome);
-              if (outcome === 'failed') handleLoadFailure();
-            },
-            // حدث إيراد SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
-            onPaid: () => undefined,
-          });
-          if (!attachedOk) {
-            settleLoad('failed');
-            void tracker.cancel();
-            if (mounted) {
-              report({ kind: 'none', reason: 'error' });
-              setState('none');
-            }
-            return false;
-          }
-          attached = true;
-          // أُلغيت الشريحة أثناء الإرفاق (إزالة أو انتهاء الحدّ): يُحسم الطلب
-          // بفشل ويُفصل العنصر، فلا تحميل لإعلان لن يُعرض ولا حجز معلّق.
-          if (!mounted) {
-            settleLoad('failed');
-            void tracker.cancel();
-            try {
-              await acquired.manager.detach(adSlotKey);
-            } catch {
-              // فصل فاشل لا يمنع تحرير المدير في مسار الإلغاء.
-            }
-            attached = false;
-            return false;
-          }
-          void acquired.manager.reload(adSlotKey).then((started) => {
-            if (!started) handleLoadFailure();
-          });
-          // لا شريحة إعلان ولا إعلان نجاح قبل `nativeAdLoaded`: الإرفاق وحده
-          // لا يعني إعلاناً جاهزاً.
-          const outcome = await loadPromise;
-          // نهاية تحميل فعلية (Loaded أو FailedToLoad): لا حدّ شامل بعدها.
-          deadline.clear();
-          if (outcome === 'loaded' && mounted) {
-            report({ kind: 'ad', provider: 'admob', adUnit: unitId });
-            setState('ad');
-          }
-          return outcome === 'loaded';
-        } catch {
-          handleLoadFailure();
-          return false;
-        } finally {
-          queueFinished = true;
-          if (!mounted || loadOutcome !== 'loaded') {
-            cleanup(acquired.manager, releaseManager, true);
-            releaseManager = null;
-          }
+    // دورة الطلب المشتركة: نهاية واحدة (`ad` أو `none`)، وحدّ شامل واحد يُلغي
+    // المهمة المنتظرة والحجز المعلّق ولا يبدأ طلباً بعد الإغلاق.
+    const run = createPlacementRun({
+      queue: adPreloadQueue,
+      key: preloadKey,
+      wanted: () => Boolean(elementRef.current),
+      consent: ensureAdConsent,
+      acquire,
+      reserve: () => tracker.start(),
+      cancelReservation: () => tracker.cancel(),
+      settle: (outcome, reason) => {
+        if (outcome === 'shown') {
+          report({ kind: 'ad', provider: 'admob', adUnit: unitId });
+          setState('ad');
+          return;
         }
-      });
-      void queuedLoad;
-    })();
+        report({
+          kind: 'none',
+          reason: adNoAdReason(reason === 'deadline' ? 'no_inventory' : reason),
+        });
+        setState('none');
+      },
+    });
+    void run.start();
 
     return () => {
-      mounted = false;
-      deadline.clear();
-      adPreloadQueue.drop(preloadKey);
-      const canRelease = !queueStarted || queueFinished;
-      cleanup(managerRef.current, releaseManager, canRelease);
-      if (canRelease) releaseManager = null;
+      // الإغلاق: لا مهمة منتظرة تبدأ، ولا حجز أو طلب SDK بعد الإلغاء،
+      // والتحميل الجاري تحسمه مهمته وتُفرَّغ موارده بعد نهايته.
+      run.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canShow, near, adSlotKey, unitId]);

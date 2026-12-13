@@ -1,32 +1,28 @@
 /**
- * سيناريوهات المواضع الإعلانية — نقي بلا SDK وبلا DOM.
+ * سيناريوهات دورة الطلب — على الوحدة نفسها التي تستخدمها المكوّنات.
  *
- * يشغّل وحدات الإنتاج نفسها التي تستعملها المكوّنات، بالترتيب نفسه:
- *  - Feed/Reels: الطابور المشترك (`createAdPreloadQueue`) ← متتبع الظهور
- *    (`createNativeFeedImpressionTracker`) ← مدير `createNativeFeedManager`
- *    ← الحدّ الشامل (`createAdDeadline`) — كما في `NativeAdFrame`/`ReelAdSlide`.
- *  - نافذة الشعبية: دورة `createPopularitySlotLifecycle` + الحدّ الشامل.
- *  - القصص: `runReservedAdFlow` نفسه الذي يستدعيه `requestAd` + الحدّ الشامل.
- * ولصق هذه الوحدات في المكوّنات بلا إعلان نجاح قبل `nativeAdLoaded` يُثبته
- * فحص المصدر في `adsIntegration.test.ts`.
+ * لا تُعيد هذه الاختبارات كتابة منطق المكوّنات: دورة الطلب (الموافقة ← المدير ←
+ * الطابور ← الحجز ← الإرفاق ← التحميل ← نهاية واحدة) كلها في
+ * `createPlacementRun`، وهي التي يستدعيها `NativeAdFrame` و`ReelAdSlide`
+ * و`PopularityAdBanner`. ما هنا محوّل SDK صغير (جلسة وهمية + مدير حقيقي) يُحقن
+ * في الوحدة، مع طابور حقيقي (`createAdPreloadQueue`) ومتتبع حجز حقيقي.
  *
- * الحالات لكل موضع: نجاح، فشل، استجابة بطيئة، مهلة، انقطاع شبكة، إلغاء أثناء
- * التحميل، واستجابة متأخرة بعد الإلغاء. ثم استقلال المواضع، وتثبيت الظهور بحدث
- * الظهور الموثّق وحده.
+ * يثبت لكل موضع (Feed وReels): نجاح، فشل، حجز معلّق مع انتهاء الحدّ، حصول مدير
+ * معلّق، إرفاق معلّق، إغلاق أثناء الموافقة، وتحميل جارٍ عند انتهاء الحدّ. ثم
+ * استقلال المواضع، ونافذة الشعبية، والقصص.
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createAdDeadline, type AdDeadlineTimer } from './loadGate';
 import {
   createNativeFeedImpressionTracker,
   createNativeFeedManager,
+  type NativeFeedLoadOutcome,
   type NativeFeedManager,
-  type NativeFeedReservation,
   type NativeFeedSessionHandle,
-  type NativeFeedSlotHandlers,
 } from './nativeFeed';
+import { createPlacementRun, type PlacementLease } from './placementRun';
 import { createAdPreloadQueue, type AdPreloadQueue } from './preload';
 import { createPopularitySlotLifecycle } from './popularitySlot';
 import { runReservedAdFlow } from './rules';
@@ -34,8 +30,8 @@ import type { AdResult } from './types';
 
 type Listener = (payload: unknown) => void;
 
-/** مقبض جلسة SDK وهمي: يسجّل الاستدعاءات ويُدفع إليه الحدث كما تفعل الإضافة. */
-function createSession(options: { attachFails?: boolean; reloadFails?: boolean } = {}) {
+/** جلسة SDK وهمية: تُسجّل الاستدعاءات ويُدفع إليها الحدث كما تفعل الإضافة. */
+function createSession(options: { attachFails?: boolean } = {}) {
   const listeners = new Map<string, Listener[]>();
   const calls: string[] = [];
   const session: NativeFeedSessionHandle = {
@@ -48,7 +44,6 @@ function createSession(options: { attachFails?: boolean; reloadFails?: boolean }
     },
     async reload(slotKey) {
       calls.push(`reload:${slotKey}`);
-      if (options.reloadFails) throw new Error('reload');
     },
     async addListener(event, listener) {
       const list = listeners.get(event) ?? [];
@@ -82,22 +77,20 @@ function createSession(options: { attachFails?: boolean; reloadFails?: boolean }
   };
 }
 
-/** مؤقت الحدّ الشامل يدوياً: لا انتهاء إلا عند `fireAll`. */
 function manualTimer() {
   const pending = new Map<number, () => void>();
   let seq = 0;
-  const timer: AdDeadlineTimer = {
-    set(run) {
-      seq += 1;
-      pending.set(seq, run);
-      return seq;
-    },
-    clear(handle) {
-      pending.delete(handle as number);
-    },
-  };
   return {
-    timer,
+    timer: {
+      set(run: () => void) {
+        seq += 1;
+        pending.set(seq, run);
+        return seq;
+      },
+      clear(handle: unknown) {
+        pending.delete(handle as number);
+      },
+    },
     fireAll() {
       const queued = [...pending.values()];
       pending.clear();
@@ -117,400 +110,268 @@ function deferred<T>() {
 
 const tick = (ms = 10): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-interface NativeSlotInput {
-  queue: AdPreloadQueue;
-  manager: NativeFeedManager;
-  /** مفتاح الطابور المشترك. */
-  key: string;
-  slotKey: string;
-  timer: AdDeadlineTimer;
-  reserve: () => Promise<NativeFeedReservation>;
-  confirm: (impressionId: string) => Promise<boolean>;
-  cancel: (impressionId: string) => Promise<boolean>;
-}
-
-/**
- * مسار شريحة Native كما في `NativeAdFrame`/`ReelAdSlide`: حجز ← إرفاق ←
- * reload ← انتظار `nativeAdLoaded`، ولا عرض قبل الحدث.
- */
-function createNativeSlot(input: NativeSlotInput) {
-  const tracker = createNativeFeedImpressionTracker({
-    reserve: input.reserve,
-    confirm: input.confirm,
-    cancel: input.cancel,
-  });
-  const reports: string[] = [];
-  let state: 'idle' | 'ad' | 'none' = 'idle';
-  let active = true;
-  let attached = false;
-  let loadOutcome: 'loaded' | 'failed' | null = null;
-  let settleLoad!: (outcome: 'loaded' | 'failed') => void;
-  const loadPromise = new Promise<'loaded' | 'failed'>((resolve) => {
-    settleLoad = resolve;
-  });
-  const settleOnce = (outcome: 'loaded' | 'failed') => {
-    if (loadOutcome !== null) return;
-    loadOutcome = outcome;
-    settleLoad(outcome);
-  };
-  let failedHandled = false;
-  const fail = () => {
-    if (failedHandled) return;
-    failedHandled = true;
-    settleOnce('failed');
-    void tracker.cancel();
-    if (!active) return;
-    reports.push('none');
-    state = 'none';
-  };
-  const deadline = createAdDeadline({
-    timer: input.timer,
-    onExpire: () => {
-      fail();
-      active = false;
-      if (attached) {
-        attached = false;
-        void input.manager.detach(input.slotKey);
-      }
-    },
-  });
-
-  const task = input.queue.prepare(input.key, async () => {
-    const handlers: NativeFeedSlotHandlers = {
-      onImpression: () => {
-        void tracker.impression();
-      },
-      onFailed: fail,
-      onLoadSettled: (outcome) => {
-        settleOnce(outcome);
-        if (outcome === 'failed') fail();
-      },
-      onPaid: () => undefined,
-    };
-    try {
-      const reservation = await tracker.start();
-      if (!reservation.allowed) {
-        if (active) {
-          reports.push('none');
-          state = 'none';
-        }
-        return false;
-      }
-      if (!active) {
-        void tracker.cancel();
-        return false;
-      }
-      const attachedOk = await input.manager.attach(input.slotKey, null, handlers);
-      if (!attachedOk) {
-        // فشل الإرفاق أو تسجيل المستمعات: لا إعلان ولا حجز معلّق (مرة واحدة).
-        fail();
-        return false;
-      }
-      attached = true;
-      // أُلغيت الشريحة أثناء الإرفاق: فصل بلا تحميل ولا حجز معلّق.
-      if (!active) {
-        settleOnce('failed');
-        void tracker.cancel();
-        attached = false;
-        await input.manager.detach(input.slotKey);
-        return false;
-      }
-      const started = await input.manager.reload(input.slotKey);
-      if (!started) {
-        fail();
-        return false;
-      }
-      const outcome = await loadPromise;
-      deadline.clear();
-      if (outcome === 'loaded' && active) {
-        reports.push('ad');
-        state = 'ad';
-      }
-      return outcome === 'loaded';
-    } catch {
-      fail();
-      return false;
-    } finally {
-      if (!active && attached) {
-        attached = false;
-        await input.manager.detach(input.slotKey);
-      }
-    }
-  });
-
-  return {
-    task,
-    start() {
-      deadline.start();
-    },
-    cancel() {
-      active = false;
-      deadline.clear();
-      input.queue.drop(input.key);
-      if (attached) {
-        attached = false;
-        void input.manager.detach(input.slotKey);
-      }
-      void tracker.cancel();
-    },
-    state: () => state,
-    reports: () => [...reports],
-    attached: () => (attached ? 1 : 0),
-    deadlineRunning: () => deadline.running(),
-  };
-}
-
-/** عدّادات الحجز: لا تأكيد بلا حدث ظهور، وتحرير واحد عند عدم الظهور. */
-function reservationCounters() {
-  const calls = { reserve: 0, confirm: 0, cancel: 0 };
-  return {
-    calls,
-    reserve: async (): Promise<NativeFeedReservation> => {
-      calls.reserve += 1;
-      return { allowed: true, impressionId: 'imp-1' };
-    },
-    confirm: async (): Promise<boolean> => {
-      calls.confirm += 1;
-      return true;
-    },
-    cancel: async (): Promise<boolean> => {
-      calls.cancel += 1;
-      return true;
-    },
-  };
-}
-
-const PLACEMENTS: { placement: 'home_feed' | 'reels'; feedId: string }[] = [
+const PLACEMENTS = [
   { placement: 'home_feed', feedId: 'aani-home_feed' },
   { placement: 'reels', feedId: 'aani-reels' },
-];
+] as const;
 
-function setupPlacement(placement: { placement: string; feedId: string }, options: {
+interface HarnessOptions {
   queue?: AdPreloadQueue;
   session?: ReturnType<typeof createSession>;
   loadTimeoutMs?: number;
-} = {}) {
+  /** يحل محل `acquire` (مدير معلّق أو رفض). */
+  acquire?: () => Promise<PlacementLease | null>;
+}
+
+/** محوّل SDK صغير + الدورة الحقيقية `createPlacementRun`. */
+function createHarness(
+  input: { placement: string; feedId: string },
+  options: HarnessOptions = {},
+) {
   const queue = options.queue ?? createAdPreloadQueue(2);
   const fake = options.session ?? createSession();
-  const manager = createNativeFeedManager({
-    feedId: placement.feedId,
+  const manager: NativeFeedManager = createNativeFeedManager({
+    feedId: input.feedId,
     handle: fake.session,
     loadTimeoutMs: options.loadTimeoutMs ?? 1_000,
   });
-  const slotKey = `${placement.placement}-slot`;
   const timers = manualTimer();
-  const counters = reservationCounters();
-  const slot = createNativeSlot({
+  const trackerCalls = { reserve: 0, confirm: 0, cancel: 0 };
+  const tracker = createNativeFeedImpressionTracker({
+    reserve: async () => {
+      trackerCalls.reserve += 1;
+      return { allowed: true, impressionId: 'imp-1' };
+    },
+    confirm: async () => {
+      trackerCalls.confirm += 1;
+      return true;
+    },
+    cancel: async () => {
+      trackerCalls.cancel += 1;
+      return true;
+    },
+  });
+  const settles: { outcome: string; reason: string }[] = [];
+  let attaches = 0;
+  let disposes = 0;
+  let attached = false;
+  let loadOutcome: NativeFeedLoadOutcome | null = null;
+  let resolveLoad: (outcome: NativeFeedLoadOutcome) => void = () => undefined;
+  const loadPromise = new Promise<NativeFeedLoadOutcome>((resolve) => {
+    resolveLoad = resolve;
+  });
+  const settleLoad = (outcome: NativeFeedLoadOutcome) => {
+    if (loadOutcome !== null) return;
+    loadOutcome = outcome;
+    resolveLoad(outcome);
+  };
+  const slotKey = `${input.placement}-slot`;
+  const lease: PlacementLease = {
+    async attach() {
+      attaches += 1;
+      const attachedOk = await manager.attach(slotKey, null, {
+        onImpression: () => {
+          void tracker.impression();
+        },
+        onFailed: () => settleLoad('failed'),
+        onLoadSettled: (outcome) => settleLoad(outcome),
+      });
+      if (attachedOk) attached = true;
+      return attachedOk;
+    },
+    async reload() {
+      return manager.reload(slotKey);
+    },
+    loaded: () => loadPromise,
+    async dispose() {
+      disposes += 1;
+      if (attached) {
+        attached = false;
+        try {
+          await manager.detach(slotKey);
+        } catch {
+          // فصل فاشل لا يمنع الإفراغ.
+        }
+      }
+    },
+  };
+  const run = createPlacementRun({
     queue,
-    manager,
-    key: `native:${placement.placement}:${slotKey}`,
-    slotKey,
+    key: `native:${input.placement}:${slotKey}`,
     timer: timers.timer,
-    reserve: counters.reserve,
-    confirm: counters.confirm,
-    cancel: counters.cancel,
+    consent: async () => true,
+    acquire: options.acquire ?? (async () => lease),
+    reserve: () => tracker.start(),
+    cancelReservation: () => tracker.cancel(),
+    settle: (outcome, reason) => {
+      settles.push({ outcome, reason });
+    },
   });
   return {
     queue,
     fake,
     manager,
-    slot,
     timers,
-    // عدّادات الحجز كأرقام (الدوال تُمرَّر إلى المتتبع أعلاه).
-    counters: counters.calls,
+    trackerCalls,
+    settles,
+    run,
     slotKey,
+    emitLoaded() {
+      fake.emit('nativeAdLoaded', { feedId: input.feedId, slotKey });
+    },
+    emitFailed() {
+      fake.emit('nativeAdFailedToLoad', { feedId: input.feedId, slotKey });
+    },
+    emitImpression() {
+      fake.emit('nativeAdImpression', { feedId: input.feedId, slotKey });
+    },
+    resolveLoad(outcome: NativeFeedLoadOutcome) {
+      settleLoad(outcome);
+    },
+    attaches: () => attaches,
+    disposes: () => disposes,
   };
 }
 
 for (const placement of PLACEMENTS) {
-  test(`${placement.placement}: النجاح يعرض بعد nativeAdLoaded وحده ويثبت الظهور بحدثه`, async () => {
-    const { fake, slot, slotKey, counters, timers } = setupPlacement(placement);
-    slot.start();
+  test(`${placement.placement}: نجاح واحد بعد nativeAdLoaded وتثبيت الظهور بحدثه`, async () => {
+    const harness = createHarness(placement);
+    const outcome = harness.run.start();
     await tick();
-    // الإرفاق والتحميل جاريان: لا إعلان ولا تثبيت ظهور بعد.
-    assert.deepEqual(slot.reports(), [], 'إعلان قبل نهاية التحميل');
-    assert.equal(counters.confirm, 0, 'تثبيت ظهور قبل حدث الظهور');
-    assert.equal(slot.deadlineRunning(), true, 'الحدّ الشامل لم يبدأ');
-
-    fake.emit('nativeAdLoaded', { feedId: placement.feedId, slotKey });
-    assert.equal(await slot.task, true, 'التحميل الناجح لم يُحسم');
-    assert.equal(slot.state(), 'ad', 'البطاقة لم تظهر بعد الحدث');
-    assert.deepEqual(slot.reports(), ['ad'], 'إبلاغ غير واحد للنجاح');
-    // الظهور يُثبت بحدث الظهور الموثّق وحده، والتكرار لا يزيده.
-    assert.equal(counters.confirm, 0, 'تثبيت ظهور بلا حدث ظهور');
-    fake.emit('nativeAdImpression', { feedId: placement.feedId, slotKey });
-    fake.emit('nativeAdImpression', { feedId: placement.feedId, slotKey });
+    // الموافقة والمدير والطابور والحجز والإرفاق والتحميل: لا نهاية بعد.
+    assert.deepEqual(harness.settles, [], 'نهاية قبل نهاية التحميل');
+    assert.equal(harness.run.deadlineRunning(), true, 'الحدّ الشامل لم يبدأ');
+    assert.equal(harness.attaches(), 1, 'الإرفاق لم يقع');
+    harness.emitLoaded();
+    assert.equal(await outcome, 'shown', 'النجاح لم يُحسم');
+    assert.deepEqual(harness.settles, [{ outcome: 'shown', reason: 'shown' }], 'نهاية غير واحدة');
+    assert.equal(harness.queue.running(), 0, 'مقعد الطابور لم يُحرَّر');
+    assert.equal(harness.run.deadlineRunning(), false, 'الحدّ الشامل بقي');
+    assert.equal(harness.timers.count(), 0, 'مؤقت الحدّ لم يُلغَ');
+    // الظهور يُثبت بحدث الظهور وحده، والتكرار لا يزيده.
+    assert.equal(harness.trackerCalls.confirm, 0, 'تثبيت ظهور بلا حدث ظهور');
+    harness.emitImpression();
+    harness.emitImpression();
     await tick();
-    assert.equal(counters.confirm, 1, 'تثبيت الظهور ليس مرة واحدة');
-    assert.equal(slot.deadlineRunning(), false, 'الحدّ الشامل بقي بعد نهاية التحميل');
-    assert.equal(timers.count(), 0, 'مؤقت الحدّ لم يُلغَ');
+    assert.equal(harness.trackerCalls.confirm, 1, 'تثبيت الظهور ليس مرة واحدة');
   });
 
-  test(`${placement.placement}: فشل التحميل يُخفي الشريحة ويُحرّر الحجز ولا يُثبّت ظهوراً`, async () => {
-    const { fake, slot, slotKey, counters } = setupPlacement(placement);
-    slot.start();
+  test(`${placement.placement}: فشل التحميل نهاية واحدة وتحرير حجز واحد`, async () => {
+    const harness = createHarness(placement);
+    const outcome = harness.run.start();
     await tick();
-    fake.emit('nativeAdFailedToLoad', { feedId: placement.feedId, slotKey });
-    assert.equal(await slot.task, false, 'الفشل لم يُحسم');
-    assert.equal(slot.state(), 'none', 'الشريحة لم تُسقط');
-    assert.deepEqual(slot.reports(), ['none'], 'إبلاغ الفشل ليس مرة واحدة');
-    assert.equal(counters.confirm, 0, 'تثبيت ظهور على فشل');
-    assert.equal(counters.cancel, 1, 'الحجز لم يُحرَّر مرة واحدة');
-  });
-
-  test(`${placement.placement}: استجابة بطيئة داخل الحدّ تُعرض مرة واحدة`, async () => {
-    const { fake, slot, slotKey } = setupPlacement(placement);
-    slot.start();
-    await tick(40);
-    assert.deepEqual(slot.reports(), [], 'إعلان قبل نهاية التحميل البطيء');
-    fake.emit('nativeAdLoaded', { feedId: placement.feedId, slotKey });
-    assert.equal(await slot.task, true, 'التحميل البطيء لم يُحسم نجاحاً');
-    assert.deepEqual(slot.reports(), ['ad'], 'عرض مكرر أو ناقص');
-  });
-
-  test(`${placement.placement}: مهلة تحميل SDK تُسقط الشريحة وتُحرّر المقعد`, async () => {
-    const { queue, slot, counters } = setupPlacement(placement, { loadTimeoutMs: 25 });
-    slot.start();
-    await tick(60);
-    assert.deepEqual(slot.reports(), ['none'], 'الشريحة لم تُسقط عند المهلة');
-    assert.equal(slot.state(), 'none', 'الحالة بعد المهلة');
-    assert.equal(counters.confirm, 0, 'تثبيت ظهور عند المهلة');
-    assert.equal(counters.cancel, 1, 'الحجز لم يُحرَّر عند المهلة');
-    assert.equal(queue.running(), 0, 'مقعد الطابور بقي محجوزاً بعد المهلة');
-  });
-
-  test(`${placement.placement}: انقطاع الشبكة عند الإرفاق لا يُعلّق الشريحة`, async () => {
-    const { queue, slot, counters } = setupPlacement(placement, {
-      session: createSession({ attachFails: true }),
-    });
-    slot.start();
-    assert.equal(await slot.task, false, 'إرفاق فاشل لم يُحسم');
-    assert.deepEqual(slot.reports(), ['none'], 'إبلاغ الإرفاق الفاشل');
-    assert.equal(counters.confirm, 0, 'تثبيت ظهور على انقطاع');
-    assert.equal(counters.cancel, 1, 'الحجز لم يُحرَّر بعد الإرفاق الفاشل');
-    assert.equal(queue.running(), 0, 'مقعد محجوز بعد الإرفاق الفاشل');
-  });
-
-  test(`${placement.placement}: الإلغاء أثناء التحميل لا يعرض، والاستجابة المتأخرة تُهمل`, async () => {
-    const { fake, slot, slotKey, counters, queue } = setupPlacement(placement);
-    slot.start();
-    await tick();
-    slot.cancel();
-    // استجابة متأخرة بعد الإلغاء: لا عرض ولا تثبيت.
-    fake.emit('nativeAdLoaded', { feedId: placement.feedId, slotKey });
-    await tick();
-    assert.deepEqual(slot.reports(), [], 'عرض بعد الإلغاء');
-    assert.equal(slot.state(), 'idle', 'حالة عرض بعد الإلغاء');
-    assert.equal(counters.confirm, 0, 'تثبيت ظهور بعد الإلغاء');
-    assert.equal(counters.cancel, 1, 'تحرير الحجز بعد الإلغاء');
-    assert.equal(queue.running(), 0, 'مقعد محجوز بعد الإلغاء');
-  });
-
-  test(`${placement.placement}: انتهاء الحدّ الشامل يُلغي الطلب ولا يعرض استجابة متأخرة`, async () => {
-    const { fake, slot, slotKey, counters, timers } = setupPlacement(placement);
-    slot.start();
-    await tick();
-    timers.fireAll();
-    assert.deepEqual(slot.reports(), ['none'], 'الحدّ لم يُسقط الشريحة');
-    assert.equal(counters.confirm, 0, 'تثبيت ظهور عند انتهاء الحدّ');
-    assert.equal(counters.cancel, 1, 'الحجز لم يُحرَّر عند انتهاء الحدّ');
-    // استجابة تحميل متأخرة بعد انتهاء الحدّ: لا بطاقة ولا تثبيت.
-    fake.emit('nativeAdLoaded', { feedId: placement.feedId, slotKey });
-    await tick();
-    assert.deepEqual(slot.reports(), ['none'], 'عرض بعد انتهاء الحدّ');
-    assert.equal(slot.state(), 'none', 'حالة عرض بعد انتهاء الحدّ');
-    assert.equal(counters.confirm, 0, 'تثبيت ظهور بعد انتهاء الحدّ');
+    harness.emitFailed();
+    assert.equal(await outcome, 'none', 'الفشل لم يُحسم');
+    assert.equal(harness.settles.length, 1, 'نهاية مكررة');
+    assert.equal(harness.settles[0].reason, 'no_inventory', 'سبب النهاية');
+    assert.equal(harness.trackerCalls.cancel, 1, 'الحجز لم يُحرَّر مرة واحدة');
+    assert.equal(harness.trackerCalls.confirm, 0, 'تثبيت ظهور على فشل');
+    assert.equal(harness.queue.running(), 0, 'مقعد محجوز بعد الفشل');
   });
 }
 
 test('استقلال المواضع: فشل موضع لا يمنع تحميل موضع آخر', async () => {
   const queue = createAdPreloadQueue(1);
-  const feed = setupPlacement(PLACEMENTS[0], {
+  const feed = createHarness(PLACEMENTS[0], {
     queue,
     session: createSession({ attachFails: true }),
   });
-  const reels = setupPlacement(PLACEMENTS[1], { queue });
-  feed.slot.start();
-  reels.slot.start();
-  // مقعد واحد: الريلز تنتظر مقعد التدفق الفاشل.
-  assert.equal(queue.running(), 1, 'السقف لم يُحترم');
+  const reels = createHarness(PLACEMENTS[1], { queue });
+  const feedOutcome = feed.run.start();
+  const reelsOutcome = reels.run.start();
   await tick(20);
-  assert.equal(await feed.slot.task, false, 'فشل التدفق لم يُحسم');
+  assert.equal(await feedOutcome, 'none', 'فشل التدفق لم يُحسم');
   await tick(20);
-  reels.fake.emit('nativeAdLoaded', {
-    feedId: PLACEMENTS[1].feedId,
-    slotKey: reels.slotKey,
-  });
-  assert.equal(await reels.slot.task, true, 'الموضع الثاني لم يُحمَّل بعد فشل الأول');
-  assert.deepEqual(feed.slot.reports(), ['none'], 'إبلاغ الموضع الفاشل');
-  assert.deepEqual(reels.slot.reports(), ['ad'], 'الموضع الثاني لم يظهر');
-  assert.equal(feed.counters.cancel, 1, 'حجز الموضع الفاشل لم يُحرَّر');
+  reels.emitLoaded();
+  assert.equal(await reelsOutcome, 'shown', 'الموضع الثاني لم يظهر بعد فشل الأول');
+  assert.equal(feed.settles.length, 1, 'نهاية غير واحدة للموضع الفاشل');
+  assert.deepEqual(reels.settles, [{ outcome: 'shown', reason: 'shown' }], 'نهاية الموضع الثاني');
   assert.equal(queue.running(), 0, 'مقعد بقي محجوزاً بعد الموضعين');
 });
 
-test('وسم الشعبية: الفشل والحدّ الشامل لا يتركان مساحة ولا يعرضان بعد الإغلاق', async () => {
+test('وسم الشعبية: انتهاء الحدّ أثناء الموافقة يُبطلها ولا مساحة بعده', async () => {
   const timers = manualTimer();
   const disposals = { count: 0 };
-  const load = deferred<boolean>();
+  const consent = deferred<boolean>();
+  const settles: { outcome: string; reason: string }[] = [];
+  const queue = createAdPreloadQueue(2);
+  const probe = createSession();
+  const manager = createNativeFeedManager({
+    feedId: 'aani-popularity-sheet',
+    handle: probe.session,
+  });
+  let resolveLoad: (outcome: NativeFeedLoadOutcome) => void = () => undefined;
+  const loadPromise = new Promise<NativeFeedLoadOutcome>((resolve) => {
+    resolveLoad = resolve;
+  });
+  let attached = false;
+  const lease: PlacementLease = {
+    async attach() {
+      const attachedOk = await manager.attach('popularity-slot', null, {
+        onLoadSettled: (outcome) => resolveLoad(outcome),
+      });
+      if (attachedOk) attached = true;
+      return attachedOk;
+    },
+    reload: () => manager.reload('popularity-slot'),
+    loaded: () => loadPromise,
+    async dispose() {
+      if (attached) {
+        attached = false;
+        try {
+          await manager.detach('popularity-slot');
+        } catch {
+          // فصل فاشل لا يمنع الإفراغ.
+        }
+      }
+    },
+  };
+  const run = createPlacementRun({
+    queue,
+    key: 'popularity:unit',
+    timer: timers.timer,
+    consent: () => consent.promise,
+    acquire: async () => lease,
+    settle: (outcome, reason) => {
+      settles.push({ outcome, reason });
+    },
+  });
   const lifecycle = createPopularitySlotLifecycle({
-    load: () => load.promise,
+    load: async () => (await run.start()) === 'shown',
     pause: async () => true,
     resume: () => true,
     dispose: async () => {
       disposals.count += 1;
+      run.close();
     },
   });
-  // كما في المكوّن: انتهاء الحدّ يُغلق الدورة (تُفرّغ المدير والحجز).
-  const deadline = createAdDeadline({
-    timer: timers.timer,
-    onExpire: () => {
-      void lifecycle.close();
-    },
-  });
-  deadline.start();
   const started = lifecycle.start();
-  assert.equal(lifecycle.shown(), false, 'إعلان معروض أثناء التحميل');
-  timers.fireAll();
   await tick();
-  assert.equal(lifecycle.closed(), true, 'الإغلاق بعد الحدّ لم يقع');
+  // مهلة أثناء الموافقة: تُنهي الدورة قبل أي مهمة طابور أو إرفاق.
+  timers.fireAll();
+  assert.equal(await started, 'failed', 'الحدّ لم يُحسم فشلاً');
   assert.equal(lifecycle.shown(), false, 'إعلان معروض بعد انتهاء الحدّ');
-  assert.equal(disposals.count, 1, 'التفريغ لم يقع مرة واحدة');
-  // استجابة تحميل متأخرة بعد الإغلاق: لا عرض ولا تفريغ ثانٍ.
-  load.resolve(true);
-  assert.equal(await started, 'dismissed', 'الإغلاق بعد الحدّ لم يُبطل المحاولة');
-  assert.equal(lifecycle.shown(), false, 'عرض بعد الإغلاق');
-  assert.equal(disposals.count, 1, 'تفريغ مكرر بعد الإغلاق');
+  assert.equal(queue.size(), 0, 'مهمة طابور بعد انتهاء الحدّ');
+  // موافقة متأخرة: لا إرفاق ولا مهمة بعد إغلاق الدورة.
+  consent.resolve(true);
+  await tick(20);
+  assert.equal(queue.size(), 0, 'مهمة بعد موافقة متأخرة');
+  assert.equal(settles.length, 1, 'نهاية مكررة');
   await lifecycle.close();
-  assert.equal(disposals.count, 1, 'تفريغ مكرر بعد الإغلاق');
+  assert.equal(disposals.count, 1, 'التفريغ لم يقع مرة واحدة');
 });
 
-test('وسم الشعبية: فشل التحميل يُخفى ولا يُعاد الطلب', async () => {
-  let loads = 0;
-  const lifecycle = createPopularitySlotLifecycle({
-    load: async () => {
-      loads += 1;
-      return false;
-    },
-    pause: async () => true,
-    resume: () => true,
-    dispose: async () => undefined,
-  });
-  assert.equal(await lifecycle.start(), 'failed', 'الفشل لم يُحسم');
-  assert.equal(lifecycle.shown(), false, 'إعلان معروض على فشل');
-  // لا إعادة محاولة تلقائية على الوحدة نفسها بعد الفشل.
-  assert.equal(await lifecycle.start(), 'failed', 'إعادة محاولة بعد الفشل');
-  assert.equal(loads, 1, 'تحميل ثانٍ بعد الفشل');
-});
-
-test('القصص: فشل الطلب يُحرّر الحجز ولا يُثبّت ظهوراً', async () => {
+test('القصص: إلغاء أثناء حجز معلّق يُحرّر الحجز ولا يعرض', async () => {
   const calls = { reserve: 0, confirm: 0, cancel: 0 };
-  const result = await runReservedAdFlow({
+  const pendingReserve = deferred<{ allowed: true; impressionId: string }>();
+  const controller = new AbortController();
+  const pending = runReservedAdFlow({
     async reserve() {
       calls.reserve += 1;
-      return { allowed: true, impressionId: 'imp-stories' };
+      return pendingReserve.promise;
     },
     async show(): Promise<AdResult> {
-      return { kind: 'none', reason: 'no_inventory' };
+      return { kind: 'none', reason: 'cancelled' };
     },
     async confirm() {
       calls.confirm += 1;
@@ -520,30 +381,25 @@ test('القصص: فشل الطلب يُحرّر الحجز ولا يُثبّت 
       calls.cancel += 1;
       return true;
     },
-  });
-  // النتيجة `none` تُغلق مسار الإعلان في الغلاف وتُستأنف القصص بلا ظهور محتسب.
-  assert.equal(result.kind, 'none', 'فشل الطلب أعاد إعلاناً');
-  assert.deepEqual(calls, { reserve: 1, confirm: 0, cancel: 1 }, 'عدّاد الحجز عند الفشل');
+  }, { signal: controller.signal });
+  await tick();
+  controller.abort();
+  // حجز متأخر بعد الإلغاء: لا يُثبَّت ظهور ولا يُعرض شيء.
+  pendingReserve.resolve({ allowed: true, impressionId: 'late' });
+  const result = await pending;
+  assert.equal(result.kind, 'none', 'عرض بحجز متأخر بعد الإلغاء');
+  assert.equal(calls.confirm, 0, 'تثبيت ظهور بلا عرض');
+  assert.equal(calls.cancel, 1, 'الحجز لم يُحرَّر بعد الإلغاء');
 });
 
-test('القصص: انتهاء الحدّ الشامل يُلغي الطلب قبل العرض', async () => {
-  const timers = manualTimer();
-  const controller = new AbortController();
+test('القصص: إلغاء أثناء عرض معلّق يُحرّر الحجز ولا يعرض', async () => {
   const calls = { reserve: 0, confirm: 0, cancel: 0 };
-  let finished = 0;
   const show = deferred<AdResult>();
-  const deadline = createAdDeadline({
-    timer: timers.timer,
-    onExpire: () => {
-      controller.abort();
-      finished += 1;
-    },
-  });
-  deadline.start();
+  const controller = new AbortController();
   const pending = runReservedAdFlow({
     async reserve() {
       calls.reserve += 1;
-      return { allowed: true, impressionId: 'imp-stories-2' };
+      return { allowed: true, impressionId: 'imp-stories' };
     },
     show: () => show.promise,
     async confirm() {
@@ -556,11 +412,121 @@ test('القصص: انتهاء الحدّ الشامل يُلغي الطلب ق�
     },
   }, { signal: controller.signal });
   await tick();
-  timers.fireAll();
-  assert.equal(finished, 1, 'الحدّ لم يُغلق مسار الإعلان');
-  // عرض متأخر بعد الإلغاء: لا تثبيت ظهور، وتحرير واحد فقط.
-  show.resolve({ kind: 'ad', provider: 'gam', adUnit: '/net/stories' });
+  controller.abort();
+  show.resolve({ kind: 'none', reason: 'no_inventory' });
   const result = await pending;
-  assert.equal(result.kind, 'none', 'عرض بعد انتهاء الحدّ');
-  assert.deepEqual(calls, { reserve: 1, confirm: 0, cancel: 1 }, 'عدّاد الحجز بعد الإلغاء');
+  assert.equal(result.kind, 'none', 'عرض بعد الإلغاء');
+  assert.equal(calls.confirm, 0, 'تثبيت ظهور بعد الإلغاء');
+  assert.equal(calls.cancel, 1, 'الحجز لم يُحرَّر بعد الإلغاء');
 });
+
+
+for (const placement of PLACEMENTS) {
+  test(`${placement.placement}: حجز معلّق + الحدّ = نهاية واحدة ولا مقعد عالق`, async () => {
+    const harness = createHarness(placement);
+    const pending = deferred<{ allowed: true; impressionId: string }>();
+    const run = createPlacementRun({
+      queue: harness.queue,
+      key: `reserve:${placement.placement}`,
+      timer: harness.timers.timer,
+      consent: async () => true,
+      acquire: async () => ({
+        attach: async () => false,
+        reload: async () => false,
+        loaded: async () => 'failed' as NativeFeedLoadOutcome,
+        dispose: async () => undefined,
+      }),
+      reserve: () => pending.promise,
+      settle: (outcome, reason) => harness.settles.push({ outcome, reason }),
+    });
+    const outcome = run.start();
+    await tick();
+    assert.equal(harness.queue.running(), 1, 'المهمة لم تبدأ');
+    harness.timers.fireAll();
+    assert.equal(await outcome, 'none', 'الحدّ لم يُنهِ الطلب');
+    await tick(20);
+    assert.equal(harness.queue.running(), 0, 'مقعد عالق بعد انتهاء الحدّ');
+    // حجز متأخر بعد الحدّ: يُحرَّر ولا يُرفق ولا يُنهي الطلب مرتين.
+    pending.resolve({ allowed: true, impressionId: 'late' });
+    await tick(20);
+    assert.equal(harness.settles.length, 1, 'نهاية ثانية بعد حجز متأخر');
+    assert.equal(harness.attaches(), 0, 'إرفاق بحجز متأخر');
+    assert.equal(harness.queue.running(), 0, 'مقعد عالق بعد الحجز المتأخر');
+  });
+
+  test(`${placement.placement}: مدير معلّق + الحدّ = لا مهمة طابور ولا إرفاق`, async () => {
+    const harness = createHarness(placement);
+    const pending = deferred<PlacementLease | null>();
+    const run = createPlacementRun({
+      queue: harness.queue,
+      key: `acquire:${placement.placement}`,
+      timer: harness.timers.timer,
+      consent: async () => true,
+      acquire: () => pending.promise,
+      settle: (outcome, reason) => harness.settles.push({ outcome, reason }),
+    });
+    const outcome = run.start();
+    await tick();
+    harness.timers.fireAll();
+    assert.equal(await outcome, 'none', 'الحدّ لم يُنهِ الطلب');
+    assert.equal(harness.queue.size(), 0, 'مهمة طابور بلا مدير');
+    // مدير متأخر بعد الإغلاق: يُفرَّغ ولا يُرفق ولا يبدأ مهمة.
+    pending.resolve(null);
+    await tick(20);
+    assert.equal(harness.queue.size(), 0, 'مهمة بعد مدير متأخر');
+    assert.equal(harness.attaches(), 0, 'إرفاق بلا مدير');
+    assert.equal(harness.settles.length, 1, 'نهاية مكررة');
+  });
+
+  test(`${placement.placement}: إغلاق أثناء الموافقة = لا مهمة ولا حجز بعدها`, async () => {
+    const harness = createHarness(placement);
+    const consent = deferred<boolean>();
+    const run = createPlacementRun({
+      queue: harness.queue,
+      key: `consent:${placement.placement}`,
+      timer: harness.timers.timer,
+      consent: () => consent.promise,
+      acquire: async () => null,
+      reserve: async () => {
+        harness.trackerCalls.reserve += 1;
+        return { allowed: true, impressionId: 'never' };
+      },
+      cancelReservation: () => {
+        harness.trackerCalls.cancel += 1;
+      },
+      settle: (outcome, reason) => harness.settles.push({ outcome, reason }),
+    });
+    const outcome = run.start();
+    await tick();
+    run.close();
+    assert.equal(await outcome, 'none', 'الإغلاق لم يُنهِ الطلب');
+    assert.equal(run.settled(), true, 'الدورة لم تنته');
+    assert.equal(harness.queue.size(), 0, 'مهمة طابور بعد الإغلاق');
+    // موافقة متأخرة: لا مهمة ولا حجز ولا إرفاق بعد الإغلاق.
+    consent.resolve(true);
+    await tick(20);
+    assert.equal(harness.queue.size(), 0, 'مهمة بعد موافقة متأخرة');
+    assert.equal(harness.trackerCalls.reserve, 0, 'حجز بعد موافقة متأخرة');
+    assert.equal(harness.settles.length, 1, 'نهاية مكررة بعد موافقة متأخرة');
+  });
+
+  test(`${placement.placement}: تحميل جارٍ لا يُحرَّر مقعده قبل نهايته`, async () => {
+    const harness = createHarness(placement);
+    const outcome = harness.run.start();
+    await tick();
+    assert.equal(harness.queue.running(), 1, 'المقعد لم يُحجز');
+    harness.timers.fireAll();
+    assert.equal(await outcome, 'none', 'الحدّ لم يُنهِ الطلب');
+    // تحميل حقيقي جارٍ: المقعد يبقى حتى نهايته (سقف التزامن).
+    assert.equal(harness.queue.running(), 1, 'مقعد تحميل جارٍ حُرِّر قبل نهايته');
+    harness.resolveLoad('loaded');
+    await tick(20);
+    assert.equal(harness.queue.running(), 0, 'المقعد لم يُحرَّر بعد نهاية التحميل');
+    // استجابة متأخرة بعد الحدّ: لا نهاية ثانية ولا تثبيت ظهور.
+    assert.equal(harness.settles.length, 1, 'نهاية ثانية بعد استجابة متأخرة');
+    assert.equal(harness.settles[0].reason, 'deadline', 'سبب انتهاء الحدّ');
+    harness.emitImpression();
+    await tick();
+    assert.equal(harness.trackerCalls.confirm, 0, 'تثبيت ظهور بعد الحدّ');
+  });
+}

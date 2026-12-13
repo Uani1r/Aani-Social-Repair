@@ -163,7 +163,25 @@ export function createNativeAdProvider(): AdProvider {
         // المطابقة فقط؛ وعند غيابه ينتظر التحميل الفعلي قبل بدء العرض.
         let prepared = storyInterstitialPreload.consume(adId);
         if (!prepared) {
-          prepared = await storyInterstitialPreload.prepare();
+          // إلغاء الطلب يُنهي انتظار التحضير فوراً: لا يبقى تجهيز Interstitial
+          // أو طلبه جارياً بلا حدّ بعد استئناف القصص، والتحضير المتأخر يُهمل
+          // ولا يُعرض.
+          const aborted = new Promise<'cancelled'>((resolve) => {
+            if (!signal) return;
+            if (signal.aborted) {
+              resolve('cancelled');
+              return;
+            }
+            signal.addEventListener('abort', () => resolve('cancelled'), { once: true });
+          });
+          const preparing = storyInterstitialPreload.prepare();
+          const raced = await Promise.race([preparing, aborted]);
+          if (raced === 'cancelled') {
+            // فصل التجهيز الجاري وإسقاط مفتاحه من الطابور: لا طلب معلّق.
+            clearStoryInterstitialPreload();
+            return CANCELLED;
+          }
+          prepared = raced === true;
           if (!prepared) return { kind: 'none', reason: 'no_inventory' };
           // الإلغاء بعد التحميل يترك الإعلان المحضَّر صالحاً للاستخدام التالي.
           if (isCancelled(signal)) return CANCELLED;

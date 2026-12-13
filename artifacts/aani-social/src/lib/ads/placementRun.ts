@@ -1,0 +1,320 @@
+/**
+ * دورة طلب موضع أصلي واحدة — نقي بلا SDK وبلا React.
+ *
+ * `NativeAdFrame` و`ReelAdSlide` و`PopularityAdBanner` تستخدم هذه الوحدة نفسها،
+ * فلا تُكرَّر دورة الطلب في ثلاثة أماكن ولا تختلف نهايتها بين موضع وآخر.
+ *
+ * - **نهاية واحدة فقط**: `shown` أو `none`، مرة واحدة مهما تقاطعت المسارات
+ *   (نجاح، فشل تحميل، رفض حجز، فشل إرفاق، إلغاء، انتهاء مهلة). بعد النهاية لا
+ *   callback ثانٍ، ولا عرض لاستجابة متأخرة.
+ * - **حدّ شامل واحد** (يُحقن للاختبار): يغطي الموافقة واستيراد الإضافة وحصول
+ *   المدير ومقعد الطابور والحجز والإرفاق والتحميل، ويُلغى (`clear`) عند كل نهاية
+ *   طبيعية وعند الإغلاق.
+ * - **الإغلاق أو انتهاء الحدّ**:
+ *   - مهمة منتظرة في الطابور تُسقط ولا تبدأ أبداً (`queue.drop`).
+ *   - لا يبدأ حجز (`reserve`) ولا طلب SDK (`attach`/`reload`) بعد الإغلاق.
+ *   - مهمة تنتظر `reserve` تنتهي فوراً بدل احتجاز مقعد الطابور إلى أجل غير
+ *     مسمى، والحجز المتأخر يُحرَّر (`cancelReservation`).
+ *   - **مقعد تحميل حقيقي لا يُحرَّر قبل نهايته**: بعد بدء الإرفاق ينتظر الطلب
+ *     `loaded()` (حدث نهاية أو مهلة SDK) قبل أن ينتهي، فلا يبدأ تحميل ثانٍ فوق
+ *     سقف التزامن.
+ */
+
+import {
+  AD_REQUEST_DEADLINE_MS,
+  createAdDeadline,
+  type AdDeadline,
+  type AdDeadlineTimer,
+} from './loadGate';
+import type { NativeFeedLoadOutcome, NativeFeedReservation } from './nativeFeed';
+import type { AdPreloadQueue } from './preload';
+
+/** نتيجة الدورة: إعلان معروض، أو لا شيء (فشل/إلغاء/مهلة/لا مخزون). */
+export type PlacementRunOutcome = 'shown' | 'none';
+
+/** سبب النهاية: يُعرض في سجل التشخيص وللأب. */
+export type PlacementRunReason =
+  | 'shown'
+  | 'cancelled'
+  | 'deadline'
+  | 'consent'
+  | 'no_provider'
+  | 'no_inventory'
+  | 'error';
+
+/**
+ * عقد المدير لهذا الموضع: إرفاق ← بدء التحميل ← انتظار النهاية، وتفريغ واحد.
+ * كل خطوة هنا من مسؤولية المكوّن (SDK جوجل)، والترتيب من مسؤولية هذه الوحدة.
+ */
+export interface PlacementLease {
+  /** يرفق عنصر الشريحة؛ false = لا إعلان. */
+  attach(): Promise<boolean>;
+  /** يبدأ طلب SDK لهذه الشريحة؛ false = تعذّر بدء التحميل. */
+  reload(): Promise<boolean>;
+  /** ينتظر نهاية التحميل (Loaded/FailedToLoad أو مهلة SDK). */
+  loaded(): Promise<NativeFeedLoadOutcome>;
+  /** يفصل العنصر ويُحرّر المدير ويُحرّر الحجز — مرة واحدة. */
+  dispose(): Promise<void>;
+}
+
+export interface PlacementRunInput {
+  /** الطابور المشترك: مهمة واحدة لكل مفتاح، وبسقف تزامن. */
+  queue: AdPreloadQueue;
+  /** مفتاح المهمة (ثابت لهذا الموضع). */
+  key: string;
+  /** هل الطلب مطلوب الآن (الشريحة قريبة/النافذة مفتوحة)؟ */
+  wanted?: () => boolean;
+  /** الحدّ الشامل بالمللي ثانية؛ الافتراضي `AD_REQUEST_DEADLINE_MS`. */
+  deadlineMs?: number;
+  /** مؤقت قابل للحقن (اختبار المهلة). */
+  timer?: AdDeadlineTimer;
+  /** الموافقة (UMP/ATT)؛ غيابها = تخطٍّ. false = لا إعلان. */
+  consent?: () => Promise<boolean>;
+  /** استيراد الإضافة وحصول المدير؛ null = لا إعلان لهذا الموضع. */
+  acquire: () => Promise<PlacementLease | null>;
+  /** حجز الظهور في الخادم (اختياري: نافذة الشعبية بلا حجز). */
+  reserve?: () => Promise<NativeFeedReservation>;
+  /** يُحرَّر الحجز عند الإلغاء أو الفشل (اختياري، ويُستدعى مرة واحدة). */
+  cancelReservation?: () => Promise<void> | void;
+  /** نهاية واحدة فقط: `shown` أو `none` مع سببها. */
+  settle?: (outcome: PlacementRunOutcome, reason: PlacementRunReason) => void;
+}
+
+export interface PlacementRun {
+  /** يبدأ الدورة مرة واحدة وينتهي بنتيجتها الواحدة. */
+  start(): Promise<PlacementRunOutcome>;
+  /** يُغلق الدورة: لا مهمة تبدأ ولا حجز/طلب جديد بعدها. */
+  close: () => void;
+  closed(): boolean;
+  /** نتيجة النهاية، أو null قبلها. */
+  outcome(): PlacementRunOutcome | null;
+  reason(): PlacementRunReason | null;
+  /** هل انتهت الدورة (نجاح أو لا شيء)؟ */
+  settled(): boolean;
+  /** الحدّ الشامل للاختبار (هل ما زال يعمل؟). */
+  deadlineRunning(): boolean;
+}
+
+export function createPlacementRun(input: PlacementRunInput): PlacementRun {
+  let state: 'idle' | 'running' | 'shown' | 'none' = 'idle';
+  let endReason: PlacementRunReason | null = null;
+  let closed = false;
+  let closeReason: PlacementRunReason = 'cancelled';
+  let started = false;
+  let lease: PlacementLease | null = null;
+  let taskRunning = false;
+  /** كل عقد يُفرَّغ مرة واحدة، ولا يتكرر تفريغه بنهاية ثانية. */
+  const disposed = new WeakSet<PlacementLease>();
+  let cancelRequested = false;
+  let resolveClosed: () => void = () => undefined;
+  const closedSignal = new Promise<'closed'>((resolve) => {
+    resolveClosed = () => resolve('closed');
+  });
+  let resolveOutcome: (value: PlacementRunOutcome) => void = () => undefined;
+  const outcome = new Promise<PlacementRunOutcome>((resolve) => {
+    resolveOutcome = resolve;
+  });
+
+  /** إفراغ واحد: تحرير الحجز ثم فصل العنصر وتحرير المدير. لا يرمي. */
+  const disposeLease = async (): Promise<void> => {
+    const current = lease;
+    lease = null;
+    if (!cancelRequested) {
+      cancelRequested = true;
+      try {
+        await input.cancelReservation?.();
+      } catch {
+        // تحرير فاشل لا يمنع إفراغ المدير.
+      }
+    }
+    if (!current || disposed.has(current)) return;
+    disposed.add(current);
+    try {
+      await current.dispose();
+    } catch {
+      // إفراغ فاشل لا يرمي من دورة الطلب.
+    }
+  };
+
+  /** النهاية الواحدة: تُقفل ما بعدها، وتُسقط أي مهمة منتظرة، وتُفرّغ الحدّ. */
+  const settle = (next: PlacementRunOutcome, reason: PlacementRunReason): void => {
+    if (state === 'shown' || state === 'none') return;
+    state = next;
+    endReason = reason;
+    deadline.clear();
+    // لا مهمة منتظرة بعد النهاية: تُسقط من الطابور ولا تبدأ أبداً.
+    input.queue.drop(input.key);
+    try {
+      input.settle?.(next, reason);
+    } catch {
+      // واجهة النهاية لا تُفشل الدورة.
+    }
+    resolveOutcome(next);
+  };
+
+  const close = (reason: PlacementRunReason = 'cancelled'): void => {
+    if (!closed) {
+      closed = true;
+      closeReason = reason;
+      resolveClosed();
+    }
+    deadline.clear();
+    // المهمة المنتظرة تُسقط الآن؛ والمهمة الجارية ترى الإغلاق عند أول فحص.
+    input.queue.drop(input.key);
+    settle('none', reason);
+    // لا تحميل جارٍ: يُفرَّغ المدير الآن. وتحميل جارٍ: تُفرّغه مهمته بعد نهايته.
+    if (!taskRunning) void disposeLease();
+  };
+
+  const deadline: AdDeadline = createAdDeadline({
+    ms: input.deadlineMs ?? AD_REQUEST_DEADLINE_MS,
+    timer: input.timer,
+    onExpire: () => close('deadline'),
+  });
+
+  const wanted = (): boolean => {
+    if (closed) return false;
+    if (!input.wanted) return true;
+    try {
+      return input.wanted();
+    } catch {
+      return false;
+    }
+  };
+
+  /**
+   * مهمة الطابور: لا حجز ولا طلب SDK بعد الإغلاق، والحجز المعلّق ينهي المهمة
+   * عند الإغلاق بدل احتجاز المقعد، والتحميل الجاري يُنتظر حتى نهايته.
+   */
+  const runTask = async (): Promise<boolean> => {
+    taskRunning = true;
+    try {
+      if (!wanted()) {
+        settle('none', closed ? closeReason : 'cancelled');
+        return false;
+      }
+      if (input.reserve) {
+        // الإغلاق/المهلة يُنهي انتظار الحجز: لا مقعد محتجز بلا نهاية، ولا
+        // إرفاق لاحق، والحجز المتأخر يُحرَّر في `cancelReservation`.
+        const reserved = await Promise.race([input.reserve(), closedSignal]);
+        if (reserved === 'closed') {
+          settle('none', closeReason);
+          return false;
+        }
+        const reservation = reserved as NativeFeedReservation;
+        if (!reservation.allowed) {
+          settle('none', 'no_inventory');
+          return false;
+        }
+        if (!wanted()) {
+          await disposeLease();
+          settle('none', closed ? closeReason : 'cancelled');
+          return false;
+        }
+      }
+      if (!lease) {
+        settle('none', 'error');
+        return false;
+      }
+      // الإرفاق المعلّق لا يحجز المقعد إلى الأبد: نهاية التحميل (حدث أو مهلة
+      // SDK، وهي تبدأ مع الإرفاق) تحسمه، وكذلك نهاية المهلة الشاملة عبر الإغلاق.
+      const attachOutcome = await Promise.race([
+        lease.attach().then((ok) => (ok ? 'attached' : 'failed')),
+        lease.loaded(),
+      ]);
+      if (attachOutcome !== 'attached' && attachOutcome !== 'loaded') {
+        settle('none', 'error');
+        return false;
+      }
+      // من هنا طلب SDK جارٍ فعلاً: لا تُنهى المهمة ولا يُحرَّر المقعد قبل
+      // نهايته (حدث نهاية أو مهلة SDK)، فلا تحميل ثانٍ فوق سقف التزامن.
+      if (!closed) {
+        const reloaded = await lease.reload();
+        if (!reloaded) {
+          settle('none', 'error');
+          return false;
+        }
+      }
+      const loaded = await lease.loaded();
+      if (loaded === 'loaded' && !closed) {
+        settle('shown', 'shown');
+        return true;
+      }
+      settle('none', closed ? closeReason : 'no_inventory');
+      return false;
+    } catch {
+      settle('none', 'error');
+      return false;
+    } finally {
+      taskRunning = false;
+      if (state !== 'shown') await disposeLease();
+    }
+  };
+
+  const start = async (): Promise<PlacementRunOutcome> => {
+    if (started) return outcome;
+    started = true;
+    state = 'running';
+    deadline.start();
+    try {
+      if (!wanted()) {
+        settle('none', closed ? closeReason : 'cancelled');
+        return outcome;
+      }
+      if (input.consent) {
+        let consented = false;
+        try {
+          consented = await input.consent();
+        } catch {
+          consented = false;
+        }
+        if (closed) {
+          settle('none', closeReason);
+          return outcome;
+        }
+        if (!consented) {
+          settle('none', 'consent');
+          return outcome;
+        }
+      }
+      if (!wanted()) {
+        settle('none', closed ? closeReason : 'cancelled');
+        return outcome;
+      }
+      const acquired = await input.acquire();
+      if (!closed && acquired) lease = acquired;
+      if (closed) {
+        // وصل المدير بعد الإغلاق: يُحرَّر الآن ولا يُرفق عنصر بعده.
+        if (acquired && !disposed.has(acquired)) lease = acquired;
+        await disposeLease();
+        settle('none', closeReason);
+        return outcome;
+      }
+      if (!acquired) {
+        settle('none', 'no_provider');
+        return outcome;
+      }
+      if (!wanted()) {
+        settle('none', 'cancelled');
+        await disposeLease();
+        return outcome;
+      }
+      // المهمة تُدخل الآن فقط، وبعد فحص الإغلاق: لا طلب متأخر في الطابور.
+      void input.queue.prepare(input.key, runTask);
+    } catch {
+      settle('none', 'error');
+      await disposeLease();
+    }
+    return outcome;
+  };
+
+  return {
+    start,
+    close,
+    closed: () => closed,
+    outcome: () => (state === 'shown' || state === 'none' ? state : null),
+    reason: () => endReason,
+    settled: () => state === 'shown' || state === 'none',
+    deadlineRunning: () => deadline.running(),
+  };
+}

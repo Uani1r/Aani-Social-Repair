@@ -40,6 +40,7 @@ const storiesBar = read('./components/StoriesBar.tsx');
 const popularitySheet = read('./components/PopularityGiftsSheet.tsx');
 const popularityBanner = read('./components/ads/PopularityAdBanner.tsx');
 const popularitySlot = read('./lib/ads/popularitySlot.ts');
+const run = read('./lib/ads/placementRun.ts');
 const earnButton = read('./components/EarnFreeAdButton.tsx');
 const rewardUi = read('./lib/adRewardUi.ts');
 const adRewards = read('./lib/adRewards.ts');
@@ -243,21 +244,17 @@ test('وسم الشعبية: الرصيد الحقيقي بجانب الشحن �
 
 
 test('لا إعلان وهمي: لا عرض قبل nativeAdLoaded، ولا مساحة ولا غلاف أسود أثناء التحميل', () => {
-  // Feed/Reels: الإبلاغ والعرض بعد نهاية التحميل الناجحة وحدها، مع حدّ شامل
-  // يغطي ما قبل مهلة تحميل SDK (الموافقة، الاستيراد، المدير، مقعد الطابور).
+  // Feed/Reels: المكوّنات تستدعي دورة الطلب المشتركة `createPlacementRun`،
+  // ونهاية واحدة (`ad`/`none`) وحدّ شامل واحد في تلك الوحدة لا في المكوّن.
   for (const [name, source] of [
     ['NativeAdFrame', nativeAdFrame],
     ['ReelAdSlide', reelAdSlide],
   ] as const) {
-    assert.equal(source.includes('await loadPromise'), true, `${name}: بلا انتظار نهاية التحميل`);
-    assert.equal(
-      source.includes("if (outcome === 'loaded' && "),
-      true,
-      `${name}: العرض غير مشروط بنهاية التحميل`,
-    );
-    assert.equal(source.includes('createAdDeadline({'), true, `${name}: بلا حدّ شامل للطلب`);
-    assert.equal(source.includes('deadline.clear()'), true, `${name}: الحدّ الشامل لا يُلغى`);
-    assert.equal(source.includes('deadline.start()'), true, `${name}: الحدّ الشامل لا يبدأ`);
+    assert.equal(source.includes('createPlacementRun({'), true, `${name}: بلا دورة طلب مشتركة`);
+    assert.equal(source.includes('queue: adPreloadQueue'), true, `${name}: بلا الطابور المشترك`);
+    assert.equal(source.includes('reserve: () => tracker.start()'), true, `${name}: بلا حجز ظهور`);
+    assert.equal(source.includes('cancelReservation: () => tracker.cancel()'), true, `${name}: بلا تحرير حجز`);
+    assert.equal(source.includes('loaded: () => loadPromise'), true, `${name}: بلا انتظار نهاية التحميل`);
     // البطاقة/الشريحة تظهر بعد الحدث وحده: أثناء التحميل لا مساحة ولا علامة.
     assert.equal(source.includes('data-ad-state'), true, `${name}: بلا حالة ظهور معلنة`);
     assert.equal(
@@ -277,10 +274,22 @@ test('لا إعلان وهمي: لا عرض قبل nativeAdLoaded، ولا مس�
     'شريحة الريلز بلا ارتفاع أثناء التحميل',
   );
 
-  // وسم الشعبية: المساحة (120px) والعلامتان بعد التحميل وحده، والحاوية
-  // مقصوصة أثناء التحميل فلا صندوق أسود، ثم قياس واحد بعد الظهور.
-  assert.equal(popularityBanner.includes('createAdDeadline({'), true);
-  assert.equal(popularityBanner.includes('deadline.clear()'), true);
+  // الوحدة المشتركة: نهاية واحدة، حدّ شامل يُلغى في كل نهاية، ومهمة منتظرة تُسقط
+  // عند الإغلاق، ولا انتظار أبدي لحجز أو إرفاق معلّق.
+  assert.equal(run.includes('createAdDeadline({'), true, 'بلا حدّ شامل للطلب');
+  assert.equal(run.includes('deadline.clear()'), true, 'الحدّ الشامل لا يُلغى');
+  assert.equal(run.includes('deadline.start()'), true, 'الحدّ الشامل لا يبدأ');
+  assert.equal(run.includes("if (state === 'shown' || state === 'none') return;"), true, 'نهاية غير واحدة');
+  assert.equal(run.includes('input.queue.prepare('), true, 'بلا مهمة طابور');
+  assert.equal(run.includes('input.queue.drop('), true, 'الإغلاق لا يُسقط المهمة المنتظرة');
+  assert.equal(run.includes("settle('none', reason)"), true, 'الإغلاق لا يُنهي الدورة');
+  assert.equal(run.includes('Promise.race([input.reserve(), closedSignal])'), true, 'حجز معلّق بلا نهاية');
+  assert.equal(run.includes('Promise.race(['), true, 'إرفاق معلّق بلا نهاية');
+
+  // وسم الشعبية: دورة الطلب المشتركة داخل دورة النافذة، والمساحة (120px)
+  // والعلامتان بعد التحميل وحده، والحاوية مقصوصة أثناء التحميل فلا صندوق أسود.
+  assert.equal(popularityBanner.includes('createPlacementRun({'), true, 'بلا دورة طلب مشتركة');
+  assert.equal(popularityBanner.includes('createPopularitySlotLifecycle({'), true);
   assert.equal(popularityBanner.includes('const showing = state === \'ad\';'), true);
   assert.equal(
     popularityBanner.includes('pointer-events-none h-0 w-full overflow-hidden'),
@@ -289,8 +298,8 @@ test('لا إعلان وهمي: لا عرض قبل nativeAdLoaded، ولا مس�
   );
   assert.equal(popularityBanner.includes('managerRef.current?.invalidateLayout()'), true);
   assert.equal(popularityBanner.includes('data-ad-state'), true);
-  // الإغلاق أو الحدّ يُبطل العرض المتأخر (لا بطاقة بعد إغلاق النافذة).
-  assert.equal(popularityBanner.includes('if (!active || closed) return false;'), true);
+  // الإغلاق يُبطل الدورة والحدّ الشامل (لا عرض لاستجابة متأخرة).
+  assert.equal(popularityBanner.includes('currentRun?.close();'), true);
 
   // القصص: لا غلاف أسود ولا شاشة انتظار فوق القصة أثناء الطلب، والحدّ الشامل
   // يُلغي الطلب ويُغلق المسار فتُستأنف القصص.
@@ -302,4 +311,11 @@ test('لا إعلان وهمي: لا عرض قبل nativeAdLoaded، ولا مس�
     'غلاف معتم أثناء التحميل',
   );
   assert.equal(storyAdOverlay.includes('data-ad-state'), true);
+  // إلغاء الطلب لا يترك تجهيز Interstitial جارياً بلا حد.
+  assert.equal(
+    providerNative.includes('clearStoryInterstitialPreload();'),
+    true,
+    'تجھيز معلّق بعد استئناف القصص',
+  );
+  assert.equal(providerNative.includes('Promise.race([preparing, aborted])'), true);
 });
