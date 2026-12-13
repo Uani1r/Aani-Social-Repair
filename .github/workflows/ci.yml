@@ -222,8 +222,11 @@ jobs:
       # CSP أو سياسة محتوى)، والمسار النسبي يُحلّ على عنوان التطبيق، وblob:/data:
       # لا تُطلب، وطلب واحد لكل رابط فاشل، والجسم لا يُقرأ. وإعادة طلب الرابط
       # الموقّع بعد انتهائه أو بعد تحديث الجلسة تُختبر بلا شبكة.
+      # وصلاحية رابط ImageKit المخزَّن: توقيع `ik-t` المنتهي يُرجع 403 (مقيس
+      # فعلياً: صورة بتوقيع منتهٍ 403 وفيديو بلا توقيع 200)، فيجب توقيع جديد من
+      # الخادم للصور وحدها، والفيديو بلا توقيع، والرفع يخزّن رابطاً بلا توقيع.
       - name: Unit tests @workspace/aani-social (media probe and signed retry)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/mediaProbe.test.ts ./src/lib/mediaSignedRetry.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/mediaProbe.test.ts ./src/lib/mediaSignedRetry.test.ts ./src/lib/mediaKitSignatureRefresh.test.ts
 
       # انهيار المعاينة وإنشاء المنشور: كل setter في ImagePreviewModal معلن أو
       # مستورد (النداء المجهول يذهب إلى Error Boundary)، وصورة المنشور عند فشل

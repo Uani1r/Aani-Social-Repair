@@ -14,7 +14,7 @@
 
 import { supabase, registerUploadedMediaUrl } from '@/lib/supabase';
 import { apiUrl } from '@/lib/apiBase';
-import { isImageKitPrivateUploadEnabled } from '@/lib/mediaAccess';
+import { isImageKitPrivateUploadEnabled, stripImageKitSignature } from '@/lib/mediaAccess';
 import { safeExecute } from '@/lib/appErrors';
 import { recordUploadLedgerReliably } from '@/lib/uploadLedgerQueue';
 import {
@@ -400,16 +400,21 @@ async function uploadMediaUnsafe({
 
   // سجّل الرابط النهائي مقابل مسار الرفع الأصلي: أي getPublicUrl(path) لاحق
   // في التطبيق يعيد رابط ImageKit الحقيقي بدل رابط Supabase غير موجود.
-  registerUploadedMediaUrl(path, url);
+  //
+  // ويُخزَّن **بلا توقيع مؤقت**: رابط الرفع من ImageKit يحمل `ik-t`/`ik-s`
+  // ينتهيان بعد ساعة، فالصفّ المخزَّن بها يصير صورة مكسورة (403) بعدها. التوقيع
+  // يُطلب عند العرض وحده (mediaAccess)، والمقاطع (#ar=) تبقى بيانات معاينة.
+  const storedUrl = stripImageKitSignature(url) ?? url;
+  registerUploadedMediaUrl(path, storedUrl);
 
   // سجل الرفع (Upload Ledger): لملاحقة الملفات المرفوعة بلا مرجع — كنس اليتامى
   // يحدث لاحقاً من الخادم بعد فترة سماح وفحص مراجع صارم. التسجيل موثوق:
   // محاولة فورية، وعند فشلها يبقى الرابط في طابور محلي يُعاد إرساله تلقائياً
   // عند تسجيل الدخول/الإقلاع (uploadLedgerQueue). لا يُنتظر ولا يفشل الرفع
   // أبداً — لكن fire-and-forget وحده لم يعد الاعتماد الوحيد.
-  void recordUploadLedgerReliably(url).catch(() => undefined);
+  void recordUploadLedgerReliably(storedUrl).catch(() => undefined);
 
-  return url;
+  return storedUrl;
 }
 
 export function uploadMedia(options: UploadOptions): Promise<string> {

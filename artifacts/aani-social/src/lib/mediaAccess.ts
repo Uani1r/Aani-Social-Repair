@@ -8,10 +8,17 @@
  *      يفتح الملف لأي شخص يعرفه. الحماية تحتاج bucket خاصاً + روابط موقّعة.
  *
  * هذه الوحدة:
- *   - ImageKit عند VITE_IMAGEKIT_SIGNED_URLS=true: الرابط الموقّع وحده. لا رجوع
- *     إلى الرابط العام إطلاقاً — فشل التوقيع (بلا جلسة، 401، 403، انقطاع)
- *     يعني null: لا يُطلب الملف ولا يُعرض. عند إطفاء المتغير يعمل الرابط العام
- *     كما كان، فالتفعيل وحده يقلب السلوك إلى «الفشل مغلق».
+ *   - صور ImageKit تُعرض **برابط موقّع صالح**، والتوقيع يأتي من الخادم
+ *     (`/api/media/imagekit-sign`) بعد فحص الجلسة وحق المشاهد. التوقيع المخزَّن
+ *     في القاعدة (`ik-t`/`ik-s`) ينتهي بعد ساعة، فتُعرض الصورة برابط منتهٍ
+ *     مكسورةً (403 من ImageKit) — لذلك:
+ *       * توقيع مخزَّن سليم ⇒ يُستخدم بلا أي طلب.
+ *       * توقيع مخزَّن غائب أو منتهٍ/يقارب الانتهاء ⇒ يُطلب توقيع جديد.
+ *       * فشل الطلب في الوضع الصارم (`VITE_IMAGEKIT_SIGNED_URLS=true`) ⇒ null:
+ *         لا يُعرض شيء ولا يُطلب الملف بلا توقيع. وخارجه ⇒ يبقى الرابط المخزَّن
+ *         كما هو (أفضل جهد) فلا تتعطّل صورة كانت تعمل.
+ *   - فيديو ImageKit: **لا يُوقَّع ولا يُطلب له توقيع** — الفيديو يُخدم بلا
+ *     توقيع على هذا الحساب (يُقاس بالطلب الفعلي)، وتوقيعه يضيف طلباً بلا فائدة.
  *   - مسار تخزين أو رابط Supabase: رابط موقّع فقط. bucket الوسائط خاص
  *     (20271210000000)، فرابط /object/public/ القديم لا يُخدم أصلاً؛ وفشل
  *     التوقيع يعني null: لا يُعرض رابط عام ولا يُطلب الملف بلا صلاحية.
@@ -386,6 +393,66 @@ export function parseImageKitPath(raw: string | null | undefined): string | null
   return `/${encoded.join('/')}`;
 }
 
+/** امتداد ملف فيديو في مسار ImageKit: لا يُوقَّع ولا يُطلب له توقيع. */
+const IMAGEKIT_VIDEO_FILE = /\.(mp4|m4v|mov|webm|mkv|avi|ogv|3gp|m2ts)$/i;
+
+/**
+ * حالة توقيع رابط ImageKit محسوبة من الرابط المخزَّن **بلا شبكة ولا طلب**:
+ *
+ *   - `video`   ملف فيديو: يُخدم بلا توقيع على هذا الحساب، ولا يُوقَّع أبداً.
+ *   - `missing` لا توقيع في الرابط: صورة على حساب يمنع الروابط غير الموقّعة،
+ *               فطلبها بلا توقيع يُرجع 403.
+ *   - `expired` توقيعها انتهى أو يقارب الانتهاء بهامش التجديد: طلبها مكسور.
+ *   - `valid`   توقيع سليم لساعة قادمة: يُعرض كما هو بلا طلب جديد.
+ *
+ * `null` لغير روابط ImageKit (تخزين أو رابط خارجي أو محلي): لا حالة توقيع.
+ */
+export type ImageKitSignatureState = 'video' | 'missing' | 'expired' | 'valid';
+
+export function imageKitSignatureState(
+  raw: string | null | undefined,
+  now = Date.now(),
+): ImageKitSignatureState | null {
+  const path = parseImageKitPath(raw);
+  if (!path) return null;
+  if (IMAGEKIT_VIDEO_FILE.test(path)) return 'video';
+
+  let expire = Number.NaN;
+  try {
+    expire = Number(new URL(String(raw).trim()).searchParams.get('ik-t'));
+  } catch {
+    return 'missing';
+  }
+  if (!Number.isFinite(expire) || expire <= 0) return 'missing';
+  // نفس هامش التجديد: توقيع يقارب الانتهاء لا يُستخدم فلا ينتهي أثناء العرض.
+  return expire * 1000 - SIGNED_URL_REFRESH_MARGIN_MS <= now ? 'expired' : 'valid';
+}
+
+/**
+ * الرابط المخزَّن بلا توقيع مؤقت (`ik-t`/`ik-s`) مع الحفاظ على بقية الاستعلام
+ * وعلى المقاطع (`#ar=` بيانات معاينة يقرأها المشغّل).
+ *
+ * يُستعمل عند الرفع: تخزين توقيع ينتهي بعد ساعة يجعل الصفّ مكسوراً بعدها،
+ * والتوقيع يُطلب عند العرض (`resolveMediaUrl`). وغير روابط ImageKit تُعاد كما هي.
+ */
+export function stripImageKitSignature(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  if (!value) return null;
+  if (!parseImageKitPath(value)) return value;
+
+  try {
+    const parsed = new URL(value);
+    // بلا توقيع: القيمة كما هي حرفياً، فلا يُعاد ترميز مسار ولا يُحذف استعلام.
+    if (!parsed.searchParams.has('ik-t') && !parsed.searchParams.has('ik-s')) return value;
+    parsed.searchParams.delete('ik-t');
+    parsed.searchParams.delete('ik-s');
+    return parsed.toString();
+  } catch {
+    return value;
+  }
+}
+
 /**
  * نوع قيمة الوسائط كما هي مخزّنة — للتشخيص وحده، بلا طلب شبكة ولا كشف سرّ:
  * لا يُعاد الرابط نفسه ولا جزء منه، بل التصنيف فقط (`empty`/`local`/
@@ -417,31 +484,45 @@ function readCached(key: string): string | null {
 }
 
 /**
- * يطلب من الخادم رابط ImageKit موقّعاً. الخادم يتحقق من الجلسة ومن حق المشاهد
- * في المحتوى (aani_can_read_media_object) قبل التوقيع بالمفتاح الخاص.
+ * رابط ImageKit قابل للعرض لصورة.
  *
- * عند التفعيل: **لا رجوع إلى الرابط العام**. أي فشل (بلا جلسة، 401، 403،
- * شبكة، استجابة بلا رابط) يُعيد null فلا يُطلب الملف من ImageKit إطلاقاً،
- * ولا يُكشف وجود ملف خاص. النتيجة السلبية تُحفظ 30 ثانية لتفادي تكرار الطلب.
+ * التوقيع المخزَّن في القاعدة ينتهي بعد ساعة من الرفع، فالصورة التي تُعرض
+ * بالرابط المخزَّن تُرجع 403 من ImageKit بعدها (مُقاس بالطلب الفعلي). لذلك:
+ *
+ *   - توقيع مخزَّن سليم ⇒ الرابط كما هو بلا أي طلب.
+ *   - توقيع غائب أو منتهٍ/يقارب الانتهاء ⇒ يُطلب من الخادم رابط موقّع جديد
+ *     (`/api/media/imagekit-sign`) يتحقق فيه من الجلسة ومن حق المشاهد
+ *     (`aani_can_read_media_object_gated`) قبل التوقيع بالمفتاح الخاص.
+ *   - فيديو ⇒ يُعاد كما هو: الفيديو يُخدم بلا توقيع على هذا الحساب، ولا يُطلب
+ *     له توقيع ولا يُنتظر.
+ *   - فشل الطلب: في الوضع الصارم (`VITE_IMAGEKIT_SIGNED_URLS=true`) يُعاد
+ *     null فلا يُعرض شيء ولا يُطلب الملف بلا توقيع، وخارجه يبقى الرابط المخزَّن
+ *     (أفضل جهد) فلا تتعطّل صورة كانت تعمل قبل هذا التغيير.
+ *
+ * النتيجة السلبية تُحفظ 30 ثانية لتفادي تكرار الطلب (بدء بارد أو رفض حقيقي).
  */
 async function signImageKitUrl(raw: string): Promise<string | null> {
   const path = parseImageKitPath(raw);
   if (!path) return raw;
-  if (!IMAGEKIT_SIGNING_ENABLED) return raw;
-  if (!supabaseConfigured) return null;
+  const state = imageKitSignatureState(raw);
+  // فيديو أو توقيع مخزَّن سليم: لا طلب شبكة ولا رابط جديد.
+  if (state === 'video' || state === 'valid') return raw;
+  // الفشل التالي: صارم = لا عرض، غير صارم = الرابط المخزَّن كما هو.
+  const onFailure = IMAGEKIT_SIGNING_ENABLED ? null : raw;
+  if (!supabaseConfigured) return onFailure;
 
   const key = `imagekit:${path}`;
   const cached = readCached(key);
   if (cached) return cached;
 
   const failedUntil = signFailures.get(key);
-  if (failedUntil !== undefined && Date.now() < failedUntil) return null;
+  if (failedUntil !== undefined && Date.now() < failedUntil) return onFailure;
 
   const pending = pendingImageKitRequests.get(key);
   if (pending) return pending;
 
   const request = (async (): Promise<string | null> => {
-    // بلا جلسة لا يوجد توقيع: فشل مغلق لا رابط عام.
+    // بلا جلسة لا يوجد توقيع: في الوضع الصارم فشل مغلق، وخارجه الرابط المخزَّن.
     let accessToken = '';
     try {
       const { data: session } = await supabase.auth.getSession();
@@ -449,7 +530,7 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
     } catch {
       accessToken = '';
     }
-    if (!accessToken) return null;
+    if (!accessToken) return onFailure;
 
     /** محاولة إعادة جلسة واحدة فقط لهذا الطلب (تمنع أي حلقة تجديد). */
     let refreshedForAuth = false;
@@ -465,7 +546,7 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
         problem: target.problem,
       });
       signFailures.set(key, Date.now() + SIGN_FAILURE_BACKOFF_MS);
-      return null;
+      return onFailure;
     }
 
     // الفشل المؤقت يُعاد تلقائياً (بدء بارد للـAPI على Android)، وفشل
@@ -520,7 +601,7 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
         continue;
       }
       signFailures.set(key, Date.now() + plan.backoffMs);
-      return null;
+      return onFailure;
     }
   })().finally(() => {
     pendingImageKitRequests.delete(key);
@@ -532,15 +613,15 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
 
 /**
  * رابط قابل للعرض لقيمة وسائط مخزّنة.
- * يُعيد القيمة كما هي لغير مسارات التخزين، وnull للقيم الفارغة — وnull أيضاً
- * لوسيط ImageKit تعذّر توقيعه عند تفعيل التوقيع الإلزامي.
+ * يُعيد القيمة كما هي لغير مسارات التخزين ولروابط ImageKit بتوقيع سليم، وnull
+ * للقيم الفارغة — وnull أيضاً لصورة ImageKit تعذّر توقيعها في الوضع الصارم.
  */
 export async function resolveMediaUrl(raw: string | null | undefined): Promise<string | null> {
   if (typeof raw !== 'string') return null;
   const value = raw.trim();
   if (!value) return null;
 
-  // ImageKit: عند التفعيل الرابط الموقّع وحده، وإلا الرابط كما هو.
+  // ImageKit: توقيع سليم كما هو، وإلا رابط موقّع من الخادم (والفيديو كما هو).
   if (parseImageKitPath(value)) return signImageKitUrl(value);
 
   const ref = parseStorageRef(value);
@@ -614,9 +695,15 @@ export async function resolveMediaUrl(raw: string | null | undefined): Promise<s
 }
 
 /**
- * نسخة متزامنة: تُعيد الرابط الموقّع إن كان في الذاكرة.
- * لوسائط ImageKit عند تفعيل التوقيع: تُعيد null بدل الرابط العام إن لم يكن
- * الموقّع جاهزاً — لا يُطلب الملف من ImageKit بلا توقيع في أي لحظة.
+ * نسخة متزامنة: تُعيد أول رابط صالح من الذاكرة بلا انتظار.
+ *
+ * - صورة ImageKit بتوقيع مخزَّن سليم: الرابط المخزَّن نفسه (يُعرض فوراً).
+ * - صورة ImageKit بتوقيع منتهٍ: لا يُعاد الرابط المنتهي (يُرجع 403)، بل
+ *   الموقّع الجديد إن كان في الذاكرة وإلا null حتى يصل.
+ * - صورة ImageKit بلا توقيع: الموقّع إن كان في الذاكرة، وإلا الرابط المخزَّن
+ *   (أفضل جهد) خارج الوضع الصارم — فحساب يسمح بالروابط غير الموقّعة يعرض
+ *   صوره كما كان، والوضع الصارم ينتظر التوقيع ولا يعرض رابطاً غير موقّع.
+ * - فيديو ImageKit: الرابط المخزَّن كما هو (لا توقيع ولا انتظار).
  */
 export function resolveMediaUrlSync(raw: string | null | undefined): string | null {
   if (typeof raw !== 'string') return null;
@@ -624,8 +711,11 @@ export function resolveMediaUrlSync(raw: string | null | undefined): string | nu
   if (!value) return null;
   const imageKitPath = parseImageKitPath(value);
   if (imageKitPath) {
-    if (!IMAGEKIT_SIGNING_ENABLED) return value;
-    return readCached(`imagekit:${imageKitPath}`);
+    const state = imageKitSignatureState(value);
+    if (state === 'video' || state === 'valid') return value;
+    const signed = readCached(`imagekit:${imageKitPath}`);
+    if (signed) return signed;
+    return state === 'missing' && !IMAGEKIT_SIGNING_ENABLED ? value : null;
   }
   const ref = parseStorageRef(value);
   if (!ref) return value;

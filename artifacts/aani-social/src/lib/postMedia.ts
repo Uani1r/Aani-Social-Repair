@@ -72,6 +72,11 @@ export function optimizeImageKitMediaUrl(url: string): string {
     const parsed = new URL(base);
     if (!isImageKitHost(parsed.hostname)) return url;
 
+    // رابط موقّع (ik-t/ik-s): التوقيع يغطي المسار **مع** بادئة التحويلات،
+    // فإضافة tr بعده تُبطل التوقيع ويصير الرابط 403. لا تحويلات هنا: التوقيع
+    // والتحويل يُطلبان معاً من الخادم عند الحاجة (mediaAccess).
+    if (parsed.searchParams.has('ik-t') || parsed.searchParams.has('ik-s')) return url;
+
     const existingTr = parsed.searchParams.getAll('tr');
     if (existingTr.some(value => value.includes('q-auto') && value.includes('f-auto'))) return url;
 
