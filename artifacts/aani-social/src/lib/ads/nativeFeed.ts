@@ -911,7 +911,9 @@ export function createNativeFeedManager(input: {
       const invalidate = handle.invalidateLayout;
       if (!invalidate) return false;
       try {
-        await invalidate.call(handle);
+        // إعادة القياس عملية أصلية أيضاً: تُنتظر عند التدمير ولا يُهدم المقبض
+        // تحتها، ونهايتها تعيد تقييم التدمير المؤجَّل.
+        await trackPrepare(invalidate.call(handle));
         return true;
       } catch (error) {
         // فشل إعادة القياس لا يُسقط الإعلان ولا يغيّر حجزه.
