@@ -699,19 +699,15 @@ test('وسم الشعبية: إغلاق أثناء تحميل جارٍ لا يع
   await tick();
   assert.equal(harness.queue.running(), 1, 'المقعد لم يُحجز');
   harness.run.close();
-  let finished = false;
-  void started.then(() => {
-    finished = true;
-  });
-  await tick(20);
-  // الإغلاق أنهى الدورة، لكن `start` تنتظر نهاية التحميل الفعلي.
+  // الإغلاق ينهي انتظار `start` فوراً: لا طلب معلّق بعده. والعملية الأصلية
+  // (تحميل SDK) ما زالت جارية: مقعدها ومديرها يبقى حتى تنتهي.
+  assert.equal(await started, 'none', 'الإغلاق لم يُنهِ انتظار start');
   assert.equal(harness.settles.length, 1, 'الإغلاق لم يُنهِ الدورة');
-  assert.equal(finished, false, 'start انتهت قبل نهاية التحميل');
   assert.equal(harness.queue.running(), 1, 'مقعد تحميل جارٍ حُرِّر قبل نهايته');
   assert.equal(harness.calls.dispose, 0, 'تفريغ قبل نهاية التحميل');
   // استجابة تحميل متأخرة بعد الإغلاق: لا عرض، وتفريغ واحد، والمقعد يتحرر.
   harness.resolveLoad('loaded');
-  assert.equal(await started, 'none', 'إعلان ظهر بعد الإغلاق');
+  await tick(20);
   assert.equal(harness.queue.running(), 0, 'المقعد لم يُحرَّر بعد نهاية التحميل');
   assert.equal(harness.settles.length, 1, 'نهاية ثانية بعد استجابة متأخرة');
   assert.equal(harness.calls.dispose, 1, 'تفريغ المدير ليس مرة واحدة');
