@@ -718,3 +718,173 @@ test('وسم الشعبية: إغلاق أثناء تحميل جارٍ لا يع
   await harness.run.close();
   assert.equal(harness.calls.dispose, 1, 'تفريغ مكرر عند إغلاق ثانٍ');
 });
+
+
+/** عقد SDK تحكّم به الاختبار: لتعليق أي مرحلة قبل مهلة SDK أو بعدها. */
+function pendingLease(input: {
+  attach?: () => Promise<boolean>;
+  reload?: () => Promise<boolean>;
+  loaded: () => Promise<NativeFeedLoadOutcome>;
+  onDispose?: () => void;
+}): PlacementLease {
+  return {
+    attach: input.attach ?? (async () => true),
+    reload: input.reload ?? (async () => true),
+    loaded: input.loaded,
+    async dispose() {
+      input.onDispose?.();
+    },
+  };
+}
+
+test('تعليق attach قبل مهلة SDK: الحدّ يُنهي الطلب ويُبقي المقعد حتى تنتهي العملية', async () => {
+  const timers = manualTimer();
+  const queue = createAdPreloadQueue(2);
+  const native = deferred<NativeFeedLoadOutcome>();
+  let disposes = 0;
+  const run = createPlacementRun({
+    queue,
+    key: 'native:home_feed:attach-hang',
+    timer: timers.timer,
+    consent: async () => true,
+    acquire: async () => pendingLease({
+      // `ensureReady`/الإرفاق معلّق قبل أن تبدأ مهلة تحميل SDK.
+      attach: () => new Promise<boolean>(() => undefined),
+      loaded: () => native.promise,
+      onDispose: () => {
+        disposes += 1;
+      },
+    }),
+  });
+  const outcome = run.start();
+  await tick();
+  assert.equal(queue.running(), 1, 'المقعد لم يُحجز');
+
+  timers.fireAll();
+  assert.equal(await outcome, 'none', 'الحدّ لم يُنهِ انتظار الإرفاق');
+  // العملية الأصلية ما زالت معلّقة: المقعد يبقى محجوزاً، ولا تفريغ قبلها.
+  assert.equal(queue.running(), 1, 'حُرّر مقعد عملية ما زالت معلّقة');
+  assert.equal(disposes, 0, 'فُصل المدير قبل نهاية العملية');
+
+  native.resolve('failed');
+  await tick(20);
+  assert.equal(queue.running(), 0, 'المقعد لم يُحرَّر بعد نهاية العملية');
+  assert.equal(disposes, 1, 'التفريغ ليس مرة واحدة');
+  // الطابور يعود للعمل بعد نهاية العملية.
+  assert.equal(await queue.prepare('after-attach-hang', async () => 'ok'), 'ok');
+});
+
+test('تعليق reload بعد مهلة التحميل: لا عرض، والمقعد يبقى حتى نهاية العملية', async () => {
+  const timers = manualTimer();
+  const queue = createAdPreloadQueue(2);
+  const native = deferred<NativeFeedLoadOutcome>();
+  let disposes = 0;
+  const run = createPlacementRun({
+    queue,
+    key: 'native:reels:reload-hang',
+    timer: timers.timer,
+    consent: async () => true,
+    acquire: async () => pendingLease({
+      reload: () => new Promise<boolean>(() => undefined),
+      loaded: () => native.promise,
+      onDispose: () => {
+        disposes += 1;
+      },
+    }),
+  });
+  const outcome = run.start();
+  await tick();
+  assert.equal(queue.running(), 1, 'المقعد لم يُحجز');
+
+  timers.fireAll();
+  assert.equal(await outcome, 'none', 'الحدّ لم يُنهِ انتظار reload');
+  assert.equal(queue.running(), 1, 'حُرّر مقعد طلب SDK معلّق');
+  assert.equal(disposes, 0, 'فُصل المدير قبل نهاية الطلب');
+
+  native.resolve('failed');
+  await tick(20);
+  assert.equal(queue.running(), 0, 'المقعد لم يُحرَّر بعد نهاية الطلب');
+  assert.equal(disposes, 1, 'التفريغ ليس مرة واحدة');
+});
+
+test('إغلاق أثناء تحميل جارٍ: لا عرض ولا احتساب، والمقعد حتى نهاية العملية', async () => {
+  const timers = manualTimer();
+  const queue = createAdPreloadQueue(2);
+  const native = deferred<NativeFeedLoadOutcome>();
+  let disposes = 0;
+  let cancels = 0;
+  const settles: string[] = [];
+  const run = createPlacementRun({
+    queue,
+    key: 'native:reels:close-hang',
+    timer: timers.timer,
+    consent: async () => true,
+    acquire: async () => pendingLease({
+      loaded: () => native.promise,
+      onDispose: () => {
+        disposes += 1;
+      },
+    }),
+    reserve: async () => ({ allowed: true, impressionId: 'imp-close' }),
+    cancelReservation: () => {
+      cancels += 1;
+    },
+    settle: (outcome) => settles.push(outcome),
+  });
+  const outcome = run.start();
+  await tick();
+  assert.equal(queue.running(), 1, 'المقعد لم يُحجز');
+
+  run.close();
+  assert.equal(await outcome, 'none', 'الإغلاق لم يُنهِ الطلب');
+  assert.deepEqual(settles, ['none'], 'شفرة نهاية غير واحدة أو عرض بعد الإغلاق');
+  // التحميل الجاري يبقى محجوز المقعد، ولا يُفصل المدير قبل نهايته.
+  assert.equal(queue.running(), 1, 'حُرّر مقعد تحميل جارٍ عند الإغلاق');
+  assert.equal(disposes, 0, 'فُصل المدير قبل نهاية التحميل');
+
+  // استجابة متأخرة بعد الإغلاق: لا عرض ولا احتساب، وتفريغ واحد وتحرير المقعد.
+  native.resolve('loaded');
+  await tick(20);
+  assert.equal(queue.running(), 0, 'المقعد لم يُحرَّر بعد نهاية التحميل');
+  assert.equal(disposes, 1, 'تفريغ المدير ليس مرة واحدة');
+  assert.equal(settles.length, 1, 'نهاية ثانية بعد استجابة متأخرة');
+  assert.equal(cancels, 1, 'الحجز لم يُحرَّر مرة واحدة');
+});
+
+test('تعليقان معاً: لا تحميل ثالث فوق السقف، ويعود الطابور بعد نهايتهما', async () => {
+  const queue = createAdPreloadQueue(2);
+  const first = deferred<NativeFeedLoadOutcome>();
+  const second = deferred<NativeFeedLoadOutcome>();
+  const runs = ['one', 'two'].map((name, index) => createPlacementRun({
+    queue,
+    key: `hang:${name}`,
+    timer: manualTimer().timer,
+    consent: async () => true,
+    acquire: async () => pendingLease({
+      loaded: () => (index === 0 ? first.promise : second.promise),
+    }),
+  }));
+  const thirdStart = createPlacementRun({
+    queue,
+    key: 'hang:three',
+    timer: manualTimer().timer,
+    consent: async () => true,
+    acquire: async () => pendingLease({ loaded: async () => 'failed' as NativeFeedLoadOutcome }),
+  });
+  void runs[0].start();
+  void runs[1].start();
+  await tick();
+  assert.equal(queue.running(), 2, 'السقف لم يُملأ');
+
+  void thirdStart.start();
+  await tick(20);
+  assert.equal(queue.running(), 2, 'تحميل ثالث فوق السقف أثناء تعليق عمليتين');
+
+  // نهاية العمليتين تحرّر المقعدين، فيبدأ الثالث ولا يتجاوز السقف.
+  first.resolve('failed');
+  second.resolve('failed');
+  await tick(40);
+  assert.equal(await thirdStart.start(), 'none', 'الموضع الثالث لم يبدأ بعد تحرير المقعدين');
+  await tick(40);
+  assert.ok(queue.running() <= 2, `تجاوز السقف: ${queue.running()}`);
+});

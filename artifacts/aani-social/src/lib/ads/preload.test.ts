@@ -590,3 +590,49 @@ test('إعلان القصص: تعليق prepareInterstitial لا يعرض متأ
   await flush();
   assert.equal(queue.running(), 0);
 });
+
+
+test('hold وdrop: إسقاط مهمة بدأت لا يُلغي حماية عمليتها ولا يحرّر مقعدها', async () => {
+  const timers = manualTimer();
+  const queue = createAdPreloadQueue(2);
+  const t = tasks();
+  let releaseNative: () => void = () => undefined;
+  const native = new Promise<void>((resolve) => {
+    releaseNative = resolve;
+  });
+  const task = queue.prepare('stories:held', (control) => {
+    control.hold(native);
+    return t.task('held')();
+  }, {
+    deadlineMs: AD_NATIVE_PREPARE_DEADLINE_MS,
+    timer: timers.timer,
+  });
+  await flush();
+  assert.equal(queue.running(), 1, 'المقعد لم يُحجز');
+
+  // إسقاط كإغلاق عارض القصص: يُسوّى الوعد، ولا تُلغى مهلة حماية العملية.
+  queue.drop('stories:held');
+  assert.equal(await task, null);
+  timers.fireAll();
+  await flush();
+  assert.equal(queue.running(), 1, 'حُرّر مقعد عملية ما زالت معلّقة');
+
+  // المفتاح محجوز للعملية الحيّة: تحميل ثانٍ لا يبدأ فوقها.
+  const retry = queue.prepare('stories:held', t.task('next'), {
+    deadlineMs: AD_NATIVE_PREPARE_DEADLINE_MS,
+    timer: timers.timer,
+  });
+  await flush();
+  assert.deepEqual(t.started, ['held'], 'تحميل ثانٍ فوق عملية معلّقة');
+
+  // نهاية العملية الأصلية تحرّر المقعد، فيبدأ المنتظر.
+  releaseNative();
+  t.resolveTask('held');
+  await flush();
+  assert.deepEqual(t.started, ['held', 'next'], 'المنتظر لم يبدأ بعد نهاية العملية');
+  t.resolveTask('next');
+  assert.equal(await retry, 'next');
+  await flush();
+  assert.equal(queue.running(), 0);
+  assert.equal(queue.size(), 0);
+});

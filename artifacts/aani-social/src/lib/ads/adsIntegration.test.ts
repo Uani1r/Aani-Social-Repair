@@ -140,6 +140,15 @@ test('Stories: الإعلان بين المجموعات والانتقال مؤ�
     true,
     'الطابور لا ينهي المهمة عند حدّها',
   );
+  // مقعد العملية الجارية يُحجز بعد نهاية المهمة، وإسقاط مهمة بدأت لا يُلغي حماية
+  // عمليتها، ومستمع إلغاء الطلب يُزال بعد السباق.
+  assert.equal(preload.includes('if (!entry.started) entry.deadline?.clear();'), true, 'إسقاط مهمة بدأت يلغي حمايتها');
+  assert.equal(run.includes('control.hold(native)'), true, 'دورة الطلب لا تحجز مقعد العملية');
+  assert.equal(
+    providerNative.includes("signal.removeEventListener('abort', onAbort)"),
+    true,
+    'مستمع إلغاء الطلب يبقى بعد السباق',
+  );
   assert.equal(storiesBar.includes('<StoryAdOverlay'), true);
   // الاستحقاق يُسجَّل مؤجَّلاً، والانتقال لا يقع قبل إغلاق الإعلان.
   assert.equal(storiesBar.includes('pendingStoryAdAdvanceRef.current = true;'), true);

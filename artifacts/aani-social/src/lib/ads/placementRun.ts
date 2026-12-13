@@ -27,7 +27,7 @@ import {
   type AdDeadlineTimer,
 } from './loadGate';
 import type { NativeFeedLoadOutcome, NativeFeedReservation } from './nativeFeed';
-import type { AdPreloadQueue } from './preload';
+import type { AdPreloadQueue, AdPreloadTaskControl } from './preload';
 
 /** نتيجة الدورة: إعلان معروض، أو لا شيء (فشل/إلغاء/مهلة/لا مخزون). */
 export type PlacementRunOutcome = 'shown' | 'none';
@@ -195,12 +195,42 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
     }
   };
 
+  /** وسم الإغلاق داخل السباقات: يقطع انتظار الموافقة أو المدير فوراً. */
+  const CLOSED = 'closed' as const;
+
   /**
-   * مهمة الطابور: لا حجز ولا طلب SDK بعد الإغلاق، والحجز المعلّق ينهي المهمة
-   * عند الإغلاق بدل احتجاز المقعد، والتحميل الجاري يُنتظر حتى نهايته.
+   * مهمة الطابور: لا حجز ولا طلب SDK بعد الإغلاق، وكل انتظار يقطعه الإغلاق أو
+   * الحدّ. وعملية SDK لا يُعطي الجسر إلغاءً لها: إن قطع الإغلاق انتظارها، ينتهي
+   * الطلب بلا عرض، ويبقى مقعدها ومقبضها محجوزين حتى تنتهي فعلاً (`control.hold`)،
+   * ثم تُفصل — فلا يُحرَّر مقعد حقيقي ولا يُفصل المدير قبل نهايتها.
    */
-  const runTask = async (): Promise<boolean> => {
+  const runTask = async (control: AdPreloadTaskControl): Promise<boolean> => {
     taskRunning = true;
+    /** الإفراغ مؤجَّل إلى نهاية عملية أصلية: لا يُفرَّغ الآن. */
+    let deferredDispose = false;
+
+    /**
+     * قطع الانتظار أثناء عملية أصلية (إرفاق/`ensureReady` أو طلب SDK): النهاية
+     * الآن، والمقعد والمدير يُنتظران نهاية العملية (`loaded`). لا يبدأ عرض ولا
+     * احتساب ظهور، والعملية المتأخرة تُهمل.
+     */
+    const stopWhileNative = (current: PlacementLease): false => {
+      deferredDispose = true;
+      const native = current.loaded();
+      try {
+        control.hold(native);
+      } catch {
+        // واجهة الحجز لا تُفشل الإنهاء.
+      }
+      const disposeLate = async (): Promise<void> => {
+        lease = current;
+        await disposeLease();
+      };
+      void native.then(disposeLate, disposeLate);
+      settle('none', closed ? closeReason : 'deadline');
+      return false;
+    };
+
     try {
       if (!wanted()) {
         settle('none', closed ? closeReason : 'cancelled');
@@ -229,27 +259,33 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         settle('none', 'error');
         return false;
       }
-      // الإرفاق المعلّق لا يحجز المقعد إلى الأبد: نهاية التحميل (حدث أو مهلة
-      // SDK، وهي تبدأ مع الإرفاق) تحسمه، وكذلك نهاية المهلة الشاملة عبر الإغلاق.
+      const current = lease;
+      // الإرفاق (و`ensureReady` قبله) قد يتعلق قبل أن تبدأ مهلة تحميل SDK،
+      // و`loaded` قد تعلق كذلك: الإغلاق أو الحدّ يقطع الانتظار، والعملية
+      // الأصلية تبقى محجوزة المقعد حتى تنتهي.
       const attachOutcome = await Promise.race([
-        lease.attach().then((ok) => (ok ? 'attached' : 'failed')),
-        lease.loaded(),
+        current.attach().then((ok) => (ok ? 'attached' : 'failed')),
+        current.loaded(),
+        closedSignal,
       ]);
+      if (attachOutcome === CLOSED) return stopWhileNative(current);
       if (attachOutcome !== 'attached' && attachOutcome !== 'loaded') {
         // فشل التحميل أو الإرفاق: لا مخزون لهذه الفتحة (لا خطأ برمجي).
         settle('none', 'no_inventory');
         return false;
       }
-      // من هنا طلب SDK جارٍ فعلاً: لا تُنهى المهمة ولا يُحرَّر المقعد قبل
-      // نهايته (حدث نهاية أو مهلة SDK)، فلا تحميل ثانٍ فوق سقف التزامن.
-      if (!closed) {
-        const reloaded = await lease.reload();
-        if (!reloaded) {
-          settle('none', 'error');
-          return false;
-        }
+      if (closed) return stopWhileNative(current);
+      // من هنا طلب SDK جارٍ فعلاً: لا يُنهى الطلب ولا يُحرَّر المقعد قبل نهايته
+      // (حدث نهاية أو مهلة SDK)، ولا تحميل ثانٍ فوق سقف التزامن. وإغلاق أثناء
+      // `reload` نفسها يقطع الانتظار وتنتظر نهاية الطلب.
+      const reloaded = await Promise.race([current.reload(), closedSignal]);
+      if (reloaded === CLOSED) return stopWhileNative(current);
+      if (!reloaded) {
+        settle('none', 'error');
+        return false;
       }
-      const loaded = await lease.loaded();
+      const loaded = await Promise.race([current.loaded(), closedSignal]);
+      if (loaded === CLOSED) return stopWhileNative(current);
       if (loaded === 'loaded' && !closed) {
         settle('shown', 'shown');
         return true;
@@ -261,12 +297,10 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       return false;
     } finally {
       taskRunning = false;
-      if (state !== 'shown') await disposeLease();
+      // إفراغ مؤجَّل: عملية SDK لا تزال تعمل، فلا يُفصل المدير قبل نهايتها.
+      if (state !== 'shown' && !deferredDispose) await disposeLease();
     }
   };
-
-  /** وسم الإغلاق داخل السباقات: يقطع انتظار الموافقة أو المدير فوراً. */
-  const CLOSED = 'closed' as const;
 
   /** الموافقة بلا رمي: فشلها = لا إعلان، وتُنتظر بسباق مع الإغلاق. */
   const consentOutcome = async (): Promise<boolean> => {

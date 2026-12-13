@@ -15,11 +15,14 @@
  * - الطلب القابل للإلغاء: يُفحص `signal` بعد الموافقة وبعد الاستيراد وبعد
  *   تحضير الإعلان (أي قبل بدء العرض)، فلا يبدأ عرض لطلب أُلغي، ويُحرَّر
  *   الحجز في المسار. بعد بدء العرض فعلياً يبقى ظهوره محسوباً.
- * - **حدّ تجهيز القصص**: `prepareInterstitial` عملية أصلية لا تُلغى من الجسر،
- *   فقد تبقى معلّقة بلا نهاية وتحجز مقعد الطابور. التجهيز يمر بحدّ
+ * - **حدّ تجهيز القصص**: `prepareInterstitial` عملية أصلية لا تُلغى من الجسر
+ *   (لا API إلغاء في `@capacitor-community/admob@8.5.1`: `prepareInterstitial`
+ *   ينتهي بحدث `Loaded`/`FailedToLoad` وحده). التجهيز يمر بحدّ
  *   (`AD_NATIVE_PREPARE_DEADLINE_MS`) ينهي الانتظار ويُهمل الإعلان المتأخر
  *   (لا عرض ولا ظهور محسوب)، ويترك مقعد العملية محجوزاً حتى تنتهي فعلاً، فلا
- *   تحميل ثانٍ فوق عملية ما زالت تعمل ولا سقف يتجاوز.
+ *   تحميل ثانٍ فوق عملية ما زالت تعمل ولا سقف يتجاوز. **قيد معلوم**: تعليق دائم
+ *   من SDK لا يُعالَج بإلغاء غير موجود؛ يبقى مقعده محجوزاً ولا تدّعي هذه الوحدة
+ *   تعافياً منه.
  * - المسار مستقل تماماً عن «اكسب مجاناً» (Rewarded + SSV) ولا يُنشئ جلسة مكافأة
  *   ولا يمنح أي عملة.
  */
@@ -107,7 +110,13 @@ export function prepareStoryInterstitialPreload(): Promise<boolean> {
   return storyInterstitialPreload.prepare();
 }
 
-/** فصل التجهيز غير المستهلك عند إغلاق عارض القصص. */
+/**
+ * فصل التجهيز غير المستهلك عند إغلاق عارض القصص.
+ *
+ * يُسقط المفتاح ووعد المهمة، **ولا يُلغي حماية مهمة بدأت**: مهلتها تبقى على
+ * عمليتها الأصلية، ومقعدها يبقى محجوزاً حتى تنتهي، فلا يبدأ تحميل ثانٍ فوق
+ * عملية `prepareInterstitial` ما زالت تعمل. وإعلانها المتأخر لا يُستهلك.
+ */
 export function clearStoryInterstitialPreload(): void {
   storyInterstitialPreload.clear();
   const unit = storyInterstitialPreloadUnit;
@@ -178,16 +187,22 @@ export function createNativeAdProvider(): AdProvider {
           // إلغاء الطلب يُنهي انتظار التحضير فوراً: لا يبقى تجهيز Interstitial
           // أو طلبه جارياً بلا حدّ بعد استئناف القصص، والتحضير المتأخر يُهمل
           // ولا يُعرض.
+          // المستمع يُزال بعد السباق (نجاحاً أو إلغاءً): لا مستمع معلّق على إشارة
+          // الطلب بعد نهايته.
+          let detachAbort: () => void = () => undefined;
           const aborted = new Promise<'cancelled'>((resolve) => {
             if (!signal) return;
             if (signal.aborted) {
               resolve('cancelled');
               return;
             }
-            signal.addEventListener('abort', () => resolve('cancelled'), { once: true });
+            const onAbort = () => resolve('cancelled');
+            signal.addEventListener('abort', onAbort, { once: true });
+            detachAbort = () => signal.removeEventListener('abort', onAbort);
           });
           const preparing = storyInterstitialPreload.prepare();
           const raced = await Promise.race([preparing, aborted]);
+          detachAbort();
           if (raced === 'cancelled') {
             // فصل التجهيز الجاري وإسقاط مفتاحه من الطابور: لا طلب معلّق.
             clearStoryInterstitialPreload();
