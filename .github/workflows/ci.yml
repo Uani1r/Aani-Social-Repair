@@ -218,6 +218,13 @@ jobs:
       - name: Unit tests @workspace/aani-social (native media permissions)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/nativeAppPermissions.test.ts
 
+      # تشخيص فشل صور الآخرين وإعادة التوقيع: الرفض ليس «شبكة مؤكدة» (قد يكون
+      # CSP أو سياسة محتوى)، والمسار النسبي يُحلّ على عنوان التطبيق، وblob:/data:
+      # لا تُطلب، وطلب واحد لكل رابط فاشل، والجسم لا يُقرأ. وإعادة طلب الرابط
+      # الموقّع بعد انتهائه أو بعد تحديث الجلسة تُختبر بلا شبكة.
+      - name: Unit tests @workspace/aani-social (media probe and signed retry)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/mediaProbe.test.ts ./src/lib/mediaSignedRetry.test.ts
+
       # انهيار المعاينة وإنشاء المنشور: كل setter في ImagePreviewModal معلن أو
       # مستورد (النداء المجهول يذهب إلى Error Boundary)، وصورة المنشور عند فشل
       # التوقيع مساحة مرئية وإعادة محاولة بلا رابط مخزّن ميت.
