@@ -224,6 +224,11 @@ function tick(): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
+/** انتظار حقيقي بالمللي ثانية: مهل المدير تُقاس بالزمن الفعلي لا بالميكروتاسكات. */
+function wait(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
 /**
  * سجل زمني مقتصر على الأحداث المهمة: يثبت الترتيب لا العدد وحده
  * (`pause:start` ← `pause:end`/`pause:fail` ← `resume` ← `attach`).
@@ -874,12 +879,12 @@ test('destroy مع pause وتحميل معلّقين: لا هدم حتى ينت�
 
   // ينتهي الإخفاء أولاً والتحميل ما زال جارياً: لا هدم بعد نهاية الإخفاء.
   fake.finishPause();
-  await tick(20);
+  await wait(20);
   assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض والتحميل جارٍ');
 
   // ينتهي التحميل لاحقاً (مهلته): هدم واحد فقط، ولا إرفاق ولا تحميل جديد.
   const listens = fake.calls.filter((call) => call.startsWith('listen:')).length;
-  await tick(400);
+  await wait(400);
   assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم بعد نهاية التحميل');
   assert.equal(manager.attached(), 0, 'شريحة بقيت بعد التدمير');
   assert.equal(
@@ -918,13 +923,13 @@ test('destroy مع pause وإرفاق معلّقين: لا هدم حتى ينت�
 
   // ينتهي الإخفاء أولاً والإرفاق ما زال جارياً: لا هدم بعد نهاية الإخفاء.
   fake.finishPause();
-  await tick(20);
+  await wait(20);
   assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض والإرفاق جارٍ');
 
   // ينتهي الإرفاق لاحقاً: هدم واحد فقط، ولا شريحة تبقى ولا تحميل بعده.
   fake.releaseAttach();
   assert.equal(await attaching, false, 'الإرفاق لم يُحسم بعد التدمير');
-  await tick(20);
+  await wait(20);
   assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم بعد نهاية الإرفاق');
   assert.equal(manager.attached(), 0, 'شريحة بقيت بعد التدمير');
   assert.equal(
