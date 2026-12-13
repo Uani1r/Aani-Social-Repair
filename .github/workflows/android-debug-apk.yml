@@ -57,8 +57,9 @@ env:
   # إنتاج واحدة (Feed وReels وStories ووسم الشعبية).
   # Feed — NativeAdFeed (قالب Medium) على Android.
   VITE_ADS_ANDROID_UNIT_HOME_FEED: ${{ vars.VITE_ADS_ANDROID_UNIT_HOME_FEED || 'ca-app-pub-3940256099942544/2247696110' }}
-  # Reels — Interstitial بين المقاطع على Android وحده.
-  VITE_ADS_ANDROID_UNIT_REELS: ${{ vars.VITE_ADS_ANDROID_UNIT_REELS || 'ca-app-pub-3940256099942544/1033173712' }}
+  # Reels — NativeAdFeed (قالب Medium) كشريحة داخل التسلسل على Android وحده،
+  # فوحدتها وحدة Native لا Interstitial.
+  VITE_ADS_ANDROID_UNIT_REELS: ${{ vars.VITE_ADS_ANDROID_UNIT_REELS || 'ca-app-pub-3940256099942544/2247696110' }}
   # Stories — Interstitial بين مجموعات القصص على Android.
   VITE_ADS_ANDROID_UNIT_STORIES: ${{ vars.VITE_ADS_ANDROID_UNIT_STORIES || 'ca-app-pub-3940256099942544/1033173712' }}
   # نافذة وسم الشعبية — Native داخل النافذة على Android وحده.
@@ -140,8 +141,8 @@ jobs:
             echo "value: $VITE_ADS_ANDROID_UNIT_HOME_FEED"
             exit 1
           }
-          test "$VITE_ADS_ANDROID_UNIT_REELS" = 'ca-app-pub-3940256099942544/1033173712' || {
-            echo "::error::the Reels unit must be Google's interstitial test unit in a debug build"
+          test "$VITE_ADS_ANDROID_UNIT_REELS" = 'ca-app-pub-3940256099942544/2247696110' || {
+            echo "::error::the Reels unit must be Google's native test unit in a debug build (Reels is a NativeAdFeed slot)"
             echo "value: $VITE_ADS_ANDROID_UNIT_REELS"
             exit 1
           }

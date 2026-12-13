@@ -5,6 +5,7 @@ import { resumeBackgroundMedia, suspendBackgroundMedia } from '@/lib/activeVideo
 import { ensureAdConsent } from '@/lib/adRewards';
 import { activePlacementSettings, cancelAdImpression, confirmAdImpression, reserveAdImpression } from '@/lib/ads';
 import { nativeFormatFor, nativePlacementSupported, nativePlatformOf } from '@/lib/ads/formats';
+import { createAdDeadline } from '@/lib/ads/loadGate';
 import {
   acquireNativeFeedManager,
   createNativeFeedImpressionTracker,
@@ -171,6 +172,19 @@ export default function ReelAdSlide({
         setState('none');
       }
     };
+    /**
+     * حدّ الطلب الشامل كما في `NativeAdFrame`: يغطي ما لا تغطيه مهلة تحميل SDK
+     * (الموافقة، استيراد الإضافة، حصول المدير، مقعد الطابور)، فلا تبقى شريحة
+     * الإعلان معلّقة إلى الأبد. انتهاؤه إلغاء: الشريحة تُخفى، والحجز غير
+     * المؤكَّد يُحرَّر، واستجابة تحميل متأخرة لا تعرض شيئاً.
+     */
+    const deadline = createAdDeadline({
+      onExpire: () => {
+        handleLoadFailure();
+        mounted = false;
+      },
+    });
+    deadline.start();
     const cleanup = (
       manager: NativeFeedManager | null,
       release: (() => void) | null,
@@ -292,14 +306,32 @@ export default function ReelAdSlide({
             return false;
           }
           attached = true;
-          if (mounted && loadOutcome !== 'failed') {
-            report({ kind: 'ad', provider: 'admob', adUnit: unitId });
-            setState('ad');
+          // أُلغيت الشريحة أثناء الإرفاق (إزالة أو انتهاء الحدّ): يُحسم الطلب
+          // بفشل ويُفصل العنصر، فلا تحميل لإعلان لن يُعرض ولا حجز معلّق.
+          if (!mounted) {
+            settleLoad('failed');
+            void tracker.cancel();
+            try {
+              await acquired.manager.detach(adSlotKey);
+            } catch {
+              // فصل فاشل لا يمنع تحرير المدير في مسار الإلغاء.
+            }
+            attached = false;
+            return false;
           }
           void acquired.manager.reload(adSlotKey).then((started) => {
             if (!started) handleLoadFailure();
           });
-          return (await loadPromise) === 'loaded';
+          // لا شريحة إعلان ولا إعلان نجاح قبل `nativeAdLoaded`: الإرفاق وحده
+          // لا يعني إعلاناً جاهزاً.
+          const outcome = await loadPromise;
+          // نهاية تحميل فعلية (Loaded أو FailedToLoad): لا حدّ شامل بعدها.
+          deadline.clear();
+          if (outcome === 'loaded' && mounted) {
+            report({ kind: 'ad', provider: 'admob', adUnit: unitId });
+            setState('ad');
+          }
+          return outcome === 'loaded';
         } catch {
           handleLoadFailure();
           return false;
@@ -316,6 +348,7 @@ export default function ReelAdSlide({
 
     return () => {
       mounted = false;
+      deadline.clear();
       adPreloadQueue.drop(preloadKey);
       const canRelease = !queueStarted || queueFinished;
       cleanup(managerRef.current, releaseManager, canRelease);

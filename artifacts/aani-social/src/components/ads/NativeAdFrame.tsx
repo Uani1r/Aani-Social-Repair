@@ -4,6 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { ensureAdConsent } from '@/lib/adRewards';
 import { activePlacementSettings, cancelAdImpression, confirmAdImpression, reserveAdImpression } from '@/lib/ads';
 import { nativeFormatFor, nativePlacementSupported, nativePlatformOf } from '@/lib/ads/formats';
+import { createAdDeadline } from '@/lib/ads/loadGate';
 import {
   acquireNativeFeedManager,
   createNativeFeedImpressionTracker,
@@ -181,6 +182,22 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       }
     };
 
+    /**
+     * حدّ الطلب الشامل: مهلة تحميل SDK (`NATIVE_FEED_LOAD_TIMEOUT_MS`) تبدأ عند
+     * الإرفاق وحده، فلا تغطي الموافقة ولا استيراد الإضافة ولا حصول المدير ولا
+     * مقعد الطابور. هذا الحدّ يغطيها كلها؛ وانتهاؤه إلغاء كامل: البطاقة تُخفى،
+     * والحجز غير المؤكَّد يُحرَّر، واستجابة تحميل متأخرة لا تعرض شيئاً.
+     */
+    const deadline = createAdDeadline({
+      onExpire: () => {
+        handleLoadFailure();
+        active = false;
+        detachSlot();
+        void tracker.cancel();
+      },
+    });
+    deadline.start();
+
     void (async () => {
       // الموافقة والتهيئة قبل أي إنشاء: لا تجاوز لإعدادات الخصوصية.
       let consented = false;
@@ -282,15 +299,21 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
             return false;
           }
           attached = true;
-          if (active && loadOutcome !== 'failed') {
-            report({ kind: 'ad', provider: 'admob', adUnit: unitId });
-            setState('ad');
-          }
           // يبدأ SDK التحميل الآن حتى لو كانت البطاقة في هامش التجهيز القريب.
           void acquired.manager.reload(slotKey).then((started) => {
             if (!started) handleLoadFailure();
           });
-          return (await loadPromise) === 'loaded';
+          // لا بطاقة ولا إعلان نجاح قبل الحدث الفعلي `nativeAdLoaded`: الإرفاق
+          // وحده لا يعني إعلاناً جاهزاً.
+          const outcome = await loadPromise;
+          // نهاية تحميل فعلية (Loaded أو FailedToLoad): لا حدّ شامل بعدها، فلا
+          // يُغلق إعلان ظهر ولا تُسقط بطاقة سقطت.
+          deadline.clear();
+          if (outcome === 'loaded' && active) {
+            report({ kind: 'ad', provider: 'admob', adUnit: unitId });
+            setState('ad');
+          }
+          return outcome === 'loaded';
         } catch {
           settleLoad('failed');
           handleLoadFailure();
@@ -308,6 +331,7 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
 
     return () => {
       active = false;
+      deadline.clear();
       adPreloadQueue.drop(`native:${placement}:${slotKey}`);
       // الفصل فوري، ومرجع المدير يبقى بيد التحميل الجاري حتى Loaded/FailedToLoad.
       detachSlot();

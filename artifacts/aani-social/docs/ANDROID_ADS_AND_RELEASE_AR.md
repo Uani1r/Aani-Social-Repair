@@ -9,7 +9,7 @@
 |---|---|---|---|
 | `VITE_ADS_ANDROID_UNIT_HOME_FEED` | التدفق (Feed) | NativeAdFeed — قالب Medium | Android |
 | `VITE_ADS_IOS_UNIT_HOME_FEED` | التدفق (Feed) | NativeAdFeed — قالب Medium | iOS |
-| `VITE_ADS_ANDROID_UNIT_REELS` | Reels | Interstitial بين المقاطع | Android وحده |
+| `VITE_ADS_ANDROID_UNIT_REELS` | Reels | NativeAdFeed — قالب Medium داخل التسلسل | Android وحده |
 | `VITE_ADS_ANDROID_UNIT_STORIES` | Stories | Interstitial بين المجموعات | Android |
 | `VITE_ADS_IOS_UNIT_STORIES` | Stories | Interstitial بين المجموعات | iOS |
 | `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` | نافذة وسم الشعبية | NativeAdFeed — Small داخل النافذة (اختبار: معرّف Google، إنتاج: وحدة Feed) | Android وحده |
@@ -80,9 +80,9 @@
   وReels وStories ووسم الشعبية — تُحقن من سكربت البناء وحده، ولا معرّف وحدة في
   العميل إطلاقاً:
   - **Debug** (`android-debug-apk.yml`): معرّفات Google الاختبارية المحددة
-    (`…/2247696110` للـNative: Feed والشعبية، و`…/1033173712` للـInterstitial:
-    Reels وStories)، وخطوة ترفض أي وحدة غير معرّفها قبل البناء، وحزمة Debug لا
-    تحمل إلا ناشر Google الاختباري.
+    (`…/2247696110` للـNative: Feed وReels والشعبية، و`…/1033173712`
+    للـInterstitial: Stories)، وخطوة ترفض أي وحدة غير معرّفها قبل البناء، وحزمة
+    Debug لا تحمل إلا ناشر Google الاختباري.
   - **Release** (`android-release.yml`): الوحدات الإنتاجية المحددة (Feed
     `…/8670094712`، Reels `…/8478523020`، Stories `…/9551223700`، والشعبية وحدة
     Feed نفسها)، وخطوة ترفض أي وحدة غير وحدتها الإنتاجية وأي معرّف اختباري، ثم
@@ -219,11 +219,12 @@ CDN)، وكود HTTP، والمرحلة — بلا `Bearer` ولا معرّف ح
 ## 5. ما يحتاج إعداداً خارجياً يدوياً
 
 1. إنشاء وحدات AdMob لكل منصة: Feed (Native، Medium) على Android وiOS،
-   Interstitial لـReels على Android، Interstitial للقصص على Android وiOS،
-   وBanner (متكيّف) لبانر الشعبية على Android. ثم وضع معرّفاتها في
-   `VITE_ADS_ANDROID_UNIT_*` و`VITE_ADS_IOS_UNIT_*` في بيئة البناء (أو في
-   `.env` المحلي قبل البناء — لا تُرفع القيم إلى المستودع). معرّف منصة لا
-   يُستخدم مكان معرّف منصة أخرى.
+   Reels (NativeAdFeed، Medium) على Android، Interstitial للقصص على Android
+   وiOS، وNative (Small) لإعلان نافذة الشعبية على Android. ثم وضع معرّفاتها في
+   `VITE_ADS_ANDROID_UNIT_*` و`VITE_ADS_IOS_UNIT_*` و
+   `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` في بيئة البناء (أو في `.env` المحلي
+   قبل البناء — لا تُرفع القيم إلى المستودع). معرّف منصة لا يُستخدم مكان معرّف
+   منصة أخرى، ووحدة Interstitial لا تُستخدم لموضع Native.
 2. وحدة Rewarded على Android (وiOS) في AdMob + ربط SSV، وقيمة
    `AD_REWARD_AD_UNIT_ID_ANDROID` في بيئة Edge Function (خادمية وحدها، ولا
    تُقرأ من العميل ولا تُحشى في الحزمة). **معرّف التطبيق
@@ -304,7 +305,7 @@ and limits) تشغّل قائمة `test:ads` في `package.json` وحدها: `ad
 | المتغير | المعرّف | الموضع |
 |---|---|---|
 | `VITE_ADS_ANDROID_UNIT_HOME_FEED` | `ca-app-pub-9250862386959827/8670094712` | Feed — NativeAdFeed |
-| `VITE_ADS_ANDROID_UNIT_REELS` | `ca-app-pub-9250862386959827/8478523020` | Reels — Interstitial بين المقاطع |
+| `VITE_ADS_ANDROID_UNIT_REELS` | `ca-app-pub-9250862386959827/8478523020` | Reels — NativeAdFeed داخل التسلسل (وحدة Native، لا Interstitial) |
 | `VITE_ADS_ANDROID_UNIT_STORIES` | `ca-app-pub-9250862386959827/9551223700` | Stories — Interstitial بين المجموعات |
 | `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` | `ca-app-pub-9250862386959827/8670094712` (اختبار: معرّف Google، ومع `VITE_AD_TEST_UNITS=true` فقط) | إعلان نافذة وسم الشعبية — Native داخل النافذة، لا Banner |
 

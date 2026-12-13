@@ -40,11 +40,11 @@ const PRODUCTION_UNITS: Record<string, string> = {
 
 /**
  * وحدات Google الاختبارية: تُحقن في نسخة Debug وحدها (`android-debug-apk.yml`).
- * Feed والشعبية Native، وReels وStories Interstitial (معرّف Google نفسه).
+ * Feed وReels والشعبية Native (NativeAdFeed)، وStories Interstitial.
  */
 const TEST_UNITS: Record<string, string> = {
   VITE_ADS_ANDROID_UNIT_HOME_FEED: 'ca-app-pub-3940256099942544/2247696110',
-  VITE_ADS_ANDROID_UNIT_REELS: 'ca-app-pub-3940256099942544/1033173712',
+  VITE_ADS_ANDROID_UNIT_REELS: 'ca-app-pub-3940256099942544/2247696110',
   VITE_ADS_ANDROID_UNIT_STORIES: 'ca-app-pub-3940256099942544/1033173712',
   VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: 'ca-app-pub-3940256099942544/2247696110',
 };
@@ -274,4 +274,29 @@ test('سكربت APK Debug: عند الطلب، بلا Release، ويرفع arti
     workflow,
     /path: artifacts\/aani-social\/android\/app\/build\/outputs\/apk\/debug\/app-debug\.apk/,
   );
+});
+
+
+test('Reels وحدة Native في الكود والوثائق معاً، لا Interstitial', () => {
+  // الصيغة في العميل Native (NativeAdFeed داخل التسلسل).
+  assert.equal(read('src/lib/ads/formats.ts').includes("reels: 'native'"), true);
+  // وصف الوحدة في جدولي الوثيقتين يقول Native، لا Interstitial: وحدة
+  // Interstitial لموضع Native تُطلب بلا تعبئة.
+  for (const doc of [
+    'docs/ANDROID_ADS_AND_RELEASE_AR.md',
+    'docs/ADS_PROVIDER_REQUIREMENTS_AR.md',
+  ]) {
+    const row = read(doc)
+      .split('\n')
+      .find((line) => line.includes('VITE_ADS_ANDROID_UNIT_REELS')) ?? '';
+    assert.notEqual(row, '', `${doc}: صف وحدة Reels مفقود`);
+    assert.equal(row.includes('Native'), true, `${doc}: Reels ليست Native`);
+    assert.equal(row.includes('Interstitial'), false, `${doc}: Reels ما زالت Interstitial`);
+  }
+  // ونسخة Debug تحقن وحدة Native الاختبارية له، لا وحدة Interstitial.
+  assert.equal(
+    TEST_UNITS.VITE_ADS_ANDROID_UNIT_REELS,
+    'ca-app-pub-3940256099942544/2247696110',
+  );
+  assert.equal(TEST_UNITS.VITE_ADS_ANDROID_UNIT_STORIES, 'ca-app-pub-3940256099942544/1033173712');
 });

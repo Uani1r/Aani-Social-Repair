@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { activePlacementSettings, createStoryAdRequestGate, requestAd } from '@/lib/ads';
+import { createAdDeadline } from '@/lib/ads/loadGate';
 import type { AdsSettings } from '@/lib/ads/types';
 
 type StoryAdOverlayProps = {
@@ -13,13 +14,18 @@ type StoryAdOverlayProps = {
 /**
  * إعلان قصص عمودي بملء الشاشة (9:16) يندمج مع تجربة القصص.
  *
- * - علامة «إعلان» وزر «تخطّي» ظاهران دائماً.
+ * - علامة «إعلان» وزر «تخطّي» ظاهران مع الإعلان نفسه فقط: أثناء الطلب لا غلاف
+ *   أسود ولا «جارٍ التحميل» فوق القصة — طبقة شفافة لا تلتقط اللمس، والقصة تبقى
+ *   مرئية وراءها.
  * - لا يلمس مؤقّت القصص ولا الانتقال: يظهر فوق العارض، وعند الإغلاق يكمل
  *   العارض من حيث توقف.
  * - عند غياب المزوّد/المخزون ينتهي فوراً بلا إعلان وهمي وبلا بطاقة فارغة.
  * - الإعلان الأصلي ملء الشاشة (Interstitial) يعرض نفسه فوق التطبيق: بعد انتهائه
  *   يُغلق الغلاف ويعود إلى القصص، فلا تبقى حاوية فارغة ظاهرة.
- * - إلغاء تركيب الغلاف يلغي الطلب: لا تثبيت لإعلان لم يعد معروضاً، ولا حجز معلّق.
+ * - إلغاء تركيب الغلاف يلغي الطلب: لا تثبيت لإعلان لم يعد معروضاً، ولا حجز
+ *   معلّق.
+ * - حدّ زمني شامل (`AD_REQUEST_DEADLINE_MS`): طلب لا ينتهي (شبكة ساقطة أو SDK
+ *   معلّق) يُلغى ويُغلق المسار، فتُستأنف القصص تلقائياً ولا يتوقف العارض بلا حد.
  */
 export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -50,6 +56,15 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
     if (!requestGateRef.current?.shouldRequest()) return undefined;
 
     const controller = new AbortController();
+    // الحدّ الشامل: انتهاؤه يُلغي الطلب (فيُحرَّر الحجز غير المؤكَّد) ويُغلق مسار
+    // الإعلان، فتستأنف القصص بدل انتظار أبدي بلا نهاية.
+    const deadline = createAdDeadline({
+      onExpire: () => {
+        controller.abort();
+        finish();
+      },
+    });
+    deadline.start();
     void (async () => {
       const result = await requestAd({
         settings,
@@ -59,6 +74,8 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
       });
       // أُلغي الغلاف: لا حالة تُعرض ولا إغلاق مكرر (الطلب ألغى نفسه).
       if (controller.signal.aborted) return;
+      // حُسمت نتيجة الطلب: لا حدّ شامل بعده يُغلق إعلاناً معروضاً.
+      deadline.clear();
       if (result.kind === 'ad' && result.fullscreen) {
         // الإعلان الأصلي عرض نفسه وانتهى: لا حاوية ولا حالة ظاهرة بعده.
         finish();
@@ -82,6 +99,7 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
       finish();
     })();
     return () => {
+      deadline.clear();
       controller.abort();
     };
   }, [canRequest, settings]);
@@ -90,33 +108,40 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
 
   return (
     <div
-      className="fixed inset-0 z-[130] flex flex-col bg-black pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-white"
-      role="dialog"
-      aria-modal="true"
-      aria-label="إعلان القصص"
+      className={
+        visible
+          ? 'fixed inset-0 z-[130] flex flex-col bg-black pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-white'
+          : 'pointer-events-none fixed inset-0 z-[130] text-white'
+      }
+      role={visible ? 'dialog' : undefined}
+      aria-modal={visible ? true : undefined}
+      aria-label={visible ? 'إعلان القصص' : undefined}
       data-ad-placement="stories"
+      data-ad-state={visible ? 'shown' : 'loading'}
     >
-      <div className="flex items-center justify-between px-4 pb-2 pt-3">
-        <span className="rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">إعلان</span>
-        <button
-          type="button"
-          onClick={close}
-          className="rounded-full bg-white/15 px-3 py-1.5 text-sm font-semibold text-white"
-        >
-          تخطّي
-        </button>
-      </div>
+      {/* الرأس وزر التخطّي مع الإعلان نفسه فقط: أثناء الطلب لا غلاف أسود فوق
+          القصة ولا شاشة انتظار. */}
+      {visible ? (
+        <div className="flex items-center justify-between px-4 pb-2 pt-3">
+          <span className="rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">إعلان</span>
+          <button
+            type="button"
+            onClick={close}
+            className="rounded-full bg-white/15 px-3 py-1.5 text-sm font-semibold text-white"
+          >
+            تخطّي
+          </button>
+        </div>
+      ) : null}
       <div
         ref={containerRef}
-        className="relative h-full w-full flex-1 overflow-hidden"
+        className={
+          visible
+            ? 'relative h-full w-full flex-1 overflow-hidden'
+            : 'absolute inset-0 overflow-hidden opacity-0'
+        }
         data-ad-container="stories"
-      >
-        {!visible ? (
-          <div className="flex h-full items-center justify-center text-sm text-zinc-400">
-            جارٍ تحميل الإعلان…
-          </div>
-        ) : null}
-      </div>
+      />
     </div>
   );
 }

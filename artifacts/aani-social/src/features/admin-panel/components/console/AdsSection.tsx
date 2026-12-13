@@ -275,7 +275,7 @@ export default function AdsSection() {
         <Notice>
           المنصة الحالية: {PLATFORM_LABELS[diagnostics.platform]} — وحدات المواضع تُقرأ
           من بيئة البناء بلا طباعة معرّفاتها. «مفعّل» لا تُعرض إلا إذا كانت وحدة هذا
-          الموضع نفسه مضبوطة، وReels Interstitial بين المقاطع على Android وحده (iOS غير
+          الموضع نفسه مضبوطة، وReels Native داخل التسلسل على Android وحده (iOS غير
           مدعوم في هذا الإصدار).
         </Notice>
         <Notice>

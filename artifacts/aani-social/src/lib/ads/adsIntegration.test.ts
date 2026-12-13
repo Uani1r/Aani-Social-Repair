@@ -240,3 +240,49 @@ test('وسم الشعبية: الرصيد الحقيقي بجانب الشحن �
   assert.equal(popularitySheet.includes('onRewardGranted'), false, 'ربط الرصيد بالنافذة');
   assert.equal(earnButton.includes('onRewardGranted'), false, 'callback محلي للرصيد');
 });
+
+
+test('لا إعلان وهمي: لا عرض قبل nativeAdLoaded، ولا مساحة ولا غلاف أسود أثناء التحميل', () => {
+  // Feed/Reels: الإبلاغ والعرض بعد نهاية التحميل الناجحة وحدها، مع حدّ شامل
+  // يغطي ما قبل مهلة تحميل SDK (الموافقة، الاستيراد، المدير، مقعد الطابور).
+  for (const [name, source] of [
+    ['NativeAdFrame', nativeAdFrame],
+    ['ReelAdSlide', reelAdSlide],
+  ] as const) {
+    assert.equal(source.includes('await loadPromise'), true, `${name}: بلا انتظار نهاية التحميل`);
+    assert.equal(
+      source.includes("if (outcome === 'loaded' && "),
+      true,
+      `${name}: العرض غير مشروط بنهاية التحميل`,
+    );
+    assert.equal(source.includes('createAdDeadline({'), true, `${name}: بلا حدّ شامل للطلب`);
+    assert.equal(source.includes('deadline.clear()'), true, `${name}: الحدّ الشامل لا يُلغى`);
+    assert.equal(source.includes('deadline.start()'), true, `${name}: الحدّ الشامل لا يبدأ`);
+  }
+
+  // وسم الشعبية: المساحة (120px) والعلامتان بعد التحميل وحده، والحاوية
+  // مقصوصة أثناء التحميل فلا صندوق أسود، ثم قياس واحد بعد الظهور.
+  assert.equal(popularityBanner.includes('createAdDeadline({'), true);
+  assert.equal(popularityBanner.includes('deadline.clear()'), true);
+  assert.equal(popularityBanner.includes('const showing = state === \'ad\';'), true);
+  assert.equal(
+    popularityBanner.includes('pointer-events-none h-0 w-full overflow-hidden'),
+    true,
+    'حاوية بلا مساحة أثناء التحميل',
+  );
+  assert.equal(popularityBanner.includes('managerRef.current?.invalidateLayout()'), true);
+  assert.equal(popularityBanner.includes('data-ad-state'), true);
+  // الإغلاق أو الحدّ يُبطل العرض المتأخر (لا بطاقة بعد إغلاق النافذة).
+  assert.equal(popularityBanner.includes('if (!active || closed) return false;'), true);
+
+  // القصص: لا غلاف أسود ولا شاشة انتظار فوق القصة أثناء الطلب، والحدّ الشامل
+  // يُلغي الطلب ويُغلق المسار فتُستأنف القصص.
+  assert.equal(storyAdOverlay.includes('createAdDeadline({'), true);
+  assert.equal(storyAdOverlay.includes('deadline.clear()'), true);
+  assert.equal(
+    storyAdOverlay.includes("'pointer-events-none fixed inset-0 z-[130] text-white'"),
+    true,
+    'غلاف معتم أثناء التحميل',
+  );
+  assert.equal(storyAdOverlay.includes('data-ad-state'), true);
+});
