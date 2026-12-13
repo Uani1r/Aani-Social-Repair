@@ -188,6 +188,11 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
           return current.reload(slotKey);
         },
         loaded: () => loadSettled,
+        cancel() {
+          // نهاية الدورة: أحداث ظهور/إيراد SDK المتأخرة لهذه الشريحة لا
+          // تُحتسب، ولا يُفصل العنصر ولا يُحرَّر مقعد الطابور هنا.
+          manager?.cancel(slotKey);
+        },
         dispose: () => releaseSlot(),
       };
     };

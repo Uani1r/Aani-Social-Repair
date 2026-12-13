@@ -168,6 +168,7 @@ function createHarness(
     },
   });
   const settles: { outcome: string; reason: string }[] = [];
+  const paid: string[] = [];
   let attaches = 0;
   let disposes = 0;
   let attached = false;
@@ -191,6 +192,8 @@ function createHarness(
         },
         onFailed: () => settleLoad('failed'),
         onLoadSettled: (outcome) => settleLoad(outcome),
+        // الإيراد يُسجَّل فقط (لا ظهور)؛ ويُمرَّر للشريحة النشطة وحدها.
+        onPaid: (event) => paid.push(String(event.valueMicros ?? 0)),
       });
       if (attachedOk) attached = true;
       return attachedOk;
@@ -199,6 +202,10 @@ function createHarness(
       return manager.reload(slotKey);
     },
     loaded: () => loadPromise,
+    cancel() {
+      // إلغاء الشريحة عند نهاية الدورة: لا ظهور ولا إيراد متأخر بعدها.
+      manager.cancel(slotKey);
+    },
     async dispose() {
       disposes += 1;
       if (attached) {
@@ -241,6 +248,10 @@ function createHarness(
     emitImpression() {
       fake.emit('nativeAdImpression', { feedId: input.feedId, slotKey });
     },
+    emitPaid(valueMicros = 1_200) {
+      fake.emit('nativeAdPaid', { feedId: input.feedId, slotKey, valueMicros });
+    },
+    paid,
     resolveLoad(outcome: NativeFeedLoadOutcome) {
       settleLoad(outcome);
     },
@@ -651,6 +662,9 @@ function createPopularityHarness(options: { loadTimeoutMs?: number } = {}) {
     },
     reload: () => manager.reload(slotKey),
     loaded: () => load,
+    cancel() {
+      manager.cancel(slotKey);
+    },
     async dispose() {
       calls.dispose += 1;
       if (!attached) return;
@@ -959,4 +973,93 @@ test('إرفاق متأخر بعد الإغلاق: لا عرض ولا احتسا
   assert.equal(harness.trackerCalls.confirm, 0, 'ظهور محتسب بعد الإغلاق');
   assert.equal(harness.settles.length, 1, 'نهاية ثانية بعد إرفاق متأخر');
   assert.equal(harness.fake.calls.filter((call) => call === 'detach').length, 1, 'الشريحة لم تُفصل مرة واحدة');
+});
+
+for (const placement of PLACEMENTS) {
+  test(`${placement.placement}: الظهور المتأخر بعد إغلاق الدورة لا يُحتسب`, async () => {
+    const harness = createHarness(placement);
+    const outcome = harness.run.start();
+    await tick();
+    assert.equal(harness.queue.running(), 1, 'المقعد لم يُحجز');
+
+    harness.run.close();
+    assert.equal(await outcome, 'none', 'الإغلاق لم يُنهِ الدورة');
+    // العملية الأصلية ما زالت جارية: الشريحة ملغاة لا مفصولة، ومقعدها محجوز.
+    assert.equal(harness.queue.running(), 1, 'حُرّر مقعد تحميل جارٍ عند الإغلاق');
+    assert.equal(harness.disposes(), 0, 'فُصل المدير قبل نهاية التحميل');
+
+    // حدث الظهور المتأخر: لا يُمرَّر ولا يُثبَّت، ولا يمنع نهاية العملية.
+    harness.emitImpression();
+    await tick();
+    assert.equal(harness.trackerCalls.confirm, 0, 'ظهور بعد إغلاق الدورة احتُسب');
+    assert.equal(harness.disposes(), 0, 'تفريغ قبل نهاية التحميل');
+
+    // نهاية العملية الأصلية: تفريغ واحد وتحرير مقعد واحد، ولا ظهور بعدها.
+    harness.resolveLoad('loaded');
+    harness.emitImpression();
+    await tick(30);
+    assert.equal(harness.queue.running(), 0, 'المقعد لم يُحرَّر بعد نهاية التحميل');
+    assert.equal(harness.disposes(), 1, 'التفريغ ليس مرة واحدة');
+    assert.equal(harness.trackerCalls.confirm, 0, 'ظهور بعد نهاية العملية احتُسب');
+    assert.equal(harness.settles.length, 1, 'نهاية مكررة');
+    assert.equal(
+      harness.fake.calls.filter((call) => call === 'detach').length,
+      1,
+      'فصل العنصر ليس مرة واحدة',
+    );
+
+    // إغلاق ثانٍ بعد النهاية: لا تفريغ ولا نهاية إضافية.
+    harness.run.close();
+    await tick(20);
+    assert.equal(harness.disposes(), 1, 'تفريغ مكرر عند إغلاق ثانٍ');
+    assert.equal(harness.settles.length, 1, 'نهاية ثانية عند إغلاق ثانٍ');
+  });
+
+  test(`${placement.placement}: الإيراد يُمرَّر للشريحة النشطة ولا يُمرَّر بعد الإغلاق`, async () => {
+    const harness = createHarness(placement);
+    const outcome = harness.run.start();
+    await tick();
+    harness.emitLoaded();
+    assert.equal(await outcome, 'shown', 'النجاح لم يُحسم');
+
+    // إعلان نشط معروض: إيراده يُمرَّر (حدث إيراد لا ظهور).
+    harness.emitPaid(1_200);
+    assert.deepEqual(harness.paid, ['1200'], 'إيراد الإعلان النشط لم يُمرَّر');
+
+    // الإغلاق بفصل العنصر: لا إيراد بعد الآن.
+    harness.run.close();
+    await tick(20);
+    harness.emitPaid(900);
+    assert.deepEqual(harness.paid, ['1200'], 'إيراد بعد الإغلاق مُرِّر');
+    assert.equal(harness.settles.length, 1, 'نهاية مكررة عند الإغلاق');
+  });
+}
+
+test('استقلال المواضع: إلغاء موضع لا يمنع ظهور موضع آخر ولا يحتسب ظهوره', async () => {
+  const queue = createAdPreloadQueue(2);
+  const feed = createHarness(PLACEMENTS[0], { queue });
+  const reels = createHarness(PLACEMENTS[1], { queue });
+  const feedOutcome = feed.run.start();
+  const reelsOutcome = reels.run.start();
+  await tick(20);
+
+  feed.run.close();
+  assert.equal(await feedOutcome, 'none', 'الإغلاق لم يُنهِ دورة التدفق');
+  feed.emitImpression();
+  // الموضع الآخر يكمل طريقه ويظهر رغم إلغاء الأول.
+  reels.emitLoaded();
+  assert.equal(await reelsOutcome, 'shown', 'إلغاء موضع منع ظهور موضع آخر');
+  reels.emitImpression();
+  await tick();
+  assert.equal(feed.trackerCalls.confirm, 0, 'ظهور الموضع الملغى احتُسب');
+  assert.equal(reels.trackerCalls.confirm, 1, 'ظهور الموضع الآخر لم يُثبَّت');
+  assert.equal(feed.settles.length, 1, 'نهاية غير واحدة للموضع الملغى');
+  assert.equal(feed.disposes(), 0, 'فُصل الموضع الملغى قبل نهاية عمليته');
+  assert.equal(reels.disposes(), 0, 'فُصل الموضع المعروض');
+
+  // نهاية عملية الموضع الملغى تحرّر مقعده وحده.
+  feed.resolveLoad('failed');
+  await tick(30);
+  assert.equal(queue.running(), 0, 'مقعد بقي محجوزاً بعد نهاية الموضعين');
+  assert.equal(feed.disposes(), 1, 'تفريغ الموضع الملغى ليس مرة واحدة');
 });

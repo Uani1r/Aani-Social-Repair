@@ -489,6 +489,76 @@ test('فشل التحميل والدفع: كل حدث لشريحته وحدها'
   });
 });
 
+test('إلغاء الشريحة: لا ظهور ولا إيراد متأخر، وبلا فصل أو مساس بشريحة أخرى', async () => {
+  await withManager('aani-test-cancel-slot', async ({ manager, fake }) => {
+    const impressions: string[] = [];
+    const paid: string[] = [];
+    assert.equal(await manager.attach('slot-a', { id: 'a' }, {
+      onImpression: (event) => impressions.push(String(event.slotKey)),
+      onPaid: (event) => paid.push(String(event.valueMicros ?? 0)),
+    }), true);
+    assert.equal(await manager.attach('slot-b', { id: 'b' }, {
+      onImpression: (event) => impressions.push(`b:${String(event.slotKey)}`),
+    }), true);
+
+    // الشريحة النشطة تُبلَّغ بعد نهاية التحميل الطبيعي: الانتهاء ليس إلغاءً.
+    fake.emit('nativeAdLoaded', { feedId: 'aani-test-cancel-slot', slotKey: 'slot-a' });
+    fake.emit('nativeAdImpression', { feedId: 'aani-test-cancel-slot', slotKey: 'slot-a' });
+    fake.emit('nativeAdPaid', {
+      feedId: 'aani-test-cancel-slot',
+      slotKey: 'slot-a',
+      valueMicros: 1_200,
+    });
+    assert.deepEqual(impressions, ['slot-a'], 'ظهور نشط بعد نهاية التحميل لم يُبلَّغ');
+    assert.deepEqual(paid, ['1200'], 'إيراد نشط لم يُبلَّغ');
+
+    // الإلغاء بلا فصل: الشريحة تبقى مرفقة ولا يُفصل عنصرها.
+    manager.cancel('slot-a');
+    manager.cancel('slot-a');
+    assert.equal(manager.attached(), 2, 'الإلغاء فصل الشريحة');
+    assert.equal(
+      fake.calls.includes('detach:element'),
+      false,
+      'الإلغاء فصل العنصر على الإضافة',
+    );
+
+    // أحداث ملغاة: لا ظهور ولا إيراد بعد الإلغاء.
+    fake.emit('nativeAdImpression', { feedId: 'aani-test-cancel-slot', slotKey: 'slot-a' });
+    fake.emit('nativeAdPaid', {
+      feedId: 'aani-test-cancel-slot',
+      slotKey: 'slot-a',
+      valueMicros: 99,
+    });
+    assert.deepEqual(impressions, ['slot-a'], 'ظهور شريحة ملغاة مُرِّر');
+    assert.deepEqual(paid, ['1200'], 'إيراد شريحة ملغاة مُرِّر');
+
+    // شريحة أخرى لم تتأثر بإلغاء الأولى.
+    fake.emit('nativeAdImpression', { feedId: 'aani-test-cancel-slot', slotKey: 'slot-b' });
+    assert.deepEqual(impressions, ['slot-a', 'b:slot-b'], 'إلغاء شريحة أثّر في أخرى');
+
+    // الفصل بعد الإلغاء مرة واحدة فقط.
+    await manager.detach('slot-a');
+    await manager.detach('slot-a');
+    assert.equal(
+      fake.calls.filter((call) => call === 'detach:element').length,
+      1,
+      'فصل مكرر أو ناقص',
+    );
+    assert.equal(manager.attached(), 1, 'الشريحة المفصولة بقيت');
+
+    // إرفاق جديد بالمفتاح نفسه: الشريحة تعود نشطة بعد الإلغاء.
+    assert.equal(await manager.attach('slot-a', { id: 'a2' }, {
+      onImpression: (event) => impressions.push(`a2:${String(event.slotKey)}`),
+    }), true);
+    fake.emit('nativeAdImpression', { feedId: 'aani-test-cancel-slot', slotKey: 'slot-a' });
+    assert.deepEqual(
+      impressions,
+      ['slot-a', 'b:slot-b', 'a2:slot-a'],
+      'شريحة أُعيد إرفاقها بقيت ملغاة',
+    );
+  });
+});
+
 test('Loaded/FailedToLoad يحرران تحميل الشريحة حتى بعد detach، وreload يبدأ SDK', async () => {
   await withManager('aani-test-load-terminal', async ({ manager, fake }) => {
     const outcomes: string[] = [];

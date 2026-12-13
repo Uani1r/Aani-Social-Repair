@@ -17,6 +17,10 @@
  *   (NativeAdPluginEvents.AdImpression في 8.5.1) هو حدث الظهور الموثّق
  *   الوحيد، و`nativeAdPaid` حدث إيراد لا ظهور، و`nativeAdFailedToLoad`
  *   فشل تحميل يُخفي البطاقة ويحرّر حجزها.
+ * - **الإلغاء صريح لا مشتق من التحميل**: الشريحة تُلغى بـ`cancel` (أو بالفصل)
+ *   فتتجاهل `dispatch` ظهورها وإيرادها المتأخرين، بلا فصل العنصر وبلا تحرير
+ *   مقعد الطابور. وانتهاء التحميل الطبيعي ليس إلغاءً: أحداث الشريحة النشطة
+ *   بعده تُمرَّر، لأن الظهور الموثّق يصل غالباً بعد `nativeAdLoaded`.
  * - `invalidateLayout` يُمرَّر إلى الإضافة بعد تغيّر تخطيط يقوده التطبيق
  *   (تبديل الشريحة الظاهرة) فيُعاد القياس بلا إعادة إنشاء ولا طلب ثانٍ.
  * - مهلة تحميل آمنة (`NATIVE_FEED_LOAD_TIMEOUT_MS`): إن لم يصل نهاية تحميل
@@ -251,6 +255,11 @@ export interface NativeFeedManager {
     handlers?: NativeFeedSlotHandlers,
   ): Promise<boolean>;
   detach(slotKey: string): Promise<void>;
+  /**
+   * يُلغي الشريحة: أحداث الظهور/الإيراد المتأخرة منها لا تُبلَّغ، ولا يُفصل
+   * العنصر ولا يُحرَّر مقعد الطابور (العملية الأصلية قد تكون جارية). آمن ومتكرر.
+   */
+  cancel(slotKey: string): void;
   /** يبدأ طلب SDK لهذا الموضع صراحةً، ويعيد false عند تعذّر بدء التحميل. */
   reload(slotKey: string): Promise<boolean>;
   /**
@@ -353,6 +362,8 @@ export function createNativeFeedManager(input: {
   const slots = new Map<string, {
     element: unknown;
     handlers: NativeFeedSlotHandlers;
+    /** ملغاة: لا ظهور ولا إيراد من أثر SDK بعد نهاية دورة الإعلان. */
+    active: boolean;
   }>();
   const pendingLoads = new Map<string, {
     promise: Promise<NativeFeedLoadOutcome>;
@@ -426,10 +437,11 @@ export function createNativeFeedManager(input: {
       return;
     }
     if (!slot) return;
-    // ظهور/إيراد بعد نهاية التحميل أو بعد إزالة الشريحة (إغلاق أو إلغاء أو
-    // إرفاق متأخر): لا يُبلَّغ عنه ولا يصل إلى متتبع الظهور، فلا يُحتسب ظهور
-    // لم يقع لدورة انتهت. الشرط صريح هنا لا في إخفاء البطاقة وحده.
-    if (!pendingLoads.has(identity.slotKey)) return;
+    // شريحة ملغاة (أُغلقت دورة الإعلان أو انتهى حدّها أو أُزيل عنصرها): لا
+    // ظهور ولا إيراد منها بعد الآن، فلا يُحتسب ظهور لدورة انتهت. أما الشريحة
+    // النشطة فأحداثها تُمرَّر حتى بعد نهاية التحميل الطبيعي — انتهاء التحميل
+    // ليس إلغاءً، والظهور الموثّق يصل غالباً بعده.
+    if (!slot.active) return;
     if (kind === 'impression') {
       slot.handlers.onImpression?.({
         feedId: identity.feedId,
@@ -607,7 +619,7 @@ export function createNativeFeedManager(input: {
         const pausedOk = await pauseNow();
         if (!pausedOk || destroyed) return false;
       }
-      slots.set(key, { element, handlers });
+      slots.set(key, { element, handlers, active: true });
       if (handlers.onLoadSettled) {
         let settle!: (outcome: NativeFeedLoadOutcome) => void;
         const promise = new Promise<NativeFeedLoadOutcome>((resolve) => {
@@ -650,10 +662,20 @@ export function createNativeFeedManager(input: {
       const key = slotKey.trim();
       const slot = slots.get(key);
       if (!slot) return;
+      // ملغاة قبل الحذف: لا حدث متأخر لبطاقة أُزيلت يُبلَّغ.
+      slot.active = false;
       slots.delete(key);
       // التحميل الجاري لا يُحرَّر هنا: مقعده يبقى حتى حدث النهاية أو المهلة،
       // فلا يبدأ تحميل ثالث فوق سقف التزامن لمجرد إزالة العنصر.
       if (handle.detach) await quietly(() => handle.detach?.(slot.element));
+    },
+    cancel(slotKey) {
+      // إلغاء صريح بلا فصل: الشريحة تبقى مرفقة (العملية الأصلية قد تكون
+      // جارية)، ومقعد الطابور يبقى محجوزاً، وأحداث الظهور/الإيراد المتأخرة
+      // لا تُبلَّغ. آمن ومتكرر، ولا شيء بعده بعد التدمير.
+      const slot = slots.get(slotKey.trim());
+      if (!slot) return;
+      slot.active = false;
     },
     async reload(slotKey) {
       const key = slotKey.trim();

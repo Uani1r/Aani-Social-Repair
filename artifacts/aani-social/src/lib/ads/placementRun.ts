@@ -18,6 +18,10 @@
  *   - **مقعد تحميل حقيقي لا يُحرَّر قبل نهايته**: بعد بدء الإرفاق ينتظر الطلب
  *     `loaded()` (حدث نهاية أو مهلة SDK) قبل أن ينتهي، فلا يبدأ تحميل ثانٍ فوق
  *     سقف التزامن.
+ * - **الإلغاء صريح مرة واحدة**: إغلاق الدورة أو انتهاء حدّها أو قطع انتظار
+ *   عملية أصلية يُلغي شريحة الموضع (`lease.cancel`)، فلا يُبلَّغ ظهور ولا إيراد
+ *   متأخر بعد نهاية الدورة. ولا يفصل العنصر ولا يحرّر مقعد الطابور: نهاية
+ *   العملية الأصلية وحدها تُفرّغ المدير وتُحرِّر المقعد.
  */
 
 import {
@@ -53,6 +57,12 @@ export interface PlacementLease {
   reload(): Promise<boolean>;
   /** ينتظر نهاية التحميل (Loaded/FailedToLoad أو مهلة SDK). */
   loaded(): Promise<NativeFeedLoadOutcome>;
+  /**
+   * يُلغي شريحة الموضع: أحداث الظهور/الإيراد المتأخرة بعد نهاية الدورة لا
+   * تُبلَّغ. لا يفصل العنصر ولا يحرّر مقعد الطابور (العملية الأصلية قد تكون
+   * جارية)، ولا يُستدعى إلا مرة واحدة لكل عقد.
+   */
+  cancel?(): void;
   /** يفصل العنصر ويُحرّر المدير ويُحرّر الحجز — مرة واحدة. */
   dispose(): Promise<void>;
 }
@@ -105,6 +115,8 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
   let taskRunning = false;
   /** كل عقد يُفرَّغ مرة واحدة، ولا يتكرر تفريغه بنهاية ثانية. */
   const disposed = new WeakSet<PlacementLease>();
+  /** كل عقد يُلغى مرة واحدة، فلا إلغاء مكرر ولا أثر جانبي ثانٍ. */
+  const cancelled = new WeakSet<PlacementLease>();
   let cancelRequested = false;
   let resolveClosed: () => void = () => undefined;
   const closedSignal = new Promise<'closed'>((resolve) => {
@@ -133,6 +145,21 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       await current.dispose();
     } catch {
       // إفراغ فاشل لا يرمي من دورة الطلب.
+    }
+  };
+
+  /**
+   * إلغاء الشريحة مرة واحدة: أحداث الظهور/الإيراد المتأخرة بعد نهاية الدورة
+   * لا تُبلَّغ عندها. لا يفصل العنصر ولا يحرّر مقعد الطابور — العملية الأصلية
+   * قد تكون ما زالت جارية، ونهايتها وحدها تُفرّغ المدير وتُحرِّر المقعد.
+   */
+  const cancelLease = (current: PlacementLease | null): void => {
+    if (!current || cancelled.has(current)) return;
+    cancelled.add(current);
+    try {
+      current.cancel?.();
+    } catch {
+      // إلغاء فاشل لا يُفشل إنهاء الدورة.
     }
   };
 
@@ -166,6 +193,9 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
   };
 
   const close = (reason: PlacementRunReason = 'cancelled'): void => {
+    // دورة جارية أُغلقت: تُلغى شريحتها فوراً، فلا ظهور ولا إيراد متأخر بعدها،
+    // بلا فصل ولا تحرير مقعد — العملية الأصلية قد تكون ما زالت جارية.
+    if (state === 'running') cancelLease(lease);
     if (!closed) {
       closed = true;
       closeReason = reason;
@@ -217,6 +247,9 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
      */
     const stopWhileNative = (current: PlacementLease, extra?: Promise<unknown>): false => {
       deferredDispose = true;
+      // نهاية الدورة وقعت الآن: الشريحة تُلغى فلا ظهور ولا إيراد متأخر منها،
+      // ومقعدها ومديرها يبقيان حتى تنتهي العملية الأصلية فعلاً.
+      cancelLease(current);
       const native = current.loaded();
       const all = extra ? Promise.all([native, extra]) : native;
       try {

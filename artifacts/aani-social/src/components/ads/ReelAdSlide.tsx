@@ -188,6 +188,11 @@ export default function ReelAdSlide({
         return manager.reload(adSlotKey);
       },
       loaded: () => loadPromise,
+      cancel() {
+        // نهاية الدورة: أحداث ظهور/إيراد SDK المتأخرة لهذه الشريحة لا تُحتسب،
+        // ولا يُفصل العنصر ولا يُحرَّر مقعد الطابور هنا (العملية قد تكون جارية).
+        manager?.cancel(adSlotKey);
+      },
       async dispose() {
         if (attached && manager) {
           attached = false;

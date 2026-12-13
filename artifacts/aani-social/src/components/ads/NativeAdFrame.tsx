@@ -190,6 +190,11 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
         return manager.reload(slotKey);
       },
       loaded: () => loadPromise,
+      cancel() {
+        // نهاية الدورة: أحداث ظهور/إيراد SDK المتأخرة لهذه الشريحة لا تُحتسب،
+        // ولا يُفصل العنصر ولا يُحرَّر مقعد الطابور هنا (العملية قد تكون جارية).
+        manager?.cancel(slotKey);
+      },
       async dispose() {
         if (attached && manager) {
           attached = false;
