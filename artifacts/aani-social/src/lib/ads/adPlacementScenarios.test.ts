@@ -310,7 +310,16 @@ function setupPlacement(placement: { placement: string; feedId: string }, option
     confirm: counters.confirm,
     cancel: counters.cancel,
   });
-  return { queue, fake, manager, slot, timers, counters, slotKey };
+  return {
+    queue,
+    fake,
+    manager,
+    slot,
+    timers,
+    // عدّادات الحجز كأرقام (الدوال تُمرَّر إلى المتتبع أعلاه).
+    counters: counters.calls,
+    slotKey,
+  };
 }
 
 for (const placement of PLACEMENTS) {
