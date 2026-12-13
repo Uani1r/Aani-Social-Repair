@@ -518,15 +518,17 @@ for (const placement of PLACEMENTS) {
     await tick();
     assert.equal(harness.queue.running(), 1, 'المقعد لم يُحجز');
     harness.timers.fireAll();
-    assert.equal(await outcome, 'none', 'الحدّ لم يُنهِ الطلب');
-    // تحميل حقيقي جارٍ: المقعد يبقى حتى نهايته (سقف التزامن).
+    // الحدّ أنهى الطلب مرة واحدة، لكن تحميل SDK الجاري يُبقي المقعد.
+    assert.equal(harness.run.settled(), true, 'الحدّ لم يُنهِ الطلب');
+    assert.equal(harness.settles.length, 1, 'نهاية غير واحدة عند الحدّ');
+    assert.equal(harness.settles[0].reason, 'deadline', 'سبب انتهاء الحدّ');
     assert.equal(harness.queue.running(), 1, 'مقعد تحميل جارٍ حُرِّر قبل نهايته');
     harness.resolveLoad('loaded');
-    await tick(20);
+    // `start` تنتهي بعد نهاية التحميل وتحرير المقعد فعلاً.
+    assert.equal(await outcome, 'none', 'start لم تنتهِ بعد نهاية التحميل');
     assert.equal(harness.queue.running(), 0, 'المقعد لم يُحرَّر بعد نهاية التحميل');
     // استجابة متأخرة بعد الحدّ: لا نهاية ثانية ولا تثبيت ظهور.
     assert.equal(harness.settles.length, 1, 'نهاية ثانية بعد استجابة متأخرة');
-    assert.equal(harness.settles[0].reason, 'deadline', 'سبب انتهاء الحدّ');
     harness.emitImpression();
     await tick();
     assert.equal(harness.trackerCalls.confirm, 0, 'تثبيت ظهور بعد الحدّ');
