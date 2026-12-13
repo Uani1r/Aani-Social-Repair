@@ -55,8 +55,8 @@ test('Feed: NativeAdFeed (قالب Medium) يبقى بطاقة التدفق عل
   assert.equal(nativeAdFrame.includes('NativeAdFeed'), true);
   assert.equal(nativeAdFrame.includes('NativeAdTemplate'), true);
   assert.equal(nativeAdFrame.includes('Medium'), true);
-  assert.equal(nativeAdFrame.includes('adPreloadQueue.prepare(preloadKey'), true);
-  assert.equal(nativeAdFrame.includes('await loadPromise'), true);
+  assert.equal(nativeAdFrame.includes("createPlacementRun({"), true, 'بلا دورة الطلب المشتركة');
+  assert.equal(nativeAdFrame.includes('loaded: () => loadPromise'), true, 'بلا انتظار نهاية التحميل');
   assert.equal(nativeFeed.includes("register('nativeAdLoaded', 'loaded')"), true);
   assert.equal(nativeFeed.includes('handle.reload(key)'), true);
 });
@@ -106,8 +106,8 @@ test('Reels: إعلان أصلي داخل التسلسل، ولا Interstitial �
   assert.equal(reelAdSlide.includes('clipToViewport('), true);
   // ولا إعلان مكرر: طلب واحد بعد بدء الطلب، وإعادة قياس عند تبديل الشريحة.
   assert.equal(reelAdSlide.includes('if (!near || startedRef.current) return undefined;'), true);
-  assert.equal(reelAdSlide.includes('adPreloadQueue.prepare(preloadKey'), true);
-  assert.equal(reelAdSlide.includes('await loadPromise'), true);
+  assert.equal(reelAdSlide.includes("createPlacementRun({"), true, 'بلا دورة الطلب المشتركة');
+  assert.equal(reelAdSlide.includes('loaded: () => loadPromise'), true, 'بلا انتظار نهاية التحميل');
   assert.equal(reelAdSlide.includes('manager.reload(adSlotKey)'), true);
   assert.equal(reelAdSlide.includes('managerRef.current?.invalidateLayout()'), true);
   // علامة «إعلان» ظاهرة دائماً: نص العلامة نفسه في الشريحة (الفراغات
@@ -155,7 +155,7 @@ test('وسم الشعبية: إعلان Native داخل النافذة أسفل 
   // ونافذة السجل فوقها تُوقف الإعلان (ليست مستثناة).
   assert.equal(popularitySheet.includes('data-ad-owner="popularity-sheet"'), true);
   // التحميل عبر الطابور المشترك ومدير واحد، وقالب Small داخل النافذة.
-  assert.equal(popularityBanner.includes('adPreloadQueue.prepare('), true);
+  assert.equal(popularityBanner.includes("createPlacementRun({"), true, 'بلا دورة الطلب المشتركة');
   assert.equal(popularityBanner.includes('adPreloadQueue.drop(preloadKey)'), true);
   assert.equal(popularityBanner.includes('acquireNativeFeedManager('), true);
   assert.equal(popularityBanner.includes('createDocumentOverlayState('), true);

@@ -199,7 +199,7 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
           queue: adPreloadQueue,
           key: preloadKey,
           wanted: () => active && Boolean(elementRef.current),
-          consent: ensureAdConsent,
+          consent: () => ensureAdConsent(),
           acquire,
           settle: (outcome) => {
             setState(outcome === 'shown' ? 'ad' : 'none');

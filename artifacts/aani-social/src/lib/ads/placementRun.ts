@@ -223,7 +223,8 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         lease.loaded(),
       ]);
       if (attachOutcome !== 'attached' && attachOutcome !== 'loaded') {
-        settle('none', 'error');
+        // فشل التحميل أو الإرفاق: لا مخزون لهذه الفتحة (لا خطأ برمجي).
+        settle('none', 'no_inventory');
         return false;
       }
       // من هنا طلب SDK جارٍ فعلاً: لا تُنهى المهمة ولا يُحرَّر المقعد قبل
@@ -300,7 +301,10 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         return outcome;
       }
       // المهمة تُدخل الآن فقط، وبعد فحص الإغلاق: لا طلب متأخر في الطابور.
-      void input.queue.prepare(input.key, runTask);
+      // وانتظارها هنا يجعل نهاية `start` بعد تحرير مقعدها فعلاً، فلا تبقى
+      // مهمة جارية بعد نهاية الطلب.
+      await input.queue.prepare(input.key, runTask);
+
     } catch {
       settle('none', 'error');
       await disposeLease();
