@@ -153,7 +153,10 @@ function createNativeSlot(input: NativeSlotInput) {
     loadOutcome = outcome;
     settleLoad(outcome);
   };
+  let failedHandled = false;
   const fail = () => {
+    if (failedHandled) return;
+    failedHandled = true;
     settleOnce('failed');
     void tracker.cancel();
     if (!active) return;
@@ -199,12 +202,8 @@ function createNativeSlot(input: NativeSlotInput) {
       }
       const attachedOk = await input.manager.attach(input.slotKey, null, handlers);
       if (!attachedOk) {
-        settleOnce('failed');
-        void tracker.cancel();
-        if (active) {
-          reports.push('none');
-          state = 'none';
-        }
+        // فشل الإرفاق أو تسجيل المستمعات: لا إعلان ولا حجز معلّق (مرة واحدة).
+        fail();
         return false;
       }
       attached = true;
@@ -463,13 +462,15 @@ test('وسم الشعبية: الفشل والحدّ الشامل لا يترك�
   const started = lifecycle.start();
   assert.equal(lifecycle.shown(), false, 'إعلان معروض أثناء التحميل');
   timers.fireAll();
-  assert.equal(await started, 'dismissed', 'الإغلاق بعد الحدّ لم يُبطل المحاولة');
+  await tick();
+  assert.equal(lifecycle.closed(), true, 'الإغلاق بعد الحدّ لم يقع');
   assert.equal(lifecycle.shown(), false, 'إعلان معروض بعد انتهاء الحدّ');
   assert.equal(disposals.count, 1, 'التفريغ لم يقع مرة واحدة');
   // استجابة تحميل متأخرة بعد الإغلاق: لا عرض ولا تفريغ ثانٍ.
   load.resolve(true);
-  await tick();
+  assert.equal(await started, 'dismissed', 'الإغلاق بعد الحدّ لم يُبطل المحاولة');
   assert.equal(lifecycle.shown(), false, 'عرض بعد الإغلاق');
+  assert.equal(disposals.count, 1, 'تفريغ مكرر بعد الإغلاق');
   await lifecycle.close();
   assert.equal(disposals.count, 1, 'تفريغ مكرر بعد الإغلاق');
 });
@@ -492,12 +493,8 @@ test('وسم الشعبية: فشل التحميل يُخفى ولا يُعاد 
   assert.equal(loads, 1, 'تحميل ثانٍ بعد الفشل');
 });
 
-test('القصص: فشل الطلب يُحرّر الحجز ولا يُثبّت ظهوراً ولا يُغلق مرتين', async () => {
+test('القصص: فشل الطلب يُحرّر الحجز ولا يُثبّت ظهوراً', async () => {
   const calls = { reserve: 0, confirm: 0, cancel: 0 };
-  let finished = 0;
-  const finish = () => {
-    finished += 1;
-  };
   const result = await runReservedAdFlow({
     async reserve() {
       calls.reserve += 1;
@@ -515,8 +512,8 @@ test('القصص: فشل الطلب يُحرّر الحجز ولا يُثبّت 
       return true;
     },
   });
-  if (result.kind !== 'none') finish();
-  assert.equal(finished, 1, 'مسار الإعلان لم يُغلق مرة واحدة');
+  // النتيجة `none` تُغلق مسار الإعلان في الغلاف وتُستأنف القصص بلا ظهور محتسب.
+  assert.equal(result.kind, 'none', 'فشل الطلب أعاد إعلاناً');
   assert.deepEqual(calls, { reserve: 1, confirm: 0, cancel: 1 }, 'عدّاد الحجز عند الفشل');
 });
 
