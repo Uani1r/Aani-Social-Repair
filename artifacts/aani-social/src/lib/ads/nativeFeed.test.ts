@@ -31,6 +31,7 @@ import test from 'node:test';
 import {
   acquireNativeFeedManager,
   createNativeFeedImpressionTracker,
+  createNativeFeedManager,
   destroyNativeFeedManagers,
   type NativeFeedApi,
   type NativeFeedLoadOutcome,
@@ -147,6 +148,7 @@ function createFakeApi(options: {
 
   return {
     api,
+    session: handle,
     calls,
     listenersRemoved,
     createCalls: () => createCalls,
@@ -593,8 +595,32 @@ test('إلغاء الشريحة: لا ظهور ولا إيراد متأخر، و
   });
 });
 
+/**
+ * مدير حقيقي بلا حصول مشترك: تسجيل المستمعات يقع في `attach` لا في الإنشاء،
+ * فتعليق `ensureReady` يُختبر في مرحلة الإرفاق وحدها.
+ */
+function createDirectManager(input: {
+  feedId: string;
+  fake: ReturnType<typeof createFakeApi>;
+  prepareTimeoutMs?: number;
+  loadTimeoutMs?: number;
+}): NativeFeedManager {
+  return createNativeFeedManager({
+    feedId: input.feedId,
+    handle: input.fake.session,
+    prepareTimeoutMs: input.prepareTimeoutMs,
+    loadTimeoutMs: input.loadTimeoutMs,
+  });
+}
+
 test('تجهيز معلّق: ensureReady لا ينتهي فلا إرفاق ولا طلب SDK بعد مهلة التجهيز', async () => {
-  await withManager('aani-test-prepare-hang', async ({ manager, fake }) => {
+  const fake = createFakeApi({ hangEvents: ['nativeAdImpression'] });
+  const manager = createDirectManager({
+    feedId: 'aani-test-prepare-hang',
+    fake,
+    prepareTimeoutMs: 20,
+  });
+  try {
     // تسجيل المستمعات معلّق: الإرفاق ينتظره بحدّ، فيُحسم بفشل لا بانتظار أبدي.
     assert.equal(await manager.attach('slot-a', element), false, 'الإرفاق لم يُحسم بمهلة التجهيز');
     assert.equal(manager.attached(), 0, 'شريحة أُرفقت بعد تجهيز معلّق');
@@ -604,11 +630,20 @@ test('تجهيز معلّق: ensureReady لا ينتهي فلا إرفاق ول�
     await tick();
     assert.equal(manager.attached(), 0, 'إرفاق بعد تسجيل متأخر');
     assert.equal(fake.calls.includes('attach:slot-a:element'), false, 'طلب SDK بعد تسجيل متأخر');
-  }, { hangEvents: ['nativeAdImpression'], prepareTimeoutMs: 20 });
+  } finally {
+    await manager.destroy();
+    await destroyNativeFeedManagers();
+  }
 });
 
 test('تجهيز معلّق: pause لا ينتهي فلا إرفاق ولا طلب SDK بعد مهلة التجهيز', async () => {
-  await withManager('aani-test-pause-prepare-hang', async ({ manager, fake }) => {
+  const fake = createFakeApi();
+  const manager = createDirectManager({
+    feedId: 'aani-test-pause-prepare-hang',
+    fake,
+    prepareTimeoutMs: 20,
+  });
+  try {
     fake.blockPause();
     // إخفاء معلّق (نافذة/خلفية): الإرفاق ينتظره بحدّ، فلا يبقى معلّقاً ولا يبدأ طلباً.
     void manager.pause();
@@ -621,11 +656,21 @@ test('تجهيز معلّق: pause لا ينتهي فلا إرفاق ولا طل
     await tick();
     assert.equal(manager.attached(), 0, 'إرفاق بعد إخفاء متأخر');
     assert.equal(fake.calls.includes('attach:slot-a:element'), false, 'طلب SDK بعد إخفاء متأخر');
-  }, { prepareTimeoutMs: 20 });
+  } finally {
+    fake.finishPause();
+    await manager.destroy();
+    await destroyNativeFeedManagers();
+  }
 });
 
 test('إلغاء أثناء ensureReady: الإرفاق المتأخر لا يبدأ طلب SDK', async () => {
-  await withManager('aani-test-cancel-during-ready', async ({ manager, fake }) => {
+  const fake = createFakeApi({ hangEvents: ['nativeAdImpression'] });
+  const manager = createDirectManager({
+    feedId: 'aani-test-cancel-during-ready',
+    fake,
+    prepareTimeoutMs: 200,
+  });
+  try {
     const attaching = manager.attach('slot-a', element);
     // إلغاء الدورة قبل اكتمال التجهيز: لا إرفاق حتى لو عاد التسجيل لاحقاً.
     manager.cancel('slot-a');
@@ -640,11 +685,20 @@ test('إلغاء أثناء ensureReady: الإرفاق المتأخر لا يب
       'إعادة الإرفاق بعد الإلغاء لم تعمل',
     );
     assert.equal(manager.attached(), 1, 'الشريحة لم تُرفق بعد الإلغاء');
-  }, { hangEvents: ['nativeAdImpression'], prepareTimeoutMs: 200 });
+  } finally {
+    await manager.destroy();
+    await destroyNativeFeedManagers();
+  }
 });
 
 test('إلغاء أثناء pause: الإرفاق المتأخر لا يبدأ طلب SDK', async () => {
-  await withManager('aani-test-cancel-during-pause', async ({ manager, fake }) => {
+  const fake = createFakeApi();
+  const manager = createDirectManager({
+    feedId: 'aani-test-cancel-during-pause',
+    fake,
+    prepareTimeoutMs: 200,
+  });
+  try {
     fake.blockPause();
     void manager.pause();
     await tick();
@@ -655,7 +709,10 @@ test('إلغاء أثناء pause: الإرفاق المتأخر لا يبدأ �
     assert.equal(await attaching, false, 'إرفاق رغم الإلغاء');
     assert.equal(manager.attached(), 0, 'شريحة أُرفقت بعد الإلغاء');
     assert.equal(fake.calls.includes('attach:slot-a:element'), false, 'طلب SDK بعد الإلغاء');
-  }, { prepareTimeoutMs: 200 });
+  } finally {
+    await manager.destroy();
+    await destroyNativeFeedManagers();
+  }
 });
 
 test('Loaded/FailedToLoad يحرران تحميل الشريحة حتى بعد detach، وreload يبدأ SDK', async () => {
