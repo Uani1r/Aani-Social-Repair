@@ -335,7 +335,7 @@ for (const placement of PLACEMENTS) {
     fake.emit('nativeAdLoaded', { feedId: placement.feedId, slotKey });
     assert.equal(await slot.task, true, 'التحميل الناجح لم يُحسم');
     assert.equal(slot.state(), 'ad', 'البطاقة لم تظهر بعد الحدث');
-    assert.deepEqual(slot.reports(), ['ad'], 'إبلاغ غير واحد للننجاح');
+    assert.deepEqual(slot.reports(), ['ad'], 'إبلاغ غير واحد للنجاح');
     // الظهور يُثبت بحدث الظهور الموثّق وحده، والتكرار لا يزيده.
     assert.equal(counters.confirm, 0, 'تثبيت ظهور بلا حدث ظهور');
     fake.emit('nativeAdImpression', { feedId: placement.feedId, slotKey });
@@ -402,7 +402,7 @@ for (const placement of PLACEMENTS) {
     assert.deepEqual(slot.reports(), [], 'عرض بعد الإلغاء');
     assert.equal(slot.state(), 'idle', 'حالة عرض بعد الإلغاء');
     assert.equal(counters.confirm, 0, 'تثبيت ظهور بعد الإلغاء');
-    assert.equal(counters.cancel, 1, 'تحرير الحجز بعد الإلغاء';
+    assert.equal(counters.cancel, 1, 'تحرير الحجز بعد الإلغاء');
     assert.equal(queue.running(), 0, 'مقعد محجوز بعد الإلغاء');
   });
 
