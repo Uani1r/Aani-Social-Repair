@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 
+import { POST_TEXT_CLASS, postTextMaxHeight, postTextNeedsMore } from '@/lib/textLayout';
+
 type ExpandablePostTextProps = {
   text: string;
   className?: string;
@@ -22,7 +24,7 @@ export default function ExpandablePostText({ text, className = '', maxLines = 6 
       const fontSize = Number.parseFloat(style.fontSize);
       const effectiveLineHeight = Number.isFinite(lineHeight) ? lineHeight : fontSize * 1.5;
       const contentHeight = measurement.scrollHeight;
-      const nextCanExpand = contentHeight > effectiveLineHeight * maxLines + 2;
+      const nextCanExpand = postTextNeedsMore(contentHeight, effectiveLineHeight, maxLines);
       setCanExpand(current => current === nextCanExpand ? current : nextCanExpand);
       setLineMetrics(current => (
         current.lineHeight === effectiveLineHeight && current.contentHeight === contentHeight
@@ -42,20 +44,28 @@ export default function ExpandablePostText({ text, className = '', maxLines = 6 
     return () => observer.disconnect();
   }, [text, className, maxLines]);
 
+  // «عرض المزيد» يعرض النص كاملاً بلا سقف ارتفاع (null)، فلا اقتطاع نهائي بعد
+  // التوسيع. الطي وحده يستعمل سقف الأسطر المحسوب من ارتفاع السطر الفعلي، فيتضاعف
+  // مع تكبير الخط ولا يقصّ النص.
+  const maxHeight = postTextMaxHeight({
+    collapsed: canExpand && !expanded,
+    contentHeight: lineMetrics.contentHeight,
+    lineHeight: lineMetrics.lineHeight,
+    maxLines,
+  });
+
   return (
     <div className="relative min-w-0">
       <p
-        className={`${className} whitespace-pre-line break-words overflow-hidden transition-[max-height] duration-300 ease-in-out`}
-        style={lineMetrics.contentHeight > 0 ? {
-          maxHeight: `${expanded ? lineMetrics.contentHeight : lineMetrics.lineHeight * maxLines + 2}px`,
-        } : undefined}
+        className={`${className} ${POST_TEXT_CLASS} ${maxHeight === null ? '' : 'overflow-hidden'}`}
+        style={maxHeight === null ? undefined : { maxHeight: `${maxHeight}px` }}
       >
         {text}
       </p>
       <p
         ref={measurementRef}
         aria-hidden="true"
-        className={`${className} pointer-events-none absolute inset-x-0 top-0 -z-10 w-full whitespace-pre-line break-words opacity-0`}
+        className={`${className} ${POST_TEXT_CLASS} pointer-events-none absolute inset-x-0 top-0 -z-10 w-full opacity-0`}
       >
         {text}
       </p>

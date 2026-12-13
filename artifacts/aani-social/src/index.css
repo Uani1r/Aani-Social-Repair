@@ -1631,9 +1631,11 @@ a:active > .aani-notifications-card {
 }
 
 .reel-account-name {
+  min-width: 0;
   color: #fff;
   font-size: 15px;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .reel-account-handle {
@@ -1960,16 +1962,18 @@ a:active > .aani-notifications-card {
   display: contents;
 }
 
+/* اسم كاتب التعليق: كاملاً وملتفاً (سطر أو أكثر) — لا ellipsis ولا nowrap،
+   والكلمات الطويلة تلتف بدل أن تخرج عن البطاقة. الشارة والتاريخ في عمودهم. */
 .comment-author-identity > .comment-author-name {
   min-width: 0;
-  overflow: hidden;
   grid-column: 1;
   grid-row: 1;
   color: #f4f4f5;
   font-size: 14px;
   font-weight: 700;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .comment-author-identity > .comment-author-username {
