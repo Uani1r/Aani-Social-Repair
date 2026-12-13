@@ -298,8 +298,15 @@ test('لا إعلان وهمي: لا عرض قبل nativeAdLoaded، ولا مس�
   );
   assert.equal(popularityBanner.includes('managerRef.current?.invalidateLayout()'), true);
   assert.equal(popularityBanner.includes('data-ad-state'), true);
-  // الإغلاق يُبطل الدورة والحدّ الشامل (لا عرض لاستجابة متأخرة).
+  // الإغلاق يُبطل الدورة والحدّ الشامل (لا عرض لاستجابة متأخرة)، وإسقاط
+  // مهمة الطابور في دورة الطلب وحدها لا في تفريغ موارد المدير.
   assert.equal(popularityBanner.includes('currentRun?.close();'), true);
+  assert.equal(
+    popularityBanner.includes('adPreloadQueue.drop('),
+    false,
+    'إسقاط الطابور عاد إلى تفريغ موارد المدير',
+  );
+  assert.equal(run.includes('input.queue.drop('), true, 'دورة الطلب لا تُسقط المهمة');
 
   // القصص: لا غلاف أسود ولا شاشة انتظار فوق القصة أثناء الطلب، والحدّ الشامل
   // يُلغي الطلب ويُغلق المسار فتُستأنف القصص.

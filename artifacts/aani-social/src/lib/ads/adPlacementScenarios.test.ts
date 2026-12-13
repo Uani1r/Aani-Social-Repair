@@ -608,3 +608,113 @@ for (const placement of PLACEMENTS) {
     assert.equal(harness.settles.length, 1, 'نهاية مكررة');
   });
 }
+
+
+/** محوّل SDK لنافذة الشعبية: مدير حقيقي + عقد تفريغ واحد. */
+function createPopularityHarness(options: { loadTimeoutMs?: number } = {}) {
+  const probe = createSession();
+  const feedId = 'aani-popularity-sheet';
+  const slotKey = 'popularity-slot';
+  const manager = createNativeFeedManager({
+    feedId,
+    handle: probe.session,
+    loadTimeoutMs: options.loadTimeoutMs ?? 1_000,
+  });
+  const calls = { dispose: 0, detach: 0 };
+  let attached = false;
+  let resolveLoad: (outcome: NativeFeedLoadOutcome) => void = () => undefined;
+  const load = new Promise<NativeFeedLoadOutcome>((resolve) => {
+    resolveLoad = resolve;
+  });
+  const lease: PlacementLease = {
+    async attach() {
+      const attachedOk = await manager.attach(slotKey, null, {
+        onFailed: () => resolveLoad('failed'),
+        onLoadSettled: (outcome) => resolveLoad(outcome),
+      });
+      if (attachedOk) attached = true;
+      return attachedOk;
+    },
+    reload: () => manager.reload(slotKey),
+    loaded: () => load,
+    async dispose() {
+      calls.dispose += 1;
+      if (!attached) return;
+      attached = false;
+      calls.detach += 1;
+      try {
+        await manager.detach(slotKey);
+      } catch {
+        // فصل فاشل لا يمنع الإفراغ.
+      }
+    },
+  };
+  const settles: { outcome: string; reason: string }[] = [];
+  const queue = createAdPreloadQueue(2);
+  const run = createPlacementRun({
+    queue,
+    key: 'popularity:unit',
+    timer: manualTimer().timer,
+    consent: async () => true,
+    acquire: async () => lease,
+    settle: (outcome, reason) => settles.push({ outcome, reason }),
+  });
+  return {
+    queue,
+    probe,
+    run,
+    settles,
+    calls,
+    feedId,
+    slotKey,
+    resolveLoad: (outcome: NativeFeedLoadOutcome) => resolveLoad(outcome),
+    emitFailed() {
+      probe.emit('nativeAdFailedToLoad', { feedId, slotKey });
+    },
+  };
+}
+
+test('وسم الشعبية: فشل التحميل يحرر المقعد قبل نهاية start ولا يعرض', async () => {
+  const harness = createPopularityHarness();
+  const started = harness.run.start();
+  await tick();
+  assert.equal(harness.queue.running(), 1, 'المقعد لم يُحجز');
+  harness.emitFailed();
+  // `start` لا تنتهي قبل انتهاء مهمة الطابور وتحرير مقعدها.
+  assert.equal(await started, 'none', 'start لم تنتهِ بعد الفشل');
+  assert.equal(harness.queue.running(), 0, 'المقعد لم يُحرَّر بعد نهاية start');
+  assert.deepEqual(harness.settles, [{ outcome: 'none', reason: 'no_inventory' }], 'نهاية غير واحدة');
+  assert.equal(harness.calls.dispose, 1, 'تفريغ المدير ليس مرة واحدة');
+  assert.equal(harness.calls.detach, 1, 'فصل العنصر ليس مرة واحدة');
+  // إغلاق النافذة بعد النهاية: لا تفريغ ولا نهاية ثانية.
+  await harness.run.close();
+  assert.equal(harness.calls.dispose, 1, 'تفريغ مكرر عند الإغلاق');
+  assert.equal(harness.settles.length, 1, 'نهاية ثانية عند الإغلاق');
+  assert.equal(harness.queue.running(), 0, 'مقعد عالق بعد الإغلاق');
+});
+
+test('وسم الشعبية: إغلاق أثناء تحميل جارٍ لا يعرض ويحرر الموارد مرة واحدة', async () => {
+  const harness = createPopularityHarness();
+  const started = harness.run.start();
+  await tick();
+  assert.equal(harness.queue.running(), 1, 'المقعد لم يُحجز');
+  harness.run.close();
+  let finished = false;
+  void started.then(() => {
+    finished = true;
+  });
+  await tick(20);
+  // الإغلاق أنهى الدورة، لكن `start` تنتظر نهاية التحميل الفعلي.
+  assert.equal(harness.settles.length, 1, 'الإغلاق لم يُنهِ الدورة');
+  assert.equal(finished, false, 'start انتهت قبل نهاية التحميل');
+  assert.equal(harness.queue.running(), 1, 'مقعد تحميل جارٍ حُرِّر قبل نهايته');
+  assert.equal(harness.calls.dispose, 0, 'تفريغ قبل نهاية التحميل');
+  // استجابة تحميل متأخرة بعد الإغلاق: لا عرض، وتفريغ واحد، والمقعد يتحرر.
+  harness.resolveLoad('loaded');
+  assert.equal(await started, 'none', 'إعلان ظهر بعد الإغلاق');
+  assert.equal(harness.queue.running(), 0, 'المقعد لم يُحرَّر بعد نهاية التحميل');
+  assert.equal(harness.settles.length, 1, 'نهاية ثانية بعد استجابة متأخرة');
+  assert.equal(harness.calls.dispose, 1, 'تفريغ المدير ليس مرة واحدة');
+  await harness.run.close();
+  assert.equal(harness.calls.dispose, 1, 'تفريغ مكرر عند إغلاق ثانٍ');
+});

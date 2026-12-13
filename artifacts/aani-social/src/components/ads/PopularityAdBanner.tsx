@@ -108,11 +108,14 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
     };
 
     /**
-     * تفريغ واحد: المفتاح يُسقط من الطابور، والعنصر يُفصل، والمدير يُحرَّر.
+     * تفريغ واحد لموارد هذه النافذة: العنصر يُفصل، والمدير يُحرَّر.
      * كل خطوة محمية: تنظيف لا يرمي ولا ينقص مرجعاً أكثر من مرة.
+     *
+     * لا يُسقط هذا التفريغ مهمة الطابور: إسقاط المنتظرة والجارية في
+     * `createPlacementRun` وحده (`dropWaitingTask`)، فإسقاط مهمة بدأت هنا
+     * يسوّي وعدها قبل أن تنتهي ويحرر مقعدها فعلاً.
      */
     const releaseSlot = async (): Promise<void> => {
-      adPreloadQueue.drop(preloadKey);
       const current = manager;
       if (attached && current) {
         attached = false;
