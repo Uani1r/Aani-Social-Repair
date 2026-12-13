@@ -796,17 +796,19 @@ export function createNativeFeedManager(input: {
           await handle.attach?.(key, element);
         })();
         pendingAttaches.add(attaching);
+        /** فشل الإرفاق نفسه: لا عملية أخرى على المقبض بعده، فتُقيَّم نهايته هنا. */
+        let attachFailed = false;
         try {
           await attaching;
         } catch {
+          attachFailed = true;
           slots.delete(key);
           settleLoad(key, 'failed');
           return false;
         } finally {
           pendingAttaches.delete(attaching);
           attachingKeys.delete(key);
-          // نهاية الإرفاق الأصلي تعيد تقييم التدمير المؤجَّل.
-          nativeIdle();
+          if (attachFailed) nativeIdle();
         }
         // أُغلق المدير أو أُلغيت الشريحة أو أُزيلت أثناء الإرفاق: لا تبقى
         // شريحة معلّقة على الإضافة، ولا يُعاد إنشاؤها بوصول الإرفاق المتأخر.
@@ -817,17 +819,22 @@ export function createNativeFeedManager(input: {
         ) {
           removedWhileAttaching.delete(key);
           slots.delete(key);
+          // الفصل أولاً: لا يُهدم المقبض قبل آخر استدعاء عليه (`settleLoad`
+          // نفسه قد يُهدم المقبض إن لم تبقَ عملية أخرى).
+          await quietly(() => handle.detach?.(element));
           // انتظار التحميل ينتهي فوراً: لا وعد معلّق ولا مؤقت يعيش بعد الإلغاء.
           settleLoad(key, 'failed');
-          await quietly(() => handle.detach?.(element));
+          nativeIdle();
           return false;
         }
       } else if (cancelledSince(key, generation)) {
         // بلا مقبض إرفاق: لا شيء يُفصل، والشريحة تُزال فلا أحداث بعد الإلغاء.
         slots.delete(key);
         settleLoad(key, 'failed');
+        nativeIdle();
         return false;
       }
+      nativeIdle();
       return true;
     },
     async detach(slotKey) {
