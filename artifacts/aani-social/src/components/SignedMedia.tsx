@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ImgHTMLAttributes, type VideoHTMLAttributes } from 'react';
 
 import { forgetMediaFailure, mediaDisplayState, useMediaUrlState } from '@/lib/mediaAccess';
+import { probeMediaFailureOnce } from '@/lib/mediaProbe';
 import {
   MEDIA_FAILED_LABEL,
   MEDIA_RETRY_HINT,
@@ -76,6 +77,9 @@ export function SignedImage({ src, ...rest }: SignedImageProps) {
         }}
         onError={event => {
           rest.onError?.(event);
+          // تشخيص آمن: مصدر الرابط ونتيجة طلبه مرة واحدة لكل رابط —
+          // يميّز رفض ImageKit (403) عن خطأ الشبكة أو نوع محتوى غير صورة.
+          probeMediaFailureOnce(src);
           if (event.defaultPrevented || autoRetriedRef.current) return;
           autoRetriedRef.current = true;
           forgetMediaFailure(src);

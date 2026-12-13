@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import type { Profile } from '@/lib/types';
 import DefaultAvatar from '@/components/DefaultAvatar';
 import { forgetMediaFailure, useMediaUrl } from '@/lib/mediaAccess';
+import { probeMediaFailureOnce } from '@/lib/mediaProbe';
 
 export default function Avatar({ profile, large = false, small = false, storyBorder = false, isCloseFriends = false, extraLarge = false }: { profile?: Partial<Profile> | null; large?: boolean; small?: boolean; storyBorder?: boolean; isCloseFriends?: boolean; extraLarge?: boolean }) {
   const sizeClass = extraLarge ? 'w-16 h-16 text-lg' : large ? 'w-12 h-12 text-base' : small ? 'w-5 h-5 text-[8px]' : 'w-8 h-8 text-xs';
@@ -30,6 +31,8 @@ export default function Avatar({ profile, large = false, small = false, storyBor
         src={avatarUrl}
         alt=""
         onError={() => {
+          // تشخيص آمن لصورة حساب آخر: التصنيف والحالة والنوع فقط، بلا رابط.
+          probeMediaFailureOnce(profile?.avatar_url);
           if (retryCount === 0) {
             // رابط موقّع فشل تحميله: يُمسح من الذاكرة ويُطلب رابط جديد مرة واحدة.
             forgetMediaFailure(profile?.avatar_url);
