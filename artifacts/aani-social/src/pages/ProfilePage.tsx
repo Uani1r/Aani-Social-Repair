@@ -64,7 +64,7 @@ import {
   type PhoneAliasRead,
   type PhoneFunctionInvoker,
 } from '@/lib/accountPhoneAlias';
-import { useMediaUrl } from '@/lib/mediaAccess';
+import { forgetMediaFailure, useMediaUrl } from '@/lib/mediaAccess';
 import { SignedImage } from '@/components/SignedMedia';
 import { fontPreferenceLabel, readLocalFontPreference, resolveFontPreference } from '@/lib/fontPreferences';
 import { readLocalBlockedUserIds, readLocalMutedUserIds, writeLocalBlockedUserIds, writeLocalMutedUserIds } from '@/lib/comments/localModeration';
@@ -671,8 +671,25 @@ export default function ProfilePage({
   const [coverPreview, setCoverPreview] = useState<string | null>(person?.cover_url || null);
   // صورة الملف والغلاف قد تكونان في bucket خاص: تُحوَّلان إلى رابط موقّع،
   // ويبقى الرابط الأصلي معروضاً حتى يصل الموقّع. معاينات التحرير (blob:) تمرّ كما هي.
-  const resolvedAvatarPreview = useMediaUrl(avatarPreview);
-  const resolvedCoverPreview = useMediaUrl(coverPreview);
+  // فشل تحميل صورة الملف أو الغلاف على Android: محاولة ثانية واحدة بعد مسح
+  // ذاكرة الفشل، ثم بديل محايد — فلا تبقى أيقونة صورة مكسورة في الرأس.
+  const [avatarRetryCount, setAvatarRetryCount] = useState(0);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [coverRetryCount, setCoverRetryCount] = useState(0);
+  const [coverFailed, setCoverFailed] = useState(false);
+  const resolvedAvatarPreview = useMediaUrl(avatarPreview, avatarRetryCount);
+  const resolvedCoverPreview = useMediaUrl(coverPreview, coverRetryCount);
+
+  // صورة جديدة (رفع أو تبديل حساب) تُصفّر محاولة الفشل السابقة.
+  useEffect(() => {
+    setAvatarFailed(false);
+    setAvatarRetryCount(0);
+  }, [avatarPreview]);
+
+  useEffect(() => {
+    setCoverFailed(false);
+    setCoverRetryCount(0);
+  }, [coverPreview]);
   const [avatarCropFile, setAvatarCropFile] = useState<File | null>(null);
   const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
   const [pendingCoverFile, setPendingCoverFile] = useState<File | null>(null);
@@ -3415,13 +3432,23 @@ export default function ProfilePage({
         onPointerCancel={handleCoverPointerEnd}
         style={{ touchAction: isEditingProfile ? 'none' : 'auto' }}
       >
-        {resolvedCoverPreview && (
+        {resolvedCoverPreview && !coverFailed && (
           <img
             src={resolvedCoverPreview}
             className="h-full w-full select-none object-cover"
             style={{ objectPosition: `${coverPosition.x}% ${coverPosition.y}%` }}
             alt=""
             draggable={false}
+            onError={() => {
+              // رابط الغلاف فشل تحميله: محاولة واحدة برابط جديد، ثم تبقى خلفية
+              // الرأس المحايدة بدل صورة مكسورة.
+              if (coverRetryCount === 0) {
+                forgetMediaFailure(coverPreview);
+                setCoverRetryCount(value => value + 1);
+                return;
+              }
+              setCoverFailed(true);
+            }}
           />
         )}
         {isEditingProfile && (
@@ -3462,13 +3489,23 @@ export default function ProfilePage({
             }}
           >
             <span className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-full border-4 border-black">
-              {resolvedAvatarPreview ? (
+              {resolvedAvatarPreview && !avatarFailed ? (
                 <img
                   src={resolvedAvatarPreview}
                   className="h-full w-full rounded-full object-cover"
                   alt=""
                   draggable={false}
                   onContextMenu={event => event.preventDefault()}
+                  onError={() => {
+                    // صورة الملف فشل تحميلها: محاولة واحدة برابط جديد، ثم تبقى
+                    // أيقونة الشخص الافتراضية بدل أيقونة صورة مكسورة.
+                    if (avatarRetryCount === 0) {
+                      forgetMediaFailure(avatarPreview);
+                      setAvatarRetryCount(value => value + 1);
+                      return;
+                    }
+                    setAvatarFailed(true);
+                  }}
                 />
               ) : (
                 <span className="flex h-full w-full items-center justify-center rounded-full bg-neutral-800">
