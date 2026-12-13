@@ -167,8 +167,10 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       async attach() {
         if (!manager) return false;
         const attachedOk = await manager.attach(slotKey, element, {
-          // الحدث الموثّق الوحيد للظهور: يؤكد الحجز مرة واحدة في الخادم.
+          // الحدث الموثّق الوحيد للظهور: يؤكد الحجز مرة واحدة في الخادم،
+          // ولا احتساب ظهور قبل نجاح التحميل فعلاً.
           onImpression: () => {
+            if (loadOutcome !== 'loaded') return;
             void tracker.impression();
           },
           // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز وتُسقط الشريحة.

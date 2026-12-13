@@ -169,6 +169,8 @@ export default function ReelAdSlide({
         if (!manager) return false;
         const attachedOk = await manager.attach(adSlotKey, element, {
           onImpression: () => {
+            // لا احتساب ظهور قبل نجاح التحميل فعلاً.
+            if (loadOutcome !== 'loaded') return;
             void tracker.impression();
           },
           onFailed: () => settleLoad('failed'),

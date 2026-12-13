@@ -31,10 +31,20 @@ import type { AdResult } from './types';
 type Listener = (payload: unknown) => void;
 
 /** جلسة SDK وهمية: تُسجّل الاستدعاءات ويُدفع إليها الحدث كما تفعل الإضافة. */
-function createSession(options: { attachFails?: boolean; attachHangs?: boolean } = {}) {
+function createSession(options: {
+  attachFails?: boolean;
+  attachHangs?: boolean;
+  /** تسجيل المستمعات معلّق مرة واحدة: يُحرَّر بالاختبار (مهلة التجهيز). */
+  listenerHangs?: boolean;
+  /** `handle.pause` معلّق: يُحرَّر بالاختبار (مهلة التجهيز). */
+  pauseHangs?: boolean;
+} = {}) {
   const listeners = new Map<string, Listener[]>();
   const calls: string[] = [];
   let releaseAttach: () => void = () => undefined;
+  let releaseListener: () => void = () => undefined;
+  let releasePause: () => void = () => undefined;
+  let listenerHangUsed = false;
   const session: NativeFeedSessionHandle = {
     attach(slotKey) {
       calls.push(`attach:${slotKey}`);
@@ -57,9 +67,23 @@ function createSession(options: { attachFails?: boolean; attachHangs?: boolean }
       calls.push(`reload:${slotKey}`);
     },
     async addListener(event, listener) {
-      const list = listeners.get(event) ?? [];
-      list.push(listener);
-      listeners.set(event, list);
+      calls.push(`listen:${event}`);
+      // تسجيل معلّق مرة واحدة: مهلة التجهيز تُحسم قبله، ونتيجته المتأخرة تُهمل.
+      if (options.listenerHangs && !listenerHangUsed) {
+        listenerHangUsed = true;
+        await new Promise<void>((resolve) => {
+          releaseListener = () => {
+            const list = listeners.get(event) ?? [];
+            list.push(listener);
+            listeners.set(event, list);
+            resolve();
+          };
+        });
+      } else {
+        const list = listeners.get(event) ?? [];
+        list.push(listener);
+        listeners.set(event, list);
+      }
       return {
         async remove() {
           calls.push(`remove:${event}`);
@@ -68,6 +92,13 @@ function createSession(options: { attachFails?: boolean; attachHangs?: boolean }
     },
     async pause() {
       calls.push('pause');
+      // إخفاء معلّق: يُحرَّر بالاختبار، فلا يُحسم الإرفاق قبله إلا بحدّه.
+      if (options.pauseHangs) {
+        await new Promise<void>((resolve) => {
+          releasePause = resolve;
+        });
+        calls.push('paused');
+      }
     },
     resume() {
       calls.push('resume');
@@ -84,6 +115,18 @@ function createSession(options: { attachFails?: boolean; attachHangs?: boolean }
     calls,
     releaseAttach() {
       releaseAttach();
+    },
+    /** يحرّر تسجيل المستمع المعلّق: نتيجته المتأخرة لا تبدأ إرفاقاً. */
+    releaseListener() {
+      const run = releaseListener;
+      releaseListener = () => undefined;
+      run();
+    },
+    /** يحرّر الإخفاء المعلّق: نتيجته المتأخرة لا تبدأ إرفاقاً. */
+    releasePause() {
+      const run = releasePause;
+      releasePause = () => undefined;
+      run();
     },
     emit(event: string, payload: unknown) {
       for (const listener of [...(listeners.get(event) ?? [])]) listener(payload);
@@ -133,6 +176,8 @@ interface HarnessOptions {
   queue?: AdPreloadQueue;
   session?: ReturnType<typeof createSession>;
   loadTimeoutMs?: number;
+  /** مهلة التجهيز قبل الإرفاق (تعليق ensureReady/pause). */
+  prepareTimeoutMs?: number;
   /** يحل محل `acquire` (مدير معلّق أو رفض). */
   acquire?: () => Promise<PlacementLease | null>;
   /** يحل محل الموافقة (موافقة معلّقة). */
@@ -150,6 +195,7 @@ function createHarness(
     feedId: input.feedId,
     handle: fake.session,
     loadTimeoutMs: options.loadTimeoutMs ?? 1_000,
+    prepareTimeoutMs: options.prepareTimeoutMs ?? 1_000,
   });
   const timers = manualTimer();
   const trackerCalls = { reserve: 0, confirm: 0, cancel: 0 };
@@ -188,6 +234,8 @@ function createHarness(
       attaches += 1;
       const attachedOk = await manager.attach(slotKey, null, {
         onImpression: () => {
+          // كما في المكوّنات: لا احتساب ظهور قبل نجاح التحميل فعلاً.
+          if (loadOutcome !== 'loaded') return;
           void tracker.impression();
         },
         onFailed: () => settleLoad('failed'),
@@ -1062,4 +1110,173 @@ test('استقلال المواضع: إلغاء موضع لا يمنع ظهور 
   await tick(30);
   assert.equal(queue.running(), 0, 'مقعد بقي محجوزاً بعد نهاية الموضعين');
   assert.equal(feed.disposes(), 1, 'تفريغ الموضع الملغى ليس مرة واحدة');
+});
+
+for (const placement of PLACEMENTS) {
+  test(`${placement.placement}: تجهيز معلّق + مهلة التجهيز = لا إرفاق ولا مقعد محجوز`, async () => {
+    const fake = createSession({ listenerHangs: true });
+    const harness = createHarness(placement, {
+      session: fake,
+      prepareTimeoutMs: 20,
+      loadTimeoutMs: 5_000,
+    });
+    const outcome = harness.run.start();
+    await tick(60);
+    // تسجيل المستمعات لا يُحسم: التجهيز يُحدّ فلا تبقى الدورة معلّقة.
+    assert.equal(await outcome, 'none', 'الدورة لم تنتهِ بمهلة التجهيز');
+    assert.equal(harness.settles.length, 1, 'نهاية غير واحدة');
+    assert.equal(harness.settles[0].reason, 'no_inventory', 'سبب النهاية');
+    assert.equal(harness.attaches(), 1, 'الإرفاق لم يُحاول');
+    assert.equal(
+      fake.calls.includes(`attach:${harness.slotKey}`),
+      false,
+      'طلب SDK بعد مهلة التجهيز',
+    );
+    assert.equal(harness.queue.running(), 0, 'مقعد الطابور لم يُحرَّر بعد مهلة التجهيز');
+    assert.equal(harness.disposes(), 1, 'التفريغ ليس مرة واحدة');
+
+    // تسجيل متأخر بعد المهلة: لا يبدأ إرفاقاً ولا طلباً ولا نهاية ثانية.
+    fake.releaseListener();
+    await tick(40);
+    assert.equal(
+      fake.calls.includes(`attach:${harness.slotKey}`),
+      false,
+      'إرفاق بعد تسجيل متأخر',
+    );
+    assert.equal(harness.settles.length, 1, 'نهاية ثانية بعد تسجيل متأخر');
+    assert.equal(harness.queue.running(), 0, 'مقعد عالق بعد تسجيل متأخر');
+  });
+
+  test(`${placement.placement}: إلغاء أثناء تجهيز معلّق = لا إرفاق ولا طلب SDK`, async () => {
+    const fake = createSession({ listenerHangs: true });
+    const harness = createHarness(placement, {
+      session: fake,
+      prepareTimeoutMs: 200,
+      loadTimeoutMs: 5_000,
+    });
+    const outcome = harness.run.start();
+    await tick(20);
+    harness.run.close();
+    assert.equal(await outcome, 'none', 'الإغلاق لم يُنهِ الدورة');
+    // تسجيل يعود بعد الإلغاء: لا يرفق عنصراً ولا يبدأ طلباً.
+    fake.releaseListener();
+    await tick(60);
+    assert.equal(
+      fake.calls.includes(`attach:${harness.slotKey}`),
+      false,
+      'إرفاق رغم الإلغاء',
+    );
+    assert.equal(harness.queue.running(), 0, 'مقعد بقي محجوزاً بعد الإلغاء');
+    assert.equal(harness.settles.length, 1, 'نهاية مكررة');
+    assert.equal(harness.disposes(), 1, 'التفريغ ليس مرة واحدة');
+  });
+
+  test(`${placement.placement}: إلغاء أثناء pause معلّق = لا إرفاق`, async () => {
+    const fake = createSession({ pauseHangs: true });
+    const harness = createHarness(placement, {
+      session: fake,
+      prepareTimeoutMs: 40,
+      loadTimeoutMs: 5_000,
+    });
+    // إخفاء جارٍ (نافذة/خلفية): الإرفاق ينتظره، والإلغاء يقطعه.
+    void harness.manager.pause();
+    await tick();
+    const outcome = harness.run.start();
+    await tick(20);
+    harness.run.close();
+    assert.equal(await outcome, 'none', 'الإغلاق لم يُنهِ الدورة');
+    fake.releasePause();
+    await tick(80);
+    assert.equal(
+      fake.calls.includes(`attach:${harness.slotKey}`),
+      false,
+      'إرفاق بعد إخفاء متأخر',
+    );
+    assert.equal(harness.queue.running(), 0, 'مقعد بقي محجوزاً بعد الإخفاء المتأخر');
+    assert.equal(harness.settles.length, 1, 'نهاية مكررة');
+  });
+
+  test(`${placement.placement}: onAdLoaded بعد الإلغاء لا يعرض`, async () => {
+    const harness = createHarness(placement, { loadTimeoutMs: 5_000 });
+    const outcome = harness.run.start();
+    await tick();
+    harness.run.close();
+    assert.equal(await outcome, 'none', 'الإغلاق لم يُنهِ الدورة');
+    // حدث التحميل المتأخر لا يعرض ولا يحتسب ظهوراً، وينتهي المقعد مرة واحدة.
+    harness.emitLoaded();
+    await tick(40);
+    assert.equal(harness.settles.length, 1, 'نهاية ثانية بعد تحميل متأخر');
+    assert.equal(harness.settles[0].outcome, 'none', 'عرض بعد الإلغاء');
+    assert.equal(harness.trackerCalls.confirm, 0, 'ظهور بعد الإلغاء');
+    assert.equal(harness.queue.running(), 0, 'مقعد عالق بعد تحميل متأخر');
+    assert.equal(harness.disposes(), 1, 'التفريغ ليس مرة واحدة');
+  });
+}
+
+test('عملية SDK قديمة ما زالت تعمل ثم إعلان جديد: تحرير مستقل للمقاعد', async () => {
+  const queue = createAdPreloadQueue(1);
+  const oldSession = createSession({ attachHangs: true });
+  const oldHarness = createHarness(PLACEMENTS[0], {
+    queue,
+    session: oldSession,
+    loadTimeoutMs: 5_000,
+  });
+  const oldOutcome = oldHarness.run.start();
+  await tick(20);
+  assert.equal(queue.running(), 1, 'مقعد العملية القديمة لم يُحجز');
+  oldHarness.run.close();
+  assert.equal(await oldOutcome, 'none', 'الإغلاق لم يُنهِ العملية القديمة');
+  assert.equal(queue.running(), 1, 'حُرّر مقعد إرفاق معلّق عند الإغلاق');
+
+  // العملية القديمة ما زالت تعمل: لا تحميل ثانٍ فوقها ولا إرفاق قبله.
+  const nextHarness = createHarness(PLACEMENTS[1], {
+    queue,
+    loadTimeoutMs: 5_000,
+  });
+  const nextOutcome = nextHarness.run.start();
+  await tick(30);
+  assert.equal(queue.running(), 1, 'تحميل ثانٍ فوق عملية قديمة');
+  assert.equal(nextHarness.attaches(), 0, 'إرفاق ثانٍ فوق عملية قديمة');
+
+  // نهاية العملية القديمة تحرّر مقعدها وحده فيبدأ الجديد.
+  oldSession.releaseAttach();
+  oldHarness.resolveLoad('failed');
+  await tick(40);
+  assert.equal(nextHarness.attaches(), 1, 'الموضع التالي لم يبدأ بعد نهاية القديم');
+  assert.equal(queue.running(), 1, 'حُرّر مقعد الجديد بنهاية القديمة');
+
+  // الجديد يُحسم بتحميله هو، وتحرير القديم لا يمسّه.
+  nextHarness.emitLoaded();
+  assert.equal(await nextOutcome, 'shown', 'الإعلان الجديد لم يظهر');
+  await tick(20);
+  assert.equal(queue.running(), 0, 'مقعد الجديد لم يُحرَّر بعد نهايته');
+  assert.equal(nextHarness.disposes(), 0, 'فُصل مدير الإعلان المعروض');
+  await nextHarness.run.close();
+  await tick(20);
+  assert.equal(queue.running(), 0, 'مقعد عالق بعد إغلاق الجديد');
+  assert.equal(nextHarness.disposes(), 1, 'تفريغ الإعلان المعروض ليس مرة واحدة');
+});
+
+test('استقلال المواضع: إلغاء التدفق لا يمسّ وسم الشعبية', async () => {
+  const popularity = createPopularityHarness();
+  const feed = createHarness(PLACEMENTS[0]);
+  const feedOutcome = feed.run.start();
+  const popularityOutcome = popularity.run.start();
+  await tick(20);
+
+  feed.run.close();
+  feed.emitImpression();
+  assert.equal(await feedOutcome, 'none', 'إغلاق التدفق لم يُحسم');
+  // وسم الشعبية يكمل طريقه ويظهر رغم إلغاء التدفق.
+  popularity.resolveLoad('loaded');
+  assert.equal(await popularityOutcome, 'shown', 'إلغاء التدفق منع ظهور الشعبية');
+  await tick(20);
+  assert.equal(feed.trackerCalls.confirm, 0, 'ظهور موضع ملغى احتُسب');
+  assert.equal(popularity.calls.dispose, 0, 'فُصل مدير وسم الشعبية');
+  // نهاية عملية التدفق الملغاة تحرّر مقعده وحده.
+  feed.resolveLoad('failed');
+  await tick(30);
+  await popularity.run.close();
+  await tick(20);
+  assert.equal(popularity.calls.dispose, 1, 'تفريغ الشعبية ليس مرة واحدة');
 });

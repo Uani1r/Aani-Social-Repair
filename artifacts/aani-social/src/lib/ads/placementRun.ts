@@ -19,9 +19,11 @@
  *     `loaded()` (حدث نهاية أو مهلة SDK) قبل أن ينتهي، فلا يبدأ تحميل ثانٍ فوق
  *     سقف التزامن.
  * - **الإلغاء صريح مرة واحدة**: إغلاق الدورة أو انتهاء حدّها أو قطع انتظار
- *   عملية أصلية يُلغي شريحة الموضع (`lease.cancel`)، فلا يُبلَّغ ظهور ولا إيراد
- *   متأخر بعد نهاية الدورة. ولا يفصل العنصر ولا يحرّر مقعد الطابور: نهاية
- *   العملية الأصلية وحدها تُفرّغ المدير وتُحرِّر المقعد.
+ *   عملية أصلية يُلغي شريحة الموضع (`lease.cancel`)، وكذلك كل نهاية بلا عرض.
+ *   فلا يُبلَّغ ظهور ولا إيراد متأخر بعد نهاية الدورة، ولا يبدأ طلب إعلان
+ *   بعدها حتى لو كان التجهيز (`ensureReady`/`pause`) ما زال معلّقاً. ولا يفصل
+ *   العنصر ولا يحرّر مقعد الطابور: نهاية العملية الأصلية وحدها تُفرّغ المدير
+ *   وتُحرِّر المقعد.
  */
 
 import {
@@ -182,6 +184,9 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
     state = next;
     endReason = reason;
     deadline.clear();
+    // الدورة انتهت بلا عرض: الشريحة تُلغى فوراً، فلا ظهور ولا إيراد متأخر بعد
+    // نهاية الدورة (ومقعد العملية الأصلية يبقى محجوزاً حتى تنتهي فعلاً).
+    if (next === 'none') cancelLease(lease);
     // المنتظرة تُسقط فلا تبدأ؛ والجارية تكمل حتى `finish` ثم يتحرر مقعدها.
     dropWaitingTask();
     try {
@@ -193,9 +198,9 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
   };
 
   const close = (reason: PlacementRunReason = 'cancelled'): void => {
-    // دورة جارية أُغلقت: تُلغى شريحتها فوراً، فلا ظهور ولا إيراد متأخر بعدها،
+    // الإغلاق إلغاء: لا ظهور ولا إيراد بعد إغلاق الدورة ولو كانت قد ظهرت،
     // بلا فصل ولا تحرير مقعد — العملية الأصلية قد تكون ما زالت جارية.
-    if (state === 'running') cancelLease(lease);
+    cancelLease(lease);
     if (!closed) {
       closed = true;
       closeReason = reason;
@@ -245,13 +250,22 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
      * الأصلي إن كان ما زال جارياً — انتهاء `loaded` وحده ليس دليلاً على نهايته.
      * لا يبدأ عرض ولا احتساب ظهور، والعملية المتأخرة تُهمل.
      */
-    const stopWhileNative = (current: PlacementLease, extra?: Promise<unknown>): false => {
+    const stopWhileNative = (
+      current: PlacementLease,
+      extra?: Promise<unknown>,
+      waitsForLoad = false,
+    ): false => {
       deferredDispose = true;
       // نهاية الدورة وقعت الآن: الشريحة تُلغى فلا ظهور ولا إيراد متأخر منها،
       // ومقعدها ومديرها يبقيان حتى تنتهي العملية الأصلية فعلاً.
       cancelLease(current);
-      const native = current.loaded();
-      const all = extra ? Promise.all([native, extra]) : native;
+      // يُنتظر `loaded()` فقط إذا بدأ طلب تحميل فعلاً. وقبل بدء الطلب (تجهيز
+      // معلّق مثل `ensureReady`/`pause`) لا يُنتظر وعد لن يُحسم أبداً، فلا يبقى
+      // المقعد محجوزاً بلا نهاية ولا تتوقف الإعلانات التالية بعده.
+      const waits: Promise<unknown>[] = [];
+      if (waitsForLoad) waits.push(current.loaded());
+      if (extra) waits.push(extra);
+      const all = waits.length > 0 ? Promise.all(waits) : Promise.resolve();
       try {
         control.hold(all);
       } catch {
@@ -322,13 +336,13 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       // (حدث نهاية أو مهلة SDK)، ولا تحميل ثانٍ فوق سقف التزامن. وإغلاق أثناء
       // `reload` نفسها يقطع الانتظار وتنتظر نهاية الطلب.
       const reloaded = await Promise.race([current.reload(), closedSignal]);
-      if (reloaded === CLOSED) return stopWhileNative(current);
+      if (reloaded === CLOSED) return stopWhileNative(current, undefined, true);
       if (!reloaded) {
         settle('none', 'error');
         return false;
       }
       const loaded = await Promise.race([current.loaded(), closedSignal]);
-      if (loaded === CLOSED) return stopWhileNative(current);
+      if (loaded === CLOSED) return stopWhileNative(current, undefined, true);
       if (loaded === 'loaded' && !closed) {
         settle('shown', 'shown');
         return true;

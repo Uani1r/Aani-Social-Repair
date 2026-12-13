@@ -47,6 +47,8 @@ type Listener = (event: unknown) => void;
 function createFakeApi(options: {
   createFailures?: number;
   failEvents?: string[];
+  /** حدث يُعلَّق تسجيله حتى يُحرَّر: مهلة التجهيز تُحسم قبله. */
+  hangEvents?: string[];
 } = {}) {
   const calls: string[] = [];
   const listeners = new Map<string, Listener[]>();
@@ -57,6 +59,8 @@ function createFakeApi(options: {
   let pauseBlocked = false;
   let pauseFails = false;
   let releasePause: ((failed: boolean) => void) | null = null;
+  let releaseHang: (() => void) | null = null;
+  let hangUsed = false;
 
   const handle: NativeFeedSessionHandle = {
     attach(slotKey, element) {
@@ -71,6 +75,24 @@ function createFakeApi(options: {
     async addListener(event, listener) {
       calls.push(`listen:${event}`);
       if (options.failEvents?.includes(event)) throw new Error(`listen:${event}`);
+      // تسجيل معلّق: لا يُحسم حتى يُحرَّر، فمهلة التجهيز تُنهي الإرفاق أولاً.
+      if (options.hangEvents?.includes(event) && !hangUsed) {
+        hangUsed = true;
+        return new Promise((resolve) => {
+          releaseHang = () => {
+            calls.push(`released:${event}`);
+            const list = listeners.get(event) ?? [];
+            list.push(listener as Listener);
+            listeners.set(event, list);
+            resolve({
+              async remove() {
+                listenersRemoved.push(event);
+                calls.push(`remove:${event}`);
+              },
+            });
+          };
+        });
+      }
       const list = listeners.get(event) ?? [];
       list.push(listener as Listener);
       listeners.set(event, list);
@@ -146,6 +168,12 @@ function createFakeApi(options: {
       releasePause = null;
       finish?.(failed);
     },
+    /** يُحرّر تسجيل المستمع المعلّق: النتيجة المتأخرة تُهمل ولا ترفق. */
+    releaseHang() {
+      const run = releaseHang;
+      releaseHang = null;
+      run?.();
+    },
   };
 }
 
@@ -195,14 +223,19 @@ async function withManager(
   options: {
     failCreate?: boolean;
     failEvents?: string[];
+    /** حدث يُعلَّق تسجيله (اختبار مهلة التجهيز). */
+    hangEvents?: string[];
     overlay?: NativeFeedOverlayState;
     /** مهلة التحميل بالمللي ثانية (اختبار المهلة والفصل أثناء التحميل). */
     loadTimeoutMs?: number;
+    /** مهلة التجهيز قبل الإرفاق (اختبار تعليق ensureReady/pause). */
+    prepareTimeoutMs?: number;
   } = {},
 ): Promise<void> {
   const fake = createFakeApi({
     createFailures: options.failCreate ? 1 : 0,
     failEvents: options.failEvents,
+    hangEvents: options.hangEvents,
   });
   const acquired = await acquireNativeFeedManager({
     api: fake.api,
@@ -210,6 +243,7 @@ async function withManager(
     feedId,
     overlay: options.overlay,
     loadTimeoutMs: options.loadTimeoutMs,
+    prepareTimeoutMs: options.prepareTimeoutMs,
   });
   try {
     if (!acquired.ok) throw new Error(`manager was not acquired: ${acquired.reason}`);
@@ -557,6 +591,71 @@ test('إلغاء الشريحة: لا ظهور ولا إيراد متأخر، و
       'شريحة أُعيد إرفاقها بقيت ملغاة',
     );
   });
+});
+
+test('تجهيز معلّق: ensureReady لا ينتهي فلا إرفاق ولا طلب SDK بعد مهلة التجهيز', async () => {
+  await withManager('aani-test-prepare-hang', async ({ manager, fake }) => {
+    // تسجيل المستمعات معلّق: الإرفاق ينتظره بحدّ، فيُحسم بفشل لا بانتظار أبدي.
+    assert.equal(await manager.attach('slot-a', element), false, 'الإرفاق لم يُحسم بمهلة التجهيز');
+    assert.equal(manager.attached(), 0, 'شريحة أُرفقت بعد تجهيز معلّق');
+    assert.equal(fake.calls.includes('attach:slot-a:element'), false, 'طلب SDK بعد تجهيز معلّق');
+    // التسجيل المتأخر لا يبدأ إرفاقاً ولا طلباً.
+    fake.releaseHang();
+    await tick();
+    assert.equal(manager.attached(), 0, 'إرفاق بعد تسجيل متأخر');
+    assert.equal(fake.calls.includes('attach:slot-a:element'), false, 'طلب SDK بعد تسجيل متأخر');
+  }, { hangEvents: ['nativeAdImpression'], prepareTimeoutMs: 20 });
+});
+
+test('تجهيز معلّق: pause لا ينتهي فلا إرفاق ولا طلب SDK بعد مهلة التجهيز', async () => {
+  await withManager('aani-test-pause-prepare-hang', async ({ manager, fake }) => {
+    fake.blockPause();
+    // إخفاء معلّق (نافذة/خلفية): الإرفاق ينتظره بحدّ، فلا يبقى معلّقاً ولا يبدأ طلباً.
+    void manager.pause();
+    await tick();
+    assert.equal(await manager.attach('slot-a', element), false, 'الإرفاق لم يُحسم بمهلة التجهيز');
+    assert.equal(manager.attached(), 0, 'شريحة أُرفقت بعد إخفاء معلّق');
+    assert.equal(fake.calls.includes('attach:slot-a:element'), false, 'طلب SDK بعد إخفاء معلّق');
+    // نهاية الإخفاء المتأخرة لا تبدأ إرفاقاً.
+    fake.finishPause();
+    await tick();
+    assert.equal(manager.attached(), 0, 'إرفاق بعد إخفاء متأخر');
+    assert.equal(fake.calls.includes('attach:slot-a:element'), false, 'طلب SDK بعد إخفاء متأخر');
+  }, { prepareTimeoutMs: 20 });
+});
+
+test('إلغاء أثناء ensureReady: الإرفاق المتأخر لا يبدأ طلب SDK', async () => {
+  await withManager('aani-test-cancel-during-ready', async ({ manager, fake }) => {
+    const attaching = manager.attach('slot-a', element);
+    // إلغاء الدورة قبل اكتمال التجهيز: لا إرفاق حتى لو عاد التسجيل لاحقاً.
+    manager.cancel('slot-a');
+    fake.releaseHang();
+    assert.equal(await attaching, false, 'إرفاق رغم الإلغاء');
+    assert.equal(manager.attached(), 0, 'شريحة أُرفقت بعد الإلغاء');
+    assert.equal(fake.calls.includes('attach:slot-a:element'), false, 'طلب SDK بعد الإلغاء');
+    // الإلغاء لا يمنع دورة تالية: إعادة الإرفاق تعمل من جديد.
+    assert.equal(
+      await manager.attach('slot-a', { id: 'a2' }),
+      true,
+      'إعادة الإرفاق بعد الإلغاء لم تعمل',
+    );
+    assert.equal(manager.attached(), 1, 'الشريحة لم تُرفق بعد الإلغاء');
+  }, { hangEvents: ['nativeAdImpression'], prepareTimeoutMs: 200 });
+});
+
+test('إلغاء أثناء pause: الإرفاق المتأخر لا يبدأ طلب SDK', async () => {
+  await withManager('aani-test-cancel-during-pause', async ({ manager, fake }) => {
+    fake.blockPause();
+    void manager.pause();
+    await tick();
+    const attaching = manager.attach('slot-a', element);
+    // إلغاء أثناء انتظار الإخفاء: لا إرفاق بعد اكتماله.
+    manager.cancel('slot-a');
+    fake.finishPause();
+    assert.equal(await attaching, false, 'إرفاق رغم الإلغاء');
+    assert.equal(manager.attached(), 0, 'شريحة أُرفقت بعد الإلغاء');
+    assert.equal(fake.calls.includes('attach:slot-a:element'), false, 'طلب SDK بعد الإلغاء');
+  }, { prepareTimeoutMs: 200 });
 });
 
 test('Loaded/FailedToLoad يحرران تحميل الشريحة حتى بعد detach، وreload يبدأ SDK', async () => {
