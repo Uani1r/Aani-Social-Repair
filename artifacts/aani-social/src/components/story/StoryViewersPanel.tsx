@@ -167,7 +167,7 @@ export default function StoryViewersPanel({
                       <UserIdentity
                         name={storyViewerDisplayName(item.viewer)}
                         username={cleanUsername(item.viewer?.username) || 'اسم المستخدم غير متاح'}
-                        nameClassName="truncate text-xs font-semibold text-white"
+                        nameClassName="text-xs font-semibold text-white"
                         usernameClassName="truncate text-[10px] text-zinc-400"
                       />
                     </div>
