@@ -121,6 +121,8 @@ interface HarnessOptions {
   loadTimeoutMs?: number;
   /** يحل محل `acquire` (مدير معلّق أو رفض). */
   acquire?: () => Promise<PlacementLease | null>;
+  /** يحل محل الموافقة (موافقة معلّقة). */
+  consent?: () => Promise<boolean>;
 }
 
 /** محوّل SDK صغير + الدورة الحقيقية `createPlacementRun`. */
@@ -199,7 +201,7 @@ function createHarness(
     queue,
     key: `native:${input.placement}:${slotKey}`,
     timer: timers.timer,
-    consent: async () => true,
+    consent: options.consent ?? (async () => true),
     acquire: options.acquire ?? (async () => lease),
     reserve: () => tracker.start(),
     cancelReservation: () => tracker.cancel(),
@@ -528,5 +530,79 @@ for (const placement of PLACEMENTS) {
     harness.emitImpression();
     await tick();
     assert.equal(harness.trackerCalls.confirm, 0, 'تثبيت ظهور بعد الحدّ');
+  });
+}
+
+
+for (const placement of PLACEMENTS) {
+  test(`${placement.placement}: موافقة معلّقة + الإغلاق = start ينتهي ولا مدير ولا طلب`, async () => {
+    const harness = createHarness(placement);
+    const consent = deferred<boolean>();
+    let acquires = 0;
+    const queue = createAdPreloadQueue(2);
+    const run = createPlacementRun({
+      queue,
+      key: `consent:${placement.placement}`,
+      timer: harness.timers.timer,
+      consent: () => consent.promise,
+      acquire: async () => {
+        acquires += 1;
+        return null;
+      },
+      settle: (outcome, reason) => harness.settles.push({ outcome, reason }),
+    });
+    const started = run.start();
+    await tick();
+    // الإغلاق يقطع انتظار الموافقة: `start` لا تبقى معلّقة بعده.
+    run.close();
+    assert.equal(await started, 'none', 'start بقيت معلّقة بعد الإغلاق');
+    assert.equal(run.settled(), true, 'الدورة لم تنته');
+    // موافقة متأخرة: لا مدير ولا مهمة طابور بعد الإغلاق.
+    consent.resolve(true);
+    await tick(20);
+    assert.equal(acquires, 0, 'مدير بعد موافقة متأخرة');
+    assert.equal(queue.size(), 0, 'مهمة بعد موافقة متأخرة');
+    assert.equal(harness.settles.length, 1, 'نهاية مكررة');
+  });
+
+  test(`${placement.placement}: مدير معلّق + المهلة = start ينتهي والمدير المتأخر يُفرَّغ مرة`, async () => {
+    const harness = createHarness(placement);
+    const pending = deferred<PlacementLease | null>();
+    const calls = { attach: 0, reload: 0, dispose: 0 };
+    const lateLease: PlacementLease = {
+      async attach() {
+        calls.attach += 1;
+        return false;
+      },
+      async reload() {
+        calls.reload += 1;
+        return false;
+      },
+      loaded: async () => 'failed' as NativeFeedLoadOutcome,
+      async dispose() {
+        calls.dispose += 1;
+      },
+    };
+    const queue = createAdPreloadQueue(2);
+    const run = createPlacementRun({
+      queue,
+      key: `acquire:${placement.placement}`,
+      timer: harness.timers.timer,
+      consent: async () => true,
+      acquire: () => pending.promise,
+      settle: (outcome, reason) => harness.settles.push({ outcome, reason }),
+    });
+    const started = run.start();
+    await tick();
+    harness.timers.fireAll();
+    assert.equal(await started, 'none', 'start بقيت معلّقة بعد المهلة');
+    // مدير متأخر بعد انتهاء المهلة: يُفرَّغ مرة واحدة، ولا إرفاق ولا reload.
+    pending.resolve(lateLease);
+    await tick(20);
+    assert.equal(calls.dispose, 1, 'المدير المتأخر لم يُفرَّغ مرة واحدة');
+    assert.equal(calls.attach, 0, 'إرفاق بمدير متأخر بعد الإغلاق');
+    assert.equal(calls.reload, 0, 'طلب SDK بمدير متأخر بعد الإغلاق');
+    assert.equal(queue.size(), 0, 'مهمة بعد مدير متأخر');
+    assert.equal(harness.settles.length, 1, 'نهاية مكررة');
   });
 }

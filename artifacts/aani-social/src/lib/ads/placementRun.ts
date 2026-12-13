@@ -252,6 +252,34 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
     }
   };
 
+  /** وسم الإغلاق داخل السباقات: يقطع انتظار الموافقة أو المدير فوراً. */
+  const CLOSED = 'closed' as const;
+
+  /** الموافقة بلا رمي: فشلها = لا إعلان، وتُنتظر بسباق مع الإغلاق. */
+  const consentOutcome = async (): Promise<boolean> => {
+    if (!input.consent) return true;
+    try {
+      return await input.consent();
+    } catch {
+      return false;
+    }
+  };
+
+  /**
+   * مدير متأخر بعد الإغلاق: يُفرَّغ مرة واحدة عند وصوله، ولا يُرفق عنصر ولا
+   * يبدأ طلب SDK بعده. لا يُنتظر هنا فلا تبقى `start` معلّقة.
+   */
+  const releaseLateAcquire = (pending: Promise<PlacementLease | null>): void => {
+    void pending.then(
+      async (late) => {
+        if (!late || disposed.has(late)) return;
+        lease = late;
+        await disposeLease();
+      },
+      () => undefined,
+    );
+  };
+
   const start = async (): Promise<PlacementRunOutcome> => {
     if (started) return outcome;
     started = true;
@@ -263,17 +291,18 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         return outcome;
       }
       if (input.consent) {
-        let consented = false;
-        try {
-          consented = await input.consent();
-        } catch {
-          consented = false;
+        // الموافقة (UMP/ATT) قد تتعلق: الإغلاق أو انتهاء الحدّ يقطع الانتظار،
+        // فلا تبقى `start` معلّقة بعده.
+        const consented = await Promise.race([consentOutcome(), closedSignal]);
+        if (consented === CLOSED) {
+          settle('none', closeReason);
+          return outcome;
         }
         if (closed) {
           settle('none', closeReason);
           return outcome;
         }
-        if (!consented) {
+        if (consented !== true) {
           settle('none', 'consent');
           return outcome;
         }
@@ -282,7 +311,16 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         settle('none', closed ? closeReason : 'cancelled');
         return outcome;
       }
-      const acquired = await input.acquire();
+      // حصول المدير (استيراد الإضافة ونافذة SDK) قد يتعلق أيضاً: الإغلاق أو
+      // انتهاء الحدّ يقطع الانتظار، والمدير المتأخر يُفرَّغ مرة واحدة.
+      const acquireAttempt = input.acquire();
+      const acquiredResult = await Promise.race([acquireAttempt, closedSignal]);
+      if (acquiredResult === CLOSED) {
+        settle('none', closeReason);
+        releaseLateAcquire(acquireAttempt);
+        return outcome;
+      }
+      const acquired = acquiredResult as PlacementLease | null;
       if (!closed && acquired) lease = acquired;
       if (closed) {
         // وصل المدير بعد الإغلاق: يُحرَّر الآن ولا يُرفق عنصر بعده.
@@ -304,7 +342,6 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       // وانتظارها هنا يجعل نهاية `start` بعد تحرير مقعدها فعلاً، فلا تبقى
       // مهمة جارية بعد نهاية الطلب.
       await input.queue.prepare(input.key, runTask);
-
     } catch {
       settle('none', 'error');
       await disposeLease();
