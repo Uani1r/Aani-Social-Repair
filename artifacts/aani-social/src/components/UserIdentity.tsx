@@ -1,5 +1,10 @@
 import type { ReactNode } from 'react';
 import { cleanUsername } from '@/lib/types';
+import {
+  IDENTITY_NAME_CLASS,
+  IDENTITY_USERNAME_CLASS,
+  textDirectionOf,
+} from '@/lib/textLayout';
 import VerifiedBadge from '@/components/VerifiedBadge';
 
 interface UserIdentityProps {
@@ -25,17 +30,26 @@ export default function UserIdentity({
 }: UserIdentityProps) {
   const visibleUsername = typeof username === 'string' ? cleanUsername(username) : username;
   const showBadge = verified === true;
+  // اتجاه الاسم من الاسم نفسه: عربي ⇒ rtl، لاتيني ⇒ ltr، مختلط ⇒ auto — فلا
+  // يُفرض rtl على اسم إنجليزي ولا ينقلب الاسم العربي في بطاقة لاتينية.
+  const nameDirection = textDirectionOf(typeof name === 'string' ? name : '');
 
   return (
-    <div className={`user-identity-meta ${className}`} dir="rtl">
-      <div className={`min-w-0 truncate text-right leading-tight ${nameClassName}`}>
-        <span className="inline-flex max-w-full items-center gap-1 align-middle">
-          <span className="min-w-0 truncate">{name}</span>
-          {showBadge && <VerifiedBadge />}
-        </span>
+    <div className={`user-identity-meta ${className}`}>
+      {/* الاسم كاملاً وملتفاً: بلا truncate/ellipsis، والشارة بعده على السطر نفسه
+          بلا أن تُضغط أو تُغطّى. اسم المستخدم يبقى سطراً مستقلاً أدناه. */}
+      <div
+        className={`text-right leading-tight ${nameClassName} ${IDENTITY_NAME_CLASS}`}
+        dir={nameDirection}
+      >
+        <span className="break-words">{name}</span>
+        {showBadge && <VerifiedBadge />}
       </div>
       {visibleUsername && (
-        <div className={`min-w-0 truncate text-right leading-tight ${usernameClassName}`} dir="ltr">
+        <div
+          className={`text-right leading-tight ${usernameClassName} ${IDENTITY_USERNAME_CLASS}`}
+          dir="ltr"
+        >
           {visibleUsername}
         </div>
       )}

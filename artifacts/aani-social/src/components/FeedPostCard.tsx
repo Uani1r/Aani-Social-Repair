@@ -508,7 +508,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
               ) : null}
             </div>
           ) : (
-            <time className="shrink-0 translate-x-2 whitespace-nowrap text-xs text-zinc-500">{formatDate(post.created_at)}</time>
+            <time className="shrink-0 whitespace-nowrap text-xs text-zinc-500">{formatDate(post.created_at)}</time>
           )}
         </div>
         <PostOptionsSheet
