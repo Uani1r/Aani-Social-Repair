@@ -426,6 +426,10 @@ export function createNativeFeedManager(input: {
       return;
     }
     if (!slot) return;
+    // ظهور/إيراد بعد نهاية التحميل أو بعد إزالة الشريحة (إغلاق أو إلغاء أو
+    // إرفاق متأخر): لا يُبلَّغ عنه ولا يصل إلى متتبع الظهور، فلا يُحتسب ظهور
+    // لم يقع لدورة انتهت. الشرط صريح هنا لا في إخفاء البطاقة وحده.
+    if (!pendingLoads.has(identity.slotKey)) return;
     if (kind === 'impression') {
       slot.handlers.onImpression?.({
         feedId: identity.feedId,
