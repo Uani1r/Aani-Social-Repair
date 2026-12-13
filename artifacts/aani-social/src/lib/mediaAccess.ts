@@ -80,6 +80,63 @@ export function mediaSignRetryPlan(
   };
 }
 
+/** أكبر مهلة يقبلها `setTimeout` (لا مهلة أطول منها). */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+/**
+ * مهلة تجديد الرابط الموقّع: قبل انتهائه بهامش `leadMs`.
+ * `null` تعني «لا تجديد» (رابط بلا صلاحية مثل رابط ImageKit العام أو رابط خارجي)،
+ * والقيمة 0 تعني «انتهى أو قارب» فيُجدَّد الآن. دالة نقية تُختبر بلا وقت حقيقي.
+ */
+export function nextSignedUrlRefreshDelayMs(
+  expiresAt: number | null | undefined,
+  now = Date.now(),
+  leadMs = SIGNED_URL_REFRESH_MARGIN_MS,
+): number | null {
+  if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return null;
+  const delay = expiresAt - leadMs - now;
+  if (!Number.isFinite(delay)) return null;
+  return Math.min(Math.max(0, Math.trunc(delay)), MAX_TIMER_DELAY_MS);
+}
+
+/**
+ * هل الرفض رفض صلاحية (401/403)؟ 404 أو 400 أو 5xx ليست رفض صلاحية،
+ * فلا تُجرَّب معها إعادة الجلسة: خطأ حقيقي يُحترم ولا يُتجاوز.
+ */
+export function isMediaAuthorizationRefusal(status: number | null | undefined): boolean {
+  return status === 401 || status === 403;
+}
+
+/**
+ * هل تُجرَّب إعادة الجلسة لهذا الرفض؟ مرة واحدة فقط، وفي المحاولة الأولى
+ * وحدها — فلا حلقة تجديد ولا تجديد متكرر لنفس الرابط.
+ */
+export function shouldRefreshSessionForRefusal(
+  status: number | null | undefined,
+  attempt: number,
+  alreadyRefreshed: boolean,
+): boolean {
+  if (alreadyRefreshed) return false;
+  if (!isMediaAuthorizationRefusal(status)) return false;
+  return Number.isFinite(attempt) && Math.trunc(attempt) === 0;
+}
+
+/**
+ * إعادة جلسة واحدة عبر آلية المشروع (`supabase.auth.refreshSession`).
+ * تُعيد الرمز الجديد إن تغيّر فعلاً، وإلا '' — فتبقى الصلاحية الحقيقية مرفوضة
+ * كما هي بلا محاولة ثانية ولا تجاوز.
+ */
+async function refreshSessionToken(previousToken: string): Promise<string> {
+  try {
+    const { data, error } = await supabase.auth.refreshSession();
+    if (error) return '';
+    const token = data.session?.access_token ?? '';
+    return token && token !== previousToken ? token : '';
+  } catch {
+    return '';
+  }
+}
+
 /** انتظار المهلة القصيرة قبل إعادة المحاولة (لا يمنع الواجهة). */
 function waitBeforeRetry(ms: number): Promise<void> {
   return new Promise<void>(resolve => {
@@ -133,6 +190,140 @@ const pendingRequests = new Map<string, Promise<string | null>>();
 const pendingImageKitRequests = new Map<string, Promise<string | null>>();
 /** مسارات فشل توقيعها مؤخراً → الوقت الذي ينتهي فيه التهدئة (ms). */
 const signFailures = new Map<string, number>();
+/** مؤقت تجديد كل رابط موقّع، مفتاحه مسار التخزين أو مسار ImageKit. */
+const refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+/**
+ * رقم جيل الوسائط: يتغيّر عند انتهاء رابط موقّع، أو تجديد الجلسة، أو العودة إلى
+ * التطبيق. كل عرض مشترك يُعيد التقييم عند تغيّره، والنتائج القديمة لا تستبدل
+ * أحدث منها لأن الطلب في الذاكرة واحد لكل مفتاح.
+ */
+let mediaGeneration = 0;
+const generationListeners = new Set<() => void>();
+
+function bumpMediaGeneration(): void {
+  mediaGeneration += 1;
+  for (const listener of [...generationListeners]) listener();
+}
+
+function clearRefreshTimer(key: string): void {
+  const timer = refreshTimers.get(key);
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  refreshTimers.delete(key);
+}
+
+/**
+ * يجدول تجديد رابط موقّع قبل انتهائه بهامش، مرة واحدة لكل مفتاح: المؤقت القديم
+ * يُلغى أولاً فلا تجديدان لنفس الرابط. عند الحلول يُمسح المدخل ويُرفع الجيل
+ * فيُعيد كل عرض مركّب طلب رابط جديداً (والرابط القديم لا يُستخدم بعد انتهائه).
+ */
+function scheduleSignedUrlRefresh(key: string, expiresAt: number | null): void {
+  clearRefreshTimer(key);
+  const delay = nextSignedUrlRefreshDelayMs(expiresAt);
+  if (delay === null || typeof setTimeout !== 'function') return;
+  const timer = setTimeout(() => {
+    refreshTimers.delete(key);
+    const entry = urlCache.get(key);
+    // مدخل أحدث (رابط جديد) لا يُمسّ: التجديد لصاحب هذا الوقت وحده.
+    if (!entry || entry.expiresAt !== expiresAt) return;
+    urlCache.delete(key);
+    bumpMediaGeneration();
+  }, delay);
+  // لا يُبقي المؤقت عملية Node حيّة (اختبارات أو أوامر).
+  const unref = (timer as unknown as { unref?: () => void }).unref;
+  if (typeof unref === 'function') unref.call(timer);
+  refreshTimers.set(key, timer);
+}
+
+/**
+ * يمسح الروابط الموقّعة التي انتهت أو قاربت الانتهاء وحدها، ويترك كل رابط
+ * سليم ورابط غير موقّع كما هو — فلا تُعاد تحميل صور سليمة بلا حاجة.
+ * يُعيد عدد ما مُسح (0 يعني لا شيء يستحق التجديد).
+ */
+function invalidateExpiringSignedUrls(now = Date.now()): number {
+  let removed = 0;
+  for (const [key, entry] of [...urlCache]) {
+    if (entry.expiresAt === null) continue;
+    if (entry.expiresAt - SIGNED_URL_REFRESH_MARGIN_MS > now) continue;
+    urlCache.delete(key);
+    clearRefreshTimer(key);
+    removed += 1;
+  }
+  return removed;
+}
+
+/** مشتركو الجيل: كل عرض مشترك مسجّل مرة واحدة، والمستمعات تُنظَّف عند الإزالة. */
+let watcherRefs = 0;
+let detachWatcher: (() => void) | null = null;
+
+/**
+ * يراقب تجديد الجلسة والعودة إلى التطبيق مرة واحدة لكل التطبيق (عدّاد مراجع).
+ *
+ * - `TOKEN_REFRESHED` (يصل عند الاستئناف على iOS وعند تجديد الرمز): تُلغى أقفال
+ *   الفشل، وتُجدَّد الروابط المنتهية وحدها، ويُرفع الجيل فيُعيد كل عرض التقييم.
+ *   الروابط السليمة تبقى في الذاكرة فتُعاد كما هي بلا طلب شبكة ولا تحميل ثانٍ.
+ * - `visibilitychange` عند العودة: نفس المعالجة (WebView في الخلفية يجمّد المؤقتات).
+ */
+function attachMediaRefreshWatcher(): () => void {
+  watcherRefs += 1;
+  if (!detachWatcher) {
+    const cleanups: Array<() => void> = [];
+    try {
+      const { data } = supabase.auth.onAuthStateChange(event => {
+        if (event !== 'TOKEN_REFRESHED') return;
+        signFailures.clear();
+        invalidateExpiringSignedUrls();
+        bumpMediaGeneration();
+      });
+      cleanups.push(() => data.subscription.unsubscribe());
+    } catch {
+      // بلا مستمع مصادقة: يبقى التجديد بالمؤقت والعودة كما هو.
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      const onVisibilityChange = () => {
+        if (document.visibilityState && document.visibilityState !== 'visible') return;
+        invalidateExpiringSignedUrls();
+        bumpMediaGeneration();
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      cleanups.push(() => document.removeEventListener('visibilitychange', onVisibilityChange));
+    }
+    detachWatcher = () => {
+      for (const cleanup of cleanups) cleanup();
+      detachWatcher = null;
+    };
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    watcherRefs -= 1;
+    if (watcherRefs <= 0 && detachWatcher) detachWatcher();
+  };
+}
+
+/**
+ * رقم جيل الوسائط في React: يتغيّر عند تجديد رابط أو جلسة أو عودة للتطبيق،
+ * فتُعيد كل صور الوسائط التقييم (من الذاكرة عند سلامة الرابط).
+ */
+export function useMediaGeneration(): number {
+  const [generation, setGeneration] = useState(mediaGeneration);
+  useEffect(() => {
+    let active = true;
+    setGeneration(mediaGeneration);
+    const release = attachMediaRefreshWatcher();
+    const listener = () => {
+      if (active) setGeneration(mediaGeneration);
+    };
+    generationListeners.add(listener);
+    return () => {
+      active = false;
+      generationListeners.delete(listener);
+      release();
+    };
+  }, []);
+  return generation;
+}
 
 const STORAGE_PUBLIC_PATH = /\/storage\/v1\/object\/(?:public|sign)\/([^/]+)\/(.+)$/;
 const IMAGEKIT_HOST = /(^|\.)ik\.imagekit\.io$/i;
@@ -260,6 +451,9 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
     }
     if (!accessToken) return null;
 
+    /** محاولة إعادة جلسة واحدة فقط لهذا الطلب (تمنع أي حلقة تجديد). */
+    let refreshedForAuth = false;
+
     // العنوان من مصدر واحد (apiBase): نسبي على الويب (يوجّهه Netlify/وسيط
     // التطوير)، ومطلق على الأجهزة. بلا عنوان صالح على الجهاز: فشل مغلق
     // (null) بدل طلب إلى https://localhost/api.
@@ -292,6 +486,7 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
             const expiresAt = typeof payload.expire === 'number' ? payload.expire * 1000 : null;
             signFailures.delete(key);
             urlCache.set(key, { url: payload.url, expiresAt });
+            scheduleSignedUrlRefresh(key, expiresAt);
             return payload.url;
           }
           // استجابة بلا رابط: فشل مؤقت (بدء بارد قد يردّ بلا جسم).
@@ -306,6 +501,17 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
           path,
           error: error instanceof Error ? error.message : 'unknown',
         });
+      }
+
+      // رفض صلاحية (401/403): إعادة جلسة مرة واحدة ثم محاولة واحدة. إن لم يأتِ
+      // رمز جديد فالفشل صلاحية حقيقية ويُحترم بلا تجاوز ولا حلقة.
+      if (shouldRefreshSessionForRefusal(status, attempt, refreshedForAuth)) {
+        const refreshedToken = await refreshSessionToken(accessToken);
+        if (refreshedToken) {
+          refreshedForAuth = true;
+          accessToken = refreshedToken;
+          continue;
+        }
       }
 
       const plan = mediaSignRetryPlan(status, attempt);
@@ -350,24 +556,38 @@ export async function resolveMediaUrl(raw: string | null | undefined): Promise<s
   if (pending) return pending;
 
   const request = (async (): Promise<string | null> => {
+    /** محاولة إعادة جلسة واحدة فقط لهذا الطلب (تمنع أي حلقة تجديد). */
+    let refreshedForAuth = false;
     for (let attempt = 0; ; attempt += 1) {
       let failureMessage = '';
+      let failureStatus: number | null = null;
       try {
         const { data, error } = await supabase.storage
           .from(ref.bucket)
           .createSignedUrl(ref.path, SIGNED_URL_TTL_SECONDS);
 
         if (!error && data?.signedUrl) {
-          urlCache.set(key, {
-            url: data.signedUrl,
-            expiresAt: Date.now() + SIGNED_URL_TTL_SECONDS * 1000,
-          });
+          const expiresAt = Date.now() + SIGNED_URL_TTL_SECONDS * 1000;
+          urlCache.set(key, { url: data.signedUrl, expiresAt });
+          scheduleSignedUrlRefresh(key, expiresAt);
           return data.signedUrl;
         }
         failureMessage = error?.message ?? 'signed url missing';
+        // حالة HTTP من الخطأ نفسه: يُبنى عليها قرار إعادة الجلسة وحده.
+        failureStatus = (error as { status?: number } | null)?.status ?? null;
       } catch (error) {
         // فشل التوقيع: لا رجوع إلى رابط عام — الـbucket خاص والرابط العام ميت.
         failureMessage = error instanceof Error ? error.message : 'unknown';
+      }
+
+      // رفض صلاحية (401/403): إعادة جلسة مرة واحدة ثم محاولة واحدة. بلا رمز
+      // جديد يبقى الرفض حقيقياً ويُحترم — لا تجاوز لصلاحيات ولا حلقة.
+      if (shouldRefreshSessionForRefusal(failureStatus, attempt, refreshedForAuth)) {
+        const refreshedToken = await refreshSessionToken('');
+        if (refreshedToken) {
+          refreshedForAuth = true;
+          continue;
+        }
       }
 
       // خطأ شبكة عابر على Android يُعاد مرة واحدة بعد مهلة قصيرة؛ وخطأ
@@ -446,6 +666,9 @@ export function useMediaUrlState(
   raw: string | null | undefined,
   nonce = 0,
 ): { url: string | null; settled: boolean } {
+  // جيل الوسائط: يتغيّر عند تجديد رابط أو جلسة أو عودة للتطبيق، فيُعاد التقييم.
+  // الروابط السليمة تُقرأ من الذاكرة فتبقى كما هي (لا تحميل ثانٍ بلا حاجة).
+  const generation = useMediaGeneration();
   const [resolved, setResolved] = useState<string | null>(() => resolveMediaUrlSync(raw));
   const [settled, setSettled] = useState<boolean>(() => resolveMediaUrlSync(raw) !== null);
 
@@ -455,6 +678,7 @@ export function useMediaUrlState(
     setResolved(immediate);
     setSettled(immediate !== null);
     void resolveMediaUrl(raw).then(url => {
+      // نتيجة قديمة (تغيّر المصدر أو الجيل) لا تستبدل أحدث منها.
       if (!active) return;
       // null يعني فشل التوقيع: يُثبَّت null ولا يُستبدل بالرابط العام، وتُعلن
       // الحالة فشلاً صريحاً بدل بكسل شفاف يوهم بالنجاح.
@@ -464,7 +688,7 @@ export function useMediaUrlState(
     return () => {
       active = false;
     };
-  }, [raw, nonce]);
+  }, [raw, nonce, generation]);
 
   return { url: resolved, settled };
 }
@@ -485,6 +709,7 @@ export function forgetMediaFailure(raw: string | null | undefined): void {
     signFailures.delete(key);
     urlCache.delete(key);
     pendingImageKitRequests.delete(key);
+    clearRefreshTimer(key);
     return;
   }
 
@@ -493,5 +718,6 @@ export function forgetMediaFailure(raw: string | null | undefined): void {
   const key = cacheKeyOf(ref.bucket, ref.path);
   urlCache.delete(key);
   pendingRequests.delete(key);
+  clearRefreshTimer(key);
 }
 

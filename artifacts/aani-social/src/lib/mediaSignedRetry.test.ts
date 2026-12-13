@@ -22,8 +22,11 @@ import test from 'node:test';
 
 import {
   describeMediaSource,
+  isMediaAuthorizationRefusal,
   isTransientMediaFailure,
   mediaSignRetryPlan,
+  nextSignedUrlRefreshDelayMs,
+  shouldRefreshSessionForRefusal,
 } from '@/lib/mediaAccess';
 
 test('الفشل المؤقت يُعاد تلقائياً ثم يُحفظ 5 ثوانٍ', () => {
@@ -138,4 +141,71 @@ test('الصور والملف الشخصي: فشل التحميل يُعاد م�
   assert.equal(profile.includes('if (avatarRetryCount === 0)'), true, 'إعادة المحاولة غير محدودة');
   assert.equal(profile.includes('setAvatarFailed(true)'), true, 'لا إعلان لفشل صورة الحساب');
   assert.equal(profile.includes('setCoverFailed(true)'), true, 'لا إعلان لفشل الغلاف');
+});
+
+
+test('F1: مهلة تجديد الرابط الموقّع قبل انتهائه', () => {
+  const now = 1_000_000;
+  // رابط بلا صلاحية (ImageKit عام أو خارجي) لا يُجدَّد إطلاقاً.
+  assert.equal(nextSignedUrlRefreshDelayMs(null, now), null);
+  assert.equal(nextSignedUrlRefreshDelayMs(undefined, now), null);
+  assert.equal(nextSignedUrlRefreshDelayMs(Number.NaN, now), null);
+  // رابط ينتهي بعد ساعة: التجديد قبل 5 دقائق من الانتهاء.
+  assert.equal(nextSignedUrlRefreshDelayMs(now + 3_600_000, now), 3_300_000);
+  // رابط انتهى أو قارب الانتهاء: تجديد الآن (0)، ولا مهلة سالبة.
+  assert.equal(nextSignedUrlRefreshDelayMs(now + 60_000, now), 0);
+  assert.equal(nextSignedUrlRefreshDelayMs(now - 1, now), 0);
+  // لا مهلة تتجاوز حد setTimeout.
+  assert.equal(nextSignedUrlRefreshDelayMs(now + 5_000_000_000, now), 2_147_483_647);
+  // هامش مخصص يُحترم.
+  assert.equal(nextSignedUrlRefreshDelayMs(now + 1_000_000, now, 400_000), 600_000);
+});
+
+test('F4: إعادة الجلسة مرة واحدة على 401/403 فقط', () => {
+  assert.equal(isMediaAuthorizationRefusal(401), true);
+  assert.equal(isMediaAuthorizationRefusal(403), true);
+  for (const status of [400, 404, 409, 500, null, undefined]) {
+    assert.equal(isMediaAuthorizationRefusal(status), false, `الحالة ${String(status)}`);
+  }
+  // مرة واحدة، وفي المحاولة الأولى فقط.
+  assert.equal(shouldRefreshSessionForRefusal(401, 0, false), true);
+  assert.equal(shouldRefreshSessionForRefusal(403, 0, false), true);
+  assert.equal(shouldRefreshSessionForRefusal(401, 1, false), false);
+  assert.equal(shouldRefreshSessionForRefusal(401, 0, true), false);
+  // 5xx مؤقت لا يُشغّل تجديد الجلسة: مكانه خطة إعادة المحاولة.
+  assert.equal(shouldRefreshSessionForRefusal(500, 0, false), false);
+});
+
+test('F1+F3: mediaAccess يجدول التجديد ويستمع للجلسة والعودة ولا يمسح السليم', () => {
+  const source = readSource('lib/mediaAccess.ts');
+  // F1: تجديد لكل مسار توقيع (ImageKit والتخزين)، ومؤقت واحد لكل مفتاح.
+  assert.equal(source.split('scheduleSignedUrlRefresh(key, expiresAt)').length - 1, 2, 'الجدولة ليست لكل مسار توقيع');
+  assert.equal(source.includes('clearRefreshTimer(key)'), true, 'لا إلغاء للمؤقت');
+  assert.equal(source.includes('entry.expiresAt !== expiresAt'), true, 'تجديد قديم يمسّ رابطاً أحدث');
+  // لا تجديد لرابط غير موقّع.
+  assert.equal(source.includes('if (entry.expiresAt === null) continue;'), true, 'روابط غير موقّعة تدخل التجديد');
+  // F3: تجديد الجلسة والعودة، جيل واحد، وتنظيف المستمعات.
+  assert.equal(source.includes('data.subscription.unsubscribe()'), true, 'لا تنظيف لمستمع المصادقة');
+  assert.equal(source.includes("addEventListener('visibilitychange'"), true, 'لا معالجة للعودة للتطبيق');
+  assert.equal(source.includes('watcherRefs -= 1'), true, 'عدّاد المراجع لا ينقص');
+  assert.equal(source.includes('bumpMediaGeneration()'), true, 'لا رفع للجيل');
+  assert.equal(source.includes('[raw, nonce, generation]'), true, 'العرض لا يتبع الجيل');
+  // F4: محاولة إعادة جلسة واحدة في المسارين.
+  assert.equal(source.includes('if (shouldRefreshSessionForRefusal(status, attempt, refreshedForAuth))'), true, 'لا معالجة 401/403 لـImageKit');
+  assert.equal(source.includes('if (shouldRefreshSessionForRefusal(failureStatus, attempt, refreshedForAuth))'), true, 'لا معالجة 401/403 للتخزين');
+  assert.equal(source.includes('refreshSessionToken('), true, 'لا إعادة جلسة');
+});
+
+test('F2: حارس إعادة المحاولة يُصفَّر عند النجاح وعند تغيّر src', () => {
+  const signedMedia = readSource('components/SignedMedia.tsx');
+  assert.equal(signedMedia.includes('onLoad={event => {'), true, 'لا معالجة لنجاح التحميل');
+  assert.equal(
+    signedMedia.split('autoRetriedRef.current = false;').length - 1,
+    2,
+    'التصفير ليس عند النجاح وعند تغيّر المصدر',
+  );
+  assert.ok(
+    signedMedia.indexOf('}, [src]);') > signedMedia.indexOf('autoRetriedRef.current = false;'),
+    'تصفير تغيّر المصدر غائب',
+  );
 });
