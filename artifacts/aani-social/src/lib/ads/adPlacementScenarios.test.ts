@@ -751,6 +751,7 @@ test('تعليق attach قبل مهلة SDK: الحدّ يُنهي الطلب و
   const timers = manualTimer();
   const queue = createAdPreloadQueue(2);
   const native = deferred<NativeFeedLoadOutcome>();
+  const attach = deferred<boolean>();
   let disposes = 0;
   const run = createPlacementRun({
     queue,
@@ -759,7 +760,7 @@ test('تعليق attach قبل مهلة SDK: الحدّ يُنهي الطلب و
     consent: async () => true,
     acquire: async () => pendingLease({
       // `ensureReady`/الإرفاق معلّق قبل أن تبدأ مهلة تحميل SDK.
-      attach: () => new Promise<boolean>(() => undefined),
+      attach: () => attach.promise,
       loaded: () => native.promise,
       onDispose: () => {
         disposes += 1;
@@ -772,13 +773,19 @@ test('تعليق attach قبل مهلة SDK: الحدّ يُنهي الطلب و
 
   timers.fireAll();
   assert.equal(await outcome, 'none', 'الحدّ لم يُنهِ انتظار الإرفاق');
-  // العملية الأصلية ما زالت معلّقة: المقعد يبقى محجوزاً، ولا تفريغ قبلها.
+  // العملية الأصلية (الإرفاق والتحميل) ما زالت معلّقة: المقعد يبقى محجوزاً.
   assert.equal(queue.running(), 1, 'حُرّر مقعد عملية ما زالت معلّقة');
   assert.equal(disposes, 0, 'فُصل المدير قبل نهاية العملية');
 
   native.resolve('failed');
   await tick(20);
-  assert.equal(queue.running(), 0, 'المقعد لم يُحرَّر بعد نهاية العملية');
+  assert.equal(queue.running(), 1, 'حُرّر المقعد والإرفاق ما زال معلّقاً');
+  assert.equal(disposes, 0, 'فُصل المدير والإرفاق ما زال معلّقاً');
+
+  // انتهاء الإرفاق الأصلي وحده يحرّر المقعد ويفرّغ مرة واحدة.
+  attach.resolve(true);
+  await tick(20);
+  assert.equal(queue.running(), 0, 'المقعد لم يُحرَّر بعد نهاية الإرفاق');
   assert.equal(disposes, 1, 'التفريغ ليس مرة واحدة');
   // الطابور يعود للعمل بعد نهاية العملية.
   assert.equal(await queue.prepare('after-attach-hang', async () => 'ok'), 'ok');
@@ -944,6 +951,7 @@ test('إرفاق متأخر بعد الإغلاق: لا عرض ولا احتسا
 
   // إرفاق متأخر بعد الإغلاق: لا شريحة تبقى، ولا ظهور يُثبَّت.
   harness.fake.releaseAttach();
+  harness.resolveLoad('failed');
   harness.emitImpression();
   await tick(30);
   assert.equal(harness.queue.running(), 0, 'المقعد لم يُحرَّر بعد الإرفاق المتأخر');

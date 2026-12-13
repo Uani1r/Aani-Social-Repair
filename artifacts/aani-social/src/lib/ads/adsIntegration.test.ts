@@ -143,7 +143,7 @@ test('Stories: الإعلان بين المجموعات والانتقال مؤ�
   // مقعد العملية الجارية يُحجز بعد نهاية المهمة، وإسقاط مهمة بدأت لا يُلغي حماية
   // عمليتها، ومستمع إلغاء الطلب يُزال بعد السباق.
   assert.equal(preload.includes('if (!entry.started) entry.deadline?.clear();'), true, 'إسقاط مهمة بدأت يلغي حمايتها');
-  assert.equal(run.includes('control.hold(native)'), true, 'دورة الطلب لا تحجز مقعد العملية');
+  assert.equal(run.includes('control.hold(all)'), true, 'دورة الطلب لا تحجز مقعد العملية');
   assert.equal(
     providerNative.includes("signal.removeEventListener('abort', onAbort)"),
     true,
