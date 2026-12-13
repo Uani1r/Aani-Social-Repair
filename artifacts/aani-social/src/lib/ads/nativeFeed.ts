@@ -30,10 +30,11 @@
  *   نفسها — فلا يبقى مقعد الطابور محجوزاً بلا نهاية إن لم تُحسم عملية لا يعطي
  *   الجسر إلغاءً لها، ولا تتوقف بقية الإعلانات بعدها.
  * - **التدمير ينتظر التجهيز الجاري**: `destroy` يُعلن أولاً فلا تسجيل مستمع
- *   ولا إرفاق ولا تحميل بعده، ثم ينتظر نهايات التجهيز والإرفاق والتحميل بحدّ
- *   ولا يهدم المقبض تحتها. وتسجيل مستمع اكتمل بعد الطلب يُزيل نفسه ولا يدخل
- *   قائمة سبق إفراغها، فلا يتسرّب مستمع ولا يُستدعى `handle.destroy()` على
- *   مقبض ما زال مستخدماً، ويُهدم مرة واحدة عند نهاية العملية الجارية.
+ *   ولا إرفاق ولا تحميل بعده، ثم ينتظر نهايات التجهيز والإخفاء والإرفاق
+ *   والتحميل بحدّ. ولا يهدم المقبض ما دامت أيٌّ منها تستخدمه: كل عملية
+ *   تنتهي تعيد تقييم التدمير، فيُهدم مرة واحدة بعد نهايتها كلها. وتسجيل
+ *   مستمع اكتمل بعد الطلب يُزيل نفسه ولا يدخل قائمة سبق إفراغها، فلا يتسرّب
+ *   مستمع ولا يُستدعى `handle.destroy()` على مقبض ما زال مستخدماً.
  * - `invalidateLayout` يُمرَّر إلى الإضافة بعد تغيّر تخطيط يقوده التطبيق
  *   (تبديل الشريحة الظاهرة) فيُعاد القياس بلا إعادة إنشاء ولا طلب ثانٍ.
  * - مهلة تحميل آمنة (`NATIVE_FEED_LOAD_TIMEOUT_MS`): إن لم يصل نهاية تحميل
@@ -442,6 +443,8 @@ export function createNativeFeedManager(input: {
       void work.then(finish, () => finish(fallback));
     });
   };
+  /** يُعاد تقييم التدمير عند نهاية أي عملية أصلية؛ يُوصل بعد تعريفه. */
+  let nativeIdle = (): void => undefined;
   const settleLoad = (slotKey: string, outcome: NativeFeedLoadOutcome): void => {
     const pending = pendingLoads.get(slotKey);
     if (!pending) return;
@@ -451,6 +454,7 @@ export function createNativeFeedManager(input: {
       pending.onLoadSettled(outcome);
     } finally {
       pending.settle(outcome);
+      nativeIdle();
     }
   };
   /**
@@ -529,14 +533,26 @@ export function createNativeFeedManager(input: {
    * يتسرّب مستمع ولا يُستدعى `handle.destroy()` على مقبض ما زال مستخدماً.
    */
   const preparing = new Set<Promise<unknown>>();
-  /** تدمير طُلب والمقبض لم يُهدم بعد: يُهدم عند نهاية التجهيز الجاري. */
+  /** تدمير طُلب والمقبض لم يُهدم بعد: يُهدم عند نهاية العملية الجارية. */
   let destroyPending = false;
-  /** يهدم المقبض بعد نهاية التجهيز، مرة واحدة، ولا أثناء عملية جارية. */
+  /**
+   * هل عملية أصلية ما زالت تستخدم المقبض؟ التجهيز (`ensureReady`/`pause`)
+   * والإرفاق والتحميل كلها عمليات لا يعطي الجسر إلغاءً لها، فلا يُهدم المقبض
+   * تحتها ولو انتهت واحدة منها.
+   */
+  const nativeBusy = (): boolean => (
+    preparing.size > 0
+    || pendingAttaches.size > 0
+    || pendingLoads.size > 0
+  );
+  /** يهدم المقبض بعد نهاية كل العمليات، مرة واحدة، ولا أثناء إحداها. */
   const maybeDestroyHandle = (): void => {
-    if (!destroyed || !destroyPending || preparing.size > 0) return;
+    if (!destroyed || !destroyPending || nativeBusy()) return;
     destroyPending = false;
     void quietly(() => handle.destroy());
   };
+  // كل نهاية عملية أصلية (تجهيز، إخفاء، إرفاق، تحميل) تعيد التقييم.
+  nativeIdle = maybeDestroyHandle;
   /** يتتبّع عملية تجهيز: تُنتظر عند التدمير ولا تُترك بلا أثر. */
   const trackPrepare = <T>(work: Promise<T>): Promise<T> => {
     const tracked: Promise<T> = work.then(
@@ -789,6 +805,8 @@ export function createNativeFeedManager(input: {
         } finally {
           pendingAttaches.delete(attaching);
           attachingKeys.delete(key);
+          // نهاية الإرفاق الأصلي تعيد تقييم التدمير المؤجَّل.
+          nativeIdle();
         }
         // أُغلق المدير أو أُلغيت الشريحة أو أُزيلت أثناء الإرفاق: لا تبقى
         // شريحة معلّقة على الإضافة، ولا يُعاد إنشاؤها بوصول الإرفاق المتأخر.
@@ -912,11 +930,9 @@ export function createNativeFeedManager(input: {
       ];
       const all = Promise.all(inFlight);
       // الجسر لا يعطي إلغاءً لهذه العمليات: يُنهى الانتظار بحدّ التجهيز نفسه،
-      // فلا يتعلّق التدمير أبداً. وإن لم تنتهِ، لا يُهدم المقبض تحتها ويُهدم
-      // مرة واحدة عند نهايتها (`maybeDestroyHandle`).
-      const finished = inFlight.length === 0
-        ? true
-        : await bounded(all.then(() => true), false);
+      // فلا يتعلّق التدمير أبداً. والقرار بعد ذلك على كل العمليات الجارية لا
+      // على واحدة منها: لا يُهدم المقبض ما دام أي منها يستخدمه.
+      if (inFlight.length > 0) await bounded(all.then(() => true), false);
       slots.clear();
       // لا جيل إلغاء ولا إرفاق بعد التدمير.
       cancelGeneration.clear();
@@ -931,7 +947,9 @@ export function createNativeFeedManager(input: {
       resumeDeferred = false;
       for (const listener of listeners) await quietly(() => listener.remove());
       listeners.length = 0;
-      if (!finished) {
+      if (nativeBusy()) {
+        // عملية أصلية ما زالت تستخدم المقبض: لا يُهدم تحتها، ويُهدم مرة واحدة
+        // عند نهايتها (`maybeDestroyHandle` يُستدعى عند نهاية كل عملية).
         destroyPending = true;
         void all.then(() => maybeDestroyHandle(), () => maybeDestroyHandle());
         return;
