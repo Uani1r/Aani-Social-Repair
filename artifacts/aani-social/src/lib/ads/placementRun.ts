@@ -136,14 +136,27 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
     }
   };
 
-  /** النهاية الواحدة: تُقفل ما بعدها، وتُسقط أي مهمة منتظرة، وتُفرّغ الحدّ. */
+  /**
+   * إسقاط المهمة المنتظرة وحدها.
+   *
+   * مهمة بدأت فعلاً لا يُسوّى وعدها مبكراً: تسويتها قبل `finally` تجعل
+   * `start` ينتهي والمقعد ما زال محجوزاً (السقف يُقرأ خطأً). فتلك تنتهي عبر
+   * مسارها ثم `finish` في الطابور يحرر المقعد. والمنتظرة التي لم تبدأ تُسقط
+   * فوراً فلا تبدأ أبداً.
+   */
+  const dropWaitingTask = (): void => {
+    if (taskRunning) return;
+    input.queue.drop(input.key);
+  };
+
+  /** النهاية الواحدة: تُقفل ما بعدها، وتُسقط المهمة المنتظرة، وتُفرّغ الحدّ. */
   const settle = (next: PlacementRunOutcome, reason: PlacementRunReason): void => {
     if (state === 'shown' || state === 'none') return;
     state = next;
     endReason = reason;
     deadline.clear();
-    // لا مهمة منتظرة بعد النهاية: تُسقط من الطابور ولا تبدأ أبداً.
-    input.queue.drop(input.key);
+    // المنتظرة تُسقط فلا تبدأ؛ والجارية تكمل حتى `finish` ثم يتحرر مقعدها.
+    dropWaitingTask();
     try {
       input.settle?.(next, reason);
     } catch {
@@ -159,8 +172,8 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       resolveClosed();
     }
     deadline.clear();
-    // المهمة المنتظرة تُسقط الآن؛ والمهمة الجارية ترى الإغلاق عند أول فحص.
-    input.queue.drop(input.key);
+    // المنتظرة تُسقط الآن؛ والجارية ترى الإغلاق في أول فحص ثم تنتهي وتحرر.
+    dropWaitingTask();
     settle('none', reason);
     // لا تحميل جارٍ: يُفرَّغ المدير الآن. وتحميل جارٍ: تُفرّغه مهمته بعد نهايته.
     if (!taskRunning) void disposeLease();
