@@ -156,7 +156,14 @@ test('وسم الشعبية: إعلان Native داخل النافذة أسفل 
   assert.equal(popularitySheet.includes('data-ad-owner="popularity-sheet"'), true);
   // التحميل عبر الطابور المشترك ومدير واحد، وقالب Small داخل النافذة.
   assert.equal(popularityBanner.includes("createPlacementRun({"), true, 'بلا دورة الطلب المشتركة');
-  assert.equal(popularityBanner.includes('adPreloadQueue.drop(preloadKey)'), true);
+  // إسقاط مهمة الطابور لا يقع في تفريغ الموارد، بل في دورة الطلب وحدها بعد
+  // نهاية المهمة الجارية (وإلا بقي المقعد محجوزاً).
+  assert.equal(
+    popularityBanner.includes('adPreloadQueue.drop('),
+    false,
+    'إسقاط الطابور عاد إلى تفريغ موارد المدير',
+  );
+  assert.equal(run.includes('input.queue.drop('), true, 'دورة الطلب لا تُسقط المهمة');
   assert.equal(popularityBanner.includes('acquireNativeFeedManager('), true);
   assert.equal(popularityBanner.includes('createDocumentOverlayState('), true);
   assert.equal(popularityBanner.includes('smallTemplate'), true);
