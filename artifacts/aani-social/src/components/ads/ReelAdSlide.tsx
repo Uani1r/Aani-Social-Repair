@@ -62,6 +62,9 @@ let reelPreloadSequence = 0;
  *   موضع قديم.
  * - الحجز والتثبيت والتحرير والسقف اليومي كما هي في `NativeAdFrame`: لا
  *   يُثبَّت ظهور قبل `nativeAdImpression`، ولا يُعرض نجاح محلي.
+ * - لا شريحة إعلان قبل `nativeAdLoaded`: أثناء التحميل تبقى الحاوية مركّبة بلا
+ *   ارتفاع وبلا علامة، فلا شريحة سوداء فارغة بين الريلز، ثم تظهر الشريحة
+ *   بارتفاعها الكامل وتُعاد القياس.
  */
 export default function ReelAdSlide({
   settings,
@@ -357,22 +360,38 @@ export default function ReelAdSlide({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canShow, near, adSlotKey, unitId]);
 
+  // ظهور الشريحة يغيّر التخطيط: قياس مرة واحدة بعد الظهور، فالإعلان رُسم وهو
+  // بلا ارتفاع أثناء التحميل ولا يبقى على موضع صفري.
+  useEffect(() => {
+    if (state !== 'ad') return;
+    void managerRef.current?.invalidateLayout();
+  }, [state]);
+
   if (!canShow || state === 'none') return null;
+
+  // الشريحة تظهر بعد `nativeAdLoaded` وحده: أثناء التحميل تبقى الحاوية مركّبة
+  // (ليرسم فوقها SDK جوجل) لكن بلا ارتفاع وبلا علامة «إعلان»، فلا شريحة سوداء
+  // فارغة بين الريلز قبل أن يوجد إعلان فعلاً.
+  const showing = state === 'ad';
 
   return (
     <div
-      className="reel-slide bg-black"
+      className={showing ? 'reel-slide bg-black' : 'reel-slide overflow-hidden'}
+      style={showing ? undefined : { height: 0 }}
       data-ad-placement="reels"
+      data-ad-state={showing ? 'shown' : 'loading'}
       role="group"
       aria-label="إعلان"
     >
       <div className="flex h-full w-full flex-col">
-        <div className="flex shrink-0 items-center justify-between px-4 pb-2 pt-[calc(env(safe-area-inset-top)+14px)]">
-          <span className="rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold text-white">
-            إعلان
-          </span>
-          <span className="text-[11px] font-semibold text-white/60">ممول</span>
-        </div>
+        {showing ? (
+          <div className="flex shrink-0 items-center justify-between px-4 pb-2 pt-[calc(env(safe-area-inset-top)+14px)]">
+            <span className="rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold text-white">
+              إعلان
+            </span>
+            <span className="text-[11px] font-semibold text-white/60">ممول</span>
+          </div>
+        ) : null}
         <div
           ref={elementRef}
           className="min-h-[320px] w-full flex-1 overflow-hidden"

@@ -53,9 +53,13 @@ let slotSequence = 0;
  *   ومساحة الأصول حيث وسائط المنشور. فلا إطار إعلاني منفصل ولا مساحة سوداء
  *   غير متناسقة، ولا اسم حساب ولا إعجابات ولا تعليقات مُختلقة.
  * - علامة «إعلان» و«ممول» ظاهرة دائماً ولا تُخفى الطبيعة الإعلانية.
+ * - البطاقة لا تُرسم قبل `nativeAdLoaded`: أثناء التحميل تبقى الحاوية مركّبة
+ *   بلا مساحة (مقصوصة) ليرسم فوقها SDK جوجل، ثم تُفتح المساحة بعد الحدث
+ *   وتُعاد القياس. فلا شريحة فارغة ولا مساحة سوداء قبل وجود إعلان.
  */
 export default function NativeAdFrame({ placement, settings, onResult }: NativeAdFrameProps) {
   const elementRef = useRef<HTMLDivElement | null>(null);
+  const managerRef = useRef<NativeFeedManager | null>(null);
   const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
   const [near, setNear] = useState(false);
   // نتيجة واحدة لكل بطاقة، وإسقاط واحد بعد عرض بلا ظهور: لا إبلاغ مكرر.
@@ -164,6 +168,7 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
     const releaseLease = () => {
       const release = releaseManager;
       releaseManager = null;
+      managerRef.current = null;
       release?.();
     };
     const detachSlot = () => {
@@ -255,6 +260,7 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
         return;
       }
       manager = acquired.manager;
+      managerRef.current = acquired.manager;
       releaseManager = acquired.release;
 
       const preloadKey = `native:${placement}:${slotKey}`;
@@ -340,7 +346,19 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
     };
   }, [canShow, near, placement, unitId]);
 
+  // إظهار البطاقة يغيّر التخطيط: قياس مرة واحدة بعد الظهور، فالإعلان رُسم وهو
+  // مقصوص (بلا مساحة) أثناء التحميل ولا يبقى على موضع صفري.
+  useEffect(() => {
+    if (state !== 'ad') return;
+    void managerRef.current?.invalidateLayout();
+  }, [state]);
+
   if (!canShow || state === 'none') return null;
+
+  // البطاقة تظهر بعد `nativeAdLoaded` وحده: أثناء التحميل تبقى الحاوية مركّبة
+  // (ليرسم فوقها SDK جوجل) لكن بلا مساحة وبلا رأس «إعلان/ممول»، فلا شريحة
+  // فارغة ولا مساحة سوداء في التدفق قبل أن يوجد إعلان فعلاً.
+  const showing = state === 'ad';
 
   // بطاقة بنفس بنية بطاقة المنشور: `post-card` (الحشو 16px، الزوايا 16px،
   // الحدود والخلفية نفسها، وهوامش `posts-list`) مع رأس الإعلان في موضع رأس
@@ -348,18 +366,25 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
   // ولا إعجابات ولا تعليقات مُختلقة، ولا زر تفاعل وهمي: ما يعرضه الإعلان وحده.
   return (
     <article
-      className="post-card fade-up relative ad-post-card"
+      className={
+        showing
+          ? 'post-card fade-up relative ad-post-card'
+          : 'h-0 w-full overflow-hidden'
+      }
       data-ad-placement={placement}
+      data-ad-state={showing ? 'shown' : 'loading'}
       aria-label="إعلان"
     >
-      <header className="flex w-full items-start gap-4">
-        <div className="flex min-w-0 flex-1 items-start gap-2">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-bold text-white">إعلان</p>
-            <p className="mt-0.5 text-xs text-zinc-500">ممول</p>
+      {showing ? (
+        <header className="flex w-full items-start gap-4">
+          <div className="flex min-w-0 flex-1 items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-white">إعلان</p>
+              <p className="mt-0.5 text-xs text-zinc-500">ممول</p>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      ) : null}
       <div
         ref={elementRef}
         className="mt-3 min-h-[320px] w-full overflow-hidden rounded-xl"

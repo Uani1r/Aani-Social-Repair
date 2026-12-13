@@ -258,7 +258,24 @@ test('لا إعلان وهمي: لا عرض قبل nativeAdLoaded، ولا مس�
     assert.equal(source.includes('createAdDeadline({'), true, `${name}: بلا حدّ شامل للطلب`);
     assert.equal(source.includes('deadline.clear()'), true, `${name}: الحدّ الشامل لا يُلغى`);
     assert.equal(source.includes('deadline.start()'), true, `${name}: الحدّ الشامل لا يبدأ`);
+    // البطاقة/الشريحة تظهر بعد الحدث وحده: أثناء التحميل لا مساحة ولا علامة.
+    assert.equal(source.includes('data-ad-state'), true, `${name}: بلا حالة ظهور معلنة`);
+    assert.equal(
+      source.includes('managerRef.current?.invalidateLayout()'),
+      true,
+      `${name}: قياس بعد الظهور مفقود`,
+    );
   }
+  assert.equal(
+    nativeAdFrame.includes('h-0 w-full overflow-hidden'),
+    true,
+    'بطاقة التدفق بلا مساحة أثناء التحميل',
+  );
+  assert.equal(
+    reelAdSlide.includes('reel-slide overflow-hidden'),
+    true,
+    'شريحة الريلز بلا ارتفاع أثناء التحميل',
+  );
 
   // وسم الشعبية: المساحة (120px) والعلامتان بعد التحميل وحده، والحاوية
   // مقصوصة أثناء التحميل فلا صندوق أسود، ثم قياس واحد بعد الظهور.
