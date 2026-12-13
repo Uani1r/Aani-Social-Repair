@@ -1,4 +1,4 @@
-import { useState, type ImgHTMLAttributes, type VideoHTMLAttributes } from 'react';
+import { useRef, useState, type ImgHTMLAttributes, type VideoHTMLAttributes } from 'react';
 
 import { forgetMediaFailure, mediaDisplayState, useMediaUrlState } from '@/lib/mediaAccess';
 import {
@@ -49,12 +49,29 @@ type SignedVideoProps = Omit<VideoHTMLAttributes<HTMLVideoElement>, 'src' | 'pos
  */
 export function SignedImage({ src, ...rest }: SignedImageProps) {
   const [nonce, setNonce] = useState(0);
+  // إعادة تحميل تلقائية واحدة لصورة فشل تحميل رابطها الموقّع (رابط انتهى أو
+  // شبكة عابرة على Android) قبل إعلان الفشل، فلا يُعرض رمز صورة مكسورة أولاً.
+  const autoRetriedRef = useRef(false);
   const { url, settled } = useMediaUrlState(src, nonce);
   const state = mediaDisplayState(url, settled);
   const label = rest.alt && rest.alt.trim() ? rest.alt : MEDIA_FAILED_LABEL;
 
   if (state === 'ready' && url) {
-    return <img {...rest} src={url} alt={rest.alt ?? ''} data-aani-media-state="ready" />;
+    return (
+      <img
+        {...rest}
+        src={url}
+        alt={rest.alt ?? ''}
+        data-aani-media-state="ready"
+        onError={event => {
+          rest.onError?.(event);
+          if (event.defaultPrevented || autoRetriedRef.current) return;
+          autoRetriedRef.current = true;
+          forgetMediaFailure(src);
+          setNonce(value => value + 1);
+        }}
+      />
+    );
   }
 
   if (state === 'pending') {

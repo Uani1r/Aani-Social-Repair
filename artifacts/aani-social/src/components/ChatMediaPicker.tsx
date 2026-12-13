@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Album, Check, Eye, Images, LoaderCircle, Pencil, Send, X, Video, Film } from 'lucide-react';
+import { Film, Eye, Images, LoaderCircle, Pencil, Send, Video, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import ChatPhotoEditor from '@/components/ChatPhotoEditor';
@@ -14,7 +14,7 @@ import { uploadMedia } from '@/lib/storyUpload';
 import { readLocalUserPreferences } from '@/lib/userPreferences';
 
 type GalleryMedia = { id: string; file: File; url: string; type: 'image' | 'video' };
-type PickerTab = 'photos' | 'videos' | 'albums' | 'camera';
+type PickerTab = 'photos' | 'videos' | 'camera';
 
 export type PendingChatMediaMessage = {
   id: string;
@@ -89,6 +89,9 @@ export default function ChatMediaPicker({
       setActiveRecipientId(detail?.recipientId || recipientIdRef.current || null);
       setHd(readLocalUserPreferences(currentUserId).mediaQuality === 'hd');
       setActiveTab('photos');
+      // منتقي النظام مباشرة: لا شاشة وسيطة بزر «فتح المعرض»، والنداء من داخل
+      // حدث النقر نفسه حتى يُعدّ إيماءة مستخدم يسمح بها WebView.
+      imageInputRef.current?.click();
       setOpen(true);
     };
     window.addEventListener('aani-open-chat-media-picker', handleOpen);
@@ -97,6 +100,18 @@ export default function ChatMediaPicker({
 
   const openImagePicker = () => imageInputRef.current?.click();
   const openVideoPicker = () => videoInputRef.current?.click();
+
+  // إلغاء منتقي النظام يعيد المستخدم إلى المحادثة: لا تُضاف وسائط ولا تتغيّر الحالة.
+  // الحدث `cancel` يدعمه WebView الحديث (Chromium 113+)؛ حيث يغيب يبقى المنتقي
+  // مفتوحاً بلا تغيير بدل أي سلوك مفترض.
+  useEffect(() => {
+    const inputs = [imageInputRef.current, videoInputRef.current]
+      .filter((input): input is HTMLInputElement => Boolean(input));
+    if (!inputs.length) return;
+    const handleCancel = () => setOpen(false);
+    inputs.forEach(input => input.addEventListener('cancel', handleCancel));
+    return () => inputs.forEach(input => input.removeEventListener('cancel', handleCancel));
+  }, []);
 
   const addFiles = (event: ChangeEvent<HTMLInputElement>, acceptType: 'image' | 'video') => {
     const files = Array.from(event.currentTarget.files || []).filter(file =>
@@ -377,29 +392,28 @@ export default function ChatMediaPicker({
     setRecordingVideo(false);
   };
 
-  if (!open) return null;
-
   return createPortal(
     <>
-      {!editingPhoto && !recordingVideo ? (
+      {/* المدخلان مركّبان دائماً (مخفيان): الضغط عليهما من حدث فتح المنتقي
+          نفسه يفتح منتقي النظام مباشرة، فلا تُبقى شاشة وسيطة بزر «فتح المعرض». */}
+      <input ref={imageInputRef} type="file" accept="image/*" multiple className="chat-media-picker-input" onChange={addImages} />
+      <input ref={videoInputRef} type="file" accept="video/*" multiple className="chat-media-picker-input" onChange={addVideos} />
+
+      {open && !editingPhoto && !recordingVideo ? (
         <section className="chat-media-picker" role="dialog" aria-modal="true" aria-label="اختيار الوسائط" dir="rtl">
-          <header className="chat-media-picker-header" dir="ltr">
-            <button type="button" className={`chat-media-picker-hd${hd ? ' is-active' : ''}`} aria-pressed={hd} onClick={() => setHd(value => !value)}>
-              HD
-            </button>
-            <button type="button" className="chat-media-picker-hd" onClick={() => videoInputRef.current?.click()} disabled={sending}>
-              فيديو
-            </button>
-            <div className="chat-media-picker-tabs" role="tablist" aria-label="نوع الوسائط">
-              <button type="button" role="tab" aria-selected={activeTab === 'photos'} className={activeTab === 'photos' ? 'is-active' : ''} onClick={() => setActiveTab('photos')}>الصور</button>
-              <button type="button" role="tab" aria-selected={activeTab === 'videos'} className={activeTab === 'videos' ? 'is-active' : ''} onClick={() => setActiveTab('videos')}>الفيديوهات</button>
-              <button type="button" role="tab" aria-selected={activeTab === 'camera'} className={activeTab === 'camera' ? 'is-active' : ''} onClick={() => setRecordingVideo(true)}>
-                <Video size={18} />
-                <span>الكاميرا</span>
+          <header className="chat-media-picker-header" dir="rtl">
+            <div className="chat-media-picker-tools" role="tablist" aria-label="أدوات اختيار الوسائط">
+              <button type="button" role="tab" aria-selected={activeTab === 'photos'} aria-label="الصور" title="الصور" className={`chat-media-picker-tool${activeTab === 'photos' ? ' is-active' : ''}`} onClick={() => { setActiveTab('photos'); openImagePicker(); }}>
+                <Images size={20} />
               </button>
-              <button type="button" role="tab" aria-selected={activeTab === 'albums'} className={activeTab === 'albums' ? 'is-active' : ''} onClick={() => setActiveTab('albums')}>الألبومات</button>
+              <button type="button" role="tab" aria-selected={activeTab === 'videos'} aria-label="الفيديو" title="الفيديو" className={`chat-media-picker-tool${activeTab === 'videos' ? ' is-active' : ''}`} onClick={() => { setActiveTab('videos'); openVideoPicker(); }}>
+                <Film size={20} />
+              </button>
+              <button type="button" role="tab" aria-selected={activeTab === 'camera'} aria-label="الكاميرا" title="الكاميرا" className="chat-media-picker-tool chat-media-picker-camera" onClick={() => setRecordingVideo(true)}>
+                <Video size={20} />
+              </button>
             </div>
-            <button type="button" className="chat-media-picker-close" aria-label="إغلاق منتقي الوسائط" onClick={closePicker}><X size={28} /></button>
+            <button type="button" className="chat-media-picker-close" aria-label="إغلاق منتقي الوسائط" onClick={closePicker}><X size={22} /></button>
           </header>
 
           {activeTab === 'photos' ? (
@@ -417,13 +431,6 @@ export default function ChatMediaPicker({
                 <Images size={30} />
                 <span>{mediaItems.filter(m => m.type === 'image').length ? 'إضافة صور من الجهاز' : 'اختيار صور من الجهاز'}</span>
               </button>
-              {mediaItems.filter(m => m.type === 'image').length === 0 && (
-                <div className="chat-media-picker-empty">
-                  <Images size={36} />
-                  <span>اختر صوراً من مكتبة جهازك لعرضها هنا</span>
-                  <button type="button" onClick={openImagePicker}>فتح معرض الصور</button>
-                </div>
-              )}
             </div>
           ) : activeTab === 'videos' ? (
             <div className="chat-media-picker-grid" aria-label="الفيديوهات المحددة من الجهاز">
@@ -444,30 +451,8 @@ export default function ChatMediaPicker({
                 <Video size={30} />
                 <span>{mediaItems.filter(m => m.type === 'video').length ? 'إضافة فيديوهات من الجهاز' : 'اختيار فيديوهات من الجهاز'}</span>
               </button>
-              {mediaItems.filter(m => m.type === 'video').length === 0 && (
-                <div className="chat-media-picker-empty">
-                  <Video size={36} />
-                  <span>اختر فيديوهات من مكتبة جهازك لعرضها هنا</span>
-                  <button type="button" onClick={openVideoPicker}>فتح معرض الفيديو</button>
-                </div>
-              )}
-            </div>
-          ) : activeTab === 'albums' ? (
-            <div className="chat-media-picker-albums">
-              <button type="button" className="chat-media-picker-album" onClick={() => setActiveTab('photos')}>
-                <span className="chat-media-picker-album-cover">
-                  {mediaItems.filter(m => m.type === 'image').slice(0, 4).map(item => <img key={item.id} src={item.url} alt="" />)}
-                  {mediaItems.filter(m => m.type === 'image').length === 0 && <Images size={30} />}
-                </span>
-                <span><strong>الأخيرة</strong><small>{mediaItems.filter(m => m.type === 'image').length} صور</small></span>
-                <Album size={20} />
-              </button>
-              <button type="button" className="chat-media-picker-add-album" onClick={openImagePicker}><Images size={20} /> إضافة صور من الجهاز</button>
             </div>
           ) : null}
-
-          <input ref={imageInputRef} type="file" accept="image/*" multiple className="chat-media-picker-input" onChange={addImages} />
-          <input ref={videoInputRef} type="file" accept="video/*" multiple className="chat-media-picker-input" onChange={addVideos} />
 
           {selectedMedia.length > 0 && (
             <div className="chat-media-picker-selection" dir="rtl">
@@ -486,6 +471,9 @@ export default function ChatMediaPicker({
                 dir="rtl"
                 disabled={sending}
               />
+              <button type="button" className={`chat-media-picker-hd${hd ? ' is-active' : ''}`} aria-label="جودة الصور HD" aria-pressed={hd} onClick={() => setHd(value => !value)} disabled={sending}>
+                HD
+              </button>
               <button type="button" className={`chat-media-picker-once${viewOnce ? ' is-active' : ''}`} aria-label="عرض الوسائط مرة واحدة" aria-pressed={viewOnce} onClick={() => setViewOnce(value => !value)} disabled={sending}>
                 <Eye size={20} />
                 <span>1</span>

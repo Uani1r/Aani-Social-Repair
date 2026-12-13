@@ -34,6 +34,10 @@ on:
       - 'artifacts/aani-social/src/components/ads/**'
       - 'artifacts/aani-social/src/components/EarnFreeAdButton.tsx'
       - 'artifacts/aani-social/src/components/AdPrivacyOptionsButton.tsx'
+      - 'artifacts/aani-social/src/lib/media*.ts'
+      - 'artifacts/aani-social/src/components/Avatar.tsx'
+      - 'artifacts/aani-social/src/components/SignedMedia.tsx'
+      - 'artifacts/aani-social/src/components/ChatMediaPicker.tsx'
       - 'artifacts/aani-social/android/**'
       - 'pnpm-lock.yaml'
   push:
@@ -49,6 +53,10 @@ on:
       - 'artifacts/aani-social/src/components/ads/**'
       - 'artifacts/aani-social/src/components/EarnFreeAdButton.tsx'
       - 'artifacts/aani-social/src/components/AdPrivacyOptionsButton.tsx'
+      - 'artifacts/aani-social/src/lib/media*.ts'
+      - 'artifacts/aani-social/src/components/Avatar.tsx'
+      - 'artifacts/aani-social/src/components/SignedMedia.tsx'
+      - 'artifacts/aani-social/src/components/ChatMediaPicker.tsx'
       - 'artifacts/aani-social/android/**'
       - 'pnpm-lock.yaml'
 
