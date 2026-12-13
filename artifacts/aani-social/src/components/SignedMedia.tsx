@@ -1,6 +1,7 @@
-import { useRef, useState, type ImgHTMLAttributes, type VideoHTMLAttributes } from 'react';
+import { useEffect, useRef, useState, type ImgHTMLAttributes, type VideoHTMLAttributes } from 'react';
 
 import { forgetMediaFailure, mediaDisplayState, useMediaUrlState } from '@/lib/mediaAccess';
+import { probeMediaFailureOnce } from '@/lib/mediaProbe';
 import {
   MEDIA_FAILED_LABEL,
   MEDIA_RETRY_HINT,
@@ -56,6 +57,11 @@ export function SignedImage({ src, ...rest }: SignedImageProps) {
   const state = mediaDisplayState(url, settled);
   const label = rest.alt && rest.alt.trim() ? rest.alt : MEDIA_FAILED_LABEL;
 
+  // حارس المحاولة يُصفَّر عند تغيّر المصدر: صورة جديدة تستحق محاولتها الأولى.
+  useEffect(() => {
+    autoRetriedRef.current = false;
+  }, [src]);
+
   if (state === 'ready' && url) {
     return (
       <img
@@ -63,8 +69,17 @@ export function SignedImage({ src, ...rest }: SignedImageProps) {
         src={url}
         alt={rest.alt ?? ''}
         data-aani-media-state="ready"
+        onLoad={event => {
+          // نجاح التحميل يُصفّر الحارس: فشل لاحق في نفس المكوّن يُعاد مرة أخرى،
+          // ولا حلقة لأن كل دورة تتطلب فشلاً جديداً بعد نجاح.
+          autoRetriedRef.current = false;
+          rest.onLoad?.(event);
+        }}
         onError={event => {
           rest.onError?.(event);
+          // تشخيص آمن: مصدر الرابط ونتيجة طلبه مرة واحدة لكل رابط —
+          // يميّز رفض ImageKit (403) عن خطأ الشبكة أو نوع محتوى غير صورة.
+          probeMediaFailureOnce(src);
           if (event.defaultPrevented || autoRetriedRef.current) return;
           autoRetriedRef.current = true;
           forgetMediaFailure(src);
