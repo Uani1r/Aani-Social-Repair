@@ -1,35 +1,39 @@
 /**
- * تشخيص عرض وسائط الآخرين — بلا أسرار، وبشروط طلب الصورة نفسها.
+ * تشخيص عرض وسائط الآخرين — بلا أسرار، وبلا ادّعاء نتيجة لا تُعرف.
  *
  * المشكلة المرصودة: صور الحساب الحالي والمنشورات التي ينشرها تُعرض وتبقى، بينما
  * صور الملفات والأغلفة والمنشورات التي ينشرها آخرون لا تُعرض داخل التطبيق.
  *
- * قواعد صارمة تمنع تشخيصاً مضللاً:
- *   1. الطلب **بنفس شروط الصورة**: `mode: 'no-cors'` و`credentials: 'include'`
- *      (وضع `<img>` بلا `crossorigin`). لذلك لا يفشل بسبب CORS إطلاقاً، ولا
- *      يغيّر المصادقة/الكوكيز مقارنة بالصورة الأصلية.
- *   2. في `no-cors` الاستجابة **opaque**: الحالة والترويسات مخفية. لذلك لا
- *      يُدّعى رمز حالة أبداً: `statusReadable = false` والنتيجة
- *      `cors_or_opaque` (الطلب وصل الشبكة والاستجابة موجودة، والمتصفح يخفيها).
- *      رفض الطلب في `no-cors` فشل شبكة/DNS/TLS فعلي ⇒ `network`، ولا يُصنَّف
- *      CORS أبداً لأنه لا يفشل في هذا الوضع.
- *   3. المنطقة المحلية (`blob:`/`data:`) لا تُطلب، والمسار النسبي بلا مضيف لا
- *      يُطلب من المتصفح ⇒ `not_fetchable`.
- *   4. الجسم لا يُقرأ (يُلغى فوراً)، والتوقيع/التوكن لا يُسجَّلان: المضيف
- *      والمسار بعد حذف كل استعلام.
- *   5. طلب واحد لكل رابط فاشل في الجلسة، وحلقة ذاكرة محدودة (40 صفاً)، تُقرأ
- *      من `window.__aaniMediaProbes()`.
+ * حدود التشخيص قبل أي نتيجة (تُقرأ مع كل صف):
+ *   - `fetch` **ليس** طلب `<img>` نفسه. يتقاربان (no-cors + credentials
+ *     include) لكن الصورة تُحمَّل بذاكرة المتصفح وبمعالجة الصور في المحرّك، ولا
+ *     يمرّ `fetch` فيها. لذلك نتيجة التشخيص لا تُستخدم وحدها للحكم على سبب فشل
+ *     الصورة، والمرجع عند الحاجة إلى رمز الحالة وترويسات الطلب هو **طلب الصورة
+ *     الحقيقي** في Network عبر `chrome://inspect` على Android WebView:
+ *     حاسوب متصل بالجهاز ← Remote Target ← صفحة التطبيق ← Network.
+ *   - لا تُغيَّر شروط تحميل الصور أو المصادقة لأجل أن ينجح التشخيص: يقرأ
+ *     التشخيص شروط الصورة كما هي، ويُسجَّل فشله كما هو.
  *
- * كيف يُحصل على رمز الحالة الحقيقي على Android WebView (JS لا يستطيع):
- *   `chrome://inspect` على حاسوب متصل بالجهاز ← Remote Target ← صفحة التطبيق ←
- *   Network: يُظهر رمز الحالة ونوع المحتوى والحجم وترويسات الطلب لطلب الصورة
- *   الحقيقي (لا لطلب التشخيص). هذا هو الدليل الموثوق الوحيد للرمز على الجهاز،
- *   ويكمل التشخيص بدل أن يدّعي معرفته.
+ * قواعد التصنيف:
+ *   1. الطلب بنفس شروط الصورة: `mode: 'no-cors'` و`credentials: 'include'`
+ *      و`cache: 'no-store'` (طلب طازج لا نسخة الصورة من الذاكرة). في no-cors
+ *      لا يفشل الطلب بسبب CORS، فالاستجابة إمّا opaque أو مقروءة.
+ *   2. استجابة opaque: الحالة والترويسات مخفية ⇒ `cors_or_opaque` مع
+ *      `statusReadable=false` و`status=null`؛ لا يُدّعى رمز.
+ *   3. رفض fetch لا يُصنَّف «شبكة مؤكدة»: قد يكون CSP أو سياسة محتوى/شبكة
+ *      تمنع الطلب أو انقطاعاً حقيقياً، ولا يُميّزها JS ⇒
+ *      `blocked_or_unreachable` وحده، بلا نسبة السبب إلى DNS/TLS/الشبكة.
+ *   4. المهلة (`AbortError`) تُصنَّف `timeout` مستقلة.
+ *   5. المسار النسبي يُحلّ على عنوان التطبيق الحالي (`window.location.href`)
+ *      بـ`new URL(value, base)`، ويُطلب مطلقاً. `blob:`/`data:` والمخططات غير
+ *      المدعومة لا تُطلب ⇒ `unsupported`.
+ *   6. الجسم لا يُقرأ (يُلغى)، والتوقيع/التوكن لا يُسجَّلان، وطلب واحد لكل
+ *      رابط فاشل، وحلقة ذاكرة محدودة (40) تُقرأ من `window.__aaniMediaProbes()`.
  */
 
 import { describeMediaSource, type MediaSourceKind } from '@/lib/mediaAccess';
 
-/** نتائج التشخيص: كل واحدة تقول ما عُرف فعلاً وما خُفي. */
+/** نتائج التشخيص: كل واحدة تقول ما عُرف فعلاً وما لم يُعرف. */
 export type MediaProbeOutcome =
   /** استجابة مقروءة بنوع محتوى صورة. */
   | 'ok'
@@ -39,21 +43,21 @@ export type MediaProbeOutcome =
   | 'not_image'
   /** opaque: وصلت الاستجابة والمتصفح يخفي الحالة — لا يُدّعى رمز. */
   | 'cors_or_opaque'
-  /** فشل شبكة/DNS/TLS: لا استجابة إطلاقاً (وليس CORS). */
-  | 'network'
+  /** رفض الطلب: CSP أو سياسة أو شبكة — لا يمكن التمييز بينها من JS. */
+  | 'blocked_or_unreachable'
   /** تجاوزت المهلة أو أُحبِط الطلب. */
   | 'timeout'
-  /** مسار نسبي بلا مضيف: لا يُطلب من المتصفح. */
-  | 'not_fetchable';
+  /** مخطط غير مدعوم (`blob:`/`data:`/غير http) أو مسار بلا عنوان أساس. */
+  | 'unsupported';
 
 /** صف تشخيص واحد — كل حقل منه آمن للنشر في سجل أو تقرير. */
 export interface MediaProbeEntry {
   kind: MediaSourceKind;
-  /** المضيف وحده، أو '' للمسار النسبي. */
+  /** المضيف وحده، أو '' إن لم يُحلّ العنوان. */
   host: string;
   /** المسار بلا استعلام ولا جزء ولا توكن توقيع. */
   path: string;
-  /** رمز HTTP إن كان مقروءاً، وإلا null (opaque أو فشل شبكة). */
+  /** رمز HTTP إن كان مقروءاً فعلاً، وإلا null. */
   status: number | null;
   /** هل قرأ المتصفح الرمز فعلاً؟ false تعني «لا ندّعي معرفة الحالة». */
   statusReadable: boolean;
@@ -91,9 +95,38 @@ export function sanitizeMediaUrlForLog(
 }
 
 /**
- * تصنيف نتيجة الطلب بلا تخمين: `statusReadable` هي الفاصل بين «عرفنا الرمز»
- * و«أخفاه المتصفح». الاستجابة opaque تُصنَّف `cors_or_opaque` ورمزها يبقى null،
- * والرفض في وضع no-cors فشل شبكة حقيقي لا CORS.
+ * عنوان الطلب: مطلق أو نسبي يُحلّ على عنوان التطبيق، أو غير مدعوم.
+ * لا يُطلب `blob:`/`data:`، ولا مخطط آخر غير http/https.
+ */
+export function resolveProbeTarget(
+  raw: string | null | undefined,
+  baseUrl?: string | null,
+): { kind: 'absolute' | 'relative' | 'unsupported'; url: string | null } {
+  if (typeof raw !== 'string') return { kind: 'unsupported', url: null };
+  const value = raw.trim();
+  if (!value) return { kind: 'unsupported', url: null };
+  if (/^(?:blob:|data:)/i.test(value)) return { kind: 'unsupported', url: null };
+  // مطلق http(s)، ومنه `//host/path` الذي يُكمَل بـhttps.
+  if (/^https?:\/\//i.test(value)) return { kind: 'absolute', url: value };
+  if (/^\/\//.test(value)) return { kind: 'absolute', url: `https:${value}` };
+  // مخطط آخر (ftp:/file:/chrome-extension:…) لا يُطلب من المتصفح هنا.
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return { kind: 'unsupported', url: null };
+  const base = typeof baseUrl === 'string' ? baseUrl.trim() : '';
+  if (!base) return { kind: 'relative', url: null };
+  try {
+    const resolved = new URL(value, base);
+    if (!/^https?:$/i.test(resolved.protocol)) return { kind: 'unsupported', url: null };
+    return { kind: 'relative', url: resolved.toString() };
+  } catch {
+    return { kind: 'relative', url: null };
+  }
+}
+
+/**
+ * تصنيف النتيجة بلا تخمين:
+ *   - رفض بلا استجابة ليس «شبكة مؤكدة»: `blocked_or_unreachable`.
+ *   - opaque ليست رفضاً: `cors_or_opaque` بلا رمز.
+ *   - الرمز يُقرأ فقط إذا كان مقروءاً فعلاً.
  */
 export function classifyProbeResult(input: {
   statusReadable: boolean;
@@ -105,7 +138,7 @@ export function classifyProbeResult(input: {
   if (input.aborted) return 'timeout';
   if (!input.statusReadable || input.status === null) {
     const type = (input.responseType ?? '').toLowerCase();
-    return type === 'opaque' || type === 'opaqueredirect' ? 'cors_or_opaque' : 'network';
+    return type === 'opaque' || type === 'opaqueredirect' ? 'cors_or_opaque' : 'blocked_or_unreachable';
   }
   if (input.status >= 400) return 'http';
   if (input.status >= 200 && input.status < 300) {
@@ -115,12 +148,16 @@ export function classifyProbeResult(input: {
 }
 
 /**
- * يطلب الرابط مرة واحدة بشروط الصورة نفسها ويسجّل ما أمكن معرفته.
- * `fetchImpl` و`timeoutMs` قابلان للحقن، فتُختبر كل الحالات بلا شبكة حقيقية.
+ * يطلب قيمة وسائط مرة واحدة بشروط الصورة ويسجّل ما أمكن معرفته فقط.
+ * `fetchImpl` و`baseUrl` و`timeoutMs` قابلة للحقن، فتُختبر كل الحالات بلا شبكة.
  */
 export async function probeMediaUrl(
   raw: string | null | undefined,
-  options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+  options: {
+    fetchImpl?: typeof fetch;
+    baseUrl?: string | null;
+    timeoutMs?: number;
+  } = {},
 ): Promise<MediaProbeEntry | null> {
   if (typeof raw !== 'string' || !raw.trim()) return null;
   const value = raw.trim();
@@ -128,10 +165,10 @@ export async function probeMediaUrl(
   // المعاينة المحلية ليست طلباً: لا تُفحص ولا تُسجل.
   if (kind === 'local') return null;
 
-  const { host, path } = sanitizeMediaUrlForLog(value);
-  const target = /^(?:https?:)?\/\//i.test(value)
-    ? value.replace(/^\/\//, 'https://')
-    : null;
+  const baseUrl = options.baseUrl
+    ?? (typeof window !== 'undefined' ? window.location?.href ?? null : null);
+  const target = resolveProbeTarget(value, baseUrl);
+  const { host, path } = sanitizeMediaUrlForLog(target.url ?? value);
 
   const base: MediaProbeEntry = {
     kind,
@@ -141,21 +178,22 @@ export async function probeMediaUrl(
     statusReadable: false,
     contentType: null,
     bytes: null,
-    outcome: 'network',
+    outcome: 'unsupported',
   };
 
-  // مسار تخزين بلا مضيف: لا يمكن طلبه من المتصفح؛ يُعلن ذلك بدل نسبة فشل شبكة.
-  if (!target) return { ...base, outcome: 'not_fetchable' };
+  // مخطط غير مدعوم أو مسار نسبي بلا أساس: لا طلب ولا نسبة فشل شبكة.
+  if (!target.url) return base;
 
   const fetchImpl = options.fetchImpl ?? (typeof fetch === 'function' ? fetch : null);
-  if (!fetchImpl) return { ...base, outcome: 'network' };
+  if (!fetchImpl) return { ...base, outcome: 'blocked_or_unreachable' };
 
   const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
-    // نفس شروط <img> بلا crossorigin: no-cors + credentials include.
-    const response = await fetchImpl(target, {
+    // أقرب ما يمكن إلى <img> بلا crossorigin: no-cors + credentials include.
+    // لا يعادل طلب الصورة تماماً (لا ذاكرة صور ولا مسار معالجة الصور).
+    const response = await fetchImpl(target.url, {
       method: 'GET',
       mode: 'no-cors',
       credentials: 'include',
@@ -180,7 +218,7 @@ export async function probeMediaUrl(
         }),
       };
     }
-    // استجابة مقروءة (basic/cors/default): تُقرأ الحالة والنوع والحجم فقط.
+    // استجابة مقروءة: تُقرأ الحالة والنوع والحجم فقط، ولا يُقرأ الجسم.
     const lengthHeader = response.headers.get('content-length');
     const bytes = lengthHeader && /^\d+$/.test(lengthHeader) ? Number(lengthHeader) : null;
     try {
@@ -205,6 +243,7 @@ export async function probeMediaUrl(
     };
   } catch (error) {
     const aborted = (error as { name?: string } | null)?.name === 'AbortError';
+    // لا يُنسب الرفض إلى DNS/TLS/الشبكة: قد يكون CSP أو سياسة محتوى.
     return {
       ...base,
       outcome: classifyProbeResult({
@@ -256,13 +295,17 @@ function exposeProbes(): void {
 /**
  * تشخيص فشل صورة واحدة: طلب واحد فقط لكل قيمة في الجلسة، ثم تسجيل آمن.
  * لا يرمي ولا ينتظر في مسار العرض — فشل الصورة يبقى فشلاً معروضاً كما هو.
+ * `options` للاختبار وحده (حقن fetch أو أساس نسبي)؛ الافتراضي بلا تغيير.
  */
-export function probeMediaFailureOnce(raw: string | null | undefined): void {
+export function probeMediaFailureOnce(
+  raw: string | null | undefined,
+  options: { fetchImpl?: typeof fetch; baseUrl?: string | null } = {},
+): void {
   if (typeof raw !== 'string' || !raw.trim()) return;
   const key = raw.trim();
   if (probedOnce.has(key)) return;
   probedOnce.add(key);
-  void probeMediaUrl(key).then(entry => {
+  void probeMediaUrl(key, options).then(entry => {
     if (!entry) return;
     recordMediaProbe(entry);
     // سجل واحد لكل رابط فاشل: النتيجة والمضيف والمسار — بلا توقيع ولا رمز.
