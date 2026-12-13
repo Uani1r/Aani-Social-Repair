@@ -384,6 +384,12 @@ export function createNativeFeedManager(input: {
   let readyState: 'idle' | 'ready' | 'failed' = 'idle';
   let readyPromise: Promise<boolean> | null = null;
   let destroyed = false;
+  /**
+   * عمليات إرفاق أصلية بدأت وما زالت جارية: مهلة التحميل قد تنتهي قبل
+   * `handle.attach`، فلا يكفي انتهاء `loaded` دليلاً على انتهاء الإرفاق.
+   * التدمير ينتظرها، ولا يُترك إرفاق متأخر شريحة معلّقة بعد الإغلاق.
+   */
+  const pendingAttaches = new Set<Promise<unknown>>();
   let paused = false;
   let pauseAttempt: Promise<boolean> | null = null;
   /** فشل إخفاء الإعلان: يمنع الاستئناف والإرفاق حتى تنجح محاولة تالية. */
@@ -612,11 +618,25 @@ export function createNativeFeedManager(input: {
         });
       }
       if (handle.attach) {
+        // الإرفاق الأصلي قد يتأخر بعد انتهاء مهلة التحميل: يُتتبَّع حتى ينتهي،
+        // فلا يُعتبر انتهاؤه من انتهاء التحميل، ولا يُدمَّر المدير تحته.
+        const attaching = (async (): Promise<void> => {
+          await handle.attach?.(key, element);
+        })();
+        pendingAttaches.add(attaching);
         try {
-          await handle.attach(key, element);
+          await attaching;
         } catch {
           slots.delete(key);
           settleLoad(key, 'failed');
+          return false;
+        } finally {
+          pendingAttaches.delete(attaching);
+        }
+        // أُغلق المدير أو أُزيلت الشريحة أثناء الإرفاق: لا تبقى شريحة معلّقة
+        // على الإضافة، ولا يُعاد إنشاؤها بوصول الإرفاق المتأخر.
+        if (destroyed || slots.get(key)?.element !== element) {
+          await quietly(() => handle.detach?.(element));
           return false;
         }
       }
@@ -693,9 +713,13 @@ export function createNativeFeedManager(input: {
     async destroy() {
       if (destroyed) return;
       destroyed = true;
-      // لا نزيل مستمع الحدث ولا نهدم الجلسة قبل نهاية تحميل بدأه الطابور:
-      // مهلة التحميل تضمن نهايته، فلا يتعلّق التدمير على حدث لن يصل.
-      await Promise.all([...pendingLoads.values()].map((pending) => pending.promise));
+      // لا نزيل مستمع الحدث ولا نهدم الجلسة قبل نهاية تحميل بدأه الطابور أو
+      // إرفاق أصلي جارٍ: مهلتهما تضمن نهايتهما، فلا يتعلّق التدمير على حدث
+      // لن يصل، ولا يُهدم المدير تحت إرفاق ما زال يعمل.
+      await Promise.all([
+        ...[...pendingLoads.values()].map((pending) => pending.promise),
+        ...pendingAttaches,
+      ]);
       slots.clear();
       paused = false;
       pauseAttempt = null;

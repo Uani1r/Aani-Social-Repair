@@ -211,14 +211,16 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
 
     /**
      * قطع الانتظار أثناء عملية أصلية (إرفاق/`ensureReady` أو طلب SDK): النهاية
-     * الآن، والمقعد والمدير يُنتظران نهاية العملية (`loaded`). لا يبدأ عرض ولا
-     * احتساب ظهور، والعملية المتأخرة تُهمل.
+     * الآن، والمقعد والمدير يُنتظران نهاية العملية. `extra` هو وعد الإرفاق
+     * الأصلي إن كان ما زال جارياً — انتهاء `loaded` وحده ليس دليلاً على نهايته.
+     * لا يبدأ عرض ولا احتساب ظهور، والعملية المتأخرة تُهمل.
      */
-    const stopWhileNative = (current: PlacementLease): false => {
+    const stopWhileNative = (current: PlacementLease, extra?: Promise<unknown>): false => {
       deferredDispose = true;
       const native = current.loaded();
+      const all = extra ? Promise.all([native, extra]) : native;
       try {
-        control.hold(native);
+        control.hold(all);
       } catch {
         // واجهة الحجز لا تُفشل الإنهاء.
       }
@@ -226,7 +228,7 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         lease = current;
         await disposeLease();
       };
-      void native.then(disposeLate, disposeLate);
+      void all.then(disposeLate, disposeLate);
       settle('none', closed ? closeReason : 'deadline');
       return false;
     };
@@ -260,21 +262,29 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         return false;
       }
       const current = lease;
-      // الإرفاق (و`ensureReady` قبله) قد يتعلق قبل أن تبدأ مهلة تحميل SDK،
-      // و`loaded` قد تعلق كذلك: الإغلاق أو الحدّ يقطع الانتظار، والعملية
-      // الأصلية تبقى محجوزة المقعد حتى تنتهي.
-      const attachOutcome = await Promise.race([
-        current.attach().then((ok) => (ok ? 'attached' : 'failed')),
-        current.loaded(),
-        closedSignal,
-      ]);
-      if (attachOutcome === CLOSED) return stopWhileNative(current);
-      if (attachOutcome !== 'attached' && attachOutcome !== 'loaded') {
-        // فشل التحميل أو الإرفاق: لا مخزون لهذه الفتحة (لا خطأ برمجي).
-        settle('none', 'no_inventory');
-        return false;
+      // الإرفاق (و`ensureReady` و`previousLoad` و`pauseNow` قبله) قد يتعلق قبل
+      // أن تبدأ مهلة تحميل SDK، ومهلة التحميل نفسها قد تنتهي قبل `handle.attach`:
+      // انتهاء `loaded` وحده ليس دليلاً على انتهاء الإرفاق، فلا يُعتبر الإرفاق
+      // منتهياً ولا يُحرَّر المقعد ولا يُفصل المدير قبل انتهائه فعلاً.
+      const attachAttempt = current.attach();
+      const attachSettled = attachAttempt.then(
+        (ok) => (ok ? 'attached' as const : 'failed' as const),
+        () => 'failed' as const,
+      );
+      const firstSignal = await Promise.race([attachSettled, current.loaded(), closedSignal]);
+      if (firstSignal === CLOSED) return stopWhileNative(current, attachSettled);
+      if (firstSignal !== 'attached') {
+        // فشل الإرفاق نفسه، أو انتهى التحميل (مهلة/حدث) والإرفاق ما زال جارياً:
+        // يُنتظر الإرفاق الأصلي، والإغلاق أو الحدّ يقطع الانتظار فقط.
+        const attachedOutcome = await Promise.race([attachSettled, closedSignal]);
+        if (attachedOutcome === CLOSED) return stopWhileNative(current, attachSettled);
+        if (attachedOutcome !== 'attached') {
+          // فشل الإرفاق: لا مخزون لهذه الفتحة (لا خطأ برمجي).
+          settle('none', 'no_inventory');
+          return false;
+        }
       }
-      if (closed) return stopWhileNative(current);
+      if (closed) return stopWhileNative(current, attachSettled);
       // من هنا طلب SDK جارٍ فعلاً: لا يُنهى الطلب ولا يُحرَّر المقعد قبل نهايته
       // (حدث نهاية أو مهلة SDK)، ولا تحميل ثانٍ فوق سقف التزامن. وإغلاق أثناء
       // `reload` نفسها يقطع الانتظار وتنتظر نهاية الطلب.

@@ -31,13 +31,24 @@ import type { AdResult } from './types';
 type Listener = (payload: unknown) => void;
 
 /** جلسة SDK وهمية: تُسجّل الاستدعاءات ويُدفع إليها الحدث كما تفعل الإضافة. */
-function createSession(options: { attachFails?: boolean } = {}) {
+function createSession(options: { attachFails?: boolean; attachHangs?: boolean } = {}) {
   const listeners = new Map<string, Listener[]>();
   const calls: string[] = [];
+  let releaseAttach: () => void = () => undefined;
   const session: NativeFeedSessionHandle = {
     attach(slotKey) {
       calls.push(`attach:${slotKey}`);
       if (options.attachFails) throw new Error('attach');
+      // إرفاق أصلي معلّق: يُحرّره الاختبار، فمهلة التحميل قد تنتهي قبله.
+      if (options.attachHangs) {
+        return new Promise<void>((resolve) => {
+          releaseAttach = () => {
+            calls.push(`attached:${slotKey}`);
+            resolve();
+          };
+        });
+      }
+      return undefined;
     },
     detach() {
       calls.push('detach');
@@ -71,6 +82,9 @@ function createSession(options: { attachFails?: boolean } = {}) {
   return {
     session,
     calls,
+    releaseAttach() {
+      releaseAttach();
+    },
     emit(event: string, payload: unknown) {
       for (const listener of [...(listeners.get(event) ?? [])]) listener(payload);
     },
@@ -883,4 +897,58 @@ test('تعليقان معاً: لا تحميل ثالث فوق السقف، وي
   assert.equal(await thirdStart.start(), 'none', 'الموضع الثالث لم يبدأ بعد تحرير المقعدين');
   await tick(40);
   assert.ok(queue.running() <= 2, `تجاوز السقف: ${queue.running()}`);
+});
+
+
+test('مهلة التحميل تنتهي وhandle.attach معلّق: لا تحرير للمقعد ولا نهاية قبل الإرفاق', async () => {
+  // مهلة تحميل SDK قصيرة: تنتهي قبل أن يعود الإرفاق الأصلي.
+  const harness = createHarness(PLACEMENTS[0], {
+    session: createSession({ attachHangs: true }),
+    loadTimeoutMs: 20,
+  });
+  const outcome = harness.run.start();
+  await tick(60);
+  // التحميل أُحسم فشلاً (مهلة SDK) والإرفاق الأصلي ما زال معلّقاً.
+  assert.equal(harness.attaches(), 1, 'الإرفاق لم يبدأ');
+  assert.equal(harness.settles.length, 0, 'نهاية قبل انتهاء الإرفاق');
+  assert.equal(harness.queue.running(), 1, 'حُرّر مقعد إرفاق معلّق');
+  assert.equal(harness.disposes(), 0, 'فُصل المدير قبل انتهاء الإرفاق');
+
+  // إرفاق آخر لا يبدأ فوقه، والسقف لم يُتجاوز.
+  const next = harness.queue.prepare('native:after-attach-hang', async () => 'ok');
+  await tick(20);
+  assert.equal(harness.attaches(), 1, 'إرفاق ثانٍ فوق إرفاق معلّق');
+
+  // انتهاء الإرفاق الأصلي: النهاية، وتحرير المقعد، وتفريغ واحد، ثم يبدأ التالي.
+  harness.fake.releaseAttach();
+  assert.equal(await outcome, 'none', 'النهاية بعد انتهاء الإرفاق');
+  await tick(20);
+  assert.equal(harness.queue.running(), 0, 'المقعد لم يُحرَّر بعد انتهاء الإرفاق');
+  assert.equal(harness.disposes(), 1, 'التفريغ ليس مرة واحدة');
+  assert.equal(await next, 'ok', 'الطابور لم يعد بعد انتهاء الإرفاق');
+});
+
+test('إرفاق متأخر بعد الإغلاق: لا عرض ولا احتساب ظهور، وتفريغ واحد', async () => {
+  const harness = createHarness(PLACEMENTS[1], {
+    session: createSession({ attachHangs: true }),
+    loadTimeoutMs: 5_000,
+  });
+  const outcome = harness.run.start();
+  await tick(20);
+  assert.equal(harness.attaches(), 1, 'الإرفاق لم يبدأ');
+
+  harness.run.close();
+  assert.equal(await outcome, 'none', 'الإغلاق لم يُنهِ انتظار start');
+  assert.equal(harness.queue.running(), 1, 'حُرّر مقعد إرفاق معلّق عند الإغلاق');
+  assert.equal(harness.disposes(), 0, 'فُصل المدير قبل انتهاء الإرفاق');
+
+  // إرفاق متأخر بعد الإغلاق: لا شريحة تبقى، ولا ظهور يُثبَّت.
+  harness.fake.releaseAttach();
+  harness.emitImpression();
+  await tick(30);
+  assert.equal(harness.queue.running(), 0, 'المقعد لم يُحرَّر بعد الإرفاق المتأخر');
+  assert.equal(harness.disposes(), 1, 'التفريغ ليس مرة واحدة');
+  assert.equal(harness.trackerCalls.confirm, 0, 'ظهور محتسب بعد الإغلاق');
+  assert.equal(harness.settles.length, 1, 'نهاية ثانية بعد إرفاق متأخر');
+  assert.equal(harness.fake.calls.filter((call) => call === 'detach').length, 1, 'الشريحة لم تُفصل مرة واحدة');
 });
