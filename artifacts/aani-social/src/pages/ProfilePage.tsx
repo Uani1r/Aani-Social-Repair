@@ -65,6 +65,7 @@ import {
   type PhoneFunctionInvoker,
 } from '@/lib/accountPhoneAlias';
 import { forgetMediaFailure, useMediaUrl } from '@/lib/mediaAccess';
+import { probeMediaFailureOnce } from '@/lib/mediaProbe';
 import { SignedImage } from '@/components/SignedMedia';
 import { fontPreferenceLabel, readLocalFontPreference, resolveFontPreference } from '@/lib/fontPreferences';
 import { readLocalBlockedUserIds, readLocalMutedUserIds, writeLocalBlockedUserIds, writeLocalMutedUserIds } from '@/lib/comments/localModeration';
@@ -3440,6 +3441,8 @@ export default function ProfilePage({
             alt=""
             draggable={false}
             onError={() => {
+              // تشخيص آمن للغلاف: تصنيف المصدر والحالة والنوع فقط، بلا رابط.
+              probeMediaFailureOnce(coverPreview);
               // رابط الغلاف فشل تحميله: محاولة واحدة برابط جديد، ثم تبقى خلفية
               // الرأس المحايدة بدل صورة مكسورة.
               if (coverRetryCount === 0) {
@@ -3497,6 +3500,8 @@ export default function ProfilePage({
                   draggable={false}
                   onContextMenu={event => event.preventDefault()}
                   onError={() => {
+                    // تشخيص آمن لصورة رأس الملف: تصنيف المصدر والحالة فقط.
+                    probeMediaFailureOnce(avatarPreview);
                     // صورة الملف فشل تحميلها: محاولة واحدة برابط جديد، ثم تبقى
                     // أيقونة الشخص الافتراضية بدل أيقونة صورة مكسورة.
                     if (avatarRetryCount === 0) {
