@@ -30,11 +30,12 @@
  *   نفسها — فلا يبقى مقعد الطابور محجوزاً بلا نهاية إن لم تُحسم عملية لا يعطي
  *   الجسر إلغاءً لها، ولا تتوقف بقية الإعلانات بعدها.
  * - **التدمير ينتظر التجهيز الجاري**: `destroy` يُعلن أولاً فلا تسجيل مستمع
- *   ولا إرفاق ولا تحميل بعده، ثم ينتظر نهايات التجهيز والإخفاء والإرفاق
- *   والتحميل بحدّ. ولا يهدم المقبض ما دامت أيٌّ منها تستخدمه: كل عملية
- *   تنتهي تعيد تقييم التدمير، فيُهدم مرة واحدة بعد نهايتها كلها. وتسجيل
- *   مستمع اكتمل بعد الطلب يُزيل نفسه ولا يدخل قائمة سبق إفراغها، فلا يتسرّب
- *   مستمع ولا يُستدعى `handle.destroy()` على مقبض ما زال مستخدماً.
+ *   ولا إرفاق ولا تحميل ولا فصل ولا إعادة تحميل بعده، ثم ينتظر نهايات التجهيز
+ *   والإخفاء والإرفاق والتحميل والفصل وإعادة التحميل بحدّ. ولا يهدم المقبض ما
+ *   دامت أيٌّ منها تستخدمه: كل عملية تنتهي تعيد تقييم التدمير، فيُهدم مرة
+ *   واحدة بعد نهايتها كلها. وتسجيل مستمع اكتمل بعد الطلب يُزيل نفسه ولا يدخل
+ *   قائمة سبق إفراغها، فلا يتسرّب مستمع ولا يُستدعى `handle.destroy()` على
+ *   مقبض ما زال مستخدماً.
  * - `invalidateLayout` يُمرَّر إلى الإضافة بعد تغيّر تخطيط يقوده التطبيق
  *   (تبديل الشريحة الظاهرة) فيُعاد القياس بلا إعادة إنشاء ولا طلب ثانٍ.
  * - مهلة تحميل آمنة (`NATIVE_FEED_LOAD_TIMEOUT_MS`): إن لم يصل نهاية تحميل
@@ -533,17 +534,25 @@ export function createNativeFeedManager(input: {
    * يتسرّب مستمع ولا يُستدعى `handle.destroy()` على مقبض ما زال مستخدماً.
    */
   const preparing = new Set<Promise<unknown>>();
+  /**
+   * عمليات أصلية على المقبض نفسه: `handle.detach` (المباشر وفصل الإرفاق الملغى)
+   * و`handle.reload`. تُتبَّع مستقلة عن `preparing` و`pendingAttaches`
+   * و`pendingLoads`: انتهاء مهلة تحميل لا يعني انتهاء `reload`، ومهلة التجهيز
+   * لا تعني انتهاء `detach`، فلا يُهدم المقبض وعملية منها ما زالت جارية.
+   */
+  const nativeOps = new Set<Promise<unknown>>();
   /** تدمير طُلب والمقبض لم يُهدم بعد: يُهدم عند نهاية العملية الجارية. */
   let destroyPending = false;
   /**
    * هل عملية أصلية ما زالت تستخدم المقبض؟ التجهيز (`ensureReady`/`pause`)
-   * والإرفاق والتحميل كلها عمليات لا يعطي الجسر إلغاءً لها، فلا يُهدم المقبض
-   * تحتها ولو انتهت واحدة منها.
+   * والإرفاق والتحميل والفصل وإعادة التحميل كلها عمليات لا يعطي الجسر إلغاءً
+   * لها، فلا يُهدم المقبض تحتها ولو انتهت واحدة منها.
    */
   const nativeBusy = (): boolean => (
     preparing.size > 0
     || pendingAttaches.size > 0
     || pendingLoads.size > 0
+    || nativeOps.size > 0
   );
   /** يهدم المقبض بعد نهاية كل العمليات، مرة واحدة، ولا أثناء إحداها. */
   const maybeDestroyHandle = (): void => {
@@ -551,8 +560,26 @@ export function createNativeFeedManager(input: {
     destroyPending = false;
     void quietly(() => handle.destroy());
   };
-  // كل نهاية عملية أصلية (تجهيز، إخفاء، إرفاق، تحميل) تعيد التقييم.
+  // كل نهاية عملية أصلية (تجهيز، إخفاء، إرفاق، تحميل، فصل، إعادة تحميل) تعيد
+  // التقييم.
   nativeIdle = maybeDestroyHandle;
+  /** يتتبّع عملية `detach`/`reload` أصلية: تُنتظر عند التدمير وحتى الخطأ. */
+  const trackNative = <T>(work: Promise<T>): Promise<T> => {
+    const tracked: Promise<T> = work.then(
+      (value) => {
+        nativeOps.delete(tracked);
+        maybeDestroyHandle();
+        return value;
+      },
+      (error) => {
+        nativeOps.delete(tracked);
+        maybeDestroyHandle();
+        throw error;
+      },
+    );
+    nativeOps.add(tracked);
+    return tracked;
+  };
   /** يتتبّع عملية تجهيز: تُنتظر عند التدمير ولا تُترك بلا أثر. */
   const trackPrepare = <T>(work: Promise<T>): Promise<T> => {
     const tracked: Promise<T> = work.then(
@@ -820,8 +847,9 @@ export function createNativeFeedManager(input: {
           removedWhileAttaching.delete(key);
           slots.delete(key);
           // الفصل أولاً: لا يُهدم المقبض قبل آخر استدعاء عليه (`settleLoad`
-          // نفسه قد يُهدم المقبض إن لم تبقَ عملية أخرى).
-          await quietly(() => handle.detach?.(element));
+          // نفسه قد يُهدم المقبض إن لم تبقَ عملية أخرى). والفصل عملية أصلية
+          // مُتتبَّعة: التدمير ينتظر انتهاءه.
+          await trackNative(quietly(() => handle.detach?.(element)));
           // انتظار التحميل ينتهي فوراً: لا وعد معلّق ولا مؤقت يعيش بعد الإلغاء.
           settleLoad(key, 'failed');
           nativeIdle();
@@ -849,8 +877,9 @@ export function createNativeFeedManager(input: {
       slot.active = false;
       slots.delete(key);
       // التحميل الجاري لا يُحرَّر هنا: مقعده يبقى حتى حدث النهاية أو المهلة،
-      // فلا يبدأ تحميل ثالث فوق سقف التزامن لمجرد إزالة العنصر.
-      if (handle.detach) await quietly(() => handle.detach?.(slot.element));
+      // فلا يبدأ تحميل ثالث فوق سقف التزامن لمجرد إزالة العنصر. والفصل نفسه
+      // عملية أصلية: التدمير ينتظر انتهاءه.
+      if (handle.detach) await trackNative(quietly(() => handle.detach?.(slot.element)));
     },
     cancel(slotKey) {
       const key = slotKey.trim();
@@ -874,7 +903,9 @@ export function createNativeFeedManager(input: {
         return false;
       }
       try {
-        await handle.reload(key);
+        // إعادة التحميل عملية أصلية مستقلة: انتهاء مهلة `pendingLoads` ليس
+        // نهايتها، فالتدمير ينتظرها هي ولا يُهدم المقبض تحتها.
+        await trackNative(Promise.resolve(handle.reload(key)));
         return true;
       } catch {
         settleLoad(key, 'failed');
@@ -936,6 +967,7 @@ export function createNativeFeedManager(input: {
         ...[...pendingLoads.values()].map((pending) => pending.promise),
         ...pendingAttaches,
         ...preparing,
+        ...nativeOps,
       ];
       const all = Promise.all(inFlight);
       // الجسر لا يعطي إلغاءً لهذه العمليات: يُنهى الانتظار بحدّ التجهيز نفسه،

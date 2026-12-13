@@ -23,6 +23,9 @@
  *     تُحسم الشريحة بفشل مرة واحدة، ويُحرَّر مقعد الطابور فتستمر المهمة التالية.
  * 13. فصل المكوّن أو تدمير المدير أثناء تحميل معلّق: لا يُحرَّر المقعد قبل
  *     نهاية التحميل (فلا تجاوز للسقف)، والمهلة الآمنة تحسم الوعد وتُحرِّره.
+ * 14. تدمير المدير وعملية أصلية جارية على المقبض (`detach`/`reload`، وفصل
+ *     إرفاق ملغى): لا يُهدم المقبض تحتها ولو انتهت مهلة التحميل، ويُهدم مرة
+ *     واحدة عند نهايتها بلا تكرار ولا عملية بعد التدمير.
  */
 
 import assert from 'node:assert/strict';
@@ -52,6 +55,10 @@ function createFakeApi(options: {
   hangEvents?: string[];
   /** إرفاق أصلي معلّق حتى يُحرَّر: التدمير لا يهدم المقبض تحته. */
   attachHangs?: boolean;
+  /** فصل أصلي معلّق حتى يُحرَّر: التدمير لا يهدم المقبض تحته. */
+  detachHangs?: boolean;
+  /** إعادة تحميل أصلية معلّقة حتى تُحرَّر: التدمير لا يهدم المقبض تحتها. */
+  reloadHangs?: boolean;
 } = {}) {
   const calls: string[] = [];
   const listeners = new Map<string, Listener[]>();
@@ -64,6 +71,8 @@ function createFakeApi(options: {
   let releasePause: ((failed: boolean) => void) | null = null;
   let releaseHang: (() => void) | null = null;
   let releaseAttach: (() => void) | null = null;
+  let releaseDetach: (() => void) | null = null;
+  let releaseReload: (() => void) | null = null;
   let hangUsed = false;
 
   const handle: NativeFeedSessionHandle = {
@@ -82,9 +91,28 @@ function createFakeApi(options: {
     },
     detach(element) {
       calls.push(`detach:${element === null ? 'null' : 'element'}`);
+      // فصل أصلي معلّق: يُحرَّر بالاختبار، فالتدمير لا يهدم المقبض تحته.
+      if (options.detachHangs) {
+        return new Promise<void>((resolve) => {
+          releaseDetach = () => {
+            calls.push('detached');
+            resolve();
+          };
+        });
+      }
+      return undefined;
     },
     async reload(slotKey) {
       calls.push(`reload:${slotKey}`);
+      // إعادة تحميل أصلية معلّقة: تُحرَّر بالاختبار، فالتدمير ينتظرها.
+      if (options.reloadHangs) {
+        await new Promise<void>((resolve) => {
+          releaseReload = () => {
+            calls.push('reloaded');
+            resolve();
+          };
+        });
+      }
     },
     async addListener(event, listener) {
       calls.push(`listen:${event}`);
@@ -191,6 +219,18 @@ function createFakeApi(options: {
     releaseAttach() {
       const run = releaseAttach;
       releaseAttach = null;
+      run?.();
+    },
+    /** يُحرّر فصلاً أصلياً معلّقاً: التدمير المؤجَّل يُقيَّم بعده. */
+    releaseDetach() {
+      const run = releaseDetach;
+      releaseDetach = null;
+      run?.();
+    },
+    /** يُحرّر إعادة تحميل أصلية معلّقة: التدمير المؤجَّل يُقيَّم بعدها. */
+    releaseReload() {
+      const run = releaseReload;
+      releaseReload = null;
       run?.();
     },
   };
@@ -945,6 +985,177 @@ test('destroy مع pause وإرفاق معلّقين: لا هدم حتى ينت�
   await manager.destroy();
   await tick();
   assert.equal(fake.destroyCalls(), 1, 'تدمير مكرر بعد نهاية الإرفاق');
+  await destroyNativeFeedManagers();
+});
+
+test('destroy مع detach معلّق: لا هدم حتى ينتهي الفصل', async () => {
+  const fake = createFakeApi({ detachHangs: true });
+  const manager = createDirectManager({
+    feedId: 'aani-test-destroy-detach',
+    fake,
+    prepareTimeoutMs: 20,
+  });
+  assert.equal(await manager.attach('slot-a', element), true, 'الشريحة لم تُرفق');
+  // فصل جارٍ: التدمير لا يهدم المقبض تحته، ولو لم يبقَ تحميل معلّق.
+  const detaching = manager.detach('slot-a');
+  await tick();
+  assert.equal(fake.calls.includes('detach:element'), true, 'الفصل لم يبدأ');
+  await manager.destroy();
+  assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض وفصل جارٍ');
+  assert.equal(manager.attached(), 0, 'شريحة بقيت بعد التدمير');
+
+  // نهاية الفصل: هدم واحد فقط، ولا فصل ثانٍ ولا تحميل بعده.
+  fake.releaseDetach();
+  await detaching;
+  await wait(20);
+  assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم بعد نهاية الفصل');
+  assert.equal(
+    fake.calls.filter((call) => call === 'detach:element').length,
+    1,
+    'فصل مكرر للمقبض',
+  );
+  assert.equal(
+    fake.calls.filter((call) => call.startsWith('reload:')).length,
+    0,
+    'تحميل بعد التدمير',
+  );
+  await manager.destroy();
+  await tick();
+  assert.equal(fake.destroyCalls(), 1, 'تدمير مكرر بعد نهاية الفصل');
+  await destroyNativeFeedManagers();
+});
+
+test('إرفاق ملغى أثناء detach معلّق: التدمير ينتظر الفصل ولا يكرره', async () => {
+  const fake = createFakeApi({ attachHangs: true, detachHangs: true });
+  const manager = createDirectManager({
+    feedId: 'aani-test-destroy-cancel-attach-detach',
+    fake,
+    prepareTimeoutMs: 20,
+  });
+  const attaching = manager.attach('slot-a', element);
+  await tick();
+  assert.equal(fake.calls.includes('attach:slot-a:element'), true, 'الإرفاق لم يبدأ');
+  // إلغاء الدورة أثناء الإرفاق ثم نهايته: التنظيف يفصل العنصر الذي أُرفق.
+  manager.cancel('slot-a');
+  fake.releaseAttach();
+  await tick();
+  assert.equal(fake.calls.includes('detach:element'), true, 'تنظيف الإرفاق لم يفصل');
+
+  // الفصل ما زال جارياً: التدمير لا يهدم المقبض تحته.
+  await manager.destroy();
+  assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض وفصل الإرفاق الملغى جارٍ');
+
+  // نهاية الفصل: هدم واحد فقط ولا فصل ثانٍ بعده، والإرفاق ينتهي بالإلغاء.
+  fake.releaseDetach();
+  assert.equal(await attaching, false, 'الإرفاق لم يُحسم بالإلغاء');
+  await wait(20);
+  assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم بعد نهاية الفصل');
+  assert.equal(
+    fake.calls.filter((call) => call === 'detach:element').length,
+    1,
+    'فصل مكرر للمقبض',
+  );
+  assert.equal(fake.listenerCount('nativeAdImpression'), 0, 'مستمع بقي بعد التدمير');
+  assert.equal(manager.attached(), 0, 'شريحة بقيت بعد التدمير');
+  await manager.destroy();
+  await tick();
+  assert.equal(fake.destroyCalls(), 1, 'تدمير مكرر بعد نهاية الفصل');
+  await destroyNativeFeedManagers();
+});
+
+test('إعادة تحميل بعد انتهاء مهلة التحميل: لا هدم حتى تنتهي', async () => {
+  const fake = createFakeApi({ reloadHangs: true });
+  const manager = createDirectManager({
+    feedId: 'aani-test-destroy-reload',
+    fake,
+    prepareTimeoutMs: 20,
+    loadTimeoutMs: 20,
+  });
+  const outcomes: NativeFeedLoadOutcome[] = [];
+  assert.equal(await manager.attach('slot-a', element, {
+    onLoadSettled: (outcome) => outcomes.push(outcome),
+  }), true, 'الشريحة لم تُرفق');
+  // إعادة تحميل جارية: مهلة التحميل تنتهي قبلها، فلا تُعتبر نهايتها.
+  const reloading = manager.reload('slot-a');
+  await tick();
+  assert.equal(fake.calls.includes('reload:slot-a'), true, 'إعادة التحميل لم تبدأ');
+  await wait(60);
+  assert.deepEqual(outcomes, ['failed'], 'مهلة التحميل لم تُحسم');
+
+  // التدمير بعد انتهاء المهلة: إعادة التحميل ما زالت جارية فلا هدم.
+  await manager.destroy();
+  assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض وإعادة تحميل جارية');
+  assert.equal(manager.attached(), 0, 'شريحة بقيت بعد التدمير');
+
+  // نهاية إعادة التحميل: هدم واحد فقط، ولا إعادة تحميل ثانية بعده.
+  fake.releaseReload();
+  assert.equal(await reloading, true, 'إعادة التحميل لم تُحسم');
+  await wait(20);
+  assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم بعد نهاية إعادة التحميل');
+  assert.equal(
+    fake.calls.filter((call) => call.startsWith('reload:')).length,
+    1,
+    'إعادة تحميل مكررة',
+  );
+  assert.equal(fake.listenerCount('nativeAdImpression'), 0, 'مستمع بقي بعد التدمير');
+  await manager.destroy();
+  await tick();
+  assert.equal(fake.destroyCalls(), 1, 'تدمير مكرر بعد نهاية إعادة التحميل');
+  await destroyNativeFeedManagers();
+});
+
+test('بعد التدمير: لا detach ولا reload، ولا مقعد طابور يبقى محجوزاً', async () => {
+  const fake = createFakeApi({ reloadHangs: true });
+  const manager = createDirectManager({
+    feedId: 'aani-test-destroy-no-native-ops',
+    fake,
+    prepareTimeoutMs: 20,
+    loadTimeoutMs: 20,
+  });
+  const queue = createAdPreloadQueue(1);
+  const outcomes: NativeFeedLoadOutcome[] = [];
+  const first = queue.prepare('slot-a', async () => {
+    const attached = await manager.attach('slot-a', element, {
+      onLoadSettled: (outcome) => outcomes.push(outcome),
+    });
+    if (!attached) return false;
+    await manager.reload('slot-a');
+    return outcomes[outcomes.length - 1] === 'loaded';
+  });
+  await tick();
+  assert.equal(queue.running(), 1, 'مقعد الطابور غير محجوز');
+  assert.equal(fake.calls.includes('reload:slot-a'), true, 'إعادة التحميل لم تبدأ');
+
+  // التدمير وإعادة التحميل جارية: لا هدم، والمقعد يبقى محجوزاً حتى نهايتها.
+  await manager.destroy();
+  assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض وإعادة تحميل جارية');
+  const detaches = fake.calls.filter((call) => call.startsWith('detach:')).length;
+  const reloads = fake.calls.filter((call) => call.startsWith('reload:')).length;
+
+  // بعد التدمير: لا عملية أصلية على المقبض، ولا استدعاء جديد.
+  await manager.detach('slot-a');
+  assert.equal(await manager.reload('slot-a'), false, 'تحميل بعد التدمير');
+  assert.equal(
+    fake.calls.filter((call) => call.startsWith('detach:')).length,
+    detaches,
+    'فصل على المقبض بعد التدمير',
+  );
+  assert.equal(
+    fake.calls.filter((call) => call.startsWith('reload:')).length,
+    reloads,
+    'إعادة تحميل على المقبض بعد التدمير',
+  );
+
+  // نهاية إعادة التحميل: يُحرَّر المقعد وتستمر المهمة التالية، وهدم واحد فقط.
+  fake.releaseReload();
+  assert.equal(await first, false, 'المهمة لم تُحسم بفشل');
+  await wait(20);
+  assert.equal(queue.running(), 0, 'مقعد الطابور لم يُحرَّر بعد نهاية إعادة التحميل');
+  assert.equal(await queue.prepare('after-reload', async () => true), true);
+  assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم مرة واحدة');
+  await manager.destroy();
+  await tick();
+  assert.equal(fake.destroyCalls(), 1, 'تدمير مكرر بعد نهاية إعادة التحميل');
   await destroyNativeFeedManagers();
 });
 
