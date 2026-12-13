@@ -2,8 +2,9 @@
  * إعلان Native Banner داخل نافذة وسم الشعبية — أسفل العنوان مباشرة.
  *
  * - الصيغة: `NativeAdFeed` بقالب Small (120px) مرسوم داخل عنصر عادي في
- *   النافذة، لا بانر AdMob على حافة الشاشة. فيه مساحة الإعلان وعلامتا
- *   «إعلان/ممول» ظاهرتين، ولا يغطي زر الإرسال ولا المحتوى.
+ *   النافذة، لا بانر AdMob على حافة الشاشة. المساحة وعلامتا «إعلان/ممول»
+ *   تظهران بعد `nativeAdLoaded` وحده: أثناء التحميل لا مساحة محجوزة ولا صندوق
+ *   أسود، والحاوية مقصوصة فحسب ليرسم فوقها SDK. ولا يغطي زر الإرسال ولا المحتوى.
  * - التحميل عبر **الطابور المشترك** (`adPreloadQueue`) نفسه: مفتاح واحد لهذا
  *   الموضع، فإعادة الرسم لا تبدأ طلباً ثانياً، وفشل التحميل يُخفي المساحة.
  * - مدير واحد لهذه النافذة عبر `acquireNativeFeedManager`، ولا نظام تحميل
@@ -35,6 +36,7 @@ import {
   type NativeFeedSessionHandle,
 } from '@/lib/ads/nativeFeed';
 import { createPopularitySlotLifecycle } from '@/lib/ads/popularitySlot';
+import { createPlacementRun, type PlacementLease, type PlacementRun } from '@/lib/ads/placementRun';
 import { adPreloadQueue } from '@/lib/ads/preload';
 /** تدفق الإعلان لهذه النافذة: معرّف واحد، فلا مدير ثانٍ عند إعادة الرسم. */
 const POPULARITY_SHEET_FEED_ID = 'aani-popularity-sheet';
@@ -60,6 +62,7 @@ type PopularityAdBannerProps = {
 
 export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
   const elementRef = useRef<HTMLDivElement | null>(null);
+  const managerRef = useRef<NativeFeedManager | null>(null);
   const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
 
   // منصة التشغيل الفعلية ووحدة البناء: بطاقة واحدة تحكم الطلب كله، فبلا
@@ -105,11 +108,14 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
     };
 
     /**
-     * تفريغ واحد: المفتاح يُسقط من الطابور، والعنصر يُفصل، والمدير يُحرَّر.
+     * تفريغ واحد لموارد هذه النافذة: العنصر يُفصل، والمدير يُحرَّر.
      * كل خطوة محمية: تنظيف لا يرمي ولا ينقص مرجعاً أكثر من مرة.
+     *
+     * لا يُسقط هذا التفريغ مهمة الطابور: إسقاط المنتظرة والجارية في
+     * `createPlacementRun` وحده (`dropWaitingTask`)، فإسقاط مهمة بدأت هنا
+     * يسوّي وعدها قبل أن تنتهي ويحرر مقعدها فعلاً.
      */
     const releaseSlot = async (): Promise<void> => {
-      adPreloadQueue.drop(preloadKey);
       const current = manager;
       if (attached && current) {
         attached = false;
@@ -122,66 +128,49 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
       const release = releaseManager;
       releaseManager = null;
       manager = null;
+      managerRef.current = null;
       release?.();
     };
 
-    const lifecycle = createPopularitySlotLifecycle({
-      load: async () => {
-        // الموافقة (UMP/ATT) شرط قبل أي طلب؛ رفضها أو فشلها = لا إعلان.
-        let consented = false;
-        try {
-          consented = await ensureAdConsent();
-        } catch {
-          consented = false;
-        }
-        if (!active) return false;
-        if (!consented) return false;
-
-        // واجهة الإضافة وحدها عند الحاجة: لا مكتبة أصلية على الويب.
-        let api: NativeFeedApi | null = null;
-        try {
-          const mod = (await import('@capacitor-community/admob')) as unknown as {
-            NativeAdFeed?: {
-              create(options: unknown): Promise<NativeFeedSessionHandle>;
-            };
-            NativeAdTemplate?: { Small?: unknown };
+    /** استيراد الإضافة عند الحاجة فقط، ثم المدير الواحد لهذه النافذة. */
+    const acquire = async (): Promise<PlacementLease | null> => {
+      // واجهة الإضافة وحدها عند الحاجة: لا مكتبة أصلية على الويب.
+      let api: NativeFeedApi | null = null;
+      try {
+        const mod = (await import('@capacitor-community/admob')) as unknown as {
+          NativeAdFeed?: {
+            create(options: unknown): Promise<NativeFeedSessionHandle>;
           };
-          const small = mod.NativeAdTemplate?.Small;
-          if (mod.NativeAdFeed?.create && small) {
-            api = {
-              create: (options) => mod.NativeAdFeed!.create(options),
-              mediumTemplate: small,
-              smallTemplate: small,
-            };
-          }
-        } catch {
-          api = null;
+          NativeAdTemplate?: { Small?: unknown };
+        };
+        const small = mod.NativeAdTemplate?.Small;
+        if (mod.NativeAdFeed?.create && small) {
+          api = {
+            create: (options) => mod.NativeAdFeed!.create(options),
+            mediumTemplate: small,
+            smallTemplate: small,
+          };
         }
-        // أُغلقت النافذة أثناء الاستيراد: لا إنشاء ولا حجز.
-        if (!active) return false;
-        if (!api) return false;
+      } catch {
+        api = null;
+      }
+      if (!api) return null;
 
-        // مدير واحد لهذه النافذة (لا مدير لكل إعادة رسم)، بقالب Small
-        // (120px) وباستثناء نافذة الشعبية من الإيقاف العام.
-        const acquired = await acquireNativeFeedManager({
-          api,
-          unitId: unit,
-          feedId: POPULARITY_SHEET_FEED_ID,
-          overlay: popularitySheetOverlay,
-          createOptions: { template: api.smallTemplate },
-        });
-        if (!active) {
-          if (acquired.ok) acquired.release();
-          return false;
-        }
-        if (!acquired.ok) return false;
-        manager = acquired.manager;
-        releaseManager = acquired.release;
-
-        // التحميل يمر بالطابور المشترك: مقعد واحد للسقف، ولا طلب مكرر
-        // للمفتاح نفسه، ومقعد التحميل يبقى حتى نهاية طلب SDK الفعلي.
-        const queued = adPreloadQueue.prepare(preloadKey, async () => {
-          if (!active) return false;
+      // مدير واحد لهذه النافذة (لا مدير لكل إعادة رسم)، بقالب Small
+      // (120px) وباستثناء نافذة الشعبية من الإيقاف العام.
+      const acquired = await acquireNativeFeedManager({
+        api,
+        unitId: unit,
+        feedId: POPULARITY_SHEET_FEED_ID,
+        overlay: popularitySheetOverlay,
+        createOptions: { template: api.smallTemplate },
+      });
+      if (!acquired.ok) return null;
+      manager = acquired.manager;
+      managerRef.current = acquired.manager;
+      releaseManager = acquired.release;
+      return {
+        async attach() {
           const current = manager;
           if (!current) return false;
           const attachedOk = await current.attach(slotKey, element, {
@@ -189,48 +178,57 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
             onFailed: () => settle('failed'),
             onLoadSettled: (outcome) => settle(outcome),
           });
-          if (!attachedOk) {
-            settle('failed');
-            return false;
-          }
-          attached = true;
-          // أُغلقت النافذة أثناء الإرفاق: يُفصل الآن، فلا إعلان بعد الإغلاق.
-          if (!active) {
-            attached = false;
-            try {
-              await current.detach(slotKey);
-            } catch {
-              // فصل فاشل لا يمنع تحرير المدير في مسار الإغلاق.
-            }
-            return false;
-          }
-          // فشل التحميل أثناء الإرفاق: لا طلب ثانٍ لهذه الفتحة.
-          if (settled) return false;
+          if (attachedOk) attached = true;
+          return attachedOk;
+        },
+        async reload() {
+          const current = manager;
+          if (!current) return false;
           // بدء طلب SDK صراحةً لهذا الموضع، ثم انتظار نهايته الفعلية.
-          const started = await current.reload(slotKey);
-          if (!started) {
-            settle('failed');
-            return false;
-          }
-          return (await loadSettled) === 'loaded';
+          return current.reload(slotKey);
+        },
+        loaded: () => loadSettled,
+        cancel() {
+          // نهاية الدورة: أحداث ظهور/إيراد SDK المتأخرة لهذه الشريحة لا
+          // تُحتسب، ولا يُفصل العنصر ولا يُحرَّر مقعد الطابور هنا.
+          manager?.cancel(slotKey);
+        },
+        dispose: () => releaseSlot(),
+      };
+    };
+
+    let currentRun: PlacementRun | null = null;
+    const lifecycle = createPopularitySlotLifecycle({
+      load: async () => {
+        // دورة الطلب نفسها في `placementRun`: الموافقة ← الاستيراد ← المدير ←
+        // الطابور ← الإرفاق ← التحميل، ونهاية واحدة، وحدّ شامل واحد يُبطل كل
+        // مرحلة متأخرة — بما فيها الموافقة والاستيراد، وقبل إدخال مهمة الطابور.
+        const run = createPlacementRun({
+          queue: adPreloadQueue,
+          key: preloadKey,
+          wanted: () => active && Boolean(elementRef.current),
+          consent: () => ensureAdConsent(),
+          acquire,
+          settle: (outcome) => {
+            setState(outcome === 'shown' ? 'ad' : 'none');
+          },
         });
-        const loaded = (await queued) === true;
-        // أُغلقت النافذة أثناء التحميل: الإغلاق فصل وحرّر، ولا عرض بعده.
-        if (!active) return false;
-        if (!loaded) {
-          setState('none');
-          void releaseSlot();
-          return false;
-        }
-        setState('ad');
-        return true;
+        currentRun = run;
+        const outcome = await run.start();
+        // نهاية الدورة: لا مساحة ولا مدير ولا حجز معلّق بعدها.
+        if (outcome !== 'shown') await releaseSlot();
+        return outcome === 'shown';
       },
       pause: async () => (manager ? manager.pause() : false),
       resume: () => (manager ? manager.resume() : false),
       dispose: async () => {
+        // الإغلاق: يُبطل الحدّ الشامل وكل مرحلة متأخرة، ثم يُفرّغ مرة واحدة.
+        currentRun?.close();
+        currentRun = null;
         await releaseSlot();
       },
     });
+
     void lifecycle.start();
 
     // الخلفية والعودة: يُخفى الإعلان في الخلفية ويُستأنف مرة واحدة عند
@@ -261,26 +259,45 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
       active = false;
       removeAppState?.();
       removeAppState = null;
-      // الإغلاق: يُبطل المحاولة الجارية ثم يُفرّغ الموارد مرة واحدة.
+      // الإغلاق: يُبطل الحدّ الشامل والمهمة المنتظرة ثم يُفرّغ الموارد مرة.
       void lifecycle.close();
       setState('idle');
     };
   }, [open, canShow, unit]);
 
+  // إظهار المساحة (120px) يغيّر التخطيط: قياس مرة واحدة بعد الظهور، فالإعلان
+  // رُسم وهو مقصوص (بلا مساحة) ولا يبقى على موضع قديم.
+  useEffect(() => {
+    if (state !== 'ad') return;
+    void managerRef.current?.invalidateLayout();
+  }, [state]);
+
   if (!canShow || state === 'none') return null;
+
+  // المساحة والعلامتان تظهران بعد `nativeAdLoaded` وحده: أثناء التحميل لا مساحة
+  // محجوزة ولا صندوق أسود، والحاوية موجودة مقصوصة فحسب ليرسم فوقها SDK جوجل.
+  const showing = state === 'ad';
 
   return (
     <div
-      className="shrink-0 border-b border-white/10 px-3 pb-2 pt-1"
+      className={
+        showing
+          ? 'shrink-0 border-b border-white/10 px-3 pb-2 pt-1'
+          : 'pointer-events-none h-0 w-full overflow-hidden'
+      }
       data-ad-placement="popularity_sheet"
-      aria-label="إعلان"
+      data-ad-state={showing ? 'shown' : 'loading'}
+      aria-label={showing ? 'إعلان' : undefined}
+      aria-hidden={showing ? undefined : true}
     >
-      <div className="flex items-center gap-1.5 pb-1">
-        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-          إعلان
-        </span>
-        <span className="text-[10px] leading-none text-zinc-500">ممول</span>
-      </div>
+      {showing ? (
+        <div className="flex items-center gap-1.5 pb-1">
+          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+            إعلان
+          </span>
+          <span className="text-[10px] leading-none text-zinc-500">ممول</span>
+        </div>
+      ) : null}
       {/* المساحة التي يرسم فوقها SDK جوجل الإعلان داخل النافذة. */}
       <div
         ref={elementRef}

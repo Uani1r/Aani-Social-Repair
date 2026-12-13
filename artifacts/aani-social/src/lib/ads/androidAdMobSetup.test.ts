@@ -45,6 +45,7 @@ const nativeAdFrame = read('src/components/ads/NativeAdFrame.tsx');
 const popularityAdBanner = read('src/components/ads/PopularityAdBanner.tsx');
 const popularityBanner = read('src/lib/ads/popularityBanner.ts');
 const reelAdSlide = read('src/components/ads/ReelAdSlide.tsx');
+const placementRun = read('src/lib/ads/placementRun.ts');
 const adsIndex = read('src/lib/ads/index.ts');
 
 test('إضافة AdMob: تبعية تشغيل ومشروع Gradle يعتمده التطبيق', () => {
@@ -172,15 +173,29 @@ test('لا تُطلب قراءة موافقة غير موجودة على الج�
 test('بوّابة الموافقة المشتركة تخدم كل مواضع Android', () => {
   // المواضع الستة: Feed (NativeAdFrame) وReels وStories (providerNative)
   // وNative (المزوّد نفسه) وRewarded (adRewards) وبانر الشعبية — كلها البوّابة
-  // نفسها، فلا منطق موافقة ثانٍ لكل موضع.
-  assert.equal(nativeAdFrame.includes('await ensureAdConsent()'), true, 'إعلان التدفق بلا البوّابة');
-  assert.equal(reelAdSlide.includes('await ensureAdConsent()'), true, 'إعلان الريلز بلا البوّابة');
+  // نفسها، فلا منطق موافقة ثانٍ لكل موضع. ودورة الطلب المشتركة هي التي تنفّذ
+  // الموافقة، فالمكوّن يمرر البوّابة إليها ولا يقرأ UMP بنفسه.
+  assert.equal(nativeAdFrame.includes('consent: ensureAdConsent'), true, 'إعلان التدفق بلا البوّابة');
+  assert.equal(reelAdSlide.includes('consent: ensureAdConsent'), true, 'إعلان الريلز بلا البوّابة');
   assert.equal(providerNative.includes('await ensureAdConsent()'), true, 'مزوّد Android بلا البوّابة');
   assert.equal(
-    popularityAdBanner.includes('await ensureAdConsent()'),
+    popularityAdBanner.includes('consent: () => ensureAdConsent()'),
     true,
     'بانر الشعبية بلا البوّابة',
   );
+  // والدورة المشتركة تستدعي البوّابة قبل حصول المدير، ثم الحجز والتحميل في
+  // مهمة الطابور بعدها — فلا مدير ولا حجز ولا طلب قبل الموافقة.
+  const consentAt = placementRun.indexOf('Promise.race([consentOutcome(), closedSignal])');
+  const acquireAt = placementRun.indexOf('const acquireAttempt = input.acquire();');
+  assert.ok(consentAt > 0, 'دورة الطلب لا تستدعي بوابة الموافقة');
+  assert.ok(acquireAt > consentAt, 'حصول المدير قبل بوابة الموافقة');
+  assert.equal(placementRun.includes('if (input.reserve) {'), true, 'لا حجز في مهمة الطابور');
+  assert.equal(
+    placementRun.includes('await input.queue.prepare(input.key, runTask);'),
+    true,
+    'لا مهمة طابور بعد الموافقة والمدير',
+  );
+  assert.equal(placementRun.includes('if (consented !== true)'), true, 'رفض الموافقة لا يمنع الطلب');
   assert.equal(popularityAdBanner.includes('requestConsentInfo'), false, 'قراءة UMP في البانر');
   // «اكسب مجاناً» يقرأ البوّابة نفسها بقراءة تُفرّق الرفض الصريح من الفشل المؤقت.
   assert.equal(adRewards.includes('androidConsentGate.ensure()'), true);

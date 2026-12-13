@@ -87,13 +87,13 @@
 
 ## ما لا يدعمه الإصدار المثبَّت (ولا يُدّعى)
 
-- **Native داخل Reels**: `NativeAdFeed` لتدفق التمرير، وليس عارض pager بملء
-  الشاشة؛ والتمرير الافتراضي (virtual scroll) غير مدعوم في 8.5.1. لذلك
-  `nativePlacementSupported('reels') === false`، ويعيد `unsupported` بدل إدعاء
-  دعم قد يوقف الفيديو أو يغيّر ترتيب المقاطع. **Reels أصلي غير مكتمل بهذا
-  الإصدار** — البديل الآمن هو Interstitial بين المقاطع بعد إيقاف الفيديو
-  مؤقتاً وحفظ `activeIndex` واستئنافه، وهذا يحتاج قراراً منفصلاً واختباراً على
-  جهاز حقيقي. لا يُعلن مكتملاً قبل ذلك.
+- **Reels على iOS**: `NativeAdFeed` يخدم Reels على Android وحده
+  (`REELS_NATIVE_PLATFORMS`) كشريحة كاملة الارتفاع داخل التسلسل العمودي نفسه
+  (جذر تمرير واحد وشرائح بارتفاع ثابت)، لا Interstitial ملء الشاشة فوق المقاطع.
+  iOS يبقى «غير مدعوم» في هذا الإصدار (`nativePlacementIssue` =
+  `unsupported_platform`) حتى يُختبر على جهاز حقيقي، فلا يُعلن مدعوماً بلا ذلك.
+  ووحدة Reels وحدة **Native** (NativeAdFeed) لا وحدة Interstitial، ووضع وحدة
+  Interstitial مكانها يجعل الطلب بلا تعبئة.
 - **Interstitial ويب**: غير متوفر على الويب (الأصلي فقط).
 
 ## القيم الخارجية المطلوبة (لا تُخترع)
@@ -111,7 +111,7 @@
 | وحدة تدفق iOS | `VITE_ADS_IOS_UNIT_HOME_FEED` | AdMob → Ad units (Native، Medium) | Native Feed على iOS |
 | وحدة قصص Android | `VITE_ADS_ANDROID_UNIT_STORIES` | AdMob → Ad units (Interstitial) | Stories على Android |
 | وحدة قصص iOS | `VITE_ADS_IOS_UNIT_STORIES` | AdMob → Ad units (Interstitial) | Stories على iOS |
-| وحدة ريلز Android | `VITE_ADS_ANDROID_UNIT_REELS` | AdMob → Ad units (Interstitial) | Reels على Android وحده (iOS غير مدعوم في هذا الإصدار) |
+| وحدة ريلز Android | `VITE_ADS_ANDROID_UNIT_REELS` | AdMob → Ad units (Native — NativeAdFeed) | Reels على Android وحده (iOS غير مدعوم في هذا الإصدار) |
 
 معرّف Android لا يُستخدم على iOS والعكس، وغياب وحدة منصة يعني `no_provider`
 في ذلك الموضع عليها وحدها. المتغيرات القديمة `VITE_ADS_NATIVE_UNIT_*` توافق

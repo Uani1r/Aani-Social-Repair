@@ -14,10 +14,14 @@
  *  عدّاد الطابور الداخلي وحده.
  *  7. إعلان القصص: تجهيز قبل موعد الاستحقاق بمجموعة، وبلا موافقة محفوظة لا
  *     تجهيز، و`clear` ثم `prepare` قبل انتهاء التحميل الأول.
+ *  8. تعليق العملية الأصلية (`prepareInterstitial`): انتهاء حدّ المهمة يُسوّي
+ *     الوعد ويُهمل النتيجة المتأخرة، ومقعد التحميل الحقيقي يبقى محجوزاً حتى
+ *     تنتهي العملية، فلا تحميل ثانٍ فوقها ولا طابور مقفول بلا نهاية.
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { AD_NATIVE_PREPARE_DEADLINE_MS, type AdDeadlineTimer } from './loadGate';
 import {
   AD_PRELOAD_CONCURRENCY,
   AD_PRELOAD_MARGIN_PX,
@@ -79,6 +83,33 @@ function tasks() {
     resolveTask,
     peak: () => peak,
     live: () => live,
+  };
+}
+
+/** مؤقت يدوي: يسجّل المهلة ولا ينفّذها إلا عند الطلب. */
+function manualTimer() {
+  const pending = new Map<number, { run: () => void; ms: number }>();
+  let seq = 0;
+  const timer: AdDeadlineTimer = {
+    set(run, ms) {
+      seq += 1;
+      pending.set(seq, { run, ms });
+      return seq;
+    },
+    clear(handle) {
+      pending.delete(handle as number);
+    },
+  };
+  const fireAll = () => {
+    const queued = [...pending.values()];
+    pending.clear();
+    for (const entry of queued) entry.run();
+  };
+  return {
+    timer,
+    fireAll,
+    count: () => pending.size,
+    delay: () => [...pending.values()][0]?.ms ?? 0,
   };
 }
 
@@ -444,4 +475,164 @@ test('clear ثم prepare قبل انتهاء التحميل الأول: تجهي
   assert.equal(pending.length, 3);
   pending[2].resolve();
   assert.equal(await third, true);
+});
+
+
+test('تعليق العملية الأصلية: الحدّ يُسوّي الانتظار ويُبقي المقعد حتى تنتهي فعلاً', async () => {
+  const timers = manualTimer();
+  const queue = createAdPreloadQueue(2);
+  const t = tasks();
+  const hung = queue.prepare('stories:unit', t.task('stories'), {
+    deadlineMs: AD_NATIVE_PREPARE_DEADLINE_MS,
+    timer: timers.timer,
+  });
+  await flush();
+  assert.deepEqual(t.started, ['stories']);
+  assert.equal(queue.running(), 1);
+  assert.equal(timers.delay(), AD_NATIVE_PREPARE_DEADLINE_MS, 'المهلة المضبوطة');
+
+  // انتهاء الحدّ: الوعد يُسوّى فورًا والمفتاح يزول، فلا منتظر معلّق.
+  timers.fireAll();
+  assert.equal(await hung, null, 'تعليق SDK لم يُنهِ الانتظار');
+  assert.equal(queue.has('stories:unit'), false);
+  // ومقعد العملية الأصلية يبقى محجوزًا: لا يُحرَّر قبل انتهائها.
+  assert.equal(queue.running(), 1, 'حُرّر مقعد تحميل ما زال جاريًا');
+  assert.equal(t.live(), 1);
+
+  // موضع آخر يعمل بالمقعد الثاني: الطابور ليس مقفولًا والسقف لم يُتجاوز.
+  const feed = queue.prepare('feed:slot', t.task('feed'));
+  await flush();
+  assert.deepEqual(t.started, ['stories', 'feed'], 'الموضع الآخر لم يبدأ بعد التعليق');
+  assert.equal(queue.running(), 2);
+
+  // إعادة استخدام المفتاح المعلّق: لا تحميل ثانٍ فوق عملية ما زالت تعمل.
+  const retry = queue.prepare('stories:unit', t.task('stories-2'), {
+    deadlineMs: AD_NATIVE_PREPARE_DEADLINE_MS,
+    timer: timers.timer,
+  });
+  await flush();
+  assert.deepEqual(t.started, ['stories', 'feed'], 'تحميل ثانٍ فوق العملية المعلّقة');
+  assert.equal(queue.running(), 2);
+  assert.equal(t.live(), 2);
+
+  // انتهاء العملية الأصلية المتأخرة يحرّر مقعدها وحده، فيبدأ المفتاح المنتظر.
+  t.resolveTask('stories');
+  await flush();
+  assert.deepEqual(t.started, ['stories', 'feed', 'stories-2'], 'المنتظر لم يبدأ بعد انتهائها');
+  assert.equal(t.live(), 2);
+  assert.ok(t.peak() <= AD_PRELOAD_CONCURRENCY, `تجاوز السقف: ${t.peak()}`);
+
+  t.resolveTask('feed');
+  t.resolveTask('stories-2');
+  assert.equal(await retry, 'stories-2');
+  assert.equal(await feed, 'feed');
+  await flush();
+  assert.equal(queue.running(), 0);
+  assert.equal(queue.size(), 0);
+});
+
+test('إعلان القصص: تعليق prepareInterstitial لا يعرض متأخرًا ولا يقفل الطابور', async () => {
+  const timers = manualTimer();
+  const queue = createAdPreloadQueue(2);
+  const native: Array<() => void> = [];
+  let nativeStarted = 0;
+  // ربط المزوّد الأصلي نفسه: الطابور بحدّ العملية الأصلية.
+  const preload = createStoryAdPreload({
+    consent: () => 'granted',
+    unit: () => 'unit-stories',
+    prepareAd: async (unit) => {
+      const loaded = await queue.prepare(`stories:${unit}`, () => {
+        nativeStarted += 1;
+        return new Promise<boolean>((resolve) => {
+          native.push(() => resolve(true));
+        });
+      }, {
+        deadlineMs: AD_NATIVE_PREPARE_DEADLINE_MS,
+        timer: timers.timer,
+      });
+      if (loaded !== true) throw new Error('Story interstitial preload failed');
+    },
+  });
+
+  const first = preload.prepare();
+  await flush();
+  assert.equal(nativeStarted, 1, 'تجهيز Interstitial لم يبدأ');
+  assert.equal(queue.running(), 1);
+
+  // SDK معلّق: انتهاء الحدّ ينهي الانتظار، ولا إعلان يُعلن أو يُستهلك.
+  timers.fireAll();
+  assert.equal(await first, false, 'تعليق prepareInterstitial لم ينتهِ');
+  assert.equal(preload.prepared('unit-stories'), false, 'تجهيز أُعلن بعد انتهاء الحدّ');
+  assert.equal(preload.consume('unit-stories'), false, 'إعلان متأخر يُستهلك');
+  assert.equal(queue.running(), 1, 'حُرّر مقعد عملية Interstitial ما زالت تعمل');
+
+  // فتح جديد والعملية القديمة معلّقة: لا تحميل ثانٍ فوقها، ولا انتظار بلا حدّ.
+  const retry = preload.prepare();
+  await flush();
+  assert.equal(nativeStarted, 1, 'تحميل ثانٍ فوق عملية SDK معلّقة');
+  timers.fireAll();
+  assert.equal(await retry, false, 'انتظار بلا حدّ خلف عملية معلّقة');
+
+  // انتهاء العملية المتأخرة يحرّر مقعدها، ولا يُعلن تجهيزًا متأخرًا.
+  native[0]();
+  await flush();
+  assert.equal(queue.running(), 0);
+  assert.equal(preload.prepared('unit-stories'), false, 'تجهيز متأخر بعد الحدّ');
+
+  // الطابور ليس مقفولًا: تجهيز جديد يعمل ويُستهلك.
+  const fresh = preload.prepare();
+  await flush();
+  assert.equal(nativeStarted, 2, 'الطابور بقي مقفولًا بعد العملية المتأخرة');
+  native[1]();
+  assert.equal(await fresh, true);
+  assert.equal(preload.prepared('unit-stories'), true);
+  assert.equal(preload.consume('unit-stories'), true);
+  await flush();
+  assert.equal(queue.running(), 0);
+});
+
+
+test('hold وdrop: إسقاط مهمة بدأت لا يُلغي حماية عمليتها ولا يحرّر مقعدها', async () => {
+  const timers = manualTimer();
+  const queue = createAdPreloadQueue(2);
+  const t = tasks();
+  let releaseNative: () => void = () => undefined;
+  const native = new Promise<void>((resolve) => {
+    releaseNative = resolve;
+  });
+  const task = queue.prepare('stories:held', (control) => {
+    control.hold(native);
+    return t.task('held')();
+  }, {
+    deadlineMs: AD_NATIVE_PREPARE_DEADLINE_MS,
+    timer: timers.timer,
+  });
+  await flush();
+  assert.equal(queue.running(), 1, 'المقعد لم يُحجز');
+
+  // إسقاط كإغلاق عارض القصص: يُسوّى الوعد، ولا تُلغى مهلة حماية العملية.
+  queue.drop('stories:held');
+  assert.equal(await task, null);
+  timers.fireAll();
+  await flush();
+  assert.equal(queue.running(), 1, 'حُرّر مقعد عملية ما زالت معلّقة');
+
+  // المفتاح محجوز للعملية الحيّة: تحميل ثانٍ لا يبدأ فوقها.
+  const retry = queue.prepare('stories:held', t.task('next'), {
+    deadlineMs: AD_NATIVE_PREPARE_DEADLINE_MS,
+    timer: timers.timer,
+  });
+  await flush();
+  assert.deepEqual(t.started, ['held'], 'تحميل ثانٍ فوق عملية معلّقة');
+
+  // نهاية العملية الأصلية تحرّر المقعد، فيبدأ المنتظر.
+  releaseNative();
+  t.resolveTask('held');
+  await flush();
+  assert.deepEqual(t.started, ['held', 'next'], 'المنتظر لم يبدأ بعد نهاية العملية');
+  t.resolveTask('next');
+  assert.equal(await retry, 'next');
+  await flush();
+  assert.equal(queue.running(), 0);
+  assert.equal(queue.size(), 0);
 });

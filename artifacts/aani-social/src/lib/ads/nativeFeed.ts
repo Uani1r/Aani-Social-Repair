@@ -17,6 +17,25 @@
  *   (NativeAdPluginEvents.AdImpression في 8.5.1) هو حدث الظهور الموثّق
  *   الوحيد، و`nativeAdPaid` حدث إيراد لا ظهور، و`nativeAdFailedToLoad`
  *   فشل تحميل يُخفي البطاقة ويحرّر حجزها.
+ * - **الإلغاء صريح لا مشتق من التحميل**: الشريحة تُلغى بـ`cancel` (أو بالفصل)
+ *   فتتجاهل `dispatch` ظهورها وإيرادها المتأخرين، بلا فصل العنصر وبلا تحرير
+ *   مقعد الطابور. وانتهاء التحميل الطبيعي ليس إلغاءً: أحداث الشريحة النشطة
+ *   بعده تُمرَّر، لأن الظهور الموثّق يصل غالباً بعد `nativeAdLoaded`.
+ * - **الإلغاء يسبق الإرفاق**: لكل مفتاح جيل إلغاء يُقرأ قبل أول انتظار في
+ *   `attach`، ويُفحص بعد `ensureReady` وبعد انتظار تحميل سابق وبعد `pause`
+ *   وقبل الإرفاق. فإلغاء أثناء تعليق أي منها لا يبدأ طلب إعلان ولا يعيد
+ *   تنشيط إعلان أُلغي، وإرفاق جديد بعد الإلغاء يقرأ جيلاً أحدث فيعمل عادياً.
+ * - **تجهيز محدود**: `ensureReady` و`pause` تُحدّان بـ
+ *   `NATIVE_FEED_PREPARE_TIMEOUT_MS`، وانتظار تحميل سابق محدود بمهلة التحميل
+ *   نفسها — فلا يبقى مقعد الطابور محجوزاً بلا نهاية إن لم تُحسم عملية لا يعطي
+ *   الجسر إلغاءً لها، ولا تتوقف بقية الإعلانات بعدها.
+ * - **التدمير ينتظر التجهيز الجاري**: `destroy` يُعلن أولاً فلا تسجيل مستمع
+ *   ولا إرفاق ولا تحميل ولا فصل ولا إعادة تحميل بعده، ثم ينتظر نهايات التجهيز
+ *   والإخفاء والإرفاق والتحميل والفصل وإعادة التحميل بحدّ. ولا يهدم المقبض ما
+ *   دامت أيٌّ منها تستخدمه: كل عملية تنتهي تعيد تقييم التدمير، فيُهدم مرة
+ *   واحدة بعد نهايتها كلها. وتسجيل مستمع اكتمل بعد الطلب يُزيل نفسه ولا يدخل
+ *   قائمة سبق إفراغها، فلا يتسرّب مستمع ولا يُستدعى `handle.destroy()` على
+ *   مقبض ما زال مستخدماً.
  * - `invalidateLayout` يُمرَّر إلى الإضافة بعد تغيّر تخطيط يقوده التطبيق
  *   (تبديل الشريحة الظاهرة) فيُعاد القياس بلا إعادة إنشاء ولا طلب ثانٍ.
  * - مهلة تحميل آمنة (`NATIVE_FEED_LOAD_TIMEOUT_MS`): إن لم يصل نهاية تحميل
@@ -251,6 +270,11 @@ export interface NativeFeedManager {
     handlers?: NativeFeedSlotHandlers,
   ): Promise<boolean>;
   detach(slotKey: string): Promise<void>;
+  /**
+   * يُلغي الشريحة: أحداث الظهور/الإيراد المتأخرة منها لا تُبلَّغ، ولا يُفصل
+   * العنصر ولا يُحرَّر مقعد الطابور (العملية الأصلية قد تكون جارية). آمن ومتكرر.
+   */
+  cancel(slotKey: string): void;
   /** يبدأ طلب SDK لهذا الموضع صراحةً، ويعيد false عند تعذّر بدء التحميل. */
   reload(slotKey: string): Promise<boolean>;
   /**
@@ -339,20 +363,37 @@ export interface NativeFeedOverlayState {
  */
 export const NATIVE_FEED_LOAD_TIMEOUT_MS = 10_000;
 
+/**
+ * مهلة تجهيز الشريحة قبل الإرفاق: تسجيل المستمعين (`ensureReady`) وانتظار
+ * `handle.pause()`.
+ *
+ * الإضافة لا تعطي إلغاءً لهذه الخطوات، فإن لم تُحسم بقيت مهمة الطابور محجوزة
+ * بلا نهاية فتوقفت الإعلانات التالية كلها. انتهاء المهلة = لا إرفاق في هذه
+ * المحاولة، والعملية المتأخرة تُهمل ولا تبدأ طلب إعلان بعد الإلغاء.
+ */
+export const NATIVE_FEED_PREPARE_TIMEOUT_MS = 4_000;
+
 export function createNativeFeedManager(input: {
   feedId: string;
   handle: NativeFeedSessionHandle;
   /** مهلة التحميل بالمللي ثانية؛ الافتراضي `NATIVE_FEED_LOAD_TIMEOUT_MS`. */
   loadTimeoutMs?: number;
+  /** مهلة التجهيز قبل الإرفاق؛ الافتراضي `NATIVE_FEED_PREPARE_TIMEOUT_MS`. */
+  prepareTimeoutMs?: number;
 }): NativeFeedManager {
   const feedId = input.feedId.trim();
   const handle = input.handle;
   const loadTimeoutMs = Number.isFinite(input.loadTimeoutMs)
     ? Math.max(0, Math.trunc(input.loadTimeoutMs as number))
     : NATIVE_FEED_LOAD_TIMEOUT_MS;
+  const prepareTimeoutMs = Number.isFinite(input.prepareTimeoutMs)
+    ? Math.max(0, Math.trunc(input.prepareTimeoutMs as number))
+    : NATIVE_FEED_PREPARE_TIMEOUT_MS;
   const slots = new Map<string, {
     element: unknown;
     handlers: NativeFeedSlotHandlers;
+    /** ملغاة: لا ظهور ولا إيراد من أثر SDK بعد نهاية دورة الإعلان. */
+    active: boolean;
   }>();
   const pendingLoads = new Map<string, {
     promise: Promise<NativeFeedLoadOutcome>;
@@ -362,6 +403,49 @@ export function createNativeFeedManager(input: {
     timeout: ReturnType<typeof setTimeout> | null;
   }>();
   const listeners: NativeFeedHandle[] = [];
+  /**
+   * جيل الإلغاء لكل مفتاح شريحة.
+   *
+   * `cancel` (و`detach`) يرفعه، فأي إرفاق بدأ قبل الإلغاء لا يُكمل ولا يبدأ طلب
+   * SDK بعده — حتى لو كان ينتظر `ensureReady` أو `pause` وقت الإلغاء، وحتى لو
+   * لم تُنشأ شريحته بعد. وإرفاق جديد بعد الإلغاء يقرأ جيلاً أحدث فيعمل عادياً.
+   */
+  const cancelGeneration = new Map<string, number>();
+  const generationOf = (key: string): number => cancelGeneration.get(key) ?? 0;
+  const invalidate = (key: string): void => {
+    cancelGeneration.set(key, generationOf(key) + 1);
+  };
+  /**
+   * إرفاق جارٍ لكل مفتاح، وفصل وقع أثناءه: إرفاق متأخر لشريحة أُزيلت يُفصل
+   * فوراً، فلا يبقى إعلان بعد إزالة عنصره.
+   */
+  const attachingKeys = new Set<string>();
+  const removedWhileAttaching = new Set<string>();
+  /** هل أُلغيت المحاولة منذ بدئها (أو أُدمّر المدير)؟ */
+  const cancelledSince = (key: string, generation: number): boolean => (
+    destroyed || generationOf(key) !== generation
+  );
+  /**
+   * يحدّ انتظار التجهيز: انتهاؤه = لا إرفاق في هذه المحاولة. العملية المتأخرة
+   * تُهمل (نتيجتها لا تسمح بإرفاق)، فلا يبقى مقعد الطابور محجوزاً بلا نهاية.
+   */
+  const bounded = <T>(work: Promise<T>, fallback: T): Promise<T> => {
+    if (!(prepareTimeoutMs > 0)) return work;
+    return new Promise<T>((resolve) => {
+      let done = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (value: T): void => {
+        if (done) return;
+        done = true;
+        if (timer !== null) clearTimeout(timer);
+        resolve(value);
+      };
+      timer = setTimeout(() => finish(fallback), prepareTimeoutMs);
+      void work.then(finish, () => finish(fallback));
+    });
+  };
+  /** يُعاد تقييم التدمير عند نهاية أي عملية أصلية؛ يُوصل بعد تعريفه. */
+  let nativeIdle = (): void => undefined;
   const settleLoad = (slotKey: string, outcome: NativeFeedLoadOutcome): void => {
     const pending = pendingLoads.get(slotKey);
     if (!pending) return;
@@ -371,6 +455,7 @@ export function createNativeFeedManager(input: {
       pending.onLoadSettled(outcome);
     } finally {
       pending.settle(outcome);
+      nativeIdle();
     }
   };
   /**
@@ -384,6 +469,12 @@ export function createNativeFeedManager(input: {
   let readyState: 'idle' | 'ready' | 'failed' = 'idle';
   let readyPromise: Promise<boolean> | null = null;
   let destroyed = false;
+  /**
+   * عمليات إرفاق أصلية بدأت وما زالت جارية: مهلة التحميل قد تنتهي قبل
+   * `handle.attach`، فلا يكفي انتهاء `loaded` دليلاً على انتهاء الإرفاق.
+   * التدمير ينتظرها، ولا يُترك إرفاق متأخر شريحة معلّقة بعد الإغلاق.
+   */
+  const pendingAttaches = new Set<Promise<unknown>>();
   let paused = false;
   let pauseAttempt: Promise<boolean> | null = null;
   /** فشل إخفاء الإعلان: يمنع الاستئناف والإرفاق حتى تنجح محاولة تالية. */
@@ -420,6 +511,11 @@ export function createNativeFeedManager(input: {
       return;
     }
     if (!slot) return;
+    // شريحة ملغاة (أُغلقت دورة الإعلان أو انتهى حدّها أو أُزيل عنصرها): لا
+    // ظهور ولا إيراد منها بعد الآن، فلا يُحتسب ظهور لدورة انتهت. أما الشريحة
+    // النشطة فأحداثها تُمرَّر حتى بعد نهاية التحميل الطبيعي — انتهاء التحميل
+    // ليس إلغاءً، والظهور الموثّق يصل غالباً بعده.
+    if (!slot.active) return;
     if (kind === 'impression') {
       slot.handlers.onImpression?.({
         feedId: identity.feedId,
@@ -430,46 +526,139 @@ export function createNativeFeedManager(input: {
     slot.handlers.onPaid?.(readPaidEvent(event));
   };
 
+  /**
+   * عمليات تجهيز جارية (`ensureReady` وتسجيل المستمعات، و`pause`).
+   *
+   * الإضافة لا تعطي إلغاءً لها، فالتدمير ينتظرها ولا يهدم المقبض تحتها. وتسجيل
+   * مستمع اكتمل بعد طلب التدمير يُزيل نفسه ولا يدخل قائمة سبق إفراغها، فلا
+   * يتسرّب مستمع ولا يُستدعى `handle.destroy()` على مقبض ما زال مستخدماً.
+   */
+  const preparing = new Set<Promise<unknown>>();
+  /**
+   * عمليات أصلية على المقبض نفسه: `handle.detach` (المباشر وفصل الإرفاق الملغى)
+   * و`handle.reload`. تُتبَّع مستقلة عن `preparing` و`pendingAttaches`
+   * و`pendingLoads`: انتهاء مهلة تحميل لا يعني انتهاء `reload`، ومهلة التجهيز
+   * لا تعني انتهاء `detach`، فلا يُهدم المقبض وعملية منها ما زالت جارية.
+   */
+  const nativeOps = new Set<Promise<unknown>>();
+  /** تدمير طُلب والمقبض لم يُهدم بعد: يُهدم عند نهاية العملية الجارية. */
+  let destroyPending = false;
+  /**
+   * هل عملية أصلية ما زالت تستخدم المقبض؟ التجهيز (`ensureReady`/`pause`)
+   * والإرفاق والتحميل والفصل وإعادة التحميل كلها عمليات لا يعطي الجسر إلغاءً
+   * لها، فلا يُهدم المقبض تحتها ولو انتهت واحدة منها.
+   */
+  const nativeBusy = (): boolean => (
+    preparing.size > 0
+    || pendingAttaches.size > 0
+    || pendingLoads.size > 0
+    || nativeOps.size > 0
+  );
+  /** يهدم المقبض بعد نهاية كل العمليات، مرة واحدة، ولا أثناء إحداها. */
+  const maybeDestroyHandle = (): void => {
+    if (!destroyed || !destroyPending || nativeBusy()) return;
+    destroyPending = false;
+    void quietly(() => handle.destroy());
+  };
+  // كل نهاية عملية أصلية (تجهيز، إخفاء، إرفاق، تحميل، فصل، إعادة تحميل) تعيد
+  // التقييم.
+  nativeIdle = maybeDestroyHandle;
+  /** يتتبّع عملية `detach`/`reload` أصلية: تُنتظر عند التدمير وحتى الخطأ. */
+  const trackNative = <T>(work: Promise<T>): Promise<T> => {
+    const tracked: Promise<T> = work.then(
+      (value) => {
+        nativeOps.delete(tracked);
+        maybeDestroyHandle();
+        return value;
+      },
+      (error) => {
+        nativeOps.delete(tracked);
+        maybeDestroyHandle();
+        throw error;
+      },
+    );
+    nativeOps.add(tracked);
+    return tracked;
+  };
+  /** يتتبّع عملية تجهيز: تُنتظر عند التدمير ولا تُترك بلا أثر. */
+  const trackPrepare = <T>(work: Promise<T>): Promise<T> => {
+    const tracked: Promise<T> = work.then(
+      (value) => {
+        preparing.delete(tracked);
+        maybeDestroyHandle();
+        return value;
+      },
+      (error) => {
+        preparing.delete(tracked);
+        maybeDestroyHandle();
+        throw error;
+      },
+    );
+    preparing.add(tracked);
+    return tracked;
+  };
+
   /** يسجّل المستمعات مرة واحدة؛ فشل مستمع أساسي = مدير غير صالح. */
   const ensureReady = (): Promise<boolean> => {
+    if (destroyed) return Promise.resolve(false);
     if (readyState === 'ready') return Promise.resolve(true);
     if (readyState === 'failed') return Promise.resolve(false);
     if (readyPromise) return readyPromise;
-    readyPromise = (async (): Promise<boolean> => {
+    readyPromise = trackPrepare((async (): Promise<boolean> => {
+      if (destroyed) return false;
       if (!handle.addListener) {
         readyState = 'failed';
         return false;
       }
       const addListener = handle.addListener.bind(handle);
+      /** مستمعات هذه المحاولة وحدها: تُزال كلها إن مات المدير أو فشل التسجيل. */
+      const registered: NativeFeedHandle[] = [];
+      const forget = async (listener: NativeFeedHandle): Promise<void> => {
+        const index = listeners.indexOf(listener);
+        if (index >= 0) listeners.splice(index, 1);
+        await quietly(() => listener.remove());
+      };
       const register = async (
         event: string,
         kind: 'impression' | 'paid' | 'failed' | 'loaded',
       ): Promise<boolean> => {
+        // لا تسجيل جديد بعد التدمير: لا مستمع يُضاف إلى مقبض ميت.
+        if (destroyed) return false;
+        let listener: NativeFeedHandle;
         try {
-          listeners.push(await addListener(event, (payload) => {
+          listener = await addListener(event, (payload) => {
             dispatch(payload, kind);
-          }));
-          return true;
+          });
         } catch {
           return false;
         }
+        // اكتمل التسجيل بعد طلب التدمير: يُزال فوراً ولا يُعتمد ولا يُضاف إلى
+        // قائمة التنظيف (سبق إفراغها)، فلا يتسرّب مستمع بعد موت المدير.
+        if (destroyed) {
+          await quietly(() => listener.remove());
+          return false;
+        }
+        registered.push(listener);
+        listeners.push(listener);
+        return true;
       };
       // المستمعان الأساسيان: بلا أحدهما لا احتساب ولا إخفاء عند الفشل.
       const impressionOk = await register('nativeAdImpression', 'impression');
       const failedOk = await register('nativeAdFailedToLoad', 'failed');
       const loadedOk = await register('nativeAdLoaded', 'loaded');
-      if (!impressionOk || !failedOk || !loadedOk) {
-        // تنظيف جزئي: لا مستمع يبقى ولا مقبض يعيش بلا احتساب أو ضبط تزامن.
-        for (const listener of listeners) await quietly(() => listener.remove());
-        listeners.length = 0;
+      if (!impressionOk || !failedOk || !loadedOk || destroyed) {
+        // تنظيف جزئي أو تدمير أثناء التسجيل: لا مستمع يبقى من هذه المحاولة.
+        const mine = registered.splice(0, registered.length);
+        for (const listener of mine) await forget(listener);
         readyState = 'failed';
         return false;
       }
       // الإيراد اختياري: فشله لا يمسّ الظهور.
       await register('nativeAdPaid', 'paid');
+      if (destroyed) return false;
       readyState = 'ready';
       return true;
-    })();
+    })());
     return readyPromise;
   };
 
@@ -484,9 +673,11 @@ export function createNativeFeedManager(input: {
     // موقوف فعلاً ونجح إخفاؤه: لا استدعاء مكرر بلا تحوّل (نفس الإيقاف).
     if (paused && !pauseFailed && pauseDone) return Promise.resolve(true);
     paused = true;
-    pauseAttempt = (async (): Promise<boolean> => {
+    pauseAttempt = trackPrepare((async (): Promise<boolean> => {
       try {
         await handle.pause?.();
+        // مدير مُدمَّر أثناء الإخفاء: لا حالة حجب ولا استئناف بعده.
+        if (destroyed) return false;
         pauseFailed = false;
         pauseDone = true;
         return true;
@@ -504,11 +695,12 @@ export function createNativeFeedManager(input: {
         return false;
       } finally {
         // المحاولة انتهت: يُسمح بمحاولة تالية (الفشل يبقى في pauseFailed)،
-        // ويُفصل أي استئناف كان ينتظر اكتمال هذا الإخفاء.
+        // ويُفصل أي استئناف كان ينتظر اكتمال هذا الإخفاء (لا استئناف بعد
+        // التدمير: `settleDeferredResume` يتجاهله).
         pauseAttempt = null;
         settleDeferredResume();
       }
-    })();
+    })());
     return pauseAttempt;
   };
 
@@ -585,19 +777,31 @@ export function createNativeFeedManager(input: {
     async attach(slotKey, element, handlers = {}) {
       const key = slotKey.trim();
       if (destroyed || !feedId || !key) return false;
-      const ready = await ensureReady();
-      if (!ready || destroyed) return false;
-      // لا يُعاد استخدام مفتاح شريحة حتى ينتهي تحميله السابق فعلياً.
+      // جيل الإلغاء يُقرأ قبل أول انتظار: إلغاء أثناء `ensureReady` أو `pause`
+      // يُبطل هذه المحاولة، فلا يبدأ طلب إعلان بعد نهاية دورة الإعلان.
+      const generation = generationOf(key);
+      // تسجيل المستمعات لا يُلغى من الجسر: يُنتظر بحدّ، فلا يبقى مقعد الطابور
+      // محجوزاً بلا نهاية إن لم يُحسم.
+      const ready = await bounded(ensureReady(), false);
+      if (!ready || cancelledSince(key, generation)) return false;
+      // لا يُعاد استخدام مفتاح شريحة حتى ينتهي تحميله السابق فعلياً. وهذا
+      // الانتظار محدود أصلاً بمهلة التحميل (`NATIVE_FEED_LOAD_TIMEOUT_MS`)، فلا
+      // يبقى معلّقاً بلا نهاية، ولا تبدأ شريحة ثانية بمفتاح التحميل نفسه.
       const previousLoad = pendingLoads.get(key);
       if (previousLoad) await previousLoad.promise;
-      if (destroyed) return false;
+      if (cancelledSince(key, generation)) return false;
       // نافذة مفتوحة أو إخفاء جارٍ/فاشل: يُنتظر اكتمال الإيقاف قبل الإرفاق،
-      // فلا يظهر إعلان فوق نافذة، ولا يُرفق إعلان بعد فشل الإخفاء.
+      // فلا يظهر إعلان فوق نافذة، ولا يُرفق إعلان بعد فشل الإخفاء. وإخفاء
+      // معلّق يُحدّ أيضاً، فلا يجمّد بقية الإعلانات.
       if (overlayOpen || paused || pauseFailed) {
-        const pausedOk = await pauseNow();
-        if (!pausedOk || destroyed) return false;
+        const pausedOk = await bounded(pauseNow(), false);
+        if (!pausedOk || cancelledSince(key, generation)) return false;
       }
-      slots.set(key, { element, handlers });
+      // آخر فحص قبل الإرفاق: لا عنصر يُرفق ولا SDK يبدأ طلباً بعد الإلغاء.
+      if (cancelledSince(key, generation)) return false;
+      // فصل قديم لا يمسّ إرفاقاً جديداً: العلامة تُقرأ لمحاولة واحدة.
+      removedWhileAttaching.delete(key);
+      slots.set(key, { element, handlers, active: true });
       if (handlers.onLoadSettled) {
         let settle!: (outcome: NativeFeedLoadOutcome) => void;
         const promise = new Promise<NativeFeedLoadOutcome>((resolve) => {
@@ -612,24 +816,82 @@ export function createNativeFeedManager(input: {
         });
       }
       if (handle.attach) {
+        // الإرفاق الأصلي قد يتأخر بعد انتهاء مهلة التحميل: يُتتبَّع حتى ينتهي،
+        // فلا يُعتبر انتهاؤه من انتهاء التحميل، ولا يُدمَّر المدير تحته.
+        attachingKeys.add(key);
+        const attaching = (async (): Promise<void> => {
+          await handle.attach?.(key, element);
+        })();
+        pendingAttaches.add(attaching);
+        /** فشل الإرفاق نفسه: لا عملية أخرى على المقبض بعده، فتُقيَّم نهايته هنا. */
+        let attachFailed = false;
         try {
-          await handle.attach(key, element);
+          await attaching;
         } catch {
+          attachFailed = true;
           slots.delete(key);
           settleLoad(key, 'failed');
           return false;
+        } finally {
+          pendingAttaches.delete(attaching);
+          attachingKeys.delete(key);
+          if (attachFailed) nativeIdle();
         }
+        // أُغلق المدير أو أُلغيت الشريحة أو أُزيلت أثناء الإرفاق: لا تبقى
+        // شريحة معلّقة على الإضافة، ولا يُعاد إنشاؤها بوصول الإرفاق المتأخر.
+        if (
+          cancelledSince(key, generation)
+          || removedWhileAttaching.has(key)
+          || slots.get(key)?.element !== element
+        ) {
+          removedWhileAttaching.delete(key);
+          slots.delete(key);
+          // الفصل أولاً: لا يُهدم المقبض قبل آخر استدعاء عليه (`settleLoad`
+          // نفسه قد يُهدم المقبض إن لم تبقَ عملية أخرى). والفصل عملية أصلية
+          // مُتتبَّعة: التدمير ينتظر انتهاءه.
+          await trackNative(quietly(() => handle.detach?.(element)));
+          // انتظار التحميل ينتهي فوراً: لا وعد معلّق ولا مؤقت يعيش بعد الإلغاء.
+          settleLoad(key, 'failed');
+          nativeIdle();
+          return false;
+        }
+      } else if (cancelledSince(key, generation)) {
+        // بلا مقبض إرفاق: لا شيء يُفصل، والشريحة تُزال فلا أحداث بعد الإلغاء.
+        slots.delete(key);
+        settleLoad(key, 'failed');
+        nativeIdle();
+        return false;
       }
+      nativeIdle();
       return true;
     },
     async detach(slotKey) {
       const key = slotKey.trim();
+      if (!key) return;
+      // إرفاق جارٍ لهذا المفتاح: يُعلَّم فلا يبقى إعلان بعد فصل عنصره، وإرفاق
+      // جديد لاحق لا يتأثر بفصل قديم (العلامة تُقرأ لمحاولة واحدة).
+      if (attachingKeys.has(key)) removedWhileAttaching.add(key);
       const slot = slots.get(key);
       if (!slot) return;
+      // ملغاة قبل الحذف: لا حدث متأخر لبطاقة أُزيلت يُبلَّغ.
+      slot.active = false;
       slots.delete(key);
       // التحميل الجاري لا يُحرَّر هنا: مقعده يبقى حتى حدث النهاية أو المهلة،
-      // فلا يبدأ تحميل ثالث فوق سقف التزامن لمجرد إزالة العنصر.
-      if (handle.detach) await quietly(() => handle.detach?.(slot.element));
+      // فلا يبدأ تحميل ثالث فوق سقف التزامن لمجرد إزالة العنصر. والفصل نفسه
+      // عملية أصلية: التدمير ينتظر انتهاءه.
+      if (handle.detach) await trackNative(quietly(() => handle.detach?.(slot.element)));
+    },
+    cancel(slotKey) {
+      const key = slotKey.trim();
+      if (!key) return;
+      // إلغاء صريح بلا فصل: يُبطل إرفاقاً جارياً لهذا المفتاح حتى لو لم تُنشأ
+      // شريحته بعد (ينتظر `ensureReady`/`pause`)، فلا يبدأ طلب SDK متأخر بعد
+      // نهاية دورة الإعلان، ويسكت أحداث الشريحة القائمة. آمن ومتكرر، ولا شيء
+      // بعده بعد التدمير.
+      invalidate(key);
+      const slot = slots.get(key);
+      if (!slot) return;
+      slot.active = false;
     },
     async reload(slotKey) {
       const key = slotKey.trim();
@@ -641,7 +903,9 @@ export function createNativeFeedManager(input: {
         return false;
       }
       try {
-        await handle.reload(key);
+        // إعادة التحميل عملية أصلية مستقلة: انتهاء مهلة `pendingLoads` ليس
+        // نهايتها، فالتدمير ينتظرها هي ولا يُهدم المقبض تحتها.
+        await trackNative(Promise.resolve(handle.reload(key)));
         return true;
       } catch {
         settleLoad(key, 'failed');
@@ -678,7 +942,9 @@ export function createNativeFeedManager(input: {
       const invalidate = handle.invalidateLayout;
       if (!invalidate) return false;
       try {
-        await invalidate.call(handle);
+        // إعادة القياس عملية أصلية أيضاً: تُنتظر عند التدمير ولا يُهدم المقبض
+        // تحتها، ونهايتها تعيد تقييم التدمير المؤجَّل.
+        await trackPrepare(invalidate.call(handle));
         return true;
       } catch (error) {
         // فشل إعادة القياس لا يُسقط الإعلان ولا يغيّر حجزه.
@@ -692,11 +958,27 @@ export function createNativeFeedManager(input: {
     },
     async destroy() {
       if (destroyed) return;
+      // يُعلن أولاً: لا تسجيل مستمع ولا إرفاق ولا تحميل جديد بعده، وكل تسجيل
+      // يكتمل بعد الآن يُزيل نفسه (في `register`).
       destroyed = true;
-      // لا نزيل مستمع الحدث ولا نهدم الجلسة قبل نهاية تحميل بدأه الطابور:
-      // مهلة التحميل تضمن نهايته، فلا يتعلّق التدمير على حدث لن يصل.
-      await Promise.all([...pendingLoads.values()].map((pending) => pending.promise));
+      // التحميل الذي بدأه الطابور والإرفاق الأصلي والتجهيز (`ensureReady`/
+      // `pause`) تُنتظر نتائجها قبل التنظيف، فلا يُهدم المقبض تحت عملية جارية.
+      const inFlight = [
+        ...[...pendingLoads.values()].map((pending) => pending.promise),
+        ...pendingAttaches,
+        ...preparing,
+        ...nativeOps,
+      ];
+      const all = Promise.all(inFlight);
+      // الجسر لا يعطي إلغاءً لهذه العمليات: يُنهى الانتظار بحدّ التجهيز نفسه،
+      // فلا يتعلّق التدمير أبداً. والقرار بعد ذلك على كل العمليات الجارية لا
+      // على واحدة منها: لا يُهدم المقبض ما دام أي منها يستخدمه.
+      if (inFlight.length > 0) await bounded(all.then(() => true), false);
       slots.clear();
+      // لا جيل إلغاء ولا إرفاق بعد التدمير.
+      cancelGeneration.clear();
+      attachingKeys.clear();
+      removedWhileAttaching.clear();
       paused = false;
       pauseAttempt = null;
       // التدمير لا يُلغي حقيقة فشل سابق، لكن لا مقبض بعده فلا معنى للحالة.
@@ -706,6 +988,13 @@ export function createNativeFeedManager(input: {
       resumeDeferred = false;
       for (const listener of listeners) await quietly(() => listener.remove());
       listeners.length = 0;
+      if (nativeBusy()) {
+        // عملية أصلية ما زالت تستخدم المقبض: لا يُهدم تحتها، ويُهدم مرة واحدة
+        // عند نهايتها (`maybeDestroyHandle` يُستدعى عند نهاية كل عملية).
+        destroyPending = true;
+        void all.then(() => maybeDestroyHandle(), () => maybeDestroyHandle());
+        return;
+      }
       await quietly(() => handle.destroy());
     },
     attached() {
@@ -880,6 +1169,8 @@ async function createManagerOnce(input: {
   };
   /** مهلة التحميل بالمللي ثانية؛ تمرَّر إلى المدير (تُحقن في الاختبار). */
   loadTimeoutMs?: number;
+  /** مهلة التجهيز قبل الإرفاق؛ تمرَّر إلى المدير (تُحقن في الاختبار). */
+  prepareTimeoutMs?: number;
 }): Promise<ManagerCreation> {
   if (!input.api) return { ok: false, reason: 'unsupported' };
   let handle: NativeFeedSessionHandle;
@@ -899,6 +1190,7 @@ async function createManagerOnce(input: {
     feedId: input.feedId,
     handle,
     loadTimeoutMs: input.loadTimeoutMs,
+    prepareTimeoutMs: input.prepareTimeoutMs,
   });
   // لا مدير صالح بلا مستمعَي الظهور والفشل: يُدمَّر المقبض كله.
   const ready = await manager.ready();
@@ -954,6 +1246,8 @@ export async function acquireNativeFeedManager(input: {
   };
   /** مهلة التحميل بالمللي ثانية (اختبار)؛ الافتراضي `NATIVE_FEED_LOAD_TIMEOUT_MS`. */
   loadTimeoutMs?: number;
+  /** مهلة التجهيز قبل الإرفاق (اختبار)؛ الافتراضي `NATIVE_FEED_PREPARE_TIMEOUT_MS`. */
+  prepareTimeoutMs?: number;
 }): Promise<OpenNativeFeedManagerResult> {
   if (!input.api) return { ok: false, reason: 'unsupported' };
   const unitId = input.unitId.trim();

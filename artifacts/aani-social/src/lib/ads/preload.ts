@@ -14,7 +14,13 @@
  *   يتجاوز عدد التحميلات الحقيقية السقف بعد `reset`.
  * - `createStoryAdPreload.clear()` يفصل `inFlight` القديم عن الحالة الجديدة،
  *   فيبدأ تجهيز جديد فور إعادة فتح القصص، ولا يفسد التحميل القديم حالته.
+ * - **حدّ المهمة** (`deadlineMs`، يُحقن للاختبار): عملية أصلية لا تُلغى من
+ *   الجسر (مثل `prepareInterstitial`) قد تعلق بلا نهاية. انتهاء الحدّ يُسوّي وعد
+ *   المهمة بـnull فوراً (فلا منتظر معلّق ولا مفتاح مقفول)، ويترك **مقعد
+ *   التحميل الحقيقي** محجوزاً حتى تنتهي العملية فعلاً: فالسقف لا يُتجاوز، ولا
+ *   تحميل ثانٍ فوق عملية ما زالت تعمل، ونتيجة العملية المتأخرة تُهمل.
  */
+import { createAdDeadline, type AdDeadline, type AdDeadlineTimer } from './loadGate';
 import { activePlacementSettings, remainingToday, storyAdDue } from './rules';
 import type { AdsSettings } from './types';
 
@@ -44,9 +50,36 @@ export function adWithinPreloadRange(
   return rect.bottom > -gap && rect.top < viewport.height + gap;
 }
 
+/** حدّ مهمة الطابور نفسها: ينهي الانتظار، ولا يحرّر مقعد عملية جارية. */
+export interface AdPreloadTaskDeadline {
+  /** حدّ بالمللي ثانية؛ غيابه = بلا حدّ (بقية المواضع كما هي). */
+  deadlineMs?: number;
+  /** مؤقت قابل للحقن، فيُختبر الحدّ بلا انتظار حقيقي. */
+  timer?: AdDeadlineTimer;
+}
+
+/**
+ * تحكّم المهمة في مقعدها: عملية SDK لا تُلغى من الإضافة، فالمهمة تُنهي انتظارها
+ * (حدّ أو إغلاق) وتُبقي مقعدها محجوزاً حتى تنتهي العملية فعلاً.
+ */
+export interface AdPreloadTaskControl {
+  /** يُبقي مقعد المهمة حتى تنتهي هذه العملية؛ يُسجَّل مرة واحدة. */
+  hold(promise: Promise<unknown>): void;
+}
+
 export interface AdPreloadQueue {
-  /** قيمة المهمة عند نجاحها، أو null (تكرار/إلغاء/فشل)؛ لا يبقى وعد معلّقاً. */
-  prepare<T>(key: string, run: () => Promise<T>): Promise<T | null>;
+  /**
+   * قيمة المهمة عند نجاحها، أو null (تكرار/إلغاء/فشل/انتهاء حدّ)؛ لا يبقى وعد
+   * معلّقاً. `deadline` يحدّ المهمة نفسها: انتهاؤه يُسوّي هذا الوعد ويترك مقعد
+   * العملية الجارية محجوزاً حتى تنتهي. و`control.hold` يُبقي المقعد بعد نهاية
+   * المهمة إن كانت عملية أصلية ما زالت تعمل.
+   */
+  prepare<T>(
+    key: string,
+    run: (task: AdPreloadTaskControl) => Promise<T>,
+    deadline?: AdPreloadTaskDeadline,
+  ): Promise<T | null>;
+
   has(key: string): boolean;
   size(): number;
   /** عدد التحميلات الحقيقية الجارية فقط (لا يشمل وعوداً أُسوّيت). */
@@ -65,7 +98,7 @@ export interface AdPreloadQueue {
 }
 
 interface PreloadEntry {
-  run: () => Promise<unknown>;
+  run: (task: AdPreloadTaskControl) => Promise<unknown>;
   promise: Promise<unknown>;
   settle: (value: unknown) => void;
   started: boolean;
@@ -74,6 +107,12 @@ interface PreloadEntry {
   dropped: boolean;
   /** هل أُعيد مقعد التزامن؟ يمنع تحريره مرتين. */
   released: boolean;
+  /** هل انتهت العملية الأصلية فعلاً (`run` حُسم)؟ */
+  finished: boolean;
+  /** حدّ المهمة إن طُلب: يُلغي الانتظار وحده، لا مقعد العملية الجارية. */
+  deadline: AdDeadline | null;
+  /** عملية أصلية ما زالت تعمل بعد نهاية المهمة: مقعدها يبقى محجوزاً. */
+  hold: Promise<unknown> | null;
 }
 
 export function createAdPreloadQueue(
@@ -81,6 +120,8 @@ export function createAdPreloadQueue(
 ): AdPreloadQueue {
   const cap = Number.isFinite(limit) ? Math.max(1, Math.trunc(limit)) : AD_PRELOAD_CONCURRENCY;
   const entries = new Map<string, PreloadEntry>();
+  /** العملية الأصلية الحيّة لكل مفتاح: لا تحميل ثانٍ فوقها ولو تحرّر مقعد. */
+  const liveByKey = new Map<string, PreloadEntry>();
   const waiting: string[] = [];
   let running = 0;
 
@@ -101,17 +142,31 @@ export function createAdPreloadQueue(
   function start(key: string, entry: PreloadEntry): void {
     if (entry.started || entry.settled || entries.get(key) !== entry) return;
     entry.started = true;
+    // المفتاح يُحجز للعملية الحيّة من الآن: لا تحميل ثانٍ فوقها ولو تحرّر مقعد.
+    liveByKey.set(key, entry);
     running += 1;
+    const control: AdPreloadTaskControl = {
+      hold(promise) {
+        // عملية واحدة فقط تُحجز المقعد: تسجيل ثانٍ لا يمدّد ولا يُسقط الأول.
+        if (entry.hold) return;
+        entry.hold = Promise.resolve(promise).then(
+          () => undefined,
+          () => undefined,
+        );
+      },
+    };
     void Promise.resolve().then(async () => {
       // أُسقط قبل أول microtask: لا تحميل حقيقي، فيُحرَّر المقعد فوراً.
       if (entry.dropped) {
+        entry.finished = true;
+        if (liveByKey.get(key) === entry) liveByKey.delete(key);
         settleOnce(entry, null);
         releaseSeat(entry);
         return;
       }
       let value: unknown;
       try {
-        value = await entry.run();
+        value = await entry.run(control);
       } catch {
         value = null;
       }
@@ -120,24 +175,66 @@ export function createAdPreloadQueue(
   }
 
   const releaseNext = (): void => {
+    if (waiting.length === 0) return;
+    const blocked: string[] = [];
     while (running < cap && waiting.length > 0) {
       const key = waiting.shift();
-      if (!key) return;
+      if (!key) break;
       const entry = entries.get(key);
       if (!entry || entry.started || entry.settled) continue;
+      // عملية أصلية حيّة بالمفتاح نفسه (بعد إسقاط أو حدّ): لا ثانية فوقها،
+      // والدور يُؤجَّل ولا يسدّ بقية المواضع.
+      if (liveByKey.has(key)) {
+        blocked.push(key);
+        continue;
+      }
       start(key, entry);
     }
+    for (const key of blocked) waiting.push(key);
   };
 
   function finish(key: string, entry: PreloadEntry, value: unknown): void {
+    entry.finished = true;
+    entry.deadline?.clear();
+    const hold = entry.hold;
+    // مهمة انتهى حدّها: نتيجتها المتأخرة تُهمل ولا تُسوّى مرة ثانية.
     settleOnce(entry, value);
     // مهمة قديمة (أُسقطت أو أُفرّغ الطابور) لا تمسّ مدخلاً أحدث بالمفتاح نفسه.
     if (entries.get(key) === entry) entries.delete(key);
+    if (hold) {
+      // عملية أصلية ما زالت تعمل: لا يُحرَّر المقعد ولا المفتاح قبل نهايتها،
+      // فلا تحميل ثانٍ فوقها ولا تجاوز للسقف. الإضافة لا تعطي إلغاءً لها.
+      void hold.then(() => {
+        if (liveByKey.get(key) === entry) liveByKey.delete(key);
+        releaseSeat(entry);
+      });
+      return;
+    }
+    if (liveByKey.get(key) === entry) liveByKey.delete(key);
     releaseSeat(entry);
   }
 
+  /**
+   * انتهاء حدّ المهمة: المنتظرون يُسوّون الآن (null) والمفتاح يزول، لكن **مقعد
+   * التحميل الحقيقي يبقى محجوزاً** حتى تنتهي العملية الأصلية، ونتيجتها المتأخرة
+   * تُهمل. فلا يبقى الطابور معلّقاً بلا نهاية إن علق SDK، ولا يبدأ تحميل ثانٍ
+   * فوق عملية ما زالت تعمل، ولا يتجاوز عدد التحميلات الحقيقية السقف.
+   */
+  const expireTask = (key: string, entry: PreloadEntry): void => {
+    if (entry.finished) return;
+    entry.dropped = true;
+    const index = waiting.indexOf(key);
+    if (index >= 0) waiting.splice(index, 1);
+    if (entries.get(key) === entry) entries.delete(key);
+    settleOnce(entry, null);
+  };
+
   return {
-    prepare<T>(key: string, run: () => Promise<T>): Promise<T | null> {
+    prepare<T>(
+      key: string,
+      run: (task: AdPreloadTaskControl) => Promise<T>,
+      deadline?: AdPreloadTaskDeadline,
+    ): Promise<T | null> {
       const trimmed = typeof key === 'string' ? key.trim() : '';
       if (!trimmed) return Promise.resolve(null);
       const existing = entries.get(trimmed);
@@ -148,16 +245,30 @@ export function createAdPreloadQueue(
         resolveEntry = resolve;
       });
       const entry: PreloadEntry = {
-        run: () => run(),
+        run: (task) => run(task),
         promise,
         settle: (value) => resolveEntry(value),
         started: false,
         settled: false,
         dropped: false,
         released: false,
+        finished: false,
+        deadline: null,
+        hold: null,
       };
+      // الحدّ يبدأ مع المهمة: يغطي انتظار المقعد والعملية الأصلية معاً، فلا تبقى
+      // مهمة معلّقة بلا نهاية في الحالتين.
+      const ms = deadline?.deadlineMs;
+      if (Number.isFinite(ms) && (ms as number) > 0) {
+        entry.deadline = createAdDeadline({
+          ms: ms as number,
+          timer: deadline?.timer,
+          onExpire: () => expireTask(trimmed, entry),
+        });
+        entry.deadline.start();
+      }
       entries.set(trimmed, entry);
-      if (running < cap) start(trimmed, entry);
+      if (running < cap && !liveByKey.has(trimmed)) start(trimmed, entry);
       else waiting.push(trimmed);
       return promise as Promise<T | null>;
     },
@@ -179,6 +290,9 @@ export function createAdPreloadQueue(
       const index = waiting.indexOf(trimmed);
       if (index >= 0) waiting.splice(index, 1);
       entry.dropped = true;
+      // مهمة لم تبدأ: لا عملية أصلية تحميها المهلة فتُلغى. ومهمة بدأت: تبقى
+      // مهلتها تعمل فوق عمليتها الجارية، فلا يُلغى حاميها بالإسقاط.
+      if (!entry.started) entry.deadline?.clear();
       settleOnce(entry, null);
       // مهمة لم تبدأ لا تُشغَّل أبداً؛ ومهمة بدأت تحتفظ بمقعد تحميلها الحقيقي
       // حتى تنتهي العملية الأصلية، فنتيجتها المتأخرة لا تفتح الطريق لتحميل ثالث.
@@ -190,6 +304,8 @@ export function createAdPreloadQueue(
       // كل وعد يُسوّى الآن، وأي مهمة قديمة لا تجد مدخلها فتُهمل نتيجتها.
       for (const entry of all) {
         entry.dropped = true;
+        // نفس قاعدة `drop`: مهلتها لا تُلغى إن كانت عمليتها الأصلية بدأت.
+        if (!entry.started) entry.deadline?.clear();
         settleOnce(entry, null);
       }
     },

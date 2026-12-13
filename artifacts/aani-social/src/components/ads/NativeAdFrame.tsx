@@ -12,6 +12,7 @@ import {
   type NativeFeedManager,
   type NativeFeedSessionHandle,
 } from '@/lib/ads/nativeFeed';
+import { createPlacementRun, type PlacementLease } from '@/lib/ads/placementRun';
 import { AD_PRELOAD_MARGIN_PX, adPreloadQueue, adWithinPreloadRange } from '@/lib/ads/preload';
 import { readNativeUnit } from '@/lib/ads/providerNative';
 import type { AdPlacement, AdResult, AdsSettings } from '@/lib/ads/types';
@@ -52,26 +53,26 @@ let slotSequence = 0;
  *   ومساحة الأصول حيث وسائط المنشور. فلا إطار إعلاني منفصل ولا مساحة سوداء
  *   غير متناسقة، ولا اسم حساب ولا إعجابات ولا تعليقات مُختلقة.
  * - علامة «إعلان» و«ممول» ظاهرة دائماً ولا تُخفى الطبيعة الإعلانية.
+ * - البطاقة لا تُرسم قبل `nativeAdLoaded`: أثناء التحميل تبقى الحاوية مركّبة
+ *   بلا مساحة (مقصوصة) ليرسم فوقها SDK جوجل، ثم تُفتح المساحة بعد الحدث
+ *   وتُعاد القياس. فلا شريحة فارغة ولا مساحة سوداء قبل وجود إعلان.
+ * - دورة الطلب (موافقة ← مدير ← طابور ← حجز ← إرفاق ← تحميل) في
+ *   `createPlacementRun`: نهاية واحدة (`ad`/`none`) لكل المسارات، وحدّ شامل
+ *   واحد يُلغي المهمة المنتظرة والحجز المعلّق، ولا يبدأ طلب بعد الإغلاق.
  */
 export default function NativeAdFrame({ placement, settings, onResult }: NativeAdFrameProps) {
   const elementRef = useRef<HTMLDivElement | null>(null);
+  const managerRef = useRef<NativeFeedManager | null>(null);
   const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
   const [near, setNear] = useState(false);
-  // نتيجة واحدة لكل بطاقة، وإسقاط واحد بعد عرض بلا ظهور: لا إبلاغ مكرر.
+  // نتيجة واحدة لكل بطاقة: حرس ثانٍ فوق نهاية الدورة الواحدة في `placementRun`.
   const reportedRef = useRef(false);
-  const droppedRef = useRef(false);
   const onResultRef = useRef(onResult);
   onResultRef.current = onResult;
   const report = (result: AdResult) => {
     if (reportedRef.current) return;
     reportedRef.current = true;
     onResultRef.current?.(result);
-  };
-  // إسقاط البطاقة بعد عرض فشل (حدث فشل التحميل الأصلي): مرة واحدة.
-  const drop = () => {
-    if (droppedRef.current) return;
-    droppedRef.current = true;
-    onResultRef.current?.({ kind: 'none', reason: 'no_inventory' });
   };
   // مفتاح الشريحة ومفتاح المدير: ثابتان لهذه البطاقة عبر إعادة الرسم.
   const slotKeyRef = useRef<string | null>(null);
@@ -143,14 +144,10 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       cancel: cancelAdImpression,
     });
 
-    let active = true;
     let manager: NativeFeedManager | null = null;
     let releaseManager: (() => void) | null = null;
-    let queueStarted = false;
-    let queueFinished = false;
     let attached = false;
     let loadOutcome: NativeFeedLoadOutcome | null = null;
-    let failedHandled = false;
     let resolveLoad: (outcome: NativeFeedLoadOutcome) => void = () => undefined;
     const loadPromise = new Promise<NativeFeedLoadOutcome>((resolve) => {
       resolveLoad = resolve;
@@ -160,43 +157,66 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       loadOutcome = outcome;
       resolveLoad(outcome);
     };
-    const releaseLease = () => {
-      const release = releaseManager;
-      releaseManager = null;
-      release?.();
-    };
-    const detachSlot = () => {
-      if (!attached || !manager) return;
-      attached = false;
-      void manager.detach(slotKey);
-    };
-    const handleLoadFailure = () => {
-      if (failedHandled) return;
-      failedHandled = true;
-      settleLoad('failed');
-      void tracker.cancel();
-      if (active) {
-        drop();
-        setState('none');
-      }
+
+    /**
+     * عقد المدير لهذا الموضع: إرفاق ← بدء التحميل ← انتظار نهايته، وتفريغ واحد
+     * (فصل العنصر + تحرير مرجع المدير + تحرير الحجز). لا يُفرَّغ قبل نهاية
+     * التحميل، فمقعد الطابور لا يُحرَّر قبل نهاية طلب SDK الفعلي.
+     */
+    const lease: PlacementLease = {
+      async attach() {
+        if (!manager) return false;
+        const attachedOk = await manager.attach(slotKey, element, {
+          // الحدث الموثّق الوحيد للظهور: يؤكد الحجز مرة واحدة في الخادم،
+          // ولا احتساب ظهور قبل نجاح التحميل فعلاً.
+          onImpression: () => {
+            if (loadOutcome !== 'loaded') return;
+            void tracker.impression();
+          },
+          // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز وتُسقط الشريحة.
+          onFailed: () => settleLoad('failed'),
+          // نهاية التحميل (Loaded/FailedToLoad أو مهلة آمنة): تحسم انتظار الطلب.
+          onLoadSettled: (outcome) => settleLoad(outcome),
+          // حدث إيراد SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
+          onPaid: () => undefined,
+        });
+        if (attachedOk) {
+          attached = true;
+          managerRef.current = manager;
+        }
+        return attachedOk;
+      },
+      async reload() {
+        if (!manager) return false;
+        // يبدأ SDK التحميل الآن، ولا بطاقة قبل `nativeAdLoaded`.
+        return manager.reload(slotKey);
+      },
+      loaded: () => loadPromise,
+      cancel() {
+        // نهاية الدورة: أحداث ظهور/إيراد SDK المتأخرة لهذه الشريحة لا تُحتسب،
+        // ولا يُفصل العنصر ولا يُحرَّر مقعد الطابور هنا (العملية قد تكون جارية).
+        manager?.cancel(slotKey);
+      },
+      async dispose() {
+        if (attached && manager) {
+          attached = false;
+          try {
+            await manager.detach(slotKey);
+          } catch {
+            // فصل فاشل لا يمنع تحرير المدير والحجز.
+          }
+        }
+        managerRef.current = null;
+        const release = releaseManager;
+        releaseManager = null;
+        manager = null;
+        release?.();
+        await tracker.cancel();
+      },
     };
 
-    void (async () => {
-      // الموافقة والتهيئة قبل أي إنشاء: لا تجاوز لإعدادات الخصوصية.
-      let consented = false;
-      try {
-        consented = await ensureAdConsent();
-      } catch {
-        consented = false;
-      }
-      if (!active) return;
-      if (!consented) {
-        report({ kind: 'none', reason: 'consent' });
-        setState('none');
-        return;
-      }
-
-      // استيراد الإضافة عند الحاجة فقط: لا تُحمَّل مكتبة أصلية على الويب.
+    /** استيراد الإضافة عند الحاجة فقط، ثم مدير واحد مشترك لكل شاشة Feed. */
+    const acquire = async (): Promise<PlacementLease | null> => {
       let api: NativeFeedApi | null = null;
       try {
         const mod = await import('@capacitor-community/admob') as unknown as {
@@ -212,111 +232,64 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       } catch {
         api = null;
       }
-
-      // أُزيلت البطاقة أثناء الاستيراد: لا إنشاء بعد الإلغاء ولا إزالة.
-      if (!active) {
-        void tracker.cancel();
-        return;
-      }
-
-      // مدير واحد مشترك لكل شاشة Feed: لا مدير لكل بطاقة.
+      if (!api) return null;
       const acquired = await acquireNativeFeedManager({
         api,
         unitId,
         feedId: `aani-${placement}`,
       });
-      if (!active) {
-        if (acquired.ok) acquired.release();
-        void tracker.cancel();
-        return;
-      }
-      if (!acquired.ok) {
-        // فشل الإنشاء: لا ظهور ولا احتساب، والحجز يُحرَّر، ويُبلَّغ الأب.
-        report({ kind: 'none', reason: acquired.reason });
-        void tracker.cancel();
-        setState('none');
-        return;
-      }
+      if (!acquired.ok) return null;
       manager = acquired.manager;
       releaseManager = acquired.release;
+      return lease;
+    };
 
-      const preloadKey = `native:${placement}:${slotKey}`;
-      const queuedLoad = adPreloadQueue.prepare(preloadKey, async () => {
-        queueStarted = true;
-        try {
-          // الحجز داخل الطابور: صلاحيته (دقيقتان) تبدأ عند بدء التحميل لا عند
-          // انتظار المقعد، فلا يصل إعلان بحجز انتهى أثناء الانتظار.
-          const reservation = await tracker.start();
-          if (!reservation.allowed) {
-            report({ kind: 'none', reason: adNoAdReason(reservation.reason) });
-            if (active) setState('none');
-            return false;
-          }
-          // أُزيلت البطاقة أثناء الحجز: يُحرَّر الحجز، ولا إرفاق ولا طلب.
-          if (!active) {
-            void tracker.cancel();
-            return false;
-          }
-          const attachedOk = await acquired.manager.attach(slotKey, element, {
-            // الحدث الموثّق الوحيد للظهور: يؤكد الحجز مرة واحدة في الخادم.
-            onImpression: () => {
-              void tracker.impression();
-            },
-            // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز وتُسقط الشريحة.
-            onFailed: handleLoadFailure,
-            // نهاية التحميل (Loaded/FailedToLoad أو مهلة آمنة): مهلة أو فشل بعد
-            // الإرفاق تُخفي البطاقة وتُحرّر الحجز، فلا مساحة سوداء ولا حجز معلّق.
-            onLoadSettled: (outcome) => {
-              settleLoad(outcome);
-              if (outcome === 'failed') handleLoadFailure();
-            },
-            // حدث إيراد SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
-            onPaid: () => undefined,
-          });
-
-          if (!attachedOk) {
-            report({ kind: 'none', reason: 'error' });
-            void tracker.cancel();
-            if (active) setState('none');
-            settleLoad('failed');
-            return false;
-          }
-          attached = true;
-          if (active && loadOutcome !== 'failed') {
-            report({ kind: 'ad', provider: 'admob', adUnit: unitId });
-            setState('ad');
-          }
-          // يبدأ SDK التحميل الآن حتى لو كانت البطاقة في هامش التجهيز القريب.
-          void acquired.manager.reload(slotKey).then((started) => {
-            if (!started) handleLoadFailure();
-          });
-          return (await loadPromise) === 'loaded';
-        } catch {
-          settleLoad('failed');
-          handleLoadFailure();
-          return false;
-        } finally {
-          queueFinished = true;
-          if (!active || loadOutcome !== 'loaded') {
-            detachSlot();
-            releaseLease();
-          }
+    // دورة الطلب المشتركة: نهاية واحدة (`ad` أو `none`)، وحدّ شامل واحد
+    // يُلغي المهمة المنتظرة والحجز المعلّق ولا يبدأ طلباً بعد الإغلاق.
+    const run = createPlacementRun({
+      queue: adPreloadQueue,
+      key: `native:${placement}:${slotKey}`,
+      wanted: () => Boolean(elementRef.current),
+      consent: ensureAdConsent,
+      acquire,
+      reserve: () => tracker.start(),
+      cancelReservation: () => tracker.cancel(),
+      settle: (outcome, reason) => {
+        if (outcome === 'shown') {
+          report({ kind: 'ad', provider: 'admob', adUnit: unitId });
+          setState('ad');
+          return;
         }
-      });
-      void queuedLoad;
-    })();
+        // مهلة/إلغاء = لا مخزون لهذه الفتحة، فلا مساحة ولا حجز معلّق.
+        report({
+          kind: 'none',
+          reason: adNoAdReason(reason === 'deadline' ? 'no_inventory' : reason),
+        });
+        setState('none');
+      },
+    });
+    void run.start();
 
     return () => {
-      active = false;
-      adPreloadQueue.drop(`native:${placement}:${slotKey}`);
-      // الفصل فوري، ومرجع المدير يبقى بيد التحميل الجاري حتى Loaded/FailedToLoad.
-      detachSlot();
-      if (!queueStarted || queueFinished) releaseLease();
-      void tracker.cancel();
+      // الإغلاق: لا مهمة منتظرة تبدأ، ولا حجز أو طلب SDK بعد الإلغاء،
+      // والتحميل الجاري تحسمه مهمته وتُفرَّغ موارده بعد نهايته.
+      run.close();
     };
   }, [canShow, near, placement, unitId]);
 
+  // إظهار البطاقة يغيّر التخطيط: قياس مرة واحدة بعد الظهور، فالإعلان رُسم وهو
+  // مقصوص (بلا مساحة) أثناء التحميل ولا يبقى على موضع صفري.
+  useEffect(() => {
+    if (state !== 'ad') return;
+    void managerRef.current?.invalidateLayout();
+  }, [state]);
+
   if (!canShow || state === 'none') return null;
+
+  // البطاقة تظهر بعد `nativeAdLoaded` وحده: أثناء التحميل تبقى الحاوية مركّبة
+  // (ليرسم فوقها SDK جوجل) لكن بلا مساحة وبلا رأس «إعلان/ممول»، فلا شريحة
+  // فارغة ولا مساحة سوداء في التدفق قبل أن يوجد إعلان فعلاً.
+  const showing = state === 'ad';
 
   // بطاقة بنفس بنية بطاقة المنشور: `post-card` (الحشو 16px، الزوايا 16px،
   // الحدود والخلفية نفسها، وهوامش `posts-list`) مع رأس الإعلان في موضع رأس
@@ -324,18 +297,25 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
   // ولا إعجابات ولا تعليقات مُختلقة، ولا زر تفاعل وهمي: ما يعرضه الإعلان وحده.
   return (
     <article
-      className="post-card fade-up relative ad-post-card"
+      className={
+        showing
+          ? 'post-card fade-up relative ad-post-card'
+          : 'h-0 w-full overflow-hidden'
+      }
       data-ad-placement={placement}
+      data-ad-state={showing ? 'shown' : 'loading'}
       aria-label="إعلان"
     >
-      <header className="flex w-full items-start gap-4">
-        <div className="flex min-w-0 flex-1 items-start gap-2">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-bold text-white">إعلان</p>
-            <p className="mt-0.5 text-xs text-zinc-500">ممول</p>
+      {showing ? (
+        <header className="flex w-full items-start gap-4">
+          <div className="flex min-w-0 flex-1 items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-white">إعلان</p>
+              <p className="mt-0.5 text-xs text-zinc-500">ممول</p>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      ) : null}
       <div
         ref={elementRef}
         className="mt-3 min-h-[320px] w-full overflow-hidden rounded-xl"
