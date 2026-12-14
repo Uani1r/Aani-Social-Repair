@@ -24,6 +24,10 @@
  *  4. الفيديو لا يُوقَّع ولا يُنتظر: يُعرض كما هو من الذاكرة.
  *  5. الرفع الجديد يخزّن رابطاً بلا توقيع مؤقت (يُوقَّع عند العرض).
  *  6. `?tr=` لا تُضاف إلى رابط موقّع: التحويلات جزء من المسار الموقّع.
+ *  7. مسار التوقيع الفعلي (بجلسة وfetch مزيفتين): غياب ik-s يصل فعلاً إلى طلب
+ *     الخادم ويُحفظ الناتج بالذاكرة فلا تكرار، وفشل الصلاحية (401) يُهدَّأ
+ *     30 ثانية بلا إعادة، وفشل الشبكة يُعاد مرتين فقط ثم يُوقف، والفيديو
+ *     وغير ImageKit بلا أي طلب شبكة، والمسار المتزامن لا يعرض رابطاً منتهياً.
  */
 
 import assert from 'node:assert/strict';
@@ -31,7 +35,15 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-import { imageKitSignatureState, stripImageKitSignature } from '@/lib/mediaAccess';
+import {
+  forgetMediaFailure,
+  imageKitSignatureState,
+  isImageKitSigningEnabled,
+  resolveMediaUrl,
+  resolveMediaUrlSync,
+  stripImageKitSignature,
+} from '@/lib/mediaAccess';
+import { supabase } from '@/lib/supabase';
 import { optimizeImageKitMediaUrl } from '@/lib/postMedia';
 
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -141,14 +153,33 @@ test('شروط التوقيع: ik-t وik-s سويّاً وإلا الحالة غ
     imageKitSignatureState(`${IMAGE}?ik-t=${(NOW + 60_000) / 1000}&ik-s=${SIG}`, NOW),
     'expired',
   );
-  // حدّ هامش التجديد نفسه: بعد الهامش بقليل سليم، وعند حدّه منتهٍ.
+  // حدّ هامش التجديد البالغ خمس دقائق بدقة: ik-t بالثواني والمقارنة بالميلي
+  // ثانية، فالطوابع هنا أعداد صحيحة بالثواني (الشكل الذي تشترطه الدالة).
+  const NOW_SECONDS = NOW / 1000; // 1_700_000_000: عدد صحيح بالثواني.
+  // داخل الهامش: ثانية قادمة واحدة ⇒ منتهٍ.
   assert.equal(
-    imageKitSignatureState(`${IMAGE}?ik-t=${(NOW + 300_001) / 1000}&ik-s=${SIG}`, NOW),
+    imageKitSignatureState(`${IMAGE}?ik-t=${NOW_SECONDS + 1}&ik-s=${SIG}`, NOW),
+    'expired',
+  );
+  // عند الحد تماماً: الهامش 300_000 مللي = 300 ثانية ⇒ منتهٍ.
+  assert.equal(
+    imageKitSignatureState(`${IMAGE}?ik-t=${NOW_SECONDS + 300}&ik-s=${SIG}`, NOW),
+    'expired',
+  );
+  // بعد الحد بثانية واحدة ⇒ سليم.
+  assert.equal(
+    imageKitSignatureState(`${IMAGE}?ik-t=${NOW_SECONDS + 301}&ik-s=${SIG}`, NOW),
     'valid',
   );
+  // قبيل الانتهاء بثانية ⇒ منتهٍ.
   assert.equal(
-    imageKitSignatureState(`${IMAGE}?ik-t=${(NOW + 300_000) / 1000}&ik-s=${SIG}`, NOW),
+    imageKitSignatureState(`${IMAGE}?ik-t=${NOW_SECONDS - 1}&ik-s=${SIG}`, NOW),
     'expired',
+  );
+  // الطابع الكسري ليس ik-t صالحاً (الشكل يشترط عدداً صحيحاً): غائب لا «سليم».
+  assert.equal(
+    imageKitSignatureState(`${IMAGE}?ik-t=1700000300.001&ik-s=${SIG}`, NOW),
+    'missing',
   );
   // فيديو: حالة الفيديو تسبق أي فحص توقيع، بلا ik-s إطلاقاً.
   assert.equal(imageKitSignatureState(VIDEO, NOW), 'video');
@@ -258,4 +289,160 @@ test('tr لا تُضاف إلى رابط ImageKit موقّع (التوقيع ي�
     source.includes("if (parsed.searchParams.has('ik-t') || parsed.searchParams.has('ik-s')) return url;"),
     true,
   );
+});
+
+// ===== مسار التوقيع الفعلي: جلسة وfetch مزيفتان، بلا شبكة حقيقية =====
+
+/** يركّب جلسة وfetch مزيفتين ويعيد كل شيء كما كان بعد الاختبار. */
+function stubSignPath(handlers: {
+  getSession?: () => unknown;
+  refreshSession?: () => unknown;
+  fetch?: (url: string, init: unknown) => Promise<unknown>;
+}): { calls: string[]; restore: () => void } {
+  const calls: string[] = [];
+  const auth = supabase.auth as unknown as Record<string, unknown>;
+  const originalGetSession = auth.getSession;
+  const originalRefreshSession = auth.refreshSession;
+  const originalFetch = globalThis.fetch;
+  if (handlers.getSession) auth.getSession = handlers.getSession;
+  if (handlers.refreshSession) auth.refreshSession = handlers.refreshSession;
+  if (handlers.fetch) {
+    globalThis.fetch = (async (input: unknown, init: unknown) => {
+      calls.push(String(input));
+      return handlers.fetch!(String(input), init);
+    }) as unknown as typeof fetch;
+  }
+  return {
+    calls,
+    restore: () => {
+      globalThis.fetch = originalFetch;
+      auth.getSession = originalGetSession;
+      auth.refreshSession = originalRefreshSession;
+    },
+  };
+}
+
+test('نجاح التجديد: غياب ik-s يصل فعلاً إلى طلب الخادم والرابط الجديد يُحفظ بلا تكرار', async () => {
+  const stub = stubSignPath({
+    getSession: async () => ({ data: { session: { access_token: 'test-token' } }, error: null }),
+    fetch: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ url: `${IMAGE}?ik-t=4102444800&ik-s=${SIG}`, expire: 4_102_444_800 }),
+    }),
+  });
+  const raw = `${IMAGE}`;
+  try {
+    const resolved = await resolveMediaUrl(raw);
+    // غياب التوقيع وصل إلى مسار طلب التوقيع الجديد (وليس عرض الرابط كما هو).
+    assert.equal(stub.calls.length, 1, 'الطلب الأول لم يصل أو تكرر');
+    assert.equal(stub.calls[0].startsWith('/api/media/imagekit-sign?path='), true);
+    assert.equal(
+      stub.calls[0].includes(encodeURIComponent('/anisocial/aani/u1/photo.png')),
+      true,
+      'المسار ليس هو المطلوب توقيعه',
+    );
+    assert.equal(resolved, `${IMAGE}?ik-t=4102444800&ik-s=${SIG}`, 'الرابط الموقّع الجديد لم يُعرض');
+    // طلب ثانٍ لنفس الرابط: من الذاكرة، بلا طلب توقيع مكرر.
+    const again = await resolveMediaUrl(raw);
+    assert.equal(stub.calls.length, 1, 'تكرار طلب التوقيع لنفس الرابط');
+    assert.equal(again, resolved);
+  } finally {
+    stub.restore();
+    forgetMediaFailure(raw);
+  }
+});
+
+test('الفيديو لا يدخل مسار توقيع الصور، وغير ImageKit لا يُمسّ (صفر طلبات شبكة)', async () => {
+  const stub = stubSignPath({
+    fetch: async () => {
+      throw new Error('لا طلب شبكة متوقع');
+    },
+  });
+  try {
+    assert.equal(await resolveMediaUrl(VIDEO), VIDEO, 'الفيديو لم يُعاد كما هو');
+    assert.equal(resolveMediaUrlSync(VIDEO), VIDEO, 'الفيديو المتزامن لم يُعاد كما هو');
+    assert.equal(
+      resolveMediaUrlSync('https://example.test/a.png'),
+      'https://example.test/a.png',
+      'رابط خارجي تغيّر',
+    );
+    assert.equal(
+      resolveMediaUrlSync('https://example.test/b.png'),
+      'https://example.test/b.png',
+      'رابط خارجي متزامن تغيّر',
+    );
+    assert.equal(stub.calls.length, 0, 'طلب شبكة غير متوقع');
+  } finally {
+    stub.restore();
+  }
+});
+
+test('فشل التجديد (401): إعادة جلسة واحدة ثم تهدئة 30 ثانية بلا تكرار، والرابط المخزَّن خارج الوضع الصارم', async () => {
+  assert.equal(isImageKitSigningEnabled(), false, 'البيئة ليست غير صارمة: النتيجة لن تثبت السياسة');
+  const IMAGE2 = 'https://ik.imagekit.io/anisocial/aani/u2/cover.jpg';
+  const raw = `${IMAGE2}?ik-t=${(NOW - 2_400_000) / 1000}&ik-s=${SIG}`; // منتهٍ
+  let refreshCalls = 0;
+  const stub = stubSignPath({
+    getSession: async () => ({ data: { session: { access_token: 'stale-token' } }, error: null }),
+    refreshSession: async () => {
+      refreshCalls += 1;
+      return { data: { session: null, user: null }, error: null };
+    },
+    fetch: async () => ({ ok: false, status: 401, json: async () => ({}) }),
+  });
+  try {
+    const resolved = await resolveMediaUrl(raw);
+    // فشل الصلاحية: محاولة واحدة فقط (لا سيل من الطلبات).
+    assert.equal(stub.calls.length, 1, 'فشل الصلاحية أعاد الطلب');
+    assert.equal(refreshCalls, 1, 'إعادة الجلسة لم تكن مرة واحدة');
+    // خارج الوضع الصارم: الرابط المخزَّن كما هو (سياسة «أفضل جهد» الحالية).
+    assert.equal(resolved, raw);
+    // التهدئة: طلب فوري ثانٍ لا يكرر الطلب قبل انقضاء 30 ثانية.
+    await resolveMediaUrl(raw);
+    assert.equal(stub.calls.length, 1, 'التهدئة لم تمنع تكرار الطلب');
+  } finally {
+    stub.restore();
+    forgetMediaFailure(raw);
+  }
+});
+
+test('انتهاء المهلة/فشل الشبكة: محاولتان إضافيتان بمهلات ثم توقف وتهدئة قصيرة', async () => {
+  const IMAGE3 = 'https://ik.imagekit.io/anisocial/aani/u3/post.jpg';
+  const raw = `${IMAGE3}?ik-t=1700000001&ik-s=${SIG}`; // منتهٍ زمنياً (قِياساً على الوقت الحقيقي)
+  const stub = stubSignPath({
+    getSession: async () => ({ data: { session: { access_token: 't' } }, error: null }),
+    fetch: async () => {
+      throw new TypeError('fetch failed');
+    },
+  });
+  try {
+    const resolved = await resolveMediaUrl(raw);
+    // محاولة أولى + محاولتان إضافيتان (400ms ثم 1500ms) ثم توقف.
+    assert.equal(stub.calls.length, 3, 'عدد محاولات الفشل المؤقت ليس محدوداً');
+    assert.equal(resolved, raw, 'خارج الوضع الصارم: الرابط المخزَّن بعد استنفاد المحاولات');
+    // التهدئة القصيرة (5 ثوانٍ): لا تكرار فوري.
+    await resolveMediaUrl(raw);
+    assert.equal(stub.calls.length, 3, 'التهدئة لم تمنع تكرار الطلب');
+  } finally {
+    stub.restore();
+    forgetMediaFailure(raw);
+  }
+});
+
+test('المسار المتزامن: المنتهي لا يُعرض إطلاقاً، وغير الموقَّع يتبع الوضع غير الصارم', () => {
+  assert.equal(isImageKitSigningEnabled(), false, 'البيئة ليست غير صارمة: النتيجة لن تثبت السياسة');
+  // توقيع مكتمل منتهٍ: null — لا يُعرض رابط ميت لا سيما «على أنه سليم».
+  assert.equal(
+    resolveMediaUrlSync(`${IMAGE}?ik-t=${(NOW - 2_400_000) / 1000}&ik-s=${SIG}`),
+    null,
+  );
+  // توقيع يقارب الانتهاء: null كذلك (داخل هامش التجديد).
+  assert.equal(
+    resolveMediaUrlSync(`${IMAGE}?ik-t=${(NOW + 60_000) / 1000}&ik-s=${SIG}`),
+    null,
+  );
+  // بلا توقيع في بيئة الاختبار (غير الصارم): الرابط المخزَّن كما هو — أفضل جهد.
+  const unsigned = `${IMAGE}?tr=q-auto,f-auto`;
+  assert.equal(resolveMediaUrlSync(unsigned), unsigned);
 });
