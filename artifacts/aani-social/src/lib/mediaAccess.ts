@@ -722,7 +722,13 @@ export async function resolveMediaUrl(raw: string | null | undefined): Promise<s
   const pending = pendingRequests.get(key);
   if (pending) return pending;
 
-  const request = (async (): Promise<string | null> => {
+  // `request` نفسه هو هوية الطلب، كما في مسار ImageKit: طلب استُبدل (بعد
+  // `forgetMediaFailure`) لا يكتب في `urlCache`، ولا يحذف طلباً أحدث قيد الجري،
+  // ولا يجدد الجلسة ولا يعيد المحاولة بعده.
+  let request!: Promise<string | null>;
+  request = (async (): Promise<string | null> => {
+    const isCurrentRequest = () => pendingRequests.get(key) === request;
+
     /** محاولة إعادة جلسة واحدة فقط لهذا الطلب (تمنع أي حلقة تجديد). */
     let refreshedForAuth = false;
     for (let attempt = 0; ; attempt += 1) {
@@ -733,6 +739,8 @@ export async function resolveMediaUrl(raw: string | null | undefined): Promise<s
           .from(ref.bucket)
           .createSignedUrl(ref.path, SIGNED_URL_TTL_SECONDS);
 
+        // نتيجة (أو فشل) طلب استُبدل لا تكتب الذاكرة ولا حكماً على الصلاحية.
+        if (!isCurrentRequest()) return null;
         if (!error && data?.signedUrl) {
           const expiresAt = Date.now() + SIGNED_URL_TTL_SECONDS * 1000;
           urlCache.set(key, { url: data.signedUrl, expiresAt });
@@ -747,10 +755,14 @@ export async function resolveMediaUrl(raw: string | null | undefined): Promise<s
         failureMessage = error instanceof Error ? error.message : 'unknown';
       }
 
+      // أي انتظار انتهى بعد استبدال الطلب لا يجدد الجلسة ولا يعيد المحاولة.
+      if (!isCurrentRequest()) return null;
+
       // رفض صلاحية (401/403): إعادة جلسة مرة واحدة ثم محاولة واحدة. بلا رمز
       // جديد يبقى الرفض حقيقياً ويُحترم — لا تجاوز لصلاحيات ولا حلقة.
       if (shouldRefreshSessionForRefusal(failureStatus, attempt, refreshedForAuth)) {
         const refreshedToken = await refreshSessionToken('');
+        if (!isCurrentRequest()) return null;
         if (refreshedToken) {
           refreshedForAuth = true;
           continue;
@@ -762,6 +774,7 @@ export async function resolveMediaUrl(raw: string | null | undefined): Promise<s
       const transient = /network|fetch|timeout|aborted|connection/i.test(failureMessage);
       if (transient && attempt === 0) {
         await waitBeforeRetry(SIGN_RETRY_DELAYS_MS[0]);
+        if (!isCurrentRequest()) return null;
         continue;
       }
 
@@ -776,7 +789,8 @@ export async function resolveMediaUrl(raw: string | null | undefined): Promise<s
   try {
     return await request;
   } finally {
-    pendingRequests.delete(key);
+    // طلب قديم لا يحذف طلباً أحدث قيد الجري لنفس المسار.
+    if (pendingRequests.get(key) === request) pendingRequests.delete(key);
   }
 }
 

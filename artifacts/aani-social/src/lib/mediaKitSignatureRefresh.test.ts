@@ -31,6 +31,8 @@
  *  8. المهلة: طلب لا يستجيب ينهيه AbortController بالفشل لا بانتظار أبدي،
  *     والمحاولات محدودة وفق الخطة نفسها، ونتيجة طلب قديم استُبدل أو أُلغي
  *     لا تكتب في الذاكرة ولا تتجاوز التهدئة.
+ *  9. مسار التخزين بالحارس نفسه: طلب قديم استُبدل لا يكتب رابطاً متأخراً بعد
+ *     رابط الأحدث، ولا يحذف طلباً أحدث قيد الجري (فلا طلب توقيع ثالث بلا حاجة).
  */
 
 import assert from 'node:assert/strict';
@@ -609,5 +611,56 @@ test('فشل طلب قديم بعد نجاح الأحدث لا يكتب تهدئ
     Date.now = originalNow;
     stub.restore();
     forgetMediaFailure(raw);
+  }
+});
+
+test('نتيجة طلب تخزين قديم متأخرة لا تكتب الذاكرة ولا تحذف طلباً أحدث', async () => {
+  // نفس السباق في مسار التخزين: `forgetMediaFailure` يستبدل الطلب الجاري، فلا
+  // يكتب القديم رابطاً متأخراً بعد رابط الأحدث ولا يحذف مدخله الجاري.
+  const STORAGE_URL =
+    'https://auqqqwfjxrxizlmeweka.supabase.co/storage/v1/object/public/aani-media/u9/cover.png';
+  const FRESH_SIGNED = `${STORAGE_URL}?token=fresh-signature`;
+  const LATE_SIGNED = `${STORAGE_URL}?token=late-signature`;
+  let calls = 0;
+  let onFirstStarted!: () => void;
+  const firstStarted = new Promise<void>(resolve => { onFirstStarted = resolve; });
+  let releaseFirst!: (url: string) => void;
+  const firstResult = new Promise<string>(resolve => { releaseFirst = resolve; });
+
+  const storage = supabase.storage as unknown as { from: unknown };
+  const originalFrom = storage.from;
+  storage.from = () => ({
+    createSignedUrl: async () => {
+      calls += 1;
+      if (calls === 1) {
+        onFirstStarted();
+        return { data: { signedUrl: await firstResult }, error: null };
+      }
+      return { data: { signedUrl: FRESH_SIGNED }, error: null };
+    },
+  });
+  try {
+    const stale = resolveMediaUrl(STORAGE_URL);
+    await firstStarted; // الطلب القديم دخل الشبكة فعلاً قبل استبداله.
+    forgetMediaFailure(STORAGE_URL);
+    assert.equal(await resolveMediaUrl(STORAGE_URL), FRESH_SIGNED, 'الطلب الأحدث لم ينجح');
+    assert.equal(calls, 2, 'الطلب القديم منع الأحدث أو كرر نفسه');
+    assert.equal(resolveMediaUrlSync(STORAGE_URL), FRESH_SIGNED, 'نتيجة الأحدث لم تُحفظ');
+
+    releaseFirst(LATE_SIGNED);
+    assert.equal(await stale, null, 'الطلب القديم رجع رابطاً بعد استبداله');
+    assert.equal(
+      resolveMediaUrlSync(STORAGE_URL),
+      FRESH_SIGNED,
+      'الطلب القديم استبدل ذاكرة الأحدث',
+    );
+
+    // لو حذف الطلب القديم مدخل `pendingRequests` بلا حارس لانفتح طلب ثالث
+    // هنا: طلب توقيع لا حاجة له بعد ذاكرة الأحدث السليمة.
+    assert.equal(await resolveMediaUrl(STORAGE_URL), FRESH_SIGNED);
+    assert.equal(calls, 2, 'الطلب القديم حذف طلباً أحدث فطُلب توقيع ثالث');
+  } finally {
+    storage.from = originalFrom;
+    forgetMediaFailure(STORAGE_URL);
   }
 });
