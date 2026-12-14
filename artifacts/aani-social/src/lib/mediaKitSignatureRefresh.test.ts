@@ -512,6 +512,49 @@ test('مهلة قراءة JSON: fetch يرد فوراً لكن الجسم الم
   }
 });
 
+test('نتيجة طلب قديم متأخرة لا تستبدل ذاكرة طلب أحدث', async () => {
+  const IMAGE6 = 'https://ik.imagekit.io/anisocial/aani/u6/late-success.jpg';
+  const raw = `${IMAGE6}?ik-t=1700000001&ik-s=${SIG}`;
+  const LATE_URL = `${IMAGE6}?ik-t=1000&ik-s=${SIG}`;
+  const FRESH_URL = `${IMAGE6}?ik-t=4102444800&ik-s=${SIG}`;
+  let oldFetchStarted!: () => void;
+  const oldStarted = new Promise<void>(resolve => { oldFetchStarted = resolve; });
+  let releaseOld!: (response: unknown) => void;
+  const oldResponse = new Promise<unknown>(resolve => { releaseOld = resolve; });
+  const stub = stubSignPath({
+    getSession: async () => ({ data: { session: { access_token: 't' } }, error: null }),
+    fetch: async () => {
+      if (stub.calls.length === 1) {
+        oldFetchStarted();
+        return oldResponse;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ url: FRESH_URL, expire: 4_102_444_800 }),
+      };
+    },
+  });
+  try {
+    const stale = resolveMediaUrl(raw);
+    await oldStarted;
+    forgetMediaFailure(raw);
+    assert.equal(await resolveMediaUrl(raw), FRESH_URL);
+    releaseOld({
+      ok: true,
+      status: 200,
+      json: async () => ({ url: LATE_URL, expire: 4_102_444_800 }),
+    });
+    await stale;
+    assert.equal(resolveMediaUrlSync(raw), FRESH_URL, 'النتيجة القديمة استبدلت ذاكرة الأحدث');
+    assert.equal(await resolveMediaUrl(raw), FRESH_URL);
+    assert.equal(stub.calls.length, 2, 'النتيجة المخزنة للأحدث طلبت توقيعاً إضافياً');
+  } finally {
+    stub.restore();
+    forgetMediaFailure(raw);
+  }
+});
+
 test('فشل طلب قديم بعد نجاح الأحدث لا يكتب تهدئة ولا يمسح نتيجة الأحدث أو يكرر نفسه', async () => {
   const IMAGE5 = 'https://ik.imagekit.io/anisocial/aani/u5/late.jpg';
   const raw = `${IMAGE5}?ik-t=1700000001&ik-s=${SIG}`;
