@@ -28,6 +28,9 @@
  *     الخادم ويُحفظ الناتج بالذاكرة فلا تكرار، وفشل الصلاحية (401) يُهدَّأ
  *     30 ثانية بلا إعادة، وفشل الشبكة يُعاد مرتين فقط ثم يُوقف، والفيديو
  *     وغير ImageKit بلا أي طلب شبكة، والمسار المتزامن لا يعرض رابطاً منتهياً.
+ *  8. المهلة: طلب لا يستجيب ينهيه AbortController بالفشل لا بانتظار أبدي،
+ *     والمحاولات محدودة وفق الخطة نفسها، ونتيجة طلب قديم استُبدل أو أُلغي
+ *     لا تكتب في الذاكرة ولا تتجاوز التهدئة.
  */
 
 import assert from 'node:assert/strict';
@@ -36,8 +39,10 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import {
+  fetchWithTimeout,
   forgetMediaFailure,
   imageKitSignatureState,
+  imageKitSignTimeoutMs,
   isImageKitSigningEnabled,
   resolveMediaUrl,
   resolveMediaUrlSync,
@@ -445,4 +450,90 @@ test('المسار المتزامن: المنتهي لا يُعرض إطلاقا
   // بلا توقيع في بيئة الاختبار (غير الصارم): الرابط المخزَّن كما هو — أفضل جهد.
   const unsigned = `${IMAGE}?tr=q-auto,f-auto`;
   assert.equal(resolveMediaUrlSync(unsigned), unsigned);
+});
+
+test('المهلة تُنهي طلباً معلقاً فعلياً: وعد لا يُحلّ أبداً يُرفض بالمهلة والطلب يُلغى', async () => {
+  const originalFetch = globalThis.fetch;
+  const signals: AbortSignal[] = [];
+  try {
+    globalThis.fetch = (async (_url: unknown, init?: { signal?: AbortSignal }) => {
+      if (init?.signal) signals.push(init.signal);
+      // وعد معلّق فعلاً: لا استجابة ولا خطأ أبداً — الفشل لا يأتي إلا من المهلة.
+      return new Promise<Response>(() => {});
+    }) as unknown as typeof fetch;
+    const started = Date.now();
+    await assert.rejects(
+      fetchWithTimeout('/api/media/imagekit-sign?path=x', { headers: {} }, 40),
+      /timed out/,
+    );
+    // انتظار محدود انتهى بسبب المهلة (40 مللي) لا بانتظار أبدي.
+    assert.ok(Date.now() - started < 2_000, 'الوعد المعلّق لم تنهِه المهلة');
+    // الطلب الفعلي أُلغي عبر AbortController عند انتهاء المهلة.
+    assert.equal(signals.length, 1);
+    assert.equal(signals[0].aborted, true, 'AbortController لم يُلغِ الطلب');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('resolveMediaUrl مع طلب لا يستجيب: مهلة لكل محاولة، ومحاولات محدودة، وتهدئة بلا تكرار، وذاكرة نظيفة', async () => {
+  const previousTimeout = imageKitSignTimeoutMs.value;
+  imageKitSignTimeoutMs.value = 40;
+  const IMAGE4 = 'https://ik.imagekit.io/anisocial/aani/u4/hang.jpg';
+  const raw = `${IMAGE4}?ik-t=1700000001&ik-s=${SIG}`;
+  const stub = stubSignPath({
+    getSession: async () => ({ data: { session: { access_token: 't' } }, error: null }),
+    // طلب لا يستجيب أبداً: كل محاولة تُنهيها المهلة لا الاستجابة.
+    fetch: async () => new Promise<Response>(() => {}),
+  });
+  try {
+    const resolved = await resolveMediaUrl(raw);
+    // محاولة أولى + محاولتان إضافيتان وفق الخطة الحالية، لا أكثر ولا أقل.
+    assert.equal(stub.calls.length, 3, 'عدد المحاولات يتجاوز حد السياسة الحالية');
+    assert.equal(resolved, raw, 'الفشل المضبوط بعد المهلة غائب');
+    // التهدئة: إعادة فورية لا تكرر الطلب.
+    await resolveMediaUrl(raw);
+    assert.equal(stub.calls.length, 3, 'التهدئة لم تمنع تكرار الطلب');
+    // لا نتيجة قديمة في الذاكرة لطلب فشل: المنتهي لا يُعرض إطلاقاً.
+    assert.equal(resolveMediaUrlSync(raw), null, 'ذاكرة تحمل نتيجة طلب فشل');
+  } finally {
+    imageKitSignTimeoutMs.value = previousTimeout;
+    stub.restore();
+    forgetMediaFailure(raw);
+  }
+});
+
+test('نتيجة طلب قديم متأخرة (بعد forgetMediaFailure وطلب أحدث) لا تكتب في urlCache', async () => {
+  const IMAGE5 = 'https://ik.imagekit.io/anisocial/aani/u5/late.jpg';
+  const raw = `${IMAGE5}?ik-t=1700000001&ik-s=${SIG}`;
+  const LATE_URL = `${IMAGE5}?ik-t=1000&ik-s=${SIG}`; // نتيجة قديمة تصل متأخرة
+  const FRESH_URL = `${IMAGE5}?ik-t=4102444800&ik-s=${SIG}`; // نتيجة الطلب الأحدث
+  const stub = stubSignPath({
+    getSession: async () => ({ data: { session: { access_token: 't' } }, error: null }),
+    fetch: async () => {
+      // الطلب الأول معلّق ثم يُحلّ بنتيجة قديمة بعد أن يُستبدل بطلب أحدث.
+      if (stub.calls.length === 1) {
+        await new Promise(resolve => setTimeout(resolve, 200));
+        return { ok: true, status: 200, json: async () => ({ url: LATE_URL, expire: 4_102_444_800 }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ url: FRESH_URL, expire: 4_102_444_800 }) };
+    },
+  });
+  try {
+    const stale = resolveMediaUrl(raw); // الطلب الأول يبدأ ثم يعلق داخل fetch
+    // يُلغى الحاجة إليه ويبدأ طلب أحدث ينجح فوراً.
+    forgetMediaFailure(raw);
+    const fresh = await resolveMediaUrl(raw);
+    assert.equal(fresh, FRESH_URL, 'الطلب الأحدث لم يعرض رابطه الجديد');
+    assert.equal(resolveMediaUrlSync(raw), FRESH_URL);
+    // النتيجة المتأخرة للطلب القديم تصل الآن: يجب ألا تمس الذاكرة ولا التهدئة.
+    await stale;
+    assert.equal(resolveMediaUrlSync(raw), FRESH_URL, 'النتيجة المتأخرة كتبت في الذاكرة فوق الأحدث');
+    // الاستدعاء اللاحق يقرأ الرابط الأحدث من الذاكرة بلا طلب جديد.
+    assert.equal(await resolveMediaUrl(raw), FRESH_URL);
+    assert.equal(stub.calls.length, 2, 'طلب توقيع غير متوقع');
+  } finally {
+    stub.restore();
+    forgetMediaFailure(raw);
+  }
 });

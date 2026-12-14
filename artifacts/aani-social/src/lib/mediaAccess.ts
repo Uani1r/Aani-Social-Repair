@@ -151,6 +151,40 @@ function waitBeforeRetry(ms: number): Promise<void> {
   });
 }
 
+/** مهلة طلب توقيع ImageKit الواحد: أطول من استجابة معتادة، وأقصر من انتظار أبدي. */
+export const IMAGEKIT_SIGN_TIMEOUT_MS = 8_000;
+
+/**
+ * مهلة طلب التوقيع قابلة للضبط في الاختبار وحده: تُقرأ عند كل محاولة، فاختبار
+ * طلب معلّق فعلاً لا يحتاج انتظار 8 ثوانٍ حقيقية.
+ */
+export const imageKitSignTimeoutMs = { value: IMAGEKIT_SIGN_TIMEOUT_MS };
+
+/**
+ * طلب fetch بمهلة: يُلغى الطلب الفعلي عبر `AbortController` عند انتهاء المهلة،
+ * ويُحلّ الوعد المنتظر بالفشل حينها حتى لو لم يستجب الخادم أبداً — فلا يبقى
+ * `resolveMediaUrl` معلقاً إلى أجل غير محدد. مؤقّت المهلة يُمسح دائماً.
+ */
+export async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await new Promise<Response>((resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error(`media sign request timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      void fetch(url, { ...init, signal: controller.signal }).then(resolve, reject);
+    });
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 /**
  * توقيع روابط ImageKit لا يُفعَّل افتراضياً: بدون Restricted access على حساب
  * ImageKit يبقى الرابط العادي صالحاً ويصبح التوقيع بلا فائدة.
@@ -520,6 +554,9 @@ function readCached(key: string): string | null {
  *   - فشل الطلب: في الوضع الصارم (`VITE_IMAGEKIT_SIGNED_URLS=true`) يُعاد
  *     null فلا يُعرض شيء ولا يُطلب الملف بلا توقيع، وخارجه يبقى الرابط المخزَّن
  *     (أفضل جهد) فلا تتعطّل صورة كانت تعمل قبل هذا التغيير.
+ *   - كل محاولة بمهلة محددة (`AbortController`): خادم لا يستجيب يُلغى طلبُه
+ *     ويُعامل فشلاً مؤقتاً وفق الخطة نفسها — لا انتظار أبدي، ونتيجة طلب قديم
+ *     استُبدل أو أُلغي لا تكتب في `urlCache` ولا تتجاوز التهدئة.
  *
  * النتيجة السلبية تُحفظ 30 ثانية لتفادي تكرار الطلب (بدء بارد أو رفض حقيقي).
  */
@@ -543,7 +580,11 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
   const pending = pendingImageKitRequests.get(key);
   if (pending) return pending;
 
-  const request = (async (): Promise<string | null> => {
+  // `request` نفسه هو هوية الطلب: القراءة من الخريطة قبل الكتابة تفصل الطلب
+  // الحالي عن أي طلب قديم استُبدل (جسم الدالة ينفَّذ بعد الضبط، فبعد أول await
+  // يكون `request` معرّفاً دائماً).
+  let request!: Promise<string | null>;
+  request = (async (): Promise<string | null> => {
     // بلا جلسة لا يوجد توقيع: في الوضع الصارم فشل مغلق، وخارجه الرابط المخزَّن.
     let accessToken = '';
     try {
@@ -572,13 +613,16 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
     }
 
     // الفشل المؤقت يُعاد تلقائياً (بدء بارد للـAPI على Android)، وفشل
-    // الصلاحية يُحفظ 30 ثانية بلا إعادة.
+    // الصلاحية يُحفظ 30 ثانية بلا إعادة. كل محاولة بمهلة محددة
+    // (`AbortController`): طلب لا يستجيب يُنهيها المهلة ويُعامل مؤقتاً.
     for (let attempt = 0; ; attempt += 1) {
       let status: number | null = null;
       try {
-        const response = await fetch(target.url, {
-          headers: { authorization: `Bearer ${accessToken}` },
-        });
+        const response = await fetchWithTimeout(
+          target.url,
+          { headers: { authorization: `Bearer ${accessToken}` } },
+          imageKitSignTimeoutMs.value,
+        );
         status = response.status;
         if (response.ok) {
           const payload = await response.json().catch(() => null) as {
@@ -586,6 +630,9 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
             expire?: unknown;
           } | null;
           if (typeof payload?.url === 'string' && payload.url) {
+            // نتيجة طلب قديم استُبدل بطلب أحدث (forgetMediaFailure) أو أُلغي:
+            // لا تكتب في الذاكرة ولا تمسح التهدئة — الطلب الأحدث وحده يفعل.
+            if (pendingImageKitRequests.get(key) !== request) return onFailure;
             const expiresAt = typeof payload.expire === 'number' ? payload.expire * 1000 : null;
             signFailures.delete(key);
             urlCache.set(key, { url: payload.url, expiresAt });
@@ -626,7 +673,8 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
       return onFailure;
     }
   })().finally(() => {
-    pendingImageKitRequests.delete(key);
+    // طلب قديم لا يحذف طلباً أحدث قيد الجري لنفس المسار.
+    if (pendingImageKitRequests.get(key) === request) pendingImageKitRequests.delete(key);
   });
 
   pendingImageKitRequests.set(key, request);
