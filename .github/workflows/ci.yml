@@ -1789,6 +1789,24 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # صورة الـrunner تحمل مستودع packages.microsoft.com، ويردّ 403 فيفشل
+      # `apt-get update` داخل `playwright install --with-deps` (في سجل التشغيل:
+      # "E: Failed to fetch ... 403 Forbidden ... is no longer signed")، فيفشل
+      # تثبيت المتصفحات بسبب مستودع ليس من هذا المشروع. يُزال مصدره وحده، وتبقى
+      # بقية المستودعات وحزم Playwright كما هي — لا `--no-deps` ولا تعطيل اختبار.
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+            echo "dropped packages.microsoft.com from $file"
+          done
+
       - name: Install Chromium and WebKit
         working-directory: artifacts/aani-social
         run: pnpm exec playwright install --with-deps chromium webkit
@@ -1855,6 +1873,23 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # نفس السبب المقيس في مهمة Profile content reordering: مستودع
+      # packages.microsoft.com في صورة الـrunner يردّ 403 فيُفشل `apt-get update`
+      # داخل `playwright install --with-deps`. يُزال مصدره وحده، وتبقى حزم
+      # Playwright كلها تُثبَّت كما هي.
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+            echo "dropped packages.microsoft.com from $file"
+          done
 
       - name: Install Chromium and WebKit
         working-directory: artifacts/aani-social
