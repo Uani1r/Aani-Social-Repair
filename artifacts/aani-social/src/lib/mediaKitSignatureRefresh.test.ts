@@ -14,7 +14,9 @@
  *
  * يثبت هذا الملف:
  *  1. تصنيف حالة التوقيع من الرابط المخزَّن وحده (بلا شبكة): فيديو/غائب/منتهٍ/
- *     سليم — وهامش التجديد نفسه.
+ *     سليم — وهامش التجديد نفسه، وشروط التوقيع مجتمعة: `ik-t` عدداً صحيحاً
+ *     موجباً آمناً و`ik-s` = 40 خانة hex. توقيع ناقص أو مشوّه يُصنَّف غائباً
+ *     (missing) لا «سليماً» حتى لو كان `ik-t` مستقبلياً.
  *  2. `stripImageKitSignature` يحذف `ik-t`/`ik-s` ويحفظ المسار و`#ar=` وبقية
  *     الاستعلام — فلا يُخزَّن توقيع ينتهي بعد ساعة.
  *  3. `mediaAccess` يطلب توقيعاً جديداً للصورة المخزَّنة المنتهية (لا يعرض توقيعاً
@@ -39,21 +41,23 @@ const readSource = (relative: string): string => readFileSync(`${APP_ROOT}${rela
 const NOW = 1_700_000_000_000;
 const IMAGE = 'https://ik.imagekit.io/anisocial/aani/u1/photo.png';
 const VIDEO = 'https://ik.imagekit.io/anisocial/aani/u1/clip.mp4';
+/** توقيع بالشكل الصحيح: 40 خانة hex بالضبط. */
+const SIG = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0';
 
 test('حالة توقيع الرابط المخزَّن: سليم أو منتهٍ أو غائب أو فيديو', () => {
-  // صورة بتوقيع ينتهي بعد ساعة: سليمة، لا طلب جديد.
+  // صورة بتوقيع كامل الشكل ينتهي بعد ساعة: سليمة، لا طلب جديد.
   assert.equal(
-    imageKitSignatureState(`${IMAGE}?ik-t=${(NOW + 3_600_000) / 1000}&ik-s=abc`, NOW),
+    imageKitSignatureState(`${IMAGE}?ik-t=${(NOW + 3_600_000) / 1000}&ik-s=${SIG}`, NOW),
     'valid',
   );
-  // صورة بتوقيع منتهٍ (الحالة المقيسة على القاعدة الحيّة): لا تُعرض.
+  // صورة بتوقيع كامل منتهٍ (الحالة المقيسة على القاعدة الحيّة): لا تُعرض.
   assert.equal(
-    imageKitSignatureState(`${IMAGE}?ik-t=${(NOW - 2_400_000) / 1000}&ik-s=abc`, NOW),
+    imageKitSignatureState(`${IMAGE}?ik-t=${(NOW - 2_400_000) / 1000}&ik-s=${SIG}`, NOW),
     'expired',
   );
-  // توقيع يقارب الانتهاء (داخل هامش التجديد): يُعامَل منتهياً فلا ينتهي أثناء العرض.
+  // توقيع كامل يقارب الانتهاء (داخل هامش التجديد): يُعامَل منتهياً فلا ينتهي أثناء العرض.
   assert.equal(
-    imageKitSignatureState(`${IMAGE}?ik-t=${(NOW + 60_000) / 1000}&ik-s=abc`, NOW),
+    imageKitSignatureState(`${IMAGE}?ik-t=${(NOW + 60_000) / 1000}&ik-s=${SIG}`, NOW),
     'expired',
   );
   // صورة بلا توقيع: الحساب يمنع الروابط غير الموقّعة للصور.
@@ -62,7 +66,7 @@ test('حالة توقيع الرابط المخزَّن: سليم أو منته�
   // توقيع غير رقمي أو صفر: غائب، لا «سليم».
   assert.equal(imageKitSignatureState(`${IMAGE}?ik-t=abc&ik-s=x`, NOW), 'missing');
   assert.equal(imageKitSignatureState(`${IMAGE}?ik-t=0&ik-s=x`, NOW), 'missing');
-  // الفيديو: لا توقيع ولا انتظار، بتوقيع أو بغيره.
+  // الفيديو: لا توقيع ولا انتظار، بتوقيع أو بغيره — وشكل التوقيع لا يهمه.
   assert.equal(imageKitSignatureState(VIDEO, NOW), 'video');
   assert.equal(imageKitSignatureState(`${VIDEO}?ik-t=${NOW / 1000}&ik-s=abc`, NOW), 'video');
   assert.equal(
@@ -79,6 +83,90 @@ test('حالة توقيع الرابط المخزَّن: سليم أو منته�
   assert.equal(imageKitSignatureState('blob:https://localhost/1a2b', NOW), null);
   assert.equal(imageKitSignatureState(null, NOW), null);
   assert.equal(imageKitSignatureState('   ', NOW), null);
+});
+
+test('شروط التوقيع: ik-t وik-s سويّاً وإلا الحالة غائمة (لا «سليم» بik-t وحده)', () => {
+  const futureTs = (NOW + 3_600_000) / 1000;
+  // الحالة المرجعية: ik-t مستقبلي وik-s كامل الشكل (40 خانة hex) ⇒ سليم.
+  assert.equal(imageKitSignatureState(`${IMAGE}?ik-t=${futureTs}&ik-s=${SIG}`, NOW), 'valid');
+  // الأحرف الكبيرة مقبولة كذلك.
+  assert.equal(
+    imageKitSignatureState(`${IMAGE}?ik-t=${futureTs}&ik-s=${SIG.toUpperCase()}`, NOW),
+    'valid',
+  );
+  // ik-t مستقبلي بلا ik-s: غائب.
+  assert.equal(imageKitSignatureState(`${IMAGE}?ik-t=${futureTs}`, NOW), 'missing');
+  // ik-t مستقبلي وik-s فارغ: غائب.
+  assert.equal(imageKitSignatureState(`${IMAGE}?ik-t=${futureTs}&ik-s=`, NOW), 'missing');
+  // ik-s أقصر من 40 خانة: غائب.
+  assert.equal(
+    imageKitSignatureState(`${IMAGE}?ik-t=${futureTs}&ik-s=${SIG.slice(0, 39)}`, NOW),
+    'missing',
+  );
+  // ik-s أطول من 40 خانة: غائب.
+  assert.equal(
+    imageKitSignatureState(`${IMAGE}?ik-t=${futureTs}&ik-s=${SIG}0`, NOW),
+    'missing',
+  );
+  // ik-s يحوي حرفاً غير hex: غائب.
+  assert.equal(
+    imageKitSignatureState(`${IMAGE}?ik-t=${futureTs}&ik-s=g${SIG.slice(1)}`, NOW),
+    'missing',
+  );
+  // ik-s صالح وik-t غائب: غائب.
+  assert.equal(imageKitSignatureState(`${IMAGE}?ik-s=${SIG}`, NOW), 'missing');
+  // ik-s صالح وik-t غير رقمي: غائب.
+  assert.equal(imageKitSignatureState(`${IMAGE}?ik-t=abc&ik-s=${SIG}`, NOW), 'missing');
+  // ik-s صالح وik-t صفر: غائب.
+  assert.equal(imageKitSignatureState(`${IMAGE}?ik-t=0&ik-s=${SIG}`, NOW), 'missing');
+  // ik-s صالح وik-t سالب أو بعلامة أو كسري: غائب (ليس عدداً صحيحاً موجباً).
+  assert.equal(imageKitSignatureState(`${IMAGE}?ik-t=-5&ik-s=${SIG}`, NOW), 'missing');
+  assert.equal(imageKitSignatureState(`${IMAGE}?ik-t=1.5&ik-s=${SIG}`, NOW), 'missing');
+  // ik-s صالح وik-t خارج نطاق safe integer: غائب.
+  assert.equal(
+    imageKitSignatureState(`${IMAGE}?ik-t=9007199254740992&ik-s=${SIG}`, NOW),
+    'missing',
+  );
+  assert.equal(
+    imageKitSignatureState(`${IMAGE}?ik-t=99999999999999999999&ik-s=${SIG}`, NOW),
+    'missing',
+  );
+  // توقيع كامل منتهٍ: منتهٍ.
+  assert.equal(
+    imageKitSignatureState(`${IMAGE}?ik-t=${(NOW - 2_400_000) / 1000}&ik-s=${SIG}`, NOW),
+    'expired',
+  );
+  // توقيع كامل داخل هامش التجديد: النتيجة المعتمدة حالياً (expired).
+  assert.equal(
+    imageKitSignatureState(`${IMAGE}?ik-t=${(NOW + 60_000) / 1000}&ik-s=${SIG}`, NOW),
+    'expired',
+  );
+  // حدّ هامش التجديد نفسه: بعد الهامش بقليل سليم، وعند حدّه منتهٍ.
+  assert.equal(
+    imageKitSignatureState(`${IMAGE}?ik-t=${(NOW + 300_001) / 1000}&ik-s=${SIG}`, NOW),
+    'valid',
+  );
+  assert.equal(
+    imageKitSignatureState(`${IMAGE}?ik-t=${(NOW + 300_000) / 1000}&ik-s=${SIG}`, NOW),
+    'expired',
+  );
+  // فيديو: حالة الفيديو تسبق أي فحص توقيع، بلا ik-s إطلاقاً.
+  assert.equal(imageKitSignatureState(VIDEO, NOW), 'video');
+});
+
+test('تصنيف التوقيع يشترط شكله لا ik-t وحده (في المصدر)', () => {
+  const source = readSource('lib/mediaAccess.ts');
+  // القراءة من query parameters بـURLSearchParams لا بفحص نصي جزئي.
+  assert.equal(source.includes("params.get('ik-t')"), true);
+  assert.equal(source.includes("params.get('ik-s')"), true);
+  // ik-t: عدد صحيح موجب آمن. ik-s: 40 خانة hex.
+  assert.equal(source.includes('Number.isSafeInteger(timestamp) && timestamp > 0'), true);
+  assert.equal(source.includes('/^[a-f0-9]{40}$/i'), true);
+  // أي شرط ناقص ⇒ غائب: لا مسار يرجع «valid» بik-t وحده.
+  assert.equal(
+    source.includes("if (!validTimestamp || !validSignature) return 'missing';"),
+    true,
+  );
 });
 
 test('stripImageKitSignature: لا توقيع مؤقت في القاعدة، والمقاطع تبقى', () => {

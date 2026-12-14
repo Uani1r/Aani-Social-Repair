@@ -400,14 +400,22 @@ const IMAGEKIT_VIDEO_FILE = /\.(mp4|m4v|mov|webm|mkv|avi|ogv|3gp|m2ts)$/i;
  * حالة توقيع رابط ImageKit محسوبة من الرابط المخزَّن **بلا شبكة ولا طلب**:
  *
  *   - `video`   ملف فيديو: يُخدم بلا توقيع على هذا الحساب، ولا يُوقَّع أبداً.
- *   - `missing` لا توقيع في الرابط: صورة على حساب يمنع الروابط غير الموقّعة،
- *               فطلبها بلا توقيع يُرجع 403.
- *   - `expired` توقيعها انتهى أو يقارب الانتهاء بهامش التجديد: طلبها مكسور.
- *   - `valid`   توقيع سليم لساعة قادمة: يُعرض كما هو بلا طلب جديد.
+ *   - `missing` لا توقيع صالح في الرابط: غائب، أو فارغ، أو شكله مشوّه — `ik-t`
+ *               ليس عدداً موجباً آمناً أو `ik-s` ليس 40 خانة hex. **وجود `ik-t`
+ *               مستقبلي وحده لا يعني توقيعاً سليماً**: توقيع ناقص أو مشوّه يُصنَّف
+ *               غائباً فيدخل مسار التجديد بدل عرضه على أنه صالح (التحقق التشفيري
+ *               من HMAC يبقى مسؤولية الخادم؛ هذا التصنيف شكل فقط).
+ *   - `expired` التوقيعان سليمان لكنهما انتهيا أو يقاربان الانتهاء بهامش التجديد:
+ *               طلبها مكسور.
+ *   - `valid`   توقيعان سليمان بعيدان عن الانتهاء: يُعرض كما هو بلا طلب جديد.
  *
+ * يُقرأ `ik-t`/`ik-s` من query parameters بـ`URLSearchParams` لا بفحص نصي جزئي.
  * `null` لغير روابط ImageKit (تخزين أو رابط خارجي أو محلي): لا حالة توقيع.
  */
 export type ImageKitSignatureState = 'video' | 'missing' | 'expired' | 'valid';
+
+/** شكل توقيع ImageKit: 40 خانة hex بالضبط (أحرف كبيرة أو صغيرة). */
+const IMAGEKIT_SIGNATURE_HEX = /^[a-f0-9]{40}$/i;
 
 export function imageKitSignatureState(
   raw: string | null | undefined,
@@ -417,15 +425,29 @@ export function imageKitSignatureState(
   if (!path) return null;
   if (IMAGEKIT_VIDEO_FILE.test(path)) return 'video';
 
-  let expire = Number.NaN;
+  let rawTimestamp: string | null;
+  let signature: string | null;
   try {
-    expire = Number(new URL(String(raw).trim()).searchParams.get('ik-t'));
+    const params = new URL(String(raw).trim()).searchParams;
+    rawTimestamp = params.get('ik-t');
+    signature = params.get('ik-s');
   } catch {
     return 'missing';
   }
-  if (!Number.isFinite(expire) || expire <= 0) return 'missing';
-  // نفس هامش التجديد: توقيع يقارب الانتهاء لا يُستخدم فلا ينتهي أثناء العرض.
-  return expire * 1000 - SIGNED_URL_REFRESH_MARGIN_MS <= now ? 'expired' : 'valid';
+
+  // ik-t: موجود، رقمي صحيح، موجب، وضمن نطاق safe integer.
+  const timestamp =
+    rawTimestamp !== null && /^\d+$/.test(rawTimestamp) ? Number(rawTimestamp) : Number.NaN;
+  const validTimestamp = Number.isSafeInteger(timestamp) && timestamp > 0;
+  // ik-s: موجود وغير فارغ، 40 خانة hex بالضبط.
+  const validSignature = typeof signature === 'string' && IMAGEKIT_SIGNATURE_HEX.test(signature);
+
+  // أي شرط ناقص ⇒ غائب، حتى لو كان ik-t مستقبلياً.
+  if (!validTimestamp || !validSignature) return 'missing';
+
+  // بعد التحقق من الاثنين: هامش التجديد نفسه — توقيع يقارب الانتهاء لا يُستخدم
+  // فلا ينتهي أثناء العرض.
+  return timestamp * 1000 - SIGNED_URL_REFRESH_MARGIN_MS <= now ? 'expired' : 'valid';
 }
 
 /**
@@ -700,9 +722,12 @@ export async function resolveMediaUrl(raw: string | null | undefined): Promise<s
  * - صورة ImageKit بتوقيع مخزَّن سليم: الرابط المخزَّن نفسه (يُعرض فوراً).
  * - صورة ImageKit بتوقيع منتهٍ: لا يُعاد الرابط المنتهي (يُرجع 403)، بل
  *   الموقّع الجديد إن كان في الذاكرة وإلا null حتى يصل.
- * - صورة ImageKit بلا توقيع: الموقّع إن كان في الذاكرة، وإلا الرابط المخزَّن
- *   (أفضل جهد) خارج الوضع الصارم — فحساب يسمح بالروابط غير الموقّعة يعرض
- *   صوره كما كان، والوضع الصارم ينتظر التوقيع ولا يعرض رابطاً غير موقّع.
+ * - صورة ImageKit بلا توقيع أو بتوقيع ناقص/مشوّه (`ik-t` بلا `ik-s` صالح):
+ *   الموقّع إن كان في الذاكرة، وإلا الرابط المخزَّن (أفضل جهد) خارج الوضع
+ *   الصارم — فحساب يسمح بالروابط غير الموقّعة يعرض صوره كما كان، والوضع
+ *   الصارم ينتظر التوقيع ولا يعرض رابطاً غير موقّع. الحالة في التصنيف «missing»
+ *   لا «valid»، والمسار غير المتزامن يطلب توقيعاً جديداً فيُستبدل الرابط عند
+ *   وصوله (فالتوقيع الناقص واضح أنه يحتاج تجديداً لا يُعتبر صالحاً).
  * - فيديو ImageKit: الرابط المخزَّن كما هو (لا توقيع ولا انتظار).
  */
 export function resolveMediaUrlSync(raw: string | null | undefined): string | null {
