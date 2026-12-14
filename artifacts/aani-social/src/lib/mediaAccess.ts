@@ -165,24 +165,27 @@ export const imageKitSignTimeoutMs = { value: IMAGEKIT_SIGN_TIMEOUT_MS };
  * ويُحلّ الوعد المنتظر بالفشل حينها حتى لو لم يستجب الخادم أبداً — فلا يبقى
  * `resolveMediaUrl` معلقاً إلى أجل غير محدد. مؤقّت المهلة يُمسح دائماً.
  */
-export async function fetchWithTimeout(
+export function fetchWithTimeout<T = Response>(
   url: string,
   init: RequestInit,
   timeoutMs: number,
-): Promise<Response> {
+  consumeResponse?: (response: Response) => T | Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await new Promise<Response>((resolve, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        reject(new Error(`media sign request timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-      void fetch(url, { ...init, signal: controller.signal }).then(resolve, reject);
-    });
-  } finally {
+  const request = Promise.resolve()
+    .then(() => fetch(url, { ...init, signal: controller.signal }))
+    .then(response => consumeResponse ? consumeResponse(response) : response as unknown as T);
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`media sign request timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+  });
+
+  return Promise.race([request, timeout]).finally(() => {
     if (timer !== undefined) clearTimeout(timer);
-  }
+  });
 }
 
 /**
@@ -580,17 +583,20 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
   const pending = pendingImageKitRequests.get(key);
   if (pending) return pending;
 
-  // `request` نفسه هو هوية الطلب: القراءة من الخريطة قبل الكتابة تفصل الطلب
-  // الحالي عن أي طلب قديم استُبدل (جسم الدالة ينفَّذ بعد الضبط، فبعد أول await
-  // يكون `request` معرّفاً دائماً).
+  // `request` نفسه هو هوية الطلب. لا يُسمح لطلب استُبدل أن يغيّر الذاكرة،
+  // التهدئة، أو الطلب الجاري، ولا أن يجدد الجلسة أو يعيد المحاولة بعد استبداله.
   let request!: Promise<string | null>;
   request = (async (): Promise<string | null> => {
+    const isCurrentRequest = () => pendingImageKitRequests.get(key) === request;
+
     // بلا جلسة لا يوجد توقيع: في الوضع الصارم فشل مغلق، وخارجه الرابط المخزَّن.
     let accessToken = '';
     try {
       const { data: session } = await supabase.auth.getSession();
+      if (!isCurrentRequest()) return onFailure;
       accessToken = session.session?.access_token ?? '';
     } catch {
+      if (!isCurrentRequest()) return onFailure;
       accessToken = '';
     }
     if (!accessToken) return onFailure;
@@ -605,6 +611,7 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
       `/api/media/imagekit-sign?path=${encodeURIComponent(path)}`,
     );
     if (!target.ok) {
+      if (!isCurrentRequest()) return onFailure;
       console.warn('[media] عنوان خدمة الـAPI غير مضبوط لهذا البناء', {
         problem: target.problem,
       });
@@ -613,26 +620,29 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
     }
 
     // الفشل المؤقت يُعاد تلقائياً (بدء بارد للـAPI على Android)، وفشل
-    // الصلاحية يُحفظ 30 ثانية بلا إعادة. كل محاولة بمهلة محددة
-    // (`AbortController`): طلب لا يستجيب يُنهيها المهلة ويُعامل مؤقتاً.
+    // الصلاحية يُحفظ 30 ثانية بلا إعادة. المهلة الواحدة تشمل fetch وقراءة
+    // JSON؛ الطلب المستبدل لا يُعاد ولا يكتب التهدئة.
     for (let attempt = 0; ; attempt += 1) {
+      if (!isCurrentRequest()) return onFailure;
       let status: number | null = null;
       try {
-        const response = await fetchWithTimeout(
+        const result = await fetchWithTimeout(
           target.url,
           { headers: { authorization: `Bearer ${accessToken}` } },
           imageKitSignTimeoutMs.value,
+          async response => ({
+            response,
+            payload: response.ok ? await response.json().catch(() => null) : null,
+          }),
         );
-        status = response.status;
-        if (response.ok) {
-          const payload = await response.json().catch(() => null) as {
+        if (!isCurrentRequest()) return onFailure;
+        status = result.response.status;
+        if (result.response.ok) {
+          const payload = result.payload as {
             url?: unknown;
             expire?: unknown;
           } | null;
           if (typeof payload?.url === 'string' && payload.url) {
-            // نتيجة طلب قديم استُبدل بطلب أحدث (forgetMediaFailure) أو أُلغي:
-            // لا تكتب في الذاكرة ولا تمسح التهدئة — الطلب الأحدث وحده يفعل.
-            if (pendingImageKitRequests.get(key) !== request) return onFailure;
             const expiresAt = typeof payload.expire === 'number' ? payload.expire * 1000 : null;
             signFailures.delete(key);
             urlCache.set(key, { url: payload.url, expiresAt });
@@ -653,10 +663,14 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
         });
       }
 
+      // أي انتظار انتهى بعد استبدال الطلب لا يغيّر الجلسة أو يعيد الطلب.
+      if (!isCurrentRequest()) return onFailure;
+
       // رفض صلاحية (401/403): إعادة جلسة مرة واحدة ثم محاولة واحدة. إن لم يأتِ
       // رمز جديد فالفشل صلاحية حقيقية ويُحترم بلا تجاوز ولا حلقة.
       if (shouldRefreshSessionForRefusal(status, attempt, refreshedForAuth)) {
         const refreshedToken = await refreshSessionToken(accessToken);
+        if (!isCurrentRequest()) return onFailure;
         if (refreshedToken) {
           refreshedForAuth = true;
           accessToken = refreshedToken;
@@ -667,8 +681,10 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
       const plan = mediaSignRetryPlan(status, attempt);
       if (plan.action === 'retry') {
         await waitBeforeRetry(plan.delayMs);
+        if (!isCurrentRequest()) return onFailure;
         continue;
       }
+      if (!isCurrentRequest()) return onFailure;
       signFailures.set(key, Date.now() + plan.backoffMs);
       return onFailure;
     }
