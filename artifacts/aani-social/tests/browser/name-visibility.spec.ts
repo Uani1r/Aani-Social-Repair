@@ -271,13 +271,22 @@ function expectNeighbourClear(neighbour: Rect, m: NameMetrics, label: string): v
 async function checkBadge(badge: Locator, viewportWidth: number): Promise<Rect> {
   await expect(badge).toBeVisible();
   const rect = await rectOf(badge);
-  expect(rect.width, 'عرض الشارة').toBeGreaterThan(6);
-  expect(rect.height, 'ارتفاع الشارة').toBeGreaterThan(6);
+  // حجم الشارة من em لخطها المحيط: تبقى بنفس نسبتها (1.05em) مهما صغر خط الاسم،
+  // ولا تنضغط (flex-shrink: 0) ولا تُخفى.
+  const own = await badge.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return {
+      fontSize: Number.parseFloat(style.fontSize),
+      shrink: style.flexShrink,
+    };
+  });
+  expect(rect.width, 'عرض الشارة').toBeGreaterThanOrEqual(own.fontSize * 0.9);
+  expect(rect.height, 'ارتفاع الشارة').toBeGreaterThanOrEqual(own.fontSize * 0.9);
+  expect(rect.width, 'الشارة ظاهرة').toBeGreaterThan(1);
   expect(rect.x, 'بداية الشارة داخل الشاشة').toBeGreaterThanOrEqual(-1);
   expect(rect.x + rect.width, 'نهاية الشارة داخل الشاشة').toBeLessThanOrEqual(viewportWidth + 1);
   expect(rect.y).toBeGreaterThanOrEqual(-1);
-  const shrink = await badge.evaluate((el) => getComputedStyle(el).flexShrink);
-  expect(shrink, 'الشارة لا تنضغط').toBe('0');
+  expect(own.shrink, 'الشارة لا تنضغط').toBe('0');
   return rect;
 }
 
