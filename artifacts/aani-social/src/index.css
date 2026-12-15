@@ -1998,12 +1998,16 @@ a:active > .aani-notifications-card {
   display: contents;
 }
 
-/* اسم كاتب التعليق: كاملاً في سطر واحد بلا ellipsis ولا التفاف، وحجم خطه يصغره
-   المكوّن المشترك `FitSingleLineName` بقياس فعلي. الشارة والتاريخ في عمودهم. */
-.comment-author-identity > .comment-author-name {
+/* اسم كاتب التعليق: كاملاً في سطر واحد بلا ellipsis ولا التفاف، وحجم خطه
+   يصغره المكوّن المشترك `FitSingleLineName` بقياس فعلي. الشارة والتاريخ في
+   عمودهم. */
+.comment-author-identity > .user-identity-name-row {
   min-width: 0;
   grid-column: 1;
   grid-row: 1;
+}
+
+.comment-author-line .comment-author-name {
   color: #f4f4f5;
   font-size: 14px;
   font-weight: 700;
@@ -2011,7 +2015,7 @@ a:active > .aani-notifications-card {
   white-space: nowrap;
 }
 
-.comment-author-identity > .comment-author-username {
+.comment-author-identity > .user-identity-username {
   min-width: 0;
   grid-column: 1 / -1;
   grid-row: 2;
@@ -2033,7 +2037,7 @@ a:active > .aani-notifications-card {
   justify-self: start;
 }
 
-.comment-author-line:has([data-name-fit="full-width"]) > .comment-author-identity > .comment-author-username {
+.comment-author-line:has([data-name-fit="full-width"]) > .comment-author-identity > .user-identity-username {
   grid-row: 3;
 }
 

@@ -150,7 +150,7 @@ test('ExpandablePostText لا يضع سقفاً بعد التوسيع', () => {
 
 test('اسم التعليق كامل في سطر واحد بلا ellipsis', () => {
   const css = read('index.css');
-  const rule = css.match(/\.comment-author-identity > \.comment-author-name \{[^}]*\}/);
+  const rule = css.match(/\.comment-author-line \.comment-author-name \{[^}]*\}/);
   assert.ok(rule, 'قاعدة اسم التعليق موجودة');
 
   assert.equal(/text-overflow:\s*ellipsis/.test(rule[0]), false, 'لا ellipsis في اسم التعليق');
