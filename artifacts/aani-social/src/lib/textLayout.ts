@@ -19,9 +19,13 @@ export const IDENTITY_USERNAME_CLASS = 'min-w-0 truncate';
 /** نص المنشور: فواصل أسطر المستخدم محفوظة، والكلمات والروابط الطويلة تلتف. */
 export const POST_TEXT_CLASS = 'whitespace-pre-wrap break-words';
 
-/** الحجم الأساسي (احتياطي عند تعذّر قراءة CSS المحسوب) والحد الأدنى المقروء للاسم. */
+/**
+ * الحجم الأساسي (احتياطي عند تعذّر قراءة CSS المحسوب)، والحد الأدنى للتصغير.
+ * الحد الأدنى 8px لا 10px: الاسم لا يتوقف عن التصغير عند 10px إن كان ذلك يمنعه
+ * من الظهور كاملاً؛ وإن لم يتسع عنده أخذ العرض المتاح كاملاً (`full-width`).
+ */
 export const NAME_BASE_FONT_SIZE_PX = 14;
-export const NAME_MIN_FONT_SIZE_PX = 10;
+export const NAME_MIN_FONT_SIZE_PX = 8;
 
 /** الفاصل بين الاسم والعنصر المجاور له (التاريخ) في السطر نفسه (بكسل). */
 export const NAME_ROW_GAP_PX = 8;

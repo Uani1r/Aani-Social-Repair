@@ -165,7 +165,7 @@ export default function StoryHeader({
                   <UserIdentity
                     name={(
                       <span className="flex min-w-0 items-center gap-1">
-                        <span className="truncate">{displayName(currentStory.author)}</span>
+                        <span>{displayName(currentStory.author)}</span>
                         {currentStory.is_close_friends && (
                           <span className="shrink-0 rounded-md bg-emerald-500 px-1.5 py-0.5 text-[9px] font-semibold">أصدقاء مقربون</span>
                         )}

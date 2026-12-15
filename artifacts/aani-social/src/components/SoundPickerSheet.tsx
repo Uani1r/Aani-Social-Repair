@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ArrowRight, Loader2, Pause, Play, Search, Scissors, X } from 'lucide-react';
 
 import Avatar from '@/components/Avatar';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
 import { ListSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
@@ -643,9 +644,13 @@ export default function SoundPickerSheet() {
                           <p className="truncate text-sm font-semibold text-white">{sound.title}</p>
                           <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
                             <Avatar profile={sound.creator || null} />
-                            <span className="truncate text-xs text-zinc-500">
+                            <FitSingleLineName
+                              text={displayName(sound.creator || null) || 'مستخدم'}
+                              className="min-w-0 flex-1"
+                              contentClassName="text-xs text-zinc-500"
+                            >
                               {displayName(sound.creator || null) || 'مستخدم'}
-                            </span>
+                            </FitSingleLineName>
                           </div>
                           {blockedId === sound.id && (
                             <button

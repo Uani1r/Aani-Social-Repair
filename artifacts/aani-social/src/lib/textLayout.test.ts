@@ -144,14 +144,15 @@ test('ExpandablePostText لا يضع سقفاً بعد التوسيع', () => {
   assert.doesNotMatch(source, /lineMetrics\.contentHeight : /, 'لم يبقَ سقف مباشر في المكوّن');
 });
 
-test('اسم التعليق يلتف بدل ellipsis في CSS المشترك', () => {
+test('اسم التعليق كامل في سطر واحد بلا ellipsis', () => {
   const css = read('index.css');
   const rule = css.match(/\.comment-author-identity > \.comment-author-name \{[^}]*\}/);
   assert.ok(rule, 'قاعدة اسم التعليق موجودة');
 
   assert.equal(/text-overflow:\s*ellipsis/.test(rule[0]), false, 'لا ellipsis في اسم التعليق');
-  assert.equal(/white-space:\s*nowrap/.test(rule[0]), false, 'الاسم قد ينتقل لسطر ثانٍ');
-  assert.match(rule[0], /overflow-wrap:\s*(anywhere|break-word)/, 'الكلمات الطويلة تلتف');
+  assert.match(rule[0], /white-space:\s*nowrap/, 'الاسم في سطر واحد بلا التفاف');
+  const item = read('components/CommentItem.tsx');
+  assert.match(item, /<UserIdentity[\s\S]*nameClassName="comment-author-name"/, 'اسم التعليق يستعمل الهوية المشتركة');
 });
 
 test('اسم الريل في سطر واحد ويصغر خطه ولا يخرج من الشاشة', () => {
@@ -184,16 +185,17 @@ test('حجم خط الاسم يصغر تلقائياً بقدر طوله وال�
   assert.equal(fitNameFontSize({ baseFontSize: 14, contentWidth: 90, availableWidth: 300 }), 14);
   // اسم عربي طويل: يصغر بنسبة العرضين (14 × 260 ÷ 280 = 13).
   assert.equal(fitNameFontSize({ baseFontSize: 14, contentWidth: 280, availableWidth: 260 }), 13);
-  // اسم طويل جداً على مساحة ضيقة: لا ينزل عن الحد الأدنى المقروء.
+  // اسم طويل جداً على مساحة ضيقة: يصغر إلى ما دون 10px بدل الاقتطاع.
   assert.equal(
     fitNameFontSize({ baseFontSize: 14, contentWidth: 400, availableWidth: 250 }),
-    NAME_MIN_FONT_SIZE_PX,
+    8.5,
   );
-  // اسم إنجليزي طويل جداً على شاشة ضيقة: الحد الأدنى المقروء نفسه.
+  // اسم إنجليزي طويل جداً على شاشة ضيقة: يصل الحد الأدنى (8px) لا يتوقف عند 10px.
   assert.equal(
     fitNameFontSize({ baseFontSize: 15, contentWidth: 900, availableWidth: 120 }),
-    NAME_MIN_FONT_SIZE_PX,
+    8,
   );
+  assert.equal(NAME_MIN_FONT_SIZE_PX < 10, true, 'الحد الأدنى لا يتوقف عند 10px');
   // اسم مختلط عربي وإنجليزي: الحساب نفسه (الطول والعرض لا اللغة).
   assert.equal(fitNameFontSize({ baseFontSize: 14, contentWidth: 210, availableWidth: 180 }), 12);
   // قبل القياس (عرض صفري): يبقى الحجم الأساسي.
@@ -245,4 +247,52 @@ test('المكوّن المشترك: قياس فعلي للمحتوى والمس
   assert.match(feed, /trailing=\{isMainFeedVideo \?/, 'تاريخ المنشور عنصر مجاور للاسم');
   const reel = read('components/ReelSlide.tsx');
   assert.match(reel, /trailing=\{\(trailingAccountControl \|\| showCreatedAt\)/, 'تاريخ الريل عنصر مجاور للاسم');
+});
+
+test('كل مواضع أسماء المستخدمين في التطبيق تستعمل الحل المشترك (بلا اقتطاع أو التفاف)', () => {
+  const nameFiles = [
+    'components/CommentItem.tsx',
+    'components/comments/CommentComposer.tsx',
+    'components/CustomAllowedCommentersModal.tsx',
+    'components/comments/CommentMentionSuggestions.tsx',
+    'components/CloseFriendsSheet.tsx',
+    'components/FollowListView.tsx',
+    'components/FollowRequestsSection.tsx',
+    'components/LikesListSheet.tsx',
+    'components/NearbyUsersSheet.tsx',
+    'components/PostHeaderIdentity.tsx',
+    'components/PopularityGiftsSheet.tsx',
+    'components/ReelSlide.tsx',
+    'components/SharedPostPreview.tsx',
+    'components/SoundDetailSheet.tsx',
+    'components/SoundPickerSheet.tsx',
+    'components/StoryCreationEditor.tsx',
+    'components/StoryDmCard.tsx',
+    'components/StoryMentionPicker.tsx',
+    'components/VideoPreviewModal.tsx',
+    'components/ImagePreviewModal.jsx',
+    'components/stories/StoriesStrip.tsx',
+    'components/story/StoryHeader.tsx',
+    'components/story/StoryViewersPanel.tsx',
+    'components/share/ShareRecipientList.tsx',
+    'pages/MessagesPage.tsx',
+    'pages/ProfilePage.tsx',
+    'pages/SearchPage.tsx',
+  ];
+  for (const file of nameFiles) {
+    const source = read(file);
+    assert.match(
+      source,
+      /FitSingleLineName|UserIdentity/,
+      `${file}: اسم بلا مكوّن السطر الواحد المشترك`,
+    );
+  }
+  // مواضع كانت تقتطع الاسم أو تلفّه صراحةً لم يبق فيها ذلك.
+  assert.equal(read('components/ProfileHighlightsManager.tsx').includes('max-w-[58vw] truncate'), false);
+  assert.equal(read('components/FollowRequestsSection.tsx').includes('truncate text-[16px] font-bold'), false);
+  assert.equal(read('components/LikesListSheet.tsx').includes('whitespace-normal break-words'), false);
+  assert.equal(read('components/story/StoryHeader.tsx').includes('truncate">{displayName(currentStory.author)}'), false);
+  const messages = read('pages/MessagesPage.tsx');
+  assert.equal(messages.includes('messages-archive-name">{displayName'), false, 'اسم الأرشيف يقتطع');
+  assert.equal(messages.includes('messages-chat-name">{displayName'), false, 'اسم المحادثة يقتطع');
 });

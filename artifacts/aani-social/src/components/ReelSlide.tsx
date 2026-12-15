@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 
 import Avatar from '@/components/Avatar';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import PostHeaderIdentity from '@/components/PostHeaderIdentity';
 import RepostIcon from '@/components/RepostIcon';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
@@ -739,7 +740,13 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
         >
           <span className="reel-repost-avatar"><Avatar profile={post.repost_attribution} /></span>
           <span className="reel-repost-copy">
-            <strong>{displayName(post.repost_attribution)}</strong>
+            <FitSingleLineName
+              text={displayName(post.repost_attribution)}
+              className="reel-repost-name min-w-0 max-w-[104px]"
+              contentClassName="text-[13px] font-bold"
+            >
+              {displayName(post.repost_attribution)}
+            </FitSingleLineName>
             <span>أعاد النشر</span>
             <Repeat size={14} aria-hidden="true" />
           </span>

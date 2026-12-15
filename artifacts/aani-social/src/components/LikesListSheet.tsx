@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { Link } from 'wouter';
 
 import Avatar from './Avatar';
+import FitSingleLineName from './FitSingleLineName';
 import { ListSkeleton } from './Skeletons';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
@@ -266,15 +267,16 @@ export default function LikesListSheet({ postId, currentUserId, open, onClose }:
                     >
                       <Avatar profile={user.profile} />
                       <div className="min-w-0 flex-1 text-right" dir="rtl">
-                        <span
-                          className="block whitespace-normal break-words leading-5 hover:underline"
-                          style={{ color: '#ffffff', fontWeight: 600 }}
+                        <FitSingleLineName
+                          text={name}
+                          className="min-w-0 max-w-full text-right"
+                          contentClassName="font-semibold leading-5 text-white hover:underline"
                         >
                           {name}
-                        </span>
+                        </FitSingleLineName>
                         <span
                           dir="ltr"
-                          className="block whitespace-normal break-all text-right leading-5"
+                          className="block truncate whitespace-nowrap text-right leading-5"
                           style={{ color: '#a0a0a0', fontSize: 13 }}
                         >
                           {username || 'اسم المستخدم غير متاح'}

@@ -5,6 +5,7 @@ import type { CommentWithDetails } from '../../lib/interactions';
 import type { MentionQuery } from '../../lib/mentions';
 import type { CommentComposerProfile, MentionCandidate } from './types';
 import { displayName } from '../../lib/types';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import CommentMediaPicker from './CommentMediaPicker';
 import CommentMediaPreview from './CommentMediaPreview';
 import CommentMentionSuggestions from './CommentMentionSuggestions';
@@ -65,11 +66,15 @@ const CommentComposer: React.FC<CommentComposerProps> = ({
   >
     {replyingTo && (
       <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-300">
-        <span>
-          الرد على{' '}
-          <strong className="text-pink-400">
+        <span className="flex min-w-0 flex-1 items-center gap-1">
+          <span className="shrink-0">الرد على</span>
+          <FitSingleLineName
+            text={displayName(replyingTo.profiles)}
+            className="min-w-0 flex-1"
+            contentClassName="text-xs text-pink-400"
+          >
             {displayName(replyingTo.profiles)}
-          </strong>
+          </FitSingleLineName>
         </span>
 
         <button

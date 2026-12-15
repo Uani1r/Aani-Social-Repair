@@ -3,6 +3,7 @@ import { Link } from 'wouter';
 import { MoreHorizontal, X } from 'lucide-react';
 
 import Avatar from '@/components/Avatar';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { displayName, getPostMentions, taggedMentionDisplayName, type Post, type PostMetadataTag, type Profile } from '@/lib/types';
@@ -170,9 +171,13 @@ function TaggedUsersSheet({ mentions, onClose }: TaggedUsersSheetProps) {
             >
               <Avatar profile={profile} large />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-semibold text-white">
+                <FitSingleLineName
+                  text={taggedMentionDisplayName(mention)}
+                  className="min-w-0 max-w-full"
+                  contentClassName="text-[13px] font-semibold text-white"
+                >
                   {taggedMentionDisplayName(mention)}
-                </p>
+                </FitSingleLineName>
                 <p className="truncate text-[11px] text-white/50" dir="ltr">
                   @{mention.label}
                 </p>

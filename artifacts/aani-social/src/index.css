@@ -1778,10 +1778,9 @@ a:active > .aani-notifications-card {
   transition: opacity 160ms ease, transform 220ms ease;
 }
 
-.reel-repost-copy strong {
+.reel-repost-copy .reel-repost-name {
   max-width: 104px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .reel-repost-pill.is-expanded .reel-repost-copy {
@@ -1969,8 +1968,8 @@ a:active > .aani-notifications-card {
   display: contents;
 }
 
-/* اسم كاتب التعليق: كاملاً وملتفاً (سطر أو أكثر) — لا ellipsis ولا nowrap،
-   والكلمات الطويلة تلتف بدل أن تخرج عن البطاقة. الشارة والتاريخ في عمودهم. */
+/* اسم كاتب التعليق: كاملاً في سطر واحد بلا ellipsis ولا التفاف، وحجم خطه يصغره
+   المكوّن المشترك `FitSingleLineName` بقياس فعلي. الشارة والتاريخ في عمودهم. */
 .comment-author-identity > .comment-author-name {
   min-width: 0;
   grid-column: 1;
@@ -1979,8 +1978,7 @@ a:active > .aani-notifications-card {
   font-size: 14px;
   font-weight: 700;
   line-height: 1.3;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  white-space: nowrap;
 }
 
 .comment-author-identity > .comment-author-username {
@@ -2943,12 +2941,9 @@ body.aani-immersive .unified-top-bar {
 
 .messages-chat-name {
   min-width: 0;
-  overflow: hidden;
   color: var(--messages-primary);
   font-size: 14px;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .messages-chat-name.is-unread,
@@ -3799,6 +3794,12 @@ body.aani-immersive .unified-top-bar {
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.messages-reply-preview-copy .reply-preview-name {
+  color: #d7b5ff;
+  font-size: 12px;
+  font-weight: 700;
 }
 
 .messages-edit-preview .messages-reply-preview-copy strong {
@@ -6509,8 +6510,12 @@ body.aani-immersive .unified-top-bar {
   line-height: 1.35;
 }
 
-.messages-reply-inline strong,
-.messages-reply-inline span {
+.messages-reply-inline .reply-inline-name {
+  font-weight: 700;
+}
+
+.messages-reply-inline .reply-inline-name,
+.messages-reply-inline > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

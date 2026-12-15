@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { Check, ChevronLeft, Heart, ImagePlus, Loader2, MoreVertical, Pencil, Plus, SendHorizontal, Trash2, Upload, X } from 'lucide-react';
 
 import Avatar from '@/components/Avatar';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import HighlightCoverCropper from '@/components/HighlightCoverCropper';
 import { GridSkeleton } from '@/components/Skeletons';
 import { SignedImage } from '@/components/SignedMedia';
@@ -800,7 +801,13 @@ export default function ProfileHighlightsManager({
               <div className="flex min-w-0 items-center gap-2">
                 <Avatar profile={{ avatar_url: ownerAvatarUrl, full_name: ownerName, username: ownerName }} />
                 <div className="min-w-0">
-                  <p className="max-w-[58vw] truncate text-sm font-bold text-white">{ownerName || 'محمد'}</p>
+                  <FitSingleLineName
+                    text={ownerName || 'محمد'}
+                    className="min-w-0 max-w-[58vw]"
+                    contentClassName="text-sm font-bold text-white"
+                  >
+                    {ownerName || 'محمد'}
+                  </FitSingleLineName>
                   <time dateTime={previewingArchiveStory.created_at} className="mt-0.5 block text-[10px] text-white/75">
                     {formatDate(previewingArchiveStory.created_at) || 'قصة محفوظة'}
                   </time>
@@ -1682,7 +1689,13 @@ export function ProfileHighlightViewer({
         <div className="flex min-w-0 items-center gap-2">
           <Avatar profile={{ avatar_url: ownerAvatarUrl, full_name: ownerName, username: ownerName, id: activeCollection.user_id }} />
           <div className="min-w-0">
-            <p className="max-w-[58vw] truncate text-sm font-bold text-white">{ownerName || 'محمد'}</p>
+            <FitSingleLineName
+              text={ownerName || 'محمد'}
+              className="min-w-0 max-w-[58vw]"
+              contentClassName="text-sm font-bold text-white"
+            >
+              {ownerName || 'محمد'}
+            </FitSingleLineName>
             <time dateTime={story.created_at} className="mt-0.5 block text-[10px] text-white/75">{formatDate(story.created_at) || 'قصة محفوظة'}</time>
           </div>
         </div>

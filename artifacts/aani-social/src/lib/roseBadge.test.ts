@@ -453,7 +453,7 @@ test('صفحة الملف: التحميل متسامح ولا يُفشل الم�
 test('الترتيب: الاسم ثم شارة التوثيق ثم الوردة، والافتراضي في سطر الاسم', () => {
   const page = readFileSync(new URL('../pages/ProfilePage.tsx', import.meta.url), 'utf8');
 
-  const nameIndex = page.indexOf('{displayName(person)}</h1>');
+  const nameIndex = page.indexOf('data-rose-anchor="name"');
   const badgeIndex = page.indexOf('is_verified === true ? <VerifiedBadge /> : null');
   const roseIndex = page.indexOf('<ProfileRoseBadgeInline editor={roseEditor} stageRef={roseStageRef} />');
 

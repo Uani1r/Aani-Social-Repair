@@ -5,6 +5,7 @@ import { Archive, ArrowLeft, ArrowRight, Ban, BellOff, Camera, Check, CheckCheck
 import { toast } from 'sonner';
 
 import Avatar from '@/components/Avatar';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import MessagesDiagnosticUI from '@/components/MessagesDiagnosticUI';
 import { openCallPicker, startCallNow, type CallLogEventDetail, type CallLogOutcome, type CallMode } from '@/components/CallManager';
 import ChatImageMessage, { CHAT_MEDIA_MESSAGE_PREFIX, hasViewedOnce, openedChatMediaContent, parseChatMediaMessage } from '@/components/ChatImageMessage';
@@ -4701,7 +4702,12 @@ export default function MessagesPage({
                   <span className="messages-menu-caption">الحساب الحالي</span>
                   <Link href="/profile" onClick={() => setUserMenuOpen(false)} className="messages-profile-link">
                     <Avatar profile={currentProfile} />
-                    <span>{displayName(currentProfile)}</span>
+                    <FitSingleLineName
+                      text={displayName(currentProfile)}
+                      className="min-w-0 flex-1"
+                    >
+                      {displayName(currentProfile)}
+                    </FitSingleLineName>
                     <span className="messages-menu-username" dir="ltr">{currentProfile?.username ? `@${currentProfile.username.replace(/^@+/, '')}` : ''}</span>
                   </Link>
                 </div>
@@ -4833,7 +4839,12 @@ export default function MessagesPage({
                   <span className="messages-chat-copy">
                     <span className="messages-chat-topline">
                       <span className={`messages-chat-name${isUnread ? ' is-unread' : ''}`}>
-                        <span>{displayName(conversation.profile)}</span>
+                        <FitSingleLineName
+                          text={displayName(conversation.profile)}
+                          className="min-w-0 flex-1"
+                        >
+                          {displayName(conversation.profile)}
+                        </FitSingleLineName>
                         {isPinned && <Pin size={13} aria-label="مثبتة" />}
                         {isMuted && <BellOff size={13} aria-label="مكتومة" />}
                       </span>
@@ -5069,7 +5080,13 @@ export default function MessagesPage({
                     : null;
                   const replyPreview = message.reply_to_message_id ? (
                     <div className="messages-reply-inline">
-                      <strong>{repliedMessage ? (repliedMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)) : 'رسالة محذوفة'}</strong>
+                      <FitSingleLineName
+                        text={repliedMessage ? (repliedMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)) : 'رسالة محذوفة'}
+                        className="min-w-0 max-w-full"
+                        contentClassName="reply-inline-name"
+                      >
+                        {repliedMessage ? (repliedMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)) : 'رسالة محذوفة'}
+                      </FitSingleLineName>
                       <span>{repliedMessage ? replyMessagePreview(repliedMessage) : 'لم تعد هذه الرسالة متاحة'}</span>
                     </div>
                   ) : null;
@@ -5462,7 +5479,13 @@ export default function MessagesPage({
                 {replyMessage && (
                   <div className="messages-reply-preview">
                     <div className="messages-reply-preview-copy">
-                      <strong>الرد على {replyMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)}</strong>
+                      <FitSingleLineName
+                        text={`الرد على ${replyMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)}`}
+                        className="min-w-0 max-w-full"
+                        contentClassName="reply-preview-name"
+                      >
+                        الرد على {replyMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)}
+                      </FitSingleLineName>
                       <span>{replyMessagePreview(replyMessage)}</span>
                     </div>
                     <button type="button" aria-label="إلغاء الرد" onClick={() => setReplyMessage(null)}>
@@ -5882,7 +5905,12 @@ export default function MessagesPage({
                       onClick={() => setForwardRecipientId(conversation.profile.id)}
                     >
                       <Avatar profile={conversation.profile} />
-                      <span>{displayName(conversation.profile)}</span>
+                      <FitSingleLineName
+                        text={displayName(conversation.profile)}
+                        className="min-w-0 flex-1"
+                      >
+                        {displayName(conversation.profile)}
+                      </FitSingleLineName>
                       {forwardRecipientId === conversation.profile.id && <Check size={18} />}
                     </button>
                   ))}
@@ -6050,7 +6078,14 @@ export default function MessagesPage({
               <span className="messages-avatar-inner"><Avatar profile={conversationContext.conversation.profile} large /></span>
             </span>
             <span className="messages-chat-copy">
-              <span className="messages-chat-name">{displayName(conversationContext.conversation.profile)}</span>
+              <span className="messages-chat-name">
+                <FitSingleLineName
+                  text={displayName(conversationContext.conversation.profile)}
+                  className="min-w-0 flex-1"
+                >
+                  {displayName(conversationContext.conversation.profile)}
+                </FitSingleLineName>
+              </span>
               <span className="messages-chat-preview">{messagePreview(conversationContext.conversation.lastMessage, currentUserId)}</span>
             </span>
           </div>
@@ -6346,7 +6381,13 @@ export default function MessagesPage({
                   >
                     <Avatar profile={conversation.profile} large />
                     <span className="messages-archive-copy">
-                      <span className="messages-archive-name">{displayName(conversation.profile)}</span>
+                      <FitSingleLineName
+                        text={displayName(conversation.profile)}
+                        className="min-w-0 max-w-full"
+                        contentClassName="text-[14px] font-bold"
+                      >
+                        {displayName(conversation.profile)}
+                      </FitSingleLineName>
                       <span className="messages-archive-preview">{messagePreview(conversation.lastMessage, currentUserId)}</span>
                     </span>
                     <time>{conversation.lastMessage ? formatConversationTime(conversation.lastMessage.created_at) : ''}</time>
