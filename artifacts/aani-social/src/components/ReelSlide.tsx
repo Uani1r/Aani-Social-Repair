@@ -832,9 +832,14 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
             className="reel-account-identity"
             nameClassName="reel-account-name"
             usernameClassName="reel-account-handle"
+            trailingClassName="reel-account-trailing"
+            trailing={(trailingAccountControl || showCreatedAt) ? (
+              <>
+                {trailingAccountControl}
+                {showCreatedAt && <time className="reel-created-at">{formatDate(post.created_at)}</time>}
+              </>
+            ) : undefined}
           />
-          {trailingAccountControl}
-          {showCreatedAt && <time className="reel-created-at">{formatDate(post.created_at)}</time>}
         </div>
         {post.content && (captionSheet ? (
           <div className="reel-caption-row">

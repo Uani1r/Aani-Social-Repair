@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'wouter';
 import { MoreHorizontal, X } from 'lucide-react';
 
@@ -15,6 +15,9 @@ type PostHeaderIdentityProps = {
   nameLinkClass?: string;
   taggedNameLinkClass?: string;
   moreTriggerClass?: string;
+  /** عنصر مجاور للاسم (التاريخ/الصوت) — ينزل أسفل الاسم عند الحاجة فقط. */
+  trailing?: ReactNode;
+  trailingClassName?: string;
 };
 
 /**
@@ -31,12 +34,18 @@ export default function PostHeaderIdentity({
   nameLinkClass = 'hover:underline',
   taggedNameLinkClass = 'hover:underline',
   moreTriggerClass = 'mx-0.5 inline-flex shrink-0 items-center rounded-full px-0.5 align-middle text-current opacity-70 transition hover:opacity-100',
+  trailing,
+  trailingClassName,
 }: PostHeaderIdentityProps) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const mentions = post.type !== 'text' ? getPostMentions(post) : [];
   const primary = mentions[0] || null;
   const hasMore = mentions.length > 1;
   const publisherHref = `/profile/${post.user_id}`;
+  const publisherName = displayName(post.author);
+  const primaryName = primary ? taggedMentionDisplayName(primary) : '';
+  // نص الاسم الخام لاتجاه السطر وقياس الحجم: اسم الناشر واسم المشار إليه معاً.
+  const nameText = primaryName ? `${publisherName} و ${primaryName}` : publisherName;
 
   const moreButton = (size: number) => (
     <button
@@ -73,11 +82,14 @@ export default function PostHeaderIdentity({
     <>
       <UserIdentity
         name={nameNode}
+        nameText={nameText}
         username={usernameNode}
         verified={(post.author as { is_verified?: boolean } | undefined)?.is_verified === true}
         className={className}
         nameClassName={nameClassName}
         usernameClassName={usernameClassName}
+        trailing={trailing}
+        trailingClassName={trailingClassName}
       />
       {sheetOpen && (
         <TaggedUsersSheet mentions={mentions} onClose={() => setSheetOpen(false)} />

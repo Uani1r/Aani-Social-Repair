@@ -6,15 +6,18 @@ import test from 'node:test';
 import {
   IDENTITY_NAME_CLASS,
   IDENTITY_USERNAME_CLASS,
+  NAME_MIN_FONT_SIZE_PX,
   POST_TEXT_CLASS,
+  fitNameFontSize,
+  nameNeedsTrailingBelow,
   postTextMaxHeight,
   postTextNeedsMore,
   textDirectionOf,
 } from './textLayout';
 
-// اقتطاع الأسماء والنصوص: الاسم كان truncate (ellipsis) في سطر واحد، وشارة
-// التوثيق وزر الخيارات يزاحمانه، ونص المنشور يُقصّ بسقف ارتفاع ثابت. الاختبار
-// يثبت عقد التنسيق وقت التشغيل (بلا متصفح) ثم يستعمل المكوّنات نفسها هذا العقد.
+// الاسم: سطر واحد دائماً بلا التفاف ولا truncate/ellipsis ولا قصّ، وحجم الخط يصغر
+// تلقائياً بقدر طول الاسم والمساحة المتاحة (قياس فعلي في FitSingleLineName)،
+// والتاريخ ينزل أسفل الاسم فقط عند الحاجة. ونص المنشور لا يُقتطع بعد «عرض المزيد».
 
 const srcDir = path.resolve(import.meta.dirname, '..');
 
@@ -22,12 +25,13 @@ function read(relative: string): string {
   return readFileSync(path.join(srcDir, relative), 'utf8');
 }
 
-test('الاسم: يلتف كاملاً بلا اقتطاع ولا ellipsis', () => {
+test('الاسم: سطر واحد دائماً بلا اقتطاع ولا ellipsis ولا التفاف', () => {
   assert.equal(/\btruncate\b/.test(IDENTITY_NAME_CLASS), false, 'لا truncate على الاسم');
   assert.equal(/text-ellipsis|text-overflow/.test(IDENTITY_NAME_CLASS), false, 'لا ellipsis');
+  assert.equal(/\boverflow-hidden\b/.test(IDENTITY_NAME_CLASS), false, 'لا قصّ للاسم');
   assert.match(IDENTITY_NAME_CLASS, /\bmin-w-0\b/, 'يُسمح بالانضغاط داخل Flex');
-  assert.match(IDENTITY_NAME_CLASS, /\bwhitespace-normal\b/, 'الالتفاف مسموح');
-  assert.match(IDENTITY_NAME_CLASS, /\bbreak-words\b/, 'الكلمات الطويلة تلتف');
+  assert.match(IDENTITY_NAME_CLASS, /\bwhitespace-nowrap\b/, 'سطر واحد بلا التفاف');
+  assert.equal(/\bwhitespace-normal\b/.test(IDENTITY_NAME_CLASS), false, 'لا التفاف إلى سطر ثانٍ');
 });
 
 test('اسم عربي قصير', () => {
@@ -37,7 +41,7 @@ test('اسم عربي قصير', () => {
 test('اسم عربي طويل جداً', () => {
   const longName = 'عبد الرحمن محمد عبد الله الجبوري الأكبر';
   assert.equal(textDirectionOf(longName), 'rtl');
-  // الطول لا يغيّر العقد: الاسم يبقى ملتفاً كاملاً.
+  // الطول لا يغيّر العقد: الاسم يبقى كاملاً في سطر واحد بلا اقتطاع.
   assert.equal(IDENTITY_NAME_CLASS.includes('truncate'), false);
 });
 
@@ -150,12 +154,13 @@ test('اسم التعليق يلتف بدل ellipsis في CSS المشترك', (
   assert.match(rule[0], /overflow-wrap:\s*(anywhere|break-word)/, 'الكلمات الطويلة تلتف');
 });
 
-test('اسم الريل يلتف ولا يخرج من الشاشة', () => {
+test('اسم الريل في سطر واحد ويصغر خطه ولا يخرج من الشاشة', () => {
   const css = read('index.css');
   const rule = css.match(/\.reel-account-name \{[^}]*\}/);
   assert.ok(rule, 'قاعدة اسم الريل موجودة');
-  assert.equal(/white-space:\s*nowrap/.test(rule[0]), false, 'لا منع التفاف في الريل');
-  assert.match(rule[0], /overflow-wrap:\s*(anywhere|break-word)/, 'الكلمات الطويلة تلتف');
+  assert.match(rule[0], /white-space:\s*nowrap/, 'سطر واحد للاسم في الريل');
+  assert.equal(/text-overflow:\s*ellipsis/.test(rule[0]), false, 'لا ellipsis في الريل');
+  assert.equal(/\boverflow:\s*hidden/.test(rule[0]), false, 'لا قصّ في الريل');
 });
 
 test('لوحة مشاهدي القصة لا تقتطع الاسم', () => {
@@ -171,4 +176,73 @@ test('تاريخ المنشور لا يزاحم الاسم ولا زر الخي�
   assert.ok(time, 'تاريخ المنشور موجود');
   assert.match(time[1], /\bshrink-0\b/, 'التاريخ لا ينضغط على الاسم');
   assert.equal(time[1].includes('translate-x-2'), false, 'بلا إزاحة تسبب التداخل');
+});
+
+
+test('حجم خط الاسم يصغر تلقائياً بقدر طوله والمساحة المتاحة', () => {
+  // اسم عربي قصير: يتسع بالحجم الأساسي بلا تصغير.
+  assert.equal(fitNameFontSize({ baseFontSize: 14, contentWidth: 90, availableWidth: 300 }), 14);
+  // اسم عربي طويل: يصغر بنسبة العرضين (14 × 260 ÷ 280 = 13).
+  assert.equal(fitNameFontSize({ baseFontSize: 14, contentWidth: 280, availableWidth: 260 }), 13);
+  // اسم طويل جداً على مساحة ضيقة: لا ينزل عن الحد الأدنى المقروء.
+  assert.equal(
+    fitNameFontSize({ baseFontSize: 14, contentWidth: 400, availableWidth: 250 }),
+    NAME_MIN_FONT_SIZE_PX,
+  );
+  // اسم إنجليزي طويل جداً على شاشة ضيقة: الحد الأدنى المقروء نفسه.
+  assert.equal(
+    fitNameFontSize({ baseFontSize: 15, contentWidth: 900, availableWidth: 120 }),
+    NAME_MIN_FONT_SIZE_PX,
+  );
+  // اسم مختلط عربي وإنجليزي: الحساب نفسه (الطول والعرض لا اللغة).
+  assert.equal(fitNameFontSize({ baseFontSize: 14, contentWidth: 210, availableWidth: 180 }), 12);
+  // قبل القياس (عرض صفري): يبقى الحجم الأساسي.
+  assert.equal(fitNameFontSize({ baseFontSize: 14, contentWidth: 0, availableWidth: 0 }), 14);
+});
+
+test('التاريخ ينزل أسفل الاسم فقط عند الحاجة', () => {
+  // اسم قصير: التاريخ يبقى في السطر نفسه (ترتيب التصميم الحالي).
+  assert.equal(
+    nameNeedsTrailingBelow({ nameMinWidth: 90, rowWidth: 320, trailingWidth: 60 }),
+    false,
+  );
+  // اسم طويل جداً: لا يتسع في السطر مع التاريخ فينزل التاريخ أسفله.
+  assert.equal(
+    nameNeedsTrailingBelow({ nameMinWidth: 380, rowWidth: 320, trailingWidth: 60 }),
+    true,
+  );
+  // اسم طويل بلا عنصر مجاور: يأخذ السطر ثم يُعطى المساحة الكاملة.
+  assert.equal(
+    nameNeedsTrailingBelow({ nameMinWidth: 380, rowWidth: 320, trailingWidth: 0 }),
+    true,
+  );
+  // اسم مختلط داخل الحد: يبقى في السطر مع التاريخ بلا نزول بلا داعٍ.
+  assert.equal(
+    nameNeedsTrailingBelow({ nameMinWidth: 240, rowWidth: 320, trailingWidth: 60 }),
+    false,
+  );
+});
+
+test('المكوّن المشترك: قياس فعلي للمحتوى والمساحة واسم في سطر واحد', () => {
+  const fit = read('components/FitSingleLineName.tsx');
+  assert.match(fit, /content\.scrollWidth/, 'قياس عرض المحتوى فعلي');
+  assert.match(fit, /box\.clientWidth/, 'قياس المساحة المتاحة فعلي');
+  assert.match(fit, /ResizeObserver/, 'إعادة القياس عند تغيّر المساحة');
+  assert.match(fit, /whitespace-nowrap/, 'سطر واحد بلا التفاف');
+  assert.equal(/\btruncate\b/.test(fit), false, 'لا truncate');
+  assert.equal(/text-overflow|ellipsis/.test(fit), false, 'لا ellipsis');
+  assert.equal(/overflow-hidden|overflow:\s*hidden/.test(fit), false, 'لا قصّ');
+
+  const identity = read('components/UserIdentity.tsx');
+  assert.match(identity, /FitSingleLineName/, 'الاسم يستعمل القياس المشترك');
+  assert.match(identity, /nameNeedsTrailingBelow\(/, 'قرار نزول التاريخ من القياس');
+  assert.match(identity, /data-trailing-below=/, 'حالة النزول معلنة');
+  // أسماء الناشرين والمشار إليهم في المنشورات، وأسماء الريلز: المكوّن المشترك نفسه.
+  const header = read('components/PostHeaderIdentity.tsx');
+  assert.match(header, /trailing\?: ReactNode/, 'العنصر المجاور في رأس المنشور');
+  assert.match(header, /nameText = primaryName/, 'نص الاسم يشمل المشار إليهم');
+  const feed = read('components/FeedPostCard.tsx');
+  assert.match(feed, /trailing=\{isMainFeedVideo \?/, 'تاريخ المنشور عنصر مجاور للاسم');
+  const reel = read('components/ReelSlide.tsx');
+  assert.match(reel, /trailing=\{\(trailingAccountControl \|\| showCreatedAt\)/, 'تاريخ الريل عنصر مجاور للاسم');
 });

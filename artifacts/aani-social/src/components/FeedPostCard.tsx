@@ -489,27 +489,27 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
             nameClassName="text-sm font-bold text-white"
             usernameClassName="text-xs text-zinc-500"
             moreTriggerClass="mx-0.5 inline-flex shrink-0 items-center rounded-full px-0.5 align-middle text-zinc-400 transition hover:text-white"
+            trailing={isMainFeedVideo ? (
+              <div className="video-post-top-meta">
+                <time className="shrink-0 whitespace-nowrap">{formatDate(post.created_at)}</time>
+                {postSoundLabel(post) ? (
+                  post.sound_id ? (
+                    <button
+                      type="button"
+                      onClick={() => openPostSound(post)}
+                      className="transition hover:text-white"
+                    >
+                      ♫ {postSoundLabel(post)}
+                    </button>
+                  ) : (
+                    <span>♫ {postSoundLabel(post)}</span>
+                  )
+                ) : null}
+              </div>
+            ) : (
+              <time className="shrink-0 whitespace-nowrap text-xs text-zinc-500">{formatDate(post.created_at)}</time>
+            )}
           />
-          {isMainFeedVideo ? (
-            <div className="video-post-top-meta">
-              <time>{formatDate(post.created_at)}</time>
-              {postSoundLabel(post) ? (
-                post.sound_id ? (
-                  <button
-                    type="button"
-                    onClick={() => openPostSound(post)}
-                    className="transition hover:text-white"
-                  >
-                    ♫ {postSoundLabel(post)}
-                  </button>
-                ) : (
-                  <span>♫ {postSoundLabel(post)}</span>
-                )
-              ) : null}
-            </div>
-          ) : (
-            <time className="shrink-0 whitespace-nowrap text-xs text-zinc-500">{formatDate(post.created_at)}</time>
-          )}
         </div>
         <PostOptionsSheet
           open={showOptionsSheet}
