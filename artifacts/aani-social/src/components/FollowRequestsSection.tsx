@@ -363,7 +363,7 @@ export default function FollowRequestsSection({
           {visibleRequests.map(request => {
             const name = displayName(request.profile);
             return (
-              <article key={request.requester_id} className="flex min-h-[96px] items-center gap-3 rounded-[20px] bg-[#141414] p-4">
+              <article key={request.requester_id} className="flex min-h-[96px] flex-wrap items-center gap-3 rounded-[20px] bg-[#141414] p-4" data-name-row="true">
                 <span className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-full bg-[#222] text-[#555]">
                   {request.profile?.avatar_url
                     ? <SignedImage src={request.profile.avatar_url} alt="" className="h-full w-full object-cover" />

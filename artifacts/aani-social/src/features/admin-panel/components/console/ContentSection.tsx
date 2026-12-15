@@ -24,6 +24,7 @@ import {
   promotionStateLabel,
 } from '../../console/format';
 import { consolePostsList, consolePromotionLog } from '../../services/console';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import { recommendPost, unrecommendPost } from '../../services/rpc';
 import { useMediaUrl } from '@/lib/mediaAccess';
 import {
@@ -213,11 +214,17 @@ export default function ContentSection() {
             <ul className="aani-console-rowlist">
               {postRows.map((row) => (
                 <li key={row.id}>
-                  <div className="aani-console-row" data-testid="content-post-row">
+                  <div className="aani-console-row" data-testid="content-post-row" data-name-row="true">
                     <PostThumb url={row.media_url} />
                     <div className="aani-console-row__main">
                       <span className="aani-console-row__name">
-                        {displayName(row.author_full_name, row.author_username)}{' '}
+                        <FitSingleLineName
+                          text={displayName(row.author_full_name, row.author_username)}
+                          className="min-w-0 max-w-full"
+                          contentClassName="aani-console-row__name-text"
+                        >
+                          {displayName(row.author_full_name, row.author_username)}
+                        </FitSingleLineName>
                         <span className="aani-console-row__meta">{displayUsername(row.author_username)}</span>
                       </span>
                       <span className="aani-console-row__text" data-testid="content-post-text">
@@ -320,7 +327,15 @@ export default function ContentSection() {
 
       <ConsoleSheet
         open={menuFor !== null}
-        title={menuFor ? displayName(menuFor.author_full_name, menuFor.author_username) : 'خيارات الترويج'}
+        title={menuFor ? (
+          <FitSingleLineName
+            text={displayName(menuFor.author_full_name, menuFor.author_username)}
+            className="min-w-0 max-w-full"
+            contentClassName="text-[16px] font-bold"
+          >
+            {displayName(menuFor.author_full_name, menuFor.author_username)}
+          </FitSingleLineName>
+        ) : 'خيارات الترويج'}
         onClose={() => setMenuFor(null)}
       >
         <button
@@ -343,7 +358,15 @@ export default function ContentSection() {
 
       <ConsoleModal
         open={promoteFor !== null}
-        title={`ترويج منشور — ${promoteFor ? displayName(promoteFor.author_full_name, promoteFor.author_username) : ''}`}
+        title={promoteFor ? (
+          <FitSingleLineName
+            text={`ترويج منشور — ${displayName(promoteFor.author_full_name, promoteFor.author_username)}`}
+            className="min-w-0 max-w-full"
+            contentClassName="text-[16px] font-bold"
+          >
+            {`ترويج منشور — ${displayName(promoteFor.author_full_name, promoteFor.author_username)}`}
+          </FitSingleLineName>
+        ) : 'ترويج منشور'}
         onClose={() => setPromoteFor(null)}
       >
         <Notice>المنشور مختار من القائمة مباشرة؛ لا يُدخل معرّفه يدوياً.</Notice>
@@ -374,7 +397,15 @@ export default function ContentSection() {
 
       <ConsoleModal
         open={cancelFor !== null}
-        title={`إلغاء الترويج — ${cancelFor ? displayName(cancelFor.author_full_name, cancelFor.author_username) : ''}`}
+        title={cancelFor ? (
+          <FitSingleLineName
+            text={`إلغاء الترويج — ${displayName(cancelFor.author_full_name, cancelFor.author_username)}`}
+            className="min-w-0 max-w-full"
+            contentClassName="text-[16px] font-bold"
+          >
+            {`إلغاء الترويج — ${displayName(cancelFor.author_full_name, cancelFor.author_username)}`}
+          </FitSingleLineName>
+        ) : 'إلغاء الترويج'}
         onClose={() => setCancelFor(null)}
       >
         <Field label="السبب">

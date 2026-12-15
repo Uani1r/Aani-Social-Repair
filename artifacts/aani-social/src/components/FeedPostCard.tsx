@@ -6,6 +6,7 @@ import { Link } from 'wouter';
 import { createPortal } from 'react-dom';
 
 import Avatar from './Avatar';
+import FitSingleLineName from './FitSingleLineName';
 import LikesListSheet from './LikesListSheet';
 import RepostIcon from './RepostIcon';
 import FeedReelViewer from './FeedReelViewer';
@@ -467,11 +468,19 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
   return (
     <article ref={impressionCardRef} className={`post-card fade-up relative ${isMainFeedVideo ? 'video-post-card' : ''} ${isMainFeedImage ? 'main-feed-image-post' : ''}`}>
       {post.repost_attribution && (
-        <div className={`flex items-center gap-1.5 pt-2 text-[11px] text-zinc-500 ${isMainFeedImage ? 'px-4' : 'px-1'}`}>
+        <div className={`flex flex-wrap items-center gap-1.5 pt-2 text-[11px] text-zinc-500 ${isMainFeedImage ? 'px-4' : 'px-1'}`} data-name-row="true">
           <Repeat size={12} aria-hidden="true" />
-          <span>
-            قام <Link href={`/profile/${post.repost_attribution.id}`} className="font-bold text-zinc-300 hover:underline">{displayName(post.repost_attribution)}</Link> بإعادة نشر هذا المنشور
-          </span>
+          <span>قام</span>
+          <FitSingleLineName
+            text={displayName(post.repost_attribution)}
+            className="min-w-0 max-w-full"
+            contentClassName="font-bold text-zinc-300"
+          >
+            <Link href={`/profile/${post.repost_attribution.id}`} className="hover:underline">
+              {displayName(post.repost_attribution)}
+            </Link>
+          </FitSingleLineName>
+          <span>بإعادة نشر هذا المنشور</span>
         </div>
       )}
       <header className={`flex w-full items-start gap-4 ${isMainFeedVideo ? 'video-post-header' : ''} ${isMainFeedImage ? 'px-4 pt-3' : ''}`}>
@@ -755,9 +764,16 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
           <div className="comments-list mt-3 border-t border-zinc-800/40 pt-2 w-full">
             {busy && <CommentsSkeleton count={2} compact className="px-0 py-2" />}
             {comments.map(c => (
-              <p key={c.id} className="text-xs mb-1.5 text-zinc-300 break-words">
-                <b className="text-white ml-1">{displayName(c.author)}:</b> {c.content}
-              </p>
+              <div key={c.id} className="mb-1.5 text-xs text-zinc-300">
+                <FitSingleLineName
+                  text={displayName(c.author)}
+                  className="min-w-0 max-w-full"
+                  contentClassName="text-xs font-bold text-white"
+                >
+                  {displayName(c.author)}
+                </FitSingleLineName>
+                <p className="break-words">{c.content}</p>
+              </div>
             ))}
             <form className="comment-form flex gap-1.5 mt-2 w-full" onSubmit={addComment}>
               <input className="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white w-full outline-none" value={commentText} onChange={e => setCommentText(e.target.value)} placeholder="إضافة تعليق..." />

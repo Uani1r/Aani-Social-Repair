@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Ban, Bug, Eye, EyeOff, Flag, Heart, Loader2, MoreVertical, UserRound, X } from 'lucide-react';
 
 import Avatar from '@/components/Avatar';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
 import { openGlobalErrorPanel, subscribeGlobalErrors } from '@/lib/globalErrorStore';
 import { ListSkeleton } from '@/components/Skeletons';
@@ -168,7 +169,7 @@ export default function StoryViewersPanel({
                         name={storyViewerDisplayName(item.viewer)}
                         username={cleanUsername(item.viewer?.username) || 'اسم المستخدم غير متاح'}
                         nameClassName="text-xs font-semibold text-white"
-                        usernameClassName="truncate text-[10px] text-zinc-400"
+                        usernameClassName="text-[10px] text-zinc-400"
                       />
                     </div>
                   </div>
@@ -242,7 +243,15 @@ export default function StoryViewersPanel({
             className="w-full max-w-sm rounded-2xl border border-white/10 bg-zinc-900 p-4 text-white shadow-2xl"
           >
             <h3 className="text-sm font-bold">الإبلاغ عن الحساب</h3>
-            <p className="mt-1 text-[11px] text-zinc-400">{storyViewerDisplayName(viewerReportTarget.viewer)}</p>
+            <div className="mt-1 text-[11px] text-zinc-400">
+              <FitSingleLineName
+                text={storyViewerDisplayName(viewerReportTarget.viewer)}
+                className="min-w-0 max-w-full"
+                contentClassName="text-[11px] font-semibold text-zinc-300"
+              >
+                {storyViewerDisplayName(viewerReportTarget.viewer)}
+              </FitSingleLineName>
+            </div>
             <label className="mt-4 block text-[11px] text-zinc-300">
               سبب الإبلاغ
               <select

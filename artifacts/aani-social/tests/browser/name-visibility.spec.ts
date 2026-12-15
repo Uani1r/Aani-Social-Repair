@@ -1,0 +1,521 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+import { NAME_FIT_CASES, TAGGED_MENTION_NAME, type NameFitCase } from '../../src/test/nameFitFixture';
+import { NAMES_FIXTURE } from '../../src/test/appRuntimeClient';
+import { NAME_MIN_FONT_SIZE_PX } from '../../src/lib/textLayout';
+
+// عرض الاسم الكامل: اختبارات واجهة حقيقية على المكوّنات الحقيقية في المتصفح
+// (لا فحص نص ملف). يُقاس ما يعرضه المكوّن فعلاً: النص الظاهر كاملاً، ومساحته
+// داخل الشاشة، وحجم الخط، وعدم القصّ أو ellipsis من أي حاوية، وانتقال العناصر
+// المجاورة (الشارة/التاريخ/الأزرار) إلى سطر آخر عند الحاجة.
+//
+// الصفحات:
+//   - /names-test.html: FitSingleLineName في صف الملف الشخصي، وUserIdentity،
+//     وPostHeaderIdentity، وCommentItem الحقيقي — بأسماء عربية وإنجليزية
+//     ومختلطة وطويلة جداً.
+//   - /messages-auth-test.html?names=1: MessagesPage الحقيقية بخمس محادثات
+//     واسم الحساب الحالي (أسماء طويلة من appRuntimeClient).
+//   - /admin-panel-test.html?dataset=accounts|appeals|reports&longNames=1:
+//     لوحة الإدارة الحقيقية بأسماء طويلة.
+//
+// العروض: 320×720 و390×844 و768×1024 على Chromium و WebKit.
+
+const VIEWPORTS = [
+  { label: '320×720', width: 320, height: 720 },
+  { label: '390×844', width: 390, height: 844 },
+  { label: '768×1024', width: 768, height: 1024 },
+];
+
+interface NameMetrics {
+  text: string;
+  mode: string;
+  fontSize: number;
+  boxLeft: number;
+  boxRight: number;
+  boxTop: number;
+  boxBottom: number;
+  boxClientWidth: number;
+  boxScrollWidth: number;
+  boxOverflowX: string;
+  contentLeft: number;
+  contentRight: number;
+  contentClientWidth: number;
+  contentScrollWidth: number;
+  contentOverflowX: string;
+  contentTextOverflow: string;
+  lines: number;
+  viewportWidth: number;
+  clippedBy: string | null;
+  ellipsisBy: string | null;
+}
+
+/** قياس ما يعرضه صندوق الاسم فعلاً في الصفحة (صندوق `[data-name-fit]`). */
+async function nameMetrics(box: Locator): Promise<NameMetrics> {
+  // القياس في المكوّن يجري بعد جهوزية الخطوط وبعد إطار الرسم (rAF) ثم يُعاد عند
+  // تغيّر المساحة (ResizeObserver): ننتظر استقرار التخطيط قبل قراءة ما يُعرض.
+  await box.evaluate(async () => {
+    const fonts = (document as Document & { fonts?: { ready?: Promise<unknown> } }).fonts;
+    try {
+      await fonts?.ready;
+    } catch {
+      // تعذّر انتظار الخطوط: نكمل بالقياس الحالي.
+    }
+    const nextFrame = () => new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 20);
+      }
+    });
+    await nextFrame();
+    await nextFrame();
+    await nextFrame();
+  });
+  const metrics = await box.evaluate((element) => {
+    const el = element as HTMLElement;
+    const content = el.querySelector(':scope > .name-fit-content') as HTMLElement | null;
+    if (!content) return null;
+    const boxRect = el.getBoundingClientRect();
+    const contentRect = content.getBoundingClientRect();
+    const boxStyle = getComputedStyle(el);
+    const contentStyle = getComputedStyle(content);
+
+    // أسطر النص الظاهرة: أعلى كل مستطيل سطر من نطاق النص نفسه.
+    const range = document.createRange();
+    range.selectNodeContents(content);
+    const tops = new Set<number>();
+    for (const rect of Array.from(range.getClientRects())) {
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      tops.add(Math.round(rect.top));
+    }
+
+    const describe = (node: HTMLElement) =>
+      `${node.tagName.toLowerCase()}.${String(node.className ?? '').slice(0, 60)}`;
+    let clippedBy: string | null = null;
+    let ellipsisBy: string | null = null;
+    for (
+      let node: HTMLElement | null = content;
+      node && node !== document.documentElement;
+      node = node.parentElement
+    ) {
+      const style = getComputedStyle(node);
+      const clipsX = /hidden|clip/.test(style.overflowX);
+      const overflows = node.scrollWidth > node.clientWidth + 1;
+      if (clipsX && overflows && clippedBy === null) clippedBy = describe(node);
+      if (/ellipsis|clip/.test(style.textOverflow) && ellipsisBy === null) {
+        ellipsisBy = describe(node);
+      }
+    }
+
+    return {
+      text: (content.textContent ?? '').trim(),
+      mode: el.dataset.nameFit ?? 'missing',
+      fontSize: Number.parseFloat(contentStyle.fontSize),
+      boxLeft: boxRect.left,
+      boxRight: boxRect.right,
+      boxTop: boxRect.top,
+      boxBottom: boxRect.bottom,
+      boxClientWidth: el.clientWidth,
+      boxScrollWidth: el.scrollWidth,
+      boxOverflowX: boxStyle.overflowX,
+      contentLeft: contentRect.left,
+      contentRight: contentRect.right,
+      contentClientWidth: content.clientWidth,
+      contentScrollWidth: content.scrollWidth,
+      contentOverflowX: contentStyle.overflowX,
+      contentTextOverflow: contentStyle.textOverflow,
+      lines: tops.size,
+      viewportWidth: window.innerWidth,
+      clippedBy,
+      ellipsisBy,
+    };
+  });
+  if (!metrics) throw new Error('تعذّر العثور على محتوى الاسم (name-fit-content)');
+  return metrics;
+}
+
+/** الاسم يظهر كاملاً بحجم مقروء داخل الشاشة بلا قصّ ولا ellipsis ولا التفاف زائد. */
+function expectReadableName(m: NameMetrics, expected: string): void {
+  expect(m.text, 'نص الاسم الظاهر كاملاً').toContain(expected);
+  expect(['single-line', 'full-width', 'wrapped'], 'حالة data-name-fit').toContain(m.mode);
+  expect(m.fontSize, 'حجم الخط مقروء (>= 11px)').toBeGreaterThanOrEqual(NAME_MIN_FONT_SIZE_PX);
+  expect(m.boxOverflowX, 'overflow الصندوق').not.toMatch(/hidden|clip/);
+  expect(m.contentOverflowX, 'overflow المحتوى').not.toMatch(/hidden|clip/);
+  expect(m.contentTextOverflow, 'text-overflow المحتوى').not.toMatch(/ellipsis|clip/);
+  expect(m.ellipsisBy, 'لا ellipsis في أي حاوية حول الاسم').toBeNull();
+  expect(m.clippedBy, 'لا قصّ في أي حاوية حول الاسم').toBeNull();
+  expect(m.boxLeft, 'بداية الصندوق داخل الشاشة').toBeGreaterThanOrEqual(-1);
+  expect(m.boxRight, 'نهاية الصندوق داخل الشاشة').toBeLessThanOrEqual(m.viewportWidth + 1);
+  expect(m.contentLeft, 'بداية المحتوى داخل الشاشة').toBeGreaterThanOrEqual(-1);
+  expect(m.contentRight, 'نهاية المحتوى داخل الشاشة').toBeLessThanOrEqual(m.viewportWidth + 1);
+  expect(m.boxScrollWidth, 'الصندوق لا يحتوي عرضاً زائداً').toBeLessThanOrEqual(m.boxClientWidth + 1);
+  expect(m.contentScrollWidth, 'المحتوى لا يحتوي عرضاً زائداً').toBeLessThanOrEqual(
+    m.contentClientWidth + 1,
+  );
+  if (m.mode === 'wrapped') {
+    expect(m.lines, 'الاسم الطويل جداً يلتف على أكثر من سطر').toBeGreaterThanOrEqual(2);
+  } else {
+    expect(m.lines, 'سطر واحد في single-line/full-width').toBe(1);
+  }
+}
+
+interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+async function rectOf(locator: Locator): Promise<Rect> {
+  const rect = await locator.boundingBox();
+  if (!rect) throw new Error('العنصر غير ظاهر (بلا مستطيل)');
+  return rect;
+}
+
+/**
+ * العنصر المجاور للاسم (الشارة/التاريخ/الزر) لا يتداخل مع مستطيل الاسم: إما
+ * بجانبه على السطر (منفصل أفقياً) أو نزل تحته. وعندما يأخذ الاسم السطر كاملاً
+ * (`full-width`/`wrapped`) يجب أن يكون أسفله.
+ */
+function expectNeighbourClear(neighbour: Rect, m: NameMetrics, label: string): void {
+  const below = neighbour.y >= m.boxBottom - 1;
+  const beside =
+    neighbour.x + neighbour.width <= m.boxLeft + 1 || neighbour.x >= m.boxRight + 1;
+  expect(below || beside, `${label}: لا يتداخل مع مستطيل الاسم`).toBe(true);
+  if (m.mode !== 'single-line') {
+    expect(below, `${label}: نزل أسفل الاسم بعد أخذ السطر كاملاً`).toBe(true);
+  }
+}
+
+/** شارة التوثيق ظاهرة كاملة داخل الشاشة ولا تنضغط ولا تخرج عن الصندوق. */
+async function checkBadge(badge: Locator, viewportWidth: number): Promise<Rect> {
+  await expect(badge).toBeVisible();
+  const rect = await rectOf(badge);
+  expect(rect.width, 'عرض الشارة').toBeGreaterThan(6);
+  expect(rect.height, 'ارتفاع الشارة').toBeGreaterThan(6);
+  expect(rect.x, 'بداية الشارة داخل الشاشة').toBeGreaterThanOrEqual(-1);
+  expect(rect.x + rect.width, 'نهاية الشارة داخل الشاشة').toBeLessThanOrEqual(viewportWidth + 1);
+  expect(rect.y).toBeGreaterThanOrEqual(-1);
+  const shrink = await badge.evaluate((el) => getComputedStyle(el).flexShrink);
+  expect(shrink, 'الشارة لا تنضغط').toBe('0');
+  return rect;
+}
+
+/** الصفحة التي تعرض الحالات الأربع (ملف شخصي/هوية/رأس منشور/تعليق). */
+async function openNameCases(page: Page): Promise<void> {
+  await page.goto('/names-test.html', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('[data-testid="harness-ready"]')).toBeVisible();
+  await expect(page.locator('[data-testid="harness-error"]')).toHaveCount(0);
+}
+
+async function checkProfileCase(page: Page, item: NameFitCase): Promise<void> {
+  const section = page.locator(`[data-testid="profile-name"][data-case="${item.id}"]`);
+  await expect(section).toBeVisible();
+  const box = section.locator('h1[data-rose-anchor="name"] [data-name-fit]');
+  await expect(box).toHaveCount(1);
+  const m = await nameMetrics(box);
+  expectReadableName(m, item.name);
+
+  if (item.verified) {
+    const badgeRect = await checkBadge(
+      section.locator('[data-testid="verified-badge"]'),
+      m.viewportWidth,
+    );
+    // الشارة لا تتداخل مع الاسم، وتنزل تحته عندما يأخذ الاسم السطر كاملاً.
+    expectNeighbourClear(badgeRect, m, 'شارة التوثيق');
+    if (m.mode === 'single-line' && badgeRect.y < m.boxBottom) {
+      // على السطر نفسه: الشارة بعد الاسم (يساره في RTL)، لا فوقه.
+      expect(badgeRect.x + badgeRect.width, 'الشارة بعد الاسم لا فوقه').toBeLessThanOrEqual(
+        m.boxLeft + 1,
+      );
+    }
+  } else {
+    await expect(section.locator('[data-testid="verified-badge"]')).toHaveCount(0);
+  }
+
+  const follow = section.locator('[data-testid="follow-button"]');
+  await expect(follow).toBeVisible();
+  const followRect = await rectOf(follow);
+  expect(followRect.x, 'زر المتابعة داخل الشاشة').toBeGreaterThanOrEqual(-1);
+  expect(followRect.x + followRect.width, 'زر المتابعة داخل الشاشة').toBeLessThanOrEqual(
+    m.viewportWidth + 1,
+  );
+  const followNowrap = await follow.evaluate((el) => getComputedStyle(el).whiteSpace);
+  expect(followNowrap, 'زر المتابعة لا يلتف').toBe('nowrap');
+  expectNeighbourClear(followRect, m, 'زر المتابعة');
+}
+
+/** التاريخ/العنصر المجاور: في السطر مع الاسم، أو أسفله عند أخذ الاسم السطر كاملاً. */
+async function checkTrailing(
+  m: NameMetrics,
+  trailing: Locator,
+  below: string | null,
+): Promise<void> {
+  await expect(trailing).toBeVisible();
+  const rect = await rectOf(trailing);
+  expect(rect.x, 'بداية العنصر المجاور داخل الشاشة').toBeGreaterThanOrEqual(-1);
+  expect(rect.x + rect.width, 'نهاية العنصر المجاور داخل الشاشة').toBeLessThanOrEqual(
+    m.viewportWidth + 1,
+  );
+  if (m.mode === 'single-line') {
+    expect(below, 'العنصر المجاور بجانب الاسم في السطر').toBe('false');
+    expect(rect.y, 'العنصر المجاور على سطر الاسم').toBeLessThan(m.boxBottom);
+    expect(rect.y + rect.height, 'العنصر المجاور على سطر الاسم').toBeGreaterThan(m.boxTop);
+  } else {
+    expect(below, 'العنصر المجاور ينزل أسفل الاسم').toBe('true');
+    expect(rect.y, 'أعلى العنصر المجاور أسفل الاسم').toBeGreaterThanOrEqual(m.boxBottom - 1);
+  }
+}
+
+async function checkIdentityCase(page: Page, item: NameFitCase): Promise<void> {
+  const section = page.locator(`[data-testid="identity"][data-case="${item.id}"]`);
+  await expect(section).toBeVisible();
+  const box = section.locator('.user-identity-name[data-name-fit]');
+  await expect(box).toHaveCount(1);
+  const m = await nameMetrics(box);
+  expectReadableName(m, item.name);
+
+  const below = await section.locator('.user-identity-name-row').getAttribute('data-name-row');
+  expect(below, 'صفّ الاسم معلَّم').toBe('true');
+  const trailingNode = section.locator('[data-testid="identity-trailing"]');
+  const trailingBelow = await trailingNode
+    .locator('xpath=ancestor-or-self::*[@data-trailing-below][1]')
+    .getAttribute('data-trailing-below');
+  await checkTrailing(m, trailingNode, trailingBelow);
+
+  if (item.verified) {
+    const badgeRect = await checkBadge(
+      section.locator('[data-testid="verified-badge"]'),
+      m.viewportWidth,
+    );
+    // الشارة داخل صندوق الاسم: لا تخرج عن الشاشة ولا عن صندوق الاسم.
+    expect(badgeRect.x, 'الشارة داخل الاسم').toBeGreaterThanOrEqual(m.boxLeft - 1);
+    expect(badgeRect.x + badgeRect.width, 'الشارة داخل الاسم').toBeLessThanOrEqual(m.boxRight + 1);
+  }
+}
+
+async function checkPostHeaderCase(page: Page, item: NameFitCase): Promise<void> {
+  const section = page.locator(`[data-testid="post-header"][data-case="${item.id}"]`);
+  await expect(section).toBeVisible();
+  const box = section.locator('.user-identity-name[data-name-fit]');
+  await expect(box).toHaveCount(1);
+  const m = await nameMetrics(box);
+  expectReadableName(m, item.name);
+  // المشار إليه في المنشور يظهر اسمه الكامل أيضاً (لا يُستبدل بـ@username).
+  expect(m.text, 'اسم المشار إليه كاملاً').toContain(TAGGED_MENTION_NAME);
+
+  const timeNode = section.locator('[data-testid="post-time"]');
+  const trailingBelow = await timeNode
+    .locator('xpath=ancestor-or-self::*[@data-trailing-below][1]')
+    .getAttribute('data-trailing-below');
+  await checkTrailing(m, timeNode, trailingBelow);
+
+  if (item.verified) {
+    const badgeRect = await checkBadge(
+      section.locator('[data-testid="verified-badge"]'),
+      m.viewportWidth,
+    );
+    expect(badgeRect.x, 'الشارة داخل الاسم').toBeGreaterThanOrEqual(m.boxLeft - 1);
+    expect(badgeRect.x + badgeRect.width, 'الشارة داخل الاسم').toBeLessThanOrEqual(m.boxRight + 1);
+  }
+}
+
+async function checkCommentCase(page: Page, item: NameFitCase): Promise<void> {
+  const section = page.locator(`[data-testid="comment"][data-case="${item.id}"]`);
+  await expect(section).toBeVisible();
+  const box = section.locator('.comment-author-line .user-identity-name[data-name-fit]');
+  await expect(box).toHaveCount(1);
+  const m = await nameMetrics(box);
+  expectReadableName(m, item.name);
+
+  // التاريخ والخيارات: على سطر الاسم، أو نزلا أسفله عند أخذ الاسم السطر كاملاً.
+  const meta = section.locator('.comment-author-meta');
+  await expect(meta).toBeVisible();
+  const metaRect = await rectOf(meta);
+  expect(metaRect.x, 'بداية التاريخ داخل الشاشة').toBeGreaterThanOrEqual(-1);
+  expect(metaRect.x + metaRect.width, 'نهاية التاريخ داخل الشاشة').toBeLessThanOrEqual(
+    m.viewportWidth + 1,
+  );
+  if (m.mode === 'single-line') {
+    expect(metaRect.y, 'التاريخ والخيارات على سطر الاسم').toBeLessThan(m.boxBottom);
+    expect(metaRect.y + metaRect.height, 'التاريخ والخيارات على سطر الاسم').toBeGreaterThan(
+      m.boxTop,
+    );
+  } else {
+    expect(metaRect.y, 'التاريخ والخيارات نزلت أسفل الاسم').toBeGreaterThanOrEqual(
+      m.boxBottom - 1,
+    );
+  }
+
+  // المعرّف @ سطر مستقل كامل بلا اقتطاع (ليس بديلاً عن الاسم).
+  const usernameBox = section.locator('.comment-author-line .user-identity-username[data-name-fit]');
+  await expect(usernameBox).toHaveCount(1);
+  const um = await nameMetrics(usernameBox);
+  expectReadableName(um, item.username);
+  expect(um.boxTop, 'المعرّف @ أسفل الاسم').toBeGreaterThanOrEqual(
+    (m.mode === 'single-line' ? m.boxBottom : metaRect.y + metaRect.height) - 1,
+  );
+}
+
+async function checkMessagesPage(page: Page): Promise<void> {
+  await page.goto('/messages-auth-test.html?names=1', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#messages-auth-harness')).toBeVisible();
+  await page.waitForFunction(
+    () => {
+      const el = document.getElementById('messages-auth-harness');
+      return Boolean(el && el.children.length > 0);
+    },
+    undefined,
+    { timeout: 20_000 },
+  );
+  await expect(page.locator('[data-testid="harness-error"]')).toHaveCount(0);
+
+  // اسم الحساب الحالي في رأس القائمة (ليس @username).
+  const chipBox = page.locator('.messages-user-chip [data-name-fit]').first();
+  await expect(chipBox).toBeVisible();
+  const chip = await nameMetrics(chipBox);
+  expectReadableName(chip, NAMES_FIXTURE.current.fullName);
+
+  // أسماء المحادثات الخمس كاملة بجوار الوقت (الترتيب يحدّده وقت آخر رسالة).
+  const items = page.locator('.messages-chat-item');
+  await expect(items).toHaveCount(NAMES_FIXTURE.contacts.length);
+  const expectedNames = NAMES_FIXTURE.contacts.map((contact) => contact.fullName);
+  const seen: string[] = [];
+  for (let index = 0; index < NAMES_FIXTURE.contacts.length; index += 1) {
+    const item = items.nth(index);
+    const box = item.locator('.messages-chat-name [data-name-fit]');
+    await expect(box).toHaveCount(1);
+    const m = await nameMetrics(box);
+    const matched = expectedNames.find((name) => m.text.includes(name));
+    expect(matched, `اسم محادثة من الأسماء الخمسة: ${m.text}`).toBeTruthy();
+    expectReadableName(m, matched as string);
+    seen.push(matched as string);
+
+    const time = item.locator('.messages-chat-time');
+    await expect(time).toBeVisible();
+    const timeRect = await rectOf(time);
+    expect(timeRect.x, 'الوقت داخل الشاشة').toBeGreaterThanOrEqual(-1);
+    expect(timeRect.x + timeRect.width, 'الوقت داخل الشاشة').toBeLessThanOrEqual(
+      m.viewportWidth + 1,
+    );
+    expectNeighbourClear(timeRect, m, 'وقت المحادثة');
+  }
+  expect(seen.slice().sort(), 'الأسماء الخمسة كلها ظاهرة').toEqual(expectedNames.slice().sort());
+}
+
+/** يفتح لوحة الإدارة بقسم محدد ويحمّل بياناته. */
+async function openAdminSection(page: Page, section: 'accounts' | 'appeals' | 'reports'): Promise<void> {
+  await page.goto('/admin-panel-test.html?dataset=accounts&longNames=1', {
+    waitUntil: 'domcontentloaded',
+  });
+  await expect(page.locator('[data-testid="console-close"]')).toBeVisible();
+  await page.locator(`[data-testid="console-section-${section}"]`).click();
+  if (section === 'accounts') {
+    await expect(page.locator('[data-testid="account-row"]').first()).toBeVisible();
+  } else if (section === 'appeals') {
+    await expect(page.locator('[data-testid="appeal-thread-row"]').first()).toBeVisible();
+  } else {
+    await expect(page.locator('.aani-console-row').first()).toBeVisible();
+  }
+}
+
+async function checkAccountRows(page: Page): Promise<void> {
+  const rows = page.locator('[data-testid="account-row"]');
+  const count = await rows.count();
+  expect(count, 'صفوف الصفحة الأولى من الحسابات (20)').toBe(20);
+  for (let index = 0; index < count; index += 1) {
+    const row = rows.nth(index);
+    const name = (await row.getAttribute('data-name')) ?? '';
+    const box = row.locator('.aani-console-row__name [data-name-fit]');
+    await expect(box).toHaveCount(1);
+    const m = await nameMetrics(box);
+    expect(name, 'اسم الصف الكامل').not.toBe('');
+    expectReadableName(m, name);
+    // الشارة (إن وُجدت) ظاهرة بجوار الاسم.
+    const badge = row.locator('[data-testid="verified-badge"]');
+    if ((await badge.count()) > 0) {
+      await checkBadge(badge, m.viewportWidth);
+    }
+  }
+
+  // تفاصيل الحساب: العنوان والاسم داخل النافذة بلا قصّ.
+  const first = rows.first();
+  const firstName = (await first.getAttribute('data-name')) ?? '';
+  await first.locator('.aani-console-row__name').click();
+  const modal = page.locator('[data-testid="console-modal"]');
+  await expect(modal).toBeVisible();
+  const modalTitle = modal.locator('.aani-console-modal__title [data-name-fit]');
+  await expect(modalTitle).toHaveCount(1);
+  const tm = await nameMetrics(modalTitle);
+  expectReadableName(tm, firstName);
+  const detailsBox = modal.locator('.aani-console-inline[data-name-row="true"] [data-name-fit]');
+  await expect(detailsBox).toHaveCount(1);
+  const dm = await nameMetrics(detailsBox);
+  expectReadableName(dm, firstName);
+  await modal.locator('.aani-console-close').click();
+  await expect(modal).toHaveCount(0);
+}
+
+async function checkAppeals(page: Page): Promise<void> {
+  const row = page.locator('[data-testid="appeal-thread-row"]').first();
+  const rowBoxes = row.locator('.aani-console-row__name [data-name-fit]');
+  const rowCount = await rowBoxes.count();
+  expect(rowCount, 'اسم صاحب الطعن ومعرّفه').toBeGreaterThanOrEqual(2);
+  for (let index = 0; index < rowCount; index += 1) {
+    const m = await nameMetrics(rowBoxes.nth(index));
+    expectReadableName(m, m.text);
+  }
+  const nameBox = rowBoxes.first();
+  const rowName = await nameMetrics(nameBox);
+  expectReadableName(rowName, 'عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر');
+  await row.click();
+  const header = page.locator('.aani-console-inline[data-name-row="true"] [data-name-fit]').first();
+  await expect(header).toBeVisible();
+  const hm = await nameMetrics(header);
+  expectReadableName(hm, 'عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر');
+}
+
+async function checkReports(page: Page): Promise<void> {
+  const row = page.locator('.aani-console-row').first();
+  await expect(row).toBeVisible();
+  const boxes = row.locator('[data-name-fit]');
+  const count = await boxes.count();
+  expect(count, 'اسم المبلّغ واسم الهدف').toBeGreaterThanOrEqual(2);
+  const texts: string[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const m = await nameMetrics(boxes.nth(index));
+    expectReadableName(m, m.text);
+    texts.push(m.text);
+  }
+  expect(texts.join(' | ')).toContain('عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر');
+  expect(texts.join(' | ')).toContain('عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً');
+}
+
+for (const viewport of VIEWPORTS) {
+  test.describe(`عرض أسماء المستخدمين كاملة — ${viewport.label}`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: 'reduce' });
+
+    test('الملف الشخصي والهوية ورأس المنشور والتعليقات: الاسم كاملاً بمكوّناته الحقيقية', async ({ page }) => {
+      await openNameCases(page);
+      for (const item of NAME_FIT_CASES) {
+        await checkProfileCase(page, item);
+        await checkIdentityCase(page, item);
+        await checkPostHeaderCase(page, item);
+        await checkCommentCase(page, item);
+      }
+    });
+
+    test('الرسائل: رأس القائمة وأسماء المحادثات الخمس بلا قصّ ولا ellipsis', async ({ page }) => {
+      await checkMessagesPage(page);
+    });
+
+    test('لوحة الإدارة: صفوف الحسابات وتفاصيلها والطعون والبلاغات بأسماء طويلة', async ({ page }) => {
+      await openAdminSection(page, 'accounts');
+      await checkAccountRows(page);
+      await openAdminSection(page, 'appeals');
+      await checkAppeals(page);
+      await openAdminSection(page, 'reports');
+      await checkReports(page);
+    });
+  });
+}

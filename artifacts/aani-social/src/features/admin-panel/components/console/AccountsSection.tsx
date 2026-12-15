@@ -48,6 +48,7 @@ import {
   type AdminRoseBadgeState,
 } from '../../services/rpc';
 import VerifiedBadge from '@/components/VerifiedBadge';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import {
   ConsoleAvatar,
   ConsoleButton,
@@ -472,6 +473,7 @@ export default function AccountsSection() {
                 className="aani-console-row"
                 data-testid="account-row"
                 data-name={displayName(row.full_name, row.username)}
+                data-name-row="true"
               >
                 <ConsoleAvatar url={row.avatar_url} />
                 <div className="aani-console-row__main">
@@ -481,9 +483,13 @@ export default function AccountsSection() {
                     style={{ background: 'none', border: 0, padding: 0, textAlign: 'right', cursor: 'pointer' }}
                     onClick={() => setDetailsFor(row)}
                   >
-                    <span className="aani-console-row__name-text">
+                    <FitSingleLineName
+                      text={displayName(row.full_name, row.username)}
+                      className="min-w-0 flex-1"
+                      contentClassName="aani-console-row__name-text"
+                    >
                       {displayName(row.full_name, row.username)}
-                    </span>
+                    </FitSingleLineName>
                     {row.is_verified ? <VerifiedBadge /> : null}
                   </button>
                   <span className="aani-console-row__meta">
@@ -523,7 +529,15 @@ export default function AccountsSection() {
       {/* قائمة ⋯ لكل حساب */}
       <ConsoleSheet
         open={menuFor !== null}
-        title={menuFor ? displayName(menuFor.full_name, menuFor.username) : 'خيارات الحساب'}
+        title={menuFor ? (
+          <FitSingleLineName
+            text={displayName(menuFor.full_name, menuFor.username)}
+            className="min-w-0 max-w-full"
+            contentClassName="text-[16px] font-bold"
+          >
+            {displayName(menuFor.full_name, menuFor.username)}
+          </FitSingleLineName>
+        ) : 'خيارات الحساب'}
         onClose={closeMenu}
       >
         {ACCOUNT_MENU_ENTRIES.map((entry, index) => (
@@ -567,7 +581,15 @@ export default function AccountsSection() {
       {/* نافذة التعطيل */}
       <ConsoleModal
         open={suspendFor !== null}
-        title={suspendFor ? `تعطيل ${displayName(suspendFor.full_name, suspendFor.username)}` : 'تعطيل حساب'}
+        title={suspendFor ? (
+          <FitSingleLineName
+            text={`تعطيل ${displayName(suspendFor.full_name, suspendFor.username)}`}
+            className="min-w-0 max-w-full"
+            contentClassName="text-[16px] font-bold"
+          >
+            {`تعطيل ${displayName(suspendFor.full_name, suspendFor.username)}`}
+          </FitSingleLineName>
+        ) : 'تعطيل حساب'}
         onClose={() => setSuspendFor(null)}
       >
         <Notice>
@@ -634,7 +656,15 @@ export default function AccountsSection() {
       {/* حذف نهائي */}
       <ConsoleModal
         open={deleteFor !== null}
-        title={`حذف ${deleteFor ? displayName(deleteFor.full_name, deleteFor.username) : 'الحساب'} نهائياً`}
+        title={deleteFor ? (
+          <FitSingleLineName
+            text={`حذف ${displayName(deleteFor.full_name, deleteFor.username)} نهائياً`}
+            className="min-w-0 max-w-full"
+            contentClassName="text-[16px] font-bold"
+          >
+            {`حذف ${displayName(deleteFor.full_name, deleteFor.username)} نهائياً`}
+          </FitSingleLineName>
+        ) : 'حذف الحساب نهائياً'}
         onClose={() => setDeleteFor(null)}
       >
         <Notice tone="strong">
@@ -665,17 +695,31 @@ export default function AccountsSection() {
       {/* تفاصيل المستخدم */}
       <ConsoleModal
         open={detailsFor !== null}
-        title={detailsFor ? displayName(detailsFor.full_name, detailsFor.username) : 'بيانات المستخدم'}
+        title={detailsFor ? (
+          <FitSingleLineName
+            text={displayName(detailsFor.full_name, detailsFor.username)}
+            className="min-w-0 max-w-full"
+            contentClassName="text-[16px] font-bold"
+          >
+            {displayName(detailsFor.full_name, detailsFor.username)}
+          </FitSingleLineName>
+        ) : 'بيانات المستخدم'}
         onClose={() => setDetailsFor(null)}
       >
         {detailsLoading ? <LoadingLine text="جارٍ قراءة البيانات المسموحة…" /> : null}
         {detailsError ? <Notice tone="strong">رفض الخادم عرض البيانات: {detailsError}</Notice> : null}
         {details ? (
           <>
-            <div className="aani-console-inline">
+            <div className="aani-console-inline" data-name-row="true">
               <ConsoleAvatar url={details.avatarUrl} size={56} />
               <div className="aani-console-row__main">
-                <span className="aani-console-row__name">{displayName(details.fullName, details.username)}</span>
+                <FitSingleLineName
+                  text={displayName(details.fullName, details.username)}
+                  className="min-w-0 max-w-full"
+                  contentClassName="aani-console-row__name-text"
+                >
+                  {displayName(details.fullName, details.username)}
+                </FitSingleLineName>
                 <span className="aani-console-row__meta">{displayUsername(details.username)}</span>
                 {details.isDeactivated ? <StatusPill>موقوف ذاتياً</StatusPill> : null}
               </div>

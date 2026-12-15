@@ -7,6 +7,7 @@
  */
 
 import DefaultAvatar from '@/components/DefaultAvatar';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import { useMediaUrl } from '@/lib/mediaAccess';
 import type { Profile } from '@/lib/types';
 
@@ -36,9 +37,22 @@ export default function SuspensionIdentity({
   return (
     <>
       <SuspensionAvatar profile={profile} />
-      <div className="aani-susp__username" data-testid="suspension-account-name">{name}</div>
+      <div className="aani-susp__username" data-testid="suspension-account-name">
+        <FitSingleLineName
+          text={name}
+          className="min-w-0 max-w-full"
+        >
+          {name}
+        </FitSingleLineName>
+      </div>
       <div className="aani-susp__handle" data-testid="suspension-account-handle" dir="ltr">
-        {handle}
+        <FitSingleLineName
+          text={handle}
+          dir="ltr"
+          className="min-w-0 max-w-full"
+        >
+          {handle}
+        </FitSingleLineName>
       </div>
     </>
   );

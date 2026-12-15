@@ -642,7 +642,7 @@ export default function SoundPickerSheet() {
                         </button>
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-semibold text-white">{sound.title}</p>
-                          <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+                          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5" data-name-row="true">
                             <Avatar profile={sound.creator || null} />
                             <FitSingleLineName
                               text={displayName(sound.creator || null) || 'مستخدم'}

@@ -4689,10 +4689,17 @@ export default function MessagesPage({
                 className="messages-user-chip"
                 aria-expanded={userMenuOpen}
                 onClick={() => setUserMenuOpen(value => !value)}
+                data-name-row="true"
               >
                 <Avatar profile={currentProfile} large />
                 <span className="messages-account-identity">
-                  <span className="messages-account-name">{currentProfile?.username || currentProfile?.full_name || 'حسابي'}</span>
+                  <FitSingleLineName
+                    text={displayName(currentProfile) || 'حسابي'}
+                    className="min-w-0 max-w-full"
+                    contentClassName="messages-account-name"
+                  >
+                    {displayName(currentProfile) || 'حسابي'}
+                  </FitSingleLineName>
                   <span className="messages-account-hint">المحادثات</span>
                 </span>
                 <ChevronDown size={18} className={`messages-chevron${userMenuOpen ? ' is-open' : ''}`} />
@@ -4700,7 +4707,7 @@ export default function MessagesPage({
               {userMenuOpen && (
                 <div className="messages-account-menu">
                   <span className="messages-menu-caption">الحساب الحالي</span>
-                  <Link href="/profile" onClick={() => setUserMenuOpen(false)} className="messages-profile-link">
+                  <Link href="/profile" onClick={() => setUserMenuOpen(false)} className="messages-profile-link" data-name-row="true">
                     <Avatar profile={currentProfile} />
                     <FitSingleLineName
                       text={displayName(currentProfile)}
@@ -4837,7 +4844,7 @@ export default function MessagesPage({
                     {isOnline && <span className="messages-online-dot" aria-label="متصل الآن" />}
                   </span>
                   <span className="messages-chat-copy">
-                    <span className="messages-chat-topline">
+                    <span className="messages-chat-topline" data-name-row="true">
                       <span className={`messages-chat-name${isUnread ? ' is-unread' : ''}`}>
                         <FitSingleLineName
                           text={displayName(conversation.profile)}
@@ -5390,12 +5397,23 @@ export default function MessagesPage({
                 </div>
               )}
               {selectedConversation?.isRequest ? (
-                <div className="messages-request-banner" role="group" aria-label="إجراء طلب المراسلة" dir="rtl">
-                  <p>
-                    {selectedConversation.requestStatus === 'declined'
-                      ? 'تم رفض طلب المراسلة'
-                      : `${displayName(selectedConversation.profile)} يرغب في مراسلتك`}
-                  </p>
+                  <div className="messages-request-banner" role="group" aria-label="إجراء طلب المراسلة" dir="rtl">
+                    <div className="messages-request-message" data-name-row="true">
+                      {selectedConversation.requestStatus === 'declined' ? (
+                        <span>تم رفض طلب المراسلة</span>
+                      ) : (
+                        <>
+                          <FitSingleLineName
+                            text={displayName(selectedConversation.profile)}
+                            className="min-w-0 max-w-full"
+                            contentClassName="text-sm font-semibold text-[var(--messages-primary)]"
+                          >
+                            {displayName(selectedConversation.profile)}
+                          </FitSingleLineName>
+                          <span>يرغب في مراسلتك</span>
+                        </>
+                      )}
+                    </div>
                   <div className="messages-request-actions">
                     {selectedConversation.requestStatus === 'declined' ? (
                       <button type="button" className="messages-request-delete" onClick={() => void deleteDeclinedMessageRequest()} disabled={requestActionBusy}>
@@ -5903,6 +5921,7 @@ export default function MessagesPage({
                       className={forwardRecipientId === conversation.profile.id ? 'is-selected' : ''}
                       aria-pressed={forwardRecipientId === conversation.profile.id}
                       onClick={() => setForwardRecipientId(conversation.profile.id)}
+                      data-name-row="true"
                     >
                       <Avatar profile={conversation.profile} />
                       <FitSingleLineName
@@ -6136,7 +6155,17 @@ export default function MessagesPage({
             onClick={event => event.stopPropagation()}
           >
             <h2 id="messages-delete-title">حذف المحادثة؟</h2>
-            <p id="messages-delete-description">اختر طريقة حذف محادثتك مع {displayName(deleteTarget.profile)}.</p>
+            <div id="messages-delete-description" className="messages-delete-description" data-name-row="true">
+              <span>اختر طريقة حذف محادثتك مع</span>
+              <FitSingleLineName
+                text={displayName(deleteTarget.profile)}
+                className="min-w-0 max-w-full"
+                contentClassName="text-[13px] font-semibold text-[var(--messages-primary)]"
+              >
+                {displayName(deleteTarget.profile)}
+              </FitSingleLineName>
+              <span>.</span>
+            </div>
             <button type="button" disabled={deleteBusy} onClick={() => void deleteConversation(false)}>حذف لدي</button>
             <button type="button" className="is-destructive" disabled={deleteBusy} onClick={() => void deleteConversation(true)}>حذف لدى الجميع</button>
             <small>الحذف لدى الجميع يزيل كل رسائل هذه المحادثة للطرفين.</small>
@@ -6378,6 +6407,7 @@ export default function MessagesPage({
                     href={`/messages/${encodeURIComponent(conversation.profile.id)}`}
                     className="messages-archive-person"
                     onClick={() => { setArchivedOpen(false); markConversationRead(conversation.profile.id); }}
+                    data-name-row="true"
                   >
                     <Avatar profile={conversation.profile} large />
                     <span className="messages-archive-copy">

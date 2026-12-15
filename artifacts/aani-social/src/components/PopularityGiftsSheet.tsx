@@ -720,7 +720,8 @@ export default function PopularityGiftsSheet({
                 return (
                   <li
                     key={item.id}
-                    className="flex items-center gap-2 rounded-lg border border-transparent p-2 hover:border-[#3A3A3E]/60 transition"
+                    className="flex flex-wrap items-center gap-2 rounded-lg border border-transparent p-2 hover:border-[#3A3A3E]/60 transition"
+                    data-name-row="true"
                   >
                     <div className="min-w-0 flex-1">
                       <FitSingleLineName

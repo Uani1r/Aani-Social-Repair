@@ -3533,7 +3533,7 @@ export default function ProfilePage({
               </button>
             )}
           </div>
-          <div className="flex items-center gap-1 pb-2">
+          <div className="flex flex-wrap items-center gap-1 pb-2" data-name-row="true">
             {/* مرساة الاسم: يُقاس إليها الموضع الافتراضي للوردة والالتقاط الذكي */}
             <h1 className="min-w-0 text-xl font-black text-white" data-rose-anchor="name">
               <FitSingleLineName

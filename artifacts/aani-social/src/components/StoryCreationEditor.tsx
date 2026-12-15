@@ -443,17 +443,17 @@ export default function StoryCreationEditor({
         </button>
         {reshareStory ? (
           <div className="flex min-w-0 flex-col items-center gap-1">
-            <div className="flex items-center gap-1.5 text-white">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-white" data-name-row="true">
               <Avatar profile={currentProfile} />
               <FitSingleLineName
                 text={displayName(currentProfile)}
-                className="min-w-0 max-w-[42vw]"
+                className="min-w-0 max-w-full"
                 contentClassName="text-[11px] font-bold text-white"
               >
                 {displayName(currentProfile)}
               </FitSingleLineName>
             </div>
-            <div className="flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-white/85 backdrop-blur-sm">
+            <div className="flex min-w-0 flex-wrap items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-white/85 backdrop-blur-sm" data-name-row="true">
               {reshareStory.author?.avatar_url ? (
                 <SignedImage src={reshareStory.author.avatar_url} alt="" className="h-4 w-4 rounded-full object-cover" />
               ) : (
@@ -463,7 +463,7 @@ export default function StoryCreationEditor({
               )}
               <FitSingleLineName
                 text={`من قصة ${displayName(reshareStory.author)}`}
-                className="min-w-0 max-w-[48vw]"
+                className="min-w-0 max-w-full"
                 contentClassName="text-[9px]"
               >
                 من قصة {displayName(reshareStory.author)}

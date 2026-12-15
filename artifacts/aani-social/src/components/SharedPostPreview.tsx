@@ -144,7 +144,7 @@ export default function SharedPostPreview({
   if (variant === 'preview') {
     return (
       <article className="messages-shared-post-preview" dir="rtl">
-        <header className="messages-shared-post-preview-header">
+        <header className="messages-shared-post-preview-header" data-name-row="true">
           {info?.author?.avatar_url ? (
             <SignedImage src={info.author.avatar_url} alt="" />
           ) : loading ? (

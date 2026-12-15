@@ -32,6 +32,7 @@ import {
   Segmented,
   StatusPill,
 } from './ui';
+import FitSingleLineName from '@/components/FitSingleLineName';
 
 function targetLabel(row: AdminAuditRow): string {
   const name = displayName(row.target_full_name, row.target_username);
@@ -126,9 +127,24 @@ export default function AuditSection({ panel }: { panel: UseAdminPanelResult }) 
                   {formatAdminDateTimeSeconds(row.created_at)}
                 </span>
               </div>
-              <span className="aani-console-timeline__meta">
-                المنفّذ: {displayName(row.actor_full_name, row.actor_username)} — الهدف:{' '}
-                {targetLabel(row)} ({auditTargetTypeLabel(row.target_type)})
+              <span className="aani-console-timeline__meta flex min-w-0 flex-wrap items-center gap-x-1" data-name-row="true">
+                <span>المنفّذ:</span>
+                <FitSingleLineName
+                  text={displayName(row.actor_full_name, row.actor_username)}
+                  className="min-w-0 max-w-full"
+                  contentClassName="aani-console-timeline__meta"
+                >
+                  {displayName(row.actor_full_name, row.actor_username)}
+                </FitSingleLineName>
+                <span>— الهدف:</span>
+                <FitSingleLineName
+                  text={targetLabel(row)}
+                  className="min-w-0 max-w-full"
+                  contentClassName="aani-console-timeline__meta"
+                >
+                  {targetLabel(row)}
+                </FitSingleLineName>
+                <span>({auditTargetTypeLabel(row.target_type)})</span>
               </span>
               <span className="aani-console-timeline__meta">
                 السبب: {row.reason || 'غير مسجّل'} — النتيجة: {auditResultLabel(row.result)}

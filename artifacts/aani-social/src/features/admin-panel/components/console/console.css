@@ -418,7 +418,7 @@
   border: 1px solid var(--aani-admin-border);
   border-radius: var(--aani-admin-radius-card);
   background: var(--aani-admin-surface);
-  overflow: hidden;
+  overflow: visible;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -426,6 +426,7 @@
 
 .aani-console-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   width: 100%;
@@ -458,19 +459,22 @@
 }
 
 .aani-console-row__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   font-size: 15px;
   font-weight: 700;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .aani-console-row__meta {
   font-size: 12px;
   color: var(--aani-admin-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
 
 .aani-console-row__text {
@@ -715,9 +719,9 @@
   margin: 0;
   font-size: 16px;
   font-weight: 700;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .aani-console-sheet__body {
@@ -1116,19 +1120,41 @@
 }
 
 
-/* اسم الحساب في الصف: نص يُقصّ إن طال، وشارة توثيق لا تنضغط. */
+/* اسم الحساب في الصف: كاملاً بلا قصّ ولا ellipsis، وشارة توثيق لا تنضغط.
+   عند ضيق المساحة يأخذ الاسم السطر كاملاً وتنتقل العناصر المجاورة لسطر آخر. */
 .aani-console-row__name {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  width: 100%;
   max-width: 100%;
+  min-width: 0;
 }
 
 .aani-console-row__name-text {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.name-fit-box,
+.name-fit-content {
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+}
+
+[data-name-row] {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+[data-name-row] > [data-name-full="true"] {
+  flex-basis: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 

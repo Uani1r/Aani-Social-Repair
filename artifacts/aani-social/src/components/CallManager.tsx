@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 
 import { supabase } from '@/lib/supabase';
 import { useMediaUrl } from '@/lib/mediaAccess';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import { displayName, type Profile } from '@/lib/types';
 
 export const OPEN_CALL_PICKER_EVENT = 'aani:open-call-picker';
@@ -206,7 +207,7 @@ const CALL_STYLES = `
 .aani-call-overlay-minimized .aani-call-local-video{top:auto;left:auto;right:8px;bottom:8px;width:42px;aspect-ratio:3/4;border-radius:10px}
 .aani-call-overlay-minimized .aani-call-video-shade{background:linear-gradient(180deg,rgba(0,0,0,.32),transparent 40%,rgba(0,0,0,.18))}
 .aani-call-overlay-minimized .aani-call-person[style]{top:8px!important;right:8px!important;bottom:auto!important;left:8px!important;gap:2px!important}
-.aani-call-overlay-minimized .aani-call-person[style] .aani-call-name{max-width:100%;overflow:hidden;font-size:11px!important;white-space:nowrap;text-overflow:ellipsis}
+.aani-call-overlay-minimized .aani-call-person[style] .aani-call-name{max-width:100%;font-size:11px!important}
 .aani-call-overlay-minimized .aani-call-person[style] .aani-call-timer{font-size:10px!important}
 .aani-call-overlay-minimized .aani-call-person{gap:3px;margin:0}
 .aani-call-overlay-minimized .aani-call-avatar-active{width:60px;height:60px;font-size:22px}
@@ -1640,7 +1641,14 @@ export default function CallManager({
                       <CallAvatar peer={callState.peer} className={`aani-call-avatar-outgoing${callState.phase === 'incoming' ? ' aani-call-avatar-incoming' : ''}${callState.terminalStatus === 'declined' ? ' is-declined' : ''}`} />
                     </div>
                     <div className={`aani-call-person${callState.phase === 'outgoing' ? ' aani-call-person-outgoing' : ' aani-call-person-incoming'}`}>
-                      <h2 className={`aani-call-name${callState.phase === 'outgoing' ? ' aani-call-name-outgoing' : ' aani-call-name-incoming'}`}>{callState.peer.name}</h2>
+                      <h2 className={`aani-call-name${callState.phase === 'outgoing' ? ' aani-call-name-outgoing' : ' aani-call-name-incoming'}`} style={{ maxWidth: '100%' }}>
+                        <FitSingleLineName
+                          text={callState.peer.name}
+                          className="min-w-0 max-w-full"
+                        >
+                          {callState.peer.name}
+                        </FitSingleLineName>
+                      </h2>
                       <p className={`aani-call-status ${callState.phase === 'outgoing' ? 'aani-call-status-outgoing' : 'aani-call-status-incoming'}${callState.terminalStatus ? ` aani-call-status-terminal aani-call-status-terminal-${callState.terminalStatus}` : ''}${!callState.terminalStatus && (callState.accepting || (callState.phase === 'outgoing' && !callState.ringing)) ? ' aani-call-status-connecting' : ''}`}>
                         {callState.terminalStatus === 'ended' ? 'تم إنهاء المكالمة'
                           : callState.terminalStatus === 'declined' ? 'تم رفض المكالمة'
@@ -1660,7 +1668,16 @@ export default function CallManager({
                   <>
                     <CallAvatar peer={callState.peer} className="aani-call-avatar-active" />
                     <div className="aani-call-person">
-                      {callState.mode === 'audio' && <h2 className="aani-call-name">{callState.peer.name}</h2>}
+                      {callState.mode === 'audio' && (
+                        <h2 className="aani-call-name" style={{ maxWidth: '100%' }}>
+                          <FitSingleLineName
+                            text={callState.peer.name}
+                            className="min-w-0 max-w-full"
+                          >
+                            {callState.peer.name}
+                          </FitSingleLineName>
+                        </h2>
+                      )}
                       <p className={`aani-call-status${callState.terminalStatus === 'ended' ? ' aani-call-status-ended' : ''}`}>
                         {callState.terminalStatus === 'ended' ? 'تم إنهاء المكالمة' : 'المكالمة متصلة'}
                       </p>

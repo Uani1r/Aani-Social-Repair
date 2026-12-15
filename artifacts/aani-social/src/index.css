@@ -1019,6 +1019,27 @@ body.aani-chrome-hidden .mobile-nav {
   min-width: 0;
 }
 
+/* الاسم كاملاً وبحجم مقروء: لا قصّ ولا ellipsis ولا خروج عن الشاشة. عند ضيق
+   المساحة يأخذ الاسم السطر كاملاً وتنتقل العناصر المجاورة إلى سطر آخر، ثم
+   يلتف الاسم عند الضرورة القصوى بدل اقتطاعه أو ضغطه إلى حجم غير مقروء. */
+.name-fit-box,
+.name-fit-content {
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+}
+
+[data-name-row] {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+[data-name-row] > [data-name-full="true"] {
+  flex-basis: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
 .story-bar {
   position: relative;
   top: auto;
@@ -1739,7 +1760,7 @@ a:active > .aani-notifications-card {
   width: 40px;
   height: 40px;
   align-items: center;
-  overflow: hidden;
+  overflow: visible;
   border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 9999px;
   padding: 3px;
@@ -1755,7 +1776,11 @@ a:active > .aani-notifications-card {
 }
 
 .reel-repost-pill.is-expanded {
-  width: min(250px, calc(100vw - 28px));
+  width: min(340px, calc(100vw - 28px));
+  height: auto;
+  min-height: 40px;
+  padding: 4px 8px;
+  white-space: normal;
   background: rgba(0, 0, 0, 0.78);
 }
 
@@ -1769,18 +1794,19 @@ a:active > .aani-notifications-card {
 .reel-repost-copy {
   display: flex;
   min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   margin-right: 8px;
-  overflow: hidden;
+  overflow: visible;
   opacity: 0;
   transform: translateX(8px);
   transition: opacity 160ms ease, transform 220ms ease;
 }
 
 .reel-repost-copy .reel-repost-name {
-  max-width: 104px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .reel-repost-pill.is-expanded .reel-repost-copy {
@@ -1989,6 +2015,25 @@ a:active > .aani-notifications-card {
   font-size: 12px;
   line-height: 1.25;
   text-align: right;
+}
+
+/* الاسم الطويل في التعليق: يأخذ السطر كاملاً وينزل التاريخ/الخيارات أسفله
+   ثم المعرّف @ إلى سطر ثالث، فلا يُزاحم الاسم ولا يُقصّ. */
+.comment-author-line:has([data-name-fit="full-width"]),
+.comment-author-line:has([data-name-fit="wrapped"]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.comment-author-line:has([data-name-fit="full-width"]) > .comment-author-meta,
+.comment-author-line:has([data-name-fit="wrapped"]) > .comment-author-meta {
+  grid-column: 1;
+  grid-row: 2;
+  justify-self: start;
+}
+
+.comment-author-line:has([data-name-fit="full-width"]) > .comment-author-identity > .comment-author-username,
+.comment-author-line:has([data-name-fit="wrapped"]) > .comment-author-identity > .comment-author-username {
+  grid-row: 3;
 }
 
 .comment-time {
@@ -2635,11 +2680,15 @@ body.aani-immersive .unified-top-bar {
 .messages-account-wrap {
   position: relative;
   min-width: 0;
+  /* عرض محدَّد لسلسلة الاسم: الفليكس يأخذ ما بقي بجوار زر القائمة، فيُقاس
+     اسم الحساب على مساحته الفعلية (لا يخرج عن الشاشة). */
+  flex: 1 1 auto;
 }
 
 .messages-user-chip {
   display: flex;
   min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   border: 0;
@@ -2659,19 +2708,18 @@ body.aani-immersive .unified-top-bar {
 .messages-account-identity {
   display: flex;
   min-width: 0;
+  flex: 1 1 0%;
   flex-direction: column;
   align-items: flex-start;
   gap: 1px;
 }
 
 .messages-account-name {
-  max-width: 220px;
-  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
   color: var(--messages-primary);
   font-size: 15px;
   font-weight: 700;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .messages-account-hint,
@@ -3617,12 +3665,22 @@ body.aani-immersive .unified-top-bar {
   box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
 }
 
-.messages-request-banner p {
+.messages-request-banner p,
+.messages-request-banner .messages-request-message {
   margin: 0;
   color: var(--messages-primary);
   font-size: 14px;
   font-weight: 600;
   text-align: center;
+}
+
+.messages-request-banner .messages-request-message {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
 }
 
 .messages-request-actions {
@@ -3806,7 +3864,7 @@ body.aani-immersive .unified-top-bar {
   color: #efc27f;
 }
 
-.messages-reply-preview-copy span {
+.messages-reply-preview-copy > span {
   overflow: hidden;
   color: var(--messages-secondary);
   font-size: 12px;
@@ -4922,15 +4980,10 @@ body.aani-immersive .unified-top-bar {
 
 .messages-chat-name {
   display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-}
-
-.messages-chat-name > span:first-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .messages-chat-name > svg {
@@ -5061,11 +5114,20 @@ body.aani-immersive .unified-top-bar {
   font-weight: 700;
 }
 
-.messages-delete-dialog p {
+.messages-delete-dialog p,
+.messages-delete-dialog .messages-delete-description {
   margin: 0 0 4px;
   color: #b4b4b4;
   font-size: 13px;
   line-height: 1.6;
+}
+
+.messages-delete-dialog .messages-delete-description {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
 }
 
 .messages-delete-dialog > button {
@@ -6514,7 +6576,6 @@ body.aani-immersive .unified-top-bar {
   font-weight: 700;
 }
 
-.messages-reply-inline .reply-inline-name,
 .messages-reply-inline > span {
   overflow: hidden;
   text-overflow: ellipsis;

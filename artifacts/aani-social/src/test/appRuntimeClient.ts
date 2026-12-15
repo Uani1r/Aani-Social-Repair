@@ -25,9 +25,33 @@ export type AppRuntimeConfig = {
   profileFails: boolean;
   /** فشل جلب رسائل المحادثة: يُختبر أنّ عطل التحميل لا يُسقط التطبيق. */
   failMessages: boolean;
+  /** أسماء طويلة ومختلطة لمحادثات الرسائل: اختبار عرض الاسم الكامل. */
+  namesFixture?: boolean;
 };
 
 type Account = { id: string; email: string; username: string; fullName: string };
+
+/**
+ * أسماء اختبار عرض الاسم الكامل في الرسائل: عربية وإنجليزية ومختلطة وطويلة جداً.
+ * تُستخدم فقط مع `namesFixture`، فلا تغيّر بيانات الاختبارات الأخرى.
+ */
+const NAMES_FIXTURE_CURRENT = {
+  fullName: 'سارة عبد الرحمن محمد عبد الله الطويلة',
+  username: 'account_a_long_name',
+};
+const NAMES_FIXTURE_CONTACTS = [
+  { id: 'c0000000-0000-4000-8000-000000000001', username: 'long_ar', fullName: 'عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر', verified: true },
+  { id: 'c0000000-0000-4000-8000-000000000002', username: 'maximilian', fullName: 'Maximilian Alexander Montgomery', verified: true },
+  { id: 'c0000000-0000-4000-8000-000000000003', username: 'ali_2000', fullName: 'علي Ali محمد 2000', verified: false },
+  { id: 'c0000000-0000-4000-8000-000000000004', username: 'fatima', fullName: 'فاطمة الزهراء', verified: true },
+  { id: 'c0000000-0000-4000-8000-000000000005', username: 'extreme_long', fullName: 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً', verified: false },
+];
+
+/** أسماء حالة `namesFixture`: يُستوردها اختبار عرض الاسم (Playwright) للمقارنة. */
+export const NAMES_FIXTURE = {
+  current: NAMES_FIXTURE_CURRENT,
+  contacts: NAMES_FIXTURE_CONTACTS,
+};
 
 const ACCOUNTS: Record<AppRuntimeAccountId, Account> = {
   'account-a': {
@@ -189,7 +213,29 @@ function makeErrorResultBuilder(error: StubError): AnyRecord {
 }
 
 /** استجابة الدوال المعروفة؛ أي دالة أخرى **null** بدل بيانات مخترعة. */
-function rpcResult(name: string): StubResult {
+function rpcResult(
+  name: string,
+  namesFixture = false,
+  currentUserId = '',
+): StubResult {
+  if (namesFixture && name === 'aani_get_messages_inbox_summaries') {
+    return {
+      data: NAMES_FIXTURE_CONTACTS.map((contact, index) => ({
+        contact_id: contact.id,
+        unread_count: 0,
+        last_message: {
+          id: `name-fixture-message-${index + 1}`,
+          sender_id: currentUserId,
+          recipient_id: contact.id,
+          content: 'آخر رسالة تجريبية لعرض الاسم الكامل',
+          created_at: new Date(Date.UTC(2026, 0, 1, 0, index + 1)).toISOString(),
+          delivered_at: new Date(Date.UTC(2026, 0, 1, 0, index + 1)).toISOString(),
+          read_at: null,
+        },
+      })),
+      error: null,
+    };
+  }
   if (name === 'aani_admin_my_suspension') {
     return { data: { suspended: false, suspension: null, appeal: null }, error: null };
   }
@@ -315,10 +361,34 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         const row: StubResult = config.profileFails
           ? { data: null, error: { message: 'test: profile read failed', code: 'PGRST301' } }
           : { data: profileRowFor(currentAccount), error: null };
+        if (config.profileFails) {
+          return makeBuilder({ data: null, error: row.error, count: 0 }, row);
+        }
+        if (config.namesFixture) {
+          const currentRow = {
+            ...(row.data as Record<string, unknown>),
+            full_name: NAMES_FIXTURE_CURRENT.fullName,
+            display_name: NAMES_FIXTURE_CURRENT.fullName,
+            username: NAMES_FIXTURE_CURRENT.username,
+          };
+          const rows = [
+            currentRow,
+            ...NAMES_FIXTURE_CONTACTS.map((contact) => ({
+              ...profileRowFor(currentAccount),
+              id: contact.id,
+              username: contact.username,
+              full_name: contact.fullName,
+              display_name: contact.fullName,
+              is_verified: contact.verified,
+            })),
+          ];
+          return makeBuilder(
+            { data: rows, error: null, count: rows.length },
+            { data: currentRow, error: null },
+          );
+        }
         return makeBuilder(
-          config.profileFails
-            ? { data: null, error: row.error, count: 0 }
-            : { data: [row.data], error: null, count: 1 },
+          { data: [row.data], error: null, count: 1 },
           row,
         );
       }
@@ -328,7 +398,9 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       // بقية الجداول: قائمة فارغة أو صف غائب — لا محتوى وهمي في الخلاصة.
       return makeBuilder({ data: [], error: null, count: 0 }, { data: null, error: null });
     },
-    rpc: (name: string) => Promise.resolve(rpcResult(name)),
+    rpc: (name: string) => Promise.resolve(
+      rpcResult(name, config.namesFixture === true, currentAccount.id),
+    ),
     channel: () => makeChannel(),
     removeChannel: () => Promise.resolve('ok'),
     removeAllChannels: () => Promise.resolve([]),

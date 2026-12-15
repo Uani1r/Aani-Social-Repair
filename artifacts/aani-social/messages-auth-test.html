@@ -7,9 +7,11 @@
     <script>
       // الجلسة وهمية في الذاكرة (حساب A)، ما يجعل supabaseConfigured = true
       // من دون أي شبكة أو مشروع Supabase. جميع جداول البيانات ترجع فارغة.
+      // `?names=1` يضيف أسماء طويلة لمحادثات الرسائل لاختبار عرض الاسم الكامل.
       window.__aaniTestAuth = {
         account: 'account-a',
         profileFails: false,
+        namesFixture: new URLSearchParams(window.location.search).get('names') === '1',
       };
     </script>
   </head>

@@ -3,6 +3,7 @@ import { cleanUsername } from '@/lib/types';
 import {
   IDENTITY_NAME_CLASS,
   IDENTITY_USERNAME_CLASS,
+  NAME_ROW_ATTR,
   NAME_ROW_GAP_PX,
   nameNeedsTrailingBelow,
   textDirectionOf,
@@ -92,6 +93,7 @@ export default function UserIdentity({
         ref={rowRef}
         className="user-identity-name-row"
         style={{ columnGap: `${NAME_ROW_GAP_PX}px` }}
+        {...{ [NAME_ROW_ATTR]: 'true' }}
       >
         <FitSingleLineName
           text={rawText}
@@ -107,12 +109,14 @@ export default function UserIdentity({
       </div>
       {trailingBelow ? trailingNode : null}
       {visibleUsername && (
-        <div
-          className={`text-right leading-tight ${usernameClassName} ${IDENTITY_USERNAME_CLASS}`}
+        <FitSingleLineName
+          text={typeof visibleUsername === 'string' ? visibleUsername : ''}
           dir="ltr"
+          className={`user-identity-username text-right leading-tight ${IDENTITY_USERNAME_CLASS}`}
+          contentClassName={`text-right leading-tight ${usernameClassName}`}
         >
           {visibleUsername}
-        </div>
+        </FitSingleLineName>
       )}
     </div>
   );

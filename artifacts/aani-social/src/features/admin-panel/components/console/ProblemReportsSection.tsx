@@ -28,6 +28,7 @@ import {
   SearchField,
   StatusPill,
 } from './ui';
+import FitSingleLineName from '@/components/FitSingleLineName';
 
 const STATUS_LABELS: Record<AdminProblemReportRow['status'], string> = {
   new: 'جديد',
@@ -150,11 +151,32 @@ export default function ProblemReportsSection({ panel }: { panel: UseAdminPanelR
       <ul className="aani-console-rowlist">
         {rows.map((row) => (
           <li key={row.id}>
-            <button type="button" className="aani-console-row" onClick={() => setSelected(row)}>
+            <button type="button" className="aani-console-row" onClick={() => setSelected(row)} data-name-row="true">
               <div className="aani-console-row__main">
                 <span className="aani-console-row__title">{row.description}</span>
-                <span className="aani-console-row__meta">
-                  {reporterLabel(row)} · {formatAdminDate(row.createdAt)}
+                <span className="aani-console-row__meta flex min-w-0 flex-wrap items-center gap-x-1" data-name-row="true">
+                  {row.reporter ? (
+                    <>
+                      <FitSingleLineName
+                        text={displayName(row.reporter.fullName, row.reporter.username)}
+                        className="min-w-0 max-w-full"
+                        contentClassName="aani-console-row__meta"
+                      >
+                        {displayName(row.reporter.fullName, row.reporter.username)}
+                      </FitSingleLineName>
+                      {row.reporter.username ? (
+                        <FitSingleLineName
+                          text={`@${row.reporter.username}`}
+                          dir="ltr"
+                          className="min-w-0 max-w-full"
+                          contentClassName="aani-console-row__meta"
+                        >
+                          {`@${row.reporter.username}`}
+                        </FitSingleLineName>
+                      ) : null}
+                    </>
+                  ) : <span>غير متاح</span>}
+                  <span>· {formatAdminDate(row.createdAt)}</span>
                 </span>
               </div>
               <StatusPill>{STATUS_LABELS[row.status]}</StatusPill>

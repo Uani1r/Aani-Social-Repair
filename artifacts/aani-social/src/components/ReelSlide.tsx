@@ -739,10 +739,10 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
           dir="rtl"
         >
           <span className="reel-repost-avatar"><Avatar profile={post.repost_attribution} /></span>
-          <span className="reel-repost-copy">
+          <span className="reel-repost-copy" data-name-row="true">
             <FitSingleLineName
               text={displayName(post.repost_attribution)}
-              className="reel-repost-name min-w-0 max-w-[104px]"
+              className="reel-repost-name min-w-0 max-w-full"
               contentClassName="text-[13px] font-bold"
             >
               {displayName(post.repost_attribution)}

@@ -310,7 +310,7 @@ export function ConsoleSheet({
   children,
 }: {
   open: boolean;
-  title: string;
+  title: ReactNode;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -330,7 +330,7 @@ export function ConsoleSheet({
           className="aani-console-sheet"
           role="dialog"
           aria-modal="true"
-          aria-label={title}
+          aria-label={typeof title === 'string' ? title : undefined}
           data-testid="console-sheet"
           onClick={(event) => event.stopPropagation()}
         >
@@ -360,7 +360,7 @@ export function ConsoleModal({
   children,
 }: {
   open: boolean;
-  title: string;
+  title: ReactNode;
   onClose: () => void;
   actions?: ReactNode;
   children: ReactNode;
@@ -380,7 +380,7 @@ export function ConsoleModal({
           className="aani-console-modal"
           role="dialog"
           aria-modal="true"
-          aria-label={title}
+          aria-label={typeof title === 'string' ? title : undefined}
           data-testid="console-modal"
           onClick={(event) => event.stopPropagation()}
         >
