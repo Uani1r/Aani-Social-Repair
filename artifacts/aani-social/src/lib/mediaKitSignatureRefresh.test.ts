@@ -33,6 +33,10 @@
  *     لا تكتب في الذاكرة ولا تتجاوز التهدئة.
  *  9. مسار التخزين بالحارس نفسه: طلب قديم استُبدل لا يكتب رابطاً متأخراً بعد
  *     رابط الأحدث، ولا يحذف طلباً أحدث قيد الجري (فلا طلب توقيع ثالث بلا حاجة).
+ * 10. مهلة طلب التخزين (`createSignedUrl`): طلب معلّق ينتهي بالفشل ضمن المهلة
+ *     (محاولة أولى + إعادة واحدة فقط، فلا تكرار بلا حدود)، ونتيجة متأخرة بعده
+ *     لا تُحفظ في `urlCache` ولا تمسّ نتيجة أحدث، وفشل التوقيع لا يصير رابطاً
+ *     عاماً (null كما كان).
  */
 
 import assert from 'node:assert/strict';
@@ -48,6 +52,7 @@ import {
   isImageKitSigningEnabled,
   resolveMediaUrl,
   resolveMediaUrlSync,
+  storageSignTimeoutMs,
   stripImageKitSignature,
 } from '@/lib/mediaAccess';
 import { supabase } from '@/lib/supabase';
@@ -663,4 +668,98 @@ test('نتيجة طلب تخزين قديم متأخرة لا تكتب الذا�
     storage.from = originalFrom;
     forgetMediaFailure(STORAGE_URL);
   }
+});
+
+
+test('مهلة طلب التخزين المعلّق: تنتهي المهلة فلا يبقى resolveMediaUrl معلقاً، والمحاولات محدودة', async () => {
+  const previousTimeout = storageSignTimeoutMs.value;
+  storageSignTimeoutMs.value = 40;
+  const STORAGE_URL =
+    'https://auqqqwfjxrxizlmeweka.supabase.co/storage/v1/object/public/aani-media/u8/hang.png';
+  let calls = 0;
+  const storage = supabase.storage as unknown as { from: unknown };
+  const originalFrom = storage.from;
+  storage.from = () => ({
+    createSignedUrl: () => {
+      calls += 1;
+      // وعد معلّق فعلاً: لا استجابة ولا خطأ أبداً — الفشل لا يأتي إلا من المهلة.
+      return new Promise(() => {});
+    },
+  });
+  try {
+    const started = Date.now();
+    const resolved = await resolveMediaUrl(STORAGE_URL);
+    // انتظار محدود انتهى بالمهلة (40 مللي، ثم إعادة واحدة، ثم 40 مللي) لا بانتظار أبدي.
+    assert.ok(Date.now() - started < 2_000, 'الوعد المعلّق لم تنهِه المهلة');
+    // فشل التوقيع لا يتحول إلى رابط عام: null، لا رابط مخزَّن ولا رابط عام.
+    assert.equal(resolved, null, 'فشل التوقيع أعاد رابطاً');
+    // محاولة أولى + إعادة واحدة فقط — لا تكرار بلا حدود.
+    assert.equal(calls, 2, 'عدد المحاولات ليس محدوداً');
+  } finally {
+    storage.from = originalFrom;
+    storageSignTimeoutMs.value = previousTimeout;
+    forgetMediaFailure(STORAGE_URL);
+  }
+});
+
+test('نتيجة طلب تخزين متأخرة بعد انتهاء المهلة لا تُحفظ ولا تُفسد نتيجة أحدث', async () => {
+  const previousTimeout = storageSignTimeoutMs.value;
+  storageSignTimeoutMs.value = 40;
+  const STORAGE_URL =
+    'https://auqqqwfjxrxizlmeweka.supabase.co/storage/v1/object/public/aani-media/u10/late.png';
+  const FRESH_SIGNED = `${STORAGE_URL}?token=fresh-signature`;
+  const LATE_SIGNED = `${STORAGE_URL}?token=late-signature`;
+  let calls = 0;
+  let resolveFirst!: (value: unknown) => void;
+  const firstResult = new Promise<unknown>(resolve => { resolveFirst = resolve; });
+  let resolveSecond!: (value: unknown) => void;
+  const secondResult = new Promise<unknown>(resolve => { resolveSecond = resolve; });
+  const storage = supabase.storage as unknown as { from: unknown };
+  const originalFrom = storage.from;
+  storage.from = () => ({
+    createSignedUrl: async () => {
+      calls += 1;
+      if (calls === 1) return firstResult;
+      if (calls === 2) return secondResult;
+      return { data: { signedUrl: FRESH_SIGNED }, error: null };
+    },
+  });
+  try {
+    // الطلب القديم ينتهي بالمهلة في المحاولتين (يبقى الوعدان معلّقين فعلاً): null.
+    assert.equal(await resolveMediaUrl(STORAGE_URL), null, 'الطلب القديم لم ينتهِ بالمهلة');
+    assert.equal(calls, 2);
+    // طلب أحدث ينجح ويُحفظ رابطه في الذاكرة.
+    assert.equal(await resolveMediaUrl(STORAGE_URL), FRESH_SIGNED, 'الطلب الأحدث لم ينجح');
+    assert.equal(calls, 3);
+    assert.equal(resolveMediaUrlSync(STORAGE_URL), FRESH_SIGNED, 'نتيجة الأحدث لم تُحفظ');
+    // النتيجة المتأخرة للطلب القديم تصل بعد انتهاء المهلة: لا تكتب في الذاكرة.
+    resolveFirst({ data: { signedUrl: LATE_SIGNED }, error: null });
+    resolveSecond({ data: { signedUrl: LATE_SIGNED }, error: null });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(
+      resolveMediaUrlSync(STORAGE_URL),
+      FRESH_SIGNED,
+      'النتيجة المتأخرة استبدلت ذاكرة الأحدث',
+    );
+    // الذاكرة السليمة للأحدث تمنع طلباً رابعاً بلا حاجة.
+    assert.equal(await resolveMediaUrl(STORAGE_URL), FRESH_SIGNED);
+    assert.equal(calls, 3, 'النتيجة المتأخرة أعادت الطلب أو كتبت ذاكرة');
+  } finally {
+    storage.from = originalFrom;
+    storageSignTimeoutMs.value = previousTimeout;
+    forgetMediaFailure(STORAGE_URL);
+  }
+});
+
+test('مسار التخزين يُحدّ طلب createSignedUrl بمهلة (في المصدر)', () => {
+  const source = readSource('lib/mediaAccess.ts');
+  // الطلب نفسه داخل withTimeout بمهلة storageSignTimeoutMs — لا انتظار بلا حد.
+  assert.equal(source.includes('await withTimeout('), true);
+  assert.equal(
+    source.includes('createSignedUrl(ref.path, SIGNED_URL_TTL_SECONDS),'),
+    true,
+  );
+  assert.equal(source.includes('storageSignTimeoutMs.value'), true);
+  assert.equal(source.includes('export const STORAGE_SIGN_TIMEOUT_MS = 8_000;'), true);
 });

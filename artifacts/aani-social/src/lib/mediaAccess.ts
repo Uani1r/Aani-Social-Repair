@@ -188,6 +188,38 @@ export function fetchWithTimeout<T = Response>(
   });
 }
 
+/** مهلة طلب رابط التخزين الموقّع الواحد: أطول من استجابة معتادة، وأقصر من انتظار أبدي. */
+export const STORAGE_SIGN_TIMEOUT_MS = 8_000;
+
+/**
+ * مهلة طلب التخزين قابلة للضبط في الاختبار وحده: تُقرأ عند كل محاولة، فاختبار
+ * طلب معلّق فعلاً لا يحتاج انتظار 8 ثوانٍ حقيقية.
+ */
+export const storageSignTimeoutMs = { value: STORAGE_SIGN_TIMEOUT_MS };
+
+/**
+ * وعد بمهلة لطلب لا يقبل `AbortController` (مثل `createSignedUrl` في Supabase
+ * Storage): عند انتهاء المهلة يُرفض الوعد المنتظر بالفشل فلا يبقى `resolveMediaUrl`
+ * معلقاً إلى أجل غير محدد، ونتيجة الطلب المتأخرة بعدها يتجاهلها `Promise.race`
+ * فلا تكتب في `urlCache` ولا تمسّ طلباً أحدث. مؤقّت المهلة يُمسح دائماً، ولا يُبقي
+ * عملية Node حيّة (مثل مؤقتات التجديد).
+ */
+export function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  message: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+  const unref = (timer as unknown as { unref?: () => void }).unref;
+  if (typeof unref === 'function') unref.call(timer);
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
 /**
  * توقيع روابط ImageKit لا يُفعَّل افتراضياً: بدون Restricted access على حساب
  * ImageKit يبقى الرابط العادي صالحاً ويصبح التوقيع بلا فائدة.
@@ -735,9 +767,16 @@ export async function resolveMediaUrl(raw: string | null | undefined): Promise<s
       let failureMessage = '';
       let failureStatus: number | null = null;
       try {
-        const { data, error } = await supabase.storage
-          .from(ref.bucket)
-          .createSignedUrl(ref.path, SIGNED_URL_TTL_SECONDS);
+        // المهلة تشمل `createSignedUrl` نفسه: خادم لا يستجيب يُنهي المحاولة
+        // بالفشل (فشل مؤقت يُعاد وفق الخطة نفسها) فلا يبقى `resolveMediaUrl`
+        // معلقاً إلى أجل غير محدد، ونتيجة الطلب المتأخرة لا تُحفظ ولا تمسّ أحدث.
+        const { data, error } = await withTimeout(
+          supabase.storage
+            .from(ref.bucket)
+            .createSignedUrl(ref.path, SIGNED_URL_TTL_SECONDS),
+          storageSignTimeoutMs.value,
+          `storage sign request timeout after ${storageSignTimeoutMs.value}ms`,
+        );
 
         // نتيجة (أو فشل) طلب استُبدل لا تكتب الذاكرة ولا حكماً على الصلاحية.
         if (!isCurrentRequest()) return null;
