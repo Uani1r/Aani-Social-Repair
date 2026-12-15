@@ -201,8 +201,12 @@ export const storageSignTimeoutMs = { value: STORAGE_SIGN_TIMEOUT_MS };
  * وعد بمهلة لطلب لا يقبل `AbortController` (مثل `createSignedUrl` في Supabase
  * Storage): عند انتهاء المهلة يُرفض الوعد المنتظر بالفشل فلا يبقى `resolveMediaUrl`
  * معلقاً إلى أجل غير محدد، ونتيجة الطلب المتأخرة بعدها يتجاهلها `Promise.race`
- * فلا تكتب في `urlCache` ولا تمسّ طلباً أحدث. مؤقّت المهلة يُمسح دائماً، ولا يُبقي
- * عملية Node حيّة (مثل مؤقتات التجديد).
+ * فلا تكتب في `urlCache` ولا تمسّ طلباً أحدث. مؤقّت المهلة يُمسح دائماً عند
+ * انتهاء المهلة أو وصول النتيجة.
+ *
+ * ولا يُستدعى `unref` على المؤقّت: وعد معلّق بلا أي مقبض آخر (اختبار أو أمر)
+ * يُنهي عملية Node قبل انتهاء المهلة فتظهر الاختبارات «ملغاة» بدل أن تُحسم —
+ * مثل مؤقّت `fetchWithTimeout` نفسه.
  */
 export function withTimeout<T>(
   promise: Promise<T>,
@@ -213,8 +217,6 @@ export function withTimeout<T>(
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => reject(new Error(message)), timeoutMs);
   });
-  const unref = (timer as unknown as { unref?: () => void }).unref;
-  if (typeof unref === 'function') unref.call(timer);
   return Promise.race([promise, timeout]).finally(() => {
     if (timer !== undefined) clearTimeout(timer);
   });
