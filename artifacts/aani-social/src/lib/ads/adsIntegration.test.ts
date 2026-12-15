@@ -400,10 +400,8 @@ test('الإعلان المحمّل ليس ظهوراً: لا بطاقة ولا 
   assert.equal(adContainerVisible('ad'), true);
   assert.equal(adContainerVisible('idle'), false);
 
-  const fs = await import('node:fs');
-  const read = (relative: string): string => fs.readFileSync(new URL(relative, import.meta.url), 'utf8');
-  const feed = read('../components/ads/NativeAdFrame.tsx');
-  const reels = read('../components/ads/ReelAdSlide.tsx');
+  const feed = read('./components/ads/NativeAdFrame.tsx');
+  const reels = read('./components/ads/ReelAdSlide.tsx');
   for (const [name, source] of [['NativeAdFrame', feed], ['ReelAdSlide', reels]]) {
     assert.equal(source.includes('setRenderPending(true)'), true, `${name}: بلا نافذة رسم بعد التحميل`);
     assert.equal(source.includes('AD_RENDER_TIMEOUT_MS'), true, `${name}: بلا مهلة رسم محدودة`);
