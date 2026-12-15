@@ -319,11 +319,13 @@ export default function ReelAdSlide({
     void managerRef.current?.invalidateLayout();
   }, [state]);
 
-  // نافذة رسم محدودة بعد `nativeAdLoaded`: إن لم يصل `nativeAdImpression`
-  // (الظهور البصري الموثّق) فالإعلان «حُمّل ولم يُرسم»: تُسحب الشريحة بالكامل
-  // وتُسجَّل الحالة وحدها بلا سرّ ولا معرّف.
+  // نافذة رسم محدودة بعد `nativeAdLoaded`، ولا تبدأ إلا والشريحة ظاهرة (`active`):
+  // الإعلان المحمّل وهو خارج الشريحة الظاهرة لا يُسقط بسبب تأخر حدث SDK، بل
+  // تبدأ نافذته حين تصير الشريحة الظاهرة فعلاً. وإن لم يصل `nativeAdImpression`
+  // (الظهور البصري الموثّق) خلال النافذة فالإعلان «حُمّل ولم يُرسم»: تُسحب الشريحة
+  // بالكامل وتُسجَّل الحالة وحدها بلا سرّ ولا معرّف.
   useEffect(() => {
-    if (!renderPending) return undefined;
+    if (!renderPending || !active) return undefined;
     const timer = setTimeout(() => {
       if (impressedRef.current) return;
       console.warn('[ads] diagnosis', { placement: 'reels', reason: 'loaded_but_not_rendered' });
@@ -333,7 +335,7 @@ export default function ReelAdSlide({
       setRenderPending(false);
     }, AD_RENDER_TIMEOUT_MS);
     return () => clearTimeout(timer);
-  }, [renderPending]);
+  }, [renderPending, active]);
 
   if (!canShow || state === 'none') return null;
 
@@ -350,7 +352,7 @@ export default function ReelAdSlide({
       data-ad-placement="reels"
       data-ad-state={showing ? 'shown' : loading ? 'loading' : 'idle'}
       role="group"
-      aria-label={showing ? 'إعلان' : undefined}
+      aria-label="إعلان"
       aria-hidden={showing ? undefined : true}
     >
       <div className="flex h-full w-full flex-col">

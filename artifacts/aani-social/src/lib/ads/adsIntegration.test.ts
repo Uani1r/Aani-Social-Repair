@@ -412,4 +412,21 @@ test('الإعلان المحمّل ليس ظهوراً: لا بطاقة ولا 
   }
   assert.match(feed, /ad-post-card-loading/, 'بطاقة التحميل الخفية في التدفق');
   assert.match(reels, /ad-reel-loading/, 'شريحة التحميل الخفية في الريلز');
+  // نافذة الرسم لا تبدأ إلا والإعلان/الشريحة الظاهرة مرئية فعلاً: الإعلان المحمّل
+  // خارج نافذة العرض أو خارج الشريحة الظاهرة لا يُسقط بسبب تأخر حدث SDK.
+  assert.equal(
+    feed.includes('if (!renderPending || !visible) return undefined;'),
+    true,
+    'نافذة رسم البطاقة تبدأ قبل رؤيتها',
+  );
+  assert.equal(
+    reels.includes('if (!renderPending || !active) return undefined;'),
+    true,
+    'نافذة رسم الشريحة تبدأ قبل ظهورها',
+  );
+  assert.equal(
+    feed.includes('setVisible(Boolean(entry?.isIntersecting))'),
+    true,
+    'رؤية البطاقة بلا مراقبة تقاطع',
+  );
 });

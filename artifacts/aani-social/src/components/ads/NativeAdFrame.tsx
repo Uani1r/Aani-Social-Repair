@@ -66,6 +66,8 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
   const managerRef = useRef<NativeFeedManager | null>(null);
   const [state, setState] = useState<'idle' | 'loading' | 'ad' | 'none'>('idle');
   const [near, setNear] = useState(false);
+  /** هل البطاقة مرئية في نافذة العرض فعلاً؟ (نافذة الرسم لا تبدأ إلا وهي مرئية) */
+  const [visible, setVisible] = useState(false);
   // `nativeAdLoaded` وحده ليس ظهوراً بصرياً: `impressed` = هل وصل
   // `nativeAdImpression` (الظهور الموثّق)؟ و`renderPending` = نافذة رسم محدودة
   // بعد التحميل، و`runRef` = إغلاق الدورة إن لم يُرسم الإعلان.
@@ -130,6 +132,27 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       window.removeEventListener('scroll', checkRange, true);
       window.removeEventListener('resize', checkRange);
     };
+  }, [canShow]);
+
+  // رؤية البطاقة في نافذة العرض: نافذة الرسم لا تبدأ والإعلان خارجها، فلا
+  // يُسقط إعلان محمّل بسبب تأخر حدث SDK وهو لم يكن مرئياً أصلاً.
+  useEffect(() => {
+    if (!canShow) {
+      setVisible(false);
+      return undefined;
+    }
+    const element = elementRef.current;
+    if (!element) return undefined;
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return undefined;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      setVisible(Boolean(entry?.isIntersecting));
+    }, { threshold: 0.1 });
+    observer.observe(element);
+    return () => observer.disconnect();
   }, [canShow]);
 
   useEffect(() => {
@@ -307,11 +330,13 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
     void managerRef.current?.invalidateLayout();
   }, [state]);
 
-  // نافذة رسم محدودة بعد `nativeAdLoaded`: إن لم يصل `nativeAdImpression`
-  // (الظهور البصري الموثّق) فالإعلان «حُمّل ولم يُرسم»: تُسحب البطاقة بالكامل
+  // نافذة رسم محدودة بعد `nativeAdLoaded`، ولا تبدأ إلا والبطاقة مرئية (`visible`):
+  // الإعلان المحمّل خارج نافذة العرض لا يُسقط بسبب تأخر حدث SDK، بل تبدأ نافذته
+  // حين تصير البطاقة مرئية فعلاً. وإن لم يصل `nativeAdImpression` (الظهور البصري
+  // الموثّق) خلال النافذة فالإعلان «حُمّل ولم يُرسم»: تُسحب البطاقة بالكامل
   // وتُسجَّل الحالة وحدها بلا سرّ ولا معرّف. فلا تبقى مساحة فارغة في التدفق.
   useEffect(() => {
-    if (!renderPending) return undefined;
+    if (!renderPending || !visible) return undefined;
     const timer = setTimeout(() => {
       if (impressedRef.current) return;
       console.warn('[ads] diagnosis', { placement, reason: 'loaded_but_not_rendered' });
@@ -321,7 +346,7 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       setRenderPending(false);
     }, AD_RENDER_TIMEOUT_MS);
     return () => clearTimeout(timer);
-  }, [renderPending, placement]);
+  }, [renderPending, visible, placement]);
 
   if (!canShow || state === 'none') return null;
 
