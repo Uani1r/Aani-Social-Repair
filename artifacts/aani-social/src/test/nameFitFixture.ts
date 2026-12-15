@@ -2,7 +2,11 @@
  * حالات اختبار عرض الاسم الكامل (Playwright) — لا شبكة ولا Supabase.
  *
  * تُستورد في الـharness (المتصفح) وفي الاختبار (Node) معاً، فيُقارَن ما يُعرض
- * فعلاً في الصفحة بهذه الحالات نفسها: عربية وإنجليزية ومختلطة وطويلة جداً.
+ * فعلاً في الصفحة بهذه الحالات نفسها: عربية وإنجليزية ومختلطة وطويلة جداً،
+ * وحالة بأقصى طول مسموح للاسم (120 محرفاً) بلا أي مسافة.
+ *
+ * الاسم يبقى **سطراً واحداً** في كل الحالات: بلا التفاف ولا سطرين ولا قصّ ولا
+ * نقاط حذف؛ يأخذ عرض السطر كاملاً عند الحاجة، ثم يصغر خطه إلى أن يتسع كاملاً.
  */
 
 export interface NameFitCase {
@@ -12,6 +16,10 @@ export interface NameFitCase {
   username: string;
   verified: boolean;
 }
+
+/** أقصى طول مسموح للاسم في التطبيق (120 محرفاً) بلا مسافات — أشدّ حالة. */
+const MAX_LENGTH_NAME = 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً'
+  + 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً';
 
 export const NAME_FIT_CASES: NameFitCase[] = [
   { id: 'short-arabic', name: 'علي', username: 'ali', verified: true },
@@ -33,6 +41,12 @@ export const NAME_FIT_CASES: NameFitCase[] = [
     name: 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً',
     username: 'extreme_long_account_name_2000',
     verified: false,
+  },
+  {
+    id: 'max-length',
+    name: MAX_LENGTH_NAME,
+    username: 'extreme_long_account_name_2000',
+    verified: true,
   },
 ];
 

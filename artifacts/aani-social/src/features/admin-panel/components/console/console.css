@@ -1135,8 +1135,7 @@
 .aani-console-row__name-text {
   min-width: 0;
   max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .name-fit-box,

@@ -2,17 +2,19 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { NAME_FIT_CASES, TAGGED_MENTION_NAME, type NameFitCase } from '../../src/test/nameFitFixture';
 import { NAMES_FIXTURE } from '../../src/test/appRuntimeClient';
-import { NAME_MIN_FONT_SIZE_PX } from '../../src/lib/textLayout';
+import { NAME_HARD_MIN_FONT_SIZE_PX, NAME_MIN_FONT_SIZE_PX } from '../../src/lib/textLayout';
 
 // عرض الاسم الكامل: اختبارات واجهة حقيقية على المكوّنات الحقيقية في المتصفح
-// (لا فحص نص ملف). يُقاس ما يعرضه المكوّن فعلاً: النص الظاهر كاملاً، ومساحته
-// داخل الشاشة، وحجم الخط، وعدم القصّ أو ellipsis من أي حاوية، وانتقال العناصر
-// المجاورة (الشارة/التاريخ/الأزرار) إلى سطر آخر عند الحاجة.
+// (لا فحص نص ملف). يُقاس ما يعرضه المكوّن فعلاً: النص الظاهر كاملاً في **سطر
+// واحد** (الاختبار يفشل إن ظهر الاسم على سطرين أو أكثر)، ومساحته داخل الشاشة،
+// وحجم الخط، وعدم القصّ أو ellipsis من أي حاوية، وانتقال العناصر المجاورة
+// (الشارة/التاريخ/الأزرار) إلى سطر آخر عندما يأخذ الاسم عرض السطر كاملاً.
+// لا توجد حالة التفاف (`wrapped`) أصلاً: حالتان فقط `single-line` و`full-width`.
 //
 // الصفحات:
 //   - /names-test.html: FitSingleLineName في صف الملف الشخصي، وUserIdentity،
 //     وPostHeaderIdentity، وCommentItem الحقيقي — بأسماء عربية وإنجليزية
-//     ومختلطة وطويلة جداً.
+//     ومختلطة وطويلة جداً (حتى 120 محرفاً بلا مسافة).
 //   - /messages-auth-test.html?names=1: MessagesPage الحقيقية بخمس محادثات
 //     واسم الحساب الحالي (أسماء طويلة من appRuntimeClient).
 //   - /admin-panel-test.html?dataset=accounts|appeals|reports&longNames=1:
@@ -47,6 +49,10 @@ interface NameMetrics {
   viewportWidth: number;
   clippedBy: string | null;
   ellipsisBy: string | null;
+  /** عرض حاوية الاسم المباشرة (منطقة المحتوى دون الحشو والحدود). */
+  parentContentWidth: number;
+  parentContentLeft: number;
+  parentContentRight: number;
 }
 
 /** قياس ما يعرضه صندوق الاسم فعلاً في الصفحة (صندوق `[data-name-fit]`). */
@@ -80,13 +86,23 @@ async function nameMetrics(box: Locator): Promise<NameMetrics> {
     const boxStyle = getComputedStyle(el);
     const contentStyle = getComputedStyle(content);
 
-    // أسطر النص الظاهرة: أعلى كل مستطيل سطر من نطاق النص نفسه.
-    const range = document.createRange();
-    range.selectNodeContents(content);
-    const tops = new Set<number>();
-    for (const rect of Array.from(range.getClientRects())) {
-      if (rect.width <= 0 || rect.height <= 0) continue;
-      tops.add(Math.round(rect.top));
+    // أسطر النص الظاهرة: مستطيلات عقد النصوص وحدها (لا شارة التوثيق ولا الأيقونات)،
+    // ويُعدّ كل أعلى مختلف بأكثر من 2px سطراً جديداً. الاسم يجب أن يكون سطراً واحداً.
+    const lineTops: number[] = [];
+    const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+    let textNode = walker.nextNode();
+    while (textNode) {
+      if ((textNode.textContent ?? '').trim().length > 0) {
+        const range = document.createRange();
+        range.selectNodeContents(textNode);
+        for (const rect of Array.from(range.getClientRects())) {
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          if (!lineTops.some((existing) => Math.abs(existing - rect.top) <= 2)) {
+            lineTops.push(rect.top);
+          }
+        }
+      }
+      textNode = walker.nextNode();
     }
 
     const describe = (node: HTMLElement) =>
@@ -99,12 +115,33 @@ async function nameMetrics(box: Locator): Promise<NameMetrics> {
       node = node.parentElement
     ) {
       const style = getComputedStyle(node);
-      const clipsX = /hidden|clip/.test(style.overflowX);
-      const overflows = node.scrollWidth > node.clientWidth + 1;
-      if (clipsX && overflows && clippedBy === null) clippedBy = describe(node);
-      if (/ellipsis|clip/.test(style.textOverflow) && ellipsisBy === null) {
+      if (/hidden|clip/.test(style.overflowX) && node.scrollWidth > node.clientWidth + 1 && clippedBy === null) {
+        clippedBy = describe(node);
+      }
+      if (/ellipsis/.test(style.textOverflow) && ellipsisBy === null) {
         ellipsisBy = describe(node);
       }
+    }
+
+    // الحاوية المباشرة الفعلية: تُتجاوَز العناصر ذات `display: contents` (مثل
+    // `.comment-author-identity`) لأن مستطيلها صفري.
+    let parent = el.parentElement;
+    while (parent && getComputedStyle(parent).display === 'contents') {
+      parent = parent.parentElement;
+    }
+    let parentContentWidth = 0;
+    let parentContentLeft = boxRect.left;
+    let parentContentRight = boxRect.right;
+    if (parent) {
+      const parentRect = parent.getBoundingClientRect();
+      const parentStyle = getComputedStyle(parent);
+      const padLeft = Number.parseFloat(parentStyle.paddingLeft) || 0;
+      const padRight = Number.parseFloat(parentStyle.paddingRight) || 0;
+      const borderLeft = Number.parseFloat(parentStyle.borderLeftWidth) || 0;
+      const borderRight = Number.parseFloat(parentStyle.borderRightWidth) || 0;
+      parentContentLeft = parentRect.left + borderLeft + padLeft;
+      parentContentRight = parentRect.right - borderRight - padRight;
+      parentContentWidth = Math.max(0, parentContentRight - parentContentLeft);
     }
 
     return {
@@ -124,24 +161,47 @@ async function nameMetrics(box: Locator): Promise<NameMetrics> {
       contentScrollWidth: content.scrollWidth,
       contentOverflowX: contentStyle.overflowX,
       contentTextOverflow: contentStyle.textOverflow,
-      lines: tops.size,
+      lines: lineTops.length,
       viewportWidth: window.innerWidth,
       clippedBy,
       ellipsisBy,
+      parentContentWidth,
+      parentContentLeft,
+      parentContentRight,
     };
   });
   if (!metrics) throw new Error('تعذّر العثور على محتوى الاسم (name-fit-content)');
   return metrics;
 }
 
-/** الاسم يظهر كاملاً بحجم مقروء داخل الشاشة بلا قصّ ولا ellipsis ولا التفاف زائد. */
-function expectReadableName(m: NameMetrics, expected: string): void {
+/**
+ * الاسم يظهر كاملاً في **سطر واحد** داخل الشاشة، بلا قصّ ولا ellipsis ولا التفاف:
+ * - النص كاملاً في DOM، وعدد الأسطر الظاهرة = 1 (فشل فوري إن ظهر على سطرين).
+ * - الحالة `single-line` أو `full-width` فقط (لا `wrapped`).
+ * - الحجم لا ينزل عن الحد التقني الأخير، ولا ينزل عن الحد المقروء (11px) إلا
+ *   إذا لم يتسع الاسم كاملاً بعرض السطر في الحالة `full-width`.
+ * - عند `full-width` يأخذ الصندوق عرض السطر كاملاً (يُقاس على حاويته المباشرة).
+ * - `extraText` للتحقق من اسم إضافي في المحتوى (المشار إليه في رأس المنشور).
+ * - `expectReadable` للأسماء القصيرة التي يجب ألا يصغر خطها دون الحد المقروء.
+ */
+function expectReadableName(
+  m: NameMetrics,
+  expected: string,
+  options: { expectReadable?: boolean; extraText?: string } = {},
+): void {
   expect(m.text, 'نص الاسم الظاهر كاملاً').toContain(expected);
-  expect(['single-line', 'full-width', 'wrapped'], 'حالة data-name-fit').toContain(m.mode);
-  expect(m.fontSize, 'حجم الخط مقروء (>= 11px)').toBeGreaterThanOrEqual(NAME_MIN_FONT_SIZE_PX);
+  if (options.extraText) {
+    expect(m.text, 'المشار إليه يظهر اسمه الكامل').toContain(options.extraText);
+  }
+  expect(['single-line', 'full-width'], 'حالة data-name-fit (بلا التفاف)').toContain(m.mode);
+  expect(m.mode === 'wrapped', 'لا حالة التفاف').toBe(false);
+  expect(m.lines, 'الاسم في سطر واحد فقط — لا سطرين ولا أكثر').toBe(1);
+  expect(m.fontSize, 'حجم الخط لا ينزل عن الحد التقني الأخير').toBeGreaterThanOrEqual(
+    NAME_HARD_MIN_FONT_SIZE_PX,
+  );
   expect(m.boxOverflowX, 'overflow الصندوق').not.toMatch(/hidden|clip/);
   expect(m.contentOverflowX, 'overflow المحتوى').not.toMatch(/hidden|clip/);
-  expect(m.contentTextOverflow, 'text-overflow المحتوى').not.toMatch(/ellipsis|clip/);
+  expect(m.contentTextOverflow, 'text-overflow المحتوى بلا ellipsis').not.toMatch(/ellipsis/);
   expect(m.ellipsisBy, 'لا ellipsis في أي حاوية حول الاسم').toBeNull();
   expect(m.clippedBy, 'لا قصّ في أي حاوية حول الاسم').toBeNull();
   expect(m.boxLeft, 'بداية الصندوق داخل الشاشة').toBeGreaterThanOrEqual(-1);
@@ -152,10 +212,30 @@ function expectReadableName(m: NameMetrics, expected: string): void {
   expect(m.contentScrollWidth, 'المحتوى لا يحتوي عرضاً زائداً').toBeLessThanOrEqual(
     m.contentClientWidth + 1,
   );
-  if (m.mode === 'wrapped') {
-    expect(m.lines, 'الاسم الطويل جداً يلتف على أكثر من سطر').toBeGreaterThanOrEqual(2);
-  } else {
-    expect(m.lines, 'سطر واحد في single-line/full-width').toBe(1);
+  expect(m.contentScrollWidth, 'النص كله داخل صندوق الاسم').toBeLessThanOrEqual(
+    m.boxClientWidth + 1,
+  );
+  if (options.expectReadable) {
+    expect(m.fontSize, 'الاسم الذي يتسع لا يُصغَّر دون الحد المقروء').toBeGreaterThanOrEqual(
+      NAME_MIN_FONT_SIZE_PX,
+    );
+  }
+  if (m.mode === 'full-width') {
+    // أخذ عرض السطر كاملاً: الصندوق يملأ حاويته المباشرة.
+    expect(m.boxClientWidth, 'عرض السطر كاملاً').toBeGreaterThanOrEqual(
+      m.parentContentWidth - 2,
+    );
+    expect(m.boxLeft, 'يبدأ من حافة الحاوية').toBeLessThanOrEqual(m.parentContentLeft + 2);
+    expect(m.boxRight, 'ينتهي عند حافة الحاوية').toBeGreaterThanOrEqual(m.parentContentRight - 2);
+  }
+  if (m.fontSize < NAME_MIN_FONT_SIZE_PX - 0.01) {
+    // لا ينزل الخط عن الحد المقروء إلا إذا لم يتسع الاسم كاملاً بعرض السطر عنده.
+    expect(m.mode, 'التصغير دون الحد المقروء في السطر الكامل فقط').toBe('full-width');
+    const widthAtReadable = m.contentScrollWidth * (NAME_MIN_FONT_SIZE_PX / m.fontSize);
+    expect(
+      widthAtReadable,
+      'لم يصغر الخط دون 11px إلا لأن الاسم لا يتسع في سطر واحد بعرضه كاملاً',
+    ).toBeGreaterThan(m.boxClientWidth - 2);
   }
 }
 
@@ -173,16 +253,16 @@ async function rectOf(locator: Locator): Promise<Rect> {
 }
 
 /**
- * العنصر المجاور للاسم (الشارة/التاريخ/الزر) لا يتداخل مع مستطيل الاسم: إما
- * بجانبه على السطر (منفصل أفقياً) أو نزل تحته. وعندما يأخذ الاسم السطر كاملاً
- * (`full-width`/`wrapped`) يجب أن يكون أسفله.
+ * العنصر المجاور للاسم (الشارة/التاريخ/الزر/الوقت) لا يتداخل مع مستطيل الاسم:
+ * إما بجانبه على السطر (منفصل أفقياً) أو نزل تحته. وعندما يأخذ الاسم السطر
+ * كاملاً (`full-width`) يجب أن يكون أسفله.
  */
 function expectNeighbourClear(neighbour: Rect, m: NameMetrics, label: string): void {
   const below = neighbour.y >= m.boxBottom - 1;
   const beside =
     neighbour.x + neighbour.width <= m.boxLeft + 1 || neighbour.x >= m.boxRight + 1;
   expect(below || beside, `${label}: لا يتداخل مع مستطيل الاسم`).toBe(true);
-  if (m.mode !== 'single-line') {
+  if (m.mode === 'full-width') {
     expect(below, `${label}: نزل أسفل الاسم بعد أخذ السطر كاملاً`).toBe(true);
   }
 }
@@ -208,13 +288,18 @@ async function openNameCases(page: Page): Promise<void> {
   await expect(page.locator('[data-testid="harness-error"]')).toHaveCount(0);
 }
 
+/** أسماء قصيرة/مختلطة تتسع في مكانها دائماً فلا يجوز تصغير خطها دون 11px. */
+function expectBaseReadable(item: NameFitCase): { expectReadable: boolean } {
+  return { expectReadable: item.id === 'short-arabic' || item.id === 'mixed' };
+}
+
 async function checkProfileCase(page: Page, item: NameFitCase): Promise<void> {
   const section = page.locator(`[data-testid="profile-name"][data-case="${item.id}"]`);
   await expect(section).toBeVisible();
   const box = section.locator('h1[data-rose-anchor="name"] [data-name-fit]');
   await expect(box).toHaveCount(1);
   const m = await nameMetrics(box);
-  expectReadableName(m, item.name);
+  expectReadableName(m, item.name, expectBaseReadable(item));
 
   if (item.verified) {
     const badgeRect = await checkBadge(
@@ -273,7 +358,7 @@ async function checkIdentityCase(page: Page, item: NameFitCase): Promise<void> {
   const box = section.locator('.user-identity-name[data-name-fit]');
   await expect(box).toHaveCount(1);
   const m = await nameMetrics(box);
-  expectReadableName(m, item.name);
+  expectReadableName(m, item.name, expectBaseReadable(item));
 
   const below = await section.locator('.user-identity-name-row').getAttribute('data-name-row');
   expect(below, 'صفّ الاسم معلَّم').toBe('true');
@@ -300,9 +385,8 @@ async function checkPostHeaderCase(page: Page, item: NameFitCase): Promise<void>
   const box = section.locator('.user-identity-name[data-name-fit]');
   await expect(box).toHaveCount(1);
   const m = await nameMetrics(box);
-  expectReadableName(m, item.name);
   // المشار إليه في المنشور يظهر اسمه الكامل أيضاً (لا يُستبدل بـ@username).
-  expect(m.text, 'اسم المشار إليه كاملاً').toContain(TAGGED_MENTION_NAME);
+  expectReadableName(m, item.name, { extraText: TAGGED_MENTION_NAME });
 
   const timeNode = section.locator('[data-testid="post-time"]');
   const trailingBelow = await timeNode
@@ -326,7 +410,7 @@ async function checkCommentCase(page: Page, item: NameFitCase): Promise<void> {
   const box = section.locator('.comment-author-line .user-identity-name[data-name-fit]');
   await expect(box).toHaveCount(1);
   const m = await nameMetrics(box);
-  expectReadableName(m, item.name);
+  expectReadableName(m, item.name, expectBaseReadable(item));
 
   // التاريخ والخيارات: على سطر الاسم، أو نزلا أسفله عند أخذ الاسم السطر كاملاً.
   const meta = section.locator('.comment-author-meta');
@@ -495,7 +579,7 @@ for (const viewport of VIEWPORTS) {
   test.describe(`عرض أسماء المستخدمين كاملة — ${viewport.label}`, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: 'reduce' });
 
-    test('الملف الشخصي والهوية ورأس المنشور والتعليقات: الاسم كاملاً بمكوّناته الحقيقية', async ({ page }) => {
+    test('الملف الشخصي والهوية ورأس المنشور والتعليقات: الاسم كاملاً في سطر واحد', async ({ page }) => {
       await openNameCases(page);
       for (const item of NAME_FIT_CASES) {
         await checkProfileCase(page, item);
@@ -505,7 +589,7 @@ for (const viewport of VIEWPORTS) {
       }
     });
 
-    test('الرسائل: رأس القائمة وأسماء المحادثات الخمس بلا قصّ ولا ellipsis', async ({ page }) => {
+    test('الرسائل: رأس القائمة وأسماء المحادثات الخمس في سطر واحد بلا قصّ ولا ellipsis', async ({ page }) => {
       await checkMessagesPage(page);
     });
 

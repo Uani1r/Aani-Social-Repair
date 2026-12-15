@@ -44,7 +44,13 @@ const NAMES_FIXTURE_CONTACTS = [
   { id: 'c0000000-0000-4000-8000-000000000002', username: 'maximilian', fullName: 'Maximilian Alexander Montgomery', verified: true },
   { id: 'c0000000-0000-4000-8000-000000000003', username: 'ali_2000', fullName: 'علي Ali محمد 2000', verified: false },
   { id: 'c0000000-0000-4000-8000-000000000004', username: 'fatima', fullName: 'فاطمة الزهراء', verified: true },
-  { id: 'c0000000-0000-4000-8000-000000000005', username: 'extreme_long', fullName: 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً', verified: false },
+  {
+    id: 'c0000000-0000-4000-8000-000000000005',
+    username: 'extreme_long',
+    // أقصى طول مسموح للاسم (نحو 94 محرفاً بلا مسافة) — الاسم يبقى سطراً واحداً.
+    fullName: 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداًعبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً',
+    verified: false,
+  },
 ];
 
 /** أسماء حالة `namesFixture`: يُستوردها اختبار عرض الاسم (Playwright) للمقارنة. */

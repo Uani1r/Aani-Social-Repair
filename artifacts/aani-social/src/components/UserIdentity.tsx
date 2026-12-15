@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { cleanUsername } from '@/lib/types';
 import {
   IDENTITY_NAME_CLASS,
   IDENTITY_USERNAME_CLASS,
   NAME_ROW_ATTR,
   NAME_ROW_GAP_PX,
-  nameNeedsTrailingBelow,
   textDirectionOf,
+  type NameFitMode,
 } from '@/lib/textLayout';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
@@ -47,36 +47,14 @@ export default function UserIdentity({
   const rawText = nameText ?? (typeof name === 'string' ? name : '');
   const nameDirection = textDirectionOf(rawText);
 
-  const rowRef = useRef<HTMLDivElement | null>(null);
-  const trailingRef = useRef<HTMLDivElement | null>(null);
-  const [rowWidth, setRowWidth] = useState(0);
-  const [trailingWidth, setTrailingWidth] = useState(0);
-  const [nameMinWidth, setNameMinWidth] = useState(0);
-
-  const measureRow = useCallback(() => {
-    const row = rowRef.current;
-    if (!row) return;
-    setRowWidth(row.clientWidth);
-    setTrailingWidth(trailingRef.current?.offsetWidth ?? 0);
-  }, []);
-
-  useEffect(() => {
-    measureRow();
-    if (typeof ResizeObserver === 'undefined' || !rowRef.current) return undefined;
-    const observer = new ResizeObserver(() => measureRow());
-    observer.observe(rowRef.current);
-    return () => observer.disconnect();
-  }, [measureRow, trailing]);
-
-  // التاريخ لا يزاحم الاسم: ينزل سطراً أسفله فقط إن لم يتسع الاسم الكامل في السطر
-  // عند الحد الأدنى المقروء (قياس فعلي)، وإلا يبقى بجانبه كما في التصميم الحالي.
-  const trailingBelow = trailing
-    ? nameNeedsTrailingBelow({ nameMinWidth, rowWidth, trailingWidth, gapPx: NAME_ROW_GAP_PX })
-    : false;
+  // حالة تخطيط الاسم من المكوّن نفسه: سطر واحد بجانب المجاور، أو سطر كامل
+  // (يأخذ عرض السطر كاملاً) فينزل العنصر المجاور — التاريخ أو الشارة أو الأزرار —
+  // إلى سطر آخر. الاسم لا يلتف على سطرين ولا يُقصّ.
+  const [nameFitMode, setNameFitMode] = useState<NameFitMode>('single-line');
+  const trailingBelow = Boolean(trailing) && nameFitMode !== 'single-line';
 
   const trailingNode = trailing ? (
     <div
-      ref={trailingRef}
       className={`user-identity-trailing ${trailingBelow ? 'user-identity-trailing-below' : 'shrink-0'} ${trailingClassName}`}
       data-trailing-below={trailingBelow ? 'true' : 'false'}
     >
@@ -86,11 +64,11 @@ export default function UserIdentity({
 
   return (
     <div className={`user-identity-meta ${className}`}>
-      {/* الاسم كاملاً في سطر واحد دائماً: بلا التفاف ولا truncate/ellipsis ولا قصّ،
-          وحجم خطه يصغر تلقائياً بقياس فعلي للمحتوى والمساحة. والشارة بعده على
-          السطر نفسه بلا أن تُضغط أو تُغطّى. */}
+      {/* الاسم كاملاً في سطر واحد دائماً: بلا التفاف ولا سطرين ولا truncate/ellipsis
+          ولا قصّ؛ وإن لم يتسع بجانب المجاور أخذ المكوّن السطر كاملاً (flex-basis:
+          100%) ونزل المجاور — التاريخ/الشارة/الأزرار — إلى سطر آخر، ثم صغّر الخط
+          عند الحاجة. والشارة بعده على السطر نفسه بلا أن تُضغط. */}
       <div
-        ref={rowRef}
         className="user-identity-name-row"
         style={{ columnGap: `${NAME_ROW_GAP_PX}px` }}
         {...{ [NAME_ROW_ATTR]: 'true' }}
@@ -100,14 +78,13 @@ export default function UserIdentity({
           dir={nameDirection}
           className={`user-identity-name ${IDENTITY_NAME_CLASS}`}
           contentClassName={`text-right ${nameClassName}`}
-          onMinWidth={setNameMinWidth}
+          onFitModeChange={setNameFitMode}
         >
-          <span className="break-words">{name}</span>
+          {name}
           {showBadge && <VerifiedBadge />}
         </FitSingleLineName>
-        {trailingBelow ? null : trailingNode}
+        {trailingNode}
       </div>
-      {trailingBelow ? trailingNode : null}
       {visibleUsername && (
         <FitSingleLineName
           text={typeof visibleUsername === 'string' ? visibleUsername : ''}

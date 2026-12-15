@@ -6,19 +6,20 @@ import test from 'node:test';
 import {
   IDENTITY_NAME_CLASS,
   IDENTITY_USERNAME_CLASS,
+  NAME_HARD_MIN_FONT_SIZE_PX,
   NAME_MIN_FONT_SIZE_PX,
   POST_TEXT_CLASS,
   fitNameFontSize,
-  nameNeedsTrailingBelow,
   planNameFit,
   postTextMaxHeight,
   postTextNeedsMore,
   textDirectionOf,
 } from './textLayout';
 
-// الاسم: سطر واحد دائماً بلا التفاف ولا truncate/ellipsis ولا قصّ، وحجم الخط يصغر
-// تلقائياً بقدر طول الاسم والمساحة المتاحة (قياس فعلي في FitSingleLineName)،
-// والتاريخ ينزل أسفل الاسم فقط عند الحاجة. ونص المنشور لا يُقتطع بعد «عرض المزيد».
+// الاسم: سطر واحد دائماً — لا التفاف إلى سطرين ولا truncate/ellipsis ولا قصّ.
+// إن لم يتسع بجانب العناصر المجاورة أخذ عرض السطر كاملاً، وإن لم يتسع حتى
+// بعرض السطر كاملاً صغّر الخط تدريجياً إلى أن يتسع كاملاً في سطر واحد (قياس
+// فعلي في FitSingleLineName). ونص المنشور لا يُقتطع بعد «عرض المزيد».
 
 const srcDir = path.resolve(import.meta.dirname, '..');
 
@@ -206,59 +207,66 @@ test('حجم خط الاسم يصغر تلقائياً بقدر طوله وال�
   assert.equal(fitNameFontSize({ baseFontSize: 14, contentWidth: 0, availableWidth: 0 }), 14);
 });
 
-test('خطة الاسم: سطر واحد ثم سطر كامل للعناصر المجاورة ثم التفاف عند الضرورة', () => {
-  // قصير: سطر واحد بالحجم الأساسي.
+test('خطة الاسم: سطر واحد، ثم السطر كاملاً، ثم تصغير الخط بلا التفاف أبداً', () => {
+  // قصير: يتسع في مساحته الحالية بجانب المجاور ⇒ سطر واحد بالحجم الأساسي.
   assert.deepEqual(
     planNameFit({
       baseFontSize: 14,
       fullWidth: 90,
-      minWidth: 70,
       singleLineWidth: 300,
       fullRowWidth: 300,
     }),
     { mode: 'single-line', fontSize: 14 },
   );
-  // طويل قليلاً: سطر واحد بحجم مصغّر لا يقل عن الحد الأدنى المقروء.
-  const fitted = planNameFit({
-    baseFontSize: 14,
-    fullWidth: 280,
-    minWidth: 220,
-    singleLineWidth: 260,
-    fullRowWidth: 260,
-  });
-  assert.equal(fitted.mode, 'single-line');
-  assert.equal(fitted.fontSize, 13);
 
-  // لا يتسع بجانب التاريخ/الأزرار، لكنه يتسع بعرض السطر كاملاً: سطر كامل.
+  // لا يتسع بجانب التاريخ/الأزرار، لكنه يتسع بعرض السطر كاملاً ⇒ سطر كامل
+  // بالحجم الأساسي (العناصر المجاورة تنزل إلى سطر آخر).
   const full = planNameFit({
     baseFontSize: 14,
     fullWidth: 300,
-    minWidth: 230,
     singleLineWidth: 200,
     fullRowWidth: 320,
   });
   assert.equal(full.mode, 'full-width');
   assert.equal(full.fontSize, 14);
 
-  // طويل جداً: حتى السطر الكامل لا يكفي عند الحد الأدنى المقروء ⇒ التفاف كامل
-  // بحجم مقروء بدل الاقتطاع أو الخروج عن الشاشة.
-  const wrapped = planNameFit({
+  // لا يتسع حتى بعرض السطر كاملاً بالحجم الأساسي ⇒ يأخذ السطر كاملاً ويصغر
+  // الخط إلى أن يتسع كاملاً في سطر واحد — لا التفاف ولا سطرين ولا قصّ.
+  const fitted = planNameFit({
     baseFontSize: 14,
     fullWidth: 620,
-    minWidth: 490,
     singleLineWidth: 180,
     fullRowWidth: 320,
   });
-  assert.equal(wrapped.mode, 'wrapped');
-  assert.equal(wrapped.fontSize, NAME_MIN_FONT_SIZE_PX);
-  assert.equal(wrapped.fontSize >= 10, true, 'الاسم الملتف يبقى بحجم مقروء');
+  assert.equal(fitted.mode, 'full-width');
+  assert.equal(fitted.mode === ('wrapped' as string), false, 'لا حالة التفاف أبداً');
+  assert.equal(fitted.fontSize, 7, 'يُصغَّر بنسبة العرض إلى المساحة (14 × 320 ÷ 620)');
+  assert.equal(fitted.fontSize < 14, true);
 
-  // لا مساحة مقاسة بعد: لا قرار متسرّع بالقصّ.
+  // اسم طويل جداً في مساحة ضيقة: يبقى سطراً واحداً ويصغر خطه إلى أن يتسع،
+  // ولا ينزل عن الحد التقني الأخير فقط.
+  const tight = planNameFit({
+    baseFontSize: 20,
+    fullWidth: 900,
+    singleLineWidth: 200,
+    fullRowWidth: 240,
+  });
+  assert.equal(tight.mode, 'full-width');
+  assert.equal(tight.fontSize, 5);
+  const extreme = planNameFit({
+    baseFontSize: 14,
+    fullWidth: 5000,
+    singleLineWidth: 120,
+    fullRowWidth: 240,
+  });
+  assert.equal(extreme.mode, 'full-width');
+  assert.equal(extreme.fontSize, NAME_HARD_MIN_FONT_SIZE_PX, 'الحد التقني الأخير فقط');
+
+  // لا مساحة مقاسة بعد: لا قرار متسرّع بالتفريغ أو القصّ.
   assert.deepEqual(
     planNameFit({
       baseFontSize: 14,
       fullWidth: 400,
-      minWidth: 320,
       singleLineWidth: 0,
       fullRowWidth: 0,
     }),
@@ -266,30 +274,7 @@ test('خطة الاسم: سطر واحد ثم سطر كامل للعناصر ا�
   );
 });
 
-test('التاريخ ينزل أسفل الاسم فقط عند الحاجة', () => {
-  // اسم قصير: التاريخ يبقى في السطر نفسه (ترتيب التصميم الحالي).
-  assert.equal(
-    nameNeedsTrailingBelow({ nameMinWidth: 90, rowWidth: 320, trailingWidth: 60 }),
-    false,
-  );
-  // اسم طويل جداً: لا يتسع في السطر مع التاريخ فينزل التاريخ أسفله.
-  assert.equal(
-    nameNeedsTrailingBelow({ nameMinWidth: 380, rowWidth: 320, trailingWidth: 60 }),
-    true,
-  );
-  // اسم طويل بلا عنصر مجاور: يأخذ السطر ثم يُعطى المساحة الكاملة.
-  assert.equal(
-    nameNeedsTrailingBelow({ nameMinWidth: 380, rowWidth: 320, trailingWidth: 0 }),
-    true,
-  );
-  // اسم مختلط داخل الحد: يبقى في السطر مع التاريخ بلا نزول بلا داعٍ.
-  assert.equal(
-    nameNeedsTrailingBelow({ nameMinWidth: 240, rowWidth: 320, trailingWidth: 60 }),
-    false,
-  );
-});
-
-test('المكوّن المشترك: قياس فعلي وخطة تخطيط تمنع القصّ والخروج عن الشاشة', () => {
+test('المكوّن المشترك: قياس فعلي وخطة تخطيط تمنع الالتفاف والقصّ والخروج عن الشاشة', () => {
   const fit = read('components/FitSingleLineName.tsx');
   assert.match(fit, /content\.scrollWidth/, 'قياس عرض المحتوى فعلي');
   assert.match(fit, /box\.clientWidth/, 'قياس المساحة المتاحة فعلي');
@@ -297,17 +282,23 @@ test('المكوّن المشترك: قياس فعلي وخطة تخطيط تم�
   assert.match(fit, /planNameFit\(/, 'القرار من الخطة المختبَرة');
   assert.match(fit, /flexBasis = '100%'/, 'الاسم يأخذ السطر كاملاً فعلياً');
   assert.match(fit, /NAME_ROW_ATTR/, 'العناصر المجاورة تنتقل لسطر آخر');
-  assert.match(fit, /wrapped \? 'normal' : 'nowrap'/, 'التفاف عند الضرورة فقط');
-  assert.match(fit, /overflowWrap = wrapped \? 'anywhere'/, 'الكلمات الطويلة لا تخرج عن الشاشة');
+  assert.match(fit, /whiteSpace = 'nowrap'/, 'سطر واحد دائماً بلا التفاف');
+  assert.match(fit, /overflowWrap = 'normal'/, 'بلا كسر الكلمات للتفاف');
+  assert.match(fit, /FIT_STEPS/, 'تصغير تدريجي بخطوات عند الحاجة');
+  assert.match(fit, /NAME_HARD_MIN_FONT_SIZE_PX/, 'حدّ تقني أخير للحجم');
+  assert.equal(/\bwrapped\b/.test(fit), false, 'لا حالة التفاف في المكوّن');
   assert.equal(/\btruncate\b/.test(fit), false, 'لا truncate');
   assert.equal(/text-overflow|ellipsis/.test(fit), false, 'لا ellipsis');
   assert.equal(/overflow-hidden|overflow:\s*hidden/.test(fit), false, 'لا قصّ');
+  assert.equal(/white-space:\s*normal/.test(fit), false, 'لا التفاف');
 
   const identity = read('components/UserIdentity.tsx');
   assert.match(identity, /FitSingleLineName/, 'الاسم يستعمل القياس المشترك');
-  assert.match(identity, /nameNeedsTrailingBelow\(/, 'قرار نزول التاريخ من القياس');
+  assert.match(identity, /onFitModeChange=/, 'حالة السطر من المكوّن نفسه');
+  assert.match(identity, /nameFitMode !== 'single-line'/, 'العنصر المجاور ينزل عند السطر الكامل');
   assert.match(identity, /data-trailing-below=/, 'حالة النزول معلنة');
   assert.match(identity, /NAME_ROW_ATTR/, 'صفّ الاسم معلَّم لنقل التاريخ لسطر آخر');
+  assert.equal(/break-words/.test(identity), false, 'لا التفاف داخل الاسم');
   // أسماء الناشرين والمشار إليهم في المنشورات، وأسماء الريلز: المكوّن المشترك نفسه.
   const header = read('components/PostHeaderIdentity.tsx');
   assert.match(header, /trailing\?: ReactNode/, 'العنصر المجاور في رأس المنشور');
@@ -391,12 +382,33 @@ test('صف الاسم يلتف فعلياً: الاسم يأخذ السطر كا
   const box = css.match(/\.name-fit-box,\s*\.name-fit-content \{[^}]*\}/);
   assert.ok(box, 'قاعدة صندوق الاسم');
   assert.equal(/overflow:\s*hidden/.test(box[0]), false, 'الصندوق لا يخفي الاسم');
+  const contentRules = [...css.matchAll(/\.name-fit-content\s*\{[^}]*\}/g)].map((m) => m[0]);
+  assert.ok(contentRules.length > 0, 'قاعدة محتوى الاسم');
+  assert.equal(
+    contentRules.some((rule) => /white-space:\s*nowrap/.test(rule)),
+    true,
+    'الاسم سطر واحد دائماً بلا التفاف',
+  );
+  // لا حالة التفاف في أي قاعدة CSS: الاسم لا يظهر على سطرين أبداً.
+  assert.equal(/wrapped/.test(css), false, 'لا حالة wrapped في الأنماط');
+  assert.equal(
+    /\[data-name-fit="wrapped"\]/.test(css),
+    false,
+    'لا قاعدة للالتفاف في صفوف التعليق',
+  );
+  // الحاويات الخارجية التي كانت تقصّ الاسم: صف المشاركة ورأس المنشور.
+  assert.match(css, /\.messages-shared-post-preview-header \{[^}]*flex-wrap:\s*wrap/);
 
   const consoleCss = read('features/admin-panel/components/console/console.css');
+  assert.equal(/wrapped/.test(consoleCss), false, 'لا حالة wrapped في أنماط اللوحة');
   const rowName = consoleCss.match(/\.aani-console-row__name-text \{[^}]*\}/);
   assert.ok(rowName, 'قاعدة اسم صف اللوحة');
-  assert.match(rowName[0], /white-space:\s*normal/, 'اسم اللوحة يلتف عند الضرورة');
-  assert.match(rowName[0], /overflow-wrap:\s*anywhere/, 'الكلمات الطويلة لا تخرج عن الشاشة');
+  assert.match(rowName[0], /white-space:\s*nowrap/, 'اسم اللوحة سطر واحد بلا التفاف');
+  assert.equal(
+    /text-overflow:\s*ellipsis|overflow:\s*hidden/.test(rowName[0]),
+    false,
+    'اسم اللوحة بلا قصّ ولا ellipsis',
+  );
   const consoleRow = consoleCss.match(/\.aani-console-row \{[^}]*\}/);
   assert.ok(consoleRow, 'قاعدة صف اللوحة');
   assert.match(consoleRow[0], /flex-wrap:\s*wrap/, 'صف اللوحة يسمح بنزول العناصر المجاورة');
@@ -406,7 +418,7 @@ test('صف الاسم يلتف فعلياً: الاسم يأخذ السطر كا
   assert.equal(
     chatNameRules.some((rule) => /flex-wrap:\s*wrap/.test(rule)),
     true,
-    'اسم المحادثة يلتف بدل القص',
+    'اسم المحادثة يسمح بالتفاف العناصر المجاورة بدل القص',
   );
   assert.equal(
     chatNameRules.some((rule) => /text-overflow:\s*ellipsis/.test(rule)),
@@ -415,6 +427,7 @@ test('صف الاسم يلتف فعلياً: الاسم يأخذ السطر كا
   );
   const accountName = css.match(/\.messages-account-name \{[^}]*\}/);
   assert.ok(accountName, 'قاعدة اسم الحساب في الرسائل');
+  assert.match(accountName[0], /white-space:\s*nowrap/, 'اسم الحساب سطر واحد بلا التفاف');
   assert.equal(/text-overflow:\s*ellipsis/.test(accountName[0]), false, 'اسم الحساب بلا ellipsis');
   assert.equal(/overflow:\s*hidden/.test(accountName[0]), false, 'اسم الحساب بلا قصّ');
 });

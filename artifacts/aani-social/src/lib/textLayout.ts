@@ -21,40 +21,43 @@ export const POST_TEXT_CLASS = 'whitespace-pre-wrap break-words';
 
 /**
  * الحجم الأساسي (احتياطي عند تعذّر قراءة CSS المحسوب)، والحد الأدنى المقروء
- * لحجم خط الاسم. الحد الأدنى 11px لا 8px: لا يُضغط الاسم إلى حجم غير مقروء
- * لإجباره على سطر واحد؛ وإن لم يتسع عنده يأخذ مساحة السطر كاملاً ثم ينتقل
- * إلى سطر ثانٍ عند الضرورة القصوى بدل أن يُقتطع أو يخرج عن الشاشة.
+ * لحجم خط الاسم (11px). الاسم **سطر واحد دائماً**: لا التفاف ولا سطران ولا قصّ
+ * ولا نقاط حذف. إن لم يتسع بجانب العناصر المجاورة أخذ عرض السطر كاملاً، وإن
+ * لم يتسع حتى بعرض السطر كاملاً صغّر الخط تدريجياً إلى أن يتسع كاملاً في سطر
+ * واحد؛ ولا ينزل عن الحد الأدنى المقروء إلا لهذا السبب، وقد يبلغ الحد التقني
+ * الأخير (`NAME_HARD_MIN_FONT_SIZE_PX`) للأسماء البالغة الطول فقط.
  */
 export const NAME_BASE_FONT_SIZE_PX = 14;
 export const NAME_MIN_FONT_SIZE_PX = 11;
 
-/** حالات تخطيط الاسم: سطر واحد في مكانه، سطر كامل، أو سطران/أكثر للاسم الطويل جداً. */
-export type NameFitMode = 'single-line' | 'full-width' | 'wrapped';
+/** حدّ تقني أخير لحجم الخط: لا يُبلَغ إلا باسم أطول من أن يتسع حتى بعرض السطر. */
+export const NAME_HARD_MIN_FONT_SIZE_PX = 2;
+
+/** حالتا تخطيط الاسم: سطر واحد في مكانه، أو سطر كامل — ولا التفاف أبداً. */
+export type NameFitMode = 'single-line' | 'full-width';
 
 export const NAME_FIT_MODE_ATTR = 'data-name-fit';
 export const NAME_ROW_ATTR = 'data-name-row';
 
 /**
- * خطة عرض الاسم من القياسات الفعلية:
- * - `single-line`: يتسع في مساحته الحالية بالحجم الأساسي أو بحجم مصغّر لا يقل
- *   عن الحد الأدنى المقروء.
- * - `full-width`: لا يتسع بجانب العناصر المجاورة، فيأخذ عرض السطر كاملاً وتنزل
- *   العناصر المجاورة إلى سطر آخر (بالحجم الأساسي أو المصغّر).
- * - `wrapped`: لا يتسع حتى بعرض السطر كاملاً عند الحد الأدنى المقروء، فيُعرض
- *   كاملاً على أكثر من سطر بحجم مقروء بدل اقتطاعه أو إخراجه عن الشاشة.
+ * خطة عرض الاسم من القياسات الفعلية — سطر واحد دائماً، بلا حالة التفاف:
+ * - `single-line`: يتسع في مساحته الحالية بالحجم الأساسي بجانب العناصر
+ *   المجاورة (الشارة/التاريخ/الأزرار/الصورة)، فلا يتغير شيء.
+ * - `full-width`: لا يتسع بجانبه، فيأخذ عرض السطر كاملاً وتنزل العناصر
+ *   المجاورة إلى سطر آخر. إن اتسع بعرض السطر كاملاً فبالحجم الأساسي، وإلا
+ *   صغّر الخط بنسبة العرض إلى المساحة إلى أن يتسع كاملاً في سطر واحد (بلا
+ *   حدّ أدنى مقروء ثابت يمنع الاتساع، وبلا التفاف ولا قصّ).
  */
 export function planNameFit({
   baseFontSize,
-  minFontSize = NAME_MIN_FONT_SIZE_PX,
+  minFontSize = NAME_HARD_MIN_FONT_SIZE_PX,
   fullWidth,
-  minWidth,
   singleLineWidth,
   fullRowWidth,
 }: {
   baseFontSize: number;
   minFontSize?: number;
   fullWidth: number;
-  minWidth: number;
   singleLineWidth: number;
   fullRowWidth: number;
 }): { mode: NameFitMode; fontSize: number } {
@@ -63,27 +66,27 @@ export function planNameFit({
     : NAME_BASE_FONT_SIZE_PX;
   const floor = Number.isFinite(minFontSize) && minFontSize > 0
     ? Math.min(minFontSize, base)
-    : Math.min(NAME_MIN_FONT_SIZE_PX, base);
-  const fitted = (availableWidth: number): number => fitNameFontSize({
-    baseFontSize: base,
-    contentWidth: fullWidth,
-    availableWidth,
-    minFontSize: floor,
-  });
+    : Math.min(NAME_HARD_MIN_FONT_SIZE_PX, base);
   const single = Number.isFinite(singleLineWidth) ? Math.max(0, singleLineWidth) : 0;
   if (single <= 0) return { mode: 'single-line', fontSize: base };
-  const full = Number.isFinite(fullRowWidth) ? Math.max(single, fullRowWidth) : single;
-  if (!Number.isFinite(fullWidth) || fullWidth <= single) {
+  if (!Number.isFinite(fullWidth) || fullWidth <= 0) {
     return { mode: 'single-line', fontSize: base };
   }
-  if (Number.isFinite(minWidth) && minWidth <= single) {
-    return { mode: 'single-line', fontSize: fitted(single) };
-  }
-  if (fullWidth <= full) return { mode: 'full-width', fontSize: base };
-  if (Number.isFinite(minWidth) && minWidth <= full) {
-    return { mode: 'full-width', fontSize: fitted(full) };
-  }
-  return { mode: 'wrapped', fontSize: floor };
+  // يتسع في مساحته الحالية بجانب العناصر المجاورة: يبقى سطراً واحداً بلا تغيير.
+  if (fullWidth <= single + 0.5) return { mode: 'single-line', fontSize: base };
+  // لا يتسع بجانبه: يأخذ عرض السطر كاملاً وتنزل العناصر المجاورة.
+  const full = Number.isFinite(fullRowWidth) ? Math.max(single, fullRowWidth) : single;
+  if (fullWidth <= full + 0.5) return { mode: 'full-width', fontSize: base };
+  // لا يتسع حتى بعرض السطر كاملاً: يصغر الخط إلى أن يتسع كاملاً في سطر واحد.
+  return {
+    mode: 'full-width',
+    fontSize: fitNameFontSize({
+      baseFontSize: base,
+      contentWidth: fullWidth,
+      availableWidth: full,
+      minFontSize: floor,
+    }),
+  };
 }
 
 /** الفاصل بين الاسم والعنصر المجاور له (التاريخ) في السطر نفسه (بكسل). */
@@ -111,9 +114,8 @@ export function textDirectionOf(text: string): TextDirection {
  * حجم خط الاسم الذي يتسع به في المساحة المتاحة (سطر واحد دائماً):
  *
  * يُصغَّر بنسبة العرض المقيس إلى المساحة المتاحة، ولا يزيد على الحجم الأساسي
- * ولا ينزل عن الحد الأدنى المقروء؛ فلا يُقصّ الاسم ولا يُخفي شيء منه. وإن لم
- * يتسع عند الحد الأدنى أخذ المساحة الكاملة ثم ينتقل إلى سطر ثانٍ عند الضرورة.
- * يُقرَّب التنصيف إلى 0.5px فلا يتغير الحجم مع كل قياس بلا داعٍ.
+ * ولا ينزل عن الحد الأدنى المعطى؛ فلا يُقصّ الاسم ولا يُخفي شيء منه ولا يلتف
+ * إلى سطر ثانٍ. يُقرَّب التنصيف إلى 0.5px فلا يتغير الحجم مع كل قياس بلا داعٍ.
  */
 export function fitNameFontSize({
   baseFontSize,
@@ -135,32 +137,6 @@ export function fitNameFontSize({
   if (contentWidth <= availableWidth) return baseFontSize;
   const fitted = Math.floor((baseFontSize * (availableWidth / contentWidth)) * 2) / 2;
   return Math.max(floor, Math.min(baseFontSize, fitted));
-}
-
-/**
- * هل يحتاج العنصر المجاور (التاريخ) إلى سطر أسفل الاسم؟
- *
- * يُقارن عرض الاسم عند الحد الأدنى المقروء (مقيس فعلاً، مستقل عن تخطيط السطر)
- * بالمساحة المتبقية في السطر بعد العنصر المجاور والفاصل: إن لم يتسع الاسم كاملاً
- * في السطر نزل العنصر المجاور أسفله ليأخذ الاسم المساحة الكاملة. والاسم القصير
- * لا ينزل التاريخ معه بلا داعٍ (يبقى ترتيب التصميم الحالي).
- */
-export function nameNeedsTrailingBelow({
-  nameMinWidth,
-  rowWidth,
-  trailingWidth,
-  gapPx = NAME_ROW_GAP_PX,
-}: {
-  nameMinWidth: number;
-  rowWidth: number;
-  trailingWidth: number;
-  gapPx?: number;
-}): boolean {
-  if (!Number.isFinite(rowWidth) || rowWidth <= 0) return false;
-  if (!Number.isFinite(nameMinWidth) || nameMinWidth <= 0) return false;
-  const trailing = Number.isFinite(trailingWidth) && trailingWidth > 0 ? trailingWidth : 0;
-  const gap = trailing > 0 && Number.isFinite(gapPx) && gapPx > 0 ? gapPx : 0;
-  return nameMinWidth > rowWidth - trailing - gap;
 }
 
 /**

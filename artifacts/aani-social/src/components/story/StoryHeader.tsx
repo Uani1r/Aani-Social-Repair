@@ -185,7 +185,7 @@ export default function StoryHeader({
             {isReshare && originalUsername && (
               <div
                 dir="ltr"
-                className="max-w-[min(64vw,100%)] rounded-full bg-black/45 px-2 py-0.5 text-[9px] font-medium text-white/80 backdrop-blur-sm"
+                className="max-w-full rounded-full bg-black/45 px-2 py-0.5 text-[9px] font-medium text-white/80 backdrop-blur-sm"
               >
                 <FitSingleLineName
                   text={`@${originalUsername}`}
