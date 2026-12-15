@@ -354,3 +354,64 @@ test('لا إعلان وهمي: لا عرض قبل nativeAdLoaded، ولا مس�
   );
   assert.equal(providerNative.includes('Promise.race([preparing, aborted])'), true);
 });
+
+
+test('الإعلان المحمّل ليس ظهوراً: لا بطاقة ولا «إعلان/ممول» إلا بعد nativeAdImpression', async () => {
+  const {
+    AD_RENDER_TIMEOUT_MS,
+    adCardVisible,
+    adContainerVisible,
+    adLabelVisible,
+    adRenderGate,
+  } = await import('@/lib/ads/renderGate');
+
+  // حُمّل للتو: ينتظر الظهور البصري (لا بطاقة بعنوان «إعلان/ممول» بعد).
+  assert.equal(adRenderGate({ loaded: true, impressed: false, sinceLoadMs: 0 }), 'waiting');
+  // داخل نافذة الرسم: ينتظر أيضاً.
+  assert.equal(
+    adRenderGate({ loaded: true, impressed: false, sinceLoadMs: AD_RENDER_TIMEOUT_MS - 1 }),
+    'waiting',
+  );
+  // انتهت نافذة الرسم بلا ظهور بصري: «حُمّل ولم يُرسم» (تُسحب البطاقة بالكامل).
+  assert.equal(
+    adRenderGate({ loaded: true, impressed: false, sinceLoadMs: AD_RENDER_TIMEOUT_MS }),
+    'loaded_but_not_rendered',
+  );
+  // وصل `nativeAdImpression` (الظهور الموثّق): معروض حتى لو تأخّر.
+  assert.equal(adRenderGate({ loaded: true, impressed: true, sinceLoadMs: 0 }), 'shown');
+  assert.equal(
+    adRenderGate({ loaded: true, impressed: true, sinceLoadMs: AD_RENDER_TIMEOUT_MS * 2 }),
+    'shown',
+  );
+  // قبل التحميل: لا حكم بعد، ولا «حُمّل ولم يُرسم» بلا تحميل.
+  assert.equal(
+    adRenderGate({ loaded: false, impressed: false, sinceLoadMs: AD_RENDER_TIMEOUT_MS * 3 }),
+    'waiting',
+  );
+
+  // البطاقة وقالبها كاملان بعد الظهور البصري وحده؛ والحاوية تُبنى أثناء التحميل.
+  assert.equal(adCardVisible('ad'), true);
+  assert.equal(adCardVisible('loading'), false);
+  assert.equal(adCardVisible('idle'), false);
+  assert.equal(adLabelVisible('ad'), true);
+  assert.equal(adLabelVisible('loading'), false);
+  assert.equal(adLabelVisible('idle'), false);
+  assert.equal(adContainerVisible('loading'), true);
+  assert.equal(adContainerVisible('ad'), true);
+  assert.equal(adContainerVisible('idle'), false);
+
+  const fs = await import('node:fs');
+  const read = (relative: string): string => fs.readFileSync(new URL(relative, import.meta.url), 'utf8');
+  const feed = read('../components/ads/NativeAdFrame.tsx');
+  const reels = read('../components/ads/ReelAdSlide.tsx');
+  for (const [name, source] of [['NativeAdFrame', feed], ['ReelAdSlide', reels]]) {
+    assert.equal(source.includes('setRenderPending(true)'), true, `${name}: بلا نافذة رسم بعد التحميل`);
+    assert.equal(source.includes('AD_RENDER_TIMEOUT_MS'), true, `${name}: بلا مهلة رسم محدودة`);
+    assert.equal(source.includes('loaded_but_not_rendered'), true, `${name}: بلا تشخيص للحالة`);
+    assert.equal(source.includes('onImpression'), true, `${name}: بلا معالجة للظهور البصري`);
+    // الحاوية الخفية بمقاسها الحقيقي (لا مقاس صفري) ليرسم فوقها SDK بمقاس صحيح.
+    assert.equal(/min-h-\[320px\]/.test(source), true, `${name}: الحاوية بلا مساحة حقيقية`);
+  }
+  assert.match(feed, /ad-post-card-loading/, 'بطاقة التحميل الخفية في التدفق');
+  assert.match(reels, /ad-reel-loading/, 'شريحة التحميل الخفية في الريلز');
+});

@@ -25,6 +25,7 @@ import {
 } from '@/lib/ads/reelsNativeAd';
 import type { AdResult, AdsSettings } from '@/lib/ads/types';
 import { adNoAdReason } from '@/lib/ads/types';
+import { AD_RENDER_TIMEOUT_MS } from '@/lib/ads/renderGate';
 
 type ReelAdSlideProps = {
   /** إعدادات الخادم؛ null يعني لا إعلان إطلاقاً. */
@@ -74,7 +75,7 @@ export default function ReelAdSlide({
   onResult,
 }: ReelAdSlideProps) {
   const elementRef = useRef<HTMLDivElement | null>(null);
-  const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
+  const [state, setState] = useState<'idle' | 'loading' | 'ad' | 'none'>('idle');
   // نتيجة واحدة لكل شريحة: حرس ثانٍ فوق نهاية الدورة الواحدة في `placementRun`،
   // فلا إبلاغ مكرر بين نجاح وفشل وإلغاء ومهلة.
   const reportedRef = useRef(false);
@@ -105,6 +106,12 @@ export default function ReelAdSlide({
 
   const managerRef = useRef<NativeFeedManager | null>(null);
   const startedRef = useRef(false);
+  // `nativeAdLoaded` وحده ليس ظهوراً بصرياً: `impressed` = هل وصل
+  // `nativeAdImpression` (الظهور الموثّق)؟ و`renderPending` = نافذة رسم محدودة
+  // بعد التحميل، و`runRef` = إغلاق الدورة إن لم يُرسم الإعلان.
+  const impressedRef = useRef(false);
+  const runRef = useRef<{ close: () => void } | null>(null);
+  const [renderPending, setRenderPending] = useState(false);
 
   // ظهور الشريحة يعلّق فيديو الريل السابق، والمغادرة تستأنفه. الإعلان نفسه
   // (فيديوه/صورته) يعرضه SDK جوجل، ولا يوقف الشريحة الظاهرة.
@@ -131,6 +138,9 @@ export default function ReelAdSlide({
     // لا إعلان لشريحة بعيدة، ولا طلب ثانٍ بعد بدء الطلب (الرجوع لا يكرره).
     if (!near || startedRef.current) return undefined;
     startedRef.current = true;
+    // بدأت المحاولة: الحاوية بمقاسها الحقيقي (خفية بلا رأس) ليرسم فوقها SDK
+    // جوجل بمقاس صحيح، فلا يبقى الإعلان المحمّل بلا محتوى.
+    setState((current) => (current === 'idle' ? 'loading' : current));
 
     const element = elementRef.current;
     if (!element) {
@@ -171,6 +181,13 @@ export default function ReelAdSlide({
           onImpression: () => {
             // لا احتساب ظهور قبل نجاح التحميل فعلاً.
             if (loadOutcome !== 'loaded') return;
+            // الظهور البصري الموثّق (`nativeAdImpression`): الإعلان صار صالحاً
+            // للعرض فعلاً، فتُعرض الشريحة كاملة الان الآن مرة واحدة.
+            if (!impressedRef.current) {
+              impressedRef.current = true;
+              setState('ad');
+              setRenderPending(false);
+            }
             void tracker.impression();
           },
           onFailed: () => settleLoad('failed'),
@@ -269,8 +286,11 @@ export default function ReelAdSlide({
       cancelReservation: () => tracker.cancel(),
       settle: (outcome, reason) => {
         if (outcome === 'shown') {
-          report({ kind: 'ad', provider: 'admob', adUnit: unitId });
-          setState('ad');
+          // `nativeAdLoaded` وحده ليس ظهوراً بصرياً: الإعلان صالح للعرض لكنه قد
+          // لا يكون رُسم؛ فلا شريحة ولا «إعلان/ممول» حتى `nativeAdImpression`.
+          // بانتهاء نافذة الرسم بلا ظهور بصري: «حُمّل ولم يُرسم» وتُسحب الشريحة.
+          setState('loading');
+          setRenderPending(true);
           return;
         }
         report({
@@ -281,10 +301,12 @@ export default function ReelAdSlide({
       },
     });
     void run.start();
+    runRef.current = { close: () => run.close() };
 
     return () => {
       // الإغلاق: لا مهمة منتظرة تبدأ، ولا حجز أو طلب SDK بعد الإلغاء،
       // والتحميل الجاري تحسمه مهمته وتُفرَّغ موارده بعد نهايته.
+      runRef.current = null;
       run.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -297,21 +319,39 @@ export default function ReelAdSlide({
     void managerRef.current?.invalidateLayout();
   }, [state]);
 
+  // نافذة رسم محدودة بعد `nativeAdLoaded`: إن لم يصل `nativeAdImpression`
+  // (الظهور البصري الموثّق) فالإعلان «حُمّل ولم يُرسم»: تُسحب الشريحة بالكامل
+  // وتُسجَّل الحالة وحدها بلا سرّ ولا معرّف.
+  useEffect(() => {
+    if (!renderPending) return undefined;
+    const timer = setTimeout(() => {
+      if (impressedRef.current) return;
+      console.warn('[ads] diagnosis', { placement: 'reels', reason: 'loaded_but_not_rendered' });
+      runRef.current?.close();
+      report({ kind: 'none', reason: adNoAdReason('no_inventory') });
+      setState('none');
+      setRenderPending(false);
+    }, AD_RENDER_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [renderPending]);
+
   if (!canShow || state === 'none') return null;
 
-  // الشريحة تظهر بعد `nativeAdLoaded` وحده: أثناء التحميل تبقى الحاوية مركّبة
-  // (ليرسم فوقها SDK جوجل) لكن بلا ارتفاع وبلا علامة «إعلان»، فلا شريحة سوداء
-  // فارغة بين الريلز قبل أن يوجد إعلان فعلاً.
+  // أثناء التحميل الشريحة بمساحتها الحقيقية (ليرسم فوقها SDK جوجل بمقاس صحيح)
+  // لكنها خفية بلا علامة «إعلان» ولا خلفية ولا حدود، ولا علامة قبل
+  // `nativeAdImpression`؛ والكاملة لا تظهر إلا بعد الظهور البصري الموثّق.
   const showing = state === 'ad';
+  const loading = state === 'loading';
 
   return (
     <div
-      className={showing ? 'reel-slide bg-black' : 'reel-slide overflow-hidden'}
-      style={showing ? undefined : { height: 0 }}
+      className={showing ? 'reel-slide bg-black' : loading ? 'reel-slide ad-reel-loading' : 'reel-slide overflow-hidden'}
+      style={showing ? undefined : loading ? { opacity: 0, background: 'transparent' } : { height: 0 }}
       data-ad-placement="reels"
-      data-ad-state={showing ? 'shown' : 'loading'}
+      data-ad-state={showing ? 'shown' : loading ? 'loading' : 'idle'}
       role="group"
-      aria-label="إعلان"
+      aria-label={showing ? 'إعلان' : undefined}
+      aria-hidden={showing ? undefined : true}
     >
       <div className="flex h-full w-full flex-col">
         {showing ? (

@@ -17,6 +17,7 @@ import { AD_PRELOAD_MARGIN_PX, adPreloadQueue, adWithinPreloadRange } from '@/li
 import { readNativeUnit } from '@/lib/ads/providerNative';
 import type { AdPlacement, AdResult, AdsSettings } from '@/lib/ads/types';
 import { adNoAdReason } from '@/lib/ads/types';
+import { AD_RENDER_TIMEOUT_MS } from '@/lib/ads/renderGate';
 
 type NativeAdFrameProps = {
   placement: AdPlacement;
@@ -63,8 +64,14 @@ let slotSequence = 0;
 export default function NativeAdFrame({ placement, settings, onResult }: NativeAdFrameProps) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const managerRef = useRef<NativeFeedManager | null>(null);
-  const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
+  const [state, setState] = useState<'idle' | 'loading' | 'ad' | 'none'>('idle');
   const [near, setNear] = useState(false);
+  // `nativeAdLoaded` وحده ليس ظهوراً بصرياً: `impressed` = هل وصل
+  // `nativeAdImpression` (الظهور الموثّق)؟ و`renderPending` = نافذة رسم محدودة
+  // بعد التحميل، و`runRef` = إغلاق الدورة إن لم يُرسم الإعلان.
+  const impressedRef = useRef(false);
+  const runRef = useRef<{ close: () => void } | null>(null);
+  const [renderPending, setRenderPending] = useState(false);
   // نتيجة واحدة لكل بطاقة: حرس ثانٍ فوق نهاية الدورة الواحدة في `placementRun`.
   const reportedRef = useRef(false);
   const onResultRef = useRef(onResult);
@@ -133,6 +140,10 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       return undefined;
     }
     if (!near) return undefined;
+    // بدأت المحاولة: الحاوية بمقاسها الحقيقي (خفية بلا رأس) ليرسم فوقها SDK
+    // جوجل بمقاس صحيح، فلا يبقى الإعلان المحمّل بلا محتوى لأن الحاوية كانت
+    // بمقاس صفري أثناء التحميل.
+    setState((current) => (current === 'idle' ? 'loading' : current));
     const element = elementRef.current;
     const slotKey = slotKeyRef.current;
     if (!element || !slotKey) return undefined;
@@ -171,6 +182,13 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
           // ولا احتساب ظهور قبل نجاح التحميل فعلاً.
           onImpression: () => {
             if (loadOutcome !== 'loaded') return;
+            // الظهور البصري الموثّق (`nativeAdImpression`): الإعلان صار صالحاً
+            // للعرض فعلاً، فتُعرض البطاقة بعنوانها الآن مرة واحدة.
+            if (!impressedRef.current) {
+              impressedRef.current = true;
+              setState('ad');
+              setRenderPending(false);
+            }
             void tracker.impression();
           },
           // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز وتُسقط الشريحة.
@@ -256,8 +274,11 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       cancelReservation: () => tracker.cancel(),
       settle: (outcome, reason) => {
         if (outcome === 'shown') {
-          report({ kind: 'ad', provider: 'admob', adUnit: unitId });
-          setState('ad');
+          // `nativeAdLoaded` وحده ليس ظهوراً بصرياً: الإعلان صالح للعرض لكنه قد
+          // لا يكون رُسم؛ فلا بطاقة ولا «إعلان/ممول» حتى `nativeAdImpression`.
+          // بانتهاء نافذة الرسم بلا ظهور بصري: «حُمّل ولم يُرسم» وتُسحب البطاقة.
+          setState('loading');
+          setRenderPending(true);
           return;
         }
         // مهلة/إلغاء = لا مخزون لهذه الفتحة، فلا مساحة ولا حجز معلّق.
@@ -269,10 +290,12 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       },
     });
     void run.start();
+    runRef.current = { close: () => run.close() };
 
     return () => {
       // الإغلاق: لا مهمة منتظرة تبدأ، ولا حجز أو طلب SDK بعد الإلغاء،
       // والتحميل الجاري تحسمه مهمته وتُفرَّغ موارده بعد نهايته.
+      runRef.current = null;
       run.close();
     };
   }, [canShow, near, placement, unitId]);
@@ -284,12 +307,29 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
     void managerRef.current?.invalidateLayout();
   }, [state]);
 
+  // نافذة رسم محدودة بعد `nativeAdLoaded`: إن لم يصل `nativeAdImpression`
+  // (الظهور البصري الموثّق) فالإعلان «حُمّل ولم يُرسم»: تُسحب البطاقة بالكامل
+  // وتُسجَّل الحالة وحدها بلا سرّ ولا معرّف. فلا تبقى مساحة فارغة في التدفق.
+  useEffect(() => {
+    if (!renderPending) return undefined;
+    const timer = setTimeout(() => {
+      if (impressedRef.current) return;
+      console.warn('[ads] diagnosis', { placement, reason: 'loaded_but_not_rendered' });
+      runRef.current?.close();
+      report({ kind: 'none', reason: adNoAdReason('no_inventory') });
+      setState('none');
+      setRenderPending(false);
+    }, AD_RENDER_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [renderPending, placement]);
+
   if (!canShow || state === 'none') return null;
 
-  // البطاقة تظهر بعد `nativeAdLoaded` وحده: أثناء التحميل تبقى الحاوية مركّبة
-  // (ليرسم فوقها SDK جوجل) لكن بلا مساحة وبلا رأس «إعلان/ممول»، فلا شريحة
-  // فارغة ولا مساحة سوداء في التدفق قبل أن يوجد إعلان فعلاً.
+  // أثناء التحميل الحاوية بمساحتها الحقيقية لكنها خفية بلا رأس «إعلان/ممول» ولا
+  // خلفية ولا حدود (فلا بطاقة فارغة ولا سوداء)، ولا رأس قبل `nativeAdImpression`.
+  // والبطاقة كاملة لا تظهر إلا بعد الظهور البصري الموثّق.
   const showing = state === 'ad';
+  const loading = state === 'loading';
 
   // بطاقة بنفس بنية بطاقة المنشور: `post-card` (الحشو 16px، الزوايا 16px،
   // الحدود والخلفية نفسها، وهوامش `posts-list`) مع رأس الإعلان في موضع رأس
@@ -300,11 +340,14 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       className={
         showing
           ? 'post-card fade-up relative ad-post-card'
-          : 'h-0 w-full overflow-hidden'
+          : loading
+            ? 'ad-post-card-loading'
+            : 'h-0 w-full overflow-hidden'
       }
       data-ad-placement={placement}
-      data-ad-state={showing ? 'shown' : 'loading'}
-      aria-label="إعلان"
+      data-ad-state={showing ? 'shown' : loading ? 'loading' : 'idle'}
+      aria-label={showing ? 'إعلان' : undefined}
+      aria-hidden={showing ? undefined : true}
     >
       {showing ? (
         <header className="flex w-full items-start gap-4">
