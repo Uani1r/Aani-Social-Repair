@@ -1145,6 +1145,19 @@
   overflow: visible;
 }
 
+/* شارة التوثيق: مقاسها من ارتفاع الخط (نفس قاعدة index.css). صفحة اختبار اللوحة
+   تحمّل console.css وحده دون index.css، فتُكرَّر هنا ليبقى القياس والتخطيط في
+   الاختبار كما هما في التطبيق (شارة صغيرة لا تدفع الاسم ولا تنضغط). */
+.aani-verified-badge {
+  width: 1.05em;
+  height: 1.05em;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
 [data-name-row] {
   min-width: 0;
   flex-wrap: wrap;

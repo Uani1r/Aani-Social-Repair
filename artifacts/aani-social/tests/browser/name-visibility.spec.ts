@@ -87,8 +87,10 @@ async function nameMetrics(box: Locator): Promise<NameMetrics> {
     const contentStyle = getComputedStyle(content);
 
     // أسطر النص الظاهرة: مستطيلات عقد النصوص وحدها (لا شارة التوثيق ولا الأيقونات)،
-    // ويُعدّ كل أعلى مختلف بأكثر من 2px سطراً جديداً. الاسم يجب أن يكون سطراً واحداً.
-    const lineTops: number[] = [];
+    // ويُعدّ ما يتقاطع رأسياً بأكثر من نصف ارتفاعه على السطر نفسه. سطران مختلفان
+    // لا يتقاطعان (ارتفاع السطر أكبر من ارتفاع الخط)، فيُعدّان سطرين. الاسم يجب
+    // أن يظهر على سطر واحد فقط.
+    const lines: Array<{ top: number; bottom: number }> = [];
     const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
     let textNode = walker.nextNode();
     while (textNode) {
@@ -97,8 +99,17 @@ async function nameMetrics(box: Locator): Promise<NameMetrics> {
         range.selectNodeContents(textNode);
         for (const rect of Array.from(range.getClientRects())) {
           if (rect.width <= 0 || rect.height <= 0) continue;
-          if (!lineTops.some((existing) => Math.abs(existing - rect.top) <= 2)) {
-            lineTops.push(rect.top);
+          const line = lines.find((existing) => {
+            const overlap = Math.min(existing.bottom, rect.bottom)
+              - Math.max(existing.top, rect.top);
+            const shortest = Math.min(existing.bottom - existing.top, rect.height);
+            return overlap > shortest * 0.5;
+          });
+          if (!line) {
+            lines.push({ top: rect.top, bottom: rect.bottom });
+          } else {
+            line.top = Math.min(line.top, rect.top);
+            line.bottom = Math.max(line.bottom, rect.bottom);
           }
         }
       }
@@ -109,17 +120,25 @@ async function nameMetrics(box: Locator): Promise<NameMetrics> {
       `${node.tagName.toLowerCase()}.${String(node.className ?? '').slice(0, 60)}`;
     let clippedBy: string | null = null;
     let ellipsisBy: string | null = null;
+    // القصّ الفعلي للاسم: حاوية فوقه في التطبيق (دون body) `overflow-x` فيها
+    // hidden أو clip، ومستطيل الاسم يخرج عن مساحة تلك الحاوية المرئية فعلاً.
+    // هكذا لا يُنسب إلى الاسم تجاوزُ عنصر آخر في الصفحة، ولا يُغفل قصّ حقيقي.
     for (
       let node: HTMLElement | null = content;
-      node && node !== document.documentElement;
+      node && node !== document.body;
       node = node.parentElement
     ) {
       const style = getComputedStyle(node);
-      if (/hidden|clip/.test(style.overflowX) && node.scrollWidth > node.clientWidth + 1 && clippedBy === null) {
-        clippedBy = describe(node);
-      }
-      if (/ellipsis/.test(style.textOverflow) && ellipsisBy === null) {
-        ellipsisBy = describe(node);
+      if (!/hidden|clip/.test(style.overflowX)) continue;
+      const nodeRect = node.getBoundingClientRect();
+      const borderLeft = Number.parseFloat(style.borderLeftWidth) || 0;
+      const visibleLeft = nodeRect.left + borderLeft;
+      const visibleRight = visibleLeft + node.clientWidth;
+      if (contentRect.left < visibleLeft - 1 || contentRect.right > visibleRight + 1) {
+        if (clippedBy === null) clippedBy = describe(node);
+        if (/ellipsis/.test(style.textOverflow) && ellipsisBy === null) {
+          ellipsisBy = describe(node);
+        }
       }
     }
 
@@ -161,7 +180,7 @@ async function nameMetrics(box: Locator): Promise<NameMetrics> {
       contentScrollWidth: content.scrollWidth,
       contentOverflowX: contentStyle.overflowX,
       contentTextOverflow: contentStyle.textOverflow,
-      lines: lineTops.length,
+      lines: lines.length,
       viewportWidth: window.innerWidth,
       clippedBy,
       ellipsisBy,

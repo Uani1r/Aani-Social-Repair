@@ -202,7 +202,13 @@ function CaseSections({ item }: { item: NameFitCase }) {
         </section>
       ) : null}
 
-      <p data-testid="expected" data-case={item.id} data-author={authorName} data-name={item.name}>
+      <p
+        data-testid="expected"
+        data-case={item.id}
+        data-author={authorName}
+        data-name={item.name}
+        style={{ overflowWrap: 'anywhere', wordBreak: 'break-all' }}
+      >
         {item.name}
       </p>
     </div>
