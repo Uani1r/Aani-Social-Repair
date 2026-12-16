@@ -2690,8 +2690,9 @@ body.aani-immersive .unified-top-bar {
   position: relative;
   min-width: 0;
   /* عرض محدَّد لسلسلة الاسم: الفليكس يأخذ ما بقي بجوار زر القائمة، فيُقاس
-     اسم الحساب على مساحته الفعلية (لا يخرج عن الشاشة). */
-  flex: 1 1 auto;
+     اسم الحساب على مساحته الفعلية (لا يخرج عن الشاشة). `flex-basis: 0%`
+     فلا يأخذ عرضه من عرض النص الطبيعي. */
+  flex: 1 1 0%;
 }
 
 .messages-user-chip {
@@ -2700,6 +2701,10 @@ body.aani-immersive .unified-top-bar {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+  /* الزر في WebKit له عرض intrinsic فلا يتقيّد بالحاوية بعرض auto: يُثبَّت
+     على عرض حاويته كي لا يتسع بعرض النص الطويل ويخرج عن الشاشة. */
+  width: 100%;
+  max-width: 100%;
   border: 0;
   padding: 0;
   color: var(--messages-primary);
