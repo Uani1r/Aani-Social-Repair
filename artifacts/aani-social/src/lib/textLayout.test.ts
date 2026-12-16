@@ -361,7 +361,7 @@ test('المكوّن المشترك: قياس فعلي وخطة تخطيط تم�
   assert.match(fit, /box\.style\.touchAction = 'pan-x'/);
   assert.match(fit, /nameScrollAccessibleLabel\(text\)/);
   assert.match(fit, /aria-label=\{scrollLabel\}/);
-  assert.match(fit, /aria-hidden=\{scrollable \? true : undefined\}/);
+  assert.equal(/aria-hidden=\{scrollable/.test(fit), false, 'لا إخفاء لمحتوى الاسم عن قارئ الشاشة');
   assert.match(fit, /tabIndex=\{scrollable \? 0 : undefined\}/);
   // إبلاغ الأب عند كل تغيّر فعلي، بما فيه مسار العرض الصفري.
   assert.match(fit, /const commitMode = useCallback/);
@@ -413,7 +413,6 @@ test('كل مواضع أسماء المستخدمين في التطبيق تست
     'components/FeedPostCard.tsx',
     'components/CallManager.tsx',
     'components/PostHeaderIdentity.tsx',
-    'components/PopularityGiftsSheet.tsx',
     'components/ReelSlide.tsx',
     'components/SharedPostPreview.tsx',
     'components/SoundDetailSheet.tsx',

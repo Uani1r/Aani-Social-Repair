@@ -415,7 +415,11 @@ export default function FitSingleLineName({
     ownerRef.current = null;
   }, []);
 
-  const scrollLabel = scrollable ? nameScrollAccessibleLabel(text) : undefined;
+  // إرشاد التمرير لقارئ الشاشة مع إبقاء المحتوى ظاهراً له (الروابط والأزرار
+  // داخل الاسم تبقى متاحة؛ لا aria-hidden على المحتوى في وضع scroll).
+  const scrollLabel = scrollable
+    ? nameScrollAccessibleLabel(text)
+    : undefined;
 
   return (
     <div
@@ -433,7 +437,6 @@ export default function FitSingleLineName({
         // `display: inline-block` صريح: `scrollWidth` يقيس عرض النص فعلاً، ولا
         // يعتمد على كلاس Tailwind (`inline-block`) في صفحات لا تحمّل كل الأنماط.
         style={{ display: 'inline-block' }}
-        aria-hidden={scrollable ? true : undefined}
         className={`name-fit-content inline-block ${contentClassName}`}
       >
         {children}

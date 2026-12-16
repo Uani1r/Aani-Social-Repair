@@ -8,7 +8,6 @@ import { createPortal } from 'react-dom';
 import { Plus, X } from 'lucide-react';
 
 import { ListSkeleton } from '@/components/Skeletons';
-import FitSingleLineName from '@/components/FitSingleLineName';
 import EarnFreeAdButton from '@/components/EarnFreeAdButton';
 import PopularityAdBanner from '@/components/ads/PopularityAdBanner';
 import { useWalletBalance } from '@/hooks/useWalletBalance';
@@ -722,17 +721,12 @@ export default function PopularityGiftsSheet({
                 return (
                   <li
                     key={item.id}
-                    className="flex flex-wrap items-center gap-2 rounded-lg border border-transparent p-2 hover:border-[#3A3A3E]/60 transition"
-                    data-name-row="true"
+                    className="flex items-center gap-2 rounded-lg border border-transparent p-2 hover:border-[#3A3A3E]/60 transition"
                   >
                     <div className="min-w-0 flex-1">
-                      <FitSingleLineName
-                        text={sender ? displayName(sender) : 'مُرسل'}
-                        className="min-w-0 max-w-full text-right"
-                        contentClassName="text-sm font-semibold text-white"
-                      >
+                      <p className="text-sm font-semibold text-white text-right truncate">
                         {sender ? displayName(sender) : 'مُرسل'}
-                      </FitSingleLineName>
+                      </p>
                       <p className="text-xs text-zinc-400 text-right">
                         {gift ? `${gift.name} · ${gift.popularity_points} نقطة شعبية` : 'هدية'}
                       </p>

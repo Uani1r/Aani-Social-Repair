@@ -135,7 +135,10 @@ async function nameMetrics(box: Locator): Promise<NameMetrics> {
     let ellipsisBy: string | null = null;
     // القصّ الفعلي للاسم: حاوية فوقه في التطبيق (دون body) `overflow-x` فيها
     // hidden أو clip، ومستطيل الاسم يخرج عن مساحة تلك الحاوية المرئية فعلاً.
-    // هكذا لا يُنسب إلى الاسم تجاوزُ عنصر آخر في الصفحة، ولا يُغفل قصّ حقيقي.
+    // في وضع `scroll` التجاوز داخل صندوق التمرير متوقّع (يُكشف بالتمرير)، فيُفحص
+    // صندوق التمرير نفسه: يجب ألا يقصّه أي أصل خارجي.
+    const scrollMode = el.dataset.nameFit === 'scroll';
+    const clipRect = scrollMode ? boxRect : contentRect;
     for (
       let node: HTMLElement | null = content;
       node && node !== document.body;
@@ -147,7 +150,7 @@ async function nameMetrics(box: Locator): Promise<NameMetrics> {
       const borderLeft = Number.parseFloat(style.borderLeftWidth) || 0;
       const visibleLeft = nodeRect.left + borderLeft;
       const visibleRight = visibleLeft + node.clientWidth;
-      if (contentRect.left < visibleLeft - 1 || contentRect.right > visibleRight + 1) {
+      if (clipRect.left < visibleLeft - 1 || clipRect.right > visibleRight + 1) {
         if (clippedBy === null) clippedBy = describe(node);
         if (/ellipsis/.test(style.textOverflow) && ellipsisBy === null) {
           ellipsisBy = describe(node);
@@ -272,7 +275,7 @@ function expectReadableName(
     expect(m.boxRole, 'مجموعة لقارئ الشاشة').toBe('group');
     expect(m.boxAriaLabel ?? '', 'الاسم الكامل لقارئ الشاشة').toContain(m.text);
     expect(m.boxAriaLabel ?? '', 'إرشاد السحب لقارئ الشاشة').toContain('اسحب أفقياً');
-    expect(m.contentAriaHidden, 'لا قراءة مزدوجة للنص').toBe('true');
+    expect(m.contentAriaHidden, 'المحتوى غير مخفي عن قارئ الشاشة (روابط وأزرار متاحة)').toBeNull();
   } else {
     expect(m.boxOverflowX, 'overflow الصندوق').not.toMatch(/hidden|clip/);
     expect(m.contentOverflowX, 'overflow المحتوى').not.toMatch(/hidden|clip/);
@@ -738,6 +741,8 @@ for (const viewport of VIEWPORTS) {
     });
 
     test('العرض الصفري ثم عودته: يُبلَّغ الأب ولا تبقى حالته قديمة', async ({ page }) => {
+      // العرض الثابت 320px: الاسم الطويل يحتاج عرض السطر/التمرير لا single-line.
+      await page.setViewportSize({ width: 320, height: 720 });
       await openNameCases(page);
       const section = page.locator('[data-testid="identity"][data-case="long-arabic"]');
       const box = section.locator('.user-identity-name[data-name-fit]');
@@ -879,6 +884,40 @@ for (const viewport of VIEWPORTS) {
       expect(rm.text).toContain(authorName);
       expectReadableName(rm, authorName);
       await expectReachIfScroll(reelBox, rm);
+    });
+
+    test('إتاحة اسم التمرير: رابط المشار إليه يبقى متاحاً لقارئ الشاشة', async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 720 });
+      await openNameCases(page);
+      const section = page.locator('[data-testid="post-header"][data-case="max-length"]');
+      const box = section.locator('.user-identity-name[data-name-fit]');
+      await expect(box).toHaveCount(1);
+      const m = await nameMetrics(box);
+      expect(m.mode, 'الاسم الأطول من السطر في وضع التمرير').toBe('scroll');
+      expectReadableName(m, MAX_LENGTH_NAME, { extraText: TAGGED_MENTION_NAME });
+      await expectScrollableReach(box, m);
+      // رابط الاسم/المشار إليه داخل الاسم يبقى ظاهراً وغير مخفي عن قارئ الشاشة.
+      const link = box.locator('a').first();
+      await expect(link).toBeVisible();
+      const linkInfo = await link.evaluate((el) => {
+        let hidden = false;
+        let node: Element | null = el;
+        while (node) {
+          if (node.getAttribute('aria-hidden') === 'true') hidden = true;
+          node = node.parentElement;
+        }
+        return {
+          hidden,
+          href: el.getAttribute('href') ?? '',
+          name: (el.getAttribute('aria-label') || el.textContent || '').trim(),
+        };
+      });
+      expect(linkInfo.hidden, 'الرابط ليس مخفياً عن قارئ الشاشة').toBe(false);
+      expect(linkInfo.href.startsWith('/profile/'), 'رابط الملف الشخصي محفوظ').toBe(true);
+      expect(linkInfo.name.length, 'للرابط اسم متاح').toBeGreaterThan(0);
+      // وصف صندوق التمرير يحمل الاسم الكامل وإرشاد السحب.
+      expect(m.boxAriaLabel ?? '').toContain(m.text);
+      expect(m.boxAriaLabel ?? '').toContain('اسحب أفقياً');
     });
   });
 }
