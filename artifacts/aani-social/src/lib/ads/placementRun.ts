@@ -26,14 +26,26 @@
  *   وتُحرِّر المقعد.
  */
 
+import type { AdFailureStage } from '@/lib/ads/adFailureDiagnostics';
 import {
   AD_REQUEST_DEADLINE_MS,
   createAdDeadline,
   type AdDeadline,
   type AdDeadlineTimer,
 } from './loadGate';
-import type { NativeFeedLoadOutcome, NativeFeedReservation } from './nativeFeed';
+import type {
+  NativeFeedLoadFailure,
+  NativeFeedLoadOutcome,
+  NativeFeedReservation,
+} from './nativeFeed';
 import type { AdPreloadQueue, AdPreloadTaskControl } from './preload';
+
+/** تفاصيل فشل الدورة للتشخيص (بلا أثر في نهايتها أو حجزها). */
+export interface PlacementFailure {
+  stage: AdFailureStage;
+  /** الخطأ/الحدث الأصلي من SDK أو الجسر إن وُجد. */
+  error?: unknown;
+}
 
 /** نتيجة الدورة: إعلان معروض، أو لا شيء (فشل/إلغاء/مهلة/لا مخزون). */
 export type PlacementRunOutcome = 'shown' | 'none';
@@ -67,6 +79,8 @@ export interface PlacementLease {
   cancel?(): void;
   /** يفصل العنصر ويُحرّر المدير ويُحرّر الحجز — مرة واحدة. */
   dispose(): Promise<void>;
+  /** تفاصيل آخر فشل للشريحة إن وُجدت (تشخيص فقط). */
+  failure?(): NativeFeedLoadFailure | null;
 }
 
 export interface PlacementRunInput {
@@ -88,8 +102,12 @@ export interface PlacementRunInput {
   reserve?: () => Promise<NativeFeedReservation>;
   /** يُحرَّر الحجز عند الإلغاء أو الفشل (اختياري، ويُستدعى مرة واحدة). */
   cancelReservation?: () => Promise<void> | void;
-  /** نهاية واحدة فقط: `shown` أو `none` مع سببها. */
-  settle?: (outcome: PlacementRunOutcome, reason: PlacementRunReason) => void;
+  /** نهاية واحدة فقط: `shown` أو `none` مع سببها (وتفاصيل الفشل إن وُجدت). */
+  settle?: (
+    outcome: PlacementRunOutcome,
+    reason: PlacementRunReason,
+    failure?: PlacementFailure,
+  ) => void;
 }
 
 export interface PlacementRun {
@@ -120,6 +138,16 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
   /** كل عقد يُلغى مرة واحدة، فلا إلغاء مكرر ولا أثر جانبي ثانٍ. */
   const cancelled = new WeakSet<PlacementLease>();
   let cancelRequested = false;
+  /** مرحلة الفشل الحالية للتشخيص، والخطأ الأصلي إن وُجد (لا يمسّ الحجز أو العرض). */
+  let failureStage: AdFailureStage = 'consent';
+  let failureError: unknown;
+  const enterStage = (next: AdFailureStage): void => {
+    failureStage = next;
+    failureError = undefined;
+  };
+  const failureAt = (stage: AdFailureStage, error?: unknown): PlacementFailure => (
+    error !== undefined ? { stage, error } : { stage }
+  );
   let resolveClosed: () => void = () => undefined;
   const closedSignal = new Promise<'closed'>((resolve) => {
     resolveClosed = () => resolve('closed');
@@ -179,7 +207,11 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
   };
 
   /** النهاية الواحدة: تُقفل ما بعدها، وتُسقط المهمة المنتظرة، وتُفرّغ الحدّ. */
-  const settle = (next: PlacementRunOutcome, reason: PlacementRunReason): void => {
+  const settle = (
+    next: PlacementRunOutcome,
+    reason: PlacementRunReason,
+    failure?: PlacementFailure,
+  ): void => {
     if (state === 'shown' || state === 'none') return;
     state = next;
     endReason = reason;
@@ -190,7 +222,15 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
     // المنتظرة تُسقط فلا تبدأ؛ والجارية تكمل حتى `finish` ثم يتحرر مقعدها.
     dropWaitingTask();
     try {
-      input.settle?.(next, reason);
+      if (next === 'shown') {
+        input.settle?.(next, reason);
+      } else {
+        const details: PlacementFailure | undefined = failure ?? {
+          stage: failureStage,
+          ...(failureError !== undefined ? { error: failureError } : {}),
+        };
+        input.settle?.(next, reason, details);
+      }
     } catch {
       // واجهة النهاية لا تُفشل الدورة.
     }
@@ -241,6 +281,7 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
    */
   const runTask = async (control: AdPreloadTaskControl): Promise<boolean> => {
     taskRunning = true;
+    enterStage('prepare');
     /** الإفراغ مؤجَّل إلى نهاية عملية أصلية: لا يُفرَّغ الآن. */
     let deferredDispose = false;
 
@@ -308,6 +349,7 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         settle('none', 'error');
         return false;
       }
+      enterStage('attach');
       const current = lease;
       // الإرفاق (و`ensureReady` و`previousLoad` و`pauseNow` قبله) قد يتعلق قبل
       // أن تبدأ مهلة تحميل SDK، ومهلة التحميل نفسها قد تنتهي قبل `handle.attach`:
@@ -326,18 +368,29 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         const attachedOutcome = await Promise.race([attachSettled, closedSignal]);
         if (attachedOutcome === CLOSED) return stopWhileNative(current, attachSettled);
         if (attachedOutcome !== 'attached') {
-          // فشل الإرفاق: لا مخزون لهذه الفتحة (لا خطأ برمجي).
-          settle('none', 'no_inventory');
+          const lastFailure = current.failure?.() ?? null;
+          if (lastFailure?.state === 'timeout') {
+            settle('none', 'deadline', failureAt('attach', lastFailure.error));
+          } else if (lastFailure?.state === 'sdk') {
+            settle('none', 'error', failureAt('attach', lastFailure.error));
+          } else if (lastFailure?.state === 'cancelled') {
+            settle('none', 'cancelled', { stage: 'attach' });
+          } else {
+            // فشل الإرفاق: لا مخزون لهذه الفتحة (لا خطأ برمجي).
+            settle('none', 'no_inventory');
+          }
           return false;
         }
       }
       if (closed) return stopWhileNative(current, attachSettled);
+      enterStage('load');
       // من هنا طلب SDK جارٍ فعلاً: لا يُنهى الطلب ولا يُحرَّر المقعد قبل نهايته
       // (حدث نهاية أو مهلة SDK)، ولا تحميل ثانٍ فوق سقف التزامن. وإغلاق أثناء
       // `reload` نفسها يقطع الانتظار وتنتظر نهاية الطلب.
       const reloaded = await Promise.race([current.reload(), closedSignal]);
       if (reloaded === CLOSED) return stopWhileNative(current, undefined, true);
       if (!reloaded) {
+        failureError = current.failure?.()?.error;
         settle('none', 'error');
         return false;
       }
@@ -347,9 +400,24 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         settle('shown', 'shown');
         return true;
       }
-      settle('none', closed ? closeReason : 'no_inventory');
+      if (closed) {
+        settle('none', closeReason);
+        return false;
+      }
+      const lastFailure = current.failure?.() ?? null;
+      if (lastFailure?.state === 'timeout') {
+        settle('none', 'deadline', failureAt('load', lastFailure.error));
+      } else if (lastFailure?.state === 'sdk') {
+        settle('none', 'error', failureAt('load', lastFailure.error));
+      } else if (lastFailure?.state === 'cancelled') {
+        settle('none', 'cancelled', { stage: 'load' });
+      } else {
+        // فشل تحميل بلا تفاصيل أصلية: خطأ SDK بلا رمز مخترع، لا «لا مخزون».
+        settle('none', 'error', { stage: 'load' });
+      }
       return false;
-    } catch {
+    } catch (error) {
+      failureError = error;
       settle('none', 'error');
       return false;
     } finally {
@@ -359,13 +427,16 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
     }
   };
 
-  /** الموافقة بلا رمي: فشلها = لا إعلان، وتُنتظر بسباق مع الإغلاق. */
-  const consentOutcome = async (): Promise<boolean> => {
-    if (!input.consent) return true;
+  /** نتيجة الموافقة: رفض (false) أو فشل/استثناء (threw مع الخطأ الأصلي). */
+  type ConsentResult = { allowed: boolean; threw?: boolean; error?: unknown };
+
+  /** الموافقة بلا رمي: رفضها = لا إعلان، وفشلها يحفظ خطأه الأصلي للتشخيص. */
+  const consentOutcome = async (): Promise<ConsentResult> => {
+    if (!input.consent) return { allowed: true };
     try {
-      return await input.consent();
-    } catch {
-      return false;
+      return { allowed: await input.consent() };
+    } catch (error) {
+      return { allowed: false, threw: true, error };
     }
   };
 
@@ -397,8 +468,8 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       if (input.consent) {
         // الموافقة (UMP/ATT) قد تتعلق: الإغلاق أو انتهاء الحدّ يقطع الانتظار،
         // فلا تبقى `start` معلّقة بعده.
-        const consented = await Promise.race([consentOutcome(), closedSignal]);
-        if (consented === CLOSED) {
+        const consentResult = await Promise.race([consentOutcome(), closedSignal]);
+        if (consentResult === CLOSED) {
           settle('none', closeReason);
           return outcome;
         }
@@ -406,11 +477,19 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
           settle('none', closeReason);
           return outcome;
         }
+        const consented = consentResult.allowed;
         if (consented !== true) {
-          settle('none', 'consent');
+          // رفض الموافقة (false) منفصل عن فشلها (استثناء): المرحلة `consent`
+          // والخطأ الأصلي يُمرَّر للتشخيص، لا يُصنَّف فشل تحميل.
+          settle(
+            'none',
+            consentResult.threw ? 'error' : 'consent',
+            failureAt('consent', consentResult.error),
+          );
           return outcome;
         }
       }
+      enterStage('prepare');
       if (!wanted()) {
         settle('none', closed ? closeReason : 'cancelled');
         return outcome;
@@ -446,7 +525,8 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       // وانتظارها هنا يجعل نهاية `start` بعد تحرير مقعدها فعلاً، فلا تبقى
       // مهمة جارية بعد نهاية الطلب.
       await input.queue.prepare(input.key, runTask);
-    } catch {
+    } catch (error) {
+      failureError = error;
       settle('none', 'error');
       await disposeLease();
     }

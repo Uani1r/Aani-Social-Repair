@@ -77,6 +77,11 @@ export default defineConfig(async ({ mode }) => {
     );
   }
 
+  // تشخيص أخطاء AdMob: علامة بناء صريحة (`VITE_AD_FAILURE_DIAGNOSTICS=true`)
+  // يضبطها بناء Debug وحده، لا شرط DEV. عند غيابها يُستبدل
+  // ملف التشخيص وواجهته ببديلين بلا نصوص تشخيص ولا تسجيل تفاصيل في Release.
+  const adFailureDiagnostics = process.env.VITE_AD_FAILURE_DIAGNOSTICS === 'true';
+
   const rawPort = process.env.PORT || '5000';
   const port = Number(rawPort) || 5000;
 
@@ -206,8 +211,23 @@ export default defineConfig(async ({ mode }) => {
           ]
         : []),
     ],
+    define: {
+      __AD_FAILURE_DIAGNOSTICS__: JSON.stringify(adFailureDiagnostics),
+    },
     resolve: {
       alias: {
+        // بدائل Release وحدها: تُقدَّم قبل alias «@» لتُطابق أولاً؛ وفي Debug
+        // (العلامة الصريحة true) تبقى وحدتا التشخيص الحقيقيتان.
+        ...(adFailureDiagnostics ? {} : {
+          '@/lib/ads/adFailureDiagnostics': path.resolve(
+            import.meta.dirname,
+            'src/lib/ads/adFailureDiagnosticsRelease.ts',
+          ),
+          '@/components/ads/AdFailureNote': path.resolve(
+            import.meta.dirname,
+            'src/components/ads/AdFailureNoteRelease.tsx',
+          ),
+        }),
         '@': path.resolve(import.meta.dirname, 'src'),
         '@assets': path.resolve(
           import.meta.dirname,

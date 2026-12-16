@@ -1,8 +1,9 @@
 # بناء APK Debug قابل للتثبيت، مع وحدات AdMob الأربع لـAndroid مُحشاة في الحزمة.
 #
 # - عند الطلب (`workflow_dispatch`)، أو على كل PR يغيّر الإعلانات أو إعداد
-#   Android أو هذا الملف، أو عند دفع على فرع `feat/android*` يغيّرها. لا بناء
-#   على `main`.
+#   Android أو هذا الملف، أو عند دفع على `main` (أو فرع `feat/android*`) يغيّرها.
+#   فكل بناء على `main` يُنتج artifact `aani-android-debug-apk` قابلاً للتنزيل؛
+#   `ci.yml` يبني `app-debug.apk` ويتحقق منه ولا يرفعه.
 # - معرّفات الوحدات أدناه **قيم عميل عامة**: تظهر داخل كل APK وتُرسل مع طلب
 #   الإعلان، وليست أسراراً ولا تمنح صلاحية. يمكن تجاوز أي منها بـ
 #   Repository variable بالاسم نفسه (Settings → Secrets and variables → Actions
@@ -41,8 +42,10 @@ on:
       - 'artifacts/aani-social/android/**'
       - 'pnpm-lock.yaml'
   push:
-    # أي فرع عمل على Android؛ `main` تبنيه بوابة ci.yml ولا يحتاج artifact.
+    # `main` أيضاً: رفع `app-debug.apk` كـartifact مستقل باسم `aani-android-debug-apk`
+    # لكل بناء على main يغيّر ملفات APK/الإعلانات؛ `ci.yml` يبني ويتحقق ولا يرفع.
     branches:
+      - 'main'
       - 'feat/android*'
     paths:
       - '.github/workflows/android-debug-apk.yml'
@@ -61,6 +64,10 @@ on:
       - 'pnpm-lock.yaml'
 
 env:
+  # تشخيص مؤقت لأخطاء Google AdMob في APK Debug وحده (علامة بناء صريحة، لا
+  # شرط DEV). لا تُضبط في Release ولا في CI العام، فيُستبدل التشخيص
+  # وواجهته ببديلين بلا نصوص في أي حزمة Release.
+  VITE_AD_FAILURE_DIAGNOSTICS: 'true'
   # عزل نسخة Debug: كل الوحدات معرّفات Google الاختبارية الرسمية، ولا وحدة
   # إنتاج واحدة (Feed وReels وStories ووسم الشعبية).
   # Feed — NativeAdFeed (قالب Medium) على Android.
@@ -117,6 +124,18 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # فحوص الإعلانات (ومنها تشخيص أخطاء AdMob) تُشغَّل قبل البناء، فلا يُرفع
+      # APK Debug بتشخيص لا يمرّ اختباره أو بأنواع WebApp مكسورة.
+      - name: Run the ads unit tests
+        working-directory: artifacts/aani-social
+        run: pnpm run test:ads
+
+      - name: Typecheck the web app
+        run: |
+          set -euo pipefail
+          pnpm run typecheck:libs
+          pnpm --filter @workspace/aani-social run typecheck
 
       # عقود الإضافة المثبَّتة فعلاً: التدفق الأصلي (NativeAdFeed)، وإعلان
       # المكافأة مع خيار SSV، والبانر. تغيّر الدالة أو حذف `ssv` في نسخة جديدة
@@ -186,6 +205,11 @@ jobs:
           set -euo pipefail
           DIST="artifacts/aani-social/dist/public"
           test -d "$DIST/assets"
+          # تشخيص AdMob في Debug وحده: لا بد أن تصل واجهته ونصوصه إلى الحزمة.
+          grep -rqF 'تشخيص فشل الإعلان (Debug)' "$DIST/assets" || {
+            echo '::error::the debug ad failure diagnostics did not reach the built assets'
+            exit 1
+          }
           EXPECTED="$(printf '%s\n' \
             "$VITE_ADS_ANDROID_UNIT_HOME_FEED" \
             "$VITE_ADS_ANDROID_UNIT_REELS" \

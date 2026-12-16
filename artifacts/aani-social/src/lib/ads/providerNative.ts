@@ -25,11 +25,19 @@
  *   تعافياً منه.
  * - المسار مستقل تماماً عن «اكسب مجاناً» (Rewarded + SSV) ولا يُنشئ جلسة مكافأة
  *   ولا يمنح أي عملة.
+ * - التشخيص (Debug وحده): أخطاء الموافقة/التحضير/العرض تُحفظ بأصلها وتُمرَّر في
+ *   `AdResult.diagnostic` حتى عارض القصص. لا يُستبدل استثناء `prepareInterstitial`
+ *   ولا `showInterstitial` بخطأ عام ولا تُصنَّف كلها `no_inventory`.
  */
 
 import { Capacitor } from '@capacitor/core';
 
 import { ensureAdConsent, readSavedAdConsent } from '@/lib/adRewards';
+import {
+  createAdFailureDiagnostic,
+  logAdFailureDiagnostic,
+  type AdFailureStage,
+} from '@/lib/ads/adFailureDiagnostics';
 import { AD_NATIVE_PREPARE_DEADLINE_MS } from './loadGate';
 import { adPreloadQueue, createStoryAdPreload } from './preload';
 import {
@@ -39,10 +47,28 @@ import {
   readNativeUnitFor,
   type NativePlatform,
 } from './formats';
-import type { AdPlacement, AdProvider, AdResult } from './types';
+import type { AdNoAdReason, AdPlacement, AdProvider, AdResult } from './types';
 
 /** نتيجة إلغاء الطلب قبل بدء العرض: لا إعلان، ولا تثبيت ظهور، ويُحرَّر الحجز. */
 const CANCELLED: AdResult = { kind: 'none', reason: 'cancelled' };
+
+/**
+ * نتيجة «لا إعلان» مع تشخيص في نسخة Debug وحدها: التشخيص يُبنى من خطأ SDK
+ * الأصلي إن وُجد، وسببه/مرحلته يُحفظان كما هما. في Release لا تشخيص.
+ */
+function failureResult(
+  placement: AdPlacement,
+  reason: AdNoAdReason,
+  stage: AdFailureStage,
+  error?: unknown,
+): AdResult {
+  const diagnostic = createAdFailureDiagnostic({ placement, stage, error });
+  if (diagnostic) {
+    logAdFailureDiagnostic(diagnostic);
+    return { kind: 'none', reason, diagnostic };
+  }
+  return { kind: 'none', reason };
+}
 
 /**
  * منصة التشغيل الأصلية الفعلية (`android` أو `ios`)، أو null على الويب.
@@ -89,7 +115,7 @@ function readStoryInterstitialUnit(): string {
 const storyInterstitialPreload = createStoryAdPreload({
   consent: readSavedAdConsent,
   unit: readStoryInterstitialUnit,
-  prepareAd: async (unit) => {
+  prepareAd: async (unit, reportFailure) => {
     // حدّ **العملية الأصلية** نفسها لا الطلب الخارجي وحده: الجسر لا يعطي إلغاءً
     // لـ`prepareInterstitial`، فانتهاء الحدّ ينهي انتظار المهمة (فلا تجهيز معلّق
     // بلا نهاية ولا مفتاح مقفول) ويترك مقعدها محجوزاً حتى تنتهي فعلاً — فلا
@@ -100,8 +126,14 @@ const storyInterstitialPreload = createStoryAdPreload({
       return true;
     }, {
       deadlineMs: AD_NATIVE_PREPARE_DEADLINE_MS,
+      // الفشل الأصلي (خطأ `prepareInterstitial` أو انتهاء الحدّ) يُبلغ للتوثيق
+      // بأصله، فلا يُلفَّ في خطأ عام ولا يُحوَّل إلى false معدماً لتفاصيله.
+      onFailure: (failure) => reportFailure(failure),
     });
-    if (loaded !== true) throw new Error('Story interstitial preload failed');
+    if (loaded === true) return;
+    // فشل بلا خطأ SDK أصلي (إسقاط/إعادة تهيئة/إلغاء أثناء العملية): يُبلَّغ فشل
+    // بلا رمز مخترع؛ وإن كان الفشل أصلياً فبلغته `onFailure` وقد سُجّل أولاً.
+    reportFailure({ state: 'error' });
   },
 });
 
@@ -165,21 +197,39 @@ export function createNativeAdProvider(): AdProvider {
       if (isCancelled(signal)) return CANCELLED;
 
       // الموافقة (UMP/ATT) شرط قبل أي طلب إعلان؛ غيابها لا يُعدّ فشلاً للشاشة.
-      // استثناء إدارة الموافقة يُعامل كرفض: لا طلب ولا وعد مرفوض بلا معالجة.
+      // استثناء إدارة الموافقة يُعامل كفشل حقيقي (خطأ موافقة)، ورفض المستخدم
+      // وحده `consent`، فلا تُخلط الموافقة المرفوضة بخطأ SDK.
       let consented = false;
+      let consentError: unknown;
+      let consentThrew = false;
       try {
         consented = await ensureAdConsent();
-      } catch {
+      } catch (error) {
         consented = false;
+        consentThrew = true;
+        consentError = error;
       }
-      if (!consented) return { kind: 'none', reason: 'consent' };
+      if (!consented) {
+        if (consentThrew) {
+          return failureResult(placement, 'error', 'consent', consentError);
+        }
+        return failureResult(placement, 'consent', 'consent');
+      }
       // أُلغي أثناء الموافقة: لا تحضير ولا عرض، والحجز يُحرَّر في المسار.
       if (isCancelled(signal)) return CANCELLED;
 
+      let admob: typeof import('@capacitor-community/admob')['AdMob'];
       try {
-        const { AdMob } = await import('@capacitor-community/admob');
-        // أُلغي أثناء استيراد الجسر: لا نحمّل إعلاناً لطلب لم يعد مطلوباً.
-        if (isCancelled(signal)) return CANCELLED;
+        const mod = await import('@capacitor-community/admob');
+        admob = mod.AdMob;
+      } catch (error) {
+        // فشل استيراد الجسر خطأ SDK أصلي، لا «لا مخزون».
+        return failureResult(placement, 'error', 'prepare', error);
+      }
+      // أُلغي أثناء استيراد الجسر: لا نحمّل إعلاناً لطلب لم يعد مطلوباً.
+      if (isCancelled(signal)) return CANCELLED;
+
+      try {
         // تجهيز القصص يمر بالطابور المشترك، ويستهلك الإعلان المحضَّر للوحدة
         // المطابقة فقط؛ وعند غيابه ينتظر التحميل الفعلي قبل بدء العرض.
         let prepared = storyInterstitialPreload.consume(adId);
@@ -206,24 +256,40 @@ export function createNativeAdProvider(): AdProvider {
           if (raced === 'cancelled') {
             // فصل التجهيز الجاري وإسقاط مفتاحه من الطابور: لا طلب معلّق.
             clearStoryInterstitialPreload();
-            return CANCELLED;
+            return failureResult(placement, 'cancelled', 'prepare');
           }
           prepared = raced === true;
-          if (!prepared) return { kind: 'none', reason: 'no_inventory' };
+          if (!prepared) {
+            const failure = storyInterstitialPreload.failure();
+            if (failure?.state === 'timeout') {
+              return failureResult(placement, 'deadline', 'prepare');
+            }
+            if (failure?.state === 'error' && failure.error !== undefined) {
+              // الخطأ الأصلي محفوظ كما هو (رمز/نطاق/رسالة) لا خطأ عام بديل.
+              return failureResult(placement, 'error', 'prepare', failure.error);
+            }
+            return failureResult(placement, 'error', 'prepare');
+          }
           // الإلغاء بعد التحميل يترك الإعلان المحضَّر صالحاً للاستخدام التالي.
           if (isCancelled(signal)) return CANCELLED;
           prepared = storyInterstitialPreload.consume(adId);
         }
-        if (!prepared) return { kind: 'none', reason: 'no_inventory' };
+        if (!prepared) return failureResult(placement, 'no_inventory', 'prepare');
         // أُلغي بعد التحضير: لا عرض إطلاقاً، والإعلان المحضَّر يُهمل بلا حساب
         // ظهور (هذا الفحص هو الأخير قبل showInterstitial مباشرة).
         if (isCancelled(signal)) return CANCELLED;
-        await AdMob.showInterstitial();
+        try {
+          await admob.showInterstitial();
+        } catch (error) {
+          // Interstitial فشل عرضه: خطأ SDK أصلي بمرحلته ورمزه/نطاقه/رسالته،
+          // لا يُصنَّف «لا مخزون» ولا يُخفى.
+          return failureResult(placement, 'error', 'show', error);
+        }
         // Interstitial يعرض ملء الشاشة بنفسه وينتهي: الغلاف لا يُبقى ظاهراً بعده.
         return { kind: 'ad', provider: 'admob', adUnit: adId, fullscreen: true };
-      } catch {
-        // حجب/شبكة/لا مخزون/إغلاق قبل الظهور: لا إعلان ولا نجاح.
-        return { kind: 'none', reason: 'no_inventory' };
+      } catch (error) {
+        // حجب/شبكة/إغلاق قبل الظهور: خطأ SDK أصلي (لا نجاح)، وبأصله للتشخيص.
+        return failureResult(placement, 'error', 'prepare', error);
       }
     },
   };

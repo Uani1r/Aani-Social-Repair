@@ -381,6 +381,7 @@ const fakeManager = (feedId: string, placement: AdPlacement): NativeFeedManager 
   invalidateLayout: async () => true,
   destroy: async () => undefined,
   attached: () => Object.keys(state.slots).length,
+  failure: () => null,
 });
 
 const runtime: NativeAdRuntime = {

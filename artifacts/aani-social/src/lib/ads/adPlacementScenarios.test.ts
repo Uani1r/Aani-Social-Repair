@@ -254,6 +254,7 @@ function createHarness(
       // إلغاء الشريحة عند نهاية الدورة: لا ظهور ولا إيراد متأخر بعدها.
       manager.cancel(slotKey);
     },
+    failure: () => manager.failure(slotKey),
     async dispose() {
       disposes += 1;
       if (attached) {
@@ -338,7 +339,7 @@ for (const placement of PLACEMENTS) {
     harness.emitFailed();
     assert.equal(await outcome, 'none', 'الفشل لم يُحسم');
     assert.equal(harness.settles.length, 1, 'نهاية مكررة');
-    assert.equal(harness.settles[0].reason, 'no_inventory', 'سبب النهاية');
+    assert.equal(harness.settles[0].reason, 'error', 'سبب النهاية');
     assert.equal(harness.trackerCalls.cancel, 1, 'الحجز لم يُحرَّر مرة واحدة');
     assert.equal(harness.trackerCalls.confirm, 0, 'تثبيت ظهور على فشل');
     assert.equal(harness.queue.running(), 0, 'مقعد محجوز بعد الفشل');
@@ -713,6 +714,7 @@ function createPopularityHarness(options: { loadTimeoutMs?: number } = {}) {
     cancel() {
       manager.cancel(slotKey);
     },
+    failure: () => manager.failure(slotKey),
     async dispose() {
       calls.dispose += 1;
       if (!attached) return;
@@ -759,7 +761,7 @@ test('وسم الشعبية: فشل التحميل يحرر المقعد قبل 
   // `start` لا تنتهي قبل انتهاء مهمة الطابور وتحرير مقعدها.
   assert.equal(await started, 'none', 'start لم تنتهِ بعد الفشل');
   assert.equal(harness.queue.running(), 0, 'المقعد لم يُحرَّر بعد نهاية start');
-  assert.deepEqual(harness.settles, [{ outcome: 'none', reason: 'no_inventory' }], 'نهاية غير واحدة');
+  assert.deepEqual(harness.settles, [{ outcome: 'none', reason: 'error' }], 'نهاية غير واحدة');
   assert.equal(harness.calls.dispose, 1, 'تفريغ المدير ليس مرة واحدة');
   assert.equal(harness.calls.detach, 1, 'فصل العنصر ليس مرة واحدة');
   // إغلاق النافذة بعد النهاية: لا تفريغ ولا نهاية ثانية.
@@ -1125,7 +1127,7 @@ for (const placement of PLACEMENTS) {
     // تسجيل المستمعات لا يُحسم: التجهيز يُحدّ فلا تبقى الدورة معلّقة.
     assert.equal(await outcome, 'none', 'الدورة لم تنتهِ بمهلة التجهيز');
     assert.equal(harness.settles.length, 1, 'نهاية غير واحدة');
-    assert.equal(harness.settles[0].reason, 'no_inventory', 'سبب النهاية');
+    assert.equal(harness.settles[0].reason, 'deadline', 'سبب النهاية');
     assert.equal(harness.attaches(), 1, 'الإرفاق لم يُحاول');
     assert.equal(
       fake.calls.includes(`attach:${harness.slotKey}`),

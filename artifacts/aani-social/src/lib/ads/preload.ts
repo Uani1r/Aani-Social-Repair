@@ -50,12 +50,19 @@ export function adWithinPreloadRange(
   return rect.bottom > -gap && rect.top < viewport.height + gap;
 }
 
+/** سبب فشل مهمة أصلية: مهلة الحدّ أو خطأ/استثناء SDK. */
+export type AdPreloadTaskFailure =
+  | { state: 'timeout' }
+  | { state: 'error'; error?: unknown };
+
 /** حدّ مهمة الطابور نفسها: ينهي الانتظار، ولا يحرّر مقعد عملية جارية. */
 export interface AdPreloadTaskDeadline {
   /** حدّ بالمللي ثانية؛ غيابه = بلا حدّ (بقية المواضع كما هي). */
   deadlineMs?: number;
   /** مؤقت قابل للحقن، فيُختبر الحدّ بلا انتظار حقيقي. */
   timer?: AdDeadlineTimer;
+  /** يُبلَّغ الفشل الأصلي (مهلة أو خطأ SDK) للتشخيص دون تغيير نتيجة المهمة (null). */
+  onFailure?: (failure: AdPreloadTaskFailure) => void;
 }
 
 /**
@@ -113,6 +120,8 @@ interface PreloadEntry {
   deadline: AdDeadline | null;
   /** عملية أصلية ما زالت تعمل بعد نهاية المهمة: مقعدها يبقى محجوزاً. */
   hold: Promise<unknown> | null;
+  /** إبلاغ فشل المهمة الأصلي (مهلة/خطأ SDK) للتشخيص وحده. */
+  onFailure?: (failure: AdPreloadTaskFailure) => void;
 }
 
 export function createAdPreloadQueue(
@@ -167,7 +176,9 @@ export function createAdPreloadQueue(
       let value: unknown;
       try {
         value = await entry.run(control);
-      } catch {
+      } catch (error) {
+        // أُسقطت قبل البدء أو أُهملت: لا إبلاغ فشل لمهمة أُلغيت.
+        if (!entry.dropped) entry.onFailure?.({ state: 'error', error });
         value = null;
       }
       finish(key, entry, value);
@@ -226,6 +237,8 @@ export function createAdPreloadQueue(
     const index = waiting.indexOf(key);
     if (index >= 0) waiting.splice(index, 1);
     if (entries.get(key) === entry) entries.delete(key);
+    // انتهاء الحدّ فشل أصلي للتشخيص (لا يغيّر تسوية المهمة null ولا مقعدها).
+    if (!entry.settled) entry.onFailure?.({ state: 'timeout' });
     settleOnce(entry, null);
   };
 
@@ -255,6 +268,7 @@ export function createAdPreloadQueue(
         finished: false,
         deadline: null,
         hold: null,
+        onFailure: deadline?.onFailure,
       };
       // الحدّ يبدأ مع المهمة: يغطي انتظار المقعد والعملية الأصلية معاً، فلا تبقى
       // مهمة معلّقة بلا نهاية في الحالتين.
@@ -341,6 +355,8 @@ export interface StoryAdPreload {
   consume(unit: string): boolean;
   /** يُلغي التجهيز ويفصل أي تحميل جارٍ (إغلاق عارض القصص). */
   clear(): void;
+  /** تفاصيل آخر فشل تحضير (مهلة/خطأ SDK أصلي) للتشخيص؛ لا تُغيّر التجهيز. */
+  failure(): AdPreloadTaskFailure | null;
 }
 
 /**
@@ -356,7 +372,11 @@ export interface StoryAdPreload {
 export function createStoryAdPreload(input: {
   consent: () => AdPreloadConsent;
   unit: () => string;
-  prepareAd: (unit: string) => Promise<void>;
+  /** يجهّز الإعلان الأصلي؛ يُبلَّغ الفشل بأصله عبر `reportFailure` (لا خطأ عام بديل). */
+  prepareAd: (
+    unit: string,
+    reportFailure: (failure: AdPreloadTaskFailure) => void,
+  ) => Promise<void>;
   now?: () => number;
   ttlMs?: number;
 }): StoryAdPreload {
@@ -367,6 +387,7 @@ export function createStoryAdPreload(input: {
   let generation = 0;
   let inFlight: Promise<boolean> | null = null;
   let inFlightToken: object | null = null;
+  let lastFailure: AdPreloadTaskFailure | null = null;
 
   const fresh = (unit: string): boolean => (
     unit !== '' && preparedUnit === unit && now() - preparedAt < ttl
@@ -374,13 +395,24 @@ export function createStoryAdPreload(input: {
 
   const runPrepare = (unit: string, startedAt: number, token: object): Promise<boolean> => {
     const attempt = (async (): Promise<boolean> => {
+      let failed = false;
+      const reportFailure = (failure: AdPreloadTaskFailure): void => {
+        // أُغلق العارض (clear) أثناء التحميل: النتيجة تُهمل ولا تُكتب.
+        if (startedAt !== generation || failed) return;
+        failed = true;
+        lastFailure = failure;
+      };
       try {
-        await input.prepareAd(unit);
-      } catch {
+        await input.prepareAd(unit, reportFailure);
+      } catch (error) {
+        // خطأ التحضير الأصلي يُحفظ كما هو للتشخيص (لا يُحوَّل إلى فشل مجهول).
+        reportFailure({ state: 'error', error });
         return false;
       }
       // أُغلق العارض (clear) أثناء التحميل: النتيجة تُهمل ولا تُكتب.
       if (startedAt !== generation) return false;
+      if (failed) return false;
+      lastFailure = null;
       preparedUnit = unit;
       preparedAt = now();
       return true;
@@ -404,6 +436,7 @@ export function createStoryAdPreload(input: {
       if (!unit) return Promise.resolve(false);
       if (fresh(unit)) return Promise.resolve(true);
       if (inFlight) return inFlight;
+      lastFailure = null;
       return runPrepare(unit, generation, {});
     },
     prepared(unit: string): boolean {
@@ -420,9 +453,13 @@ export function createStoryAdPreload(input: {
       generation += 1;
       preparedUnit = '';
       preparedAt = 0;
+      lastFailure = null;
       // فصل التحميل الجاري: تجهيز جديد يبدأ فوراً، ونتيجة القديم تُهمل أعلاه.
       inFlight = null;
       inFlightToken = null;
+    },
+    failure(): AdPreloadTaskFailure | null {
+      return lastFailure;
     },
   };
 }
