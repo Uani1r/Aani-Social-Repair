@@ -19,7 +19,10 @@ import {
 } from './adFailureDiagnostics';
 import * as releaseDiagnostics from './adFailureDiagnosticsRelease';
 import {
+  acquireNativeFeedManager,
   createNativeFeedManager,
+  destroyNativeFeedManagers,
+  type NativeFeedApi,
   type NativeFeedReservation,
   type NativeFeedSessionHandle,
 } from './nativeFeed';
@@ -179,6 +182,7 @@ function createRunHarness(input: {
   reload?: () => Promise<boolean>;
   loaded?: () => Promise<'loaded' | 'failed'>;
   failure?: () => { state: 'timeout' | 'sdk' | 'cancelled'; error?: unknown } | null;
+  acquire?: () => Promise<PlacementLease | null>;
 }) {
   const queue = createAdPreloadQueue(2);
   const settles: SettleRecord[] = [];
@@ -187,12 +191,12 @@ function createRunHarness(input: {
     key: `diag:${input.placement}`,
     consent: input.consent ?? (async () => true),
     reserve: input.reserve,
-    acquire: async () => createLease({
+    acquire: input.acquire ?? (async () => createLease({
       attach: input.attach,
       reload: input.reload,
       loaded: input.loaded ?? (async () => 'loaded'),
       failure: input.failure,
-    }),
+    })),
     settle: (outcome, reason, failure) => {
       settles.push({ outcome, reason, failure });
     },
@@ -254,7 +258,7 @@ test('placementRun: مهلة الإرفاق/التحميل لا تُصنَّف n
   }]);
 });
 
-test('placementRun: رفض الموافقة وعدم المخزون منفصلان عن خطأ SDK', async () => {
+test('placementRun: رفض الموافقة وفشلها منفصلان عن فشل التحميل', async () => {
   const consent = createRunHarness({
     placement: 'home_feed',
     consent: async () => false,
@@ -264,6 +268,20 @@ test('placementRun: رفض الموافقة وعدم المخزون منفصلا
     outcome: 'none',
     reason: 'consent',
     failure: { stage: 'consent' },
+  }]);
+
+  const consentError = new Error('consent request failed');
+  const consentFailed = createRunHarness({
+    placement: 'home_feed',
+    consent: async () => {
+      throw consentError;
+    },
+  });
+  assert.equal(await consentFailed.run.start(), 'none');
+  assert.deepEqual(consentFailed.settles, [{
+    outcome: 'none',
+    reason: 'error',
+    failure: { stage: 'consent', error: consentError },
   }]);
 
   const inventory = createRunHarness({
@@ -287,6 +305,151 @@ test('placementRun: رفض الموافقة وعدم المخزون منفصلا
     reason: 'no_inventory',
     failure: { stage: 'attach' },
   }]);
+});
+
+test('placementRun: خطأ الاستيراد/المدير الأصلي يصل للتشخيص لا no_provider', async () => {
+  const importError = new Error('admob import failed');
+  const importHarness = createRunHarness({
+    placement: 'reels',
+    acquire: async () => {
+      throw importError;
+    },
+  });
+  assert.equal(await importHarness.run.start(), 'none');
+  assert.deepEqual(importHarness.settles, [{
+    outcome: 'none',
+    reason: 'error',
+    failure: { stage: 'prepare', error: importError },
+  }]);
+
+  const managerError = new Error('native feed create failed');
+  const managerHarness = createRunHarness({
+    placement: 'home_feed',
+    acquire: async () => {
+      throw managerError;
+    },
+  });
+  assert.equal(await managerHarness.run.start(), 'none');
+  assert.deepEqual(managerHarness.settles, [{
+    outcome: 'none',
+    reason: 'error',
+    failure: { stage: 'prepare', error: managerError },
+  }]);
+});
+
+test('Native Feed Manager: خطأ الإنشاء الأصلي يُحفظ في نتيجة الحصول', async () => {
+  const createError = new Error('native feed create failed');
+  const api: NativeFeedApi = {
+    async create() {
+      throw createError;
+    },
+    mediumTemplate: 'Medium',
+  };
+  const result = await acquireNativeFeedManager({
+    api,
+    unitId: 'ca-test/native-unit',
+    feedId: 'aani-diag-manager-create',
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.ok === false ? result.reason : null, 'error');
+  assert.equal(result.ok === false ? result.error : null, createError);
+  await destroyNativeFeedManagers();
+});
+
+test('Native Feed Manager: خطأ تسجيل المستمعين الأصلي يُحفظ ويُدمَّر المقبض', async () => {
+  const initError = new Error('listen:nativeAdImpression failed');
+  let destroys = 0;
+  const handle: NativeFeedSessionHandle = {
+    attach() {
+      return undefined;
+    },
+    detach() {
+      return undefined;
+    },
+    async reload() {
+      return undefined;
+    },
+    async addListener(event) {
+      if (event === 'nativeAdImpression') throw initError;
+      return { remove: async () => undefined };
+    },
+    async pause() {
+      return undefined;
+    },
+    resume() {
+      return undefined;
+    },
+    async destroy() {
+      destroys += 1;
+    },
+  };
+  const api: NativeFeedApi = {
+    async create() {
+      return handle;
+    },
+    mediumTemplate: 'Medium',
+  };
+  const result = await acquireNativeFeedManager({
+    api,
+    unitId: 'ca-test/native-unit',
+    feedId: 'aani-diag-manager-init',
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.ok === false ? result.reason : null, 'error');
+  assert.equal(result.ok === false ? result.error : null, initError);
+  assert.equal(destroys, 1, 'المقبض لم يُدمَّر بعد فشل التهيئة');
+  await destroyNativeFeedManagers();
+});
+
+test('Native Feed Manager: خطأ إيقاف الإنشاء الأصلي يُحفظ ويُدمَّر المقبض', async () => {
+  const pauseError = new Error('startup pause failed');
+  let destroys = 0;
+  const handle: NativeFeedSessionHandle = {
+    attach() {
+      return undefined;
+    },
+    detach() {
+      return undefined;
+    },
+    async reload() {
+      return undefined;
+    },
+    async addListener() {
+      return { remove: async () => undefined };
+    },
+    async pause() {
+      throw pauseError;
+    },
+    resume() {
+      return undefined;
+    },
+    async destroy() {
+      destroys += 1;
+    },
+  };
+  const api: NativeFeedApi = {
+    async create() {
+      return handle;
+    },
+    mediumTemplate: 'Medium',
+  };
+  const originalWarn = console.warn;
+  console.warn = () => undefined;
+  try {
+    const result = await acquireNativeFeedManager({
+      api,
+      unitId: 'ca-test/native-unit',
+      feedId: 'aani-diag-manager-pause',
+      overlay: { open: () => true },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.ok === false ? result.reason : null, 'error');
+    assert.equal(result.ok === false ? result.error : null, pauseError);
+    assert.equal(destroys, 1, 'المقبض لم يُدمَّر بعد فشل الإيقاف');
+  } finally {
+    console.warn = originalWarn;
+  }
+  await destroyNativeFeedManagers();
 });
 
 test('preload: استثناء prepareInterstitial الأصلي يُحفظ ولا يُستبدل بخطأ عام', async () => {
@@ -328,6 +491,21 @@ test('preload: مهلة prepareInterstitial تُحفظ timeout منفصلة عن
   });
   assert.equal(await preload.prepare(), false);
   assert.deepEqual(preload.failure(), { state: 'timeout' });
+});
+
+test('preload: رمي prepareAd المباشر يُحفظ في failure بلا خطأ عام', async () => {
+  const original = new Error('prepareInterstitial rejected directly');
+  const preload = createStoryAdPreload({
+    consent: () => 'granted',
+    unit: () => 'unit-direct',
+    prepareAd: async () => {
+      throw original;
+    },
+  });
+  assert.equal(await preload.prepare(), false);
+  const failure = preload.failure();
+  assert.equal(failure?.state, 'error');
+  assert.equal(failure?.state === 'error' ? failure.error : null, original);
 });
 
 test('التشخيص: يُنقّى النص ولا يُخترع رمز خطأ ولا حقل شكلي', () => {
@@ -448,9 +626,22 @@ test('المكوّنات الأربعة تعرض التشخيص وتستقبل �
     assert.equal(source.includes('<AdFailureNote'), true, `${name}: لا يعرض التشخيص`);
     assert.equal(source.includes('if (state === \'none\') return <AdFailureNote'), true, `${name}: فشل بلا واجهة تشخيص`);
   }
-  assert.equal(nativeAdFrame.includes('placement,') && nativeAdFrame.includes("failure?.stage ?? 'load'"), true);
+  assert.equal(nativeAdFrame.includes('placement,') && nativeAdFrame.includes("reason === 'consent' ? 'consent' : 'load'"), true);
   assert.equal(reelAdSlide.includes("placement: 'reels'"), true);
+  assert.equal(reelAdSlide.includes("reason === 'consent' ? 'consent' : 'load'"), true);
   assert.equal(popularityBanner.includes("placement: 'popularity_sheet'"), true);
+  assert.equal(popularityBanner.includes("reason === 'consent' ? 'consent' : 'load'"), true);
+
+  // خطأ الاستيراد الأصلي يُرمى للتشخيص، وخطأ إنشاء/تهيئة المدير الأصلي كذلك.
+  for (const [name, source] of [
+    ['NativeAdFrame', nativeAdFrame],
+    ['ReelAdSlide', reelAdSlide],
+    ['PopularityAdBanner', popularityBanner],
+  ] as const) {
+    assert.equal(source.includes('if (importFailed) throw importError;'), true, `${name}: خطأ الاستيراد لا يُمرَّر`);
+    assert.equal(source.includes('if (acquired.error !== undefined) throw acquired.error;'), true, `${name}: خطأ المدير لا يُمرَّر`);
+    assert.equal(source.includes('consent: runtime?.consent ?? ensureAdConsent') || source.includes('consent: () => ensureAdConsent()'), true, `${name}: بوابة الموافقة غير موصولة`);
+  }
 
   assert.equal(storyOverlay.includes('result.diagnostic'), true, 'تشخيص القصص لا يصل للعارض');
   assert.equal(storyOverlay.includes('<AdFailureNote'), true, 'عارض القصص بلا واجهة تشخيص');
@@ -464,11 +655,18 @@ test('المكوّنات الأربعة تعرض التشخيص وتستقبل �
   const nativeFeed = read('src/lib/ads/nativeFeed.ts');
   assert.equal(nativeFeed.includes('onFailed?: (event?: unknown) => void;'), true);
   assert.equal(nativeFeed.includes('slot?.handlers.onFailed?.(event);'), true);
+  assert.equal(nativeFeed.includes('initializationError?(): unknown;'), true);
+  assert.equal(nativeFeed.includes('const error = manager.initializationError?.();'), true);
+
+  const placementRun = read('src/lib/ads/placementRun.ts');
+  assert.equal(placementRun.includes("consentResult.threw ? 'error' : 'consent'"), true);
+  assert.equal(placementRun.includes("failureAt('consent', consentResult.error)"), true);
 
   const providerNative = read('src/lib/ads/providerNative.ts');
   assert.equal(providerNative.includes('onFailure: (failure) => reportFailure(failure)'), true);
   assert.equal(providerNative.includes("failureResult(placement, 'error', 'show', error)"), true);
   assert.equal(providerNative.includes("failureResult(placement, 'deadline', 'prepare')"), true);
   assert.equal(providerNative.includes("failureResult(placement, 'error', 'prepare', failure.error)"), true);
+  assert.equal(providerNative.includes("failureResult(placement, 'error', 'prepare', error)"), true);
   assert.equal(providerNative.includes('Story interstitial preload failed'), false, 'خطأ عام بديل محفوظ');
 });

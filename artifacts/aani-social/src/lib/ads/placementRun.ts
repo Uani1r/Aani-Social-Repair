@@ -427,13 +427,16 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
     }
   };
 
-  /** الموافقة بلا رمي: فشلها = لا إعلان، وتُنتظر بسباق مع الإغلاق. */
-  const consentOutcome = async (): Promise<boolean> => {
-    if (!input.consent) return true;
+  /** نتيجة الموافقة: رفض (false) أو فشل/استثناء (threw مع الخطأ الأصلي). */
+  type ConsentResult = { allowed: boolean; threw?: boolean; error?: unknown };
+
+  /** الموافقة بلا رمي: رفضها = لا إعلان، وفشلها يحفظ خطأه الأصلي للتشخيص. */
+  const consentOutcome = async (): Promise<ConsentResult> => {
+    if (!input.consent) return { allowed: true };
     try {
-      return await input.consent();
-    } catch {
-      return false;
+      return { allowed: await input.consent() };
+    } catch (error) {
+      return { allowed: false, threw: true, error };
     }
   };
 
@@ -465,8 +468,8 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       if (input.consent) {
         // الموافقة (UMP/ATT) قد تتعلق: الإغلاق أو انتهاء الحدّ يقطع الانتظار،
         // فلا تبقى `start` معلّقة بعده.
-        const consented = await Promise.race([consentOutcome(), closedSignal]);
-        if (consented === CLOSED) {
+        const consentResult = await Promise.race([consentOutcome(), closedSignal]);
+        if (consentResult === CLOSED) {
           settle('none', closeReason);
           return outcome;
         }
@@ -474,8 +477,15 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
           settle('none', closeReason);
           return outcome;
         }
+        const consented = consentResult.allowed;
         if (consented !== true) {
-          settle('none', 'consent');
+          // رفض الموافقة (false) منفصل عن فشلها (استثناء): المرحلة `consent`
+          // والخطأ الأصلي يُمرَّر للتشخيص، لا يُصنَّف فشل تحميل.
+          settle(
+            'none',
+            consentResult.threw ? 'error' : 'consent',
+            failureAt('consent', consentResult.error),
+          );
           return outcome;
         }
       }

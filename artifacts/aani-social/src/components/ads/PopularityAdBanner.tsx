@@ -41,6 +41,7 @@ import {
   createAdFailureDiagnostic,
   logAdFailureDiagnostic,
   type AdFailureDiagnostic,
+  type AdFailureStage,
 } from '@/lib/ads/adFailureDiagnostics';
 import {
   POPULARITY_BANNER_PLATFORMS,
@@ -193,6 +194,8 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
     const acquire = async (): Promise<PlacementLease | null> => {
       // واجهة الإضافة وحدها عند الحاجة: لا مكتبة أصلية على الويب.
       let api: NativeFeedApi | null = null;
+      let importFailed = false;
+      let importError: unknown;
       try {
         const mod = (await import('@capacitor-community/admob')) as unknown as {
           NativeAdFeed?: {
@@ -208,10 +211,16 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
             smallTemplate: small,
           };
         }
-      } catch {
+      } catch (error) {
+        importFailed = true;
+        importError = error;
         api = null;
       }
-      if (!api) return null;
+      if (!api) {
+        // فشل استيراد الإضافة خطأ أصلي يُمرَّر للتشخيص، لا يُسقط إلى no_provider.
+        if (importFailed) throw importError;
+        return null;
+      }
 
       // مدير واحد لهذه النافذة (لا مدير لكل إعادة رسم)، بقالب Small
       // (120px) وباستثناء نافذة الشعبية من الإيقاف العام.
@@ -222,7 +231,11 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
         overlay: popularitySheetOverlay,
         createOptions: { template: api.smallTemplate },
       });
-      if (!acquired.ok) return null;
+      if (!acquired.ok) {
+        // خطأ إنشاء/تهيئة المدير الأصلي يُمرَّر للتشخيص كما هو.
+        if (acquired.error !== undefined) throw acquired.error;
+        return null;
+      }
       manager = acquired.manager;
       managerRef.current = acquired.manager;
       releaseManager = acquired.release;
@@ -273,13 +286,15 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
           wanted: () => active && Boolean(elementRef.current),
           consent: () => ensureAdConsent(),
           acquire,
-          settle: (outcome, _reason, failure) => {
+          settle: (outcome, reason, failure) => {
             // التشخيص يُبنى من الفشل الأصلي قبل أي إخفاء/إفراغ؛ لا يغيّر الحالة.
+            const stage: AdFailureStage = failure?.stage
+              ?? (reason === 'consent' ? 'consent' : 'load');
             const nextDiagnostic = outcome === 'shown'
               ? null
               : createAdFailureDiagnostic({
                 placement: 'popularity_sheet',
-                stage: failure?.stage ?? 'load',
+                stage,
                 error: failure?.error,
               });
             if (nextDiagnostic) {

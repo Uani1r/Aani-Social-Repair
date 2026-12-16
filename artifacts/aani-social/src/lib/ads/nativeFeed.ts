@@ -312,6 +312,8 @@ export interface NativeFeedManager {
   attached(): number;
   /** تفاصيل آخر فشل لهذه الشريحة إن وُجدت (تشخيص محلي فقط). */
   failure(slotKey: string): NativeFeedLoadFailure | null;
+  /** خطأ إنشاء/تهيئة المدير الأصلي إن وُجد (تسجيل المستمعات أو إيقاف الإنشاء). */
+  initializationError?(): unknown;
 }
 
 /** تنظيف لا يرمي: فشل detach/remove/destroy لا يُسقط التخلص من الموارد. */
@@ -500,6 +502,8 @@ export function createNativeFeedManager(input: {
   };
   let readyState: 'idle' | 'ready' | 'failed' = 'idle';
   let readyPromise: Promise<boolean> | null = null;
+  /** خطأ التهيئة الأصلي (تسجيل المستمعات أو إيقاف الإنشاء) للتشخيص فقط. */
+  let initError: unknown;
   let destroyed = false;
   /**
    * عمليات إرفاق أصلية بدأت وما زالت جارية: مهلة التحميل قد تنتهي قبل
@@ -663,7 +667,8 @@ export function createNativeFeedManager(input: {
           listener = await addListener(event, (payload) => {
             dispatch(payload, kind);
           });
-        } catch {
+        } catch (error) {
+          if (!destroyed) initError = error;
           return false;
         }
         // اكتمل التسجيل بعد طلب التدمير: يُزال فوراً ولا يُعتمد ولا يُضاف إلى
@@ -718,6 +723,7 @@ export function createNativeFeedManager(input: {
       } catch (error) {
         // مدير مُدمَّر أثناء المحاولة: لا معنى لحالة حجب بعده.
         if (!destroyed) {
+          initError = error;
           pauseFailed = true;
           pauseDone = false;
           try {
@@ -1063,6 +1069,9 @@ export function createNativeFeedManager(input: {
       const failure = failures.get(key);
       return failure ? { ...failure } : null;
     },
+    initializationError() {
+      return initError;
+    },
   };
 }
 
@@ -1070,7 +1079,7 @@ export function createNativeFeedManager(input: {
 
 type ManagerCreation =
   | { ok: true; manager: NativeFeedManager; unwatch: () => void }
-  | { ok: false; reason: NativeFeedReason };
+  | { ok: false; reason: NativeFeedReason; error?: unknown };
 
 interface FeedManagerEntry {
   manager: NativeFeedManager;
@@ -1245,8 +1254,9 @@ async function createManagerOnce(input: {
       template: template ?? input.api.mediumTemplate,
       ...createOptions,
     });
-  } catch {
-    return { ok: false, reason: 'error' };
+  } catch (error) {
+    // خطأ إنشاء المدير الأصلي يُحفظ كما هو للتشخيص (لا يُسقَط إلى خطأ بلا تفاصيل).
+    return { ok: false, reason: 'error', error };
   }
 
   const manager = createNativeFeedManager({
@@ -1258,8 +1268,11 @@ async function createManagerOnce(input: {
   // لا مدير صالح بلا مستمعَي الظهور والفشل: يُدمَّر المقبض كله.
   const ready = await manager.ready();
   if (!ready) {
+    const error = manager.initializationError?.();
     await manager.destroy();
-    return { ok: false, reason: 'error' };
+    return error !== undefined
+      ? { ok: false, reason: 'error', error }
+      : { ok: false, reason: 'error' };
   }
 
   // نافذة مفتوحة عند الإنشاء: يُنتظر اكتمال الإيقاف قبل أي إرفاق، وفشله
@@ -1267,8 +1280,11 @@ async function createManagerOnce(input: {
   if (input.overlay.open()) {
     const pausedOk = await manager.pause();
     if (!pausedOk) {
+      const error = manager.initializationError?.();
       await manager.destroy();
-      return { ok: false, reason: 'error' };
+      return error !== undefined
+        ? { ok: false, reason: 'error', error }
+        : { ok: false, reason: 'error' };
     }
   }
 
@@ -1278,7 +1294,7 @@ async function createManagerOnce(input: {
 
 export type OpenNativeFeedManagerResult =
   | { ok: true; manager: NativeFeedManager; release: () => void }
-  | { ok: false; reason: NativeFeedReason };
+  | { ok: false; reason: NativeFeedReason; error?: unknown };
 
 /**
  * يحصل على مدير التدفق المشترك لهذه الشاشة (يُنشأ مرة واحدة لكل feedId).
@@ -1338,7 +1354,7 @@ export async function acquireNativeFeedManager(input: {
     };
     pendingManagers.set(feedId, slot);
     slot.promise = createManagerOnce({ ...input, unitId, feedId, overlay })
-      .catch((): ManagerCreation => ({ ok: false, reason: 'error' }))
+      .catch((error): ManagerCreation => ({ ok: false, reason: 'error', error }))
       .then((result) => {
         // الوعد يُزال بعد الحسم: نجاح يترك المدير في الخريطة، وفشل يسمح بإعادة
         // المحاولة بإنشاء جديد.
@@ -1358,7 +1374,11 @@ export async function acquireNativeFeedManager(input: {
   pending.users += 1;
 
   const creation = await pending.promise;
-  if (!creation.ok) return { ok: false, reason: creation.reason };
+  if (!creation.ok) {
+    return creation.error !== undefined
+      ? { ok: false, reason: creation.reason, error: creation.error }
+      : { ok: false, reason: creation.reason };
+  }
   const entry = feedManagers.get(feedId);
   if (!entry) return { ok: false, reason: 'error' };
   return {

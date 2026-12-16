@@ -7,6 +7,7 @@ import {
   createAdFailureDiagnostic,
   logAdFailureDiagnostic,
   type AdFailureDiagnostic,
+  type AdFailureStage,
 } from '@/lib/ads/adFailureDiagnostics';
 import { activePlacementSettings, cancelAdImpression, confirmAdImpression, reserveAdImpression } from '@/lib/ads';
 import { nativeFormatFor, nativePlacementSupported, nativePlatformOf } from '@/lib/ads/formats';
@@ -310,6 +311,8 @@ export default function ReelAdSlide({
         return lease;
       }
       let api: NativeFeedApi | null = null;
+      let importFailed = false;
+      let importError: unknown;
       try {
         const mod = await import('@capacitor-community/admob') as unknown as {
           NativeAdFeed?: { create(options: unknown): Promise<NativeFeedSessionHandle> };
@@ -321,10 +324,16 @@ export default function ReelAdSlide({
             mediumTemplate: mod.NativeAdTemplate?.Medium,
           };
         }
-      } catch {
+      } catch (error) {
+        importFailed = true;
+        importError = error;
         api = null;
       }
-      if (!api) return null;
+      if (!api) {
+        // فشل استيراد الإضافة خطأ أصلي يُمرَّر للتشخيص، لا يُسقط إلى no_provider.
+        if (importFailed) throw importError;
+        return null;
+      }
       const acquired = await acquireNativeFeedManager({
         api,
         unitId,
@@ -345,7 +354,11 @@ export default function ReelAdSlide({
           },
         },
       });
-      if (!acquired.ok) return null;
+      if (!acquired.ok) {
+        // خطأ إنشاء/تهيئة المدير الأصلي يُمرَّر للتشخيص كما هو.
+        if (acquired.error !== undefined) throw acquired.error;
+        return null;
+      }
       manager = acquired.manager;
       releaseManager = acquired.release;
       return lease;
@@ -374,9 +387,11 @@ export default function ReelAdSlide({
           setRenderPending(settled.renderPending);
           return;
         }
+        const stage: AdFailureStage = failure?.stage
+          ?? (reason === 'consent' ? 'consent' : 'load');
         const nextDiagnostic = createAdFailureDiagnostic({
           placement: 'reels',
-          stage: failure?.stage ?? 'load',
+          stage,
           error: failure?.error,
         });
         if (nextDiagnostic) {
