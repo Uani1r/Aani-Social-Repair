@@ -88,10 +88,10 @@ declare
   v_expected integer;
   v_tx record;
   v_keys text[] := array[]::text[];
-  v_sender constant uuid := 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
-  v_recipient constant uuid := 'bbbbbbbb-bbbb-bbbb-bbbbbbbbbbbb';
+  v_sender constant uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  v_recipient constant uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 begin
-  perform set_config('request.jwt.claims', '{"sub":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}', true);
+  perform set_config('request.jwt.claims', '{"sub":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}', true);
 
   for v_gift in
     select id, name, price, popularity_points

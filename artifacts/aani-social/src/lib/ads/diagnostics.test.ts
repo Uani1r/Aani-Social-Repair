@@ -330,64 +330,46 @@ test('بانر وسم الشعبية: لكل منصة وحدته وصيغته، 
   assert.equal(iosNoUnit.popularityBanner.state, 'unit_missing');
 
   // وحدة منصة لا تفعّل منصة أخرى: متغيّرات Android وحدها في البيئة.
-  const androidEnv = {
-    VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER: 'android-pop',
-    VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: 'legacy-pop',
-  };
-  const fromAndroidEnv = (platform: 'android' | 'ios' | 'web') =>
+  const bannerFor = (
+    platform: 'android' | 'ios' | 'web',
+    env: Record<string, string>,
+  ) =>
     adsDiagnostics({
       platform,
       settings: settings(),
       webUnitFor: () => false,
       nativeUnitFor: () => UNIT,
       popularityBannerUnitFor: (bannerPlatform) =>
-        readPopularityBannerUnitFor(bannerPlatform, androidEnv),
+        readPopularityBannerUnitFor(bannerPlatform, env),
       popularityBannerWebConfigured: true,
       rewardedWebConfigured: false,
     }).popularityBanner;
-  assert.equal(fromAndroidEnv('android').state, 'enabled');
-  assert.equal(fromAndroidEnv('ios').state, 'unit_missing', 'وحدة Android على iOS');
-  assert.equal(fromAndroidEnv('web').state, 'unit_missing', 'وحدة Android على الويب');
 
-  // وحدة iOS وحدها لا تفعّل Android ولا الويب، ولا يُقرأ فيها القديم.
-  const iosEnv = {
-    VITE_ADS_IOS_UNIT_POPULARITY_BANNER: 'ios-pop',
-    VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: 'legacy-pop',
+  const androidEnv = {
     VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER: 'android-pop',
+    VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: 'legacy-pop',
   };
-  for (const platform of ['android', 'web'] as const) {
-    const banner = adsDiagnostics({
-      platform,
-      settings: settings(),
-      webUnitFor: () => false,
-      nativeUnitFor: () => UNIT,
-      popularityBannerUnitFor: (bannerPlatform) =>
-        readPopularityBannerUnitFor(bannerPlatform, iosEnv),
-      popularityBannerWebConfigured: true,
-      rewardedWebConfigured: false,
-    }).popularityBanner;
-    assert.equal(banner.state, 'unit_missing', `وحدة iOS على ${platform}`);
-  }
+  assert.equal(bannerFor('android', androidEnv).state, 'enabled');
+  assert.equal(bannerFor('ios', androidEnv).state, 'unit_missing', 'وحدة Android على iOS');
+  assert.equal(bannerFor('web', androidEnv).state, 'unit_missing', 'وحدة Android على الويب');
+
+  // توافق Android القديم يُقرأ لـAndroid وحده ولا يُفعّل iOS ولا الويب.
+  const legacyEnv = { VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: 'legacy-pop' };
+  assert.equal(bannerFor('android', legacyEnv).state, 'enabled', 'توافق Android القديم');
+  assert.equal(bannerFor('ios', legacyEnv).state, 'unit_missing', 'القديم على iOS');
+  assert.equal(bannerFor('web', legacyEnv).state, 'unit_missing', 'القديم على الويب');
+
+  // وحدة iOS وحدها لا تفعّل Android ولا الويب.
+  const iosEnv = { VITE_ADS_IOS_UNIT_POPULARITY_BANNER: 'ios-pop' };
+  assert.equal(bannerFor('ios', iosEnv).state, 'enabled');
+  assert.equal(bannerFor('android', iosEnv).state, 'unit_missing', 'وحدة iOS على Android');
+  assert.equal(bannerFor('web', iosEnv).state, 'unit_missing', 'وحدة iOS على الويب');
 
   // وحدة الويب وحدها لا تفعّل Android ولا iOS (وحتى مع شبكة GAM مضبوطة).
-  const webOnlyEnv = {
-    VITE_ADS_WEB_UNIT_POPULARITY_BANNER: 'web-pop',
-    VITE_ADS_IOS_UNIT_POPULARITY_BANNER: 'ios-pop',
-    VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER: 'android-pop',
-  };
-  for (const platform of ['android', 'ios'] as const) {
-    const banner = adsDiagnostics({
-      platform,
-      settings: settings(),
-      webUnitFor: () => false,
-      nativeUnitFor: () => UNIT,
-      popularityBannerUnitFor: (bannerPlatform) =>
-        readPopularityBannerUnitFor(bannerPlatform, webOnlyEnv),
-      popularityBannerWebConfigured: true,
-      rewardedWebConfigured: false,
-    }).popularityBanner;
-    assert.equal(banner.state, 'unit_missing', `وحدة الويب على ${platform}`);
-  }
+  const webOnlyEnv = { VITE_ADS_WEB_UNIT_POPULARITY_BANNER: 'web-pop' };
+  assert.equal(bannerFor('web', webOnlyEnv).state, 'enabled');
+  assert.equal(bannerFor('android', webOnlyEnv).state, 'unit_missing', 'وحدة الويب على Android');
+  assert.equal(bannerFor('ios', webOnlyEnv).state, 'unit_missing', 'وحدة الويب على iOS');
 });
 
 test('نص الحالة يسمّي المنصة ولا يخلط Android بـiOS', () => {
