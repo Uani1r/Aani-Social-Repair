@@ -127,7 +127,7 @@ const storyInterstitialPreload = createStoryAdPreload({
     }, {
       deadlineMs: AD_NATIVE_PREPARE_DEADLINE_MS,
       // الفشل الأصلي (خطأ `prepareInterstitial` أو انتهاء الحدّ) يُبلغ للتوثيق
-      // بأصله، فلا يُلفَّ في خطأ عام ولا يُحوَّل إلى false مُعدِماً لتفاصيله.
+      // بأصله، فلا يُلفَّ في خطأ عام ولا يُحوَّل إلى false معدماً لتفاصيله.
       onFailure: (failure) => reportFailure(failure),
     });
     if (loaded === true) return;
