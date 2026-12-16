@@ -3,7 +3,7 @@
  *
  * - يُفعَّل بعلامة بناء صريحة (`__AD_FAILURE_DIAGNOSTICS__`) تُحشى من
  *   `VITE_AD_FAILURE_DIAGNOSTICS === 'true'` في `vite.config.ts`، لا من
- *   `import.meta.env.DEV`: فبناء Debug الذي لا يضبط العلامة لا يعرض تشخيصاً.
+ *   شرط DEV: فبناء Debug الذي لا يضبط العلامة لا يعرض تشخيصاً.
  * - في Release يُستبدل هذا الملف كله (`vite.config.ts` alias) ببديل بلا نصوص
  *   تشخيص ولا تسجيل تفاصيل، فلا تبقى واجهة ولا نصوص في الحزمة النهائية.
  * - كل تفاصيل الخطأ تُنقّى قبل العرض أو التسجيل: لا رموز Bearer ولا JWT ولا
@@ -14,7 +14,7 @@ import type { AdPlacement } from './types';
 
 declare const __AD_FAILURE_DIAGNOSTICS__: boolean | undefined;
 
-/** هل علامة بناء التشخيص مفعّلة؟ (العلامة وحدها، لا `import.meta.env.DEV`) */
+/** هل علامة بناء التشخيص مفعّلة؟ (العلامة وحدها، لا شرط DEV) */
 function readDiagnosticsFlag(): boolean {
   return typeof __AD_FAILURE_DIAGNOSTICS__ !== 'undefined'
     && __AD_FAILURE_DIAGNOSTICS__ === true;

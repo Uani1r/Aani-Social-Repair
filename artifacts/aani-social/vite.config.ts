@@ -78,7 +78,7 @@ export default defineConfig(async ({ mode }) => {
   }
 
   // تشخيص أخطاء AdMob: علامة بناء صريحة (`VITE_AD_FAILURE_DIAGNOSTICS=true`)
-  // يضبطها بناء Debug وحده، لا `import.meta.env.DEV`. عند غيابها يُستبدل
+  // يضبطها بناء Debug وحده، لا شرط DEV. عند غيابها يُستبدل
   // ملف التشخيص وواجهته ببديلين بلا نصوص تشخيص ولا تسجيل تفاصيل في Release.
   const adFailureDiagnostics = process.env.VITE_AD_FAILURE_DIAGNOSTICS === 'true';
 

@@ -65,7 +65,7 @@ on:
 
 env:
   # تشخيص مؤقت لأخطاء Google AdMob في APK Debug وحده (علامة بناء صريحة، لا
-  # import.meta.env.DEV). لا تُضبط في Release ولا في CI العام، فيُستبدل التشخيص
+  # شرط DEV). لا تُضبط في Release ولا في CI العام، فيُستبدل التشخيص
   # وواجهته ببديلين بلا نصوص في أي حزمة Release.
   VITE_AD_FAILURE_DIAGNOSTICS: 'true'
   # عزل نسخة Debug: كل الوحدات معرّفات Google الاختبارية الرسمية، ولا وحدة
