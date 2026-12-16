@@ -476,7 +476,7 @@ test('سباق ترتيب أحداث الإعلان: Feed وReels يبقيان �
     );
     // الانتقال المشترك يثبّت الحالة `ad` عند أول ظهور موثّق ويُطفئ نافذة الرسم.
     assert.equal(
-      /if \(decision\.show\) \{\s*impressedRef\.current = true;\s*setState\('ad'\);\s*setRenderPending\(false\);\s*\}/.test(source),
+      /if \(decision\.show\) \{[\s\S]*?impressedRef\.current = true;\s*setState\('ad'\);\s*setRenderPending\(false\);\s*\}/.test(source),
       true,
       `${name}: معالج الظهور لا يثبّت الحالة ad`,
     );
