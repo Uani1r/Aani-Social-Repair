@@ -355,7 +355,6 @@ test('لا إعلان وهمي: لا عرض قبل nativeAdLoaded، ولا مس�
   assert.equal(providerNative.includes('Promise.race([preparing, aborted])'), true);
 });
 
-
 test('الإعلان المحمّل ليس ظهوراً: لا بطاقة ولا «إعلان/ممول» إلا بعد nativeAdImpression', async () => {
   const {
     AD_RENDER_TIMEOUT_MS,
@@ -701,4 +700,128 @@ test('nativeAdImpression قبل onLoadSettled: Feed وReels يحفظان الظ�
     lateAgain.renderTimeout();
     assert.equal(lateAgain.sim.state, 'ad', `${name}: سحب بعد ظهور وصل ضمن النافذة`);
   }
+});
+
+test('بانر الشعبية: شريط أفقي صغير بأصغر مقاس يقبله قالب Small في الإضافة', () => {
+  // أصغر مقاس صالح لقالب Small في الإضافة المثبتة 8.5.1 هو 120×120 منطقياً
+  // على المنصتين: Android `minimumHeight = 120 * density` وiOS
+  // `placement.rect.height >= 120` يرفضان أي موضع أصغر فلا يُعرض الإعلان،
+  // و`docs/native-ads.md`: «Small slots must be at least 120×120px».
+  // لذلك لا يُخفَّض الارتفاع إلى 56–64 ولا يُقصّ الإعلان.
+  const height = popularityBanner.match(/const AD_SLOT_HEIGHT = (\d+);/);
+  assert.ok(height, 'ارتفاع الشريحة غير معرّف');
+  assert.ok(Number(height[1]) >= 120, 'ارتفاع أقل من 120 يُسقط الإعلان في الإضافة');
+  assert.equal(popularityBanner.includes('docs/native-ads.md'), true, 'قيد القالب غير موثق');
+  assert.equal(popularityBanner.includes('NativeAdExecutor'), true, 'قياس الإضافة غير موثق');
+  assert.equal(popularityBanner.includes('56–64'), true, 'سبب عدم تخفيض الارتفاع غير مذكور');
+
+  // شريط أفقي: العلامتان في عمود جانبي داخل ارتفاع الشريحة نفسه (لا صفّ فوق
+  // الشريحة يزيد ارتفاع الحاوية)، والشريحة flex-1 بجانبهما على عرض النافذة.
+  assert.equal(
+    popularityBanner.includes("'flex shrink-0 items-stretch gap-2 border-b border-white/10 px-3 py-1'"),
+    true,
+    'حاوية الشريط الأفقية غير موجودة',
+  );
+  assert.equal(popularityBanner.includes('items-center gap-1.5 pb-1'), false, 'صفّ العلامات فوق الشريحة ما زال موجوداً');
+  const strip = popularityBanner.slice(popularityBanner.indexOf("'flex shrink-0 items-stretch gap-2"));
+  const stripFlat = strip.replace(/\s+/g, '');
+  assert.equal(strip.includes('flex w-[34px] shrink-0 flex-col items-center justify-center gap-1'), true, 'عمود العلامتين الجانبي');
+  assert.equal(strip.includes('min-w-0 flex-1 overflow-hidden rounded-xl'), true, 'الشريحة تأخذ بقيّة العرض');
+  assert.ok(stripFlat.indexOf('>إعلان<') > 0, 'علامة إعلان غير معروضة');
+  assert.ok(
+    stripFlat.indexOf('>إعلان<') < stripFlat.indexOf('data-ad-container="popularity_sheet"'),
+    'العلامة بعد الشريحة',
+  );
+
+  // أثناء التحميل أو الفشل: لا مساحة محجوزة ولا صندوق أسود، ولا إعلان مخفيّ.
+  assert.equal(popularityBanner.includes('pointer-events-none h-0 w-full overflow-hidden'), true);
+  assert.equal(popularityBanner.includes("if (!canShow || state === 'none') return null;"), true);
+  assert.equal(popularityBanner.includes("data-ad-state={showing ? 'shown' : 'loading'}"), true);
+  assert.equal(popularityBanner.includes("setState(outcome === 'shown' ? 'ad' : 'none')"), true);
+
+  // نوع الوحدة والقالب والطابور والمدير والموافقة كما هي (لا تغيير وظيفي).
+  assert.equal(popularityBanner.includes('smallTemplate'), true);
+  assert.equal(popularityBanner.includes('NativeAdTemplate?.Small'), true);
+  assert.equal(popularityBanner.includes('adPreloadQueue'), true);
+  assert.equal(popularityBanner.includes('acquireNativeFeedManager('), true);
+  assert.equal(popularityBanner.includes('consent: () => ensureAdConsent()'), true);
+});
+
+test('نافذة الشعبية: ارتفاع 90dvh وكل العناصر ظاهرة عند الفتح بلا تمرير', () => {
+  // النافذة الرئيسية أعلى (90dvh) ونافذة السجل الثانية تبقى 68dvh كما هي.
+  assert.equal(
+    popularitySheet.includes('z-[2010] h-[90dvh] max-h-[90dvh] rounded-t-[24px]'),
+    true,
+    'ارتفاع النافذة الرئيسية ليس 90dvh',
+  );
+  assert.equal(popularitySheet.includes('z-[2070] h-[68dvh] max-h-[68dvh] rounded-t-[24px]'), true, 'نافذة السجل تغيّرت');
+  assert.equal(popularitySheet.split(' h-[68dvh]').length - 1, 1, 'نافذة السجل وحدها تبقى 68dvh');
+  assert.equal(popularitySheet.split(' h-[90dvh]').length - 1, 1, 'ارتفاع 90dvh للنافذة الرئيسية وحدها');
+
+  // كل عناصر النافذة الرئيسية موجودة وبترتيبها: العنوان ← الإعلان ← بطاقة
+  // الشعبية ← الرصيد والشحن والربح ← شبكة الهدايا ← ملخص الهدية ← الإرسال.
+  const at = (needle: string) => {
+    const index = popularitySheet.indexOf(needle);
+    assert.ok(index >= 0, `عنصر مفقود في النافذة: ${needle}`);
+    return index;
+  };
+  const header = at('>وسم الشعبية</h2>');
+  const ad = at('<PopularityAdBanner open={open} />');
+  const card = at('إجمالي وسم الشعبية');
+  const total = at('{totalReceived} هدية مستلمة');
+  const balance = at('aria-label="العملات والشحن"');
+  const earn = at('<EarnFreeAdButton currentUserId={currentUserId} />');
+  const grid = at('grid grid-cols-3');
+  const summary = at('{selectedGift && !sending && (');
+  const send = at('اختر هدية للإرسال');
+  assert.ok(header < ad && ad < card && card < total && total < balance && balance < earn, 'ترتيب العنوان والإعلان والبطاقة والرصيد');
+  assert.ok(earn < grid && grid < summary && summary < send, 'ترتيب الشبكة والملخص والإرسال');
+  assert.equal(popularitySheet.includes('Array.from({ length: 6 }'), true, 'ست خانات هدايا');
+
+  // زر الإرسال ثابت خارج منطقة التمرير ومحترم للحافة الآمنة السفلية.
+  const sendBlock = popularitySheet.slice(popularitySheet.indexOf('زر إرسال الهدية: ثابت داخل النافذة'));
+  assert.equal(sendBlock.includes('shrink-0 border-t border-white/10'), true, 'الإرسال خارج منطقة التمرير');
+  assert.equal(sendBlock.includes('pb-[max(10px,env(safe-area-inset-bottom))]'), true, 'الحافة الآمنة السفلية');
+  assert.equal(sendBlock.includes('disabled={!selectedGift || sending || selectedGift.price > balance}'), true, 'شرط الإرسال تغيّر');
+
+  // المسافات رأسية مرنة حسب ارتفاع الشاشة (تخطيط أكثر كثافة للشاشات القصيرة)
+  // بدل إخفاء عنصر أو قصّ محتوى.
+  assert.equal(popularitySheet.includes('space-y-[clamp('), true, 'المسافات غير مرنة حسب ارتفاع الشاشة');
+  assert.equal(popularitySheet.includes('p-[clamp('), true, 'الحشو غير مرن حسب ارتفاع الشاشة');
+  assert.equal(popularitySheet.includes('py-[clamp('), true, 'حشو الأزرار غير مرن حسب ارتفاع الشاشة');
+  assert.equal(popularitySheet.includes('pb-[clamp(6px,1dvh,12px)]'), true, 'الحشو السفلي للمحتوى غير مرن');
+
+  // النافذة الرئيسية وحدها: لا فئة إخفاء لأي عنصر، ومنطقة تمرير واحدة للمحتوى
+  // (احتياط للأجهزة القصيرة جداً) والإعلان والإرسال خارجها.
+  const mainSheet = popularitySheet.slice(0, popularitySheet.indexOf('const logRoot'));
+  const classNames = [...mainSheet.matchAll(/className="([^"]*)"/g)].map(match => match[1]).join(' ');
+  assert.equal(/(^|\s)hidden(\s|$)/.test(classNames), false, 'عنصر مخفي في النافذة الرئيسية');
+  assert.equal(mainSheet.split('overflow-y-auto').length - 1, 1, 'أكثر من منطقة تمرير في النافذة');
+  assert.equal(mainSheet.includes('<div className="min-h-0 flex-1 overflow-y-auto'), true, 'المحتوى خارج مساحة مرنة');
+});
+
+test('وسم الشعبية: الإرسال والسجل والبيانات كما هي بلا تغيير وظيفي', () => {
+  // الإرسال: نفس المفتاح ونفس المحاولة وحسم النتيجة غير المحسومة (لا خصم مزدوج).
+  assert.equal(popularitySheet.includes('resolveSendAttempt(attempt, {'), true, 'مفتاح المحاولة تغيّر');
+  assert.equal(popularitySheet.includes('await sendGift('), true, 'نداء الإرسال تغيّر');
+  assert.equal(popularitySheet.includes("setAttempt({ ...activeAttempt, status: 'inconclusive' })"), true, 'حالة عدم الحسم تغيّرت');
+  assert.equal(popularitySheet.includes("toast.error(result.error || 'فشل إرسال الهدية.')"), true, 'رفض الخادم تغيّر');
+  // البيانات: نفس القراءات ونفس المصادر عند الفتح وعند الإرسال وعند «تحميل المزيد».
+  assert.equal(popularitySheet.includes('fetchPopularity(userId)'), true, 'قراءة الشعبية تغيّرت');
+  assert.equal(popularitySheet.includes('fetchReceivedGifts({ userId, page: 0 })'), true, 'قراءة السجل تغيّرت');
+  assert.equal(popularitySheet.includes('fetchReceivedGifts({ userId, page: page + 1 })'), true, 'تحميل المزيد تغيّر');
+  assert.equal(popularitySheet.includes('await fetchGiftCatalog()'), true, 'كتالوج الهدايا تغيّر');
+  assert.equal(popularitySheet.includes('void Promise.all([refresh(), fetchCatalog()])'), true, 'تحديث الفتح تغيّر');
+  // نافذة السجل الثانية كما هي: قائمة الهدايا المستلمة و«تحميل المزيد».
+  const logBlock = popularitySheet.slice(popularitySheet.indexOf('const logRoot'));
+  assert.equal(logBlock.includes('سجل وسم الشعبية'), true, 'عنوان السجل تغيّر');
+  assert.equal(logBlock.includes('<ListSkeleton count={5} compact'), true, 'هيكل تحميل السجل تغيّر');
+  assert.equal(logBlock.includes('تحميل المزيد'), true, 'زر تحميل المزيد تغيّر');
+
+  // طلب إعلان واحد لكل فتح: مفتاح الطابور نفسه في إعادة الرسم، والإغلاق يحرّر
+  // الموارد (لا طلب مكرر ولا مدير مسرَّب عند الفتح والإغلاق المتكرر).
+  assert.equal(popularityBanner.includes('const preloadKey = `popularity:${unit}`;'), true, 'مفتاح الطلب المكرر تغيّر');
+  assert.equal(popularityBanner.includes('void lifecycle.start();'), true, 'بدء الدورة تغيّر');
+  assert.equal(popularityBanner.includes('await releaseSlot();'), true, 'تفريغ الموارد تغيّر');
+  assert.equal(popularityBanner.includes('void lifecycle.close();'), true, 'إغلاق الدورة تغيّر');
 });

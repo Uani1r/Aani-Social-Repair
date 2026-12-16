@@ -1,10 +1,19 @@
 /**
  * إعلان Native Banner داخل نافذة وسم الشعبية — أسفل العنوان مباشرة.
  *
- * - الصيغة: `NativeAdFeed` بقالب Small (120px) مرسوم داخل عنصر عادي في
- *   النافذة، لا بانر AdMob على حافة الشاشة. المساحة وعلامتا «إعلان/ممول»
- *   تظهران بعد `nativeAdLoaded` وحده: أثناء التحميل لا مساحة محجوزة ولا صندوق
- *   أسود، والحاوية مقصوصة فحسب ليرسم فوقها SDK. ولا يغطي زر الإرسال ولا المحتوى.
+ * - الصيغة: `NativeAdFeed` بقالب Small مرسوم داخل عنصر عادي في النافذة، لا بانر
+ *   AdMob على حافة الشاشة — في شريط أفقي صغير: علامتا «إعلان/ممول» في عمود
+ *   جانبي داخل ارتفاع الشريحة نفسه، فلا حشو رأسي زائد ولا مساحة محجوزة أثناء
+ *   التحميل ولا صندوق أسود، والحاوية مقصوصة فحسب ليرسم فوقها SDK.
+ * - القياس: أصغر مقاس يقبله قالب Small في الإضافة المثبتة (8.5.1) هو 120×120
+ *   منطقياً على Android وiOS معاً. `NativeAdExecutor.applyPlacement` في
+ *   الإضافة يرفض أي موضع أصغر (Android: `minimumHeight = 120 * density`،
+ *   وiOS: `placement.rect.height >= 120`) فلا يُعرض الإعلان إطلاقاً، و
+ *   `docs/native-ads.md` ينص: «Small slots must be at least 120×120px ...
+ *   Smaller slots are not loaded». لذلك يبقى ارتفاع الشريحة 120 (أصغر مقاس
+ *   صالح) ولا يُضبط 56–64 بالقوة لأنه يُسقط الإعلان أو يقصّه. ولا يتغيّر نوع
+ *   الوحدة (Native) ولا مسار التحميل. ولا يستقبل Small إعلان فيديو: الإضافة
+ *   تفشل تحميله برمز ‎-1، والوحدة الافتراضية هنا صورية.
  * - التحميل عبر **الطابور المشترك** (`adPreloadQueue`) نفسه: مفتاح واحد لهذا
  *   الموضع، فإعادة الرسم لا تبدأ طلباً ثانياً، وفشل التحميل يُخفي المساحة.
  * - مدير واحد لهذه النافذة عبر `acquireNativeFeedManager`، ولا نظام تحميل
@@ -52,7 +61,12 @@ const popularitySheetOverlay = createDocumentOverlayState(
 /** تسلسل مفاتيح الشرائح: مفتاح فريد لكل تركيب، فلا إعادة استخدام مفتاح. */
 let slotSequence = 0;
 
-/** ارتفاع قالب Small في الإضافة: 120px، وهو ما تُحجز مساحته بالضبط. */
+/**
+ * ارتفاع الشريحة: 120 هو أصغر مقاس صالح لقالب Small في الإضافة 8.5.1
+ * (`NativeAdExecutor`: 120dp على Android و120pt على iOS، و`docs/native-ads.md`:
+ * «Small slots must be at least 120×120px ... Smaller slots are not loaded»).
+ * أي أصغر يُرفض موضعه فلا يُعرض الإعلان — لا يُخفَّض إلى 56–64 ولا يُقصّ.
+ */
 const AD_SLOT_HEIGHT = 120;
 
 type PopularityAdBannerProps = {
@@ -278,11 +292,14 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
   // محجوزة ولا صندوق أسود، والحاوية موجودة مقصوصة فحسب ليرسم فوقها SDK جوجل.
   const showing = state === 'ad';
 
+  // شريط أفقي صغير: علامتا «إعلان/ممول» في عمود جانبي داخل ارتفاع الشريحة
+  // نفسه (بلا حشو رأسي فوق الشريحة)، والشريحة بجانبهما ممتدة على عرض النافذة.
+  // أثناء التحميل أو الفشل (`'none'`) لا مساحة ولا صندوق أسود.
   return (
     <div
       className={
         showing
-          ? 'shrink-0 border-b border-white/10 px-3 pb-2 pt-1'
+          ? 'flex shrink-0 items-stretch gap-2 border-b border-white/10 px-3 py-1'
           : 'pointer-events-none h-0 w-full overflow-hidden'
       }
       data-ad-placement="popularity_sheet"
@@ -291,8 +308,11 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
       aria-hidden={showing ? undefined : true}
     >
       {showing ? (
-        <div className="flex items-center gap-1.5 pb-1">
-          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+        <div
+          className="flex w-[34px] shrink-0 flex-col items-center justify-center gap-1"
+          dir="rtl"
+        >
+          <span className="rounded bg-white/10 px-1 py-0.5 text-[10px] font-bold leading-none text-white">
             إعلان
           </span>
           <span className="text-[10px] leading-none text-zinc-500">ممول</span>
@@ -301,7 +321,7 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
       {/* المساحة التي يرسم فوقها SDK جوجل الإعلان داخل النافذة. */}
       <div
         ref={elementRef}
-        className="w-full overflow-hidden rounded-xl"
+        className="min-w-0 flex-1 overflow-hidden rounded-xl"
         style={{ height: AD_SLOT_HEIGHT }}
         data-ad-container="popularity_sheet"
       />
