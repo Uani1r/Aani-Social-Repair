@@ -175,8 +175,18 @@ test('بوّابة الموافقة المشتركة تخدم كل مواضع An
   // وNative (المزوّد نفسه) وRewarded (adRewards) وبانر الشعبية — كلها البوّابة
   // نفسها، فلا منطق موافقة ثانٍ لكل موضع. ودورة الطلب المشتركة هي التي تنفّذ
   // الموافقة، فالمكوّن يمرر البوّابة إليها ولا يقرأ UMP بنفسه.
-  assert.equal(nativeAdFrame.includes('consent: ensureAdConsent'), true, 'إعلان التدفق بلا البوّابة');
-  assert.equal(reelAdSlide.includes('consent: ensureAdConsent'), true, 'إعلان الريلز بلا البوّابة');
+  // الاختبار يحقن منفذ وقت تشغيل بديلاً (`runtime`) في المكوّنين، والافتراضي في
+  // الإنتاج بلا منفذ فيعود إلى البوّابة المشتركة نفسها — فالبوّابة باقية في المسار.
+  assert.equal(
+    nativeAdFrame.includes('consent: runtime?.consent ?? ensureAdConsent'),
+    true,
+    'إعلان التدفق بلا البوّابة',
+  );
+  assert.equal(
+    reelAdSlide.includes('consent: runtime?.consent ?? ensureAdConsent'),
+    true,
+    'إعلان الريلز بلا البوّابة',
+  );
   assert.equal(providerNative.includes('await ensureAdConsent()'), true, 'مزوّد Android بلا البوّابة');
   assert.equal(
     popularityAdBanner.includes('consent: () => ensureAdConsent()'),
