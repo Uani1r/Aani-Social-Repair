@@ -384,7 +384,7 @@ export default function PopularityGiftsSheet({
       />
 
       <section
-        className="popularity-sheet-panel fixed left-0 right-0 bottom-0 z-[2010] h-[68dvh] max-h-[68dvh] rounded-t-[24px] bg-[#121214] overflow-hidden flex flex-col shadow-2xl"
+        className="popularity-sheet-panel fixed left-0 right-0 bottom-0 z-[2010] h-[90dvh] max-h-[90dvh] rounded-t-[24px] bg-[#121214] overflow-hidden flex flex-col shadow-2xl"
         style={panelEnterStyle}
         onClick={stop}
         onPointerDown={stop}
@@ -398,7 +398,7 @@ export default function PopularityGiftsSheet({
       >
         {/* مقبض السحب في المنتصف */}
         <div
-          className="popularity-sheet-handle-area flex justify-center pt-1 pb-1"
+          className="popularity-sheet-handle-area flex justify-center pt-[clamp(2px,0.5dvh,6px)] pb-[clamp(2px,0.5dvh,6px)]"
           onClickCapture={onClickCapture}
           onPointerDown={event => {
             event.stopPropagation();
@@ -425,7 +425,7 @@ export default function PopularityGiftsSheet({
         </div>
 
         {/* رأس النافذة: زر إغلاق في أقصى اليسار وعنوان مركزي */}
-        <header className="relative flex shrink-0 items-center px-4 py-3">
+        <header className="relative flex shrink-0 items-center px-4 py-[clamp(4px,0.8dvh,12px)]">
           <button
             type="button"
             onClick={onClose}
@@ -441,9 +441,11 @@ export default function PopularityGiftsSheet({
             ولا يغطي شبكة الهدايا ولا زر الإرسال. */}
         <PopularityAdBanner open={open} />
 
-        <div className="flex-1 overflow-y-auto px-4 space-y-3 pb-3 pt-1">
+        {/* المحتوى: مسافة رأسية مرنة حسب ارتفاع الشاشة، وكل العناصر الرئيسية
+            تظهر عند الفتح على الهواتف المستهدفة بلا تمرير. */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 space-y-[clamp(6px,1.1dvh,12px)] pb-[clamp(6px,1dvh,12px)] pt-[clamp(2px,0.6dvh,6px)]">
           {/* ===== بطاقة وسم الشعبية ===== */}
-          <div className="rounded-xl border border-[#333] bg-[#101012] p-3">
+          <div className="rounded-xl border border-[#333] bg-[#101012] p-[clamp(8px,1.3dvh,12px)]">
             <div className="flex flex-row justify-between gap-2">
               <h3 className="text-right text-xs font-semibold text-zinc-400">
                 إجمالي وسم الشعبية
@@ -459,7 +461,7 @@ export default function PopularityGiftsSheet({
               </button>
             </div>
             <div className="mt-1 text-right">
-              <span className="text-3xl font-black text-white tabular-nums">
+              <span className="text-[clamp(22px,3.4dvh,30px)] font-black leading-tight text-white tabular-nums">
                 {formatPopularity(popularity)}
               </span>
               <p className="text-xs text-zinc-500">
@@ -472,7 +474,7 @@ export default function PopularityGiftsSheet({
           <div className="flex items-center gap-2">
             <div
               dir="rtl"
-              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] px-2.5 py-1.5 text-white"
+              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] px-2.5 py-[clamp(4px,0.8dvh,6px)] text-white"
               aria-label="العملات والشحن"
             >
               <span
@@ -505,7 +507,7 @@ export default function PopularityGiftsSheet({
           <p className="text-xs text-zinc-500 text-right">
             اختر هدية لإرسالها (الهدايا غير المتاحة لرصيدك لا يمكن اختيارها)
           </p>
-          <div className="grid grid-cols-3 gap-[8px]">
+          <div className="grid grid-cols-3 gap-[clamp(6px,1dvh,8px)]">
             {catalogLoading ? (
               <ListSkeleton count={6} compact className="px-1" />
             ) : (
@@ -514,7 +516,7 @@ export default function PopularityGiftsSheet({
                   return (
                     <div
                       key={index}
-                      className="rounded-xl border border-[#222]/40 bg-[#0B0C0E]/60 p-1.5"
+                      className="rounded-xl border border-[#222]/40 bg-[#0B0C0E]/60 p-[clamp(4px,0.9dvh,6px)]"
                     />
                   );
                 }
@@ -528,7 +530,7 @@ export default function PopularityGiftsSheet({
                     onClick={() => toggleGift(gift)}
                     aria-pressed={selected ? 'true' : 'false'}
                     className={cn(
-                      'flex flex-col items-center gap-1.5 p-1.5 rounded-xl border transition duration-200',
+                      'flex flex-col items-center gap-[clamp(3px,0.6dvh,6px)] p-[clamp(4px,0.9dvh,6px)] rounded-xl border transition duration-200',
                       selected
                         ? `bg-[#F472B6]/10 border-[#F472B6]/60`
                         : unaffordable
@@ -563,8 +565,8 @@ export default function PopularityGiftsSheet({
 
           {/* ملخص الهدية المختارة */}
           {selectedGift && !sending && (
-            <div className="rounded-xl border border-[#3A3A3E] bg-[#121214]/80 p-2 text-right space-x-2">
-              <span className="text-sm font-semibold text-white truncate">
+            <div className="rounded-xl border border-[#3A3A3E] bg-[#121214]/80 p-[clamp(6px,1dvh,8px)] text-right space-x-2">
+              <span className="text-sm font-semibold text-white">
                 {selectedGift.name}
               </span>
               <span className="text-xs text-[#FBBF24] font-semibold">
@@ -579,13 +581,13 @@ export default function PopularityGiftsSheet({
         </div>
 
         {/* ===== زر إرسال الهدية: ثابت داخل النافذة، ظاهر فور الفتح بلا تمرير ===== */}
-        <div className="shrink-0 border-t border-white/10 bg-[#121214] px-4 pt-2 pb-[max(10px,env(safe-area-inset-bottom))]">
+        <div className="shrink-0 border-t border-white/10 bg-[#121214] px-4 pt-[clamp(4px,0.9dvh,8px)] pb-[max(10px,env(safe-area-inset-bottom))]">
           <button
             type="button"
             disabled={!selectedGift || sending || selectedGift.price > balance}
             onClick={handleSend}
             style={{ background: 'linear-gradient(135deg, #E11D48, #BE123C)' }}
-            className="w-full rounded-xl py-3 text-sm font-bold text-white shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full rounded-xl py-[clamp(8px,1.5dvh,12px)] text-sm font-bold text-white shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {!selectedGift ? (
               'اختر هدية للإرسال'
