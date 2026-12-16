@@ -73,9 +73,10 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
   const [visible, setVisible] = useState(false);
   // `nativeAdLoaded` وحده ليس ظهوراً بصرياً: `impressed` = هل وصل
   // `nativeAdImpression` (الظهور الموثّق)؟ و`renderPending` = نافذة رسم محدودة
-  // بعد التحميل، و`runRef` = إغلاق الدورة إن لم يُرسم الإعلان.
+  // بعد التحميل، و`runRef` = إغلاق الدورة وإنهاؤها بلا رسم (فلا ظهور متأخر
+  // بعد انتهائها).
   const impressedRef = useRef(false);
-  const runRef = useRef<{ close: () => void } | null>(null);
+  const runRef = useRef<{ close: () => void; end: () => void } | null>(null);
   const [renderPending, setRenderPending] = useState(false);
   // نتيجة واحدة لكل بطاقة: حرس ثانٍ فوق نهاية الدورة الواحدة في `placementRun`.
   const reportedRef = useRef(false);
@@ -111,34 +112,46 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
     && Boolean(unitId);
 
   // لا يُحجز مقعد طابور لإعلان بعيد؛ القرب 600px يُستخدم مرة واحدة لكل بطاقة.
+  // القرار من القياس الفعلي دائماً: قبل بدء الطلب تُرسم البطاقة داخل مقال
+  // بارتفاع صفر و`overflow: hidden`، فمراقب التقاطع في Chromium يحسب مساحة
+  // تقاطع صفرية ولا يُبلغ عن تقاطع (WebKit يختلف)، فلا يبدأ الطلب إن اعتمدنا
+  // على المراقب وحده. الفحص عند التركيب والتمرير والحجم يعمل في كل المتصفحات،
+  // والمراقب تسريع اختياري فوقه.
   useEffect(() => {
     if (!canShow) return undefined;
     const element = elementRef.current;
     if (!element) return undefined;
-    if (typeof IntersectionObserver !== 'undefined') {
-      const observer = new IntersectionObserver((entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        setNear(true);
-        observer.disconnect();
-      }, { rootMargin: `${AD_PRELOAD_MARGIN_PX}px 0px` });
-      observer.observe(element);
-      return () => observer.disconnect();
-    }
-
+    let observer: IntersectionObserver | null = null;
+    let stopped = false;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      observer?.disconnect();
+      observer = null;
+      window.removeEventListener('scroll', checkRange, true);
+      window.removeEventListener('resize', checkRange);
+    };
     const checkRange = () => {
+      if (stopped) return;
       const rect = element.getBoundingClientRect();
       if (!adWithinPreloadRange(rect, { height: window.innerHeight })) return;
       setNear(true);
-      window.removeEventListener('scroll', checkRange, true);
-      window.removeEventListener('resize', checkRange);
+      stop();
     };
     checkRange();
-    window.addEventListener('scroll', checkRange, true);
-    window.addEventListener('resize', checkRange);
-    return () => {
-      window.removeEventListener('scroll', checkRange, true);
-      window.removeEventListener('resize', checkRange);
-    };
+    if (!stopped) {
+      window.addEventListener('scroll', checkRange, true);
+      window.addEventListener('resize', checkRange);
+      if (typeof IntersectionObserver !== 'undefined') {
+        observer = new IntersectionObserver((entries) => {
+          if (!entries.some((entry) => entry.isIntersecting)) return;
+          setNear(true);
+          stop();
+        }, { rootMargin: `${AD_PRELOAD_MARGIN_PX}px 0px` });
+        observer.observe(element);
+      }
+    }
+    return stop;
   }, [canShow]);
 
   // رؤية البطاقة في نافذة العرض: نافذة الرسم لا تبدأ والإعلان خارجها، فلا
@@ -372,7 +385,15 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
       },
     });
     void run.start();
-    runRef.current = { close: () => run.close() };
+    // `end`: انتهاء الدورة بلا رسم — يُغلق الدورة ويُعلّم `closed` فلا ظهور
+    // متأخر بعد انتهائها (الواجهة والتأكيد والإبلاغ تبقى محروسة).
+    runRef.current = {
+      close: () => run.close(),
+      end: () => {
+        closed = true;
+        run.close();
+      },
+    };
 
     return () => {
       // الإغلاق: لا مهمة منتظرة تبدأ، ولا حجز أو طلب SDK بعد الإلغاء،
@@ -400,7 +421,8 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
     const timer = setTimeout(() => {
       if (impressedRef.current) return;
       console.warn('[ads] diagnosis', { placement, reason: 'loaded_but_not_rendered' });
-      runRef.current?.close();
+      // انتهاء الدورة بلا رسم: يُعلَّم الإغلاق فلا ظهور متأخر يُعيد البطاقة.
+      runRef.current?.end();
       report({ kind: 'none', reason: adNoAdReason('no_inventory') });
       setState('none');
       setRenderPending(false);

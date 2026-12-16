@@ -116,9 +116,10 @@ export default function ReelAdSlide({
   const startedRef = useRef(false);
   // `nativeAdLoaded` وحده ليس ظهوراً بصرياً: `impressed` = هل وصل
   // `nativeAdImpression` (الظهور الموثّق)؟ و`renderPending` = نافذة رسم محدودة
-  // بعد التحميل، و`runRef` = إغلاق الدورة إن لم يُرسم الإعلان.
+  // بعد التحميل، و`runRef` = إغلاق الدورة وإنهاؤها بلا رسم (فلا ظهور متأخر
+  // بعد انتهائها).
   const impressedRef = useRef(false);
-  const runRef = useRef<{ close: () => void } | null>(null);
+  const runRef = useRef<{ close: () => void; end: () => void } | null>(null);
   const [renderPending, setRenderPending] = useState(false);
 
   // ظهور الشريحة يعلّق فيديو الريل السابق، والمغادرة تستأنفه. الإعلان نفسه
@@ -362,7 +363,15 @@ export default function ReelAdSlide({
       },
     });
     void run.start();
-    runRef.current = { close: () => run.close() };
+    // `end`: انتهاء الدورة بلا رسم — يُغلق الدورة ويُعلّم `closed` فلا ظهور
+    // متأخر بعد انتهائها (الواجهة والتأكيد والإبلاغ تبقى محروسة).
+    runRef.current = {
+      close: () => run.close(),
+      end: () => {
+        closed = true;
+        run.close();
+      },
+    };
 
     return () => {
       // الإغلاق: لا مهمة منتظرة تبدأ، ولا حجز أو طلب SDK بعد الإلغاء،
@@ -391,7 +400,8 @@ export default function ReelAdSlide({
     const timer = setTimeout(() => {
       if (impressedRef.current) return;
       console.warn('[ads] diagnosis', { placement: 'reels', reason: 'loaded_but_not_rendered' });
-      runRef.current?.close();
+      // انتهاء الدورة بلا رسم: يُعلَّم الإغلاق فلا ظهور متأخر يُعيد الشريحة.
+      runRef.current?.end();
       report({ kind: 'none', reason: adNoAdReason('no_inventory') });
       setState('none');
       setRenderPending(false);
