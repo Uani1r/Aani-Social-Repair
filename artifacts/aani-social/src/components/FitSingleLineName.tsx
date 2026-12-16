@@ -25,6 +25,11 @@ interface FitSingleLineNameProps {
   contentClassName?: string;
   /** حالة التخطيط المختارة بعد القياس (للاختبار والآباء إن احتاجوا). */
   onFitModeChange?: (mode: NameFitMode) => void;
+  /**
+   * الحجم الأساسي المقيس من CSS (قبل أي حجم مضمّن): للشارة أو العنصر المجاور
+   * أن يحاذي ارتفاع خط الاسم نفسه بلا أن يتغيّر حجمه مع كل خطوة تصغير.
+   */
+  onBaseFontSize?: (fontSize: number) => void;
 }
 
 /** أقصى عدد خطوات تصغير الخط عند القياس الفعلي (0.5px في كل خطوة). */
@@ -137,6 +142,7 @@ export default function FitSingleLineName({
   className = '',
   contentClassName = '',
   onFitModeChange,
+  onBaseFontSize,
 }: FitSingleLineNameProps) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLSpanElement | null>(null);
@@ -144,6 +150,8 @@ export default function FitSingleLineName({
   const baseRef = useRef<number | null>(null);
   const onFitModeChangeRef = useRef(onFitModeChange);
   onFitModeChangeRef.current = onFitModeChange;
+  const onBaseFontSizeRef = useRef(onBaseFontSize);
+  onBaseFontSizeRef.current = onBaseFontSize;
   const modeRef = useRef<NameFitMode>('single-line');
   const [scrollable, setScrollable] = useState(false);
   /** الحاوية المباشرة للاسم داخل `[data-name-row]` التي وُضعت عليها الأنماط. */
@@ -259,9 +267,13 @@ export default function FitSingleLineName({
       const computed = typeof getComputedStyle === 'function'
         ? Number.parseFloat(getComputedStyle(content).fontSize)
         : Number.NaN;
-      baseRef.current = Number.isFinite(computed) && computed > 0
+      const measured = Number.isFinite(computed) && computed > 0
         ? computed
         : NAME_BASE_FONT_SIZE_PX;
+      baseRef.current = measured;
+      // الشارة المجاورة تأخذ الحجم الأساسي نفسه (لا الحجم المصغَّر خطوةً
+      // بخطوة، فلا يتغيّر عرضها مع كل قياس ولا يتذبذب قرار السطر).
+      onBaseFontSizeRef.current?.(measured);
     }
     const base = baseRef.current;
 

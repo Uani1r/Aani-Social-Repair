@@ -74,6 +74,13 @@ test('شارة التوثيق بجانب الاسم: لا تُضغط ولا تُ
 
   const identity = read('components/UserIdentity.tsx');
   assert.equal((identity.match(/<VerifiedBadge \/>/g) ?? []).length, 1, 'شارة واحدة بعد الاسم');
+  // الشارة مجاورة للاسم خارج صندوق التمرير (لا داخل `FitSingleLineName`)، فلا
+  // تُمرَّر مع الاسم الطويل فتغيب عن الشاشة.
+  assert.match(
+    identity,
+    /<\/FitSingleLineName>\s*\{showBadge \? \(/,
+    'الشارة خارج صندوق تمرير الاسم',
+  );
   assert.match(identity, /visibleUsername && \(/, 'اسم المستخدم سطر مستقل');
 });
 

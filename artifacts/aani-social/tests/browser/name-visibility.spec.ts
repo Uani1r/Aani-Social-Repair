@@ -387,6 +387,23 @@ function expectNeighbourClear(neighbour: Rect, m: NameMetrics, label: string): v
   }
 }
 
+/**
+ * شارة التوثيق مجاورة للاسم وخارج صندوق تمريره:
+ * - في `single-line`: بجانب الاسم على السطر نفسه (لا فوقه ولا تحته).
+ * - في `full-width`/`scroll`: نزلت أسفله فلا تُزاحمه، وتبقى ظاهرة في الشاشة
+ *   (لا تُمرَّر مع الاسم الطويل فتغيب)، ولا تُضغط.
+ */
+function expectBadgeClear(badge: Rect, m: NameMetrics, label: string): void {
+  expectNeighbourClear(badge, m, label);
+  if (m.mode === 'single-line') {
+    const beside =
+      badge.x + badge.width <= m.boxLeft + 1 || badge.x >= m.boxRight + 1;
+    expect(beside, `${label}: بجانب الاسم على السطر نفسه`).toBe(true);
+    expect(badge.y, `${label}: على سطر الاسم`).toBeLessThan(m.boxBottom);
+    expect(badge.y + badge.height, `${label}: على سطر الاسم`).toBeGreaterThan(m.boxTop);
+  }
+}
+
 /** شارة التوثيق ظاهرة كاملة داخل الشاشة ولا تنضغط ولا تخرج عن الصندوق. */
 async function checkBadge(badge: Locator, viewportWidth: number): Promise<Rect> {
   await expect(badge).toBeVisible();
@@ -437,7 +454,7 @@ async function checkProfileCase(page: Page, item: NameFitCase): Promise<void> {
       m.viewportWidth,
     );
     // الشارة لا تتداخل مع الاسم، وتنزل تحته عندما يأخذ الاسم السطر كاملاً.
-    expectNeighbourClear(badgeRect, m, 'شارة التوثيق');
+    expectBadgeClear(badgeRect, m, 'شارة التوثيق');
     if (m.mode === 'single-line' && badgeRect.y < m.boxBottom) {
       // على السطر نفسه: الشارة بعد الاسم (يساره في RTL)، لا فوقه.
       expect(badgeRect.x + badgeRect.width, 'الشارة بعد الاسم لا فوقه').toBeLessThanOrEqual(
@@ -504,9 +521,9 @@ async function checkIdentityCase(page: Page, item: NameFitCase): Promise<void> {
       section.locator('[data-testid="verified-badge"]'),
       m.viewportWidth,
     );
-    // الشارة داخل صندوق الاسم: لا تخرج عن الشاشة ولا عن صندوق الاسم.
-    expect(badgeRect.x, 'الشارة داخل الاسم').toBeGreaterThanOrEqual(m.boxLeft - 1);
-    expect(badgeRect.x + badgeRect.width, 'الشارة داخل الاسم').toBeLessThanOrEqual(m.boxRight + 1);
+    // الشارة مجاورة للاسم بجانبه في السطر وأسفله عند أخذ السطر كاملاً، وخارج
+    // صندوق التمرير فلا تغيب مع الاسم الطويل ولا تخرج عن الشاشة.
+    expectBadgeClear(badgeRect, m, 'شارة التوثيق');
   }
 }
 
@@ -531,8 +548,8 @@ async function checkPostHeaderCase(page: Page, item: NameFitCase): Promise<void>
       section.locator('[data-testid="verified-badge"]'),
       m.viewportWidth,
     );
-    expect(badgeRect.x, 'الشارة داخل الاسم').toBeGreaterThanOrEqual(m.boxLeft - 1);
-    expect(badgeRect.x + badgeRect.width, 'الشارة داخل الاسم').toBeLessThanOrEqual(m.boxRight + 1);
+    // الشارة مجاورة للاسم (لا داخله) فلا تغيب مع تمرير الاسم الطويل.
+    expectBadgeClear(badgeRect, m, 'شارة التوثيق');
   }
 }
 

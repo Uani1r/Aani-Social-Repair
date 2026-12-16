@@ -51,6 +51,8 @@ export default function UserIdentity({
   // (يأخذ عرض السطر كاملاً) فينزل العنصر المجاور — التاريخ أو الشارة أو الأزرار —
   // إلى سطر آخر. الاسم لا يلتف على سطرين ولا يُقصّ.
   const [nameFitMode, setNameFitMode] = useState<NameFitMode>('single-line');
+  /** الحجم الأساسي لخط الاسم: الشارة المجاورة بمقاسه دائماً (لا تتغيّر مع التصغير). */
+  const [nameBaseFontSize, setNameBaseFontSize] = useState<number | null>(null);
   const trailingBelow = Boolean(trailing) && nameFitMode !== 'single-line';
 
   const trailingNode = trailing ? (
@@ -67,7 +69,8 @@ export default function UserIdentity({
       {/* الاسم كاملاً في سطر واحد دائماً: بلا التفاف ولا سطرين ولا truncate/ellipsis
           ولا قصّ؛ وإن لم يتسع بجانب المجاور أخذ المكوّن السطر كاملاً (flex-basis:
           100%) ونزل المجاور — التاريخ/الشارة/الأزرار — إلى سطر آخر، ثم صغّر الخط
-          عند الحاجة. والشارة بعده على السطر نفسه بلا أن تُضغط. */}
+          عند الحاجة. والشارة مجاورة للاسم خارج صندوق التمرير، فلا تغيب مع اسم
+          طويل يُمرَّر أفقياً ولا تُضغط ولا تُخفى. */}
       <div
         className="user-identity-name-row"
         style={{ columnGap: `${NAME_ROW_GAP_PX}px` }}
@@ -79,10 +82,18 @@ export default function UserIdentity({
           className={`user-identity-name ${IDENTITY_NAME_CLASS}`}
           contentClassName={`text-right ${nameClassName}`}
           onFitModeChange={setNameFitMode}
+          onBaseFontSize={setNameBaseFontSize}
         >
           {name}
-          {showBadge && <VerifiedBadge />}
         </FitSingleLineName>
+        {showBadge ? (
+          <span
+            className="user-identity-badge"
+            style={nameBaseFontSize ? { fontSize: `${nameBaseFontSize}px` } : undefined}
+          >
+            <VerifiedBadge />
+          </span>
+        ) : null}
         {trailingNode}
       </div>
       {visibleUsername && (

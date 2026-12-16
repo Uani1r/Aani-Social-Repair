@@ -1023,6 +1023,18 @@ body.aani-chrome-hidden .mobile-nav {
   min-width: 0;
 }
 
+/* شارة التوثيق المجاورة للاسم: في السطر مع الاسم، وتنزل سطراً أسفله مع
+   التاريخ/الأزرار حين يأخذ الاسم السطر كاملاً. وهي خارج صندوق التمرير فلا
+   تغيب مع اسم طويل يُمرَّر أفقياً، ولا تنضغط (flex-shrink: 0). */
+.user-identity-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  flex-shrink: 0;
+  min-width: 0;
+  line-height: 1;
+}
+
 /* الاسم كاملاً في سطر واحد دائماً: لا قصّ ولا ellipsis ولا التفاف ولا خروج عن
    الشاشة. عند ضيق المساحة يأخذ الاسم السطر كاملاً وتنتقل العناصر المجاورة إلى
    سطر آخر، ثم يصغر الخط إلى أن يتسع الاسم كاملاً في سطر واحد. */
@@ -2046,19 +2058,23 @@ a:active > .aani-notifications-card {
   text-align: right;
 }
 
-/* الاسم الطويل في التعليق: يأخذ السطر كاملاً وينزل التاريخ/الخيارات أسفله
-   ثم المعرّف @ إلى سطر ثالث، فلا يُزاحم الاسم ولا يُقصّ ولا يلتف. */
-.comment-author-line:has([data-name-fit="full-width"]) {
+/* الاسم الطويل في التعليق (عرض السطر كاملاً أو تمرير أفقي): يأخذ السطر كاملاً
+   وينزل التاريخ/الخيارات أسفله ثم المعرّف @ إلى سطر ثالث، فلا يُزاحم الاسم
+   ولا يُقصّ ولا يلتف. */
+.comment-author-line:has([data-name-fit="full-width"]),
+.comment-author-line:has([data-name-fit="scroll"]) {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.comment-author-line:has([data-name-fit="full-width"]) > .comment-author-meta {
+.comment-author-line:has([data-name-fit="full-width"]) > .comment-author-meta,
+.comment-author-line:has([data-name-fit="scroll"]) > .comment-author-meta {
   grid-column: 1;
   grid-row: 2;
   justify-self: start;
 }
 
-.comment-author-line:has([data-name-fit="full-width"]) > .comment-author-identity > .user-identity-username {
+.comment-author-line:has([data-name-fit="full-width"]) > .comment-author-identity > .user-identity-username,
+.comment-author-line:has([data-name-fit="scroll"]) > .comment-author-identity > .user-identity-username {
   grid-row: 3;
 }
 
