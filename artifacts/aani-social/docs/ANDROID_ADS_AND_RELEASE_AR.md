@@ -237,8 +237,21 @@ CDN)، وكود HTTP، والمرحلة — بلا `Bearer` ولا معرّف ح
    مكان معرّف منصة أخرى، ووحدة Interstitial لا تُستخدم لموضع Native. على
    **الويب** يلزم كذلك `VITE_ADS_WEB_NETWORK_CODE` ووحدة GAM
    `VITE_ADS_WEB_UNIT_POPULARITY_BANNER` (بانر أفقي 320×50) في بيئة البناء؛ غياب
-   أي منهما = `no_provider` بلا طلب ولا مساحة. لم تُضبط هذه المتغيرات في سكربتي
-   Android، ولا في مسار نشر iOS/الويب.
+   أي منهما = `no_provider` بلا طلب ولا مساحة.
+   - **GitHub Variables (Settings → Secrets and variables → Actions → Variables)**
+     بالأسماء نفسها: `VITE_ADS_IOS_UNIT_POPULARITY_BANNER` (AdMob — Native،
+     Small) و`VITE_ADS_WEB_NETWORK_CODE` و`VITE_ADS_WEB_UNIT_POPULARITY_BANNER`
+     (GAM — بانر 320×50). يمرّرها سكربت `admob-ios.yml` (مهمة `web-assets`)
+     إلى بناء الأصول، ثم يتحقق من وصول قيمتها إلى `dist/public/assets`، وإن كانت
+     فارغة يُعلن `no_provider` صراحةً ولا يفشل البناء ولا يُخترع أي معرّف. نجاح
+     بناء iOS أو Android أو الويب **ليس إثباتاً لظهور الإعلان**. متغيّرات Android
+     في `android-debug-apk.yml` و`android-release.yml` تبقى كما هي (Debug يرفض
+     وحدة الإنتاج، وRelease يرفض معرّف Google الاختباري)، ولا تُمرَّر وحدة اختبار
+     إلى إصدار Release.
+   - **Netlify (نشر الويب العام)**: تُضبط `VITE_ADS_WEB_NETWORK_CODE` و
+     `VITE_ADS_WEB_UNIT_POPULARITY_BANNER` في Site settings → Environment، لأن
+     `netlify.toml` لا يحتوي متغيّرات؛ غيابهما = لا إعلان في نافذة الشعبية على
+     الويب بلا مساحة وهمية.
 2. وحدة Rewarded على Android (وiOS) في AdMob + ربط SSV، وقيمة
    `AD_REWARD_AD_UNIT_ID_ANDROID` في بيئة Edge Function (خادمية وحدها، ولا
    تُقرأ من العميل ولا تُحشى في الحزمة). **معرّف التطبيق
@@ -271,7 +284,7 @@ and limits) تشغّل قائمة `test:ads` في `package.json` وحدها: `ad
 | Feed | GAM Native | AdMob Native (NativeAdFeed) | AdMob Native |
 | Reels | GAM (fluid) | AdMob Native داخل التسلسل (NativeAdFeed) | **غير مدعوم** في هذا الإصدار |
 | Stories | GAM عمودي 9:16 | Interstitial بين المجموعات | Interstitial |
-| بانر وسم الشعبية | غير مدعوم | Banner متكيّف (بوحدته) | غير مدعوم |
+| بانر وسم الشعبية | GAM Banner 320×50 | Native (AdMob — Small) | Native (AdMob — Small) |
 
 - الحالات خمس: `enabled`، `disabled`، `unsupported`، `unit_missing`،
   `settings_missing`. «مفعّل» لا تظهر إلا إذا كانت وحدة ذلك الموضع نفسه مضبوطة
@@ -281,6 +294,13 @@ and limits) تشغّل قائمة `test:ads` في `package.json` وحدها: `ad
   (جلسة `ad-reward-session` + SSV)، ولا يصير Android جاهزاً لأن إعداد مكافأة
   الويب موجود.
 - لا تُطبع معرّفات وحدات ولا أسرار في اللوحة: الحالة والصيغة والمنصة فقط.
+- بانر وسم الشعبية: التشخيص يقرأ وحدة **كل منصة وحدها**
+  (`readPopularityBannerUnitFor`): Android `VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER`
+  ثم `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` لـAndroid وحده، وiOS
+  `VITE_ADS_IOS_UNIT_POPULARITY_BANNER` وحدها، والويب
+  `VITE_ADS_WEB_UNIT_POPULARITY_BANNER` مع `VITE_ADS_WEB_NETWORK_CODE`
+  (`isWebPopularityAdConfigured`). وحدة منصة لا تفعّل غيرها، وغيابها =
+  «وحدة غير مضبوطة» عليها وحدها، والويب له مسار GAM لا `unsupported`.
 
 ## 8. دورة حياة بانر الشعبية
 

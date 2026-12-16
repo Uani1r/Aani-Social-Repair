@@ -18,8 +18,12 @@
  *   يجعل Rewarded على Android جاهزاً. جهوزية مكافأة الأجهزة خادمية (SSV وجلسة
  *   `ad-reward-session`)، والعميل لا يستطيع إثباتها، فتُعلن
  *   `server_verification_required` ولا تُخترع نتيجة.
- * - بانر نافذة وسم الشعبية موضع مستقل عن إعدادات المواضع العادية: Android
- *   وحده، ووحدته في بيئة البناء، وغيابها «وحدة غير مضبوطة» لا «مفعّل».
+ * - بانر نافذة وسم الشعبية موضع مستقل عن إعدادات المواضع العادية: على
+ *   Android وiOS إعلان AdMob أصلي (NativeAdFeed — Small) بوحدة كل منصة وحدها
+ *   (Android ثم التوافق القديم لـAndroid وحده، وiOS وحدته، ولا تُستعار وحدة
+ *   منصة لمنصة أخرى)، وعلى الويب GAM عبر GPT (بانر أفقي 320×50) يحتاج شبكة
+ *   GAM ووحدة الشعبية معاً. غياب وحدة منصة = «وحدة غير مضبوطة» عليها وحدها،
+ *   ونجاح البناء لا يُعدّ إثباتاً لظهور الإعلان.
  * - الحالة كلمة واحدة، بلا أي سر أو معرّف وحدة أو رمز جلسة.
  */
 
@@ -73,8 +77,9 @@ export type AdPlacementState =
 export type PopularityBannerState = 'enabled' | 'unsupported' | 'unit_missing';
 
 export interface PopularityBannerDiagnostic {
+  platform: AdsDiagnosticPlatform;
   state: PopularityBannerState;
-  /** صيغة البانر للعرض (بلا معرّف وحدة). */
+  /** صيغة الإعلان على منصته (بلا معرّف وحدة): Native للأجهزة، وGAM Banner 320×50 للويب. */
   format: string;
 }
 
@@ -161,8 +166,14 @@ export function adsDiagnostics(input: {
   webUnitFor: (placement: AdPlacement) => boolean;
   /** وحدة الموضع على **منصته** (`android`/`ios`) — لا وحدة منصة أخرى. */
   nativeUnitFor: (placement: AdPlacement, platform: NativePlatform) => string;
-  /** وحدة بانر وسم الشعبية (فارغة = لا وحدة، فحالة صريحة لا «مفعّل»). */
-  popularityBannerUnit?: string;
+  /**
+   * وحدة بانر وسم الشعبية **لمنصتها** وحدها (`readPopularityBannerUnitFor`):
+   * Android وحدة Android ثم التوافق القديم لـAndroid وحده، وiOS وحدتها وحدها،
+   * والويب وحدة GAM الخاصة به — لا وحدة منصة لمنصة أخرى.
+   */
+  popularityBannerUnitFor?: (platform: AdsDiagnosticPlatform) => string;
+  /** الويب: هل شبكة GAM ووحدة شعبية الويب مضبوطتان معاً؟ (`isWebPopularityAdConfigured`) */
+  popularityBannerWebConfigured?: boolean;
   rewardedWebConfigured: boolean;
 }): AdsDiagnostics {
   const settings = input.settings;
@@ -212,7 +223,8 @@ export function adsDiagnostics(input: {
     placements,
     popularityBanner: popularityBannerDiagnostic(
       input.platform,
-      input.popularityBannerUnit,
+      input.popularityBannerUnitFor?.(input.platform) ?? '',
+      input.popularityBannerWebConfigured === true,
     ),
     rewardedWeb: input.rewardedWebConfigured ? 'configured' : 'unit_missing',
     rewardedNative: input.platform === 'web'
@@ -221,18 +233,32 @@ export function adsDiagnostics(input: {
   };
 }
 
-/** حالة بانر وسم الشعبية: المنصة أولاً، ثم الوحدة (بلا إعداد خادمي). */
+/**
+ * حالة بانر وسم الشعبية على منصته هو:
+ * - Android وiOS: AdMob أصلي (`NativeAdFeed` — Small 120px) بوحدة منصته وحدها؛
+ *   وحدة iOS لا تفعّله على Android والعكس، والتوافق القديم لـAndroid وحده.
+ * - الويب: GAM عبر GPT (بانر أفقي 320×50) يحتاج شبكة GAM ووحدة الشعبية معاً؛
+ *   غياب أحدهما = `unit_missing` لا `enabled` ولا `unsupported`.
+ */
 export function popularityBannerDiagnostic(
   platform: AdsDiagnosticPlatform,
   unit: unknown,
+  webConfigured = false,
 ): PopularityBannerDiagnostic {
-  const format = 'Banner متكيّف';
+  if (platform === 'web') {
+    return {
+      platform,
+      state: webConfigured && readPopularityBannerUnit(unit) ? 'enabled' : 'unit_missing',
+      format: 'GAM Banner 320×50',
+    };
+  }
   if (!POPULARITY_BANNER_PLATFORMS.includes(platform)) {
-    return { state: 'unsupported', format };
+    return { platform, state: 'unsupported', format: 'غير مدعومة' };
   }
   return {
+    platform,
     state: readPopularityBannerUnit(unit) ? 'enabled' : 'unit_missing',
-    format,
+    format: 'Native (AdMob — Small)',
   };
 }
 
@@ -268,10 +294,16 @@ export function describePopularityBannerState(
 ): string {
   switch (diagnostic.state) {
     case 'enabled':
-      return 'مفعّل — وحدة البانر مضبوطة على Android';
+      if (diagnostic.platform === 'web') {
+        return 'مفعّل على الويب — شبكة GAM ووحدة البانر الأفقي 320×50 مضبوطتان';
+      }
+      return `مفعّل على ${platformLabel(diagnostic.platform)} — وحدة البانر الأصلية (Small 120) مضبوطة`;
     case 'unit_missing':
-      return 'وحدة غير مضبوطة — بلا معرّف وحدة بانر، ولا مساحة محجوزة';
+      if (diagnostic.platform === 'web') {
+        return 'وحدة غير مضبوطة على الويب — بلا شبكة GAM أو بلا وحدة بانر ويب، ولا مساحة محجوزة';
+      }
+      return `وحدة غير مضبوطة على ${platformLabel(diagnostic.platform)} — بلا معرّف وحدة بانر، ولا مساحة محجوزة`;
     default:
-      return 'غير مدعوم — بانر وسم الشعبية على Android وحده';
+      return 'غير مدعوم — بانر وسم الشعبية على Android وiOS (AdMob) والويب (GAM)';
   }
 }

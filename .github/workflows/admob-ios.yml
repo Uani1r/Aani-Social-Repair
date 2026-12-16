@@ -52,6 +52,13 @@ jobs:
         env:
           VITE_TURNSTILE_SITE_KEY: 0x4AAAAAAAciBuildArgCheck
           VITE_AUTH_ALLOWED_ORIGINS: https://ci-build-arg-check.example
+          # وحدات إعلان الشعبية لكل منصة من GitHub Variables بأسمائها — بلا
+          # معرّف مخترع: iOS أصلي (NativeAdFeed — Small)، والويب GAM (بانر
+          # أفقي 320×50 يحتاج كذلك VITE_ADS_WEB_NETWORK_CODE). فارغة = لا
+          # إعلان على تلك المنصة (no_provider) بلا مساحة محجوزة.
+          VITE_ADS_IOS_UNIT_POPULARITY_BANNER: ${{ vars.VITE_ADS_IOS_UNIT_POPULARITY_BANNER }}
+          VITE_ADS_WEB_NETWORK_CODE: ${{ vars.VITE_ADS_WEB_NETWORK_CODE }}
+          VITE_ADS_WEB_UNIT_POPULARITY_BANNER: ${{ vars.VITE_ADS_WEB_UNIT_POPULARITY_BANNER }}
         run: pnpm --filter @workspace/aani-social run build
 
       # القيمة التي يحشوها البناء: تُقرأ بأداة Vite نفسها (loadEnv) من المجلد
@@ -75,6 +82,42 @@ jobs:
             exit 1
           fi
           echo 'OK: the production assets were built with VITE_AD_REWARDS_ENABLED=true'
+
+      # وصول متغيّرات الشعبية إلى الأصول المبنية: إن كانت مضبوطة في متغيّرات
+      # المستودع ظهرت قيمتها في dist/public/assets، وإن غابت يُعلن ذلك صراحةً.
+      # نجاح البناء لا يُعدّ إثباتاً لظهور الإعلان، ولا تُخترع أي قيمة هنا.
+      - name: Assert the popularity ad variables reach the built assets (or report missing)
+        working-directory: artifacts/aani-social
+        env:
+          VITE_ADS_IOS_UNIT_POPULARITY_BANNER: ${{ vars.VITE_ADS_IOS_UNIT_POPULARITY_BANNER }}
+          VITE_ADS_WEB_NETWORK_CODE: ${{ vars.VITE_ADS_WEB_NETWORK_CODE }}
+          VITE_ADS_WEB_UNIT_POPULARITY_BANNER: ${{ vars.VITE_ADS_WEB_UNIT_POPULARITY_BANNER }}
+        run: |
+          set -euo pipefail
+          check_in_assets() {
+            name="$1"
+            value="$2"
+            if [ -z "$value" ]; then
+              echo "NOTICE: $name is empty — no ad provider for its platform (no_provider), no space reserved"
+              return 0
+            fi
+            grep -rqF "$value" dist/public/assets || {
+              echo "::error::$name did not reach the built assets"
+              exit 1
+            }
+            echo "OK: $name reached the built assets"
+          }
+          check_in_assets VITE_ADS_IOS_UNIT_POPULARITY_BANNER "${VITE_ADS_IOS_UNIT_POPULARITY_BANNER:-}"
+          check_in_assets VITE_ADS_WEB_NETWORK_CODE "${VITE_ADS_WEB_NETWORK_CODE:-}"
+          check_in_assets VITE_ADS_WEB_UNIT_POPULARITY_BANNER "${VITE_ADS_WEB_UNIT_POPULARITY_BANNER:-}"
+          # مسار الويب يحتاج المتغيّرين معاً: أحدهما وحده = لا إعلان ويب.
+          if [ -n "${VITE_ADS_WEB_NETWORK_CODE:-}" ] && [ -z "${VITE_ADS_WEB_UNIT_POPULARITY_BANNER:-}" ]; then
+            echo "NOTICE: VITE_ADS_WEB_NETWORK_CODE is set without VITE_ADS_WEB_UNIT_POPULARITY_BANNER — the web popularity ad stays no_provider"
+          fi
+          if [ -z "${VITE_ADS_WEB_NETWORK_CODE:-}" ] && [ -n "${VITE_ADS_WEB_UNIT_POPULARITY_BANNER:-}" ]; then
+            echo "NOTICE: VITE_ADS_WEB_UNIT_POPULARITY_BANNER is set without VITE_ADS_WEB_NETWORK_CODE — the web popularity ad stays no_provider"
+          fi
+          echo 'OK: the popularity ad variables were checked against the built assets (not a proof the ad loads)'
 
       - name: Upload the built web assets for the native copies
         uses: actions/upload-artifact@v4

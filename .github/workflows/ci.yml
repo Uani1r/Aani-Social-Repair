@@ -670,6 +670,81 @@ jobs:
         run: bash artifacts/aani-social/supabase/tests/gifts_concurrency.sh
 
 
+  # نقاط شعبية الهدايا (10/20/30/40/50) على PostgreSQL مؤقت: بيئة الهدايا ثم
+  # ترحيل Qi ثم ترحيل الهدايا ثم ترحيل مصادر الأرصدة، ثم بيانات الاختبار
+  # (صور وحالة تفعيل ومحفظة)، ثم حالات الفشل الآمن (غياب هدية/تكرار اسم/اختلاف
+  # سعر) مع إثبات التراجع بلا تحديث جزئي، ثم تطبيق الترحيل 20280113000000 مرة،
+  # ثم التحقق من النقاط والأسعار والصور والتفعيل، ومن أن الإرسال يحفظ النقاط
+  # الجديدة في gift_transactions وأن إجمالي شعبية المستلم يجمعها (150) وأن
+  # إعادة المفتاح duplicate بلا خصم ثانٍ. لا يُطبَّق على Supabase الإنتاجي ولا
+  # يتصل بأي شبكة.
+  #
+  # لماذا يُضاف إلى CI (سبب تقني): لا توجد طرفية ولا قاعدة محلية هنا، فالتشغيل
+  # على PostgreSQL داخل CI هو الطريق الوحيد لتنفيذ الترحيل والتحقق منه فعلياً.
+  aani-gifts-popularity-points-sql:
+    name: Gifts popularity points SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_gifts_popularity_points_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_gifts_popularity_points_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/gifts_test_harness.sql
+
+      - name: Apply the Qi purchases migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280103000000_aani_qi_purchases.sql
+
+      - name: Apply the gifts migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261124181406_aani_gifts_popularity_final.sql
+
+      - name: Apply the wallet balance sources migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280107000000_aani_wallet_balance_sources.sql
+
+      - name: Seed images, is_active and the sender wallet
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_gifts_popularity_points_fixture.sql
+
+      # حالات الفشل قبل الترحيل: غياب هدية/تكرار اسم/اختلاف سعر — كل واحدة في
+      # معاملة تُتراجع، وتُثبت أن النقاط القديمة لا تتغيّر جزئياً.
+      - name: Assert missing, duplicate and changed-price gifts roll back
+        run: bash artifacts/aani-social/supabase/tests/aani_gifts_popularity_points_negative.sh
+
+      - name: Apply the gifts popularity points migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280113000000_aani_gifts_popularity_points.sql
+
+      - name: Assert the new points, prices, images, is_active and sends
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_gifts_popularity_points.test.sql
+
+
   # مكافأة إعلان المكافأة على PostgreSQL مؤقت: بيئة الهدايا + ترحيل مصادر
   # الأرصدة + تعطيل الحساب، ثم ترحيل مكافأة الإعلان مرتين، ثم الاختبار:
   # منح 5 إلى free فقط، ورفض التكرار وإعادة الاستخدام والوحدة/القيمة/العنصر

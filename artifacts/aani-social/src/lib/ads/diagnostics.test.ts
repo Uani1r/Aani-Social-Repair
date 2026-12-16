@@ -9,8 +9,9 @@
  *  5. Reels Native داخل التسلسل على Android، وiOS «غير مدعوم» في هذا الإصدار
  *     ولو كانت وحدته مضبوطة.
  *  6. غياب وحدة Android يعطي `unit_missing` لا `enabled`.
- *  7. بانر وسم الشعبية: مفعّل على Android بوحدته، وحدة مفقودة بلا معرّف،
- *     وغير مدعوم على iOS والويب.
+ *  7. بانر وسم الشعبية على منصته وحدها: Android وiOS أصلي (NativeAdFeed — Small)
+ *     بوحدة كل منصة وحدها، والويب GAM (بانر أفقي 320×50) يحتاج شبكة GAM
+ *     ووحدة الشعبية معاً؛ وجود وحدة منصة لا يفعّل أخرى.
  *  8. مكافأة الويب منفصلة عن مكافأة الأجهزة: الأولى من الإعداد العام،
  *     والثانية تحتاج تحققاً خادمياً صريحاً.
  *  9. لا معرّفات ولا وحدات إعلان في نتيجة التشخيص.
@@ -35,6 +36,7 @@ import {
 } from './diagnostics';
 import type { AdPlacement } from './types';
 import { readNativeUnitFor } from './formats';
+import { readPopularityBannerUnitFor } from './popularityBanner';
 
 const UNIT = 'ca-app-pub-1/2';
 
@@ -119,7 +121,7 @@ test('بلا إعدادات خادم: لا موضع يُعلن سليماً عل
       settings: null,
       webUnitFor: () => true,
       nativeUnitFor: () => UNIT,
-      popularityBannerUnit: UNIT,
+      popularityBannerUnitFor: () => UNIT,
       rewardedWebConfigured: true,
     });
     assert.deepEqual(
@@ -137,7 +139,7 @@ test('Android: المواضع الثلاثة مفعّلة بوحداتها وص�
     settings: settings(),
     webUnitFor: () => false,
     nativeUnitFor: () => UNIT,
-    popularityBannerUnit: UNIT,
+    popularityBannerUnitFor: () => UNIT,
     rewardedWebConfigured: true,
   });
 
@@ -161,7 +163,7 @@ test('Android: غياب وحدة الموضع يعطي unit_missing لا enabled
     settings: settings(),
     webUnitFor: () => true,
     nativeUnitFor: (placement) => (placement === 'reels' ? '' : UNIT),
-    popularityBannerUnit: '',
+    popularityBannerUnitFor: () => '',
     rewardedWebConfigured: true,
   });
   assert.deepEqual(states(result), ['enabled', 'unit_missing', 'enabled']);
@@ -172,7 +174,7 @@ test('Android: غياب وحدة الموضع يعطي unit_missing لا enabled
     settings: settings(),
     webUnitFor: () => false,
     nativeUnitFor: () => '   ',
-    popularityBannerUnit: UNIT,
+    popularityBannerUnitFor: () => UNIT,
     rewardedWebConfigured: false,
   });
   assert.deepEqual(states(blank), ['unit_missing', 'unit_missing', 'unit_missing']);
@@ -184,7 +186,7 @@ test('iOS: Reels غير مدعوم في هذا الإصدار ولو كانت و
     settings: settings(),
     webUnitFor: () => true,
     nativeUnitFor: () => UNIT,
-    popularityBannerUnit: UNIT,
+    popularityBannerUnitFor: () => UNIT,
     rewardedWebConfigured: false,
   });
 
@@ -209,7 +211,7 @@ test('مكافأة الويب مستقلة عن حالة المواضع العا
     settings: settings({ enabled: { stories: false } }),
     webUnitFor: () => false,
     nativeUnitFor: (placement) => (placement === 'stories' ? UNIT : ''),
-    popularityBannerUnit: '',
+    popularityBannerUnitFor: () => '',
     rewardedWebConfigured: true,
   });
   assert.deepEqual(states(result), ['unit_missing', 'unit_missing', 'disabled']);
@@ -218,27 +220,36 @@ test('مكافأة الويب مستقلة عن حالة المواضع العا
   assert.equal(result.placements.some((item) => item.state === 'enabled'), false);
 });
 
-test('بانر وسم الشعبية: Android بوحدته، وغير مدعوم على المنصتين الأخريين', () => {
+test('بانر وسم الشعبية: لكل منصة وحدته وصيغته، ووجود وحدة منصة لا يفعّل أخرى', () => {
   const android = adsDiagnostics({
     platform: 'android',
     settings: settings(),
     webUnitFor: () => false,
     nativeUnitFor: () => UNIT,
-    popularityBannerUnit: UNIT,
+    popularityBannerUnitFor: () => UNIT,
+    popularityBannerWebConfigured: true,
     rewardedWebConfigured: false,
   });
   assert.deepEqual(android.popularityBanner, {
+    platform: 'android',
     state: 'enabled',
-    format: 'Banner متكيّف',
+    format: 'Native (AdMob — Small)',
   });
   assert.match(describePopularityBannerState(android.popularityBanner), /مفعّل/);
+  assert.match(describePopularityBannerState(android.popularityBanner), /Android/);
+  assert.equal(
+    describePopularityBannerState(android.popularityBanner).includes('Android وحده'),
+    false,
+    'الوصف يقول إن بانر الشعبية على Android وحده',
+  );
 
   const androidNoUnit = adsDiagnostics({
     platform: 'android',
     settings: settings(),
     webUnitFor: () => false,
     nativeUnitFor: () => UNIT,
-    popularityBannerUnit: '  ',
+    popularityBannerUnitFor: () => '  ',
+    popularityBannerWebConfigured: true,
     rewardedWebConfigured: false,
   });
   assert.equal(androidNoUnit.popularityBanner.state, 'unit_missing');
@@ -247,30 +258,136 @@ test('بانر وسم الشعبية: Android بوحدته، وغير مدعوم
     /وحدة غير مضبوطة/,
   );
 
-  // الويب: لا إعلان AdMob أصلي في المتصفح — له مسار GAM في providerWeb.
+  // الويب: GAM عبر GPT — بانر أفقي 320×50 يحتاج شبكة GAM ووحدة الشعبية معاً.
   const web = adsDiagnostics({
     platform: 'web',
     settings: settings(),
     webUnitFor: () => true,
     nativeUnitFor: () => UNIT,
-    popularityBannerUnit: UNIT,
+    popularityBannerUnitFor: () => UNIT,
+    popularityBannerWebConfigured: true,
     rewardedWebConfigured: true,
   });
-  assert.equal(web.popularityBanner.state, 'unsupported', 'منصة web');
-  assert.match(
-    describePopularityBannerState(web.popularityBanner),
-    /غير مدعوم/,
+  assert.deepEqual(web.popularityBanner, {
+    platform: 'web',
+    state: 'enabled',
+    format: 'GAM Banner 320×50',
+  });
+  assert.match(describePopularityBannerState(web.popularityBanner), /الويب/);
+  assert.match(describePopularityBannerState(web.popularityBanner), /GAM/);
+  assert.equal(
+    describePopularityBannerState(web.popularityBanner).includes('غير مدعوم'),
+    false,
+    'الويب له مسار GAM لا unsupported',
   );
+
+  // الويب بلا شبكة GAM أو بلا وحدة = unit_missing لا enabled ولا unsupported.
+  for (const webMissing of [
+    { popularityBannerUnitFor: () => UNIT, popularityBannerWebConfigured: false },
+    { popularityBannerUnitFor: () => '', popularityBannerWebConfigured: true },
+  ]) {
+    const result = adsDiagnostics({
+      platform: 'web',
+      settings: settings(),
+      webUnitFor: () => true,
+      nativeUnitFor: () => UNIT,
+      rewardedWebConfigured: true,
+      ...webMissing,
+    });
+    assert.equal(result.popularityBanner.state, 'unit_missing', 'منصة web');
+    assert.equal(result.popularityBanner.format, 'GAM Banner 320×50');
+    assert.match(
+      describePopularityBannerState(result.popularityBanner),
+      /وحدة غير مضبوطة/,
+    );
+  }
+
   // iOS: إعلان AdMob الأصلي مدعوم بوحدته المستقلة (لا وحدة Android).
   const ios = adsDiagnostics({
     platform: 'ios',
     settings: settings(),
     webUnitFor: () => true,
     nativeUnitFor: () => UNIT,
-    popularityBannerUnit: UNIT,
+    popularityBannerUnitFor: () => UNIT,
+    popularityBannerWebConfigured: false,
     rewardedWebConfigured: true,
   });
-  assert.equal(ios.popularityBanner.state, 'enabled');
+  assert.deepEqual(ios.popularityBanner, {
+    platform: 'ios',
+    state: 'enabled',
+    format: 'Native (AdMob — Small)',
+  });
+  assert.match(describePopularityBannerState(ios.popularityBanner), /iOS/);
+  const iosNoUnit = adsDiagnostics({
+    platform: 'ios',
+    settings: settings(),
+    webUnitFor: () => false,
+    nativeUnitFor: () => UNIT,
+    popularityBannerUnitFor: () => '',
+    popularityBannerWebConfigured: true,
+    rewardedWebConfigured: false,
+  });
+  assert.equal(iosNoUnit.popularityBanner.state, 'unit_missing');
+
+  // وحدة منصة لا تفعّل منصة أخرى: متغيّرات Android وحدها في البيئة.
+  const androidEnv = {
+    VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER: 'android-pop',
+    VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: 'legacy-pop',
+  };
+  const fromAndroidEnv = (platform: 'android' | 'ios' | 'web') =>
+    adsDiagnostics({
+      platform,
+      settings: settings(),
+      webUnitFor: () => false,
+      nativeUnitFor: () => UNIT,
+      popularityBannerUnitFor: (bannerPlatform) =>
+        readPopularityBannerUnitFor(bannerPlatform, androidEnv),
+      popularityBannerWebConfigured: true,
+      rewardedWebConfigured: false,
+    }).popularityBanner;
+  assert.equal(fromAndroidEnv('android').state, 'enabled');
+  assert.equal(fromAndroidEnv('ios').state, 'unit_missing', 'وحدة Android على iOS');
+  assert.equal(fromAndroidEnv('web').state, 'unit_missing', 'وحدة Android على الويب');
+
+  // وحدة iOS وحدها لا تفعّل Android ولا الويب، ولا يُقرأ فيها القديم.
+  const iosEnv = {
+    VITE_ADS_IOS_UNIT_POPULARITY_BANNER: 'ios-pop',
+    VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: 'legacy-pop',
+    VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER: 'android-pop',
+  };
+  for (const platform of ['android', 'web'] as const) {
+    const banner = adsDiagnostics({
+      platform,
+      settings: settings(),
+      webUnitFor: () => false,
+      nativeUnitFor: () => UNIT,
+      popularityBannerUnitFor: (bannerPlatform) =>
+        readPopularityBannerUnitFor(bannerPlatform, iosEnv),
+      popularityBannerWebConfigured: true,
+      rewardedWebConfigured: false,
+    }).popularityBanner;
+    assert.equal(banner.state, 'unit_missing', `وحدة iOS على ${platform}`);
+  }
+
+  // وحدة الويب وحدها لا تفعّل Android ولا iOS (وحتى مع شبكة GAM مضبوطة).
+  const webOnlyEnv = {
+    VITE_ADS_WEB_UNIT_POPULARITY_BANNER: 'web-pop',
+    VITE_ADS_IOS_UNIT_POPULARITY_BANNER: 'ios-pop',
+    VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER: 'android-pop',
+  };
+  for (const platform of ['android', 'ios'] as const) {
+    const banner = adsDiagnostics({
+      platform,
+      settings: settings(),
+      webUnitFor: () => false,
+      nativeUnitFor: () => UNIT,
+      popularityBannerUnitFor: (bannerPlatform) =>
+        readPopularityBannerUnitFor(bannerPlatform, webOnlyEnv),
+      popularityBannerWebConfigured: true,
+      rewardedWebConfigured: false,
+    }).popularityBanner;
+    assert.equal(banner.state, 'unit_missing', `وحدة الويب على ${platform}`);
+  }
 });
 
 test('نص الحالة يسمّي المنصة ولا يخلط Android بـiOS', () => {
@@ -279,7 +396,7 @@ test('نص الحالة يسمّي المنصة ولا يخلط Android بـiOS'
     settings: settings(),
     webUnitFor: () => false,
     nativeUnitFor: () => UNIT,
-    popularityBannerUnit: UNIT,
+    popularityBannerUnitFor: () => UNIT,
     rewardedWebConfigured: true,
   });
   assert.match(describeAdPlacementState(android.placements[0]), /Android/);
@@ -290,7 +407,7 @@ test('نص الحالة يسمّي المنصة ولا يخلط Android بـiOS'
     settings: settings(),
     webUnitFor: () => false,
     nativeUnitFor: () => UNIT,
-    popularityBannerUnit: UNIT,
+    popularityBannerUnitFor: () => UNIT,
     rewardedWebConfigured: true,
   });
   assert.match(describeAdPlacementState(ios.placements[0]), /iOS/);
@@ -307,7 +424,7 @@ test('صيغة الموضع من منصته: لا صيغة ويب على الأ�
     settings: settings(),
     webUnitFor: () => true,
     nativeUnitFor: () => UNIT,
-    popularityBannerUnit: UNIT,
+    popularityBannerUnitFor: () => UNIT,
     rewardedWebConfigured: true,
   });
   assert.deepEqual(
@@ -331,7 +448,7 @@ test('صيغة الموضع من منصته: لا صيغة ويب على الأ�
       settings: settings(),
       webUnitFor: () => true,
       nativeUnitFor: () => UNIT,
-      popularityBannerUnit: UNIT,
+      popularityBannerUnitFor: () => UNIT,
       rewardedWebConfigured: true,
     });
     // الأجهزة: صيغة AdMob الفعلية للموضع، ولا صيغة وحدة GAM عليها.
@@ -397,7 +514,7 @@ test('وحدة منصة أخرى لا تجعل الموضع مفعّلاً: unit
       webUnitFor: () => false,
       nativeUnitFor: (placement, nativePlatform) =>
         readNativeUnitFor(placement, nativePlatform, androidEnv),
-      popularityBannerUnit: '',
+      popularityBannerUnitFor: () => '',
       rewardedWebConfigured: false,
     });
 
@@ -442,7 +559,7 @@ test('وحدة منصة أخرى لا تجعل الموضع مفعّلاً: unit
     settings: settings(),
     webUnitFor: () => false,
     nativeUnitFor: () => UNIT,
-    popularityBannerUnit: UNIT,
+    popularityBannerUnitFor: () => UNIT,
     rewardedWebConfigured: false,
   });
   assert.equal(bannerIos.popularityBanner.state, 'enabled');

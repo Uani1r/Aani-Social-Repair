@@ -47,6 +47,13 @@ const adRewards = read('./lib/adRewards.ts');
 const adRewardRules = read('./lib/adRewardRules.ts');
 const walletStore = read('./lib/walletBalanceStore.ts');
 const walletLive = read('./lib/walletBalanceLive.ts');
+const providerWeb = read('./lib/ads/providerWeb.ts');
+const popularityBannerLib = read('./lib/ads/popularityBanner.ts');
+const goldCoin = read('./components/GoldCoin.tsx');
+const envExample = read('../.env.example');
+const giftsPointsMigration = read(
+  '../supabase/migrations/20280113000000_aani_gifts_popularity_points.sql',
+);
 
 test('Feed: NativeAdFeed (قالب Medium) يبقى بطاقة التدفق على الأجهزة', () => {
   // AdFrame يوجّه التدفق إلى NativeAdFrame، وNativeAdFrame يستخدم NativeAdFeed.
@@ -189,8 +196,29 @@ test('وسم الشعبية: إعلان Native داخل النافذة أسفل 
   assert.equal(popularityBanner.includes('createDocumentOverlayState('), true);
   assert.equal(popularityBanner.includes('smallTemplate'), true);
   assert.equal(popularityBanner.includes('NativeAdTemplate?.Small'), true);
-  // الوحدة تُقرأ من بيئة البناء التي يعزلها سكربت Debug عن الإنتاج.
-  assert.equal(popularityBanner.includes('readPopularityBannerUnit('), true);
+  // الوحدة تُقرأ من بيئة البناء لكل منصة وحدها (Android ثم التوافق القديم
+  // لـAndroid وحده، وiOS وحدته، والويب وحدة GAM) — لا وحدة منصة لمنصة أخرى.
+  assert.equal(popularityBanner.includes('readPopularityBannerUnitFor(platform)'), true);
+  assert.equal(
+    popularityBannerLib.includes("if (platform === 'android')"),
+    true,
+    'قراءة Android تغيّرت',
+  );
+  assert.equal(
+    popularityBannerLib.includes("if (platform === 'ios')"),
+    true,
+    'قراءة iOS تغيّرت',
+  );
+  assert.equal(
+    popularityBannerLib.includes("if (platform === 'web')"),
+    true,
+    'قراءة الويب تغيّرت',
+  );
+  assert.equal(
+    popularityBannerLib.includes("POPULARITY_BANNER_PLATFORMS: readonly string[] = ['android', 'ios']"),
+    true,
+    'منصات AdMob تغيّرت',
+  );
   // دورة الحياة: إغلاق يُفصل ويُحرّر، وخلفية/عودة عبر مستمع حالة التطبيق.
   assert.equal(popularityBanner.includes('createPopularitySlotLifecycle('), true);
   assert.equal(popularityBanner.includes("App.addListener('appStateChange'"), true);
@@ -480,14 +508,6 @@ test('وسم الشعبية: الإرسال والسجل والبيانات كم
 });
 
 
-const providerWeb = read('./lib/ads/providerWeb.ts');
-const popularityBannerLib = read('./lib/ads/popularityBanner.ts');
-const goldCoin = read('./components/GoldCoin.tsx');
-const envExample = read('../.env.example');
-const giftsPointsMigration = read(
-  '../supabase/migrations/20280113000000_aani_gifts_popularity_points.sql',
-);
-
 test('إعلان نافذة الشعبية: AdMob على Android وiOS وGAM على الويب بلا NativeAdFeed في المتصفح', () => {
   // المكوّن يقرأ منصة التشغيل الفعلية ثم وحدة تلك المنصة وحدها.
   assert.equal(popularityBanner.includes("const isWeb = platform === 'web';"), true, 'فحص منصة الويب تغيّر');
@@ -538,7 +558,7 @@ test('وسم الشعبية: عملة ذهبية موحّدة بدل الإيم�
   );
   assert.match(
     popularitySheet,
-    /text-\[#FBBF24"\][\s\S]{0,120}<GoldCoin size=\{12\} \/>/,
+    /text-\[#FBBF24\]"[\s\S]{0,120}<GoldCoin size=\{12\} \/>/,
     'عملة ذهبية بجوار سعر كل هدية',
   );
   assert.match(
@@ -557,12 +577,16 @@ test('وسم الشعبية: عملة ذهبية موحّدة بدل الإيم�
     'نقاط الشعبية في ملخص الهدية مفقودة',
   );
 
-  // الملخص خارج منطقة التمرير: يظهر دائماً فوق زر الإرسال.
+  // الملخص خارج منطقة التمرير: أسفل محتوى التمرير وداخل تذييل الإرسال، فوق زر الإرسال.
   const mainSheet = popularitySheet.slice(0, popularitySheet.indexOf('const logRoot'));
   const scroll = mainSheet.indexOf('overflow-y-auto');
-  const summary = mainSheet.indexOf('{selectedGift && !sending && (');
   const footer = mainSheet.indexOf('زر إرسال الهدية: ثابت داخل النافذة');
-  assert.ok(scroll >= 0 && summary > scroll && footer > summary, 'ملخص الهدية ليس خارج منطقة التمرير');
+  const summary = mainSheet.indexOf('{selectedGift && !sending && (');
+  const sendButton = mainSheet.indexOf('disabled={!selectedGift || sending || selectedGift.price > balance}');
+  assert.ok(
+    scroll >= 0 && footer > scroll && summary > footer && sendButton > summary,
+    'ملخص الهدية ليس خارج منطقة التمرير فوق زر الإرسال',
+  );
 });
 
 test('نقاط شعبية الهدايا: الترحيل يحدّث 10/20/30/40/50 وحدها والإرسال يقرأها من الجدول', () => {
