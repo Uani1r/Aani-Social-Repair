@@ -21,9 +21,15 @@
  *   إعلانها عند فتحها، ويُوقفه عند فتح أي نافذة أخرى فوقها (السجل).
  * - دورة الحياة في `popularitySlot`: فتح ← تحميل واحد ← عرض، وإغلاق ← فصل
  *   وتحرير، وخلفية ← إخفاء، وعودة ← استئناف. لا ظهور محسوب في الخلفية.
- * - بلا وحدة أو على غير Android: لا طلب ولا مساحة. الوحدة تأتي من بيئة البناء
- *   وحدها: معرّف Google الاختباري في نسخة Debug، ووحدة Native الإنتاجية في
- *   Release — وكل سكربت يرفض وحدة الآخر قبل البناء، ومعرّف Banner مرفوض دائماً.
+ * - بلا وحدة للمنصة: لا طلب ولا مساحة. الوحدة تأتي من بيئة البناء وحدها لكل
+ *   منصة: `VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER` على Android (أو التوافق
+ *   القديم `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` لـAndroid وحده)،
+ *   `VITE_ADS_IOS_UNIT_POPULARITY_BANNER` على iOS، و
+ *   `VITE_ADS_WEB_UNIT_POPULARITY_BANNER` مع `VITE_ADS_WEB_NETWORK_CODE`
+ *   على الويب. معرّف منصة لا يُستخدم على منصة أخرى، ومعرّف Banner مرفوض.
+ * - Android وiOS: مسار Native AdMob الأصلي (`NativeAdFeed` — Small) كما هو.
+ *   الويب: لا تدعم إضافة AdMob المتصفح، فله مسار GAM عبر GPT في
+ *   `providerWeb` (`showWebPopularityAd` — بانر أفقي 320×50 داخل الحاوية).
  * - مستقل عن «اكسب مجاناً»: لا جلسة مكافأة ولا SSV ولا منح أي عملة.
  */
 
@@ -33,9 +39,9 @@ import { Capacitor } from '@capacitor/core';
 import { ensureAdConsent } from '@/lib/adRewards';
 import {
   POPULARITY_BANNER_PLATFORMS,
-  POPULARITY_BANNER_UNIT_ENV,
-  readPopularityBannerUnit,
+  readPopularityBannerUnitFor,
 } from '@/lib/ads/popularityBanner';
+import { isWebPopularityAdConfigured, showWebPopularityAd } from '@/lib/ads/providerWeb';
 import {
   acquireNativeFeedManager,
   createDocumentOverlayState,
@@ -69,6 +75,9 @@ let slotSequence = 0;
  */
 const AD_SLOT_HEIGHT = 120;
 
+/** ارتفاع وحدة الشريط على الويب: بانر أفقي 320×50 (أقل من ارتفاع الـNative). */
+const WEB_AD_SLOT_HEIGHT = 50;
+
 type PopularityAdBannerProps = {
   /** هل النافذة مفتوحة؟ الإعلان يُطلب عند الفتح ويُزال عند الإغلاق. */
   open: boolean;
@@ -79,19 +88,17 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
   const managerRef = useRef<NativeFeedManager | null>(null);
   const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
 
-  // منصة التشغيل الفعلية ووحدة البناء: بطاقة واحدة تحكم الطلب كله، فبلا
-  // وحدة أو على غير Android لا إعلان ولا مساحة محجوزة (لا إعلان وهمي).
-  // الوحدة من بيئة البناء وحدها: معرّف Google الاختباري في نسخة Debug، ووحدة
-  // Native الإنتاجية في Release؛ وكل سكربت يرفض وحدة الآخر قبل البناء.
+  // منصة التشغيل الفعلية ووحدة المنصة نفسها: بطاقة واحدة تحكم الطلب كله،
+  // فبلا وحدة لمنصتها لا إعلان ولا مساحة محجوزة (لا إعلان وهمي). الوحدة من
+  // بيئة البناء وحدها لكل منصة (Android وiOS أصلي، والويب GAM).
   const platform = Capacitor.isNativePlatform()
     ? Capacitor.getPlatform()
     : 'web';
-  const unit = readPopularityBannerUnit(
-    (import.meta.env as unknown as Record<string, unknown>)[
-      POPULARITY_BANNER_UNIT_ENV
-    ],
-  );
-  const canShow = POPULARITY_BANNER_PLATFORMS.includes(platform) && unit !== '';
+  const isWeb = platform === 'web';
+  const unit = readPopularityBannerUnitFor(platform);
+  const canShow = isWeb
+    ? isWebPopularityAdConfigured()
+    : POPULARITY_BANNER_PLATFORMS.includes(platform) && unit !== '';
 
   useEffect(() => {
     if (!open || !canShow) {
@@ -100,6 +107,26 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
     }
     const element = elementRef.current;
     if (!element) return undefined;
+
+    // الويب: GAM عبر GPT داخل الحاوية (لا NativeAdFeed في المتصفح — الإضافة
+    // لا تدعمه). فشل أو إلغاء أو بلا مخزون → none بلا مساحة ولا صندوق أسود.
+    if (isWeb) {
+      let activeWeb = true;
+      const controller = new AbortController();
+      void showWebPopularityAd(element, controller.signal)
+        .then((result) => {
+          if (!activeWeb) return;
+          setState(result.kind === 'ad' ? 'ad' : 'none');
+        })
+        .catch(() => {
+          if (activeWeb) setState('none');
+        });
+      return () => {
+        activeWeb = false;
+        controller.abort();
+        setState('idle');
+      };
+    }
 
     /** صيغة الطابور المشترك: مفتاح واحد لهذا الموضع، فيُسقط عند الإغلاق. */
     const preloadKey = `popularity:${unit}`;
@@ -277,7 +304,7 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
       void lifecycle.close();
       setState('idle');
     };
-  }, [open, canShow, unit]);
+  }, [open, canShow, unit, isWeb]);
 
   // إظهار المساحة (120px) يغيّر التخطيط: قياس مرة واحدة بعد الظهور، فالإعلان
   // رُسم وهو مقصوص (بلا مساحة) ولا يبقى على موضع قديم.
@@ -322,7 +349,7 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
       <div
         ref={elementRef}
         className="min-w-0 flex-1 overflow-hidden rounded-xl"
-        style={{ height: AD_SLOT_HEIGHT }}
+        style={{ height: isWeb ? WEB_AD_SLOT_HEIGHT : AD_SLOT_HEIGHT }}
         data-ad-container="popularity_sheet"
       />
     </div>

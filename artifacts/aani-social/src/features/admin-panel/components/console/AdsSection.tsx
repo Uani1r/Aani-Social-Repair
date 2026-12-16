@@ -20,10 +20,8 @@ import {
   describePopularityBannerState,
   type AdsDiagnosticPlatform,
 } from '@/lib/ads/diagnostics';
-import {
-  POPULARITY_BANNER_UNIT_ENV,
-  readPopularityBannerUnit,
-} from '@/lib/ads/popularityBanner';
+import { readPopularityBannerUnitFor } from '@/lib/ads/popularityBanner';
+import { isWebPopularityAdConfigured } from '@/lib/ads/providerWeb';
 import { readNativeUnit } from '@/lib/ads/providerNative';
 import { formatAdminDate } from '../../console/format';
 import { adminAdsSettings, adminAdsUpdateSettings, type AdminAdsPlacementSetting, type AdminAdsSettings } from '../../services/rpc';
@@ -133,11 +131,11 @@ export default function AdsSection() {
         // وحدة منصة هذا التشخيص وحدها: لا معرّف Android يُحسب لإعلان iOS.
         nativeUnitFor: (placement, nativePlatform) =>
           readNativeUnit(placement, nativePlatform),
-        popularityBannerUnit: readPopularityBannerUnit(
-          (import.meta.env as unknown as Record<string, unknown>)[
-            POPULARITY_BANNER_UNIT_ENV
-          ],
-        ),
+        // بانر الشعبية: وحدة كل منصة وحدها (Android ثم القديم لـAndroid وحده،
+        // وiOS وحدته، والويب وحدة GAM مع شبكة GAM) — لا متغيّر Android للجميع.
+        popularityBannerUnitFor: (bannerPlatform) =>
+          readPopularityBannerUnitFor(bannerPlatform),
+        popularityBannerWebConfigured: isWebPopularityAdConfigured(),
         rewardedWebConfigured: isWebRewardedConfigured(),
       }),
     [platform, diagnosticSettings],
@@ -282,6 +280,13 @@ export default function AdsSection() {
           مكافأة الويب تُقرأ من إعداد المكافأة العام، ومكافأة الأجهزة لا تُثبت جهوزيتها
           من العميل: حكمها في الخادم (جلسة ad-reward-session وSSV)، فلا يُعلن Android
           جاهزاً لأن إعداد مكافأة الويب موجود.
+        </Notice>
+        <Notice>
+          بانر وسم الشعبية: على Android وiOS إعلان AdMob أصلي (NativeAdFeed — Small
+          120px) بوحدة كل منصة وحدها، وعلى الويب GAM بانر أفقي 320×50 عبر GPT يحتاج
+          VITE_ADS_WEB_NETWORK_CODE وVITE_ADS_WEB_UNIT_POPULARITY_BANNER معاً. غياب
+          وحدة منصة = «وحدة غير مضبوطة» عليها وحدها بلا مساحة محجوزة، ونجاح البناء لا
+          يُعدّ إثباتاً لظهور الإعلان.
         </Notice>
         <Notice>
           تسجيل الظهور والحد اليومي خادميان (يوم العراق Asia/Baghdad)، والعميل لا يعدّل العدّاد

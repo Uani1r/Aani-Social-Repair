@@ -12,7 +12,12 @@
 | `VITE_ADS_ANDROID_UNIT_REELS` | Reels | NativeAdFeed — قالب Medium داخل التسلسل | Android وحده |
 | `VITE_ADS_ANDROID_UNIT_STORIES` | Stories | Interstitial بين المجموعات | Android |
 | `VITE_ADS_IOS_UNIT_STORIES` | Stories | Interstitial بين المجموعات | iOS |
-| `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` | نافذة وسم الشعبية | NativeAdFeed — Small داخل النافذة (اختبار: معرّف Google، إنتاج: وحدة Feed) | Android وحده |
+| `VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER` | نافذة وسم الشعبية | NativeAdFeed — Small داخل النافذة | Android |
+| `VITE_ADS_IOS_UNIT_POPULARITY_BANNER` | نافذة وسم الشعبية | NativeAdFeed — Small داخل النافذة | iOS |
+| `VITE_ADS_WEB_UNIT_POPULARITY_BANNER` | نافذة وسم الشعبية | GAM بانر أفقي 320×50 عبر GPT (مع `VITE_ADS_WEB_NETWORK_CODE`) | الويب |
+
+- التوافق القديم `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` يُقرأ لـAndroid وحده
+  إذا كان متغيّر Android أعلاه فارغاً، ولا يُقرأ لـiOS ولا للويب.
 
 - معرّف Android لا يُستخدم على iOS والعكس: `readNativeUnit(placement, platform)`
   في `providerNative.ts` يقرأ متغيّر منصة الموضع وحده (`NATIVE_UNIT_ENV` في
@@ -73,7 +78,7 @@
   (`pendingStoryAdAdvanceRef`)، فلا تبدأ قصة المجموعة التالية تحت الإعلان.
 - الحجز والتأكيد والتحرير والسقف اليومي كلها في `requestAd` كما هي.
 
-### إعلان نافذة الشعبية (Android وحده)
+### إعلان نافذة الشعبية (Android وiOS أصلي، والويب GAM)
 - `src/lib/ads/popularityBanner.ts` (نقي): قرار المنصة ثم الوحدة ثم الموافقة
   (الوحدة قبل سؤال الموافقة)، ومتحكّم واحد لكل فتح (يبقى للاختبار النقي).
 - **عزل الوحدات بين Debug وRelease (كل المواضع)**: الوحدات الأربع — Feed
@@ -90,11 +95,15 @@
   - معرّف Banner القديم (`ca-app-pub-9250862386959827/8781775355`) ممنوع في كل
     مسار ولا يبقى في المصدر ولا في السكربتين.
 - `src/components/ads/PopularityAdBanner.tsx`: إعلان **Native** بقالب Small
-  (120px) مرسوم داخل النافذة أسفل العنوان عبر `NativeAdFeed`، لا بانر AdMob على
+  (120px، أصغر مقاس صالح في الإضافة 8.5.1 — ما أصغر منه لا يُحمَّل) مرسوم داخل
+  النافذة أسفل العنوان عبر `NativeAdFeed` على Android وiOS، لا بانر AdMob على
   حافة الشاشة. التحميل عبر `adPreloadQueue` المشترك وبمدير واحد
   (`acquireNativeFeedManager`)، ونافذة الشعبية مستثناة وحدها من الإيقاف العام
   (`createDocumentOverlayState`)، فلا يُوقف إعلانها عند فتحها، ويُوقفه فتح نافذة
-  السجل فوقها.
+  السجل فوقها. على **الويب** لا تدعم إضافة AdMob المتصفح، فله مسار GAM عبر GPT
+  في `providerWeb.ts` (`showWebPopularityAd` — بانر أفقي 320×50 داخل الحاوية
+  بارتفاع 50px)، وبلا وحدة أو شبكة أو رفض أو فشل = لا إعلان ولا مساحة ولا صندوق
+  أسود.
 - `src/lib/ads/popularitySlot.ts` (نقي): فتح ← تحميل واحد ← عرض، وخلفية ←
   إخفاء، وعودة ← استئناف، وإغلاق ← فصل وتحرير مرة واحدة، ولا إعادة تحميل بعد
   فشل. مستمع `appStateChange` من `@capacitor/app` في المكوّن.
@@ -130,9 +139,10 @@
   تحقق (`AdRewardPhase` و`AD_REWARD_PHASE_LABELS`)، ولا نص نجاح قبل المطالبة
   المؤكَّدة. ولا تجهيز مسبق لجلسة المكافأة (الجلسة المفتوحة واحدة لكل مستخدم
   وتنتهي صلاحيتها)، ويُمنع الطلب المتزامن أو المكرر في متحكّم الضغط.
-- وسم الشعبية يعرض رصيد العملات (🪙) بجانب زر الشحن من `user_wallets.balance`
-  الحقيقي، ويُقرأ من جديد بعد تأكيد المكافأة (`onRewardGranted`)، ولا يُعرض رقم
-  عند تعذّر القراءة. زر الشحن يبقى معطّلاً حتى يكتمل تكامل Qi.
+- وسم الشعبية يعرض رصيد العملات (أيقونة `GoldCoin` الذهبية بعلامة `$`) بجانب
+  زر الشحن من `user_wallets.balance` الحقيقي، ويُقرأ من جديد بعد تأكيد المكافأة
+  (`onRewardGranted`)، ولا يُعرض رقم عند تعذّر القراءة. زر الشحن يبقى معطّلاً حتى
+  يكتمل تكامل Qi.
 - `EarnFreeAdButton` و`earnAdReward` وجلسة `ad-reward-session` وSSV وقراءة
   المطالبة المؤكدة **لم تتغيّر**، والمكافأة 5 عملات إلى `free_balance` بعد تأكيد
   الخادم كما هي.
@@ -220,11 +230,28 @@ CDN)، وكود HTTP، والمرحلة — بلا `Bearer` ولا معرّف ح
 
 1. إنشاء وحدات AdMob لكل منصة: Feed (Native، Medium) على Android وiOS،
    Reels (NativeAdFeed، Medium) على Android، Interstitial للقصص على Android
-   وiOS، وNative (Small) لإعلان نافذة الشعبية على Android. ثم وضع معرّفاتها في
-   `VITE_ADS_ANDROID_UNIT_*` و`VITE_ADS_IOS_UNIT_*` و
-   `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` في بيئة البناء (أو في `.env` المحلي
-   قبل البناء — لا تُرفع القيم إلى المستودع). معرّف منصة لا يُستخدم مكان معرّف
-   منصة أخرى، ووحدة Interstitial لا تُستخدم لموضع Native.
+   وiOS، وNative (Small) لإعلان نافذة الشعبية على **Android وiOS** وحدةً لكل
+   منصة. ثم وضع معرّفاتها في
+   `VITE_ADS_ANDROID_UNIT_*` و`VITE_ADS_IOS_UNIT_*` في بيئة البناء (أو في
+   `.env` المحلي قبل البناء — لا تُرفع القيم إلى المستودع). معرّف منصة لا يُستخدم
+   مكان معرّف منصة أخرى، ووحدة Interstitial لا تُستخدم لموضع Native. على
+   **الويب** يلزم كذلك `VITE_ADS_WEB_NETWORK_CODE` ووحدة GAM
+   `VITE_ADS_WEB_UNIT_POPULARITY_BANNER` (بانر أفقي 320×50) في بيئة البناء؛ غياب
+   أي منهما = `no_provider` بلا طلب ولا مساحة.
+   - **GitHub Variables (Settings → Secrets and variables → Actions → Variables)**
+     بالأسماء نفسها: `VITE_ADS_IOS_UNIT_POPULARITY_BANNER` (AdMob — Native،
+     Small) و`VITE_ADS_WEB_NETWORK_CODE` و`VITE_ADS_WEB_UNIT_POPULARITY_BANNER`
+     (GAM — بانر 320×50). يمرّرها سكربت `admob-ios.yml` (مهمة `web-assets`)
+     إلى بناء الأصول، ثم يتحقق من وصول قيمتها إلى `dist/public/assets`، وإن كانت
+     فارغة يُعلن `no_provider` صراحةً ولا يفشل البناء ولا يُخترع أي معرّف. نجاح
+     بناء iOS أو Android أو الويب **ليس إثباتاً لظهور الإعلان**. متغيّرات Android
+     في `android-debug-apk.yml` و`android-release.yml` تبقى كما هي (Debug يرفض
+     وحدة الإنتاج، وRelease يرفض معرّف Google الاختباري)، ولا تُمرَّر وحدة اختبار
+     إلى إصدار Release.
+   - **Netlify (نشر الويب العام)**: تُضبط `VITE_ADS_WEB_NETWORK_CODE` و
+     `VITE_ADS_WEB_UNIT_POPULARITY_BANNER` في Site settings → Environment، لأن
+     `netlify.toml` لا يحتوي متغيّرات؛ غيابهما = لا إعلان في نافذة الشعبية على
+     الويب بلا مساحة وهمية.
 2. وحدة Rewarded على Android (وiOS) في AdMob + ربط SSV، وقيمة
    `AD_REWARD_AD_UNIT_ID_ANDROID` في بيئة Edge Function (خادمية وحدها، ولا
    تُقرأ من العميل ولا تُحشى في الحزمة). **معرّف التطبيق
@@ -257,7 +284,7 @@ and limits) تشغّل قائمة `test:ads` في `package.json` وحدها: `ad
 | Feed | GAM Native | AdMob Native (NativeAdFeed) | AdMob Native |
 | Reels | GAM (fluid) | AdMob Native داخل التسلسل (NativeAdFeed) | **غير مدعوم** في هذا الإصدار |
 | Stories | GAM عمودي 9:16 | Interstitial بين المجموعات | Interstitial |
-| بانر وسم الشعبية | غير مدعوم | Banner متكيّف (بوحدته) | غير مدعوم |
+| بانر وسم الشعبية | GAM Banner 320×50 | Native (AdMob — Small) | Native (AdMob — Small) |
 
 - الحالات خمس: `enabled`، `disabled`، `unsupported`، `unit_missing`،
   `settings_missing`. «مفعّل» لا تظهر إلا إذا كانت وحدة ذلك الموضع نفسه مضبوطة
@@ -267,6 +294,13 @@ and limits) تشغّل قائمة `test:ads` في `package.json` وحدها: `ad
   (جلسة `ad-reward-session` + SSV)، ولا يصير Android جاهزاً لأن إعداد مكافأة
   الويب موجود.
 - لا تُطبع معرّفات وحدات ولا أسرار في اللوحة: الحالة والصيغة والمنصة فقط.
+- بانر وسم الشعبية: التشخيص يقرأ وحدة **كل منصة وحدها**
+  (`readPopularityBannerUnitFor`): Android `VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER`
+  ثم `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` لـAndroid وحده، وiOS
+  `VITE_ADS_IOS_UNIT_POPULARITY_BANNER` وحدها، والويب
+  `VITE_ADS_WEB_UNIT_POPULARITY_BANNER` مع `VITE_ADS_WEB_NETWORK_CODE`
+  (`isWebPopularityAdConfigured`). وحدة منصة لا تفعّل غيرها، وغيابها =
+  «وحدة غير مضبوطة» عليها وحدها، والويب له مسار GAM لا `unsupported`.
 
 ## 8. دورة حياة بانر الشعبية
 
@@ -307,7 +341,7 @@ and limits) تشغّل قائمة `test:ads` في `package.json` وحدها: `ad
 | `VITE_ADS_ANDROID_UNIT_HOME_FEED` | `ca-app-pub-9250862386959827/8670094712` | Feed — NativeAdFeed |
 | `VITE_ADS_ANDROID_UNIT_REELS` | `ca-app-pub-9250862386959827/8478523020` | Reels — NativeAdFeed داخل التسلسل (وحدة Native، لا Interstitial) |
 | `VITE_ADS_ANDROID_UNIT_STORIES` | `ca-app-pub-9250862386959827/9551223700` | Stories — Interstitial بين المجموعات |
-| `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` | `ca-app-pub-9250862386959827/8670094712` (اختبار: معرّف Google، ومع `VITE_AD_TEST_UNITS=true` فقط) | إعلان نافذة وسم الشعبية — Native داخل النافذة، لا Banner |
+| `VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER` | `ca-app-pub-9250862386959827/8670094712` (اختبار: معرّف Google، ومع `VITE_AD_TEST_UNITS=true` فقط) | إعلان نافذة وسم الشعبية — التوافق القديم لـAndroid وحده (يُقرأ إذا كان متغيّر Android الجديد فارغاً) |
 
 - معرّف التطبيق `ca-app-pub-9250862386959827~9622418030` في
   `android/app/src/main/res/values/strings.xml` وحده، والبيان يشير إليه بـ

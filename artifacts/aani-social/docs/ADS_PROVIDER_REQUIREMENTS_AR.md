@@ -112,6 +112,9 @@
 | وحدة قصص Android | `VITE_ADS_ANDROID_UNIT_STORIES` | AdMob → Ad units (Interstitial) | Stories على Android |
 | وحدة قصص iOS | `VITE_ADS_IOS_UNIT_STORIES` | AdMob → Ad units (Interstitial) | Stories على iOS |
 | وحدة ريلز Android | `VITE_ADS_ANDROID_UNIT_REELS` | AdMob → Ad units (Native — NativeAdFeed) | Reels على Android وحده (iOS غير مدعوم في هذا الإصدار) |
+| وحدة بانر الشعبية Android | `VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER` | AdMob → Ad units (Native — Small، 120×120 على الأقل) | نافذة وسم الشعبية على Android (`NativeAdFeed` داخل النافذة) |
+| وحدة بانر الشعبية iOS | `VITE_ADS_IOS_UNIT_POPULARITY_BANNER` | AdMob → Ad units (Native — Small، 120×120 على الأقل) | نافذة وسم الشعبية على iOS (`NativeAdFeed` داخل النافذة) |
+| وحدة بانر الشعبية ويب | `VITE_ADS_WEB_UNIT_POPULARITY_BANNER` | Ad Manager → Inventory → Ad units (بانر أفقي 320×50) | نافذة وسم الشعبية على الويب عبر GPT مع `VITE_ADS_WEB_NETWORK_CODE`؛ لا `NativeAdFeed` في المتصفح |
 
 معرّف Android لا يُستخدم على iOS والعكس، وغياب وحدة منصة يعني `no_provider`
 في ذلك الموضع عليها وحدها. المتغيرات القديمة `VITE_ADS_NATIVE_UNIT_*` توافق

@@ -47,6 +47,13 @@ const adRewards = read('./lib/adRewards.ts');
 const adRewardRules = read('./lib/adRewardRules.ts');
 const walletStore = read('./lib/walletBalanceStore.ts');
 const walletLive = read('./lib/walletBalanceLive.ts');
+const providerWeb = read('./lib/ads/providerWeb.ts');
+const popularityBannerLib = read('./lib/ads/popularityBanner.ts');
+const goldCoin = read('./components/GoldCoin.tsx');
+const envExample = read('../.env.example');
+const giftsPointsMigration = read(
+  '../supabase/migrations/20280113000000_aani_gifts_popularity_points.sql',
+);
 
 test('Feed: NativeAdFeed (قالب Medium) يبقى بطاقة التدفق على الأجهزة', () => {
   // AdFrame يوجّه التدفق إلى NativeAdFrame، وNativeAdFrame يستخدم NativeAdFeed.
@@ -189,8 +196,29 @@ test('وسم الشعبية: إعلان Native داخل النافذة أسفل 
   assert.equal(popularityBanner.includes('createDocumentOverlayState('), true);
   assert.equal(popularityBanner.includes('smallTemplate'), true);
   assert.equal(popularityBanner.includes('NativeAdTemplate?.Small'), true);
-  // الوحدة تُقرأ من بيئة البناء التي يعزلها سكربت Debug عن الإنتاج.
-  assert.equal(popularityBanner.includes('readPopularityBannerUnit('), true);
+  // الوحدة تُقرأ من بيئة البناء لكل منصة وحدها (Android ثم التوافق القديم
+  // لـAndroid وحده، وiOS وحدته، والويب وحدة GAM) — لا وحدة منصة لمنصة أخرى.
+  assert.equal(popularityBanner.includes('readPopularityBannerUnitFor(platform)'), true);
+  assert.equal(
+    popularityBannerLib.includes("if (platform === 'android')"),
+    true,
+    'قراءة Android تغيّرت',
+  );
+  assert.equal(
+    popularityBannerLib.includes("if (platform === 'ios')"),
+    true,
+    'قراءة iOS تغيّرت',
+  );
+  assert.equal(
+    popularityBannerLib.includes("if (platform === 'web')"),
+    true,
+    'قراءة الويب تغيّرت',
+  );
+  assert.equal(
+    popularityBannerLib.includes("POPULARITY_BANNER_PLATFORMS: readonly string[] = ['android', 'ios']"),
+    true,
+    'منصات AdMob تغيّرت',
+  );
   // دورة الحياة: إغلاق يُفصل ويُحرّر، وخلفية/عودة عبر مستمع حالة التطبيق.
   assert.equal(popularityBanner.includes('createPopularitySlotLifecycle('), true);
   assert.equal(popularityBanner.includes("App.addListener('appStateChange'"), true);
@@ -477,4 +505,124 @@ test('وسم الشعبية: الإرسال والسجل والبيانات كم
   assert.equal(popularityBanner.includes('void lifecycle.start();'), true, 'بدء الدورة تغيّر');
   assert.equal(popularityBanner.includes('await releaseSlot();'), true, 'تفريغ الموارد تغيّر');
   assert.equal(popularityBanner.includes('void lifecycle.close();'), true, 'إغلاق الدورة تغيّر');
+});
+
+
+test('إعلان نافذة الشعبية: AdMob على Android وiOS وGAM على الويب بلا NativeAdFeed في المتصفح', () => {
+  // المكوّن يقرأ منصة التشغيل الفعلية ثم وحدة تلك المنصة وحدها.
+  assert.equal(popularityBanner.includes("const isWeb = platform === 'web';"), true, 'فحص منصة الويب تغيّر');
+  assert.equal(popularityBanner.includes('const unit = readPopularityBannerUnitFor(platform);'), true, 'قراءة وحدة المنصة تغيّرت');
+  assert.equal(popularityBannerLib.includes("POPULARITY_BANNER_PLATFORMS: readonly string[] = ['android', 'ios']"), true, 'منصات AdMob تغيّرت');
+
+  // الويب: GAM عبر GPT داخل الحاوية، ولا بانر AdMob ولا NativeAdFeed في المتصفح.
+  assert.equal(popularityBanner.includes('isWebPopularityAdConfigured()'), true, 'تهيئة إعلان الويب مفقودة');
+  assert.equal(popularityBanner.includes('showWebPopularityAd(element, controller.signal)'), true, 'مسار GAM على الويب مفقود');
+  assert.equal(popularityBanner.includes('const WEB_AD_SLOT_HEIGHT = 50;'), true, 'ارتفاع شريط الويب تغيّر');
+  assert.equal(popularityBanner.includes('height: isWeb ? WEB_AD_SLOT_HEIGHT : AD_SLOT_HEIGHT'), true, 'ارتفاع الحاوية لكل منصة تغيّر');
+  assert.equal(popularityBanner.includes('showBanner'), false, 'بانر AdMob لا يُستدعى في هذا الموضع');
+  assert.equal(/ca-app-pub-/.test(popularityBanner), false, 'معرّف ناشر في المكوّن');
+
+  // providerWeb: شبكة GAM ووحدة الشعبية وحجم البانر الأفقي 320×50.
+  assert.equal(providerWeb.includes("export const WEB_POPULARITY_UNIT_ENV = 'VITE_ADS_WEB_UNIT_POPULARITY_BANNER';"), true, 'متغير وحدة الويب تغيّر');
+  assert.equal(providerWeb.includes('export const WEB_POPULARITY_SIZES: readonly WebSlotSize[] = [[320, 50]];'), true, 'أحجام البانر الأفقي تغيّرت');
+  assert.equal(providerWeb.includes('export function isWebPopularityAdConfigured(): boolean {'), true, 'فحص تهيئة الويب مفقود');
+  assert.equal(providerWeb.includes('export async function showWebPopularityAd('), true, 'دالة عرض إعلان الشعبية على الويب مفقودة');
+  assert.equal(providerWeb.includes('const outcome = await awaitGptLoad(loadGpt(), signal);'), true, 'تحميل GPT في مسار الشعبية مفقود');
+  assert.equal(providerWeb.includes('container.id = `aani-web-popularity-${containerSeq}`;'), true, 'معرّف حاوية الويب تغيّر');
+  assert.equal(providerWeb.includes('path: `/${config.networkCode}/${unit}`,'), true, 'مسار GAM تغيّر');
+  assert.equal(providerWeb.includes('return requestSlotRender({'), true, 'طلب الموضع على الويب مفقود');
+
+  // الوحدات في بيئة البناء: Android وiOS وويب منفصلة، والتوافق القديم لـAndroid.
+  assert.equal(envExample.includes('VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER='), true, 'متغير Android مفقود');
+  assert.equal(envExample.includes('VITE_ADS_IOS_UNIT_POPULARITY_BANNER='), true, 'متغير iOS مفقود');
+  assert.equal(envExample.includes('VITE_ADS_WEB_UNIT_POPULARITY_BANNER='), true, 'متغير الويب مفقود');
+  assert.equal(envExample.includes('VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER='), true, 'متغير التوافق القديم مفقود');
+});
+
+test('وسم الشعبية: عملة ذهبية موحّدة بدل الإيموجي، والتفاصيل ظاهرة فوق زر الإرسال', () => {
+  assert.equal(goldCoin.includes('viewBox="0 0 24 24"'), true, 'صورة العملة الذهبية مفقودة');
+  assert.equal(goldCoin.includes('aria-label="عملة ذهبية"'), true, 'نص بديل للعملة مفقود');
+  assert.equal(goldCoin.includes('fill="#FFD24A"'), true, 'وجه العملة الذهبي تغيّر');
+  assert.equal(goldCoin.includes('fill="#B7791F"'), true, 'حافة العملة الذهبية تغيّرت');
+  assert.equal(goldCoin.includes('$'), true, 'علامة الدولار مفقودة');
+
+  assert.equal(popularitySheet.includes('🪙'), false, 'إيموجي العملة بقي في النافذة');
+  assert.ok(
+    (popularitySheet.match(/<GoldCoin/g) ?? []).length >= 4,
+    'العملة الذهبية بجوار كل سعر وفي الرصيد والملخص والإرسال',
+  );
+  assert.match(
+    popularitySheet,
+    /aria-label="رصيد العملات"[\s\S]{0,400}<GoldCoin size=\{14\} \/>/,
+    'عملة ذهبية في الرصيد',
+  );
+  assert.match(
+    popularitySheet,
+    /text-\[#FBBF24\]"[\s\S]{0,120}<GoldCoin size=\{12\} \/>/,
+    'عملة ذهبية بجوار سعر كل هدية',
+  );
+  assert.match(
+    popularitySheet,
+    /السعر \{selectedGift\.price\}[\s\S]{0,80}<GoldCoin size=\{13\} \/>/,
+    'عملة ذهبية في ملخص الهدية',
+  );
+  assert.match(
+    popularitySheet,
+    /إرسال هدية \(السعر \{selectedGift\.price\}[\s\S]{0,80}<GoldCoin size=\{14\} \/>\)/,
+    'عملة ذهبية في زر الإرسال',
+  );
+  assert.equal(
+    popularitySheet.includes('{selectedGift.popularity_points} نقطة شعبية للمستلم'),
+    true,
+    'نقاط الشعبية في ملخص الهدية مفقودة',
+  );
+
+  // الملخص خارج منطقة التمرير: أسفل محتوى التمرير وداخل تذييل الإرسال، فوق زر الإرسال.
+  const mainSheet = popularitySheet.slice(0, popularitySheet.indexOf('const logRoot'));
+  const scroll = mainSheet.indexOf('overflow-y-auto');
+  const footer = mainSheet.indexOf('زر إرسال الهدية: ثابت داخل النافذة');
+  const summary = mainSheet.indexOf('{selectedGift && !sending && (');
+  const sendButton = mainSheet.indexOf('disabled={!selectedGift || sending || selectedGift.price > balance}');
+  assert.ok(
+    scroll >= 0 && footer > scroll && summary > footer && sendButton > summary,
+    'ملخص الهدية ليس خارج منطقة التمرير فوق زر الإرسال',
+  );
+});
+
+test('نقاط شعبية الهدايا: الترحيل يحدّث 10/20/30/40/50 وحدها والإرسال يقرأها من الجدول', () => {
+  assert.equal(giftsPointsMigration.includes('begin;'), true, 'بداية المعاملة مفقودة');
+  assert.equal(giftsPointsMigration.includes('commit;'), true, 'إتمام المعاملة مفقود');
+  for (const tuple of [
+    "('وردة', 5, 10)",
+    "('قلب', 10, 20)",
+    "('تاج', 25, 30)",
+    "('جوهرة', 50, 40)",
+    "('تاج ذهبي', 100, 50)",
+  ]) {
+    assert.ok(giftsPointsMigration.includes(tuple), `القيم الجديدة مفقودة: ${tuple}`);
+  }
+  // popularity_points وحدها تُحدَّث، ولا هدايا جديدة ولا تغيير سعر.
+  assert.match(
+    giftsPointsMigration,
+    /update public\.gifts\s+set popularity_points = \(v_item->>'points'\)::integer\s+where id = v_id;/,
+    'تحديث popularity_points تغيّر',
+  );
+  assert.equal((giftsPointsMigration.match(/\bupdate public\.gifts\b/g) ?? []).length, 1, 'أكثر من تحديث واحد للهدايا');
+  assert.equal(/set\s+price\s*=/i.test(giftsPointsMigration), false, 'السعر يجب ألا يتغيّر');
+  assert.equal(/insert\s+into\s+public\.gifts\b/i.test(giftsPointsMigration), false, 'يجب ألا تُنشأ هدايا جديدة');
+  assert.equal(/create\s+(or\s+replace\s+)?function/i.test(giftsPointsMigration), false, 'الدوال لا تُستبدل في الترحيل');
+  // السعر يُتحقق قبل التحديث (يفشل الترحيل إن تغيّر).
+  assert.equal(giftsPointsMigration.includes("if v_price <> (v_item->>'price')::integer then"), true, 'فحص السعر مفقود');
+  // الدوال تقرأ السعر والنقاط من الجدول وتجمعهما من المعاملات.
+  assert.equal(
+    giftsPointsMigration.includes('select price, popularity_points into v_price, v_points from public.gifts'),
+    true,
+    'فحص قراءة aani_send_gift مفقود',
+  );
+  assert.equal(
+    giftsPointsMigration.includes('insert into public.gift_transactions (gift_id,sender_id,recipient_id,price_paid,popularity_points'),
+    true,
+    'فحص حفظ aani_send_gift مفقود',
+  );
+  assert.equal(giftsPointsMigration.includes('sum(gt.popularity_points)'), true, 'فحص جمع aani_user_popularity مفقود');
 });
