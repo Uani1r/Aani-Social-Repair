@@ -38,6 +38,11 @@ import { Capacitor } from '@capacitor/core';
 
 import { ensureAdConsent } from '@/lib/adRewards';
 import {
+  createAdFailureDiagnostic,
+  logAdFailureDiagnostic,
+  type AdFailureDiagnostic,
+} from '@/lib/ads/adFailureDiagnostics';
+import {
   POPULARITY_BANNER_PLATFORMS,
   readPopularityBannerUnitFor,
 } from '@/lib/ads/popularityBanner';
@@ -46,6 +51,7 @@ import {
   acquireNativeFeedManager,
   createDocumentOverlayState,
   type NativeFeedApi,
+  type NativeFeedLoadFailure,
   type NativeFeedLoadOutcome,
   type NativeFeedManager,
   type NativeFeedSessionHandle,
@@ -53,6 +59,7 @@ import {
 import { createPopularitySlotLifecycle } from '@/lib/ads/popularitySlot';
 import { createPlacementRun, type PlacementLease, type PlacementRun } from '@/lib/ads/placementRun';
 import { adPreloadQueue } from '@/lib/ads/preload';
+import AdFailureNote from '@/components/ads/AdFailureNote';
 /** تدفق الإعلان لهذه النافذة: معرّف واحد، فلا مدير ثانٍ عند إعادة الرسم. */
 const POPULARITY_SHEET_FEED_ID = 'aani-popularity-sheet';
 
@@ -87,6 +94,8 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const managerRef = useRef<NativeFeedManager | null>(null);
   const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
+  // تشخيص مؤقت لأخطاء AdMob (Debug وحده): لا يمسّ الحجز ولا الظهور ولا التحرير.
+  const [diagnostic, setDiagnostic] = useState<AdFailureDiagnostic | null>(null);
 
   // منصة التشغيل الفعلية ووحدة المنصة نفسها: بطاقة واحدة تحكم الطلب كله،
   // فبلا وحدة لمنصتها لا إعلان ولا مساحة محجوزة (لا إعلان وهمي). الوحدة من
@@ -103,6 +112,7 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
   useEffect(() => {
     if (!open || !canShow) {
       setState('idle');
+      setDiagnostic(null);
       return undefined;
     }
     const element = elementRef.current;
@@ -137,12 +147,17 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
     let releaseManager: (() => void) | null = null;
     let attached = false;
     let settled = false;
+    let lastFailure: NativeFeedLoadFailure | null = null;
     let resolveLoad: (outcome: NativeFeedLoadOutcome) => void = () => undefined;
     const loadSettled = new Promise<NativeFeedLoadOutcome>((resolve) => {
       resolveLoad = resolve;
     });
     // نهاية طلب SDK مرة واحدة: حدث Loaded أو FailedToLoad أو خطأ إرفاق.
-    const settle = (outcome: NativeFeedLoadOutcome) => {
+    const settle = (
+      outcome: NativeFeedLoadOutcome,
+      failure?: NativeFeedLoadFailure,
+    ) => {
+      if (failure) lastFailure = failure;
       if (settled) return;
       settled = true;
       resolveLoad(outcome);
@@ -174,6 +189,7 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
     };
 
     /** استيراد الإضافة عند الحاجة فقط، ثم المدير الواحد لهذه النافذة. */
+    setDiagnostic(null);
     const acquire = async (): Promise<PlacementLease | null> => {
       // واجهة الإضافة وحدها عند الحاجة: لا مكتبة أصلية على الويب.
       let api: NativeFeedApi | null = null;
@@ -216,8 +232,11 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
           if (!current) return false;
           const attachedOk = await current.attach(slotKey, element, {
             // فشل تحميل الشريحة: لا إعلان في هذه الفتحة ولا مساحة محجوزة.
-            onFailed: () => settle('failed'),
-            onLoadSettled: (outcome) => settle(outcome),
+            onFailed: (event?: unknown) => {
+              const failure: NativeFeedLoadFailure = { state: 'sdk', error: event };
+              settle('failed', failure);
+            },
+            onLoadSettled: (outcome, failure) => settle(outcome, failure),
           });
           if (attachedOk) attached = true;
           return attachedOk;
@@ -235,6 +254,10 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
           manager?.cancel(slotKey);
         },
         dispose: () => releaseSlot(),
+        failure() {
+          const current = manager;
+          return current ? current.failure(slotKey) : lastFailure;
+        },
       };
     };
 
@@ -250,7 +273,19 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
           wanted: () => active && Boolean(elementRef.current),
           consent: () => ensureAdConsent(),
           acquire,
-          settle: (outcome) => {
+          settle: (outcome, _reason, failure) => {
+            // التشخيص يُبنى من الفشل الأصلي قبل أي إخفاء/إفراغ؛ لا يغيّر الحالة.
+            const nextDiagnostic = outcome === 'shown'
+              ? null
+              : createAdFailureDiagnostic({
+                placement: 'popularity_sheet',
+                stage: failure?.stage ?? 'load',
+                error: failure?.error,
+              });
+            if (nextDiagnostic) {
+              logAdFailureDiagnostic(nextDiagnostic);
+              setDiagnostic(nextDiagnostic);
+            }
             setState(outcome === 'shown' ? 'ad' : 'none');
           },
         });
@@ -313,7 +348,8 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
     void managerRef.current?.invalidateLayout();
   }, [state]);
 
-  if (!canShow || state === 'none') return null;
+  if (!canShow) return null;
+  if (state === 'none') return <AdFailureNote diagnostic={diagnostic} />;
 
   // المساحة والعلامتان تظهران بعد `nativeAdLoaded` وحده: أثناء التحميل لا مساحة
   // محجوزة ولا صندوق أسود، والحاوية موجودة مقصوصة فحسب ليرسم فوقها SDK جوجل.

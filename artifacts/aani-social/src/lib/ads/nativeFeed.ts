@@ -240,16 +240,26 @@ export interface NativeFeedApi {
 
 export type NativeFeedReason = 'unsupported' | 'no_provider' | 'error';
 
+/** حالة فشل التحميل الأصلي: مهلة، أو حدث/خطأ SDK، أو إلغاء. */
+export type NativeFeedFailureState = 'timeout' | 'sdk' | 'cancelled';
+
+/** تفاصيل فشل الشريحة (تشخيصية فقط؛ بلا أثر في دورة الإعلان). */
+export interface NativeFeedLoadFailure {
+  state: NativeFeedFailureState;
+  /** الحدث/الاستثناء الأصلي من SDK أو الجسر إن وُجد. */
+  error?: unknown;
+}
+
 /** معالجات شريحة واحدة: تُنسب إليها الأحداث بعد التحقق من هويتها. */
 export type NativeFeedLoadOutcome = 'loaded' | 'failed';
 
 export interface NativeFeedSlotHandlers {
   onImpression?: (event: NativeFeedImpressionEvent) => void;
   onPaid?: (event: NativeFeedPaidEvent) => void;
-  /** فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر حجزها. */
-  onFailed?: () => void;
-  /** نهاية طلب SDK الفعلي، حتى لو فُصل العنصر قبل الحدث. */
-  onLoadSettled?: (outcome: NativeFeedLoadOutcome) => void;
+  /** فشل تحميل هذه الشريحة: يستقبل حدث SDK الأصلي (payload). */
+  onFailed?: (event?: unknown) => void;
+  /** نهاية طلب SDK الفعلي، حتى لو فُصل العنصر قبل الحدث (مع تفاصيل الفشل). */
+  onLoadSettled?: (outcome: NativeFeedLoadOutcome, failure?: NativeFeedLoadFailure) => void;
 }
 
 export interface NativeFeedManager {
@@ -300,6 +310,8 @@ export interface NativeFeedManager {
   destroy(): Promise<void>;
   /** عدد الشرائح المرفقة (تشخيص واختبار). */
   attached(): number;
+  /** تفاصيل آخر فشل لهذه الشريحة إن وُجدت (تشخيص محلي فقط). */
+  failure(slotKey: string): NativeFeedLoadFailure | null;
 }
 
 /** تنظيف لا يرمي: فشل detach/remove/destroy لا يُسقط التخلص من الموارد. */
@@ -395,6 +407,8 @@ export function createNativeFeedManager(input: {
     /** ملغاة: لا ظهور ولا إيراد من أثر SDK بعد نهاية دورة الإعلان. */
     active: boolean;
   }>();
+  /** تفاصيل آخر فشل لكل مفتاح (تُقرأ للتشخيص وحده، ولا تغيّر دورة الإعلان). */
+  const failures = new Map<string, NativeFeedLoadFailure>();
   const pendingLoads = new Map<string, {
     promise: Promise<NativeFeedLoadOutcome>;
     settle: (outcome: NativeFeedLoadOutcome) => void;
@@ -429,7 +443,11 @@ export function createNativeFeedManager(input: {
    * يحدّ انتظار التجهيز: انتهاؤه = لا إرفاق في هذه المحاولة. العملية المتأخرة
    * تُهمل (نتيجتها لا تسمح بإرفاق)، فلا يبقى مقعد الطابور محجوزاً بلا نهاية.
    */
-  const bounded = <T>(work: Promise<T>, fallback: T): Promise<T> => {
+  const bounded = <T>(
+    work: Promise<T>,
+    fallback: T,
+    onTimeout?: () => void,
+  ): Promise<T> => {
     if (!(prepareTimeoutMs > 0)) return work;
     return new Promise<T>((resolve) => {
       let done = false;
@@ -440,19 +458,28 @@ export function createNativeFeedManager(input: {
         if (timer !== null) clearTimeout(timer);
         resolve(value);
       };
-      timer = setTimeout(() => finish(fallback), prepareTimeoutMs);
+      timer = setTimeout(() => {
+        // انتهت مهلة التجهيز: يُسجَّل السبب (مهلة) قبل تسوية الانتظار بفشل.
+        onTimeout?.();
+        finish(fallback);
+      }, prepareTimeoutMs);
       void work.then(finish, () => finish(fallback));
     });
   };
   /** يُعاد تقييم التدمير عند نهاية أي عملية أصلية؛ يُوصل بعد تعريفه. */
   let nativeIdle = (): void => undefined;
-  const settleLoad = (slotKey: string, outcome: NativeFeedLoadOutcome): void => {
+  const settleLoad = (
+    slotKey: string,
+    outcome: NativeFeedLoadOutcome,
+    failure?: NativeFeedLoadFailure,
+  ): void => {
     const pending = pendingLoads.get(slotKey);
     if (!pending) return;
     pendingLoads.delete(slotKey);
     if (pending.timeout !== null) clearTimeout(pending.timeout);
+    const details = failure ?? failures.get(slotKey);
     try {
-      pending.onLoadSettled(outcome);
+      pending.onLoadSettled(outcome, details);
     } finally {
       pending.settle(outcome);
       nativeIdle();
@@ -464,7 +491,9 @@ export function createNativeFeedManager(input: {
    * الإعلانات التالية على تحميل لم يكتمل أبداً.
    */
   const timeoutLoad = (slotKey: string): void => {
-    settleLoad(slotKey, 'failed');
+    const failure: NativeFeedLoadFailure = { state: 'timeout' };
+    failures.set(slotKey, failure);
+    settleLoad(slotKey, 'failed', failure);
   };
   let readyState: 'idle' | 'ready' | 'failed' = 'idle';
   let readyPromise: Promise<boolean> | null = null;
@@ -503,10 +532,12 @@ export function createNativeFeedManager(input: {
       return;
     }
     if (kind === 'failed') {
+      const failure: NativeFeedLoadFailure = { state: 'sdk', error: event };
+      failures.set(identity.slotKey, failure);
       try {
-        slot?.handlers.onFailed?.();
+        slot?.handlers.onFailed?.(event);
       } finally {
-        settleLoad(identity.slotKey, 'failed');
+        settleLoad(identity.slotKey, 'failed', failure);
       }
       return;
     }
@@ -780,10 +811,19 @@ export function createNativeFeedManager(input: {
       // جيل الإلغاء يُقرأ قبل أول انتظار: إلغاء أثناء `ensureReady` أو `pause`
       // يُبطل هذه المحاولة، فلا يبدأ طلب إعلان بعد نهاية دورة الإعلان.
       const generation = generationOf(key);
+      failures.delete(key);
       // تسجيل المستمعات لا يُلغى من الجسر: يُنتظر بحدّ، فلا يبقى مقعد الطابور
       // محجوزاً بلا نهاية إن لم يُحسم.
-      const ready = await bounded(ensureReady(), false);
-      if (!ready || cancelledSince(key, generation)) return false;
+      const ready = await bounded(ensureReady(), false, () => {
+        failures.set(key, { state: 'timeout' });
+      });
+      if (!ready || cancelledSince(key, generation)) {
+        // فشل تسجيل المستمعات (بلا مهلة): خطأ SDK بلا رمز أصلي، لا «لا مخزون».
+        if (!ready && !cancelledSince(key, generation) && !failures.has(key)) {
+          failures.set(key, { state: 'sdk' });
+        }
+        return false;
+      }
       // لا يُعاد استخدام مفتاح شريحة حتى ينتهي تحميله السابق فعلياً. وهذا
       // الانتظار محدود أصلاً بمهلة التحميل (`NATIVE_FEED_LOAD_TIMEOUT_MS`)، فلا
       // يبقى معلّقاً بلا نهاية، ولا تبدأ شريحة ثانية بمفتاح التحميل نفسه.
@@ -794,8 +834,15 @@ export function createNativeFeedManager(input: {
       // فلا يظهر إعلان فوق نافذة، ولا يُرفق إعلان بعد فشل الإخفاء. وإخفاء
       // معلّق يُحدّ أيضاً، فلا يجمّد بقية الإعلانات.
       if (overlayOpen || paused || pauseFailed) {
-        const pausedOk = await bounded(pauseNow(), false);
-        if (!pausedOk || cancelledSince(key, generation)) return false;
+        const pausedOk = await bounded(pauseNow(), false, () => {
+          failures.set(key, { state: 'timeout' });
+        });
+        if (!pausedOk || cancelledSince(key, generation)) {
+          if (!pausedOk && !cancelledSince(key, generation) && !failures.has(key)) {
+            failures.set(key, { state: 'sdk' });
+          }
+          return false;
+        }
       }
       // آخر فحص قبل الإرفاق: لا عنصر يُرفق ولا SDK يبدأ طلباً بعد الإلغاء.
       if (cancelledSince(key, generation)) return false;
@@ -825,12 +872,16 @@ export function createNativeFeedManager(input: {
         pendingAttaches.add(attaching);
         /** فشل الإرفاق نفسه: لا عملية أخرى على المقبض بعده، فتُقيَّم نهايته هنا. */
         let attachFailed = false;
+        let attachError: unknown;
         try {
           await attaching;
-        } catch {
+        } catch (error) {
           attachFailed = true;
+          attachError = error;
+          const failure: NativeFeedLoadFailure = { state: 'sdk', error };
+          failures.set(key, failure);
           slots.delete(key);
-          settleLoad(key, 'failed');
+          settleLoad(key, 'failed', failure);
           return false;
         } finally {
           pendingAttaches.delete(attaching);
@@ -851,14 +902,14 @@ export function createNativeFeedManager(input: {
           // مُتتبَّعة: التدمير ينتظر انتهاءه.
           await trackNative(quietly(() => handle.detach?.(element)));
           // انتظار التحميل ينتهي فوراً: لا وعد معلّق ولا مؤقت يعيش بعد الإلغاء.
-          settleLoad(key, 'failed');
+          settleLoad(key, 'failed', { state: 'cancelled' });
           nativeIdle();
           return false;
         }
       } else if (cancelledSince(key, generation)) {
         // بلا مقبض إرفاق: لا شيء يُفصل، والشريحة تُزال فلا أحداث بعد الإلغاء.
         slots.delete(key);
-        settleLoad(key, 'failed');
+        settleLoad(key, 'failed', { state: 'cancelled' });
         nativeIdle();
         return false;
       }
@@ -899,7 +950,7 @@ export function createNativeFeedManager(input: {
       // اكتمل التحميل التلقائي أثناء الإرفاق: لا نُصدر طلباً ثانياً.
       if (!pendingLoads.has(key)) return true;
       if (!handle.reload) {
-        settleLoad(key, 'failed');
+        settleLoad(key, 'failed', { state: 'sdk' });
         return false;
       }
       try {
@@ -907,8 +958,10 @@ export function createNativeFeedManager(input: {
         // نهايتها، فالتدمير ينتظرها هي ولا يُهدم المقبض تحتها.
         await trackNative(Promise.resolve(handle.reload(key)));
         return true;
-      } catch {
-        settleLoad(key, 'failed');
+      } catch (error) {
+        const failure: NativeFeedLoadFailure = { state: 'sdk', error };
+        failures.set(key, failure);
+        settleLoad(key, 'failed', failure);
         return false;
       }
     },
@@ -975,6 +1028,7 @@ export function createNativeFeedManager(input: {
       // على واحدة منها: لا يُهدم المقبض ما دام أي منها يستخدمه.
       if (inFlight.length > 0) await bounded(all.then(() => true), false);
       slots.clear();
+      failures.clear();
       // لا جيل إلغاء ولا إرفاق بعد التدمير.
       cancelGeneration.clear();
       attachingKeys.clear();
@@ -999,6 +1053,12 @@ export function createNativeFeedManager(input: {
     },
     attached() {
       return slots.size;
+    },
+    failure(slotKey) {
+      const key = slotKey.trim();
+      if (!key) return null;
+      const failure = failures.get(key);
+      return failure ? { ...failure } : null;
     },
   };
 }

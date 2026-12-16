@@ -3,6 +3,11 @@ import { Capacitor } from '@capacitor/core';
 
 import { resumeBackgroundMedia, suspendBackgroundMedia } from '@/lib/activeVideo';
 import { ensureAdConsent } from '@/lib/adRewards';
+import {
+  createAdFailureDiagnostic,
+  logAdFailureDiagnostic,
+  type AdFailureDiagnostic,
+} from '@/lib/ads/adFailureDiagnostics';
 import { activePlacementSettings, cancelAdImpression, confirmAdImpression, reserveAdImpression } from '@/lib/ads';
 import { nativeFormatFor, nativePlacementSupported, nativePlatformOf } from '@/lib/ads/formats';
 import { createPlacementRun, type PlacementLease } from '@/lib/ads/placementRun';
@@ -10,6 +15,7 @@ import {
   acquireNativeFeedManager,
   createNativeFeedImpressionTracker,
   type NativeFeedApi,
+  type NativeFeedLoadFailure,
   type NativeFeedLoadOutcome,
   type NativeFeedManager,
   type NativeFeedSessionHandle,
@@ -27,6 +33,7 @@ import type { AdResult, AdsSettings } from '@/lib/ads/types';
 import { adNoAdReason } from '@/lib/ads/types';
 import { AD_RENDER_TIMEOUT_MS, adImpressionSettlement, adShownSettlement } from '@/lib/ads/renderGate';
 import type { NativeAdRuntime } from '@/lib/ads/nativeAdRuntime';
+import AdFailureNote from '@/components/ads/AdFailureNote';
 
 type ReelAdSlideProps = {
   /** إعدادات الخادم؛ null يعني لا إعلان إطلاقاً. */
@@ -121,6 +128,8 @@ export default function ReelAdSlide({
   const impressedRef = useRef(false);
   const runRef = useRef<{ close: () => void; end: () => void } | null>(null);
   const [renderPending, setRenderPending] = useState(false);
+  // تشخيص مؤقت لأخطاء AdMob (Debug وحده): لا يمسّ الحجز ولا الظهور ولا التحرير.
+  const [diagnostic, setDiagnostic] = useState<AdFailureDiagnostic | null>(null);
 
   // ظهور الشريحة يعلّق فيديو الريل السابق، والمغادرة تستأنفه. الإعلان نفسه
   // (فيديوه/صورته) يعرضه SDK جوجل، ولا يوقف الشريحة الظاهرة.
@@ -149,6 +158,7 @@ export default function ReelAdSlide({
     startedRef.current = true;
     // بدأت المحاولة: الحاوية بمقاسها الحقيقي (خفية بلا رأس) ليرسم فوقها SDK
     // جوجل بمقاس صحيح، فلا يبقى الإعلان المحمّل بلا محتوى.
+    setDiagnostic(null);
     setState((current) => (current === 'idle' ? 'loading' : current));
 
     const element = elementRef.current;
@@ -173,13 +183,18 @@ export default function ReelAdSlide({
     let releaseManager: (() => void) | null = null;
     let attached = false;
     let loadOutcome: NativeFeedLoadOutcome | null = null;
+    let lastFailure: NativeFeedLoadFailure | null = null;
     // ظهور موثّق وصل قبل نهاية التحميل: يُحفظ ثم يُطبَّق مرة واحدة عند `loaded`.
     let impressionPending = false;
     let resolveLoad: (outcome: NativeFeedLoadOutcome) => void = () => undefined;
     const loadPromise = new Promise<NativeFeedLoadOutcome>((resolve) => {
       resolveLoad = resolve;
     });
-    const settleLoad = (outcome: NativeFeedLoadOutcome) => {
+    const settleLoad = (
+      outcome: NativeFeedLoadOutcome,
+      failure?: NativeFeedLoadFailure,
+    ) => {
+      if (failure) lastFailure = failure;
       if (loadOutcome !== null) return;
       loadOutcome = outcome;
       resolveLoad(outcome);
@@ -224,19 +239,20 @@ export default function ReelAdSlide({
           },
           // فشل التحميل: تُخفى الشريحة ويُحرَّر الحجز، وظهور محفوظ قبل الفشل
           // لا يُطبَّق بعد الفشل.
-          onFailed: () => {
+          onFailed: (event?: unknown) => {
             // نهاية العملية الأصلية تُحسم دائماً حتى لو وصلت بعد الإغلاق:
             // بها تُفرَّغ المهمة ومقعدها ويُحرَّر المدير والحجز المعلّق، ولا
             // واجهة ولا تأكيد ولا إبلاغ بعد الإغلاق (كلها محروسة بـ`closed`).
+            const failure: NativeFeedLoadFailure = { state: 'sdk', error: event };
             impressionPending = false;
-            settleLoad('failed');
+            settleLoad('failed', failure);
           },
           // مهلة أو فشل بعد الإرفاق: تُخفى الشريحة ويُحرَّر الحجز، والظهور
           // المحفوظ الذي وصل قبل `loaded` يُطبَّق مرة واحدة عند نجاح التحميل.
-          onLoadSettled: (outcome) => {
+          onLoadSettled: (outcome, failure) => {
             // تُحسم نهاية العملية الأصلية ولو وصلت متأخرة بعد الإغلاق، فلا
             // يبقى مقعد التحميل أو المدير أو الحجز معلّقاً إلى الأبد.
-            settleLoad(outcome);
+            settleLoad(outcome, failure);
             if (closed) return;
             if (outcome === 'loaded' && impressionPending) {
               impressionPending = false;
@@ -277,6 +293,9 @@ export default function ReelAdSlide({
         manager = null;
         release?.();
         await tracker.cancel();
+      },
+      failure() {
+        return manager ? manager.failure(adSlotKey) : lastFailure;
       },
     };
 
@@ -342,7 +361,7 @@ export default function ReelAdSlide({
       acquire,
       reserve: () => tracker.start(),
       cancelReservation: () => tracker.cancel(),
-      settle: (outcome, reason) => {
+      settle: (outcome, reason, failure) => {
         if (closed) return;
         if (outcome === 'shown') {
           // `nativeAdLoaded` وحده ليس ظهوراً بصرياً: الإعلان صالح للعرض لكنه قد
@@ -355,9 +374,19 @@ export default function ReelAdSlide({
           setRenderPending(settled.renderPending);
           return;
         }
+        const nextDiagnostic = createAdFailureDiagnostic({
+          placement: 'reels',
+          stage: failure?.stage ?? 'load',
+          error: failure?.error,
+        });
+        if (nextDiagnostic) {
+          logAdFailureDiagnostic(nextDiagnostic);
+          setDiagnostic(nextDiagnostic);
+        }
         report({
           kind: 'none',
-          reason: adNoAdReason(reason === 'deadline' ? 'no_inventory' : reason),
+          reason: adNoAdReason(reason),
+          ...(nextDiagnostic ? { diagnostic: nextDiagnostic } : {}),
         });
         setState('none');
       },
@@ -402,14 +431,27 @@ export default function ReelAdSlide({
       console.warn('[ads] diagnosis', { placement: 'reels', reason: 'loaded_but_not_rendered' });
       // انتهاء الدورة بلا رسم: يُعلَّم الإغلاق فلا ظهور متأخر يُعيد الشريحة.
       runRef.current?.end();
-      report({ kind: 'none', reason: adNoAdReason('no_inventory') });
+      const nextDiagnostic = createAdFailureDiagnostic({
+        placement: 'reels',
+        stage: 'load',
+      });
+      if (nextDiagnostic) {
+        logAdFailureDiagnostic(nextDiagnostic);
+        setDiagnostic(nextDiagnostic);
+      }
+      report({
+        kind: 'none',
+        reason: adNoAdReason('no_inventory'),
+        ...(nextDiagnostic ? { diagnostic: nextDiagnostic } : {}),
+      });
       setState('none');
       setRenderPending(false);
     }, AD_RENDER_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, [renderPending, active]);
 
-  if (!canShow || state === 'none') return null;
+  if (!canShow) return null;
+  if (state === 'none') return <AdFailureNote diagnostic={diagnostic} />;
 
   // أثناء التحميل الشريحة بمساحتها الحقيقية (ليرسم فوقها SDK جوجل بمقاس صحيح)
   // لكنها خفية بلا علامة «إعلان» ولا خلفية ولا حدود، ولا علامة قبل

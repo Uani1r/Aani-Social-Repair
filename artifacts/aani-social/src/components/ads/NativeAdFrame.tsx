@@ -2,12 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 
 import { ensureAdConsent } from '@/lib/adRewards';
+import {
+  createAdFailureDiagnostic,
+  logAdFailureDiagnostic,
+  type AdFailureDiagnostic,
+} from '@/lib/ads/adFailureDiagnostics';
 import { activePlacementSettings, cancelAdImpression, confirmAdImpression, reserveAdImpression } from '@/lib/ads';
 import { nativeFormatFor, nativePlacementSupported, nativePlatformOf } from '@/lib/ads/formats';
 import {
   acquireNativeFeedManager,
   createNativeFeedImpressionTracker,
   type NativeFeedApi,
+  type NativeFeedLoadFailure,
   type NativeFeedLoadOutcome,
   type NativeFeedManager,
   type NativeFeedSessionHandle,
@@ -17,6 +23,7 @@ import { AD_PRELOAD_MARGIN_PX, adPreloadQueue, adWithinPreloadRange } from '@/li
 import { readNativeUnit } from '@/lib/ads/providerNative';
 import type { AdPlacement, AdResult, AdsSettings } from '@/lib/ads/types';
 import { adNoAdReason } from '@/lib/ads/types';
+import AdFailureNote from '@/components/ads/AdFailureNote';
 import { AD_RENDER_TIMEOUT_MS, adImpressionSettlement, adShownSettlement } from '@/lib/ads/renderGate';
 import type { NativeAdRuntime } from '@/lib/ads/nativeAdRuntime';
 
@@ -78,6 +85,8 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
   const impressedRef = useRef(false);
   const runRef = useRef<{ close: () => void; end: () => void } | null>(null);
   const [renderPending, setRenderPending] = useState(false);
+  // تشخيص مؤقت لأخطاء AdMob (Debug وحده): لا يمسّ الحجز ولا الظهور ولا التحرير.
+  const [diagnostic, setDiagnostic] = useState<AdFailureDiagnostic | null>(null);
   // نتيجة واحدة لكل بطاقة: حرس ثانٍ فوق نهاية الدورة الواحدة في `placementRun`.
   const reportedRef = useRef(false);
   const onResultRef = useRef(onResult);
@@ -187,6 +196,7 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
     // جوجل بمقاس صحيح، فلا يبقى الإعلان المحمّل بلا محتوى لأن الحاوية كانت
     // بمقاس صفري أثناء التحميل.
     setState((current) => (current === 'idle' ? 'loading' : current));
+    setDiagnostic(null);
     const element = elementRef.current;
     const slotKey = slotKeyRef.current;
     if (!element || !slotKey) return undefined;
@@ -207,13 +217,18 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
     let releaseManager: (() => void) | null = null;
     let attached = false;
     let loadOutcome: NativeFeedLoadOutcome | null = null;
+    let lastFailure: NativeFeedLoadFailure | null = null;
     // ظهور موثّق وصل قبل نهاية التحميل: يُحفظ ثم يُطبَّق مرة واحدة عند `loaded`.
     let impressionPending = false;
     let resolveLoad: (outcome: NativeFeedLoadOutcome) => void = () => undefined;
     const loadPromise = new Promise<NativeFeedLoadOutcome>((resolve) => {
       resolveLoad = resolve;
     });
-    const settleLoad = (outcome: NativeFeedLoadOutcome) => {
+    const settleLoad = (
+      outcome: NativeFeedLoadOutcome,
+      failure?: NativeFeedLoadFailure,
+    ) => {
+      if (failure) lastFailure = failure;
       if (loadOutcome !== null) return;
       loadOutcome = outcome;
       resolveLoad(outcome);
@@ -259,19 +274,20 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
           },
           // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز وتُسقط الشريحة،
           // وظهور محفوظ وصل قبل الفشل لا يُطبَّق بعد الفشل.
-          onFailed: () => {
+          onFailed: (event?: unknown) => {
             // نهاية العملية الأصلية تُحسم دائماً حتى لو وصلت بعد الإغلاق:
             // بها تُفرَّغ المهمة ومقعدها ويُحرَّر المدير والحجز المعلّق، ولا
             // واجهة ولا تأكيد ولا إبلاغ بعد الإغلاق (كلها محروسة بـ`closed`).
+            const failure: NativeFeedLoadFailure = { state: 'sdk', error: event };
             impressionPending = false;
-            settleLoad('failed');
+            settleLoad('failed', failure);
           },
           // نهاية التحميل (Loaded/FailedToLoad أو مهلة آمنة): تحسم انتظار الطلب،
           // وتُطبَّق ظهوراً محفوظاً وصل قبل `loaded` مرة واحدة.
-          onLoadSettled: (outcome) => {
+          onLoadSettled: (outcome, failure) => {
             // تُحسم نهاية العملية الأصلية ولو وصلت متأخرة بعد الإغلاق، فلا
             // يبقى مقعد التحميل أو المدير أو الحجز معلّقاً إلى الأبد.
-            settleLoad(outcome);
+            settleLoad(outcome, failure);
             if (closed) return;
             if (outcome === 'loaded' && impressionPending) {
               impressionPending = false;
@@ -313,6 +329,9 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
         manager = null;
         release?.();
         await tracker.cancel();
+      },
+      failure() {
+        return manager ? manager.failure(slotKey) : lastFailure;
       },
     };
 
@@ -363,7 +382,7 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
       acquire,
       reserve: () => tracker.start(),
       cancelReservation: () => tracker.cancel(),
-      settle: (outcome, reason) => {
+      settle: (outcome, reason, failure) => {
         if (closed) return;
         if (outcome === 'shown') {
           // `nativeAdLoaded` وحده ليس ظهوراً بصرياً: الإعلان صالح للعرض لكنه قد
@@ -377,9 +396,19 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
           return;
         }
         // مهلة/إلغاء = لا مخزون لهذه الفتحة، فلا مساحة ولا حجز معلّق.
+        const nextDiagnostic = createAdFailureDiagnostic({
+          placement,
+          stage: failure?.stage ?? 'load',
+          error: failure?.error,
+        });
+        if (nextDiagnostic) {
+          logAdFailureDiagnostic(nextDiagnostic);
+          setDiagnostic(nextDiagnostic);
+        }
         report({
           kind: 'none',
-          reason: adNoAdReason(reason === 'deadline' ? 'no_inventory' : reason),
+          reason: adNoAdReason(reason),
+          ...(nextDiagnostic ? { diagnostic: nextDiagnostic } : {}),
         });
         setState('none');
       },
@@ -423,14 +452,27 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
       console.warn('[ads] diagnosis', { placement, reason: 'loaded_but_not_rendered' });
       // انتهاء الدورة بلا رسم: يُعلَّم الإغلاق فلا ظهور متأخر يُعيد البطاقة.
       runRef.current?.end();
-      report({ kind: 'none', reason: adNoAdReason('no_inventory') });
+      const nextDiagnostic = createAdFailureDiagnostic({
+        placement,
+        stage: 'load',
+      });
+      if (nextDiagnostic) {
+        logAdFailureDiagnostic(nextDiagnostic);
+        setDiagnostic(nextDiagnostic);
+      }
+      report({
+        kind: 'none',
+        reason: adNoAdReason('no_inventory'),
+        ...(nextDiagnostic ? { diagnostic: nextDiagnostic } : {}),
+      });
       setState('none');
       setRenderPending(false);
     }, AD_RENDER_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, [renderPending, visible, placement]);
 
-  if (!canShow || state === 'none') return null;
+  if (!canShow) return null;
+  if (state === 'none') return <AdFailureNote diagnostic={diagnostic} />;
 
   // أثناء التحميل الحاوية بمساحتها الحقيقية لكنها خفية بلا رأس «إعلان/ممول» ولا
   // خلفية ولا حدود (فلا بطاقة فارغة ولا سوداء)، ولا رأس قبل `nativeAdImpression`.

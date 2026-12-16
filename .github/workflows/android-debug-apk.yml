@@ -64,6 +64,10 @@ on:
       - 'pnpm-lock.yaml'
 
 env:
+  # تشخيص مؤقت لأخطاء Google AdMob في APK Debug وحده (علامة بناء صريحة، لا
+  # import.meta.env.DEV). لا تُضبط في Release ولا في CI العام، فيُستبدل التشخيص
+  # وواجهته ببديلين بلا نصوص في أي حزمة Release.
+  VITE_AD_FAILURE_DIAGNOSTICS: 'true'
   # عزل نسخة Debug: كل الوحدات معرّفات Google الاختبارية الرسمية، ولا وحدة
   # إنتاج واحدة (Feed وReels وStories ووسم الشعبية).
   # Feed — NativeAdFeed (قالب Medium) على Android.
@@ -189,6 +193,11 @@ jobs:
           set -euo pipefail
           DIST="artifacts/aani-social/dist/public"
           test -d "$DIST/assets"
+          # تشخيص AdMob في Debug وحده: لا بد أن تصل واجهته ونصوصه إلى الحزمة.
+          grep -rqF 'تشخيص فشل الإعلان (Debug)' "$DIST/assets" || {
+            echo '::error::the debug ad failure diagnostics did not reach the built assets'
+            exit 1
+          }
           EXPECTED="$(printf '%s\n' \
             "$VITE_ADS_ANDROID_UNIT_HOME_FEED" \
             "$VITE_ADS_ANDROID_UNIT_REELS" \

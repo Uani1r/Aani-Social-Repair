@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { activePlacementSettings, createStoryAdRequestGate, requestAd } from '@/lib/ads';
+import {
+  createAdFailureDiagnostic,
+  logAdFailureDiagnostic,
+  type AdFailureDiagnostic,
+} from '@/lib/ads/adFailureDiagnostics';
 import { createAdDeadline } from '@/lib/ads/loadGate';
 import type { AdsSettings } from '@/lib/ads/types';
+import AdFailureNote from '@/components/ads/AdFailureNote';
 
 type StoryAdOverlayProps = {
   /** إعدادات الخادم؛ null يعني لا إعلان إطلاقاً. */
@@ -30,6 +36,8 @@ type StoryAdOverlayProps = {
 export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(false);
+  // تشخيص مؤقت لأخطاء AdMob (Debug وحده): يُعرض قليلاً ثم يُغلق الغلاف.
+  const [diagnostic, setDiagnostic] = useState<AdFailureDiagnostic | null>(null);
   const canRequest = Boolean(activePlacementSettings(settings, 'stories'));
 
   // الإغلاق في مرجع: إعادة الرسم تُنتج دالة جديدة، فلو كان في تبعيات الأثر
@@ -56,6 +64,20 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
     if (!requestGateRef.current?.shouldRequest()) return undefined;
 
     const controller = new AbortController();
+    let linger: ReturnType<typeof setTimeout> | null = null;
+    /** عرض تشخيص الفشل مؤقتاً (Debug وحده) ثم إكمال القصص بلا تغيير السلوك. */
+    const showDiagnosticThenFinish = (next: AdFailureDiagnostic | null) => {
+      if (!next) {
+        finish();
+        return;
+      }
+      logAdFailureDiagnostic(next);
+      setDiagnostic(next);
+      linger = setTimeout(() => {
+        linger = null;
+        finish();
+      }, 3000);
+    };
     // الحدّ الشامل: انتهاؤه يُلغي الطلب (فيُحرَّر الحجز غير المؤكَّد) ويُغلق مسار
     // الإعلان، فتستأنف القصص بدل انتظار أبدي بلا نهاية.
     const deadline = createAdDeadline({
@@ -96,11 +118,17 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
         return;
       }
       // تعذّر التحميل أو غياب المخزون أو الإلغاء: يُغلق الإعلان وتُستأنف القصة.
-      finish();
+      // التشخيص يصل من المزوّد في النتيجة (Debug وحده) ويُعرض مؤقتاً صغيراً.
+      const nextDiagnostic = result.diagnostic ?? createAdFailureDiagnostic({
+        placement: 'stories',
+        stage: result.reason === 'consent' ? 'consent' : 'prepare',
+      });
+      showDiagnosticThenFinish(nextDiagnostic ?? null);
     })();
     return () => {
       deadline.clear();
       controller.abort();
+      if (linger !== null) clearTimeout(linger);
     };
   }, [canRequest, settings]);
 
@@ -131,6 +159,12 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
           >
             تخطّي
           </button>
+        </div>
+      ) : null}
+      {/* تشخيص الفشل المؤقت (Debug وحده): بلا data-ad-placement فلا يُعدّ غلاف إعلان. */}
+      {diagnostic ? (
+        <div className="pointer-events-none fixed inset-x-3 top-[calc(env(safe-area-inset-top)+12px)] z-[140]">
+          <AdFailureNote diagnostic={diagnostic} />
         </div>
       ) : null}
       <div

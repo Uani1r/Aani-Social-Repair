@@ -8,6 +8,8 @@
  * - أي غياب بيانات أو فشل قراءة = لا إعلان (fail-closed)، ولا بطاقة فارغة.
  */
 
+import type { AdFailureDiagnostic } from './adFailureDiagnostics';
+
 export const AD_PLACEMENTS = ['home_feed', 'reels', 'stories'] as const;
 
 export type AdPlacement = (typeof AD_PLACEMENTS)[number];
@@ -39,6 +41,7 @@ export interface AdsSettings {
   | 'no_inventory'
   | 'consent'
   | 'cancelled'
+  | 'deadline'
   | 'unsupported'
   | 'error';
 
@@ -60,7 +63,7 @@ export type AdResult =
      */
     viewable?: Promise<boolean>;
   }
-  | { kind: 'none'; reason: AdNoAdReason };
+  | { kind: 'none'; reason: AdNoAdReason; diagnostic?: AdFailureDiagnostic };
 
 export type AdProviderName = 'gam' | 'admob';
 
@@ -116,6 +119,7 @@ const AD_NO_AD_REASONS: ReadonlySet<string> = new Set<string>([
   'no_inventory',
   'consent',
   'cancelled',
+  'deadline',
   'unsupported',
   'error',
 ]);

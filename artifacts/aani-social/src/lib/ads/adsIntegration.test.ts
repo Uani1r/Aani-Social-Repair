@@ -772,7 +772,9 @@ test('بانر الشعبية: شريط أفقي صغير بأصغر مقاس ي
 
   // أثناء التحميل أو الفشل: لا مساحة محجوزة ولا صندوق أسود، ولا إعلان مخفيّ.
   assert.equal(popularityBanner.includes('pointer-events-none h-0 w-full overflow-hidden'), true);
-  assert.equal(popularityBanner.includes("if (!canShow || state === 'none') return null;"), true);
+  assert.equal(popularityBanner.includes("if (!canShow) return null;"), true);
+  // فشل التحميل يعرض تشخيصاً مؤقتاً في Debug وحده (بلا data-ad-placement).
+  assert.equal(popularityBanner.includes("if (state === 'none') return <AdFailureNote"), true);
   assert.equal(popularityBanner.includes("data-ad-state={showing ? 'shown' : 'loading'}"), true);
   assert.equal(popularityBanner.includes("setState(outcome === 'shown' ? 'ad' : 'none')"), true);
 
