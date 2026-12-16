@@ -309,9 +309,23 @@ async function checkBadge(badge: Locator, viewportWidth: number): Promise<Rect> 
   return rect;
 }
 
+/**
+ * صفحة الاختبار ترسم التطبيق داخل `#root` وهو `display:flex; justify-content:center`
+ * بلا عرض محدَّد، فصار جذر الصفحة بحجم محتواه (أوسع من الشاشة عند الأسماء الطويلة)
+ * ويُقصّ من `#root` (‏`overflow-x: hidden` في التطبيق). تُثبَّت حاويات `#root`
+ * المباشرة على عرض الشاشة كما هي في صفحات التطبيق الحقيقية قبل القياس.
+ */
+async function constrainHarnessWidth(page: Page): Promise<void> {
+  await page.addStyleTag({
+    content:
+      '#root > div { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }',
+  });
+}
+
 /** الصفحة التي تعرض الحالات الأربع (ملف شخصي/هوية/رأس منشور/تعليق). */
 async function openNameCases(page: Page): Promise<void> {
   await page.goto('/names-test.html', { waitUntil: 'domcontentloaded' });
+  await constrainHarnessWidth(page);
   await expect(page.locator('[data-testid="harness-ready"]')).toBeVisible();
   await expect(page.locator('[data-testid="harness-error"]')).toHaveCount(0);
 }
@@ -471,6 +485,7 @@ async function checkCommentCase(page: Page, item: NameFitCase): Promise<void> {
 
 async function checkMessagesPage(page: Page): Promise<void> {
   await page.goto('/messages-auth-test.html?names=1', { waitUntil: 'domcontentloaded' });
+  await constrainHarnessWidth(page);
   await expect(page.locator('#messages-auth-harness')).toBeVisible();
   await page.waitForFunction(
     () => {
@@ -520,6 +535,7 @@ async function openAdminSection(page: Page, section: 'accounts' | 'appeals' | 'r
   await page.goto('/admin-panel-test.html?dataset=accounts&longNames=1', {
     waitUntil: 'domcontentloaded',
   });
+  await constrainHarnessWidth(page);
   await expect(page.locator('[data-testid="console-close"]')).toBeVisible();
   await page.locator(`[data-testid="console-section-${section}"]`).click();
   if (section === 'accounts') {

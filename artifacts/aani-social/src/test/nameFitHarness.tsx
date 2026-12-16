@@ -95,7 +95,11 @@ function CaseSections({ item }: { item: NameFitCase }) {
   const authorName = displayName(post.author);
 
   return (
-    <div data-case-root={item.id} className="flex flex-col gap-4 p-3">
+    <div
+      data-case-root={item.id}
+      className="flex w-full min-w-0 flex-col gap-4 p-3"
+      style={{ boxSizing: 'border-box' }}
+    >
       {view === 'all' || view === 'profile' ? (
         <section
           data-testid="profile-name"
@@ -217,7 +221,18 @@ function CaseSections({ item }: { item: NameFitCase }) {
 
 function Harness() {
   return (
-    <div dir="rtl" style={{ background: '#000', minHeight: '100vh', color: '#fff' }}>
+    <div
+      dir="rtl"
+      style={{
+        background: '#000',
+        minHeight: '100vh',
+        color: '#fff',
+        width: '100%',
+        maxWidth: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
+      }}
+    >
       <div data-testid="harness-ready">name fit harness</div>
       {NAME_FIT_CASES.map((item) => (
         <CaseSections key={item.id} item={item} />
