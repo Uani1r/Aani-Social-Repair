@@ -143,7 +143,7 @@ const runtime: NativeAdRuntime = {
     state.reserveCalls.push(placement);
     return state.reserveAllowed
       ? { allowed: true, impressionId: `imp-${state.reserveCalls.length}` }
-      : { allowed: false, impressionId: null };
+      : { allowed: false, reason: 'no_inventory' };
   },
   confirm: async () => {
     state.confirmCalls += 1;
