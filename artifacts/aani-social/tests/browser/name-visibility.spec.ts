@@ -215,6 +215,32 @@ async function nameMetrics(box: Locator): Promise<NameMetrics> {
 }
 
 /**
+ * تسوية نص الاسم لمقارنة وصف قارئ الشاشة (`aria-label`) بالمحتوى الظاهر:
+ * - المحتوى يصفّ روابط الاسم وفاصل «و» في `textContent` بلا مسافة نصية حول
+ *   الفاصل (المسافة المرئية تأتي من الهامش `mx-1`)، فيلتصق الفاصل بالاسمين.
+ * - `aria-label` يحمل الاسم الخام بمسافاته المقصودة حول «و» ثم إرشاد السحب.
+ * فتُطوى المسافات المتتالية وتُوحَّد المسافة حول «و» الفاصلة القائمة بذاتها
+ * بينما لا تُعدّ كلمة من حروف الاسم (مثل «وردة»)، فيبقى الاسم كاملاً مطلوباً
+ * في الوصف — لا يُقبل اسم ناقص ولا حرف محذوف ولا اسم غير الاسم.
+ */
+function normalizeAccessibleName(value: string): string {
+  const tokens = value.replace(/\s+/g, ' ').trim().split(' ').filter((token) => token.length > 0);
+  let out = '';
+  let afterConjunction = false;
+  for (const token of tokens) {
+    if (token === 'و') {
+      out += 'و';
+      afterConjunction = true;
+      continue;
+    }
+    if (out.length > 0 && !afterConjunction) out += ' ';
+    out += token;
+    afterConjunction = false;
+  }
+  return out;
+}
+
+/**
  * الاسم يظهر كاملاً في **سطر واحد** داخل الشاشة، بلا قصّ ولا ellipsis ولا التفاف:
  * - النص كاملاً في DOM، وعدد الأسطر الظاهرة = 1 (فشل فوري إن ظهر على سطرين).
  * - الحالة `single-line` أو `full-width` أو `scroll` فقط (لا `wrapped`).
@@ -273,8 +299,12 @@ function expectReadableName(
     );
     expect(m.boxTabIndex, 'صندوق التمرير قابل للتركيز').toBe(0);
     expect(m.boxRole, 'مجموعة لقارئ الشاشة').toBe('group');
-    expect(m.boxAriaLabel ?? '', 'الاسم الكامل لقارئ الشاشة').toContain(m.text);
-    expect(m.boxAriaLabel ?? '', 'إرشاد السحب لقارئ الشاشة').toContain('اسحب أفقياً');
+    // وصف قارئ الشاشة يحمل الاسم الكامل الظاهر (تُسوّى مسافات العرض وفاصل «و»
+    // وحدهما) وإرشاد السحب؛ لا يكفي جزء من الاسم ولا يُقبل وصف بلا الاسم.
+    const label = normalizeAccessibleName(m.boxAriaLabel ?? '');
+    expect(label, 'الاسم الكامل لقارئ الشاشة').toContain(normalizeAccessibleName(m.text));
+    expect(label, 'الاسم الكامل لقارئ الشاشة').toContain(normalizeAccessibleName(expected));
+    expect(label, 'إرشاد السحب لقارئ الشاشة').toContain('اسحب أفقياً');
     expect(m.contentAriaHidden, 'المحتوى غير مخفي عن قارئ الشاشة (روابط وأزرار متاحة)').toBeNull();
   } else {
     expect(m.boxOverflowX, 'overflow الصندوق').not.toMatch(/hidden|clip/);
@@ -915,9 +945,16 @@ for (const viewport of VIEWPORTS) {
       expect(linkInfo.hidden, 'الرابط ليس مخفياً عن قارئ الشاشة').toBe(false);
       expect(linkInfo.href.startsWith('/profile/'), 'رابط الملف الشخصي محفوظ').toBe(true);
       expect(linkInfo.name.length, 'للرابط اسم متاح').toBeGreaterThan(0);
-      // وصف صندوق التمرير يحمل الاسم الكامل وإرشاد السحب.
-      expect(m.boxAriaLabel ?? '').toContain(m.text);
-      expect(m.boxAriaLabel ?? '').toContain('اسحب أفقياً');
+      // وصف صندوق التمرير يحمل الاسم الكامل (مسافات العرض وفاصل «و» مسوّاة)
+      // وإرشاد السحب، والاسم الخام في الوسم يحمل النصين كاملين.
+      const label = normalizeAccessibleName(m.boxAriaLabel ?? '');
+      expect(label, 'وصف صندوق التمرير يحمل الاسم الكامل').toContain(
+        normalizeAccessibleName(m.text),
+      );
+      expect(label, 'وصف صندوق التمرير يحمل اسم المشار إليه').toContain(
+        normalizeAccessibleName(TAGGED_MENTION_NAME),
+      );
+      expect(label, 'وصف صندوق التمرير يحمل إرشاد السحب').toContain('اسحب أفقياً');
     });
   });
 }
