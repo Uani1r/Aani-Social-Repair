@@ -1,8 +1,9 @@
 # بناء APK Debug قابل للتثبيت، مع وحدات AdMob الأربع لـAndroid مُحشاة في الحزمة.
 #
 # - عند الطلب (`workflow_dispatch`)، أو على كل PR يغيّر الإعلانات أو إعداد
-#   Android أو هذا الملف، أو عند دفع على فرع `feat/android*` يغيّرها. لا بناء
-#   على `main`.
+#   Android أو هذا الملف، أو عند دفع على `main` (أو فرع `feat/android*`) يغيّرها.
+#   فكل بناء على `main` يُنتج artifact `aani-android-debug-apk` قابلاً للتنزيل؛
+#   `ci.yml` يبني `app-debug.apk` ويتحقق منه ولا يرفعه.
 # - معرّفات الوحدات أدناه **قيم عميل عامة**: تظهر داخل كل APK وتُرسل مع طلب
 #   الإعلان، وليست أسراراً ولا تمنح صلاحية. يمكن تجاوز أي منها بـ
 #   Repository variable بالاسم نفسه (Settings → Secrets and variables → Actions
@@ -41,8 +42,10 @@ on:
       - 'artifacts/aani-social/android/**'
       - 'pnpm-lock.yaml'
   push:
-    # أي فرع عمل على Android؛ `main` تبنيه بوابة ci.yml ولا يحتاج artifact.
+    # `main` أيضاً: رفع `app-debug.apk` كـartifact مستقل باسم `aani-android-debug-apk`
+    # لكل بناء على main يغيّر ملفات APK/الإعلانات؛ `ci.yml` يبني ويتحقق ولا يرفع.
     branches:
+      - 'main'
       - 'feat/android*'
     paths:
       - '.github/workflows/android-debug-apk.yml'
