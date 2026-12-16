@@ -110,6 +110,27 @@ if (!forcedPath) {
 
 /** صف حساب واحد يكفي لاختبارات الورقة/الشارة القديمة.
  *  `?verified=1` يجعل الصف موثّقاً (is_verified = true) لاختبار الشارة. */
+/**
+ * `?longNames=1` يستبدل أسماء الحسابات والطعون والبلاغات بأسماء طويلة جداً
+ * (عربية وإنجليزية ومختلطة وبلا مسافات) لاختبار عرض الاسم كاملاً في اللوحة
+ * بلا قصّ ولا ellipsis. لا يغيّر بقية السلوك ولا الاختبارات الأخرى.
+ */
+const longNames = params.get('longNames') === '1';
+const LONG_NAMES = [
+  'عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر',
+  'Maximilian Alexander Montgomery',
+  'علي Ali محمد 2000',
+  'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً',
+  'فاطمة الزهراء عبد الكريم',
+];
+const LONG_USERNAMES = [
+  'abdulrahman_aljabouri',
+  'maximilian_montgomery',
+  'ali_2000',
+  'extreme_long_account_name_2000',
+  'fatima_long_username',
+];
+
 const LEGACY_ROW: AdminAccountsFixtureRow = {
   id: 'a0000000-0000-4000-8000-000000000004',
   username: 'normal_user',
@@ -127,6 +148,13 @@ const LEGACY_ROW: AdminAccountsFixtureRow = {
 const rows: AdminAccountsFixtureRow[] = accountsMode
   ? createAdminAccountsFixture()
   : [{ ...LEGACY_ROW }];
+
+if (longNames) {
+  rows.forEach((row, index) => {
+    row.full_name = LONG_NAMES[index % LONG_NAMES.length];
+    row.username = LONG_USERNAMES[index % LONG_USERNAMES.length];
+  });
+}
 
 function findRow(id: string): AdminAccountsFixtureRow | undefined {
   return rows.find((row) => row.id === id);
@@ -315,13 +343,13 @@ const fakeClient = {
             resolution: reportState.status === 'pending' ? null : reportState.status,
             resolution_note: '',
             reporter_username: 'user1',
-            reporter_full_name: 'المستخدم الأول',
+            reporter_full_name: longNames ? LONG_NAMES[0] : 'المستخدم الأول',
             reporter_avatar_url: null,
             target_user_id: 'a0000000-0000-4000-8000-000000000002',
             target_source: 'reported',
             target_available: true,
             target_username: 'user2',
-            target_full_name: 'المستخدم الثاني',
+            target_full_name: longNames ? LONG_NAMES[3] : 'المستخدم الثاني',
             target_avatar_url: null,
             target_excerpt: reportTargetMode === 'comment' ? null : 'نص المنشور المبلّغ عنه',
             target_content_id: reportTargetMode === 'comment'
@@ -422,7 +450,7 @@ const fakeClient = {
           reporter: {
             id: 'a0000000-0000-4000-8000-000000000001',
             username: 'user1',
-            full_name: 'المستخدم الأول',
+            full_name: longNames ? LONG_NAMES[0] : 'المستخدم الأول',
             avatar_url: null,
             available: true,
             href: '/profile/a0000000-0000-4000-8000-000000000001',
@@ -430,7 +458,7 @@ const fakeClient = {
           target: {
             id: 'a0000000-0000-4000-8000-000000000002',
             username: 'user2',
-            full_name: 'المستخدم الثاني',
+            full_name: longNames ? LONG_NAMES[3] : 'المستخدم الثاني',
             avatar_url: null,
             available: true,
             source: isStory ? 'content_owner' : 'reported',
@@ -495,8 +523,8 @@ const fakeClient = {
             suspension_reason: 'إساءة متكررة في النشر',
             suspension_end_at: null,
             user_id: 'a0000000-0000-4000-8000-000000000001',
-            username: 'user1',
-            full_name: 'المستخدم الأول',
+            username: longNames ? LONG_USERNAMES[0] : 'user1',
+            full_name: longNames ? LONG_NAMES[0] : 'المستخدم الأول',
             avatar_url: null,
             last_message: null,
             message_count: 0,
@@ -518,8 +546,8 @@ const fakeClient = {
           },
           user: {
             id: 'a0000000-0000-4000-8000-000000000001',
-            username: 'user1',
-            fullName: 'المستخدم الأول',
+            username: longNames ? LONG_USERNAMES[0] : 'user1',
+            fullName: longNames ? LONG_NAMES[0] : 'المستخدم الأول',
             avatarUrl: null,
           },
           messages: [],

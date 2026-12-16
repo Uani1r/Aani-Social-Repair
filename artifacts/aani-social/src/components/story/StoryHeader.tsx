@@ -4,6 +4,7 @@ import { MoreVertical, Trash2, X } from 'lucide-react';
 
 import Avatar from '@/components/Avatar';
 import DefaultAvatar from '@/components/DefaultAvatar';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
 import { useMediaUrl } from '@/lib/mediaAccess';
 import { cleanUsername, displayName, formatDate } from '@/lib/types';
@@ -165,7 +166,7 @@ export default function StoryHeader({
                   <UserIdentity
                     name={(
                       <span className="flex min-w-0 items-center gap-1">
-                        <span className="truncate">{displayName(currentStory.author)}</span>
+                        <span>{displayName(currentStory.author)}</span>
                         {currentStory.is_close_friends && (
                           <span className="shrink-0 rounded-md bg-emerald-500 px-1.5 py-0.5 text-[9px] font-semibold">أصدقاء مقربون</span>
                         )}
@@ -182,12 +183,19 @@ export default function StoryHeader({
             {/* @username صاحب القصة الأصلية — نص صغير واضح أسفل معلومات الناشر،
                 بلا أيقونة ريبوست وبلا رابط (الصورة المصغّرة وحدها تفتح ملفه). */}
             {isReshare && originalUsername && (
-              <span
+              <div
                 dir="ltr"
-                className="max-w-[52vw] truncate rounded-full bg-black/45 px-2 py-0.5 text-[9px] font-medium text-white/80 backdrop-blur-sm"
+                className="max-w-full rounded-full bg-black/45 px-2 py-0.5 text-[9px] font-medium text-white/80 backdrop-blur-sm"
               >
-                @{originalUsername}
-              </span>
+                <FitSingleLineName
+                  text={`@${originalUsername}`}
+                  dir="ltr"
+                  className="min-w-0 max-w-full"
+                  contentClassName="text-[9px] font-medium text-white/80"
+                >
+                  @{originalUsername}
+                </FitSingleLineName>
+              </div>
             )}
           </div>
 

@@ -8,6 +8,7 @@ import { resolveMediaUrl } from '@/lib/mediaAccess';
 import { postShareUrl } from '@/lib/interactions';
 import { displayName, normalizePostMetadata, type PostMetadataTag, type Profile } from '@/lib/types';
 import PostMetadataChips from '@/components/PostMetadataChips';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import PostImagePreview from '@/components/PostImagePreview';
 import PostVideoPreview from '@/components/PostVideoPreview';
 import { SignedImage } from '@/components/SignedMedia';
@@ -143,7 +144,7 @@ export default function SharedPostPreview({
   if (variant === 'preview') {
     return (
       <article className="messages-shared-post-preview" dir="rtl">
-        <header className="messages-shared-post-preview-header">
+        <header className="messages-shared-post-preview-header" data-name-row="true">
           {info?.author?.avatar_url ? (
             <SignedImage src={info.author.avatar_url} alt="" />
           ) : loading ? (
@@ -154,7 +155,13 @@ export default function SharedPostPreview({
           {loading ? (
             <SkeletonLine width="w-24" className="h-3.5" />
           ) : (
-            <strong>{info?.author ? displayName(info.author) : 'منشور على آني'}</strong>
+            <FitSingleLineName
+              text={info?.author ? displayName(info.author) : 'منشور على آني'}
+              className="min-w-0 flex-1"
+              contentClassName="text-[14px] font-bold text-[#f5f5f5]"
+            >
+              {info?.author ? displayName(info.author) : 'منشور على آني'}
+            </FitSingleLineName>
           )}
         </header>
         {loading ? (

@@ -6,6 +6,7 @@ import { displayName, type Profile } from '@/lib/types';
 import { ListSkeleton } from '@/components/Skeletons';
 import { SignedImage } from '@/components/SignedMedia';
 import EmptyState from '@/components/EmptyState';
+import FitSingleLineName from '@/components/FitSingleLineName';
 
 type FollowRequestEntry = {
   requester_id: string;
@@ -362,14 +363,20 @@ export default function FollowRequestsSection({
           {visibleRequests.map(request => {
             const name = displayName(request.profile);
             return (
-              <article key={request.requester_id} className="flex min-h-[96px] items-center gap-3 rounded-[20px] bg-[#141414] p-4">
+              <article key={request.requester_id} className="flex min-h-[96px] flex-wrap items-center gap-3 rounded-[20px] bg-[#141414] p-4" data-name-row="true">
                 <span className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-full bg-[#222] text-[#555]">
                   {request.profile?.avatar_url
                     ? <SignedImage src={request.profile.avatar_url} alt="" className="h-full w-full object-cover" />
                     : <UserRound size={28} strokeWidth={1.8} />}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-1">
-                  <strong className="truncate text-[16px] font-bold text-[#f0f0f0]">{name}</strong>
+                  <FitSingleLineName
+                    text={name}
+                    className="min-w-0 max-w-full"
+                    contentClassName="text-[16px] font-bold text-[#f0f0f0]"
+                  >
+                    {name}
+                  </FitSingleLineName>
                   <time className="text-[12px] text-[#888]">{formatRequestTime(request.created_at)}</time>
                 </span>
                 <span className="flex shrink-0 items-center gap-2">

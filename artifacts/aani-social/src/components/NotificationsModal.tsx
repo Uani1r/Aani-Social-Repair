@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 
 import FollowRequestsSection from '@/components/FollowRequestsSection';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import PushNotificationsControl from '@/components/PushNotificationsControl';
 import { SignedImage } from '@/components/SignedMedia';
 import { NotificationsSkeleton } from '@/components/Skeletons';
@@ -818,9 +819,17 @@ export default function NotificationsModal({
           className="flex min-w-0 flex-1 items-center border-0 bg-transparent p-0 pl-4 text-right outline-none focus-visible:ring-2 focus-visible:ring-[#e6a17b]"
         >
           <span className="min-w-0 flex-1">
-            <span className="block text-[14px] leading-6">
-              <strong className="font-bold">{actorName}</strong>{' '}
-              <span>{action}</span>
+            <span className="block text-[14px] leading-6" data-name-row="true">
+              <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 gap-y-0.5">
+                <FitSingleLineName
+                  text={actorName}
+                  className="min-w-0 max-w-full"
+                  contentClassName="font-bold"
+                >
+                  {actorName}
+                </FitSingleLineName>
+                <span>{action}</span>
+              </span>
             </span>
             {replyText && (
               <span className="mt-0.5 block whitespace-pre-wrap break-words text-[13px] leading-5 text-[#e4e4e7] [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical] overflow-hidden">

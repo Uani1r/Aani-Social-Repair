@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'wouter';
 import { MoreHorizontal, X } from 'lucide-react';
 
 import Avatar from '@/components/Avatar';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { displayName, getPostMentions, taggedMentionDisplayName, type Post, type PostMetadataTag, type Profile } from '@/lib/types';
@@ -15,6 +16,9 @@ type PostHeaderIdentityProps = {
   nameLinkClass?: string;
   taggedNameLinkClass?: string;
   moreTriggerClass?: string;
+  /** عنصر مجاور للاسم (التاريخ/الصوت) — ينزل أسفل الاسم عند الحاجة فقط. */
+  trailing?: ReactNode;
+  trailingClassName?: string;
 };
 
 /**
@@ -31,12 +35,18 @@ export default function PostHeaderIdentity({
   nameLinkClass = 'hover:underline',
   taggedNameLinkClass = 'hover:underline',
   moreTriggerClass = 'mx-0.5 inline-flex shrink-0 items-center rounded-full px-0.5 align-middle text-current opacity-70 transition hover:opacity-100',
+  trailing,
+  trailingClassName,
 }: PostHeaderIdentityProps) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const mentions = post.type !== 'text' ? getPostMentions(post) : [];
   const primary = mentions[0] || null;
   const hasMore = mentions.length > 1;
   const publisherHref = `/profile/${post.user_id}`;
+  const publisherName = displayName(post.author);
+  const primaryName = primary ? taggedMentionDisplayName(primary) : '';
+  // نص الاسم الخام لاتجاه السطر وقياس الحجم: اسم الناشر واسم المشار إليه معاً.
+  const nameText = primaryName ? `${publisherName} و ${primaryName}` : publisherName;
 
   const moreButton = (size: number) => (
     <button
@@ -73,11 +83,14 @@ export default function PostHeaderIdentity({
     <>
       <UserIdentity
         name={nameNode}
+        nameText={nameText}
         username={usernameNode}
         verified={(post.author as { is_verified?: boolean } | undefined)?.is_verified === true}
         className={className}
         nameClassName={nameClassName}
         usernameClassName={usernameClassName}
+        trailing={trailing}
+        trailingClassName={trailingClassName}
       />
       {sheetOpen && (
         <TaggedUsersSheet mentions={mentions} onClose={() => setSheetOpen(false)} />
@@ -154,16 +167,26 @@ function TaggedUsersSheet({ mentions, onClose }: TaggedUsersSheetProps) {
               key={mention.profileId || mention.label}
               href={`/profile/${encodeURIComponent(profileId)}`}
               onClick={onClose}
-              className="flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-right transition hover:bg-white/10"
+              className="flex w-full flex-wrap items-center gap-3 rounded-2xl px-2 py-2 text-right transition hover:bg-white/10"
+              data-name-row="true"
             >
               <Avatar profile={profile} large />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-semibold text-white">
+                <FitSingleLineName
+                  text={taggedMentionDisplayName(mention)}
+                  className="min-w-0 max-w-full"
+                  contentClassName="text-[13px] font-semibold text-white"
+                >
                   {taggedMentionDisplayName(mention)}
-                </p>
-                <p className="truncate text-[11px] text-white/50" dir="ltr">
+                </FitSingleLineName>
+                <FitSingleLineName
+                  text={`@${mention.label}`}
+                  dir="ltr"
+                  className="min-w-0 max-w-full"
+                  contentClassName="text-[11px] text-white/50"
+                >
                   @{mention.label}
-                </p>
+                </FitSingleLineName>
               </div>
             </Link>
           );

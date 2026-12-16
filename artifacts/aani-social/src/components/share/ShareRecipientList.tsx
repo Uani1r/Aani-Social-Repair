@@ -1,6 +1,7 @@
 import { Check } from 'lucide-react';
 
 import EmptyState from '../EmptyState';
+import FitSingleLineName from '../FitSingleLineName';
 import { SignedImage } from '../SignedMedia';
 import { displayName, type Profile } from '../../lib/types';
 
@@ -68,9 +69,13 @@ const ShareRecipientList = ({
                 </span>
               )}
             </span>
-            <span className="w-full truncate text-center text-[10px] leading-4 text-zinc-300">
+            <FitSingleLineName
+              text={displayName(user)}
+              className="w-full min-w-0 text-center"
+              contentClassName="text-center text-[10px] leading-4 text-zinc-300"
+            >
               {displayName(user)}
-            </span>
+            </FitSingleLineName>
           </button>
         ))
       ) : (

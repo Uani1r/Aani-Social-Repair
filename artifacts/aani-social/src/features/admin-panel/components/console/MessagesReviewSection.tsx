@@ -28,6 +28,7 @@ import {
   consoleOpenMessageReview,
   consoleReviewQueue,
 } from '../../services/console';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import {
   ConsoleAvatar,
   ConsoleButton,
@@ -186,15 +187,38 @@ export default function MessagesReviewSection() {
         <ul className="aani-console-rowlist">
           {rows.map((row) => (
             <li key={row.id}>
-              <div className="aani-console-row">
+              <div className="aani-console-row" data-name-row="true">
                 <ConsoleAvatar url={row.reported.avatar_url} />
                 <div className="aani-console-row__main">
                   <span className="aani-console-row__name">
-                    بلاغ #{shortId(row.id)} — {displayName(row.reported.full_name, row.reported.username)}
+                    <span>بلاغ #{shortId(row.id)}</span>
+                    <FitSingleLineName
+                      text={displayName(row.reported.full_name, row.reported.username)}
+                      className="min-w-0 max-w-full"
+                      contentClassName="aani-console-row__name-text"
+                    >
+                      {displayName(row.reported.full_name, row.reported.username)}
+                    </FitSingleLineName>
                   </span>
-                  <span className="aani-console-row__meta">
-                    المبلّغ {displayName(row.reporter.full_name, row.reporter.username)}
-                    {row.reporter.username ? ` (${displayUsername(row.reporter.username)})` : ''}
+                  <span className="aani-console-row__meta flex min-w-0 flex-wrap items-center gap-x-1" data-name-row="true">
+                    <span>المبلّغ</span>
+                    <FitSingleLineName
+                      text={displayName(row.reporter.full_name, row.reporter.username)}
+                      className="min-w-0 max-w-full"
+                      contentClassName="aani-console-row__meta"
+                    >
+                      {displayName(row.reporter.full_name, row.reporter.username)}
+                    </FitSingleLineName>
+                    {row.reporter.username ? (
+                      <FitSingleLineName
+                        text={`(${displayUsername(row.reporter.username)})`}
+                        dir="ltr"
+                        className="min-w-0 max-w-full"
+                        contentClassName="aani-console-row__meta"
+                      >
+                        {`(${displayUsername(row.reporter.username)})`}
+                      </FitSingleLineName>
+                    ) : ''}
                   </span>
                   <span className="aani-console-row__meta">
                     {reportCategoryLabel(row.category)} — {formatAdminDate(row.created_at)}
@@ -270,8 +294,14 @@ export default function MessagesReviewSection() {
                       <div className="aani-console-row">
                         <div className="aani-console-row__main">
                           <span className="aani-console-row__name">
-                            {parties[message.sender_id] ?? 'طرف المحادثة'}
-                            {message.reported ? ' — الرسالة المبلّغ عنها' : ''}
+                            <FitSingleLineName
+                              text={`${parties[message.sender_id] ?? 'طرف المحادثة'}${message.reported ? ' — الرسالة المبلّغ عنها' : ''}`}
+                              className="min-w-0 max-w-full"
+                              contentClassName="aani-console-row__name-text"
+                            >
+                              {parties[message.sender_id] ?? 'طرف المحادثة'}
+                              {message.reported ? ' — الرسالة المبلّغ عنها' : ''}
+                            </FitSingleLineName>
                           </span>
                           <span className="aani-console-row__meta">{message.content}</span>
                           <span className="aani-console-row__meta">

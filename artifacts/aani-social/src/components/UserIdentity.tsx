@@ -1,14 +1,20 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { cleanUsername } from '@/lib/types';
 import {
   IDENTITY_NAME_CLASS,
   IDENTITY_USERNAME_CLASS,
+  NAME_ROW_ATTR,
+  NAME_ROW_GAP_PX,
   textDirectionOf,
+  type NameFitMode,
 } from '@/lib/textLayout';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
 
 interface UserIdentityProps {
   name: ReactNode;
+  /** نص الاسم الخام (للاتجاه والقياس عند اختلافه عن المحتوى). */
+  nameText?: string;
   username?: ReactNode;
   /**
    * حالة التوثيق من `profiles.is_verified` فقط (true = شارة).
@@ -18,40 +24,87 @@ interface UserIdentityProps {
   className?: string;
   nameClassName?: string;
   usernameClassName?: string;
+  /** عنصر مجاور للاسم (الوقت/التاريخ) — في السطر نفسه، وينزل أسفله عند الحاجة فقط. */
+  trailing?: ReactNode;
+  trailingClassName?: string;
 }
 
 export default function UserIdentity({
   name,
+  nameText,
   username,
   verified = false,
   className = '',
   nameClassName = 'text-sm font-bold text-white',
   usernameClassName = 'text-xs text-zinc-400',
+  trailing,
+  trailingClassName = '',
 }: UserIdentityProps) {
   const visibleUsername = typeof username === 'string' ? cleanUsername(username) : username;
   const showBadge = verified === true;
   // اتجاه الاسم من الاسم نفسه: عربي ⇒ rtl، لاتيني ⇒ ltr، مختلط ⇒ auto — فلا
   // يُفرض rtl على اسم إنجليزي ولا ينقلب الاسم العربي في بطاقة لاتينية.
-  const nameDirection = textDirectionOf(typeof name === 'string' ? name : '');
+  const rawText = nameText ?? (typeof name === 'string' ? name : '');
+  const nameDirection = textDirectionOf(rawText);
+
+  // حالة تخطيط الاسم من المكوّن نفسه: سطر واحد بجانب المجاور، أو سطر كامل
+  // (يأخذ عرض السطر كاملاً) فينزل العنصر المجاور — التاريخ أو الشارة أو الأزرار —
+  // إلى سطر آخر. الاسم لا يلتف على سطرين ولا يُقصّ.
+  const [nameFitMode, setNameFitMode] = useState<NameFitMode>('single-line');
+  /** الحجم الأساسي لخط الاسم: الشارة المجاورة بمقاسه دائماً (لا تتغيّر مع التصغير). */
+  const [nameBaseFontSize, setNameBaseFontSize] = useState<number | null>(null);
+  const trailingBelow = Boolean(trailing) && nameFitMode !== 'single-line';
+
+  const trailingNode = trailing ? (
+    <div
+      className={`user-identity-trailing ${trailingBelow ? 'user-identity-trailing-below' : 'shrink-0'} ${trailingClassName}`}
+      data-trailing-below={trailingBelow ? 'true' : 'false'}
+    >
+      {trailing}
+    </div>
+  ) : null;
 
   return (
     <div className={`user-identity-meta ${className}`}>
-      {/* الاسم كاملاً وملتفاً: بلا truncate/ellipsis، والشارة بعده على السطر نفسه
-          بلا أن تُضغط أو تُغطّى. اسم المستخدم يبقى سطراً مستقلاً أدناه. */}
+      {/* الاسم كاملاً في سطر واحد دائماً: بلا التفاف ولا سطرين ولا truncate/ellipsis
+          ولا قصّ؛ وإن لم يتسع بجانب المجاور أخذ المكوّن السطر كاملاً (flex-basis:
+          100%) ونزل المجاور — التاريخ/الشارة/الأزرار — إلى سطر آخر، ثم صغّر الخط
+          عند الحاجة. والشارة مجاورة للاسم خارج صندوق التمرير، فلا تغيب مع اسم
+          طويل يُمرَّر أفقياً ولا تُضغط ولا تُخفى. */}
       <div
-        className={`text-right leading-tight ${nameClassName} ${IDENTITY_NAME_CLASS}`}
-        dir={nameDirection}
+        className="user-identity-name-row"
+        style={{ columnGap: `${NAME_ROW_GAP_PX}px` }}
+        {...{ [NAME_ROW_ATTR]: 'true' }}
       >
-        <span className="break-words">{name}</span>
-        {showBadge && <VerifiedBadge />}
+        <FitSingleLineName
+          text={rawText}
+          dir={nameDirection}
+          className={`user-identity-name ${IDENTITY_NAME_CLASS}`}
+          contentClassName={`text-right ${nameClassName}`}
+          onFitModeChange={setNameFitMode}
+          onBaseFontSize={setNameBaseFontSize}
+        >
+          {name}
+        </FitSingleLineName>
+        {showBadge ? (
+          <span
+            className="user-identity-badge"
+            style={nameBaseFontSize ? { fontSize: `${nameBaseFontSize}px` } : undefined}
+          >
+            <VerifiedBadge />
+          </span>
+        ) : null}
+        {trailingNode}
       </div>
       {visibleUsername && (
-        <div
-          className={`text-right leading-tight ${usernameClassName} ${IDENTITY_USERNAME_CLASS}`}
+        <FitSingleLineName
+          text={typeof visibleUsername === 'string' ? visibleUsername : ''}
           dir="ltr"
+          className={`user-identity-username text-right leading-tight ${IDENTITY_USERNAME_CLASS}`}
+          contentClassName={`text-right leading-tight ${usernameClassName}`}
         >
           {visibleUsername}
-        </div>
+        </FitSingleLineName>
       )}
     </div>
   );

@@ -34,6 +34,7 @@ import {
 } from '../../console/format';
 import { consolePermissionAccounts } from '../../services/console';
 import { grantPermission, revokePermission } from '../../services/rpc';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import {
   ConsoleAvatar,
   ConsoleButton,
@@ -234,12 +235,19 @@ export default function RolesSection() {
                   type="button"
                   className="aani-console-row__open"
                   data-testid={`permission-account-${account.userId}`}
+                  data-name-row="true"
                   onClick={() => openSections(account)}
                 >
                   <ConsoleAvatar url={account.avatarUrl} />
                   <div className="aani-console-row__main">
                     <span className="aani-console-row__name">
-                      {displayAccountName(account.fullName, account.username, account.email)}
+                      <FitSingleLineName
+                        text={displayAccountName(account.fullName, account.username, account.email)}
+                        className="min-w-0 max-w-full"
+                        contentClassName="aani-console-row__name-text"
+                      >
+                        {displayAccountName(account.fullName, account.username, account.email)}
+                      </FitSingleLineName>
                     </span>
                     <span className="aani-console-row__meta">{displayUsername(account.username)}</span>
                     {account.username === null && account.fullName === null ? (
@@ -277,7 +285,15 @@ export default function RolesSection() {
       <ConsoleSheet
         open={menuFor !== null}
         title={
-          menuFor ? displayAccountName(menuFor.fullName, menuFor.username, menuFor.email) : 'أقسام الصلاحيات'
+          menuFor ? (
+            <FitSingleLineName
+              text={displayAccountName(menuFor.fullName, menuFor.username, menuFor.email)}
+              className="min-w-0 max-w-full"
+              contentClassName="text-[16px] font-bold"
+            >
+              {displayAccountName(menuFor.fullName, menuFor.username, menuFor.email)}
+            </FitSingleLineName>
+          ) : 'أقسام الصلاحيات'
         }
         onClose={() => setMenuFor(null)}
       >
@@ -317,9 +333,15 @@ export default function RolesSection() {
       <ConsoleSheet
         open={selected !== null && currentSection !== null}
         title={
-          selected
-            ? `${displayAccountName(selected.fullName, selected.username, selected.email)} — ${currentSection?.label ?? ''}`
-            : 'الصلاحيات'
+          selected ? (
+            <FitSingleLineName
+              text={`${displayAccountName(selected.fullName, selected.username, selected.email)} — ${currentSection?.label ?? ''}`}
+              className="min-w-0 max-w-full"
+              contentClassName="text-[16px] font-bold"
+            >
+              {`${displayAccountName(selected.fullName, selected.username, selected.email)} — ${currentSection?.label ?? ''}`}
+            </FitSingleLineName>
+          ) : 'الصلاحيات'
         }
         onClose={() => {
           setSelected(null);

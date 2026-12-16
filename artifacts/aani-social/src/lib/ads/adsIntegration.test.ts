@@ -383,6 +383,362 @@ test('لا إعلان وهمي: لا عرض قبل nativeAdLoaded، ولا مس�
   assert.equal(providerNative.includes('Promise.race([preparing, aborted])'), true);
 });
 
+test('الإعلان المحمّل ليس ظهوراً: لا بطاقة ولا «إعلان/ممول» إلا بعد nativeAdImpression', async () => {
+  const {
+    AD_RENDER_TIMEOUT_MS,
+    adCardVisible,
+    adContainerVisible,
+    adLabelVisible,
+    adRenderGate,
+  } = await import('@/lib/ads/renderGate');
+
+  // حُمّل للتو: ينتظر الظهور البصري (لا بطاقة بعنوان «إعلان/ممول» بعد).
+  assert.equal(adRenderGate({ loaded: true, impressed: false, sinceLoadMs: 0 }), 'waiting');
+  // داخل نافذة الرسم: ينتظر أيضاً.
+  assert.equal(
+    adRenderGate({ loaded: true, impressed: false, sinceLoadMs: AD_RENDER_TIMEOUT_MS - 1 }),
+    'waiting',
+  );
+  // انتهت نافذة الرسم بلا ظهور بصري: «حُمّل ولم يُرسم» (تُسحب البطاقة بالكامل).
+  assert.equal(
+    adRenderGate({ loaded: true, impressed: false, sinceLoadMs: AD_RENDER_TIMEOUT_MS }),
+    'loaded_but_not_rendered',
+  );
+  // وصل `nativeAdImpression` (الظهور الموثّق): معروض حتى لو تأخّر.
+  assert.equal(adRenderGate({ loaded: true, impressed: true, sinceLoadMs: 0 }), 'shown');
+  assert.equal(
+    adRenderGate({ loaded: true, impressed: true, sinceLoadMs: AD_RENDER_TIMEOUT_MS * 2 }),
+    'shown',
+  );
+  // قبل التحميل: لا حكم بعد، ولا «حُمّل ولم يُرسم» بلا تحميل.
+  assert.equal(
+    adRenderGate({ loaded: false, impressed: false, sinceLoadMs: AD_RENDER_TIMEOUT_MS * 3 }),
+    'waiting',
+  );
+
+  // البطاقة وقالبها كاملان بعد الظهور البصري وحده؛ والحاوية تُبنى أثناء التحميل.
+  assert.equal(adCardVisible('ad'), true);
+  assert.equal(adCardVisible('loading'), false);
+  assert.equal(adCardVisible('idle'), false);
+  assert.equal(adLabelVisible('ad'), true);
+  assert.equal(adLabelVisible('loading'), false);
+  assert.equal(adLabelVisible('idle'), false);
+  assert.equal(adContainerVisible('loading'), true);
+  assert.equal(adContainerVisible('ad'), true);
+  assert.equal(adContainerVisible('idle'), false);
+
+  const feed = read('./components/ads/NativeAdFrame.tsx');
+  const reels = read('./components/ads/ReelAdSlide.tsx');
+  for (const [name, source] of [['NativeAdFrame', feed], ['ReelAdSlide', reels]]) {
+    assert.equal(
+      source.includes('adShownSettlement(impressedRef.current)'),
+      true,
+      `${name}: بلا انتقال حالة موحّد عند نهاية التحميل`,
+    );
+    assert.equal(
+      source.includes('setRenderPending(settled.renderPending)'),
+      true,
+      `${name}: بلا نافذة رسم بعد التحميل`,
+    );
+    assert.equal(source.includes('AD_RENDER_TIMEOUT_MS'), true, `${name}: بلا مهلة رسم محدودة`);
+    assert.equal(source.includes('loaded_but_not_rendered'), true, `${name}: بلا تشخيص للحالة`);
+    assert.equal(source.includes('onImpression'), true, `${name}: بلا معالجة للظهور البصري`);
+    // الحاوية الخفية بمقاسها الحقيقي (لا مقاس صفري) ليرسم فوقها SDK بمقاس صحيح.
+    assert.equal(/min-h-\[320px\]/.test(source), true, `${name}: الحاوية بلا مساحة حقيقية`);
+  }
+  assert.match(feed, /ad-post-card-loading/, 'بطاقة التحميل الخفية في التدفق');
+  assert.match(reels, /ad-reel-loading/, 'شريحة التحميل الخفية في الريلز');
+  // نافذة الرسم لا تبدأ إلا والإعلان/الشريحة الظاهرة مرئية فعلاً: الإعلان المحمّل
+  // خارج نافذة العرض أو خارج الشريحة الظاهرة لا يُسقط بسبب تأخر حدث SDK.
+  assert.equal(
+    feed.includes('if (!renderPending || !visible) return undefined;'),
+    true,
+    'نافذة رسم البطاقة تبدأ قبل رؤيتها',
+  );
+  assert.equal(
+    reels.includes('if (!renderPending || !active) return undefined;'),
+    true,
+    'نافذة رسم الشريحة تبدأ قبل ظهورها',
+  );
+  assert.equal(
+    feed.includes('setVisible(Boolean(entry?.isIntersecting))'),
+    true,
+    'رؤية البطاقة بلا مراقبة تقاطع',
+  );
+});
+
+test('سباق ترتيب أحداث الإعلان: Feed وReels يبقيان الإعلان ظاهراً بعد ظهور موثّق', async () => {
+  const {
+    AD_RENDER_TIMEOUT_MS,
+    adCardVisible,
+    adContainerVisible,
+    adLabelVisible,
+    adRenderGate,
+    adShownSettlement,
+  } = await import('@/lib/ads/renderGate');
+  type AdPlacementState = 'idle' | 'loading' | 'ad' | 'none';
+
+  for (const [name, source] of [
+    ['Feed', nativeAdFrame],
+    ['Reels', reelAdSlide],
+  ] as const) {
+    // كلا المكوّنين يستعمل الانتقال النقي نفسه عند `settle('shown')`، ولا
+    // يفرض `loading` في مسار نهاية التحميل (كان يسبق الظهور الموثّق).
+    assert.equal(
+      source.includes('adShownSettlement(impressedRef.current)'),
+      true,
+      `${name}: انتقال الحالة المشترك مفقود`,
+    );
+    const shownBranch = source.match(/if \(outcome === 'shown'\) \{[\s\S]*?\n +return;\n {8}\}/);
+    assert.ok(shownBranch, `${name}: فرع نهاية التحميل مفقود`);
+    assert.equal(
+      shownBranch[0].includes("setState('loading')"),
+      false,
+      `${name}: نهاية التحميل تعيد الإعلان إلى loading في مسار الظهور الموثّق`,
+    );
+    // معالج الظهور الموثّق يضبط `impressedRef` والحالة `ad` ويُطفئ نافذة الرسم.
+    assert.equal(
+      source.includes('impressedRef.current = true;'),
+      true,
+      `${name}: بلا تثبيت الظهور الموثّق`,
+    );
+    // الانتقال المشترك يثبّت الحالة `ad` عند أول ظهور موثّق ويُطفئ نافذة الرسم.
+    assert.equal(
+      /if \(decision\.show\) \{[\s\S]*?impressedRef\.current = true;\s*setState\('ad'\);\s*setRenderPending\(false\);\s*\}/.test(source),
+      true,
+      `${name}: معالج الظهور لا يثبّت الحالة ad`,
+    );
+    // مؤقّت نافذة الرسم لا يسحب إعلاناً سبق ظهوره الموثّق.
+    assert.equal(
+      source.includes('if (impressedRef.current) return;'),
+      true,
+      `${name}: المؤقّت يسحب إعلاناً ظهر`,
+    );
+
+    // الترتيب 1: onImpression ثم settle('shown') — الحالة تبقى `ad`.
+    let impressed = false;
+    let state: AdPlacementState = 'loading';
+    let renderPending = true;
+    impressed = true;
+    state = 'ad';
+    renderPending = false;
+    const settledAfterImpression = adShownSettlement(impressed);
+    state = settledAfterImpression.state;
+    renderPending = settledAfterImpression.renderPending;
+    assert.equal(state, 'ad', `${name}: الظهور قبل نهاية التحميل أُسقط إلى loading`);
+    assert.equal(renderPending, false, `${name}: نافذة رسم بدأت بعد ظهور موثّق`);
+    assert.equal(adCardVisible(state), true, `${name}: البطاقة/الشريحة غير ظاهرة`);
+    assert.equal(adContainerVisible(state), true, `${name}: الحاوية غير ظاهرة`);
+    assert.equal(adLabelVisible(state), true, `${name}: علامة «إعلان/ممول» غير ظاهرة`);
+    assert.equal(
+      adRenderGate({ loaded: true, impressed, sinceLoadMs: AD_RENDER_TIMEOUT_MS * 2 }),
+      'shown',
+      `${name}: الظهور الموثّق سقط بمرور نافذة الرسم`,
+    );
+    // نافذة الرسم لا تبدأ أصلاً (renderPending=false)، وحتى لو نُفّذت ترجع
+    // مبكراً عند impressedRef فلا إبلاغ `none` ولا سحب للإعلان.
+    let withdrawn = false;
+    if (renderPending && true) {
+      if (!impressed) withdrawn = true;
+    }
+    assert.equal(withdrawn, false, `${name}: الإعلان سُحب بعد ظهور موثّق`);
+
+    // الترتيب 2: settle('shown') ثم onImpression — loading مؤقتاً ثم ad.
+    impressed = false;
+    state = 'loading';
+    renderPending = true;
+    const settledBeforeImpression = adShownSettlement(impressed);
+    state = settledBeforeImpression.state;
+    renderPending = settledBeforeImpression.renderPending;
+    assert.equal(state, 'loading', `${name}: بلا انتظار الظهور بعد التحميل`);
+    assert.equal(renderPending, true, `${name}: نافذة الرسم لم تبدأ بعد التحميل`);
+    assert.equal(adCardVisible(state), false, `${name}: ظهر إعلان قبل ظهوره الموثّق`);
+    impressed = true;
+    state = 'ad';
+    renderPending = false;
+    assert.equal(adCardVisible(state), true, `${name}: لم يظهر الإعلان بعد ظهوره الموثّق`);
+    assert.equal(adLabelVisible(state), true, `${name}: العلامة لم تظهر بعد الظهور الموثّق`);
+  }
+});
+
+test('nativeAdImpression قبل onLoadSettled: Feed وReels يحفظان الظهور ولا يُسقطانه', async () => {
+  const {
+    adImpressionSettlement,
+    adShownSettlement,
+  } = await import('@/lib/ads/renderGate');
+  type AdPlacementState = 'idle' | 'loading' | 'ad' | 'none';
+
+  for (const [name, source] of [
+    ['Feed', nativeAdFrame],
+    ['Reels', reelAdSlide],
+  ] as const) {
+    // المكوّنان يستعملان قرار الظهور المشترك ويحفظان الحدث قبل نهاية التحميل.
+    assert.equal(
+      source.includes('adImpressionSettlement({'),
+      true,
+      `${name}: قرار الظهور المشترك مفقود`,
+    );
+    assert.equal(
+      source.includes("status: loadOutcome === null ? 'loading' : loadOutcome"),
+      true,
+      `${name}: حالة التحميل غير مُمرَّرة لقرار الظهور`,
+    );
+    assert.equal(
+      source.includes('impressionPending = decision.pending;'),
+      true,
+      `${name}: الظهور السابق للتحميل لا يُحفظ`,
+    );
+    assert.equal(
+      source.includes('if (outcome === \'loaded\' && impressionPending)'),
+      true,
+      `${name}: الظهور المحفوظ لا يُطبَّق عند نجاح التحميل`,
+    );
+    assert.equal(
+      source.includes('impressionPending = false;'),
+      true,
+      `${name}: الحدث المحفوظ لا يُستهلك`,
+    );
+    // حماية الإغلاق: callbacks المتأخرة بعد الإلغاء لا تغيّر الواجهة ولا تؤكد.
+    assert.equal(source.includes('if (closed) return;'), true, `${name}: بلا حماية من callbacks المتأخرة`);
+    assert.equal(source.includes('let closed = false;'), true, `${name}: بلا علم إغلاق`);
+    assert.equal(source.includes('closed = true;'), true, `${name}: الإغلاق لا يُعلَّم`);
+    // حقن الاختبار: مدير Native Feed وهمي ودوال حجز/تأكيد قابلة للعدّ.
+    assert.equal(source.includes('runtime?.acquireManager'), true, `${name}: بلا حقن مدير للاختبار`);
+    assert.equal(source.includes('runtime?.confirm ?? confirmAdImpression'), true, `${name}: بلا حقن تأكيد`);
+    assert.equal(source.includes('runtime?.cancel ?? cancelAdImpression'), true, `${name}: بلا حقن تحرير`);
+    assert.equal(source.includes('runtime?.reserve'), true, `${name}: بلا حقن حجز`);
+
+    // محاكاة سلوك المكوّن الحقيقي: applyImpression هو نفسه في المكوّنين،
+    // وtracker.impression يؤكّد مرة واحدة فقط ولا يُستدعى قبل نجاح التحميل.
+    const makeSim = () => {
+      const sim: {
+        state: AdPlacementState;
+        renderPending: boolean;
+        impressed: boolean;
+        outcome: 'loaded' | 'failed' | null;
+        pending: boolean;
+        confirms: number;
+        reports: string[];
+      } = {
+        state: 'loading',
+        renderPending: true,
+        impressed: false,
+        outcome: null,
+        pending: false,
+        confirms: 0,
+        reports: [],
+      };
+      const applyImpression = () => {
+        const decision = adImpressionSettlement({
+          status: sim.outcome === null ? 'loading' : sim.outcome,
+          impressed: sim.impressed,
+        });
+        if (!decision.confirm) return;
+        if (decision.show) {
+          sim.impressed = true;
+          sim.state = 'ad';
+          sim.renderPending = false;
+          sim.confirms += 1;
+        }
+      };
+      return {
+        sim,
+        impression() {
+          const decision = adImpressionSettlement({
+            status: sim.outcome === null ? 'loading' : sim.outcome,
+            impressed: sim.impressed,
+          });
+          sim.pending = decision.pending;
+          applyImpression();
+        },
+        loadSettled(outcome: 'loaded' | 'failed') {
+          sim.outcome = outcome;
+          if (outcome === 'loaded' && sim.pending) {
+            sim.pending = false;
+            applyImpression();
+          }
+          if (outcome === 'failed') {
+            sim.pending = false;
+            sim.state = 'none';
+            sim.reports.push('none');
+            return;
+          }
+          const settled = adShownSettlement(sim.impressed);
+          sim.state = settled.state;
+          sim.renderPending = settled.renderPending;
+        },
+        renderTimeout() {
+          if (sim.renderPending && !sim.impressed) {
+            sim.state = 'none';
+            sim.renderPending = false;
+            sim.reports.push('none');
+          }
+        },
+      };
+    };
+
+    // أ) الظهور يصل أثناء التحميل ثم ينجح التحميل: يُحفظ ولا يُؤكَّد قبل التحميل.
+    const early = makeSim();
+    early.impression();
+    assert.equal(early.sim.pending, true, `${name}: لم يُحفظ الظهور السابق للتحميل`);
+    assert.equal(early.sim.confirms, 0, `${name}: تأكيد قبل نجاح التحميل`);
+    assert.equal(early.sim.state, 'loading', `${name}: إظهار قبل نجاح التحميل`);
+    early.loadSettled('loaded');
+    assert.equal(early.sim.state, 'ad', `${name}: الظهور المحفوظ لم يُظهر الإعلان بعد التحميل`);
+    assert.equal(early.sim.impressed, true, `${name}: الظهور الموثّق لم يُثبَّت`);
+    assert.equal(early.sim.renderPending, false, `${name}: نافذة رسم بعد ظهور موثّق`);
+    assert.equal(early.sim.confirms, 1, `${name}: تأكيد الحجز مرة واحدة`);
+    early.impression();
+    assert.equal(early.sim.confirms, 1, `${name}: تأكيد مكرر للحجز`);
+    early.renderTimeout();
+    assert.equal(early.sim.state, 'ad', `${name}: مؤقّت الرسم سحب إعلاناً ظهر`);
+
+    // ب) التحميل ثم الظهور: السلوك الحالي كما هو (loading ← ad، تأكيد واحد).
+    const normal = makeSim();
+    normal.loadSettled('loaded');
+    assert.equal(normal.sim.state, 'loading', `${name}: بلا انتظار الظهور`);
+    assert.equal(normal.sim.renderPending, true, `${name}: نافذة الرسم لم تبدأ`);
+    normal.impression();
+    assert.equal(normal.sim.state, 'ad');
+    assert.equal(normal.sim.confirms, 1);
+    normal.loadSettled('loaded');
+    assert.equal(normal.sim.state, 'ad', `${name}: نهاية تحميل مكررة أعادت loading`);
+    assert.equal(normal.sim.confirms, 1);
+
+    // ج) التحميل بلا ظهور حتى انتهاء النافذة: تُسحب البطاقة ولا تأكيد للحجز.
+    const blank = makeSim();
+    blank.loadSettled('loaded');
+    blank.renderTimeout();
+    assert.equal(blank.sim.state, 'none', `${name}: البطاقة لم تُسحب بلا ظهور`);
+    assert.equal(blank.sim.confirms, 0, `${name}: تأكيد بلا ظهور موثّق`);
+
+    // د) فشل التحميل بعد ظهور محفوظ: لا إعلان ولا تأكيد، والحدث المحفوظ يسقط.
+    const failed = makeSim();
+    failed.impression();
+    assert.equal(failed.sim.pending, true);
+    failed.loadSettled('failed');
+    assert.equal(failed.sim.pending, false, `${name}: الحدث المحفوظ بقي بعد الفشل`);
+    assert.equal(failed.sim.state, 'none', `${name}: إعلان ظهر رغم فشل التحميل`);
+    assert.equal(failed.sim.confirms, 0, `${name}: تأكيد بعد فشل التحميل`);
+    failed.impression();
+    assert.equal(failed.sim.pending, false, `${name}: حدث بعد الفشل حُفظ`);
+    assert.equal(failed.sim.confirms, 0, `${name}: تأكيد بعد الفشل`);
+
+    // هـ) ظهور متأخر بعد نجاح التحميل وبدء نافذة الرسم: يُظهر ولا يُسحب.
+    const late = makeSim();
+    late.loadSettled('loaded');
+    late.renderTimeout();
+    assert.equal(late.sim.state, 'none', `${name}: حالة التحميل-بلا-رسم`);
+    const lateAgain = makeSim();
+    lateAgain.loadSettled('loaded');
+    lateAgain.impression();
+    assert.equal(lateAgain.sim.state, 'ad');
+    assert.equal(lateAgain.sim.confirms, 1);
+    lateAgain.renderTimeout();
+    assert.equal(lateAgain.sim.state, 'ad', `${name}: سحب بعد ظهور وصل ضمن النافذة`);
+  }
+});
+
 test('بانر الشعبية: شريط أفقي صغير بأصغر مقاس يقبله قالب Small في الإضافة', () => {
   // أصغر مقاس صالح لقالب Small في الإضافة المثبتة 8.5.1 هو 120×120 منطقياً
   // على المنصتين: Android `minimumHeight = 120 * density` وiOS

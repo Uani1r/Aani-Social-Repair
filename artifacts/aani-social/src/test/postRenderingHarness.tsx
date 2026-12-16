@@ -37,11 +37,13 @@ const IMAGE_URL = 'https://media.test.invalid/post-image.jpg';
 const VIDEO_URL = 'https://media.test.invalid/post-video.mp4';
 const REEL_URL = 'https://media.test.invalid/reel-video.mp4';
 
+const longNames = new URLSearchParams(window.location.search).get('longNames') === '1';
+export const LONG_AUTHOR_NAME = 'مريم عبد الحسين محمد الصالحي الطويلة';
 const AUTHOR = {
   id: OWNER_ID,
-  username: 'account_a',
-  full_name: 'Account A',
-  display_name: 'Account A',
+  username: longNames ? 'maryam_long_post_author' : 'account_a',
+  full_name: longNames ? LONG_AUTHOR_NAME : 'Account A',
+  display_name: longNames ? LONG_AUTHOR_NAME : 'Account A',
   avatar_url: null,
   bio: '',
   is_private: false,

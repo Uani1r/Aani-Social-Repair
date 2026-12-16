@@ -4,6 +4,7 @@ import { ArrowRight, Loader2, Music2, Pause, Play } from 'lucide-react';
 import { useLocation } from 'wouter';
 
 import Avatar from '@/components/Avatar';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
 import { ListSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
@@ -253,7 +254,17 @@ export default function SoundDetailSheet() {
           </button>
           <div className="min-w-0">
             <p className="break-words text-lg font-bold leading-6">{title}</p>
-            {creatorName && <p className="mt-1 text-xs text-zinc-400">{creatorName}</p>}
+            {creatorName && (
+              <div className="mt-1 text-xs text-zinc-400">
+                <FitSingleLineName
+                  text={creatorName}
+                  className="min-w-0 max-w-full"
+                  contentClassName="text-xs text-zinc-400"
+                >
+                  {creatorName}
+                </FitSingleLineName>
+              </div>
+            )}
           </div>
           <button
             type="button"

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 
 import RepostIcon from '@/components/RepostIcon';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
 import { SignedImage } from '@/components/SignedMedia';
 import { SkeletonBlock } from '@/components/Skeletons';
@@ -181,9 +182,13 @@ export default function StoryDmCard({
             <Plus size={14} /> {mention ? 'إضافة إلى القصة' : 'إضافة إلى قصتك'}
           </button>
         ) : (
-          <p className="truncate text-center text-[11px] text-zinc-400">
+          <FitSingleLineName
+            text={expired ? 'هذه القصة لم تعد متاحة' : `قصة من ${authorLabel}`}
+            className="min-w-0 max-w-full text-center"
+            contentClassName="text-[11px] text-zinc-400"
+          >
             {expired ? 'هذه القصة لم تعد متاحة' : `قصة من ${authorLabel}`}
-          </p>
+          </FitSingleLineName>
         )}
       </div>
     </div>

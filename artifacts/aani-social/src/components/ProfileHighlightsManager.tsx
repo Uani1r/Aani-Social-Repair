@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { Check, ChevronLeft, Heart, ImagePlus, Loader2, MoreVertical, Pencil, Plus, SendHorizontal, Trash2, Upload, X } from 'lucide-react';
 
 import Avatar from '@/components/Avatar';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import HighlightCoverCropper from '@/components/HighlightCoverCropper';
 import { GridSkeleton } from '@/components/Skeletons';
 import { SignedImage } from '@/components/SignedMedia';
@@ -797,10 +798,16 @@ export default function ProfileHighlightsManager({
               </div>
             )}
             <header className="absolute inset-x-0 z-20 flex items-center justify-between px-4" style={{ top: 'calc(env(safe-area-inset-top, 44px) + 18px)' }}>
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2" data-name-row="true">
                 <Avatar profile={{ avatar_url: ownerAvatarUrl, full_name: ownerName, username: ownerName }} />
-                <div className="min-w-0">
-                  <p className="max-w-[58vw] truncate text-sm font-bold text-white">{ownerName || 'محمد'}</p>
+                <div className="min-w-0 flex-1">
+                  <FitSingleLineName
+                    text={ownerName || 'محمد'}
+                    className="min-w-0 max-w-full"
+                    contentClassName="text-sm font-bold text-white"
+                  >
+                    {ownerName || 'محمد'}
+                  </FitSingleLineName>
                   <time dateTime={previewingArchiveStory.created_at} className="mt-0.5 block text-[10px] text-white/75">
                     {formatDate(previewingArchiveStory.created_at) || 'قصة محفوظة'}
                   </time>
@@ -1679,10 +1686,16 @@ export function ProfileHighlightViewer({
       )}
 
       <header className={`absolute inset-x-0 z-40 flex items-center justify-between px-4 transition-opacity duration-150 ${isCleanScreen ? 'pointer-events-none opacity-0' : 'opacity-100'}`} style={{ top: 'calc(env(safe-area-inset-top, 44px) + 22px)' }}>
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2" data-name-row="true">
           <Avatar profile={{ avatar_url: ownerAvatarUrl, full_name: ownerName, username: ownerName, id: activeCollection.user_id }} />
-          <div className="min-w-0">
-            <p className="max-w-[58vw] truncate text-sm font-bold text-white">{ownerName || 'محمد'}</p>
+          <div className="min-w-0 flex-1">
+            <FitSingleLineName
+              text={ownerName || 'محمد'}
+              className="min-w-0 max-w-full"
+              contentClassName="text-sm font-bold text-white"
+            >
+              {ownerName || 'محمد'}
+            </FitSingleLineName>
             <time dateTime={story.created_at} className="mt-0.5 block text-[10px] text-white/75">{formatDate(story.created_at) || 'قصة محفوظة'}</time>
           </div>
         </div>

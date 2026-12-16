@@ -4,6 +4,7 @@ import { Star, Trash2, X } from 'lucide-react';
 import CloseFriendsSheet from '@/components/CloseFriendsSheet';
 import { SignedImage } from '@/components/SignedMedia';
 import Avatar from '@/components/Avatar';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import { StoryDrawingOverlay, StoryEditorPanels, StoryEditorToolbar, StoryTextEditorPanel, type StoryEditorToolKey } from '@/components/StoryEditorTools';
 import StoryCropOverlay, { type StoryCropApplyResult } from '@/components/StoryCropOverlay';
 import type { StoryDrawTool } from '@/lib/appShared';
@@ -442,11 +443,17 @@ export default function StoryCreationEditor({
         </button>
         {reshareStory ? (
           <div className="flex min-w-0 flex-col items-center gap-1">
-            <div className="flex items-center gap-1.5 text-white">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-white" data-name-row="true">
               <Avatar profile={currentProfile} />
-              <span className="max-w-[42vw] truncate text-[11px] font-bold">{displayName(currentProfile)}</span>
+              <FitSingleLineName
+                text={displayName(currentProfile)}
+                className="min-w-0 max-w-full"
+                contentClassName="text-[11px] font-bold text-white"
+              >
+                {displayName(currentProfile)}
+              </FitSingleLineName>
             </div>
-            <div className="flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-white/85 backdrop-blur-sm">
+            <div className="flex min-w-0 flex-wrap items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-white/85 backdrop-blur-sm" data-name-row="true">
               {reshareStory.author?.avatar_url ? (
                 <SignedImage src={reshareStory.author.avatar_url} alt="" className="h-4 w-4 rounded-full object-cover" />
               ) : (
@@ -454,9 +461,13 @@ export default function StoryCreationEditor({
                   {displayName(reshareStory.author).replace('@', '').charAt(0)}
                 </span>
               )}
-              <span className="max-w-[48vw] truncate text-[9px]">
+              <FitSingleLineName
+                text={`من قصة ${displayName(reshareStory.author)}`}
+                className="min-w-0 max-w-full"
+                contentClassName="text-[9px]"
+              >
                 من قصة {displayName(reshareStory.author)}
-              </span>
+              </FitSingleLineName>
             </div>
           </div>
         ) : (

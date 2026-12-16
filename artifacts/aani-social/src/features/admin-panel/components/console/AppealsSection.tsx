@@ -30,6 +30,7 @@ import { consoleAppealConversation, consoleAppealReply, consoleAppealThreads } f
 import { fetchAppealAttachments, reviewAppeal } from '../../services/rpc';
 import { appealAttachmentSignedUrl } from '../../services/appealAttachments';
 import AppealImageViewer from './AppealImageViewer';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import {
   ConsoleAvatar,
   ConsoleButton,
@@ -251,12 +252,27 @@ export default function AppealsSection() {
                 type="button"
                 className="aani-console-row"
                 data-testid="appeal-thread-row"
+                data-name-row="true"
                 onClick={() => setOpenThread(row)}
               >
                 <ConsoleAvatar url={row.avatar_url} />
                 <div className="aani-console-row__main">
                   <span className="aani-console-row__name">
-                    {displayName(row.full_name, row.username)} · {displayUsername(row.username)}
+                    <FitSingleLineName
+                      text={displayName(row.full_name, row.username)}
+                      className="min-w-0 max-w-full"
+                      contentClassName="aani-console-row__name-text"
+                    >
+                      {displayName(row.full_name, row.username)}
+                    </FitSingleLineName>
+                    <FitSingleLineName
+                      text={displayUsername(row.username)}
+                      dir="ltr"
+                      className="min-w-0 max-w-full"
+                      contentClassName="aani-console-row__meta"
+                    >
+                      {displayUsername(row.username)}
+                    </FitSingleLineName>
                   </span>
                   <span className="aani-console-row__meta">
                     سبب الحظر: {row.suspension_reason ?? 'غير مسجّل'} — {describeSuspensionEnd(row.suspension_end_at)}
@@ -286,7 +302,15 @@ export default function AppealsSection() {
 
       <ConsoleModal
         open={openThread !== null}
-        title={conversation ? displayName(conversation.user.fullName, conversation.user.username) : 'محادثة الطعن'}
+        title={conversation ? (
+          <FitSingleLineName
+            text={displayName(conversation.user.fullName, conversation.user.username)}
+            className="min-w-0 max-w-full"
+            contentClassName="text-[16px] font-bold"
+          >
+            {displayName(conversation.user.fullName, conversation.user.username)}
+          </FitSingleLineName>
+        ) : 'محادثة الطعن'}
         onClose={() => setOpenThread(null)}
       >
         {conversationLoading ? <LoadingLine text="جارٍ قراءة المحادثة من الخادم…" /> : null}
@@ -296,12 +320,16 @@ export default function AppealsSection() {
 
         {conversation ? (
           <>
-            <div className="aani-console-inline">
+            <div className="aani-console-inline" data-name-row="true">
               <ConsoleAvatar url={conversation.user.avatarUrl} size={48} />
               <div className="aani-console-row__main">
-                <span className="aani-console-row__name">
+                <FitSingleLineName
+                  text={displayName(conversation.user.fullName, conversation.user.username)}
+                  className="min-w-0 max-w-full"
+                  contentClassName="aani-console-row__name-text"
+                >
                   {displayName(conversation.user.fullName, conversation.user.username)}
-                </span>
+                </FitSingleLineName>
                 <span className="aani-console-row__meta">{displayUsername(conversation.user.username)}</span>
                 <StatusPill>{appealStatusLabel(conversation.appeal.status)}</StatusPill>
               </div>

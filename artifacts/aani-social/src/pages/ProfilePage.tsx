@@ -19,6 +19,7 @@ import { fetchPopularity, formatPopularity } from '@/lib/gifts';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 import Avatar from '@/components/Avatar';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import FeedPostCard from '@/components/FeedPostCard';
 import ProfileFeedViewer from '@/components/ProfileFeedViewer';
 import ProfileReelsPlayer from '@/components/ProfileReelsPlayer';
@@ -3532,9 +3533,17 @@ export default function ProfilePage({
               </button>
             )}
           </div>
-          <div className="flex items-center gap-1 pb-2">
+          <div className="flex flex-wrap items-center gap-1 pb-2" data-name-row="true">
             {/* مرساة الاسم: يُقاس إليها الموضع الافتراضي للوردة والالتقاط الذكي */}
-            <h1 className="text-xl font-black text-white" data-rose-anchor="name">{displayName(person)}</h1>
+            <h1 className="min-w-0 text-xl font-black text-white" data-rose-anchor="name">
+              <FitSingleLineName
+                text={displayName(person)}
+                className="min-w-0 max-w-full"
+                contentClassName="text-xl font-black text-white"
+              >
+                {displayName(person)}
+              </FitSingleLineName>
+            </h1>
             {(person as { is_verified?: boolean }).is_verified === true ? <VerifiedBadge /> : null}
             {/* الترتيب الافتراضي: الاسم ← شارة التوثيق ← وسام الوردة */}
             {showRoseBadgeInline ? (

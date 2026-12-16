@@ -2,6 +2,7 @@ import { AtSign, Link2, MapPin, X } from 'lucide-react';
 import { Link } from 'wouter';
 
 import type { PostMetadataTag } from '@/lib/types';
+import FitSingleLineName from '@/components/FitSingleLineName';
 
 type PostMetadataChipsProps = {
   tags: PostMetadataTag[];
@@ -38,7 +39,7 @@ export default function PostMetadataChips({
       {visibleTags.map((tag, index) => {
         const TagIcon = tag.kind === 'location' ? MapPin : tag.kind === 'link' ? Link2 : AtSign;
         const label = tag.kind === 'mention' ? tag.label.replace(/^@+/, '') : tag.label;
-        const linkClass = 'flex min-w-0 max-w-[220px] items-center gap-2 truncate px-3 py-2 text-xs text-violet-200';
+        const linkClass = 'flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-xs text-violet-200';
         const chipKey = `${tag.kind}:${tag.profileId || tag.href}:${index}`;
 
         return (
@@ -49,7 +50,13 @@ export default function PostMetadataChips({
             {tag.kind === 'mention' && tag.profileId ? (
               <Link href={`/profile/${encodeURIComponent(tag.profileId)}`} onClick={onMentionClick} className={linkClass}>
                 <TagIcon size={14} className="shrink-0" />
-                <span className="truncate">{label}</span>
+                <FitSingleLineName
+                  text={label}
+                  className="min-w-0 max-w-full"
+                  contentClassName="text-xs text-violet-200"
+                >
+                  {label}
+                </FitSingleLineName>
               </Link>
             ) : (
               <a href={tag.href} target="_blank" rel="noopener noreferrer" className={linkClass}>

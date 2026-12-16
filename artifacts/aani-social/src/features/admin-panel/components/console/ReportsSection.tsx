@@ -37,6 +37,7 @@ import {
   reportTargetUnavailableReason,
 } from '../../console/format';
 import { consoleDecideReport, consoleListReports, consoleReportDetails } from '../../services/console';
+import FitSingleLineName from '@/components/FitSingleLineName';
 import {
   REPORT_TARGET_UNAVAILABLE,
   canOpenReportTarget,
@@ -244,20 +245,32 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
         <ul className="aani-console-rowlist">
           {rows.map((row) => (
             <li key={`${row.source}-${row.id}`}>
-              <button type="button" className="aani-console-row" onClick={() => openReport(row)}>
+              <button type="button" className="aani-console-row" onClick={() => openReport(row)} data-name-row="true">
                 <ConsoleAvatar url={row.reporter_avatar_url} />
                 <div className="aani-console-row__main">
                   <span className="aani-console-row__name">
-                    {displayName(row.reporter_full_name, row.reporter_username)}
+                    <FitSingleLineName
+                      text={displayName(row.reporter_full_name, row.reporter_username)}
+                      className="min-w-0 max-w-full"
+                      contentClassName="aani-console-row__name-text"
+                    >
+                      {displayName(row.reporter_full_name, row.reporter_username)}
+                    </FitSingleLineName>
                   </span>
                   <span className="aani-console-row__meta">
                     النوع: {reportKindLabel(row.kind)} — {reportSourceLabel(row.source)}
                   </span>
-                  <span className="aani-console-row__meta">
-                    الهدف:{' '}
-                    {row.target_available
-                      ? displayName(row.target_full_name, row.target_username)
-                      : 'غير متاح (لا علاقة موثوقة)'}
+                  <span className="aani-console-row__meta flex min-w-0 flex-wrap items-center gap-x-1" data-name-row="true">
+                    <span>الهدف:</span>
+                    {row.target_available ? (
+                      <FitSingleLineName
+                        text={displayName(row.target_full_name, row.target_username)}
+                        className="min-w-0 max-w-full"
+                        contentClassName="aani-console-row__meta"
+                      >
+                        {displayName(row.target_full_name, row.target_username)}
+                      </FitSingleLineName>
+                    ) : <span>غير متاح (لا علاقة موثوقة)</span>}
                   </span>
                   <span className="aani-console-row__text">السبب: {row.reason}</span>
                   <span className="aani-console-row__meta">{formatAdminDate(row.created_at)}</span>
