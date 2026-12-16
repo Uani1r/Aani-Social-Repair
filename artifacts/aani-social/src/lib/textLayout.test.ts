@@ -259,10 +259,10 @@ test('خطة الاسم: سطر واحد، ثم السطر كاملاً، ثم �
   assert.equal(fitted.fontSize, NAME_MIN_FONT_SIZE_PX);
   assert.equal(fitted.mode === ('wrapped' as string), false, 'لا حالة التفاف أبداً');
 
-  // 14 × 300 ÷ 320 = 13.125 ⇒ 13px، وعرضه 278.6px ≤ 320px ⇒ سطر كامل 13px.
+  // 340 × 320 ÷ 340 = 0.94 ⇒ 13.17 ⇒ 13px، وعرضه 315.7px ≤ 320px ⇒ سطر كامل 13px.
   const smaller = planNameFit({
     baseFontSize: 14,
-    fullWidth: 300,
+    fullWidth: 340,
     singleLineWidth: 180,
     fullRowWidth: 320,
   });

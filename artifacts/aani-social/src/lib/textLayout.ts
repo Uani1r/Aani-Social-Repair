@@ -142,9 +142,10 @@ export function fitNameFontSize({
   minFontSize?: number;
 }): number {
   if (!Number.isFinite(baseFontSize) || baseFontSize <= 0) return NAME_BASE_FONT_SIZE_PX;
+  // الحد الأدنى الفعلي 11px مهما مُرّر من حد أدنى أصغر (لا 2px ولا غير مقروء).
   const floor = Number.isFinite(minFontSize) && minFontSize > 0
-    ? Math.min(minFontSize, baseFontSize)
-    : baseFontSize;
+    ? Math.min(Math.max(minFontSize, NAME_MIN_FONT_SIZE_PX), baseFontSize)
+    : Math.min(NAME_MIN_FONT_SIZE_PX, baseFontSize);
   if (!Number.isFinite(contentWidth) || contentWidth <= 0) return baseFontSize;
   if (!Number.isFinite(availableWidth) || availableWidth <= 0) return baseFontSize;
   if (contentWidth <= availableWidth) return baseFontSize;
