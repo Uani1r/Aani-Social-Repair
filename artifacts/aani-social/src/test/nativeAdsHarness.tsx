@@ -343,7 +343,7 @@ const fakeManager = (feedId: string, placement: AdPlacement): NativeFeedManager 
     state.latestSlotKey[placement] = slotKey;
     log(
       'manager.attach',
-      { feedId, handlers: Object.keys(handlers) },
+      { feedId, handlers: Object.keys(handlers ?? {}) },
       placement,
       slotKey,
     );
