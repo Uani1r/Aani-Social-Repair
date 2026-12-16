@@ -247,21 +247,30 @@ test('بانر وسم الشعبية: Android بوحدته، وغير مدعوم
     /وحدة غير مضبوطة/,
   );
 
-  for (const platform of ['ios', 'web'] as const) {
-    const result = adsDiagnostics({
-      platform,
-      settings: settings(),
-      webUnitFor: () => true,
-      nativeUnitFor: () => UNIT,
-      popularityBannerUnit: UNIT,
-      rewardedWebConfigured: true,
-    });
-    assert.equal(result.popularityBanner.state, 'unsupported', `منصة ${platform}`);
-    assert.match(
-      describePopularityBannerState(result.popularityBanner),
-      /غير مدعوم/,
-    );
-  }
+  // الويب: لا إعلان AdMob أصلي في المتصفح — له مسار GAM في providerWeb.
+  const web = adsDiagnostics({
+    platform: 'web',
+    settings: settings(),
+    webUnitFor: () => true,
+    nativeUnitFor: () => UNIT,
+    popularityBannerUnit: UNIT,
+    rewardedWebConfigured: true,
+  });
+  assert.equal(web.popularityBanner.state, 'unsupported', 'منصة web');
+  assert.match(
+    describePopularityBannerState(web.popularityBanner),
+    /غير مدعوم/,
+  );
+  // iOS: إعلان AdMob الأصلي مدعوم بوحدته المستقلة (لا وحدة Android).
+  const ios = adsDiagnostics({
+    platform: 'ios',
+    settings: settings(),
+    webUnitFor: () => true,
+    nativeUnitFor: () => UNIT,
+    popularityBannerUnit: UNIT,
+    rewardedWebConfigured: true,
+  });
+  assert.equal(ios.popularityBanner.state, 'enabled');
 });
 
 test('نص الحالة يسمّي المنصة ولا يخلط Android بـiOS', () => {
@@ -418,7 +427,7 @@ test('وحدة منصة أخرى لا تجعل الموضع مفعّلاً: unit
   });
   assert.equal(androidFeed.placements[0].state, 'unit_missing', 'وحدة iOS على Android');
 
-  // لا «مفعّل» بلا وحدة منصة الموضع، وبانر الشعبية يبقى Android فقط.
+  // لا «مفعّل» بلا وحدة منصة الموضع، وبانر الشعبية على Android وiOS بوحدته.
   assert.equal(
     forPlatform('android').placements.some((item) => item.state === 'enabled'),
     true,
@@ -436,5 +445,5 @@ test('وحدة منصة أخرى لا تجعل الموضع مفعّلاً: unit
     popularityBannerUnit: UNIT,
     rewardedWebConfigured: false,
   });
-  assert.equal(bannerIos.popularityBanner.state, 'unsupported');
+  assert.equal(bannerIos.popularityBanner.state, 'enabled');
 });

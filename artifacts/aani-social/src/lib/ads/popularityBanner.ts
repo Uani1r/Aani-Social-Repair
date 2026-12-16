@@ -31,11 +31,24 @@
  * — فلا عرض جديد فوق بانر قديم.
  */
 
-/** متغير البناء العام لوحدة بانر الشعبية (قيمة عامة لا سرّ). */
+/** متغير البناء العام لوحدة بانر الشعبية (توافق Android القديم — لا يُقرأ لـiOS). */
 export const POPULARITY_BANNER_UNIT_ENV = 'VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER';
 
-/** المنصات التي يُعرض عليها البانر: Android وحده (iOS لا يتغيّر هنا). */
-export const POPULARITY_BANNER_PLATFORMS: readonly string[] = ['android'];
+/** وحدة Android لهذا الموضع (Native — Small). */
+export const POPULARITY_BANNER_ANDROID_UNIT_ENV = 'VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER';
+
+/** وحدة iOS المستقلة لهذا الموضع (Native — Small): لا تُستخدم وحدة Android عليها. */
+export const POPULARITY_BANNER_IOS_UNIT_ENV = 'VITE_ADS_IOS_UNIT_POPULARITY_BANNER';
+
+/**
+ * وحدة ويب (GAM) لهذا الموضع: تُعرض بـGPT في المتصفح داخل الحاوية، لا
+ * NativeAdFeed (الإضافة لا تدعم المتصفح). تحتاج أيضاً VITE_ADS_WEB_NETWORK_CODE،
+ * وغياب أي منهما = no_provider بلا طلب ولا مساحة وهمية.
+ */
+export const POPULARITY_BANNER_WEB_UNIT_ENV = 'VITE_ADS_WEB_UNIT_POPULARITY_BANNER';
+
+/** المنصات التي يعرض عليها إعلان AdMob الأصلية: Android وiOS (الويب له مسار GAM). */
+export const POPULARITY_BANNER_PLATFORMS: readonly string[] = ['android', 'ios'];
 
 /**
  * وحدة الإنتاج لهذا الموضع: وحدة Feed الأصلية نفسها (Native) وليست Banner.
@@ -69,6 +82,29 @@ export type PopularityBannerOutcome =
 
 export function readPopularityBannerUnit(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+/**
+ * وحدة هذا الموضع لمنصتها وحدها: Android تقرأ `VITE_ADS_ANDROID_UNIT_*` ثم
+ * التوافق القديم (Android وحده)، وiOS تقرأ `VITE_ADS_IOS_UNIT_*` وحدها ولا
+ * تقرأ وحدة Android أو القديم أبداً، والويب يقرأ وحدة GAM الخاصة به وحدها.
+ * معرّف منصة لا يُستخدم على منصة أخرى، وغيابها = no_provider عليها وحدها.
+ */
+export function readPopularityBannerUnitFor(
+  platform: string,
+  env: Record<string, unknown> = (import.meta as unknown as { env?: Record<string, unknown> }).env ?? {},
+): string {
+  if (platform === 'android') {
+    return readPopularityBannerUnit(env[POPULARITY_BANNER_ANDROID_UNIT_ENV])
+      || readPopularityBannerUnit(env[POPULARITY_BANNER_UNIT_ENV]);
+  }
+  if (platform === 'ios') {
+    return readPopularityBannerUnit(env[POPULARITY_BANNER_IOS_UNIT_ENV]);
+  }
+  if (platform === 'web') {
+    return readPopularityBannerUnit(env[POPULARITY_BANNER_WEB_UNIT_ENV]);
+  }
+  return '';
 }
 
 /**

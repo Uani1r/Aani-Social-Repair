@@ -10,6 +10,7 @@ import { Plus, X } from 'lucide-react';
 import { ListSkeleton } from '@/components/Skeletons';
 import EarnFreeAdButton from '@/components/EarnFreeAdButton';
 import PopularityAdBanner from '@/components/ads/PopularityAdBanner';
+import GoldCoin from '@/components/GoldCoin';
 import { useWalletBalance } from '@/hooks/useWalletBalance';
 import { cn } from '@/lib/utils';
 import { SignedImage } from '@/components/SignedMedia';
@@ -482,7 +483,7 @@ export default function PopularityGiftsSheet({
                 aria-label="رصيد العملات"
                 title={walletBalanceBreakdown(wallet) || 'جارٍ قراءة الرصيد من الخادم'}
               >
-                <span aria-hidden="true">🪙</span>
+                <GoldCoin size={14} />
                 <span data-wallet-balance>{walletBalanceLabel(wallet)}</span>
               </span>
               <button
@@ -554,8 +555,9 @@ export default function PopularityGiftsSheet({
                     <span className="text-xs font-semibold text-white line-clamp-1 text-center leading-snug">
                       {gift.name}
                     </span>
-                    <span className="text-xs font-semibold text-center text-[#FBBF24]">
-                      {gift.price}
+                    <span className="flex items-center justify-center gap-0.5 text-xs font-semibold text-[#FBBF24]">
+                      <GoldCoin size={12} />
+                      <span>{gift.price}</span>
                     </span>
                   </button>
                 );
@@ -563,25 +565,30 @@ export default function PopularityGiftsSheet({
             )}
           </div>
 
-          {/* ملخص الهدية المختارة */}
-          {selectedGift && !sending && (
-            <div className="rounded-xl border border-[#3A3A3E] bg-[#121214]/80 p-[clamp(6px,1dvh,8px)] text-right space-x-2">
-              <span className="text-sm font-semibold text-white">
-                {selectedGift.name}
-              </span>
-              <span className="text-xs text-[#FBBF24] font-semibold">
-                السعر {selectedGift.price} 🪙
-              </span>
-              <span className="text-xs text-zinc-500">
-                {selectedGift.popularity_points} نقطة شعبية للمستلم
-              </span>
-            </div>
-          )}
+          {/* ملخص الهدية المختارة: خارج منطقة التمرير، ظاهر دائماً فوق زر الإرسال */}
 
         </div>
 
         {/* ===== زر إرسال الهدية: ثابت داخل النافذة، ظاهر فور الفتح بلا تمرير ===== */}
         <div className="shrink-0 border-t border-white/10 bg-[#121214] px-4 pt-[clamp(4px,0.9dvh,8px)] pb-[max(10px,env(safe-area-inset-bottom))]">
+          {/* ملخص الهدية المختارة: خارج منطقة التمرير — الاسم والسعر بالعملة
+              الذهبية ونقاط الشعبية ظاهرة دائماً فوق زر الإرسال. */}
+          {selectedGift && !sending && (
+            <div className="mb-[clamp(4px,0.8dvh,8px)] flex items-center justify-between gap-2 rounded-xl border border-[#3A3A3E] bg-[#121214]/80 p-[clamp(6px,1dvh,8px)] text-right">
+              <span className="flex min-w-0 flex-col gap-0.5 text-right">
+                <span className="text-sm font-semibold text-white">
+                  {selectedGift.name}
+                </span>
+                <span className="text-xs text-zinc-500">
+                  {selectedGift.popularity_points} نقطة شعبية للمستلم
+                </span>
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 text-xs text-[#FBBF24] font-semibold">
+                السعر {selectedGift.price}
+                <GoldCoin size={13} />
+              </span>
+            </div>
+          )}
           <button
             type="button"
             disabled={!selectedGift || sending || selectedGift.price > balance}
@@ -619,7 +626,10 @@ export default function PopularityGiftsSheet({
             ) : attempt?.status === 'inconclusive' ? (
               'إعادة المحاولة'
             ) : (
-              `إرسال هدية (السعر ${selectedGift.price} 🪙)`
+              <span className="inline-flex items-center justify-center gap-1">
+                إرسال هدية (السعر {selectedGift.price}
+                <GoldCoin size={14} />)
+              </span>
             )}
           </button>
         </div>

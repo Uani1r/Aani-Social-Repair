@@ -515,6 +515,55 @@ export function createWebAdProvider(): AdProvider {
   };
 }
 
+// ——— إعلان شريط نافذة وسم الشعبية على الويب: GAM بانر أفقي داخل الحاوية ———
+
+/** وحدة إعلان الويب لنافذة وسم الشعبية — مستقلة عن وحدات الإعلانات العادية. */
+export const WEB_POPULARITY_UNIT_ENV = 'VITE_ADS_WEB_UNIT_POPULARITY_BANNER';
+
+/** أحجام وحدة شريط الشعبية على الويب: بانر أفقي 320×50 (لا fluid ولا قص). */
+export const WEB_POPULARITY_SIZES: readonly WebSlotSize[] = [[320, 50]];
+
+/** هل شبكة GAM ووحدة الشعبية مضبوطتان؟ غياب أي منهما = لا إعلان ولا مساحة. */
+export function isWebPopularityAdConfigured(): boolean {
+  const config = readWebAdsConfig();
+  return Boolean(config.networkCode && envText(import.meta.env[WEB_POPULARITY_UNIT_ENV]));
+}
+
+/**
+ * يعرض وحدة شريط الشعبية على الويب عبر GPT داخل الحاوية الأفقية ويعيد نتيجتها.
+ * - بلا حاوية أو بلا شبكة/وحدة → none بلا طلب ولا مساحة وهمية.
+ * - بلا مكتبة أو حجب أو فشل أو مهلة → none (لا صندوق أسود).
+ * - الإلغاء يدمّر الوحدة فلا تبقى فوق شاشة أخرى.
+ */
+export async function showWebPopularityAd(
+  container: HTMLElement | null,
+  signal?: AbortSignal,
+): Promise<AdResult> {
+  if (!container) return { kind: 'none', reason: 'unsupported' };
+  if (!isWebPopularityAdConfigured()) return { kind: 'none', reason: 'no_provider' };
+  if (signal?.aborted) return { kind: 'none', reason: 'cancelled' };
+  const outcome = await awaitGptLoad(loadGpt(), signal);
+  if (outcome === 'cancelled') return { kind: 'none', reason: 'cancelled' };
+  if (outcome === 'failed') return { kind: 'none', reason: 'error' };
+  if (signal?.aborted) return { kind: 'none', reason: 'cancelled' };
+  const api = gpt();
+  if (!api) return { kind: 'none', reason: 'no_provider' };
+  const config = readWebAdsConfig();
+  const unit = envText(import.meta.env[WEB_POPULARITY_UNIT_ENV]);
+  if (!config.networkCode || !unit) return { kind: 'none', reason: 'no_provider' };
+  if (!container.id) {
+    containerSeq += 1;
+    container.id = `aani-web-popularity-${containerSeq}`;
+  }
+  return requestSlotRender({
+    gpt: api,
+    path: `/${config.networkCode}/${unit}`,
+    elementId: container.id,
+    sizes: [...WEB_POPULARITY_SIZES],
+    signal,
+  });
+}
+
 // ——— إعلان مكافأة الويب: GAM out-of-page REWARDED + SSV خادمي ———
 
 /** وحدة مكافأة الويب في GAM — مستقلة عن وحدات الإعلانات العادية. */

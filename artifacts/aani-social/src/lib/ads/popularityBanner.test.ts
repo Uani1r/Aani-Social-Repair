@@ -28,10 +28,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  POPULARITY_BANNER_ANDROID_UNIT_ENV,
+  POPULARITY_BANNER_IOS_UNIT_ENV,
   POPULARITY_BANNER_UNIT_ENV,
+  POPULARITY_BANNER_WEB_UNIT_ENV,
   createPopularityBannerController,
   popularityBannerDecision,
   readPopularityBannerUnit,
+  readPopularityBannerUnitFor,
   startPopularityBanner,
   type PopularityBannerListener,
 } from './popularityBanner';
@@ -48,10 +52,10 @@ test('متغير الوحدة العام معروف وقراءته آمنة', ()
   assert.equal(readPopularityBannerUnit(42), '');
 });
 
-test('Android وحده: iOS والويب بلا بانر', () => {
+test('AdMob الأصلي على Android وiOS: والويب بلا بانر AdMob (له مسار GAM)', () => {
   assert.deepEqual(
     popularityBannerDecision({ platform: 'ios', unit: UNIT, consentGranted: true }),
-    { show: false, reason: 'unsupported' },
+    { show: true, unit: UNIT },
   );
   assert.deepEqual(
     popularityBannerDecision({ platform: 'web', unit: UNIT, consentGranted: true }),
@@ -61,6 +65,46 @@ test('Android وحده: iOS والويب بلا بانر', () => {
     popularityBannerDecision({ platform: 'android', unit: UNIT, consentGranted: true }),
     { show: true, unit: UNIT },
   );
+});
+
+test('وحدة لكل منصة: Android وiOS والويب مستقلة ولا تُستعار وحدة منصة', () => {
+  assert.equal(POPULARITY_BANNER_ANDROID_UNIT_ENV, 'VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER');
+  assert.equal(POPULARITY_BANNER_IOS_UNIT_ENV, 'VITE_ADS_IOS_UNIT_POPULARITY_BANNER');
+  assert.equal(POPULARITY_BANNER_WEB_UNIT_ENV, 'VITE_ADS_WEB_UNIT_POPULARITY_BANNER');
+
+  const env = {
+    VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER: 'android-unit',
+    VITE_ADS_IOS_UNIT_POPULARITY_BANNER: 'ios-unit',
+    VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: 'legacy-unit',
+    VITE_ADS_WEB_UNIT_POPULARITY_BANNER: 'web-unit',
+  };
+  assert.equal(readPopularityBannerUnitFor('android', env), 'android-unit');
+  assert.equal(readPopularityBannerUnitFor('ios', env), 'ios-unit');
+  assert.equal(readPopularityBannerUnitFor('web', env), 'web-unit');
+  // iOS لا يقرأ وحدة Android ولا القديم أبداً.
+  assert.equal(
+    readPopularityBannerUnitFor('ios', {
+      VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER: 'android-unit',
+      VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: 'legacy-unit',
+    }),
+    '',
+    'وحدة Android على iOS',
+  );
+  // Android يقرأ القديم توافقاً وحده حين يغيب متغيره الجديد.
+  assert.equal(
+    readPopularityBannerUnitFor('android', { VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: 'legacy-unit' }),
+    'legacy-unit',
+  );
+  assert.equal(
+    readPopularityBannerUnitFor('android', {
+      VITE_ADS_ANDROID_UNIT_POPULARITY_BANNER: 'android-unit',
+      VITE_ADS_NATIVE_UNIT_POPULARITY_BANNER: 'legacy-unit',
+    }),
+    'android-unit',
+    'الجديد أولاً على Android',
+  );
+  assert.equal(readPopularityBannerUnitFor('web', { VITE_ADS_IOS_UNIT_POPULARITY_BANNER: 'ios-unit' }), '');
+  assert.equal(readPopularityBannerUnitFor('ios', { VITE_ADS_IOS_UNIT_POPULARITY_BANNER: '   ' }), '');
 });
 
 test('بلا وحدة: لا بانر ولا مساحة وهمية، ويُحسم قبل سؤال الموافقة', () => {
