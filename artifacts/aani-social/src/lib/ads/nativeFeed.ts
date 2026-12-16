@@ -412,7 +412,10 @@ export function createNativeFeedManager(input: {
   const pendingLoads = new Map<string, {
     promise: Promise<NativeFeedLoadOutcome>;
     settle: (outcome: NativeFeedLoadOutcome) => void;
-    onLoadSettled: (outcome: NativeFeedLoadOutcome) => void;
+    onLoadSettled: (
+      outcome: NativeFeedLoadOutcome,
+      failure?: NativeFeedLoadFailure,
+    ) => void;
     /** مهلة التحميل: تُنهي الانتظار بفشل آمن فلا يبقى مقعد الطابور محجوزاً. */
     timeout: ReturnType<typeof setTimeout> | null;
   }>();
