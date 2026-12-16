@@ -115,12 +115,16 @@ export default function FitSingleLineName({
         rowChildRef.current = child;
         child.style.minWidth = '0';
         if (full) {
+          // `width: 100%` يعمل في أي حاوٍ (Flex صف/عمود أو Block)، و`flex-basis`
+          // يلزم للصف الأفقي حين يكون العنصر بمرونة `flex: 1` (basis 0%).
           child.style.maxWidth = '100%';
+          child.style.width = '100%';
           if (rowIsRow) child.style.flexBasis = '100%';
           child.dataset.nameFull = 'true';
         } else {
           child.style.removeProperty('flex-basis');
           child.style.removeProperty('max-width');
+          child.style.removeProperty('width');
           delete child.dataset.nameFull;
         }
       }
@@ -282,6 +286,7 @@ export default function FitSingleLineName({
     if (!child) return;
     child.style.removeProperty('flex-basis');
     child.style.removeProperty('max-width');
+    child.style.removeProperty('width');
     delete child.dataset.nameFull;
     rowChildRef.current = null;
   }, []);
@@ -296,6 +301,9 @@ export default function FitSingleLineName({
     >
       <span
         ref={contentRef}
+        // `display: inline-block` صريح: `scrollWidth` يقيس عرض النص فعلاً، ولا
+        // يعتمد على كلاس Tailwind (`inline-block`) في صفحات لا تحمّل كل الأنماط.
+        style={{ display: 'inline-block' }}
         className={`name-fit-content inline-block ${contentClassName}`}
       >
         {children}

@@ -11,6 +11,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { Router as WouterRouter, useLocation } from 'wouter';
 
 import MessagesPage from '@/pages/MessagesPage';
+// الأنماط الحقيقية للتطبيق: صفحة الرسائل تعرض بأسلوبها الفعلي في التطبيق
+// (‏`index.css` تُحمَّل في App.tsx)، فلا يُقاس الاسم على صفحة بلا أنماط.
+import '@/index.css';
 
 const CURRENT_USER_ID = 'a0000000-0000-4000-8000-00000000000a'; // account-a
 
@@ -78,7 +81,10 @@ function HarnessBody() {
   }, [setLocation, view]);
 
   return (
-    <div id="messages-auth-harness">
+    <div
+      id="messages-auth-harness"
+      style={{ width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}
+    >
       <div id="nav-controls">
         {view === 'list' && (
           <>

@@ -2998,6 +2998,8 @@ body.aani-immersive .unified-top-bar {
 }
 
 .messages-chat-name {
+  /* يأخذ ما بقي من الصف بجوار الوقت (ولا ينكمش إلى الصفر فيُقاس على مساحته) */
+  flex: 1 1 auto;
   min-width: 0;
   color: var(--messages-primary);
   font-size: 14px;

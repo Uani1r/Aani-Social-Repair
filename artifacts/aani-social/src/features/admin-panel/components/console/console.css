@@ -41,6 +41,16 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* الصندوق الحدودي كما في preflight في التطبيق (index.css): عناصر اللوحة
+   بعرض 100% (الصفوف والبطاقات والنافذة) لا تتجاوز حاوياتها بالحشو والحدود.
+   الصفحة الحقيقية تحمّل index.css، وصفحة الاختبار تحمّل console.css وحده. */
+.aani-console-root,
+.aani-console-root *,
+.aani-console-root *::before,
+.aani-console-root *::after {
+  box-sizing: border-box;
+}
+
 /* ——— الرأس والقائمة العمودية ——— */
 
 .aani-console-shell {
