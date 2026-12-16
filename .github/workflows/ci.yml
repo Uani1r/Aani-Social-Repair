@@ -1850,6 +1850,13 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/name-visibility.spec.ts
 
+      # تكامل الإعلانين الحقيقيين (NativeAdFrame وReelAdSlide) مع مدير Native
+      # Feed وهمي ودوال حجز معدودة عبر runtime المحقون للاختبار — بلا AdMob
+      # ولا شبكة ولا Supabase. يثبت الترتيب والحجز وتحريره والحماية بعد الإلغاء.
+      - name: Run the native ads integration browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/native-ads-race.spec.ts
+
 
   # Applies the account phone alias migration to a throwaway PostgreSQL with a
   # reduced auth schema (auth.users without columns, Supabase roles) and

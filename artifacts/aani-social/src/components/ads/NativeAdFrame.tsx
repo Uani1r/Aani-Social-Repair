@@ -18,6 +18,7 @@ import { readNativeUnit } from '@/lib/ads/providerNative';
 import type { AdPlacement, AdResult, AdsSettings } from '@/lib/ads/types';
 import { adNoAdReason } from '@/lib/ads/types';
 import { AD_RENDER_TIMEOUT_MS, adImpressionSettlement, adShownSettlement } from '@/lib/ads/renderGate';
+import type { NativeAdRuntime } from '@/lib/ads/nativeAdRuntime';
 
 type NativeAdFrameProps = {
   placement: AdPlacement;
@@ -28,6 +29,8 @@ type NativeAdFrameProps = {
    * عند تعذّرها. بلا هذا الإبلاغ تبقى شريحة الإعلان في التسلسل فارغة سوداء.
    */
   onResult?: (result: AdResult) => void;
+  /** حقن للاختبار فقط (مدير Native Feed وهمي ودوال معدودة)؛ غيابه = الإنتاج. */
+  runtime?: NativeAdRuntime;
 };
 
 /** عدّاد مفاتيح الشرائح: مفتاح فريد ثابت لكل بطاقة (لا فهرس القائمة). */
@@ -61,7 +64,7 @@ let slotSequence = 0;
  *   `createPlacementRun`: نهاية واحدة (`ad`/`none`) لكل المسارات، وحدّ شامل
  *   واحد يُلغي المهمة المنتظرة والحجز المعلّق، ولا يبدأ طلب بعد الإغلاق.
  */
-export default function NativeAdFrame({ placement, settings, onResult }: NativeAdFrameProps) {
+export default function NativeAdFrame({ placement, settings, onResult, runtime }: NativeAdFrameProps) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const managerRef = useRef<NativeFeedManager | null>(null);
   const [state, setState] = useState<'idle' | 'loading' | 'ad' | 'none'>('idle');
@@ -92,11 +95,15 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
 
   // منصة التشغيل الفعلية: NativeAdFeed على Android وiOS، ودعم الموضع يُحكم
   // بمنصته هو لا بقيمة «native» واحدة.
-  const nativePlatform = Capacitor.isNativePlatform()
-    ? nativePlatformOf(Capacitor.getPlatform())
-    : null;
+  const nativePlatform = runtime?.platform
+    ? runtime.platform()
+    : Capacitor.isNativePlatform()
+      ? nativePlatformOf(Capacitor.getPlatform())
+      : null;
   // وحدة منصة هذه البطاقة وحدها: لا معرّف Android على iOS ولا العكس.
-  const unitId = nativePlatform ? readNativeUnit(placement, nativePlatform) : '';
+  const unitId = nativePlatform
+    ? (runtime?.unitId ? runtime.unitId(placement, nativePlatform) : readNativeUnit(placement, nativePlatform))
+    : '';
   const canShow = nativePlatform !== null
     && nativeFormatFor(placement) === 'native'
     && nativePlacementSupported(placement, nativePlatform)
@@ -173,11 +180,16 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
 
     // متتبع واحد لكل تركيب: حجز ← ظهور موثّق ← تأكيد، أو تحرير.
     const tracker = createNativeFeedImpressionTracker({
-      reserve: () => reserveAdImpression(placement, 'admob'),
-      confirm: confirmAdImpression,
-      cancel: cancelAdImpression,
+      reserve: () => (runtime?.reserve
+        ? runtime.reserve(placement)
+        : reserveAdImpression(placement, 'admob')),
+      confirm: runtime?.confirm ?? confirmAdImpression,
+      cancel: runtime?.cancel ?? cancelAdImpression,
     });
 
+    // حماية الإغلاق: callbacks المتأخرة بعد إلغاء الدورة (إغلاق/إزالة) لا تغيّر
+    // واجهة الإعلان ولا تؤكد حجزاً ولا تبلّغ نتيجة بعد الإغلاق.
+    let closed = false;
     let manager: NativeFeedManager | null = null;
     let releaseManager: (() => void) | null = null;
     let attached = false;
@@ -195,6 +207,7 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
     };
     /** تطبيق ظهور موثّق بعد التحميل: إظهار مرة واحدة وتأكيد حجز مرة واحدة. */
     const applyImpression = () => {
+      if (closed) return;
       const decision = adImpressionSettlement({
         status: loadOutcome === null ? 'loading' : loadOutcome,
         impressed: impressedRef.current,
@@ -223,6 +236,7 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
           // ولا احتساب ظهور قبل نجاح التحميل فعلاً — وإن سبق الظهور نهاية
           // التحميل (سباق ترتيب الأحداث) يُحفظ ولا يُهمل ثم يُطبَّق عند `loaded`.
           onImpression: () => {
+            if (closed) return;
             const decision = adImpressionSettlement({
               status: loadOutcome === null ? 'loading' : loadOutcome,
               impressed: impressedRef.current,
@@ -233,12 +247,14 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
           // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز وتُسقط الشريحة،
           // وظهور محفوظ وصل قبل الفشل لا يُطبَّق بعد الفشل.
           onFailed: () => {
+            if (closed) return;
             impressionPending = false;
             settleLoad('failed');
           },
           // نهاية التحميل (Loaded/FailedToLoad أو مهلة آمنة): تحسم انتظار الطلب،
           // وتُطبَّق ظهوراً محفوظاً وصل قبل `loaded` مرة واحدة.
           onLoadSettled: (outcome) => {
+            if (closed) return;
             settleLoad(outcome);
             if (outcome === 'loaded' && impressionPending) {
               impressionPending = false;
@@ -285,6 +301,14 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
 
     /** استيراد الإضافة عند الحاجة فقط، ثم مدير واحد مشترك لكل شاشة Feed. */
     const acquire = async (): Promise<PlacementLease | null> => {
+      if (runtime?.acquireManager) {
+        // اختبار التكامل: مدير Native Feed وهمي يُسلّم callbacks المكوّن الحقيقية.
+        const injected = await runtime.acquireManager({ placement, unitId });
+        if (!injected) return null;
+        manager = injected.manager;
+        releaseManager = injected.release;
+        return lease;
+      }
       let api: NativeFeedApi | null = null;
       try {
         const mod = await import('@capacitor-community/admob') as unknown as {
@@ -318,11 +342,12 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       queue: adPreloadQueue,
       key: `native:${placement}:${slotKey}`,
       wanted: () => Boolean(elementRef.current),
-      consent: ensureAdConsent,
+      consent: runtime?.consent ?? ensureAdConsent,
       acquire,
       reserve: () => tracker.start(),
       cancelReservation: () => tracker.cancel(),
       settle: (outcome, reason) => {
+        if (closed) return;
         if (outcome === 'shown') {
           // `nativeAdLoaded` وحده ليس ظهوراً بصرياً: الإعلان صالح للعرض لكنه قد
           // لا يكون رُسم؛ فلا بطاقة ولا «إعلان/ممول» حتى `nativeAdImpression`.
@@ -348,10 +373,11 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
     return () => {
       // الإغلاق: لا مهمة منتظرة تبدأ، ولا حجز أو طلب SDK بعد الإلغاء،
       // والتحميل الجاري تحسمه مهمته وتُفرَّغ موارده بعد نهايته.
+      closed = true;
       runRef.current = null;
       run.close();
     };
-  }, [canShow, near, placement, unitId]);
+  }, [canShow, near, placement, unitId, runtime]);
 
   // إظهار البطاقة يغيّر التخطيط: قياس مرة واحدة بعد الظهور، فالإعلان رُسم وهو
   // مقصوص (بلا مساحة) أثناء التحميل ولا يبقى على موضع صفري.

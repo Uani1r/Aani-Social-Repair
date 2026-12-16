@@ -26,6 +26,7 @@ import {
 import type { AdResult, AdsSettings } from '@/lib/ads/types';
 import { adNoAdReason } from '@/lib/ads/types';
 import { AD_RENDER_TIMEOUT_MS, adImpressionSettlement, adShownSettlement } from '@/lib/ads/renderGate';
+import type { NativeAdRuntime } from '@/lib/ads/nativeAdRuntime';
 
 type ReelAdSlideProps = {
   /** إعدادات الخادم؛ null يعني لا إعلان إطلاقاً. */
@@ -38,6 +39,8 @@ type ReelAdSlideProps = {
   near: boolean;
   /** نتيجة الموضع للأب مرة واحدة: تُسقط الشريحة وحدها إن لم يظهر إعلان. */
   onResult: (result: AdResult) => void;
+  /** حقن للاختبار فقط (مدير Native Feed وهمي ودوال معدودة)؛ غيابه = الإنتاج. */
+  runtime?: NativeAdRuntime;
 };
 
 let reelPreloadSequence = 0;
@@ -73,6 +76,7 @@ export default function ReelAdSlide({
   active,
   near,
   onResult,
+  runtime,
 }: ReelAdSlideProps) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const [state, setState] = useState<'idle' | 'loading' | 'ad' | 'none'>('idle');
@@ -87,10 +91,14 @@ export default function ReelAdSlide({
     onResultRef.current(result);
   };
 
-  const nativePlatform = Capacitor.isNativePlatform()
-    ? nativePlatformOf(Capacitor.getPlatform())
-    : null;
-  const unitId = nativePlatform ? readNativeUnit('reels', nativePlatform) : '';
+  const nativePlatform = runtime?.platform
+    ? runtime.platform()
+    : Capacitor.isNativePlatform()
+      ? nativePlatformOf(Capacitor.getPlatform())
+      : null;
+  const unitId = nativePlatform
+    ? (runtime?.unitId ? runtime.unitId('reels', nativePlatform) : readNativeUnit('reels', nativePlatform))
+    : '';
   const canShow = nativePlatform !== null
     && nativeFormatFor('reels') === 'native'
     && nativePlacementSupported('reels', nativePlatform)
@@ -151,10 +159,15 @@ export default function ReelAdSlide({
 
     // متتبع واحد لكل شريحة: حجز ← ظهور موثّق ← تأكيد، أو تحرير.
     const tracker = createNativeFeedImpressionTracker({
-      reserve: () => reserveAdImpression('reels', 'admob'),
-      confirm: confirmAdImpression,
-      cancel: cancelAdImpression,
+      reserve: () => (runtime?.reserve
+        ? runtime.reserve('reels')
+        : reserveAdImpression('reels', 'admob')),
+      confirm: runtime?.confirm ?? confirmAdImpression,
+      cancel: runtime?.cancel ?? cancelAdImpression,
     });
+    // حماية الإغلاق: callbacks المتأخرة بعد إلغاء الدورة (إغلاق/إزالة) لا تغيّر
+    // واجهة الإعلان ولا تؤكد حجزاً ولا تبلّغ نتيجة بعد الإغلاق.
+    let closed = false;
     let manager: NativeFeedManager | null = null;
     let releaseManager: (() => void) | null = null;
     let attached = false;
@@ -172,6 +185,7 @@ export default function ReelAdSlide({
     };
     /** تطبيق ظهور موثّق بعد التحميل: إظهار مرة واحدة وتأكيد حجز مرة واحدة. */
     const applyImpression = () => {
+      if (closed) return;
       const decision = adImpressionSettlement({
         status: loadOutcome === null ? 'loading' : loadOutcome,
         impressed: impressedRef.current,
@@ -197,6 +211,7 @@ export default function ReelAdSlide({
         if (!manager) return false;
         const attachedOk = await manager.attach(adSlotKey, element, {
           onImpression: () => {
+            if (closed) return;
             // لا احتساب ظهور قبل نجاح التحميل فعلاً — وإن سبق الظهور نهاية
             // التحميل (سباق ترتيب الأحداث) يُحفظ ولا يُهمل ثم يُطبَّق عند `loaded`.
             const decision = adImpressionSettlement({
@@ -209,12 +224,14 @@ export default function ReelAdSlide({
           // فشل التحميل: تُخفى الشريحة ويُحرَّر الحجز، وظهور محفوظ قبل الفشل
           // لا يُطبَّق بعد الفشل.
           onFailed: () => {
+            if (closed) return;
             impressionPending = false;
             settleLoad('failed');
           },
           // مهلة أو فشل بعد الإرفاق: تُخفى الشريحة ويُحرَّر الحجز، والظهور
           // المحفوظ الذي وصل قبل `loaded` يُطبَّق مرة واحدة عند نجاح التحميل.
           onLoadSettled: (outcome) => {
+            if (closed) return;
             settleLoad(outcome);
             if (outcome === 'loaded' && impressionPending) {
               impressionPending = false;
@@ -260,6 +277,14 @@ export default function ReelAdSlide({
 
     /** استيراد الإضافة عند الحاجة فقط، ثم المدير الواحد لتدفق الريلز. */
     const acquire = async (): Promise<PlacementLease | null> => {
+      if (runtime?.acquireManager) {
+        // اختبار التكامل: مدير Native Feed وهمي يُسلّم callbacks المكوّن الحقيقية.
+        const injected = await runtime.acquireManager({ placement: 'reels', unitId });
+        if (!injected) return null;
+        manager = injected.manager;
+        releaseManager = injected.release;
+        return lease;
+      }
       let api: NativeFeedApi | null = null;
       try {
         const mod = await import('@capacitor-community/admob') as unknown as {
@@ -308,11 +333,12 @@ export default function ReelAdSlide({
       queue: adPreloadQueue,
       key: preloadKey,
       wanted: () => Boolean(elementRef.current),
-      consent: ensureAdConsent,
+      consent: runtime?.consent ?? ensureAdConsent,
       acquire,
       reserve: () => tracker.start(),
       cancelReservation: () => tracker.cancel(),
       settle: (outcome, reason) => {
+        if (closed) return;
         if (outcome === 'shown') {
           // `nativeAdLoaded` وحده ليس ظهوراً بصرياً: الإعلان صالح للعرض لكنه قد
           // لا يكون رُسم؛ فلا شريحة ولا «إعلان/ممول» حتى `nativeAdImpression`.
@@ -337,11 +363,12 @@ export default function ReelAdSlide({
     return () => {
       // الإغلاق: لا مهمة منتظرة تبدأ، ولا حجز أو طلب SDK بعد الإلغاء،
       // والتحميل الجاري تحسمه مهمته وتُفرَّغ موارده بعد نهايته.
+      closed = true;
       runRef.current = null;
       run.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canShow, near, adSlotKey, unitId]);
+  }, [canShow, near, adSlotKey, unitId, runtime]);
 
   // ظهور الشريحة يغيّر التخطيط: قياس مرة واحدة بعد الظهور، فالإعلان رُسم وهو
   // بلا ارتفاع أثناء التحميل ولا يبقى على موضع صفري.

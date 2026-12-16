@@ -570,6 +570,15 @@ test('nativeAdImpression قبل onLoadSettled: Feed وReels يحفظان الظ�
       true,
       `${name}: الحدث المحفوظ لا يُستهلك`,
     );
+    // حماية الإغلاق: callbacks المتأخرة بعد الإلغاء لا تغيّر الواجهة ولا تؤكد.
+    assert.equal(source.includes('if (closed) return;'), true, `${name}: بلا حماية من callbacks المتأخرة`);
+    assert.equal(source.includes('let closed = false;'), true, `${name}: بلا علم إغلاق`);
+    assert.equal(source.includes('closed = true;'), true, `${name}: الإغلاق لا يُعلَّم`);
+    // حقن الاختبار: مدير Native Feed وهمي ودوال حجز/تأكيد قابلة للعدّ.
+    assert.equal(source.includes('runtime?.acquireManager'), true, `${name}: بلا حقن مدير للاختبار`);
+    assert.equal(source.includes('runtime?.confirm ?? confirmAdImpression'), true, `${name}: بلا حقن تأكيد`);
+    assert.equal(source.includes('runtime?.cancel ?? cancelAdImpression'), true, `${name}: بلا حقن تحرير`);
+    assert.equal(source.includes('runtime?.reserve'), true, `${name}: بلا حقن حجز`);
 
     // محاكاة سلوك المكوّن الحقيقي: applyImpression هو نفسه في المكوّنين،
     // وtracker.impression يؤكّد مرة واحدة فقط ولا يُستدعى قبل نجاح التحميل.
