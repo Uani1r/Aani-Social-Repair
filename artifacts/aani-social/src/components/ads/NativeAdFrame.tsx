@@ -17,7 +17,7 @@ import { AD_PRELOAD_MARGIN_PX, adPreloadQueue, adWithinPreloadRange } from '@/li
 import { readNativeUnit } from '@/lib/ads/providerNative';
 import type { AdPlacement, AdResult, AdsSettings } from '@/lib/ads/types';
 import { adNoAdReason } from '@/lib/ads/types';
-import { AD_RENDER_TIMEOUT_MS, adShownSettlement } from '@/lib/ads/renderGate';
+import { AD_RENDER_TIMEOUT_MS, adImpressionSettlement, adShownSettlement } from '@/lib/ads/renderGate';
 
 type NativeAdFrameProps = {
   placement: AdPlacement;
@@ -182,6 +182,8 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
     let releaseManager: (() => void) | null = null;
     let attached = false;
     let loadOutcome: NativeFeedLoadOutcome | null = null;
+    // ظهور موثّق وصل قبل نهاية التحميل: يُحفظ ثم يُطبَّق مرة واحدة عند `loaded`.
+    let impressionPending = false;
     let resolveLoad: (outcome: NativeFeedLoadOutcome) => void = () => undefined;
     const loadPromise = new Promise<NativeFeedLoadOutcome>((resolve) => {
       resolveLoad = resolve;
@@ -190,6 +192,22 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
       if (loadOutcome !== null) return;
       loadOutcome = outcome;
       resolveLoad(outcome);
+    };
+    /** تطبيق ظهور موثّق بعد التحميل: إظهار مرة واحدة وتأكيد حجز مرة واحدة. */
+    const applyImpression = () => {
+      const decision = adImpressionSettlement({
+        status: loadOutcome === null ? 'loading' : loadOutcome,
+        impressed: impressedRef.current,
+      });
+      if (!decision.confirm) return;
+      if (decision.show) {
+        // الظهور البصري الموثّق (`nativeAdImpression`): الإعلان صار صالحاً
+        // للعرض فعلاً، فتُعرض البطاقة بعنوانها الآن مرة واحدة.
+        impressedRef.current = true;
+        setState('ad');
+        setRenderPending(false);
+      }
+      void tracker.impression();
     };
 
     /**
@@ -202,22 +220,31 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
         if (!manager) return false;
         const attachedOk = await manager.attach(slotKey, element, {
           // الحدث الموثّق الوحيد للظهور: يؤكد الحجز مرة واحدة في الخادم،
-          // ولا احتساب ظهور قبل نجاح التحميل فعلاً.
+          // ولا احتساب ظهور قبل نجاح التحميل فعلاً — وإن سبق الظهور نهاية
+          // التحميل (سباق ترتيب الأحداث) يُحفظ ولا يُهمل ثم يُطبَّق عند `loaded`.
           onImpression: () => {
-            if (loadOutcome !== 'loaded') return;
-            // الظهور البصري الموثّق (`nativeAdImpression`): الإعلان صار صالحاً
-            // للعرض فعلاً، فتُعرض البطاقة بعنوانها الآن مرة واحدة.
-            if (!impressedRef.current) {
-              impressedRef.current = true;
-              setState('ad');
-              setRenderPending(false);
-            }
-            void tracker.impression();
+            const decision = adImpressionSettlement({
+              status: loadOutcome === null ? 'loading' : loadOutcome,
+              impressed: impressedRef.current,
+            });
+            impressionPending = decision.pending;
+            applyImpression();
           },
-          // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز وتُسقط الشريحة.
-          onFailed: () => settleLoad('failed'),
-          // نهاية التحميل (Loaded/FailedToLoad أو مهلة آمنة): تحسم انتظار الطلب.
-          onLoadSettled: (outcome) => settleLoad(outcome),
+          // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز وتُسقط الشريحة،
+          // وظهور محفوظ وصل قبل الفشل لا يُطبَّق بعد الفشل.
+          onFailed: () => {
+            impressionPending = false;
+            settleLoad('failed');
+          },
+          // نهاية التحميل (Loaded/FailedToLoad أو مهلة آمنة): تحسم انتظار الطلب،
+          // وتُطبَّق ظهوراً محفوظاً وصل قبل `loaded` مرة واحدة.
+          onLoadSettled: (outcome) => {
+            settleLoad(outcome);
+            if (outcome === 'loaded' && impressionPending) {
+              impressionPending = false;
+              applyImpression();
+            }
+          },
           // حدث إيراد SDK جوجل يُسجَّل فقط؛ لا يُترجم إلى منح أو عدّ في العميل.
           onPaid: () => undefined,
         });

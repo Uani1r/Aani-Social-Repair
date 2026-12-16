@@ -1,15 +1,22 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { NAME_FIT_CASES, TAGGED_MENTION_NAME, type NameFitCase } from '../../src/test/nameFitFixture';
+import {
+  MAX_LENGTH_NAME,
+  MAX_NAME_LENGTH,
+  NAME_FIT_CASES,
+  TAGGED_MENTION_NAME,
+  type NameFitCase,
+} from '../../src/test/nameFitFixture';
 import { NAMES_FIXTURE } from '../../src/test/appRuntimeClient';
-import { NAME_HARD_MIN_FONT_SIZE_PX, NAME_MIN_FONT_SIZE_PX } from '../../src/lib/textLayout';
+import { NAME_MIN_FONT_SIZE_PX } from '../../src/lib/textLayout';
 
 // عرض الاسم الكامل: اختبارات واجهة حقيقية على المكوّنات الحقيقية في المتصفح
 // (لا فحص نص ملف). يُقاس ما يعرضه المكوّن فعلاً: النص الظاهر كاملاً في **سطر
 // واحد** (الاختبار يفشل إن ظهر الاسم على سطرين أو أكثر)، ومساحته داخل الشاشة،
 // وحجم الخط، وعدم القصّ أو ellipsis من أي حاوية، وانتقال العناصر المجاورة
 // (الشارة/التاريخ/الأزرار) إلى سطر آخر عندما يأخذ الاسم عرض السطر كاملاً.
-// لا توجد حالة التفاف (`wrapped`) أصلاً: حالتان فقط `single-line` و`full-width`.
+// ثلاث حالات فقط: `single-line` و`full-width` و`scroll` (تمرير أفقي باللمس عند
+// الحد المقروء 11px، بلا حذف ولا قصّ ولا حجم دون 11px). لا حالة التفاف.
 //
 // الصفحات:
 //   - /names-test.html: FitSingleLineName في صف الملف الشخصي، وUserIdentity،
@@ -53,6 +60,12 @@ interface NameMetrics {
   parentContentWidth: number;
   parentContentLeft: number;
   parentContentRight: number;
+  /** خصائص fallback التمرير الأفقي وإتاحته لقارئ الشاشة. */
+  boxTouchAction: string;
+  boxTabIndex: number;
+  boxAriaLabel: string | null;
+  contentAriaHidden: string | null;
+  boxRole: string | null;
 }
 
 /** قياس ما يعرضه صندوق الاسم فعلاً في الصفحة (صندوق `[data-name-fit]`). */
@@ -187,6 +200,11 @@ async function nameMetrics(box: Locator): Promise<NameMetrics> {
       parentContentWidth,
       parentContentLeft,
       parentContentRight,
+      boxTouchAction: boxStyle.touchAction,
+      boxTabIndex: el.tabIndex,
+      boxAriaLabel: el.getAttribute('aria-label'),
+      contentAriaHidden: content.getAttribute('aria-hidden'),
+      boxRole: el.getAttribute('role'),
     };
   });
   if (!metrics) throw new Error('تعذّر العثور على محتوى الاسم (name-fit-content)');
@@ -196,10 +214,11 @@ async function nameMetrics(box: Locator): Promise<NameMetrics> {
 /**
  * الاسم يظهر كاملاً في **سطر واحد** داخل الشاشة، بلا قصّ ولا ellipsis ولا التفاف:
  * - النص كاملاً في DOM، وعدد الأسطر الظاهرة = 1 (فشل فوري إن ظهر على سطرين).
- * - الحالة `single-line` أو `full-width` فقط (لا `wrapped`).
- * - الحجم لا ينزل عن الحد التقني الأخير، ولا ينزل عن الحد المقروء (11px) إلا
- *   إذا لم يتسع الاسم كاملاً بعرض السطر في الحالة `full-width`.
+ * - الحالة `single-line` أو `full-width` أو `scroll` فقط (لا `wrapped`).
+ * - الحجم لا ينزل أبداً عن الحد المقروء 11px (لا 2px ولا حجم غير مقروء).
  * - عند `full-width` يأخذ الصندوق عرض السطر كاملاً (يُقاس على حاويته المباشرة).
+ * - عند `scroll` يبقى الاسم كاملاً في سطر واحد داخل صندوق بعرض السطر قابل
+ *   للتمرير أفقياً باللمس، متاح لقارئ الشاشة بلا حذف ولا ellipsis ولا قصّ.
  * - `extraText` للتحقق من اسم إضافي في المحتوى (المشار إليه في رأس المنشور).
  * - `expectReadable` للأسماء القصيرة التي يجب ألا يصغر خطها دون الحد المقروء.
  */
@@ -212,14 +231,13 @@ function expectReadableName(
   if (options.extraText) {
     expect(m.text, 'المشار إليه يظهر اسمه الكامل').toContain(options.extraText);
   }
-  expect(['single-line', 'full-width'], 'حالة data-name-fit (بلا التفاف)').toContain(m.mode);
+  expect(['single-line', 'full-width', 'scroll'], 'حالة data-name-fit المعروفة').toContain(m.mode);
   expect(m.mode === 'wrapped', 'لا حالة التفاف').toBe(false);
   expect(m.lines, 'الاسم في سطر واحد فقط — لا سطرين ولا أكثر').toBe(1);
-  expect(m.fontSize, 'حجم الخط لا ينزل عن الحد التقني الأخير').toBeGreaterThanOrEqual(
-    NAME_HARD_MIN_FONT_SIZE_PX,
+  // 11px الحد الأدنى المقروء والفعلي معاً (لا 2px ولا أي حجم غير مقروء).
+  expect(m.fontSize, 'حجم الخط لا ينزل عن الحد المقروء 11px').toBeGreaterThanOrEqual(
+    NAME_MIN_FONT_SIZE_PX - 0.01,
   );
-  expect(m.boxOverflowX, 'overflow الصندوق').not.toMatch(/hidden|clip/);
-  expect(m.contentOverflowX, 'overflow المحتوى').not.toMatch(/hidden|clip/);
   expect(m.contentTextOverflow, 'text-overflow المحتوى بلا ellipsis').not.toMatch(/ellipsis/);
   expect(m.ellipsisBy, 'لا ellipsis في أي حاوية حول الاسم').toBeNull();
   const measured = JSON.stringify({
@@ -236,17 +254,40 @@ function expectReadableName(
   expect(m.clippedBy, `لا قصّ في أي حاوية حول الاسم ${measured}`).toBeNull();
   expect(m.boxLeft, 'بداية الصندوق داخل الشاشة').toBeGreaterThanOrEqual(-1);
   expect(m.boxRight, 'نهاية الصندوق داخل الشاشة').toBeLessThanOrEqual(m.viewportWidth + 1);
-  expect(m.contentLeft, 'بداية المحتوى داخل الشاشة').toBeGreaterThanOrEqual(-1);
-  expect(m.contentRight, 'نهاية المحتوى داخل الشاشة').toBeLessThanOrEqual(m.viewportWidth + 1);
-  expect(m.boxScrollWidth, `الصندوق لا يحتوي عرضاً زائداً ${measured}`).toBeLessThanOrEqual(
-    m.boxClientWidth + 1,
-  );
-  expect(m.contentScrollWidth, 'المحتوى لا يحتوي عرضاً زائداً').toBeLessThanOrEqual(
-    m.contentClientWidth + 1,
-  );
-  expect(m.contentScrollWidth, 'النص كله داخل صندوق الاسم').toBeLessThanOrEqual(
-    m.boxClientWidth + 1,
-  );
+  if (m.mode === 'scroll') {
+    // fallback عند الحد المقروء 11px: الصندوق بعرض السطر وقابل للتمرير أفقياً
+    // باللمس، والمحتوى يأخذ عرضه الكامل كاملاً بلا حذف ولا ellipsis ولا قصّ.
+    expect(m.boxOverflowX, 'تمرير أفقي لا قصّ').toMatch(/auto|scroll/);
+    expect(m.boxTouchAction, 'سحب أفقي باللمس').toContain('pan-x');
+    expect(m.contentScrollWidth, 'المحتوى أطول من الصندوق ويُمرَّر').toBeGreaterThan(
+      m.boxClientWidth + 1,
+    );
+    expect(m.boxScrollWidth, 'مدى التمرير يغطي الاسم كاملاً').toBeGreaterThanOrEqual(
+      m.contentScrollWidth - 2,
+    );
+    expect(m.fontSize, 'التمرير عند الحد المقروء').toBeLessThanOrEqual(
+      NAME_MIN_FONT_SIZE_PX + 0.6,
+    );
+    expect(m.boxTabIndex, 'صندوق التمرير قابل للتركيز').toBe(0);
+    expect(m.boxRole, 'مجموعة لقارئ الشاشة').toBe('group');
+    expect(m.boxAriaLabel ?? '', 'الاسم الكامل لقارئ الشاشة').toContain(m.text);
+    expect(m.boxAriaLabel ?? '', 'إرشاد السحب لقارئ الشاشة').toContain('اسحب أفقياً');
+    expect(m.contentAriaHidden, 'لا قراءة مزدوجة للنص').toBe('true');
+  } else {
+    expect(m.boxOverflowX, 'overflow الصندوق').not.toMatch(/hidden|clip/);
+    expect(m.contentOverflowX, 'overflow المحتوى').not.toMatch(/hidden|clip/);
+    expect(m.contentLeft, 'بداية المحتوى داخل الشاشة').toBeGreaterThanOrEqual(-1);
+    expect(m.contentRight, 'نهاية المحتوى داخل الشاشة').toBeLessThanOrEqual(m.viewportWidth + 1);
+    expect(m.boxScrollWidth, `الصندوق لا يحتوي عرضاً زائداً ${measured}`).toBeLessThanOrEqual(
+      m.boxClientWidth + 1,
+    );
+    expect(m.contentScrollWidth, 'المحتوى لا يحتوي عرضاً زائداً').toBeLessThanOrEqual(
+      m.contentClientWidth + 1,
+    );
+    expect(m.contentScrollWidth, 'النص كله داخل صندوق الاسم').toBeLessThanOrEqual(
+      m.boxClientWidth + 1,
+    );
+  }
   if (options.expectReadable) {
     expect(m.fontSize, 'الاسم الذي يتسع لا يُصغَّر دون الحد المقروء').toBeGreaterThanOrEqual(
       NAME_MIN_FONT_SIZE_PX,
@@ -260,15 +301,29 @@ function expectReadableName(
     expect(m.boxLeft, 'يبدأ من حافة الحاوية').toBeLessThanOrEqual(m.parentContentLeft + 2);
     expect(m.boxRight, 'ينتهي عند حافة الحاوية').toBeGreaterThanOrEqual(m.parentContentRight - 2);
   }
-  if (m.fontSize < NAME_MIN_FONT_SIZE_PX - 0.01) {
-    // لا ينزل الخط عن الحد المقروء إلا إذا لم يتسع الاسم كاملاً بعرض السطر عنده.
-    expect(m.mode, 'التصغير دون الحد المقروء في السطر الكامل فقط').toBe('full-width');
-    const widthAtReadable = m.contentScrollWidth * (NAME_MIN_FONT_SIZE_PX / m.fontSize);
-    expect(
-      widthAtReadable,
-      'لم يصغر الخط دون 11px إلا لأن الاسم لا يتسع في سطر واحد بعرضه كاملاً',
-    ).toBeGreaterThan(m.boxClientWidth - 2);
-  }
+}
+
+/** التمرير الأفقي الفعلي: تحريك الصندوق يصل إلى طرف الاسم الكامل (لا قصّ). */
+async function expectScrollableReach(box: Locator, m: NameMetrics): Promise<void> {
+  expect(m.mode, 'وضع التمرير').toBe('scroll');
+  const reach = await box.evaluate((element) => {
+    const el = element as HTMLElement;
+    const before = el.scrollLeft;
+    el.scrollLeft = el.scrollWidth;
+    const one = el.scrollLeft;
+    el.scrollLeft = -el.scrollWidth;
+    const two = el.scrollLeft;
+    el.scrollLeft = before;
+    return { one, two, max: el.scrollWidth - el.clientWidth };
+  });
+  const reachable = Math.max(Math.abs(reach.one), Math.abs(reach.two));
+  expect(reachable, 'الصندوق يُمرَّر فعلاً إلى طرف الاسم').toBeGreaterThanOrEqual(reach.max - 2);
+  expect(reach.max, 'مدى التمرير أكبر من صفر').toBeGreaterThan(1);
+}
+
+/** يتحقق من التمرير الأفقي الفعلي حين يكون الاسم في وضع `scroll` فقط. */
+async function expectReachIfScroll(box: Locator, m: NameMetrics): Promise<void> {
+  if (m.mode === 'scroll') await expectScrollableReach(box, m);
 }
 
 interface Rect {
@@ -287,14 +342,14 @@ async function rectOf(locator: Locator): Promise<Rect> {
 /**
  * العنصر المجاور للاسم (الشارة/التاريخ/الزر/الوقت) لا يتداخل مع مستطيل الاسم:
  * إما بجانبه على السطر (منفصل أفقياً) أو نزل تحته. وعندما يأخذ الاسم السطر
- * كاملاً (`full-width`) يجب أن يكون أسفله.
+ * كاملاً (`full-width` أو `scroll`) يجب أن يكون أسفله.
  */
 function expectNeighbourClear(neighbour: Rect, m: NameMetrics, label: string): void {
   const below = neighbour.y >= m.boxBottom - 1;
   const beside =
     neighbour.x + neighbour.width <= m.boxLeft + 1 || neighbour.x >= m.boxRight + 1;
   expect(below || beside, `${label}: لا يتداخل مع مستطيل الاسم`).toBe(true);
-  if (m.mode === 'full-width') {
+  if (m.mode !== 'single-line') {
     expect(below, `${label}: نزل أسفل الاسم بعد أخذ السطر كاملاً`).toBe(true);
   }
 }
@@ -341,6 +396,7 @@ async function checkProfileCase(page: Page, item: NameFitCase): Promise<void> {
   await expect(box).toHaveCount(1);
   const m = await nameMetrics(box);
   expectReadableName(m, item.name, expectBaseReadable(item));
+  await expectReachIfScroll(box, m);
 
   if (item.verified) {
     const badgeRect = await checkBadge(
@@ -400,6 +456,7 @@ async function checkIdentityCase(page: Page, item: NameFitCase): Promise<void> {
   await expect(box).toHaveCount(1);
   const m = await nameMetrics(box);
   expectReadableName(m, item.name, expectBaseReadable(item));
+  await expectReachIfScroll(box, m);
 
   const below = await section.locator('.user-identity-name-row').getAttribute('data-name-row');
   expect(below, 'صفّ الاسم معلَّم').toBe('true');
@@ -428,6 +485,7 @@ async function checkPostHeaderCase(page: Page, item: NameFitCase): Promise<void>
   const m = await nameMetrics(box);
   // المشار إليه في المنشور يظهر اسمه الكامل أيضاً (لا يُستبدل بـ@username).
   expectReadableName(m, item.name, { extraText: TAGGED_MENTION_NAME });
+  await expectReachIfScroll(box, m);
 
   const timeNode = section.locator('[data-testid="post-time"]');
   const trailingBelow = await timeNode
@@ -452,6 +510,7 @@ async function checkCommentCase(page: Page, item: NameFitCase): Promise<void> {
   await expect(box).toHaveCount(1);
   const m = await nameMetrics(box);
   expectReadableName(m, item.name, expectBaseReadable(item));
+  await expectReachIfScroll(box, m);
 
   // التاريخ والخيارات: على سطر الاسم، أو نزلا أسفله عند أخذ الاسم السطر كاملاً.
   const meta = section.locator('.comment-author-meta');
@@ -500,6 +559,7 @@ async function checkMessagesPage(page: Page): Promise<void> {
   await expect(chipBox).toBeVisible();
   const chip = await nameMetrics(chipBox);
   expectReadableName(chip, NAMES_FIXTURE.current.fullName);
+  await expectReachIfScroll(chipBox, chip);
 
   // أسماء المحادثات الخمس كاملة بجوار الوقت (الترتيب يحدّده وقت آخر رسالة).
   const items = page.locator('.messages-chat-item');
@@ -514,6 +574,7 @@ async function checkMessagesPage(page: Page): Promise<void> {
     const matched = expectedNames.find((name) => m.text.includes(name));
     expect(matched, `اسم محادثة من الأسماء الخمسة: ${m.text}`).toBeTruthy();
     expectReadableName(m, matched as string);
+    await expectReachIfScroll(box, m);
     seen.push(matched as string);
 
     const time = item.locator('.messages-chat-time');
@@ -556,6 +617,7 @@ async function checkAccountRows(page: Page): Promise<void> {
     const m = await nameMetrics(box);
     expect(name, 'اسم الصف الكامل').not.toBe('');
     expectReadableName(m, name);
+    await expectReachIfScroll(box, m);
     // الشارة (إن وُجدت) ظاهرة بجوار الاسم.
     const badge = row.locator('[data-testid="verified-badge"]');
     if ((await badge.count()) > 0) {
@@ -573,10 +635,12 @@ async function checkAccountRows(page: Page): Promise<void> {
   await expect(modalTitle).toHaveCount(1);
   const tm = await nameMetrics(modalTitle);
   expectReadableName(tm, firstName);
+  await expectReachIfScroll(modalTitle, tm);
   const detailsBox = modal.locator('.aani-console-inline[data-name-row="true"] [data-name-fit]');
   await expect(detailsBox).toHaveCount(1);
   const dm = await nameMetrics(detailsBox);
   expectReadableName(dm, firstName);
+  await expectReachIfScroll(detailsBox, dm);
   await modal.locator('.aani-console-close').click();
   await expect(modal).toHaveCount(0);
 }
@@ -587,17 +651,21 @@ async function checkAppeals(page: Page): Promise<void> {
   const rowCount = await rowBoxes.count();
   expect(rowCount, 'اسم صاحب الطعن ومعرّفه').toBeGreaterThanOrEqual(2);
   for (let index = 0; index < rowCount; index += 1) {
-    const m = await nameMetrics(rowBoxes.nth(index));
+    const box = rowBoxes.nth(index);
+    const m = await nameMetrics(box);
     expectReadableName(m, m.text);
+    await expectReachIfScroll(box, m);
   }
   const nameBox = rowBoxes.first();
   const rowName = await nameMetrics(nameBox);
   expectReadableName(rowName, 'عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر');
+  await expectReachIfScroll(nameBox, rowName);
   await row.click();
   const header = page.locator('.aani-console-inline[data-name-row="true"] [data-name-fit]').first();
   await expect(header).toBeVisible();
   const hm = await nameMetrics(header);
   expectReadableName(hm, 'عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر');
+  await expectReachIfScroll(header, hm);
 }
 
 async function checkReports(page: Page): Promise<void> {
@@ -608,8 +676,10 @@ async function checkReports(page: Page): Promise<void> {
   expect(count, 'اسم المبلّغ واسم الهدف').toBeGreaterThanOrEqual(2);
   const texts: string[] = [];
   for (let index = 0; index < count; index += 1) {
-    const m = await nameMetrics(boxes.nth(index));
+    const box = boxes.nth(index);
+    const m = await nameMetrics(box);
     expectReadableName(m, m.text);
+    await expectReachIfScroll(box, m);
     texts.push(m.text);
   }
   expect(texts.join(' | ')).toContain('عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر');
@@ -641,6 +711,174 @@ for (const viewport of VIEWPORTS) {
       await checkAppeals(page);
       await openAdminSection(page, 'reports');
       await checkReports(page);
+    });
+
+    test('حالة 120 محرفاً فعلاً: النص الكامل في DOM وفي سطر واحد', async ({ page }) => {
+      expect(MAX_NAME_LENGTH, 'الطول الأقصى').toBe(120);
+      expect(MAX_LENGTH_NAME.length, 'النص الحقيقي 120 محرفاً لا 94').toBe(120);
+      await openNameCases(page);
+      await expect(
+        page.locator('[data-testid="expected"][data-case="max-length"]'),
+      ).toHaveText(MAX_LENGTH_NAME);
+      const selectors = [
+        ['profile-name', 'h1[data-rose-anchor="name"] [data-name-fit]'],
+        ['identity', '.user-identity-name[data-name-fit]'],
+        ['post-header', '.user-identity-name[data-name-fit]'],
+        ['comment', '.comment-author-line .user-identity-name[data-name-fit]'],
+      ] as const;
+      for (const [kind, selector] of selectors) {
+        const section = page.locator(`[data-testid="${kind}"][data-case="max-length"]`);
+        const box = section.locator(selector);
+        await expect(box).toHaveCount(1);
+        const m = await nameMetrics(box);
+        expect(m.text, `النص الكامل في ${kind}`).toContain(MAX_LENGTH_NAME);
+        expectReadableName(m, MAX_LENGTH_NAME);
+        await expectReachIfScroll(box, m);
+      }
+    });
+
+    test('العرض الصفري ثم عودته: يُبلَّغ الأب ولا تبقى حالته قديمة', async ({ page }) => {
+      await openNameCases(page);
+      const section = page.locator('[data-testid="identity"][data-case="long-arabic"]');
+      const box = section.locator('.user-identity-name[data-name-fit]');
+      const trailingBelow = section
+        .locator('[data-testid="identity-trailing"]')
+        .locator('xpath=ancestor-or-self::*[@data-trailing-below][1]');
+      const longName = 'عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر';
+      const before = await nameMetrics(box);
+      expectReadableName(before, longName);
+      expect(before.mode, 'على 320 يحتاج عرض السطر أو التمرير').not.toBe('single-line');
+      await expect.poll(() => trailingBelow.getAttribute('data-trailing-below')).toBe('true');
+
+      await page.locator('[data-testid="toggle-width-zero"]').click();
+      await expect(page.locator('[data-testid="cases-width"]')).toHaveAttribute(
+        'data-width-zero',
+        'true',
+      );
+      // عرض صفري: الحالة single-line ويصل الإبلاغ للأب فتنزل حالة المجاور.
+      await expect.poll(() => trailingBelow.getAttribute('data-trailing-below')).toBe('false');
+
+      await page.locator('[data-testid="toggle-width-zero"]').click();
+      await expect.poll(() => trailingBelow.getAttribute('data-trailing-below')).toBe('true');
+      await expect.poll(async () => (await nameMetrics(box)).mode).not.toBe('single-line');
+      const after = await nameMetrics(box);
+      expectReadableName(after, longName);
+      await expectReachIfScroll(box, after);
+    });
+
+    test('تدوير الشاشة أثناء التركيب: إعادة القياس تحفظ الاسم في سطر واحد', async ({ page }) => {
+      const extremeName = 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً';
+      await page.setViewportSize({ width: 320, height: 720 });
+      await openNameCases(page);
+      const section = page.locator('[data-testid="identity"][data-case="extreme"]');
+      const box = section.locator('.user-identity-name[data-name-fit]');
+      const narrow = await nameMetrics(box);
+      expectReadableName(narrow, extremeName);
+      expect(narrow.fontSize, 'لا ينزل عن 11px').toBeGreaterThanOrEqual(NAME_MIN_FONT_SIZE_PX - 0.01);
+
+      await page.setViewportSize({ width: 720, height: 320 });
+      await expect.poll(async () => (await nameMetrics(box)).fontSize).toBeGreaterThanOrEqual(
+        NAME_MIN_FONT_SIZE_PX - 0.01,
+      );
+      const wide = await nameMetrics(box);
+      expectReadableName(wide, extremeName);
+      await expectReachIfScroll(box, wide);
+
+      await page.setViewportSize({ width: 320, height: 720 });
+      await expect.poll(async () => (await nameMetrics(box)).mode).not.toBe('single-line');
+      const back = await nameMetrics(box);
+      expectReadableName(back, extremeName);
+    });
+
+    test('تغيّر الاسم وتغيّر الخط أثناء بقاء المكوّن مركباً', async ({ page }) => {
+      const longName = 'عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر';
+      await openNameCases(page);
+      const section = page.locator('[data-testid="identity"][data-case="long-arabic"]');
+      const box = section.locator('.user-identity-name[data-name-fit]');
+      expectReadableName(await nameMetrics(box), longName);
+
+      await page.locator('[data-testid="toggle-name"]').click();
+      await expect.poll(async () => (await nameMetrics(box)).text).toContain('محمد عبد الرحمن');
+      const short = await nameMetrics(box);
+      expect(short.text, 'النص تغيّر فعلاً').not.toContain('عبد الرحمن محمد عبد الله');
+      expectReadableName(short, 'محمد عبد الرحمن', { expectReadable: true });
+      expect(short.mode, 'الاسم القصير في مكانه').toBe('single-line');
+      expect(short.fontSize, 'الاسم القصير بالحجم الأساسي').toBeGreaterThanOrEqual(13);
+
+      await page.locator('[data-testid="toggle-name"]').click();
+      await expect.poll(async () => (await nameMetrics(box)).text).toContain(longName);
+      const long = await nameMetrics(box);
+      expectReadableName(long, longName);
+      await expectReachIfScroll(box, long);
+
+      // تغيّر الخط: يُعاد القياس (مستمع resize وجهوزية الخطوط) ويبقى الاسم كاملاً.
+      await page.locator('[data-testid="toggle-font"]').click();
+      await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+      const fontChanged = await nameMetrics(box);
+      expect(fontChanged.text).toContain(longName);
+      expectReadableName(fontChanged, longName);
+      await expectReachIfScroll(box, fontChanged);
+    });
+
+    test('بلا ResizeObserver: تغيّر الحجم يُعيد القياس', async ({ page }) => {
+      await page.addInitScript(() => {
+        delete (window as unknown as { ResizeObserver?: unknown }).ResizeObserver;
+      });
+      const longName = 'عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر';
+      await page.setViewportSize({ width: 320, height: 720 });
+      await openNameCases(page);
+      const section = page.locator('[data-testid="identity"][data-case="long-arabic"]');
+      const box = section.locator('.user-identity-name[data-name-fit]');
+      const narrow = await nameMetrics(box);
+      expectReadableName(narrow, longName);
+      expect(narrow.mode, 'على 320 يحتاج السطر الكامل').not.toBe('single-line');
+
+      await page.setViewportSize({ width: 768, height: 1024 });
+      await expect.poll(async () => (await nameMetrics(box)).mode).toBe('single-line');
+      const wide = await nameMetrics(box);
+      expectReadableName(wide, longName, { expectReadable: true });
+      expect(wide.fontSize, 'اتسع بالحجم الأساسي').toBeGreaterThanOrEqual(13.5);
+
+      await page.setViewportSize({ width: 320, height: 720 });
+      await expect.poll(async () => (await nameMetrics(box)).mode).not.toBe('single-line');
+      const again = await nameMetrics(box);
+      expectReadableName(again, longName);
+    });
+
+    test('المكوّنات الحقيقية: FeedPostCard وReelSlide بأسماء طويلة', async ({ page }) => {
+      const authorName = 'مريم عبد الحسين محمد الصالحي الطويلة';
+      await page.goto('/post-rendering-test.html?longNames=1', { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('[data-testid="feed-rendering"]')).toBeVisible();
+      const feedBoxes = page.locator(
+        '[data-testid="feed-rendering"] .user-identity-name[data-name-fit]',
+      );
+      await expect(feedBoxes.first()).toBeVisible();
+      const feedCount = await feedBoxes.count();
+      expect(feedCount, 'أسماء المؤلفين في بطاقات المنشور').toBeGreaterThan(0);
+      for (let index = 0; index < feedCount; index += 1) {
+        const box = feedBoxes.nth(index);
+        const m = await nameMetrics(box);
+        expect(m.text).toContain(authorName);
+        expectReadableName(m, authorName);
+        await expectReachIfScroll(box, m);
+        const card = box.locator('xpath=ancestor::article[1]');
+        if ((await card.count()) > 0) {
+          const time = card.locator('time').first();
+          if ((await time.count()) > 0 && (await time.isVisible())) {
+            expectNeighbourClear(await rectOf(time), m, 'تاريخ المنشور');
+          }
+        }
+      }
+      await page.locator('#rendering-nav a', { hasText: 'الريلز' }).click();
+      await expect(page.locator('[data-testid="reels-rendering"]')).toBeVisible();
+      const reelBox = page
+        .locator('[data-testid="reels-rendering"] .user-identity-name[data-name-fit]')
+        .first();
+      await expect(reelBox).toBeVisible();
+      const rm = await nameMetrics(reelBox);
+      expect(rm.text).toContain(authorName);
+      expectReadableName(rm, authorName);
+      await expectReachIfScroll(reelBox, rm);
     });
   });
 }

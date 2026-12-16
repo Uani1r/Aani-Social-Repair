@@ -18,8 +18,17 @@ export interface NameFitCase {
 }
 
 /** أقصى طول مسموح للاسم في التطبيق (120 محرفاً) بلا مسافات — أشدّ حالة. */
-const MAX_LENGTH_NAME = 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً'
-  + 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً';
+export const MAX_NAME_LENGTH = 120;
+
+/** اسم بلا مسافات بطول 120 محرفاً فعلاً (لا 94 ولا أقل). */
+function fixedLengthNoSpaceName(length: number): string {
+  const unit = 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداً';
+  let name = '';
+  while (name.length < length) name += unit;
+  return name.slice(0, length);
+}
+
+export const MAX_LENGTH_NAME = fixedLengthNoSpaceName(MAX_NAME_LENGTH);
 
 export const NAME_FIT_CASES: NameFitCase[] = [
   { id: 'short-arabic', name: 'علي', username: 'ali', verified: true },

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import {
   NAME_BASE_FONT_SIZE_PX,
   NAME_FIT_MODE_ATTR,
-  NAME_HARD_MIN_FONT_SIZE_PX,
+  NAME_MIN_FONT_SIZE_PX,
   NAME_ROW_ATTR,
+  nameScrollAccessibleLabel,
   planNameFit,
   textDirectionOf,
   type NameFitMode,
@@ -32,8 +33,8 @@ const FIT_STEPS = 24;
 /**
  * قد يشترك أكثر من اسم في الحاوية المباشرة نفسها داخل `[data-name-row]`
  * (مثل اسم صاحب الطعن ومعرّفه داخل `.aani-console-row__name`): عرض السطر
- * الكاملاً يبقى على الحاوية ما دام مكوّن واحد على الأقل في `full-width`،
- * فلا يسحبه مكوّن آخر عاد إلى `single-line`.
+ * الكاملاً يبقى على الحاوية ما دام مكوّن واحد على الأقل في `full-width` أو
+ * `scroll`، فلا يسحبه مكوّن آخر عاد إلى `single-line`.
  */
 const fullRowOwners = new WeakMap<HTMLElement, Set<HTMLElement>>();
 
@@ -71,9 +72,9 @@ function setSharedChildFullWidth(
 }
 
 /**
- * عرض الاسم كاملاً في سطر واحد: `Range` حول المحتوى يعطي العرض الحقيقي حتى
- * لو ضيّق `max-width` صندوق `inline-block` (WebKit قد يعيد `scrollWidth`
- * مقصوصاً)، و`scrollWidth` احتياط وللتأكد من عدم إسقاط أي عرض فعلي.
+ * عرض الاسم كاملاً في سطر واحد: `Range` حول المحتوى يعطي العرض الحقيقي
+ * في RTL وLTR والمختلط حتى لو ضيّق `max-width` صندوق `inline-block`،
+ * و`scrollWidth` احتياط وللتأكد من عدم إسقاط أي عرض فعلي.
  */
 function singleLineContentWidth(content: HTMLElement): number {
   let rangeWidth = 0;
@@ -88,6 +89,26 @@ function singleLineContentWidth(content: HTMLElement): number {
   return Math.max(rangeWidth, content.scrollWidth);
 }
 
+/** حشو الصف الأفقي والحدود: المساحة المتاحة داخل الصف هي ClientWidth ناقص الحشو. */
+function rowContentWidth(row: HTMLElement): number {
+  if (typeof getComputedStyle !== 'function') return row.clientWidth;
+  const style = getComputedStyle(row);
+  const padding = (Number.parseFloat(style.paddingLeft) || 0)
+    + (Number.parseFloat(style.paddingRight) || 0);
+  return Math.max(0, row.clientWidth - padding);
+}
+
+/** عرض عنصر مجاور مع هامشه الأفقي (الهامش يستهلك من مساحة الصف أيضاً). */
+function siblingOuterWidth(element: HTMLElement): number {
+  let width = element.getBoundingClientRect().width;
+  if (typeof getComputedStyle === 'function') {
+    const style = getComputedStyle(element);
+    width += (Number.parseFloat(style.marginLeft) || 0)
+      + (Number.parseFloat(style.marginRight) || 0);
+  }
+  return width;
+}
+
 /**
  * اسم المستخدم كاملاً في **سطر واحد دائماً** — بلا التفاف ولا سطرين ولا قصّ
  * ولا نقاط حذف — بقياس فعلي للمحتوى والمساحة:
@@ -98,11 +119,16 @@ function singleLineContentWidth(content: HTMLElement): number {
  *   (`data-name-fit="full-width"` + `flex-basis: 100%` و`width: 100%` على
  *   الصندوق وعلى الحاوية المباشرة داخل `[data-name-row]`)، فتنتقل العناصر
  *   المجاورة إلى سطر آخر (أو تُدار بـ`:has` في صفوف الشبكة مثل صف التعليق).
- * - إن لم يتسع حتى بعرض السطر كاملاً صغّر الخط تدريجياً (تحقق فعلي بعد كل
- *   خطوة) إلى أن يتسع الاسم كاملاً في سطر واحد؛ ولا يُقصّ منه شيء ولا يخرج
- *   عن الشاشة. ولا ينزل الخط عن الحد المقروء (11px) إلا لهذا السبب وحده.
- * - يُعاد القياس عند تغيّر المساحة (`ResizeObserver`)، وعند تغيّر النص، وعند
- *   جهوزية الخطوط، فلا يبقى الاسم مقصوصاً بعد تغيّر الشاشة أو الاتجاه.
+ * - يصغر الخط تدريجياً (تحقق فعلي بعد كل خطوة) إلى أن يتسع الاسم كاملاً،
+ *   ولا ينزل أبداً عن الحد المقروء (11px).
+ * - `scroll`: إن لم يتسع بعرض السطر كاملاً حتى عند 11px يبقى الاسم كاملاً في
+ *   سطر واحد داخل صندوق `overflow-x: auto` بعرض السطر، يُمرَّر أفقياً باللمس
+ *   بلا حذف ولا نقاط حذف ولا قصّ صامت، ومتاح لقارئ الشاشة (‏`aria-label`
+ *   بالاسم الكامل وإرشاد التمرير).
+ * - يُعاد القياس عند تغيّر المساحة (`ResizeObserver`)، وعند تغيّر الشاشة
+ *   والاتجاه وجهوزية الخطوط — حتى لو لم يتوفر `ResizeObserver`.
+ * - `onFitModeChange` يُبلَّغ عند كل تغيّر فعلي في الحالة (بما فيه مسار القياس
+ *   ذي العرض الصفري)، فلا تبقى حالة الأب قديمة.
  */
 export default function FitSingleLineName({
   children,
@@ -119,6 +145,7 @@ export default function FitSingleLineName({
   const onFitModeChangeRef = useRef(onFitModeChange);
   onFitModeChangeRef.current = onFitModeChange;
   const modeRef = useRef<NameFitMode>('single-line');
+  const [scrollable, setScrollable] = useState(false);
   /** الحاوية المباشرة للاسم داخل `[data-name-row]` التي وُضعت عليها الأنماط. */
   const rowChildRef = useRef<HTMLElement | null>(null);
   /** الصندوق الذي يملك حصة `full-width` على الحاوية المشتركة (للتحرير عند الإزالة). */
@@ -127,16 +154,25 @@ export default function FitSingleLineName({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const direction: FitNameDirection = dir ?? textDirectionOf(text);
 
+  /** يبلّغ الأب عند تغيّر الحالة فعلاً (بلا ترك حالة الأب قديمة). */
+  const commitMode = useCallback((mode: NameFitMode) => {
+    if (modeRef.current === mode) return;
+    modeRef.current = mode;
+    setScrollable(mode === 'scroll');
+    onFitModeChangeRef.current?.(mode);
+  }, []);
+
   /**
-   * يطبّق حالة التخطيط `single-line` أو `full-width` على الصندوق وعلى الحاوية
-   * المباشرة له داخل صف الاسم: `full-width` يأخذ السطر كاملاً فينزل ما بجواره
-   * إلى سطر آخر. المحتوى يبقى سطراً واحداً في الحالتين (‏`nowrap` دائماً).
+   * يطبّق حالة التخطيط على الصندوق وعلى الحاوية المباشرة له داخل صف الاسم:
+   * `full-width` و`scroll` يأخذان السطر كاملاً فينزل ما بجواره إلى سطر آخر،
+   * والمحتوى يبقى سطراً واحداً في الحالات كلها (‏`nowrap` دائماً).
    */
   const applyLayout = useCallback((mode: NameFitMode, fontSize: number) => {
     const box = boxRef.current;
     const content = contentRef.current;
     if (!box || !content) return;
-    const full = mode === 'full-width';
+    const full = mode !== 'single-line';
+    const scroll = mode === 'scroll';
     const directionOf = (element: HTMLElement | null): string =>
       element && typeof getComputedStyle === 'function'
         ? getComputedStyle(element).flexDirection
@@ -145,8 +181,21 @@ export default function FitSingleLineName({
     box.dataset.nameFit = mode;
     box.style.minWidth = '0';
     box.style.maxWidth = '100%';
-    box.style.overflow = 'visible';
     box.style.whiteSpace = 'nowrap';
+    if (scroll) {
+      // الاسم الأطول من السطر كاملاً عند 11px: تمرير أفقي باللمس، بلا قصّ.
+      box.style.overflowX = 'auto';
+      box.style.overflowY = 'hidden';
+      box.style.touchAction = 'pan-x';
+      box.style.setProperty('-webkit-overflow-scrolling', 'touch');
+      box.style.setProperty('overscroll-behavior-x', 'contain');
+    } else {
+      box.style.overflowX = 'visible';
+      box.style.overflowY = 'visible';
+      box.style.removeProperty('touch-action');
+      box.style.removeProperty('-webkit-overflow-scrolling');
+      box.style.removeProperty('overscroll-behavior-x');
+    }
     if (full) {
       // `width: 100%` يكفي داخل عمود Flex؛ و`flex-basis: 100%` للصف الأفقي فقط
       // (في عمود Flex يمتدّ الـbasis على الارتفاع لا العرض).
@@ -164,18 +213,28 @@ export default function FitSingleLineName({
     // صفّ العناصر المجاورة: يسمح بالالتفاف، والحاوية المباشرة للاسم تأخذ السطر
     // كاملاً عند الحاجة، فتنزل العناصر المجاورة (التاريخ/الأزرار/الصورة) تحته.
     const row = box.closest(`[${NAME_ROW_ATTR}]`) as HTMLElement | null;
+    let child: HTMLElement | null = null;
     if (row) {
       row.style.flexWrap = 'wrap';
       row.style.minWidth = '0';
-      let child: HTMLElement | null = box;
-      while (child && child.parentElement && child.parentElement !== row) {
-        child = child.parentElement;
+      let candidate: HTMLElement | null = box;
+      while (candidate && candidate.parentElement && candidate.parentElement !== row) {
+        candidate = candidate.parentElement;
       }
-      if (child && child !== row) {
-        rowChildRef.current = child;
-        ownerRef.current = box;
-        setSharedChildFullWidth(child, box, full);
-      }
+      if (candidate && candidate !== row) child = candidate;
+    }
+    // انتقال المكوّن إلى صف آخر أو خروجه منه: تُحرَّر حصته القديمة من الحاوية
+    // السابقة، فلا تبقى أنماط width/flex-basis على عنصر لم يعد يملكه.
+    const previousChild = rowChildRef.current;
+    if (previousChild && previousChild !== child) {
+      setSharedChildFullWidth(previousChild, box, false);
+    }
+    if (child) {
+      rowChildRef.current = child;
+      ownerRef.current = box;
+      setSharedChildFullWidth(child, box, full);
+    } else {
+      rowChildRef.current = null;
     }
 
     // المحتوى: سطر واحد دائماً — لا التفاف ولا كسر كلمات (فلا سطر ثانٍ أبداً).
@@ -233,20 +292,22 @@ export default function FitSingleLineName({
           if (sibling === child) continue;
           const style = typeof getComputedStyle === 'function' ? getComputedStyle(sibling) : null;
           if (style && (style.position === 'absolute' || style.display === 'none')) continue;
-          siblingWidths += sibling.getBoundingClientRect().width;
+          siblingWidths += siblingOuterWidth(sibling);
           siblingCount += 1;
         }
         const rowStyle = typeof getComputedStyle === 'function' ? getComputedStyle(row) : null;
         const gap = rowStyle ? Number.parseFloat(rowStyle.columnGap) || 0 : 0;
-        const beside = row.clientWidth - siblingWidths - gap * siblingCount;
+        const beside = rowContentWidth(row) - siblingWidths - gap * siblingCount;
         if (Number.isFinite(beside) && beside > 0 && siblingCount > 0) {
           singleLineWidth = Math.min(singleLineWidth, beside);
         }
       }
     }
     if (singleLineWidth <= 0 || fullWidth <= 0) {
+      // عرض صفري/مخفي: لا قياس ممكن؛ تبقى single-line ويُبلَّغ الأب إن تغيّرت
+      // الحالة (فلا تبقى حالة full-width/scroll القديمة عند الأب).
       applyLayout('single-line', base);
-      modeRef.current = 'single-line';
+      commitMode('single-line');
       return;
     }
 
@@ -254,39 +315,51 @@ export default function FitSingleLineName({
     applyLayout('full-width', base);
     const fullRowWidth = box.clientWidth;
 
-    // 4) الخطة: سطر واحد في مكانه، أو عرض السطر كاملاً، ثم تصغير الخط عند الحاجة.
+    // 4) الخطة: سطر واحد في مكانه، أو عرض السطر كاملاً، ثم تصغير الخط عند
+    //    الحاجة، ثم تمرير أفقي عند الحد المقروء (11px) إن لم يتسع.
     const plan = planNameFit({
       baseFontSize: base,
+      minFontSize: NAME_MIN_FONT_SIZE_PX,
       fullWidth,
       singleLineWidth,
       fullRowWidth,
     });
+    let mode = plan.mode;
     let size = plan.fontSize;
-    applyLayout(plan.mode, size);
+    applyLayout(mode, size);
 
     // 5) تحقق فعلي بعد التطبيق: الخط الفعلي قد يختلف قليلاً عن نسبة العرض
     //    المحسوبة، فيُصغَّر تدريجياً (0.5px) إلى أن يتسع الاسم كاملاً في سطر
-    //    واحد داخل مساحته — بلا التفاف ولا قصّ ولا خروج عن الشاشة.
-    for (let step = 0; step < FIT_STEPS; step += 1) {
+    //    واحد داخل مساحته — ولا ينزل عن الحد المقروء (11px).
+    if (mode !== 'scroll') {
+      for (let step = 0; step < FIT_STEPS; step += 1) {
+        const available = box.clientWidth;
+        const needed = singleLineContentWidth(content);
+        if (available <= 0 || needed <= available + 0.5) break;
+        if (size <= NAME_MIN_FONT_SIZE_PX) break;
+        const next = Math.max(
+          NAME_MIN_FONT_SIZE_PX,
+          Math.floor(size * (available / needed) * 2) / 2,
+        );
+        const smaller = next < size
+          ? next
+          : Math.max(NAME_MIN_FONT_SIZE_PX, size - 0.5);
+        if (!(smaller < size)) break;
+        size = smaller;
+        applyLayout(mode, size);
+      }
+      // عند الحد المقروء لم يتسع الاسم بعرض السطر كاملاً: تمرير أفقي كامل.
       const available = box.clientWidth;
       const needed = singleLineContentWidth(content);
-      if (available <= 0 || needed <= available + 0.5) break;
-      if (size <= NAME_HARD_MIN_FONT_SIZE_PX) break;
-      const next = Math.max(
-        NAME_HARD_MIN_FONT_SIZE_PX,
-        Math.floor(size * (available / needed) * 2) / 2,
-      );
-      const smaller = next < size ? next : Math.max(NAME_HARD_MIN_FONT_SIZE_PX, size - 0.5);
-      if (!(smaller < size)) break;
-      size = smaller;
-      applyLayout(plan.mode, size);
+      if (available > 0 && needed > available + 0.5) {
+        mode = 'scroll';
+        size = NAME_MIN_FONT_SIZE_PX;
+        applyLayout('scroll', size);
+      }
     }
 
-    if (modeRef.current !== plan.mode) {
-      modeRef.current = plan.mode;
-      onFitModeChangeRef.current?.(plan.mode);
-    }
-  }, [applyLayout]);
+    commitMode(mode);
+  }, [applyLayout, commitMode]);
 
   const scheduleMeasure = useCallback(() => {
     if (typeof window === 'undefined') {
@@ -309,27 +382,28 @@ export default function FitSingleLineName({
   }, [measure]);
 
   // القياس قبل الرسم (useLayoutEffect) فلا تظهر لقطة باسم فيض قبل تصغيره.
+  // مستمعات الحجم والاتجاه وجاهزية الخطوط تعمل دائماً، حتى بلا ResizeObserver.
   useLayoutEffect(() => {
     measure();
+    if (typeof window === 'undefined') return undefined;
+    window.addEventListener('resize', scheduleMeasure);
+    window.addEventListener('orientationchange', scheduleMeasure);
+    const fonts = (document as Document & { fonts?: { ready?: Promise<unknown> } }).fonts;
+    void fonts?.ready?.then(() => scheduleMeasure(), () => undefined);
+    let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined' && boxRef.current) {
-      const observer = new ResizeObserver(() => scheduleMeasure());
+      observer = new ResizeObserver(() => scheduleMeasure());
       observer.observe(boxRef.current);
-      // تغيّر حجم الشاشة/الاتجاه يغيّر مساحة الصف وإن لم يتغيّر الصندوق نفسه.
-      window.addEventListener('resize', scheduleMeasure);
-      window.addEventListener('orientationchange', scheduleMeasure);
-      const fonts = (document as Document & { fonts?: { ready?: Promise<unknown> } }).fonts;
-      void fonts?.ready?.then(() => scheduleMeasure(), () => undefined);
-      return () => {
-        observer.disconnect();
-        window.removeEventListener('resize', scheduleMeasure);
-        window.removeEventListener('orientationchange', scheduleMeasure);
-        if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current);
-        if (timerRef.current !== null) clearTimeout(timerRef.current);
-        frameRef.current = null;
-        timerRef.current = null;
-      };
     }
-    return undefined;
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', scheduleMeasure);
+      window.removeEventListener('orientationchange', scheduleMeasure);
+      if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current);
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+      frameRef.current = null;
+      timerRef.current = null;
+    };
   }, [measure, scheduleMeasure, text]);
 
   // تحرير حصة هذا الصندوق من عرض السطر الكامل عند الإزالة (تبقى حصة غيره).
@@ -341,12 +415,17 @@ export default function FitSingleLineName({
     ownerRef.current = null;
   }, []);
 
+  const scrollLabel = scrollable ? nameScrollAccessibleLabel(text) : undefined;
+
   return (
     <div
       ref={boxRef}
       dir={direction}
       className={`name-fit-box overflow-visible ${className}`}
       data-name-direction={direction}
+      tabIndex={scrollable ? 0 : undefined}
+      role={scrollable ? 'group' : undefined}
+      aria-label={scrollLabel}
       {...{ [NAME_FIT_MODE_ATTR]: 'single-line' }}
     >
       <span
@@ -354,6 +433,7 @@ export default function FitSingleLineName({
         // `display: inline-block` صريح: `scrollWidth` يقيس عرض النص فعلاً، ولا
         // يعتمد على كلاس Tailwind (`inline-block`) في صفحات لا تحمّل كل الأنماط.
         style={{ display: 'inline-block' }}
+        aria-hidden={scrollable ? true : undefined}
         className={`name-fit-content inline-block ${contentClassName}`}
       >
         {children}

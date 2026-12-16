@@ -36,6 +36,35 @@ export function adShownSettlement(impressed: boolean): AdShownSettlement {
   return { state: 'loading', renderPending: true };
 }
 
+/** قرار حدث `nativeAdImpression`: هل يُطبَّق الآن أم يُحفظ، وهل يُظهر ويُؤكَّد؟ */
+export interface AdImpressionSettlement {
+  /** إظهار الإعلان (أول ظهور موثّق فقط). */
+  show: boolean;
+  /** تأكيد الحجز في الخادم (مرة واحدة بعد نجاح التحميل). */
+  confirm: boolean;
+  /** حفظ الحدث لوصوله قبل نهاية التحميل (لا يُهمل ولا يُؤكَّد قبل التحميل). */
+  pending: boolean;
+}
+
+/**
+ * ترتيب `nativeAdImpression` و`onLoadSettled('loaded')`:
+ * - الظهور قبل نجاح التحميل (سباق ترتيب أحداث SDK): يُحفظ (`pending: true`)
+ *   بلا إسقاط ولا تأكيد قبل التحميل، ثم يُطبَّق مرة واحدة عند `loaded`.
+ * - الظهور بعد التحميل: يُطبَّق فوراً؛ `show` لأول ظهور و`confirm` للتأكيد
+ *   مرة واحدة (الحجز لا يُؤكَّد مرتين ولا يُحرَّر بعد تأكيد).
+ */
+export function adImpressionSettlement({
+  status,
+  impressed,
+}: {
+  status: 'loading' | 'loaded' | 'failed';
+  impressed: boolean;
+}): AdImpressionSettlement {
+  if (status === 'loading') return { show: false, confirm: false, pending: true };
+  if (status === 'failed') return { show: false, confirm: false, pending: false };
+  return { show: !impressed, confirm: true, pending: false };
+}
+
 /**
  * قرار العرض: الظهور البصري الموثّق ⇒ `shown`؛ وقبل التحميل ⇒ `waiting`؛
  * وبعد التحميل بلا ظهور حتى انقضاء نافذة الرسم ⇒ `loaded_but_not_rendered`.

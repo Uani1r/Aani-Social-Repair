@@ -6,15 +6,21 @@ import test from 'node:test';
 import {
   IDENTITY_NAME_CLASS,
   IDENTITY_USERNAME_CLASS,
-  NAME_HARD_MIN_FONT_SIZE_PX,
   NAME_MIN_FONT_SIZE_PX,
+  NAME_BASE_FONT_SIZE_PX,
   POST_TEXT_CLASS,
   fitNameFontSize,
+  nameScrollAccessibleLabel,
   planNameFit,
   postTextMaxHeight,
   postTextNeedsMore,
   textDirectionOf,
 } from './textLayout';
+import {
+  MAX_LENGTH_NAME,
+  MAX_NAME_LENGTH,
+  NAME_FIT_CASES,
+} from '../test/nameFitFixture';
 
 // الاسم: سطر واحد دائماً — لا التفاف إلى سطرين ولا truncate/ellipsis ولا قصّ.
 // إن لم يتسع بجانب العناصر المجاورة أخذ عرض السطر كاملاً، وإن لم يتسع حتى
@@ -184,12 +190,12 @@ test('تاريخ المنشور لا يزاحم الاسم ولا زر الخي�
 });
 
 
-test('حجم خط الاسم يصغر تلقائياً بقدر طوله والمساحة المتاحة', () => {
+test('حجم خط الاسم يصغر تلقائياً بقدر طوله والمساحة المتاحة ولا ينزل عن 11px', () => {
   // اسم عربي قصير: يتسع بالحجم الأساسي بلا تصغير.
   assert.equal(fitNameFontSize({ baseFontSize: 14, contentWidth: 90, availableWidth: 300 }), 14);
   // اسم عربي طويل: يصغر بنسبة العرضين (14 × 260 ÷ 280 = 13).
   assert.equal(fitNameFontSize({ baseFontSize: 14, contentWidth: 280, availableWidth: 260 }), 13);
-  // اسم طويل جداً على مساحة ضيقة: لا يُضغط دون الحد الأدنى المقروء.
+  // اسم طويل جداً على مساحة ضيقة: لا يُضغط دون الحد الأدنى المقروء (11px).
   assert.equal(
     fitNameFontSize({ baseFontSize: 14, contentWidth: 400, availableWidth: 250 }),
     NAME_MIN_FONT_SIZE_PX,
@@ -199,15 +205,25 @@ test('حجم خط الاسم يصغر تلقائياً بقدر طوله وال�
     fitNameFontSize({ baseFontSize: 15, contentWidth: 900, availableWidth: 120 }),
     NAME_MIN_FONT_SIZE_PX,
   );
-  assert.equal(NAME_MIN_FONT_SIZE_PX >= 10, true, 'الحد الأدنى مقروء لا 8px');
-  assert.equal(NAME_MIN_FONT_SIZE_PX === 8, false, 'لا يعتمد 8px حلاً نهائياً');
+  assert.equal(NAME_MIN_FONT_SIZE_PX, 11, 'الحد الأدنى المقروء والفعلي 11px');
   // اسم مختلط عربي وإنجليزي: الحساب نفسه (الطول والعرض لا اللغة).
   assert.equal(fitNameFontSize({ baseFontSize: 14, contentWidth: 210, availableWidth: 180 }), 12);
+  // حتى لو مُرّر حد أدنى أصغر: لا ينزل الحجم أبداً عن 11px (لا 2px ولا غير مقروء).
+  for (const minFontSize of [2, 5, 8, 10, 11]) {
+    const size = fitNameFontSize({
+      baseFontSize: 14,
+      contentWidth: 5000,
+      availableWidth: 120,
+      minFontSize,
+    });
+    assert.equal(size >= NAME_MIN_FONT_SIZE_PX, true, `لا حجم غير مقروء (minFontSize=${minFontSize})`);
+    assert.equal(size, NAME_MIN_FONT_SIZE_PX);
+  }
   // قبل القياس (عرض صفري): يبقى الحجم الأساسي.
   assert.equal(fitNameFontSize({ baseFontSize: 14, contentWidth: 0, availableWidth: 0 }), 14);
 });
 
-test('خطة الاسم: سطر واحد، ثم السطر كاملاً، ثم تصغير الخط بلا التفاف أبداً', () => {
+test('خطة الاسم: سطر واحد، ثم السطر كاملاً، ثم تصغير حتى 11px، ثم تمرير أفقي بلا قصّ', () => {
   // قصير: يتسع في مساحته الحالية بجانب المجاور ⇒ سطر واحد بالحجم الأساسي.
   assert.deepEqual(
     planNameFit({
@@ -231,36 +247,59 @@ test('خطة الاسم: سطر واحد، ثم السطر كاملاً، ثم �
   assert.equal(full.fontSize, 14);
 
   // لا يتسع حتى بعرض السطر كاملاً بالحجم الأساسي ⇒ يأخذ السطر كاملاً ويصغر
-  // الخط إلى أن يتسع كاملاً في سطر واحد — لا التفاف ولا سطرين ولا قصّ.
+  // الخط إلى أن يتسع، ولا ينزل عن 11px. (14 × 320 ÷ 620 = 7.2 < 11 ⇒ 11px
+  // وعرضه 487px > 320px ⇒ تمرير أفقي بلا قصّ ولا حذف.)
   const fitted = planNameFit({
     baseFontSize: 14,
     fullWidth: 620,
     singleLineWidth: 180,
     fullRowWidth: 320,
   });
-  assert.equal(fitted.mode, 'full-width');
+  assert.equal(fitted.mode, 'scroll');
+  assert.equal(fitted.fontSize, NAME_MIN_FONT_SIZE_PX);
   assert.equal(fitted.mode === ('wrapped' as string), false, 'لا حالة التفاف أبداً');
-  assert.equal(fitted.fontSize, 7, 'يُصغَّر بنسبة العرض إلى المساحة (14 × 320 ÷ 620)');
-  assert.equal(fitted.fontSize < 14, true);
 
-  // اسم طويل جداً في مساحة ضيقة: يبقى سطراً واحداً ويصغر خطه إلى أن يتسع،
-  // ولا ينزل عن الحد التقني الأخير فقط.
+  // 14 × 300 ÷ 320 = 13.125 ⇒ 13px، وعرضه 278.6px ≤ 320px ⇒ سطر كامل 13px.
+  const smaller = planNameFit({
+    baseFontSize: 14,
+    fullWidth: 300,
+    singleLineWidth: 180,
+    fullRowWidth: 320,
+  });
+  assert.equal(smaller.mode, 'full-width');
+  assert.equal(smaller.fontSize, 13);
+  assert.equal(smaller.fontSize >= NAME_MIN_FONT_SIZE_PX, true);
+
+  // اسم طويل جداً في مساحة ضيقة: لا ينزل عن 11px، والتمرير الأفقي يحفظه كاملاً.
   const tight = planNameFit({
     baseFontSize: 20,
     fullWidth: 900,
     singleLineWidth: 200,
     fullRowWidth: 240,
   });
-  assert.equal(tight.mode, 'full-width');
-  assert.equal(tight.fontSize, 5);
+  assert.equal(tight.mode, 'scroll');
+  assert.equal(tight.fontSize, NAME_MIN_FONT_SIZE_PX);
+  assert.equal(tight.fontSize < NAME_MIN_FONT_SIZE_PX, false);
   const extreme = planNameFit({
     baseFontSize: 14,
     fullWidth: 5000,
     singleLineWidth: 120,
     fullRowWidth: 240,
   });
-  assert.equal(extreme.mode, 'full-width');
-  assert.equal(extreme.fontSize, NAME_HARD_MIN_FONT_SIZE_PX, 'الحد التقني الأخير فقط');
+  assert.equal(extreme.mode, 'scroll');
+  assert.equal(extreme.fontSize, NAME_MIN_FONT_SIZE_PX, 'الحد المقروء 11px لا 2px');
+  assert.equal(extreme.fontSize === 2, false, 'لا تصغير إلى 2px');
+
+  // حد أدنى أصغر يُمرَّر: لا ينزل عن 11px أبداً.
+  const forcedSmall = planNameFit({
+    baseFontSize: 14,
+    minFontSize: 2,
+    fullWidth: 5000,
+    singleLineWidth: 120,
+    fullRowWidth: 240,
+  });
+  assert.equal(forcedSmall.mode, 'scroll');
+  assert.equal(forcedSmall.fontSize, NAME_MIN_FONT_SIZE_PX);
 
   // لا مساحة مقاسة بعد: لا قرار متسرّع بالتفريغ أو القصّ.
   assert.deepEqual(
@@ -272,6 +311,27 @@ test('خطة الاسم: سطر واحد، ثم السطر كاملاً، ثم �
     }),
     { mode: 'single-line', fontSize: 14 },
   );
+
+  // نص قارئ الشاشة لوضع التمرير يحمل الاسم كاملاً وإرشاد السحب.
+  const label = nameScrollAccessibleLabel('عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر');
+  assert.match(label, /عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر/);
+  assert.match(label, /اسحب أفقياً/);
+});
+
+test('حالة أقصى طول: 120 محرفاً فعلاً بلا مسافات (لا 94)', () => {
+  assert.equal(MAX_NAME_LENGTH, 120);
+  assert.equal(MAX_LENGTH_NAME.length, 120, 'النص الحقيقي 120 محرفاً');
+  assert.equal(/\s/.test(MAX_LENGTH_NAME), false, 'بلا مسافات');
+  const maxCase = NAME_FIT_CASES.find((item) => item.id === 'max-length');
+  assert.ok(maxCase, 'حالة max-length موجودة');
+  assert.equal(maxCase.name.length, 120, 'الحالة نفسها 120 محرفاً');
+  // الحالات تغطي العربية والإنجليزية والمختلطة والأرقام والمسافات وبلا مسافات.
+  const names = NAME_FIT_CASES.map((item) => item.name);
+  assert.equal(names.some((name) => /\s/.test(name) && /[\u0600-\u06FF]/.test(name)), true, 'عربي بمسافات');
+  assert.equal(names.some((name) => /^[A-Za-z ]+$/.test(name)), true, 'إنجليزي');
+  assert.equal(names.some((name) => /[\u0600-\u06FF]/.test(name) && /[A-Za-z]/.test(name) && /\d/.test(name)), true, 'مختلط بأرقام');
+  assert.equal(names.some((name) => !/\s/.test(name) && name.length >= 40), true, 'طويل بلا مسافات');
+  assert.equal(NAME_BASE_FONT_SIZE_PX, 14);
 });
 
 test('المكوّن المشترك: قياس فعلي وخطة تخطيط تمنع الالتفاف والقصّ والخروج عن الشاشة', () => {
@@ -285,12 +345,41 @@ test('المكوّن المشترك: قياس فعلي وخطة تخطيط تم�
   assert.match(fit, /whiteSpace = 'nowrap'/, 'سطر واحد دائماً بلا التفاف');
   assert.match(fit, /overflowWrap = 'normal'/, 'بلا كسر الكلمات للتفاف');
   assert.match(fit, /FIT_STEPS/, 'تصغير تدريجي بخطوات عند الحاجة');
-  assert.match(fit, /NAME_HARD_MIN_FONT_SIZE_PX/, 'حدّ تقني أخير للحجم');
+  assert.match(fit, /NAME_MIN_FONT_SIZE_PX/, 'الحد المقروء 11px هو الحد الفعلي');
+  assert.equal(/NAME_HARD_MIN_FONT_SIZE_PX/.test(fit), false, 'لا حد تقني 2px');
   assert.equal(/\bwrapped\b/.test(fit), false, 'لا حالة التفاف في المكوّن');
   assert.equal(/\btruncate\b/.test(fit), false, 'لا truncate');
   assert.equal(/text-overflow|ellipsis/.test(fit), false, 'لا ellipsis');
   assert.equal(/overflow-hidden|overflow:\s*hidden/.test(fit), false, 'لا قصّ');
   assert.equal(/white-space:\s*normal/.test(fit), false, 'لا التفاف');
+  // الحد الأدنى 11px: الحلقة تتوقف عنده ولا تنزل إلى 2px.
+  assert.match(fit, /if \(size <= NAME_MIN_FONT_SIZE_PX\) break;/);
+  assert.match(fit, /Math\.max\(\s*NAME_MIN_FONT_SIZE_PX/);
+  // fallback التمرير الأفقي: صندوق قابل للمس، ونص متاح لقارئ الشاشة.
+  assert.match(fit, /mode === 'scroll'/);
+  assert.match(fit, /box\.style\.overflowX = 'auto'/);
+  assert.match(fit, /box\.style\.touchAction = 'pan-x'/);
+  assert.match(fit, /nameScrollAccessibleLabel\(text\)/);
+  assert.match(fit, /aria-label=\{scrollLabel\}/);
+  assert.match(fit, /aria-hidden=\{scrollable \? true : undefined\}/);
+  assert.match(fit, /tabIndex=\{scrollable \? 0 : undefined\}/);
+  // إبلاغ الأب عند كل تغيّر فعلي، بما فيه مسار العرض الصفري.
+  assert.match(fit, /const commitMode = useCallback/);
+  assert.match(fit, /commitMode\('single-line'\)/);
+  assert.match(fit, /onFitModeChangeRef\.current\?\.\(mode\)/);
+  // إعادة القياس بلا ResizeObserver: مستمعات الحجم والاتجاه وجاهزية الخطوط دائماً.
+  assert.match(fit, /window\.addEventListener\('resize', scheduleMeasure\)/);
+  assert.match(fit, /window\.addEventListener\('orientationchange', scheduleMeasure\)/);
+  assert.match(fit, /fonts\?\.ready\?\.then\(\(\) => scheduleMeasure\(\)/);
+  assert.match(fit, /if \(typeof ResizeObserver !== 'undefined' && boxRef\.current\)/);
+  // إدارة الحاوية المشتركة: تُحرَّر الحصة عند انتقال الصف وعند الإزالة.
+  assert.match(fit, /previousChild && previousChild !== child/);
+  assert.match(fit, /setSharedChildFullWidth\(previousChild, box, false\)/);
+  // قياس العناصر المجاورة يشمل الحشو والهوامش والفواصل.
+  assert.match(fit, /rowContentWidth\(row\)/);
+  assert.match(fit, /siblingOuterWidth\(sibling\)/);
+  assert.match(fit, /Number\.parseFloat\(style\.marginLeft\)/);
+  assert.match(fit, /Number\.parseFloat\(rowStyle\.columnGap\)/);
 
   const identity = read('components/UserIdentity.tsx');
   assert.match(identity, /FitSingleLineName/, 'الاسم يستعمل القياس المشترك');
@@ -382,6 +471,14 @@ test('صف الاسم يلتف فعلياً: الاسم يأخذ السطر كا
   const box = css.match(/\.name-fit-box,\s*\.name-fit-content \{[^}]*\}/);
   assert.ok(box, 'قاعدة صندوق الاسم');
   assert.equal(/overflow:\s*hidden/.test(box[0]), false, 'الصندوق لا يخفي الاسم');
+  // وضع التمرير الأفقي عند الحد المقروء 11px: قابل للمس بلا قصّ ولا ellipsis.
+  const scrollRule = css.match(/\.name-fit-box\[data-name-fit="scroll"\] \{[^}]*\}/);
+  assert.ok(scrollRule, 'قاعدة تمرير الاسم موجودة في التطبيق');
+  assert.match(scrollRule[0], /overflow-x:\s*auto/, 'تمرير أفقي لا قصّ');
+  assert.match(scrollRule[0], /touch-action:\s*pan-x/, 'قابل للسحب الأفقي باللمس');
+  assert.match(scrollRule[0], /overscroll-behavior-x:\s*contain/, 'لا يمرّر الصفحة أثناء سحب الاسم');
+  assert.equal(/text-overflow:\s*ellipsis|overflow:\s*hidden/.test(scrollRule[0]), false, 'لا ellipsis ولا قصّ');
+  assert.match(css, /\.name-fit-box\[data-name-fit="scroll"\] \.name-fit-content \{[^}]*width:\s*max-content/);
   const contentRules = [...css.matchAll(/\.name-fit-content\s*\{[^}]*\}/g)].map((m) => m[0]);
   assert.ok(contentRules.length > 0, 'قاعدة محتوى الاسم');
   assert.equal(
@@ -412,6 +509,11 @@ test('صف الاسم يلتف فعلياً: الاسم يأخذ السطر كا
   const consoleRow = consoleCss.match(/\.aani-console-row \{[^}]*\}/);
   assert.ok(consoleRow, 'قاعدة صف اللوحة');
   assert.match(consoleRow[0], /flex-wrap:\s*wrap/, 'صف اللوحة يسمح بنزول العناصر المجاورة');
+  const consoleScroll = consoleCss.match(/\.name-fit-box\[data-name-fit="scroll"\] \{[^}]*\}/);
+  assert.ok(consoleScroll, 'قاعدة تمرير الاسم في اللوحة');
+  assert.match(consoleScroll[0], /overflow-x:\s*auto/, 'تمرير أفقي في اللوحة');
+  assert.match(consoleScroll[0], /touch-action:\s*pan-x/, 'قابل للسحب باللمس في اللوحة');
+  assert.equal(/text-overflow:\s*ellipsis|overflow:\s*hidden/.test(consoleScroll[0]), false, 'لا ellipsis ولا قصّ');
 
   const chatNameRules = [...css.matchAll(/\.messages-chat-name\s*\{[^}]*\}/g)].map((m) => m[0]);
   assert.ok(chatNameRules.length > 0, 'قواعد اسم المحادثة موجودة');

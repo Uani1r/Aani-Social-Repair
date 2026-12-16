@@ -1037,6 +1037,23 @@ body.aani-chrome-hidden .mobile-nav {
   white-space: nowrap;
 }
 
+/* الاسم الأطول من السطر كاملاً حتى عند الحد المقروء 11px: يبقى كاملاً في سطر
+   واحد داخل صندوق بعرض السطر يُمرَّر أفقياً باللمس، بلا حذف ولا ellipsis ولا
+   قصّ صامت، والمحتوى يأخذ عرضه الطبيعي كاملاً. */
+.name-fit-box[data-name-fit="scroll"] {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  cursor: grab;
+}
+
+.name-fit-box[data-name-fit="scroll"] .name-fit-content {
+  width: max-content;
+}
+
 [data-name-row] {
   min-width: 0;
   flex-wrap: wrap;

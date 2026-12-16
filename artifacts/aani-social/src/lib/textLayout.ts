@@ -21,20 +21,22 @@ export const POST_TEXT_CLASS = 'whitespace-pre-wrap break-words';
 
 /**
  * الحجم الأساسي (احتياطي عند تعذّر قراءة CSS المحسوب)، والحد الأدنى المقروء
- * لحجم خط الاسم (11px). الاسم **سطر واحد دائماً**: لا التفاف ولا سطران ولا قصّ
- * ولا نقاط حذف. إن لم يتسع بجانب العناصر المجاورة أخذ عرض السطر كاملاً، وإن
- * لم يتسع حتى بعرض السطر كاملاً صغّر الخط تدريجياً إلى أن يتسع كاملاً في سطر
- * واحد؛ ولا ينزل عن الحد الأدنى المقروء إلا لهذا السبب، وقد يبلغ الحد التقني
- * الأخير (`NAME_HARD_MIN_FONT_SIZE_PX`) للأسماء البالغة الطول فقط.
+ * لحجم خط الاسم (11px) وهو **الحد الأدنى الفعلي** أيضاً: لا يُصغَّر الاسم دون
+ * 11px أبداً (ولا 2px ولا أي حجم غير مقروء).
+ *
+ * الاسم **سطر واحد دائماً** بلا التفاف ولا قصّ ولا ellipsis:
+ * - `single-line`: يتسع في مكانه الحالي بالحجم الأساسي بجانب العناصر المجاورة.
+ * - `full-width`: يأخذ عرض السطر كاملاً وتنزل العناصر المجاورة، ثم يصغر الخط
+ *   (بلا نزول عن 11px) إلى أن يتسع.
+ * - `scroll`: اسم أطول من أن يتسع بعرض السطر كاملاً حتى عند 11px؛ يبقى الاسم
+ *   كاملاً في سطر واحد داخل صندوق بعرض السطر `overflow-x: auto` قابل للتمرير
+ *   أفقياً باللمس، بلا حذف ولا ellipsis ولا قصّ صامت، ومتاح لقارئ الشاشة.
  */
 export const NAME_BASE_FONT_SIZE_PX = 14;
 export const NAME_MIN_FONT_SIZE_PX = 11;
 
-/** حدّ تقني أخير لحجم الخط: لا يُبلَغ إلا باسم أطول من أن يتسع حتى بعرض السطر. */
-export const NAME_HARD_MIN_FONT_SIZE_PX = 2;
-
-/** حالتا تخطيط الاسم: سطر واحد في مكانه، أو سطر كامل — ولا التفاف أبداً. */
-export type NameFitMode = 'single-line' | 'full-width';
+/** حالة التخطيط: سطر واحد في مكانه، سطر كامل، أو سطر كامل قابل للتمرير الأفقي. */
+export type NameFitMode = 'single-line' | 'full-width' | 'scroll';
 
 export const NAME_FIT_MODE_ATTR = 'data-name-fit';
 export const NAME_ROW_ATTR = 'data-name-row';
@@ -45,12 +47,15 @@ export const NAME_ROW_ATTR = 'data-name-row';
  *   المجاورة (الشارة/التاريخ/الأزرار/الصورة)، فلا يتغير شيء.
  * - `full-width`: لا يتسع بجانبه، فيأخذ عرض السطر كاملاً وتنزل العناصر
  *   المجاورة إلى سطر آخر. إن اتسع بعرض السطر كاملاً فبالحجم الأساسي، وإلا
- *   صغّر الخط بنسبة العرض إلى المساحة إلى أن يتسع كاملاً في سطر واحد (بلا
- *   حدّ أدنى مقروء ثابت يمنع الاتساع، وبلا التفاف ولا قصّ).
+ *   صغّر الخط بنسبة العرض إلى المساحة إلى أن يتسع كاملاً في سطر واحد، ولا
+ *   ينزل أبداً عن الحد المقروء (11px).
+ * - `scroll`: إن لم يتسع حتى بعرض السطر كاملاً عند 11px (الحد المقروء الأدنى)
+ *   يبقى الاسم كاملاً في سطر واحد بخط 11px داخل صندوق بعرض السطر قابل
+ *   للتمرير أفقياً، فلا يُحذف منه شيء ولا يُقصّ ولا يصغر دون المقروء.
  */
 export function planNameFit({
   baseFontSize,
-  minFontSize = NAME_HARD_MIN_FONT_SIZE_PX,
+  minFontSize = NAME_MIN_FONT_SIZE_PX,
   fullWidth,
   singleLineWidth,
   fullRowWidth,
@@ -65,8 +70,8 @@ export function planNameFit({
     ? baseFontSize
     : NAME_BASE_FONT_SIZE_PX;
   const floor = Number.isFinite(minFontSize) && minFontSize > 0
-    ? Math.min(minFontSize, base)
-    : Math.min(NAME_HARD_MIN_FONT_SIZE_PX, base);
+    ? Math.min(Math.max(minFontSize, NAME_MIN_FONT_SIZE_PX), base)
+    : Math.min(NAME_MIN_FONT_SIZE_PX, base);
   const single = Number.isFinite(singleLineWidth) ? Math.max(0, singleLineWidth) : 0;
   if (single <= 0) return { mode: 'single-line', fontSize: base };
   if (!Number.isFinite(fullWidth) || fullWidth <= 0) {
@@ -77,16 +82,24 @@ export function planNameFit({
   // لا يتسع بجانبه: يأخذ عرض السطر كاملاً وتنزل العناصر المجاورة.
   const full = Number.isFinite(fullRowWidth) ? Math.max(single, fullRowWidth) : single;
   if (fullWidth <= full + 0.5) return { mode: 'full-width', fontSize: base };
-  // لا يتسع حتى بعرض السطر كاملاً: يصغر الخط إلى أن يتسع كاملاً في سطر واحد.
-  return {
-    mode: 'full-width',
-    fontSize: fitNameFontSize({
-      baseFontSize: base,
-      contentWidth: fullWidth,
-      availableWidth: full,
-      minFontSize: floor,
-    }),
-  };
+  // لا يتسع حتى بعرض السطر كاملاً: يصغر الخط إلى أن يتسع (بلا نزول عن 11px).
+  const fitted = fitNameFontSize({
+    baseFontSize: base,
+    contentWidth: fullWidth,
+    availableWidth: full,
+    minFontSize: floor,
+  });
+  const widthAtFitted = base > 0 ? fullWidth * (fitted / base) : fullWidth;
+  if (widthAtFitted <= full + 0.5) {
+    return { mode: 'full-width', fontSize: fitted };
+  }
+  // أطول من أن يتسع بعرض السطر عند الحد المقروء: تمرير أفقي كامل بلا قصّ.
+  return { mode: 'scroll', fontSize: NAME_MIN_FONT_SIZE_PX };
+}
+
+/** نص إرشاد قارئ الشاشة لوضع التمرير الأفقي (الاسم كاملاً في السطر). */
+export function nameScrollAccessibleLabel(text: string): string {
+  return `${text} — الاسم كاملاً؛ اسحب أفقياً لعرضه كله`;
 }
 
 /** الفاصل بين الاسم والعنصر المجاور له (التاريخ) في السطر نفسه (بكسل). */

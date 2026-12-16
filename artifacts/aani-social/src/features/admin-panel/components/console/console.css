@@ -1155,6 +1155,22 @@
   overflow: visible;
 }
 
+/* الاسم الأطول من السطر كاملاً حتى عند الحد المقروء 11px: تمرير أفقي باللمس
+   داخل صندوق بعرض السطر، والمحتوى يأخذ عرضه الطبيعي كاملاً. */
+.name-fit-box[data-name-fit="scroll"] {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  cursor: grab;
+}
+
+.name-fit-box[data-name-fit="scroll"] .name-fit-content {
+  width: max-content;
+}
+
 /* شارة التوثيق: مقاسها من ارتفاع الخط (نفس قاعدة index.css). صفحة اختبار اللوحة
    تحمّل console.css وحده دون index.css، فتُكرَّر هنا ليبقى القياس والتخطيط في
    الاختبار كما هما في التطبيق (شارة صغيرة لا تدفع الاسم ولا تنضغط). */

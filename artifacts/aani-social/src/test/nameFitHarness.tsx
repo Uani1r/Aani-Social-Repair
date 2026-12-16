@@ -14,6 +14,7 @@
  * `?view=profile|identity|post|comment|all` يحصر العرض في قسم واحد (افتراضياً
  * الكل).
  */
+import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Router } from 'wouter';
 
@@ -220,6 +221,17 @@ function CaseSections({ item }: { item: NameFitCase }) {
 }
 
 function Harness() {
+  // عناصر تحكم لاختبارات السلوك أثناء بقاء المكوّن مركباً: عرض الحاوية صفر ثم
+  // عودته، وتغيّر الاسم، وتغيّر الخط — بلا إعادة تركيب المكوّنات.
+  const [widthZero, setWidthZero] = useState(false);
+  const [renamed, setRenamed] = useState(false);
+  const [monospace, setMonospace] = useState(false);
+  const cases = NAME_FIT_CASES.map((item) => (
+    renamed && item.id === 'long-arabic'
+      ? { ...item, name: 'محمد عبد الرحمن' }
+      : item
+  ));
+
   return (
     <div
       dir="rtl"
@@ -231,12 +243,48 @@ function Harness() {
         maxWidth: '100%',
         minWidth: 0,
         boxSizing: 'border-box',
+        fontFamily: monospace ? 'monospace' : undefined,
       }}
     >
       <div data-testid="harness-ready">name fit harness</div>
-      {NAME_FIT_CASES.map((item) => (
-        <CaseSections key={item.id} item={item} />
-      ))}
+      <div className="flex flex-wrap gap-2 p-3" dir="rtl">
+        <button
+          type="button"
+          data-testid="toggle-width-zero"
+          onClick={() => setWidthZero((value) => !value)}
+        >
+          {widthZero ? 'إعادة العرض' : 'عرض صفري'}
+        </button>
+        <button
+          type="button"
+          data-testid="toggle-name"
+          onClick={() => setRenamed((value) => !value)}
+        >
+          {renamed ? 'الاسم الطويل' : 'اسم قصير'}
+        </button>
+        <button
+          type="button"
+          data-testid="toggle-font"
+          onClick={() => setMonospace((value) => !value)}
+        >
+          {monospace ? 'خط افتراضي' : 'خط آخر'}
+        </button>
+      </div>
+      <div
+        data-testid="cases-width"
+        data-width-zero={widthZero ? 'true' : 'false'}
+        style={{
+          width: widthZero ? 0 : '100%',
+          maxWidth: '100%',
+          minWidth: 0,
+          overflow: widthZero ? 'hidden' : undefined,
+          boxSizing: 'border-box',
+        }}
+      >
+        {cases.map((item) => (
+          <CaseSections key={item.id} item={item} />
+        ))}
+      </div>
     </div>
   );
 }
