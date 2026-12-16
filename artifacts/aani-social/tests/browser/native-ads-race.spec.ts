@@ -30,10 +30,13 @@ async function fire(
   event: 'impression' | 'loaded' | 'failed' | 'paid',
   arg?: string,
 ): Promise<void> {
-  await page.evaluate(([p, ev, a]) => {
+  const delivered = await page.evaluate(([p, ev, a]) => {
     const h = (window as unknown as { __adsHarness: { fire: (pl: string, e: string, x?: string) => boolean } }).__adsHarness;
-    h.fire(p as string, ev as string, a as string | undefined);
+    return h.fire(p as string, ev as string, a as string | undefined);
   }, [placement, event, arg] as const);
+  // callbacks حقيقية سلّمها المكوّن للمدير وما زالت محفوظة بعد `detach`/`cancel`:
+  // الاختبار لا يمر إن لم تُستدعَ فعلاً (handlers مفقودة أو الحدث بلا معالج).
+  expect(delivered, `callback حقيقية مُسلَّمة (${placement}/${event})`).toBe(true);
 }
 
 async function snapshot(page: Page): Promise<{
@@ -41,6 +44,7 @@ async function snapshot(page: Page): Promise<{
   confirm: number;
   cancel: number;
   results: Record<string, { kind: string; reason?: string }>;
+  resultCalls: Record<string, number>;
 }> {
   return page.evaluate(() => {
     const h = (window as unknown as {
@@ -49,6 +53,7 @@ async function snapshot(page: Page): Promise<{
         confirmCalls: number;
         cancelCalls: number;
         results: Record<string, { kind: string; reason?: string }>;
+        resultCalls: Partial<Record<string, number>>;
       };
     }).__adsHarness;
     return {
@@ -56,6 +61,7 @@ async function snapshot(page: Page): Promise<{
       confirm: h.confirmCalls,
       cancel: h.cancelCalls,
       results: { ...h.results },
+      resultCalls: { ...h.resultCalls } as Record<string, number>,
     };
   });
 }
@@ -76,7 +82,8 @@ for (const placement of PLACEMENTS) {
     test('impression قبل loaded: يُحفظ ولا يُظهر ولا يؤكد قبل التحميل', async ({ page }) => {
       await openAdsHarness(page, placement);
       await fire(page, placement, 'impression');
-      expect(await adState(page, placement), 'يبقى loading قبل نجاح التحميل').toBe('loading');
+      // يبقى loading قبل نجاح التحميل (لا يُظهر impression ولا يؤكّد).
+      await expect.poll(() => adState(page, placement)).toBe('loading');
       // لا علامة «إعلان/ممول» قبل الظهور الموثّق بعد التحميل.
       await expect(page.locator('[data-ad-placement]').getByText('إعلان')).toHaveCount(0);
       let snap = await snapshot(page);
@@ -101,7 +108,8 @@ for (const placement of PLACEMENTS) {
     test('loaded قبل impression: انتظار الظهور ثم الظهور وتأكيد واحد', async ({ page }) => {
       await openAdsHarness(page, placement);
       await fire(page, placement, 'loaded');
-      expect(await adState(page, placement), 'loading حتى الظهور الموثّق').toBe('loading');
+      // loading حتى الظهور الموثّق (بلا «إعلان» ولا تأكيد قبل impression).
+      await expect.poll(() => adState(page, placement)).toBe('loading');
       await expect(page.locator('[data-ad-placement]').getByText('إعلان')).toHaveCount(0);
 
       await fire(page, placement, 'impression');
@@ -130,7 +138,8 @@ for (const placement of PLACEMENTS) {
     test('انتهاء مهلة الرسم بعد التحميل بلا ظهور: تُسحب البطاقة وتُحرَّر الحجز', async ({ page }) => {
       await openAdsHarness(page, placement);
       await fire(page, placement, 'loaded');
-      expect(await adState(page, placement)).toBe('loading');
+      // loading بعد التحميل وقبل الظهور: نافذة الرسم المحدودة تبدأ الآن.
+      await expect.poll(() => adState(page, placement)).toBe('loading');
       await expect.poll(() => adOuter(page, placement).count(), { timeout: 6_000 }).toBe(0);
       const snap = await snapshot(page);
       expect(snap.confirm, 'لا تأكيد بلا ظهور').toBe(0);
@@ -147,8 +156,10 @@ for (const placement of PLACEMENTS) {
       const before = await snapshot(page);
       expect(before.reserve, 'حجز واحد بدأ').toBe(1);
       expect(before.confirm).toBe(0);
+      expect(before.results[placement], 'لا نتيجة قبل نهاية التحميل').toBeUndefined();
 
-      // callbacks متأخرة من SDK بعد الإلغاء (الصفحة ما زالت حية): لا أثر.
+      // callbacks متأخرة من SDK بعد الإلغاء (الصفحة ما زالت حية): تُستدعى فعلاً
+      // (handlers محفوظة بعد detach) ولا أثر لها: لا واجهة ولا تأكيد ولا نتيجة.
       await fire(page, placement, 'loaded');
       await fire(page, placement, 'impression');
       await fire(page, placement, 'failed');
@@ -157,6 +168,8 @@ for (const placement of PLACEMENTS) {
       expect(after.confirm, 'لا تأكيد بعد الإلغاء').toBe(0);
       expect(after.reserve, 'لا حجز جديد بعد الإلغاء').toBe(1);
       expect(after.cancel, 'تحرير الحجز عند الإلغاء').toBeGreaterThanOrEqual(1);
+      expect(after.results, 'لا نتيجة جديدة بعد الإلغاء').toEqual(before.results);
+      expect(after.resultCalls, 'لا إبلاغ جديد للنتيجة بعد الإلغاء').toEqual(before.resultCalls);
       expect(after.results[placement]?.kind === 'ad', 'لا إعلان ظهر بعد الإلغاء').toBe(false);
       expect(await adOuter(page, placement).count(), 'لا واجهة إعلان بعد الإلغاء').toBe(0);
     });
@@ -174,12 +187,17 @@ for (const placement of PLACEMENTS) {
       });
       await expect.poll(() => adOuter(page, placement).count()).toBe(0);
 
+      // callbacks متأخرة بعد الظهور وبعد الإغلاق: تُستدعى فعلاً (handlers محفوظة
+      // بعد detach) ولا تغيّر الواجهة ولا تؤكد ثانية ولا تبلّغ نتيجة جديدة.
       await fire(page, placement, 'impression');
       await fire(page, placement, 'loaded');
+      await fire(page, placement, 'failed');
       await page.waitForTimeout(150);
       const after = await snapshot(page);
       expect(after.confirm, 'لا تأكيد ثانٍ بعد الإغلاق').toBe(1);
       expect(after.reserve, 'لا حجز ثانٍ').toBe(1);
+      expect(after.results, 'لا تغيير في النتيجة بعد الإغلاق').toEqual(shown.results);
+      expect(after.resultCalls, 'لا إبلاغ جديد للنتيجة بعد الإغلاق').toEqual(shown.resultCalls);
       expect(after.results[placement]?.kind === 'none', 'لا نتيجة سحب بعد ظهور موثّق').toBe(false);
       expect(await adOuter(page, placement).count(), 'لا واجهة بعد الإغلاق').toBe(0);
     });

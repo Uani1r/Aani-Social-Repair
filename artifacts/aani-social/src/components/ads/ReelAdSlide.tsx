@@ -224,15 +224,19 @@ export default function ReelAdSlide({
           // فشل التحميل: تُخفى الشريحة ويُحرَّر الحجز، وظهور محفوظ قبل الفشل
           // لا يُطبَّق بعد الفشل.
           onFailed: () => {
-            if (closed) return;
+            // نهاية العملية الأصلية تُحسم دائماً حتى لو وصلت بعد الإغلاق:
+            // بها تُفرَّغ المهمة ومقعدها ويُحرَّر المدير والحجز المعلّق، ولا
+            // واجهة ولا تأكيد ولا إبلاغ بعد الإغلاق (كلها محروسة بـ`closed`).
             impressionPending = false;
             settleLoad('failed');
           },
           // مهلة أو فشل بعد الإرفاق: تُخفى الشريحة ويُحرَّر الحجز، والظهور
           // المحفوظ الذي وصل قبل `loaded` يُطبَّق مرة واحدة عند نجاح التحميل.
           onLoadSettled: (outcome) => {
-            if (closed) return;
+            // تُحسم نهاية العملية الأصلية ولو وصلت متأخرة بعد الإغلاق، فلا
+            // يبقى مقعد التحميل أو المدير أو الحجز معلّقاً إلى الأبد.
             settleLoad(outcome);
+            if (closed) return;
             if (outcome === 'loaded' && impressionPending) {
               impressionPending = false;
               applyImpression();

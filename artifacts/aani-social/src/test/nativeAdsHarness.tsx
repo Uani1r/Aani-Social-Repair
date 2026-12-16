@@ -29,6 +29,11 @@ type SlotEntry = {
 
 type HarnessState = {
   slots: Record<string, SlotEntry>;
+  /**
+   * نسخة من handlers التي سلّمها المكوّن الحقيقي إلى المدير الوهمي: تبقى بعد
+   * `detach`/`cancel` ليستدعي الاختبار callbacks متأخرة حقيقية بعد الإلغاء.
+   */
+  retainedHandlers: Record<string, NativeFeedSlotHandlers | undefined>;
   reserveCalls: AdPlacement[];
   confirmCalls: number;
   cancelCalls: number;
@@ -36,6 +41,8 @@ type HarnessState = {
   detachCalls: number;
   cancelCallsBySlot: string[];
   results: Partial<Record<AdPlacement, AdResult>>;
+  /** عدد مرات إبلاغ `onResult` لكل موضع (لإثبات عدم وجود إبلاغ بعد الإغلاق). */
+  resultCalls: Partial<Record<AdPlacement, number>>;
   reserveAllowed: boolean;
   confirmResult: boolean;
   unmount: () => void;
@@ -48,6 +55,7 @@ type HarnessState = {
 
 const state: HarnessState = {
   slots: {},
+  retainedHandlers: {},
   reserveCalls: [],
   confirmCalls: 0,
   cancelCalls: 0,
@@ -55,20 +63,32 @@ const state: HarnessState = {
   detachCalls: 0,
   cancelCallsBySlot: [],
   results: {},
+  resultCalls: {},
   reserveAllowed: true,
   confirmResult: true,
   unmount() {
     moduleSetMounted?.(false);
   },
   fire(placement, event, arg) {
-    const slot = Object.values(state.slots).find((entry) => entry.slotKey.startsWith(`aani-${placement}`)
-      || entry.slotKey.includes(`${placement}`));
-    const handlers = slot?.handlers;
+    // handlers الحقيقية محفوظة ولو فُصلت الشريحة أو أُلغيت: تُستدعى فعلاً بعد
+    // `detach`/`cancel`، و`false` تعني أن handlers مفقودة (فلا يمر الاختبار بها).
+    const entries = Object.entries(state.retainedHandlers);
+    const slotKey = entries.find(([key]) => key.startsWith(`aani-${placement}`)
+      || key.includes(`${placement}`))?.[0];
+    const handlers = slotKey ? state.retainedHandlers[slotKey] : undefined;
     if (!handlers) return false;
-    if (event === 'impression') handlers.onImpression?.({});
-    else if (event === 'loaded') handlers.onLoadSettled?.('loaded');
-    else if (event === 'failed') handlers.onLoadSettled?.('failed');
-    else handlers.onPaid?.({ valueMicros: arg ? Number(arg) : 1, currencyCode: 'USD' });
+    if (event === 'impression') {
+      if (!handlers.onImpression) return false;
+      handlers.onImpression({});
+      return true;
+    }
+    if (event === 'loaded' || event === 'failed') {
+      if (!handlers.onLoadSettled) return false;
+      handlers.onLoadSettled(event);
+      return true;
+    }
+    if (!handlers.onPaid) return false;
+    handlers.onPaid({ valueMicros: arg ? Number(arg) : 1, currencyCode: 'USD' });
     return true;
   },
 };
@@ -110,10 +130,13 @@ const fakeManager = (feedId: string): NativeFeedManager => ({
   ready: async () => true,
   attach: async (slotKey, _element, handlers) => {
     state.slots[slotKey] = { slotKey, handlers, cancelled: false };
+    // handlers تُحفظ نسخة منها فلا يمحوها `detach`، وتبقى للاستدعاء المتأخر.
+    state.retainedHandlers[slotKey] = handlers;
     return true;
   },
   detach: async (slotKey) => {
     state.detachCalls += 1;
+    // الشريحة تُفصل من المدير (attached ينقص)، وhandlers المحفوظة تبقى للاختبار.
     delete state.slots[slotKey];
   },
   cancel: (slotKey) => {
@@ -177,6 +200,7 @@ function Harness() {
             runtime={runtime}
             onResult={(result) => {
               state.results.home_feed = result;
+              state.resultCalls.home_feed = (state.resultCalls.home_feed ?? 0) + 1;
             }}
           />
         </div>
@@ -191,6 +215,7 @@ function Harness() {
             runtime={runtime}
             onResult={(result) => {
               state.results.reels = result;
+              state.resultCalls.reels = (state.resultCalls.reels ?? 0) + 1;
             }}
           />
         </div>
@@ -201,6 +226,7 @@ function Harness() {
           confirm: state.confirmCalls,
           cancel: state.cancelCalls,
           results: state.results,
+          resultCalls: state.resultCalls,
         })}
       </div>
     </div>

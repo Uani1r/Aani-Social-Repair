@@ -247,15 +247,19 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
           // فشل تحميل هذه الشريحة: تُخفى البطاقة ويُحرَّر الحجز وتُسقط الشريحة،
           // وظهور محفوظ وصل قبل الفشل لا يُطبَّق بعد الفشل.
           onFailed: () => {
-            if (closed) return;
+            // نهاية العملية الأصلية تُحسم دائماً حتى لو وصلت بعد الإغلاق:
+            // بها تُفرَّغ المهمة ومقعدها ويُحرَّر المدير والحجز المعلّق، ولا
+            // واجهة ولا تأكيد ولا إبلاغ بعد الإغلاق (كلها محروسة بـ`closed`).
             impressionPending = false;
             settleLoad('failed');
           },
           // نهاية التحميل (Loaded/FailedToLoad أو مهلة آمنة): تحسم انتظار الطلب،
           // وتُطبَّق ظهوراً محفوظاً وصل قبل `loaded` مرة واحدة.
           onLoadSettled: (outcome) => {
-            if (closed) return;
+            // تُحسم نهاية العملية الأصلية ولو وصلت متأخرة بعد الإغلاق، فلا
+            // يبقى مقعد التحميل أو المدير أو الحجز معلّقاً إلى الأبد.
             settleLoad(outcome);
+            if (closed) return;
             if (outcome === 'loaded' && impressionPending) {
               impressionPending = false;
               applyImpression();
