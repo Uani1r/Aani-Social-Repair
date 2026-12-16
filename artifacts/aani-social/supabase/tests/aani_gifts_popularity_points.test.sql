@@ -91,6 +91,11 @@ declare
   v_sender constant uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   v_recipient constant uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 begin
+  -- أُثبت أعلاه أن الترحيل لم يغيّر is_active (تاج ما زالت false). الآن
+  -- تُعاد للتفعيل داخل معاملة الاختبار وحدها ليكون الإرسال للهدايا الخمس
+  -- ممكناً — والمعاملة تُتراجع في النهاية فلا يتغيّر شيء دائم.
+  update public.gifts set is_active = true where name = 'تاج';
+
   perform set_config('request.jwt.claims', '{"sub":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}', true);
 
   for v_gift in
