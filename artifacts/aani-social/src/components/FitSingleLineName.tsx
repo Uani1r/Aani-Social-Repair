@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 
 import {
   NAME_BASE_FONT_SIZE_PX,
@@ -28,6 +28,65 @@ interface FitSingleLineNameProps {
 
 /** أقصى عدد خطوات تصغير الخط عند القياس الفعلي (0.5px في كل خطوة). */
 const FIT_STEPS = 24;
+
+/**
+ * قد يشترك أكثر من اسم في الحاوية المباشرة نفسها داخل `[data-name-row]`
+ * (مثل اسم صاحب الطعن ومعرّفه داخل `.aani-console-row__name`): عرض السطر
+ * الكاملاً يبقى على الحاوية ما دام مكوّن واحد على الأقل في `full-width`،
+ * فلا يسحبه مكوّن آخر عاد إلى `single-line`.
+ */
+const fullRowOwners = new WeakMap<HTMLElement, Set<HTMLElement>>();
+
+function setSharedChildFullWidth(
+  child: HTMLElement,
+  owner: HTMLElement,
+  full: boolean,
+): void {
+  const owners = fullRowOwners.get(child) ?? new Set<HTMLElement>();
+  fullRowOwners.set(child, owners);
+  if (full) owners.add(owner);
+  else owners.delete(owner);
+  child.style.minWidth = '0';
+  if (owners.size > 0) {
+    const parent = child.parentElement;
+    const parentDirection = parent && typeof getComputedStyle === 'function'
+      ? getComputedStyle(parent).flexDirection
+      : 'row';
+    // `width: 100%` يعمل في أي حاوٍ (Flex صف/عمود أو Block)، و`flex-basis`
+    // يلزم للصف الأفقي حين يكون العنصر بمرونة `flex: 1` (basis 0%).
+    child.style.maxWidth = '100%';
+    child.style.width = '100%';
+    if (parentDirection.startsWith('column')) {
+      child.style.removeProperty('flex-basis');
+    } else {
+      child.style.flexBasis = '100%';
+    }
+    child.dataset.nameFull = 'true';
+  } else {
+    child.style.removeProperty('flex-basis');
+    child.style.removeProperty('max-width');
+    child.style.removeProperty('width');
+    delete child.dataset.nameFull;
+  }
+}
+
+/**
+ * عرض الاسم كاملاً في سطر واحد: `Range` حول المحتوى يعطي العرض الحقيقي حتى
+ * لو ضيّق `max-width` صندوق `inline-block` (WebKit قد يعيد `scrollWidth`
+ * مقصوصاً)، و`scrollWidth` احتياط وللتأكد من عدم إسقاط أي عرض فعلي.
+ */
+function singleLineContentWidth(content: HTMLElement): number {
+  let rangeWidth = 0;
+  if (typeof document !== 'undefined' && typeof document.createRange === 'function') {
+    const range = document.createRange();
+    range.selectNodeContents(content);
+    if (typeof range.getBoundingClientRect === 'function') {
+      const rect = range.getBoundingClientRect();
+      if (Number.isFinite(rect.width) && rect.width > 0) rangeWidth = rect.width;
+    }
+  }
+  return Math.max(rangeWidth, content.scrollWidth);
+}
 
 /**
  * اسم المستخدم كاملاً في **سطر واحد دائماً** — بلا التفاف ولا سطرين ولا قصّ
@@ -62,6 +121,8 @@ export default function FitSingleLineName({
   const modeRef = useRef<NameFitMode>('single-line');
   /** الحاوية المباشرة للاسم داخل `[data-name-row]` التي وُضعت عليها الأنماط. */
   const rowChildRef = useRef<HTMLElement | null>(null);
+  /** الصندوق الذي يملك حصة `full-width` على الحاوية المشتركة (للتحرير عند الإزالة). */
+  const ownerRef = useRef<HTMLElement | null>(null);
   const frameRef = useRef<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const direction: FitNameDirection = dir ?? textDirectionOf(text);
@@ -106,33 +167,22 @@ export default function FitSingleLineName({
     if (row) {
       row.style.flexWrap = 'wrap';
       row.style.minWidth = '0';
-      const rowIsRow = !directionOf(row).startsWith('column');
       let child: HTMLElement | null = box;
       while (child && child.parentElement && child.parentElement !== row) {
         child = child.parentElement;
       }
       if (child && child !== row) {
         rowChildRef.current = child;
-        child.style.minWidth = '0';
-        if (full) {
-          // `width: 100%` يعمل في أي حاوٍ (Flex صف/عمود أو Block)، و`flex-basis`
-          // يلزم للصف الأفقي حين يكون العنصر بمرونة `flex: 1` (basis 0%).
-          child.style.maxWidth = '100%';
-          child.style.width = '100%';
-          if (rowIsRow) child.style.flexBasis = '100%';
-          child.dataset.nameFull = 'true';
-        } else {
-          child.style.removeProperty('flex-basis');
-          child.style.removeProperty('max-width');
-          child.style.removeProperty('width');
-          delete child.dataset.nameFull;
-        }
+        ownerRef.current = box;
+        setSharedChildFullWidth(child, box, full);
       }
     }
 
     // المحتوى: سطر واحد دائماً — لا التفاف ولا كسر كلمات (فلا سطر ثانٍ أبداً).
+    // `max-width: none`: عرض المحتوى هو عرض النص الطبيعي، فلا يُقيَّد بنسبة مئوية
+    // غامضة على صندوق عرضه غير محدَّد (WebKit قد يتجاهلها فيفيض النص عن صندوقه).
     content.style.minWidth = '0';
-    content.style.maxWidth = '100%';
+    content.style.maxWidth = 'none';
     content.style.fontSize = `${fontSize}px`;
     content.style.whiteSpace = 'nowrap';
     content.style.overflowWrap = 'normal';
@@ -157,11 +207,12 @@ export default function FitSingleLineName({
     const base = baseRef.current;
 
     // 1) قياس المحتوى نفسه: عرض الاسم كاملاً في سطر واحد بالحجم الأساسي.
+    content.style.maxWidth = 'none';
     content.style.whiteSpace = 'nowrap';
     content.style.overflowWrap = 'normal';
     content.style.wordBreak = 'normal';
     content.style.fontSize = `${base}px`;
-    const fullWidth = content.scrollWidth;
+    const fullWidth = singleLineContentWidth(content);
 
     // 2) المساحة المتاحة في السطر الحالي بجانب العناصر المجاورة: عرض الصندوق
     //    في وضعه الطبيعي، أو عرض الصف بعد العناصر المجاورة والفواصل (للصناديق
@@ -218,7 +269,7 @@ export default function FitSingleLineName({
     //    واحد داخل مساحته — بلا التفاف ولا قصّ ولا خروج عن الشاشة.
     for (let step = 0; step < FIT_STEPS; step += 1) {
       const available = box.clientWidth;
-      const needed = content.scrollWidth;
+      const needed = singleLineContentWidth(content);
       if (available <= 0 || needed <= available + 0.5) break;
       if (size <= NAME_HARD_MIN_FONT_SIZE_PX) break;
       const next = Math.max(
@@ -257,7 +308,8 @@ export default function FitSingleLineName({
     }, 0);
   }, [measure]);
 
-  useEffect(() => {
+  // القياس قبل الرسم (useLayoutEffect) فلا تظهر لقطة باسم فيض قبل تصغيره.
+  useLayoutEffect(() => {
     measure();
     if (typeof ResizeObserver !== 'undefined' && boxRef.current) {
       const observer = new ResizeObserver(() => scheduleMeasure());
@@ -280,15 +332,13 @@ export default function FitSingleLineName({
     return undefined;
   }, [measure, scheduleMeasure, text]);
 
-  // استعادة أنماط inline التي وُضعت على الحاوية المباشرة عند الإزالة.
+  // تحرير حصة هذا الصندوق من عرض السطر الكامل عند الإزالة (تبقى حصة غيره).
   useEffect(() => () => {
     const child = rowChildRef.current;
-    if (!child) return;
-    child.style.removeProperty('flex-basis');
-    child.style.removeProperty('max-width');
-    child.style.removeProperty('width');
-    delete child.dataset.nameFull;
+    const owner = ownerRef.current;
+    if (child && owner) setSharedChildFullWidth(child, owner, false);
     rowChildRef.current = null;
+    ownerRef.current = null;
   }, []);
 
   return (

@@ -222,12 +222,25 @@ function expectReadableName(
   expect(m.contentOverflowX, 'overflow المحتوى').not.toMatch(/hidden|clip/);
   expect(m.contentTextOverflow, 'text-overflow المحتوى بلا ellipsis').not.toMatch(/ellipsis/);
   expect(m.ellipsisBy, 'لا ellipsis في أي حاوية حول الاسم').toBeNull();
-  expect(m.clippedBy, 'لا قصّ في أي حاوية حول الاسم').toBeNull();
+  const measured = JSON.stringify({
+    mode: m.mode,
+    fontSize: m.fontSize,
+    lines: m.lines,
+    viewport: m.viewportWidth,
+    box: [m.boxLeft, m.boxRight, m.boxClientWidth, m.boxScrollWidth],
+    content: [m.contentLeft, m.contentRight, m.contentClientWidth, m.contentScrollWidth],
+    parentWidth: m.parentContentWidth,
+    clippedBy: m.clippedBy,
+    ellipsisBy: m.ellipsisBy,
+  });
+  expect(m.clippedBy, `لا قصّ في أي حاوية حول الاسم ${measured}`).toBeNull();
   expect(m.boxLeft, 'بداية الصندوق داخل الشاشة').toBeGreaterThanOrEqual(-1);
   expect(m.boxRight, 'نهاية الصندوق داخل الشاشة').toBeLessThanOrEqual(m.viewportWidth + 1);
   expect(m.contentLeft, 'بداية المحتوى داخل الشاشة').toBeGreaterThanOrEqual(-1);
   expect(m.contentRight, 'نهاية المحتوى داخل الشاشة').toBeLessThanOrEqual(m.viewportWidth + 1);
-  expect(m.boxScrollWidth, 'الصندوق لا يحتوي عرضاً زائداً').toBeLessThanOrEqual(m.boxClientWidth + 1);
+  expect(m.boxScrollWidth, `الصندوق لا يحتوي عرضاً زائداً ${measured}`).toBeLessThanOrEqual(
+    m.boxClientWidth + 1,
+  );
   expect(m.contentScrollWidth, 'المحتوى لا يحتوي عرضاً زائداً').toBeLessThanOrEqual(
     m.contentClientWidth + 1,
   );
