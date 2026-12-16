@@ -17,7 +17,7 @@ import { AD_PRELOAD_MARGIN_PX, adPreloadQueue, adWithinPreloadRange } from '@/li
 import { readNativeUnit } from '@/lib/ads/providerNative';
 import type { AdPlacement, AdResult, AdsSettings } from '@/lib/ads/types';
 import { adNoAdReason } from '@/lib/ads/types';
-import { AD_RENDER_TIMEOUT_MS } from '@/lib/ads/renderGate';
+import { AD_RENDER_TIMEOUT_MS, adShownSettlement } from '@/lib/ads/renderGate';
 
 type NativeAdFrameProps = {
   placement: AdPlacement;
@@ -300,8 +300,11 @@ export default function NativeAdFrame({ placement, settings, onResult }: NativeA
           // `nativeAdLoaded` وحده ليس ظهوراً بصرياً: الإعلان صالح للعرض لكنه قد
           // لا يكون رُسم؛ فلا بطاقة ولا «إعلان/ممول» حتى `nativeAdImpression`.
           // بانتهاء نافذة الرسم بلا ظهور بصري: «حُمّل ولم يُرسم» وتُسحب البطاقة.
-          setState('loading');
-          setRenderPending(true);
+          // وإن سبق الظهور الموثّق نهاية التحميل (سباق ترتيب الأحداث) فالإعلان
+          // ظاهر فعلاً: يبقى `ad` ولا تُفتح نافذة رسم فلا يعود `loading`.
+          const settled = adShownSettlement(impressedRef.current);
+          setState(settled.state);
+          setRenderPending(settled.renderPending);
           return;
         }
         // مهلة/إلغاء = لا مخزون لهذه الفتحة، فلا مساحة ولا حجز معلّق.

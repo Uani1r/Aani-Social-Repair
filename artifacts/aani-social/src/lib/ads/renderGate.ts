@@ -15,6 +15,27 @@ export const AD_RENDER_TIMEOUT_MS = 3_000;
 
 export type AdRenderGate = 'waiting' | 'shown' | 'loaded_but_not_rendered';
 
+export type AdPlacementState = 'idle' | 'loading' | 'ad' | 'none';
+
+/** نتيجة نهاية التحميل (`nativeAdLoaded`): الحالة التالية وهل تُفتح نافذة الرسم. */
+export interface AdShownSettlement {
+  state: AdPlacementState;
+  renderPending: boolean;
+}
+
+/**
+ * ترتيب حدثَي التحميل والظهور — لا يُعيد الظهور الموثّق إلى `loading`:
+ * - `nativeAdImpression` قبل `settle('shown')`: الإعلان ظاهر فعلاً، فتبقى
+ *   الحالة `ad` ولا تُفتح نافذة رسم (فلا مؤقّت يُسحب البطاقة/الشريحة بعد
+ *   ظهورها الموثّق ولا تبقى مخفية).
+ * - `settle('shown')` قبل الظهور: `loading` مع نافذة رسم محدودة حتى يصل
+ *   الظهور الموثّق، أو تُسحب البطاقة إن لم يصل.
+ */
+export function adShownSettlement(impressed: boolean): AdShownSettlement {
+  if (impressed) return { state: 'ad', renderPending: false };
+  return { state: 'loading', renderPending: true };
+}
+
 /**
  * قرار العرض: الظهور البصري الموثّق ⇒ `shown`؛ وقبل التحميل ⇒ `waiting`؛
  * وبعد التحميل بلا ظهور حتى انقضاء نافذة الرسم ⇒ `loaded_but_not_rendered`.
