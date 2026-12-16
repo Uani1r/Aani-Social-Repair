@@ -1,8 +1,7 @@
 /**
- * بديل تشخيص أخطاء AdMob في Release: نفسه الواجهة بلا أي نصوص تشخيص ولا
- * تسجيل تفاصيل. يُختار في `vite.config.ts` (alias) عند غياب علامة البناء
- * الصريحة `VITE_AD_FAILURE_DIAGNOSTICS === 'true'`، فلا يبقى التشخيص في
- * حزمة Release ولا في بناء Debug لم يضبط العلامة.
+ * Release stubs for the debug ads diagnostics module: same exported API,
+ * with no display strings and no logging. Selected by `vite.config.ts` unless
+ * the explicit build flag enables the real module.
  */
 
 import type { AdPlacement } from './types';

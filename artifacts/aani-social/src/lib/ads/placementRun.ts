@@ -145,6 +145,9 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
     failureStage = next;
     failureError = undefined;
   };
+  const failureAt = (stage: AdFailureStage, error?: unknown): PlacementFailure => (
+    error !== undefined ? { stage, error } : { stage }
+  );
   let resolveClosed: () => void = () => undefined;
   const closedSignal = new Promise<'closed'>((resolve) => {
     resolveClosed = () => resolve('closed');
@@ -367,9 +370,9 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         if (attachedOutcome !== 'attached') {
           const lastFailure = current.failure?.() ?? null;
           if (lastFailure?.state === 'timeout') {
-            settle('none', 'deadline', { stage: 'attach', error: lastFailure.error });
+            settle('none', 'deadline', failureAt('attach', lastFailure.error));
           } else if (lastFailure?.state === 'sdk') {
-            settle('none', 'error', { stage: 'attach', error: lastFailure.error });
+            settle('none', 'error', failureAt('attach', lastFailure.error));
           } else if (lastFailure?.state === 'cancelled') {
             settle('none', 'cancelled', { stage: 'attach' });
           } else {
@@ -403,9 +406,9 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       }
       const lastFailure = current.failure?.() ?? null;
       if (lastFailure?.state === 'timeout') {
-        settle('none', 'deadline', { stage: 'load', error: lastFailure.error });
+        settle('none', 'deadline', failureAt('load', lastFailure.error));
       } else if (lastFailure?.state === 'sdk') {
-        settle('none', 'error', { stage: 'load', error: lastFailure.error });
+        settle('none', 'error', failureAt('load', lastFailure.error));
       } else if (lastFailure?.state === 'cancelled') {
         settle('none', 'cancelled', { stage: 'load' });
       } else {
