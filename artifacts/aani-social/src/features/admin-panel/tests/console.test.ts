@@ -783,7 +783,8 @@ test('شارة التوثيق: المصدر is_verified وحده والشارة 
   // لا شارة افتراضية: القيمة الافتراضية false والشرط === true.
   assert.match(identity, /verified = false/);
   assert.match(identity, /showBadge = verified === true/);
-  assert.match(identity, /showBadge && <VerifiedBadge \/>/);
+  // الشارة مجاورة للاسم ومبوّبة بـ`showBadge` وحدها (بلا شارة بلا دليل).
+  assert.match(identity, /showBadge \? \([\s\S]*?<VerifiedBadge \/>[\s\S]*?\) : null/);
 
   const postHeader = readFileSync(new URL('../../../components/PostHeaderIdentity.tsx', import.meta.url), 'utf8');
   assert.match(postHeader, /is_verified\?: boolean/);
@@ -1033,7 +1034,7 @@ test('الشارة: عرضها مشروط بحقل verified في UserIdentity و
   // الشرط `=== true` والقيمة الافتراضية false: لا شارة مع false/null/غياب الحقل.
   assert.match(identity, /verified = false/);
   assert.match(identity, /const showBadge = verified === true/);
-  assert.match(identity, /showBadge && <VerifiedBadge \/>/);
+  assert.match(identity, /showBadge \? \([\s\S]*?<VerifiedBadge \/>[\s\S]*?\) : null/);
   // الشارة تُركَّب مرة واحدة في الاسم، ولا تتكرر.
   assert.equal((identity.match(/<VerifiedBadge \/>/g) ?? []).length, 1);
 });
