@@ -199,8 +199,7 @@ export async function readAdConsent(): Promise<{
   if (lastConsentRead === 'granted') return { read: 'granted', diagnostic: '' };
   // منح سابق لا يفسّر منعاً الآن (بعد خيارات الخصوصية لم تُقرأ الموافقة بعد):
   // هذا فشل مؤقت لا رفض.
-  const read: ConsentRead = lastConsentRead === 'granted' ? 'failed' : lastConsentRead;
-  return { read, diagnostic: lastConsentDiagnostic };
+  return { read: lastConsentRead, diagnostic: lastConsentDiagnostic };
 }
 
 /** Snapshot متزامن لقرار معروف فقط؛ لا يطلب معلومات ولا يفتح نموذج UMP. */
