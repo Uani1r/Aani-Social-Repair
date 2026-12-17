@@ -2096,51 +2096,77 @@ test('التنقل Feed ← Reels ← الشعبية: لا يُنشأ التدف
   }
 });
 
-test('إعادة فتح Feed أثناء destroy معلّق: لا جلسة ثانية قبل انتهاء الأولى', async () => {
-  const fake = createFakeApi({ destroyHangs: true });
+test('إعادة فتح Feed أثناء destroy معلّق وحدّ التوافق ممتلئ: لا جلسة ثالثة قبل نهاية destroy', async () => {
+  const fakeHome = createFakeApi({ destroyHangs: true });
+  const fakeReels = createFakeApi();
   type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
-  let first: Acquired | null = null;
-  let second: Acquired | null = null;
+  let home1: Acquired | null = null;
+  let reels: Acquired | null = null;
+  let home2: Acquired | null = null;
+  let reopenedAttempt: Promise<Acquired> | null = null;
   try {
-    first = await acquireNativeFeedManager({
-      api: fake.api,
+    home1 = await acquireNativeFeedManager({
+      api: fakeHome.api,
       unitId: 'ca-app-pub-1/2',
       feedId: 'aani-home_feed',
     });
-    assert.equal(first.ok, true);
-    if (!first.ok) return;
-    first.release();
-    await tick(20);
-    assert.equal(fake.destroyCalls(), 1, 'لم يبدأ destroy للجلسة الأولى');
+    reels = await acquireNativeFeedManager({
+      api: fakeReels.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-reels',
+    });
+    assert.equal(home1.ok, true);
+    assert.equal(reels.ok, true);
+    if (!home1.ok || !reels.ok) return;
 
-    let secondSettled = false;
-    const secondAttempt = acquireNativeFeedManager({
-      api: fake.api,
+    // إغلاق Feed الأول: يبدأ destroy لكن مقعده يبقى محجوزاً حتى ينتهي فعلاً.
+    // والـReels ما زال نشطاً، فالجلسات النشطة اثنتان = حدّ الإضافة.
+    home1.release();
+    await tick(20);
+    assert.equal(fakeHome.destroyCalls(), 1, 'لم يبدأ destroy للجلسة الأولى');
+
+    // إعادة فتح Feed الآن = جلسة ثالثة فوق السقف: تنتظر انتهاء destroy.
+    let reopenedSettled = false;
+    reopenedAttempt = acquireNativeFeedManager({
+      api: fakeHome.api,
       unitId: 'ca-app-pub-1/2',
       feedId: 'aani-home_feed',
     }).then((result) => {
-      secondSettled = true;
+      reopenedSettled = true;
       return result;
     });
     await tick(20);
-    assert.equal(fake.createCalls(), 1, 'أُنشئت جلسة ثانية قبل انتهاء destroy الأولى');
-    assert.equal(secondSettled, false, 'الجلسة الثانية لم تنتظر destroy');
+    assert.equal(fakeHome.createCalls(), 1, 'أُنشئت جلسة ثالثة قبل انتهاء destroy الأولى');
+    assert.equal(reopenedSettled, false, 'إعادة الفتح لم تنتظر destroy');
 
-    fake.releaseDestroy();
-    second = await secondAttempt;
-    assert.equal(second.ok, true, 'لم تُنشأ الجلسة الثانية بعد نهاية destroy');
-    assert.equal(fake.createCalls(), 2);
-    if (!second.ok) return;
-    assert.notEqual(second.manager, first.manager, 'أُعيد استخدام مدير مُدمَّر');
-    assert.equal(await second.manager.attach('slot-first', element), true);
-    assert.equal(second.manager.attached(), 1);
+    fakeHome.releaseDestroy();
+    home2 = await reopenedAttempt;
+    assert.equal(home2.ok, true, 'لم تُنشأ الجلسة الثانية بعد نهاية destroy');
+    assert.equal(fakeHome.createCalls(), 2);
+    if (!home2.ok) return;
+    assert.notEqual(home2.manager, home1.manager, 'أُعيد استخدام مدير مُدمَّر');
+    assert.equal(await home2.manager.attach('slot-second', element), true);
+    assert.equal(home2.manager.attached(), 1);
   } finally {
-    if (first?.ok) first.release();
-    if (second?.ok) second.release();
+    if (home1?.ok) home1.release();
+    if (reels?.ok) reels.release();
+    if (home2?.ok) home2.release();
     await tick(20);
-    fake.releaseDestroy();
+    fakeHome.releaseDestroy();
     await tick(20);
-    fake.releaseDestroy();
+    if (!home2 && reopenedAttempt) {
+      // فشل الاختبار قبل انتظار إعادة الفتح: يُستكمل الوعد المتأخر ويُحرَّر مديره.
+      const late = await reopenedAttempt.catch(() => null);
+      if (late?.ok) {
+        home2 = late;
+        home2.release();
+        await tick(20);
+        fakeHome.releaseDestroy();
+        await tick(20);
+      }
+    }
+    fakeHome.releaseDestroy();
+    await tick(20);
     await destroyNativeFeedManagers();
   }
 });
