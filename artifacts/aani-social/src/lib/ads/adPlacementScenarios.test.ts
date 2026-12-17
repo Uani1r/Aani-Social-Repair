@@ -25,6 +25,7 @@ import {
 import { createPlacementRun, type PlacementLease } from './placementRun';
 import { createAdPreloadQueue, type AdPreloadQueue } from './preload';
 import { createPopularitySlotLifecycle } from './popularitySlot';
+import { adImpressionSettlement, adShownSettlement } from './renderGate';
 import { runReservedAdFlow } from './rules';
 import type { AdResult } from './types';
 
@@ -1281,4 +1282,147 @@ test('استقلال المواضع: إلغاء التدفق لا يمسّ وس�
   await popularity.run.close();
   await tick(20);
   assert.equal(popularity.calls.dispose, 1, 'تفريغ الشعبية ليس مرة واحدة');
+});
+
+test('وسم الشعبية: التحميل لا يُظهر وnativeAdImpression يُظهره ويُثبِّت الظهور مرة واحدة', async () => {
+  const queue = createAdPreloadQueue(2);
+  const fake = createSession();
+  const manager = createNativeFeedManager({
+    feedId: 'aani-popularity-sheet',
+    handle: fake.session,
+    loadTimeoutMs: 1_000,
+  });
+  const trackerCalls = { start: 0, confirm: 0, cancel: 0 };
+  const tracker = createNativeFeedImpressionTracker({
+    reserve: async () => {
+      trackerCalls.start += 1;
+      return { allowed: true, impressionId: 'local-popularity' };
+    },
+    confirm: async () => {
+      trackerCalls.confirm += 1;
+      return true;
+    },
+    cancel: async () => {
+      trackerCalls.cancel += 1;
+      return true;
+    },
+  });
+  let impressed = false;
+  let state: 'idle' | 'loading' | 'ad' | 'none' = 'loading';
+  let renderPending = false;
+  let outcome: string | null = null;
+  let impressionPending = false;
+  let loadOutcome: 'loaded' | 'failed' | null = null;
+  let resolveLoad: (outcome: 'loaded' | 'failed') => void = () => undefined;
+  const loadPromise = new Promise<'loaded' | 'failed'>((resolve) => {
+    resolveLoad = resolve;
+  });
+  const settleLoad = (next: 'loaded' | 'failed') => {
+    if (loadOutcome !== null) return;
+    loadOutcome = next;
+    resolveLoad(next);
+  };
+  const applyImpression = () => {
+    const decision = adImpressionSettlement({
+      status: loadOutcome === null ? 'loading' : loadOutcome,
+      impressed,
+    });
+    if (!decision.confirm) return;
+    if (decision.show) {
+      impressed = true;
+      state = 'ad';
+      renderPending = false;
+    }
+    void tracker.impression();
+  };
+  const lease: PlacementLease = {
+    attach: async () => manager.attach('popularity-slot', null, {
+      onImpression: () => {
+        const decision = adImpressionSettlement({
+          status: loadOutcome === null ? 'loading' : loadOutcome,
+          impressed,
+        });
+        impressionPending = decision.pending;
+        applyImpression();
+      },
+      onFailed: () => {
+        impressionPending = false;
+        settleLoad('failed');
+      },
+      onLoadSettled: (next) => {
+        settleLoad(next);
+        if (next === 'loaded' && impressionPending) {
+          impressionPending = false;
+          applyImpression();
+        }
+      },
+    }),
+    reload: () => manager.reload('popularity-slot'),
+    loaded: () => loadPromise,
+    dispose: async () => {
+      await manager.detach('popularity-slot');
+      await tracker.cancel();
+    },
+    failure: () => manager.failure('popularity-slot'),
+  };
+  const run = createPlacementRun({
+    queue,
+    key: 'popularity:slot',
+    consent: async () => true,
+    acquire: async () => lease,
+    reserve: () => tracker.start(),
+    cancelReservation: () => tracker.cancel(),
+    settle: (next) => {
+      outcome = next;
+      if (next === 'shown') {
+        const settled = adShownSettlement(impressed);
+        state = settled.state;
+        renderPending = settled.renderPending;
+      } else {
+        state = 'none';
+      }
+    },
+  });
+  const started = run.start();
+  await tick(20);
+  assert.equal(fake.calls.includes('attach:popularity-slot'), true, 'الإعلان لم يُرفق');
+  assert.equal(trackerCalls.start, 1, 'لم يبدأ الحجز المحلي');
+
+  // نجاح التحميل وحده: لا ظهور ولا تأكيد حتى `nativeAdImpression`.
+  fake.emit('nativeAdLoaded', {
+    feedId: 'aani-popularity-sheet',
+    slotKey: 'popularity-slot',
+  });
+  assert.equal(await started, 'shown');
+  assert.equal(outcome, 'shown');
+  assert.equal(state, 'loading', 'ظهر الإعلان قبل nativeAdImpression');
+  assert.equal(renderPending, true, 'لم تبدأ نافذة الرسم بعد التحميل');
+  assert.equal(impressed, false);
+  assert.equal(trackerCalls.confirm, 0, 'تأكيد ظهور بلا حدث ظهور');
+
+  // الظهور البصري الموثّق: يُظهر مرة واحدة ويُثبِّت الظهور مرة واحدة.
+  fake.emit('nativeAdImpression', {
+    feedId: 'aani-popularity-sheet',
+    slotKey: 'popularity-slot',
+  });
+  await tick();
+  assert.equal(state, 'ad');
+  assert.equal(impressed, true);
+  assert.equal(renderPending, false);
+  assert.equal(trackerCalls.confirm, 1, 'الظهور الموثّق لم يُثبَّت مرة واحدة');
+
+  // حدث ظهور مكرر: لا تأكيد ثانٍ.
+  fake.emit('nativeAdImpression', {
+    feedId: 'aani-popularity-sheet',
+    slotKey: 'popularity-slot',
+  });
+  await tick();
+  assert.equal(trackerCalls.confirm, 1, 'تأكيد ظهور مكرر');
+
+  // الإغلاق بعد ظهور موثّق: لا تحرير للحجز المؤكد، وفصل العنصر مرة واحدة.
+  await run.close();
+  await tick(20);
+  assert.equal(state, 'ad', 'الإغلاق بعد الظهور غيّر الحالة');
+  assert.equal(manager.attached(), 0);
+  assert.equal(trackerCalls.cancel, 0, 'تحرير حجز بعد تأكيد الظهور');
 });

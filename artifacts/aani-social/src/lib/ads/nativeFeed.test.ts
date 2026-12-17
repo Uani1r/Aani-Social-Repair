@@ -59,6 +59,8 @@ function createFakeApi(options: {
   detachHangs?: boolean;
   /** إعادة تحميل أصلية معلّقة حتى تُحرَّر: التدمير لا يهدم المقبض تحتها. */
   reloadHangs?: boolean;
+  /** تدمير أصلي معلّق حتى يُحرَّر: لا يُحرَّر مقعد الجلسة إلا بعده. */
+  destroyHangs?: boolean;
 } = {}) {
   const calls: string[] = [];
   const listeners = new Map<string, Listener[]>();
@@ -73,6 +75,7 @@ function createFakeApi(options: {
   let releaseAttach: (() => void) | null = null;
   let releaseDetach: (() => void) | null = null;
   let releaseReload: (() => void) | null = null;
+  let releaseDestroy: (() => void) | null = null;
   let hangUsed = false;
 
   const handle: NativeFeedSessionHandle = {
@@ -169,6 +172,15 @@ function createFakeApi(options: {
     async destroy() {
       destroyCalls += 1;
       calls.push('destroy');
+      // تدمير أصلي معلّق: يُحرَّر بالاختبار، فلا يُحرَّر مقعد الجلسة قبله.
+      if (options.destroyHangs) {
+        await new Promise<void>((resolve) => {
+          releaseDestroy = () => {
+            calls.push('destroyed');
+            resolve();
+          };
+        });
+      }
     },
   };
 
@@ -231,6 +243,12 @@ function createFakeApi(options: {
     releaseReload() {
       const run = releaseReload;
       releaseReload = null;
+      run?.();
+    },
+    /** يُحرّر تدميراً أصلياً معلّقاً: عندها فقط يُحرَّر مقعد الجلسة. */
+    releaseDestroy() {
+      const run = releaseDestroy;
+      releaseDestroy = null;
       run?.();
     },
   };
@@ -2000,4 +2018,129 @@ test('حجز انتهى أثناء انتظار الطابور: لا تأكيد 
   await tracker.impression();
   assert.deepEqual(calls, ['reserve', 'cancel:imp-ttl'], 'تأكيد ظهور بحجز منتهٍ');
   assert.equal(tracker.confirmed(), false, 'احتساب ظهور غير مؤكد');
+});
+
+test('التنقل Feed ← Reels ← الشعبية: لا يُنشأ التدفق الثالث قبل انتهاء destroy لمدير سابق', async () => {
+  const fakeHome = createFakeApi({ destroyHangs: true });
+  const fakeReels = createFakeApi();
+  const fakePopularity = createFakeApi();
+  type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
+  let homeAcquired: Acquired | null = null;
+  let reelsAcquired: Acquired | null = null;
+  let popularityAcquired: Acquired | null = null;
+  try {
+    homeAcquired = await acquireNativeFeedManager({
+      api: fakeHome.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-home_feed',
+    });
+    reelsAcquired = await acquireNativeFeedManager({
+      api: fakeReels.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-reels',
+    });
+    assert.equal(homeAcquired.ok, true);
+    assert.equal(reelsAcquired.ok, true);
+    if (!homeAcquired.ok || !reelsAcquired.ok) return;
+    assert.equal(homeAcquired.manager.feedId, 'aani-home_feed');
+    assert.equal(reelsAcquired.manager.feedId, 'aani-reels');
+
+    // التطبيق له ثلاثة تدفقات، والإضافة تسمح بمديرين نشطين: الثالث ينتظر
+    // ولا يُرسل create قبل تحرير مورد سابق.
+    let thirdSettled = false;
+    const thirdAttempt = acquireNativeFeedManager({
+      api: fakePopularity.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-popularity-sheet',
+    }).then((result) => {
+      thirdSettled = true;
+      return result;
+    });
+    await tick(30);
+    assert.equal(fakePopularity.createCalls(), 0, 'أُنشئ تدفق ثالث قبل تحرير مورد سابق');
+    assert.equal(thirdSettled, false, 'الثالث لم ينتظر مقعداً');
+    assert.equal(fakeHome.destroyCalls(), 0);
+    assert.equal(fakeReels.destroyCalls(), 0);
+
+    // الخروج من Feed: يبدأ destroy لكن مقعده يبقى محجوزاً حتى ينتهي فعلاً.
+    homeAcquired.release();
+    await tick(20);
+    assert.equal(fakeHome.destroyCalls(), 1, 'لم يبدأ destroy للتدمير');
+    assert.equal(fakeHome.calls.includes('destroyed'), false, 'انتهى destroy فوراً');
+    assert.equal(fakePopularity.createCalls(), 0, 'أُنشئ الثالث قبل انتهاء destroy');
+    assert.equal(thirdSettled, false, 'الثالث أُنشئ أثناء destroy الجاري');
+
+    // انتهاء destroy: يُحرَّر المقعد فيُنشأ الثالث (والـReels ما زال نشطاً = 2).
+    fakeHome.releaseDestroy();
+    await tick(20);
+    const third = await thirdAttempt;
+    popularityAcquired = third;
+    assert.equal(third.ok, true, 'الثالث لم يُنشأ بعد نهاية destroy');
+    assert.equal(fakePopularity.createCalls(), 1);
+    if (!third.ok) return;
+    assert.equal(third.manager.feedId, 'aani-popularity-sheet');
+    assert.equal(await third.manager.attach('popularity-slot', element), true);
+    assert.equal(third.manager.attached(), 1);
+    assert.equal(fakeHome.createCalls(), 1);
+    assert.equal(fakeReels.createCalls(), 1);
+    assert.equal(fakePopularity.createCalls(), 1);
+  } finally {
+    if (homeAcquired?.ok) homeAcquired.release();
+    if (reelsAcquired?.ok) reelsAcquired.release();
+    if (popularityAcquired?.ok) popularityAcquired.release();
+    await tick(20);
+    fakeHome.releaseDestroy();
+    await tick(20);
+    fakeHome.releaseDestroy();
+    await destroyNativeFeedManagers();
+  }
+});
+
+test('إعادة فتح Feed أثناء destroy معلّق: لا جلسة ثانية قبل انتهاء الأولى', async () => {
+  const fake = createFakeApi({ destroyHangs: true });
+  type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
+  let first: Acquired | null = null;
+  let second: Acquired | null = null;
+  try {
+    first = await acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-home_feed',
+    });
+    assert.equal(first.ok, true);
+    if (!first.ok) return;
+    first.release();
+    await tick(20);
+    assert.equal(fake.destroyCalls(), 1, 'لم يبدأ destroy للجلسة الأولى');
+
+    let secondSettled = false;
+    const secondAttempt = acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-home_feed',
+    }).then((result) => {
+      secondSettled = true;
+      return result;
+    });
+    await tick(20);
+    assert.equal(fake.createCalls(), 1, 'أُنشئت جلسة ثانية قبل انتهاء destroy الأولى');
+    assert.equal(secondSettled, false, 'الجلسة الثانية لم تنتظر destroy');
+
+    fake.releaseDestroy();
+    second = await secondAttempt;
+    assert.equal(second.ok, true, 'لم تُنشأ الجلسة الثانية بعد نهاية destroy');
+    assert.equal(fake.createCalls(), 2);
+    if (!second.ok) return;
+    assert.notEqual(second.manager, first.manager, 'أُعيد استخدام مدير مُدمَّر');
+    assert.equal(await second.manager.attach('slot-first', element), true);
+    assert.equal(second.manager.attached(), 1);
+  } finally {
+    if (first?.ok) first.release();
+    if (second?.ok) second.release();
+    await tick(20);
+    fake.releaseDestroy();
+    await tick(20);
+    fake.releaseDestroy();
+    await destroyNativeFeedManagers();
+  }
 });

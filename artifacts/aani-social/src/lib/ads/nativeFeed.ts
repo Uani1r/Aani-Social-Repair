@@ -387,6 +387,65 @@ export const NATIVE_FEED_LOAD_TIMEOUT_MS = 10_000;
  */
 export const NATIVE_FEED_PREPARE_TIMEOUT_MS = 4_000;
 
+/**
+ * حد SDK للإضافة 8.5.1: مديران NativeAdFeed نشطان معاً على الأكثر
+ * (`MAX_ACTIVE_FEEDS = 2` في `native-ad-feed.ts` و`NativeAdFeedSessions.kt`).
+ * التطبيق له ثلاثة تدفقات (Feed وReels والشعبية)، فلا يُنشأ الثالث قبل أن ينتهي
+ * `destroy()` لمدير سابق فعلاً — الحدّ داخل الإضافة لا يُغيّر هنا، بل ننتظر مقعداً.
+ */
+export const MAX_ACTIVE_NATIVE_FEED_SESSIONS = 2;
+let activeFeedSessions = 0;
+const feedSessionWaiters: Array<() => void> = [];
+
+/** يحجز مقعد جلسة نشطة بعد انتظار انتهاء Destroy لمدير سابق فعلاً. */
+async function acquireFeedSessionSlot(): Promise<void> {
+  while (activeFeedSessions >= MAX_ACTIVE_NATIVE_FEED_SESSIONS) {
+    await new Promise<void>((resolve) => feedSessionWaiters.push(resolve));
+  }
+  activeFeedSessions += 1;
+}
+
+/** يحرّر مقعد جلسة واحدة ويوقظ منتظراً واحداً (الناجي يعيد فحص الحدّ). */
+function releaseFeedSessionSlot(): void {
+  if (activeFeedSessions <= 0) return;
+  activeFeedSessions -= 1;
+  const wake = feedSessionWaiters.shift();
+  wake?.();
+}
+
+/**
+ * يعدّ الجلسة نشطة من نجاح `api.create` حتى انتهاء `destroy()` فعلاً (لا عند
+ * طلب الإغلاق)، فلا يُنشأ تدفق ثالث فوق حدّ الإضافة قبل تحرير مورد سابق.
+ */
+function wrapFeedSessionHandle(raw: NativeFeedSessionHandle): NativeFeedSessionHandle {
+  let released = false;
+  const release = (): void => {
+    if (released) return;
+    released = true;
+    releaseFeedSessionSlot();
+  };
+  return {
+    attach: raw.attach ? (slotKey, element) => raw.attach!(slotKey, element) : undefined,
+    detach: raw.detach ? (element) => raw.detach!(element) : undefined,
+    reload: raw.reload ? (slotKey) => raw.reload!(slotKey) : undefined,
+    addListener: raw.addListener
+      ? (event, listener) => raw.addListener!(event, listener)
+      : undefined,
+    pause: raw.pause ? () => raw.pause!() : undefined,
+    resume: raw.resume ? () => raw.resume!() : undefined,
+    invalidateLayout: raw.invalidateLayout
+      ? () => raw.invalidateLayout!()
+      : undefined,
+    destroy: async () => {
+      try {
+        await raw.destroy();
+      } finally {
+        release();
+      }
+    },
+  };
+}
+
 export function createNativeFeedManager(input: {
   feedId: string;
   handle: NativeFeedSessionHandle;
@@ -1095,6 +1154,8 @@ interface PendingManager {
 
 const feedManagers = new Map<string, FeedManagerEntry>();
 const pendingManagers = new Map<string, PendingManager>();
+/** تدمير جارٍ لمدير لا يُحسب مقعده محرَّراً إلا بعد انتهائه فعلاً. */
+const pendingFeedDestroys = new Set<Promise<void>>();
 let overlayObserver: MutationObserver | null = null;
 
 /**
@@ -1204,7 +1265,12 @@ async function releaseManager(feedId: string): Promise<void> {
   feedManagers.delete(feedId);
   entry.unwatch();
   if (feedManagers.size === 0) stopOverlayWatch();
-  await entry.manager.destroy();
+  let destroying!: Promise<void>;
+  destroying = entry.manager.destroy().catch(() => undefined).finally(() => {
+    pendingFeedDestroys.delete(destroying);
+  });
+  pendingFeedDestroys.add(destroying);
+  await destroying;
 }
 
 /**
@@ -1245,16 +1311,20 @@ async function createManagerOnce(input: {
   prepareTimeoutMs?: number;
 }): Promise<ManagerCreation> {
   if (!input.api) return { ok: false, reason: 'unsupported' };
+  // لا يُنشأ تدفق ثالث فوق حدّ الإضافة: ننتظر انتهاء destroy لمدير سابق فعلاً.
+  await acquireFeedSessionSlot();
   let handle: NativeFeedSessionHandle;
   const { template, ...createOptions } = input.createOptions ?? {};
   try {
-    handle = await input.api.create({
+    const rawHandle = await input.api.create({
       feedId: input.feedId,
       adId: input.unitId.trim(),
       template: template ?? input.api.mediumTemplate,
       ...createOptions,
     });
+    handle = wrapFeedSessionHandle(rawHandle);
   } catch (error) {
+    releaseFeedSessionSlot();
     // خطأ إنشاء المدير الأصلي يُحفظ كما هو للتشخيص (لا يُسقَط إلى خطأ بلا تفاصيل).
     return { ok: false, reason: 'error', error };
   }
@@ -1355,11 +1425,18 @@ export async function acquireNativeFeedManager(input: {
     pendingManagers.set(feedId, slot);
     slot.promise = createManagerOnce({ ...input, unitId, feedId, overlay })
       .catch((error): ManagerCreation => ({ ok: false, reason: 'error', error }))
-      .then((result) => {
+      .then(async (result): Promise<ManagerCreation> => {
         // الوعد يُزال بعد الحسم: نجاح يترك المدير في الخريطة، وفشل يسمح بإعادة
         // المحاولة بإنشاء جديد.
-        if (pendingManagers.get(feedId) === slot) pendingManagers.delete(feedId);
+        const stillPending = pendingManagers.get(feedId) === slot;
+        if (stillPending) pendingManagers.delete(feedId);
         if (!result.ok) return result;
+        if (!stillPending) {
+          // أُلغي الانتظار (تنظيف اختبار): يُدمَّر المدير ولا يُترك بلا مرجع.
+          result.unwatch();
+          await result.manager.destroy();
+          return { ok: false, reason: 'error' };
+        }
         feedManagers.set(feedId, {
           manager: result.manager,
           users: slot.users,
@@ -1391,6 +1468,7 @@ export async function acquireNativeFeedManager(input: {
 /** للاختبار: يُدمّر كل المديرين المشتركين (لا يُستدعى في الإنتاج). */
 export async function destroyNativeFeedManagers(): Promise<void> {
   const managers = [...feedManagers.values()];
+  const releases = [...pendingFeedDestroys];
   feedManagers.clear();
   pendingManagers.clear();
   stopOverlayWatch();
@@ -1399,4 +1477,5 @@ export async function destroyNativeFeedManagers(): Promise<void> {
     entry.unwatch();
     await quietly(() => entry.manager.destroy());
   }
+  await Promise.all(releases);
 }

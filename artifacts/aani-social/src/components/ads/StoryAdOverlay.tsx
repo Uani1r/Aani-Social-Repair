@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { activePlacementSettings, createStoryAdRequestGate, requestAd } from '@/lib/ads';
 import {
+  adFailureReasonFor,
   createAdFailureDiagnostic,
   logAdFailureDiagnostic,
   type AdFailureDiagnostic,
@@ -119,9 +120,11 @@ export default function StoryAdOverlay({ settings, onDone }: StoryAdOverlayProps
       }
       // تعذّر التحميل أو غياب المخزون أو الإلغاء: يُغلق الإعلان وتُستأنف القصة.
       // التشخيص يصل من المزوّد في النتيجة (Debug وحده) ويُعرض مؤقتاً صغيراً.
+      const stage = result.reason === 'consent' ? 'consent' : 'prepare';
       const nextDiagnostic = result.diagnostic ?? createAdFailureDiagnostic({
         placement: 'stories',
-        stage: result.reason === 'consent' ? 'consent' : 'prepare',
+        stage,
+        reason: adFailureReasonFor({ reason: result.reason, stage }),
       });
       showDiagnosticThenFinish(nextDiagnostic ?? null);
     })();

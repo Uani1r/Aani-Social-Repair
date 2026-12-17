@@ -348,9 +348,14 @@ test('لا إعلان وهمي: لا عرض قبل nativeAdLoaded، ولا مس�
   assert.equal(popularityBanner.includes('createPopularitySlotLifecycle({'), true);
   assert.equal(popularityBanner.includes('const showing = state === \'ad\';'), true);
   assert.equal(
-    popularityBanner.includes('pointer-events-none h-0 w-full overflow-hidden'),
+    popularityBanner.includes('ad-popularity-loading flex shrink-0 items-stretch gap-2 px-3 py-1'),
     true,
-    'حاوية بلا مساحة أثناء التحميل',
+    'حاوية الشعبية أثناء التحميل بمساحتها الحقيقية',
+  );
+  assert.equal(
+    popularityBanner.includes('pointer-events-none h-0 w-full overflow-hidden'),
+    false,
+    'حاوية الشعبية ما زالت مقصوصة بارتفاع صفري',
   );
   assert.equal(popularityBanner.includes('managerRef.current?.invalidateLayout()'), true);
   assert.equal(popularityBanner.includes('data-ad-state'), true);
@@ -770,13 +775,44 @@ test('بانر الشعبية: شريط أفقي صغير بأصغر مقاس ي
     'العلامة بعد الشريحة',
   );
 
-  // أثناء التحميل أو الفشل: لا مساحة محجوزة ولا صندوق أسود، ولا إعلان مخفيّ.
-  assert.equal(popularityBanner.includes('pointer-events-none h-0 w-full overflow-hidden'), true);
+  // أثناء التحميل: الحاوية الخارجية بمساحتها الحقيقية (120px) وبلا قصّ بارتفاع
+  // صفري، و`ad-popularity-loading` تخفيها بلا خلفية ولا حدود حتى الظهور؛ ثم
+  // يظهر الشريط والعلامتان بعد `nativeAdImpression` وحده.
+  assert.equal(
+    popularityBanner.includes('ad-popularity-loading flex shrink-0 items-stretch gap-2 px-3 py-1'),
+    true,
+    'حاوية الشعبية أثناء التحميل بلا مساحة حقيقية',
+  );
+  assert.equal(
+    popularityBanner.includes('pointer-events-none h-0 w-full overflow-hidden'),
+    false,
+    'حاوية الشعبية ما زالت مقصوصة بارتفاع صفري',
+  );
   assert.equal(popularityBanner.includes("if (!canShow) return null;"), true);
+  assert.equal(popularityBanner.includes('if (!open) return null;'), true);
   // فشل التحميل يعرض تشخيصاً مؤقتاً في Debug وحده (بلا data-ad-placement).
   assert.equal(popularityBanner.includes("if (state === 'none') return <AdFailureNote"), true);
   assert.equal(popularityBanner.includes("data-ad-state={showing ? 'shown' : 'loading'}"), true);
-  assert.equal(popularityBanner.includes("setState(outcome === 'shown' ? 'ad' : 'none')"), true);
+  // الظهور البصري الموثّق (`nativeAdImpression`) هو الذي يظهر الشريط، لا
+  // `nativeAdLoaded` وحده؛ وانتهاء نافذة الرسم بلا ظهور يسحب المساحة.
+  assert.equal(popularityBanner.includes('adShownSettlement(impressedRef.current)'), true);
+  assert.equal(popularityBanner.includes('setRenderPending(settledShown.renderPending)'), true);
+  assert.equal(popularityBanner.includes('adImpressionSettlement({'), true);
+  assert.equal(
+    popularityBanner.includes("status: loadOutcome === null ? 'loading' : loadOutcome"),
+    true,
+  );
+  assert.equal(popularityBanner.includes('impressionPending = decision.pending;'), true);
+  assert.equal(popularityBanner.includes("if (outcome === 'loaded' && impressionPending)"), true);
+  assert.equal(popularityBanner.includes('impressionPending = false;'), true);
+  assert.equal(popularityBanner.includes('AD_RENDER_TIMEOUT_MS'), true);
+  assert.equal(popularityBanner.includes('loaded_but_not_rendered'), true);
+  assert.equal(popularityBanner.includes('createNativeFeedImpressionTracker('), true);
+  assert.equal(popularityBanner.includes('onImpression: () => {'), true);
+  assert.equal(popularityBanner.includes('reserve: () => tracker.start()'), true);
+  assert.equal(popularityBanner.includes('cancelReservation: () => tracker.cancel()'), true);
+  assert.equal(popularityBanner.includes('void tracker.impression();'), true);
+  assert.equal(popularityBanner.includes('adFailureReasonFor({ reason, stage })'), true);
 
   // نوع الوحدة والقالب والطابور والمدير والموافقة كما هي (لا تغيير وظيفي).
   assert.equal(popularityBanner.includes('smallTemplate'), true);
@@ -784,6 +820,45 @@ test('بانر الشعبية: شريط أفقي صغير بأصغر مقاس ي
   assert.equal(popularityBanner.includes('adPreloadQueue'), true);
   assert.equal(popularityBanner.includes('acquireNativeFeedManager('), true);
   assert.equal(popularityBanner.includes('consent: () => ensureAdConsent()'), true);
+});
+
+test('حاوية الشعبية قابلة للقياس أثناء التحميل: لا قصّ صفري ولا خلفية حتى الظهور', () => {
+  const css = read('./index.css');
+  const start = css.indexOf('.ad-popularity-loading {');
+  assert.notEqual(start, -1, 'فئة تحميل حاوية الشعبية مفقودة');
+  const block = css.slice(start, css.indexOf('}', start) + 1);
+  // الحاوية الخارجية لا تُقصّ ولا تنهار إلى ارتفاع صفر أثناء التحميل.
+  assert.equal(block.includes('height: 0'), false, 'ارتفاع صفري في حاوية التحميل');
+  assert.equal(block.includes('overflow: hidden'), false, 'قصّ الحاوية أثناء التحميل');
+  // لكنها خفية بلا خلفية ولا حدود، فلا صندوق أسود ولا عنوان قبل الظهور.
+  assert.equal(block.includes('opacity: 0'), true, 'الحاوية ظاهرة أثناء التحميل');
+  assert.equal(block.includes('pointer-events: none'), true, 'الحاوية تلتقط اللمس أثناء التحميل');
+  assert.equal(block.includes('background: transparent'), true, 'خلفية ظاهرة أثناء التحميل');
+  assert.equal(block.includes('border: 0'), true, 'حدود ظاهرة أثناء التحميل');
+  assert.equal(block.includes('box-shadow: none'), true, 'ظل ظاهر أثناء التحميل');
+
+  // العنصر الداخلي يحمل ارتفاع 120px (أو 50px للويب) في حالتي التحميل والظهور،
+  // فلا يقيس SDK مساحة صفرية، ولا تتغيّر الهندسة بين الحالتين.
+  assert.match(popularityBanner, /style=\{\{ height: isWeb \? WEB_AD_SLOT_HEIGHT : AD_SLOT_HEIGHT \}\}/);
+  assert.equal(popularityBanner.includes('style={{ height: isWeb ? WEB_AD_SLOT_HEIGHT : AD_SLOT_HEIGHT }}'), true);
+  assert.equal(/const AD_SLOT_HEIGHT = 120;/.test(popularityBanner), true);
+  // الشريط والعلامتان يظهران في حالة `ad` وحدها، والحاوية موجودة أثناء `loading`.
+  assert.equal(
+    popularityBanner.includes("? 'flex shrink-0 items-stretch gap-2 border-b border-white/10 px-3 py-1'"),
+    true,
+  );
+  assert.equal(
+    popularityBanner.includes(": 'ad-popularity-loading flex shrink-0 items-stretch gap-2 px-3 py-1'"),
+    true,
+  );
+  assert.equal(popularityBanner.includes('{showing ? ('), true, 'العلامات تظهر قبل الظهور الموثّق');
+  assert.equal(popularityBanner.includes("aria-hidden={showing ? undefined : true}"), true);
+  // حالة التحميل تُعلن `loading` في DOM والظهور `shown` بعده وحده.
+  assert.equal(popularityBanner.includes("data-ad-state={showing ? 'shown' : 'loading'}"), true);
+  // الظهور لا يبدأ من `idle` المنقوص: الحالة تُضبط `loading` عند بدء الطلب.
+  assert.equal(popularityBanner.includes("setState('loading')"), true);
+  assert.equal(popularityBanner.includes("setState(settledShown.state)"), true);
+  assert.equal(popularityBanner.includes("setRenderPending(settledShown.renderPending)"), true);
 });
 
 test('نافذة الشعبية: ارتفاع 90dvh وكل العناصر ظاهرة عند الفتح بلا تمرير', () => {

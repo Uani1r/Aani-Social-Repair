@@ -260,6 +260,34 @@ export function describeAdConsentDiagnostic(
 }
 
 /**
+ * خطأ فشل الموافقة/التهيئة (UMP أو `AdMob.initialize()`): يحمل المرحلة الحقيقية
+ * التي توقف عندها المسار وقيم `canRequestAds` والخطأ الأصلي للتشخيص.
+ *
+ * لا يُرمى عند رفض المستخدم الصريح (`denied`)، بل عند الفشل المؤقت وحده، فتُفرَّق
+ * الموافقة المرفوضة من فشل SDK/التهيئة ولا تُحوَّل حالة UMP وحدها إلى سماح.
+ */
+export class AdConsentError extends Error {
+  readonly consentStage: AdConsentStage;
+  readonly umpStatus: string;
+  readonly canRequestAds: string;
+  readonly formAvailable: string;
+  readonly privacyOptions: string;
+  readonly domain = 'ump';
+  constructor(diagnostic: AdConsentDiagnostic, cause?: unknown) {
+    super(describeAdConsentDiagnostic(diagnostic));
+    this.name = 'AdConsentError';
+    this.consentStage = diagnostic.stage;
+    this.umpStatus = diagnostic.status;
+    this.canRequestAds = diagnostic.canRequestAds;
+    this.formAvailable = diagnostic.formAvailable;
+    this.privacyOptions = diagnostic.privacyOptions;
+    if (cause !== undefined) {
+      (this as Error & { cause?: unknown }).cause = cause;
+    }
+  }
+}
+
+/**
  * هل يُسمح بطلب إعلان؟ فقط بـ`canRequestAds === true` صريحة من UMP.
  * غياب الحقل أو فشل القراءة = لا إعلان (fail-closed).
  */
@@ -616,6 +644,8 @@ export interface AdConsentFlowResult {
   outcome: AdConsentOutcome;
   /** تشخيص مؤقت آمن: المرحلة والقيم الحقيقية (مفيد في النجاح أيضاً). */
   diagnostic: AdConsentDiagnostic;
+  /** الخطأ الأصلي من UMP أو `initialize()` عند الفشل المؤقت (للتشخيص). */
+  error?: unknown;
 }
 
 /** توقف المسار: لا تهيئة ولا إعلان، وفشل مؤقت (أو رفض) مع تشخيصه. */
@@ -632,6 +662,7 @@ function stoppedConsentFlow(
     trackingRequested: false,
     outcome,
     diagnostic: readAdConsentDiagnostic(stage, info, error),
+    ...(error !== undefined ? { error } : {}),
   };
 }
 
