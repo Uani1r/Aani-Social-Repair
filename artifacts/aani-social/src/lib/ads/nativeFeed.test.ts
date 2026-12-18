@@ -2774,6 +2774,7 @@ function assertSanitizedNativeLog(warnings: string[], prefix: string): void {
 
 test('سجل pause failed ينقّي الخطأ ولا يسجّل الكائن الخام', async () => {
   const fake = createFakeApi({ pauseError: sensitiveNativeLogError() });
+  fake.setPauseFails(true);
   const manager = createDirectManager({
     feedId: 'aani-test-log-pause-failed',
     fake,
