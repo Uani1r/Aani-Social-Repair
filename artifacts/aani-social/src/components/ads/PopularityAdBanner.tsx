@@ -299,12 +299,12 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
         }
       } catch (error) {
         importFailed = true;
-        importError = error;
+        importError = tagAdOperation(error, 'import');
         api = null;
       }
       if (!api) {
         // فشل استيراد الإضافة خطأ أصلي يُمرَّر للتشخيص، لا يُسقط إلى no_provider.
-        if (importFailed) throw tagAdOperation(importError, 'import');
+        if (importFailed) throw importError;
         return null;
       }
 
@@ -319,7 +319,10 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
       });
       if (!acquired.ok) {
         // خطأ إنشاء/تهيئة المدير الأصلي يُمرَّر للتشخيص كما هو.
-        if (acquired.error !== undefined) throw tagAdOperation(acquired.error, 'create');
+        if (acquired.error !== undefined) {
+          acquired.error = tagAdOperation(acquired.error, 'create');
+        }
+        if (acquired.error !== undefined) throw acquired.error;
         if (acquired.reason === 'error') {
           throw tagAdOperation(new Error('native feed manager create failed'), 'create');
         }
