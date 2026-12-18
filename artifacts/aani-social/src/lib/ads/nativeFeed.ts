@@ -45,7 +45,51 @@
  *   فتغطي صلاحيته (دقيقتان) التحميل نفسه لا انتظار المقعد.
  */
 
+import { sanitizeAdDiagnosticText } from './adDiagnosticSanitize';
 import { AD_RESERVATION_TTL_MS } from './types';
+
+/**
+ * يستخرج سياق خطأ منقّى للتسجيل: لا يُسجَّل كائن error الخام، وتبقى أسماء
+ * المفاتيح ظاهرة مع حجب قيمها الحساسة عبر المنقّي الموحّد.
+ */
+function describeNativeFeedLogError(error: unknown): string {
+  const sanitize = (value: unknown, maxLength = 300): string => (
+    sanitizeAdDiagnosticText(value, maxLength) ?? ''
+  );
+  if (typeof error === 'string') {
+    return sanitize(error) || '[محجوب]';
+  }
+  if (error instanceof Error) {
+    const name = sanitize(error.name, 40) || 'Error';
+    const message = sanitize(error.message);
+    return message ? `${name}: ${message}` : name;
+  }
+  if (error && typeof error === 'object') {
+    const record = error as Record<string, unknown>;
+    const code = record.code !== undefined ? sanitize(String(record.code), 40) : '';
+    const domain = typeof record.domain === 'string' ? sanitize(record.domain, 120) : '';
+    const messageValue = record.message ?? record.errorMessage;
+    const message = typeof messageValue === 'string'
+      ? sanitize(messageValue)
+      : messageValue instanceof Error
+        ? sanitize(messageValue.message)
+        : '';
+    const parts: string[] = [];
+    if (code) parts.push(`code=${code}`);
+    if (domain) parts.push(`domain=${domain}`);
+    if (message) parts.push(`message=${message}`);
+    if (parts.length > 0) return parts.join(' ');
+    try {
+      return sanitize(JSON.stringify(error)) || '[محجوب]';
+    } catch {
+      return '[محجوب]';
+    }
+  }
+  if (error !== undefined && error !== null) {
+    return sanitize(String(error)) || '[محجوب]';
+  }
+  return '[محجوب]';
+}
 
 /**
  * حجز الظهور وربطه بدورة حياة Native Feed: حجز قبل الإنشاء، وتأكيد واحد عند
@@ -815,7 +859,7 @@ export function createNativeFeedManager(input: {
           pauseFailed = true;
           pauseDone = false;
           try {
-            console.warn('[ads] native feed pause failed', error);
+            console.warn('[ads] native feed pause failed', describeNativeFeedLogError(error));
           } catch {
             // حتى تعذّر التسجيل لا يُعدّ الإيقاف ناجحاً.
           }
@@ -849,7 +893,7 @@ export function createNativeFeedManager(input: {
       pauseFailed = true;
       pauseDone = false;
       try {
-        console.warn('[ads] native feed resume failed', error);
+        console.warn('[ads] native feed resume failed', describeNativeFeedLogError(error));
       } catch {
         // تعذّر التسجيل لا يغيّر الحالة الآمنة.
       }
@@ -1099,7 +1143,7 @@ export function createNativeFeedManager(input: {
       } catch (error) {
         // فشل إعادة القياس لا يُسقط الإعلان ولا يغيّر حجزه.
         try {
-          console.warn('[ads] native feed invalidateLayout failed', error);
+          console.warn('[ads] native feed invalidateLayout failed', describeNativeFeedLogError(error));
         } catch {
           // حتى تعذّر التسجيل لا يتغيّر شيء.
         }
@@ -1309,7 +1353,7 @@ const documentOverlay: NativeFeedOverlayState = createDocumentOverlayState();
 /** يسجّل فشل تدمير المدير بلا تغيير حالة الحجز ولا المورد. */
 function logFeedDestroyFailure(error: unknown): void {
   try {
-    console.warn('[ads] native feed manager destroy failed', error);
+    console.warn('[ads] native feed manager destroy failed', describeNativeFeedLogError(error));
   } catch {
     // تعذّر التسجيل لا يغيّر بقاء المقعد محجوزاً.
   }

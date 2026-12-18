@@ -65,6 +65,11 @@ function createFakeApi(options: {
   destroyHangs?: boolean;
   /** عدد محاولات destroy التي ترفض (مرة أو أكثر): المقعد يبقى محجوزاً. */
   destroyFailures?: number;
+  /** أخطاء مخصّصة لسجلات الفشل (اختبار تنقية القيم الحساسة). */
+  pauseError?: unknown;
+  resumeError?: unknown;
+  invalidateError?: unknown;
+  destroyError?: unknown;
 } = {}) {
   const calls: string[] = [];
   const listeners = new Map<string, Listener[]>();
@@ -157,7 +162,7 @@ function createFakeApi(options: {
       calls.push('pause:start');
       if (pauseFails) {
         calls.push('pause:fail');
-        throw new Error('pause failed');
+        throw options.pauseError ?? new Error('pause failed');
       }
       if (!pauseBlocked) {
         calls.push('pause:end');
@@ -169,13 +174,20 @@ function createFakeApi(options: {
       // حسم الإخفاء الجاري: نجاح (pause:end) أو رفض (pause:fail).
       if (failed) {
         calls.push('pause:fail');
-        throw new Error('pause failed');
+        throw options.pauseError ?? new Error('pause failed');
       }
       calls.push('pause:end');
     },
     resume() {
       calls.push('resume');
+      if (options.resumeError !== undefined) throw options.resumeError;
     },
+    invalidateLayout: options.invalidateError !== undefined
+      ? async () => {
+        calls.push('invalidateLayout');
+        throw options.invalidateError;
+      }
+      : undefined,
     async destroy() {
       destroyCalls += 1;
       calls.push('destroy');
@@ -192,7 +204,7 @@ function createFakeApi(options: {
       if (destroyFailures > 0) {
         destroyFailures -= 1;
         calls.push('destroy:fail');
-        throw new Error('destroy failed');
+        throw options.destroyError ?? new Error('destroy failed');
       }
     },
   };
@@ -2724,3 +2736,134 @@ for (const kind of ['attach', 'detach', 'reload'] as const) {
     await runPendingDestroyFailureCase(kind);
   });
 }
+
+
+
+const SENSITIVE_NATIVE_LOG_JWT =
+  'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-value';
+
+function sensitiveNativeLogError(): Error {
+  return new Error(
+    'accessToken=SECRET_ACCESS apiKey=SECRET_APIKEY '
+    + 'Cookie: session=SECRET_COOKIE Authorization: Bearer SECRET_BEARER '
+    + `credentials=SECRET_CRED ${SENSITIVE_NATIVE_LOG_JWT} user@example.com`,
+  );
+}
+
+function assertSanitizedNativeLog(warnings: string[], prefix: string): void {
+  const line = warnings.find((warning) => warning.includes(prefix));
+  assert.ok(line, `لم يُسجَّل الفشل: ${prefix}`);
+  for (const secret of [
+    'SECRET_ACCESS',
+    'SECRET_APIKEY',
+    'SECRET_COOKIE',
+    'SECRET_BEARER',
+    'SECRET_CRED',
+    'eyJhbGciOiJIUzI1NiJ9',
+    'signature-value',
+    'user@example.com',
+  ]) {
+    assert.equal(line?.includes(secret), false, `تسرّب ${secret} في: ${line}`);
+  }
+  for (const key of ['accessToken', 'apiKey', 'Cookie', 'Authorization', 'credentials']) {
+    assert.ok(line?.includes(key), `اسم المفتاح محجوب: ${key}`);
+  }
+  assert.ok(line?.includes('[محجوب]'), `البديل غائب في: ${line}`);
+  assert.equal(line?.includes('[object Object]'), false, 'سُجّل كائن الخطأ الخام');
+}
+
+test('سجل pause failed ينقّي الخطأ ولا يسجّل الكائن الخام', async () => {
+  const fake = createFakeApi({ pauseError: sensitiveNativeLogError() });
+  const manager = createDirectManager({
+    feedId: 'aani-test-log-pause-failed',
+    fake,
+    prepareTimeoutMs: 20,
+  });
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map((arg) => String(arg)).join(' '));
+  };
+  try {
+    assert.equal(await manager.pause(), false);
+    assertSanitizedNativeLog(warnings, 'native feed pause failed');
+  } finally {
+    console.warn = originalWarn;
+    await manager.destroy().catch(() => undefined);
+    await destroyNativeFeedManagers();
+  }
+});
+
+test('سجل resume failed ينقّي الخطأ ولا يسجّل الكائن الخام', async () => {
+  const fake = createFakeApi({ resumeError: sensitiveNativeLogError() });
+  const manager = createDirectManager({
+    feedId: 'aani-test-log-resume-failed',
+    fake,
+    prepareTimeoutMs: 20,
+  });
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map((arg) => String(arg)).join(' '));
+  };
+  try {
+    assert.equal(await manager.pause(), true);
+    assert.equal(manager.resume(), false);
+    assertSanitizedNativeLog(warnings, 'native feed resume failed');
+  } finally {
+    console.warn = originalWarn;
+    await manager.destroy().catch(() => undefined);
+    await destroyNativeFeedManagers();
+  }
+});
+
+test('سجل invalidateLayout failed ينقّي الخطأ ولا يسجّل الكائن الخام', async () => {
+  const fake = createFakeApi({ invalidateError: sensitiveNativeLogError() });
+  const manager = createDirectManager({
+    feedId: 'aani-test-log-invalidate-failed',
+    fake,
+    prepareTimeoutMs: 20,
+  });
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map((arg) => String(arg)).join(' '));
+  };
+  try {
+    assert.equal(await manager.invalidateLayout(), false);
+    assertSanitizedNativeLog(warnings, 'native feed invalidateLayout failed');
+  } finally {
+    console.warn = originalWarn;
+    await manager.destroy().catch(() => undefined);
+    await destroyNativeFeedManagers();
+  }
+});
+
+test('سجل destroy failed ينقّي الخطأ ولا يسجّل الكائن الخام', async () => {
+  const fake = createFakeApi({
+    destroyFailures: 1,
+    destroyError: sensitiveNativeLogError(),
+  });
+  const acquired = await acquireNativeFeedManager({
+    api: fake.api,
+    unitId: 'ca-app-pub-1/2',
+    feedId: 'aani-test-log-destroy-failed',
+    prepareTimeoutMs: 20,
+  });
+  assert.equal(acquired.ok, true);
+  if (!acquired.ok) return;
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map((arg) => String(arg)).join(' '));
+  };
+  try {
+    acquired.release();
+    await tick(30);
+    assertSanitizedNativeLog(warnings, 'native feed manager destroy failed');
+  } finally {
+    console.warn = originalWarn;
+    await acquired.manager.destroy().catch(() => undefined);
+    await destroyNativeFeedManagers();
+  }
+});
