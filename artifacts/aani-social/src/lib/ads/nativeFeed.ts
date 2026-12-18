@@ -1353,13 +1353,31 @@ function startRetirement(feedId: string, entry: FeedManagerEntry): Promise<void>
   return task;
 }
 
+/**
+ * يحفظ مرجع مدير فشل تنظيفه أثناء الإنشاء (فشل `ready` أو `pause` ثم فشل
+ * `destroy`)، فلا يبقى مقعد الجلسة محجوزاً بلا مسار إعادة محاولة.
+ *
+ * يدخل في آلية `retirement` نفسها: يبقى في `feedManagers` بحالة فشل حتى نجاح
+ * `raw.destroy()` فعلاً، ويعاد تدميره عند طلب التدفق نفسه أو أي تدفق جديد.
+ */
+function retainFailedManager(feedId: string, manager: NativeFeedManager): void {
+  feedManagers.set(feedId, {
+    manager,
+    users: 0,
+    unwatch: () => undefined,
+    retirement: { failed: true, task: null },
+  });
+}
+
 /** يعيد محاولة تدمير أي مدير فشل تدميره (لا يُنشئ مديراً بديلاً بنفسه). */
-function retryFailedRetirements(): void {
+async function retryFailedRetirements(): Promise<void> {
+  const attempts: Promise<void>[] = [];
   for (const [feedId, entry] of [...feedManagers]) {
     const retirement = entry.retirement;
-    if (!retirement || retirement.task || !retirement.failed) continue;
-    void startRetirement(feedId, entry).catch(logFeedDestroyFailure);
+    if (!retirement || retirement.failed === false || retirement.task) continue;
+    attempts.push(startRetirement(feedId, entry));
   }
+  if (attempts.length > 0) await Promise.all(attempts);
 }
 
 async function releaseManager(feedId: string): Promise<void> {
@@ -1438,9 +1456,14 @@ async function createManagerOnce(input: {
       return { ok: false, reason: 'error', error };
     }
   }
-  // محاولة تلقائية لتدمير أي مدير آخر فشل تدميره قبل انتظار مقعد الجلسة،
-  // فلا يبقى الطالب الجديد معلّقاً والمقعد محجوز بلا إعادة محاولة.
-  retryFailedRetirements();
+  // محاولة إعادة محاولة تدمير أي مدير آخر فشل تدميره قبل انتظار مقعد الجلسة
+  // أو إنشاء بديل، فلا يبقى الطالب الجديد معلّقاً ولا يُنشأ مدير قبل نجاح
+  // التدمير.
+  try {
+    await retryFailedRetirements();
+  } catch (error) {
+    return { ok: false, reason: 'error', error };
+  }
   // لا يُنشأ تدفق ثالث فوق حدّ الإضافة: ننتظر انتهاء destroy لمدير سابق فعلاً.
   await acquireFeedSessionSlot();
   let handle: NativeFeedSessionHandle;
@@ -1469,7 +1492,14 @@ async function createManagerOnce(input: {
   const ready = await manager.ready();
   if (!ready) {
     const error = manager.initializationError?.();
-    await manager.destroy();
+    try {
+      await manager.destroy();
+    } catch (destroyError) {
+      // فشل تنظيف المدير قبل تسجيله: يُحفظ مرجعه في سجل retirement فلا
+      // يبقى مقعد الجلسة محجوزاً بلا مسار إعادة محاولة.
+      retainFailedManager(input.feedId, manager);
+      throw destroyError;
+    }
     return error !== undefined
       ? { ok: false, reason: 'error', error }
       : { ok: false, reason: 'error' };
@@ -1481,7 +1511,13 @@ async function createManagerOnce(input: {
     const pausedOk = await manager.pause();
     if (!pausedOk) {
       const error = manager.initializationError?.();
-      await manager.destroy();
+      try {
+        await manager.destroy();
+      } catch (destroyError) {
+        // فشل تنظيف المدير قبل تسجيله: يُحفظ مرجعه في سجل retirement.
+        retainFailedManager(input.feedId, manager);
+        throw destroyError;
+      }
       return error !== undefined
         ? { ok: false, reason: 'error', error }
         : { ok: false, reason: 'error' };

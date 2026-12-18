@@ -51,6 +51,8 @@ type Listener = (event: unknown) => void;
 function createFakeApi(options: {
   createFailures?: number;
   failEvents?: string[];
+  /** أحداث تفشل مرة واحدة فقط (ثم ينجح تسجيلها في الإنشاء التالي). */
+  failEventsOnce?: string[];
   /** حدث يُعلَّق تسجيله حتى يُحرَّر: مهلة التجهيز تُحسم قبله. */
   hangEvents?: string[];
   /** إرفاق أصلي معلّق حتى يُحرَّر: التدمير لا يهدم المقبض تحته. */
@@ -67,6 +69,7 @@ function createFakeApi(options: {
   const calls: string[] = [];
   const listeners = new Map<string, Listener[]>();
   const listenersRemoved: string[] = [];
+  const failOnce = new Set(options.failEventsOnce ?? []);
   let createCalls = 0;
   let createFailures = options.createFailures ?? 0;
   let destroyCalls = 0;
@@ -123,6 +126,7 @@ function createFakeApi(options: {
     async addListener(event, listener) {
       calls.push(`listen:${event}`);
       if (options.failEvents?.includes(event)) throw new Error(`listen:${event}`);
+      if (failOnce.delete(event)) throw new Error(`listen:${event}`);
       /** إزالة حقيقية: المستمع يزول من الجلسة أيضاً، لا يُسجَّل الإزالة فقط. */
       const remove = async (): Promise<void> => {
         const current = listeners.get(event) ?? [];
@@ -2399,6 +2403,200 @@ test('تكرار release بعد فشل destroy: لا يفقد إعادة الم�
         stories = late;
         stories.release();
       }
+    }
+    await tick(20);
+    await destroyNativeFeedManagers();
+  }
+});
+
+
+
+test('فشل ready ثم فشل destroy: يُحفظ المدير وتنجح إعادة المحاولة وتحرير المقعد', async () => {
+  const fake = createFakeApi({
+    failEventsOnce: ['nativeAdFailedToLoad'],
+    destroyFailures: 1,
+  });
+  const fakeOther = createFakeApi();
+  type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
+  let first: Acquired | null = null;
+  let second: Acquired | null = null;
+  let other: Acquired | null = null;
+  let otherAttempt: Promise<Acquired> | null = null;
+  let otherSettled = false;
+  try {
+    // الإنشاء الأول: ready يفشل ثم destroy يفشل، فيُحفظ المدير ويبقى المقعد.
+    first = await acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-creation-ready-fail',
+    });
+    assert.equal(first.ok, false, 'الإنشاء نجح رغم فشل ready');
+    assert.equal(fake.createCalls(), 1);
+    assert.equal(fake.destroyCalls(), 1, 'لم يُحاول destroy بعد فشل ready');
+    assert.equal(fake.calls.includes('destroy:fail'), true, 'لم يفشل destroy');
+    assert.equal(fake.listenerCount('nativeAdImpression'), 0, 'تسرّب مستمع الظهور');
+    assert.equal(fake.listenerCount('nativeAdFailedToLoad'), 0, 'تسرّب مستمع الفشل');
+    assert.equal(fake.listenerCount('nativeAdLoaded'), 0, 'تسرّب مستمع Loaded');
+
+    // إعادة المحاولة من acquire: تدمير المدير الفاشل ينجح قبل إنشاء البديل.
+    second = await acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-creation-ready-fail',
+    });
+    assert.equal(second.ok, true, 'إعادة المحاولة لم تنجح بعد فشلي ready وdestroy');
+    assert.equal(fake.destroyCalls(), 2, 'لم تُعَد محاولة destroy');
+    assert.equal(fake.createCalls(), 2, 'لم يُنشأ مدير جديد بعد نجاح التدمير');
+    const destroys = fake.calls
+      .map((call, index) => (call === 'destroy' ? index : -1))
+      .filter((index) => index >= 0);
+    const creates = fake.calls
+      .map((call, index) => (call.startsWith('create:') ? index : -1))
+      .filter((index) => index >= 0);
+    assert.equal(destroys.length, 2, 'عدد محاولات destroy غير متوقع');
+    assert.equal(creates.length, 2, 'عدد مرات create غير متوقع');
+    assert.ok(
+      destroys[1] > creates[0] && destroys[1] < creates[1],
+      'لم يُنشأ البديل بعد نجاح إعادة تدمير المدير الأول',
+    );
+    // مستمعات المدير الأول أُزيلت، ومستمعات الثاني مرة واحدة فقط (لا تسريب).
+    assert.equal(fake.listenerCount('nativeAdImpression'), 1, 'مستمع ظهور مسرّب أو مكرر');
+    assert.equal(fake.listenerCount('nativeAdFailedToLoad'), 1, 'مستمع فشل مسرّب أو مكرر');
+    assert.equal(fake.listenerCount('nativeAdLoaded'), 1, 'مستمع Loaded مسرّب أو مكرر');
+    assert.equal(fake.listenerCount('nativeAdPaid'), 1, 'مستمع Paid مسرّب أو مكرر');
+    if (!second.ok) return;
+    assert.equal(await second.manager.attach('slot-ready', element), true);
+
+    // المقعد محرر مرة واحدة: تدفق آخر يُنشأ فوراً (لا تسريب مقعد).
+    otherAttempt = acquireNativeFeedManager({
+      api: fakeOther.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-after-ready-fail',
+    }).then((result) => {
+      otherSettled = true;
+      return result;
+    });
+    await tick(30);
+    assert.equal(otherSettled, true, 'المقعد لم يُحرَّر بعد نجاح إعادة المحاولة');
+    if (otherSettled && otherAttempt) {
+      other = await otherAttempt;
+      assert.equal(other.ok, true);
+    }
+  } finally {
+    if (second?.ok) second.release();
+    if (other?.ok) other.release();
+    // إن فشل الاختبار قبل إنشاء الثاني: يُنشّط التدفق إعادة المحاولة للتنظيف.
+    if (!second?.ok && first && !first.ok) {
+      const cleanup = await acquireNativeFeedManager({
+        api: fake.api,
+        unitId: 'ca-app-pub-1/2',
+        feedId: 'aani-creation-ready-fail',
+      }).catch(() => null);
+      if (cleanup?.ok) cleanup.release();
+    }
+    await tick(20);
+    if (otherAttempt && !other) {
+      const late = await otherAttempt.catch(() => null);
+      if (late?.ok) late.release();
+    }
+    await tick(20);
+    await destroyNativeFeedManagers();
+  }
+});
+
+test('فشل pause ثم فشل destroy: يُحفظ المدير وتنجح إعادة المحاولة دون تسريب مستمعات', async () => {
+  const overlay = createOverlay(true);
+  const fake = createFakeApi({ destroyFailures: 1 });
+  fake.setPauseFails(true);
+  const fakeOther = createFakeApi();
+  type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
+  let first: Acquired | null = null;
+  let second: Acquired | null = null;
+  let other: Acquired | null = null;
+  let otherAttempt: Promise<Acquired> | null = null;
+  let otherSettled = false;
+  try {
+    // الإنشاء الأول: pause يفشل ثم destroy يفشل، فيُحفظ المدير ويبقى المقعد.
+    first = await acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-creation-pause-fail',
+      overlay: overlay.overlay,
+    });
+    assert.equal(first.ok, false, 'الإنشاء نجح رغم فشل pause');
+    assert.equal(fake.createCalls(), 1);
+    assert.equal(fake.destroyCalls(), 1, 'لم يُحاول destroy بعد فشل pause');
+    assert.equal(fake.calls.includes('pause:fail'), true, 'لم يفشل pause');
+    assert.equal(fake.calls.includes('destroy:fail'), true, 'لم يفشل destroy');
+    assert.equal(fake.listenerCount('nativeAdImpression'), 0, 'تسرّب مستمع الظهور');
+    assert.equal(fake.listenerCount('nativeAdFailedToLoad'), 0, 'تسرّب مستمع الفشل');
+    assert.equal(fake.listenerCount('nativeAdLoaded'), 0, 'تسرّب مستمع Loaded');
+    assert.equal(fake.listenerCount('nativeAdPaid'), 0, 'تسرّب مستمع Paid');
+
+    // إعادة المحاولة: pause ينجح الآن، وdestroy القديم ينجح قبل إنشاء البديل.
+    fake.setPauseFails(false);
+    second = await acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-creation-pause-fail',
+      overlay: overlay.overlay,
+    });
+    assert.equal(second.ok, true, 'إعادة المحاولة لم تنجح بعد فشلي pause وdestroy');
+    assert.equal(fake.destroyCalls(), 2, 'لم تُعَد محاولة destroy');
+    assert.equal(fake.createCalls(), 2, 'لم يُنشأ مدير جديد بعد نجاح التدمير');
+    const destroys = fake.calls
+      .map((call, index) => (call === 'destroy' ? index : -1))
+      .filter((index) => index >= 0);
+    const creates = fake.calls
+      .map((call, index) => (call.startsWith('create:') ? index : -1))
+      .filter((index) => index >= 0);
+    assert.equal(destroys.length, 2, 'عدد محاولات destroy غير متوقع');
+    assert.equal(creates.length, 2, 'عدد مرات create غير متوقع');
+    assert.ok(
+      destroys[1] > creates[0] && destroys[1] < creates[1],
+      'لم يُنشأ البديل بعد نجاح إعادة تدمير المدير الأول',
+    );
+    // مستمعات الأول أُزيلت، ومستمعات الثاني مرة واحدة فقط (لا تسريب).
+    assert.equal(fake.listenerCount('nativeAdImpression'), 1, 'مستمع ظهور مسرّب أو مكرر');
+    assert.equal(fake.listenerCount('nativeAdFailedToLoad'), 1, 'مستمع فشل مسرّب أو مكرر');
+    assert.equal(fake.listenerCount('nativeAdLoaded'), 1, 'مستمع Loaded مسرّب أو مكرر');
+    assert.equal(fake.listenerCount('nativeAdPaid'), 1, 'مستمع Paid مسرّب أو مكرر');
+    if (!second.ok) return;
+    assert.equal(await second.manager.attach('slot-pause', element), true);
+
+    // المقعد محرر مرة واحدة: تدفق آخر يُنشأ فوراً.
+    otherAttempt = acquireNativeFeedManager({
+      api: fakeOther.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-after-pause-fail',
+    }).then((result) => {
+      otherSettled = true;
+      return result;
+    });
+    await tick(30);
+    assert.equal(otherSettled, true, 'المقعد لم يُحرَّر بعد نجاح إعادة المحاولة');
+    if (otherSettled && otherAttempt) {
+      other = await otherAttempt;
+      assert.equal(other.ok, true);
+    }
+  } finally {
+    if (second?.ok) second.release();
+    if (other?.ok) other.release();
+    // إن فشل الاختبار قبل إنشاء الثاني: إعادة المحاولة للتنظيف.
+    if (!second?.ok && first && !first.ok) {
+      fake.setPauseFails(false);
+      const cleanup = await acquireNativeFeedManager({
+        api: fake.api,
+        unitId: 'ca-app-pub-1/2',
+        feedId: 'aani-creation-pause-fail',
+        overlay: overlay.overlay,
+      }).catch(() => null);
+      if (cleanup?.ok) cleanup.release();
+    }
+    await tick(20);
+    if (otherAttempt && !other) {
+      const late = await otherAttempt.catch(() => null);
+      if (late?.ok) late.release();
     }
     await tick(20);
     await destroyNativeFeedManagers();
