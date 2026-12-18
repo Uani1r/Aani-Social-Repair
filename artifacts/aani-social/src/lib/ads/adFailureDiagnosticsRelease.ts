@@ -6,6 +6,8 @@
 
 import type { AdPlacement } from './types';
 
+export { sanitizeAdDiagnosticText } from './adDiagnosticSanitize';
+
 export type AdDiagnosticPlacement = AdPlacement | 'popularity_sheet';
 
 export type AdFailureStage = 'consent' | 'prepare' | 'attach' | 'load' | 'show';

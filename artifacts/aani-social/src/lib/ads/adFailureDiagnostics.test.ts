@@ -16,7 +16,9 @@ import {
   adFailureReasonFor,
   createAdFailureDiagnostic,
   formatAdFailureDiagnostic,
+  logAdFailureDiagnostic,
   readAdFailureDetails,
+  sanitizeAdDiagnosticText,
 } from './adFailureDiagnostics';
 import * as releaseDiagnostics from './adFailureDiagnosticsRelease';
 import {
@@ -550,6 +552,196 @@ test('تنقية النصوص ومنع اختراع رمز خطأ عند غيا�
   assert.ok(text.includes('stories') && text.includes('consent'));
 });
 
+test('التنقية الموحدة: camelCase وsnake_case وkebab-case وقيم مقتبسة وغير مقتبسة', () => {
+  const pairs: Array<[string, string]> = [
+    ['accessToken', 'SECRET_ACCESS_CAMEL'],
+    ['refreshToken', 'SECRET_REFRESH_CAMEL'],
+    ['apiKey', 'SECRET_APIKEY_CAMEL'],
+    ['clientSecret', 'SECRET_CLIENT_CAMEL'],
+    ['access_token', 'SECRET_ACCESS_SNAKE'],
+    ['refresh_token', 'SECRET_REFRESH_SNAKE'],
+    ['api_key', 'SECRET_APIKEY_SNAKE'],
+    ['client_secret', 'SECRET_CLIENT_SNAKE'],
+    ['access-token', 'SECRET_ACCESS_KEBAB'],
+    ['refresh-token', 'SECRET_REFRESH_KEBAB'],
+    ['api-key', 'SECRET_APIKEY_KEBAB'],
+    ['client-secret', 'SECRET_CLIENT_KEBAB'],
+    ['sessionId', 'SECRET_SESSION_CAMEL'],
+    ['session_id', 'SECRET_SESSION_SNAKE'],
+    ['session-id', 'SECRET_SESSION_KEBAB'],
+    ['x-api-key', 'SECRET_X_API_KEY'],
+  ];
+  for (const [key, secret] of pairs) {
+    for (const value of [secret, `"${secret} with spaces"`, `'${secret} single'`]) {
+      const text = sanitizeAdDiagnosticText(`${key}=${value}`);
+      assert.ok(text, `نص فارغ للمفتاح ${key}`);
+      assert.ok(text?.includes(key), `اسم المفتاح محجوب: ${key}`);
+      assert.equal(text?.includes(secret), false, `لم تُحجب القيمة: ${secret}`);
+      assert.equal(text?.includes('with spaces'), false, 'قيمة مقتبسة لم تُحجب بالكامل');
+      assert.equal(text?.includes('single'), false, 'قيمة مفردة مقتبسة لم تُحجب');
+      assert.ok(text?.includes('[محجوب]'), `البديل غائب للمفتاح ${key}`);
+    }
+  }
+});
+
+test('التنقية الموحدة: Authorization وCookie وBearer والرموز الطويلة والبريد وJWT', () => {
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-value';
+  const uuid = '123e4567-e89b-12d3-a456-426614174000';
+  const longToken = 'z'.repeat(64);
+  const cases: Array<{ input: string; keys: string[]; secrets: string[] }> = [
+    {
+      input: `Authorization: Bearer ${jwt}`,
+      keys: ['Authorization'],
+      secrets: ['Bearer' + ' ' + jwt, jwt, 'eyJhbGciOiJIUzI1NiJ9', 'signature-value'],
+    },
+    {
+      input: `authorization=Bearer bearer-secret-token`,
+      keys: ['authorization'],
+      secrets: ['bearer-secret-token'],
+    },
+    {
+      input: `Authorization: "Bearer quoted-bearer-secret"`,
+      keys: ['Authorization'],
+      secrets: ['quoted-bearer-secret'],
+    },
+    {
+      input: 'Cookie: sessionId=cookie-session-secret; token=cookie-token-secret',
+      keys: ['Cookie'],
+      secrets: ['cookie-session-secret', 'cookie-token-secret'],
+    },
+    {
+      input: 'set-cookie: session_id=set-cookie-secret; Path=/; HttpOnly',
+      keys: ['set-cookie'],
+      secrets: ['set-cookie-secret'],
+    },
+    {
+      input: 'Cookie: session=cookie-session accessToken=cookie-camel-secret',
+      keys: ['Cookie', 'accessToken'],
+      secrets: ['cookie-session', 'cookie-camel-secret'],
+    },
+    {
+      input: 'Bearer standalone-bearer-secret',
+      keys: ['Bearer'],
+      secrets: ['standalone-bearer-secret'],
+    },
+    {
+      input: `user@example.com ${jwt} ${uuid} imp-987654321 ${longToken}`,
+      keys: [],
+      secrets: ['user@example.com', jwt, uuid, 'imp-987654321', longToken],
+    },
+  ];
+  for (const { input, keys, secrets } of cases) {
+    const text = sanitizeAdDiagnosticText(input);
+    assert.ok(text, `نص فارغ: ${input}`);
+    for (const key of keys) {
+      assert.ok(text?.includes(key), `اسم المفتاح محجوب: ${key} في ${text}`);
+    }
+    for (const secret of secrets) {
+      assert.equal(text?.includes(secret), false, `لم يُحجب: ${secret} في ${text}`);
+    }
+    assert.ok(text?.includes('[محجوب]'), `البديل غائب: ${text}`);
+  }
+});
+
+test('تنقية مسارات Debug: القراءة والبناء والعرض والتسجيل بلا خطأ خام', () => {
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-value';
+  const error = {
+    code: 3,
+    domain: 'com.google.android.gms.ads',
+    message: `Bearer bearer-secret user@example.com apiKey=api-secret ${jwt}`,
+    nativeError: new Error(
+      'Cookie: session=cookie-secret; accessToken=access-camel-secret secret=top-secret',
+    ),
+  };
+  const details = readAdFailureDetails(error);
+  const detailsText = [details.code, details.domain, details.message, details.raw]
+    .filter(Boolean)
+    .join(' ');
+  for (const secret of [
+    'bearer-secret',
+    'user@example.com',
+    'api-secret',
+    'eyJhbGciOiJIUzI1NiJ9',
+    'cookie-secret',
+    'access-camel-secret',
+    'top-secret',
+  ]) {
+    assert.equal(detailsText.includes(secret), false, `تسرّب في القراءة: ${secret}`);
+  }
+  assert.ok(detailsText.includes('apiKey'), 'اسم المفتاح محجوب في القراءة');
+
+  const diagnostic = withDiagnostics(() => createAdFailureDiagnostic({
+    placement: 'home_feed',
+    stage: 'load',
+    reason: adFailureReasonFor({ reason: 'error', stage: 'load' }),
+    error,
+  }));
+  assert.ok(diagnostic);
+  const formatted = formatAdFailureDiagnostic(diagnostic);
+  for (const secret of [
+    'bearer-secret',
+    'user@example.com',
+    'api-secret',
+    'eyJhbGciOiJIUzI1NiJ9',
+    'cookie-secret',
+    'access-camel-secret',
+    'top-secret',
+  ]) {
+    assert.equal(formatted.includes(secret), false, `تسرّب في العرض: ${secret}`);
+  }
+  assert.ok(formatted.includes('apiKey'), 'اسم المفتاح محجوب في العرض');
+  assert.ok(formatted.includes('[محجوب]'));
+
+  // حتى تشخيص مبني يدوياً بحقول خام: العرض ينقّي كل الحقول.
+  const manual = formatAdFailureDiagnostic({
+    placement: 'home_feed',
+    stage: 'load',
+    code: '3 accessToken=code-secret',
+    domain: 'Bearer domain-secret user@example.com',
+    message: 'Cookie: session=message-cookie-secret',
+    raw: `refresh_token=raw-secret ${jwt}`,
+    canRequestAds: 'false apiKey=can-secret',
+    at: 1,
+  });
+  for (const secret of [
+    'code-secret',
+    'domain-secret',
+    'user@example.com',
+    'message-cookie-secret',
+    'raw-secret',
+    'can-secret',
+    'eyJhbGciOiJIUzI1NiJ9',
+  ]) {
+    assert.equal(manual.includes(secret), false, `تسرّب في العرض اليدوي: ${secret}`);
+  }
+  for (const key of ['accessToken', 'Authorization', 'Cookie', 'refresh_token', 'apiKey']) {
+    assert.ok(manual.includes(key), `اسم المفتاح محجوب في العرض اليدوي: ${key}`);
+  }
+
+  let logged = '';
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    logged += args.map((value) => String(value)).join(' ');
+  };
+  try {
+    withDiagnostics(() => logAdFailureDiagnostic(diagnostic));
+  } finally {
+    console.warn = originalWarn;
+  }
+  for (const secret of [
+    'bearer-secret',
+    'user@example.com',
+    'api-secret',
+    'eyJhbGciOiJIUzI1NiJ9',
+    'cookie-secret',
+    'access-camel-secret',
+    'top-secret',
+  ]) {
+    assert.equal(logged.includes(secret), false, `تسرّب في التسجيل: ${secret}`);
+  }
+  assert.ok(logged.includes('apiKey'), 'اسم المفتاح محجوب في التسجيل');
+});
+
 function consentSteps(overrides: Partial<AdConsentFlowSteps> = {}): AdConsentFlowSteps {
   return {
     platform: 'android',
@@ -699,6 +891,24 @@ test('العزل: بلا علامة بناء لا تشخيص، وبديل Releas
     console.warn = originalWarn;
   }
   assert.equal(logs, 0, 'تسجيل في Release');
+
+  const releaseSafe = releaseDiagnostics.sanitizeAdDiagnosticText(
+    'accessToken=release-camel Cookie: session=release-cookie '
+    + 'Authorization: Bearer release-bearer user@example.com',
+  );
+  assert.ok(releaseSafe, 'تنقية Release فارغة');
+  for (const secret of [
+    'release-camel',
+    'release-cookie',
+    'release-bearer',
+    'user@example.com',
+  ]) {
+    assert.equal(releaseSafe?.includes(secret), false, `تسرّب في تنقية Release: ${secret}`);
+  }
+  for (const key of ['accessToken', 'Cookie', 'Authorization']) {
+    assert.ok(releaseSafe?.includes(key), `اسم المفتاح محجوب في Release: ${key}`);
+  }
+  assert.ok(releaseSafe?.includes('[محجوب]'), 'بديل التنقية غائب في Release');
 
   const releaseModule = read('src/lib/ads/adFailureDiagnosticsRelease.ts');
   assert.equal(releaseModule.includes('console'), false, 'تسجيل في بديل Release');

@@ -218,31 +218,14 @@ export interface AdConsentDiagnostic {
   error: string;
 }
 
-const UMP_REDACTED = '[محجوب]';
+import { sanitizeAdDiagnosticText } from './ads/adDiagnosticSanitize';
 
 /**
- * ينقّي نص تشخيص UMP قبل عرضه أو تسجيله: يحجب JWT وBearer والبريد
- * الإلكتروني ومعرّفات الجلسات والرموز والمفاتيح والأسرار والنصوص الطويلة.
+ * ينقّي نص تشخيص UMP قبل عرضه أو تسجيله عبر المنقّي الموحّد نفسه، فيحجب
+ * JWT وBearer والبريد ومعرّفات الجلسات والرموز والمفاتيح والأسرار.
  */
 function sanitizeUmpDiagnosticText(value: unknown, maxLength = 80): string {
-  if (typeof value !== 'string') return '';
-  let text = value.trim();
-  if (!text) return '';
-  text = text
-    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, `Bearer ${UMP_REDACTED}`)
-    .replace(/\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, UMP_REDACTED)
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, UMP_REDACTED)
-    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, UMP_REDACTED)
-    .replace(/\b(?:imp|sess)[-_][A-Za-z0-9._~+/=-]+/gi, UMP_REDACTED)
-    .replace(
-      /\b(session(?:_?id)?|sid|token|access_?token|refresh_?token|id_?token|api_?key|secret|password|passwd|authorization|cookie)\b(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;)]+)/gi,
-      (_match: string, key: string, sep: string) => `${key}${sep}${UMP_REDACTED}`,
-    )
-    .replace(/[A-Za-z0-9._~+/=-]{40,}/g, UMP_REDACTED)
-    .replace(/\s+/g, ' ')
-    .trim();
-  const limit = Number.isFinite(maxLength) ? Math.max(1, Math.trunc(maxLength)) : 80;
-  return text.length > limit ? text.slice(0, limit) : text;
+  return (sanitizeAdDiagnosticText(value, maxLength) ?? '').replace(/\s+/g, ' ').trim();
 }
 
 /** يقرأ القيم الحقيقية في تشخيص آمن؛ الغائب أو غير المتوقع يظهر 'missing'. */
