@@ -300,9 +300,12 @@ export async function runReservedAdFlow(
     // الإعلان ظهر فعلاً، لكن إلغاء الطلب أثناء العرض يعني أن حاوية الإعلان
     // (في التدفق) أُزيلت مع تركيب المكوّن: ظهورها لم يعد قائماً، فلا يُثبَّت
     // ظهور لم يره المستخدم، ويُحرَّر الحجز بدلاً منه.
-    // إعلان ملء الشاشة (أصلي) استثناء: عرض نفسه فوق التطبيق فعلاً، فيُثبَّت
-    // ظهوره ولو أُلغي الطلب بعده، وفشل التثبيت لا يُحوّله إلى فشل.
-    if (isAborted(signal) && result.fullscreen !== true) {
+    // إعلان ملء الشاشة (أصلي) استثناء: عرض نفسه فوق التطبيق فعلاً بعد بدء
+    // استدعاء SDK واكتماله، فيُثبَّت ظهوره ولو أُلغي الطلب أثناءه. إعلان بدأ
+    // استدعاؤه ولم يكتمل (أو أُلغي قبل بدئه) لا يُثبَّت ظهوره.
+    const completedFullscreen = result.fullscreen === true
+      || (result.showStarted === true && result.showCompleted === true);
+    if (isAborted(signal) && !completedFullscreen) {
       await releaseReservation(flow, impressionId);
       return { kind: 'none', reason: 'cancelled' };
     }

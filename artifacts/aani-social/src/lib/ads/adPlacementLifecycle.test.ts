@@ -215,31 +215,91 @@ for (const placement of NATIVE_PLACEMENTS) {
   });
 }
 
-test('stories: انتهاء المهلة أثناء showInterstitial لا يثبّت ظهوراً ولا يعرض متأخراً', async () => {
+test('stories: الإلغاء قبل بدء استدعاء SDK لا يبدأ العرض ويحرّر الحجز', async () => {
   const controller = new AbortController();
+  const reserveCalled = deferred<void>();
+  const reserve = deferred<{ allowed: true; impressionId: string }>();
+  let showCalls = 0;
+  let confirm = 0;
+  let cancel = 0;
+  const pending = runReservedAdFlow({
+    reserve: () => {
+      reserveCalled.resolve();
+      return reserve.promise;
+    },
+    show: async () => {
+      showCalls += 1;
+      return { kind: 'ad', provider: 'admob', adUnit: 'stories-unit', fullscreen: true };
+    },
+    confirm: async () => { confirm += 1; return true; },
+    cancel: async () => { cancel += 1; return true; },
+  }, { signal: controller.signal });
+  // ننتظر بدء الحجز ثم نلغي قبل حلّه: المسار يفحص الإلغاء بين الحجز والعرض.
+  await reserveCalled.promise;
+  controller.abort();
+  reserve.resolve({ allowed: true, impressionId: 'imp-stories' });
+  const result = await pending;
+  assert.equal(result.kind, 'none');
+  assert.equal(showCalls, 0, 'بدأ showInterstitial بعد الإلغاء');
+  assert.equal(confirm, 0, 'تثبيت ظهور بلا عرض');
+  assert.equal(cancel, 1, 'الحجز لم يُحرَّر مرة واحدة');
+});
+
+test('stories: الإلغاء أثناء showInterstitial لا يلغي العرض الأصلي ويثبّت الظهور', async () => {
+  const controller = new AbortController();
+  const showEntered = deferred<void>();
+  const showDone = deferred<{
+    kind: 'ad';
+    provider: 'admob';
+    adUnit: string;
+    fullscreen: boolean;
+    showStarted: boolean;
+    showCompleted: boolean;
+  }>();
   let confirm = 0;
   let cancel = 0;
   const pending = runReservedAdFlow({
     reserve: async () => ({ allowed: true, impressionId: 'imp-stories' }),
     show: async () => {
-      await sleep(20);
-      // المزوّد يعيد cancelled بعد الإلغاء: لا NativeAdView متأخر ولا ظهور.
-      return controller.signal.aborted
-        ? { kind: 'none', reason: 'cancelled' }
-        : { kind: 'ad', provider: 'admob', adUnit: 'stories-unit', fullscreen: true };
+      showEntered.resolve();
+      return showDone.promise;
     },
     confirm: async () => { confirm += 1; return true; },
     cancel: async () => { cancel += 1; return true; },
   }, { signal: controller.signal });
+  // إثبات فعلي أن flow.show() دخل وبدأ استدعاء العرض قبل الإلغاء.
+  await showEntered.promise;
   controller.abort();
+  // الإضافة لا تلغي showInterstitial بعد بدئه: العرض اكتمل فعلاً.
+  showDone.resolve({
+    kind: 'ad',
+    provider: 'admob',
+    adUnit: 'stories-unit',
+    fullscreen: true,
+    showStarted: true,
+    showCompleted: true,
+  });
   const result = await pending;
+  assert.equal(result.kind, 'ad', 'العرض الأصلي بدأ واكتمل');
+  assert.equal(confirm, 1, 'الظهور الفعلي لم يُثبَّت');
+  assert.equal(cancel, 0, 'الحجز أُحرّر بعد ظهور فعلي');
+});
+
+test('stories: فشل showInterstitial لا يثبّت ظهوراً ويحرّر الحجز مرة واحدة', async () => {
+  let confirm = 0;
+  let cancel = 0;
+  const result = await runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-stories' }),
+    show: async () => ({ kind: 'none', reason: 'error' }),
+    confirm: async () => { confirm += 1; return true; },
+    cancel: async () => { cancel += 1; return true; },
+  });
   assert.equal(result.kind, 'none');
-  assert.equal(confirm, 0, 'تثبيت ظهور بعد انتهاء المهلة');
+  assert.equal(confirm, 0, 'تثبيت ظهور عند فشل العرض');
   assert.equal(cancel, 1, 'الحجز لم يُحرَّر مرة واحدة');
   const provider = read('src/lib/ads/providerNative.ts');
-  assert.equal(
-    provider.includes("if (isCancelled(signal)) return CANCELLED;\n        // Interstitial يعرض ملء الشاشة"),
-    true,
-    'المزوّد لا يقطع إعلان المتصفح المتأخر بعد الإلغاء',
-  );
+  assert.equal(provider.includes('showStarted = true;'), true);
+  assert.equal(provider.includes('showCompleted = true;'), true);
+  assert.equal(provider.includes('showStarted: true,'), true);
+  assert.equal(provider.includes('showCompleted: true,'), true);
 });

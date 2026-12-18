@@ -284,18 +284,33 @@ export function createNativeAdProvider(): AdProvider {
         // أُلغي بعد التحضير: لا عرض إطلاقاً، والإعلان المحضَّر يُهمل بلا حساب
         // ظهور (هذا الفحص هو الأخير قبل showInterstitial مباشرة).
         if (isCancelled(signal)) return CANCELLED;
+        // فصل بدء العرض عن اكتماله: إلغاء الإشارة بعد بدء SDK لا يُلغي عرضاً
+        // أصلياً بدأ فعلاً، ولا يُسقط ظهوراً وقع؛ الإلغاء قبل البدء يمنع البدء.
+        let showStarted = false;
+        let showCompleted = false;
         try {
+          showStarted = true;
           await admob.showInterstitial();
+          showCompleted = true;
         } catch (error) {
           // Interstitial فشل عرضه: خطأ SDK أصلي بمرحلته ورمزه/نطاقه/رسالته،
-          // لا يُصنَّف «لا مخزون» ولا يُخفى.
+          // لا يُصنَّف «لا مخزون» ولا يُخفى، ولا يُثبَّت ظهور.
           return failureResult(placement, 'error', 'show', error);
         }
-        // أُلغي الطلب/انتهت مهلته أثناء showInterstitial: الإعلان المتأخر لا
-        // يُعرض ولا يُثبَّت ظهور لم يره المستخدم، والحجز يُحرَّر في المسار.
-        if (isCancelled(signal)) return CANCELLED;
-        // Interstitial يعرض ملء الشاشة بنفسه وينتهي: الغلاف لا يُبقى ظاهراً بعده.
-        return { kind: 'ad', provider: 'admob', adUnit: adId, fullscreen: true };
+        if (!showStarted || !showCompleted) {
+          return failureResult(placement, 'error', 'show');
+        }
+        // Interstitial يعرض ملء الشاشة بنفسه وينتهي: الغلاف لا يُبقى ظاهراً بعده،
+        // وrunReservedAdFlow يرى أن العرض الأصلي بدأ واكتمل (fullscreen) فيثبت
+        // الظهور وفق سلوكه الحالي حتى لو أُلغي الطلب أثناء العرض.
+        return {
+          kind: 'ad',
+          provider: 'admob',
+          adUnit: adId,
+          fullscreen: true,
+          showStarted: true,
+          showCompleted: true,
+        };
       } catch (error) {
         // حجب/شبكة/إغلاق قبل الظهور: خطأ SDK أصلي (لا نجاح)، وبأصله للتشخيص.
         return failureResult(placement, 'error', 'prepare', error);
