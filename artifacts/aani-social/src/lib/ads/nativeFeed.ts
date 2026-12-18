@@ -358,6 +358,8 @@ export interface NativeFeedManager {
   failure(slotKey: string): NativeFeedLoadFailure | null;
   /** خطأ إنشاء/تهيئة المدير الأصلي إن وُجد (تسجيل المستمعات أو إيقاف الإنشاء). */
   initializationError?(): unknown;
+  /** يعلّم فشل التهيئة/حجرها: لا عملية جديدة تُقبل عليه حتى انتهاء تنظيفه. */
+  quarantine?(): void;
 }
 
 /** تنظيف لا يرمي: فشل detach/remove/destroy لا يُسقط التخلص من الموارد. */
@@ -430,6 +432,43 @@ export const NATIVE_FEED_LOAD_TIMEOUT_MS = 10_000;
  * المحاولة، والعملية المتأخرة تُهمل ولا تبدأ طلب إعلان بعد الإلغاء.
  */
 export const NATIVE_FEED_PREPARE_TIMEOUT_MS = 4_000;
+
+type InitialOperationResult = 'success' | 'failed' | 'timeout';
+
+/**
+ * ينتظر عملية التهيئة الأولية بحدّ `prepareTimeoutMs` نفسه، ويعيد نتيجتها
+ * المحكومة للطلب الأول، والعملية الأصلية تبقى متتبَّعة بعد المهلة.
+ */
+function waitInitialOperation(
+  operation: Promise<boolean>,
+  timeoutMs: number,
+): Promise<InitialOperationResult> {
+  if (!(timeoutMs > 0)) {
+    return operation.then(
+      (ok) => (ok ? 'success' : 'failed'),
+      () => 'failed',
+    );
+  }
+  return new Promise<InitialOperationResult>((resolve) => {
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (result: InitialOperationResult): void => {
+      if (done) return;
+      done = true;
+      if (timer !== null) clearTimeout(timer);
+      resolve(result);
+    };
+    timer = setTimeout(() => finish('timeout'), timeoutMs);
+    void operation.then(
+      (ok) => finish(ok ? 'success' : 'failed'),
+      () => finish('failed'),
+    );
+  });
+}
+
+function nativeFeedInitializationTimeoutError(operation: 'ready' | 'pause'): Error {
+  return new Error(`native feed initialization timed out during ${operation}`);
+}
 
 /**
  * حد SDK للإضافة 8.5.1: مديران NativeAdFeed نشطان معاً على الأكثر
@@ -609,6 +648,8 @@ export function createNativeFeedManager(input: {
   /** خطأ التهيئة الأصلي (تسجيل المستمعات أو إيقاف الإنشاء) للتشخيص فقط. */
   let initError: unknown;
   let destroyed = false;
+  /** فشل تهيئة/حجر: لا عمليات جديدة على المدير ولا إعادة استخدامه. */
+  let quarantined = false;
   /** نجح `handle.destroy()` فعلاً: المقعد لا يُحرَّر قبله، والفشل قابل لإعادة المحاولة. */
   let handleDestroyed = false;
   let handleDestroyAttempt: Promise<void> | null = null;
@@ -770,7 +811,7 @@ export function createNativeFeedManager(input: {
 
   /** يسجّل المستمعات مرة واحدة؛ فشل مستمع أساسي = مدير غير صالح. */
   const ensureReady = (): Promise<boolean> => {
-    if (destroyed) return Promise.resolve(false);
+    if (destroyed || quarantined) return Promise.resolve(false);
     if (readyState === 'ready') return Promise.resolve(true);
     if (readyState === 'failed') return Promise.resolve(false);
     if (readyPromise) return readyPromise;
@@ -948,7 +989,7 @@ export function createNativeFeedManager(input: {
     ready: ensureReady,
     async attach(slotKey, element, handlers = {}) {
       const key = slotKey.trim();
-      if (destroyed || !feedId || !key) return false;
+      if (destroyed || quarantined || !feedId || !key) return false;
       // جيل الإلغاء يُقرأ قبل أول انتظار: إلغاء أثناء `ensureReady` أو `pause`
       // يُبطل هذه المحاولة، فلا يبدأ طلب إعلان بعد نهاية دورة الإعلان.
       const generation = generationOf(key);
@@ -1087,7 +1128,7 @@ export function createNativeFeedManager(input: {
     },
     async reload(slotKey) {
       const key = slotKey.trim();
-      if (destroyed || !slots.has(key)) return false;
+      if (destroyed || quarantined || !slots.has(key)) return false;
       // اكتمل التحميل التلقائي أثناء الإرفاق: لا نُصدر طلباً ثانياً.
       if (!pendingLoads.has(key)) return true;
       if (!handle.reload) {
@@ -1107,11 +1148,11 @@ export function createNativeFeedManager(input: {
       }
     },
     pause() {
-      if (destroyed) return Promise.resolve(false);
+      if (destroyed || quarantined) return Promise.resolve(false);
       return pauseNow();
     },
     resume() {
-      if (destroyed) return false;
+      if (destroyed || quarantined) return false;
       // إخفاء جارٍ أو نافذة مفتوحة: لا استئناف الآن (يُؤجَّل عند الأول).
       return requestResume();
     },
@@ -1119,6 +1160,7 @@ export function createNativeFeedManager(input: {
       return pauseFailed;
     },
     markOverlay(open: boolean) {
+      if (destroyed || quarantined) return;
       overlayOpen = open;
       if (open) {
         // نافذة مفتوحة: يُلغى أي استئناف مؤجل ويُطلب الإخفاء فوراً.
@@ -1132,7 +1174,7 @@ export function createNativeFeedManager(input: {
     },
     async invalidateLayout() {
       // مدير مُدمَّر أو إضافة بلا إعادة قياس: لا شيء يُعاد قياسه.
-      if (destroyed) return false;
+      if (destroyed || quarantined) return false;
       const invalidate = handle.invalidateLayout;
       if (!invalidate) return false;
       try {
@@ -1215,6 +1257,9 @@ export function createNativeFeedManager(input: {
     },
     initializationError() {
       return initError;
+    },
+    quarantine() {
+      quarantined = true;
     },
   };
 }
@@ -1360,6 +1405,51 @@ function logFeedDestroyFailure(error: unknown): void {
 }
 
 /**
+ * يحجر مديراً فشلت تهيئته الأولية (مهلة ready/pause) حتى تنتهي العملية الأصلية
+ * الجارية فعلاً، ثم يدمّره عبر مسار retirement نفسه.
+ *
+ * - لا يُدمَّر المدير ولا يُحرَّر مقعده قبل نهاية العملية الأصلية ونجاح تنظيفه.
+ * - يبقى مرجعه في `feedManagers` بحالة فشل، فلا يُعاد استخدامه ولا يُنشأ بديل
+ *   فوق موارده/مقعده قبل انتهاء التنظيف.
+ * - فشل التنظيف يبقي المدخل للسماح بإعادة المحاولة وفق السياسة القائمة.
+ */
+function quarantineManager(
+  feedId: string,
+  manager: NativeFeedManager,
+  operation: Promise<unknown>,
+): void {
+  const retirement = { failed: true, task: null as Promise<void> | null };
+  const entry: FeedManagerEntry = {
+    manager,
+    users: 0,
+    unwatch: () => undefined,
+    retirement,
+  };
+  feedManagers.set(feedId, entry);
+  let task!: Promise<void>;
+  task = operation.then(
+    () => manager.destroy(),
+    () => manager.destroy(),
+  ).then(
+    () => {
+      retirement.failed = false;
+      if (feedManagers.get(feedId) === entry) feedManagers.delete(feedId);
+      if (overlayListeners.size === 0) stopOverlayWatch();
+    },
+    (error) => {
+      retirement.failed = true;
+      throw error;
+    },
+  ).finally(() => {
+    if (retirement.task === task) retirement.task = null;
+    pendingFeedDestroys.delete(task);
+  });
+  retirement.task = task;
+  pendingFeedDestroys.add(task);
+  void task.catch(logFeedDestroyFailure);
+}
+
+/**
  * يبدأ أو يعيد محاولة تدمير مدير بقي في `feedManagers` بعد انتهاء مراجعه.
  *
  * - لا يُحذف المدير من `feedManagers` ولا يُعتبر مقعده محرراً إلا بعد نجاح
@@ -1486,6 +1576,9 @@ async function createManagerOnce(input: {
   prepareTimeoutMs?: number;
 }): Promise<ManagerCreation> {
   if (!input.api) return { ok: false, reason: 'unsupported' };
+  const prepareTimeoutMs = Number.isFinite(input.prepareTimeoutMs)
+    ? Math.max(0, Math.trunc(input.prepareTimeoutMs as number))
+    : NATIVE_FEED_PREPARE_TIMEOUT_MS;
   // مدير سابق لنفس التدفق ما زال يتدمّر أو فشل تدميره: يُنتظر نجاح التدمير
   // (وتُعاد محاولته إن فشل) قبل إنشاء بديل، فلا يُنشأ مدير ثانٍ لنفس التدفق
   // فوق مورد لم يُثبت تحريره.
@@ -1527,11 +1620,23 @@ async function createManagerOnce(input: {
     feedId: input.feedId,
     handle,
     loadTimeoutMs: input.loadTimeoutMs,
-    prepareTimeoutMs: input.prepareTimeoutMs,
+    prepareTimeoutMs,
   });
   // لا مدير صالح بلا مستمعَي الظهور والفشل: يُدمَّر المقبض كله.
-  const ready = await manager.ready();
-  if (!ready) {
+  // الانتظار محكوم بمهلة التجهيز نفسها؛ عند المهلة يبقى المدير محجوراً حتى
+  // تنتهي العملية الأصلية ثم يُدمَّر عبر مسار retirement الآمن.
+  const readyOperation = manager.ready();
+  const readyResult = await waitInitialOperation(readyOperation, prepareTimeoutMs);
+  if (readyResult !== 'success') {
+    manager.quarantine?.();
+    if (readyResult === 'timeout') {
+      quarantineManager(input.feedId, manager, readyOperation);
+      return {
+        ok: false,
+        reason: 'error',
+        error: nativeFeedInitializationTimeoutError('ready'),
+      };
+    }
     const error = manager.initializationError?.();
     try {
       await manager.destroy();
@@ -1549,8 +1654,18 @@ async function createManagerOnce(input: {
   // نافذة مفتوحة عند الإنشاء: يُنتظر اكتمال الإيقاف قبل أي إرفاق، وفشله
   // يجعل الإنشاء فاشلاً (يُدمَّر المقبض) فلا إعلان فوق نافذة مفتوحة.
   if (input.overlay.open()) {
-    const pausedOk = await manager.pause();
-    if (!pausedOk) {
+    const pauseOperation = manager.pause();
+    const pauseResult = await waitInitialOperation(pauseOperation, prepareTimeoutMs);
+    if (pauseResult !== 'success') {
+      manager.quarantine?.();
+      if (pauseResult === 'timeout') {
+        quarantineManager(input.feedId, manager, pauseOperation);
+        return {
+          ok: false,
+          reason: 'error',
+          error: nativeFeedInitializationTimeoutError('pause'),
+        };
+      }
       const error = manager.initializationError?.();
       try {
         await manager.destroy();
