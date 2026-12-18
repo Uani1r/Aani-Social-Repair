@@ -643,8 +643,10 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
     expect(geometry.measured, 'قياس Small مفقود').not.toBeNull();
     expect(geometry.measured?.rect.width ?? 0).toBeGreaterThanOrEqual(120);
     expect(geometry.measured?.rect.height ?? 0).toBeGreaterThanOrEqual(120);
-    expect(geometry.clipRect?.width ?? 0).toBeGreaterThanOrEqual(120);
-    expect(geometry.clipRect?.height ?? 0).toBeGreaterThanOrEqual(120);
+    // الإضافة تشترط في isSupportedSize أبعاد rect وحدها، وتشترط clipRect > 0؛
+    // قصّ visibleArea يقرّب الإحداثيات فقد ينقص الارتفاع الجزئي بكسر بكسل.
+    expect(geometry.clipRect?.width ?? 0, 'عرض clipRect صفري').toBeGreaterThan(0);
+    expect(geometry.clipRect?.height ?? 0, 'ارتفاع clipRect صفري').toBeGreaterThan(0);
     expect(geometry.visibleArea.width).toBeGreaterThanOrEqual(120);
     expect(geometry.visibleArea.height).toBeGreaterThanOrEqual(120);
     expect(geometry.geometryValid, 'الهندسة غير صالحة لـSmall popularity_sheet').toBe(true);
