@@ -80,6 +80,12 @@ export function clipToViewport(
  * الريلز على Android وحده تُجهَّز بلقطة تمرير (`androidScrollSnapshot`): السحب
  * الذي يبدأ فوق الإعلان يُسلَّم إلى WebView، فلا يتوقف التمرير العمودي عند
  * الشريحة، ولا يُعاد ترتيب الشرائح. باقي المنصات لا تُمرَّر لها اللقطة.
+ *
+ * حدّ الإضافة 8.5.1: `androidScrollSnapshot: options.androidScrollSnapshot &&
+ * !options.visibleArea` في `dist/esm/native-ads/native-ad-feed.js` — فتمرير
+ * `visibleArea` مع اللقطة يُبطل اللقطة صامتاً. والريلز يمرّر `visibleArea` للقصّ
+ * على نافذة العرض الفعلية، فيبقى عَلَم اللقطة محفوظاً ولا يُدَّعى أنه فعّال مع
+ * `visibleArea` في 8.5.1. لا يُحذف القصّ لتفعيل اللقطة، ولا يُغيَّر دون إثبات.
  */
 export function usesScrollSnapshot(platform: 'android' | 'ios' | null): boolean {
   return platform === 'android';

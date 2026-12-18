@@ -11,6 +11,7 @@ import {
 } from '@/lib/ads/adFailureDiagnostics';
 import { activePlacementSettings, cancelAdImpression, confirmAdImpression, reserveAdImpression } from '@/lib/ads';
 import { nativeFormatFor, nativePlacementSupported, nativePlatformOf } from '@/lib/ads/formats';
+import { nativeFeedCreateOptions } from '@/lib/ads/nativeFeed';
 import {
   acquireNativeFeedManager,
   createNativeFeedImpressionTracker,
@@ -112,6 +113,9 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
     : Capacitor.isNativePlatform()
       ? nativePlatformOf(Capacitor.getPlatform())
       : null;
+  // بطاقة Feed بلا visibleArea: لقطة تمرير Android وحدها (الإضافة 8.5.1 تُبطل
+  // اللقطة إن مُرِّر visibleArea معها، وNativeAdFrame لا يمرّره).
+  const createOptions = nativeFeedCreateOptions(nativePlatform, false);
   // وحدة منصة هذه البطاقة وحدها: لا معرّف Android على iOS ولا العكس.
   const unitId = nativePlatform
     ? (runtime?.unitId ? runtime.unitId(placement, nativePlatform) : readNativeUnit(placement, nativePlatform))
@@ -341,7 +345,7 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
     const acquire = async (): Promise<PlacementLease | null> => {
       if (runtime?.acquireManager) {
         // اختبار التكامل: مدير Native Feed وهمي يُسلّم callbacks المكوّن الحقيقية.
-        const injected = await runtime.acquireManager({ placement, unitId });
+        const injected = await runtime.acquireManager({ placement, unitId, createOptions });
         if (!injected) return null;
         manager = injected.manager;
         releaseManager = injected.release;
@@ -375,6 +379,7 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
         api,
         unitId,
         feedId: `aani-${placement}`,
+        createOptions,
       });
       if (!acquired.ok) {
         // خطأ إنشاء/تهيئة المدير الأصلي يُمرَّر للتشخيص كما هو.

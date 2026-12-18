@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 
 import type { Profile } from '@/lib/types';
 import DefaultAvatar from '@/components/DefaultAvatar';
-import { forgetMediaFailure, useMediaUrl } from '@/lib/mediaAccess';
+import { forgetMediaFailure, imageKitSignatureState, useMediaUrl } from '@/lib/mediaAccess';
+import { reportSignedImageLoadError } from '@/lib/mediaSignDiagnostics';
 import { probeMediaFailureOnce } from '@/lib/mediaProbe';
 
 export default function Avatar({ profile, large = false, small = false, storyBorder = false, isCloseFriends = false, extraLarge = false }: { profile?: Partial<Profile> | null; large?: boolean; small?: boolean; storyBorder?: boolean; isCloseFriends?: boolean; extraLarge?: boolean }) {
@@ -33,6 +34,8 @@ export default function Avatar({ profile, large = false, small = false, storyBor
         onError={() => {
           // تشخيص آمن لصورة حساب آخر: التصنيف والحالة والنوع فقط، بلا رابط.
           probeMediaFailureOnce(profile?.avatar_url);
+          // فشل عنصر <img> الفعلي: يُبلَّغ عنه في Debug وحده (لا الفحص المستقل).
+          reportSignedImageLoadError(profile?.avatar_url, imageKitSignatureState(profile?.avatar_url));
           if (retryCount === 0) {
             // رابط موقّع فشل تحميله: يُمسح من الذاكرة ويُطلب رابط جديد مرة واحدة.
             forgetMediaFailure(profile?.avatar_url);

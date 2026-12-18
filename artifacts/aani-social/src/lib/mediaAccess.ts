@@ -29,6 +29,15 @@ import { useEffect, useState } from 'react';
 
 import { storageBucket, supabase, supabaseConfigured } from '@/lib/supabase';
 import { resolveApiUrl } from '@/lib/apiBase';
+import {
+  apiHostForDiagnostic,
+  classifyMediaSignerOutcome,
+  createMediaSignDiagnostic,
+  logMediaSignDiagnostic,
+  readSafeServerErrorCode,
+  rememberMediaSignFacts,
+  type MediaSignOutcome,
+} from '@/lib/mediaSignDiagnostics';
 
 /** مدة صلاحية الرابط الموقّع بالثواني. */
 const SIGNED_URL_TTL_SECONDS = 60 * 60;
@@ -623,29 +632,71 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
   request = (async (): Promise<string | null> => {
     const isCurrentRequest = () => pendingImageKitRequests.get(key) === request;
 
-    // بلا جلسة لا يوجد توقيع: في الوضع الصارم فشل مغلق، وخارجه الرابط المخزَّن.
-    let accessToken = '';
-    try {
-      const { data: session } = await supabase.auth.getSession();
-      if (!isCurrentRequest()) return onFailure;
-      accessToken = session.session?.access_token ?? '';
-    } catch {
-      if (!isCurrentRequest()) return onFailure;
-      accessToken = '';
-    }
-    if (!accessToken) return onFailure;
-
-    /** محاولة إعادة جلسة واحدة فقط لهذا الطلب (تمنع أي حلقة تجديد). */
-    let refreshedForAuth = false;
-
     // العنوان من مصدر واحد (apiBase): نسبي على الويب (يوجّهه Netlify/وسيط
     // التطوير)، ومطلق على الأجهزة. بلا عنوان صالح على الجهاز: فشل مغلق
     // (null) بدل طلب إلى https://localhost/api.
     const target = resolveApiUrl(
       `/api/media/imagekit-sign?path=${encodeURIComponent(path)}`,
     );
+    // حقائق التشخيص الآمنة (Debug وحده): لا رمز ولا رابط ولا مسار يُسجَّل.
+    let sessionPresent = false;
+    let accessToken = '';
+    const apiHost = target.ok ? apiHostForDiagnostic(target.url) : '';
+    const reportDiagnostic = (input: {
+      stage: 'session' | 'api_base' | 'signer';
+      outcome: MediaSignOutcome;
+      signerStatus?: number | null;
+      serverErrorCode?: string | null;
+      transport?: 'timeout' | 'network' | null;
+      signerSucceeded?: boolean;
+      fallbackReturned?: boolean;
+      quiet?: boolean;
+    }): void => {
+      const facts = {
+        sessionPresent,
+        accessTokenPresent: Boolean(accessToken),
+        apiHost,
+        signerStatus: input.signerStatus ?? null,
+        serverErrorCode: input.serverErrorCode ?? null,
+        linkState: state,
+        fallbackReturned: input.fallbackReturned ?? !IMAGEKIT_SIGNING_ENABLED,
+        signerSucceeded: input.signerSucceeded ?? false,
+      };
+      rememberMediaSignFacts(raw, facts);
+      if (input.quiet) return;
+      logMediaSignDiagnostic(createMediaSignDiagnostic({
+        stage: input.stage,
+        outcome: input.outcome,
+        ...facts,
+        transport: input.transport ?? null,
+        imageLoadFailed: false,
+      }));
+    };
+
+    // بلا جلسة لا يوجد توقيع: في الوضع الصارم فشل مغلق، وخارجه الرابط المخزَّن.
+    try {
+      const { data: session } = await supabase.auth.getSession();
+      if (!isCurrentRequest()) return onFailure;
+      sessionPresent = Boolean(session.session);
+      accessToken = session.session?.access_token ?? '';
+    } catch {
+      if (!isCurrentRequest()) return onFailure;
+      sessionPresent = false;
+      accessToken = '';
+    }
+    if (!accessToken) {
+      // بلا جلسة/رمز: يُميَّز في التشخيص، وفي غير الصارم يعود الرابط المخزَّن
+      // (وقد يكون منتهياً — الحالة في linkState).
+      reportDiagnostic({ stage: 'session', outcome: 'no_session' });
+      return onFailure;
+    }
+
+    /** محاولة إعادة جلسة واحدة فقط لهذا الطلب (تمنع أي حلقة تجديد). */
+    let refreshedForAuth = false;
+
     if (!target.ok) {
       if (!isCurrentRequest()) return onFailure;
+      reportDiagnostic({ stage: 'api_base', outcome: 'api_base_invalid' });
       console.warn('[media] عنوان خدمة الـAPI غير مضبوط لهذا البناء', {
         problem: target.problem,
       });
@@ -659,6 +710,8 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
     for (let attempt = 0; ; attempt += 1) {
       if (!isCurrentRequest()) return onFailure;
       let status: number | null = null;
+      let serverErrorCode: string | null = null;
+      let transport: 'timeout' | 'network' | null = null;
       try {
         const result = await fetchWithTimeout(
           target.url,
@@ -666,7 +719,10 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
           imageKitSignTimeoutMs.value,
           async response => ({
             response,
-            payload: response.ok ? await response.json().catch(() => null) : null,
+            // كود الخطأ الخادمي الآمن من الجسم (ويُقرأ في الفشل أيضاً).
+            payload: typeof response.json === 'function'
+              ? await response.json().catch(() => null)
+              : null,
           }),
         );
         if (!isCurrentRequest()) return onFailure;
@@ -681,20 +737,33 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
             signFailures.delete(key);
             urlCache.set(key, { url: payload.url, expiresAt });
             scheduleSignedUrlRefresh(key, expiresAt);
+            // الموقّع ردّ 200: حقائق آمنة لتمييز فشل تحميل الصورة بعده (بلا
+            // سجل نجاح في كل صورة؛ السجل عند الفشل وفشل العنصر وحده).
+            reportDiagnostic({
+              stage: 'signer',
+              outcome: 'signed',
+              signerStatus: status,
+              signerSucceeded: true,
+              fallbackReturned: false,
+              quiet: true,
+            });
             return payload.url;
           }
           // استجابة بلا رابط: فشل مؤقت (بدء بارد قد يردّ بلا جسم).
-          console.warn('[media] استجابة توقيع ImageKit بلا رابط', { status, path });
+          serverErrorCode = readSafeServerErrorCode(result.payload);
+          console.warn('[media] استجابة توقيع ImageKit بلا رابط', { status, serverErrorCode });
         } else {
-          // تشخيص بلا أسرار: المسار القادم من الرابط المخزّن وحالة HTTP فقط.
-          console.warn('[media] تعذر توقيع رابط ImageKit', { status, path });
+          // تشخيص بلا أسرار: حالة HTTP وكود خادمي آمن فقط (بلا مسار ولا رابط).
+          serverErrorCode = readSafeServerErrorCode(result.payload);
+          console.warn('[media] تعذر توقيع رابط ImageKit', { status, serverErrorCode });
         }
       } catch (error) {
         status = null;
-        console.warn('[media] فشل طلب توقيع ImageKit', {
-          path,
-          error: error instanceof Error ? error.message : 'unknown',
-        });
+        // المهلة تختلف عن فشل الشبكة، ولا تُسجَّل رسالة الخطأ الخامة.
+        transport = error instanceof Error && /timed out/i.test(error.message)
+          ? 'timeout'
+          : 'network';
+        console.warn('[media] فشل طلب توقيع ImageKit', { transport });
       }
 
       // أي انتظار انتهى بعد استبدال الطلب لا يغيّر الجلسة أو يعيد الطلب.
@@ -720,6 +789,15 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
       }
       if (!isCurrentRequest()) return onFailure;
       signFailures.set(key, Date.now() + plan.backoffMs);
+      // تشخيص آمن: يفصل بلا جلسة/401/403/404-PGRST202/503-إعداد/مهلة-شبكة،
+      // ويبيّن في غير الصارم أن الرابط المخزَّن (وقد يكون منتهياً) هو العائد.
+      reportDiagnostic({
+        stage: 'signer',
+        outcome: classifyMediaSignerOutcome({ status, serverErrorCode, transport }),
+        signerStatus: status,
+        serverErrorCode,
+        transport,
+      });
       return onFailure;
     }
   })().finally(() => {
