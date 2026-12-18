@@ -34,6 +34,8 @@ const SENSITIVE_KEY = [
   'credential(?:s)?',
 ].join('|');
 
+const SENSITIVE_KEY_GROUP = `(?:${SENSITIVE_KEY})`;
+
 const QUOTED_SRC = [
   '"(?:[^"\\\\]|\\\\.)*"',
   "'(?:[^'\\\\]|\\\\.)*'",
@@ -45,14 +47,14 @@ const TOKEN_SRC = `(?:${BRACKETED_SRC}|[^\\s,;)\\]}]+)`;
 const VALUE_SRC = `(?:${QUOTED_SRC}|(?:Bearer|Basic)\\s+${TOKEN_SRC}|${TOKEN_SRC})`;
 
 const KEY_VALUE_RE = new RegExp(
-  `(^|[^A-Za-z0-9])(${SENSITIVE_KEY})("?)(\\s*[:=]\\s*)(${VALUE_SRC})`,
+  `(^|[^A-Za-z0-9])(${SENSITIVE_KEY_GROUP})("?)(\\s*[:=]\\s*)(${VALUE_SRC})`,
   'gi',
 );
 
 const COOKIE_VALUE_RE = new RegExp(
   `(^|[^A-Za-z0-9])((?:set[-_]?)?cookie)("?)(\\s*[:=]\\s*)`
-  + `(${QUOTED_SRC}|(?:(?!\\s+${SENSITIVE_KEY}\\s*[:=])[\\s\\S])+?)`
-  + `(?=\\s+${SENSITIVE_KEY}\\s*[:=]|[,)\\]}\\r\\n]|$)`,
+  + `(${QUOTED_SRC}|(?:(?!\\s+${SENSITIVE_KEY_GROUP}\\s*[:=])[\\s\\S])+?)`
+  + `(?=\\s+${SENSITIVE_KEY_GROUP}\\s*[:=]|[,)\\]}\\r\\n]|$)`,
   'gi',
 );
 
