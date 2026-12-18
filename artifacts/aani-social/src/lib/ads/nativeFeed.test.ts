@@ -70,6 +70,8 @@ function createFakeApi(options: {
   resumeError?: unknown;
   invalidateError?: unknown;
   destroyError?: unknown;
+  /** إنشاء أصلي معلّق مرة واحدة حتى يُحرَّر: مهلة التجهيز تُحسم قبله. */
+  createHangs?: boolean;
 } = {}) {
   const calls: string[] = [];
   const listeners = new Map<string, Listener[]>();
@@ -88,6 +90,11 @@ function createFakeApi(options: {
   let releaseReload: (() => void) | null = null;
   let releaseDestroy: (() => void) | null = null;
   let hangUsed = false;
+  let createHangUsed = false;
+  let pendingCreate: {
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  } | null = null;
 
   const handle: NativeFeedSessionHandle = {
     attach(slotKey, element) {
@@ -210,14 +217,30 @@ function createFakeApi(options: {
   };
 
   const api: NativeFeedApi = {
-    async create(createOptions) {
+    create(createOptions) {
       createCalls += 1;
       calls.push(`create:${createOptions.adId}:${createOptions.feedId}:${String(createOptions.template)}`);
       if (createFailures > 0) {
         createFailures -= 1;
-        throw new Error('create');
+        return Promise.reject(new Error('create'));
       }
-      return handle;
+      // إنشاء معلّق مرة واحدة: لا يُحسم حتى يطلقه الاختبار (اختبار مهلة الإنشاء).
+      if (options.createHangs && !createHangUsed) {
+        createHangUsed = true;
+        return new Promise<NativeFeedSessionHandle>((resolve, reject) => {
+          pendingCreate = {
+            resolve: () => {
+              pendingCreate = null;
+              resolve(handle);
+            },
+            reject: (error) => {
+              pendingCreate = null;
+              reject(error);
+            },
+          };
+        });
+      }
+      return Promise.resolve(handle);
     },
     mediumTemplate: 'Medium',
   };
@@ -233,6 +256,22 @@ function createFakeApi(options: {
       for (const listener of [...(listeners.get(event) ?? [])]) listener(payload);
     },
     listenerCount: (event: string) => (listeners.get(event) ?? []).length,
+    /** يحل الإنشاء المعلّق بمقبض الجلسة نفسه. */
+    resolveCreate() {
+      const pending = pendingCreate;
+      if (!pending) return false;
+      pending.resolve();
+      return true;
+    },
+    /** يرفض الإنشاء المعلّق: لم يُنشأ مقبض فلا destroy له. */
+    rejectCreate(error: unknown = new Error('create')) {
+      const pending = pendingCreate;
+      if (!pending) return false;
+      pending.reject(error);
+      return true;
+    },
+    /** هل ما زال الإنشاء المعلّق ينتظر الحسم؟ */
+    createPending: () => pendingCreate !== null,
     blockPause() {
       pauseBlocked = true;
     },
@@ -310,6 +349,14 @@ function tick(): Promise<void> {
 /** انتظار حقيقي بالمللي ثانية: مهل المدير تُقاس بالزمن الفعلي لا بالميكروتاسكات. */
 function wait(ms: number): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * يدع كل سلاسل الميكروتاسكات المعلّقة تكتمل دون انتظار زمني: دورة الحدث
+ * (setImmediate) لا تُلتقطها مؤقتات `setTimeout` الوهمية، فلا حاجة إلى `wait`.
+ */
+function flushMicrotasks(): Promise<void> {
+  return new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 /**
@@ -2871,19 +2918,27 @@ test('سجل destroy failed ينقّي الخطأ ولا يسجّل الكائن
 
 
 
-test('مهلة ready الأولية: فشل محكوم وحجر آمن بلا تدمير أو تحرير مبكر للمقعد', async () => {
+test('مهلة ready الأولية: فشل محكوم وحجر آمن بلا تدمير أو تحرير مبكر للمقعد', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const fake = createFakeApi({ hangEvents: ['nativeAdImpression'] });
   const feedId = 'aani-test-init-ready-timeout';
   type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
-  let second: Acquired | null = null;
+  let firstAttempt: Promise<Acquired> | null = null;
   let secondAttempt: Promise<Acquired> | null = null;
   try {
-    const acquired = await acquireNativeFeedManager({
+    firstAttempt = acquireNativeFeedManager({
       api: fake.api,
       unitId: 'ca-app-pub-1/2',
       feedId,
       prepareTimeoutMs: 20,
     });
+    await flushMicrotasks();
+    assert.equal(fake.createCalls(), 1);
+    assert.equal(fake.destroyCalls(), 0, 'دُمّر المقبض وready ما زال معلّقاً');
+
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
+    const acquired = await firstAttempt;
     assert.equal(acquired.ok, false, 'الإنشاء نجح رغم تعليق ready');
     assert.equal(acquired.ok === false ? acquired.reason : null, 'error');
     assert.equal(fake.createCalls(), 1);
@@ -2899,15 +2954,15 @@ test('مهلة ready الأولية: فشل محكوم وحجر آمن بلا ت
       secondSettled = true;
       return result;
     });
-    await wait(30);
+    await flushMicrotasks();
     assert.equal(fake.destroyCalls(), 0, 'دُمّر قبل نهاية ready');
     assert.equal(fake.createCalls(), 1, 'أُنشئ بديل قبل نهاية ready');
     assert.equal(secondSettled, false, 'الثاني لم ينتظر الحجر');
 
     fake.releaseHang();
-    await wait(40);
+    await flushMicrotasks();
     assert.equal(fake.destroyCalls(), 1, 'لم يُنفَّذ التنظيف بعد نهاية ready');
-    second = await secondAttempt;
+    const second = await secondAttempt;
     assert.equal(second.ok, true, 'لم تُنشأ جلسة جديدة بعد التنظيف');
     assert.equal(fake.createCalls(), 2);
     const destroys = fake.calls
@@ -2927,37 +2982,48 @@ test('مهلة ready الأولية: فشل محكوم وحجر آمن بلا ت
     }
   } finally {
     fake.releaseHang();
-    if (second?.ok) {
-      second.release();
-    } else if (secondAttempt) {
-      const late = await secondAttempt.catch(() => null);
+    t.mock.timers.runAll();
+    await flushMicrotasks();
+    for (const attempt of [firstAttempt, secondAttempt]) {
+      if (!attempt) continue;
+      const late = await attempt.catch(() => null);
       if (late?.ok) late.release();
     }
-    await wait(30);
+    await flushMicrotasks();
     await destroyNativeFeedManagers();
+    await flushMicrotasks();
+    t.mock.timers.reset();
   }
 });
 
-test('مهلة pause الأولية: فشل محكوم وحجر آمن بلا تدمير أو تحرير مبكر للمقعد', async () => {
+test('مهلة pause الأولية: فشل محكوم وحجر آمن بلا تدمير أو تحرير مبكر للمقعد', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const overlay = createOverlay(true);
   const fake = createFakeApi();
   fake.blockPause();
   const feedId = 'aani-test-init-pause-timeout';
   type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
-  let second: Acquired | null = null;
+  let firstAttempt: Promise<Acquired> | null = null;
   let secondAttempt: Promise<Acquired> | null = null;
   try {
-    const acquired = await acquireNativeFeedManager({
+    firstAttempt = acquireNativeFeedManager({
       api: fake.api,
       unitId: 'ca-app-pub-1/2',
       feedId,
       overlay: overlay.overlay,
       prepareTimeoutMs: 20,
     });
+    await flushMicrotasks();
+    assert.equal(fake.createCalls(), 1);
+    assert.equal(fake.calls.includes('pause:start'), true, 'لم يبدأ pause الأولي');
+    assert.equal(fake.destroyCalls(), 0, 'دُمّر المقبض وpause ما زال معلّقاً');
+
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
+    const acquired = await firstAttempt;
     assert.equal(acquired.ok, false, 'الإنشاء نجح رغم تعليق pause');
     assert.equal(acquired.ok === false ? acquired.reason : null, 'error');
     assert.equal(fake.createCalls(), 1);
-    assert.equal(fake.calls.includes('pause:start'), true, 'لم يبدأ pause الأولي');
     assert.equal(fake.destroyCalls(), 0, 'دُمّر المقبض وpause ما زال معلّقاً');
 
     let secondSettled = false;
@@ -2971,15 +3037,15 @@ test('مهلة pause الأولية: فشل محكوم وحجر آمن بلا ت
       secondSettled = true;
       return result;
     });
-    await wait(30);
+    await flushMicrotasks();
     assert.equal(fake.destroyCalls(), 0, 'دُمّر قبل نهاية pause');
     assert.equal(fake.createCalls(), 1, 'أُنشئ بديل قبل نهاية pause');
     assert.equal(secondSettled, false, 'الثاني لم ينتظر الحجر');
 
     fake.finishPause();
-    await wait(40);
+    await flushMicrotasks();
     assert.equal(fake.destroyCalls(), 1, 'لم يُنفَّذ التنظيف بعد نهاية pause');
-    second = await secondAttempt;
+    const second = await secondAttempt;
     assert.equal(second.ok, true, 'لم تُنشأ جلسة جديدة بعد التنظيف');
     assert.equal(fake.createCalls(), 2);
     const destroys = fake.calls
@@ -2996,85 +3062,108 @@ test('مهلة pause الأولية: فشل محكوم وحجر آمن بلا ت
     );
   } finally {
     fake.finishPause();
-    if (second?.ok) {
-      second.release();
-    } else if (secondAttempt) {
-      const late = await secondAttempt.catch(() => null);
+    t.mock.timers.runAll();
+    await flushMicrotasks();
+    for (const attempt of [firstAttempt, secondAttempt]) {
+      if (!attempt) continue;
+      const late = await attempt.catch(() => null);
       if (late?.ok) late.release();
     }
-    await wait(30);
+    await flushMicrotasks();
     await destroyNativeFeedManagers();
+    await flushMicrotasks();
+    t.mock.timers.reset();
   }
 });
 
-test('حل later بعد مهلة ready: تنظيف عبر retirement مرة واحدة ولا إعادة استخدام', async () => {
+test('حل later بعد مهلة ready: تنظيف عبر retirement مرة واحدة ولا إعادة استخدام', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const fake = createFakeApi({ hangEvents: ['nativeAdImpression'] });
   const feedId = 'aani-test-init-late-ready';
   type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
-  let next: Acquired | null = null;
+  let nextAttempt: Promise<Acquired> | null = null;
   try {
-    const acquired = await acquireNativeFeedManager({
+    const firstAttempt = acquireNativeFeedManager({
       api: fake.api,
       unitId: 'ca-app-pub-1/2',
       feedId,
       prepareTimeoutMs: 20,
     });
+    await flushMicrotasks();
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
+    const acquired = await firstAttempt;
     assert.equal(acquired.ok, false, 'الإنشاء نجح رغم تعليق ready');
     assert.equal(fake.destroyCalls(), 0, 'دُمّر قبل نهاية ready');
 
     const beforeResolve = fake.calls.length;
     fake.releaseHang();
-    await wait(40);
+    await flushMicrotasks();
     assert.equal(fake.destroyCalls(), 1, 'لم يُنفَّذ التنظيف بعد الحل المتأخر');
     const afterResolve = fake.calls.slice(beforeResolve);
     assert.equal(afterResolve.some((call) => call.startsWith('attach:')), false, 'إرفاق بعد الحل');
     assert.equal(afterResolve.some((call) => call.startsWith('reload:')), false, 'تحميل بعد الحل');
     assert.equal(afterResolve.includes('resume'), false, 'استئناف بعد الحل');
-    await wait(20);
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
     assert.equal(fake.destroyCalls(), 1, 'تدمير مكرر بعد الحل المتأخر');
 
-    next = await acquireNativeFeedManager({
+    nextAttempt = acquireNativeFeedManager({
       api: fake.api,
       unitId: 'ca-app-pub-1/2',
       feedId,
       prepareTimeoutMs: 20,
     });
+    await flushMicrotasks();
+    const next = await nextAttempt;
     assert.equal(next.ok, true, 'لم تُنشأ جلسة جديدة بعد التنظيف');
     assert.equal(fake.createCalls(), 2, 'أُعيد استخدام المدير المحجور');
     if (!next.ok) return;
     assert.equal(await next.manager.attach('slot-late', element), true);
   } finally {
     fake.releaseHang();
-    if (next?.ok) next.release();
-    await wait(30);
+    t.mock.timers.runAll();
+    await flushMicrotasks();
+    if (nextAttempt) {
+      const late = await nextAttempt.catch(() => null);
+      if (late?.ok) late.release();
+    }
+    await flushMicrotasks();
     await destroyNativeFeedManagers();
+    await flushMicrotasks();
+    t.mock.timers.reset();
   }
 });
 
-test('فشل تنظيف المدير المحجور مرة: يبقى محتجزاً ثم تنجح إعادة المحاولة', async () => {
+test('فشل تنظيف المدير المحجور مرة: يبقى محتجزاً ثم تنجح إعادة المحاولة', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const fake = createFakeApi({
     hangEvents: ['nativeAdImpression'],
     destroyFailures: 1,
   });
   const feedId = 'aani-test-init-cleanup-retry';
   type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
-  let retry: Acquired | null = null;
+  let retryAttempt: Promise<Acquired> | null = null;
   try {
-    const acquired = await acquireNativeFeedManager({
+    const firstAttempt = acquireNativeFeedManager({
       api: fake.api,
       unitId: 'ca-app-pub-1/2',
       feedId,
       prepareTimeoutMs: 20,
     });
+    await flushMicrotasks();
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
+    const acquired = await firstAttempt;
     assert.equal(acquired.ok, false, 'الإنشاء نجح رغم تعليق ready');
     fake.releaseHang();
-    await wait(40);
+    await flushMicrotasks();
     assert.equal(fake.destroyCalls(), 1, 'لم تُحاول إعادة/تنظيف');
     assert.equal(fake.calls.includes('destroy:fail'), true, 'لم يُحاكَ فشل التنظيف');
     assert.equal(fake.createCalls(), 1, 'أُنشئ بديل رغم فشل التنظيف');
 
     let retrySettled = false;
-    const retryAttempt = acquireNativeFeedManager({
+    retryAttempt = acquireNativeFeedManager({
       api: fake.api,
       unitId: 'ca-app-pub-1/2',
       feedId,
@@ -3083,11 +3172,11 @@ test('فشل تنظيف المدير المحجور مرة: يبقى محتجز�
       retrySettled = true;
       return result;
     });
-    await wait(30);
+    await flushMicrotasks();
     assert.equal(retrySettled, true, 'لم تُحسم إعادة المحاولة');
     assert.equal(fake.destroyCalls(), 2, 'لم تُعَد محاولة التنظيف');
     assert.equal(fake.createCalls(), 2, 'لم يُنشأ البديل بعد نجاح التنظيف');
-    retry = await retryAttempt;
+    const retry = await retryAttempt;
     assert.equal(retry.ok, true, 'إعادة المحاولة لم تنجح');
     const destroys = fake.calls
       .map((call, index) => (call === 'destroy' ? index : -1))
@@ -3101,9 +3190,16 @@ test('فشل تنظيف المدير المحجور مرة: يبقى محتجز�
     );
   } finally {
     fake.releaseHang();
-    if (retry?.ok) retry.release();
-    await wait(30);
+    t.mock.timers.runAll();
+    await flushMicrotasks();
+    if (retryAttempt) {
+      const late = await retryAttempt.catch(() => null);
+      if (late?.ok) late.release();
+    }
+    await flushMicrotasks();
     await destroyNativeFeedManagers();
+    await flushMicrotasks();
+    t.mock.timers.reset();
   }
 });
 
@@ -3139,7 +3235,458 @@ test('التجهيز الطبيعي: ready الأولي وpause الأولي ك�
     assert.equal(acquired.manager.attached(), 1);
   } finally {
     if (acquired?.ok) acquired.release();
-    await wait(30);
+    await flushMicrotasks();
     await destroyNativeFeedManagers();
+    await flushMicrotasks();
+  }
+});
+
+test('إنشاء لا يستقر أبداً: فشل محكوم بمهلة التجهيز بلا تدمير ولا بديل فوق المقعد المحجوز', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fake = createFakeApi({ createHangs: true });
+  const feedId = 'aani-test-create-never-settles';
+  type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
+  let secondAttempt: Promise<Acquired> | null = null;
+  try {
+    const firstAttempt = acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId,
+      prepareTimeoutMs: 20,
+    });
+    await flushMicrotasks();
+    assert.equal(fake.createCalls(), 1);
+    assert.equal(fake.createPending(), true, 'الإنشاء لم يبق معلّقاً');
+    assert.equal(fake.destroyCalls(), 0);
+
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
+    const first = await firstAttempt;
+    assert.equal(first.ok, false, 'الإنشاء نجح رغم عدم استقرار create');
+    assert.equal(first.ok === false ? first.reason : null, 'error');
+    assert.equal(
+      first.ok === false && first.error instanceof Error ? first.error.message : '',
+      'native feed initialization timed out during create',
+    );
+    assert.equal(fake.createCalls(), 1);
+    assert.equal(fake.destroyCalls(), 0, 'دُمّر بلا مقبض');
+
+    // الطلب المتأخر قد يُنشئ مقبضاً يملك المقعد: لا بديل لنفس التدفق قبله.
+    let secondSettled = false;
+    secondAttempt = acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId,
+      prepareTimeoutMs: 20,
+    }).then((result) => {
+      secondSettled = true;
+      return result;
+    });
+    await flushMicrotasks();
+    assert.equal(secondSettled, false, 'أُنشئ بديل والإنشاء الأول لم يُحسم');
+    assert.equal(fake.createCalls(), 1, 'طلب create ثانٍ قبل حسم الأول');
+    assert.equal(fake.destroyCalls(), 0);
+  } finally {
+    if (fake.createPending()) fake.rejectCreate(new Error('late create abort'));
+    t.mock.timers.runAll();
+    await flushMicrotasks();
+    if (secondAttempt) {
+      const late = await secondAttempt.catch(() => null);
+      if (late?.ok) late.release();
+    }
+    await flushMicrotasks();
+    await destroyNativeFeedManagers();
+    await flushMicrotasks();
+    t.mock.timers.reset();
+  }
+});
+
+test('حل create بعد المهلة: المقبض المتأخر يُدمَّر عبر retirement ولا يُعرَض ولا تُستدعى عليه عملية عادية', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fake = createFakeApi({ createHangs: true });
+  const feedId = 'aani-test-create-late-resolve';
+  type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
+  let nextAttempt: Promise<Acquired> | null = null;
+  try {
+    const firstAttempt = acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId,
+      prepareTimeoutMs: 20,
+    });
+    await flushMicrotasks();
+    assert.equal(fake.createPending(), true);
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
+    const first = await firstAttempt;
+    assert.equal(first.ok, false, 'الإنشاء نجح رغم عدم استقرار create');
+    assert.equal(fake.createCalls(), 1);
+    assert.equal(fake.destroyCalls(), 0, 'دُمّر قبل حسم create');
+
+    const beforeResolve = fake.calls.length;
+    assert.equal(fake.resolveCreate(), true, 'لم يُحل الإنشاء المعلّق');
+    await flushMicrotasks();
+    assert.equal(fake.destroyCalls(), 1, 'لم يُدمَّر المقبض المتأخر عبر retirement');
+    const afterResolve = fake.calls.slice(beforeResolve);
+    assert.equal(afterResolve.some((call) => call.startsWith('attach:')), false, 'أُرفق المقبض المتأخر');
+    assert.equal(afterResolve.some((call) => call.startsWith('reload:')), false, 'حُمّل المقبض المتأخر');
+    assert.equal(afterResolve.some((call) => call.startsWith('listen:')), false, 'سُجّل مستمع على المقبض المتأخر');
+    assert.equal(afterResolve.includes('pause:start'), false, 'أُوقف المقبض المتأخر');
+    assert.equal(afterResolve.includes('resume'), false, 'استُؤنف المقبض المتأخر');
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
+    assert.equal(fake.destroyCalls(), 1, 'تدمير مكرر للمقبض المتأخر');
+
+    nextAttempt = acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId,
+      prepareTimeoutMs: 20,
+    });
+    await flushMicrotasks();
+    const next = await nextAttempt;
+    assert.equal(next.ok, true, 'لم تُنشأ جلسة بعد تنظيف المقبض المتأخر');
+    assert.equal(fake.createCalls(), 2, 'تُرك المدير المتأخر جاهزاً للاستخدام');
+    assert.equal(fake.destroyCalls(), 1);
+    if (!next.ok) return;
+    assert.equal(await next.manager.attach('slot-after-late-create', element), true);
+  } finally {
+    if (fake.createPending()) fake.rejectCreate(new Error('late create abort'));
+    t.mock.timers.runAll();
+    await flushMicrotasks();
+    if (nextAttempt) {
+      const late = await nextAttempt.catch(() => null);
+      if (late?.ok) late.release();
+    }
+    await flushMicrotasks();
+    await destroyNativeFeedManagers();
+    await flushMicrotasks();
+    t.mock.timers.reset();
+  }
+});
+
+test('فشل تدمير المقبض المتأخر: يبقى المقعد محجوزاً ويُعاد التنظيف قبل البديل', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fake = createFakeApi({ createHangs: true, destroyFailures: 1 });
+  const feedId = 'aani-test-create-late-destroy-fail';
+  type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
+  let nextAttempt: Promise<Acquired> | null = null;
+  try {
+    const firstAttempt = acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId,
+      prepareTimeoutMs: 20,
+    });
+    await flushMicrotasks();
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
+    const first = await firstAttempt;
+    assert.equal(first.ok, false, 'الإنشاء نجح رغم عدم استقرار create');
+    assert.equal(fake.destroyCalls(), 0);
+
+    assert.equal(fake.resolveCreate(), true, 'لم يُحل الإنشاء المعلّق');
+    await flushMicrotasks();
+    assert.equal(fake.destroyCalls(), 1, 'لم تُحاول إعادة/تنظيف للمقبض المتأخر');
+    assert.equal(fake.calls.includes('destroy:fail'), true, 'لم يُحاكَ فشل تدمير المقبض المتأخر');
+    assert.equal(fake.createCalls(), 1, 'أُنشئ بديل رغم فشل تنظيف المقبض المتأخر');
+
+    nextAttempt = acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId,
+      prepareTimeoutMs: 20,
+    });
+    await flushMicrotasks();
+    const next = await nextAttempt;
+    assert.equal(next.ok, true, 'لم يُنشأ البديل بعد نجاح إعادة التنظيف');
+    assert.equal(fake.destroyCalls(), 2, 'لم تُعَد محاولة تنظيف المقبض المتأخر');
+    assert.equal(fake.createCalls(), 2);
+    const destroys = fake.calls
+      .map((call, index) => (call === 'destroy' ? index : -1))
+      .filter((index) => index >= 0);
+    const creates = fake.calls
+      .map((call, index) => (call.startsWith('create:') ? index : -1))
+      .filter((index) => index >= 0);
+    assert.ok(
+      destroys[1] > creates[0] && destroys[1] < creates[1],
+      'أُنشئ البديل قبل نجاح إعادة التنظيف',
+    );
+    if (next.ok) {
+      assert.equal(await next.manager.attach('slot-retry-late-destroy', element), true);
+    }
+  } finally {
+    if (fake.createPending()) fake.rejectCreate(new Error('late create abort'));
+    t.mock.timers.runAll();
+    await flushMicrotasks();
+    if (nextAttempt) {
+      const late = await nextAttempt.catch(() => null);
+      if (late?.ok) late.release();
+    }
+    await flushMicrotasks();
+    await destroyNativeFeedManagers();
+    await flushMicrotasks();
+    t.mock.timers.reset();
+  }
+});
+
+test('رفض create بعد المهلة: تحرير المقعد مرة واحدة بلا مدير وهمي', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fake = createFakeApi({ createHangs: true });
+  const feedId = 'aani-test-create-late-reject';
+  type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
+  let nextAttempt: Promise<Acquired> | null = null;
+  try {
+    const firstAttempt = acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId,
+      prepareTimeoutMs: 20,
+    });
+    await flushMicrotasks();
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
+    const first = await firstAttempt;
+    assert.equal(first.ok, false, 'الإنشاء نجح رغم عدم استقرار create');
+    assert.equal(fake.createCalls(), 1);
+    assert.equal(fake.destroyCalls(), 0);
+
+    const beforeReject = fake.calls.length;
+    assert.equal(fake.rejectCreate(new Error('late create rejected')), true);
+    await flushMicrotasks();
+    assert.equal(fake.destroyCalls(), 0, 'دُمّر بلا مقبض');
+    assert.equal(
+      fake.calls.slice(beforeReject).some((call) => call.startsWith('destroy')),
+      false,
+      'تدمير بعد رفض الإنشاء المتأخر',
+    );
+
+    nextAttempt = acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId,
+      prepareTimeoutMs: 20,
+    });
+    await flushMicrotasks();
+    const next = await nextAttempt;
+    assert.equal(next.ok, true, 'لم تُنشأ جلسة بعد رفض الإنشاء المتأخر');
+    assert.equal(fake.createCalls(), 2, 'تُرك مدير وهمي بعد الرفض');
+    assert.equal(fake.destroyCalls(), 0);
+    if (next.ok) {
+      assert.equal(await next.manager.attach('slot-after-reject', element), true);
+    }
+  } finally {
+    if (fake.createPending()) fake.rejectCreate(new Error('late create abort'));
+    t.mock.timers.runAll();
+    await flushMicrotasks();
+    if (nextAttempt) {
+      const late = await nextAttempt.catch(() => null);
+      if (late?.ok) late.release();
+    }
+    await flushMicrotasks();
+    await destroyNativeFeedManagers();
+    await flushMicrotasks();
+    t.mock.timers.reset();
+  }
+});
+
+test('الإنشاء الطبيعي قبل المهلة: إرفاق عادي ثم تدمير كما هو', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fake = createFakeApi();
+  const feedId = 'aani-test-create-normal';
+  type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
+  let acquiredAttempt: Promise<Acquired> | null = null;
+  try {
+    acquiredAttempt = acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId,
+      prepareTimeoutMs: 20,
+    });
+    await flushMicrotasks();
+    const acquired = await acquiredAttempt;
+    assert.equal(acquired.ok, true, 'الإنشاء الطبيعي فشل');
+    assert.equal(fake.createCalls(), 1);
+    assert.equal(fake.destroyCalls(), 0);
+    if (!acquired.ok) return;
+    assert.equal(await acquired.manager.attach('slot-normal-create', element), true);
+    // المؤقت أُلغي عند نجاح create: لا مهلة ولا تنظيف لاحق بعد حدّها.
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
+    assert.equal(acquired.manager.attached(), 1, 'أُزيلت الشريحة بعد انقضاء مهلة التجهيز');
+    assert.equal(fake.destroyCalls(), 0, 'تدمير بعد نجاح الإنشاء');
+  } finally {
+    t.mock.timers.runAll();
+    await flushMicrotasks();
+    if (acquiredAttempt) {
+      const late = await acquiredAttempt.catch(() => null);
+      if (late?.ok) late.release();
+    }
+    await flushMicrotasks();
+    await destroyNativeFeedManagers();
+    await flushMicrotasks();
+    t.mock.timers.reset();
+  }
+});
+
+test('حصول متزامن بعد مهلة create: طلب واحد لكل الجميع ولا مقابض مكررة', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fake = createFakeApi({ createHangs: true });
+  const feedId = 'aani-test-create-concurrent';
+  type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
+  const attempts: Array<Promise<Acquired>> = [];
+  try {
+    const timedOutAttempt = acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId,
+      prepareTimeoutMs: 20,
+    });
+    await flushMicrotasks();
+    assert.equal(fake.createPending(), true);
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
+    const timedOut = await timedOutAttempt;
+    assert.equal(timedOut.ok, false, 'الإنشاء الأول لم يُحسم بأول مهلة');
+    assert.equal(fake.createCalls(), 1);
+    assert.equal(fake.destroyCalls(), 0, 'دُمّر قبل نهاية create');
+
+    const settled = [false, false, false];
+    for (let i = 0; i < settled.length; i += 1) {
+      attempts.push(acquireNativeFeedManager({
+        api: fake.api,
+        unitId: 'ca-app-pub-1/2',
+        feedId,
+        prepareTimeoutMs: 20,
+      }).then((result) => {
+        settled[i] = true;
+        return result;
+      }));
+    }
+    await flushMicrotasks();
+    assert.deepEqual(settled, [false, false, false], 'استُخدم مدير قبل حسم الإنشاء الأول');
+    assert.equal(fake.createCalls(), 1, 'طُلبت مقابض بديلة أثناء حسم الأول');
+    assert.equal(fake.destroyCalls(), 0, 'دُمّر قبل حسم الأول');
+
+    assert.equal(fake.resolveCreate(), true, 'لم يُحل الإنشاء المعلّق');
+    await flushMicrotasks();
+    assert.deepEqual(settled, [true, true, true], 'لم تُحسم كل الطلبات المتزامنة');
+    const results = await Promise.all(attempts);
+    for (const result of results) {
+      assert.equal(result.ok, true, 'أحد الطلبات المتزامنة فشل');
+    }
+    const managers = results.map((result) => (result.ok ? result.manager : null));
+    assert.ok(managers[0], 'لا مدير للطلب الأول');
+    assert.equal(managers[1], managers[0], 'مدير مختلف للطلب الثاني');
+    assert.equal(managers[2], managers[0], 'مدير مختلف للطلب الثالث');
+    assert.equal(fake.createCalls(), 2, 'عدد مرات إنشاء المقابض غير متوقع');
+    assert.equal(fake.destroyCalls(), 1, 'لم يُدمَّر المقبض المتأخر مرة واحدة');
+
+    const manager = managers[0];
+    if (!manager) return;
+    assert.equal(await manager.attach('slot-concurrent', element), true);
+    assert.equal(manager.attached(), 1);
+
+    const releases = results.map((result) => (
+      result.ok ? result.release : () => undefined
+    ));
+    releases[0]();
+    await flushMicrotasks();
+    assert.equal(fake.destroyCalls(), 1, 'دُمّر المدير قبل آخر مرجع');
+    releases[1]();
+    await flushMicrotasks();
+    assert.equal(fake.destroyCalls(), 1, 'دُمّر المدير مع مرجع واحد باقٍ');
+    releases[2]();
+    await flushMicrotasks();
+    assert.equal(fake.destroyCalls(), 2, 'لم يُدمَّر المدير بعد آخر مرجع');
+  } finally {
+    if (fake.createPending()) fake.rejectCreate(new Error('late create abort'));
+    t.mock.timers.runAll();
+    await flushMicrotasks();
+    for (const attempt of attempts) {
+      const late = await attempt.catch(() => null);
+      if (late?.ok) late.release();
+    }
+    await flushMicrotasks();
+    await destroyNativeFeedManagers();
+    await flushMicrotasks();
+    t.mock.timers.reset();
+  }
+});
+
+test('حدّ مهلة create: حسم واحد فقط بلا تنظيف أو نشر مكرر', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const beforeFake = createFakeApi({ createHangs: true });
+  const atFake = createFakeApi({ createHangs: true });
+  type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
+  let beforeAttempt: Promise<Acquired> | null = null;
+  let atAttempt: Promise<Acquired> | null = null;
+  try {
+    // قبل الحدّ بلحظة: الحل يسبق المؤقت فينجح الطلب ولا تنظيف.
+    beforeAttempt = acquireNativeFeedManager({
+      api: beforeFake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-test-create-boundary-before',
+      prepareTimeoutMs: 20,
+    });
+    await flushMicrotasks();
+    assert.equal(beforeFake.createPending(), true);
+    t.mock.timers.tick(19);
+    await flushMicrotasks();
+    assert.equal(beforeFake.resolveCreate(), true, 'لم يُحل إنشاء ما قبل الحدّ');
+    await flushMicrotasks();
+    const before = await beforeAttempt;
+    assert.equal(before.ok, true, 'حُسم الإنشاء قبل المهلة خطأً');
+    assert.equal(beforeFake.destroyCalls(), 0);
+    t.mock.timers.tick(1);
+    await flushMicrotasks();
+    assert.equal(beforeFake.destroyCalls(), 0, 'نُظّف نجاح عند الحدّ');
+    if (before.ok) {
+      assert.equal(await before.manager.attach('slot-boundary-before', element), true);
+    }
+
+    // عند الحدّ نفسه: المؤقت يسبق الحل فيفشل الطلب مرة واحدة ثم يُنظَّف المتأخر.
+    atAttempt = acquireNativeFeedManager({
+      api: atFake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-test-create-boundary-at',
+      prepareTimeoutMs: 20,
+    });
+    await flushMicrotasks();
+    assert.equal(atFake.createPending(), true);
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
+    const at = await atAttempt;
+    assert.equal(at.ok, false, 'نجح الإنشاء عند حدّ المهلة');
+    assert.equal(
+      at.ok === false && at.error instanceof Error ? at.error.message : '',
+      'native feed initialization timed out during create',
+    );
+    assert.equal(atFake.destroyCalls(), 0, 'دُمّر عند المهلة بلا مقبض');
+    const beforeResolve = atFake.calls.length;
+    assert.equal(atFake.resolveCreate(), true, 'لم يُحل إنشاء الحدّ المتأخر');
+    await flushMicrotasks();
+    assert.equal(atFake.destroyCalls(), 1, 'لم يُنظَّف مقبض الحدّ مرة واحدة');
+    const lateCalls = atFake.calls.slice(beforeResolve);
+    assert.equal(lateCalls.includes('destroy'), true);
+    assert.equal(lateCalls.some((call) => call.startsWith('attach:')), false, 'إرفاق عند الحدّ');
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
+    assert.equal(atFake.destroyCalls(), 1, 'تدمير مكرر بعد الحدّ');
+    assert.equal(atFake.createCalls(), 1, 'أُنشئ بديل تلقائي عند الحدّ');
+  } finally {
+    if (beforeFake.createPending()) beforeFake.rejectCreate(new Error('late create abort'));
+    if (atFake.createPending()) atFake.rejectCreate(new Error('late create abort'));
+    t.mock.timers.runAll();
+    await flushMicrotasks();
+    for (const attempt of [beforeAttempt, atAttempt]) {
+      if (!attempt) continue;
+      const late = await attempt.catch(() => null);
+      if (late?.ok) late.release();
+    }
+    await flushMicrotasks();
+    await destroyNativeFeedManagers();
+    await flushMicrotasks();
+    t.mock.timers.reset();
   }
 });

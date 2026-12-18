@@ -29,6 +29,10 @@
  *   `NATIVE_FEED_PREPARE_TIMEOUT_MS`، وانتظار تحميل سابق محدود بمهلة التحميل
  *   نفسها — فلا يبقى مقعد الطابور محجوزاً بلا نهاية إن لم تُحسم عملية لا يعطي
  *   الجسر إلغاءً لها، ولا تتوقف بقية الإعلانات بعدها.
+ * - **إنشاء محدود**: `api.create` نفسه يُحدّ بمهلة التجهيز نفسها؛ عند المهلة
+ *   يبقى مقعد الجلسة محجوزاً (قد يُنشئ الطلب المتأخر مقبضاً يملكه)، ولا يُنشأ
+ *   بديل لنفس التدفق قبل حسم الطلب وتنظيف مقبضه المحتمل عبر مسار retirement،
+ *   ولا يُعرَض المقبض المتأخر على صاحبه ولا تُستدعى عليه عملية عادية.
  * - **التدمير ينتظر التجهيز الجاري**: `destroy` يُعلن أولاً فلا تسجيل مستمع
  *   ولا إرفاق ولا تحميل ولا فصل ولا إعادة تحميل بعده، ثم ينتظر نهايات التجهيز
  *   والإخفاء والإرفاق والتحميل والفصل وإعادة التحميل بحدّ. ولا يهدم المقبض ما
@@ -466,7 +470,45 @@ function waitInitialOperation(
   });
 }
 
-function nativeFeedInitializationTimeoutError(operation: 'ready' | 'pause'): Error {
+type HandleCreationResult =
+  | { status: 'success'; handle: NativeFeedSessionHandle }
+  | { status: 'failed'; error: unknown }
+  | { status: 'timeout' };
+
+/**
+ * يحدّ انتظار `api.create` نفسه بمهلة التجهيز نفسها، ويعيد نتيجته المحكومة
+ * للطلب الأول مع الحفاظ على خطأ الرفض، والعملية الأصلية تبقى متتبَّعة بعد المهلة.
+ */
+function waitHandleCreation(
+  operation: Promise<NativeFeedSessionHandle>,
+  timeoutMs: number,
+): Promise<HandleCreationResult> {
+  if (!(timeoutMs > 0)) {
+    return operation.then<HandleCreationResult>(
+      (handle) => ({ status: 'success', handle }),
+      (error) => ({ status: 'failed', error }),
+    );
+  }
+  return new Promise<HandleCreationResult>((resolve) => {
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (result: HandleCreationResult): void => {
+      if (done) return;
+      done = true;
+      if (timer !== null) clearTimeout(timer);
+      resolve(result);
+    };
+    timer = setTimeout(() => finish({ status: 'timeout' }), timeoutMs);
+    void operation.then(
+      (handle) => finish({ status: 'success', handle }),
+      (error) => finish({ status: 'failed', error }),
+    );
+  });
+}
+
+function nativeFeedInitializationTimeoutError(
+  operation: 'create' | 'ready' | 'pause',
+): Error {
   return new Error(`native feed initialization timed out during ${operation}`);
 }
 
@@ -1293,6 +1335,11 @@ interface PendingManager {
 
 const feedManagers = new Map<string, FeedManagerEntry>();
 const pendingManagers = new Map<string, PendingManager>();
+/**
+ * إنشاء أصلي تجاوز مهلة التجهيز لكل تدفق: بوابته تُنتظر قبل أي بديل لنفس
+ * التدفق، فلا يُنشأ مدير ثانٍ والمقعد محجوز لعملية قد تُنشئ مقبضاً متأخراً.
+ */
+const pendingHandleCreations = new Map<string, Promise<void>>();
 /** تدمير جارٍ لمدير لا يُحسب مقعده محرَّراً إلا بعد انتهائه فعلاً. */
 const pendingFeedDestroys = new Set<Promise<void>>();
 let overlayObserver: MutationObserver | null = null;
@@ -1450,6 +1497,60 @@ function quarantineManager(
 }
 
 /**
+ * يتابع إنشاء `api.create` الذي تجاوز مهلة التجهيز حتى يُحسم:
+ *
+ * - لا يُحرَّر مقعد الجلسة عند المهلة: الطلب المتأخر قد يُنشئ مقبضاً يملكه.
+ * - نجاحه المتأخر: لا يُعرَض المقبض لصاحبه ولا تُستدعى عليه عملية عادية، بل
+ *   يُنشأ له مدير داخلي محجور ويُدمَّر عبر مسار retirement نفسه؛ ولا يُحرَّر
+ *   المقعد إلا بعد نجاح تدمير المقبض (في غلاف الجلسة)، وفشل التدمير يُبقي
+ *   مدخله في `feedManagers` لإعادة المحاولة القائمة عبر `retryFailedRetirements`.
+ * - رفضه المتأخر: لم يُنشأ مقبض، فيُحرَّر المقعد مرة واحدة هنا.
+ * - بوابته تمنع إنشاء بديل لنفس التدفق قبل حسمه وتنظيف مقبضه المحتمل.
+ */
+function trackLateHandleCreation(
+  feedId: string,
+  operation: Promise<NativeFeedSessionHandle>,
+): void {
+  let releaseGate!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseGate = resolve;
+  });
+  pendingHandleCreations.set(feedId, gate);
+  const finish = (): void => {
+    if (pendingHandleCreations.get(feedId) === gate) {
+      pendingHandleCreations.delete(feedId);
+    }
+    releaseGate();
+  };
+  void operation.then(
+    async (rawHandle) => {
+      // لا يُعرَض المقبض لصاحبه ولا عملية عادية عليه: مدير داخلي محجور فقط.
+      const handle = wrapFeedSessionHandle(rawHandle);
+      const manager = createNativeFeedManager({ feedId, handle });
+      manager.quarantine?.();
+      const entry: FeedManagerEntry = {
+        manager,
+        users: 0,
+        unwatch: () => undefined,
+        retirement: { failed: true, task: null },
+      };
+      feedManagers.set(feedId, entry);
+      try {
+        // انتظار محاولة التدمير يضمن ألا تُفتح البوابة قبل انتهائها؛ فشلها
+        // يُبقي المدخل لإعادة المحاولة القائمة قبل إنشاء أي بديل.
+        await startRetirement(feedId, entry);
+      } catch (error) {
+        logFeedDestroyFailure(error);
+      }
+    },
+    () => {
+      // رفض الطلب المتأخر: لم يُنشأ مقبض، فيُحرَّر المقعد المحجوز مرة واحدة.
+      releaseFeedSessionSlot();
+    },
+  ).then(finish, finish);
+}
+
+/**
  * يبدأ أو يعيد محاولة تدمير مدير بقي في `feedManagers` بعد انتهاء مراجعه.
  *
  * - لا يُحذف المدير من `feedManagers` ولا يُعتبر مقعده محرراً إلا بعد نجاح
@@ -1579,6 +1680,10 @@ async function createManagerOnce(input: {
   const prepareTimeoutMs = Number.isFinite(input.prepareTimeoutMs)
     ? Math.max(0, Math.trunc(input.prepareTimeoutMs as number))
     : NATIVE_FEED_PREPARE_TIMEOUT_MS;
+  // إنشاء أصلي سابق تجاوز مهلة التجهيز لنفس التدفق: يُنتظر حسمه وتنظيف مقبضه
+  // المحتمل قبل أي بديل، فلا يُنشأ مدير ثانٍ فوق مورد لم يُثبت تحريره.
+  const pendingCreation = pendingHandleCreations.get(input.feedId);
+  if (pendingCreation) await pendingCreation;
   // مدير سابق لنفس التدفق ما زال يتدمّر أو فشل تدميره: يُنتظر نجاح التدمير
   // (وتُعاد محاولته إن فشل) قبل إنشاء بديل، فلا يُنشأ مدير ثانٍ لنفس التدفق
   // فوق مورد لم يُثبت تحريره.
@@ -1600,21 +1705,40 @@ async function createManagerOnce(input: {
   }
   // لا يُنشأ تدفق ثالث فوق حدّ الإضافة: ننتظر انتهاء destroy لمدير سابق فعلاً.
   await acquireFeedSessionSlot();
-  let handle: NativeFeedSessionHandle;
   const { template, ...createOptions } = input.createOptions ?? {};
+  let createOperation: Promise<NativeFeedSessionHandle>;
   try {
-    const rawHandle = await input.api.create({
+    createOperation = input.api.create({
       feedId: input.feedId,
       adId: input.unitId.trim(),
       template: template ?? input.api.mediumTemplate,
       ...createOptions,
     });
-    handle = wrapFeedSessionHandle(rawHandle);
   } catch (error) {
     releaseFeedSessionSlot();
     // خطأ إنشاء المدير الأصلي يُحفظ كما هو للتشخيص (لا يُسقَط إلى خطأ بلا تفاصيل).
     return { ok: false, reason: 'error', error };
   }
+  // الإنشاء الأصلي محدود بمهلة التجهيز نفسها: قد لا يعطي الجسر إلغاءً له، وعند
+  // المهلة قد يُنشئ مقبضاً متأخراً يملك مقعد الجلسة المحجوز.
+  const created = await waitHandleCreation(createOperation, prepareTimeoutMs);
+  if (created.status === 'timeout') {
+    // لا يُحرَّر المقعد هنا ولا يُنشأ بديل لنفس التدفق قبل حسم الطلب المتأخر
+    // وتنظيف مقبضه المحتمل عبر retirement.
+    trackLateHandleCreation(input.feedId, createOperation);
+    return {
+      ok: false,
+      reason: 'error',
+      error: nativeFeedInitializationTimeoutError('create'),
+    };
+  }
+  if (created.status === 'failed') {
+    // رفض الإنشاء: لم يُنشأ مقبض، فيُحرَّر مقعد الجلسة مرة واحدة هنا.
+    releaseFeedSessionSlot();
+    // خطأ إنشاء المدير الأصلي يُحفظ كما هو للتشخيص (لا يُسقَط إلى خطأ بلا تفاصيل).
+    return { ok: false, reason: 'error', error: created.error };
+  }
+  const handle = wrapFeedSessionHandle(created.handle);
 
   const manager = createNativeFeedManager({
     feedId: input.feedId,
