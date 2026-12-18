@@ -125,6 +125,15 @@ test('تصنيف أسباب فشل التوقيع آمن ومتميّز', () => 
     classifyMediaSignerOutcome({ status: 404, serverErrorCode: 'not_found' }),
     'signer_route_not_found',
   );
+  // كود API الآمن لغياب البوابة يصنَّف غياب RPC لا رفض صلاحية عادي.
+  assert.equal(
+    classifyMediaSignerOutcome({ status: 503, serverErrorCode: 'media_access_gate_missing' }),
+    'missing_rpc',
+  );
+  assert.equal(
+    classifyMediaSignerOutcome({ status: 503, serverErrorCode: 'media_access_gate_unavailable' }),
+    'service_unavailable',
+  );
   // 503 مع إعداد ImageKit ناقص، و503 بلا كود معروف: خدمة غير متاحة.
   assert.equal(
     classifyMediaSignerOutcome({ status: 503, serverErrorCode: 'imagekit_not_configured' }),
@@ -148,7 +157,7 @@ test('تصنيف أسباب فشل التوقيع آمن ومتميّز', () => 
   assert.equal(classifyMediaSignerOutcome({ status: 200 }), 'signer_invalid_response');
 });
 
-test('مفتاح حقائق التوقيع آمن: بصمة بلا رابط ولا توقيع ولا مسار', () => {
+test('بصمة حقائق التوقيع المؤقتة: بلا رابط ولا توقيع ولا مسار', () => {
   const key = mediaSignFactsKey(EXPIRED_RAW);
   assert.equal(mediaSignFactsKey(EXPIRED_RAW), key);
   assert.notEqual(mediaSignFactsKey(`${EXPIRED_RAW}x`), key);
@@ -328,6 +337,27 @@ test('سجلات ImageKit في Debug فقط: لا console.warn مباشر في s
 
 test('كود الخطأ الخادمي الآمن ومضيف الـAPI وحده (بلا مسار أو استعلام)', () => {
   assert.equal(readSafeServerErrorCode({ code: 'PGRST202' }), 'PGRST202');
+  // كود API الآمن لغياب البوابة (بحالة صغيرة أو كبيرة) → كوده الموحّد نفسه.
+  assert.equal(
+    readSafeServerErrorCode({
+      success: false,
+      code: 'media_access_gate_missing',
+      error: 'media_access_gate_missing',
+    }),
+    'media_access_gate_missing',
+  );
+  assert.equal(
+    readSafeServerErrorCode({ code: 'MEDIA_ACCESS_GATE_MISSING' }),
+    'media_access_gate_missing',
+  );
+  assert.equal(
+    readSafeServerErrorCode({
+      success: false,
+      code: 'media_access_gate_unavailable',
+      error: 'media_access_gate_unavailable',
+    }),
+    'media_access_gate_unavailable',
+  );
   assert.equal(
     readSafeServerErrorCode({
       error: 'ImageKit is not configured. Set IMAGEKIT_URL_ENDPOINT and IMAGEKIT_PRIVATE_KEY.',
@@ -541,6 +571,43 @@ test('الموقّع 401/403: يبيّن الحالة والكود الآمن و
       forgetMediaFailure(raw);
       clearMediaSignFacts();
     }
+  }
+});
+
+test('استجابة API بكود media_access_gate_missing: غياب بوابة لا 403 عام', async () => {
+  const raw = `https://ik.imagekit.io/anisocial/aani/u13/photo.png?ik-t=${(NOW - 2_400_000) / 1000}&ik-s=${SIG}`;
+  const stub = stubSignPath({
+    getSession: async () => ({ data: { session: { access_token: 't' } }, error: null }),
+    fetch: async () => ({
+      ok: false,
+      status: 503,
+      json: async () => ({
+        success: false,
+        code: 'media_access_gate_missing',
+        error: 'media_access_gate_missing',
+      }),
+    }),
+  });
+  try {
+    await withDiagnosticsAsync(async () => {
+      const resolved = await resolveMediaUrl(raw);
+      // غير صارم: الرابط المخزَّن كما هو — سلوك fallback لم يتغيّر.
+      assert.equal(resolved, raw);
+      // كود غياب البوابة خطأ ثابت: طلب واحد بلا إعادة محاولة.
+      assert.equal(stub.calls.length, 1);
+      const line = stub.diagnostics()[0];
+      assert.ok(line);
+      assert.equal(line.includes('outcome=missing_rpc'), true);
+      assert.equal(line.includes('outcome=forbidden'), false, 'غياب البوابة صُنِّف رفض صلاحية');
+      assert.equal(line.includes('signerStatus=503'), true);
+      assert.equal(line.includes('serverCode=media_access_gate_missing'), true);
+      assert.equal(line.includes('ik-s='), false);
+      assert.equal(line.includes('/u13/'), false, 'مسار ملف في السجل');
+    });
+  } finally {
+    stub.restore();
+    forgetMediaFailure(raw);
+    clearMediaSignFacts();
   }
 });
 

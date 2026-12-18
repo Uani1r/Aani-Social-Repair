@@ -103,18 +103,31 @@ const SAFE_SERVER_CODES: Record<string, string> = {
   'The session is invalid or expired.': 'invalid_session',
   'This media is not accessible.': 'media_not_accessible',
   'Could not sign this media URL.': 'sign_failed',
+  media_access_gate_missing: 'media_access_gate_missing',
+  media_access_gate_unavailable: 'media_access_gate_unavailable',
+};
+
+/** أكواد API الآمنة المعروفة (بأي حالة أحرف) → كودها الموحّد. */
+const SAFE_CODE_ALIASES: Record<string, string> = {
+  PGRST202: 'PGRST202',
+  MEDIA_ACCESS_GATE_MISSING: 'media_access_gate_missing',
+  MEDIA_ACCESS_GATE_UNAVAILABLE: 'media_access_gate_unavailable',
 };
 
 /**
- * كود خطأ خادمي آمن من جسم الرد: `code` من PostgREST (مثل `PGRST202`) أو رسالة
- * مسار التوقيع المعروفة فقط. لا نص خام ولا مسار ملفات يُسجَّل.
+ * كود خطأ خادمي آمن من جسم الرد: `code` من PostgREST أو API (مثل `PGRST202`
+ * أو `media_access_gate_missing`) أو رسالة مسار التوقيع المعروفة فقط. لا نص خام
+ * ولا مسار ملفات يُسجَّل.
  */
 export function readSafeServerErrorCode(payload: unknown): string | null {
   if (!payload || typeof payload !== 'object') return null;
   const record = payload as Record<string, unknown>;
   if (typeof record.code === 'string') {
     const code = record.code.trim();
-    if (/^[A-Za-z0-9_]{1,40}$/.test(code)) return code.toUpperCase();
+    if (/^[A-Za-z0-9_]{1,40}$/.test(code)) {
+      const normalized = code.toUpperCase();
+      return SAFE_CODE_ALIASES[normalized] ?? normalized;
+    }
   }
   if (typeof record.error === 'string') {
     return SAFE_SERVER_CODES[record.error.trim()] ?? null;
@@ -131,7 +144,15 @@ export function classifyMediaSignerOutcome(input: {
   if (input.transport === 'timeout' || input.transport === 'network') {
     return 'timeout_or_network';
   }
-  if (input.serverErrorCode === 'PGRST202') return 'missing_rpc';
+  // PGRST202 من PostgREST أو media_access_gate_missing من API: غياب بوابة
+  // القراءة نفسه — لا رفض صلاحية عادي ولا 403 عام.
+  if (input.serverErrorCode === 'PGRST202'
+    || input.serverErrorCode === 'media_access_gate_missing') {
+    return 'missing_rpc';
+  }
+  if (input.serverErrorCode === 'media_access_gate_unavailable') {
+    return 'service_unavailable';
+  }
   if (input.serverErrorCode === 'imagekit_not_configured') return 'imagekit_not_configured';
   if (input.serverErrorCode === 'supabase_not_configured') return 'supabase_not_configured';
   if (input.status === 401) return 'unauthorized';
@@ -239,9 +260,11 @@ export function logMediaSignWarning(
 }
 
 /**
- * مفتاح آمن غير قابل للعكس لحقائق التوقيع: بصمة (FNV-1a 32-bit مرتان) لقيمة
- * الرابط المخزَّنة، فلا يُحفظ الرابط الموقّع كاملاً (ولا توقيعه) مفتاحاً في الذاكرة
- * ولا يُسجَّل. القيمة نفسها تعطي المفتاح نفسه فيُربط فشل `<img>` بنتيجة توقيعه.
+ * مفتاح حقائق التوقيع: بصمة FNV-1a مؤقتة داخل الذاكرة لتمييز المدخلات فقط — ليست
+ * تشفيراً ولا حماية أمنية ولا "غير قابلة للعكس" بمعنى أمني، فلا يُعتمد عليها
+ * لإخفاء سرّ. تُحسب من قيمة الرابط المخزَّنة فلا يُحفظ الرابط الموقّع كاملاً (ولا
+ * توقيعه) مفتاحاً في الذاكرة ولا يُسجَّل؛ القيمة نفسها تعطي المفتاح نفسه فيُربط
+ * فشل `<img>` بنتيجة توقيعه. لا توسيع للتخزين ولا حفظ للرابط الأصلي.
  */
 export function mediaSignFactsKey(raw: string | null | undefined): string {
   if (typeof raw !== 'string') return '';

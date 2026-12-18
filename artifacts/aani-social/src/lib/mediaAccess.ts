@@ -606,7 +606,8 @@ function readCached(key: string): string | null {
  *     استُبدل أو أُلغي لا تكتب في `urlCache` ولا تتجاوز التهدئة.
  *
  * النتيجة السلبية تُحفظ 30 ثانية لتفادي تكرار الطلب (بدء بارد أو رفض حقيقي)،
- * وأخطاء الإعداد الثابتة (ImageKit/Supabase غير مضبوطين) تتوقف بلا إعادة محاولة.
+ * وأخطاء الإعداد/البوابة الثابتة (ImageKit/Supabase/بوابة القراءة غير مثبّتين)
+ * تتوقف بلا إعادة محاولة.
  */
 async function signImageKitUrl(raw: string): Promise<string | null> {
   const path = parseImageKitPath(raw);
@@ -814,11 +815,12 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
         }
       }
 
-      // أخطاء الإعداد الثابتة (ImageKit/Supabase غير مضبوطين) لا تُعاد محاولتها
-      // ثلاث مرات: توقف فوراً؛ والمؤقت الحقيقي (مهلة/شبكة/503 بلا كود إعداد)
-      // يبقى بخطة الإعادة نفسها.
+      // أخطاء الإعداد/البوابة الثابتة (ImageKit/Supabase/بوابة القراءة) لا تُعاد
+      // محاولتها ثلاث مرات: توقف فوراً؛ والمؤقت الحقيقي (مهلة/شبكة/503 بلا كود
+      // إعداد ثابت) يبقى بخطة الإعادة نفسها.
       const stableConfigFailure = serverErrorCode === 'imagekit_not_configured'
-        || serverErrorCode === 'supabase_not_configured';
+        || serverErrorCode === 'supabase_not_configured'
+        || serverErrorCode === 'media_access_gate_missing';
       const plan = stableConfigFailure
         ? mediaSignRetryPlan(status, 2)
         : mediaSignRetryPlan(status, attempt);
