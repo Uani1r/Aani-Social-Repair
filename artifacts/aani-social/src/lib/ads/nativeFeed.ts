@@ -484,9 +484,9 @@ function waitHandleCreation(
   timeoutMs: number,
 ): Promise<HandleCreationResult> {
   if (!(timeoutMs > 0)) {
-    return operation.then<HandleCreationResult>(
-      (handle) => ({ status: 'success', handle }),
-      (error) => ({ status: 'failed', error }),
+    return operation.then(
+      (handle): HandleCreationResult => ({ status: 'success', handle }),
+      (error): HandleCreationResult => ({ status: 'failed', error }),
     );
   }
   return new Promise<HandleCreationResult>((resolve) => {
