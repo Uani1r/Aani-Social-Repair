@@ -697,7 +697,7 @@ test('تنقية مسارات Debug: القراءة والبناء والعرض 
     placement: 'home_feed',
     stage: 'load',
     code: '3 accessToken=code-secret',
-    domain: 'Bearer domain-secret user@example.com',
+    domain: 'Authorization: Bearer domain-secret user@example.com',
     message: 'Cookie: session=message-cookie-secret',
     raw: `refresh_token=raw-secret ${jwt}`,
     canRequestAds: 'false apiKey=can-secret',

@@ -51,7 +51,7 @@ const KEY_VALUE_RE = new RegExp(
 
 const COOKIE_VALUE_RE = new RegExp(
   `(^|[^A-Za-z0-9])((?:set[-_]?)?cookie)("?)(\\s*[:=]\\s*)`
-  + `(${QUOTED_SRC}|(?:(?!\\s+${SENSITIVE_KEY}\\s*[:=])[\\s\\S])*?)`
+  + `(${QUOTED_SRC}|(?:(?!\\s+${SENSITIVE_KEY}\\s*[:=])[\\s\\S])+?)`
   + `(?=\\s+${SENSITIVE_KEY}\\s*[:=]|[,)\\]}\\r\\n]|$)`,
   'gi',
 );
