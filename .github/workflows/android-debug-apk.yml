@@ -68,6 +68,10 @@ env:
   # شرط DEV). لا تُضبط في Release ولا في CI العام، فيُستبدل التشخيص
   # وواجهته ببديلين بلا نصوص في أي حزمة Release.
   VITE_AD_FAILURE_DIAGNOSTICS: 'true'
+  # تشخيص توقيع ImageKit الآمن في APK Debug وحده أيضاً (علامة بناء صريحة، لا
+  # شرط DEV). لا تُضبط في Release ولا في CI العام، فتبقى الحزمة النهائية بلا
+  # نصوص أو سجلات تشخيص.
+  VITE_MEDIA_SIGN_DIAGNOSTICS: 'true'
   # عزل نسخة Debug: كل الوحدات معرّفات Google الاختبارية الرسمية، ولا وحدة
   # إنتاج واحدة (Feed وReels وStories ووسم الشعبية).
   # Feed — NativeAdFeed (قالب Medium) على Android.

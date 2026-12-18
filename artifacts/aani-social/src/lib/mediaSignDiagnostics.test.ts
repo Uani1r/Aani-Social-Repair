@@ -195,6 +195,13 @@ test('العزل: بلا علامة البناء لا تشخيص ولا تسجي
   assert.equal(source.includes('VITE_MEDIA_SIGN_DIAGNOSTICS === \'true\''), true);
   assert.equal(source.includes('__MEDIA_SIGN_DIAGNOSTICS__: JSON.stringify(mediaSignDiagnostics)'), true);
   assert.equal(source.includes('mediaSignDiagnosticsRelease.ts'), true);
+  // Debug APK وحده يضبط علامة البناء؛ Release وCI العام بلا العلامة.
+  const debugWorkflow = readSource('../../../.github/workflows/android-debug-apk.yml');
+  assert.equal(debugWorkflow.includes("VITE_MEDIA_SIGN_DIAGNOSTICS: 'true'"), true);
+  const releaseWorkflow = readSource('../../../.github/workflows/android-release.yml');
+  assert.equal(releaseWorkflow.includes('VITE_MEDIA_SIGN_DIAGNOSTICS'), false);
+  const ciWorkflow = readSource('../../../.github/workflows/ci.yml');
+  assert.equal(ciWorkflow.includes('VITE_MEDIA_SIGN_DIAGNOSTICS'), false);
 
   // البديل يعيد undefined ولا يسجّل ولا يحفظ حقائق.
   assert.equal(releaseDiagnostics.MEDIA_SIGN_DIAGNOSTICS_ENABLED, false);
