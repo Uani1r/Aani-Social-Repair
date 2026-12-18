@@ -35,10 +35,13 @@ import {
   createMediaSignDiagnostic,
   logMediaSignDiagnostic,
   logMediaSignWarning,
-  readSafeServerErrorCode,
   rememberMediaSignFacts,
   type MediaSignOutcome,
 } from '@/lib/mediaSignDiagnostics';
+import {
+  isStableMediaSignFailure,
+  readSafeServerErrorCode,
+} from '@/lib/mediaSignOperational';
 
 /** مدة صلاحية الرابط الموقّع بالثواني. */
 const SIGNED_URL_TTL_SECONDS = 60 * 60;
@@ -818,9 +821,7 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
       // أخطاء الإعداد/البوابة الثابتة (ImageKit/Supabase/بوابة القراءة) لا تُعاد
       // محاولتها ثلاث مرات: توقف فوراً؛ والمؤقت الحقيقي (مهلة/شبكة/503 بلا كود
       // إعداد ثابت) يبقى بخطة الإعادة نفسها.
-      const stableConfigFailure = serverErrorCode === 'imagekit_not_configured'
-        || serverErrorCode === 'supabase_not_configured'
-        || serverErrorCode === 'media_access_gate_missing';
+      const stableConfigFailure = isStableMediaSignFailure(serverErrorCode);
       const plan = stableConfigFailure
         ? mediaSignRetryPlan(status, 2)
         : mediaSignRetryPlan(status, attempt);

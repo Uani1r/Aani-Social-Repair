@@ -19,7 +19,14 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+import { build, createServer } from 'vite';
+
 import { DEFAULT_API_BASE_URL, resolveApiUrl } from '@/lib/apiBase';
+import {
+  isStableMediaSignFailure,
+  normalizeMediaSignServerCode,
+  readSafeServerErrorCode as readSafeOperationalCode,
+} from '@/lib/mediaSignOperational';
 import {
   clearMediaSignFacts,
   classifyMediaSignerOutcome,
@@ -333,6 +340,250 @@ test('سجلات ImageKit في Debug فقط: لا console.warn مباشر في s
   assert.equal(section.includes('console.warn('), false, 'console.warn مباشر في مسار ImageKit');
   assert.equal(section.includes('logMediaSignWarning('), true);
   assert.equal(section.includes('logMediaSignDiagnostic('), true);
+});
+
+test('الوظائف التشغيلية مشتركة: توحيد الأكواد وتحديد الثابتة يعملان في Release أيضاً', () => {
+  assert.equal(normalizeMediaSignServerCode('PGRST202'), 'PGRST202');
+  assert.equal(normalizeMediaSignServerCode('pgrst202'), 'PGRST202');
+  assert.equal(normalizeMediaSignServerCode('MEDIA_ACCESS_GATE_MISSING'), 'media_access_gate_missing');
+  assert.equal(normalizeMediaSignServerCode('media_access_gate_missing'), 'media_access_gate_missing');
+  assert.equal(normalizeMediaSignServerCode('MEDIA_ACCESS_GATE_UNAVAILABLE'), 'media_access_gate_unavailable');
+  assert.equal(normalizeMediaSignServerCode('bad code/path'), null);
+  assert.equal(normalizeMediaSignServerCode(null), null);
+  assert.equal(
+    readSafeOperationalCode({
+      success: false,
+      code: 'media_access_gate_missing',
+      error: 'media_access_gate_missing',
+    }),
+    'media_access_gate_missing',
+  );
+  assert.equal(
+    readSafeOperationalCode({
+      error: 'ImageKit is not configured. Set IMAGEKIT_URL_ENDPOINT and IMAGEKIT_PRIVATE_KEY.',
+    }),
+    'imagekit_not_configured',
+  );
+  for (const code of [
+    'imagekit_not_configured',
+    'supabase_not_configured',
+    'media_access_gate_missing',
+  ]) {
+    assert.equal(isStableMediaSignFailure(code), true, code);
+  }
+  for (const code of [
+    null,
+    undefined,
+    '',
+    'PGRST202',
+    'auth_required',
+    'media_not_accessible',
+    'media_access_gate_unavailable',
+    'signer_error',
+  ]) {
+    assert.equal(isStableMediaSignFailure(code), false, String(code));
+  }
+
+  // البديل Release يعيد الوظائف التشغيلية نفسها (لا null) بخلاف التشخيص.
+  assert.equal(
+    releaseDiagnostics.readSafeServerErrorCode({
+      code: 'media_access_gate_missing',
+      error: 'media_access_gate_missing',
+    }),
+    'media_access_gate_missing',
+  );
+  assert.equal(releaseDiagnostics.normalizeMediaSignServerCode('PGRST202'), 'PGRST202');
+  assert.equal(releaseDiagnostics.normalizeMediaSignServerCode('MEDIA_ACCESS_GATE_MISSING'), 'media_access_gate_missing');
+  assert.equal(releaseDiagnostics.isStableMediaSignFailure('imagekit_not_configured'), true);
+  assert.equal(releaseDiagnostics.isStableMediaSignFailure('PGRST202'), false);
+
+  const mediaAccessSource = readSource('lib/mediaAccess.ts');
+  assert.equal(mediaAccessSource.includes("from '@/lib/mediaSignOperational'"), true);
+  assert.equal(mediaAccessSource.includes('isStableMediaSignFailure(serverErrorCode)'), true);
+  assert.equal(mediaAccessSource.includes('readSafeServerErrorCode(result.payload)'), true);
+  assert.equal(mediaAccessSource.includes("from '@/lib/mediaSignDiagnostics'"), true);
+});
+
+/** يجمع كود حزم البناء (بلا كتابة على القرص). */
+function collectBuildCode(result: unknown): string {
+  const outputs = (Array.isArray(result) ? result : [result]) as Array<{
+    output?: Array<{ type?: string; code?: string }>;
+  }>;
+  return outputs
+    .flatMap(entry => entry.output ?? [])
+    .filter(item => item.type === 'chunk' && typeof item.code === 'string')
+    .map(item => item.code as string)
+    .join('\n');
+}
+
+/** بناء التطبيق الفعلي بإعداد Vite الحقيقي (alias وdefine) مع كتابة معطلة. */
+async function buildAppWithDiagnostics(enabled: boolean): Promise<string> {
+  const previous = process.env.VITE_MEDIA_SIGN_DIAGNOSTICS;
+  if (enabled) process.env.VITE_MEDIA_SIGN_DIAGNOSTICS = 'true';
+  else delete process.env.VITE_MEDIA_SIGN_DIAGNOSTICS;
+  try {
+    const result = await build({
+      configFile: fileURLToPath(new URL('../../vite.config.ts', import.meta.url)),
+      mode: 'production',
+      logLevel: 'silent',
+      build: { write: false, emptyOutDir: false, minify: false, sourcemap: false },
+    });
+    return collectBuildCode(result);
+  } finally {
+    if (previous === undefined) delete process.env.VITE_MEDIA_SIGN_DIAGNOSTICS;
+    else process.env.VITE_MEDIA_SIGN_DIAGNOSTICS = previous;
+  }
+}
+
+test('بناء Vite الفعلي: Release alias يحفظ الوظائف التشغيلية ويزيل سجلات التشخيص', async () => {
+  const releaseCode = await buildAppWithDiagnostics(false);
+  const debugCode = await buildAppWithDiagnostics(true);
+
+  for (const [name, code] of [
+    ['Release', releaseCode],
+    ['Debug', debugCode],
+  ] as const) {
+    assert.equal(code.includes('media_access_gate_missing'), true, `${name}: كود بوابة القراءة مفقود`);
+    assert.equal(code.includes('imagekit_not_configured'), true, `${name}: كود إعداد ImageKit مفقود`);
+    assert.equal(code.includes('supabase_not_configured'), true, `${name}: كود إعداد Supabase مفقود`);
+    assert.equal(code.includes('isStableMediaSignFailure'), true, `${name}: دالة الأخطاء الثابتة مفقودة`);
+  }
+
+  assert.equal(debugCode.includes('[media][imagekit-sign]'), true, 'Debug بلا سجل تشخيص');
+  assert.equal(debugCode.includes('imageLoadFailed='), true, 'Debug بلا تنسيق تشخيص');
+  assert.equal(debugCode.includes('signer_route_not_found'), true, 'Debug بلا تصنيف تشخيص');
+  assert.equal(releaseCode.includes('[media][imagekit-sign]'), false, 'Release يحمل سجل تشخيص');
+  assert.equal(releaseCode.includes('imageLoadFailed='), false, 'Release يحمل نصوص تشخيص');
+  assert.equal(releaseCode.includes('signer_route_not_found'), false, 'Release يحمل تصنيف تشخيص');
+});
+
+type LoadedDiagnostics = {
+  readSafeServerErrorCode(payload: unknown): string | null;
+  normalizeMediaSignServerCode(code: unknown): string | null;
+  isStableMediaSignFailure(code: string | null | undefined): boolean;
+  createMediaSignDiagnostic(input: unknown): unknown;
+  logMediaSignDiagnostic(diagnostic: unknown): void;
+  logMediaSignWarning(message: string, details?: unknown): void;
+};
+
+/** يحمّل وحدة التشخيص عبر Vite SSR بإعداد Vite الحقيقي وalias الفعلي. */
+async function loadDiagnosticsThroughVite(enabled: boolean): Promise<LoadedDiagnostics> {
+  const previous = process.env.VITE_MEDIA_SIGN_DIAGNOSTICS;
+  if (enabled) process.env.VITE_MEDIA_SIGN_DIAGNOSTICS = 'true';
+  else delete process.env.VITE_MEDIA_SIGN_DIAGNOSTICS;
+  try {
+    const server = await createServer({
+      configFile: fileURLToPath(new URL('../../vite.config.ts', import.meta.url)),
+      mode: 'production',
+      logLevel: 'silent',
+      appType: 'custom',
+      server: { middlewareMode: true, hmr: false },
+    });
+    try {
+      return await server.ssrLoadModule('/src/lib/mediaSignDiagnostics.ts') as LoadedDiagnostics;
+    } finally {
+      await server.close();
+    }
+  } finally {
+    if (previous === undefined) delete process.env.VITE_MEDIA_SIGN_DIAGNOSTICS;
+    else process.env.VITE_MEDIA_SIGN_DIAGNOSTICS = previous;
+  }
+}
+
+test('Release عبر Vite alias: التشغيلية تعمل ولا يسجل التشخيص شيئاً', async () => {
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(arg => String(arg)).join(' '));
+  };
+  try {
+    const diagnostics = await loadDiagnosticsThroughVite(false);
+    assert.equal(diagnostics.readMediaSignDiagnosticsFlag?.(), false);
+    assert.equal(
+      diagnostics.readSafeServerErrorCode({
+        success: false,
+        code: 'media_access_gate_missing',
+        error: 'media_access_gate_missing',
+      }),
+      'media_access_gate_missing',
+    );
+    assert.equal(
+      diagnostics.readSafeServerErrorCode({ code: 'PGRST202' }),
+      'PGRST202',
+    );
+    assert.equal(diagnostics.normalizeMediaSignServerCode('MEDIA_ACCESS_GATE_MISSING'), 'media_access_gate_missing');
+    assert.equal(diagnostics.isStableMediaSignFailure('imagekit_not_configured'), true);
+    assert.equal(diagnostics.isStableMediaSignFailure('supabase_not_configured'), true);
+    assert.equal(diagnostics.isStableMediaSignFailure('media_access_gate_missing'), true);
+    assert.equal(diagnostics.isStableMediaSignFailure('PGRST202'), false);
+    assert.equal(diagnostics.isStableMediaSignFailure('media_access_gate_unavailable'), false);
+
+    assert.equal(diagnostics.createMediaSignDiagnostic({}), undefined);
+    diagnostics.logMediaSignDiagnostic({
+      stage: 'signer',
+      outcome: 'missing_rpc',
+      sessionPresent: true,
+      accessTokenPresent: true,
+      apiHost: 'api.example.com',
+      signerStatus: 503,
+      serverErrorCode: 'media_access_gate_missing',
+      linkState: 'expired',
+      fallbackReturned: true,
+      signerSucceeded: false,
+      transport: null,
+      imageLoadFailed: false,
+      at: 1,
+    });
+    diagnostics.logMediaSignWarning('[media] تعذر توقيع رابط ImageKit', {
+      status: 503,
+      serverErrorCode: 'imagekit_not_configured',
+    });
+    assert.deepEqual(warnings, [], 'Release عبر Vite alias أنتج سجلاً تشخيصياً');
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test('Debug عبر Vite alias: التشخيص مفعّل والتشغيلية تعمل', async () => {
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(arg => String(arg)).join(' '));
+  };
+  try {
+    const diagnostics = await loadDiagnosticsThroughVite(true);
+    assert.equal(
+      diagnostics.readSafeServerErrorCode({
+        success: false,
+        code: 'media_access_gate_missing',
+        error: 'media_access_gate_missing',
+      }),
+      'media_access_gate_missing',
+    );
+    assert.equal(diagnostics.isStableMediaSignFailure('media_access_gate_missing'), true);
+    const created = diagnostics.createMediaSignDiagnostic({
+      stage: 'config',
+      outcome: 'supabase_not_configured',
+      sessionPresent: false,
+      accessTokenPresent: false,
+      apiHost: '',
+      signerStatus: null,
+      serverErrorCode: null,
+      linkState: 'expired',
+      fallbackReturned: true,
+      signerSucceeded: false,
+    });
+    assert.ok(created, 'Debug عبر Vite alias بلا تشخيص');
+    diagnostics.logMediaSignDiagnostic(created);
+    diagnostics.logMediaSignWarning('[media] تعذر توقيع رابط ImageKit', {
+      status: 503,
+      serverErrorCode: 'imagekit_not_configured',
+    });
+    assert.equal(warnings.some(line => line.includes('[media][imagekit-sign]')), true);
+    assert.equal(warnings.some(line => line.includes('outcome=supabase_not_configured')), true);
+  } finally {
+    console.warn = originalWarn;
+  }
 });
 
 test('كود الخطأ الخادمي الآمن ومضيف الـAPI وحده (بلا مسار أو استعلام)', () => {

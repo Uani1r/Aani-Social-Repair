@@ -63,9 +63,12 @@ export function apiHostForDiagnostic(_url: string | null | undefined): string {
   return '';
 }
 
-export function readSafeServerErrorCode(_payload: unknown): string | null {
-  return null;
-}
+// الوظائف التشغيلية مشتركة مع Debug: لا تُستبدل ولا تعيد null في Release.
+export {
+  isStableMediaSignFailure,
+  normalizeMediaSignServerCode,
+  readSafeServerErrorCode,
+} from './mediaSignOperational';
 
 export function classifyMediaSignerOutcome(_input: {
   status: number | null;
