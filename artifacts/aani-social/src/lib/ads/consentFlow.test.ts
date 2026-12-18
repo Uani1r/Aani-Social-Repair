@@ -502,13 +502,90 @@ test('التشخيص آمن: حقول محددة، بلا بيانات شخصي�
   assert.equal(diagnostic.canRequestAds, 'false');
   assert.equal(diagnostic.formAvailable, 'true');
   assert.equal(diagnostic.privacyOptions, 'missing');
-  // الرسالة مقصوصة على 80 حرفاً وبلا أسطر، فلا تتسع لبيانات شخصية.
-  assert.equal(diagnostic.error.length, 80);
+  // الرسالة مقصوصة على 80 حرفاً بلا أسطر، والبريد والنص الطويل محجوبان.
+  assert.ok(diagnostic.error.length > 0 && diagnostic.error.length <= 80);
   assert.equal(diagnostic.error.includes('\n'), false);
+  assert.equal(diagnostic.error.includes('user@example.com'), false, 'بريد ظاهر في التشخيص');
+  assert.equal(diagnostic.error.includes('x'.repeat(64)), false, 'نص طويل ظاهر في التشخيص');
+  assert.ok(diagnostic.error.includes('[محجوب]'), 'لم تُستبدل البيانات الحساسة');
 
   const line = describeAdConsentDiagnostic(diagnostic);
   assert.ok(line.startsWith('UMP stage=request_info'), line);
   assert.ok(line.includes('status=REQUIRED'), line);
   assert.ok(line.includes('canRequestAds=false'), line);
   assert.equal(describeAdConsentDiagnostic(null), '', 'تشخيص غائب ينتج سطراً');
+});
+
+test('تنقية تشخيص UMP: JWT وBearer والبريد ومعرّفات الجلسات والأسرار', () => {
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-value';
+  const diagnostic = readAdConsentDiagnostic(
+    'request_info',
+    {
+      status: 'REQUIRED Bearer status-token',
+      canRequestAds: false,
+      isConsentFormAvailable: true,
+      privacyOptionsRequirementStatus: 'REQUIRED Bearer privacy-token user2@example.com',
+    },
+    new Error([
+      'Bearer abc.def.ghi',
+      jwt,
+      'user@example.com',
+      'session_id=sess-123456',
+      '123e4567-e89b-12d3-a456-426614174000',
+      'imp-987654321',
+      'secret=super-secret-value',
+      'token: another-secret-token',
+      'x'.repeat(64),
+    ].join(' ')),
+  );
+  const displayed = describeAdConsentDiagnostic(diagnostic);
+  const secrets = [
+    'abc.def.ghi',
+    'eyJhbGciOiJIUzI1NiJ9',
+    'eyJzdWIiOiIxMjM0NTY3ODkwIn0',
+    'signature-value',
+    'user@example.com',
+    'user2@example.com',
+    'status-token',
+    'privacy-token',
+    'sess-123456',
+    '123e4567-e89b-12d3-a456-426614174000',
+    'imp-987654321',
+    'super-secret-value',
+    'another-secret-token',
+    'x'.repeat(64),
+  ];
+  for (const secret of secrets) {
+    assert.equal(diagnostic.error.includes(secret), false, `لم يُحجب الخطأ: ${secret}`);
+    assert.equal(diagnostic.status.includes(secret), false, `لم تُحجب الحالة: ${secret}`);
+    assert.equal(diagnostic.privacyOptions.includes(secret), false, `لم تُحجب الخصوصية: ${secret}`);
+    assert.equal(displayed.includes(secret), false, `لم يُحجب المعروض: ${secret}`);
+  }
+  assert.ok(diagnostic.error.includes('[محجوب]'), 'الخطأ لم يُنقَّ');
+  assert.ok(diagnostic.status.includes('[محجوب]'), 'الحالة لم تُنقَّ');
+  assert.ok(diagnostic.privacyOptions.includes('[محجوب]'), 'قيمة الخصوصية لم تُنقَّ');
+  assert.ok(displayed.includes('[محجوب]'), 'السطر المعروض لم يُنقَّ');
+
+  // describeAdConsentDiagnostic ينقّي أيضاً تشخيصاً مبنياً يدوياً قبل عرضه/تسجيله.
+  const rawLine = describeAdConsentDiagnostic({
+    stage: 'form',
+    status: 'REQUIRED Bearer status-only-token',
+    canRequestAds: 'false user3@example.com',
+    formAvailable: 'true',
+    privacyOptions: 'session_id=privacy-session',
+    error: `Authorization: Bearer access-token ${jwt} secret=raw-secret-value`,
+  });
+  for (const secret of [
+    'status-only-token',
+    'user3@example.com',
+    'privacy-session',
+    'access-token',
+    'eyJhbGciOiJIUzI1NiJ9',
+    'eyJzdWIiOiIxMjM0NTY3ODkwIn0',
+    'signature-value',
+    'raw-secret-value',
+  ]) {
+    assert.equal(rawLine.includes(secret), false, `لم يُحجب المعروض اليدوي: ${secret}`);
+  }
+  assert.ok(rawLine.includes('[محجوب]'), 'السطر اليدوي لم يُنقَّ');
 });

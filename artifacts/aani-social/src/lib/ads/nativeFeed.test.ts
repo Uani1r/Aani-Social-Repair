@@ -819,8 +819,9 @@ test('تجهيز معلّق ثم destroy: يُزال المستمع المتأخ
   assert.equal(await manager.attach('slot-a', element), false, 'الإرفاق لم يُحسم بمهلة التجهيز');
   assert.equal(fake.calls.includes('attach:slot-a:element'), false, 'طلب SDK بعد مهلة التجهيز');
 
-  // التدمير والتسجيل ما زال معلّقاً: ينتهي دون هدم المقبض تحته.
-  await manager.destroy();
+  // التدمير والتسجيل ما زال معلّقاً: ينتهي دون هدم المقبض تحته ولا يُعتبر ناجحاً.
+  const destroying = manager.destroy();
+  await tick();
   assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض أثناء تسجيل جارٍ');
 
   // التسجيل يعود بعد التدمير: يُزال فوراً ولا يُسجَّل مستمع جديد بعده.
@@ -838,7 +839,7 @@ test('تجهيز معلّق ثم destroy: يُزال المستمع المتأخ
     'تسجيل مستمع جديد بعد التدمير',
   );
   // نهاية التسجيل تُهدم المقبض مرة واحدة، ولا تنظيف مكرر بعده.
-  await tick();
+  await destroying;
   assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم بعد نهاية التسجيل');
   await manager.destroy();
   await tick();
@@ -856,11 +857,13 @@ test('pause معلّق ثم destroy: لا هدم أثناء الإخفاء ول�
   fake.blockPause();
   void manager.pause();
   await tick();
-  // تدمير والإخفاء جارٍ: لا يُهدم المقبض تحته.
-  await manager.destroy();
+  // تدمير والإخفاء جارٍ: لا يُهدم المقبض تحته ولا يُعتبر التدمير ناجحاً.
+  const destroying = manager.destroy();
+  await tick();
   assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض أثناء إخفاء جارٍ');
   // اكتمال الإخفاء بعد التدمير: لا استئناف ولا حالة حجب، ويُهدم المقبض مرة.
   fake.finishPause();
+  await destroying;
   await tick(20);
   assert.equal(fake.calls.includes('resume'), false, 'استئناف بعد التدمير');
   assert.equal(manager.blocked(), false, 'حالة حجب بعد التدمير');
@@ -943,8 +946,10 @@ test('destroy مع pause وتحميل معلّقين: لا هدم حتى ينت�
   void manager.pause();
   await tick();
 
-  // التدمير ينتظر بحدّ، ولا يهدم المقبض لأن عمليتين ما زالتا تستخدمه.
-  await manager.destroy();
+  // التدمير ينتظر بحدّ، ولا يهدم المقبض لأن عمليتين ما زالتا تستخدمه، ولا
+  // يُعدّ ناجحاً قبل نجاح raw.destroy() بعد نهايتهما.
+  const destroying = manager.destroy();
+  await wait(30);
   assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض وعمليتان جاريتان');
   assert.equal(fake.listenerCount('nativeAdImpression'), 0, 'مستمع بقي بعد التدمير');
 
@@ -956,6 +961,7 @@ test('destroy مع pause وتحميل معلّقين: لا هدم حتى ينت�
   // ينتهي التحميل لاحقاً (مهلته): هدم واحد فقط، ولا إرفاق ولا تحميل جديد.
   const listens = fake.calls.filter((call) => call.startsWith('listen:')).length;
   await wait(400);
+  await destroying;
   assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم بعد نهاية التحميل');
   assert.equal(manager.attached(), 0, 'شريحة بقيت بعد التدمير');
   assert.equal(
@@ -988,8 +994,10 @@ test('destroy مع pause وإرفاق معلّقين: لا هدم حتى ينت�
   void manager.pause();
   await tick();
 
-  // التدمير ينتظر بحدّ، ولا يهدم المقبض لأن عمليتين ما زالتا تستخدمه.
-  await manager.destroy();
+  // التدمير ينتظر بحدّ، ولا يهدم المقبض لأن عمليتين ما زالتا تستخدمه، ولا
+  // يُعدّ ناجحاً قبل نجاح raw.destroy() بعد نهايتهما.
+  const destroying = manager.destroy();
+  await wait(30);
   assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض وإرفاق جارٍ');
 
   // ينتهي الإخفاء أولاً والإرفاق ما زال جارياً: لا هدم بعد نهاية الإخفاء.
@@ -1000,6 +1008,7 @@ test('destroy مع pause وإرفاق معلّقين: لا هدم حتى ينت�
   // ينتهي الإرفاق لاحقاً: هدم واحد فقط، ولا شريحة تبقى ولا تحميل بعده.
   fake.releaseAttach();
   assert.equal(await attaching, false, 'الإرفاق لم يُحسم بعد التدمير');
+  await destroying;
   await wait(20);
   assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم بعد نهاية الإرفاق');
   assert.equal(manager.attached(), 0, 'شريحة بقيت بعد التدمير');
@@ -1027,17 +1036,20 @@ test('destroy مع detach معلّق: لا هدم حتى ينتهي الفصل',
     prepareTimeoutMs: 20,
   });
   assert.equal(await manager.attach('slot-a', element), true, 'الشريحة لم تُرفق');
-  // فصل جارٍ: التدمير لا يهدم المقبض تحته، ولو لم يبقَ تحميل معلّق.
+  // فصل جارٍ: التدمير لا يهدم المقبض تحته، ولو لم يبقَ تحميل معلّق، ولا يُعدّ
+  // ناجحاً قبل نجاح raw.destroy() بعد نهاية الفصل.
   const detaching = manager.detach('slot-a');
   await tick();
   assert.equal(fake.calls.includes('detach:element'), true, 'الفصل لم يبدأ');
-  await manager.destroy();
+  const destroying = manager.destroy();
+  await wait(30);
   assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض وفصل جارٍ');
   assert.equal(manager.attached(), 0, 'شريحة بقيت بعد التدمير');
 
   // نهاية الفصل: هدم واحد فقط، ولا فصل ثانٍ ولا تحميل بعده.
   fake.releaseDetach();
   await detaching;
+  await destroying;
   await wait(20);
   assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم بعد نهاية الفصل');
   assert.equal(
@@ -1072,13 +1084,15 @@ test('إرفاق ملغى أثناء detach معلّق: التدمير ينتظ�
   await tick();
   assert.equal(fake.calls.includes('detach:element'), true, 'تنظيف الإرفاق لم يفصل');
 
-  // الفصل ما زال جارياً: التدمير لا يهدم المقبض تحته.
-  await manager.destroy();
+  // الفصل ما زال جارياً: التدمير لا يهدم المقبض تحته ولا يُعدّ ناجحاً.
+  const destroying = manager.destroy();
+  await wait(30);
   assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض وفصل الإرفاق الملغى جارٍ');
 
   // نهاية الفصل: هدم واحد فقط ولا فصل ثانٍ بعده، والإرفاق ينتهي بالإلغاء.
   fake.releaseDetach();
   assert.equal(await attaching, false, 'الإرفاق لم يُحسم بالإلغاء');
+  await destroying;
   await wait(20);
   assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم بعد نهاية الفصل');
   assert.equal(
@@ -1113,14 +1127,16 @@ test('إعادة تحميل بعد انتهاء مهلة التحميل: لا ه
   await wait(60);
   assert.deepEqual(outcomes, ['failed'], 'مهلة التحميل لم تُحسم');
 
-  // التدمير بعد انتهاء المهلة: إعادة التحميل ما زالت جارية فلا هدم.
-  await manager.destroy();
+  // التدمير بعد انتهاء المهلة: إعادة التحميل ما زالت جارية فلا هدم ولا نجاح.
+  const destroying = manager.destroy();
+  await wait(30);
   assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض وإعادة تحميل جارية');
   assert.equal(manager.attached(), 0, 'شريحة بقيت بعد التدمير');
 
   // نهاية إعادة التحميل: هدم واحد فقط، ولا إعادة تحميل ثانية بعده.
   fake.releaseReload();
   assert.equal(await reloading, true, 'إعادة التحميل لم تُحسم');
+  await destroying;
   await wait(20);
   assert.equal(fake.destroyCalls(), 1, 'المقبض لم يُهدم بعد نهاية إعادة التحميل');
   assert.equal(
@@ -1157,8 +1173,10 @@ test('بعد التدمير: لا detach ولا reload، ولا مقعد طاب�
   assert.equal(queue.running(), 1, 'مقعد الطابور غير محجوز');
   assert.equal(fake.calls.includes('reload:slot-a'), true, 'إعادة التحميل لم تبدأ');
 
-  // التدمير وإعادة التحميل جارية: لا هدم، والمقعد يبقى محجوزاً حتى نهايتها.
-  await manager.destroy();
+  // التدمير وإعادة التحميل جارية: لا هدم، والمقعد يبقى محجوزاً حتى نهايتها،
+  // ولا يُعدّ التدمير ناجحاً قبل نجاح raw.destroy() فعلاً.
+  const destroying = manager.destroy();
+  await wait(30);
   assert.equal(fake.destroyCalls(), 0, 'هُدم المقبض وإعادة تحميل جارية');
   const detaches = fake.calls.filter((call) => call.startsWith('detach:')).length;
   const reloads = fake.calls.filter((call) => call.startsWith('reload:')).length;
@@ -1180,6 +1198,7 @@ test('بعد التدمير: لا detach ولا reload، ولا مقعد طاب�
   // نهاية إعادة التحميل: يُحرَّر المقعد وتستمر المهمة التالية، وهدم واحد فقط.
   fake.releaseReload();
   assert.equal(await first, false, 'المهمة لم تُحسم بفشل');
+  await destroying;
   await wait(20);
   assert.equal(queue.running(), 0, 'مقعد الطابور لم يُحرَّر بعد نهاية إعادة التحميل');
   assert.equal(await queue.prepare('after-reload', async () => true), true);
@@ -2602,3 +2621,106 @@ test('فشل pause ثم فشل destroy: يُحفظ المدير وتنجح إع�
     await destroyNativeFeedManagers();
   }
 });
+
+
+
+async function runPendingDestroyFailureCase(
+  kind: 'attach' | 'detach' | 'reload',
+): Promise<void> {
+  const feedId = `aani-test-destroy-fail-${kind}`;
+  const fake = createFakeApi({
+    attachHangs: kind === 'attach',
+    detachHangs: kind === 'detach',
+    reloadHangs: kind === 'reload',
+    destroyFailures: 1,
+  });
+  type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
+  let acquired: Acquired | null = null;
+  let second: Acquired | null = null;
+  let pendingOp: Promise<unknown> | null = null;
+  try {
+    acquired = await acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId,
+      prepareTimeoutMs: 20,
+      loadTimeoutMs: 20,
+    });
+    assert.equal(acquired.ok, true);
+    if (!acquired.ok) return;
+
+    if (kind === 'attach') {
+      pendingOp = acquired.manager.attach('slot-a', element);
+      await tick();
+      assert.equal(fake.calls.includes('attach:slot-a:element'), true, 'الإرفاق لم يبدأ');
+    } else {
+      assert.equal(await acquired.manager.attach('slot-a', element, kind === 'reload'
+        ? { onLoadSettled: () => undefined }
+        : undefined), true, 'الشريحة لم تُرفق');
+      if (kind === 'detach') {
+        pendingOp = acquired.manager.detach('slot-a');
+        await tick();
+        assert.equal(fake.calls.includes('detach:element'), true, 'الفصل لم يبدأ');
+      } else {
+        pendingOp = acquired.manager.reload('slot-a');
+        await tick();
+        assert.equal(fake.calls.includes('reload:slot-a'), true, 'إعادة التحميل لم تبدأ');
+      }
+    }
+
+    // release يطلب destroy: العملية المعلّقة تمنع raw.destroy ويبقى المقعد والمورد.
+    acquired.release();
+    await wait(30);
+    assert.equal(fake.destroyCalls(), 0, 'استُدعي raw.destroy قبل انتهاء العملية المعلّقة');
+
+    // تنتهي العملية المعلّقة ثم يفشل raw.destroy: يبقى المدير وحالة الفشل.
+    if (kind === 'attach') fake.releaseAttach();
+    else if (kind === 'detach') fake.releaseDetach();
+    else fake.releaseReload();
+    await pendingOp?.catch(() => undefined);
+    await wait(40);
+    assert.equal(fake.destroyCalls(), 1, 'لم تُحاول raw.destroy بعد انتهاء العملية');
+    assert.equal(fake.calls.includes('destroy:fail'), true, 'لم يُحاكَ فشل raw.destroy');
+    assert.equal(fake.createCalls(), 1, 'أُنشئ بديل قبل نجاح التدمير السابق');
+
+    // طلب تدفق جديد لنفس المكان: إعادة التدمير تنجح أولاً ثم يُنشأ البديل.
+    second = await acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId,
+      prepareTimeoutMs: 20,
+      loadTimeoutMs: 20,
+    });
+    assert.equal(second.ok, true, 'إعادة المحاولة لم تنجح بعد فشل raw.destroy');
+    assert.equal(fake.destroyCalls(), 2, 'لم تُعَد محاولة raw.destroy');
+    assert.equal(fake.createCalls(), 2, 'لم يُنشأ البديل بعد نجاح التدمير');
+    const destroys = fake.calls
+      .map((call, index) => (call === 'destroy' ? index : -1))
+      .filter((index) => index >= 0);
+    const creates = fake.calls
+      .map((call, index) => (call.startsWith('create:') ? index : -1))
+      .filter((index) => index >= 0);
+    assert.equal(destroys.length, 2, `عدد محاولات destroy (${kind}) غير متوقع`);
+    assert.equal(creates.length, 2, `عدد مرات create (${kind}) غير متوقع`);
+    assert.ok(
+      destroys[1] > creates[0] && destroys[1] < creates[1],
+      `لم يُنشأ البديل بعد نجاح التدمير السابق (${kind})`,
+    );
+    if (!second.ok) return;
+    assert.equal(await second.manager.attach('slot-b', element), true);
+  } finally {
+    if (kind === 'attach') fake.releaseAttach();
+    else if (kind === 'detach') fake.releaseDetach();
+    else fake.releaseReload();
+    if (acquired?.ok) acquired.release();
+    if (second?.ok) second.release();
+    await tick(30);
+    await destroyNativeFeedManagers();
+  }
+}
+
+for (const kind of ['attach', 'detach', 'reload'] as const) {
+  test(`تعليق ${kind} ثم destroy وفشل raw.destroy ثم نجاح إعادة المحاولة`, async () => {
+    await runPendingDestroyFailureCase(kind);
+  });
+}

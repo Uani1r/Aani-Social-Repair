@@ -644,8 +644,6 @@ export function createNativeFeedManager(input: {
    * لا تعني انتهاء `detach`، فلا يُهدم المقبض وعملية منها ما زالت جارية.
    */
   const nativeOps = new Set<Promise<unknown>>();
-  /** تدمير طُلب والمقبض لم يُهدم بعد: يُهدم عند نهاية العملية الجارية. */
-  let destroyPending = false;
   /**
    * هل عملية أصلية ما زالت تستخدم المقبض؟ التجهيز (`ensureReady`/`pause`)
    * والإرفاق والتحميل والفصل وإعادة التحميل كلها عمليات لا يعطي الجسر إلغاءً
@@ -657,6 +655,22 @@ export function createNativeFeedManager(input: {
     || pendingLoads.size > 0
     || nativeOps.size > 0
   );
+  /** منتظرو نهاية العمليات الأصلية الجارية (طلب destroy ينتظر نجاحها). */
+  const idleWaiters = new Set<() => void>();
+  const waitNativeIdle = (): Promise<void> => {
+    if (!nativeBusy()) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      idleWaiters.add(resolve);
+    });
+  };
+  /** ينهي انتظار destroy عند نهاية آخر عملية أصلية على المقبض. */
+  const settleNativeIdle = (): void => {
+    if (nativeBusy()) return;
+    for (const resolve of [...idleWaiters]) {
+      idleWaiters.delete(resolve);
+      resolve();
+    }
+  };
   /** يهدم المقبض مرة واحدة؛ فشل `destroy` يُبقي المقعد محجوزاً وقابلاً لإعادة المحاولة. */
   const destroyHandle = (): Promise<void> => {
     if (handleDestroyed) return Promise.resolve();
@@ -672,33 +686,20 @@ export function createNativeFeedManager(input: {
     handleDestroyAttempt = attempt;
     return attempt;
   };
-  /** يهدم المقبض بعد نهاية كل العمليات، مرة واحدة، ولا أثناء إحداها. */
-  const maybeDestroyHandle = (): void => {
-    if (!destroyed || !destroyPending || nativeBusy()) return;
-    destroyPending = false;
-    void destroyHandle().catch((error) => {
-      // فشل destroy: المقعد يبقى محجوزاً ولا يُعدّ المورد محرراً حتى النجاح.
-      try {
-        console.warn('[ads] native feed destroy failed', error);
-      } catch {
-        // تعذّر التسجيل لا يغيّر بقاء المقعد محجوزاً.
-      }
-    });
-  };
   // كل نهاية عملية أصلية (تجهيز، إخفاء، إرفاق، تحميل، فصل، إعادة تحميل) تعيد
-  // التقييم.
-  nativeIdle = maybeDestroyHandle;
+  // تقييم نهاية الانتظار.
+  nativeIdle = settleNativeIdle;
   /** يتتبّع عملية `detach`/`reload` أصلية: تُنتظر عند التدمير وحتى الخطأ. */
   const trackNative = <T>(work: Promise<T>): Promise<T> => {
     const tracked: Promise<T> = work.then(
       (value) => {
         nativeOps.delete(tracked);
-        maybeDestroyHandle();
+        nativeIdle();
         return value;
       },
       (error) => {
         nativeOps.delete(tracked);
-        maybeDestroyHandle();
+        nativeIdle();
         throw error;
       },
     );
@@ -710,12 +711,12 @@ export function createNativeFeedManager(input: {
     const tracked: Promise<T> = work.then(
       (value) => {
         preparing.delete(tracked);
-        maybeDestroyHandle();
+        nativeIdle();
         return value;
       },
       (error) => {
         preparing.delete(tracked);
-        maybeDestroyHandle();
+        nativeIdle();
         throw error;
       },
     );
@@ -1112,7 +1113,7 @@ export function createNativeFeedManager(input: {
         if (destroyed) {
           // محاولة تالية بعد فشل تدمير المقبض: يُعاد `raw.destroy()` وحده حتى
           // ينجح فيُحرَّر المقعد مرة واحدة، ولا يُعاد تنظيف المدير.
-          if (destroyPending) return;
+          await waitNativeIdle();
           await destroyHandle();
           return;
         }
@@ -1147,13 +1148,9 @@ export function createNativeFeedManager(input: {
         resumeDeferred = false;
         for (const listener of listeners) await quietly(() => listener.remove());
         listeners.length = 0;
-        if (nativeBusy()) {
-          // عملية أصلية ما زالت تستخدم المقبض: لا يُهدم تحتها، ويُهدم مرة واحدة
-          // عند نهايتها (`maybeDestroyHandle` يُستدعى عند نهاية كل عملية).
-          destroyPending = true;
-          void all.then(() => maybeDestroyHandle(), () => maybeDestroyHandle());
-          return;
-        }
+        // عملية أصلية ما زالت تستخدم المقبض: لا يُهدم تحتها، ولا يُعدّ التدمير
+        // ناجحاً ولا يُحذف المدير حتى تنتهي كلها ثم ينجح `raw.destroy()` فعلاً.
+        await waitNativeIdle();
         // رفض destroy المقبض ينتقل إلى المستدعي: المقعد لم يُحرَّر بعد ويبقى
         // محجوزاً حتى نجاح محاولة تالية، فلا يُعدّ المورد محرراً بالخطأ.
         await destroyHandle();

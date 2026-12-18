@@ -218,6 +218,33 @@ export interface AdConsentDiagnostic {
   error: string;
 }
 
+const UMP_REDACTED = '[محجوب]';
+
+/**
+ * ينقّي نص تشخيص UMP قبل عرضه أو تسجيله: يحجب JWT وBearer والبريد
+ * الإلكتروني ومعرّفات الجلسات والرموز والمفاتيح والأسرار والنصوص الطويلة.
+ */
+function sanitizeUmpDiagnosticText(value: unknown, maxLength = 80): string {
+  if (typeof value !== 'string') return '';
+  let text = value.trim();
+  if (!text) return '';
+  text = text
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, `Bearer ${UMP_REDACTED}`)
+    .replace(/\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, UMP_REDACTED)
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, UMP_REDACTED)
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, UMP_REDACTED)
+    .replace(/\b(?:imp|sess)[-_][A-Za-z0-9._~+/=-]+/gi, UMP_REDACTED)
+    .replace(
+      /\b(session(?:_?id)?|sid|token|access_?token|refresh_?token|id_?token|api_?key|secret|password|passwd|authorization|cookie)\b(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;)]+)/gi,
+      (_match: string, key: string, sep: string) => `${key}${sep}${UMP_REDACTED}`,
+    )
+    .replace(/[A-Za-z0-9._~+/=-]{40,}/g, UMP_REDACTED)
+    .replace(/\s+/g, ' ')
+    .trim();
+  const limit = Number.isFinite(maxLength) ? Math.max(1, Math.trunc(maxLength)) : 80;
+  return text.length > limit ? text.slice(0, limit) : text;
+}
+
 /** يقرأ القيم الحقيقية في تشخيص آمن؛ الغائب أو غير المتوقع يظهر 'missing'. */
 export function readAdConsentDiagnostic(
   stage: AdConsentStage,
@@ -225,7 +252,7 @@ export function readAdConsentDiagnostic(
   error?: unknown,
 ): AdConsentDiagnostic {
   const text = (value: unknown): string =>
-    typeof value === 'string' && value.trim() ? value.trim() : 'missing';
+    sanitizeUmpDiagnosticText(value, 80) || 'missing';
   const flag = (value: unknown): string =>
     typeof value === 'boolean' ? String(value) : 'missing';
   const message = typeof error === 'string'
@@ -239,7 +266,7 @@ export function readAdConsentDiagnostic(
     canRequestAds: flag(info?.canRequestAds),
     formAvailable: flag(info?.isConsentFormAvailable),
     privacyOptions: text(info?.privacyOptionsRequirementStatus),
-    error: message.replace(/\s+/g, ' ').trim().slice(0, 80),
+    error: sanitizeUmpDiagnosticText(message, 80),
   };
 }
 
@@ -248,14 +275,17 @@ export function describeAdConsentDiagnostic(
   diagnostic: AdConsentDiagnostic | null | undefined,
 ): string {
   if (!diagnostic) return '';
+  const clean = (value: unknown): string =>
+    sanitizeUmpDiagnosticText(value, 80) || 'missing';
   const parts = [
-    `stage=${diagnostic.stage}`,
-    `status=${diagnostic.status}`,
-    `canRequestAds=${diagnostic.canRequestAds}`,
-    `form=${diagnostic.formAvailable}`,
-    `privacy=${diagnostic.privacyOptions}`,
+    `stage=${clean(diagnostic.stage)}`,
+    `status=${clean(diagnostic.status)}`,
+    `canRequestAds=${clean(diagnostic.canRequestAds)}`,
+    `form=${clean(diagnostic.formAvailable)}`,
+    `privacy=${clean(diagnostic.privacyOptions)}`,
   ];
-  if (diagnostic.error) parts.push(`error=${diagnostic.error}`);
+  const error = sanitizeUmpDiagnosticText(diagnostic.error, 80);
+  if (error) parts.push(`error=${error}`);
   return `UMP ${parts.join(' ')}`;
 }
 
