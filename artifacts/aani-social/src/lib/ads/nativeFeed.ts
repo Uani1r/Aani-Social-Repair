@@ -414,8 +414,9 @@ function releaseFeedSessionSlot(): void {
 }
 
 /**
- * يعدّ الجلسة نشطة من نجاح `api.create` حتى انتهاء `destroy()` فعلاً (لا عند
- * طلب الإغلاق)، فلا يُنشأ تدفق ثالث فوق حدّ الإضافة قبل تحرير مورد سابق.
+ * يعدّ الجلسة نشطة من نجاح `api.create` حتى نجاح `destroy()` فعلاً (لا عند
+ * طلب الإغلاق ولا عند رفض `raw.destroy()`)، فلا يُنشأ تدفق ثالث فوق حدّ
+ * الإضافة دون إثبات تحرير المورد الأصلي.
  */
 function wrapFeedSessionHandle(raw: NativeFeedSessionHandle): NativeFeedSessionHandle {
   let released = false;
@@ -437,11 +438,11 @@ function wrapFeedSessionHandle(raw: NativeFeedSessionHandle): NativeFeedSessionH
       ? () => raw.invalidateLayout!()
       : undefined,
     destroy: async () => {
-      try {
-        await raw.destroy();
-      } finally {
-        release();
-      }
+      // المقعد لا يُحرَّر إلا بعد نجاح raw.destroy() فعلاً: رفض التدمير يبقيه
+      // محجوزاً (ولا finally هنا)، فلا يُنشأ تدفق ثالث بلا إثبات تحرير المورد.
+      if (released) return;
+      await raw.destroy();
+      release();
     },
   };
 }
@@ -564,6 +565,11 @@ export function createNativeFeedManager(input: {
   /** خطأ التهيئة الأصلي (تسجيل المستمعات أو إيقاف الإنشاء) للتشخيص فقط. */
   let initError: unknown;
   let destroyed = false;
+  /** نجح `handle.destroy()` فعلاً: المقعد لا يُحرَّر قبله، والفشل قابل لإعادة المحاولة. */
+  let handleDestroyed = false;
+  let handleDestroyAttempt: Promise<void> | null = null;
+  /** محاولة التدمير الجارية: نداء متزامن يشاركها، وبعد فشلها تُعاد المحاولة. */
+  let destroyTask: Promise<void> | null = null;
   /**
    * عمليات إرفاق أصلية بدأت وما زالت جارية: مهلة التحميل قد تنتهي قبل
    * `handle.attach`، فلا يكفي انتهاء `loaded` دليلاً على انتهاء الإرفاق.
@@ -651,11 +657,33 @@ export function createNativeFeedManager(input: {
     || pendingLoads.size > 0
     || nativeOps.size > 0
   );
+  /** يهدم المقبض مرة واحدة؛ فشل `destroy` يُبقي المقعد محجوزاً وقابلاً لإعادة المحاولة. */
+  const destroyHandle = (): Promise<void> => {
+    if (handleDestroyed) return Promise.resolve();
+    if (handleDestroyAttempt) return handleDestroyAttempt;
+    let attempt!: Promise<void>;
+    attempt = handle.destroy().then(
+      () => {
+        handleDestroyed = true;
+      },
+    ).finally(() => {
+      if (handleDestroyAttempt === attempt) handleDestroyAttempt = null;
+    });
+    handleDestroyAttempt = attempt;
+    return attempt;
+  };
   /** يهدم المقبض بعد نهاية كل العمليات، مرة واحدة، ولا أثناء إحداها. */
   const maybeDestroyHandle = (): void => {
     if (!destroyed || !destroyPending || nativeBusy()) return;
     destroyPending = false;
-    void quietly(() => handle.destroy());
+    void destroyHandle().catch((error) => {
+      // فشل destroy: المقعد يبقى محجوزاً ولا يُعدّ المورد محرراً حتى النجاح.
+      try {
+        console.warn('[ads] native feed destroy failed', error);
+      } catch {
+        // تعذّر التسجيل لا يغيّر بقاء المقعد محجوزاً.
+      }
+    });
   };
   // كل نهاية عملية أصلية (تجهيز، إخفاء، إرفاق، تحميل، فصل، إعادة تحميل) تعيد
   // التقييم.
@@ -1078,46 +1106,62 @@ export function createNativeFeedManager(input: {
       }
     },
     async destroy() {
-      if (destroyed) return;
-      // يُعلن أولاً: لا تسجيل مستمع ولا إرفاق ولا تحميل جديد بعده، وكل تسجيل
-      // يكتمل بعد الآن يُزيل نفسه (في `register`).
-      destroyed = true;
-      // التحميل الذي بدأه الطابور والإرفاق الأصلي والتجهيز (`ensureReady`/
-      // `pause`) تُنتظر نتائجها قبل التنظيف، فلا يُهدم المقبض تحت عملية جارية.
-      const inFlight = [
-        ...[...pendingLoads.values()].map((pending) => pending.promise),
-        ...pendingAttaches,
-        ...preparing,
-        ...nativeOps,
-      ];
-      const all = Promise.all(inFlight);
-      // الجسر لا يعطي إلغاءً لهذه العمليات: يُنهى الانتظار بحدّ التجهيز نفسه،
-      // فلا يتعلّق التدمير أبداً. والقرار بعد ذلك على كل العمليات الجارية لا
-      // على واحدة منها: لا يُهدم المقبض ما دام أي منها يستخدمه.
-      if (inFlight.length > 0) await bounded(all.then(() => true), false);
-      slots.clear();
-      failures.clear();
-      // لا جيل إلغاء ولا إرفاق بعد التدمير.
-      cancelGeneration.clear();
-      attachingKeys.clear();
-      removedWhileAttaching.clear();
-      paused = false;
-      pauseAttempt = null;
-      // التدمير لا يُلغي حقيقة فشل سابق، لكن لا مقبض بعده فلا معنى للحالة.
-      pauseFailed = false;
-      pauseDone = false;
-      overlayOpen = false;
-      resumeDeferred = false;
-      for (const listener of listeners) await quietly(() => listener.remove());
-      listeners.length = 0;
-      if (nativeBusy()) {
-        // عملية أصلية ما زالت تستخدم المقبض: لا يُهدم تحتها، ويُهدم مرة واحدة
-        // عند نهايتها (`maybeDestroyHandle` يُستدعى عند نهاية كل عملية).
-        destroyPending = true;
-        void all.then(() => maybeDestroyHandle(), () => maybeDestroyHandle());
-        return;
-      }
-      await quietly(() => handle.destroy());
+      if (destroyTask) return destroyTask;
+      let task!: Promise<void>;
+      task = (async () => {
+        if (destroyed) {
+          // محاولة تالية بعد فشل تدمير المقبض: يُعاد `raw.destroy()` وحده حتى
+          // ينجح فيُحرَّر المقعد مرة واحدة، ولا يُعاد تنظيف المدير.
+          if (destroyPending) return;
+          await destroyHandle();
+          return;
+        }
+        // يُعلن أولاً: لا تسجيل مستمع ولا إرفاق ولا تحميل جديد بعده، وكل تسجيل
+        // يكتمل بعد الآن يُزيل نفسه (في `register`).
+        destroyed = true;
+        // التحميل الذي بدأه الطابور والإرفاق الأصلي والتجهيز (`ensureReady`/
+        // `pause`) تُنتظر نتائجها قبل التنظيف، فلا يُهدم المقبض تحت عملية جارية.
+        const inFlight = [
+          ...[...pendingLoads.values()].map((pending) => pending.promise),
+          ...pendingAttaches,
+          ...preparing,
+          ...nativeOps,
+        ];
+        const all = Promise.all(inFlight);
+        // الجسر لا يعطي إلغاءً لهذه العمليات: يُنهى الانتظار بحدّ التجهيز نفسه،
+        // فلا يتعلّق التدمير أبداً. والقرار بعد ذلك على كل العمليات الجارية لا
+        // على واحدة منها: لا يُهدم المقبض ما دام أي منها يستخدمه.
+        if (inFlight.length > 0) await bounded(all.then(() => true), false);
+        slots.clear();
+        failures.clear();
+        // لا جيل إلغاء ولا إرفاق بعد التدمير.
+        cancelGeneration.clear();
+        attachingKeys.clear();
+        removedWhileAttaching.clear();
+        paused = false;
+        pauseAttempt = null;
+        // التدمير لا يُلغي حقيقة فشل سابق، لكن لا مقبض بعده فلا معنى للحالة.
+        pauseFailed = false;
+        pauseDone = false;
+        overlayOpen = false;
+        resumeDeferred = false;
+        for (const listener of listeners) await quietly(() => listener.remove());
+        listeners.length = 0;
+        if (nativeBusy()) {
+          // عملية أصلية ما زالت تستخدم المقبض: لا يُهدم تحتها، ويُهدم مرة واحدة
+          // عند نهايتها (`maybeDestroyHandle` يُستدعى عند نهاية كل عملية).
+          destroyPending = true;
+          void all.then(() => maybeDestroyHandle(), () => maybeDestroyHandle());
+          return;
+        }
+        // رفض destroy المقبض ينتقل إلى المستدعي: المقعد لم يُحرَّر بعد ويبقى
+        // محجوزاً حتى نجاح محاولة تالية، فلا يُعدّ المورد محرراً بالخطأ.
+        await destroyHandle();
+      })().finally(() => {
+        if (destroyTask === task) destroyTask = null;
+      });
+      destroyTask = task;
+      return task;
     },
     attached() {
       return slots.size;
@@ -1266,10 +1310,12 @@ async function releaseManager(feedId: string): Promise<void> {
   entry.unwatch();
   if (feedManagers.size === 0) stopOverlayWatch();
   let destroying!: Promise<void>;
-  destroying = entry.manager.destroy().catch(() => undefined).finally(() => {
+  destroying = entry.manager.destroy().finally(() => {
     pendingFeedDestroys.delete(destroying);
   });
   pendingFeedDestroys.add(destroying);
+  // لا يُبتلع رفض destroy هنا: المورد لا يُعدّ محرراً حتى نجاحه فعلاً
+  // (ومقعد الجلسة يبقى محجوزاً في `wrapFeedSessionHandle`).
   await destroying;
 }
 
@@ -1283,7 +1329,15 @@ function createRelease(feedId: string): () => void {
   return () => {
     if (released) return;
     released = true;
-    void releaseManager(feedId);
+    void releaseManager(feedId).catch((error) => {
+      // فشل destroy لا يُعتبر تحريراً للمورد (المقعد يبقى محجوزاً حتى نجاح
+      // محاولة تالية)، ولا يُسقط الرفض غير المعالج الملحق.
+      try {
+        console.warn('[ads] native feed manager destroy failed', error);
+      } catch {
+        // تعذّر التسجيل لا يغيّر بقاء المقعد محجوزاً.
+      }
+    });
   };
 }
 
