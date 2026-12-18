@@ -942,7 +942,7 @@ export function createAdInitializationLifecycle(
       state = 'idle';
       task = null;
       timedOut = false;
-      throw error;
+      return Promise.reject(error);
     }
     const wrapped = native.then(
       () => {

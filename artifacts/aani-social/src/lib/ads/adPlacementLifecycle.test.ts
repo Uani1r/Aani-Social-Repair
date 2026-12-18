@@ -113,12 +113,13 @@ test('خيارات الخصوصية: القراءة عبر single-flight وال�
   const rewards = read('src/lib/adRewards.ts');
   assert.equal(rewards.includes('showPrivacyOptionsFormShared = createSingleFlightOperation('), true);
   assert.equal(rewards.includes('requestConsentInfo: () => requestConsentInfoShared()'), true);
-  assert.equal(rewards.includes('showPrivacyOptionsForm: () => showPrivacyOptionsFormShared()'), true);
+  assert.equal(rewards.includes('showPrivacyOptionsFormShared()'), true);
   // لا نداء مباشر من showAdPrivacyOptions/isAdPrivacyOptionsRequired.
   const start = rewards.indexOf('export async function showAdPrivacyOptions');
-  const end = rewards.indexOf('export async function showAdPrivacyOptions') + 2500;
+  const end = start + 2500;
   const privacy = rewards.slice(start, end);
   assert.equal(privacy.includes('waitConsentOperation('), true);
+  assert.equal(privacy.includes('showPrivacyOptionsFormShared()'), true);
   assert.equal(privacy.includes('AdMob.requestConsentInfo()'), false, 'قراءة UMP مباشرة في خيارات الخصوصية');
   assert.equal(privacy.includes('AdMob.showPrivacyOptionsForm()'), false, 'نموذج مباشر في خيارات الخصوصية');
 });
