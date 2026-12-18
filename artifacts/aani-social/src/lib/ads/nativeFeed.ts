@@ -1360,11 +1360,34 @@ const overlayListeners = new Set<OverlayListenerEntry>();
 
 /** أي نافذة/قائمة تغطي الإعلان (Radix dialog/sheet/menu/listbox). */
 const OVERLAY_SELECTOR = [
-  '[role="dialog"]:not([aria-hidden="true"]):not([data-state="closed"])',
-  '[role="alertdialog"]:not([aria-hidden="true"]):not([data-state="closed"])',
+  '[role="dialog"]:not([aria-modal="false"]):not([data-state="closed"])',
+  '[role="alertdialog"]:not([aria-modal="false"]):not([data-state="closed"])',
   '[role="menu"]:not([data-state="closed"])',
   '[role="listbox"]:not([data-state="closed"])',
 ].join(',');
+
+/**
+ * هل هذا العنصر نافذة/قائمة مفتوحة فعلاً؟
+ *
+ * - `dialog`/`alertdialog` بـ`aria-modal="false"` مغلق ولو بقي في DOM (قائمة
+ *   النشر المغلقة كانت تُحسب نافذة مفتوحة دائماً).
+ * - عنصر أو أي سلف بـ`aria-hidden="true"` مخفي، فلا يُعدّ نافذة مفتوحة.
+ * - `data-state="closed"` (Radix) مغلق.
+ */
+export function isOpenOverlayElement(element: Element): boolean {
+  const role = element.getAttribute('role');
+  if ((role === 'dialog' || role === 'alertdialog')
+    && element.getAttribute('aria-modal') === 'false') {
+    return false;
+  }
+  if (element.getAttribute('data-state') === 'closed') return false;
+  let node: Element | null = element;
+  while (node) {
+    if (node.getAttribute('aria-hidden') === 'true') return false;
+    node = node.parentElement;
+  }
+  return true;
+}
 
 /**
  * هل توجد نافذة/قائمة تغطي الإعلان الآن؟ `ignore` يستثني نافذة بعينها
@@ -1376,7 +1399,7 @@ function hasOpenOverlay(ignore = ''): boolean {
     const matches = document.querySelectorAll(OVERLAY_SELECTOR);
     for (const element of Array.from(matches)) {
       if (ignore && element.matches(ignore)) continue;
-      return true;
+      if (isOpenOverlayElement(element)) return true;
     }
     return false;
   } catch {

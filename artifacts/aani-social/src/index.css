@@ -434,6 +434,13 @@ body {
   z-index: 1101;
 }
 
+/* الريلز داخل `.main-content`: القصّ الأفقي يجعل ارتفاع العنصر صفراً (الابن
+   `.reels-container` ثابت)، فيقيس SDK الإعلان مساحة مقصوصة صفرية ويرفض رسمه.
+   لا قصّ هنا: `.reels-container` نفسه يقصّ أفقياً، ويملأ الشاشة الثابتة. */
+.app-frame.is-reels .main-content {
+  overflow: visible;
+}
+
 .profile-reels-player {
   z-index: 1103;
 }

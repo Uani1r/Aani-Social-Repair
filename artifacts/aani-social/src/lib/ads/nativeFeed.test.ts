@@ -33,9 +33,11 @@ import test from 'node:test';
 
 import {
   acquireNativeFeedManager,
+  createDocumentOverlayState,
   createNativeFeedImpressionTracker,
   createNativeFeedManager,
   destroyNativeFeedManagers,
+  isOpenOverlayElement,
   type NativeFeedApi,
   type NativeFeedLoadOutcome,
   type NativeFeedManager,
@@ -3688,5 +3690,207 @@ test('حدّ مهلة create: حسم واحد فقط بلا تنظيف أو نش
     await destroyNativeFeedManagers();
     await flushMicrotasks();
     t.mock.timers.reset();
+  }
+});
+
+/** عنصر DOM وهمي للتغطية: صفات + سلسلة آباء + مطابقة استثناء واحدة. */
+type FakeOverlayElement = {
+  attrs: Record<string, string>;
+  parentElement: FakeOverlayElement | null;
+  getAttribute(name: string): string | null;
+  matches(selector: string): boolean;
+  setAttrs(next: Record<string, string>): void;
+};
+
+function fakeOverlayElement(
+  attrs: Record<string, string>,
+  parent: FakeOverlayElement | null = null,
+): FakeOverlayElement {
+  const node: FakeOverlayElement = {
+    attrs: { ...attrs },
+    parentElement: parent,
+    getAttribute(name) {
+      return name in node.attrs ? node.attrs[name] : null;
+    },
+    matches(selector) {
+      const match = /^\[([^=\]]+)="([^"]*)"\]$/.exec(selector.trim());
+      if (!match) return false;
+      return node.attrs[match[1]] === match[2];
+    },
+    setAttrs(next) {
+      node.attrs = { ...next };
+    },
+  };
+  return node;
+}
+
+/** تركيب DOM وهمي ومراقب طفرات وهمي لدورة تغطية المستند الحقيقية. */
+function installFakeOverlayDocument(initial: FakeOverlayElement[]) {
+  const globals = globalThis as unknown as {
+    document?: unknown;
+    MutationObserver?: unknown;
+  };
+  const originalDocument = globals.document;
+  const originalObserver = globals.MutationObserver;
+  let candidates = initial;
+  let notifyMutation: (() => void) | null = null;
+
+  class FakeMutationObserver {
+    constructor(callback: () => void) {
+      notifyMutation = callback;
+    }
+    observe(): void {}
+    disconnect(): void {
+      notifyMutation = null;
+    }
+  }
+
+  globals.MutationObserver = FakeMutationObserver;
+  globals.document = {
+    body: {},
+    querySelectorAll: () => candidates,
+  };
+
+  return {
+    setCandidates(next: FakeOverlayElement[]) {
+      candidates = next;
+      notifyMutation?.();
+    },
+    restore() {
+      globals.document = originalDocument;
+      globals.MutationObserver = originalObserver;
+    },
+  };
+}
+
+test('تغطية مغلقة لا تُعدّ نافذة مفتوحة: aria-modal=false أو aria-hidden في السلف', () => {
+  const wrapper = fakeOverlayElement({ 'aria-hidden': 'true' });
+  const closedPublishOptions = fakeOverlayElement(
+    { role: 'dialog', 'aria-modal': 'false', 'aria-hidden': 'true' },
+    wrapper,
+  );
+  assert.equal(isOpenOverlayElement(closedPublishOptions), false, 'قائمة النشر المغلقة نافذة مفتوحة');
+
+  // نافذة مفتوحة فعلية: aria-modal=true وبلا aria-hidden.
+  const openDialog = fakeOverlayElement({ role: 'dialog', 'aria-modal': 'true' });
+  assert.equal(isOpenOverlayElement(openDialog), true, 'نافذة مفتوحة لم تُكتشف');
+
+  // سلف مخفي: النافذة نفسها بلا aria-hidden لكن سلفها مخفي.
+  const hiddenAncestor = fakeOverlayElement({ 'aria-hidden': 'true' });
+  const dialogUnderHidden = fakeOverlayElement(
+    { role: 'dialog', 'aria-modal': 'true' },
+    hiddenAncestor,
+  );
+  assert.equal(isOpenOverlayElement(dialogUnderHidden), false, 'نافذة تحت سلف مخفي');
+
+  // Radix مغلق بحالة data-state.
+  const radixClosed = fakeOverlayElement({ role: 'dialog', 'data-state': 'closed' });
+  assert.equal(isOpenOverlayElement(radixClosed), false, 'نافذة Radix مغلقة');
+});
+
+test('قائمة نشر مغلقة: لا pause عند إنشاء المدير، وفتح نافذة يوقف ثم إغلاقها يستأنف', async () => {
+  const wrapper = fakeOverlayElement({ 'aria-hidden': 'true' });
+  const publishOptions = fakeOverlayElement(
+    { role: 'dialog', 'aria-modal': 'false', 'aria-hidden': 'true' },
+    wrapper,
+  );
+  const fakeDom = installFakeOverlayDocument([publishOptions]);
+  const overlay = createDocumentOverlayState();
+  const fake = createFakeApi();
+  let acquired: Awaited<ReturnType<typeof acquireNativeFeedManager>> | null = null;
+  try {
+    assert.equal(overlay.open(), false, 'القائمة المغلقة عُدّت مفتوحة');
+    acquired = await acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-test-closed-publish-options',
+      overlay,
+    });
+    assert.equal(acquired.ok, true);
+    if (!acquired.ok) return;
+    assert.equal(
+      fake.calls.filter((call) => call === 'pause:start').length,
+      0,
+      'أُوقف الإعلان وقائمة النشر مغلقة',
+    );
+    assert.equal(await acquired.manager.attach('slot-a', element), true);
+
+    // فتح نافذة حقيقية: إيقاف واحد بعد التحول.
+    publishOptions.setAttrs({ role: 'dialog', 'aria-modal': 'true' });
+    wrapper.setAttrs({ 'aria-hidden': 'false' });
+    fakeDom.setCandidates([publishOptions]);
+    await flushMicrotasks();
+    assert.equal(
+      fake.calls.filter((call) => call === 'pause:start').length,
+      1,
+      'فتح النافذة لم يوقف الإعلان',
+    );
+
+    // إغلاقها: استئناف مرة واحدة.
+    publishOptions.setAttrs({
+      role: 'dialog',
+      'aria-modal': 'false',
+      'aria-hidden': 'true',
+    });
+    wrapper.setAttrs({ 'aria-hidden': 'true' });
+    fakeDom.setCandidates([publishOptions]);
+    await flushMicrotasks();
+    assert.equal(
+      fake.calls.filter((call) => call === 'resume').length,
+      1,
+      'إغلاق النافذة لم يستأنف الإعلان',
+    );
+  } finally {
+    if (acquired?.ok) {
+      await acquired.manager.destroy();
+      acquired.release();
+    }
+    await destroyNativeFeedManagers();
+    fakeDom.restore();
+  }
+});
+
+test('نافذة الشعبية تحمل إعلانها: لا تُعدّ نافذة مغطية لإعلانها، ونافذة أخرى فوقها تُوقفه', async () => {
+  const popularity = fakeOverlayElement({
+    role: 'dialog',
+    'aria-modal': 'true',
+    'data-ad-owner': 'popularity-sheet',
+  });
+  const fakeDom = installFakeOverlayDocument([popularity]);
+  const overlay = createDocumentOverlayState('[data-ad-owner="popularity-sheet"]');
+  const fake = createFakeApi();
+  let acquired: Awaited<ReturnType<typeof acquireNativeFeedManager>> | null = null;
+  try {
+    assert.equal(overlay.open(), false, 'نافذة الشعبية أوقفت إعلانها');
+    acquired = await acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-test-popularity-own-overlay',
+      overlay,
+    });
+    assert.equal(acquired.ok, true);
+    if (!acquired.ok) return;
+    assert.equal(
+      fake.calls.filter((call) => call === 'pause:start').length,
+      0,
+      'إعلان الشعبية أُوقف عند فتح نافذته',
+    );
+
+    // نافذة أخرى فوقها (سجل الشعبيات): تُوقع الإعلان.
+    const logDialog = fakeOverlayElement({ role: 'dialog', 'aria-modal': 'true' });
+    fakeDom.setCandidates([popularity, logDialog]);
+    await flushMicrotasks();
+    assert.equal(
+      fake.calls.filter((call) => call === 'pause:start').length,
+      1,
+      'نافذة أخرى فوق الشعبية لم توقف الإعلان',
+    );
+  } finally {
+    if (acquired?.ok) {
+      await acquired.manager.destroy();
+      acquired.release();
+    }
+    await destroyNativeFeedManagers();
+    fakeDom.restore();
   }
 });
