@@ -34,6 +34,7 @@ import {
   classifyMediaSignerOutcome,
   createMediaSignDiagnostic,
   logMediaSignDiagnostic,
+  logMediaSignWarning,
   readSafeServerErrorCode,
   rememberMediaSignFacts,
   type MediaSignOutcome,
@@ -604,7 +605,8 @@ function readCached(key: string): string | null {
  *     ويُعامل فشلاً مؤقتاً وفق الخطة نفسها — لا انتظار أبدي، ونتيجة طلب قديم
  *     استُبدل أو أُلغي لا تكتب في `urlCache` ولا تتجاوز التهدئة.
  *
- * النتيجة السلبية تُحفظ 30 ثانية لتفادي تكرار الطلب (بدء بارد أو رفض حقيقي).
+ * النتيجة السلبية تُحفظ 30 ثانية لتفادي تكرار الطلب (بدء بارد أو رفض حقيقي)،
+ * وأخطاء الإعداد الثابتة (ImageKit/Supabase غير مضبوطين) تتوقف بلا إعادة محاولة.
  */
 async function signImageKitUrl(raw: string): Promise<string | null> {
   const path = parseImageKitPath(raw);
@@ -614,7 +616,32 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
   if (state === 'video' || state === 'valid') return raw;
   // الفشل التالي: صارم = لا عرض، غير صارم = الرابط المخزَّن كما هو.
   const onFailure = IMAGEKIT_SIGNING_ENABLED ? null : raw;
-  if (!supabaseConfigured) return onFailure;
+  if (!supabaseConfigured) {
+    // بلا إعداد Supabase لا توقيع: لا رجوع صامت — تشخيص آمن في Debug وحده
+    // (النتيجة supabase_not_configured)، وسلوك fallback كما هو بلا تغيير.
+    const target = resolveApiUrl(
+      `/api/media/imagekit-sign?path=${encodeURIComponent(path)}`,
+    );
+    const facts = {
+      sessionPresent: false,
+      accessTokenPresent: false,
+      apiHost: target.ok ? apiHostForDiagnostic(target.url) : '',
+      signerStatus: null,
+      serverErrorCode: null,
+      linkState: state,
+      fallbackReturned: !IMAGEKIT_SIGNING_ENABLED,
+      signerSucceeded: false,
+    };
+    rememberMediaSignFacts(raw, facts);
+    logMediaSignDiagnostic(createMediaSignDiagnostic({
+      stage: 'config',
+      outcome: 'supabase_not_configured',
+      ...facts,
+      transport: null,
+      imageLoadFailed: false,
+    }));
+    return onFailure;
+  }
 
   const key = `imagekit:${path}`;
   const cached = readCached(key);
@@ -697,7 +724,7 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
     if (!target.ok) {
       if (!isCurrentRequest()) return onFailure;
       reportDiagnostic({ stage: 'api_base', outcome: 'api_base_invalid' });
-      console.warn('[media] عنوان خدمة الـAPI غير مضبوط لهذا البناء', {
+      logMediaSignWarning('[media] عنوان خدمة الـAPI غير مضبوط لهذا البناء', {
         problem: target.problem,
       });
       signFailures.set(key, Date.now() + SIGN_FAILURE_BACKOFF_MS);
@@ -751,11 +778,17 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
           }
           // استجابة بلا رابط: فشل مؤقت (بدء بارد قد يردّ بلا جسم).
           serverErrorCode = readSafeServerErrorCode(result.payload);
-          console.warn('[media] استجابة توقيع ImageKit بلا رابط', { status, serverErrorCode });
+          logMediaSignWarning('[media] استجابة توقيع ImageKit بلا رابط', {
+            status,
+            serverErrorCode,
+          });
         } else {
           // تشخيص بلا أسرار: حالة HTTP وكود خادمي آمن فقط (بلا مسار ولا رابط).
           serverErrorCode = readSafeServerErrorCode(result.payload);
-          console.warn('[media] تعذر توقيع رابط ImageKit', { status, serverErrorCode });
+          logMediaSignWarning('[media] تعذر توقيع رابط ImageKit', {
+            status,
+            serverErrorCode,
+          });
         }
       } catch (error) {
         status = null;
@@ -763,7 +796,7 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
         transport = error instanceof Error && /timed out/i.test(error.message)
           ? 'timeout'
           : 'network';
-        console.warn('[media] فشل طلب توقيع ImageKit', { transport });
+        logMediaSignWarning('[media] فشل طلب توقيع ImageKit', { transport });
       }
 
       // أي انتظار انتهى بعد استبدال الطلب لا يغيّر الجلسة أو يعيد الطلب.
@@ -781,7 +814,14 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
         }
       }
 
-      const plan = mediaSignRetryPlan(status, attempt);
+      // أخطاء الإعداد الثابتة (ImageKit/Supabase غير مضبوطين) لا تُعاد محاولتها
+      // ثلاث مرات: توقف فوراً؛ والمؤقت الحقيقي (مهلة/شبكة/503 بلا كود إعداد)
+      // يبقى بخطة الإعادة نفسها.
+      const stableConfigFailure = serverErrorCode === 'imagekit_not_configured'
+        || serverErrorCode === 'supabase_not_configured';
+      const plan = stableConfigFailure
+        ? mediaSignRetryPlan(status, 2)
+        : mediaSignRetryPlan(status, attempt);
       if (plan.action === 'retry') {
         await waitBeforeRetry(plan.delayMs);
         if (!isCurrentRequest()) return onFailure;

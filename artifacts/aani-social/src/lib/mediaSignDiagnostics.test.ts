@@ -27,6 +27,8 @@ import {
   formatMediaSignDiagnostic,
   lastMediaSignFacts,
   logMediaSignDiagnostic,
+  logMediaSignWarning,
+  mediaSignFactsKey,
   readSafeServerErrorCode,
   apiHostForDiagnostic,
   rememberMediaSignFacts,
@@ -36,7 +38,6 @@ import * as releaseDiagnostics from '@/lib/mediaSignDiagnosticsRelease';
 import {
   forgetMediaFailure,
   imageKitSignatureState,
-  mediaSignRetryPlan,
   resolveMediaUrl,
 } from '@/lib/mediaAccess';
 import { supabase } from '@/lib/supabase';
@@ -118,11 +119,20 @@ test('تصنيف أسباب فشل التوقيع آمن ومتميّز', () => 
     classifyMediaSignerOutcome({ status: 404, serverErrorCode: 'PGRST202' }),
     'missing_rpc',
   );
-  assert.equal(classifyMediaSignerOutcome({ status: 404 }), 'missing_rpc');
+  // 404 عادي بلا PGRST202: مسار الموقّع نفسه غير موجود — ليس غياب RPC.
+  assert.equal(classifyMediaSignerOutcome({ status: 404 }), 'signer_route_not_found');
+  assert.equal(
+    classifyMediaSignerOutcome({ status: 404, serverErrorCode: 'not_found' }),
+    'signer_route_not_found',
+  );
   // 503 مع إعداد ImageKit ناقص، و503 بلا كود معروف: خدمة غير متاحة.
   assert.equal(
     classifyMediaSignerOutcome({ status: 503, serverErrorCode: 'imagekit_not_configured' }),
     'imagekit_not_configured',
+  );
+  assert.equal(
+    classifyMediaSignerOutcome({ status: 503, serverErrorCode: 'supabase_not_configured' }),
+    'supabase_not_configured',
   );
   assert.equal(classifyMediaSignerOutcome({ status: 503 }), 'service_unavailable');
   // مهلة/شبكة: حالة HTTP غائبة.
@@ -136,6 +146,184 @@ test('تصنيف أسباب فشل التوقيع آمن ومتميّز', () => 
   );
   // 200 بلا رابط: الموقّع ردّ نجاحاً بلا رابط.
   assert.equal(classifyMediaSignerOutcome({ status: 200 }), 'signer_invalid_response');
+});
+
+test('مفتاح حقائق التوقيع آمن: بصمة بلا رابط ولا توقيع ولا مسار', () => {
+  const key = mediaSignFactsKey(EXPIRED_RAW);
+  assert.equal(mediaSignFactsKey(EXPIRED_RAW), key);
+  assert.notEqual(mediaSignFactsKey(`${EXPIRED_RAW}x`), key);
+  assert.equal(key.startsWith('sf-'), true);
+  assert.equal(key.includes('http'), false, 'الرابط في المفتاح');
+  assert.equal(key.includes('/anisocial/'), false, 'المسار في المفتاح');
+  assert.equal(key.includes('ik-t'), false);
+  assert.equal(key.includes('ik-s'), false);
+  assert.equal(key.includes(SIG), false, 'التوقيع في المفتاح');
+  assert.equal(mediaSignFactsKey(null), '');
+  assert.equal(mediaSignFactsKey('   '), '');
+});
+
+test('حقائق التوقيع تُربط بفشل الصورة بلا حفظ الرابط في الحقائق ولا تسجيله', () => {
+  const facts = {
+    sessionPresent: true,
+    accessTokenPresent: true,
+    apiHost: 'api.example.com',
+    signerStatus: 200,
+    serverErrorCode: null,
+    linkState: 'expired' as const,
+    fallbackReturned: false,
+    signerSucceeded: true,
+  };
+  withDiagnostics(() => {
+    try {
+      rememberMediaSignFacts(EXPIRED_RAW, facts);
+      assert.deepEqual(lastMediaSignFacts(EXPIRED_RAW), facts);
+      assert.equal(lastMediaSignFacts(`${EXPIRED_RAW}x`), null);
+      const stored = JSON.stringify(lastMediaSignFacts(EXPIRED_RAW));
+      assert.equal(stored.includes('http'), false);
+      assert.equal(stored.includes('ik-s'), false);
+      assert.equal(stored.includes('ik-t'), false);
+      assert.equal(stored.includes('secret'), false);
+    } finally {
+      clearMediaSignFacts();
+    }
+  });
+});
+
+test('Debug: تحذير المسار يُسجَّل بعلامة البناء فقط وبلا رابط أو رمز', () => {
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(arg => String(arg)).join(' '));
+  };
+  const previous = flag.__MEDIA_SIGN_DIAGNOSTICS__;
+  try {
+    flag.__MEDIA_SIGN_DIAGNOSTICS__ = false;
+    logMediaSignWarning('[media] تعذر توقيع رابط ImageKit', {
+      status: 503,
+      serverErrorCode: 'imagekit_not_configured',
+      transport: 'network',
+      problem: 'not_https',
+      // مفتاح غير مسموح لا يُسجَّل (النوع يمنعه أصلاً).
+      ...({ path: '/private/token' } as Record<string, unknown>),
+    });
+    assert.deepEqual(warnings, [], 'سجل بلا علامة البناء');
+
+    flag.__MEDIA_SIGN_DIAGNOSTICS__ = true;
+    logMediaSignWarning('[media] تعذر توقيع رابط ImageKit', {
+      status: 503,
+      serverErrorCode: 'imagekit_not_configured',
+      transport: 'network',
+      problem: 'not_https',
+    });
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0].includes('status=503'), true);
+    assert.equal(warnings[0].includes('serverErrorCode=imagekit_not_configured'), true);
+    assert.equal(warnings[0].includes('transport=network'), true);
+    assert.equal(warnings[0].includes('problem=not_https'), true);
+    assert.equal(warnings[0].includes('/private/'), false);
+  } finally {
+    flag.__MEDIA_SIGN_DIAGNOSTICS__ = previous;
+    console.warn = originalWarn;
+  }
+});
+
+test('Release: وحدة التشخيص لا تسجّل أي سجل', () => {
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(arg => String(arg)).join(' '));
+  };
+  try {
+    releaseDiagnostics.logMediaSignDiagnostic({
+      stage: 'signer',
+      outcome: 'unauthorized',
+      sessionPresent: true,
+      accessTokenPresent: true,
+      apiHost: 'api.example.com',
+      signerStatus: 401,
+      serverErrorCode: 'auth_required',
+      linkState: 'expired',
+      fallbackReturned: true,
+      signerSucceeded: false,
+      transport: null,
+      imageLoadFailed: false,
+      at: 1,
+    });
+    releaseDiagnostics.logMediaSignWarning('[media] تعذر توقيع رابط ImageKit', {
+      status: 503,
+      serverErrorCode: 'imagekit_not_configured',
+    });
+    releaseDiagnostics.reportSignedImageLoadError(EXPIRED_RAW, 'expired');
+    assert.equal(releaseDiagnostics.mediaSignFactsKey(EXPIRED_RAW), '');
+    assert.equal(releaseDiagnostics.readMediaSignDiagnosticsFlag(), false);
+    assert.deepEqual(warnings, [], 'Release أنتج سجلاً من وحدة التشخيص');
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test('بلا إعداد Supabase: لا رجوع صامت — تشخيص supabase_not_configured في Debug وحده', () => {
+  const source = readSource('lib/mediaAccess.ts');
+  const start = source.indexOf('async function signImageKitUrl');
+  const end = source.indexOf('/**\n * رابط قابل للعرض', start);
+  assert.ok(start > -1 && end > start, 'لا قسم لتوقيع ImageKit');
+  const section = source.slice(start, end);
+  assert.equal(section.includes('if (!supabaseConfigured) {'), true);
+  assert.equal(section.includes('if (!supabaseConfigured) return onFailure;'), false, 'رجوع صامت');
+  assert.equal(section.includes("stage: 'config'"), true);
+  assert.equal(section.includes("outcome: 'supabase_not_configured'"), true);
+  assert.equal(section.includes('return onFailure;'), true);
+
+  withDiagnostics(() => {
+    const diagnostic = createMediaSignDiagnostic({
+      stage: 'config',
+      outcome: 'supabase_not_configured',
+      sessionPresent: false,
+      accessTokenPresent: false,
+      apiHost: '',
+      signerStatus: null,
+      serverErrorCode: null,
+      linkState: 'expired',
+      fallbackReturned: true,
+      signerSucceeded: false,
+    });
+    assert.ok(diagnostic);
+    const formatted = formatMediaSignDiagnostic(diagnostic!);
+    assert.equal(formatted.includes('stage=config outcome=supabase_not_configured'), true);
+    assert.equal(formatted.includes('session=no accessToken=no'), true);
+    assert.equal(formatted.includes('link=expired'), true);
+    assert.equal(formatted.includes('fallback=returned'), true);
+  });
+
+  const previous = flag.__MEDIA_SIGN_DIAGNOSTICS__;
+  flag.__MEDIA_SIGN_DIAGNOSTICS__ = false;
+  try {
+    assert.equal(createMediaSignDiagnostic({
+      stage: 'config',
+      outcome: 'supabase_not_configured',
+      sessionPresent: false,
+      accessTokenPresent: false,
+      apiHost: '',
+      signerStatus: null,
+      serverErrorCode: null,
+      linkState: 'expired',
+      fallbackReturned: true,
+      signerSucceeded: false,
+    }), undefined);
+  } finally {
+    flag.__MEDIA_SIGN_DIAGNOSTICS__ = previous;
+  }
+});
+
+test('سجلات ImageKit في Debug فقط: لا console.warn مباشر في signImageKitUrl', () => {
+  const source = readSource('lib/mediaAccess.ts');
+  const start = source.indexOf('async function signImageKitUrl');
+  const end = source.indexOf('/**\n * رابط قابل للعرض', start);
+  assert.ok(start > -1 && end > start);
+  const section = source.slice(start, end);
+  assert.equal(section.includes('console.warn('), false, 'console.warn مباشر في مسار ImageKit');
+  assert.equal(section.includes('logMediaSignWarning('), true);
+  assert.equal(section.includes('logMediaSignDiagnostic('), true);
 });
 
 test('كود الخطأ الخادمي الآمن ومضيف الـAPI وحده (بلا مسار أو استعلام)', () => {
@@ -387,6 +575,35 @@ test('404/PGRST202: دالة البوابة غير مثبَّتة (لا توقي
   }
 });
 
+test('404 عادي بلا PGRST202: مسار الموقّع غير موجود لا غياب RPC', async () => {
+  const raw = `https://ik.imagekit.io/anisocial/aani/u9/photo.png?ik-t=${(NOW - 2_400_000) / 1000}&ik-s=${SIG}`;
+  const stub = stubSignPath({
+    getSession: async () => ({ data: { session: { access_token: 't' } }, error: null }),
+    fetch: async () => ({
+      ok: false,
+      status: 404,
+      json: async () => ({ success: false, error: 'Not Found' }),
+    }),
+  });
+  try {
+    await withDiagnosticsAsync(async () => {
+      const resolved = await resolveMediaUrl(raw);
+      assert.equal(resolved, raw);
+      assert.equal(stub.calls.length, 1);
+      const line = stub.diagnostics()[0];
+      assert.ok(line);
+      assert.equal(line.includes('outcome=signer_route_not_found'), true);
+      assert.equal(line.includes('outcome=missing_rpc'), false, '404 عادي صُنِّف missing_rpc');
+      assert.equal(line.includes('signerStatus=404'), true);
+      assert.equal(line.includes('serverCode=none'), true);
+    });
+  } finally {
+    stub.restore();
+    forgetMediaFailure(raw);
+    clearMediaSignFacts();
+  }
+});
+
 test('503: إعداد ImageKit ناقص يُفرَّق عن 503 أخرى', async () => {
   const raw = `https://ik.imagekit.io/anisocial/aani/u5/photo.png?ik-t=${(NOW - 2_400_000) / 1000}&ik-s=${SIG}`;
   const stub = stubSignPath({
@@ -404,14 +621,72 @@ test('503: إعداد ImageKit ناقص يُفرَّق عن 503 أخرى', async
     await withDiagnosticsAsync(async () => {
       const resolved = await resolveMediaUrl(raw);
       assert.equal(resolved, raw);
-      // 503 مؤقتة: محاولتان إضافيتان ثم توقف (خطة القائمة).
-      assert.equal(stub.calls.length, 3);
-      assert.equal(mediaSignRetryPlan(503, 2).action, 'stop');
+      // إعداد ImageKit الثابت: طلب واحد بلا إعادة محاولة.
+      assert.equal(stub.calls.length, 1);
       const line = stub.diagnostics()[0];
       assert.ok(line);
       assert.equal(line.includes('outcome=imagekit_not_configured'), true);
       assert.equal(line.includes('signerStatus=503'), true);
       assert.equal(line.includes('serverCode=imagekit_not_configured'), true);
+    });
+  } finally {
+    stub.restore();
+    forgetMediaFailure(raw);
+    clearMediaSignFacts();
+  }
+});
+
+test('503 بلا كود إعداد ثابت: فشل مؤقت حقيقي يبقى بخطة الإعادة (3 طلبات)', async () => {
+  const raw = `https://ik.imagekit.io/anisocial/aani/u10/photo.png?ik-t=${(NOW - 2_400_000) / 1000}&ik-s=${SIG}`;
+  const stub = stubSignPath({
+    getSession: async () => ({ data: { session: { access_token: 't' } }, error: null }),
+    fetch: async () => ({
+      ok: false,
+      status: 503,
+      json: async () => ({ success: false }),
+    }),
+  });
+  try {
+    await withDiagnosticsAsync(async () => {
+      const resolved = await resolveMediaUrl(raw);
+      assert.equal(resolved, raw);
+      assert.equal(stub.calls.length, 3);
+      const line = stub.diagnostics()[0];
+      assert.ok(line);
+      assert.equal(line.includes('outcome=service_unavailable'), true);
+      assert.equal(line.includes('signerStatus=503'), true);
+      assert.equal(line.includes('serverCode=none'), true);
+    });
+  } finally {
+    stub.restore();
+    forgetMediaFailure(raw);
+    clearMediaSignFacts();
+  }
+});
+
+test('503 supabase_not_configured: خطأ إعداد ثابت — طلب واحد بلا إعادة', async () => {
+  const raw = `https://ik.imagekit.io/anisocial/aani/u11/photo.png?ik-t=${(NOW - 2_400_000) / 1000}&ik-s=${SIG}`;
+  const stub = stubSignPath({
+    getSession: async () => ({ data: { session: { access_token: 't' } }, error: null }),
+    fetch: async () => ({
+      ok: false,
+      status: 503,
+      json: async () => ({
+        success: false,
+        error: 'Authentication service is not configured.',
+      }),
+    }),
+  });
+  try {
+    await withDiagnosticsAsync(async () => {
+      const resolved = await resolveMediaUrl(raw);
+      assert.equal(resolved, raw);
+      assert.equal(stub.calls.length, 1);
+      const line = stub.diagnostics()[0];
+      assert.ok(line);
+      assert.equal(line.includes('outcome=supabase_not_configured'), true);
+      assert.equal(line.includes('signerStatus=503'), true);
+      assert.equal(line.includes('serverCode=supabase_not_configured'), true);
     });
   } finally {
     stub.restore();
@@ -439,6 +714,32 @@ test('مهلة/فشل شبكة: حالة HTTP غائبة والسبب مهلة �
       assert.equal(line.includes('signerStatus=none'), true);
       assert.equal(line.includes('transport=network'), true);
       assert.equal(line.includes('fetch failed'), false, 'رسالة خامة في السجل');
+    });
+  } finally {
+    stub.restore();
+    forgetMediaFailure(raw);
+    clearMediaSignFacts();
+  }
+});
+
+test('مهلة الموقّع: فشل مؤقت حقيقي يعيد المحاولة (3 طلبات) والسبب timeout', async () => {
+  const raw = `https://ik.imagekit.io/anisocial/aani/u12/photo.png?ik-t=${(NOW - 2_400_000) / 1000}&ik-s=${SIG}`;
+  const stub = stubSignPath({
+    getSession: async () => ({ data: { session: { access_token: 't' } }, error: null }),
+    fetch: async () => {
+      throw new Error('media sign request timed out after 20ms');
+    },
+  });
+  try {
+    await withDiagnosticsAsync(async () => {
+      const resolved = await resolveMediaUrl(raw);
+      assert.equal(resolved, raw);
+      assert.equal(stub.calls.length, 3);
+      const line = stub.diagnostics()[0];
+      assert.ok(line);
+      assert.equal(line.includes('outcome=timeout_or_network'), true);
+      assert.equal(line.includes('signerStatus=none'), true);
+      assert.equal(line.includes('transport=timeout'), true);
     });
   } finally {
     stub.restore();

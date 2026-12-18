@@ -13,7 +13,7 @@
  *   الفعلي لعنصر `<img>` في `SignedMedia`/`Avatar`، مع بقاء الفحص المستقل.
  */
 
-export type MediaSignStage = 'session' | 'api_base' | 'signer' | 'image';
+export type MediaSignStage = 'config' | 'session' | 'api_base' | 'signer' | 'image';
 
 export type MediaSignLinkState = 'video' | 'missing' | 'expired' | 'valid' | null;
 
@@ -21,7 +21,8 @@ export type MediaSignTransport = 'timeout' | 'network' | null;
 
 /**
  * تصنيف الفشل للتشخيص: يفرّق بلا جلسة، 401، 403، 404/PGRST202 (دالة ناقصة)،
- * 503 (إعداد ImageKit ناقص)، مهلة/شبكة، وفشل تحميل الصورة بعد نجاح التوقيع.
+ * 404 عادي (مسار الموقّع غير موجود)، 503 (إعداد ImageKit/Supabase ناقص أو خدمة
+ * غير متاحة)، مهلة/شبكة، وفشل تحميل الصورة بعد نجاح التوقيع.
  */
 export type MediaSignOutcome =
   | 'signed'
@@ -30,6 +31,7 @@ export type MediaSignOutcome =
   | 'unauthorized'
   | 'forbidden'
   | 'missing_rpc'
+  | 'signer_route_not_found'
   | 'imagekit_not_configured'
   | 'supabase_not_configured'
   | 'service_unavailable'
@@ -134,7 +136,9 @@ export function classifyMediaSignerOutcome(input: {
   if (input.serverErrorCode === 'supabase_not_configured') return 'supabase_not_configured';
   if (input.status === 401) return 'unauthorized';
   if (input.status === 403) return 'forbidden';
-  if (input.status === 404) return 'missing_rpc';
+  // 404 وحده لا يعني غياب RPC: قد يكون مسار الموقّع نفسه غير موجود. PGRST202
+  // (مع 404 أو غيره) هو الدليل المحدد على غياب الدالة في مخطط PostgREST.
+  if (input.status === 404) return 'signer_route_not_found';
   if (input.status === 503) return 'service_unavailable';
   if (input.status !== null && input.status >= 200 && input.status < 300) {
     return 'signer_invalid_response';
@@ -199,6 +203,60 @@ export function logMediaSignDiagnostic(
   }
 }
 
+/** مفاتيح تفاصيل التحذير الآمنة: قيم قصيرة معروفة بلا رابط أو مسار أو رمز. */
+export type MediaSignLogDetailKey = 'status' | 'serverErrorCode' | 'transport' | 'problem';
+
+export type MediaSignLogDetail = string | number | boolean | null | undefined;
+
+/**
+ * تحذير مسار ImageKit في Debug وحده: في Release البديل لا يسجّل شيئاً، فالتحذير
+ * هنا لا يُخرج حالة HTTP ولا أكواد أخطاء في حزمة Release. التفاصيل مفاتيح آمنة
+ * محدودة (حالة HTTP، كود آمن، نقل، سبب عنوان) بلا رابط أو مسار أو رمز أو سر.
+ */
+export function logMediaSignWarning(
+  message: string,
+  details?: Partial<Record<MediaSignLogDetailKey, MediaSignLogDetail>>,
+): void {
+  if (!readMediaSignDiagnosticsFlag()) return;
+  try {
+    const allowedKeys: MediaSignLogDetailKey[] = [
+      'status',
+      'serverErrorCode',
+      'transport',
+      'problem',
+    ];
+    const safeDetails = details
+      ? allowedKeys
+          .filter(key => details[key] !== undefined)
+          .map(key => `${key}=${details[key] === null ? 'none' : String(details[key])}`)
+          .join(' ')
+      : '';
+    if (safeDetails) console.warn(message, safeDetails);
+    else console.warn(message);
+  } catch {
+    // تعذّر التسجيل لا يغيّر نتيجة التوقيع.
+  }
+}
+
+/**
+ * مفتاح آمن غير قابل للعكس لحقائق التوقيع: بصمة (FNV-1a 32-bit مرتان) لقيمة
+ * الرابط المخزَّنة، فلا يُحفظ الرابط الموقّع كاملاً (ولا توقيعه) مفتاحاً في الذاكرة
+ * ولا يُسجَّل. القيمة نفسها تعطي المفتاح نفسه فيُربط فشل `<img>` بنتيجة توقيعه.
+ */
+export function mediaSignFactsKey(raw: string | null | undefined): string {
+  if (typeof raw !== 'string') return '';
+  const value = raw.trim();
+  if (!value) return '';
+  let first = 0x811c9dc5;
+  let second = 0x9e3779b9;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    first = Math.imul(first ^ code, 0x01000193) >>> 0;
+    second = Math.imul(second ^ code, 0x85ebca6b) >>> 0;
+  }
+  return `sf-${first.toString(16)}-${second.toString(16)}`;
+}
+
 /** حقائق آخر توقيع لكل قيمة مخزَّنة، فيصل منها سبب فشل عنصر `<img>` — بلا تسجيل. */
 const signFacts = new Map<string, MediaSignFacts>();
 const SIGN_FACTS_LIMIT = 40;
@@ -209,8 +267,7 @@ export function rememberMediaSignFacts(
   facts: MediaSignFacts,
 ): void {
   if (!readMediaSignDiagnosticsFlag()) return;
-  if (typeof raw !== 'string') return;
-  const key = raw.trim();
+  const key = mediaSignFactsKey(raw);
   if (!key) return;
   if (signFacts.has(key)) signFacts.delete(key);
   signFacts.set(key, { ...facts });
@@ -224,8 +281,9 @@ export function rememberMediaSignFacts(
 /** حقائق آخر توقيع لهذه القيمة إن وُجدت (Debug وحده). */
 export function lastMediaSignFacts(raw: string | null | undefined): MediaSignFacts | null {
   if (!readMediaSignDiagnosticsFlag()) return null;
-  if (typeof raw !== 'string') return null;
-  const facts = signFacts.get(raw.trim());
+  const key = mediaSignFactsKey(raw);
+  if (!key) return null;
+  const facts = signFacts.get(key);
   return facts ? { ...facts } : null;
 }
 
@@ -238,7 +296,7 @@ export function reportSignedImageLoadError(
   raw: string | null | undefined,
   linkState: MediaSignLinkState = null,
 ): MediaSignDiagnostic | undefined {
-  const key = typeof raw === 'string' ? raw.trim() : '';
+  const key = mediaSignFactsKey(raw);
   const facts = key ? signFacts.get(key) ?? null : null;
   const diagnostic = createMediaSignDiagnostic({
     stage: 'image',

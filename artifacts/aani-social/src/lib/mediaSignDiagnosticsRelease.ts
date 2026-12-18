@@ -4,7 +4,7 @@
  * the explicit build flag enables the real module.
  */
 
-export type MediaSignStage = 'session' | 'api_base' | 'signer' | 'image';
+export type MediaSignStage = 'config' | 'session' | 'api_base' | 'signer' | 'image';
 
 export type MediaSignLinkState = 'video' | 'missing' | 'expired' | 'valid' | null;
 
@@ -17,6 +17,7 @@ export type MediaSignOutcome =
   | 'unauthorized'
   | 'forbidden'
   | 'missing_rpc'
+  | 'signer_route_not_found'
   | 'imagekit_not_configured'
   | 'supabase_not_configured'
   | 'service_unavailable'
@@ -88,6 +89,21 @@ export function logMediaSignDiagnostic(
   _diagnostic: MediaSignDiagnostic | undefined,
 ): void {
   // No logging in Release.
+}
+
+export type MediaSignLogDetailKey = 'status' | 'serverErrorCode' | 'transport' | 'problem';
+
+export type MediaSignLogDetail = string | number | boolean | null | undefined;
+
+export function logMediaSignWarning(
+  _message: string,
+  _details?: Partial<Record<MediaSignLogDetailKey, MediaSignLogDetail>>,
+): void {
+  // No logging in Release.
+}
+
+export function mediaSignFactsKey(_raw: string | null | undefined): string {
+  return '';
 }
 
 export function rememberMediaSignFacts(
