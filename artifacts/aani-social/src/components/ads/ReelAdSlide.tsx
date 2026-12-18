@@ -71,6 +71,10 @@ let reelPreloadSequence = 0;
  * - `androidScrollSnapshot` على Android: السحب الذي يبدأ فوق الإعلان يُسلَّم إلى
  *   WebView، فلا يتوقف التمرير ولا يقفز ولا يتغير ترتيب الشرائح. و`visibleArea`
  *   يقصّ الإعلان على نافذة العرض الفعلية.
+ * - حدّ الإضافة 8.5.1: `androidScrollSnapshot` تُبطل صامتاً عندما يُمرَّر
+ *   `visibleArea` (`options.androidScrollSnapshot && !options.visibleArea`). والقصّ
+ *   بـ`visibleArea` ضروري للريلز، فيُبقيان معاً ولا يُحذف القصّ لتفعيل اللقطة، ولا
+ *   يُدَّعى أن اللقطة تعمل مع `visibleArea` في 8.5.1.
  * - `invalidateLayout` بعد تبديل الشريحة الظاهرة، فلا يبقى الإعلان مرسوماً على
  *   موضع قديم.
  * - الحجز والتثبيت والتحرير والسقف اليومي كما هي في `NativeAdFrame`: لا

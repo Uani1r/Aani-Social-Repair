@@ -24,5 +24,7 @@ export interface NativeAdRuntime {
   acquireManager?: (input: {
     placement: AdPlacement;
     unitId: string;
+    /** خيارات إنشاء تُمرَّر إلى `NativeAdFeed.create` (لقطة Android وغيرها). */
+    createOptions?: { androidScrollSnapshot?: boolean };
   }) => Promise<NativeAdManagerAcquisition | null>;
 }

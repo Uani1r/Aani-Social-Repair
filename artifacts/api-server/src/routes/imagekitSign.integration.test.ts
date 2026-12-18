@@ -10,11 +10,14 @@
  *   1. حساب طبيعي: 200 مع `ik-t` و`ik-s`، والتوقيع يُتحقَّق منه بالمفتاح.
  *   2. حساب معطّل: البوابة تُعيد false بينما القرار القديم يُعيد true ⇒ 403
  *      بلا `url` وبلا توقيع: لا يُمنح رابط عام ولا خام.
- *   3. بوابة غير مثبّتة (404/PGRST202) ⇒ 403 (fail-closed)، لا رجوع للقرار
- *      الذي لا يفحص التعطيل.
- *   4. بعد قبول الطعن (البوابة true) ⇒ 200 من جديد.
- *   5. جلسة غير صالحة ⇒ 401 بلا `url`.
- *   6. ImageKit غير مهيّأ ⇒ 503 بلا `url`.
+ *   3. بوابة غير مثبّتة (404/PGRST202) ⇒ 503 بكود آمن ثابت
+ *      `media_access_gate_missing` (fail-closed، لا 403 عام ولا رسالة خام)،
+ *      والتطبيق يصنّفه غياب بوابة لا رفض صلاحية.
+ *   4. خطأ خدمة آخر من RPC ⇒ 503 بكود `media_access_gate_unavailable` بلا
+ *      توقيع وبلا رسالة خام (fail-closed).
+ *   5. بعد قبول الطعن (البوابة true) ⇒ 200 من جديد.
+ *   6. جلسة غير صالحة ⇒ 401 بلا `url`.
+ *   7. ImageKit غير مهيّأ ⇒ 503 بلا `url`.
  *
  * ما لا يُثبته: أن ImageKit نفسها ترفض الروابط غير الموقّعة/المنتهية — ذلك
  * سلوك خدمة خارجية يُختبر بتفعيل "Restrict unsigned URLs" في لوحة ImageKit.
@@ -40,11 +43,21 @@ type FakeState = {
   userValid: boolean;
   /** قرار البوابة: null = الدالة غير مثبّتة بعد (404). */
   gatedDecision: boolean | null;
+  /** خطأ خدمة آخر من RPC (غير PGRST202): رمز HTTP اختياري. */
+  gatedFailureStatus: number | null;
+  /** جسم خطأ خدمة آخر الخام (لا يُفترض أن يصل إلى الاستجابة). */
+  gatedFailureBody: Record<string, unknown>;
   /** القرار القديم الذي لا يفحص تعطيل المستدعي. */
   reviewedDecision: boolean;
 };
 
-const state: FakeState = { userValid: true, gatedDecision: true, reviewedDecision: true };
+const state: FakeState = {
+  userValid: true,
+  gatedDecision: true,
+  gatedFailureStatus: null,
+  gatedFailureBody: {},
+  reviewedDecision: true,
+};
 
 let fakeSupabase: Server;
 let api: Server;
@@ -65,9 +78,16 @@ function startFakeSupabase(): Promise<Server> {
       return json(res, 200, { id: USER_ID });
     }
     if (url.pathname === "/rest/v1/rpc/aani_can_read_media_object_gated") {
+      if (state.gatedFailureStatus !== null) {
+        return json(res, state.gatedFailureStatus, state.gatedFailureBody);
+      }
       if (state.gatedDecision === null) {
-        // الترحيل 20271210000000 غير مطبَّق بعد: PostgREST يُعيد 404.
-        return json(res, 404, { code: "PGRST202", message: "function not found" });
+        // الترحيل 20271210000000 غير مطبَّق بعد: PostgREST يُعيد 404/PGRST202.
+        return json(res, 404, {
+          code: "PGRST202",
+          message: "function not found",
+          details: "raw postgres detail secret=/private/path",
+        });
       }
       return json(res, 200, state.gatedDecision);
     }
@@ -114,11 +134,42 @@ function expectedSignature(relativePath: string, expire: number): string {
     .toLowerCase();
 }
 
-/** رابط عام أو خام لا يجوز أن يظهر في أي استجابة. */
+/** رابط عام أو خام أو سرّ لا يجوز أن يظهر في أي استجابة خطأ. */
 function assertNoPublicOrRawUrl(raw: string): void {
   assert.ok(!raw.includes("/storage/v1/object/public/"), `a public storage URL leaked: ${raw}`);
   assert.ok(!raw.includes("ik-s="), `a signature leaked: ${raw}`);
   assert.ok(!raw.includes(IMAGEKIT_ENDPOINT), `a raw ImageKit URL leaked: ${raw}`);
+}
+
+/** استجابة خطأ آمنة: بلا مسار الملف أو بيانات مستخدم أو مفاتيح خدمة أو نص RPC خام. */
+function assertSafeErrorResponse(raw: string): void {
+  assertNoPublicOrRawUrl(raw);
+  assert.ok(!raw.includes(OBJECT_PATH), `object path leaked: ${raw}`);
+  assert.ok(!raw.includes(USER_ID), `user id leaked: ${raw}`);
+  assert.ok(!raw.includes(ACCESS_TOKEN), `access token leaked: ${raw}`);
+  assert.ok(!raw.includes(SERVICE_ROLE_KEY), `service role key leaked: ${raw}`);
+  assert.ok(!raw.includes(IMAGEKIT_PRIVATE_KEY), `imagekit private key leaked: ${raw}`);
+  assert.ok(!raw.includes("raw postgres detail"), `raw RPC detail leaked: ${raw}`);
+  assert.ok(!raw.includes("PGRST202"), `raw PostgREST code leaked: ${raw}`);
+}
+
+/** يقرأ وحدة تشخيص التطبيق الفعلية (نقية بلا React) لتصنيف استجابة API كما يفعل التطبيق. */
+async function loadClientDiagnostics(): Promise<{
+  readSafeServerErrorCode(payload: unknown): string | null;
+  classifyMediaSignerOutcome(input: {
+    status: number | null;
+    serverErrorCode?: string | null;
+  }): string;
+}> {
+  return await import(
+    new URL("../../../aani-social/src/lib/mediaSignDiagnostics.ts", import.meta.url).href
+  ) as {
+    readSafeServerErrorCode(payload: unknown): string | null;
+    classifyMediaSignerOutcome(input: {
+      status: number | null;
+      serverErrorCode?: string | null;
+    }): string;
+  };
 }
 
 before(async () => {
@@ -134,6 +185,8 @@ before(async () => {
 beforeEach(() => {
   state.userValid = true;
   state.gatedDecision = true;
+  state.gatedFailureStatus = null;
+  state.gatedFailureBody = {};
   state.reviewedDecision = true;
   process.env["IMAGEKIT_URL_ENDPOINT"] = IMAGEKIT_ENDPOINT;
   process.env["IMAGEKIT_PRIVATE_KEY"] = IMAGEKIT_PRIVATE_KEY;
@@ -169,18 +222,60 @@ test("حساب معطّل: لا توقيع ولا رابط خام حتى لو س
   const { status, body, raw } = await requestSignature(OBJECT_PATH);
   assert.equal(status, 403);
   assert.equal(body["success"], false);
+  assert.equal(body["error"], "This media is not accessible.");
+  assert.equal(body["code"], undefined);
   assert.equal(body["url"], undefined);
-  assertNoPublicOrRawUrl(raw);
+  assertSafeErrorResponse(raw);
 });
 
-test("بوابة غير مثبّتة (404): رفض fail-closed لا رجوع للقرار غير المفحوص", async () => {
+test("بوابة غير مثبّتة (404/PGRST202): 503 بكود media_access_gate_missing لا 403 عام", async () => {
   state.gatedDecision = null;
   state.reviewedDecision = true;
 
   const { status, body, raw } = await requestSignature(OBJECT_PATH);
-  assert.equal(status, 403);
+  assert.equal(status, 503);
+  assert.notEqual(status, 403);
+  assert.equal(body["success"], false);
+  assert.equal(body["code"], "media_access_gate_missing");
+  assert.equal(body["error"], "media_access_gate_missing");
   assert.equal(body["url"], undefined);
-  assertNoPublicOrRawUrl(raw);
+  assert.equal(body["message"], undefined);
+  assertSafeErrorResponse(raw);
+
+  // PGRST202 من RPC ← كود API الآمن ← تصنيف التطبيق الفعلي: غياب بوابة لا رفض.
+  const client = await loadClientDiagnostics();
+  const code = client.readSafeServerErrorCode(body);
+  assert.equal(code, "media_access_gate_missing");
+  const outcome = client.classifyMediaSignerOutcome({ status, serverErrorCode: code });
+  assert.equal(outcome, "missing_rpc");
+  assert.notEqual(outcome, "forbidden");
+});
+
+test("خطأ خدمة آخر من RPC: 503 بكود media_access_gate_unavailable بلا تجاوز", async () => {
+  state.gatedFailureStatus = 500;
+  state.gatedFailureBody = {
+    code: "XX000",
+    message: "raw postgres detail secret=/private/path",
+  };
+  state.reviewedDecision = true;
+
+  const { status, body, raw } = await requestSignature(OBJECT_PATH);
+  assert.equal(status, 503);
+  assert.equal(body["success"], false);
+  assert.equal(body["code"], "media_access_gate_unavailable");
+  assert.equal(body["error"], "media_access_gate_unavailable");
+  assert.equal(body["url"], undefined);
+  assert.equal(body["message"], undefined);
+  assert.equal(raw.includes("XX000"), false, "raw service code leaked");
+  assertSafeErrorResponse(raw);
+
+  const client = await loadClientDiagnostics();
+  const code = client.readSafeServerErrorCode(body);
+  assert.equal(code, "media_access_gate_unavailable");
+  assert.equal(
+    client.classifyMediaSignerOutcome({ status, serverErrorCode: code }),
+    "service_unavailable",
+  );
 });
 
 test("بعد قبول الطعن: التوقيع يعود", async () => {

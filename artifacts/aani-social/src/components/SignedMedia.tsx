@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ImgHTMLAttributes, type VideoHTMLAttributes } from 'react';
 
-import { forgetMediaFailure, mediaDisplayState, useMediaUrlState } from '@/lib/mediaAccess';
+import { forgetMediaFailure, imageKitSignatureState, mediaDisplayState, useMediaUrlState } from '@/lib/mediaAccess';
+import { reportSignedImageLoadError } from '@/lib/mediaSignDiagnostics';
 import { probeMediaFailureOnce } from '@/lib/mediaProbe';
 import {
   MEDIA_FAILED_LABEL,
@@ -80,6 +81,9 @@ export function SignedImage({ src, ...rest }: SignedImageProps) {
           // تشخيص آمن: مصدر الرابط ونتيجة طلبه مرة واحدة لكل رابط —
           // يميّز رفض ImageKit (403) عن خطأ الشبكة أو نوع محتوى غير صورة.
           probeMediaFailureOnce(src);
+          // فشل عنصر <img> الفعلي (لا الفحص المستقل): يُبلَّغ عنه في Debug وحده
+          // مع حقائق آخر توقيع، فيُفرَّق الموقّع 200 ثم فشل الصورة عن فشل التوقيع.
+          reportSignedImageLoadError(src, imageKitSignatureState(src));
           if (event.defaultPrevented || autoRetriedRef.current) return;
           autoRetriedRef.current = true;
           forgetMediaFailure(src);
