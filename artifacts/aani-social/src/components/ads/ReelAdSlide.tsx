@@ -394,7 +394,7 @@ export default function ReelAdSlide({
           placement: 'reels',
           stage,
           reason: adFailureReasonFor({ reason, stage }),
-          error: failure?.error,
+          error: failure,
         });
         if (nextDiagnostic) {
           logAdFailureDiagnostic(nextDiagnostic);

@@ -164,10 +164,14 @@ test('لا تُطلب قراءة موافقة غير موجودة على الج�
   assert.equal(/getConsentInfo\s*:/.test(adRewards), false, 'خطوة قراءة غير موجودة');
   assert.equal(/steps\.getConsentInfo\s*\(/.test(adRewardRules), false, 'قراءة موافقة غير موجودة');
   assert.equal(/getConsentInfo\s*:/.test(adRewardRules), false, 'حقل قراءة في الخطوات النقية');
-  // قراءة ما بعد النموذج من قيم الجسر المُعادة وحدها.
-  assert.equal(adRewards.includes('showConsentForm: () => AdMob.showConsentForm()'), true);
-  // وقيم النموذج تُقرأ من عائده في الخطوة النقية.
-  assert.equal(adRewardRules.includes('shown = await steps.showConsentForm()'), true);
+  // قراءة ما بعد النموذج من قيم الجسر المُعادة وحدها، وعمليات UMP مفردة (single-flight).
+  assert.equal(adRewards.includes('requestConsentInfo: () => requestConsentInfoShared()'), true);
+  assert.equal(adRewards.includes('showConsentForm: () => showConsentFormShared()'), true);
+  assert.equal(adRewards.includes('createSingleFlightOperation(() => AdMob.requestConsentInfo())'), true);
+  assert.equal(adRewards.includes('createSingleFlightOperation(() => AdMob.showConsentForm())'), true);
+  // وقيم النموذج تُقرأ من عائده في الخطوة النقية عبر مهلة مستقلة.
+  assert.equal(adRewardRules.includes('steps.showConsentForm()'), true);
+  assert.equal(adRewardRules.includes('waitConsentOperation('), true);
 });
 
 test('بوّابة الموافقة المشتركة تخدم كل مواضع Android', () => {

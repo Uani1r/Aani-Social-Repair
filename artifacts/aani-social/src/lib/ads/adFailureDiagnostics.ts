@@ -66,6 +66,19 @@ export interface AdFailureDiagnostic {
   consentStage?: AdFailureConsentStage;
   /** قيمة `canRequestAds` الحقيقية من UMP وقت الفشل ('true'/'false'/'missing'). */
   canRequestAds?: string;
+  /** معرف محاولة محلي غير شخصي (للارتباط داخل التشخيص فقط). */
+  attemptId?: string;
+  /** العملية الحقيقية التي انتهت أو انتهت مهلتها. */
+  operation?: string;
+  /** وقت بدء العملية (ميلي ثانية) ومدتها المنقضية. */
+  startedAt?: number;
+  elapsedMs?: number;
+  /** نتيجة العملية: resolved أو rejected أو timeout. */
+  result?: string;
+  /** هل العملية الأصلية ما زالت معلّقة بعد انتهاء المهلة؟ */
+  nativePending?: boolean;
+  /** هل وصل حدث التحميل (nativeAdLoaded/nativeAdFailedToLoad)؟ */
+  loadEventReceived?: boolean;
   /** رمز خطأ SDK الأصلي إن وصل؛ لا يُخترع أبداً. */
   code?: string;
   domain?: string;
@@ -78,6 +91,13 @@ export interface AdFailureDiagnostic {
 export interface AdFailureDetails {
   consentStage?: AdFailureConsentStage;
   canRequestAds?: string;
+  attemptId?: string;
+  operation?: string;
+  startedAt?: number;
+  elapsedMs?: number;
+  result?: string;
+  nativePending?: boolean;
+  loadEventReceived?: boolean;
   code?: string;
   domain?: string;
   message?: string;
@@ -148,6 +168,36 @@ function collectDetails(
     const message = readField(record, 'message') ?? readField(record, 'errorMessage');
     if (typeof message === 'string') out.message = sanitizeAdDiagnosticText(message);
     else if (message instanceof Error) out.message = sanitizeAdDiagnosticText(message.message);
+  }
+  if (!out.operation) {
+    const operation = readField(record, 'operation');
+    if (typeof operation === 'string') out.operation = sanitizeAdDiagnosticText(operation, 40);
+  }
+  if (!out.attemptId) {
+    const attemptId = readField(record, 'attemptId');
+    if (typeof attemptId === 'string') out.attemptId = sanitizeAdDiagnosticText(attemptId, 40);
+  }
+  if (!out.result) {
+    const result = readField(record, 'result');
+    if (typeof result === 'string') out.result = sanitizeAdDiagnosticText(result, 20);
+  }
+  if (out.startedAt === undefined) {
+    const startedAt = readField(record, 'startedAt');
+    if (typeof startedAt === 'number' && Number.isFinite(startedAt)) out.startedAt = startedAt;
+  }
+  if (out.elapsedMs === undefined) {
+    const elapsedMs = readField(record, 'elapsedMs');
+    if (typeof elapsedMs === 'number' && Number.isFinite(elapsedMs)) {
+      out.elapsedMs = Math.max(0, Math.trunc(elapsedMs));
+    }
+  }
+  if (out.nativePending === undefined) {
+    const nativePending = readField(record, 'nativePending');
+    if (typeof nativePending === 'boolean') out.nativePending = nativePending;
+  }
+  if (out.loadEventReceived === undefined) {
+    const loadEventReceived = readField(record, 'loadEventReceived');
+    if (typeof loadEventReceived === 'boolean') out.loadEventReceived = loadEventReceived;
   }
   if (!out.raw) {
     if (value instanceof Error) {
@@ -248,8 +298,19 @@ export function formatAdFailureDiagnostic(diagnostic: AdFailureDiagnostic): stri
     lines.push(`مرحلة الموافقة: ${diagnostic.consentStage}`);
   }
   const canRequestAds = safe(diagnostic.canRequestAds, 40);
-  if (canRequestAds) {
+  if (diagnostic.canRequestAds) {
     lines.push(`canRequestAds: ${canRequestAds}`);
+  }
+  if (diagnostic.attemptId) lines.push(`المحاولة: ${safe(diagnostic.attemptId, 40)}`);
+  if (diagnostic.operation) lines.push(`العملية: ${safe(diagnostic.operation, 40)}`);
+  if (diagnostic.startedAt !== undefined) lines.push(`بدأت: ${diagnostic.startedAt}`);
+  if (diagnostic.elapsedMs !== undefined) lines.push(`المدة: ${diagnostic.elapsedMs}ms`);
+  if (diagnostic.result) lines.push(`النتيجة: ${safe(diagnostic.result, 20)}`);
+  if (diagnostic.nativePending !== undefined) {
+    lines.push(`العملية الأصلية معلّقة: ${diagnostic.nativePending ? 'نعم' : 'لا'}`);
+  }
+  if (diagnostic.loadEventReceived !== undefined) {
+    lines.push(`حدث التحميل وصل: ${diagnostic.loadEventReceived ? 'نعم' : 'لا'}`);
   }
   const code = safe(diagnostic.code, 40) ?? 'غير متوفر';
   const domain = safe(diagnostic.domain, 120) ?? 'غير متوفر';

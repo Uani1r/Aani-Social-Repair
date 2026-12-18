@@ -45,6 +45,13 @@ export interface PlacementFailure {
   stage: AdFailureStage;
   /** الخطأ/الحدث الأصلي من SDK أو الجسر إن وُجد. */
   error?: unknown;
+  /** حقول تشخيص آمنة اختيارية من فشل الشريحة الأصلي. */
+  operation?: string;
+  nativePending?: boolean;
+  loadEventReceived?: boolean;
+  result?: string;
+  startedAt?: number;
+  elapsedMs?: number;
 }
 
 /** نتيجة الدورة: إعلان معروض، أو لا شيء (فشل/إلغاء/مهلة/لا مخزون). */
@@ -144,10 +151,35 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
   const enterStage = (next: AdFailureStage): void => {
     failureStage = next;
     failureError = undefined;
+    failureDetails = {};
   };
   const failureAt = (stage: AdFailureStage, error?: unknown): PlacementFailure => (
     error !== undefined ? { stage, error } : { stage }
   );
+  /**
+   * يحفظ تشخيص الفشل الأصلي (العملية/النتيجة/الحدث...) مع إبقاء خطأ SDK
+   * الأصلي كما هو، فلا تتغيّر نهاية الدورة ولا حجزها.
+   */
+  const failureFrom = (
+    stage: AdFailureStage,
+    failure: NativeFeedLoadFailure | null | undefined,
+  ): PlacementFailure => {
+    if (!failure) return { stage };
+    const details: PlacementFailure = { stage };
+    if (failure.error !== undefined) details.error = failure.error;
+    if (failure.operation) details.operation = failure.operation;
+    if (failure.nativePending !== undefined) details.nativePending = failure.nativePending;
+    if (failure.loadEventReceived !== undefined) details.loadEventReceived = failure.loadEventReceived;
+    if (failure.result) details.result = failure.result;
+    if (failure.startedAt !== undefined) details.startedAt = failure.startedAt;
+    if (failure.elapsedMs !== undefined) details.elapsedMs = failure.elapsedMs;
+    return details;
+  };
+  let failureDetails: Omit<PlacementFailure, 'stage'> = {};
+  const setFailureDetails = (failure: NativeFeedLoadFailure | null | undefined): void => {
+    failureDetails = failureFrom('load', failure);
+    delete (failureDetails as { stage?: AdFailureStage }).stage;
+  };
   let resolveClosed: () => void = () => undefined;
   const closedSignal = new Promise<'closed'>((resolve) => {
     resolveClosed = () => resolve('closed');
@@ -228,6 +260,7 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         const details: PlacementFailure | undefined = failure ?? {
           stage: failureStage,
           ...(failureError !== undefined ? { error: failureError } : {}),
+          ...failureDetails,
         };
         input.settle?.(next, reason, details);
       }
@@ -370,9 +403,9 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         if (attachedOutcome !== 'attached') {
           const lastFailure = current.failure?.() ?? null;
           if (lastFailure?.state === 'timeout') {
-            settle('none', 'deadline', failureAt('attach', lastFailure.error));
+            settle('none', 'deadline', failureFrom('attach', lastFailure));
           } else if (lastFailure?.state === 'sdk') {
-            settle('none', 'error', failureAt('attach', lastFailure.error));
+            settle('none', 'error', failureFrom('attach', lastFailure));
           } else if (lastFailure?.state === 'cancelled') {
             settle('none', 'cancelled', { stage: 'attach' });
           } else {
@@ -390,7 +423,9 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       const reloaded = await Promise.race([current.reload(), closedSignal]);
       if (reloaded === CLOSED) return stopWhileNative(current, undefined, true);
       if (!reloaded) {
-        failureError = current.failure?.()?.error;
+        const failed = current.failure?.() ?? null;
+        failureError = failed?.error;
+        setFailureDetails(failed);
         settle('none', 'error');
         return false;
       }
@@ -406,9 +441,9 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       }
       const lastFailure = current.failure?.() ?? null;
       if (lastFailure?.state === 'timeout') {
-        settle('none', 'deadline', failureAt('load', lastFailure.error));
+        settle('none', 'deadline', failureFrom('load', lastFailure));
       } else if (lastFailure?.state === 'sdk') {
-        settle('none', 'error', failureAt('load', lastFailure.error));
+        settle('none', 'error', failureFrom('load', lastFailure));
       } else if (lastFailure?.state === 'cancelled') {
         settle('none', 'cancelled', { stage: 'load' });
       } else {

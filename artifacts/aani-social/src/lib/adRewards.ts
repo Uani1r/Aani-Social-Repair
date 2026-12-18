@@ -23,11 +23,13 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import {
   AD_REWARD_SESSION_FUNCTION,
   AdConsentError,
+  AdConsentOperationTimeoutError,
   adRewardErrorCode,
   adRewardPlatformHeaders,
+  createAdInitializationLifecycle,
   createAdRewardSettlementGate,
-  createSharedInitializer,
   createSharedConsentGate,
+  createSingleFlightOperation,
   describeAdConsentDiagnostic,
   interpretAdRewardClaim,
   isPrivacyOptionsRequired,
@@ -36,6 +38,7 @@ import {
   runAdConsentFlow,
   runAdRewardFlow,
   usesAndroidConsentGate,
+  waitConsentOperation,
   waitForConfirmedReward,
   type AdConsentDiagnostic,
   type AdRewardFlowSession,
@@ -135,8 +138,19 @@ const androidConsentGate = createSharedConsentGate(() => runConsentFlow());
 /** مسار iOS والويب: وعد واحد مشترك كما كان (يُحفظ حتى الفشل، وبلا إعادة ضبط). */
 let legacyConsentFlow: Promise<boolean> | null = null;
 
+/**
+ * عملية UMP واحدة في المرة: لا نداء ثانٍ فوق عملية أصلية ما زالت تعمل بعد مهلة.
+ * النتيجة لا تُحفظ بعد انتهاء العملية (قد تتغير بعد النموذج/خيارات الخصوصية)،
+ * ونداء لاحق بعد انتهاء العملية يبدأ عملية جديدة.
+ */
+const requestConsentInfoShared = createSingleFlightOperation(() => AdMob.requestConsentInfo());
+const showConsentFormShared = createSingleFlightOperation(() => AdMob.showConsentForm());
+const showPrivacyOptionsFormShared = createSingleFlightOperation(
+  () => AdMob.showPrivacyOptionsForm(),
+);
+
 /** تهيئة AdMob مرة واحدة مشتركة (وثائق 8.5.1: بعد canRequestAds). */
-const initializeAdMob = createSharedInitializer(() => AdMob.initialize());
+const initializeAdMob = createAdInitializationLifecycle(() => AdMob.initialize());
 
 /** آخر قراءة موافقة: منح صريح، أو رفض صريح، أو فشل مؤقت. */
 let lastConsentRead: ConsentRead = 'failed';
@@ -219,15 +233,21 @@ async function runConsentFlow(): Promise<ConsentRead> {
   try {
     const result = await runAdConsentFlow({
       platform: Capacitor.getPlatform(),
-      initialize: initializeAdMob,
-      requestConsentInfo: () => AdMob.requestConsentInfo(),
+      initialize: () => initializeAdMob.initialize(),
+      requestConsentInfo: () => requestConsentInfoShared(),
       // قيم النموذج المُعادة هي قراءة ما بعده (عقد الجسر، ولا قراءة ثانية).
-      showConsentForm: () => AdMob.showConsentForm(),
+      showConsentForm: () => showConsentFormShared(),
       trackingStatus: async () => readTrackingStatus(
         await AdMob.trackingAuthorizationStatus(),
       ),
       requestTracking: () => AdMob.requestTrackingAuthorization(),
     });
+    if (
+      result.error instanceof AdConsentOperationTimeoutError
+      && result.error.operation === 'initialize'
+    ) {
+      initializeAdMob.markWaitTimedOut();
+    }
     lastConsentRead = result.outcome;
     lastConsentDiagnosticInfo = result.diagnostic;
     lastConsentDiagnostic = describeAdConsentDiagnostic(result.diagnostic);
@@ -258,9 +278,18 @@ async function runConsentFlow(): Promise<ConsentRead> {
 export async function showAdPrivacyOptions(): Promise<boolean> {
   if (!isAdMobBridgeAvailable()) return false;
   try {
-    const info = await AdMob.requestConsentInfo();
+    // القراءة عبر single-flight ومهلة مستقلة: لا نداء UMP ثانٍ فوق عملية معلّقة.
+    const info = await waitConsentOperation(
+      {},
+      'requestConsentInfo',
+      requestConsentInfoShared(),
+    );
     if (!isPrivacyOptionsRequired(info)) return false;
-    await AdMob.showPrivacyOptionsForm();
+    await waitConsentOperation(
+      {},
+      'showPrivacyOptionsForm',
+      showPrivacyOptionsFormShared(),
+    );
     if (usesAndroidConsentGate(Capacitor.getPlatform())) {
       androidConsentGate.reset();
       // قرار قديم أو تشخيصه لا يُعرض بعد نموذج خيارات الخصوصية.
@@ -279,7 +308,11 @@ export async function showAdPrivacyOptions(): Promise<boolean> {
 export async function isAdPrivacyOptionsRequired(): Promise<boolean> {
   if (!isAdMobBridgeAvailable()) return false;
   try {
-    const info = await AdMob.requestConsentInfo();
+    const info = await waitConsentOperation(
+      {},
+      'requestConsentInfo',
+      requestConsentInfoShared(),
+    );
     return isPrivacyOptionsRequired(info);
   } catch {
     return false;
