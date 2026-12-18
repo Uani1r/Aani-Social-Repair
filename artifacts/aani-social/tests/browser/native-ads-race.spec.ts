@@ -500,6 +500,25 @@ async function measurePlacementGeometry(
   }, [selector, minimum] as const);
 }
 
+/**
+ * ينتظر استقرار التخطيط (WebKit قد يقيس 0 بينما التنسيق/الحركة لم يستقرّا)
+ * ثم يعيد آخر قياس هندسي؛ الشرط هو geometryValid نفسه لا انتظار زمني ثابت.
+ */
+async function waitForPlacementGeometry(
+  page: Page,
+  selector: string,
+  minimum: { width: number; height: number },
+) {
+  let last = await measurePlacementGeometry(page, selector, minimum);
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    if (last.found && last.geometryValid) return last;
+    await page.waitForTimeout(100);
+    last = await measurePlacementGeometry(page, selector, minimum);
+  }
+  return last;
+}
+
 test.describe('هندسة الإعلانات وقائمة النشر الحقيقية على DOM', () => {
   test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
 
@@ -536,7 +555,7 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
 
   test('home_feed (Medium): القياس والقصّ والمنطقة صالحة هندسياً بعد الظهور', async ({ page }) => {
     await openAdsHarness(page, 'home_feed');
-    const before = await measurePlacementGeometry(
+    const before = await waitForPlacementGeometry(
       page,
       '[data-ad-container="home_feed"]',
       { width: 144, height: 300 },
@@ -562,7 +581,7 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
     // انتظار انتهاء حركة fade-up (350ms) قبل قياس التخطيط المستقر.
     await page.waitForTimeout(450);
 
-    const after = await measurePlacementGeometry(
+    const after = await waitForPlacementGeometry(
       page,
       '[data-ad-container="home_feed"]',
       { width: 144, height: 300 },
@@ -580,7 +599,7 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
 
   test('reels (Medium) داخل Shell: لا قصّ صفري من .main-content والهندسة صالحة', async ({ page }) => {
     await openAdsHarness(page, 'reels', { layout: 'shell' });
-    const geometry = await measurePlacementGeometry(
+    const geometry = await waitForPlacementGeometry(
       page,
       '[data-ad-container="reels"]',
       { width: 144, height: 300 },
@@ -608,7 +627,7 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
     await expect.poll(() => adState(page, 'reels')).toBe('shown');
     await expect(page.locator('[data-ad-placement]').getByText('إعلان')).toHaveCount(1);
     await page.waitForTimeout(450);
-    const shownGeometry = await measurePlacementGeometry(
+    const shownGeometry = await waitForPlacementGeometry(
       page,
       '[data-ad-container="reels"]',
       { width: 144, height: 300 },
@@ -636,7 +655,7 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
       `;
       document.body.appendChild(host);
     });
-    const geometry = await measurePlacementGeometry(
+    const geometry = await waitForPlacementGeometry(
       page,
       '[data-ad-container="popularity_sheet"]',
       { width: 120, height: 120 },
