@@ -3698,9 +3698,14 @@ type FakeOverlayElement = {
   attrs: Record<string, string>;
   parentElement: FakeOverlayElement | null;
   getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
   matches(selector: string): boolean;
   setAttrs(next: Record<string, string>): void;
 };
+
+/** موزّع طفرات الصفات الفعلي للـMutationObserver الوهمي (يُركَّب مع DOM الوهمي). */
+let activeAttributeMutation: ((node: FakeOverlayElement, name: string) => void) | null = null;
 
 function fakeOverlayElement(
   attrs: Record<string, string>,
@@ -3711,6 +3716,14 @@ function fakeOverlayElement(
     parentElement: parent,
     getAttribute(name) {
       return name in node.attrs ? node.attrs[name] : null;
+    },
+    setAttribute(name, value) {
+      node.attrs[name] = value;
+      activeAttributeMutation?.(node, name);
+    },
+    removeAttribute(name) {
+      delete node.attrs[name];
+      activeAttributeMutation?.(node, name);
     },
     matches(selector) {
       const match = /^\[([^=\]]+)="([^"]*)"\]$/.exec(selector.trim());
@@ -3724,7 +3737,11 @@ function fakeOverlayElement(
   return node;
 }
 
-/** تركيب DOM وهمي ومراقب طفرات وهمي لدورة تغطية المستند الحقيقية. */
+/**
+ * DOM وهمي + MutationObserver يحاكي `observe(target, options)` و`attributeFilter`
+ * فعلاً: الطفرة لا توقظ المراقب إلا إذا كانت الصفة داخل المرشّح، والعنصر داخل
+ * الهدف مع `subtree`، ثم يُنفَّذ الـcallback في ميكروتاسك مثل المتصفح.
+ */
 function installFakeOverlayDocument(initial: FakeOverlayElement[]) {
   const globals = globalThis as unknown as {
     document?: unknown;
@@ -3732,33 +3749,98 @@ function installFakeOverlayDocument(initial: FakeOverlayElement[]) {
   };
   const originalDocument = globals.document;
   const originalObserver = globals.MutationObserver;
+  const previousMutation = activeAttributeMutation;
+  const body = fakeOverlayElement({});
   let candidates = initial;
-  let notifyMutation: (() => void) | null = null;
+  let callbackCalls = 0;
+
+  type FakeObserverOptions = {
+    attributes?: boolean;
+    subtree?: boolean;
+    childList?: boolean;
+    attributeFilter?: string[];
+  };
+
+  const observers = new Set<FakeMutationObserver>();
 
   class FakeMutationObserver {
+    readonly callback: () => void;
+    target: FakeOverlayElement | null = null;
+    options: FakeObserverOptions = {};
+    active = false;
+
     constructor(callback: () => void) {
-      notifyMutation = callback;
+      this.callback = callback;
     }
-    observe(): void {}
+
+    observe(target: Element, options?: FakeObserverOptions): void {
+      this.target = target as unknown as FakeOverlayElement;
+      this.options = options ?? {};
+      this.active = true;
+      observers.add(this);
+    }
+
     disconnect(): void {
-      notifyMutation = null;
+      this.active = false;
+      observers.delete(this);
+    }
+
+    notify(): void {
+      if (!this.active) return;
+      callbackCalls += 1;
+      queueMicrotask(() => this.callback());
     }
   }
 
+  const isInsideObservedTarget = (target: FakeOverlayElement, node: FakeOverlayElement): boolean => {
+    let current: FakeOverlayElement | null = node;
+    while (current) {
+      if (current === target) return true;
+      current = current.parentElement;
+    }
+    return false;
+  };
+
+  const dispatchAttributeMutation = (node: FakeOverlayElement, name: string): void => {
+    for (const observer of [...observers]) {
+      if (!observer.active) continue;
+      const options = observer.options;
+      if (!options.attributes) continue;
+      const filter = options.attributeFilter;
+      if (Array.isArray(filter) && !filter.includes(name)) continue;
+      const target = observer.target;
+      if (!target) continue;
+      if (!options.subtree && target !== node) continue;
+      if (!isInsideObservedTarget(target, node)) continue;
+      observer.notify();
+    }
+  };
+
+  activeAttributeMutation = dispatchAttributeMutation;
   globals.MutationObserver = FakeMutationObserver;
   globals.document = {
-    body: {},
+    body,
     querySelectorAll: () => candidates,
   };
 
   return {
+    body,
     setCandidates(next: FakeOverlayElement[]) {
       candidates = next;
-      notifyMutation?.();
+      // تغيير الأطفال/القائمة: يُوقظ المراقبين المتصلين (childList/subtree).
+      for (const observer of [...observers]) {
+        if (!observer.active) continue;
+        if (observer.options.childList || observer.options.subtree) observer.notify();
+      }
     },
+    observedAttributeFilters: (): Array<string[] | undefined> => (
+      [...observers].map((observer) => observer.options.attributeFilter)
+    ),
+    callbackCalls: () => callbackCalls,
     restore() {
       globals.document = originalDocument;
       globals.MutationObserver = originalObserver;
+      activeAttributeMutation = previousMutation;
     },
   };
 }
@@ -3885,6 +3967,90 @@ test('نافذة الشعبية تحمل إعلانها: لا تُعدّ ناف�
       1,
       'نافذة أخرى فوق الشعبية لم توقف الإعلان',
     );
+  } finally {
+    if (acquired?.ok) {
+      await acquired.manager.destroy();
+      acquired.release();
+    }
+    await destroyNativeFeedManagers();
+    fakeDom.restore();
+  }
+});
+
+test('aria-modal وحدها false→true توقف ثم true→false تستأنف عبر attributeFilter فعلي', async () => {
+  const fakeDom = installFakeOverlayDocument([]);
+  const dialog = fakeOverlayElement(
+    { role: 'dialog', 'aria-modal': 'false' },
+    fakeDom.body,
+  );
+  fakeDom.setCandidates([dialog]);
+  const overlay = createDocumentOverlayState();
+  const fake = createFakeApi();
+  let acquired: Awaited<ReturnType<typeof acquireNativeFeedManager>> | null = null;
+  try {
+    assert.equal(overlay.open(), false, 'aria-modal=false عُدّت مفتوحة');
+    acquired = await acquireNativeFeedManager({
+      api: fake.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-test-aria-modal-only',
+      overlay,
+    });
+    assert.equal(acquired.ok, true);
+    if (!acquired.ok) return;
+    assert.equal(fake.calls.filter((call) => call === 'pause:start').length, 0);
+
+    // المراقب مرصود فعلاً بمرشّح يشمل aria-modal (وبقية الصفات المطلوبة).
+    const filters = fakeDom.observedAttributeFilters();
+    assert.equal(filters.length, 1, 'مراقب تغطية واحد متوقع');
+    const filter = filters[0] ?? [];
+    for (const attribute of ['aria-hidden', 'aria-modal', 'data-state', 'role']) {
+      assert.ok(filter.includes(attribute), `attributeFilter ينقصه ${attribute}`);
+    }
+
+    // صفة خارج المرشّح: MutationObserver الوهمي لا يستدعي callback أصلاً.
+    const beforeUnfiltered = fakeDom.callbackCalls();
+    dialog.setAttribute('title', 'not-observed');
+    await flushMicrotasks();
+    assert.equal(
+      fakeDom.callbackCalls(),
+      beforeUnfiltered,
+      'طفرة صفة خارج attributeFilter أيقظت المراقب',
+    );
+    assert.equal(fake.calls.filter((call) => call === 'pause:start').length, 0);
+
+    // تغيير aria-modal وحدها: false ← true يوقف الإعلان.
+    const beforeOpen = fakeDom.callbackCalls();
+    dialog.setAttribute('aria-modal', 'true');
+    assert.equal(
+      fakeDom.callbackCalls(),
+      beforeOpen + 1,
+      'طفرة aria-modal لم تُمرَّر عبر المرشّح إلى المراقب',
+    );
+    await flushMicrotasks();
+    assert.equal(
+      fake.calls.filter((call) => call === 'pause:start').length,
+      1,
+      'aria-modal=true لم توقف الإعلان',
+    );
+    // لم تتغيّر غير aria-modal: aria-hidden غائب، role وdata-state كما هما.
+    assert.equal(dialog.getAttribute('aria-hidden'), null, 'aria-hidden تغيّر في الاختبار');
+    assert.equal(dialog.getAttribute('role'), 'dialog', 'role تغيّر في الاختبار');
+    assert.equal(dialog.getAttribute('data-state'), null, 'data-state تغيّر في الاختبار');
+    assert.equal(dialog.getAttribute('title'), 'not-observed');
+
+    // إعادة aria-modal وحدها: true ← false تستأنف الإعلان.
+    const beforeClose = fakeDom.callbackCalls();
+    dialog.setAttribute('aria-modal', 'false');
+    assert.equal(fakeDom.callbackCalls(), beforeClose + 1);
+    await flushMicrotasks();
+    assert.equal(
+      fake.calls.filter((call) => call === 'resume').length,
+      1,
+      'aria-modal=false لم تستأنف الإعلان',
+    );
+    assert.equal(dialog.getAttribute('aria-hidden'), null);
+    assert.equal(dialog.getAttribute('role'), 'dialog');
+    assert.equal(dialog.getAttribute('data-state'), null);
   } finally {
     if (acquired?.ok) {
       await acquired.manager.destroy();

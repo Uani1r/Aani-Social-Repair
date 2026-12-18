@@ -367,11 +367,15 @@ for (const placement of PLACEMENTS) {
 }
 
 /**
- * قياس الموضع نفسه بالخوارزمية التي تستخدمها الإضافة المثبتة 8.5.1 في
- * `measureNativeAdSlot` (بلا SDK): rect العنصر، ثم قصّه بنافذة العرض وبكل سلف
- * يحمل overflow من auto/hidden/scroll/clip، ثم القصّ على `visibleArea` الذي
- * يمرّره المكوّن. يُثبت أن `updateNativeAdPlacements` يصل بـ`visible:true`
- * وبمقاسات صالحة لقالب الموضع.
+ * محاكاة جزئية لخوارزمية `measureNativeAdSlot` و`measurePlacement` من مصدر
+ * الإضافة المثبت `@capacitor-community/admob@8.5.1`:
+ * - `clipsDescendants` يفحص overflow/overflowX/overflowY.
+ * - `nativeAdAncestors` يمشي assignedSlot/parentElement/ShadowRoot.host.
+ * - `measureNativeAdSlot` يقصّ على نافذة العرض ثم على كل سلف يقصّ أبناءه.
+ * - `measurePlacement` يضرب clipRect في `visibleArea` و`isSupportedSize`
+ *   يفحص أبعاد `rect` (144×300 Medium و120×120 Small).
+ * هذه محاكاة DOM/CSS فقط في المتصفح؛ لا تُثبت أن Android استدعى SDK AdMob
+ * الأصلي ولا أن NativeAdView ظهر فعلاً على الجهاز.
  */
 async function measurePlacementGeometry(
   page: Page,
@@ -381,7 +385,6 @@ async function measurePlacementGeometry(
   return page.evaluate(([sel, min]) => {
     const element = document.querySelector(sel as string) as HTMLElement | null;
     if (!element) return { found: false } as const;
-    const style = window.getComputedStyle(element);
     const domRect = element.getBoundingClientRect();
     const rect = { x: domRect.left, y: domRect.top, width: domRect.width, height: domRect.height };
     const intersect = (
@@ -407,10 +410,12 @@ async function measurePlacementGeometry(
     const measure = (node: Element) => {
       const nodeStyle = window.getComputedStyle(node);
       const bounds = node.getBoundingClientRect();
+      // مصدر الإضافة يفحص visibility === 'hidden' مع getUnprojectedVisibility;
+      // العناصر هنا visibility=visible، والباقي مطابق حرفياً لمصدر 8.5.1.
       if (
         !node.isConnected
         || nodeStyle.display === 'none'
-        || style.opacity === '0'
+        || Number.parseFloat(nodeStyle.opacity || '1') === 0
         || bounds.width <= 0
         || bounds.height <= 0
       ) return undefined;
@@ -420,30 +425,35 @@ async function measurePlacementGeometry(
         width: window.visualViewport?.width ?? window.innerWidth,
         height: window.visualViewport?.height ?? window.innerHeight,
       };
-      let current = node.parentElement;
+      // nativeAdAncestors: assignedSlot ثم parentElement ثم ShadowRoot.host.
+      let current: Element | null = node;
+      const ancestors: Element[] = [];
       while (current) {
-        if (clipsDescendants(current)) clipRect = intersect(clipRect, toNativeRect(current));
-        current = current.parentElement;
+        const root = current.getRootNode();
+        const next = (current as HTMLElement).assignedSlot
+          ?? current.parentElement
+          ?? (root instanceof ShadowRoot ? root.host : null);
+        if (!next) break;
+        ancestors.push(next);
+        current = next;
+      }
+      for (const ancestor of ancestors) {
+        if (clipsDescendants(ancestor)) clipRect = intersect(clipRect, toNativeRect(ancestor));
       }
       clipRect = intersect(toNativeRect(node), clipRect);
       if (clipRect.width <= 0 || clipRect.height <= 0) return undefined;
       return { rect: toNativeRect(node), clipRect };
     };
-    const area = window.visualViewport
-      ? {
-        x: window.visualViewport.offsetLeft,
-        y: window.visualViewport.offsetTop,
-        width: window.visualViewport.width,
-        height: window.visualViewport.height,
-      }
-      : { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight };
     const measured = measure(element);
+    // visibleArea هنا من `clipToViewport` في `ReelAdSlide`: يستخدم innerWidth/innerHeight.
     const visibleArea = (() => {
       const clamp = (value: number, max: number) => Math.min(max, Math.max(0, value));
-      const left = clamp(Math.trunc(rect.x), Math.trunc(area.width));
-      const top = clamp(Math.trunc(rect.y), Math.trunc(area.height));
-      const right = clamp(Math.trunc(rect.x + rect.width), Math.trunc(area.width));
-      const bottom = clamp(Math.trunc(rect.y + rect.height), Math.trunc(area.height));
+      const areaWidth = Math.trunc(window.innerWidth);
+      const areaHeight = Math.trunc(window.innerHeight);
+      const left = clamp(Math.trunc(rect.x), areaWidth);
+      const top = clamp(Math.trunc(rect.y), areaHeight);
+      const right = clamp(Math.trunc(rect.x + rect.width), areaWidth);
+      const bottom = clamp(Math.trunc(rect.y + rect.height), areaHeight);
       return { x: left, y: top, width: right - left, height: bottom - top };
     })();
     let clipRect = measured?.clipRect ?? null;
@@ -451,7 +461,9 @@ async function measurePlacementGeometry(
       const clipped = intersect(clipRect, visibleArea);
       clipRect = clipped.width > 0 && clipped.height > 0 ? clipped : null;
     }
-    const visible = Boolean(
+    // جزء الهندسة فقط من `visible`: أبعاد rect المدعومة + clipRect بعد visibleArea.
+    // (شرط الإضافة أيضاً: status='loaded' و!paused و!layoutInvalidated و!document.hidden.)
+    const geometryValid = Boolean(
       measured
       && measured.rect.width >= min.width
       && measured.rect.height >= min.height
@@ -470,12 +482,12 @@ async function measurePlacementGeometry(
     }
     return {
       found: true,
-      opacity: style.opacity,
+      opacity: window.getComputedStyle(element).opacity,
       rect,
       measured,
       visibleArea,
       clipRect,
-      visible,
+      geometryValid,
       withoutReelsFix,
       main: main
         ? {
@@ -522,7 +534,7 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
     expect(open.open, 'القائمة المفتوحة لم تُكتشف').toBe(true);
   });
 
-  test('home_feed (Medium): القياس والقصّ والمنطقة صالحة وvisible=true بعد الظهور', async ({ page }) => {
+  test('home_feed (Medium): القياس والقصّ والمنطقة صالحة هندسياً بعد الظهور', async ({ page }) => {
     await openAdsHarness(page, 'home_feed');
     const before = await measurePlacementGeometry(
       page,
@@ -538,7 +550,7 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
     expect(before.clipRect?.height ?? 0).toBeGreaterThan(0);
     expect(before.visibleArea.width).toBeGreaterThanOrEqual(144);
     expect(before.visibleArea.height).toBeGreaterThanOrEqual(300);
-    expect(before.visible, 'visible=false لـMedium home_feed').toBe(true);
+    expect(before.geometryValid, 'الهندسة غير صالحة لـMedium home_feed').toBe(true);
 
     await fire(page, 'home_feed', 'loaded');
     // nativeAdLoaded وحده ليس ظهوراً بصرياً: الحالة loading ولا علامة «إعلان».
@@ -559,12 +571,12 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
     expect(after.measured?.rect.height ?? 0).toBeGreaterThanOrEqual(300);
     expect(after.clipRect?.width ?? 0).toBeGreaterThan(0);
     expect(after.clipRect?.height ?? 0).toBeGreaterThan(0);
-    expect(after.visible, 'visible=false بعد الظهور لـMedium home_feed').toBe(true);
+    expect(after.geometryValid, 'الهندسة غير صالحة بعد الظهور لـMedium home_feed').toBe(true);
     const snap = await snapshot(page);
     expect(snap.confirm, 'تأكيد واحد بعد الظهور').toBe(1);
   });
 
-  test('reels (Medium) داخل Shell: لا قصّ صفري من .main-content وvisible=true', async ({ page }) => {
+  test('reels (Medium) داخل Shell: لا قصّ صفري من .main-content والهندسة صالحة', async ({ page }) => {
     await openAdsHarness(page, 'reels', { layout: 'shell' });
     const geometry = await measurePlacementGeometry(
       page,
@@ -583,7 +595,7 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
     expect(geometry.measured?.clipRect.height ?? 0).toBeGreaterThanOrEqual(300);
     expect(geometry.visibleArea.width).toBeGreaterThanOrEqual(144);
     expect(geometry.visibleArea.height).toBeGreaterThanOrEqual(300);
-    expect(geometry.visible, 'visible=false لـMedium reels').toBe(true);
+    expect(geometry.geometryValid, 'الهندسة غير صالحة لـMedium reels').toBe(true);
     // الدليل المضاد: بسلوك ما قبل الإصلاح (overflow-x: clip) يعود القياس undefined.
     expect(geometry.withoutReelsFix, 'لم يُثبت أن overflow-x: clip يُصفّر القصّ').toBeUndefined();
 
@@ -600,11 +612,11 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
     );
     expect(shownGeometry.found).toBe(true);
     if (!shownGeometry.found) return;
-    expect(shownGeometry.visible, 'visible=false بعد الظهور لـMedium reels').toBe(true);
+    expect(shownGeometry.geometryValid, 'الهندسة غير صالحة بعد الظهور لـMedium reels').toBe(true);
     expect(shownGeometry.measured?.clipRect.height ?? 0).toBeGreaterThanOrEqual(300);
   });
 
-  test('popularity_sheet (Small): حاوية 120px تُقاس بلا قصّ صفري وvisible=true', async ({ page }) => {
+  test('popularity_sheet (Small): حاوية 120px تُقاس بلا قصّ صفري وهندستها صالحة', async ({ page }) => {
     await page.goto('/native-ads-test.html?placement=home_feed', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('[data-testid="ads-harness-ready"]')).toBeVisible();
     // نفس بنية PopularityAdBanner وclasses الحقيقية داخل لوحة الشعبية.
@@ -635,6 +647,6 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
     expect(geometry.clipRect?.height ?? 0).toBeGreaterThanOrEqual(120);
     expect(geometry.visibleArea.width).toBeGreaterThanOrEqual(120);
     expect(geometry.visibleArea.height).toBeGreaterThanOrEqual(120);
-    expect(geometry.visible, 'visible=false لـSmall popularity_sheet').toBe(true);
+    expect(geometry.geometryValid, 'الهندسة غير صالحة لـSmall popularity_sheet').toBe(true);
   });
 });

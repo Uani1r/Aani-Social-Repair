@@ -1428,7 +1428,7 @@ function startOverlayWatch(): void {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['aria-hidden', 'data-state', 'role'],
+    attributeFilter: ['aria-hidden', 'aria-modal', 'data-state', 'role'],
   });
 }
 
