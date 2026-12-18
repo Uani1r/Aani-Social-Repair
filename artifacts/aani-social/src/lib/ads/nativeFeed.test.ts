@@ -2182,7 +2182,7 @@ test('إعادة فتح Feed أثناء destroy معلّق وحدّ التواف
 
 
 
-test('فشل destroy: يبقى مقعد الجلسة محجوزاً فلا يُنشأ تدفق ثالث', async () => {
+test('فشل destroy عند release ثم طلب تدفق جديد: إعادة محاولة تلقائية وتحرير المقعد دون تعليق', async () => {
   const fakeHome = createFakeApi({ destroyFailures: 1 });
   const fakeReels = createFakeApi();
   const fakePopularity = createFakeApi();
@@ -2206,13 +2206,15 @@ test('فشل destroy: يبقى مقعد الجلسة محجوزاً فلا يُ�
     assert.equal(reelsAcquired.ok, true);
     if (!homeAcquired.ok || !reelsAcquired.ok) return;
 
-    // إغلاق Feed: destroy يرفض، والمقعد يبقى محجوزاً (جلستان ما زالتا نشطتين).
+    // إغلاق Feed: release يبدأ destroy فيرفض، والمقعد يبقى محجوزاً والمدير
+    // يبقى مرجعه في حالة التدمير (لا يُحذف ولا يُحرَّر مقعده).
     homeAcquired.release();
     await tick(30);
     assert.equal(fakeHome.destroyCalls(), 1, 'لم تُحاول destroy للجلسة الأولى');
     assert.equal(fakeHome.calls.includes('destroy:fail'), true, 'لم يُحاكَ رفض destroy');
 
-    // طلب التدفق الثالث: ينتظر ولا يُرسل create ومقعدا الجلستين محجوزان.
+    // طلب تدفق جديد (الشعبية): acquire يعيد محاولة destroy تلقائياً، ثم يُحرَّر
+    // المقعد فيُنشأ التدفق الجديد دون تعليق.
     let thirdSettled = false;
     thirdAttempt = acquireNativeFeedManager({
       api: fakePopularity.api,
@@ -2223,13 +2225,8 @@ test('فشل destroy: يبقى مقعد الجلسة محجوزاً فلا يُ�
       return result;
     });
     await tick(30);
-    assert.equal(fakePopularity.createCalls(), 0, 'أُنشئ تدفق ثالث والمقعد محجوز');
-    assert.equal(thirdSettled, false, 'الثالث لم ينتظر إثبات تحرير المورد');
-    assert.equal(fakeHome.destroyCalls(), 1, 'أُعيد destroy بلا طلب');
-
-    // إعادة المحاولة تنجح: يُحرَّر المقعد مرة واحدة فيُنشأ الثالث.
-    await homeAcquired.manager.destroy();
-    assert.equal(fakeHome.destroyCalls(), 2, 'لم تُعَد محاولة destroy بعد الفشل');
+    assert.equal(thirdSettled, true, 'التدفق الجديد لم يُنشأ (تعليق)');
+    assert.equal(fakeHome.destroyCalls(), 2, 'لم تُعَد محاولة destroy من مسار acquire');
     const third = await thirdAttempt;
     popularityAcquired = third;
     assert.equal(third.ok, true, 'الثالث لم يُنشأ بعد نجاح destroy');
@@ -2239,11 +2236,12 @@ test('فشل destroy: يبقى مقعد الجلسة محجوزاً فلا يُ�
     assert.equal(await third.manager.attach('popularity-slot', element), true);
     assert.equal(third.manager.attached(), 1);
 
-    // تدمير مكرر بعد النجاح: لا raw.destroy ثالثاً ولا تحرير للمقعد مرة أخرى.
-    await homeAcquired.manager.destroy();
+    // تكرار release بعد نجاح التدمير: لا raw.destroy إضافي ولا تحرير مكرر.
+    homeAcquired.release();
+    await tick(20);
     assert.equal(fakeHome.destroyCalls(), 2, 'تدمير مكرر بعد نجاح destroy');
   } finally {
-    if (homeAcquired?.ok) await homeAcquired.manager.destroy().catch(() => undefined);
+    if (homeAcquired?.ok) homeAcquired.release();
     if (reelsAcquired?.ok) reelsAcquired.release();
     if (popularityAcquired?.ok) popularityAcquired.release();
     await tick(20);
@@ -2254,8 +2252,6 @@ test('فشل destroy: يبقى مقعد الجلسة محجوزاً فلا يُ�
         late.release();
       }
     }
-    if (reelsAcquired?.ok) await reelsAcquired.manager.destroy().catch(() => undefined);
-    if (popularityAcquired?.ok) await popularityAcquired.manager.destroy().catch(() => undefined);
     await tick(20);
     await destroyNativeFeedManagers();
   }
@@ -2288,11 +2284,11 @@ test('التدمير الناجح وإعادة فتح Feed: لا تسريب لل
     await tick(20);
     assert.equal(fakeHome.destroyCalls(), 1, 'لم يُدمَّر مقبض Feed');
 
-    // تحرير وتدمير مكرران للجلسة الأولى: لا نداء raw.destroy ثانٍ.
+    // تكرار release بعد النجاح: لا نداء raw.destroy ثانٍ ولا إنشاء مدير.
     home1.release();
-    await home1.manager.destroy();
     await tick(20);
     assert.equal(fakeHome.destroyCalls(), 1, 'تدمير مكرر بعد نجاح destroy');
+    assert.equal(fakeHome.createCalls(), 1, 'تكرار release أنشأ مديراً');
 
     // إعادة فتح Feed بعد التحرير: مدير جديد بمقعد محرر (لا تسريب).
     home2 = await acquireNativeFeedManager({
@@ -2307,20 +2303,103 @@ test('التدمير الناجح وإعادة فتح Feed: لا تسريب لل
     assert.equal(await home2.manager.attach('slot-reopened', element), true);
     assert.equal(home2.manager.attached(), 1);
 
-    // تحرير مكرر للجلسة الثانية: destroy مرة واحدة فقط لها أيضاً.
+    // تحرير وتكرار للجلسة الثانية: destroy مرة واحدة فقط لها أيضاً.
     home2.release();
     await tick(20);
     assert.equal(fakeHome.destroyCalls(), 2, 'لم يُدمَّر مقبض Feed الثاني');
     home2.release();
-    await home2.manager.destroy();
     await tick(20);
     assert.equal(fakeHome.destroyCalls(), 2, 'تدمير مكرر للجلسة الثانية');
   } finally {
-    if (home1?.ok) await home1.manager.destroy().catch(() => undefined);
+    if (home1?.ok) home1.release();
     if (reels?.ok) reels.release();
-    if (home2?.ok) await home2.manager.destroy().catch(() => undefined);
+    if (home2?.ok) home2.release();
     await tick(20);
-    if (reels?.ok) await reels.manager.destroy().catch(() => undefined);
+    await destroyNativeFeedManagers();
+  }
+});
+
+test('تكرار release بعد فشل destroy: لا يفقد إعادة المحاولة ولا ينشئ مورداً ثالثاً فوق الحد', async () => {
+  const fakeHome = createFakeApi({ destroyFailures: 2 });
+  const fakeReels = createFakeApi();
+  const fakePopularity = createFakeApi();
+  const fakeStories = createFakeApi();
+  type Acquired = Awaited<ReturnType<typeof acquireNativeFeedManager>>;
+  let home: Acquired | null = null;
+  let reels: Acquired | null = null;
+  let popularity: Acquired | null = null;
+  let stories: Acquired | null = null;
+  let storiesAttempt: Promise<Acquired> | null = null;
+  try {
+    home = await acquireNativeFeedManager({
+      api: fakeHome.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-home_feed',
+    });
+    reels = await acquireNativeFeedManager({
+      api: fakeReels.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-reels',
+    });
+    assert.equal(home.ok, true);
+    assert.equal(reels.ok, true);
+    if (!home.ok || !reels.ok) return;
+
+    // release الأول: فشل destroy ومقعد الجلسة يبقى محجوزاً.
+    home.release();
+    await tick(30);
+    assert.equal(fakeHome.destroyCalls(), 1, 'لم تُحاول destroy الأولى');
+    assert.equal(fakeHome.calls.includes('destroy:fail'), true, 'لم يُحاكَ رفض destroy');
+
+    // تكرار release: يعيد المحاولة (تفشل الثانية أيضاً) ولا ينشئ مديراً بديلاً.
+    home.release();
+    await tick(30);
+    assert.equal(fakeHome.destroyCalls(), 2, 'تكرار release لم يُعِد المحاولة');
+    assert.equal(fakeHome.createCalls(), 1, 'تكرار release أنشأ مديراً ثانياً');
+    assert.equal(fakeReels.createCalls(), 1, 'أُنشئ مدير لـReels بلا طلب');
+
+    // تكرار release ثالث: يعيد المحاولة وتنجح، ولا ينشئ مديراً بنفسه.
+    home.release();
+    await tick(30);
+    assert.equal(fakeHome.destroyCalls(), 3, 'المحاولة الثالثة لم تحدث');
+    assert.equal(fakeHome.createCalls(), 1, 'تكرار release أنشأ مديراً ثالثاً');
+    assert.equal(fakeReels.createCalls(), 1, 'أُنشئ مدير لـReels بعد release');
+
+    // بعد نجاح التدمير: تدفق ثالث يُنشأ مرة واحدة (المقعد محرر مرة واحدة).
+    popularity = await acquireNativeFeedManager({
+      api: fakePopularity.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-popularity-sheet',
+    });
+    assert.equal(popularity.ok, true, 'لم يُنشأ التدفق الثالث بعد نجاح التدمير');
+    assert.equal(fakePopularity.createCalls(), 1);
+    if (!popularity.ok) return;
+
+    // الرابع والـReels + الشعبية نشطان (2): ينتظر ولا يُنشأ فوق الحد.
+    let storiesSettled = false;
+    storiesAttempt = acquireNativeFeedManager({
+      api: fakeStories.api,
+      unitId: 'ca-app-pub-1/2',
+      feedId: 'aani-stories',
+    }).then((result) => {
+      storiesSettled = true;
+      return result;
+    });
+    await tick(30);
+    assert.equal(fakeStories.createCalls(), 0, 'أُنشئ تدفق رابع فوق حدّ المقعدين');
+    assert.equal(storiesSettled, false, 'الرابع لم ينتظر المقعد');
+  } finally {
+    if (home?.ok) home.release();
+    if (reels?.ok) reels.release();
+    if (popularity?.ok) popularity.release();
+    await tick(30);
+    if (storiesAttempt && !stories) {
+      const late = await storiesAttempt.catch(() => null);
+      if (late?.ok) {
+        stories = late;
+        stories.release();
+      }
+    }
     await tick(20);
     await destroyNativeFeedManagers();
   }

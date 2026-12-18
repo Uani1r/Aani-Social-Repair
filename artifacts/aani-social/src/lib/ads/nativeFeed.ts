@@ -1188,6 +1188,15 @@ interface FeedManagerEntry {
   manager: NativeFeedManager;
   users: number;
   unwatch: () => void;
+  /**
+   * تدمير المدير بعد انتهاء مراجعه: يبقى في الخريطة حتى نجاح `destroy()` فعلاً،
+   * فلا يُحذف ولا يُعتبر مقعده محرراً عند رفض التدمير، وتبقى إعادة المحاولة
+   * متاحة عبر دورة release/acquire الحقيقية.
+   */
+  retirement: {
+    failed: boolean;
+    task: Promise<void> | null;
+  } | null;
 }
 
 /** إنشاء جارٍ لكل تدفق: كل الطلبات المتزامنة تنتظر الوعد نفسه. */
@@ -1300,44 +1309,97 @@ export function createDocumentOverlayState(ignore?: string): NativeFeedOverlaySt
 /** مراقب الصفحة الافتراضي: مصدر واحد لكل المدراء. */
 const documentOverlay: NativeFeedOverlayState = createDocumentOverlayState();
 
-async function releaseManager(feedId: string): Promise<void> {
-  const entry = feedManagers.get(feedId);
-  if (!entry) return;
-  // العدّاد لا ينزل تحت الصفر: تحرير زائد لا يؤثر في مستهلك آخر.
-  entry.users = Math.max(0, entry.users - 1);
-  if (entry.users > 0) return;
-  feedManagers.delete(feedId);
-  entry.unwatch();
-  if (feedManagers.size === 0) stopOverlayWatch();
-  let destroying!: Promise<void>;
-  destroying = entry.manager.destroy().finally(() => {
-    pendingFeedDestroys.delete(destroying);
-  });
-  pendingFeedDestroys.add(destroying);
-  // لا يُبتلع رفض destroy هنا: المورد لا يُعدّ محرراً حتى نجاحه فعلاً
-  // (ومقعد الجلسة يبقى محجوزاً في `wrapFeedSessionHandle`).
-  await destroying;
+/** يسجّل فشل تدمير المدير بلا تغيير حالة الحجز ولا المورد. */
+function logFeedDestroyFailure(error: unknown): void {
+  try {
+    console.warn('[ads] native feed manager destroy failed', error);
+  } catch {
+    // تعذّر التسجيل لا يغيّر بقاء المقعد محجوزاً.
+  }
 }
 
 /**
- * مرجع تحرير واحد لكل مستهلك: أول استدعاء فقط ينقص عدّاد المراجع، والتكرار
- * لا يفعل شيئاً، فلا يستطيع مستهلك إنقاص عدّاد غيره أو تدمير المدير وهو
- * ما زال مستخدماً.
+ * يبدأ أو يعيد محاولة تدمير مدير بقي في `feedManagers` بعد انتهاء مراجعه.
+ *
+ * - لا يُحذف المدير من `feedManagers` ولا يُعتبر مقعده محرراً إلا بعد نجاح
+ *   `manager.destroy()` (الذي لا يُحرِّر مقعد الجلسة بدوره إلا بعد نجاح
+ *   `raw.destroy()`).
+ * - فشل التدمير يبقي المدخل وحالته (`failed = true`) في الخريطة، فلا يُفقد
+ *   مرجع المدير ولا إمكانية إعادة المحاولة في دورة release/acquire التالية.
+ * - نداء متزامن يشارك المحاولة الجارية، وبعد فشلها تبدأ محاولة تالية.
  */
-function createRelease(feedId: string): () => void {
+function startRetirement(feedId: string, entry: FeedManagerEntry): Promise<void> {
+  const retirement = entry.retirement;
+  if (!retirement) return Promise.resolve();
+  if (retirement.task) return retirement.task;
+  let task!: Promise<void>;
+  task = entry.manager.destroy().then(
+    () => {
+      retirement.failed = false;
+      // لا يُحذف إلا المدخل نفسه وبعد نجاح التدمير فعلاً.
+      if (feedManagers.get(feedId) === entry) feedManagers.delete(feedId);
+      if (overlayListeners.size === 0) stopOverlayWatch();
+    },
+    (error) => {
+      retirement.failed = true;
+      throw error;
+    },
+  ).finally(() => {
+    if (retirement.task === task) retirement.task = null;
+    pendingFeedDestroys.delete(task);
+  });
+  retirement.task = task;
+  pendingFeedDestroys.add(task);
+  return task;
+}
+
+/** يعيد محاولة تدمير أي مدير فشل تدميره (لا يُنشئ مديراً بديلاً بنفسه). */
+function retryFailedRetirements(): void {
+  for (const [feedId, entry] of [...feedManagers]) {
+    const retirement = entry.retirement;
+    if (!retirement || retirement.task || !retirement.failed) continue;
+    void startRetirement(feedId, entry).catch(logFeedDestroyFailure);
+  }
+}
+
+async function releaseManager(feedId: string): Promise<void> {
+  const entry = feedManagers.get(feedId);
+  if (!entry) return;
+  // سبق أن بدأ تدمير هذا المدير: المحاولة التالية تعيد/تنتظر تدميره ولا
+  // تنقص عدّاد المراجع ثانية.
+  if (entry.retirement) {
+    await startRetirement(feedId, entry);
+    return;
+  }
+  // العدّاد لا ينزل تحت الصفر: تحرير زائد لا يؤثر في مستهلك آخر.
+  entry.users = Math.max(0, entry.users - 1);
+  if (entry.users > 0) return;
+  entry.retirement = { failed: false, task: null };
+  entry.unwatch();
+  if (overlayListeners.size === 0) stopOverlayWatch();
+  // لا يُحذف المدير من `feedManagers` هنا: يبقى مرجعه وحالته حتى نجاح
+  // `manager.destroy()` فعلاً، فلا يُعتبر المورد محرراً عند الفشل.
+  await startRetirement(feedId, entry);
+}
+
+/**
+ * مرجع تحرير واحد لكل مستهلك: أول استدعاء فقط ينقص عدّاد المراجع، وتكراره
+ * لا ينقص عدّاد غيره، بل يعيد محاولة تدمير المدير نفسه إن فشل تدميره — فلا
+ * تُفقد إعادة المحاولة ولا يُنشأ مورد ثالث.
+ */
+function createRelease(feedId: string, manager: NativeFeedManager): () => void {
   let released = false;
   return () => {
-    if (released) return;
-    released = true;
-    void releaseManager(feedId).catch((error) => {
-      // فشل destroy لا يُعتبر تحريراً للمورد (المقعد يبقى محجوزاً حتى نجاح
-      // محاولة تالية)، ولا يُسقط الرفض غير المعالج الملحق.
-      try {
-        console.warn('[ads] native feed manager destroy failed', error);
-      } catch {
-        // تعذّر التسجيل لا يغيّر بقاء المقعد محجوزاً.
-      }
-    });
+    if (!released) {
+      released = true;
+      void releaseManager(feedId).catch(logFeedDestroyFailure);
+      return;
+    }
+    const entry = feedManagers.get(feedId);
+    if (!entry || entry.manager !== manager || !entry.retirement) return;
+    // تكرار release بعد فشل destroy: يعيد المحاولة على المدير نفسه بدل
+    // تجاهل التحرير، ولا يمسّ مديراً جديداً لنفس التدفق.
+    void startRetirement(feedId, entry).catch(logFeedDestroyFailure);
   };
 }
 
@@ -1365,6 +1427,20 @@ async function createManagerOnce(input: {
   prepareTimeoutMs?: number;
 }): Promise<ManagerCreation> {
   if (!input.api) return { ok: false, reason: 'unsupported' };
+  // مدير سابق لنفس التدفق ما زال يتدمّر أو فشل تدميره: يُنتظر نجاح التدمير
+  // (وتُعاد محاولته إن فشل) قبل إنشاء بديل، فلا يُنشأ مدير ثانٍ لنفس التدفق
+  // فوق مورد لم يُثبت تحريره.
+  const retiring = feedManagers.get(input.feedId);
+  if (retiring?.retirement) {
+    try {
+      await startRetirement(input.feedId, retiring);
+    } catch (error) {
+      return { ok: false, reason: 'error', error };
+    }
+  }
+  // محاولة تلقائية لتدمير أي مدير آخر فشل تدميره قبل انتظار مقعد الجلسة،
+  // فلا يبقى الطالب الجديد معلّقاً والمقعد محجوز بلا إعادة محاولة.
+  retryFailedRetirements();
   // لا يُنشأ تدفق ثالث فوق حدّ الإضافة: ننتظر انتهاء destroy لمدير سابق فعلاً.
   await acquireFeedSessionSlot();
   let handle: NativeFeedSessionHandle;
@@ -1461,12 +1537,14 @@ export async function acquireNativeFeedManager(input: {
   const overlay = input.overlay ?? documentOverlay;
 
   const existing = feedManagers.get(feedId);
-  if (existing) {
+  // مدير نشط فقط: مدير في طور التدمير أو فشل تدميره لا يُعاد لمستهلك جديد؛
+  // طلب التدفق نفسه يمرّ بمسار الإنشاء الذي يعيد/ينتظر تدميره أولاً.
+  if (existing && !existing.retirement) {
     existing.users += 1;
     return {
       ok: true,
       manager: existing.manager,
-      release: createRelease(feedId),
+      release: createRelease(feedId, existing.manager),
     };
   }
 
@@ -1495,6 +1573,7 @@ export async function acquireNativeFeedManager(input: {
           manager: result.manager,
           users: slot.users,
           unwatch: result.unwatch,
+          retirement: null,
         });
         return result;
       });
@@ -1511,11 +1590,13 @@ export async function acquireNativeFeedManager(input: {
       : { ok: false, reason: creation.reason };
   }
   const entry = feedManagers.get(feedId);
-  if (!entry) return { ok: false, reason: 'error' };
+  if (!entry || entry.manager !== creation.manager || entry.retirement) {
+    return { ok: false, reason: 'error' };
+  }
   return {
     ok: true,
     manager: entry.manager,
-    release: createRelease(feedId),
+    release: createRelease(feedId, entry.manager),
   };
 }
 
@@ -1529,7 +1610,8 @@ export async function destroyNativeFeedManagers(): Promise<void> {
   overlayListeners.clear();
   for (const entry of managers) {
     entry.unwatch();
+    // يشمل مديراً فشل تدميره: محاولة تالية هنا للتنظيف وحده.
     await quietly(() => entry.manager.destroy());
   }
-  await Promise.all(releases);
+  await Promise.allSettled(releases);
 }
