@@ -650,6 +650,7 @@ export interface AdConsentFlowSteps {
 export type AdConsentOperation =
   | 'requestConsentInfo'
   | 'showConsentForm'
+  | 'showPrivacyOptionsForm'
   | 'initialize'
   | 'trackingStatus'
   | 'requestTracking';
@@ -693,7 +694,7 @@ function nextConsentAttemptId(): string {
 }
 
 function consentTimeoutMs(
-  steps: AdConsentFlowSteps,
+  steps: Pick<AdConsentFlowSteps, 'timeouts'>,
   operation: AdConsentOperation,
 ): number {
   const configured = steps.timeouts?.[operation];
@@ -706,8 +707,8 @@ function consentTimeoutMs(
  * (`AdConsentOperationTimeoutError`)، والعملية الأصلية تبقى معلّقة وتُهمل نتيجتها
  * المتأخرة — ولا يُنتظر إلغاؤها من الجسر لأنه لا يوفّره.
  */
-function waitConsentOperation<T>(
-  steps: AdConsentFlowSteps,
+export function waitConsentOperation<T>(
+  steps: Pick<AdConsentFlowSteps, 'timeouts' | 'now'>,
   operation: AdConsentOperation,
   work: Promise<T>,
   attemptId?: string,
@@ -933,7 +934,16 @@ export function createAdInitializationLifecycle(
     state = 'pending';
     timedOut = false;
     const currentGeneration = ++generation;
-    const native = work();
+    let native: Promise<void>;
+    try {
+      native = work();
+    } catch (error) {
+      // رمي متزامن من AdMob.initialize قبل إرجاع Promise: لا تبقى الحالة pending.
+      state = 'idle';
+      task = null;
+      timedOut = false;
+      throw error;
+    }
     const wrapped = native.then(
       () => {
         if (currentGeneration === generation) {

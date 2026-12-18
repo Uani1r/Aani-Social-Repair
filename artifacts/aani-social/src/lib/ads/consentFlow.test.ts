@@ -801,6 +801,20 @@ test('دورة تهيئة AdMob: فشل العملية الأصلية فعليا
   assert.equal(lifecycle.state(), 'ready');
 });
 
+test('دورة تهيئة AdMob: رمي متزامن قبل إرجاع Promise لا يترك الحالة pending', async () => {
+  let runs = 0;
+  const lifecycle = createAdInitializationLifecycle(() => {
+    runs += 1;
+    if (runs === 1) throw new Error('synchronous initialize');
+    return Promise.resolve();
+  });
+  await assert.rejects(() => lifecycle.initialize(), /synchronous initialize/);
+  assert.equal(lifecycle.state(), 'idle', 'الحالة بقيت pending بعد الرمي المتزامن');
+  await lifecycle.initialize();
+  assert.equal(lifecycle.state(), 'ready');
+  assert.equal(runs, 2, 'المحاولة التالية لم تبدأ تهيئة جديدة');
+});
+
 test('دورة تهيئة AdMob: النجاح المتأخر بعد انتهاء المهلة لا يُعرض نجاحاً زائفاً', async () => {
   let initializeRuns = 0;
   const pendingInit = deferred<void>();

@@ -20,6 +20,17 @@ import {
 } from './popularityBanner';
 import { REELS_AD_FEED_ID } from './reelsNativeAd';
 import { createStoryAdPreload } from './preload';
+import { createPlacementRun, type PlacementLease } from './placementRun';
+import { createAdPreloadQueue } from './preload';
+import { runReservedAdFlow } from './rules';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 const APP_DIR = fileURLToPath(new URL('../../..', import.meta.url));
 const read = (relative: string): string => readFileSync(join(APP_DIR, relative), 'utf8');
@@ -95,4 +106,139 @@ test('stories: تجهيز مستقل يفشل ثم يُعاد بلا استهل�
   assert.equal(await preload.prepare(), true);
   assert.equal(preload.consume('stories-unit'), true);
   assert.equal(prepared, 2);
+});
+
+
+test('خيارات الخصوصية: القراءة عبر single-flight والمهلة ولا نداء UMP ثانٍ', () => {
+  const rewards = read('src/lib/adRewards.ts');
+  assert.equal(rewards.includes('showPrivacyOptionsFormShared = createSingleFlightOperation('), true);
+  assert.equal(rewards.includes('requestConsentInfo: () => requestConsentInfoShared()'), true);
+  assert.equal(rewards.includes('showPrivacyOptionsForm: () => showPrivacyOptionsFormShared()'), true);
+  // لا نداء مباشر من showAdPrivacyOptions/isAdPrivacyOptionsRequired.
+  const start = rewards.indexOf('export async function showAdPrivacyOptions');
+  const end = rewards.indexOf('export async function showAdPrivacyOptions') + 2500;
+  const privacy = rewards.slice(start, end);
+  assert.equal(privacy.includes('waitConsentOperation('), true);
+  assert.equal(privacy.includes('AdMob.requestConsentInfo()'), false, 'قراءة UMP مباشرة في خيارات الخصوصية');
+  assert.equal(privacy.includes('AdMob.showPrivacyOptionsForm()'), false, 'نموذج مباشر في خيارات الخصوصية');
+});
+
+const NATIVE_PLACEMENTS = ['home_feed', 'reels', 'popularity_sheet'] as const;
+
+for (const placement of NATIVE_PLACEMENTS) {
+  test(`${placement}: رفض الموافقة يمنع acquire ولا نهاية مكررة`, async () => {
+    const queue = createAdPreloadQueue(2);
+    let acquires = 0;
+    const settles: string[] = [];
+    const run = createPlacementRun({
+      queue,
+      key: `consent:${placement}`,
+      consent: async () => false,
+      acquire: async () => {
+        acquires += 1;
+        return null;
+      },
+      settle: (outcome, reason) => settles.push(`${outcome}:${reason}`),
+    });
+    assert.equal(await run.start(), 'none');
+    assert.equal(acquires, 0, 'حصول مدير بعد رفض الموافقة');
+    assert.deepEqual(settles, ['none:consent']);
+  });
+
+  test(`${placement}: مهلة التحميل لا تعرض إعلاناً متأخراً وتُفرّغ مرة`, async () => {
+    const queue = createAdPreloadQueue(2);
+    const load = deferred<'loaded' | 'failed'>();
+    let disposes = 0;
+    const settles: string[] = [];
+    const lease: PlacementLease = {
+      attach: async () => true,
+      reload: async () => true,
+      loaded: () => load.promise,
+      dispose: async () => { disposes += 1; },
+    };
+    const run = createPlacementRun({
+      queue,
+      key: `timeout:${placement}`,
+      deadlineMs: 20,
+      consent: async () => true,
+      acquire: async () => lease,
+      settle: (outcome, reason) => settles.push(`${outcome}:${reason}`),
+    });
+    const outcome = run.start();
+    await sleep(60);
+    assert.equal(await outcome, 'none');
+    assert.deepEqual(settles, ['none:deadline']);
+    // الحدث المتأخر لا يعرض ولا يُغيّر النتيجة.
+    load.resolve('loaded');
+    await sleep(20);
+    assert.equal(run.outcome(), 'none');
+    assert.equal(disposes, 1, 'تفريغ المدير ليس مرة واحدة');
+    assert.equal(queue.running(), 0, 'مقعد الطابور بقي محجوزاً');
+  });
+
+  test(`${placement}: الإلغاء أثناء التحميل يحرّر ولا يحتسب ظهوراً`, async () => {
+    const queue = createAdPreloadQueue(2);
+    const load = deferred<'loaded' | 'failed'>();
+    let cancels = 0;
+    let confirms = 0;
+    let disposes = 0;
+    const settles: string[] = [];
+    const lease: PlacementLease = {
+      attach: async () => true,
+      reload: async () => true,
+      loaded: () => load.promise,
+      cancel: () => { cancels += 1; },
+      dispose: async () => { disposes += 1; },
+    };
+    const run = createPlacementRun({
+      queue,
+      key: `cancel:${placement}`,
+      consent: async () => true,
+      acquire: async () => lease,
+      reserve: async () => {
+        confirms += 1;
+        return { allowed: true, impressionId: 'imp' };
+      },
+      cancelReservation: async () => undefined,
+      settle: (outcome, reason) => settles.push(`${outcome}:${reason}`),
+    });
+    const outcome = run.start();
+    await sleep(15);
+    run.close('cancelled');
+    load.resolve('loaded');
+    assert.equal(await outcome, 'none');
+    assert.equal(cancels, 1);
+    assert.equal(confirms, 1, 'حجز واحد');
+    assert.equal(disposes, 1, 'تفريغ ليس مرة واحدة');
+    assert.deepEqual(settles, ['none:cancelled']);
+  });
+}
+
+test('stories: انتهاء المهلة أثناء showInterstitial لا يثبّت ظهوراً ولا يعرض متأخراً', async () => {
+  const controller = new AbortController();
+  let confirm = 0;
+  let cancel = 0;
+  const pending = runReservedAdFlow({
+    reserve: async () => ({ allowed: true, impressionId: 'imp-stories' }),
+    show: async () => {
+      await sleep(20);
+      // المزوّد يعيد cancelled بعد الإلغاء: لا NativeAdView متأخر ولا ظهور.
+      return controller.signal.aborted
+        ? { kind: 'none', reason: 'cancelled' }
+        : { kind: 'ad', provider: 'admob', adUnit: 'stories-unit', fullscreen: true };
+    },
+    confirm: async () => { confirm += 1; return true; },
+    cancel: async () => { cancel += 1; return true; },
+  }, { signal: controller.signal });
+  controller.abort();
+  const result = await pending;
+  assert.equal(result.kind, 'none');
+  assert.equal(confirm, 0, 'تثبيت ظهور بعد انتهاء المهلة');
+  assert.equal(cancel, 1, 'الحجز لم يُحرَّر مرة واحدة');
+  const provider = read('src/lib/ads/providerNative.ts');
+  assert.equal(
+    provider.includes("if (isCancelled(signal)) return CANCELLED;\n        // Interstitial يعرض ملء الشاشة"),
+    true,
+    'المزوّد لا يقطع إعلان المتصفح المتأخر بعد الإلغاء',
+  );
 });

@@ -38,6 +38,7 @@ import {
   runAdConsentFlow,
   runAdRewardFlow,
   usesAndroidConsentGate,
+  waitConsentOperation,
   waitForConfirmedReward,
   type AdConsentDiagnostic,
   type AdRewardFlowSession,
@@ -144,6 +145,9 @@ let legacyConsentFlow: Promise<boolean> | null = null;
  */
 const requestConsentInfoShared = createSingleFlightOperation(() => AdMob.requestConsentInfo());
 const showConsentFormShared = createSingleFlightOperation(() => AdMob.showConsentForm());
+const showPrivacyOptionsFormShared = createSingleFlightOperation(
+  () => AdMob.showPrivacyOptionsForm(),
+);
 
 /** تهيئة AdMob مرة واحدة مشتركة (وثائق 8.5.1: بعد canRequestAds). */
 const initializeAdMob = createAdInitializationLifecycle(() => AdMob.initialize());
@@ -274,9 +278,18 @@ async function runConsentFlow(): Promise<ConsentRead> {
 export async function showAdPrivacyOptions(): Promise<boolean> {
   if (!isAdMobBridgeAvailable()) return false;
   try {
-    const info = await AdMob.requestConsentInfo();
+    // القراءة عبر single-flight ومهلة مستقلة: لا نداء UMP ثانٍ فوق عملية معلّقة.
+    const info = await waitConsentOperation(
+      {},
+      'requestConsentInfo',
+      requestConsentInfoShared(),
+    );
     if (!isPrivacyOptionsRequired(info)) return false;
-    await AdMob.showPrivacyOptionsForm();
+    await waitConsentOperation(
+      {},
+      'showPrivacyOptionsForm',
+      showPrivacyOptionsFormShared(),
+    );
     if (usesAndroidConsentGate(Capacitor.getPlatform())) {
       androidConsentGate.reset();
       // قرار قديم أو تشخيصه لا يُعرض بعد نموذج خيارات الخصوصية.
@@ -295,7 +308,11 @@ export async function showAdPrivacyOptions(): Promise<boolean> {
 export async function isAdPrivacyOptionsRequired(): Promise<boolean> {
   if (!isAdMobBridgeAvailable()) return false;
   try {
-    const info = await AdMob.requestConsentInfo();
+    const info = await waitConsentOperation(
+      {},
+      'requestConsentInfo',
+      requestConsentInfoShared(),
+    );
     return isPrivacyOptionsRequired(info);
   } catch {
     return false;

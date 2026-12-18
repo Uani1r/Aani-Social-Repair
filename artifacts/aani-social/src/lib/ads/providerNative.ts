@@ -291,6 +291,9 @@ export function createNativeAdProvider(): AdProvider {
           // لا يُصنَّف «لا مخزون» ولا يُخفى.
           return failureResult(placement, 'error', 'show', error);
         }
+        // أُلغي الطلب/انتهت مهلته أثناء showInterstitial: الإعلان المتأخر لا
+        // يُعرض ولا يُثبَّت ظهور لم يره المستخدم، والحجز يُحرَّر في المسار.
+        if (isCancelled(signal)) return CANCELLED;
         // Interstitial يعرض ملء الشاشة بنفسه وينتهي: الغلاف لا يُبقى ظاهراً بعده.
         return { kind: 'ad', provider: 'admob', adUnit: adId, fullscreen: true };
       } catch (error) {
