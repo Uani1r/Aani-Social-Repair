@@ -19,10 +19,15 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 
+import PublishOptionsSheet from '@/components/PublishOptionsSheet';
 import NativeAdFrame from '@/components/ads/NativeAdFrame';
 import ReelAdSlide from '@/components/ads/ReelAdSlide';
 import type { NativeAdRuntime } from '@/lib/ads/nativeAdRuntime';
-import type { NativeFeedManager, NativeFeedSlotHandlers } from '@/lib/ads/nativeFeed';
+import {
+  createDocumentOverlayState,
+  type NativeFeedManager,
+  type NativeFeedSlotHandlers,
+} from '@/lib/ads/nativeFeed';
 import { adPreloadQueue } from '@/lib/ads/preload';
 import type { AdPlacement, AdResult, AdsSettings } from '@/lib/ads/types';
 import '@/index.css';
@@ -450,10 +455,61 @@ function Harness() {
   const [errors, setErrors] = useState<string[]>([]);
   moduleSetMounted = setMounted;
   modulePushErrors = () => setErrors([...state.errors]);
-  const requested = new URLSearchParams(window.location.search).get('placement');
+  const params = new URLSearchParams(window.location.search);
+  const requested = params.get('placement');
   const only = requested === 'reels' ? 'reels' : 'home_feed';
+  const overlayMode = params.get('overlay');
+  const layout = params.get('layout');
+
+  if (overlayMode === 'publish-open' || overlayMode === 'publish-closed') {
+    return (
+      <div dir="rtl" style={{ background: '#000', minHeight: '100vh', color: '#fff', width: '100%' }}>
+        <div data-testid="ads-harness-ready">native ads overlay harness</div>
+        <PublishOptionsSheet
+          open={overlayMode === 'publish-open'}
+          onClose={() => undefined}
+          onCreateTextPost={() => undefined}
+          onImagePickerStart={() => undefined}
+          onImagePickerCancel={() => undefined}
+          onImagesSelected={() => undefined}
+          onVideoSelected={() => undefined}
+          onOpenMore={() => undefined}
+        />
+      </div>
+    );
+  }
+
+  const reelsSlot = mounted && only === 'reels' ? (
+    <div data-testid="reel-ad-slot" className="reels-container">
+      <MountProbe placement="reels">
+        <ReelAdSlide
+          settings={SETTINGS}
+          slotKey="reel-1"
+          active
+          near
+          runtime={runtime}
+          onResult={(result) => {
+            state.results.reels = result;
+            state.resultCalls.reels = (state.resultCalls.reels ?? 0) + 1;
+            log('onResult', result, 'reels');
+          }}
+        />
+      </MountProbe>
+    </div>
+  ) : null;
+  const reelsWithShell = layout === 'shell' && reelsSlot ? (
+    <div className="app-frame is-reels">
+      <div
+        className="content-shell"
+        style={{ paddingBottom: 'calc(6rem + env(safe-area-inset-bottom))' }}
+      >
+        <main className="main-content">{reelsSlot}</main>
+      </div>
+    </div>
+  ) : reelsSlot;
+
   return (
-    <div dir="rtl" style={{ background: '#000', minHeight: '100vh', color: '#fff' }}>
+    <div dir="rtl" style={{ background: '#000', minHeight: '100vh', color: '#fff', width: '100%' }}>
       <div data-testid="ads-harness-ready">native ads integration harness</div>
       {errors.length > 0 ? (
         <pre data-testid="harness-error" style={{ color: '#f87171', whiteSpace: 'pre-wrap' }}>
@@ -476,24 +532,7 @@ function Harness() {
           </MountProbe>
         </div>
       ) : null}
-      {mounted && only === 'reels' ? (
-        <div data-testid="reel-ad-slot" className="reels-container">
-          <MountProbe placement="reels">
-            <ReelAdSlide
-              settings={SETTINGS}
-              slotKey="reel-1"
-              active
-              near
-              runtime={runtime}
-              onResult={(result) => {
-                state.results.reels = result;
-                state.resultCalls.reels = (state.resultCalls.reels ?? 0) + 1;
-                log('onResult', result, 'reels');
-              }}
-            />
-          </MountProbe>
-        </div>
-      ) : null}
+      {reelsWithShell}
       <div data-testid="harness-state">
         {JSON.stringify({
           reserve: state.reserveCalls.length,
@@ -506,5 +545,24 @@ function Harness() {
     </div>
   );
 }
+
+/** مسبار حقيقي لكشف التغطية على DOM الصفحة (تُستدعى من اختبار Playwright). */
+(window as unknown as {
+  __adsOverlayProbe?: () => {
+    open: boolean;
+    dialog: { ariaModal: string | null; ariaHidden: string | null } | null;
+  };
+}).__adsOverlayProbe = () => {
+  const dialog = document.querySelector('[role="dialog"]');
+  return {
+    open: createDocumentOverlayState().open(),
+    dialog: dialog
+      ? {
+        ariaModal: dialog.getAttribute('aria-modal'),
+        ariaHidden: dialog.getAttribute('aria-hidden'),
+      }
+      : null,
+  };
+};
 
 createRoot(document.getElementById('root')!).render(<Harness />);

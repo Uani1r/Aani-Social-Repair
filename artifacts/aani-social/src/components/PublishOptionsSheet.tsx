@@ -186,6 +186,7 @@ export default function PublishOptionsSheet({
       <section
         role="dialog"
         aria-modal={open}
+        aria-hidden={!open}
         aria-label="ماذا تريد أن تنشر؟"
         onPointerDown={handleDragStart}
         onClickCapture={event => {
