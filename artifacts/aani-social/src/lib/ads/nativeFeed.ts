@@ -296,6 +296,17 @@ export interface NativeFeedLoadFailure {
   state: NativeFeedFailureState;
   /** الحدث/الاستثناء الأصلي من SDK أو الجسر إن وُجد. */
   error?: unknown;
+  /** العملية الحقيقية التي فشلت أو انتهت مهلتها (تشخيص فقط). */
+  operation?: 'ready' | 'pause' | 'attach' | 'reload' | 'load' | 'create';
+  /** هل العملية الأصلية ما زالت معلّقة بعد انتهاء المهلة؟ */
+  nativePending?: boolean;
+  /** هل وصل حدث التحميل (nativeAdLoaded/nativeAdFailedToLoad)؟ */
+  loadEventReceived?: boolean;
+  /** نتيجة العملية: timeout أو rejected. */
+  result?: 'timeout' | 'rejected';
+  /** وقت البدء والمدة المنقضية عند توفرها. */
+  startedAt?: number;
+  elapsedMs?: number;
 }
 
 /** معالجات شريحة واحدة: تُنسب إليها الأحداث بعد التحقق من هويتها. */
@@ -605,6 +616,7 @@ export function createNativeFeedManager(input: {
     ) => void;
     /** مهلة التحميل: تُنهي الانتظار بفشل آمن فلا يبقى مقعد الطابور محجوزاً. */
     timeout: ReturnType<typeof setTimeout> | null;
+    startedAt: number;
   }>();
   const listeners: NativeFeedHandle[] = [];
   /**
@@ -681,7 +693,16 @@ export function createNativeFeedManager(input: {
    * الإعلانات التالية على تحميل لم يكتمل أبداً.
    */
   const timeoutLoad = (slotKey: string): void => {
-    const failure: NativeFeedLoadFailure = { state: 'timeout' };
+    const pending = pendingLoads.get(slotKey);
+    const elapsedMs = pending ? Math.max(0, Date.now() - pending.startedAt) : loadTimeoutMs;
+    const failure: NativeFeedLoadFailure = {
+      state: 'timeout',
+      operation: 'load',
+      nativePending: true,
+      loadEventReceived: false,
+      result: 'timeout',
+      ...(pending ? { startedAt: pending.startedAt, elapsedMs } : { elapsedMs }),
+    };
     failures.set(slotKey, failure);
     settleLoad(slotKey, 'failed', failure);
   };
@@ -731,7 +752,14 @@ export function createNativeFeedManager(input: {
       return;
     }
     if (kind === 'failed') {
-      const failure: NativeFeedLoadFailure = { state: 'sdk', error: event };
+      const failure: NativeFeedLoadFailure = {
+        state: 'sdk',
+        error: event,
+        operation: 'load',
+        nativePending: false,
+        loadEventReceived: true,
+        result: 'rejected',
+      };
       failures.set(identity.slotKey, failure);
       try {
         slot?.handlers.onFailed?.(event);
@@ -1039,12 +1067,24 @@ export function createNativeFeedManager(input: {
       // تسجيل المستمعات لا يُلغى من الجسر: يُنتظر بحدّ، فلا يبقى مقعد الطابور
       // محجوزاً بلا نهاية إن لم يُحسم.
       const ready = await bounded(ensureReady(), false, () => {
-        failures.set(key, { state: 'timeout' });
+        failures.set(key, {
+          state: 'timeout',
+          operation: 'ready',
+          nativePending: true,
+          loadEventReceived: false,
+          result: 'timeout',
+        });
       });
       if (!ready || cancelledSince(key, generation)) {
         // فشل تسجيل المستمعات (بلا مهلة): خطأ SDK بلا رمز أصلي، لا «لا مخزون».
         if (!ready && !cancelledSince(key, generation) && !failures.has(key)) {
-          failures.set(key, { state: 'sdk' });
+          failures.set(key, {
+            state: 'sdk',
+            operation: 'ready',
+            nativePending: false,
+            loadEventReceived: false,
+            result: 'rejected',
+          });
         }
         return false;
       }
@@ -1059,11 +1099,23 @@ export function createNativeFeedManager(input: {
       // معلّق يُحدّ أيضاً، فلا يجمّد بقية الإعلانات.
       if (overlayOpen || paused || pauseFailed) {
         const pausedOk = await bounded(pauseNow(), false, () => {
-          failures.set(key, { state: 'timeout' });
+          failures.set(key, {
+            state: 'timeout',
+            operation: 'pause',
+            nativePending: true,
+            loadEventReceived: false,
+            result: 'timeout',
+          });
         });
         if (!pausedOk || cancelledSince(key, generation)) {
           if (!pausedOk && !cancelledSince(key, generation) && !failures.has(key)) {
-            failures.set(key, { state: 'sdk' });
+            failures.set(key, {
+              state: 'sdk',
+              operation: 'pause',
+              nativePending: false,
+              loadEventReceived: false,
+              result: 'rejected',
+            });
           }
           return false;
         }
@@ -1084,6 +1136,7 @@ export function createNativeFeedManager(input: {
           settle,
           onLoadSettled: handlers.onLoadSettled,
           timeout,
+          startedAt: Date.now(),
         });
       }
       if (handle.attach) {
@@ -1102,7 +1155,14 @@ export function createNativeFeedManager(input: {
         } catch (error) {
           attachFailed = true;
           attachError = error;
-          const failure: NativeFeedLoadFailure = { state: 'sdk', error };
+          const failure: NativeFeedLoadFailure = {
+            state: 'sdk',
+            error,
+            operation: 'attach',
+            nativePending: false,
+            loadEventReceived: false,
+            result: 'rejected',
+          };
           failures.set(key, failure);
           slots.delete(key);
           settleLoad(key, 'failed', failure);
@@ -1174,7 +1234,13 @@ export function createNativeFeedManager(input: {
       // اكتمل التحميل التلقائي أثناء الإرفاق: لا نُصدر طلباً ثانياً.
       if (!pendingLoads.has(key)) return true;
       if (!handle.reload) {
-        settleLoad(key, 'failed', { state: 'sdk' });
+        settleLoad(key, 'failed', {
+          state: 'sdk',
+          operation: 'reload',
+          nativePending: false,
+          loadEventReceived: false,
+          result: 'rejected',
+        });
         return false;
       }
       try {
@@ -1183,7 +1249,14 @@ export function createNativeFeedManager(input: {
         await trackNative(Promise.resolve(handle.reload(key)));
         return true;
       } catch (error) {
-        const failure: NativeFeedLoadFailure = { state: 'sdk', error };
+        const failure: NativeFeedLoadFailure = {
+          state: 'sdk',
+          error,
+          operation: 'reload',
+          nativePending: false,
+          loadEventReceived: false,
+          result: 'rejected',
+        };
         failures.set(key, failure);
         settleLoad(key, 'failed', failure);
         return false;

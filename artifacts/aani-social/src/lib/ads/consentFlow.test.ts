@@ -26,12 +26,26 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  createSharedConsentGate,
   createSharedInitializer,
+  createSingleFlightOperation,
   describeAdConsentDiagnostic,
   readAdConsentDiagnostic,
   runAdConsentFlow,
   type AdConsentFlowSteps,
 } from '@/lib/adRewardRules';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 function baseSteps(
   calls: string[],
@@ -644,4 +658,177 @@ test('تنقية UMP تغطي camelCase وsnake_case وkebab-case وAuthorizatio
   ]) {
     assert.equal(described.includes(secret), false, `لم تُحجب القيمة في العرض المباشر: ${secret}`);
   }
+});
+
+test('تعليق requestConsentInfo ثم انتهاء المهلة: فشل مؤقت لا رفض، والعملية الأصلية تبقى معلّقة', async () => {
+  const calls: string[] = [];
+  const pendingInfo = deferred<{ canRequestAds: boolean; isConsentFormAvailable: boolean }>();
+  const result = await runAdConsentFlow(baseSteps(calls, {
+    requestConsentInfo: async () => {
+      calls.push('requestConsentInfo');
+      return pendingInfo.promise;
+    },
+    timeouts: { requestConsentInfo: 20 },
+  }));
+  assert.equal(result.outcome, 'failed', 'مهلة المعلومات حُفظت رفضاً');
+  assert.equal(result.canRequestAds, false);
+  assert.equal(result.diagnostic.stage, 'request_info');
+  assert.ok(result.diagnostic.error.includes('consent operation timed out: requestConsentInfo'));
+  assert.equal(calls.includes('showConsentForm'), false);
+  assert.equal(calls.includes('initialize'), false);
+
+  // وصول النتيجة القديمة بعد انتهاء المهلة لا يغيّر النتيجة السابقة.
+  pendingInfo.resolve({ canRequestAds: true, isConsentFormAvailable: false });
+  await sleep(10);
+  assert.equal(result.outcome, 'failed');
+  assert.equal(result.diagnostic.stage, 'request_info');
+
+  // المحاولة التالية بعد الفشل المؤقت تنجح بلا رفض محفوظ.
+  const nextCalls: string[] = [];
+  const next = await runAdConsentFlow(baseSteps(nextCalls, {
+    requestConsentInfo: async () => {
+      nextCalls.push('requestConsentInfo');
+      return { canRequestAds: true, isConsentFormAvailable: false };
+    },
+  }));
+  assert.equal(next.outcome, 'granted');
+});
+
+test('تعليق showConsentForm ثم انتهاء المهلة: فشل مؤقت في مرحلة form', async () => {
+  const calls: string[] = [];
+  const pendingForm = deferred<{ status: string; canRequestAds: boolean; isConsentFormAvailable: boolean }>();
+  const result = await runAdConsentFlow(baseSteps(calls, {
+    platform: 'android',
+    requestConsentInfo: async () => {
+      calls.push('requestConsentInfo');
+      return { status: 'REQUIRED', canRequestAds: false, isConsentFormAvailable: true };
+    },
+    showConsentForm: async () => {
+      calls.push('showConsentForm');
+      return pendingForm.promise;
+    },
+    timeouts: { showConsentForm: 20 },
+  }));
+  assert.equal(result.outcome, 'failed');
+  assert.equal(result.canRequestAds, false);
+  assert.equal(result.diagnostic.stage, 'form');
+  assert.ok(result.diagnostic.error.includes('consent operation timed out: showConsentForm'));
+  assert.equal(calls.includes('initialize'), false);
+  pendingForm.resolve({ status: 'REQUIRED', canRequestAds: true, isConsentFormAvailable: true });
+  await sleep(10);
+  assert.equal(result.outcome, 'failed');
+});
+
+test('تعليق AdMob.initialize ثم انتهاء المهلة: لا تهيئة ثانية متزامنة والمحاولة التالية تعمل', async () => {
+  let initializeRuns = 0;
+  let activeInitialize = 0;
+  let maxActiveInitialize = 0;
+  const pendingInit = deferred<void>();
+  const initialize = createSharedInitializer(async () => {
+    initializeRuns += 1;
+    activeInitialize += 1;
+    maxActiveInitialize = Math.max(maxActiveInitialize, activeInitialize);
+    try {
+      await pendingInit.promise;
+    } finally {
+      activeInitialize -= 1;
+    }
+  });
+  const first = await runAdConsentFlow(baseSteps([], {
+    platform: 'android',
+    requestConsentInfo: async () => ({ status: 'OBTAINED', canRequestAds: true, isConsentFormAvailable: false }),
+    initialize,
+    timeouts: { initialize: 20 },
+  }));
+  assert.equal(first.outcome, 'failed');
+  assert.equal(first.diagnostic.stage, 'initialize');
+  assert.ok(first.diagnostic.error.includes('consent operation timed out: initialize'));
+
+  // محاولة ثانية والتهيئة الأولى ما زالت معلّقة: تنتظر نفس الوعد ولا تبدأ تهيئة ثانية.
+  const second = await runAdConsentFlow(baseSteps([], {
+    platform: 'android',
+    requestConsentInfo: async () => ({ status: 'OBTAINED', canRequestAds: true, isConsentFormAvailable: false }),
+    initialize,
+    timeouts: { initialize: 20 },
+  }));
+  assert.equal(second.outcome, 'failed');
+  assert.equal(initializeRuns, 1, 'تهيئة ثانية متزامنة فوق عملية معلّقة');
+  assert.equal(maxActiveInitialize, 1);
+
+  // اكتمال العملية الأصلية: المحاولة التالية تنجح بلا تهيئة ثانية.
+  pendingInit.resolve();
+  await sleep(10);
+  const third = await runAdConsentFlow(baseSteps([], {
+    platform: 'android',
+    requestConsentInfo: async () => ({ status: 'OBTAINED', canRequestAds: true, isConsentFormAvailable: false }),
+    initialize,
+  }));
+  assert.equal(third.outcome, 'granted');
+  assert.equal(initializeRuns, 1, 'تهيئة إضافية بعد اكتمال العملية');
+});
+
+test('بوّابة الموافقة: مهلة مؤقتة لا تُخزَّن رفضاً والنتيجة القديمة لا تستبدل الأحدث', async () => {
+  const oldInfo = deferred<{ canRequestAds: boolean; isConsentFormAvailable: boolean }>();
+  let runs = 0;
+  const gate = createSharedConsentGate(async () => {
+    runs += 1;
+    const result = await runAdConsentFlow(baseSteps([], {
+      platform: 'android',
+      requestConsentInfo: async () => {
+        if (runs === 1) return oldInfo.promise;
+        return { status: 'OBTAINED', canRequestAds: true, isConsentFormAvailable: false };
+      },
+      timeouts: { requestConsentInfo: 20 },
+    }));
+    return result.outcome;
+  });
+  const first = await gate.ensure();
+  assert.equal(first, false);
+  assert.equal(gate.snapshot(), null, 'الفشل المؤقت حُفظ قراراً');
+  // محاولة جديدة تنجح بينما العملية الأولى القديمة ما زالت معلّقة.
+  const second = await gate.ensure();
+  assert.equal(second, true);
+  assert.equal(gate.snapshot(), 'granted');
+  // وصول نتيجة قديمة بعد نجاح الأحدث لا تستبدل القرار.
+  oldInfo.resolve({ canRequestAds: false, isConsentFormAvailable: true });
+  await sleep(10);
+  assert.equal(gate.snapshot(), 'granted');
+  assert.equal(runs, 2);
+});
+
+test('ATT على iOS: مهلة trackingStatus لا تمنع الإعلان ولا تُحوَّل إلى رفض', async () => {
+  const calls: string[] = [];
+  const result = await runAdConsentFlow(baseSteps(calls, {
+    requestConsentInfo: async () => {
+      calls.push('requestConsentInfo');
+      return { canRequestAds: true, isConsentFormAvailable: false };
+    },
+    trackingStatus: async () => {
+      calls.push('trackingStatus');
+      return new Promise<string>(() => undefined);
+    },
+    timeouts: { trackingStatus: 20 },
+  }));
+  assert.equal(result.outcome, 'granted');
+  assert.equal(result.canRequestAds, true);
+  assert.equal(result.trackingRequested, false);
+  assert.equal(calls.includes('requestTracking'), false);
+});
+
+test('عملية UMP واحدة في المرة: لا نداء ثانٍ متزامن فوق عملية ما زالت معلّقة', async () => {
+  let runs = 0;
+  const first = deferred<string>();
+  const op = createSingleFlightOperation(() => {
+    runs += 1;
+    return runs === 1 ? first.promise : Promise.resolve('second');
+  });
+  const a = op();
+  const b = op();
+  assert.equal(runs, 1, 'بدأ نداءان متزامنان');
+  first.resolve('first');
+  assert.equal(await a, 'first');
+  assert.equal(await b, 'first');
+  await sleep(10);
+  assert.equal(await op(), 'second', 'لم يبدأ نداء جديد بعد انتهاء الأول');
+  assert.equal(runs, 2);
 });

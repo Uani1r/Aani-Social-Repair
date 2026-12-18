@@ -4060,3 +4060,32 @@ test('aria-modal وحدها false→true توقف ثم true→false تستأنف
     fakeDom.restore();
   }
 });
+
+
+test('تشخيص فشل تحميل الشريحة: العملية والنتيجة والحدث، والحدث المتأخر لا يعرض', async () => {
+  await withManager('aani-test-load-diagnostic-fields', async ({ manager, fake }) => {
+    const outcomes: string[] = [];
+    const failures: Array<Record<string, unknown>> = [];
+    assert.equal(await manager.attach('slot-diag', element, {
+      onLoadSettled: (outcome, failure) => {
+        outcomes.push(outcome);
+        if (failure) failures.push({ ...failure });
+      },
+    }), true);
+    assert.equal(await manager.reload('slot-diag'), true);
+    // لا حدث Loaded/FailedToLoad: مهلة التحميل تحسم بفشل مؤقت وتشخيص العملية.
+    await wait(25);
+    assert.deepEqual(outcomes, ['failed']);
+    assert.equal(failures[0]?.operation, 'load');
+    assert.equal(failures[0]?.result, 'timeout');
+    assert.equal(failures[0]?.nativePending, true);
+    assert.equal(failures[0]?.loadEventReceived, false);
+    // nativeAdLoaded متأخر بعد انتهاء المهلة لا يعيد الإبلاغ ولا يعرض إعلاناً متأخراً.
+    fake.emit('nativeAdLoaded', {
+      feedId: 'aani-test-load-diagnostic-fields',
+      slotKey: 'slot-diag',
+    });
+    await tick();
+    assert.deepEqual(outcomes, ['failed']);
+  }, { loadTimeoutMs: 10 });
+});

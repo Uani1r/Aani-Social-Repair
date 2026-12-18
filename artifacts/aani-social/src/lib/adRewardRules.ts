@@ -641,6 +641,103 @@ export interface AdConsentFlowSteps {
   /** حالة ATT الحالية (iOS فقط تُقرأ). */
   trackingStatus: () => Promise<string>;
   requestTracking: () => Promise<void>;
+  /** مهلات مستقلة قابلة للحقن لكل عملية UMP/ATT قد تتعلق. */
+  timeouts?: AdConsentTimeouts;
+  /** ساعة قابلة للحقن لقياس elapsedMs في التشخيص. */
+  now?: () => number;
+}
+
+export type AdConsentOperation =
+  | 'requestConsentInfo'
+  | 'showConsentForm'
+  | 'initialize'
+  | 'trackingStatus'
+  | 'requestTracking';
+
+export type AdConsentTimeouts = Partial<Record<AdConsentOperation, number>>;
+
+/** مهلة افتراضية مستقلة لكل عملية موافقة/تهيئة (الجسر لا يعطي إلغاءً لها). */
+export const AD_CONSENT_OPERATION_TIMEOUT_MS = 8_000;
+
+/** فشل مؤقت لمهلة عملية واحدة: لا رفض موافقة، والعملية الأصلية قد تكون معلّقة. */
+export class AdConsentOperationTimeoutError extends Error {
+  readonly operation: AdConsentOperation;
+  readonly attemptId?: string;
+  readonly startedAt: number;
+  readonly elapsedMs: number;
+  readonly timeoutMs: number;
+  readonly result = 'timeout';
+  readonly nativePending = true;
+  readonly domain = 'ump';
+  constructor(input: {
+    operation: AdConsentOperation;
+    attemptId?: string;
+    timeoutMs: number;
+    startedAt: number;
+    elapsedMs: number;
+  }) {
+    super(`consent operation timed out: ${input.operation}`);
+    this.name = 'AdConsentOperationTimeoutError';
+    this.operation = input.operation;
+    this.attemptId = input.attemptId;
+    this.timeoutMs = input.timeoutMs;
+    this.startedAt = input.startedAt;
+    this.elapsedMs = input.elapsedMs;
+  }
+}
+
+let consentAttemptSequence = 0;
+function nextConsentAttemptId(): string {
+  consentAttemptSequence += 1;
+  return `consent-${consentAttemptSequence}`;
+}
+
+function consentTimeoutMs(
+  steps: AdConsentFlowSteps,
+  operation: AdConsentOperation,
+): number {
+  const configured = steps.timeouts?.[operation];
+  if (Number.isFinite(configured)) return Math.max(1, Math.trunc(configured as number));
+  return AD_CONSENT_OPERATION_TIMEOUT_MS;
+}
+
+/**
+ * ينتظر عملية SDK بحدّ مستقل. عند انتهاء المهلة يُرفض الوعد بخطأ مؤقت
+ * (`AdConsentOperationTimeoutError`)، والعملية الأصلية تبقى معلّقة وتُهمل نتيجتها
+ * المتأخرة — ولا يُنتظر إلغاؤها من الجسر لأنه لا يوفّره.
+ */
+function waitConsentOperation<T>(
+  steps: AdConsentFlowSteps,
+  operation: AdConsentOperation,
+  work: Promise<T>,
+  attemptId?: string,
+): Promise<T> {
+  const timeoutMs = consentTimeoutMs(steps, operation);
+  const now = steps.now ?? Date.now;
+  const startedAt = now();
+  return new Promise<T>((resolve, reject) => {
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (run: () => void): void => {
+      if (done) return;
+      done = true;
+      if (timer !== null) clearTimeout(timer);
+      run();
+    };
+    timer = setTimeout(() => {
+      finish(() => reject(new AdConsentOperationTimeoutError({
+        operation,
+        attemptId,
+        timeoutMs,
+        startedAt,
+        elapsedMs: Math.max(0, now() - startedAt),
+      })));
+    }, timeoutMs);
+    work.then(
+      (value) => finish(() => resolve(value)),
+      (error) => finish(() => reject(error)),
+    );
+  });
 }
 
 /**
@@ -682,10 +779,16 @@ function stoppedConsentFlow(
 export async function runAdConsentFlow(
   steps: AdConsentFlowSteps,
 ): Promise<AdConsentFlowResult> {
+  const attemptId = nextConsentAttemptId();
   // 1) معلومات الموافقة أولاً: قبل التهيئة وقبل أي إعلان.
   let info: AdConsentSnapshot | null | undefined;
   try {
-    info = await steps.requestConsentInfo();
+    info = await waitConsentOperation(
+      steps,
+      'requestConsentInfo',
+      steps.requestConsentInfo(),
+      attemptId,
+    );
   } catch (error) {
     return stoppedConsentFlow('request_info', undefined, error, false);
   }
@@ -699,7 +802,12 @@ export async function runAdConsentFlow(
   if (formNeeded) {
     let shown: AdConsentSnapshot | null | undefined;
     try {
-      shown = await steps.showConsentForm();
+      shown = await waitConsentOperation(
+        steps,
+        'showConsentForm',
+        steps.showConsentForm(),
+        attemptId,
+      );
       consentFormShown = true;
     } catch (error) {
       return stoppedConsentFlow('form', info, error, false);
@@ -728,7 +836,7 @@ export async function runAdConsentFlow(
   // 4) التهيئة مرة واحدة بعد الموافقة: فشلها يمنع تحميل أي إعلان، وهو فشل
   // مؤقت لا رفض، فتُعاد المحاولة في الطلب التالي.
   try {
-    await steps.initialize();
+    await waitConsentOperation(steps, 'initialize', steps.initialize(), attemptId);
   } catch (error) {
     return stoppedConsentFlow('initialize', info, error, consentFormShown);
   }
@@ -738,13 +846,13 @@ export async function runAdConsentFlow(
   if (steps.platform === 'ios' && !consentFormShown) {
     let status = '';
     try {
-      status = await steps.trackingStatus();
+      status = await waitConsentOperation(steps, 'trackingStatus', steps.trackingStatus(), attemptId);
     } catch {
       status = '';
     }
     if (shouldRequestTracking(status)) {
       try {
-        await steps.requestTracking();
+        await waitConsentOperation(steps, 'requestTracking', steps.requestTracking(), attemptId);
         trackingRequested = true;
       } catch {
         trackingRequested = false;
@@ -758,6 +866,25 @@ export async function runAdConsentFlow(
     trackingRequested,
     outcome: 'granted',
     diagnostic: readAdConsentDiagnostic('granted', info),
+  };
+}
+
+/**
+ * عملية واحدة في المرة بلا حفظ نجاح: نداء أثناء العملية ينتظرها (فلا نداء
+ * متزامن ثانٍ فوق عملية أصلية ما زالت تعمل)، وبعد انتهائها يبدأ نداء جديد.
+ */
+export function createSingleFlightOperation<T>(work: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | null = null;
+  return () => {
+    if (!pending) {
+      const current = work();
+      let wrapped!: Promise<T>;
+      wrapped = current.finally(() => {
+        if (pending === wrapped) pending = null;
+      });
+      pending = wrapped;
+    }
+    return pending;
   };
 }
 

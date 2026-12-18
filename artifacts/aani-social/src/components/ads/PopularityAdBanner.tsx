@@ -75,6 +75,29 @@ import { createPlacementRun, type PlacementLease, type PlacementRun } from '@/li
 import { adPreloadQueue } from '@/lib/ads/preload';
 import { AD_RENDER_TIMEOUT_MS, adImpressionSettlement, adShownSettlement } from '@/lib/ads/renderGate';
 import AdFailureNote from '@/components/ads/AdFailureNote';
+
+/**
+ * يوسم خطأ العملية الحقيقية (استيراد/إنشاء/تحميل) للتشخيص الآمن من دون تغيير
+ * نتيجته الأصلية: العملية تُعرض في التشخيص بدل رسالة عامة.
+ */
+function tagAdOperation(error: unknown, operation: string): Error {
+  const message = error instanceof Error
+    ? error.message
+    : typeof error === 'string'
+      ? error
+      : `${operation} failed`;
+  const wrapped = new Error(message) as Error & {
+    operation?: string;
+    result?: string;
+    nativePending?: boolean;
+    cause?: unknown;
+  };
+  wrapped.operation = operation;
+  wrapped.result = 'rejected';
+  wrapped.nativePending = false;
+  wrapped.cause = error;
+  return wrapped;
+}
 /** تدفق الإعلان لهذه النافذة: معرّف واحد، فلا مدير ثانٍ عند إعادة الرسم. */
 const POPULARITY_SHEET_FEED_ID = 'aani-popularity-sheet';
 
@@ -281,7 +304,7 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
       }
       if (!api) {
         // فشل استيراد الإضافة خطأ أصلي يُمرَّر للتشخيص، لا يُسقط إلى no_provider.
-        if (importFailed) throw importError;
+        if (importFailed) throw tagAdOperation(importError, 'import');
         return null;
       }
 
@@ -296,7 +319,10 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
       });
       if (!acquired.ok) {
         // خطأ إنشاء/تهيئة المدير الأصلي يُمرَّر للتشخيص كما هو.
-        if (acquired.error !== undefined) throw acquired.error;
+        if (acquired.error !== undefined) throw tagAdOperation(acquired.error, 'create');
+        if (acquired.reason === 'error') {
+          throw tagAdOperation(new Error('native feed manager create failed'), 'create');
+        }
         return null;
       }
       manager = acquired.manager;
@@ -391,7 +417,7 @@ export default function PopularityAdBanner({ open }: PopularityAdBannerProps) {
               placement: 'popularity_sheet',
               stage,
               reason: adFailureReasonFor({ reason, stage }),
-              error: failure?.error,
+              error: failure,
             });
             if (nextDiagnostic) {
               logAdFailureDiagnostic(nextDiagnostic);

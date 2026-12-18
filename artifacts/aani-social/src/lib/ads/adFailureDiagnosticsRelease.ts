@@ -38,6 +38,13 @@ export interface AdFailureDiagnostic {
   reason?: AdFailureReason;
   consentStage?: AdFailureConsentStage;
   canRequestAds?: string;
+  attemptId?: string;
+  operation?: string;
+  startedAt?: number;
+  elapsedMs?: number;
+  result?: string;
+  nativePending?: boolean;
+  loadEventReceived?: boolean;
   code?: string;
   domain?: string;
   message?: string;

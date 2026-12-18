@@ -28,6 +28,7 @@ import {
   createAdRewardSettlementGate,
   createSharedInitializer,
   createSharedConsentGate,
+  createSingleFlightOperation,
   describeAdConsentDiagnostic,
   interpretAdRewardClaim,
   isPrivacyOptionsRequired,
@@ -135,6 +136,14 @@ const androidConsentGate = createSharedConsentGate(() => runConsentFlow());
 /** مسار iOS والويب: وعد واحد مشترك كما كان (يُحفظ حتى الفشل، وبلا إعادة ضبط). */
 let legacyConsentFlow: Promise<boolean> | null = null;
 
+/**
+ * عملية UMP واحدة في المرة: لا نداء ثانٍ فوق عملية أصلية ما زالت تعمل بعد مهلة.
+ * النتيجة لا تُحفظ بعد انتهاء العملية (قد تتغير بعد النموذج/خيارات الخصوصية)،
+ * ونداء لاحق بعد انتهاء العملية يبدأ عملية جديدة.
+ */
+const requestConsentInfoShared = createSingleFlightOperation(() => AdMob.requestConsentInfo());
+const showConsentFormShared = createSingleFlightOperation(() => AdMob.showConsentForm());
+
 /** تهيئة AdMob مرة واحدة مشتركة (وثائق 8.5.1: بعد canRequestAds). */
 const initializeAdMob = createSharedInitializer(() => AdMob.initialize());
 
@@ -220,9 +229,9 @@ async function runConsentFlow(): Promise<ConsentRead> {
     const result = await runAdConsentFlow({
       platform: Capacitor.getPlatform(),
       initialize: initializeAdMob,
-      requestConsentInfo: () => AdMob.requestConsentInfo(),
+      requestConsentInfo: () => requestConsentInfoShared(),
       // قيم النموذج المُعادة هي قراءة ما بعده (عقد الجسر، ولا قراءة ثانية).
-      showConsentForm: () => AdMob.showConsentForm(),
+      showConsentForm: () => showConsentFormShared(),
       trackingStatus: async () => readTrackingStatus(
         await AdMob.trackingAuthorizationStatus(),
       ),

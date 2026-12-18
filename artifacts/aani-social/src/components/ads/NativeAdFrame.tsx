@@ -368,7 +368,19 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
       }
       if (!api) {
         // فشل استيراد الإضافة خطأ أصلي يُمرَّر للتشخيص، لا يُسقط إلى no_provider.
-        if (importFailed) throw importError;
+        if (importFailed) {
+          const error = new Error(importError instanceof Error ? importError.message : 'import failed') as Error & {
+            operation?: string;
+            result?: string;
+            nativePending?: boolean;
+            cause?: unknown;
+          };
+          error.operation = 'import';
+          error.result = 'rejected';
+          error.nativePending = false;
+          error.cause = importError;
+          throw error;
+        }
         return null;
       }
       const acquired = await acquireNativeFeedManager({
@@ -416,7 +428,7 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
           placement,
           stage,
           reason: adFailureReasonFor({ reason, stage }),
-          error: failure?.error,
+          error: failure,
         });
         if (nextDiagnostic) {
           logAdFailureDiagnostic(nextDiagnostic);
