@@ -218,6 +218,16 @@ export interface AdConsentDiagnostic {
   error: string;
 }
 
+import { sanitizeAdDiagnosticText } from './ads/adDiagnosticSanitize';
+
+/**
+ * ينقّي نص تشخيص UMP قبل عرضه أو تسجيله عبر المنقّي الموحّد نفسه، فيحجب
+ * JWT وBearer والبريد ومعرّفات الجلسات والرموز والمفاتيح والأسرار.
+ */
+function sanitizeUmpDiagnosticText(value: unknown, maxLength = 80): string {
+  return (sanitizeAdDiagnosticText(value, maxLength) ?? '').replace(/\s+/g, ' ').trim();
+}
+
 /** يقرأ القيم الحقيقية في تشخيص آمن؛ الغائب أو غير المتوقع يظهر 'missing'. */
 export function readAdConsentDiagnostic(
   stage: AdConsentStage,
@@ -225,7 +235,7 @@ export function readAdConsentDiagnostic(
   error?: unknown,
 ): AdConsentDiagnostic {
   const text = (value: unknown): string =>
-    typeof value === 'string' && value.trim() ? value.trim() : 'missing';
+    sanitizeUmpDiagnosticText(value, 80) || 'missing';
   const flag = (value: unknown): string =>
     typeof value === 'boolean' ? String(value) : 'missing';
   const message = typeof error === 'string'
@@ -239,7 +249,7 @@ export function readAdConsentDiagnostic(
     canRequestAds: flag(info?.canRequestAds),
     formAvailable: flag(info?.isConsentFormAvailable),
     privacyOptions: text(info?.privacyOptionsRequirementStatus),
-    error: message.replace(/\s+/g, ' ').trim().slice(0, 80),
+    error: sanitizeUmpDiagnosticText(message, 80),
   };
 }
 
@@ -248,15 +258,46 @@ export function describeAdConsentDiagnostic(
   diagnostic: AdConsentDiagnostic | null | undefined,
 ): string {
   if (!diagnostic) return '';
+  const clean = (value: unknown): string =>
+    sanitizeUmpDiagnosticText(value, 80) || 'missing';
   const parts = [
-    `stage=${diagnostic.stage}`,
-    `status=${diagnostic.status}`,
-    `canRequestAds=${diagnostic.canRequestAds}`,
-    `form=${diagnostic.formAvailable}`,
-    `privacy=${diagnostic.privacyOptions}`,
+    `stage=${clean(diagnostic.stage)}`,
+    `status=${clean(diagnostic.status)}`,
+    `canRequestAds=${clean(diagnostic.canRequestAds)}`,
+    `form=${clean(diagnostic.formAvailable)}`,
+    `privacy=${clean(diagnostic.privacyOptions)}`,
   ];
-  if (diagnostic.error) parts.push(`error=${diagnostic.error}`);
+  const error = sanitizeUmpDiagnosticText(diagnostic.error, 80);
+  if (error) parts.push(`error=${error}`);
   return `UMP ${parts.join(' ')}`;
+}
+
+/**
+ * خطأ فشل الموافقة/التهيئة (UMP أو `AdMob.initialize()`): يحمل المرحلة الحقيقية
+ * التي توقف عندها المسار وقيم `canRequestAds` والخطأ الأصلي للتشخيص.
+ *
+ * لا يُرمى عند رفض المستخدم الصريح (`denied`)، بل عند الفشل المؤقت وحده، فتُفرَّق
+ * الموافقة المرفوضة من فشل SDK/التهيئة ولا تُحوَّل حالة UMP وحدها إلى سماح.
+ */
+export class AdConsentError extends Error {
+  readonly consentStage: AdConsentStage;
+  readonly umpStatus: string;
+  readonly canRequestAds: string;
+  readonly formAvailable: string;
+  readonly privacyOptions: string;
+  readonly domain = 'ump';
+  constructor(diagnostic: AdConsentDiagnostic, cause?: unknown) {
+    super(describeAdConsentDiagnostic(diagnostic));
+    this.name = 'AdConsentError';
+    this.consentStage = diagnostic.stage;
+    this.umpStatus = diagnostic.status;
+    this.canRequestAds = diagnostic.canRequestAds;
+    this.formAvailable = diagnostic.formAvailable;
+    this.privacyOptions = diagnostic.privacyOptions;
+    if (cause !== undefined) {
+      (this as Error & { cause?: unknown }).cause = cause;
+    }
+  }
 }
 
 /**
@@ -616,6 +657,8 @@ export interface AdConsentFlowResult {
   outcome: AdConsentOutcome;
   /** تشخيص مؤقت آمن: المرحلة والقيم الحقيقية (مفيد في النجاح أيضاً). */
   diagnostic: AdConsentDiagnostic;
+  /** الخطأ الأصلي من UMP أو `initialize()` عند الفشل المؤقت (للتشخيص). */
+  error?: unknown;
 }
 
 /** توقف المسار: لا تهيئة ولا إعلان، وفشل مؤقت (أو رفض) مع تشخيصه. */
@@ -632,6 +675,7 @@ function stoppedConsentFlow(
     trackingRequested: false,
     outcome,
     diagnostic: readAdConsentDiagnostic(stage, info, error),
+    ...(error !== undefined ? { error } : {}),
   };
 }
 

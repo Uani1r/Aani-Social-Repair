@@ -34,6 +34,7 @@ import { Capacitor } from '@capacitor/core';
 
 import { ensureAdConsent, readSavedAdConsent } from '@/lib/adRewards';
 import {
+  adFailureReasonFor,
   createAdFailureDiagnostic,
   logAdFailureDiagnostic,
   type AdFailureStage,
@@ -62,7 +63,12 @@ function failureResult(
   stage: AdFailureStage,
   error?: unknown,
 ): AdResult {
-  const diagnostic = createAdFailureDiagnostic({ placement, stage, error });
+  const diagnostic = createAdFailureDiagnostic({
+    placement,
+    stage,
+    reason: adFailureReasonFor({ reason, stage }),
+    error,
+  });
   if (diagnostic) {
     logAdFailureDiagnostic(diagnostic);
     return { kind: 'none', reason, diagnostic };

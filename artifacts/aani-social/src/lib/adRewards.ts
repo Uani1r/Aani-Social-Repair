@@ -22,6 +22,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 
 import {
   AD_REWARD_SESSION_FUNCTION,
+  AdConsentError,
   adRewardErrorCode,
   adRewardPlatformHeaders,
   createAdRewardSettlementGate,
@@ -36,6 +37,7 @@ import {
   runAdRewardFlow,
   usesAndroidConsentGate,
   waitForConfirmedReward,
+  type AdConsentDiagnostic,
   type AdRewardFlowSession,
   type AdRewardPhase,
   type AdRewardOutcome,
@@ -142,16 +144,34 @@ let lastConsentRead: ConsentRead = 'failed';
 /** تشخيص آخر قراءة: سطر آمن بلا بيانات شخصية (المرحلة والقيم الحقيقية). */
 let lastConsentDiagnostic = '';
 
+/** تفاصيل آخر قراءة (المرحلة والقيم) والخطأ الأصلي، لتمريرهما إلى تشخيص الإعلانات. */
+let lastConsentDiagnosticInfo: AdConsentDiagnostic | null = null;
+let lastConsentError: unknown;
+
+/**
+ * نتيجة الموافقة أو رمي خطأ التشخيص عند الفشل المؤقت.
+ *
+ * الرفض الصريح (`denied`) يعود false بلا رمي (فلا يُعامل فشل SDK كرفض)، والفشل
+ * المؤقت يرمي `AdConsentError` بمرحلته الحقيقية وقيم UMP وخطئه الأصلي.
+ */
+function settleConsentRead(allowed: boolean): boolean {
+  if (allowed) return true;
+  if (lastConsentRead === 'denied') return false;
+  const diagnostic = lastConsentDiagnosticInfo
+    ?? readAdConsentDiagnostic('decision', undefined);
+  throw new AdConsentError(diagnostic, lastConsentError);
+}
+
 export function ensureAdConsent(): Promise<boolean> {
   if (usesAndroidConsentGate(Capacitor.getPlatform())) {
-    return androidConsentGate.ensure();
+    return androidConsentGate.ensure().then(settleConsentRead);
   }
   if (!legacyConsentFlow) {
     legacyConsentFlow = runConsentFlow()
-      .then((read) => read === 'granted')
+      .then(() => lastConsentRead === 'granted')
       .catch(() => false);
   }
-  return legacyConsentFlow;
+  return legacyConsentFlow.then(settleConsentRead);
 }
 
 /**
@@ -166,17 +186,20 @@ export async function readAdConsent(): Promise<{
 }> {
   if (!isAdMobBridgeAvailable()) {
     lastConsentRead = 'failed';
-    lastConsentDiagnostic = describeAdConsentDiagnostic(
-      readAdConsentDiagnostic('bridge', undefined),
-    );
+    lastConsentDiagnosticInfo = readAdConsentDiagnostic('bridge', undefined);
+    lastConsentDiagnostic = describeAdConsentDiagnostic(lastConsentDiagnosticInfo);
+    lastConsentError = undefined;
     return { read: 'failed', diagnostic: lastConsentDiagnostic };
   }
-  const allowed = await ensureAdConsent();
-  if (allowed) return { read: 'granted', diagnostic: '' };
+  try {
+    await ensureAdConsent();
+  } catch {
+    // الفشل المؤقت يرمي AdConsentError بعد حفظ تشخيصه؛ النتيجة أدناه.
+  }
+  if (lastConsentRead === 'granted') return { read: 'granted', diagnostic: '' };
   // منح سابق لا يفسّر منعاً الآن (بعد خيارات الخصوصية لم تُقرأ الموافقة بعد):
   // هذا فشل مؤقت لا رفض.
-  const read: ConsentRead = lastConsentRead === 'granted' ? 'failed' : lastConsentRead;
-  return { read, diagnostic: lastConsentDiagnostic };
+  return { read: lastConsentRead, diagnostic: lastConsentDiagnostic };
 }
 
 /** Snapshot متزامن لقرار معروف فقط؛ لا يطلب معلومات ولا يفتح نموذج UMP. */
@@ -188,9 +211,9 @@ export function readSavedAdConsent(): ConsentRead {
 async function runConsentFlow(): Promise<ConsentRead> {
   if (!isAdMobBridgeAvailable()) {
     lastConsentRead = 'failed';
-    lastConsentDiagnostic = describeAdConsentDiagnostic(
-      readAdConsentDiagnostic('bridge', undefined),
-    );
+    lastConsentDiagnosticInfo = readAdConsentDiagnostic('bridge', undefined);
+    lastConsentDiagnostic = describeAdConsentDiagnostic(lastConsentDiagnosticInfo);
+    lastConsentError = undefined;
     return 'failed';
   }
   try {
@@ -206,18 +229,20 @@ async function runConsentFlow(): Promise<ConsentRead> {
       requestTracking: () => AdMob.requestTrackingAuthorization(),
     });
     lastConsentRead = result.outcome;
+    lastConsentDiagnosticInfo = result.diagnostic;
     lastConsentDiagnostic = describeAdConsentDiagnostic(result.diagnostic);
+    lastConsentError = result.error;
     // تشخيص مؤقت للجهاز (بلا بيانات شخصية) يُقرأ في سجل WebView ورسالة الفشل.
     if (result.outcome !== 'granted') {
       console.info('[ads][ump]', lastConsentDiagnostic);
     }
     return result.outcome;
-  } catch {
+  } catch (error) {
     // انتهاء غير متوقع خارج الترتيب: فشل مؤقت لا رفض.
     lastConsentRead = 'failed';
-    lastConsentDiagnostic = describeAdConsentDiagnostic(
-      readAdConsentDiagnostic('decision', undefined, 'consent flow rejected'),
-    );
+    lastConsentDiagnosticInfo = readAdConsentDiagnostic('decision', undefined, error);
+    lastConsentDiagnostic = describeAdConsentDiagnostic(lastConsentDiagnosticInfo);
+    lastConsentError = error;
     return 'failed';
   }
 }
@@ -241,6 +266,8 @@ export async function showAdPrivacyOptions(): Promise<boolean> {
       // قرار قديم أو تشخيصه لا يُعرض بعد نموذج خيارات الخصوصية.
       lastConsentRead = 'failed';
       lastConsentDiagnostic = '';
+      lastConsentDiagnosticInfo = null;
+      lastConsentError = undefined;
     }
     return true;
   } catch {

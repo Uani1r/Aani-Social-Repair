@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 
 import { ensureAdConsent } from '@/lib/adRewards';
 import {
+  adFailureReasonFor,
   createAdFailureDiagnostic,
   logAdFailureDiagnostic,
   type AdFailureDiagnostic,
@@ -414,6 +415,7 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
         const nextDiagnostic = createAdFailureDiagnostic({
           placement,
           stage,
+          reason: adFailureReasonFor({ reason, stage }),
           error: failure?.error,
         });
         if (nextDiagnostic) {
@@ -470,6 +472,7 @@ export default function NativeAdFrame({ placement, settings, onResult, runtime }
       const nextDiagnostic = createAdFailureDiagnostic({
         placement,
         stage: 'load',
+        reason: 'loaded_but_not_rendered',
       });
       if (nextDiagnostic) {
         logAdFailureDiagnostic(nextDiagnostic);

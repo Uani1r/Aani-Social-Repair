@@ -502,13 +502,146 @@ test('التشخيص آمن: حقول محددة، بلا بيانات شخصي�
   assert.equal(diagnostic.canRequestAds, 'false');
   assert.equal(diagnostic.formAvailable, 'true');
   assert.equal(diagnostic.privacyOptions, 'missing');
-  // الرسالة مقصوصة على 80 حرفاً وبلا أسطر، فلا تتسع لبيانات شخصية.
-  assert.equal(diagnostic.error.length, 80);
+  // الرسالة مقصوصة على 80 حرفاً بلا أسطر، والبريد والنص الطويل محجوبان.
+  assert.ok(diagnostic.error.length > 0 && diagnostic.error.length <= 80);
   assert.equal(diagnostic.error.includes('\n'), false);
+  assert.equal(diagnostic.error.includes('user@example.com'), false, 'بريد ظاهر في التشخيص');
+  assert.equal(diagnostic.error.includes('x'.repeat(64)), false, 'نص طويل ظاهر في التشخيص');
+  assert.ok(diagnostic.error.includes('[محجوب]'), 'لم تُستبدل البيانات الحساسة');
 
   const line = describeAdConsentDiagnostic(diagnostic);
   assert.ok(line.startsWith('UMP stage=request_info'), line);
   assert.ok(line.includes('status=REQUIRED'), line);
   assert.ok(line.includes('canRequestAds=false'), line);
   assert.equal(describeAdConsentDiagnostic(null), '', 'تشخيص غائب ينتج سطراً');
+});
+
+test('تنقية تشخيص UMP: JWT وBearer والبريد ومعرّفات الجلسات والأسرار', () => {
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-value';
+  const diagnostic = readAdConsentDiagnostic(
+    'request_info',
+    {
+      status: 'REQUIRED Bearer status-token',
+      canRequestAds: false,
+      isConsentFormAvailable: true,
+      privacyOptionsRequirementStatus: 'REQUIRED Bearer privacy-token user2@example.com',
+    },
+    new Error([
+      'Bearer abc.def.ghi',
+      jwt,
+      'user@example.com',
+      'session_id=sess-123456',
+      '123e4567-e89b-12d3-a456-426614174000',
+      'imp-987654321',
+      'secret=super-secret-value',
+      'token: another-secret-token',
+      'x'.repeat(64),
+    ].join(' ')),
+  );
+  const displayed = describeAdConsentDiagnostic(diagnostic);
+  const secrets = [
+    'abc.def.ghi',
+    'eyJhbGciOiJIUzI1NiJ9',
+    'eyJzdWIiOiIxMjM0NTY3ODkwIn0',
+    'signature-value',
+    'user@example.com',
+    'user2@example.com',
+    'status-token',
+    'privacy-token',
+    'sess-123456',
+    '123e4567-e89b-12d3-a456-426614174000',
+    'imp-987654321',
+    'super-secret-value',
+    'another-secret-token',
+    'x'.repeat(64),
+  ];
+  for (const secret of secrets) {
+    assert.equal(diagnostic.error.includes(secret), false, `لم يُحجب الخطأ: ${secret}`);
+    assert.equal(diagnostic.status.includes(secret), false, `لم تُحجب الحالة: ${secret}`);
+    assert.equal(diagnostic.privacyOptions.includes(secret), false, `لم تُحجب الخصوصية: ${secret}`);
+    assert.equal(displayed.includes(secret), false, `لم يُحجب المعروض: ${secret}`);
+  }
+  assert.ok(diagnostic.error.includes('[محجوب]'), 'الخطأ لم يُنقَّ');
+  assert.ok(diagnostic.status.includes('[محجوب]'), 'الحالة لم تُنقَّ');
+  assert.ok(diagnostic.privacyOptions.includes('[محجوب]'), 'قيمة الخصوصية لم تُنقَّ');
+  assert.ok(displayed.includes('[محجوب]'), 'السطر المعروض لم يُنقَّ');
+
+  // describeAdConsentDiagnostic ينقّي أيضاً تشخيصاً مبنياً يدوياً قبل عرضه/تسجيله.
+  const rawLine = describeAdConsentDiagnostic({
+    stage: 'form',
+    status: 'REQUIRED Bearer status-only-token',
+    canRequestAds: 'false user3@example.com',
+    formAvailable: 'true',
+    privacyOptions: 'session_id=privacy-session',
+    error: `Authorization: Bearer access-token ${jwt} secret=raw-secret-value`,
+  });
+  for (const secret of [
+    'status-only-token',
+    'user3@example.com',
+    'privacy-session',
+    'access-token',
+    'eyJhbGciOiJIUzI1NiJ9',
+    'eyJzdWIiOiIxMjM0NTY3ODkwIn0',
+    'signature-value',
+    'raw-secret-value',
+  ]) {
+    assert.equal(rawLine.includes(secret), false, `لم يُحجب المعروض اليدوي: ${secret}`);
+  }
+  assert.ok(rawLine.includes('[محجوب]'), 'السطر اليدوي لم يُنقَّ');
+});
+
+
+
+test('تنقية UMP تغطي camelCase وsnake_case وkebab-case وAuthorization وCookie وBearer', () => {
+  const cases: Array<{ input: string; key: string; secret: string }> = [
+    { input: 'accessToken=UMP_CAMEL_ACCESS', key: 'accessToken', secret: 'UMP_CAMEL_ACCESS' },
+    { input: 'refreshToken="UMP_CAMEL_REFRESH"', key: 'refreshToken', secret: 'UMP_CAMEL_REFRESH' },
+    { input: "apiKey='UMP_CAMEL_KEY'", key: 'apiKey', secret: 'UMP_CAMEL_KEY' },
+    { input: 'clientSecret=UMP_CAMEL_SECRET', key: 'clientSecret', secret: 'UMP_CAMEL_SECRET' },
+    { input: 'access_token=UMP_SNAKE_ACCESS', key: 'access_token', secret: 'UMP_SNAKE_ACCESS' },
+    { input: 'refresh_token=UMP_SNAKE_REFRESH', key: 'refresh_token', secret: 'UMP_SNAKE_REFRESH' },
+    { input: 'api_key=UMP_SNAKE_KEY', key: 'api_key', secret: 'UMP_SNAKE_KEY' },
+    { input: 'client_secret=UMP_SNAKE_SECRET', key: 'client_secret', secret: 'UMP_SNAKE_SECRET' },
+    { input: 'access-token=UMP_KEBAB_ACCESS', key: 'access-token', secret: 'UMP_KEBAB_ACCESS' },
+    { input: 'refresh-token=UMP_KEBAB_REFRESH', key: 'refresh-token', secret: 'UMP_KEBAB_REFRESH' },
+    { input: 'api-key=UMP_KEBAB_KEY', key: 'api-key', secret: 'UMP_KEBAB_KEY' },
+    { input: 'client-secret=UMP_KEBAB_SECRET', key: 'client-secret', secret: 'UMP_KEBAB_SECRET' },
+    { input: 'Authorization: Bearer UMP_BEARER_TOKEN', key: 'Authorization', secret: 'UMP_BEARER_TOKEN' },
+    { input: 'Cookie: session=UMP_COOKIE_SECRET; token=UMP_COOKIE_TOKEN', key: 'Cookie', secret: 'UMP_COOKIE_TOKEN' },
+    { input: 'Bearer UMP_STANDALONE_BEARER', key: 'Bearer', secret: 'UMP_STANDALONE_BEARER' },
+  ];
+  for (const { input, key, secret } of cases) {
+    const diagnostic = readAdConsentDiagnostic(
+      'decision',
+      { status: 'REQUIRED', canRequestAds: false, isConsentFormAvailable: true },
+      new Error(input),
+    );
+    assert.ok(diagnostic.error.includes(key), `اسم المفتاح محجوب في القراءة: ${key}`);
+    assert.equal(diagnostic.error.includes(secret), false, `لم تُحجب القيمة: ${secret}`);
+    const line = describeAdConsentDiagnostic(diagnostic);
+    assert.ok(line.includes(key), `اسم المفتاح محجوب في العرض: ${key}`);
+    assert.equal(line.includes(secret), false, `لم تُحجب القيمة في العرض: ${secret}`);
+    assert.ok(line.includes('[محجوب]'), `البديل غائب في العرض: ${line}`);
+  }
+
+  const described = describeAdConsentDiagnostic({
+    stage: 'form',
+    status: 'REQUIRED accessToken=MANUAL_CAMEL',
+    canRequestAds: 'false api_key=MANUAL_SNAKE',
+    formAvailable: 'true',
+    privacyOptions: 'client-secret=MANUAL_KEBAB',
+    error: 'Authorization: Bearer MANUAL_BEARER Cookie: session=MANUAL_COOKIE',
+  });
+  for (const key of ['accessToken', 'api_key', 'client-secret', 'Authorization', 'Cookie']) {
+    assert.ok(described.includes(key), `اسم المفتاح محجوب في العرض المباشر: ${key}`);
+  }
+  for (const secret of [
+    'MANUAL_CAMEL',
+    'MANUAL_SNAKE',
+    'MANUAL_KEBAB',
+    'MANUAL_BEARER',
+    'MANUAL_COOKIE',
+  ]) {
+    assert.equal(described.includes(secret), false, `لم تُحجب القيمة في العرض المباشر: ${secret}`);
+  }
 });

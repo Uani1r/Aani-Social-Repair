@@ -11,6 +11,9 @@
  */
 
 import type { AdPlacement } from './types';
+import { sanitizeAdDiagnosticText } from './adDiagnosticSanitize';
+
+export { sanitizeAdDiagnosticText };
 
 declare const __AD_FAILURE_DIAGNOSTICS__: boolean | undefined;
 
@@ -29,9 +32,40 @@ export type AdDiagnosticPlacement = AdPlacement | 'popularity_sheet';
 /** مرحلة الفشل: من الموافقة حتى العرض. */
 export type AdFailureStage = 'consent' | 'prepare' | 'attach' | 'load' | 'show';
 
+/**
+ * مرحلة UMP الفعلية التي توقف عندها مسار الموافقة/التهيئة.
+ * (تطابق `AdConsentStage` في `adRewardRules` بلا استيراد وقت تشغيل.)
+ */
+export type AdFailureConsentStage =
+  | 'bridge'
+  | 'request_info'
+  | 'form'
+  | 'read_after_form'
+  | 'initialize'
+  | 'decision'
+  | 'granted';
+
+/** تصنيف الفشل للتشخيص: يفرّق المهلة وفشل SDK والتحميل بلا ظهور والرفض. */
+export type AdFailureReason =
+  | 'consent_denied'
+  | 'consent_failed'
+  | 'sdk_timeout'
+  | 'sdk_error'
+  | 'loaded_but_not_rendered'
+  | 'no_inventory'
+  | 'no_provider'
+  | 'cancelled'
+  | 'error';
+
 export interface AdFailureDiagnostic {
   placement: AdDiagnosticPlacement;
   stage: AdFailureStage;
+  /** السبب المصنَّف: مهلة/فشل SDK/تحميل بلا ظهور/رفض موافقة... إن وُجد. */
+  reason?: AdFailureReason;
+  /** مرحلة UMP الفعلية عند فشل الموافقة أو `AdMob.initialize()` إن وُجدت. */
+  consentStage?: AdFailureConsentStage;
+  /** قيمة `canRequestAds` الحقيقية من UMP وقت الفشل ('true'/'false'/'missing'). */
+  canRequestAds?: string;
   /** رمز خطأ SDK الأصلي إن وصل؛ لا يُخترع أبداً. */
   code?: string;
   domain?: string;
@@ -42,29 +76,28 @@ export interface AdFailureDiagnostic {
 }
 
 export interface AdFailureDetails {
+  consentStage?: AdFailureConsentStage;
+  canRequestAds?: string;
   code?: string;
   domain?: string;
   message?: string;
   raw?: string;
 }
 
-const REDACTED = '[محجوب]';
+const CONSENT_STAGES: ReadonlySet<string> = new Set<string>([
+  'bridge',
+  'request_info',
+  'form',
+  'read_after_form',
+  'initialize',
+  'decision',
+  'granted',
+]);
 
-/** حجب الأسرار والمعرّفات من نص التشخيص (لا يُسجَّل ما يُعرّف مستخدماً أو حجزاً). */
-export function sanitizeAdDiagnosticText(value: unknown, maxLength = 400): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  let text = value.trim();
-  if (!text) return undefined;
-  text = text
-    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, `Bearer ${REDACTED}`)
-    .replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b/g, REDACTED)
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, REDACTED)
-    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, REDACTED)
-    .replace(/\bimp-[A-Za-z0-9_-]+/gi, `imp-${REDACTED}`)
-    .replace(/[A-Za-z0-9._~+/=-]{40,}/g, REDACTED);
-  const limit = Number.isFinite(maxLength) ? Math.max(1, Math.trunc(maxLength)) : 400;
-  if (text.length > limit) text = `${text.slice(0, limit)}…`;
-  return text;
+function readConsentStage(value: unknown): AdFailureConsentStage | undefined {
+  return typeof value === 'string' && CONSENT_STAGES.has(value)
+    ? value as AdFailureConsentStage
+    : undefined;
 }
 
 function readField(record: Record<string, unknown>, key: string): unknown {
@@ -97,6 +130,19 @@ function collectDetails(
   if (!out.domain) {
     const domain = readField(record, 'domain');
     if (typeof domain === 'string') out.domain = sanitizeAdDiagnosticText(domain, 120);
+  }
+  if (!out.consentStage) {
+    const consentStage = readConsentStage(readField(record, 'consentStage'));
+    if (consentStage) out.consentStage = consentStage;
+  }
+  if (!out.canRequestAds) {
+    const canRequestAds = readField(record, 'canRequestAds');
+    if (typeof canRequestAds === 'boolean') {
+      out.canRequestAds = canRequestAds ? 'true' : 'false';
+    } else if (typeof canRequestAds === 'string') {
+      const text = sanitizeAdDiagnosticText(canRequestAds, 20);
+      if (text) out.canRequestAds = text;
+    }
   }
   if (!out.message) {
     const message = readField(record, 'message') ?? readField(record, 'errorMessage');
@@ -136,6 +182,7 @@ export function readAdFailureDetails(error: unknown): AdFailureDetails {
 export function createAdFailureDiagnostic(input: {
   placement: AdDiagnosticPlacement;
   stage: AdFailureStage;
+  reason?: AdFailureReason;
   error?: unknown;
   now?: () => number;
 }): AdFailureDiagnostic | undefined {
@@ -145,21 +192,75 @@ export function createAdFailureDiagnostic(input: {
   return {
     placement: input.placement,
     stage: input.stage,
+    ...(input.reason !== undefined ? { reason: input.reason } : {}),
     ...details,
     at: clock(),
   };
 }
 
-/** نص عربي قصير للتشخيص: الموضع والمرحلة والرمز (أو «غير متوفر» بلا اختراع). */
+const FAILURE_REASON_LABELS: Record<AdFailureReason, string> = {
+  consent_denied: 'رفض الموافقة (قرار صريح)',
+  consent_failed: 'فشل قراءة الموافقة/التهيئة (فشل مؤقت)',
+  sdk_timeout: 'مهلة انتظار SDK',
+  sdk_error: 'فشل SDK الأصلي',
+  loaded_but_not_rendered: 'نجاح التحميل دون ظهور فعلي',
+  no_inventory: 'لا مخزون',
+  no_provider: 'لا مزوّد/وحدة',
+  cancelled: 'أُلغي الطلب',
+  error: 'خطأ',
+};
+
+/**
+ * تصنيف سبب الفشل من سبب دورة الطلب ومرحلتها.
+ *
+ * - `deadline` → مهلة SDK (لا تُصنَّف فشل SDK أصلي ولا no_inventory).
+ * - `consent` → رفض الموافقة الصريح، و`error` في مرحلة consent → فشل الموافقة/التهيئة.
+ * - `error` في attach/load → فشل SDK الأصلي، و`no_inventory`/`no_provider` كما هما.
+ * - `loaded_but_not_rendered` يُمرَّر صراحةً من مؤقّت الرسم فلا يُخلط بالمهلة.
+ */
+export function adFailureReasonFor(input: {
+  reason: string;
+  stage: AdFailureStage;
+}): AdFailureReason {
+  if (input.reason === 'deadline') return 'sdk_timeout';
+  if (input.reason === 'consent') return 'consent_denied';
+  if (input.reason === 'cancelled') return 'cancelled';
+  if (input.reason === 'no_inventory') return 'no_inventory';
+  if (input.reason === 'no_provider') return 'no_provider';
+  if (input.stage === 'consent') return 'consent_failed';
+  if (input.reason === 'error') return 'sdk_error';
+  return 'error';
+}
+
+/** نص عربي قصير للتشخيص: الموضع والمرحلة والسبب والرمز (أو «غير متوفر» بلا اختراع). */
 export function formatAdFailureDiagnostic(diagnostic: AdFailureDiagnostic): string {
+  const safe = (value: string | undefined, maxLength = 400): string | undefined => (
+    value === undefined ? undefined : sanitizeAdDiagnosticText(value, maxLength)
+  );
   const lines = [
     `الموضع: ${diagnostic.placement}`,
     `المرحلة: ${diagnostic.stage}`,
-    `الرمز: ${diagnostic.code ?? 'غير متوفر'}`,
-    `النطاق: ${diagnostic.domain ?? 'غير متوفر'}`,
-    `الرسالة: ${diagnostic.message ?? 'غير متوفرة'}`,
   ];
-  if (diagnostic.raw) lines.push(`الخطأ الخام: ${diagnostic.raw}`);
+  if (diagnostic.reason) {
+    lines.push(`السبب: ${FAILURE_REASON_LABELS[diagnostic.reason]}`);
+  }
+  if (diagnostic.consentStage) {
+    lines.push(`مرحلة الموافقة: ${diagnostic.consentStage}`);
+  }
+  const canRequestAds = safe(diagnostic.canRequestAds, 40);
+  if (canRequestAds) {
+    lines.push(`canRequestAds: ${canRequestAds}`);
+  }
+  const code = safe(diagnostic.code, 40) ?? 'غير متوفر';
+  const domain = safe(diagnostic.domain, 120) ?? 'غير متوفر';
+  const message = safe(diagnostic.message) ?? 'غير متوفرة';
+  lines.push(
+    `الرمز: ${code}`,
+    `النطاق: ${domain}`,
+    `الرسالة: ${message}`,
+  );
+  const raw = safe(diagnostic.raw);
+  if (raw) lines.push(`الخطأ الخام: ${raw}`);
   return lines.join('\n');
 }
 

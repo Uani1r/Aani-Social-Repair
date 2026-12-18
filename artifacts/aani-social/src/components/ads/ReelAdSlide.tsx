@@ -4,6 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { resumeBackgroundMedia, suspendBackgroundMedia } from '@/lib/activeVideo';
 import { ensureAdConsent } from '@/lib/adRewards';
 import {
+  adFailureReasonFor,
   createAdFailureDiagnostic,
   logAdFailureDiagnostic,
   type AdFailureDiagnostic,
@@ -392,6 +393,7 @@ export default function ReelAdSlide({
         const nextDiagnostic = createAdFailureDiagnostic({
           placement: 'reels',
           stage,
+          reason: adFailureReasonFor({ reason, stage }),
           error: failure?.error,
         });
         if (nextDiagnostic) {
@@ -449,6 +451,7 @@ export default function ReelAdSlide({
       const nextDiagnostic = createAdFailureDiagnostic({
         placement: 'reels',
         stage: 'load',
+        reason: 'loaded_but_not_rendered',
       });
       if (nextDiagnostic) {
         logAdFailureDiagnostic(nextDiagnostic);

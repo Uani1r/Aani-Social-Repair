@@ -13,11 +13,19 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import {
+  adFailureReasonFor,
   createAdFailureDiagnostic,
   formatAdFailureDiagnostic,
+  logAdFailureDiagnostic,
   readAdFailureDetails,
+  sanitizeAdDiagnosticText,
 } from './adFailureDiagnostics';
 import * as releaseDiagnostics from './adFailureDiagnosticsRelease';
+import {
+  AdConsentError,
+  runAdConsentFlow,
+  type AdConsentFlowSteps,
+} from '../adRewardRules';
 import {
   acquireNativeFeedManager,
   createNativeFeedManager,
@@ -508,7 +516,7 @@ test('preload: رمي prepareAd المباشر يُحفظ في failure بلا خ
   assert.equal(failure?.state === 'error' ? failure.error : null, original);
 });
 
-test('التشخيص: يُنقّى النص ولا يُخترع رمز خطأ ولا حقل شكلي', () => {
+test('تنقية النصوص ومنع اختراع رمز خطأ عند غيابه', () => {
   const secret = [
     'Bearer abc.def.ghi',
     'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-value',
@@ -542,6 +550,306 @@ test('التشخيص: يُنقّى النص ولا يُخترع رمز خطأ و
   const text = formatAdFailureDiagnostic(diagnostic);
   assert.ok(text.includes('الرمز: غير متوفر'), 'لم يُعلن غياب الرمز');
   assert.ok(text.includes('stories') && text.includes('consent'));
+});
+
+test('التنقية الموحدة: camelCase وsnake_case وkebab-case وقيم مقتبسة وغير مقتبسة', () => {
+  const pairs: Array<[string, string]> = [
+    ['accessToken', 'SECRET_ACCESS_CAMEL'],
+    ['refreshToken', 'SECRET_REFRESH_CAMEL'],
+    ['apiKey', 'SECRET_APIKEY_CAMEL'],
+    ['clientSecret', 'SECRET_CLIENT_CAMEL'],
+    ['access_token', 'SECRET_ACCESS_SNAKE'],
+    ['refresh_token', 'SECRET_REFRESH_SNAKE'],
+    ['api_key', 'SECRET_APIKEY_SNAKE'],
+    ['client_secret', 'SECRET_CLIENT_SNAKE'],
+    ['access-token', 'SECRET_ACCESS_KEBAB'],
+    ['refresh-token', 'SECRET_REFRESH_KEBAB'],
+    ['api-key', 'SECRET_APIKEY_KEBAB'],
+    ['client-secret', 'SECRET_CLIENT_KEBAB'],
+    ['sessionId', 'SECRET_SESSION_CAMEL'],
+    ['session_id', 'SECRET_SESSION_SNAKE'],
+    ['session-id', 'SECRET_SESSION_KEBAB'],
+    ['x-api-key', 'SECRET_X_API_KEY'],
+  ];
+  for (const [key, secret] of pairs) {
+    for (const value of [secret, `"${secret} with spaces"`, `'${secret} single'`]) {
+      const text = sanitizeAdDiagnosticText(`${key}=${value}`);
+      assert.ok(text, `نص فارغ للمفتاح ${key}`);
+      assert.ok(text?.includes(key), `اسم المفتاح محجوب: ${key}`);
+      assert.equal(text?.includes(secret), false, `لم تُحجب القيمة: ${secret}`);
+      assert.equal(text?.includes('with spaces'), false, 'قيمة مقتبسة لم تُحجب بالكامل');
+      assert.equal(text?.includes('single'), false, 'قيمة مفردة مقتبسة لم تُحجب');
+      assert.ok(text?.includes('[محجوب]'), `البديل غائب للمفتاح ${key}`);
+    }
+  }
+});
+
+test('التنقية الموحدة: Authorization وCookie وBearer والرموز الطويلة والبريد وJWT', () => {
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-value';
+  const uuid = '123e4567-e89b-12d3-a456-426614174000';
+  const longToken = 'z'.repeat(64);
+  const cases: Array<{ input: string; keys: string[]; secrets: string[] }> = [
+    {
+      input: `Authorization: Bearer ${jwt}`,
+      keys: ['Authorization'],
+      secrets: ['Bearer' + ' ' + jwt, jwt, 'eyJhbGciOiJIUzI1NiJ9', 'signature-value'],
+    },
+    {
+      input: `authorization=Bearer bearer-secret-token`,
+      keys: ['authorization'],
+      secrets: ['bearer-secret-token'],
+    },
+    {
+      input: `Authorization: "Bearer quoted-bearer-secret"`,
+      keys: ['Authorization'],
+      secrets: ['quoted-bearer-secret'],
+    },
+    {
+      input: 'Cookie: sessionId=cookie-session-secret; token=cookie-token-secret',
+      keys: ['Cookie'],
+      secrets: ['cookie-session-secret', 'cookie-token-secret'],
+    },
+    {
+      input: 'set-cookie: session_id=set-cookie-secret; Path=/; HttpOnly',
+      keys: ['set-cookie'],
+      secrets: ['set-cookie-secret'],
+    },
+    {
+      input: 'Cookie: session=cookie-session accessToken=cookie-camel-secret',
+      keys: ['Cookie', 'accessToken'],
+      secrets: ['cookie-session', 'cookie-camel-secret'],
+    },
+    {
+      input: 'Bearer standalone-bearer-secret',
+      keys: ['Bearer'],
+      secrets: ['standalone-bearer-secret'],
+    },
+    {
+      input: `user@example.com ${jwt} ${uuid} imp-987654321 ${longToken}`,
+      keys: [],
+      secrets: ['user@example.com', jwt, uuid, 'imp-987654321', longToken],
+    },
+  ];
+  for (const { input, keys, secrets } of cases) {
+    const text = sanitizeAdDiagnosticText(input);
+    assert.ok(text, `نص فارغ: ${input}`);
+    for (const key of keys) {
+      assert.ok(text?.includes(key), `اسم المفتاح محجوب: ${key} في ${text}`);
+    }
+    for (const secret of secrets) {
+      assert.equal(text?.includes(secret), false, `لم يُحجب: ${secret} في ${text}`);
+    }
+    assert.ok(text?.includes('[محجوب]'), `البديل غائب: ${text}`);
+  }
+});
+
+test('تنقية مسارات Debug: القراءة والبناء والعرض والتسجيل بلا خطأ خام', () => {
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-value';
+  const error = {
+    code: 3,
+    domain: 'com.google.android.gms.ads',
+    message: `Bearer bearer-secret user@example.com apiKey=api-secret ${jwt}`,
+    nativeError: new Error(
+      'Cookie: session=cookie-secret; accessToken=access-camel-secret secret=top-secret',
+    ),
+  };
+  const details = readAdFailureDetails(error);
+  const detailsText = [details.code, details.domain, details.message, details.raw]
+    .filter(Boolean)
+    .join(' ');
+  for (const secret of [
+    'bearer-secret',
+    'user@example.com',
+    'api-secret',
+    'eyJhbGciOiJIUzI1NiJ9',
+    'cookie-secret',
+    'access-camel-secret',
+    'top-secret',
+  ]) {
+    assert.equal(detailsText.includes(secret), false, `تسرّب في القراءة: ${secret}`);
+  }
+  assert.ok(detailsText.includes('apiKey'), 'اسم المفتاح محجوب في القراءة');
+
+  const diagnostic = withDiagnostics(() => createAdFailureDiagnostic({
+    placement: 'home_feed',
+    stage: 'load',
+    reason: adFailureReasonFor({ reason: 'error', stage: 'load' }),
+    error,
+  }));
+  assert.ok(diagnostic);
+  const formatted = formatAdFailureDiagnostic(diagnostic);
+  for (const secret of [
+    'bearer-secret',
+    'user@example.com',
+    'api-secret',
+    'eyJhbGciOiJIUzI1NiJ9',
+    'cookie-secret',
+    'access-camel-secret',
+    'top-secret',
+  ]) {
+    assert.equal(formatted.includes(secret), false, `تسرّب في العرض: ${secret}`);
+  }
+  assert.ok(formatted.includes('apiKey'), 'اسم المفتاح محجوب في العرض');
+  assert.ok(formatted.includes('[محجوب]'));
+
+  // حتى تشخيص مبني يدوياً بحقول خام: العرض ينقّي كل الحقول.
+  const manual = formatAdFailureDiagnostic({
+    placement: 'home_feed',
+    stage: 'load',
+    code: '3 accessToken=code-secret',
+    domain: 'Authorization: Bearer domain-secret user@example.com',
+    message: 'Cookie: session=message-cookie-secret',
+    raw: `refresh_token=raw-secret ${jwt}`,
+    canRequestAds: 'false apiKey=can-secret',
+    at: 1,
+  });
+  for (const secret of [
+    'code-secret',
+    'domain-secret',
+    'user@example.com',
+    'message-cookie-secret',
+    'raw-secret',
+    'can-secret',
+    'eyJhbGciOiJIUzI1NiJ9',
+  ]) {
+    assert.equal(manual.includes(secret), false, `تسرّب في العرض اليدوي: ${secret}`);
+  }
+  for (const key of ['accessToken', 'Authorization', 'Cookie', 'refresh_token', 'apiKey']) {
+    assert.ok(manual.includes(key), `اسم المفتاح محجوب في العرض اليدوي: ${key}`);
+  }
+
+  let logged = '';
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    logged += args.map((value) => String(value)).join(' ');
+  };
+  try {
+    withDiagnostics(() => logAdFailureDiagnostic(diagnostic));
+  } finally {
+    console.warn = originalWarn;
+  }
+  for (const secret of [
+    'bearer-secret',
+    'user@example.com',
+    'api-secret',
+    'eyJhbGciOiJIUzI1NiJ9',
+    'cookie-secret',
+    'access-camel-secret',
+    'top-secret',
+  ]) {
+    assert.equal(logged.includes(secret), false, `تسرّب في التسجيل: ${secret}`);
+  }
+  assert.ok(logged.includes('apiKey'), 'اسم المفتاح محجوب في التسجيل');
+});
+
+function consentSteps(overrides: Partial<AdConsentFlowSteps> = {}): AdConsentFlowSteps {
+  return {
+    platform: 'android',
+    initialize: async () => undefined,
+    requestConsentInfo: async () => ({
+      status: 'REQUIRED',
+      canRequestAds: false,
+      isConsentFormAvailable: true,
+    }),
+    showConsentForm: async () => ({
+      status: 'REQUIRED',
+      canRequestAds: true,
+      isConsentFormAvailable: true,
+    }),
+    trackingStatus: async () => 'notDetermined',
+    requestTracking: async () => undefined,
+    ...overrides,
+  };
+}
+
+test('تشخيص UMP/initialize: المرحلة الفعلية وcanRequestAds والخطأ الأصلي تصل إلى التشخيص', async () => {
+  const infoError = new Error('UMP info failed Bearer secret-token');
+  const infoResult = await runAdConsentFlow(consentSteps({
+    requestConsentInfo: async () => {
+      throw infoError;
+    },
+  }));
+  assert.equal(infoResult.outcome, 'failed');
+  assert.equal(infoResult.error, infoError);
+  assert.equal(infoResult.diagnostic.stage, 'request_info');
+  assert.equal(infoResult.diagnostic.canRequestAds, 'missing');
+
+  const initError = new Error('initialize failed code 7');
+  const initResult = await runAdConsentFlow(consentSteps({
+    initialize: async () => {
+      throw initError;
+    },
+  }));
+  assert.equal(initResult.outcome, 'failed');
+  assert.equal(initResult.error, initError);
+  assert.equal(initResult.diagnostic.stage, 'initialize');
+  assert.equal(initResult.diagnostic.canRequestAds, 'true');
+
+  for (const result of [infoResult, initResult]) {
+    const error = new AdConsentError(result.diagnostic, result.error);
+    assert.equal(error.consentStage, result.diagnostic.stage);
+    assert.equal(error.canRequestAds, result.diagnostic.canRequestAds);
+    const details = readAdFailureDetails(error);
+    assert.equal(details.domain, 'ump');
+    assert.equal(details.consentStage, result.diagnostic.stage);
+    assert.equal(details.canRequestAds, result.diagnostic.canRequestAds);
+    assert.ok(details.message?.includes(`stage=${result.diagnostic.stage}`));
+    assert.ok(details.message?.includes(`canRequestAds=${result.diagnostic.canRequestAds}`));
+    assert.equal(details.message?.includes('secret-token'), false, 'لم يُحجب الرمز الحساس');
+
+    const diagnostic = withDiagnostics(() => createAdFailureDiagnostic({
+      placement: 'home_feed',
+      stage: 'consent',
+      reason: adFailureReasonFor({ reason: 'error', stage: 'consent' }),
+      error,
+    }));
+    assert.ok(diagnostic);
+    assert.equal(diagnostic.reason, 'consent_failed');
+    assert.equal(diagnostic.consentStage, result.diagnostic.stage);
+    assert.equal(diagnostic.canRequestAds, result.diagnostic.canRequestAds);
+    assert.equal(diagnostic.domain, 'ump');
+    const text = formatAdFailureDiagnostic(diagnostic);
+    assert.ok(text.includes(`مرحلة الموافقة: ${result.diagnostic.stage}`));
+    assert.ok(text.includes(`canRequestAds: ${result.diagnostic.canRequestAds}`));
+    assert.ok(text.includes('السبب: فشل قراءة الموافقة/التهيئة'));
+    assert.ok(text.includes(result.diagnostic.stage));
+  }
+});
+
+test('تشخيص الفشل: مهلة SDK وفشل SDK الأصلي والتحميل بلا ظهور منفصلة', () => {
+  assert.equal(adFailureReasonFor({ reason: 'deadline', stage: 'load' }), 'sdk_timeout');
+  assert.equal(adFailureReasonFor({ reason: 'error', stage: 'load' }), 'sdk_error');
+  assert.equal(adFailureReasonFor({ reason: 'error', stage: 'consent' }), 'consent_failed');
+  assert.equal(adFailureReasonFor({ reason: 'consent', stage: 'consent' }), 'consent_denied');
+
+  const timeout = withDiagnostics(() => createAdFailureDiagnostic({
+    placement: 'home_feed',
+    stage: 'load',
+    reason: adFailureReasonFor({ reason: 'deadline', stage: 'load' }),
+  }));
+  const sdk = withDiagnostics(() => createAdFailureDiagnostic({
+    placement: 'home_feed',
+    stage: 'load',
+    reason: adFailureReasonFor({ reason: 'error', stage: 'load' }),
+    error: { code: 3, domain: 'com.google.android.gms.ads', message: 'ad failed to load' },
+  }));
+  const render = withDiagnostics(() => createAdFailureDiagnostic({
+    placement: 'popularity_sheet',
+    stage: 'load',
+    reason: 'loaded_but_not_rendered',
+  }));
+  assert.ok(timeout && sdk && render);
+  assert.equal(timeout.reason, 'sdk_timeout');
+  assert.equal(timeout.code, undefined, 'رمز مخترع لمهلة');
+  assert.equal(sdk.reason, 'sdk_error');
+  assert.equal(sdk.code, '3');
+  assert.equal(render.reason, 'loaded_but_not_rendered');
+  assert.equal(render.code, undefined);
+  const texts = [timeout, sdk, render].map(formatAdFailureDiagnostic);
+  assert.ok(texts[0].includes('السبب: مهلة انتظار SDK'));
+  assert.ok(texts[1].includes('السبب: فشل SDK الأصلي'));
+  assert.ok(texts[2].includes('السبب: نجاح التحميل دون ظهور فعلي'));
+  assert.equal(new Set(texts.map((text) => text.split('\n')[2])).size, 3, 'الأنواع الثلاثة غير متميزة');
 });
 
 test('العزل: بلا علامة بناء لا تشخيص، وبديل Release بلا نصوص ولا تسجيل', () => {
@@ -583,6 +891,24 @@ test('العزل: بلا علامة بناء لا تشخيص، وبديل Releas
     console.warn = originalWarn;
   }
   assert.equal(logs, 0, 'تسجيل في Release');
+
+  const releaseSafe = releaseDiagnostics.sanitizeAdDiagnosticText(
+    'accessToken=release-camel Cookie: session=release-cookie '
+    + 'Authorization: Bearer release-bearer user@example.com',
+  );
+  assert.ok(releaseSafe, 'تنقية Release فارغة');
+  for (const secret of [
+    'release-camel',
+    'release-cookie',
+    'release-bearer',
+    'user@example.com',
+  ]) {
+    assert.equal(releaseSafe?.includes(secret), false, `تسرّب في تنقية Release: ${secret}`);
+  }
+  for (const key of ['accessToken', 'Cookie', 'Authorization']) {
+    assert.ok(releaseSafe?.includes(key), `اسم المفتاح محجوب في Release: ${key}`);
+  }
+  assert.ok(releaseSafe?.includes('[محجوب]'), 'بديل التنقية غائب في Release');
 
   const releaseModule = read('src/lib/ads/adFailureDiagnosticsRelease.ts');
   assert.equal(releaseModule.includes('console'), false, 'تسجيل في بديل Release');

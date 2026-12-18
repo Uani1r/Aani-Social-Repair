@@ -9851,3 +9851,17 @@ html[data-video-test-mode='true'] .status-box:not([data-video-test-visible]) {
   background: transparent;
   pointer-events: none;
 }
+
+/* =====================================================================
+   حاوية إعلان نافذة الشعبية أثناء التحميل: بمساحتها الحقيقية (120px للـNative
+   و50px للويب) وبلا h-0 ولا overflow: hidden في الخارج، فلا يقيس SDK مساحة
+   صفرية ولا يرفض الموضع. الحاوية والمحتوى خفيان بلا عنوان ولا خلفية ولا حدود
+   حتى `nativeAdImpression`، ثم يظهر الشريط كاملاً.
+   ===================================================================== */
+.ad-popularity-loading {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  opacity: 0;
+  pointer-events: none;
+}

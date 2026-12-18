@@ -6,13 +6,38 @@
 
 import type { AdPlacement } from './types';
 
+export { sanitizeAdDiagnosticText } from './adDiagnosticSanitize';
+
 export type AdDiagnosticPlacement = AdPlacement | 'popularity_sheet';
 
 export type AdFailureStage = 'consent' | 'prepare' | 'attach' | 'load' | 'show';
 
+export type AdFailureConsentStage =
+  | 'bridge'
+  | 'request_info'
+  | 'form'
+  | 'read_after_form'
+  | 'initialize'
+  | 'decision'
+  | 'granted';
+
+export type AdFailureReason =
+  | 'consent_denied'
+  | 'consent_failed'
+  | 'sdk_timeout'
+  | 'sdk_error'
+  | 'loaded_but_not_rendered'
+  | 'no_inventory'
+  | 'no_provider'
+  | 'cancelled'
+  | 'error';
+
 export interface AdFailureDiagnostic {
   placement: AdDiagnosticPlacement;
   stage: AdFailureStage;
+  reason?: AdFailureReason;
+  consentStage?: AdFailureConsentStage;
+  canRequestAds?: string;
   code?: string;
   domain?: string;
   message?: string;
@@ -25,10 +50,18 @@ export const AD_FAILURE_DIAGNOSTICS_ENABLED = false;
 export function createAdFailureDiagnostic(_input: {
   placement: AdDiagnosticPlacement;
   stage: AdFailureStage;
+  reason?: AdFailureReason;
   error?: unknown;
   now?: () => number;
 }): AdFailureDiagnostic | undefined {
   return undefined;
+}
+
+export function adFailureReasonFor(_input: {
+  reason: string;
+  stage: AdFailureStage;
+}): AdFailureReason {
+  return 'error';
 }
 
 export function formatAdFailureDiagnostic(_diagnostic: AdFailureDiagnostic): string {
@@ -36,5 +69,5 @@ export function formatAdFailureDiagnostic(_diagnostic: AdFailureDiagnostic): str
 }
 
 export function logAdFailureDiagnostic(_diagnostic: AdFailureDiagnostic): void {
-  // لا تسجيل في Release.
+  // No logging in Release.
 }
