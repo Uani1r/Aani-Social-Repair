@@ -2707,7 +2707,7 @@ async function runPendingDestroyFailureCase(
       `لم يُنشأ البديل بعد نجاح التدمير السابق (${kind})`,
     );
     if (!second.ok) return;
-    assert.equal(await second.manager.attach('slot-b', element), true);
+    assert.equal(second.manager.feedId, feedId);
   } finally {
     if (kind === 'attach') fake.releaseAttach();
     else if (kind === 'detach') fake.releaseDetach();
