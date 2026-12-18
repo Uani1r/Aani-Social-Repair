@@ -559,6 +559,8 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
     await fire(page, 'home_feed', 'impression');
     await expect.poll(() => adState(page, 'home_feed')).toBe('shown');
     await expect(page.locator('[data-ad-placement]').getByText('إعلان')).toHaveCount(1);
+    // انتظار انتهاء حركة fade-up (350ms) قبل قياس التخطيط المستقر.
+    await page.waitForTimeout(450);
 
     const after = await measurePlacementGeometry(
       page,
@@ -605,6 +607,7 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
     await fire(page, 'reels', 'impression');
     await expect.poll(() => adState(page, 'reels')).toBe('shown');
     await expect(page.locator('[data-ad-placement]').getByText('إعلان')).toHaveCount(1);
+    await page.waitForTimeout(450);
     const shownGeometry = await measurePlacementGeometry(
       page,
       '[data-ad-container="reels"]',
@@ -622,6 +625,8 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
     // نفس بنية PopularityAdBanner وclasses الحقيقية داخل لوحة الشعبية.
     await page.evaluate(() => {
       const host = document.createElement('div');
+      // خارج flex في body: العنصر المضيف لا ينضغط إلى عرض صفري في WebKit.
+      host.style.cssText = 'position:fixed;left:0;top:0;width:390px;height:844px;z-index:9999;pointer-events:none;';
       host.innerHTML = `
         <div class="popularity-sheet-panel fixed left-0 right-0 bottom-0 z-[2010] h-[90dvh] max-h-[90dvh] rounded-t-[24px] bg-[#121214] overflow-hidden flex flex-col shadow-2xl" style="width:390px;height:90dvh">
           <div class="ad-popularity-loading flex shrink-0 items-stretch gap-2 px-3 py-1" data-ad-placement="popularity_sheet" data-ad-state="loading" aria-hidden="true">
