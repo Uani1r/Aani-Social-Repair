@@ -889,6 +889,94 @@ export function createSingleFlightOperation<T>(work: () => Promise<T>): () => Pr
 }
 
 /**
+ * مهلة انتظار العميل لتهيئة AdMob لا تعني أن العملية الأصلية انتهت.
+ *
+ * - `AdMob.initialize()` لا يملك إلغاءً، فلا يُستدعى مرتين فوق عملية معلّقة.
+ * - `initialize()` أثناء `pending` يعيد الوعد نفسه للمنتظرين المتزامنين.
+ * - بعد انتهاء مهلة انتظار العميل (`markWaitTimedOut`) تُرفض المحاولة التالية
+ *   بخطأ صريح `still pending` بلا نداء أصلي ثانٍ.
+ * - إن انتهت العملية الأصلية فعلاً بنجاح صار `ready` فلا نداء جديد.
+ * - إن انتهت بفشل عادت `idle` فتُسمح محاولة جديدة آمنة.
+ */
+export type AdInitializationState = 'idle' | 'pending' | 'ready';
+
+export class AdInitializationStillPendingError extends Error {
+  readonly operation = 'initialize';
+  readonly result = 'pending';
+  readonly nativePending = true;
+  constructor() {
+    super('ad initialization still pending; no second initialize');
+    this.name = 'AdInitializationStillPendingError';
+  }
+}
+
+export interface AdInitializationLifecycle {
+  /** يبدأ عملية أصلية واحدة أو يشارك الجارية أو يرجع ready. */
+  initialize: () => Promise<void>;
+  /** يعلّم أن العميل توقف عن الانتظار والعملية الأصلية ما زالت معلّقة. */
+  markWaitTimedOut: () => void;
+  /** حالة المصدر الحقيقية (لا نجاح زائف). */
+  state: () => AdInitializationState;
+  /** هل العملية الأصلية ما زالت معلّقة رغم انتهاء انتظار العميل؟ */
+  waitTimedOut: () => boolean;
+}
+
+export function createAdInitializationLifecycle(
+  work: () => Promise<void>,
+): AdInitializationLifecycle {
+  let state: AdInitializationState = 'idle';
+  let task: Promise<void> | null = null;
+  let timedOut = false;
+  let generation = 0;
+
+  const start = (): Promise<void> => {
+    state = 'pending';
+    timedOut = false;
+    const currentGeneration = ++generation;
+    const native = work();
+    const wrapped = native.then(
+      () => {
+        if (currentGeneration === generation) {
+          state = 'ready';
+          task = null;
+          timedOut = false;
+        }
+      },
+      (error) => {
+        if (currentGeneration === generation) {
+          state = 'idle';
+          task = null;
+          timedOut = false;
+        }
+        throw error;
+      },
+    );
+    task = wrapped;
+    return wrapped;
+  };
+
+  return {
+    initialize(): Promise<void> {
+      if (state === 'ready') return Promise.resolve();
+      if (state === 'pending' && task) {
+        if (timedOut) return Promise.reject(new AdInitializationStillPendingError());
+        return task;
+      }
+      return start();
+    },
+    markWaitTimedOut(): void {
+      if (state === 'pending') timedOut = true;
+    },
+    state(): AdInitializationState {
+      return state;
+    },
+    waitTimedOut(): boolean {
+      return timedOut;
+    },
+  };
+}
+
+/**
  * تهيئة مشتركة واحدة: أول نداء ينشئ الوعد، والنداءات المتزامنة تنتظره،
  * وفشل التهيئة يُزيل الوعد فتُعاد المحاولة. فبلا تهيئة متكررة أو متزامنة.
  */

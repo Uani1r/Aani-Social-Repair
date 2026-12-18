@@ -26,6 +26,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  createAdInitializationLifecycle,
   createSharedConsentGate,
   createSharedInitializer,
   createSingleFlightOperation,
@@ -719,12 +720,12 @@ test('تعليق showConsentForm ثم انتهاء المهلة: فشل مؤقت
   assert.equal(result.outcome, 'failed');
 });
 
-test('تعليق AdMob.initialize ثم انتهاء المهلة: لا تهيئة ثانية متزامنة والمحاولة التالية تعمل', async () => {
+test('دورة تهيئة AdMob: مهلة الانتظار لا تنهي العملية الأصلية ولا تبدأ تهيئة ثانية', async () => {
   let initializeRuns = 0;
   let activeInitialize = 0;
   let maxActiveInitialize = 0;
   const pendingInit = deferred<void>();
-  const initialize = createSharedInitializer(async () => {
+  const lifecycle = createAdInitializationLifecycle(async () => {
     initializeRuns += 1;
     activeInitialize += 1;
     maxActiveInitialize = Math.max(maxActiveInitialize, activeInitialize);
@@ -734,37 +735,98 @@ test('تعليق AdMob.initialize ثم انتهاء المهلة: لا تهيئ�
       activeInitialize -= 1;
     }
   });
-  const first = await runAdConsentFlow(baseSteps([], {
+  const steps = (timeouts?: { initialize?: number }) => baseSteps([], {
     platform: 'android',
     requestConsentInfo: async () => ({ status: 'OBTAINED', canRequestAds: true, isConsentFormAvailable: false }),
-    initialize,
-    timeouts: { initialize: 20 },
-  }));
+    initialize: () => lifecycle.initialize(),
+    timeouts,
+  });
+  const first = await runAdConsentFlow(steps({ initialize: 20 }));
   assert.equal(first.outcome, 'failed');
   assert.equal(first.diagnostic.stage, 'initialize');
   assert.ok(first.diagnostic.error.includes('consent operation timed out: initialize'));
+  assert.equal(lifecycle.state(), 'pending', 'العملية الأصلية لم تبقَ معلّقة');
+  lifecycle.markWaitTimedOut();
+  assert.equal(lifecycle.waitTimedOut(), true);
 
-  // محاولة ثانية والتهيئة الأولى ما زالت معلّقة: تنتظر نفس الوعد ولا تبدأ تهيئة ثانية.
-  const second = await runAdConsentFlow(baseSteps([], {
-    platform: 'android',
-    requestConsentInfo: async () => ({ status: 'OBTAINED', canRequestAds: true, isConsentFormAvailable: false }),
-    initialize,
-    timeouts: { initialize: 20 },
-  }));
+  // المحاولة الثانية والعملية الأولى معلّقة: خطأ pending صريح بلا نداء أصلي ثانٍ.
+  const second = await runAdConsentFlow(steps({ initialize: 20 }));
   assert.equal(second.outcome, 'failed');
+  assert.equal(second.diagnostic.stage, 'initialize');
+  assert.ok(
+    second.diagnostic.error.includes('ad initialization still pending; no second initialize'),
+    `التشخيص لم يُصرّح بالمعلّق: ${second.diagnostic.error}`,
+  );
   assert.equal(initializeRuns, 1, 'تهيئة ثانية متزامنة فوق عملية معلّقة');
   assert.equal(maxActiveInitialize, 1);
 
-  // اكتمال العملية الأصلية: المحاولة التالية تنجح بلا تهيئة ثانية.
+  // اكتمال العملية الأصلية بنجاح: المحاولة التالية تنجح بلا تهيئة ثانية.
   pendingInit.resolve();
   await sleep(10);
-  const third = await runAdConsentFlow(baseSteps([], {
-    platform: 'android',
-    requestConsentInfo: async () => ({ status: 'OBTAINED', canRequestAds: true, isConsentFormAvailable: false }),
-    initialize,
-  }));
+  assert.equal(lifecycle.state(), 'ready');
+  const third = await runAdConsentFlow(steps({ initialize: 20 }));
   assert.equal(third.outcome, 'granted');
   assert.equal(initializeRuns, 1, 'تهيئة إضافية بعد اكتمال العملية');
+});
+
+test('دورة تهيئة AdMob: فشل العملية الأصلية فعلياً يسمح بمحاولة جديدة ثم نجاح', async () => {
+  let initializeRuns = 0;
+  let failFirst!: (error: unknown) => void;
+  const firstAttempt = new Promise<void>((_, reject) => {
+    failFirst = reject;
+  });
+  const lifecycle = createAdInitializationLifecycle(async () => {
+    initializeRuns += 1;
+    if (initializeRuns === 1) return firstAttempt;
+  });
+  const steps = baseSteps([], {
+    platform: 'android',
+    requestConsentInfo: async () => ({ status: 'OBTAINED', canRequestAds: true, isConsentFormAvailable: false }),
+    initialize: () => lifecycle.initialize(),
+    timeouts: { initialize: 500 },
+  });
+  const first = runAdConsentFlow(steps);
+  await sleep(10);
+  failFirst(new Error('native initialize failed'));
+  const firstResult = await first;
+  assert.equal(firstResult.outcome, 'failed');
+  assert.equal(firstResult.diagnostic.stage, 'initialize');
+  assert.equal(lifecycle.state(), 'idle', 'الفشل الأصلي لم يُعد المحاولة');
+  assert.equal(initializeRuns, 1);
+
+  // المحاولة التالية تبدأ تهيئة أصلية جديدة وتنجح.
+  const second = await runAdConsentFlow(steps);
+  assert.equal(second.outcome, 'granted');
+  assert.equal(initializeRuns, 2, 'لم تبدأ تهيئة جديدة بعد فشل العملية الأولى');
+  assert.equal(lifecycle.state(), 'ready');
+});
+
+test('دورة تهيئة AdMob: النجاح المتأخر بعد انتهاء المهلة لا يُعرض نجاحاً زائفاً', async () => {
+  let initializeRuns = 0;
+  const pendingInit = deferred<void>();
+  const lifecycle = createAdInitializationLifecycle(async () => {
+    initializeRuns += 1;
+    await pendingInit.promise;
+  });
+  const steps = (timeouts?: { initialize?: number }) => baseSteps([], {
+    platform: 'android',
+    requestConsentInfo: async () => ({ status: 'OBTAINED', canRequestAds: true, isConsentFormAvailable: false }),
+    initialize: () => lifecycle.initialize(),
+    timeouts,
+  });
+  const first = await runAdConsentFlow(steps({ initialize: 20 }));
+  assert.equal(first.outcome, 'failed');
+  lifecycle.markWaitTimedOut();
+  const second = await runAdConsentFlow(steps({ initialize: 20 }));
+  assert.equal(second.outcome, 'failed');
+  assert.ok(second.diagnostic.error.includes('still pending'));
+  assert.equal(initializeRuns, 1);
+  // النجاح جاء من العملية الأصلية القديمة لا من نداء ثانٍ.
+  pendingInit.resolve();
+  await sleep(10);
+  const third = await runAdConsentFlow(steps({ initialize: 20 }));
+  assert.equal(third.outcome, 'granted');
+  assert.equal(initializeRuns, 1);
 });
 
 test('بوّابة الموافقة: مهلة مؤقتة لا تُخزَّن رفضاً والنتيجة القديمة لا تستبدل الأحدث', async () => {

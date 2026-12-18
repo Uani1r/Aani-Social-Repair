@@ -23,10 +23,11 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import {
   AD_REWARD_SESSION_FUNCTION,
   AdConsentError,
+  AdConsentOperationTimeoutError,
   adRewardErrorCode,
   adRewardPlatformHeaders,
+  createAdInitializationLifecycle,
   createAdRewardSettlementGate,
-  createSharedInitializer,
   createSharedConsentGate,
   createSingleFlightOperation,
   describeAdConsentDiagnostic,
@@ -145,7 +146,7 @@ const requestConsentInfoShared = createSingleFlightOperation(() => AdMob.request
 const showConsentFormShared = createSingleFlightOperation(() => AdMob.showConsentForm());
 
 /** تهيئة AdMob مرة واحدة مشتركة (وثائق 8.5.1: بعد canRequestAds). */
-const initializeAdMob = createSharedInitializer(() => AdMob.initialize());
+const initializeAdMob = createAdInitializationLifecycle(() => AdMob.initialize());
 
 /** آخر قراءة موافقة: منح صريح، أو رفض صريح، أو فشل مؤقت. */
 let lastConsentRead: ConsentRead = 'failed';
@@ -228,7 +229,7 @@ async function runConsentFlow(): Promise<ConsentRead> {
   try {
     const result = await runAdConsentFlow({
       platform: Capacitor.getPlatform(),
-      initialize: initializeAdMob,
+      initialize: () => initializeAdMob.initialize(),
       requestConsentInfo: () => requestConsentInfoShared(),
       // قيم النموذج المُعادة هي قراءة ما بعده (عقد الجسر، ولا قراءة ثانية).
       showConsentForm: () => showConsentFormShared(),
@@ -237,6 +238,12 @@ async function runConsentFlow(): Promise<ConsentRead> {
       ),
       requestTracking: () => AdMob.requestTrackingAuthorization(),
     });
+    if (
+      result.error instanceof AdConsentOperationTimeoutError
+      && result.error.operation === 'initialize'
+    ) {
+      initializeAdMob.markWaitTimedOut();
+    }
     lastConsentRead = result.outcome;
     lastConsentDiagnosticInfo = result.diagnostic;
     lastConsentDiagnostic = describeAdConsentDiagnostic(result.diagnostic);
