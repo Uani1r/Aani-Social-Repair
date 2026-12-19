@@ -212,7 +212,7 @@ test('StoriesStrip وStoriesBar: البوابة داخل الشريط ولا ت�
 
 test('CSS: انتقال متزامن للشريط والقصص وانهيار المساحة بلا قفزة', () => {
   const css = read('index.css');
-  const bar = css.match(/\.unified-top-bar \{([^}]*)\}/);
+  const bar = css.match(/(?:^|\n)\.unified-top-bar \{([^}]*)\}/);
   assert.ok(bar, 'قاعدة الشريط العلوي موجودة');
   assert.match(bar[1], /transition:\s*transform 300ms cubic-bezier\(0\.16, 1, 0\.3, 1\)/);
   const hidden = css.match(/\.unified-top-bar\.is-hidden \{([^}]*)\}/);
