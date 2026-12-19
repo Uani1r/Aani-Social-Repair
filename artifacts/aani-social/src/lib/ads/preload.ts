@@ -26,6 +26,10 @@ import type { AdsSettings } from './types';
 
 export const AD_PRELOAD_CONCURRENCY = 2;
 export const AD_PRELOAD_MARGIN_PX = 600;
+/** أرضية مدى التجهيز التكيّفي (بكسل CSS): لا ينزل تحتها مهما صغرت النافذة. */
+export const AD_PRELOAD_MIN_MARGIN_PX = 320;
+/** أقصى مدى تجهيز تكيّفي من ارتفاع النافذة (بكسل CSS). */
+export const AD_PRELOAD_MAX_VIEWPORTS = 2.5;
 
 export interface AdRect {
   top: number;
@@ -48,6 +52,30 @@ export function adWithinPreloadRange(
   const gap = Number.isFinite(margin) ? Math.max(0, margin) : AD_PRELOAD_MARGIN_PX;
   // حدود صارمة: شريحة تبدأ عند حافة النافذة تماماً ليست داخلة.
   return rect.bottom > -gap && rect.top < viewport.height + gap;
+}
+
+/**
+ * مدى التجهيز التكيّفي للتدفق: من ارتفاع نافذة العرض وسرعة التمرير — لا مسافة
+ * 600px ثابتة. في السكون يسبق شاشة كاملة (فالموضع التالي يُجهَّز قبل الوصول
+ * إليه)، ومع سرعة التمرير يتّسع استباقاً حتى سقف 2.5 من ارتفاع النافذة، فلا
+ * مخزون كبير ولا طلب في كل تمريرة.
+ */
+export function adaptiveAdPreloadMargin(input: {
+  viewportHeight: number;
+  scrollSpeedPxPerMs?: number;
+}): number {
+  const height = Number.isFinite(input.viewportHeight) && input.viewportHeight > 0
+    ? input.viewportHeight
+    : 0;
+  if (height <= 0) return AD_PRELOAD_MARGIN_PX;
+  const speed = Number.isFinite(input.scrollSpeedPxPerMs)
+    ? Math.min(8, Math.max(0, input.scrollSpeedPxPerMs as number))
+    : 0;
+  // زمن استباق التمرير 400ms: سرعة أعلى = مسافة تجهيز أكبر، والمدى محدود.
+  const ahead = height + speed * 400;
+  const min = Math.max(AD_PRELOAD_MIN_MARGIN_PX, height * 0.5);
+  const max = Math.min(3200, Math.max(min, height * AD_PRELOAD_MAX_VIEWPORTS));
+  return Math.round(Math.max(min, Math.min(max, ahead)));
 }
 
 /** سبب فشل مهمة أصلية: مهلة الحدّ أو خطأ/استثناء SDK. */

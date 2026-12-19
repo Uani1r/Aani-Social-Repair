@@ -439,6 +439,12 @@ export interface NativeFeedOverlayState {
 export const NATIVE_FEED_LOAD_TIMEOUT_MS = 10_000;
 
 /**
+ * صلاحية مخزون Google Native: الإعلان الأصلي المحمَّل غير المستهلك ينتهي بعد
+ * ساعة (سياسة Google Native Ads)، فيُنظَّف ويُعاد تجهيزه قبل أن يصل المستخدم.
+ */
+export const AD_NATIVE_INVENTORY_VALIDITY_MS = 60 * 60 * 1000;
+
+/**
  * مهلة تجهيز الشريحة قبل الإرفاق: تسجيل المستمعين (`ensureReady`) وانتظار
  * `handle.pause()`.
  *

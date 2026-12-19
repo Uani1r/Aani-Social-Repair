@@ -227,6 +227,10 @@ export default defineConfig(async ({ mode }) => {
             import.meta.dirname,
             'src/components/ads/AdFailureNoteRelease.tsx',
           ),
+          '@/lib/ads/nativeAdTiming': path.resolve(
+            import.meta.dirname,
+            'src/lib/ads/nativeAdTimingRelease.ts',
+          ),
         }),
         '@': path.resolve(import.meta.dirname, 'src'),
         '@assets': path.resolve(
