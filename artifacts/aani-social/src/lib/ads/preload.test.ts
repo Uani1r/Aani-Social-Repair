@@ -156,11 +156,11 @@ test('الهامش التكيّفي: من ارتفاع النافذة وسرعة
   );
   // الشريحة خارج 600px الثابتة تدخل في المدى التكيّفي (شاشة كاملة في السكون).
   assert.equal(
-    adWithinPreloadRange({ top: 900 + 500, bottom: 1400 }, { height: 900 }, rest),
+    adWithinPreloadRange({ top: 900 + 700, bottom: 2100 }, { height: 900 }, rest),
     true,
   );
   assert.equal(
-    adWithinPreloadRange({ top: 900 + 500, bottom: 1400 }, { height: 900 }, AD_PRELOAD_MARGIN_PX),
+    adWithinPreloadRange({ top: 900 + 700, bottom: 2100 }, { height: 900 }, AD_PRELOAD_MARGIN_PX),
     false,
   );
 });
