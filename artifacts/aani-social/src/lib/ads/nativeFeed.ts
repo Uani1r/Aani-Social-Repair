@@ -167,7 +167,6 @@ export function createNativeFeedImpressionTracker(
   let reservation: NativeFeedReservation | null = null;
   let starting: Promise<NativeFeedReservation> | null = null;
   let renewal: Promise<boolean> | null = null;
-  let impressionTask: Promise<void> | null = null;
   let confirmedFlag = false;
   let confirmAttempted = false;
   /** تأكيد ظهر جارٍ: نتيجته هي المرجع، فلا يُرسل تحرير متعارض معه. */
@@ -359,11 +358,9 @@ export function createNativeFeedImpressionTracker(
       return starting;
     },
     impression() {
-      if (impressionTask) return impressionTask;
-      impressionTask = runImpression().finally(() => {
-        impressionTask = null;
-      });
-      return impressionTask;
+      // حدث ظهور ثانٍ أثناء تأكيد جارٍ لا يكرر نداء الخادم ولا ينتظر الأول:
+      // `confirmAttempted` يُقرأ فوراً فيعيد بلا نداء جديد (فلا تعليق نداءين معاً).
+      return runImpression();
     },
     async cancel() {
       // يُسجَّل الطلب أولاً: إزالة البطاقة أثناء الحجز/التجديد تُحرَّر عند وصوله.
