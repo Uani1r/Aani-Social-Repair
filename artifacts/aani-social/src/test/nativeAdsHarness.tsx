@@ -460,6 +460,8 @@ function Harness() {
   const only = requested === 'reels' ? 'reels' : 'home_feed';
   const overlayMode = params.get('overlay');
   const layout = params.get('layout');
+  // فاصل اختياري قبل شريحة الإعلان (اختبار التجهيز الفوري قبل القرب من العرض).
+  const gap = Math.max(0, Math.trunc(Number(params.get('gap')) || 0));
 
   if (overlayMode === 'publish-open' || overlayMode === 'publish-closed') {
     return (
@@ -517,20 +519,25 @@ function Harness() {
         </pre>
       ) : null}
       {mounted && only === 'home_feed' ? (
-        <div data-testid="feed-ad-slot">
-          <MountProbe placement="home_feed">
-            <NativeAdFrame
-              placement="home_feed"
-              settings={SETTINGS}
-              runtime={runtime}
-              onResult={(result) => {
-                state.results.home_feed = result;
-                state.resultCalls.home_feed = (state.resultCalls.home_feed ?? 0) + 1;
-                log('onResult', result, 'home_feed');
-              }}
-            />
-          </MountProbe>
-        </div>
+        <>
+          {gap > 0 ? (
+            <div data-testid="feed-ad-gap" style={{ height: gap }} aria-hidden="true" />
+          ) : null}
+          <div data-testid="feed-ad-slot">
+            <MountProbe placement="home_feed">
+              <NativeAdFrame
+                placement="home_feed"
+                settings={SETTINGS}
+                runtime={runtime}
+                onResult={(result) => {
+                  state.results.home_feed = result;
+                  state.resultCalls.home_feed = (state.resultCalls.home_feed ?? 0) + 1;
+                  log('onResult', result, 'home_feed');
+                }}
+              />
+            </MountProbe>
+          </div>
+        </>
       ) : null}
       {reelsWithShell}
       <div data-testid="harness-state">

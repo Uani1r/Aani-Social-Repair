@@ -94,7 +94,7 @@ let slotSequence = 0;
  * - `androidScrollSnapshot` على Android (Feed وحده): يجعل الإضافة ترسم الإعلان
  *   الأصلي عبر إسقاط/لقطة تمرير متزامنة مع DOM، ويسلّم السحب إلى WebView،
  *   فيبقى الإعلان في موضعه ولا ينفصل أثناء التمرير. الريلز تبقى بسلوكها
- *   (`visibleArea` وقصّها على نافذة العرض) ولا يُغيَّر.
+ *   (قصّ شريحتها على نافذة العرض) ولا يُغيَّر.
  * - علامة «إعلان» و«ممول» ظاهرة دائماً ولا تُخفى الطبيعة الإعلانية، ولا تُرسم
  *   قبل `nativeAdImpression`: أثناء التحميل تبقى الحاوية بمساحتها الحقيقية
  *   وخلفيتها شفافة وبلا عنوان (الحشو والحدود من `post-card` نفسه فلا قفز)، ثم
@@ -166,7 +166,7 @@ export default function NativeAdFrame({
     && nativePlacementSupported(placement, nativePlatform)
     && Boolean(activePlacementSettings(settings, placement))
     && Boolean(unitId);
-  // لقطة التمرير على Android وحده (Feed): بلا visibleArea (الإضافة تعطّلها لو
+  // لقطة التمرير على Android وحده (Feed): بلا منطقة قصّ (الإضافة تعطّلها لو
   // جُمعت مع androidScrollSnapshot: `options.androidScrollSnapshot && !options.visibleArea`).
   const nativeScrollSnapshot = nativePlatform === 'android'
     && nativeFormatFor(placement) === 'native';
@@ -466,7 +466,7 @@ export default function NativeAdFrame({
         unitId,
         feedId: `aani-${placement}`,
         // Feed على Android وحده: لقطة تمرير/إسقاط أصلي متزامن مع DOM، بلا
-        // visibleArea (إلا Reels تبقى بسلوكها). لا يُمرَّر على iOS أو غيره.
+        // قصّ لمنطقة العرض (إلا Reels تبقى بسلوكها). لا يُمرَّر على iOS أو غيره.
         ...(nativeScrollSnapshot ? { createOptions: { androidScrollSnapshot: true } } : {}),
       });
       if (!acquired.ok) {

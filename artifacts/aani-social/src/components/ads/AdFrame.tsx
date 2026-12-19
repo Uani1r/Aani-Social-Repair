@@ -16,6 +16,8 @@ type AdFrameProps = {
    * لا تُستدعى لإعلان أُزيلت بطاقته قبل انتهاء طلبه، ولا لإعلان ظهر فعلاً.
    */
   onResult?: (result: AdResult) => void;
+  /** أولوية تجهيز الإعلان الأصلي للتدفق (أول موضع فوراً والباقي تكيّفياً). */
+  preload?: 'immediate' | 'lookahead';
 };
 
 /** هامش بدء الطلب قبل دخول البطاقة منطقة العرض فعلياً (بكسل). */
@@ -35,7 +37,7 @@ const START_MARGIN_PX = 200;
  * - الابتعاد عن النطاق لا يُلغي طلباً بدأ (لا يُقطع إعلان ظهر)؛ الإلغاء عند
  *   إزالة البطاقة وحدها، وإزالتها ليست ظهوراً إعلانياً.
  */
-export default function AdFrame({ placement, settings, onResult }: AdFrameProps) {
+export default function AdFrame({ placement, settings, onResult, preload }: AdFrameProps) {
   const frameRef = useRef<HTMLElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [state, setState] = useState<'idle' | 'ad' | 'none'>('idle');
@@ -149,7 +151,16 @@ export default function AdFrame({ placement, settings, onResult }: AdFrameProps)
     };
   }, [blockedReason, canRequest, nativeFeed, placement]);
 
-  if (nativeFeed) return <NativeAdFrame placement={placement} settings={settings} onResult={onResult} />;
+  if (nativeFeed) {
+    return (
+      <NativeAdFrame
+        placement={placement}
+        settings={settings}
+        onResult={onResult}
+        preload={preload}
+      />
+    );
+  }
   if (!canRequest || state === 'none') return null;
 
   return (

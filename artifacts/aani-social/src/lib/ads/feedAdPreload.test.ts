@@ -1,0 +1,343 @@
+/**
+ * تجهيز Feed الأصلي: موازاة تهيئة المدير والحجز بعد الموافقة، وخيارات اللقطة.
+ * نقي بلا SDK ولا شبكة.
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  acquireNativeFeedManager,
+  createNativeFeedImpressionTracker,
+  destroyNativeFeedManagers,
+  type NativeFeedApi,
+  type NativeFeedLoadOutcome,
+  type NativeFeedReservation,
+  type NativeFeedSessionHandle,
+} from './nativeFeed';
+import { createPlacementRun, type PlacementLease } from './placementRun';
+import { createAdPreloadQueue } from './preload';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((settle, fail) => {
+    resolve = settle;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+const tick = (ms = 10): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+const manualTimer = () => ({
+  set() {
+    return 1;
+  },
+  clear() {
+    // لا مؤقت حقيقي: الحدّ لا ينتهي في هذه الاختبارات.
+  },
+});
+
+function makeLease() {
+  const calls = { attach: 0, reload: 0, cancel: 0, dispose: 0 };
+  let resolveLoad: (outcome: NativeFeedLoadOutcome) => void = () => undefined;
+  const loaded = new Promise<NativeFeedLoadOutcome>((resolve) => {
+    resolveLoad = resolve;
+  });
+  const lease: PlacementLease = {
+    async attach() {
+      calls.attach += 1;
+      return true;
+    },
+    async reload() {
+      calls.reload += 1;
+      return true;
+    },
+    loaded: () => loaded,
+    cancel() {
+      calls.cancel += 1;
+    },
+    async dispose() {
+      calls.dispose += 1;
+    },
+  };
+  return { lease, calls, resolveLoad };
+}
+
+test('Feed: الموافقة أولاً ثم تهيئة المدير والحجز بالتوازي والحجز قبل الإرفاق', async () => {
+  const queue = createAdPreloadQueue(2);
+  const consent = deferred<boolean>();
+  const reserve = deferred<NativeFeedReservation>();
+  const acquire = deferred<PlacementLease | null>();
+  const { lease, calls, resolveLoad } = makeLease();
+  const order: string[] = [];
+  const settles: Array<{ outcome: string; reason: string }> = [];
+  const run = createPlacementRun({
+    queue,
+    key: 'feed:parallel',
+    timer: manualTimer(),
+    consent: () => consent.promise,
+    parallelAcquireReservation: true,
+    acquire: () => {
+      order.push('acquire');
+      return acquire.promise;
+    },
+    reserve: () => {
+      order.push('reserve');
+      return reserve.promise;
+    },
+    cancelReservation: () => {
+      order.push('cancel-reservation');
+    },
+    settle: (outcome, reason) => {
+      settles.push({ outcome, reason });
+    },
+  });
+  const outcome = run.start();
+  await tick();
+  assert.deepEqual(order, [], 'تهيئة أو حجز قبل الموافقة');
+  assert.equal(queue.size(), 0, 'مهمة طابور قبل الموافقة');
+
+  consent.resolve(true);
+  await tick();
+  assert.deepEqual(order, ['reserve', 'acquire'], 'لم يبدآ معاً بعد الموافقة');
+
+  acquire.resolve(lease);
+  await tick();
+  assert.equal(calls.attach, 0, 'إرفاق قبل إذن الحجز');
+  assert.equal(queue.running(), 1, 'المهمة لم تبدأ مع انتظار الحجز');
+
+  reserve.resolve({ allowed: true, impressionId: 'imp-parallel' });
+  await tick();
+  assert.equal(calls.attach, 1, 'الإرفاق ليس بعد الحجز');
+  assert.equal(calls.reload, 1, 'طلب SDK ليس بعد الإرفاق');
+  resolveLoad('loaded');
+  assert.equal(await outcome, 'shown');
+  assert.deepEqual(settles, [{ outcome: 'shown', reason: 'shown' }]);
+  assert.equal(queue.running(), 0, 'مقعد الطابور لم يُحرَّر');
+  assert.equal(calls.dispose, 0, 'تفريغ قبل إغلاق الدورة');
+  await run.close();
+  await tick();
+  assert.equal(calls.dispose, 1, 'تفريغ المدير ليس مرة واحدة');
+});
+
+test('Feed: رفض الحجز بعد تهيئة المدير لا يُرفق ولا يحمّل ويُفرَّغ المدير مرة واحدة', async () => {
+  const queue = createAdPreloadQueue(2);
+  const { lease, calls } = makeLease();
+  let cancels = 0;
+  const settles: Array<{ outcome: string; reason: string }> = [];
+  const run = createPlacementRun({
+    queue,
+    key: 'feed:denied',
+    timer: manualTimer(),
+    consent: async () => true,
+    parallelAcquireReservation: true,
+    acquire: async () => lease,
+    reserve: async () => ({ allowed: false, reason: 'daily_cap' }),
+    cancelReservation: () => {
+      cancels += 1;
+    },
+    settle: (outcome, reason) => {
+      settles.push({ outcome, reason });
+    },
+  });
+  assert.equal(await run.start(), 'none');
+  await tick(20);
+  assert.deepEqual(settles, [{ outcome: 'none', reason: 'no_inventory' }]);
+  assert.equal(calls.attach, 0, 'إرفاق رغم رفض الحجز');
+  assert.equal(calls.reload, 0, 'تحميل رغم رفض الحجز');
+  assert.equal(calls.dispose, 1, 'تفريغ المدير ليس مرة واحدة');
+  assert.equal(cancels, 1, 'تحرير الحجز ليس مرة واحدة');
+  assert.equal(queue.running(), 0, 'مقعد عالق بعد رفض الحجز');
+});
+
+test('Feed: إغلاق الدورة أثناء انتظار الحجز المتأخر = لا إرفاق ولا حجز معلّق', async () => {
+  const queue = createAdPreloadQueue(2);
+  const { lease, calls } = makeLease();
+  const reserve = deferred<NativeFeedReservation>();
+  const trackerCalls = { confirm: 0, cancel: 0 };
+  const tracker = createNativeFeedImpressionTracker({
+    reserve: () => reserve.promise,
+    confirm: async () => {
+      trackerCalls.confirm += 1;
+      return true;
+    },
+    cancel: async () => {
+      trackerCalls.cancel += 1;
+      return true;
+    },
+  });
+  const settles: string[] = [];
+  const run = createPlacementRun({
+    queue,
+    key: 'feed:late-reserve',
+    timer: manualTimer(),
+    consent: async () => true,
+    parallelAcquireReservation: true,
+    acquire: async () => lease,
+    reserve: () => tracker.start(),
+    cancelReservation: () => tracker.cancel(),
+    settle: (outcome) => settles.push(outcome),
+  });
+  const outcome = run.start();
+  await tick();
+  assert.equal(calls.attach, 0, 'إرفاق قبل الحجز');
+  run.close();
+  await tick(20);
+  assert.equal(await outcome, 'none');
+  assert.equal(settles.length, 1, 'نهاية غير واحدة');
+  assert.equal(calls.attach, 0, 'إرفاق بعد الإغلاق');
+  assert.equal(calls.reload, 0, 'طلب SDK بعد الإغلاق');
+  assert.equal(calls.dispose, 1, 'تفريغ المدير ليس مرة واحدة');
+  assert.equal(queue.running(), 0, 'مقعد عالق بعد الإغلاق');
+  // الحجز المتأخر بعد الإغلاق يُحرَّر مرة واحدة (لا يوم كامل بلا إعلان).
+  reserve.resolve({ allowed: true, impressionId: 'late-reserve' });
+  await tick(20);
+  assert.equal(trackerCalls.cancel, 1, 'الحجز المتأخر لم يُحرَّر');
+  assert.equal(trackerCalls.confirm, 0, 'تأكيد ظهور بلا حدث ظهور');
+  assert.equal(calls.attach, 0, 'إرفاق بحجز متأخر بعد الإغلاق');
+  assert.equal(calls.dispose, 1, 'تفريغ ثانٍ للحجز المتأخر');
+  assert.equal(settles.length, 1, 'نهاية ثانية بعد الحجز المتأخر');
+});
+
+test('Feed: خطأ حصول المدير بعد بدء الحجز = تحرير الحجز مرة واحدة ولا إرفاق', async () => {
+  const queue = createAdPreloadQueue(2);
+  const reserve = deferred<NativeFeedReservation>();
+  const error = new Error('manager import failed');
+  let cancels = 0;
+  const settles: Array<{ outcome: string; reason: string; error?: unknown }> = [];
+  const tracker = createNativeFeedImpressionTracker({
+    reserve: () => reserve.promise,
+    confirm: async () => true,
+    cancel: async () => {
+      cancels += 1;
+      return true;
+    },
+  });
+  const run = createPlacementRun({
+    queue,
+    key: 'feed:acquire-error',
+    timer: manualTimer(),
+    consent: async () => true,
+    parallelAcquireReservation: true,
+    acquire: async () => {
+      throw error;
+    },
+    reserve: () => tracker.start(),
+    cancelReservation: () => tracker.cancel(),
+    settle: (outcome, reason, failure) => {
+      settles.push({ outcome, reason, error: failure?.error });
+    },
+  });
+  assert.equal(await run.start(), 'none');
+  await tick(20);
+  assert.equal(settles.length, 1);
+  assert.equal(settles[0].reason, 'error');
+  assert.equal(settles[0].error, error, 'خطأ المدير الأصلي لم يُحفظ');
+  assert.equal(cancels, 0, 'تحرير قبل وصول الحجز');
+  reserve.resolve({ allowed: true, impressionId: 'late-error-reserve' });
+  await tick(20);
+  assert.equal(cancels, 1, 'الحجز المتأخر بعد خطأ المدير لم يُحرَّر');
+  assert.equal(queue.running(), 0, 'مقعد عالق بعد الخطأ');
+});
+
+test('Feed: إعادة نداء start لا تكرر الحجز ولا التهيئة ولا الإرفاق ولا التحميل', async () => {
+  const queue = createAdPreloadQueue(2);
+  const { lease, calls, resolveLoad } = makeLease();
+  let acquires = 0;
+  let reserves = 0;
+  const run = createPlacementRun({
+    queue,
+    key: 'feed:once',
+    timer: manualTimer(),
+    consent: async () => true,
+    parallelAcquireReservation: true,
+    acquire: async () => {
+      acquires += 1;
+      return lease;
+    },
+    reserve: async () => {
+      reserves += 1;
+      return { allowed: true, impressionId: 'imp-once' };
+    },
+    settle: () => undefined,
+  });
+  const first = run.start();
+  const second = run.start();
+  assert.equal(first, second, 'وعدان لدورة واحدة');
+  await tick(20);
+  assert.equal(acquires, 1, 'تهيئة ثانية');
+  assert.equal(reserves, 1, 'حجز ثانٍ');
+  assert.equal(calls.attach, 1, 'إرفاق ثانٍ');
+  assert.equal(calls.reload, 1, 'تحميل ثانٍ');
+  resolveLoad('loaded');
+  assert.equal(await first, 'shown');
+  assert.equal(calls.reload, 1, 'تحميل ثانٍ بعد الظهور');
+  await run.close();
+});
+
+test('Feed Android: androidScrollSnapshot تصل إلى NativeAdFeed.create بلا visibleArea', async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const api: NativeFeedApi = {
+    create(options) {
+      calls.push(options as unknown as Record<string, unknown>);
+      const session: NativeFeedSessionHandle = {
+        attach() {
+          return undefined;
+        },
+        detach() {
+          return undefined;
+        },
+        async reload() {
+          return undefined;
+        },
+        async addListener() {
+          return { remove: async () => undefined };
+        },
+        async pause() {
+          return undefined;
+        },
+        resume() {
+          return undefined;
+        },
+        async destroy() {
+          return undefined;
+        },
+      };
+      return Promise.resolve(session);
+    },
+    mediumTemplate: 'Medium',
+  };
+  const acquired = await acquireNativeFeedManager({
+    api,
+    unitId: 'ca-test/native-feed',
+    feedId: 'aani-home_feed-snapshot-options',
+    createOptions: { androidScrollSnapshot: true },
+  });
+  assert.equal(acquired.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.feedId, 'aani-home_feed-snapshot-options');
+  assert.equal(calls[0]?.template, 'Medium');
+  assert.equal(calls[0]?.androidScrollSnapshot, true);
+  assert.equal(Object.hasOwn(calls[0] ?? {}, 'visibleArea'), false, 'visibleArea يعطل اللقطة في 8.5.1');
+  if (acquired.ok) acquired.release();
+  await destroyNativeFeedManagers();
+
+  const plain: Array<Record<string, unknown>> = [];
+  const plainApi: NativeFeedApi = {
+    create(options) {
+      plain.push(options as unknown as Record<string, unknown>);
+      return api.create(options);
+    },
+    mediumTemplate: 'Medium',
+  };
+  const withoutSnapshot = await acquireNativeFeedManager({
+    api: plainApi,
+    unitId: 'ca-test/native-feed',
+    feedId: 'aani-home_feed-no-snapshot',
+  });
+  assert.equal(withoutSnapshot.ok, true);
+  assert.equal(Object.hasOwn(plain[0] ?? {}, 'androidScrollSnapshot'), false);
+  if (withoutSnapshot.ok) withoutSnapshot.release();
+  await destroyNativeFeedManagers();
+});

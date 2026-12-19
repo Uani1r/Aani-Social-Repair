@@ -39,9 +39,12 @@ async function readFailure(page: Page): Promise<string> {
 async function openAdsHarness(
   page: Page,
   placement: Placement,
-  options: { layout?: 'shell' } = {},
+  options: { layout?: 'shell'; gap?: number } = {},
 ): Promise<void> {
-  const query = `placement=${placement}${options.layout ? `&layout=${options.layout}` : ''}`;
+  const params = new URLSearchParams({ placement });
+  if (options.layout) params.set('layout', options.layout);
+  if (options.gap) params.set('gap', String(options.gap));
+  const query = params.toString();
   await page.goto(`/native-ads-test.html?${query}`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('[data-testid="ads-harness-ready"]')).toBeVisible();
   let outcome: 'ready' | 'error' | 'timeout' = 'timeout';
@@ -553,6 +556,19 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
     expect(open.open, 'القائمة المفتوحة لم تُكتشف').toBe(true);
   });
 
+  test('home_feed: أول إعلان يُجهَّز فوراً قبل القرب من نافذة العرض', async ({ page }) => {
+    // الفاصل 2600px يتجاوز مدى الشاشة التكيّفي في السكون (844px + 844px):
+    // لا يبدأ التجهيز إلا بفورية أول موضع، لا بانتظار مسافة 600px ثابتة.
+    await openAdsHarness(page, 'home_feed', { gap: 2_600 });
+    await expect(page.locator('[data-ad-container="home_feed"]')).toHaveCount(1);
+    const snap = await snapshot(page);
+    expect(snap.reserve, 'أول إعلان لم يحجز قبل القرب').toBe(1);
+    expect(snap.acquire, 'أول إعلان لم يحصل مديره قبل القرب').toBe(1);
+    expect(snap.reload, 'أول إعلان لم يبدأ تحميله قبل القرب').toBe(1);
+    expect(snap.confirm, 'تأكيد ظهور قبل الحدث الموثّق').toBe(0);
+    expect(await adState(page, 'home_feed'), 'البطاقة ظهرت قبل الظهور الموثّق').toBe('loading');
+  });
+
   test('home_feed (Medium): القياس والقصّ والمنطقة صالحة هندسياً بعد الظهور', async ({ page }) => {
     await openAdsHarness(page, 'home_feed');
     const before = await waitForPlacementGeometry(
@@ -593,6 +609,11 @@ test.describe('هندسة الإعلانات وقائمة النشر الحقي�
     expect(after.clipRect?.width ?? 0).toBeGreaterThan(0);
     expect(after.clipRect?.height ?? 0).toBeGreaterThan(0);
     expect(after.geometryValid, 'الهندسة غير صالحة بعد الظهور لـMedium home_feed').toBe(true);
+    // الخانة لا تقفز عند إضافة الرأس بعد التحميل: نفس المستطيل قبل الظهور وبعده.
+    expect(Math.abs((after.rect.x ?? 0) - (before.rect.x ?? 0)), 'قفزة أفقية عند الظهور').toBeLessThanOrEqual(0.5);
+    expect(Math.abs((after.rect.y ?? 0) - (before.rect.y ?? 0)), 'قفزة رأسية عند الظهور').toBeLessThanOrEqual(0.5);
+    expect(Math.abs((after.rect.width ?? 0) - (before.rect.width ?? 0)), 'تغيّر عرض الخانة').toBeLessThanOrEqual(0.5);
+    expect(Math.abs((after.rect.height ?? 0) - (before.rect.height ?? 0)), 'تغيّر ارتفاع الخانة').toBeLessThanOrEqual(0.5);
     const snap = await snapshot(page);
     expect(snap.confirm, 'تأكيد واحد بعد الظهور').toBe(1);
   });

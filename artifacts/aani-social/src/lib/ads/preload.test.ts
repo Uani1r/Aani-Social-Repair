@@ -25,6 +25,7 @@ import { AD_NATIVE_PREPARE_DEADLINE_MS, type AdDeadlineTimer } from './loadGate'
 import {
   AD_PRELOAD_CONCURRENCY,
   AD_PRELOAD_MARGIN_PX,
+  adaptiveAdPreloadMargin,
   adWithinPreloadRange,
   createAdPreloadQueue,
   createStoryAdPreload,
@@ -129,6 +130,39 @@ test('القرب: الظاهرة والقريبة تُجهَّز، والبعي�
   assert.equal(adWithinPreloadRange({ top: 0, bottom: 10 }, { height: 0 }), false);
   assert.equal(adWithinPreloadRange({ top: 800, bottom: 900 }, viewport, 0), false);
   assert.equal(adWithinPreloadRange({ top: 700, bottom: 800 }, viewport, 0), true);
+});
+
+test('الهامش التكيّفي: من ارتفاع النافذة وسرعة التمرير — لا 600px ثابتة', () => {
+  const rest = adaptiveAdPreloadMargin({ viewportHeight: 900 });
+  assert.equal(rest, 900, 'في السكون شاشة كاملة لا 600 ثابتة');
+  const slow = adaptiveAdPreloadMargin({ viewportHeight: 900, scrollSpeedPxPerMs: 1 });
+  const fast = adaptiveAdPreloadMargin({ viewportHeight: 900, scrollSpeedPxPerMs: 4 });
+  assert.ok(slow > rest, 'السرعة لا توسّع المدى');
+  assert.ok(fast > slow, 'المدى لا يتكيّف مع السرعة');
+  assert.ok(fast <= 900 * 2.5 + 1, 'تجاوز سقف المدى');
+  assert.ok(
+    adaptiveAdPreloadMargin({ viewportHeight: 360 }) >= 320,
+    'مدى أقل من الأرضية',
+  );
+  assert.equal(
+    adaptiveAdPreloadMargin({ viewportHeight: 0 }),
+    AD_PRELOAD_MARGIN_PX,
+    'ارتفاع غير صالح بلا fallback',
+  );
+  assert.equal(
+    adaptiveAdPreloadMargin({ viewportHeight: 900, scrollSpeedPxPerMs: Number.NaN }),
+    rest,
+    'سرعة NaN غيّرت المدى',
+  );
+  // الشريحة خارج 600px الثابتة تدخل في المدى التكيّفي (شاشة كاملة في السكون).
+  assert.equal(
+    adWithinPreloadRange({ top: 900 + 500, bottom: 1400 }, { height: 900 }, rest),
+    true,
+  );
+  assert.equal(
+    adWithinPreloadRange({ top: 900 + 500, bottom: 1400 }, { height: 900 }, AD_PRELOAD_MARGIN_PX),
+    false,
+  );
 });
 
 test('سقف التزامن 2 فعليًا: الثالث ينتظر مقعدًا ولا يُتجاوز السقف', async () => {
