@@ -1,19 +1,20 @@
 /*
  * Test-only harness for the home feed top bar and stories strip scroll fix.
  *
- * It mounts the real Shell (which renders the real UnifiedTopBar and the real
- * StoriesBar that portals StoriesStrip into `#unified-stories-slot`) with a tall
- * fake feed list, so a browser test can scroll for real and check:
- *   - top bar and stories strip hide together on a short scroll down;
- *   - they stay hidden while continuing down or scrolling up mid-list;
- *   - they come back only at the top of the feed;
- *   - the spacer collapses with them (no empty gap) and expands at the top;
- *   - the stories strip stays mounted (same DOM node) across hide/show;
- *   - a nested independent scroll container is followed too (query scroll=container);
+ * It mounts the real Shell (which renders the real UnifiedTopBar in natural flow
+ * and the real StoriesBar that portals StoriesStrip into
+ * `#unified-stories-slot`) with a tall fake feed list, so a browser test can
+ * scroll for real and check:
+ *   - the top bar and stories strip are in the page flow, not fixed above posts;
+ *   - their position moves with scrollTop and stops when scrolling stops;
+ *   - they return gradually when scrolling back to the top;
+ *   - there is no `is-hidden`, no collapsing spacer and no gap above the first post;
+ *   - the stories strip stays mounted (same DOM node) across scrolling;
  *   - pull-to-refresh still fires at the top.
  *
  * No Supabase project, network or secret: vite.test.config.ts replaces
- * src/lib/supabase with the unconfigured stub, so data paths fall back locally.
+ * src/lib/supabase with the in-memory unconfigured/runtime stub, so no network
+ * is reached.
  */
 import { createRoot } from 'react-dom/client';
 import { useEffect, useState } from 'react';
@@ -37,8 +38,6 @@ const CURRENT_PROFILE: Profile = {
 };
 
 const POST_COUNT = 14;
-
-const containerScroll = new URLSearchParams(window.location.search).get('scroll') === 'container';
 
 type HarnessState = {
   refreshes: number;
@@ -76,15 +75,7 @@ function FakeFeedPosts() {
 }
 
 function FakeFeedContent() {
-  if (!containerScroll) return <FakeFeedPosts />;
-  return (
-    <div
-      id="feed-scroll-container"
-      style={{ height: 480, overflowY: 'auto' }}
-    >
-      <FakeFeedPosts />
-    </div>
-  );
+  return <FakeFeedPosts />;
 }
 
 function HarnessNotificationsModal() {
