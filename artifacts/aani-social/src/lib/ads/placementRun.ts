@@ -559,6 +559,9 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       }
       // حصول المدير (استيراد الإضافة ونافذة SDK) قد يتعلق أيضاً: الإغلاق أو
       // انتهاء الحدّ يقطع الانتظار، والمدير المتأخر يُفرَّغ مرة واحدة.
+      // ترتيبه قبل مقعد الطابور مقصود: كل المواضع تحجز مقعد الجلسة (سقفها 2 في
+      // الإضافة) قبل مقعد الطابور (سقفه 2)، فلا يمسك مقعد طابور بانتظار مقعد
+      // جلسة ولا ينقلب ترتيب القفل بين السقفين. الحجز يبقى بعد قبول المقعد.
       const acquireAttempt = input.acquire();
       const acquiredResult = await Promise.race([acquireAttempt, closedSignal]);
       if (acquiredResult === CLOSED) {

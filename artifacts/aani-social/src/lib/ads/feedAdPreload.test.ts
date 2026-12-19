@@ -100,6 +100,9 @@ test('Feed: الموافقة ثم المدير ثم مقعد الطابور ثم
   consent.resolve(true);
   await tick();
   assert.deepEqual(order, ['acquire'], 'الحجز بدأ قبل تهيئة المدير أو مقعد الطابور');
+  // تهيئة المدير تسبق مقعد الطابور: لا مهمة ولا مقعد طابور أثناء انتظارها.
+  assert.equal(queue.size(), 0, 'دخلت مهمة الطابور قبل اكتمال تهيئة المدير');
+  assert.equal(queue.running(), 0, 'احتُجز مقعد طابور قبل اكتمال تهيئة المدير');
 
   acquire.resolve(lease);
   await tick();
@@ -119,6 +122,63 @@ test('Feed: الموافقة ثم المدير ثم مقعد الطابور ثم
   await run.close();
   await tick();
   assert.equal(calls.dispose, 1, 'تفريغ المدير ليس مرة واحدة');
+});
+
+test('Feed: تهيئة المدير قبل مقعد الطابور — لا مقعد ولا حجز أثناء انتظارها', async () => {
+  const queue = createAdPreloadQueue(2);
+  const holds: Array<() => void> = [];
+  const hold = (key: string) => queue.prepare(key, () => new Promise<void>((resolve) => {
+    holds.push(resolve);
+  }));
+  void hold('hold-a');
+  void hold('hold-b');
+  await tick();
+  assert.equal(queue.running(), 2, 'المقعدان لم يُشغلا');
+
+  const acquire = deferred<PlacementLease | null>();
+  const { lease, calls, resolveLoad } = makeLease();
+  let reserves = 0;
+  const run = createPlacementRun({
+    queue,
+    key: 'feed:manager-before-seat',
+    timer: manualTimer(),
+    consent: async () => true,
+    acquire: () => acquire.promise,
+    reserve: async () => {
+      reserves += 1;
+      return { allowed: true, impressionId: 'imp-order' };
+    },
+    settle: () => undefined,
+  });
+  const outcome = run.start();
+  await tick(20);
+  // المدير ما زال معلّقاً: لا مهمة للتدفق في الطابور أصلاً، ولا حجز.
+  assert.equal(queue.size(), 2, 'دخل التدفق الطابور قبل اكتمال تهيئة المدير');
+  assert.equal(queue.running(), 2, 'تجاوز السقف قبل اكتمال تهيئة المدير');
+  assert.equal(reserves, 0, 'حجز قبل اكتمال تهيئة المدير');
+  assert.equal(calls.attach, 0, 'إرفاق قبل اكتمال تهيئة المدير');
+
+  // اكتملت تهيئة المدير: يدخل الطابور الآن وينتظر المقعد الممتلئ بلا حجز.
+  acquire.resolve(lease);
+  await tick(20);
+  assert.equal(queue.running(), 2, 'تجاوز السقف بعد اكتمال تهيئة المدير');
+  assert.equal(queue.size(), 3, 'لم ينتظر التدفق مقعداً بعد اكتمال المدير');
+  assert.equal(reserves, 0, 'حجز قبل قبول مقعد الطابور');
+  assert.equal(calls.attach, 0, 'إرفاق قبل قبول مقعد الطابور');
+
+  // تحرير مقعد واحد: يبدأ الحجز ثم الإرفاق والتحميل الآن فقط.
+  holds.shift()?.();
+  await tick(20);
+  assert.equal(reserves, 1, 'الحجز لم يبدأ بعد قبول المقعد');
+  assert.equal(calls.attach, 1, 'الإرفاق لم يبدأ بعد الحجز');
+  assert.equal(calls.reload, 1, 'التحميل لم يبدأ بعد الإرفاق');
+  resolveLoad('loaded');
+  assert.equal(await outcome, 'shown', 'الدورة لم تظهر بعد التحميل');
+  await run.close();
+  // تحرير المقعد الآخر فلا تبقى مهمة معلّقة في الطابور المحلي.
+  holds.shift()?.();
+  await tick(20);
+  assert.equal(queue.running(), 0, 'مقعد عالق بعد نهاية الاختبار');
 });
 
 test('Feed: رفض الحجز بعد تهيئة المدير لا يُرفق ولا يحمّل ويُفرَّغ المدير مرة واحدة', async () => {
