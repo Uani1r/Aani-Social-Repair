@@ -82,6 +82,11 @@ export default defineConfig(async ({ mode }) => {
   // ملف التشخيص وواجهته ببديلين بلا نصوص تشخيص ولا تسجيل تفاصيل في Release.
   const adFailureDiagnostics = process.env.VITE_AD_FAILURE_DIAGNOSTICS === 'true';
 
+  // تشخيص توقيع ImageKit: علامة بناء صريحة (`VITE_MEDIA_SIGN_DIAGNOSTICS=true`)
+  // يضبطها بناء Debug وحده، لا شرط DEV. عند غيابها يُستبدل ملف التشخيص ببديل
+  // بلا نصوص ولا حالة ولا تسجيل في Release.
+  const mediaSignDiagnostics = process.env.VITE_MEDIA_SIGN_DIAGNOSTICS === 'true';
+
   const rawPort = process.env.PORT || '5000';
   const port = Number(rawPort) || 5000;
 
@@ -213,6 +218,7 @@ export default defineConfig(async ({ mode }) => {
     ],
     define: {
       __AD_FAILURE_DIAGNOSTICS__: JSON.stringify(adFailureDiagnostics),
+      __MEDIA_SIGN_DIAGNOSTICS__: JSON.stringify(mediaSignDiagnostics),
     },
     resolve: {
       alias: {
@@ -230,6 +236,12 @@ export default defineConfig(async ({ mode }) => {
           '@/lib/ads/nativeAdTiming': path.resolve(
             import.meta.dirname,
             'src/lib/ads/nativeAdTimingRelease.ts',
+          ),
+        }),
+        ...(mediaSignDiagnostics ? {} : {
+          '@/lib/mediaSignDiagnostics': path.resolve(
+            import.meta.dirname,
+            'src/lib/mediaSignDiagnosticsRelease.ts',
           ),
         }),
         '@': path.resolve(import.meta.dirname, 'src'),

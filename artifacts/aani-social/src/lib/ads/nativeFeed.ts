@@ -265,6 +265,29 @@ export interface NativeFeedVisibleArea {
   height: number;
 }
 
+/**
+ * خيارات إنشاء `NativeAdFeed` للموضع: لقطة التمرير على Android وحده، وبلا
+ * `visibleArea`.
+ *
+ * الإضافة 8.5.1 تحسب في `dist/esm/native-ads/native-ad-feed.js`:
+ *   `androidScrollSnapshot: options.androidScrollSnapshot && !options.visibleArea`
+ * فتمرير الاثنين معاً يُبطل اللقطة صامتاً. لذلك:
+ *   - Feed (`NativeAdFrame`) بلا `visibleArea`: لقطة على Android وحده، وiOS بلا
+ *     لقطة (لا تغيير على iOS).
+ *   - Reels (`ReelAdSlide`) يمرّر `visibleArea` للقصّ على نافذة العرض: يبقى عَلَم
+ *     اللقطة في `createOptions` كما هو، لكن الإضافة 8.5.1 تعطّله لأن `visibleArea`
+ *     موجود. هذا حدّ في الإضافة 8.5.1 لا في التطبيق، ولا يُدَّعى أن الاثنين
+ *     يعملان معاً في هذا الإصدار.
+ */
+export function nativeFeedCreateOptions(
+  platform: 'android' | 'ios' | null,
+  hasVisibleArea: boolean,
+): { androidScrollSnapshot: true } | undefined {
+  return platform === 'android' && !hasVisibleArea
+    ? { androidScrollSnapshot: true }
+    : undefined;
+}
+
 export interface NativeFeedApi {
   /** `NativeAdFeed.create` من الإضافة (Medium template في القالب). */
   create(options: {

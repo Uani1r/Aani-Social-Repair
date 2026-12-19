@@ -11,6 +11,7 @@ import {
 } from '@/lib/ads/adFailureDiagnostics';
 import { activePlacementSettings, cancelAdImpression, confirmAdImpression, reserveAdImpression } from '@/lib/ads';
 import { nativeFormatFor, nativePlacementSupported, nativePlatformOf } from '@/lib/ads/formats';
+import { nativeFeedCreateOptions } from '@/lib/ads/nativeFeed';
 import {
   acquireNativeFeedManager,
   AD_NATIVE_INVENTORY_VALIDITY_MS,
@@ -157,6 +158,9 @@ export default function NativeAdFrame({
     : Capacitor.isNativePlatform()
       ? nativePlatformOf(Capacitor.getPlatform())
       : null;
+  // بطاقة Feed بلا visibleArea: لقطة تمرير Android وحدها (الإضافة 8.5.1 تُبطل
+  // اللقطة إن مُرِّر visibleArea معها، وNativeAdFrame لا يمرّره).
+  const createOptions = nativeFeedCreateOptions(nativePlatform, false);
   // وحدة منصة هذه البطاقة وحدها: لا معرّف Android على iOS ولا العكس.
   const unitId = nativePlatform
     ? (runtime?.unitId ? runtime.unitId(placement, nativePlatform) : readNativeUnit(placement, nativePlatform))
@@ -425,7 +429,7 @@ export default function NativeAdFrame({
     const acquire = async (): Promise<PlacementLease | null> => {
       if (runtime?.acquireManager) {
         // اختبار التكامل: مدير Native Feed وهمي يُسلّم callbacks المكوّن الحقيقية.
-        const injected = await runtime.acquireManager({ placement, unitId });
+        const injected = await runtime.acquireManager({ placement, unitId, createOptions });
         if (!injected) return null;
         manager = injected.manager;
         releaseManager = injected.release;
@@ -465,9 +469,9 @@ export default function NativeAdFrame({
         api,
         unitId,
         feedId: `aani-${placement}`,
-        // Feed على Android وحده: لقطة تمرير/إسقاط أصلي متزامن مع DOM، بلا
-        // قصّ لمنطقة العرض (إلا Reels تبقى بسلوكها). لا يُمرَّر على iOS أو غيره.
-        ...(nativeScrollSnapshot ? { createOptions: { androidScrollSnapshot: true } } : {}),
+        // Feed على Android وحده: خيارات `nativeFeedCreateOptions` تحمل
+        // `androidScrollSnapshot` بلا قصّ لمنطقة العرض، وReels تبقى بسلوكها.
+        createOptions,
       });
       if (!acquired.ok) {
         // خطأ إنشاء/تهيئة المدير الأصلي يُمرَّر للتشخيص كما هو.

@@ -54,10 +54,14 @@ test('Feed: موازاة تهيئة المدير والحجز بعد الموا�
     'بدء الحجز المبكر مفقود',
   );
   assert.equal(placementRun.includes('Promise.race([input.reserve(), closedSignal])'), true);
-  // اللقطة: Feed على Android وحده بلا visibleArea.
-  assert.equal(nativeAdFrame.includes('nativeScrollSnapshot ? { createOptions: { androidScrollSnapshot: true } } : {}'), true);
-  assert.equal(nativeAdFrame.includes('nativePlatform === \'android\''), true);
-  assert.equal(nativeAdFrame.includes('visibleArea'), false, 'visibleArea يعطّل اللقطة في الإضافة');
+  // اللقطة: Feed على Android وحده بلا visibleArea (كلاهما عبر nativeFeedCreateOptions).
+  assert.equal(
+    nativeAdFrame.includes('const createOptions = nativeFeedCreateOptions(nativePlatform, false)'),
+    true,
+    'خيارات اللقطة مفقودة',
+  );
+  assert.equal(nativeAdFrame.includes('createOptions,'), true, 'الخيارات لا تُمرَّر إلى المدير');
+  assert.equal(nativeAdFrame.includes('visibleArea: () =>'), false, 'visibleArea يُمرَّر للـFeed');
   // Reels بقي كما هو: androidScrollSnapshot مع visibleArea وقصّ النافذة.
   assert.equal(reelAdSlide.includes('androidScrollSnapshot: usesScrollSnapshot('), true, 'تغيّر سلوك Reels');
   assert.equal(reelAdSlide.includes('visibleArea: () => {'), true, 'حُذف visibleArea من Reels');

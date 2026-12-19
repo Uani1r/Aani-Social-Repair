@@ -47,35 +47,68 @@ async function getAuthenticatedUserId(
  *
  * البوابة ترفض المعطّل ثم تمرّر إلى القرار المراجَع، فتبقى نفس شروط
  * `show_city`/الملكية/المنشور. وإن لم تكن البوابة مثبّتة بعد (404/PGRST202)
- * فالنتيجة رفض — fail-closed، لا رجوع إلى الدالة التي لا تفحص التعطيل.
+ * فالنتيجة رفض — fail-closed، لا رجوع إلى الدالة التي لا تفحص التعطيل، لكن
+ * تُعاد للتطبيق كوداً آمناً ثابتاً (`media_access_gate_missing`) بدل 403 عام،
+ * وكذلك خطأ خدمة البوابة (`media_access_gate_unavailable`) — بلا رسالة خام.
  *
  * يُستدعى بجلسة المستخدم (Authorization) لا بمفتاح الخدمة، فـ auth.uid() هو المشاهد.
  */
 const MEDIA_ACCESS_RPC = "aani_can_read_media_object_gated";
+const MEDIA_ACCESS_GATE_MISSING = "media_access_gate_missing";
+const MEDIA_ACCESS_GATE_UNAVAILABLE = "media_access_gate_unavailable";
+
+type MediaAccessDecision =
+  | { kind: "allowed" }
+  | { kind: "denied" }
+  | { kind: "gate_missing" }
+  | { kind: "unavailable" };
 
 async function canReadMediaObject(
   config: { url: string; serviceRoleKey: string },
   accessToken: string,
   objectPath: string,
-): Promise<boolean> {
-  const response = await fetch(new URL(`/rest/v1/rpc/${MEDIA_ACCESS_RPC}`, config.url), {
-    method: "POST",
-    headers: {
-      apikey: config.serviceRoleKey,
-      authorization: `Bearer ${accessToken}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ p_object_name: objectPath }),
-  });
+): Promise<MediaAccessDecision> {
+  let response: Awaited<ReturnType<typeof fetch>>;
+  try {
+    response = await fetch(new URL(`/rest/v1/rpc/${MEDIA_ACCESS_RPC}`, config.url), {
+      method: "POST",
+      headers: {
+        apikey: config.serviceRoleKey,
+        authorization: `Bearer ${accessToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ p_object_name: objectPath }),
+    });
+  } catch {
+    // فشل الطلب نفسه: تعذّر التحقق — fail-closed بلا كشف العنوان أو المفتاح.
+    logger.warn("ImageKit sign: media access check request failed");
+    return { kind: "unavailable" };
+  }
 
   if (!response.ok) {
-    // غير مثبّتة بعد (404/PGRST202) أو رفض صلاحيات: لا توقيع (fail-closed).
+    // PGRST202 وحده دليل غياب الدالة في مخطط PostgREST؛ لا نُخرج رسالته الخامة.
+    const payload = await response.json().catch(() => null) as { code?: unknown } | null;
+    const code = typeof payload?.code === "string"
+      ? payload.code.trim().toUpperCase()
+      : "";
+    if (code === "PGRST202") {
+      logger.warn(
+        { status: response.status, code: "PGRST202" },
+        "ImageKit sign: media access gate is missing",
+      );
+      return { kind: "gate_missing" };
+    }
+    // غير مثبّتة أو رفض صلاحيات أو خطأ خدمة: لا توقيع (fail-closed).
     logger.warn({ status: response.status }, "ImageKit sign: media access check failed");
-    return false;
+    return { kind: "unavailable" };
   }
 
   const allowed = await response.json().catch(() => null);
-  return allowed === true;
+  if (allowed === true) return { kind: "allowed" };
+  if (allowed === false) return { kind: "denied" };
+  // جسم غير منطقي: تعذّر التحقق (fail-closed) لا سماح ولا رفض صلاحية مؤكد.
+  logger.warn("ImageKit sign: media access decision was not boolean");
+  return { kind: "unavailable" };
 }
 
 /**
@@ -182,8 +215,24 @@ router.get("/media/imagekit-sign", (req: Request, res: Response) => {
       const userId = await getAuthenticatedUserId(supabaseConfig, accessToken);
       if (!userId) return res.status(401).json({ success: false, error: "The session is invalid or expired." });
 
-      const allowed = await canReadMediaObject(supabaseConfig, accessToken, objectPath);
-      if (!allowed) return res.status(403).json({ success: false, error: "This media is not accessible." });
+      const decision = await canReadMediaObject(supabaseConfig, accessToken, objectPath);
+      if (decision.kind === "gate_missing") {
+        return res.status(503).json({
+          success: false,
+          code: MEDIA_ACCESS_GATE_MISSING,
+          error: MEDIA_ACCESS_GATE_MISSING,
+        });
+      }
+      if (decision.kind === "unavailable") {
+        return res.status(503).json({
+          success: false,
+          code: MEDIA_ACCESS_GATE_UNAVAILABLE,
+          error: MEDIA_ACCESS_GATE_UNAVAILABLE,
+        });
+      }
+      if (decision.kind !== "allowed") {
+        return res.status(403).json({ success: false, error: "This media is not accessible." });
+      }
 
       const expire = Math.floor(Date.now() / 1000) + SIGNED_URL_TTL_SECONDS;
       return res
