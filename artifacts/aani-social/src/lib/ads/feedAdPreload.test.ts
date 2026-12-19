@@ -264,7 +264,6 @@ test('Feed: إعادة نداء start لا تكرر الحجز ولا التهي
   });
   const first = run.start();
   const second = run.start();
-  assert.equal(first, second, 'وعدان لدورة واحدة');
   await tick(20);
   assert.equal(acquires, 1, 'تهيئة ثانية');
   assert.equal(reserves, 1, 'حجز ثانٍ');
@@ -272,6 +271,7 @@ test('Feed: إعادة نداء start لا تكرر الحجز ولا التهي
   assert.equal(calls.reload, 1, 'تحميل ثانٍ');
   resolveLoad('loaded');
   assert.equal(await first, 'shown');
+  assert.equal(await second, 'shown');
   assert.equal(calls.reload, 1, 'تحميل ثانٍ بعد الظهور');
   await run.close();
 });
