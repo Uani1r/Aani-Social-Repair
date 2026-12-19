@@ -1,0 +1,278 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// ============================================================================
+// الريلز: تمرير عمودي طبيعي بلا توقف إجباري عند كل شريحة.
+//
+// يُشغّل هذا الاختبار ReelSlide الحقيقي داخل `.reels-container` الحقيقي (نفس
+// حاوية ReelsPage) مع شريحة إعلان كاملة الارتفاع بين الريلز. يتحقق من:
+//   1. scroll-snap-stop على كل شريحة = normal (لا always).
+//   2. كل شريحة بارتفاع الشاشة ومحاذاة start، والحاوية snap-type: y mandatory
+//      و touch-action: pan-y و scroll-behavior: auto.
+//   3. لا فراغ أسود أو شريحة فارغة بين ريلين، والشرائح متجاورة بارتفاعات كاملة.
+//   4. الفيديو النشط فقط هو الذي يعمل، ويتغير مع الشريحة الظاهرة (بما فيها
+//      شريحة الإعلان التي لا فيديو فيها).
+//   5. السحب السريع (عجلة التمرير) يجتاز أكثر من شريحة ثم يستقر على شريحة
+//      كاملة، بلا حركة برمجية أو مهلة تؤخر ظهور الفيديو التالي.
+//   6. ترتيب التسلسل (ريل، ريل، إعلان، ريل، ريل) لا يتغير مع التمرير.
+//
+// لا شبكة ولا Supabase: صفحة الاختبار تهيّئ عميلاً وهمياً في الذاكرة، وتشغيل
+// الوسائط مُستبدل على HTMLMediaElement.prototype لتسجيل التشغيل والإيقاف بلا
+// فيديو حقيقي. اختبار المتصفح لا يكفي وحده لإثبات اللمس على الجهاز.
+// ============================================================================
+
+const CONTAINER = '.reels-container';
+
+type SlideState = {
+  top: number;
+  bottom: number;
+  height: number;
+  width: number;
+  snapAlign: string;
+  snapStop: string;
+  videoId: string | null;
+  adPlaceholder: boolean;
+  hasVideo: boolean;
+};
+
+type ReelsState = {
+  viewportHeight: number;
+  viewportWidth: number;
+  containerHeight: number;
+  containerWidth: number;
+  containerScrollHeight: number;
+  scrollTop: number;
+  position: string;
+  overflowY: string;
+  scrollSnapType: string;
+  scrollBehavior: string;
+  touchAction: string;
+  slides: SlideState[];
+  plays: string[];
+  pauses: string[];
+  playing: string[];
+};
+
+async function readState(page: Page): Promise<ReelsState> {
+  return page.evaluate(() => {
+    const container = document.querySelector<HTMLElement>('.reels-container');
+    if (!container) throw new Error('reels container is not mounted');
+    const style = window.getComputedStyle(container);
+    const slides = Array.from(container.querySelectorAll<HTMLElement>('.reel-slide'));
+    const harness = (window as unknown as {
+      __reelsScrollHarness?: {
+        getPlays: () => string[];
+        getPauses: () => string[];
+        getPlaying: () => string[];
+      };
+    }).__reelsScrollHarness;
+    return {
+      viewportHeight: window.innerHeight,
+      viewportWidth: window.innerWidth,
+      containerHeight: container.clientHeight,
+      containerWidth: container.clientWidth,
+      containerScrollHeight: container.scrollHeight,
+      scrollTop: container.scrollTop,
+      position: style.position,
+      overflowY: style.overflowY,
+      scrollSnapType: style.scrollSnapType,
+      scrollBehavior: style.scrollBehavior,
+      touchAction: style.touchAction,
+      slides: slides.map(slide => {
+        const rect = slide.getBoundingClientRect();
+        const slideStyle = window.getComputedStyle(slide);
+        const video = slide.querySelector<HTMLVideoElement>('video');
+        return {
+          top: rect.top,
+          bottom: rect.bottom,
+          height: rect.height,
+          width: rect.width,
+          snapAlign: slideStyle.scrollSnapAlign,
+          snapStop: slideStyle.scrollSnapStop,
+          videoId: video?.getAttribute('data-aani-video-id') ?? null,
+          adPlaceholder: slide.getAttribute('data-reel-ad-placeholder') === 'true',
+          hasVideo: Boolean(video),
+        };
+      }),
+      plays: harness?.getPlays?.() ?? [],
+      pauses: harness?.getPauses?.() ?? [],
+      playing: harness?.getPlaying?.() ?? [],
+    };
+  });
+}
+
+async function openReelsHarness(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+  await page.goto('/reels-scroll-test.html', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator(CONTAINER)).toBeVisible({ timeout: 30_000 });
+  await expect.poll(async () => (await readState(page)).slides.length, { timeout: 30_000 })
+    .toBe(5);
+  await expect.poll(async () => {
+    const state = await readState(page);
+    return state.containerHeight > 0 && state.containerHeight === state.viewportHeight;
+  }, { timeout: 10_000 }).toBe(true);
+}
+
+async function scrollToSlide(page: Page, index: number): Promise<void> {
+  await page.evaluate(slideIndex => {
+    const container = document.querySelector<HTMLElement>('.reels-container');
+    if (!container) throw new Error('reels container is not mounted');
+    container.scrollTop = slideIndex * container.clientHeight;
+  }, index);
+}
+
+async function expectActiveVideo(page: Page, expectedVideoId: string | null): Promise<void> {
+  await expect.poll(async () => {
+    const state = await readState(page);
+    return state.playing.length === 1 ? state.playing[0] : state.playing.length === 0 ? null : 'multiple';
+  }, { timeout: 3_000, intervals: [25, 50, 100] }).toBe(expectedVideoId);
+}
+
+test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إجباري', () => {
+  test('snap-stop عادي ومحاذاة كاملة بلا فراغ بين الشرائح', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openReelsHarness(page);
+
+    const initial = await readState(page);
+    // الحاوية: تمرير عمودي أصلي مع محاذاة إلزامية للشرائح.
+    expect(initial.position).toBe('fixed');
+    expect(initial.overflowY).toBe('auto');
+    expect(initial.scrollSnapType).toContain('y');
+    expect(initial.scrollSnapType).toContain('mandatory');
+    // لا smooth برمجي ولا مؤقت أثناء التمرير.
+    expect(initial.scrollBehavior).toBe('auto');
+    expect(initial.touchAction).toBe('pan-y');
+    expect(Math.abs(initial.containerWidth - initial.viewportWidth)).toBeLessThanOrEqual(2);
+
+    // خمس شرائح: أربعة ريلز وشريحة إعلان بين الريل الثاني والثالث.
+    expect(initial.slides.length).toBe(5);
+    expect(initial.slides.map(slide => slide.adPlaceholder)).toEqual([
+      false, false, true, false, false,
+    ]);
+    expect(initial.slides.filter(slide => slide.hasVideo).map(slide => slide.videoId)).toEqual([
+      'ree11111-1111-4111-8111-111111111111',
+      'ree22222-2222-4222-8222-222222222222',
+      'ree33333-3333-4333-8333-333333333333',
+      'ree44444-4444-4444-8444-444444444444',
+    ]);
+
+    for (const [index, slide] of initial.slides.entries()) {
+      // scroll-snap-stop: normal على كل شريحة (لا always).
+      expect(slide.snapStop, `snap-stop للشريحة ${index}`).toBe('normal');
+      // المحاذاة عمودية start والارتفاع كامل الشاشة.
+      expect(slide.snapAlign, `snap-align للشريحة ${index}`).toBe('start');
+      expect(Math.abs(slide.height - initial.containerHeight), `ارتفاع الشريحة ${index}`)
+        .toBeLessThanOrEqual(1);
+      expect(Math.abs(slide.width - initial.viewportWidth), `عرض الشريحة ${index}`)
+        .toBeLessThanOrEqual(2);
+      // متجاورة بلا فراغ أسود بينها.
+      expect(Math.abs(slide.top - index * initial.containerHeight), `موضع الشريحة ${index}`)
+        .toBeLessThanOrEqual(1);
+      expect(slide.bottom - slide.top, `تغطية الشريحة ${index}`)
+        .toBeGreaterThanOrEqual(initial.containerHeight - 1);
+    }
+    expect(initial.containerScrollHeight).toBeGreaterThanOrEqual(
+      initial.containerHeight * initial.slides.length - 2,
+    );
+
+    // الفيديو الأول يعمل عند فتح الريلز ووحده.
+    await expectActiveVideo(page, 'ree11111-1111-4111-8111-111111111111');
+
+    expect(errors).toEqual([]);
+  });
+
+  test('الفيديو النشط يتزامن مع الشريحة الظاهرة والإعلان بلا فراغ', async ({ page }) => {
+    await openReelsHarness(page);
+    await expectActiveVideo(page, 'ree11111-1111-4111-8111-111111111111');
+
+    // الشريحة الثانية (ريل): الأول يتوقف والثاني يعمل.
+    await scrollToSlide(page, 1);
+    await expectActiveVideo(page, 'ree22222-2222-4222-8222-222222222222');
+    const second = await readState(page);
+    expect(second.scrollTop % second.containerHeight).toBeLessThanOrEqual(1);
+    expect(second.slides[1].top).toBeCloseTo(0, 0);
+    expect(second.slides[1].bottom).toBeCloseTo(second.containerHeight, 0);
+    expect(second.pauses).toContain('ree11111-1111-4111-8111-111111111111');
+
+    // شريحة الإعلان الكاملة الارتفاع: لا فيديو يعمل ولا فراغ أسود فارغ.
+    await scrollToSlide(page, 2);
+    await expectActiveVideo(page, null);
+    const adSlide = await readState(page);
+    expect(adSlide.slides[2].adPlaceholder).toBe(true);
+    expect(adSlide.slides[2].top).toBeCloseTo(0, 0);
+    expect(adSlide.slides[2].height).toBeCloseTo(adSlide.containerHeight, 0);
+    expect(adSlide.slides[2].bottom).toBeCloseTo(adSlide.containerHeight, 0);
+    expect(adSlide.slides[3].top).toBeCloseTo(adSlide.containerHeight, 0);
+    // ترتيب التسلسل لم يتغير.
+    expect(adSlide.slides.map(slide => slide.adPlaceholder)).toEqual([
+      false, false, true, false, false,
+    ]);
+
+    // الشريحة التالية بعد الإعلان: فيديو الريل الثالث يعمل وحده.
+    await scrollToSlide(page, 3);
+    await expectActiveVideo(page, 'ree33333-3333-4333-8333-333333333333');
+    const third = await readState(page);
+    expect(third.slides[3].top).toBeCloseTo(0, 0);
+    expect(third.slides.every(slide => slide.height >= third.containerHeight - 1)).toBe(true);
+
+    // الشريحة الأخيرة: فيديو الريل الرابع يعمل وحده.
+    await scrollToSlide(page, 4);
+    await expectActiveVideo(page, 'ree44444-4444-4444-8444-444444444444');
+    const last = await readState(page);
+    expect(last.slides[4].top).toBeCloseTo(0, 0);
+    expect(last.slides[4].bottom).toBeCloseTo(last.containerHeight, 0);
+  });
+
+  test('السحب السريع يجتاز أكثر من شريحة ويستقر على شريحة كاملة', async ({ page }) => {
+    await openReelsHarness(page);
+    const before = await readState(page);
+    const containerBox = await page.locator(CONTAINER).boundingBox();
+    if (!containerBox) throw new Error('reels container has no box');
+
+    await page.mouse.move(
+      containerBox.x + containerBox.width / 2,
+      containerBox.y + containerBox.height / 2,
+    );
+    // دفعة تمرير سريعة أكبر من شريحة واحدة: يجب أن تتجاوز التوقف الإجباري
+    // (normal) ولا تتوقف عند الشريحة التالية وحدها.
+    await page.mouse.wheel(0, before.containerHeight * 3.2);
+    let moved = 0;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await page.waitForTimeout(50);
+      moved = await page.evaluate(() => {
+        const container = document.querySelector<HTMLElement>('.reels-container');
+        return container ? container.scrollTop : 0;
+      });
+      if (moved > 0) break;
+    }
+    test.skip(moved <= 0, 'wheel scrolling is not available in this browser');
+
+    // بعد استقرار المحاذاة: موضع على شريحة كاملة لا بين شريحتين.
+    await expect.poll(async () => {
+      const state = await readState(page);
+      const remainder = state.scrollTop % state.containerHeight;
+      return Math.min(remainder, state.containerHeight - remainder);
+    }, { timeout: 4_000, intervals: [50, 100, 150] }).toBeLessThanOrEqual(2);
+
+    const settled = await readState(page);
+    const index = Math.round(settled.scrollTop / settled.containerHeight);
+    // تجاوز أكثر من شريحة في الدفعة السريعة (لا يتوقف عند أول شريحة تالية).
+    expect(index).toBeGreaterThanOrEqual(2);
+    // الشريحة الحالية تغطي الشاشة كاملة بلا فراغ ولا شريحة فارغة.
+    expect(settled.slides[index].top).toBeCloseTo(0, 0);
+    expect(settled.slides[index].bottom).toBeCloseTo(settled.containerHeight, 0);
+    expect(settled.slides[index].height).toBeCloseTo(settled.containerHeight, 0);
+    // الفيديو النشط يطابق الشريحة الظاهرة (أو لا فيديو إن كانت شريحة الإعلان).
+    const expectedVideo = settled.slides[index].adPlaceholder
+      ? null
+      : settled.slides[index].videoId;
+    await expectActiveVideo(page, expectedVideo);
+    // ترتيب التسلسل (الريلز والإعلان) لم يتغير بالسحب.
+    expect(settled.slides.map(slide => slide.adPlaceholder)).toEqual([
+      false, false, true, false, false,
+    ]);
+  });
+});

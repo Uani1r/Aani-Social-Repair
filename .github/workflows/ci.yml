@@ -2013,20 +2013,16 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/post-rendering.spec.ts --project=chromium --project=webkit
 
-      # الرئيسية: الشريط العلوي وشريط القصص يختفيان معاً عند التمرير للأسفل
-      # ولا يعودان إلا عند بداية القائمة — على المستند وعلى حاوية تمرير مستقلة،
-      # مع بقاء شريط القصص مركّباً وسحب التحديث يعمل (منطق خالص + عقد مصدر).
-      - name: Unit tests @workspace/aani-social (feed top bar scroll chrome)
-        working-directory: artifacts/aani-social
-        run: pnpm exec tsx --test ./src/lib/feedScrollChrome.test.ts
-
-      # سلوك التمرير الفعلي في المتصفحين: الـShell الحقيقي وUnifiedTopBar
-      # وStoriesBar في صفحة الاختبار، مع قائمة منشورات طويلة. يُثبت الاختفاء
-      # والظهور والمساحة التعويضية وموضع المنشورات وحاوية التمرير المستقلة
-      # وسحب التحديث، بلا Supabase ولا شبكة.
-      - name: Run the feed top bar scroll browser tests
+      # الرئيسية: الشريط العلوي وشريط القصص في التدفق الطبيعي للصفحة،
+      # والريلز: تمرير عمودي طبيعي بلا توقف إجباري عند كل شريحة. سلوك فعلي في
+      # المتصفحين مع قائمة منشورات وشرائح ريلز حقيقية في صفحة الاختبار.
+      - name: Run the feed top bar natural flow browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/feed-top-bar-scroll.spec.ts --project=chromium --project=webkit
+
+      - name: Run the reels scroll browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/reels-scroll.spec.ts --project=chromium --project=webkit
 
       # حارس ثابت لترتيب خطافات App (لا خطاف بعد شرط عودة مبكر، ولا خطاف
       # داخل callback)، ولعرض المنشورات ووسائطها بعد إرجاع التركيب العادي:

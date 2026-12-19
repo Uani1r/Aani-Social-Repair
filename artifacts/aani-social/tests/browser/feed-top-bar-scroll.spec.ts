@@ -1,106 +1,108 @@
 import { expect, test, type Page } from '@playwright/test';
 
 // ============================================================================
-// إخفاء الشريط العلوي الموحّد وشريط القصص في الصفحة الرئيسية.
+// الرئيسية: الشريط العلوي الموحّد وشريط القصص في التدفق الطبيعي للصفحة.
 //
-// يُشغّل هذا الاختبار الـShell الحقيقي وUnifiedTopBar الحقيقي وStoriesBar
-// الحقيقي (بالبوابة إلى #unified-stories-slot) فوق قائمة منشورات وهمية طويلة،
-// فيتحقق من سلوك التمرير الفعلي لا من الشكل وحده:
-//   1. عند فتح الرئيسية: الشريطان ظاهران والمساحة التعويضية بارتفاعها.
-//   2. تمرير قصير للأسفل: يختفيان معاً في الحركة نفسها (القصص خارج الشاشة).
-//   3. مواصلة التمرير: لا يظهر أي منهما فوق المنشورات.
-//   4. التمرير للأعلى دون الوصول للبداية: يبقيان مخفيين.
-//   5. العودة إلى بداية القائمة: يظهران كاملين وتعود المساحة بلا قفزة.
-//   6. لا فراغ فارغ فوق المنشورات ولا قفزة: المساحة تنهار والشريط يختفي
-//      معاً، وأول منشور يغطي أعلى الشاشة بعد الاختفاء.
-//   7. حاوية تمرير مستقلة (scroll=container): المستمع يتبع تمريرها لا النافذة.
-//   8. إضافة منشورات أثناء الإخفاء: موضع التمرير لا يضيع والشريطان لا يعودان.
-//   9. شريط القصص لا يُفكّ ولا يُعاد تركيب عنصره عند الإخفاء والظهور.
-//  10. سحب التحديث من الأعلى ما زال يعمل ولا يتعارض مع التمرير.
+// يُشغّل هذا الاختبار الـShell الحقيقي وUnifiedTopBar الحقيقي في وضع
+// naturalFlow وStoriesBar الحقيقي (بالبوابة إلى #unified-stories-slot) فوق
+// قائمة منشورات وهمية طويلة، فيتحقق من السلوك الفعلي:
+//   1. الشريط والقصص جزء من التدفق الطبيعي: ليس fixed ولا فوق المنشورات.
+//   2. لا is-hidden ولا مساحة تعويضية (unified-top-bar-spacer) في الرئيسية.
+//   3. موضعهما يتغير مع scrollTop بنفس مقدار حركة القائمة (تدريجياً ومتصلًا).
+//   4. عند توقف التمرير يتوقفان في موضعهما (لا مؤقت ولا حركة مستقلة).
+//   5. عند العودة إلى الأعلى يعودان تدريجياً بلا قفزة.
+//   6. لا فراغ ولا تداخل بين الشريط وأول منشور.
+//   7. القصص تبقى مركّبة (العنصر نفسه) وتعمل.
+//   8. سحب التحديث من الأعلى ما زال يعمل.
 //
-// لا Supabase ولا شبكة: vite.test.config يستبدل src/lib/supabase ببديل غير
-// مهيأ، وStoriesBar لا يجلب بيانات (supabaseConfigured = false).
+// لا Supabase ولا شبكة: vite.test.config يستبدل src/lib/supabase ببديل
+// في الذاكرة، وصفحة الاختبار تهيّئ جلسة وهمية بلا أي مشروع حقيقي.
 // ============================================================================
 
 const TOP_BAR = '.unified-top-bar';
 const STORIES_STRIP = '.unified-story-strip';
 const BOTTOM_NAV = 'nav.mobile-nav';
-const FEED_SCROLL_CONTAINER = '#feed-scroll-container';
 
 type FeedState = {
   pathname: string;
-  hidden: boolean;
+  hiddenClass: boolean;
+  naturalFlowClass: boolean;
+  barPosition: string;
+  barTransform: string;
+  barTransitionDuration: string;
   barTop: number;
   barBottom: number;
+  barHeight: number;
   stripTop: number;
   stripBottom: number;
-  spacerHeight: number;
+  spacerCount: number;
   scrollTop: number;
-  containerScrollTop: number | null;
   postTop: number;
   postBottom: number;
-  bottomNavHidden: boolean;
-  bottomNavTop: number;
+  storiesInBar: boolean;
+  storiesSlotInBar: boolean;
   storiesNodeSame: boolean;
+  storiesItemCount: number;
 };
 
 async function readState(page: Page): Promise<FeedState> {
   return page.evaluate(() => {
     const bar = document.querySelector<HTMLElement>('.unified-top-bar');
     const strip = document.querySelector<HTMLElement>('.unified-story-strip');
-    const spacer = document.querySelector<HTMLElement>('.unified-top-bar-spacer');
     const post = document.querySelector<HTMLElement>('[data-feed-post="0"]');
-    const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
-    const container = document.querySelector<HTMLElement>('#feed-scroll-container');
-    if (!bar || !strip || !spacer || !post || !nav) {
+    if (!bar || !strip || !post) {
       throw new Error('harness elements are not mounted');
     }
+    const style = window.getComputedStyle(bar);
     const barRect = bar.getBoundingClientRect();
     const stripRect = strip.getBoundingClientRect();
     const postRect = post.getBoundingClientRect();
-    const navRect = nav.getBoundingClientRect();
+    const slot = document.getElementById('unified-stories-slot');
     const previousStories = (window as unknown as {
       __feedStoriesNode?: Element | null;
     }).__feedStoriesNode ?? null;
     return {
       pathname: window.location.pathname,
-      hidden: bar.classList.contains('is-hidden'),
+      hiddenClass: bar.classList.contains('is-hidden'),
+      naturalFlowClass: bar.classList.contains('natural-flow'),
+      barPosition: style.position,
+      barTransform: style.transform,
+      barTransitionDuration: style.transitionDuration,
       barTop: barRect.top,
       barBottom: barRect.bottom,
+      barHeight: barRect.height,
       stripTop: stripRect.top,
       stripBottom: stripRect.bottom,
-      spacerHeight: Number.parseFloat(window.getComputedStyle(spacer).height) || 0,
+      spacerCount: document.querySelectorAll('.unified-top-bar-spacer').length,
       scrollTop: Math.max(
         window.scrollY || 0,
         document.scrollingElement?.scrollTop || 0,
         document.documentElement.scrollTop || 0,
         document.body.scrollTop || 0,
       ),
-      containerScrollTop: container ? container.scrollTop : null,
       postTop: postRect.top,
       postBottom: postRect.bottom,
-      bottomNavHidden: nav.classList.contains('is-hidden'),
-      bottomNavTop: navRect.top,
+      storiesInBar: bar.contains(strip),
+      storiesSlotInBar: Boolean(slot && bar.contains(slot)),
       storiesNodeSame: previousStories === null || previousStories === strip,
+      storiesItemCount: strip.querySelectorAll('.unified-story-item').length,
     };
   });
 }
 
-async function openHarness(page: Page, query = ''): Promise<void> {
+async function openHarness(page: Page): Promise<void> {
   await page.addInitScript(() => {
     window.localStorage.clear();
     window.sessionStorage.clear();
   });
-  await page.goto(`/feed-scroll-test.html${query}`, { waitUntil: 'domcontentloaded' });
+  await page.goto('/feed-scroll-test.html', { waitUntil: 'domcontentloaded' });
   await expect.poll(
     () => page.evaluate(() => window.location.pathname),
     { timeout: 30_000 },
   ).toBe('/feed');
   await expect(page.locator(TOP_BAR)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(`${TOP_BAR} ${STORIES_STRIP}`)).toBeVisible({ timeout: 30_000 });
-  await expect.poll(async () => (await readState(page)).spacerHeight, { timeout: 5_000 })
-    .toBeGreaterThanOrEqual(180);
-  // يحفظ عنصر شريط القصص نفسه للمقارنة بعد الإخفاء والظهور (لا إعادة تركيب).
+  // يحفظ عنصر شريط القصص نفسه للمقارنة بعد التمرير (لا إعادة تركيب).
   await page.evaluate(() => {
     (window as unknown as { __feedStoriesNode?: Element | null }).__feedStoriesNode =
       document.querySelector('.unified-story-strip');
@@ -113,202 +115,88 @@ async function scrollWindowTo(page: Page, top: number): Promise<void> {
   }, top);
 }
 
-async function scrollContainerTo(page: Page, top: number): Promise<void> {
-  await page.evaluate(value => {
-    const container = document.querySelector<HTMLElement>('#feed-scroll-container');
-    if (!container) throw new Error('feed scroll container is missing');
-    container.scrollTop = value;
-  }, top);
+async function expectAtScroll(page: Page, expectedTop: number): Promise<FeedState> {
+  await expect.poll(async () => {
+    const state = await readState(page);
+    return Math.abs(state.barTop + state.scrollTop);
+  }, { timeout: 4_000, intervals: [25, 50, 100] }).toBeLessThanOrEqual(2);
+  const state = await readState(page);
+  expect(Math.abs(state.scrollTop - expectedTop)).toBeLessThanOrEqual(2);
+  return state;
 }
 
-async function expectHidden(page: Page): Promise<void> {
-  await expect.poll(async () => (await readState(page)).hidden, {
-    timeout: 4_000,
-    intervals: [25, 50, 100],
-  }).toBe(true);
-  // شريط القصص يختفي كلياً في الحركة نفسها (أسفل حده أعلى الشاشة).
-  await expect.poll(async () => (await readState(page)).stripBottom, {
-    timeout: 4_000,
-    intervals: [25, 50, 100],
-  }).toBeLessThanOrEqual(1);
-  // المساحة التعويضية تنهار (لا فراغ فارغ فوق المنشورات).
-  await expect.poll(async () => (await readState(page)).spacerHeight, {
-    timeout: 4_000,
-    intervals: [25, 50, 100],
-  }).toBeLessThanOrEqual(1);
-}
-
-async function expectVisible(page: Page): Promise<void> {
-  await expect.poll(async () => (await readState(page)).hidden, {
-    timeout: 4_000,
-    intervals: [25, 50, 100],
-  }).toBe(false);
-  await expect.poll(async () => (await readState(page)).stripTop, {
-    timeout: 4_000,
-    intervals: [25, 50, 100],
-  }).toBeGreaterThanOrEqual(-1);
-  await expect.poll(async () => (await readState(page)).spacerHeight, {
-    timeout: 4_000,
-    intervals: [25, 50, 100],
-  }).toBeGreaterThanOrEqual(180);
-}
-
-test.describe('الرئيسية: الشريط العلوي وشريط القصص يختفيان معاً ولا يعودان إلا في الأعلى', () => {
-  test('فتح الرئيسية ثم تمرير قصير ثم مواصلة ثم رجوع للبداية', async ({ page }) => {
+test.describe('الرئيسية: الشريط والقصص في التدفق الطبيعي', () => {
+  test('يتحركان مع التمرير تدريجياً ويتوقفان معه ويعودان إلى الأعلى بلا قفزة', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
 
     await openHarness(page);
     const initial = await readState(page);
-    expect(initial.hidden).toBe(false);
+    // التدفق الطبيعي: ليس fixed ولا transform ولا انتقال برمجي ولا is-hidden.
+    expect(initial.hiddenClass).toBe(false);
+    expect(initial.naturalFlowClass).toBe(true);
+    expect(initial.barPosition).toBe('relative');
+    expect(initial.barTransform).toBe('none');
+    expect(initial.barTransitionDuration).toBe('0s');
+    // لا مساحة تعويضية في الرئيسية (الشريط نفسه في التدفق).
+    expect(initial.spacerCount).toBe(0);
+    // الشريط والقصص داخل التدفق، والقصص مركّبة وتعمل.
+    expect(initial.storiesInBar).toBe(true);
+    expect(initial.storiesSlotInBar).toBe(true);
+    expect(initial.storiesItemCount).toBeGreaterThan(0);
     expect(initial.stripTop).toBeGreaterThanOrEqual(0);
-    expect(initial.spacerHeight).toBeGreaterThanOrEqual(180);
+    // أول منشور يبدأ بعد الشريط مباشرة: لا فراغ ولا تداخل.
+    expect(initial.postTop).toBeGreaterThanOrEqual(initial.barBottom - 1);
+    expect(initial.postTop - initial.barBottom).toBeLessThanOrEqual(2);
+    const firstPostTop = initial.postTop;
+    const initialStripTop = initial.stripTop;
+    expect(initial.scrollTop).toBe(0);
+
+    // تحرك تدريجي متصل: كل خطوة يتحرك الشريط والقصص بمقدار حركة القائمة نفسها.
+    for (const top of [20, 60, 140, 260, 420]) {
+      await scrollWindowTo(page, top);
+      const state = await expectAtScroll(page, top);
+      expect(state.hiddenClass).toBe(false);
+      expect(state.barTop).toBeCloseTo(-top, 0);
+      expect(initialStripTop - state.stripTop).toBeCloseTo(top, 0);
+      expect(firstPostTop - state.postTop).toBeCloseTo(top, 0);
+      // يبقيان داخل التدفق بلا مساحة تعويضية ولا قفزة.
+      expect(state.spacerCount).toBe(0);
+      expect(state.storiesInBar).toBe(true);
+      expect(state.storiesNodeSame).toBe(true);
+    }
+
+    // توقف التمرير: يتوقفان في موضعهما (لا مؤقت ولا حركة مستقلة).
+    const stopped = await readState(page);
+    await page.waitForTimeout(280);
+    const afterStop = await readState(page);
+    expect(afterStop.scrollTop).toBeCloseTo(stopped.scrollTop, 0);
+    expect(afterStop.barTop).toBeCloseTo(stopped.barTop, 0);
+    expect(afterStop.stripTop).toBeCloseTo(stopped.stripTop, 0);
+    expect(afterStop.hiddenClass).toBe(false);
+
+    // العودة للأعلى تدريجياً: الشريط والقصص يعودان مع القائمة بلا قفزة.
+    for (const top of [260, 120, 40, 0]) {
+      await scrollWindowTo(page, top);
+      const state = await expectAtScroll(page, top);
+      expect(state.hiddenClass).toBe(false);
+      expect(state.barTop).toBeCloseTo(-top, 0);
+      expect(state.storiesNodeSame).toBe(true);
+    }
+    const back = await readState(page);
+    // عند الأعلى: أول منشور يعود أسفل الشريط مباشرة (لا فراغ ولا تداخل).
+    expect(back.barTop).toBeCloseTo(0, 0);
+    expect(back.postTop).toBeCloseTo(firstPostTop, 0);
+    expect(back.postTop).toBeGreaterThanOrEqual(back.barBottom - 1);
+    expect(back.postTop - back.barBottom).toBeLessThanOrEqual(2);
+    expect(back.storiesNodeSame).toBe(true);
     // شريط التنقل السفلي موجود في الرئيسية.
     await expect(page.locator(BOTTOM_NAV)).toBeVisible();
 
-    // تمرير قصير للأسفل (24px): الشريط والقصص يختفيان معاً.
-    await scrollWindowTo(page, 24);
-    await expectHidden(page);
-    const shortScroll = await readState(page);
-    // الموضع لم يُصفَّر (لا قفزة ارتساء), وأول منشور يغطي أعلى الشاشة (لا فراغ).
-    expect(Math.abs(shortScroll.scrollTop - 24)).toBeLessThanOrEqual(1);
-    expect(shortScroll.postTop).toBeLessThanOrEqual(1);
-    expect(shortScroll.postBottom).toBeGreaterThan(100);
-
-    // مواصلة التمرير: لا يظهر أي منهما فوق المنشورات.
-    await scrollWindowTo(page, 900);
-    await expectHidden(page);
-    const deep = await readState(page);
-    expect(deep.stripBottom).toBeLessThanOrEqual(1);
-    expect(deep.barBottom).toBeLessThanOrEqual(1);
-
-    // التمرير للأعلى دون الوصول للبداية: يبقيان مخفيين.
-    await scrollWindowTo(page, 320);
-    await page.waitForTimeout(180);
-    await expectHidden(page);
-
-    // قريب من الأعلى لكن فوق العتبة: ما زالا مخفيين.
-    await scrollWindowTo(page, 12);
-    await page.waitForTimeout(120);
-    await expectHidden(page);
-
-    // العودة إلى بداية القائمة: يظهران كاملين وتعود المساحة.
-    await scrollWindowTo(page, 0);
-    await expectVisible(page);
-    const back = await readState(page);
-    // المنشور الأول يعود أسفل الشريط (لا تراكب ولا قفزة).
-    expect(back.postTop).toBeGreaterThanOrEqual(back.spacerHeight - 2);
-    expect(back.barBottom).toBeLessThanOrEqual(back.postTop + 12);
-    // شريط القصص نفسه بقي مركّباً (لا إعادة تركيب ولا فقدان بيانات).
-    expect(back.storiesNodeSame).toBe(true);
-    // شريط التنقل السفلي ما زال في مكانه أسفل الشاشة.
-    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
-
     expect(errors).toEqual([]);
   });
 
-  test('التمرير البطيء خطوة بخطوة ثم السريع: السلوك نفسه', async ({ page }) => {
-    await openHarness(page);
-
-    // بطيء للأسفل: خطوات صغيرة متتالية.
-    for (const top of [4, 8, 12, 16, 20]) {
-      await scrollWindowTo(page, top);
-      await page.waitForTimeout(30);
-    }
-    await expectHidden(page);
-
-    // بطيء للأعلى دون بداية القائمة: يبقيان مخفيين.
-    for (const top of [260, 220, 180, 140]) {
-      await scrollWindowTo(page, top);
-      await page.waitForTimeout(30);
-    }
-    await expectHidden(page);
-
-    // سريع للأعلى إلى البداية: يعودان.
-    await scrollWindowTo(page, 0);
-    await expectVisible(page);
-
-    // سريع للأسفل ثم سريع للأعلى للبداية.
-    await scrollWindowTo(page, 1400);
-    await expectHidden(page);
-    await scrollWindowTo(page, 0);
-    await expectVisible(page);
-
-    const state = await readState(page);
-    expect(state.storiesNodeSame).toBe(true);
-  });
-
-  test('حاوية تمرير مستقلة داخل المحتوى: المستمع يتبعها لا window.scrollY', async ({ page }) => {
-    const errors: string[] = [];
-    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
-
-    await openHarness(page, '?scroll=container');
-    await expect(page.locator(FEED_SCROLL_CONTAINER)).toHaveCount(1);
-    const initial = await readState(page);
-    expect(initial.hidden).toBe(false);
-    expect(initial.scrollTop).toBe(0);
-
-    // تمرير الحاوية المستقلة للأسفل: يختفيان رغم أن النافذة ما زالت في الصفر.
-    await scrollContainerTo(page, 40);
-    await expectHidden(page);
-    const hiddenInContainer = await readState(page);
-    expect(hiddenInContainer.scrollTop).toBe(0);
-    expect(hiddenInContainer.containerScrollTop).toBeCloseTo(40, 0);
-
-    // مواصلة التمرير داخل الحاوية: لا يظهران.
-    await scrollContainerTo(page, 700);
-    await expectHidden(page);
-
-    // التمرير للأعلى داخل الحاوية دون البداية: يبقيان مخفيين.
-    await scrollContainerTo(page, 200);
-    await page.waitForTimeout(180);
-    await expectHidden(page);
-
-    // العودة إلى بداية الحاوية: يظهران كاملين.
-    await scrollContainerTo(page, 0);
-    await expectVisible(page);
-    const back = await readState(page);
-    expect(back.containerScrollTop).toBe(0);
-    expect(back.storiesNodeSame).toBe(true);
-
-    expect(errors).toEqual([]);
-  });
-
-  test('تحميل منشورات أثناء الإخفاء: لا يضيع موضع التمرير ولا يعود الشريطان', async ({ page }) => {
-    await openHarness(page);
-    await scrollWindowTo(page, 640);
-    await expectHidden(page);
-    const before = await readState(page);
-    expect(Math.abs(before.scrollTop - 640)).toBeLessThanOrEqual(1);
-
-    // منشورات جديدة تُضاف (تحميل المزيد) أثناء الإخفاء.
-    await page.evaluate(() => {
-      const list = document.querySelector('#feed-posts');
-      if (!list) throw new Error('feed posts are missing');
-      for (let index = 0; index < 4; index += 1) {
-        const post = document.createElement('article');
-        post.className = 'post-card';
-        post.setAttribute('data-feed-post-extra', String(index));
-        post.style.height = '420px';
-        post.textContent = `منشور إضافي ${index + 1}`;
-        list.appendChild(post);
-      }
-    });
-    await page.waitForTimeout(200);
-
-    const after = await readState(page);
-    // موضع التمرير لم يتغير ولا عاد الشريط بفعل إضافة المنشورات.
-    expect(Math.abs(after.scrollTop - before.scrollTop)).toBeLessThanOrEqual(1);
-    expect(after.hidden).toBe(true);
-    expect(after.storiesNodeSame).toBe(true);
-
-    // العودة للأعلى: يظهران وشريط القصص هو العنصر نفسه.
-    await scrollWindowTo(page, 0);
-    await expectVisible(page);
-    expect((await readState(page)).storiesNodeSame).toBe(true);
-  });
-
-  test('سحب التحديث من الأعلى يعمل ولا يتعارض مع التمرير', async ({ page }) => {
+  test('سحب التحديث من الأعلى يعمل ولا يتعارض مع التدفق الطبيعي', async ({ page }) => {
     await openHarness(page);
 
     const dispatch = await page.evaluate(() => {
@@ -355,9 +243,13 @@ test.describe('الرئيسية: الشريط العلوي وشريط القصص
       { timeout: 5_000 },
     ).toBeGreaterThanOrEqual(1);
 
-    // بعد التحديث في الأعلى يبقى الشريطان ظاهرين.
+    // بعد التحديث في الأعلى: الشريط والقصص في التدفق الطبيعي بلا قفزة ولا فراغ.
     const state = await readState(page);
-    expect(state.hidden).toBe(false);
-    expect(state.spacerHeight).toBeGreaterThanOrEqual(180);
+    expect(state.hiddenClass).toBe(false);
+    expect(state.barPosition).toBe('relative');
+    expect(state.spacerCount).toBe(0);
+    expect(state.barTop).toBeCloseTo(-state.scrollTop, 0);
+    expect(state.postTop).toBeGreaterThanOrEqual(state.barBottom - 1);
+    expect(state.postTop - state.barBottom).toBeLessThanOrEqual(2);
   });
 });
