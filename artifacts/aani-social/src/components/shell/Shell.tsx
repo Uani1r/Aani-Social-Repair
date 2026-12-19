@@ -530,8 +530,12 @@ export default function Shell({
     // أول مزامنة: تعيد الحالة الصحيحة إن كان المستند مستعيداً موضع تمرير محفوظ.
     onFeedScroll();
 
+    const mainElement = mainRef.current;
     window.addEventListener('scroll', onFeedScroll, { passive: true });
     document.addEventListener('scroll', onFeedScroll, { capture: true, passive: true });
+    // حاوية التمرير المستقلة قد تكون داخل المحتوى: التقاط أحداثها من إطار الصفحة
+    // يضمن اكتشافها وربط مستمعها المباشر حتى لو لم يصل الحدث إلى المستند.
+    if (mainElement) mainElement.addEventListener('scroll', onFeedScroll, { capture: true, passive: true });
     window.addEventListener('resize', attachDetectedContainer, { passive: true });
     const observer = new MutationObserver(attachDetectedContainer);
     observer.observe(document.body, { childList: true, subtree: true });
@@ -539,6 +543,7 @@ export default function Shell({
     return () => {
       window.removeEventListener('scroll', onFeedScroll);
       document.removeEventListener('scroll', onFeedScroll, true);
+      if (mainElement) mainElement.removeEventListener('scroll', onFeedScroll, true);
       window.removeEventListener('resize', attachDetectedContainer);
       if (detectedContainer) detectedContainer.removeEventListener('scroll', onFeedScroll);
       detectedContainer = null;

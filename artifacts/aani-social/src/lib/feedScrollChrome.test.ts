@@ -168,12 +168,14 @@ test('Shell: يراقب عنصر التمرير الفعلي ويُنظّف ال
   assert.match(shell, /shouldHideFeedTopBar\(currentPathRef\.current, scrollTop\)/);
   assert.match(shell, /window\.addEventListener\('scroll', onFeedScroll, \{ passive: true \}\)/);
   assert.match(shell, /document\.addEventListener\('scroll', onFeedScroll, \{ capture: true, passive: true \}\)/);
+  assert.match(shell, /mainElement\.addEventListener\('scroll', onFeedScroll, \{ capture: true, passive: true \}\)/);
   assert.match(shell, /target\.addEventListener\('scroll', onFeedScroll, \{ passive: true \}\)/);
   assert.match(shell, /detectedContainer\.addEventListener\('scroll', onFeedScroll, \{ passive: true \}\)/);
   assert.match(shell, /trackedContainers\.forEach\(container => container\.removeEventListener\('scroll', onFeedScroll\)\)/);
   assert.match(shell, /detectedContainer\.removeEventListener\('scroll', onFeedScroll\)/);
   assert.match(shell, /window\.removeEventListener\('scroll', onFeedScroll\)/);
   assert.match(shell, /document\.removeEventListener\('scroll', onFeedScroll, true\)/);
+  assert.match(shell, /if \(mainElement\) mainElement\.removeEventListener\('scroll', onFeedScroll, true\)/);
   // لا يبقى منطق قديم يعتمد على window.scrollY أو hide عند أي موضع > 10.
   assert.equal(shell.includes('shouldHideUnifiedTopBar = isFeedPath && y > 10'), false);
   // إيماءة سحب التحديث ما زالت مربوطة، وonRefresh يصل إلى الشريط.
