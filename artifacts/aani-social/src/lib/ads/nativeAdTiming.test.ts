@@ -2,6 +2,8 @@
  * تشخيص زمني Native Feed — اختبار الوحدة النقي (Debug وحده بلا أسرار).
  */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import * as releaseTiming from './nativeAdTimingRelease';
@@ -56,7 +58,7 @@ test('التشخيص الزمني: مراحل آمنة ومدد من ساعة م
     created.markSnapshot('not_ready');
     clock.advance(120);
     created.mark('first_visual_impression');
-    created.markSnapshot('ready');
+    created.markSnapshot('enabled_loaded');
   });
   const entries = created.entries();
   assert.equal(entries.length, 10);
@@ -73,7 +75,8 @@ test('التشخيص الزمني: مراحل آمنة ومدد من ساعة م
   assert.equal(entries[6].stage, 'native_ad_loaded');
   assert.equal(entries[7].snapshot, 'not_ready');
   assert.equal(entries[8].stage, 'first_visual_impression');
-  assert.equal(entries[9].snapshot, 'ready');
+  assert.equal(entries[9].snapshot, 'enabled_loaded');
+  assert.equal(entries.some((entry) => entry.snapshot === 'ready'), false, 'ادعاء جاهزية اللقطة');
   assert.equal(created.elapsedMs(), 1620);
   // كل تسجيل Debug بلا قيمة حرة/سر: المرحلة والمدة فقط.
   for (const line of calls) {
@@ -91,7 +94,7 @@ test('التشخيص الزمني: مراحل آمنة ومدد من ساعة م
   (globalThis as unknown as { __AD_FAILURE_DIAGNOSTICS__?: boolean }).__AD_FAILURE_DIAGNOSTICS__ = false;
 });
 
-test('حالة لقطة التمرير: Android مع androidScrollSnapshot وبلا visibleArea فقط', async () => {
+test('حالة لقطة التمرير: Android مع androidScrollSnapshot وبلا visibleArea فقط، ولا ادعاء جاهزية', async () => {
   (globalThis as unknown as { __AD_FAILURE_DIAGNOSTICS__?: boolean }).__AD_FAILURE_DIAGNOSTICS__ = true;
   const timing = await import('./nativeAdTiming');
   assert.equal(
@@ -100,7 +103,7 @@ test('حالة لقطة التمرير: Android مع androidScrollSnapshot وب�
   );
   assert.equal(
     timing.nativeAdSnapshotState({ platform: 'android', requested: true, loaded: true }),
-    'ready',
+    'enabled_loaded',
   );
   assert.equal(
     timing.nativeAdSnapshotState({ platform: 'android', requested: false, loaded: true }),
@@ -115,6 +118,14 @@ test('حالة لقطة التمرير: Android مع androidScrollSnapshot وب�
     'unsupported',
   );
   (globalThis as unknown as { __AD_FAILURE_DIAGNOSTICS__?: boolean }).__AD_FAILURE_DIAGNOSTICS__ = false;
+
+  const debugSource = read('nativeAdTiming.ts');
+  const releaseSource = read('nativeAdTimingRelease.ts');
+  for (const [name, source] of [['Debug', debugSource], ['Release', releaseSource]] as const) {
+    assert.equal(/'ready'/.test(source), false, `${name}: قيمة ready بلا دليل من الإضافة`);
+    assert.equal(source.includes("'enabled_loaded'"), true, `${name}: enabled_loaded مفقودة`);
+    assert.equal(source.includes('unknown'), true, `${name}: unknown مفقودة`);
+  }
 });
 
 test('بديل Release: بلا تسجيل وبلا نصوص وبلا مدد (API نفسه)', async () => {
@@ -124,7 +135,7 @@ test('بديل Release: بلا تسجيل وبلا نصوص وبلا مدد (API
       now: () => 123,
     });
     timing.mark('prepare_start');
-    timing.markSnapshot('ready');
+    timing.markSnapshot('enabled_loaded');
     assert.equal(releaseTiming.AD_TIMING_ENABLED, false);
     assert.deepEqual(timing.entries(), []);
     assert.equal(timing.elapsedMs(), 0);
@@ -136,6 +147,13 @@ test('بديل Release: بلا تسجيل وبلا نصوص وبلا مدد (API
       requested: true,
       loaded: true,
     }),
-    'ready',
+    'enabled_loaded',
   );
 });
+
+function read(name: string): string {
+  return readFileSync(
+    fileURLToPath(new URL(`./${name}`, import.meta.url)),
+    'utf8',
+  );
+}

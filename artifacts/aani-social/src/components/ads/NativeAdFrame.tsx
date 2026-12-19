@@ -17,6 +17,7 @@ import {
   AD_NATIVE_INVENTORY_VALIDITY_MS,
   createDocumentOverlayState,
   createNativeFeedImpressionTracker,
+  nativeFeedReservationTimer,
   type NativeFeedApi,
   type NativeFeedLoadFailure,
   type NativeFeedLoadOutcome,
@@ -76,10 +77,11 @@ let slotSequence = 0;
  *   600px ثابتة)، والطابور المشترك يحدّ التزامن بسقف 2 والإضافة بسقف 3 إعلانات
  *   للتدفق. ولا يُطلب طلب جديد مع كل إعادة رسم أو تمرير، ولا يُعاد تحميل
  *   إعلان جاهز، والإعلان المحمَّل يبقى لشريحته حتى يصلها المستخدم.
- * - السقف اليومي خادمي: حجز قبل الإنشاء، وتأكيد واحد على حدث الظهور الموثّق
- *   (`nativeAdImpression`)، وتحرير عند الفشل أو الإزالة بلا ظهور. وتهيئة المدير
- *   المشترك والحجز يبدآن بالتوازي بعد الموافقة (Feed)، والحجز سابق للإرفاق
- *   والتحميل، ولا يُؤكَّد الظهور عند إنشاء الجلسة ولا عند إرفاق العنصر.
+ * - السقف اليومي خادمي: حجز بعد قبول مقعد الطابور (لا لفتحة تنتظر)، وتأكيد
+ *   واحد على حدث الظهور الموثّق (`nativeAdImpression`)، وتحرير عند الفشل أو
+ *   الإزالة بلا ظهور. والحجز يُجدَّد قبل انتهاء صلاحيته (دقيقتان) بهامش آمن،
+ *   ويُجدَّد عند الظهور إن انتهى (خلفية/تعليق المؤقّت) فلا تأكيد بحجز منتهٍ،
+ *   ولا يُؤكَّد الظهور عند إنشاء الجلسة ولا عند إرفاق العنصر.
  * - مدير واحد مشترك لكل شاشة Feed: البطاقة تُرفق عنصرها بمفتاحها الثابت
  *   وتفصل عند إزالتها، ولا يُنشأ مدير لكل بطاقة.
  * - المديرون يمضون فوق نوافذ التطبيق: `pause` عند فتح نافذة/قائمة تغطي الإعلان
@@ -282,12 +284,17 @@ export default function NativeAdFrame({
     if (!element || !slotKey) return undefined;
 
     // متتبع واحد لكل تركيب: حجز ← ظهور موثّق ← تأكيد، أو تحرير.
+    // الحجز يبدأ بعد قبول مقعد الطابور (لا لفتحة تنتظر)، ويُجدَّد قبل انتهاء
+    // صلاحيته (دقيقتان) بعيداً عن صلاحية مخزون Google (ساعة)، ويُجدَّد عند
+    // الظهور إن انتهى (تطبيق في الخلفية) فلا تأكيد بحجز منتهٍ.
     const tracker = createNativeFeedImpressionTracker({
       reserve: () => (runtime?.reserve
         ? runtime.reserve(placement)
         : reserveAdImpression(placement, 'admob')),
       confirm: runtime?.confirm ?? confirmAdImpression,
       cancel: runtime?.cancel ?? cancelAdImpression,
+      timer: nativeFeedReservationTimer,
+      renewOnImpression: true,
     });
 
     // حماية الإغلاق: callbacks المتأخرة بعد إلغاء الدورة (إغلاق/إزالة) لا تغيّر
@@ -491,13 +498,11 @@ export default function NativeAdFrame({
 
     // دورة الطلب المشتركة: نهاية واحدة (`ad` أو `none`)، وحدّ شامل واحد
     // يُلغي المهمة المنتظرة والحجز المعلّق ولا يبدأ طلباً بعد الإغلاق.
-    // الموافقة أولاً ثم تهيئة المدير والحجز بالتوازي (Feed وحده).
     const run = createPlacementRun({
       queue: adPreloadQueue,
       key: `native:${placement}:${slotKey}`,
       wanted: () => Boolean(elementRef.current),
       consent: runtime?.consent ?? ensureAdConsent,
-      parallelAcquireReservation: true,
       onStage: (stage, result) => {
         if (stage === 'prepare' && result === 'start') {
           timing.mark('prepare_start');

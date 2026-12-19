@@ -45,8 +45,9 @@
  * - مهلة تحميل آمنة (`NATIVE_FEED_LOAD_TIMEOUT_MS`): إن لم يصل نهاية تحميل
  *   (`nativeAdLoaded`/`nativeAdFailedToLoad`) تُحسم الشريحة بفشل مرة واحدة،
  *   فينتهي وعدها ويُحرَّر مقعد الطابور، فلا يعلق إعلان تالٍ على تحميل ميت.
- * - الحجز يقع في مسار الواجهة داخل مهمة الطابور (`NativeAdFrame`/`ReelAdSlide`)،
- *   فتغطي صلاحيته (دقيقتان) التحميل نفسه لا انتظار المقعد.
+ * - الحجز يقع في مسار الواجهة بعد قبول مقعد الطابور (`NativeAdFrame`/`ReelAdSlide`)،
+ *   فلا تحجز فتحة تنتظر مقعد الطابور، وتُجدَّد صلاحيته (دقيقتان) قبل انتهائها
+ *   بهامش آمن، وتبقى صلاحية مخزون Google (ساعة) منفصلة عنه.
  */
 
 import { sanitizeAdDiagnosticText } from './adDiagnosticSanitize';
@@ -103,12 +104,34 @@ export type NativeFeedReservation =
   | { allowed: true; impressionId: string }
   | { allowed: false; reason: string };
 
+export interface NativeFeedRenewalTimer {
+  set: (run: () => void, ms: number) => unknown;
+  clear: (handle: unknown) => void;
+}
+
+/** مؤقت الإنتاج لتجديد حجز الظهور قبل انتهاء صلاحيته (دقيقتان). */
+export const nativeFeedReservationTimer: NativeFeedRenewalTimer = {
+  set: (run, ms) => globalThis.setTimeout(run, ms),
+  clear: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+/** هامش التجديد قبل انتهاء حجز الظهور (30 ثانية من دقيقتين). */
+export const AD_RESERVATION_RENEW_BEFORE_MS = 30_000;
+
 export interface NativeFeedImpressionDeps {
   reserve: () => Promise<NativeFeedReservation>;
   confirm: (impressionId: string) => Promise<boolean>;
   cancel: (impressionId: string) => Promise<boolean>;
   /** ساعة قابلة للحقن (اختبار انتهاء الصلاحية). */
   now?: () => number;
+  /** مؤقت التجديد الآمن قبل انتهاء الحجز؛ غيابه = بلا تجديد تلقائي (الاختبارات القديمة). */
+  timer?: NativeFeedRenewalTimer;
+  /** صلاحية الحجز بالمللي ثانية (اختبار)؛ الافتراضي دقيقتان. */
+  ttlMs?: number;
+  /** التجديد قبل انتهاء الصلاحية بالمللي ثانية (اختبار)؛ الافتراضي 30 ثانية. */
+  renewBeforeMs?: number;
+  /** تجديد الحجز عند الظهور إن انتهى (Feed)؛ غيابه = لا تأكيد بعد انتهاء الحجز. */
+  renewOnImpression?: boolean;
 }
 
 /** مهلة الحجز في الخادم: دقيقتان في `aani_ads_reserve_impression`. */
@@ -120,6 +143,8 @@ export interface NativeFeedImpressionTracker {
   impression(): Promise<void>;
   /** يحرّر الحجز إن لم يقع ظهور (فشل/إزالة/إلغاء). */
   cancel(): Promise<void>;
+  /** يجدّد الحجز قبل انتهاء صلاحيته بلا تأكيد ظهور. */
+  renew(): Promise<boolean>;
   confirmed(): boolean;
 }
 
@@ -128,43 +153,190 @@ export interface NativeFeedImpressionTracker {
  *
  * - لا تأكيد بلا حدث ظهور، ولا تأكيد مرتين لنفس الحجز، ولا تحرير بعد تأكيد.
  * - تكرار حدث الظهور لا يزيد التأكيد، وفشل التأكيد لا يتحول إلى ظهور موثّق.
- * - التحرير مرة واحدة فقط، وبعد التأكيد لا معنى له فلا يُرسل.
+ * - التحرير مرة واحدة فقط لكل حجز، وبعد التأكيد لا معنى له فلا يُرسل.
  * - إزالة البطاقة أثناء الحجز: يُحرَّر الحجز بعد وصوله، فلا يبقى حجز معلّقاً
  *   حتى انتهاء مدته، ولا تأكيد بعد ذلك.
+ * - **صلاحية الحجز (دقيقتان) منفصلة عن دورة تجهيز إعلان Google (ساعة)**:
+ *   التجديد يقع قبل انتهاء الحجز بهامش آمن؛ وعند الظهور إن انتهى الحجز (Feed)
+ *   يُجدَّد ثم يُؤكَّد المؤكد الجديد مرة واحدة. وإن رُفض التجديد أو تعذّر فلا
+ *   تأكيد بلا حجز صالح — لا ظهور محتسب دون تأكيد خادمي صالح.
  */
 export function createNativeFeedImpressionTracker(
   deps: NativeFeedImpressionDeps,
 ): NativeFeedImpressionTracker {
   let reservation: NativeFeedReservation | null = null;
   let starting: Promise<NativeFeedReservation> | null = null;
+  let renewal: Promise<boolean> | null = null;
+  let impressionTask: Promise<void> | null = null;
   let confirmedFlag = false;
   let confirmAttempted = false;
   /** تأكيد ظهر جارٍ: نتيجته هي المرجع، فلا يُرسل تحرير متعارض معه. */
   let confirmPending = false;
-  let cancelAttempted = false;
   let cancelRequested = false;
   let reservedAt = 0;
+  let renewalHandle: unknown = null;
+  let renewalScheduled = false;
+  const releasedIds = new Set<string>();
   const now = deps.now ?? Date.now;
+  const ttlMs = Number.isFinite(deps.ttlMs)
+    ? Math.max(1, Math.trunc(deps.ttlMs as number))
+    : AD_RESERVATION_TTL_MS;
+  const renewBeforeMs = Number.isFinite(deps.renewBeforeMs)
+    ? Math.max(0, Math.min(ttlMs - 1, Math.trunc(deps.renewBeforeMs as number)))
+    : Math.max(0, Math.min(AD_RESERVATION_RENEW_BEFORE_MS, Math.floor(ttlMs / 2)));
 
-  /** هل انتهت صلاحية الحجز (مهلة الخادم)؟ بعدها لا تأكيد. */
+  /** هل انتهت صلاحية الحجز (مهلة الخادم)؟ بعدها لا تأكيد إلا بتجديد صالح. */
   const expired = (): boolean => (
-    reservedAt > 0 && now() - reservedAt >= AD_RESERVATION_TTL_MS
+    reservedAt > 0 && now() - reservedAt >= ttlMs
   );
 
-  /** يحرّر الحجز مرة واحدة إن وُجد ولم يُثبَّت (بعد التأكيد لا يُرسل). */
-  async function release(): Promise<void> {
-    if (!reservation || !reservation.allowed) return;
-    // تأكيد ظهور جارٍ على الخادم: لا يُرسل تحرير الآن، لأن إرسال تحرير
-    // وهمي متزامن قد يلغي حجزاً سيُثبَّت، أو يحتسب الظهور مرتين. نتيجة
-    // التأكيد هي المرجع، وهو يحرّر بنفسه إن فشل.
-    if (confirmPending) return;
-    if (confirmedFlag || cancelAttempted) return;
-    cancelAttempted = true;
+  const clearRenewal = (): void => {
+    if (!renewalScheduled) return;
+    renewalScheduled = false;
+    const handle = renewalHandle;
+    renewalHandle = null;
+    if (handle === null || !deps.timer) return;
     try {
-      await deps.cancel(reservation.impressionId);
+      deps.timer.clear(handle);
+    } catch {
+      // فشل إلغاء المؤقّت لا يمسّ الحجز.
+    }
+  };
+
+  const scheduleRenewal = (): void => {
+    clearRenewal();
+    if (!deps.timer || !reservation?.allowed) return;
+    if (confirmedFlag || confirmAttempted || cancelRequested) return;
+    const delay = Math.max(1, ttlMs - renewBeforeMs);
+    renewalHandle = deps.timer.set(() => {
+      renewalScheduled = false;
+      renewalHandle = null;
+      void renewNow();
+    }, delay);
+    renewalScheduled = true;
+  };
+
+  /** يحرّر حجزاً واحداً بمعرّفه مرة واحدة فقط، ولا يرمي. */
+  async function releaseId(impressionId: string): Promise<void> {
+    if (!impressionId || releasedIds.has(impressionId)) return;
+    releasedIds.add(impressionId);
+    try {
+      await deps.cancel(impressionId);
     } catch {
       // فشل التحرير يترك الحجز ينتهي بمدته (دقيقتان) ولا يُحتسب ظهوراً.
     }
+  }
+
+  /** يحرّر الحجز الحالي إن وُجد ولم يُثبَّت ولم يكن تأكيد جارٍ. */
+  async function releaseCurrent(): Promise<void> {
+    const current = reservation;
+    if (!current || !current.allowed) return;
+    if (confirmPending || confirmedFlag) return;
+    await releaseId(current.impressionId);
+  }
+
+  /**
+   * تجديد آمن: يحرّر الحجز القديم ثم يحجز جديداً قبل انتهاء الصلاحية. لا
+   * تأكيد هنا؛ وإن جاء إلغاء أثناء الانتظار يُحرَّر الجديد ولا يُثبَّت ظهور.
+   */
+  function renewNow(): Promise<boolean> {
+    if (confirmedFlag || confirmAttempted || cancelRequested || confirmPending) {
+      return Promise.resolve(false);
+    }
+    if (renewal) return renewal;
+    let task!: Promise<boolean>;
+    task = (async (): Promise<boolean> => {
+      if (starting) {
+        try {
+          await starting;
+        } catch {
+          return false;
+        }
+      }
+      if (confirmedFlag || confirmAttempted || cancelRequested) return false;
+      if (!reservation?.allowed) return false;
+      const current = reservation;
+      clearRenewal();
+      await releaseId(current.impressionId);
+      if (confirmedFlag || confirmAttempted || cancelRequested) return false;
+      let fresh: NativeFeedReservation;
+      try {
+        fresh = await deps.reserve();
+      } catch {
+        fresh = { allowed: false, reason: 'error' };
+      }
+      reservation = fresh;
+      if (confirmedFlag || confirmAttempted || cancelRequested) {
+        if (fresh.allowed) await releaseId(fresh.impressionId);
+        return false;
+      }
+      if (!fresh.allowed) {
+        clearRenewal();
+        return false;
+      }
+      reservedAt = now();
+      scheduleRenewal();
+      return true;
+    })().finally(() => {
+      if (renewal === task) renewal = null;
+    });
+    renewal = task;
+    return task;
+  }
+
+  async function runImpression(): Promise<void> {
+    if (confirmedFlag || confirmAttempted || cancelRequested) return;
+    if (starting) {
+      try {
+        await starting;
+      } catch {
+        return;
+      }
+    }
+    if (renewal) {
+      try {
+        await renewal;
+      } catch {
+        // فشل التجديد لا يُثبّت ظهوراً.
+      }
+    }
+    if (confirmedFlag || confirmAttempted || cancelRequested) return;
+    if (!reservation || !reservation.allowed) return;
+    if (expired()) {
+      if (!deps.renewOnImpression) {
+        await releaseCurrent();
+        return;
+      }
+      // انتهى الحجز قبل الظهور (تطبيق في الخلفية مثلاً): يُجدَّد الآن، ولا
+      // يُثبَّت ظهور إلا بحجز صالح؛ وإن رُفض التجديد فلا تأكيد.
+      const renewed = await renewNow();
+      if (!renewed || confirmedFlag || confirmAttempted || cancelRequested) return;
+    }
+    if (!reservation || !reservation.allowed) return;
+    if (expired()) {
+      await releaseCurrent();
+      return;
+    }
+    confirmAttempted = true;
+    confirmPending = true;
+    clearRenewal();
+    const impressionId = reservation.impressionId;
+    let confirmed = false;
+    try {
+      confirmed = await deps.confirm(impressionId);
+    } catch {
+      // فشل التأكيد لا يُعلن ظهوراً: يُحرَّر الحجز بعده مرة واحدة.
+      confirmed = false;
+    } finally {
+      // انتهى طلب التأكيد: يُسمح بالتحرير بعده فقط، ونتيجته هي المرجع.
+      confirmPending = false;
+    }
+    if (confirmed) {
+      confirmedFlag = true;
+      return;
+    }
+    // رفض الخادم (حجز منتهٍ/غير مملوك/شبكة) أو فشل: تحرير واحد لا انتظار.
+    await releaseCurrent();
   }
 
   return {
@@ -175,47 +347,32 @@ export function createNativeFeedImpressionTracker(
         .catch((): NativeFeedReservation => ({ allowed: false, reason: 'error' }))
         .then(async (result) => {
           reservation = result;
-          if (result.allowed) reservedAt = now();
-          // أُزيلت البطاقة أثناء الحجز: يُحرَّر ما وصل الآن، ولا إعلان.
-          if (cancelRequested) await release();
+          starting = null;
+          if (result.allowed) {
+            reservedAt = now();
+            // أُزيلت البطاقة أثناء الحجز: يُحرَّر ما وصل الآن، ولا إعلان.
+            if (cancelRequested) await releaseCurrent();
+            else scheduleRenewal();
+          }
           return result;
         });
       return starting;
     },
-    async impression() {
-      if (!reservation || !reservation.allowed) return;
-      // بعد تحرير الحجز (فشل/إزالة) أو طلبه لا ظهور: الصف لم يبق ليُثبَّت.
-      if (confirmedFlag || confirmAttempted || cancelAttempted || cancelRequested) {
-        return;
-      }
-      // انتهت صلاحية الحجز: لا يُثبَّت ظهور بعدها، ويُحرَّر الحجز.
-      if (expired()) {
-        await release();
-        return;
-      }
-      confirmAttempted = true;
-      confirmPending = true;
-      let confirmed = false;
-      try {
-        confirmed = await deps.confirm(reservation.impressionId);
-      } catch {
-        // فشل التأكيد لا يُعلن ظهوراً: يُحرَّر الحجز بعده مرة واحدة.
-        confirmed = false;
-      } finally {
-        // انتهى طلب التأكيد: يُسمح بالتحرير بعده فقط، ونتيجته هي المرجع.
-        confirmPending = false;
-      }
-      if (confirmed) {
-        confirmedFlag = true;
-        return;
-      }
-      // رفض الخادم (حجز منتهٍ/غير مملوك/شبكة) أو فشل: تحرير واحد لا انتظار.
-      await release();
+    impression() {
+      if (impressionTask) return impressionTask;
+      impressionTask = runImpression().finally(() => {
+        impressionTask = null;
+      });
+      return impressionTask;
     },
     async cancel() {
-      // يُسجَّل الطلب أولاً: إزالة البطاقة أثناء الحجز تُحرَّر عند وصوله.
+      // يُسجَّل الطلب أولاً: إزالة البطاقة أثناء الحجز/التجديد تُحرَّر عند وصوله.
       cancelRequested = true;
-      await release();
+      clearRenewal();
+      await releaseCurrent();
+    },
+    renew() {
+      return renewNow();
     },
     confirmed() {
       return confirmedFlag;

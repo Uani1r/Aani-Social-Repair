@@ -30,7 +30,7 @@ export type NativeAdTimingStage =
   | 'first_visual_impression'
   | 'scroll_snapshot';
 
-export type NativeAdSnapshotState = 'ready' | 'not_ready' | 'unsupported';
+export type NativeAdSnapshotState = 'unsupported' | 'not_ready' | 'enabled_loaded' | 'unknown';
 
 export interface NativeAdTimingEntry {
   stage: NativeAdTimingStage;
@@ -63,9 +63,10 @@ function safeDetail(value: string | undefined): string | undefined {
 
 /**
  * حالة لقطة التمرير كما تسمح معرفتنا بعرضها: Android وحده مع
- * `androidScrollSnapshot` مفعَّل (وبلا `visibleArea`)، و`ready` تعني أن الإعداد
- * مفعَّل والإعلان محمَّل — لا أن صورة اللقطة الداخلية جاهزة (واجهة الإضافة
- * 8.5.1 تديرها داخلياً ولا تعرض حالتها في JavaScript).
+ * `androidScrollSnapshot` مفعَّل (وبلا `visibleArea`). واجهة الإضافة 8.5.1 لا
+ * تعرض حدثاً/API في JavaScript يثبت اكتمال التقاط الصورة، فلا نُسجّل «جاهزية»
+ * لمجرد التفعيل ووصول `nativeAdLoaded`: `enabled_loaded` تعني أن الخيار مفعَّل
+ * والإعلان محمَّل، وليست ادعاءً بأن صورة اللقطة جاهزة.
  */
 export function nativeAdSnapshotState(input: {
   platform: string | null | undefined;
@@ -73,7 +74,7 @@ export function nativeAdSnapshotState(input: {
   loaded: boolean;
 }): NativeAdSnapshotState {
   if (input.platform !== 'android' || !input.requested) return 'unsupported';
-  return input.loaded ? 'ready' : 'not_ready';
+  return input.loaded ? 'enabled_loaded' : 'not_ready';
 }
 
 export function createNativeAdTiming(input: {

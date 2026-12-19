@@ -1,5 +1,5 @@
 /**
- * تجهيز Feed الأصلي: موازاة تهيئة المدير والحجز بعد الموافقة، وخيارات اللقطة.
+ * تجهيز Feed الأصلي: الحجز بعد قبول مقعد الطابور (لا لفتحة تنتظر)، وخيارات اللقطة.
  * نقي بلا SDK ولا شبكة.
  */
 import assert from 'node:assert/strict';
@@ -64,7 +64,7 @@ function makeLease() {
   return { lease, calls, resolveLoad };
 }
 
-test('Feed: الموافقة أولاً ثم تهيئة المدير والحجز بالتوازي والحجز قبل الإرفاق', async () => {
+test('Feed: الموافقة ثم المدير ثم مقعد الطابور ثم الحجز ثم الإرفاق', async () => {
   const queue = createAdPreloadQueue(2);
   const consent = deferred<boolean>();
   const reserve = deferred<NativeFeedReservation>();
@@ -74,10 +74,9 @@ test('Feed: الموافقة أولاً ثم تهيئة المدير والحج�
   const settles: Array<{ outcome: string; reason: string }> = [];
   const run = createPlacementRun({
     queue,
-    key: 'feed:parallel',
+    key: 'feed:admission',
     timer: manualTimer(),
     consent: () => consent.promise,
-    parallelAcquireReservation: true,
     acquire: () => {
       order.push('acquire');
       return acquire.promise;
@@ -100,14 +99,15 @@ test('Feed: الموافقة أولاً ثم تهيئة المدير والحج�
 
   consent.resolve(true);
   await tick();
-  assert.deepEqual(order, ['reserve', 'acquire'], 'لم يبدآ معاً بعد الموافقة');
+  assert.deepEqual(order, ['acquire'], 'الحجز بدأ قبل تهيئة المدير أو مقعد الطابور');
 
   acquire.resolve(lease);
   await tick();
+  assert.deepEqual(order, ['acquire', 'reserve'], 'الحجز لم يبدأ بعد قبول مقعد الطابور');
   assert.equal(calls.attach, 0, 'إرفاق قبل إذن الحجز');
   assert.equal(queue.running(), 1, 'المهمة لم تبدأ مع انتظار الحجز');
 
-  reserve.resolve({ allowed: true, impressionId: 'imp-parallel' });
+  reserve.resolve({ allowed: true, impressionId: 'imp-admission' });
   await tick();
   assert.equal(calls.attach, 1, 'الإرفاق ليس بعد الحجز');
   assert.equal(calls.reload, 1, 'طلب SDK ليس بعد الإرفاق');
@@ -131,7 +131,6 @@ test('Feed: رفض الحجز بعد تهيئة المدير لا يُرفق و�
     key: 'feed:denied',
     timer: manualTimer(),
     consent: async () => true,
-    parallelAcquireReservation: true,
     acquire: async () => lease,
     reserve: async () => ({ allowed: false, reason: 'daily_cap' }),
     cancelReservation: () => {
@@ -149,6 +148,40 @@ test('Feed: رفض الحجز بعد تهيئة المدير لا يُرفق و�
   assert.equal(calls.dispose, 1, 'تفريغ المدير ليس مرة واحدة');
   assert.equal(cancels, 1, 'تحرير الحجز ليس مرة واحدة');
   assert.equal(queue.running(), 0, 'مقعد عالق بعد رفض الحجز');
+});
+
+test('Feed: فشل الحجز بعد قبول المقعد = لا إرفاق ولا تحميل وتفريغ مرة واحدة', async () => {
+  const queue = createAdPreloadQueue(2);
+  const { lease, calls } = makeLease();
+  const error = new Error('reserve failed');
+  let cancels = 0;
+  const settles: Array<{ outcome: string; reason: string; error?: unknown }> = [];
+  const run = createPlacementRun({
+    queue,
+    key: 'feed:reserve-error',
+    timer: manualTimer(),
+    consent: async () => true,
+    acquire: async () => lease,
+    reserve: async () => {
+      throw error;
+    },
+    cancelReservation: () => {
+      cancels += 1;
+    },
+    settle: (outcome, reason, failure) => {
+      settles.push({ outcome, reason, error: failure?.error });
+    },
+  });
+  assert.equal(await run.start(), 'none');
+  await tick(20);
+  assert.equal(settles.length, 1);
+  assert.equal(settles[0].reason, 'error');
+  assert.equal(settles[0].error, error, 'خطأ الحجز الأصلي لم يُحفظ');
+  assert.equal(calls.attach, 0, 'إرفاق بعد فشل الحجز');
+  assert.equal(calls.reload, 0, 'تحميل بعد فشل الحجز');
+  assert.equal(calls.dispose, 1, 'تفريغ المدير ليس مرة واحدة');
+  assert.equal(cancels, 1, 'تحرير الحجز ليس مرة واحدة');
+  assert.equal(queue.running(), 0, 'مقعد عالق بعد فشل الحجز');
 });
 
 test('Feed: إغلاق الدورة أثناء انتظار الحجز المتأخر = لا إرفاق ولا حجز معلّق', async () => {
@@ -173,7 +206,6 @@ test('Feed: إغلاق الدورة أثناء انتظار الحجز المت�
     key: 'feed:late-reserve',
     timer: manualTimer(),
     consent: async () => true,
-    parallelAcquireReservation: true,
     acquire: async () => lease,
     reserve: () => tracker.start(),
     cancelReservation: () => tracker.cancel(),
@@ -200,31 +232,27 @@ test('Feed: إغلاق الدورة أثناء انتظار الحجز المت�
   assert.equal(settles.length, 1, 'نهاية ثانية بعد الحجز المتأخر');
 });
 
-test('Feed: خطأ حصول المدير بعد بدء الحجز = تحرير الحجز مرة واحدة ولا إرفاق', async () => {
+test('Feed: خطأ حصول المدير = لا حجز ولا مهمة طابور ولا إرفاق', async () => {
   const queue = createAdPreloadQueue(2);
-  const reserve = deferred<NativeFeedReservation>();
   const error = new Error('manager import failed');
+  let resolves = 0;
   let cancels = 0;
   const settles: Array<{ outcome: string; reason: string; error?: unknown }> = [];
-  const tracker = createNativeFeedImpressionTracker({
-    reserve: () => reserve.promise,
-    confirm: async () => true,
-    cancel: async () => {
-      cancels += 1;
-      return true;
-    },
-  });
   const run = createPlacementRun({
     queue,
     key: 'feed:acquire-error',
     timer: manualTimer(),
     consent: async () => true,
-    parallelAcquireReservation: true,
     acquire: async () => {
       throw error;
     },
-    reserve: () => tracker.start(),
-    cancelReservation: () => tracker.cancel(),
+    reserve: async () => {
+      resolves += 1;
+      return { allowed: true, impressionId: 'unused-reserve' };
+    },
+    cancelReservation: () => {
+      cancels += 1;
+    },
     settle: (outcome, reason, failure) => {
       settles.push({ outcome, reason, error: failure?.error });
     },
@@ -234,11 +262,10 @@ test('Feed: خطأ حصول المدير بعد بدء الحجز = تحرير �
   assert.equal(settles.length, 1);
   assert.equal(settles[0].reason, 'error');
   assert.equal(settles[0].error, error, 'خطأ المدير الأصلي لم يُحفظ');
-  assert.equal(cancels, 0, 'تحرير قبل وصول الحجز');
-  reserve.resolve({ allowed: true, impressionId: 'late-error-reserve' });
-  await tick(20);
-  assert.equal(cancels, 1, 'الحجز المتأخر بعد خطأ المدير لم يُحرَّر');
-  assert.equal(queue.running(), 0, 'مقعد عالق بعد الخطأ');
+  assert.equal(resolves, 0, 'حجز بلا مدير أُدخل الطابور');
+  assert.equal(queue.size(), 0, 'مهمة طابور بلا مدير');
+  assert.equal(queue.running(), 0, 'مقعد عالق بعد خطأ المدير');
+  assert.equal(cancels, 1, 'تحرير الحجز ليس مرة واحدة');
 });
 
 test('Feed: إعادة نداء start لا تكرر الحجز ولا التهيئة ولا الإرفاق ولا التحميل', async () => {
@@ -251,7 +278,6 @@ test('Feed: إعادة نداء start لا تكرر الحجز ولا التهي
     key: 'feed:once',
     timer: manualTimer(),
     consent: async () => true,
-    parallelAcquireReservation: true,
     acquire: async () => {
       acquires += 1;
       return lease;

@@ -42,18 +42,30 @@ test('Feed: أول موضع يُجهَّز فوراً واللاحق بمدىً 
   assert.equal(adFrame.includes('preload={preload}'), true, 'AdFrame لا يمرّر الأولوية');
 });
 
-test('Feed: موازاة تهيئة المدير والحجز بعد الموافقة مع بقاء Reels بسلوكه', () => {
+test('Feed: الموافقة ثم المدير ثم مقعد الطابور ثم الحجز، والحجز يُجدَّد قبل انتهائه', () => {
   assert.equal(nativeAdFrame.includes('consent: runtime?.consent ?? ensureAdConsent'), true);
-  assert.equal(nativeAdFrame.includes('parallelAcquireReservation: true'), true, 'الموازاة غير مفعّلة');
-  const consentAt = nativeAdFrame.indexOf('consent: runtime?.consent ?? ensureAdConsent');
-  const parallelAt = nativeAdFrame.indexOf('parallelAcquireReservation: true');
-  assert.ok(consentAt > 0 && parallelAt > consentAt, 'الموافقة ليست قبل الموازاة');
+  assert.equal(nativeAdFrame.includes('nativeFeedReservationTimer,'), true, 'مؤقّت التجديد غير مربوط');
+  assert.equal(nativeAdFrame.includes('renewOnImpression: true'), true, 'تجديد الحجز المنتهي عند الظهور مفقود');
   assert.equal(
-    placementRun.includes('earlyReservation = input.parallelAcquireReservation ? startReservation() : null;'),
-    true,
-    'بدء الحجز المبكر مفقود',
+    nativeAdFrame.includes('parallelAcquireReservation'),
+    false,
+    'الحجز ما زال يبدأ بالتوازي قبل مقعد الطابور',
   );
+  assert.equal(placementRun.includes('parallelAcquireReservation'), false, 'مسار الحجز المبكر ما زال قائماً');
+  assert.equal(placementRun.includes('earlyReservation'), false, 'الحجز المبكر ما زال قائماً');
   assert.equal(placementRun.includes('Promise.race([input.reserve(), closedSignal])'), true);
+  assert.equal(
+    placementRun.includes('await input.queue.prepare(input.key, runTask);'),
+    true,
+    'مهمة الطابور مفقودة',
+  );
+  assert.equal(
+    nativeFeed.includes('AD_RESERVATION_RENEW_BEFORE_MS'),
+    true,
+    'هامش تجديد الحجز مفقود',
+  );
+  assert.equal(nativeFeed.includes('renewOnImpression?: boolean'), true);
+  assert.equal(nativeFeed.includes('nativeFeedReservationTimer'), true);
   // اللقطة: Feed على Android وحده بلا visibleArea (كلاهما عبر nativeFeedCreateOptions).
   assert.equal(
     nativeAdFrame.includes('const createOptions = nativeFeedCreateOptions(nativePlatform, false)'),
@@ -143,6 +155,9 @@ test('تشخيص زمني آمن في Debug وحده وبلا أسرار أو م
     assert.equal(nativeAdTiming.includes(stage), true, `المرحلة مفقودة: ${stage}`);
   }
   assert.equal(nativeAdTiming.includes('markSnapshot'), true, 'حالة اللقطة مفقودة');
+  assert.equal(nativeAdTiming.includes("'enabled_loaded'"), true, 'حالة enabled_loaded مفقودة');
+  assert.equal(/'ready'/.test(nativeAdTiming), false, 'ادعاء جاهزية اللقطة في Debug');
+  assert.equal(/'ready'/.test(nativeAdTimingRelease), false, 'ادعاء جاهزية اللقطة في Release');
   assert.equal(nativeAdFrame.includes('nativeAdSnapshotState({'), true);
   assert.equal(viteConfig.includes('nativeAdTimingRelease.ts'), true, 'بديل Release غير مربوط');
   assert.equal(nativeAdTimingRelease.includes('console'), false, 'تسجيل في Release');

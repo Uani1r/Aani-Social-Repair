@@ -18,7 +18,7 @@ export type NativeAdTimingStage =
   | 'first_visual_impression'
   | 'scroll_snapshot';
 
-export type NativeAdSnapshotState = 'ready' | 'not_ready' | 'unsupported';
+export type NativeAdSnapshotState = 'unsupported' | 'not_ready' | 'enabled_loaded' | 'unknown';
 
 export interface NativeAdTimingEntry {
   stage: NativeAdTimingStage;
@@ -41,7 +41,7 @@ export function nativeAdSnapshotState(input: {
   loaded: boolean;
 }): NativeAdSnapshotState {
   if (input.platform !== 'android' || !input.requested) return 'unsupported';
-  return input.loaded ? 'ready' : 'not_ready';
+  return input.loaded ? 'enabled_loaded' : 'not_ready';
 }
 
 export function createNativeAdTiming(_input: {

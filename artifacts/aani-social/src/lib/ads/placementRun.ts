@@ -120,11 +120,6 @@ export interface PlacementRunInput {
   reserve?: () => Promise<NativeFeedReservation>;
   /** يُحرَّر الحجز عند الإلغاء أو الفشل (اختياري، ويُستدعى مرة واحدة). */
   cancelReservation?: () => Promise<void> | void;
-  /**
-   * يبدأ حجز الظهور مع تهيئة المدير المشترك بالتوازي بعد الموافقة (Feed وحده).
-   * الموافقة تبقى أولاً، والحجز يسبق الإرفاق والتحميل، والمدير المتأخر يُفرَّغ.
-   */
-  parallelAcquireReservation?: boolean;
   /** إبلاغ مراحل التشخيص الزمني (Debug وحده)؛ لا يغيّر دورة الإعلان. */
   onStage?: (stage: PlacementRunStage, result: PlacementRunStageResult) => void;
   /** نهاية واحدة فقط: `shown` أو `none` مع سببها (وتفاصيل الفشل إن وُجدت). */
@@ -172,25 +167,6 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       input.onStage(stage, result);
     } catch {
       // تشخيص المرحلة لا يُفشل دورة الإعلان.
-    }
-  };
-  type NativeReserveResult =
-    | { status: 'reserved'; reservation: NativeFeedReservation }
-    | { status: 'error'; error: unknown };
-  /**
-   * حجز بدأ بالتوازي مع تهيئة المدير (بعد الموافقة). لا يُرفض الوعد إلى
-   * await: الخطأ يُحفظ ويُعاد رميه عند انتظار الحجز في مهمة الطابور.
-   */
-  let earlyReservation: Promise<NativeReserveResult> | null = null;
-  const startReservation = (): Promise<NativeReserveResult> | null => {
-    if (!input.reserve) return null;
-    try {
-      return Promise.resolve(input.reserve()).then(
-        (reservation): NativeReserveResult => ({ status: 'reserved', reservation }),
-        (error): NativeReserveResult => ({ status: 'error', error }),
-      );
-    } catch (error) {
-      return Promise.resolve<NativeReserveResult>({ status: 'error', error });
     }
   };
   const enterStage = (next: AdFailureStage): void => {
@@ -405,22 +381,11 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         return false;
       }
       if (input.reserve) {
-        // الإغلاق/المهلة يُنهي انتظار الحجز: لا مقعد محتجز بلا نهاية، ولا
-        // إرفاق لاحق، والحجز المتأخر يُحرَّر في `cancelReservation`.
-        // الحجز قد يكون بدأ مبكراً مع تهيئة المدير (Feed وحده) فلا يُطلب ثانياً.
-        const reserveAttempt: Promise<NativeFeedReservation | typeof CLOSED> = earlyReservation
-          ? Promise.race([
-            earlyReservation.then((outcome) => {
-              if (outcome.status === 'error') {
-                if (!closed) notifyStage('reserve', 'failed');
-                throw outcome.error;
-              }
-              return outcome.reservation;
-            }),
-            closedSignal,
-          ])
-          : Promise.race([input.reserve(), closedSignal]);
-        const reserved = await reserveAttempt;
+        // الحجز يبدأ بعد قبول مقعد الطابور فقط: الفتحة المنتظرة مقعداً لا
+        // تستهلك حجزاً، فلا تتراكم حجوزات معلّقة لإعلانات لم يبدأ تحميلها.
+        // الإغلاق/المهلة يُنهي انتظار الحجز، والحجز المتأخر يُحرَّر في
+        // `cancelReservation`.
+        const reserved = await Promise.race([input.reserve(), closedSignal]);
         if (reserved === CLOSED) {
           settle('none', closeReason);
           return false;
@@ -592,9 +557,6 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         settle('none', closed ? closeReason : 'cancelled');
         return outcome;
       }
-      // موازاة آمنة (Feed وحده): الحجز يبدأ مع حصول المدير المشترك بعد
-      // الموافقة، ويبقى الحجز سابقاً للإرفاق والتحميل، والمدير المتأخر يُفرَّغ.
-      earlyReservation = input.parallelAcquireReservation ? startReservation() : null;
       // حصول المدير (استيراد الإضافة ونافذة SDK) قد يتعلق أيضاً: الإغلاق أو
       // انتهاء الحدّ يقطع الانتظار، والمدير المتأخر يُفرَّغ مرة واحدة.
       const acquireAttempt = input.acquire();
@@ -602,8 +564,6 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       if (acquiredResult === CLOSED) {
         settle('none', closeReason);
         releaseLateAcquire(acquireAttempt);
-        // حجز بدأ مبكراً (Feed وحده): يُحرَّر الآن ولا يبقى معلّقاً بلا مدير.
-        if (earlyReservation) await disposeLease();
         return outcome;
       }
       const acquired = acquiredResult as PlacementLease | null;
@@ -617,8 +577,6 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       }
       if (!acquired) {
         settle('none', 'no_provider');
-        // حجز بدأ مبكراً (Feed وحده) لا يبقى معلّقاً بلا تحرير إن لم يوجد مدير.
-        if (earlyReservation) await disposeLease();
         return outcome;
       }
       if (!wanted()) {
