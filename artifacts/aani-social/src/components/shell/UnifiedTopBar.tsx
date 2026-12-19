@@ -262,7 +262,10 @@ export default function UnifiedTopBar({
             نفسه مُركَّباً في كل الصفحات مع عارضه بدل أن يختفي مع هذا الشريط. */}
         {showStories && <div id="unified-stories-slot" className="unified-stories-slot" />}
       </div>
-      <div className={`unified-top-bar-spacer${showStories ? ' has-stories' : ''}`} aria-hidden="true" />
+      <div
+        className={`unified-top-bar-spacer${showStories ? ' has-stories' : ''}${hidden ? ' is-hidden' : ''}`}
+        aria-hidden="true"
+      />
     </>
   );
 }
