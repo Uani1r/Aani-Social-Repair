@@ -90,6 +90,17 @@ export interface PlacementLease {
   failure?(): NativeFeedLoadFailure | null;
 }
 
+/** مراحل التشخيص الزمني (Debug وحده) بلا أسرار ولا معرّفات. */
+export type PlacementRunStage =
+  | 'prepare'
+  | 'consent'
+  | 'reserve'
+  | 'attach'
+  | 'load'
+  | 'loaded';
+
+export type PlacementRunStageResult = 'start' | 'ok' | 'denied' | 'failed';
+
 export interface PlacementRunInput {
   /** الطابور المشترك: مهمة واحدة لكل مفتاح، وبسقف تزامن. */
   queue: AdPreloadQueue;
@@ -109,6 +120,8 @@ export interface PlacementRunInput {
   reserve?: () => Promise<NativeFeedReservation>;
   /** يُحرَّر الحجز عند الإلغاء أو الفشل (اختياري، ويُستدعى مرة واحدة). */
   cancelReservation?: () => Promise<void> | void;
+  /** إبلاغ مراحل التشخيص الزمني (Debug وحده)؛ لا يغيّر دورة الإعلان. */
+  onStage?: (stage: PlacementRunStage, result: PlacementRunStageResult) => void;
   /** نهاية واحدة فقط: `shown` أو `none` مع سببها (وتفاصيل الفشل إن وُجدت). */
   settle?: (
     outcome: PlacementRunOutcome,
@@ -148,6 +161,14 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
   /** مرحلة الفشل الحالية للتشخيص، والخطأ الأصلي إن وُجد (لا يمسّ الحجز أو العرض). */
   let failureStage: AdFailureStage = 'consent';
   let failureError: unknown;
+  const notifyStage = (stage: PlacementRunStage, result: PlacementRunStageResult): void => {
+    if (!input.onStage) return;
+    try {
+      input.onStage(stage, result);
+    } catch {
+      // تشخيص المرحلة لا يُفشل دورة الإعلان.
+    }
+  };
   const enterStage = (next: AdFailureStage): void => {
     failureStage = next;
     failureError = undefined;
@@ -360,23 +381,22 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
         return false;
       }
       if (input.reserve) {
-        // الإغلاق/المهلة يُنهي انتظار الحجز: لا مقعد محتجز بلا نهاية، ولا
-        // إرفاق لاحق، والحجز المتأخر يُحرَّر في `cancelReservation`.
+        // الحجز يبدأ بعد قبول مقعد الطابور فقط: الفتحة المنتظرة مقعداً لا
+        // تستهلك حجزاً، فلا تتراكم حجوزات معلّقة لإعلانات لم يبدأ تحميلها.
+        // الإغلاق/المهلة يُنهي انتظار الحجز، والحجز المتأخر يُحرَّر في
+        // `cancelReservation`.
         const reserved = await Promise.race([input.reserve(), closedSignal]);
-        if (reserved === 'closed') {
+        if (reserved === CLOSED) {
           settle('none', closeReason);
           return false;
         }
         const reservation = reserved as NativeFeedReservation;
         if (!reservation.allowed) {
+          notifyStage('reserve', 'denied');
           settle('none', 'no_inventory');
           return false;
         }
-        if (!wanted()) {
-          await disposeLease();
-          settle('none', closed ? closeReason : 'cancelled');
-          return false;
-        }
+        notifyStage('reserve', 'ok');
       }
       if (!lease) {
         settle('none', 'error');
@@ -420,6 +440,7 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       // من هنا طلب SDK جارٍ فعلاً: لا يُنهى الطلب ولا يُحرَّر المقعد قبل نهايته
       // (حدث نهاية أو مهلة SDK)، ولا تحميل ثانٍ فوق سقف التزامن. وإغلاق أثناء
       // `reload` نفسها يقطع الانتظار وتنتظر نهاية الطلب.
+      notifyStage('load', 'start');
       const reloaded = await Promise.race([current.reload(), closedSignal]);
       if (reloaded === CLOSED) return stopWhileNative(current, undefined, true);
       if (!reloaded) {
@@ -432,9 +453,11 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       const loaded = await Promise.race([current.loaded(), closedSignal]);
       if (loaded === CLOSED) return stopWhileNative(current, undefined, true);
       if (loaded === 'loaded' && !closed) {
+        notifyStage('loaded', 'ok');
         settle('shown', 'shown');
         return true;
       }
+      notifyStage('loaded', 'failed');
       if (closed) {
         settle('none', closeReason);
         return false;
@@ -495,6 +518,7 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
     started = true;
     state = 'running';
     deadline.start();
+    notifyStage('prepare', 'start');
     try {
       if (!wanted()) {
         settle('none', closed ? closeReason : 'cancelled');
@@ -513,6 +537,10 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
           return outcome;
         }
         const consented = consentResult.allowed;
+        notifyStage(
+          'consent',
+          consented === true ? 'ok' : (consentResult.threw ? 'failed' : 'denied'),
+        );
         if (consented !== true) {
           // رفض الموافقة (false) منفصل عن فشلها (استثناء): المرحلة `consent`
           // والخطأ الأصلي يُمرَّر للتشخيص، لا يُصنَّف فشل تحميل.
@@ -531,6 +559,9 @@ export function createPlacementRun(input: PlacementRunInput): PlacementRun {
       }
       // حصول المدير (استيراد الإضافة ونافذة SDK) قد يتعلق أيضاً: الإغلاق أو
       // انتهاء الحدّ يقطع الانتظار، والمدير المتأخر يُفرَّغ مرة واحدة.
+      // ترتيبه قبل مقعد الطابور مقصود: كل المواضع تحجز مقعد الجلسة (سقفها 2 في
+      // الإضافة) قبل مقعد الطابور (سقفه 2)، فلا يمسك مقعد طابور بانتظار مقعد
+      // جلسة ولا ينقلب ترتيب القفل بين السقفين. الحجز يبقى بعد قبول المقعد.
       const acquireAttempt = input.acquire();
       const acquiredResult = await Promise.race([acquireAttempt, closedSignal]);
       if (acquiredResult === CLOSED) {

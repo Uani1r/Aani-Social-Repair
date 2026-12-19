@@ -307,7 +307,11 @@ export default function FeedPage({
               onDismissPending={() => removePendingPost(post.id)}
             />
             {adSlots.includes(index) ? (
-              <AdFrame placement="home_feed" settings={adsSettings} />
+              <AdFrame
+                placement="home_feed"
+                settings={adsSettings}
+                preload={index === adSlots[0] ? 'immediate' : 'lookahead'}
+              />
             ) : null}
           </Fragment>
         );
