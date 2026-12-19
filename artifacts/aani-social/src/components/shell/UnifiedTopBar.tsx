@@ -4,6 +4,11 @@ import { Bell, Plus, Settings } from 'lucide-react';
 
 type UnifiedTopBarProps = {
   hidden: boolean;
+  /**
+   * الرئيسية: الشريط (ومعه شريط القصص) جزء من تدفق الصفحة الطبيعية —
+   * يتحرك مع التمرير ولا يُخفى بحركة أو حالة is-hidden ولا يُنشئ مساحة تعويضية.
+   */
+  naturalFlow?: boolean;
   unreadCount: number;
   /** إظهار زر «الأشخاص القريبون» — الشاشة الرئيسية فقط */
   showNearbyButton: boolean;
@@ -49,6 +54,7 @@ function AaniLogo({ className }: { className: string }) {
 
 export default function UnifiedTopBar({
   hidden,
+  naturalFlow = false,
   unreadCount,
   showNearbyButton,
   onOpenNearby,
@@ -153,7 +159,7 @@ export default function UnifiedTopBar({
   return (
     <>
       <div
-        className={`unified-top-bar${hidden ? ' is-hidden' : ''}`}
+        className={`unified-top-bar${naturalFlow ? ' natural-flow' : ''}${!naturalFlow && hidden ? ' is-hidden' : ''}`}
         dir="rtl"
         onTouchStartCapture={handleRefreshTouchStart}
         onTouchMoveCapture={handleRefreshTouchMove}
@@ -262,10 +268,12 @@ export default function UnifiedTopBar({
             نفسه مُركَّباً في كل الصفحات مع عارضه بدل أن يختفي مع هذا الشريط. */}
         {showStories && <div id="unified-stories-slot" className="unified-stories-slot" />}
       </div>
-      <div
-        className={`unified-top-bar-spacer${showStories ? ' has-stories' : ''}${hidden ? ' is-hidden' : ''}`}
-        aria-hidden="true"
-      />
+      {!naturalFlow && (
+        <div
+          className={`unified-top-bar-spacer${showStories ? ' has-stories' : ''}`}
+          aria-hidden="true"
+        />
+      )}
     </>
   );
 }

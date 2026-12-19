@@ -44,12 +44,6 @@ import { appendImageMediaAspect, appendVideoTrimFragment, buildVideoMediaUrl } f
 import { displayName, type Post, type PostDestination, type PostMetadataTag, type VideoCropTransform, type VideoTrimRange } from '@/lib/types';
 import type { ShellProps } from './types';
 import { requestContentRefresh } from '@/lib/contentRefresh';
-import {
-  findFeedScrollContainer,
-  isVerticalScrollContainer,
-  readFeedScrollTop,
-  shouldHideFeedTopBar,
-} from '@/lib/feedScrollChrome';
 import { useRouteScrollMemory } from '@/hooks/useRouteScrollMemory';
 import { goBackOrPush } from '@/lib/overlayBack';
 
@@ -284,10 +278,6 @@ export default function Shell({
   const handledCallLogsRef = useRef(new Set<string>());
   const messagesCountTimerRef = useRef<number | null>(null);
   const showNotifsModalRef = useRef(showNotifsModal);
-  const [unifiedTopBarHidden, setUnifiedTopBarHidden] = useState(() => (
-    shouldHideFeedTopBar(path, readFeedScrollTop())
-  ));
-  const unifiedTopBarHiddenRef = useRef(unifiedTopBarHidden);
   const currentPathRef = useRef(path);
   currentPathRef.current = path;
   // إطار الصفحة: يُستخدم لمعرفة حاوية التمرير الفعلية للرئيسية
@@ -472,84 +462,6 @@ export default function Shell({
     return () => {
       observer.disconnect();
       if (modalOpen) resumeBackgroundMedia('blocking-dialog');
-    };
-  }, []);
-
-  // حالة الشريط عند تغيير المسار: تُقرأ من موضع التمرير الفعلي (استعادة موضع
-  // الرئيسية المحفوظ مثلاً)، لا من window.scrollY وحده.
-  useEffect(() => {
-    const hidden = shouldHideFeedTopBar(path, readFeedScrollTop());
-    unifiedTopBarHiddenRef.current = hidden;
-    setUnifiedTopBarHidden(hidden);
-  }, [path]);
-
-  // مراقبة التمرير الفعلي للصفحة الرئيسية:
-  //  - مصدر التمرير قد يكون المستند (window) أو حاوية تمرير مستقلة حول المحتوى.
-  //  - يُستمع إلى window وdocument (مرحلة الالتقاط) وإلى الحاوية المكتشفة، ومن
-  //    أول حدث تمرير من حاوية أخرى تُربط بها مستمعها المباشر ثم يُنظَّف عند الإلغاء.
-  //  - الإخفاء يتحقق عند أي تمرير للأسفل فوق العتبة، ولا يعود الشريطان عند
-  //    التمرير للأعلى إلا عند العودة إلى بداية القائمة (scrollTop <= العتبة).
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-
-    const trackedContainers = new Set<HTMLElement>();
-    let detectedContainer: HTMLElement | null = null;
-
-    const syncFeedTopBar = (scrollTop: number) => {
-      const hidden = shouldHideFeedTopBar(currentPathRef.current, scrollTop);
-      if (unifiedTopBarHiddenRef.current === hidden) return;
-      unifiedTopBarHiddenRef.current = hidden;
-      setUnifiedTopBarHidden(hidden);
-    };
-
-    function trackScrollContainer(target: EventTarget | null) {
-      if (!(target instanceof HTMLElement)) return;
-      if (target === document.documentElement || target === document.body) return;
-      if (target === document.scrollingElement) return;
-      if (trackedContainers.has(target)) return;
-      if (!isVerticalScrollContainer(target)) return;
-      trackedContainers.add(target);
-      target.addEventListener('scroll', onFeedScroll, { passive: true });
-    }
-
-    function onFeedScroll(event?: Event) {
-      const target = event?.target ?? null;
-      trackScrollContainer(target);
-      syncFeedTopBar(readFeedScrollTop(target));
-    }
-
-    const attachDetectedContainer = () => {
-      const next = findFeedScrollContainer(mainRef.current);
-      if (next === detectedContainer) return;
-      if (detectedContainer) detectedContainer.removeEventListener('scroll', onFeedScroll);
-      detectedContainer = next;
-      if (detectedContainer) detectedContainer.addEventListener('scroll', onFeedScroll, { passive: true });
-    };
-
-    attachDetectedContainer();
-    // أول مزامنة: تعيد الحالة الصحيحة إن كان المستند مستعيداً موضع تمرير محفوظ.
-    onFeedScroll();
-
-    const mainElement = mainRef.current;
-    window.addEventListener('scroll', onFeedScroll, { passive: true });
-    document.addEventListener('scroll', onFeedScroll, { capture: true, passive: true });
-    // حاوية التمرير المستقلة قد تكون داخل المحتوى: التقاط أحداثها من إطار الصفحة
-    // يضمن اكتشافها وربط مستمعها المباشر حتى لو لم يصل الحدث إلى المستند.
-    if (mainElement) mainElement.addEventListener('scroll', onFeedScroll, { capture: true, passive: true });
-    window.addEventListener('resize', attachDetectedContainer, { passive: true });
-    const observer = new MutationObserver(attachDetectedContainer);
-    observer.observe(document.body, { childList: true, subtree: true });
-
-    return () => {
-      window.removeEventListener('scroll', onFeedScroll);
-      document.removeEventListener('scroll', onFeedScroll, true);
-      if (mainElement) mainElement.removeEventListener('scroll', onFeedScroll, true);
-      window.removeEventListener('resize', attachDetectedContainer);
-      if (detectedContainer) detectedContainer.removeEventListener('scroll', onFeedScroll);
-      detectedContainer = null;
-      trackedContainers.forEach(container => container.removeEventListener('scroll', onFeedScroll));
-      trackedContainers.clear();
-      observer.disconnect();
     };
   }, []);
 
@@ -2585,7 +2497,8 @@ export default function Shell({
     <div className={`app-frame min-h-screen bg-black text-white${isFeedPath ? ' is-feed' : ''} ${path === '/reels' ? 'is-reels' : ''} ${path === '/messages' || isMessageThread ? 'is-messages' : ''}${isMessageThread ? ' is-message-thread' : ''}${isProfilePath ? ' is-profile' : ''}`}>
       {!isMessagesPath && !isProfilePath && !isAdminConsole && (
         <UnifiedTopBar
-          hidden={isFeedPath ? unifiedTopBarHidden : chromeHidden}
+          hidden={isFeedPath ? false : chromeHidden}
+          naturalFlow={isFeedPath}
           unreadCount={unreadCount}
           showNearbyButton={path === '/' || path === '/feed'}
           onOpenNearby={() => setShowNearbyUsers(true)}
