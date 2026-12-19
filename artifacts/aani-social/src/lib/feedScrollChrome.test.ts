@@ -234,8 +234,10 @@ test('CSS: انتقال متزامن للشريط والقصص وانهيار ا
   const spacerAnchor = css.match(/\.unified-top-bar-spacer \{([^}]*)\}/);
   assert.ok(spacerAnchor, 'قاعدة المساحة التعويضية موجودة');
   assert.match(spacerAnchor[1], /overflow-anchor:\s*none/);
-  // احترام تقليل الحركة يشمل المساحة التعويضية.
-  const reduce = css.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/);
-  assert.ok(reduce, 'كتلة تقليل الحركة موجودة');
-  assert.match(reduce[1], /\.unified-top-bar-spacer/);
+  // احترام تقليل الحركة يشمل المساحة التعويضية (كتلة الشريط الموحّد نفسها).
+  const reduce = css.match(
+    /@media \(prefers-reduced-motion: reduce\) \{\s*\.unified-top-bar,[\s\S]*?\n\}/,
+  );
+  assert.ok(reduce, 'كتلة تقليل الحركة للشريط الموحّد موجودة');
+  assert.match(reduce[0], /\.unified-top-bar-spacer/);
 });

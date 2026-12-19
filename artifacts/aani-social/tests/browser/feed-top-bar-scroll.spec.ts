@@ -24,9 +24,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 const TOP_BAR = '.unified-top-bar';
 const STORIES_STRIP = '.unified-story-strip';
-const SPACER = '.unified-top-bar-spacer';
 const BOTTOM_NAV = 'nav.mobile-nav';
-const HEADER = '.unified-top-header';
 const FEED_SCROLL_CONTAINER = '#feed-scroll-container';
 
 type FeedState = {
