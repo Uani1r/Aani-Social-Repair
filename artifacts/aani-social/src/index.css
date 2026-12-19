@@ -2285,6 +2285,20 @@ a:active > .aani-notifications-card {
   pointer-events: none;
 }
 
+/* الشريط العلوي وشريط القصص كوحدة واحدة: إخفاؤه يُخفي القصص في نفس الحركة،
+   ومنع اللمس يمنع بقاء عناصر مخفية قابلة للنقر أثناء الانتقال. */
+.unified-top-bar.is-hidden .unified-story-ring,
+.unified-top-bar.is-hidden .unified-story-item {
+  pointer-events: none;
+}
+
+/* الصفحة الرئيسية تحت الشريط: التمرير لا يعيد ضبط موضعها أثناء انهيار المساحة
+   التعويضية، فلا قفزة في المحتوى ولا اهتزاز بين الإخفاء والظهور. */
+.app-frame.is-feed,
+.app-frame.is-feed .main-content {
+  overflow-anchor: none;
+}
+
 .unified-top-header {
   position: relative;
   display: flex;
@@ -2558,6 +2572,7 @@ body.aani-immersive .unified-top-bar {
 
 @media (prefers-reduced-motion: reduce) {
   .unified-top-bar,
+  .unified-top-bar-spacer,
   .unified-add-button,
   .unified-story-ring {
     transition: none;
@@ -2568,10 +2583,21 @@ body.aani-immersive .unified-top-bar {
 
 .unified-top-bar-spacer {
   height: calc(70px + env(safe-area-inset-top));
+  overflow: hidden;
+  overflow-anchor: none;
+  pointer-events: none;
+  transition: height 300ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: height;
 }
 
 .unified-top-bar-spacer.has-stories {
   height: calc(189px + env(safe-area-inset-top));
+}
+
+/* في الرئيسية وحدها: عند اختفاء الشريط مع القصص تنهار المساحة التعويضية معه
+   في نفس المدة والمنحنى (لا فراغ فارغ فوق المنشورات ولا قفزة مفاجئة). */
+.unified-top-bar-spacer.has-stories.is-hidden {
+  height: 0;
 }
 
 /* مستضيف شريط القصص وعارضها: يبقى مُركَّباً في كل الصفحات (الرئيسية، الملف
