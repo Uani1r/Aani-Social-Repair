@@ -87,12 +87,13 @@ async function installInstrumentation(page: Page): Promise<void> {
       if (typeof video.requestVideoFrameCallback === 'function') {
         const onFrame = () => {
           record('frame', video);
-          if (!video.paused) {
-            try {
-              video.requestVideoFrameCallback(onFrame);
-            } catch {
-              // Video detached or callback unsupported.
-            }
+          // يُعاد التسجيل دائماً، ولو كان الفيديو متوقفاً: إطار التحميل المسبق
+          // قبل السحب يستهلك الاستدعاء، فنحتاج استدعاءً جاهزاً لأول إطار جديد
+          // بعد تفعيل الفيديو الهدف.
+          try {
+            video.requestVideoFrameCallback(onFrame);
+          } catch {
+            // Video detached or callback unsupported.
           }
         };
         try {
