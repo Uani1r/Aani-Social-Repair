@@ -27,6 +27,10 @@ export type AppRuntimeConfig = {
   failMessages: boolean;
   /** أسماء طويلة ومختلطة لمحادثات الرسائل: اختبار عرض الاسم الكامل. */
   namesFixture?: boolean;
+  /** خمسة ريلز بمقاطع محلية لقياس انتقال الريلز (اختبار الأداء وحده). */
+  reelsFixture?: boolean;
+  /** إعدادات إعلان اختبارية بين الريلز (اختبار الإعلان وحده). */
+  reelsAdsFixture?: boolean;
 };
 
 type Account = { id: string; email: string; username: string; fullName: string };
@@ -58,6 +62,29 @@ export const NAMES_FIXTURE = {
   current: NAMES_FIXTURE_CURRENT,
   contacts: NAMES_FIXTURE_CONTACTS,
 };
+
+/** خمسة ريلز ثابتة لقياس أداء الانتقال بين الريلز (بلا شبكة: الفيديو محلي في الاختبار). */
+export function reelsFixtureRows(ownerId: string): AnyRecord[] {
+  return Array.from({ length: 5 }, (_, index) => {
+    const id = `ree${String(index + 1).repeat(5)}-1111-4111-8111-111111111111`;
+    const url = `https://media.test.invalid/reels/reel-${index + 1}.webm`;
+    return {
+      id,
+      user_id: ownerId,
+      content: `ريل تجريبي ${index + 1}`,
+      media_url: url,
+      media_urls: [url],
+      type: 'reel',
+      destination: 'reels',
+      visibility: 'public',
+      hide_likes: false,
+      hide_comments: false,
+      comment_privacy: 'public',
+      display_order: index + 1,
+      created_at: new Date(Date.UTC(2026, 11, 1, 0, index)).toISOString(),
+    };
+  });
+}
 
 const ACCOUNTS: Record<AppRuntimeAccountId, Account> = {
   'account-a': {
@@ -223,7 +250,35 @@ function rpcResult(
   name: string,
   namesFixture = false,
   currentUserId = '',
+  reelsAdsFixture = false,
 ): StubResult {
+  if (reelsAdsFixture && name === 'aani_ads_client_config') {
+    return {
+      data: {
+        ok: true,
+        global_enabled: true,
+        placements: {
+          reels: {
+            enabled: true,
+            max_ads_per_user_per_day: 1,
+            insert_after_items: 2,
+            min_interval_items: 2,
+            used_today: 0,
+          },
+        },
+      },
+      error: null,
+    };
+  }
+  if (reelsAdsFixture && name === 'aani_ads_reserve_impression') {
+    return { data: { allowed: true, impression_id: 'test-ad-impression' }, error: null };
+  }
+  if (reelsAdsFixture && name === 'aani_ads_confirm_impression') {
+    return { data: { confirmed: true }, error: null };
+  }
+  if (reelsAdsFixture && name === 'aani_ads_cancel_impression') {
+    return { data: { cancelled: true }, error: null };
+  }
   if (namesFixture && name === 'aani_get_messages_inbox_summaries') {
     return {
       data: NAMES_FIXTURE_CONTACTS.map((contact, index) => ({
@@ -364,6 +419,13 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
     },
     from: (table: string) => {
       if (table === 'profiles') {
+        if (config.reelsFixture) {
+          const row = profileRowFor(currentAccount);
+          return makeBuilder(
+            { data: [row], error: null, count: 1 },
+            { data: row, error: null },
+          );
+        }
         const row: StubResult = config.profileFails
           ? { data: null, error: { message: 'test: profile read failed', code: 'PGRST301' } }
           : { data: profileRowFor(currentAccount), error: null };
@@ -398,6 +460,13 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
           row,
         );
       }
+      if (table === 'posts' && config.reelsFixture) {
+        const rows = reelsFixtureRows(currentAccount.id);
+        return makeBuilder(
+          { data: rows, error: null, count: rows.length },
+          { data: rows[0], error: null },
+        );
+      }
       if (table === 'messages' && config.failMessages) {
         return makeErrorResultBuilder({ message: 'test: messages load failed' });
       }
@@ -405,7 +474,7 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       return makeBuilder({ data: [], error: null, count: 0 }, { data: null, error: null });
     },
     rpc: (name: string) => Promise.resolve(
-      rpcResult(name, config.namesFixture === true, currentAccount.id),
+      rpcResult(name, config.namesFixture === true, currentAccount.id, config.reelsAdsFixture === true),
     ),
     channel: () => makeChannel(),
     removeChannel: () => Promise.resolve('ok'),

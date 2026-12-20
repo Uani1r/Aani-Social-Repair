@@ -2024,6 +2024,18 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/reels-scroll.spec.ts --project=chromium --project=webkit
 
+      # الريلز: قياس فعلي لانتقال الشريحة وأول إطار الفيديو على Chromium وWebKit
+      # (التطبيق الحقيقي والمكوّنات الحقيقية، والفيديو ملف محلي عبر route الاختبار).
+      - name: Run the reels transition performance browser tests
+        working-directory: artifacts/aani-social
+        run: |
+          set -o pipefail
+          pnpm exec playwright test tests/perf/reels-transition.spec.ts --config=playwright.reels-perf.config.ts --project=chromium --project=webkit 2>&1 | tee /tmp/reels-perf.log
+
+      - name: Show the reels transition performance metrics
+        if: always()
+        run: grep '^\[reels-perf\]' /tmp/reels-perf.log || true
+
       # حارس ثابت لترتيب خطافات App (لا خطاف بعد شرط عودة مبكر، ولا خطاف
       # داخل callback)، ولعرض المنشورات ووسائطها بعد إرجاع التركيب العادي:
       # لا Keep-Alive ولا إيقاف بحسب جذر صفحة، والصورة لا تُخفى عند فشل التوقيع.

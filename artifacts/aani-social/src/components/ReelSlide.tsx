@@ -46,7 +46,7 @@ const formatReelTime = (value: number) => {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 };
 
-export default function ReelSlide({ post, currentUserId, onOpenComments, onRefresh, pendingState, onRetryPending, onDismissPending, onClose, initialPlaybackTime, onPlaybackTimeChange, showCreatedAt = false, captionSheet = false, trailingAccountControl, videoPreload = 'metadata' }: {
+export default function ReelSlide({ post, currentUserId, onOpenComments, onRefresh, pendingState, onRetryPending, onDismissPending, onClose, initialPlaybackTime, onPlaybackTimeChange, showCreatedAt = false, captionSheet = false, trailingAccountControl, videoPreload = 'metadata', playbackActive }: {
   post: Post;
   currentUserId: string;
   onOpenComments: (postId: string) => void;
@@ -61,6 +61,8 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
   captionSheet?: boolean;
   trailingAccountControl?: ReactNode;
   videoPreload?: 'none' | 'metadata' | 'auto';
+  /** شاشة الريلز الرئيسية تحدد الفيديو النشط من فهرس التمرير بدل انتظار عتبة الظهور. */
+  playbackActive?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const backgroundMediaSuspended = useSyncExternalStore(
@@ -75,6 +77,8 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
   const captionRef = useRef<HTMLParagraphElement>(null);
   const isOverlayOpen = Boolean(onClose);
   const [isVisible, setIsVisible] = useState(false);
+  const playbackActiveRef = useRef(playbackActive);
+  playbackActiveRef.current = playbackActive;
   const [hasVideoFrame, setHasVideoFrame] = useState(false);
   // مؤشر التحميل الخفيف: يختفي فور onLoadedData أو onCanPlay ويُلغى عند onError
   const [isMediaLoading, setIsMediaLoading] = useState(true);
@@ -108,6 +112,8 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
   const videoSrc = videoTimeRange
     ? appendVideoTrimFragment(mediaUrl, videoTimeRange)
     : stripVideoEditFragment(mediaUrl);
+  // تغيير preload من none إلى auto يُبدأ من خاصية عنصر الفيديو نفسها؛
+  // لا نستدعي load() هنا فلا يتكرر تنزيل كامل للفيديو المجاور.
   useEffect(() => {
     setHasVideoFrame(false);
     setIsBuffering(false);
@@ -222,7 +228,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
           // عنصر الفيديو يُقرأ وقت الحدث: قد يكون غائباً (ريل صورة) وقد
           // يتغيّر بين إعادة التركيب. بلا عنصر فيديو لا تشغيل ولا إيقاف.
           const video = videoRef.current;
-          if (!video) return;
+          if (!video || playbackActiveRef.current !== undefined) return;
           if (isVisible && !backgroundMediaSuspended && !manuallyPausedRef.current && !hasOpenFeedDialog()) {
             // تشغيل مع حصرية المدير الموحد: يوقف أي فيديو آخر يعمل في التطبيق
             playExclusive(post.id, video);
@@ -246,6 +252,25 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
     };
   }, [backgroundMediaSuspended, videoSrc]);
 
+  // شاشة الريلز الرئيسية: الفهرس النشط هو مصدر التشغيل. يبدأ الريل التالي
+  // فور تجاوز منتصف الطريق ويُوقف السابق في اللحظة نفسها، بلا انتظار عتبة
+  // 60% ولا نهاية حركة الالتصاق. بقية الشاشات تبقى على مراقب الظهور.
+  useEffect(() => {
+    if (playbackActive === undefined) return;
+    const video = videoRef.current;
+    if (!video) return;
+    if (!playbackActive) {
+      video.pause();
+      releaseActiveVideo(post.id);
+      if (!hasOpenFeedDialog()) manuallyPausedRef.current = false;
+      return;
+    }
+    if (backgroundMediaSuspended || manuallyPausedRef.current || hasOpenFeedDialog()) return;
+    playExclusive(post.id, video);
+  }, [backgroundMediaSuspended, playbackActive, post.id, videoSrc]);
+
+  // العنصر الحالي والتالي مباشرة يُحمّلان preload="auto" من ReelsPage؛
+  // بقية الشرائح preload="none" وتُجهّز بطلب Range محدود واحد فقط.
   useEffect(() => {
     const reposterId = post.repost_attribution?.id;
     if (!isVisible || !reposterId) return;
@@ -464,7 +489,8 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
     const video = event.currentTarget;
     setIsMediaLoading(false);
     setIsBuffering(false);
-    if (!isVisible || backgroundMediaSuspended || manuallyPausedRef.current || hasOpenFeedDialog()) return;
+    const playbackRequested = playbackActiveRef.current ?? isVisible;
+    if (!playbackRequested || backgroundMediaSuspended || manuallyPausedRef.current || hasOpenFeedDialog()) return;
     playExclusive(post.id, video);
   };
 
@@ -505,6 +531,10 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
 
   const handleVideoPlay = (event: SyntheticEvent<HTMLVideoElement>) => {
     const video = event.currentTarget;
+    if (playbackActiveRef.current === false) {
+      video.pause();
+      return;
+    }
     if (isBackgroundMediaSuspended()) {
       video.pause();
       backgroundAudioRef.current?.pause();
@@ -542,6 +572,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
 
   const handleVideoEnded = (event: SyntheticEvent<HTMLVideoElement>) => {
     if (!videoTimeRange) return;
+    if (playbackActiveRef.current === false) return;
     seekToTrimStart(event.currentTarget);
     playExclusive(post.id, event.currentTarget);
   };
@@ -670,6 +701,10 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
                 }}
                 onCanPlay={handleVideoCanPlay}
                 onPlaying={() => {
+                  if (playbackActiveRef.current === false) {
+                    videoRef.current?.pause();
+                    return;
+                  }
                   setHasVideoFrame(true);
                   setIsBuffering(false);
                 }}

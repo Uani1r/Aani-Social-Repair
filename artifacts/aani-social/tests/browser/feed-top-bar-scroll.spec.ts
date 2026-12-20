@@ -131,6 +131,12 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
 
     await openHarness(page);
+    // WebKit قد يُركّب صنف natural-flow قبل تطبيق قاعدة CSS في أول قراءة؛
+    // ننتظر استقرار الموضع النسبي ثم نتحقق من بقية القيم.
+    await expect.poll(async () => (await readState(page)).barPosition, {
+      timeout: 4_000,
+      intervals: [25, 50, 100],
+    }).toBe('relative');
     const initial = await readState(page);
     // التدفق الطبيعي: ليس fixed ولا transform ولا انتقال برمجي ولا is-hidden.
     expect(initial.hiddenClass).toBe(false);

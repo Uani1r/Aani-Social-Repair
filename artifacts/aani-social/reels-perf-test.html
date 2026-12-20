@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Reels performance harness</title>
+    <script>
+      // عميل Supabase وهمي في الذاكرة مع خمسة ريلز ثابتة؛ الفيديوهات محلية
+      // تُخدم من اختبار Playwright (لا شبكة خارجية ولا سر). ?adsFixture=1 يضيف
+      // إعدادات إعلان اختبارية بين الريلز لاختبار الإعلان وحده.
+      window.__aaniTestAuth = {
+        account: 'account-a',
+        profileFails: false,
+        failMessages: false,
+        reelsFixture: true,
+        reelsAdsFixture: new URLSearchParams(window.location.search).has('adsFixture'),
+      };
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/test/reelsPerfHarness.tsx"></script>
+  </body>
+</html>

@@ -17,6 +17,12 @@ import { preloadImage, releaseVideoPreloadCandidate, setVideoPreloadCandidate } 
 import { startReelsViewingSession } from '@/lib/reelsViewingSession';
 
 const savedReelsScrollPositions = new Map<string, number>();
+// نافذة التركيب حول الريل الحالي: شرائح إضافية جاهزة في الاتجاهين حتى لا
+// تُركَّب الشريحة الهدف من الصفر أثناء السحب السريع الذي يتجاوز أكثر من ريل.
+const REELS_MOUNT_DISTANCE = 3;
+// تحميل كامل محدود: الفيديو الحالي والتالي مباشرة فقط preload="auto"؛
+// الأبعد يُجهَّز بطلب Range واحد محدود (أول 200KB) للريل التالي-التالي.
+const REELS_PREFETCH_AHEAD = 2;
 
 function saveReelsScrollPosition(userId: string, scrollTop: number) {
   savedReelsScrollPositions.set(userId, scrollTop);
@@ -189,8 +195,40 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
   const nextPost = nextItem?.kind === 'reel' ? nextItem.post : undefined;
   const currentPosterUrl = currentPost ? getPostCoverUrl(currentPost) : null;
   const nextPosterUrl = nextPost ? getPostCoverUrl(nextPost) : null;
-  const nextMediaUrl = nextPost?.media_url || nextPost?.media_urls?.[0] || null;
-  const currentPostId = currentPost?.id || 'start';
+  // أول ريل بعد الشريحة الظاهرة (يتجاوز شريحة إعلان إن وُجدت): يُحمَّل preload="auto"
+  // مع الريل الحالي، فلا ينتظر إعلان بين الريلز تجهيز الريل التالي.
+  let nextReelIndex = -1;
+  for (let offset = 1; offset < sequence.length; offset += 1) {
+    const item = sequence[activeIndex + offset];
+    if (!item) break;
+    if (item.kind === 'reel') {
+      nextReelIndex = activeIndex + offset;
+      break;
+    }
+  }
+  // خطة الجلب المسبق المحدود للشرائح الأبعد: التالية 2 و3 ثم السابقة 1 و2.
+  // المجاور المباشر (الحالي والتالي) يتولاه عنصر الفيديو preload="auto" وحده.
+  const preloadPlan: Array<{ id: string; url: string; distance: number }> = [];
+  const collectPreload = (direction: 1 | -1, maxReels: number, distanceBase: number, skipFirst: boolean) => {
+    let found = 0;
+    for (let offset = 1; offset < sequence.length && found < maxReels; offset += 1) {
+      const item = sequence[activeIndex + direction * offset];
+      if (!item) break;
+      if (item.kind !== 'reel') continue;
+      found += 1;
+      if (skipFirst && found === 1) continue;
+      const url = item.post.media_url || item.post.media_urls?.[0] || null;
+      if (!url) continue;
+      preloadPlan.push({ id: `reels-page:${item.post.id}`, url, distance: distanceBase + found });
+    }
+  };
+  collectPreload(1, REELS_PREFETCH_AHEAD, 0, true);
+  const preloadPlanRef = useRef(preloadPlan);
+  preloadPlanRef.current = preloadPlan;
+  const preloadPlanSignature = preloadPlan
+    .map(item => `${item.id}|${item.distance}|${item.url}`)
+    .join(',');
+  const registeredPreloadIdsRef = useRef<string[]>([]);
   const visiblePostsSignature = sequence.map(item => item.kind === 'reel' ? item.post.id : item.key).join(',');
   // تغيّر التسلسل: إسقاط شريحة إعلان (لم تظهر) أو إدراج مواضع إعلان بعد
   // وصول الإعدادات. في الحالتين يُعاد ضبط التمرير على الريل نفسه بمعرّفه
@@ -227,10 +265,20 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
   }, [currentPosterUrl, loading, nextPosterUrl]);
 
   useEffect(() => {
-    const candidateId = `reels-page:${currentPostId}`;
-    setVideoPreloadCandidate(candidateId, nextMediaUrl, 1, 1);
-    return () => releaseVideoPreloadCandidate(candidateId);
-  }, [currentPostId, nextMediaUrl]);
+    const nextIds = new Set(preloadPlanRef.current.map(item => item.id));
+    for (const id of registeredPreloadIdsRef.current) {
+      if (!nextIds.has(id)) releaseVideoPreloadCandidate(id);
+    }
+    preloadPlanRef.current.forEach(item => {
+      setVideoPreloadCandidate(item.id, item.url, 1, item.distance);
+    });
+    registeredPreloadIdsRef.current = preloadPlanRef.current.map(item => item.id);
+  }, [preloadPlanSignature]);
+
+  useEffect(() => () => {
+    for (const id of registeredPreloadIdsRef.current) releaseVideoPreloadCandidate(id);
+    registeredPreloadIdsRef.current = [];
+  }, []);
 
   // فتح ريل محدد عند الوصول من إشعار (‎/reels?openReel=<post_id>‎):
   // يمرر مشغّل الريلز مباشرة إلى الريل المستهدف.
@@ -313,11 +361,14 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
             </div>
           );
         }
-        if (Math.abs(index - activeIndex) > 1) {
+        if (Math.abs(index - activeIndex) > REELS_MOUNT_DISTANCE) {
           return <div key={`${item.post.id}:${item.post.reposter_id || 'original'}`} className="reel-slide" aria-hidden="true" />;
         }
         const post = item.post;
         const pending = pendingById.get(post.id);
+        // الحالي والتالي مباشرة (أو أول ريل بعد إعلان) بإطار أول جاهز؛
+        // الباقي preload="none" وتُجهّزه خطة Range المحدودة أو تركيبه عند الاقتراب.
+        const eagerPreload = index === activeIndex || index === nextReelIndex;
         return (
           <ReelSlide
             key={`${post.id}:${post.reposter_id || 'original'}`}
@@ -328,7 +379,8 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
             pendingState={pending}
             onRetryPending={() => retryPendingPost(post.id)}
             onDismissPending={() => removePendingPost(post.id)}
-            videoPreload={index === activeIndex || index === activeIndex + 1 ? 'metadata' : 'none'}
+            videoPreload={eagerPreload ? 'auto' : 'none'}
+            playbackActive={index === activeIndex}
             showCreatedAt
             captionSheet
           />
