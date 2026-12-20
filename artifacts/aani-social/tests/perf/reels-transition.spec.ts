@@ -258,6 +258,14 @@ function logMetrics(name: string, payload: Record<string, unknown>): void {
   process.stdout.write(`[reels-perf] ${name} ${JSON.stringify(payload)}\n`);
 }
 
+function targetTimeline(state: PerfState, videoId: string, startPerf: number): string[] {
+  if (!videoId) return [];
+  return state.events
+    .filter(event => event.id === videoId && event.t >= startPerf - 1500)
+    .slice(-24)
+    .map(event => `${event.type}@${Math.round(event.t - startPerf)}`);
+}
+
 test.describe('الريلز: قياس الانتقال الفوري وتجهيز الفيديو التالي', () => {
   test('سحب للأعلى مرة واحدة: قياس الاستقرار وأول إطار', async ({ page }, testInfo) => {
     await installInstrumentation(page);
@@ -290,6 +298,7 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
       preRequests: beforeRequests,
       totalRequests: requests.length,
       playing,
+      target: targetTimeline(settled.state, targetVideoId || '', startPerf),
     });
     expect(settled.index).toBe(1);
     expect(playing.length).toBe(1);
@@ -321,6 +330,7 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
       playing,
       slides: settled.state.slides,
       initialSlideIds: initial.slideVideoIds,
+      target: targetTimeline(settled.state, targetVideoId, startPerf),
     });
     expect(settled.index).toBeGreaterThanOrEqual(2);
     expect(playing.length).toBe(1);
@@ -359,6 +369,7 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
       preRequests: beforeRequests,
       totalRequests: requests.length,
       playing,
+      target: targetTimeline(backward.state, targetVideoId, startPerf),
     });
     expect(backward.index).toBe(0);
     expect(playing.length).toBe(1);
@@ -388,6 +399,7 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
         settleMs: settled.settleMs,
         firstFrameMs: frame.firstFrameMs,
         playing: playing.length,
+        target: targetTimeline(settled.state, activeVideoId, startPerf),
       });
       expect(playing.length).toBe(1);
       const activeSlide = page.locator('.reel-slide').nth(settled.index);

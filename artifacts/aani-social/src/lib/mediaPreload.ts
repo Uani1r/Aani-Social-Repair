@@ -48,92 +48,107 @@ type VideoRangeRequest = {
 
 const VIDEO_PREFETCH_BYTES = 200 * 1024;
 const VIDEO_PREFETCH_TIMEOUT_MS = 5000;
+const MAX_CONCURRENT_VIDEO_PREFETCHES = 2;
 const videoCandidates = new Map<string, VideoPreloadCandidate>();
-let activeVideoRangeRequest: VideoRangeRequest | null = null;
+const activeVideoRangeRequests = new Map<string, VideoRangeRequest>();
 
-function abortActiveVideoRangeRequest(): void {
-  if (!activeVideoRangeRequest) return;
-  window.clearTimeout(activeVideoRangeRequest.timeout);
-  activeVideoRangeRequest.controller.abort();
-  activeVideoRangeRequest = null;
+function abortVideoRangeRequest(request: VideoRangeRequest): void {
+  window.clearTimeout(request.timeout);
+  request.controller.abort();
+  if (activeVideoRangeRequests.get(request.id) === request) {
+    activeVideoRangeRequests.delete(request.id);
+  }
 }
 
-function startNextVideoRangeRequest(): void {
-  if (isBackgroundMediaSuspended()) {
-    abortActiveVideoRangeRequest();
-    return;
-  }
-  const next = Array.from(videoCandidates.entries())
-    .filter(([, candidate]) => candidate.priority === 1 && !candidate.attempted)
-    .sort((first, second) => first[1].distance - second[1].distance)[0];
+function abortAllVideoRangeRequests(): void {
+  Array.from(activeVideoRangeRequests.values()).forEach(abortVideoRangeRequest);
+}
 
-  if (!next) {
-    abortActiveVideoRangeRequest();
-    return;
-  }
-
-  const [id, candidate] = next;
-  const url = candidate.url.replace(/#.*$/, '');
-  if (activeVideoRangeRequest?.id === id && activeVideoRangeRequest.url === url) return;
-
-  abortActiveVideoRangeRequest();
-  const controller = new AbortController();
-  const request: VideoRangeRequest = { id, url, controller, timeout: 0 };
-  activeVideoRangeRequest = request;
-  let timedOut = false;
-  request.timeout = window.setTimeout(() => {
-    timedOut = true;
-    const latestCandidate = videoCandidates.get(id);
-    if (latestCandidate?.url.replace(/#.*$/, '') === url) {
-      videoCandidates.set(id, { ...latestCandidate, attempted: true });
+function abortStaleVideoRangeRequests(): void {
+  Array.from(activeVideoRangeRequests.values()).forEach(request => {
+    const candidate = videoCandidates.get(request.id);
+    if (!candidate || candidate.url.replace(/#.*$/, '') !== request.url) {
+      abortVideoRangeRequest(request);
     }
-    controller.abort();
-  }, VIDEO_PREFETCH_TIMEOUT_MS);
+  });
+}
 
-  void (async () => {
-    try {
-      const init: RequestInit & { priority?: 'low' } = {
-        headers: { Range: `bytes=0-${VIDEO_PREFETCH_BYTES - 1}` },
-        signal: controller.signal,
-        priority: 'low',
-      };
-      const response = await fetch(url, init);
-      if (response.status !== 206) {
-        await response.body?.cancel();
-        return;
+function startNextVideoRangeRequests(): void {
+  if (isBackgroundMediaSuspended()) {
+    abortAllVideoRangeRequests();
+    return;
+  }
+  abortStaleVideoRangeRequests();
+  if (activeVideoRangeRequests.size >= MAX_CONCURRENT_VIDEO_PREFETCHES) return;
+
+  const pending = Array.from(videoCandidates.entries())
+    .filter(([id, candidate]) => (
+      candidate.priority === 1 && !candidate.attempted && !activeVideoRangeRequests.has(id)
+    ))
+    .sort((first, second) => first[1].distance - second[1].distance);
+
+  for (const [id, candidate] of pending) {
+    if (activeVideoRangeRequests.size >= MAX_CONCURRENT_VIDEO_PREFETCHES) break;
+    const url = candidate.url.replace(/#.*$/, '');
+    const controller = new AbortController();
+    const request: VideoRangeRequest = { id, url, controller, timeout: 0 };
+    activeVideoRangeRequests.set(id, request);
+    let timedOut = false;
+    request.timeout = window.setTimeout(() => {
+      timedOut = true;
+      const latestCandidate = videoCandidates.get(id);
+      if (latestCandidate?.url.replace(/#.*$/, '') === url) {
+        videoCandidates.set(id, { ...latestCandidate, attempted: true });
       }
-      const reader = response.body?.getReader();
-      if (!reader) return;
-      let received = 0;
-      while (received < VIDEO_PREFETCH_BYTES) {
-        const { done, value } = await reader.read();
-        if (done) return;
-        received += value.byteLength;
-        if (received >= VIDEO_PREFETCH_BYTES) {
-          await reader.cancel();
+      abortVideoRangeRequest(request);
+      startNextVideoRangeRequests();
+    }, VIDEO_PREFETCH_TIMEOUT_MS);
+
+    void (async () => {
+      try {
+        const init: RequestInit & { priority?: 'low' } = {
+          headers: { Range: `bytes=0-${VIDEO_PREFETCH_BYTES - 1}` },
+          signal: controller.signal,
+          priority: 'low',
+        };
+        const response = await fetch(url, init);
+        if (response.status !== 206) {
+          await response.body?.cancel();
           return;
         }
-      }
-      await reader.cancel();
-    } catch {
-      // Prefetch is optional; native playback remains the P0 fallback.
-    } finally {
-      window.clearTimeout(request.timeout);
-      if (!controller.signal.aborted || timedOut) {
-        const latestCandidate = videoCandidates.get(id);
-        if (latestCandidate?.url.replace(/#.*$/, '') === url) {
-          videoCandidates.set(id, { ...latestCandidate, attempted: true });
+        const reader = response.body?.getReader();
+        if (!reader) return;
+        let received = 0;
+        while (received < VIDEO_PREFETCH_BYTES) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          received += value.byteLength;
+          if (received >= VIDEO_PREFETCH_BYTES) {
+            await reader.cancel();
+            return;
+          }
+        }
+        await reader.cancel();
+      } catch {
+        // Prefetch is optional; native playback remains the P0 fallback.
+      } finally {
+        window.clearTimeout(request.timeout);
+        if (!controller.signal.aborted || timedOut) {
+          const latestCandidate = videoCandidates.get(id);
+          if (latestCandidate?.url.replace(/#.*$/, '') === url) {
+            videoCandidates.set(id, { ...latestCandidate, attempted: true });
+          }
+        }
+        if (activeVideoRangeRequests.get(id) === request) {
+          activeVideoRangeRequests.delete(id);
+          startNextVideoRangeRequests();
         }
       }
-      if (activeVideoRangeRequest === request) {
-        activeVideoRangeRequest = null;
-        startNextVideoRangeRequest();
-      }
-    }
-  })();
+    })();
+  }
 }
 
-subscribeBackgroundMediaSuspension(() => startNextVideoRangeRequest());
+subscribeBackgroundMediaSuspension(() => startNextVideoRangeRequests());
 
 /** Update a visible/nearby video candidate. P0 uses its live player, never a duplicate fetch. */
 export function setVideoPreloadCandidate(
@@ -154,12 +169,12 @@ export function setVideoPreloadCandidate(
       attempted: Boolean(sameUrl && previous?.attempted),
     });
   }
-  startNextVideoRangeRequest();
+  startNextVideoRangeRequests();
 }
 
 export function releaseVideoPreloadCandidate(id: string): void {
   if (!id || !videoCandidates.delete(id)) return;
-  startNextVideoRangeRequest();
+  startNextVideoRangeRequests();
 }
 
 /** Legacy one-off warm-up path, now bounded and abortable. */
