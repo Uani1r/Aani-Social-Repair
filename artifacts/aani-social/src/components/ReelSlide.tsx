@@ -501,7 +501,8 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
     const video = event.currentTarget;
     setIsMediaLoading(false);
     setIsBuffering(false);
-    if (!(playbackActive ?? isVisible) || backgroundMediaSuspended || manuallyPausedRef.current || hasOpenFeedDialog()) return;
+    const playbackRequested = playbackActiveRef.current ?? isVisible;
+    if (!playbackRequested || backgroundMediaSuspended || manuallyPausedRef.current || hasOpenFeedDialog()) return;
     playExclusive(post.id, video);
   };
 
@@ -542,6 +543,10 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
 
   const handleVideoPlay = (event: SyntheticEvent<HTMLVideoElement>) => {
     const video = event.currentTarget;
+    if (playbackActiveRef.current === false) {
+      video.pause();
+      return;
+    }
     if (isBackgroundMediaSuspended()) {
       video.pause();
       backgroundAudioRef.current?.pause();
@@ -579,6 +584,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
 
   const handleVideoEnded = (event: SyntheticEvent<HTMLVideoElement>) => {
     if (!videoTimeRange) return;
+    if (playbackActiveRef.current === false) return;
     seekToTrimStart(event.currentTarget);
     playExclusive(post.id, event.currentTarget);
   };
@@ -707,6 +713,10 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
                 }}
                 onCanPlay={handleVideoCanPlay}
                 onPlaying={() => {
+                  if (playbackActiveRef.current === false) {
+                    videoRef.current?.pause();
+                    return;
+                  }
                   setHasVideoFrame(true);
                   setIsBuffering(false);
                 }}
