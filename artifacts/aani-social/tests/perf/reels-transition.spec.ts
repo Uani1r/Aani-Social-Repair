@@ -245,7 +245,8 @@ async function waitForInitialPlayback(page: Page): Promise<boolean> {
   const startedAt = Date.now();
   while (Date.now() - startedAt < 12_000) {
     const state = await readState(page);
-    const playing = state.videos.filter(video => !video.paused);
+    // التشغيل الفعلي يبدأ بعد توفر بيانات كافية، لا بمجرد قبول play() والجهوزية 0.
+    const playing = state.videos.filter(video => !video.paused && video.readyState >= 2);
     if (playing.length === 1) return true;
     await page.waitForTimeout(50);
   }
