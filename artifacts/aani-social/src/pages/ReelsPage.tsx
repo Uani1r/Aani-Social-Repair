@@ -20,10 +20,10 @@ const savedReelsScrollPositions = new Map<string, number>();
 // نافذة التركيب حول الريل الحالي: شرائح إضافية جاهزة في الاتجاهين حتى لا
 // تُركَّب الشريحة الهدف من الصفر أثناء السحب السريع الذي يتجاوز أكثر من ريل.
 const REELS_MOUNT_DISTANCE = 3;
-// تجهيز مسبق محدود (أول 200KB فقط) للريلز التالية 2 و3 والسابقة 2؛
-// المجاور المباشر يحمّله عنصر الفيديو نفسه preload="auto".
+// تجهيز مسبق محدود (أول 200KB فقط) للريلز التالية 1..3 والسابقة 1؛
+// يبدأ فوراً قبل أن يصل المستخدم إلى الشريحة التالية.
 const REELS_PREFETCH_AHEAD = 3;
-const REELS_PREFETCH_BEHIND = 2;
+const REELS_PREFETCH_BEHIND = 1;
 
 function saveReelsScrollPosition(userId: string, scrollTop: number) {
   savedReelsScrollPositions.set(userId, scrollTop);
@@ -196,8 +196,8 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
   const nextPost = nextItem?.kind === 'reel' ? nextItem.post : undefined;
   const currentPosterUrl = currentPost ? getPostCoverUrl(currentPost) : null;
   const nextPosterUrl = nextPost ? getPostCoverUrl(nextPost) : null;
-  // خطة الجلب المسبق: الريلز التالية (2، 3) والسابقة (2) قبل الوصول إليها
-  // بطلب Range صغير لكل واحد؛ المجاور المباشر يتولاه عنصر الفيديو نفسه.
+  // خطة الجلب المسبق: الريلز التالية (1..3) والسابقة (1) قبل الوصول إليها
+  // بطلب Range صغير لكل واحد؛ إلغاء الطلب عند تغيّر الجار أو مغادرة الشاشة.
   const preloadPlan: Array<{ id: string; url: string; distance: number }> = [];
   const collectPreload = (direction: 1 | -1, maxReels: number) => {
     let found = 0;
@@ -206,7 +206,6 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
       if (!item) break;
       if (item.kind !== 'reel') continue;
       found += 1;
-      if (found === 1) continue;
       const url = item.post.media_url || item.post.media_urls?.[0] || null;
       if (!url) continue;
       preloadPlan.push({ id: `reels-page:${item.post.id}`, url, distance: found });

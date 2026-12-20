@@ -258,7 +258,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
     const video = videoRef.current;
     if (!video) return;
     if (!playbackActive) {
-      if (!video.paused) video.pause();
+      video.pause();
       releaseActiveVideo(post.id);
       if (!hasOpenFeedDialog()) manuallyPausedRef.current = false;
       return;
