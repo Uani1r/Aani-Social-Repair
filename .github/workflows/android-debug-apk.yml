@@ -129,6 +129,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # أيقونات التطبيق الأصلية (mipmap وadaptive) تُشتق من الشعار الرسمي قبل
+      # البناء، فلا يدخل APK Debug أي شعار قديم محفوظ في المستودع.
+      - name: Render the Android app icons from the official Aani logo
+        run: |
+          set -euo pipefail
+          python3 -c 'import PIL' || python3 -m pip install --quiet Pillow
+          python3 artifacts/aani-social/scripts/branding/render-aani-branding.py
+
       # فحوص الإعلانات (ومنها تشخيص أخطاء AdMob) تُشغَّل قبل البناء، فلا يُرفع
       # APK Debug بتشخيص لا يمرّ اختباره أو بأنواع WebApp مكسورة.
       - name: Run the ads unit tests

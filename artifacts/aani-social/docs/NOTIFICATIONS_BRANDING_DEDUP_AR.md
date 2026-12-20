@@ -31,13 +31,27 @@
   `index.html` يربط `apple-touch-icon` بـ`/icons/apple-touch-icon-180.png`.
 - عامل الخدمة يستخدم `icons/aani-notification.png` أيقونةَ الإشعار، ولا `badge`.
 
-### ما لم يُنفَّذ: أيقونات Capacitor
+### أيقونات التطبيق الأصلية (Android وiOS)
 
-`android/app/src/main/res/mipmap-*/ic_launcher*.png` و
-`drawable-v24/ic_launcher_foreground.xml` و
-`ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png` **لم تُمسّ**:
-توليدها يحتاج أدوات المنصة (`@capacitor/assets` أو Xcode/Android Studio) من
-المصدر نفسه، وهي خارج نطاق PWA في هذا الفرع.
+تُشتق كل أصول أيقونات التطبيق من المصدر الرسمي نفسه عبر
+`scripts/branding/render-aani-branding.py` (Pillow):
+
+| الأصل | المصدر | المحتوى |
+|---|---|---|
+| `android/.../mipmap-{mdpi..xxxhdpi}/ic_launcher.png` | `aani-logo.svg` | خلفية سوداء `#000000` + شعار أبيض |
+| `android/.../mipmap-{mdpi..xxxhdpi}/ic_launcher_round.png` | `aani-logo.svg` | الدائرة كما هي (يقصّها المشغّل) |
+| `android/.../drawable-v24/ic_launcher_foreground.xml` | `aani-logo.svg` | Vector بالمسارين الرسميين، بلا خلفية |
+| `android/.../values/ic_launcher_background.xml` | — | `#000000` (لا `#FFFFFF`) |
+| `android/.../drawable/ic_stat_aani.xml` | `aani-logo.svg` | أيقونة إشعارات بيضاء بخلفية شفافة |
+| `ios/.../AppIcon.appiconset/AppIcon-512@2x.png` | `aani-logo.svg` | 1024×1024، خلفية سوداء معتمة (بلا شفافية) |
+| `android/.../drawable*/splash.png` و`ios/.../Splash.imageset/*` | `aani-logo.svg` | Splash من الشعار الرسمي |
+
+- `AndroidManifest.xml` يشير إلى `@mipmap/ic_launcher` و`@mipmap/ic_launcher_round`،
+  ويعلن `com.google.firebase.messaging.default_notification_icon` = `@drawable/ic_stat_aani`.
+- `AppIcon.appiconset/Contents.json` يشير إلى `AppIcon-512@2x.png` (1024×1024).
+- الشعار في الواجهة: `src/components/AaniBrandLogo.tsx` هو الرسم الوحيد المعتمد
+  (نفس مسارَي المصدر)، ويستعمله `UnifiedTopBar` (الهيدر ومؤشر التحديث) وشاشات
+  التحميل والخطأ في `App.tsx`، وبطاقة «حول» في الإعدادات.
 
 ---
 

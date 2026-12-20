@@ -53,3 +53,12 @@ render "${MASKABLE}" 512 "icons/icon-512-maskable.png"
 render "${NOTIFICATION}" 192 "icons/aani-notification.png"
 
 echo "done: the PNG icons are now derived from public/branding/aani-logo.svg"
+
+# أيقونات المنصات الأصلية (Android mipmap وadaptive وsplash، وiOS AppIcon وSplash)
+# من الشعار الرسمي نفسه (Pillow) — تُشغَّل قبل كل بناء للـAPK أوiOS.
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import PIL' >/dev/null 2>&1; then
+  python3 "${SCRIPT_DIR}/render-aani-branding.py"
+else
+  echo "python3 with Pillow is required for the Android/iOS app icons (pip install Pillow)." >&2
+  exit 1
+fi

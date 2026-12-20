@@ -4,6 +4,7 @@ import { Ban, Briefcase, Cake, Camera, Check, ChevronLeft, ChevronRight, Copy, C
 import { Link, useLocation } from 'wouter';
 import { toast } from 'sonner';
 import FollowButton from '@/components/FollowButton';
+import AaniBrandLogo from '@/components/AaniBrandLogo';
 import PopularityGiftsSheet from '@/components/PopularityGiftsSheet';
 import VerifiedBadge from '@/components/VerifiedBadge';
 import { ProfileRoseBadgeInline, ProfileRoseBadgeLayer, useRoseBadgeEditor } from '@/components/ProfileRoseBadge';
@@ -3112,7 +3113,7 @@ export default function ProfilePage({
                 </div>
               ) : settingsScreen === 'about' ? (
                 <div className="profile-settings-support-screen flex flex-col items-center justify-center text-center">
-                  <div className="flex h-24 w-24 items-center justify-center rounded-[26px] bg-[#ff3c00] text-3xl font-black text-white shadow-lg" role="img" aria-label="شعار آني">آني</div>
+                  <AaniBrandLogo className="h-24 w-24 rounded-[26px]" background />
                   <h3 className="mt-5 text-lg font-bold text-white">آني Aani</h3>
                   <p className="mt-2 text-sm text-neutral-400">تواصل اجتماعي يجمعك بمن يهمك.</p>
                   <p className="mt-6 rounded-full border border-white/10 px-4 py-2 text-xs font-semibold text-neutral-300">الإصدار v1.0.0</p>
