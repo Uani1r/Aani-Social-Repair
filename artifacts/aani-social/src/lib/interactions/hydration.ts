@@ -378,6 +378,7 @@ export async function hydratePostRows(
   if (!supabaseConfigured || !userId || posts.length === 0) return posts;
 
   const ids = Array.from(new Set(posts.map((post) => post.id).filter(Boolean)));
+  const pendingPostIds = new Set(ids.filter((id) => isPending(id, userId)));
   ids.forEach((id) => markDirectHydration(id, userId));
 
   try {
@@ -386,15 +387,36 @@ export async function hydratePostRows(
 
     summaries.forEach((summary) => applySummary(summary, userId));
 
+    // جلب ملخصات التفاعل لمنشور حُسم للتوّ (بعد حدث Realtime أو إعادة نشر مستخدم)
+    // لا يستبدل ما يكتبه المستخدم بنفسه في اللحظة نفسها: نُبقي الحقول المحلية
+    // المعلّقة (likes/reposts/saves/liked/bookmarked/reposted/عددها) من كتابته
+    // الجارية، وبقية الحقول تأتي من الخادم كما وصلت.
+    const local = readLocalFlags(userId);
     return posts.map((post) => {
+      const decoration = decoratePost(post, userId);
       const summary = summaries.get(post.id);
-      const decorated = decoratePost(post, userId);
-      return {
-        ...decorated,
+      const decorated: Post = {
+        ...decoration,
         feedback_by_me:
           summary?.feedback !== undefined
             ? summary.feedback
-            : decorated.feedback_by_me ?? null,
+            : decoration.feedback_by_me ?? null,
+      };
+
+      if (!pendingPostIds.has(post.id)) return decorated;
+      const fresh = readCache(post.id, userId);
+      if (!fresh) return decorated;
+      const localState = local[post.id] ?? {};
+      const keep = <T>(localValue: T | undefined, freshValue: T): T =>
+        localValue !== undefined ? localValue : freshValue;
+      return {
+        ...decorated,
+        likes_count: keep(localState.likes, decorated.likes_count ?? 0),
+        reposts_count: keep(localState.reposts, decorated.reposts_count ?? 0),
+        saves_count: keep(localState.saves, decorated.saves_count ?? 0),
+        liked_by_me: keep(localState.liked, decorated.liked_by_me ?? false),
+        saved_by_me: keep(localState.bookmarked, decorated.saved_by_me ?? false),
+        reposted_by_me: keep(localState.reposted, decorated.reposted_by_me ?? false),
       };
     });
   } catch (error) {

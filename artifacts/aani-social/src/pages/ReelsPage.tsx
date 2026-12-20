@@ -36,6 +36,9 @@ function saveReelsScrollPosition(userId: string, scrollTop: number) {
 export default function ReelsPage({ userId, onOpenComments }: { userId: string; onOpenComments: (postId: string) => void }) {
   const [location] = useLocation();
   const { posts, loading, refresh, error, reelsBatchReplaced } = usePosts('reel', undefined, userId);
+  // طلب تحديث صريح من المستخدم (زر التحديث في القشرة) يمرّ عبر aani:content-refresh
+  // نفسه كالرئيسية؛ ولأن usePosts يقبل الآن applyMode='initial' من هذا الحدث،
+  // تُطبَّق الدفعة الجديدة مباشرةً على الريلز هنا بدل تأجيلها حتى إعادة تركيب الشاشة.
   const [pendingPosts, setPendingPosts] = useState<PendingPost[]>(getPendingPosts);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);

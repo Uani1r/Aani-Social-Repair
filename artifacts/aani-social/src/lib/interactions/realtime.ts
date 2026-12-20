@@ -15,23 +15,6 @@ function buildChannel(
   userId: string,
   onBroken: () => void,
 ): { channel: RealtimeChannel; dispose: () => void } {
-  const dirtyPosts = new Set<string>();
-  let flushTimer: ReturnType<typeof setTimeout> | null = null;
-
-  const scheduleHydration = () => {
-    if (flushTimer) return;
-
-    flushTimer = setTimeout(() => {
-      flushTimer = null;
-      const ids = Array.from(dirtyPosts);
-      dirtyPosts.clear();
-
-      if (ids.length > 0) {
-        void hydratePostIds(ids, userId, { force: true });
-      }
-    }, 450);
-  };
-
   const handleChange = (
     payload: RealtimePostgresChangesPayload<RawRow>,
     table: string,
@@ -43,10 +26,6 @@ function buildChannel(
 
     if (!postId) return;
 
-    if (table === "reposts" && typeof window !== "undefined") {
-      window.dispatchEvent(new Event("aani:repost-changed"));
-    }
-
     if (table === "posts") {
       const counts: Partial<Pick<InteractionSnapshot, "likes" | "comments" | "reposts" | "shares">> = {};
       if (typeof record.likes_count === "number") counts.likes = record.likes_count;
@@ -56,8 +35,22 @@ function buildChannel(
       patchCache(postId, userId, counts);
     }
 
-    dirtyPosts.add(postId);
-    scheduleHydration();
+    const isRepostEvent = table === "reposts";
+    if (isRepostEvent) {
+      // حدث Realtime من جدول reposts (نشر شخص آخر أو إلغاء إعادة نشر) لا يعيد جلب
+      // قائمة الرئيسية أو الريلز ولا يستبدل ترتيبها، ولا يغيّر الريل الحالي أو موضع
+      // التمرير: لا يُطلق refresh ولا جلباً للقائمة. عدّاد إعادات النشر للمنشور
+      // المتأثر يُحدَّث من ملخصات التفاعل (hydratePostIds) للمنشور وحده، أو من
+      // العدد الذي يحمله الحدث (reposts_count) إن وُجد. والتحديث الكامل للقائمة يقع
+      // بالحدث الخاص بنشر المستخدم نفسه (aani:post-created) أو بالتحديث اليدوي.
+      if (typeof record.reposts_count === "number") {
+        patchCache(postId, userId, {
+          reposts: Math.max(0, Math.trunc(record.reposts_count)),
+        });
+      } else {
+        void hydratePostIds([postId], userId, { force: true });
+      }
+    }
 
     if (table === "bookmarks") {
       void hydrateSavesCount([postId], userId);
@@ -101,11 +94,6 @@ function buildChannel(
   return {
     channel,
     dispose: () => {
-      if (flushTimer) {
-        clearTimeout(flushTimer);
-        flushTimer = null;
-      }
-      dirtyPosts.clear();
       void supabase.removeChannel(channel);
     },
   };

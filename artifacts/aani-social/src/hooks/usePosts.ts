@@ -6,7 +6,7 @@ import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { resolveApiUrl } from '@/lib/apiBase';
 import { normalizePostMetadata, type Post, type PostRow, type Profile } from '@/lib/types';
 import { resolvePostMediaUrls } from '@/lib/postMedia';
-import { registerContentRefreshRequest } from '@/lib/contentRefresh';
+import { isExplicitRefreshEvent, registerContentRefreshRequest } from '@/lib/contentRefresh';
 import {
   clearPendingReelsBatch,
   getPendingReelsBatch,
@@ -1360,31 +1360,22 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
     } else if (!hasCache) {
       void refresh(hasCache, 'initial');
     }
-    let repostRefreshTimer: number | null = null;
     // تحديث فوري بعد نجاح النشر: جلب صامت يحدّث القائمة والذاكرة المؤقتة
     // دون وميض Skeleton، فيظهر الريل الجديد في تبويب الريلز مباشرة.
     const onPostCreated = () => void refresh(true);
-    const onRepostChanged = () => {
-      if (repostRefreshTimer !== null) window.clearTimeout(repostRefreshTimer);
-      repostRefreshTimer = window.setTimeout(() => {
-        repostRefreshTimer = null;
-        void refresh(true);
-      }, 80);
-    };
     const onContentRefresh = (event: Event) => {
       if (query !== 'feed' && query !== 'reel') return;
-      registerContentRefreshRequest(event, refresh(true));
+      // طلب تحديث صريح (زر التحديث/السحب للتحديث): جلب غير صامت وتطبيق الدفعة
+      // الجديدة مباشرةً على الشاشة — لا تأجيل ولا اعتماد على وجود دفعة ظاهرة.
+      registerContentRefreshRequest(event, refresh(!isExplicitRefreshEvent(event), 'initial'));
     };
     window.addEventListener('aani:post-created', onPostCreated);
-    window.addEventListener('aani:repost-changed', onRepostChanged);
     window.addEventListener('aani:content-refresh', onContentRefresh);
     return () => {
       // إبطال صلاحية أي طلب سابق عند تغيّر المفتاح أو مغادرة المكوّن: نتائجه
       // تبقى في ذاكرة مفتاحه، لكنها لا تكتب على حالة الشاشة.
       requestIdRef.current += 1;
-      if (repostRefreshTimer !== null) window.clearTimeout(repostRefreshTimer);
       window.removeEventListener('aani:post-created', onPostCreated);
-      window.removeEventListener('aani:repost-changed', onRepostChanged);
       window.removeEventListener('aani:content-refresh', onContentRefresh);
     };
   }, [refresh, cacheKey]);
