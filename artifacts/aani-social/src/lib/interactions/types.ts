@@ -58,6 +58,7 @@ export type LocalPostState = {
   likes?: number;
   reposts?: number;
   shares?: number;
+  saves?: number;
   comments?: number;
 };
 
