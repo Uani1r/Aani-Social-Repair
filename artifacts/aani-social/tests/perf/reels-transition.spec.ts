@@ -629,35 +629,6 @@ async function readAdState(page: Page): Promise<{
   });
 }
 
-async function runWheelSwipe(
-  page: Page,
-  deltaYFraction: number,
-  requests: RangeLog[],
-  label: string,
-): Promise<{ settled: Settled; frame: FrameMetric; playing: string[] }> {
-  const beforeRequests = requests.length;
-  const startPerf = await swipe(page, deltaYFraction);
-  const settled = await waitForSettle(page, startPerf);
-  const targetVideoId = settled.state.slideVideoIds[settled.index] ?? '';
-  const frame = await waitForFrameAfterActivation(page, targetVideoId, startPerf);
-  const playing = activePlayingIds(settled.state);
-  logMetrics(label, {
-    targetIndex: settled.index,
-    settleMs: settled.settleMs,
-    preparedFrames: frame.preparedFrames,
-    preparedBeforeSwipe: frame.preparedBeforeSwipe,
-    activationMs: frame.activationMs,
-    firstFrameAfterActivationMs: frame.firstFrameAfterActivationMs,
-    firstFrameAfterSwipeMs: frame.firstFrameAfterSwipeMs,
-    firstFrameVia: frame.via,
-    preRequests: beforeRequests,
-    totalRequests: requests.length,
-    playing,
-    network: networkSummary(requests, settled.state.fetches),
-  });
-  return { settled, frame, playing };
-}
-
 test.describe('الريلز: قياس الانتقال الفوري وتجهيز الفيديو التالي', () => {
   test('سحب للأعلى مرة واحدة: تمييز الإطار السابق وأول إطار جديد', async ({ page }, testInfo) => {
     await installInstrumentation(page);
