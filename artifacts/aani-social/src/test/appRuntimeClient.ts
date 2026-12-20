@@ -27,6 +27,8 @@ export type AppRuntimeConfig = {
   failMessages: boolean;
   /** أسماء طويلة ومختلطة لمحادثات الرسائل: اختبار عرض الاسم الكامل. */
   namesFixture?: boolean;
+  /** خمسة ريلز بمقاطع محلية لقياس انتقال الريلز (اختبار الأداء وحده). */
+  reelsFixture?: boolean;
 };
 
 type Account = { id: string; email: string; username: string; fullName: string };
@@ -58,6 +60,29 @@ export const NAMES_FIXTURE = {
   current: NAMES_FIXTURE_CURRENT,
   contacts: NAMES_FIXTURE_CONTACTS,
 };
+
+/** خمسة ريلز ثابتة لقياس أداء الانتقال بين الريلز (بلا شبكة: الفيديو محلي في الاختبار). */
+export function reelsFixtureRows(ownerId: string): AnyRecord[] {
+  return Array.from({ length: 5 }, (_, index) => {
+    const id = `ree${String(index + 1).repeat(5)}-1111-4111-8111-111111111111`;
+    const url = `https://media.test.invalid/reels/reel-${index + 1}.webm`;
+    return {
+      id,
+      user_id: ownerId,
+      content: `ريل تجريبي ${index + 1}`,
+      media_url: url,
+      media_urls: [url],
+      type: 'reel',
+      destination: 'reels',
+      visibility: 'public',
+      hide_likes: false,
+      hide_comments: false,
+      comment_privacy: 'public',
+      display_order: index + 1,
+      created_at: new Date(Date.UTC(2026, 11, 1, 0, index)).toISOString(),
+    };
+  });
+}
 
 const ACCOUNTS: Record<AppRuntimeAccountId, Account> = {
   'account-a': {
@@ -364,6 +389,13 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
     },
     from: (table: string) => {
       if (table === 'profiles') {
+        if (config.reelsFixture) {
+          const row = profileRowFor(currentAccount);
+          return makeBuilder(
+            { data: [row], error: null, count: 1 },
+            { data: row, error: null },
+          );
+        }
         const row: StubResult = config.profileFails
           ? { data: null, error: { message: 'test: profile read failed', code: 'PGRST301' } }
           : { data: profileRowFor(currentAccount), error: null };
@@ -396,6 +428,13 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         return makeBuilder(
           { data: [row.data], error: null, count: 1 },
           row,
+        );
+      }
+      if (table === 'posts' && config.reelsFixture) {
+        const rows = reelsFixtureRows(currentAccount.id);
+        return makeBuilder(
+          { data: rows, error: null, count: rows.length },
+          { data: rows[0], error: null },
         );
       }
       if (table === 'messages' && config.failMessages) {
