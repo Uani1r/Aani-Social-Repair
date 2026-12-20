@@ -20,9 +20,10 @@ const savedReelsScrollPositions = new Map<string, number>();
 // نافذة التركيب حول الريل الحالي: شرائح إضافية جاهزة في الاتجاهين حتى لا
 // تُركَّب الشريحة الهدف من الصفر أثناء السحب السريع الذي يتجاوز أكثر من ريل.
 const REELS_MOUNT_DISTANCE = 3;
-// تجهيز مسبق محدود (أول 200KB فقط) للريلز السابقة 2 و3؛
-// الحالي والتالية 1..3 والسابقة 1 يحمّلها عنصر الفيديو نفسه preload="auto".
-const REELS_PREFETCH_BEHIND = 3;
+// تحميل كامل محدود: الفيديو الحالي والتالي مباشرة فقط preload="auto"؛
+// الأبعد يُجهَّز بطلب Range محدود (أول 200KB) مع طلبين متوازيين كحد أقصى.
+const REELS_PREFETCH_AHEAD = 3;
+const REELS_PREFETCH_BEHIND = 2;
 
 function saveReelsScrollPosition(userId: string, scrollTop: number) {
   savedReelsScrollPositions.set(userId, scrollTop);
@@ -195,23 +196,35 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
   const nextPost = nextItem?.kind === 'reel' ? nextItem.post : undefined;
   const currentPosterUrl = currentPost ? getPostCoverUrl(currentPost) : null;
   const nextPosterUrl = nextPost ? getPostCoverUrl(nextPost) : null;
-  // خطة الجلب المسبق: الريلز السابقة 2 و3 قبل الوصول إليها بطلب Range
-  // صغير لكل واحد؛ القريبة في الاتجاهين يتولاها عنصر الفيديو preload="auto".
+  // أول ريل بعد الشريحة الظاهرة (يتجاوز شريحة إعلان إن وُجدت): يُحمَّل preload="auto"
+  // مع الريل الحالي، فلا ينتظر إعلان بين الريلز تجهيز الريل التالي.
+  let nextReelIndex = -1;
+  for (let offset = 1; offset < sequence.length; offset += 1) {
+    const item = sequence[activeIndex + offset];
+    if (!item) break;
+    if (item.kind === 'reel') {
+      nextReelIndex = activeIndex + offset;
+      break;
+    }
+  }
+  // خطة الجلب المسبق المحدود للشرائح الأبعد: التالية 2 و3 ثم السابقة 1 و2.
+  // المجاور المباشر (الحالي والتالي) يتولاه عنصر الفيديو preload="auto" وحده.
   const preloadPlan: Array<{ id: string; url: string; distance: number }> = [];
-  const collectPreload = (direction: 1 | -1, maxReels: number) => {
+  const collectPreload = (direction: 1 | -1, maxReels: number, distanceBase: number, skipFirst: boolean) => {
     let found = 0;
     for (let offset = 1; offset < sequence.length && found < maxReels; offset += 1) {
       const item = sequence[activeIndex + direction * offset];
       if (!item) break;
       if (item.kind !== 'reel') continue;
       found += 1;
-      if (found === 1) continue;
+      if (skipFirst && found === 1) continue;
       const url = item.post.media_url || item.post.media_urls?.[0] || null;
       if (!url) continue;
-      preloadPlan.push({ id: `reels-page:${item.post.id}`, url, distance: found });
+      preloadPlan.push({ id: `reels-page:${item.post.id}`, url, distance: distanceBase + found });
     }
   };
-  collectPreload(-1, REELS_PREFETCH_BEHIND);
+  collectPreload(1, REELS_PREFETCH_AHEAD, 0, true);
+  collectPreload(-1, REELS_PREFETCH_BEHIND, 3, false);
   const preloadPlanRef = useRef(preloadPlan);
   preloadPlanRef.current = preloadPlan;
   const preloadPlanSignature = preloadPlan
@@ -355,10 +368,9 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
         }
         const post = item.post;
         const pending = pendingById.get(post.id);
-        const distance = index - activeIndex;
-        // الحالي والتالية 1..3 والسابقة 1 تُحمَّل مسبقاً بإطارها الأول؛
-        // الأبعد يبقى preload="none" فلا تُطلب بياناته بلا داعٍ.
-        const eagerPreload = distance >= -1 && distance <= 3;
+        // الحالي والتالي مباشرة (أو أول ريل بعد إعلان) بإطار أول جاهز؛
+        // الباقي preload="none" وتُجهّزه خطة Range المحدودة أو تركيبه عند الاقتراب.
+        const eagerPreload = index === activeIndex || index === nextReelIndex;
         return (
           <ReelSlide
             key={`${post.id}:${post.reposter_id || 'original'}`}

@@ -9,11 +9,14 @@ import { expect, test, type Page } from '@playwright/test';
 // يُشغّل التطبيق الحقيقي على /reels: Shell + ReelsPage + ReelSlide +
 // mediaPreload، مع خمسة ريلز ثابتة من appRuntimeClient (reelsFixture).
 // يُقدّم اختبار Playwright ملف الفيديو المحلي عبر اعتراض طلبات .webm مع مهلة
-// شبكة ونطاق بايتات حقيقية، ثم يقيس:
-//   - زمن استقرار الشريحة بعد دفعة تمرير (settleMs).
-//   - زمن أول إطار معروض للفيديو الهدف (firstFrameMs؛ 0 يعني جاهزاً قبل
-//     بدء السحب).
+// شبكة ونطاق بايتات حقيقية، ثم يقيس ويميّز:
+//   - زمن استقرار الشريحة بعد السحب (settleMs).
+//   - الإطارات التي جرى عرضها قبل السحب (preparedBeforeSwipe/preparedFrames).
+//   - زمن تفعيل الفيديو الهدف بعد السحب (activationMs).
+//   - أول إطار جديد بعد تفعيل الهدف (firstFrameAfterActivationMs).
+//   - أول إطار جديد بعد السحب (firstFrameAfterSwipeMs).
 //   - عدد الفيديوهات التي تعمل في الوقت نفسه (يجب أن يكون واحداً).
+//   - طلبات الشبكة الفعلية: fetch/media، الأحجام، والطلبات الملغاة.
 //
 // لا شبكة خارجية ولا Supabase حقيقي: العميل في الذاكرة، والفيديو ملف محلي.
 // ============================================================================
@@ -25,6 +28,14 @@ const BYTES_PER_MS = 2500;
 const MAX_BANDWIDTH_DELAY_MS = 520;
 
 type PerfEvent = { type: string; id: string; t: number };
+type PerfFetch = {
+  url: string;
+  range: string;
+  startedAt: number;
+  status: number | null;
+  abortedAt: number | null;
+  failedAt: number | null;
+};
 type VideoState = {
   id: string;
   paused: boolean;
@@ -39,6 +50,7 @@ type PerfState = {
   slideVideoIds: Array<string | null>;
   videos: VideoState[];
   events: PerfEvent[];
+  fetches: PerfFetch[];
   now: number;
 };
 
@@ -46,6 +58,14 @@ async function installInstrumentation(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const state = {
       events: [] as Array<{ type: string; id: string; t: number }>,
+      fetches: [] as Array<{
+        url: string;
+        range: string;
+        startedAt: number;
+        status: number | null;
+        abortedAt: number | null;
+        failedAt: number | null;
+      }>,
     };
     (window as unknown as { __reelsPerfState?: typeof state }).__reelsPerfState = state;
     const watched = new WeakSet<HTMLVideoElement>();
@@ -93,14 +113,70 @@ async function installInstrumentation(page: Page): Promise<void> {
     } else {
       start();
     }
+
+    // نراقب طلبات mediaPreload (fetch) وحدها: هل يُلغى الطلب؟ وما نطاقه؟
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input instanceof Request
+            ? input.url
+            : String(input);
+      if (!/\.(webm|mp4|mov|m4v)(\?|#|$)/i.test(url)) return originalFetch(input, init);
+      let range = '';
+      try {
+        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+        range = headers.get('range') || '';
+      } catch {
+        // رؤوس غير متاحة: يبقى النطاق فارغاً.
+      }
+      const entry = {
+        url,
+        range,
+        startedAt: performance.now(),
+        status: null as number | null,
+        abortedAt: null as number | null,
+        failedAt: null as number | null,
+      };
+      state.fetches.push(entry);
+      const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+      if (signal) {
+        if (signal.aborted) entry.abortedAt = performance.now();
+        else signal.addEventListener('abort', () => { entry.abortedAt = performance.now(); }, { once: true });
+      }
+      let pending: Promise<Response>;
+      try {
+        pending = originalFetch(input, init);
+      } catch (error) {
+        entry.failedAt = performance.now();
+        throw error;
+      }
+      pending.then(
+        response => { entry.status = response.status; },
+        () => { entry.failedAt = performance.now(); },
+      );
+      return pending;
+    };
   });
 }
 
-type RangeLog = { url: string; range: string; at: number; bytes: number };
+type RangeLog = {
+  url: string;
+  range: string;
+  at: number;
+  bytes: number;
+  resourceType: string;
+  dest: string;
+  priority: string;
+  method: string;
+};
 
 async function installVideoRoute(page: Page): Promise<RangeLog[]> {
   const requests: RangeLog[] = [];
   await page.route('**/reels/reel-*.webm', async route => {
+    const request = route.request();
     const corsHeaders = {
       'access-control-allow-origin': '*',
       'access-control-allow-methods': 'GET, HEAD, OPTIONS',
@@ -108,11 +184,12 @@ async function installVideoRoute(page: Page): Promise<RangeLog[]> {
       'access-control-expose-headers': 'content-range, content-length, accept-ranges',
       'timing-allow-origin': '*',
     };
-    if (route.request().method() === 'OPTIONS') {
+    if (request.method() === 'OPTIONS') {
       await route.fulfill({ status: 204, headers: corsHeaders, body: '' });
       return;
     }
-    const range = route.request().headers()['range'] || '';
+    const headers = request.headers();
+    const range = headers['range'] || '';
     const match = /bytes=(\d+)-(\d*)/.exec(range);
     const total = VIDEO_BYTES.byteLength;
     const start = match ? Number(match[1]) : 0;
@@ -124,10 +201,14 @@ async function installVideoRoute(page: Page): Promise<RangeLog[]> {
       NETWORK_LATENCY_MS + Math.round(bytes.byteLength / BYTES_PER_MS),
     );
     requests.push({
-      url: route.request().url(),
+      url: request.url(),
       range,
       at: Date.now(),
       bytes: bytes.byteLength,
+      resourceType: request.resourceType(),
+      dest: headers['sec-fetch-dest'] || '',
+      priority: headers['priority'] || '',
+      method: request.method(),
     });
     await new Promise(resolve => setTimeout(resolve, delay));
     await route.fulfill({
@@ -160,7 +241,17 @@ async function readState(page: Page): Promise<PerfState> {
         currentTime: video.currentTime,
       }));
     const perf = (window as unknown as {
-      __reelsPerfState?: { events: Array<{ type: string; id: string; t: number }> };
+      __reelsPerfState?: {
+        events: Array<{ type: string; id: string; t: number }>;
+        fetches: Array<{
+          url: string;
+          range: string;
+          startedAt: number;
+          status: number | null;
+          abortedAt: number | null;
+          failedAt: number | null;
+        }>;
+      };
     }).__reelsPerfState;
     return {
       scrollTop: container.scrollTop,
@@ -170,19 +261,20 @@ async function readState(page: Page): Promise<PerfState> {
         slide.querySelector<HTMLVideoElement>('video')?.getAttribute('data-aani-video-id') ?? null),
       videos,
       events: perf?.events ?? [],
+      fetches: perf?.fetches ?? [],
       now: performance.now(),
     };
   });
 }
 
-async function openReels(page: Page): Promise<PerfState> {
+async function openReels(page: Page, pathname = '/reels', expectedSlides = 5): Promise<PerfState> {
   await page.addInitScript(() => {
     window.localStorage.clear();
     window.sessionStorage.clear();
   });
-  await page.goto('/reels', { waitUntil: 'domcontentloaded' });
+  await page.goto(pathname, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.reels-container')).toBeVisible({ timeout: 30_000 });
-  await expect.poll(async () => (await readState(page)).slides, { timeout: 30_000 }).toBe(5);
+  await expect.poll(async () => (await readState(page)).slides, { timeout: 30_000 }).toBe(expectedSlides);
   await expect.poll(async () => {
     const state = await readState(page);
     return state.height > 0 && state.videos.length > 0;
@@ -192,7 +284,7 @@ async function openReels(page: Page): Promise<PerfState> {
 
 type Settled = { state: PerfState; index: number; settleMs: number };
 
-async function waitForSettle(page: Page, timeoutMs = 8_000): Promise<Settled> {
+async function waitForSettle(page: Page, startPerf: number, timeoutMs = 8_000): Promise<Settled> {
   const startedAt = Date.now();
   let lastTop = -1;
   let stableFrames = 0;
@@ -204,7 +296,7 @@ async function waitForSettle(page: Page, timeoutMs = 8_000): Promise<Settled> {
     if (aligned && state.scrollTop === lastTop) {
       stableFrames += 1;
       if (stableFrames >= 2) {
-        return { state, index, settleMs: Date.now() - startedAt };
+        return { state, index, settleMs: Math.max(0, Math.round(state.now - startPerf)) };
       }
     } else {
       stableFrames = 0;
@@ -215,30 +307,71 @@ async function waitForSettle(page: Page, timeoutMs = 8_000): Promise<Settled> {
   return {
     state,
     index: Math.round(state.scrollTop / Math.max(1, state.height)),
-    settleMs: Date.now() - startedAt,
+    settleMs: Math.max(0, Math.round(state.now - startPerf)),
   };
 }
 
-async function waitForFirstFrame(
+type FrameMetric = {
+  preparedFrames: number;
+  preparedBeforeSwipe: boolean;
+  activationMs: number | null;
+  firstFrameAfterActivationMs: number | null;
+  firstFrameAfterSwipeMs: number | null;
+  via: 'frame' | 'none';
+};
+
+async function waitForFrameAfterActivation(
   page: Page,
   videoId: string,
-  startedAtPerf: number,
+  startPerf: number,
   timeoutMs = 10_000,
-): Promise<{ firstFrameMs: number | null; via: string }> {
-  const startedAt = Date.now();
-  while (Date.now() - startedAt < timeoutMs) {
-    const events = (await readState(page)).events;
-    const frames = events.filter(event => event.id === videoId && event.type === 'frame');
-    const afterStart = frames.find(event => event.t >= startedAtPerf);
-    if (afterStart) return { firstFrameMs: Math.max(0, Math.round(afterStart.t - startedAtPerf)), via: 'frame' };
-    if (frames.length > 0) return { firstFrameMs: 0, via: 'frame-before-swipe' };
-    const playing = events.filter(event => event.id === videoId && event.type === 'playing');
-    const afterPlaying = playing.find(event => event.t >= startedAtPerf);
-    if (afterPlaying) return { firstFrameMs: Math.max(0, Math.round(afterPlaying.t - startedAtPerf)), via: 'playing' };
-    if (playing.length > 0) return { firstFrameMs: 0, via: 'playing-before-swipe' };
-    await page.waitForTimeout(50);
+): Promise<FrameMetric> {
+  if (!videoId) {
+    return {
+      preparedFrames: 0,
+      preparedBeforeSwipe: false,
+      activationMs: null,
+      firstFrameAfterActivationMs: null,
+      firstFrameAfterSwipeMs: null,
+      via: 'none',
+    };
   }
-  return { firstFrameMs: null, via: 'none' };
+  const startedAt = Date.now();
+  let preparedFrames = 0;
+  let activationMs: number | null = null;
+  while (Date.now() - startedAt < timeoutMs) {
+    const state = await readState(page);
+    const targetEvents = state.events.filter(event => event.id === videoId);
+    const frames = targetEvents.filter(event => event.type === 'frame');
+    preparedFrames = frames.filter(event => event.t < startPerf).length;
+    // التفعيل: أول حدث playing للفيديو الهدف بعد بدء السحب، لا إطار قديم قبله.
+    const activation = targetEvents.find(event => event.type === 'playing' && event.t >= startPerf);
+    if (!activation) {
+      await page.waitForTimeout(30);
+      continue;
+    }
+    activationMs = Math.max(0, Math.round(activation.t - startPerf));
+    const newFrame = frames.find(event => event.t >= activation.t);
+    if (newFrame) {
+      return {
+        preparedFrames,
+        preparedBeforeSwipe: preparedFrames > 0,
+        activationMs,
+        firstFrameAfterActivationMs: Math.max(0, Math.round(newFrame.t - activation.t)),
+        firstFrameAfterSwipeMs: Math.max(0, Math.round(newFrame.t - startPerf)),
+        via: 'frame',
+      };
+    }
+    await page.waitForTimeout(30);
+  }
+  return {
+    preparedFrames,
+    preparedBeforeSwipe: preparedFrames > 0,
+    activationMs,
+    firstFrameAfterActivationMs: null,
+    firstFrameAfterSwipeMs: null,
+    via: 'none',
+  };
 }
 
 async function waitForInitialPlayback(page: Page): Promise<boolean> {
@@ -263,16 +396,270 @@ async function swipe(page: Page, deltaYFraction: number): Promise<number> {
   return startPerf;
 }
 
+/** لمس حقيقي في Chromium عبر CDP، ومحاكاة لمس موثوقة في WebKit بلا عجلة فأرة. */
+async function touchSwipe(page: Page, deltaYFraction: number, projectName: string): Promise<number> {
+  const box = await page.locator('.reels-container').boundingBox();
+  if (!box) throw new Error('reels container has no box');
+  const state = await readState(page);
+  const startPerf = await page.evaluate(() => performance.now());
+  const x = Math.round(box.x + box.width / 2);
+  const y = Math.round(box.y + box.height * 0.6);
+  const scrollDelta = state.height * deltaYFraction;
+  if (projectName === 'chromium') {
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+      // Input.synthesizeScrollGesture يرسل أحداث لمس حقيقية؛ الموجب للأعلى.
+      await cdp.send('Input.synthesizeScrollGesture', {
+        x,
+        y,
+        xDistance: 0,
+        yDistance: -Math.round(scrollDelta),
+        speed: 2400,
+        preventFling: true,
+        gestureSourceType: 'touch',
+      });
+    } finally {
+      await cdp.detach().catch(() => undefined);
+    }
+  } else {
+    await page.evaluate(async ({ touchX, touchY, touchDelta }) => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (!container) throw new Error('reels container is not mounted');
+      const height = container.clientHeight;
+      const maxScroll = Math.max(0, container.scrollHeight - height);
+      const startScroll = container.scrollTop;
+      const targetScroll = Math.max(0, Math.min(maxScroll, startScroll + touchDelta));
+      const index = Math.max(
+        0,
+        Math.min(container.children.length - 1, Math.round(targetScroll / Math.max(1, height))),
+      );
+      const snapScroll = index * height;
+      const steps = 10;
+      const makeTouch = (clientY: number): Touch => {
+        try {
+          return new Touch({ identifier: 7, target: container, clientX: touchX, clientY });
+        } catch {
+          return { identifier: 7, target: container, clientX: touchX, clientY } as unknown as Touch;
+        }
+      };
+      const fire = (type: string, touches: Touch[], changed: Touch[]) => {
+        let event: Event;
+        try {
+          event = new TouchEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            touches,
+            targetTouches: touches,
+            changedTouches: changed,
+          });
+        } catch {
+          event = new Event(type, { bubbles: true, cancelable: true });
+          Object.defineProperties(event, {
+            touches: { value: touches },
+            targetTouches: { value: touches },
+            changedTouches: { value: changed },
+          });
+        }
+        container.dispatchEvent(event);
+      };
+      const fingerDelta = -touchDelta;
+      const startTouch = makeTouch(touchY);
+      fire('touchstart', [startTouch], [startTouch]);
+      for (let step = 1; step <= steps; step += 1) {
+        const clientY = touchY + fingerDelta * (step / steps);
+        const touch = makeTouch(clientY);
+        fire('touchmove', [touch], [touch]);
+        container.scrollTop = startScroll + (snapScroll - startScroll) * (step / steps);
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      }
+      fire('touchend', [], [makeTouch(touchY + fingerDelta)]);
+      container.scrollTop = snapScroll;
+    }, { touchX: x, touchY: y, touchDelta: scrollDelta });
+  }
+  return startPerf;
+}
+
 function activePlayingIds(state: PerfState): string[] {
   return state.videos.filter(video => !video.paused).map(video => video.id);
+}
+
+function requestFile(url: string): string {
+  return url.split('/').pop() || url;
+}
+
+type NetworkFileEntry = {
+  file: string;
+  fetch: number;
+  media: number;
+  other: number;
+  bytes: number;
+  full: number;
+  aborted: number;
+  kinds: string[];
+};
+
+function networkSummary(requests: RangeLog[], fetches: PerfFetch[]): Record<string, unknown> {
+  const files = new Map<string, NetworkFileEntry>();
+  const ensure = (file: string): NetworkFileEntry => {
+    let entry = files.get(file);
+    if (!entry) {
+      entry = { file, fetch: 0, media: 0, other: 0, bytes: 0, full: 0, aborted: 0, kinds: [] };
+      files.set(file, entry);
+    }
+    return entry;
+  };
+  for (const request of requests) {
+    const entry = ensure(requestFile(request.url));
+    if (request.resourceType === 'fetch' || (request.dest === 'empty' && request.resourceType !== 'media')) {
+      entry.fetch += 1;
+    } else if (request.resourceType === 'media' || request.dest === 'video') {
+      entry.media += 1;
+    } else {
+      entry.other += 1;
+    }
+    entry.bytes += request.bytes;
+    if (request.bytes >= VIDEO_BYTES.byteLength) entry.full += 1;
+    const tag = `${request.resourceType || '?'}/${request.dest || '-'}`;
+    if (!entry.kinds.includes(tag)) entry.kinds.push(tag);
+  }
+  for (const fetch of fetches) {
+    const entry = ensure(requestFile(fetch.url));
+    if (fetch.abortedAt !== null) entry.aborted += 1;
+  }
+  return {
+    totalBytes: requests.reduce((sum, request) => sum + request.bytes, 0),
+    totalRequests: requests.length,
+    fetchCalls: fetches.length,
+    abortedFetches: fetches.filter(fetch => fetch.abortedAt !== null).length,
+    files: Array.from(files.values()),
+  };
 }
 
 function logMetrics(name: string, payload: Record<string, unknown>): void {
   process.stdout.write(`[reels-perf] ${name} ${JSON.stringify(payload)}\n`);
 }
 
+type AdProbe = { displays: number; rendered: number; viewable: number };
+
+async function installFakeGpt(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const probe: AdProbe = { displays: 0, rendered: 0, viewable: 0 };
+    (window as unknown as { __reelsAdProbe?: AdProbe }).__reelsAdProbe = probe;
+    const listeners = new Map<string, Set<(event: unknown) => void>>();
+    const pubads = {
+      addEventListener: (name: string, handler: (event: unknown) => void) => {
+        const set = listeners.get(name) ?? new Set<(event: unknown) => void>();
+        set.add(handler);
+        listeners.set(name, set);
+      },
+      removeEventListener: (name: string, handler: (event: unknown) => void) => {
+        listeners.get(name)?.delete(handler);
+      },
+      setTargeting: () => undefined,
+      clearTargeting: () => undefined,
+    };
+    const slots: Array<{ elementId: string; path: string; addService: () => void }> = [];
+    const api = {
+      cmd: { push: (fn: () => void) => fn() },
+      pubads: () => pubads,
+      enableServices: () => undefined,
+      defineSlot: (slotPath: string, _sizes: unknown, elementId: string) => {
+        const slot = {
+          elementId,
+          path: slotPath,
+          addService: () => undefined,
+        };
+        slots.push(slot);
+        return slot;
+      },
+      destroySlots: () => undefined,
+      display: (target: string | { elementId: string }) => {
+        probe.displays += 1;
+        const elementId = typeof target === 'string' ? target : target.elementId;
+        const slot = slots.find(item => item.elementId === elementId);
+        if (!slot) return;
+        window.setTimeout(() => {
+          probe.rendered += 1;
+          listeners.get('slotRenderEnded')?.forEach(handler => handler({ slot, isEmpty: false }));
+          window.setTimeout(() => {
+            probe.viewable += 1;
+            listeners.get('impressionViewable')?.forEach(handler => handler({ slot }));
+          }, 20);
+        }, 30);
+      },
+    };
+    (window as unknown as { googletag?: unknown }).googletag = api;
+  });
+}
+
+async function readAdProbe(page: Page): Promise<AdProbe | null> {
+  return page.evaluate(() => (
+    (window as unknown as { __reelsAdProbe?: AdProbe }).__reelsAdProbe ?? null
+  ));
+}
+
+async function readAdState(page: Page): Promise<{
+  adIndex: number;
+  adVisible: boolean;
+  adHeight: number;
+  adWidth: number;
+  slides: number;
+}> {
+  return page.evaluate(() => {
+    const container = document.querySelector<HTMLElement>('.reels-container');
+    if (!container) throw new Error('reels container is not mounted');
+    const slides = Array.from(container.querySelectorAll<HTMLElement>('.reel-slide'));
+    const adIndex = slides.findIndex(slide => slide.querySelector('[data-ad-placement="reels"]'));
+    const adCard = adIndex >= 0
+      ? slides[adIndex].querySelector<HTMLElement>('article[data-ad-placement="reels"]')
+      : null;
+    const rect = adCard?.getBoundingClientRect();
+    const style = adCard ? window.getComputedStyle(adCard) : null;
+    return {
+      adIndex,
+      adVisible: Boolean(
+        adCard && rect && rect.width > 0 && rect.height > 0
+        && style && style.visibility !== 'hidden' && style.display !== 'none',
+      ),
+      adHeight: rect?.height ?? 0,
+      adWidth: rect?.width ?? 0,
+      slides: slides.length,
+    };
+  });
+}
+
+async function runWheelSwipe(
+  page: Page,
+  deltaYFraction: number,
+  requests: RangeLog[],
+  label: string,
+): Promise<{ settled: Settled; frame: FrameMetric; playing: string[] }> {
+  const beforeRequests = requests.length;
+  const startPerf = await swipe(page, deltaYFraction);
+  const settled = await waitForSettle(page, startPerf);
+  const targetVideoId = settled.state.slideVideoIds[settled.index] ?? '';
+  const frame = await waitForFrameAfterActivation(page, targetVideoId, startPerf);
+  const playing = activePlayingIds(settled.state);
+  logMetrics(label, {
+    targetIndex: settled.index,
+    settleMs: settled.settleMs,
+    preparedFrames: frame.preparedFrames,
+    preparedBeforeSwipe: frame.preparedBeforeSwipe,
+    activationMs: frame.activationMs,
+    firstFrameAfterActivationMs: frame.firstFrameAfterActivationMs,
+    firstFrameAfterSwipeMs: frame.firstFrameAfterSwipeMs,
+    firstFrameVia: frame.via,
+    preRequests: beforeRequests,
+    totalRequests: requests.length,
+    playing,
+    network: networkSummary(requests, settled.state.fetches),
+  });
+  return { settled, frame, playing };
+}
+
 test.describe('الريلز: قياس الانتقال الفوري وتجهيز الفيديو التالي', () => {
-  test('سحب للأعلى مرة واحدة: قياس الاستقرار وأول إطار', async ({ page }, testInfo) => {
+  test('سحب للأعلى مرة واحدة: تمييز الإطار السابق وأول إطار جديد', async ({ page }, testInfo) => {
     await installInstrumentation(page);
     const requests = await installVideoRoute(page);
     const initial = await openReels(page);
@@ -287,28 +674,41 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
       return;
     }
     const beforeRequests = requests.length;
+    const initialAutoPreload = initial.videos
+      .filter(video => video.preload === 'auto')
+      .map(video => video.id);
+    expect(initialAutoPreload.length).toBeLessThanOrEqual(2);
+    expect(initialAutoPreload).toContain(initial.slideVideoIds[0]);
+    expect(initialAutoPreload).toContain(initial.slideVideoIds[1]);
     const targetIndex = Math.min(initial.slides - 1, 1);
     const targetVideoId = initial.slideVideoIds[targetIndex]
       ?? (await readState(page)).videos.find(video => video.id)?.id;
     const startPerf = await swipe(page, 1);
-    const settled = await waitForSettle(page);
-    const frame = await waitForFirstFrame(page, targetVideoId || '', startPerf);
+    const settled = await waitForSettle(page, startPerf);
+    const frame = await waitForFrameAfterActivation(page, targetVideoId || '', startPerf);
     const playing = activePlayingIds(settled.state);
     logMetrics('next', {
       project: testInfo.project.name,
       targetIndex: settled.index,
       settleMs: settled.settleMs,
-      firstFrameMs: frame.firstFrameMs,
+      preparedFrames: frame.preparedFrames,
+      preparedBeforeSwipe: frame.preparedBeforeSwipe,
+      activationMs: frame.activationMs,
+      firstFrameAfterActivationMs: frame.firstFrameAfterActivationMs,
+      firstFrameAfterSwipeMs: frame.firstFrameAfterSwipeMs,
       firstFrameVia: frame.via,
       preRequests: beforeRequests,
       totalRequests: requests.length,
       playing,
+      network: networkSummary(requests, settled.state.fetches),
     });
     expect(settled.index).toBe(1);
     expect(playing.length).toBe(1);
+    expect(frame.activationMs).not.toBeNull();
+    expect(frame.firstFrameAfterActivationMs).not.toBeNull();
   });
 
-  test('سحب قوي للأعلى عدة شرائح: قياس تجاوز التوقف وأول إطار', async ({ page }, testInfo) => {
+  test('سحب قوي للأعلى عدة شرائح: تجاوز التوقف وقياس أول إطار جديد', async ({ page }, testInfo) => {
     await installInstrumentation(page);
     const requests = await installVideoRoute(page);
     const initial = await openReels(page);
@@ -319,25 +719,31 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
     }
     const beforeRequests = requests.length;
     const startPerf = await swipe(page, 2.6);
-    const settled = await waitForSettle(page);
+    const settled = await waitForSettle(page, startPerf);
     const targetVideoId = settled.state.slideVideoIds[settled.index] ?? '';
-    const frame = await waitForFirstFrame(page, targetVideoId, startPerf);
+    const frame = await waitForFrameAfterActivation(page, targetVideoId, startPerf);
     const playing = activePlayingIds(settled.state);
     logMetrics('fast-up', {
-      project: testInfo.project.name,
       targetIndex: settled.index,
       settleMs: settled.settleMs,
-      firstFrameMs: frame.firstFrameMs,
+      preparedFrames: frame.preparedFrames,
+      preparedBeforeSwipe: frame.preparedBeforeSwipe,
+      activationMs: frame.activationMs,
+      firstFrameAfterActivationMs: frame.firstFrameAfterActivationMs,
+      firstFrameAfterSwipeMs: frame.firstFrameAfterSwipeMs,
       firstFrameVia: frame.via,
       preRequests: beforeRequests,
       totalRequests: requests.length,
       playing,
       slides: settled.state.slides,
       initialSlideIds: initial.slideVideoIds,
+      network: networkSummary(requests, settled.state.fetches),
     });
     expect(settled.index).toBeGreaterThanOrEqual(2);
     expect(playing.length).toBe(1);
     expect(targetVideoId).not.toBe('');
+    expect(frame.activationMs).not.toBeNull();
+    expect(frame.firstFrameAfterActivationMs).not.toBeNull();
   });
 
   test('السحب للأسفل بعد التقدم: رجوع سريع بلا انتظار', async ({ page }, testInfo) => {
@@ -349,32 +755,38 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
       test.skip(true, 'video playback is not available in this browser');
       return;
     }
-    await swipe(page, 2.6);
-    const forward = await waitForSettle(page);
-    await waitForFirstFrame(
+    const forwardStart = await swipe(page, 2.6);
+    const forward = await waitForSettle(page, forwardStart);
+    await waitForFrameAfterActivation(
       page,
       forward.state.slideVideoIds[forward.index] ?? '',
-      await page.evaluate(() => performance.now()),
+      forwardStart,
     );
     const beforeRequests = requests.length;
     const startPerf = await swipe(page, -2.6);
-    const backward = await waitForSettle(page);
+    const backward = await waitForSettle(page, startPerf);
     const targetVideoId = backward.state.slideVideoIds[backward.index] ?? '';
-    const frame = await waitForFirstFrame(page, targetVideoId, startPerf);
+    const frame = await waitForFrameAfterActivation(page, targetVideoId, startPerf);
     const playing = activePlayingIds(backward.state);
     logMetrics('fast-down', {
-      project: testInfo.project.name,
       fromIndex: forward.index,
       targetIndex: backward.index,
       settleMs: backward.settleMs,
-      firstFrameMs: frame.firstFrameMs,
+      preparedFrames: frame.preparedFrames,
+      preparedBeforeSwipe: frame.preparedBeforeSwipe,
+      activationMs: frame.activationMs,
+      firstFrameAfterActivationMs: frame.firstFrameAfterActivationMs,
+      firstFrameAfterSwipeMs: frame.firstFrameAfterSwipeMs,
       firstFrameVia: frame.via,
       preRequests: beforeRequests,
       totalRequests: requests.length,
       playing,
+      network: networkSummary(requests, backward.state.fetches),
     });
     expect(backward.index).toBe(0);
     expect(playing.length).toBe(1);
+    expect(frame.activationMs).not.toBeNull();
+    expect(frame.firstFrameAfterActivationMs).not.toBeNull();
   });
 
   test('سحب سريع متكرر للأعلى والأسفل: فيديو واحد فقط بلا شريحة سوداء', async ({ page }, testInfo) => {
@@ -389,28 +801,178 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
     const directions = [1, 1, -1, 1, -1, -1];
     const rounds: Array<Record<string, unknown>> = [];
     for (const direction of directions) {
-      const startPerf = await page.evaluate(() => performance.now());
-      await swipe(page, direction);
-      const settled = await waitForSettle(page);
+      const startPerf = await swipe(page, direction);
+      const settled = await waitForSettle(page, startPerf);
       const activeVideoId = settled.state.slideVideoIds[settled.index] ?? '';
-      const frame = await waitForFirstFrame(page, activeVideoId, startPerf, 6_000);
+      const frame = await waitForFrameAfterActivation(page, activeVideoId, startPerf, 6_000);
       const playing = activePlayingIds(settled.state);
       rounds.push({
         direction,
         index: settled.index,
         settleMs: settled.settleMs,
-        firstFrameMs: frame.firstFrameMs,
+        preparedBeforeSwipe: frame.preparedBeforeSwipe,
+        activationMs: frame.activationMs,
+        firstFrameAfterActivationMs: frame.firstFrameAfterActivationMs,
+        firstFrameAfterSwipeMs: frame.firstFrameAfterSwipeMs,
         playing: playing.length,
       });
       expect(playing.length).toBe(1);
+      expect(frame.activationMs).not.toBeNull();
+      expect(frame.firstFrameAfterActivationMs).not.toBeNull();
       const activeSlide = page.locator('.reel-slide').nth(settled.index);
       const rect = await activeSlide.boundingBox();
       expect(rect?.height ?? 0).toBeGreaterThanOrEqual(settled.state.height - 1);
     }
     logMetrics('repeated', {
-      project: testInfo.project.name,
       rounds,
       totalRequests: requests.length,
+      network: networkSummary(requests, (await readState(page)).fetches),
+    });
+  });
+
+  test('إعلان بين الريلز: لا فيديوهان معاً ولا شريحة سوداء', async ({ page }, testInfo) => {
+    await installInstrumentation(page);
+    await installFakeGpt(page);
+    const requests = await installVideoRoute(page);
+    const initial = await openReels(page, '/reels?adsFixture=1', 6);
+    const started = await waitForInitialPlayback(page);
+    if (!started) {
+      test.skip(true, 'video playback is not available in this browser');
+      return;
+    }
+    const adBefore = await readAdState(page);
+    expect(adBefore.slides).toBe(6);
+    expect(adBefore.adIndex).toBeGreaterThanOrEqual(1);
+    expect(initial.slideVideoIds[adBefore.adIndex]).toBeNull();
+
+    const firstStart = await swipe(page, 1);
+    const first = await waitForSettle(page, firstStart);
+    await waitForFrameAfterActivation(page, first.state.slideVideoIds[first.index] ?? '', firstStart);
+    expect(activePlayingIds(first.state).length).toBe(1);
+
+    const adStart = await swipe(page, 1);
+    const atAd = await waitForSettle(page, adStart);
+    expect(atAd.index).toBe(adBefore.adIndex);
+    await expect.poll(async () => (await readAdProbe(page))?.rendered ?? 0, {
+      timeout: 5_000,
+      intervals: [50, 100, 200],
+    }).toBeGreaterThanOrEqual(1);
+    const adNow = await readAdState(page);
+    expect(adNow.adVisible).toBe(true);
+    expect(adNow.adHeight).toBeGreaterThan(40);
+    expect(adNow.adWidth).toBeGreaterThan(0);
+    await expect.poll(async () => activePlayingIds((await readState(page)).videos), {
+      timeout: 2_000,
+      intervals: [50, 100],
+    }).toEqual([]);
+    const playingAtAd = activePlayingIds(await readState(page));
+    expect(playingAtAd).toEqual([]);
+
+    const nextStart = await swipe(page, 1);
+    const afterAd = await waitForSettle(page, nextStart);
+    const targetVideoId = afterAd.state.slideVideoIds[afterAd.index] ?? '';
+    const frame = await waitForFrameAfterActivation(page, targetVideoId, nextStart);
+    const playingAfter = activePlayingIds(afterAd.state);
+    expect(afterAd.index).toBe(adNow.adIndex + 1);
+    expect(playingAfter.length).toBe(1);
+    expect(targetVideoId).not.toBe('');
+    expect(frame.activationMs).not.toBeNull();
+    expect(frame.firstFrameAfterActivationMs).not.toBeNull();
+    logMetrics('ad-between', {
+      adIndex: adNow.adIndex,
+      adVisible: adNow.adVisible,
+      adHeight: adNow.adHeight,
+      playingAtAd,
+      nextIndex: afterAd.index,
+      settleMs: atAd.settleMs,
+      afterAdSettleMs: afterAd.settleMs,
+      activationMs: frame.activationMs,
+      firstFrameAfterActivationMs: frame.firstFrameAfterActivationMs,
+      playingAfter,
+      totalRequests: requests.length,
+      network: networkSummary(requests, afterAd.state.fetches),
+    });
+  });
+});
+
+test.describe('الريلز: لمس حقيقي ومحاكاة لمس موثوقة', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  const touchMode = (projectName: string): string => (
+    projectName === 'chromium' ? 'cdp-touch' : 'synthetic-touch-scroll'
+  );
+
+  test('لمس: سحب سريع للأعلى مرة واحدة', async ({ page }, testInfo) => {
+    await installInstrumentation(page);
+    const requests = await installVideoRoute(page);
+    const initial = await openReels(page);
+    const started = await waitForInitialPlayback(page);
+    if (!started) {
+      test.skip(true, 'video playback is not available in this browser');
+      return;
+    }
+    const targetVideoId = initial.slideVideoIds[1] ?? '';
+    const startPerf = await touchSwipe(page, 1, testInfo.project.name);
+    const settled = await waitForSettle(page, startPerf);
+    const frame = await waitForFrameAfterActivation(page, targetVideoId, startPerf);
+    const playing = activePlayingIds(settled.state);
+    logMetrics('touch-next', {
+      touchMode: touchMode(testInfo.project.name),
+      targetIndex: settled.index,
+      settleMs: settled.settleMs,
+      preparedBeforeSwipe: frame.preparedBeforeSwipe,
+      activationMs: frame.activationMs,
+      firstFrameAfterActivationMs: frame.firstFrameAfterActivationMs,
+      firstFrameAfterSwipeMs: frame.firstFrameAfterSwipeMs,
+      playing,
+      totalRequests: requests.length,
+      network: networkSummary(requests, settled.state.fetches),
+    });
+    expect(settled.index).toBe(1);
+    expect(playing.length).toBe(1);
+    expect(frame.activationMs).not.toBeNull();
+    expect(frame.firstFrameAfterActivationMs).not.toBeNull();
+  });
+
+  test('لمس: سحب سريع متكرر للأعلى والأسفل', async ({ page }, testInfo) => {
+    await installInstrumentation(page);
+    const requests = await installVideoRoute(page);
+    await openReels(page);
+    const started = await waitForInitialPlayback(page);
+    if (!started) {
+      test.skip(true, 'video playback is not available in this browser');
+      return;
+    }
+    const directions = [1, 1, -1, 1, -1, -1];
+    const rounds: Array<Record<string, unknown>> = [];
+    for (const direction of directions) {
+      const startPerf = await touchSwipe(page, direction, testInfo.project.name);
+      const settled = await waitForSettle(page, startPerf);
+      const activeVideoId = settled.state.slideVideoIds[settled.index] ?? '';
+      const frame = await waitForFrameAfterActivation(page, activeVideoId, startPerf, 6_000);
+      const playing = activePlayingIds(settled.state);
+      rounds.push({
+        direction,
+        index: settled.index,
+        settleMs: settled.settleMs,
+        preparedBeforeSwipe: frame.preparedBeforeSwipe,
+        activationMs: frame.activationMs,
+        firstFrameAfterActivationMs: frame.firstFrameAfterActivationMs,
+        firstFrameAfterSwipeMs: frame.firstFrameAfterSwipeMs,
+        playing: playing.length,
+      });
+      expect(playing.length).toBe(1);
+      expect(frame.activationMs).not.toBeNull();
+      expect(frame.firstFrameAfterActivationMs).not.toBeNull();
+      const activeSlide = page.locator('.reel-slide').nth(settled.index);
+      const rect = await activeSlide.boundingBox();
+      expect(rect?.height ?? 0).toBeGreaterThanOrEqual(settled.state.height - 1);
+    }
+    logMetrics('touch-repeated', {
+      touchMode: touchMode(testInfo.project.name),
+      rounds,
+      totalRequests: requests.length,
+      network: networkSummary(requests, (await readState(page)).fetches),
     });
   });
 });

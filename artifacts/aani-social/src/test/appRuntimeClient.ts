@@ -29,6 +29,8 @@ export type AppRuntimeConfig = {
   namesFixture?: boolean;
   /** خمسة ريلز بمقاطع محلية لقياس انتقال الريلز (اختبار الأداء وحده). */
   reelsFixture?: boolean;
+  /** إعدادات إعلان اختبارية بين الريلز (اختبار الإعلان وحده). */
+  reelsAdsFixture?: boolean;
 };
 
 type Account = { id: string; email: string; username: string; fullName: string };
@@ -248,7 +250,35 @@ function rpcResult(
   name: string,
   namesFixture = false,
   currentUserId = '',
+  reelsAdsFixture = false,
 ): StubResult {
+  if (reelsAdsFixture && name === 'aani_ads_client_config') {
+    return {
+      data: {
+        ok: true,
+        global_enabled: true,
+        placements: {
+          reels: {
+            enabled: true,
+            max_ads_per_user_per_day: 5,
+            insert_after_items: 2,
+            min_interval_items: 2,
+            used_today: 0,
+          },
+        },
+      },
+      error: null,
+    };
+  }
+  if (reelsAdsFixture && name === 'aani_ads_reserve_impression') {
+    return { data: { allowed: true, impression_id: 'test-ad-impression' }, error: null };
+  }
+  if (reelsAdsFixture && name === 'aani_ads_confirm_impression') {
+    return { data: { confirmed: true }, error: null };
+  }
+  if (reelsAdsFixture && name === 'aani_ads_cancel_impression') {
+    return { data: { cancelled: true }, error: null };
+  }
   if (namesFixture && name === 'aani_get_messages_inbox_summaries') {
     return {
       data: NAMES_FIXTURE_CONTACTS.map((contact, index) => ({
@@ -444,7 +474,7 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       return makeBuilder({ data: [], error: null, count: 0 }, { data: null, error: null });
     },
     rpc: (name: string) => Promise.resolve(
-      rpcResult(name, config.namesFixture === true, currentAccount.id),
+      rpcResult(name, config.namesFixture === true, currentAccount.id, config.reelsAdsFixture === true),
     ),
     channel: () => makeChannel(),
     removeChannel: () => Promise.resolve('ok'),

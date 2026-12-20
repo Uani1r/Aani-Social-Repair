@@ -19,6 +19,11 @@ export default defineConfig({
     reuseExistingServer: false,
     strictPort: true,
     timeout: 120_000,
+    // قيم اختبار عامة لوحدة إعلان الويب بين الريلز (لا أسرار ولا مشروع حقيقي).
+    env: {
+      VITE_ADS_WEB_NETWORK_CODE: 'test-network',
+      VITE_ADS_WEB_UNIT_REELS: 'test-reels-unit',
+    },
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
