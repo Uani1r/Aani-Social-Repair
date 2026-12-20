@@ -278,6 +278,20 @@ function targetTimeline(state: PerfState, videoId: string, startPerf: number): s
     .map(event => `${event.type}@${Math.round(event.t - startPerf)}`);
 }
 
+function requestTimeline(requests: RangeLog[]): string[] {
+  return requests.map(request => {
+    const file = request.url.split('/').pop() || request.url;
+    const range = request.range.replace(/^bytes=/, '') || 'full';
+    return `${file}:${range}:${Math.round(request.bytes / 1024)}k`;
+  });
+}
+
+function videoTimeline(state: PerfState): string[] {
+  return state.videos.map(video => (
+    `${video.id.slice(3, 8)}:${video.paused ? 'paused' : 'playing'}:rs${video.readyState}:${video.preload}`
+  ));
+}
+
 test.describe('الريلز: قياس الانتقال الفوري وتجهيز الفيديو التالي', () => {
   test('سحب للأعلى مرة واحدة: قياس الاستقرار وأول إطار', async ({ page }, testInfo) => {
     await installInstrumentation(page);
@@ -312,6 +326,8 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
       totalRequests: requests.length,
       playing,
       target: targetTimeline(finalState, targetVideoId || '', startPerf),
+      videos: videoTimeline(finalState),
+      requests: requestTimeline(requests),
     });
     expect(settled.index).toBe(1);
     expect(playing.length).toBe(1);
@@ -345,6 +361,8 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
       slides: settled.state.slides,
       initialSlideIds: initial.slideVideoIds,
       target: targetTimeline(finalState, targetVideoId, startPerf),
+      videos: videoTimeline(finalState),
+      requests: requestTimeline(requests),
     });
     expect(settled.index).toBeGreaterThanOrEqual(2);
     expect(playing.length).toBe(1);
@@ -385,6 +403,8 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
       totalRequests: requests.length,
       playing,
       target: targetTimeline(finalState, targetVideoId, startPerf),
+      videos: videoTimeline(finalState),
+      requests: requestTimeline(requests),
     });
     expect(backward.index).toBe(0);
     expect(playing.length).toBe(1);

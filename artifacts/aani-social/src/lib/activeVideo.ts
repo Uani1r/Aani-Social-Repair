@@ -127,6 +127,15 @@ function bindGlobalHandlers(): void {
   });
 }
 
+/** إيقاف كل فيديو آخر يعمل فوراً، ولو لم يكن مسجَّلاً كنشط (مثلاً بعد سباق تمرير). */
+function pauseOtherBackgroundVideos(element: HTMLVideoElement): void {
+  if (typeof document === 'undefined') return;
+  document.querySelectorAll<HTMLVideoElement>('video[data-aani-background-media]').forEach(video => {
+    if (video === element || video.paused) return;
+    try { video.pause(); } catch { /* detached video can reject */ }
+  });
+}
+
 /** Claim exclusive playback; ignored while studio/media isolation is active. */
 export function claimActiveVideo(id: string, element: HTMLVideoElement): void {
   if (isBackgroundMediaSuspended()) return;
@@ -137,6 +146,7 @@ export function claimActiveVideo(id: string, element: HTMLVideoElement): void {
       try { active.element.pause(); } catch { /* ignore */ }
     }
   }
+  pauseOtherBackgroundVideos(element);
   active = { id, element };
 }
 

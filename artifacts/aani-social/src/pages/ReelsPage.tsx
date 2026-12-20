@@ -367,7 +367,7 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
             pendingState={pending}
             onRetryPending={() => retryPendingPost(post.id)}
             onDismissPending={() => removePendingPost(post.id)}
-            videoPreload={adjacent ? 'auto' : 'metadata'}
+            videoPreload={adjacent ? 'auto' : 'none'}
             playbackActive={index === activeIndex}
             showCreatedAt
             captionSheet
