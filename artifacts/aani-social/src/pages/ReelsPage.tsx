@@ -20,10 +20,9 @@ const savedReelsScrollPositions = new Map<string, number>();
 // نافذة التركيب حول الريل الحالي: شرائح إضافية جاهزة في الاتجاهين حتى لا
 // تُركَّب الشريحة الهدف من الصفر أثناء السحب السريع الذي يتجاوز أكثر من ريل.
 const REELS_MOUNT_DISTANCE = 3;
-// تجهيز مسبق محدود (أول 200KB فقط) للريلز التالية 1..3 والسابقة 1؛
-// يبدأ فوراً قبل أن يصل المستخدم إلى الشريحة التالية.
-const REELS_PREFETCH_AHEAD = 3;
-const REELS_PREFETCH_BEHIND = 1;
+// تجهيز مسبق محدود (أول 200KB فقط) للريلز السابقة 2 و3؛
+// الحالي والتالية 1..3 والسابقة 1 يحمّلها عنصر الفيديو نفسه preload="auto".
+const REELS_PREFETCH_BEHIND = 3;
 
 function saveReelsScrollPosition(userId: string, scrollTop: number) {
   savedReelsScrollPositions.set(userId, scrollTop);
@@ -196,8 +195,8 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
   const nextPost = nextItem?.kind === 'reel' ? nextItem.post : undefined;
   const currentPosterUrl = currentPost ? getPostCoverUrl(currentPost) : null;
   const nextPosterUrl = nextPost ? getPostCoverUrl(nextPost) : null;
-  // خطة الجلب المسبق: الريلز التالية (1..3) والسابقة (1) قبل الوصول إليها
-  // بطلب Range صغير لكل واحد؛ إلغاء الطلب عند تغيّر الجار أو مغادرة الشاشة.
+  // خطة الجلب المسبق: الريلز السابقة 2 و3 قبل الوصول إليها بطلب Range
+  // صغير لكل واحد؛ القريبة في الاتجاهين يتولاها عنصر الفيديو preload="auto".
   const preloadPlan: Array<{ id: string; url: string; distance: number }> = [];
   const collectPreload = (direction: 1 | -1, maxReels: number) => {
     let found = 0;
@@ -206,12 +205,12 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
       if (!item) break;
       if (item.kind !== 'reel') continue;
       found += 1;
+      if (found === 1) continue;
       const url = item.post.media_url || item.post.media_urls?.[0] || null;
       if (!url) continue;
       preloadPlan.push({ id: `reels-page:${item.post.id}`, url, distance: found });
     }
   };
-  collectPreload(1, REELS_PREFETCH_AHEAD);
   collectPreload(-1, REELS_PREFETCH_BEHIND);
   const preloadPlanRef = useRef(preloadPlan);
   preloadPlanRef.current = preloadPlan;
@@ -356,7 +355,10 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
         }
         const post = item.post;
         const pending = pendingById.get(post.id);
-        const adjacent = Math.abs(index - activeIndex) <= 1;
+        const distance = index - activeIndex;
+        // الحالي والتالية 1..3 والسابقة 1 تُحمَّل مسبقاً بإطارها الأول؛
+        // الأبعد يبقى preload="none" فلا تُطلب بياناته بلا داعٍ.
+        const eagerPreload = distance >= -1 && distance <= 3;
         return (
           <ReelSlide
             key={`${post.id}:${post.reposter_id || 'original'}`}
@@ -367,7 +369,7 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
             pendingState={pending}
             onRetryPending={() => retryPendingPost(post.id)}
             onDismissPending={() => removePendingPost(post.id)}
-            videoPreload={adjacent ? 'auto' : 'none'}
+            videoPreload={eagerPreload ? 'auto' : 'none'}
             playbackActive={index === activeIndex}
             showCreatedAt
             captionSheet
