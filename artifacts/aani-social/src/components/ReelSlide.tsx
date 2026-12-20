@@ -267,21 +267,19 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
     playExclusive(post.id, video);
   }, [backgroundMediaSuspended, playbackActive, post.id, videoSrc]);
 
-  // ترقية التجهيز إلى preload="auto" لشريحة مجاورة صامتة: نطلب من المتصفح
-  // بدء التخزين المؤقت فوراً حتى يكون أول إطار جاهزاً قبل الوصول إليها.
-  const previousPreloadRef = useRef(videoPreload);
+  // تجهيز الشريحة المجاورة الصامتة: نأمر المتصفح ببدء التخزين المؤقت
+  // فوراً (preload="auto") بدل تأجيله حتى لحظة التشغيل، حتى يكون أول
+  // إطار جاهزاً قبل الوصول إليها. لا يُعاد التحميل إن كان الإطار جاهزاً.
   useEffect(() => {
-    const previous = previousPreloadRef.current;
-    previousPreloadRef.current = videoPreload;
     const video = videoRef.current;
-    if (!video || previous === 'auto' || videoPreload !== 'auto') return;
-    if (playbackActive !== false || video.readyState >= 3) return;
+    if (!video || videoPreload !== 'auto' || playbackActive !== false) return;
+    if (video.readyState >= 2) return;
     try {
       video.load();
     } catch {
       // العنصر قد يكون قيد الإزالة.
     }
-  }, [playbackActive, videoPreload, videoSrc]);
+  }, [backgroundMediaSuspended, playbackActive, videoPreload, videoSrc]);
 
   useEffect(() => {
     const reposterId = post.repost_attribution?.id;
