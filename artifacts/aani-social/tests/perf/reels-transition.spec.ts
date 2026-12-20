@@ -101,6 +101,17 @@ type RangeLog = { url: string; range: string; at: number; bytes: number };
 async function installVideoRoute(page: Page): Promise<RangeLog[]> {
   const requests: RangeLog[] = [];
   await page.route('**/reels/reel-*.webm', async route => {
+    const corsHeaders = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+      'access-control-allow-headers': 'range',
+      'access-control-expose-headers': 'content-range, content-length, accept-ranges',
+      'timing-allow-origin': '*',
+    };
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: corsHeaders, body: '' });
+      return;
+    }
     const range = route.request().headers()['range'] || '';
     const match = /bytes=(\d+)-(\d*)/.exec(range);
     const total = VIDEO_BYTES.byteLength;
@@ -122,6 +133,7 @@ async function installVideoRoute(page: Page): Promise<RangeLog[]> {
     await route.fulfill({
       status: range ? 206 : 200,
       headers: {
+        ...corsHeaders,
         'content-type': 'video/webm',
         'accept-ranges': 'bytes',
         'cache-control': 'public, max-age=31536000',
@@ -289,6 +301,7 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
     const settled = await waitForSettle(page);
     const frame = await waitForFirstFrame(page, targetVideoId || '', startPerf);
     const playing = activePlayingIds(settled.state);
+    const finalState = await readState(page);
     logMetrics('next', {
       project: testInfo.project.name,
       targetIndex: settled.index,
@@ -298,7 +311,7 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
       preRequests: beforeRequests,
       totalRequests: requests.length,
       playing,
-      target: targetTimeline(settled.state, targetVideoId || '', startPerf),
+      target: targetTimeline(finalState, targetVideoId || '', startPerf),
     });
     expect(settled.index).toBe(1);
     expect(playing.length).toBe(1);
@@ -319,6 +332,7 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
     const targetVideoId = settled.state.slideVideoIds[settled.index] ?? '';
     const frame = await waitForFirstFrame(page, targetVideoId, startPerf);
     const playing = activePlayingIds(settled.state);
+    const finalState = await readState(page);
     logMetrics('fast-up', {
       project: testInfo.project.name,
       targetIndex: settled.index,
@@ -330,7 +344,7 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
       playing,
       slides: settled.state.slides,
       initialSlideIds: initial.slideVideoIds,
-      target: targetTimeline(settled.state, targetVideoId, startPerf),
+      target: targetTimeline(finalState, targetVideoId, startPerf),
     });
     expect(settled.index).toBeGreaterThanOrEqual(2);
     expect(playing.length).toBe(1);
@@ -359,6 +373,7 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
     const targetVideoId = backward.state.slideVideoIds[backward.index] ?? '';
     const frame = await waitForFirstFrame(page, targetVideoId, startPerf);
     const playing = activePlayingIds(backward.state);
+    const finalState = await readState(page);
     logMetrics('fast-down', {
       project: testInfo.project.name,
       fromIndex: forward.index,
@@ -369,7 +384,7 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
       preRequests: beforeRequests,
       totalRequests: requests.length,
       playing,
-      target: targetTimeline(backward.state, targetVideoId, startPerf),
+      target: targetTimeline(finalState, targetVideoId, startPerf),
     });
     expect(backward.index).toBe(0);
     expect(playing.length).toBe(1);
