@@ -21,9 +21,8 @@ const savedReelsScrollPositions = new Map<string, number>();
 // تُركَّب الشريحة الهدف من الصفر أثناء السحب السريع الذي يتجاوز أكثر من ريل.
 const REELS_MOUNT_DISTANCE = 3;
 // تحميل كامل محدود: الفيديو الحالي والتالي مباشرة فقط preload="auto"؛
-// الأبعد يُجهَّز بطلب Range محدود (أول 200KB) مع طلبين متوازيين كحد أقصى.
-const REELS_PREFETCH_AHEAD = 3;
-const REELS_PREFETCH_BEHIND = 2;
+// الأبعد يُجهَّز بطلب Range واحد محدود (أول 200KB) للريل التالي-التالي.
+const REELS_PREFETCH_AHEAD = 2;
 
 function saveReelsScrollPosition(userId: string, scrollTop: number) {
   savedReelsScrollPositions.set(userId, scrollTop);
@@ -224,7 +223,6 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
     }
   };
   collectPreload(1, REELS_PREFETCH_AHEAD, 0, true);
-  collectPreload(-1, REELS_PREFETCH_BEHIND, 3, false);
   const preloadPlanRef = useRef(preloadPlan);
   preloadPlanRef.current = preloadPlan;
   const preloadPlanSignature = preloadPlan

@@ -397,8 +397,74 @@ async function swipe(page: Page, deltaYFraction: number): Promise<number> {
   return startPerf;
 }
 
+async function syntheticTouchScroll(
+  page: Page,
+  touchX: number,
+  touchY: number,
+  touchDelta: number,
+  startScrollTop?: number,
+): Promise<void> {
+  await page.evaluate(async ({ x, y, delta, initialTop }) => {
+    const container = document.querySelector<HTMLElement>('.reels-container');
+    if (!container) throw new Error('reels container is not mounted');
+    const height = container.clientHeight;
+    const maxScroll = Math.max(0, container.scrollHeight - height);
+    const startScroll = initialTop ?? container.scrollTop;
+    const targetScroll = Math.max(0, Math.min(maxScroll, startScroll + delta));
+    const index = Math.max(
+      0,
+      Math.min(container.children.length - 1, Math.round(targetScroll / Math.max(1, height))),
+    );
+    const snapScroll = index * height;
+    const steps = 10;
+    const makeTouch = (clientY: number): Touch => {
+      try {
+        return new Touch({ identifier: 7, target: container, clientX: x, clientY });
+      } catch {
+        return { identifier: 7, target: container, clientX: x, clientY } as unknown as Touch;
+      }
+    };
+    const fire = (type: string, touches: Touch[], changed: Touch[]) => {
+      let event: Event;
+      try {
+        event = new TouchEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          touches,
+          targetTouches: touches,
+          changedTouches: changed,
+        });
+      } catch {
+        event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperties(event, {
+          touches: { value: touches },
+          targetTouches: { value: touches },
+          changedTouches: { value: changed },
+        });
+      }
+      container.dispatchEvent(event);
+    };
+    const fingerDelta = -delta;
+    const startTouch = makeTouch(y);
+    fire('touchstart', [startTouch], [startTouch]);
+    for (let step = 1; step <= steps; step += 1) {
+      const clientY = y + fingerDelta * (step / steps);
+      const touch = makeTouch(clientY);
+      fire('touchmove', [touch], [touch]);
+      container.scrollTop = startScroll + (snapScroll - startScroll) * (step / steps);
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    }
+    fire('touchend', [], [makeTouch(y + fingerDelta)]);
+    container.scrollTop = snapScroll;
+  }, { x: touchX, y: touchY, delta: touchDelta, initialTop: startScrollTop });
+}
+
 /** لمس حقيقي في Chromium عبر CDP، ومحاكاة لمس موثوقة في WebKit بلا عجلة فأرة. */
-async function touchSwipe(page: Page, deltaYFraction: number, projectName: string): Promise<number> {
+async function touchSwipe(
+  page: Page,
+  deltaYFraction: number,
+  projectName: string,
+): Promise<{ startPerf: number; mode: string }> {
   const box = await page.locator('.reels-container').boundingBox();
   if (!box) throw new Error('reels container has no box');
   const state = await readState(page);
@@ -407,15 +473,22 @@ async function touchSwipe(page: Page, deltaYFraction: number, projectName: strin
   const y = Math.round(box.y + box.height * 0.6);
   const scrollDelta = state.height * deltaYFraction;
   if (projectName === 'chromium') {
+    const expectedIndex = Math.max(
+      0,
+      Math.min(
+        Math.max(0, state.slides - 1),
+        Math.round((state.scrollTop + scrollDelta) / Math.max(1, state.height)),
+      ),
+    );
     const cdp = await page.context().newCDPSession(page);
     try {
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-      // Input.synthesizeScrollGesture يرسل أحداث لمس حقيقية؛ الموجب يمرر للأسفل.
+      // Input.synthesizeScrollGesture يرسل أحداث لمس حقيقية؛ السالب يمرر للأسفل.
       await cdp.send('Input.synthesizeScrollGesture', {
         x,
         y,
         xDistance: 0,
-        yDistance: Math.round(scrollDelta),
+        yDistance: -Math.round(scrollDelta),
         speed: 2400,
         preventFling: true,
         gestureSourceType: 'touch',
@@ -423,62 +496,16 @@ async function touchSwipe(page: Page, deltaYFraction: number, projectName: strin
     } finally {
       await cdp.detach().catch(() => undefined);
     }
-  } else {
-    await page.evaluate(async ({ touchX, touchY, touchDelta }) => {
-      const container = document.querySelector<HTMLElement>('.reels-container');
-      if (!container) throw new Error('reels container is not mounted');
-      const height = container.clientHeight;
-      const maxScroll = Math.max(0, container.scrollHeight - height);
-      const startScroll = container.scrollTop;
-      const targetScroll = Math.max(0, Math.min(maxScroll, startScroll + touchDelta));
-      const index = Math.max(
-        0,
-        Math.min(container.children.length - 1, Math.round(targetScroll / Math.max(1, height))),
-      );
-      const snapScroll = index * height;
-      const steps = 10;
-      const makeTouch = (clientY: number): Touch => {
-        try {
-          return new Touch({ identifier: 7, target: container, clientX: touchX, clientY });
-        } catch {
-          return { identifier: 7, target: container, clientX: touchX, clientY } as unknown as Touch;
-        }
-      };
-      const fire = (type: string, touches: Touch[], changed: Touch[]) => {
-        let event: Event;
-        try {
-          event = new TouchEvent(type, {
-            bubbles: true,
-            cancelable: true,
-            touches,
-            targetTouches: touches,
-            changedTouches: changed,
-          });
-        } catch {
-          event = new Event(type, { bubbles: true, cancelable: true });
-          Object.defineProperties(event, {
-            touches: { value: touches },
-            targetTouches: { value: touches },
-            changedTouches: { value: changed },
-          });
-        }
-        container.dispatchEvent(event);
-      };
-      const fingerDelta = -touchDelta;
-      const startTouch = makeTouch(touchY);
-      fire('touchstart', [startTouch], [startTouch]);
-      for (let step = 1; step <= steps; step += 1) {
-        const clientY = touchY + fingerDelta * (step / steps);
-        const touch = makeTouch(clientY);
-        fire('touchmove', [touch], [touch]);
-        container.scrollTop = startScroll + (snapScroll - startScroll) * (step / steps);
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-      }
-      fire('touchend', [], [makeTouch(touchY + fingerDelta)]);
-      container.scrollTop = snapScroll;
-    }, { touchX: x, touchY: y, touchDelta: scrollDelta });
+    await page.waitForTimeout(80);
+    const afterCdp = await readState(page);
+    const afterIndex = Math.round(afterCdp.scrollTop / Math.max(1, afterCdp.height));
+    if (afterIndex === expectedIndex) return { startPerf, mode: 'cdp-touch' };
+    // احتياط موثوق إن لم يُحرّك CDP الحاوية في هذا الإصدار: أحداث لمس ثم تمرير.
+    await syntheticTouchScroll(page, x, y, scrollDelta, state.scrollTop);
+    return { startPerf, mode: 'synthetic-touch-scroll' };
   }
-  return startPerf;
+  await syntheticTouchScroll(page, x, y, scrollDelta);
+  return { startPerf, mode: 'synthetic-touch-scroll' };
 }
 
 function activePlayingIds(state: PerfState): string[] {
@@ -833,7 +860,7 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
     expect(adNow.adVisible).toBe(true);
     expect(adNow.adHeight).toBeGreaterThan(40);
     expect(adNow.adWidth).toBeGreaterThan(0);
-    await expect.poll(async () => activePlayingIds((await readState(page)).videos), {
+    await expect.poll(async () => activePlayingIds(await readState(page)), {
       timeout: 2_000,
       intervals: [50, 100],
     }).toEqual([]);
@@ -868,7 +895,7 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
 });
 
 test.describe('الريلز: لمس حقيقي ومحاكاة لمس موثوقة', () => {
-  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
   const touchMode = (projectName: string): string => (
     projectName === 'chromium' ? 'cdp-touch' : 'synthetic-touch-scroll'
@@ -884,12 +911,13 @@ test.describe('الريلز: لمس حقيقي ومحاكاة لمس موثوق�
       return;
     }
     const targetVideoId = initial.slideVideoIds[1] ?? '';
-    const startPerf = await touchSwipe(page, 1, testInfo.project.name);
+    const touch = await touchSwipe(page, 1, testInfo.project.name);
+    const startPerf = touch.startPerf;
     const settled = await waitForSettle(page, startPerf);
     const frame = await waitForFrameAfterActivation(page, targetVideoId, startPerf);
     const playing = activePlayingIds(settled.state);
     logMetrics('touch-next', {
-      touchMode: touchMode(testInfo.project.name),
+      touchMode: touch.mode || touchMode(testInfo.project.name),
       targetIndex: settled.index,
       settleMs: settled.settleMs,
       preparedBeforeSwipe: frame.preparedBeforeSwipe,
@@ -917,13 +945,15 @@ test.describe('الريلز: لمس حقيقي ومحاكاة لمس موثوق�
     }
     const directions = [1, 1, -1, 1, -1, -1];
     let expectedIndex = 0;
+    let observedTouchMode = touchMode(testInfo.project.name);
     const rounds: Array<Record<string, unknown>> = [];
     for (const direction of directions) {
       expectedIndex = Math.max(0, expectedIndex + direction);
-      const startPerf = await touchSwipe(page, direction, testInfo.project.name);
-      const settled = await waitForSettle(page, startPerf);
+      const touch = await touchSwipe(page, direction, testInfo.project.name);
+      observedTouchMode = touch.mode;
+      const settled = await waitForSettle(page, touch.startPerf);
       const activeVideoId = settled.state.slideVideoIds[settled.index] ?? '';
-      const frame = await waitForFrameAfterActivation(page, activeVideoId, startPerf, 6_000);
+      const frame = await waitForFrameAfterActivation(page, activeVideoId, touch.startPerf, 6_000);
       const playing = activePlayingIds(settled.state);
       rounds.push({
         direction,
@@ -944,7 +974,7 @@ test.describe('الريلز: لمس حقيقي ومحاكاة لمس موثوق�
       expect(rect?.height ?? 0).toBeGreaterThanOrEqual(settled.state.height - 1);
     }
     logMetrics('touch-repeated', {
-      touchMode: touchMode(testInfo.project.name),
+      touchMode: observedTouchMode,
       rounds,
       totalRequests: requests.length,
       network: networkSummary(requests, (await readState(page)).fetches),

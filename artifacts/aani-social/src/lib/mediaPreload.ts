@@ -48,7 +48,7 @@ type VideoRangeRequest = {
 
 const VIDEO_PREFETCH_BYTES = 200 * 1024;
 const VIDEO_PREFETCH_TIMEOUT_MS = 5000;
-const MAX_CONCURRENT_VIDEO_PREFETCHES = 2;
+const MAX_CONCURRENT_VIDEO_PREFETCHES = 1;
 const videoCandidates = new Map<string, VideoPreloadCandidate>();
 const activeVideoRangeRequests = new Map<string, VideoRangeRequest>();
 

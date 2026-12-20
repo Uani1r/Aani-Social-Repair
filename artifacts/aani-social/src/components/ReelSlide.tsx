@@ -112,6 +112,8 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
   const videoSrc = videoTimeRange
     ? appendVideoTrimFragment(mediaUrl, videoTimeRange)
     : stripVideoEditFragment(mediaUrl);
+  // تغيير preload من none إلى auto يُبدأ من خاصية عنصر الفيديو نفسها؛
+  // لا نستدعي load() هنا فلا يتكرر تنزيل كامل للفيديو المجاور.
   useEffect(() => {
     setHasVideoFrame(false);
     setIsBuffering(false);
@@ -267,22 +269,8 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
     playExclusive(post.id, video);
   }, [backgroundMediaSuspended, playbackActive, post.id, videoSrc]);
 
-  // ترقية التجهيز إلى preload="auto" لشريحة مجاورة صامتة: نطلب من المتصفح
-  // بدء التخزين المؤقت فوراً حتى يكون أول إطار جاهزاً قبل الوصول إليها.
-  const previousPreloadRef = useRef(videoPreload);
-  useEffect(() => {
-    const previous = previousPreloadRef.current;
-    previousPreloadRef.current = videoPreload;
-    const video = videoRef.current;
-    if (!video || previous === 'auto' || videoPreload !== 'auto') return;
-    if (playbackActive !== false || video.readyState >= 3) return;
-    try {
-      video.load();
-    } catch {
-      // العنصر قد يكون قيد الإزالة.
-    }
-  }, [playbackActive, videoPreload, videoSrc]);
-
+  // العنصر الحالي والتالي مباشرة يُحمّلان preload="auto" من ReelsPage؛
+  // بقية الشرائح preload="none" وتُجهّز بطلب Range محدود واحد فقط.
   useEffect(() => {
     const reposterId = post.repost_attribution?.id;
     if (!isVisible || !reposterId) return;
