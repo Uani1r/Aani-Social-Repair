@@ -260,7 +260,7 @@ function rpcResult(
         placements: {
           reels: {
             enabled: true,
-            max_ads_per_user_per_day: 5,
+            max_ads_per_user_per_day: 1,
             insert_after_items: 2,
             min_interval_items: 2,
             used_today: 0,

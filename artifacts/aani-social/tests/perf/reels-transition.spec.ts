@@ -410,12 +410,12 @@ async function touchSwipe(page: Page, deltaYFraction: number, projectName: strin
     const cdp = await page.context().newCDPSession(page);
     try {
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-      // Input.synthesizeScrollGesture يرسل أحداث لمس حقيقية؛ الموجب للأعلى.
+      // Input.synthesizeScrollGesture يرسل أحداث لمس حقيقية؛ الموجب يمرر للأسفل.
       await cdp.send('Input.synthesizeScrollGesture', {
         x,
         y,
         xDistance: 0,
-        yDistance: -Math.round(scrollDelta),
+        yDistance: Math.round(scrollDelta),
         speed: 2400,
         preventFling: true,
         gestureSourceType: 'touch',
@@ -916,8 +916,10 @@ test.describe('الريلز: لمس حقيقي ومحاكاة لمس موثوق�
       return;
     }
     const directions = [1, 1, -1, 1, -1, -1];
+    let expectedIndex = 0;
     const rounds: Array<Record<string, unknown>> = [];
     for (const direction of directions) {
+      expectedIndex = Math.max(0, expectedIndex + direction);
       const startPerf = await touchSwipe(page, direction, testInfo.project.name);
       const settled = await waitForSettle(page, startPerf);
       const activeVideoId = settled.state.slideVideoIds[settled.index] ?? '';
@@ -933,6 +935,7 @@ test.describe('الريلز: لمس حقيقي ومحاكاة لمس موثوق�
         firstFrameAfterSwipeMs: frame.firstFrameAfterSwipeMs,
         playing: playing.length,
       });
+      expect(settled.index).toBe(expectedIndex);
       expect(playing.length).toBe(1);
       expect(frame.activationMs).not.toBeNull();
       expect(frame.firstFrameAfterActivationMs).not.toBeNull();
