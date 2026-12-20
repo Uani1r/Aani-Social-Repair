@@ -483,16 +483,25 @@ async function touchSwipe(
     const cdp = await page.context().newCDPSession(page);
     try {
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-      // Input.synthesizeScrollGesture يرسل أحداث لمس حقيقية؛ السالب يمرر للأسفل.
-      await cdp.send('Input.synthesizeScrollGesture', {
-        x,
-        y,
-        xDistance: 0,
-        yDistance: -Math.round(scrollDelta),
-        speed: 2400,
-        preventFling: true,
-        gestureSourceType: 'touch',
+      // أحداث لمس حقيقية: الإصبع يتحرك من أسفل إلى أعلى للتمرير للأسفل والعكس.
+      const startY = Math.round(box.y + box.height * 0.85);
+      const fingerDistance = Math.min(state.height * 0.7, Math.abs(scrollDelta));
+      const fingerDelta = scrollDelta > 0 ? -fingerDistance : fingerDistance;
+      const steps = 8;
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x, y: startY }],
       });
+      for (let step = 1; step <= steps; step += 1) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x, y: Math.round(startY + fingerDelta * (step / steps)) }],
+        });
+        await page.waitForTimeout(8);
+      }
+      // توقف الإصبع لحظة قصيرة قبل الرفع يمنع القذف الزائد ويُبقي السحب سريعاً.
+      await page.waitForTimeout(50);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     } finally {
       await cdp.detach().catch(() => undefined);
     }
@@ -815,6 +824,7 @@ test.describe('الريلز: قياس الانتقال الفوري وتجهيز
         firstFrameAfterSwipeMs: frame.firstFrameAfterSwipeMs,
         playing: playing.length,
       });
+      logMetrics('repeated-round', rounds[rounds.length - 1]);
       expect(playing.length).toBe(1);
       expect(frame.activationMs).not.toBeNull();
       expect(frame.firstFrameAfterActivationMs).not.toBeNull();
