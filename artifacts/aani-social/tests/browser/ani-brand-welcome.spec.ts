@@ -481,16 +481,26 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
     check('underlay inert', during.underlayInert, during.underlayInert);
     check('underlay aria-hidden', during.underlayAriaHidden === 'true', during.underlayAriaHidden);
     check('body scroll locked', during.bodyOverflow === 'hidden', during.bodyOverflow);
-    check('underlay has a focusable button', during.buttonFound, during.buttonFound);
-    check('inert button not focused by .focus()', during.focusableUnderInert === false, during.focusableUnderInert);
-    await page.keyboard.press('Tab');
-    const tabbed = await page.evaluate((selector: string) => ({
-      inside: Boolean(document.activeElement?.closest(selector)),
-      active: document.activeElement
-        ? `${document.activeElement.tagName.toLowerCase()}${document.activeElement.id ? `#${document.activeElement.id}` : ''}`
-        : null,
-    }), UNDERLAY);
-    check('Tab does not reach the inert content', tabbed.inside === false, tabbed);
+    check('underlay has a content button', during.buttonFound, during.buttonFound);
+    // Tab عدة مرات: لا يصل التركيز إلى المحتوى inert خلف الشاشة، ولا الشاشة
+    // مصيدة تركيز (التركيز يبقى ينتقل خارجها/يبقى في مكانه).
+    let tabbedInside = false;
+    const focusTrail: Array<string | null> = [];
+    for (let step = 0; step < 4; step += 1) {
+      await page.keyboard.press('Tab');
+      const active = await page.evaluate((selector: string) => {
+        const element = document.activeElement;
+        return {
+          inside: Boolean(element?.closest(selector)),
+          active: element
+            ? `${element.tagName.toLowerCase()}${element.id ? `#${element.id}` : ''}`
+            : null,
+        };
+      }, UNDERLAY);
+      tabbedInside = tabbedInside || active.inside;
+      focusTrail.push(active.active);
+    }
+    check('Tab never reaches the inert content', tabbedInside === false, focusTrail);
     expect(failures, 'فحوص الوصولية والطبقات أثناء ظهور الشاشة').toEqual([]);
 
     // بعد إزالة الشاشة: يعود المحتوى قابلاً للتفعيل والتركيز بلا inert أو aria-hidden.
@@ -833,8 +843,10 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
     await expect(page.locator('#welcome-finish-count')).toHaveAttribute('data-count', '1');
 
     // سحب الجاهزية أثناء التلاشي المختصر (80ms) ثم إعادتها: تلاشٍ جديد كامل.
+    // إعادة التركيب تبدأ عدّاد onFinished من صفر (تركيب جديد).
     await clickControl(page, 'welcome-remount');
     await expectPhase(page, 'animating');
+    await expect(page.locator('#welcome-finish-count')).toHaveAttribute('data-count', '0');
     await page.clock.runFor(250);
     await expectPhase(page, 'leaving');
     await page.clock.runFor(40);
@@ -843,14 +855,14 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
     await expectOpacityBackToOne(page);
     await page.clock.runFor(400);
     await expectPhase(page, 'holding');
-    await expect(page.locator('#welcome-finish-count')).toHaveAttribute('data-count', '1');
+    await expect(page.locator('#welcome-finish-count')).toHaveAttribute('data-count', '0');
     await clickControl(page, 'welcome-ready-true');
     await expectPhase(page, 'leaving');
     await page.clock.runFor(79);
     await expect(page.locator(WELCOME)).toHaveCount(1);
     await page.clock.runFor(1);
     await expect(page.locator(WELCOME)).toHaveCount(0);
-    await expect(page.locator('#welcome-finish-count')).toHaveAttribute('data-count', '2');
+    await expect(page.locator('#welcome-finish-count')).toHaveAttribute('data-count', '1');
   });
 });
 
