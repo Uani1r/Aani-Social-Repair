@@ -62,7 +62,9 @@ test('أحجام Tailwind القياسية text-xs…text-9xl مربوطة كل�
   }
   // font-size على html لا يُلمس (لا تتغير قياسات rem الخاصة بالتخطيط).
   assert.equal(/(?:^|\n)\s*html\s*\{[^}]*font-size\s*:/m.test(css), false, 'html بلا font-size مباشر');
-  assert.equal(/(?:^|\n)\s*:root\s*\{[^}]*\bfont-size\s*:/m.test(css), false, ':root بلا font-size');
+  // `--app-font-size` ليس تصريح font-size: negative lookbehind يستثني
+  // المتغيّرات المخصصة (--font-size-*) أيضاً.
+  assert.equal(/(?:^|\n)\s*:root\s*\{[^}]*(?<![\w-])font-size\s*:/m.test(css), false, ':root بلا font-size');
 });
 
 test('الأحجام المخصصة (px/rem) تتحول إلى calc مع الحفاظ على 0 والقيم المحجمة مسبقاً', () => {
