@@ -7,11 +7,17 @@
 
 ## 1. الشعار — مصدر واحد وملفات PNG مولّدة
 
-المصدر الوحيد `public/branding/aani-logo.svg` (SVG المعتمد حرفياً، لونان:
-`#000000` و`#FFFFFF`). المشتقات المتجهية: `icons/icon.svg` و`favicon.svg`
-(نسخة مطابقة)، `icons/icon-maskable.svg` (المسارات نفسها داخل
-`translate(100 100) scale(0.8)`)، و`icons/aani-notification.svg` (المساران
-الأبيضان وحدهما بلا `<rect>`).
+المصدر الوحيد `public/branding/aani-logo.svg` (SVG المعتمد حرفياً بمربع 512×512،
+لونان فقط: `#000000` و`#FFFFFF`): مربع أسود، خط أبيض بلا تعبئة
+`M 196 336 L 196 210 A 60 60 0 0 1 316 210 L 316 306 A 30 30 0 0 1 256 306 L 256 272`
+بسماكة 32 وطرفين دائريين، مستطيل قصّ أسود `x=240 y=256` عرض 32 وارتفاع 22
+(يقصّ الطرف العلوي للعمود الأوسط السفلي عند y=278)، وقبعة بيضاء
+`M 240 248 L 240 214 A 16 16 0 0 1 272 214 L 272 248 Z`.
+
+المشتقات المتجهية: `icons/icon.svg` و`favicon.svg` (نسخة مطابقة حرفياً)،
+`icons/icon-maskable.svg` (المسارات نفسها داخل `translate(51.2 51.2) scale(0.8)`)،
+و`icons/aani-notification.svg` (الخط الأبيض وساق القبعة وحدهما بلا `<rect>`،
+والقصّ الأسود فراغ شفاف: الساق تنتهي بقطع مسطح عند y=278).
 
 ### ملفات PNG
 
@@ -20,24 +26,50 @@
 | `icons/apple-touch-icon-180.png` | `aani-logo.svg` | 180×180 | خلفية سوداء + شعار أبيض |
 | `icons/icon-192.png` | `aani-logo.svg` | 192×192 | خلفية سوداء + شعار أبيض |
 | `icons/icon-512.png` | `aani-logo.svg` | 512×512 | خلفية سوداء + شعار أبيض |
-| `icons/icon-512-maskable.png` | `icons/icon-maskable.svg` | 512×512 | خلفية تملأ الإطار، الشعار داخل المنطقة الآمنة |
+| `icons/icon-512-maskable.png` | `aani-logo.svg` | 512×512 | خلفية سوداء، الرمز داخل المنطقة الآمنة 80% |
 | `icons/aani-notification.png` | `icons/aani-notification.svg` | 192×192 | شعار أبيض على خلفية **شفافة** |
 
-الملفات الخمسة **استُبدلت بالتصميم القديم**: مولّدة من ملفات SVG المعتمدة
-بمحوّل SVG→PNG حقيقي (خارج بيئة العمل: `scripts/branding/render-aani-icons.sh`
-أو أي محوّل librsvg). الشعار نفسه لم يتغير، ولا لونه.
+### المولّد — rsvg-convert ثم Pillow
 
-- `manifest.webmanifest` يعلن 192 و512 و512 maskable (PNG) ونسختَي SVG، و
-  `index.html` يربط `apple-touch-icon` بـ`/icons/apple-touch-icon-180.png`.
-- عامل الخدمة يستخدم `icons/aani-notification.png` أيقونةَ الإشعار، ولا `badge`.
+`scripts/branding/render-aani-branding.py` (يستدعيه `render-aani-icons.sh`):
 
-### ما لم يُنفَّذ: أيقونات Capacitor
+- التحويل SVG → PNG بمحوّل حقيقي `rsvg-convert` (librsvg)، وPillow يعالج صور
+  PNG الناتجة فقط (لا يفتح SVG).
+- يفشل بوضوح إذا غاب المصدر أو `rsvg-convert` أو Pillow، أو فشل أي تحويل،
+  أو غاب أي ملف ناتج، أو لم يُطابق أي ناتج شرطَ التحقق (الأبعاد والبكسلات
+  لكل ملف على حدة — لا يكفي نجاح ملف واحد).
+- Splash (Android وiOS): Canvas أسود بالمقاس المطلوب والرمز في المركز مصغّراً
+  داخل 45% من الضلع الأصغر — بلا تمديد أفقي ولا عمودي (النسبة محفوظة).
+- يكتب كذلك موارد Android المتجهية (`drawable/ic_launcher_foreground.xml`
+  و`drawable/ic_stat_aani.xml` و`values/ic_launcher_background.xml`
+  و`mipmap-anydpi-v26/*.xml`) وهندسة الواجهة `src/components/aaniBrandGeometry.ts`،
+  ويحذف ملفات الشعار القديمة غير المستخدمة.
+- `.github/workflows/aani-branding-assets.yml` يشغّل المولّد ويلتزم الناتج في
+  الفرع `branding/aani-logo-unification`؛ ومسارات APK وCI تشغّله قبل البناء.
 
-`android/app/src/main/res/mipmap-*/ic_launcher*.png` و
-`drawable-v24/ic_launcher_foreground.xml` و
-`ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png` **لم تُمسّ**:
-توليدها يحتاج أدوات المنصة (`@capacitor/assets` أو Xcode/Android Studio) من
-المصدر نفسه، وهي خارج نطاق PWA في هذا الفرع.
+### أيقونات التطبيق الأصلية (Android وiOS)
+
+| الأصل | المصدر | المحتوى |
+|---|---|---|
+| `android/.../mipmap-{mdpi..xxxhdpi}/ic_launcher.png` | `aani-logo.svg` | خلفية سوداء `#000000` + رمز أبيض |
+| `android/.../mipmap-{mdpi..xxxhdpi}/ic_launcher_round.png` | `aani-logo.svg` | الدائرة كما هي (يقصّها المشغّل) |
+| `android/.../drawable/ic_launcher_foreground.xml` | `aani-logo.svg` | Vector للرمز وحده داخل المنطقة الآمنة، بلا خلفية |
+| `android/.../values/ic_launcher_background.xml` | — | `#000000` |
+| `android/.../drawable/ic_stat_aani.xml` | `aani-logo.svg` | أيقونة إشعارات بيضاء بخلفية شفافة والقصّ محفوظ |
+| `ios/.../AppIcon.appiconset/AppIcon-512@2x.png` | `aani-logo.svg` | 1024×1024، خلفية سوداء صلبة (بلا alpha) |
+| `android/.../drawable*/splash.png` و`ios/.../Splash.imageset/*` | `aani-logo.svg` | Splash أسود والرمز في المركز بلا تمديد |
+
+- `mipmap-anydpi-v26/ic_launcher.xml` و`ic_launcher_round.xml` يستدعيان
+  `@color/ic_launcher_background` و`@drawable/ic_launcher_foreground` (المورد
+  الموجود فعلاً `drawable/ic_launcher_foreground.xml`)؛ لا مرجع `@mipmap/ic_launcher_foreground`.
+- `AndroidManifest.xml` يشير إلى `@mipmap/ic_launcher` و`@mipmap/ic_launcher_round`،
+  ويعلن `com.google.firebase.messaging.default_notification_icon` = `@drawable/ic_stat_aani`.
+- حُذفت الملفات القديمة غير المستخدمة: `mipmap-*/ic_launcher_foreground.png`،
+  `drawable-v24/ic_launcher_foreground.xml`، و`drawable/ic_launcher_background.xml`.
+- الشعار في الواجهة: `src/components/AaniBrandLogo.tsx` يرسم من
+  `src/components/aaniBrandGeometry.ts` (مولَّد من المصدر)، ويستعمله `UnifiedTopBar`
+  (الهيدر ومؤشر التحديث) وشاشات التحميل والخطأ في `App.tsx` وبطاقة «حول» في
+  `ProfilePage`. لا مسارات قديمة مكتوبة يدوياً في أي مكوّن.
 
 ---
 
@@ -190,11 +222,19 @@
 
 ## 8. ما تُثبته الاختبارات
 
-- `src/lib/pwaInstall.test.ts`: ملفات PNG الخمسة تُقرأ فعلياً — التوقيع، أبعاد
-  IHDR، فكّ `IDAT` وإزالة الفلاتر — فيُثبت: خلفية سوداء معتمة وشعار أبيض في
-  أيقونات التطبيق، الحافة سوداء في النسخة maskable (المنطقة الآمنة)، وأيقونة
-  الإشعار بقناة alpha وخلفية شفافة تماماً وبلا خلفية مصمتة؛ وعامل الخدمة
-  يستخدم PNG لا SVG. ومصدر الشعار المتجهي ما زال من ملف واحد بلونين.
+- `src/lib/pwaInstall.test.ts`: يقرأ المصدر الرسمي الفعلي
+  `public/branding/aani-logo.svg` (512×512، `#000000` و`#FFFFFF`، مسار الخط
+  والقبعة ومستطيل القطع) ويشتق منه التوقعات — لا ثوابت شعار يدوية. وملفات PNG
+  تُقرأ فعلياً — التوقيع، أبعاد IHDR، فكّ `IDAT` وإزالة الفلاتر — فيُثبت:
+  خلفية سوداء معتمة وشعار أبيض في أيقونات التطبيق وmipmap، الحافة سوداء في
+  النسخة maskable (المنطقة الآمنة)، أيقونة الإشعار بقناة alpha وخلفية شفافة
+  تماماً بلا خلفية مصمتة (قلب المصدر: فراغ القطع شفاف)، وSplash أندرويد وiOS
+  بخلفية سوداء والرمز في المركز بنسبته بلا تمديد؛ وAdaptive Icon يستدعي
+  `@drawable/ic_launcher_foreground` الموجود فعلاً (لا `@mipmap`)، وأيقونة
+  الإشعارات في Manifest تشير إلى `@drawable/ic_stat_aani` الموجود، ولا ملفات
+  `mipmap-*/ic_launcher_foreground.png` قديمة، والواجهة `AaniBrandLogo` ترسم
+  من `aaniBrandGeometry.ts` المولَّد بلا مسارات قديمة. وعامل الخدمة يستخدم PNG
+  لا SVG.
 - `src/lib/pushForeground.test.ts`: الصفحة الظاهرة ⇒ `in-app` بلا أي نداء
   `showNotification` (فخ يُفشل الاختبار)، الصفحة المخفية ⇒ `skipped-hidden`،
   بلا إذن ⇒ `skipped-permission`، وفحص المصدر: لا `showNotification` ولا

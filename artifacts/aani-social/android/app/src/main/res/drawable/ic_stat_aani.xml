@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- أيقونة الإشعارات: الرمز الرسمي الأبيض وحده بخلفية شفافة (بلا مربع ولا خلفية
+     سوداء). المنطقة السوداء التي تقصّ الرمز في المصدر فراغ شفاف هنا: ينتهي العمود
+     الأوسط السفلي بقطع مسطح عند y=278. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group
+        android:translateX="-288.87"
+        android:translateY="-261.2"
+        android:scaleX="2.1284"
+        android:scaleY="2.1284">
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="32"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M 196 336 L 196 210 A 60 60 0 0 1 316 210 L 316 306 A 30 30 0 0 1 256 306" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="32"
+            android:strokeLineCap="butt"
+            android:pathData="M 256 306 L 256 278" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="nonZero"
+            android:pathData="M 240 248 L 240 214 A 16 16 0 0 1 272 214 L 272 248 Z" />
+    </group>
+</vector>
