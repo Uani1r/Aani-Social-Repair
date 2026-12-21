@@ -11,6 +11,9 @@
 # باللون الأسود #ff000000) أو ظهر مرجع قديم (mipmap/ic_launcher_foreground)،
 # ويتحقق من البيان المدمج (icon وroundIcon وdefault_notification_icon) ومن بكسل
 # أيقونة التطبيق المعبأة (زاوية سوداء معتمة ورمز أبيض).
+#
+# ملاحظة: تُكتب مخرجات aapt2 في ملفات مؤقتة ثم تُقرأ (لا `| grep -q` مع pipefail:
+# إغلاق grep المبكر للأنبوب كان يُفشل printf بـBroken pipe).
 
 set -euo pipefail
 
@@ -48,12 +51,23 @@ AAPT2="${AAPT2:-$(find_aapt2 || true)}"
 [[ -n "$AAPT2" && -x "$AAPT2" ]] || fail "aapt2 not found in ANDROID_HOME/build-tools (Android SDK build-tools)"
 echo "aapt2: $AAPT2"
 
-RESOURCES="$("$AAPT2" dump resources "$APK")"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+RESOURCES="$WORK/resources.txt"
+"$AAPT2" dump resources "$APK" > "$RESOURCES"
+test -s "$RESOURCES" || fail "aapt2 dump resources produced no output"
+
+show_icon_resources() {
+  echo "--- packaged icon resources ---" >&2
+  grep -iE 'ic_launcher|ic_stat_aani' "$RESOURCES" >&2 || true
+}
 
 # 1) الموارد المعبأة المطلوبة موجودة فعلاً في جدول الموارد.
 require_resource() {
   local name="$1"
-  if ! printf '%s\n' "$RESOURCES" | grep -qE "resource 0x[0-9a-f]+ ${name}\$"; then
+  if ! grep -qE "resource 0x[0-9a-f]+ ${name}\$" "$RESOURCES"; then
+    show_icon_resources
     fail "missing packaged resource: ${name}"
   fi
   echo "OK: packaged resource ${name}"
@@ -66,34 +80,45 @@ require_resource "drawable/ic_stat_aani"
 require_resource "color/ic_launcher_background"
 
 # 2) لا مورد قديم mipmap/ic_launcher_foreground في الحزمة (المرجع انتقل إلى @drawable).
-if printf '%s\n' "$RESOURCES" | grep -qE "resource 0x[0-9a-f]+ mipmap/ic_launcher_foreground\$"; then
+if grep -qE "resource 0x[0-9a-f]+ mipmap/ic_launcher_foreground\$" "$RESOURCES"; then
+  show_icon_resources
   fail "old mipmap/ic_launcher_foreground is still packaged"
 fi
 echo "OK: no old mipmap/ic_launcher_foreground"
 
 # 3) لون خلفية الأيقونة التكيفية أسود معتم #ff000000 في الموارد المعبأة.
-if ! printf '%s\n' "$RESOURCES" | awk '
+if ! awk '
   /resource 0x[0-9a-f]+ color\/ic_launcher_background$/ { found = 1; next }
   found && /#ff000000/ { ok = 1; exit }
   found && /resource 0x/ { exit }
   END { exit ok ? 0 : 1 }
-'; then
+' "$RESOURCES"; then
+  echo "--- color/ic_launcher_background entry ---" >&2
+  grep -A3 'color/ic_launcher_background' "$RESOURCES" >&2 || true
   fail "color/ic_launcher_background is not #ff000000 in the packaged APK"
 fi
 echo "OK: packaged color/ic_launcher_background = #ff000000"
 
 # 4) البيان المعبأ: icon وroundIcon وmeta-data لأيقونة الإشعارات مراجع موارد (0x7f…).
-XMLTREE="$("$AAPT2" dump xmltree --file AndroidManifest.xml "$APK")"
-if ! printf '%s\n' "$XMLTREE" | grep -qE 'android:icon\(0x[0-9a-f]+\)=[^"]*0x7f[0-9a-f]+'; then
+XMLTREE="$WORK/manifest.xmltree"
+"$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" > "$XMLTREE"
+test -s "$XMLTREE" || fail "aapt2 dump xmltree produced no output for AndroidManifest.xml"
+
+if ! grep -qE 'android:icon\(0x[0-9a-f]+\)=[^"]*0x7f[0-9a-f]+' "$XMLTREE"; then
+  grep -E 'android:icon' "$XMLTREE" >&2 || true
   fail "the packaged manifest android:icon is not a resource reference"
 fi
 echo "OK: packaged manifest android:icon -> resource reference"
-if ! printf '%s\n' "$XMLTREE" | grep -qE 'android:roundIcon\(0x[0-9a-f]+\)=[^"]*0x7f[0-9a-f]+'; then
+if ! grep -qE 'android:roundIcon\(0x[0-9a-f]+\)=[^"]*0x7f[0-9a-f]+' "$XMLTREE"; then
+  grep -E 'android:roundIcon' "$XMLTREE" >&2 || true
   fail "the packaged manifest android:roundIcon is not a resource reference"
 fi
 echo "OK: packaged manifest android:roundIcon -> resource reference"
-if ! printf '%s\n' "$XMLTREE" | grep -A4 'com.google.firebase.messaging.default_notification_icon' \
-  | grep -qE 'android:resource\(0x[0-9a-f]+\)=[^"]*0x7f[0-9a-f]+'; then
+
+META="$WORK/meta-data.txt"
+grep -A4 'com.google.firebase.messaging.default_notification_icon' "$XMLTREE" > "$META" || true
+if ! grep -qE 'android:resource\(0x[0-9a-f]+\)=[^"]*0x7f[0-9a-f]+' "$META"; then
+  cat "$META" >&2 || true
   fail "default_notification_icon is missing or is not a resource reference in the packaged manifest"
 fi
 echo "OK: packaged manifest default_notification_icon -> resource reference"
@@ -117,18 +142,16 @@ else
 fi
 
 # 6) بكسل أيقونة التطبيق المعبأة: زاوية سوداء معتمة ورمز أبيض (من الشعار الرسمي).
-LAUNCHER_PNG="$(printf '%s\n' "$RESOURCES" | awk '
+LAUNCHER_PNG="$(awk '
   /resource 0x[0-9a-f]+ mipmap\/ic_launcher$/ { found = 1; next }
   found && /\(file\) res\/.*\.png/ {
     if (match($0, /res\/[^ ]+\.png/)) { print substr($0, RSTART, RLENGTH); exit }
   }
   found && /resource 0x/ { exit }
-')"
+' "$RESOURCES")"
 [[ -n "$LAUNCHER_PNG" ]] || fail "no packaged PNG entry for mipmap/ic_launcher"
 echo "packaged launcher png: $LAUNCHER_PNG"
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
 unzip -p "$APK" "$LAUNCHER_PNG" > "$WORK/launcher.png"
 python3 - "$WORK/launcher.png" <<'PY'
 import sys
