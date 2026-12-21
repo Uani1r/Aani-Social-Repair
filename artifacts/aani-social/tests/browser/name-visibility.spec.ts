@@ -598,13 +598,20 @@ async function checkCommentCase(page: Page, item: NameFitCase): Promise<void> {
   expect(metaRect.x + metaRect.width, 'نهاية التاريخ داخل الشاشة').toBeLessThanOrEqual(
     m.viewportWidth + 1,
   );
+  // مع الشارة: الاسم والشارة في صف أفقي واحد دائماً؛ التاريخ/الخيارات يبقى
+  // بجانبهما على السطر، أو ينزل أسفله عند تمرير الاسم داخل مساحته فقط.
+  const metaBeside =
+    metaRect.x + metaRect.width <= m.boxLeft + 1 || metaRect.x >= m.boxRight + 1;
+  const metaBelow = metaRect.y >= m.boxBottom - 1;
   if (m.mode === 'single-line' || item.verified === true) {
-    expect(metaRect.y, 'التاريخ والخيارات على سطر الاسم أو أسفله').toBeLessThan(m.boxBottom);
-    expect(metaRect.y + metaRect.height, 'التاريخ والخيارات على سطر الاسم').toBeGreaterThanOrEqual(-1);
+    expect(metaBeside || metaBelow, 'التاريخ والخيارات بجانب الاسم أو أسفله').toBe(true);
+    if (metaBeside) {
+      expect(metaRect.y, 'التاريخ والخيارات على سطر الاسم').toBeLessThan(m.boxBottom);
+      expect(metaRect.y + metaRect.height, 'التاريخ والخيارات على سطر الاسم')
+        .toBeGreaterThan(m.boxTop);
+    }
   } else {
-    expect(metaRect.y, 'التاريخ والخيارات نزلت أسفل الاسم').toBeGreaterThanOrEqual(
-      m.boxBottom - 1,
-    );
+    expect(metaBelow, 'التاريخ والخيارات نزلت أسفل الاسم').toBe(true);
   }
   if (item.verified) {
     const badgeRect = await checkBadge(
@@ -653,7 +660,6 @@ async function checkMessagesPage(page: Page): Promise<void> {
     await expectReachIfScroll(box, m);
     const matchedContact = NAMES_FIXTURE.contacts.find((contact) => contact.fullName === matched);
     expect(matchedContact, `ملف صاحب المحادثة: ${m.text}`).toBeTruthy();
-    expect(seen.length, 'عدد المحادثات').toBeGreaterThan(0);
     seen.push(matched as string);
 
     const contactBadge = item.locator('[data-testid="verified-badge"]');
@@ -877,15 +883,15 @@ for (const viewport of VIEWPORTS) {
     });
 
     test('العرض الصفري ثم عودته: يُبلَّغ الأب ولا تبقى حالته قديمة', async ({ page }) => {
-      // العرض الثابت 320px: الاسم الطويل يحتاج عرض السطر/التمرير لا single-line.
+      // العرض الثابت 320px: اسم طويل بلا شارة يحتاج عرض السطر/التمرير لا single-line.
       await page.setViewportSize({ width: 320, height: 720 });
       await openNameCases(page);
-      const section = page.locator('[data-testid="identity"][data-case="long-arabic"]');
+      const section = page.locator('[data-testid="identity"][data-case="extreme"]');
       const box = section.locator('.user-identity-name[data-name-fit]');
       const trailingBelow = section
         .locator('[data-testid="identity-trailing"]')
         .locator('xpath=ancestor-or-self::*[@data-trailing-below][1]');
-      const longName = 'عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر';
+      const longName = 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً';
       const before = await nameMetrics(box);
       expectReadableName(before, longName);
       expect(before.mode, 'على 320 يحتاج عرض السطر أو التمرير').not.toBe('single-line');
@@ -965,10 +971,10 @@ for (const viewport of VIEWPORTS) {
       await page.addInitScript(() => {
         delete (window as unknown as { ResizeObserver?: unknown }).ResizeObserver;
       });
-      const longName = 'عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر';
+      const longName = 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً';
       await page.setViewportSize({ width: 320, height: 720 });
       await openNameCases(page);
-      const section = page.locator('[data-testid="identity"][data-case="long-arabic"]');
+      const section = page.locator('[data-testid="identity"][data-case="extreme"]');
       const box = section.locator('.user-identity-name[data-name-fit]');
       const narrow = await nameMetrics(box);
       expectReadableName(narrow, longName);
