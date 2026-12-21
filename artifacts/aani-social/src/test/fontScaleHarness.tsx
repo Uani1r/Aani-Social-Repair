@@ -25,6 +25,20 @@ const HARNESS_CSS = `
 .fixture-crumb::before { content: "‹"; font-size: 16px; }
 `;
 
+// font-scale: off — رمز غير نصي معلَّم (تعليق JS عادي يبقى بعد تحويل JSX)
+const MARKED_ICON_STYLE = { fontSize: 18 } as const;
+
+const FIXED_BOX_STYLE = {
+  display: 'inline-flex',
+  width: 32,
+  height: 32,
+  boxSizing: 'border-box',
+  borderWidth: 1,
+  borderStyle: 'solid',
+  padding: 4,
+  fontSize: 14,
+} as const;
+
 function FontScaleHarness() {
   const assignedRef = useRef<HTMLParagraphElement | null>(null);
 
@@ -46,15 +60,11 @@ function FontScaleHarness() {
       <p data-testid="already-scaled" style={{ fontSize: 'calc(10px * var(--app-font-scale, 1))' }}>نص محجَّم 10</p>
       <p data-testid="icon-font" className="fixture-icon-font">star</p>
       <span data-testid="crumb" className="fixture-crumb">مسار</span>
-      {/* font-scale: off — رمز غير نصي معلَّم */}
-      <span data-testid="marked-icon" data-font-scale="off" style={{ fontSize: 18 }}>★</span>
+      <span data-testid="marked-icon" data-font-scale="off" style={MARKED_ICON_STYLE}>★</span>
       <svg data-testid="svg-icon" width={20} height={20} viewBox="0 0 20 20" data-font-scale="off" aria-hidden="true">
         <path d="M10 2 L18 18 H2 Z" fill="currentColor" />
       </svg>
-      <span
-        data-testid="fixed-box"
-        style={{ display: 'inline-flex', width: 32, height: 32, borderWidth: 1, borderStyle: 'solid', padding: 4, fontSize: 14 }}
-      >
+      <span data-testid="fixed-box" style={FIXED_BOX_STYLE}>
         ت
       </span>
     </div>

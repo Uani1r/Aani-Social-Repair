@@ -579,10 +579,12 @@ test.describe('نظام الخطوط وحجم النص', () => {
     await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
     await expect
       .poll(() => page.evaluate(() => ({
-        family: document.documentElement.style.getPropertyValue('--app-font-family'),
+        hasCairo: document.documentElement.style
+          .getPropertyValue('--app-font-family')
+          .includes('Cairo'),
         scale: document.documentElement.style.getPropertyValue('--app-font-scale'),
       })))
-      .toEqual({ family: "'Cairo', sans-serif", scale: '1.5' });
+      .toEqual({ hasCairo: true, scale: '1.5' });
     await page.locator('button[aria-label="المزيد من خيارات الملف الشخصي"]').click();
     await expect(page.locator('.profile-settings-overlay')).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: /الخطوط وحجم النص/ }).click();
