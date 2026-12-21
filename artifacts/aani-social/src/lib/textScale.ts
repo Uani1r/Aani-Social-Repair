@@ -337,7 +337,8 @@ export function scaleCssFontSizes(css: string): string {
 export function scaleInlineFontSizeSource(source: string): string {
   if (!source) return source;
 
-  let output = source.replace(
+  let output = source;
+  output = output.replace(
     INLINE_NUMERIC_FONT_SIZE,
     (match, prefix: string, amount: string, offset: number) => {
       if (Number(amount) === 0 || hasSourceExemption(output, offset)) return match;
