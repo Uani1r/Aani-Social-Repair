@@ -59,6 +59,9 @@ export default function FeedPage({
   onOpenComments,
 }: FeedPageProps) {
   const { posts, loading, refresh, error } = usePosts('feed', undefined, userId);
+  // التحديث اليدوي الصريح (زر التحديث أو السحب للتحديث) يستدعي refresh(false,
+  // 'initial') فتطبَّق الدفعة الجديدة مباشرةً في الرئيسية. أحداث Realtime من جدول
+  // reposts لم تعد تستدعي refresh أصلاً (انظر lib/interactions/realtime.ts).
   const [pendingPosts, setPendingPosts] = useState<PendingPost[]>(getPendingPosts);
   const [pullDistance, setPullDistance] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -167,7 +170,10 @@ export default function FeedPage({
     const startedAt = Date.now();
 
     try {
-      await refresh();
+      // تحديث يدوي صريح (زر التحديث أو السحب للتحديث): جلب غير صامت (applyMode =
+      // 'initial') فيُطبَّق الترتيب الجديد على الرئيسية مباشرةً بدل تأجيله بسبب
+      // وجود دفعة حالية. أحداث Realtime لم تعد تستدعي refresh ولا تغيّر القائمة.
+      await refresh(false, 'initial');
     } finally {
       const delay = Math.max(0, 350 - (Date.now() - startedAt));
       if (refreshIndicatorTimerRef.current) window.clearTimeout(refreshIndicatorTimerRef.current);
