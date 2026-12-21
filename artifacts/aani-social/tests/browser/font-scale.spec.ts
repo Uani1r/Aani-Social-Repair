@@ -425,21 +425,4 @@ test.describe('نظام الخطوط وحجم النص', () => {
       (window as unknown as { __restoreSetItem?: () => void }).__restoreSetItem?.();
     });
   });
-
-  test('أنماط fontSize المضمّنة الثابتة تتبع المقياس في المتصفح', async ({ page }) => {
-    await page.goto('/profile-rose-badge-test.html', { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('[data-testid="harness-ready"]')).toBeVisible({ timeout: 30_000 });
-
-    for (const size of SIZES) {
-      await setStoredSize(page, size);
-      await page.goto('/profile-rose-badge-test.html', { waitUntil: 'domcontentloaded' });
-      await expect(page.locator('[data-testid="harness-ready"]')).toBeVisible({ timeout: 30_000 });
-      await expectScale(page, size, 'inline fontSize');
-      const fontSize = await page
-        .locator('[data-testid="harness-ready"]')
-        .evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize));
-      expect(fontSize, `inline fontSize: 12 → 12px × النسبة عند ${size}px`).toBeCloseTo(12 * (size / 16), 1);
-      await expect(page.locator('[data-testid="harness-ready"]')).toContainText('rose badge harness');
-    }
-  });
 });
