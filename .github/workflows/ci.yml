@@ -326,7 +326,14 @@ jobs:
       # مصادر واجهة المستخدم (لا قيمة font-size ثابتة خارج المقياس) — خطوة
       # مستقلة تظهر نتيجتها كاملة في سجل CI عند أي فشل.
       - name: Unit tests @workspace/aani-social (font and text scale)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/fontPreferences.test.ts ./src/lib/textScale.test.ts
+        run: |
+          set +e
+          pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/fontPreferences.test.ts ./src/lib/textScale.test.ts > "$RUNNER_TEMP/font-scale-tests.log" 2>&1
+          rc=$?
+          grep -E '^not ok' "$RUNNER_TEMP/font-scale-tests.log" | head -20 || true
+          grep -A 80 -E '^not ok' "$RUNNER_TEMP/font-scale-tests.log" | head -400 || true
+          tail -n 20 "$RUNNER_TEMP/font-scale-tests.log" || true
+          exit $rc
 
       - name: Unit tests @workspace/aani-social
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/reelsBatches.test.ts ./src/lib/interactions/realtime.test.ts ./src/lib/reelsViewingSession.test.ts ./src/lib/messagesThread.test.ts ./src/lib/messagesInbox.test.ts ./src/lib/messagesRealtimeEvents.test.ts ./src/lib/realtimeChannelHealth.test.ts ./src/lib/realtimeChannelLifecycle.test.ts ./src/lib/messagesDeliveryReceipts.test.ts ./src/lib/messagesDeleteBroadcast.test.ts ./src/lib/messagesTypingIndicator.test.ts ./src/lib/messagesConversationMembership.test.ts ./src/lib/messagesConversationChannel.test.ts ./src/lib/netlifyApiProxy.test.ts ./src/lib/imagekitSignDiagnosticsRemoval.test.ts ./src/lib/messagesConversationSettings.test.ts ./src/lib/notificationVisibility.test.ts ./src/lib/turnstileLoader.test.ts ./src/lib/deviceTokens.test.ts ./src/lib/pushSignOut.test.ts ./src/lib/messagesDiagnostic.test.ts ./src/lib/fontPreferences.test.ts ./src/lib/textScale.test.ts
