@@ -32,6 +32,18 @@ async function setStoredSize(page: Page, size: number): Promise<void> {
   }, [FONT_SIZE_KEY, size] as const);
 }
 
+/** ضبط شريط الحجم بقيمة صريحة بلا اعتماد على اتجاه أسهم RTL في المتصفحات. */
+async function setSliderValue(page: Page, value: number): Promise<void> {
+  const slider = page.locator('#fontSizeSlider');
+  await expect(slider).toBeVisible();
+  await slider.evaluate((element, next) => {
+    const input = element as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(input, String(next));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }, value);
+}
+
 async function expectScale(page: Page, size: number, label: string): Promise<void> {
   const snapshot = await page.evaluate<CssSnapshot>(() => {
     const root = document.documentElement;
@@ -507,10 +519,7 @@ test.describe('نظام الخطوط وحجم النص', () => {
     // نجاح كامل: Cairo وحجم 24 ثم إعادة تحميل الصفحة.
     await page.locator('.font-option-btn', { hasText: 'Cairo' }).first().click();
     await page.locator('#toggleSizeBtn').click();
-    const slider = page.locator('#fontSizeSlider');
-    await expect(slider).toBeVisible();
-    await slider.focus();
-    for (let step = 16; step < 24; step += 1) await slider.press('ArrowRight');
+    await setSliderValue(page, 24);
     await expect(page.locator('#currentSizeBadge')).toHaveText('24px');
     await page.locator('#saveFontSettingsBtn').click();
     await expect(page.getByText(/تم حفظ الخط وحجم النص/)).toBeVisible({ timeout: 10_000 });
@@ -551,10 +560,7 @@ test.describe('نظام الخطوط وحجم النص', () => {
 
     await page.locator('.font-option-btn', { hasText: 'Vazirmatn' }).first().click();
     await page.locator('#toggleSizeBtn').click();
-    const sliderAgain = page.locator('#fontSizeSlider');
-    await expect(sliderAgain).toBeVisible();
-    await sliderAgain.focus();
-    for (let step = 24; step > 20; step -= 1) await sliderAgain.press('ArrowLeft');
+    await setSliderValue(page, 20);
     await expect(page.locator('#currentSizeBadge')).toHaveText('20px');
     await page.locator('#saveFontSettingsBtn').click();
     await expect(page.getByText(/لهذه الجلسة فقط/)).toBeVisible({ timeout: 10_000 });

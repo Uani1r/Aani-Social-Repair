@@ -22,7 +22,7 @@ const HARNESS_CSS = `
 .fixture-calc-text { font-size: calc(var(--fixture-missing-base, 10px) + 2px); }
 .fixture-clamp-text { font-size: clamp(20px, 100vw, 30px); }
 .fixture-style-tag-text { font-size: 13px; }
-.fixture-icon-font { font-family: 'Material Icons'; font-size: 24px; line-height: 1; }
+.fixture-icon-font { font-family: 'Material Icons' !important; font-size: 24px; line-height: 1; }
 .fixture-crumb::before { content: "‹"; font-size: 16px; }
 `;
 
