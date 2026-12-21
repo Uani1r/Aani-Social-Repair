@@ -5,6 +5,8 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, type Plugin } from 'vite';
 
+import { textScalePlugin } from './src/lib/textScaleVitePlugin';
+
 // Test-only Vite config: serves the Playwright harness with the real shared
 // profile preview components. src/lib/supabase is replaced by a stub that
 // reports an unconfigured client, so nothing reaches Supabase (or any network).
@@ -125,7 +127,7 @@ function redirectSupabaseImportsToStub(): Plugin {
 
 export default defineConfig({
   root: rootDir,
-  plugins: [redirectSupabaseImportsToStub(), appRuntimeSpaFallback(), react(), tailwindcss()],
+  plugins: [redirectSupabaseImportsToStub(), appRuntimeSpaFallback(), react(), tailwindcss(), textScalePlugin()],
   resolve: {
     alias: {
       '@/lib/supabase': STUB_SUPABASE_MODULE,

@@ -192,7 +192,7 @@ test('حفظ الخط والحجم معاً محلياً وتطبيق CSS variab
   const env = installEnvironment();
   try {
     const saved = saveFontSettings('cairo', 20);
-    assert.deepEqual(saved, { fontId: 'cairo', fontSize: 20 });
+    assert.deepEqual(saved, { fontId: 'cairo', fontSize: 20, persisted: true });
 
     assert.equal(env.storageData.get(FONT_STORAGE_KEY), 'cairo');
     assert.equal(env.storageData.get(FONT_SIZE_STORAGE_KEY), '20');
@@ -208,12 +208,12 @@ test('حفظ الخط والحجم معاً محلياً وتطبيق CSS variab
     assert.equal(readStoredLocalFontPreference(), 'cairo');
 
     // الحجم يُقيَّد في النطاق عند الحفظ أيضاً.
-    assert.deepEqual(saveFontSettings('tajawal', 99), { fontId: 'tajawal', fontSize: 24 });
+    assert.deepEqual(saveFontSettings('tajawal', 99), { fontId: 'tajawal', fontSize: 24, persisted: true });
     assert.equal(env.storageData.get(FONT_SIZE_STORAGE_KEY), '24');
     assert.equal(env.cssVariables.get('--app-font-scale'), '1.5');
 
     // خطّ جديد غير مدعوم في قاعدة البيانات يُحفظ محلياً، والمفتاح القديم يبقى متوافقاً.
-    assert.deepEqual(saveFontSettings('sf-arabic', 18), { fontId: 'sf-arabic', fontSize: 18 });
+    assert.deepEqual(saveFontSettings('sf-arabic', 18), { fontId: 'sf-arabic', fontSize: 18, persisted: true });
     assert.equal(env.storageData.get(FONT_STORAGE_KEY), 'sf-arabic');
     assert.equal(env.storageData.get(LEGACY_FONT_STORAGE_KEY), 'alexandria');
     assert.equal(env.cssVariables.get('--app-font-family'), REQUIRED_FAMILIES['sf-arabic']);
@@ -285,7 +285,7 @@ test('استعادة الإعدادات الافتراضية تعيد Alexandria
     assert.equal(env.storageData.get(FONT_STORAGE_KEY), 'cairo');
 
     const restored = resetFontSettings();
-    assert.deepEqual(restored, { fontId: 'alexandria', fontSize: 16 });
+    assert.deepEqual(restored, { fontId: 'alexandria', fontSize: 16, persisted: true });
     assert.equal(env.storageData.get(FONT_STORAGE_KEY), 'alexandria');
     assert.equal(env.storageData.get(FONT_SIZE_STORAGE_KEY), '16');
     assert.equal(env.storageData.get(LEGACY_FONT_STORAGE_KEY), 'alexandria');
@@ -330,7 +330,7 @@ test('فشل localStorage لا يُفشل القراءة ولا الحفظ ول�
     assert.equal(readLocalFontSize(), 16);
     assert.equal(readStoredLocalFontPreference(), null);
     assert.deepEqual(readLocalFontSettings(), { fontId: 'alexandria', fontSize: 16 });
-    assert.deepEqual(saveFontSettings('cairo', 18), { fontId: 'cairo', fontSize: 18 });
+    assert.deepEqual(saveFontSettings('cairo', 18), { fontId: 'cairo', fontSize: 18, persisted: true });
     assert.equal(readingFails.cssVariables.get('--app-font-family'), "'Cairo', sans-serif");
     assert.equal(readingFails.cssVariables.get('--app-font-scale'), String(18 / 16));
   } finally {
@@ -340,11 +340,16 @@ test('فشل localStorage لا يُفشل القراءة ولا الحفظ ول�
   const writingFails = installEnvironment({}, { throwOnWrite: true });
   try {
     const saved = saveFontSettings('noto-sans', 22);
-    assert.deepEqual(saved, { fontId: 'noto-sans', fontSize: 22 });
+    assert.deepEqual(saved, { fontId: 'noto-sans', fontSize: 22, persisted: false });
     assert.equal(writingFails.cssVariables.get('--app-font-family'), "'Noto Sans Arabic', sans-serif");
     assert.equal(writingFails.cssVariables.get('--app-font-size'), '22px');
+    assert.equal(writingFails.cssVariables.get('--app-font-scale'), String(22 / 16));
     assert.equal(readLocalFontPreference(), 'alexandria');
     assert.equal(readLocalFontSize(), 16);
+    // الاستعادة عند فشل التخزين تُطبَّق للجلسة أيضاً وتعلن persisted=false.
+    assert.deepEqual(resetFontSettings(), { fontId: 'alexandria', fontSize: 16, persisted: false });
+    assert.equal(writingFails.cssVariables.get('--app-font-family'), "'Alexandria', sans-serif");
+    assert.equal(writingFails.cssVariables.get('--app-font-scale'), '1');
   } finally {
     writingFails.restore();
   }
@@ -360,7 +365,7 @@ test('فشل localStorage لا يُفشل القراءة ولا الحفظ ول�
       fontSize: DEFAULT_FONT_SIZE,
     });
     assert.deepEqual(applyFontSettings('cairo', 20), { fontId: 'cairo', fontSize: 20 });
-    assert.deepEqual(saveFontSettings('tajawal', 24), { fontId: 'tajawal', fontSize: 24 });
+    assert.deepEqual(saveFontSettings('tajawal', 24), { fontId: 'tajawal', fontSize: 24, persisted: false });
   } finally {
     if (previousWindow !== undefined) (globalThis as { window?: unknown }).window = previousWindow;
     if (previousDocument !== undefined) (globalThis as { document?: unknown }).document = previousDocument;

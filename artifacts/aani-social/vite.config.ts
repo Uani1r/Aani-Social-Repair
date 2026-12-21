@@ -17,6 +17,7 @@ import {
   DEFAULT_API_BASE_URL,
   apiBaseMetaForBuild,
 } from './src/lib/apiBase';
+import { textScalePlugin } from './src/lib/textScaleVitePlugin';
 
 const appDir = path.resolve(import.meta.dirname);
 // The pnpm workspace root. A .env file may live here as well as in the app
@@ -198,6 +199,7 @@ export default defineConfig(async ({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      textScalePlugin(),
       htmlNoStorePlugin,
       netlifyRedirectsPlugin,
       apiBaseMetaPlugin,

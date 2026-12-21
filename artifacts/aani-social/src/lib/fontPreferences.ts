@@ -122,6 +122,11 @@ export type FontSettings = {
   fontSize: number;
 };
 
+/** نتيجة الحفظ: persisted=false تعني أن الإعداد طُبّق لهذه الجلسة وتعذّر حفظه محلياً. */
+export type SavedFontSettings = FontSettings & {
+  persisted: boolean;
+};
+
 /** المعرّفات القديمة المحفوظة أو القادمة من الحساب → المعرّفات الجديدة. */
 const LEGACY_FONT_ID_ALIASES: Record<string, FontPreference> = {
   alexandria: 'alexandria',
@@ -166,11 +171,15 @@ function readStorageItem(key: string): string | null {
   }
 }
 
-function writeStorageItem(key: string, value: string): void {
+function writeStorageItem(key: string, value: string): boolean {
   try {
-    localStorageAvailable()?.setItem(key, value);
+    const storage = localStorageAvailable();
+    if (!storage) return false;
+    storage.setItem(key, value);
+    return true;
   } catch {
     // التخزين غير متاح (وضع خاص/مساحة ممتلئة): يبقى الخط والحجم مطبّقين لهذه الجلسة.
+    return false;
   }
 }
 
@@ -304,21 +313,25 @@ export function applyFontPreference(
   return applyFontSettings(value, fontSizeValue).fontId;
 }
 
-/** يحفظ الخط والحجم معاً محلياً (والمفتاح القديم للتوافق) ثم يطبّقهما على التطبيق. */
-export function saveFontSettings(fontIdValue: unknown, fontSizeValue: unknown): FontSettings {
+/**
+ * يحفظ الخط والحجم معاً محلياً (والمفتاح القديم للتوافق) ثم يطبّقهما على التطبيق.
+ * يعيد persisted=true فقط إذا نجح حفظ المفتاحين الأساسيين معاً؛ وإلا يبقى التطبيق
+ * على القيم الجديدة لهذه الجلسة ويعيد persisted=false كي لا تُعرض رسالة نجاح كاذبة.
+ */
+export function saveFontSettings(fontIdValue: unknown, fontSizeValue: unknown): SavedFontSettings {
   const fontId = normalizeFontPreference(fontIdValue);
   const fontSize = normalizeFontSize(fontSizeValue);
-  writeStorageItem(FONT_STORAGE_KEY, fontId);
-  writeStorageItem(FONT_SIZE_STORAGE_KEY, String(fontSize));
-  // المفتاح القديم يبقى متزامناً بمعرّف يفهمه قيد قاعدة البيانات القديم.
+  const fontSaved = writeStorageItem(FONT_STORAGE_KEY, fontId);
+  const sizeSaved = writeStorageItem(FONT_SIZE_STORAGE_KEY, String(fontSize));
+  // المفتاح القديم يبقى متزامناً بمعرّف يفهمه قيد قاعدة البيانات القديم (أفضل جهد).
   writeStorageItem(
     LEGACY_FONT_STORAGE_KEY,
     toDatabaseFontPreference(fontId) ?? DEFAULT_FONT_PREFERENCE,
   );
-  return applyFontSettings(fontId, fontSize);
+  return { ...applyFontSettings(fontId, fontSize), persisted: fontSaved && sizeSaved };
 }
 
 /** استعادة الإعدادات الافتراضية: Alexandria وحجم النص 16px، مع الحفظ والتطبيق. */
-export function resetFontSettings(): FontSettings {
+export function resetFontSettings(): SavedFontSettings {
   return saveFontSettings(DEFAULT_FONT_PREFERENCE, DEFAULT_FONT_SIZE);
 }

@@ -141,16 +141,25 @@ export default function ProfileSettingsPreferences({
     const saved = saveFontSettings(fontPreference, fontSize);
     setFontPreference(saved.fontId);
     setFontSize(saved.fontSize);
-    toast.success('تم حفظ الخط وحجم النص وتطبيقهما على التطبيق بالكامل.');
-    syncFontPreferenceToProfile(saved.fontId);
+    if (saved.persisted) {
+      toast.success('تم حفظ الخط وحجم النص وتطبيقهما على التطبيق بالكامل.');
+      syncFontPreferenceToProfile(saved.fontId);
+    } else {
+      // فشل localStorage: التطبيق جرى لهذه الجلسة فقط؛ لا رسالة نجاح توحي بالحفظ.
+      toast.warning('طُبّق الخط وحجم النص لهذه الجلسة فقط، وتعذّر حفظه على هذا الجهاز.');
+    }
   };
 
   const restoreDefaultFontSettings = () => {
     const restored = resetFontSettings();
     setFontPreference(restored.fontId);
     setFontSize(restored.fontSize);
-    toast.success('تمت استعادة الخط الافتراضي Alexandria وحجم النص 16px.');
-    syncFontPreferenceToProfile(restored.fontId);
+    if (restored.persisted) {
+      toast.success('تمت استعادة الخط الافتراضي Alexandria وحجم النص 16px.');
+      syncFontPreferenceToProfile(restored.fontId);
+    } else {
+      toast.warning('تمت استعادة الخط الافتراضي وحجم النص لهذه الجلسة فقط، وتعذّر حفظه على هذا الجهاز.');
+    }
   };
 
   if (screen === 'font-style') {
