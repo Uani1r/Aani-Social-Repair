@@ -126,6 +126,39 @@ def write_text(path: str, content: str) -> None:
     print(f"wrote {rel(path)}")
 
 
+def verify_svg_derivatives() -> None:
+    """النسخ المتجهية المشتقة لازم تطابق هندسة المصدر الرسمي (لا انحراف صامت)."""
+    source = read_text(LOGO).strip()
+    any_source = read_text(os.path.join(PUBLIC_DIR, "icons", "icon.svg")).strip()
+    favicon = read_text(os.path.join(PUBLIC_DIR, "favicon.svg")).strip()
+    if any_source != source:
+        fail("icons/icon.svg is not a verbatim copy of public/branding/aani-logo.svg")
+    if favicon != source:
+        fail("favicon.svg is not a verbatim copy of public/branding/aani-logo.svg")
+
+    maskable = read_text(os.path.join(PUBLIC_DIR, "icons", "icon-maskable.svg"))
+    for path, what in ((STROKE_PATH, "stroke path"), (CAP_PATH, "cap path")):
+        if f'd="{path}"' not in maskable:
+            fail(f"icons/icon-maskable.svg lost the official {what}")
+    if '<rect width="512" height="512" fill="#000000"/>' not in maskable:
+        fail("icons/icon-maskable.svg lost its 512×512 black background")
+    if '<g transform="translate(51.2 51.2) scale(0.8)">' not in maskable:
+        fail("icons/icon-maskable.svg is outside the 80% safe zone")
+
+    notification = read_text(NOTIFICATION_SVG)
+    if "<rect" in notification or "<g " in notification:
+        fail("icons/aani-notification.svg must stay transparent (no rect, no group)")
+    if "#000000" in notification:
+        fail("icons/aani-notification.svg must be white only (the cut is a transparent gap)")
+    first_line = STROKE_PATH.split(" L 256 272")[0]
+    if f'd="{first_line}"' not in notification:
+        fail("icons/aani-notification.svg lost the official stroke geometry")
+    if f'd="M 256 306 L 256 {CUT_RECT[1] + CUT_RECT[3]}"' not in notification:
+        fail("icons/aani-notification.svg lost the flat cut at the rect bottom")
+    if f'd="{CAP_PATH}"' not in notification:
+        fail("icons/aani-notification.svg lost the official cap path")
+
+
 def require_tools() -> None:
     source = read_text(LOGO)
     for needle, what in (
@@ -140,7 +173,7 @@ def require_tools() -> None:
     ):
         if needle not in source:
             fail(f"source logo lost {what}: {rel(LOGO)}")
-    read_text(NOTIFICATION_SVG)
+    verify_svg_derivatives()
     if shutil.which("rsvg-convert") is None:
         fail(
             "rsvg-convert is required to rasterize the SVG (librsvg): "
