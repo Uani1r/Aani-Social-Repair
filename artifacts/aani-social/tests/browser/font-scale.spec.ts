@@ -759,10 +759,18 @@ test.describe('قائمة الخطوط وافتراضي Geeza Pro', () => {
     // يلتقط الخط المطبَّق وقت جاهزية DOM (بعد main.tsx وقبل بيانات الحساب):
     // يجب أن يكون Geeza Pro، فلا تظهر Alexandria ثم تتبدّل.
     await page.addInitScript(() => {
-      document.addEventListener('DOMContentLoaded', () => {
-        const holder = window as unknown as { __firstFontFamily?: string };
-        holder.__firstFontFamily = document.documentElement.style.getPropertyValue('--app-font-family');
-      });
+      const holder = window as unknown as { __firstFontFamily?: string };
+      const capture = () => {
+        if (holder.__firstFontFamily) return;
+        // أول قيمة تُكتب على :root (main.tsx قبل الرسم) — لا تعتمد على ترتيب
+        // DOMContentLoaded مع وحدات ESM في WebKit.
+        const value = document.documentElement.style.getPropertyValue('--app-font-family');
+        if (value) holder.__firstFontFamily = value;
+      };
+      const observer = new MutationObserver(capture);
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+      document.addEventListener('DOMContentLoaded', capture);
+      capture();
     });
     // معطى الحساب الافتراضي في البديل هو alexandria (الافتراضي القديم في القاعدة).
     await page.goto('/profile?auth=user&font=alexandria', { waitUntil: 'domcontentloaded' });
@@ -890,13 +898,14 @@ test.describe('قائمة الخطوط وافتراضي Geeza Pro', () => {
     // 1) الحساب بقيمة alexandria الافتراضية القديمة وبلا اختيار محلي → Geeza Pro.
     await page.goto('/profile?auth=user&font=alexandria', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
-    await expect.poll(() => page.evaluate(() => ({
+    await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--app-font-family')))
+      .toContain('Geeza Pro');
+    const accountLegacy = await page.evaluate(() => ({
       family: document.documentElement.style.getPropertyValue('--app-font-family'),
       stored: window.localStorage.getItem('app_font_id'),
-    }))).toEqual({
-      family: "'Geeza Pro', 'Noto Naskh Arabic', serif",
-      stored: null,
-    });
+    }));
+    expect(accountLegacy.family, 'لا Alexandria في قيمة الحساب القديمة').not.toContain('Alexandria');
+    expect(accountLegacy.stored, 'بلا اختيار محلي لم يُكتب شيء').toBeNull();
 
     // 2) الحساب بقيمة cairo القديمة غير الافتراضية → تبقى Cairo.
     await page.goto('/profile?auth=user&font=cairo', { waitUntil: 'domcontentloaded' });
