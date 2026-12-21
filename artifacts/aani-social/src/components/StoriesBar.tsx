@@ -70,7 +70,7 @@ import {
 type Point = { x: number; y: number };
 
 // أعمدة ملف صاحب القصة الأصلية — avatar_url مطلوب صريحاً لصورة المتداخلة
-const ORIGINAL_AUTHOR_COLUMNS = 'id, username, full_name, display_name, avatar_url, gender';
+const ORIGINAL_AUTHOR_COLUMNS = 'id, username, full_name, display_name, avatar_url, gender, is_verified';
 
 async function fetchProfileAuthor(profileId: string): Promise<StoryAuthor | null> {
   const { data, error } = await supabase

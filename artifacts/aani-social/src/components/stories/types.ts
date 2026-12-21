@@ -253,6 +253,7 @@ export function normalizeStoryAuthor(value: unknown): StoryAuthor | null {
       : {}),
     ...(typeof value.bio === 'string' ? { bio: value.bio } : {}),
     ...(typeof value.is_private === 'boolean' ? { is_private: value.is_private } : {}),
+    ...(typeof value.is_verified === 'boolean' ? { is_verified: value.is_verified } : {}),
   };
 }
 

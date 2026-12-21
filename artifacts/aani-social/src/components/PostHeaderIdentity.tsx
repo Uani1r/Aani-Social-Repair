@@ -5,6 +5,7 @@ import { MoreHorizontal, X } from 'lucide-react';
 import Avatar from '@/components/Avatar';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { displayName, getPostMentions, taggedMentionDisplayName, type Post, type PostMetadataTag, type Profile } from '@/lib/types';
 
@@ -115,7 +116,7 @@ function TaggedUsersSheet({ mentions, onClose }: TaggedUsersSheetProps) {
 
     void supabase
       .from('profiles')
-      .select('id, username, full_name, display_name, avatar_url, gender')
+      .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
       .in('id', ids)
       .then(({ data }) => {
         if (!active) return;
@@ -172,13 +173,24 @@ function TaggedUsersSheet({ mentions, onClose }: TaggedUsersSheetProps) {
             >
               <Avatar profile={profile} large />
               <div className="min-w-0 flex-1">
-                <FitSingleLineName
-                  text={taggedMentionDisplayName(mention)}
-                  className="min-w-0 max-w-full"
-                  contentClassName="text-[13px] font-semibold text-white"
+                <div
+                  className={`${profile.is_verified === true ? 'user-identity-name-row user-identity-name-row-badge-inline' : 'user-identity-name-row'} min-w-0`}
+                  data-name-row="true"
                 >
-                  {taggedMentionDisplayName(mention)}
-                </FitSingleLineName>
+                  <FitSingleLineName
+                    text={taggedMentionDisplayName(mention)}
+                    className={`min-w-0 max-w-full${profile.is_verified === true ? ' user-identity-name' : ''}`}
+                    contentClassName="text-[13px] font-semibold text-white"
+                    keepBadgeInline={profile.is_verified === true}
+                  >
+                    {taggedMentionDisplayName(mention)}
+                  </FitSingleLineName>
+                  {profile.is_verified === true ? (
+                    <span className="user-identity-badge">
+                      <VerifiedBadge />
+                    </span>
+                  ) : null}
+                </div>
                 <FitSingleLineName
                   text={`@${mention.label}`}
                   dir="ltr"

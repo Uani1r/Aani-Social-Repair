@@ -9,6 +9,7 @@ import { postShareUrl } from '@/lib/interactions';
 import { displayName, normalizePostMetadata, type PostMetadataTag, type Profile } from '@/lib/types';
 import PostMetadataChips from '@/components/PostMetadataChips';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import PostImagePreview from '@/components/PostImagePreview';
 import PostVideoPreview from '@/components/PostVideoPreview';
 import { SignedImage } from '@/components/SignedMedia';
@@ -61,7 +62,7 @@ export default function SharedPostPreview({
 
         const { data: a } = await supabase
           .from('profiles')
-          .select('id, username, full_name, display_name, avatar_url, gender')
+          .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
           .eq('id', p.user_id)
           .maybeSingle();
 
@@ -155,13 +156,24 @@ export default function SharedPostPreview({
           {loading ? (
             <SkeletonLine width="w-24" className="h-3.5" />
           ) : (
-            <FitSingleLineName
-              text={info?.author ? displayName(info.author) : 'منشور على آني'}
-              className="min-w-0 flex-1"
-              contentClassName="text-[14px] font-bold text-[#f5f5f5]"
+            <div
+              className={`${info?.author?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0 flex-1`}
+              data-name-row="true"
             >
-              {info?.author ? displayName(info.author) : 'منشور على آني'}
-            </FitSingleLineName>
+              <FitSingleLineName
+                text={info?.author ? displayName(info.author) : 'منشور على آني'}
+                className={`min-w-0 max-w-full${info?.author?.is_verified === true ? ' user-identity-name' : ''}`}
+                contentClassName="text-[14px] font-bold text-[#f5f5f5]"
+                keepBadgeInline={info?.author?.is_verified === true}
+              >
+                {info?.author ? displayName(info.author) : 'منشور على آني'}
+              </FitSingleLineName>
+              {info?.author?.is_verified === true ? (
+                <span className="user-identity-badge">
+                  <VerifiedBadge />
+                </span>
+              ) : null}
+            </div>
           )}
         </header>
         {loading ? (

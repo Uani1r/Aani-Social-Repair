@@ -264,12 +264,12 @@ export default function VideoPreviewModal({
         try {
           const [usernameResult, nameResult] = await Promise.all([
             supabase.from('profiles')
-              .select('id, username, full_name, display_name, avatar_url, gender')
+              .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
               .neq('id', userId)
               .ilike('username', `%${term}%`)
               .limit(8),
             supabase.from('profiles')
-              .select('id, username, full_name, display_name, avatar_url, gender')
+              .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
               .neq('id', userId)
               .or(`full_name.ilike.%${term}%,display_name.ilike.%${term}%`)
               .limit(8),
@@ -1025,6 +1025,7 @@ export default function VideoPreviewModal({
                   <UserIdentity
                     name={displayName(person)}
                     username={person.username}
+                    verified={(person as { is_verified?: boolean }).is_verified === true}
                     className="min-w-0 flex-1"
                     nameClassName="text-xs font-semibold text-white"
                     usernameClassName="text-[10px] text-white/50"

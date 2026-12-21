@@ -118,7 +118,7 @@ export default function ProfileStoryArchiveView({ userId, onHighlightAdded }: Pr
       }
 
       const { data: author, error: authorError } = archivedStories.length
-        ? await supabase.from('profiles').select('id, username, full_name, display_name, avatar_url').eq('id', userId).maybeSingle()
+        ? await supabase.from('profiles').select('id, username, full_name, display_name, avatar_url, is_verified').eq('id', userId).maybeSingle()
         : { data: null, error: null };
       if (requestId !== requestIdRef.current) return;
       if (authorError) console.warn('[profile archive] تعذر تحميل ملف صاحب القصص المؤرشفة:', authorError);

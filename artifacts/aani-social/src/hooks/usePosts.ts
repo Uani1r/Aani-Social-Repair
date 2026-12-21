@@ -176,6 +176,7 @@ function normalizePostProfile(value: unknown): Profile | null {
       : undefined,
     avatar_url: typeof value.avatar_url === 'string' ? value.avatar_url : null,
     bio: typeof value.bio === 'string' ? value.bio : '',
+    is_verified: value.is_verified === true,
   };
 }
 
@@ -263,7 +264,7 @@ async function fetchGlobalRepostsStrict(destination: 'feed' | 'reels'): Promise<
     ]));
     const { data: profileData } = await supabase
       .from('profiles')
-      .select('id, username, full_name, display_name, avatar_url, gender')
+      .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
       .in('id', profileIds);
     const profiles = profileMap(profileData);
 
@@ -620,7 +621,7 @@ async function fetchPersonalizedFeedPosts(currentUserId: string): Promise<Post[]
     const profileIds = [...new Set([...authorIds, ...reposterIds])];
     const { data: profileData } = await supabase
       .from('profiles')
-      .select('id, username, full_name, display_name, avatar_url, gender')
+      .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
       .in('id', profileIds);
     const profMap = profileMap(profileData);
 
@@ -833,7 +834,7 @@ async function fetchPersonalizedReelPosts(currentUserId: string): Promise<Post[]
     const profileIds = [...new Set([...authorIds, ...reposterIds])];
     const { data: profileData } = await supabase
       .from('profiles')
-      .select('id, username, full_name, display_name, avatar_url, gender')
+      .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
       .in('id', profileIds);
     const profMap = profileMap(profileData);
 
@@ -1102,7 +1103,7 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
         let formatted: Post[] = [];
         if (rawPosts.length > 0) {
           const uIds = [...new Set(rawPosts.map(post => post.user_id))];
-          const { data: profileData } = await supabase.from('profiles').select('id, username, full_name, display_name, avatar_url, gender').in('id', uIds);
+          const { data: profileData } = await supabase.from('profiles').select('id, username, full_name, display_name, avatar_url, gender, is_verified').in('id', uIds);
           const profMap = profileMap(profileData);
 
           formatted = rawPosts.map(post => ({
@@ -1196,11 +1197,11 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
           const authorIds = [...new Set(allRaw.map(post => post.user_id))];
           const { data: profileData } = await supabase
             .from('profiles')
-            .select('id, username, full_name, display_name, avatar_url, gender')
+            .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
             .in('id', authorIds);
           const { data: reposterProfileData } = await supabase
             .from('profiles')
-            .select('id, username, full_name, display_name, avatar_url, gender')
+            .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
             .eq('id', targetUserId)
             .maybeSingle();
 
@@ -1280,7 +1281,7 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
         let formatted: Post[] = [];
         if (rawPosts.length > 0) {
           const uIds = [...new Set(rawPosts.map(post => post.user_id))];
-          const { data: profileData } = await supabase.from('profiles').select('id, username, full_name, display_name, avatar_url, gender').in('id', uIds);
+          const { data: profileData } = await supabase.from('profiles').select('id, username, full_name, display_name, avatar_url, gender, is_verified').in('id', uIds);
           const profMap = profileMap(profileData);
 
           formatted = rawPosts.map(post => ({

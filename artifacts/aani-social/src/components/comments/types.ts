@@ -4,6 +4,7 @@ export type MentionCandidate = {
   full_name: string | null;
   display_name?: string | null;
   avatar_url: string | null;
+  is_verified?: boolean;
 };
 
 export type CommentComposerProfile = {

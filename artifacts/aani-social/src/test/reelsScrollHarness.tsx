@@ -13,13 +13,24 @@
  * no Supabase project and no secret are involved.
  */
 import { createRoot } from 'react-dom/client';
-import { Fragment } from 'react';
+import { Fragment, useEffect, useState } from 'react';
+import { Router as WouterRouter, useLocation } from 'wouter';
 
 import ReelSlide from '@/components/ReelSlide';
-import type { Post } from '@/lib/types';
+import Shell from '@/components/shell/Shell';
+import type { Post, Profile } from '@/lib/types';
 import '@/index.css';
 
 const OWNER_ID = 'a0000000-0000-4000-8000-00000000000a';
+
+const CURRENT_PROFILE: Profile = {
+  id: 'user-me',
+  username: 'me',
+  full_name: 'صاحب الحساب',
+  display_name: 'صاحب الحساب',
+  avatar_url: null,
+  bio: '',
+};
 
 const AUTHOR = {
   id: OWNER_ID,
@@ -129,9 +140,8 @@ const noopWithId = (_postId: string) => undefined;
 
 const reels = [0, 1, 2, 3].map(reelPost);
 
-function ReelsHarness() {
-  return (
-    <div id="reels-scroll-test" className="reels-container">
+function ReelSlides() {
+  return <div id="reels-scroll-test" className="reels-container">
       {reels.map((post, index) => (
         <Fragment key={post.id}>
           <ReelSlide
@@ -156,7 +166,38 @@ function ReelsHarness() {
           ) : null}
         </Fragment>
       ))}
-    </div>
+    </div>;
+}
+
+function HarnessGate() {
+  const [path, setLocation] = useLocation();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (path !== '/reels') setLocation('/reels', { replace: true });
+    else setReady(true);
+  }, [path, setLocation]);
+  const noop = () => undefined;
+  return (
+    <Shell
+      profile={CURRENT_PROFILE}
+      onProfileUpdate={noop}
+      userId={CURRENT_PROFILE.id}
+      onSignOut={noop}
+      onOpenComments={noop}
+      onOpenStory={noop}
+      NotificationsModalComponent={() => null}
+      headerStories={null}
+    >
+      {ready ? <ReelSlides /> : null}
+    </Shell>
+  );
+}
+
+function ReelsHarness() {
+  return (
+    <WouterRouter>
+      <HarnessGate />
+    </WouterRouter>
   );
 }
 

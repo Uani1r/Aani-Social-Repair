@@ -107,6 +107,7 @@ async function openReelsHarness(page: Page): Promise<void> {
   });
   await page.goto('/reels-scroll-test.html', { waitUntil: 'domcontentloaded' });
   await expect(page.locator(CONTAINER)).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('nav.mobile-nav')).toBeVisible({ timeout: 30_000 });
   await expect.poll(async () => (await readState(page)).slides.length, { timeout: 30_000 })
     .toBe(5);
   await expect.poll(async () => {
@@ -274,5 +275,136 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     expect(settled.slides.map(slide => slide.adPlaceholder)).toEqual([
       false, false, true, false, false,
     ]);
+  });
+
+  test('الشريط السفلي في الريلز: مصدر التمرير .reels-container والاتجاه يحكم الحالة', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openReelsHarness(page);
+
+    const readNav = () => page.evaluate(() => {
+      const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (!nav || !container) throw new Error('nav or reels container is not mounted');
+      return {
+        hidden: nav.classList.contains('is-hidden'),
+        pointerEvents: window.getComputedStyle(nav).pointerEvents,
+        scrollTop: container.scrollTop,
+        height: container.clientHeight,
+      };
+    });
+    const setReelsScroll = (top: number) => page.evaluate((value) => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (!container) throw new Error('reels container is not mounted');
+      container.scrollTop = value;
+    }, top);
+    const touch = (steps: Array<{ type: string; y: number }>) => page.evaluate((moves) => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (!container) return 'missing';
+      if (typeof window.TouchEvent !== 'function') return 'no-touchevent';
+      const makeTouch = (clientY: number): Touch => {
+        if (typeof Touch === 'function') {
+          return new Touch({ identifier: 1, target: container, clientX: 120, clientY });
+        }
+        return { identifier: 1, target: container, clientX: 120, clientY } as unknown as Touch;
+      };
+      try {
+        for (const step of moves) {
+          const active = step.type !== 'touchend' && step.type !== 'touchcancel';
+          const point = makeTouch(step.y);
+          const touches = active ? [point] : [];
+          container.dispatchEvent(new TouchEvent(step.type, {
+            bubbles: true,
+            cancelable: true,
+            touches,
+            targetTouches: touches,
+            changedTouches: [point],
+          }));
+        }
+        return 'dispatched';
+      } catch (error) {
+        return `error:${error instanceof Error ? error.message : String(error)}`;
+      }
+    }, steps);
+
+    expect((await readNav()).hidden).toBe(false);
+
+    // أول حركة للأسفل في .reels-container تُخفيه، والاستمرار يبقيه مخفياً.
+    await setReelsScroll(200);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+    await setReelsScroll(400);
+    expect((await readNav()).hidden, 'يبقى مخفياً أثناء الاستمرار للأسفل').toBe(true);
+
+    // أول حركة للأعلى ولو قصيرة تُظهره من أي موضع.
+    await setReelsScroll(394);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
+    await setReelsScroll(200);
+    expect((await readNav()).hidden, 'يبقى ظاهراً أثناء الاستمرار للأعلى').toBe(false);
+
+    // انعكاس الاتجاه للأسفل يُخفيه، والوصول إلى أعلى الحاوية يُظهره.
+    await setReelsScroll(206);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+    await setReelsScroll(0);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
+
+    // اللمس: حركة قصيرة تكفي، والانعكاس فوري، ولا يغيّر موضع الريل الحالي.
+    await scrollToSlide(page, 1);
+    await expectActiveVideo(page, 'ree22222-2222-4222-8222-222222222222');
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+    const before = await readNav();
+    const dispatched = await touch([
+      { type: 'touchstart', y: 260 },
+      { type: 'touchmove', y: 261 },
+    ]);
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
+    const afterShow = await readNav();
+    expect(afterShow.scrollTop, 'إظهار الشريط لا يحرّك الريلز').toBeCloseTo(before.scrollTop, 0);
+    await touch([
+      { type: 'touchmove', y: 320 },
+      { type: 'touchend', y: 320 },
+    ]);
+    expect((await readNav()).hidden, 'يبقى ظاهراً أثناء الاستمرار للأسفل').toBe(false);
+    await expectActiveVideo(page, 'ree22222-2222-4222-8222-222222222222');
+
+    await touch([
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 297 },
+      { type: 'touchmove', y: 220 },
+      { type: 'touchend', y: 220 },
+    ]);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+    await touch([
+      { type: 'touchstart', y: 200 },
+      { type: 'touchmove', y: 204 },
+      { type: 'touchmove', y: 260 },
+      { type: 'touchend', y: 260 },
+    ]);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
+    expect((await readNav()).scrollTop, 'اللمس لا يغيّر موضع الريل').toBeCloseTo(before.scrollTop, 0);
+    await expectActiveVideo(page, 'ree22222-2222-4222-8222-222222222222');
+
+    // حوار مفتوح يمنع المعالجة، ثم يعود الاتجاه للعمل بعد إغلاقه.
+    await page.evaluate(() => {
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', 'dialog');
+      dialog.id = 'reels-bottom-nav-dialog';
+      document.body.appendChild(dialog);
+    });
+    await touch([
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 250 },
+      { type: 'touchend', y: 250 },
+    ]);
+    expect((await readNav()).hidden, 'الحوار يمنع الإخفاء').toBe(false);
+    await page.evaluate(() => document.getElementById('reels-bottom-nav-dialog')?.remove());
+    await touch([
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 280 },
+      { type: 'touchend', y: 280 },
+    ]);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+    expect((await readNav()).pointerEvents, 'قابل للنقر أثناء الانتقال').not.toBe('none');
+    expect(errors).toEqual([]);
   });
 });

@@ -174,7 +174,7 @@ export default function SoundPickerSheet() {
         if (creatorIds.length > 0) {
           const { data: profileRows } = await supabase
             .from('profiles')
-            .select('id, username, full_name, display_name, avatar_url, gender')
+            .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
             .in('id', creatorIds);
           if (!active) return;
           const profiles = new Map<string, Profile>();
@@ -642,15 +642,14 @@ export default function SoundPickerSheet() {
                         </button>
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-semibold text-white">{sound.title}</p>
-                          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5" data-name-row="true">
+                          <div className="mt-0.5 flex min-w-0 items-center gap-1.5" data-name-row="true">
                             <Avatar profile={sound.creator || null} />
-                            <FitSingleLineName
-                              text={displayName(sound.creator || null) || 'مستخدم'}
+                            <UserIdentity
+                              name={displayName(sound.creator || null) || 'مستخدم'}
+                              verified={(sound.creator as { is_verified?: boolean } | null | undefined)?.is_verified === true}
                               className="min-w-0 flex-1"
-                              contentClassName="text-xs text-zinc-500"
-                            >
-                              {displayName(sound.creator || null) || 'مستخدم'}
-                            </FitSingleLineName>
+                              nameClassName="text-xs text-zinc-500"
+                            />
                           </div>
                           {blockedId === sound.id && (
                             <button

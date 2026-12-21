@@ -75,7 +75,7 @@ const ShareSheet: React.FC<ShareSheetProps> = ({
 
     void supabase
       .from('profiles')
-      .select('full_name, display_name, username')
+      .select('full_name, display_name, username, is_verified')
       .eq('id', currentUserId)
       .maybeSingle()
       .then(({ data }) => {

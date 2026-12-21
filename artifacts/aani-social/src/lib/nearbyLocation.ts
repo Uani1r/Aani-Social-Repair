@@ -50,6 +50,7 @@ export type NearbyPerson = {
   governorate_name_ar?: string | null;
   district_name_ar?: string | null;
   sub_district_name_ar?: string | null;
+  is_verified?: boolean;
 };
 
 /** اسم المنطقة المطبقة للعرض (أعمق مستوى مختار). */
@@ -390,7 +391,26 @@ export async function fetchNearbyPeople(params: {
     governorate_name_ar?: string | null;
     district_name_ar?: string | null;
     sub_district_name_ar?: string | null;
+    is_verified?: boolean;
   }>;
+
+  const verifiedIds = rows.map(person => person?.id).filter((id): id is string => typeof id === 'string' && Boolean(id));
+  if (verifiedIds.length > 0) {
+    const { data: verificationRows } = await supabase
+      .from('profiles')
+      .select('id, is_verified')
+      .in('id', verifiedIds);
+    const verificationById = new Map<string, boolean>();
+    (Array.isArray(verificationRows) ? verificationRows : []).forEach(row => {
+      const record = row as { id?: unknown; is_verified?: unknown };
+      if (typeof record.id === 'string') verificationById.set(record.id, record.is_verified === true);
+    });
+    rows.forEach(person => {
+      if (person && typeof person.id === 'string') {
+        person.is_verified = verificationById.get(person.id) === true;
+      }
+    });
+  }
 
   return {
     data: rows.filter((person) => Boolean(person?.id)),

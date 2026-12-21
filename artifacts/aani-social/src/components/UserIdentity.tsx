@@ -72,29 +72,48 @@ export default function UserIdentity({
           عند الحاجة. والشارة مجاورة للاسم خارج صندوق التمرير، فلا تغيب مع اسم
           طويل يُمرَّر أفقياً ولا تُضغط ولا تُخفى. */}
       <div
-        className={`user-identity-name-row${showBadge ? ' user-identity-name-row-badge-inline' : ''}`}
+        className="user-identity-name-row"
         style={{ columnGap: `${NAME_ROW_GAP_PX}px` }}
         {...{ [NAME_ROW_ATTR]: 'true' }}
       >
-        <FitSingleLineName
-          text={rawText}
-          dir={nameDirection}
-          className={`user-identity-name ${IDENTITY_NAME_CLASS}`}
-          contentClassName={`text-right ${nameClassName}`}
-          onFitModeChange={setNameFitMode}
-          onBaseFontSize={setNameBaseFontSize}
-          keepBadgeInline={showBadge}
-        >
-          {name}
-        </FitSingleLineName>
         {showBadge ? (
-          <span
-            className="user-identity-badge"
-            style={nameBaseFontSize ? { fontSize: `${nameBaseFontSize}px` } : undefined}
+          <div
+            className="user-identity-name-row-badge-inline w-fit max-w-full min-w-0"
+            style={{ columnGap: `${NAME_ROW_GAP_PX}px` }}
+            {...{ [NAME_ROW_ATTR]: 'true' }}
           >
-            <VerifiedBadge />
-          </span>
-        ) : null}
+            <FitSingleLineName
+              text={rawText}
+              dir={nameDirection}
+              className={`user-identity-name ${IDENTITY_NAME_CLASS}`}
+              contentClassName={`text-right ${nameClassName}`}
+              onFitModeChange={setNameFitMode}
+              onBaseFontSize={setNameBaseFontSize}
+              keepBadgeInline={showBadge}
+            >
+              {name}
+            </FitSingleLineName>
+            {showBadge ? (
+              <span
+                className="user-identity-badge"
+                style={nameBaseFontSize ? { fontSize: `${nameBaseFontSize}px` } : undefined}
+              >
+                <VerifiedBadge />
+              </span>
+            ) : null}
+          </div>
+        ) : (
+          <FitSingleLineName
+            text={rawText}
+            dir={nameDirection}
+            className={`user-identity-name ${IDENTITY_NAME_CLASS}`}
+            contentClassName={`text-right ${nameClassName}`}
+            onFitModeChange={setNameFitMode}
+            onBaseFontSize={setNameBaseFontSize}
+          >
+            {name}
+          </FitSingleLineName>
+        )}
         {trailingNode}
       </div>
       {visibleUsername && (

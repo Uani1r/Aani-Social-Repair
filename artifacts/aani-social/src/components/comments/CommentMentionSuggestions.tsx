@@ -52,6 +52,7 @@ const CommentMentionSuggestions: React.FC<CommentMentionSuggestionsProps> = ({
           <UserIdentity
             name={displayName(person)}
             username={person.username}
+            verified={person.is_verified === true}
             className="min-w-0 flex-1"
             nameClassName="font-bold text-white"
             usernameClassName="text-[10px] text-zinc-500"

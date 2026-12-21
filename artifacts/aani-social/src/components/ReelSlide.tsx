@@ -6,6 +6,7 @@ import {
 import Avatar from '@/components/Avatar';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import PostHeaderIdentity from '@/components/PostHeaderIdentity';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import RepostIcon from '@/components/RepostIcon';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
 import { useFeedVideoGestures } from '@/hooks/useFeedVideoGestures';
@@ -775,13 +776,24 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
         >
           <span className="reel-repost-avatar"><Avatar profile={post.repost_attribution} /></span>
           <span className="reel-repost-copy" data-name-row="true">
-            <FitSingleLineName
-              text={displayName(post.repost_attribution)}
-              className="reel-repost-name min-w-0 max-w-full"
-              contentClassName="text-[13px] font-bold"
+            <span
+              className={`${post.repost_attribution.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+              data-name-row="true"
             >
-              {displayName(post.repost_attribution)}
-            </FitSingleLineName>
+              <FitSingleLineName
+                text={displayName(post.repost_attribution)}
+                className={`reel-repost-name min-w-0 max-w-full${post.repost_attribution.is_verified === true ? ' user-identity-name' : ''}`}
+                contentClassName="text-[13px] font-bold"
+                keepBadgeInline={post.repost_attribution.is_verified === true}
+              >
+                {displayName(post.repost_attribution)}
+              </FitSingleLineName>
+              {post.repost_attribution.is_verified === true ? (
+                <span className="user-identity-badge">
+                  <VerifiedBadge />
+                </span>
+              ) : null}
+            </span>
             <span>أعاد النشر</span>
             <Repeat size={14} aria-hidden="true" />
           </span>

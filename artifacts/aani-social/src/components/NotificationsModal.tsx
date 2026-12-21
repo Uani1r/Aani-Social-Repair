@@ -7,6 +7,7 @@ import {
 
 import FollowRequestsSection from '@/components/FollowRequestsSection';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import PushNotificationsControl from '@/components/PushNotificationsControl';
 import { SignedImage } from '@/components/SignedMedia';
 import { NotificationsSkeleton } from '@/components/Skeletons';
@@ -494,7 +495,7 @@ export default function NotificationsModal({
           if (actorIds.length) {
             const { data: profiles } = await supabase
               .from('profiles')
-              .select('id,username,full_name,display_name,avatar_url,gender')
+              .select('id,username,full_name,display_name,avatar_url,gender,is_verified')
               .in('id', actorIds);
             if (!active) return;
             const profileMap = new Map(((profiles || []) as Profile[]).map(person => [person.id, person]));
@@ -821,13 +822,24 @@ export default function NotificationsModal({
           <span className="min-w-0 flex-1">
             <span className="block text-[14px] leading-6" data-name-row="true">
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 gap-y-0.5">
-                <FitSingleLineName
-                  text={actorName}
-                  className="min-w-0 max-w-full"
-                  contentClassName="font-bold"
+                <span
+                  className={`${item.actor?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                  data-name-row="true"
                 >
-                  {actorName}
-                </FitSingleLineName>
+                  <FitSingleLineName
+                    text={actorName}
+                    className={`min-w-0 max-w-full${item.actor?.is_verified === true ? ' user-identity-name' : ''}`}
+                    contentClassName="font-bold"
+                    keepBadgeInline={item.actor?.is_verified === true}
+                  >
+                    {actorName}
+                  </FitSingleLineName>
+                  {item.actor?.is_verified === true ? (
+                    <span className="user-identity-badge">
+                      <VerifiedBadge />
+                    </span>
+                  ) : null}
+                </span>
                 <span>{action}</span>
               </span>
             </span>

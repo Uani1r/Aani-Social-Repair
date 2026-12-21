@@ -938,7 +938,6 @@ body.aani-chrome-hidden .topbar {
 .mobile-nav.is-hidden {
   transform: translate3d(0, 120%, 0) scale(0.94);
   opacity: 0;
-  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1009,12 +1008,16 @@ body.aani-chrome-hidden .topbar {
 /* الاسم وشارة التوثيق في صف أفقي واحد دائماً: الشارة ثابتة خارج صندوق التمرير،
    والاسم يأخذ المساحة المتبقية ويصغر ثم يُمرَّر أفقياً داخل مساحته فقط. */
 .user-identity-name-row-badge-inline {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
   flex-wrap: nowrap;
   align-items: center;
 }
 
 .user-identity-name-row-badge-inline > .user-identity-name {
-  flex: 1 1 0%;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
