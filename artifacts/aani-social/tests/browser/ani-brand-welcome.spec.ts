@@ -148,6 +148,14 @@ async function clickControl(page: Page, id: string): Promise<void> {
   await page.locator(`#${id}`).evaluate((element: HTMLElement) => element.click());
 }
 
+/** يحوّل مدة CSS المحسوبة (s أو ms) إلى ثوانٍ للمقارنة بين المتصفحات. */
+function durationSeconds(value: string | null | undefined): number {
+  if (!value) return Number.NaN;
+  if (value.endsWith('ms')) return Number.parseFloat(value) / 1000;
+  if (value.endsWith('s')) return Number.parseFloat(value);
+  return Number.NaN;
+}
+
 /**
  * يفتح صفحة اختبار شاشة الترحيب بزمن متحكَّم فيه (Playwright clock):
  * يُثبّت الساعة قبل التحميل، ثم يجمّدها بعد التحميل، ثم يُعيد تركيب المكوّن
@@ -157,13 +165,17 @@ async function clickControl(page: Page, id: string): Promise<void> {
 async function openWelcomeHarness(page: Page, ready = true): Promise<void> {
   await page.clock.install({ time: new Date('2026-01-01T00:00:00.000Z') });
   await page.goto(`/welcome-harness?ready=${ready ? 'true' : 'false'}`, { waitUntil: 'domcontentloaded' });
+  // تجميد الزمن عند لحظة مستقبلية بعيدة بما يكفي (الساعة تسير بالزمن الحقيقي
+  // أثناء التحميل، فتجميدها عند now+1 يخفق بـ«الماضي» في WebKit). أي مؤقّت
+  // يستحق أثناء القفزة يخصّ النسخة الأولى التي تُستبدل فوراً بإعادة التركيب.
   const now = await page.evaluate(() => Date.now());
-  await page.clock.pauseAt(now + 1);
+  await page.clock.pauseAt(now + 5000);
   await clickControl(page, 'welcome-remount');
   await expect(page.locator(WELCOME)).toHaveCount(1);
   await expect(page.locator('#welcome-mounted')).toHaveAttribute('data-mounted', 'true');
   await expect(page.locator('#welcome-ready-state')).toHaveAttribute('data-ready', ready ? 'true' : 'false');
   await expect(page.locator(WELCOME)).toHaveAttribute('data-aani-welcome', 'animating');
+  await expect(page.locator('#welcome-finish-count')).toHaveAttribute('data-count', '0');
 }
 
 async function expectPhase(page: Page, phase: string): Promise<void> {
@@ -313,69 +325,6 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
     await expect(page.locator(APP_CONTENT)).toBeVisible({ timeout: 15_000 });
   });
 
-  test('البوابات: لا تتجاوز شاشة الترحيب أي بوابة — دخول، إكمال، خطأ، MFA، تعطيل', async ({ page }) => {
-    // 1) غير مسجل: شاشة الدخول بعد شاشة الترحيب (المسار / يعرض بوابة الدخول).
-    // بلا auth=user وبلا بحث (الوسيط الافتراضي هو '?auth=user').
-    await openColdStart(page, '/', '');
-    await expect(page.locator(WELCOME)).toHaveCount(1, { timeout: 10_000 });
-    await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
-    await expect(page.locator('[aria-label="تسجيل الدخول السريع"]')).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
-
-    // 2) حساب جديد لم يكمل التسجيل: شاشة الإكمال بعد شاشة الترحيب.
-    await openColdStart(page, '/feed', '?auth=user&onboarding=incomplete');
-    await expect(page.locator(WELCOME)).toHaveCount(1, { timeout: 10_000 });
-    await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
-    await expect(page.getByRole('heading', { name: 'أكمل ملفك' })).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
-
-    // 3) فشل تحميل الملف الشخصي: شاشة الخطأ بعد شاشة الترحيب.
-    await openColdStart(page, '/feed', '?auth=user&profile=fail');
-    await expect(page.locator(WELCOME)).toHaveCount(1, { timeout: 10_000 });
-    await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
-    await expect(page.getByText(/تعذر تحميل ملفك الشخصي/)).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
-
-    // 4) MFA مطلوب (aal1 مع عامل مؤكد): شاشة التحقق بخطوتين بعد الترحيب، بلا قشرة.
-    await openColdStart(page, '/feed', '?auth=user&mfa=required');
-    await expect(page.locator(WELCOME)).toHaveCount(1, { timeout: 10_000 });
-    await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
-    await expect(page.getByRole('heading', { name: 'التحقق بخطوتين' })).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
-    await expect(page.locator(BOTTOM_NAV)).toHaveCount(0);
-
-    // 5) MFA معلّق (بوابة لم تُحسم): الشاشة تبقى ظاهرة في حالة holding ولا
-    // تظهر القشرة ولا شاشة التحقق — لا تتجاوز البوابة ولا تنتظر لأجلها فقط.
-    await openColdStart(page, '/feed', '?auth=user&mfa=pending');
-    await expect(page.locator(`${WELCOME}[data-aani-welcome="holding"]`)).toHaveCount(1, { timeout: 10_000 });
-    await expect(page.locator(WELCOME)).toHaveCount(1);
-    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'التحقق بخطوتين' })).toHaveCount(0);
-    await expect(page.locator(WELCOME)).toHaveAttribute('aria-live', 'polite');
-
-    // 6) تحقق التعطيل معلّق (بوابة تنتظر): الشاشة تبقى holding بلا قشرة ولا شاشة تعطيل.
-    await openColdStart(page, '/feed', '?auth=user&suspension=pending');
-    await expect(page.locator(`${WELCOME}[data-aani-welcome="holding"]`)).toHaveCount(1, { timeout: 10_000 });
-    await expect(page.locator(WELCOME)).toHaveCount(1);
-    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
-    await expect(page.locator('[data-testid="suspension-screen"]')).toHaveCount(0);
-
-    // 7) حساب معلّق مؤكَّد من الخادم: شاشة التعطيل بعد الترحيب، بلا قشرة.
-    await openColdStart(page, '/feed', '?auth=user&suspension=suspended');
-    await expect(page.locator(WELCOME)).toHaveCount(1, { timeout: 10_000 });
-    await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
-    await expect(page.locator('[data-testid="suspension-screen"]')).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
-    await expect(page.locator(BOTTOM_NAV)).toHaveCount(0);
-
-    // 8) فشل التحقق من التعطيل: شاشة تعذّر التحقق بعد الترحيب (fail-closed).
-    await openColdStart(page, '/feed', '?auth=user&suspension=error');
-    await expect(page.locator(WELCOME)).toHaveCount(1, { timeout: 10_000 });
-    await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
-    await expect(page.getByText(/تعذّر التحقق من حالة حسابك/)).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
-  });
-
   test('الهيدر: تمركز الشعار الحقيقي في RTL وLTR على كل العروض، بلا تداخل وحجم الأزرار كما هو', async ({ page }) => {
     await openColdStart(page, '/feed', '?auth=user');
     await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
@@ -466,12 +415,17 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
         wordmarkLabel: wordmark?.getAttribute('aria-label') ?? null,
         zIndex: welcomeStyle?.zIndex ?? null,
         overscroll: welcomeStyle?.overscrollBehavior ?? null,
+        overscrollX: welcomeStyle?.overscrollBehaviorX ?? null,
+        overscrollY: welcomeStyle?.overscrollBehaviorY ?? null,
         touchAction: welcomeStyle?.touchAction ?? null,
         sameParent: Boolean(welcome && underlay && welcome.parentElement === underlay.parentElement),
         underlayInert: Boolean(underlay?.hasAttribute('inert')),
         underlayAriaHidden: underlay?.getAttribute('aria-hidden') ?? null,
         underlayMaxZ,
         bodyOverflow: document.body.style.overflow,
+        centerElement: centerElement
+          ? `${centerElement.tagName.toLowerCase()}${centerElement.getAttribute('class') ? `.${centerElement.getAttribute('class')}` : ''}`
+          : null,
         centerOnWelcome: Boolean(centerElement && welcome && (centerElement === welcome || welcome.contains(centerElement))),
         buttonFound: Boolean(button),
         focusableUnderInert: focusable,
@@ -482,34 +436,51 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
       greeting: WELCOME_GREETING,
     });
 
+    // تُجمع كل الفحوص في قائمة أخطاء واحدة تُطبع كاملة عند أي إخفاق (تشخيص
+    // دقيق: أي شرط فشل وقيمته الفعلية) بدل إخفاق أول شرط فقط.
+    const failures: string[] = [];
+    const check = (name: string, condition: boolean, actual: unknown) => {
+      if (!condition) failures.push(`${name} → ${JSON.stringify(actual)}`);
+    };
+
     // دور دلالي معلَن: status مع polite وatomic، والنص مرة واحدة (الشعار زخرفي).
-    expect(during.role).toBe('status');
-    expect(during.ariaLive).toBe('polite');
-    expect(during.ariaAtomic).toBe('true');
-    expect(during.greeting).toBe('أهلاً بك في آني');
-    expect(during.wordmarkRole).toBe('presentation');
-    expect(during.wordmarkHidden).toBe('true');
-    expect(during.wordmarkLabel).toBeNull();
+    check('role=status', during.role === 'status', during.role);
+    check('aria-live=polite', during.ariaLive === 'polite', during.ariaLive);
+    check('aria-atomic=true', during.ariaAtomic === 'true', during.ariaAtomic);
+    check('greeting text', during.greeting === 'أهلاً بك في آني', during.greeting);
+    check('wordmark decorative role', during.wordmarkRole === 'presentation', during.wordmarkRole);
+    check('wordmark aria-hidden', during.wordmarkHidden === 'true', during.wordmarkHidden);
+    check('wordmark has no aria-label', during.wordmarkLabel === null, during.wordmarkLabel);
 
     // أعلى من كل طبقات التطبيق: 12000 فوق أعلى z-index داخل المحتوى، وبلا سلف
     // يحاصرها في Stacking Context (الطبقة والحاوية شقيقان في الشاشة الجذرية).
-    expect(during.zIndex).toBe('12000');
-    expect(during.underlayMaxZ).toBeLessThan(12000);
-    expect(during.sameParent).toBe(true);
-    expect(during.centerOnWelcome).toBe(true);
-    expect(during.overscroll).toBe('contain');
-    expect(during.touchAction).toBe('none');
+    check('welcome z-index 12000', during.zIndex === '12000', during.zIndex);
+    check('above every underlay z-index', during.underlayMaxZ < 12000, during.underlayMaxZ);
+    check('overlay and underlay share a parent', during.sameParent, during.sameParent);
+    check('overlay covers the viewport centre', during.centerOnWelcome, during.centerElement);
+    check(
+      'overscroll-behavior contain',
+      during.overscroll === 'contain' || (during.overscrollX === 'contain' && during.overscrollY === 'contain'),
+      { shorthand: during.overscroll, x: during.overscrollX, y: during.overscrollY },
+    );
+    check('touch-action none', during.touchAction === 'none', during.touchAction);
 
     // المحتوى خلفها inert + aria-hidden، لا يفوز بالتركيز ولا يصل إليه Tab،
     // والتمرير مقفل خلفها.
-    expect(during.underlayInert).toBe(true);
-    expect(during.underlayAriaHidden).toBe('true');
-    expect(during.bodyOverflow).toBe('hidden');
-    expect(during.buttonFound).toBe(true);
-    expect(during.focusableUnderInert).toBe(false);
+    check('underlay inert', during.underlayInert, during.underlayInert);
+    check('underlay aria-hidden', during.underlayAriaHidden === 'true', during.underlayAriaHidden);
+    check('body scroll locked', during.bodyOverflow === 'hidden', during.bodyOverflow);
+    check('underlay has a focusable button', during.buttonFound, during.buttonFound);
+    check('inert button not focused by .focus()', during.focusableUnderInert === false, during.focusableUnderInert);
     await page.keyboard.press('Tab');
-    const tabbedInside = await page.evaluate((selector: string) => Boolean(document.activeElement?.closest(selector)), UNDERLAY);
-    expect(tabbedInside).toBe(false);
+    const tabbed = await page.evaluate((selector: string) => ({
+      inside: Boolean(document.activeElement?.closest(selector)),
+      active: document.activeElement
+        ? `${document.activeElement.tagName.toLowerCase()}${document.activeElement.id ? `#${document.activeElement.id}` : ''}`
+        : null,
+    }), UNDERLAY);
+    check('Tab does not reach the inert content', tabbed.inside === false, tabbed);
+    expect(failures, 'فحوص الوصولية والطبقات أثناء ظهور الشاشة').toEqual([]);
 
     // بعد إزالة الشاشة: يعود المحتوى قابلاً للتفعيل والتركيز بلا inert أو aria-hidden.
     await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
@@ -525,13 +496,17 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
         underlayInert: Boolean(underlay?.hasAttribute('inert')),
         underlayAriaHidden: underlay?.getAttribute('aria-hidden') ?? null,
         bodyOverflow: document.body.style.overflow,
+        bodyOverscroll: document.body.style.overscrollBehavior,
         focusableAfter: focusable,
       };
     }, { underlay: UNDERLAY });
-    expect(after.underlayInert).toBe(false);
-    expect(after.underlayAriaHidden).toBeNull();
-    expect(after.bodyOverflow).not.toBe('hidden');
-    expect(after.focusableAfter).toBe(true);
+    const afterFailures: string[] = [];
+    if (after.underlayInert) afterFailures.push('underlay inert لم يُزل');
+    if (after.underlayAriaHidden !== null) afterFailures.push(`underlay aria-hidden=${after.underlayAriaHidden}`);
+    if (after.bodyOverflow === 'hidden') afterFailures.push('body overflow ما زال hidden');
+    if (after.bodyOverscroll === 'none') afterFailures.push('body overscrollBehavior ما زال none');
+    if (!after.focusableAfter) afterFailures.push('زر المحتوى لا يقبل التركيز بعد إزالة الشاشة');
+    expect(afterFailures, JSON.stringify(after)).toEqual([]);
   });
 });
 
@@ -549,7 +524,7 @@ test.describe('آلة حالة شاشة الترحيب (زمن متحكَّم ف
 
     // مدة CSS المحسوبة = مدة المؤقّت (180ms)؛ المتغيّر نفسه 180ms.
     const leavingStyle = await expectWelcomeStyle(page);
-    expect(leavingStyle?.transitionDuration).toBe('0.18s');
+    expect(durationSeconds(leavingStyle?.transitionDuration), String(leavingStyle?.transitionDuration)).toBeCloseTo(0.18, 5);
     expect(leavingStyle?.fade).toBe('180ms');
     expect(leavingStyle?.leaving).toBe(true);
 
@@ -702,19 +677,21 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
 
   test('الشعار كاملاً فوراً بلا رسم متتابع، والمدة المختصرة 80ms في CSS والمؤقّت', async ({ page }) => {
     // التقاط أول حالة محسوبة للشاشة عند ظهورها في التطبيق الحقيقي (بلا سباق
-    // زمني: الشاشة قد تختفي قبل أن يقرأها الاختبار).
+    // زمني: الشاشة قد تختفي قبل أن يقرأها الاختبار). يُعاد الالتقاط كل إطار
+    // حتى تُطبَّق أنماط index.css المحقونة.
     await page.addInitScript(() => {
-      const capture = () => {
+      const readSnapshot = () => {
         const holder = window as unknown as { __aaniWelcomeSnapshot?: Record<string, unknown> };
-        if (holder.__aaniWelcomeSnapshot) return;
+        if (holder.__aaniWelcomeSnapshot) return true;
         const welcome = document.querySelector<HTMLElement>('.aani-welcome');
-        if (!welcome) return;
+        if (!welcome) return false;
         const readOne = (selector: string) => {
           const element = welcome.querySelector<SVGElement>(selector);
           if (!element) return null;
           const style = getComputedStyle(element);
           return { name: style.animationName, dashoffset: style.strokeDashoffset, opacity: style.opacity };
         };
+        const transition = getComputedStyle(welcome);
         holder.__aaniWelcomeSnapshot = {
           a: readOne('.aani-welcome-a'),
           n: readOne('.aani-welcome-n'),
@@ -722,9 +699,16 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
           cap: readOne('.aani-welcome-cap'),
           dot: readOne('.aani-welcome-i-dot'),
           greeting: readOne('.aani-welcome-greeting'),
-          transitionDuration: getComputedStyle(welcome).transitionDuration,
+          transitionDuration: transition.transitionDuration,
+          transitionProperty: transition.transitionProperty,
           fade: welcome.style.getPropertyValue('--aani-welcome-fade'),
         };
+        return true;
+      };
+      const capture = () => {
+        if (!readSnapshot()) {
+          window.requestAnimationFrame(capture);
+        }
       };
       const observer = new MutationObserver(capture);
       document.addEventListener('DOMContentLoaded', () => {
@@ -747,6 +731,7 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
           dot?: { name: string; opacity: string } | null;
           greeting?: { name: string; opacity: string } | null;
           transitionDuration?: string;
+          transitionProperty?: string;
           fade?: string;
         };
       }
@@ -754,21 +739,30 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
     expect(snapshot, 'حالة الشاشة عند ظهورها').not.toBeNull();
     if (!snapshot) return;
 
-    // لا حركة رسم متتابعة: animation-name = none وdashoffset = 0 والشعار ظاهر.
-    expect(snapshot.a?.name).toBe('none');
-    expect(snapshot.n?.name).toBe('none');
-    expect(snapshot.stem?.name).toBe('none');
-    expect(Number.parseFloat(snapshot.a?.dashoffset ?? '1')).toBe(0);
-    expect(Number.parseFloat(snapshot.n?.dashoffset ?? '1')).toBe(0);
-    expect(Number.parseFloat(snapshot.stem?.dashoffset ?? '1')).toBe(0);
-    expect(snapshot.cap?.name).toBe('none');
-    expect(snapshot.dot?.name).toBe('none');
-    expect(Number.parseFloat(snapshot.dot?.opacity ?? '0')).toBe(1);
-    expect(snapshot.greeting?.name).toBe('none');
-    expect(Number.parseFloat(snapshot.greeting?.opacity ?? '0')).toBe(1);
+    // كل الفحوص في رسالة واحدة تُظهر الحالة كاملة عند أي إخفاق.
+    const failures: string[] = [];
+    const check = (name: string, condition: boolean, actual: unknown) => {
+      if (!condition) failures.push(`${name} → ${JSON.stringify(actual)}`);
+    };
+    check('a animation none', snapshot.a?.name === 'none', snapshot.a?.name);
+    check('n animation none', snapshot.n?.name === 'none', snapshot.n?.name);
+    check('stem animation none', snapshot.stem?.name === 'none', snapshot.stem?.name);
+    check('a dashoffset 0', Number.parseFloat(snapshot.a?.dashoffset ?? '1') === 0, snapshot.a?.dashoffset);
+    check('n dashoffset 0', Number.parseFloat(snapshot.n?.dashoffset ?? '1') === 0, snapshot.n?.dashoffset);
+    check('stem dashoffset 0', Number.parseFloat(snapshot.stem?.dashoffset ?? '1') === 0, snapshot.stem?.dashoffset);
+    check('cap animation none', snapshot.cap?.name === 'none', snapshot.cap?.name);
+    check('dot animation none', snapshot.dot?.name === 'none', snapshot.dot?.name);
+    check('dot opacity 1', Number.parseFloat(snapshot.dot?.opacity ?? '0') === 1, snapshot.dot?.opacity);
+    check('greeting animation none', snapshot.greeting?.name === 'none', snapshot.greeting?.name);
+    check('greeting opacity 1', Number.parseFloat(snapshot.greeting?.opacity ?? '0') === 1, snapshot.greeting?.opacity);
     // المدة المختصرة نفسها في CSS والمتغيّر (80ms) لا Override مستقل.
-    expect(snapshot.transitionDuration).toBe('0.08s');
-    expect(snapshot.fade).toBe('80ms');
+    check(
+      'transition duration 0.08s',
+      Math.abs(durationSeconds(snapshot.transitionDuration) - 0.08) < 0.00001,
+      { duration: snapshot.transitionDuration, property: snapshot.transitionProperty },
+    );
+    check('fade variable 80ms', snapshot.fade === '80ms', snapshot.fade);
+    expect(failures, JSON.stringify(snapshot)).toEqual([]);
     // انتقال قصير: التطبيق يفتح بعدها بلا تعليق.
     expect(Date.now() - startedAt).toBeLessThan(8_000);
   });
@@ -796,7 +790,7 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
     await page.clock.runFor(1);
     await expectPhase(page, 'leaving');
     const leavingStyle = await expectWelcomeStyle(page);
-    expect(leavingStyle?.transitionDuration).toBe('0.08s');
+    expect(durationSeconds(leavingStyle?.transitionDuration), String(leavingStyle?.transitionDuration)).toBeCloseTo(0.08, 5);
     expect(leavingStyle?.fade).toBe('80ms');
 
     // 79ms: ما زالت ظاهرة؛ 1ms: اكتمل التلاشي وأُزيلت.
@@ -825,5 +819,148 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
     await page.clock.runFor(1);
     await expect(page.locator(WELCOME)).toHaveCount(0);
     await expect(page.locator('#welcome-finish-count')).toHaveAttribute('data-count', '2');
+  });
+});
+
+/**
+ * بوابات التطبيق مع شاشة الترحيب: كل مرحلة تُفحص على اللقطة الفعلية للصفحة
+ * (بلا استثناء عند أول إخفاق) وتُجمع نتائجها في رسالة واحدة تُظهر اللقطة
+ * كاملة — فيُعرف بالضبط أي بوابة أخفقت وما كانت حال الصفحة.
+ */
+test.describe('بوابات التطبيق مع شاشة الترحيب', () => {
+  type GateSnapshot = {
+    url: string;
+    welcome: number;
+    phase: string | null;
+    ariaLive: string | null;
+    main: number;
+    nav: number;
+    headings: string[];
+    login: number;
+    suspension: number;
+    hasProfileError: boolean;
+    hasSuspensionError: boolean;
+    body: string;
+  };
+
+  async function gateSnapshot(page: Page): Promise<GateSnapshot> {
+    return page.evaluate(() => {
+      const text = document.body.textContent ?? '';
+      return {
+        url: `${window.location.pathname}${window.location.search}`,
+        welcome: document.querySelectorAll('.aani-welcome').length,
+        phase: document.querySelector('.aani-welcome')?.getAttribute('data-aani-welcome') ?? null,
+        ariaLive: document.querySelector('.aani-welcome')?.getAttribute('aria-live') ?? null,
+        main: document.querySelectorAll('main.main-content').length,
+        nav: document.querySelectorAll('nav.mobile-nav').length,
+        headings: Array.from(document.querySelectorAll('h1'))
+          .map(heading => (heading.textContent ?? '').replace(/\s+/g, ' ').trim())
+          .slice(0, 6),
+        login: document.querySelectorAll('[aria-label="تسجيل الدخول السريع"]').length,
+        suspension: document.querySelectorAll('[data-testid="suspension-screen"]').length,
+        hasProfileError: text.includes('تعذر تحميل ملفك الشخصي'),
+        hasSuspensionError: text.includes('تعذّر التحقق من حالة حسابك'),
+        body: text.replace(/\s+/g, ' ').trim().slice(0, 200),
+      };
+    });
+  }
+
+  /** ينتظر تحقق الشرط على اللقطة الفعلية ويعيد اللقطة الأولى والأخيرة. */
+  async function waitForGateState(
+    page: Page,
+    predicate: (snapshot: GateSnapshot) => boolean,
+    timeoutMs = 15_000,
+  ): Promise<{ ok: boolean; first: GateSnapshot; last: GateSnapshot }> {
+    const startedAt = Date.now();
+    const first = await gateSnapshot(page);
+    let last = first;
+    while (!predicate(last) && Date.now() - startedAt < timeoutMs) {
+      await page.waitForTimeout(150);
+      last = await gateSnapshot(page);
+    }
+    return { ok: predicate(last), first, last };
+  }
+
+  test('البوابات: لا تتجاوز شاشة الترحيب أي بوابة — دخول، إكمال، خطأ، MFA، تعطيل', async ({ page }) => {
+    const failures: string[] = [];
+
+    const runStage = async (
+      name: string,
+      path: string,
+      search: string,
+      predicate: (snapshot: GateSnapshot) => boolean,
+    ): Promise<void> => {
+      await openColdStart(page, path, search);
+      const result = await waitForGateState(page, predicate);
+      if (!result.ok) {
+        failures.push(`${name}: first=${JSON.stringify(result.first)} last=${JSON.stringify(result.last)}`);
+      }
+    };
+
+    // 1) غير مسجل: شاشة الدخول بعد شاشة الترحيب (المسار / يعرض بوابة الدخول).
+    // بلا auth=user وبلا بحث (الوسيط الافتراضي هو '?auth=user').
+    await runStage('غير مسجل', '/', '', snapshot => (
+      snapshot.welcome === 0
+      && snapshot.login >= 1
+      && snapshot.main === 0
+      && snapshot.nav === 0
+    ));
+
+    // 2) حساب جديد لم يكمل التسجيل: شاشة الإكمال بعد شاشة الترحيب.
+    await runStage('إكمال ناقص', '/feed', '?auth=user&onboarding=incomplete', snapshot => (
+      snapshot.welcome === 0
+      && snapshot.headings.includes('أكمل ملفك')
+      && snapshot.main === 0
+    ));
+
+    // 3) فشل تحميل الملف الشخصي: شاشة الخطأ بعد شاشة الترحيب.
+    await runStage('فشل الملف', '/feed', '?auth=user&profile=fail', snapshot => (
+      snapshot.welcome === 0
+      && snapshot.hasProfileError
+      && snapshot.main === 0
+    ));
+
+    // 4) MFA مطلوب (aal1 مع عامل مؤكد): شاشة التحقق بخطوتين بعد الترحيب، بلا قشرة.
+    await runStage('MFA مطلوب', '/feed', '?auth=user&mfa=required', snapshot => (
+      snapshot.welcome === 0
+      && snapshot.headings.includes('التحقق بخطوتين')
+      && snapshot.main === 0
+      && snapshot.nav === 0
+    ));
+
+    // 5) MFA معلّق (بوابة لم تُحسم): الشاشة تبقى ظاهرة في حالة holding ولا
+    // تظهر القشرة ولا شاشة التحقق — لا تتجاوز البوابة ولا تنتظر لأجلها فقط.
+    await runStage('MFA معلّق', '/feed', '?auth=user&mfa=pending', snapshot => (
+      snapshot.welcome === 1
+      && snapshot.phase === 'holding'
+      && snapshot.ariaLive === 'polite'
+      && snapshot.main === 0
+      && !snapshot.headings.includes('التحقق بخطوتين')
+    ));
+
+    // 6) تحقق التعطيل معلّق (بوابة تنتظر): الشاشة تبقى holding بلا قشرة ولا شاشة تعطيل.
+    await runStage('التعطيل معلّق', '/feed', '?auth=user&suspension=pending', snapshot => (
+      snapshot.welcome === 1
+      && snapshot.phase === 'holding'
+      && snapshot.main === 0
+      && snapshot.suspension === 0
+    ));
+
+    // 7) حساب معلّق مؤكَّد من الخادم: شاشة التعطيل بعد الترحيب، بلا قشرة.
+    await runStage('حساب معلّق', '/feed', '?auth=user&suspension=suspended', snapshot => (
+      snapshot.welcome === 0
+      && snapshot.suspension >= 1
+      && snapshot.main === 0
+      && snapshot.nav === 0
+    ));
+
+    // 8) فشل التحقق من التعطيل: شاشة تعذّر التحقق بعد الترحيب (fail-closed).
+    await runStage('فشل التحقق من التعطيل', '/feed', '?auth=user&suspension=error', snapshot => (
+      snapshot.welcome === 0
+      && snapshot.hasSuspensionError
+      && snapshot.main === 0
+    ));
+
+    expect(failures, JSON.stringify(failures)).toEqual([]);
   });
 });

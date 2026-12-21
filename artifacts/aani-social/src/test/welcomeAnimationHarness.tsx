@@ -25,6 +25,8 @@ function WelcomeHarness() {
   const [finishCount, setFinishCount] = useState(0);
 
   const remount = () => {
+    // تركيب جديد = تشغيل بارد جديد: عدّاد onFinished يبدأ من صفر ومؤقّتات جديدة.
+    setFinishCount(0);
     setMountToken(token => token + 1);
     setVisible(true);
   };
