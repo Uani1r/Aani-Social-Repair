@@ -2,6 +2,7 @@ import { toast } from "sonner";
 import type { Post } from "../types";
 import { supabase, supabaseConfigured } from "../supabase";
 import { hydratePostIds, normalizeComment } from "./hydration";
+import { insertCommentAndVerify } from "./commentInsert";
 import { markPending } from "./store";
 import type { PostCommentRow, RawRow } from "./types";
 
@@ -21,17 +22,11 @@ export async function createComment(
   markPending(post.id, userId, 1);
 
   try {
-    const { data, error } = await supabase
-      .from("comments")
-      .insert({ post_id: post.id, user_id: userId, content: trimmed })
-      .select("id, post_id, user_id, content, created_at")
-      .single();
-
-    if (error || !data) {
-      console.error("[comments] تعذر حفظ التعليق:", error);
-      toast.error("تعذر نشر التعليق، حاول مرة أخرى");
-      return null;
-    }
+    const data = await insertCommentAndVerify({
+      post_id: post.id,
+      user_id: userId,
+      content: trimmed,
+    });
 
     toast.success("تم نشر التعليق");
     return normalizeComment(data as RawRow);

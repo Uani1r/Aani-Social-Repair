@@ -40,6 +40,7 @@ export {
 } from "./interactions/comments";
 
 export { createComment, deleteComment } from "./interactions/commentWrites";
+export { insertCommentAndVerify } from "./interactions/commentInsert";
 export { useInteractionRealtime } from "./interactions/realtime";
 export { useInteractionsVersion, usePostInteractions } from "./interactions/hooks";
 export { fetchSavedPosts, useSavedPosts } from "./interactions/saved";
