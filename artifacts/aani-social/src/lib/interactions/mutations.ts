@@ -5,6 +5,7 @@ import { hydratePostIds } from "./hydration";
 import {
   isMissingRelation,
   isPending,
+  markLocalInteractionCommitted,
   markPending,
   patchCache,
   readInteractionState,
@@ -23,6 +24,7 @@ export async function toggleLike(post: Post, userId: string): Promise<void> {
 
   if (!supabaseConfigured) {
     writeLocalFlag(userId, post.id, { liked, likes });
+    markLocalInteractionCommitted(post.id, userId, ["like"]);
     markPending(post.id, userId, -1);
     return;
   }
@@ -43,6 +45,7 @@ export async function toggleLike(post: Post, userId: string): Promise<void> {
     // فلا إدخال يدوي من العميل — منعاً لتكرار الإشعار مرتين.
 
     writeLocalFlag(userId, post.id, { liked, likes });
+    markLocalInteractionCommitted(post.id, userId, ["like"]);
   } catch {
     patchCache(post.id, userId, { liked: before.liked, likes: before.likes });
     toast.error("تعذر حفظ الإعجاب، تحقق من الاتصال وحاول مجدداً");
@@ -73,6 +76,7 @@ export async function toggleBookmark(
   try {
     if (!supabaseConfigured) {
       writeLocalFlag(userId, post.id, { bookmarked });
+      markLocalInteractionCommitted(post.id, userId, ["save"]);
       toast.warning("تم الحفظ على هذا الجهاز فقط (قاعدة البيانات غير مهيأة)");
       return;
     }
@@ -98,6 +102,7 @@ export async function toggleBookmark(
     if (errorToReport && errorToReport.code !== "23505") {
       if (isMissingRelation(errorToReport)) {
         writeLocalFlag(userId, post.id, { bookmarked });
+        markLocalInteractionCommitted(post.id, userId, ["save"]);
         toast.warning("تم حفظ المنشور على هذا الجهاز.");
         return;
       }
@@ -108,6 +113,7 @@ export async function toggleBookmark(
     }
 
     writeLocalFlag(userId, post.id, { bookmarked });
+    markLocalInteractionCommitted(post.id, userId, ["save"]);
     toast.success(bookmarked ? "تم حفظ المنشور في المحفوظات" : "تمت إزالة المنشور من المحفوظات");
   } finally {
     markPending(post.id, userId, -1);
@@ -167,6 +173,7 @@ export async function toggleRepost(
       if (error.code === "23505" && reposted) {
         patchCache(post.id, userId, { reposted: true });
         writeLocalFlag(userId, post.id, { reposted: true });
+        markLocalInteractionCommitted(post.id, userId, ["repost"]);
         stored = true;
       } else {
         // فشل حقيقي (جدول مفقود/صلاحيات/شبكة): لا يُعتبر التخزين المحلي نجاحاً.
@@ -186,6 +193,7 @@ export async function toggleRepost(
     if (!stored) {
       stored = true;
       writeLocalFlag(userId, post.id, { reposted });
+      markLocalInteractionCommitted(post.id, userId, ["repost"]);
     }
     toast.success(reposted ? "تمت إعادة نشر المنشور" : "تمت إزالة إعادة النشر");
   } finally {

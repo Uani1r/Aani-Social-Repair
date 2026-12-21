@@ -8,8 +8,8 @@ import { registerPostsListEvents } from '../postsListEvents';
 import { getPendingReelsBatch, shouldClearPostsOnFetchError } from '../reelsBatches';
 import { supabase } from '../supabase';
 import type { Post } from '../types';
-import { decoratePost, hydratePostRows } from './hydration';
-import { toggleRepost } from './mutations';
+import { decoratePost, hydratePostIds, hydratePostRows } from './hydration';
+import { toggleBookmark, toggleLike, toggleRepost } from './mutations';
 import { buildChannel, POST_HYDRATION_FLUSH_MS } from './realtime';
 import { markPending, patchCache, readCache, writeLocalFlag } from './store';
 import type { InteractionSnapshot, RawRow } from './types';
@@ -856,6 +856,202 @@ test('hydration race: stale summaries cannot overwrite pending local like/repost
     assert.equal(afterPending.reposted_by_me, true);
   } finally {
     markPending(pendingPostId, userId, -1);
+  }
+});
+
+test('hydratePostIds race: stale response cannot overwrite successful local like/repost/save and a newer server update is accepted', async () => {
+  const userId = 'stale-race-user';
+  const postId = 'stale-race-post';
+  const post = makePost(postId, {
+    likes_count: 0,
+    reposts_count: 0,
+    saves_count: 0,
+    liked_by_me: false,
+    reposted_by_me: false,
+    saved_by_me: false,
+  });
+  const previousWindow = (globalThis as { window?: unknown }).window;
+  const originalFrom = supabase.from;
+  const originalRpc = supabase.rpc;
+  const originalToastSuccess = toast.success;
+  const originalToastWarning = toast.warning;
+  toast.success = (() => 'test-toast') as typeof toast.success;
+  toast.warning = (() => 'test-toast') as typeof toast.warning;
+  (globalThis as { window?: unknown }).window = {
+    dispatchEvent: () => true,
+  } as unknown as Window;
+
+  const serverState = {
+    likes: 0,
+    liked: false,
+    reposts: 0,
+    reposted: false,
+    saves: 0,
+    bookmarked: false,
+  };
+  let resolveStale: ((value: Map<string, {
+    postId: string;
+    likes: number;
+    comments: number;
+    reposts: number;
+    shares: number;
+    saves: number;
+    liked: boolean;
+    bookmarked: boolean;
+    reposted: boolean;
+    shared: boolean;
+    feedback: null;
+  }> | null) => void) | undefined;
+  const staleResponse = new Promise<Map<string, {
+    postId: string;
+    likes: number;
+    comments: number;
+    reposts: number;
+    shares: number;
+    saves: number;
+    liked: boolean;
+    bookmarked: boolean;
+    reposted: boolean;
+    shared: boolean;
+    feedback: null;
+  }> | null>(resolve => {
+    resolveStale = resolve;
+  });
+
+  try {
+    (supabase as unknown as { from: typeof supabase.from }).from = ((
+      table: string,
+    ) => {
+      const apply = (value: boolean) => {
+        if (table === 'likes') {
+          serverState.liked = value;
+          serverState.likes = value ? 1 : 0;
+        } else if (table === 'reposts') {
+          serverState.reposted = value;
+          serverState.reposts = value ? 1 : 0;
+        } else if (table === 'bookmarks') {
+          serverState.bookmarked = value;
+          serverState.saves = value ? 1 : 0;
+        }
+        return { data: null, error: null };
+      };
+      return {
+        insert: async () => apply(true),
+        delete: () => {
+          const result = apply(false);
+          const chain = {
+            eq: () => chain,
+            then: (resolve: (value: { data: null; error: null }) => void) =>
+              resolve(result),
+          };
+          return chain;
+        },
+      };
+    }) as typeof supabase.from;
+
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = (async (
+      name: string,
+    ) => {
+      if (name !== 'post_interaction_summaries') {
+        return { data: [], error: null };
+      }
+      return {
+        data: [
+          {
+            post_id: postId,
+            likes_count: serverState.likes,
+            comments_count: 0,
+            reposts_count: serverState.reposts,
+            shares_count: 0,
+            liked_by_me: serverState.liked,
+            saved_by_me: serverState.bookmarked,
+            reposted_by_me: serverState.reposted,
+            shared_by_me: false,
+            feedback_by_me: null,
+          },
+        ],
+        error: null,
+      };
+    }) as typeof supabase.rpc;
+
+    const staleSummaries = new Map([[postId, {
+      postId,
+      likes: 0,
+      comments: 0,
+      reposts: 0,
+      shares: 0,
+      saves: 0,
+      liked: false,
+      bookmarked: false,
+      reposted: false,
+      shared: false,
+      feedback: null,
+    }]]);
+
+    // بدء طلب قديم: يلتقط إصدارات ما قبل التغيير المحلي ثم ينتظر الاستجابة.
+    const staleRequest = hydratePostIds([postId], userId, {
+      force: true,
+      fetchSummaries: () => staleResponse,
+    });
+    await Promise.resolve();
+
+    // عملية محلية ناجحة أثناء انتظار الاستجابة القديمة: إعجاب ثم إعادة نشر ثم حفظ.
+    await toggleLike(post, userId);
+    await toggleRepost(post, userId);
+    await toggleBookmark(post, userId);
+
+    const local = readCache(postId, userId);
+    assert.equal(local?.likes, 1);
+    assert.equal(local?.liked, true);
+    assert.equal(local?.reposts, 1);
+    assert.equal(local?.reposted, true);
+    assert.equal(local?.saves, 1);
+    assert.equal(local?.bookmarked, true);
+
+    // استجابة الخادم القديمة (ما قبل العمليات المحلية) تصل بعد انتهائها.
+    resolveStale?.(staleSummaries);
+    await staleRequest;
+
+    const afterStale = readCache(postId, userId);
+    assert.equal(afterStale?.likes, 1);
+    assert.equal(afterStale?.liked, true);
+    assert.equal(afterStale?.reposts, 1);
+    assert.equal(afterStale?.reposted, true);
+    assert.equal(afterStale?.saves, 1);
+    assert.equal(afterStale?.bookmarked, true);
+
+    // تحديث خادم أحدث مستقل يُقبل (الحماية ليست أبدية).
+    const newerSummaries = new Map([[postId, {
+      postId,
+      likes: 9,
+      comments: 2,
+      reposts: 4,
+      shares: 1,
+      saves: 5,
+      liked: false,
+      bookmarked: false,
+      reposted: false,
+      shared: false,
+      feedback: null,
+    }]]);
+    await hydratePostIds([postId], userId, {
+      force: true,
+      fetchSummaries: async () => newerSummaries,
+    });
+
+    const afterNewer = readCache(postId, userId);
+    assert.equal(afterNewer?.likes, 9);
+    assert.equal(afterNewer?.liked, false);
+    assert.equal(afterNewer?.reposts, 4);
+    assert.equal(afterNewer?.reposted, false);
+    assert.equal(afterNewer?.saves, 5);
+    assert.equal(afterNewer?.bookmarked, false);
+  } finally {
+    toast.success = originalToastSuccess;
+    toast.warning = originalToastWarning;
+    (supabase as unknown as { from: typeof supabase.from }).from = originalFrom;
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = originalRpc;
+    (globalThis as { window?: unknown }).window = previousWindow;
   }
 });
 
