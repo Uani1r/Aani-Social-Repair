@@ -16,6 +16,30 @@ import type { InteractionSnapshot, RawRow } from './types';
 
 type Listener = (event: Event) => void;
 
+function createFakeTimers() {
+  const entries = new Map<number, { fn: () => void; cleared: boolean }>();
+  let nextId = 0;
+  return {
+    setTimer: (fn: () => void) => {
+      const id = ++nextId;
+      entries.set(id, { fn, cleared: false });
+      return id;
+    },
+    clearTimer: (handle: unknown) => {
+      const entry = entries.get(handle as number);
+      if (entry) entry.cleared = true;
+    },
+    run: () => {
+      const pending = Array.from(entries.entries());
+      entries.clear();
+      for (const [, entry] of pending) {
+        if (!entry.cleared) entry.fn();
+      }
+    },
+    activeCount: () => Array.from(entries.values()).filter(entry => !entry.cleared).length,
+  };
+}
+
 class FakeEventTarget {
   private readonly listeners = new Map<string, Set<Listener>>();
 
@@ -455,6 +479,7 @@ test('Profile listens to repost-changed and refreshes, while feed and reels do n
   const feedEvents = new FakeEventTarget();
   const reelEvents = new FakeEventTarget();
   const profileEvents = new FakeEventTarget();
+  const timers = createFakeTimers();
   const calls = { feed: 0, reel: 0, profile: 0 };
   const profileArgs: unknown[][] = [];
 
@@ -479,6 +504,8 @@ test('Profile listens to repost-changed and refreshes, while feed and reels do n
       calls.profile += 1;
       profileArgs.push(args);
     },
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
   });
 
   assert.equal(feedEvents.listenerCount('aani:repost-changed'), 0);
@@ -492,6 +519,10 @@ test('Profile listens to repost-changed and refreshes, while feed and reels do n
   reelEvents.dispatchEvent(repostEvent);
   profileEvents.dispatchEvent(repostEvent);
 
+  assert.deepEqual(calls, { feed: 0, reel: 0, profile: 0 });
+  assert.equal(timers.activeCount(), 1);
+  timers.run();
+
   assert.deepEqual(calls, { feed: 0, reel: 0, profile: 1 });
   assert.deepEqual(profileArgs, [[true]]);
 
@@ -500,6 +531,47 @@ test('Profile listens to repost-changed and refreshes, while feed and reels do n
   unregisterProfile();
 
   assert.equal(profileEvents.listenerCount('aani:repost-changed'), 0);
+});
+
+test('Profile coalesces local and realtime repost-changed events for the same post into one refresh', () => {
+  const profileEvents = new FakeEventTarget();
+  const timers = createFakeTimers();
+  const calls: unknown[][] = [];
+
+  const unregister = registerPostsListEvents({
+    query: 'profile',
+    target: profileEvents,
+    refresh: async (...args) => {
+      calls.push(args);
+    },
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
+  });
+
+  const repostEvent = new CustomEvent('aani:repost-changed', {
+    detail: { postId: 'double-repost-post' },
+  });
+  profileEvents.dispatchEvent(repostEvent);
+  profileEvents.dispatchEvent(repostEvent);
+
+  assert.equal(calls.length, 0);
+  assert.equal(timers.activeCount(), 1);
+  timers.run();
+
+  assert.deepEqual(calls, [[true]]);
+  assert.equal(timers.activeCount(), 0);
+
+  // حدث بعد انتهاء النافذة يُحدّث الملف الشخصي مرة جديدة.
+  profileEvents.dispatchEvent(repostEvent);
+  timers.run();
+  assert.deepEqual(calls, [[true], [true]]);
+
+  // إلغاء التسجيل مع مؤقّت معلّق يمنع أي تحديث بعده.
+  profileEvents.dispatchEvent(repostEvent);
+  assert.equal(timers.activeCount(), 1);
+  unregister();
+  timers.run();
+  assert.deepEqual(calls, [[true], [true]]);
 });
 
 test('current-user toggleRepost dispatches aani:repost-changed with the post id after a stored repost', async () => {

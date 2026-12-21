@@ -526,14 +526,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # أيقونات التطبيق الأصلية (mipmap وadaptive وsplash) تُشتق من الشعار الرسمي
-      # قبل البناء، فلا يدخل APK أي شعار قديم محفوظ في المستودع.
-      - name: Render the Android and iOS app icons from the official Aani logo
-        run: |
-          set -euo pipefail
-          python3 -c 'import PIL' || python3 -m pip install --quiet Pillow
-          python3 artifacts/aani-social/scripts/branding/render-aani-branding.py
-
       # عزل نسخة Release: كل وحدة هي وحدتها الإنتاجية المحددة — Feed وReels
       # وStories ووسم الشعبية — ولا معرّف Google اختباري. تُرفض أي قيمة أخرى
       # قبل البناء، حتى لو غيّر متغيّر المستودع القيمة الافتراضية.

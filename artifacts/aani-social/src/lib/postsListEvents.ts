@@ -7,6 +7,9 @@ import { isExplicitRefreshEvent, registerContentRefreshRequest } from './content
 
 export type PostsListQuery = 'feed' | 'reel' | 'profile';
 
+/** نافذة تجميع أحداث aani:repost-changed المتقاربة في الملف الشخصي (المحلي + Realtime). */
+export const PROFILE_REPOST_REFRESH_DEBOUNCE_MS = 120;
+
 export interface PostsListEventTarget {
   addEventListener: (type: string, listener: (event: Event) => void) => void;
   removeEventListener: (type: string, listener: (event: Event) => void) => void;
@@ -16,12 +19,16 @@ export interface RegisterPostsListEventsOptions {
   query: PostsListQuery;
   refresh: (silent?: boolean, applyMode?: 'initial' | 'background') => Promise<unknown>;
   target?: PostsListEventTarget;
+  setTimer?: (handler: () => void, timeout: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
 }
 
 export function registerPostsListEvents({
   query,
   refresh,
   target,
+  setTimer: setTimerOption,
+  clearTimer: clearTimerOption,
 }: RegisterPostsListEventsOptions): () => void {
   const eventTarget: PostsListEventTarget | undefined =
     target ??
@@ -29,6 +36,19 @@ export function registerPostsListEvents({
       ? (window as unknown as PostsListEventTarget)
       : undefined);
   if (!eventTarget) return () => {};
+
+  const setTimer =
+    setTimerOption ??
+    ((handler: () => void, timeout: number) =>
+      typeof window !== 'undefined'
+        ? window.setTimeout(handler, timeout)
+        : setTimeout(handler, timeout));
+  const clearTimer =
+    clearTimerOption ??
+    ((handle: unknown) => {
+      if (typeof window !== 'undefined') window.clearTimeout(handle as number);
+      else clearTimeout(handle as ReturnType<typeof setTimeout>);
+    });
 
   // aani:post-created: تحديث فوري صامت بعد نجاح النشر.
   const onPostCreated = () => {
@@ -45,9 +65,17 @@ export function registerPostsListEvents({
 
   // aani:repost-changed: الملف الشخصي وحده يعيد الجلب الصامت. لا يُضاف
   // المستمع إطلاقاً في الرئيسية أو الريلز (لا يتغير ترتيبهما ولا موضعهما).
+  // إعادة نشر المستخدم نفسه تُطلق الحدث محلياً ثم يصل حدث Realtime للعملية
+  // نفسها؛ النافذة تجمّع الحدثين المتقاربين في تحديث واحد، وأول حدث يجدول
+  // التحديث فوراً بعد نافذة قصيرة (لا تأخير غير مبرر).
+  let repostTimer: unknown = null;
   const onRepostChanged = () => {
     if (query !== 'profile') return;
-    void refresh(true);
+    if (repostTimer !== null) return;
+    repostTimer = setTimer(() => {
+      repostTimer = null;
+      void refresh(true);
+    }, PROFILE_REPOST_REFRESH_DEBOUNCE_MS);
   };
 
   eventTarget.addEventListener('aani:post-created', onPostCreated);
@@ -61,6 +89,10 @@ export function registerPostsListEvents({
     eventTarget.removeEventListener('aani:content-refresh', onContentRefresh);
     if (query === 'profile') {
       eventTarget.removeEventListener('aani:repost-changed', onRepostChanged);
+      if (repostTimer !== null) {
+        clearTimer(repostTimer);
+        repostTimer = null;
+      }
     }
   };
 }

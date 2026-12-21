@@ -36,13 +36,6 @@
             android:name="com.google.android.gms.ads.APPLICATION_ID"
             android:value="@string/admob_app_id" />
 
-        <!-- أيقونة الإشعارات الافتراضية لـFirebase Cloud Messaging على Android:
-             الرمز الرسمي الأبيض وحده بخلفية شفافة (بلا مربع أبيض مصمت). لا خدمة
-             Firebase جديدة ولا خدمة ثانية تتجاوز هذه القيمة. -->
-        <meta-data
-            android:name="com.google.firebase.messaging.default_notification_icon"
-            android:resource="@drawable/ic_stat_aani" />
-
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
