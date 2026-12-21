@@ -2326,6 +2326,24 @@ a:active > .aani-notifications-card {
   height: 40px;
 }
 
+/* شاشات التحميل والخطأ: شعار آني الرسمي (خلفية سوداء #000000 ورمز أبيض). */
+.loading-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: #000000;
+  color: #ffffff;
+}
+
+.loading-brand-logo {
+  display: block;
+  width: 96px;
+  height: 96px;
+}
+
 .unified-actions-section {
   display: flex;
   align-items: center;

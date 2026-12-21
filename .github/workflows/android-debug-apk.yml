@@ -129,6 +129,19 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # أيقونات التطبيق (mipmap وAdaptive Icon وSplash) تُشتق من الشعار الرسمي
+      # artifacts/aani-social/public/branding/aani-logo.svg قبل البناء، فلا يدخل
+      # APK Debug أي شعار قديم محفوظ في المستودع.
+      - name: Render the Android app icons from the official Aani logo
+        run: |
+          set -euo pipefail
+          if ! command -v rsvg-convert >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y librsvg2-bin
+          fi
+          python3 -c 'import PIL' || python3 -m pip install --quiet Pillow
+          bash artifacts/aani-social/scripts/branding/render-aani-icons.sh
+
       # فحوص الإعلانات (ومنها تشخيص أخطاء AdMob) تُشغَّل قبل البناء، فلا يُرفع
       # APK Debug بتشخيص لا يمرّ اختباره أو بأنواع WebApp مكسورة.
       - name: Run the ads unit tests
@@ -315,6 +328,17 @@ jobs:
             exit 1
           }
           echo "OK: app-debug.apk is a valid archive of $SIZE bytes with the configured Android units only"
+
+      # موارد الأيقونات المعبأة: يُفحص جدول موارد APK الفعلي بـaapt2 (Android SDK)
+      # والبيان المدمج — يفشل إذا غاب مورد أو ظهر مرجع قديم @mipmap/ic_launcher_foreground.
+      - name: Verify the packaged icon resources in the APK with aapt2
+        working-directory: artifacts/aani-social/android
+        run: |
+          set -euo pipefail
+          MANIFEST="$(find app/build -path '*merged_manifest*' -name AndroidManifest.xml -print -quit || true)"
+          bash ../scripts/branding/verify-apk-icons.sh \
+            app/build/outputs/apk/debug/app-debug.apk \
+            "${MANIFEST:-}"
 
       - name: Write the APK summary
         working-directory: artifacts/aani-social/android

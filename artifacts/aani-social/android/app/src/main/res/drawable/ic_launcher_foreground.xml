@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- الأيقونة التكيفية: الرمز الرسمي وحده من public/branding/aani-logo.svg داخل
+     المنطقة الآمنة (دائرة 66dp من 108dp) والخلفية السوداء من @color/ic_launcher_background. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group
+        android:translateX="-38.4"
+        android:translateY="-23.45"
+        android:scaleX="1.15"
+        android:scaleY="1.15">
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="32"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M 196 336 L 196 210 A 60 60 0 0 1 316 210 L 316 306 A 30 30 0 0 1 256 306 L 256 272" />
+        <path
+            android:fillColor="#000000"
+            android:pathData="M 240 256 H 272 V 278 H 240 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="nonZero"
+            android:pathData="M 240 248 L 240 214 A 16 16 0 0 1 272 214 L 272 248 Z" />
+    </group>
+</vector>

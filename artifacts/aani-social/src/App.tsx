@@ -4,6 +4,7 @@ import { Toaster, toast } from 'sonner';
 import { Route, Router as WouterRouter, Switch } from 'wouter';
 
 import GlobalErrorToast from '@/components/GlobalErrorToast';
+import AaniBrandLogo from '@/components/AaniBrandLogo';
 import PublishErrorPanel, { PublishErrorBadge } from '@/components/PublishErrorPanel';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import CommentsDrawer from '@/components/CommentsDrawer';
@@ -51,13 +52,25 @@ import { PROFILE_COMPLETION_MESSAGES } from '@/lib/profileCompletion';
 import '@/index.css';
 
 /**
+ * شاشة انتظار واحدة بشعار آني الرسمي (المكوّن المشترك AaniBrandLogo) — تُستخدم
+ * في شاشات التحميل بدل نص «آني Aani».
+ */
+function BrandLoadingScreen() {
+  return (
+    <div className="loading-screen">
+      <AaniBrandLogo className="loading-brand-logo" background />
+    </div>
+  );
+}
+
+/**
  * شاشة فشل تحميل الملف الشخصي: لا يُفتح التطبيق ولا يُعدّ الغياب اكتمالاً.
  * إعادة المحاولة تعيد الجلب من قاعدة البيانات، وتسجيل الخروج يخرج من الحساب.
  */
 function ProfileLoadErrorScreen({ message, onRetry, onSignOut }: { message: string; onRetry: () => void; onSignOut: () => void }) {
   return (
     <div dir="rtl" className="loading-screen" role="alert" style={{ padding: '24px', textAlign: 'center', lineHeight: 1.9 }}>
-      <div className="loading-brand">آني Aani</div>
+      <AaniBrandLogo className="loading-brand-logo" background />
       <p style={{ marginTop: '16px' }}>{message}</p>
       <button type="button" style={{ marginTop: '12px', padding: '12px 20px' }} onClick={onRetry}>
         {AUTH_GATE_MESSAGES.retry}
@@ -116,7 +129,7 @@ function NotificationDiagnosticsRoute() {
   if (!enabled) return null;
   if (missing) return null;
   if (!Page) {
-    return <div className="loading-screen"><div className="loading-brand">آني Aani</div></div>;
+    return <BrandLoadingScreen />;
   }
   return <Page />;
 }
@@ -270,7 +283,7 @@ function App() {
   if (authLoading || !authResolved || (user && mfaGate.state.status === 'resolving') || (user && suspensionGate.screen === 'waiting')) {
     return (
       <>
-        <div className="loading-screen"><div className="loading-brand">آني Aani</div></div>
+        <BrandLoadingScreen />
         <GlobalErrorToast />
         <Toaster position="top-center" duration={10000} theme={resolvedTheme === 'light' ? 'light' : 'dark'} />
       </>
@@ -302,7 +315,7 @@ function App() {
     <TooltipProvider>
       <WouterRouter base={import.meta.env.BASE_URL ? import.meta.env.BASE_URL.replace(/\/$/, '') : ''}>
         {gate === 'loading' ? (
-          <div className="loading-screen"><div className="loading-brand">آني Aani</div></div>
+          <BrandLoadingScreen />
         ) : gate === 'signin' ? (
           <Switch>
             <Route path="/signup"><AuthPage mode="signup" afterAuth={() => undefined} /></Route>
@@ -317,7 +330,7 @@ function App() {
             onSignOut={() => void handleSignOut()}
           />
         ) : !user ? (
-          <div className="loading-screen"><div className="loading-brand">آني Aani</div></div>
+          <BrandLoadingScreen />
         ) : mfaGate.state.status === 'blocked' && mfaFactorId ? (
           <MfaChallengePage
             factorId={mfaFactorId}
@@ -326,7 +339,7 @@ function App() {
           />
         ) : mfaGate.state.status === 'blocked' || mfaGate.state.status === 'unavailable' ? (
           <div className="loading-screen" role="alert" style={{ direction: 'rtl', padding: '24px', textAlign: 'center' }}>
-            <div className="loading-brand">آني Aani</div>
+            <AaniBrandLogo className="loading-brand-logo" background />
             <p style={{ marginTop: '16px', lineHeight: 1.8 }}>{mfaGate.state.message}</p>
             <button type="button" style={{ marginTop: '12px', padding: '12px 20px' }} onClick={() => void handleSignOut()}>
               تسجيل الخروج
@@ -334,7 +347,7 @@ function App() {
           </div>
         ) : suspensionGate.screen === 'verification_error' ? (
           <div className="loading-screen" role="alert" style={{ direction: 'rtl', padding: '24px', textAlign: 'center' }}>
-            <div className="loading-brand">آني Aani</div>
+            <AaniBrandLogo className="loading-brand-logo" background />
             <p style={{ marginTop: '16px', lineHeight: 1.8 }}>
               تعذّر التحقق من حالة حسابك. لم يُسمح بالدخول حمايةً لحسابك. حاول مجدداً أو سجّل الخروج.
             </p>

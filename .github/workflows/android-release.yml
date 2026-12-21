@@ -526,6 +526,19 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # أيقونات التطبيق (mipmap وAdaptive Icon وSplash) تُشتق من الشعار الرسمي
+      # artifacts/aani-social/public/branding/aani-logo.svg قبل البناء، فلا يدخل
+      # APK أي شعار قديم محفوظ في المستودع.
+      - name: Render the Android and iOS app icons from the official Aani logo
+        run: |
+          set -euo pipefail
+          if ! command -v rsvg-convert >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y librsvg2-bin
+          fi
+          python3 -c 'import PIL' || python3 -m pip install --quiet Pillow
+          bash artifacts/aani-social/scripts/branding/render-aani-icons.sh
+
       # عزل نسخة Release: كل وحدة هي وحدتها الإنتاجية المحددة — Feed وReels
       # وStories ووسم الشعبية — ولا معرّف Google اختباري. تُرفض أي قيمة أخرى
       # قبل البناء، حتى لو غيّر متغيّر المستودع القيمة الافتراضية.

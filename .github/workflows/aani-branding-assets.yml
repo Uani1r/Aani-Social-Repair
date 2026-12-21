@@ -1,0 +1,60 @@
+name: Aani brand assets
+
+# توليد أصول شعار آني (Android mipmap وAdaptive Icon وSplash، وiOS AppIcon
+# وSplash، وPWA) من المصدر الوحيد artifacts/aani-social/public/branding/aani-logo.svg
+# وحفظها في المستودع ضمن التزام — لا توليد مؤقت داخل بناء APK فقط.
+on:
+  push:
+    branches:
+      - branding/aani-logo-unification
+    paths:
+      - "artifacts/aani-social/public/branding/**"
+      - "artifacts/aani-social/public/icons/**"
+      - "artifacts/aani-social/public/favicon.svg"
+      - "artifacts/aani-social/scripts/branding/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aani-brand-assets-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    name: Render the Aani icons from the official logo
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # التحويل SVG → PNG بـrsvg-convert (librsvg)، وPillow لمعالجة PNG فقط.
+      - name: Install rsvg-convert and Pillow
+        run: |
+          set -euo pipefail
+          if ! command -v rsvg-convert >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y librsvg2-bin
+          fi
+          python3 -c 'import PIL' || python3 -m pip install --quiet Pillow
+          rsvg-convert --version
+
+      # يفشل بوضوح إذا غاب المصدر أو المحوّل أو فشل أي ملف (كل ملف يُتحقق).
+      - name: Render every icon and verify every output
+        run: bash artifacts/aani-social/scripts/branding/render-aani-icons.sh
+
+      - name: Commit the regenerated icons when they changed
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A artifacts/aani-social
+          if git diff --cached --quiet; then
+            echo "no icon changes"
+            exit 0
+          fi
+          git commit -m 'chore(branding): regenerate the Aani icons from the official logo'
+          git push

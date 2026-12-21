@@ -93,9 +93,10 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
       ? aaniDiagnosticEvent({ diagnosticId, stage: 'push_received', at: Date.now(), tag, detail: 'استقبل العامل حدث Push.' })
       : Promise.resolve();
 
-    // أيقونة الإشعار: شعار آني الرسمي الأبيض بخلفية شفافة (SVG) — لا صورة
-    // التطبيق الملوّنة، ولا مربع برتقالي. ولا badge هنا: شريط حالة Android
-    // يرسم الصور الملوّنة مربعاً مصمتاً.
+    // أيقونة الإشعار: الرمز الرسمي الأبيض وحده من الشعار 512×512 بخلفية شفافة
+    // (PNG مشتقة من public/icons/aani-notification.svg) — لا صورة التطبيق
+    // الملوّنة، ولا مربع برتقالي. ولا badge هنا: شريط حالة Android يرسم
+    // الصور الملوّنة مربعاً مصمتاً.
     // وصورة صاحب الحدث (data.actor_avatar) تُعرض صورةً كبيرة عند توفرها فقط؛
     // وبلا صورة يبقى شعار آني هو الهوية، ولا تُستعمل صورة الشخص أيقونةَ تطبيق.
     const actorAvatar = firstText(data.actor_avatar);
