@@ -271,8 +271,9 @@ test('فشل تقييم الهوية الحالية: fail-closed ولا يفتح
   assert.equal(failed.message, 'تعذر التحقق (اختبار)');
 
   // رفض الوعد (استثناء) يبقى fail-closed بالرسالة الافتراضية.
-  await controller.refresh();
+  const refreshPromise = controller.refresh();
   requests[1].deferred.reject(new Error('network'));
+  await refreshPromise;
   await flush();
   const rejected = controller.getSnapshot('user-a');
   assert.equal(rejected.status, 'unavailable');
@@ -388,12 +389,13 @@ test('useMfaGate: يعرض حالة الهوية الحالية المحسومة
   assert.equal(blocked.owner, 'user-b');
 
   // refresh الصامت: يبدأ طلباً جديداً دون أن يعيد resolving في التصيير.
-  await controller.refresh();
+  const refreshPromise = controller.refresh();
   assert.equal(requests.length, 2);
   const duringRefresh = renderProbe({ userId: 'user-b', controller });
   assert.equal(duringRefresh.status, 'blocked', 'لا وميض أثناء التقييم الصامت');
   assert.equal(duringRefresh.owner, 'user-b');
   requests[1].deferred.resolve(ALLOWED);
+  await refreshPromise;
   await flush();
   assert.equal(renderProbe({ userId: 'user-b', controller }).status, 'allowed');
 });
