@@ -72,6 +72,7 @@ export function TwemojiEmoji({
   size?: number;
   className?: string;
 }) {
+  // font-scale: off — رمز الإيموجي يُحجَّم مع width/height لا مع حجم نص التطبيق
   const style: CSSProperties | undefined = size
     ? { width: size, height: size, fontSize: size }
     : undefined;

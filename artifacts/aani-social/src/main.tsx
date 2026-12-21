@@ -4,8 +4,15 @@ import { ThemeProvider } from 'next-themes';
 import App from './App';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { registerNativeOAuthListener } from '@/lib/oauthNative';
+import { applyFontSettings, readLocalFontPreference, readLocalFontSize } from '@/lib/fontPreferences';
 
 import './index.css';
+
+// الخط وحجم النص المحفوظان محلياً يُطبّقان قبل الرسم الأول (وقبل الجلسة والحساب)،
+// فلا تظهر الواجهة بخط ALEXANDRIA ثم تتبدّل. القيم من :root وCSS variables فقط.
+if (typeof document !== 'undefined') {
+  applyFontSettings(readLocalFontPreference(), readLocalFontSize());
+}
 
 if (typeof window !== 'undefined' && (window as any)?.Capacitor?.isNativePlatform?.()) {
   // مستمع واحد فقط حتى مع نداءات متزامنة؛ والرابط البارد يُعالَج بعد تثبيته.

@@ -590,6 +590,7 @@ export function StoryTextEditorPanel({
               style={{
                 fontFamily: storyFontFamily,
                 color: storyTextColor,
+                // font-scale: off — حجم معاينة النص في محرر القصة (يختاره المنشئ، لا مقياس نص المشاهد)
                 fontSize: activeFontSize,
                 textAlign: storyTextAlign,
                 direction: 'rtl',
@@ -624,6 +625,7 @@ export function StoryTextEditorPanel({
               color: storyEditorPreviewMode ? 'transparent' : storyTextColor,
               caretColor: storyTextColor,
               WebkitTextFillColor: storyEditorPreviewMode ? 'transparent' : storyTextColor,
+              // font-scale: off — حجم حقل تحرير النص (حجم القصة المختار، لا مقياس نص المشاهد)
               fontSize: activeFontSize,
               textAlign: storyTextAlign,
               direction: 'rtl',

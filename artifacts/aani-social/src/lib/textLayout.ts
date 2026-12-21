@@ -73,14 +73,18 @@ export function planNameFit({
     ? Math.min(Math.max(minFontSize, NAME_MIN_FONT_SIZE_PX), base)
     : Math.min(NAME_MIN_FONT_SIZE_PX, base);
   const single = Number.isFinite(singleLineWidth) ? Math.max(0, singleLineWidth) : 0;
+  // font-scale: off — بيانات نتيجة التخطيط (تُطبَّق عبر style في FitSingleLineName)
   if (single <= 0) return { mode: 'single-line', fontSize: base };
   if (!Number.isFinite(fullWidth) || fullWidth <= 0) {
+    // font-scale: off — بيانات نتيجة التخطيط
     return { mode: 'single-line', fontSize: base };
   }
   // يتسع في مساحته الحالية بجانب العناصر المجاورة: يبقى سطراً واحداً بلا تغيير.
+  // font-scale: off — بيانات نتيجة التخطيط
   if (fullWidth <= single + 0.5) return { mode: 'single-line', fontSize: base };
   // لا يتسع بجانبه: يأخذ عرض السطر كاملاً وتنزل العناصر المجاورة.
   const full = Number.isFinite(fullRowWidth) ? Math.max(single, fullRowWidth) : single;
+  // font-scale: off — بيانات نتيجة التخطيط
   if (fullWidth <= full + 0.5) return { mode: 'full-width', fontSize: base };
   // لا يتسع حتى بعرض السطر كاملاً: يصغر الخط إلى أن يتسع (بلا نزول عن 11px).
   const fitted = fitNameFontSize({
@@ -91,9 +95,11 @@ export function planNameFit({
   });
   const widthAtFitted = base > 0 ? fullWidth * (fitted / base) : fullWidth;
   if (widthAtFitted <= full + 0.5) {
+    // font-scale: off — بيانات نتيجة التخطيط
     return { mode: 'full-width', fontSize: fitted };
   }
   // أطول من أن يتسع بعرض السطر عند الحد المقروء: تمرير أفقي كامل بلا قصّ.
+  // font-scale: off — بيانات نتيجة التخطيط
   return { mode: 'scroll', fontSize: NAME_MIN_FONT_SIZE_PX };
 }
 

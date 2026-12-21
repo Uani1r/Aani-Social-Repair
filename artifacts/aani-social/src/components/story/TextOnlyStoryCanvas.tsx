@@ -323,6 +323,7 @@ export default function TextOnlyStoryCanvas({
                 transform: `translate(-50%, -50%) scale(${layer.scale ?? 1}) rotate(${layer.rotation ?? 0}deg)`,
                 zIndex: layerOrder,
                 fontFamily: layer.fontFamily || 'Cairo',
+                // font-scale: off — حجم طبقة القصة المحفوظ (يختاره المنشئ، لا يتبع مقياس نص المشاهد)
                 fontSize: layer.fontSize ?? 30,
                 color: layer.textColor || '#FFFFFF',
                 textAlign: layer.textAlign || 'center',

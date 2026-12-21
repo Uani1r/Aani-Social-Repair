@@ -785,6 +785,149 @@
   color: #a3a3a3;
 }
 
+/* ===== الخطوط وحجم النص: لوحة الاختيار والمعاينة (الوضع الداكن كما هو) ===== */
+.profile-settings-font-preferences.font-settings-panel {
+  max-width: 600px;
+  width: 100%;
+  margin-inline: auto;
+  border-radius: 16px;
+  padding: 20px 16px 24px;
+  direction: rtl;
+  background: #0a0a0a;
+  color: #fff;
+}
+
+.font-settings-heading {
+  margin: 0 0 8px;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.font-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+  margin: 14px 0 16px;
+}
+
+.font-option-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1.5px solid #333;
+  border-radius: 12px;
+  background: #111;
+  color: #fff;
+  cursor: pointer;
+  text-align: right;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.font-option-btn.active {
+  border-color: #007aff;
+  background: #172438;
+}
+
+.font-option-name {
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.font-option-preview {
+  color: #d4d4d4;
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.font-choice-preview {
+  margin: 0 0 14px;
+}
+
+.font-size-toggle {
+  width: 100%;
+  padding: 12px 16px;
+  border: 1px solid #333;
+  border-radius: 12px;
+  background: #111;
+  color: #fff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.font-size-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: #fff;
+}
+
+.size-control-box {
+  margin-top: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  background: #181818;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.size-range-labels {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: #a3a3a3;
+  font-size: 12px;
+}
+
+.size-range-labels strong {
+  color: #fff;
+}
+
+.size-slider {
+  width: 100%;
+  accent-color: #007aff;
+  cursor: pointer;
+}
+
+.size-preview-text {
+  padding: 12px;
+  background: #222;
+  color: #fff;
+  border-radius: 8px;
+  border: 1px solid #333;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.save-settings-btn {
+  width: 100%;
+  padding: 12px;
+  border: none;
+  border-radius: 12px;
+  background: #007aff;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: 14px;
+}
+
+.save-settings-btn:active {
+  opacity: 0.85;
+}
+
+.reset-settings-btn {
+  margin-top: 10px;
+}
+
 
 
 .profile-edit-overlay {

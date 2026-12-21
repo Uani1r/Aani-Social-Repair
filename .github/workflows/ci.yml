@@ -322,8 +322,21 @@ jobs:
       - name: Unit tests @workspace/aani-social (message review)
         run: pnpm --filter @workspace/aani-social run test:message-review
 
+      # نظام الخطوط وحجم النص: قائمة الخطوط والحفظ والمقياس المركزي ومسح
+      # مصادر واجهة المستخدم (لا قيمة font-size ثابتة خارج المقياس) — خطوة
+      # مستقلة تظهر نتيجتها كاملة في سجل CI عند أي فشل.
+      - name: Unit tests @workspace/aani-social (font and text scale)
+        run: |
+          set +e
+          pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/fontPreferences.test.ts ./src/lib/textScale.test.ts > "$RUNNER_TEMP/font-scale-tests.log" 2>&1
+          rc=$?
+          tail -n 20 "$RUNNER_TEMP/font-scale-tests.log" || true
+          grep -E '^not ok' "$RUNNER_TEMP/font-scale-tests.log" | head -20 || true
+          grep -A 40 -E '^not ok' "$RUNNER_TEMP/font-scale-tests.log" | head -60 || true
+          exit $rc
+
       - name: Unit tests @workspace/aani-social
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/reelsBatches.test.ts ./src/lib/interactions/realtime.test.ts ./src/lib/reelsViewingSession.test.ts ./src/lib/messagesThread.test.ts ./src/lib/messagesInbox.test.ts ./src/lib/messagesRealtimeEvents.test.ts ./src/lib/realtimeChannelHealth.test.ts ./src/lib/realtimeChannelLifecycle.test.ts ./src/lib/messagesDeliveryReceipts.test.ts ./src/lib/messagesDeleteBroadcast.test.ts ./src/lib/messagesTypingIndicator.test.ts ./src/lib/messagesConversationMembership.test.ts ./src/lib/messagesConversationChannel.test.ts ./src/lib/netlifyApiProxy.test.ts ./src/lib/imagekitSignDiagnosticsRemoval.test.ts ./src/lib/messagesConversationSettings.test.ts ./src/lib/notificationVisibility.test.ts ./src/lib/turnstileLoader.test.ts ./src/lib/deviceTokens.test.ts ./src/lib/pushSignOut.test.ts ./src/lib/messagesDiagnostic.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/reelsBatches.test.ts ./src/lib/interactions/realtime.test.ts ./src/lib/reelsViewingSession.test.ts ./src/lib/messagesThread.test.ts ./src/lib/messagesInbox.test.ts ./src/lib/messagesRealtimeEvents.test.ts ./src/lib/realtimeChannelHealth.test.ts ./src/lib/realtimeChannelLifecycle.test.ts ./src/lib/messagesDeliveryReceipts.test.ts ./src/lib/messagesDeleteBroadcast.test.ts ./src/lib/messagesTypingIndicator.test.ts ./src/lib/messagesConversationMembership.test.ts ./src/lib/messagesConversationChannel.test.ts ./src/lib/netlifyApiProxy.test.ts ./src/lib/imagekitSignDiagnosticsRemoval.test.ts ./src/lib/messagesConversationSettings.test.ts ./src/lib/notificationVisibility.test.ts ./src/lib/turnstileLoader.test.ts ./src/lib/deviceTokens.test.ts ./src/lib/pushSignOut.test.ts ./src/lib/messagesDiagnostic.test.ts ./src/lib/fontPreferences.test.ts ./src/lib/textScale.test.ts
 
       # Server-side voice pipeline: FFmpeg argument building, ffprobe parsing and
       # output verification, the pre-transcode guards, and the auth/rate/concurrency
@@ -1979,6 +1992,20 @@ jobs:
       - name: Run the username visibility browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/name-visibility.spec.ts
+
+      # نظام الخطوط وحجم النص: 12px و16px و24px على الأسماء (الملف والهوية
+      # ورأس المنشور والتعليقات) والمنشورات والريلز والقصص والرسائل ولوحة
+      # الإدارة والنوافذ المنبثقة والقشرة وإعدادات الخط، مع إثبات أن الأيقونات
+      # والأبعاد غير النصية وRTL لا تتغير — على Chromium وWebKit معاً.
+      - name: Run the font scale browser tests
+        working-directory: artifacts/aani-social
+        run: |
+          set +e
+          pnpm exec playwright test tests/browser/font-scale.spec.ts --project=chromium --project=webkit > "$RUNNER_TEMP/font-browser.log" 2>&1
+          rc=$?
+          tail -n 20 "$RUNNER_TEMP/font-browser.log" || true
+          grep -A 20 -E '^  [0-9]+\) ' "$RUNNER_TEMP/font-browser.log" | head -80 || true
+          exit $rc
 
       # تكامل الإعلانين الحقيقيين (NativeAdFrame وReelAdSlide) مع مدير Native
       # Feed وهمي ودوال حجز معدودة عبر runtime المحقون للاختبار — بلا AdMob
