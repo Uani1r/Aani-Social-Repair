@@ -7,9 +7,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import useMfaGate from '../hooks/useMfaGate';
 import {
   createMfaGateController,
+  MFA_GATE_UNAVAILABLE_MESSAGE,
   type MfaGateController,
   type MfaGateEvaluation,
 } from './mfaGateController';
+import {
+  createSupabaseMfaGateFetcher,
+  fetchSupabaseMfaGate,
+  type MfaGateAuthClient,
+} from './mfaGateReader';
 
 /**
  * اختبارات سباقات الهوية في بوابة MFA (useMfaGate + mfaGateController).
