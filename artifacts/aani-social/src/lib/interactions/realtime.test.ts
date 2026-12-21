@@ -1,0 +1,829 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import { toast } from 'sonner';
+import { requestContentRefresh } from '../contentRefresh';
+import { registerPostsListEvents } from '../postsListEvents';
+import { getPendingReelsBatch, shouldClearPostsOnFetchError } from '../reelsBatches';
+import { supabase } from '../supabase';
+import type { Post } from '../types';
+import { decoratePost, hydratePostRows } from './hydration';
+import { toggleRepost } from './mutations';
+import { buildChannel, POST_HYDRATION_FLUSH_MS } from './realtime';
+import { markPending, patchCache, readCache, writeLocalFlag } from './store';
+import type { InteractionSnapshot, RawRow } from './types';
+
+type Listener = (event: Event) => void;
+
+class FakeEventTarget {
+  private readonly listeners = new Map<string, Set<Listener>>();
+
+  addEventListener(type: string, listener: Listener): void {
+    const set = this.listeners.get(type) ?? new Set<Listener>();
+    set.add(listener);
+    this.listeners.set(type, set);
+  }
+
+  removeEventListener(type: string, listener: Listener): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  dispatchEvent(event: Event): boolean {
+    for (const listener of Array.from(this.listeners.get(event.type) ?? [])) {
+      listener(event);
+    }
+    return true;
+  }
+
+  listenerCount(type: string): number {
+    return this.listeners.get(type)?.size ?? 0;
+  }
+}
+
+type ChannelCallback = (payload: unknown) => void;
+
+interface FakeChannel {
+  channel: RealtimeChannel;
+  listeners: Map<string, ChannelCallback>;
+  subscribeCallback: ((status: string) => void) | null;
+}
+
+function createFakeChannel(): FakeChannel {
+  const listeners = new Map<string, ChannelCallback>();
+  const fake: {
+    state: string;
+    on: (type: string, filter: { table: string }, callback: ChannelCallback) => unknown;
+    subscribe: (callback: (status: string) => void) => unknown;
+  } = {
+    state: 'joined',
+    on(_type, filter, callback) {
+      listeners.set(filter.table, callback);
+      return fake;
+    },
+    subscribe(callback) {
+      result.subscribeCallback = callback;
+      return fake;
+    },
+  };
+  const result: FakeChannel = {
+    channel: fake as unknown as RealtimeChannel,
+    listeners,
+    subscribeCallback: null,
+  };
+  return result;
+}
+
+interface TimerEntry {
+  id: number;
+  fn: () => void;
+  ms: number;
+  cleared: boolean;
+}
+
+interface ChangePayload {
+  new?: RawRow;
+  old?: RawRow;
+  eventType?: string;
+}
+
+function createHarness(userId: string) {
+  const fakeChannel = createFakeChannel();
+  const events: Event[] = [];
+  const hydrateCalls: Array<{
+    ids: string[];
+    userId: string;
+    options?: { force?: boolean };
+  }> = [];
+  const savesCalls: Array<{ ids: string[]; userId: string }> = [];
+  const patches: Array<{
+    postId: string;
+    userId: string;
+    patch: Partial<InteractionSnapshot>;
+  }> = [];
+  const removed: RealtimeChannel[] = [];
+  const timers: TimerEntry[] = [];
+  let timerId = 0;
+  let onHydrated: ((ids: string[], userId: string) => void) | undefined;
+
+  const applyPatch = (
+    postId: string,
+    uid: string,
+    patch: Partial<InteractionSnapshot>,
+  ) => {
+    patches.push({ postId, userId: uid, patch });
+  };
+
+  const built = buildChannel(
+    userId,
+    () => {},
+    {
+      channelFactory: () => fakeChannel.channel,
+      removeChannel: async channel => {
+        removed.push(channel);
+        return 'ok';
+      },
+      hydratePostIds: async (ids, uid, options) => {
+        hydrateCalls.push({ ids: [...ids], userId: uid, options });
+        onHydrated?.(ids, uid);
+      },
+      hydrateSavesCount: async (ids, uid) => {
+        savesCalls.push({ ids: [...ids], userId: uid });
+      },
+      patchCache: applyPatch,
+      dispatchEvent: event => {
+        events.push(event);
+      },
+      setTimer: (fn, ms) => {
+        const entry: TimerEntry = { id: ++timerId, fn, ms, cleared: false };
+        timers.push(entry);
+        return entry.id as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimer: handle => {
+        const entry = timers.find(item => item.id === (handle as unknown as number));
+        if (entry) entry.cleared = true;
+      },
+    },
+  );
+
+  const fire = (table: string, payload: ChangePayload) => {
+    const callback = fakeChannel.listeners.get(table);
+    assert.ok(callback, `expected a realtime listener for ${table}`);
+    callback?.(payload);
+  };
+
+  const runTimers = () => {
+    const pending = timers.splice(0);
+    for (const entry of pending) {
+      if (!entry.cleared) entry.fn();
+    }
+  };
+
+  return {
+    built,
+    channel: fakeChannel.channel,
+    events,
+    patches,
+    hydrateCalls,
+    savesCalls,
+    removed,
+    timers,
+    fire,
+    runTimers,
+    applyPatch,
+    setOnHydrated: (fn: (ids: string[], userId: string) => void) => {
+      onHydrated = fn;
+    },
+  };
+}
+
+function makePost(id: string, overrides: Partial<Post> = {}): Post {
+  return {
+    id,
+    user_id: 'author-1',
+    content: '',
+    media_url: null,
+    type: 'text',
+    created_at: '2026-01-01T00:00:00.000Z',
+    author: null,
+    ...overrides,
+  };
+}
+
+test('Feed: realtime repost INSERT/UPDATE/DELETE hydrates only the affected post and keeps list order and scroll', () => {
+  const userId = 'feed-user';
+  const harness = createHarness(userId);
+  const feedEvents = new FakeEventTarget();
+  const refreshCalls: unknown[][] = [];
+  let feedOrder = ['p1', 'p2', 'p3'];
+  let scrollTop = 420;
+
+  const unregister = registerPostsListEvents({
+    query: 'feed',
+    target: feedEvents,
+    refresh: async (...args) => {
+      refreshCalls.push(args);
+      // لو استُدعي refresh من حدث Realtime لاستُبدل الترتيب وأُعيد التمرير.
+      feedOrder = ['p3', 'p2', 'p1'];
+      scrollTop = 0;
+    },
+  });
+
+  harness.fire('reposts', {
+    eventType: 'INSERT',
+    new: { post_id: 'p2', reposts_count: 5 },
+  });
+  harness.fire('reposts', {
+    eventType: 'UPDATE',
+    new: { post_id: 'p2', reposts_count: 6 },
+  });
+  harness.fire('reposts', {
+    eventType: 'DELETE',
+    old: { post_id: 'p2', reposts_count: 5 },
+  });
+
+  assert.equal(refreshCalls.length, 0);
+  assert.deepEqual(feedOrder, ['p1', 'p2', 'p3']);
+  assert.equal(scrollTop, 420);
+  assert.equal(harness.timers.length, 1);
+  assert.equal(harness.timers[0]?.ms, POST_HYDRATION_FLUSH_MS);
+  assert.equal(harness.events.length, 3);
+  for (const event of harness.events) {
+    assert.equal(event.type, 'aani:repost-changed');
+    assert.equal(event.type === 'aani:content-refresh', false);
+    assert.deepEqual(
+      (event as CustomEvent<{ postId: string }>).detail,
+      { postId: 'p2' },
+    );
+  }
+  assert.equal(harness.hydrateCalls.length, 0);
+  assert.equal(harness.savesCalls.length, 0);
+  assert.equal(harness.patches.length, 0);
+
+  harness.runTimers();
+
+  assert.deepEqual(harness.hydrateCalls, [
+    { ids: ['p2'], userId, options: { force: true } },
+  ]);
+  unregister();
+});
+
+test('Reels: realtime repost events do not replace the list or create pendingReelsBatch and keep activeIndex/scrollTop', () => {
+  const userId = 'reels-user';
+  const harness = createHarness(userId);
+  const reelEvents = new FakeEventTarget();
+  const refreshCalls: unknown[][] = [];
+  let reelOrder = ['r1', 'r2', 'r3'];
+  let activeIndex = 1;
+  let scrollTop = 540;
+
+  const unregister = registerPostsListEvents({
+    query: 'reel',
+    target: reelEvents,
+    refresh: async (...args) => {
+      refreshCalls.push(args);
+      reelOrder = ['r3', 'r2', 'r1'];
+      activeIndex = 0;
+      scrollTop = 0;
+    },
+  });
+
+  harness.fire('reposts', {
+    eventType: 'INSERT',
+    new: { post_id: 'r2' },
+  });
+
+  assert.equal(refreshCalls.length, 0);
+  assert.deepEqual(reelOrder, ['r1', 'r2', 'r3']);
+  assert.equal(activeIndex, 1);
+  assert.equal(scrollTop, 540);
+  assert.equal(getPendingReelsBatch('reel::reels-user'), undefined);
+  assert.equal(reelEvents.listenerCount('aani:repost-changed'), 0);
+  assert.equal(harness.events.some(event => event.type === 'aani:content-refresh'), false);
+
+  harness.runTimers();
+
+  assert.deepEqual(harness.hydrateCalls, [
+    { ids: ['r2'], userId, options: { force: true } },
+  ]);
+  unregister();
+});
+
+test('Realtime likes and comments hydrate only the affected posts and update their counters without refreshing lists', () => {
+  const userId = 'interaction-user';
+  const harness = createHarness(userId);
+  const feedEvents = new FakeEventTarget();
+  const reelEvents = new FakeEventTarget();
+  const refreshCalls: string[] = [];
+
+  const unregisterFeed = registerPostsListEvents({
+    query: 'feed',
+    target: feedEvents,
+    refresh: async () => {
+      refreshCalls.push('feed');
+    },
+  });
+  const unregisterReel = registerPostsListEvents({
+    query: 'reel',
+    target: reelEvents,
+    refresh: async () => {
+      refreshCalls.push('reel');
+    },
+  });
+
+  harness.setOnHydrated((ids, uid) => {
+    for (const id of ids) {
+      harness.applyPatch(
+        id,
+        uid,
+        id === 'like-post' ? { likes: 7, liked: true } : { comments: 4 },
+      );
+    }
+  });
+
+  harness.fire('likes', {
+    eventType: 'INSERT',
+    new: { post_id: 'like-post' },
+  });
+  harness.fire('comments', {
+    eventType: 'INSERT',
+    new: { post_id: 'comment-post' },
+  });
+
+  assert.equal(refreshCalls.length, 0);
+  assert.equal(harness.events.length, 0);
+  harness.runTimers();
+
+  assert.deepEqual(harness.hydrateCalls, [
+    {
+      ids: ['like-post', 'comment-post'],
+      userId,
+      options: { force: true },
+    },
+  ]);
+  assert.deepEqual(harness.patches, [
+    { postId: 'like-post', userId, patch: { likes: 7, liked: true } },
+    { postId: 'comment-post', userId, patch: { comments: 4 } },
+  ]);
+  unregisterFeed();
+  unregisterReel();
+});
+
+test('Realtime posts updates counts for the affected post only and does not replace the list', () => {
+  const userId = 'posts-user';
+  const harness = createHarness(userId);
+  const feedEvents = new FakeEventTarget();
+  const refreshCalls: unknown[][] = [];
+
+  const unregister = registerPostsListEvents({
+    query: 'feed',
+    target: feedEvents,
+    refresh: async (...args) => {
+      refreshCalls.push(args);
+    },
+  });
+
+  harness.fire('posts', {
+    eventType: 'UPDATE',
+    new: {
+      id: 'post-1',
+      likes_count: 12,
+      comments_count: 3,
+      reposts_count: 2,
+      shares_count: 5,
+    },
+  });
+
+  assert.equal(refreshCalls.length, 0);
+  assert.deepEqual(harness.patches, [
+    {
+      postId: 'post-1',
+      userId,
+      patch: { likes: 12, comments: 3, reposts: 2, shares: 5 },
+    },
+  ]);
+  assert.equal(harness.events.length, 0);
+
+  harness.runTimers();
+
+  assert.deepEqual(harness.hydrateCalls, [
+    { ids: ['post-1'], userId, options: { force: true } },
+  ]);
+  unregister();
+});
+
+test('Realtime bookmarks updates saves count and dispatches saved-posts-changed without refreshing feed or reels', () => {
+  const userId = 'bookmark-user';
+  const harness = createHarness(userId);
+  const feedEvents = new FakeEventTarget();
+  const reelEvents = new FakeEventTarget();
+  const refreshCalls: string[] = [];
+  let feedOrder = ['p1', 'p2'];
+  let reelOrder = ['r1', 'r2'];
+  let feedScrollTop = 100;
+  let reelScrollTop = 200;
+
+  const unregisterFeed = registerPostsListEvents({
+    query: 'feed',
+    target: feedEvents,
+    refresh: async () => {
+      refreshCalls.push('feed');
+      feedOrder = ['p2', 'p1'];
+      feedScrollTop = 0;
+    },
+  });
+  const unregisterReel = registerPostsListEvents({
+    query: 'reel',
+    target: reelEvents,
+    refresh: async () => {
+      refreshCalls.push('reel');
+      reelOrder = ['r2', 'r1'];
+      reelScrollTop = 0;
+    },
+  });
+
+  harness.fire('bookmarks', {
+    eventType: 'INSERT',
+    new: { post_id: 'bookmark-post', user_id: userId },
+  });
+
+  assert.deepEqual(harness.savesCalls, [
+    { ids: ['bookmark-post'], userId },
+  ]);
+  assert.equal(harness.events.length, 1);
+  assert.equal(harness.events[0]?.type, 'aani:saved-posts-changed');
+  assert.deepEqual(
+    (harness.events[0] as CustomEvent<{ userId: string; postId: string }>).detail,
+    { userId, postId: 'bookmark-post' },
+  );
+  assert.equal(refreshCalls.length, 0);
+  assert.deepEqual(feedOrder, ['p1', 'p2']);
+  assert.deepEqual(reelOrder, ['r1', 'r2']);
+  assert.equal(feedScrollTop, 100);
+  assert.equal(reelScrollTop, 200);
+
+  harness.runTimers();
+
+  assert.deepEqual(harness.hydrateCalls, [
+    { ids: ['bookmark-post'], userId, options: { force: true } },
+  ]);
+  unregisterFeed();
+  unregisterReel();
+});
+
+test('Profile listens to repost-changed and refreshes, while feed and reels do not subscribe to it', () => {
+  const feedEvents = new FakeEventTarget();
+  const reelEvents = new FakeEventTarget();
+  const profileEvents = new FakeEventTarget();
+  const calls = { feed: 0, reel: 0, profile: 0 };
+  const profileArgs: unknown[][] = [];
+
+  const unregisterFeed = registerPostsListEvents({
+    query: 'feed',
+    target: feedEvents,
+    refresh: async () => {
+      calls.feed += 1;
+    },
+  });
+  const unregisterReel = registerPostsListEvents({
+    query: 'reel',
+    target: reelEvents,
+    refresh: async () => {
+      calls.reel += 1;
+    },
+  });
+  const unregisterProfile = registerPostsListEvents({
+    query: 'profile',
+    target: profileEvents,
+    refresh: async (...args) => {
+      calls.profile += 1;
+      profileArgs.push(args);
+    },
+  });
+
+  assert.equal(feedEvents.listenerCount('aani:repost-changed'), 0);
+  assert.equal(reelEvents.listenerCount('aani:repost-changed'), 0);
+  assert.equal(profileEvents.listenerCount('aani:repost-changed'), 1);
+
+  const repostEvent = new CustomEvent('aani:repost-changed', {
+    detail: { postId: 'repost-post' },
+  });
+  feedEvents.dispatchEvent(repostEvent);
+  reelEvents.dispatchEvent(repostEvent);
+  profileEvents.dispatchEvent(repostEvent);
+
+  assert.deepEqual(calls, { feed: 0, reel: 0, profile: 1 });
+  assert.deepEqual(profileArgs, [[true]]);
+
+  unregisterFeed();
+  unregisterReel();
+  unregisterProfile();
+
+  assert.equal(profileEvents.listenerCount('aani:repost-changed'), 0);
+});
+
+test('current-user toggleRepost dispatches aani:repost-changed with the post id after a stored repost', async () => {
+  const userId = 'toggle-user';
+  const postId = 'toggle-post';
+  const events: Event[] = [];
+  const previousWindow = (globalThis as { window?: unknown }).window;
+  const originalFrom = supabase.from;
+  const originalRpc = supabase.rpc;
+  const originalToastSuccess = toast.success;
+  toast.success = (() => 'test-toast') as typeof toast.success;
+
+  (globalThis as { window?: unknown }).window = {
+    dispatchEvent: (event: Event) => {
+      events.push(event);
+      return true;
+    },
+  } as unknown as Window;
+
+  try {
+    (supabase as unknown as { from: typeof supabase.from }).from = ((
+      table: string,
+    ) => {
+      if (table !== 'reposts') {
+        throw new Error(`unexpected table ${table}`);
+      }
+      return {
+        insert: async () => ({ data: null, error: null }),
+        delete: () => {
+          const chain = {
+            eq: () => chain,
+            then: (resolve: (value: { data: null; error: null }) => void) =>
+              resolve({ data: null, error: null }),
+          };
+          return chain;
+        },
+      };
+    }) as typeof supabase.from;
+
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = (async (
+      name: string,
+    ) => {
+      if (name !== 'post_interaction_summaries') {
+        return { data: [], error: null };
+      }
+      return {
+        data: [
+          {
+            post_id: postId,
+            likes_count: 1,
+            comments_count: 0,
+            reposts_count: 1,
+            shares_count: 0,
+            liked_by_me: false,
+            saved_by_me: false,
+            reposted_by_me: true,
+            shared_by_me: false,
+            feedback_by_me: null,
+          },
+        ],
+        error: null,
+      };
+    }) as typeof supabase.rpc;
+
+    const stored = await toggleRepost(
+      makePost(postId, { reposts_count: 0, reposted_by_me: false }),
+      userId,
+    );
+    assert.equal(stored, true);
+
+    const repostEvent = events.find(event => event.type === 'aani:repost-changed');
+    assert.ok(repostEvent, 'expected aani:repost-changed to be dispatched');
+    assert.deepEqual(
+      (repostEvent as CustomEvent<{ postId: string }>).detail,
+      { postId },
+    );
+  } finally {
+    toast.success = originalToastSuccess;
+    (supabase as unknown as { from: typeof supabase.from }).from = originalFrom;
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = originalRpc;
+    (globalThis as { window?: unknown }).window = previousWindow;
+  }
+});
+
+test('explicit aani:content-refresh applies an initial non-silent fetch, registers waitUntil, quiet explicit=false is silent, and Reels failure keeps its list', async () => {
+  const previousWindow = (globalThis as { window?: unknown }).window;
+  const fakeWindow = new FakeEventTarget();
+  (globalThis as { window?: unknown }).window = fakeWindow as unknown as Window;
+
+  const calls: unknown[][] = [];
+  let resolveFirst: (() => void) | undefined;
+  let waited: Promise<unknown> | undefined;
+
+  const unregister = registerPostsListEvents({
+    query: 'feed',
+    target: fakeWindow,
+    refresh: (silent, applyMode) => {
+      calls.push([silent, applyMode]);
+      if (calls.length === 1) {
+        return new Promise<void>(resolve => {
+          resolveFirst = resolve;
+        });
+      }
+      return Promise.resolve();
+    },
+  });
+
+  try {
+    const pendingRequest = requestContentRefresh();
+    assert.deepEqual(calls, [[false, 'initial']]);
+    let completed = false;
+    void pendingRequest.then(() => {
+      completed = true;
+    });
+    await Promise.resolve();
+    assert.equal(completed, false);
+    resolveFirst?.();
+    await pendingRequest;
+    assert.equal(completed, true);
+
+    const quietEvent = new CustomEvent('aani:content-refresh', {
+      detail: {
+        explicit: false,
+        waitUntil: (request: Promise<unknown>) => {
+          waited = request;
+        },
+      },
+    });
+    fakeWindow.dispatchEvent(quietEvent);
+
+    assert.deepEqual(calls, [
+      [false, 'initial'],
+      [true, 'initial'],
+    ]);
+    assert.ok(waited, 'expected waitUntil registration for the quiet path');
+
+    // فشل جلب الريلز لا يُفرّغ القائمة المعروضة؛ الرئيسية والملف يُفرَّغان.
+    let visibleReels = ['reel-1', 'reel-2'];
+    if (shouldClearPostsOnFetchError('reel')) visibleReels = [];
+    assert.deepEqual(visibleReels, ['reel-1', 'reel-2']);
+    assert.equal(shouldClearPostsOnFetchError('reel'), false);
+    assert.equal(shouldClearPostsOnFetchError('feed'), true);
+    assert.equal(shouldClearPostsOnFetchError('profile'), true);
+  } finally {
+    unregister();
+    (globalThis as { window?: unknown }).window = previousWindow;
+  }
+});
+
+test('aani:post-created still refreshes the feed and reels listeners silently', () => {
+  for (const query of ['feed', 'reel'] as const) {
+    const target = new FakeEventTarget();
+    const calls: unknown[][] = [];
+    const unregister = registerPostsListEvents({
+      query,
+      target,
+      refresh: async (...args) => {
+        calls.push(args);
+      },
+    });
+
+    target.dispatchEvent(new Event('aani:post-created'));
+
+    assert.deepEqual(calls, [[true]]);
+    unregister();
+  }
+});
+
+test('hydration race: stale summaries cannot overwrite pending local like/repost values in the store or subsequent decoratePost', async () => {
+  const userId = 'race-user';
+  const pendingPostId = 'race-post-pending';
+  const freshPostId = 'race-post-fresh';
+
+  const pendingPost = makePost(pendingPostId, {
+    likes_count: 1,
+    reposts_count: 1,
+    saves_count: 0,
+    liked_by_me: false,
+    reposted_by_me: false,
+    saved_by_me: false,
+  });
+  const freshPost = makePost(freshPostId, {
+    likes_count: 0,
+    comments_count: 0,
+    reposts_count: 0,
+    shares_count: 0,
+  });
+
+  patchCache(pendingPostId, userId, {
+    likes: 5,
+    liked: true,
+    reposts: 2,
+    reposted: true,
+    saves: 1,
+    bookmarked: true,
+  });
+  writeLocalFlag(userId, pendingPostId, {
+    likes: 5,
+    liked: true,
+    reposts: 2,
+    reposted: true,
+    saves: 1,
+    bookmarked: true,
+  });
+  markPending(pendingPostId, userId, 1);
+
+  const staleSummaries = new Map([
+    [
+      pendingPostId,
+      {
+        postId: pendingPostId,
+        likes: 99,
+        comments: 50,
+        reposts: 99,
+        shares: 3,
+        saves: 9,
+        liked: false,
+        bookmarked: false,
+        reposted: false,
+        shared: false,
+        feedback: null,
+      },
+    ],
+    [
+      freshPostId,
+      {
+        postId: freshPostId,
+        likes: 9,
+        comments: 4,
+        reposts: 3,
+        shares: 2,
+        saves: 1,
+        liked: false,
+        bookmarked: false,
+        reposted: false,
+        shared: false,
+        feedback: null,
+      },
+    ],
+  ]);
+
+  try {
+    const rows = await hydratePostRows([pendingPost, freshPost], userId, {
+      fetchSummaries: async () => staleSummaries,
+    });
+
+    const hydratedPending = rows.find(post => post.id === pendingPostId);
+    assert.ok(hydratedPending);
+    assert.equal(hydratedPending?.likes_count, 5);
+    assert.equal(hydratedPending?.liked_by_me, true);
+    assert.equal(hydratedPending?.reposts_count, 2);
+    assert.equal(hydratedPending?.reposted_by_me, true);
+    assert.equal(hydratedPending?.saves_count, 1);
+    assert.equal(hydratedPending?.saved_by_me, true);
+
+    const hydratedFresh = rows.find(post => post.id === freshPostId);
+    assert.ok(hydratedFresh);
+    assert.equal(hydratedFresh?.likes_count, 9);
+    assert.equal(hydratedFresh?.comments_count, 4);
+    assert.equal(hydratedFresh?.reposts_count, 3);
+
+    const cached = readCache(pendingPostId, userId);
+    assert.equal(cached?.likes, 5);
+    assert.equal(cached?.reposts, 2);
+    assert.equal(cached?.saves, 1);
+    assert.equal(cached?.liked, true);
+    assert.equal(cached?.bookmarked, true);
+    assert.equal(cached?.reposted, true);
+
+    // decoratePost اللاحق (كما في usePosts) يقرأ القيم المحلية لا ملخص الخادم القديم.
+    const decorated = decoratePost(pendingPost, userId);
+    assert.equal(decorated.likes_count, 5);
+    assert.equal(decorated.liked_by_me, true);
+    assert.equal(decorated.reposts_count, 2);
+    assert.equal(decorated.reposted_by_me, true);
+    assert.equal(decorated.saves_count, 1);
+    assert.equal(decorated.saved_by_me, true);
+
+    markPending(pendingPostId, userId, -1);
+    const afterPending = decoratePost(pendingPost, userId);
+    assert.equal(afterPending.likes_count, 5);
+    assert.equal(afterPending.reposted_by_me, true);
+  } finally {
+    markPending(pendingPostId, userId, -1);
+  }
+});
+
+test('channel cleanup batches hydration into one flush and dispose clears the timer/set with no updates after dispose', () => {
+  const userId = 'batch-user';
+  const harness = createHarness(userId);
+
+  harness.fire('likes', { new: { post_id: 'batch-1' } });
+  harness.fire('comments', { new: { post_id: 'batch-2' } });
+  harness.fire('likes', { new: { post_id: 'batch-1' } });
+
+  assert.equal(harness.timers.length, 1);
+  assert.equal(harness.timers[0]?.ms, POST_HYDRATION_FLUSH_MS);
+  assert.equal(harness.hydrateCalls.length, 0);
+
+  harness.runTimers();
+
+  assert.deepEqual(harness.hydrateCalls, [
+    {
+      ids: ['batch-1', 'batch-2'],
+      userId,
+      options: { force: true },
+    },
+  ]);
+
+  harness.fire('likes', { new: { post_id: 'batch-3' } });
+  assert.equal(harness.timers.length, 1);
+  assert.equal(harness.timers[0]?.cleared, false);
+
+  harness.built.dispose();
+
+  assert.equal(harness.removed.length, 1);
+  assert.equal(harness.removed[0], harness.channel);
+  assert.equal(harness.timers[0]?.cleared, true);
+
+  harness.runTimers();
+  assert.equal(harness.hydrateCalls.length, 1);
+
+  harness.fire('likes', { new: { post_id: 'batch-4' } });
+  assert.equal(harness.timers.length, 0);
+  harness.runTimers();
+  assert.equal(harness.hydrateCalls.length, 1);
+});

@@ -23,7 +23,11 @@ export function registerPostsListEvents({
   refresh,
   target,
 }: RegisterPostsListEventsOptions): () => void {
-  const eventTarget = target ?? (typeof window !== 'undefined' ? window : undefined);
+  const eventTarget: PostsListEventTarget | undefined =
+    target ??
+    (typeof window !== 'undefined'
+      ? (window as unknown as PostsListEventTarget)
+      : undefined);
   if (!eventTarget) return () => {};
 
   // aani:post-created: تحديث فوري صامت بعد نجاح النشر.

@@ -193,10 +193,15 @@ export async function toggleRepost(
   }
 
   // لا نُطلق الحدث ولا نزامن إلا بعد تأكيد نجاح العملية في قاعدة البيانات.
-  // إعادة نشر المستخدم نفسه: تُزامَن حالته بعد تأكيد الخادم (hydratePostIds) — ومن
-  // حدث Realtime من جدول reposts يتحدّث عدّاده هو أيضاً (hydration يحدّث الحقول
-  // المحلية لا المُعلّقة). لا حدث مستخدم هنا، فلا تحديث للقائمة من قبله.
+  // إعادة نشر المستخدم نفسه: تُزامَن حالته بعد تأكيد الخادم (hydratePostIds) —
+  // ويُطلق aani:repost-changed لقائمة الملف الشخصي وحدها. حدث Realtime من جدول
+  // reposts يتحدّث عدّاده هو أيضاً (hydration يحدّث الحقول المحلية لا المُعلّقة).
   if (stored) {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("aani:repost-changed", { detail: { postId: post.id } }),
+      );
+    }
     await hydratePostIds([post.id], userId, { force: true });
   }
   return stored;

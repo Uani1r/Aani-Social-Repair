@@ -6,11 +6,12 @@ import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { resolveApiUrl } from '@/lib/apiBase';
 import { normalizePostMetadata, type Post, type PostRow, type Profile } from '@/lib/types';
 import { resolvePostMediaUrls } from '@/lib/postMedia';
-import { isExplicitRefreshEvent, registerContentRefreshRequest } from '@/lib/contentRefresh';
+import { registerPostsListEvents } from '@/lib/postsListEvents';
 import {
   clearPendingReelsBatch,
   getPendingReelsBatch,
   setPendingReelsBatch,
+  shouldClearPostsOnFetchError,
   shouldDeferReelsBatch,
 } from '@/lib/reelsBatches';
 import { currentReelsViewingSession, isReelsCacheFresh } from '@/lib/reelsViewingSession';
@@ -1304,7 +1305,7 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
         commitState(() => {
           // الريلز لا تُفرَّغ عند فشل تحديث: القائمة المعروضة تبقى كما هي بدل
           // شاشة فارغة أو إعادة بناء بترتيب لم يعد مطابقًا.
-          if (query !== 'reel') setPostState({ key: cacheKey, posts: [] });
+          if (shouldClearPostsOnFetchError(query)) setPostState({ key: cacheKey, posts: [] });
           const errorCode = isRecord(caughtError) && typeof caughtError.code === 'string' ? caughtError.code : '';
           const errorMessage = isRecord(caughtError) && typeof caughtError.message === 'string' ? caughtError.message : '';
           const errorDetail = errorCode || errorMessage
@@ -1360,23 +1361,15 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
     } else if (!hasCache) {
       void refresh(hasCache, 'initial');
     }
-    // تحديث فوري بعد نجاح النشر: جلب صامت يحدّث القائمة والذاكرة المؤقتة
-    // دون وميض Skeleton، فيظهر الريل الجديد في تبويب الريلز مباشرة.
-    const onPostCreated = () => void refresh(true);
-    const onContentRefresh = (event: Event) => {
-      if (query !== 'feed' && query !== 'reel') return;
-      // طلب تحديث صريح (زر التحديث/السحب للتحديث): جلب غير صامت وتطبيق الدفعة
-      // الجديدة مباشرةً على الشاشة — لا تأجيل ولا اعتماد على وجود دفعة ظاهرة.
-      registerContentRefreshRequest(event, refresh(!isExplicitRefreshEvent(event), 'initial'));
-    };
-    window.addEventListener('aani:post-created', onPostCreated);
-    window.addEventListener('aani:content-refresh', onContentRefresh);
+    // الأحداث: aani:post-created يحدّث بعد النشر، aani:content-refresh للتحديث
+    // الصريح في الرئيسية/الريلز، وaani:repost-changed للملف الشخصي وحده فلا
+    // تُجلب قوائم الرئيسية أو الريلز ولا يتغيّر ترتيبها من إعادة النشر.
+    const unregisterEvents = registerPostsListEvents({ query, refresh });
     return () => {
       // إبطال صلاحية أي طلب سابق عند تغيّر المفتاح أو مغادرة المكوّن: نتائجه
       // تبقى في ذاكرة مفتاحه، لكنها لا تكتب على حالة الشاشة.
       requestIdRef.current += 1;
-      window.removeEventListener('aani:post-created', onPostCreated);
-      window.removeEventListener('aani:content-refresh', onContentRefresh);
+      unregisterEvents();
     };
   }, [refresh, cacheKey]);
 

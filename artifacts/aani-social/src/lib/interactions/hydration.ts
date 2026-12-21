@@ -374,6 +374,9 @@ function applySummary(summary: Summary, userId: string): void {
 export async function hydratePostRows(
   posts: Post[],
   userId: string,
+  deps: {
+    fetchSummaries?: typeof fetchSummaries;
+  } = {},
 ): Promise<Post[]> {
   if (!supabaseConfigured || !userId || posts.length === 0) return posts;
 
@@ -382,7 +385,8 @@ export async function hydratePostRows(
   ids.forEach((id) => markDirectHydration(id, userId));
 
   try {
-    const summaries = await fetchSummaries(ids, userId);
+    const loadSummaries = deps.fetchSummaries ?? fetchSummaries;
+    const summaries = await loadSummaries(ids, userId);
     if (!summaries) return posts;
 
     summaries.forEach((summary) => applySummary(summary, userId));
@@ -390,8 +394,23 @@ export async function hydratePostRows(
     // جلب ملخصات التفاعل لمنشور حُسم للتوّ (بعد حدث Realtime أو إعادة نشر مستخدم)
     // لا يستبدل ما يكتبه المستخدم بنفسه في اللحظة نفسها: نُبقي الحقول المحلية
     // المعلّقة (likes/reposts/saves/liked/bookmarked/reposted/عددها) من كتابته
-    // الجارية، وبقية الحقول تأتي من الخادم كما وصلت.
+    // الجارية، ونكتبها في مخزن التفاعلات فلا يعيد decoratePost اللاحق قيمة
+    // الخادم القديمة فوقها.
     const local = readLocalFlags(userId);
+    pendingPostIds.forEach((postId) => {
+      const cached = readCache(postId, userId);
+      if (!cached) return;
+      const localState = local[postId] ?? {};
+      patchCache(postId, userId, {
+        likes: localState.likes ?? cached.likes,
+        reposts: localState.reposts ?? cached.reposts,
+        saves: localState.saves ?? cached.saves,
+        liked: localState.liked ?? cached.liked,
+        bookmarked: localState.bookmarked ?? cached.bookmarked,
+        reposted: localState.reposted ?? cached.reposted,
+      });
+    });
+
     return posts.map((post) => {
       const decoration = decoratePost(post, userId);
       const summary = summaries.get(post.id);

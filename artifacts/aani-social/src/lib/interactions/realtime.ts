@@ -10,15 +10,81 @@ import { patchCache } from "./store";
 import type { InteractionSnapshot, RawRow } from "./types";
 
 const REBUILD_COOLDOWN_MS = 5000;
+export const POST_HYDRATION_FLUSH_MS = 450;
 
-function buildChannel(
-  userId: string,
-  onBroken: () => void,
-): { channel: RealtimeChannel; dispose: () => void } {
-  const handleChange = (
-    payload: RealtimePostgresChangesPayload<RawRow>,
-    table: string,
-  ) => {
+type TimerHandle = ReturnType<typeof setTimeout>;
+
+interface ChangePayload {
+  new?: unknown;
+  old?: unknown;
+}
+
+export interface RealtimeChangeDeps {
+  userId: string;
+  hydratePostIds: typeof hydratePostIds;
+  hydrateSavesCount: typeof hydrateSavesCount;
+  patchCache: typeof patchCache;
+  dispatchEvent?: (event: Event) => void;
+  setTimer?: (handler: () => void, timeout: number) => TimerHandle;
+  clearTimer?: (handle: TimerHandle) => void;
+}
+
+export interface RealtimeChangeProcessor {
+  handleChange: (payload: ChangePayload, table: string) => void;
+  dispose: () => void;
+}
+
+/**
+ * معالجة أحداث Realtime لجدول واحد لكل حدث:
+ * - posts: تحديث عدّادات المنشور المتأثر ثم مزامنة تفاعلاته.
+ * - reposts: إشعار قائمة الملف الشخصي فقط (aani:repost-changed) ومزامنة
+ *   تفاعلات المنشور المتأثر — لا إعادة جلب للرئيسية أو الريلز.
+ * - likes/comments: مزامنة تفاعلات المنشور المتأثر فقط.
+ * - bookmarks: تحديث عدد الحفظ وإشعار المحفوظات ثم مزامنة المنشور المتأثر.
+ *
+ * المزامنة تُجمَّع في مؤقت واحد (450ms) فلا تتكرر الطلبات عند تتابع الأحداث.
+ */
+export function createRealtimeChangeProcessor(
+  deps: RealtimeChangeDeps,
+): RealtimeChangeProcessor {
+  const dirtyPosts = new Set<string>();
+  let flushTimer: TimerHandle | null = null;
+  let disposed = false;
+
+  const dispatch =
+    deps.dispatchEvent ??
+    ((event: Event) => {
+      if (typeof window !== "undefined") window.dispatchEvent(event);
+    });
+  const setTimer =
+    deps.setTimer ??
+    ((handler: () => void, timeout: number) => setTimeout(handler, timeout));
+  const clearTimer = deps.clearTimer ?? ((handle: TimerHandle) => clearTimeout(handle));
+
+  const flushHydration = () => {
+    flushTimer = null;
+    const ids = Array.from(dirtyPosts);
+    dirtyPosts.clear();
+
+    if (ids.length > 0) {
+      void deps.hydratePostIds(ids, deps.userId, { force: true });
+    }
+  };
+
+  const scheduleHydration = (postId: string) => {
+    if (disposed) return;
+    dirtyPosts.add(postId);
+    if (flushTimer !== null) return;
+
+    flushTimer = setTimer(() => {
+      if (disposed) return;
+      flushHydration();
+    }, POST_HYDRATION_FLUSH_MS);
+  };
+
+  const handleChange = (payload: ChangePayload, table: string) => {
+    if (disposed) return;
+
     const record = (payload.new ?? payload.old ?? {}) as RawRow;
     const postId = String(
       table === "posts" ? record.id ?? "" : record.post_id ?? "",
@@ -32,39 +98,84 @@ function buildChannel(
       if (typeof record.comments_count === "number") counts.comments = record.comments_count;
       if (typeof record.reposts_count === "number") counts.reposts = record.reposts_count;
       if (typeof record.shares_count === "number") counts.shares = record.shares_count;
-      patchCache(postId, userId, counts);
+      deps.patchCache(postId, deps.userId, counts);
+      scheduleHydration(postId);
+      return;
     }
 
-    const isRepostEvent = table === "reposts";
-    if (isRepostEvent) {
-      // حدث Realtime من جدول reposts (نشر شخص آخر أو إلغاء إعادة نشر) لا يعيد جلب
-      // قائمة الرئيسية أو الريلز ولا يستبدل ترتيبها، ولا يغيّر الريل الحالي أو موضع
-      // التمرير: لا يُطلق refresh ولا جلباً للقائمة. عدّاد إعادات النشر للمنشور
-      // المتأثر يُحدَّث من ملخصات التفاعل (hydratePostIds) للمنشور وحده، أو من
-      // العدد الذي يحمله الحدث (reposts_count) إن وُجد. والتحديث الكامل للقائمة يقع
-      // بالحدث الخاص بنشر المستخدم نفسه (aani:post-created) أو بالتحديث اليدوي.
-      if (typeof record.reposts_count === "number") {
-        patchCache(postId, userId, {
-          reposts: Math.max(0, Math.trunc(record.reposts_count)),
-        });
-      } else {
-        void hydratePostIds([postId], userId, { force: true });
-      }
+    if (table === "reposts") {
+      // حدث Realtime من جدول reposts (نشر شخص آخر أو إلغاء إعادة نشر) يحدّث
+      // قائمة الملف الشخصي وحدها (aani:repost-changed) وتفاعلات المنشور المتأثر.
+      // لا يُطلق refresh ولا جلباً للرئيسية أو الريلز ولا يغيّر ترتيبهما أو موضعهما.
+      dispatch(
+        new CustomEvent("aani:repost-changed", { detail: { postId } }),
+      );
+      scheduleHydration(postId);
+      return;
+    }
+
+    if (table === "likes" || table === "comments") {
+      scheduleHydration(postId);
+      return;
     }
 
     if (table === "bookmarks") {
-      void hydrateSavesCount([postId], userId);
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent("aani:saved-posts-changed", {
-            detail: { userId, postId },
-          }),
-        );
-      }
+      void deps.hydrateSavesCount([postId], deps.userId);
+      dispatch(
+        new CustomEvent("aani:saved-posts-changed", {
+          detail: { userId: deps.userId, postId },
+        }),
+      );
+      scheduleHydration(postId);
     }
   };
 
-  let channel: RealtimeChannel = supabase.channel(`aani-interactions-${userId}`);
+  return {
+    handleChange,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      if (flushTimer !== null) {
+        clearTimer(flushTimer);
+        flushTimer = null;
+      }
+      dirtyPosts.clear();
+    },
+  };
+}
+
+export interface BuildChannelDeps {
+  channelFactory?: (name: string) => RealtimeChannel;
+  removeChannel?: (channel: RealtimeChannel) => Promise<unknown>;
+  hydratePostIds?: typeof hydratePostIds;
+  hydrateSavesCount?: typeof hydrateSavesCount;
+  patchCache?: typeof patchCache;
+  dispatchEvent?: (event: Event) => void;
+  setTimer?: (handler: () => void, timeout: number) => TimerHandle;
+  clearTimer?: (handle: TimerHandle) => void;
+}
+
+export function buildChannel(
+  userId: string,
+  onBroken: () => void,
+  deps: BuildChannelDeps = {},
+): { channel: RealtimeChannel; dispose: () => void } {
+  const createChannel =
+    deps.channelFactory ?? ((name: string) => supabase.channel(name));
+  const removeChannel =
+    deps.removeChannel ??
+    ((channel: RealtimeChannel) => supabase.removeChannel(channel));
+  const processor = createRealtimeChangeProcessor({
+    userId,
+    hydratePostIds: deps.hydratePostIds ?? hydratePostIds,
+    hydrateSavesCount: deps.hydrateSavesCount ?? hydrateSavesCount,
+    patchCache: deps.patchCache ?? patchCache,
+    dispatchEvent: deps.dispatchEvent,
+    setTimer: deps.setTimer,
+    clearTimer: deps.clearTimer,
+  });
+
+  let channel: RealtimeChannel = createChannel(`aani-interactions-${userId}`);
 
   // post_feedback وpost_shares أُزيلتا من الاشتراك لتوفير اتصالات Realtime المجانية:
   // عدّاداتهما تصلك عبر تحديثات جدول posts نفسه، والتغذية الراجعة الخاصة
@@ -76,8 +187,8 @@ function buildChannel(
         "postgres_changes",
         { event: "*", schema: "public", table },
         (payload) =>
-          handleChange(
-            payload as RealtimePostgresChangesPayload<RawRow>,
+          processor.handleChange(
+            payload as unknown as ChangePayload,
             table,
           ),
       );
@@ -94,7 +205,8 @@ function buildChannel(
   return {
     channel,
     dispose: () => {
-      void supabase.removeChannel(channel);
+      processor.dispose();
+      void removeChannel(channel);
     },
   };
 }
