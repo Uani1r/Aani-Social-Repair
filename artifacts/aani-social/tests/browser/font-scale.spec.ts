@@ -425,4 +425,167 @@ test.describe('نظام الخطوط وحجم النص', () => {
       (window as unknown as { __restoreSetItem?: () => void }).__restoreSetItem?.();
     });
   });
+
+  test('نموذج مستقل: inline fontSize وstyle وvar وclamp تتدرج والأيقونات/SVG/pseudo ثابتة بلا مضاعفة', async ({ page }) => {
+    await page.goto('/font-scale-test.html', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-testid="font-scale-harness"]')).toBeVisible({ timeout: 30_000 });
+
+    for (const size of SIZES) {
+      await setStoredSize(page, size);
+      await page.goto('/font-scale-test.html', { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('[data-testid="font-scale-harness"]')).toBeVisible({ timeout: 30_000 });
+      await expectScale(page, size, 'النموذج المستقل');
+      const scale = size / 16;
+
+      const snapshot = await page.evaluate(() => {
+        const fontOf = (testId: string) => {
+          const el = document.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null;
+          return el ? Number.parseFloat(getComputedStyle(el).fontSize) : null;
+        };
+        const crumb = document.querySelector('[data-testid="crumb"]');
+        const crumbBefore = crumb ? getComputedStyle(crumb, '::before') : null;
+        const iconFont = document.querySelector('[data-testid="icon-font"]') as HTMLElement | null;
+        const svg = document.querySelector('[data-testid="svg-icon"]') as SVGElement | null;
+        const box = document.querySelector('[data-testid="fixed-box"]') as HTMLElement | null;
+        const harness = document.querySelector('[data-testid="font-scale-harness"]') as HTMLElement | null;
+        return {
+          inline: fontOf('inline-text'),
+          domAssigned: fontOf('dom-assigned'),
+          css: fontOf('css-text'),
+          varFallback: fontOf('var-text'),
+          calc: fontOf('calc-text'),
+          clamp: fontOf('clamp-text'),
+          styleTag: fontOf('style-tag-text'),
+          alreadyScaled: fontOf('already-scaled'),
+          markedIcon: fontOf('marked-icon'),
+          iconFontSize: iconFont ? Number.parseFloat(getComputedStyle(iconFont).fontSize) : null,
+          iconFontFamily: iconFont ? getComputedStyle(iconFont).fontFamily : '',
+          crumbGlyphSize: crumbBefore ? Number.parseFloat(crumbBefore.fontSize) : null,
+          svgWidth: svg ? svg.getBoundingClientRect().width : null,
+          svgHeight: svg ? svg.getBoundingClientRect().height : null,
+          boxWidth: box ? box.getBoundingClientRect().width : null,
+          boxHeight: box ? box.getBoundingClientRect().height : null,
+          boxFontSize: box ? Number.parseFloat(getComputedStyle(box).fontSize) : null,
+          dir: harness ? getComputedStyle(harness).direction : '',
+        };
+      });
+
+      expect(snapshot.inline, `inline fontSize × النسبة عند ${size}px`).toBeCloseTo(12 * scale, 1);
+      expect(snapshot.domAssigned, `style.fontSize = assignment عند ${size}px`).toBeCloseTo(11 * scale, 1);
+      expect(snapshot.css, `CSS داخل <style> عند ${size}px`).toBeCloseTo(13 * scale, 1);
+      expect(snapshot.varFallback, `var fallback عند ${size}px`).toBeCloseTo(14 * scale, 1);
+      expect(snapshot.calc, `calc متغير+ثابت عند ${size}px`).toBeCloseTo(12 * scale, 1);
+      expect(snapshot.clamp, `clamp عند ${size}px`).toBeCloseTo(30 * scale, 1);
+      expect(snapshot.styleTag, `CSS في <style> عند ${size}px`).toBeCloseTo(13 * scale, 1);
+      // القيمة المحجَّمة مسبقاً مرة واحدة فقط (لا مضاعفة).
+      expect(snapshot.alreadyScaled, `قيمة محجَّمة مسبقاً عند ${size}px`).toBeCloseTo(10 * scale, 1);
+
+      // رموز غير نصية: حجمها لا يتغير مع حجم النص.
+      expect(snapshot.markedIcon, `رمز معلَّم عند ${size}px`).toBeCloseTo(18, 1);
+      expect(snapshot.iconFontSize, `خط أيقونات عند ${size}px`).toBeCloseTo(24, 1);
+      expect(snapshot.iconFontFamily, 'خط الأيقونات محفوظ').toContain('Material Icons');
+      expect(snapshot.crumbGlyphSize, `pseudo-glyph عند ${size}px`).toBeCloseTo(16, 1);
+      expect(snapshot.svgWidth, `عرض SVG عند ${size}px`).toBeCloseTo(20, 1);
+      expect(snapshot.svgHeight, `ارتفاع SVG عند ${size}px`).toBeCloseTo(20, 1);
+
+      // الأبعاد غير النصية ثابتة، ونص الصندوق نفسه يتدرج.
+      expect(snapshot.boxWidth, `عرض الصندوق عند ${size}px`).toBeCloseTo(32, 1);
+      expect(snapshot.boxHeight, `ارتفاع الصندوق عند ${size}px`).toBeCloseTo(32, 1);
+      expect(snapshot.boxFontSize, `نص الصندوق عند ${size}px`).toBeCloseTo(14 * scale, 1);
+      expect(snapshot.dir, 'النموذج RTL').toBe('rtl');
+    }
+  });
+
+  test('حفظ المتصفح: نجاح يستمر بعد إعادة التحميل وفشل جزئي للمفتاح الثاني يستعيد السابق', async ({ page }) => {
+    await page.goto('/profile?auth=user', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
+    await page.locator('button[aria-label="المزيد من خيارات الملف الشخصي"]').click();
+    await expect(page.locator('.profile-settings-overlay')).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: /الخطوط وحجم النص/ }).click();
+    await expect(page.locator('#fontGrid')).toBeVisible({ timeout: 30_000 });
+
+    // نجاح كامل: Cairo وحجم 24 ثم إعادة تحميل الصفحة.
+    await page.locator('.font-option-btn', { hasText: 'Cairo' }).first().click();
+    await page.locator('#toggleSizeBtn').click();
+    const slider = page.locator('#fontSizeSlider');
+    await expect(slider).toBeVisible();
+    await slider.focus();
+    for (let step = 16; step < 24; step += 1) await slider.press('ArrowRight');
+    await expect(page.locator('#currentSizeBadge')).toHaveText('24px');
+    await page.locator('#saveFontSettingsBtn').click();
+    await expect(page.getByText(/تم حفظ الخط وحجم النص/)).toBeVisible({ timeout: 10_000 });
+
+    const appliedSuccess = await page.evaluate(() => ({
+      family: document.documentElement.style.getPropertyValue('--app-font-family'),
+      scale: document.documentElement.style.getPropertyValue('--app-font-scale'),
+      storedFont: window.localStorage.getItem('app_font_id'),
+      storedSize: window.localStorage.getItem('app_font_size'),
+    }));
+    expect(appliedSuccess.family).toContain('Cairo');
+    expect(appliedSuccess.scale).toBe('1.5');
+    expect(appliedSuccess.storedFont).toBe('cairo');
+    expect(appliedSuccess.storedSize).toBe('24');
+
+    await page.goto('/profile?auth=user', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--app-font-scale')))
+      .toBe('1.5');
+    await page.locator('button[aria-label="المزيد من خيارات الملف الشخصي"]').click();
+    await expect(page.locator('.profile-settings-overlay')).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: /الخطوط وحجم النص/ }).click();
+    await expect(page.locator('#currentSizeBadge')).toHaveText('24px', { timeout: 30_000 });
+
+    // فشل جزئي: كتابة app_font_size فقط تفشل — app_font_id يُستعاد إلى cairo/24 السابق.
+    await page.evaluate(() => {
+      const originalSet = Storage.prototype.setItem;
+      const w = window as unknown as { __restoreSetItem?: () => void };
+      w.__restoreSetItem = () => {
+        Storage.prototype.setItem = originalSet;
+      };
+      Storage.prototype.setItem = function setItem(key: string, value: string) {
+        if (key === 'app_font_size') throw new Error('size key failed');
+        return originalSet.call(this, key, value);
+      };
+    });
+
+    await page.locator('.font-option-btn', { hasText: 'Vazirmatn' }).first().click();
+    await page.locator('#toggleSizeBtn').click();
+    const sliderAgain = page.locator('#fontSizeSlider');
+    await expect(sliderAgain).toBeVisible();
+    await sliderAgain.focus();
+    for (let step = 24; step > 20; step -= 1) await sliderAgain.press('ArrowLeft');
+    await expect(page.locator('#currentSizeBadge')).toHaveText('20px');
+    await page.locator('#saveFontSettingsBtn').click();
+    await expect(page.getByText(/لهذه الجلسة فقط/)).toBeVisible({ timeout: 10_000 });
+
+    const afterPartial = await page.evaluate(() => ({
+      family: document.documentElement.style.getPropertyValue('--app-font-family'),
+      scale: document.documentElement.style.getPropertyValue('--app-font-scale'),
+      storedFont: window.localStorage.getItem('app_font_id'),
+      storedSize: window.localStorage.getItem('app_font_size'),
+    }));
+    // الجلسة تطبّق الاختيار الجديد…
+    expect(afterPartial.family).toContain('Vazirmatn');
+    expect(afterPartial.scale).toBe(String(20 / 16));
+    // …لكن المفتاح الأول استُعيد إلى السابق (cairo) والحجم السابق 24 بقي.
+    expect(afterPartial.storedFont).toBe('cairo');
+    expect(afterPartial.storedSize).toBe('24');
+
+    await page.evaluate(() => {
+      (window as unknown as { __restoreSetItem?: () => void }).__restoreSetItem?.();
+    });
+    await page.goto('/profile?auth=user', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
+    await expect
+      .poll(() => page.evaluate(() => ({
+        family: document.documentElement.style.getPropertyValue('--app-font-family'),
+        scale: document.documentElement.style.getPropertyValue('--app-font-scale'),
+      })))
+      .toEqual({ family: "'Cairo', sans-serif", scale: '1.5' });
+    await page.locator('button[aria-label="المزيد من خيارات الملف الشخصي"]').click();
+    await expect(page.locator('.profile-settings-overlay')).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: /الخطوط وحجم النص/ }).click();
+    await expect(page.locator('#currentSizeBadge')).toHaveText('24px', { timeout: 30_000 });
+  });
 });

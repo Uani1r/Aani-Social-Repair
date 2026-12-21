@@ -31,6 +31,12 @@ import {
 type FakeStorageOptions = {
   throwOnRead?: boolean;
   throwOnWrite?: boolean;
+  /** مفاتيح يرمي setItem/removeItem عند الكتابة عليها. */
+  throwOnWriteKeys?: string[];
+  /** مفاتيح ينجح setItem عليها بلا تخزين فعلي (فشل صامت). */
+  silentWriteKeys?: string[];
+  /** عدد الكتابات المسموحة لكل مفتاح قبل أن يرمي (لمحاكاة فشل rollback). */
+  failWriteAfter?: Record<string, number>;
 };
 
 type FakeEnvironment = {
@@ -47,6 +53,19 @@ function installEnvironment(
   const previousDocument = (globalThis as { document?: unknown }).document;
   const storageData = new Map<string, string>(Object.entries(initial));
   const cssVariables = new Map<string, string>();
+  const writeCounts = new Map<string, number>();
+
+  const countWrite = (key: string) => {
+    const next = (writeCounts.get(key) ?? 0) + 1;
+    writeCounts.set(key, next);
+    return next;
+  };
+
+  const shouldThrowWrite = (key: string, count: number): boolean => {
+    if (options.throwOnWrite || options.throwOnWriteKeys?.includes(key)) return true;
+    const allowed = options.failWriteAfter?.[key];
+    return allowed !== undefined && count > allowed;
+  };
 
   const fakeStorage = {
     getItem: (key: string) => {
@@ -54,11 +73,15 @@ function installEnvironment(
       return storageData.has(key) ? storageData.get(key)! : null;
     },
     setItem: (key: string, value: string) => {
-      if (options.throwOnWrite) throw new Error('storage write failed');
+      const count = countWrite(key);
+      if (shouldThrowWrite(key, count)) throw new Error('storage write failed');
+      if (options.silentWriteKeys?.includes(key)) return;
       storageData.set(key, String(value));
     },
     removeItem: (key: string) => {
-      if (options.throwOnWrite) throw new Error('storage remove failed');
+      const count = countWrite(key);
+      if (shouldThrowWrite(key, count)) throw new Error('storage remove failed');
+      if (options.silentWriteKeys?.includes(key)) return;
       storageData.delete(key);
     },
     clear: () => {
@@ -369,5 +392,128 @@ test('فشل localStorage لا يُفشل القراءة ولا الحفظ ول�
   } finally {
     if (previousWindow !== undefined) (globalThis as { window?: unknown }).window = previousWindow;
     if (previousDocument !== undefined) (globalThis as { document?: unknown }).document = previousDocument;
+  }
+});
+
+test('الحفظ الذرّي: فشل المفتاح الأول/الثاني/الصامت/rollback والفشل الكامل وإعادة التحميل', () => {
+  const previous = {
+    [FONT_STORAGE_KEY]: 'cairo',
+    [FONT_SIZE_STORAGE_KEY]: '20',
+    [LEGACY_FONT_STORAGE_KEY]: 'cairo',
+  };
+
+  // 1) فشل المفتاح الأول (استثناء): لا يُكتب الثاني، والقيم السابقة تبقى، والجلسة تطبّق الجديد.
+  const firstFails = installEnvironment(previous, { throwOnWriteKeys: [FONT_STORAGE_KEY] });
+  try {
+    const saved = saveFontSettings('tajawal', 22);
+    assert.deepEqual(saved, { fontId: 'tajawal', fontSize: 22, persisted: false });
+    assert.equal(firstFails.storageData.get(FONT_STORAGE_KEY), 'cairo');
+    assert.equal(firstFails.storageData.get(FONT_SIZE_STORAGE_KEY), '20');
+    assert.equal(firstFails.storageData.get(LEGACY_FONT_STORAGE_KEY), 'cairo');
+    assert.equal(firstFails.cssVariables.get('--app-font-family'), "'Tajawal', sans-serif");
+    assert.equal(firstFails.cssVariables.get('--app-font-size'), '22px');
+    assert.equal(firstFails.cssVariables.get('--app-font-scale'), String(22 / 16));
+  } finally {
+    firstFails.restore();
+  }
+
+  // 2) فشل المفتاح الثاني (استثناء): المفتاح الأول يُستعاد إلى السابق.
+  const secondFails = installEnvironment(previous, { throwOnWriteKeys: [FONT_SIZE_STORAGE_KEY] });
+  let failedStorage: Record<string, string> = {};
+  try {
+    const saved = saveFontSettings('tajawal', 22);
+    assert.deepEqual(saved, { fontId: 'tajawal', fontSize: 22, persisted: false });
+    assert.equal(secondFails.storageData.get(FONT_STORAGE_KEY), 'cairo', 'استُعيد المفتاح الأول');
+    assert.equal(secondFails.storageData.get(FONT_SIZE_STORAGE_KEY), '20');
+    assert.equal(secondFails.storageData.get(LEGACY_FONT_STORAGE_KEY), 'cairo');
+    assert.equal(secondFails.cssVariables.get('--app-font-family'), "'Tajawal', sans-serif");
+    failedStorage = Object.fromEntries(secondFails.storageData);
+  } finally {
+    secondFails.restore();
+  }
+  // إعادة التحميل بعد الفشل الجزئي: القيم السابقة هي المقروءة (لا حفظ جزئي لخط جديد).
+  const reloaded = installEnvironment(failedStorage);
+  try {
+    assert.deepEqual(readLocalFontSettings(), { fontId: 'cairo', fontSize: 20 });
+    assert.equal(readStoredLocalFontPreference(), 'cairo');
+    assert.equal(readLocalFontSize(), 20);
+  } finally {
+    reloaded.restore();
+  }
+
+  // 3) فشل صامت للمفتاح الثاني (setItem ينجح بلا تخزين): التحقق يكتشفه ويستعيد السابق.
+  const silentSecond = installEnvironment(previous, { silentWriteKeys: [FONT_SIZE_STORAGE_KEY] });
+  try {
+    const saved = saveFontSettings('tajawal', 22);
+    assert.deepEqual(saved, { fontId: 'tajawal', fontSize: 22, persisted: false });
+    assert.equal(silentSecond.storageData.get(FONT_STORAGE_KEY), 'cairo');
+    assert.equal(silentSecond.storageData.get(FONT_SIZE_STORAGE_KEY), '20');
+    assert.equal(silentSecond.storageData.get(LEGACY_FONT_STORAGE_KEY), 'cairo');
+    assert.equal(silentSecond.cssVariables.get('--app-font-scale'), String(22 / 16));
+  } finally {
+    silentSecond.restore();
+  }
+
+  // 4) rollback نفسه يفشل: persisted=false و rollbackFailed=true بصدق، ولا نجاح كاذب.
+  const rollbackFails = installEnvironment(previous, {
+    throwOnWriteKeys: [FONT_SIZE_STORAGE_KEY],
+    failWriteAfter: { [FONT_STORAGE_KEY]: 1 },
+  });
+  let partialStorage: Record<string, string> = {};
+  try {
+    const saved = saveFontSettings('tajawal', 22);
+    assert.deepEqual(saved, {
+      fontId: 'tajawal',
+      fontSize: 22,
+      persisted: false,
+      rollbackFailed: true,
+    });
+    // التخزين قد يبقى جزئياً: المفتاح الأول جديد والثاني سابق — إعلان صريح لا نجاح مزعوم.
+    assert.equal(rollbackFails.storageData.get(FONT_STORAGE_KEY), 'tajawal');
+    assert.equal(rollbackFails.storageData.get(FONT_SIZE_STORAGE_KEY), '20');
+    assert.equal(rollbackFails.cssVariables.get('--app-font-family'), "'Tajawal', sans-serif");
+    partialStorage = Object.fromEntries(rollbackFails.storageData);
+  } finally {
+    rollbackFails.restore();
+  }
+  const afterRollbackFailure = installEnvironment(partialStorage);
+  try {
+    // بعد إعادة التحميل: يظهر الاتساق الجزئي كما هو (tajawal مع 20) بلا ادعاء نجاح الحفظ.
+    assert.deepEqual(readLocalFontSettings(), { fontId: 'tajawal', fontSize: 20 });
+  } finally {
+    afterRollbackFailure.restore();
+  }
+
+  // 5) نجاح كامل: المفتاحان والقديم يُكتبون وتتحقق قراءتهم، وإعادة التحميل تحفظ الجديد.
+  const success = installEnvironment();
+  try {
+    const saved = saveFontSettings('cairo', 22);
+    assert.deepEqual(saved, { fontId: 'cairo', fontSize: 22, persisted: true });
+    assert.equal(success.storageData.get(FONT_STORAGE_KEY), 'cairo');
+    assert.equal(success.storageData.get(FONT_SIZE_STORAGE_KEY), '22');
+    assert.equal(success.storageData.get(LEGACY_FONT_STORAGE_KEY), 'cairo');
+    const stored = Object.fromEntries(success.storageData);
+    const reloadedSuccess = installEnvironment(stored);
+    try {
+      assert.deepEqual(readLocalFontSettings(), { fontId: 'cairo', fontSize: 22 });
+    } finally {
+      reloadedSuccess.restore();
+    }
+  } finally {
+    success.restore();
+  }
+
+  // 6) استعادة الافتراضي (reset) تفشل جزئياً: الجلسة Alexandria/16 والسابق يبقى في التخزين.
+  const resetFails = installEnvironment(previous, { throwOnWriteKeys: [FONT_STORAGE_KEY] });
+  try {
+    const restored = resetFontSettings();
+    assert.deepEqual(restored, { fontId: 'alexandria', fontSize: 16, persisted: false });
+    assert.equal(resetFails.storageData.get(FONT_STORAGE_KEY), 'cairo');
+    assert.equal(resetFails.storageData.get(FONT_SIZE_STORAGE_KEY), '20');
+    assert.equal(resetFails.cssVariables.get('--app-font-family'), "'Alexandria', sans-serif");
+    assert.equal(resetFails.cssVariables.get('--app-font-size'), '16px');
+    assert.equal(resetFails.cssVariables.get('--app-font-scale'), '1');
+  } finally {
+    resetFails.restore();
   }
 });
