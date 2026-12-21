@@ -31,8 +31,10 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png" sizes="180x180" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <!-- الخط الأساسي Alexandria مستضاف محلياً (preconnect لم يعد ضرورياً له) -->
-    <link rel="preload" href="/fonts/alexandria-400.ttf" as="font" type="font/ttf" crossorigin>
+    <!-- الخط الافتراضي Geeza Pro من خطوط نظام iOS (لا ملف له في المشروع ولا
+         preload له)، وعلى Android يظهر البديل Noto Naskh Arabic من خطوط
+         Google Fonts أدناه. Alexandria باقٍ خياراً في قائمة الخطوط (ملفاته في
+         /fonts وتعاريفه في index.css) بلا تحميل مسبق لأنه لم يعد الافتراضي. -->
     <!-- بقية خطوط اختيار الخط: تحميل غير حاجب للرسم الأول (print ثم all).
          القائمة تشمل Cairo وJetBrains Mono وVazirmatn (المستعملة في اختيار
          الخط وحجم النص) مع الخطوط الموجودة نفسها بلا استيراد مكرر. -->

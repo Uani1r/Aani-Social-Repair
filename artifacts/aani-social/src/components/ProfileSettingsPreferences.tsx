@@ -118,7 +118,7 @@ export default function ProfileSettingsPreferences({
   };
 
   // المزامنة مع الحساب للخطوط التي يقبلها قيد قاعدة البيانات الحالي فقط؛
-  // المعرّفات الجديدة (SF/Vazirmatn/Readex/Noto Naskh/Mono) تبقى محلية على الجهاز.
+  // المعرّفات الجديدة (Geeza Pro/SF/Vazirmatn/Readex/Noto Naskh/Mono) تبقى محلية على الجهاز.
   const syncFontPreferenceToProfile = (nextFontPreference: FontPreference) => {
     const databaseValue = toDatabaseFontPreference(nextFontPreference);
     if (!databaseValue) return;
@@ -166,7 +166,7 @@ export default function ProfileSettingsPreferences({
     setFontPreference(restored.fontId);
     setFontSize(restored.fontSize);
     if (restored.persisted) {
-      toast.success('تمت استعادة الخط الافتراضي Alexandria وحجم النص 16px.');
+      toast.success(`تمت استعادة الخط الافتراضي وحجم النص ${DEFAULT_FONT_SIZE}px.`);
       syncFontPreferenceToProfile(restored.fontId);
     } else {
       toast.warning(unpersistedFontMessage(restored.rollbackFailed, true));
@@ -185,7 +185,7 @@ export default function ProfileSettingsPreferences({
         <h3 className="font-settings-heading">الخطوط وحجم النص</h3>
         <p className="profile-settings-note">اختر الخط وحجم النص لمعاينة فورية؛ لا يُطبّق على التطبيق ولا يُحفظ إلا عند الضغط على «حفظ وتطبيق».</p>
         <div className="font-grid" id="fontGrid" role="radiogroup" aria-label="نوع الخط">
-          {FONT_PREFERENCES.map(font => {
+          {FONT_PREFERENCES.map((font, index) => {
             const active = fontPreference === font.id;
             return (
               <button
@@ -193,17 +193,18 @@ export default function ProfileSettingsPreferences({
                 type="button"
                 role="radio"
                 aria-checked={active}
+                aria-label={`الخط ${index + 1}`}
+                data-font-id={font.id}
                 onClick={() => setFontPreference(font.id)}
                 className={`font-option-btn${active ? ' active' : ''}`}
               >
-                <span className="font-option-name">{font.label}</span>
-                <span className={`font-option-preview ${font.previewClass}`}>آني Aani</span>
+                <span className={`font-option-preview ${font.previewClass}`} aria-hidden="true">آني</span>
               </button>
             );
           })}
         </div>
         <div className="size-preview-text font-choice-preview font-preview-live" dir="rtl" aria-live="polite" style={previewStyle}>
-          معاينة: هذا نص تجريبي لمعاينة حجم النص ونوع الخط داخل تطبيق آني. 0123456789
+          آني
         </div>
         <button
           type="button"
@@ -239,7 +240,7 @@ export default function ProfileSettingsPreferences({
               aria-valuetext={`${fontSize} بكسل`}
             />
             <div className="size-preview-text font-preview-live" id="sizePreviewText" dir="rtl" style={previewStyle}>
-              هذا نص تجريبي لمعاينة حجم النص ونوع الخط داخل تطبيق آني. 0123456789
+              آني
             </div>
           </div>
         ) : null}
@@ -256,9 +257,9 @@ export default function ProfileSettingsPreferences({
           className="profile-settings-action reset-settings-btn mt-3 w-full"
           onClick={restoreDefaultFontSettings}
         >
-          استعادة الإعدادات الافتراضية (Alexandria · {DEFAULT_FONT_SIZE}px)
+          استعادة الإعدادات الافتراضية ({DEFAULT_FONT_SIZE}px)
         </button>
-        <p className="profile-settings-note mt-2">الخط الافتراضي: Alexandria — حجم النص الافتراضي {DEFAULT_FONT_SIZE}px.</p>
+        <p className="profile-settings-note mt-2">الخط الافتراضي هو الخيار الأول في القائمة — حجم النص الافتراضي {DEFAULT_FONT_SIZE}px.</p>
       </div>
     );
   }

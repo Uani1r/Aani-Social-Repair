@@ -9,7 +9,8 @@ import { applyFontSettings, readLocalFontPreference, readLocalFontSize } from '@
 import './index.css';
 
 // الخط وحجم النص المحفوظان محلياً يُطبّقان قبل الرسم الأول (وقبل الجلسة والحساب)،
-// فلا تظهر الواجهة بخط ALEXANDRIA ثم تتبدّل. القيم من :root وCSS variables فقط.
+// فلا تظهر الواجهة بخط افتراضي ثم تتبدّل: الافتراضي Geeza Pro في :root
+// (وعلى Android يظهر بديله Noto Naskh Arabic)، والقيم من CSS variables فقط.
 if (typeof document !== 'undefined') {
   applyFontSettings(readLocalFontPreference(), readLocalFontSize());
 }

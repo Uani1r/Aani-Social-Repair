@@ -98,7 +98,9 @@
 
 /* 5. التعريفات والألوان المتغيرة */
 :root {
-  --app-font-family: 'Alexandria', sans-serif;
+  /* الخط الافتراضي Geeza Pro من خطوط نظام iOS عند توفره، وعلى Android يظهر
+     البديل Noto Naskh Arabic من خطوط Google Fonts (لا ملف Geeza Pro في المشروع). */
+  --app-font-family: 'Geeza Pro', 'Noto Naskh Arabic', serif;
   --app-font-sans: var(--app-font-family);
   /* حجم النص الأساسي (16px افتراضاً) ونسبة التحجيم التي يضبطها اختيار الحجم. */
   --app-font-size: 16px;
@@ -9908,7 +9910,7 @@ html[data-video-test-mode='true'] .status-box:not([data-video-test-visible]) {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
   color: #f2f2f2;
   animation: aani-banner-in 200ms ease-out both;
-  font-family: 'Alexandria', system-ui, sans-serif;
+  font-family: var(--app-font-family);
 }
 
 .aani-banner-main {

@@ -806,7 +806,7 @@
 
 .font-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
   gap: 10px;
   margin: 14px 0 16px;
 }
@@ -814,35 +814,36 @@
 .font-option-btn {
   display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 6px;
+  min-height: 64px;
   padding: 12px;
   border: 1.5px solid #333;
   border-radius: 12px;
   background: #111;
   color: #fff;
   cursor: pointer;
-  text-align: right;
-  transition: border-color 0.2s ease, background-color 0.2s ease;
+  text-align: center;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .font-option-btn.active {
   border-color: #007aff;
   background: #172438;
-}
-
-.font-option-name {
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
+  box-shadow: 0 0 0 2px rgba(0, 122, 255, 0.45);
 }
 
 .font-option-preview {
   color: #d4d4d4;
-  font-size: 16px;
-  line-height: 1.5;
+  font-size: 18px;
+  line-height: 1.4;
+  text-align: center;
   overflow-wrap: anywhere;
+}
+
+.font-option-btn.active .font-option-preview {
+  color: #fff;
 }
 
 .font-choice-preview {
@@ -906,6 +907,7 @@
   border: 1px solid #333;
   line-height: 1.6;
   overflow-wrap: anywhere;
+  text-align: center;
 }
 
 .save-settings-btn {
