@@ -205,7 +205,7 @@ export default function UnifiedTopBar({
           )}
           <Link href="/feed" className="unified-profile-section" aria-label="Ani آني">
             {/* الشعار الكامل Ani في منتصف الهيدر الرئيسي وحده (A ثم n ثم i) — أما
-                شعار التحديث ومؤشر السحب فيبقيان الرمز المفرد AaniBrandLogo. */}
+                شعار التحديث ومؤشر السحب فيبقيان الرمز المفرد. */}
             <AaniWordmark className="unified-wordmark-logo" />
           </Link>
 

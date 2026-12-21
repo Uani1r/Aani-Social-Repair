@@ -393,7 +393,11 @@ test('حركة الشاشة في CSS: keyframes ومتغيرات الأزمنة 
   assert.match(css, /\.aani-welcome \{[^}]*z-index:\s*90/, 'فوق الهيدر والشريط السفلي');
   assert.match(css, /\.aani-welcome\.is-leaving \{[^}]*opacity:\s*0/, 'التلاشي الناعم');
   assert.match(css, /@keyframes aani-welcome-draw \{\s*to \{ stroke-dashoffset: 0; \}/, 'رسم الخطوط بـstroke-dashoffset');
-  assert.match(css, /\.aani-welcome-a \{[\s\S]*?stroke-dasharray:\s*1/, 'pathLength مع dasharray');
+  assert.match(
+    css,
+    /\.aani-welcome-a,\s*\.aani-welcome-n,\s*\.aani-welcome-i-stem \{[^}]*stroke-dasharray:\s*1;[^}]*stroke-dashoffset:\s*1;/,
+    'pathLength مع dasharray وdashoffset في قاعدة الخطوط',
+  );
   assert.match(css, /var\(--aani-welcome-a-delay, 100ms\)/, 'زمن A من مصدر الأزمنة');
   assert.match(css, /var\(--aani-welcome-n-delay, 760ms\)/, 'زمن n من مصدر الأزمنة');
   assert.match(css, /var\(--aani-welcome-i-stem-delay, 1100ms\)/, 'زمن ساق i من مصدر الأزمنة');
@@ -440,15 +444,17 @@ test('الشعار الخارجي و«قصتك» والأيقونات الأخر
     assert.equal(content.includes('AaniWelcomeAnimation'), false, `${file}: لا شاشة ترحيب في «قصتك»`);
   }
 
-  // شاشة الترحيب في App وحده (لا تُستورد في صفحة أخرى).
+  // شاشة الترحيب في App وحده (لا تُستورد في صفحة أخرى؛ تعليق التوثيق لا يهم).
+  const welcomeComponentPath = 'components/branding/AaniWelcomeAnimation.tsx';
   const welcomeUsers = walkFiles(SRC_DIR)
     .filter(file => /\.(tsx|ts)$/.test(file))
     .filter(file => file !== join('lib', 'aniWordmarkWelcome.test.ts'))
-    .filter(file => readText(join(SRC_DIR, file)).includes('AaniWelcomeAnimation'))
+    .filter(file => file === join('components', 'branding', 'AaniWelcomeAnimation.tsx')
+      || readText(join(SRC_DIR, file)).includes("from '@/components/branding/AaniWelcomeAnimation'"))
     .map(file => file.replace(/\\/g, '/'));
   assert.deepEqual(
     welcomeUsers.sort(),
-    ['App.tsx', 'components/branding/AaniWelcomeAnimation.tsx'],
+    ['App.tsx', welcomeComponentPath].sort(),
     `شاشة الترحيب تُستورد في App ومكوّنها فقط: ${welcomeUsers.join(', ')}`,
   );
 
