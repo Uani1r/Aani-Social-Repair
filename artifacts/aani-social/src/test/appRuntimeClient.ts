@@ -23,6 +23,12 @@ export type AppRuntimeConfig = {
   account: AppRuntimeAccountId;
   /** فشل قراءة صف الملف: يُختبر مسار profile_error بدل الانهيار. */
   profileFails: boolean;
+  /** حساب جديد لم يكمل التسجيل: يُختبر مسار onboarding (بوابة الإكمال). */
+  onboardingIncomplete?: boolean;
+  /** حالة MFA: مطلوبة (aal1 مع عامل مؤكد → شاشة التحدي)، معلّقة (طلب لا يُحسم → بوابة تنتظر)، أو switch (الحساب A مسموح والحساب B معلّق). */
+  mfaFixture?: 'required' | 'pending' | 'switch';
+  /** حالة التعطيل: حساب معلّق، أو تحقق معلّق (بوابة تنتظر)، أو فشل تحقق. */
+  suspensionFixture?: 'suspended' | 'pending' | 'error';
   /** فشل جلب رسائل المحادثة: يُختبر أنّ عطل التحميل لا يُسقط التطبيق. */
   failMessages: boolean;
   /** أسماء طويلة ومختلطة لمحادثات الرسائل: اختبار عرض الاسم الكامل. */
@@ -119,6 +125,15 @@ type StubResult = {
 };
 
 type AuthListener = (event: string, session: unknown) => void;
+
+/** معطيات ثابتة لاستجابات RPC البديلة (لا شبكة ولا بيانات حقيقية). */
+type RpcFixtures = {
+  namesFixture: boolean;
+  currentUserId: string;
+  reelsAdsFixture: boolean;
+  onboardingIncomplete: boolean;
+  suspensionFixture?: 'suspended' | 'pending' | 'error';
+};
 
 export type AppRuntimeControl = {
   signIn: (account: AppRuntimeAccountId) => void;
@@ -246,12 +261,14 @@ function makeErrorResultBuilder(error: StubError): AnyRecord {
 }
 
 /** استجابة الدوال المعروفة؛ أي دالة أخرى **null** بدل بيانات مخترعة. */
-function rpcResult(
-  name: string,
-  namesFixture = false,
-  currentUserId = '',
-  reelsAdsFixture = false,
-): StubResult {
+function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<StubResult> {
+  const {
+    namesFixture,
+    currentUserId,
+    reelsAdsFixture,
+    onboardingIncomplete,
+    suspensionFixture,
+  } = fixtures;
   if (reelsAdsFixture && name === 'aani_ads_client_config') {
     return {
       data: {
@@ -298,6 +315,37 @@ function rpcResult(
     };
   }
   if (name === 'aani_admin_my_suspension') {
+    // تحقق معلّق: وعد لا يُحسم أبداً → useMySuspension في حالة loading → بوابة
+    // التعطيل 'waiting' (جاهزية شاشة الترحيب غير مكتملة).
+    if (suspensionFixture === 'pending') return new Promise<StubResult>(() => undefined);
+    // فشل التحقق: البوابة fail-closed وتعرض شاشة تعذّر التحقق.
+    if (suspensionFixture === 'error') {
+      return { data: null, error: { message: 'test: suspension verification failed' } };
+    }
+    // حساب معلّق مؤكَّد من الخادم مع بيانات التعطيل (شاشة التعطيل بعد الترحيب).
+    if (suspensionFixture === 'suspended') {
+      return {
+        data: {
+          suspended: true,
+          suspension: {
+            id: '55555555-5555-4555-8555-555555555555',
+            user_id: currentUserId,
+            state: 'active',
+            start_at: '2026-01-02T00:00:00.000Z',
+            end_at: null,
+            reason: 'test: suspension fixture',
+            admin_id: '99999999-9999-4999-8999-999999999999',
+            admin_username: 'test_admin',
+            effective_state: 'active',
+            created_at: '2026-01-02T00:00:00.000Z',
+            updated_at: '2026-01-02T00:00:00.000Z',
+          },
+          appeal: null,
+          canAppeal: true,
+        },
+        error: null,
+      };
+    }
     return { data: { suspended: false, suspension: null, appeal: null }, error: null };
   }
   if (name === 'aani_my_preferences') {
@@ -315,6 +363,17 @@ function rpcResult(
     };
   }
   if (name === 'aani_my_onboarding_state') {
+    if (onboardingIncomplete) {
+      return {
+        data: {
+          onboarding_completed_at: null,
+          terms_accepted_at: null,
+          terms_version: null,
+          username: null,
+        },
+        error: null,
+      };
+    }
     return {
       data: {
         onboarding_completed_at: '2026-01-01T00:00:00.000Z',
@@ -370,6 +429,10 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
 
   const currentSession = () => (signedOut ? null : sessionFor(currentAccount));
   const currentUser = () => (signedOut ? null : sessionFor(currentAccount).user);
+  // معطى switch: طلب MFA للحساب B لا يُحسم أبداً (A مسموح) — يُحسب للحساب
+  // الحالي لحظة النداء، فلا يُجمّد على حساب A بعد تبديل الجلسة.
+  const mfaPending = () => config.mfaFixture === 'pending'
+    || (config.mfaFixture === 'switch' && currentAccount.id === ACCOUNTS['account-b'].id);
 
   const notify = (event: string) => {
     const session = currentSession();
@@ -385,7 +448,18 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
   const client: AnyRecord = {
     auth: {
       getSession: () => Promise.resolve({ data: { session: currentSession() }, error: null }),
-      getUser: () => Promise.resolve({ data: { user: currentUser() }, error: null }),
+      // app_metadata.mfa_enabled يأتي من الخادم وحده: هنا مع معطى MFA فقط.
+      getUser: () => {
+        const user = currentUser();
+        if (!user) return Promise.resolve({ data: { user: null }, error: null });
+        const appMetadata = {
+          ...((user as { app_metadata?: Record<string, unknown> }).app_metadata ?? {}),
+          ...(config.mfaFixture === 'required' || config.mfaFixture === 'pending'
+            ? { mfa_enabled: true }
+            : {}),
+        };
+        return Promise.resolve({ data: { user: { ...user, app_metadata: appMetadata } }, error: null });
+      },
       refreshSession: () => Promise.resolve({ data: { session: currentSession() }, error: null }),
       setSession: () => Promise.resolve({ data: { session: currentSession() }, error: null }),
       onAuthStateChange: (listener: AuthListener) => {
@@ -406,13 +480,39 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         return Promise.resolve({ error: null });
       },
       mfa: {
-        getAuthenticatorAssuranceLevel: () =>
-          Promise.resolve({
+        // طلب لا يُحسم أبداً: تبقى حالة MFA 'resolving' (البوابة لا تُحسم).
+        // في معطى switch: الحساب A يُحسم مسموحاً (بلا mfa_enabled)، والحساب B
+        // يبقى معلّقاً — لاختبار تبديل حساب لا يُعتمد فيه قرار الحساب السابق.
+        getAuthenticatorAssuranceLevel: () => {
+          if (mfaPending()) return new Promise(() => undefined);
+          if (config.mfaFixture === 'required') {
+            return Promise.resolve({
+              data: { currentLevel: 'aal1', nextLevel: 'aal2', currentAuthenticationMethods: [] },
+              error: null,
+            });
+          }
+          return Promise.resolve({
             data: { currentLevel: 'aal1', nextLevel: null, currentAuthenticationMethods: [] },
             error: null,
-          }),
-        listFactors: () =>
-          Promise.resolve({ data: { all: [], totp: [], phone: [] }, error: null }),
+          });
+        },
+        listFactors: () => {
+          if (mfaPending()) return new Promise(() => undefined);
+          if (config.mfaFixture === 'required') {
+            const factor = {
+              id: 'factor-totp-aani-test',
+              factor_type: 'totp',
+              status: 'verified',
+              friendly_name: 'Aani Test',
+              created_at: '2026-01-01T00:00:00.000Z',
+            };
+            return Promise.resolve({
+              data: { all: [factor], totp: [factor], phone: [] },
+              error: null,
+            });
+          }
+          return Promise.resolve({ data: { all: [], totp: [], phone: [] }, error: null });
+        },
         challenge: () => Promise.resolve({ data: null, error: null }),
         verify: () => Promise.resolve({ data: null, error: null }),
       },
@@ -473,9 +573,13 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       // بقية الجداول: قائمة فارغة أو صف غائب — لا محتوى وهمي في الخلاصة.
       return makeBuilder({ data: [], error: null, count: 0 }, { data: null, error: null });
     },
-    rpc: (name: string) => Promise.resolve(
-      rpcResult(name, config.namesFixture === true, currentAccount.id, config.reelsAdsFixture === true),
-    ),
+    rpc: (name: string) => Promise.resolve(rpcResult(name, {
+      namesFixture: config.namesFixture === true,
+      currentUserId: currentAccount.id,
+      reelsAdsFixture: config.reelsAdsFixture === true,
+      onboardingIncomplete: config.onboardingIncomplete === true,
+      suspensionFixture: config.suspensionFixture,
+    })),
     channel: () => makeChannel(),
     removeChannel: () => Promise.resolve('ok'),
     removeAllChannels: () => Promise.resolve([]),

@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { waitForWelcomeToPass } from './welcomeWait';
+
 // ============================================================================
 // اختبارات تشغيل التطبيق (لا البناء ولا الأنواع): يُركَّب `App` الحقيقي في
 // المتصفح بجلستين محكومتين، ويُثبت أن التطبيق يفتح ويتنقل فعلاً.
@@ -63,6 +65,10 @@ async function appRuntimeDiagnostics(page: Page) {
   }));
 }
 
+/**
+ * شاشة الترحيب المتحركة تغطي التطبيق في التشغيل البارد (~1.93s) ثم تختفي:
+ * المساعد المشترك في welcomeWait.ts ينتظر أول رسم ثم اختفاءها قبل أي نقر أو قياس.
+ */
 async function openHarness(page: Page, routePath = '/', search = ''): Promise<void> {
   await page.addInitScript(() => {
     window.localStorage.clear();
@@ -71,6 +77,7 @@ async function openHarness(page: Page, routePath = '/', search = ''): Promise<vo
   // يُحاكي vite.test.config مسار النشر: مسار التطبيق يُخدم بصفحة harness،
   // فيبدأ التطبيق من /feed أو / فعلاً (كما في النشر) لا من مسار ملف .html.
   await page.goto(`${routePath}${search}`, { waitUntil: 'domcontentloaded' });
+  await waitForWelcomeToPass(page);
 }
 
 /** تنقّل حقيقي عبر Wouter: pushState ثم popstate (كما يفعل زر الرجوع). */

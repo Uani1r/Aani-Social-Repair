@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useState, type ComponentType } from 'react';
+import { useCallback, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { useTheme } from 'next-themes';
 import { Toaster, toast } from 'sonner';
 import { Route, Router as WouterRouter, Switch } from 'wouter';
 
 import GlobalErrorToast from '@/components/GlobalErrorToast';
 import AaniBrandLogo from '@/components/AaniBrandLogo';
+import AaniWelcomeAnimation from '@/components/branding/AaniWelcomeAnimation';
+import {
+  aaniWelcomeAlreadyShown,
+  markAaniWelcomeShown,
+} from '@/components/branding/aaniWelcomeTimeline';
 import PublishErrorPanel, { PublishErrorBadge } from '@/components/PublishErrorPanel';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import CommentsDrawer from '@/components/CommentsDrawer';
@@ -288,29 +293,6 @@ function App() {
   // والرابط في نموذج الموافقة يفتح صفحة موجودة فعلاً.
   const legalDocument = readLegalDocumentFromPath(typeof window === 'undefined' ? '' : window.location.pathname);
 
-  // شاشة الانتظار تُعرض حتى تُحسم حالة الجلسة فعلياً — مهلة 2500ms تحرر
-  // حالة التحميل فقط، ولا تُحوّل الحالة غير المحسومة إلى "غير مسجل" ولا
-  // تعرض تسجيل الدخول قبل تأكيد غياب الجلسة (الجلسة المتأخرة تُطبَّق فور
-  // وصولها والواجهة تنتقل إليها مباشرة).
-  if (authLoading || !authResolved || (user && mfaGate.state.status === 'resolving') || (user && suspensionGate.screen === 'waiting')) {
-    return (
-      <>
-        <BrandLoadingScreen />
-        <GlobalErrorToast />
-        <Toaster position="top-center" duration={10000} theme={resolvedTheme === 'light' ? 'light' : 'dark'} />
-      </>
-    );
-  }
-
-  if (legalDocument) {
-    return (
-      <>
-        <LegalPage kind={legalDocument} onBack={() => window.location.assign('/')} />
-        <Toaster position="top-center" duration={10000} theme={resolvedTheme === 'light' ? 'light' : 'dark'} />
-      </>
-    );
-  }
-
   // بوابة واحدة: انتظار، تسجيل دخول، فشل ملف، إكمال تسجيل، ثم التطبيق.
   const gate = resolveAuthGate({
     authLoading,
@@ -320,11 +302,69 @@ function App() {
     onboardingComplete,
   });
 
-  // شروط العودة المبكرة هنا آمنة: كل الخطافات تُستدعى قبلها في ترتيب ثابت،
-  // والمسارات تُركَّب عادةً بـ Switch/Route كما كانت قبل Keep-Alive.
+  // شاشة الانتظار تُعرض حتى تُحسم حالة الجلسة فعلياً — مهلة 2500ms تحرر
+  // حالة التحميل فقط، ولا تُحوّل الحالة غير المحسومة إلى "غير مسجل" ولا
+  // تعرض تسجيل الدخول قبل تأكيد غياب الجلسة (الجلسة المتأخرة تُطبَّق فور
+  // وصولها والواجهة تنتقل إليها مباشرة).
+  const authPending = authLoading || !authResolved
+    || (user && mfaGate.state.status === 'resolving')
+    || (user && suspensionGate.screen === 'waiting');
 
-  return (
-    <TooltipProvider>
+  // شاشة الترحيب المتحركة (cold start): طبقة فوق التطبيق بعد Native Splash.
+  // لا تختار الوجهة ولا تتجاوز أي بوابة — لا تُرفع إلا بعد اكتمال الحركة
+  // الدنيا وجاهزية البوابة معاً (welcomeReady)، وتبقى BrandLoadingScreen
+  // مكانها في الانتظار والأخطاء تحتها. مرة واحدة لكل تشغيل بارد: إعادة تصيير
+  // React أو تحديث حالة الجلسة لا يعيدانها.
+  const welcomeReady = !authPending && gate !== 'loading';
+  const [welcomeVisible, setWelcomeVisible] = useState(() => !aaniWelcomeAlreadyShown());
+  useEffect(() => {
+    markAaniWelcomeShown();
+  }, []);
+  const handleWelcomeFinished = useCallback(() => setWelcomeVisible(false), []);
+  const welcomeOverlay = welcomeVisible ? (
+    <AaniWelcomeAnimation ready={welcomeReady} onFinished={handleWelcomeFinished} />
+  ) : null;
+
+  // أثناء ظهور شاشة الترحيب: المحتوى تحتها لا يُستقبل بلوحة المفاتيح ولا بقارئات
+  // الشاشة (inert + aria-hidden على حاوية display: contents فلا صندوق لها ولا
+  // إزاحة في التخطيط)، ويُقفل تمرير الصفحة خلفها (overscroll-behavior + overflow)،
+  // ثم يعود كل شيء إلى حالته الأصلية بعد إزالة الشاشة. لا مصيدة تركيز: التركيز
+  // يبقى كما هو ولا يُنقل قسراً إلى داخل شاشة الترحيب.
+  useEffect(() => {
+    if (!welcomeVisible) return undefined;
+    const body = document.body;
+    const previousOverflow = body.style.overflow;
+    const previousOverscrollBehavior = body.style.overscrollBehavior;
+    body.style.overflow = 'hidden';
+    body.style.overscrollBehavior = 'none';
+    return () => {
+      body.style.overflow = previousOverflow;
+      body.style.overscrollBehavior = previousOverscrollBehavior;
+    };
+  }, [welcomeVisible]);
+
+  // المحتوى كما هو: شاشة انتظار، صفحة الشروط، أو بوابة التطبيق (دخول/خطأ/إكمال/قشرة).
+  // شاشة الترحيب تُعرض فوقه في الموضع نفسه دائماً (آخر عنصر في الشظية الجذرية)،
+  // فلا تُعاد تركيبها ولا تُعاد حركتها عند انتقال البوابة من الانتظار إلى الوجهة.
+  let content: ReactNode;
+  if (authPending) {
+    content = (
+      <>
+        <BrandLoadingScreen />
+        <GlobalErrorToast />
+        <Toaster position="top-center" duration={10000} theme={resolvedTheme === 'light' ? 'light' : 'dark'} />
+      </>
+    );
+  } else if (legalDocument) {
+    content = (
+      <>
+        <LegalPage kind={legalDocument} onBack={() => window.location.assign('/')} />
+        <Toaster position="top-center" duration={10000} theme={resolvedTheme === 'light' ? 'light' : 'dark'} />
+      </>
+    );
+  } else {
+    content = (
+      <TooltipProvider>
       <WouterRouter base={import.meta.env.BASE_URL ? import.meta.env.BASE_URL.replace(/\/$/, '') : ''}>
         {gate === 'loading' ? (
           <BrandLoadingScreen />
@@ -535,7 +575,22 @@ function App() {
       <PublishErrorBadge />
       <PublishErrorPanel />
       <Toaster position="top-center" duration={10000} theme={resolvedTheme === 'light' ? 'light' : 'dark'} />
-    </TooltipProvider>
+      </TooltipProvider>
+    );
+  }
+
+  return (
+    <>
+      <div
+        className="aani-app-underlay"
+        data-aani-underlay="true"
+        aria-hidden={welcomeVisible ? true : undefined}
+        inert={welcomeVisible}
+      >
+        {content}
+      </div>
+      {welcomeOverlay}
+    </>
   );
 }
 

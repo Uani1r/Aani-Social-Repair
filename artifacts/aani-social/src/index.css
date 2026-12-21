@@ -2351,24 +2351,39 @@ a:active > .aani-notifications-card {
   will-change: auto;
 }
 
+/* الهيدر: شبكة بثلاثة أعمدة (1fr | شعار Ani | 1fr) — عمود الشعار في المنتصف
+   الحقيقي للهيدر، مستقل عن عرض زر «الأشخاص القريبون» وعن عرض أزرار (+ والجرس)،
+   في RTL وLTR، ولا يغطي أي زر ولا يتأثر بعرض المجموعتين يميناً ويساراً. */
 .unified-top-header {
   position: relative;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
+  column-gap: 12px;
   min-height: calc(68px + env(safe-area-inset-top));
   padding: calc(14px + env(safe-area-inset-top)) 20px 14px;
 }
 
+/* خلية الشعار في العمود الأوسط: ليست absolute ولا تعتمد على توازن الأزرار. */
 .unified-profile-section {
-  position: absolute;
-  left: 50%;
+  grid-column: 2;
+  grid-row: 1;
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  transform: translateX(-50%);
+  justify-content: center;
+  justify-self: center;
+  min-width: 0;
   color: #fff;
   text-decoration: none;
+}
+
+/* شعار Ani الكامل في الهيدر: ارتفاع 32px (داخل 30–34) وعرض تلقائي حسب نسبة
+   الهندسة (332×242)، بلا خلفية مربعة ولا تغطية للأزرار. */
+.unified-wordmark-logo {
+  display: block;
+  width: auto;
+  height: 32px;
 }
 
 .unified-brand-logo {
@@ -2395,11 +2410,164 @@ a:active > .aani-notifications-card {
   height: 96px;
 }
 
+/* ===== شاشة التشغيل والترحيب المتحركة (AaniWelcomeAnimation) =====
+   طبقة فوق التطبيق تظهر عند التشغيل البارد بعد Native Splash، والشعار الكامل
+   Ani يُرسم بالتتابع: قبعة A ← رسم A معكوساً ← n ← i (الساق قبل النقطة) ←
+   التثبيت والترحيب ← التلاشي. الأزمنة تأتي من aaniWelcomeTimeline.ts عبر
+   CSS variables (لا أزمنة مكررة هنا). لا مكتبات إضافية: CSS keyframes فقط.
+
+   الحاوية أدناه تُلفّ محتوى التطبيق (inert + aria-hidden أثناء العرض):
+   display: contents فلا صندوق لها ولا إزاحة في التخطيط. */
+.aani-app-underlay {
+  display: contents;
+}
+
+/* أعلى من كل طبقات التطبيق: أعلى z-index آخر في هذا الملف 11000، وهذه 12000،
+   وهي طفل مباشر للشظية الجذرية في #root (لا سلف يفتح Stacking Context لها:
+   لا transform ولا opacity ولا filter ولا z-index على أي سلف) — فتظهر فوق
+   الهيدر وشريط القصص والتنقل السفلي والقوائم والنوافذ والطبقات العائمة كلها.
+   وعناصر تحكم صفحات الاختبار وحدها (appRuntimeHarness) أعلى منها (13000). */
+.aani-welcome {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  background: #000000;
+  opacity: 1;
+  /* مدة التلاشي من مصدر واحد: المتغيّر الذي يضبطه المكوّن من aaniWelcomeTimeline
+     (180ms عادية، 80ms مع تقليل الحركة) — لا Override مستقل هنا. */
+  transition: opacity var(--aani-welcome-fade, 180ms) ease-out;
+  /* لا تمرير للصفحة خلف الشاشة أثناء عرضها. */
+  overscroll-behavior: contain;
+  touch-action: none;
+}
+
+.aani-welcome.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.aani-welcome-mark {
+  display: block;
+  width: min(58vw, 300px);
+  height: auto;
+}
+
+.aani-welcome-a,
+.aani-welcome-n,
+.aani-welcome-i-stem {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 32;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+
+.aani-welcome-a {
+  animation: aani-welcome-draw var(--aani-welcome-a-duration, 720ms) cubic-bezier(0.645, 0.045, 0.355, 1) var(--aani-welcome-a-delay, 100ms) both;
+}
+
+.aani-welcome-n {
+  animation: aani-welcome-draw var(--aani-welcome-n-duration, 400ms) cubic-bezier(0.645, 0.045, 0.355, 1) var(--aani-welcome-n-delay, 760ms) both;
+}
+
+.aani-welcome-i-stem {
+  animation: aani-welcome-draw var(--aani-welcome-i-stem-duration, 190ms) cubic-bezier(0.645, 0.045, 0.355, 1) var(--aani-welcome-i-stem-delay, 1100ms) both;
+}
+
+@keyframes aani-welcome-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+.aani-welcome-cap {
+  fill: #ffffff;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: aani-welcome-cap var(--aani-welcome-cap-duration, 120ms) ease-out var(--aani-welcome-cap-delay, 0ms) both;
+}
+
+@keyframes aani-welcome-cap {
+  from { opacity: 0; transform: scale(0.86); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.aani-welcome-i-dot {
+  fill: #ffffff;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: aani-welcome-dot var(--aani-welcome-i-dot-duration, 100ms) ease-out var(--aani-welcome-i-dot-delay, 1300ms) both;
+}
+
+@keyframes aani-welcome-dot {
+  from { opacity: 0; transform: scale(0.4); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.aani-welcome-greeting {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: #ffffff;
+  text-align: center;
+  opacity: 0;
+  animation: aani-welcome-greeting var(--aani-welcome-greeting-duration, 200ms) ease-out var(--aani-welcome-greeting-delay, 1400ms) both;
+}
+
+@keyframes aani-welcome-greeting {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* احترام prefers-reduced-motion: الشعار كاملاً فوراً بلا رسم متتابع. أما مدة
+   التلاشي فتأتي من --aani-welcome-fade الذي يضبطه المكوّن (80ms) — لا Override
+   لها هنا حتى لا تتعارض مع مؤقّت المكوّن. */
+@media (prefers-reduced-motion: reduce) {
+  .aani-welcome-a,
+  .aani-welcome-n,
+  .aani-welcome-i-stem {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  .aani-welcome-cap,
+  .aani-welcome-i-dot,
+  .aani-welcome-greeting {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .unified-actions-section {
+  grid-column: 3;
+  grid-row: 1;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  justify-self: end;
   gap: 16px;
-  margin-inline-start: auto;
+  margin-inline-start: 0;
+}
+
+/* شاشة ضيقة (320px): هوامش أقل حتى يتسع الشعار والأزرار في صف واحد بلا تداخل. */
+@media (max-width: 360px) {
+  .unified-top-header {
+    column-gap: 8px;
+    padding-inline: 14px;
+  }
+  .unified-actions-section {
+    gap: 10px;
+  }
+  .unified-wordmark-logo {
+    height: 30px;
+  }
 }
 
 .unified-icon-button,
@@ -8517,6 +8685,9 @@ select,
    مع الشعار وأزرار (+ وجرس) عبر align-items: center — أيقونة شفافة بلا فقاعة.
    الحجم 36×36 مطابق لزر (+) في أقصى اليسار، مع مساحة لمس مريحة. */
 .unified-nearby-button {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
   display: flex;
   width: 36px;
   height: 36px;

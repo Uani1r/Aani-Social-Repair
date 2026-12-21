@@ -491,6 +491,17 @@ jobs:
       - name: Unit tests @workspace/aani-social (PWA install manifest)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/pwaInstall.test.ts
 
+      # شعار Ani الكامل (A ثم n ثم i) في الهيدر وشاشة التشغيل والترحيب:
+      # الهندسة المعكوسة لـA، مسارا n وi، أزمنة الحركة، التمركز في الهيدر،
+      # واحترام تقليل الحركة — بلا تغيير في الشعار الخارجي أو «قصتك».
+      - name: Unit tests @workspace/aani-social (Ani wordmark and welcome animation)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/aniWordmarkWelcome.test.ts
+
+      # بوابة MFA: الحالة مربوطة بهوية صاحبها، أول تصيير بعد تبديل الحساب
+      # resolving، ونتائج الطلبات القديمة لا تكتب فوق حالة أحدث (Deferred Promises).
+      - name: Unit tests @workspace/aani-social (MFA gate identity races)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/mfaGateController.test.ts
+
       # أداة فحص الإشعارات: وحدة مستقلة قابلة للحذف. اختباراتها بلا متصفح
       # وبلا شبكة: مراحل التشخيص، تصنيف الأسباب بدليلها، منع نجاح Firebase
       # كوصول، اختبار العرض المحلي لا يُعلن استقبالاً، عزل الصلاحيات،
@@ -2058,6 +2069,12 @@ jobs:
       - name: Run the app runtime browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/app-runtime.spec.ts --project=chromium --project=webkit
+
+      # شعار Ani الكامل وشاشة التشغيل والترحيب المتحركة: التسلسل الزمني،
+      # التمركز الحقيقي في الهيدر (RTL وLTR)، البوابات الأربع، وتقليل الحركة.
+      - name: Run the Ani wordmark and welcome animation browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/ani-brand-welcome.spec.ts --project=chromium --project=webkit
 
       # فتح محادثة الرسائل: كان messages-conversation.spec.ts خارج أوامر CI،
       # فنجاحه في PR لم يكن مُثبتاً بتشغيل فعلي. هذا يثبته على المتصفحين.

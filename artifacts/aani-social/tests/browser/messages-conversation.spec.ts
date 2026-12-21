@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+import { waitForWelcomeToPass } from './welcomeWait';
+
 /*
  * اختبارات المتصفح لفتح محادثة الرسائل (`/messages/:userId`) والتأكّد من عدم انهيار
  * التطبيق عند الفتح والتنقل، وبأن عطل تحميل البيانات لا يُسقط الصفحة.
@@ -168,6 +170,7 @@ test.describe('رسائل: المسار الديناميكي والتشخيص ف
 
   async function openAppConversation(page: any, id = 'alice') {
     await page.goto(`/messages/${id}?auth=user&aaniDiagnostic`, { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(page);
     // انتظر محتوى المحادثة نفسه: المسار الديناميكي يُركِّب MessagesPage بمعرّفه.
     await expect(page.getByText('أرسل أول رسالة لبدء المحادثة.')).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(800);
@@ -219,6 +222,7 @@ test.describe('رسائل: المسار الديناميكي والتشخيص ف
     // العودة إلى القائمة (/messages) عبر التنقل في التطبيق.
     await page.goto('/messages?auth=user', { waitUntil: 'domcontentloaded' });
     await expect(page).toHaveURL(/\/messages(\?.*)?$/);
+    await waitForWelcomeToPass(page);
 
     // إعادة فتح المحادثة عبر المسار الديناميكي.
     await openAppConversation(page, 'alice');
