@@ -5,6 +5,7 @@ import StoryImageSticker from '@/components/StoryImageSticker';
 import { GridSkeleton } from '@/components/Skeletons';
 import { SignedImage, SignedVideo } from '@/components/SignedMedia';
 import EmptyState from '@/components/EmptyState';
+import { scaledFontSize } from '@/lib/textScale';
 import type { StoryImageOverlay, StoryMediaTransformOverlay, StoryRow, StoryTextOverlay, StoryCanvasStyleOverlay } from '@/components/stories/types';
 
 type StoryMedia = StoryRow;
@@ -239,7 +240,7 @@ const StoryComposerSheet: React.FC<StoryComposerSheetProps> = ({
                                 top: `${layer.y}%`,
                                 transform: `translate(-50%, -50%) scale(${layer.scale ?? 1}) rotate(${layer.rotation ?? 0}deg)`,
                                 zIndex: layerOrder,
-                                fontSize: layer.fontSize ? `${layer.fontSize * 0.22}px` : undefined,
+                                fontSize: layer.fontSize ? scaledFontSize(layer.fontSize * 0.22) : undefined,
                                 color: layer.textColor || canvasStyle?.textColor || '#FFFFFF',
                                 fontFamily: layer.fontFamily || canvasStyle?.fontFamily || 'Cairo',
                                 background: layer.textBackground || 'transparent',

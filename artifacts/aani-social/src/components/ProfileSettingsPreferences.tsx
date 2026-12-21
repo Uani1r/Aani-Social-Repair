@@ -137,6 +137,17 @@ export default function ProfileSettingsPreferences({
     });
   };
 
+  const unpersistedFontMessage = (rollbackFailed: boolean | undefined, reset: boolean) => {
+    if (rollbackFailed) {
+      return reset
+        ? 'استُعيد الخط الافتراضي وحجم النص لهذه الجلسة، لكن تعذّر حفظهما أو استرجاع القيم السابقة على هذا الجهاز.'
+        : 'طُبّق الخط وحجم النص لهذه الجلسة، لكن تعذّر حفظهما أو استرجاع القيم السابقة على هذا الجهاز.';
+    }
+    return reset
+      ? 'استُعيد الخط الافتراضي وحجم النص لهذه الجلسة فقط، وتعذّر حفظه على هذا الجهاز.'
+      : 'طُبّق الخط وحجم النص لهذه الجلسة فقط، وتعذّر حفظه على هذا الجهاز.';
+  };
+
   const saveAndApplyFontSettings = () => {
     const saved = saveFontSettings(fontPreference, fontSize);
     setFontPreference(saved.fontId);
@@ -146,7 +157,7 @@ export default function ProfileSettingsPreferences({
       syncFontPreferenceToProfile(saved.fontId);
     } else {
       // فشل localStorage: التطبيق جرى لهذه الجلسة فقط؛ لا رسالة نجاح توحي بالحفظ.
-      toast.warning('طُبّق الخط وحجم النص لهذه الجلسة فقط، وتعذّر حفظه على هذا الجهاز.');
+      toast.warning(unpersistedFontMessage(saved.rollbackFailed, false));
     }
   };
 
@@ -158,7 +169,7 @@ export default function ProfileSettingsPreferences({
       toast.success('تمت استعادة الخط الافتراضي Alexandria وحجم النص 16px.');
       syncFontPreferenceToProfile(restored.fontId);
     } else {
-      toast.warning('تمت استعادة الخط الافتراضي وحجم النص لهذه الجلسة فقط، وتعذّر حفظه على هذا الجهاز.');
+      toast.warning(unpersistedFontMessage(restored.rollbackFailed, true));
     }
   };
 
@@ -166,6 +177,7 @@ export default function ProfileSettingsPreferences({
     const selectedFont = fontPreferenceOption(fontPreference);
     const previewStyle = {
       '--font-preview-family': selectedFont.family,
+      // font-scale: off — معاينة الحجم المطلق المختار (لا تُضاعف بمقياس الصفحة)
       fontSize: `${fontSize}px`,
     } as CSSProperties;
     return (

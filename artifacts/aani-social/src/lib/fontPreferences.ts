@@ -125,6 +125,8 @@ export type FontSettings = {
 /** نتيجة الحفظ: persisted=false تعني أن الإعداد طُبّق لهذه الجلسة وتعذّر حفظه محلياً. */
 export type SavedFontSettings = FontSettings & {
   persisted: boolean;
+  /** true عندما تعذّرت استعادة القيم المحفوظة السابقة بعد فشل جزئي (لا ضمان للاتساق). */
+  rollbackFailed?: boolean;
 };
 
 /** المعرّفات القديمة المحفوظة أو القادمة من الحساب → المعرّفات الجديدة. */
@@ -183,6 +185,38 @@ function writeStorageItem(key: string, value: string): boolean {
   }
 }
 
+/** قراءة خام لا تُخفي فشل القراءة (لقطة ما قبل الحفظ والتحقق من الكتابة). */
+type RawStorageRead = { ok: boolean; value: string | null };
+
+function readRawStorageItem(key: string): RawStorageRead {
+  try {
+    const storage = localStorageAvailable();
+    if (!storage) return { ok: false, value: null };
+    return { ok: true, value: storage.getItem(key) };
+  } catch {
+    return { ok: false, value: null };
+  }
+}
+
+/** كتابة/إزالة خام: null تعني إرجاع المفتاح إلى عدم الوجود. */
+function writeRawStorageItem(key: string, value: string | null): boolean {
+  try {
+    const storage = localStorageAvailable();
+    if (!storage) return false;
+    if (value === null) storage.removeItem(key);
+    else storage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** يتحقق من القيمة المخزَّنة فعلاً (لا يكفي أن setItem لم يرمِ استثناء). */
+function storedValueEquals(key: string, expected: string | null): boolean {
+  const read = readRawStorageItem(key);
+  return read.ok && read.value === expected;
+}
+
 /** يقبل المعرّفات الجديدة والقديمة معاً (للتوافق مع القيم المحفوظة قديماً). */
 export function isFontPreference(value: unknown): value is FontPreference {
   return normalizeFontId(value) !== null;
@@ -232,6 +266,7 @@ export function readLocalFontSize(): number {
 export function readLocalFontSettings(): FontSettings {
   return {
     fontId: readLocalFontPreference(),
+    // font-scale: off — بيانات إعداد حجم النص (لا نمط React)
     fontSize: readLocalFontSize(),
   };
 }
@@ -258,6 +293,7 @@ export function resolveFontPreference(profileValue: unknown, localValue?: unknow
 export function resolveFontSettings(profileValue: unknown): FontSettings {
   return {
     fontId: resolveFontPreference(profileValue, readStoredLocalFontPreference()),
+    // font-scale: off — بيانات إعداد حجم النص (لا نمط React)
     fontSize: readLocalFontSize(),
   };
 }
@@ -315,20 +351,62 @@ export function applyFontPreference(
 
 /**
  * يحفظ الخط والحجم معاً محلياً (والمفتاح القديم للتوافق) ثم يطبّقهما على التطبيق.
- * يعيد persisted=true فقط إذا نجح حفظ المفتاحين الأساسيين معاً؛ وإلا يبقى التطبيق
- * على القيم الجديدة لهذه الجلسة ويعيد persisted=false كي لا تُعرض رسالة نجاح كاذبة.
+ *
+ * الحفظ ذرّي: تُقرأ القيم السابقة أولاً، ثم يُكتب `app_font_id` وتُتحقق قراءته، ثم
+ * `app_font_size` وتُتحقق قراءته. إن فشل أحدهما (استثناء أو قيمة لم تُخزَّن فعلاً)
+ * تُستعاد القيم السابقة (أفضل جهد) ولا تُعلن نجاحاً. persisted=true فقط إذا نجح
+ * المفتاحان الأساسيان معاً وتحققت قراءتهما؛ وإلا يبقى التطبيق على القيم الجديدة
+ * لهذه الجلسة ويعيد persisted=false. rollbackFailed=true تعني أن الاستعادة نفسها
+ * لم تُثبَت، فلا ضمان لاتساق التخزين بعد إعادة التحميل.
  */
 export function saveFontSettings(fontIdValue: unknown, fontSizeValue: unknown): SavedFontSettings {
   const fontId = normalizeFontPreference(fontIdValue);
   const fontSize = normalizeFontSize(fontSizeValue);
-  const fontSaved = writeStorageItem(FONT_STORAGE_KEY, fontId);
-  const sizeSaved = writeStorageItem(FONT_SIZE_STORAGE_KEY, String(fontSize));
-  // المفتاح القديم يبقى متزامناً بمعرّف يفهمه قيد قاعدة البيانات القديم (أفضل جهد).
-  writeStorageItem(
-    LEGACY_FONT_STORAGE_KEY,
-    toDatabaseFontPreference(fontId) ?? DEFAULT_FONT_PREFERENCE,
-  );
-  return { ...applyFontSettings(fontId, fontSize), persisted: fontSaved && sizeSaved };
+  const nextSize = String(fontSize);
+  const legacyValue = toDatabaseFontPreference(fontId) ?? DEFAULT_FONT_PREFERENCE;
+
+  const previous = {
+    font: readRawStorageItem(FONT_STORAGE_KEY),
+    size: readRawStorageItem(FONT_SIZE_STORAGE_KEY),
+    legacy: readRawStorageItem(LEGACY_FONT_STORAGE_KEY),
+  };
+
+  const rollback = (): boolean => {
+    if (!previous.font.ok || !previous.size.ok) return false;
+    // محاولة العودة بكل مفتاح ثم التحقق مما هو مخزَّن فعلاً (نجاح الكتابة وحده لا يكفي).
+    writeRawStorageItem(FONT_STORAGE_KEY, previous.font.value);
+    writeRawStorageItem(FONT_SIZE_STORAGE_KEY, previous.size.value);
+    if (previous.legacy.ok) {
+      writeRawStorageItem(LEGACY_FONT_STORAGE_KEY, previous.legacy.value);
+    }
+    const modernRestored = storedValueEquals(FONT_STORAGE_KEY, previous.font.value)
+      && storedValueEquals(FONT_SIZE_STORAGE_KEY, previous.size.value);
+    const legacyRestored = !previous.legacy.ok
+      || storedValueEquals(LEGACY_FONT_STORAGE_KEY, previous.legacy.value);
+    return modernRestored && legacyRestored;
+  };
+
+  const fontSaved = writeRawStorageItem(FONT_STORAGE_KEY, fontId)
+    && storedValueEquals(FONT_STORAGE_KEY, fontId);
+  const sizeSaved = fontSaved
+    && writeRawStorageItem(FONT_SIZE_STORAGE_KEY, nextSize)
+    && storedValueEquals(FONT_SIZE_STORAGE_KEY, nextSize);
+
+  let persisted = false;
+  let rolledBack = true;
+  if (fontSaved && sizeSaved) {
+    persisted = true;
+    // المفتاح القديم يبقى متزامناً بمعرّف يفهمه قيد قاعدة البيانات القديم (أفضل جهد).
+    writeRawStorageItem(LEGACY_FONT_STORAGE_KEY, legacyValue);
+  } else {
+    rolledBack = rollback();
+  }
+  const rollbackFailed = !persisted && !rolledBack;
+  return {
+    ...applyFontSettings(fontId, fontSize),
+    persisted,
+    ...(rollbackFailed ? { rollbackFailed: true } : {}),
+  };
 }
 
 /** استعادة الإعدادات الافتراضية: Alexandria وحجم النص 16px، مع الحفظ والتطبيق. */

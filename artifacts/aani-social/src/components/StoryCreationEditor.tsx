@@ -11,6 +11,7 @@ import type { StoryDrawTool } from '@/lib/appShared';
 import StoryImageSticker from '@/components/StoryImageSticker';
 import StoryAlignmentGuides from '@/components/StoryAlignmentGuides';
 import { displayName, type Profile } from '@/lib/types';
+import { scaledFontSize } from '@/lib/textScale';
 import type { StoryAdjustments } from '@/lib/storyFilters';
 import type { StoryTextAlign, StoryTextAnimation } from '@/lib/storyFonts';
 import StoryMusicSheet from '@/components/StoryMusicSheet';
@@ -376,7 +377,7 @@ export default function StoryCreationEditor({
                       zIndex: layerOrder,
                       fontFamily: layer.fontFamily || 'Cairo',
                       color: layer.textColor || '#FFFFFF',
-                      fontSize: layer.fontSize ?? 30,
+                      fontSize: scaledFontSize(layer.fontSize ?? 30),
                       textAlign: layer.textAlign || 'center',
                       overflowWrap: 'anywhere',
                       lineHeight: 1.35,

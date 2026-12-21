@@ -284,6 +284,7 @@ const styles = {
     cursor: 'pointer',
   },
   addPhotoIcon: {
+    // font-scale: off — رمز زر إضافة الصورة (أيقونة)
     fontSize: '30px',
     lineHeight: 1,
   },

@@ -1185,6 +1185,7 @@ export default function StoriesBar({
     textAlign: storyTextAlign,
     textBackground: storyBackgroundPreset.background,
     textAnimation: storyTextAnimation,
+    // font-scale: off — بيانات طبقة نص القصة (تُحجَّم عند العرض عبر scaledFontSize)
     fontSize: storyTextFontSize,
     scale: storyTextScale,
     rotation: storyTextRotation,
