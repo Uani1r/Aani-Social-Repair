@@ -131,7 +131,7 @@ export function createRealtimeChangeProcessor(
       dispatch(
         new CustomEvent(
           "aani:repost-changed",
-          postId ? { detail: { postId } } : {},
+          { detail: postId ? { postId } : {} },
         ),
       );
       if (postId) scheduleHydration(postId);
