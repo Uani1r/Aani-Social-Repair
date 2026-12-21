@@ -410,7 +410,9 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
           .map(element => Number.parseInt(getComputedStyle(element).zIndex, 10) || 0))
         : 0;
       const centerElement = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
-      const button = underlay?.querySelector<HTMLElement>('button') ?? null;
+      // زر قابل للتركيز: أزرار المزوّدين معطّلة في البديل غير المهيأ (بلا
+      // supabaseConfigured)، فأول زر معطّل لا يصلح كمجسّ للتركيز.
+      const button = underlay?.querySelector<HTMLElement>('button:not([disabled])') ?? null;
       let focusable = false;
       if (button) {
         button.focus();
@@ -507,7 +509,7 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
     await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
     const after = await page.evaluate((selectors: Record<string, string>) => {
       const underlay = document.querySelector<HTMLElement>(selectors.underlay);
-      const button = underlay?.querySelector<HTMLElement>('button') ?? null;
+      const button = underlay?.querySelector<HTMLElement>('button:not([disabled])') ?? null;
       let focusable = false;
       if (button) {
         button.focus();
@@ -518,6 +520,10 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
         underlayAriaHidden: underlay?.getAttribute('aria-hidden') ?? null,
         bodyOverflow: document.body.style.overflow,
         bodyOverscroll: document.body.style.overscrollBehavior,
+        buttonFound: Boolean(button),
+        activeAfterFocus: document.activeElement
+          ? `${document.activeElement.tagName.toLowerCase()}${document.activeElement.id ? `#${document.activeElement.id}` : ''}`
+          : null,
         focusableAfter: focusable,
       };
     }, { underlay: UNDERLAY });
