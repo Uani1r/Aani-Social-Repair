@@ -376,6 +376,8 @@ export function saveFontSettings(fontIdValue: unknown, fontSizeValue: unknown): 
   };
 
   const rollback = (): boolean => {
+    // بلا تخزين إطلاقاً (بلا window أو بلا localStorage): لا حالة جزئية لتُستعاد.
+    if (localStorageAvailable() === null) return true;
     if (!previous.font.ok || !previous.size.ok) return false;
     // محاولة العودة بكل مفتاح ثم التحقق مما هو مخزَّن فعلاً (نجاح الكتابة وحده لا يكفي).
     const fontRestored = writeRawStorageItem(FONT_STORAGE_KEY, previous.font.value);
