@@ -422,7 +422,7 @@ test.describe('نظام الخطوط وحجم النص', () => {
       };
     });
 
-    await page.locator('.font-option-btn', { hasText: 'Cairo' }).first().click();
+    await page.locator('.font-option-btn[data-font-id="cairo"]').click();
     await page.locator('#saveFontSettingsBtn').click();
     await expect(page.getByText(/لهذه الجلسة فقط/)).toBeVisible({ timeout: 10_000 });
 
@@ -517,7 +517,7 @@ test.describe('نظام الخطوط وحجم النص', () => {
     await expect(page.locator('#fontGrid')).toBeVisible({ timeout: 30_000 });
 
     // نجاح كامل: Cairo وحجم 24 ثم إعادة تحميل الصفحة.
-    await page.locator('.font-option-btn', { hasText: 'Cairo' }).first().click();
+    await page.locator('.font-option-btn[data-font-id="cairo"]').click();
     await page.locator('#toggleSizeBtn').click();
     await setSliderValue(page, 24);
     await expect(page.locator('#currentSizeBadge')).toHaveText('24px');
@@ -558,7 +558,7 @@ test.describe('نظام الخطوط وحجم النص', () => {
       };
     });
 
-    await page.locator('.font-option-btn', { hasText: 'Vazirmatn' }).first().click();
+    await page.locator('.font-option-btn[data-font-id="vazirmatn"]').click();
     await page.locator('#toggleSizeBtn').click();
     await setSliderValue(page, 20);
     await expect(page.locator('#currentSizeBadge')).toHaveText('20px');
@@ -704,5 +704,225 @@ test.describe('نظام الخطوط وحجم النص', () => {
       expect(archive.sixty, `أرشيف 60 × 0.22 عند ${size}px`).toBeCloseTo(60 * 0.22, 1);
       expect(archive.title, `عنوان لوحة الأرشيف text-[15px] × النسبة عند ${size}px`).toBeCloseTo(15 * scale, 1);
     }
+  });
+});
+
+
+/**
+ * قائمة الخطوط وافتراضي Geeza Pro: الشكل الجديد (كلمة «آني» وحدها) والخط
+ * الافتراضي قبل أول رسم وبعد تحميل بيانات الحساب، وتفضيلات الحساب المحلية.
+ */
+const PICKER_FAMILIES: Record<string, string> = {
+  'geeza-pro': 'Geeza Pro',
+  'alexandria': 'Alexandria',
+  'sf-arabic': 'SF Arabic',
+  'sf-rounded': 'SF Arabic Rounded',
+  'sf-display': 'SF Pro Display',
+  'ibm-plex': 'IBM Plex Sans Arabic',
+  'noto-sans': 'Noto Sans Arabic',
+  'vazirmatn': 'Vazirmatn',
+  'readex-pro': 'Readex Pro',
+  'tajawal': 'Tajawal',
+  'cairo': 'Cairo',
+  'noto-naskh': 'Noto Naskh Arabic',
+  'mono-hybrid': 'JetBrains Mono',
+};
+
+const TECHNICAL_FONT_NAMES = [
+  'Alexandria',
+  'Cairo',
+  'Tajawal',
+  'IBM Plex',
+  'Vazirmatn',
+  'Readex',
+  'Noto',
+  'SF Arabic',
+  'SF Rounded',
+  'SF Display',
+  'JetBrains',
+  'Geeza',
+  'Aani',
+];
+
+async function openFontPicker(page: Page): Promise<void> {
+  await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
+  await page.locator('button[aria-label="المزيد من خيارات الملف الشخصي"]').click();
+  await expect(page.locator('.profile-settings-overlay')).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: /الخطوط وحجم النص/ }).click();
+  await expect(page.locator('#fontGrid')).toBeVisible({ timeout: 30_000 });
+}
+
+test.describe('قائمة الخطوط وافتراضي Geeza Pro', () => {
+  test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+
+  test('الخط الافتراضي Geeza Pro قبل أول رسم وبعد بيانات الحساب، وكل بطاقة «آني» بخطها', async ({ page }) => {
+    // يلتقط الخط المطبَّق وقت جاهزية DOM (بعد main.tsx وقبل بيانات الحساب):
+    // يجب أن يكون Geeza Pro، فلا تظهر Alexandria ثم تتبدّل.
+    await page.addInitScript(() => {
+      document.addEventListener('DOMContentLoaded', () => {
+        const holder = window as unknown as { __firstFontFamily?: string };
+        holder.__firstFontFamily = document.documentElement.style.getPropertyValue('--app-font-family');
+      });
+    });
+    // معطى الحساب الافتراضي في البديل هو alexandria (الافتراضي القديم في القاعدة).
+    await page.goto('/profile?auth=user&font=alexandria', { waitUntil: 'domcontentloaded' });
+    await openFontPicker(page);
+
+    const applied = await page.evaluate(() => {
+      const holder = window as unknown as { __firstFontFamily?: string };
+      return {
+        first: holder.__firstFontFamily ?? '',
+        current: document.documentElement.style.getPropertyValue('--app-font-family'),
+        scale: document.documentElement.style.getPropertyValue('--app-font-scale'),
+        storedFont: window.localStorage.getItem('app_font_id'),
+        bodyFontSize: getComputedStyle(document.body).fontSize,
+      };
+    });
+    expect(applied.first, 'الخط قبل أول رسم هو Geeza Pro').toContain('Geeza Pro');
+    expect(applied.first, 'لا Alexandria قبل أول رسم').not.toContain('Alexandria');
+    expect(applied.current, 'بعد تحميل بيانات الحساب (alexandria القديمة) يبقى Geeza Pro').toContain('Geeza Pro');
+    expect(applied.current, 'لا Alexandria بعد تحميل الحساب').not.toContain('Alexandria');
+    expect(applied.scale, 'الحجم الافتراضي 16px').toBe('1');
+    expect(applied.bodyFontSize, 'حجم النص الافتراضي 16px').toBe('16px');
+    expect(applied.storedFont, 'بلا اختيار محلي لم يُكتب شيء').toBeNull();
+
+    const picker = await page.evaluate(() => {
+      const panel = document.querySelector('.profile-settings-font-preferences') as HTMLElement | null;
+      const cards = Array.from(document.querySelectorAll<HTMLButtonElement>('.font-option-btn'));
+      return {
+        panelText: panel?.innerText ?? '',
+        cards: cards.map(card => {
+          const preview = card.querySelector('.font-option-preview');
+          const box = card.getBoundingClientRect();
+          const previewBox = preview?.getBoundingClientRect();
+          const cardStyle = getComputedStyle(card);
+          return {
+            id: card.getAttribute('data-font-id') ?? '',
+            text: (card.textContent ?? '').trim(),
+            previewText: (preview?.textContent ?? '').trim(),
+            previewFamily: preview ? getComputedStyle(preview).fontFamily : '',
+            label: card.getAttribute('aria-label') ?? '',
+            checked: card.getAttribute('aria-checked') === 'true',
+            active: card.classList.contains('active'),
+            borderColor: cardStyle.borderTopColor,
+            background: cardStyle.backgroundColor,
+            width: Math.round(box.width),
+            height: Math.round(box.height),
+            centerOffset: previewBox
+              ? Math.abs((previewBox.left + previewBox.width / 2) - (box.left + box.width / 2))
+              : Number.NaN,
+          };
+        }),
+      };
+    });
+
+    expect(picker.cards).toHaveLength(13);
+    expect(picker.cards[0].id, 'Geeza Pro أول عنصر في القائمة').toBe('geeza-pro');
+    expect(picker.cards[0].checked, 'الخيار الأول محدد افتراضياً').toBe(true);
+    expect(picker.cards[0].active, 'الخيار المحدد مميز بالصنف active').toBe(true);
+
+    // كل بطاقة: «آني» وحدها نصاً ومعاينة، وتسمية وصول برقم الخيار، وبخط الخيار.
+    picker.cards.forEach((card, index) => {
+      expect(card.text, `بطاقة ${card.id}: «آني» فقط`).toBe('آني');
+      expect(card.previewText, `معاينة ${card.id}: «آني» فقط`).toBe('آني');
+      expect(card.label, `تسمية وصول ${card.id}: رقم الخيار بلا اسم تقني`).toBe(`الخط ${index + 1}`);
+      expect(card.previewFamily, `بطاقة ${card.id}: عائلة الخط المقابلة`).toContain(PICKER_FAMILIES[card.id]);
+      // بطاقات متناسقة: الشكل والعرض والارتفاع واحد، والكلمة موسّطة أفقياً.
+      expect(card.width, `عرض بطاقة ${card.id} متناسق`).toBe(picker.cards[0].width);
+      expect(card.height, `ارتفاع بطاقة ${card.id} متناسق`).toBe(picker.cards[0].height);
+      expect(card.centerOffset, `توسيط «آني» في ${card.id}`).toBeLessThanOrEqual(1);
+    });
+    // الخيار المحدد يتميز بحد وألوان مختلفة عن غيره.
+    expect(picker.cards[0].borderColor, 'حد الخيار المحدد مميز').not.toBe(picker.cards[1].borderColor);
+    expect(picker.cards[0].background, 'خلفية الخيار المحدد مميزة').not.toBe(picker.cards[1].background);
+
+    // لا أسماء عائلات تقنية ظاهرة في أي نص من الشاشة (ولا Aani ولا جملة تجريبية).
+    for (const name of TECHNICAL_FONT_NAMES) {
+      expect(picker.panelText, `لا «${name}» في شاشة الخطوط`).not.toContain(name);
+    }
+    expect(picker.panelText, 'لا جملة تجريبية').not.toContain('تجريبي');
+    expect(picker.panelText, 'لا أرقام تجريبية').not.toContain('0123456789');
+
+    // معاينة حجم النص «آني» فقط وتتبع الـSlider، وبخط الخيار المختار.
+    await page.locator('#toggleSizeBtn').click();
+    const sizePreview = page.locator('#sizePreviewText');
+    await expect(sizePreview).toBeVisible();
+    const topPreview = page.locator('.size-preview-text.font-choice-preview');
+    await expect(topPreview).toHaveText('آني');
+    await expect(sizePreview).toHaveText('آني');
+
+    for (const size of [12, 24] as const) {
+      await setSliderValue(page, size);
+      await expect(page.locator('#currentSizeBadge')).toHaveText(`${size}px`);
+      const measured = await sizePreview.evaluate(element => ({
+        text: (element.textContent ?? '').trim(),
+        fontSize: Number.parseFloat(getComputedStyle(element).fontSize),
+        family: getComputedStyle(element).fontFamily,
+        dir: getComputedStyle(element).direction,
+      }));
+      expect(measured.text, `معاينة الحجم عند ${size}px: «آني» فقط`).toBe('آني');
+      expect(measured.fontSize, `معاينة الحجم تتبع الـSlider عند ${size}px`).toBeCloseTo(size, 1);
+      expect(measured.family, 'معاينة الحجم بخط الخيار المحدد').toContain('Geeza Pro');
+      expect(measured.dir, 'المعاينة RTL').toBe('rtl');
+    }
+
+    // اختيار Cairo: المعاينتان تتبعان الخط المختار، والكلمة تبقى «آني» وحدها.
+    await page.locator('.font-option-btn[data-font-id="cairo"]').click();
+    await expect(page.locator('.font-option-btn[data-font-id="cairo"]')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.locator('.font-option-btn[data-font-id="geeza-pro"]')).toHaveAttribute('aria-checked', 'false');
+    const afterPick = await page.evaluate(() => {
+      const preview = document.querySelector('#sizePreviewText') as HTMLElement | null;
+      const top = document.querySelector('.size-preview-text.font-choice-preview') as HTMLElement | null;
+      return {
+        previewText: (preview?.textContent ?? '').trim(),
+        previewFamily: preview ? getComputedStyle(preview).fontFamily : '',
+        topText: (top?.textContent ?? '').trim(),
+        topFamily: top ? getComputedStyle(top).fontFamily : '',
+      };
+    });
+    expect(afterPick.previewText, 'معاينة الحجم «آني» فقط').toBe('آني');
+    expect(afterPick.topText, 'المعاينة العلوية «آني» فقط').toBe('آني');
+    expect(afterPick.previewFamily, 'معاينة الحجم بخط Cairo المختار').toContain('Cairo');
+    expect(afterPick.topFamily, 'المعاينة العلوية بخط Cairo المختار').toContain('Cairo');
+  });
+
+  test('الحساب: alexandria القديمة تنتقل إلى Geeza Pro، وcairo تبقى، والمحلي الصريح alexandria يبقى', async ({ page }) => {
+    // 1) الحساب بقيمة alexandria الافتراضية القديمة وبلا اختيار محلي → Geeza Pro.
+    await page.goto('/profile?auth=user&font=alexandria', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => ({
+      family: document.documentElement.style.getPropertyValue('--app-font-family'),
+      stored: window.localStorage.getItem('app_font_id'),
+    }))).toEqual({
+      family: "'Geeza Pro', 'Noto Naskh Arabic', serif",
+      stored: null,
+    });
+
+    // 2) الحساب بقيمة cairo القديمة غير الافتراضية → تبقى Cairo.
+    await page.goto('/profile?auth=user&font=cairo', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--app-font-family')))
+      .toContain('Cairo');
+
+    // 3) اختيار محلي صريح alexandria يسبق قيمة الحساب (cairo) ويبقى، والبطاقة المحددة هي alexandria.
+    await page.evaluate(() => {
+      window.localStorage.setItem('app_font_id', 'alexandria');
+    });
+    await page.goto('/profile?auth=user&font=cairo', { waitUntil: 'domcontentloaded' });
+    await openFontPicker(page);
+    await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--app-font-family')))
+      .toContain('Alexandria');
+    await expect(page.locator('.font-option-btn[data-font-id="alexandria"]')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.locator('.font-option-btn[data-font-id="geeza-pro"]')).toHaveAttribute('aria-checked', 'false');
+
+    // 4) المفتاح القديم المحلي aani_font_preference = alexandria اختيار صريح أيضاً.
+    await page.evaluate(() => {
+      window.localStorage.clear();
+      window.localStorage.setItem('aani_font_preference', 'alexandria');
+    });
+    await page.goto('/profile?auth=user&font=cairo', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--app-font-family')))
+      .toContain('Alexandria');
   });
 });

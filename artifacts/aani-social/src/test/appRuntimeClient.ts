@@ -29,6 +29,8 @@ export type AppRuntimeConfig = {
   mfaFixture?: 'required' | 'pending' | 'switch';
   /** حالة التعطيل: حساب معلّق، أو تحقق معلّق (بوابة تنتظر)، أو فشل تحقق. */
   suspensionFixture?: 'suspended' | 'pending' | 'error';
+  /** تفضيل خط الحساب في aani_my_preferences: يُختبر الافتراضي القديم والتفضيلات القديمة. */
+  fontFixture?: 'alexandria' | 'cairo' | 'tajawal';
   /** فشل جلب رسائل المحادثة: يُختبر أنّ عطل التحميل لا يُسقط التطبيق. */
   failMessages: boolean;
   /** أسماء طويلة ومختلطة لمحادثات الرسائل: اختبار عرض الاسم الكامل. */
@@ -133,6 +135,7 @@ type RpcFixtures = {
   reelsAdsFixture: boolean;
   onboardingIncomplete: boolean;
   suspensionFixture?: 'suspended' | 'pending' | 'error';
+  fontPreference: string;
 };
 
 export type AppRuntimeControl = {
@@ -268,6 +271,7 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
     reelsAdsFixture,
     onboardingIncomplete,
     suspensionFixture,
+    fontPreference,
   } = fixtures;
   if (reelsAdsFixture && name === 'aani_ads_client_config') {
     return {
@@ -356,7 +360,7 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
         language_preference: 'ar',
         hd_uploads: false,
         data_saver: false,
-        font_preference: 'alexandria',
+        font_preference: fontPreference,
         is_deactivated: false,
       },
       error: null,
@@ -579,6 +583,7 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       reelsAdsFixture: config.reelsAdsFixture === true,
       onboardingIncomplete: config.onboardingIncomplete === true,
       suspensionFixture: config.suspensionFixture,
+      fontPreference: config.fontFixture ?? 'alexandria',
     })),
     channel: () => makeChannel(),
     removeChannel: () => Promise.resolve('ok'),

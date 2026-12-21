@@ -7,6 +7,7 @@ import {
   FONT_PREFERENCES,
   FONT_SIZE_STORAGE_KEY,
   FONT_STORAGE_KEY,
+  LEGACY_DEFAULT_FONT_PREFERENCE,
   LEGACY_FONT_STORAGE_KEY,
   MAX_FONT_SIZE,
   MIN_FONT_SIZE,
@@ -117,10 +118,11 @@ function installEnvironment(
 }
 
 const REQUIRED_FONT_IDS = [
+  'geeza-pro',
+  'alexandria',
   'sf-arabic',
   'sf-rounded',
   'sf-display',
-  'geeza-pro',
   'ibm-plex',
   'noto-sans',
   'vazirmatn',
@@ -132,10 +134,11 @@ const REQUIRED_FONT_IDS = [
 ] as const;
 
 const REQUIRED_FAMILIES: Record<(typeof REQUIRED_FONT_IDS)[number], string> = {
+  'geeza-pro': "'Geeza Pro', 'Noto Naskh Arabic', serif",
+  'alexandria': "'Alexandria', sans-serif",
   'sf-arabic': "'SF Arabic', -apple-system, BlinkMacSystemFont, 'IBM Plex Sans Arabic', sans-serif",
   'sf-rounded': "'SF Arabic Rounded', 'SF Pro Rounded', ui-rounded, 'Readex Pro', sans-serif",
   'sf-display': "'SF Pro Display', 'SF Arabic', -apple-system, 'Vazirmatn', sans-serif",
-  'geeza-pro': "'Geeza Pro', 'Noto Naskh Arabic', serif",
   'ibm-plex': "'IBM Plex Sans Arabic', sans-serif",
   'noto-sans': "'Noto Sans Arabic', sans-serif",
   'vazirmatn': "'Vazirmatn', sans-serif",
@@ -146,8 +149,11 @@ const REQUIRED_FAMILIES: Record<(typeof REQUIRED_FONT_IDS)[number], string> = {
   'mono-hybrid': "'JetBrains Mono', 'IBM Plex Sans Arabic', monospace",
 };
 
-test('تعريف الخطوط: الاثنا عشر خطاً المطلوبة بمعرّفاتها وسلاسلها الثابتة وAlexandria افتراضياً', () => {
-  assert.equal(DEFAULT_FONT_PREFERENCE, 'alexandria');
+test('تعريف الخطوط: Geeza Pro الافتراضي وأول عنصر، والثلاثة عشر خطاً بمعرّفاتها وسلاسلها الثابتة', () => {
+  assert.equal(DEFAULT_FONT_PREFERENCE, 'geeza-pro');
+  assert.equal(LEGACY_DEFAULT_FONT_PREFERENCE, 'alexandria');
+  assert.equal(FONT_PREFERENCES[0].id, 'geeza-pro', 'Geeza Pro أول عنصر في القائمة');
+  assert.equal(FONT_PREFERENCES.length, REQUIRED_FONT_IDS.length);
   assert.equal(DEFAULT_FONT_SIZE, 16);
   assert.equal(MIN_FONT_SIZE, 12);
   assert.equal(MAX_FONT_SIZE, 24);
@@ -160,9 +166,12 @@ test('تعريف الخطوط: الاثنا عشر خطاً المطلوبة ب�
     assert.ok(FONT_PREFERENCES.find(font => font.id === id)?.previewClass, `${id} needs a preview class`);
   }
 
+  // Alexandria باقٍ خياراً في القائمة (لم يُحذف) بملفاته وتعريفه.
   assert.ok(FONT_PREFERENCES.some(font => font.id === 'alexandria'));
-  assert.equal(fontPreferenceFamily(DEFAULT_FONT_PREFERENCE), "'Alexandria', sans-serif");
-  assert.equal(fontPreferenceLabel(DEFAULT_FONT_PREFERENCE), 'Alexandria');
+  assert.equal(fontPreferenceFamily(DEFAULT_FONT_PREFERENCE), "'Geeza Pro', 'Noto Naskh Arabic', serif");
+  assert.equal(fontPreferenceLabel(DEFAULT_FONT_PREFERENCE), 'آني');
+  // Geeza Pro من خطوط نظام iOS، وعلى Android يظهر البديل Noto Naskh Arabic.
+  assert.match(fontPreferenceFamily('geeza-pro'), /Noto Naskh Arabic/);
   // كل خط عربي في القائمة له بديل غير خطوط Apple يعمل على Android.
   for (const id of REQUIRED_FONT_IDS) {
     const family = REQUIRED_FAMILIES[id];
@@ -174,6 +183,33 @@ test('تعريف الخطوط: الاثنا عشر خطاً المطلوبة ب�
   }
 });
 
+test('قائمة الخطوط تعرض «آني» فقط ولا أسماء عائلات تقنية في نص الخيارات', () => {
+  const technicalNames = [
+    'Alexandria',
+    'Cairo',
+    'Tajawal',
+    'IBM Plex',
+    'Vazirmatn',
+    'Readex',
+    'Noto',
+    'SF Arabic',
+    'SF Rounded',
+    'SF Display',
+    'JetBrains',
+    'Geeza',
+    'Aani',
+  ];
+  for (const option of FONT_PREFERENCES) {
+    // التسمية الظاهرة للخيار «آني» وحدها، والعائلة خاصة به.
+    assert.equal(option.label, 'آني', `${option.id}: التسمية الظاهرة «آني» وحدها`);
+    assert.equal(fontPreferenceLabel(option.id), 'آني');
+    assert.equal(fontPreferenceFamily(option.id), option.family, `${option.id}: عائلة الخيار`);
+    for (const name of technicalNames) {
+      assert.equal(option.label.includes(name), false, `${option.id}: لا اسم تقني ${name}`);
+    }
+  }
+});
+
 test('المعرّفات القديمة تُقبل وتُحوّل، والقيم غير الصالحة تعود إلى الافتراضي', () => {
   assert.equal(normalizeFontPreference('alexandria'), 'alexandria');
   assert.equal(normalizeFontPreference('ibm-plex-sans-arabic'), 'ibm-plex');
@@ -181,14 +217,14 @@ test('المعرّفات القديمة تُقبل وتُحوّل، والقيم
   assert.equal(normalizeFontPreference('tajawal'), 'tajawal');
   assert.equal(normalizeFontPreference('cairo'), 'cairo');
 
-  assert.equal(normalizeFontPreference('comic-sans'), 'alexandria');
-  assert.equal(normalizeFontPreference(''), 'alexandria');
-  assert.equal(normalizeFontPreference(null), 'alexandria');
-  assert.equal(normalizeFontPreference(undefined), 'alexandria');
-  assert.equal(normalizeFontPreference(12), 'alexandria');
+  assert.equal(normalizeFontPreference('comic-sans'), 'geeza-pro');
+  assert.equal(normalizeFontPreference(''), 'geeza-pro');
+  assert.equal(normalizeFontPreference(null), 'geeza-pro');
+  assert.equal(normalizeFontPreference(undefined), 'geeza-pro');
+  assert.equal(normalizeFontPreference(12), 'geeza-pro');
   assert.equal(isFontPreference('ibm-plex-sans-arabic'), true);
-  assert.equal(fontPreferenceLabel('ibm-plex-sans-arabic'), 'IBM Plex Arabic');
-  assert.equal(fontPreferenceLabel('not-a-font'), 'Alexandria');
+  assert.equal(fontPreferenceLabel('ibm-plex-sans-arabic'), 'آني');
+  assert.equal(fontPreferenceLabel('not-a-font'), 'آني');
 });
 
 test('تحقق حجم النص: القيم الصالحة والحد الأدنى والأقصى والقيم غير الصالحة', () => {
@@ -276,10 +312,63 @@ test('المختار محلياً (المفتاح الحديث) يسبق الم�
     assert.equal(resolveFontPreference('cairo', readLocalFontPreference()), 'cairo');
     assert.equal(resolveFontPreference('ibm-plex-sans-arabic', null), 'ibm-plex');
     assert.equal(resolveFontPreference('noto-sans-arabic', null), 'noto-sans');
-    assert.equal(resolveFontPreference('not-a-font', null), 'alexandria');
-    assert.equal(resolveFontPreference(null, null), 'alexandria');
+    assert.equal(resolveFontPreference('not-a-font', null), 'geeza-pro');
+    assert.equal(resolveFontPreference(null, null), 'geeza-pro');
   } finally {
     accountOnly.restore();
+  }
+});
+
+test('قيمة الحساب alexandria (الافتراضي القديم) تنتقل إلى Geeza Pro بلا اختيار محلي', () => {
+  // بلا اختيار محلي: alexandria في الحساب بسبب الافتراضي القديم → geeza-pro،
+  // ويُطبَّق Geeza Pro قبل أي بيانات حساب أيضاً.
+  const noLocal = installEnvironment();
+  try {
+    assert.equal(readStoredLocalFontPreference(), null);
+    assert.equal(resolveFontPreference('alexandria', null), 'geeza-pro');
+    assert.equal(resolveFontPreference('alexandria', readLocalFontPreference()), 'geeza-pro');
+    assert.equal(readLocalFontPreference(), 'geeza-pro', 'الخط الأول قبل أول رسم هو Geeza Pro');
+    applyFontSettings(readLocalFontPreference(), readLocalFontSize());
+    assert.equal(noLocal.cssVariables.get('--app-font-family'), "'Geeza Pro', 'Noto Naskh Arabic', serif");
+  } finally {
+    noLocal.restore();
+  }
+
+  // اختيار محلي صريح قديم alexandria يبقى، ويسبق قيمة الحساب (ولو كانت cairo).
+  const explicitAlexandria = installEnvironment({ [FONT_STORAGE_KEY]: 'alexandria' });
+  try {
+    assert.equal(readStoredLocalFontPreference(), 'alexandria');
+    assert.equal(resolveFontPreference('alexandria', null), 'alexandria');
+    assert.equal(resolveFontPreference('cairo', null), 'alexandria', 'المحلي يسبق الحساب');
+    assert.equal(resolveFontPreference(undefined, readLocalFontPreference()), 'alexandria');
+  } finally {
+    explicitAlexandria.restore();
+  }
+
+  // المفتاح القديم المحلي aani_font_preference = alexandria اختيار صريح أيضاً.
+  const legacyLocalAlexandria = installEnvironment({ [LEGACY_FONT_STORAGE_KEY]: 'alexandria' });
+  try {
+    assert.equal(readStoredLocalFontPreference(), 'alexandria');
+    assert.equal(resolveFontPreference('cairo', null), 'alexandria');
+  } finally {
+    legacyLocalAlexandria.restore();
+  }
+
+  // تفضيلات الحساب القديمة غير الافتراضية تبقى كما هي.
+  const otherAccount = installEnvironment();
+  try {
+    const cases = [
+      ['cairo', 'cairo'],
+      ['tajawal', 'tajawal'],
+      ['ibm-plex-sans-arabic', 'ibm-plex'],
+      ['noto-sans-arabic', 'noto-sans'],
+    ] as const;
+    for (const [profileValue, expected] of cases) {
+      assert.equal(resolveFontPreference(profileValue, null), expected, `${profileValue} بلا محلي`);
+      assert.equal(resolveFontPreference(profileValue, readLocalFontPreference()), expected, `${profileValue} مع الافتراضي`);
+    }
+  } finally {
+    otherAccount.restore();
   }
 });
 
@@ -301,21 +390,22 @@ test('المعرّفات المرسلة إلى قاعدة البيانات تب�
   assert.equal(toDatabaseFontPreference('not-a-font'), null);
 });
 
-test('استعادة الإعدادات الافتراضية تعيد Alexandria و16px وتطبّقهما وتُحفظ', () => {
+test('استعادة الإعدادات الافتراضية تعيد Geeza Pro و16px وتطبّقهما وتُحفظ', () => {
   const env = installEnvironment();
   try {
     saveFontSettings('cairo', 22);
     assert.equal(env.storageData.get(FONT_STORAGE_KEY), 'cairo');
 
     const restored = resetFontSettings();
-    assert.deepEqual(restored, { fontId: 'alexandria', fontSize: 16, persisted: true });
-    assert.equal(env.storageData.get(FONT_STORAGE_KEY), 'alexandria');
+    assert.deepEqual(restored, { fontId: 'geeza-pro', fontSize: 16, persisted: true });
+    assert.equal(env.storageData.get(FONT_STORAGE_KEY), 'geeza-pro');
     assert.equal(env.storageData.get(FONT_SIZE_STORAGE_KEY), '16');
+    // المفتاح القديم يبقى بمعرّف يفهمه قيد قاعدة البيانات (alexandria).
     assert.equal(env.storageData.get(LEGACY_FONT_STORAGE_KEY), 'alexandria');
-    assert.equal(env.cssVariables.get('--app-font-family'), "'Alexandria', sans-serif");
+    assert.equal(env.cssVariables.get('--app-font-family'), "'Geeza Pro', 'Noto Naskh Arabic', serif");
     assert.equal(env.cssVariables.get('--app-font-size'), '16px');
     assert.equal(env.cssVariables.get('--app-font-scale'), '1');
-    assert.deepEqual(readLocalFontSettings(), { fontId: 'alexandria', fontSize: 16 });
+    assert.deepEqual(readLocalFontSettings(), { fontId: 'geeza-pro', fontSize: 16 });
   } finally {
     env.restore();
   }
@@ -349,10 +439,10 @@ test('تطبيق CSS variables لكل الخطوط المطلوبة دون لم�
 test('فشل localStorage لا يُفشل القراءة ولا الحفظ ولا التطبيق', () => {
   const readingFails = installEnvironment({}, { throwOnRead: true });
   try {
-    assert.equal(readLocalFontPreference(), 'alexandria');
+    assert.equal(readLocalFontPreference(), 'geeza-pro');
     assert.equal(readLocalFontSize(), 16);
     assert.equal(readStoredLocalFontPreference(), null);
-    assert.deepEqual(readLocalFontSettings(), { fontId: 'alexandria', fontSize: 16 });
+    assert.deepEqual(readLocalFontSettings(), { fontId: 'geeza-pro', fontSize: 16 });
     assert.deepEqual(saveFontSettings('cairo', 18), { fontId: 'cairo', fontSize: 18, persisted: true });
     assert.equal(readingFails.cssVariables.get('--app-font-family'), "'Cairo', sans-serif");
     assert.equal(readingFails.cssVariables.get('--app-font-scale'), String(18 / 16));
@@ -367,11 +457,11 @@ test('فشل localStorage لا يُفشل القراءة ولا الحفظ ول�
     assert.equal(writingFails.cssVariables.get('--app-font-family'), "'Noto Sans Arabic', sans-serif");
     assert.equal(writingFails.cssVariables.get('--app-font-size'), '22px');
     assert.equal(writingFails.cssVariables.get('--app-font-scale'), String(22 / 16));
-    assert.equal(readLocalFontPreference(), 'alexandria');
+    assert.equal(readLocalFontPreference(), 'geeza-pro');
     assert.equal(readLocalFontSize(), 16);
     // الاستعادة عند فشل التخزين تُطبَّق للجلسة أيضاً وتعلن persisted=false.
-    assert.deepEqual(resetFontSettings(), { fontId: 'alexandria', fontSize: 16, persisted: false });
-    assert.equal(writingFails.cssVariables.get('--app-font-family'), "'Alexandria', sans-serif");
+    assert.deepEqual(resetFontSettings(), { fontId: 'geeza-pro', fontSize: 16, persisted: false });
+    assert.equal(writingFails.cssVariables.get('--app-font-family'), "'Geeza Pro', 'Noto Naskh Arabic', serif");
     assert.equal(writingFails.cssVariables.get('--app-font-scale'), '1');
   } finally {
     writingFails.restore();
@@ -503,14 +593,14 @@ test('الحفظ الذرّي: فشل المفتاح الأول/الثاني/ا�
     success.restore();
   }
 
-  // 6) استعادة الافتراضي (reset) تفشل جزئياً: الجلسة Alexandria/16 والسابق يبقى في التخزين.
+  // 6) استعادة الافتراضي (reset) تفشل جزئياً: الجلسة Geeza Pro/16 والسابق يبقى في التخزين.
   const resetFails = installEnvironment(previous, { throwOnWriteKeys: [FONT_STORAGE_KEY] });
   try {
     const restored = resetFontSettings();
-    assert.deepEqual(restored, { fontId: 'alexandria', fontSize: 16, persisted: false });
+    assert.deepEqual(restored, { fontId: 'geeza-pro', fontSize: 16, persisted: false });
     assert.equal(resetFails.storageData.get(FONT_STORAGE_KEY), 'cairo');
     assert.equal(resetFails.storageData.get(FONT_SIZE_STORAGE_KEY), '20');
-    assert.equal(resetFails.cssVariables.get('--app-font-family'), "'Alexandria', sans-serif");
+    assert.equal(resetFails.cssVariables.get('--app-font-family'), "'Geeza Pro', 'Noto Naskh Arabic', serif");
     assert.equal(resetFails.cssVariables.get('--app-font-size'), '16px');
     assert.equal(resetFails.cssVariables.get('--app-font-scale'), '1');
   } finally {
