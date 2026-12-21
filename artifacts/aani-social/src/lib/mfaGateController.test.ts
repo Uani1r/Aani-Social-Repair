@@ -414,3 +414,377 @@ test('useMfaGate بلا وحدة تحكم محقونة (المسار الافت�
   assert.equal(attributes.owner, 'user-a');
   assert.equal(attributes.refresh, 'yes');
 });
+
+
+/**
+ * اختبارات حدّ الاتصال بين هوية التطبيق ونتيجة Supabase (mfaGateReader):
+ * عميل Supabase وهمي بوعود Deferred — لا نتيجة فورية، والاختبار يتحكم في
+ * ترتيب اكتمال الجلسة والقراءات الثلاث (المستوى، العوامل، المستخدم).
+ */
+type SessionReply = { data: { session: { user: { id: string } } | null } | null; error: unknown };
+type UserReply = { data: { user: { id: string; app_metadata?: unknown } | null } | null; error: unknown };
+type LevelReply = { data: { currentLevel?: unknown } | null; error: unknown };
+type FactorsReply = { data: { all?: unknown } | null; error: unknown };
+
+type FakeAuthClient = {
+  client: MfaGateAuthClient;
+  sessions: Deferred<SessionReply>[];
+  users: Deferred<UserReply>[];
+  levels: Deferred<LevelReply>[];
+  factors: Deferred<FactorsReply>[];
+};
+
+function createFakeAuthClient(): FakeAuthClient {
+  const sessions: Deferred<SessionReply>[] = [];
+  const users: Deferred<UserReply>[] = [];
+  const levels: Deferred<LevelReply>[] = [];
+  const factors: Deferred<FactorsReply>[] = [];
+  const client: MfaGateAuthClient = {
+    auth: {
+      getSession: () => {
+        const request = deferred<SessionReply>();
+        sessions.push(request);
+        return request.promise;
+      },
+      getUser: () => {
+        const request = deferred<UserReply>();
+        users.push(request);
+        return request.promise;
+      },
+      mfa: {
+        getAuthenticatorAssuranceLevel: () => {
+          const request = deferred<LevelReply>();
+          levels.push(request);
+          return request.promise;
+        },
+        listFactors: () => {
+          const request = deferred<FactorsReply>();
+          factors.push(request);
+          return request.promise;
+        },
+      },
+    },
+  };
+  return { client, sessions, users, levels, factors };
+}
+
+const ACTIVE_SIGNAL = new AbortController().signal;
+const READ_FAILED = { message: 'test: supabase read failed' };
+const UNAVAILABLE_RESULT: MfaGateEvaluation = {
+  ok: false,
+  message: MFA_GATE_UNAVAILABLE_MESSAGE,
+};
+const MAP_FACTOR_CREATED_AT = '2026-01-01T00:00:00.000Z';
+
+const sessionReply = (id: string): SessionReply => ({
+  data: { session: { user: { id } } },
+  error: null,
+});
+const userReply = (id: string, mfaEnabled = false): UserReply => ({
+  data: { user: { id, app_metadata: { mfa_enabled: mfaEnabled } } },
+  error: null,
+});
+const userReplyWithoutFlag = (id: string): UserReply => ({
+  data: { user: { id, app_metadata: {} } },
+  error: null,
+});
+const levelReply = (level: 'aal1' | 'aal2' | 'unknown'): LevelReply => ({
+  data: { currentLevel: level },
+  error: null,
+});
+const factorsReply = (all: unknown[]): FactorsReply => ({ data: { all }, error: null });
+const factorRow = (
+  id: string,
+  status: 'verified' | 'unverified' = 'verified',
+  factorType = 'totp',
+) => ({
+  id,
+  factor_type: factorType,
+  status,
+  friendly_name: id,
+  created_at: MAP_FACTOR_CREATED_AT,
+});
+
+/** يمضي بقراءة كاملة (جلسة قبل، ثم القراءات الثلاث، ثم جلسة بعد) ويعيد النتيجة. */
+async function readWith(options: {
+  userId: string;
+  before?: SessionReply;
+  after?: SessionReply;
+  level?: LevelReply;
+  factors?: FactorsReply;
+  user?: UserReply;
+}): Promise<MfaGateEvaluation> {
+  const fake = createFakeAuthClient();
+  const promise = fetchSupabaseMfaGate(fake.client, options.userId, ACTIVE_SIGNAL);
+  fake.sessions[0].resolve(options.before ?? sessionReply(options.userId));
+  await flush();
+  if (fake.levels.length > 0) fake.levels[0].resolve(options.level ?? levelReply('aal1'));
+  if (fake.factors.length > 0) fake.factors[0].resolve(options.factors ?? factorsReply([]));
+  if (fake.users.length > 0) fake.users[0].resolve(options.user ?? userReply(options.userId, false));
+  await flush();
+  if (fake.sessions.length > 1) {
+    fake.sessions[1].resolve(options.after ?? sessionReply(options.userId));
+  }
+  return promise;
+}
+
+/** يمضي بالقراءة عبر وحدة التحكم الحقيقية ويعيد الحالة المحسومة للهوية. */
+async function gateWith(options: {
+  userId: string;
+  after?: SessionReply;
+  level?: LevelReply;
+  factors?: FactorsReply;
+  user?: UserReply;
+}) {
+  const fake = createFakeAuthClient();
+  const controller = createMfaGateController({
+    fetchEvaluation: (userId, signal) => fetchSupabaseMfaGate(fake.client, userId, signal),
+  });
+  controller.setIdentity(options.userId);
+  fake.sessions[0].resolve(sessionReply(options.userId));
+  await flush();
+  if (fake.levels.length > 0) fake.levels[0].resolve(options.level ?? levelReply('aal1'));
+  if (fake.factors.length > 0) fake.factors[0].resolve(options.factors ?? factorsReply([]));
+  if (fake.users.length > 0) fake.users[0].resolve(options.user ?? userReply(options.userId, false));
+  await flush();
+  if (fake.sessions.length > 1) {
+    fake.sessions[1].resolve(options.after ?? sessionReply(options.userId));
+  }
+  await flush();
+  return controller.getSnapshot(options.userId);
+}
+
+test('fetchSupabaseMfaGate: طلب B يعيد مستخدم Supabase لحساب A → unavailable', async () => {
+  // نتيجة getUser لحساب A تحمل سماحاً (بلا mfa_enabled) لكن الطلب للحساب B.
+  const result = await readWith({
+    userId: 'user-b',
+    level: levelReply('aal2'),
+    factors: factorsReply([factorRow('factor-a')]),
+    user: userReply('user-a', false),
+  });
+  assert.deepEqual(result, UNAVAILABLE_RESULT, 'نتيجة A لا تُنسب إلى B');
+});
+
+test('fetchSupabaseMfaGate: لا مستخدم في نتيجة getUser → unavailable', async () => {
+  const result = await readWith({
+    userId: 'user-a',
+    level: levelReply('aal1'),
+    factors: factorsReply([]),
+    user: { data: { user: null }, error: null },
+  });
+  assert.deepEqual(result, UNAVAILABLE_RESULT, 'غياب المستخدم يمنع allowed');
+});
+
+test('fetchSupabaseMfaGate: فشل أي قراءة من قراءات MFA أو الجلسة → unavailable لا allowed', async () => {
+  const cases: Array<{ name: string; options: Parameters<typeof readWith>[0] }> = [
+    { name: 'فشل جلسة ما قبل القراءات', options: { userId: 'user-a', before: { data: null, error: READ_FAILED } } },
+    { name: 'فشل مستوى المصادقة', options: { userId: 'user-a', level: { data: null, error: READ_FAILED } } },
+    { name: 'فشل قائمة العوامل', options: { userId: 'user-a', factors: { data: null, error: READ_FAILED } } },
+    { name: 'فشل getUser', options: { userId: 'user-a', user: { data: null, error: READ_FAILED } } },
+    { name: 'فشل جلسة ما بعد القراءات', options: { userId: 'user-a', after: { data: null, error: READ_FAILED } } },
+  ];
+  for (const entry of cases) {
+    const result = await readWith(entry.options);
+    assert.deepEqual(result, UNAVAILABLE_RESULT, entry.name);
+  }
+});
+
+test('fetchSupabaseMfaGate: تبديل الجلسة أثناء القراءات لا يُقبل (بيانات مختلطة أو لحساب آخر)', async () => {
+  // جلسة بداية لحساب آخر غير المطلوب: القراءات تبدأ بجلسة B والطلب للحساب A.
+  const wrongStart = await readWith({
+    userId: 'user-a',
+    before: sessionReply('user-b'),
+  });
+  assert.deepEqual(wrongStart, UNAVAILABLE_RESULT, 'جلسة البداية لحساب آخر');
+
+  // القراءات أعطت سماحاً لحساب A لكن الجلسة بعدها صارت لحساب B.
+  const switched = await readWith({
+    userId: 'user-a',
+    level: levelReply('aal1'),
+    factors: factorsReply([]),
+    user: userReply('user-a', false),
+    after: sessionReply('user-b'),
+  });
+  assert.deepEqual(switched, UNAVAILABLE_RESULT, 'تبديل الجلسة بعد القراءات');
+
+  // قراءات مختلطة: المستوى aal2 من جلسة فيها عامل مؤكد، والقائمة من جلسة أخرى.
+  const mixed = await readWith({
+    userId: 'user-a',
+    level: levelReply('aal2'),
+    factors: factorsReply([factorRow('factor-b', 'unverified')]),
+    user: userReply('user-a', false),
+  });
+  assert.deepEqual(mixed, UNAVAILABLE_RESULT, 'aal2 بلا عامل مؤكد في القائمة');
+});
+
+test('fetchSupabaseMfaGate: الحساب الصحيح ببيانات MFA صحيحة → النتائج السابقة كما هي', async () => {
+  const off = await readWith({
+    userId: 'user-a',
+    level: levelReply('aal1'),
+    factors: factorsReply([]),
+    user: userReply('user-a', false),
+  });
+  assert.deepEqual(off, { ok: true, enabled: false, level: 'aal1', factors: [] });
+
+  const noFlag = await readWith({
+    userId: 'user-a',
+    level: levelReply('aal1'),
+    factors: factorsReply([]),
+    user: userReplyWithoutFlag('user-a'),
+  });
+  assert.deepEqual(noFlag, { ok: true, enabled: false, level: 'aal1', factors: [] });
+
+  const verifiedFactor = factorRow('factor-a');
+  const mappedFactor = {
+    id: 'factor-a',
+    factorType: 'totp',
+    status: 'verified',
+    friendlyName: 'factor-a',
+    createdAt: MAP_FACTOR_CREATED_AT,
+  };
+
+  const challenge = await readWith({
+    userId: 'user-a',
+    level: levelReply('aal1'),
+    factors: factorsReply([verifiedFactor]),
+    user: userReply('user-a', true),
+  });
+  assert.deepEqual(challenge, {
+    ok: true,
+    enabled: true,
+    level: 'aal1',
+    factors: [mappedFactor],
+  });
+
+  const allowed = await readWith({
+    userId: 'user-a',
+    level: levelReply('aal2'),
+    factors: factorsReply([verifiedFactor]),
+    user: userReply('user-a', true),
+  });
+  assert.deepEqual(allowed, {
+    ok: true,
+    enabled: true,
+    level: 'aal2',
+    factors: [mappedFactor],
+  });
+});
+
+test('حدّ الاتصال (controller + reader + عميل Supabase): القرار لا يُنسب إلا لهوية صاحبه', async () => {
+  const allowed = await gateWith({
+    userId: 'user-a',
+    level: levelReply('aal1'),
+    factors: factorsReply([]),
+    user: userReply('user-a', false),
+  });
+  assert.equal(allowed.status, 'allowed');
+  assert.equal(allowed.userId, 'user-a');
+
+  const challenge = await gateWith({
+    userId: 'user-a',
+    level: levelReply('aal1'),
+    factors: factorsReply([factorRow('factor-a')]),
+    user: userReply('user-a', true),
+  });
+  assert.equal(challenge.status, 'blocked');
+  assert.equal(challenge.reason, 'challenge');
+  assert.equal(challenge.userId, 'user-a');
+
+  const enroll = await gateWith({
+    userId: 'user-a',
+    level: levelReply('aal1'),
+    factors: factorsReply([]),
+    user: userReply('user-a', true),
+  });
+  assert.equal(enroll.status, 'blocked');
+  assert.equal(enroll.reason, 'enroll');
+
+  const verified = await gateWith({
+    userId: 'user-a',
+    level: levelReply('aal2'),
+    factors: factorsReply([factorRow('factor-a')]),
+    user: userReply('user-a', true),
+  });
+  assert.equal(verified.status, 'allowed');
+
+  // طلب B تعيد قراءاته مستخدم A مع سماح: unavailable لا allowed لـB.
+  const mismatch = await gateWith({
+    userId: 'user-b',
+    level: levelReply('aal2'),
+    factors: factorsReply([factorRow('factor-a')]),
+    user: userReply('user-a', false),
+  });
+  assert.equal(mismatch.status, 'unavailable');
+  assert.equal(mismatch.userId, 'user-b');
+});
+
+test('fetchSupabaseMfaGate: الطلب الملغى لا يمنح allowed', async () => {
+  const fake = createFakeAuthClient();
+  const abort = new AbortController();
+  const promise = fetchSupabaseMfaGate(fake.client, 'user-a', abort.signal);
+  fake.sessions[0].resolve(sessionReply('user-a'));
+  await flush();
+  fake.levels[0].resolve(levelReply('aal1'));
+  fake.factors[0].resolve(factorsReply([]));
+  fake.users[0].resolve(userReply('user-a', false));
+  abort.abort();
+  const result = await promise;
+  assert.deepEqual(result, UNAVAILABLE_RESULT, 'الإلغاء لا ينتج ok:true');
+});
+
+test('تبديل الهوية أثناء قراءات Supabase: طلب A الملغى لا يغيّر حالة B', async () => {
+  const fake = createFakeAuthClient();
+  const controller = createMfaGateController({
+    fetchEvaluation: (userId, signal) => fetchSupabaseMfaGate(fake.client, userId, signal),
+  });
+  controller.setIdentity('user-a');
+  fake.sessions[0].resolve(sessionReply('user-a'));
+  await flush();
+
+  // تبديل الحساب إلى B قبل اكتمال قراءات A: يُبطل طلب A في القارئ والجيل.
+  controller.setIdentity('user-b');
+  assert.equal(controller.getSnapshot('user-b').status, 'resolving');
+  assert.equal(fake.sessions.length, 2, 'طلب B يقرأ جلسته أولاً');
+  fake.sessions[1].resolve(sessionReply('user-b'));
+  await flush();
+  fake.levels[1].resolve(levelReply('aal1'));
+  fake.factors[1].resolve(factorsReply([]));
+  fake.users[1].resolve(userReply('user-b', false));
+  await flush();
+  fake.sessions[2].resolve(sessionReply('user-b'));
+  await flush();
+  assert.equal(controller.getSnapshot('user-b').status, 'allowed');
+
+  // قراءات A القديمة تكتمل بعد تبديل الهوية: لا تكتب فوق B.
+  fake.levels[0].resolve(levelReply('aal2'));
+  fake.factors[0].resolve(factorsReply([factorRow('factor-a')]));
+  fake.users[0].resolve(userReply('user-a', false));
+  await flush();
+  const stateB = controller.getSnapshot('user-b');
+  assert.equal(stateB.status, 'allowed', 'نتيجة A الملغاة لا تغيّر B');
+  assert.equal(stateB.userId, 'user-b');
+  assert.equal(stateB.factors.length, 0, 'عوامل A لا تنتقل إلى B');
+});
+
+test('createSupabaseMfaGateFetcher: يمّر userId إلى القراءة، وبلا إعداد Supabase لا شبكة', async () => {
+  const fake = createFakeAuthClient();
+  const fetcher = createSupabaseMfaGateFetcher(fake.client, () => true);
+  const promise = fetcher('user-b', ACTIVE_SIGNAL);
+  fake.sessions[0].resolve(sessionReply('user-b'));
+  await flush();
+  fake.levels[0].resolve(levelReply('aal2'));
+  fake.factors[0].resolve(factorsReply([factorRow('factor-a')]));
+  fake.users[0].resolve(userReply('user-a', false));
+  const result = await promise;
+  assert.deepEqual(result, UNAVAILABLE_RESULT, 'نتيجة حساب آخر لا تُقبل لهذا userId');
+
+  const unconfigured = createSupabaseMfaGateFetcher(fake.client, () => false);
+  const before = fake.sessions.length;
+  const fallback = await unconfigured('user-a', ACTIVE_SIGNAL);
+  assert.deepEqual(
+    fallback,
+    { ok: true, enabled: false, level: 'unknown', factors: [] },
+    'السلوك السابق بلا إعداد',
+  );
+  assert.equal(fake.sessions.length, before, 'بلا إعداد لا قراءة شبكة');
+});
