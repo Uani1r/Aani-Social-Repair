@@ -17,6 +17,7 @@ import {
 } from '../lib/comments/tree';
 import {
   fetchCommentsWithReplies,
+  insertCommentAndVerify,
   syncCommentCount,
   toggleCommentDislike,
   toggleCommentLike,
@@ -795,30 +796,18 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
         }
       }
 
-      const payload: Record<string, string | null> = {
+      const savedRow = await insertCommentAndVerify({
         post_id: postId,
         user_id: currentUserId,
         content: nextContent,
         parent_id: parentId,
-      };
-
-      if (uploadedImage?.publicUrl) {
-        payload.image_url = uploadedImage.publicUrl;
-      }
-
-      const { data: savedRow, error: insertError } = await supabase
-        .from('comments')
-        .insert(payload)
-        .select('id, post_id, user_id, parent_id, content, image_url, created_at')
-        .maybeSingle();
-
-      if (insertError) throw insertError;
-      if (!savedRow) throw new Error('لم يُعَد صف التعليق بعد الحفظ');
+        image_url: uploadedImage?.publicUrl ?? null,
+      });
 
       commentSaved = true;
 
       const realComment: CommentWithDetails = buildSavedComment(
-        savedRow as Record<string, unknown>,
+        savedRow,
         optimisticComment.profiles,
       );
 
