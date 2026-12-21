@@ -313,6 +313,24 @@ function App() {
     <AaniWelcomeAnimation ready={welcomeReady} onFinished={handleWelcomeFinished} />
   ) : null;
 
+  // أثناء ظهور شاشة الترحيب: المحتوى تحتها لا يُستقبل بلوحة المفاتيح ولا بقارئات
+  // الشاشة (inert + aria-hidden على حاوية display: contents فلا صندوق لها ولا
+  // إزاحة في التخطيط)، ويُقفل تمرير الصفحة خلفها (overscroll-behavior + overflow)،
+  // ثم يعود كل شيء إلى حالته الأصلية بعد إزالة الشاشة. لا مصيدة تركيز: التركيز
+  // يبقى كما هو ولا يُنقل قسراً إلى داخل شاشة الترحيب.
+  useEffect(() => {
+    if (!welcomeVisible) return undefined;
+    const body = document.body;
+    const previousOverflow = body.style.overflow;
+    const previousOverscrollBehavior = body.style.overscrollBehavior;
+    body.style.overflow = 'hidden';
+    body.style.overscrollBehavior = 'none';
+    return () => {
+      body.style.overflow = previousOverflow;
+      body.style.overscrollBehavior = previousOverscrollBehavior;
+    };
+  }, [welcomeVisible]);
+
   // المحتوى كما هو: شاشة انتظار، صفحة الشروط، أو بوابة التطبيق (دخول/خطأ/إكمال/قشرة).
   // شاشة الترحيب تُعرض فوقه في الموضع نفسه دائماً (آخر عنصر في الشظية الجذرية)،
   // فلا تُعاد تركيبها ولا تُعاد حركتها عند انتقال البوابة من الانتظار إلى الوجهة.
@@ -551,7 +569,14 @@ function App() {
 
   return (
     <>
-      {content}
+      <div
+        className="aani-app-underlay"
+        data-aani-underlay="true"
+        aria-hidden={welcomeVisible ? true : undefined}
+        inert={welcomeVisible}
+      >
+        {content}
+      </div>
       {welcomeOverlay}
     </>
   );

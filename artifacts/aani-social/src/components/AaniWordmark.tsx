@@ -1,11 +1,16 @@
 /**
- * شعار Ani الكامل (A ثم n ثم i) — للهيدر الرئيسي وحده.
+ * شعار Ani الكامل (A ثم n ثم i) — للهيدر الرئيسي وشاشة الترحيب وحدهما.
  *
  * الرمز A من aaniBrandGeometry.ts المولَّد من public/branding/aani-logo.svg
  * (نفس مساره ونفس مستطيل القطع الأسود، يُقصّ عبر mask فتكون الخلفية شفافة).
  * حرفا n وi من aaniWordmarkGeometry.ts: مسارا SVG مخصّصان بسماكة الرمز نفسها
  * (32) وطرفين مستديرين، لا خط ولا نص. اللون #FFFFFF فقط.
+ *
+ * معرّف الـmask مُشتقّ من useId: فريد لكل نسخة من المكوّن، فيمكن عرض نسخة
+ * الهيدر ونسخة شاشة الترحيب معاً بلا معرّف مكرر ولا ربط mask بالنسخة الخطأ.
  */
+import { useId } from 'react';
+
 import {
   AANI_LOGO_CAP_PATH,
   AANI_LOGO_CUT_RECT,
@@ -27,6 +32,8 @@ type AaniWordmarkProps = {
   title?: string;
   /** للحركة: رسم A معكوساً يبدأ من (256,272) بدل ظهوره كاملاً. */
   animation?: 'welcome';
+  /** زخرفي (داخل شاشة الترحيب): يُخفى عن قارئات الشاشة فلا يُعلن مرتين. */
+  decorative?: boolean;
 };
 
 const VIEWBOX_PARTS = AANI_WORDMARK_VIEWBOX.split(' ').map(Number);
@@ -39,15 +46,19 @@ export default function AaniWordmark({
   className,
   title = 'آني - Ani',
   animation,
+  decorative = false,
 }: AaniWordmarkProps) {
-  const maskId = animation === 'welcome' ? 'aani-welcome-cut' : 'aani-wordmark-cut';
+  // معرّف فريد لكل نسخة (ssr/hydration ثابت)، بلا رموز قد تربك url(#…) في SVG.
+  const instanceId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const maskId = `aani-${animation === 'welcome' ? 'welcome' : 'wordmark'}-cut-${instanceId}`;
   return (
     <svg
       className={className}
       xmlns="http://www.w3.org/2000/svg"
       viewBox={AANI_WORDMARK_VIEWBOX}
-      role="img"
-      aria-label={title}
+      role={decorative ? 'presentation' : 'img'}
+      aria-label={decorative ? undefined : title}
+      aria-hidden={decorative ? true : undefined}
       data-aani-wordmark={animation === 'welcome' ? 'welcome' : 'header'}
     >
       <defs>

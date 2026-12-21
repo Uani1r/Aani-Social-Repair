@@ -57,6 +57,12 @@ const POST_RENDERING_ROUTES = new Set([
   '/rendering/other',
 ]);
 
+// صفحة اختبار شاشة الترحيب: AaniWelcomeAnimation الحقيقية مع تحكّم مستقل في
+// ready ومؤقّتات المتصفح — تُخدم بصفحة welcome-animation-test.html.
+const WELCOME_HARNESS_ROUTES = new Map<string, string>([
+  ['/welcome-harness', '/welcome-animation-test.html'],
+]);
+
 /** يُحاكي fallback النشر: مسارات التطبيق تُخدم بصفحة harness التشغيل. */
 function appRuntimeSpaFallback(): Plugin {
   return {
@@ -64,6 +70,12 @@ function appRuntimeSpaFallback(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, _res, next) => {
         const [pathname, query] = (req.url ?? '').split('?');
+        const welcomeHarnessPage = WELCOME_HARNESS_ROUTES.get(pathname);
+        if (welcomeHarnessPage) {
+          req.url = `${welcomeHarnessPage}${query ? `?${query}` : ''}`;
+          next();
+          return;
+        }
         if (POST_RENDERING_ROUTES.has(pathname)) {
           req.url = `/post-rendering-test.html${query ? `?${query}` : ''}`;
           next();

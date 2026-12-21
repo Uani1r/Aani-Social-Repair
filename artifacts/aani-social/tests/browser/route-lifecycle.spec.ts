@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { waitForWelcomeToPass } from './welcomeWait';
+
 // ============================================================================
 // دورة حياة مسارات التطبيق بعد إرجاع التركيب العادي (Switch/Route بلا Keep-Alive).
 //
@@ -27,18 +29,6 @@ function collectPageErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
   return errors;
-}
-
-/**
- * شاشة الترحيب المتحركة تغطي التطبيق في التشغيل البارد (~1.93s) ثم تختفي:
- * ننتظر أول رسم للتطبيق (لحظة ظهور الشاشة في التشغيل البارد) ثم اختفاءها، فلا
- * تعترض النقر ولا تدخل التوقيت. إن كانت قد اختفت قبل النداء (تنقّل بلا إعادة
- * تحميل) تكفي حالة «غير موجودة».
- */
-async function waitForWelcomeToPass(page: Page): Promise<void> {
-  const welcome = page.locator('.aani-welcome');
-  await page.locator('#root > *').first().waitFor({ state: 'attached', timeout: 15_000 });
-  await welcome.waitFor({ state: 'detached', timeout: 15_000 });
 }
 
 async function openApp(page: Page, route = '/feed', search = '?auth=user'): Promise<void> {

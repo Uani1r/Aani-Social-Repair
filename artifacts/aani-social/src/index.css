@@ -2363,11 +2363,23 @@ a:active > .aani-notifications-card {
    طبقة فوق التطبيق تظهر عند التشغيل البارد بعد Native Splash، والشعار الكامل
    Ani يُرسم بالتتابع: قبعة A ← رسم A معكوساً ← n ← i (الساق قبل النقطة) ←
    التثبيت والترحيب ← التلاشي. الأزمنة تأتي من aaniWelcomeTimeline.ts عبر
-   CSS variables (لا أزمنة مكررة هنا). لا مكتبات إضافية: CSS keyframes فقط. */
+   CSS variables (لا أزمنة مكررة هنا). لا مكتبات إضافية: CSS keyframes فقط.
+
+   الحاوية أدناه تُلفّ محتوى التطبيق (inert + aria-hidden أثناء العرض):
+   display: contents فلا صندوق لها ولا إزاحة في التخطيط. */
+.aani-app-underlay {
+  display: contents;
+}
+
+/* أعلى من كل طبقات التطبيق: أعلى z-index آخر في هذا الملف 11000، وهذه 12000،
+   وهي طفل مباشر للشظية الجذرية في #root (لا سلف يفتح Stacking Context لها:
+   لا transform ولا opacity ولا filter ولا z-index على أي سلف) — فتظهر فوق
+   الهيدر وشريط القصص والتنقل السفلي والقوائم والنوافذ والطبقات العائمة كلها.
+   وعناصر تحكم صفحات الاختبار وحدها (appRuntimeHarness) أعلى منها (13000). */
 .aani-welcome {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: 12000;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2375,7 +2387,12 @@ a:active > .aani-notifications-card {
   gap: 18px;
   background: #000000;
   opacity: 1;
+  /* مدة التلاشي من مصدر واحد: المتغيّر الذي يضبطه المكوّن من aaniWelcomeTimeline
+     (180ms عادية، 80ms مع تقليل الحركة) — لا Override مستقل هنا. */
   transition: opacity var(--aani-welcome-fade, 180ms) ease-out;
+  /* لا تمرير للصفحة خلف الشاشة أثناء عرضها. */
+  overscroll-behavior: contain;
+  touch-action: none;
 }
 
 .aani-welcome.is-leaving {
@@ -2458,11 +2475,10 @@ a:active > .aani-notifications-card {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* احترام prefers-reduced-motion: الشعار كاملاً فوراً بلا رسم متتابع، وانتقال قصير. */
+/* احترام prefers-reduced-motion: الشعار كاملاً فوراً بلا رسم متتابع. أما مدة
+   التلاشي فتأتي من --aani-welcome-fade الذي يضبطه المكوّن (80ms) — لا Override
+   لها هنا حتى لا تتعارض مع مؤقّت المكوّن. */
 @media (prefers-reduced-motion: reduce) {
-  .aani-welcome {
-    transition-duration: 80ms;
-  }
   .aani-welcome-a,
   .aani-welcome-n,
   .aani-welcome-i-stem {

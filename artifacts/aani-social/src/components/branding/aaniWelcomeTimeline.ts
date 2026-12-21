@@ -8,6 +8,15 @@
  *   3) رسم n : 760–1160 (تداخل مع نهاية A لا يتجاوز 15%)
  *   4) رسم i : الساق 1100–1290 ثم النقطة 1300–1400 (بعد الساق)
  *   5) التثبيت والترحيب : 1400–1750 ثم التلاشي 180 (المجموع 1930)
+ *   6) مع prefers-reduced-motion: الشعار كاملاً فوراً، والحركة الدنيا 250،
+ *      والتلاشي 80 (مدة مستقلة صريحة — والأنماط تأخذها من المتغيّر نفسه).
+ *
+ * آلة الحالة صريحة (انظر nextAaniWelcomePhase):
+ *   animating → holding | leaving
+ *   holding   → leaving   (عند اكتمال الجاهزية)
+ *   leaving   → holding   (إذا سُحبت الجاهزية أثناء التلاشي)
+ *   leaving   → finished  (عند اكتمال التلاشي والجاهزية قائمة)
+ *   finished  ← نهائية (لا نداء ثانٍ لـonFinished)
  */
 
 export const AANI_WELCOME_TIMELINE = {
@@ -18,17 +27,43 @@ export const AANI_WELCOME_TIMELINE = {
   iDot: { start: 1300, duration: 100 },
   greeting: { start: 1400, duration: 200 },
   hold: { start: 1400, duration: 350 },
+  /** مدة التلاشي العادية — مصدر واحد للـCSS وللمؤقّت. */
   fadeOut: 180,
+  /** مدة التلاشي عند prefers-reduced-motion (مستقلة وصريحة). */
+  fadeOutReduced: 80,
 } as const;
 
 /** نهاية تسلسل الرسم والتثبيت (بدون التلاشي). */
 export const AANI_WELCOME_TOTAL_MS = 1750;
-/** المدة المختصرة عند prefers-reduced-motion: الشعار كاملاً فوراً وانتقال قصير. */
+/** المدة الدنيا عند prefers-reduced-motion: الشعار كاملاً فوراً وانتقال قصير. */
 export const AANI_WELCOME_REDUCED_MS = 250;
 /** منحنى easeInOutCubic لرسم الخطوط. */
 export const AANI_WELCOME_EASING = 'cubic-bezier(0.645, 0.045, 0.355, 1)';
 /** عبارة الترحيب العربية أسفل الشعار. */
 export const AANI_WELCOME_GREETING = 'أهلاً بك في آني';
+
+/** مراحل شاشة الترحيب: آلة الحالة الصريحة. */
+export type AaniWelcomePhase = 'animating' | 'holding' | 'leaving' | 'finished';
+
+/**
+ * الحالة التالية من آلة الحالة:
+ *   - animating تبقى حتى يكتمل تسلسل الرسم.
+ *   - بعد اكتماله: ready=true → leaving، وready=false → holding.
+ *   - في leaving: ready=true تبقى leaving، وready=false تعيدها holding (يلغي
+ *     المكوّن مؤقّت التلاشي ويعيد الشفافية كاملة).
+ *   - في holding: ready=true → leaving.
+ *   - finished نهائية: لا تخرج منها أبداً (نداء onFinished واحد فقط).
+ */
+export function nextAaniWelcomePhase(
+  phase: AaniWelcomePhase,
+  sequenceDone: boolean,
+  ready: boolean,
+): AaniWelcomePhase {
+  if (phase === 'finished') return 'finished';
+  if (!sequenceDone) return 'animating';
+  if (ready) return 'leaving';
+  return phase === 'leaving' || phase === 'animating' ? 'holding' : phase;
+}
 
 /**
  * هل حان وقت إخفاء شاشة الترحيب؟ لا قبل اكتمال الحركة الدنيا (sequenceDone)
@@ -41,6 +76,14 @@ export function shouldDismissAaniWelcome(sequenceDone: boolean, ready: boolean):
 /** مدة انتظار انتهاء التسلسل: الحد الأدنى، ومختصرة مع prefers-reduced-motion. */
 export function aaniWelcomeSequenceMs(reducedMotion: boolean): number {
   return reducedMotion ? AANI_WELCOME_REDUCED_MS : AANI_WELCOME_TOTAL_MS;
+}
+
+/**
+ * مدة التلاشي الفعلية: العادية أو المستقلة المخفّضة عند تقليل الحركة — تُمرَّر
+ * إلى CSS عبر --aani-welcome-fade وتُستعمل في مؤقّت onFinished بالقيمة نفسها.
+ */
+export function aaniWelcomeFadeMs(reducedMotion: boolean): number {
+  return reducedMotion ? AANI_WELCOME_TIMELINE.fadeOutReduced : AANI_WELCOME_TIMELINE.fadeOut;
 }
 
 /**

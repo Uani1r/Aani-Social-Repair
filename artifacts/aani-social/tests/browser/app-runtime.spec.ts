@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { waitForWelcomeToPass } from './welcomeWait';
+
 // ============================================================================
 // اختبارات تشغيل التطبيق (لا البناء ولا الأنواع): يُركَّب `App` الحقيقي في
 // المتصفح بجلستين محكومتين، ويُثبت أن التطبيق يفتح ويتنقل فعلاً.
@@ -65,16 +67,8 @@ async function appRuntimeDiagnostics(page: Page) {
 
 /**
  * شاشة الترحيب المتحركة تغطي التطبيق في التشغيل البارد (~1.93s) ثم تختفي:
- * ننتظر أول رسم للتطبيق (لحظة ظهور الشاشة في التشغيل البارد) ثم اختفاءها، فلا
- * تعترض النقر ولا تدخل التوقيت. إن كانت قد اختفت قبل النداء (تنقّل بلا إعادة
- * تحميل) تكفي حالة «غير موجودة».
+ * المساعد المشترك في welcomeWait.ts ينتظر أول رسم ثم اختفاءها قبل أي نقر أو قياس.
  */
-async function waitForWelcomeToPass(page: Page): Promise<void> {
-  const welcome = page.locator('.aani-welcome');
-  await page.locator('#root > *').first().waitFor({ state: 'attached', timeout: 15_000 });
-  await welcome.waitFor({ state: 'detached', timeout: 15_000 });
-}
-
 async function openHarness(page: Page, routePath = '/', search = ''): Promise<void> {
   await page.addInitScript(() => {
     window.localStorage.clear();

@@ -3,6 +3,8 @@ import path from 'node:path';
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { waitForWelcomeToPass } from '../browser/welcomeWait';
+
 // ============================================================================
 // قياس انتقال الريلز الفعلي (قبل/بعد الإصلاح).
 //
@@ -276,9 +278,8 @@ async function openReels(page: Page, pathname = '/reels', expectedSlides = 5): P
   await page.goto(pathname, { waitUntil: 'domcontentloaded' });
   // شاشة الترحيب المتحركة تغطي التطبيق في التشغيل البارد (~1.93s): تُستكمل
   // قبل قياس التمرير والانتقال، فلا تعترض أحداث اللمس ولا تدخل في التوقيت.
-  const welcome = page.locator('.aani-welcome');
-  await page.locator('#root > *').first().waitFor({ state: 'attached', timeout: 15_000 });
-  await welcome.waitFor({ state: 'detached', timeout: 15_000 });
+  // (المساعد المشترك نفسه في اختبارات التشغيل والمسارات والرسائل.)
+  await waitForWelcomeToPass(page);
   await expect(page.locator('.reels-container')).toBeVisible({ timeout: 30_000 });
   await expect.poll(async () => (await readState(page)).slides, { timeout: 30_000 }).toBe(expectedSlides);
   await expect.poll(async () => {

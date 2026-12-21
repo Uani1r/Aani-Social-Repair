@@ -27,10 +27,13 @@ import {
   AANI_WELCOME_TIMELINE,
   AANI_WELCOME_TOTAL_MS,
   aaniWelcomeAlreadyShown,
+  aaniWelcomeFadeMs,
   aaniWelcomeSequenceMs,
   markAaniWelcomeShown,
+  nextAaniWelcomePhase,
   resetAaniWelcomeShownForTests,
   shouldDismissAaniWelcome,
+  type AaniWelcomePhase,
 } from '../components/branding/aaniWelcomeTimeline';
 
 /**
@@ -357,9 +360,22 @@ test('الهيدر: الشعار الكامل Ani في مركز حقيقي ول�
 });
 
 test('شاشة الترحيب طبقة فوق التطبيق: لا تتجاوز البوابات ولا تستبدل شاشة الانتظار', () => {
-  // App يرسم المحتوى كما هو ثم شاشة الترحيب فوقه في الموضع نفسه دائماً (آخر عنصر).
+  // App يرسم المحتوى داخل حاوية inert/aria-hidden ثم شاشة الترحيب فوقها في
+  // الموضع نفسه دائماً (آخر عنصر في الشظية الجذرية).
   assert.equal(appSource.includes("import AaniWelcomeAnimation from '@/components/branding/AaniWelcomeAnimation'"), true, 'استيراد شاشة الترحيب');
-  assert.match(appSource, /return \(\s*<>\s*\{content\}\s*\{welcomeOverlay\}\s*<\/>/, 'شاشة الترحيب فوق المحتوى في الشظية الجذرية');
+  assert.match(
+    appSource,
+    /return \(\s*<>\s*<div\s+className="aani-app-underlay"[\s\S]*?>\s*\{content\}\s*<\/div>\s*\{welcomeOverlay\}\s*<\/>/,
+    'شاشة الترحيب فوق المحتوى في الشظية الجذرية',
+  );
+  // الحاوية لا تُضيف صندوقاً: display: contents فلا إزاحة ولا تغيير تخطيط.
+  assert.match(css, /\.aani-app-underlay \{\s*display:\s*contents;\s*\}/, 'حاوية display: contents');
+  // المحتوى خلف الشاشة غير قابل للتركيز والتفاعل أثناء عرضها (inert + aria-hidden).
+  assert.equal(appSource.includes('inert={welcomeVisible}'), true, 'inert على المحتوى أثناء الشاشة');
+  assert.equal(appSource.includes('aria-hidden={welcomeVisible ? true : undefined}'), true, 'aria-hidden على المحتوى أثناء الشاشة');
+  // قفل تمرير الصفحة أثناء الشاشة واستعادة الحالة الأصلية بعد إزالتها.
+  assert.equal(appSource.includes("body.style.overflow = 'hidden';"), true, 'قفل تمرير الصفحة أثناء الشاشة');
+  assert.equal(appSource.includes('body.style.overflow = previousOverflow;'), true, 'استعادة التمرير بعد إزالة الشاشة');
   assert.equal(appSource.includes('const welcomeReady = !authPending && gate !== \'loading\';'), true, 'الجاهزية من البوابة');
   assert.equal(appSource.includes('aaniWelcomeAlreadyShown'), true, 'مرة واحدة لكل تشغيل بارد');
   assert.equal(appSource.includes('markAaniWelcomeShown'), true, 'تُعلَّم بعد العرض');
@@ -381,21 +397,36 @@ test('شاشة الترحيب طبقة فوق التطبيق: لا تتجاوز 
   assert.equal(appSource.includes('setWelcomeVisible(false)'), true, 'إزالة شاشة الترحيب بعد التلاشي');
 
   // المكوّن: طبقة ثابتة، مؤقتات تُلغى عند unmount، وتقليل الحركة مدعوم.
-  assert.equal(welcomeComponent.includes('window.clearTimeout(timer)'), true, 'إلغاء المؤقت عند unmount');
+  assert.equal(welcomeComponent.includes('window.clearTimeout(sequenceTimerRef.current)'), true, 'إلغاء مؤقّت التسلسل عند unmount');
+  assert.equal(welcomeComponent.includes('window.clearTimeout(fadeTimerRef.current)'), true, 'إلغاء مؤقّت التلاشي عند unmount/التراجع');
+  assert.equal(welcomeComponent.includes('mountedRef.current = false'), true, 'تعليم الإزالة قبل إلغاء المؤقّتات');
   assert.equal(welcomeComponent.includes('prefers-reduced-motion: reduce'), true, 'احترام تقليل الحركة');
   assert.equal(welcomeComponent.includes('AANI_WELCOME_GREETING'), true, 'عبارة الترحيب العربية');
-  assert.equal(welcomeComponent.includes('<AaniWordmark className="aani-welcome-mark" animation="welcome"'), true, 'الشعار المتحرك');
+  assert.equal(welcomeComponent.includes('<AaniWordmark className="aani-welcome-mark" animation="welcome" decorative />'), true, 'الشعار المتحرك زخرفي');
   assert.equal(/<img|\.png|\.gif|\.mp4|<video/.test(welcomeComponent), false, 'لا صورة ولا GIF ولا فيديو للحركة');
-  // سبب بقاء الشاشة في DOM سابقاً: إعادة الرسم عند بدء التلاشي كانت تُشغّل تنظيف
-  // أثر الإخفاء فيلغي مؤقت onFinished. الحالة الآن في ref، والتبعيات بلا leaving.
-  assert.equal(welcomeComponent.includes('const leavingRef = useRef(false)'), true, 'حالة بدء التلاشي عبر ref');
-  assert.match(welcomeComponent, /\}, \[sequenceDone, ready\]\);/, 'تبعيات أثر الإخفاء [sequenceDone, ready] فقط');
-  assert.equal(/\[sequenceDone, ready, leaving\]/.test(welcomeComponent), false, 'leaving ليست في تبعيات أثر الإخفاء');
+  // آلة الحالة: nextAaniWelcomePhase هي التي تحكم الانتقالات، وonFinished مرة واحدة.
+  assert.equal(welcomeComponent.includes('nextAaniWelcomePhase(current, sequenceDoneRef.current, readyRef.current)'), true, 'الانتقال من آلة الحالة');
+  assert.equal(welcomeComponent.includes('if (phaseRef.current === \'finished\') return;'), true, 'منع نداء onFinished مرتين');
+  assert.equal(welcomeComponent.includes('readyRef.current = ready;'), true, 'تحديث مرجع ready في كل تصيير');
+  assert.equal(welcomeComponent.includes('onFinishedRef.current = onFinished;'), true, 'مرجع onFinished للـCallback الأحدث');
+  // سحب الجاهزية أثناء التلاشي يلغي المؤقّت فوراً ويعيد الحالة holding.
+  assert.equal(welcomeComponent.includes('clearFadeTimer();'), true, 'إلغاء مؤقّت التلاشي');
+  assert.equal(welcomeComponent.includes("if (!readyRef.current) {"), true, 'فحص الجاهزية عند انتهاء المؤقّت');
+  // الدور الدلالي والإعلان مرة واحدة.
+  assert.equal(welcomeComponent.includes('role="status"'), true, 'دور status');
+  assert.equal(welcomeComponent.includes('aria-live="polite"'), true, 'aria-live polite');
+  assert.equal(welcomeComponent.includes('aria-atomic="true"'), true, 'aria-atomic');
+  assert.equal(welcomeComponent.includes('data-aani-welcome={phase}'), true, 'طور الشاشة للاختبارات');
+  // المؤقّت واحد للفيديو المختار: نفس fadeMs للـCSS وللمؤقّت.
+  assert.equal(welcomeComponent.includes("'--aani-welcome-fade': `${fadeMs}ms`"), true, 'مدة التلاشي في CSS variable');
+  assert.equal(welcomeComponent.includes(', fadeMs);'), true, 'المؤقّت بالمدة نفسها');
 });
 
 test('حركة الشاشة في CSS: keyframes ومتغيرات الأزمنة وتقليل الحركة', () => {
   assert.match(css, /\.aani-welcome \{[^}]*position:\s*fixed/, 'الطبقة الثابتة');
-  assert.match(css, /\.aani-welcome \{[^}]*z-index:\s*90/, 'فوق الهيدر والشريط السفلي');
+  assert.match(css, /\.aani-welcome \{[^}]*z-index:\s*12000/, 'فوق كل طبقات التطبيق');
+  assert.match(css, /\.aani-welcome \{[^}]*overscroll-behavior:\s*contain/, 'لا تمرير خلف الشاشة');
+  assert.match(css, /\.aani-welcome \{[^}]*touch-action:\s*none/, 'لا لمس خلف الشاشة');
   assert.match(css, /\.aani-welcome\.is-leaving \{[^}]*opacity:\s*0/, 'التلاشي الناعم');
   assert.match(css, /@keyframes aani-welcome-draw \{\s*to \{ stroke-dashoffset: 0; \}/, 'رسم الخطوط بـstroke-dashoffset');
   assert.match(
@@ -419,12 +450,119 @@ test('حركة الشاشة في CSS: keyframes ومتغيرات الأزمنة 
     /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.aani-welcome-cap,\s*\.aani-welcome-i-dot,\s*\.aani-welcome-greeting \{\s*animation: none;\s*opacity: 1;/,
     'تقليل الحركة: ظهور النقطة والعبارة فوراً',
   );
+  // لا Override لمدة التلاشي في CSS: المدة من --aani-welcome-fade وحده (المكوّن).
+  assert.equal(/\.aani-welcome \{\s*transition-duration/.test(css), false, 'لا transition-duration منفصل عن المكوّن');
+  const welcomeReduced = (() => {
+    for (const match of css.matchAll(/@media \(prefers-reduced-motion: reduce\) \{/g)) {
+      const start = match.index ?? 0;
+      const nextMedia = css.indexOf('@media', start + 10);
+      const block = css.slice(start, nextMedia === -1 ? undefined : nextMedia);
+      if (block.includes('.aani-welcome-a')) return block;
+    }
+    return '';
+  })();
+  assert(welcomeReduced.length > 0, 'كتلة تقليل الحركة للشعار موجودة');
+  assert.equal(welcomeReduced.includes('transition-duration'), false, 'لا Override لمدة التلاشي داخل تقليل الحركة');
+});
+
+test('طبقة شاشة الترحيب أعلى من كل طبقات التطبيق ولا سلف يحاصرها في Stacking Context', () => {
+  const zIndexMatches = [...css.matchAll(/z-index:\s*(\d+)/g)];
+  const values = zIndexMatches.map(match => Number(match[1]));
+  const welcomeRule = /\.aani-welcome \{([^}]*)\}/.exec(css)?.[1] ?? '';
+  const welcomeZ = Number(/z-index:\s*(\d+)/.exec(welcomeRule)?.[1]);
+  assert(welcomeZ >= 12000, `z-index شاشة الترحيب ${welcomeZ} أعلى من 11000`);
+  const others = [...css.matchAll(/z-index:\s*(\d+)\s*;/g)].map(match => Number(match[1])).filter(value => value !== welcomeZ);
+  const highestOther = Math.max(...others);
+  assert(highestOther > 0, 'طبقات التطبيق موجودة');
+  assert(welcomeZ > highestOther, `شاشة الترحيب (${welcomeZ}) أعلى من كل طبقات التطبيق (${highestOther})`);
+  assert.equal(values.length > 0, true, 'قيم z-index مقروءة');
+  // عناصر تحكم صفحات الاختبار وحدها أعلى منها.
+  const harness = appFile('src', 'test', 'appRuntimeHarness.tsx');
+  const harnessZ = Number(/zIndex:\s*(\d+)/.exec(harness)?.[1]);
+  assert(harnessZ > welcomeZ, `أدوات الاختبار (${harnessZ}) فوق شاشة الترحيب (${welcomeZ})`);
+  // لا سلف يفتح Stacking Context حول الشاشة: html/body/#root/.app-frame بلا
+  // transform/opacity/filter/isolation/z-index/perspective/will-change/contain.
+  const stackingProps = /(^|[;{])\s*(transform|opacity|filter|backdrop-filter|isolation|z-index|perspective|will-change|contain)\s*:/;
+  for (const selector of ['html, body, #root', 'body', '#root']) {
+    const rule = new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+    assert.equal(stackingProps.test(rule), false, `${selector}: لا Stacking Context`);
+  }
+  // الشظية الجذرية في App: الحاوية ثم شاشة الترحيب أخيراً (بلا سلف بينهما).
+  assert.equal(appSource.includes('className="aani-app-underlay"'), true, 'حاوية المحتوى تحت الترحيب');
+  const underlayRule = /\.aani-app-underlay \{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.equal(stackingProps.test(underlayRule), false, 'الحاوية (display: contents) لا تفتح Stacking Context');
+});
+
+test('مدة التلاشي: مصدر واحد للـCSS وللمؤقّت في العادي وتقليل الحركة', () => {
+  assert.equal(AANI_WELCOME_TIMELINE.fadeOut, 180);
+  assert.equal(AANI_WELCOME_TIMELINE.fadeOutReduced, 80);
+  assert.equal(aaniWelcomeFadeMs(false), AANI_WELCOME_TIMELINE.fadeOut);
+  assert.equal(aaniWelcomeFadeMs(true), AANI_WELCOME_TIMELINE.fadeOutReduced);
+  assert(aaniWelcomeFadeMs(true) < aaniWelcomeFadeMs(false), 'تلاشي تقليل الحركة أقصر');
+  // CSS يقرأ المتغيّر نفسه الذي يضبطه المكوّن.
+  const welcomeRule = /\.aani-welcome \{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.match(welcomeRule, /transition:\s*opacity var\(--aani-welcome-fade, 180ms\) ease-out/, 'الانتقال من المتغيّر');
+  assert.match(welcomeComponent, /'--aani-welcome-fade': `\$\{fadeMs\}ms`/, 'المكوّن يضبط المتغيّر من المدة الفعلية');
+  assert.match(welcomeComponent, /const fadeMs = aaniWelcomeFadeMs\(/, 'المدة من مصدر الأزمنة');
+  assert.equal(welcomeComponent.includes(', fadeMs);'), true, 'المؤقّت بالمدة الفعلية نفسها');
+});
+
+test('آلة حالة شاشة الترحيب: animating ← holding/leaving ← finished وقواعد سحب الجاهزية', () => {
+  // animating: لا تلاشي قبل اكتمال الحركة الدنيا.
+  assert.equal(nextAaniWelcomePhase('animating', false, true), 'animating', 'ready قبل التسلسل لا يبدأ التلاشي');
+  assert.equal(nextAaniWelcomePhase('animating', false, false), 'animating', 'غير جاهز قبل التسلسل يبقى animating');
+  // بعد التسلسل: ready → leaving، غير جاهز → holding.
+  assert.equal(nextAaniWelcomePhase('animating', true, true), 'leaving', 'التلاشي بعد التسلسل والجاهزية');
+  assert.equal(nextAaniWelcomePhase('animating', true, false), 'holding', 'الانتظار بعد التسلسل بلا جاهزية');
+  // holding: ready → leaving، وإلا تبقى.
+  assert.equal(nextAaniWelcomePhase('holding', true, true), 'leaving', 'holding ثم ready → leaving');
+  assert.equal(nextAaniWelcomePhase('holding', true, false), 'holding', 'holding تبقى');
+  // leaving: سحب الجاهزية يعيدها holding، وready تبقى leaving.
+  assert.equal(nextAaniWelcomePhase('leaving', true, true), 'leaving', 'leaving مع ready');
+  assert.equal(nextAaniWelcomePhase('leaving', true, false), 'holding', 'سحب ready أثناء التلاشي → holding');
+  // finished نهائية: لا تخرج منها مهما تغيّرت ready أو التسلسل.
+  for (const ready of [true, false]) {
+    for (const sequence of [true, false]) {
+      assert.equal(nextAaniWelcomePhase('finished', sequence, ready), 'finished', 'finished نهائية');
+    }
+  }
+  // تسلسل سحب وإعادة الجاهزية مراراً ينتهي إلى finished بعد عودة ready.
+  let phase: AaniWelcomePhase = 'animating';
+  phase = nextAaniWelcomePhase(phase, true, true); // leaving
+  assert.equal(phase, 'leaving');
+  phase = nextAaniWelcomePhase(phase, true, false); // holding (إلغاء)
+  assert.equal(phase, 'holding');
+  phase = nextAaniWelcomePhase(phase, true, true); // leaving من جديد
+  assert.equal(phase, 'leaving');
+  phase = nextAaniWelcomePhase(phase, true, false); // holding مرة أخرى
+  assert.equal(phase, 'holding');
+  phase = nextAaniWelcomePhase(phase, true, true);
+  assert.equal(phase, 'leaving');
+  phase = nextAaniWelcomePhase('finished', true, true);
+  assert.equal(phase, 'finished');
+});
+
+test('معرّف mask فريد لكل نسخة: useId والمعرّف نفسه للـmask والمرجع', () => {
+  assert.equal(wordmarkComponent.includes("import { useId } from 'react'"), true, 'useId مستورد');
+  assert.equal(wordmarkComponent.includes('const instanceId = useId()'), true, 'معرّف النسخة من useId');
+  assert.match(wordmarkComponent, /const maskId = `aani-\$\{animation === 'welcome' \? 'welcome' : 'wordmark'\}-cut-\$\{instanceId\}`/, 'معرّف mask فريد من useId');
+  assert.equal(wordmarkComponent.includes("<mask\n          id={maskId}"), true, 'الـmask بالمعرّف نفسه');
+  assert.equal(wordmarkComponent.includes('<g mask={`url(#${maskId})`}>'), true, 'المرجع url(#…) بالمعرّف نفسه');
+  // لا معرّف ثابت مكرر بين النسخ.
+  assert.equal(/aani-welcome-cut'|aani-wordmark-cut'/.test(wordmarkComponent), false, 'لا معرّف mask ثابت');
+  // زخرفي: يُخفى عن قارئات الشاشة ولا يُعلن مرتين.
+  assert.equal(wordmarkComponent.includes("role={decorative ? 'presentation' : 'img'}"), true, 'دور img للهيدر وزخرفي للترحيب');
+  assert.equal(wordmarkComponent.includes('aria-label={decorative ? undefined : title}'), true, 'لا اسم وصول للشعار الزخرفي');
+  assert.equal(wordmarkComponent.includes('aria-hidden={decorative ? true : undefined}'), true, 'aria-hidden للشعار الزخرفي');
 });
 
 test('الشعار الخارجي و«قصتك» والأيقونات الأخرى لم تتغير', () => {
   // الشعار الكامل (AaniWordmark) في موضعين فقط: الهيدر وشاشة الترحيب
-  // (ملفات الاختبار نفسها لا تُحسب: تذكر الاسم للتحقق فقط).
-  const isTestFile = (file: string): boolean => /\.test\.(ts|tsx)$/.test(file);
+  // (ملفات الاختبار ومجلد src/test لا تُحسب: تذكر الاسم للتحقق فقط).
+  const isTestFile = (file: string): boolean => {
+    const normalized = file.replace(/\\/g, '/');
+    return /\.test\.(ts|tsx)$/.test(normalized) || normalized.startsWith('test/');
+  };
   const users = walkFiles(SRC_DIR)
     .filter(file => /\.(tsx|ts)$/.test(file))
     .filter(file => !isTestFile(file))
