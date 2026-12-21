@@ -1018,4 +1018,38 @@ test.describe('بوابات التطبيق مع شاشة الترحيب', () => 
 
     expect(failures, JSON.stringify(failures)).toEqual([]);
   });
+
+  test('تبديل الحساب مع MFA: لا تُعتمد موافقة الحساب السابق قبل حسم الحساب الجديد', async ({ page }) => {
+    // الحساب A: MFA مسموح (allowed) — التطبيق يعمل بعد انتهاء الترحيب.
+    await openColdStart(page, '/feed', '?auth=user&mfa=switch');
+    await expect(page.locator(WELCOME)).toHaveCount(1, { timeout: 10_000 });
+    await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.locator(APP_CONTENT)).toBeVisible({ timeout: 15_000 });
+
+    // تبديل إلى الحساب B وطلبه معلّق: لا تبقى قشرة A معروضة (allowed قديمة)،
+    // وتظهر شاشة الانتظار، ولا تعود شاشة الترحيب (مرة واحدة لكل تشغيل بارد).
+    await page.locator('#test-sign-in-b').click();
+    const failures: string[] = [];
+    const deadline = Date.now() + 10_000;
+    let last = await gateSnapshot(page);
+    const switched = (snapshot: GateSnapshot) => (
+      snapshot.welcome === 0
+      && snapshot.main === 0
+      && snapshot.phase === null
+    );
+    while (!switched(last) && Date.now() < deadline) {
+      await page.waitForTimeout(150);
+      last = await gateSnapshot(page);
+    }
+    if (!switched(last)) {
+      failures.push(`بعد تبديل الحساب: ${JSON.stringify(last)}`);
+    }
+    // تبقى بلا قشرة حتى بعد الانتظار (لا تُفتح بمرور الوقت ولا تُعفى من البوابة).
+    await page.waitForTimeout(600);
+    const later = await gateSnapshot(page);
+    if (later.welcome !== 0 || later.main !== 0) {
+      failures.push(`بعد الانتظار: ${JSON.stringify(later)}`);
+    }
+    expect(failures, JSON.stringify(failures)).toEqual([]);
+  });
 });

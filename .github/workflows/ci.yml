@@ -484,6 +484,11 @@ jobs:
       - name: Unit tests @workspace/aani-social (Ani wordmark and welcome animation)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/aniWordmarkWelcome.test.ts
 
+      # بوابة MFA: الحالة مربوطة بهوية صاحبها، أول تصيير بعد تبديل الحساب
+      # resolving، ونتائج الطلبات القديمة لا تكتب فوق حالة أحدث (Deferred Promises).
+      - name: Unit tests @workspace/aani-social (MFA gate identity races)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/mfaGateController.test.ts
+
       # أداة فحص الإشعارات: وحدة مستقلة قابلة للحذف. اختباراتها بلا متصفح
       # وبلا شبكة: مراحل التشخيص، تصنيف الأسباب بدليلها، منع نجاح Firebase
       # كوصول، اختبار العرض المحلي لا يُعلن استقبالاً، عزل الصلاحيات،
