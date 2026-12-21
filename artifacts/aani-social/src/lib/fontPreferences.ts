@@ -211,10 +211,14 @@ function writeRawStorageItem(key: string, value: string | null): boolean {
   }
 }
 
-/** يتحقق من القيمة المخزَّنة فعلاً (لا يكفي أن setItem لم يرمِ استثناء). */
-function storedValueEquals(key: string, expected: string | null): boolean {
+/**
+ * يتحقق من القيمة المخزَّنة فعلاً (لا يكفي أن setItem لم يرمِ استثناء).
+ * إن تعذّرت القراءة نفسها نعتمد على نجاح الكتابة (القراءة الفاشلة لا تُبطل حفظاً نجح).
+ */
+function storedValueEquals(key: string, expected: string | null, writeOk: boolean): boolean {
   const read = readRawStorageItem(key);
-  return read.ok && read.value === expected;
+  if (!read.ok) return writeOk;
+  return read.value === expected;
 }
 
 /** يقبل المعرّفات الجديدة والقديمة معاً (للتوافق مع القيم المحفوظة قديماً). */
@@ -374,23 +378,21 @@ export function saveFontSettings(fontIdValue: unknown, fontSizeValue: unknown): 
   const rollback = (): boolean => {
     if (!previous.font.ok || !previous.size.ok) return false;
     // محاولة العودة بكل مفتاح ثم التحقق مما هو مخزَّن فعلاً (نجاح الكتابة وحده لا يكفي).
-    writeRawStorageItem(FONT_STORAGE_KEY, previous.font.value);
-    writeRawStorageItem(FONT_SIZE_STORAGE_KEY, previous.size.value);
-    if (previous.legacy.ok) {
-      writeRawStorageItem(LEGACY_FONT_STORAGE_KEY, previous.legacy.value);
-    }
-    const modernRestored = storedValueEquals(FONT_STORAGE_KEY, previous.font.value)
-      && storedValueEquals(FONT_SIZE_STORAGE_KEY, previous.size.value);
-    const legacyRestored = !previous.legacy.ok
-      || storedValueEquals(LEGACY_FONT_STORAGE_KEY, previous.legacy.value);
-    return modernRestored && legacyRestored;
+    const fontRestored = writeRawStorageItem(FONT_STORAGE_KEY, previous.font.value);
+    const sizeRestored = writeRawStorageItem(FONT_SIZE_STORAGE_KEY, previous.size.value);
+    const legacyRestored = previous.legacy.ok
+      ? writeRawStorageItem(LEGACY_FONT_STORAGE_KEY, previous.legacy.value)
+      : true;
+    if (!storedValueEquals(FONT_STORAGE_KEY, previous.font.value, fontRestored)) return false;
+    if (!storedValueEquals(FONT_SIZE_STORAGE_KEY, previous.size.value, sizeRestored)) return false;
+    if (!previous.legacy.ok) return true;
+    return storedValueEquals(LEGACY_FONT_STORAGE_KEY, previous.legacy.value, legacyRestored);
   };
 
-  const fontSaved = writeRawStorageItem(FONT_STORAGE_KEY, fontId)
-    && storedValueEquals(FONT_STORAGE_KEY, fontId);
-  const sizeSaved = fontSaved
-    && writeRawStorageItem(FONT_SIZE_STORAGE_KEY, nextSize)
-    && storedValueEquals(FONT_SIZE_STORAGE_KEY, nextSize);
+  const fontWritten = writeRawStorageItem(FONT_STORAGE_KEY, fontId);
+  const fontSaved = fontWritten && storedValueEquals(FONT_STORAGE_KEY, fontId, fontWritten);
+  const sizeWritten = fontSaved && writeRawStorageItem(FONT_SIZE_STORAGE_KEY, nextSize);
+  const sizeSaved = sizeWritten && storedValueEquals(FONT_SIZE_STORAGE_KEY, nextSize, sizeWritten);
 
   let persisted = false;
   let rolledBack = true;
