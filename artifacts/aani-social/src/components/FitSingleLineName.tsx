@@ -269,18 +269,19 @@ export default function FitSingleLineName({
     const content = contentRef.current;
     if (!box || !content) return;
 
-    if (baseRef.current === null) {
-      // يُقرأ الحجم الأساسي من CSS قبل أي حجم مضمّن.
-      content.style.removeProperty('font-size');
-      const computed = typeof getComputedStyle === 'function'
-        ? Number.parseFloat(getComputedStyle(content).fontSize)
-        : Number.NaN;
-      const measured = Number.isFinite(computed) && computed > 0
-        ? computed
-        : NAME_BASE_FONT_SIZE_PX;
+    // يُقرأ الحجم الأساسي من CSS في كل قياس (مع إزالة الحجم المضمّن مؤقتاً):
+    // إن حُمّل CSS بعد أول تركيب أو تغيّر مقياس الخط فلا تبقى قيمة قديمة
+    // (قد يكون 32px الافتراضي لـh1 في WebKit). الشارة تأخذ الحجم الأساسي
+    // نفسه، فلا يتغيّر عرضها مع كل خطوة ولا يتذبذب قرار السطر.
+    content.style.removeProperty('font-size');
+    const computed = typeof getComputedStyle === 'function'
+      ? Number.parseFloat(getComputedStyle(content).fontSize)
+      : Number.NaN;
+    const measured = Number.isFinite(computed) && computed > 0
+      ? computed
+      : NAME_BASE_FONT_SIZE_PX;
+    if (baseRef.current === null || Math.abs(baseRef.current - measured) > 0.01) {
       baseRef.current = measured;
-      // الشارة المجاورة تأخذ الحجم الأساسي نفسه (لا الحجم المصغَّر خطوةً
-      // بخطوة، فلا يتغيّر عرضها مع كل قياس ولا يتذبذب قرار السطر).
       onBaseFontSizeRef.current?.(measured);
     }
     const base = baseRef.current;
