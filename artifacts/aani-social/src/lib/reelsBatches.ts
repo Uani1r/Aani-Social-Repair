@@ -49,3 +49,11 @@ export function getPendingReelsBatch<T extends ReelBatchPost>(key: string): T[] 
 export function clearPendingReelsBatch(key: string): void {
   pendingBatches.delete(key);
 }
+
+/**
+ * عند فشل جلب قائمة: الرئيسية والملف الشخصي يُفرَّغان من القائمة المعروضة،
+ * أما الريلز فتبقى قائمتها المعروضة كما هي بدل شاشة فارغة أو إعادة بناء.
+ */
+export function shouldClearPostsOnFetchError(query: 'feed' | 'reel' | 'profile'): boolean {
+  return query !== 'reel';
+}

@@ -6,14 +6,17 @@ import type {
   RawRow,
 } from "./types";
 import {
+  captureLocalInteractionRevisions,
   isDirectHydrationStale,
   isPending,
   markDirectHydration,
   patchCache,
   readCache,
   readLocalFlags,
+  readLocalInteractionRevisions,
   snapshotFromPost,
   stateOf,
+  type LocalInteractionRevisions,
 } from "./store";
 
 type Summary = {
@@ -337,12 +340,20 @@ function countByPost(rows: unknown): Map<string, number> {
   return counts;
 }
 
-function applySummary(summary: Summary, userId: string): void {
+function applySummary(
+  summary: Summary,
+  userId: string,
+  revisions?: LocalInteractionRevisions,
+): void {
   if (!summary.postId) return;
   if (isPending(summary.postId, userId)) return;
 
   const local = readLocalFlags(userId)[summary.postId] ?? {};
   const current = stateOf(summary.postId, userId);
+  const currentRevisions = readLocalInteractionRevisions(summary.postId, userId);
+  const protectedLike = revisions !== undefined && currentRevisions.like !== revisions.like;
+  const protectedRepost = revisions !== undefined && currentRevisions.repost !== revisions.repost;
+  const protectedSave = revisions !== undefined && currentRevisions.save !== revisions.save;
   const hasFreshData =
     summary.likes !== undefined ||
     summary.comments !== undefined ||
@@ -356,14 +367,18 @@ function applySummary(summary: Summary, userId: string): void {
     summary.feedback !== undefined;
 
   patchCache(summary.postId, userId, {
-    likes: summary.likes ?? current.likes,
+    likes: protectedLike ? current.likes : summary.likes ?? current.likes,
     comments: summary.comments ?? current.comments,
-    reposts: summary.reposts ?? current.reposts,
+    reposts: protectedRepost ? current.reposts : summary.reposts ?? current.reposts,
     shares: summary.shares ?? current.shares,
-    saves: summary.saves ?? current.saves,
-    liked: summary.liked ?? current.liked,
-    bookmarked: summary.bookmarked ?? local.bookmarked ?? current.bookmarked,
-    reposted: summary.reposted ?? local.reposted ?? current.reposted,
+    saves: protectedSave ? current.saves : summary.saves ?? current.saves,
+    liked: protectedLike ? current.liked : summary.liked ?? current.liked,
+    bookmarked: protectedSave
+      ? current.bookmarked
+      : summary.bookmarked ?? local.bookmarked ?? current.bookmarked,
+    reposted: protectedRepost
+      ? current.reposted
+      : summary.reposted ?? local.reposted ?? current.reposted,
     shared: summary.shared ?? local.shared ?? current.shared,
     feedback:
       summary.feedback !== undefined ? summary.feedback : current.feedback,
@@ -374,27 +389,71 @@ function applySummary(summary: Summary, userId: string): void {
 export async function hydratePostRows(
   posts: Post[],
   userId: string,
+  deps: {
+    fetchSummaries?: typeof fetchSummaries;
+  } = {},
 ): Promise<Post[]> {
   if (!supabaseConfigured || !userId || posts.length === 0) return posts;
 
   const ids = Array.from(new Set(posts.map((post) => post.id).filter(Boolean)));
+  const pendingPostIds = new Set(ids.filter((id) => isPending(id, userId)));
+  const revisions = captureLocalInteractionRevisions(ids, userId);
   ids.forEach((id) => markDirectHydration(id, userId));
 
   try {
-    const summaries = await fetchSummaries(ids, userId);
+    const loadSummaries = deps.fetchSummaries ?? fetchSummaries;
+    const summaries = await loadSummaries(ids, userId);
     if (!summaries) return posts;
 
-    summaries.forEach((summary) => applySummary(summary, userId));
+    summaries.forEach((summary) =>
+      applySummary(summary, userId, revisions.get(summary.postId)),
+    );
+
+    // جلب ملخصات التفاعل لمنشور حُسم للتوّ (بعد حدث Realtime أو إعادة نشر مستخدم)
+    // لا يستبدل ما يكتبه المستخدم بنفسه في اللحظة نفسها: نُبقي الحقول المحلية
+    // المعلّقة (likes/reposts/saves/liked/bookmarked/reposted/عددها) من كتابته
+    // الجارية، ونكتبها في مخزن التفاعلات فلا يعيد decoratePost اللاحق قيمة
+    // الخادم القديمة فوقها.
+    const local = readLocalFlags(userId);
+    pendingPostIds.forEach((postId) => {
+      const cached = readCache(postId, userId);
+      if (!cached) return;
+      const localState = local[postId] ?? {};
+      patchCache(postId, userId, {
+        likes: localState.likes ?? cached.likes,
+        reposts: localState.reposts ?? cached.reposts,
+        saves: localState.saves ?? cached.saves,
+        liked: localState.liked ?? cached.liked,
+        bookmarked: localState.bookmarked ?? cached.bookmarked,
+        reposted: localState.reposted ?? cached.reposted,
+      });
+    });
 
     return posts.map((post) => {
+      const decoration = decoratePost(post, userId);
       const summary = summaries.get(post.id);
-      const decorated = decoratePost(post, userId);
-      return {
-        ...decorated,
+      const decorated: Post = {
+        ...decoration,
         feedback_by_me:
           summary?.feedback !== undefined
             ? summary.feedback
-            : decorated.feedback_by_me ?? null,
+            : decoration.feedback_by_me ?? null,
+      };
+
+      if (!pendingPostIds.has(post.id)) return decorated;
+      const fresh = readCache(post.id, userId);
+      if (!fresh) return decorated;
+      const localState = local[post.id] ?? {};
+      const keep = <T>(localValue: T | undefined, freshValue: T): T =>
+        localValue !== undefined ? localValue : freshValue;
+      return {
+        ...decorated,
+        likes_count: keep(localState.likes, decorated.likes_count ?? 0),
+        reposts_count: keep(localState.reposts, decorated.reposts_count ?? 0),
+        saves_count: keep(localState.saves, decorated.saves_count ?? 0),
+        liked_by_me: keep(localState.liked, decorated.liked_by_me ?? false),
+        saved_by_me: keep(localState.bookmarked, decorated.saved_by_me ?? false),
+        reposted_by_me: keep(localState.reposted, decorated.reposted_by_me ?? false),
       };
     });
   } catch (error) {
@@ -416,11 +475,14 @@ export async function hydratePosts(
 
   if (ids.length === 0) return;
 
+  const revisions = captureLocalInteractionRevisions(ids, userId);
   ids.forEach((id) => markDirectHydration(id, userId));
 
   try {
     const summaries = await fetchSummaries(ids, userId);
-    summaries?.forEach((summary) => applySummary(summary, userId));
+    summaries?.forEach((summary) =>
+      applySummary(summary, userId, revisions.get(summary.postId)),
+    );
   } catch (error) {
     console.warn("[interactions] post hydration failed:", error);
   }
@@ -429,16 +491,24 @@ export async function hydratePosts(
 export async function hydratePostIds(
   postIds: string[],
   userId: string,
-  _options: { force?: boolean } = {},
+  options: {
+    force?: boolean;
+    fetchSummaries?: typeof fetchSummaries;
+  } = {},
 ): Promise<void> {
   if (!supabaseConfigured || !userId || postIds.length === 0) return;
 
   const ids = Array.from(new Set(postIds)).filter(Boolean);
   if (ids.length === 0) return;
 
+  const revisions = captureLocalInteractionRevisions(ids, userId);
+
   try {
-    const summaries = await fetchSummaries(ids, userId);
-    summaries?.forEach((summary) => applySummary(summary, userId));
+    const loadSummaries = options.fetchSummaries ?? fetchSummaries;
+    const summaries = await loadSummaries(ids, userId);
+    summaries?.forEach((summary) =>
+      applySummary(summary, userId, revisions.get(summary.postId)),
+    );
   } catch (error) {
     console.warn("[interactions] post hydration failed:", error);
   }
@@ -556,6 +626,8 @@ export async function hydrateSavesCount(
   const ids = Array.from(new Set(postIds)).filter(Boolean);
   if (ids.length === 0) return;
 
+  const revisions = captureLocalInteractionRevisions(ids, userId);
+
   try {
     const [savedResult, bookmarkResult] = await Promise.all([
       soft(supabase.from("saved_posts").select("post_id,user_id").in("post_id", ids).limit(20000)),
@@ -581,7 +653,13 @@ export async function hydrateSavesCount(
 
     ids.forEach((id) => {
       if (isPending(id, userId)) return;
-      patchCache(id, userId, { saves: savesCounts.get(id) ?? 0, hydrated: true });
+      const currentRevisions = readLocalInteractionRevisions(id, userId);
+      const snapshot = revisions.get(id);
+      const protectedSave = snapshot !== undefined && currentRevisions.save !== snapshot.save;
+      patchCache(id, userId, {
+        saves: protectedSave ? readCache(id, userId)?.saves ?? 0 : savesCounts.get(id) ?? 0,
+        hydrated: true,
+      });
     });
   } catch (error) {
     console.warn("[interactions] saves hydration failed:", error);
