@@ -55,12 +55,17 @@ export function registerPostsListEvents({
     void refresh(true);
   };
 
-  // aani:content-refresh: طلب تحديث صريح من المستخدم (زر التحديث/السحب/إعادة
-  // المحاولة). الصريح الذي detail.explicit === true جلب غير صامت وتطبيق فوري
-  // للدفعة الجديدة (applyMode = 'initial')؛ وغياب explicit مسار صامت.
+  // aani:content-refresh: الصريح الذي detail.explicit === true (زر التحديث/السحب/
+  // إعادة المحاولة) جلب غير صامت وتطبيق فوري للدفعة الجديدة (applyMode =
+  // 'initial'). التحديث غير الصريح أو الخلفي صامت ويحفظ دفعة الريلز معلّقة أثناء
+  // المشاهدة (applyMode = 'background') فلا يستبدل ما يراه المستخدم.
   const onContentRefresh = (event: Event) => {
     if (query !== 'feed' && query !== 'reel') return;
-    registerContentRefreshRequest(event, refresh(!isExplicitRefreshEvent(event), 'initial'));
+    const explicit = isExplicitRefreshEvent(event);
+    registerContentRefreshRequest(
+      event,
+      refresh(!explicit, explicit ? 'initial' : 'background'),
+    );
   };
 
   // aani:repost-changed: الملف الشخصي وحده يعيد الجلب الصامت. لا يُضاف

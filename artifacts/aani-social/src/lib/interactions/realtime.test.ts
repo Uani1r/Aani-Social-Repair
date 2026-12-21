@@ -5,7 +5,13 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { toast } from 'sonner';
 import { requestContentRefresh } from '../contentRefresh';
 import { registerPostsListEvents } from '../postsListEvents';
-import { getPendingReelsBatch, shouldClearPostsOnFetchError } from '../reelsBatches';
+import {
+  clearPendingReelsBatch,
+  getPendingReelsBatch,
+  setPendingReelsBatch,
+  shouldClearPostsOnFetchError,
+  shouldDeferReelsBatch,
+} from '../reelsBatches';
 import { supabase } from '../supabase';
 import type { Post } from '../types';
 import { decoratePost, hydratePostIds, hydratePostRows } from './hydration';
@@ -810,7 +816,7 @@ test('explicit aani:content-refresh applies an initial non-silent fetch, registe
 
     assert.deepEqual(calls, [
       [false, 'initial'],
-      [true, 'initial'],
+      [true, 'background'],
     ]);
     assert.ok(waited, 'expected waitUntil registration for the quiet path');
 
@@ -824,6 +830,104 @@ test('explicit aani:content-refresh applies an initial non-silent fetch, registe
   } finally {
     unregister();
     (globalThis as { window?: unknown }).window = previousWindow;
+  }
+});
+
+test('explicit aani:content-refresh uses initial and applies a new Reels batch while watching', () => {
+  const key = 'reel::explicit-reels-user';
+  clearPendingReelsBatch(key);
+  const target = new FakeEventTarget();
+  const calls: unknown[][] = [];
+  const incoming = ['reel-9', 'reel-8'];
+  let visibleReels = ['reel-1', 'reel-2'];
+  let batchReplaced = false;
+  let waited: Promise<unknown> | undefined;
+
+  const unregister = registerPostsListEvents({
+    query: 'reel',
+    target,
+    refresh: (silent, applyMode) => {
+      calls.push([silent, applyMode]);
+      const shouldDefer = applyMode === 'background'
+        && shouldDeferReelsBatch(visibleReels.length > 0);
+      if (shouldDefer) {
+        setPendingReelsBatch(key, incoming.map(id => ({ id })));
+        return Promise.resolve();
+      }
+      if (visibleReels.join(',') !== incoming.join(',')) batchReplaced = true;
+      visibleReels = incoming;
+      return Promise.resolve();
+    },
+  });
+
+  try {
+    target.dispatchEvent(new CustomEvent('aani:content-refresh', {
+      detail: {
+        explicit: true,
+        waitUntil: (request: Promise<unknown>) => {
+          waited = request;
+        },
+      },
+    }));
+
+    assert.deepEqual(calls, [[false, 'initial']]);
+    assert.equal(batchReplaced, true);
+    assert.deepEqual(visibleReels, incoming);
+    assert.equal(getPendingReelsBatch(key), undefined);
+    assert.ok(waited);
+  } finally {
+    unregister();
+    clearPendingReelsBatch(key);
+  }
+});
+
+test('non-explicit aani:content-refresh uses background and keeps the Reels batch pending without replacing the visible list or resetting position', () => {
+  const key = 'reel::background-reels-user';
+  clearPendingReelsBatch(key);
+  const target = new FakeEventTarget();
+  const calls: unknown[][] = [];
+  const incoming = ['reel-3', 'reel-2', 'reel-1'];
+  let visibleReels = ['reel-1', 'reel-2'];
+  let activeIndex = 1;
+  let scrollTop = 540;
+  let batchReplaced = false;
+
+  const unregister = registerPostsListEvents({
+    query: 'reel',
+    target,
+    refresh: (silent, applyMode) => {
+      calls.push([silent, applyMode]);
+      const shouldDefer = applyMode === 'background'
+        && shouldDeferReelsBatch(visibleReels.length > 0);
+      if (shouldDefer) {
+        setPendingReelsBatch(key, incoming.map(id => ({ id })));
+        return Promise.resolve();
+      }
+      batchReplaced = true;
+      visibleReels = incoming;
+      activeIndex = 0;
+      scrollTop = 0;
+      return Promise.resolve();
+    },
+  });
+
+  try {
+    target.dispatchEvent(new CustomEvent('aani:content-refresh', {
+      detail: { explicit: false, waitUntil: () => {} },
+    }));
+
+    assert.deepEqual(calls, [[true, 'background']]);
+    assert.equal(batchReplaced, false);
+    assert.deepEqual(visibleReels, ['reel-1', 'reel-2']);
+    assert.equal(activeIndex, 1);
+    assert.equal(scrollTop, 540);
+    assert.deepEqual(
+      getPendingReelsBatch(key)?.map(post => post.id),
+      incoming,
+    );
+  } finally {
+    unregister();
+    clearPendingReelsBatch(key);
   }
 });
 
