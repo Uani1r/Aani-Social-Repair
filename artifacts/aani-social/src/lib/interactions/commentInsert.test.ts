@@ -21,6 +21,9 @@ interface FakeCalls {
   maybeSingles: number;
 }
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 function installFakeSupabase(options: FakeSupabaseOptions = {}) {
   const calls: FakeCalls = {
     inserts: [],
@@ -30,6 +33,7 @@ function installFakeSupabase(options: FakeSupabaseOptions = {}) {
     limits: [],
     maybeSingles: 0,
   };
+  const insertedRows = new Map<string, Record<string, unknown>>();
   const originalFrom = supabase.from;
 
   (supabase as unknown as { from: typeof supabase.from }).from = ((table: string) => {
@@ -40,17 +44,37 @@ function installFakeSupabase(options: FakeSupabaseOptions = {}) {
     return {
       insert: async (payload: unknown) => {
         calls.inserts.push(payload);
+        if (!options.insertError && payload && typeof payload === 'object') {
+          const record = payload as Record<string, unknown>;
+          const id = typeof record.id === 'string' ? record.id : '';
+          if (id) {
+            insertedRows.set(id, {
+              id,
+              post_id: record.post_id ?? null,
+              user_id: record.user_id ?? null,
+              parent_id: record.parent_id ?? null,
+              content: record.content ?? '',
+              image_url: record.image_url ?? null,
+              created_at: '2026-01-01T00:00:00.000Z',
+            });
+          }
+        }
         return { data: null, error: options.insertError ?? null };
       },
       select: (columns: string) => {
         calls.selects.push(columns);
+        const chainFilters: FilterCall[] = [];
         const chain = {
           eq: (column: string, value: unknown) => {
-            calls.filters.push(['eq', column, value]);
+            const call: FilterCall = ['eq', column, value];
+            calls.filters.push(call);
+            chainFilters.push(call);
             return chain;
           },
           is: (column: string, value: unknown) => {
-            calls.filters.push(['is', column, value]);
+            const call: FilterCall = ['is', column, value];
+            calls.filters.push(call);
+            chainFilters.push(call);
             return chain;
           },
           order: (column: string, ascending: unknown) => {
@@ -63,10 +87,17 @@ function installFakeSupabase(options: FakeSupabaseOptions = {}) {
           },
           maybeSingle: async () => {
             calls.maybeSingles += 1;
-            return {
-              data: options.savedRow ?? null,
-              error: options.verifyError ?? null,
-            };
+            if (options.verifyError) {
+              return { data: null, error: options.verifyError };
+            }
+            if ('savedRow' in options) {
+              return { data: options.savedRow ?? null, error: null };
+            }
+            const idFilter = chainFilters.find(
+              ([op, column]) => op === 'eq' && column === 'id',
+            );
+            const id = idFilter ? String(idFilter[2]) : '';
+            return { data: insertedRows.get(id) ?? null, error: null };
           },
         };
         return chain;
@@ -82,17 +113,8 @@ function installFakeSupabase(options: FakeSupabaseOptions = {}) {
   };
 }
 
-test('insertCommentAndVerify يفصل INSERT عن التحقق ويعيد الصف المحفوظ', async () => {
-  const savedRow = {
-    id: 'comment-1',
-    post_id: 'post-1',
-    user_id: 'user-1',
-    parent_id: null,
-    content: 'تعليق جديد',
-    image_url: null,
-    created_at: '2026-01-01T00:00:00.000Z',
-  };
-  const fake = installFakeSupabase({ savedRow });
+test('insertCommentAndVerify يولّد UUID ويحفظ ويتحقق من الصف نفسه', async () => {
+  const fake = installFakeSupabase();
 
   try {
     const row = await insertCommentAndVerify({
@@ -103,42 +125,40 @@ test('insertCommentAndVerify يفصل INSERT عن التحقق ويعيد الص
       image_url: null,
     });
 
-    assert.deepEqual(row, savedRow);
     assert.equal(fake.calls.inserts.length, 1);
-    assert.deepEqual(fake.calls.inserts[0], {
+    const inserted = fake.calls.inserts[0] as Record<string, unknown>;
+    const commentId = String(inserted.id ?? '');
+    assert.match(commentId, UUID_PATTERN);
+    assert.deepEqual(inserted, {
       post_id: 'post-1',
       user_id: 'user-1',
       content: 'تعليق جديد',
       parent_id: null,
       image_url: null,
+      id: commentId,
     });
+
+    assert.equal(row.id, commentId);
+    assert.equal(row.post_id, 'post-1');
+    assert.equal(row.user_id, 'user-1');
+    assert.equal(row.content, 'تعليق جديد');
+
     assert.equal(fake.calls.selects.length, 1);
     assert.equal(fake.calls.maybeSingles, 1);
     assert.deepEqual(fake.calls.filters, [
+      ['eq', 'id', commentId],
       ['eq', 'post_id', 'post-1'],
       ['eq', 'user_id', 'user-1'],
-      ['eq', 'content', 'تعليق جديد'],
-      ['is', 'parent_id', null],
-      ['is', 'image_url', null],
     ]);
-    assert.deepEqual(fake.calls.orders, [['created_at', { ascending: false }]]);
-    assert.deepEqual(fake.calls.limits, [1]);
+    assert.equal(fake.calls.orders.length, 0);
+    assert.equal(fake.calls.limits.length, 0);
   } finally {
     fake.restore();
   }
 });
 
-test('insertCommentAndVerify يتحقق من الرد والصورة بشروط مطابقة', async () => {
-  const savedRow = {
-    id: 'reply-1',
-    post_id: 'post-1',
-    user_id: 'user-1',
-    parent_id: 'comment-1',
-    content: '',
-    image_url: 'https://example.test/photo.jpg',
-    created_at: '2026-01-01T00:00:00.000Z',
-  };
-  const fake = installFakeSupabase({ savedRow });
+test('insertCommentAndVerify يتحقق من الرد والصورة بمعرّف الصف نفسه', async () => {
+  const fake = installFakeSupabase();
 
   try {
     const row = await insertCommentAndVerify({
@@ -149,14 +169,75 @@ test('insertCommentAndVerify يتحقق من الرد والصورة بشروط 
       image_url: 'https://example.test/photo.jpg',
     });
 
-    assert.equal(row.id, 'reply-1');
+    const inserted = fake.calls.inserts[0] as Record<string, unknown>;
+    const commentId = String(inserted.id ?? '');
+    assert.match(commentId, UUID_PATTERN);
+    assert.equal(inserted.parent_id, 'comment-1');
+    assert.equal(inserted.image_url, 'https://example.test/photo.jpg');
+    assert.equal(row.id, commentId);
+    assert.equal(row.parent_id, 'comment-1');
+    assert.equal(row.image_url, 'https://example.test/photo.jpg');
     assert.deepEqual(fake.calls.filters, [
+      ['eq', 'id', commentId],
       ['eq', 'post_id', 'post-1'],
       ['eq', 'user_id', 'user-1'],
-      ['eq', 'content', ''],
-      ['eq', 'parent_id', 'comment-1'],
-      ['eq', 'image_url', 'https://example.test/photo.jpg'],
     ]);
+    assert.equal(
+      fake.calls.filters.some(
+        ([, column]) => column === 'content' || column === 'parent_id' || column === 'image_url',
+      ),
+      false,
+    );
+  } finally {
+    fake.restore();
+  }
+});
+
+test('insertCommentAndVerify يميز التعليقات المتطابقة المتزامنة بمعرّف كل صف', async () => {
+  const fake = installFakeSupabase();
+
+  try {
+    const payload = {
+      post_id: 'post-1',
+      user_id: 'user-1',
+      content: 'نفس النص تماماً',
+      parent_id: null,
+      image_url: null,
+    };
+    const [first, second] = await Promise.all([
+      insertCommentAndVerify(payload),
+      insertCommentAndVerify(payload),
+    ]);
+
+    assert.equal(fake.calls.inserts.length, 2);
+    const insertedIds = fake.calls.inserts.map((entry) =>
+      String((entry as Record<string, unknown>).id ?? ''),
+    );
+    assert.equal(new Set(insertedIds).size, 2, 'كل إرسال له UUID مستقل');
+    for (const id of insertedIds) {
+      assert.match(id, UUID_PATTERN);
+    }
+
+    // كل نتيجة هي صف الإرسال نفسه لا أحدث تعليق ولا صف الإرسال الآخر.
+    assert.equal(first.id, insertedIds[0]);
+    assert.equal(second.id, insertedIds[1]);
+    assert.notEqual(first.id, second.id);
+    assert.equal(first.content, 'نفس النص تماماً');
+    assert.equal(second.content, 'نفس النص تماماً');
+
+    const idFilters = fake.calls.filters
+      .filter(([op, column]) => op === 'eq' && column === 'id')
+      .map(([, , value]) => String(value));
+    assert.deepEqual(idFilters, insertedIds);
+    assert.equal(
+      fake.calls.filters.filter(([, column]) => column === 'content').length,
+      0,
+      'التحقق لا يبحث بالنص',
+    );
+    assert.equal(fake.calls.filters.filter(([, column]) => column === 'post_id').length, 2);
+    assert.equal(fake.calls.filters.filter(([, column]) => column === 'user_id').length, 2);
+    assert.equal(fake.calls.orders.length, 0);
+    assert.equal(fake.calls.limits.length, 0);
   } finally {
     fake.restore();
   }
@@ -177,7 +258,8 @@ test('insertCommentAndVerify لا يعتبر النجاح محققاً إذا ر
       }),
       /insert denied/,
     );
-    assert.equal(fake.calls.inserts.length, 1);
+    const inserted = fake.calls.inserts[0] as Record<string, unknown>;
+    assert.match(String(inserted.id ?? ''), UUID_PATTERN);
     assert.equal(fake.calls.selects.length, 0);
     assert.equal(fake.calls.maybeSingles, 0);
   } finally {
@@ -200,6 +282,8 @@ test('insertCommentAndVerify لا يعلن النجاح إذا لم يجد صف 
     assert.equal(fake.calls.inserts.length, 1);
     assert.equal(fake.calls.selects.length, 1);
     assert.equal(fake.calls.maybeSingles, 1);
+    assert.equal(fake.calls.filters[0]?.[0], 'eq');
+    assert.equal(fake.calls.filters[0]?.[1], 'id');
   } finally {
     fake.restore();
   }

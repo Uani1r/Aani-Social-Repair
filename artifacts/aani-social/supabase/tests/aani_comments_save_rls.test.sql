@@ -350,6 +350,74 @@ reset role;
 commit;
 
 -- ----------------------------------------------------------------------------
+-- 3ب) تعليقان متطابقان تماماً: معرّفان مستقلان ولا خلط في RETURNING
+-- ----------------------------------------------------------------------------
+begin;
+select set_config('request.jwt.claim.sub', '22222222-2222-4222-8222-222222222222', true);
+set local role authenticated;
+do $$
+declare
+  v_first uuid;
+  v_second uuid;
+begin
+  insert into public.comments (id, post_id, user_id, content)
+  values (
+    'e0000000-0000-4000-8000-000000000006',
+    'a0000000-0000-4000-8000-000000000001',
+    '22222222-2222-4222-8222-222222222222',
+    'تعليق مكرر متزامن'
+  )
+  returning id into v_first;
+
+  insert into public.comments (id, post_id, user_id, content)
+  values (
+    'e0000000-0000-4000-8000-000000000007',
+    'a0000000-0000-4000-8000-000000000001',
+    '22222222-2222-4222-8222-222222222222',
+    'تعليق مكرر متزامن'
+  )
+  returning id into v_second;
+
+  if v_first is null or v_second is null then
+    raise exception 'ASSERT: INSERT ... RETURNING لأحد التعليقين المتطابقين لم يُعِد الصف';
+  end if;
+  if v_first = v_second then
+    raise exception 'ASSERT: تعليقان متطابقان أعادا المعرّف نفسه: %', v_first;
+  end if;
+  if v_first <> 'e0000000-0000-4000-8000-000000000006'::uuid
+     or v_second <> 'e0000000-0000-4000-8000-000000000007'::uuid then
+    raise exception 'ASSERT: RETURNING خلط بين التعليقين المتطابقين: % / %', v_first, v_second;
+  end if;
+end
+$$;
+reset role;
+commit;
+
+begin;
+select set_config('request.jwt.claim.sub', '22222222-2222-4222-8222-222222222222', true);
+set local role authenticated;
+do $$
+declare
+  v_count integer;
+begin
+  select count(*) into v_count
+  from public.comments
+  where id in (
+      'e0000000-0000-4000-8000-000000000006'::uuid,
+      'e0000000-0000-4000-8000-000000000007'::uuid
+    )
+    and post_id = 'a0000000-0000-4000-8000-000000000001'::uuid
+    and user_id = '22222222-2222-4222-8222-222222222222'::uuid
+    and content = 'تعليق مكرر متزامن';
+  if v_count <> 2 then
+    raise exception 'ASSERT: يجب أن يبقى التعليقان المتطابقان صفين مستقلين (وجد %)', v_count;
+  end if;
+end
+$$;
+reset role;
+commit;
+
+-- ----------------------------------------------------------------------------
 -- 4) الحساب الخاص: غير المتابع لا يعلّق، والمتابع يعلّق ويقرأ، ثم يبقى
 --    تعليقه مقروءاً لصاحبه بعد إلغاء المتابعة، ومخفيّاً عن الغير
 -- ----------------------------------------------------------------------------

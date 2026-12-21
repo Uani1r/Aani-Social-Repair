@@ -170,6 +170,10 @@ drop policy if exists aani_comments_privacy_read_guard on public.comments;
 create policy aani_comments_privacy_read_guard on public.comments
   as restrictive for select to authenticated
   using (
+    -- الإضافة مقصورة على صفوف صاحب التعليق وحده (user_id = auth.uid())؛
+    -- لغير الصاحب تبقى النتيجة كما هي تماماً: aani_can_view_post_comments.
+    -- ولا تتجاوز حارس التعطيل aani_suspended_author_read_guard لأن كل
+    -- السياسات التقييدية تُجمع بـAND.
     user_id = (select auth.uid())
     or public.aani_can_view_post_comments(post_id, (select auth.uid()))
   );
