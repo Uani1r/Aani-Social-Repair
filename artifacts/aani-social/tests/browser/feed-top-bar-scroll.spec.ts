@@ -325,6 +325,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
     await scrollWindowTo(page, 240);
+    await page.waitForTimeout(150);
     expect((await readBottomNav(page)).hidden, 'يبقى مخفياً أثناء الاستمرار للأسفل').toBe(true);
 
     // أول حركة للأعلى (ولو قصيرة جداً) تُظهره من أي موضع لا من الأعلى فقط.
@@ -332,6 +333,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(false);
     await scrollWindowTo(page, 180);
+    await page.waitForTimeout(150);
     expect((await readBottomNav(page)).hidden, 'يبقى ظاهراً أثناء الاستمرار للأعلى').toBe(false);
 
     // انعكاس الاتجاه للأسفل يُخفيه فوراً مرة أخرى.
@@ -339,6 +341,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
     await scrollWindowTo(page, 260);
+    await page.waitForTimeout(150);
     expect((await readBottomNav(page)).hidden).toBe(true);
 
     // الوصول إلى أعلى الصفحة يُظهره.

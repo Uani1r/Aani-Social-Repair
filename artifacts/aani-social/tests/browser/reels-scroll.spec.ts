@@ -281,6 +281,12 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
     await openReelsHarness(page);
+    // عزل اختبار اتجاه الشريط السفلي عن الالتصاق التلقائي بالشرائح؛ التصاق
+    // الريلز الطبيعي مُختبَر في الاختبارات أعلاه ولا يتغيّر هنا.
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (container) container.style.scrollSnapType = 'none';
+    });
 
     const readNav = () => page.evaluate(() => {
       const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
@@ -333,12 +339,14 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     await setReelsScroll(200);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
     await setReelsScroll(400);
+    await page.waitForTimeout(150);
     expect((await readNav()).hidden, 'يبقى مخفياً أثناء الاستمرار للأسفل').toBe(true);
 
     // أول حركة للأعلى ولو قصيرة تُظهره من أي موضع.
     await setReelsScroll(394);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
     await setReelsScroll(200);
+    await page.waitForTimeout(150);
     expect((await readNav()).hidden, 'يبقى ظاهراً أثناء الاستمرار للأعلى').toBe(false);
 
     // انعكاس الاتجاه للأسفل يُخفيه، والوصول إلى أعلى الحاوية يُظهره.
