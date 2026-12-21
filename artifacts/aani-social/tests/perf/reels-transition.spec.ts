@@ -277,7 +277,7 @@ async function openReels(page: Page, pathname = '/reels', expectedSlides = 5): P
   // شاشة الترحيب المتحركة تغطي التطبيق في التشغيل البارد (~1.93s): تُستكمل
   // قبل قياس التمرير والانتقال، فلا تعترض أحداث اللمس ولا تدخل في التوقيت.
   const welcome = page.locator('.aani-welcome');
-  await welcome.waitFor({ state: 'attached', timeout: 10_000 }).catch(() => undefined);
+  await page.locator('#root > *').first().waitFor({ state: 'attached', timeout: 15_000 });
   await welcome.waitFor({ state: 'detached', timeout: 15_000 });
   await expect(page.locator('.reels-container')).toBeVisible({ timeout: 30_000 });
   await expect.poll(async () => (await readState(page)).slides, { timeout: 30_000 }).toBe(expectedSlides);

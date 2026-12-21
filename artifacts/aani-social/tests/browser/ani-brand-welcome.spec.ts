@@ -211,6 +211,8 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
 
   test('شاشة الترحيب مرة واحدة: لا تعود بالتنقل ولا بتبديل الجلسة ولا بإعادة التصيير', async ({ page }) => {
     await openColdStart(page, '/feed', '?auth=user');
+    // التشغيل البارد يعرضها ثم تُزال من DOM (لا تبقى بـopacity 0).
+    await expect(page.locator(WELCOME)).toHaveCount(1, { timeout: 10_000 });
     await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
     await expect(page.locator(APP_CONTENT)).toBeVisible({ timeout: 15_000 });
 
@@ -229,6 +231,26 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
     await page.locator('#test-sign-in-b').click();
     await expect(page.locator(APP_CONTENT)).toBeVisible({ timeout: 15_000 });
     await expect(page.locator(WELCOME)).toHaveCount(0);
+  });
+
+  test('تغيّر حالة الجلسة أثناء شاشة الترحيب: التلاشي يكتمل والشاشة تُزال من DOM', async ({ page }) => {
+    // الخلل السابق: إعادة الرسم عند بدء التلاشي (is-leaving) كانت تلغي مؤقت التلاشي
+    // نفسه (تنظيف الأثر التابع لـleaving)، فتبقى .aani-welcome في DOM للأبد.
+    await openColdStart(page, '/feed', '?auth=user');
+    await expect(page.locator(WELCOME)).toHaveCount(1, { timeout: 10_000 });
+
+    // تسجيل الخروج فوراً أثناء عرض الشاشة: لا يعلق التلاشي ولا تبقى الطبقة.
+    await page.locator('#test-sign-out').click();
+    await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.locator('[aria-label="تسجيل الدخول السريع"]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
+
+    // إعادة تشغيل كاملة ثم تبديل الحساب أثناء شاشة الترحيب الجديدة.
+    await openColdStart(page, '/feed', '?auth=user');
+    await expect(page.locator(WELCOME)).toHaveCount(1, { timeout: 10_000 });
+    await page.locator('#test-sign-in-b').click();
+    await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.locator(APP_CONTENT)).toBeVisible({ timeout: 15_000 });
   });
 
   test('البوابات: غير مسجل يظهر الدخول، والملف الناقص يظهر الإكمال، والفشل يظهر الخطأ — بلا تجاوز', async ({ page }) => {

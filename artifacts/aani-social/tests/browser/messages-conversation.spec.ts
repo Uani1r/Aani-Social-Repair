@@ -167,10 +167,12 @@ test.describe('رسائل: المسار الديناميكي والتشخيص ف
     page.evaluate(() => (window as any).__messagesDiagnosticLog ?? []);
 
   // شاشة الترحيب المتحركة تغطي التطبيق في التشغيل البارد (~1.93s) ثم تختفي:
-  // تُنتظر لتظهر وتنتهي قبل أي نقر أو قياس، فلا تعترض النقر ولا تدخل التوقيت.
+  // ننتظر أول رسم للتطبيق (لحظة ظهور الشاشة في التشغيل البارد) ثم اختفاءها، فلا
+  // تعترض النقر ولا تدخل التوقيت. إن كانت قد اختفت قبل النداء (تنقّل بلا إعادة
+  // تحميل) تكفي حالة «غير موجودة».
   async function waitForWelcomeToPass(page: any) {
     const welcome = page.locator('.aani-welcome');
-    await welcome.waitFor({ state: 'attached', timeout: 10_000 }).catch(() => undefined);
+    await page.locator('#root > *').first().waitFor({ state: 'attached', timeout: 15_000 });
     await welcome.waitFor({ state: 'detached', timeout: 15_000 });
   }
 

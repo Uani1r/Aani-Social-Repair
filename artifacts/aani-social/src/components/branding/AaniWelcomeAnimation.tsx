@@ -41,6 +41,7 @@ export default function AaniWelcomeAnimation({ ready, onFinished }: AaniWelcomeA
   const reducedMotionRef = useRef(prefersReducedMotion());
   const [sequenceDone, setSequenceDone] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const leavingRef = useRef(false);
   const onFinishedRef = useRef(onFinished);
   onFinishedRef.current = onFinished;
 
@@ -54,12 +55,16 @@ export default function AaniWelcomeAnimation({ ready, onFinished }: AaniWelcomeA
   }, []);
 
   // الإخفاء ينتظر اكتمال الحركة الدنيا وجاهزية البوابة معاً، ثم تلاشٍ قصير.
+  // الحالة `leavingRef` (لا `leaving`) تمنع إعادة تشغيل الأثر عند بدء التلاشي:
+  // لو كان `leaving` في التبعيات لألغى تنظيفُ الأثر مؤقتَ التلاشي نفسه فوراً،
+  // فتبقى الشاشة في DOM بلا نداء `onFinished` أبداً.
   useEffect(() => {
-    if (!shouldDismissAaniWelcome(sequenceDone, ready) || leaving) return undefined;
+    if (!shouldDismissAaniWelcome(sequenceDone, ready) || leavingRef.current) return undefined;
+    leavingRef.current = true;
     setLeaving(true);
     const timer = window.setTimeout(() => onFinishedRef.current(), AANI_WELCOME_TIMELINE.fadeOut);
     return () => window.clearTimeout(timer);
-  }, [sequenceDone, ready, leaving]);
+  }, [sequenceDone, ready]);
 
   // أزمنة الحركة من مصدر واحد (aaniWelcomeTimeline): تمرّر إلى CSS variables.
   const style = {

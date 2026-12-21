@@ -386,6 +386,11 @@ test('شاشة الترحيب طبقة فوق التطبيق: لا تتجاوز 
   assert.equal(welcomeComponent.includes('AANI_WELCOME_GREETING'), true, 'عبارة الترحيب العربية');
   assert.equal(welcomeComponent.includes('<AaniWordmark className="aani-welcome-mark" animation="welcome"'), true, 'الشعار المتحرك');
   assert.equal(/<img|\.png|\.gif|\.mp4|<video/.test(welcomeComponent), false, 'لا صورة ولا GIF ولا فيديو للحركة');
+  // سبب بقاء الشاشة في DOM سابقاً: إعادة الرسم عند بدء التلاشي كانت تُشغّل تنظيف
+  // أثر الإخفاء فيلغي مؤقت onFinished. الحالة الآن في ref، والتبعيات بلا leaving.
+  assert.equal(welcomeComponent.includes('const leavingRef = useRef(false)'), true, 'حالة بدء التلاشي عبر ref');
+  assert.match(welcomeComponent, /\}, \[sequenceDone, ready\]\);/, 'تبعيات أثر الإخفاء [sequenceDone, ready] فقط');
+  assert.equal(/\[sequenceDone, ready, leaving\]/.test(welcomeComponent), false, 'leaving ليست في تبعيات أثر الإخفاء');
 });
 
 test('حركة الشاشة في CSS: keyframes ومتغيرات الأزمنة وتقليل الحركة', () => {

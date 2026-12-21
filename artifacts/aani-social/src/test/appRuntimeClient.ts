@@ -253,6 +253,7 @@ function rpcResult(
   namesFixture = false,
   currentUserId = '',
   reelsAdsFixture = false,
+  onboardingIncomplete = false,
 ): StubResult {
   if (reelsAdsFixture && name === 'aani_ads_client_config') {
     return {
@@ -317,7 +318,7 @@ function rpcResult(
     };
   }
   if (name === 'aani_my_onboarding_state') {
-    if (config.onboardingIncomplete) {
+    if (onboardingIncomplete) {
       return {
         data: {
           onboarding_completed_at: null,
@@ -487,7 +488,13 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       return makeBuilder({ data: [], error: null, count: 0 }, { data: null, error: null });
     },
     rpc: (name: string) => Promise.resolve(
-      rpcResult(name, config.namesFixture === true, currentAccount.id, config.reelsAdsFixture === true),
+      rpcResult(
+        name,
+        config.namesFixture === true,
+        currentAccount.id,
+        config.reelsAdsFixture === true,
+        config.onboardingIncomplete === true,
+      ),
     ),
     channel: () => makeChannel(),
     removeChannel: () => Promise.resolve('ok'),
