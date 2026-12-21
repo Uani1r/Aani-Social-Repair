@@ -1,0 +1,368 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  DEFAULT_FONT_PREFERENCE,
+  DEFAULT_FONT_SIZE,
+  FONT_PREFERENCES,
+  FONT_SIZE_STORAGE_KEY,
+  FONT_STORAGE_KEY,
+  LEGACY_FONT_STORAGE_KEY,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+  applyFontPreference,
+  applyFontSettings,
+  fontPreferenceFamily,
+  fontPreferenceLabel,
+  isFontPreference,
+  isValidFontSize,
+  normalizeFontPreference,
+  normalizeFontSize,
+  readLocalFontPreference,
+  readLocalFontSettings,
+  readLocalFontSize,
+  readStoredLocalFontPreference,
+  resetFontSettings,
+  resolveFontPreference,
+  saveFontSettings,
+  toDatabaseFontPreference,
+} from './fontPreferences';
+
+type FakeStorageOptions = {
+  throwOnRead?: boolean;
+  throwOnWrite?: boolean;
+};
+
+type FakeEnvironment = {
+  storageData: Map<string, string>;
+  cssVariables: Map<string, string>;
+  restore: () => void;
+};
+
+function installEnvironment(
+  initial: Record<string, string> = {},
+  options: FakeStorageOptions = {},
+): FakeEnvironment {
+  const previousWindow = (globalThis as { window?: unknown }).window;
+  const previousDocument = (globalThis as { document?: unknown }).document;
+  const storageData = new Map<string, string>(Object.entries(initial));
+  const cssVariables = new Map<string, string>();
+
+  const fakeStorage = {
+    getItem: (key: string) => {
+      if (options.throwOnRead) throw new Error('storage read failed');
+      return storageData.has(key) ? storageData.get(key)! : null;
+    },
+    setItem: (key: string, value: string) => {
+      if (options.throwOnWrite) throw new Error('storage write failed');
+      storageData.set(key, String(value));
+    },
+    removeItem: (key: string) => {
+      if (options.throwOnWrite) throw new Error('storage remove failed');
+      storageData.delete(key);
+    },
+    clear: () => {
+      storageData.clear();
+    },
+    key: (index: number) => Array.from(storageData.keys())[index] ?? null,
+    get length() {
+      return storageData.size;
+    },
+  };
+
+  (globalThis as { window?: unknown }).window = { localStorage: fakeStorage };
+  (globalThis as { document?: unknown }).document = {
+    documentElement: {
+      style: {
+        setProperty: (name: string, value: string) => {
+          cssVariables.set(name, value);
+        },
+      },
+    },
+  };
+
+  return {
+    storageData,
+    cssVariables,
+    restore: () => {
+      if (previousWindow === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = previousWindow;
+      if (previousDocument === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = previousDocument;
+    },
+  };
+}
+
+const REQUIRED_FONT_IDS = [
+  'sf-arabic',
+  'sf-rounded',
+  'sf-display',
+  'geeza-pro',
+  'ibm-plex',
+  'noto-sans',
+  'vazirmatn',
+  'readex-pro',
+  'tajawal',
+  'cairo',
+  'noto-naskh',
+  'mono-hybrid',
+] as const;
+
+const REQUIRED_FAMILIES: Record<(typeof REQUIRED_FONT_IDS)[number], string> = {
+  'sf-arabic': "'SF Arabic', -apple-system, BlinkMacSystemFont, 'IBM Plex Sans Arabic', sans-serif",
+  'sf-rounded': "'SF Arabic Rounded', 'SF Pro Rounded', ui-rounded, 'Readex Pro', sans-serif",
+  'sf-display': "'SF Pro Display', 'SF Arabic', -apple-system, 'Vazirmatn', sans-serif",
+  'geeza-pro': "'Geeza Pro', 'Noto Naskh Arabic', serif",
+  'ibm-plex': "'IBM Plex Sans Arabic', sans-serif",
+  'noto-sans': "'Noto Sans Arabic', sans-serif",
+  'vazirmatn': "'Vazirmatn', sans-serif",
+  'readex-pro': "'Readex Pro', sans-serif",
+  'tajawal': "'Tajawal', sans-serif",
+  'cairo': "'Cairo', sans-serif",
+  'noto-naskh': "'Noto Naskh Arabic', serif",
+  'mono-hybrid': "'JetBrains Mono', 'IBM Plex Sans Arabic', monospace",
+};
+
+test('تعريف الخطوط: الاثنا عشر خطاً المطلوبة بمعرّفاتها وسلاسلها الثابتة وAlexandria افتراضياً', () => {
+  assert.equal(DEFAULT_FONT_PREFERENCE, 'alexandria');
+  assert.equal(DEFAULT_FONT_SIZE, 16);
+  assert.equal(MIN_FONT_SIZE, 12);
+  assert.equal(MAX_FONT_SIZE, 24);
+
+  for (const id of REQUIRED_FONT_IDS) {
+    assert.ok(FONT_PREFERENCES.some(font => font.id === id), `missing font ${id}`);
+    assert.equal(isFontPreference(id), true, `${id} must be a valid font id`);
+    assert.equal(normalizeFontPreference(id), id);
+    assert.equal(fontPreferenceFamily(id), REQUIRED_FAMILIES[id]);
+    assert.ok(FONT_PREFERENCES.find(font => font.id === id)?.previewClass, `${id} needs a preview class`);
+  }
+
+  assert.ok(FONT_PREFERENCES.some(font => font.id === 'alexandria'));
+  assert.equal(fontPreferenceFamily(DEFAULT_FONT_PREFERENCE), "'Alexandria', sans-serif");
+  assert.equal(fontPreferenceLabel(DEFAULT_FONT_PREFERENCE), 'Alexandria');
+  // كل خط عربي في القائمة له بديل غير خطوط Apple يعمل على Android.
+  for (const id of REQUIRED_FONT_IDS) {
+    const family = REQUIRED_FAMILIES[id];
+    assert.match(family, /sans-serif|serif|monospace/);
+    if (id === 'geeza-pro') assert.match(family, /Noto Naskh Arabic/);
+    if (id === 'sf-arabic') assert.match(family, /IBM Plex Sans Arabic/);
+    if (id === 'sf-rounded') assert.match(family, /Readex Pro/);
+    if (id === 'sf-display') assert.match(family, /Vazirmatn/);
+  }
+});
+
+test('المعرّفات القديمة تُقبل وتُحوّل، والقيم غير الصالحة تعود إلى الافتراضي', () => {
+  assert.equal(normalizeFontPreference('alexandria'), 'alexandria');
+  assert.equal(normalizeFontPreference('ibm-plex-sans-arabic'), 'ibm-plex');
+  assert.equal(normalizeFontPreference('noto-sans-arabic'), 'noto-sans');
+  assert.equal(normalizeFontPreference('tajawal'), 'tajawal');
+  assert.equal(normalizeFontPreference('cairo'), 'cairo');
+
+  assert.equal(normalizeFontPreference('comic-sans'), 'alexandria');
+  assert.equal(normalizeFontPreference(''), 'alexandria');
+  assert.equal(normalizeFontPreference(null), 'alexandria');
+  assert.equal(normalizeFontPreference(undefined), 'alexandria');
+  assert.equal(normalizeFontPreference(12), 'alexandria');
+  assert.equal(isFontPreference('ibm-plex-sans-arabic'), false);
+  assert.equal(fontPreferenceLabel('ibm-plex-sans-arabic'), 'IBM Plex Arabic');
+  assert.equal(fontPreferenceLabel('not-a-font'), 'Alexandria');
+});
+
+test('تحقق حجم النص: القيم الصالحة والحد الأدنى والأقصى والقيم غير الصالحة', () => {
+  assert.equal(isValidFontSize(12), true);
+  assert.equal(isValidFontSize(16), true);
+  assert.equal(isValidFontSize(24), true);
+  assert.equal(isValidFontSize(11), false);
+  assert.equal(isValidFontSize(25), false);
+  assert.equal(isValidFontSize(16.5), false);
+  assert.equal(isValidFontSize('16'), false);
+  assert.equal(isValidFontSize(Number.NaN), false);
+  assert.equal(isValidFontSize(null), false);
+
+  assert.equal(normalizeFontSize(5), 12);
+  assert.equal(normalizeFontSize(30), 24);
+  assert.equal(normalizeFontSize(16.4), 16);
+  assert.equal(normalizeFontSize('18'), 18);
+  assert.equal(normalizeFontSize('not-a-size'), 16);
+  assert.equal(normalizeFontSize(null), 16);
+  assert.equal(normalizeFontSize(undefined), 16);
+});
+
+test('حفظ الخط والحجم معاً محلياً وتطبيق CSS variables واسترجاعهما', () => {
+  const env = installEnvironment();
+  try {
+    const saved = saveFontSettings('cairo', 20);
+    assert.deepEqual(saved, { fontId: 'cairo', fontSize: 20 });
+
+    assert.equal(env.storageData.get(FONT_STORAGE_KEY), 'cairo');
+    assert.equal(env.storageData.get(FONT_SIZE_STORAGE_KEY), '20');
+    assert.equal(env.storageData.get(LEGACY_FONT_STORAGE_KEY), 'cairo');
+
+    assert.equal(env.cssVariables.get('--app-font-family'), "'Cairo', sans-serif");
+    assert.equal(env.cssVariables.get('--app-font-size'), '20px');
+    assert.equal(env.cssVariables.get('--app-font-scale'), '1.25');
+
+    assert.deepEqual(readLocalFontSettings(), { fontId: 'cairo', fontSize: 20 });
+    assert.equal(readLocalFontPreference(), 'cairo');
+    assert.equal(readLocalFontSize(), 20);
+    assert.equal(readStoredLocalFontPreference(), 'cairo');
+
+    // الحجم يُقيَّد في النطاق عند الحفظ أيضاً.
+    assert.deepEqual(saveFontSettings('tajawal', 99), { fontId: 'tajawal', fontSize: 24 });
+    assert.equal(env.storageData.get(FONT_SIZE_STORAGE_KEY), '24');
+    assert.equal(env.cssVariables.get('--app-font-scale'), '1.5');
+
+    // خطّ جديد غير مدعوم في قاعدة البيانات يُحفظ محلياً، والمفتاح القديم يبقى متوافقاً.
+    assert.deepEqual(saveFontSettings('sf-arabic', 18), { fontId: 'sf-arabic', fontSize: 18 });
+    assert.equal(env.storageData.get(FONT_STORAGE_KEY), 'sf-arabic');
+    assert.equal(env.storageData.get(LEGACY_FONT_STORAGE_KEY), 'alexandria');
+    assert.equal(env.cssVariables.get('--app-font-family'), REQUIRED_FAMILIES['sf-arabic']);
+    assert.equal(env.cssVariables.get('--app-font-scale'), String(18 / 16));
+    assert.equal(readLocalFontPreference(), 'sf-arabic');
+  } finally {
+    env.restore();
+  }
+});
+
+test('المختار محلياً (المفتاح الحديث) يسبق المفتاح القديم وقيمة الحساب القديمة', () => {
+  const modern = installEnvironment({
+    [FONT_STORAGE_KEY]: 'vazirmatn',
+    [LEGACY_FONT_STORAGE_KEY]: 'tajawal',
+  });
+  try {
+    assert.equal(readStoredLocalFontPreference(), 'vazirmatn');
+    assert.equal(resolveFontPreference('cairo', null), 'vazirmatn');
+    assert.equal(resolveFontPreference('cairo', readLocalFontPreference()), 'vazirmatn');
+  } finally {
+    modern.restore();
+  }
+
+  const legacyLocal = installEnvironment({ [LEGACY_FONT_STORAGE_KEY]: 'tajawal' });
+  try {
+    // مفتاح محلي قديم صالح يسبق قيمة الحساب أيضاً.
+    assert.equal(readStoredLocalFontPreference(), 'tajawal');
+    assert.equal(resolveFontPreference('cairo', readLocalFontPreference()), 'tajawal');
+  } finally {
+    legacyLocal.restore();
+  }
+
+  const accountOnly = installEnvironment();
+  try {
+    // بلا اختيار محلي: قيمة الحساب القديمة تُقبل وتُحوّل، والقيمة الجديدة المكافئة تُفهم.
+    assert.equal(readStoredLocalFontPreference(), null);
+    assert.equal(resolveFontPreference('cairo', readLocalFontPreference()), 'cairo');
+    assert.equal(resolveFontPreference('ibm-plex-sans-arabic', null), 'ibm-plex');
+    assert.equal(resolveFontPreference('noto-sans-arabic', null), 'noto-sans');
+    assert.equal(resolveFontPreference('not-a-font', null), 'alexandria');
+    assert.equal(resolveFontPreference(null, null), 'alexandria');
+  } finally {
+    accountOnly.restore();
+  }
+});
+
+test('المعرّفات المرسلة إلى قاعدة البيانات تبقى محصورة في الخمسة المقبولة', () => {
+  assert.equal(toDatabaseFontPreference('alexandria'), 'alexandria');
+  assert.equal(toDatabaseFontPreference('ibm-plex'), 'ibm-plex-sans-arabic');
+  assert.equal(toDatabaseFontPreference('noto-sans'), 'noto-sans-arabic');
+  assert.equal(toDatabaseFontPreference('tajawal'), 'tajawal');
+  assert.equal(toDatabaseFontPreference('cairo'), 'cairo');
+
+  // المعرّفات القديمة نفسها تُحوّل إلى القيمة المقبولة في القيد.
+  assert.equal(toDatabaseFontPreference('ibm-plex-sans-arabic'), 'ibm-plex-sans-arabic');
+  assert.equal(toDatabaseFontPreference('noto-sans-arabic'), 'noto-sans-arabic');
+
+  // الخطوط الجديدة لا تُرسل إلى Supabase.
+  for (const id of ['sf-arabic', 'sf-rounded', 'sf-display', 'geeza-pro', 'vazirmatn', 'readex-pro', 'noto-naskh', 'mono-hybrid'] as const) {
+    assert.equal(toDatabaseFontPreference(id), null, `${id} must not be sent to the database`);
+  }
+  assert.equal(toDatabaseFontPreference('not-a-font'), null);
+});
+
+test('استعادة الإعدادات الافتراضية تعيد Alexandria و16px وتطبّقهما وتُحفظ', () => {
+  const env = installEnvironment();
+  try {
+    saveFontSettings('cairo', 22);
+    assert.equal(env.storageData.get(FONT_STORAGE_KEY), 'cairo');
+
+    const restored = resetFontSettings();
+    assert.deepEqual(restored, { fontId: 'alexandria', fontSize: 16 });
+    assert.equal(env.storageData.get(FONT_STORAGE_KEY), 'alexandria');
+    assert.equal(env.storageData.get(FONT_SIZE_STORAGE_KEY), '16');
+    assert.equal(env.storageData.get(LEGACY_FONT_STORAGE_KEY), 'alexandria');
+    assert.equal(env.cssVariables.get('--app-font-family'), "'Alexandria', sans-serif");
+    assert.equal(env.cssVariables.get('--app-font-size'), '16px');
+    assert.equal(env.cssVariables.get('--app-font-scale'), '1');
+    assert.deepEqual(readLocalFontSettings(), { fontId: 'alexandria', fontSize: 16 });
+  } finally {
+    env.restore();
+  }
+});
+
+test('تطبيق CSS variables لكل الخطوط المطلوبة دون لمس font-size على html', () => {
+  const env = installEnvironment();
+  try {
+    for (const id of REQUIRED_FONT_IDS) {
+      const applied = applyFontSettings(id, 20);
+      assert.deepEqual(applied, { fontId: id, fontSize: 20 });
+      assert.equal(env.cssVariables.get('--app-font-family'), REQUIRED_FAMILIES[id]);
+      assert.equal(env.cssVariables.get('--app-font-size'), '20px');
+      assert.equal(env.cssVariables.get('--app-font-scale'), '1.25');
+    }
+
+    // التوقيع القديم يطبّق ولا يحفظ شيئاً في التخزين.
+    const envEmpty = installEnvironment();
+    try {
+      assert.equal(applyFontPreference('tajawal'), 'tajawal');
+      assert.equal(envEmpty.cssVariables.get('--app-font-family'), "'Tajawal', sans-serif");
+      assert.equal(envEmpty.storageData.size, 0);
+    } finally {
+      envEmpty.restore();
+    }
+  } finally {
+    env.restore();
+  }
+});
+
+test('فشل localStorage لا يُفشل القراءة ولا الحفظ ولا التطبيق', () => {
+  const readingFails = installEnvironment({}, { throwOnRead: true });
+  try {
+    assert.equal(readLocalFontPreference(), 'alexandria');
+    assert.equal(readLocalFontSize(), 16);
+    assert.equal(readStoredLocalFontPreference(), null);
+    assert.deepEqual(readLocalFontSettings(), { fontId: 'alexandria', fontSize: 16 });
+    assert.deepEqual(saveFontSettings('cairo', 18), { fontId: 'cairo', fontSize: 18 });
+    assert.equal(readingFails.cssVariables.get('--app-font-family'), "'Cairo', sans-serif");
+    assert.equal(readingFails.cssVariables.get('--app-font-scale'), String(18 / 16));
+  } finally {
+    readingFails.restore();
+  }
+
+  const writingFails = installEnvironment({}, { throwOnWrite: true });
+  try {
+    const saved = saveFontSettings('noto-sans', 22);
+    assert.deepEqual(saved, { fontId: 'noto-sans', fontSize: 22 });
+    assert.equal(writingFails.cssVariables.get('--app-font-family'), "'Noto Sans Arabic', sans-serif");
+    assert.equal(writingFails.cssVariables.get('--app-font-size'), '22px');
+    assert.equal(readLocalFontPreference(), 'alexandria');
+    assert.equal(readLocalFontSize(), 16);
+  } finally {
+    writingFails.restore();
+  }
+
+  // بلا window إطلاقاً (بيئة بلا متصفح): القيم الافتراضية والتطبيق لا يرميان.
+  const previousWindow = (globalThis as { window?: unknown }).window;
+  const previousDocument = (globalThis as { document?: unknown }).document;
+  delete (globalThis as { window?: unknown }).window;
+  delete (globalThis as { document?: unknown }).document;
+  try {
+    assert.deepEqual(readLocalFontSettings(), {
+      fontId: DEFAULT_FONT_PREFERENCE,
+      fontSize: DEFAULT_FONT_SIZE,
+    });
+    assert.deepEqual(applyFontSettings('cairo', 20), { fontId: 'cairo', fontSize: 20 });
+    assert.deepEqual(saveFontSettings('tajawal', 24), { fontId: 'tajawal', fontSize: 24 });
+  } finally {
+    if (previousWindow !== undefined) (globalThis as { window?: unknown }).window = previousWindow;
+    if (previousDocument !== undefined) (globalThis as { document?: unknown }).document = previousDocument;
+  }
+});

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTheme } from 'next-themes';
 import { toast } from 'sonner';
 
@@ -11,11 +11,18 @@ import {
   type UserPreferences,
 } from '@/lib/userPreferences';
 import {
-  applyFontPreference,
-  DEFAULT_FONT_PREFERENCE,
+  DEFAULT_FONT_SIZE,
   FONT_PREFERENCES,
-  readLocalFontPreference,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+  fontPreferenceOption,
+  normalizeFontSize,
+  readLocalFontSize,
+  readStoredLocalFontPreference,
+  resetFontSettings,
   resolveFontPreference,
+  saveFontSettings,
+  toDatabaseFontPreference,
   type FontPreference,
 } from '@/lib/fontPreferences';
 import type { Profile } from '@/lib/types';
@@ -71,15 +78,20 @@ export default function ProfileSettingsPreferences({
   screen: ProfileSettingsPreferenceScreen;
 }) {
   const [preferences, setPreferences] = useState(() => userPreferencesFromProfile(profile, readLocalUserPreferences(currentUserId)));
-  const [fontPreference, setFontPreference] = useState<FontPreference>(() => resolveFontPreference(profile.font_preference, readLocalFontPreference()));
+  const [fontPreference, setFontPreference] = useState<FontPreference>(() => resolveFontPreference(profile.font_preference, readStoredLocalFontPreference()));
+  const [fontSize, setFontSize] = useState<number>(() => readLocalFontSize());
+  const [sizeControlOpen, setSizeControlOpen] = useState(false);
   const { setTheme } = useTheme();
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
+  // عند فتح شاشة الخطوط: استرجاع المحفوظ محلياً — لا قيمة حساب قديمة تسبقه،
+  // والاختيار والSlider مؤقتان حتى زر «حفظ وتطبيق» (ترك الشاشة يعيد المحفوظ).
   useEffect(() => {
-    const nextFontPreference = resolveFontPreference(profile.font_preference, readLocalFontPreference());
-    setFontPreference(nextFontPreference);
-    applyFontPreference(nextFontPreference);
-  }, [profile.font_preference]);
+    if (screen !== 'font-style') return;
+    setFontPreference(resolveFontPreference(profile.font_preference, readStoredLocalFontPreference()));
+    setFontSize(readLocalFontSize());
+    setSizeControlOpen(false);
+  }, [screen]);
 
   const savePreferences = (next: UserPreferences) => {
     const locked: UserPreferences = { ...next, appearance: 'dark' };
@@ -105,54 +117,127 @@ export default function ProfileSettingsPreferences({
     });
   };
 
-  const saveFontPreference = (nextFontPreference: FontPreference) => {
-    setFontPreference(nextFontPreference);
-    applyFontPreference(nextFontPreference);
-    onProfileUpdate({ ...profile, font_preference: nextFontPreference });
+  // المزامنة مع الحساب للخطوط التي يقبلها قيد قاعدة البيانات الحالي فقط؛
+  // المعرّفات الجديدة (SF/Vazirmatn/Readex/Noto Naskh/Mono) تبقى محلية على الجهاز.
+  const syncFontPreferenceToProfile = (nextFontPreference: FontPreference) => {
+    const databaseValue = toDatabaseFontPreference(nextFontPreference);
+    if (!databaseValue) return;
+    onProfileUpdate({ ...profile, font_preference: databaseValue });
 
     saveQueueRef.current = saveQueueRef.current.then(async () => {
       if (!supabaseConfigured) throw new Error('إعدادات Supabase غير مكتملة.');
       const { error } = await supabase
         .from('profiles')
-        .update({ font_preference: nextFontPreference })
+        .update({ font_preference: databaseValue })
         .eq('id', currentUserId);
       if (error) throw error;
     }).catch(error => {
       console.error('[profile settings] تعذرت مزامنة الخط:', error);
-      toast.error('طُبّق الخط وحُفظ على هذا الجهاز، لكن تعذرت مزامنته مع Supabase. تحقق من تطبيق ترحيل الخطوط.');
+      toast.error('حُفظ الخط محلياً وطُبّق، لكن تعذرت مزامنته مع الحساب. الاختيار المحلي يبقى المعتمد على هذا الجهاز.');
     });
   };
 
+  const saveAndApplyFontSettings = () => {
+    const saved = saveFontSettings(fontPreference, fontSize);
+    setFontPreference(saved.fontId);
+    setFontSize(saved.fontSize);
+    toast.success('تم حفظ الخط وحجم النص وتطبيقهما على التطبيق بالكامل.');
+    syncFontPreferenceToProfile(saved.fontId);
+  };
+
+  const restoreDefaultFontSettings = () => {
+    const restored = resetFontSettings();
+    setFontPreference(restored.fontId);
+    setFontSize(restored.fontSize);
+    toast.success('تمت استعادة الخط الافتراضي Alexandria وحجم النص 16px.');
+    syncFontPreferenceToProfile(restored.fontId);
+  };
+
   if (screen === 'font-style') {
+    const selectedFont = fontPreferenceOption(fontPreference);
+    const previewStyle = {
+      '--font-preview-family': selectedFont.family,
+      fontSize: `${fontSize}px`,
+    } as CSSProperties;
     return (
-      <div className="profile-settings-font-preferences px-4 pb-6 pt-2">
-        <p className="profile-settings-note">اختر الخط الذي يناسبك؛ يُطبّق فوراً على الواجهة ويُحفظ على هذا الجهاز وفي حسابك.</p>
-        <div role="radiogroup" aria-label="نوع الخط">
-          {FONT_PREFERENCES.map(font => (
-            <button
-              key={font.id}
-              type="button"
-              role="radio"
-              aria-checked={fontPreference === font.id}
-              onClick={() => saveFontPreference(font.id)}
-              className="profile-settings-choice"
-            >
-              <span className="profile-settings-copy">
-                <span className="profile-settings-label">{font.label}</span>
-                <span className={`profile-settings-description ${font.previewClass}`}>تطبيق آني - تجربة تواصل عصرية وفخمة</span>
-              </span>
-              <span className={`profile-settings-radio${fontPreference === font.id ? ' is-selected' : ''}`} aria-hidden="true"><span /></span>
-            </button>
-          ))}
+      <div className="profile-settings-font-preferences font-settings-panel px-4 pb-6 pt-2">
+        <h3 className="font-settings-heading">الخطوط وحجم النص</h3>
+        <p className="profile-settings-note">اختر الخط وحجم النص لمعاينة فورية؛ لا يُطبّق على التطبيق ولا يُحفظ إلا عند الضغط على «حفظ وتطبيق».</p>
+        <div className="font-grid" id="fontGrid" role="radiogroup" aria-label="نوع الخط">
+          {FONT_PREFERENCES.map(font => {
+            const active = fontPreference === font.id;
+            return (
+              <button
+                key={font.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => setFontPreference(font.id)}
+                className={`font-option-btn${active ? ' active' : ''}`}
+              >
+                <span className="font-option-name">{font.label}</span>
+                <span className={`font-option-preview ${font.previewClass}`}>آني Aani</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="size-preview-text font-choice-preview font-preview-live" dir="rtl" aria-live="polite" style={previewStyle}>
+          معاينة: هذا نص تجريبي لمعاينة حجم النص ونوع الخط داخل تطبيق آني. 0123456789
         </div>
         <button
           type="button"
-          onClick={() => saveFontPreference(DEFAULT_FONT_PREFERENCE)}
-          disabled={fontPreference === DEFAULT_FONT_PREFERENCE}
-          className="profile-settings-action mt-4 w-full disabled:cursor-default disabled:opacity-50"
+          className="font-size-toggle"
+          id="toggleSizeBtn"
+          aria-expanded={sizeControlOpen}
+          aria-controls="sizeControlBox"
+          onClick={() => setSizeControlOpen(open => !open)}
         >
-          استعادة الخط الافتراضي (Alexandria)
+          <span>حجم النص الافتراضي</span>
+          <span className="font-size-value" id="currentSizeBadge">{fontSize}px</span>
         </button>
+        {sizeControlOpen ? (
+          <div className="size-control-box" id="sizeControlBox">
+            <div className="size-range-labels" dir="rtl">
+              <span>صغير (12px)</span>
+              <strong className="font-size-value" id="sliderValueLabel">{fontSize}px</strong>
+              <span>كبير (24px)</span>
+            </div>
+            <input
+              type="range"
+              id="fontSizeSlider"
+              className="size-slider"
+              min={MIN_FONT_SIZE}
+              max={MAX_FONT_SIZE}
+              step={1}
+              value={fontSize}
+              onChange={event => setFontSize(normalizeFontSize(event.target.value))}
+              aria-label="حجم النص"
+              aria-valuemin={MIN_FONT_SIZE}
+              aria-valuemax={MAX_FONT_SIZE}
+              aria-valuenow={fontSize}
+              aria-valuetext={`${fontSize} بكسل`}
+            />
+            <div className="size-preview-text font-preview-live" id="sizePreviewText" dir="rtl" style={previewStyle}>
+              هذا نص تجريبي لمعاينة حجم النص ونوع الخط داخل تطبيق آني. 0123456789
+            </div>
+          </div>
+        ) : null}
+        <button
+          type="button"
+          id="saveFontSettingsBtn"
+          className="save-settings-btn"
+          onClick={saveAndApplyFontSettings}
+        >
+          حفظ وتطبيق على التطبيق بالكامل
+        </button>
+        <button
+          type="button"
+          className="profile-settings-action reset-settings-btn mt-3 w-full"
+          onClick={restoreDefaultFontSettings}
+        >
+          استعادة الإعدادات الافتراضية (Alexandria · {DEFAULT_FONT_SIZE}px)
+        </button>
+        <p className="profile-settings-note mt-2">الخط الافتراضي: Alexandria — حجم النص الافتراضي {DEFAULT_FONT_SIZE}px.</p>
       </div>
     );
   }
