@@ -4695,7 +4695,7 @@ export default function MessagesPage({
                 <Avatar profile={currentProfile} large />
                 <span className="messages-account-identity">
                   <span
-                    className={`${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                    className={`${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0 max-w-full`}
                     data-name-row="true"
                   >
                     <FitSingleLineName
