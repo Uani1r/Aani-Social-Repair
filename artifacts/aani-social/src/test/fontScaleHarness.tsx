@@ -14,6 +14,7 @@ import { useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import '@/index.css';
+import { unscaledFontSize } from '@/lib/textScale';
 
 const HARNESS_CSS = `
 .fixture-css-text { font-size: 13px; }
@@ -25,8 +26,8 @@ const HARNESS_CSS = `
 .fixture-crumb::before { content: "‹"; font-size: 16px; }
 `;
 
-// font-scale: off — رمز غير نصي معلَّم (تعليق JS عادي يبقى بعد تحويل JSX)
-const MARKED_ICON_STYLE = { fontSize: 18 } as const;
+// font-scale: off — رمز غير نصي معلَّم يبقى ثابتاً (unscaledFontSize لا يحوّله المحوّل)
+const MARKED_ICON_STYLE = { fontSize: unscaledFontSize(18) } as const;
 
 const FIXED_BOX_STYLE = {
   display: 'inline-flex',

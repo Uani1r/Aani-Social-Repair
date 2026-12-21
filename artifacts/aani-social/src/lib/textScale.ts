@@ -28,6 +28,9 @@
  * 6. في المصدر inline: تعليق `font-scale: off` على السطر أو السطر السابق يبقي
  *    القيمة كما هي (بيانات طبقة قصة، أيقونة، معاينة حجم مطلقة).
  * 7. القيم الديناميكية في style تُحجَّم وقت التشغيل عبر `scaledFontSize(px)`.
+ * 8. الرموز ذات القيمة الثابتة التي قد يلتهم المحوّل تعليقها (تحويل JSX يحذف
+ *    التعليقات) تُكتب عبر `unscaledFontSize(px)` — تعبير ديناميكي لا يحوّله
+ *    المحوّل ويبقى ثابتاً وقت التشغيل (plus/★ وغيرها).
  *
  * التحويل idempotent: القيمة المحجَّمة أصلاً (مضروبة في --app-font-scale) لا
  * يُعاد ضربها. القيمة 0 تبقى 0، والقيم التي تستعمل var( أخرى تُحفظ أسماؤها
@@ -82,6 +85,11 @@ export function scaledFontSize(pixels: number | null | undefined): string | unde
   if (!Number.isFinite(pixels)) return undefined;
   if (pixels === 0) return '0px';
   return `calc(${pixels}px * ${SCALE_VAR_REFERENCE})`;
+}
+
+/** قيمة font-size نصّية ثابتة بلا تحجيم وقت التشغيل (رمز/أيقونة تبقى بحجمها). */
+export function unscaledFontSize(pixels: number): string {
+  return `${pixels}px`;
 }
 
 function isIdentChar(char: string): boolean {

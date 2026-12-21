@@ -13,6 +13,7 @@ import {
   scaleInlineFontSizeSource,
   scaleSourceText,
   scaledFontSize,
+  unscaledFontSize,
 } from './textScale';
 import {
   DEFAULT_FONT_SIZE,
@@ -358,7 +359,7 @@ function scanSource(relative: string, text: string): ScanHit[] {
       const exempt = lineExempt(text, found);
       const literal = isStaticStyleLiteral(value);
       const covered = value.includes('--app-font-scale') || value.includes('scaledFontSize(')
-        || value.includes('scaleFontSizeValue(');
+        || value.includes('scaleFontSizeValue(') || value.includes('unscaledFontSize(');
       hits.push({
         kind: 'fontSizeProp',
         index: found,
@@ -383,7 +384,8 @@ function scanSource(relative: string, text: string): ScanHit[] {
       if (isStyleAssignment) {
         const exempt = lineExempt(text, found);
         const literal = isStaticStyleLiteral(value);
-        const covered = value.includes('--app-font-scale') || value.includes('scaledFontSize(');
+        const covered = value.includes('--app-font-scale') || value.includes('scaledFontSize(')
+          || value.includes('unscaledFontSize(');
         hits.push({
           kind: 'fontSizeAssign',
           index: found,
@@ -674,6 +676,10 @@ test('تعليق font-scale: off في المصدر يُبقي القيمة (أي
   assert.equal(scaledFontSize(0), '0px');
   assert.equal(scaledFontSize(undefined), undefined);
   assert.equal(scaledFontSize(null), undefined);
+  // البديل الصريح للأيقونات الثابتة: لا يُحوَّل ولا يعتمد على تعليق يزيله تحويل JSX.
+  assert.equal(unscaledFontSize(18), '18px');
+  assert.equal(scaleInlineFontSizeSource('const icon = { fontSize: unscaledFontSize(30) };'),
+    'const icon = { fontSize: unscaledFontSize(30) };');
 });
 
 test('ماسح مستقل: لا حجم نص ثابت غير محجَّم ولا قيمة ديناميكية/سمة غير مغطاة في مصادر الواجهة', () => {

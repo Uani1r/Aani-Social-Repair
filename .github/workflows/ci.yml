@@ -1983,7 +1983,13 @@ jobs:
       # والأبعاد غير النصية وRTL لا تتغير — على Chromium وWebKit معاً.
       - name: Run the font scale browser tests
         working-directory: artifacts/aani-social
-        run: pnpm exec playwright test tests/browser/font-scale.spec.ts --project=chromium --project=webkit
+        run: |
+          set +e
+          pnpm exec playwright test tests/browser/font-scale.spec.ts --project=chromium --project=webkit > "$RUNNER_TEMP/font-browser.log" 2>&1
+          rc=$?
+          tail -n 20 "$RUNNER_TEMP/font-browser.log" || true
+          grep -A 20 -E '^  [0-9]+\) ' "$RUNNER_TEMP/font-browser.log" | head -80 || true
+          exit $rc
 
       # تكامل الإعلانين الحقيقيين (NativeAdFrame وReelAdSlide) مع مدير Native
       # Feed وهمي ودوال حجز معدودة عبر runtime المحقون للاختبار — بلا AdMob
