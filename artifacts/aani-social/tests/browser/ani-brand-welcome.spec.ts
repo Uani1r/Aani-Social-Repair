@@ -197,6 +197,17 @@ async function expectWelcomeStyle(page: Page) {
   }, WELCOME);
 }
 
+/**
+ * ينتظر عودة الشفافية إلى 1 بعد إلغاء التلاشي: إزالة is-leaving تُعيد اللون
+ * عبر انتقال CSS بالزمن الحقيقي (المتغيّر نفسه 180ms) — فتُقرأ القيمة بعد
+ * اكتمال الانتقال (poll قصير) لا في منتصفه.
+ */
+async function expectOpacityBackToOne(page: Page): Promise<void> {
+  await expect.poll(async () => Number.parseFloat((await expectWelcomeStyle(page))?.opacity ?? '0'), {
+    timeout: 3_000,
+  }).toBe(1);
+}
+
 test.describe('شعار Ani الكامل وشاشة التشغيل والترحيب', () => {
   test('التسلسل: قبعة A ثم رسم A معكوساً من (256,272) ثم n ثم i (الساق قبل النقطة)', async ({ page }) => {
     // إيقاف الحركة عند أول حالة (paused) يجعل قراءة الحالة الأولى حتمية:
@@ -535,14 +546,14 @@ test.describe('آلة حالة شاشة الترحيب (زمن متحكَّم ف
     await expectPhase(page, 'holding');
     const heldStyle = await expectWelcomeStyle(page);
     expect(heldStyle?.leaving).toBe(false);
-    expect(heldStyle?.opacity).toBe('1');
+    await expectOpacityBackToOne(page);
     await expect(page.locator('#welcome-finish-count')).toHaveAttribute('data-count', '0');
 
     // انتظار أطول من مدة التلاشي السابقة: الشاشة لا تختفي ولا onFinished.
     await page.clock.runFor(600);
     await expectPhase(page, 'holding');
     expect((await expectWelcomeStyle(page))?.leaving).toBe(false);
-    expect((await expectWelcomeStyle(page))?.opacity).toBe('1');
+    await expectOpacityBackToOne(page);
     await expect(page.locator('#welcome-finish-count')).toHaveAttribute('data-count', '0');
 
     // عودة الجاهزية: تلاشٍ جديد كامل (لا المؤقّت الملغى).
@@ -705,15 +716,29 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
         };
         return true;
       };
+      let pending = false;
       const capture = () => {
-        if (!readSnapshot()) {
-          window.requestAnimationFrame(capture);
-        }
+        // إطاران بعد ظهور الشاشة حتى تُطبَّق الأنماط المحقونة ثم يُقرأ الالتقاط
+        // مرة واحدة (WebKit قد يؤجّل تطبيق الورقة؛ القراءة فور الظهور تعطي
+        // قيماً غير نهائية). إن لم تظهر بعد تُعاد المحاولة في الإطار التالي.
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            pending = false;
+            if (!readSnapshot()) capture();
+          });
+        });
       };
-      const observer = new MutationObserver(capture);
+      const schedule = () => {
+        if (pending) return;
+        const holder = window as unknown as { __aaniWelcomeSnapshot?: unknown };
+        if (holder.__aaniWelcomeSnapshot) return;
+        pending = true;
+        capture();
+      };
+      const observer = new MutationObserver(schedule);
       document.addEventListener('DOMContentLoaded', () => {
         observer.observe(document.documentElement, { childList: true, subtree: true });
-        capture();
+        schedule();
       });
     });
     const startedAt = Date.now();
@@ -736,8 +761,15 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
         };
       }
     ).__aaniWelcomeSnapshot ?? null);
-    expect(snapshot, 'حالة الشاشة عند ظهورها').not.toBeNull();
-    if (!snapshot) return;
+    if (!snapshot) {
+      const state = await page.evaluate(() => ({
+        welcomeNow: document.querySelectorAll('.aani-welcome').length,
+        rootChild: (document.getElementById('root')?.firstElementChild?.className ?? '').slice(0, 80),
+        bodyStart: (document.body.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 160),
+      }));
+      expect(snapshot, JSON.stringify(state)).not.toBeNull();
+      return;
+    }
 
     // كل الفحوص في رسالة واحدة تُظهر الحالة كاملة عند أي إخفاق.
     const failures: string[] = [];
@@ -808,7 +840,7 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
     await page.clock.runFor(40);
     await clickControl(page, 'welcome-ready-false');
     await expectPhase(page, 'holding');
-    expect((await expectWelcomeStyle(page))?.opacity).toBe('1');
+    await expectOpacityBackToOne(page);
     await page.clock.runFor(400);
     await expectPhase(page, 'holding');
     await expect(page.locator('#welcome-finish-count')).toHaveAttribute('data-count', '1');

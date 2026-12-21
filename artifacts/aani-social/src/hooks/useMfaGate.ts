@@ -9,7 +9,7 @@
  * - أي طريقة دخول (بريد، اسم مستخدم، هاتف، Google، Apple) تنتهي بنفس الجلسة،
  *   فتخضع لنفس البوابة.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { resolveMfaGate, type AssuranceLevel, type MfaFactor } from '@/lib/accountMfa';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
@@ -63,11 +63,20 @@ function mapFactors(data: unknown): MfaFactor[] {
 
 export default function useMfaGate(userId: string | undefined) {
   const [state, setState] = useState<MfaGateState>(RESOLVING);
+  // آخر هوية حُسم لها قرار: هوية جديدة (أول تقييم أو تبديل حساب) تعيد الحالة
+  // إلى resolving حتى يصل قرارها — لا يُعتمد قرار حساب سابق أثناء التحقق.
+  // تجديد الرمز لنفس الهوية لا يعيد resolving فلا تلمع شاشة الانتظار بلا سبب.
+  const resolvedIdentityRef = useRef<string | null>(null);
 
   const evaluate = useCallback(async () => {
     if (!supabaseConfigured || !userId) {
+      resolvedIdentityRef.current = null;
       setState({ ...RESOLVING, status: 'allowed' });
       return;
+    }
+    if (resolvedIdentityRef.current !== userId) {
+      resolvedIdentityRef.current = userId;
+      setState(RESOLVING);
     }
 
     try {
