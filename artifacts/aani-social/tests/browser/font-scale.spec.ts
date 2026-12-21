@@ -756,36 +756,56 @@ test.describe('قائمة الخطوط وافتراضي Geeza Pro', () => {
   test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
 
   test('الخط الافتراضي Geeza Pro قبل أول رسم وبعد بيانات الحساب، وكل بطاقة «آني» بخطها', async ({ page }) => {
-    // يلتقط الخط المطبَّق وقت جاهزية DOM (بعد main.tsx وقبل بيانات الحساب):
-    // يجب أن يكون Geeza Pro، فلا تظهر Alexandria ثم تتبدّل.
+    // يلتقط أول قيمة محسوبة للخط على :root (أول ورقة أنماط/أول رسم): يجب أن
+    // تكون Geeza Pro، فلا تظهر Alexandria ثم تتبدّل عند تحميل بيانات الحساب.
     await page.addInitScript(() => {
-      const holder = window as unknown as { __firstFontFamily?: string };
-      const capture = () => {
-        if (holder.__firstFontFamily) return;
-        // أول قيمة تُكتب على :root (main.tsx قبل الرسم) — لا تعتمد على ترتيب
-        // DOMContentLoaded مع وحدات ESM في WebKit.
-        const value = document.documentElement.style.getPropertyValue('--app-font-family');
-        if (value) holder.__firstFontFamily = value;
+      const holder = window as unknown as { __firstRenderedFont?: string };
+      const poll = (attempts: number) => {
+        if (holder.__firstRenderedFont) return;
+        const root = document.documentElement;
+        const value = root ? getComputedStyle(root).getPropertyValue('--app-font-family').trim() : '';
+        if (value) {
+          holder.__firstRenderedFont = value;
+          return;
+        }
+        if (attempts < 300) window.requestAnimationFrame(() => poll(attempts + 1));
       };
-      const observer = new MutationObserver(capture);
-      observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
-      document.addEventListener('DOMContentLoaded', capture);
-      capture();
+      document.addEventListener('DOMContentLoaded', () => poll(0), { once: true });
+      poll(0);
     });
     // معطى الحساب الافتراضي في البديل هو alexandria (الافتراضي القديم في القاعدة).
     await page.goto('/profile?auth=user&font=alexandria', { waitUntil: 'domcontentloaded' });
     await openFontPicker(page);
 
     const applied = await page.evaluate(() => {
-      const holder = window as unknown as { __firstFontFamily?: string };
+      const holder = window as unknown as { __firstRenderedFont?: string };
+      // قاعدة :root في أوراق الأنماط المحلية: الخط المطبَّق قبل أي كتابة inline.
+      let cssRuleFont = '';
+      for (const sheet of Array.from(document.styleSheets)) {
+        let rules: CSSRuleList;
+        try {
+          rules = sheet.cssRules;
+        } catch {
+          continue;
+        }
+        for (const rule of Array.from(rules)) {
+          if (rule instanceof CSSStyleRule && rule.selectorText === ':root') {
+            const value = rule.style.getPropertyValue('--app-font-family');
+            if (value) cssRuleFont = value.trim();
+          }
+        }
+      }
       return {
-        first: holder.__firstFontFamily ?? '',
+        first: holder.__firstRenderedFont ?? '',
+        cssRuleFont,
         current: document.documentElement.style.getPropertyValue('--app-font-family'),
         scale: document.documentElement.style.getPropertyValue('--app-font-scale'),
         storedFont: window.localStorage.getItem('app_font_id'),
         bodyFontSize: getComputedStyle(document.body).fontSize,
       };
     });
+    expect(applied.cssRuleFont, 'قاعدة :root الافتراضية هي Geeza Pro').toContain('Geeza Pro');
+    expect(applied.cssRuleFont, 'لا Alexandria في قاعدة :root الافتراضية').not.toContain('Alexandria');
     expect(applied.first, 'الخط قبل أول رسم هو Geeza Pro').toContain('Geeza Pro');
     expect(applied.first, 'لا Alexandria قبل أول رسم').not.toContain('Alexandria');
     expect(applied.current, 'بعد تحميل بيانات الحساب (alexandria القديمة) يبقى Geeza Pro').toContain('Geeza Pro');

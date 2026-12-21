@@ -1,7 +1,7 @@
 # بناء APK Debug قابل للتثبيت، مع وحدات AdMob الأربع لـAndroid مُحشاة في الحزمة.
 #
 # - عند الطلب (`workflow_dispatch`)، أو على كل PR يغيّر الإعلانات أو إعداد
-#   Android أو هذا الملف، أو عند دفع على `main` (أو فرع `feat/android*`) يغيّرها.
+#   Android أو الخطوط أو هذا الملف، أو عند دفع على `main` (أو فرع `feat/android*`) يغيّرها.
 #   فكل بناء على `main` يُنتج artifact `aani-android-debug-apk` قابلاً للتنزيل؛
 #   `ci.yml` يبني `app-debug.apk` ويتحقق منه ولا يرفعه.
 # - معرّفات الوحدات أدناه **قيم عميل عامة**: تظهر داخل كل APK وتُرسل مع طلب
@@ -30,6 +30,15 @@ on:
       - '.github/workflows/android-debug-apk.yml'
       - 'artifacts/aani-social/.env.production'
       - 'artifacts/aani-social/package.json'
+      # الخطوط داخل APK: تغيّر الخط الافتراضي أو قائمة الخطوط أو أنماط الشاشات
+      # يغيّر أصول الويب المحزومة في APK، فيُبنى APK ويُرفع artifact أيضاً.
+      - 'artifacts/aani-social/index.html'
+      - 'artifacts/aani-social/src/index.css'
+      - 'artifacts/aani-social/src/main.tsx'
+      - 'artifacts/aani-social/src/App.tsx'
+      - 'artifacts/aani-social/src/lib/fontPreferences.ts'
+      - 'artifacts/aani-social/src/components/ProfileSettingsPreferences.tsx'
+      - 'artifacts/aani-social/src/pages/ProfilePage.css'
       - 'artifacts/aani-social/src/lib/ads/**'
       - 'artifacts/aani-social/src/lib/adReward*.ts'
       - 'artifacts/aani-social/src/components/ads/**'
@@ -51,6 +60,15 @@ on:
       - '.github/workflows/android-debug-apk.yml'
       - 'artifacts/aani-social/.env.production'
       - 'artifacts/aani-social/package.json'
+      # الخطوط داخل APK: تغيّر الخط الافتراضي أو قائمة الخطوط أو أنماط الشاشات
+      # يغيّر أصول الويب المحزومة في APK، فيُبنى APK ويُرفع artifact أيضاً.
+      - 'artifacts/aani-social/index.html'
+      - 'artifacts/aani-social/src/index.css'
+      - 'artifacts/aani-social/src/main.tsx'
+      - 'artifacts/aani-social/src/App.tsx'
+      - 'artifacts/aani-social/src/lib/fontPreferences.ts'
+      - 'artifacts/aani-social/src/components/ProfileSettingsPreferences.tsx'
+      - 'artifacts/aani-social/src/pages/ProfilePage.css'
       - 'artifacts/aani-social/src/lib/ads/**'
       - 'artifacts/aani-social/src/lib/adReward*.ts'
       - 'artifacts/aani-social/src/components/ads/**'
