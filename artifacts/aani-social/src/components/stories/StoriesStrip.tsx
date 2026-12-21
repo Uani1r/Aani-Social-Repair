@@ -149,6 +149,7 @@ export default function StoriesStrip({
               <UserIdentity
                 name={displayName(firstStory.author)}
                 username={firstStory.author?.username}
+                verified={(firstStory.author as { is_verified?: boolean } | null | undefined)?.is_verified === true}
                 className="unified-story-identity"
                 nameClassName="unified-story-name"
                 usernameClassName="unified-story-username"

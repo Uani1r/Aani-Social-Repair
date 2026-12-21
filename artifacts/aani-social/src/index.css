@@ -924,8 +924,7 @@ body {
 /* بداية واحدة ومدة متطابقة لإخفاء أشرطة الصفحة */
 .topbar.is-hidden,
 .mobile-nav.is-hidden,
-body.aani-chrome-hidden .topbar,
-body.aani-chrome-hidden .mobile-nav {
+body.aani-chrome-hidden .topbar {
   transition-duration: 160ms, 140ms;
 }
 
@@ -936,8 +935,7 @@ body.aani-chrome-hidden .topbar {
   pointer-events: none;
 }
 
-.mobile-nav.is-hidden,
-body.aani-chrome-hidden .mobile-nav {
+.mobile-nav.is-hidden {
   transform: translate3d(0, 120%, 0) scale(0.94);
   opacity: 0;
   pointer-events: none;
@@ -1006,6 +1004,23 @@ body.aani-chrome-hidden .mobile-nav {
   flex-wrap: wrap;
   align-items: baseline;
   row-gap: 2px;
+}
+
+/* الاسم وشارة التوثيق في صف أفقي واحد دائماً: الشارة ثابتة خارج صندوق التمرير،
+   والاسم يأخذ المساحة المتبقية ويصغر ثم يُمرَّر أفقياً داخل مساحته فقط. */
+.user-identity-name-row-badge-inline {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.user-identity-name-row-badge-inline > .user-identity-name {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.user-identity-name-row-badge-inline > .user-identity-badge {
+  flex: 0 0 auto;
+  flex-shrink: 0;
 }
 
 .user-identity-name {

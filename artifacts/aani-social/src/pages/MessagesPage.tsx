@@ -650,7 +650,7 @@ const GLOBAL_MESSAGE_EXPIRATION_OPTIONS: Array<{ seconds: number | null; label: 
   { seconds: 90 * 24 * 3600, label: '90 يوماً' },
 ];
 
-const PROFILE_FIELDS = 'id, username, full_name, display_name, avatar_url';
+const PROFILE_FIELDS = 'id, username, full_name, display_name, avatar_url, is_verified';
 const EMPTY_CONVERSATION_PREFERENCES: ConversationPreferences = {
   pinnedIds: [],
   archivedIds: [],

@@ -56,7 +56,7 @@ export function useStoryViewerData({
     if (viewerIds.length > 0) {
       const { data, error } = await supabase
         .from('profiles')
-        .select('id, username, full_name, display_name, avatar_url, gender, is_private')
+        .select('id, username, full_name, display_name, avatar_url, gender, is_private, is_verified')
         .in('id', viewerIds);
       if (error) {
         console.warn('[story views] تعذر تحميل ملفات المشاهدين والأعجاب:', error);

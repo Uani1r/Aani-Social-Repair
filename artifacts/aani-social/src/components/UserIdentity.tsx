@@ -72,7 +72,7 @@ export default function UserIdentity({
           عند الحاجة. والشارة مجاورة للاسم خارج صندوق التمرير، فلا تغيب مع اسم
           طويل يُمرَّر أفقياً ولا تُضغط ولا تُخفى. */}
       <div
-        className="user-identity-name-row"
+        className={`user-identity-name-row${showBadge ? ' user-identity-name-row-badge-inline' : ''}`}
         style={{ columnGap: `${NAME_ROW_GAP_PX}px` }}
         {...{ [NAME_ROW_ATTR]: 'true' }}
       >
@@ -83,6 +83,7 @@ export default function UserIdentity({
           contentClassName={`text-right ${nameClassName}`}
           onFitModeChange={setNameFitMode}
           onBaseFontSize={setNameBaseFontSize}
+          keepBadgeInline={showBadge}
         >
           {name}
         </FitSingleLineName>
