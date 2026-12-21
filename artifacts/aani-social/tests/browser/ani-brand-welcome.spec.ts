@@ -260,7 +260,8 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
 
   test('البوابات: غير مسجل يظهر الدخول، والملف الناقص يظهر الإكمال، والفشل يظهر الخطأ — بلا تجاوز', async ({ page }) => {
     // 1) غير مسجل: شاشة الدخول بعد شاشة الترحيب (المسار / يعرض بوابة الدخول).
-    await openColdStart(page, '/');
+    // بلا auth=user وبلا بحث (الوسيط الافتراضي هو '?auth=user').
+    await openColdStart(page, '/', '');
     await expect(page.locator(WELCOME)).toHaveCount(1, { timeout: 10_000 });
     await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
     await expect(page.locator('[aria-label="تسجيل الدخول السريع"]')).toBeVisible({ timeout: 15_000 });
