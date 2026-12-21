@@ -226,6 +226,7 @@ export default function StoryMediaStage({
               zIndex: layerOrder,
               color: textLayer.textColor || '#FFFFFF',
               fontFamily: textLayer.fontFamily || 'Cairo',
+              // font-scale: off — حجم طبقة القصة المحفوظ (يختاره المنشئ، لا يتبع مقياس نص المشاهد)
               fontSize: textLayer.fontSize ?? (currentStory.media_type === 'text' ? 30 : undefined),
               textAlign: textLayer.textAlign || 'center',
               overflowWrap: 'anywhere',

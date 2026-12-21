@@ -23,6 +23,7 @@ export default function GoldCoin({ size = 16, className = '' }: GoldCoinProps) {
       role="img"
       aria-label="عملة ذهبية"
       data-testid="gold-coin"
+      data-font-scale="off"
       focusable="false"
     >
       {/* الحافة الذهبية الداكنة */}

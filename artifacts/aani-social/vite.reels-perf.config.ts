@@ -5,6 +5,8 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, type Plugin } from 'vite';
 
+import { textScalePlugin } from './src/lib/textScaleVitePlugin';
+
 // Test-only config for the reels performance benchmark. It is the normal test
 // config except mediaPreload is NOT stubbed, so the real prefetch scheduler is
 // exercised by ReelsPage while the video bytes come from the local fixture.
@@ -48,7 +50,7 @@ function redirectSupabaseImportsToStub(): Plugin {
 
 export default defineConfig({
   root: rootDir,
-  plugins: [redirectSupabaseImportsToStub(), reelsPerfSpaFallback(), react(), tailwindcss()],
+  plugins: [redirectSupabaseImportsToStub(), reelsPerfSpaFallback(), react(), tailwindcss(), textScalePlugin()],
   resolve: {
     alias: {
       '@/lib/supabase': STUB_SUPABASE_MODULE,

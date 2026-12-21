@@ -96,7 +96,7 @@ export default function UserIdentity({
             {showBadge ? (
               <span
                 className="user-identity-badge"
-                style={nameBaseFontSize ? { fontSize: `${nameBaseFontSize}px` } : undefined}
+                style={nameBaseFontSize ? { /* font-scale: off — الحجم الأساسي مشتق من الخط المحسوم المحجَّم مسبقاً */ fontSize: `${nameBaseFontSize}px` } : undefined}
               >
                 <VerifiedBadge />
               </span>

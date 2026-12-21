@@ -257,6 +257,7 @@ export default function FitSingleLineName({
     // غامضة على صندوق عرضه غير محدَّد (WebKit قد يتجاهلها فيفيض النص عن صندوقه).
     content.style.minWidth = '0';
     content.style.maxWidth = 'none';
+    // font-scale: off — الحجم مُشتق من القياس المحسوم بالحجم المحجَّم (لا مضاعفة)
     content.style.fontSize = `${fontSize}px`;
     content.style.whiteSpace = 'nowrap';
     content.style.overflowWrap = 'normal';
@@ -289,6 +290,7 @@ export default function FitSingleLineName({
     content.style.whiteSpace = 'nowrap';
     content.style.overflowWrap = 'normal';
     content.style.wordBreak = 'normal';
+    // font-scale: off — الحجم مُشتق من القياس المحسوم بالحجم المحجَّم (لا مضاعفة)
     content.style.fontSize = `${base}px`;
     const fullWidth = singleLineContentWidth(content);
 

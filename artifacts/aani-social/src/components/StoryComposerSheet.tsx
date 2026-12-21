@@ -239,6 +239,7 @@ const StoryComposerSheet: React.FC<StoryComposerSheetProps> = ({
                                 top: `${layer.y}%`,
                                 transform: `translate(-50%, -50%) scale(${layer.scale ?? 1}) rotate(${layer.rotation ?? 0}deg)`,
                                 zIndex: layerOrder,
+                                // font-scale: off — معاينة أرشيف القصة تحتفظ بنسبة التصغير الأصلية 0.22
                                 fontSize: layer.fontSize ? `${layer.fontSize * 0.22}px` : undefined,
                                 color: layer.textColor || canvasStyle?.textColor || '#FFFFFF',
                                 fontFamily: layer.fontFamily || canvasStyle?.fontFamily || 'Cairo',

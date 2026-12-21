@@ -377,6 +377,7 @@ export default function StoryCreationEditor({
                       zIndex: layerOrder,
                       fontFamily: layer.fontFamily || 'Cairo',
                       color: layer.textColor || '#FFFFFF',
+                      // font-scale: off — حجم طبقة القصة المحفوظ (يختاره المنشئ، لا يتبع مقياس نص المشاهد)
                       fontSize: layer.fontSize ?? 30,
                       textAlign: layer.textAlign || 'center',
                       overflowWrap: 'anywhere',

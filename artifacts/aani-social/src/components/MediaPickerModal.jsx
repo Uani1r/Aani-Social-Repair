@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { unscaledFontSize } from '@/lib/textScale';
+
 export default function MediaPickerModal({ isOpen, onClose, onSelectComplete, existingImages = [] }) {
   const [activeTab, setActiveTab] = useState('photos');
   const [selectedIds, setSelectedIds] = useState([]);
@@ -284,7 +286,8 @@ const styles = {
     cursor: 'pointer',
   },
   addPhotoIcon: {
-    fontSize: '30px',
+    // font-scale: off — رمز زر إضافة الصورة (أيقونة)
+    fontSize: unscaledFontSize(30),
     lineHeight: 1,
   },
   hiddenInput: {
