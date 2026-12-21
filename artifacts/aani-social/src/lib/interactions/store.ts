@@ -25,47 +25,6 @@ const directHydration = new Map<string, number>();
 export const HYDRATION_TTL_MS = 20_000;
 let version = 0;
 
-export type LocalInteractionGroup = "like" | "repost" | "save";
-export type LocalInteractionRevisions = Record<LocalInteractionGroup, number>;
-
-const EMPTY_LOCAL_REVISIONS: LocalInteractionRevisions = {
-  like: 0,
-  repost: 0,
-  save: 0,
-};
-
-const localInteractionRevisions = new Map<string, LocalInteractionRevisions>();
-
-export function readLocalInteractionRevisions(
-  postId: string,
-  userId: string,
-): LocalInteractionRevisions {
-  return localInteractionRevisions.get(keyOf(postId, userId)) ?? EMPTY_LOCAL_REVISIONS;
-}
-
-export function markLocalInteractionCommitted(
-  postId: string,
-  userId: string,
-  groups: readonly LocalInteractionGroup[],
-): void {
-  const key = keyOf(postId, userId);
-  const current = localInteractionRevisions.get(key) ?? EMPTY_LOCAL_REVISIONS;
-  const next = { ...current };
-  for (const group of groups) next[group] = current[group] + 1;
-  localInteractionRevisions.set(key, next);
-}
-
-export function captureLocalInteractionRevisions(
-  postIds: readonly string[],
-  userId: string,
-): Map<string, LocalInteractionRevisions> {
-  const snapshots = new Map<string, LocalInteractionRevisions>();
-  for (const postId of postIds) {
-    snapshots.set(postId, readLocalInteractionRevisions(postId, userId));
-  }
-  return snapshots;
-}
-
 export function keyOf(postId: string, userId: string): string {
   return `${userId}:${postId}`;
 }
