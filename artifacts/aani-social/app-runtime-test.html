@@ -15,8 +15,9 @@
           profileFails: params.get('profile') === 'fail',
           // حساب جديد لم يكمل التسجيل: مسار onboarding (بوابة الإكمال).
           onboardingIncomplete: params.get('onboarding') === 'incomplete',
-          // حالة MFA للبوابة: required (شاشة التحدي) أو pending (طلب لا يُحسم).
-          mfaFixture: params.get('mfa') === 'required' || params.get('mfa') === 'pending'
+          // حالة MFA للبوابة: required (شاشة التحدي)، pending (طلب لا يُحسم)،
+          // أو switch (الحساب A مسموح والحساب B معلّق).
+          mfaFixture: ['required', 'pending', 'switch'].includes(params.get('mfa'))
             ? params.get('mfa')
             : undefined,
           // حالة التعطيل: suspended أو pending أو error (اختبار البوابة).

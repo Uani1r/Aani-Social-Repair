@@ -25,8 +25,8 @@ export type AppRuntimeConfig = {
   profileFails: boolean;
   /** حساب جديد لم يكمل التسجيل: يُختبر مسار onboarding (بوابة الإكمال). */
   onboardingIncomplete?: boolean;
-  /** حالة MFA: مطلوبة (aal1 مع عامل مؤكد → شاشة التحدي) أو معلّقة (طلب لا يُحسم → بوابة تنتظر). */
-  mfaFixture?: 'required' | 'pending';
+  /** حالة MFA: مطلوبة (aal1 مع عامل مؤكد → شاشة التحدي)، معلّقة (طلب لا يُحسم → بوابة تنتظر)، أو switch (الحساب A مسموح والحساب B معلّق). */
+  mfaFixture?: 'required' | 'pending' | 'switch';
   /** حالة التعطيل: حساب معلّق، أو تحقق معلّق (بوابة تنتظر)، أو فشل تحقق. */
   suspensionFixture?: 'suspended' | 'pending' | 'error';
   /** فشل جلب رسائل المحادثة: يُختبر أنّ عطل التحميل لا يُسقط التطبيق. */
@@ -429,6 +429,10 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
 
   const currentSession = () => (signedOut ? null : sessionFor(currentAccount));
   const currentUser = () => (signedOut ? null : sessionFor(currentAccount).user);
+  // معطى switch: طلب MFA للحساب B لا يُحسم أبداً (A مسموح) — يُحسب للحساب
+  // الحالي لحظة النداء، فلا يُجمّد على حساب A بعد تبديل الجلسة.
+  const mfaPending = () => config.mfaFixture === 'pending'
+    || (config.mfaFixture === 'switch' && currentAccount.id === ACCOUNTS['account-b'].id);
 
   const notify = (event: string) => {
     const session = currentSession();
@@ -450,7 +454,9 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         if (!user) return Promise.resolve({ data: { user: null }, error: null });
         const appMetadata = {
           ...((user as { app_metadata?: Record<string, unknown> }).app_metadata ?? {}),
-          ...(config.mfaFixture ? { mfa_enabled: true } : {}),
+          ...(config.mfaFixture === 'required' || config.mfaFixture === 'pending'
+            ? { mfa_enabled: true }
+            : {}),
         };
         return Promise.resolve({ data: { user: { ...user, app_metadata: appMetadata } }, error: null });
       },
@@ -475,8 +481,10 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       },
       mfa: {
         // طلب لا يُحسم أبداً: تبقى حالة MFA 'resolving' (البوابة لا تُحسم).
+        // في معطى switch: الحساب A يُحسم مسموحاً (بلا mfa_enabled)، والحساب B
+        // يبقى معلّقاً — لاختبار تبديل حساب لا يُعتمد فيه قرار الحساب السابق.
         getAuthenticatorAssuranceLevel: () => {
-          if (config.mfaFixture === 'pending') return new Promise(() => undefined);
+          if (mfaPending()) return new Promise(() => undefined);
           if (config.mfaFixture === 'required') {
             return Promise.resolve({
               data: { currentLevel: 'aal1', nextLevel: 'aal2', currentAuthenticationMethods: [] },
@@ -489,7 +497,7 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
           });
         },
         listFactors: () => {
-          if (config.mfaFixture === 'pending') return new Promise(() => undefined);
+          if (mfaPending()) return new Promise(() => undefined);
           if (config.mfaFixture === 'required') {
             const factor = {
               id: 'factor-totp-aani-test',
