@@ -174,8 +174,9 @@ function writeStorageItem(key: string, value: string): void {
   }
 }
 
+/** يقبل المعرّفات الجديدة والقديمة معاً (للتوافق مع القيم المحفوظة قديماً). */
 export function isFontPreference(value: unknown): value is FontPreference {
-  return typeof value === 'string' && FONT_PREFERENCES.some(font => font.id === value);
+  return normalizeFontId(value) !== null;
 }
 
 /** يقبل المعرّفات الجديدة والقديمة؛ أي قيمة أخرى تعود إلى الخط الافتراضي. */

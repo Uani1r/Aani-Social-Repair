@@ -69,7 +69,7 @@ import {
 import { forgetMediaFailure, useMediaUrl } from '@/lib/mediaAccess';
 import { probeMediaFailureOnce } from '@/lib/mediaProbe';
 import { SignedImage } from '@/components/SignedMedia';
-import { fontPreferenceLabel, readLocalFontPreference, resolveFontPreference } from '@/lib/fontPreferences';
+import { fontPreferenceLabel, readLocalFontSize, readStoredLocalFontPreference, resolveFontPreference } from '@/lib/fontPreferences';
 import { readLocalBlockedUserIds, readLocalMutedUserIds, writeLocalBlockedUserIds, writeLocalMutedUserIds } from '@/lib/comments/localModeration';
 import { deviceSignOutDeps } from '@/lib/pushNotifications';
 import { endSessionAfterAccountDeletion, signOutThisDevice } from '@/lib/pushSignOut';
@@ -940,7 +940,8 @@ export default function ProfilePage({
   const showPublicJob = Boolean(person?.show_job && profileJob);
   const formattedBirthDate = formatProfileBirthDate(profileBirthDate);
   const showPublicBirthDate = Boolean(person?.show_birth_date && formattedBirthDate);
-  const currentFontLabel = fontPreferenceLabel(resolveFontPreference(person?.font_preference, readLocalFontPreference()));
+  const currentFontLabel = fontPreferenceLabel(resolveFontPreference(person?.font_preference, readStoredLocalFontPreference()));
+  const currentFontSize = readLocalFontSize();
   // شارة المزوّد تظهر لـGoogle/Apple/الهاتف فقط: لا شارة «البريد الإلكتروني»
   // مكررة بجانب عنوان حقل البريد.
   const authProviderBadgeLabel = providerBadgeLabel(authProvider);
@@ -2898,7 +2899,7 @@ export default function ProfilePage({
                   appearance: 'المظهر',
                   language: 'اللغة',
                   'media-quality': 'جودة الوسائط',
-                  'font-style': 'نوع الخط',
+                  'font-style': 'الخطوط وحجم النص',
                 } as Record<SettingsScreen, string>)[settingsScreen]}
               </h2>
               <button type="button" aria-label="إغلاق الإعدادات" className="profile-settings-close" onClick={closeSettingsOverlay}>
@@ -3003,7 +3004,7 @@ export default function ProfilePage({
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('font-style')}>
-                    <span className="profile-settings-copy"><span className="profile-settings-label">نوع الخط</span><span className="profile-settings-description">{currentFontLabel}</span></span>
+                    <span className="profile-settings-copy"><span className="profile-settings-label">الخطوط وحجم النص</span><span className="profile-settings-description">{currentFontLabel} · {currentFontSize}px</span></span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <p className="profile-settings-subscriptions-heading -mx-5 text-xs text-neutral-500 font-semibold px-5 pt-4 pb-1">الدعم والمعلومات</p>

@@ -3,7 +3,7 @@
 
 /* 2. استدعاء Tailwind 4 */
 /* مكتبة خطوط نص القصة: خطوط عربية متنوعة (رسمية، نسخ ورقعة، كوفية، حركية) */
-@import url('https://fonts.googleapis.com/css2?family=Aref+Ruqaa:wght@400;700&family=Aref+Ruqaa+Ink:wght@400;700&family=Reem+Kufi:wght@400;700&family=Noto+Kufi+Arabic:wght@400;700&family=Noto+Naskh+Arabic:wght@400;700&family=Scheherazade+New:wght@400;700&family=Lateef:wght@400;700&family=El+Messiri:wght@400;700&family=Changa:wght@400;700&family=Mada:wght@400;700&family=Markazi+Text:wght@400;700&family=Harmattan:wght@400;700&family=Baloo+Bhaijaan+2:wght@400;700&family=Kufam:wght@400;700&family=Marhey:wght@400;700&family=Readex+Pro:wght@400;700&family=Rubik:wght@400;700&family=Rakkas&family=Lalezar&family=Katibeh&family=Jomhuria&family=Qahiri&family=Gulzar&family=Vibes&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Aref+Ruqaa:wght@400;700&family=Aref+Ruqaa+Ink:wght@400;700&family=Reem+Kufi:wght@400;700&family=Noto+Kufi+Arabic:wght@400;700&family=Scheherazade+New:wght@400;700&family=Lateef:wght@400;700&family=El+Messiri:wght@400;700&family=Changa:wght@400;700&family=Mada:wght@400;700&family=Markazi+Text:wght@400;700&family=Harmattan:wght@400;700&family=Baloo+Bhaijaan+2:wght@400;700&family=Kufam:wght@400;700&family=Marhey:wght@400;700&family=Rubik:wght@400;700&family=Rakkas&family=Lalezar&family=Katibeh&family=Jomhuria&family=Qahiri&family=Gulzar&family=Vibes&display=swap');
 
 /* خطوط إنجليزية لنص القصة */
 @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;700&family=Playfair+Display:wght@400;700&family=Courier+Prime:wght@400;700&family=Cormorant+Garamond:wght@400;700&family=Great+Vibes&family=Creepster&family=Bebas+Neue&display=swap');
@@ -76,10 +76,33 @@
   --font-serif: var(--app-font-serif);
 }
 
+/* 4.1 أحجام نصوص Tailwind تتبع --app-font-scale (نسبة الحجم إلى 16px):
+   تُضرب قيم text-xs … text-9xl في النسبة وقت التشغيل، بينما تبقى مسافات rem
+   (--spacing) وأبعاد العناصر كما هي لأن font-size على html لا يُلمس.
+   ارتفاعات الأسطر الافتراضية نسبية (بدون وحدة) فتتبع حجم الخط تلقائياً. */
+@theme inline {
+  --text-xs: calc(0.75rem * var(--app-font-scale));
+  --text-sm: calc(0.875rem * var(--app-font-scale));
+  --text-base: calc(1rem * var(--app-font-scale));
+  --text-lg: calc(1.125rem * var(--app-font-scale));
+  --text-xl: calc(1.25rem * var(--app-font-scale));
+  --text-2xl: calc(1.5rem * var(--app-font-scale));
+  --text-3xl: calc(1.875rem * var(--app-font-scale));
+  --text-4xl: calc(2.25rem * var(--app-font-scale));
+  --text-5xl: calc(3rem * var(--app-font-scale));
+  --text-6xl: calc(3.75rem * var(--app-font-scale));
+  --text-7xl: calc(4.5rem * var(--app-font-scale));
+  --text-8xl: calc(6rem * var(--app-font-scale));
+  --text-9xl: calc(8rem * var(--app-font-scale));
+}
+
 /* 5. التعريفات والألوان المتغيرة */
 :root {
   --app-font-family: 'Alexandria', sans-serif;
   --app-font-sans: var(--app-font-family);
+  /* حجم النص الأساسي (16px افتراضاً) ونسبة التحجيم التي يضبطها اختيار الحجم. */
+  --app-font-size: 16px;
+  --app-font-scale: 1;
 }
 
 :root:not(.light), .dark {
@@ -131,10 +154,36 @@
 }
 
 .font-preview-alexandria { font-family: 'Alexandria', sans-serif !important; }
-.font-preview-ibm-plex-sans-arabic { font-family: 'IBM Plex Sans Arabic', sans-serif !important; }
+.font-preview-ibm-plex-sans-arabic,
+.font-preview-ibm-plex { font-family: 'IBM Plex Sans Arabic', sans-serif !important; }
 .font-preview-tajawal { font-family: 'Tajawal', sans-serif !important; }
 .font-preview-cairo { font-family: 'Cairo', sans-serif !important; }
-.font-preview-noto-sans-arabic { font-family: 'Noto Sans Arabic', sans-serif !important; }
+.font-preview-noto-sans-arabic,
+.font-preview-noto-sans { font-family: 'Noto Sans Arabic', sans-serif !important; }
+.font-preview-sf-arabic { font-family: 'SF Arabic', -apple-system, BlinkMacSystemFont, 'IBM Plex Sans Arabic', sans-serif !important; }
+.font-preview-sf-rounded { font-family: 'SF Arabic Rounded', 'SF Pro Rounded', ui-rounded, 'Readex Pro', sans-serif !important; }
+.font-preview-sf-display { font-family: 'SF Pro Display', 'SF Arabic', -apple-system, 'Vazirmatn', sans-serif !important; }
+.font-preview-geeza-pro { font-family: 'Geeza Pro', 'Noto Naskh Arabic', serif !important; }
+.font-preview-vazirmatn { font-family: 'Vazirmatn', sans-serif !important; }
+.font-preview-readex-pro { font-family: 'Readex Pro', sans-serif !important; }
+.font-preview-noto-naskh { font-family: 'Noto Naskh Arabic', serif !important; }
+.font-preview-mono-hybrid { font-family: 'JetBrains Mono', 'IBM Plex Sans Arabic', monospace !important; }
+
+/* معاينة حيّة للخط المختار مؤقتاً: العائلة تأتي من متغيّر CSS يضبطه الإعداد،
+   فلا تستبدلها قاعدة الخط العامة `* { font-family … !important }`. */
+.font-preview-live {
+  font-family: var(--font-preview-family, var(--app-font-family)) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* الأرقام المتساوية للأرصدة والعملات والأسعار والنقاط والإحصائيات والجداول
+   والتوقيتات؛ لا تُفرض على كل النصوص ولا تستبدل الخط العربي المختار. */
+table,
+time,
+.app-tabular-nums,
+[data-tabular-nums] {
+  font-variant-numeric: tabular-nums;
+}
 
 html, body, #root {
   width: 100%;
@@ -152,6 +201,8 @@ body {
   margin: 0;
   background-color: var(--app-canvas, #000) !important;
   font-family: var(--app-font-sans);
+  /* النصوص التي لا تحدد حجماً ترث حجم النص المختار (16px افتراضاً). */
+  font-size: var(--app-font-size);
   -webkit-font-smoothing: antialiased;
   overscroll-behavior-y: none;
 }

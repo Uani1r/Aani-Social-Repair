@@ -163,7 +163,7 @@ test('المعرّفات القديمة تُقبل وتُحوّل، والقيم
   assert.equal(normalizeFontPreference(null), 'alexandria');
   assert.equal(normalizeFontPreference(undefined), 'alexandria');
   assert.equal(normalizeFontPreference(12), 'alexandria');
-  assert.equal(isFontPreference('ibm-plex-sans-arabic'), false);
+  assert.equal(isFontPreference('ibm-plex-sans-arabic'), true);
   assert.equal(fontPreferenceLabel('ibm-plex-sans-arabic'), 'IBM Plex Arabic');
   assert.equal(fontPreferenceLabel('not-a-font'), 'Alexandria');
 });

@@ -45,7 +45,13 @@ import { useModalBodyScrollLock } from '@/hooks/useModalBodyScrollLock';
 import { useInteractionRealtime } from '@/lib/interactions';
 import type { StoryRow as StoryDmCardStory } from '@/components/StoryDmCard';
 import { readLocalUserPreferences, saveLocalUserPreferences, userPreferencesFromProfile } from '@/lib/userPreferences';
-import { applyFontPreference, readLocalFontPreference, resolveFontPreference } from '@/lib/fontPreferences';
+import {
+  applyFontSettings,
+  readLocalFontPreference,
+  readLocalFontSize,
+  readStoredLocalFontPreference,
+  resolveFontPreference,
+} from '@/lib/fontPreferences';
 import { AUTH_GATE_MESSAGES, resolveAuthGate } from '@/lib/authGate';
 import { fullNameFromProvider, onboardingIsComplete, suggestedUsernameFromProvider } from '@/lib/onboarding';
 import { PROFILE_COMPLETION_MESSAGES } from '@/lib/profileCompletion';
@@ -197,7 +203,8 @@ function App() {
   useEffect(() => {
     const root = document.documentElement;
     if (!user?.id) {
-      applyFontPreference(readLocalFontPreference());
+      // بلا حساب: المحفوظ محلياً (الخط والحجم) يُطبّق كما هو، بلا كتابة جديدة.
+      applyFontSettings(readLocalFontPreference(), readLocalFontSize());
       setTheme('dark');
       root.lang = 'ar';
       root.dir = 'rtl';
@@ -205,7 +212,12 @@ function App() {
     }
     const preferences = userPreferencesFromProfile(profile, readLocalUserPreferences(user.id));
     saveLocalUserPreferences(user.id, preferences);
-    applyFontPreference(resolveFontPreference(profile?.font_preference, readLocalFontPreference()));
+    // الاختيار المحلي الحديث (app_font_id) يسبق قيمة الحساب القديمة؛ ولو لم
+    // يوجد اختيار محلي تُقرأ قيمة الحساب المتوافقة مع قيد قاعدة البيانات.
+    applyFontSettings(
+      resolveFontPreference(profile?.font_preference, readStoredLocalFontPreference()),
+      readLocalFontSize(),
+    );
     setTheme(preferences.appearance);
     root.lang = preferences.language;
     root.dir = preferences.language === 'ar' ? 'rtl' : 'ltr';
