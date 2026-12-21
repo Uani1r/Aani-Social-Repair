@@ -114,6 +114,18 @@ jobs:
           grep -q 'com.google.android.gms.ads.APPLICATION_ID' "$MANIFEST"
           echo "OK: debug build compiled the activity, the WebChromeClient and the manifest"
 
+      # موارد أيقونات الشعار داخل APK المبني فعلاً: aapt2 من Android SDK يفحص
+      # mipmap/ic_launcher وmipmap/ic_launcher_round وdrawable/ic_launcher_foreground
+      # وdrawable/ic_stat_aani وخلفية سوداء #ff000000 ومراجع البيان — ويفشل عند أي نقص.
+      - name: Verify the packaged icon resources in the debug APK
+        working-directory: artifacts/aani-social/android
+        run: |
+          set -euo pipefail
+          MANIFEST="$(find app/build -path '*merged_manifest*' -name AndroidManifest.xml -print -quit || true)"
+          bash ../scripts/branding/verify-apk-icons.sh \
+            app/build/outputs/apk/debug/app-debug.apk \
+            "${MANIFEST:-}"
+
   typecheck-and-build:
     name: Typecheck and build
     runs-on: ubuntu-latest

@@ -329,6 +329,17 @@ jobs:
           }
           echo "OK: app-debug.apk is a valid archive of $SIZE bytes with the configured Android units only"
 
+      # موارد الأيقونات المعبأة: يُفحص جدول موارد APK الفعلي بـaapt2 (Android SDK)
+      # والبيان المدمج — يفشل إذا غاب مورد أو ظهر مرجع قديم @mipmap/ic_launcher_foreground.
+      - name: Verify the packaged icon resources in the APK with aapt2
+        working-directory: artifacts/aani-social/android
+        run: |
+          set -euo pipefail
+          MANIFEST="$(find app/build -path '*merged_manifest*' -name AndroidManifest.xml -print -quit || true)"
+          bash ../scripts/branding/verify-apk-icons.sh \
+            app/build/outputs/apk/debug/app-debug.apk \
+            "${MANIFEST:-}"
+
       - name: Write the APK summary
         working-directory: artifacts/aani-social/android
         run: |

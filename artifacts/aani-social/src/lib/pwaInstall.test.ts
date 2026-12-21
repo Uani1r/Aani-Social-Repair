@@ -176,6 +176,17 @@ test('manifest يعلن أيقونات PNG بمقاساتها الفعلية و�
     'the maskable PNG icon is kept with its purpose',
   );
 
+  // أيقونة الإشعارات ليست أيقونة تثبيت: لا تُعلن في Manifest كأيقونة تطبيق.
+  assert(
+    !pngIcons.some(icon => icon.src === '/icons/aani-notification.png'),
+    'the notification icon is not a manifest install icon',
+  );
+  assert.equal(
+    icons.some(icon => String(icon.src || '').includes('aani-notification')),
+    false,
+    'no manifest icon entry points at aani-notification',
+  );
+
   const svgIcons = icons.filter(icon => icon.type === 'image/svg+xml');
   assert(svgIcons.length >= 1, 'the scalable source icon is still declared');
   for (const icon of svgIcons) {
@@ -490,6 +501,42 @@ test('أيقونة الإشعار PNG شفافة الخلفية بلا خلفي�
   assert(sampleRatio(image, isTransparent) > 0.3, 'الخلفية شفافة');
   assert(sampleRatio(image, isWhite) > 0.02, 'الشعار الأبيض مرسوم');
   assert.equal(sampleRatio(image, isBlack), 0, 'لا خلفية مصمتة');
+});
+
+test('أيقونة الإشعارات ليست أيقونة تثبيت في Manifest وعامل الخدمة ما زال يستخدمها', () => {
+  const manifestIcons = (manifest.icons ?? []).map(icon => String(icon.src ?? ''));
+  assert.equal(
+    manifestIcons.includes('/icons/aani-notification.png'),
+    false,
+    'أيقونة الإشعارات ليست أيقونة تثبيت في Manifest',
+  );
+  assert.equal(
+    manifestIcons.some(src => src.includes('aani-notification')),
+    false,
+    'لا مدخل تثبيت في Manifest لأيقونة الإشعارات',
+  );
+  // أيقونات التثبيت الرسمية باقية: 192 و512 و512 maskable.
+  assert(manifestIcons.includes('/icons/icon-192.png'), 'أيقونة التثبيت 192 باقية');
+  assert(manifestIcons.includes('/icons/icon-512.png'), 'أيقونة التثبيت 512 باقية');
+  assert(
+    manifestIcons.includes('/icons/icon-512-maskable.png'),
+    'أيقونة التثبيت maskable باقية',
+  );
+  const maskable = (manifest.icons ?? []).find(icon => icon.src === '/icons/icon-512-maskable.png');
+  assert.equal(maskable?.purpose, 'maskable', 'أيقونة maskable باقية بنوعها');
+
+  // الملف نفسه باقٍ، وعامل الخدمة ما زال يستخدمه أيقونةً للإشعار.
+  assert.equal(
+    existsSync(join(PUBLIC_DIR, 'icons/aani-notification.png')),
+    true,
+    'ملف أيقونة الإشعارات باقٍ في public/icons',
+  );
+  const serviceWorker = read(PUBLIC_DIR, 'firebase-messaging-sw.js');
+  assert.equal(
+    serviceWorker.includes("icon: '/icons/aani-notification.png'"),
+    true,
+    'عامل الخدمة ما زال يستخدم أيقونة الإشعارات',
+  );
 });
 
 test('عامل الخدمة يستخدم أيقونة الإشعار PNG الشفافة', () => {

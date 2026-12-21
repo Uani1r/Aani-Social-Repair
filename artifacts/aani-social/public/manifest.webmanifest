@@ -33,12 +33,6 @@
       "purpose": "maskable"
     },
     {
-      "src": "/icons/aani-notification.png",
-      "type": "image/png",
-      "sizes": "192x192",
-      "purpose": "any"
-    },
-    {
       "src": "/icons/icon.svg",
       "type": "image/svg+xml",
       "sizes": "any",
