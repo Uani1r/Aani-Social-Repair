@@ -24,6 +24,7 @@ const WELCOME_I_STEM = '.aani-welcome-i-stem';
 const WELCOME_I_DOT = '.aani-welcome-i-dot';
 const WELCOME_CAP = '.aani-welcome-cap';
 const WELCOME_GREETING = '.aani-welcome-greeting';
+const WELCOME_MARK = '.aani-welcome-mark';
 const HEADER = 'header.unified-top-header';
 const HEADER_LOGO = '.unified-profile-section';
 const HEADER_WORDMARK = '.unified-wordmark-logo';
@@ -162,7 +163,8 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
       cap: WELCOME_CAP,
       dot: WELCOME_I_DOT,
       greeting: WELCOME_GREETING,
-      wordmark: HEADER_WORDMARK,
+      // شعار شاشة الترحيب نفسه (لا شعار الهيدر: قد لا يكون قد رُكّب بعد في WebKit).
+      wordmark: WELCOME_MARK,
     });
     expect(paths.a.startsWith('M 256 272')).toBe(true);
     expect(paths.n.startsWith('M 362 336')).toBe(true);
