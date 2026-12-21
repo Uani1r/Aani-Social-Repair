@@ -118,7 +118,9 @@ export function createRealtimeChangeProcessor(
       if (typeof record.comments_count === "number") counts.comments = record.comments_count;
       if (typeof record.reposts_count === "number") counts.reposts = record.reposts_count;
       if (typeof record.shares_count === "number") counts.shares = record.shares_count;
-      deps.patchCache(postId, deps.userId, counts);
+      if (Object.keys(counts).length > 0) {
+        deps.patchCache(postId, deps.userId, counts);
+      }
       scheduleHydration(postId);
       return;
     }

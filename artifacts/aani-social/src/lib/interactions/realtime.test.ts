@@ -344,7 +344,7 @@ test('DELETE reposts with primary-key-only old dispatches aani:repost-changed wi
   unregisterProfile();
 });
 
-test('DELETE posts with primary-key-only old uses old.id for count update and hydration without replacing the list', () => {
+test('DELETE posts with primary-key-only old uses old.id for hydration without requiring counters or replacing the list', () => {
   const userId = 'delete-posts-user';
   const harness = createHarness(userId);
   const feedEvents = new FakeEventTarget();
@@ -361,24 +361,12 @@ test('DELETE posts with primary-key-only old uses old.id for count update and hy
   harness.fire('posts', {
     eventType: 'DELETE',
     new: {},
-    old: {
-      id: 'deleted-post-id',
-      likes_count: 4,
-      comments_count: 2,
-      reposts_count: 1,
-      shares_count: 3,
-    },
+    old: { id: 'deleted-post-id' },
   });
 
   assert.equal(refreshCalls.length, 0);
   assert.equal(harness.events.length, 0);
-  assert.deepEqual(harness.patches, [
-    {
-      postId: 'deleted-post-id',
-      userId,
-      patch: { likes: 4, comments: 2, reposts: 1, shares: 3 },
-    },
-  ]);
+  assert.equal(harness.patches.length, 0);
   assert.equal(harness.timers.length, 1);
   assert.equal(harness.timers[0]?.ms, POST_HYDRATION_FLUSH_MS);
 
