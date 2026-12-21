@@ -2,7 +2,6 @@ import { useEffect, useRef } from 'react';
 
 import { drawStoryStroke, type StoryDrawStroke } from '@/lib/appShared';
 import { useMediaUrl } from '@/lib/mediaAccess';
-import { scaledFontSize } from '@/lib/textScale';
 import StoryImageSticker from '@/components/StoryImageSticker';
 import type { StoryCanvasStyleOverlay, StoryImageOverlay, StoryMediaTransformOverlay, StoryTextOverlay } from '@/components/stories/types';
 import type { StoryViewerProps } from './types';
@@ -227,7 +226,8 @@ export default function StoryMediaStage({
               zIndex: layerOrder,
               color: textLayer.textColor || '#FFFFFF',
               fontFamily: textLayer.fontFamily || 'Cairo',
-              fontSize: scaledFontSize(textLayer.fontSize ?? (currentStory.media_type === 'text' ? 30 : undefined)),
+              // font-scale: off — حجم طبقة القصة المحفوظ (يختاره المنشئ، لا يتبع مقياس نص المشاهد)
+              fontSize: textLayer.fontSize ?? (currentStory.media_type === 'text' ? 30 : undefined),
               textAlign: textLayer.textAlign || 'center',
               overflowWrap: 'anywhere',
               lineHeight: 1.35,

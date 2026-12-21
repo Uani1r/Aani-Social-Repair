@@ -682,6 +682,54 @@ test('تعليق font-scale: off في المصدر يُبقي القيمة (أي
     'const icon = { fontSize: unscaledFontSize(30) };');
 });
 
+test('قصص: حجم طبقات النص المحفوظ مستقل عن مقياس التطبيق وبلا scaledFontSize', () => {
+  const storyFiles = [
+    'components/story/StoryMediaStage.tsx',
+    'components/StoryCreationEditor.tsx',
+    'components/story/TextOnlyStoryCanvas.tsx',
+    'components/StoryEditorTools.tsx',
+    'components/StoryComposerSheet.tsx',
+  ];
+  for (const file of storyFiles) {
+    const source = read(file);
+    assert.equal(source.includes('scaledFontSize'), false, `${file}: لا scaledFontSize`);
+    assert.match(source, /font-scale:\s*off/, `${file}: تعليق عزل محتوى القصة`);
+  }
+
+  // الحجم الأصلي المحفوظ يبقى كما هو في كل مواضع العرض والتحرير.
+  assert.ok(
+    read('components/story/StoryMediaStage.tsx')
+      .includes("fontSize: textLayer.fontSize ?? (currentStory.media_type === 'text' ? 30 : undefined)"),
+    'عارض القصة يحفظ حجم الطبقة',
+  );
+  assert.ok(read('components/StoryCreationEditor.tsx').includes('fontSize: layer.fontSize ?? 30'));
+  assert.ok(read('components/story/TextOnlyStoryCanvas.tsx').includes('fontSize: layer.fontSize ?? 30'));
+  assert.ok(read('components/StoryEditorTools.tsx').includes('fontSize: activeFontSize'));
+  assert.ok(
+    read('components/StoryComposerSheet.tsx')
+      .includes('fontSize: layer.fontSize ? `${layer.fontSize * 0.22}px` : undefined'),
+    'معاينة الأرشيف تحتفظ بنسبة 0.22 الأصلية',
+  );
+
+  // تحويلات الطبقة (scale/rotation) ومواضعها لم تتغير.
+  const stage = read('components/story/StoryMediaStage.tsx');
+  assert.ok(
+    stage.includes('transform: `translate(-50%, -50%) scale(${textLayer.scale ?? 1}) rotate(${textLayer.rotation ?? 0}deg)`'),
+    'scale/rotation محفوظان',
+  );
+  assert.ok(stage.includes('top: `${textLayer.y}%`') && stage.includes('left: `${textLayer.x}%`'), 'موضع الطبقة محفوظ');
+  assert.ok(
+    read('components/StoryComposerSheet.tsx')
+      .includes('transform: `translate(-50%, -50%) scale(${layer.scale ?? 1}) rotate(${layer.rotation ?? 0}deg)`'),
+    'تحويل معاينة الأرشيف محفوظ',
+  );
+
+  // نصوص واجهة المحرر نفسها تبقى بأصناف Tailwind المحجَّمة (تتبع المقياس).
+  const editor = read('components/StoryEditorTools.tsx');
+  assert.ok(editor.includes('text-[12px] text-white/60'), 'عنوان واجهة محرر النص يتبع المقياس');
+  assert.ok(editor.includes('aria-label="حجم خط الستوري"'), 'أداة حجم خط الستوري موجودة');
+});
+
 test('ماسح مستقل: لا حجم نص ثابت غير محجَّم ولا قيمة ديناميكية/سمة غير مغطاة في مصادر الواجهة', () => {
   const files = listUiSourceFiles(srcDir);
   assert.ok(files.length > 100, 'مسح مصادر واجهة المستخدم يجد الملفات فعلاً');

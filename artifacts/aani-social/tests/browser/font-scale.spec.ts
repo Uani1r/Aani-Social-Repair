@@ -596,4 +596,109 @@ test.describe('نظام الخطوط وحجم النص', () => {
     await page.getByRole('button', { name: /الخطوط وحجم النص/ }).click();
     await expect(page.locator('#currentSizeBadge')).toHaveText('24px', { timeout: 30_000 });
   });
+
+  test('محتوى القصة المحفوظ: 30px و60px ثابتان، والمعاينة والأرشيف بلا مقياس التطبيق، ونصوص المحرر تتبع Slider', async ({ page }) => {
+    for (const size of SIZES) {
+      await setStoredSize(page, size);
+      const scale = size / 16;
+
+      // 1) عارض القصة: طبقة قديمة (بلا type) 30px وطبقة جديدة (type: 'text') 60px تبقى ثابتتين.
+      await page.goto('/story-font-scale-test.html?view=viewer', { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('[data-testid="story-scale-viewer"]')).toBeVisible({ timeout: 30_000 });
+      await expectScale(page, size, 'عارض القصة');
+      const viewer = await page.evaluate(() => {
+        const layerInfo = (rootId: string, text: string) => {
+          const root = document.querySelector(`[data-testid="${rootId}"]`);
+          const el = Array.from(root?.querySelectorAll('div') ?? []).find(
+            node => node.textContent?.includes(text) && (node as HTMLElement).style.fontSize,
+          ) as HTMLElement | undefined;
+          if (!el) return null;
+          return {
+            fontSize: Number.parseFloat(getComputedStyle(el).fontSize),
+            transform: el.style.transform,
+          };
+        };
+        const snapshot = JSON.parse(
+          (window as unknown as { __storyScaleSnapshot?: string }).__storyScaleSnapshot ?? '[]',
+        ) as Array<{ fontSize?: number; type?: string; scale?: number; rotation?: number }>;
+        return {
+          thirty: layerInfo('viewer-30', 'قصة محفوظة 30'),
+          sixty: layerInfo('viewer-60', 'قصة محفوظة 60'),
+          legacy: snapshot[0],
+          modern: snapshot[1],
+        };
+      });
+      expect(viewer.thirty?.fontSize, `حجم الطبقة القديمة 30px عند ${size}px`).toBeCloseTo(30, 1);
+      expect(viewer.sixty?.fontSize, `حجم الطبقة الجديدة 60px عند ${size}px`).toBeCloseTo(60, 1);
+      expect(viewer.sixty?.transform, 'scale محفوظ').toContain('scale(1.25)');
+      expect(viewer.sixty?.transform, 'rotation محفوظ').toContain('rotate(15deg)');
+      expect(viewer.legacy, 'الطبقة القديمة بلا type وبحجم 30').toMatchObject({ fontSize: 30, scale: 1 });
+      expect(viewer.legacy.type, 'الطبقة القديمة بلا type').toBeUndefined();
+      expect(viewer.modern, 'الطبقة الجديدة type وحجم 60 وscale 1.25').toMatchObject({
+        type: 'text',
+        fontSize: 60,
+        scale: 1.25,
+        rotation: 15,
+      });
+
+      // 2) محرر القصة: المعاينة والحقل بحجم اختيار المنشئ 30 و60 دون مقياس، ونص الواجهة يتبع المقياس.
+      for (const storySize of [30, 60] as const) {
+        await page.goto(`/story-font-scale-test.html?view=editor&size=${storySize}`, { waitUntil: 'domcontentloaded' });
+        await expect(page.locator('[data-testid="story-scale-editor"]')).toBeVisible({ timeout: 30_000 });
+        await expectScale(page, size, `محرر القصة ${storySize}`);
+        const editor = await page.evaluate(() => {
+          const root = document.querySelector('[data-testid="story-scale-editor"]');
+          const preview = root?.querySelector('p[aria-hidden="true"]');
+          const input = root?.querySelector('textarea');
+          const label = Array.from(root?.querySelectorAll('span') ?? []).find(
+            node => node.textContent?.trim() === 'محرر النص',
+          );
+          const sizeOf = (el: Element | null | undefined) => (
+            el ? Number.parseFloat(getComputedStyle(el).fontSize) : null
+          );
+          return {
+            preview: sizeOf(preview),
+            input: sizeOf(input),
+            label: sizeOf(label),
+          };
+        });
+        expect(editor.preview, `معاينة المحرر ${storySize}px عند ${size}px`).toBeCloseTo(storySize, 1);
+        expect(editor.input, `حقل المحرر ${storySize}px عند ${size}px`).toBeCloseTo(storySize, 1);
+        expect(editor.label, `نص واجهة المحرر text-[12px] × النسبة عند ${size}px`).toBeCloseTo(12 * scale, 1);
+      }
+
+      // 3) معاينة أرشيف القصص: نسبة التصغير الأصلية 0.22 تبقى ثابتة بلا مقياس التطبيق.
+      await page.goto('/story-font-scale-test.html?view=archive', { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('[data-testid="story-scale-archive"]')).toBeVisible({ timeout: 30_000 });
+      await page.evaluate(() => {
+        const root = document.querySelector('[data-testid="story-scale-archive"]');
+        const button = Array.from(root?.querySelectorAll('button') ?? []).find(
+          node => node.textContent?.includes('الأرشيف'),
+        );
+        button?.click();
+      });
+      await expect(page.getByText('قصة أرشيف 30')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByText('قصة أرشيف 60')).toBeVisible({ timeout: 10_000 });
+      const archive = await page.evaluate(() => {
+        const root = document.querySelector('[data-testid="story-scale-archive"]');
+        const sizeOfText = (text: string) => {
+          const el = Array.from(root?.querySelectorAll('span') ?? []).find(
+            node => node.textContent?.trim() === text && (node as HTMLElement).style.fontSize,
+          ) as HTMLElement | undefined;
+          return el ? Number.parseFloat(getComputedStyle(el).fontSize) : null;
+        };
+        const title = Array.from(root?.querySelectorAll('h2') ?? []).find(
+          node => node.textContent?.includes('إضافة إلى قصة'),
+        );
+        return {
+          thirty: sizeOfText('قصة أرشيف 30'),
+          sixty: sizeOfText('قصة أرشيف 60'),
+          title: title ? Number.parseFloat(getComputedStyle(title).fontSize) : null,
+        };
+      });
+      expect(archive.thirty, `أرشيف 30 × 0.22 عند ${size}px`).toBeCloseTo(30 * 0.22, 1);
+      expect(archive.sixty, `أرشيف 60 × 0.22 عند ${size}px`).toBeCloseTo(60 * 0.22, 1);
+      expect(archive.title, `عنوان لوحة الأرشيف text-[15px] × النسبة عند ${size}px`).toBeCloseTo(15 * scale, 1);
+    }
+  });
 });

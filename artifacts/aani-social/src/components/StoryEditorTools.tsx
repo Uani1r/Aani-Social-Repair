@@ -11,7 +11,6 @@ import { useStoryViewportLock } from '@/components/stories/useStoryViewportLock'
 import { STORY_DRAW_COLORS, type StoryDrawTool } from '@/lib/appShared';
 import type { StoryAdjustments } from '@/lib/storyFilters';
 import type { StoryTextAlign, StoryTextAnimation } from '@/lib/storyFonts';
-import { scaledFontSize } from '@/lib/textScale';
 
 export type StoryEditorToolKey = 'text' | 'image' | 'music' | 'effects' | 'mention' | 'draw';
 
@@ -591,7 +590,8 @@ export function StoryTextEditorPanel({
               style={{
                 fontFamily: storyFontFamily,
                 color: storyTextColor,
-                fontSize: scaledFontSize(activeFontSize),
+                // font-scale: off — حجم معاينة النص في محرر القصة (يختاره المنشئ، لا مقياس نص المشاهد)
+                fontSize: activeFontSize,
                 textAlign: storyTextAlign,
                 direction: 'rtl',
                 whiteSpace: 'pre-wrap',
@@ -625,7 +625,8 @@ export function StoryTextEditorPanel({
               color: storyEditorPreviewMode ? 'transparent' : storyTextColor,
               caretColor: storyTextColor,
               WebkitTextFillColor: storyEditorPreviewMode ? 'transparent' : storyTextColor,
-              fontSize: scaledFontSize(activeFontSize),
+              // font-scale: off — حجم حقل تحرير النص (حجم القصة المختار، لا مقياس نص المشاهد)
+              fontSize: activeFontSize,
               textAlign: storyTextAlign,
               direction: 'rtl',
               whiteSpace: 'pre-wrap',

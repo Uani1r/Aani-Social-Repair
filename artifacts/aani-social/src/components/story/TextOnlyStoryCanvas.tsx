@@ -12,7 +12,6 @@ import type { StoryImageStickerUpdate, StoryTimedText } from '@/components/stori
 import type { StoryDrawStroke, StoryDrawTool } from '@/lib/appShared';
 import type { StoryAdjustments } from '@/lib/storyFilters';
 import type { StoryTextBackgroundPreset, StoryTextAlign, StoryTextAnimation } from '@/lib/storyFonts';
-import { scaledFontSize } from '@/lib/textScale';
 import { displayName, type Profile } from '@/lib/types';
 import type { MusicTrack } from '@/lib/music';
 
@@ -324,7 +323,8 @@ export default function TextOnlyStoryCanvas({
                 transform: `translate(-50%, -50%) scale(${layer.scale ?? 1}) rotate(${layer.rotation ?? 0}deg)`,
                 zIndex: layerOrder,
                 fontFamily: layer.fontFamily || 'Cairo',
-                fontSize: scaledFontSize(layer.fontSize ?? 30),
+                // font-scale: off — حجم طبقة القصة المحفوظ (يختاره المنشئ، لا يتبع مقياس نص المشاهد)
+                fontSize: layer.fontSize ?? 30,
                 color: layer.textColor || '#FFFFFF',
                 textAlign: layer.textAlign || 'center',
                 overflowWrap: 'anywhere',
