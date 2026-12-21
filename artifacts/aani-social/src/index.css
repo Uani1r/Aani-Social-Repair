@@ -2478,6 +2478,17 @@ a:active > .aani-notifications-card {
   }
 }
 
+.unified-actions-section {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  justify-self: end;
+  gap: 16px;
+  margin-inline-start: 0;
+}
+
 /* شاشة ضيقة (320px): هوامش أقل حتى يتسع الشعار والأزرار في صف واحد بلا تداخل. */
 @media (max-width: 360px) {
   .unified-top-header {
@@ -2490,17 +2501,6 @@ a:active > .aani-notifications-card {
   .unified-wordmark-logo {
     height: 30px;
   }
-}
-
-.unified-actions-section {
-  grid-column: 3;
-  grid-row: 1;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  justify-self: end;
-  gap: 16px;
-  margin-inline-start: 0;
 }
 
 .unified-icon-button,

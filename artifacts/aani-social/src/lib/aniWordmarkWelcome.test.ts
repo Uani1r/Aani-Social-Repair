@@ -422,10 +422,12 @@ test('حركة الشاشة في CSS: keyframes ومتغيرات الأزمنة 
 });
 
 test('الشعار الخارجي و«قصتك» والأيقونات الأخرى لم تتغير', () => {
-  // الشعار الكامل (AaniWordmark) في موضعين فقط: الهيدر وشاشة الترحيب.
+  // الشعار الكامل (AaniWordmark) في موضعين فقط: الهيدر وشاشة الترحيب
+  // (ملفات الاختبار نفسها لا تُحسب: تذكر الاسم للتحقق فقط).
+  const isTestFile = (file: string): boolean => /\.test\.(ts|tsx)$/.test(file);
   const users = walkFiles(SRC_DIR)
     .filter(file => /\.(tsx|ts)$/.test(file))
-    .filter(file => file !== join('lib', 'aniWordmarkWelcome.test.ts'))
+    .filter(file => !isTestFile(file))
     .filter(file => readText(join(SRC_DIR, file)).includes('AaniWordmark'))
     .map(file => file.replace(/\\/g, '/'));
   assert.deepEqual(
@@ -453,7 +455,7 @@ test('الشعار الخارجي و«قصتك» والأيقونات الأخر
   const welcomeComponentPath = 'components/branding/AaniWelcomeAnimation.tsx';
   const welcomeUsers = walkFiles(SRC_DIR)
     .filter(file => /\.(tsx|ts)$/.test(file))
-    .filter(file => file !== join('lib', 'aniWordmarkWelcome.test.ts'))
+    .filter(file => !isTestFile(file))
     .filter(file => file === join('components', 'branding', 'AaniWelcomeAnimation.tsx')
       || readText(join(SRC_DIR, file)).includes("from '@/components/branding/AaniWelcomeAnimation'"))
     .map(file => file.replace(/\\/g, '/'));
