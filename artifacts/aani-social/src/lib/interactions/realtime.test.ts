@@ -243,7 +243,8 @@ test('Feed: realtime repost INSERT/UPDATE/DELETE hydrates only the affected post
   });
   harness.fire('reposts', {
     eventType: 'DELETE',
-    old: { post_id: 'p2', reposts_count: 5 },
+    new: {},
+    old: { id: 'deleted-repost-row-id' },
   });
 
   assert.equal(refreshCalls.length, 0);
@@ -252,12 +253,12 @@ test('Feed: realtime repost INSERT/UPDATE/DELETE hydrates only the affected post
   assert.equal(harness.timers.length, 1);
   assert.equal(harness.timers[0]?.ms, POST_HYDRATION_FLUSH_MS);
   assert.equal(harness.events.length, 3);
-  for (const event of harness.events) {
+  for (const [index, event] of harness.events.entries()) {
     assert.equal(event.type, 'aani:repost-changed');
     assert.equal(event.type === 'aani:content-refresh', false);
     assert.deepEqual(
-      (event as CustomEvent<{ postId: string }>).detail,
-      { postId: 'p2' },
+      (event as CustomEvent<{ postId?: string }>).detail,
+      index < 2 ? { postId: 'p2' } : {},
     );
   }
   assert.equal(harness.hydrateCalls.length, 0);
@@ -268,6 +269,123 @@ test('Feed: realtime repost INSERT/UPDATE/DELETE hydrates only the affected post
 
   assert.deepEqual(harness.hydrateCalls, [
     { ids: ['p2'], userId, options: { force: true } },
+  ]);
+  unregister();
+});
+
+test('DELETE reposts with primary-key-only old dispatches aani:repost-changed without postId, refreshes profile after debounce, and does not hydrate or refresh feed/reels', () => {
+  const userId = 'delete-reposts-user';
+  const harness = createHarness(userId);
+  const feedEvents = new FakeEventTarget();
+  const reelEvents = new FakeEventTarget();
+  const profileEvents = new FakeEventTarget();
+  const timers = createFakeTimers();
+  const calls = { feed: 0, reel: 0, profile: 0 };
+
+  const unregisterFeed = registerPostsListEvents({
+    query: 'feed',
+    target: feedEvents,
+    refresh: async () => {
+      calls.feed += 1;
+    },
+  });
+  const unregisterReel = registerPostsListEvents({
+    query: 'reel',
+    target: reelEvents,
+    refresh: async () => {
+      calls.reel += 1;
+    },
+  });
+  const unregisterProfile = registerPostsListEvents({
+    query: 'profile',
+    target: profileEvents,
+    refresh: async () => {
+      calls.profile += 1;
+    },
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
+  });
+
+  harness.fire('reposts', {
+    eventType: 'DELETE',
+    new: {},
+    old: { id: 'deleted-repost-row-id' },
+  });
+
+  assert.equal(harness.events.length, 1);
+  assert.equal(harness.events[0]?.type, 'aani:repost-changed');
+  assert.deepEqual(
+    (harness.events[0] as CustomEvent<{ postId?: string }>).detail,
+    {},
+  );
+  // لا post_id في old: لا مؤقّت hydration ولا استدعاء بمعرّف غير موجود.
+  assert.equal(harness.timers.length, 0);
+  harness.runTimers();
+  assert.equal(harness.hydrateCalls.length, 0);
+
+  assert.equal(feedEvents.listenerCount('aani:repost-changed'), 0);
+  assert.equal(reelEvents.listenerCount('aani:repost-changed'), 0);
+  assert.equal(profileEvents.listenerCount('aani:repost-changed'), 1);
+
+  const dispatched = harness.events[0] as Event;
+  feedEvents.dispatchEvent(dispatched);
+  reelEvents.dispatchEvent(dispatched);
+  profileEvents.dispatchEvent(dispatched);
+
+  // الملف الشخصي يجمع الحدث ثم يحدّث بعد نافذة التجميع.
+  assert.equal(calls.profile, 0);
+  assert.equal(timers.activeCount(), 1);
+  timers.run();
+  assert.deepEqual(calls, { feed: 0, reel: 0, profile: 1 });
+  assert.equal(harness.hydrateCalls.length, 0);
+
+  unregisterFeed();
+  unregisterReel();
+  unregisterProfile();
+});
+
+test('DELETE posts with primary-key-only old uses old.id for count update and hydration without replacing the list', () => {
+  const userId = 'delete-posts-user';
+  const harness = createHarness(userId);
+  const feedEvents = new FakeEventTarget();
+  const refreshCalls: unknown[][] = [];
+
+  const unregister = registerPostsListEvents({
+    query: 'feed',
+    target: feedEvents,
+    refresh: async (...args) => {
+      refreshCalls.push(args);
+    },
+  });
+
+  harness.fire('posts', {
+    eventType: 'DELETE',
+    new: {},
+    old: {
+      id: 'deleted-post-id',
+      likes_count: 4,
+      comments_count: 2,
+      reposts_count: 1,
+      shares_count: 3,
+    },
+  });
+
+  assert.equal(refreshCalls.length, 0);
+  assert.equal(harness.events.length, 0);
+  assert.deepEqual(harness.patches, [
+    {
+      postId: 'deleted-post-id',
+      userId,
+      patch: { likes: 4, comments: 2, reposts: 1, shares: 3 },
+    },
+  ]);
+  assert.equal(harness.timers.length, 1);
+  assert.equal(harness.timers[0]?.ms, POST_HYDRATION_FLUSH_MS);
+
+  harness.runTimers();
+
+  assert.deepEqual(harness.hydrateCalls, [
+    { ids: ['deleted-post-id'], userId, options: { force: true } },
   ]);
   unregister();
 });

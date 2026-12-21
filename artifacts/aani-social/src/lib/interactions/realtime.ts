@@ -15,8 +15,17 @@ export const POST_HYDRATION_FLUSH_MS = 450;
 type TimerHandle = ReturnType<typeof setTimeout>;
 
 interface ChangePayload {
+  eventType?: string;
   new?: unknown;
   old?: unknown;
+}
+
+function nonEmptyRecord(value: unknown): RawRow | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as RawRow;
+  return Object.keys(record).length > 0 ? record : null;
 }
 
 export interface RealtimeChangeDeps {
@@ -85,14 +94,25 @@ export function createRealtimeChangeProcessor(
   const handleChange = (payload: ChangePayload, table: string) => {
     if (disposed) return;
 
-    const record = (payload.new ?? payload.old ?? {}) as RawRow;
+    const eventType = typeof payload.eventType === "string"
+      ? payload.eventType.toUpperCase()
+      : "";
+    const record = eventType === "DELETE"
+      ? nonEmptyRecord(payload.old)
+      : eventType === "INSERT" || eventType === "UPDATE"
+        ? nonEmptyRecord(payload.new)
+        : nonEmptyRecord(payload.new) ?? nonEmptyRecord(payload.old);
+
+    // في DELETE قد يكون old صفاً بالمفتاح الأساسي فقط (RLS)، فلا يشترط وجود
+    // post_id لمعالجة reposts؛ لكن لا بد من كائن حدث غير فارغ.
+    if (!record) return;
+
     const postId = String(
       table === "posts" ? record.id ?? "" : record.post_id ?? "",
     );
 
-    if (!postId) return;
-
     if (table === "posts") {
+      if (!postId) return;
       const counts: Partial<Pick<InteractionSnapshot, "likes" | "comments" | "reposts" | "shares">> = {};
       if (typeof record.likes_count === "number") counts.likes = record.likes_count;
       if (typeof record.comments_count === "number") counts.comments = record.comments_count;
@@ -105,14 +125,20 @@ export function createRealtimeChangeProcessor(
 
     if (table === "reposts") {
       // حدث Realtime من جدول reposts (نشر شخص آخر أو إلغاء إعادة نشر) يحدّث
-      // قائمة الملف الشخصي وحدها (aani:repost-changed) وتفاعلات المنشور المتأثر.
-      // لا يُطلق refresh ولا جلباً للرئيسية أو الريلز ولا يغيّر ترتيبهما أو موضعهما.
+      // قائمة الملف الشخصي وحدها (aani:repost-changed) وتفاعلات المنشور المتأثر
+      // إن كان post_id متاحاً. في DELETE قد يحمل old المفتاح الأساسي وحده،
+      // فيُرسل الحدث العام دون post_id ولا تُجبَر مزامنة بمعرّف غير موجود.
       dispatch(
-        new CustomEvent("aani:repost-changed", { detail: { postId } }),
+        new CustomEvent(
+          "aani:repost-changed",
+          postId ? { detail: { postId } } : {},
+        ),
       );
-      scheduleHydration(postId);
+      if (postId) scheduleHydration(postId);
       return;
     }
+
+    if (!postId) return;
 
     if (table === "likes" || table === "comments") {
       scheduleHydration(postId);
