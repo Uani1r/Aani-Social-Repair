@@ -67,6 +67,19 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # أيقونات التطبيق (Android وiOS وPWA) تُشتق من الشعار الرسمي
+      # artifacts/aani-social/public/branding/aani-logo.svg قبل البناء:
+      # rsvg-convert يحوّل SVG إلى PNG، وPillow يعالج صور PNG الناتجة فقط.
+      - name: Render the Aani brand icons from the official logo
+        run: |
+          set -euo pipefail
+          if ! command -v rsvg-convert >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y librsvg2-bin
+          fi
+          python3 -c 'import PIL' || python3 -m pip install --quiet Pillow
+          bash artifacts/aani-social/scripts/branding/render-aani-icons.sh
+
       - name: Build the web assets
         run: pnpm --filter @workspace/aani-social run build
 
@@ -100,6 +113,18 @@ jobs:
           grep -q 'com.aani.social.MainActivity' "$MANIFEST"
           grep -q 'com.google.android.gms.ads.APPLICATION_ID' "$MANIFEST"
           echo "OK: debug build compiled the activity, the WebChromeClient and the manifest"
+
+      # موارد أيقونات الشعار داخل APK المبني فعلاً: aapt2 من Android SDK يفحص
+      # mipmap/ic_launcher وmipmap/ic_launcher_round وdrawable/ic_launcher_foreground
+      # وdrawable/ic_stat_aani وخلفية سوداء #ff000000 ومراجع البيان — ويفشل عند أي نقص.
+      - name: Verify the packaged icon resources in the debug APK
+        working-directory: artifacts/aani-social/android
+        run: |
+          set -euo pipefail
+          MANIFEST="$(find app/build -path '*merged_manifest*' -name AndroidManifest.xml -print -quit || true)"
+          bash ../scripts/branding/verify-apk-icons.sh \
+            app/build/outputs/apk/debug/app-debug.apk \
+            "${MANIFEST:-}"
 
   typecheck-and-build:
     name: Typecheck and build
@@ -436,6 +461,20 @@ jobs:
 
       # تثبيت التطبيق: manifest مربوط من index.html، وبيانات Apple Web App،
       # وأيقونات موجودة فعلاً بمساراتها (لا مسار مخترع ولا حجم مزعوم).
+      # أصول الشعار تُولَّد من المصدر الرسمي (public/branding/aani-logo.svg)
+      # قبل اختبارات pwaInstall: rsvg-convert يحوّل SVG إلى PNG وPillow يعالج
+      # PNG فقط، وكل ملف ناتج يُتحقق (الأبعاد والبكسلات) — فلا تعتمد الاختبارات
+      # على ملفات قديمة محفوظة في المستودع.
+      - name: Render the Aani brand icons before the PWA install tests
+        run: |
+          set -euo pipefail
+          if ! command -v rsvg-convert >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y librsvg2-bin
+          fi
+          python3 -c 'import PIL' || python3 -m pip install --quiet Pillow
+          bash artifacts/aani-social/scripts/branding/render-aani-icons.sh
+
       - name: Unit tests @workspace/aani-social (PWA install manifest)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/pwaInstall.test.ts
 
