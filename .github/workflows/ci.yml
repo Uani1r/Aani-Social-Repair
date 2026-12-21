@@ -409,6 +409,11 @@ jobs:
       - name: Unit tests @workspace/aani-social (not found page contrast)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/notFoundPage.test.ts
 
+      # حفظ التعليقات: INSERT منفصل عن RETURNING، والتحقق من الحفظ في استعلام
+      # تالٍ، وعدم إعلان النجاح عند فشل الإدخال أو عدم ظهور الصف المحفوظ.
+      - name: Unit tests @workspace/aani-social (comment save verification)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/interactions/commentInsert.test.ts
+
       # عقد متغيرات البناء العامة: Dockerfile يعرّف ARG ويمرّرهما في ENV قبل بناء
       # الواجهة، وrender.yaml يعرضهما كإعدادين من المالك بلا قيمة، والعميل يقرأ
       # المفتاح العام وحده ولا يدّعي أن CAPTCHA جاهزة بلا مفتاح.
@@ -4646,3 +4651,59 @@ jobs:
 
       - name: Assert divisions, resolution, visibility and privacy
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_nearby_admin_divisions.test.sql
+
+
+
+  # حفظ التعليقات على PostgreSQL مؤقتة: يُبنى مخطط مصغّر (أدوار + auth.uid +
+  # دوال وسياسات التعليقات بصورتها قبل الإصلاح + بذور)، ثم يُطبَّق الترحيل مرتين
+  # (إعادة التطبيق)، ثم يُشغَّل الاختبار: العقد، INSERT ... RETURNING، إعادة
+  # تحميل المنشور، الردود والصور، منع غير المصرح له، وبقاء خصوصية المنشورات
+  # والحسابات الخاصة والمقيّدة. لا Supabase ولا إنتاج.
+  aani-comments-save-rls-sql:
+    name: Comments save RLS SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_comments_save_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_comments_save_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced comments schema (pre-fix policies and helpers)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_comments_save_schema.sql
+
+      - name: Apply the comments save RLS fix migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280114000000_aani_comments_save_rls_fix.sql
+
+      - name: Re-apply the comments save RLS fix migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280114000000_aani_comments_save_rls_fix.sql
+
+      - name: Assert INSERT, RETURNING, reload, refusals and privacy
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_comments_save_rls.test.sql
