@@ -50,7 +50,7 @@ async function expectScale(page: Page, size: number, label: string): Promise<voi
 
 /** حالات عدم القراءة/القصّ لصناديق الأسماء الحقيقية ([data-name-fit]). */
 async function nameProblems(page: Page, selector: string): Promise<string[]> {
-  return page.evaluate((sel) => {
+  return page.evaluate(({ sel, minFontSize }) => {
     const problems: string[] = [];
     const boxes = Array.from(document.querySelectorAll(sel)) as HTMLElement[];
     if (boxes.length === 0) return ['no-name-boxes'];
@@ -78,7 +78,7 @@ async function nameProblems(page: Page, selector: string): Promise<string[]> {
       if (tops.size > 1) problems.push(`lines=${tops.size}`);
 
       const fontSize = Number.parseFloat(contentStyle.fontSize);
-      if (!Number.isFinite(fontSize) || fontSize < NAME_MIN_FONT_SIZE_PX - 0.01) {
+      if (!Number.isFinite(fontSize) || fontSize < minFontSize - 0.01) {
         problems.push(`font-size=${fontSize}`);
       }
 
@@ -105,7 +105,7 @@ async function nameProblems(page: Page, selector: string): Promise<string[]> {
       if (boxRect.left < -1 || boxRect.right > window.innerWidth + 1) problems.push('outside-viewport');
     }
     return problems;
-  }, selector);
+  }, { sel: selector, minFontSize: NAME_MIN_FONT_SIZE_PX });
 }
 
 /** أزرار ظاهرة بلا قصّ ولا خروج أفقي عن الشاشة. */
