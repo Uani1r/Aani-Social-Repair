@@ -10,7 +10,7 @@ const SOURCE_MODULE_ID = /\.(css|js|jsx|ts|tsx|mjs|cjs)(?:\?.*)?$/;
 /**
  * برنامج Vite المساعد لتحجيم النصوص:
  * - transform: يحوّل CSS النهائي (بعد Tailwind) ومصادر React/JS (inline fontSize
- *   و< style >) قبل أن تُحزَّم. enforce: 'post' يضعه بعد Tailwind (enforce: 'pre').
+ *   ووسوم style) قبل أن تُحزَّم. enforce: 'post' يضعه بعد Tailwind (enforce: 'pre').
  * - generateBundle: يمرّ على ملفات CSS/JS النهائية مرة أخيرة (idempotent) فلا يبقى
  *   حجم ثابت غير محجَّم في ناتج البناء (Android/iOS/Netlify).
  * - transformIndexHtml: يضيف نص استرجاع الحجم المحفوظ مبكراً في كل صفحات HTML
@@ -41,9 +41,6 @@ export function textScalePlugin(): Plugin {
         if (output.type === 'asset' && typeof output.source === 'string' && output.fileName.endsWith('.css')) {
           const next = scaleSourceText(output.source);
           if (next !== output.source) output.source = next;
-        } else if (output.type === 'chunk' && typeof output.code === 'string') {
-          const next = scaleSourceText(output.code);
-          if (next !== output.code) output.code = next;
         }
       }
     },
