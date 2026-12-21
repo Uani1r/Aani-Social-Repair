@@ -706,6 +706,8 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
         if (holder.__aaniWelcomeSnapshot) return true;
         const welcome = document.querySelector<HTMLElement>('.aani-welcome');
         if (!welcome) return false;
+        // لا تُقرأ القيم قبل تطبيق قاعدة `.aani-welcome` المحقونة (display: flex).
+        if (getComputedStyle(welcome).display !== 'flex') return false;
         const readOne = (selector: string) => {
           const element = welcome.querySelector<SVGElement>(selector);
           if (!element) return null;
@@ -727,14 +729,17 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
         return true;
       };
       let pending = false;
+      let attempts = 0;
       const capture = () => {
-        // إطاران بعد ظهور الشاشة حتى تُطبَّق الأنماط المحقونة ثم يُقرأ الالتقاط
-        // مرة واحدة (WebKit قد يؤجّل تطبيق الورقة؛ القراءة فور الظهور تعطي
-        // قيماً غير نهائية). إن لم تظهر بعد تُعاد المحاولة في الإطار التالي.
+        // إطاران بعد ظهور الشاشة ثم قراءة واحدة بعد تطبيق الأنماط المحقونة:
+        // WebKit قد يُظهر العنصر قبل تطبيق الورقة، فقراءته فوراً تعطي القيم
+        // الافتراضية (transitionProperty: all / transitionDuration: 0s). ننتظر
+        // حتى تُطبَّق قاعدة `.aani-welcome` (display: flex) ثم نلتقط.
         window.requestAnimationFrame(() => {
           window.requestAnimationFrame(() => {
             pending = false;
-            if (!readSnapshot()) capture();
+            attempts += 1;
+            if (!readSnapshot() && attempts < 300) capture();
           });
         });
       };
