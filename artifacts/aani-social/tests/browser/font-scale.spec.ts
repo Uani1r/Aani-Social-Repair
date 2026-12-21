@@ -598,6 +598,10 @@ test.describe('نظام الخطوط وحجم النص', () => {
   });
 
   test('محتوى القصة المحفوظ: 30px و60px ثابتان، والمعاينة والأرشيف بلا مقياس التطبيق، ونصوص المحرر تتبع Slider', async ({ page }) => {
+    // صفحة العرض أولاً كي يُكتب app_font_size في أصل المتصفح نفسه قبل كل قياس.
+    await page.goto('/story-font-scale-test.html?view=viewer', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-testid="story-scale-viewer"]')).toBeVisible({ timeout: 30_000 });
+
     for (const size of SIZES) {
       await setStoredSize(page, size);
       const scale = size / 16;
