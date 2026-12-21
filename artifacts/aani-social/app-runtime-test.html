@@ -13,6 +13,8 @@
         window.__aaniTestAuth = {
           account: params.get('account') === 'account-b' ? 'account-b' : 'account-a',
           profileFails: params.get('profile') === 'fail',
+          // حساب جديد لم يكمل التسجيل: مسار onboarding (بوابة الإكمال).
+          onboardingIncomplete: params.get('onboarding') === 'incomplete',
         };
       })();
     </script>

@@ -166,8 +166,17 @@ test.describe('رسائل: المسار الديناميكي والتشخيص ف
   const diagnosticLog = (page: any) =>
     page.evaluate(() => (window as any).__messagesDiagnosticLog ?? []);
 
+  // شاشة الترحيب المتحركة تغطي التطبيق في التشغيل البارد (~1.93s) ثم تختفي:
+  // تُنتظر لتظهر وتنتهي قبل أي نقر أو قياس، فلا تعترض النقر ولا تدخل التوقيت.
+  async function waitForWelcomeToPass(page: any) {
+    const welcome = page.locator('.aani-welcome');
+    await welcome.waitFor({ state: 'attached', timeout: 10_000 }).catch(() => undefined);
+    await welcome.waitFor({ state: 'detached', timeout: 15_000 });
+  }
+
   async function openAppConversation(page: any, id = 'alice') {
     await page.goto(`/messages/${id}?auth=user&aaniDiagnostic`, { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(page);
     // انتظر محتوى المحادثة نفسه: المسار الديناميكي يُركِّب MessagesPage بمعرّفه.
     await expect(page.getByText('أرسل أول رسالة لبدء المحادثة.')).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(800);
@@ -219,6 +228,7 @@ test.describe('رسائل: المسار الديناميكي والتشخيص ف
     // العودة إلى القائمة (/messages) عبر التنقل في التطبيق.
     await page.goto('/messages?auth=user', { waitUntil: 'domcontentloaded' });
     await expect(page).toHaveURL(/\/messages(\?.*)?$/);
+    await waitForWelcomeToPass(page);
 
     // إعادة فتح المحادثة عبر المسار الديناميكي.
     await openAppConversation(page, 'alice');

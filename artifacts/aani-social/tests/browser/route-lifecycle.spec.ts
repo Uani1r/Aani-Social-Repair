@@ -29,6 +29,16 @@ function collectPageErrors(page: Page): string[] {
   return errors;
 }
 
+/**
+ * شاشة الترحيب المتحركة تغطي التطبيق في التشغيل البارد (~1.93s) ثم تختفي:
+ * تُنتظر لتظهر وتنتهي قبل أي نقر أو قياس، فلا تعترض النقر ولا تدخل التوقيت.
+ */
+async function waitForWelcomeToPass(page: Page): Promise<void> {
+  const welcome = page.locator('.aani-welcome');
+  await welcome.waitFor({ state: 'attached', timeout: 10_000 }).catch(() => undefined);
+  await welcome.waitFor({ state: 'detached', timeout: 15_000 });
+}
+
 async function openApp(page: Page, route = '/feed', search = '?auth=user'): Promise<void> {
   await page.addInitScript(() => {
     window.localStorage.clear();
@@ -37,6 +47,7 @@ async function openApp(page: Page, route = '/feed', search = '?auth=user'): Prom
   // يُحاكي vite.test.config مسار النشر: مسار التطبيق يُخدم بصفحة harness، فيبدأ
   // التطبيق من /feed فعلاً (لا من مسار ملف .html).
   await page.goto(`${route}${search}`, { waitUntil: 'domcontentloaded' });
+  await waitForWelcomeToPass(page);
 }
 
 /** تنقّل حقيقي عبر Wouter: pushState ثم popstate (كما يفعل زر الرجوع). */

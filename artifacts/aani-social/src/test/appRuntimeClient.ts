@@ -23,6 +23,8 @@ export type AppRuntimeConfig = {
   account: AppRuntimeAccountId;
   /** فشل قراءة صف الملف: يُختبر مسار profile_error بدل الانهيار. */
   profileFails: boolean;
+  /** حساب جديد لم يكمل التسجيل: يُختبر مسار onboarding (بوابة الإكمال). */
+  onboardingIncomplete?: boolean;
   /** فشل جلب رسائل المحادثة: يُختبر أنّ عطل التحميل لا يُسقط التطبيق. */
   failMessages: boolean;
   /** أسماء طويلة ومختلطة لمحادثات الرسائل: اختبار عرض الاسم الكامل. */
@@ -315,6 +317,17 @@ function rpcResult(
     };
   }
   if (name === 'aani_my_onboarding_state') {
+    if (config.onboardingIncomplete) {
+      return {
+        data: {
+          onboarding_completed_at: null,
+          terms_accepted_at: null,
+          terms_version: null,
+          username: null,
+        },
+        error: null,
+      };
+    }
     return {
       data: {
         onboarding_completed_at: '2026-01-01T00:00:00.000Z',
