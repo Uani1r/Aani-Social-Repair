@@ -15,8 +15,9 @@ const SAVED_COMMENT_SELECT =
  * يحفظ التعليق ثم يتحقق من حفظه فعلياً في استعلام منفصل.
  *
  * INSERT لا يعتمد على RETURNING (الذي يخضع لسياسة قراءة التعليقات أثناء
- * الإدخال، فيمكن أن يُرشَّح الصف الجديد)، ثم يُقرأ الصف في استعلام تالٍ
- * ليتحقق أن الحفظ تم فعلاً قبل إعلان النجاح.
+ * الإدخال، فيمكن أن يُرشَّح الصف الجديد). يُولَّد معرّف التعليق قبل الإدخال
+ * ويُستعمل نفسه للتحقق من الصف المحفوظ، فلا يُختار أحدث تعليق أو تعليق آخر
+ * بنفس النص (مثلاً عند إرسال تعليقين متطابقين بالتزامن).
  */
 export async function insertCommentAndVerify(
   payload: CommentInsertPayload,
@@ -25,28 +26,20 @@ export async function insertCommentAndVerify(
     throw new Error("الاتصال بقاعدة البيانات غير متاح");
   }
 
+  const commentId = crypto.randomUUID();
+
   const { error: insertError } = await supabase
     .from("comments")
-    .insert(payload);
+    .insert({ ...payload, id: commentId });
 
   if (insertError) throw insertError;
 
-  const parentId = payload.parent_id ?? null;
-  const imageUrl = payload.image_url ?? null;
-
-  let query = supabase
+  const { data, error: verifyError } = await supabase
     .from("comments")
     .select(SAVED_COMMENT_SELECT)
+    .eq("id", commentId)
     .eq("post_id", payload.post_id)
     .eq("user_id", payload.user_id)
-    .eq("content", payload.content);
-
-  query = parentId ? query.eq("parent_id", parentId) : query.is("parent_id", null);
-  query = imageUrl ? query.eq("image_url", imageUrl) : query.is("image_url", null);
-
-  const { data, error: verifyError } = await query
-    .order("created_at", { ascending: false })
-    .limit(1)
     .maybeSingle();
 
   if (verifyError) throw verifyError;
