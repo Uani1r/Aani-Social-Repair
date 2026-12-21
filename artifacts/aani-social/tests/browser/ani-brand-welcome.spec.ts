@@ -30,6 +30,7 @@ const HEADER_WORDMARK = '.unified-wordmark-logo';
 const NEARBY = '.unified-nearby-button';
 const ACTIONS = '.unified-actions-section';
 const APP_CONTENT = 'main.main-content';
+const BOTTOM_NAV = 'nav.mobile-nav';
 
 async function openColdStart(page: Page, path = '/feed', search = '?auth=user'): Promise<void> {
   await page.addInitScript(() => {
@@ -225,8 +226,11 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
     await expect(page.locator(WELCOME)).toHaveCount(0);
 
     // تسجيل الخروج ثم الدخول داخل الصفحة نفسها (تحديث جلسة): لا تعود الشاشة.
+    // (بعد الخروج على /profile لا يطابق المسار مسارات الدخول، فيكفي: لا <main>
+    // للتطبيق ولا شريط تبويبات ولا شاشة ترحيب.)
     await page.locator('#test-sign-out').click();
-    await expect(page.locator('[aria-label="تسجيل الدخول السريع"]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(APP_CONTENT)).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.locator(BOTTOM_NAV)).toHaveCount(0);
     await expect(page.locator(WELCOME)).toHaveCount(0);
     await page.locator('#test-sign-in-b').click();
     await expect(page.locator(APP_CONTENT)).toBeVisible({ timeout: 15_000 });
@@ -236,17 +240,18 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
   test('تغيّر حالة الجلسة أثناء شاشة الترحيب: التلاشي يكتمل والشاشة تُزال من DOM', async ({ page }) => {
     // الخلل السابق: إعادة الرسم عند بدء التلاشي (is-leaving) كانت تلغي مؤقت التلاشي
     // نفسه (تنظيف الأثر التابع لـleaving)، فتبقى .aani-welcome في DOM للأبد.
-    await openColdStart(page, '/feed', '?auth=user');
+    await openColdStart(page, '/', '?auth=user');
     await expect(page.locator(WELCOME)).toHaveCount(1, { timeout: 10_000 });
 
-    // تسجيل الخروج فوراً أثناء عرض الشاشة: لا يعلق التلاشي ولا تبقى الطبقة.
+    // تسجيل الخروج فوراً أثناء عرض الشاشة: لا يعلق التلاشي ولا تبقى الطبقة،
+    // ثم تظهر بوابة الدخول على المسار / (الخروج لا يتجاوز بوابات المصادقة).
     await page.locator('#test-sign-out').click();
     await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
     await expect(page.locator('[aria-label="تسجيل الدخول السريع"]')).toBeVisible({ timeout: 15_000 });
     await expect(page.locator(APP_CONTENT)).toHaveCount(0);
 
     // إعادة تشغيل كاملة ثم تبديل الحساب أثناء شاشة الترحيب الجديدة.
-    await openColdStart(page, '/feed', '?auth=user');
+    await openColdStart(page, '/', '?auth=user');
     await expect(page.locator(WELCOME)).toHaveCount(1, { timeout: 10_000 });
     await page.locator('#test-sign-in-b').click();
     await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
@@ -254,8 +259,8 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
   });
 
   test('البوابات: غير مسجل يظهر الدخول، والملف الناقص يظهر الإكمال، والفشل يظهر الخطأ — بلا تجاوز', async ({ page }) => {
-    // 1) غير مسجل: شاشة الدخول بعد شاشة الترحيب.
-    await openColdStart(page, '/feed');
+    // 1) غير مسجل: شاشة الدخول بعد شاشة الترحيب (المسار / يعرض بوابة الدخول).
+    await openColdStart(page, '/');
     await expect(page.locator(WELCOME)).toHaveCount(1, { timeout: 10_000 });
     await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
     await expect(page.locator('[aria-label="تسجيل الدخول السريع"]')).toBeVisible({ timeout: 15_000 });
