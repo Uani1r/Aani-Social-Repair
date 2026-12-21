@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { waitForWelcomeToPass } from './welcomeWait';
+
 // ============================================================================
 // دورة حياة مسارات التطبيق بعد إرجاع التركيب العادي (Switch/Route بلا Keep-Alive).
 //
@@ -37,6 +39,7 @@ async function openApp(page: Page, route = '/feed', search = '?auth=user'): Prom
   // يُحاكي vite.test.config مسار النشر: مسار التطبيق يُخدم بصفحة harness، فيبدأ
   // التطبيق من /feed فعلاً (لا من مسار ملف .html).
   await page.goto(`${route}${search}`, { waitUntil: 'domcontentloaded' });
+  await waitForWelcomeToPass(page);
 }
 
 /** تنقّل حقيقي عبر Wouter: pushState ثم popstate (كما يفعل زر الرجوع). */

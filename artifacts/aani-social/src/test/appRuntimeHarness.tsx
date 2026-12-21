@@ -9,6 +9,8 @@
  *
  * The controls below change the session without reloading the page: sign out,
  * then sign in with a second account. They are the only test-only surface.
+ * Their layer sits above the welcome overlay (12000) for the tests only, so a
+ * session change can be triggered while the welcome screen is still showing.
  */
 import { createRoot } from 'react-dom/client';
 import { ThemeProvider } from 'next-themes';
@@ -28,7 +30,7 @@ function SessionControls() {
     <div
       id="app-runtime-controls"
       dir="rtl"
-      style={{ position: 'fixed', top: 0, right: 0, zIndex: 9999, display: 'flex', gap: '8px', padding: '8px', background: '#111' }}
+      style={{ position: 'fixed', top: 0, right: 0, zIndex: 13000, display: 'flex', gap: '8px', padding: '8px', background: '#111' }}
     >
       <button id="test-sign-out" type="button" onClick={() => void control?.signOut()}>
         خروج

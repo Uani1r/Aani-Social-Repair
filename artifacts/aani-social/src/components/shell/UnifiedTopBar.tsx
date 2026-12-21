@@ -3,6 +3,7 @@ import { Link } from 'wouter';
 import { Bell, Plus, Settings } from 'lucide-react';
 
 import AaniBrandLogo from '@/components/AaniBrandLogo';
+import AaniWordmark from '@/components/AaniWordmark';
 
 type UnifiedTopBarProps = {
   hidden: boolean;
@@ -203,7 +204,9 @@ export default function UnifiedTopBar({
             </button>
           )}
           <Link href="/feed" className="unified-profile-section" aria-label="Ani آني">
-            <AaniBrandLogo className="unified-brand-logo" background />
+            {/* الشعار الكامل Ani في منتصف الهيدر الرئيسي وحده (A ثم n ثم i) — أما
+                شعار التحديث ومؤشر السحب فيبقيان الرمز المفرد. */}
+            <AaniWordmark className="unified-wordmark-logo" />
           </Link>
 
           <div className="unified-actions-section">
