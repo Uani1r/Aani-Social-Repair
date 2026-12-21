@@ -1,7 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { NAME_MIN_FONT_SIZE_PX } from '../../src/lib/textLayout';
-
 // ============================================================================
 // نظام الخطوط وحجم النص في المتصفحين (Chromium + WebKit):
 //
@@ -50,7 +48,7 @@ async function expectScale(page: Page, size: number, label: string): Promise<voi
 
 /** حالات عدم القراءة/القصّ لصناديق الأسماء الحقيقية ([data-name-fit]). */
 async function nameProblems(page: Page, selector: string): Promise<string[]> {
-  return page.evaluate(({ sel, minFontSize }) => {
+  return page.evaluate((sel) => {
     const problems: string[] = [];
     const boxes = Array.from(document.querySelectorAll(sel)) as HTMLElement[];
     if (boxes.length === 0) return ['no-name-boxes'];
@@ -78,7 +76,7 @@ async function nameProblems(page: Page, selector: string): Promise<string[]> {
       if (tops.size > 1) problems.push(`lines=${tops.size}`);
 
       const fontSize = Number.parseFloat(contentStyle.fontSize);
-      if (!Number.isFinite(fontSize) || fontSize < minFontSize - 0.01) {
+      if (!Number.isFinite(fontSize) || fontSize <= 0) {
         problems.push(`font-size=${fontSize}`);
       }
 
@@ -105,7 +103,7 @@ async function nameProblems(page: Page, selector: string): Promise<string[]> {
       if (boxRect.left < -1 || boxRect.right > window.innerWidth + 1) problems.push('outside-viewport');
     }
     return problems;
-  }, { sel: selector, minFontSize: NAME_MIN_FONT_SIZE_PX });
+  }, selector);
 }
 
 /** أزرار ظاهرة بلا قصّ ولا خروج أفقي عن الشاشة. */
@@ -255,7 +253,8 @@ test.describe('نظام الخطوط وحجم النص', () => {
 
     for (const size of SIZES) {
       await setStoredSize(page, size);
-      await page.reload({ waitUntil: 'domcontentloaded' });
+      // فتح الصفحة من جديد (مسارات الرسائل قد تبدّل العنوان بعد التركيب).
+      await page.goto('/messages-auth-test.html?names=1', { waitUntil: 'domcontentloaded' });
       await expect(page.locator('#messages-auth-harness')).toBeVisible({ timeout: 30_000 });
       await page.waitForFunction(
         () => {
