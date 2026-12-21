@@ -330,9 +330,9 @@ jobs:
           set +e
           pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/fontPreferences.test.ts ./src/lib/textScale.test.ts > "$RUNNER_TEMP/font-scale-tests.log" 2>&1
           rc=$?
-          grep -E '^not ok' "$RUNNER_TEMP/font-scale-tests.log" | head -20 || true
-          grep -A 80 -E '^not ok' "$RUNNER_TEMP/font-scale-tests.log" | head -400 || true
           tail -n 20 "$RUNNER_TEMP/font-scale-tests.log" || true
+          grep -E '^not ok' "$RUNNER_TEMP/font-scale-tests.log" | head -20 || true
+          grep -A 40 -E '^not ok' "$RUNNER_TEMP/font-scale-tests.log" | head -60 || true
           exit $rc
 
       - name: Unit tests @workspace/aani-social
