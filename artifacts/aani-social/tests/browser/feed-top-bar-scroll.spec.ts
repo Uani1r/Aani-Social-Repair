@@ -584,10 +584,10 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
       .toBe(true);
     const before = (await readBottomNav(page)).scrollTop;
 
-    // حركة إصبع قصيرة جداً للأسفل من أي موضع تُظهر الشريط، والاستمرار يبقيه ظاهراً.
+    // إيماءة قصيرة للأسفل من أي موضع تُظهر الشريط، والاستمرار يبقيه ظاهراً.
     const shown = await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 220 },
-      { type: 'touchmove', y: 221 },
+      { type: 'touchmove', y: 232 },
     ]);
     test.skip(shown !== 'dispatched', `synthetic touch unavailable: ${shown}`);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
@@ -599,10 +599,10 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     ]);
     expect((await readBottomNav(page)).hidden, 'يبقى ظاهراً أثناء الاستمرار للأسفل').toBe(false);
 
-    // حركة صاعدة واحدة تُخفيه، والاستمرار للأعلى يبقيه مخفياً.
+    // إيماءة صاعدة جديدة تُخفيه، والاستمرار للأعلى يبقيه مخفياً.
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 300 },
-      { type: 'touchmove', y: 297 },
+      { type: 'touchmove', y: 288 },
       { type: 'touchmove', y: 250 },
       { type: 'touchmove', y: 200 },
       { type: 'touchend', y: 200 },
@@ -610,10 +610,10 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
 
-    // انعكاس الاتجاه إلى الأسفل يُظهره فوراً.
+    // إيماءة جديدة للأسفل تُظهره فوراً.
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 200 },
-      { type: 'touchmove', y: 204 },
+      { type: 'touchmove', y: 212 },
       { type: 'touchmove', y: 240 },
       { type: 'touchend', y: 240 },
     ]);
@@ -664,10 +664,10 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
 
-    // أحداث scroll الناتجة عن اللمسة نفسها لا تلغي قرار touchmove.
+    // أحداث scroll الناتجة عن اللمسة نفسها لا تلغي قرار الإيماءة.
     const shown = await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 220 },
-      { type: 'touchmove', y: 221 },
+      { type: 'touchmove', y: 232 },
     ]);
     test.skip(shown !== 'dispatched', `synthetic touch unavailable: ${shown}`);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
@@ -676,15 +676,18 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await page.waitForTimeout(80);
     expect((await readBottomNav(page)).hidden, 'scroll اللمسة نفسها لا يخفي').toBe(false);
 
-    // رفع الإصبع ثم زخم معاكس قصير لا يعيد الإخفاء خلافاً لاتجاه المستخدم.
-    await dispatchTouchSequence(page, [{ type: 'touchend', y: 221 }]);
+    // رفع الإصبع ثم زخم معاكس قصير لا يعيد الإخفاء خلافاً لاتجاه الإيماءة.
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 232 }]);
     await scrollWindowTo(page, 350);
     await page.waitForTimeout(60);
     expect((await readBottomNav(page)).hidden, 'الزخم المعاكس لا يخفي').toBe(false);
 
-    // بعد انقضاء نافذة الزخم يعمل انعكاس التمرير الحقيقي.
-    await page.waitForTimeout(220);
-    await scrollWindowTo(page, 370);
+    // إيماءة صاعدة جديدة تعمل فوراً بلا انتظار أي مهلة زخم.
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 288 },
+      { type: 'touchend', y: 288 },
+    ]);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
     expect(errors).toEqual([]);
@@ -727,20 +730,36 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     const before = await readViewer();
     const shown = await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 220 },
-      { type: 'touchmove', y: 221 },
+      { type: 'touchmove', y: 232 },
     ], '.feed-reel-viewer');
     test.skip(shown !== 'dispatched', `synthetic touch unavailable: ${shown}`);
     await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(false);
     expect((await readViewer()).scrollTop, 'إظهار الشريط لا يحرّك عارض الريلز')
       .toBeCloseTo(before.scrollTop, 0);
-    await dispatchTouchSequence(page, [{ type: 'touchend', y: 221 }], '.feed-reel-viewer');
-    await page.waitForTimeout(220);
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 232 }], '.feed-reel-viewer');
 
-    await setViewerScroll(320);
+    // زخم التمرير بعد رفع الإصبع لا يقلب قرار الإيماءة.
+    await setViewerScroll(340);
+    await page.waitForTimeout(80);
+    expect((await readViewer()).hidden, 'زخم ما بعد الرفع لا يُخفي').toBe(false);
+    const beforeHide = await readViewer();
+
+    // إيماءة صاعدة جديدة تُخفي فوراً.
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 280 },
+      { type: 'touchend', y: 280 },
+    ], '.feed-reel-viewer');
     await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(true);
-    await page.waitForTimeout(150);
-    await setViewerScroll(319);
+    expect((await readViewer()).scrollTop, 'منطق الشريط لا يحرّك عارض الريلز').toBeCloseTo(beforeHide.scrollTop, 0);
+
+    // إيماءة هابطة جديدة بعده تُظهر فوراً.
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 200 },
+      { type: 'touchmove', y: 212 },
+    ], '.feed-reel-viewer');
     await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(false);
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 212 }], '.feed-reel-viewer');
 
     // حوار حقيقي فوق العارض يمنع المعالجة، وليس العارض نفسه.
     await page.evaluate(() => {
@@ -837,10 +856,10 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
       'feed-viewer-reel-4',
     ]);
 
-    // حركة إصبع فعلية للأعلى (~scrollUp) تُخفيه، ثم حركة للأسفل تُظهره ويثبت.
+    // إيماءة إصبع صاعدة جديدة تُخفيه، ثم إيماءة هابطة تُظهره ويثبت.
     const shown = await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 320 },
-      { type: 'touchmove', y: 318 },
+      { type: 'touchmove', y: 308 },
     ], '.feed-reel-viewer');
     test.skip(shown !== 'dispatched', `synthetic touch unavailable: ${shown}`);
     await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(true);
@@ -854,7 +873,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     const beforeShow = await readViewer();
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 200 },
-      { type: 'touchmove', y: 201 },
+      { type: 'touchmove', y: 212 },
     ], '.feed-reel-viewer');
     await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(false);
     await dispatchTouchSequence(page, [
@@ -875,7 +894,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     expect(errors).toEqual([]);
   });
 
-  test('آلة الشريط السفلي في Feed: حركة قصيرة جداً للأسفل تُظهره من المنتصف وتناوب كامل بلا فقدان استجابة', async ({ page }) => {
+  test('آلة الشريط السفلي في Feed: إيماءة كاملة للأسفل تُظهره من المنتصف وتناوب كامل بلا فقدان استجابة', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
     await openHarness(page);
@@ -889,59 +908,83 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     const scrollBefore = (await readBottomNav(page)).scrollTop;
     const target = '[data-feed-post="3"]';
 
-    // حركة إصبع قصيرة جداً للأعلى تُخفيه، ثم أول حركة حقيقية للأسفل ولو 1px تُظهره.
+    // اهتزاز أصغر من عتبة الإيماءة لا يغيّر شيئاً.
     const dispatched = await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 400 },
-      { type: 'touchmove', y: 399 },
+      { type: 'touchmove', y: 396 },
     ], target);
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
-    expect((await readBottomNav(page)).hidden, 'الإصبع للأعلى يُخفي').toBe(true);
+    expect((await readBottomNav(page)).hidden, 'ما دون العتبة لا يُظهر').toBe(true);
+
+    // إيماءة صاعدة كاملة تُخفيه (وهو مخفي أصلاً)، والاستمرار للأعلى يبقيه مخفياً.
     await dispatchTouchSequence(page, [
-      { type: 'touchmove', y: 401 },
+      { type: 'touchmove', y: 388 },
+      { type: 'touchmove', y: 320 },
+      { type: 'touchend', y: 320 },
+    ], target);
+    expect((await readBottomNav(page)).hidden, 'الإصبع للأعلى يُخفيه').toBe(true);
+
+    // إيماءة هابطة جديدة: 12px تكفي للإظهار الفوري.
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 200 },
+      { type: 'touchmove', y: 212 },
     ], target);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(false);
     await dispatchTouchSequence(page, [
-      { type: 'touchmove', y: 460 },
-      { type: 'touchend', y: 460 },
+      { type: 'touchmove', y: 300 },
+      { type: 'touchend', y: 300 },
     ], target);
     expect((await readBottomNav(page)).hidden, 'يبقى ظاهراً أثناء الاستمرار للأسفل').toBe(false);
 
-    // إخفاء/إظهار متناوب عشر مرات بحركة 1px في كل اتجاه، بلا فقدان أي استجابة.
+    // إخفاء/إظهار متناوب عشر مرات بإيماءات جديدة، بلا فقدان أي استجابة.
     for (let round = 1; round <= 10; round += 1) {
       await dispatchTouchSequence(page, [
         { type: 'touchstart', y: 300 },
-        { type: 'touchmove', y: 299 },
+        { type: 'touchmove', y: 288 },
       ], target);
       await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
         .toBe(true);
       await dispatchTouchSequence(page, [
-        { type: 'touchmove', y: 280 },
-        { type: 'touchend', y: 280 },
+        { type: 'touchmove', y: 240 },
+        { type: 'touchend', y: 240 },
       ], target);
       expect((await readBottomNav(page)).hidden, `دورة ${round}: يبقى مخفياً`).toBe(true);
 
       await dispatchTouchSequence(page, [
         { type: 'touchstart', y: 200 },
-        { type: 'touchmove', y: 201 },
+        { type: 'touchmove', y: 212 },
       ], target);
       await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
         .toBe(false);
       await dispatchTouchSequence(page, [
-        { type: 'touchmove', y: 240 },
-        { type: 'touchend', y: 240 },
+        { type: 'touchmove', y: 260 },
+        { type: 'touchend', y: 260 },
       ], target);
       expect((await readBottomNav(page)).hidden, `دورة ${round}: يبقى ظاهراً`).toBe(false);
     }
 
+    // إيماءة هابطة طويلة مع اهتزاز وانعكاسات صغيرة داخلها تُبقيه ظاهراً باستمرار.
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 200 },
+      { type: 'touchmove', y: 212 },
+    ], target);
+    expect((await readBottomNav(page)).hidden, 'بداية الإيماءة الطويلة للأسفل تُظهر').toBe(false);
+    for (const y of [205, 214, 199, 230, 222, 260, 250, 300]) {
+      await dispatchTouchSequence(page, [{ type: 'touchmove', y }], target);
+      await page.waitForTimeout(20);
+      expect((await readBottomNav(page)).hidden, `الاهتزاز عند y=${y} لا يخفي`).toBe(false);
+    }
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 300 }], target);
+    expect((await readBottomNav(page)).hidden, 'يبقى ظاهراً بعد رفع الإصبع').toBe(false);
+
     // منطق الشريط لا يغيّر موضع تمرير الصفحة.
     const scrollAfter = (await readBottomNav(page)).scrollTop;
-    expect(Math.abs(scrollAfter - scrollBefore), 'منطق الشريط لا يغيّر scrollTop')
-      .toBeLessThanOrEqual(1);
+    expect(scrollAfter, 'منطق الشريط لا يغيّر scrollTop').toBeCloseTo(scrollBefore, 0);
     expect(errors).toEqual([]);
   });
 
-  test('الزخم السابق لا يمنع الانعكاس الفوري: أسفل بعد زخم علوي يُظهر، وأعلى بعد زخم سفلي يُخفي', async ({ page }) => {
+  test('الزخم بعد رفع الإصبع لا يقلب الحالة: لمسة جديدة تعمل فوراً', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
     await openHarness(page);
@@ -950,32 +993,37 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
 
-    // لمسة صاعدة تُخفي ثم رفع الإصبع يدخل حالة الزخم العلوي.
+    // إيماءة صاعدة كاملة تُخفيه ثم رفع الإصبع يدخل حالة الزخم.
     const dispatched = await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 300 },
-      { type: 'touchmove', y: 297 },
-      { type: 'touchend', y: 297 },
+      { type: 'touchmove', y: 288 },
+      { type: 'touchend', y: 288 },
     ], target);
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     expect((await readBottomNav(page)).hidden).toBe(true);
 
-    // فوراً بلا انتظار: لمسة هابطة جديدة قصيرة تُظهر الشريط رغم الزخم العلوي السابق.
+    // زخم التمرير بعد رفع الإصبع لا يُظهر الشريط.
+    await scrollWindowTo(page, 500);
+    await page.waitForTimeout(80);
+    expect((await readBottomNav(page)).hidden, 'زخم ما بعد الرفع لا يُظهر').toBe(true);
+
+    // فوراً بلا انتظار: لمسة هابطة جديدة تُظهر الشريط رغم الزخم السابق.
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 200 },
-      { type: 'touchmove', y: 201 },
+      { type: 'touchmove', y: 212 },
     ], target);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(false);
-    await dispatchTouchSequence(page, [{ type: 'touchend', y: 201 }], target);
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 212 }], target);
 
-    // فوراً بلا انتظار: لمسة صاعدة جديدة قصيرة تُخفيه رغم الزخم السفلي السابق.
+    // فوراً بلا انتظار: لمسة صاعدة جديدة تُخفيه رغم الزخم السابق.
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 300 },
-      { type: 'touchmove', y: 299 },
+      { type: 'touchmove', y: 288 },
     ], target);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
-    await dispatchTouchSequence(page, [{ type: 'touchend', y: 299 }], target);
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 288 }], target);
     expect(errors).toEqual([]);
   });
 
@@ -1012,16 +1060,17 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await recordBottomNavEvents(page);
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 300 },
-      { type: 'touchmove', y: 301 },
+      { type: 'touchmove', y: 312 },
     ], canvas);
     await waitForBottomNavHidden(page, false, 'عارض الريلز: أول حركة للأسفل تُظهر الشريط');
     const viewerAfterShow = await readFeedViewer(page);
     expect(viewerAfterShow.renderedIds).toEqual(viewer.renderedIds);
     expect(viewerAfterShow.scrollTop).toBeCloseTo(viewer.scrollTop, 0);
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 312 }], canvas);
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 300 },
-      { type: 'touchmove', y: 299 },
-      { type: 'touchend', y: 299 },
+      { type: 'touchmove', y: 288 },
+      { type: 'touchend', y: 288 },
     ], canvas);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
@@ -1033,11 +1082,11 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     expect((await readBottomNav(page)).scrollTop, 'موضع Feed لم يتغير بفتح العارض وإغلاقه')
       .toBeCloseTo(feedScroll, 0);
 
-    // أول حركة حقيقية للأسفل على نافذة Feed بعد العودة تُظهر فوراً.
+    // أول إيماءة هابطة على نافذة Feed بعد العودة تُظهر فوراً.
     const target = '[data-feed-post="4"]';
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 200 },
-      { type: 'touchmove', y: 201 },
+      { type: 'touchmove', y: 212 },
     ], target);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(false);
@@ -1061,31 +1110,31 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
 
     const dispatched = await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 200 },
-      { type: 'touchmove', y: 201 },
-      { type: 'touchcancel', y: 201 },
+      { type: 'touchmove', y: 212 },
+      { type: 'touchcancel', y: 212 },
     ], target);
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(false);
 
-    // بعد touchcancel: حركة جديدة للأعلى تُخفيه فوراً بلا زخم يحجبها.
+    // بعد touchcancel: إيماءة جديدة للأعلى تُخفيه فوراً بلا زخم يحجبها.
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 300 },
-      { type: 'touchmove', y: 299 },
+      { type: 'touchmove', y: 288 },
     ], target);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
-    await dispatchTouchSequence(page, [{ type: 'touchend', y: 299 }], target);
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 288 }], target);
 
-    // ومن مخفي: لمسة صاعدة ملغاة ثم حركة جديدة للأسفل تُظهره فوراً.
+    // ومن مخفي: إيماءة صاعدة ملغاة ثم إيماءة جديدة للأسفل تُظهره فوراً.
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 300 },
-      { type: 'touchmove', y: 299 },
-      { type: 'touchcancel', y: 299 },
+      { type: 'touchmove', y: 288 },
+      { type: 'touchcancel', y: 288 },
     ], target);
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 200 },
-      { type: 'touchmove', y: 201 },
+      { type: 'touchmove', y: 212 },
     ], target);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(false);
@@ -1110,20 +1159,21 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     });
     const dispatched = await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 200 },
-      { type: 'touchmove', y: 201 },
+      { type: 'touchmove', y: 212 },
     ], target);
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await page.waitForTimeout(60);
     expect((await readBottomNav(page)).hidden, 'القائمة المفتوحة تمنع الإظهار').toBe(true);
     await page.evaluate(() => document.getElementById('bottom-nav-harness-menu')?.remove());
 
-    // بعد الإغلاق تعمل اللمسة فوراً.
+    // بعد الإغلاق تعمل الإيماءة فوراً.
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 200 },
-      { type: 'touchmove', y: 201 },
+      { type: 'touchmove', y: 212 },
     ], target);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(false);
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 212 }], target);
 
     // شاشة غامرة (قصة): CSS يخفي الشريط بلا تغيير حالته الداخلية ولا قرار جديد.
     await page.evaluate(() => document.body.classList.add('aani-immersive'));
@@ -1180,7 +1230,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await recordBottomNavEvents(page);
     const dispatched = await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 300 },
-      { type: 'touchmove', y: 301 },
+      { type: 'touchmove', y: 312 },
     ], '.reels-container');
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await waitForBottomNavHidden(page, false, 'Reels: أول حركة للأسفل تُظهر');
@@ -1192,8 +1242,8 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
 
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 300 },
-      { type: 'touchmove', y: 299 },
-      { type: 'touchend', y: 299 },
+      { type: 'touchmove', y: 288 },
+      { type: 'touchend', y: 288 },
     ], '.reels-container');
     await waitForBottomNavHidden(page, true, 'Reels: عكس الاتجاه للأعلى يُخفي');
 
@@ -1203,9 +1253,9 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     const feedTarget = '[data-feed-post="4"]';
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 300 },
-      { type: 'touchmove', y: 299 },
+      { type: 'touchmove', y: 288 },
     ], feedTarget);
-    await waitForBottomNavHidden(page, true, 'Feed: لمسة للأعلى بعد العودة تُخفي');
+    await waitForBottomNavHidden(page, true, 'Feed: إيماءة للأعلى بعد العودة تُخفي');
     expect(errors).toEqual([]);
   });
 
@@ -1237,7 +1287,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
       .toBe(true);
     const dispatched = await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 200 },
-      { type: 'touchmove', y: 201 },
+      { type: 'touchmove', y: 212 },
     ], '[data-feed-post="3"]');
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })

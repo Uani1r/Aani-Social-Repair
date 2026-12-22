@@ -393,7 +393,7 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     const before = await readNav();
     const dispatched = await touch([
       { type: 'touchstart', y: 260 },
-      { type: 'touchmove', y: 261 },
+      { type: 'touchmove', y: 272 },
     ]);
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
@@ -408,14 +408,14 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
 
     await touch([
       { type: 'touchstart', y: 300 },
-      { type: 'touchmove', y: 297 },
+      { type: 'touchmove', y: 288 },
       { type: 'touchmove', y: 220 },
       { type: 'touchend', y: 220 },
     ]);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
     await touch([
       { type: 'touchstart', y: 200 },
-      { type: 'touchmove', y: 204 },
+      { type: 'touchmove', y: 212 },
       { type: 'touchmove', y: 260 },
       { type: 'touchend', y: 260 },
     ]);
@@ -445,37 +445,41 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
     expect((await readNav()).pointerEvents, 'قابل للنقر أثناء الانتقال').not.toBe('none');
 
-    // تمرير حقيقي قصير (1px) من منتصف الحاوية يُظهر الشريط فوراً.
+    // بعد رفع الإصبع تدخل الآلة حالة الزخم: تمرير ما بعده لا يُظهر الشريط.
     await page.waitForTimeout(220);
     const base = Math.max(300, (await readNav()).scrollTop + 60);
     await setReelsScroll(base);
     await page.waitForTimeout(80);
-    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
-    await setReelsScroll(base - 1);
+    expect((await readNav()).hidden, 'زخم ما بعد الرفع لا يُظهر الشريط').toBe(true);
+
+    // إيماءة هابطة جديدة تُظهره فوراً بلا انتظار أي مهلة زخم.
+    await touch([
+      { type: 'touchstart', y: 260 },
+      { type: 'touchmove', y: 272 },
+    ]);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
 
     // أحداث scroll الناتجة عن اللمسة نفسها لا تلغي قرار touchmove.
     await setReelsScroll(base + 20);
-    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
-    await touch([
-      { type: 'touchstart', y: 260 },
-      { type: 'touchmove', y: 261 },
-    ]);
-    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
-    await setReelsScroll(base + 40);
     await page.waitForTimeout(80);
     expect((await readNav()).hidden, 'scroll اللمسة نفسها لا يخفي').toBe(false);
 
     // رفع الإصبع ثم زخم معاكس قصير لا يعيد الإخفاء خلافاً لاتجاه المستخدم.
-    await touch([{ type: 'touchend', y: 261 }]);
+    await touch([{ type: 'touchend', y: 320 }]);
     await setReelsScroll(base + 50);
     await page.waitForTimeout(60);
     expect((await readNav()).hidden, 'الزخم المعاكس لا يخفي').toBe(false);
 
-    // بعد انقضاء نافذة الزخم يعمل انعكاس التمرير الحقيقي.
-    await page.waitForTimeout(220);
-    await setReelsScroll(base + 70);
+    // إيماءة صاعدة جديدة تُخفيه فوراً، ثم زخم ما بعد الرفع يبقيه مخفياً.
+    await touch([
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 288 },
+      { type: 'touchend', y: 288 },
+    ]);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+    await setReelsScroll(base + 70);
+    await page.waitForTimeout(60);
+    expect((await readNav()).hidden, 'زخم بعد إيماءة صاعدة يبقيه مخفياً').toBe(true);
     expect(errors).toEqual([]);
   });
 
@@ -562,10 +566,10 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
     const before = await readNav();
 
-    // أول حركة إصبع للأسفل ولو 1px من منتصف الحاوية تُظهر الشريط فوراً.
+    // أول إيماءة إصبع للأسفل (بعتبة الإيماءة) من منتصف الحاوية تُظهر الشريط فوراً.
     const dispatched = await touch([
       { type: 'touchstart', y: 260 },
-      { type: 'touchmove', y: 261 },
+      { type: 'touchmove', y: 272 },
     ]);
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
@@ -577,21 +581,21 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     expect((await readNav()).scrollTop, 'منطق الشريط لا يحرّك الريلز')
       .toBeCloseTo(before.scrollTop, 0);
 
-    // عكس الاتجاه للأعلى 1px يُخفيه، ثم touchcancel وحركة جديدة للأسفل تُظهره.
+    // إيماءة صاعدة جديدة تُخفيه، ثم touchcancel وحركة جديدة للأسفل تُظهره.
     await touch([
       { type: 'touchstart', y: 300 },
-      { type: 'touchmove', y: 299 },
-      { type: 'touchend', y: 299 },
+      { type: 'touchmove', y: 288 },
+      { type: 'touchend', y: 288 },
     ]);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
     await touch([
       { type: 'touchstart', y: 300 },
-      { type: 'touchmove', y: 299 },
-      { type: 'touchcancel', y: 299 },
+      { type: 'touchmove', y: 288 },
+      { type: 'touchcancel', y: 288 },
     ]);
     await touch([
       { type: 'touchstart', y: 200 },
-      { type: 'touchmove', y: 201 },
+      { type: 'touchmove', y: 212 },
     ]);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
 
