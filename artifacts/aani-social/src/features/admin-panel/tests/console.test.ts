@@ -1013,7 +1013,7 @@ test('آلة اتجاه الشريط السفلي: scroll احتياطي بلا 
   assert.equal(machine.hidden, true);
 
   // انخفاض scrollTop بمقدار 1px يُظهر من منتصف المحتوى بلا الوصول إلى الأعلى.
-  machine.handleScroll('window', 401);
+  machine.handleScroll('window', 399);
   assert.equal(machine.hidden, false);
   machine.handleScroll('window', 420);
   assert.equal(machine.hidden, true);
