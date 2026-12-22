@@ -81,12 +81,25 @@ async function nameProblems(page: Page, selector: string): Promise<string[]> {
 
       const range = document.createRange();
       range.selectNodeContents(content);
-      const tops = new Set<number>();
+      const lines: Array<{ top: number; bottom: number }> = [];
       for (const rect of Array.from(range.getClientRects())) {
-        if (rect.width > 0 && rect.height > 0) tops.add(Math.round(rect.top));
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const line = lines.find((existing) => {
+          const overlap = Math.min(existing.bottom, rect.bottom) - Math.max(existing.top, rect.top);
+          const shortest = Math.min(existing.bottom - existing.top, rect.height);
+          return overlap > shortest * 0.5;
+        });
+        if (!line) {
+          lines.push({ top: rect.top, bottom: rect.bottom });
+        } else {
+          line.top = Math.min(line.top, rect.top);
+          line.bottom = Math.max(line.bottom, rect.bottom);
+        }
       }
-      if (tops.size > 1) {
-        problems.push(`lines=${tops.size}:${(content.textContent ?? '').trim().slice(0, 24)}:${[...tops].join(',')}`);
+      if (lines.length > 1) {
+        problems.push(
+          `lines=${lines.length}:${(content.textContent ?? '').trim().slice(0, 24)}:${lines.map(line => Math.round(line.top)).join(',')}`,
+        );
       }
 
       const fontSize = Number.parseFloat(contentStyle.fontSize);
