@@ -732,7 +732,9 @@ export default function Shell({
       const style = getComputedStyle(element);
       if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
       if (style.pointerEvents === 'none') return false;
-      return true;
+      // حوار/قائمة مركّبة بلا أبعاد (أو مخفية تماماً) ليست طبقة مانعة مقصودة.
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
     };
     const blocked = () => {
       if (document.body.classList.contains('aani-immersive')) return true;

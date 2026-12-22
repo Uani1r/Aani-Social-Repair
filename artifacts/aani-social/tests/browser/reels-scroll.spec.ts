@@ -1,5 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import {
+  clearRealTouchLog,
+  installRealTouchProbe,
+  openCdpTouch,
+  readRealTouchLog,
+} from './realTouchProbe';
+
 // ============================================================================
 // الريلز: تمرير عمودي طبيعي بلا توقف إجباري عند كل شريحة.
 //
@@ -427,6 +434,8 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     await page.evaluate(() => {
       const dialog = document.createElement('div');
       dialog.setAttribute('role', 'dialog');
+      // حوار حقيقي مرئي: له أبعاد فعلية (الحوار بلا أبعاد لا يُعدّ طبقة مانعة).
+      dialog.style.cssText = 'position:fixed;top:0;left:0;width:120px;height:120px;';
       dialog.id = 'reels-bottom-nav-dialog';
       document.body.appendChild(dialog);
     });
@@ -739,6 +748,267 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     // التمرير الطبيعي للحاوية ما زال يعمل (لم يُعطَّل).
     await setReelsScroll(0);
     await expect.poll(async () => (await readNav()).scrollTop, { timeout: 4_000 }).toBe(0);
+    expect(errors).toEqual([]);
+  });
+});
+
+// ============================================================================
+// إثبات اللمس الحقيقي للشريط السفلي في الريلز.
+//
+// لمس حقيقي موثوق عبر CDP (isTrusted = true) داخل .reels-container الحقيقية
+// بلا preventDefault وبلا تعطيل scroll-snap: نتحقق من قصيرة/طويلة/سريعة/مائلة
+// للأسفل، الصاعدة تُخفي، الانعكاس للأسفل يُظهر فوراً داخل الإيماءة، البقاء
+// ظاهراً بعد الظهور، التناوب المتكرر، والتمرير والالتصاق الأصليين. WebKit لا
+// يوفّر سحب لمس عبر CDP، فيُثبت فيه اختبار العجلة الحقيقية أدناه.
+// ============================================================================
+test.describe('الريلز: اللمس الحقيقي للشريط السفلي (CDP)', () => {
+  const TOUCH_X = 640;
+
+  async function readReelsState(page: Page) {
+    return page.evaluate(() => {
+      const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (!nav || !container) throw new Error('nav or reels container is not mounted');
+      return {
+        hidden: nav.classList.contains('is-hidden'),
+        scrollTop: container.scrollTop,
+        height: container.clientHeight,
+        snap: window.getComputedStyle(container).scrollSnapType,
+      };
+    });
+  }
+
+  test('اللمس الحقيقي في الريلز: الأسفل يُظهر فوراً والصاعدة تُخفي مع تمرير والتقاط أصليين', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'WebKit لا يوفّر CDP لسحب اللمس؛ يُثبت فيه اختبار العجلة الحقيقية');
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openReelsHarness(page);
+    await installRealTouchProbe(page);
+    const touch = await openCdpTouch(page);
+    const summary: Record<string, unknown> = {};
+    try {
+      expect((await readReelsState(page)).snap, 'الالتصاق الأصلي للريلز لم يُعطَّل')
+        .toContain('mandatory');
+
+      // 1) منتصف الريلز (الشريحة الثانية): التمرير البرمجي يخفي الشريط.
+      await scrollToSlide(page, 1);
+      await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 4_000 })
+        .toBe(true);
+      const hiddenSlide = await readReelsState(page);
+      expect(hiddenSlide.scrollTop).toBeCloseTo(hiddenSlide.height, 0);
+      await page.waitForTimeout(100);
+
+      // 2) حركة قصيرة جداً للأسفل (1–2px) مع snap مفعّل: تُظهر فوراً.
+      await clearRealTouchLog(page);
+      await touch.start(TOUCH_X, 300);
+      await touch.move(TOUCH_X, 301);
+      await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 2_000 })
+        .toBe(false);
+      await touch.move(TOUCH_X, 302);
+      await touch.end();
+      await page.waitForTimeout(150);
+      expect((await readReelsState(page)).hidden, 'القصيرة للأسفل تُظهر في الريلز').toBe(false);
+      const shortLog = await readRealTouchLog(page);
+      expect(shortLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
+        'لمس الريلز موثوق').toBe(true);
+      expect(shortLog.some(entry => entry.kind === 'nav' && entry.hidden === false),
+        'تسجيل انتقال الشريط إلى ظاهر').toBe(true);
+      summary.shortDown = { trustedTouches: shortLog.filter(entry => entry.kind === 'touch').length };
+
+      // 3) صاعدة طويلة بطيئة: تُخفي الشريط وتنتقل الشريحة بالتمرير والالتصاق الأصليين.
+      await clearRealTouchLog(page);
+      await touch.start(TOUCH_X, 600);
+      for (const y of [570, 530, 480, 420, 350, 280, 210, 150, 100, 80]) {
+        await touch.move(TOUCH_X, y);
+        await page.waitForTimeout(35);
+      }
+      await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 2_000 })
+        .toBe(true);
+      await page.waitForTimeout(100); // وقفة قصيرة قبل الرفع: بلا قذف زائد
+      await touch.end();
+      // الالتصاق يعمل: يستقر على شريحة كاملة.
+      await expect.poll(async () => {
+        const state = await readReelsState(page);
+        const remainder = state.scrollTop % Math.max(1, state.height);
+        return Math.min(remainder, Math.max(0, state.height - remainder));
+      }, { timeout: 6_000, intervals: [50, 100, 150] }).toBeLessThanOrEqual(2);
+      const afterUp = await readReelsState(page);
+      expect(afterUp.hidden, 'الصاعدة الطويلة تُخفي الشريط').toBe(true);
+      expect(afterUp.scrollTop, 'التمرير الأصلي تقدّم للشريحة التالية')
+        .toBeGreaterThan(hiddenSlide.scrollTop + 100);
+      const upLog = await readRealTouchLog(page);
+      expect(upLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
+        'لمس الصاعدة موثوق').toBe(true);
+      expect(
+        upLog.some(entry => (
+          entry.kind === 'scroll'
+          && entry.trusted
+          && (entry.target?.includes('reels-container') ?? false)
+        )),
+        'مصدر scroll هو .reels-container والحدث أصلي',
+      ).toBe(true);
+      // الفيديو النشط يطابق الشريحة الظاهرة بعد الالتصاق الأصلي.
+      const settledIndex = Math.round(afterUp.scrollTop / Math.max(1, afterUp.height));
+      const settledState = await readState(page);
+      const settledSlide = settledState.slides[settledIndex];
+      await expectActiveVideo(
+        page,
+        settledSlide?.adPlaceholder ? null : settledSlide?.videoId ?? null,
+      );
+
+      // 4) مائلة للأسفل (أفقي كبير مع رأسي 1–3px) تُظهر فوراً.
+      await clearRealTouchLog(page);
+      await touch.start(180, 300);
+      await touch.move(320, 301);
+      await touch.move(600, 302);
+      await touch.move(920, 303);
+      await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 2_000 })
+        .toBe(false);
+      await touch.end();
+      await page.waitForTimeout(150);
+      expect((await readReelsState(page)).hidden, 'المائلة للأسفل تُظهر في الريلز').toBe(false);
+      const diagonalLog = await readRealTouchLog(page);
+      expect(diagonalLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
+        'لمس المائلة موثوق').toBe(true);
+      summary.longUp = {
+        from: hiddenSlide.scrollTop,
+        to: afterUp.scrollTop,
+        settledSlide: settledIndex,
+        scrollEvents: upLog.filter(entry => entry.kind === 'scroll').length,
+      };
+
+      test.info().annotations.push({
+        type: 'real-touch-reels',
+        description: JSON.stringify(summary),
+      });
+      expect(errors).toEqual([]);
+    } finally {
+      await touch.detach();
+    }
+  });
+
+  test('اللمس الحقيقي في الريلز: الانعكاس للأسفل داخل الإيماءة يُظهر فوراً ويبقى ظاهراً والتناوب يستجيب', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'WebKit لا يوفّر CDP لسحب اللمس؛ يُثبت فيه اختبار العجلة الحقيقية');
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openReelsHarness(page);
+    await installRealTouchProbe(page);
+    const touch = await openCdpTouch(page);
+    const summary: Record<string, unknown> = {};
+    try {
+      await scrollToSlide(page, 1);
+      await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 4_000 })
+        .toBe(true);
+      await page.waitForTimeout(100);
+
+      // صعود ابتدائي 20px يبقيها مخفية، ثم انعكاس للأسفل 1px يُظهرها عند
+      // الانعكاس نفسه، ثم الاستمرار للأعلى لا يخفيها حتى نهاية الإيماءة والزخم.
+      await clearRealTouchLog(page);
+      await touch.start(TOUCH_X, 300);
+      await touch.move(TOUCH_X, 290);
+      await touch.move(TOUCH_X, 280);
+      expect((await readReelsState(page)).hidden, 'الصعود الابتدائي 20px يبقيها مخفية').toBe(true);
+      await touch.move(TOUCH_X, 281);
+      await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 2_000 })
+        .toBe(false);
+      for (const y of [270, 250, 220, 180]) {
+        await touch.move(TOUCH_X, y);
+        await page.waitForTimeout(20);
+        expect((await readReelsState(page)).hidden, `بعد الظهور عند y=${y} يبقى ظاهراً`).toBe(false);
+      }
+      await touch.end();
+      await page.waitForTimeout(250);
+      expect((await readReelsState(page)).hidden, 'الزخم بعد الظهور لا يخفيه في الريلز').toBe(false);
+      const reversalLog = await readRealTouchLog(page);
+      expect(reversalLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
+        'لمس الانعكاس موثوق').toBe(true);
+      expect(reversalLog.some(entry => entry.kind === 'nav' && entry.hidden === false),
+        'تسجيل الظهور عند الانعكاس').toBe(true);
+      expect(reversalLog.filter(entry => entry.kind === 'scroll').length,
+        'أحداث scroll أصلية أثناء الانعكاس').toBeGreaterThan(0);
+      summary.reversal = {
+        showedOnReversal: true,
+        stayedVisibleOnUp: true,
+        scrollEvents: reversalLog.filter(entry => entry.kind === 'scroll').length,
+      };
+
+      // تناوب متكرر: كل صاعدة جديدة تُخفيه وكل هابطة جديدة تُظهره.
+      for (let round = 1; round <= 4; round += 1) {
+        await touch.start(TOUCH_X, 420);
+        await touch.move(TOUCH_X, 410);
+        await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 2_000 })
+          .toBe(true);
+        await touch.end();
+        await page.waitForTimeout(60);
+        expect((await readReelsState(page)).hidden, `دورة ${round}: الصاعدة تُخفيه`).toBe(true);
+
+        await touch.start(TOUCH_X, 300);
+        await touch.move(TOUCH_X, 301);
+        await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 2_000 })
+          .toBe(false);
+        await touch.end();
+        await page.waitForTimeout(60);
+        expect((await readReelsState(page)).hidden, `دورة ${round}: الهابطة تُظهره`).toBe(false);
+      }
+      summary.alternatingRounds = 4;
+
+      test.info().annotations.push({
+        type: 'real-touch-reels-reversal',
+        description: JSON.stringify(summary),
+      });
+      expect(errors).toEqual([]);
+    } finally {
+      await touch.detach();
+    }
+  });
+
+  test('الريلز: عجلة الفأرة الحقيقية (Chromium وWebKit) تُخفي للأعلى وتُظهر للأسفل مع تمرير الحاوية الأصلي', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openReelsHarness(page);
+    await installRealTouchProbe(page);
+    const before = await readReelsState(page);
+    expect(before.hidden, 'الشريط ظاهر قبل العجلة').toBe(false);
+
+    // عجلة حقيقية للأسفل بمقدار أكبر من شريحة: تُخفيه وتُحرك الحاوية أصلاً.
+    await clearRealTouchLog(page);
+    await page.mouse.move(TOUCH_X, 360);
+    await page.mouse.wheel(0, Math.round(before.height * 1.5));
+    await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+    await page.waitForTimeout(500);
+    expect((await readReelsState(page)).hidden, 'العجلة للأسفل تُبقي الشريط مخفياً').toBe(true);
+    const downLog = await readRealTouchLog(page);
+    expect(downLog.some(entry => entry.kind === 'wheel' && entry.trusted),
+      'حدث wheel حقيقي موثوق').toBe(true);
+    expect(
+      downLog.filter(entry => entry.kind === 'scroll')
+        .some(entry => (
+          entry.trusted
+          && (entry.target?.includes('reels-container') ?? false)
+          && (entry.scrollTop ?? 0) > before.scrollTop
+        )),
+      'مصدر scroll هو .reels-container والتمرير الأصلي تحرك للأسفل',
+    ).toBe(true);
+
+    // عجلة حقيقية للأعلى: تُظهره وتُعيد تمرير الحاوية أصلاً للأعلى.
+    const beforeUp = await readReelsState(page);
+    await clearRealTouchLog(page);
+    await page.mouse.wheel(0, -Math.round(before.height * 0.8));
+    await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+    await page.waitForTimeout(500);
+    expect((await readReelsState(page)).hidden, 'العجلة للأعلى تُظهره').toBe(false);
+    const upLog = await readRealTouchLog(page);
+    expect(upLog.some(entry => entry.kind === 'wheel' && entry.trusted),
+      'حدث wheel حقيقي موثوق للأعلى').toBe(true);
+    expect(
+      upLog.filter(entry => entry.kind === 'scroll')
+        .some(entry => (entry.scrollTop ?? 0) < beforeUp.scrollTop),
+      'التمرير الأصلي للحاوية عاد للأعلى',
+    ).toBe(true);
     expect(errors).toEqual([]);
   });
 });
