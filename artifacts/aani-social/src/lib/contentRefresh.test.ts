@@ -293,12 +293,14 @@ test('الرئيسية: لا دائرة وردية ولا Loader2 — السحب
   assert.equal(feed.includes('isHorizontalGestureArea'), false, 'العتبات المشتركة في lib/pullRefreshGesture');
   assert.equal(/pullDistance|isRefreshing|refreshIndicatorTimerRef/.test(feed), false, 'لا مؤقّت شكلي ولا حالة سحب في الصفحة');
 
-  assert.equal(feed.includes('usePullRefresh({ onRefresh: refreshFeed })'), true, 'السحب للأسفل يستعمل الخطاف المشترك');
+  assert.equal(feed.includes('usePullRefresh({ onRefresh: refreshFeed })'), false, 'السحب من منطقة المحتوى أُزيل من الرئيسية');
+  assert.equal(feed.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), false, 'لا خطاف سحب داخل الرئيسية');
+  assert.equal(feed.includes('onTouchStart={handlePullTouchStart}'), false, 'لا معالجات لمس على منطقة المحتوى');
+  assert.equal(feed.includes('clearSavedFeedScrollPosition'), true, 'تصفير موضع التمرير المحفوظ للرئيسية');
   assert.equal(feed.includes('void requestContentRefresh();'), true, 'التحديث عبر الطلب الموحّد');
   assert.equal(feed.includes("window.addEventListener('aani:feed-refresh', onFeedRefresh)"), true, 'aani:feed-refresh كما هو');
   assert.equal(feed.includes('await refresh(false, \'initial\')'), false, 'الجلب الصريح عبر الطلب الموحّد (usePosts يسمعه)');
   assert.equal(feed.includes('onRefresh={() => void refresh()}'), true, 'زر إعادة المحاولة كما هو');
-  assert.equal(feed.includes('onTouchStart={handlePullTouchStart}'), true, 'إيماءة السحب ما زالت على الصفحة');
   assert.equal(feed.includes('scrollTop > 2'), false, 'شرط أعلى الصفحة من lib/pullRefreshGesture');
 });
 
@@ -353,9 +355,17 @@ test('Shell: مستضيف المؤشر الموحّد في طبقة مستقلة
   );
   assert.equal(shell.includes('{topBarRendered && (\n        <UnifiedTopBar'), true, 'الهيدر لا يظهر في صفحاته الثلاث كما هو');
   assert.equal(shell.includes('if (tapAtRef.current > 0 && now - tapAtRef.current <= 450)'), true, 'الضغط المزدوج 450ms كما هو');
-  assert.equal(shell.includes('window.scrollTo({ top: 0, behavior: \'smooth\' });'), true, 'العودة إلى أعلى الرئيسية كما هي');
-  assert.equal(shell.includes('setLocation(\'/reels\');'), true, 'الضغط المزدوج على الريلز كما هو');
-  assert.equal(shell.includes('void requestContentRefresh();'), true, 'الضغط المزدوج يبدأ التحديث الموحّد');
+  assert.equal(shell.includes("window.scrollTo({ left: 0, top: 0, behavior: 'auto' });"), true, 'العودة النهائية إلى أعلى الرئيسية بعد انتهاء الجلب');
+  assert.match(
+    shell,
+    /requestContentRefresh\(\)\.then\(\(\) => \{[\s\S]*?window\.scrollTo\(\{ left: 0, top: 0, behavior: 'auto' \}\);/,
+    'إعادة التمرير إلى الأعلى بعد انتهاء الجلب لا قبله',
+  );
+  assert.equal(shell.includes('clearSavedFeedScrollPosition(userId);'), true, 'تصفير موضع تمرير الرئيسية المحفوظ');
+  assert.equal(shell.includes("clearRouteScrollPosition('/feed');"), true, 'تصفير استعادة مسار /feed وحدها');
+  assert.equal(shell.includes("clearRouteScrollPosition('/');"), true, 'تصفير استعادة مسار الرئيسية / وحدها');
+  assert.equal(shell.includes("setLocation('/reels');"), true, 'الضغط المزدوج على الريلز كما هو');
+  assert.equal(shell.includes('void requestContentRefresh().then(() => {'), true, 'الضغط المزدوج يبدأ التحديث الموحّد');
   assert.equal(shell.includes('chromeHidden={isProfilePath ? false : bottomNavHidden}'), true, 'الشريط السفلي مستقل كما هو');
 });
 
@@ -451,12 +461,12 @@ test('الصفحات: السحب في الرئيسية والريلز والبح
   assert.equal(profile.includes('handleCoverPointerDown'), true, 'تحرير الصورة والغلاف كما هو');
 
   const reels = readSrc('pages/ReelsPage.tsx');
-  assert.equal(reels.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), true, 'السحب للتحديث في الريلز');
-  assert.equal(reels.includes("import { requestContentRefresh } from '@/lib/contentRefresh';"), true, 'التحديث عبر الدورة الموحّدة');
-  assert.equal(reels.includes('readScrollTop: () => readElementScrollTop(scrollRef.current)'), true, 'بداية الريلز من .reels-container نفسها');
-  assert.equal(reels.includes('void requestContentRefresh();'), true, 'الطلب عبر requestContentRefresh لا جلب موازٍ');
+  assert.equal(reels.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), false, 'لا سحب للتحديث من منطقة المحتوى في الريلز');
+  assert.equal(reels.includes('usePullRefresh'), false, 'أُزيل usePullRefresh من الريلز بالكامل');
+  assert.equal(reels.includes('onTouchStart'), false, 'لا معالجات لمس مرتبطة بـ.reels-container');
+  assert.equal(reels.includes('onTouchStart={pullRefreshHandlers.onTouchStart}'), false, 'لا إيماءة سحب على حاوية الريلز');
+  assert.equal(reels.includes('requestContentRefresh'), false, 'التحديث بالضغط المزدوج يمرّ عبر Shell لا من الصفحة');
   assert.equal(reels.includes('className="reels-container"'), true, 'الحاوية كما هي');
-  assert.equal(reels.includes('onTouchStart={pullRefreshHandlers.onTouchStart}'), true, 'الإيماءة على الحاوية');
   assert.equal(reels.includes('onTouchStartCapture'), false, 'لا التقاط يمنع تمرير الريلز');
 });
 
@@ -466,8 +476,8 @@ test('دورة تحديث الرئيسية: الحدث → refresh(false, initia
   const feed = readSrc('pages/FeedPage.tsx');
   const hook = readSrc('hooks/usePosts.ts');
 
-  // 1) السحب يستدعي الطلب الموحّد، والحدث الصريح يستدعي جلباً غير صامت.
-  assert.equal(feed.includes("usePullRefresh({ onRefresh: refreshFeed })"), true, '1) إيماءة السحب على الرئيسية');
+  // 1) الضغط المزدوج يستدعي الطلب الموحّد، والحدث الصريح يستدعي جلباً غير صامت.
+  assert.equal(feed.includes('usePullRefresh'), false, '1) لا سحب للتحديث من منطقة المحتوى في الرئيسية');
   assert.equal(feed.includes('void requestContentRefresh();'), true, '2) refreshFeed يبدأ الطلب الموحّد');
   assert.equal(content.includes("window.dispatchEvent(new CustomEvent<ContentRefreshEventDetail>('aani:content-refresh'"), true, '3) إطلاق الحدث');
   assert.equal(events.includes("eventTarget.addEventListener('aani:content-refresh', onContentRefresh)"), true, '4) مستمع الرئيسية/الريلز مسجّل');

@@ -11,20 +11,23 @@ import { waitForWelcomeToPass } from './welcomeWait';
 // جلبها) لإثبات أن المؤشر يظهر أثناء الجلب الفعلي وحده ويختفي بانتهائه.
 //
 // ما يثبته هذا الملف (القبول الإلزامي):
-//   1) الرئيسية بالسحب: شعار Ani المتحرك ولا دائرة وردية.
-//   2) الرئيسية بالضغط المزدوج على أيقونتها: المؤشر أثناء التحديث.
-//   3) الريلز بالضغط المزدوج: المؤشر أثناء التحديث.
-//   4) الريلز بالسحب عند أول ريل فقط: عند ريل متقدم لا تحديث.
-//   5) البحث بالسحب: إعادة البحث نفسه بالمصطلح الحالي مع بقاء النتائج والسجل.
-//   6) الملف الشخصي بالسحب: إعادة جلب البيانات والمنشورات.
-//   7) منتصف المحتوى (Feed/Reels/Profile): السحب للأسفل لا يحدث تحديثاً.
-//   8) إيماءة بدأت بعيداً عن البداية لا تحدّث ولو انتهت عند الأعلى.
-//   9) الهيدر المخفي يبقى مخفياً والمؤشر يظهر وحده قرب أعلى الشاشة.
-//  10) المؤشر طبقة مستقلة: القصص والمحتوى والشريط السفلي لا تتحرك.
-//  11) لا تحديث بالسحب الأفقي ولا باللمس على زر أو حقل، والمائل لا يكرر الطلب.
-//  12) المؤشر يختفي بعد نجاح التحديث وبعد فشله ولا يبقى معلقاً.
-//  13) لا تبقى دوائر تحميل قديمة (refresh-zone/refresh-logo/spinner-circle).
-//  14) الخيارات: Chromium (محرّك WebView على Android) وWebKit (iOS)، مع
+//   1) الرئيسية بالسحب: السحب على المنشورات لا يحدّث المحتوى.
+//   2) الرئيسية: السحب من منطقة التحديث في الشريط العلوي (والشريط والقصص ظاهران)
+//      يحدّث مرة واحدة بشعار Ani المتحرك ولا دائرة وردية.
+//   3) الرئيسية بالضغط المزدوج على أيقونتها: المؤشر أثناء التحديث.
+//   4) الريلز بالضغط المزدوج: المؤشر أثناء التحديث.
+//   5) الريلز بالسحب عند أول ريل وعند ريل متقدم: لا تحديث.
+//   6) البحث بالسحب: إعادة البحث نفسه بالمصطلح الحالي مع بقاء النتائج والسجل.
+//   7) الملف الشخصي بالسحب: إعادة جلب البيانات والمنشورات.
+//   8) منتصف المحتوى (Feed/Reels/Profile): السحب للأسفل لا يحدث تحديثاً.
+//   9) الضغط المزدوج يعمل من أي شاشة، والمفرد لا يحدّث، والمهلة لا تتداخل.
+//  10) الرئيسية تعود إلى أعلى الصفحة بعد اكتمال التحديث وتُصفَّر ذاكرتها وحدها.
+//  11) الهيدر المخفي يبقى مخفياً والمؤشر يظهر وحده قرب أعلى الشاشة.
+//  12) المؤشر طبقة مستقلة: القصص والمحتوى والشريط السفلي لا تتحرك.
+//  13) لا تحديث بالسحب الأفقي ولا باللمس على زر أو حقل، والمائل لا يكرر الطلب.
+//  14) المؤشر يختفي بعد نجاح التحديث وبعد فشله ولا يبقى معلقاً.
+//  15) لا تبقى دوائر تحميل قديمة (refresh-zone/refresh-logo/spinner-circle).
+//  16) الخيارات: Chromium (محرّك WebView على Android) وWebKit (iOS)، مع
 //      prefers-reduced-motion.
 // ============================================================================
 
@@ -455,16 +458,49 @@ async function readLayout(page: Page) {
 }
 
 test.describe('مؤشر تحديث Ani الموحّد', () => {
-  test('الرئيسية: السحب من الأعلى يُظهر شعار Ani المتحرك بدل الدائرة الوردية', async ({ page }) => {
+  test('الرئيسية: السحب على منشورات المحتوى لا يحدّث المحتوى حتى عند أعلى الصفحة', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 4 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    const firstPost = page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ });
+    await expect(firstPost).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    const eventsAfterLoad = await refreshEvents(page);
+
+    // السحب على بطاقة منشور عند أعلى الصفحة: لا تحديث من منطقة المحتوى.
+    await holdRefresh(page);
+    const fromPost = await pullDown(page, '.post-card');
+    test.skip(fromPost !== 'dispatched', `synthetic touch unavailable: ${fromPost}`);
+    await releaseRefresh(page);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'السحب على منشور لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(await page.evaluate(() => window.scrollY), 'التمرير الطبيعي باقٍ عند الأعلى').toBe(0);
+
+    // ومنطقة المحتوى نفسها أيضاً: لا تحديث.
+    await holdRefresh(page);
+    const fromContent = await pullDown(page, '.new-view');
+    test.skip(fromContent !== 'dispatched', `synthetic touch unavailable: ${fromContent}`);
+    await releaseRefresh(page);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'السحب على منطقة المحتوى لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(await page.evaluate(() => window.scrollY), 'التمرير الطبيعي باقٍ').toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('الرئيسية: السحب من منطقة التحديث في الشريط العلوي عند ظهور الشريط والقصص يحدّث مرة واحدة', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openApp(page, '/feed');
+    await expect(page.locator(TOP_BAR)).toBeVisible();
+    await expect(page.locator(STORY_STRIP)).toBeVisible();
     await installRefreshGate(page);
     await expect(page.locator(OLD_INDICATORS)).toHaveCount(0);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
 
     const before = await queryCounts(page);
     await holdRefresh(page);
-    const dispatched = await pullDown(page, '.new-view');
+    const dispatched = await pullDown(page, TOP_BAR);
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
 
     await expectIndicatorVisible(page);
@@ -510,25 +546,88 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(await refreshEvents(page), 'طلب تحديث واحد لا يتكرر').toBe(1);
     const after = await queryCounts(page);
     expect(after.posts ?? 0, 'الرئيسية أعادت جلب المنشورات').toBeGreaterThanOrEqual((before.posts ?? 0) + 1);
+    expect(await page.evaluate(() => window.scrollY), 'يبقى عند أعلى الصفحة').toBe(0);
     expect(errors).toEqual([]);
   });
 
-  test('الرئيسية: الضغط المزدوج على أيقونتها يُظهر المؤشر أثناء التحديث', async ({ page }) => {
+  test('الرئيسية: الضغط المزدوج على أيقونتها يحدّث مرة واحدة ويعيد التمرير إلى أعلى الصفحة بعد اكتمال التحديث', async ({ page }) => {
     const errors = collectPageErrors(page);
-    await openApp(page, '/feed');
+    await openApp(page, '/feed', { feedPosts: 14 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
     await installRefreshGate(page);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
 
+    // الضغط مرة واحدة على الأيقونة النشطة: لا تحديث ولا تغيير في موضع التمرير.
+    await page.evaluate(() => window.scrollTo(0, 320));
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
+      .toBeGreaterThan(0);
+    // النزول يُخفي الشريط السفلي؛ حركة قصيرة للأعلى تُظهره ليبقى قابلاً للنقر
+    // بينما الصفحة ما زالت بعيدة عن أعلاها.
+    await page.evaluate(() => window.scrollTo(0, 300));
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(false);
+    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click();
+    await page.waitForTimeout(600);
+    expect(await refreshEvents(page), 'الضغط المفرد لا يبدأ تحديثاً').toBe(0);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(await page.evaluate(() => window.scrollY), 'الضغط المفرد لا يغيّر موضع التمرير').toBeGreaterThan(0);
+
+    const before = await queryCounts(page);
     await holdRefresh(page);
     await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).dblclick();
     await expectIndicatorVisible(page);
     await expect(page.locator(INDICATOR)).toHaveClass(/is-below-header/);
-    await page.waitForTimeout(500);
-    await expectIndicatorVisible(page);
+    // أثناء الجلب (قبل اكتماله) لا تُعاد الصفحة إلى الأعلى بعد.
+    expect(await page.evaluate(() => window.scrollY), 'إعادة الأعلى بعد اكتمال التحديث لا قبله')
+      .toBeGreaterThan(0);
 
     await releaseRefresh(page);
     await expectIndicatorHidden(page);
-    expect(await refreshEvents(page)).toBe(1);
+    expect(await refreshEvents(page), 'الضغط المزدوج طلب تحديثاً واحداً').toBe(1);
+    const after = await queryCounts(page);
+    expect(after.posts ?? 0, 'الرئيسية أعادت جلب المنشورات').toBeGreaterThanOrEqual((before.posts ?? 0) + 1);
+    // بعد اكتمال التحديث: الرئيسية تعود إلى أعلاها فعلياً ويظهر الشريط والقصص كاملين.
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+    await expect(page.locator(TOP_BAR)).toBeVisible();
+    await expect(page.locator(STORY_STRIP)).toBeVisible();
+    const feedStorage = await page.evaluate(
+      key => window.sessionStorage.getItem(key),
+      `aani:feed-scroll:${ACCOUNT_A_ID}`,
+    );
+    expect(Number(feedStorage ?? 0), 'موضع تمرير الرئيسية المحفوظ صُفّر').toBe(0);
+
+    // ذاكرة المسار لا تعيد موضع الرئيسية السابق، وذاكرة الصفحات الأخرى باقية.
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(false);
+    await page.locator(`${BOTTOM_NAV} a[href="/profile"]`).click();
+    const profileScreen = page.locator('.profile-screen');
+    await expect(profileScreen).toBeVisible({ timeout: 30_000 });
+    await expect(profileScreen.locator('h1').first()).toBeVisible({ timeout: 30_000 });
+    await page.evaluate(() => window.scrollTo(0, 260));
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
+      .toBeGreaterThan(0);
+    // حركة قصيرة للأعلى تُظهر الشريط السفلي ليبقى قابلاً للنقر والملف ما زال مُمرَّراً.
+    await page.evaluate(() => window.scrollTo(0, 240));
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(false);
+    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click();
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(100);
+    expect(await page.evaluate(() => window.scrollY), 'العودة إلى الرئيسية تبدأ من أعلاها ولا تستعيد الموضع القديم').toBe(0);
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(false);
+    await page.locator(`${BOTTOM_NAV} a[href="/profile"]`).click();
+    await expect(profileScreen).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBeGreaterThan(0);
     expect(errors).toEqual([]);
   });
 
@@ -554,7 +653,109 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(errors).toEqual([]);
   });
 
-  test('الريلز: السحب عند أول ريل يحدث المحتوى فقط، وبعد ريل متقدم يستمر التمرير بلا تحديث', async ({ page }) => {
+  test('الضغط المفرد على أيقونة الرئيسية أو الريلز ينفّذ التنقل المعتاد ولا يحدّث المحتوى', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 4 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+
+    // مفرد من الرئيسية إلى الريلز: تنقل معتاد بلا تحديث.
+    await page.locator(`${BOTTOM_NAV} a[href="/reels"]`).click();
+    await expect(page.locator('.reels-container')).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(600);
+    expect(await refreshEvents(page), 'المفرد إلى الريلز لا يبدأ تحديثاً').toBe(0);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    // مفرد من الريلز إلى الرئيسية: تنقل معتاد بلا تحديث.
+    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click();
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(600);
+    expect(await refreshEvents(page), 'المفرد إلى الرئيسية لا يبدأ تحديثاً').toBe(0);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    // مفرد على الأيقونة النشطة نفسها: لا تحديث.
+    await page.locator(`${BOTTOM_NAV} a[href="/reels"]`).click();
+    await expect(page.locator('.reels-container')).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(600);
+    await page.locator(`${BOTTOM_NAV} a[href="/reels"]`).click();
+    await page.waitForTimeout(600);
+    expect(await refreshEvents(page), 'المفرد على الريلز النشطة لا يبدأ تحديثاً').toBe(0);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('الضغط المزدوج على أيقونة من شاشة أخرى يحدّث محتواها مرة واحدة', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/profile');
+    const profileScreen = page.locator('.profile-screen');
+    await expect(profileScreen).toBeVisible({ timeout: 30_000 });
+    await expect(profileScreen.locator('h1').first()).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+
+    // من الملف الشخصي: الضغط المزدوج على الرئيسية يفتحها ويحدّثها مرة واحدة.
+    const beforeFeed = await queryCounts(page);
+    await holdRefresh(page);
+    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).dblclick();
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    await expect(page.locator(TOP_BAR)).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(STORY_STRIP)).toBeVisible({ timeout: 30_000 });
+    expect(await refreshEvents(page), 'المزدوج من شاشة أخرى طلب تحديثاً واحداً').toBe(1);
+    const afterFeed = await queryCounts(page);
+    expect(afterFeed.posts ?? 0, 'الرئيسية أعادت جلب المنشورات من شاشة أخرى').toBeGreaterThanOrEqual((beforeFeed.posts ?? 0) + 1);
+    expect(await page.evaluate(() => window.scrollY), 'الرئيسية في أعلاها').toBe(0);
+
+    // ومن الرئيسية إلى الملف ثم المزدوج على الريلز: يفتحها ويحدّثها مرة واحدة.
+    await page.locator(`${BOTTOM_NAV} a[href="/profile"]`).click();
+    await expect(profileScreen).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(600);
+    const beforeReels = await queryCounts(page);
+    await holdRefresh(page);
+    await page.locator(`${BOTTOM_NAV} a[href="/reels"]`).dblclick();
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    await expect(page.locator('.reels-container')).toBeVisible({ timeout: 30_000 });
+    expect(await refreshEvents(page), 'المزدوج على الريلز من شاشة أخرى طلب تحديثاً واحداً').toBe(2);
+    const afterReels = await queryCounts(page);
+    expect(afterReels.posts ?? 0, 'الريلز أعادت جلب المنشورات من شاشة أخرى').toBeGreaterThanOrEqual((beforeReels.posts ?? 0) + 1);
+    expect(errors).toEqual([]);
+  });
+
+  test('مهلة الضغط المزدوج لا تتداخل بين أيقونتي الرئيسية والريلز', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed');
+    await expect(page.locator(TOP_BAR)).toBeVisible();
+    await installRefreshGate(page);
+
+    // مفرد على الرئيسية ثم مفرد على الريلز داخل المهلة: تنقل معتاد بلا تحديث.
+    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click();
+    await page.locator(`${BOTTOM_NAV} a[href="/reels"]`).click();
+    await expect(page.locator('.reels-container')).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(600);
+    expect(await refreshEvents(page), 'الضغطتان المفردتان لا تتحولان إلى تحديث').toBe(0);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    // مفرد على الريلز ثم مفرد على الرئيسية داخل المهلة: تنقل معتاد بلا تحديث.
+    await page.locator(`${BOTTOM_NAV} a[href="/reels"]`).click();
+    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click();
+    await expect(page.locator(TOP_BAR)).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(600);
+    expect(await refreshEvents(page), 'المفردتان المتعاقبتان لا تبدأ تحديثاً').toBe(0);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    // وبعد انقضاء المهلة، المزدوج على الرئيسية يعمل مرة واحدة.
+    await holdRefresh(page);
+    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).dblclick();
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page), 'المزدوج بعد انقضاء المهلة يطلب تحديثاً واحداً').toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('الريلز: السحب عند أول ريل وعند ريل متقدم لا يحدّث المحتوى', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openApp(page, '/reels?reels=1');
     const container = page.locator('.reels-container');
@@ -568,18 +769,17 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
       { timeout: 20_000 },
     ).toBe(true);
     await installRefreshGate(page);
-    const before = await queryCounts(page);
+    const eventsAfterLoad = await refreshEvents(page);
 
-    // عند أول ريل (scrollTop = 0): السحب يبدأ تحديثاً فعلياً ومعه المؤشر.
+    // عند أول ريل (scrollTop = 0): السحب لا يبدأ تحديثاً ولا مؤشراً.
     await holdRefresh(page);
-    const dispatched = await pullDown(page, '.reels-container', { fromY: 200, toY: 380 });
-    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
-    await expectIndicatorVisible(page);
+    const firstReel = await pullDown(page, '.reels-container', { fromY: 200, toY: 380 });
+    test.skip(firstReel !== 'dispatched', `synthetic touch unavailable: ${firstReel}`);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'السحب عند أول ريل لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(await container.evaluate(element => element.scrollTop), 'موضع أول ريل كما هو').toBe(0);
     await releaseRefresh(page);
-    await expectIndicatorHidden(page);
-    expect(await refreshEvents(page), 'السحب عند أول ريل طلب تحديثاً واحداً').toBe(1);
-    const after = await queryCounts(page);
-    expect(after.posts ?? 0, 'الريلز أعادت جلب المنشورات').toBeGreaterThanOrEqual((before.posts ?? 0) + 1);
 
     // الانتقال إلى ريل متقدم: scrollTop > 0 فالسحب للأسفل تمرير طبيعي بلا تحديث.
     await container.evaluate((element) => {
@@ -597,10 +797,11 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     });
     test.skip(advanced !== 'dispatched', `synthetic touch unavailable: ${advanced}`);
     await page.waitForTimeout(300);
-    expect(await refreshEvents(page), 'السحب بعد ريل متقدم لا يبدأ تحديثاً').toBe(1);
+    expect(await refreshEvents(page), 'السحب عند ريل متقدم لا يبدأ تحديثاً').toBe(eventsAfterLoad);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
     // التمرير الطبيعي لم يُعطَّل: الحاوية ما زالت قابلة للتمرير وموضعها لم يُصفَّر.
     expect(await container.evaluate(element => element.scrollTop), 'موضع الريل المتقدم باقٍ').toBeGreaterThan(0);
+    await releaseRefresh(page);
     expect(errors).toEqual([]);
   });
 
@@ -663,7 +864,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
       .toBeGreaterThan(0);
     await holdRefresh(page);
-    const dispatched = await pullDown(page, '.new-view', {
+    const dispatched = await pullDown(page, TOP_BAR, {
       resetScroll: false,
       scrollToTopAfterStart: true,
     });
@@ -675,39 +876,25 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(errors).toEqual([]);
   });
 
-  test('السحب المائل من البداية لا يكرر طلب التحديث، وسحب الهيدر يمرّ بالدورة نفسها', async ({ page }) => {
+  test('السحب المائل من منطقة تحديث الهيدر يطلب تحديثاً واحداً فقط', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openApp(page, '/feed');
     await installRefreshGate(page);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
 
-    // إيماءة مائلة من أعلى الرئيسية: Δx كبير لكن Δy يكفي نصف المحور ⇒ تحديث واحد.
+    // إيماءة مائلة من منطقة تحديث الهيدر: Δx كبير لكن Δy يكفي نصف المحور ⇒ تحديث واحد.
     await holdRefresh(page);
-    const diagonal = await pullDown(page, '.new-view', {
+    const diagonal = await pullDown(page, TOP_BAR, {
       fromX: 40,
       toX: 160,
-      fromY: 100,
-      toY: 280,
+      fromY: 60,
+      toY: 240,
     });
     test.skip(diagonal !== 'dispatched', `synthetic touch unavailable: ${diagonal}`);
     await expectIndicatorVisible(page);
     await releaseRefresh(page);
     await expectIndicatorHidden(page);
     expect(await refreshEvents(page), 'الإيماءة المائلة طلبت تحديثاً واحداً لا اثنين').toBe(1);
-
-    // السحب من الهيدر نفسه: المعالج الموحّد المشترك يطلب تحديثاً واحداً أيضاً.
-    await holdRefresh(page);
-    const header = await pullDown(page, TOP_BAR, {
-      fromX: 40,
-      toX: 160,
-      fromY: 60,
-      toY: 240,
-    });
-    test.skip(header !== 'dispatched', `synthetic touch unavailable: ${header}`);
-    await expectIndicatorVisible(page);
-    await releaseRefresh(page);
-    await expectIndicatorHidden(page);
-    expect(await refreshEvents(page), 'سحب الهيدر لا يكرر طلب الإيماءة نفسها').toBe(2);
     expect(errors).toEqual([]);
   });
 
@@ -879,7 +1066,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await installRefreshGate(page);
     await tallerHeader(TOP_HEADER);
     await holdRefresh(page);
-    const feedPull = await pullDown(page, '.new-view');
+    const feedPull = await pullDown(page, TOP_BAR);
     test.skip(feedPull !== 'dispatched', `synthetic touch unavailable: ${feedPull}`);
     await expectIndicatorVisible(page);
     await expect.poll(
@@ -990,7 +1177,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
 
     const before = await readLayout(page);
     await holdRefresh(page);
-    const dispatched = await pullDown(page, '.new-view');
+    const dispatched = await pullDown(page, TOP_BAR);
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await expectIndicatorVisible(page);
     const during = await readLayout(page);
@@ -1023,8 +1210,8 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await installRefreshGate(page);
     const eventsAfterLoad = await refreshEvents(page);
 
-    // سحب أفقي في الرئيسية: Δy ≥ 72 لكن المحور أفقي (Δx=280) ⇒ لا تحديث.
-    const horizontal = await pullDown(page, '.new-view', { fromX: 40, toX: 320, fromY: 140, toY: 250 });
+    // سحب أفقي في الشريط العلوي: Δy ≥ 72 لكن المحور أفقي (Δx=280) ⇒ لا تحديث.
+    const horizontal = await pullDown(page, TOP_BAR, { fromX: 40, toX: 320, fromY: 140, toY: 250 });
     test.skip(horizontal !== 'dispatched', `synthetic touch unavailable: ${horizontal}`);
     await page.waitForTimeout(400);
     expect(await refreshEvents(page), 'السحب الأفقي لا يبدأ تحديثاً').toBe(eventsAfterLoad);
@@ -1088,15 +1275,16 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     await expect(page.locator('.new-view')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(TOP_BAR)).toBeVisible({ timeout: 15_000 });
     await holdRefresh(page, { reject: true });
-    const rejected = await pullDown(page, '.new-view');
+    const rejected = await pullDown(page, TOP_BAR);
     test.skip(rejected !== 'dispatched', `synthetic touch unavailable: ${rejected}`);
     await expectIndicatorVisible(page);
     await releaseRefresh(page);
     await expectIndicatorHidden(page);
     // طلب لاحق بعد الفشل لا يبقى محبوساً بالطلب الفاشل.
     await holdRefresh(page);
-    const afterFailure = await pullDown(page, '.new-view');
+    const afterFailure = await pullDown(page, TOP_BAR);
     test.skip(afterFailure !== 'dispatched', `synthetic touch unavailable: ${afterFailure}`);
     await expectIndicatorVisible(page);
     await releaseRefresh(page);
@@ -1133,7 +1321,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
       await installRefreshGate(page);
 
       await holdRefresh(page);
-      const dispatched = await pullDown(page, '.new-view');
+      const dispatched = await pullDown(page, TOP_BAR);
       test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
       await expectIndicatorVisible(page);
 
@@ -1185,7 +1373,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
       await openApp(page, '/feed');
       await installRefreshGate(page);
       await holdRefresh(page);
-      const dispatched = await pullDown(page, '.new-view');
+      const dispatched = await pullDown(page, TOP_BAR);
       test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
       await expectIndicatorVisible(page);
 

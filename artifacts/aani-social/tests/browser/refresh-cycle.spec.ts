@@ -3,8 +3,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { waitForWelcomeToPass } from './welcomeWait';
 
 // ============================================================================
-// دورة التحديث الفعلية للرئيسية: السحب للتحديث يجلب من مصدر البيانات فعلاً
-// ويطبّق النتيجة الجديدة على القائمة المعروضة (React state → DOM).
+// دورة التحديث الفعلية للرئيسية: السحب للتحديث من منطقة الشريط العلوي يجلب
+// من مصدر البيانات فعلاً ويطبّق النتيجة الجديدة على القائمة المعروضة.
 //
 // يشغّل التطبيق الحقيقي (App → Shell → FeedPage → usePosts → postsListEvents →
 // contentRefresh) مع عميل وهمي في الذاكرة يقرأ صفوف جدول posts من
@@ -13,6 +13,7 @@ import { waitForWelcomeToPass } from './welcomeWait';
 // ============================================================================
 
 const FEED_SECTION = '.new-view';
+const FEED_REFRESH = '.unified-top-bar';
 // تنبيه خطأ الرئيسية وحده: قد تظهر إلى جانبه تنبيهات تشخيصية عامة خارج القسم.
 const FEED_ALERT = '.new-view [role="alert"]';
 const RETRY_BUTTON = '.new-view button:has-text("إعادة المحاولة")';
@@ -190,7 +191,7 @@ test.describe('دورة تحديث الرئيسية الفعلية', () => {
 
     const before = await queryCounts(page);
     await setFeedFixture(page, [POST_B]);
-    const dispatched = await pullDown(page, FEED_SECTION);
+    const dispatched = await pullDown(page, FEED_REFRESH);
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
 
     // المنشور الجديد من المصدر يظهر فعلاً في القائمة المعروضة.
@@ -207,7 +208,7 @@ test.describe('دورة تحديث الرئيسية الفعلية', () => {
     await expect(postText(page, POST_A.content)).toBeVisible({ timeout: 15_000 });
 
     const before = await queryCounts(page);
-    const dispatched = await pullDown(page, FEED_SECTION);
+    const dispatched = await pullDown(page, FEED_REFRESH);
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await expect(page.locator('.aani-refresh-indicator')).toHaveCount(0, { timeout: 15_000 });
 
@@ -223,7 +224,7 @@ test.describe('دورة تحديث الرئيسية الفعلية', () => {
     await expect(postText(page, POST_A.content)).toBeVisible({ timeout: 15_000 });
 
     await failTable(page, 'posts');
-    const dispatched = await pullDown(page, FEED_SECTION);
+    const dispatched = await pullDown(page, FEED_REFRESH);
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await expect(page.locator('.aani-refresh-indicator')).toHaveCount(0, { timeout: 15_000 });
 
@@ -270,7 +271,7 @@ test.describe('دورة تحديث الرئيسية الفعلية', () => {
     const before = await queryCounts(page);
     // الخادم يعيد ترتيباً جديداً: B ثم A.
     await setPersonalizedFixture(page, [POST_B, POST_A]);
-    const dispatched = await pullDown(page, FEED_SECTION);
+    const dispatched = await pullDown(page, FEED_REFRESH);
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await expect(page.locator('.aani-refresh-indicator')).toHaveCount(0, { timeout: 15_000 });
 

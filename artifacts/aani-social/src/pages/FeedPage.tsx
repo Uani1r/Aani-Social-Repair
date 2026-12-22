@@ -8,12 +8,12 @@ import { fetchAdsSettings, planAdSlots } from '@/lib/ads';
 import type { AdsSettings } from '@/lib/ads/types';
 import { firstMediaUrlOfPost, preloadMediaList } from '@/lib/mediaPreload';
 import { requestContentRefresh } from '@/lib/contentRefresh';
-import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostDestination } from '@/lib/types';
 
 const savedFeedScrollPositions = new Map<string, number>();
+const feedScrollResetVersions = new Map<string, number>();
 
 /**
  * يحفظ الموضع في الذاكرة دائماً. الكتابة إلى sessionStorage اختيارية لأنها
@@ -36,6 +36,20 @@ const getSavedFeedScrollPosition = (userId: string) => {
   } catch {
     return inMemoryPosition;
   }
+};
+
+/**
+ * تصفير موضع تمرير الرئيسية المحفوظ (للرئيسية وحدها) بعد الضغط المزدوج
+ * ليعود المستخدم إلى أعلى الصفحة ولا تستعيده الذاكرة أو استعادة المسار.
+ */
+export const clearSavedFeedScrollPosition = (userId: string) => {
+  savedFeedScrollPositions.delete(userId);
+  try {
+    window.sessionStorage.removeItem(`aani:feed-scroll:${userId}`);
+  } catch {
+    // Memory is cleared even when session storage is unavailable.
+  }
+  feedScrollResetVersions.set(userId, (feedScrollResetVersions.get(userId) ?? 0) + 1);
 };
 
 const getPageScrollTop = () => Math.max(
@@ -65,6 +79,7 @@ export default function FeedPage({
   // refresh أصلاً (انظر lib/interactions/realtime.ts).
   const [pendingPosts, setPendingPosts] = useState<PendingPost[]>(getPendingPosts);
   const initialScrollTopRef = useRef(getSavedFeedScrollPosition(userId));
+  const scrollResetVersionRef = useRef(feedScrollResetVersions.get(userId) ?? 0);
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
 
@@ -97,10 +112,17 @@ export default function FeedPage({
 
   useEffect(() => {
     if (loading) return;
-    const savedScrollTop = Math.max(getSavedFeedScrollPosition(userId), initialScrollTopRef.current);
-    if (savedScrollTop <= 0) return;
+    const resetVersion = feedScrollResetVersions.get(userId) ?? 0;
+    if (resetVersion !== scrollResetVersionRef.current) {
+      scrollResetVersionRef.current = resetVersion;
+      initialScrollTopRef.current = 0;
+    }
+    const pendingScrollTop = Math.max(getSavedFeedScrollPosition(userId), initialScrollTopRef.current);
+    if (pendingScrollTop <= 0) return;
     const frame = window.requestAnimationFrame(() => {
       if (hasOpenFeedDialog()) return;
+      const savedScrollTop = Math.max(getSavedFeedScrollPosition(userId), initialScrollTopRef.current);
+      if (savedScrollTop <= 0) return;
       window.scrollTo({ top: savedScrollTop, behavior: 'auto' });
     });
     return () => window.cancelAnimationFrame(frame);
@@ -173,14 +195,8 @@ export default function FeedPage({
     return () => window.removeEventListener('aani:feed-refresh', onFeedRefresh);
   }, [refreshFeed]);
 
-  // السحب للتحديث من أعلى الرئيسية: نفس العتبة المشتركة (72px و80px سيراً)،
-  // والعرض لمؤشر Ani الموحّد في Shell — لا مؤشر دائري في الصفحة.
-  const {
-    onTouchStart: handlePullTouchStart,
-    onTouchMove: handlePullTouchMove,
-    onTouchEnd: handlePullTouchEnd,
-    onTouchCancel: handlePullTouchCancel,
-  } = usePullRefresh({ onRefresh: refreshFeed });
+  // تحديث الرئيسية بالسحب صار من منطقة الشريط العلوي وحدها (UnifiedTopBar)؛
+  // هذه الصفحة لا تربط معالجات لمس بمنطقة المحتوى أو المنشورات.
 
   // قائمة المنشورات محفوظة كعناصر React: تغيير حالة مؤشر السحب لا يعيد رسم
   // البطاقات ولا وسائطها، فيبقى التمرير العمودي والصورة طبيعيين.
@@ -215,10 +231,6 @@ export default function FeedPage({
     <section
       className="new-view relative w-full"
       style={{ overscrollBehaviorY: 'contain' }}
-      onTouchStart={handlePullTouchStart}
-      onTouchMove={handlePullTouchMove}
-      onTouchEnd={handlePullTouchEnd}
-      onTouchCancel={handlePullTouchCancel}
     >
       {/* مؤشر السحب الدائري القديم أُزيل: السحب للتحديث يبدأ التحديث الفعلي،
           ومؤشر Ani المتحرك الموحّد في Shell يظهر أثناءه وحده. */}
