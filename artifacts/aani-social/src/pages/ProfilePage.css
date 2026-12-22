@@ -1,32 +1,51 @@
 @import url('https://fonts.googleapis.com/css2?family=Noto+Kufi+Arabic:wght@400;500;700;900&display=swap');
 
+/* قياسات شريط الرأس في متغيرات واحدة: بطانة مساحة الأمان + الفاصل 1px + صف
+   الشريط 52px (حشوة 8+8 وأزرار h-9). التعويض في تدفق الصفحة يستخدم المجموع
+   نفسه، فلا مساحة فارغة إضافية ولا تكرار في ارتفاع الصفحة ولا قفزة للغلاف. */
 .profile-screen {
+  --profile-header-safe-top: env(safe-area-inset-top, 44px);
+  --profile-header-inset-height: 1px;
+  --profile-header-bar-height: 52px;
+  --profile-header-total-height: calc(
+    var(--profile-header-safe-top) + var(--profile-header-inset-height) + var(--profile-header-bar-height)
+  );
   min-height: 150vh;
   background: var(--app-canvas, #000);
   color: var(--app-foreground, #fff);
   font-family: 'Noto Kufi Arabic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
-/* شريط الرأس يبقى كاملاً ظاهراً أثناء تمرير صفحة الملف: sticky في تدفق الصفحة
-   نفسه (لا fixed ولا عنصر تعويض، فلا قفزة ولا مساحة فارغة ولا تكرار ارتفاع)،
-   يلتصق بأعلى نافذة التمرير الحقيقية (top: 0) ومساحة الأمان محفوظة ببطانته
-   العلوية نفسها، فوق الغلاف والمحتوى (z-index) وتحت الشريط السفلي (40). */
+/* شريط الرأس يبقى كاملاً ظاهراً أثناء تمرير صفحة الملف: sticky جرّب أولاً فلم
+   يثبت في Chromium وWebKit على الصفحة الحقيقية (شوهد في اختبار المتصفح: موضعه
+   يتحرك بمقدار التمرير كاملاً رغم position: sticky وtop: 0)، لأن حاويات
+   overflow في التطبيق تجعله يتوقف عند مستوعب لا يتمرّر. فالتثبيت هنا fixed
+   على نافذة الصفحة الحقيقية (top: 0) بلا تأثر بأي overflow لأي سلف، وبعرض
+   إطار صفحة الملف نفسه (600px في المنتصف) ومحاذاة أفقية في وسطه، فوق الغلاف
+   والمحتوى (z-index) وتحت الشريط السفلي (40)، وخلفيته الداكنة كما هي. */
 .profile-header-container {
-  position: sticky;
+  position: fixed;
   top: 0;
+  left: 50%;
   z-index: 35;
-  width: 100%;
-  padding-top: env(safe-area-inset-top, 44px);
+  width: min(100%, 600px);
+  max-width: 600px;
+  padding-top: var(--profile-header-safe-top);
+  transform: translateX(-50%);
   background: #000;
 }
 
-/* body و#root (في index.css) تحملان overflow-x: hidden، فيصبحان مستوعبَي تمرير
-   بارتفاع تلقائي لا يتمرّران، فيتوقف عندهما sticky بدل نافذة الصفحة. على صفحة
-   الملف وحدها يُستبدل القصّ بـclip (لا ينشئ مستوعب تمرير) فتبقى النافذة هي
-   حاوية التمرير الحقيقية، وبقية الصفحات كما هي تماماً. */
-body:has(.app-frame.is-profile),
-#root:has(.app-frame.is-profile) {
-  overflow-x: clip;
+/* صف الشريط: ارتفاعه ثابت معلن في المتغير نفسه فلا يتغيّر مع المحتوى. */
+.profile-header-container > div.relative.z-30 {
+  box-sizing: border-box;
+  min-height: var(--profile-header-bar-height);
+}
+
+/* تعويض ارتفاع الشريط الثابت في تدفق الصفحة: يحافظ على ارتفاع الصفحة وموضع
+   الغلاف كما كان قبل التثبيت بلا مساحة فارغة إضافية. */
+.profile-header-spacer {
+  height: var(--profile-header-total-height);
+  pointer-events: none;
 }
 
 /* كتلة الشعار واسم المستخدم داخل شريط الرأس: شعار Ani الرسمي ← فاصل عمودي ←

@@ -2791,6 +2791,8 @@ export default function ProfilePage({
         document.body,
       )}
 
+      {/* تعويض ارتفاع الشريط الثابت في تدفق الصفحة: نفس ارتفاع الشريط بالضبط */}
+      <div className="profile-header-spacer" aria-hidden="true" />
       <div className="profile-header-container">
         <div className="notch-safe-area" />
         <div className="relative z-30 flex items-center gap-2 bg-black/40 px-4 py-2 backdrop-blur-md">

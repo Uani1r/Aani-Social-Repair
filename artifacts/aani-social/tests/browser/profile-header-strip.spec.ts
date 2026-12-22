@@ -2,19 +2,21 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { waitForWelcomeToPass } from './welcomeWait';
 
-// تثبيت شريط رأس الملف الشخصي على حاوية التمرير الحقيقية: الشريط الداكن كاملاً
+// تثبيت شريط رأس الملف الشخصي على نافذة التمرير الحقيقية: الشريط الداكن كاملاً
 // (زر الخيارات ⋮، كتلة الشعار واسم المستخدم، ووسم الشعبية حين يظهر) يبقى فوق
 // الشاشة أثناء تمرير صفحة الملف، مع فحص حاويات overflow الفعلية (body و#root
 // و.main-content و.app-frame.is-profile) وقياس getBoundingClientRect للشريط
-// والغلاف قبل التمرير وبعده في Chromium وWebKit على عرض هاتف.
+// والتعويض والغلاف قبل التمرير وبعده في Chromium وWebKit على عرض هاتف.
 
 const STRIP = '.profile-header-container';
+const SPACER = '.profile-header-spacer';
 const COVER = '[data-rose-stage] > div:first-of-type';
 const AVATAR = '.profile-story-ring';
 const IDENTITY = '.profile-header-identity';
 const OPTIONS = 'button[aria-label="المزيد من خيارات الملف الشخصي"]';
 const POPULARITY = 'button[aria-label="وسم الشعبية"]';
 const HEADER_ROW = `${STRIP} > div.relative.z-30`;
+const FRAME = '.app-frame.is-profile';
 
 type Rect = {
   top: number;
@@ -32,21 +34,17 @@ type Snapshot = {
   viewportWidth: number;
   scrollingElement: string;
   strip: Rect & { cssTop: string; position: string; zIndex: string; background: string };
+  spacer: Rect | null;
+  frame: Rect | null;
   cover: Rect | null;
   avatar: Rect | null;
   identity: Rect | null;
   options: Rect | null;
   popularity: Rect | null;
   rowHitInsideStrip: boolean;
-  rootOverflowX: string;
-  rootOverflowY: string;
-  bodyOverflowX: string;
-  bodyOverflowY: string;
   mainOverflowX: string;
-  mainOverflowY: string;
   frameOverflowX: string;
   frameOverflowY: string;
-  frameMinHeight: string;
 };
 
 function collectPageErrors(page: Page): string[] {
@@ -96,9 +94,8 @@ async function measure(page: Page): Promise<Snapshot> {
         Math.round(rowRect.top + rowRect.height / 2),
       )
       : null;
-    const frame = document.querySelector<HTMLElement>('.app-frame.is-profile');
+    const frame = document.querySelector<HTMLElement>(selectors.frame);
     const main = document.querySelector<HTMLElement>('main.main-content');
-    const root = document.getElementById('root');
     const scrollRoot = document.scrollingElement ?? document.documentElement;
     return {
       scrollTop: scrollRoot.scrollTop,
@@ -113,25 +110,23 @@ async function measure(page: Page): Promise<Snapshot> {
         zIndex: stripStyle.zIndex,
         background: stripStyle.backgroundColor,
       },
+      spacer: rectOf(document.querySelector(selectors.spacer)),
+      frame: rectOf(frame),
       cover: rectOf(document.querySelector(selectors.cover)),
       avatar: rectOf(document.querySelector(selectors.avatar)),
       identity: rectOf(document.querySelector(selectors.identity)),
       options: rectOf(document.querySelector(selectors.options)),
       popularity: rectOf(document.querySelector(selectors.popularity)),
       rowHitInsideStrip: rowCentre !== null && stripElement.contains(rowCentre),
-      rootOverflowX: root ? getComputedStyle(root).overflowX : '',
-      rootOverflowY: root ? getComputedStyle(root).overflowY : '',
-      bodyOverflowX: getComputedStyle(document.body).overflowX,
-      bodyOverflowY: getComputedStyle(document.body).overflowY,
       mainOverflowX: main ? getComputedStyle(main).overflowX : '',
-      mainOverflowY: main ? getComputedStyle(main).overflowY : '',
       frameOverflowX: frame ? getComputedStyle(frame).overflowX : '',
       frameOverflowY: frame ? getComputedStyle(frame).overflowY : '',
-      frameMinHeight: frame ? getComputedStyle(frame).minHeight : '',
     };
   }, {
     selectors: {
       strip: STRIP,
+      spacer: SPACER,
+      frame: FRAME,
       headerRow: HEADER_ROW,
       cover: COVER,
       avatar: AVATAR,
@@ -158,33 +153,44 @@ test.describe('شريط رأس الملف الشخصي', () => {
     const errors = collectPageErrors(page);
     await openProfile(page);
 
-    // الموضع عند أعلى الصفحة: الشريط أول عنصر في التدفق وينتهي حيث يبدأ الغلاف.
+    // الموضع عند أعلى الصفحة: التعويض يشغل ارتفاع الشريط والغلاف يبدأ بعده مباشرة.
     const before = await measure(page);
     expect(before.scrollTop, 'الصفحة في أولها').toBe(0);
     expect(before.scrollingElement, 'حاوية التمرير الحقيقية هي نافذة الصفحة').toBe('html');
-    expect(before.bodyOverflowX, 'body لا ينشئ مستوعب تمرير على صفحة الملف').toBe('clip');
-    expect(before.bodyOverflowY, 'body لا يتمرّر عمودياً').not.toBe('auto');
-    expect(before.rootOverflowX, '#root لا ينشئ مستوعب تمرير على صفحة الملف').toBe('clip');
-    expect(before.rootOverflowY).not.toBe('auto');
-    expect(before.mainOverflowX, 'main-content يقصّ أفقياً بلا مستوعب تمرير').toBe('clip');
-    expect(['visible', 'clip'], 'main-content لا ينشئ مستوعب تمرير').toContain(before.mainOverflowY);
+    expect(before.mainOverflowX, 'main-content يقصّ أفقياً').toBe('clip');
     expect(before.frameOverflowX, 'إطار صفحة الملف لا يقصّ').not.toMatch(/hidden|auto|scroll/);
     expect(before.frameOverflowY, 'إطار صفحة الملف لا ينشئ مستوعب تمرير')
       .not.toMatch(/hidden|auto|scroll/);
-    expect(before.frameMinHeight, 'إطار صفحة الملف بارتفاع المحتوى على الأقل').not.toBe('0px');
-    expect(before.strip.position, 'التثبيت بـsticky في تدفق الصفحة').toBe('sticky');
+
+    // الشريط مثبت على نافذة الصفحة (لا يتأثر بانتشار overflow لأي سلف).
+    expect(before.strip.position, 'التثبيت بـfixed على نافذة الصفحة').toBe('fixed');
     expect(before.strip.cssTop, 'يلتصق بأعلى النافذة').toBe('0px');
     expect(Number(before.strip.zIndex), 'فوق الغلاف والمحتوى وتحت الشريط السفلي')
       .toBeGreaterThan(20);
     expect(Number(before.strip.zIndex), 'تحت الشريط السفلي (40)').toBeLessThan(40);
     expect(before.strip.background, 'خلفية الشريط الداكنة كما هي').toBe('rgb(0, 0, 0)');
     expect(before.strip.top, 'أعلى الشريط في أعلى الصفحة').toBeCloseTo(0, 0);
+
+    // الشريط بعرض إطار صفحة الملف نفسه ومحاذى له (600px في المنتصف).
+    expect(before.frame, 'إطار صفحة الملف مرسوم').not.toBeNull();
+    expect(before.strip.left, 'بداية الشريط مع بداية إطار الصفحة')
+      .toBeCloseTo(before.frame!.left, 0);
+    expect(before.strip.right, 'نهاية الشريط مع نهاية إطار الصفحة')
+      .toBeCloseTo(before.frame!.right, 0);
+    expect(before.strip.left, 'الشريط داخل الشاشة').toBeGreaterThanOrEqual(-1);
+    expect(before.strip.right).toBeLessThanOrEqual(before.viewportWidth + 1);
+
+    // التعويض في تدفق الصفحة يساوي ارتفاع الشريط بالضبط، والشريط ينتهي حيث يبدأ الغلاف.
+    expect(before.spacer, 'عنصر التعويض داخل الصفحة').not.toBeNull();
+    expect(before.spacer!.height, 'ارتفاع التعويض = ارتفاع الشريط').toBeCloseTo(before.strip.height, 0);
     expect(before.cover, 'الغلاف مرسوم').not.toBeNull();
     expect(before.strip.bottom, 'الشريط ينتهي حيث يبدأ الغلاف مباشرة')
       .toBeCloseTo(before.cover!.top, 0);
     expect(before.avatar, 'الصورة الشخصية مرسومة').not.toBeNull();
-    expect(before.avatar!.width, 'عرض الصورة الشخصية كما هو قبل التمرير').toBeCloseTo(92, 0);
-    expect(before.avatar!.height, 'ارتفاع الصورة الشخصية كما هو قبل التمرير').toBeCloseTo(92, 0);
+    expect(before.avatar!.width, 'عرض الصورة الشخصية كما هو').toBeCloseTo(92, 0);
+    expect(before.avatar!.height, 'ارتفاع الصورة الشخصية كما هو').toBeCloseTo(92, 0);
+
+    // زر الخيارات وكتلة الاسم والشعبية كلها داخل الشريط وفي الشاشة.
     expect(before.identity, 'كتلة الشعار والاسم داخل الشريط').not.toBeNull();
     expect(before.identity!.top, 'الكتلة داخل الشريط').toBeGreaterThanOrEqual(before.strip.top);
     expect(before.identity!.bottom).toBeLessThanOrEqual(before.strip.bottom);
@@ -212,7 +218,7 @@ test.describe('شريط رأس الملف الشخصي', () => {
     expect(after.strip.height, 'ارتفاع الشريط لا يتغير').toBeCloseTo(before.strip.height, 0);
     expect(after.strip.left, 'محاذاة الشريط اليسرى لا تتغير').toBeCloseTo(before.strip.left, 0);
     expect(after.strip.right, 'محاذاة الشريط اليمنى لا تتغير').toBeCloseTo(before.strip.right, 0);
-    expect(after.strip.position, 'التثبيت بـsticky').toBe('sticky');
+    expect(after.strip.position, 'التثبيت بـfixed أثناء التمرير').toBe('fixed');
     expect(after.strip.background, 'الخلفية الداكنة باقية أثناء التثبيت').toBe('rgb(0, 0, 0)');
     expect(after.strip.bottom - after.strip.top, 'الشريط كاملاً داخل الشاشة')
       .toBeCloseTo(before.strip.height, 0);
