@@ -14,6 +14,55 @@
   background: #000;
 }
 
+/* كتلة الشعار واسم المستخدم داخل شريط الرأس: شعار Ani الرسمي ← فاصل عمودي ←
+   اسم المستخدم، بترتيب LTR واحد بلا كبسولة ولا خلفية ولا إطار ولا ظل. */
+.profile-header-identity {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 0;
+  direction: ltr;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+/* الشعار الرسمي: أبيض بخلفية شفافة وبحجم متناسق مع ارتفاع الشريط. */
+.profile-header-logo {
+  display: block;
+  flex-shrink: 0;
+  width: auto;
+  height: 24px;
+  background: transparent;
+}
+
+.profile-header-identity-separator {
+  flex-shrink: 0;
+  width: 1px;
+  height: 18px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+/* اسم المستخدم: بلا ظل ولا خلفية، ويُقصّ الطويل منه فلا يدفع أزرار الشريط. */
+.profile-header-username {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #F1F1F1;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  line-height: 1;
+  text-overflow: ellipsis;
+  text-shadow: none;
+  white-space: nowrap;
+}
+
 .notch-safe-area {
   width: 100%;
   height: 1px;
