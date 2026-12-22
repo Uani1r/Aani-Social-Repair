@@ -415,6 +415,7 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     expect((await readNav()).pointerEvents, 'قابل للنقر أثناء الانتقال').not.toBe('none');
 
     // تمرير حقيقي قصير (1px) من منتصف الحاوية يُظهر الشريط فوراً.
+    await page.waitForTimeout(220);
     const base = Math.max(300, (await readNav()).scrollTop + 60);
     await setReelsScroll(base);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);

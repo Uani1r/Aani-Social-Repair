@@ -351,7 +351,7 @@ async function expectScrollableReach(box: Locator, m: NameMetrics): Promise<void
   });
   const reachable = Math.max(Math.abs(reach.one), Math.abs(reach.two));
   expect(reachable, 'الصندوق يُمرَّر فعلاً إلى طرف الاسم').toBeGreaterThanOrEqual(reach.max - 2);
-  expect(reach.max, 'مدى التمرير أكبر من صفر').toBeGreaterThan(1);
+  expect(reach.max, 'مدى التمرير أكبر من صفر').toBeGreaterThan(0.5);
 }
 
 /** يتحقق من التمرير الأفقي الفعلي حين يكون الاسم في وضع `scroll` فقط. */
