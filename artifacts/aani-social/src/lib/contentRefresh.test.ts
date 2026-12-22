@@ -20,8 +20,10 @@ import {
   subscribeContentRefresh,
 } from './contentRefresh';
 import {
+  isPullRefreshAtStart,
   isPullRefreshRelease,
   PULL_REFRESH_AXIS_RATIO,
+  PULL_REFRESH_START_NOISE_PX,
   PULL_REFRESH_THRESHOLD_PX,
   PULL_REFRESH_TRAVEL_PX,
 } from './pullRefreshGesture';
@@ -251,12 +253,35 @@ test('عتبات السحب للتحديث واحدة للرئيسية والب�
   assert.equal(PULL_REFRESH_THRESHOLD_PX, 72);
   assert.equal(PULL_REFRESH_TRAVEL_PX, 80);
   assert.equal(PULL_REFRESH_AXIS_RATIO, 0.55);
+  assert.equal(PULL_REFRESH_START_NOISE_PX, 2);
 
   assert.equal(isPullRefreshRelease(0, 72, 80), true, 'العتبة الكاملة مع سير 80px');
   assert.equal(isPullRefreshRelease(0, 71, 200), false, 'أقل من 72px لا يكفي');
   assert.equal(isPullRefreshRelease(0, 100, 79), false, 'أقل من 80px سيراً لا يكفي');
   assert.equal(isPullRefreshRelease(200, 90, 200), false, 'المحور أفقي أكثر من 0.55');
   assert.equal(isPullRefreshRelease(0, -120, 200), false, 'السحب للأعلى لا يُحتسب');
+
+  // بداية الصفحة الفعلية: موضع صفر أو ضجيج صغير فقط.
+  assert.equal(isPullRefreshAtStart(0), true, 'أعلى الصفحة');
+  assert.equal(isPullRefreshAtStart(2), true, 'ضمن هامش الضجيج الصغير');
+  assert.equal(isPullRefreshAtStart(3), false, 'أكبر من الهامش = لست في البداية');
+});
+
+test('خطاف السحب: يبدأ من مصدر التمرير الفعلي لكل شاشة ومرة واحدة لكل إيماءة', () => {
+  const hook = readSrc('hooks/usePullRefresh.ts');
+  const gesture = readSrc('lib/pullRefreshGesture.ts');
+
+  assert.match(gesture, /export function readPageScrollTop\(\): number/, 'موضع صفحة النافذة الفعلي');
+  assert.match(gesture, /document\.scrollingElement\?\.scrollTop \|\| 0/, 'يشمل scrollingElement لا window.scrollY وحده');
+  assert.match(gesture, /export function readElementScrollTop\(element: Element \| null\): number/, 'موضع حاوية بعينها (الريلز)');
+  assert.match(gesture, /return element instanceof HTMLElement \? Math\.max\(0, element\.scrollTop\) : 0;/, 'scrollTop الحاوية الفعلي');
+
+  assert.equal(hook.includes('const readScrollTopRef = useRef(readScrollTop ?? readPageScrollTop);'), true, 'مصدر التمرير لكل شاشة');
+  assert.equal(hook.includes('readScrollTopRef.current = readScrollTop ?? readPageScrollTop;'), true, 'الافتراضي صفحة النافذة');
+  assert.equal(hook.includes('!isPullRefreshAtStart(readScrollTopRef.current())'), true, 'لا يبدأ بعيداً عن البداية');
+  assert.equal(hook.includes('readPageScrollTop() > 2'), false, 'الشرط عبر isPullRefreshAtStart لا رقم مكرر');
+  assert.equal(hook.includes('gestureRef.current = null;\n      return;'), true, 'إلغاء الإيماءة إن لم تبدأ من البداية');
+  assert.equal(hook.includes('const start = gestureRef.current;\n    gestureRef.current = null;'), true, 'الإيماءة تُستهلك مرة واحدة عند الرفع');
 });
 
 test('الرئيسية: لا دائرة وردية ولا Loader2 — السحب يبدأ التحديث الفعلي', () => {
@@ -277,7 +302,7 @@ test('الرئيسية: لا دائرة وردية ولا Loader2 — السحب
   assert.equal(feed.includes('scrollTop > 2'), false, 'شرط أعلى الصفحة من lib/pullRefreshGesture');
 });
 
-test('الهيدر: منطقة السحب الدائرية القديمة أُزيلت والإيماءة تبقى بلا مؤقّت', () => {
+test('الهيدر: منطقة السحب الدائرية القديمة أُزيلت والسحب عبر الخطاف المشترك', () => {
   const topBar = readSrc('components/shell/UnifiedTopBar.tsx');
 
   assert.equal(topBar.includes('AaniBrandLogo'), false, 'شعار التحديث المفرد أُزيل من الهيدر');
@@ -288,8 +313,14 @@ test('الهيدر: منطقة السحب الدائرية القديمة أُز
   assert.equal(topBar.includes('window.setTimeout'), false, 'لا مؤقّت 650ms يؤخر إنهاء التحديث');
   assert.equal(topBar.includes('650'), false, 'لا مدة ثابتة لتحديث الهيدر');
 
-  assert.equal(topBar.includes("document.querySelector('.unified-top-header')"), false, 'الهيدر نفسه هو مرساة الإيماءة');
-  assert.equal(topBar.includes("event.currentTarget.querySelector('.unified-top-header')"), true, 'الإيماءة على صف الهيدر الحقيقي');
+  // معالج ثانٍ بعتبات مختلفة أُزيل: الهيدر يستعمل خطاف السحب المشترك نفسه.
+  assert.equal(topBar.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), true, 'خطاف السحب المشترك في الهيدر');
+  assert.equal(topBar.includes('usePullRefresh({'), true, 'الهيدر يبني الخطاف المشترك');
+  assert.equal(topBar.includes('enabled: Boolean(showStories) && !hidden,'), true, 'الإيماءة للرئيسية الظاهرة فقط');
+  assert.equal(topBar.includes('handleRefreshTouch'), false, 'لا معالج إيماءة ثانٍ في الهيدر');
+  assert.equal(topBar.includes('refreshTouchStartRef'), false, 'لا حالة سحب موازية في الهيدر');
+  assert.equal(topBar.includes('onTouchStartCapture'), false, 'لا التقاط لمس موازٍ في الهيدر');
+  assert.equal(topBar.includes('preventDefault'), false, 'لا يمنع التمرير الطبيعي');
   assert.equal(topBar.includes('void onRefresh();'), true, 'رفع الإصبع يبدأ التحديث الفعلي (requestContentRefresh)');
   assert.equal(topBar.includes("className=\"unified-top-header\""), true, 'الهيدر كما هو');
   assert.equal(topBar.includes('<AaniWordmark className="unified-wordmark-logo" />'), true, 'شعار Ani الكامل في المنتصف كما هو');
@@ -401,7 +432,7 @@ test('الأنماط: دائرة التحديث القديمة أُزيلت وم
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.aani-welcome-a,\s*\.aani-welcome-n,\s*\.aani-welcome-i-stem \{\s*animation: none;\s*stroke-dashoffset: 0;/, 'الشعار كاملاً فوراً مع تقليل الحركة');
 });
 
-test('الصفحات: السحب في البحث والملف الشخصي فقط، والريلز بلا سحب', () => {
+test('الصفحات: السحب في الرئيسية والريلز والبحث والملف الشخصي من بداية مصدر التمرير الفعلي', () => {
   const search = readSrc('pages/SearchPage.tsx');
   assert.equal(search.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), true, 'خطاف السحب المشترك');
   assert.equal(search.includes('void requestContentRefresh({ task: () => handleSearch(term) })'), true, 'السحب يعيد البحث نفسه بالمصطلح الحالي');
@@ -420,8 +451,13 @@ test('الصفحات: السحب في البحث والملف الشخصي فق�
   assert.equal(profile.includes('handleCoverPointerDown'), true, 'تحرير الصورة والغلاف كما هو');
 
   const reels = readSrc('pages/ReelsPage.tsx');
-  assert.equal(reels.includes('usePullRefresh'), false, 'الريلز بلا سحب للتحديث');
-  assert.equal(reels.includes('onTouchStart'), false, 'لا إيماءة سحب جديدة في الريلز');
+  assert.equal(reels.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), true, 'السحب للتحديث في الريلز');
+  assert.equal(reels.includes("import { requestContentRefresh } from '@/lib/contentRefresh';"), true, 'التحديث عبر الدورة الموحّدة');
+  assert.equal(reels.includes('readScrollTop: () => readElementScrollTop(scrollRef.current)'), true, 'بداية الريلز من .reels-container نفسها');
+  assert.equal(reels.includes('void requestContentRefresh();'), true, 'الطلب عبر requestContentRefresh لا جلب موازٍ');
+  assert.equal(reels.includes('className="reels-container"'), true, 'الحاوية كما هي');
+  assert.equal(reels.includes('onTouchStart={pullRefreshHandlers.onTouchStart}'), true, 'الإيماءة على الحاوية');
+  assert.equal(reels.includes('onTouchStartCapture'), false, 'لا التقاط يمنع تمرير الريلز');
 });
 
 test('دورة تحديث الرئيسية: الحدث → refresh(false, initial) → جلب فعلي → كتابة الحالة', () => {

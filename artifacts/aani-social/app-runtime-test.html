@@ -30,6 +30,8 @@
           fontFixture: ['alexandria', 'cairo', 'tajawal'].includes(params.get('font'))
             ? params.get('font')
             : undefined,
+          // خمسة ريلز اختبارية (للتحقق من السحب للتحديث في الريلز وحده).
+          reelsFixture: params.get('reels') === '1',
         };
       })();
     </script>

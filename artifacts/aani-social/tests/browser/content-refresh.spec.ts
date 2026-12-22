@@ -14,15 +14,17 @@ import { waitForWelcomeToPass } from './welcomeWait';
 //   1) الرئيسية بالسحب: شعار Ani المتحرك ولا دائرة وردية.
 //   2) الرئيسية بالضغط المزدوج على أيقونتها: المؤشر أثناء التحديث.
 //   3) الريلز بالضغط المزدوج: المؤشر أثناء التحديث.
-//   4) الريلز: لا سحب للتحديث بالسحب للأسفل.
+//   4) الريلز بالسحب عند أول ريل فقط: عند ريل متقدم لا تحديث.
 //   5) البحث بالسحب: إعادة البحث نفسه بالمصطلح الحالي مع بقاء النتائج والسجل.
 //   6) الملف الشخصي بالسحب: إعادة جلب البيانات والمنشورات.
-//   7) الهيدر المخفي يبقى مخفياً والمؤشر يظهر وحده قرب أعلى الشاشة.
-//   8) المؤشر طبقة مستقلة: القصص والمحتوى والشريط السفلي لا تتحرك.
-//   9) لا تحديث بالسحب الأفقي ولا باللمس على زر أو حقل.
-//  10) المؤشر يختفي بعد نجاح التحديث وبعد فشله ولا يبقى معلقاً.
-//  11) لا تبقى دوائر تحميل قديمة (refresh-zone/refresh-logo/spinner-circle).
-//  12) الخيارات: Chromium (محرّك WebView على Android) وWebKit (iOS)، مع
+//   7) منتصف المحتوى (Feed/Reels/Profile): السحب للأسفل لا يحدث تحديثاً.
+//   8) إيماءة بدأت بعيداً عن البداية لا تحدّث ولو انتهت عند الأعلى.
+//   9) الهيدر المخفي يبقى مخفياً والمؤشر يظهر وحده قرب أعلى الشاشة.
+//  10) المؤشر طبقة مستقلة: القصص والمحتوى والشريط السفلي لا تتحرك.
+//  11) لا تحديث بالسحب الأفقي ولا باللمس على زر أو حقل، والمائل لا يكرر الطلب.
+//  12) المؤشر يختفي بعد نجاح التحديث وبعد فشله ولا يبقى معلقاً.
+//  13) لا تبقى دوائر تحميل قديمة (refresh-zone/refresh-logo/spinner-circle).
+//  14) الخيارات: Chromium (محرّك WebView على Android) وWebKit (iOS)، مع
 //      prefers-reduced-motion.
 // ============================================================================
 
@@ -40,6 +42,29 @@ const ACCOUNT_A_ID = 'a0000000-0000-4000-8000-00000000000a';
 
 type QueryCounts = Record<string, number>;
 
+/** صف منشور وهمي للرئيسية: يجعل الصفحة طويلة قابلة للتمرير في اختبار المنتصف. */
+function feedRow(index: number) {
+  return {
+    id: `refresh-content-post-${index}`,
+    user_id: 'feed-author',
+    content: `منشور الرئيسية ${index}`,
+    post_metadata: [],
+    media_url: null,
+    media_urls: [],
+    type: 'text',
+    destination: 'feed',
+    visibility: 'public',
+    created_at: `2026-12-01T00:00:${String(index % 60).padStart(2, '0')}.000Z`,
+    likes_count: 0,
+    comments_count: 0,
+    reposts_count: 0,
+    shares_count: 0,
+    hide_likes: false,
+    hide_comments: false,
+    comment_privacy: 'public',
+  };
+}
+
 function collectPageErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
@@ -47,12 +72,22 @@ function collectPageErrors(page: Page): string[] {
 }
 
 /** يفتح التطبيق الحقيقي على مسار مع جلسة وهمية وينتظر انتهاء شاشة الترحيب. */
-async function openApp(page: Page, route: string): Promise<void> {
+async function openApp(
+  page: Page,
+  route: string,
+  options: { feedPosts?: number } = {},
+): Promise<void> {
+  if (options.feedPosts) {
+    await page.addInitScript((rows) => {
+      (window as unknown as { __aaniFeedFixture?: unknown }).__aaniFeedFixture = rows;
+    }, Array.from({ length: options.feedPosts }, (_, index) => feedRow(index + 1)));
+  }
   await page.addInitScript(() => {
     window.localStorage.clear();
     window.sessionStorage.clear();
   });
-  await page.goto(`${route}?auth=user`, { waitUntil: 'domcontentloaded' });
+  const url = route.includes('?') ? `${route}&auth=user` : `${route}?auth=user`;
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
   await waitForWelcomeToPass(page);
   await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
   // الصفحة ركّبت محتواها فعلاً (الريلز حاوية ثابتة فارغة الارتفاع في التدفق).
@@ -145,11 +180,12 @@ type PullBox = {
   from: { x: number; y: number };
   to: { x: number; y: number };
   steps: number;
+  scrollToTopAfterStart?: boolean;
 };
 
 /** لمسة سحب كاملة (start → move × n → end) على عنصر بعينه. */
 async function touchDrag(page: Page, box: PullBox): Promise<string> {
-  return page.evaluate(({ targetSelector, from, to, steps }) => {
+  return page.evaluate(({ targetSelector, from, to, steps, scrollToTopAfterStart }) => {
     const target = document.querySelector<HTMLElement>(targetSelector);
     if (!target) return 'missing';
     if (typeof window.TouchEvent !== 'function') return 'no-touchevent';
@@ -186,6 +222,7 @@ async function touchDrag(page: Page, box: PullBox): Promise<string> {
     };
     try {
       fire('touchstart', from.x, from.y, true);
+      if (scrollToTopAfterStart) window.scrollTo(0, 0);
       for (let index = 1; index <= steps; index += 1) {
         const ratio = index / steps;
         fire('touchmove', from.x + (to.x - from.x) * ratio, from.y + (to.y - from.y) * ratio, true);
@@ -198,18 +235,26 @@ async function touchDrag(page: Page, box: PullBox): Promise<string> {
   }, box);
 }
 
-/** سحب عمودي للأسفل من أعلى الصفحة (بعد التأكد من أن التمرير في أعلاه). */
+/** سحب عمودي للأسفل من أعلى الصفحة (أو من موضع التمرير الحالي عند resetScroll: false). */
 async function pullDown(
   page: Page,
   selector: string,
-  options: { fromX?: number; toX?: number; fromY?: number; toY?: number } = {},
+  options: {
+    fromX?: number;
+    toX?: number;
+    fromY?: number;
+    toY?: number;
+    resetScroll?: boolean;
+    scrollToTopAfterStart?: boolean;
+  } = {},
 ): Promise<string> {
-  await page.evaluate(() => window.scrollTo(0, 0));
+  if (options.resetScroll !== false) await page.evaluate(() => window.scrollTo(0, 0));
   return touchDrag(page, {
     targetSelector: selector,
     from: { x: options.fromX ?? 90, y: options.fromY ?? 140 },
     to: { x: options.toX ?? 90, y: options.toY ?? 280 },
     steps: 6,
+    scrollToTopAfterStart: options.scrollToTopAfterStart === true,
   });
 }
 
@@ -479,7 +524,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(errors).toEqual([]);
   });
 
-  test('الريلز: الضغط المزدوج يُظهر المؤشر ولا سحب للتحديث فيها', async ({ page }) => {
+  test('الريلز: الضغط المزدوج يُظهر المؤشر أثناء التحديث', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openApp(page, '/reels');
     await installRefreshGate(page);
@@ -498,13 +543,163 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await releaseRefresh(page);
     await expectIndicatorHidden(page);
     expect(await refreshEvents(page), 'الضغط المزدوج طلب تحديثاً واحداً').toBe(1);
+    expect(errors).toEqual([]);
+  });
 
-    // لا سحب للتحديث في الريلز: السحب العمودي لا يبدأ تحديثاً ولا مؤشراً.
+  test('الريلز: السحب عند أول ريل يحدث المحتوى فقط، وبعد ريل متقدم يستمر التمرير بلا تحديث', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/reels?reels=1');
+    const container = page.locator('.reels-container');
+    await expect(container).toBeVisible({ timeout: 30_000 });
+    await expect.poll(
+      () => container.evaluate(element => element.children.length),
+      { timeout: 20_000 },
+    ).toBeGreaterThanOrEqual(2);
+    await expect.poll(
+      () => container.evaluate(element => element.scrollHeight > element.clientHeight),
+      { timeout: 20_000 },
+    ).toBe(true);
+    await installRefreshGate(page);
+    const before = await queryCounts(page);
+
+    // عند أول ريل (scrollTop = 0): السحب يبدأ تحديثاً فعلياً ومعه المؤشر.
+    await holdRefresh(page);
     const dispatched = await pullDown(page, '.reels-container', { fromY: 200, toY: 380 });
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
-    await page.waitForTimeout(500);
-    expect(await refreshEvents(page), 'السحب في الريلز لا يبدأ تحديثاً').toBe(1);
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page), 'السحب عند أول ريل طلب تحديثاً واحداً').toBe(1);
+    const after = await queryCounts(page);
+    expect(after.posts ?? 0, 'الريلز أعادت جلب المنشورات').toBeGreaterThanOrEqual((before.posts ?? 0) + 1);
+
+    // الانتقال إلى ريل متقدم: scrollTop > 0 فالسحب للأسفل تمرير طبيعي بلا تحديث.
+    await container.evaluate((element) => {
+      element.scrollTop = element.clientHeight;
+    });
+    await expect.poll(
+      () => container.evaluate(element => element.scrollTop),
+      { timeout: 10_000 },
+    ).toBeGreaterThan(0);
+    await holdRefresh(page);
+    const advanced = await pullDown(page, '.reels-container', {
+      fromY: 200,
+      toY: 380,
+      resetScroll: false,
+    });
+    test.skip(advanced !== 'dispatched', `synthetic touch unavailable: ${advanced}`);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'السحب بعد ريل متقدم لا يبدأ تحديثاً').toBe(1);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
+    // التمرير الطبيعي لم يُعطَّل: الحاوية ما زالت قابلة للتمرير وموضعها لم يُصفَّر.
+    expect(await container.evaluate(element => element.scrollTop), 'موضع الريل المتقدم باقٍ').toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('الرئيسية: السحب من منتصف المنشورات لا يحدث المحتوى', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 14 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    const eventsAfterLoad = await refreshEvents(page);
+
+    // منتصف المنشورات: الصفحة ليست عند بدايتها فالسحب للأسفل تمرير طبيعي.
+    await page.evaluate(() => window.scrollTo(0, 300));
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
+      .toBeGreaterThan(0);
+    await holdRefresh(page);
+    const dispatched = await pullDown(page, '.new-view', { resetScroll: false });
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'السحب من منتصف Feed لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    // التمرير الطبيعي محفوظ: الموضع لم يُصفَّر ولم يُمنع.
+    expect(await page.evaluate(() => window.scrollY), 'موضع Feed منتصف المنشورات باقٍ').toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('الملف الشخصي: السحب من منتصف الملف لا يحدث المحتوى', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/profile');
+    const screen = page.locator('.profile-screen');
+    await expect(screen).toBeVisible({ timeout: 30_000 });
+    await expect(screen.locator('h1').first()).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    const eventsAfterLoad = await refreshEvents(page);
+
+    await page.evaluate(() => window.scrollTo(0, 250));
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
+      .toBeGreaterThan(0);
+    await holdRefresh(page);
+    const dispatched = await pullDown(page, '.profile-screen', { resetScroll: false });
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'السحب من منتصف الملف لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(await page.evaluate(() => window.scrollY), 'موضع الملف الشخصي باقٍ').toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('إيماءة بدأت بعيداً عن البداية لا تحدّث ولو انتهت عند أعلى الصفحة', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 14 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    const eventsAfterLoad = await refreshEvents(page);
+
+    // نبدأ اللمسة والصفحة في منتصف المحتوى، ثم تعود الصفحة إلى الأعلى داخل
+    // الإيماءة نفسها قبل رفع الإصبع: الشرط يُفحص عند بدء اللمسة وحدها.
+    await page.evaluate(() => window.scrollTo(0, 320));
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
+      .toBeGreaterThan(0);
+    await holdRefresh(page);
+    const dispatched = await pullDown(page, '.new-view', {
+      resetScroll: false,
+      scrollToTopAfterStart: true,
+    });
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    expect(await page.evaluate(() => window.scrollY), 'الإيماءة انتهت والصفحة في أعلاها').toBe(0);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'إيماءة بدأت بعيداً لا تبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('السحب المائل من البداية لا يكرر طلب التحديث، وسحب الهيدر يمرّ بالدورة نفسها', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed');
+    await installRefreshGate(page);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    // إيماءة مائلة من أعلى الرئيسية: Δx كبير لكن Δy يكفي نصف المحور ⇒ تحديث واحد.
+    await holdRefresh(page);
+    const diagonal = await pullDown(page, '.new-view', {
+      fromX: 40,
+      toX: 160,
+      fromY: 100,
+      toY: 280,
+    });
+    test.skip(diagonal !== 'dispatched', `synthetic touch unavailable: ${diagonal}`);
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page), 'الإيماءة المائلة طلبت تحديثاً واحداً لا اثنين').toBe(1);
+
+    // السحب من الهيدر نفسه: المعالج الموحّد المشترك يطلب تحديثاً واحداً أيضاً.
+    await holdRefresh(page);
+    const header = await pullDown(page, TOP_BAR, {
+      fromX: 40,
+      toX: 160,
+      fromY: 60,
+      toY: 240,
+    });
+    test.skip(header !== 'dispatched', `synthetic touch unavailable: ${header}`);
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page), 'سحب الهيدر لا يكرر طلب الإيماءة نفسها').toBe(2);
     expect(errors).toEqual([]);
   });
 

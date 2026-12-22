@@ -54,12 +54,46 @@ export default function FeedReelViewer({ posts, initialIndex, initialPostId, ini
 
   useLayoutEffect(() => {
     const container = scrollRef.current;
-    if (!container) return;
+    if (!container) return undefined;
     const lastIndex = Math.max(0, container.children.length - 1);
     const index = Math.min(lastIndex, Math.max(0, Math.trunc(initialIndexRef.current)));
-    container.scrollTop = index * container.clientHeight;
-    activeIndexRef.current = index;
-    setActiveIndex(index);
+    let applied = false;
+    let frame: number | null = null;
+    let observer: ResizeObserver | null = null;
+    const schedule = () => {
+      if (applied || frame !== null) return;
+      frame = window.requestAnimationFrame(applyInitialScroll);
+    };
+    const applyInitialScroll = () => {
+      frame = null;
+      if (applied) return;
+      const height = container.clientHeight;
+      const target = index * height;
+      // WebKit قد ينفّذ useLayoutEffect قبل اكتمال تخطيط الحاوية الثابتة: لا
+      // نُثبّت الموضع على height = 0، بل ننتظر حتى تصبح الشريحة قابلة للقياس.
+      if (height <= 0 || container.scrollHeight < target + height - 1) {
+        schedule();
+        return;
+      }
+      container.scrollTop = target;
+      if (Math.abs(container.scrollTop - target) > 1) {
+        schedule();
+        return;
+      }
+      applied = true;
+      observer?.disconnect();
+      activeIndexRef.current = index;
+      setActiveIndex(index);
+    };
+    applyInitialScroll();
+    if (!applied && typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(schedule);
+      observer.observe(container);
+    }
+    return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
   }, []);
 
   const nextPost = posts[activeIndex + 1];
