@@ -1200,8 +1200,12 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await navigateHarness(page, '/feed');
     await page.waitForTimeout(400);
     expect((await readBottomNav(page)).hidden, 'العودة إلى Feed تبدأ الشريط ظاهراً').toBe(false);
-    await scrollWindowTo(page, 500);
-    await waitForBottomNavHidden(page, true, 'Feed: التمرير للأسفل بعد العودة يُخفي');
+    const feedTarget = '[data-feed-post="4"]';
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 299 },
+    ], feedTarget);
+    await waitForBottomNavHidden(page, true, 'Feed: لمسة للأعلى بعد العودة تُخفي');
     expect(errors).toEqual([]);
   });
 
