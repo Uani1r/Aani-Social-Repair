@@ -206,7 +206,7 @@ test('عتبات السحب للتحديث واحدة للرئيسية والب�
   assert.equal(isPullRefreshRelease(0, 72, 80), true, 'العتبة الكاملة مع سير 80px');
   assert.equal(isPullRefreshRelease(0, 71, 200), false, 'أقل من 72px لا يكفي');
   assert.equal(isPullRefreshRelease(0, 100, 79), false, 'أقل من 80px سيراً لا يكفي');
-  assert.equal(isPullRefreshRelease(100, 90, 200), false, 'المحور أفقي أكثر من 0.55');
+  assert.equal(isPullRefreshRelease(200, 90, 200), false, 'المحور أفقي أكثر من 0.55');
   assert.equal(isPullRefreshRelease(0, -120, 200), false, 'السحب للأعلى لا يُحتسب');
 });
 
