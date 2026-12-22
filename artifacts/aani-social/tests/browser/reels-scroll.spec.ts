@@ -306,22 +306,22 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
       if (!container) throw new Error('reels container is not mounted');
       container.scrollTop = value;
     }, top);
-    const touch = (steps: Array<{ type: string; y: number }>) => page.evaluate((moves) => {
+    const touch = (steps: Array<{ type: string; y: number; x?: number }>) => page.evaluate((moves) => {
       const container = document.querySelector<HTMLElement>('.reels-container');
       if (!container) return 'missing';
       if (typeof window.TouchEvent !== 'function') return 'no-touchevent';
-      const makeTouch = (clientY: number): Touch => {
+      const makeTouch = (clientY: number, clientX: number): Touch => {
         if (typeof Touch === 'function') {
           try {
-            return new Touch({ identifier: 1, target: container, clientX: 120, clientY });
+            return new Touch({ identifier: 1, target: container, clientX, clientY });
           } catch {
             // WebKit يعرّف Touch بلا مُنشئ عام: نكمل بكائن لمس ونضبط خصائص الحدث.
           }
         }
-        return { identifier: 1, target: container, clientX: 120, clientY } as unknown as Touch;
+        return { identifier: 1, target: container, clientX, clientY } as unknown as Touch;
       };
-      const dispatchOne = (type: string, clientY: number, active: boolean) => {
-        const point = makeTouch(clientY);
+      const dispatchOne = (type: string, clientY: number, clientX: number, active: boolean) => {
+        const point = makeTouch(clientY, clientX);
         const touches = active ? [point] : [];
         try {
           container.dispatchEvent(new TouchEvent(type, {
@@ -350,7 +350,7 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
       try {
         for (const step of moves) {
           const active = step.type !== 'touchend' && step.type !== 'touchcancel';
-          dispatchOne(step.type, step.y, active);
+          dispatchOne(step.type, step.y, step.x ?? 120, active);
         }
         return 'dispatched';
       } catch (error) {
@@ -393,7 +393,7 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     const before = await readNav();
     const dispatched = await touch([
       { type: 'touchstart', y: 260 },
-      { type: 'touchmove', y: 272 },
+      { type: 'touchmove', y: 261 },
     ]);
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
@@ -415,7 +415,7 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
     await touch([
       { type: 'touchstart', y: 200 },
-      { type: 'touchmove', y: 212 },
+      { type: 'touchmove', y: 201 },
       { type: 'touchmove', y: 260 },
       { type: 'touchend', y: 260 },
     ]);
@@ -455,7 +455,7 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     // إيماءة هابطة جديدة تُظهره فوراً بلا انتظار أي مهلة زخم.
     await touch([
       { type: 'touchstart', y: 260 },
-      { type: 'touchmove', y: 272 },
+      { type: 'touchmove', y: 261 },
     ]);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
 
@@ -509,22 +509,22 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
       if (!container) throw new Error('reels container is not mounted');
       container.scrollTop = value;
     }, top);
-    const touch = (steps: Array<{ type: string; y: number }>) => page.evaluate((moves) => {
+    const touch = (steps: Array<{ type: string; y: number; x?: number }>) => page.evaluate((moves) => {
       const container = document.querySelector<HTMLElement>('.reels-container');
       if (!container) return 'missing';
       if (typeof window.TouchEvent !== 'function') return 'no-touchevent';
-      const makeTouch = (clientY: number): Touch => {
+      const makeTouch = (clientY: number, clientX: number): Touch => {
         if (typeof Touch === 'function') {
           try {
-            return new Touch({ identifier: 1, target: container, clientX: 120, clientY });
+            return new Touch({ identifier: 1, target: container, clientX, clientY });
           } catch {
             // WebKit يعرّف Touch بلا مُنشئ عام: نكمل بكائن لمس ونضبط خصائص الحدث.
           }
         }
-        return { identifier: 1, target: container, clientX: 120, clientY } as unknown as Touch;
+        return { identifier: 1, target: container, clientX, clientY } as unknown as Touch;
       };
-      const dispatchOne = (type: string, clientY: number, active: boolean) => {
-        const point = makeTouch(clientY);
+      const dispatchOne = (type: string, clientY: number, clientX: number, active: boolean) => {
+        const point = makeTouch(clientY, clientX);
         const touches = active ? [point] : [];
         try {
           container.dispatchEvent(new TouchEvent(type, {
@@ -553,7 +553,7 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
       try {
         for (const step of moves) {
           const active = step.type !== 'touchend' && step.type !== 'touchcancel';
-          dispatchOne(step.type, step.y, active);
+          dispatchOne(step.type, step.y, step.x ?? 120, active);
         }
         return 'dispatched';
       } catch (error) {
@@ -569,7 +569,7 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     // أول إيماءة إصبع للأسفل (بعتبة الإيماءة) من منتصف الحاوية تُظهر الشريط فوراً.
     const dispatched = await touch([
       { type: 'touchstart', y: 260 },
-      { type: 'touchmove', y: 272 },
+      { type: 'touchmove', y: 261 },
     ]);
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
@@ -595,7 +595,7 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     ]);
     await touch([
       { type: 'touchstart', y: 200 },
-      { type: 'touchmove', y: 212 },
+      { type: 'touchmove', y: 201 },
     ]);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
 
@@ -603,6 +603,142 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     const after = await readNav();
     expect(after.scrollTop).toBeCloseTo(before.scrollTop, 0);
     expect(after.playing, 'الفيديو النشط لا يتغير بمنطق الشريط').toEqual(before.playing);
+    expect(errors).toEqual([]);
+  });
+
+  test('الشريط السفلي في الريلز: المائلة القصيرة تُظهر، وتبديل الشريحة وتحديث DOM لا يلغيان إيماءة جارية', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openReelsHarness(page);
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (container) container.style.scrollSnapType = 'none';
+    });
+
+    const readNav = () => page.evaluate(() => {
+      const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (!nav || !container) throw new Error('nav or reels container is not mounted');
+      return {
+        hidden: nav.classList.contains('is-hidden'),
+        scrollTop: container.scrollTop,
+        height: container.clientHeight,
+      };
+    });
+    const setReelsScroll = (top: number) => page.evaluate((value) => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (!container) throw new Error('reels container is not mounted');
+      container.scrollTop = value;
+    }, top);
+    const touch = (steps: Array<{ type: string; y: number; x?: number }>) => page.evaluate((moves) => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (!container) return 'missing';
+      if (typeof window.TouchEvent !== 'function') return 'no-touchevent';
+      const makeTouch = (clientY: number, clientX: number): Touch => {
+        if (typeof Touch === 'function') {
+          try {
+            return new Touch({ identifier: 1, target: container, clientX, clientY });
+          } catch {
+            // WebKit يعرّف Touch بلا مُنشئ عام: نكمل بكائن لمس ونضبط خصائص الحدث.
+          }
+        }
+        return { identifier: 1, target: container, clientX, clientY } as unknown as Touch;
+      };
+      const dispatchOne = (type: string, clientY: number, clientX: number, active: boolean) => {
+        const point = makeTouch(clientY, clientX);
+        const touches = active ? [point] : [];
+        try {
+          container.dispatchEvent(new TouchEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            touches,
+            targetTouches: touches,
+            changedTouches: [point],
+          }));
+          return;
+        } catch {
+          // WebKit قد يرفض كائن Touch غير أصلي في مُنشئ TouchEvent: نبني الحدث
+          // ونضبط قوائم اللمس عليه مباشرة، فيصل بالترتيب نفسه إلى المستمعين.
+        }
+        let event: Event;
+        try {
+          event = new TouchEvent(type, { bubbles: true, cancelable: true });
+        } catch {
+          event = new Event(type, { bubbles: true, cancelable: true });
+        }
+        Object.defineProperty(event, 'touches', { value: touches });
+        Object.defineProperty(event, 'targetTouches', { value: touches });
+        Object.defineProperty(event, 'changedTouches', { value: [point] });
+        container.dispatchEvent(event);
+      };
+      try {
+        for (const step of moves) {
+          const active = step.type !== 'touchend' && step.type !== 'touchcancel';
+          dispatchOne(step.type, step.y, step.x ?? 120, active);
+        }
+        return 'dispatched';
+      } catch (error) {
+        return `error:${error instanceof Error ? error.message : String(error)}`;
+      }
+    }, steps);
+
+    expect((await readNav()).hidden, 'عند فتح الريلز يكون الشريط ظاهراً').toBe(false);
+
+    // السحب للأعلى لإخفاء الشريط كما هو (6px).
+    await touch([
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 294 },
+      { type: 'touchend', y: 294 },
+    ]);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+
+    // إيماءة مائلة قصيرة للأسفل: 1px رأسياً مع حركة أفقية كبيرة ⇒ يظهر فوراً.
+    const diagonal = await touch([
+      { type: 'touchstart', y: 260, x: 20 },
+      { type: 'touchmove', y: 261, x: 180 },
+    ]);
+    test.skip(diagonal !== 'dispatched', `synthetic touch unavailable: ${diagonal}`);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
+
+    // تبديل الشريحة أثناء الإيماءة نفسها لا يُلغيها ولا يخفي الشريط.
+    const slideHeight = (await readNav()).height;
+    await setReelsScroll(slideHeight);
+    await page.waitForTimeout(100);
+    expect((await readNav()).hidden, 'تبديل الشريحة لا يلغي الإيماءة الجارية').toBe(false);
+    // الاستمرار للأعلى داخل نفس الإيماءة لا يخفي الشريط المثبّت ظاهراً.
+    await touch([{ type: 'touchmove', y: 120 }]);
+    expect((await readNav()).hidden, 'الانعكاس داخل الإيماءة لا يخفي').toBe(false);
+    await touch([{ type: 'touchend', y: 120 }]);
+    expect((await readNav()).hidden, 'يبقى ظاهراً بعد نهاية الإيماءة').toBe(false);
+
+    // إيماءة صاعدة جديدة تُخفيه كما هو.
+    await touch([
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 294 },
+      { type: 'touchend', y: 294 },
+    ]);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+
+    // تحديث DOM أثناء إيماءة هابطة جديدة لا يُلغيها.
+    await touch([
+      { type: 'touchstart', y: 200 },
+      { type: 'touchmove', y: 201 },
+    ]);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
+    await page.evaluate(() => {
+      const extra = document.createElement('div');
+      extra.id = 'reels-nav-mutation-probe';
+      document.body.appendChild(extra);
+    });
+    await page.waitForTimeout(80);
+    await touch([{ type: 'touchmove', y: 100 }]);
+    expect((await readNav()).hidden, 'تحديث DOM لا يلغي الإيماءة الجارية').toBe(false);
+    await page.evaluate(() => document.getElementById('reels-nav-mutation-probe')?.remove());
+    await touch([{ type: 'touchend', y: 100 }]);
+
+    // التمرير الطبيعي للحاوية ما زال يعمل (لم يُعطَّل).
+    await setReelsScroll(0);
+    await expect.poll(async () => (await readNav()).scrollTop, { timeout: 4_000 }).toBe(0);
     expect(errors).toEqual([]);
   });
 });

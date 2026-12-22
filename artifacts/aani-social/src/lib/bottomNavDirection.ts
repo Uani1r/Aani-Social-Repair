@@ -6,9 +6,12 @@
  * - لا يُتخذ الاتجاه إلا بعد تجاوز عتبة واضحة من نقطة بداية الإيماءة، ثم
  *   يُثبَّت الاتجاه حتى touchend/touchcancel: الاهتزاز أو انعكاس بسيط داخل
  *   نفس الإيماءة لا يغيّر القرار.
- * - إيماءة للأسفل (الإصبع من الأعلى إلى الأسفل) تُظهر الشريط، وإيماءة للأعلى
- *   تُخفيه، بلا شرط الوصول إلى أعلى الصفحة وبلا مؤقّت أو مهلة زخم.
+ * - إيماءة للأسفل (الإصبع من الأعلى إلى الأسفل) تُظهر الشريط بأول حركة رأسية
+ *   صغيرة ولو 1px، وتُقبل المائلة لأن القرار من clientY وحده؛ وإيماءة للأعلى
+ *   تُخفيه كما كان (عتبة 6px)، بلا شرط الوصول إلى أعلى الصفحة وبلا مؤقّت أو
+ *   مهلة زخم.
  * - أثناء اللمس، أحداث scroll الناتجة عن اللمسة نفسها لا تلغي قرار الإيماءة.
+ * - تبدّل مصدر التمرير أو تحديث DOM أو تبديل الشرائح لا يُلغي إيماءة جارية.
  * - بعد رفع الإصبع تدخل الآلة MOMENTUM: زخم التمرير يُحدّث baseline فقط ولا
  *   يقلب الحالة، وأي لمسة/عجلة/إلغاء لمسة جديدة يخرج منها فوراً.
  * - عند غياب أحداث اللمس يعمل scroll كاحتياط لالتقاط اتجاه التمرير.
@@ -22,14 +25,17 @@ export type BottomNavSource = 'window' | HTMLElement;
 
 /** عتبة ضجيج scroll في وضع الاحتياط (بكسل). */
 export const BOTTOM_NAV_MOVE_NOISE_PX = 0.5;
-/** أقل انتقال صافٍ من بداية الإيماءة لاعتبارها إيماءة اتجاه واضحة (بكسل). */
+/** أقل انتقال صافٍ للأعلى لاعتبار إيماءة الإخفاء واضحة (بكسل) — كما كان. */
 export const BOTTOM_NAV_GESTURE_THRESHOLD_PX = 6;
+/** أقل حركة رأسية للأسفل تُظهر الشريط فوراً (بكسل): حركة صغيرة جداً تكفي. */
+export const BOTTOM_NAV_SHOW_THRESHOLD_PX = 1;
 /** مهلة قصيرة لامتصاص تمرير استعادة الموضع البرمجي بعد تبدّل المصدر (ms). */
 export const BOTTOM_NAV_SOURCE_SETTLE_MS = 350;
 
 export type BottomNavMachineOptions = {
   moveNoisePx?: number;
   gestureThresholdPx?: number;
+  showThresholdPx?: number;
   sourceSettleMs?: number;
   now?: () => number;
 };
@@ -49,6 +55,7 @@ export class BottomNavDirectionMachine {
   private readonly now: () => number;
   private readonly moveNoisePx: number;
   private readonly gestureThresholdPx: number;
+  private readonly showThresholdPx: number;
   private readonly sourceSettleMs: number;
 
   constructor(
@@ -58,6 +65,7 @@ export class BottomNavDirectionMachine {
     this.now = options.now ?? (() => performance.now());
     this.moveNoisePx = options.moveNoisePx ?? BOTTOM_NAV_MOVE_NOISE_PX;
     this.gestureThresholdPx = options.gestureThresholdPx ?? BOTTOM_NAV_GESTURE_THRESHOLD_PX;
+    this.showThresholdPx = options.showThresholdPx ?? BOTTOM_NAV_SHOW_THRESHOLD_PX;
     this.sourceSettleMs = options.sourceSettleMs ?? BOTTOM_NAV_SOURCE_SETTLE_MS;
   }
 
@@ -116,6 +124,11 @@ export class BottomNavDirectionMachine {
     // الموضع الابتدائي كحركة إصبع.
     this.baseline = known ?? position;
     this.knownPositions.set(source, position);
+    if (this.stateValue === 'TOUCHING') {
+      // تبدّل مصدر التمرير (أو تحديث DOM/تبديل الشرائح) أثناء اللمس لا يُلغي
+      // إيماءة جارية: يبقى اتجاهها المثبّت وقرارها كما هما حتى نهاية اللمسة.
+      return true;
+    }
     this.momentumDirectionValue = null;
     this.clearGesture();
     this.stateValue = this.idleState();
@@ -158,8 +171,12 @@ export class BottomNavDirectionMachine {
     // لاحق داخل نفس اللمسة لا يغيّر القرار.
     if (this.gestureLocked) return;
     const displacement = y - this.touchStartY;
-    if (Math.abs(displacement) < this.gestureThresholdPx) return;
-    const direction: BottomNavDirection = displacement > 0 ? 'down' : 'up';
+    const direction: BottomNavDirection | null = displacement > 0
+      ? (displacement >= this.showThresholdPx ? 'down' : null)
+      : displacement < 0
+        ? (-displacement >= this.gestureThresholdPx ? 'up' : null)
+        : null;
+    if (direction === null) return;
     this.gestureDirection = direction;
     this.gestureLocked = true;
     this.touchMoved = true;
@@ -220,8 +237,12 @@ export class BottomNavDirectionMachine {
       // من نقطة اللمس وبالعتبة نفسها ثم يثبّت الاتجاه حتى نهاية اللمسة.
       const delta = position - this.baseline;
       this.baseline = position;
-      if (Math.abs(delta) < this.gestureThresholdPx) return;
-      const direction: BottomNavDirection = delta > 0 ? 'up' : 'down';
+      const direction: BottomNavDirection | null = delta > 0
+        ? (delta >= this.gestureThresholdPx ? 'up' : null)
+        : delta < 0
+          ? (-delta >= this.showThresholdPx ? 'down' : null)
+          : null;
+      if (direction === null) return;
       this.gestureDirection = direction;
       this.gestureLocked = true;
       this.touchMoved = true;
