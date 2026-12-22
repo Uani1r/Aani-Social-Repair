@@ -765,9 +765,23 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await expectIndicatorVisible(page);
     await expect(page.locator(INDICATOR)).toHaveAttribute('data-aani-refresh-anchor', 'top');
     expect(await page.locator(TOP_BAR).count(), 'لا هيدر في الملف الشخصي').toBe(0);
-    const profileTop = await page.locator(INDICATOR).evaluate(element => element.getBoundingClientRect().top);
-    expect(profileTop, 'قرب الأعلى مع مساحة أمان 34px').toBeGreaterThanOrEqual(safeTopPx + 10);
-    expect(profileTop, 'قرب الأعلى مع مساحة أمان 34px').toBeLessThanOrEqual(safeTopPx + 14);
+    // مع اختلاف مساحة الأمان أيضاً: المؤشر أسفل شريط رأس الملف مباشرة ولا يغطيه.
+    const profilePosition = await readIndicatorPosition(page);
+    expect(profilePosition, 'المؤشر وشريط الملف مرسومان').not.toBeNull();
+    expect(profilePosition!.profileStrip, 'شريط رأس الملف مرسوم').not.toBeNull();
+    const profileStrip = profilePosition!.profileStrip!;
+    expect(
+      profilePosition!.box.top - profileStrip.bottom,
+      'المؤشر أسفل الشريط مباشرة مع اختلاف مساحة الأمان',
+    ).toBeGreaterThanOrEqual(4);
+    expect(
+      profilePosition!.box.top - profileStrip.bottom,
+      'المؤشر أسفل الشريط مباشرة مع اختلاف مساحة الأمان',
+    ).toBeLessThanOrEqual(8);
+    expect(
+      rectsOverlap(profilePosition!.box, profileStrip),
+      'المؤشر لا يغطي شريط رأس الملف مع اختلاف مساحة الأمان',
+    ).toBe(false);
     await releaseRefresh(page);
     await expectIndicatorHidden(page);
     expect(errors).toEqual([]);
