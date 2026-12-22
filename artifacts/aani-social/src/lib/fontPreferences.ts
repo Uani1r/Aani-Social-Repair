@@ -16,9 +16,11 @@
  *   الحساب هي الافتراضي القديم في قاعدة البيانات: بلا اختيار محلي تُقرأ
  *   `geeza-pro`، أما الاختيار المحلي الصريح (ولو `alexandria`) فيبقى كما هو،
  *   وتفضيلات الحساب القديمة غير الافتراضية (Cairo وTajawal وغيرهما) تبقى.
- *   وقيد قاعدة البيانات يقبل خمسة معرّفات قديمة فقط، فلا تُرسل المعرّفات الجديدة
- *   إليها (`toDatabaseFontPreference` يعيد null لغير المدعوم)، والمفتاح القديم
- *   المحلي يبقى متزامناً بمعرّف يفهمه القيد ('alexandria' لغير المدعوم).
+ * - Alexandria اختيار محلي فقط: يُحفظ في `app_font_id` ويبقى بعد إعادة تشغيل
+ *   التطبيق، ولا يُرسل إلى `profiles.font_preference` (`toDatabaseFontPreference`
+ *   يعيد null له). الخطوط المدعومة في القيد (Cairo وTajawal وIBM Plex وNoto
+ *   Sans) تستمر في المزامنة، والمفتاح المحلي القديم يبقى متزامناً بمعرّف يفهمه
+ *   القيد ('alexandria' لغير المدعوم).
  * - التطبيق يضبط `--app-font-family` و`--app-font-size` و`--app-font-scale`
  *   على :root؛ ولا يغيّر font-size على html حتى لا تتغير قياسات rem الخاصة
  *   بالتخطيط (المسافات والأبعاد والحدود).
@@ -155,9 +157,12 @@ const LEGACY_FONT_ID_ALIASES: Record<string, FontPreference> = {
   cairo: 'cairo',
 };
 
-/** المعرّفات التي يقبلها قيد قاعدة البيانات؛ غيرها يبقى محلياً على الجهاز. */
+/**
+ * المعرّفات التي تُزامَن مع قاعدة البيانات؛ غيرها يبقى محلياً على الجهاز.
+ * Alexandria لم تعد تُرسل: اختيارها محلي فقط (وقيمة الحساب `alexandria` القديمة
+ * تبقى تُفهم كافتراضي قديم في `accountFontPreference`).
+ */
 const DATABASE_FONT_BY_ID: Partial<Record<FontPreference, DatabaseFontPreference>> = {
-  alexandria: 'alexandria',
   'ibm-plex': 'ibm-plex-sans-arabic',
   'noto-sans': 'noto-sans-arabic',
   tajawal: 'tajawal',
@@ -346,7 +351,10 @@ export function fontPreferenceLabel(value: unknown): string {
   return fontPreferenceOption(value).label || 'آني';
 }
 
-/** معرّف قاعدة البيانات الموافق (أو null للخطوط الجديدة التي يقبلها المتصفح محلياً فقط). */
+/**
+ * معرّف قاعدة البيانات الموافق (أو null للخطوط المحلية فقط: Alexandria وGeeza Pro
+ * وSF وخطوط Vazirmatn/Readex/Noto Naskh/Mono) — null يعني «لا تحديث للحساب».
+ */
 export function toDatabaseFontPreference(value: unknown): DatabaseFontPreference | null {
   const fontId = normalizeFontId(value);
   if (!fontId) return null;

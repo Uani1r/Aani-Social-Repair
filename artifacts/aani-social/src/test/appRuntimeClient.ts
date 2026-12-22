@@ -226,6 +226,24 @@ const CHAINABLE_QUERY_METHODS = [
   'explain',
 ] as const;
 
+/**
+ * يسجّل تحديثات profiles في نافذة الاختبار (`__aaniProfileUpdates`): اختبار
+ * الخطوط يثبت أن اختيار Alexandria المحلي لا يُرسل تحديثاً إلى الحساب، وأن
+ * الخطوط المدعومة في قاعدة البيانات ترسل تحديثها.
+ */
+function trackProfileUpdate(builder: AnyRecord): AnyRecord {
+  const originalUpdate = builder.update as (payload: unknown) => AnyRecord;
+  builder.update = (payload: unknown) => {
+    if (typeof window !== 'undefined') {
+      const holder = window as unknown as { __aaniProfileUpdates?: unknown[] };
+      if (!Array.isArray(holder.__aaniProfileUpdates)) holder.__aaniProfileUpdates = [];
+      holder.__aaniProfileUpdates.push(payload);
+    }
+    return originalUpdate(payload);
+  };
+  return builder;
+}
+
 /** بنّاء استعلام يُسلّم نتيجة ثابتة: chainable، وthenable، وsingle/maybeSingle. */
 function makeBuilder(listResult: StubResult, rowResult: StubResult): AnyRecord {
   const builder: AnyRecord = {};
@@ -525,16 +543,16 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       if (table === 'profiles') {
         if (config.reelsFixture) {
           const row = profileRowFor(currentAccount);
-          return makeBuilder(
+          return trackProfileUpdate(makeBuilder(
             { data: [row], error: null, count: 1 },
             { data: row, error: null },
-          );
+          ));
         }
         const row: StubResult = config.profileFails
           ? { data: null, error: { message: 'test: profile read failed', code: 'PGRST301' } }
           : { data: profileRowFor(currentAccount), error: null };
         if (config.profileFails) {
-          return makeBuilder({ data: null, error: row.error, count: 0 }, row);
+          return trackProfileUpdate(makeBuilder({ data: null, error: row.error, count: 0 }, row));
         }
         if (config.namesFixture) {
           const currentRow = {
@@ -554,15 +572,15 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
               is_verified: contact.verified,
             })),
           ];
-          return makeBuilder(
+          return trackProfileUpdate(makeBuilder(
             { data: rows, error: null, count: rows.length },
             { data: currentRow, error: null },
-          );
+          ));
         }
-        return makeBuilder(
+        return trackProfileUpdate(makeBuilder(
           { data: [row.data], error: null, count: 1 },
           row,
-        );
+        ));
       }
       if (table === 'posts' && config.reelsFixture) {
         const rows = reelsFixtureRows(currentAccount.id);

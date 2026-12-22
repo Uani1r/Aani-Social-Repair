@@ -372,8 +372,7 @@ test('قيمة الحساب alexandria (الافتراضي القديم) تنت�
   }
 });
 
-test('المعرّفات المرسلة إلى قاعدة البيانات تبقى محصورة في الخمسة المقبولة', () => {
-  assert.equal(toDatabaseFontPreference('alexandria'), 'alexandria');
+test('المعرّفات المرسلة إلى قاعدة البيانات: المدعومة تستمر، وAlexandria والخطوط الجديدة محلية فقط', () => {
   assert.equal(toDatabaseFontPreference('ibm-plex'), 'ibm-plex-sans-arabic');
   assert.equal(toDatabaseFontPreference('noto-sans'), 'noto-sans-arabic');
   assert.equal(toDatabaseFontPreference('tajawal'), 'tajawal');
@@ -383,11 +382,66 @@ test('المعرّفات المرسلة إلى قاعدة البيانات تب�
   assert.equal(toDatabaseFontPreference('ibm-plex-sans-arabic'), 'ibm-plex-sans-arabic');
   assert.equal(toDatabaseFontPreference('noto-sans-arabic'), 'noto-sans-arabic');
 
-  // الخطوط الجديدة لا تُرسل إلى Supabase.
+  // Alexandria اختيار محلي فقط: لا يُرسل إلى profiles.font_preference.
+  assert.equal(toDatabaseFontPreference('alexandria'), null, 'Alexandria must not be sent to the database');
+
+  // بقية الخطوط المحلية لا تُرسل إلى Supabase أيضاً.
   for (const id of ['sf-arabic', 'sf-rounded', 'sf-display', 'geeza-pro', 'vazirmatn', 'readex-pro', 'noto-naskh', 'mono-hybrid'] as const) {
     assert.equal(toDatabaseFontPreference(id), null, `${id} must not be sent to the database`);
   }
   assert.equal(toDatabaseFontPreference('not-a-font'), null);
+});
+
+test('Alexandria اختيار محلي فقط: يُحفظ في app_font_id ويبقى بعد إعادة التشغيل ولا يُرسل إلى الحساب', () => {
+  const env = installEnvironment();
+  let stored: Record<string, string> = {};
+  try {
+    const saved = saveFontSettings('alexandria', 18);
+    assert.deepEqual(saved, { fontId: 'alexandria', fontSize: 18, persisted: true });
+    assert.equal(env.storageData.get(FONT_STORAGE_KEY), 'alexandria', 'يُحفظ محلياً في app_font_id');
+    assert.equal(env.storageData.get(FONT_SIZE_STORAGE_KEY), '18');
+    assert.equal(env.storageData.get(LEGACY_FONT_STORAGE_KEY), 'alexandria');
+    assert.equal(env.cssVariables.get('--app-font-family'), "'Alexandria', sans-serif");
+    // لا معرّف لقاعدة البيانات: اختيار Alexandria لا ينتج عنه تحديث لـprofiles.font_preference.
+    assert.equal(toDatabaseFontPreference(saved.fontId), null);
+    stored = Object.fromEntries(env.storageData);
+  } finally {
+    env.restore();
+  }
+
+  // إعادة تشغيل التطبيق (إعادة التحميل بالتخزين المحلي نفسه): الاختيار يبقى ظاهراً ومطبقاً.
+  const reloaded = installEnvironment(stored);
+  try {
+    assert.equal(readStoredLocalFontPreference(), 'alexandria');
+    assert.deepEqual(readLocalFontSettings(), { fontId: 'alexandria', fontSize: 18 });
+    // الاختيار المحلي الصريح يبقى Alexandria ويسبق قيمة الحساب (cairo).
+    assert.equal(resolveFontPreference('cairo', null), 'alexandria');
+    assert.equal(resolveFontPreference('geeza-pro', readLocalFontPreference()), 'alexandria');
+    applyFontSettings(readLocalFontPreference(), readLocalFontSize());
+    assert.equal(reloaded.cssVariables.get('--app-font-family'), "'Alexandria', sans-serif");
+  } finally {
+    reloaded.restore();
+  }
+
+  // الخطوط المدعومة في قاعدة البيانات تستمر بالمزامنة بمعرّفاتها المقبولة.
+  const synced = installEnvironment();
+  try {
+    const supported = [
+      ['cairo', 'cairo'],
+      ['tajawal', 'tajawal'],
+      ['ibm-plex', 'ibm-plex-sans-arabic'],
+      ['noto-sans', 'noto-sans-arabic'],
+    ] as const;
+    for (const [fontId, databaseValue] of supported) {
+      const result = saveFontSettings(fontId, 16);
+      assert.deepEqual(result, { fontId, fontSize: 16, persisted: true });
+      assert.equal(toDatabaseFontPreference(fontId), databaseValue, `${fontId} يُزامَن`);
+      assert.equal(synced.storageData.get(FONT_STORAGE_KEY), fontId);
+      assert.equal(synced.storageData.get(LEGACY_FONT_STORAGE_KEY), databaseValue);
+    }
+  } finally {
+    synced.restore();
+  }
 });
 
 test('استعادة الإعدادات الافتراضية تعيد Geeza Pro و16px وتطبّقهما وتُحفظ', () => {

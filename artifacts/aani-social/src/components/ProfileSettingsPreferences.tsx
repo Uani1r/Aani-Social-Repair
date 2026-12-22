@@ -118,7 +118,8 @@ export default function ProfileSettingsPreferences({
   };
 
   // المزامنة مع الحساب للخطوط التي يقبلها قيد قاعدة البيانات الحالي فقط؛
-  // المعرّفات الجديدة (Geeza Pro/SF/Vazirmatn/Readex/Noto Naskh/Mono) تبقى محلية على الجهاز.
+  // Alexandria (اختيار محلي فقط) وGeeza Pro/SF/Vazirmatn/Readex/Noto Naskh/Mono
+  // تبقى محلية على الجهاز بلا تحديث لـprofiles.font_preference.
   const syncFontPreferenceToProfile = (nextFontPreference: FontPreference) => {
     const databaseValue = toDatabaseFontPreference(nextFontPreference);
     if (!databaseValue) return;

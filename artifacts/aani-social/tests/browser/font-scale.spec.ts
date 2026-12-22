@@ -954,4 +954,53 @@ test.describe('قائمة الخطوط وافتراضي Geeza Pro', () => {
     await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--app-font-family')))
       .toContain('Alexandria');
   });
+
+  test('Alexandria اختيار محلي فقط: يُحفظ ويعاد بعد إعادة التشغيل ولا يُحدّث الحساب، وCairo يُزامَن', async ({ page }) => {
+    // الحساب بقيمة cairo؛ اختيار Alexandria يجب أن يُحفظ محلياً بلا تحديث profiles.
+    await page.goto('/profile?auth=user&font=cairo', { waitUntil: 'domcontentloaded' });
+    await openFontPicker(page);
+    await expect(page.locator('.font-option-btn[data-font-id="alexandria"]')).toHaveAttribute('aria-checked', 'false');
+
+    await page.locator('.font-option-btn[data-font-id="alexandria"]').click();
+    await page.locator('#saveFontSettingsBtn').click();
+    await expect(page.getByText(/تم حفظ الخط وحجم النص/)).toBeVisible({ timeout: 10_000 });
+
+    const afterAlexandria = await page.evaluate(() => {
+      const holder = window as unknown as { __aaniProfileUpdates?: Array<Record<string, unknown>> };
+      return {
+        updates: holder.__aaniProfileUpdates ?? [],
+        storedFont: window.localStorage.getItem('app_font_id'),
+        legacyFont: window.localStorage.getItem('aani_font_preference'),
+        family: document.documentElement.style.getPropertyValue('--app-font-family'),
+      };
+    });
+    expect(afterAlexandria.storedFont, 'Alexandria محفوظة محلياً في app_font_id').toBe('alexandria');
+    expect(afterAlexandria.legacyFont, 'المفتاح القديم يبقى alexandria').toBe('alexandria');
+    expect(afterAlexandria.family, 'Alexandria مطبقة على :root').toContain('Alexandria');
+    expect(afterAlexandria.updates, 'اختيار Alexandria لا يُرسل تحديثاً إلى profiles').toEqual([]);
+
+    // إعادة تشغيل التطبيق: الاختيار المحلي يبقى ظاهراً ومطبقاً بلا تغيير.
+    await page.goto('/profile?auth=user&font=cairo', { waitUntil: 'domcontentloaded' });
+    await openFontPicker(page);
+    await expect(page.locator('.font-option-btn[data-font-id="alexandria"]')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.locator('.font-option-btn[data-font-id="geeza-pro"]')).toHaveAttribute('aria-checked', 'false');
+    await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--app-font-family')))
+      .toContain('Alexandria');
+
+    // الخطوط المدعومة في قاعدة البيانات تستمر بالمزامنة: Cairo يُحدّث profiles.font_preference.
+    await page.locator('.font-option-btn[data-font-id="cairo"]').click();
+    await page.locator('#saveFontSettingsBtn').click();
+    await expect.poll(() => page.evaluate(() => {
+      const holder = window as unknown as { __aaniProfileUpdates?: Array<Record<string, unknown>> };
+      return (holder.__aaniProfileUpdates ?? [])
+        .map(update => update.font_preference)
+        .filter(Boolean);
+    }), 'اختيار Cairo يُزامَن مع الحساب').toEqual(['cairo']);
+    const synced = await page.evaluate(() => ({
+      storedFont: window.localStorage.getItem('app_font_id'),
+      family: document.documentElement.style.getPropertyValue('--app-font-family'),
+    }));
+    expect(synced.storedFont, 'Cairo محفوظة محلياً').toBe('cairo');
+    expect(synced.family, 'Cairo مطبقة').toContain('Cairo');
+  });
 });
