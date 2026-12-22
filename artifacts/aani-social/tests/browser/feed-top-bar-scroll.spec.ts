@@ -252,6 +252,77 @@ async function readBottomNav(page: Page) {
   });
 }
 
+async function readBottomNavDiag(page: Page) {
+  return page.evaluate(() => {
+    const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
+    const describe = (element: HTMLElement) => {
+      const rect = element.getBoundingClientRect();
+      const style = window.getComputedStyle(element);
+      return {
+        id: element.id,
+        className: element.className,
+        rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        client: { width: element.clientWidth, height: element.clientHeight },
+        scroll: { top: element.scrollTop, height: element.scrollHeight },
+        style: {
+          display: style.display,
+          visibility: style.visibility,
+          opacity: style.opacity,
+          pointerEvents: style.pointerEvents,
+        },
+      };
+    };
+    return {
+      hidden: nav?.classList.contains('is-hidden') ?? null,
+      bodyClass: document.body.className,
+      scrollY: window.scrollY,
+      dialogs: Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).map(describe),
+      menus: Array.from(document.querySelectorAll<HTMLElement>('[role="menu"], [role="listbox"]')).map(describe),
+      containers: Array.from(document.querySelectorAll<HTMLElement>('.reels-container')).map(describe),
+      events: (window as unknown as { __bottomNavTestLog?: unknown[] }).__bottomNavTestLog ?? [],
+    };
+  });
+}
+
+async function waitForBottomNavHidden(page: Page, expected: boolean, label: string): Promise<void> {
+  const deadline = Date.now() + 4_000;
+  let hidden = !expected;
+  while (Date.now() < deadline) {
+    hidden = await page.evaluate(() => (
+      document.querySelector<HTMLElement>('nav.mobile-nav')?.classList.contains('is-hidden') ?? false
+    ));
+    if (hidden === expected) return;
+    await page.waitForTimeout(50);
+  }
+  const diag = await readBottomNavDiag(page);
+  throw new Error(`${label}: expected hidden=${expected}, got ${hidden}: ${JSON.stringify(diag)}`);
+}
+
+async function recordBottomNavEvents(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const log: unknown[] = [];
+    (window as unknown as { __bottomNavTestLog?: unknown[] }).__bottomNavTestLog = log;
+    const record = (event: Event) => {
+      const touch = (event as TouchEvent).touches?.[0];
+      log.push({
+        type: event.type,
+        y: touch ? touch.clientY : null,
+        count: (event as TouchEvent).touches?.length ?? 0,
+      });
+    };
+    document.addEventListener('touchstart', record, true);
+    document.addEventListener('touchmove', record, true);
+    document.addEventListener('touchend', record, true);
+    document.addEventListener('touchcancel', record, true);
+    const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
+    if (nav) {
+      new MutationObserver(() => {
+        log.push({ type: 'class', value: nav.className });
+      }).observe(nav, { attributes: true, attributeFilter: ['class'] });
+    }
+  });
+}
+
 async function dispatchTouchSequence(
   page: Page,
   moves: Array<{ type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel'; y: number }>,
@@ -911,12 +982,16 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
 
     // الإصبع على العارض: للأسفل يُظهر فوراً، وللأعلى يُخفي، بلا تغيير activeIndex أو scrollTop.
     const canvas = '.feed-reel-viewer';
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.feed-reel-viewer');
+      if (container) container.style.scrollSnapType = 'none';
+    });
+    await recordBottomNavEvents(page);
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 300 },
       { type: 'touchmove', y: 301 },
     ], canvas);
-    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
-      .toBe(false);
+    await waitForBottomNavHidden(page, false, 'عارض الريلز: أول حركة للأسفل تُظهر الشريط');
     const viewerAfterShow = await readFeedViewer(page);
     expect(viewerAfterShow.renderedIds).toEqual(viewer.renderedIds);
     expect(viewerAfterShow.scrollTop).toBeCloseTo(viewer.scrollTop, 0);
@@ -1073,20 +1148,19 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
       container.style.scrollSnapType = 'none';
       container.scrollTop = 200;
     });
-    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
-      .toBe(true);
+    await waitForBottomNavHidden(page, true, 'Reels: تمرير الحاوية للأسفل يُخفي');
     const containerScroll = await page.evaluate(() => {
       const container = document.querySelector<HTMLElement>('.reels-container');
       return container ? container.scrollTop : -1;
     });
 
+    await recordBottomNavEvents(page);
     const dispatched = await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 300 },
       { type: 'touchmove', y: 301 },
     ], '.reels-container');
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
-    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
-      .toBe(false);
+    await waitForBottomNavHidden(page, false, 'Reels: أول حركة للأسفل تُظهر');
     const afterDown = await page.evaluate(() => {
       const container = document.querySelector<HTMLElement>('.reels-container');
       return container ? container.scrollTop : -1;
@@ -1098,15 +1172,13 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
       { type: 'touchmove', y: 299 },
       { type: 'touchend', y: 299 },
     ], '.reels-container');
-    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
-      .toBe(true);
+    await waitForBottomNavHidden(page, true, 'Reels: عكس الاتجاه للأعلى يُخفي');
 
     await navigateHarness(page, '/feed');
     await page.waitForTimeout(120);
     expect((await readBottomNav(page)).hidden, 'العودة إلى Feed تبدأ الشريط ظاهراً').toBe(false);
     await scrollWindowTo(page, 500);
-    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
-      .toBe(true);
+    await waitForBottomNavHidden(page, true, 'Feed: التمرير للأسفل بعد العودة يُخفي');
     expect(errors).toEqual([]);
   });
 
