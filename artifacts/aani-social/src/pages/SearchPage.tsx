@@ -6,6 +6,8 @@ import Avatar from '@/components/Avatar';
 import UserIdentity from '@/components/UserIdentity';
 import { ListSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
+import { requestContentRefresh } from '@/lib/contentRefresh';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { displayName, type Profile } from '@/lib/types';
 
@@ -323,8 +325,25 @@ export default function SearchPage({ userId }: { userId: string }) {
     void handleSearch(term);
   };
 
+  // السحب للتحديث من أعلى البحث: يعيد البحث نفسه بالمصطلح الحالي — لا يمسح
+  // المصطلح ولا سجل البحث، ويبقى البحث المعروض كما هو حتى تصل النتائج الجديدة.
+  // مؤشر Ani الموحّد في Shell يظهر أثناء التحديث الفعلي وحده.
+  const pullRefreshHandlers = usePullRefresh({
+    onRefresh: () => {
+      if (!normalizeSearchQuery(term)) return;
+      void requestContentRefresh({ task: () => handleSearch(term) });
+    },
+  });
+
   return (
-    <section className="new-view mx-auto w-full max-w-lg space-y-4 px-4" dir="rtl">
+    <section
+      className="new-view mx-auto w-full max-w-lg space-y-4 px-4"
+      dir="rtl"
+      onTouchStart={pullRefreshHandlers.onTouchStart}
+      onTouchMove={pullRefreshHandlers.onTouchMove}
+      onTouchEnd={pullRefreshHandlers.onTouchEnd}
+      onTouchCancel={pullRefreshHandlers.onTouchCancel}
+    >
       <form className="flex w-full items-center gap-3" onSubmit={handleSearchSubmit}>
         <h1 className="shrink-0 text-xl font-bold text-white">بحث</h1>
         <div className="relative flex min-w-0 flex-1 items-center rounded-full border border-zinc-800 bg-zinc-950 shadow-inner">

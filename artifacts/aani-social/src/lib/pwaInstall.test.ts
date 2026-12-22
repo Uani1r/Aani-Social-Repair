@@ -770,13 +770,28 @@ test('الواجهة: AaniBrandLogo يعتمد هندسة المصدر الرس�
   assert.equal(geometry.includes(`height: ${cutRect.height}`), true, 'ارتفاع مستطيل القطع في aaniBrandGeometry');
 
   const topBar = readFileSync(join(APP_DIR, 'src/components/shell/UnifiedTopBar.tsx'), 'utf8');
-  assert.equal(topBar.includes("import AaniBrandLogo from '@/components/AaniBrandLogo'"), true, 'الهيدر يستورد المكوّن');
-  // الهيدر الرئيسي: الشعار الكامل Ani (A ثم n ثم i) في المنتصف — والرمز المفرد
-  // يبقى في شعار التحديث ومؤشر السحب فقط.
+  // الهيدر الرئيسي: الشعار الكامل Ani (A ثم n ثم i) في المنتصف — ومؤشر التحديث
+  // (شعار Ani نفسه المتحرك) في AaniRefreshIndicator تحت الهيدر، بلا دائرة ولا رمز مفرد.
   assert.equal(topBar.includes("import AaniWordmark from '@/components/AaniWordmark'"), true, 'الهيدر يستورد كلمة Ani الكاملة');
   assert.equal(topBar.includes('<AaniWordmark className="unified-wordmark-logo" />'), true, 'شعار الهيدر الكامل Ani');
   assert.equal(topBar.includes('unified-brand-logo'), false, 'لا رمز مفرد في رابط الهيدر');
-  assert.equal(topBar.includes('<AaniBrandLogo className="refresh-logo" background />'), true, 'شعار التحديث');
+  assert.equal(topBar.includes('AaniBrandLogo'), false, 'لا رمز مفرد للتحديث في الهيدر');
+  assert.equal(topBar.includes('refresh-zone'), false, 'لا منطقة سحب دائرية في الهيدر');
+
+  const refreshIndicator = readFileSync(join(APP_DIR, 'src/components/shell/AaniRefreshIndicator.tsx'), 'utf8');
+  assert.equal(
+    refreshIndicator.includes('<AaniWordmark key={cycle} className="aani-refresh-wordmark" animation="welcome" decorative />'),
+    true,
+    'مؤشر التحديث يعيد رسم شعار Ani المتحرك نفسه',
+  );
+  assert.equal(
+    refreshIndicator.includes("from '@/components/branding/aaniWelcomeTimeline'"),
+    true,
+    'أزمنة الرسم من تسلسل الترحيب نفسه',
+  );
+  assert.equal(refreshIndicator.includes('prefers-reduced-motion: reduce'), true, 'احترام تقليل الحركة');
+  assert.equal(/AaniWelcomeAnimation/.test(refreshIndicator), false, 'لا تُركَّب شاشة الترحيب الكاملة');
+  assert.equal(/border-radius|border:|background:/.test(refreshIndicator), false, 'لا دائرة ولا إطار ولا خلفية');
   assert.equal(topBar.includes('function AaniLogo'), false, 'لا شعار محلي قديم في الهيدر');
   assert.equal(topBar.includes('M 159 23 L 156 21'), false, 'لا مسار قديم في الهيدر');
   assert.equal(topBar.includes('viewBox="0 0 430 160"'), false, 'لا viewBox قديم في الهيدر');

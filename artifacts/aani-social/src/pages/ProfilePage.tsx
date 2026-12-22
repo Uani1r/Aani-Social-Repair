@@ -33,6 +33,8 @@ import HighlightCoverCropper from '@/components/HighlightCoverCropper';
 import UserIdentity from '@/components/UserIdentity';
 import { ProfileHighlightStoryStrip, ProfileHighlightsRow, ProfileMediaGrid, type ReorderBinding } from '@/components/profile/ProfileContentPreview';
 import { usePosts } from '@/hooks/usePosts';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
+import { requestContentRefresh } from '@/lib/contentRefresh';
 import { useAdminPanel } from '@/features/admin-panel/hooks/useAdminPanel';
 import { useModalBodyScrollLock } from '@/hooks/useModalBodyScrollLock';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
@@ -757,6 +759,22 @@ export default function ProfilePage({
   const fromSearch = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('from') === 'search';
   const pageDirection = typeof document !== 'undefined' && document.documentElement.dir === 'ltr' ? 'ltr' : 'rtl';
   const { posts, loading, refresh, error, repostsError } = usePosts('profile', activeUserId, currentUserId);
+  // جلب بيانات الملف نفسه (المتابعون والأبرز والوسام): يُحفظ هنا ليُعاد تنفيذه ضمن
+  // دورة التحديث الموحّدة مع usePosts عند السحب للتحديث — بلا إعادة تهيئة الصفحة
+  // ولا مساس ببيانات التحرير أو التفضيلات.
+  const profileLoaderRef = useRef<(() => Promise<void>) | null>(null);
+  // السحب للتحديث من أعلى الملف: يعيد جلب بيانات الملف ومنشوراته معاً، ومؤشر Ani
+  // الموحّد في Shell يظهر أثناء التحديث الفعلي وحده ويختفي بانتهاء كل الجلب.
+  const pullRefreshHandlers = usePullRefresh({
+    onRefresh: () => {
+      void requestContentRefresh({
+        task: () => Promise.allSettled([
+          profileLoaderRef.current?.() ?? Promise.resolve(),
+          refresh(false, 'initial'),
+        ]),
+      });
+    },
+  });
   const safeProfilePosts = Array.isArray(posts) ? posts : [];
   const ownProfilePosts = safeProfilePosts.filter(post => post.user_id === activeUserId && !post.reposter_id);
   const orderedEditablePosts = orderOwnedPostsInProfileSlots(ownProfilePosts, activeUserId, Array.isArray(profilePostOrder) ? profilePostOrder : []);
@@ -1444,8 +1462,10 @@ export default function ProfilePage({
         .filter(collection => collection.stories.length > 0));
       setProfileHighlightsComplete(true);
     };
+    // جلب الملف نفسه متاح للسحب للتحديث (profileLoaderRef) ضمن دورة التحديث الموحّدة.
+    profileLoaderRef.current = loadProfileData;
     void loadProfileData();
-    return () => { active = false; };
+    return () => { active = false; profileLoaderRef.current = null; };
   }, [activeUserId, currentUserId, own]);
 
   // زر المتابعة الموحد FollowButton يدير عمليات المتابعة والطلب
@@ -2617,7 +2637,14 @@ export default function ProfilePage({
   const formattedFollowing = following.toLocaleString('en-US');
 
   return (
-    <section className="profile-screen relative mx-auto min-h-[150vh] w-full max-w-[600px] select-none content-fade-in" dir={pageDirection}>
+    <section
+      className="profile-screen relative mx-auto min-h-[150vh] w-full max-w-[600px] select-none content-fade-in"
+      dir={pageDirection}
+      onTouchStart={pullRefreshHandlers.onTouchStart}
+      onTouchMove={pullRefreshHandlers.onTouchMove}
+      onTouchEnd={pullRefreshHandlers.onTouchEnd}
+      onTouchCancel={pullRefreshHandlers.onTouchCancel}
+    >
       <input ref={coverInputRef} type="file" accept="image/*" className="hidden" aria-label="اختيار صورة الغلاف" disabled={!isEditingProfile || profileSaving} onChange={event => handleProfileImageSelection('cover', event)} />
       <input ref={avatarInputRef} type="file" accept="image/*" className="hidden" aria-label="اختيار الصورة الشخصية" disabled={!isEditingProfile || profileSaving} onChange={event => handleProfileImageSelection('avatar', event)} />
 

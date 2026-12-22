@@ -1,0 +1,700 @@
+import { expect, test, type Page } from '@playwright/test';
+
+import { waitForWelcomeToPass } from './welcomeWait';
+
+// ============================================================================
+// مؤشر التحديث الموحّد: شعار Ani المتحرك الصغير بدل الدوائر الوردية القديمة.
+//
+// يُشغَّل التطبيق الحقيقي (App → Shell → الصفحات) بجلسة وهمية في الذاكرة
+// (app-runtime-test.html مع ?auth=user)، بلا شبكة ولا سر. السحب للتحديث يبدأ
+// فعلاً جلباً من الجداول، فيُحتجز داخل الدورة عبر waitUntil (كما تحتجز الصفحات
+// جلبها) لإثبات أن المؤشر يظهر أثناء الجلب الفعلي وحده ويختفي بانتهائه.
+//
+// ما يثبته هذا الملف (القبول الإلزامي):
+//   1) الرئيسية بالسحب: شعار Ani المتحرك ولا دائرة وردية.
+//   2) الرئيسية بالضغط المزدوج على أيقونتها: المؤشر أثناء التحديث.
+//   3) الريلز بالضغط المزدوج: المؤشر أثناء التحديث.
+//   4) الريلز: لا سحب للتحديث بالسحب للأسفل.
+//   5) البحث بالسحب: إعادة البحث نفسه بالمصطلح الحالي مع بقاء النتائج والسجل.
+//   6) الملف الشخصي بالسحب: إعادة جلب البيانات والمنشورات.
+//   7) الهيدر المخفي يبقى مخفياً والمؤشر يظهر وحده قرب أعلى الشاشة.
+//   8) المؤشر طبقة مستقلة: القصص والمحتوى والشريط السفلي لا تتحرك.
+//   9) لا تحديث بالسحب الأفقي ولا باللمس على زر أو حقل.
+//  10) المؤشر يختفي بعد نجاح التحديث وبعد فشله ولا يبقى معلقاً.
+//  11) لا تبقى دوائر تحميل قديمة (refresh-zone/refresh-logo/spinner-circle).
+//  12) الخيارات: Chromium (محرّك WebView على Android) وWebKit (iOS)، مع
+//      prefers-reduced-motion.
+// ============================================================================
+
+const BOTTOM_NAV = 'nav.mobile-nav';
+const TOP_BAR = '.unified-top-bar';
+const TOP_HEADER = '.unified-top-header';
+const INDICATOR = '.aani-refresh-indicator';
+const OLD_INDICATORS = '.refresh-zone, .refresh-icon-wrapper, .refresh-logo, .spinner-circle, .refresh-zone.loading';
+const SEARCH_INPUT = 'input[aria-label="ابحث عن الاسم أو اسم المستخدم"]';
+const ACCOUNT_A_ID = 'a0000000-0000-4000-8000-00000000000a';
+
+type QueryCounts = Record<string, number>;
+
+function collectPageErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+  return errors;
+}
+
+/** يفتح التطبيق الحقيقي على مسار مع جلسة وهمية وينتظر انتهاء شاشة الترحيب. */
+async function openApp(page: Page, route: string): Promise<void> {
+  await page.addInitScript(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+  await page.goto(`${route}?auth=user`, { waitUntil: 'domcontentloaded' });
+  await waitForWelcomeToPass(page);
+  await expect(page.locator('main.main-content')).toBeVisible({ timeout: 30_000 });
+}
+
+/** مستمع اختباري واحد لحدث التحديث: يعدّ الأحداث ويحتجز الدورة عند الطلب. */
+async function installRefreshGate(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const state = window as unknown as {
+      __aaniRefreshEvents?: number;
+      __aaniHoldRefresh?: boolean;
+      __aaniRejectRefresh?: boolean;
+      __aaniRefreshGate?: { release: () => void; reject: (reason?: unknown) => void } | null;
+    };
+    state.__aaniRefreshEvents = 0;
+    state.__aaniHoldRefresh = false;
+    state.__aaniRejectRefresh = false;
+    state.__aaniRefreshGate = null;
+    window.addEventListener('aani:content-refresh', (event) => {
+      state.__aaniRefreshEvents = (state.__aaniRefreshEvents ?? 0) + 1;
+      if (state.__aaniHoldRefresh !== true) return;
+      let release!: () => void;
+      let reject!: (reason?: unknown) => void;
+      const promise = new Promise<void>((resolve, rej) => {
+        release = resolve;
+        reject = rej;
+      });
+      state.__aaniRefreshGate = { release, reject };
+      const detail = (event as CustomEvent<{ waitUntil?: (request: Promise<unknown>) => void }>).detail;
+      if (typeof detail?.waitUntil === 'function') detail.waitUntil(promise);
+    });
+  });
+}
+
+/** يحتجز دورة التحديث القادمة حتى تحريرها (نجاحاً) أو رفضها (فشلاً). */
+async function holdRefresh(page: Page, options: { reject?: boolean } = {}): Promise<void> {
+  await page.evaluate((reject) => {
+    const state = window as unknown as {
+      __aaniHoldRefresh?: boolean;
+      __aaniRejectRefresh?: boolean;
+      __aaniRefreshGate?: unknown;
+    };
+    state.__aaniRefreshGate = null;
+    state.__aaniHoldRefresh = true;
+    state.__aaniRejectRefresh = reject === true;
+  }, options.reject === true);
+}
+
+/** يُنهي الدورة المحتجزة: نجاح الجلب (release) أو فشله (reject) — فيختفي المؤشر. */
+async function releaseRefresh(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const state = window as unknown as {
+      __aaniHoldRefresh?: boolean;
+      __aaniRejectRefresh?: boolean;
+      __aaniRefreshGate?: { release: () => void; reject: (reason?: unknown) => void } | null;
+    };
+    state.__aaniHoldRefresh = false;
+    const gate = state.__aaniRefreshGate ?? null;
+    const reject = state.__aaniRejectRefresh === true;
+    state.__aaniRejectRefresh = false;
+    state.__aaniRefreshGate = null;
+    if (!gate) return;
+    if (reject) gate.reject(new Error('test: refresh failed'));
+    else gate.release();
+  });
+}
+
+async function refreshEvents(page: Page): Promise<number> {
+  return page.evaluate(() => (window as unknown as { __aaniRefreshEvents?: number }).__aaniRefreshEvents ?? 0);
+}
+
+async function queryCounts(page: Page): Promise<QueryCounts> {
+  return page.evaluate(() => (window as unknown as {
+    __aaniRuntimeQueries?: Record<string, number>;
+  }).__aaniRuntimeQueries ?? {});
+}
+
+async function setNextQueryFailure(page: Page, table: string): Promise<void> {
+  await page.evaluate((name) => {
+    (window as unknown as { __aaniFailNextQuery?: string }).__aaniFailNextQuery = name;
+  }, table);
+}
+
+type PullBox = {
+  targetSelector: string;
+  from: { x: number; y: number };
+  to: { x: number; y: number };
+  steps: number;
+};
+
+/** لمسة سحب كاملة (start → move × n → end) على عنصر بعينه. */
+async function touchDrag(page: Page, box: PullBox): Promise<string> {
+  return page.evaluate(({ targetSelector, from, to, steps }) => {
+    const target = document.querySelector<HTMLElement>(targetSelector);
+    if (!target) return 'missing';
+    if (typeof window.TouchEvent !== 'function') return 'no-touchevent';
+    const makeTouch = (clientX: number, clientY: number): Touch => {
+      if (typeof Touch === 'function') {
+        return new Touch({ identifier: 1, target, clientX, clientY });
+      }
+      return { identifier: 1, target, clientX, clientY } as unknown as Touch;
+    };
+    const fire = (type: string, clientX: number, clientY: number, active: boolean) => {
+      const touch = makeTouch(clientX, clientY);
+      const touches = active ? [touch] : [];
+      target.dispatchEvent(new TouchEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        touches,
+        targetTouches: touches,
+        changedTouches: [touch],
+      }));
+    };
+    try {
+      fire('touchstart', from.x, from.y, true);
+      for (let index = 1; index <= steps; index += 1) {
+        const ratio = index / steps;
+        fire('touchmove', from.x + (to.x - from.x) * ratio, from.y + (to.y - from.y) * ratio, true);
+      }
+      fire('touchend', to.x, to.y, false);
+      return 'dispatched';
+    } catch (error) {
+      return `error:${error instanceof Error ? error.message : String(error)}`;
+    }
+  }, box);
+}
+
+/** سحب عمودي للأسفل من أعلى الصفحة (بعد التأكد من أن التمرير في أعلاه). */
+async function pullDown(
+  page: Page,
+  selector: string,
+  options: { fromX?: number; toX?: number; fromY?: number; toY?: number } = {},
+): Promise<string> {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  return touchDrag(page, {
+    targetSelector: selector,
+    from: { x: options.fromX ?? 90, y: options.fromY ?? 140 },
+    to: { x: options.toX ?? 90, y: options.toY ?? 280 },
+    steps: 6,
+  });
+}
+
+/** حركة إصبع للأعلى تُخفي الهيدر (والشريط السفلي) — من أحداث Shell الحقيقية. */
+async function swipeUp(page: Page): Promise<string> {
+  return touchDrag(page, {
+    targetSelector: 'body',
+    from: { x: 90, y: 420 },
+    to: { x: 90, y: 180 },
+    steps: 6,
+  });
+}
+
+/** يعدّ مرات إعادة تركيب شعار Ani داخل المؤشر خلال المدة (تكرار الرسم الهادئ). */
+async function countWordmarkCycles(page: Page, windowMs: number): Promise<number> {
+  return page.evaluate(({ selector, duration }) => new Promise<number>((resolve) => {
+    const host = document.querySelector(selector);
+    if (!host) {
+      resolve(-1);
+      return;
+    }
+    let count = 0;
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of Array.from(record.addedNodes)) {
+          if (node.nodeType === 1 && node.tagName.toLowerCase() === 'svg') count += 1;
+        }
+      }
+    });
+    observer.observe(host, { childList: true });
+    window.setTimeout(() => {
+      observer.disconnect();
+      resolve(count);
+    }, duration);
+  }), { selector: INDICATOR, duration: windowMs });
+}
+
+async function expectIndicatorHidden(page: Page): Promise<void> {
+  await expect(page.locator(INDICATOR)).toHaveCount(0, { timeout: 15_000 });
+}
+
+/** المؤشر ظاهر وحده: شعار Ani المتحرك بلا خلفية ولا دائرة ولا إطار ولا اعتراض لمس. */
+async function expectIndicatorVisible(page: Page): Promise<void> {
+  const indicator = page.locator(INDICATOR);
+  await expect(indicator).toBeVisible({ timeout: 10_000 });
+  await expect(indicator).toHaveAttribute('role', 'status');
+  await expect(indicator).toHaveAttribute('aria-live', 'polite');
+  await expect(indicator).toHaveAttribute('aria-label', 'جارٍ تحديث المحتوى');
+  await expect(indicator.locator('svg[data-aani-wordmark="welcome"]')).toHaveCount(1);
+  await expect(indicator.locator('.animate-spin')).toHaveCount(0);
+  await expect(page.locator(OLD_INDICATORS)).toHaveCount(0);
+
+  const style = await indicator.evaluate((element) => {
+    const computed = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    const mark = element.querySelector('svg')?.getBoundingClientRect() ?? null;
+    return {
+      position: computed.position,
+      pointerEvents: computed.pointerEvents,
+      background: computed.backgroundColor,
+      border: computed.borderTopWidth,
+      radius: computed.borderTopLeftRadius,
+      top: box.top,
+      width: box.width,
+      mark: mark ? { width: mark.width, height: mark.height } : null,
+      parentClass: String(element.parentElement?.className ?? ''),
+    };
+  });
+  expect(style.position, 'طبقة ثابتة خارج تدفق الصفحات').toBe('fixed');
+  expect(style.pointerEvents, 'لا تعترض اللمس ولا التمرير').toBe('none');
+  expect(style.background, 'بلا خلفية سوداء').toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+  expect(Number.parseFloat(style.border), 'بلا إطار').toBe(0);
+  expect(Number.parseFloat(style.radius), 'بلا دائرة').toBe(0);
+  expect(style.parentClass, 'طبقة مستقلة في جذر الإطار').toContain('app-frame');
+  expect(style.mark, 'الشعار مرسوم').not.toBeNull();
+  expect(style.mark!.width, 'شعار صغير جداً').toBeGreaterThan(24);
+  expect(style.mark!.width, 'شعار صغير جداً').toBeLessThanOrEqual(56);
+  expect(style.mark!.height, 'شعار صغير جداً').toBeLessThanOrEqual(56);
+}
+
+/** قياسات مستقرة للتخطيط: لا ارتفاع يُضاف ولا حركة للقصص أو المحتوى أو الشريط السفلي. */
+async function readLayout(page: Page) {
+  return page.evaluate(({ topBarSelector, navSelector }) => {
+    const rect = (selector: string) => {
+      const element = document.querySelector<HTMLElement>(selector);
+      if (!element) return null;
+      const box = element.getBoundingClientRect();
+      return { top: Math.round(box.top), bottom: Math.round(box.bottom), height: Math.round(box.height) };
+    };
+    const main = document.querySelector<HTMLElement>('main.main-content');
+    return {
+      frameHeight: document.querySelector<HTMLElement>('.app-frame')?.getBoundingClientRect().height ?? null,
+      mainHeight: main ? main.getBoundingClientRect().height : null,
+      mainScrollHeight: main ? main.scrollHeight : null,
+      documentScrollHeight: document.documentElement.scrollHeight,
+      topBar: rect(topBarSelector),
+      storiesSlot: rect('#unified-stories-slot'),
+      bottomNav: rect(navSelector),
+      scrollY: window.scrollY,
+    };
+  }, { topBarSelector: TOP_BAR, navSelector: BOTTOM_NAV });
+}
+
+test.describe('مؤشر تحديث Ani الموحّد', () => {
+  test('الرئيسية: السحب من الأعلى يُظهر شعار Ani المتحرك بدل الدائرة الوردية', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed');
+    await installRefreshGate(page);
+    await expect(page.locator(OLD_INDICATORS)).toHaveCount(0);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    const before = await queryCounts(page);
+    await holdRefresh(page);
+    const dispatched = await pullDown(page, '.new-view');
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+
+    await expectIndicatorVisible(page);
+    // الهيدر ظاهر في الرئيسية (تدفق طبيعي) فالمؤشر تحته.
+    await expect(page.locator(INDICATOR)).toHaveClass(/is-below-header/);
+    const below = await page.evaluate(({ headerSelector, indicatorSelector }) => {
+      const header = document.querySelector<HTMLElement>(headerSelector);
+      const indicator = document.querySelector<HTMLElement>(indicatorSelector);
+      if (!header || !indicator) return null;
+      return {
+        headerBottom: header.getBoundingClientRect().bottom,
+        indicatorTop: indicator.getBoundingClientRect().top,
+      };
+    }, { headerSelector: TOP_HEADER, indicatorSelector: INDICATOR });
+    expect(below, 'الهيدر والمؤشر موجودان').not.toBeNull();
+    expect(below!.indicatorTop, 'المؤشر أسفل الهيدر الظاهر').toBeGreaterThanOrEqual(below!.headerBottom - 1);
+
+    // الرسم يتكرر بهدوء أثناء التحديث الطويل (إعادة تركيب الشعار بمؤقّت الدورة)
+    // والمؤشر لا يختفي بمؤقّت شكلي والجلب ما زال جارياً.
+    const cycles = await countWordmarkCycles(page, 2600);
+    expect(cycles, 'الرسم أُعيد بالتسلسل نفسه أثناء التحديث').toBeGreaterThanOrEqual(1);
+    await expectIndicatorVisible(page);
+
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page), 'طلب تحديث واحد لا يتكرر').toBe(1);
+    const after = await queryCounts(page);
+    expect(after.posts ?? 0, 'الرئيسية أعادت جلب المنشورات').toBeGreaterThanOrEqual((before.posts ?? 0) + 1);
+    expect(errors).toEqual([]);
+  });
+
+  test('الرئيسية: الضغط المزدوج على أيقونتها يُظهر المؤشر أثناء التحديث', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed');
+    await installRefreshGate(page);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    await holdRefresh(page);
+    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).dblclick();
+    await expectIndicatorVisible(page);
+    await expect(page.locator(INDICATOR)).toHaveClass(/is-below-header/);
+    await page.waitForTimeout(500);
+    await expectIndicatorVisible(page);
+
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page)).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('الريلز: الضغط المزدوج يُظهر المؤشر ولا سحب للتحديث فيها', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/reels');
+    await installRefreshGate(page);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    await holdRefresh(page);
+    await page.locator(`${BOTTOM_NAV} a[href="/reels"]`).dblclick();
+    await expectIndicatorVisible(page);
+    // الهيدر ظاهر في الريلز (لم يُخفَ) فالمؤشر تحته.
+    await expect(page.locator(INDICATOR)).toHaveClass(/is-below-header/);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page), 'الضغط المزدوج طلب تحديثاً واحداً').toBe(1);
+
+    // لا سحب للتحديث في الريلز: السحب العمودي لا يبدأ تحديثاً ولا مؤشراً.
+    const dispatched = await pullDown(page, '.reels-container', { fromY: 200, toY: 380 });
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await page.waitForTimeout(500);
+    expect(await refreshEvents(page), 'السحب في الريلز لا يبدأ تحديثاً').toBe(1);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('البحث: السحب يعيد البحث نفسه بالمصطلح الحالي ويحفظ النتائج والسجل', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/search');
+    await installRefreshGate(page);
+
+    const input = page.locator(SEARCH_INPUT);
+    await input.fill('account_a');
+    const result = page.locator('.new-view a[href^="/profile/"]').first();
+    await expect(result).toBeVisible({ timeout: 15_000 });
+    const historyKey = `aani_search_history_${ACCOUNT_A_ID}`;
+    const historyBefore = await page.evaluate(key => window.localStorage.getItem(key), historyKey);
+    const before = await queryCounts(page);
+
+    await holdRefresh(page);
+    const dispatched = await pullDown(page, '.new-view');
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await expectIndicatorVisible(page);
+    await expect(page.locator(INDICATOR)).toHaveClass(/is-below-header/);
+    // الحالة محفوظة أثناء التحديث: المصطلح كما هو (لا يُمسح ولا يتغير).
+    await expect(input).toHaveValue('account_a');
+
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page)).toBe(1);
+    const after = await queryCounts(page);
+    expect(after.profiles ?? 0, 'البحث أعاد الاستعلام على الحسابات').toBeGreaterThanOrEqual((before.profiles ?? 0) + 1);
+    await expect(input).toHaveValue('account_a');
+    await expect(result).toBeVisible();
+    const historyAfter = await page.evaluate(key => window.localStorage.getItem(key), historyKey);
+    expect(historyAfter, 'سجل البحث كما هو').toBe(historyBefore);
+    expect(errors).toEqual([]);
+  });
+
+  test('الملف الشخصي: السحب يعيد جلب البيانات والمنشورات ويُظهر المؤشر بلا هيدر', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/profile');
+    await installRefreshGate(page);
+    const screen = page.locator('.profile-screen');
+    await expect(screen).toBeVisible({ timeout: 30_000 });
+    await expect(screen.locator('h1').first()).toBeVisible({ timeout: 30_000 });
+    // الهيدر لا يُعرض في الملف الشخصي أصلاً.
+    await expect(page.locator(TOP_BAR)).toHaveCount(0);
+    const before = await queryCounts(page);
+
+    await holdRefresh(page);
+    const dispatched = await pullDown(page, '.profile-screen');
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await expectIndicatorVisible(page);
+    // بلا هيدر: المؤشر وحده قرب أعلى مساحة العرض لا تحته.
+    await expect(page.locator(INDICATOR)).not.toHaveClass(/is-below-header/);
+    await expect(page.locator(TOP_BAR)).toHaveCount(0);
+    const top = await page.locator(INDICATOR).evaluate(element => element.getBoundingClientRect().top);
+    expect(top, 'المؤشر قرب أعلى الشاشة').toBeLessThan(40);
+
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page)).toBe(1);
+    const after = await queryCounts(page);
+    expect(after.profiles ?? 0, 'بيانات الملف الشخصي أُعيد جلبها').toBeGreaterThanOrEqual((before.profiles ?? 0) + 1);
+    expect(after.posts ?? 0, 'منشورات الملف الشخصي أُعيد جلبها').toBeGreaterThanOrEqual((before.posts ?? 0) + 1);
+    // الصفحة لم تُعد التهيئة ولم تُفتح نافذة تحرير.
+    await expect(screen).toBeVisible();
+    await expect(page.locator('.profile-edit-overlay')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('الهيدر المخفي يبقى مخفياً والمؤشر يظهر وحده قرب أعلى الشاشة', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/reels');
+    await installRefreshGate(page);
+
+    await holdRefresh(page);
+    await page.locator(`${BOTTOM_NAV} a[href="/reels"]`).dblclick();
+    await expectIndicatorVisible(page);
+    await expect(page.locator(INDICATOR)).toHaveClass(/is-below-header/);
+
+    // المستخدم يُخفي الهيدر بإصبع للأعلى أثناء التحديث: المؤشر ينتقل وحده قرب
+    // الأعلى، والهيدر يبقى مخفياً فلا تعيده دورة المؤشر.
+    const dispatched = await swipeUp(page);
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await expect(page.locator(TOP_BAR)).toHaveClass(/is-hidden/);
+    await expect(page.locator(INDICATOR)).not.toHaveClass(/is-below-header/);
+    await expectIndicatorVisible(page);
+    const position = await page.evaluate(({ barSelector, indicatorSelector }) => {
+      const bar = document.querySelector<HTMLElement>(barSelector);
+      const indicator = document.querySelector<HTMLElement>(indicatorSelector);
+      if (!bar || !indicator) return null;
+      return {
+        barBottom: bar.getBoundingClientRect().bottom,
+        barHidden: bar.classList.contains('is-hidden'),
+        indicatorTop: indicator.getBoundingClientRect().top,
+      };
+    }, { barSelector: TOP_BAR, indicatorSelector: INDICATOR });
+    expect(position, 'الهيدر والمؤشر موجودان').not.toBeNull();
+    expect(position!.barHidden, 'الهيدر المخفي لا يظهر بسبب المؤشر').toBe(true);
+    expect(position!.barBottom, 'الهيدر المخفي فوق الشاشة').toBeLessThanOrEqual(1);
+    expect(position!.indicatorTop, 'المؤشر قرب أعلى مساحة العرض').toBeLessThan(40);
+
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    // وبعد انتهاء التحديث يبقى الهيدر مخفياً كما كان.
+    await expect(page.locator(TOP_BAR)).toHaveClass(/is-hidden/);
+    const barBottom = await page.locator(TOP_BAR).evaluate(bar => bar.getBoundingClientRect().bottom);
+    expect(barBottom).toBeLessThanOrEqual(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('المؤشر طبقة مستقلة: القصص والمحتوى والشريط السفلي لا تتحرك', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed');
+    await installRefreshGate(page);
+    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
+
+    const before = await readLayout(page);
+    await holdRefresh(page);
+    const dispatched = await pullDown(page, '.new-view');
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await expectIndicatorVisible(page);
+    const during = await readLayout(page);
+
+    expect(during.scrollY, 'لا تمرير للصفحة بسبب المؤشر').toBe(0);
+    expect(during.frameHeight, 'الإطار لا يتغير').toBe(before.frameHeight);
+    expect(during.mainHeight, 'المحتوى لا يتحرك بسبب المؤشر').toBe(before.mainHeight);
+    expect(during.mainScrollHeight, 'لا ارتفاع يُضاف في التدفق').toBe(before.mainScrollHeight);
+    expect(during.documentScrollHeight, 'لا ارتفاع يُضاف للصفحة').toBe(before.documentScrollHeight);
+    expect(during.topBar).toEqual(before.topBar);
+    expect(during.storiesSlot).toEqual(before.storiesSlot);
+    expect(during.bottomNav).toEqual(before.bottomNav);
+    // الشريط السفلي ما زال ظاهراً وقابلاً للنقر أثناء المؤشر.
+    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
+
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    const after = await readLayout(page);
+    expect(after.mainHeight).toBe(before.mainHeight);
+    expect(after.documentScrollHeight).toBe(before.documentScrollHeight);
+    expect(after.bottomNav).toEqual(before.bottomNav);
+    expect(errors).toEqual([]);
+  });
+
+  test('لا تحديث بالسحب الأفقي ولا باللمس على زر أو حقل', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed');
+    await installRefreshGate(page);
+    const eventsAfterLoad = await refreshEvents(page);
+
+    // سحب أفقي في الرئيسية: Δy ≥ 72 لكن المحور أفقي (Δx=280) ⇒ لا تحديث.
+    const horizontal = await pullDown(page, '.new-view', { fromX: 40, toX: 320, fromY: 140, toY: 250 });
+    test.skip(horizontal !== 'dispatched', `synthetic touch unavailable: ${horizontal}`);
+    await page.waitForTimeout(400);
+    expect(await refreshEvents(page), 'السحب الأفقي لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    // السحب يبدأ من زر في الهيدر (زر الإضافة): لا تحديث.
+    const fromButton = await pullDown(page, '.unified-add-button', { fromX: 100, fromY: 36, toY: 190 });
+    test.skip(fromButton !== 'dispatched', `synthetic touch unavailable: ${fromButton}`);
+    await page.waitForTimeout(400);
+    expect(await refreshEvents(page), 'اللمس على زر لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    // وفي البحث: اللمس داخل حقل الكتابة لا يبدأ تحديثاً (والحقل حيّ كما هو).
+    await page.evaluate(() => {
+      window.history.pushState({}, '', '/search?auth=user');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    const input = page.locator(SEARCH_INPUT);
+    await expect(input).toBeVisible({ timeout: 15_000 });
+    const fromField = await pullDown(page, SEARCH_INPUT, { fromY: 60, toY: 210 });
+    test.skip(fromField !== 'dispatched', `synthetic touch unavailable: ${fromField}`);
+    await page.waitForTimeout(400);
+    expect(await refreshEvents(page), 'اللمس داخل الحقل لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('المؤشر يختفي بعد نجاح التحديث وبعد فشله ولا يبقى معلقاً', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/search');
+    await installRefreshGate(page);
+    const input = page.locator(SEARCH_INPUT);
+    await input.fill('account_a');
+    await expect(page.locator('.new-view a[href^="/profile/"]').first()).toBeVisible({ timeout: 15_000 });
+
+    // فشل جلب البحث: المؤشر يظهر مع الجلب ثم يختفي بعد فشله (لا يبقى معلقاً).
+    await setNextQueryFailure(page, 'profiles');
+    await holdRefresh(page);
+    const failedPull = await pullDown(page, '.new-view');
+    test.skip(failedPull !== 'dispatched', `synthetic touch unavailable: ${failedPull}`);
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    await expect(page.locator('.status-box')).toContainText('تعذر تحميل الحسابات', { timeout: 15_000 });
+
+    // وبعد الفشل يعمل السحب من جديد ويُخفي المؤشر بعد نجاحه.
+    const before = await queryCounts(page);
+    await holdRefresh(page);
+    const secondPull = await pullDown(page, '.new-view');
+    test.skip(secondPull !== 'dispatched', `synthetic touch unavailable: ${secondPull}`);
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    const after = await queryCounts(page);
+    expect(after.profiles ?? 0, 'البحث أُعيد بعد الفشل').toBeGreaterThanOrEqual((before.profiles ?? 0) + 1);
+    await expect(input).toHaveValue('account_a');
+
+    // وفشل دورة التحديث نفسه (وعد waitUntil مرفوض): المؤشر يختفي أيضاً.
+    await page.evaluate(() => {
+      window.history.pushState({}, '', '/feed?auth=user');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await expect(page.locator('.new-view')).toBeVisible({ timeout: 15_000 });
+    await holdRefresh(page, { reject: true });
+    const rejected = await pullDown(page, '.new-view');
+    test.skip(rejected !== 'dispatched', `synthetic touch unavailable: ${rejected}`);
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    // طلب لاحق بعد الفشل لا يبقى محبوساً بالطلب الفاشل.
+    await holdRefresh(page);
+    const afterFailure = await pullDown(page, '.new-view');
+    test.skip(afterFailure !== 'dispatched', `synthetic touch unavailable: ${afterFailure}`);
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(errors).toEqual([]);
+  });
+
+  test('لا تبقى دوائر تحميل قديمة في المسارات المشمولة', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed');
+    await installRefreshGate(page);
+    for (const route of ['/feed', '/search', '/profile', '/reels']) {
+      await page.evaluate((path) => {
+        window.history.pushState({}, '', `${path}?auth=user`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }, route);
+      await expect(page.locator('main.main-content')).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator(OLD_INDICATORS), `${route}: لا دائرة قديمة`).toHaveCount(0);
+      await expect(page.locator(INDICATOR), `${route}: لا مؤشر بلا تحديث`).toHaveCount(0);
+      if (route === '/feed') {
+        // الرئيسية: عنصر التحديث الوردي الدائري (Loader2) أُزيل من الصفحة.
+        await expect(page.locator('.new-view .animate-spin')).toHaveCount(0);
+        await expect(page.locator('.new-view .text-pink-400')).toHaveCount(0);
+      }
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test.describe('تقليل الحركة', () => {
+    test('الشعار كاملاً فوراً بلا رسم متتابع ولا تكرار', async ({ page }) => {
+      const errors = collectPageErrors(page);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await openApp(page, '/feed');
+      await installRefreshGate(page);
+
+      await holdRefresh(page);
+      const dispatched = await pullDown(page, '.new-view');
+      test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+      await expectIndicatorVisible(page);
+
+      const motion = await page.evaluate((selector) => {
+        const mark = document.querySelector(`${selector} svg`);
+        if (!mark) return null;
+        const styleOf = (part: string) => {
+          const element = mark.querySelector<SVGElement>(part);
+          return element ? getComputedStyle(element) : null;
+        };
+        const a = styleOf('.aani-welcome-a');
+        const n = styleOf('.aani-welcome-n');
+        const stem = styleOf('.aani-welcome-i-stem');
+        const cap = styleOf('.aani-welcome-cap');
+        const dot = styleOf('.aani-welcome-i-dot');
+        return {
+          aAnimation: a?.animationName ?? null,
+          nAnimation: n?.animationName ?? null,
+          stemAnimation: stem?.animationName ?? null,
+          aOffset: a?.getPropertyValue('stroke-dashoffset') ?? null,
+          nOffset: n?.getPropertyValue('stroke-dashoffset') ?? null,
+          stemOffset: stem?.getPropertyValue('stroke-dashoffset') ?? null,
+          capOpacity: cap?.opacity ?? null,
+          dotOpacity: dot?.opacity ?? null,
+        };
+      }, INDICATOR);
+      expect(motion, 'شعار Ani داخل المؤشر').not.toBeNull();
+      expect(motion!.aAnimation, 'لا رسم متتابع مع تقليل الحركة').toBe('none');
+      expect(motion!.nAnimation).toBe('none');
+      expect(motion!.stemAnimation).toBe('none');
+      expect(Number.parseFloat(motion!.aOffset ?? '1'), 'A كامل فوراً').toBe(0);
+      expect(Number.parseFloat(motion!.nOffset ?? '1'), 'n كامل فوراً').toBe(0);
+      expect(Number.parseFloat(motion!.stemOffset ?? '1'), 'i كامل فوراً').toBe(0);
+      expect(Number(motion!.capOpacity), 'القبعة ظاهرة').toBe(1);
+      expect(Number(motion!.dotOpacity), 'النقطة ظاهرة').toBe(1);
+
+      // لا تكرار: الشعار لا يُعاد تركيبه بينما التحديث جارٍ.
+      const cycles = await countWordmarkCycles(page, 2600);
+      expect(cycles, 'لا إعادة تركيب مع تقليل الحركة').toBe(0);
+      await expectIndicatorVisible(page);
+
+      await releaseRefresh(page);
+      await expectIndicatorHidden(page);
+      expect(errors).toEqual([]);
+    });
+
+    test('بدون تقليل الحركة: الرسم يعمل بالتسلسل نفسه', async ({ page }) => {
+      const errors = collectPageErrors(page);
+      await openApp(page, '/feed');
+      await installRefreshGate(page);
+      await holdRefresh(page);
+      const dispatched = await pullDown(page, '.new-view');
+      test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+      await expectIndicatorVisible(page);
+
+      const animation = await page.evaluate((selector) => {
+        const a = document.querySelector(`${selector} .aani-welcome-a`);
+        return a ? getComputedStyle(a).animationName : null;
+      }, INDICATOR);
+      expect(animation, 'رسم A من تسلسل الترحيب نفسه').toBe('aani-welcome-draw');
+      await releaseRefresh(page);
+      await expectIndicatorHidden(page);
+      expect(errors).toEqual([]);
+    });
+  });
+});

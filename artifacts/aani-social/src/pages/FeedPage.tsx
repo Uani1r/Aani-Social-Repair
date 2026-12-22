@@ -1,5 +1,4 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2 } from 'lucide-react';
 
 import FeedPostCard from '../components/FeedPostCard';
 import AdFrame from '@/components/ads/AdFrame';
@@ -8,7 +7,8 @@ import EmptyState from '@/components/EmptyState';
 import { fetchAdsSettings, planAdSlots } from '@/lib/ads';
 import type { AdsSettings } from '@/lib/ads/types';
 import { firstMediaUrlOfPost, preloadMediaList } from '@/lib/mediaPreload';
-import { isHorizontalGestureArea } from '@/lib/appShared';
+import { requestContentRefresh } from '@/lib/contentRefresh';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostDestination } from '@/lib/types';
@@ -59,16 +59,11 @@ export default function FeedPage({
   onOpenComments,
 }: FeedPageProps) {
   const { posts, loading, refresh, error } = usePosts('feed', undefined, userId);
-  // التحديث اليدوي الصريح (زر التحديث أو السحب للتحديث) يستدعي refresh(false,
-  // 'initial') فتطبَّق الدفعة الجديدة مباشرةً في الرئيسية. أحداث Realtime من جدول
-  // reposts لم تعد تستدعي refresh أصلاً (انظر lib/interactions/realtime.ts).
+  // التحديث اليدوي الصريح (زر التحديث أو السحب للتحديث أو الضغط المزدوج) يمرّ
+  // عبر requestContentRefresh، فيُطلق aani:content-refresh الصريح ويطبّق الدفعة
+  // الجديدة مباشرةً في الرئيسية. أحداث Realtime من جدول reposts لم تعد تستدعي
+  // refresh أصلاً (انظر lib/interactions/realtime.ts).
   const [pendingPosts, setPendingPosts] = useState<PendingPost[]>(getPendingPosts);
-  const [pullDistance, setPullDistance] = useState(0);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const pullGestureRef = useRef<{ x: number; y: number; lastX: number; lastY: number; pathLength: number } | null>(null);
-  const refreshingRef = useRef(false);
-  const feedMountedRef = useRef(false);
-  const refreshIndicatorTimerRef = useRef<number | null>(null);
   const initialScrollTopRef = useRef(getSavedFeedScrollPosition(userId));
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
@@ -162,135 +157,30 @@ export default function FeedPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, visiblePosts]);
 
-  const refreshFeed = useCallback(async () => {
-    if (refreshingRef.current || loading) return;
-    refreshingRef.current = true;
-    setIsRefreshing(true);
-    setPullDistance(52);
-    const startedAt = Date.now();
-
-    try {
-      // تحديث يدوي صريح (زر التحديث أو السحب للتحديث): جلب غير صامت (applyMode =
-      // 'initial') فيُطبَّق الترتيب الجديد على الرئيسية مباشرةً بدل تأجيله بسبب
-      // وجود دفعة حالية. أحداث Realtime لم تعد تستدعي refresh ولا تغيّر القائمة.
-      await refresh(false, 'initial');
-    } finally {
-      const delay = Math.max(0, 350 - (Date.now() - startedAt));
-      if (refreshIndicatorTimerRef.current) window.clearTimeout(refreshIndicatorTimerRef.current);
-      refreshIndicatorTimerRef.current = window.setTimeout(() => {
-        refreshingRef.current = false;
-        refreshIndicatorTimerRef.current = null;
-        if (!feedMountedRef.current) return;
-        setIsRefreshing(false);
-        setPullDistance(0);
-      }, delay);
-    }
-  }, [loading, refresh]);
-
-  useEffect(() => {
-    feedMountedRef.current = true;
-    return () => {
-      feedMountedRef.current = false;
-      refreshingRef.current = false;
-      if (refreshIndicatorTimerRef.current) window.clearTimeout(refreshIndicatorTimerRef.current);
-    };
+  const refreshFeed = useCallback(() => {
+    if (loadingRef.current) return;
+    // تحديث يدوي صريح (زر التحديث أو السحب للتحديث أو الضغط المزدوج): طلب
+    // التحديث الموحّد يجلب غير صامت (applyMode = 'initial') فيُطبَّق الترتيب
+    // الجديد على الرئيسية مباشرةً. أحداث Realtime لم تعد تستدعي refresh أصلاً
+    // (انظر lib/interactions/realtime.ts)، ومؤشر Ani في Shell يظهر مع التحديث
+    // الفعلي وحده ويختفي بانتهاء كل الجلب — لا مؤقّت شكلي ولا دائرة هنا.
+    void requestContentRefresh();
   }, []);
 
   useEffect(() => {
-    const onFeedRefresh = () => void refreshFeed();
+    const onFeedRefresh = () => refreshFeed();
     window.addEventListener('aani:feed-refresh', onFeedRefresh);
     return () => window.removeEventListener('aani:feed-refresh', onFeedRefresh);
   }, [refreshFeed]);
 
-  const handlePullTouchStart = (event: React.TouchEvent<HTMLElement>) => {
-    const target = event.target instanceof Element ? event.target : null;
-    const touch = event.touches[0];
-    if (
-      !touch
-      || event.touches.length !== 1
-      || loading
-      || refreshingRef.current
-      || !target
-      || target.closest('button, a, input, textarea, select, [role="dialog"], [contenteditable="true"], .story-strip')
-      || isHorizontalGestureArea(target)
-    ) {
-      pullGestureRef.current = null;
-      return;
-    }
-
-    const scrollTop = Math.max(
-      0,
-      window.scrollY || 0,
-      document.documentElement.scrollTop || 0,
-      document.body.scrollTop || 0,
-    );
-    if (scrollTop > 2) {
-      pullGestureRef.current = null;
-      return;
-    }
-
-    pullGestureRef.current = {
-      x: touch.clientX,
-      y: touch.clientY,
-      lastX: touch.clientX,
-      lastY: touch.clientY,
-      pathLength: 0,
-    };
-    setPullDistance(0);
-  };
-
-  const handlePullTouchMove = (event: React.TouchEvent<HTMLElement>) => {
-    const start = pullGestureRef.current;
-    const touch = event.touches[0];
-    if (!start || !touch || event.touches.length !== 1) {
-      pullGestureRef.current = null;
-      return;
-    }
-
-    const segmentX = touch.clientX - start.lastX;
-    const segmentY = touch.clientY - start.lastY;
-    pullGestureRef.current = {
-      ...start,
-      lastX: touch.clientX,
-      lastY: touch.clientY,
-      pathLength: start.pathLength + Math.hypot(segmentX, segmentY),
-    };
-
-    const deltaY = touch.clientY - start.y;
-    const deltaX = touch.clientX - start.x;
-    const nextDistance = deltaY > 0 && deltaY >= Math.abs(deltaX) * 0.55 ? Math.min(72, deltaY) : 0;
-    // تحديث المؤشر بخطوات صغيرة فقط: حركة إصبع مستمرة بلا إعادة رسم لكل بكسل.
-    setPullDistance(previous => (Math.abs(previous - nextDistance) < 3 ? previous : nextDistance));
-  };
-
-  const handlePullTouchEnd = (event: React.TouchEvent<HTMLElement>) => {
-    const start = pullGestureRef.current;
-    pullGestureRef.current = null;
-    const touch = event.changedTouches[0];
-    if (!start || !touch) {
-      setPullDistance(0);
-      return;
-    }
-
-    const deltaY = touch.clientY - start.y;
-    const deltaX = touch.clientX - start.x;
-    const finalSegment = Math.hypot(touch.clientX - start.lastX, touch.clientY - start.lastY);
-    const totalTravel = start.pathLength + finalSegment;
-    const shouldRefresh = deltaY >= 72
-      && deltaY >= Math.abs(deltaX) * 0.55
-      && totalTravel >= 80;
-
-    if (shouldRefresh) {
-      void refreshFeed();
-    } else {
-      setPullDistance(0);
-    }
-  };
-
-  const handlePullTouchCancel = () => {
-    pullGestureRef.current = null;
-    setPullDistance(0);
-  };
+  // السحب للتحديث من أعلى الرئيسية: نفس العتبة المشتركة (72px و80px سيراً)،
+  // والعرض لمؤشر Ani الموحّد في Shell — لا مؤشر دائري في الصفحة.
+  const {
+    onTouchStart: handlePullTouchStart,
+    onTouchMove: handlePullTouchMove,
+    onTouchEnd: handlePullTouchEnd,
+    onTouchCancel: handlePullTouchCancel,
+  } = usePullRefresh({ onRefresh: refreshFeed });
 
   // قائمة المنشورات محفوظة كعناصر React: تغيير حالة مؤشر السحب لا يعيد رسم
   // البطاقات ولا وسائطها، فيبقى التمرير العمودي والصورة طبيعيين.
@@ -330,20 +220,8 @@ export default function FeedPage({
       onTouchEnd={handlePullTouchEnd}
       onTouchCancel={handlePullTouchCancel}
     >
-      {(pullDistance > 0 || isRefreshing) && (
-        <div
-          className="pointer-events-none flex items-center justify-center overflow-hidden transition-[height] duration-150"
-          style={{ height: isRefreshing ? 48 : Math.min(48, pullDistance) }}
-          role={isRefreshing ? 'status' : undefined}
-          aria-label={isRefreshing ? 'جارٍ تحديث المنشورات' : 'اسحب لأسفل للتحديث'}
-        >
-          <Loader2
-            size={20}
-            className={`text-pink-400 ${isRefreshing ? 'animate-spin' : 'transition-transform'}`}
-            style={isRefreshing ? undefined : { transform: `rotate(${Math.min(300, pullDistance * 4)}deg)` }}
-          />
-        </div>
-      )}
+      {/* مؤشر السحب الدائري القديم أُزيل: السحب للتحديث يبدأ التحديث الفعلي،
+          ومؤشر Ani المتحرك الموحّد في Shell يظهر أثناءه وحده. */}
 
       {loading && <FeedSkeleton count={3} />}
 

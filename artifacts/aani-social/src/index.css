@@ -2853,78 +2853,39 @@ body.aani-immersive .unified-top-bar {
 
 
 
-.refresh-zone {
-  position: absolute;
-  top: calc(52px + env(safe-area-inset-top));
+/* مؤشر التحديث الموحّد: شعار Ani المتحرك الصغير (AaniRefreshIndicator في Shell).
+   طبقة بصرية ثابتة بلا خلفية ولا دائرة ولا إطار: خارج تدفق الصفحة فلا تضيف
+   ارتفاعاً ولا تدفع المنشورات ولا شريط القصص ولا الشريط السفلي، ولا تعترض اللمس
+   أو التمرير (pointer-events: none). فوق الهيدر (50) والشريط السفلي (40) وتحت
+   القوائم والنوافذ وشاشة الترحيب (12000). موضعها:
+   - تحت الهيدر الظاهر (is-below-header): أسفل صف الهيدر (68px) مع safe-area.
+   - بلا هيدر (الملف الشخصي، أو الريلز عند إخفاء الهيدر): قرب أعلى مساحة العرض
+     مع safe-area-inset-top، والهيدر المخفي يبقى مخفياً كما هو.
+   وحركة الرسم نفسها من .aani-welcome-* (AaniWordmark animation="welcome") بما
+   فيها قاعدة prefers-reduced-motion — لا keyframes جديدة ولا حركة ثانية. */
+.aani-refresh-indicator {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
   left: 50%;
-  z-index: 90;
+  z-index: 60;
   display: flex;
-  width: 40px;
-  height: 40px;
+  width: 48px;
   align-items: center;
   justify-content: center;
   transform: translateX(-50%);
+  background: transparent;
   pointer-events: none;
 }
 
-.refresh-icon-wrapper {
-  position: relative;
-  display: flex;
-  width: 36px;
-  height: 36px;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  transform: scale(0.5) translateY(-20px);
-  transition: all 0.3s ease;
+.aani-refresh-indicator.is-below-header {
+  top: calc(env(safe-area-inset-top, 0px) + 72px);
 }
 
-.refresh-logo {
+.aani-refresh-wordmark {
   display: block;
-  width: 34px;
+  width: 48px;
   height: auto;
-  transition: all 0.3s ease;
-}
-
-.refresh-zone.pulling .refresh-icon-wrapper {
-  opacity: 1;
-  transform: scale(1) translateY(var(--refresh-translate-y, 0));
-}
-
-.refresh-zone.ready .refresh-icon-wrapper {
-  opacity: 1;
-  transform: scale(1.1) translateY(10px);
-}
-
-.refresh-zone.loading .refresh-icon-wrapper {
-  opacity: 1;
-  transform: scale(1) translateY(0);
-}
-
-.refresh-zone.loading .refresh-logo {
-  opacity: 0;
-  transform: scale(0.5);
-}
-
-.spinner-circle {
-  position: absolute;
-  width: 36px;
-  height: 36px;
-  border: 3px solid rgba(255, 255, 255, 0.15);
-  border-top-color: #ffffff;
-  border-radius: 50%;
-  opacity: 0;
-  transition: opacity 0.3s ease;
-  animation: aani-refresh-spin 0.9s linear infinite;
-}
-
-.refresh-zone.loading .spinner-circle {
-  opacity: 1;
-}
-
-@keyframes aani-refresh-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
 }
 
 

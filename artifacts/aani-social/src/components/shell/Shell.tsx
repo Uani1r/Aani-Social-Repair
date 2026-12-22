@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type TouchEvent as ReactTouchEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import { useLocation } from 'wouter';
 
 import ShellBottomNav from './ShellBottomNav';
 import { isAdminPanelPath } from '@/features/admin-panel/console/navigation';
 import ShellOverlayControls from './ShellOverlayControls';
 import UnifiedTopBar from './UnifiedTopBar';
+import AaniRefreshIndicator from './AaniRefreshIndicator';
 import CallManager, { CALL_LOG_EVENT, OPEN_INCOMING_CALL_EVENT, type CallLogEventDetail } from '@/components/CallManager';
 import { preview as previewAudio, stop as stopAudioEngine } from '@/audio/AudioEngine';
 import FollowListView, { type FollowListKind } from '@/components/FollowListView';
@@ -43,7 +44,7 @@ import { createVideoPoster } from '@/lib/videoPoster';
 import { appendImageMediaAspect, appendVideoTrimFragment, buildVideoMediaUrl } from '@/lib/videoMedia';
 import { displayName, type Post, type PostDestination, type PostMetadataTag, type VideoCropTransform, type VideoTrimRange } from '@/lib/types';
 import type { ShellProps } from './types';
-import { requestContentRefresh } from '@/lib/contentRefresh';
+import { isContentRefreshing, requestContentRefresh, subscribeContentRefresh } from '@/lib/contentRefresh';
 import { useRouteScrollMemory } from '@/hooks/useRouteScrollMemory';
 import { goBackOrPush } from '@/lib/overlayBack';
 
@@ -528,6 +529,13 @@ export default function Shell({
   // الشريط السفلي حالة مستقلة: لا يتأثر بحالة الشريط العلوي أو شريط القصص.
   const [bottomNavHidden, setBottomNavHidden] = useState(false);
   const bottomNavHiddenRef = useRef(false);
+  // مؤشر التحديث الموحّد (شعار Ani المتحرك الصغير): حالته من دورة التحديث الفعلية
+  // (contentRefresh) وحدها — يظهر عند بدء التحديث الفعلي ويختفي بانتهاء كل الجلب.
+  const contentRefreshing = useSyncExternalStore(
+    subscribeContentRefresh,
+    isContentRefreshing,
+    isContentRefreshing,
+  );
 
   useEffect(() => {
     if (!isProfilePath) return;
@@ -2640,10 +2648,14 @@ export default function Shell({
   const isMessagesPath = path === '/messages' || isMessageThread;
   // لوحة الإدارة شاشة مستقلة: بلا شريط تنقل سفلي وبلا مساحة حجز له.
   const isAdminConsole = isAdminPanelPath(path);
+  // هل الهيدر ظاهر فعلاً؟ (الرئيسية: في التدفق الطبيعي دائماً؛ غيرها: ما لم يُخفَ)
+  // — موضع مؤشر التحديث يُحسم منه: تحته حين يظهر، وقرب أعلى الشاشة حين يُخفى.
+  const topBarVisible = !isMessagesPath && !isProfilePath && !isAdminConsole
+    && (isFeedPath || !chromeHidden);
 
   return (
     <div className={`app-frame min-h-screen bg-black text-white${isFeedPath ? ' is-feed' : ''} ${path === '/reels' ? 'is-reels' : ''} ${path === '/messages' || isMessageThread ? 'is-messages' : ''}${isMessageThread ? ' is-message-thread' : ''}${isProfilePath ? ' is-profile' : ''}`}>
-      {!isMessagesPath && !isProfilePath && !isAdminConsole && (
+      {topBarVisible && (
         <UnifiedTopBar
           hidden={isFeedPath ? false : chromeHidden}
           naturalFlow={isFeedPath}
@@ -2658,6 +2670,10 @@ export default function Shell({
           onRefresh={requestContentRefresh}
         />
       )}
+
+      {/* مؤشر التحديث الموحّد: طبقة بصرية ثابتة بلا تدفق صفحات — لا تدفع المحتوى
+          ولا تعترض اللمس، وتظهر أثناء التحديث الفعلي وحده في الصفحات الخمس. */}
+      <AaniRefreshIndicator active={contentRefreshing} belowHeader={topBarVisible} />
 
       <ShellOverlayControls
         showPublishOptionsSheet={showPublishOptionsSheet}

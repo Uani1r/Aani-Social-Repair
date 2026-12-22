@@ -244,6 +244,29 @@ function trackProfileUpdate(builder: AnyRecord): AnyRecord {
   return builder;
 }
 
+/**
+ * عدّاد استعلامات للاختبار وحده (`__aaniRuntimeQueries`): يُثبت أن السحب
+ * للتحديث أعاد الجلب فعلاً من الجداول المطلوبة — لا يُغيّر أي نتيجة.
+ */
+function recordRuntimeQuery(table: string): void {
+  if (typeof window === 'undefined') return;
+  const holder = window as unknown as { __aaniRuntimeQueries?: Record<string, number> };
+  if (!holder.__aaniRuntimeQueries) holder.__aaniRuntimeQueries = {};
+  holder.__aaniRuntimeQueries[table] = (holder.__aaniRuntimeQueries[table] ?? 0) + 1;
+}
+
+/**
+ * فشل اختباري للاستعلام التالي على جدول بعينه (`__aaniFailNextQuery`): يُستخدم
+ * مرة واحدة فقط لاختبار مسار الفشل (إخفاء المؤشر بعد فشل الجلب).
+ */
+function takeNextQueryFailure(table: string): StubError | null {
+  if (typeof window === 'undefined') return null;
+  const holder = window as unknown as { __aaniFailNextQuery?: string };
+  if (holder.__aaniFailNextQuery !== table) return null;
+  delete holder.__aaniFailNextQuery;
+  return { message: 'test: query failed', code: 'PGRST301' };
+}
+
 /** بنّاء استعلام يُسلّم نتيجة ثابتة: chainable، وthenable، وsingle/maybeSingle. */
 function makeBuilder(listResult: StubResult, rowResult: StubResult): AnyRecord {
   const builder: AnyRecord = {};
@@ -540,6 +563,15 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       },
     },
     from: (table: string) => {
+      recordRuntimeQuery(table);
+      const failure = takeNextQueryFailure(table);
+      if (failure) {
+        const failed = makeBuilder(
+          { data: null, error: failure, count: 0 },
+          { data: null, error: failure },
+        );
+        return table === 'profiles' ? trackProfileUpdate(failed) : failed;
+      }
       if (table === 'profiles') {
         if (config.reelsFixture) {
           const row = profileRowFor(currentAccount);

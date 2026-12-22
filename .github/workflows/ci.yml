@@ -335,6 +335,13 @@ jobs:
           grep -A 40 -E '^not ok' "$RUNNER_TEMP/font-scale-tests.log" | head -60 || true
           exit $rc
 
+      # مؤشر التحديث الموحّد: شعار Ani المتحرك الصغير بدل الدوائر الوردية القديمة.
+      # يختبر دورة التحديث الفعلية (contentRefresh) بلا متصفح، ويثبت من المصادر:
+      # لا دائرة ولا Loader2 في الرئيسية، ولا refresh-zone/refresh-logo في الهيدر،
+      # ومؤشر Ani يستعمل AaniWordmark بحركة الترحيب نفسها، وعتبات السحب واحدة.
+      - name: Unit tests @workspace/aani-social (unified refresh indicator)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/contentRefresh.test.ts
+
       - name: Unit tests @workspace/aani-social
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/reelsBatches.test.ts ./src/lib/interactions/realtime.test.ts ./src/lib/reelsViewingSession.test.ts ./src/lib/messagesThread.test.ts ./src/lib/messagesInbox.test.ts ./src/lib/messagesRealtimeEvents.test.ts ./src/lib/realtimeChannelHealth.test.ts ./src/lib/realtimeChannelLifecycle.test.ts ./src/lib/messagesDeliveryReceipts.test.ts ./src/lib/messagesDeleteBroadcast.test.ts ./src/lib/messagesTypingIndicator.test.ts ./src/lib/messagesConversationMembership.test.ts ./src/lib/messagesConversationChannel.test.ts ./src/lib/netlifyApiProxy.test.ts ./src/lib/imagekitSignDiagnosticsRemoval.test.ts ./src/lib/messagesConversationSettings.test.ts ./src/lib/notificationVisibility.test.ts ./src/lib/turnstileLoader.test.ts ./src/lib/deviceTokens.test.ts ./src/lib/pushSignOut.test.ts ./src/lib/messagesDiagnostic.test.ts ./src/lib/fontPreferences.test.ts ./src/lib/textScale.test.ts
 
@@ -2111,6 +2118,15 @@ jobs:
       - name: Run the reels scroll browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/reels-scroll.spec.ts --project=chromium --project=webkit
+
+      # مؤشر تحديث Ani الموحّد: شعار Ani المتحرك الصغير في المؤشرات الخمسة —
+      # السحب في الرئيسية والبحث والملف الشخصي، والضغط المزدوج على الرئيسية
+      # والريلز، ولا سحب في الريلز، والمؤشر طبقة مستقلة لا تدفع المحتوى ولا تحرك
+      # القصص والشريط السفلي، ولا يعيد هيدراً مخفياً، ويختفي بعد النجاح والفشل،
+      # ولا دوائر قديمة تبقى، ومع prefers-reduced-motion.
+      - name: Run the unified refresh indicator browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/content-refresh.spec.ts --project=chromium --project=webkit
 
       # الريلز: قياس فعلي لانتقال الشريحة وأول إطار الفيديو على Chromium وWebKit
       # (التطبيق الحقيقي والمكوّنات الحقيقية، والفيديو ملف محلي عبر route الاختبار).
