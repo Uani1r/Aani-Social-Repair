@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties, type TouchEvent as ReactTouchEvent } from 'react';
+import { useRef, type TouchEvent as ReactTouchEvent } from 'react';
 import { Link } from 'wouter';
 import { Bell, Plus, Settings } from 'lucide-react';
 
-import AaniBrandLogo from '@/components/AaniBrandLogo';
 import AaniWordmark from '@/components/AaniWordmark';
 
 type UnifiedTopBarProps = {
@@ -29,8 +28,6 @@ type UnifiedTopBarProps = {
   onRefresh: () => Promise<void>;
 };
 
-type RefreshPhase = 'idle' | 'pulling' | 'ready' | 'loading';
-
 export default function UnifiedTopBar({
   hidden,
   naturalFlow = false,
@@ -44,24 +41,16 @@ export default function UnifiedTopBar({
   onOpenCreatePost,
   onRefresh,
 }: UnifiedTopBarProps) {
-  const [refreshPhase, setRefreshPhase] = useState<RefreshPhase>('idle');
-  const [pullDistance, setPullDistance] = useState(0);
+  // إيماءة السحب للتحديث من أعلى الرئيسية: تبقى على الهيدر نفسه، والعرض لمؤشر Ani
+  // الموحّد في Shell (لا دائرة ولا رمز مفرد هنا) — التحديث الفعلي وحده يُظهره.
   const refreshTouchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const refreshBusyRef = useRef(false);
-  const refreshTimerRef = useRef<number | null>(null);
-
-  useEffect(() => () => {
-    if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
-  }, []);
 
   const resetRefreshPull = () => {
     refreshTouchStartRef.current = null;
-    setRefreshPhase('idle');
-    setPullDistance(0);
   };
 
   const handleRefreshTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
-    if (!showStories || hidden || refreshBusyRef.current || event.touches.length !== 1) return;
+    if (!showStories || hidden || event.touches.length !== 1) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest('button, a, input, textarea, select, [role="dialog"], [contenteditable="true"], .unified-story-item')) return;
 
@@ -79,58 +68,33 @@ export default function UnifiedTopBar({
     ) return;
 
     refreshTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
-    setPullDistance(0);
-    setRefreshPhase('pulling');
   };
 
   const handleRefreshTouchMove = (event: ReactTouchEvent<HTMLDivElement>) => {
     const start = refreshTouchStartRef.current;
     const touch = event.touches[0];
-    if (!start || !touch || event.touches.length !== 1 || refreshBusyRef.current) return;
+    if (!start || !touch || event.touches.length !== 1) return;
 
     const deltaX = touch.clientX - start.x;
     const deltaY = touch.clientY - start.y;
-    if (deltaY <= 0 || deltaY < Math.abs(deltaX) * 0.6) {
-      setPullDistance(0);
-      setRefreshPhase('pulling');
-      return;
-    }
+    if (deltaY <= 0 || deltaY < Math.abs(deltaX) * 0.6) return;
 
     if (event.cancelable) event.preventDefault();
-    const distance = Math.min(96, deltaY);
-    setPullDistance(distance);
-    setRefreshPhase(distance >= 60 ? 'ready' : 'pulling');
   };
 
   const handleRefreshTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
     const start = refreshTouchStartRef.current;
     refreshTouchStartRef.current = null;
     const touch = event.changedTouches[0];
-    if (!start || !touch || refreshBusyRef.current) {
-      resetRefreshPull();
-      return;
-    }
+    if (!start || !touch) return;
 
     const deltaY = touch.clientY - start.y;
     const deltaX = touch.clientX - start.x;
-    if (deltaY < 60 || deltaY < Math.abs(deltaX) * 0.6) {
-      resetRefreshPull();
-      return;
-    }
+    if (deltaY < 60 || deltaY < Math.abs(deltaX) * 0.6) return;
 
-    refreshBusyRef.current = true;
-    setPullDistance(60);
-    setRefreshPhase('loading');
-    const startedAt = Date.now();
-    void Promise.resolve().then(onRefresh).finally(() => {
-      const delay = Math.max(0, 650 - (Date.now() - startedAt));
-      refreshTimerRef.current = window.setTimeout(() => {
-        refreshBusyRef.current = false;
-        refreshTimerRef.current = null;
-        setRefreshPhase('idle');
-        setPullDistance(0);
-      }, delay);
-    });
+    // يبدأ التحديث الفعلي وحده (requestContentRefresh في Shell): مؤشر Ani يظهر
+    // معه ويختفي بانتهاء الجلب — بلا مؤقّت شكلي ولا دائرة انتظار هنا.
+    void onRefresh();
   };
 
   const handleRefreshTouchCancel = () => resetRefreshPull();
@@ -145,21 +109,6 @@ export default function UnifiedTopBar({
         onTouchEndCapture={handleRefreshTouchEnd}
         onTouchCancelCapture={handleRefreshTouchCancel}
       >
-        {showStories && (
-          <div
-            className={`refresh-zone${refreshPhase === 'idle' ? '' : ` ${refreshPhase}`}`}
-            role={refreshPhase === 'loading' ? 'status' : undefined}
-            aria-label={refreshPhase === 'loading' ? 'جارٍ تحديث المحتوى' : undefined}
-          >
-            <div
-              className="refresh-icon-wrapper"
-              style={{ '--refresh-translate-y': `${Math.min(10, pullDistance / 6)}px` } as CSSProperties}
-            >
-              <AaniBrandLogo className="refresh-logo" background />
-              <span className="spinner-circle" aria-hidden="true" />
-            </div>
-          </div>
-        )}
         <header className="unified-top-header">
           {/* زر الأشخاص القريبون: أول عنصر في الصف = أقصى اليمين في RTL،
               مصفوف على نفس خط الوسط مع الشعار وأزرار (+ وجرس) — أيقونة شفافة بلا خلفية */}
@@ -204,8 +153,8 @@ export default function UnifiedTopBar({
             </button>
           )}
           <Link href="/feed" className="unified-profile-section" aria-label="Ani آني">
-            {/* الشعار الكامل Ani في منتصف الهيدر الرئيسي وحده (A ثم n ثم i) — أما
-                شعار التحديث ومؤشر السحب فيبقيان الرمز المفرد. */}
+            {/* الشعار الكامل Ani في منتصف الهيدر الرئيسي وحده (A ثم n ثم i)؛
+                ومؤشر التحديث المتحرك شعار Ani صغير مستقل في Shell تحت الهيدر. */}
             <AaniWordmark className="unified-wordmark-logo" />
           </Link>
 
