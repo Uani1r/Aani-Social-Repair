@@ -1,12 +1,17 @@
 /**
  * آلة حالات اتجاه الشريط السفلي في الرئيسية والريلز.
  *
- * مصدر قرار واحد:
- * - أثناء اللمس، حركة الإصبع (touchmove) هي المرجع الأول، وأحداث scroll
- *   الناتجة عن اللمسة نفسها لا تلغي قرارها.
- * - عند غياب touchmove يعمل scroll كاحتياط، من دون عتبة أعلى الصفحة.
- * - بعد رفع الإصبع تدخل الآلة حالة MOMENTUM: تُحدَّث خطوط الأساس فقط ولا
- *   يقلب الزخم المتبقي قرار الحركة الجديدة، وأي لمسة أو عجلة جديدة تخرج منها فوراً.
+ * القرار هنا على مستوى الإيماءة الكاملة لا على كل تغير لحظي صغير:
+ * - كل touchstart يبدأ إيماءة جديدة ويصفّر اتجاهها.
+ * - لا يُتخذ الاتجاه إلا بعد تجاوز عتبة واضحة من نقطة بداية الإيماءة، ثم
+ *   يُثبَّت الاتجاه حتى touchend/touchcancel: الاهتزاز أو انعكاس بسيط داخل
+ *   نفس الإيماءة لا يغيّر القرار.
+ * - إيماءة للأسفل (الإصبع من الأعلى إلى الأسفل) تُظهر الشريط، وإيماءة للأعلى
+ *   تُخفيه، بلا شرط الوصول إلى أعلى الصفحة وبلا مؤقّت أو مهلة زخم.
+ * - أثناء اللمس، أحداث scroll الناتجة عن اللمسة نفسها لا تلغي قرار الإيماءة.
+ * - بعد رفع الإصبع تدخل الآلة MOMENTUM: زخم التمرير يُحدّث baseline فقط ولا
+ *   يقلب الحالة، وأي لمسة/عجلة/إلغاء لمسة جديدة يخرج منها فوراً.
+ * - عند غياب أحداث اللمس يعمل scroll كاحتياط لالتقاط اتجاه التمرير.
  * - عند تبدّل مصدر التمرير تُحدَّث baseline من الموضع الحقيقي للمصدر الجديد،
  *   ويُستعمل آخر موضع معروف للمصدر العائد كي لا تُفقد أول حركة فعلية.
  */
@@ -15,13 +20,16 @@ export type BottomNavState = 'VISIBLE' | 'HIDDEN' | 'TOUCHING' | 'MOMENTUM';
 export type BottomNavDirection = 'up' | 'down';
 export type BottomNavSource = 'window' | HTMLElement;
 
+/** عتبة ضجيج scroll في وضع الاحتياط (بكسل). */
 export const BOTTOM_NAV_MOVE_NOISE_PX = 0.5;
-export const BOTTOM_NAV_MOMENTUM_MS = 160;
+/** أقل انتقال صافٍ من بداية الإيماءة لاعتبارها إيماءة اتجاه واضحة (بكسل). */
+export const BOTTOM_NAV_GESTURE_THRESHOLD_PX = 6;
+/** مهلة قصيرة لامتصاص تمرير استعادة الموضع البرمجي بعد تبدّل المصدر (ms). */
 export const BOTTOM_NAV_SOURCE_SETTLE_MS = 350;
 
 export type BottomNavMachineOptions = {
   moveNoisePx?: number;
-  momentumMs?: number;
+  gestureThresholdPx?: number;
   sourceSettleMs?: number;
   now?: () => number;
 };
@@ -32,15 +40,15 @@ export class BottomNavDirectionMachine {
   private sourceValue: BottomNavSource | null = null;
   private baseline = 0;
   private readonly knownPositions = new Map<BottomNavSource, number>();
-  private touchY: number | null = null;
+  private touchStartY: number | null = null;
+  private gestureDirection: BottomNavDirection | null = null;
+  private gestureLocked = false;
   private touchMoved = false;
-  private touchDirection: BottomNavDirection | null = null;
   private momentumDirectionValue: BottomNavDirection | null = null;
-  private momentumUntil = 0;
   private settleUntil = 0;
   private readonly now: () => number;
   private readonly moveNoisePx: number;
-  private readonly momentumMs: number;
+  private readonly gestureThresholdPx: number;
   private readonly sourceSettleMs: number;
 
   constructor(
@@ -49,7 +57,7 @@ export class BottomNavDirectionMachine {
   ) {
     this.now = options.now ?? (() => performance.now());
     this.moveNoisePx = options.moveNoisePx ?? BOTTOM_NAV_MOVE_NOISE_PX;
-    this.momentumMs = options.momentumMs ?? BOTTOM_NAV_MOMENTUM_MS;
+    this.gestureThresholdPx = options.gestureThresholdPx ?? BOTTOM_NAV_GESTURE_THRESHOLD_PX;
     this.sourceSettleMs = options.sourceSettleMs ?? BOTTOM_NAV_SOURCE_SETTLE_MS;
   }
 
@@ -73,6 +81,10 @@ export class BottomNavDirectionMachine {
     return this.touchMoved;
   }
 
+  get isGestureLocked(): boolean {
+    return this.gestureLocked;
+  }
+
   /** فتح الصفحة: يبدأ الشريط ظاهراً وتُصفَّر حالات الإيماءة والمصادر. */
   reset(): void {
     const wasHidden = this.hiddenValue;
@@ -81,11 +93,8 @@ export class BottomNavDirectionMachine {
     this.sourceValue = null;
     this.baseline = 0;
     this.knownPositions.clear();
-    this.touchY = null;
-    this.touchMoved = false;
-    this.touchDirection = null;
+    this.clearGesture();
     this.momentumDirectionValue = null;
-    this.momentumUntil = 0;
     this.settleUntil = 0;
     if (wasHidden) this.onChange(false);
   }
@@ -108,18 +117,11 @@ export class BottomNavDirectionMachine {
     this.baseline = known ?? position;
     this.knownPositions.set(source, position);
     this.momentumDirectionValue = null;
-    this.momentumUntil = 0;
-    if (this.stateValue === 'TOUCHING') {
-      this.touchY = null;
-      this.touchMoved = false;
-      this.touchDirection = null;
-      this.settleUntil = 0;
-    } else {
-      this.stateValue = this.idleState();
-      // مهلة قصيرة لامتصاص تمرير الاستعادة البرمجي (موضع محفوظ/افتتاحي)
-      // من دون أن تمنع حركة إصبع جديدة: touchstart/wheel يصفّرانها فوراً.
-      this.settleUntil = known === undefined ? now + this.sourceSettleMs : 0;
-    }
+    this.clearGesture();
+    this.stateValue = this.idleState();
+    // مهلة قصيرة لامتصاص تمرير الاستعادة البرمجي (موضع محفوظ/افتتاحي) من
+    // دون أن تمنع إيماءة جديدة: touchstart/wheel يصفّرانها فوراً.
+    this.settleUntil = known === undefined ? now + this.sourceSettleMs : 0;
     return true;
   }
 
@@ -137,29 +139,31 @@ export class BottomNavDirectionMachine {
     } else {
       this.knownPositions.set(source, position);
     }
+    // إيماءة جديدة دائماً: ألغِ أي اتجاه سابق وابدأ التصنيف من نقطة اللمس.
     this.settleUntil = 0;
     this.momentumDirectionValue = null;
-    this.momentumUntil = 0;
     this.stateValue = 'TOUCHING';
-    this.touchY = y;
-    this.touchMoved = false;
-    this.touchDirection = null;
+    this.clearGesture();
+    this.touchStartY = y;
     this.baseline = position;
   }
 
   handleTouchMove(y: number): void {
     if (this.stateValue !== 'TOUCHING') return;
-    if (this.touchY === null) {
-      this.touchY = y;
+    if (this.touchStartY === null) {
+      this.touchStartY = y;
       return;
     }
-    const step = y - this.touchY;
-    if (Math.abs(step) < this.moveNoisePx) return;
-    this.touchY = y;
+    // ثبّت الاتجاه بعد التعرف عليه حتى نهاية الإيماءة: أي انعكاس أو اهتزاز
+    // لاحق داخل نفس اللمسة لا يغيّر القرار.
+    if (this.gestureLocked) return;
+    const displacement = y - this.touchStartY;
+    if (Math.abs(displacement) < this.gestureThresholdPx) return;
+    const direction: BottomNavDirection = displacement > 0 ? 'down' : 'up';
+    this.gestureDirection = direction;
+    this.gestureLocked = true;
     this.touchMoved = true;
     this.settleUntil = 0;
-    const direction: BottomNavDirection = step > 0 ? 'down' : 'up';
-    this.touchDirection = direction;
     this.setHidden(direction === 'up');
   }
 
@@ -168,83 +172,76 @@ export class BottomNavDirectionMachine {
       this.noteBlockedPosition(source, position);
       return;
     }
+    const direction = this.gestureLocked ? this.gestureDirection : null;
     if (this.sourceValue !== source) {
       this.syncSource(source, position);
     }
-    const direction = this.touchDirection;
     this.knownPositions.set(source, position);
     this.baseline = position;
-    this.touchY = null;
-    this.touchMoved = false;
-    this.touchDirection = null;
+    this.clearGesture();
     if (direction !== null) {
+      // رفع الإصبع ينقل إلى حالة الزخم: تُتجاهل أحداث scroll التالية حتى
+      // إيماءة جديدة، بلا مؤقّت يمنع الإيماءة من العمل فوراً.
       this.momentumDirectionValue = direction;
-      this.momentumUntil = this.now() + this.momentumMs;
       this.stateValue = 'MOMENTUM';
     } else {
       this.momentumDirectionValue = null;
-      this.momentumUntil = 0;
       this.stateValue = this.idleState();
     }
   }
 
   handleTouchCancel(source: BottomNavSource, position: number): void {
-    // إلغاء اللمسة (غالباً لأن WebView بدأ تمريراً أصلياً): لا زخم يحجب
-    // التمرير التالي، وأي حركة جديدة تعمل فوراً من الموضع الحقيقي.
+    // إلغاء اللمسة (غالباً لأن WebView بدأ تمريراً أصلياً): ألغِ الإيماءة
+    // السابقة بأمان، ولا زخم يحجب التمرير التالي.
     if (this.sourceValue !== source) {
       this.syncSource(source, position);
     }
     this.knownPositions.set(source, position);
     this.baseline = position;
-    this.touchY = null;
-    this.touchMoved = false;
-    this.touchDirection = null;
+    this.clearGesture();
     this.momentumDirectionValue = null;
-    this.momentumUntil = 0;
     this.settleUntil = 0;
     this.stateValue = this.idleState();
   }
 
   handleScroll(source: BottomNavSource, position: number): void {
-    const now = this.now();
     if (this.sourceValue !== source) {
       this.syncSource(source, position);
     }
     this.knownPositions.set(source, position);
 
     if (this.stateValue === 'TOUCHING') {
-      // أثناء اللمس بعد أول touchmove: الإصبع وحده يقرر.
-      if (this.touchMoved) {
+      if (this.gestureLocked) {
+        // أحداث scroll للّمسة نفسها لا تغيّر اتجاه الإيماءة المثبّت.
         this.baseline = position;
         return;
       }
-      // احتياط حين لا تصل touchmove (بعض WebView): scroll يقرر من أول حركة.
+      // احتياط حين لا تصل touchmove (بعض WebView): scroll يبدأ تصنيف الإيماءة
+      // من نقطة اللمس وبالعتبة نفسها ثم يثبّت الاتجاه حتى نهاية اللمسة.
       const delta = position - this.baseline;
       this.baseline = position;
-      if (Math.abs(delta) < this.moveNoisePx) return;
+      if (Math.abs(delta) < this.gestureThresholdPx) return;
       const direction: BottomNavDirection = delta > 0 ? 'up' : 'down';
-      this.touchDirection = direction;
+      this.gestureDirection = direction;
+      this.gestureLocked = true;
+      this.touchMoved = true;
       this.setHidden(direction === 'up');
       return;
     }
 
     if (this.stateValue === 'MOMENTUM') {
-      if (now < this.momentumUntil) {
-        // زخم ما بعد الرفع: يُحدَّث خط الأساس فقط، فلا يقلب قرار الحركة الجديدة.
-        this.baseline = position;
-        return;
-      }
-      this.momentumDirectionValue = null;
-      this.momentumUntil = 0;
-      this.stateValue = this.idleState();
+      // زخم ما بعد رفع الإصبع: يُحدَّث خط الأساس فقط، فلا يقلب قرار الإيماءة.
+      this.baseline = position;
+      return;
     }
 
-    if (now < this.settleUntil) {
+    if (this.now() < this.settleUntil) {
       // تمرير استعادة الموضع عند تبدّل المصدر/فتح الصفحة: baseline فقط.
       this.baseline = position;
       return;
     }
 
+    // تمرير بلا لمس متاح (احتياط): الاتجاه من حركة scroll نفسها.
     const delta = position - this.baseline;
     this.baseline = position;
     if (Math.abs(delta) < this.moveNoisePx) return;
@@ -259,12 +256,16 @@ export class BottomNavDirectionMachine {
     this.knownPositions.set(source, position);
     this.settleUntil = 0;
     this.momentumDirectionValue = null;
-    this.momentumUntil = 0;
-    this.touchY = null;
-    this.touchMoved = false;
-    this.touchDirection = null;
+    this.clearGesture();
     this.baseline = position;
     this.applyDirection(deltaY > 0 ? 'up' : 'down');
+  }
+
+  private clearGesture(): void {
+    this.touchStartY = null;
+    this.gestureDirection = null;
+    this.gestureLocked = false;
+    this.touchMoved = false;
   }
 
   private idleState(): BottomNavState {
