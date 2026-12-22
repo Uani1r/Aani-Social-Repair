@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { BottomNavDirectionMachine } from '../../../lib/bottomNavDirection';
 import { setAdminPanelSupabaseClient } from '../services/client';
 import {
   CONSOLE_ADMIN_ACCOUNTS_RPC,
@@ -880,32 +881,156 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
   assert.match(source, /const \[bottomNavHidden, setBottomNavHidden\] = useState\(false\)/);
   assert.match(source, /\[path\]\)/);
 
-  // حركة الشريط السفلي: مصدرا تمرير حقيقيان (نافذة Feed و.reels-container)،
-  // ولمسات كاملة مع إزالة كل المستمعات عند التفكيك، وبلا مؤقت إظهار تلقائي.
+  // حركة الشريط السفلي: آلة حالات واحدة (مصدر قرار واحد) في lib/bottomNavDirection:
+  // اللمس أولاً ثم scroll احتياطاً، مع تبدّل مصدر التمرير وتنظيف كل المستمعات.
+  assert.match(source, /import \{ BottomNavDirectionMachine, type BottomNavSource \} from '@\/lib\/bottomNavDirection'/);
+  assert.match(source, /new BottomNavDirectionMachine\(/);
+  assert.match(source, /machine\.reset\(\)/);
+  assert.match(source, /machine\.handleTouchStart\(/);
+  assert.match(source, /machine\.handleTouchMove\(/);
+  assert.match(source, /machine\.handleTouchEnd\(/);
+  assert.match(source, /machine\.handleTouchCancel\(/);
+  assert.match(source, /machine\.handleScroll\(/);
+  assert.match(source, /machine\.handleWheel\(/);
+  assert.match(source, /machine\.syncSource\(/);
+  assert.match(source, /machine\.noteBlockedPosition\(/);
   assert.match(source, /window\.addEventListener\('scroll', onWindowScroll/);
   assert.match(source, /document\.addEventListener\('scroll', onElementScroll/);
   assert.match(source, /'\.reels-container'/);
   assert.match(source, /document\.addEventListener\('touchstart', onTouchStart/);
   assert.match(source, /document\.addEventListener\('touchmove', onTouchMove/);
   assert.match(source, /document\.addEventListener\('touchend', onTouchEnd/);
-  assert.match(source, /document\.addEventListener\('touchcancel', onTouchEnd/);
-  assert.match(source, /document\.removeEventListener\('touchstart', onTouchStart/);
+  assert.match(source, /document\.addEventListener\('touchcancel', onTouchCancel/);
+  assert.match(source, /document\.removeEventListener\('touchstart', onTouchStart, true\)/);
   assert.match(source, /window\.removeEventListener\('scroll', onWindowScroll/);
   assert.match(source, /window\.removeEventListener\('wheel', onWheel/);
-  assert.match(source, /if \(atTop\) \{[\s\S]*?applyDirection\(1\);/);
-  assert.match(source, /step > 0 \? 1 : -1/);
+  assert.match(source, /new MutationObserver\(scheduleSourceCheck\)/);
+  assert.match(source, /observer\?\.disconnect\(\)/);
+  assert.match(source, /activeScrollSource\(\) !== target/);
+  assert.match(source, /\.feed-reel-viewer/);
   assert.match(source, /aani-immersive/);
-  assert.match(source, /hasOpenModal\(\)/);
-  assert.match(source, /const activeScrollSource = /);
-  assert.match(source, /element === scrollSource/);
-  assert.match(source, /touching && touchMoved/);
-  assert.match(source, /momentumDirection/);
+
+  const machineSource = readFileSync(
+    new URL('../../../lib/bottomNavDirection.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    machineSource,
+    /export type BottomNavState = 'VISIBLE' \| 'HIDDEN' \| 'TOUCHING' \| 'MOMENTUM'/,
+  );
+  assert.match(machineSource, /BOTTOM_NAV_MOVE_NOISE_PX = 0\.5/);
+  assert.match(machineSource, /BOTTOM_NAV_GESTURE_THRESHOLD_PX = 6/);
+  assert.match(machineSource, /stateValue = 'MOMENTUM'/, 'حالة الزخم قائمة');
+  assert.equal(/momentumUntil|setTimeout|setInterval/.test(machineSource), false, 'لا مؤقّت زخم يمنع الإيماءة الجديدة');
+  assert.equal(/preventDefault/.test(machineSource), false, 'آلة الشريط لا تمنع التمرير الطبيعي');
 
   const css = readFileSync(new URL('../../../index.css', import.meta.url), 'utf8');
   assert.equal(/body\.aani-chrome-hidden \.mobile-nav/.test(css), false, 'الشريط السفلي مستقل عن صنف الشريط العلوي');
   const hiddenNav = css.match(/\.mobile-nav\.is-hidden \{[^}]*\}/);
   assert.ok(hiddenNav, 'قاعدة إخفاء الشريط السفلي موجودة');
   assert.equal(/pointer-events:\s*none/.test(hiddenNav[0]), false, 'الشريط السفلي قابل للنقر أثناء الانتقال');
+});
+
+test('آلة اتجاه الشريط السفلي: الإيماءة الكاملة تُثبّت الاتجاه ولا يقلبه الاهتزاز', () => {
+  let now = 0;
+  const changes: boolean[] = [];
+  const machine = new BottomNavDirectionMachine((hidden) => changes.push(hidden), {
+    now: () => now,
+    sourceSettleMs: 100,
+  });
+  machine.reset();
+  assert.equal(machine.state, 'VISIBLE');
+  assert.equal(machine.hidden, false);
+
+  // أقل من عتبة الإيماءة: لا قرار بعد.
+  machine.handleTouchStart(100, 'window', 0);
+  assert.equal(machine.state, 'TOUCHING');
+  machine.handleTouchMove(103);
+  assert.equal(machine.hidden, false);
+  assert.equal(machine.isGestureLocked, false);
+
+  // إيماءة للأسفل: تُظهر وتُثبّت الاتجاه حتى نهاية اللمسة.
+  machine.handleTouchMove(106);
+  assert.equal(machine.hidden, false);
+  assert.equal(machine.isGestureLocked, true);
+  machine.handleTouchMove(90); // انعكاس كبير داخل نفس الإيماءة لا يقلب الاتجاه
+  assert.equal(machine.hidden, false);
+
+  // أحداث scroll الناتجة عن اللمسة نفسها لا تلغي قرار الإيماءة.
+  machine.handleScroll('window', 500);
+  assert.equal(machine.hidden, false);
+  machine.handleTouchEnd('window', 0);
+  assert.equal(machine.state, 'MOMENTUM');
+
+  // زخم ما بعد الرفع يحدّث baseline فقط ولا يقلب قرار الإيماءة.
+  machine.handleScroll('window', 100);
+  assert.equal(machine.hidden, false);
+
+  // إيماءة صاعدة جديدة تخرج من MOMENTUM فوراً وتُخفي الشريط.
+  machine.handleTouchStart(300, 'window', 100);
+  machine.handleTouchMove(290);
+  assert.equal(machine.hidden, true);
+  assert.equal(machine.state, 'TOUCHING');
+  machine.handleTouchMove(330); // انعكاس داخل نفس الإيماءة يبقيه مخفياً
+  assert.equal(machine.hidden, true);
+  machine.handleTouchCancel('window', 0);
+  assert.equal(machine.state, 'HIDDEN');
+
+  // إيماءة هابطة جديدة بعده مباشرة تُظهره.
+  machine.handleTouchStart(300, 'window', 0);
+  machine.handleTouchMove(312);
+  assert.equal(machine.hidden, false);
+  machine.handleTouchEnd('window', 0);
+
+  // مصدر جديد (عارض ريلز على initialIndex > 0): لا إظهار/إخفاء تلقائي،
+  // وتمرير الاستعادة داخل مهلة الاستقرار يحدّث baseline فقط.
+  const viewer = { scrollTop: 720 } as unknown as HTMLElement;
+  now += 500;
+  const before = changes.length;
+  machine.syncSource(viewer, 720);
+  assert.equal(machine.source, viewer);
+  assert.equal(machine.hidden, false);
+  assert.equal(changes.length, before);
+  now += 10;
+  machine.handleScroll(viewer, 740);
+  assert.equal(machine.hidden, false);
+  now += 100;
+  machine.handleScroll(viewer, 760);
+  assert.equal(machine.hidden, true);
+
+  // العودة لمصدر معروف: أول إيماءة هابطة تعمل فوراً وتُظهر الشريط.
+  machine.syncSource('window', 0);
+  machine.handleTouchStart(300, 'window', 0);
+  machine.handleTouchMove(307);
+  assert.equal(machine.hidden, false);
+  machine.handleTouchEnd('window', 0);
+  assert.equal(machine.state, 'MOMENTUM');
+});
+
+test('آلة اتجاه الشريط السفلي: scroll احتياطي بلا شرط scrollTop=0 وtouchcancel', () => {
+  let now = 0;
+  const machine = new BottomNavDirectionMachine(() => undefined, {
+    now: () => now,
+    sourceSettleMs: 0,
+  });
+  machine.reset();
+  machine.syncSource('window', 0);
+  machine.handleScroll('window', 400);
+  assert.equal(machine.hidden, true);
+
+  // انخفاض scrollTop بمقدار 1px يُظهر من منتصف المحتوى بلا الوصول إلى الأعلى.
+  machine.handleScroll('window', 399);
+  assert.equal(machine.hidden, false);
+  machine.handleScroll('window', 420);
+  assert.equal(machine.hidden, true);
+
+  machine.handleTouchStart(100, 'window', 420);
+  machine.handleTouchMove(90);
+  assert.equal(machine.hidden, true);
+  machine.handleTouchCancel('window', 420);
+  assert.equal(machine.state, 'HIDDEN');
+  machine.handleScroll('window', 400);
+  assert.equal(machine.hidden, false);
 });
 
 test('هيكل اللوحة: زر إغلاق في القائمة والأقسام، ورجوع في القسم وحده', () => {
