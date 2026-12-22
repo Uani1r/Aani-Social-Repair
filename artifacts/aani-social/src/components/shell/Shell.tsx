@@ -45,6 +45,7 @@ import { displayName, type Post, type PostDestination, type PostMetadataTag, typ
 import type { ShellProps } from './types';
 import { requestContentRefresh } from '@/lib/contentRefresh';
 import { useRouteScrollMemory } from '@/hooks/useRouteScrollMemory';
+import { BottomNavDirectionMachine, type BottomNavSource } from '@/lib/bottomNavDirection';
 import { goBackOrPush } from '@/lib/overlayBack';
 
 // مهام إنشاء "الصوت الأصلي" المشتركة بين محاولات النشر: مفتاح = (مالك + رابط
@@ -527,7 +528,6 @@ export default function Shell({
   const chromeHiddenRef = useRef(false);
   // الشريط السفلي حالة مستقلة: لا يتأثر بحالة الشريط العلوي أو شريط القصص.
   const [bottomNavHidden, setBottomNavHidden] = useState(false);
-  const bottomNavHiddenRef = useRef(false);
 
   useEffect(() => {
     if (!isProfilePath) return;
@@ -663,32 +663,26 @@ export default function Shell({
     };
   }, []);
 
-  // الشريط السفلي في الرئيسية والريلز: اتجاه حركة موحّد بين اللمس والتمرير.
-  // حركة الإصبع للأسفل ⇒ إظهار، وللأعلى ⇒ إخفاء؛ وعند التمرير وحده:
-  // انخفاض scrollTop ⇒ إظهار، وارتفاعه ⇒ إخفاء. أول حركة حقيقية تكفي،
-  // وأحداث scroll الناتجة عن اللمسة نفسها لا تلغي قرار touchmove، ولا يعيد
-  // زخم ما بعد رفع الإصبع الحالة عكس اتجاه المستخدم. حاوية التمرير الفعلية
-  // تُحدَّد لكل شاشة (نافذة Feed، و.reels-container في Reels أو عارض ريلز Feed)
-  // ولا تُعتبر حاوية التمرير حواراً مانعاً، مع بقاء حماية النوافذ والقوائم الحقيقية.
+  // الشريط السفلي في الرئيسية والريلز: آلة حالات واحدة بمصدر قرار واحد.
+  // أولوية القرار: اللمس (touchmove) ثم scroll احتياطاً عند غياب اللمس،
+  // والحالات VISIBLE/HIDDEN/TOUCHING/MOMENTUM. عند تبدّل مصدر التمرير
+  // (window أو .feed-reel-viewer أو .reels-container) يُحدَّث خط الأساس من
+  // الموضع الحقيقي، ولا تُفسَّر استعادة الموضع الافتتاحي كحركة إصبع، ولا تُفقد
+  // أول حركة فعلية بعد التبدل. لا preventDefault هنا: التمرير يبقى طبيعياً.
   useEffect(() => {
-    bottomNavHiddenRef.current = false;
     setBottomNavHidden(false);
 
     const feedPath = path === '/' || path === '/feed';
     const reelsPath = path === '/reels';
     if (!feedPath && !reelsPath) return undefined;
 
-    const MOVE_NOISE_PX = 0.5;
-    const MOMENTUM_GAP_MS = 180;
     let disposed = false;
-    let lastTouchY = 0;
-    let lastDirection: 0 | 1 | -1 = 0;
-    let touching = false;
-    let touchMoved = false;
-    let lastScrollPosition = 0;
-    let lastScrollSource: HTMLElement | 'window' | null = null;
-    let lastScrollEventAt = 0;
-    let momentumDirection: 0 | 1 | -1 = 0;
+    let sourceCheckFrame: number | null = null;
+    const machine = new BottomNavDirectionMachine((hidden) => {
+      if (disposed) return;
+      setBottomNavHidden(hidden);
+    });
+    machine.reset();
 
     const visibleReelsContainer = (): HTMLElement | null => {
       const containers = Array.from(document.querySelectorAll<HTMLElement>('.reels-container'));
@@ -699,10 +693,11 @@ export default function Shell({
         const style = getComputedStyle(container);
         return style.display !== 'none'
           && style.visibility !== 'hidden'
+          && style.opacity !== '0'
           && style.pointerEvents !== 'none';
       }) ?? null;
     };
-    const activeScrollSource = (): HTMLElement | 'window' => {
+    const activeScrollSource = (): BottomNavSource => {
       if (reelsPath) return visibleReelsContainer() ?? 'window';
       if (feedPath) {
         const viewer = visibleReelsContainer();
@@ -716,16 +711,10 @@ export default function Shell({
       document.documentElement.scrollTop || 0,
       document.body.scrollTop || 0,
     );
-    const readScrollPosition = () => {
-      const source = activeScrollSource();
-      return source === 'window' ? feedScrollTop() : Math.max(0, source.scrollTop);
-    };
-    const resetScrollPosition = () => {
-      lastScrollSource = activeScrollSource();
-      lastScrollPosition = readScrollPosition();
-      lastScrollEventAt = performance.now();
-    };
-    const isBlockingElement = (element: Element, scrollSource: HTMLElement | 'window') => {
+    const readPosition = (source: BottomNavSource) => (
+      source === 'window' ? feedScrollTop() : Math.max(0, source.scrollTop)
+    );
+    const isBlockingElement = (element: Element, scrollSource: BottomNavSource) => {
       if (scrollSource !== 'window' && element === scrollSource) return false;
       const style = getComputedStyle(element);
       if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
@@ -744,148 +733,117 @@ export default function Shell({
       ));
       return popups.some(popup => isBlockingElement(popup, scrollSource));
     };
-    const setHidden = (hidden: boolean) => {
-      if (disposed || bottomNavHiddenRef.current === hidden) return;
-      bottomNavHiddenRef.current = hidden;
-      setBottomNavHidden(hidden);
+    const activeEvent = () => {
+      const source = activeScrollSource();
+      return { source, position: readPosition(source) };
     };
-    // 1 = إظهار (إصبع نازل/تراجع scrollTop)، -1 = إخفاء (إصبع صاعد/ارتفاع scrollTop).
-    const applyDirection = (direction: 1 | -1) => {
-      if (disposed || direction === lastDirection) return;
-      lastDirection = direction;
-      setHidden(direction === -1);
-    };
-    const handleScrollPosition = (
-      position: number,
-      atTop: boolean,
-      source: HTMLElement | 'window',
-    ) => {
+    const syncActiveSource = () => {
       if (disposed) return;
-      if (source !== lastScrollSource) {
-        // تغيّر مصدر التمرير (مثل ظهور عارض ريلز الرئيسية): نبدأ خط الأساس
-        // بالموضع الفعلي للحدث ولا نعالج هذا الحدث، فلا يُفسَّر موضع التمرير
-        // الابتدائي الناتج عن فتح العارض (initialIndex > 0) كحركة إصبع.
-        lastScrollSource = source;
-        lastScrollPosition = position;
-        lastDirection = 0;
-        momentumDirection = 0;
-        lastScrollEventAt = performance.now();
-        return;
-      }
-      if (blocked()) {
-        lastScrollPosition = position;
-        return;
-      }
-      const now = performance.now();
-      // أحداث scroll الناتجة عن اللمسة نفسها لا تلغي قرار touchmove.
-      if (touching && touchMoved) {
-        lastScrollPosition = position;
-        return;
-      }
-      const delta = position - lastScrollPosition;
-      lastScrollPosition = position;
-      // أعلى حاوية التمرير يُظهر الشريط دائماً.
-      if (atTop) {
-        momentumDirection = 0;
-        applyDirection(1);
-        return;
-      }
-      if (Math.abs(delta) < MOVE_NOISE_PX) return;
-      const direction: 1 | -1 = delta > 0 ? -1 : 1;
-      // زخم ما بعد رفع الإصبع لا يقلب الحالة عكس اتجاه الحركة التي بدأت.
-      if (!touching && momentumDirection !== 0) {
-        if (now - lastScrollEventAt > MOMENTUM_GAP_MS) {
-          momentumDirection = 0;
-        } else if (direction !== momentumDirection) {
-          lastScrollEventAt = now;
-          return;
-        }
-      }
-      if (!touching) lastScrollEventAt = now;
-      applyDirection(direction);
+      const { source, position } = activeEvent();
+      machine.syncSource(source, position);
+    };
+    const scheduleSourceCheck = () => {
+      if (disposed || sourceCheckFrame !== null) return;
+      sourceCheckFrame = window.requestAnimationFrame(() => {
+        sourceCheckFrame = null;
+        syncActiveSource();
+      });
     };
 
     const onTouchStart = (event: TouchEvent) => {
       if (disposed) return;
-      if (blocked()) {
-        touching = false;
-        touchMoved = false;
-        return;
-      }
       const touch = event.touches[0];
       if (!touch) return;
-      touching = true;
-      touchMoved = false;
-      momentumDirection = 0;
-      lastTouchY = touch.clientY;
-      lastDirection = 0;
-      resetScrollPosition();
+      const { source, position } = activeEvent();
+      if (blocked()) {
+        machine.noteBlockedPosition(source, position);
+        return;
+      }
+      machine.handleTouchStart(touch.clientY, source, position);
     };
     const onTouchMove = (event: TouchEvent) => {
-      if (disposed || blocked()) return;
+      if (disposed || machine.state !== 'TOUCHING') return;
       const touch = event.touches[0];
       if (!touch) return;
-      const step = touch.clientY - lastTouchY;
-      if (Math.abs(step) < MOVE_NOISE_PX) return;
-      lastTouchY = touch.clientY;
-      touchMoved = true;
-      // حركة الإصبع للأسفل = إظهار، وللأعلى = إخفاء (أول حركة فعلية تكفي).
-      applyDirection(step > 0 ? 1 : -1);
+      if (blocked()) return;
+      machine.handleTouchMove(touch.clientY);
     };
     const onTouchEnd = () => {
-      if (!touching) return;
-      touching = false;
-      touchMoved = false;
-      lastTouchY = 0;
-      momentumDirection = lastDirection;
-      resetScrollPosition();
+      if (disposed) return;
+      const { source, position } = activeEvent();
+      machine.handleTouchEnd(source, position);
+    };
+    const onTouchCancel = () => {
+      if (disposed) return;
+      const { source, position } = activeEvent();
+      machine.handleTouchCancel(source, position);
     };
     const onWindowScroll = (event: Event) => {
-      if (reelsPath) return;
-      const scrollSource = activeScrollSource();
-      if (scrollSource !== 'window') return;
+      if (disposed || reelsPath) return;
+      if (activeScrollSource() !== 'window') return;
       if (event.target instanceof Element && event.target.closest('.reels-container')) return;
       const position = feedScrollTop();
-      handleScrollPosition(position, position <= 2, 'window');
-    };
-    const onElementScroll = (event: Event) => {
-      if (!feedPath && !reelsPath) return;
-      const target = event.target;
-      if (!(target instanceof HTMLElement) || !target.matches('.reels-container')) return;
-      if (reelsPath) {
-        const scrollSource = activeScrollSource();
-        if (scrollSource !== 'window' && target !== scrollSource) return;
-      } else if (!target.matches('.feed-reel-viewer')) {
+      if (blocked()) {
+        machine.noteBlockedPosition('window', position);
         return;
       }
+      machine.handleScroll('window', position);
+    };
+    const onElementScroll = (event: Event) => {
+      if (disposed) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || !target.matches('.reels-container')) return;
+      // لا يُعالج الحدث إلا من المصدر الفعلي النشط، فلا تتكرر معالجته من مصدرين.
+      if (activeScrollSource() !== target) return;
       const position = Math.max(0, target.scrollTop);
-      handleScrollPosition(position, position <= 2, target);
+      if (blocked()) {
+        machine.noteBlockedPosition(target, position);
+        return;
+      }
+      machine.handleScroll(target, position);
     };
     const onWheel = (event: WheelEvent) => {
-      if (disposed || blocked()) return;
-      if (!event.deltaY) return;
-      momentumDirection = 0;
-      applyDirection(event.deltaY > 0 ? -1 : 1);
+      if (disposed || !event.deltaY) return;
+      const { source, position } = activeEvent();
+      if (blocked()) {
+        machine.noteBlockedPosition(source, position);
+        return;
+      }
+      machine.handleWheel(event.deltaY, source, position);
     };
+
+    const observer = typeof MutationObserver === 'function'
+      ? new MutationObserver(scheduleSourceCheck)
+      : null;
+    observer?.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'role'],
+    });
 
     document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
     document.addEventListener('touchmove', onTouchMove, { passive: true, capture: true });
     document.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
-    document.addEventListener('touchcancel', onTouchEnd, { passive: true, capture: true });
+    document.addEventListener('touchcancel', onTouchCancel, { passive: true, capture: true });
     window.addEventListener('scroll', onWindowScroll, { passive: true });
     document.addEventListener('scroll', onElementScroll, { capture: true, passive: true });
     window.addEventListener('wheel', onWheel, { passive: true });
-    resetScrollPosition();
+    window.addEventListener('resize', scheduleSourceCheck, { passive: true });
+    syncActiveSource();
 
     return () => {
       disposed = true;
+      observer?.disconnect();
+      if (sourceCheckFrame !== null) window.cancelAnimationFrame(sourceCheckFrame);
       document.removeEventListener('touchstart', onTouchStart, true);
       document.removeEventListener('touchmove', onTouchMove, true);
       document.removeEventListener('touchend', onTouchEnd, true);
-      document.removeEventListener('touchcancel', onTouchEnd, true);
+      document.removeEventListener('touchcancel', onTouchCancel, true);
       window.removeEventListener('scroll', onWindowScroll);
       document.removeEventListener('scroll', onElementScroll, true);
       window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('resize', scheduleSourceCheck);
     };
   }, [path]);
 

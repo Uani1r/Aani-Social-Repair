@@ -81,12 +81,20 @@ const POST_COUNT = 14;
 
 type HarnessState = {
   refreshes: number;
+  openViewer: (index: number) => void;
+  closeViewer: () => void;
+  navigate: (nextPath: string) => void;
 };
 
 const state: HarnessState = (() => {
   const existing = (window as unknown as { __feedScrollHarness?: HarnessState }).__feedScrollHarness;
   if (existing) return existing;
-  const created: HarnessState = { refreshes: 0 };
+  const created: HarnessState = {
+    refreshes: 0,
+    openViewer: () => undefined,
+    closeViewer: () => undefined,
+    navigate: () => undefined,
+  };
   (window as unknown as { __feedScrollHarness?: HarnessState }).__feedScrollHarness = created;
   return created;
 })();
@@ -118,6 +126,36 @@ function FakeFeedContent() {
   return <FakeFeedPosts />;
 }
 
+// حاوية ريلز حقيقية الشكل لاختبار تبدّل المصدر مع بقاء الشريط السفلي.
+function FakeReelsContent() {
+  return (
+    <div
+      id="harness-reels-scroll"
+      className="reels-container"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 20,
+        overflowY: 'auto',
+        overscrollBehavior: 'contain',
+        scrollSnapType: 'y mandatory',
+        touchAction: 'pan-y',
+      }}
+    >
+      {Array.from({ length: 3 }, (_, index) => (
+        <div
+          key={index}
+          className="reel-slide"
+          data-harness-reel={index}
+          style={{ height: '100vh', scrollSnapAlign: 'start', background: '#000' }}
+        >
+          ريل تجريبي {index + 1}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function HarnessNotificationsModal() {
   return null;
 }
@@ -125,12 +163,34 @@ function HarnessNotificationsModal() {
 function HarnessBody() {
   const [path, setLocation] = useLocation();
   const [ready, setReady] = useState(false);
+  const [viewerIndex, setViewerIndex] = useState<number | null>(
+    SHOW_FEED_REEL_VIEWER ? INITIAL_VIEWER_INDEX : null,
+  );
 
-  // مسار الرئيسية الحقيقي: Shell يفحص '/' و'/feed' فقط.
+  // مسار الرئيسية الحقيقي: Shell يفحص '/' و'/feed' و'/reels'؛ نسمح بالتنقل
+  // بينها لاختبار تبدّل المصدر وتنظيف المستمعات.
   useEffect(() => {
-    if (path !== '/feed') setLocation('/feed', { replace: true });
+    if (path === '/') setLocation('/feed', { replace: true });
     else setReady(true);
   }, [path, setLocation]);
+
+  // أدوات الاختبار فقط: فتح/إغلاق العارض وتغيير المسار بلا إعادة تحميل.
+  useEffect(() => {
+    const open = (index: number) => {
+      const clamped = Math.min(VIEWER_POSTS.length - 1, Math.max(0, Math.trunc(index)));
+      setViewerIndex(clamped);
+    };
+    const close = () => setViewerIndex(null);
+    const navigate = (nextPath: string) => setLocation(nextPath, { replace: true });
+    state.openViewer = open;
+    state.closeViewer = close;
+    state.navigate = navigate;
+    return () => {
+      state.openViewer = () => undefined;
+      state.closeViewer = () => undefined;
+      state.navigate = () => undefined;
+    };
+  }, [setLocation]);
 
   return (
     <Shell
@@ -153,12 +213,13 @@ function HarnessBody() {
         />
       ) : null}
     >
-      <FakeFeedContent />
-      {ready && SHOW_FEED_REEL_VIEWER ? (
+      {path === '/reels' ? <FakeReelsContent /> : <FakeFeedContent />}
+      {ready && viewerIndex !== null ? (
         <FeedReelViewer
+          key={`viewer-${viewerIndex}`}
           posts={VIEWER_POSTS}
-          initialIndex={INITIAL_VIEWER_INDEX}
-          initialPostId={VIEWER_POSTS[INITIAL_VIEWER_INDEX].id}
+          initialIndex={viewerIndex}
+          initialPostId={VIEWER_POSTS[viewerIndex].id}
           initialPlaybackTime={0}
           currentUserId={CURRENT_USER_ID}
           onOpenComments={() => undefined}

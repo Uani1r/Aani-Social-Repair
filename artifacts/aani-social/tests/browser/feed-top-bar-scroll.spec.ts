@@ -107,6 +107,121 @@ async function openHarness(page: Page, query = ''): Promise<void> {
     (window as unknown as { __feedStoriesNode?: Element | null }).__feedStoriesNode =
       document.querySelector('.unified-story-strip');
   });
+  // مهلة استقرار مصدر التمرير عند فتح الصفحة قبل أي تمرير برمجي في الاختبار.
+  await page.waitForTimeout(120);
+}
+
+async function openFeedViewer(page: Page, index: number): Promise<void> {
+  await page.evaluate((viewerIndex) => {
+    (window as unknown as {
+      __feedScrollHarness?: { openViewer?: (value: number) => void };
+    }).__feedScrollHarness?.openViewer?.(viewerIndex);
+  }, index);
+  await expect(page.locator('.feed-reel-viewer')).toBeVisible({ timeout: 10_000 });
+}
+
+async function closeFeedViewer(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    (window as unknown as {
+      __feedScrollHarness?: { closeViewer?: () => void };
+    }).__feedScrollHarness?.closeViewer?.();
+  });
+  await expect(page.locator('.feed-reel-viewer')).toHaveCount(0, { timeout: 10_000 });
+}
+
+async function navigateHarness(page: Page, nextPath: string): Promise<void> {
+  await page.evaluate((targetPath) => {
+    (window as unknown as {
+      __feedScrollHarness?: { navigate?: (value: string) => void };
+    }).__feedScrollHarness?.navigate?.(targetPath);
+  }, nextPath);
+  await expect.poll(
+    () => page.evaluate(() => window.location.pathname),
+    { timeout: 10_000 },
+  ).toBe(nextPath);
+}
+
+async function readFeedViewer(page: Page) {
+  return page.evaluate(() => {
+    const container = document.querySelector<HTMLElement>('.feed-reel-viewer');
+    if (!container) throw new Error('feed reel viewer is not mounted');
+    return {
+      scrollTop: container.scrollTop,
+      clientHeight: container.clientHeight,
+      renderedIds: Array.from(container.querySelectorAll<HTMLVideoElement>('video[data-aani-video-id]'))
+        .map(video => video.getAttribute('data-aani-video-id')),
+    };
+  });
+}
+
+async function installListenerCounter(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const active: Array<{
+      target: string;
+      type: string;
+      capture: boolean;
+      listener: EventListenerOrEventListenerObject;
+    }> = [];
+    const targetName = (target: EventTarget) => (
+      target === window ? 'window' : target === document ? 'document' : ''
+    );
+    const captureOf = (options?: boolean | AddEventListenerOptions | EventListenerOptions) => (
+      typeof options === 'boolean' ? options : Boolean(options?.capture)
+    );
+    const originalAdd = EventTarget.prototype.addEventListener;
+    const originalRemove = EventTarget.prototype.removeEventListener;
+    EventTarget.prototype.addEventListener = function (
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: boolean | AddEventListenerOptions,
+    ) {
+      const name = targetName(this);
+      if (
+        name
+        && listener
+        && /^(touchstart|touchmove|touchend|touchcancel|scroll|wheel|resize)$/.test(type)
+      ) {
+        const capture = captureOf(options);
+        if (!active.some(entry => (
+          entry.target === name
+          && entry.type === type
+          && entry.capture === capture
+          && entry.listener === listener
+        ))) {
+          active.push({ target: name, type, capture, listener });
+        }
+      }
+      return originalAdd.call(this, type, listener, options);
+    } as EventTarget['addEventListener'];
+    EventTarget.prototype.removeEventListener = function (
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: boolean | EventListenerOptions,
+    ) {
+      const name = targetName(this);
+      if (name && listener) {
+        const capture = captureOf(options);
+        const index = active.findIndex(entry => (
+          entry.target === name
+          && entry.type === type
+          && entry.capture === capture
+          && entry.listener === listener
+        ));
+        if (index >= 0) active.splice(index, 1);
+      }
+      return originalRemove.call(this, type, listener, options);
+    } as EventTarget['removeEventListener'];
+    (window as unknown as {
+      __bottomNavListenerCounts?: () => Record<string, number>;
+    }).__bottomNavListenerCounts = () => {
+      const counts: Record<string, number> = {};
+      for (const entry of active) {
+        const key = `${entry.target}:${entry.type}:${entry.capture ? 'capture' : 'bubble'}`;
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
+      return counts;
+    };
+  });
 }
 
 async function scrollWindowTo(page: Page, top: number): Promise<void> {
@@ -663,6 +778,368 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     ]);
     expect(afterShow.scrollTop, 'معالجة الشريط لا تنقل العارض').toBeCloseTo(beforeShow.scrollTop, 0);
     expect(afterShow.windowScrollTop).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('آلة الشريط السفلي في Feed: حركة قصيرة جداً للأسفل تُظهره من المنتصف وتناوب كامل بلا فقدان استجابة', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page);
+    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
+    expect((await readBottomNav(page)).hidden, 'عند فتح الصفحة يكون الشريط ظاهراً').toBe(false);
+
+    // منتصف المحتوى: التمرير لأسفل المحتوى يخفي الشريط.
+    await scrollWindowTo(page, 500);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+    const scrollBefore = (await readBottomNav(page)).scrollTop;
+    const target = '[data-feed-post="3"]';
+
+    // حركة إصبع قصيرة جداً للأعلى تُخفيه، ثم أول حركة حقيقية للأسفل ولو 1px تُظهره.
+    const dispatched = await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 400 },
+      { type: 'touchmove', y: 399 },
+    ], target);
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    expect((await readBottomNav(page)).hidden, 'الإصبع للأعلى يُخفي').toBe(true);
+    await dispatchTouchSequence(page, [
+      { type: 'touchmove', y: 401 },
+    ], target);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+    await dispatchTouchSequence(page, [
+      { type: 'touchmove', y: 460 },
+      { type: 'touchend', y: 460 },
+    ], target);
+    expect((await readBottomNav(page)).hidden, 'يبقى ظاهراً أثناء الاستمرار للأسفل').toBe(false);
+
+    // إخفاء/إظهار متناوب عشر مرات بحركة 1px في كل اتجاه، بلا فقدان أي استجابة.
+    for (let round = 1; round <= 10; round += 1) {
+      await dispatchTouchSequence(page, [
+        { type: 'touchstart', y: 300 },
+        { type: 'touchmove', y: 299 },
+      ], target);
+      await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+        .toBe(true);
+      await dispatchTouchSequence(page, [
+        { type: 'touchmove', y: 280 },
+        { type: 'touchend', y: 280 },
+      ], target);
+      expect((await readBottomNav(page)).hidden, `دورة ${round}: يبقى مخفياً`).toBe(true);
+
+      await dispatchTouchSequence(page, [
+        { type: 'touchstart', y: 200 },
+        { type: 'touchmove', y: 201 },
+      ], target);
+      await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+        .toBe(false);
+      await dispatchTouchSequence(page, [
+        { type: 'touchmove', y: 240 },
+        { type: 'touchend', y: 240 },
+      ], target);
+      expect((await readBottomNav(page)).hidden, `دورة ${round}: يبقى ظاهراً`).toBe(false);
+    }
+
+    // منطق الشريط لا يغيّر موضع تمرير الصفحة.
+    const scrollAfter = (await readBottomNav(page)).scrollTop;
+    expect(Math.abs(scrollAfter - scrollBefore), 'منطق الشريط لا يغيّر scrollTop')
+      .toBeLessThanOrEqual(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('الزخم السابق لا يمنع الانعكاس الفوري: أسفل بعد زخم علوي يُظهر، وأعلى بعد زخم سفلي يُخفي', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page);
+    const target = '[data-feed-post="3"]';
+    await scrollWindowTo(page, 400);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+
+    // لمسة صاعدة تُخفي ثم رفع الإصبع يدخل حالة الزخم العلوي.
+    const dispatched = await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 297 },
+      { type: 'touchend', y: 297 },
+    ], target);
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    expect((await readBottomNav(page)).hidden).toBe(true);
+
+    // فوراً بلا انتظار: لمسة هابطة جديدة قصيرة تُظهر الشريط رغم الزخم العلوي السابق.
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 200 },
+      { type: 'touchmove', y: 201 },
+    ], target);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 201 }], target);
+
+    // فوراً بلا انتظار: لمسة صاعدة جديدة قصيرة تُخفيه رغم الزخم السفلي السابق.
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 299 },
+    ], target);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 299 }], target);
+    expect(errors).toEqual([]);
+  });
+
+  test('تبدّل مصدر التمرير بين نافذة Feed وعارض الريلز لا يقلب الشريط تلقائياً', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page);
+    await scrollWindowTo(page, 420);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+    const feedScroll = (await readBottomNav(page)).scrollTop;
+
+    // تبدّل window ← .feed-reel-viewer على المنشور الثالث: لا إظهار ولا إخفاء تلقائي.
+    await openFeedViewer(page, 2);
+    await expect.poll(async () => (await readFeedViewer(page)).scrollTop, { timeout: 10_000 })
+      .toBeGreaterThan(0);
+    await page.waitForTimeout(140);
+    const viewer = await readFeedViewer(page);
+    expect(viewer.scrollTop).toBeCloseTo(viewer.clientHeight * 2, 0);
+    expect(viewer.renderedIds).toEqual([
+      'feed-viewer-reel-2',
+      'feed-viewer-reel-3',
+      'feed-viewer-reel-4',
+    ]);
+    expect((await readBottomNav(page)).hidden, 'فتح العارض على منشور غير الأول لا يُظهر تلقائياً')
+      .toBe(true);
+
+    // الإصبع على العارض: للأسفل يُظهر فوراً، وللأعلى يُخفي، بلا تغيير activeIndex أو scrollTop.
+    const canvas = '.feed-reel-viewer';
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 301 },
+    ], canvas);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+    const viewerAfterShow = await readFeedViewer(page);
+    expect(viewerAfterShow.renderedIds).toEqual(viewer.renderedIds);
+    expect(viewerAfterShow.scrollTop).toBeCloseTo(viewer.scrollTop, 0);
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 299 },
+      { type: 'touchend', y: 299 },
+    ], canvas);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+
+    // إغلاق العارض: المصدر يعود window بخط أساس موضعه الحقيقي، فلا يتغير شيء من تلقاء نفسه.
+    await closeFeedViewer(page);
+    await page.waitForTimeout(100);
+    expect((await readBottomNav(page)).hidden, 'إغلاق العارض لا يُظهر تلقائياً').toBe(true);
+    expect((await readBottomNav(page)).scrollTop, 'موضع Feed لم يتغير بفتح العارض وإغلاقه')
+      .toBeCloseTo(feedScroll, 0);
+
+    // أول حركة حقيقية للأسفل على نافذة Feed بعد العودة تُظهر فوراً.
+    const target = '[data-feed-post="4"]';
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 200 },
+      { type: 'touchmove', y: 201 },
+    ], target);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+    await dispatchTouchSequence(page, [
+      { type: 'touchmove', y: 260 },
+      { type: 'touchend', y: 260 },
+    ], target);
+    expect((await readBottomNav(page)).hidden, 'يبقى ظاهراً بعد العودة للرئيسية').toBe(false);
+    expect((await readBottomNav(page)).scrollTop).toBeCloseTo(feedScroll, 0);
+    expect(errors).toEqual([]);
+  });
+
+  test('touchcancel ثم حركة جديدة في الاتجاه المعاكس تعمل فوراً', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page);
+    const target = '[data-feed-post="3"]';
+    await scrollWindowTo(page, 400);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+
+    const dispatched = await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 200 },
+      { type: 'touchmove', y: 201 },
+      { type: 'touchcancel', y: 201 },
+    ], target);
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+
+    // بعد touchcancel: حركة جديدة للأعلى تُخفيه فوراً بلا زخم يحجبها.
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 299 },
+    ], target);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 299 }], target);
+
+    // ومن مخفي: لمسة صاعدة ملغاة ثم حركة جديدة للأسفل تُظهره فوراً.
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 299 },
+      { type: 'touchcancel', y: 299 },
+    ], target);
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 200 },
+      { type: 'touchmove', y: 201 },
+    ], target);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test('القوائم والنوافذ وشاشات القصص الغامرة تحمي الشريط السفلي بلا تغيير حالته', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page);
+    const target = '[data-feed-post="3"]';
+    await scrollWindowTo(page, 400);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+
+    // قائمة role=menu مفتوحة تمنع قرار الشريط.
+    await page.evaluate(() => {
+      const menu = document.createElement('div');
+      menu.setAttribute('role', 'menu');
+      menu.id = 'bottom-nav-harness-menu';
+      document.body.appendChild(menu);
+    });
+    const dispatched = await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 200 },
+      { type: 'touchmove', y: 201 },
+    ], target);
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await page.waitForTimeout(60);
+    expect((await readBottomNav(page)).hidden, 'القائمة المفتوحة تمنع الإظهار').toBe(true);
+    await page.evaluate(() => document.getElementById('bottom-nav-harness-menu')?.remove());
+
+    // بعد الإغلاق تعمل اللمسة فوراً.
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 200 },
+      { type: 'touchmove', y: 201 },
+    ], target);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+
+    // شاشة غامرة (قصة): CSS يخفي الشريط بلا تغيير حالته الداخلية ولا قرار جديد.
+    await page.evaluate(() => document.body.classList.add('aani-immersive'));
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 250 },
+      { type: 'touchend', y: 250 },
+    ], target);
+    await page.waitForTimeout(60);
+    const immersiveNav = await page.evaluate(() => {
+      const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
+      const style = nav ? window.getComputedStyle(nav) : null;
+      return {
+        hiddenClass: nav?.classList.contains('is-hidden') ?? null,
+        pointerEvents: style?.pointerEvents ?? null,
+        opacity: style?.opacity ?? null,
+      };
+    });
+    expect(immersiveNav.hiddenClass, 'القصة الغامرة لا تغيّر is-hidden').toBe(false);
+    expect(immersiveNav.pointerEvents).toBe('none');
+    expect(immersiveNav.opacity).toBe('0');
+    await page.evaluate(() => document.body.classList.remove('aani-immersive'));
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test('التنقل بين Feed وReels يبقي السلوك موحداً ومصدر .reels-container يعمل', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page);
+    await scrollWindowTo(page, 400);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+
+    await navigateHarness(page, '/reels');
+    await page.waitForTimeout(120);
+    await expect(page.locator('.reels-container')).toBeVisible();
+    expect((await readBottomNav(page)).hidden, 'فتح Reels يبدأ الشريط ظاهراً').toBe(false);
+
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (container) container.scrollTop = 200;
+    });
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+    const containerScroll = await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      return container ? container.scrollTop : -1;
+    });
+
+    const dispatched = await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 301 },
+    ], '.reels-container');
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+    const afterDown = await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      return container ? container.scrollTop : -1;
+    });
+    expect(afterDown, 'منطق الشريط لا يحرّك .reels-container').toBeCloseTo(containerScroll, 0);
+
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 299 },
+      { type: 'touchend', y: 299 },
+    ], '.reels-container');
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+
+    await navigateHarness(page, '/feed');
+    await page.waitForTimeout(120);
+    expect((await readBottomNav(page)).hidden, 'العودة إلى Feed تبدأ الشريط ظاهراً').toBe(false);
+    await scrollWindowTo(page, 300);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  test('التنقل المتكرر لا يكرر مستمعي اللمس والتمرير ولا يسبب أخطاء', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await installListenerCounter(page);
+    await openHarness(page);
+    const readCounts = () => page.evaluate(() => (
+      (window as unknown as { __bottomNavListenerCounts?: () => Record<string, number> })
+        .__bottomNavListenerCounts?.() ?? {}
+    ));
+    const before = await readCounts();
+    expect(Object.keys(before).length, 'عدّاد المستمعين يعمل').toBeGreaterThan(0);
+
+    for (let cycle = 1; cycle <= 3; cycle += 1) {
+      await navigateHarness(page, '/reels');
+      await page.waitForTimeout(100);
+      await navigateHarness(page, '/feed');
+      await page.waitForTimeout(100);
+      expect(errors, `دورة ${cycle}: بلا أخطاء`).toEqual([]);
+    }
+    const after = await readCounts();
+    expect(after, 'لا مستمعين مكررين بعد التنقل المتكرر').toEqual(before);
+
+    await scrollWindowTo(page, 300);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+    const dispatched = await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 200 },
+      { type: 'touchmove', y: 201 },
+    ], '[data-feed-post="3"]');
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+    expect(await readCounts(), 'المستمعات ثابتة بعد الاستخدام').toEqual(before);
     expect(errors).toEqual([]);
   });
 });

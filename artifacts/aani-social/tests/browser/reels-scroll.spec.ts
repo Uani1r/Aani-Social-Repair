@@ -114,6 +114,8 @@ async function openReelsHarness(page: Page): Promise<void> {
     const state = await readState(page);
     return state.containerHeight > 0 && state.containerHeight === state.viewportHeight;
   }, { timeout: 10_000 }).toBe(true);
+  // مهلة استقرار مصدر التمرير عند فتح الصفحة قبل أي تمرير برمجي في الاختبار.
+  await page.waitForTimeout(120);
 }
 
 async function scrollToSlide(page: Page, index: number): Promise<void> {
@@ -450,6 +452,106 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     await page.waitForTimeout(220);
     await setReelsScroll(base + 70);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  test('الشريط السفلي في الريلز: أول حركة قصيرة للأسفل تُظهره من منتصف الحاوية ومع touchcancel', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openReelsHarness(page);
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (container) container.style.scrollSnapType = 'none';
+    });
+
+    const readNav = () => page.evaluate(() => {
+      const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (!nav || !container) throw new Error('nav or reels container is not mounted');
+      return {
+        hidden: nav.classList.contains('is-hidden'),
+        scrollTop: container.scrollTop,
+        playing: (window as unknown as {
+          __reelsScrollHarness?: { getPlaying?: () => string[] };
+        }).__reelsScrollHarness?.getPlaying?.() ?? [],
+      };
+    });
+    const setReelsScroll = (top: number) => page.evaluate((value) => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (!container) throw new Error('reels container is not mounted');
+      container.scrollTop = value;
+    }, top);
+    const touch = (steps: Array<{ type: string; y: number }>) => page.evaluate((moves) => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (!container) return 'missing';
+      if (typeof window.TouchEvent !== 'function') return 'no-touchevent';
+      const makeTouch = (clientY: number): Touch => {
+        if (typeof Touch === 'function') {
+          return new Touch({ identifier: 1, target: container, clientX: 120, clientY });
+        }
+        return { identifier: 1, target: container, clientX: 120, clientY } as unknown as Touch;
+      };
+      try {
+        for (const step of moves) {
+          const active = step.type !== 'touchend' && step.type !== 'touchcancel';
+          const point = makeTouch(step.y);
+          const touches = active ? [point] : [];
+          container.dispatchEvent(new TouchEvent(step.type, {
+            bubbles: true,
+            cancelable: true,
+            touches,
+            targetTouches: touches,
+            changedTouches: [point],
+          }));
+        }
+        return 'dispatched';
+      } catch (error) {
+        return `error:${error instanceof Error ? error.message : String(error)}`;
+      }
+    }, steps);
+
+    expect((await readNav()).hidden, 'عند فتح الريلز يكون الشريط ظاهراً').toBe(false);
+    await setReelsScroll(200);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+    const before = await readNav();
+
+    // أول حركة إصبع للأسفل ولو 1px من منتصف الحاوية تُظهر الشريط فوراً.
+    const dispatched = await touch([
+      { type: 'touchstart', y: 260 },
+      { type: 'touchmove', y: 261 },
+    ]);
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
+    await touch([
+      { type: 'touchmove', y: 320 },
+      { type: 'touchend', y: 320 },
+    ]);
+    expect((await readNav()).hidden, 'يبقى ظاهراً أثناء الاستمرار للأسفل').toBe(false);
+    expect((await readNav()).scrollTop, 'منطق الشريط لا يحرّك الريلز')
+      .toBeCloseTo(before.scrollTop, 0);
+
+    // عكس الاتجاه للأعلى 1px يُخفيه، ثم touchcancel وحركة جديدة للأسفل تُظهره.
+    await touch([
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 299 },
+      { type: 'touchend', y: 299 },
+    ]);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+    await touch([
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 299 },
+      { type: 'touchcancel', y: 299 },
+    ]);
+    await touch([
+      { type: 'touchstart', y: 200 },
+      { type: 'touchmove', y: 201 },
+    ]);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
+
+    // منطق الشريط لا يغيّر scrollTop ولا الفيديو النشط.
+    const after = await readNav();
+    expect(after.scrollTop).toBeCloseTo(before.scrollTop, 0);
+    expect(after.playing, 'الفيديو النشط لا يتغير بمنطق الشريط').toEqual(before.playing);
     expect(errors).toEqual([]);
   });
 });
