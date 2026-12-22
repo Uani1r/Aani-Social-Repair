@@ -2648,14 +2648,16 @@ export default function Shell({
   const isMessagesPath = path === '/messages' || isMessageThread;
   // لوحة الإدارة شاشة مستقلة: بلا شريط تنقل سفلي وبلا مساحة حجز له.
   const isAdminConsole = isAdminPanelPath(path);
+  // الشريط العلوي يُعرض في هذه الصفحات الثلاث (شرط ظهوره كما كان: لا يتغيّر).
+  const topBarRendered = !isMessagesPath && !isProfilePath && !isAdminConsole;
   // هل الهيدر ظاهر فعلاً؟ (الرئيسية: في التدفق الطبيعي دائماً؛ غيرها: ما لم يُخفَ)
   // — موضع مؤشر التحديث يُحسم منه: تحته حين يظهر، وقرب أعلى الشاشة حين يُخفى.
-  const topBarVisible = !isMessagesPath && !isProfilePath && !isAdminConsole
-    && (isFeedPath || !chromeHidden);
+  // الإخفاء يبقى is-hidden على الشريط نفسه (لا يُفكّ ولا يُظهر بسبب مؤشر التحديث).
+  const topBarVisible = topBarRendered && (isFeedPath || !chromeHidden);
 
   return (
     <div className={`app-frame min-h-screen bg-black text-white${isFeedPath ? ' is-feed' : ''} ${path === '/reels' ? 'is-reels' : ''} ${path === '/messages' || isMessageThread ? 'is-messages' : ''}${isMessageThread ? ' is-message-thread' : ''}${isProfilePath ? ' is-profile' : ''}`}>
-      {topBarVisible && (
+      {topBarRendered && (
         <UnifiedTopBar
           hidden={isFeedPath ? false : chromeHidden}
           naturalFlow={isFeedPath}

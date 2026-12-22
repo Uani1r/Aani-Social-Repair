@@ -150,21 +150,35 @@ async function touchDrag(page: Page, box: PullBox): Promise<string> {
     if (!target) return 'missing';
     if (typeof window.TouchEvent !== 'function') return 'no-touchevent';
     const makeTouch = (clientX: number, clientY: number): Touch => {
-      if (typeof Touch === 'function') {
-        return new Touch({ identifier: 1, target, clientX, clientY });
+      try {
+        if (typeof Touch === 'function') return new Touch({ identifier: 1, target, clientX, clientY });
+      } catch {
+        // كائن عادي بالحقول نفسها (WebKit حيث لا يُنشأ Touch مباشرة).
       }
       return { identifier: 1, target, clientX, clientY } as unknown as Touch;
     };
-    const fire = (type: string, clientX: number, clientY: number, active: boolean) => {
+    const makeEvent = (type: string, clientX: number, clientY: number, active: boolean): Event => {
       const touch = makeTouch(clientX, clientY);
       const touches = active ? [touch] : [];
-      target.dispatchEvent(new TouchEvent(type, {
-        bubbles: true,
-        cancelable: true,
-        touches,
-        targetTouches: touches,
-        changedTouches: [touch],
-      }));
+      try {
+        return new TouchEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          touches,
+          targetTouches: touches,
+          changedTouches: [touch],
+        });
+      } catch {
+        // حدث عادي بحقول اللمس نفسها: مستمعو React والنافذة يقرؤون touches.
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'touches', { value: touches });
+        Object.defineProperty(event, 'targetTouches', { value: touches });
+        Object.defineProperty(event, 'changedTouches', { value: [touch] });
+        return event;
+      }
+    };
+    const fire = (type: string, clientX: number, clientY: number, active: boolean) => {
+      target.dispatchEvent(makeEvent(type, clientX, clientY, active));
     };
     try {
       fire('touchstart', from.x, from.y, true);

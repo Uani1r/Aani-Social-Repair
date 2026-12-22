@@ -262,11 +262,16 @@ test('Shell: مستضيف المؤشر الموحّد في طبقة مستقلة
     'المؤشر طبقة مستقلة في جذر الإطار',
   );
   assert.equal(
-    /const topBarVisible = !isMessagesPath && !isProfilePath && !isAdminConsole\s*&& \(isFeedPath \|\| !chromeHidden\);/.test(shell),
+    /const topBarRendered = !isMessagesPath && !isProfilePath && !isAdminConsole;/.test(shell),
+    true,
+    'الشريط يُعرض في صفحاته الثلاث كما كان (لا يُفكّ مع إخفائه)',
+  );
+  assert.equal(
+    /const topBarVisible = topBarRendered && \(isFeedPath \|\| !chromeHidden\);/.test(shell),
     true,
     'موضع المؤشر يُحسم من ظهور الهيدر (وإخفاء الهيدر لا يُغيّر)',
   );
-  assert.equal(shell.includes('{topBarVisible && (\n        <UnifiedTopBar'), true, 'الهيدر لا يظهر في صفحاته الثلاث كما هو');
+  assert.equal(shell.includes('{topBarRendered && (\n        <UnifiedTopBar'), true, 'الهيدر لا يظهر في صفحاته الثلاث كما هو');
   assert.equal(shell.includes('if (tapAtRef.current > 0 && now - tapAtRef.current <= 450)'), true, 'الضغط المزدوج 450ms كما هو');
   assert.equal(shell.includes('window.scrollTo({ top: 0, behavior: \'smooth\' });'), true, 'العودة إلى أعلى الرئيسية كما هي');
   assert.equal(shell.includes('setLocation(\'/reels\');'), true, 'الضغط المزدوج على الريلز كما هو');
