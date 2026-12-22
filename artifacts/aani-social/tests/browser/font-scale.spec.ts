@@ -85,7 +85,9 @@ async function nameProblems(page: Page, selector: string): Promise<string[]> {
       for (const rect of Array.from(range.getClientRects())) {
         if (rect.width > 0 && rect.height > 0) tops.add(Math.round(rect.top));
       }
-      if (tops.size > 1) problems.push(`lines=${tops.size}`);
+      if (tops.size > 1) {
+        problems.push(`lines=${tops.size}:${(content.textContent ?? '').trim().slice(0, 24)}:${[...tops].join(',')}`);
+      }
 
       const fontSize = Number.parseFloat(contentStyle.fontSize);
       if (!Number.isFinite(fontSize) || fontSize <= 0) {
