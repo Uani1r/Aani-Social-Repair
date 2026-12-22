@@ -449,6 +449,7 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     await page.waitForTimeout(220);
     const base = Math.max(300, (await readNav()).scrollTop + 60);
     await setReelsScroll(base);
+    await page.waitForTimeout(80);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
     await setReelsScroll(base - 1);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
