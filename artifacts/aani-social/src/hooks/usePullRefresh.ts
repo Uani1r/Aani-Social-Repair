@@ -1,6 +1,7 @@
 import { useCallback, useRef, type TouchEvent as ReactTouchEvent } from 'react';
 
 import {
+  isPullRefreshAtStart,
   isPullRefreshExcludedTarget,
   isPullRefreshRelease,
   readPageScrollTop,
@@ -20,19 +21,29 @@ type PullRefreshOptions = {
   onRefresh: () => void;
   /** هل السحب مفعّل الآن؟ (مثلاً: انتهى التحميل الأول ولم تُفتح نافذة). */
   enabled?: boolean;
+  /** موضع تمرير مصدر التمرير الفعلي لهذه الشاشة (الافتراضي: صفحة النافذة). */
+  readScrollTop?: () => number;
 };
 
 /**
- * خطاف السحب للتحديث للصفحات (البحث والملف الشخصي، والرئيسية أيضاً):
- *   - يبدأ فقط من أعلى الصفحة بإصبع واحد ولمسة ليست على زر/رابط/حقل/قصص.
+ * خطاف السحب للتحديث للصفحات (الرئيسية والريلز والبحث والملف الشخصي):
+ *   - يبدأ فقط من بداية مصدر التمرير الفعلي للشاشة (تمرير النافذة في الرئيسية
+ *     والملف الشخصي، وscrollTop حاوية .reels-container في الريلز) بإصبع واحد
+ *     ولمسة ليست على زر/رابط/حقل/قصص.
  *   - عند رفع الإصبع بعد العتبة المشتركة يستدعي onRefresh (طلب تحديث فعلي).
  *   - لا يرسم شيئاً بذاته: مؤشر Ani في Shell يظهر مع التحديث الفعلي وحده.
  */
-export function usePullRefresh({ onRefresh, enabled = true }: PullRefreshOptions): PullRefreshHandlers {
+export function usePullRefresh({
+  onRefresh,
+  enabled = true,
+  readScrollTop,
+}: PullRefreshOptions): PullRefreshHandlers {
   const onRefreshRef = useRef(onRefresh);
   onRefreshRef.current = onRefresh;
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
+  const readScrollTopRef = useRef(readScrollTop ?? readPageScrollTop);
+  readScrollTopRef.current = readScrollTop ?? readPageScrollTop;
   const gestureRef = useRef<PullGesture | null>(null);
 
   const onTouchStart = useCallback((event: ReactTouchEvent<HTMLElement>) => {
@@ -42,7 +53,7 @@ export function usePullRefresh({ onRefresh, enabled = true }: PullRefreshOptions
       || !touch
       || event.touches.length !== 1
       || isPullRefreshExcludedTarget(event.target)
-      || readPageScrollTop() > 2
+      || !isPullRefreshAtStart(readScrollTopRef.current())
     ) {
       gestureRef.current = null;
       return;

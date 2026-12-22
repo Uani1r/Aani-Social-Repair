@@ -1,8 +1,8 @@
-import { useRef, type TouchEvent as ReactTouchEvent } from 'react';
 import { Link } from 'wouter';
 import { Bell, Plus, Settings } from 'lucide-react';
 
 import AaniWordmark from '@/components/AaniWordmark';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 
 type UnifiedTopBarProps = {
   hidden: boolean;
@@ -41,73 +41,27 @@ export default function UnifiedTopBar({
   onOpenCreatePost,
   onRefresh,
 }: UnifiedTopBarProps) {
-  // إيماءة السحب للتحديث من أعلى الرئيسية: تبقى على الهيدر نفسه، والعرض لمؤشر Ani
-  // الموحّد في Shell (لا دائرة ولا رمز مفرد هنا) — التحديث الفعلي وحده يُظهره.
-  const refreshTouchStartRef = useRef<{ x: number; y: number } | null>(null);
-
-  const resetRefreshPull = () => {
-    refreshTouchStartRef.current = null;
-  };
-
-  const handleRefreshTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
-    if (!showStories || hidden || event.touches.length !== 1) return;
-    const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest('button, a, input, textarea, select, [role="dialog"], [contenteditable="true"], .unified-story-item')) return;
-
-    const header = event.currentTarget.querySelector('.unified-top-header');
-    const touch = event.touches[0];
-    if (!header || !touch) return;
-    const headerBounds = header.getBoundingClientRect();
-    const barBounds = event.currentTarget.getBoundingClientRect();
-    const scrollTop = Math.max(window.scrollY || 0, document.documentElement.scrollTop || 0, document.body.scrollTop || 0);
-    if (
-      scrollTop > 2
-      || touch.clientY < headerBounds.bottom - 16
-      || touch.clientY > headerBounds.bottom + 16
-      || Math.abs(touch.clientX - (barBounds.left + barBounds.width / 2)) > 76
-    ) return;
-
-    refreshTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
-  };
-
-  const handleRefreshTouchMove = (event: ReactTouchEvent<HTMLDivElement>) => {
-    const start = refreshTouchStartRef.current;
-    const touch = event.touches[0];
-    if (!start || !touch || event.touches.length !== 1) return;
-
-    const deltaX = touch.clientX - start.x;
-    const deltaY = touch.clientY - start.y;
-    if (deltaY <= 0 || deltaY < Math.abs(deltaX) * 0.6) return;
-
-    if (event.cancelable) event.preventDefault();
-  };
-
-  const handleRefreshTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
-    const start = refreshTouchStartRef.current;
-    refreshTouchStartRef.current = null;
-    const touch = event.changedTouches[0];
-    if (!start || !touch) return;
-
-    const deltaY = touch.clientY - start.y;
-    const deltaX = touch.clientX - start.x;
-    if (deltaY < 60 || deltaY < Math.abs(deltaX) * 0.6) return;
-
-    // يبدأ التحديث الفعلي وحده (requestContentRefresh في Shell): مؤشر Ani يظهر
-    // معه ويختفي بانتهاء الجلب — بلا مؤقّت شكلي ولا دائرة انتظار هنا.
-    void onRefresh();
-  };
-
-  const handleRefreshTouchCancel = () => resetRefreshPull();
+  // السحب للتحديث من الهيدر يستعمل خطاف السحب المشترك نفسه (العتبة والمحور
+  // والسير وشرط بداية الصفحة) بدل معالج ثانٍ بعتبات مختلفة: لا تكرار للطلب
+  // ولا منع للتمرير، والعرض لمؤشر Ani الموحّد في Shell وحده.
+  const pullRefreshHandlers = usePullRefresh({
+    onRefresh: () => {
+      // يبدأ التحديث الفعلي وحده (requestContentRefresh في Shell): مؤشر Ani يظهر
+      // معه ويختفي بانتهاء الجلب — بلا مؤقّت شكلي ولا دائرة انتظار هنا.
+      void onRefresh();
+    },
+    enabled: Boolean(showStories) && !hidden,
+  });
 
   return (
     <>
       <div
         className={`unified-top-bar${naturalFlow ? ' natural-flow' : ''}${!naturalFlow && hidden ? ' is-hidden' : ''}`}
         dir="rtl"
-        onTouchStartCapture={handleRefreshTouchStart}
-        onTouchMoveCapture={handleRefreshTouchMove}
-        onTouchEndCapture={handleRefreshTouchEnd}
-        onTouchCancelCapture={handleRefreshTouchCancel}
+        onTouchStart={pullRefreshHandlers.onTouchStart}
+        onTouchMove={pullRefreshHandlers.onTouchMove}
+        onTouchEnd={pullRefreshHandlers.onTouchEnd}
+        onTouchCancel={pullRefreshHandlers.onTouchCancel}
       >
         <header className="unified-top-header">
           {/* زر الأشخاص القريبون: أول عنصر في الصف = أقصى اليمين في RTL،

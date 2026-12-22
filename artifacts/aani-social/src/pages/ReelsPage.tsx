@@ -7,6 +7,9 @@ import ReelAdSlide from '@/components/ads/ReelAdSlide';
 import { ReelsSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
 import { usePosts } from '@/hooks/usePosts';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
+import { requestContentRefresh } from '@/lib/contentRefresh';
+import { readElementScrollTop } from '@/lib/pullRefreshGesture';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostCoverUrl, getPostDestination } from '@/lib/types';
 import { adSlotKey, buildReelsSequence, fetchAdsSettings, nextReelIdAfter, planAdSlots, reelActiveIndex, reelsAnchorIndex, reelsNativeAdSupported } from '@/lib/ads';
@@ -300,10 +303,24 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
     setActiveIndex(index);
   }, [loading, location, visiblePostsSignature]);
 
+  // السحب للتحديث في الريلز يبدأ فقط عندما تكون الحاوية الفعلية .reels-container
+  // عند أول ريل (scrollTop = 0)؛ بعد الانتقال إلى ريل متقدم يستمر التمرير الطبيعي
+  // بلا تحديث. الطلب يمرّ عبر الدورة الموحّدة requestContentRefresh ومؤشر Ani.
+  const pullRefreshHandlers = usePullRefresh({
+    onRefresh: () => {
+      void requestContentRefresh();
+    },
+    readScrollTop: () => readElementScrollTop(scrollRef.current),
+  });
+
   return (
     <div
       ref={scrollRef}
       className="reels-container"
+      onTouchStart={pullRefreshHandlers.onTouchStart}
+      onTouchMove={pullRefreshHandlers.onTouchMove}
+      onTouchEnd={pullRefreshHandlers.onTouchEnd}
+      onTouchCancel={pullRefreshHandlers.onTouchCancel}
       onScroll={event => {
         const container = event.currentTarget;
         scrollTopRef.current = container.scrollTop;
