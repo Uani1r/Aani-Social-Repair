@@ -24,6 +24,12 @@ export function markRouteVisited(key: string) {
   visitedRoutes.add(key);
 }
 
+/** تصفير موضع مسار بعينه فقط (مثل الرئيسية بعد تحديثها) دون مسح بقية المسارات. */
+export function clearRouteScrollPosition(key: string) {
+  scrollPositions.delete(key);
+  visitedRoutes.delete(key);
+}
+
 /** إعادة الضبط عند تسجيل الخروج أو تغيّر الحساب حتى لا تُستعاد مواضع قديمة */
 export function clearRouteScrollMemory() {
   scrollPositions.clear();

@@ -46,6 +46,8 @@ import { displayName, type Post, type PostDestination, type PostMetadataTag, typ
 import type { ShellProps } from './types';
 import { isContentRefreshing, requestContentRefresh, subscribeContentRefresh } from '@/lib/contentRefresh';
 import { useRouteScrollMemory } from '@/hooks/useRouteScrollMemory';
+import { clearRouteScrollPosition } from '@/lib/routeScrollMemory';
+import { clearSavedFeedScrollPosition } from '@/pages/FeedPage';
 import { BottomNavDirectionMachine, type BottomNavSource } from '@/lib/bottomNavDirection';
 import { goBackOrPush } from '@/lib/overlayBack';
 
@@ -505,12 +507,23 @@ export default function Shell({
       if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
       resetTimerRef.current = null;
       if (isFeed) {
+        // الضغط المزدوج على الرئيسية: صفّر موضع التمرير المحفوظ للرئيسية
+        // وحدها (ذاكرة الصفحة وذاكرة المسار) ثم بعد انتهاء الجلب أعد الصفحة
+        // إلى أعلاها فعلياً، فلا تستعيدها ذاكرة قديمة أثناء الجلب أو بعده.
+        clearSavedFeedScrollPosition(userId);
+        clearRouteScrollPosition('/feed');
+        clearRouteScrollPosition('/');
         setLocation('/feed');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        void requestContentRefresh().then(() => {
+          clearSavedFeedScrollPosition(userId);
+          clearRouteScrollPosition('/feed');
+          clearRouteScrollPosition('/');
+          window.scrollTo({ left: 0, top: 0, behavior: 'auto' });
+        });
       } else {
         setLocation('/reels');
+        void requestContentRefresh();
       }
-      void requestContentRefresh();
       return;
     }
 
@@ -732,7 +745,9 @@ export default function Shell({
       const style = getComputedStyle(element);
       if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
       if (style.pointerEvents === 'none') return false;
-      return true;
+      // حوار/قائمة مركّبة بلا أبعاد (أو مخفية تماماً) ليست طبقة مانعة مقصودة.
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
     };
     const blocked = () => {
       if (document.body.classList.contains('aani-immersive')) return true;

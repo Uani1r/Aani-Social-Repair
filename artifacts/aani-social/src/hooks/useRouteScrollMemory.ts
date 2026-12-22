@@ -19,8 +19,8 @@ export function useRouteScrollMemory(path: string) {
     markRouteVisited(path);
 
     if (returning) {
-      const saved = readRouteScrollPosition(path);
       window.requestAnimationFrame(() => {
+        const saved = readRouteScrollPosition(path);
         if (saved > 0) window.scrollTo({ left: 0, top: saved, behavior: 'auto' });
       });
     } else {
