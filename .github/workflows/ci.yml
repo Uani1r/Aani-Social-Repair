@@ -551,6 +551,14 @@ jobs:
       - name: Unit tests @workspace/aani-social (profile financial inventory entry)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/pages/profileSettingsEntry.test.ts
 
+      # شريط رأس الملف الشخصي: كتلة الشعار الرسمي AaniBrandLogo ← الفاصل العمودي ←
+      # اسم المستخدم بترتيب LTR بلا كبسولة ولا خلفية ولا إطار ولا ظل، والتثبيت الكامل
+      # للشريط وتعويض ارتفاعه في التدفق، ومؤشر التحديث أسفل الشريط في صفحة الملف
+      # وحدها بلا تغيير الرئيسية والبحث والريلز، وبلا تثبيت قديم للاسم ولا تلوين تمرير
+      # — من المصادر الفعلية بلا متصفح.
+      - name: Unit tests @workspace/aani-social (profile header strip)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/pages/profileHeaderStrip.test.ts
+
       # مشتريات آني عبر Qi: بطاقة Qi Mastercard وحدها، ولا أسعار في العميل،
       # ولا منح عملات قبل تأكيد خادمي، والتوثيق بالدفع المباشر بلا خصم عملات
       # ولا شارة توثيق، ومدخل الإعدادات وسجل الفواتير موصولان بالشاشة.
@@ -2107,6 +2115,16 @@ jobs:
       - name: Run the profile header strip browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/profile-header-strip.spec.ts --project=chromium --project=webkit
+
+      # لقطتا الإثبات (أعلى الصفحة وبعد تمرير كبير) مع قياسات getBoundingClientRect
+      # للشريط والغلاف والتعويض والصورة الشخصية لكل متصفح — تُرفع كـartifact للمراجعة.
+      - name: Upload the profile header strip proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: profile-header-strip-proof
+          path: artifacts/aani-social/profile-strip-proof
+          if-no-files-found: ignore
 
       # شعار Ani الكامل وشاشة التشغيل والترحيب المتحركة: التسلسل الزمني،
       # التمركز الحقيقي في الهيدر (RTL وLTR)، البوابات الأربع، وتقليل الحركة.
