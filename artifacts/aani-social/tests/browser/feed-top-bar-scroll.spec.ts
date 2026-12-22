@@ -332,22 +332,45 @@ async function dispatchTouchSequence(
     const target = document.querySelector<HTMLElement>(selector) ?? document.body;
     const makeTouch = (clientY: number): Touch => {
       if (typeof Touch === 'function') {
-        return new Touch({ identifier: 1, target, clientX: 80, clientY });
+        try {
+          return new Touch({ identifier: 1, target, clientX: 80, clientY });
+        } catch {
+          // WebKit يعرّف Touch بلا مُنشئ عام: نكمل بكائن لمس ثم نضبط خصائص الحدث.
+        }
       }
       return { identifier: 1, target, clientX: 80, clientY } as unknown as Touch;
     };
-    try {
-      for (const step of steps) {
-        const visible = step.type !== 'touchend' && step.type !== 'touchcancel';
-        const touch = makeTouch(step.y);
-        const touches = visible ? [touch] : [];
-        target.dispatchEvent(new TouchEvent(step.type, {
+    const dispatchOne = (type: string, clientY: number, visible: boolean) => {
+      const touch = makeTouch(clientY);
+      const touches = visible ? [touch] : [];
+      try {
+        target.dispatchEvent(new TouchEvent(type, {
           bubbles: true,
           cancelable: true,
           touches,
           targetTouches: touches,
           changedTouches: [touch],
         }));
+        return;
+      } catch {
+        // WebKit قد يرفض كائن Touch غير أصلي في مُنشئ TouchEvent: نبني الحدث
+        // ونضبط قوائم اللمس عليه مباشرة، فيصل بالترتيب نفسه إلى المستمعين.
+      }
+      let event: Event;
+      try {
+        event = new TouchEvent(type, { bubbles: true, cancelable: true });
+      } catch {
+        event = new Event(type, { bubbles: true, cancelable: true });
+      }
+      Object.defineProperty(event, 'touches', { value: touches });
+      Object.defineProperty(event, 'targetTouches', { value: touches });
+      Object.defineProperty(event, 'changedTouches', { value: [touch] });
+      target.dispatchEvent(event);
+    };
+    try {
+      for (const step of steps) {
+        const visible = step.type !== 'touchend' && step.type !== 'touchcancel';
+        dispatchOne(step.type, step.y, visible);
       }
       return 'dispatched';
     } catch (error) {

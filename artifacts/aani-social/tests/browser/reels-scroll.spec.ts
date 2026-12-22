@@ -312,22 +312,45 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
       if (typeof window.TouchEvent !== 'function') return 'no-touchevent';
       const makeTouch = (clientY: number): Touch => {
         if (typeof Touch === 'function') {
-          return new Touch({ identifier: 1, target: container, clientX: 120, clientY });
+          try {
+            return new Touch({ identifier: 1, target: container, clientX: 120, clientY });
+          } catch {
+            // WebKit يعرّف Touch بلا مُنشئ عام: نكمل بكائن لمس ونضبط خصائص الحدث.
+          }
         }
         return { identifier: 1, target: container, clientX: 120, clientY } as unknown as Touch;
       };
-      try {
-        for (const step of moves) {
-          const active = step.type !== 'touchend' && step.type !== 'touchcancel';
-          const point = makeTouch(step.y);
-          const touches = active ? [point] : [];
-          container.dispatchEvent(new TouchEvent(step.type, {
+      const dispatchOne = (type: string, clientY: number, active: boolean) => {
+        const point = makeTouch(clientY);
+        const touches = active ? [point] : [];
+        try {
+          container.dispatchEvent(new TouchEvent(type, {
             bubbles: true,
             cancelable: true,
             touches,
             targetTouches: touches,
             changedTouches: [point],
           }));
+          return;
+        } catch {
+          // WebKit قد يرفض كائن Touch غير أصلي في مُنشئ TouchEvent: نبني الحدث
+          // ونضبط قوائم اللمس عليه مباشرة، فيصل بالترتيب نفسه إلى المستمعين.
+        }
+        let event: Event;
+        try {
+          event = new TouchEvent(type, { bubbles: true, cancelable: true });
+        } catch {
+          event = new Event(type, { bubbles: true, cancelable: true });
+        }
+        Object.defineProperty(event, 'touches', { value: touches });
+        Object.defineProperty(event, 'targetTouches', { value: touches });
+        Object.defineProperty(event, 'changedTouches', { value: [point] });
+        container.dispatchEvent(event);
+      };
+      try {
+        for (const step of moves) {
+          const active = step.type !== 'touchend' && step.type !== 'touchcancel';
+          dispatchOne(step.type, step.y, active);
         }
         return 'dispatched';
       } catch (error) {
@@ -487,22 +510,45 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
       if (typeof window.TouchEvent !== 'function') return 'no-touchevent';
       const makeTouch = (clientY: number): Touch => {
         if (typeof Touch === 'function') {
-          return new Touch({ identifier: 1, target: container, clientX: 120, clientY });
+          try {
+            return new Touch({ identifier: 1, target: container, clientX: 120, clientY });
+          } catch {
+            // WebKit يعرّف Touch بلا مُنشئ عام: نكمل بكائن لمس ونضبط خصائص الحدث.
+          }
         }
         return { identifier: 1, target: container, clientX: 120, clientY } as unknown as Touch;
       };
-      try {
-        for (const step of moves) {
-          const active = step.type !== 'touchend' && step.type !== 'touchcancel';
-          const point = makeTouch(step.y);
-          const touches = active ? [point] : [];
-          container.dispatchEvent(new TouchEvent(step.type, {
+      const dispatchOne = (type: string, clientY: number, active: boolean) => {
+        const point = makeTouch(clientY);
+        const touches = active ? [point] : [];
+        try {
+          container.dispatchEvent(new TouchEvent(type, {
             bubbles: true,
             cancelable: true,
             touches,
             targetTouches: touches,
             changedTouches: [point],
           }));
+          return;
+        } catch {
+          // WebKit قد يرفض كائن Touch غير أصلي في مُنشئ TouchEvent: نبني الحدث
+          // ونضبط قوائم اللمس عليه مباشرة، فيصل بالترتيب نفسه إلى المستمعين.
+        }
+        let event: Event;
+        try {
+          event = new TouchEvent(type, { bubbles: true, cancelable: true });
+        } catch {
+          event = new Event(type, { bubbles: true, cancelable: true });
+        }
+        Object.defineProperty(event, 'touches', { value: touches });
+        Object.defineProperty(event, 'targetTouches', { value: touches });
+        Object.defineProperty(event, 'changedTouches', { value: [point] });
+        container.dispatchEvent(event);
+      };
+      try {
+        for (const step of moves) {
+          const active = step.type !== 'touchend' && step.type !== 'touchcancel';
+          dispatchOne(step.type, step.y, active);
         }
         return 'dispatched';
       } catch (error) {
