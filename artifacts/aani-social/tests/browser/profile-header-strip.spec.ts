@@ -705,6 +705,107 @@ test.describe('شريط رأس الملف الشخصي', () => {
     expect(errors).toEqual([]);
   });
 
+  test('شارة التوثيق بعد الاسم للحساب الموثّق فقط بلا كبسولة ولا إزاحة', async ({ page }) => {
+    const errors = collectPageErrors(page);
+
+    // حساب غير موثّق: لا شارة في الشريط ولا في الكتلة.
+    await openProfile(page, { popularity: 4321 });
+    await expect(page.locator(VERIFIED)).toHaveCount(0);
+    const plain = await measureBlock(page);
+    expect(plain.verified, 'لا شارة للحساب غير الموثّق').toBeNull();
+    expect(plain.verifiedCount, 'لا شارة في الشريط').toBe(0);
+
+    // حساب موثّق: الشارة بعد الاسم داخل الكتلة، في سطر الاسم نفسه.
+    await openProfile(page, { popularity: 4321, verified: true });
+    await expect(page.locator(VERIFIED)).toBeVisible({ timeout: 30_000 });
+    const block = await measureBlock(page);
+    expect(block.verified, 'الشارة مرسومة للحساب الموثّق').not.toBeNull();
+    expect(block.verifiedCount, 'شارة واحدة في الكتلة').toBe(1);
+
+    // الشارة بعد الاسم وداخله في الكتلة، والاسم داخل الكتلة كما كان.
+    expect(block.username!.right, 'الاسم قبل الشارة')
+      .toBeLessThanOrEqual(block.verified!.left + 0.5);
+    expect(block.verified!.right, 'الشارة داخل الكتلة')
+      .toBeLessThanOrEqual(block.identity!.right + 0.5);
+    expect(block.verified!.left, 'الشارة في الكتلة')
+      .toBeGreaterThanOrEqual(block.identity!.left - 0.5);
+    expect(block.verified!.top, 'الشارة داخل الشريط').toBeGreaterThanOrEqual(block.strip.top);
+    expect(block.verified!.bottom, 'الشارة أعلى حافة الغلاف').toBeLessThanOrEqual(block.cover!.top);
+    expect(block.verified!.bottom).toBeLessThanOrEqual(block.strip.bottom);
+
+    // بلا كبسولة ولا خلفية ولا إطار ولا ظل، وبحجم سطر الاسم.
+    expect(block.verifiedStyle.background, 'بلا خلفية للشارة')
+      .toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+    expect(Number.parseFloat(block.verifiedStyle.borderTopWidth), 'بلا إطار للشارة').toBe(0);
+    expect(Number.parseFloat(block.verifiedStyle.borderRadius), 'بلا كبسولة للشارة').toBe(0);
+    expect(block.verifiedStyle.boxShadow, 'بلا ظل للشارة').toBe('none');
+    expect(block.verified!.width, 'عرض الشارة 15px').toBeCloseTo(15, 0);
+    expect(block.verified!.height, 'ارتفاع الشارة 15px').toBeCloseTo(15, 0);
+
+    // الشريط والأزرار والغلاف كما هي: لا ارتفاع زائد ولا إزاحة.
+    expect(block.strip.height, 'ارتفاع الشريط كما هو').toBeCloseTo(plain.strip.height, 0);
+    expect(block.strip.bottom, 'الشريط ينتهي حيث يبدأ الغلاف')
+      .toBeCloseTo(block.cover!.top, 0);
+    expect(block.cover!.height, 'ارتفاع الغلاف كما هو').toBeCloseTo(plain.cover!.height, 0);
+    expect(block.options!.left, 'زر الخيارات في موضعه').toBeCloseTo(plain.options!.left, 0);
+    expect(block.options!.right, 'زر الخيارات بعرضه').toBeCloseTo(plain.options!.right, 0);
+    expect(block.popularity!.left, 'وسم الشعبية في موضعه').toBeCloseTo(plain.popularity!.left, 0);
+    expect(block.popularity!.right, 'وسم الشعبية بعرضه').toBeCloseTo(plain.popularity!.right, 0);
+    expect(block.identity!.left, 'الكتلة لا تتقاطع مع زر الخيارات')
+      .toBeGreaterThanOrEqual(block.options!.right - 0.5);
+    expect(block.identity!.right, 'الكتلة لا تتقاطع مع وسم الشعبية')
+      .toBeLessThanOrEqual(block.popularity!.left + 0.5);
+    expect(block.scrollHeight, 'ارتفاع الصفحة كما هو').toBe(plain.scrollHeight);
+
+    // الشعار والفاصل وترتيب LTR كما هي.
+    expect(block.logo!.right, 'الشعار قبل الفاصل').toBeLessThanOrEqual(block.separator!.left + 0.5);
+    expect(block.separator!.right, 'الفاصل قبل الاسم').toBeLessThanOrEqual(block.username!.left + 0.5);
+    expect(block.identityStyle.direction, 'اتجاه الكتلة LTR').toBe('ltr');
+    expect(errors).toEqual([]);
+  });
+
+  test('الاسم الطويل مع الشارة: تنكمش الشارة أولاً فلا تدفع الأزرار ولا تزيد الشريط', async ({ page }) => {
+    const errors = collectPageErrors(page);
+
+    // الاسم الطويل بلا شارة أولاً: مرجع لمساحة الاسم والأزرار.
+    await openProfile(page, { username: LONG_USERNAME, popularity: 9876 });
+    await expect(page.locator(USERNAME)).toHaveText(LONG_USERNAME, { timeout: 15_000 });
+    const plain = await measureBlock(page);
+    expect(plain.usernameScrollWidth, 'الاسم أطول من المساحة المتاحة')
+      .toBeGreaterThan(plain.usernameClientWidth);
+
+    // الاسم الطويل نفسه لحساب موثّق: الشارة تنكمش حتى تختفي قبل قصّ الاسم.
+    await openProfile(page, { username: LONG_USERNAME, popularity: 9876, verified: true });
+    await expect(page.locator(VERIFIED)).toBeAttached({ timeout: 15_000 });
+    const block = await measureBlock(page);
+
+    expect(block.usernameScrollWidth, 'الاسم أطول من المساحة المتاحة مع الشارة')
+      .toBeGreaterThan(block.usernameClientWidth);
+    expect(block.verified, 'الشارة ما زالت داخل الشريط').not.toBeNull();
+    expect(block.verified!.width, 'الشارة انكمشت قبل الاسم').toBeLessThanOrEqual(1);
+    expect(block.username!.width, 'الاسم لم يخسر مساحته للشارة')
+      .toBeGreaterThanOrEqual(plain.username!.width - 6);
+    expect(block.verified!.right, 'الشارة لا تخرج من الكتلة')
+      .toBeLessThanOrEqual(block.identity!.right + 0.5);
+    expect(block.identity!.left, 'الكتلة لا تتقاطع مع زر الخيارات')
+      .toBeGreaterThanOrEqual(block.options!.right - 0.5);
+    expect(block.identity!.right, 'الكتلة لا تتقاطع مع وسم الشعبية')
+      .toBeLessThanOrEqual(block.popularity!.left + 0.5);
+    expect(block.options!.left, 'زر الخيارات في موضعه مع الشارة')
+      .toBeCloseTo(plain.options!.left, 0);
+    expect(block.options!.right, 'زر الخيارات داخل الشاشة')
+      .toBeLessThanOrEqual(block.viewportWidth + 1);
+    expect(block.popularity!.left, 'وسم الشعبية في موضعه مع الشارة')
+      .toBeCloseTo(plain.popularity!.left, 0);
+    expect(block.popularity!.right, 'وسم الشعبية داخل الشريط يميناً')
+      .toBeLessThanOrEqual(block.strip.right + 0.5);
+    expect(block.strip.height, 'ارتفاع الشريط لا يتغير بالاسم الطويل مع الشارة')
+      .toBeCloseTo(plain.strip.height, 0);
+    expect(block.strip.bottom, 'الشريط ينتهي حيث يبدأ الغلاف')
+      .toBeCloseTo(block.cover!.top, 0);
+    expect(errors).toEqual([]);
+  });
+
   test('مساحة الأمان العلوية محفوظة: الصف تحت الشريط والتعويض والغلاف كما هما', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openProfile(page, { popularity: 4321 });

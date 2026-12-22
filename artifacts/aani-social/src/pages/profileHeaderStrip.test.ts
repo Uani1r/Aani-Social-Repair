@@ -141,6 +141,49 @@ test('مؤشر التحديث أسفل الشريط في صفحة الملف و�
   assert.match(INDICATOR, /data-aani-refresh-anchor=\{anchor\}/);
 });
 
+test('شارة التوثيق بعد الاسم: داخل الكتلة وبلا كبسولة وتنكمش قبل قصّ الاسم', () => {
+  const start = PROFILE.indexOf('<div className="profile-header-identity" dir="ltr">');
+  assert.ok(start > 0, 'كتلة الشعار والاسم موجودة داخل الشريط');
+  const block = PROFILE.slice(start, PROFILE.indexOf('</div>', start));
+  const name = block.indexOf('profile-header-username');
+  const badge = block.indexOf('<VerifiedBadge className="profile-header-verified" />');
+  assert.ok(badge > name, 'الشارة بعد اسم المستخدم داخل الكتلة');
+  assert.match(
+    block,
+    /\{profileVerified && <VerifiedBadge className="profile-header-verified" \/>\}/,
+    'الشارة بعد الاسم ولا تُعرض بلا اسم',
+  );
+  const badgeMarkup = block.slice(badge);
+  assert.equal(/\brounded-/.test(badgeMarkup), false, 'لا كبسولة على الشارة');
+  assert.equal(/\bbg-/.test(badgeMarkup), false, 'لا خلفية على الشارة');
+  assert.equal(/\bborder(-|\b)/.test(badgeMarkup), false, 'لا إطار على الشارة');
+  assert.equal(/\bshadow-/.test(badgeMarkup), false, 'لا ظل على الشارة');
+
+  // المصدر الوحيد للشارة: is_verified = true وحده، فلا شارة لحساب غير موثّق.
+  assert.match(PROFILE, /import VerifiedBadge from '@\/components\/VerifiedBadge';/);
+  assert.match(
+    PROFILE,
+    /const profileVerified = \(person as \{ is_verified\?: boolean \} \| null \| undefined\)\?\.is_verified === true;/,
+  );
+
+  const badgeCss = cssRule(PROFILE_CSS, '.profile-header-identity .aani-verified-badge.profile-header-verified');
+  assert.match(badgeCss, /width:\s*15px/);
+  assert.match(badgeCss, /height:\s*15px/);
+  assert.match(badgeCss, /min-width:\s*0/);
+  // وزن انكماش أعلى بكثير من الاسم فتنكمش الشارة قبل أن يُقصّ الاسم.
+  assert.match(badgeCss, /flex:\s*0 999 auto/);
+  assert.match(badgeCss, /overflow:\s*hidden/);
+  assert.match(badgeCss, /background:\s*none/);
+  assert.match(badgeCss, /border:\s*0/);
+  assert.match(badgeCss, /border-radius:\s*0/);
+  assert.match(badgeCss, /box-shadow:\s*none/);
+
+  // الشعار والفاصل وترتيبهما كما هما.
+  assert.match(cssRule(PROFILE_CSS, '.profile-header-logo'), /height:\s*24px/);
+  assert.match(cssRule(PROFILE_CSS, '.profile-header-identity-separator'), /width:\s*1px/);
+  assert.match(cssRule(PROFILE_CSS, '.profile-header-identity'), /direction:\s*ltr/);
+});
+
 test('لا يبقى التثبيت القديم للاسم وحده ولا تلوين التمرير ولا النص المكرر بـ::after', () => {
   for (const [name, source] of [['ProfilePage.tsx', PROFILE], ['ProfilePage.css', PROFILE_CSS]] as const) {
     for (const legacy of ['sticky-username-wrapper', 'username-text', 'usernameWrapperRef', 'updateUsernameScrollState', 'data-username']) {
