@@ -752,7 +752,12 @@ test('الواجهة: AaniBrandLogo يعتمد هندسة المصدر الرس�
   const geometry = readFileSync(join(APP_DIR, 'src/components/aaniBrandGeometry.ts'), 'utf8');
 
   assert.equal(component.includes("from './aaniBrandGeometry'"), true, 'المكوّن يستورد الهندسة المولَّدة');
-  assert.equal(component.includes('viewBox={AANI_LOGO_VIEWBOX}'), true, 'viewBox من المصدر');
+  assert.equal(component.includes('viewBox?: string;'), true, 'viewBox اختياري في واجهة المكوّن');
+  assert.equal(
+    component.includes('viewBox={viewBox ?? AANI_LOGO_VIEWBOX}'),
+    true,
+    'viewBox من المصدر وإطار قصّ اختياري',
+  );
   assert.equal(component.includes('d={AANI_LOGO_STROKE_PATH}'), true, 'مسار الخط من المصدر');
   assert.equal(component.includes('d={AANI_LOGO_CAP_PATH}'), true, 'مسار القبعة من المصدر');
   assert.equal(component.includes('strokeLinecap="round"'), true, 'طرف الخط الدائري');

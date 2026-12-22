@@ -2808,7 +2808,8 @@ export default function ProfilePage({
           )}
           {/* كتلة واحدة في الشريط نفسه: شعار آني الرسمي ← فاصل عمودي ← اسم المستخدم */}
           <div className="profile-header-identity" dir="ltr">
-            <AaniBrandLogo className="profile-header-logo" />
+            {/* إطار قصّ حول الرمز الأبيض وحده (176 130 160 244 في 512×512) فلا يبقى فراغ كبير */}
+            <AaniBrandLogo className="profile-header-logo" viewBox="176 130 160 244" />
             {username && (
               <>
                 <span className="profile-header-identity-separator" aria-hidden="true" />
