@@ -565,7 +565,6 @@ async function checkIdentityCase(page: Page, item: NameFitCase): Promise<void> {
     // الشارة مجاورة للاسم في صف أفقي واحد دائماً، وخارج صندوق التمرير فلا
     // تغيب مع الاسم الطويل ولا تخرج عن الشاشة.
     expectBadgeClear(badgeRect, m, 'شارة التوثيق');
-    expectBadgeGap(badgeRect, m, 'شارة رأس المنشور');
   } else {
     await expect(section.locator('[data-testid="verified-badge"]')).toHaveCount(0);
   }
@@ -594,6 +593,7 @@ async function checkPostHeaderCase(page: Page, item: NameFitCase): Promise<void>
     );
     // الشارة مجاورة للاسم (لا داخله) فلا تغيب مع تمرير الاسم الطويل.
     expectBadgeClear(badgeRect, m, 'شارة التوثيق');
+    expectBadgeGap(badgeRect, m, 'شارة رأس المنشور');
   } else {
     await expect(section.locator('[data-testid="verified-badge"]')).toHaveCount(0);
   }
