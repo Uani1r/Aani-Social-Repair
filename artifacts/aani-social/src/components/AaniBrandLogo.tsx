@@ -20,14 +20,16 @@ type AaniBrandLogoProps = {
   /** هل تُرسم الخلفية السوداء (#000000) خلف الرمز؟ */
   background?: boolean;
   className?: string;
+  /** إطار قصّ اختياري في إحداثيات المصدر (512×512)؛ الافتراضي الإطار الكامل. */
+  viewBox?: string;
 };
 
-export default function AaniBrandLogo({ background = false, className }: AaniBrandLogoProps) {
+export default function AaniBrandLogo({ background = false, className, viewBox }: AaniBrandLogoProps) {
   return (
     <svg
       className={className}
       xmlns="http://www.w3.org/2000/svg"
-      viewBox={AANI_LOGO_VIEWBOX}
+      viewBox={viewBox ?? AANI_LOGO_VIEWBOX}
       role="img"
       aria-label="آني - Aani"
     >

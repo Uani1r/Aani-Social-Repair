@@ -42,7 +42,7 @@ test('الكتلة داخل الشريط: AaniBrandLogo ثم الفاصل ثم �
   assert.ok(start > 0, 'كتلة الشعار والاسم موجودة داخل الشريط');
   const end = PROFILE.indexOf('</div>', start);
   const block = PROFILE.slice(start, end);
-  const logo = block.indexOf('<AaniBrandLogo className="profile-header-logo" />');
+  const logo = block.indexOf('<AaniBrandLogo className="profile-header-logo" viewBox="176 130 160 244" />');
   const separator = block.indexOf('profile-header-identity-separator');
   const name = block.indexOf('profile-header-username');
   assert.ok(logo >= 0, 'الشعار الرسمي داخل الكتلة');
@@ -58,7 +58,7 @@ test('الكتلة داخل الشريط: AaniBrandLogo ثم الفاصل ثم �
   assert.equal(/\bshadow-/.test(block), false, 'لا ظل على الكتلة');
 });
 
-test('CSS الكتلة: flex وLTR ومسافتان مستقلتان (2px ثم 8px) بلا خلفية ولا إطار ولا ظل', () => {
+test('CSS الكتلة: flex وLTR ومسافتان مستقلتان (1px ثم 8px) وإزاحة 2px نحو الغلاف', () => {
   const identity = cssRule(PROFILE_CSS, '.profile-header-identity');
   assert.match(identity, /display:\s*flex/);
   assert.match(identity, /align-items:\s*center/);
@@ -69,10 +69,11 @@ test('CSS الكتلة: flex وLTR ومسافتان مستقلتان (2px ثم 8
   assert.match(identity, /border:\s*0/);
   assert.match(identity, /background:\s*none/);
   assert.match(identity, /box-shadow:\s*none/);
+  assert.match(identity, /transform:\s*translateY\(2px\)/, 'الكتلة الثلاثية وحدها تقترب 2px من الغلاف');
   assert.equal(/border-radius/.test(identity), false, 'لا كبسولة');
 
   const logo = cssRule(PROFILE_CSS, '.profile-header-logo');
-  assert.match(logo, /height:\s*25px/);
+  assert.match(logo, /height:\s*28px/, 'صندوق الشعار 28px = رمز ظاهر نحو 25px مع إطار القصّ');
   assert.match(logo, /background:\s*transparent/);
   assert.match(logo, /flex-shrink:\s*0/);
   assert.equal(/margin-left/.test(logo), false, 'المسافة الأولى على الفاصل لا على الشعار');
@@ -81,7 +82,7 @@ test('CSS الكتلة: flex وLTR ومسافتان مستقلتان (2px ثم 8
   assert.match(separator, /flex-shrink:\s*0/);
   assert.match(separator, /width:\s*1px/);
   assert.match(separator, /height:\s*25px/);
-  assert.match(separator, /margin-left:\s*2px/, 'Gap 1 بين الشعار والفاصل = 2px');
+  assert.match(separator, /margin-left:\s*1px/, 'Gap 1 بين الشعار والفاصل = 1px');
   assert.match(separator, /background:\s*rgba\(255,\s*255,\s*255,\s*0\.25\)/);
 
   const name = cssRule(PROFILE_CSS, '.profile-header-username');
@@ -99,11 +100,24 @@ test('CSS الكتلة: flex وLTR ومسافتان مستقلتان (2px ثم 8
   assert.match(name, /background:\s*transparent/);
 });
 
-test('الشعار الرسمي AaniBrandLogo: رمز أبيض بلا خلفية سوداء كاملة', () => {
-  assert.match(PROFILE, /<AaniBrandLogo className="profile-header-logo" \/>/, 'بلا background');
+test('الشعار الرسمي AaniBrandLogo: رمز أبيض بلا خلفية سوداء كاملة وإطار قصّ لشريط الملف وحده', () => {
+  assert.match(
+    PROFILE,
+    /<AaniBrandLogo className="profile-header-logo" viewBox="176 130 160 244" \/>/,
+    'إطار قصّ حول الرمز في شريط الملف وحده (بلا background)',
+  );
+  // إطار القصّ يخصّ شعار شريط الملف وحده، وبقية استعمالات الشعار كما هي.
+  const usages = PROFILE.match(/<AaniBrandLogo\b[^>]*\/>/g) ?? [];
+  assert.ok(usages.length >= 2, 'بقية استعمالات الشعار باقية');
+  const cropped = usages.filter((usage) => usage.includes('viewBox='));
+  assert.equal(cropped.length, 1, 'إطار القصّ في الشريط وحده لا في بطاقة «حول» ولا التحميل');
   assert.match(BRAND_LOGO, /aria-label="آني - Aani"/);
   assert.match(BRAND_LOGO, /stroke=\{AANI_LOGO_MARK\}/);
   assert.match(BRAND_LOGO, /\{background && <rect width="512" height="512" fill=\{AANI_LOGO_BACKGROUND\} \/>\}/);
+  // viewBox اختياري والافتراضي الإطار الكامل 512×512 فلا يتغير بقية المستخدمين.
+  assert.match(BRAND_LOGO, /viewBox\?: string;/, 'خاصية viewBox اختيارية');
+  assert.match(BRAND_LOGO, /viewBox=\{viewBox \?\? AANI_LOGO_VIEWBOX\}/, 'الافتراضي إطار المصدر الكامل');
+  assert.match(BRAND_LOGO, /from '\.\/aaniBrandGeometry'/, 'الهندسة المولَّدة كما هي');
 });
 
 test('التثبيت الكامل للشريط وتعويضه في التدفق', () => {
