@@ -30,6 +30,8 @@ const BOTTOM_NAV = 'nav.mobile-nav';
 const TOP_BAR = '.unified-top-bar';
 const TOP_HEADER = '.unified-top-header';
 const INDICATOR = '.aani-refresh-indicator';
+const STORY_STRIP = '.unified-story-strip';
+const STORY_ITEM = '.unified-story-item';
 const OLD_INDICATORS = '.refresh-zone, .refresh-icon-wrapper, .refresh-logo, .spinner-circle, .refresh-zone.loading';
 const SEARCH_INPUT = 'input[aria-label="ابحث عن الاسم أو اسم المستخدم"]';
 const ACCOUNT_A_ID = 'a0000000-0000-4000-8000-00000000000a';
@@ -295,9 +297,45 @@ async function expectIndicatorVisible(page: Page): Promise<void> {
   expect(style.mark!.height, 'شعار صغير جداً').toBeLessThanOrEqual(56);
 }
 
+/** قياس موضع المؤشر أسفل المحتوى الظاهر فعلياً (شريط القصص ثم صف الهيدر). */
+async function readIndicatorPosition(page: Page) {
+  return page.evaluate(({ indicatorSelector, storiesSelector, itemsSelector, headerSelector }) => {
+    const indicator = document.querySelector<HTMLElement>(indicatorSelector);
+    if (!indicator) return null;
+    const boxOf = (selector: string) => {
+      const element = document.querySelector<HTMLElement>(selector);
+      if (!element) return null;
+      const rect = element.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, height: rect.height };
+    };
+    const itemBottoms = Array.from(document.querySelectorAll<HTMLElement>(itemsSelector))
+      .map((item) => {
+        const rect = item.getBoundingClientRect();
+        return rect.height > 0 ? rect.bottom : null;
+      })
+      .filter((value): value is number => value !== null);
+    const rect = indicator.getBoundingClientRect();
+    return {
+      anchor: indicator.getAttribute('data-aani-refresh-anchor'),
+      top: rect.top,
+      bottom: rect.bottom,
+      height: rect.height,
+      stories: boxOf(storiesSelector),
+      header: boxOf(headerSelector),
+      storyItemsCount: itemBottoms.length,
+      storyItemsBottom: itemBottoms.length > 0 ? Math.max(...itemBottoms) : null,
+    };
+  }, {
+    indicatorSelector: INDICATOR,
+    storiesSelector: STORY_STRIP,
+    itemsSelector: STORY_ITEM,
+    headerSelector: TOP_HEADER,
+  });
+}
+
 /** قياسات مستقرة للتخطيط: لا ارتفاع يُضاف ولا حركة للقصص أو المحتوى أو الشريط السفلي. */
 async function readLayout(page: Page) {
-  return page.evaluate(({ topBarSelector, navSelector }) => {
+  return page.evaluate(({ topBarSelector, navSelector, storiesSelector }) => {
     const rect = (selector: string) => {
       const element = document.querySelector<HTMLElement>(selector);
       if (!element) return null;
@@ -312,10 +350,12 @@ async function readLayout(page: Page) {
       documentScrollHeight: document.documentElement.scrollHeight,
       topBar: rect(topBarSelector),
       storiesSlot: rect('#unified-stories-slot'),
+      storiesStrip: rect(storiesSelector),
+      firstContent: rect('.new-view > *'),
       bottomNav: rect(navSelector),
       scrollY: window.scrollY,
     };
-  }, { topBarSelector: TOP_BAR, navSelector: BOTTOM_NAV });
+  }, { topBarSelector: TOP_BAR, navSelector: BOTTOM_NAV, storiesSelector: STORY_STRIP });
 }
 
 test.describe('مؤشر تحديث Ani الموحّد', () => {
@@ -332,19 +372,28 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
 
     await expectIndicatorVisible(page);
-    // الهيدر ظاهر في الرئيسية (تدفق طبيعي) فالمؤشر تحته.
+    // الهيدر ظاهر في الرئيسية (تدفق طبيعي) فالمؤشر تحته — وتحديداً أسفل نهاية
+    // شريط القصص لا أسفل صف الهيدر فقط.
     await expect(page.locator(INDICATOR)).toHaveClass(/is-below-header/);
-    const below = await page.evaluate(({ headerSelector, indicatorSelector }) => {
-      const header = document.querySelector<HTMLElement>(headerSelector);
-      const indicator = document.querySelector<HTMLElement>(indicatorSelector);
-      if (!header || !indicator) return null;
-      return {
-        headerBottom: header.getBoundingClientRect().bottom,
-        indicatorTop: indicator.getBoundingClientRect().top,
-      };
-    }, { headerSelector: TOP_HEADER, indicatorSelector: INDICATOR });
-    expect(below, 'الهيدر والمؤشر موجودان').not.toBeNull();
-    expect(below!.indicatorTop, 'المؤشر أسفل الهيدر الظاهر').toBeGreaterThanOrEqual(below!.headerBottom - 1);
+    await expect.poll(
+      async () => (await readIndicatorPosition(page))?.anchor ?? null,
+      { timeout: 5_000 },
+    ).toBe('stories');
+    const below = await readIndicatorPosition(page);
+    expect(below, 'المؤشر وشريط القصص موجودان').not.toBeNull();
+    expect(below!.stories, 'شريط القصص مرسوم في الرئيسية').not.toBeNull();
+    expect(below!.stories!.height, 'شريط القصص له ارتفاع مرئي').toBeGreaterThan(0);
+    const storiesGap = below!.top - below!.stories!.bottom;
+    expect(storiesGap, 'المؤشر أسفل نهاية شريط القصص بمسافة واضحة').toBeGreaterThanOrEqual(6);
+    expect(storiesGap, 'المسافة البصرية 8px أسفل الشريط').toBeLessThanOrEqual(10);
+    // صف الهيدر أعلى من نهاية الشريط: الموضع ليس 72px من أعلى الشاشة وحدها.
+    expect(below!.header, 'صف الهيدر مرسوم').not.toBeNull();
+    expect(below!.header!.bottom, 'الشريط بعد صف الهيدر').toBeLessThanOrEqual(below!.stories!.top + 1);
+    // المؤشر لا يغطي صور القصص ولا أسماء أصحابها: كل عناصر الشريط فوقه.
+    expect(below!.storyItemsCount, 'عناصر القصص مرئية في الشريط').toBeGreaterThan(0);
+    expect(below!.storyItemsBottom, 'نهاية عناصر القصص').not.toBeNull();
+    expect(below!.top, 'المؤشر لا يغطي صور القصص ولا أسماء أصحابها')
+      .toBeGreaterThan(below!.storyItemsBottom! + 4);
 
     // الرسم يتكرر بهدوء أثناء التحديث الطويل (إعادة تركيب الشعار بمؤقّت الدورة)
     // والمؤشر لا يختفي بمؤقّت شكلي والجلب ما زال جارياً.
@@ -388,8 +437,13 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await holdRefresh(page);
     await page.locator(`${BOTTOM_NAV} a[href="/reels"]`).dblclick();
     await expectIndicatorVisible(page);
-    // الهيدر ظاهر في الريلز (لم يُخفَ) فالمؤشر تحته.
+    // الهيدر ظاهر في الريلز (لم يُخفَ) فالمؤشر تحته، وبلا شريط قصص فمرجعه صف الهيدر.
     await expect(page.locator(INDICATOR)).toHaveClass(/is-below-header/);
+    await expect(page.locator(STORY_STRIP)).toHaveCount(0);
+    await expect.poll(
+      async () => (await readIndicatorPosition(page))?.anchor ?? null,
+      { timeout: 5_000 },
+    ).toBe('header');
     await releaseRefresh(page);
     await expectIndicatorHidden(page);
     expect(await refreshEvents(page), 'الضغط المزدوج طلب تحديثاً واحداً').toBe(1);
@@ -421,6 +475,17 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await expectIndicatorVisible(page);
     await expect(page.locator(INDICATOR)).toHaveClass(/is-below-header/);
+    await expect(page.locator(STORY_STRIP)).toHaveCount(0);
+    await expect.poll(
+      async () => (await readIndicatorPosition(page))?.anchor ?? null,
+      { timeout: 5_000 },
+    ).toBe('header');
+    const searchPosition = await readIndicatorPosition(page);
+    expect(searchPosition!.header, 'صف الهيدر مرسوم في البحث').not.toBeNull();
+    expect(
+      searchPosition!.top - searchPosition!.header!.bottom,
+      'المؤشر أسفل صف الهيدر بلا شريط قصص',
+    ).toBeGreaterThanOrEqual(6);
     // الحالة محفوظة أثناء التحديث: المصطلح كما هو (لا يُمسح ولا يتغير).
     await expect(input).toHaveValue('account_a');
 
@@ -454,6 +519,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     // بلا هيدر: المؤشر وحده قرب أعلى مساحة العرض لا تحته.
     await expect(page.locator(INDICATOR)).not.toHaveClass(/is-below-header/);
     await expect(page.locator(TOP_BAR)).toHaveCount(0);
+    await expect(page.locator(INDICATOR)).toHaveAttribute('data-aani-refresh-anchor', 'top');
     const top = await page.locator(INDICATOR).evaluate(element => element.getBoundingClientRect().top);
     expect(top, 'المؤشر قرب أعلى الشاشة').toBeLessThan(40);
 
@@ -485,6 +551,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await expect(page.locator(TOP_BAR)).toHaveClass(/is-hidden/);
     await expect(page.locator(INDICATOR)).not.toHaveClass(/is-below-header/);
+    await expect(page.locator(INDICATOR)).toHaveAttribute('data-aani-refresh-anchor', 'top');
     await expectIndicatorVisible(page);
     // الهيدر المخفي يخرج من الشاشة (حركة is-hidden مدتها 300ms) ولا يعود.
     await expectHiddenTopBar(page);
@@ -509,6 +576,109 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(errors).toEqual([]);
   });
 
+  test('موضع المؤشر عند اختلاف ارتفاع الهيدر ومساحة الأمان', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    const safeTopPx = 34;
+    const tallerHeader = (headerSelector: string) => page.evaluate(({ selector, safeTop }) => {
+      document.documentElement.style.setProperty('--aani-refresh-safe-top', safeTop);
+      const header = document.querySelector<HTMLElement>(selector);
+      if (header) header.style.paddingTop = '54px';
+      window.scrollTo(0, 0);
+    }, { selector: headerSelector, safeTop: `${safeTopPx}px` });
+
+    // 1) الرئيسية: هيدر أعلى + مساحة أمان — الموضع يبقى أسفل نهاية شريط القصص.
+    await openApp(page, '/feed');
+    await installRefreshGate(page);
+    await tallerHeader(TOP_HEADER);
+    await holdRefresh(page);
+    const feedPull = await pullDown(page, '.new-view');
+    test.skip(feedPull !== 'dispatched', `synthetic touch unavailable: ${feedPull}`);
+    await expectIndicatorVisible(page);
+    await expect.poll(
+      async () => (await readIndicatorPosition(page))?.anchor ?? null,
+      { timeout: 5_000 },
+    ).toBe('stories');
+    const feed = await readIndicatorPosition(page);
+    expect(feed!.stories, 'شريط القصص مرسوم').not.toBeNull();
+    expect(feed!.header, 'صف الهيدر مرسوم').not.toBeNull();
+    // الهيدر صار أعلى فعلاً، والشريط يليه: المرجع هو نهاية الشريط لا 72px ثابتة.
+    expect(feed!.header!.bottom, 'الهيدر الأعلى أطول من المعتاد').toBeGreaterThan(90);
+    expect(feed!.header!.bottom, 'شريط القصص بعد صف الهيدر').toBeLessThanOrEqual(feed!.stories!.top + 1);
+    expect(feed!.top - feed!.stories!.bottom, 'المؤشر أسفل القصص رغم الهيدر الأعلى').toBeGreaterThanOrEqual(6);
+    expect(feed!.top - feed!.stories!.bottom, 'المسافة البصرية 8px').toBeLessThanOrEqual(10);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+
+    // 2) البحث: بلا شريط قصص، هيدر أعلى + مساحة الأمان → المؤشر أسفل صف الهيدر.
+    await page.evaluate(() => {
+      window.history.pushState({}, '', '/search?auth=user');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    const input = page.locator(SEARCH_INPUT);
+    await expect(input).toBeVisible({ timeout: 15_000 });
+    await tallerHeader(TOP_HEADER);
+    await input.fill('account_a');
+    await expect(page.locator('.new-view a[href^="/profile/"]').first()).toBeVisible({ timeout: 15_000 });
+    await holdRefresh(page);
+    const searchPull = await pullDown(page, '.new-view');
+    test.skip(searchPull !== 'dispatched', `synthetic touch unavailable: ${searchPull}`);
+    await expectIndicatorVisible(page);
+    await expect.poll(
+      async () => (await readIndicatorPosition(page))?.anchor ?? null,
+      { timeout: 5_000 },
+    ).toBe('header');
+    const search = await readIndicatorPosition(page);
+    expect(await page.locator(STORY_STRIP).count(), 'لا شريط قصص في البحث').toBe(0);
+    expect(search!.header, 'صف الهيدر مرسوم في البحث').not.toBeNull();
+    expect(search!.header!.bottom, 'الهيدر الأعلى أطول من المعتاد').toBeGreaterThan(90);
+    expect(search!.top - search!.header!.bottom, 'المؤشر أسفل صف الهيدر').toBeGreaterThanOrEqual(6);
+    expect(search!.top - search!.header!.bottom, 'المسافة البصرية 8px').toBeLessThanOrEqual(10);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+
+    // 3) الريلز والهيدر مخفي: قرب الأعلى مع مساحة الأمان (34 + 12 = 46px).
+    await page.evaluate(() => {
+      window.history.pushState({}, '', '/reels?auth=user');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await expect(page.locator('.reels-container')).toBeVisible({ timeout: 15_000 });
+    await holdRefresh(page);
+    await page.locator(`${BOTTOM_NAV} a[href="/reels"]`).dblclick();
+    await expectIndicatorVisible(page);
+    const swipe = await swipeUp(page);
+    test.skip(swipe !== 'dispatched', `synthetic touch unavailable: ${swipe}`);
+    await expect(page.locator(TOP_BAR)).toHaveClass(/is-hidden/);
+    await expectHiddenTopBar(page);
+    await expect(page.locator(INDICATOR)).toHaveAttribute('data-aani-refresh-anchor', 'top');
+    const hiddenTop = await page.locator(INDICATOR).evaluate(element => element.getBoundingClientRect().top);
+    expect(hiddenTop, 'قرب الأعلى مع مساحة أمان 34px').toBeGreaterThanOrEqual(safeTopPx + 10);
+    expect(hiddenTop, 'قرب الأعلى مع مساحة أمان 34px').toBeLessThanOrEqual(safeTopPx + 14);
+    await expect(page.locator(TOP_BAR)).toHaveClass(/is-hidden/);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+
+    // 4) الملف الشخصي: بلا هيدر ولا شريط قصص، والمؤشر وحده قرب الأعلى.
+    await page.evaluate(() => {
+      window.history.pushState({}, '', '/profile?auth=user');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    const screen = page.locator('.profile-screen');
+    await expect(screen).toBeVisible({ timeout: 30_000 });
+    await expect(screen.locator('h1').first()).toBeVisible({ timeout: 30_000 });
+    await holdRefresh(page);
+    const profilePull = await pullDown(page, '.profile-screen');
+    test.skip(profilePull !== 'dispatched', `synthetic touch unavailable: ${profilePull}`);
+    await expectIndicatorVisible(page);
+    await expect(page.locator(INDICATOR)).toHaveAttribute('data-aani-refresh-anchor', 'top');
+    expect(await page.locator(TOP_BAR).count(), 'لا هيدر في الملف الشخصي').toBe(0);
+    const profileTop = await page.locator(INDICATOR).evaluate(element => element.getBoundingClientRect().top);
+    expect(profileTop, 'قرب الأعلى مع مساحة أمان 34px').toBeGreaterThanOrEqual(safeTopPx + 10);
+    expect(profileTop, 'قرب الأعلى مع مساحة أمان 34px').toBeLessThanOrEqual(safeTopPx + 14);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(errors).toEqual([]);
+  });
+
   test('المؤشر طبقة مستقلة: القصص والمحتوى والشريط السفلي لا تتحرك', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openApp(page, '/feed');
@@ -529,6 +699,8 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(during.documentScrollHeight, 'لا ارتفاع يُضاف للصفحة').toBe(before.documentScrollHeight);
     expect(during.topBar).toEqual(before.topBar);
     expect(during.storiesSlot).toEqual(before.storiesSlot);
+    expect(during.storiesStrip, 'ارتفاع شريط القصص وموضعه لا يتغيران').toEqual(before.storiesStrip);
+    expect(during.firstContent, 'موضع المحتوى (المنشورات) لا يتغير').toEqual(before.firstContent);
     expect(during.bottomNav).toEqual(before.bottomNav);
     // الشريط السفلي ما زال ظاهراً وقابلاً للنقر أثناء المؤشر.
     await expect(page.locator(BOTTOM_NAV)).toBeVisible();

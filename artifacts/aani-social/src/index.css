@@ -2858,14 +2858,19 @@ body.aani-immersive .unified-top-bar {
    ارتفاعاً ولا تدفع المنشورات ولا شريط القصص ولا الشريط السفلي، ولا تعترض اللمس
    أو التمرير (pointer-events: none). فوق الهيدر (50) والشريط السفلي (40) وتحت
    القوائم والنوافذ وشاشة الترحيب (12000). موضعها:
-   - تحت الهيدر الظاهر (is-below-header): أسفل صف الهيدر (68px) مع safe-area.
-   - بلا هيدر (الملف الشخصي، أو الريلز عند إخفاء الهيدر): قرب أعلى مساحة العرض
-     مع safe-area-inset-top، والهيدر المخفي يبقى مخفياً كما هو.
+   - عند ظهور الهيدر: يُقاس فعلياً في AaniRefreshIndicator (inline top) أسفل نهاية
+     شريط القصص (.unified-story-strip) في الرئيسية، وأسفل صف الهيدر
+     (.unified-top-header) في البحث والريلز — والمسافة البصرية 8px أسفلهما.
+   - القاعدة التالية بديل فقط إن تعذّر القياس، وهي أيضاً موضع ما بلا هيدر (الملف
+     الشخصي، أو الهيدر المخفي): قرب أعلى مساحة العرض مع safe-area-inset-top،
+     والهيدر المخفي يبقى مخفياً كما هو.
+   - --aani-refresh-safe-top متغيّر واحد لقيمة safe-area (افتراضه env الحقيقية):
+     تستعمله القاعدة ويتيح للاختبار التحقق من احترام مساحة الأمان.
    وحركة الرسم نفسها من .aani-welcome-* (AaniWordmark animation="welcome") بما
    فيها قاعدة prefers-reduced-motion — لا keyframes جديدة ولا حركة ثانية. */
 .aani-refresh-indicator {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  top: calc(var(--aani-refresh-safe-top, env(safe-area-inset-top, 0px)) + 12px);
   left: 50%;
   z-index: 60;
   display: flex;
@@ -2877,8 +2882,9 @@ body.aani-immersive .unified-top-bar {
   pointer-events: none;
 }
 
+/* بديل بلا قياس (أو إن تعذّر قياس شريط القصص/صف الهيدر): أسفل صف الهيدر (68px). */
 .aani-refresh-indicator.is-below-header {
-  top: calc(env(safe-area-inset-top, 0px) + 72px);
+  top: calc(var(--aani-refresh-safe-top, env(safe-area-inset-top, 0px)) + 72px);
 }
 
 .aani-refresh-wordmark {

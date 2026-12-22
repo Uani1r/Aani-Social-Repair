@@ -301,6 +301,20 @@ test('مؤشر Ani: يعيد رسم شعار الترحيب نفسه بلا دا
   assert.equal(indicator.includes("className={`aani-refresh-indicator${belowHeader ? ' is-below-header' : ''}`}"), true, 'موضعان: تحت الهيدر وبلا هيدر');
   assert.equal(indicator.includes("window.dispatchEvent"), false, 'لا يبدأ التحديث بنفسه');
   assert.equal(AANI_WELCOME_TIMELINE.hold.start + AANI_WELCOME_TIMELINE.hold.duration, 1750, 'تسلسل الترحيب كما هو');
+
+  // الموضع عند ظهور الهيدر يُقاس فعلياً من شريط القصص ثم صف الهيدر، لا رقم ثابت.
+  assert.equal(indicator.includes('export const AANI_REFRESH_ANCHOR_GAP_PX = 8;'), true, 'مسافة بصرية صغيرة أسفل المحتوى');
+  assert.equal(indicator.includes('const rect = element.getBoundingClientRect();'), true, 'قياس حقيقي لعنصر المحتوى');
+  assert.equal(indicator.includes('return rect.bottom;'), true, 'الموضع من نهاية العنصر المقيسة فعلياً');
+  assert.equal(indicator.includes("visibleBottomOf('.unified-story-strip')"), true, 'شريط القصص هو المرجع الأول في الرئيسية');
+  assert.equal(indicator.includes("visibleBottomOf('.unified-top-header')"), true, 'صف الهيدر مرجع البحث والريلز بلا شريط قصص');
+  assert.equal(indicator.includes('storiesBottom + AANI_REFRESH_ANCHOR_GAP_PX'), true, 'المؤشر أسفل نهاية شريط القصص بمسافة');
+  assert.equal(indicator.includes('headerBottom + AANI_REFRESH_ANCHOR_GAP_PX'), true, 'أو أسفل صف الهيدر بمسافة');
+  assert.equal(indicator.includes('data-aani-refresh-anchor={anchor}'), true, 'مصدر الموضع للاختبار');
+  assert.equal(indicator.includes('style={style}'), true, 'الموضع المقيس يُطبَّق inline بلا تغيير التخطيط');
+  assert.equal(indicator.includes("window.addEventListener('scroll', schedule, { passive: true })"), true, 'إعادة القياس مع التمرير');
+  assert.equal(indicator.includes("window.addEventListener('resize', schedule)"), true, 'وإعادة القياس مع تغيير المقاس');
+  assert.equal(indicator.includes('const anchor = placement?.anchor ?? (belowHeader ? \'header\' : \'top\');'), true, 'بلا قياس: أعلى الشاشة أو فوق');
 });
 
 test('الأنماط: دائرة التحديث القديمة أُزيلت ومؤشر Ani بلا خلفية ولا دائرة ولا اعتراض لمس', () => {
@@ -317,11 +331,11 @@ test('الأنماط: دائرة التحديث القديمة أُزيلت وم
   assert.match(indicator, /pointer-events:\s*none/, 'لا تعترض اللمس ولا التمرير');
   assert.match(indicator, /background:\s*transparent/, 'بلا خلفية');
   assert.match(indicator, /z-index:\s*60/, 'فوق الهيدر (50) والشريط السفلي وتحت النوافذ');
-  assert.match(indicator, /top:\s*calc\(env\(safe-area-inset-top, 0px\) \+ 12px\)/, 'قرب أعلى مساحة العرض مع safe-area');
+  assert.match(indicator, /top:\s*calc\(var\(--aani-refresh-safe-top, env\(safe-area-inset-top, 0px\)\) \+ 12px\)/, 'قرب أعلى مساحة العرض مع safe-area');
   assert.equal(/border\s*:|border-radius|box-shadow/.test(indicator), false, 'لا إطار ولا دائرة');
 
   const belowHeader = /\.aani-refresh-indicator\.is-below-header \{([^}]*)\}/.exec(css)?.[1] ?? '';
-  assert.match(belowHeader, /top:\s*calc\(env\(safe-area-inset-top, 0px\) \+ 72px\)/, 'تحت الهيدر (68px) حين يظهر');
+  assert.match(belowHeader, /top:\s*calc\(var\(--aani-refresh-safe-top, env\(safe-area-inset-top, 0px\)\) \+ 72px\)/, 'بديل أسفل صف الهيدر (68px) إن تعذّر القياس');
 
   const wordmark = /\.aani-refresh-wordmark \{([^}]*)\}/.exec(css)?.[1] ?? '';
   assert.match(wordmark, /width:\s*48px/, 'شعار صغير جداً');
