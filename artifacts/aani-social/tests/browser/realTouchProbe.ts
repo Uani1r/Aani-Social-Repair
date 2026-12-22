@@ -151,13 +151,13 @@ export async function openCdpTouch(page: Page): Promise<CdpTouch> {
     async start(x, y) {
       await cdp.send('Input.dispatchTouchEvent', {
         type: 'touchStart',
-        touchPoints: [{ x, y }],
+        touchPoints: [{ id: 1, x, y, radiusX: 1, radiusY: 1, force: 1 }],
       });
     },
     async move(x, y) {
       await cdp.send('Input.dispatchTouchEvent', {
         type: 'touchMove',
-        touchPoints: [{ x, y }],
+        touchPoints: [{ id: 1, x, y, radiusX: 1, radiusY: 1, force: 1 }],
       });
     },
     async end() {
