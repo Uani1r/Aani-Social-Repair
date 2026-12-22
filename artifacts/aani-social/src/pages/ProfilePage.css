@@ -63,13 +63,14 @@
 }
 
 /* كتلة الشعار واسم المستخدم داخل شريط الرأس: شعار Ani الرسمي ← فاصل عمودي ←
-   اسم المستخدم، بترتيب LTR واحد بلا كبسولة ولا خلفية ولا إطار ولا ظل. */
+   اسم المستخدم، بترتيب LTR واحد بلا كبسولة ولا خلفية ولا إطار ولا ظل. المسافتان
+   مستقلتان بهامشين (2px بعد الشعار للفاصل، و8px بعد الفاصل للاسم) فلا gap موحّد. */
 .profile-header-identity {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 0;
   min-width: 0;
   direction: ltr;
   padding: 0;
@@ -78,31 +79,34 @@
   box-shadow: none;
 }
 
-/* الشعار الرسمي: أبيض بخلفية شفافة وبحجم متناسق مع ارتفاع الشريط. */
+/* الشعار الرسمي: أبيض بخلفية شفافة بارتفاع 25px (لا يُلمس الرسم نفسه). */
 .profile-header-logo {
   display: block;
   flex-shrink: 0;
   width: auto;
-  height: 24px;
+  height: 25px;
   background: transparent;
 }
 
+/* الفاصل العمودي 1×25 بلون rgba(255,255,255,0.25)، وبعده 2px عن الشعار. */
 .profile-header-identity-separator {
   flex-shrink: 0;
   width: 1px;
-  height: 18px;
+  height: 25px;
+  margin-left: 2px;
   background: rgba(255, 255, 255, 0.25);
 }
 
-/* اسم المستخدم: بلا ظل ولا خلفية، ويُقصّ الطويل منه فلا يدفع أزرار الشريط. */
+/* اسم المستخدم: بلا ظل ولا خلفية، حجم الخط 16px، وقبله 8px عن الفاصل. */
 .profile-header-username {
   min-width: 0;
   overflow: hidden;
+  margin-left: 8px;
   padding: 0;
   border: 0;
   background: transparent;
   color: #F1F1F1;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: 0.3px;
   line-height: 1;

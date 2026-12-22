@@ -58,11 +58,11 @@ test('الكتلة داخل الشريط: AaniBrandLogo ثم الفاصل ثم �
   assert.equal(/\bshadow-/.test(block), false, 'لا ظل على الكتلة');
 });
 
-test('CSS الكتلة: flex وLTR وgap 10 بلا خلفية ولا إطار ولا ظل', () => {
+test('CSS الكتلة: flex وLTR ومسافتان مستقلتان (2px ثم 8px) بلا خلفية ولا إطار ولا ظل', () => {
   const identity = cssRule(PROFILE_CSS, '.profile-header-identity');
   assert.match(identity, /display:\s*flex/);
   assert.match(identity, /align-items:\s*center/);
-  assert.match(identity, /gap:\s*10px/);
+  assert.match(identity, /gap:\s*0/);
   assert.match(identity, /direction:\s*ltr/);
   assert.match(identity, /min-width:\s*0/);
   assert.match(identity, /padding:\s*0/);
@@ -72,14 +72,16 @@ test('CSS الكتلة: flex وLTR وgap 10 بلا خلفية ولا إطار و
   assert.equal(/border-radius/.test(identity), false, 'لا كبسولة');
 
   const logo = cssRule(PROFILE_CSS, '.profile-header-logo');
-  assert.match(logo, /height:\s*24px/);
+  assert.match(logo, /height:\s*25px/);
   assert.match(logo, /background:\s*transparent/);
   assert.match(logo, /flex-shrink:\s*0/);
+  assert.equal(/margin-left/.test(logo), false, 'المسافة الأولى على الفاصل لا على الشعار');
 
   const separator = cssRule(PROFILE_CSS, '.profile-header-identity-separator');
   assert.match(separator, /flex-shrink:\s*0/);
   assert.match(separator, /width:\s*1px/);
-  assert.match(separator, /height:\s*18px/);
+  assert.match(separator, /height:\s*25px/);
+  assert.match(separator, /margin-left:\s*2px/, 'Gap 1 بين الشعار والفاصل = 2px');
   assert.match(separator, /background:\s*rgba\(255,\s*255,\s*255,\s*0\.25\)/);
 
   const name = cssRule(PROFILE_CSS, '.profile-header-username');
@@ -88,6 +90,8 @@ test('CSS الكتلة: flex وLTR وgap 10 بلا خلفية ولا إطار و
   assert.match(name, /text-overflow:\s*ellipsis/);
   assert.match(name, /white-space:\s*nowrap/);
   assert.match(name, /color:\s*#F1F1F1/i);
+  assert.match(name, /font-size:\s*16px/);
+  assert.match(name, /margin-left:\s*8px/, 'Gap 2 بين الفاصل والاسم = 8px');
   assert.match(name, /font-weight:\s*600/);
   assert.match(name, /letter-spacing:\s*0\.3px/);
   assert.match(name, /line-height:\s*1;/);
