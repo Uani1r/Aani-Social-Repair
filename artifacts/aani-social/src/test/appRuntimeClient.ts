@@ -165,6 +165,11 @@ function profileRowFor(account: Account) {
   const fixtureUsername = typeof window !== 'undefined'
     ? (window as unknown as { __aaniProfileUsernameFixture?: unknown }).__aaniProfileUsernameFixture
     : undefined;
+  // حساب موثّق اختباري (`__aaniProfileVerifiedFixture`): يضبط is_verified في
+  // صف الملف وحده، فيُختبر ظهور شارة التوثيق في الشريط. بلا قيمة يبقى غير موثّق.
+  const fixtureVerified = typeof window !== 'undefined'
+    ? (window as unknown as { __aaniProfileVerifiedFixture?: unknown }).__aaniProfileVerifiedFixture
+    : undefined;
   return {
     id: account.id,
     username: typeof fixtureUsername === 'string' && fixtureUsername.length > 0
@@ -182,7 +187,7 @@ function profileRowFor(account: Account) {
     is_private: false,
     is_nearby_visible: false,
     is_deactivated: false,
-    is_verified: false,
+    is_verified: fixtureVerified === true,
     show_city: false,
     show_job: false,
     show_birth_date: false,
