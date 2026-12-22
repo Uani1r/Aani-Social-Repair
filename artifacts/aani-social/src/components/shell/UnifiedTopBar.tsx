@@ -43,7 +43,7 @@ export default function UnifiedTopBar({
 }: UnifiedTopBarProps) {
   // السحب للتحديث من الهيدر يستعمل خطاف السحب المشترك نفسه (العتبة والمحور
   // والسير وشرط بداية الصفحة) بدل معالج ثانٍ بعتبات مختلفة: لا تكرار للطلب
-  // ولا preventDefault، والعرض لمؤشر Ani الموحّد في Shell وحده.
+  // ولا منع للتمرير، والعرض لمؤشر Ani الموحّد في Shell وحده.
   const pullRefreshHandlers = usePullRefresh({
     onRefresh: () => {
       // يبدأ التحديث الفعلي وحده (requestContentRefresh في Shell): مؤشر Ani يظهر
