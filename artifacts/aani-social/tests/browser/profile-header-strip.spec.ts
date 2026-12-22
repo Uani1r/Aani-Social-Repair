@@ -114,9 +114,19 @@ async function openProfile(page: Page, fixture: ProfileFixture = {}): Promise<vo
   await expect(page.locator(COVER)).toBeVisible({ timeout: 30_000 });
 }
 
-/** قراءة مشتركة للقياسات مع حقول الكتلة التفصيلية. */
-async function measureBlock(page: Page): Promise<BlockSnapshot> {
-  return page.evaluate(({ selectors }) => {
+/**
+ * قراءة مشتركة للقياسات مع حقول الكتلة التفصيلية. عند تمرير scrollTo يتم التمرير
+ * والقياس في التقييم نفسه (بينهما إطارا عرض فقط) فلا تفصل بينهما استعادة تمرير
+ * متأخرة من التطبيق، فتبقى اللقطة متسقة: قيمة التمرير وما ظهر على الشاشة معها.
+ */
+async function measureBlock(page: Page, scrollTo: number | null = null): Promise<BlockSnapshot> {
+  return page.evaluate(async ({ selectors, target }) => {
+    if (target !== null) {
+      window.scrollTo(0, target);
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+      });
+    }
     const rectOf = (element: Element | null): Rect | null => {
       if (!element) return null;
       const rect = element.getBoundingClientRect();
@@ -250,6 +260,7 @@ async function measureBlock(page: Page): Promise<BlockSnapshot> {
       popularity: POPULARITY,
       nav: NAV,
     },
+    target: scrollTo,
   });
 }
 
@@ -267,14 +278,28 @@ async function scrollWindowTo(page: Page, top: number): Promise<number> {
   return page.evaluate(() => (document.scrollingElement ?? document.documentElement).scrollTop);
 }
 
-/** يمرّر الصفحة مسافة كبيرة فعلاً عبر النافذة الحقيقية ويعيد قيمة التمرير. */
-async function scrollLarge(page: Page, snapshot: BlockSnapshot): Promise<number> {
+/**
+ * لقطة متمرّرة: التمرير والقياس في تقييم واحد (measureBlock)، ويُعاد التمرير
+ * داخل الانتظار حتى تثبت اللقطة على تمرير حقيقي فلا تسبقها استعادة تمرير
+ * متأخرة من التطبيق فتظهر الصفحة في أعلاها بينما نتوقعها متمرّرة.
+ */
+async function scrolledBlock(page: Page, target: number): Promise<BlockSnapshot> {
+  let snapshot = await measureBlock(page, target);
+  await expect.poll(async () => {
+    snapshot = await measureBlock(page, target);
+    return snapshot.scrollTop;
+  }, { timeout: 10_000 }).toBeGreaterThanOrEqual(Math.max(0, Math.round(target) - 2));
+  return snapshot;
+}
+
+/** يمرّر الصفحة مسافة كبيرة فعلاً عبر النافذة الحقيقية ويعيد لقطة التمرير. */
+async function scrollLarge(page: Page, snapshot: BlockSnapshot): Promise<BlockSnapshot> {
   const maxScroll = snapshot.scrollHeight - snapshot.viewportHeight;
   expect(maxScroll, 'صفحة الملف أطول من الشاشة فتتمرّر').toBeGreaterThan(200);
   const target = Math.min(520, maxScroll - 10);
-  const scrolledTop = await scrollWindowTo(page, target);
-  expect(scrolledTop, 'التمرير حدث فعلاً على نافذة الصفحة').toBeCloseTo(target, 0);
-  return scrolledTop;
+  const scrolled = await scrolledBlock(page, target);
+  expect(scrolled.scrollTop, 'التمرير حدث فعلاً على نافذة الصفحة').toBeCloseTo(target, 0);
+  return scrolled;
 }
 
 /** لمسة سحب للتحديث على صفحة الملف (start → move × 6 → end). */
@@ -454,10 +479,8 @@ test.describe('شريط رأس الملف الشخصي', () => {
       before: evidenceSummary(before, before.scrollTop),
     });
 
-    // تمرير الصفحة مسافة كبيرة عبر النافذة الحقيقية.
-    const scrolledTop = await scrollLarge(page, before);
-
-    const after = await measureBlock(page);
+    // تمرير الصفحة مسافة كبيرة عبر النافذة الحقيقية (التمرير والقياس في لقطة واحدة).
+    const after = await scrollLarge(page, before);
     // الشريط كاملاً ثابت عند أعلى الشاشة بنفس الارتفاع والمحاذاة والخلفية.
     expect(after.strip.top, 'الشريط يبقى عند أعلى الشاشة أثناء التمرير').toBeCloseTo(0, 0);
     expect(after.strip.height, 'ارتفاع الشريط لا يتغير').toBeCloseTo(before.strip.height, 0);
@@ -499,7 +522,7 @@ test.describe('شريط رأس الملف الشخصي', () => {
     // الغلاف يتحرك بمقدار التمرير نفسه بلا قفزة، والصورة الشخصية والأبعاد كما هي.
     expect(after.cover, 'الغلاف باقٍ').not.toBeNull();
     expect(before.cover!.top - after.cover!.top, 'الغلاف تحرك بمقدار التمرير نفسه بلا قفزة')
-      .toBeCloseTo(scrolledTop - before.scrollTop, 0);
+      .toBeCloseTo(after.scrollTop - before.scrollTop, 0);
     expect(after.cover!.height, 'ارتفاع الغلاف لم يتغير').toBeCloseTo(before.cover!.height, 0);
     expect(after.avatar!.width, 'عرض الصورة الشخصية لم يتغير').toBeCloseTo(before.avatar!.width, 0);
     expect(after.avatar!.height, 'ارتفاع الصورة الشخصية لم يتغير')
@@ -705,13 +728,12 @@ test.describe('شريط رأس الملف الشخصي', () => {
       .toBeCloseTo(safe.strip.bottom, 0);
 
     // الشريط يبقى مثبتاً أثناء التمرير مع مساحة الأمان، والغلاف يتحرك بلا قفزة.
-    const scrolledTop = await scrollLarge(page, safe);
-    const scrolled = await measureBlock(page);
+    const scrolled = await scrollLarge(page, safe);
     expect(scrolled.strip.top, 'الشريط يبقى عند أعلى الشاشة').toBeCloseTo(0, 0);
     expect(scrolled.strip.height, 'ارتفاع الشريط ثابت مع مساحة الأمان')
       .toBeCloseTo(safe.strip.height, 0);
     expect(safe.cover!.top - scrolled.cover!.top, 'الغلاف تحرك بمقدار التمرير')
-      .toBeCloseTo(scrolledTop - safe.scrollTop, 0);
+      .toBeCloseTo(scrolled.scrollTop - safe.scrollTop, 0);
     expect(scrolled.scrollHeight, 'ارتفاع الصفحة ثابت').toBe(safe.scrollHeight);
     expect(scrolled.identity!.top, 'الكتلة تبقى تحت مساحة الأمان أثناء التمرير')
       .toBeGreaterThanOrEqual(scrolled.strip.top + safeTop);
