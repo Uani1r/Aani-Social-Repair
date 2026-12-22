@@ -757,13 +757,18 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
         capture();
       };
       const observer = new MutationObserver(schedule);
-      document.addEventListener('DOMContentLoaded', () => {
-        observer.observe(document.documentElement, { childList: true, subtree: true });
-        schedule();
-      });
+      // ابدأ المراقبة فوراً على المستند (قبل DOMContentLoaded): مع تقليل الحركة
+      // تكون حياة الشاشة قصيرة (250ms + 80ms) وقد تُركَّب وتُزال قبل وصول حدث
+      // DOMContentLoaded في WebKit، فلا تُلتقط الحالة إطلاقاً.
+      observer.observe(document, { childList: true, subtree: true });
+      schedule();
+      document.addEventListener('DOMContentLoaded', schedule);
     });
     const startedAt = Date.now();
     await openColdStart(page, '/feed', '?auth=user');
+    await expect.poll(() => page.evaluate(() => (
+      window as unknown as { __aaniWelcomeSnapshot?: unknown }
+    ).__aaniWelcomeSnapshot !== undefined), { timeout: 15_000 }).toBe(true);
     await expect(page.locator(WELCOME)).toHaveCount(0, { timeout: 15_000 });
     await expect(page.locator(APP_CONTENT)).toBeVisible({ timeout: 15_000 });
 
