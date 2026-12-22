@@ -7,11 +7,26 @@
   font-family: 'Noto Kufi Arabic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
+/* شريط الرأس يبقى كاملاً ظاهراً أثناء تمرير صفحة الملف: sticky في تدفق الصفحة
+   نفسه (لا fixed ولا عنصر تعويض، فلا قفزة ولا مساحة فارغة ولا تكرار ارتفاع)،
+   يلتصق بأعلى نافذة التمرير الحقيقية (top: 0) ومساحة الأمان محفوظة ببطانته
+   العلوية نفسها، فوق الغلاف والمحتوى (z-index) وتحت الشريط السفلي (40). */
 .profile-header-container {
-  position: relative;
+  position: sticky;
+  top: 0;
+  z-index: 35;
   width: 100%;
   padding-top: env(safe-area-inset-top, 44px);
   background: #000;
+}
+
+/* body و#root (في index.css) تحملان overflow-x: hidden، فيصبحان مستوعبَي تمرير
+   بارتفاع تلقائي لا يتمرّران، فيتوقف عندهما sticky بدل نافذة الصفحة. على صفحة
+   الملف وحدها يُستبدل القصّ بـclip (لا ينشئ مستوعب تمرير) فتبقى النافذة هي
+   حاوية التمرير الحقيقية، وبقية الصفحات كما هي تماماً. */
+body:has(.app-frame.is-profile),
+#root:has(.app-frame.is-profile) {
+  overflow-x: clip;
 }
 
 /* كتلة الشعار واسم المستخدم داخل شريط الرأس: شعار Ani الرسمي ← فاصل عمودي ←
