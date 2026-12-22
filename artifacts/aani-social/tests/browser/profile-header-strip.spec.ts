@@ -697,16 +697,16 @@ test.describe('شريط رأس الملف الشخصي', () => {
     expect(block.identityStyle.transform, 'الكتلة الثلاثية وحدها تقترب 2px من الغلاف')
       .toBe('matrix(1, 0, 0, 1, 0, 2)');
     expect(block.logo!.right, 'الشعار قبل الفاصل').toBeLessThanOrEqual(block.separator!.left + 0.5);
-    expect(block.separator!.left - block.logo!.right, 'Gap 1 بين الشعار والفاصل 1px')
-      .toBeCloseTo(1, 0);
-    // إطار القصّ 176 130 160 244 يترك 4 وحدات (≈0.46px) بعد طرف الرمز الأبيض
-    // عن يمين صندوق الشعار، فالمسافة المرئية بين الرمز الظاهر والفاصل ≈1.46px.
+    expect(block.separator!.left - block.logo!.right, 'Gap 1 بين الشعار والفاصل 3px')
+      .toBeCloseTo(3, 0);
+    // إطار القصّ 176 130 160 244 يترك 4 وحدات (≈0.43px) بعد طرف الرمز الأبيض
+    // عن يمين صندوق الشعار، فالمسافة المرئية بين الرمز الظاهر والفاصل ≈3.43px.
     expect(block.logoGlyph!.right, 'الرمز الظاهر داخل صندوق الشعار')
       .toBeLessThanOrEqual(block.logo!.right + 0.01);
     const visibleGap = block.separator!.left - block.logoGlyph!.right;
-    expect(visibleGap, 'المسافة المرئية بين الرمز الأبيض والفاصل 1px + هامش القصّ')
-      .toBeGreaterThan(1);
-    expect(visibleGap, 'إطار القصّ يزيل الفراغ الكبير بعد الرمز').toBeLessThan(2);
+    expect(visibleGap, 'المسافة المرئية بين الرمز الأبيض والفاصل 3px + هامش القصّ')
+      .toBeGreaterThan(3);
+    expect(visibleGap, 'إطار القصّ يزيل الفراغ الكبير بعد الرمز').toBeLessThan(4);
     expect(block.separator!.right, 'الفاصل قبل الاسم').toBeLessThanOrEqual(block.username!.left + 0.5);
     expect(block.username!.left - block.separator!.right, 'Gap 2 بين الفاصل والاسم 8px')
       .toBeCloseTo(8, 0);
@@ -723,13 +723,14 @@ test.describe('شريط رأس الملف الشخصي', () => {
     expect(block.logoMark.stroke, 'رمز الشعار أبيض').toBe('#FFFFFF');
     expect(block.logoMark.fullBackgroundRect, 'بلا خلفية سوداء كاملة حول الشعار').toBe(false);
     expect(block.logoStyle.background, 'خلفية الشعار شفافة').toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
-    expect(block.logo!.height, 'صندوق الشعار 28px (الرمز الظاهر نحو 25px)').toBeCloseTo(28, 0);
-    // الرمز الأبيض الظاهر (هندسة المسارين مع نصف عرض الخط) يساوي ارتفاع الفاصل.
+    expect(block.logo!.height, 'صندوق الشعار 26px (الرمز الظاهر نحو 23.2px)').toBeCloseTo(26, 0);
+    // الرمز الأبيض الظاهر (هندسة المسارين مع نصف عرض الخط) = 218/244 من الصندوق.
     expect(block.logoGlyph, 'الرمز الأبيض الظاهر مرسوم').not.toBeNull();
-    expect(block.logoGlyph!.height, 'ارتفاع الرمز الظاهر = ارتفاع الفاصل 25px')
-      .toBeCloseTo(block.separator!.height, 0);
-    expect(block.logoGlyph!.height, 'ارتفاع الرمز الظاهر 25px').toBeCloseTo(25, 0);
-    expect(block.logoGlyph!.height, 'الرمز الظاهر أكبر من 22.3px السابقة').toBeGreaterThan(24);
+    expect(block.logoGlyph!.height, 'ارتفاع الرمز الظاهر ≈23.2px')
+      .toBeCloseTo((26 * 218) / 244, 0);
+    expect(block.logoGlyph!.height, 'ارتفاع الرمز الظاهر أقل من ارتفاع الفاصل 25px')
+      .toBeLessThan(block.separator!.height);
+    expect(block.logoGlyph!.height, 'الرمز الظاهر أكبر من 22.3px السابقة').toBeGreaterThan(22.3);
     expect(block.logoGlyph!.top, 'الرمز الظاهر داخل صندوق الشعار')
       .toBeGreaterThanOrEqual(block.logo!.top);
     expect(block.logoGlyph!.bottom, 'الرمز الظاهر داخل صندوق الشعار')
@@ -805,18 +806,17 @@ test.describe('شريط رأس الملف الشخصي', () => {
     await openProfile(page, { popularity: 1234 });
     const head = await measureBlock(page);
 
-    // HEAD: إطار قصّ 176 130 160 244 وارتفاع 28px ⇒ رمز ظاهر ≈25px مساوياً
-    // لارتفاع الفاصل، ومسافة 1px للفاصل و8px للاسم، والكتلة أدنى بـ2px.
+    // HEAD: إطار قصّ 176 130 160 244 وارتفاع 26px ⇒ رمز ظاهر ≈23.2px،
+    // ومسافة 3px للفاصل و8px للاسم، والكتلة أدنى بـ2px.
     expect(head.logoMark.viewBox, 'إطار قصّ حول الرمز').toBe('176 130 160 244');
-    expect(head.logo!.height, 'صندوق الشعار 28px').toBeCloseTo(28, 0);
+    expect(head.logo!.height, 'صندوق الشعار 26px').toBeCloseTo(26, 0);
     expect(head.logoGlyph, 'الرمز الأبيض الظاهر مرسوم').not.toBeNull();
-    expect(head.logoGlyph!.height, 'الرمز الظاهر ≈ ارتفاع الفاصل 25px')
-      .toBeCloseTo(head.separator!.height, 0);
-    expect(head.logoGlyph!.height, 'الرمز الظاهر 25px').toBeCloseTo(25, 0);
+    expect(head.logoGlyph!.height, 'الرمز الظاهر ≈23.2px (218/244 × 26)')
+      .toBeCloseTo((26 * 218) / 244, 0);
     expect(head.separator!.height, 'ارتفاع الفاصل 25px').toBeCloseTo(25, 0);
     expect(head.separator!.width, 'عرض الفاصل 1px').toBeCloseTo(1, 1);
-    expect(head.separator!.left - head.logo!.right, 'الشعار ← الفاصل 1px')
-      .toBeCloseTo(1, 0);
+    expect(head.separator!.left - head.logo!.right, 'الشعار ← الفاصل 3px')
+      .toBeCloseTo(3, 0);
     expect(head.username!.left - head.separator!.right, 'الفاصل ← الاسم 8px')
       .toBeCloseTo(8, 0);
     expect(head.usernameStyle.fontSize, 'حجم خط الاسم 16px').toBe('16px');
@@ -839,7 +839,7 @@ test.describe('شريط رأس الملف الشخصي', () => {
       .toBeGreaterThanOrEqual(head.logo!.top);
     expect(head.logoGlyph!.bottom, 'الرسم لا يتجاوز حدود SVG أسفل')
       .toBeLessThanOrEqual(head.logo!.bottom + 0.01);
-    expect(head.logoGlyph!.height, 'الرسم لا ينقص بسبب إطار القصّ (≈25 من 28)')
+    expect(head.logoGlyph!.height, 'الرسم لا ينقص بسبب إطار القصّ (≈23.2 من 26)')
       .toBeGreaterThan(head.logo!.height - 3.5);
 
     await saveEvidence(page, browserName, 'head', {
@@ -905,15 +905,15 @@ test.describe('شريط رأس الملف الشخصي', () => {
       // الشعار والفاصل لا ينكمشان: flex-shrink: 0 والأبعاد كما هي.
       expect(snapshot.logoStyle.flexShrink, `${width}: الشعار بلا انكماش`).toBe('0');
       expect(snapshot.separatorStyle.flexShrink, `${width}: الفاصل بلا انكماش`).toBe('0');
-      expect(snapshot.logo!.height, `${width}: ارتفاع الشعار 28px`).toBeCloseTo(28, 0);
+      expect(snapshot.logo!.height, `${width}: ارتفاع الشعار 26px`).toBeCloseTo(26, 0);
       expect(snapshot.logo!.width, `${width}: عرض الشعار من النسبة 160:244`)
-        .toBeCloseTo((28 * 160) / 244, 0);
+        .toBeCloseTo((26 * 160) / 244, 0);
       expect(snapshot.separator!.width, `${width}: عرض الفاصل 1px`).toBeCloseTo(1, 1);
       expect(snapshot.separator!.height, `${width}: ارتفاع الفاصل 25px`)
         .toBeCloseTo(25, 0);
       expect(snapshot.logoGlyph, `${width}: الرمز الأبيض الظاهر مرسوم`).not.toBeNull();
-      expect(snapshot.logoGlyph!.height, `${width}: الرمز الظاهر 25px`)
-        .toBeCloseTo(25, 0);
+      expect(snapshot.logoGlyph!.height, `${width}: الرمز الظاهر ≈23.2px`)
+        .toBeCloseTo((26 * 218) / 244, 0);
       // الاسم يقتطع عند الحاجة، ولا يتجاوز الكتلة ولا يدفع الزر أو الشعبية.
       expect(snapshot.usernameStyle.textOverflow, `${width}: قصّ الاسم بنقاط`)
         .toBe('ellipsis');
@@ -945,7 +945,7 @@ test.describe('شريط رأس الملف الشخصي', () => {
     const snapshot = await measureBlock(page);
     await expect(page.locator(LOGO)).toBeVisible();
     expect(snapshot.logoGlyph, 'الرمز الأبيض الظاهر مرسوم').not.toBeNull();
-    expect(snapshot.logoGlyph!.height, 'الرمز الظاهر 25px').toBeCloseTo(25, 0);
+    expect(snapshot.logoGlyph!.height, 'الرمز الظاهر ≈23.2px').toBeCloseTo((26 * 218) / 244, 0);
     expect(snapshot.separator, 'الفاصل لا يظهر بلا اسم').toBeNull();
     expect(snapshot.username, 'عنصر الاسم لا يظهر بلا اسم').toBeNull();
     expect(snapshot.identity, 'الكتلة مرسومة بالشعار وحده').not.toBeNull();
