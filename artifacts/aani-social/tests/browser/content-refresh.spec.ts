@@ -32,6 +32,8 @@ const TOP_HEADER = '.unified-top-header';
 const INDICATOR = '.aani-refresh-indicator';
 const STORY_STRIP = '.unified-story-strip';
 const STORY_ITEM = '.unified-story-item';
+const HEADER_LOGO = '.unified-top-header .unified-wordmark-logo';
+const HEADER_CONTROLS = '.unified-nearby-button, .unified-actions-section button, .unified-profile-section';
 const OLD_INDICATORS = '.refresh-zone, .refresh-icon-wrapper, .refresh-logo, .spinner-circle, .refresh-zone.loading';
 const SEARCH_INPUT = 'input[aria-label="ابحث عن الاسم أو اسم المستخدم"]';
 const ACCOUNT_A_ID = 'a0000000-0000-4000-8000-00000000000a';
@@ -297,39 +299,80 @@ async function expectIndicatorVisible(page: Page): Promise<void> {
   expect(style.mark!.height, 'شعار صغير جداً').toBeLessThanOrEqual(56);
 }
 
-/** قياس موضع المؤشر أسفل المحتوى الظاهر فعلياً (شريط القصص ثم صف الهيدر). */
+/** مستطيل مقيس لعنصر ظاهر (أو null إن لم يُرسم). */
+type MeasuredBox = {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  width: number;
+  height: number;
+  cx: number;
+  cy: number;
+};
+
+/** هل يتقاطع مستطيلان فعلياً على الشاشة؟ (تقاطع صفري بإطار فرعي لا يُحتسب) */
+function rectsOverlap(a: MeasuredBox, b: MeasuredBox): boolean {
+  return a.left < b.right - 0.5
+    && a.right > b.left + 0.5
+    && a.top < b.bottom - 0.5
+    && a.bottom > b.top + 0.5;
+}
+
+/** قياس موضع المؤشر فعلياً: شعار Ani في الهيدر وصف الهيدر وشريط القصص والأزرار. */
 async function readIndicatorPosition(page: Page) {
-  return page.evaluate(({ indicatorSelector, storiesSelector, itemsSelector, headerSelector }) => {
+  return page.evaluate(({
+    indicatorSelector,
+    storiesSelector,
+    itemsSelector,
+    headerSelector,
+    logoSelector,
+    controlsSelector,
+  }) => {
     const indicator = document.querySelector<HTMLElement>(indicatorSelector);
     if (!indicator) return null;
-    const boxOf = (selector: string) => {
-      const element = document.querySelector<HTMLElement>(selector);
+    const measure = (element: Element | null): MeasuredBox | null => {
       if (!element) return null;
       const rect = element.getBoundingClientRect();
-      return { top: rect.top, bottom: rect.bottom, height: rect.height };
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      return {
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        width: rect.width,
+        height: rect.height,
+        cx: rect.left + rect.width / 2,
+        cy: rect.top + rect.height / 2,
+      };
     };
-    const itemBottoms = Array.from(document.querySelectorAll<HTMLElement>(itemsSelector))
-      .map((item) => {
-        const rect = item.getBoundingClientRect();
-        return rect.height > 0 ? rect.bottom : null;
-      })
-      .filter((value): value is number => value !== null);
-    const rect = indicator.getBoundingClientRect();
+    const boxesOf = (selector: string): MeasuredBox[] => Array.from(document.querySelectorAll<HTMLElement>(selector))
+      .map(element => measure(element))
+      .filter((box): box is MeasuredBox => box !== null);
+    const box = measure(indicator);
+    if (!box) return null;
+    const storyItems = boxesOf(itemsSelector);
     return {
       anchor: indicator.getAttribute('data-aani-refresh-anchor'),
-      top: rect.top,
-      bottom: rect.bottom,
-      height: rect.height,
-      stories: boxOf(storiesSelector),
-      header: boxOf(headerSelector),
-      storyItemsCount: itemBottoms.length,
-      storyItemsBottom: itemBottoms.length > 0 ? Math.max(...itemBottoms) : null,
+      box,
+      stories: measure(document.querySelector(storiesSelector)),
+      header: measure(document.querySelector(headerSelector)),
+      logo: measure(document.querySelector(logoSelector)),
+      storyItems,
+      buttons: boxesOf(controlsSelector),
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      storyItemsBottom: storyItems.length > 0
+        ? Math.max(...storyItems.map(item => item.bottom))
+        : null,
     };
   }, {
     indicatorSelector: INDICATOR,
     storiesSelector: STORY_STRIP,
     itemsSelector: STORY_ITEM,
     headerSelector: TOP_HEADER,
+    logoSelector: HEADER_LOGO,
+    controlsSelector: HEADER_CONTROLS,
   });
 }
 
@@ -372,28 +415,36 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
 
     await expectIndicatorVisible(page);
-    // الهيدر ظاهر في الرئيسية (تدفق طبيعي) فالمؤشر تحته — وتحديداً أسفل نهاية
-    // شريط القصص لا أسفل صف الهيدر فقط.
+    // الهيدر ظاهر في الرئيسية (تدفق طبيعي): المؤشر يُقاس من شعار Ani نفسه
+    // ويظهر مباشرة أسفله — لا أسفل شريط القصص ولا في منطقة المنشورات.
     await expect(page.locator(INDICATOR)).toHaveClass(/is-below-header/);
     await expect.poll(
       async () => (await readIndicatorPosition(page))?.anchor ?? null,
       { timeout: 5_000 },
-    ).toBe('stories');
+    ).toBe('logo');
     const below = await readIndicatorPosition(page);
-    expect(below, 'المؤشر وشريط القصص موجودان').not.toBeNull();
+    expect(below, 'المؤشر وشعار Ani موجودان').not.toBeNull();
+    expect(below!.logo, 'شعار Ani مرسوم في الهيدر').not.toBeNull();
+    expect(below!.logo!.height, 'شعار Ani له ارتفاع مرئي').toBeGreaterThan(0);
+    const logoGap = below!.box.top - below!.logo!.bottom;
+    expect(logoGap, 'المؤشر أسفل نهاية شعار Ani مباشرة').toBeGreaterThanOrEqual(3);
+    expect(logoGap, 'مسافة بصرية صغيرة أسفل الشعار').toBeLessThanOrEqual(9);
+    // في منتصف الشاشة أفقياً وعلى محور الشعار نفسه.
+    expect(Math.abs(below!.box.cx - below!.viewportWidth / 2), 'في منتصف الشاشة أفقياً')
+      .toBeLessThanOrEqual(2);
+    expect(Math.abs(below!.box.cx - below!.logo!.cx), 'على محور شعار Ani').toBeLessThanOrEqual(3);
+    // ليس أسفل شريط القصص: أعلاه يقع فوق نهاية الشريط.
     expect(below!.stories, 'شريط القصص مرسوم في الرئيسية').not.toBeNull();
     expect(below!.stories!.height, 'شريط القصص له ارتفاع مرئي').toBeGreaterThan(0);
-    const storiesGap = below!.top - below!.stories!.bottom;
-    expect(storiesGap, 'المؤشر أسفل نهاية شريط القصص بمسافة واضحة').toBeGreaterThanOrEqual(6);
-    expect(storiesGap, 'المسافة البصرية 8px أسفل الشريط').toBeLessThanOrEqual(10);
-    // صف الهيدر أعلى من نهاية الشريط: الموضع ليس 72px من أعلى الشاشة وحدها.
-    expect(below!.header, 'صف الهيدر مرسوم').not.toBeNull();
-    expect(below!.header!.bottom, 'الشريط بعد صف الهيدر').toBeLessThanOrEqual(below!.stories!.top + 1);
-    // المؤشر لا يغطي صور القصص ولا أسماء أصحابها: كل عناصر الشريط فوقه.
-    expect(below!.storyItemsCount, 'عناصر القصص مرئية في الشريط').toBeGreaterThan(0);
-    expect(below!.storyItemsBottom, 'نهاية عناصر القصص').not.toBeNull();
-    expect(below!.top, 'المؤشر لا يغطي صور القصص ولا أسماء أصحابها')
-      .toBeGreaterThan(below!.storyItemsBottom! + 4);
+    expect(below!.box.top, 'المؤشر ليس أسفل شريط القصص').toBeLessThan(below!.stories!.bottom);
+    // لا يغطي أزرار الهيدر ولا شعاره ولا عناصر القصص.
+    expect(below!.buttons.length, 'أزرار الهيدر مرسومة').toBeGreaterThan(0);
+    for (const button of below!.buttons) {
+      expect(rectsOverlap(below!.box, button), 'المؤشر لا يغطي أزرار الهيدر').toBe(false);
+    }
+    for (const item of below!.storyItems) {
+      expect(rectsOverlap(below!.box, item), 'المؤشر لا يغطي القصص').toBe(false);
+    }
 
     // الرسم يتكرر بهدوء أثناء التحديث الطويل (إعادة تركيب الشعار بمؤقّت الدورة)
     // والمؤشر لا يختفي بمؤقّت شكلي والجلب ما زال جارياً.
@@ -483,9 +534,13 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     const searchPosition = await readIndicatorPosition(page);
     expect(searchPosition!.header, 'صف الهيدر مرسوم في البحث').not.toBeNull();
     expect(
-      searchPosition!.top - searchPosition!.header!.bottom,
+      searchPosition!.box.top - searchPosition!.header!.bottom,
       'المؤشر أسفل صف الهيدر بلا شريط قصص',
-    ).toBeGreaterThanOrEqual(6);
+    ).toBeGreaterThanOrEqual(4);
+    expect(
+      searchPosition!.box.top - searchPosition!.header!.bottom,
+      'المسافة البصرية 6px أسفل صف الهيدر',
+    ).toBeLessThanOrEqual(8);
     // الحالة محفوظة أثناء التحديث: المصطلح كما هو (لا يُمسح ولا يتغير).
     await expect(input).toHaveValue('account_a');
 
@@ -597,15 +652,16 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await expect.poll(
       async () => (await readIndicatorPosition(page))?.anchor ?? null,
       { timeout: 5_000 },
-    ).toBe('stories');
+    ).toBe('logo');
     const feed = await readIndicatorPosition(page);
     expect(feed!.stories, 'شريط القصص مرسوم').not.toBeNull();
     expect(feed!.header, 'صف الهيدر مرسوم').not.toBeNull();
-    // الهيدر صار أعلى فعلاً، والشريط يليه: المرجع هو نهاية الشريط لا 72px ثابتة.
+    expect(feed!.logo, 'شعار Ani مرسوم').not.toBeNull();
+    // الهيدر صار أعلى فعلاً، والشعار انتقل معه: المؤشر يتبعه لا رقمًا ثابتًا.
     expect(feed!.header!.bottom, 'الهيدر الأعلى أطول من المعتاد').toBeGreaterThan(90);
-    expect(feed!.header!.bottom, 'شريط القصص بعد صف الهيدر').toBeLessThanOrEqual(feed!.stories!.top + 1);
-    expect(feed!.top - feed!.stories!.bottom, 'المؤشر أسفل القصص رغم الهيدر الأعلى').toBeGreaterThanOrEqual(6);
-    expect(feed!.top - feed!.stories!.bottom, 'المسافة البصرية 8px').toBeLessThanOrEqual(10);
+    expect(feed!.logo!.bottom, 'شعار Ani تحرّك مع الهيدر الأعلى').toBeGreaterThan(70);
+    expect(feed!.box.top - feed!.logo!.bottom, 'المؤشر أسفل الشعار رغم الهيدر الأعلى').toBeGreaterThanOrEqual(3);
+    expect(feed!.box.top - feed!.logo!.bottom, 'مسافة بصرية صغيرة أسفل الشعار').toBeLessThanOrEqual(9);
     await releaseRefresh(page);
     await expectIndicatorHidden(page);
 
@@ -631,8 +687,8 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(await page.locator(STORY_STRIP).count(), 'لا شريط قصص في البحث').toBe(0);
     expect(search!.header, 'صف الهيدر مرسوم في البحث').not.toBeNull();
     expect(search!.header!.bottom, 'الهيدر الأعلى أطول من المعتاد').toBeGreaterThan(90);
-    expect(search!.top - search!.header!.bottom, 'المؤشر أسفل صف الهيدر').toBeGreaterThanOrEqual(6);
-    expect(search!.top - search!.header!.bottom, 'المسافة البصرية 8px').toBeLessThanOrEqual(10);
+    expect(search!.box.top - search!.header!.bottom, 'المؤشر أسفل صف الهيدر').toBeGreaterThanOrEqual(4);
+    expect(search!.box.top - search!.header!.bottom, 'المسافة البصرية 6px').toBeLessThanOrEqual(8);
     await releaseRefresh(page);
     await expectIndicatorHidden(page);
 

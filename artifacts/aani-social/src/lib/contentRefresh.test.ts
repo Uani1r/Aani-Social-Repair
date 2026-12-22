@@ -155,6 +155,55 @@ test('المؤشر يختفي بعد فشل الجلب أو فشل مهمة ال
   assert.equal(isContentRefreshing(), false);
 }));
 
+test('بلا مستمع يسجّل جلباً: لا مؤشر ولا نجاح وهمي — تنتهي الدورة بلا جلب', withFakeWindow(async (fake) => {
+  const states: boolean[] = [];
+  const unsubscribe = subscribeContentRefresh(() => states.push(isContentRefreshing()));
+  try {
+    const eventsBefore = fake.events.length;
+    const completed = await requestContentRefresh();
+    assert.equal(completed, undefined, 'الطلب يُحسم بلا جلب');
+    assert.equal(isContentRefreshing(), false, 'بلا جلب مسجّل لا يظهر مؤشر');
+    assert.deepEqual(states, [], 'ولا يُبلَّغ المستمعون ببداية ولا نهاية');
+    assert.equal(fake.events.length - eventsBefore, 1, 'الحدث يُطلق مرة واحدة');
+
+    // مستمع لا يسجّل جلباً (لا waitUntil) كأنه غير موجود: لا مؤشر أيضاً.
+    const silentListener = () => {};
+    fake.addEventListener('aani:content-refresh', silentListener);
+    await requestContentRefresh();
+    assert.equal(isContentRefreshing(), false, 'مستمع بلا جلب لا يُظهر مؤشراً');
+    assert.deepEqual(states, [], 'ولا بداية دورة بلا جلب');
+    fake.removeEventListener('aani:content-refresh', silentListener);
+
+    // ومع مستمع يسجّل جلباً يظهر المؤشر ثم يختفي بانتهائه.
+    const onRefresh = (event: Event) => {
+      registerContentRefreshRequest(event, Promise.resolve());
+    };
+    fake.addEventListener('aani:content-refresh', onRefresh);
+    await requestContentRefresh();
+    assert.deepEqual(states, [true, false], 'مع جلب مسجّل: بداية ونهاية');
+    fake.removeEventListener('aani:content-refresh', onRefresh);
+
+    // طلب أثناء طلب جارٍ: يعود بالطلب نفسه ولا يكرر الحدث ولا يبدأ دورة ثانية.
+    const pending = deferred();
+    const eventsBeforeGated = fake.events.length;
+    const gated = (event: Event) => {
+      registerContentRefreshRequest(event, pending.promise);
+    };
+    fake.addEventListener('aani:content-refresh', gated);
+    const first = requestContentRefresh();
+    const second = requestContentRefresh();
+    assert.equal(second, first, 'طلب واحد متزامن');
+    assert.equal(isContentRefreshing(), true, 'المؤشر ظاهر أثناء الجلب');
+    assert.equal(fake.events.length - eventsBeforeGated, 1, 'حدث واحد للطلب المتزامن');
+    pending.resolve();
+    await first;
+    assert.equal(isContentRefreshing(), false, 'المؤشر يختفي بعد انتهاء الجلب');
+    fake.removeEventListener('aani:content-refresh', gated);
+  } finally {
+    unsubscribe();
+  }
+}));
+
 test('مهمة الصفحة (البحث/الملف الشخصي) تُنتظر داخل دورة المؤشر نفسها', withFakeWindow(async () => {
   const order: string[] = [];
   const gate = deferred();
@@ -257,9 +306,9 @@ test('Shell: مستضيف المؤشر الموحّد في طبقة مستقلة
     'حالة المؤشر من دورة التحديث الفعلية وحدها',
   );
   assert.equal(
-    shell.includes('<AaniRefreshIndicator active={contentRefreshing} belowHeader={topBarVisible} />'),
+    shell.includes('<AaniRefreshIndicator\n        active={contentRefreshing}\n        belowHeader={topBarVisible}\n        anchor={isFeedPath ? \'logo\' : \'header\'}\n      />'),
     true,
-    'المؤشر طبقة مستقلة في جذر الإطار',
+    'المؤشر طبقة مستقلة في جذر الإطار، ومرجعه شعار Ani في الرئيسية وصف الهيدر في غيره',
   );
   assert.equal(
     /const topBarRendered = !isMessagesPath && !isProfilePath && !isAdminConsole;/.test(shell),
@@ -302,19 +351,25 @@ test('مؤشر Ani: يعيد رسم شعار الترحيب نفسه بلا دا
   assert.equal(indicator.includes("window.dispatchEvent"), false, 'لا يبدأ التحديث بنفسه');
   assert.equal(AANI_WELCOME_TIMELINE.hold.start + AANI_WELCOME_TIMELINE.hold.duration, 1750, 'تسلسل الترحيب كما هو');
 
-  // الموضع عند ظهور الهيدر يُقاس فعلياً من شريط القصص ثم صف الهيدر، لا رقم ثابت.
-  assert.equal(indicator.includes('export const AANI_REFRESH_ANCHOR_GAP_PX = 8;'), true, 'مسافة بصرية صغيرة أسفل المحتوى');
+  // في الرئيسية يُقاس الموضع من شعار Ani نفسه (.unified-wordmark-logo) لا من
+  // شريط القصص، ويبقى صف الهيدر مرجع البحث والريلز.
+  assert.equal(indicator.includes('export const AANI_REFRESH_ANCHOR_GAP_PX = 6;'), true, 'مسافة بصرية صغيرة أسفل الشعار');
+  assert.equal(indicator.includes("const HEADER_LOGO_SELECTOR = '.unified-top-header .unified-wordmark-logo';"), true, 'شعار Ani في الهيدر هو المرجع');
+  assert.equal(indicator.includes("const HEADER_ROW_SELECTOR = '.unified-top-header';"), true, 'صف الهيدر مرجع البحث والريلز');
+  assert.equal(indicator.includes("visibleBottomOf(HEADER_LOGO_SELECTOR) ?? visibleBottomOf(ANY_LOGO_SELECTOR)"), true, 'قياس نهاية شعار Ani فعلياً');
   assert.equal(indicator.includes('const rect = element.getBoundingClientRect();'), true, 'قياس حقيقي لعنصر المحتوى');
   assert.equal(indicator.includes('return rect.bottom;'), true, 'الموضع من نهاية العنصر المقيسة فعلياً');
-  assert.equal(indicator.includes("visibleBottomOf('.unified-story-strip')"), true, 'شريط القصص هو المرجع الأول في الرئيسية');
-  assert.equal(indicator.includes("visibleBottomOf('.unified-top-header')"), true, 'صف الهيدر مرجع البحث والريلز بلا شريط قصص');
-  assert.equal(indicator.includes('storiesBottom + AANI_REFRESH_ANCHOR_GAP_PX'), true, 'المؤشر أسفل نهاية شريط القصص بمسافة');
-  assert.equal(indicator.includes('headerBottom + AANI_REFRESH_ANCHOR_GAP_PX'), true, 'أو أسفل صف الهيدر بمسافة');
-  assert.equal(indicator.includes('data-aani-refresh-anchor={anchor}'), true, 'مصدر الموضع للاختبار');
+  assert.equal(indicator.includes("top: logoBottom + AANI_REFRESH_ANCHOR_GAP_PX, anchor: 'logo'"), true, 'المؤشر أسفل شعار Ani مباشرة');
+  assert.equal(indicator.includes("top: headerBottom + AANI_REFRESH_ANCHOR_GAP_PX, anchor: 'header'"), true, 'أو أسفل صف الهيدر في البحث والريلز');
+  assert.equal(indicator.includes("measureBelowContent(anchorMode)"), true, 'المصدر يختار القياس من الوضع');
+  assert.equal(indicator.includes("anchor?: AaniRefreshAnchor;"), true, 'الوضع يُمرَّر من Shell');
+  assert.equal(indicator.includes("window.addEventListener('resize', schedule)"), true, 'إعادة القياس مع تغيّر حجم الشاشة');
+  assert.equal(indicator.includes("window.addEventListener('scroll', schedule, { passive: true })"), true, 'وإعادة القياس مع التمرير');
+  assert.equal(indicator.includes("data-aani-refresh-anchor={anchor}"), true, 'مصدر الموضع للاختبار');
   assert.equal(indicator.includes('style={style}'), true, 'الموضع المقيس يُطبَّق inline بلا تغيير التخطيط');
-  assert.equal(indicator.includes("window.addEventListener('scroll', schedule, { passive: true })"), true, 'إعادة القياس مع التمرير');
-  assert.equal(indicator.includes("window.addEventListener('resize', schedule)"), true, 'وإعادة القياس مع تغيير المقاس');
-  assert.equal(indicator.includes('const anchor = placement?.anchor ?? (belowHeader ? \'header\' : \'top\');'), true, 'بلا قياس: أعلى الشاشة أو فوق');
+  assert.equal(indicator.includes('const anchor = placement?.anchor ?? (belowHeader ? anchorMode : \'top\');'), true, 'بلا قياس: أعلى الشاشة أو فوق');
+  assert.equal(indicator.includes('window.requestAnimationFrame(measure)'), true, 'قياس واحد لكل إطار عند التغيّر فقط');
+  assert.equal(indicator.includes('window.setTimeout'), false, 'بلا حلقة قياس مستمرة بمؤقّت');
 });
 
 test('الأنماط: دائرة التحديث القديمة أُزيلت ومؤشر Ani بلا خلفية ولا دائرة ولا اعتراض لمس', () => {
@@ -367,4 +422,44 @@ test('الصفحات: السحب في البحث والملف الشخصي فق�
   const reels = readSrc('pages/ReelsPage.tsx');
   assert.equal(reels.includes('usePullRefresh'), false, 'الريلز بلا سحب للتحديث');
   assert.equal(reels.includes('onTouchStart'), false, 'لا إيماءة سحب جديدة في الريلز');
+});
+
+test('دورة تحديث الرئيسية: الحدث → refresh(false, initial) → جلب فعلي → كتابة الحالة', () => {
+  const content = readSrc('lib/contentRefresh.ts');
+  const events = readSrc('lib/postsListEvents.ts');
+  const feed = readSrc('pages/FeedPage.tsx');
+  const hook = readSrc('hooks/usePosts.ts');
+
+  // 1) السحب يستدعي الطلب الموحّد، والحدث الصريح يستدعي جلباً غير صامت.
+  assert.equal(feed.includes("usePullRefresh({ onRefresh: refreshFeed })"), true, '1) إيماءة السحب على الرئيسية');
+  assert.equal(feed.includes('void requestContentRefresh();'), true, '2) refreshFeed يبدأ الطلب الموحّد');
+  assert.equal(content.includes("window.dispatchEvent(new CustomEvent<ContentRefreshEventDetail>('aani:content-refresh'"), true, '3) إطلاق الحدث');
+  assert.equal(events.includes("eventTarget.addEventListener('aani:content-refresh', onContentRefresh)"), true, '4) مستمع الرئيسية/الريلز مسجّل');
+  assert.equal(events.includes("refresh(!explicit, explicit ? 'initial' : 'background')"), true, '5) الصريح: refresh(false, initial)');
+  assert.equal(content.includes('registerContentRefreshRequest('), true, 'الجلب مسجّل عبر waitUntil');
+
+  // 2) الجلب يمرّ بالمسار الشخصي ثم الزمني، ويكتب النتيجة في الذاكرة والحالة.
+  assert.equal(hook.includes("const personalizedPosts = await fetchPersonalizedFeedPosts(currentUserId);"), true, '6a) المسار الشخصي أولاً');
+  assert.equal(hook.includes('const { data: postData, error: postsErr } = await fetchPostRows(\'feed\');'), true, '6b) المسار الزمني الاحتياطي');
+  assert.equal(hook.includes("supabase.rpc('get_personalized_feed'"), true, '6c) RPC الترتيب الشخصي');
+  assert.equal(hook.includes('const setPosts = (value: Post[]) => {'), true, '8) كتابة النتائج');
+  assert.equal(hook.includes('if (isLatestForKey()) postsCache.set(cacheKey, value);'), true, '8a) في ذاكرة المفتاح');
+  assert.equal(hook.includes('commitState(() => setPostState({ key: cacheKey, posts: value }));'), true, '8b) وفي حالة React');
+
+  // 3) الحمايات: لا طلب قديم يكتب فوق أحدث، والطلب المتزامن واحد.
+  assert.equal(hook.includes('const requestId = ++requestIdRef.current;'), true, '9a) جيل الطلب');
+  assert.equal(hook.includes('const commitState = (apply: () => void) => {'), true, '9b) كتابة أحدث طلب فقط');
+  assert.equal(hook.includes('const isLatestForKey = () => (postsCacheGeneration.get(cacheKey) ?? 0) === generation;'), true, '9c) جيل ذاكرة المفتاح');
+  assert.equal(content.includes('if (inFlightRefresh) return inFlightRefresh;'), true, '10a) طلب واحد متزامن');
+  assert.equal(content.includes('inFlightRefresh = refresh;'), true, '10b) يُحجز الطلب قبل إطلاق الحدث');
+  assert.equal(content.includes('if (requests.length === 0) return;'), true, '10c) بلا جلب مسجّل: لا مؤشر');
+  assert.equal(content.includes('activeRefreshes += 1;'), true, '10d) المؤشر يبدأ بعد تسجيل الجلب');
+  assert.equal(content.includes('await Promise.allSettled(requests);'), true, '10e) انتظار كل الجلب قبل الإخفاء');
+
+  // 4) فشل الجلب يحتفظ بقائمة الرئيسية، والخطأ وإعادة المحاولة ظاهران.
+  const batches = readSrc('lib/reelsBatches.ts');
+  assert.equal(batches.includes("return query === 'profile';"), true, 'فشل الجلب لا يمحو قائمة الرئيسية');
+  assert.equal(hook.includes('if (shouldClearPostsOnFetchError(query)) setPostState({ key: cacheKey, posts: [] });'), true, 'المسح للملف وحده');
+  assert.equal(feed.includes('{!loading && error && ('), true, 'آلية الخطأ ظاهرة');
+  assert.equal(feed.includes('onClick={() => refreshFeed()}'), true, 'إعادة المحاولة تعيد الجلب الفعلي');
 });

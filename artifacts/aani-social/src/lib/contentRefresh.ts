@@ -57,9 +57,10 @@ export function isExplicitRefreshEvent(event: Event): boolean {
 /**
  * طلب تحديث موحّد لكل صفحات المحتوى (الرئيسية بالسحب والضغط المزدوج، الريلز
  * بالضغط المزدوج، البحث بالسحب، الملف الشخصي بالسحب):
- *   - يبدأ دورة المؤشر (isContentRefreshing = true) قبل أي جلب فعلي.
  *   - يُطلق `aani:content-refresh` فتسجّل الصفحات وقصص الترويسة جلبها عبر
  *     waitUntil، وتُنتظر مهمة الصفحة (task) معها.
+ *   - لا يبدأ دورة المؤشر (isContentRefreshing = true) ولا يُظهر نجاحاً إلا إذا
+ *     سجّل مستمع واحد على الأقل جلباً فعلياً — بلا مستمع لا مؤشر ولا نجاح وهمي.
  *   - لا يُنهي الدورة ولا يُخفي المؤشر إلا بعد انتهاء كل الجلب فعلاً (نجاحاً أو
  *     فشلاً) عبر try/finally — لا مؤقّت شكلي يُخفي المؤشر أثناء الجلب.
  *   - طلب واحد متزامن: الطلب الثاني ينتظر الأول ولا يبدأ جلباً أو دورة ثانية.
@@ -67,8 +68,13 @@ export function isExplicitRefreshEvent(event: Event): boolean {
 export function requestContentRefresh(options: ContentRefreshOptions = {}): Promise<void> {
   // طلب واحد متزامن فقط: لا تكرار للطلبات ولا دورة مؤشر ثانية فوق الجارية.
   if (inFlightRefresh) return inFlightRefresh;
-  activeRefreshes += 1;
-  notifyContentRefresh();
+
+  let resolveRefresh!: () => void;
+  const refresh = new Promise<void>((resolve) => {
+    resolveRefresh = resolve;
+  });
+  // يُحجز الطلب قبل إطلاق الحدث: نداء متزامن من داخل مستمع ينتظر الطلب نفسه.
+  inFlightRefresh = refresh;
 
   const run = async (): Promise<void> => {
     const requests: Promise<unknown>[] = [];
@@ -87,16 +93,23 @@ export function requestContentRefresh(options: ContentRefreshOptions = {}): Prom
     } catch {
       // فشل بدء التحديث لا يترك المؤشر معلقاً — finally أدناه يُنهي الدورة.
     }
+    // بلا أي جلب مسجّل: لا مؤشر ولا دورة — لا نجاح وهمي بلا جلب.
+    if (requests.length === 0) return;
+    activeRefreshes += 1;
+    notifyContentRefresh();
     try {
       // انتظار كل الجلب الفعلي المسجّل (نجاحاً أو فشلاً) قبل إخفاء المؤشر.
       await Promise.allSettled(requests);
     } finally {
       activeRefreshes = Math.max(0, activeRefreshes - 1);
-      inFlightRefresh = null;
       notifyContentRefresh();
     }
   };
 
-  inFlightRefresh = run();
-  return inFlightRefresh;
+  const finish = () => {
+    inFlightRefresh = null;
+    resolveRefresh();
+  };
+  void run().then(finish, finish);
+  return refresh;
 }

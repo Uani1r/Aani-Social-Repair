@@ -7,10 +7,12 @@
  *     قبل النقطة)، ثم سكون هادئ وتكرار — بالهندسة نفسها وAaniWordmark وحده.
  *   - لا خلفية سوداء ولا دائرة ولا إطار: طبقة بصرية ثابتة (pointer-events: none)
  *     لا تدفع المحتوى ولا تعترض اللمس ولا تفتح شريطاً مخفياً.
- *   - موضعه عند ظهور الهيدر يُقاس فعلياً من المحتوى الظاهر: أسفل نهاية شريط
- *     القصص (.unified-story-strip) في الرئيسية بقياس getBoundingClientRect().bottom
- *     ومسافة بصرية صغيرة أسفله، وإلا فأسفل صف الهيدر (.unified-top-header) في
- *     البحث والريلز. فلا يتداخل الشعار مع صور القصص ولا أسماء أصحابها.
+ *   - في الرئيسية (anchor="logo") يُقاس موضعه من شعار Ani نفسه في الهيدر
+ *     (.unified-wordmark-logo) بقياس getBoundingClientRect().bottom، فيظهر
+ *     مباشرة أسفله بمسافة بصرية صغيرة وفي محوره الأفقي — لا أسفل شريط القصص
+ *     ولا في منطقة Skeleton/المنشورات.
+ *   - في البحث والريلز (anchor="header") يبقى الموضع كما كان: أسفل صف الهيدر
+ *     (.unified-top-header).
  *   - بلا هيدر (الملف الشخصي، أو الهيدر المخفي): قرب أعلى الشاشة مع احترام
  *     safe-area-inset-top — ولا يُظهر الهيدر المخفي.
  *   - مع prefers-reduced-motion: الشعار كاملاً فوراً بلا تكرار (قاعدة الحركة
@@ -27,18 +29,28 @@ const DRAW_MS = AANI_WELCOME_TIMELINE.iDot.start + AANI_WELCOME_TIMELINE.iDot.du
 export const AANI_REFRESH_REST_MS = 800;
 /** مدة الدورة الكاملة: الرسم الكامل ثم السكون. */
 export const AANI_REFRESH_CYCLE_MS = DRAW_MS + AANI_REFRESH_REST_MS;
-/** المسافة البصرية بين نهاية المحتوى الظاهر (شريط القصص/صف الهيدر) والشعار. */
-export const AANI_REFRESH_ANCHOR_GAP_PX = 8;
+/** المسافة البصرية بين نهاية الشعار/صف الهيدر والشعار المتحرك. */
+export const AANI_REFRESH_ANCHOR_GAP_PX = 6;
+
+/** شعار Ani في الهيدر (الرئيسية: يُقاس منه موضع المؤشر). */
+const HEADER_LOGO_SELECTOR = '.unified-top-header .unified-wordmark-logo';
+const ANY_LOGO_SELECTOR = '.unified-wordmark-logo';
+const HEADER_ROW_SELECTOR = '.unified-top-header';
+
+/** مصدر القياس عند ظهور الهيدر: شعار Ani (الرئيسية) أو صف الهيدر (البحث والريلز). */
+export type AaniRefreshAnchor = 'logo' | 'header';
 
 type AaniRefreshIndicatorProps = {
   /** تحديث فعلي جارٍ الآن (يبدأ مع الجلب الفعلي وينتهي بانتهائه). */
   active: boolean;
   /** هل الهيدر ظاهر في هذه الصفحة؟ (تحته يُعرض، وبدونه قرب أعلى الشاشة). */
   belowHeader: boolean;
+  /** ما يُقاس عند ظهور الهيدر: الشعار نفسه في الرئيسية، وصف الهيدر في غيره. */
+  anchor?: AaniRefreshAnchor;
 };
 
 /** موضع مقيس تحت المحتوى الظاهر: نهايته في إحداثيات الشاشة ومصدره. */
-type IndicatorPlacement = { top: number; anchor: 'stories' | 'header' };
+type IndicatorPlacement = { top: number; anchor: 'logo' | 'header' };
 
 /** هل يفضّل المستخدم تقليل الحركة؟ (الشعار كاملاً ثابتاً بلا تكرار). */
 function prefersReducedMotion(): boolean {
@@ -53,32 +65,39 @@ function prefersReducedMotion(): boolean {
 /** نهاية العنصر الظاهر فعلاً على الشاشة (px)، أو null إن لم يُرسم أو خرج أعلىها. */
 function visibleBottomOf(selector: string): number | null {
   if (typeof document === 'undefined') return null;
-  const element = document.querySelector<HTMLElement>(selector);
+  const element = document.querySelector<Element>(selector);
   if (!element) return null;
   const rect = element.getBoundingClientRect();
-  if (rect.height <= 0 || rect.bottom <= 0) return null;
+  if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0) return null;
   return rect.bottom;
 }
 
 /**
  * الموضع الحقيقي أسفل المحتوى الظاهر:
- *   - الرئيسية: أسفل نهاية شريط القصص (.unified-story-strip) — لا صف الهيدر وحده.
- *   - البحث/الريلز (بلا شريط قصص): أسفل صف الهيدر (.unified-top-header).
+ *   - الرئيسية (anchor="logo"): أسفل نهاية شعار Ani في الهيدر نفسه
+ *     (.unified-wordmark-logo) بقياس getBoundingClientRect().bottom.
+ *   - البحث/الريلز (anchor="header"): أسفل صف الهيدر (.unified-top-header).
  *   - وإلا null: يُترك الموضع لقاعدة CSS قرب أعلى الشاشة (مع safe-area-inset-top).
  */
-function measureBelowContent(): IndicatorPlacement | null {
-  const storiesBottom = visibleBottomOf('.unified-story-strip');
-  if (storiesBottom !== null) {
-    return { top: storiesBottom + AANI_REFRESH_ANCHOR_GAP_PX, anchor: 'stories' };
+function measureBelowContent(anchor: AaniRefreshAnchor): IndicatorPlacement | null {
+  if (anchor === 'logo') {
+    const logoBottom = visibleBottomOf(HEADER_LOGO_SELECTOR) ?? visibleBottomOf(ANY_LOGO_SELECTOR);
+    if (logoBottom !== null) {
+      return { top: logoBottom + AANI_REFRESH_ANCHOR_GAP_PX, anchor: 'logo' };
+    }
   }
-  const headerBottom = visibleBottomOf('.unified-top-header');
+  const headerBottom = visibleBottomOf(HEADER_ROW_SELECTOR);
   if (headerBottom !== null) {
     return { top: headerBottom + AANI_REFRESH_ANCHOR_GAP_PX, anchor: 'header' };
   }
   return null;
 }
 
-export default function AaniRefreshIndicator({ active, belowHeader }: AaniRefreshIndicatorProps) {
+export default function AaniRefreshIndicator({
+  active,
+  belowHeader,
+  anchor: anchorMode = 'header',
+}: AaniRefreshIndicatorProps) {
   // إعادة تركيب AaniWordmark (key) تعيد تشغيل رسم الشعار تلقائياً بالتسلسل نفسه.
   const [cycle, setCycle] = useState(0);
   const [placement, setPlacement] = useState<IndicatorPlacement | null>(null);
@@ -93,8 +112,8 @@ export default function AaniRefreshIndicator({ active, belowHeader }: AaniRefres
     return () => window.clearInterval(timer);
   }, [active]);
 
-  // الموضع أسفل المحتوى الظاهر يُقاس فعلياً، ويُعاد قياسه مع التمرير وتغيير
-  // المقاس (شريط القصص يتحرك مع التدفق الطبيعي في الرئيسية) بلا تغيير التخطيط.
+  // الموضع يُقاس فعلياً من العنصر الظاهر (شعار Ani/صف الهيدر)، ويُعاد قياسه مع
+  // تغيّر حجم الشاشة أو موضع الهيدر بلا حلقة قياس مستمرة وبلا تغيير التخطيط.
   useEffect(() => {
     if (!active || !belowHeader) {
       setPlacement(null);
@@ -103,7 +122,7 @@ export default function AaniRefreshIndicator({ active, belowHeader }: AaniRefres
     let frame = 0;
     const measure = () => {
       frame = 0;
-      const next = measureBelowContent();
+      const next = measureBelowContent(anchorMode);
       setPlacement(previous => {
         if (previous === next) return previous;
         if (
@@ -119,19 +138,19 @@ export default function AaniRefreshIndicator({ active, belowHeader }: AaniRefres
       frame = window.requestAnimationFrame(measure);
     };
     measure();
-    window.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
+    window.addEventListener('scroll', schedule, { passive: true });
     return () => {
-      window.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
+      window.removeEventListener('scroll', schedule);
       if (frame) window.cancelAnimationFrame(frame);
     };
-  }, [active, belowHeader]);
+  }, [active, belowHeader, anchorMode]);
 
   if (!active) return null;
 
   // الموضع المقيس يتقدّم على قاعدة CSS؛ وبلا قياس يبقى الموضع الافتراضي (فوق).
-  const anchor = placement?.anchor ?? (belowHeader ? 'header' : 'top');
+  const anchor = placement?.anchor ?? (belowHeader ? anchorMode : 'top');
   const style: CSSProperties | undefined = placement ? { top: `${placement.top}px` } : undefined;
 
   return (

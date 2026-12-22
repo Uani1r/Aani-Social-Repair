@@ -2091,6 +2091,14 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/content-refresh.spec.ts --project=chromium --project=webkit
 
+      # دورة التحديث الفعلية للرئيسية: السحب للتحديث يجلب من مصدر البيانات فعلاً
+      # ويطبّق القائمة الجديدة على المعروض (مصدر وهمي يعيد قائمة مختلفة، والقائمة
+      # نفسها، وفشل الجلب مع بقاء المحتوى وإعادة المحاولة، وتداخل طلبين، ومسار
+      # الترتيب الشخصي) — Chromium وWebKit، بلا شبكة.
+      - name: Run the feed refresh cycle browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/refresh-cycle.spec.ts --project=chromium --project=webkit
+
       # شعار Ani الكامل وشاشة التشغيل والترحيب المتحركة: التسلسل الزمني،
       # التمركز الحقيقي في الهيدر (RTL وLTR)، البوابات الأربع، وتقليل الحركة.
       - name: Run the Ani wordmark and welcome animation browser tests
