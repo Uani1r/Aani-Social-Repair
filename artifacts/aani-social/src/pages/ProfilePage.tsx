@@ -711,7 +711,6 @@ export default function ProfilePage({
   const [showCityDraft, setShowCityDraft] = useState(person?.show_city ?? Boolean(person?.city || person?.location));
   const [showJobDraft, setShowJobDraft] = useState(Boolean(person?.show_job));
   const [showBirthDateDraft, setShowBirthDateDraft] = useState(Boolean(person?.show_birth_date));
-  const usernameWrapperRef = useRef<HTMLDivElement>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const coverImageRef = useRef<HTMLImageElement>(null);
@@ -1281,23 +1280,6 @@ export default function ProfilePage({
     if (reorderGesture?.timer !== null && reorderGesture?.timer !== undefined) window.clearTimeout(reorderGesture.timer);
     profileReorderGestureRef.current = null;
   }, []);
-
-  useEffect(() => {
-    const usernameWrapper = usernameWrapperRef.current;
-    if (!usernameWrapper) return;
-
-    const updateUsernameScrollState = () => {
-      if (window.scrollY > 90) {
-        usernameWrapper.classList.add('scrolled');
-      } else {
-        usernameWrapper.classList.remove('scrolled');
-      }
-    };
-
-    window.addEventListener('scroll', updateUsernameScrollState, { passive: true });
-    updateUsernameScrollState();
-    return () => window.removeEventListener('scroll', updateUsernameScrollState);
-  }, [person]);
 
   useEffect(() => {
     if (!supabaseConfigured || !activeUserId) return;
