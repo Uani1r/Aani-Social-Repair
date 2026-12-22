@@ -600,7 +600,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     const errors = collectPageErrors(page);
     await openApp(page, '/feed', { feedPosts: 14 });
     await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
-    await expect(page.locator('.post-card p.post-content', { hasText: 'منشور الرئيسية 1' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
     await installRefreshGate(page);
     const eventsAfterLoad = await refreshEvents(page);
 
@@ -645,7 +645,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     const errors = collectPageErrors(page);
     await openApp(page, '/feed', { feedPosts: 14 });
     await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
-    await expect(page.locator('.post-card p.post-content', { hasText: 'منشور الرئيسية 1' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
     await installRefreshGate(page);
     const eventsAfterLoad = await refreshEvents(page);
 
