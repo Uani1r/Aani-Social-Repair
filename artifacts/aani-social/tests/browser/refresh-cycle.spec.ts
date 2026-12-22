@@ -13,7 +13,9 @@ import { waitForWelcomeToPass } from './welcomeWait';
 // ============================================================================
 
 const FEED_SECTION = '.new-view';
-const RETRY_BUTTON = 'button:has-text("إعادة المحاولة")';
+// تنبيه خطأ الرئيسية وحده: قد تظهر إلى جانبه تنبيهات تشخيصية عامة خارج القسم.
+const FEED_ALERT = '.new-view [role="alert"]';
+const RETRY_BUTTON = '.new-view button:has-text("إعادة المحاولة")';
 
 type FixturePost = { id: string; content: string };
 
@@ -226,7 +228,7 @@ test.describe('دورة تحديث الرئيسية الفعلية', () => {
     await expect(page.locator('.aani-refresh-indicator')).toHaveCount(0, { timeout: 15_000 });
 
     // لا نجاح وهمي: خطأ ظاهر، والمحتوى السابق باقٍ، وإعادة المحاولة متاحة.
-    await expect(page.getByRole('alert')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(FEED_ALERT)).toBeVisible({ timeout: 15_000 });
     await expect(postText(page, POST_A.content)).toBeVisible();
     await expect(page.locator(RETRY_BUTTON)).toBeVisible();
 
@@ -235,7 +237,7 @@ test.describe('دورة تحديث الرئيسية الفعلية', () => {
     await setFeedFixture(page, [POST_C]);
     await page.locator(RETRY_BUTTON).click();
     await expect(postText(page, POST_C.content)).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.locator(FEED_ALERT)).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
