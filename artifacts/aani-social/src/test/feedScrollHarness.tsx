@@ -70,6 +70,13 @@ const VIEWER_POSTS = Array.from({ length: 4 }, (_, index) => ({
   },
 })) as unknown as Post[];
 
+// فتح عارض ريلز الرئيسية على منشور محدَّد عبر ?initialIndex=N (الافتراضي 0).
+const INITIAL_VIEWER_INDEX = (() => {
+  const raw = Number.parseInt(VIEWER_PARAMS.get('initialIndex') ?? '0', 10);
+  if (!Number.isFinite(raw)) return 0;
+  return Math.min(VIEWER_POSTS.length - 1, Math.max(0, raw));
+})();
+
 const POST_COUNT = 14;
 
 type HarnessState = {
@@ -150,8 +157,8 @@ function HarnessBody() {
       {ready && SHOW_FEED_REEL_VIEWER ? (
         <FeedReelViewer
           posts={VIEWER_POSTS}
-          initialIndex={0}
-          initialPostId={VIEWER_POSTS[0].id}
+          initialIndex={INITIAL_VIEWER_INDEX}
+          initialPostId={VIEWER_POSTS[INITIAL_VIEWER_INDEX].id}
           initialPlaybackTime={0}
           currentUserId={CURRENT_USER_ID}
           onOpenComments={() => undefined}

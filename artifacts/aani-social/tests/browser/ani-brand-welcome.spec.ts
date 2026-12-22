@@ -251,10 +251,6 @@ test.describe('شعار Ani الكامل وشاشة التشغيل والترح�
     expect(paths.wordmark).toBe('168 122 332 242');
 
     // أزمنة الحركة المحسوبة: الترتيب والمدد ومنحنى easeInOutCubic.
-    // انتظر تطبيق أنماط index.css في WebKit قبل قراءة الأزمنة المحسوبة.
-    await expect.poll(async () => (await readAnimationState(page)).cap?.name, {
-      timeout: 5_000,
-    }).toBe('aani-welcome-cap');
     const state = await readAnimationState(page);
     expect(state.cap?.name).toBe('aani-welcome-cap');
     expect(state.cap?.delay).toBe('0s');
@@ -761,11 +757,10 @@ test.describe('شاشة الترحيب مع prefers-reduced-motion', () => {
         capture();
       };
       const observer = new MutationObserver(schedule);
-      // ابدأ المراقبة فوراً على المستند (قبل DOMContentLoaded): WebKit قد
-      // يركّب شاشة الترحيب وينهي مدّتها القصيرة قبل أن يصل حدث DOMContentLoaded.
-      observer.observe(document, { childList: true, subtree: true });
-      schedule();
-      document.addEventListener('DOMContentLoaded', schedule);
+      document.addEventListener('DOMContentLoaded', () => {
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+        schedule();
+      });
     });
     const startedAt = Date.now();
     await openColdStart(page, '/feed', '?auth=user');

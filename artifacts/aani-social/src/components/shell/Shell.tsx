@@ -762,12 +762,15 @@ export default function Shell({
     ) => {
       if (disposed) return;
       if (source !== lastScrollSource) {
-        // تغيّر مصدر التمرير (مثل ظهور عارض ريلز الرئيسية): نبدأ قياس الاتجاه
-        // من أول موضع فعلي للحدث الجديد، فلا يُبتلع أول تمرير.
+        // تغيّر مصدر التمرير (مثل ظهور عارض ريلز الرئيسية): نبدأ خط الأساس
+        // بالموضع الفعلي للحدث ولا نعالج هذا الحدث، فلا يُفسَّر موضع التمرير
+        // الابتدائي الناتج عن فتح العارض (initialIndex > 0) كحركة إصبع.
         lastScrollSource = source;
-        lastScrollPosition = 0;
+        lastScrollPosition = position;
         lastDirection = 0;
         momentumDirection = 0;
+        lastScrollEventAt = performance.now();
+        return;
       }
       if (blocked()) {
         lastScrollPosition = position;
