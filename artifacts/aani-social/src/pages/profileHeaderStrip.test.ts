@@ -33,6 +33,9 @@ function cssRule(css: string, selector: string): string {
   return new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
 }
 
+/** CSS بلا تعليقات: للتحقق من عدم بقاء تصريح قديم لا ذكره في شرح. */
+const PROFILE_CSS_DECLARATIONS = PROFILE_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+
 test('الكتلة داخل الشريط: AaniBrandLogo ثم الفاصل ثم اسم المستخدم بترتيب LTR', () => {
   assert.match(PROFILE, /import AaniBrandLogo from '@\/components\/AaniBrandLogo';/);
   const start = PROFILE.indexOf('<div className="profile-header-identity" dir="ltr">');
@@ -120,7 +123,7 @@ test('التثبيت الكامل للشريط وتعويضه في التدفق'
 
   const row = cssRule(PROFILE_CSS, '.profile-header-container > div.relative.z-30');
   assert.match(row, /min-height:\s*var\(--profile-header-bar-height\)/);
-  assert.equal(/position:\s*sticky/.test(PROFILE_CSS), false, 'لا تثبيت sticky متبقٍ في الصفحة');
+  assert.equal(/position:\s*sticky/.test(PROFILE_CSS_DECLARATIONS), false, 'لا تثبيت sticky متبقٍ في الصفحة');
 });
 
 test('مؤشر التحديث أسفل الشريط في صفحة الملف وحدها وبلا تغيير بقية الصفحات', () => {
