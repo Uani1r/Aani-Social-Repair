@@ -444,11 +444,44 @@ async function checkBadge(badge: Locator, viewportWidth: number): Promise<Rect> 
   return rect;
 }
 
+/**
+ * حجم خط اسم رأس الملف الشخصي (عنوان h1 والمحتوى داخله) في حالة الاسم القصير.
+ * الحجم المشتق من CSS: h1 بحجم text-lg (18px) والمحتوى بحجم القياس نفسه.
+ */
+async function profileHeadingSizes(page: Page): Promise<{ heading: number; content: number }> {
+  return page
+    .locator('[data-testid="profile-name"][data-case="short-arabic"] h1[data-rose-anchor="name"]')
+    .evaluate((heading, contentSelector) => {
+      const contentEl = heading.querySelector<HTMLElement>(contentSelector);
+      return {
+        heading: Number.parseFloat(getComputedStyle(heading).fontSize),
+        content: contentEl ? Number.parseFloat(getComputedStyle(contentEl).fontSize) : 0,
+      };
+    }, '.name-fit-content');
+}
+
+/**
+ * ينتظر تطبيق أنماط الصفحة فعلاً قبل القياس. index.css يُحقن أثناء تحميل
+ * الوحدات، وفي WebKit قد يُركَّب المكوّن وتظهر `harness-ready` قبل أن تُطبَّق
+ * القواعد، فيُقرأ حجم h1 الافتراضي (32px = 2em) بدل text-lg (18px) — قياس
+ * لصفحة بلا أنماط لا نتيجة تصميم. ننتظر حتى يستقر الحجمان دون text-xl.
+ */
+async function waitForNameStyles(page: Page): Promise<void> {
+  await expect.poll(async () => {
+    const sizes = await profileHeadingSizes(page);
+    return Math.max(sizes.heading, sizes.content);
+  }, {
+    timeout: 10_000,
+    message: 'تطبيق أنماط الأسماء (text-lg) قبل قياس حجم الخط',
+  }).toBeLessThan(20);
+}
+
 /** الصفحة التي تعرض الحالات الأربع (ملف شخصي/هوية/رأس منشور/تعليق). */
 async function openNameCases(page: Page): Promise<void> {
   await page.goto('/names-test.html', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('[data-testid="harness-ready"]')).toBeVisible();
   await expect(page.locator('[data-testid="harness-error"]')).toHaveCount(0);
+  await waitForNameStyles(page);
 }
 
 async function openMessagesAuthNames(page: Page): Promise<void> {
@@ -872,15 +905,8 @@ for (const viewport of VIEWPORTS) {
 
     test('اسم رأس الملف الشخصي أصغر قليلاً من text-xl ويبقى مقروءاً', async ({ page }) => {
       await openNameCases(page);
-      const profile = page.locator('[data-testid="profile-name"][data-case="short-arabic"]');
-      const h1 = profile.locator('h1[data-rose-anchor="name"]');
-      const sizes = await h1.evaluate((heading, contentSelector) => {
-        const contentEl = heading.querySelector<HTMLElement>(contentSelector);
-        return {
-          heading: Number.parseFloat(getComputedStyle(heading).fontSize),
-          content: contentEl ? Number.parseFloat(getComputedStyle(contentEl).fontSize) : 0,
-        };
-      }, '.name-fit-content');
+      // الأنماط تُطبَّق فعلاً قبل القياس (openNameCases ينتظر استقرار الحجم).
+      const sizes = await profileHeadingSizes(page);
       expect(sizes.heading, 'حجم خط رأس الملف أصغر من text-xl').toBeLessThan(20);
       expect(sizes.heading, 'حجم خط رأس الملف مقروء').toBeGreaterThanOrEqual(16);
       expect(sizes.content, 'حجم خط الاسم أصغر من text-xl').toBeLessThan(20);
