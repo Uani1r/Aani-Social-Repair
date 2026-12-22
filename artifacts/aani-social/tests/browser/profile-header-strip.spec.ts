@@ -137,12 +137,17 @@ async function measure(page: Page): Promise<Snapshot> {
   });
 }
 
+/**
+ * يمرّر نافذة الصفحة إلى الموضع المطلوب ويتحقق من حدوثه فعلاً. يُعاد النداء
+ * داخل الانتظار: WebKit قد يستعيد موضع التمرير المحفوظ للمسار بعد أول نداء
+ * فيعيده إلى الصفر — إعادة النداء تجعل التمرير يثبت ولا تُحتسب استعادة
+ * متأخرة فشلاً في التمرير.
+ */
 async function scrollWindowTo(page: Page, top: number): Promise<number> {
-  await page.evaluate(value => window.scrollTo(0, value), top);
-  await expect.poll(
-    () => page.evaluate(() => (document.scrollingElement ?? document.documentElement).scrollTop),
-    { timeout: 5_000 },
-  ).toBeGreaterThanOrEqual(Math.max(0, Math.round(top) - 2));
+  await expect.poll(async () => {
+    await page.evaluate(value => window.scrollTo(0, value), top);
+    return page.evaluate(() => (document.scrollingElement ?? document.documentElement).scrollTop);
+  }, { timeout: 10_000 }).toBeGreaterThanOrEqual(Math.max(0, Math.round(top) - 2));
   return page.evaluate(() => (document.scrollingElement ?? document.documentElement).scrollTop);
 }
 
