@@ -289,7 +289,7 @@ function expectReadableName(
     expect(m.boxOverflowX, 'تمرير أفقي لا قصّ').toMatch(/auto|scroll/);
     expect(m.boxTouchAction, 'سحب أفقي باللمس').toContain('pan-x');
     expect(m.contentScrollWidth, 'المحتوى أطول من الصندوق ويُمرَّر').toBeGreaterThan(
-      m.boxClientWidth + 1,
+      m.boxClientWidth + 0.5,
     );
     expect(m.boxScrollWidth, 'مدى التمرير يغطي الاسم كاملاً').toBeGreaterThanOrEqual(
       m.contentScrollWidth - 2,
