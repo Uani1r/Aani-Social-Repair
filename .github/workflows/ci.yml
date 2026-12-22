@@ -2099,6 +2099,15 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/refresh-cycle.spec.ts --project=chromium --project=webkit
 
+      # تثبيت شريط رأس الملف الشخصي: الشريط الداكن كاملاً (زر الخيارات وكتلة
+      # الشعار والاسم ووسم الشعبية) يبقى عند أعلى الشاشة أثناء تمرير الصفحة
+      # الحقيقية على عرض هاتف، مع فحص حاويات overflow الفعلية (body و#root
+      # و.main-content و.app-frame.is-profile) وقياسات getBoundingClientRect
+      # للشريط والغلاف قبل التمرير وبعده — Chromium وWebKit، بلا شبكة.
+      - name: Run the profile header strip browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/profile-header-strip.spec.ts --project=chromium --project=webkit
+
       # شعار Ani الكامل وشاشة التشغيل والترحيب المتحركة: التسلسل الزمني،
       # التمركز الحقيقي في الهيدر (RTL وLTR)، البوابات الأربع، وتقليل الحركة.
       - name: Run the Ani wordmark and welcome animation browser tests
