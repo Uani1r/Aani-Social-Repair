@@ -340,7 +340,7 @@ export default function FitSingleLineName({
       let mode: NameFitMode = 'single-line';
       let size = base;
       applyLayout('single-line', base);
-      if (fullWidth > singleLineWidth + 0.5) {
+      if (fullWidth > singleLineWidth + 1) {
         size = fitNameFontSize({
           baseFontSize: base,
           contentWidth: fullWidth,
@@ -351,7 +351,7 @@ export default function FitSingleLineName({
         for (let step = 0; step < FIT_STEPS; step += 1) {
           const available = singleLineWidth;
           const needed = singleLineContentWidth(content);
-          if (available <= 0 || needed <= available + 0.5) break;
+          if (available <= 0 || needed <= available + 1) break;
           if (size <= NAME_MIN_FONT_SIZE_PX) break;
           const next = Math.max(
             NAME_MIN_FONT_SIZE_PX,
@@ -365,7 +365,7 @@ export default function FitSingleLineName({
           applyLayout('single-line', size);
         }
         const finalNeeded = singleLineContentWidth(content);
-        if (singleLineWidth > 0 && finalNeeded > singleLineWidth + 0.5) {
+        if (singleLineWidth > 0 && finalNeeded > singleLineWidth + 1) {
           mode = 'scroll';
           size = NAME_MIN_FONT_SIZE_PX;
           applyLayout('scroll', size);

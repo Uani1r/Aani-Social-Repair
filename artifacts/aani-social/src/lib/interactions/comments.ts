@@ -184,6 +184,7 @@ export async function fetchCommentsWithReplies(
             avatar_url: author.avatar_url
               ? String(author.avatar_url)
               : null,
+            is_verified: author.is_verified === true,
           }
         : null,
       likes_count: likesMap.get(commentId)?.count ?? 0,

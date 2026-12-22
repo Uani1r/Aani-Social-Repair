@@ -17,6 +17,7 @@ import { CommentsSkeleton } from './Skeletons';
 import PostImagePreview from './PostImagePreview';
 import PostHeaderIdentity from './PostHeaderIdentity';
 import VerifiedBadge from './VerifiedBadge';
+import { IDENTITY_BADGE_GAP_PX } from '@/lib/textLayout';
 import PostVideoPreview from './PostVideoPreview';
 import PostOptionsSheet from './PostOptionsSheet';
 import EditPostSheet from './EditPostSheet';
@@ -779,8 +780,9 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
             {comments.map(c => (
               <div key={c.id} className="mb-1.5 text-xs text-zinc-300">
                 <span
-                  className={`${c.author?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                  className={`${c.author?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0 max-w-full`}
                   data-name-row="true"
+                  style={{ columnGap: `${IDENTITY_BADGE_GAP_PX}px` }}
                 >
                   <FitSingleLineName
                     text={displayName(c.author)}

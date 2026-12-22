@@ -68,6 +68,23 @@ function postFor(item: NameFitCase): Post {
 }
 
 function commentFor(item: NameFitCase): CommentWithDetails {
+  const reply = {
+    id: `${item.id}-reply`,
+    post_id: `post-${item.id}`,
+    user_id: `reply-user-${item.id}`,
+    parent_id: `comment-${item.id}`,
+    content: 'رد اختبار لعرض شارة صاحب الرد كاملة.',
+    image_url: null,
+    created_at: TRAILING_TIME,
+    profiles: {
+      full_name: 'رد موثق',
+      display_name: null,
+      username: 'verified_reply',
+      avatar_url: null,
+      is_verified: true,
+    },
+    replies: [],
+  } as unknown as CommentWithDetails;
   return {
     id: `comment-${item.id}`,
     post_id: `post-${item.id}`,
@@ -83,7 +100,7 @@ function commentFor(item: NameFitCase): CommentWithDetails {
       avatar_url: null,
       is_verified: item.verified,
     },
-    replies: [],
+    replies: [reply],
   } as unknown as CommentWithDetails;
 }
 
@@ -111,7 +128,7 @@ function CaseSections({ item }: { item: NameFitCase }) {
           {/* نفس بنية ProfilePage: صفّ الاسم + الشارة ثم زر المتابعة */}
           <div className="flex flex-wrap items-center gap-1 pb-2" data-name-row="true">
             <div
-              className={`${item.verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row w-fit min-w-0 max-w-full items-center`}
+              className={`${item.verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row w-fit min-w-0 max-w-full items-center gap-1`}
               data-name-row="true"
             >
               <h1

@@ -21,12 +21,15 @@ import { useEffect, useState } from 'react';
 import { Router as WouterRouter, useLocation } from 'wouter';
 
 import Shell from '@/components/shell/Shell';
+import FeedReelViewer from '@/components/FeedReelViewer';
 import StoriesBar from '@/components/StoriesBar';
 import { registerContentRefreshRequest } from '@/lib/contentRefresh';
-import type { Profile } from '@/lib/types';
+import type { Post, Profile } from '@/lib/types';
 import '@/index.css';
 
 const CURRENT_USER_ID = 'user-me';
+const VIEWER_PARAMS = new URLSearchParams(window.location.search);
+const SHOW_FEED_REEL_VIEWER = VIEWER_PARAMS.get('viewer') === '1';
 
 const CURRENT_PROFILE: Profile = {
   id: CURRENT_USER_ID,
@@ -36,6 +39,43 @@ const CURRENT_PROFILE: Profile = {
   avatar_url: null,
   bio: '',
 };
+
+const VIEWER_POSTS = Array.from({ length: 4 }, (_, index) => ({
+  id: `feed-viewer-reel-${index + 1}`,
+  user_id: 'viewer-author',
+  content: `ريل الرئيسية التجريبي ${index + 1}`,
+  post_metadata: [],
+  media_url: `https://media.test.invalid/feed-viewer-${index + 1}.mp4`,
+  media_urls: [`https://media.test.invalid/feed-viewer-${index + 1}.mp4`],
+  type: 'video',
+  destination: 'feed',
+  visibility: 'public',
+  display_order: index + 1,
+  created_at: '2026-12-01T00:00:00.000Z',
+  likes_count: 0,
+  comments_count: 0,
+  reposts_count: 0,
+  shares_count: 0,
+  hide_likes: false,
+  hide_comments: false,
+  comment_privacy: 'public',
+  author: {
+    id: 'viewer-author',
+    username: 'viewer_author',
+    full_name: 'صاحب ريلز الرئيسية',
+    display_name: 'صاحب ريلز الرئيسية',
+    avatar_url: null,
+    bio: '',
+    is_verified: false,
+  },
+})) as unknown as Post[];
+
+// فتح عارض ريلز الرئيسية على منشور محدَّد عبر ?initialIndex=N (الافتراضي 0).
+const INITIAL_VIEWER_INDEX = (() => {
+  const raw = Number.parseInt(VIEWER_PARAMS.get('initialIndex') ?? '0', 10);
+  if (!Number.isFinite(raw)) return 0;
+  return Math.min(VIEWER_POSTS.length - 1, Math.max(0, raw));
+})();
 
 const POST_COUNT = 14;
 
@@ -114,6 +154,18 @@ function HarnessBody() {
       ) : null}
     >
       <FakeFeedContent />
+      {ready && SHOW_FEED_REEL_VIEWER ? (
+        <FeedReelViewer
+          posts={VIEWER_POSTS}
+          initialIndex={INITIAL_VIEWER_INDEX}
+          initialPostId={VIEWER_POSTS[INITIAL_VIEWER_INDEX].id}
+          initialPlaybackTime={0}
+          currentUserId={CURRENT_USER_ID}
+          onOpenComments={() => undefined}
+          onRefresh={() => undefined}
+          onClose={() => undefined}
+        />
+      ) : null}
     </Shell>
   );
 }

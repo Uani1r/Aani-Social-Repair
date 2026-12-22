@@ -629,6 +629,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
             full_name: item.profiles.full_name ?? null,
             display_name: item.profiles.display_name ?? null,
             avatar_url: item.profiles.avatar_url ?? null,
+            is_verified: item.profiles.is_verified === true,
           });
         }
 
@@ -756,6 +757,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
             full_name: currentUser.full_name,
             username: currentUser.username,
             avatar_url: currentUser.avatar_url,
+            is_verified: currentUser.is_verified === true,
           }
         : null,
       likes_count: 0,

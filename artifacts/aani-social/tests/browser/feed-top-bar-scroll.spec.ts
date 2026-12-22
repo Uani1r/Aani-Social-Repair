@@ -90,12 +90,12 @@ async function readState(page: Page): Promise<FeedState> {
   });
 }
 
-async function openHarness(page: Page): Promise<void> {
+async function openHarness(page: Page, query = ''): Promise<void> {
   await page.addInitScript(() => {
     window.localStorage.clear();
     window.sessionStorage.clear();
   });
-  await page.goto('/feed-scroll-test.html', { waitUntil: 'domcontentloaded' });
+  await page.goto(`/feed-scroll-test.html${query}`, { waitUntil: 'domcontentloaded' });
   await expect.poll(
     () => page.evaluate(() => window.location.pathname),
     { timeout: 30_000 },
@@ -140,9 +140,10 @@ async function readBottomNav(page: Page) {
 async function dispatchTouchSequence(
   page: Page,
   moves: Array<{ type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel'; y: number }>,
+  targetSelector = 'body',
 ): Promise<string> {
-  return page.evaluate((steps) => {
-    const target = document.body;
+  return page.evaluate(({ steps, selector }) => {
+    const target = document.querySelector<HTMLElement>(selector) ?? document.body;
     const makeTouch = (clientY: number): Touch => {
       if (typeof Touch === 'function') {
         return new Touch({ identifier: 1, target, clientX: 80, clientY });
@@ -166,7 +167,7 @@ async function dispatchTouchSequence(
     } catch (error) {
       return `error:${error instanceof Error ? error.message : String(error)}`;
     }
-  }, moves);
+  }, { steps: moves, selector: targetSelector });
 }
 
 async function expectAtScroll(page: Page, expectedTop: number): Promise<FeedState> {
@@ -435,6 +436,233 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     ]);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  test('الشريط السفلي في الرئيسية: تمرير حقيقي قصير من المنتصف وظل الزخم واللمس', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page);
+    await scrollWindowTo(page, 300);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+
+    // انخفاض scrollTop بمقدار 1px فقط من منتصف المحتوى يُظهره فوراً.
+    await scrollWindowTo(page, 299);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+    await scrollWindowTo(page, 320);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+
+    // أحداث scroll الناتجة عن اللمسة نفسها لا تلغي قرار touchmove.
+    const shown = await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 220 },
+      { type: 'touchmove', y: 221 },
+    ]);
+    test.skip(shown !== 'dispatched', `synthetic touch unavailable: ${shown}`);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+    await scrollWindowTo(page, 340);
+    await page.waitForTimeout(80);
+    expect((await readBottomNav(page)).hidden, 'scroll اللمسة نفسها لا يخفي').toBe(false);
+
+    // رفع الإصبع ثم زخم معاكس قصير لا يعيد الإخفاء خلافاً لاتجاه المستخدم.
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 221 }]);
+    await scrollWindowTo(page, 350);
+    await page.waitForTimeout(60);
+    expect((await readBottomNav(page)).hidden, 'الزخم المعاكس لا يخفي').toBe(false);
+
+    // بعد انقضاء نافذة الزخم يعمل انعكاس التمرير الحقيقي.
+    await page.waitForTimeout(220);
+    await scrollWindowTo(page, 370);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  test('الشريط السفلي داخل عارض ريلز الرئيسية: الحاوية الحقيقية ليست حواراً مانعاً', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page, '?viewer=1');
+    const viewer = page.locator('.feed-reel-viewer');
+    await expect(viewer).toBeVisible();
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.feed-reel-viewer');
+      if (container) container.style.scrollSnapType = 'none';
+    });
+    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
+    expect((await readBottomNav(page)).hidden).toBe(false);
+
+    const readViewer = () => page.evaluate(() => {
+      const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
+      const container = document.querySelector<HTMLElement>('.feed-reel-viewer');
+      if (!nav || !container) throw new Error('viewer or bottom nav is not mounted');
+      return {
+        hidden: nav.classList.contains('is-hidden'),
+        scrollTop: container.scrollTop,
+      };
+    });
+    const setViewerScroll = (top: number) => page.evaluate((value) => {
+      const container = document.querySelector<HTMLElement>('.feed-reel-viewer');
+      if (!container) throw new Error('feed reel viewer is not mounted');
+      container.scrollTop = value;
+    }, top);
+
+    // أول تمرير في العارض يهيّئ خط الأساس عند تبدّل المصدر من window إلى
+    // .feed-reel-viewer؛ نحرّك بعده حركة فعلية ثانية كي يظهر أثر الاتجاه يقيناً.
+    await setViewerScroll(100);
+    await page.waitForTimeout(60);
+    await setViewerScroll(300);
+    await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(true);
+    const before = await readViewer();
+    const shown = await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 220 },
+      { type: 'touchmove', y: 221 },
+    ], '.feed-reel-viewer');
+    test.skip(shown !== 'dispatched', `synthetic touch unavailable: ${shown}`);
+    await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(false);
+    expect((await readViewer()).scrollTop, 'إظهار الشريط لا يحرّك عارض الريلز')
+      .toBeCloseTo(before.scrollTop, 0);
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 221 }], '.feed-reel-viewer');
+    await page.waitForTimeout(220);
+
+    await setViewerScroll(320);
+    await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(true);
+    await page.waitForTimeout(150);
+    await setViewerScroll(319);
+    await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(false);
+
+    // حوار حقيقي فوق العارض يمنع المعالجة، وليس العارض نفسه.
+    await page.evaluate(() => {
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', 'dialog');
+      dialog.id = 'feed-viewer-blocking-dialog';
+      document.body.appendChild(dialog);
+    });
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 250 },
+      { type: 'touchend', y: 250 },
+    ], '.feed-reel-viewer');
+    expect((await readViewer()).hidden, 'الحوار الحقيقي يمنع الإخفاء').toBe(false);
+    await page.evaluate(() => document.getElementById('feed-viewer-blocking-dialog')?.remove());
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 280 },
+      { type: 'touchend', y: 280 },
+    ], '.feed-reel-viewer');
+    await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  test('عارض ريلز الرئيسية على منشور غير الأول: الفتح لا يخفي الشريط والاتجاه الفعلي يتحكم', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    // المصدر يبدأ window ثم يصبح .feed-reel-viewer عند فتح العارض على المنشور الثالث.
+    await openHarness(page, '?viewer=1&initialIndex=2');
+    await expect(page.locator('.feed-reel-viewer')).toBeVisible();
+    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.feed-reel-viewer');
+      if (container) container.style.scrollSnapType = 'none';
+    });
+
+    const readViewer = () => page.evaluate(() => {
+      const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
+      const container = document.querySelector<HTMLElement>('.feed-reel-viewer');
+      if (!nav || !container) throw new Error('viewer or bottom nav is not mounted');
+      return {
+        hidden: nav.classList.contains('is-hidden'),
+        scrollTop: container.scrollTop,
+        clientHeight: container.clientHeight,
+        renderedIds: Array.from(container.querySelectorAll<HTMLVideoElement>('video[data-aani-video-id]'))
+          .map(video => video.getAttribute('data-aani-video-id')),
+        windowScrollTop: Math.max(
+          window.scrollY || 0,
+          document.scrollingElement?.scrollTop || 0,
+          document.documentElement.scrollTop || 0,
+          document.body.scrollTop || 0,
+        ),
+      };
+    });
+    const setViewerScroll = (top: number) => page.evaluate((value) => {
+      const container = document.querySelector<HTMLElement>('.feed-reel-viewer');
+      if (!container) throw new Error('feed reel viewer is not mounted');
+      container.scrollTop = value;
+    }, top);
+
+    // الموضع الابتدائي للعارض على initialIndex = 2 (المنشور الثالث).
+    await expect.poll(async () => {
+      const state = await readViewer();
+      return state.clientHeight > 0 && state.scrollTop > 0;
+    }, { timeout: 10_000 }).toBe(true);
+    const initial = await readViewer();
+    expect(initial.scrollTop).toBeCloseTo(initial.clientHeight * 2, 0);
+    expect(initial.renderedIds).toEqual([
+      'feed-viewer-reel-2',
+      'feed-viewer-reel-3',
+      'feed-viewer-reel-4',
+    ]);
+    // تبدّل المصدر من window إلى .feed-reel-viewer يهيّئ خط الأساس بالموضع
+    // الابتدائي، فلا يُفسَّر فتح المنشور الثالث كحركة إخفاء.
+    await page.waitForTimeout(140);
+    const settled = await readViewer();
+    expect(settled.scrollTop).toBeCloseTo(initial.scrollTop, 0);
+    expect(settled.hidden, 'فتح العارض على منشور غير الأول لا يخفي الشريط').toBe(false);
+    expect(settled.windowScrollTop, 'الشريط السفلي لا يحرّك نافذة الرئيسية').toBe(0);
+
+    // حركة تمرير فعلية للأعلى (زيادة scrollTop) تُخفي الشريط، والاستمرار يبقيه مخفياً.
+    await setViewerScroll(initial.scrollTop + 60);
+    await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(true);
+    await setViewerScroll(initial.scrollTop + 120);
+    await page.waitForTimeout(150);
+    expect((await readViewer()).hidden, 'يبقى مخفياً أثناء الاستمرار للأعلى').toBe(true);
+
+    // حركة تمرير فعلية للأسفل بمقدار 1px تُظهر الشريط فوراً.
+    await setViewerScroll(initial.scrollTop + 119);
+    await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(false);
+    expect((await readViewer()).renderedIds).toEqual([
+      'feed-viewer-reel-2',
+      'feed-viewer-reel-3',
+      'feed-viewer-reel-4',
+    ]);
+
+    // حركة إصبع فعلية للأعلى (~scrollUp) تُخفيه، ثم حركة للأسفل تُظهره ويثبت.
+    const shown = await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 320 },
+      { type: 'touchmove', y: 318 },
+    ], '.feed-reel-viewer');
+    test.skip(shown !== 'dispatched', `synthetic touch unavailable: ${shown}`);
+    await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(true);
+    await dispatchTouchSequence(page, [
+      { type: 'touchmove', y: 200 },
+      { type: 'touchend', y: 200 },
+    ], '.feed-reel-viewer');
+    await page.waitForTimeout(150);
+    expect((await readViewer()).hidden, 'يبقى مخفياً أثناء الاستمرار للأعلى').toBe(true);
+
+    const beforeShow = await readViewer();
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 200 },
+      { type: 'touchmove', y: 201 },
+    ], '.feed-reel-viewer');
+    await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(false);
+    await dispatchTouchSequence(page, [
+      { type: 'touchmove', y: 290 },
+      { type: 'touchend', y: 290 },
+    ], '.feed-reel-viewer');
+    await page.waitForTimeout(150);
+    const afterShow = await readViewer();
+    expect(afterShow.hidden, 'يظهر الشريط فوراً ويثبت').toBe(false);
+    // معالجة الشريط لا تغيّر activeIndex (الشرائح المركّبة) ولا موضع تمرير العارض أو النافذة.
+    expect(afterShow.renderedIds).toEqual([
+      'feed-viewer-reel-2',
+      'feed-viewer-reel-3',
+      'feed-viewer-reel-4',
+    ]);
+    expect(afterShow.scrollTop, 'معالجة الشريط لا تنقل العارض').toBeCloseTo(beforeShow.scrollTop, 0);
+    expect(afterShow.windowScrollTop).toBe(0);
     expect(errors).toEqual([]);
   });
 });

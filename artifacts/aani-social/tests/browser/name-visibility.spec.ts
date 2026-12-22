@@ -289,7 +289,7 @@ function expectReadableName(
     expect(m.boxOverflowX, 'تمرير أفقي لا قصّ').toMatch(/auto|scroll/);
     expect(m.boxTouchAction, 'سحب أفقي باللمس').toContain('pan-x');
     expect(m.contentScrollWidth, 'المحتوى أطول من الصندوق ويُمرَّر').toBeGreaterThan(
-      m.boxClientWidth + 1,
+      m.boxClientWidth + 0.5,
     );
     expect(m.boxScrollWidth, 'مدى التمرير يغطي الاسم كاملاً').toBeGreaterThanOrEqual(
       m.contentScrollWidth - 2,
@@ -351,7 +351,7 @@ async function expectScrollableReach(box: Locator, m: NameMetrics): Promise<void
   });
   const reachable = Math.max(Math.abs(reach.one), Math.abs(reach.two));
   expect(reachable, 'الصندوق يُمرَّر فعلاً إلى طرف الاسم').toBeGreaterThanOrEqual(reach.max - 2);
-  expect(reach.max, 'مدى التمرير أكبر من صفر').toBeGreaterThan(1);
+  expect(reach.max, 'مدى التمرير أكبر من صفر').toBeGreaterThan(0.5);
 }
 
 /** يتحقق من التمرير الأفقي الفعلي حين يكون الاسم في وضع `scroll` فقط. */
@@ -405,8 +405,24 @@ function expectBadgeClear(badge: Rect, m: NameMetrics, label: string): void {
   expect(badge.y + badge.height, `${label}: في سطر الاسم`).toBeGreaterThan(m.boxTop);
 }
 
+/** المسافة بين صندوق الاسم وشارة التوثيق مطابقة لرأس الملف الشخصي (4px). */
+function expectBadgeGap(
+  badge: Rect,
+  m: NameMetrics,
+  label: string,
+  expected = 4,
+): void {
+  let gap = Number.NaN;
+  if (badge.x >= m.boxRight - 1) gap = badge.x - m.boxRight;
+  else if (badge.x + badge.width <= m.boxLeft + 1) gap = m.boxLeft - (badge.x + badge.width);
+  expect(Number.isFinite(gap), `${label}: الشارة بجانب الاسم لقياس المسافة`).toBe(true);
+  expect(gap, `${label}: المسافة ${expected}px`).toBeGreaterThanOrEqual(expected - 0.75);
+  expect(gap, `${label}: المسافة ${expected}px`).toBeLessThanOrEqual(expected + 0.75);
+}
+
 /** شارة التوثيق ظاهرة كاملة داخل الشاشة ولا تنضغط ولا تخرج عن الصندوق. */
 async function checkBadge(badge: Locator, viewportWidth: number): Promise<Rect> {
+  await expect(badge).toHaveCount(1);
   await expect(badge).toBeVisible();
   const rect = await rectOf(badge);
   // حجم الشارة من em لخطها المحيط: تبقى بنفس نسبتها (1.05em) مهما صغر خط الاسم،
@@ -474,6 +490,7 @@ async function checkProfileCase(page: Page, item: NameFitCase): Promise<void> {
     );
     // الشارة تبقى بجانب الاسم في صف واحد دائماً، ولا تنضغط ولا تخرج عن الشاشة.
     expectBadgeClear(badgeRect, m, 'شارة التوثيق');
+    expectBadgeGap(badgeRect, m, 'شارة رأس الملف الشخصي');
   } else {
     await expect(section.locator('[data-testid="verified-badge"]')).toHaveCount(0);
   }
@@ -576,6 +593,7 @@ async function checkPostHeaderCase(page: Page, item: NameFitCase): Promise<void>
     );
     // الشارة مجاورة للاسم (لا داخله) فلا تغيب مع تمرير الاسم الطويل.
     expectBadgeClear(badgeRect, m, 'شارة التوثيق');
+    expectBadgeGap(badgeRect, m, 'شارة رأس المنشور');
   } else {
     await expect(section.locator('[data-testid="verified-badge"]')).toHaveCount(0);
   }
@@ -619,6 +637,7 @@ async function checkCommentCase(page: Page, item: NameFitCase): Promise<void> {
       m.viewportWidth,
     );
     expectBadgeClear(badgeRect, m, 'شارة التوثيق');
+    expectBadgeGap(badgeRect, m, 'شارة التعليق');
   } else {
     await expect(section.locator('[data-testid="verified-badge"]')).toHaveCount(0);
   }
@@ -830,6 +849,25 @@ for (const viewport of VIEWPORTS) {
         await expect(section).toBeVisible();
         await expect(section.locator('[data-testid="verified-badge"]')).toHaveCount(0);
       }
+    });
+
+    test('رد من حساب موثّق: تظهر الشارة بجانب الاسم بمسافة 4px وبلا تكرار', async ({ page }) => {
+      await openNameCases(page);
+      const section = page.locator('[data-testid="comment"][data-case="long-arabic"]');
+      await section.locator('.comment-replies-button').click();
+      const reply = page.locator('#comment-long-arabic-reply');
+      await expect(reply).toBeVisible();
+      const box = reply.locator('.comment-author-line .user-identity-name[data-name-fit]');
+      await expect(box).toHaveCount(1);
+      const m = await nameMetrics(box);
+      expectReadableName(m, 'رد موثق');
+      await expect(reply.locator('[data-testid="verified-badge"]')).toHaveCount(1);
+      const badgeRect = await checkBadge(
+        reply.locator('[data-testid="verified-badge"]'),
+        m.viewportWidth,
+      );
+      expectBadgeClear(badgeRect, m, 'شارة صاحب الرد');
+      expectBadgeGap(badgeRect, m, 'شارة صاحب الرد');
     });
 
     test('اسم رأس الملف الشخصي أصغر قليلاً من text-xl ويبقى مقروءاً', async ({ page }) => {

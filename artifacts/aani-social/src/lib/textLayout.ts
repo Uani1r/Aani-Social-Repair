@@ -110,6 +110,8 @@ export function nameScrollAccessibleLabel(text: string): string {
 
 /** الفاصل بين الاسم والعنصر المجاور له (التاريخ) في السطر نفسه (بكسل). */
 export const NAME_ROW_GAP_PX = 8;
+/** الفاصل بين الاسم وشارة التوثيق في رأس الملف الشخصي ورأس المنشور والتعليق. */
+export const IDENTITY_BADGE_GAP_PX = 4;
 
 type TextDirection = 'rtl' | 'ltr' | 'auto';
 
