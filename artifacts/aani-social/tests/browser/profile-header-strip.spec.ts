@@ -401,7 +401,12 @@ function evidenceSummary(snapshot: BlockSnapshot, scrollTop: number) {
     cover: snapshot.cover,
     avatar: snapshot.avatar,
     identity: snapshot.identity,
+    logo: snapshot.logo,
+    separator: snapshot.separator,
     username: snapshot.username,
+    logoStyle: snapshot.logoStyle,
+    separatorStyle: snapshot.separatorStyle,
+    usernameStyle: snapshot.usernameStyle,
     options: snapshot.options,
     popularity: snapshot.popularity,
   };
@@ -583,9 +588,13 @@ test.describe('شريط رأس الملف الشخصي', () => {
     expect(block.identityStyle.direction, 'اتجاه الكتلة LTR').toBe('ltr');
     expect(block.identityStyle.display, 'الكتلة flex').toBe('flex');
     expect(block.identityStyle.alignItems, 'محاذاة عمودية في الوسط').toBe('center');
-    expect(block.identityStyle.columnGap, 'المسافة بين العناصر 10px').toBe('10px');
+    expect(block.identityStyle.columnGap, 'لا gap موحّد: المسافتان مستقلتان').toBe('0px');
     expect(block.logo!.right, 'الشعار قبل الفاصل').toBeLessThanOrEqual(block.separator!.left + 0.5);
+    expect(block.separator!.left - block.logo!.right, 'Gap 1 بين الشعار والفاصل 2px')
+      .toBeCloseTo(2, 0);
     expect(block.separator!.right, 'الفاصل قبل الاسم').toBeLessThanOrEqual(block.username!.left + 0.5);
+    expect(block.username!.left - block.separator!.right, 'Gap 2 بين الفاصل والاسم 8px')
+      .toBeCloseTo(8, 0);
     expect(block.logo!.left, 'الشعار في أقصى يسار الكتلة')
       .toBeGreaterThanOrEqual(block.identity!.left - 0.5);
     expect(block.username!.right, 'الاسم في أقصى يمين الكتلة')
@@ -597,17 +606,18 @@ test.describe('شريط رأس الملف الشخصي', () => {
     expect(block.logoMark.stroke, 'رمز الشعار أبيض').toBe('#FFFFFF');
     expect(block.logoMark.fullBackgroundRect, 'بلا خلفية سوداء كاملة حول الشعار').toBe(false);
     expect(block.logoStyle.background, 'خلفية الشعار شفافة').toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
-    expect(block.logo!.height, 'ارتفاع الشعار 24px').toBeCloseTo(24, 0);
+    expect(block.logo!.height, 'ارتفاع الشعار 25px').toBeCloseTo(25, 0);
 
-    // الفاصل: 1×18 بلون rgba(255,255,255,0.25) بلا انكماش.
+    // الفاصل: 1×25 بلون rgba(255,255,255,0.25) بلا انكماش.
     expect(block.separator!.width, 'عرض الفاصل 1px').toBeCloseTo(1, 1);
-    expect(block.separator!.height, 'ارتفاع الفاصل 18px').toBeCloseTo(18, 0);
+    expect(block.separator!.height, 'ارتفاع الفاصل 25px').toBeCloseTo(25, 0);
     expect(block.separatorStyle.background, 'لون الفاصل rgba(255,255,255,0.25)')
       .toBe('rgba(255, 255, 255, 0.25)');
     expect(block.separatorStyle.flexShrink, 'الفاصل بلا انكماش').toBe('0');
 
     // الاسم: القيم المطلوبة بلا ظل ولا خلفية ولا إطار.
     expect(block.usernameStyle.color, 'لون الاسم #F1F1F1').toBe('rgb(241, 241, 241)');
+    expect(block.usernameStyle.fontSize, 'حجم خط الاسم 16px').toBe('16px');
     expect(block.usernameStyle.fontWeight, 'وزن الاسم 600').toBe('600');
     expect(block.usernameStyle.letterSpacing, 'تباعد الأحرف 0.3px').toBe('0.3px');
     expect(block.usernameStyle.textShadow, 'بلا ظل على الاسم').toBe('none');
