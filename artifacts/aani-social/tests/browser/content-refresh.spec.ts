@@ -559,9 +559,16 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await expect(page.locator(INDICATOR)).toHaveCount(0);
 
     // الضغط مرة واحدة على الأيقونة النشطة: لا تحديث ولا تغيير في موضع التمرير.
-    await page.evaluate(() => window.scrollTo(0, 300));
+    await page.evaluate(() => window.scrollTo(0, 320));
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
       .toBeGreaterThan(0);
+    // النزول يُخفي الشريط السفلي؛ حركة قصيرة للأعلى تُظهره ليبقى قابلاً للنقر
+    // بينما الصفحة ما زالت بعيدة عن أعلاها.
+    await page.evaluate(() => window.scrollTo(0, 300));
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(false);
     await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click();
     await page.waitForTimeout(600);
     expect(await refreshEvents(page), 'الضغط المفرد لا يبدأ تحديثاً').toBe(0);
@@ -593,17 +600,31 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(Number(feedStorage ?? 0), 'موضع تمرير الرئيسية المحفوظ صُفّر').toBe(0);
 
     // ذاكرة المسار لا تعيد موضع الرئيسية السابق، وذاكرة الصفحات الأخرى باقية.
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(false);
     await page.locator(`${BOTTOM_NAV} a[href="/profile"]`).click();
     const profileScreen = page.locator('.profile-screen');
     await expect(profileScreen).toBeVisible({ timeout: 30_000 });
     await expect(profileScreen.locator('h1').first()).toBeVisible({ timeout: 30_000 });
-    await page.evaluate(() => window.scrollTo(0, 240));
+    await page.evaluate(() => window.scrollTo(0, 260));
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
       .toBeGreaterThan(0);
+    // حركة قصيرة للأعلى تُظهر الشريط السفلي ليبقى قابلاً للنقر والملف ما زال مُمرَّراً.
+    await page.evaluate(() => window.scrollTo(0, 240));
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(false);
     await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click();
     await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(100);
     expect(await page.evaluate(() => window.scrollY), 'العودة إلى الرئيسية تبدأ من أعلاها ولا تستعيد الموضع القديم').toBe(0);
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(false);
     await page.locator(`${BOTTOM_NAV} a[href="/profile"]`).click();
     await expect(profileScreen).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBeGreaterThan(0);
