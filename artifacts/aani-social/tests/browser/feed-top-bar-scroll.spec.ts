@@ -1068,7 +1068,10 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
 
     await page.evaluate(() => {
       const container = document.querySelector<HTMLElement>('.reels-container');
-      if (container) container.scrollTop = 200;
+      if (!container) return;
+      // عزل اتجاه الشريط عن الالتصاق التلقائي بالشرائح في الاختبار.
+      container.style.scrollSnapType = 'none';
+      container.scrollTop = 200;
     });
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
