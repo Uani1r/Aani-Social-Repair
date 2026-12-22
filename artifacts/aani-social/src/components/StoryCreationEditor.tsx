@@ -5,6 +5,7 @@ import CloseFriendsSheet from '@/components/CloseFriendsSheet';
 import { SignedImage } from '@/components/SignedMedia';
 import Avatar from '@/components/Avatar';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import { StoryDrawingOverlay, StoryEditorPanels, StoryEditorToolbar, StoryTextEditorPanel, type StoryEditorToolKey } from '@/components/StoryEditorTools';
 import StoryCropOverlay, { type StoryCropApplyResult } from '@/components/StoryCropOverlay';
 import type { StoryDrawTool } from '@/lib/appShared';
@@ -446,13 +447,24 @@ export default function StoryCreationEditor({
           <div className="flex min-w-0 flex-col items-center gap-1">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-white" data-name-row="true">
               <Avatar profile={currentProfile} />
-              <FitSingleLineName
-                text={displayName(currentProfile)}
-                className="min-w-0 max-w-full"
-                contentClassName="text-[11px] font-bold text-white"
+              <span
+                className={`${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                data-name-row="true"
               >
-                {displayName(currentProfile)}
-              </FitSingleLineName>
+                <FitSingleLineName
+                  text={displayName(currentProfile)}
+                  className={`min-w-0 max-w-full${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? ' user-identity-name' : ''}`}
+                  contentClassName="text-[11px] font-bold text-white"
+                  keepBadgeInline={(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true}
+                >
+                  {displayName(currentProfile)}
+                </FitSingleLineName>
+                {(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? (
+                  <span className="user-identity-badge">
+                    <VerifiedBadge />
+                  </span>
+                ) : null}
+              </span>
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-white/85 backdrop-blur-sm" data-name-row="true">
               {reshareStory.author?.avatar_url ? (
@@ -462,13 +474,25 @@ export default function StoryCreationEditor({
                   {displayName(reshareStory.author).replace('@', '').charAt(0)}
                 </span>
               )}
-              <FitSingleLineName
-                text={`من قصة ${displayName(reshareStory.author)}`}
-                className="min-w-0 max-w-full"
-                contentClassName="text-[9px]"
+              <span className="shrink-0">من قصة</span>
+              <span
+                className={`${(reshareStory.author as { is_verified?: boolean } | null | undefined)?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                data-name-row="true"
               >
-                من قصة {displayName(reshareStory.author)}
-              </FitSingleLineName>
+                <FitSingleLineName
+                  text={displayName(reshareStory.author)}
+                  className={`min-w-0 max-w-full${(reshareStory.author as { is_verified?: boolean } | null | undefined)?.is_verified === true ? ' user-identity-name' : ''}`}
+                  contentClassName="text-[9px]"
+                  keepBadgeInline={(reshareStory.author as { is_verified?: boolean } | null | undefined)?.is_verified === true}
+                >
+                  {displayName(reshareStory.author)}
+                </FitSingleLineName>
+                {(reshareStory.author as { is_verified?: boolean } | null | undefined)?.is_verified === true ? (
+                  <span className="user-identity-badge">
+                    <VerifiedBadge />
+                  </span>
+                ) : null}
+              </span>
             </div>
           </div>
         ) : (

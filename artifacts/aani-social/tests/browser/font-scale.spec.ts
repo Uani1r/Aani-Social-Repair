@@ -158,11 +158,13 @@ test.describe('نظام الخطوط وحجم النص', () => {
       await expect(page.locator('[data-testid="harness-ready"]')).toBeVisible();
       await expectScale(page, size, 'الأسماء');
 
-      // قصير الاسم يبقى بالحجم الأساسي text-xl (20px × النسبة) ليثبت تحجيم Tailwind.
+      // قصير الاسم يبقى بالحجم الأساسي text-lg (18px × النسبة) — أصغر قليلاً
+      // من text-xl مع بقائه مقروءاً — ليثبت تحجيم Tailwind ويحفظ طلب تقليل اسم
+      // رأس الملف الشخصي.
       const shortFontSize = await page
         .locator('[data-testid="profile-name"][data-case="short-arabic"] [data-name-fit] > .name-fit-content')
         .evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize));
-      expect(shortFontSize, `text-xl عند ${size}px`).toBeCloseTo(20 * (size / 16), 1);
+      expect(shortFontSize, `text-lg عند ${size}px`).toBeCloseTo(18 * (size / 16), 1);
 
       await expectNamesHealthy(page, '[data-name-fit]', `أسماء ${size}px`);
       expect(await buttonProblems(page), `أزرار الأسماء عند ${size}px`).toEqual([]);

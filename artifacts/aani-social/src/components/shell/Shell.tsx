@@ -522,9 +522,12 @@ export default function Shell({
     if ((isFeed && path === '/feed') || (!isFeed && path === '/reels')) event.preventDefault();
   };
 
-  // إخفاء/إظهار شريط التنقل السفلي حسب اتجاه حركة الإصبع
+  // إخفاء/إظهار الشريط العلوي حسب اتجاه حركة الإصبع (سلوكه الحالي محفوظ)
   const [chromeHidden, setChromeHidden] = useState(false);
   const chromeHiddenRef = useRef(false);
+  // الشريط السفلي حالة مستقلة: لا يتأثر بحالة الشريط العلوي أو شريط القصص.
+  const [bottomNavHidden, setBottomNavHidden] = useState(false);
+  const bottomNavHiddenRef = useRef(false);
 
   useEffect(() => {
     if (!isProfilePath) return;
@@ -659,6 +662,151 @@ export default function Shell({
       document.body.classList.remove('aani-chrome-hidden');
     };
   }, []);
+
+  // الشريط السفلي في الرئيسية والريلز: أول حركة للإصبع تحدد الحالة.
+  // للأسفل ⇒ إظهار، وللأعلى ⇒ إخفاء، ويبقى ثابتاً حتى انعكاس الاتجاه.
+  // يستمع لمصدر التمرير الفعلي: نافذة الصفحة في Feed، و.reels-container في
+  // Reels، مع احتياط touch/scroll لأجهزة WebView، وبلا React state في كل بكسل.
+  useEffect(() => {
+    bottomNavHiddenRef.current = false;
+    setBottomNavHidden(false);
+
+    const feedPath = path === '/' || path === '/feed';
+    const reelsPath = path === '/reels';
+    if (!feedPath && !reelsPath) return undefined;
+
+    let disposed = false;
+    let lastTouchY = 0;
+    let lastDirection: 0 | 1 | -1 = 0;
+    let touching = false;
+    let lastTouchMoveAt = 0;
+    let lastScrollPosition = 0;
+
+    const blocked = () => (
+      document.body.classList.contains('aani-immersive') || hasOpenModal()
+    );
+    const feedScrollTop = () => Math.max(
+      0,
+      window.scrollY || 0,
+      document.documentElement.scrollTop || 0,
+      document.body.scrollTop || 0,
+    );
+    const reelsScrollTop = () => {
+      const containers = Array.from(document.querySelectorAll('.reels-container')) as HTMLElement[];
+      const active = containers.find(container => (
+        container.clientHeight > 0 && container.getClientRects().length > 0
+      )) ?? containers[0];
+      return active ? Math.max(0, active.scrollTop) : 0;
+    };
+    const readScrollPosition = () => (reelsPath ? reelsScrollTop() : feedScrollTop());
+    const resetScrollPosition = () => {
+      lastScrollPosition = readScrollPosition();
+    };
+    const setHidden = (hidden: boolean) => {
+      if (disposed || bottomNavHiddenRef.current === hidden) return;
+      bottomNavHiddenRef.current = hidden;
+      setBottomNavHidden(hidden);
+    };
+    // 1 = إظهار (إصبع نازل)، -1 = إخفاء (إصبع صاعد).
+    const applyDirection = (direction: 1 | -1) => {
+      if (disposed || direction === lastDirection) return;
+      lastDirection = direction;
+      setHidden(direction === -1);
+    };
+    const handleScrollPosition = (position: number, atTop: boolean) => {
+      if (disposed) return;
+      if (blocked()) {
+        lastScrollPosition = position;
+        return;
+      }
+      const now = performance.now();
+      // دمج اللمس والتمرير: لا يعالج الحدثان الحركة نفسها مرتين.
+      if (touching && now - lastTouchMoveAt < 120) {
+        lastScrollPosition = position;
+        return;
+      }
+      const delta = position - lastScrollPosition;
+      lastScrollPosition = position;
+      // أعلى حاوية التمرير يُظهر الشريط دائماً.
+      if (atTop) {
+        applyDirection(1);
+        return;
+      }
+      if (Math.abs(delta) < 1.5) return;
+      applyDirection(delta > 0 ? -1 : 1);
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (disposed) return;
+      if (blocked()) {
+        touching = false;
+        return;
+      }
+      const touch = event.touches[0];
+      if (!touch) return;
+      touching = true;
+      lastTouchMoveAt = performance.now();
+      lastTouchY = touch.clientY;
+      lastDirection = 0;
+      resetScrollPosition();
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      if (disposed || blocked()) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('[role="dialog"], [role="listbox"], [role="menu"]')) return;
+      const touch = event.touches[0];
+      if (!touch) return;
+      lastTouchMoveAt = performance.now();
+      const step = touch.clientY - lastTouchY;
+      if (Math.abs(step) < 1) return;
+      lastTouchY = touch.clientY;
+      // حركة الإصبع للأسفل = إظهار، وللأعلى = إخفاء (أول حركة فعلية تكفي).
+      applyDirection(step > 0 ? 1 : -1);
+    };
+    const onTouchEnd = () => {
+      touching = false;
+      lastTouchY = 0;
+      resetScrollPosition();
+    };
+    const onWindowScroll = (event: Event) => {
+      if (reelsPath) return;
+      if (event.target instanceof Element && event.target.closest('.reels-container')) return;
+      const position = feedScrollTop();
+      handleScrollPosition(position, position <= 2);
+    };
+    const onElementScroll = (event: Event) => {
+      if (!reelsPath) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || !target.matches('.reels-container')) return;
+      const position = Math.max(0, target.scrollTop);
+      handleScrollPosition(position, position <= 2);
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (disposed || blocked()) return;
+      if (!event.deltaY) return;
+      applyDirection(event.deltaY > 0 ? -1 : 1);
+    };
+
+    document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
+    document.addEventListener('touchmove', onTouchMove, { passive: true, capture: true });
+    document.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
+    document.addEventListener('touchcancel', onTouchEnd, { passive: true, capture: true });
+    window.addEventListener('scroll', onWindowScroll, { passive: true });
+    document.addEventListener('scroll', onElementScroll, { capture: true, passive: true });
+    window.addEventListener('wheel', onWheel, { passive: true });
+    resetScrollPosition();
+
+    return () => {
+      disposed = true;
+      document.removeEventListener('touchstart', onTouchStart, true);
+      document.removeEventListener('touchmove', onTouchMove, true);
+      document.removeEventListener('touchend', onTouchEnd, true);
+      document.removeEventListener('touchcancel', onTouchEnd, true);
+      window.removeEventListener('scroll', onWindowScroll);
+      document.removeEventListener('scroll', onElementScroll, true);
+      window.removeEventListener('wheel', onWheel);
+    };
+  }, [path]);
 
   // لا يوجد تنقل بين التبويبات بالسحب الأفقي: التبويبات تُفتح من الشريط السفلي
   // وحده، ولا تتحرك الصفحة أفقياً عند السحب. يبقى هنا إطار الصفحة (mainRef)
@@ -1175,7 +1323,7 @@ export default function Shell({
       }
 
       void supabase.from('profiles')
-        .select('display_name, full_name, username')
+        .select('display_name, full_name, username, is_verified')
         .eq('id', actorId)
         .maybeSingle()
         .then(
@@ -2653,10 +2801,9 @@ export default function Shell({
         {!isMessageThread && !isAdminConsole && (
           <ShellBottomNav
             path={path}
-            // شريط التبويبات هو طريق العودة الوحيد من تبويب الريلز: يُبقى ظاهراً
-            // وقابلاً للنقر هناك (كما في الملف الشخصي)، فلا يصبح المستخدم عالقاً
-            // في الريلز بلا شريط. الإخفاء التلقائي يبقى لبقية التبويبات.
-            chromeHidden={isProfilePath || path === '/reels' ? false : chromeHidden}
+            // الشريط السفلي مستقل عن الشريط العلوي: يظهر/يختفي حسب اتجاه
+            // الإصبع في الرئيسية والريلز، ويبقى ظاهراً في الملف الشخصي.
+            chromeHidden={isProfilePath ? false : bottomNavHidden}
             messagesUnreadCount={messagesUnreadCount}
             onNavigationTap={handleHomeNavigationTap}
           />

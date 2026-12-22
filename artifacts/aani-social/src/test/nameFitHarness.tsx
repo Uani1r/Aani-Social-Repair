@@ -108,18 +108,31 @@ function CaseSections({ item }: { item: NameFitCase }) {
           dir="rtl"
           className="rounded-2xl border border-zinc-800 p-3"
         >
-          {/* نفس بنية ProfilePage: صفّ الاسم ثم الشارة ثم زر المتابعة */}
+          {/* نفس بنية ProfilePage: صفّ الاسم + الشارة ثم زر المتابعة */}
           <div className="flex flex-wrap items-center gap-1 pb-2" data-name-row="true">
-            <h1 className="min-w-0 text-xl font-black text-white" data-rose-anchor="name">
-              <FitSingleLineName
-                text={item.name}
-                className="min-w-0 max-w-full"
-                contentClassName="text-xl font-black text-white"
+            <div
+              className={`${item.verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row w-fit min-w-0 max-w-full items-center`}
+              data-name-row="true"
+            >
+              <h1
+                className={`min-w-0 max-w-full text-lg font-black text-white${item.verified === true ? ' user-identity-name' : ''}`}
+                data-rose-anchor="name"
               >
-                {item.name}
-              </FitSingleLineName>
-            </h1>
-            {item.verified ? <VerifiedBadge /> : null}
+                <FitSingleLineName
+                  text={item.name}
+                  className="min-w-0 max-w-full"
+                  contentClassName="text-lg font-black text-white"
+                  keepBadgeInline={item.verified === true}
+                >
+                  {item.name}
+                </FitSingleLineName>
+              </h1>
+              {item.verified === true ? (
+                <span className="user-identity-badge">
+                  <VerifiedBadge />
+                </span>
+              ) : null}
+            </div>
             <button
               type="button"
               data-testid="follow-button"

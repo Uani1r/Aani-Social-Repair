@@ -87,7 +87,7 @@ export default function SoundDetailSheet() {
         if (resolved.creator_id) {
           const { data: creatorRow } = await supabase
             .from('profiles')
-            .select('id, username, full_name, display_name, avatar_url, gender')
+            .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
             .eq('id', resolved.creator_id)
             .maybeSingle();
           if (!active) return;
@@ -131,7 +131,7 @@ export default function SoundDetailSheet() {
         if (authorIds.length > 0) {
           const { data: profileRows } = await supabase
             .from('profiles')
-            .select('id, username, full_name, display_name, avatar_url, gender')
+            .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
             .in('id', authorIds);
           (Array.isArray(profileRows) ? profileRows : []).forEach(profile => {
             const row = profile as unknown as Record<string, unknown>;
@@ -255,15 +255,12 @@ export default function SoundDetailSheet() {
           <div className="min-w-0">
             <p className="break-words text-lg font-bold leading-6">{title}</p>
             {creatorName && (
-              <div className="mt-1 text-xs text-zinc-400">
-                <FitSingleLineName
-                  text={creatorName}
-                  className="min-w-0 max-w-full"
-                  contentClassName="text-xs text-zinc-400"
-                >
-                  {creatorName}
-                </FitSingleLineName>
-              </div>
+              <UserIdentity
+                name={creatorName}
+                verified={(sound?.creator as { is_verified?: boolean } | null | undefined)?.is_verified === true}
+                className="mt-1 min-w-0"
+                nameClassName="text-xs text-zinc-400"
+              />
             )}
           </div>
           <button
@@ -298,6 +295,7 @@ export default function SoundDetailSheet() {
                     <UserIdentity
                       name={displayName(post.author)}
                       username={post.author?.username ?? null}
+                      verified={(post.author as { is_verified?: boolean } | null | undefined)?.is_verified === true}
                       className="min-w-0 flex-1"
                       nameClassName="text-sm font-semibold text-white"
                       usernameClassName="text-xs text-zinc-500"

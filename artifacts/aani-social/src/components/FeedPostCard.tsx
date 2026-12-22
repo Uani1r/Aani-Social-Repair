@@ -16,6 +16,7 @@ import ExpandablePostText from './ExpandablePostText';
 import { CommentsSkeleton } from './Skeletons';
 import PostImagePreview from './PostImagePreview';
 import PostHeaderIdentity from './PostHeaderIdentity';
+import VerifiedBadge from './VerifiedBadge';
 import PostVideoPreview from './PostVideoPreview';
 import PostOptionsSheet from './PostOptionsSheet';
 import EditPostSheet from './EditPostSheet';
@@ -76,6 +77,7 @@ function normalizeCommentAuthor(value: unknown): Partial<Profile> | null {
   }
   if (typeof candidate.bio === 'string') profile.bio = candidate.bio;
   if (typeof candidate.is_private === 'boolean') profile.is_private = candidate.is_private;
+  if (typeof candidate.is_verified === 'boolean') profile.is_verified = candidate.is_verified;
 
   return Object.keys(profile).length > 0 ? profile : null;
 }
@@ -340,7 +342,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
     }
     if (!supabaseConfigured) return;
     setBusy(true);
-    const { data } = await supabase.from('comments').select('id,post_id,user_id,content,created_at,author:profiles(id,username,full_name,display_name,avatar_url,gender)').eq('post_id', post.id).order('created_at', { ascending: true });
+    const { data } = await supabase.from('comments').select('id,post_id,user_id,content,created_at,author:profiles(id,username,full_name,display_name,avatar_url,gender,is_verified)').eq('post_id', post.id).order('created_at', { ascending: true });
     setComments(normalizeFeedPostComments(data));
     setBusy(false);
   };
@@ -471,15 +473,26 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
         <div className={`flex flex-wrap items-center gap-1.5 pt-2 text-[11px] text-zinc-500 ${isMainFeedImage ? 'px-4' : 'px-1'}`} data-name-row="true">
           <Repeat size={12} aria-hidden="true" />
           <span>قام</span>
-          <FitSingleLineName
-            text={displayName(post.repost_attribution)}
-            className="min-w-0 max-w-full"
-            contentClassName="font-bold text-zinc-300"
+          <span
+            className={`${post.repost_attribution.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+            data-name-row="true"
           >
-            <Link href={`/profile/${post.repost_attribution.id}`} className="hover:underline">
-              {displayName(post.repost_attribution)}
-            </Link>
-          </FitSingleLineName>
+            <FitSingleLineName
+              text={displayName(post.repost_attribution)}
+              className={`min-w-0 max-w-full${post.repost_attribution.is_verified === true ? ' user-identity-name' : ''}`}
+              contentClassName="font-bold text-zinc-300"
+              keepBadgeInline={post.repost_attribution.is_verified === true}
+            >
+              <Link href={`/profile/${post.repost_attribution.id}`} className="hover:underline">
+                {displayName(post.repost_attribution)}
+              </Link>
+            </FitSingleLineName>
+            {post.repost_attribution.is_verified === true ? (
+              <span className="user-identity-badge">
+                <VerifiedBadge />
+              </span>
+            ) : null}
+          </span>
           <span>بإعادة نشر هذا المنشور</span>
         </div>
       )}
@@ -765,13 +778,24 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
             {busy && <CommentsSkeleton count={2} compact className="px-0 py-2" />}
             {comments.map(c => (
               <div key={c.id} className="mb-1.5 text-xs text-zinc-300">
-                <FitSingleLineName
-                  text={displayName(c.author)}
-                  className="min-w-0 max-w-full"
-                  contentClassName="text-xs font-bold text-white"
+                <span
+                  className={`${c.author?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                  data-name-row="true"
                 >
-                  {displayName(c.author)}
-                </FitSingleLineName>
+                  <FitSingleLineName
+                    text={displayName(c.author)}
+                    className={`min-w-0 max-w-full${c.author?.is_verified === true ? ' user-identity-name' : ''}`}
+                    contentClassName="text-xs font-bold text-white"
+                    keepBadgeInline={c.author?.is_verified === true}
+                  >
+                    {displayName(c.author)}
+                  </FitSingleLineName>
+                  {c.author?.is_verified === true ? (
+                    <span className="user-identity-badge">
+                      <VerifiedBadge />
+                    </span>
+                  ) : null}
+                </span>
                 <p className="break-words">{c.content}</p>
               </div>
             ))}

@@ -21,6 +21,12 @@ import {
   MAX_NAME_LENGTH,
   NAME_FIT_CASES,
 } from '../test/nameFitFixture';
+import {
+  makeCallPeerFromProfile,
+  makeCallPeerFromSignal,
+  resolveIncomingCallPeer,
+  type CallPeerProfile,
+} from './callPeer';
 
 // الاسم: سطر واحد دائماً — لا التفاف إلى سطرين ولا truncate/ellipsis ولا قصّ.
 // إن لم يتسع بجانب العناصر المجاورة أخذ عرض السطر كاملاً، وإن لم يتسع حتى
@@ -538,4 +544,199 @@ test('صف الاسم يلتف فعلياً: الاسم يأخذ السطر كا
   assert.match(accountName[0], /white-space:\s*nowrap/, 'اسم الحساب سطر واحد بلا التفاف');
   assert.equal(/text-overflow:\s*ellipsis/.test(accountName[0]), false, 'اسم الحساب بلا ellipsis');
   assert.equal(/overflow:\s*hidden/.test(accountName[0]), false, 'اسم الحساب بلا قصّ');
+
+  // الشارة مع الاسم في صف أفقي واحد دائماً: لا التفاف ولا flex-basis كامل
+  // يدفعها إلى سطر آخر، والاسم يأخذ المساحة المتبقية ويُمرَّر في مساحته.
+  const badgeInline = css.match(/\.user-identity-name-row-badge-inline \{[^}]*\}/);
+  assert.ok(badgeInline, 'قاعدة الاسم والشارة في صف واحد');
+  assert.match(badgeInline[0], /flex-wrap:\s*nowrap/, 'الشارة لا تنزل إلى سطر آخر');
+  const inlineName = css.match(/\.user-identity-name-row-badge-inline > \.user-identity-name \{[^}]*\}/);
+  assert.ok(inlineName, 'قاعدة اسم داخل صف الاسم والشارة');
+  assert.match(inlineName[0], /min-width:\s*0/, 'الاسم يأخذ المساحة المتبقية وينضغط');
+  const inlineBadge = css.match(/\.user-identity-name-row-badge-inline > \.user-identity-badge \{[^}]*\}/);
+  assert.ok(inlineBadge, 'قاعدة شارة خارج التمرير');
+  assert.match(inlineBadge[0], /flex-shrink:\s*0/, 'الشارة لا تنضغط ولا تختفي');
+});
+
+test('شارة التوثيق من profiles.is_verified وحده في كل شاشات أسماء الحسابات', () => {
+  // الشارة في المكوّنات التي تعرض أسماء الحسابات: كل شاشة تقرأ is_verified أو
+  // تمرّره من الملف المقروء، ولا تُستنتج من اسم مستخدم أو دور أو أفاتار.
+  const verifiedSites: Array<[string, RegExp]> = [
+    ['components/UserIdentity.tsx', /verified === true/],
+    ['components/PostHeaderIdentity.tsx', /is_verified\?: boolean/],
+    ['components/CommentItem.tsx', /is_verified\?: boolean/],
+    ['components/comments/CommentMentionSuggestions.tsx', /verified=\{person\.is_verified === true\}/],
+    ['components/comments/CommentComposer.tsx', /is_verified\?: boolean/],
+    ['components/CloseFriendsSheet.tsx', /is_verified/],
+    ['components/CustomAllowedCommentersModal.tsx', /is_verified/],
+    ['components/SettingsModal.tsx', /is_verified/],
+    ['components/StoryDmCard.tsx', /is_verified/],
+    ['components/StoryMentionPicker.tsx', /is_verified/],
+    ['components/StoryCreationEditor.tsx', /is_verified/],
+    ['components/SoundDetailSheet.tsx', /is_verified/],
+    ['components/SoundPickerSheet.tsx', /is_verified/],
+    ['components/SharedPostPreview.tsx', /is_verified/],
+    ['components/LikesListSheet.tsx', /is_verified/],
+    ['components/share/ShareRecipientList.tsx', /is_verified/],
+    ['components/share/useShareRecipients.ts', /is_verified/],
+    ['components/NotificationsModal.tsx', /is_verified/],
+    ['components/FollowRequestsSection.tsx', /is_verified/],
+    ['components/CreatePostModal.tsx', /is_verified/],
+    ['components/ImagePreviewModal.jsx', /is_verified/],
+    ['components/VideoPreviewModal.tsx', /is_verified/],
+    ['components/FeedPostCard.tsx', /is_verified/],
+    ['components/ReelSlide.tsx', /is_verified/],
+    ['components/CallManager.tsx', /verified/],
+    ['components/ProfileReelsPlayer.tsx', /is_verified/],
+    ['components/ProfileStoryArchiveView.tsx', /is_verified/],
+    ['components/ProfileHighlightsManager.tsx', /ownerVerified/],
+    ['components/NearbyUsersSheet.tsx', /is_verified/],
+    ['components/stories/StoriesStrip.tsx', /is_verified/],
+    ['components/stories/types.ts', /is_verified/],
+    ['components/stories/useStoriesData.ts', /is_verified/],
+    ['components/stories/useStoryViewerData.ts', /is_verified/],
+    ['components/story/StoryHeader.tsx', /is_verified/],
+    ['components/story/StoryViewersPanel.tsx', /is_verified/],
+    ['pages/SearchPage.tsx', /is_verified/],
+    ['pages/MessagesPage.tsx', /is_verified/],
+    ['pages/ProfilePage.tsx', /is_verified/],
+    ['pages/PostDetailPage.tsx', /is_verified/],
+    ['hooks/usePosts.ts', /is_verified: value\.is_verified === true/],
+    ['lib/interactions/hydration.ts', /is_verified/],
+    ['lib/nearbyLocation.ts', /is_verified/],
+  ];
+  for (const [file, pattern] of verifiedSites) {
+    const source = read(file);
+    assert.match(source, pattern, `${file}: الشارة من is_verified`);
+    assert.match(
+      source,
+      /VerifiedBadge|verified=|verified\?|is_verified/,
+      `${file}: يمرّر حالة التوثيق إلى اسم الحساب`,
+    );
+  }
+
+  // نصوص القصص: normalizeStoryAuthor يحفظ is_verified فلا تُفقد الشارة بعد الجلب.
+  const storyTypes = read('components/stories/types.ts');
+  assert.match(
+    storyTypes,
+    /typeof value\.is_verified === 'boolean' \? \{ is_verified: value\.is_verified \}/,
+    'نصوص القصص تحفظ is_verified',
+  );
+  // صفوف الرسائل تحفظ is_verified في الملف المقروء ولا تفقده عند التطبيع.
+  assert.match(read('components/stories/useStoriesData.ts'), /gender, is_verified/);
+  assert.match(read('components/stories/useStoryViewerData.ts'), /is_private, is_verified/);
+  assert.match(read('pages/MessagesPage.tsx'), /PROFILE_FIELDS = '[^']*is_verified/);
+  // رأس الملف الشخصي: الاسم أصغر قليلاً من text-xl ويبقى مع الشارة في صف واحد.
+  const profilePage = read('pages/ProfilePage.tsx');
+  assert.match(profilePage, /text-lg font-black text-white/);
+  assert.equal(profilePage.includes('text-xl font-black text-white'), false, 'رأس الملف لم يعد text-xl');
+  assert.match(profilePage, /user-identity-name-row-badge-inline/);
+  assert.match(profilePage, /keepBadgeInline=/);
+});
+
+test('المكالمة الواردة: verified في الإشارة لا يمنح الشارة؛ قاعدة البيانات وحدها تحسمها', () => {
+  const signal = {
+    from: 'caller-1',
+    name: 'اسم الإشارة',
+    username: 'signal_user',
+    avatarUrl: 'https://example.com/signal.jpg',
+  };
+  const fakeSignal = { ...signal, verified: true } as typeof signal & { verified: boolean };
+  const databaseProfile: CallPeerProfile = {
+    id: 'caller-1',
+    full_name: 'اسم قاعدة البيانات',
+    display_name: null,
+    username: 'database_user',
+    avatar_url: 'https://example.com/database.jpg',
+    is_verified: false,
+  };
+
+  // حساب غير موثق أرسل verified: true في الإشارة ⇒ لا شارة.
+  const unverified = resolveIncomingCallPeer(fakeSignal, databaseProfile);
+  assert.equal(unverified.verified, false, 'قيمة الإشارة المزيفة لا تمنح شارة');
+  assert.equal(unverified.name, 'اسم قاعدة البيانات', 'الاسم من ملف قاعدة البيانات');
+  assert.equal(unverified.username, 'database_user');
+  assert.equal(unverified.avatarUrl, 'https://example.com/database.jpg');
+
+  // حساب موثق في قاعدة البيانات أرسل verified: false ⇒ الشارة تظهر من قاعدة البيانات.
+  const verified = resolveIncomingCallPeer(
+    { ...signal, verified: false } as typeof signal & { verified: boolean },
+    { ...databaseProfile, is_verified: true },
+  );
+  assert.equal(verified.verified, true, 'التوثيق من is_verified === true');
+
+  // غياب verified من الإشارة ⇒ الحالة من قاعدة البيانات.
+  const missingInSignal = resolveIncomingCallPeer(signal, { ...databaseProfile, is_verified: true });
+  assert.equal(missingInSignal.verified, true);
+
+  // غياب الحقل من قاعدة البيانات: لا شارة حتى لو أرسلت الإشارة verified: true.
+  const missingInDatabase = resolveIncomingCallPeer(fakeSignal, {
+    ...databaseProfile,
+    is_verified: undefined,
+  });
+  assert.equal(missingInDatabase.verified, false, 'غياب الحقل من قاعدة البيانات يعني بلا شارة');
+
+  // فشل الاستعلام أو عدم وجود الحساب: الاسم من الإشارة بلا شارة.
+  const queryFailed = resolveIncomingCallPeer(fakeSignal, { ...databaseProfile, is_verified: true }, {
+    queryFailed: true,
+  });
+  assert.equal(queryFailed.verified, false, 'فشل جلب الملف الشخصي لا يمنح شارة');
+  assert.equal(queryFailed.name, 'اسم الإشارة');
+  const missingAccount = resolveIncomingCallPeer(fakeSignal, null);
+  assert.equal(missingAccount.verified, false, 'الحساب غير الموجود بلا شارة');
+  assert.equal(missingAccount.name, 'اسم الإشارة');
+
+  // منشئ طرف الإشارة وحده لا يقرأ verified إطلاقاً.
+  assert.equal(makeCallPeerFromSignal(fakeSignal).verified, false, 'إشارة مزيفة لا تمنح شارة');
+});
+
+test('المكالمات الصادرة والوارد: الشارة من is_verified === true فقط', () => {
+  const databaseProfile = {
+    id: 'peer-1',
+    full_name: 'طرف المكالمة',
+    username: 'peer_user',
+    avatar_url: 'https://example.com/peer.jpg',
+  };
+  assert.equal(makeCallPeerFromProfile({ ...databaseProfile, is_verified: true }).verified, true);
+  assert.equal(makeCallPeerFromProfile({ ...databaseProfile, is_verified: false }).verified, false);
+  assert.equal(makeCallPeerFromProfile({ ...databaseProfile, is_verified: null }).verified, false);
+  assert.equal(makeCallPeerFromProfile(databaseProfile).verified, false, 'غياب الحقل بلا شارة');
+  // لا يتأثر التوثيق بغياب الاسم/الصورة أو وجودهما.
+  assert.deepEqual(
+    {
+      name: makeCallPeerFromProfile({ ...databaseProfile, is_verified: true }).name,
+      username: makeCallPeerFromProfile({ ...databaseProfile, is_verified: true }).username,
+    },
+    { name: 'طرف المكالمة', username: 'peer_user' },
+  );
+});
+
+test('CallManager: التوثيق من profiles.is_verified عبر payload.from، وSignal لا يحمل verified', () => {
+  const source = read('components/CallManager.tsx');
+  const signalType = source.match(/type CallSignal = \{[\s\S]*?\n\};/);
+  assert.ok(signalType, 'نوع CallSignal موجود');
+  assert.equal(/verified\??\s*:/.test(signalType[0]), false, 'الإشارة لا تحمل حقل التوثيق');
+  assert.equal(/payload\.verified|signal\.verified/.test(source), false, 'لا قراءة للتوثيق من الإشارة');
+  assert.equal(source.includes('verified:'), false, 'لا إرسال verified في الإشارة الصادرة');
+  assert.match(
+    source,
+    /from\('profiles'\)\s*\.select\([^)]*is_verified[^)]*\)\s*\.eq\('id', userId\)\s*\.maybeSingle\(\)/,
+    'جلب الملف من profiles بالمعرّف وقراءة is_verified',
+  );
+  assert.match(
+    source,
+    /const profile = await fetchCallPeerProfile\(payload\.from\);[\s\S]*?resolveIncomingCallPeer\(payload, profile\)/,
+    'عرض المكالمة الواردة ينتظر ملف قاعدة البيانات ثم يحسم الشارة منه',
+  );
+  assert.match(source, /type CallMode = 'audio' \| 'video'/, 'المكالمات الصوتية والمرئية باقية');
+  for (const step of [
+    'await connection.createOffer()',
+    'await connection.createAnswer()',
+    'await connection.setLocalDescription(answer)',
+    'await connection.setRemoteDescription(payload.description)',
+    'connection.onicecandidate = event => {',
+    'const CALL_ICE_SERVERS: RTCIceServer[] = [',
+  ]) {
+    assert.ok(source.includes(step), `آلية الاتصال والتفاوض وICE باقية: ${step}`);
+  }
 });

@@ -874,9 +874,34 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
   // الشريط السفلي لا يُعرض في اللوحة، ومساحة الحجز تصبح صفراً.
   assert.match(source, /!isMessageThread && !isAdminConsole/);
   assert.match(source, /isMessageThread \|\| isAdminConsole \? 0/);
-  // بقية المسارات: شريط الملف الشخصي **والريلز** يبقى ظاهراً دائماً — شريط
-  // التبويبات هو طريق العودة الوحيد من الريلز، فلا يُخفى هناك.
-  assert.match(source, /chromeHidden=\{isProfilePath \|\| path === '\/reels' \? false : chromeHidden\}/);
+  // الشريط السفلي مستقل عن الشريط العلوي: في الرئيسية والريلز يُخفى بحسب
+  // اتجاه الإصبع (bottomNavHidden)، وفي الملف الشخصي يبقى ظاهراً دائماً.
+  assert.match(source, /chromeHidden=\{isProfilePath \? false : bottomNavHidden\}/);
+  assert.match(source, /const \[bottomNavHidden, setBottomNavHidden\] = useState\(false\)/);
+  assert.match(source, /\[path\]\)/);
+
+  // حركة الشريط السفلي: مصدرا تمرير حقيقيان (نافذة Feed و.reels-container)،
+  // ولمسات كاملة مع إزالة كل المستمعات عند التفكيك، وبلا مؤقت إظهار تلقائي.
+  assert.match(source, /window\.addEventListener\('scroll', onWindowScroll/);
+  assert.match(source, /document\.addEventListener\('scroll', onElementScroll/);
+  assert.match(source, /'\.reels-container'/);
+  assert.match(source, /document\.addEventListener\('touchstart', onTouchStart/);
+  assert.match(source, /document\.addEventListener\('touchmove', onTouchMove/);
+  assert.match(source, /document\.addEventListener\('touchend', onTouchEnd/);
+  assert.match(source, /document\.addEventListener\('touchcancel', onTouchEnd/);
+  assert.match(source, /document\.removeEventListener\('touchstart', onTouchStart/);
+  assert.match(source, /window\.removeEventListener\('scroll', onWindowScroll/);
+  assert.match(source, /window\.removeEventListener\('wheel', onWheel/);
+  assert.match(source, /if \(atTop\) \{\s*applyDirection\(1\);/);
+  assert.match(source, /step > 0 \? 1 : -1/);
+  assert.match(source, /aani-immersive/);
+  assert.match(source, /hasOpenModal\(\)/);
+
+  const css = readFileSync(new URL('../../../index.css', import.meta.url), 'utf8');
+  assert.equal(/body\.aani-chrome-hidden \.mobile-nav/.test(css), false, 'الشريط السفلي مستقل عن صنف الشريط العلوي');
+  const hiddenNav = css.match(/\.mobile-nav\.is-hidden \{[^}]*\}/);
+  assert.ok(hiddenNav, 'قاعدة إخفاء الشريط السفلي موجودة');
+  assert.equal(/pointer-events:\s*none/.test(hiddenNav[0]), false, 'الشريط السفلي قابل للنقر أثناء الانتقال');
 });
 
 test('هيكل اللوحة: زر إغلاق في القائمة والأقسام، ورجوع في القسم وحده', () => {

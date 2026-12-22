@@ -23,6 +23,7 @@ type MentionCandidate = {
   full_name: string;
   display_name?: string | null;
   avatar_url: string | null;
+  is_verified?: boolean;
 };
 
 type CreatePostModalProps = {
@@ -161,12 +162,12 @@ export default function CreatePostModal({
         try {
           const [usernameResult, nameResult] = await Promise.all([
             supabase.from('profiles')
-              .select('id, username, full_name, display_name, avatar_url, gender')
+              .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
               .neq('id', userId)
               .ilike('username', `%${term}%`)
               .limit(8),
             supabase.from('profiles')
-              .select('id, username, full_name, display_name, avatar_url, gender')
+              .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
               .neq('id', userId)
               .or(`full_name.ilike.%${term}%,display_name.ilike.%${term}%`)
               .limit(8),
@@ -287,6 +288,7 @@ export default function CreatePostModal({
             <UserIdentity
               name={composerDisplayName(profile)}
               username={cleanUsername(profile?.username) || null}
+              verified={(profile as { is_verified?: boolean } | null | undefined)?.is_verified === true}
               nameClassName="text-base font-bold text-white"
               usernameClassName="text-sm text-zinc-400"
             />
@@ -428,6 +430,7 @@ export default function CreatePostModal({
                       <UserIdentity
                         name={displayName(person)}
                         username={person.username}
+                        verified={person.is_verified === true}
                         className="min-w-0 flex-1"
                         nameClassName="text-xs font-semibold text-white"
                         usernameClassName="text-[10px] text-white/50"

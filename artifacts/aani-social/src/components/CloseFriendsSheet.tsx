@@ -69,7 +69,7 @@ export default function CloseFriendsSheet({ open, currentUserId, onClose }: Clos
       const { data: profiles, error: profileError } = mutualIds.length
         ? await supabase
           .from('profiles')
-          .select('id, username, full_name, display_name, avatar_url, gender')
+          .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
           .in('id', mutualIds)
           .order('full_name', { ascending: true, nullsFirst: false })
           .limit(2000)
@@ -243,6 +243,7 @@ export default function CloseFriendsSheet({ open, currentUserId, onClose }: Clos
                 <UserIdentity
                   name={displayName(person)}
                   username={person.username}
+                  verified={(person as { is_verified?: boolean }).is_verified === true}
                   className="min-w-0 flex-1"
                   nameClassName="text-[12px] font-bold text-white"
                   usernameClassName="text-[10px] text-white/50"

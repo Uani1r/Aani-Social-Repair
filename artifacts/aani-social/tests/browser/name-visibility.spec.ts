@@ -377,31 +377,32 @@ async function rectOf(locator: Locator): Promise<Rect> {
  * إما بجانبه على السطر (منفصل أفقياً) أو نزل تحته. وعندما يأخذ الاسم السطر
  * كاملاً (`full-width` أو `scroll`) يجب أن يكون أسفله.
  */
-function expectNeighbourClear(neighbour: Rect, m: NameMetrics, label: string): void {
+function expectNeighbourClear(
+  neighbour: Rect,
+  m: NameMetrics,
+  label: string,
+  allowBeside = false,
+): void {
   const below = neighbour.y >= m.boxBottom - 1;
   const beside =
     neighbour.x + neighbour.width <= m.boxLeft + 1 || neighbour.x >= m.boxRight + 1;
   expect(below || beside, `${label}: لا يتداخل مع مستطيل الاسم`).toBe(true);
-  if (m.mode !== 'single-line') {
+  if (m.mode !== 'single-line' && !allowBeside) {
     expect(below, `${label}: نزل أسفل الاسم بعد أخذ السطر كاملاً`).toBe(true);
   }
 }
 
 /**
- * شارة التوثيق مجاورة للاسم وخارج صندوق تمريره:
- * - في `single-line`: بجانب الاسم على السطر نفسه (لا فوقه ولا تحته).
- * - في `full-width`/`scroll`: نزلت أسفله فلا تُزاحمه، وتبقى ظاهرة في الشاشة
- *   (لا تُمرَّر مع الاسم الطويل فتغيب)، ولا تُضغط.
+ * شارة التوثيق في صف أفقي واحد دائماً مع الاسم:
+ * - بجانب صندوق الاسم على السطر نفسه في single-line وscroll معاً،
+ * - خارج صندوق التمرير فلا تغيب مع الاسم الطويل ولا تنضغط.
  */
 function expectBadgeClear(badge: Rect, m: NameMetrics, label: string): void {
-  expectNeighbourClear(badge, m, label);
-  if (m.mode === 'single-line') {
-    const beside =
-      badge.x + badge.width <= m.boxLeft + 1 || badge.x >= m.boxRight + 1;
-    expect(beside, `${label}: بجانب الاسم على السطر نفسه`).toBe(true);
-    expect(badge.y, `${label}: على سطر الاسم`).toBeLessThan(m.boxBottom);
-    expect(badge.y + badge.height, `${label}: على سطر الاسم`).toBeGreaterThan(m.boxTop);
-  }
+  const beside =
+    badge.x + badge.width <= m.boxLeft + 1 || badge.x >= m.boxRight + 1;
+  expect(beside, `${label}: بجانب الاسم في صف أفقي واحد`).toBe(true);
+  expect(badge.y, `${label}: في سطر الاسم`).toBeLessThan(m.boxBottom);
+  expect(badge.y + badge.height, `${label}: في سطر الاسم`).toBeGreaterThan(m.boxTop);
 }
 
 /** شارة التوثيق ظاهرة كاملة داخل الشاشة ولا تنضغط ولا تخرج عن الصندوق. */
@@ -434,6 +435,24 @@ async function openNameCases(page: Page): Promise<void> {
   await expect(page.locator('[data-testid="harness-error"]')).toHaveCount(0);
 }
 
+async function openMessagesAuthNames(page: Page): Promise<void> {
+  await page.goto('/messages-auth-test.html?names=1', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#messages-auth-harness')).toBeVisible();
+  await page.waitForFunction(
+    () => {
+      const el = document.getElementById('messages-auth-harness');
+      return Boolean(el && el.children.length > 0);
+    },
+    undefined,
+    { timeout: 20_000 },
+  );
+  await expect(page.locator('[data-testid="harness-error"]')).toHaveCount(0);
+  await expect.poll(
+    () => page.locator('.messages-chat-item').count(),
+    { timeout: 20_000 },
+  ).toBe(NAMES_FIXTURE.contacts.length);
+}
+
 /** أسماء قصيرة/مختلطة تتسع في مكانها دائماً فلا يجوز تصغير خطها دون 11px. */
 function expectBaseReadable(item: NameFitCase): { expectReadable: boolean } {
   return { expectReadable: item.id === 'short-arabic' || item.id === 'mixed' };
@@ -453,14 +472,8 @@ async function checkProfileCase(page: Page, item: NameFitCase): Promise<void> {
       section.locator('[data-testid="verified-badge"]'),
       m.viewportWidth,
     );
-    // الشارة لا تتداخل مع الاسم، وتنزل تحته عندما يأخذ الاسم السطر كاملاً.
+    // الشارة تبقى بجانب الاسم في صف واحد دائماً، ولا تنضغط ولا تخرج عن الشاشة.
     expectBadgeClear(badgeRect, m, 'شارة التوثيق');
-    if (m.mode === 'single-line' && badgeRect.y < m.boxBottom) {
-      // على السطر نفسه: الشارة بعد الاسم (يساره في RTL)، لا فوقه.
-      expect(badgeRect.x + badgeRect.width, 'الشارة بعد الاسم لا فوقه').toBeLessThanOrEqual(
-        m.boxLeft + 1,
-      );
-    }
   } else {
     await expect(section.locator('[data-testid="verified-badge"]')).toHaveCount(0);
   }
@@ -474,7 +487,7 @@ async function checkProfileCase(page: Page, item: NameFitCase): Promise<void> {
   );
   const followNowrap = await follow.evaluate((el) => getComputedStyle(el).whiteSpace);
   expect(followNowrap, 'زر المتابعة لا يلتف').toBe('nowrap');
-  expectNeighbourClear(followRect, m, 'زر المتابعة');
+  expectNeighbourClear(followRect, m, 'زر المتابعة', item.verified === true);
 }
 
 /** التاريخ/العنصر المجاور: في السطر مع الاسم، أو أسفله عند أخذ الاسم السطر كاملاً. */
@@ -482,6 +495,7 @@ async function checkTrailing(
   m: NameMetrics,
   trailing: Locator,
   below: string | null,
+  allowInline = false,
 ): Promise<void> {
   await expect(trailing).toBeVisible();
   const rect = await rectOf(trailing);
@@ -489,6 +503,16 @@ async function checkTrailing(
   expect(rect.x + rect.width, 'نهاية العنصر المجاور داخل الشاشة').toBeLessThanOrEqual(
     m.viewportWidth + 1,
   );
+  if (allowInline) {
+    const beside = rect.x + rect.width <= m.boxLeft + 1 || rect.x >= m.boxRight + 1;
+    const belowName = rect.y >= m.boxBottom - 1;
+    expect(beside || belowName, 'العنصر المجاور لا يتداخل مع الاسم').toBe(true);
+    if (beside) {
+      expect(rect.y, 'العنصر المجاور على سطر الاسم').toBeLessThan(m.boxBottom);
+      expect(rect.y + rect.height, 'العنصر المجاور على سطر الاسم').toBeGreaterThan(m.boxTop);
+    }
+    return;
+  }
   if (m.mode === 'single-line') {
     expect(below, 'العنصر المجاور بجانب الاسم في السطر').toBe('false');
     expect(rect.y, 'العنصر المجاور على سطر الاسم').toBeLessThan(m.boxBottom);
@@ -514,16 +538,18 @@ async function checkIdentityCase(page: Page, item: NameFitCase): Promise<void> {
   const trailingBelow = await trailingNode
     .locator('xpath=ancestor-or-self::*[@data-trailing-below][1]')
     .getAttribute('data-trailing-below');
-  await checkTrailing(m, trailingNode, trailingBelow);
+  await checkTrailing(m, trailingNode, trailingBelow, item.verified === true);
 
   if (item.verified) {
     const badgeRect = await checkBadge(
       section.locator('[data-testid="verified-badge"]'),
       m.viewportWidth,
     );
-    // الشارة مجاورة للاسم بجانبه في السطر وأسفله عند أخذ السطر كاملاً، وخارج
-    // صندوق التمرير فلا تغيب مع الاسم الطويل ولا تخرج عن الشاشة.
+    // الشارة مجاورة للاسم في صف أفقي واحد دائماً، وخارج صندوق التمرير فلا
+    // تغيب مع الاسم الطويل ولا تخرج عن الشاشة.
     expectBadgeClear(badgeRect, m, 'شارة التوثيق');
+  } else {
+    await expect(section.locator('[data-testid="verified-badge"]')).toHaveCount(0);
   }
 }
 
@@ -541,7 +567,7 @@ async function checkPostHeaderCase(page: Page, item: NameFitCase): Promise<void>
   const trailingBelow = await timeNode
     .locator('xpath=ancestor-or-self::*[@data-trailing-below][1]')
     .getAttribute('data-trailing-below');
-  await checkTrailing(m, timeNode, trailingBelow);
+  await checkTrailing(m, timeNode, trailingBelow, item.verified === true);
 
   if (item.verified) {
     const badgeRect = await checkBadge(
@@ -550,6 +576,8 @@ async function checkPostHeaderCase(page: Page, item: NameFitCase): Promise<void>
     );
     // الشارة مجاورة للاسم (لا داخله) فلا تغيب مع تمرير الاسم الطويل.
     expectBadgeClear(badgeRect, m, 'شارة التوثيق');
+  } else {
+    await expect(section.locator('[data-testid="verified-badge"]')).toHaveCount(0);
   }
 }
 
@@ -570,15 +598,29 @@ async function checkCommentCase(page: Page, item: NameFitCase): Promise<void> {
   expect(metaRect.x + metaRect.width, 'نهاية التاريخ داخل الشاشة').toBeLessThanOrEqual(
     m.viewportWidth + 1,
   );
-  if (m.mode === 'single-line') {
-    expect(metaRect.y, 'التاريخ والخيارات على سطر الاسم').toBeLessThan(m.boxBottom);
-    expect(metaRect.y + metaRect.height, 'التاريخ والخيارات على سطر الاسم').toBeGreaterThan(
-      m.boxTop,
-    );
+  // مع الشارة: الاسم والشارة في صف أفقي واحد دائماً؛ التاريخ/الخيارات يبقى
+  // بجانبهما على السطر، أو ينزل أسفله عند تمرير الاسم داخل مساحته فقط.
+  const metaBeside =
+    metaRect.x + metaRect.width <= m.boxLeft + 1 || metaRect.x >= m.boxRight + 1;
+  const metaBelow = metaRect.y >= m.boxBottom - 1;
+  if (m.mode === 'single-line' || item.verified === true) {
+    expect(metaBeside || metaBelow, 'التاريخ والخيارات بجانب الاسم أو أسفله').toBe(true);
+    if (metaBeside) {
+      expect(metaRect.y, 'التاريخ والخيارات على سطر الاسم').toBeLessThan(m.boxBottom);
+      expect(metaRect.y + metaRect.height, 'التاريخ والخيارات على سطر الاسم')
+        .toBeGreaterThan(m.boxTop);
+    }
   } else {
-    expect(metaRect.y, 'التاريخ والخيارات نزلت أسفل الاسم').toBeGreaterThanOrEqual(
-      m.boxBottom - 1,
+    expect(metaBelow, 'التاريخ والخيارات نزلت أسفل الاسم').toBe(true);
+  }
+  if (item.verified) {
+    const badgeRect = await checkBadge(
+      section.locator('[data-testid="verified-badge"]'),
+      m.viewportWidth,
     );
+    expectBadgeClear(badgeRect, m, 'شارة التوثيق');
+  } else {
+    await expect(section.locator('[data-testid="verified-badge"]')).toHaveCount(0);
   }
 
   // المعرّف @ سطر مستقل كامل بلا اقتطاع (ليس بديلاً عن الاسم).
@@ -587,22 +629,12 @@ async function checkCommentCase(page: Page, item: NameFitCase): Promise<void> {
   const um = await nameMetrics(usernameBox);
   expectReadableName(um, item.username);
   expect(um.boxTop, 'المعرّف @ أسفل الاسم').toBeGreaterThanOrEqual(
-    (m.mode === 'single-line' ? m.boxBottom : metaRect.y + metaRect.height) - 1,
+    (m.mode === 'single-line' ? m.boxBottom : Math.max(m.boxBottom, metaRect.y + metaRect.height)) - 1,
   );
 }
 
 async function checkMessagesPage(page: Page): Promise<void> {
-  await page.goto('/messages-auth-test.html?names=1', { waitUntil: 'domcontentloaded' });
-  await expect(page.locator('#messages-auth-harness')).toBeVisible();
-  await page.waitForFunction(
-    () => {
-      const el = document.getElementById('messages-auth-harness');
-      return Boolean(el && el.children.length > 0);
-    },
-    undefined,
-    { timeout: 20_000 },
-  );
-  await expect(page.locator('[data-testid="harness-error"]')).toHaveCount(0);
+  await openMessagesAuthNames(page);
 
   // اسم الحساب الحالي في رأس القائمة (ليس @username).
   const chipBox = page.locator('.messages-user-chip [data-name-fit]').first();
@@ -610,6 +642,7 @@ async function checkMessagesPage(page: Page): Promise<void> {
   const chip = await nameMetrics(chipBox);
   expectReadableName(chip, NAMES_FIXTURE.current.fullName);
   await expectReachIfScroll(chipBox, chip);
+  await expect(page.locator('.messages-user-chip [data-testid="verified-badge"]')).toHaveCount(0);
 
   // أسماء المحادثات الخمس كاملة بجوار الوقت (الترتيب يحدّده وقت آخر رسالة).
   const items = page.locator('.messages-chat-item');
@@ -625,7 +658,17 @@ async function checkMessagesPage(page: Page): Promise<void> {
     expect(matched, `اسم محادثة من الأسماء الخمسة: ${m.text}`).toBeTruthy();
     expectReadableName(m, matched as string);
     await expectReachIfScroll(box, m);
+    const matchedContact = NAMES_FIXTURE.contacts.find((contact) => contact.fullName === matched);
+    expect(matchedContact, `ملف صاحب المحادثة: ${m.text}`).toBeTruthy();
     seen.push(matched as string);
+
+    const contactBadge = item.locator('[data-testid="verified-badge"]');
+    if (matchedContact?.verified === true) {
+      const badgeRect = await checkBadge(contactBadge, m.viewportWidth);
+      expectBadgeClear(badgeRect, m, 'شارة توثيق المحادثة');
+    } else {
+      await expect(contactBadge).toHaveCount(0);
+    }
 
     const time = item.locator('.messages-chat-time');
     await expect(time).toBeVisible();
@@ -634,9 +677,31 @@ async function checkMessagesPage(page: Page): Promise<void> {
     expect(timeRect.x + timeRect.width, 'الوقت داخل الشاشة').toBeLessThanOrEqual(
       m.viewportWidth + 1,
     );
-    expectNeighbourClear(timeRect, m, 'وقت المحادثة');
+    expectNeighbourClear(timeRect, m, 'وقت المحادثة', true);
   }
   expect(seen.slice().sort(), 'الأسماء الخمسة كلها ظاهرة').toEqual(expectedNames.slice().sort());
+}
+
+/** رأس المحادثة: الشارة من is_verified وحده لصاحبها، ولا شارة لغيره. */
+async function checkConversationHeaderIdentity(page: Page): Promise<void> {
+  const verified = NAMES_FIXTURE.contacts.find((contact) => contact.verified === true);
+  const unverified = NAMES_FIXTURE.contacts.find((contact) => contact.verified === false);
+  expect(verified, 'contact مصدّق في العيّنة').toBeTruthy();
+  expect(unverified, 'contact غير مصدّق في العيّنة').toBeTruthy();
+
+  await openMessagesAuthNames(page);
+  await page.locator('.messages-chat-item').filter({ hasText: verified!.fullName }).click();
+  const header = page.locator('.messages-thread-header');
+  await expect(header).toBeVisible({ timeout: 20_000 });
+  await expect(header.locator('[data-testid="verified-badge"]')).toHaveCount(1);
+  await expect(header.locator('[data-testid="verified-badge"]')).toBeVisible();
+
+  await openMessagesAuthNames(page);
+  await page.locator('.messages-chat-item').filter({ hasText: unverified!.fullName }).click();
+  await expect(page.locator('.messages-thread-header')).toBeVisible({ timeout: 20_000 });
+  await expect(
+    page.locator('.messages-thread-header [data-testid="verified-badge"]'),
+  ).toHaveCount(0);
 }
 
 /** يفتح لوحة الإدارة بقسم محدد ويحمّل بياناته. */
@@ -754,6 +819,36 @@ for (const viewport of VIEWPORTS) {
       await checkMessagesPage(page);
     });
 
+    test('الرسائل: شارة التوثيق في رأس المحادثة من is_verified وحده', async ({ page }) => {
+      await checkConversationHeaderIdentity(page);
+    });
+
+    test('ملف بلا is_verified: لا شارة في الملف والمنشور والتعليقات', async ({ page }) => {
+      await openNameCases(page);
+      for (const testId of ['profile-name', 'identity', 'post-header', 'comment'] as const) {
+        const section = page.locator(`[data-testid="${testId}"][data-case="missing-verified"]`);
+        await expect(section).toBeVisible();
+        await expect(section.locator('[data-testid="verified-badge"]')).toHaveCount(0);
+      }
+    });
+
+    test('اسم رأس الملف الشخصي أصغر قليلاً من text-xl ويبقى مقروءاً', async ({ page }) => {
+      await openNameCases(page);
+      const profile = page.locator('[data-testid="profile-name"][data-case="short-arabic"]');
+      const h1 = profile.locator('h1[data-rose-anchor="name"]');
+      const sizes = await h1.evaluate((heading, contentSelector) => {
+        const contentEl = heading.querySelector<HTMLElement>(contentSelector);
+        return {
+          heading: Number.parseFloat(getComputedStyle(heading).fontSize),
+          content: contentEl ? Number.parseFloat(getComputedStyle(contentEl).fontSize) : 0,
+        };
+      }, '.name-fit-content');
+      expect(sizes.heading, 'حجم خط رأس الملف أصغر من text-xl').toBeLessThan(20);
+      expect(sizes.heading, 'حجم خط رأس الملف مقروء').toBeGreaterThanOrEqual(16);
+      expect(sizes.content, 'حجم خط الاسم أصغر من text-xl').toBeLessThan(20);
+      expect(sizes.content, 'حجم خط الاسم مقروء').toBeGreaterThanOrEqual(16);
+    });
+
     test('لوحة الإدارة: صفوف الحسابات وتفاصيلها والطعون والبلاغات بأسماء طويلة', async ({ page }) => {
       await openAdminSection(page, 'accounts');
       await checkAccountRows(page);
@@ -788,15 +883,15 @@ for (const viewport of VIEWPORTS) {
     });
 
     test('العرض الصفري ثم عودته: يُبلَّغ الأب ولا تبقى حالته قديمة', async ({ page }) => {
-      // العرض الثابت 320px: الاسم الطويل يحتاج عرض السطر/التمرير لا single-line.
+      // العرض الثابت 320px: اسم طويل بلا شارة يحتاج عرض السطر/التمرير لا single-line.
       await page.setViewportSize({ width: 320, height: 720 });
       await openNameCases(page);
-      const section = page.locator('[data-testid="identity"][data-case="long-arabic"]');
+      const section = page.locator('[data-testid="identity"][data-case="extreme"]');
       const box = section.locator('.user-identity-name[data-name-fit]');
       const trailingBelow = section
         .locator('[data-testid="identity-trailing"]')
         .locator('xpath=ancestor-or-self::*[@data-trailing-below][1]');
-      const longName = 'عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر';
+      const longName = 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً';
       const before = await nameMetrics(box);
       expectReadableName(before, longName);
       expect(before.mode, 'على 320 يحتاج عرض السطر أو التمرير').not.toBe('single-line');
@@ -876,10 +971,10 @@ for (const viewport of VIEWPORTS) {
       await page.addInitScript(() => {
         delete (window as unknown as { ResizeObserver?: unknown }).ResizeObserver;
       });
-      const longName = 'عبد الرحمن محمد عبد الله الجبار الجبوري الأكبر';
+      const longName = 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً';
       await page.setViewportSize({ width: 320, height: 720 });
       await openNameCases(page);
-      const section = page.locator('[data-testid="identity"][data-case="long-arabic"]');
+      const section = page.locator('[data-testid="identity"][data-case="extreme"]');
       const box = section.locator('.user-identity-name[data-name-fit]');
       const narrow = await nameMetrics(box);
       expectReadableName(narrow, longName);

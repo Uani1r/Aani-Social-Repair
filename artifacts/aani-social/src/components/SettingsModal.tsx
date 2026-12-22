@@ -208,6 +208,7 @@ export default function SettingsModal({
                 <UserIdentity
                   name={displayName(currentProfile)}
                   username={currentProfile?.username}
+                  verified={(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true}
                   className="min-w-0 flex-1"
                   nameClassName="text-sm font-semibold text-white"
                   usernameClassName="text-xs text-zinc-500"

@@ -23,6 +23,7 @@ import { hasLegacyStoryReplyTag, isStoryMentionMessage, isStoryReplyMessage, sto
 import StoryReplyCard from '@/components/stories/StoryReplyCard';
 import { SignedImage, SignedVideo } from '@/components/SignedMedia';
 import UserIdentity from '@/components/UserIdentity';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import { MessagesSkeleton, ListSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
 import ConversationComposerGate from '@/components/messages/ConversationComposerGate';
@@ -650,7 +651,7 @@ const GLOBAL_MESSAGE_EXPIRATION_OPTIONS: Array<{ seconds: number | null; label: 
   { seconds: 90 * 24 * 3600, label: '90 يوماً' },
 ];
 
-const PROFILE_FIELDS = 'id, username, full_name, display_name, avatar_url';
+const PROFILE_FIELDS = 'id, username, full_name, display_name, avatar_url, is_verified';
 const EMPTY_CONVERSATION_PREFERENCES: ConversationPreferences = {
   pinnedIds: [],
   archivedIds: [],
@@ -4693,13 +4694,24 @@ export default function MessagesPage({
               >
                 <Avatar profile={currentProfile} large />
                 <span className="messages-account-identity">
-                  <FitSingleLineName
-                    text={displayName(currentProfile) || 'حسابي'}
-                    className="min-w-0 max-w-full"
-                    contentClassName="messages-account-name"
+                  <span
+                    className={`${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0 max-w-full`}
+                    data-name-row="true"
                   >
-                    {displayName(currentProfile) || 'حسابي'}
-                  </FitSingleLineName>
+                    <FitSingleLineName
+                      text={displayName(currentProfile) || 'حسابي'}
+                      className={`min-w-0 max-w-full${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? ' user-identity-name' : ''}`}
+                      contentClassName="messages-account-name"
+                      keepBadgeInline={(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true}
+                    >
+                      {displayName(currentProfile) || 'حسابي'}
+                    </FitSingleLineName>
+                    {(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? (
+                      <span className="user-identity-badge">
+                        <VerifiedBadge />
+                      </span>
+                    ) : null}
+                  </span>
                   <span className="messages-account-hint">المحادثات</span>
                 </span>
                 <ChevronDown size={18} className={`messages-chevron${userMenuOpen ? ' is-open' : ''}`} />
@@ -4709,12 +4721,23 @@ export default function MessagesPage({
                   <span className="messages-menu-caption">الحساب الحالي</span>
                   <Link href="/profile" onClick={() => setUserMenuOpen(false)} className="messages-profile-link" data-name-row="true">
                     <Avatar profile={currentProfile} />
-                    <FitSingleLineName
-                      text={displayName(currentProfile)}
-                      className="min-w-0 flex-1"
+                    <span
+                      className={`${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0 flex-1`}
+                      data-name-row="true"
                     >
-                      {displayName(currentProfile)}
-                    </FitSingleLineName>
+                      <FitSingleLineName
+                        text={displayName(currentProfile)}
+                        className={`min-w-0 max-w-full${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? ' user-identity-name' : ''}`}
+                        keepBadgeInline={(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true}
+                      >
+                        {displayName(currentProfile)}
+                      </FitSingleLineName>
+                      {(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? (
+                        <span className="user-identity-badge">
+                          <VerifiedBadge />
+                        </span>
+                      ) : null}
+                    </span>
                     <span className="messages-menu-username" dir="ltr">{currentProfile?.username ? `@${currentProfile.username.replace(/^@+/, '')}` : ''}</span>
                   </Link>
                 </div>
@@ -4846,12 +4869,23 @@ export default function MessagesPage({
                   <span className="messages-chat-copy">
                     <span className="messages-chat-topline" data-name-row="true">
                       <span className={`messages-chat-name${isUnread ? ' is-unread' : ''}`}>
-                        <FitSingleLineName
-                          text={displayName(conversation.profile)}
-                          className="min-w-0 flex-1"
+                        <span
+                          className={`${(conversation.profile as { is_verified?: boolean }).is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0 flex-1`}
+                          data-name-row="true"
                         >
-                          {displayName(conversation.profile)}
-                        </FitSingleLineName>
+                          <FitSingleLineName
+                            text={displayName(conversation.profile)}
+                            className={`min-w-0 max-w-full${(conversation.profile as { is_verified?: boolean }).is_verified === true ? ' user-identity-name' : ''}`}
+                            keepBadgeInline={(conversation.profile as { is_verified?: boolean }).is_verified === true}
+                          >
+                            {displayName(conversation.profile)}
+                          </FitSingleLineName>
+                          {(conversation.profile as { is_verified?: boolean }).is_verified === true ? (
+                            <span className="user-identity-badge">
+                              <VerifiedBadge />
+                            </span>
+                          ) : null}
+                        </span>
                         {isPinned && <Pin size={13} aria-label="مثبتة" />}
                         {isMuted && <BellOff size={13} aria-label="مكتومة" />}
                       </span>
@@ -5087,13 +5121,24 @@ export default function MessagesPage({
                     : null;
                   const replyPreview = message.reply_to_message_id ? (
                     <div className="messages-reply-inline">
-                      <FitSingleLineName
-                        text={repliedMessage ? (repliedMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)) : 'رسالة محذوفة'}
-                        className="min-w-0 max-w-full"
-                        contentClassName="reply-inline-name"
+                      <span
+                        className={`${(repliedMessage?.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true) ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                        data-name-row="true"
                       >
-                        {repliedMessage ? (repliedMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)) : 'رسالة محذوفة'}
-                      </FitSingleLineName>
+                        <FitSingleLineName
+                          text={repliedMessage ? (repliedMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)) : 'رسالة محذوفة'}
+                          className={`min-w-0 max-w-full${(repliedMessage?.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true) ? ' user-identity-name' : ''}`}
+                          contentClassName="reply-inline-name"
+                          keepBadgeInline={repliedMessage?.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true}
+                        >
+                          {repliedMessage ? (repliedMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)) : 'رسالة محذوفة'}
+                        </FitSingleLineName>
+                        {(repliedMessage?.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true) ? (
+                          <span className="user-identity-badge">
+                            <VerifiedBadge />
+                          </span>
+                        ) : null}
+                      </span>
                       <span>{repliedMessage ? replyMessagePreview(repliedMessage) : 'لم تعد هذه الرسالة متاحة'}</span>
                     </div>
                   ) : null;
@@ -5403,13 +5448,24 @@ export default function MessagesPage({
                         <span>تم رفض طلب المراسلة</span>
                       ) : (
                         <>
-                          <FitSingleLineName
-                            text={displayName(selectedConversation.profile)}
-                            className="min-w-0 max-w-full"
-                            contentClassName="text-sm font-semibold text-[var(--messages-primary)]"
+                          <span
+                            className={`${(selectedConversation.profile as { is_verified?: boolean }).is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                            data-name-row="true"
                           >
-                            {displayName(selectedConversation.profile)}
-                          </FitSingleLineName>
+                            <FitSingleLineName
+                              text={displayName(selectedConversation.profile)}
+                              className={`min-w-0 max-w-full${(selectedConversation.profile as { is_verified?: boolean }).is_verified === true ? ' user-identity-name' : ''}`}
+                              contentClassName="text-sm font-semibold text-[var(--messages-primary)]"
+                              keepBadgeInline={(selectedConversation.profile as { is_verified?: boolean }).is_verified === true}
+                            >
+                              {displayName(selectedConversation.profile)}
+                            </FitSingleLineName>
+                            {(selectedConversation.profile as { is_verified?: boolean }).is_verified === true ? (
+                              <span className="user-identity-badge">
+                                <VerifiedBadge />
+                              </span>
+                            ) : null}
+                          </span>
                           <span>يرغب في مراسلتك</span>
                         </>
                       )}
@@ -5497,13 +5553,25 @@ export default function MessagesPage({
                 {replyMessage && (
                   <div className="messages-reply-preview">
                     <div className="messages-reply-preview-copy">
-                      <FitSingleLineName
-                        text={`الرد على ${replyMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)}`}
-                        className="min-w-0 max-w-full"
-                        contentClassName="reply-preview-name"
+                      <span
+                        className={`${(replyMessage.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true) ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                        data-name-row="true"
                       >
-                        الرد على {replyMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)}
-                      </FitSingleLineName>
+                        <span>الرد على</span>
+                        <FitSingleLineName
+                          text={replyMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)}
+                          className={`min-w-0 max-w-full${(replyMessage.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true) ? ' user-identity-name' : ''}`}
+                          contentClassName="reply-preview-name"
+                          keepBadgeInline={replyMessage.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true}
+                        >
+                          {replyMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)}
+                        </FitSingleLineName>
+                        {(replyMessage.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true) ? (
+                          <span className="user-identity-badge">
+                            <VerifiedBadge />
+                          </span>
+                        ) : null}
+                      </span>
                       <span>{replyMessagePreview(replyMessage)}</span>
                     </div>
                     <button type="button" aria-label="إلغاء الرد" onClick={() => setReplyMessage(null)}>
@@ -5924,12 +5992,23 @@ export default function MessagesPage({
                       data-name-row="true"
                     >
                       <Avatar profile={conversation.profile} />
-                      <FitSingleLineName
-                        text={displayName(conversation.profile)}
-                        className="min-w-0 flex-1"
+                      <span
+                        className={`${(conversation.profile as { is_verified?: boolean }).is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0 flex-1`}
+                        data-name-row="true"
                       >
-                        {displayName(conversation.profile)}
-                      </FitSingleLineName>
+                        <FitSingleLineName
+                          text={displayName(conversation.profile)}
+                          className={`min-w-0 max-w-full${(conversation.profile as { is_verified?: boolean }).is_verified === true ? ' user-identity-name' : ''}`}
+                          keepBadgeInline={(conversation.profile as { is_verified?: boolean }).is_verified === true}
+                        >
+                          {displayName(conversation.profile)}
+                        </FitSingleLineName>
+                        {(conversation.profile as { is_verified?: boolean }).is_verified === true ? (
+                          <span className="user-identity-badge">
+                            <VerifiedBadge />
+                          </span>
+                        ) : null}
+                      </span>
                       {forwardRecipientId === conversation.profile.id && <Check size={18} />}
                     </button>
                   ))}
@@ -6098,12 +6177,23 @@ export default function MessagesPage({
             </span>
             <span className="messages-chat-copy">
               <span className="messages-chat-name">
-                <FitSingleLineName
-                  text={displayName(conversationContext.conversation.profile)}
-                  className="min-w-0 flex-1"
+                <span
+                  className={`${(conversationContext.conversation.profile as { is_verified?: boolean }).is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0 flex-1`}
+                  data-name-row="true"
                 >
-                  {displayName(conversationContext.conversation.profile)}
-                </FitSingleLineName>
+                  <FitSingleLineName
+                    text={displayName(conversationContext.conversation.profile)}
+                    className={`min-w-0 max-w-full${(conversationContext.conversation.profile as { is_verified?: boolean }).is_verified === true ? ' user-identity-name' : ''}`}
+                    keepBadgeInline={(conversationContext.conversation.profile as { is_verified?: boolean }).is_verified === true}
+                  >
+                    {displayName(conversationContext.conversation.profile)}
+                  </FitSingleLineName>
+                  {(conversationContext.conversation.profile as { is_verified?: boolean }).is_verified === true ? (
+                    <span className="user-identity-badge">
+                      <VerifiedBadge />
+                    </span>
+                  ) : null}
+                </span>
               </span>
               <span className="messages-chat-preview">{messagePreview(conversationContext.conversation.lastMessage, currentUserId)}</span>
             </span>
@@ -6157,13 +6247,24 @@ export default function MessagesPage({
             <h2 id="messages-delete-title">حذف المحادثة؟</h2>
             <div id="messages-delete-description" className="messages-delete-description" data-name-row="true">
               <span>اختر طريقة حذف محادثتك مع</span>
-              <FitSingleLineName
-                text={displayName(deleteTarget.profile)}
-                className="min-w-0 max-w-full"
-                contentClassName="text-[13px] font-semibold text-[var(--messages-primary)]"
+              <span
+                className={`${(deleteTarget.profile as { is_verified?: boolean }).is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                data-name-row="true"
               >
-                {displayName(deleteTarget.profile)}
-              </FitSingleLineName>
+                <FitSingleLineName
+                  text={displayName(deleteTarget.profile)}
+                  className={`min-w-0 max-w-full${(deleteTarget.profile as { is_verified?: boolean }).is_verified === true ? ' user-identity-name' : ''}`}
+                  contentClassName="text-[13px] font-semibold text-[var(--messages-primary)]"
+                  keepBadgeInline={(deleteTarget.profile as { is_verified?: boolean }).is_verified === true}
+                >
+                  {displayName(deleteTarget.profile)}
+                </FitSingleLineName>
+                {(deleteTarget.profile as { is_verified?: boolean }).is_verified === true ? (
+                  <span className="user-identity-badge">
+                    <VerifiedBadge />
+                  </span>
+                ) : null}
+              </span>
               <span>.</span>
             </div>
             <button type="button" disabled={deleteBusy} onClick={() => void deleteConversation(false)}>حذف لدي</button>
@@ -6411,13 +6512,24 @@ export default function MessagesPage({
                   >
                     <Avatar profile={conversation.profile} large />
                     <span className="messages-archive-copy">
-                      <FitSingleLineName
-                        text={displayName(conversation.profile)}
-                        className="min-w-0 max-w-full"
-                        contentClassName="text-[14px] font-bold"
+                      <span
+                        className={`${(conversation.profile as { is_verified?: boolean }).is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                        data-name-row="true"
                       >
-                        {displayName(conversation.profile)}
-                      </FitSingleLineName>
+                        <FitSingleLineName
+                          text={displayName(conversation.profile)}
+                          className={`min-w-0 max-w-full${(conversation.profile as { is_verified?: boolean }).is_verified === true ? ' user-identity-name' : ''}`}
+                          contentClassName="text-[14px] font-bold"
+                          keepBadgeInline={(conversation.profile as { is_verified?: boolean }).is_verified === true}
+                        >
+                          {displayName(conversation.profile)}
+                        </FitSingleLineName>
+                        {(conversation.profile as { is_verified?: boolean }).is_verified === true ? (
+                          <span className="user-identity-badge">
+                            <VerifiedBadge />
+                          </span>
+                        ) : null}
+                      </span>
                       <span className="messages-archive-preview">{messagePreview(conversation.lastMessage, currentUserId)}</span>
                     </span>
                     <time>{conversation.lastMessage ? formatConversationTime(conversation.lastMessage.created_at) : ''}</time>

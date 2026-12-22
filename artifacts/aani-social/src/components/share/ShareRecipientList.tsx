@@ -2,6 +2,7 @@ import { Check } from 'lucide-react';
 
 import EmptyState from '../EmptyState';
 import FitSingleLineName from '../FitSingleLineName';
+import VerifiedBadge from '../VerifiedBadge';
 import { SignedImage } from '../SignedMedia';
 import { displayName, type Profile } from '../../lib/types';
 
@@ -69,13 +70,24 @@ const ShareRecipientList = ({
                 </span>
               )}
             </span>
-            <FitSingleLineName
-              text={displayName(user)}
-              className="w-full min-w-0 text-center"
-              contentClassName="text-center text-[10px] leading-4 text-zinc-300"
+            <div
+              className={`${user.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row w-full min-w-0`}
+              data-name-row="true"
             >
-              {displayName(user)}
-            </FitSingleLineName>
+              <FitSingleLineName
+                text={displayName(user)}
+                className={`min-w-0 max-w-full text-center${user.is_verified === true ? ' user-identity-name' : ''}`}
+                contentClassName="text-center text-[10px] leading-4 text-zinc-300"
+                keepBadgeInline={user.is_verified === true}
+              >
+                {displayName(user)}
+              </FitSingleLineName>
+              {user.is_verified === true ? (
+                <span className="user-identity-badge">
+                  <VerifiedBadge />
+                </span>
+              ) : null}
+            </div>
           </button>
         ))
       ) : (

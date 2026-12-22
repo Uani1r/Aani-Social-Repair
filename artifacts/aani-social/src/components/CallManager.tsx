@@ -7,6 +7,13 @@ import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
 import { useMediaUrl } from '@/lib/mediaAccess';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
+import {
+  makeCallPeerFromProfile,
+  resolveIncomingCallPeer,
+  type CallPeer,
+  type CallPeerProfile,
+} from '@/lib/callPeer';
 import { displayName, type Profile } from '@/lib/types';
 
 export const OPEN_CALL_PICKER_EVENT = 'aani:open-call-picker';
@@ -35,13 +42,6 @@ export function startCallNow(mode: CallMode, contact?: Profile | null): void {
 type CallPhase = 'outgoing' | 'incoming' | 'active';
 type CallTerminalStatus = 'declined' | 'no-answer' | 'busy' | 'ended';
 type CallSignalType = 'offer' | 'answer' | 'ice-candidate' | 'hangup' | 'decline-call' | 'ringing-ack' | 'busy-call';
-
-type CallPeer = {
-  id: string;
-  name: string;
-  username: string;
-  avatarUrl: string | null;
-};
 
 type CallUiState = {
   callId: string;
@@ -244,36 +244,6 @@ function isCallSignal(value: unknown): value is CallSignal {
   if (value.type === 'ringing-ack' || value.type === 'busy-call') return true;
   return (value.type === 'hangup' || value.type === 'decline-call')
     && (value.reason === undefined || typeof value.reason === 'string');
-}
-
-function safeAvatarUrl(value: unknown): string | null {
-  if (typeof value !== 'string' || !value.trim()) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : null;
-  } catch {
-    return null;
-  }
-}
-
-function makePeerFromProfile(profile: Profile): CallPeer {
-  return {
-    id: profile.id,
-    name: displayName(profile),
-    username: profile.username || '',
-    avatarUrl: safeAvatarUrl(profile.avatar_url),
-  };
-}
-
-function makePeerFromSignal(signal: CallSignal): CallPeer {
-  const username = typeof signal.username === 'string' ? signal.username.trim().slice(0, 40) : '';
-  const name = typeof signal.name === 'string' ? signal.name.trim().slice(0, 80) : '';
-  return {
-    id: signal.from,
-    name: name || username || '',
-    username,
-    avatarUrl: safeAvatarUrl(signal.avatarUrl),
-  };
 }
 
 function formatCallDuration(seconds: number): string {
@@ -650,6 +620,26 @@ export default function CallManager({
     return connection;
   }, [finishCall, sendSignal, setActiveCall]);
 
+  // ملف المتصل من قاعدة البيانات وحدها: لا تُقرأ حالة التوثيق من إشارة المكالمة.
+  // الفشل يعيد null فتُعرض الشارة بلا توثيق مع الاسم/المعرّف الاحتياطيين.
+  const fetchCallPeerProfile = useCallback(async (userId: string): Promise<CallPeerProfile | null> => {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('id, full_name, display_name, username, avatar_url, is_verified')
+        .eq('id', userId)
+        .maybeSingle();
+      if (error) {
+        console.warn('[calls] تعذر جلب ملف صاحب المكالمة:', error);
+        return null;
+      }
+      return (data as CallPeerProfile | null) ?? null;
+    } catch (error) {
+      console.warn('[calls] تعذر جلب ملف صاحب المكالمة:', error);
+      return null;
+    }
+  }, []);
+
   const receiveSignal = useCallback(async (payload: unknown) => {
     if (!isCallSignal(payload) || payload.to !== currentUserId || payload.from === currentUserId) return;
     const activeCall = callRef.current;
@@ -696,11 +686,20 @@ export default function CallManager({
       }
       if (payload.mode !== 'audio' && payload.mode !== 'video') return;
       setPickerOpen(false);
+      const profile = await fetchCallPeerProfile(payload.from);
+      const callAfterProfile = callRef.current;
+      if (callAfterProfile) {
+        if (callAfterProfile.callId !== payload.callId) {
+          void sendSignal({ type: 'busy-call', callId: payload.callId, to: payload.from })
+            .catch(error => console.warn('[calls] تعذر إرسال إشارة انشغال المكالمة:', error));
+        }
+        return;
+      }
       const incomingCall: CallUiState = {
         callId: payload.callId,
         phase: 'incoming',
         mode: payload.mode,
-        peer: makePeerFromSignal(payload),
+        peer: resolveIncomingCallPeer(payload, profile),
         offer: payload.description,
         localStream: null,
         remoteStream: null,
@@ -799,7 +798,7 @@ export default function CallManager({
       return;
     }
 
-  }, [currentUserId, finishCall, flushEarlyCandidates, sendSignal, setActiveCall, showTerminalStatus, startRingtone]);
+  }, [currentUserId, fetchCallPeerProfile, finishCall, flushEarlyCandidates, sendSignal, setActiveCall, showTerminalStatus, startRingtone]);
 
   receiveSignalRef.current = payload => { void receiveSignal(payload); };
 
@@ -850,7 +849,7 @@ export default function CallManager({
       return;
     }
 
-    const peer = makePeerFromProfile(profile);
+    const peer = makeCallPeerFromProfile(profile);
     const callId = createCallId();
     setPickerOpen(false);
     setMinimizedPosition(null);
@@ -1642,12 +1641,23 @@ export default function CallManager({
                     </div>
                     <div className={`aani-call-person${callState.phase === 'outgoing' ? ' aani-call-person-outgoing' : ' aani-call-person-incoming'}`}>
                       <h2 className={`aani-call-name${callState.phase === 'outgoing' ? ' aani-call-name-outgoing' : ' aani-call-name-incoming'}`} style={{ maxWidth: '100%' }}>
-                        <FitSingleLineName
-                          text={callState.peer.name}
-                          className="min-w-0 max-w-full"
+                        <span
+                          className={`${callState.peer.verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                          data-name-row="true"
                         >
-                          {callState.peer.name}
-                        </FitSingleLineName>
+                          <FitSingleLineName
+                            text={callState.peer.name}
+                            className={`min-w-0 max-w-full${callState.peer.verified === true ? ' user-identity-name' : ''}`}
+                            keepBadgeInline={callState.peer.verified === true}
+                          >
+                            {callState.peer.name}
+                          </FitSingleLineName>
+                          {callState.peer.verified === true ? (
+                            <span className="user-identity-badge">
+                              <VerifiedBadge />
+                            </span>
+                          ) : null}
+                        </span>
                       </h2>
                       <p className={`aani-call-status ${callState.phase === 'outgoing' ? 'aani-call-status-outgoing' : 'aani-call-status-incoming'}${callState.terminalStatus ? ` aani-call-status-terminal aani-call-status-terminal-${callState.terminalStatus}` : ''}${!callState.terminalStatus && (callState.accepting || (callState.phase === 'outgoing' && !callState.ringing)) ? ' aani-call-status-connecting' : ''}`}>
                         {callState.terminalStatus === 'ended' ? 'تم إنهاء المكالمة'
@@ -1670,12 +1680,23 @@ export default function CallManager({
                     <div className="aani-call-person">
                       {callState.mode === 'audio' && (
                         <h2 className="aani-call-name" style={{ maxWidth: '100%' }}>
-                          <FitSingleLineName
-                            text={callState.peer.name}
-                            className="min-w-0 max-w-full"
+                          <span
+                            className={`${callState.peer.verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                            data-name-row="true"
                           >
-                            {callState.peer.name}
-                          </FitSingleLineName>
+                            <FitSingleLineName
+                              text={callState.peer.name}
+                              className={`min-w-0 max-w-full${callState.peer.verified === true ? ' user-identity-name' : ''}`}
+                              keepBadgeInline={callState.peer.verified === true}
+                            >
+                              {callState.peer.name}
+                            </FitSingleLineName>
+                            {callState.peer.verified === true ? (
+                              <span className="user-identity-badge">
+                                <VerifiedBadge />
+                              </span>
+                            ) : null}
+                          </span>
                         </h2>
                       )}
                       <p className={`aani-call-status${callState.terminalStatus === 'ended' ? ' aani-call-status-ended' : ''}`}>

@@ -168,6 +168,7 @@ export default function StoryViewersPanel({
                       <UserIdentity
                         name={storyViewerDisplayName(item.viewer)}
                         username={cleanUsername(item.viewer?.username) || 'اسم المستخدم غير متاح'}
+                        verified={(item.viewer as { is_verified?: boolean } | null | undefined)?.is_verified === true}
                         nameClassName="text-xs font-semibold text-white"
                         usernameClassName="text-[10px] text-zinc-400"
                       />

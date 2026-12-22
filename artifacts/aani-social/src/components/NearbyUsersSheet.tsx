@@ -688,6 +688,7 @@ export default function NearbyUsersSheet({
                     <UserIdentity
                       name={displayName(person)}
                       username={person.username}
+                      verified={person.is_verified === true}
                       className="min-w-0 flex-1"
                       nameClassName="nearby-row__name"
                       usernameClassName="nearby-row__username"

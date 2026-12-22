@@ -3255,7 +3255,11 @@ export default function ProfilePage({
                     (settingsScreen === 'blocked' ? blockedProfiles : mutedProfiles).map(managedProfile => (
                       <div key={managedProfile.id} className="profile-settings-request-card">
                         <Avatar profile={managedProfile} />
-                        <UserIdentity name={displayName(managedProfile)} username={managedProfile.username} className="min-w-0 flex-1" nameClassName="text-sm text-white" usernameClassName="text-xs text-zinc-400" />
+                        <UserIdentity
+                          name={displayName(managedProfile)}
+                          username={managedProfile.username}
+                          verified={managedProfile.is_verified === true}
+                          className="min-w-0 flex-1" nameClassName="text-sm text-white" usernameClassName="text-xs text-zinc-400" />
                         <button type="button" className="profile-settings-action bg-white text-black" disabled={Boolean(managedProfileBusyId)} onClick={() => settingsScreen === 'blocked' ? void unblockProfile(managedProfile.id) : void unmuteProfile(managedProfile.id)}>{settingsScreen === 'blocked' ? managedProfileBusyId === managedProfile.id ? 'جارٍ...' : 'إلغاء الحظر' : managedProfileBusyId === managedProfile.id ? 'جارٍ...' : 'إلغاء الكتم'}</button>
                       </div>
                     ))
@@ -3537,16 +3541,29 @@ export default function ProfilePage({
           </div>
           <div className="flex flex-wrap items-center gap-1 pb-2" data-name-row="true">
             {/* مرساة الاسم: يُقاس إليها الموضع الافتراضي للوردة والالتقاط الذكي */}
-            <h1 className="min-w-0 text-xl font-black text-white" data-rose-anchor="name">
-              <FitSingleLineName
-                text={displayName(person)}
-                className="min-w-0 max-w-full"
-                contentClassName="text-xl font-black text-white"
+            <div
+              className={`${(person as { is_verified?: boolean }).is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row w-fit min-w-0 max-w-full items-center`}
+              data-name-row="true"
+            >
+              <h1
+                className={`min-w-0 max-w-full text-lg font-black text-white${(person as { is_verified?: boolean }).is_verified === true ? ' user-identity-name' : ''}`}
+                data-rose-anchor="name"
               >
-                {displayName(person)}
-              </FitSingleLineName>
-            </h1>
-            {(person as { is_verified?: boolean }).is_verified === true ? <VerifiedBadge /> : null}
+                <FitSingleLineName
+                  text={displayName(person)}
+                  className="min-w-0 max-w-full"
+                  contentClassName="text-lg font-black text-white"
+                  keepBadgeInline={(person as { is_verified?: boolean }).is_verified === true}
+                >
+                  {displayName(person)}
+                </FitSingleLineName>
+              </h1>
+              {(person as { is_verified?: boolean }).is_verified === true ? (
+                <span className="user-identity-badge">
+                  <VerifiedBadge />
+                </span>
+              ) : null}
+            </div>
             {/* الترتيب الافتراضي: الاسم ← شارة التوثيق ← وسام الوردة */}
             {showRoseBadgeInline ? (
               <ProfileRoseBadgeInline editor={roseEditor} stageRef={roseStageRef} />
@@ -3780,6 +3797,7 @@ export default function ProfilePage({
         userId={currentUserId}
         ownerName={person ? displayName(person) : ''}
         ownerAvatarUrl={person?.avatar_url || null}
+        ownerVerified={(person as { is_verified?: boolean } | null | undefined)?.is_verified === true}
         collections={profileHighlights}
         existingSourceStoryIds={new Set(profileHighlights.flatMap(collection => collection.stories.flatMap(story => story.source_story_id ? [story.source_story_id] : [])))}
         onHighlightAdded={(collection, highlight) => setProfileHighlights(current => {
@@ -3833,6 +3851,7 @@ export default function ProfilePage({
           currentUserId={currentUserId}
           ownerName={person ? displayName(person) : ''}
           ownerAvatarUrl={person?.avatar_url || null}
+          ownerVerified={(person as { is_verified?: boolean } | null | undefined)?.is_verified === true}
         />
       )}
     </section>

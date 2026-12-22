@@ -5,6 +5,7 @@ import { Link } from 'wouter';
 
 import Avatar from './Avatar';
 import FitSingleLineName from './FitSingleLineName';
+import VerifiedBadge from './VerifiedBadge';
 import { ListSkeleton } from './Skeletons';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
@@ -39,6 +40,7 @@ function normalizeProfile(value: unknown, id: string): Partial<Profile> {
       ? row.avatar_url
       : null,
     is_private: row.is_private === true,
+    is_verified: row.is_verified === true,
   };
 }
 
@@ -104,7 +106,7 @@ export default function LikesListSheet({ postId, currentUserId, open, onClose }:
         const profileIds = likerIds.slice(offset, offset + 200);
         const { data: profiles, error: profilesError } = await supabase
           .from('profiles')
-          .select('id, username, full_name, display_name, avatar_url, gender, is_private')
+          .select('id, username, full_name, display_name, avatar_url, gender, is_private, is_verified')
           .in('id', profileIds);
         if (profilesError) throw profilesError;
         (profiles ?? []).forEach((profile: Record<string, unknown>) => {
@@ -267,13 +269,24 @@ export default function LikesListSheet({ postId, currentUserId, open, onClose }:
                     >
                       <Avatar profile={user.profile} />
                       <div className="min-w-0 flex-1 text-right" dir="rtl">
-                        <FitSingleLineName
-                          text={name}
-                          className="min-w-0 max-w-full text-right"
-                          contentClassName="font-semibold leading-5 text-white hover:underline"
+                        <div
+                          className={`${user.profile.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                          data-name-row="true"
                         >
-                          {name}
-                        </FitSingleLineName>
+                          <FitSingleLineName
+                            text={name}
+                            className={`min-w-0 max-w-full text-right${user.profile.is_verified === true ? ' user-identity-name' : ''}`}
+                            contentClassName="font-semibold leading-5 text-white hover:underline"
+                            keepBadgeInline={user.profile.is_verified === true}
+                          >
+                            {name}
+                          </FitSingleLineName>
+                          {user.profile.is_verified === true ? (
+                            <span className="user-identity-badge">
+                              <VerifiedBadge />
+                            </span>
+                          ) : null}
+                        </div>
                         <FitSingleLineName
                           text={username || 'اسم المستخدم غير متاح'}
                           dir="ltr"

@@ -454,7 +454,7 @@ test('الترتيب: الاسم ثم شارة التوثيق ثم الوردة�
   const page = readFileSync(new URL('../pages/ProfilePage.tsx', import.meta.url), 'utf8');
 
   const nameIndex = page.indexOf('data-rose-anchor="name"');
-  const badgeIndex = page.indexOf('is_verified === true ? <VerifiedBadge /> : null');
+  const badgeIndex = page.indexOf('<VerifiedBadge />', nameIndex);
   const roseIndex = page.indexOf('<ProfileRoseBadgeInline editor={roseEditor} stageRef={roseStageRef} />');
 
   assert.ok(nameIndex > 0, 'الاسم في الرأس');
@@ -517,7 +517,10 @@ test('لا تراجع في شارة التوثيق ولا صورة الملف و
 
   // شارة التوثيق كما هي في الرأس، والوردة لا تحلّ محلها.
   assert.match(page, /import VerifiedBadge from '@\/components\/VerifiedBadge';/);
-  assert.match(page, /\(person as \{ is_verified\?: boolean \}\)\.is_verified === true \? <VerifiedBadge \/> : null/);
+  assert.match(
+    page,
+    /\(person as \{ is_verified\?: boolean \}\)\.is_verified === true \? \(\s*<span className="user-identity-badge">\s*<VerifiedBadge \/>/,
+  );
   // الغلاف وصورته وموضعه لم تُمسّ.
   assert.match(page, /objectPosition: `\$\{coverPosition\.x\}% \$\{coverPosition\.y\}%`/);
   assert.match(page, /resolvedCoverPreview/);

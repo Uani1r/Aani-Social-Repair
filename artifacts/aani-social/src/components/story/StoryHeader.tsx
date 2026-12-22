@@ -173,6 +173,7 @@ export default function StoryHeader({
                       </span>
                     )}
                     username={currentStory.author?.username}
+                    verified={(currentStory.author as { is_verified?: boolean } | null | undefined)?.is_verified === true}
                     nameClassName="text-xs font-bold text-white"
                     usernameClassName="text-[10px] text-zinc-300"
                   />

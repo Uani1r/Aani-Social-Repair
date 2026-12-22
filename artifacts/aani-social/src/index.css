@@ -977,8 +977,7 @@ body {
 /* بداية واحدة ومدة متطابقة لإخفاء أشرطة الصفحة */
 .topbar.is-hidden,
 .mobile-nav.is-hidden,
-body.aani-chrome-hidden .topbar,
-body.aani-chrome-hidden .mobile-nav {
+body.aani-chrome-hidden .topbar {
   transition-duration: 160ms, 140ms;
 }
 
@@ -989,11 +988,9 @@ body.aani-chrome-hidden .topbar {
   pointer-events: none;
 }
 
-.mobile-nav.is-hidden,
-body.aani-chrome-hidden .mobile-nav {
+.mobile-nav.is-hidden {
   transform: translate3d(0, 120%, 0) scale(0.94);
   opacity: 0;
-  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1059,6 +1056,27 @@ body.aani-chrome-hidden .mobile-nav {
   flex-wrap: wrap;
   align-items: baseline;
   row-gap: 2px;
+}
+
+/* الاسم وشارة التوثيق في صف أفقي واحد دائماً: الشارة ثابتة خارج صندوق التمرير،
+   والاسم يأخذ المساحة المتبقية ويصغر ثم يُمرَّر أفقياً داخل مساحته فقط. */
+.user-identity-name-row-badge-inline {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.user-identity-name-row-badge-inline > .user-identity-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.user-identity-name-row-badge-inline > .user-identity-badge {
+  flex: 0 0 auto;
+  flex-shrink: 0;
 }
 
 .user-identity-name {
@@ -2120,21 +2138,22 @@ a:active > .aani-notifications-card {
 
 /* الاسم الطويل في التعليق (عرض السطر كاملاً أو تمرير أفقي): يأخذ السطر كاملاً
    وينزل التاريخ/الخيارات أسفله ثم المعرّف @ إلى سطر ثالث، فلا يُزاحم الاسم
-   ولا يُقصّ ولا يلتف. */
-.comment-author-line:has([data-name-fit="full-width"]),
-.comment-author-line:has([data-name-fit="scroll"]) {
+   ولا يُقصّ ولا يلتف. الاسم الموثّق (الشارة في صف أفقي واحد معه) يبقى في
+   عموده بجوار التاريخ/الخيارات، ويُمرَّر داخل مساحته فقط إن احتاج. */
+.comment-author-line:not(:has(.user-identity-name-row-badge-inline)):has([data-name-fit="full-width"]),
+.comment-author-line:not(:has(.user-identity-name-row-badge-inline)):has([data-name-fit="scroll"]) {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.comment-author-line:has([data-name-fit="full-width"]) > .comment-author-meta,
-.comment-author-line:has([data-name-fit="scroll"]) > .comment-author-meta {
+.comment-author-line:not(:has(.user-identity-name-row-badge-inline)):has([data-name-fit="full-width"]) > .comment-author-meta,
+.comment-author-line:not(:has(.user-identity-name-row-badge-inline)):has([data-name-fit="scroll"]) > .comment-author-meta {
   grid-column: 1;
   grid-row: 2;
   justify-self: start;
 }
 
-.comment-author-line:has([data-name-fit="full-width"]) > .comment-author-identity > .user-identity-username,
-.comment-author-line:has([data-name-fit="scroll"]) > .comment-author-identity > .user-identity-username {
+.comment-author-line:not(:has(.user-identity-name-row-badge-inline)):has([data-name-fit="full-width"]) > .comment-author-identity > .user-identity-username,
+.comment-author-line:not(:has(.user-identity-name-row-badge-inline)):has([data-name-fit="scroll"]) > .comment-author-identity > .user-identity-username {
   grid-row: 3;
 }
 

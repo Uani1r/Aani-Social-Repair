@@ -5,6 +5,7 @@ import {
   NAME_FIT_MODE_ATTR,
   NAME_MIN_FONT_SIZE_PX,
   NAME_ROW_ATTR,
+  fitNameFontSize,
   nameScrollAccessibleLabel,
   planNameFit,
   textDirectionOf,
@@ -30,6 +31,11 @@ interface FitSingleLineNameProps {
    * أن يحاذي ارتفاع خط الاسم نفسه بلا أن يتغيّر حجمه مع كل خطوة تصغير.
    */
   onBaseFontSize?: (fontSize: number) => void;
+  /**
+   * إبقاء الشارة/العنصر المجاور في صف أفقي واحد دائماً (بلا flex-basis: 100%
+   * ولا التفاف): الاسم يصغر ثم يُمرَّر أفقياً داخل مساحته، والشارة ثابتة بجانبه.
+   */
+  keepBadgeInline?: boolean;
 }
 
 /** أقصى عدد خطوات تصغير الخط عند القياس الفعلي (0.5px في كل خطوة). */
@@ -143,6 +149,7 @@ export default function FitSingleLineName({
   contentClassName = '',
   onFitModeChange,
   onBaseFontSize,
+  keepBadgeInline = false,
 }: FitSingleLineNameProps) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLSpanElement | null>(null);
@@ -179,7 +186,7 @@ export default function FitSingleLineName({
     const box = boxRef.current;
     const content = contentRef.current;
     if (!box || !content) return;
-    const full = mode !== 'single-line';
+    const full = !keepBadgeInline && mode !== 'single-line';
     const scroll = mode === 'scroll';
     const directionOf = (element: HTMLElement | null): string =>
       element && typeof getComputedStyle === 'function'
@@ -223,7 +230,7 @@ export default function FitSingleLineName({
     const row = box.closest(`[${NAME_ROW_ATTR}]`) as HTMLElement | null;
     let child: HTMLElement | null = null;
     if (row) {
-      row.style.flexWrap = 'wrap';
+      row.style.flexWrap = keepBadgeInline ? 'nowrap' : 'wrap';
       row.style.minWidth = '0';
       let candidate: HTMLElement | null = box;
       while (candidate && candidate.parentElement && candidate.parentElement !== row) {
@@ -255,25 +262,26 @@ export default function FitSingleLineName({
     content.style.whiteSpace = 'nowrap';
     content.style.overflowWrap = 'normal';
     content.style.wordBreak = 'normal';
-  }, []);
+  }, [keepBadgeInline]);
 
   const measure = useCallback(() => {
     const box = boxRef.current;
     const content = contentRef.current;
     if (!box || !content) return;
 
-    if (baseRef.current === null) {
-      // يُقرأ الحجم الأساسي من CSS قبل أي حجم مضمّن.
-      content.style.removeProperty('font-size');
-      const computed = typeof getComputedStyle === 'function'
-        ? Number.parseFloat(getComputedStyle(content).fontSize)
-        : Number.NaN;
-      const measured = Number.isFinite(computed) && computed > 0
-        ? computed
-        : NAME_BASE_FONT_SIZE_PX;
+    // يُقرأ الحجم الأساسي من CSS في كل قياس (مع إزالة الحجم المضمّن مؤقتاً):
+    // إن حُمّل CSS بعد أول تركيب أو تغيّر مقياس الخط فلا تبقى قيمة قديمة
+    // (قد يكون 32px الافتراضي لـh1 في WebKit). الشارة تأخذ الحجم الأساسي
+    // نفسه، فلا يتغيّر عرضها مع كل خطوة ولا يتذبذب قرار السطر.
+    content.style.removeProperty('font-size');
+    const computed = typeof getComputedStyle === 'function'
+      ? Number.parseFloat(getComputedStyle(content).fontSize)
+      : Number.NaN;
+    const measured = Number.isFinite(computed) && computed > 0
+      ? computed
+      : NAME_BASE_FONT_SIZE_PX;
+    if (baseRef.current === null || Math.abs(baseRef.current - measured) > 0.01) {
       baseRef.current = measured;
-      // الشارة المجاورة تأخذ الحجم الأساسي نفسه (لا الحجم المصغَّر خطوةً
-      // بخطوة، فلا يتغيّر عرضها مع كل قياس ولا يتذبذب قرار السطر).
       onBaseFontSizeRef.current?.(measured);
     }
     const base = baseRef.current;
@@ -322,6 +330,48 @@ export default function FitSingleLineName({
       // الحالة (فلا تبقى حالة full-width/scroll القديمة عند الأب).
       applyLayout('single-line', base);
       commitMode('single-line');
+      return;
+    }
+
+    if (keepBadgeInline) {
+      // الاسم والشارة في صف أفقي واحد دائماً: الاسم يأخذ المساحة المتبقية
+      // بجانب الشارة، يصغر تدريجياً إلى الحد المقروء، ثم يُمرَّر أفقياً داخل
+      // مساحته وتبقى الشارة خارج صندوق التمرير ثابتة وظاهرة.
+      let mode: NameFitMode = 'single-line';
+      let size = base;
+      applyLayout('single-line', base);
+      if (fullWidth > singleLineWidth + 0.5) {
+        size = fitNameFontSize({
+          baseFontSize: base,
+          contentWidth: fullWidth,
+          availableWidth: singleLineWidth,
+          minFontSize: NAME_MIN_FONT_SIZE_PX,
+        });
+        applyLayout('single-line', size);
+        for (let step = 0; step < FIT_STEPS; step += 1) {
+          const available = singleLineWidth;
+          const needed = singleLineContentWidth(content);
+          if (available <= 0 || needed <= available + 0.5) break;
+          if (size <= NAME_MIN_FONT_SIZE_PX) break;
+          const next = Math.max(
+            NAME_MIN_FONT_SIZE_PX,
+            Math.floor(size * (available / needed) * 2) / 2,
+          );
+          const smaller = next < size
+            ? next
+            : Math.max(NAME_MIN_FONT_SIZE_PX, size - 0.5);
+          if (!(smaller < size)) break;
+          size = smaller;
+          applyLayout('single-line', size);
+        }
+        const finalNeeded = singleLineContentWidth(content);
+        if (singleLineWidth > 0 && finalNeeded > singleLineWidth + 0.5) {
+          mode = 'scroll';
+          size = NAME_MIN_FONT_SIZE_PX;
+          applyLayout('scroll', size);
+        }
+      }
+      commitMode(mode);
       return;
     }
 

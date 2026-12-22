@@ -7,6 +7,7 @@ import { ListSkeleton } from '@/components/Skeletons';
 import { SignedImage } from '@/components/SignedMedia';
 import EmptyState from '@/components/EmptyState';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
 
 type FollowRequestEntry = {
   requester_id: string;
@@ -165,7 +166,7 @@ export default function FollowRequestsSection({
       const { data: profiles, error: profilesError } = requesterIds.length
         ? await supabase
           .from('profiles')
-          .select('id,username,full_name,display_name,avatar_url,gender,bio,is_private')
+          .select('id,username,full_name,display_name,avatar_url,gender,bio,is_private,is_verified')
           .in('id', requesterIds)
         : { data: [], error: null };
       if (!active) return;
@@ -370,13 +371,24 @@ export default function FollowRequestsSection({
                     : <UserRound size={28} strokeWidth={1.8} />}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-1">
-                  <FitSingleLineName
-                    text={name}
-                    className="min-w-0 max-w-full"
-                    contentClassName="text-[16px] font-bold text-[#f0f0f0]"
+                  <span
+                    className={`${request.profile?.is_verified === true ? 'user-identity-name-row user-identity-name-row-badge-inline' : 'user-identity-name-row'} min-w-0`}
+                    data-name-row="true"
                   >
-                    {name}
-                  </FitSingleLineName>
+                    <FitSingleLineName
+                      text={name}
+                      className={`min-w-0 max-w-full${request.profile?.is_verified === true ? ' user-identity-name' : ''}`}
+                      contentClassName="text-[16px] font-bold text-[#f0f0f0]"
+                      keepBadgeInline={request.profile?.is_verified === true}
+                    >
+                      {name}
+                    </FitSingleLineName>
+                    {request.profile?.is_verified === true ? (
+                      <span className="user-identity-badge">
+                        <VerifiedBadge />
+                      </span>
+                    ) : null}
+                  </span>
                   <time className="text-[12px] text-[#888]">{formatRequestTime(request.created_at)}</time>
                 </span>
                 <span className="flex shrink-0 items-center gap-2">

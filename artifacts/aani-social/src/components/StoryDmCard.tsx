@@ -79,7 +79,7 @@ export default function StoryDmCard({
 
         const { data: author, error: authorError } = await supabase
           .from('profiles')
-          .select('id, username, full_name, display_name, avatar_url, gender')
+          .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
           .eq('id', data.user_id)
           .maybeSingle();
         if (authorError) console.warn('[story DM card] تعذر تحميل ملف صاحب القصة:', authorError);
@@ -155,6 +155,7 @@ export default function StoryDmCard({
             <UserIdentity
               name={authorLabel}
               username={story.author?.username}
+              verified={(story.author as { is_verified?: boolean } | null | undefined)?.is_verified === true}
               className="min-w-0 flex-1"
               nameClassName="text-[10px] font-bold text-white"
               usernameClassName="text-[9px] text-white/70"

@@ -14,7 +14,8 @@ export interface NameFitCase {
   /** الاسم الكامل كما يُعرض (وآخر حالة بلا مسافات: أطول ما يمكن). */
   name: string;
   username: string;
-  verified: boolean;
+  /** false أو غياب الحقل كليهما يعنيان بلا شارة (المصدر is_verified وحده). */
+  verified?: boolean;
 }
 
 /** أقصى طول مسموح للاسم في التطبيق (120 محرفاً) بلا مسافات — أشدّ حالة. */
@@ -45,6 +46,8 @@ export const NAME_FIT_CASES: NameFitCase[] = [
     verified: false,
   },
   { id: 'mixed', name: 'علي Ali محمد 2000', username: 'ali_2000', verified: true },
+  // ملف بلا حقل is_verified أصلاً: لا شارة بلا دليل.
+  { id: 'missing-verified', name: 'حسين علي', username: 'hussein_ali' },
   {
     id: 'extreme',
     name: 'عبدالرحمنمحمدعبداللهالجبوريالأكبرالطويلجداًجداً',

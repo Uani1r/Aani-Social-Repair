@@ -6,6 +6,7 @@ import type { MentionQuery } from '../../lib/mentions';
 import type { CommentComposerProfile, MentionCandidate } from './types';
 import { displayName } from '../../lib/types';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import CommentMediaPicker from './CommentMediaPicker';
 import CommentMediaPreview from './CommentMediaPreview';
 import CommentMentionSuggestions from './CommentMentionSuggestions';
@@ -68,13 +69,24 @@ const CommentComposer: React.FC<CommentComposerProps> = ({
       <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-300">
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1" data-name-row="true">
           <span className="shrink-0">الرد على</span>
-          <FitSingleLineName
-            text={displayName(replyingTo.profiles)}
-            className="min-w-0 flex-1"
-            contentClassName="text-xs text-pink-400"
+          <span
+            className={`${(replyingTo.profiles as { is_verified?: boolean } | null | undefined)?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+            data-name-row="true"
           >
-            {displayName(replyingTo.profiles)}
-          </FitSingleLineName>
+            <FitSingleLineName
+              text={displayName(replyingTo.profiles)}
+              className={`min-w-0 max-w-full${(replyingTo.profiles as { is_verified?: boolean } | null | undefined)?.is_verified === true ? ' user-identity-name' : ''}`}
+              contentClassName="text-xs text-pink-400"
+              keepBadgeInline={(replyingTo.profiles as { is_verified?: boolean } | null | undefined)?.is_verified === true}
+            >
+              {displayName(replyingTo.profiles)}
+            </FitSingleLineName>
+            {(replyingTo.profiles as { is_verified?: boolean } | null | undefined)?.is_verified === true ? (
+              <span className="user-identity-badge">
+                <VerifiedBadge />
+              </span>
+            ) : null}
+          </span>
         </span>
 
         <button

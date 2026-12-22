@@ -5,6 +5,7 @@ import { Check, ChevronLeft, Heart, ImagePlus, Loader2, MoreVertical, Pencil, Pl
 
 import Avatar from '@/components/Avatar';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import HighlightCoverCropper from '@/components/HighlightCoverCropper';
 import { GridSkeleton } from '@/components/Skeletons';
 import { SignedImage } from '@/components/SignedMedia';
@@ -159,6 +160,7 @@ export default function ProfileHighlightsManager({
   userId,
   ownerName,
   ownerAvatarUrl,
+  ownerVerified = false,
   collections,
   existingSourceStoryIds,
   onHighlightAdded,
@@ -168,6 +170,7 @@ export default function ProfileHighlightsManager({
   userId: string;
   ownerName: string;
   ownerAvatarUrl: string | null;
+  ownerVerified?: boolean;
   collections: ProfileHighlightCollection[];
   existingSourceStoryIds: Set<string>;
   onHighlightAdded: (collection: ProfileHighlightCollectionSummary, highlight: ProfileHighlight) => void;
@@ -799,15 +802,26 @@ export default function ProfileHighlightsManager({
             )}
             <header className="absolute inset-x-0 z-20 flex items-center justify-between px-4" style={{ top: 'calc(env(safe-area-inset-top, 44px) + 18px)' }}>
               <div className="flex min-w-0 flex-wrap items-center gap-2" data-name-row="true">
-                <Avatar profile={{ avatar_url: ownerAvatarUrl, full_name: ownerName, username: ownerName }} />
+                <Avatar profile={{ avatar_url: ownerAvatarUrl, full_name: ownerName, username: ownerName, is_verified: ownerVerified }} />
                 <div className="min-w-0 flex-1">
-                  <FitSingleLineName
-                    text={ownerName || 'محمد'}
-                    className="min-w-0 max-w-full"
-                    contentClassName="text-sm font-bold text-white"
+                  <div
+                    className={`${ownerVerified ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                    data-name-row="true"
                   >
-                    {ownerName || 'محمد'}
-                  </FitSingleLineName>
+                    <FitSingleLineName
+                      text={ownerName || 'محمد'}
+                      className={`min-w-0 max-w-full${ownerVerified ? ' user-identity-name' : ''}`}
+                      contentClassName="text-sm font-bold text-white"
+                      keepBadgeInline={ownerVerified}
+                    >
+                      {ownerName || 'محمد'}
+                    </FitSingleLineName>
+                    {ownerVerified ? (
+                      <span className="user-identity-badge">
+                        <VerifiedBadge />
+                      </span>
+                    ) : null}
+                  </div>
                   <time dateTime={previewingArchiveStory.created_at} className="mt-0.5 block text-[10px] text-white/75">
                     {formatDate(previewingArchiveStory.created_at) || 'قصة محفوظة'}
                   </time>
@@ -900,6 +914,7 @@ export function ProfileHighlightViewer({
   currentUserId,
   ownerName,
   ownerAvatarUrl,
+  ownerVerified = false,
 }: {
   collection: ProfileHighlightCollection;
   collections: ProfileHighlightCollection[];
@@ -910,6 +925,7 @@ export function ProfileHighlightViewer({
   currentUserId: string;
   ownerName: string;
   ownerAvatarUrl: string | null;
+  ownerVerified?: boolean;
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [activeCollectionId, setActiveCollectionId] = useState(collection.id);
@@ -1687,15 +1703,26 @@ export function ProfileHighlightViewer({
 
       <header className={`absolute inset-x-0 z-40 flex items-center justify-between px-4 transition-opacity duration-150 ${isCleanScreen ? 'pointer-events-none opacity-0' : 'opacity-100'}`} style={{ top: 'calc(env(safe-area-inset-top, 44px) + 22px)' }}>
         <div className="flex min-w-0 flex-wrap items-center gap-2" data-name-row="true">
-          <Avatar profile={{ avatar_url: ownerAvatarUrl, full_name: ownerName, username: ownerName, id: activeCollection.user_id }} />
+          <Avatar profile={{ avatar_url: ownerAvatarUrl, full_name: ownerName, username: ownerName, id: activeCollection.user_id, is_verified: ownerVerified }} />
           <div className="min-w-0 flex-1">
-            <FitSingleLineName
-              text={ownerName || 'محمد'}
-              className="min-w-0 max-w-full"
-              contentClassName="text-sm font-bold text-white"
+            <div
+              className={`${ownerVerified ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+              data-name-row="true"
             >
-              {ownerName || 'محمد'}
-            </FitSingleLineName>
+              <FitSingleLineName
+                text={ownerName || 'محمد'}
+                className={`min-w-0 max-w-full${ownerVerified ? ' user-identity-name' : ''}`}
+                contentClassName="text-sm font-bold text-white"
+                keepBadgeInline={ownerVerified}
+              >
+                {ownerName || 'محمد'}
+              </FitSingleLineName>
+              {ownerVerified ? (
+                <span className="user-identity-badge">
+                  <VerifiedBadge />
+                </span>
+              ) : null}
+            </div>
             <time dateTime={story.created_at} className="mt-0.5 block text-[10px] text-white/75">{formatDate(story.created_at) || 'قصة محفوظة'}</time>
           </div>
         </div>

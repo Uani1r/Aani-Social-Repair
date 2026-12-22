@@ -81,7 +81,7 @@ export default function StoryMentionPicker({ open, currentUserId, onClose, onCon
       const term = query.trim();
       let request = supabase
         .from('profiles')
-        .select('id, username, full_name, display_name, avatar_url, gender')
+        .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
         .in('id', allowedIds)
         .order('full_name', { ascending: true, nullsFirst: false })
         .range(nextOffset, nextOffset + PAGE_SIZE - 1);
@@ -217,6 +217,7 @@ export default function StoryMentionPicker({ open, currentUserId, onClose, onCon
                 <UserIdentity
                   name={displayName(person)}
                   username={person.username}
+                  verified={(person as { is_verified?: boolean }).is_verified === true}
                   className="min-w-0 flex-1"
                   nameClassName="text-[12px] font-bold text-white"
                   usernameClassName="text-[10px] text-white/50"
