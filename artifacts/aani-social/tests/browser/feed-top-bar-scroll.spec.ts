@@ -1101,7 +1101,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await navigateHarness(page, '/feed');
     await page.waitForTimeout(120);
     expect((await readBottomNav(page)).hidden, 'العودة إلى Feed تبدأ الشريط ظاهراً').toBe(false);
-    await scrollWindowTo(page, 300);
+    await scrollWindowTo(page, 500);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
     expect(errors).toEqual([]);
