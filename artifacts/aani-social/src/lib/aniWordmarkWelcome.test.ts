@@ -305,9 +305,12 @@ test('شاشة الترحيب مرة واحدة لكل تشغيل بارد (إع
 });
 
 test('الهيدر: الشعار الكامل Ani في مركز حقيقي ولا يغيّر الأزرار', () => {
-  // الشعار الكامل في موضع الهيدر المحدد وحده، وشعار التحديث يبقى الرمز المفرد.
+  // الشعار الكامل في موضع الهيدر المحدد وحده؛ ومؤشر التحديث (شعار Ani نفسه
+  // المتحرك) في AaniRefreshIndicator مستقلاً تحت الهيدر — لا دائرة ولا رمز مفرد.
   assert.equal(topBar.includes('<AaniWordmark className="unified-wordmark-logo" />'), true, 'الشعار الكامل في الهيدر');
-  assert.equal(topBar.includes('<AaniBrandLogo className="refresh-logo" background />'), true, 'شعار التحديث كما هو');
+  assert.equal(topBar.includes('AaniBrandLogo'), false, 'لا رمز مفرد للتحديث في الهيدر');
+  assert.equal(topBar.includes('refresh-zone'), false, 'لا منطقة سحب دائرية في الهيدر');
+  assert.equal(topBar.includes('spinner-circle'), false, 'لا دائرة انتظار في الهيدر');
   assert.equal(topBar.includes('unified-brand-logo'), false, 'لا شعار مربع قديم في الهيدر');
   const headerLink = /<Link href="\/feed" className="unified-profile-section"[^>]*>[\s\S]*?<\/Link>/.exec(topBar)?.[0] ?? '';
   assert(headerLink.includes('AaniWordmark'), 'الشعار داخل رابط الهيدر');
@@ -573,9 +576,10 @@ test('الشعار الخارجي و«قصتك» والأيقونات الأخر
     [
       'components/AaniWordmark.tsx',
       'components/branding/AaniWelcomeAnimation.tsx',
+      'components/shell/AaniRefreshIndicator.tsx',
       'components/shell/UnifiedTopBar.tsx',
     ].sort(),
-    `الشعار الكامل يُستخدم في الهيدر وشاشة الترحيب فقط: ${users.join(', ')}`,
+    `الشعار الكامل يُستخدم في الهيدر وشاشة الترحيب ومؤشر التحديث فقط: ${users.join(', ')}`,
   );
 
   // «قصتك» وصور الحساب كما هي: لا شعار كامل فيها.
