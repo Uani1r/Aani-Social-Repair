@@ -115,7 +115,7 @@ async function openReelsHarness(page: Page): Promise<void> {
     return state.containerHeight > 0 && state.containerHeight === state.viewportHeight;
   }, { timeout: 10_000 }).toBe(true);
   // مهلة استقرار مصدر التمرير عند فتح الصفحة قبل أي تمرير برمجي في الاختبار.
-  await page.waitForTimeout(120);
+  await page.waitForTimeout(400);
 }
 
 async function scrollToSlide(page: Page, index: number): Promise<void> {

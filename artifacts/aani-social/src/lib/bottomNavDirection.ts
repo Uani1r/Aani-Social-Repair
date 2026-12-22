@@ -17,7 +17,7 @@ export type BottomNavSource = 'window' | HTMLElement;
 
 export const BOTTOM_NAV_MOVE_NOISE_PX = 0.5;
 export const BOTTOM_NAV_MOMENTUM_MS = 160;
-export const BOTTOM_NAV_SOURCE_SETTLE_MS = 60;
+export const BOTTOM_NAV_SOURCE_SETTLE_MS = 350;
 
 export type BottomNavMachineOptions = {
   moveNoisePx?: number;

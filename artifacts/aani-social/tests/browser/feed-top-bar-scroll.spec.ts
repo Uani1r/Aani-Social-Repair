@@ -108,7 +108,7 @@ async function openHarness(page: Page, query = ''): Promise<void> {
       document.querySelector('.unified-story-strip');
   });
   // مهلة استقرار مصدر التمرير عند فتح الصفحة قبل أي تمرير برمجي في الاختبار.
-  await page.waitForTimeout(120);
+  await page.waitForTimeout(400);
 }
 
 async function openFeedViewer(page: Page, index: number): Promise<void> {
@@ -815,7 +815,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     ]);
     // تبدّل المصدر من window إلى .feed-reel-viewer يهيّئ خط الأساس بالموضع
     // الابتدائي، فلا يُفسَّر فتح المنشور الثالث كحركة إخفاء.
-    await page.waitForTimeout(140);
+    await page.waitForTimeout(400);
     const settled = await readViewer();
     expect(settled.scrollTop).toBeCloseTo(initial.scrollTop, 0);
     expect(settled.hidden, 'فتح العارض على منشور غير الأول لا يخفي الشريط').toBe(false);
@@ -992,7 +992,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await openFeedViewer(page, 2);
     await expect.poll(async () => (await readFeedViewer(page)).scrollTop, { timeout: 10_000 })
       .toBeGreaterThan(0);
-    await page.waitForTimeout(140);
+    await page.waitForTimeout(400);
     const viewer = await readFeedViewer(page);
     expect(viewer.scrollTop).toBeCloseTo(viewer.clientHeight * 2, 0);
     expect(viewer.renderedIds).toEqual([
@@ -1160,7 +1160,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
       .toBe(true);
 
     await navigateHarness(page, '/reels');
-    await page.waitForTimeout(120);
+    await page.waitForTimeout(400);
     await expect(page.locator('.reels-container')).toBeVisible();
     expect((await readBottomNav(page)).hidden, 'فتح Reels يبدأ الشريط ظاهراً').toBe(false);
 
@@ -1198,7 +1198,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await waitForBottomNavHidden(page, true, 'Reels: عكس الاتجاه للأعلى يُخفي');
 
     await navigateHarness(page, '/feed');
-    await page.waitForTimeout(120);
+    await page.waitForTimeout(400);
     expect((await readBottomNav(page)).hidden, 'العودة إلى Feed تبدأ الشريط ظاهراً').toBe(false);
     await scrollWindowTo(page, 500);
     await waitForBottomNavHidden(page, true, 'Feed: التمرير للأسفل بعد العودة يُخفي');
@@ -1226,6 +1226,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     }
     const after = await readCounts();
     expect(after, 'لا مستمعين مكررين بعد التنقل المتكرر').toEqual(before);
+    await page.waitForTimeout(400);
 
     await scrollWindowTo(page, 300);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
