@@ -171,6 +171,11 @@ async function dispatchContentRefresh(page: Page, count: number): Promise<void> 
   }, count);
 }
 
+/** نص المنشور الظاهر في بطاقة القائمة (نسخة القياس المخفية aria-hidden لا تُحتسب). */
+function postText(page: Page, content: string) {
+  return page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: content });
+}
+
 const POST_A: FixturePost = { id: 'feed-post-a', content: 'منشور الرئيسية الأول' };
 const POST_B: FixturePost = { id: 'feed-post-b', content: 'منشور الرئيسية الثاني' };
 const POST_C: FixturePost = { id: 'feed-post-c', content: 'منشور الرئيسية الثالث' };
@@ -179,7 +184,7 @@ test.describe('دورة تحديث الرئيسية الفعلية', () => {
   test('السحب للتحديث يجلب قائمة جديدة ويعرضها فعلاً في القائمة', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openFeed(page, [POST_A]);
-    await expect(page.getByText(POST_A.content)).toBeVisible({ timeout: 15_000 });
+    await expect(postText(page, POST_A.content)).toBeVisible({ timeout: 15_000 });
 
     const before = await queryCounts(page);
     await setFeedFixture(page, [POST_B]);
@@ -187,8 +192,8 @@ test.describe('دورة تحديث الرئيسية الفعلية', () => {
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
 
     // المنشور الجديد من المصدر يظهر فعلاً في القائمة المعروضة.
-    await expect(page.getByText(POST_B.content)).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText(POST_A.content)).toHaveCount(0);
+    await expect(postText(page, POST_B.content)).toBeVisible({ timeout: 15_000 });
+    await expect(postText(page, POST_A.content)).toHaveCount(0);
     const after = await queryCounts(page);
     expect(after.posts ?? 0, 'جلب جديد فعلي من جدول posts').toBeGreaterThan((before.posts ?? 0) + 1);
     expect(errors).toEqual([]);
@@ -197,7 +202,7 @@ test.describe('دورة تحديث الرئيسية الفعلية', () => {
   test('القائمة نفسها: الجلب يُنفَّذ فعلاً والقائمة تبقى كما هي', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openFeed(page, [POST_A]);
-    await expect(page.getByText(POST_A.content)).toBeVisible({ timeout: 15_000 });
+    await expect(postText(page, POST_A.content)).toBeVisible({ timeout: 15_000 });
 
     const before = await queryCounts(page);
     const dispatched = await pullDown(page, FEED_SECTION);
@@ -206,14 +211,14 @@ test.describe('دورة تحديث الرئيسية الفعلية', () => {
 
     const after = await queryCounts(page);
     expect(after.posts ?? 0, 'الجلب نُفّذ فعلاً ولو لم تتغير القائمة').toBeGreaterThan((before.posts ?? 0) + 1);
-    await expect(page.getByText(POST_A.content)).toBeVisible();
+    await expect(postText(page, POST_A.content)).toBeVisible();
     expect(errors).toEqual([]);
   });
 
   test('فشل الجلب: تبقى القائمة السابقة ويظهر الخطأ وإعادة المحاولة ثم ينجح التحديث', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openFeed(page, [POST_A]);
-    await expect(page.getByText(POST_A.content)).toBeVisible({ timeout: 15_000 });
+    await expect(postText(page, POST_A.content)).toBeVisible({ timeout: 15_000 });
 
     await failTable(page, 'posts');
     const dispatched = await pullDown(page, FEED_SECTION);
@@ -222,14 +227,14 @@ test.describe('دورة تحديث الرئيسية الفعلية', () => {
 
     // لا نجاح وهمي: خطأ ظاهر، والمحتوى السابق باقٍ، وإعادة المحاولة متاحة.
     await expect(page.getByRole('alert')).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText(POST_A.content)).toBeVisible();
+    await expect(postText(page, POST_A.content)).toBeVisible();
     await expect(page.locator(RETRY_BUTTON)).toBeVisible();
 
     // إعادة المحاولة بعد زوال الفشل تجلب القائمة الجديدة وتعرضها.
     await failTable(page, null);
     await setFeedFixture(page, [POST_C]);
     await page.locator(RETRY_BUTTON).click();
-    await expect(page.getByText(POST_C.content)).toBeVisible({ timeout: 15_000 });
+    await expect(postText(page, POST_C.content)).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('alert')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
@@ -237,7 +242,7 @@ test.describe('دورة تحديث الرئيسية الفعلية', () => {
   test('طلبان متداخلان: نتيجة الطلب الأقدم لا تكتب فوق نتيجة الأحدث', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openFeed(page, [POST_A]);
-    await expect(page.getByText(POST_A.content)).toBeVisible({ timeout: 15_000 });
+    await expect(postText(page, POST_A.content)).toBeVisible({ timeout: 15_000 });
 
     // أول طلب لجلب posts يتأخر 300ms والثاني 20ms: الثاني يصل أولاً.
     await setFeedDelays(page, [300, 20]);
@@ -246,18 +251,18 @@ test.describe('دورة تحديث الرئيسية الفعلية', () => {
     await setFeedFixture(page, [POST_C]);
     await dispatchContentRefresh(page, 1);
 
-    await expect(page.getByText(POST_C.content)).toBeVisible({ timeout: 15_000 });
+    await expect(postText(page, POST_C.content)).toBeVisible({ timeout: 15_000 });
     // بعد وصول نتيجة الطلب الأقدم (300ms) لا تستبدل الأحدث.
     await page.waitForTimeout(500);
-    await expect(page.getByText(POST_C.content)).toBeVisible();
-    await expect(page.getByText(POST_B.content)).toHaveCount(0);
+    await expect(postText(page, POST_C.content)).toBeVisible();
+    await expect(postText(page, POST_B.content)).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
   test('مسار الترتيب الشخصي: تغيّر ترتيب الخادم يظهر في القائمة بعد السحب', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openFeed(page, [POST_A, POST_B]);
-    await expect(page.getByText(POST_A.content)).toBeVisible({ timeout: 15_000 });
+    await expect(postText(page, POST_A.content)).toBeVisible({ timeout: 15_000 });
     await setPersonalizedFixture(page, [POST_A, POST_B]);
 
     const before = await queryCounts(page);
