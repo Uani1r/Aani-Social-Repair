@@ -810,8 +810,12 @@ test.describe('شريط رأس الملف الشخصي', () => {
       .toBeCloseTo(0, 0);
     expect(afterIdentityCentre - afterRowCentre, 'بعد: الكتلة أدنى بـ2px')
       .toBeCloseTo(2, 0);
-    expect(after.identity!.top - before.identity!.top, 'الكتلة نزلت نحو الغلاف 2px')
+    // مركز الكتلة الثلاثية (لا حافة صندوقها التي تتغير بكبر الشعار 25→28px)
+    // يتحرك 2px فقط نحو الغلاف، والصف ثابت.
+    expect(afterIdentityCentre - beforeIdentityCentre, 'مركز الكتلة نزل نحو الغلاف 2px')
       .toBeCloseTo(2, 0);
+    expect(after.identity!.bottom - before.identity!.bottom, 'الحافة السفلية تقترب 3.5px (نصف كبر الصندوق 1.5 + إزاحة 2)')
+      .toBeCloseTo(3.5, 0);
     // ما عدا الكتلة الثلاثية لا يتحرك: الصف والشريط والغلاف والأزرار والشعبية.
     expect(after.row!.top, 'الصف لم يتحرك').toBeCloseTo(before.row!.top, 0);
     expect(after.row!.height, 'ارتفاع الصف لم يتغير').toBeCloseTo(before.row!.height, 0);
