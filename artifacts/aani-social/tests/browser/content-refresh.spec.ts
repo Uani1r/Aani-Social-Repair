@@ -247,6 +247,15 @@ async function expectIndicatorHidden(page: Page): Promise<void> {
   await expect(page.locator(INDICATOR)).toHaveCount(0, { timeout: 15_000 });
 }
 
+/** الهيدر المخفي يخرج من الشاشة فعلاً (لا يبقى ظاهراً ولا يعود مع المؤشر). */
+async function expectHiddenTopBar(page: Page): Promise<void> {
+  await expect.poll(
+    () => page.locator(TOP_BAR).evaluate(bar => bar.getBoundingClientRect().bottom),
+    { timeout: 5_000 },
+  ).toBeLessThanOrEqual(1);
+  await expect(page.locator(TOP_BAR)).toHaveClass(/is-hidden/);
+}
+
 /** المؤشر ظاهر وحده: شعار Ani المتحرك بلا خلفية ولا دائرة ولا إطار ولا اعتراض لمس. */
 async function expectIndicatorVisible(page: Page): Promise<void> {
   const indicator = page.locator(INDICATOR);
@@ -477,27 +486,26 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await expect(page.locator(TOP_BAR)).toHaveClass(/is-hidden/);
     await expect(page.locator(INDICATOR)).not.toHaveClass(/is-below-header/);
     await expectIndicatorVisible(page);
+    // الهيدر المخفي يخرج من الشاشة (حركة is-hidden مدتها 300ms) ولا يعود.
+    await expectHiddenTopBar(page);
     const position = await page.evaluate(({ barSelector, indicatorSelector }) => {
       const bar = document.querySelector<HTMLElement>(barSelector);
       const indicator = document.querySelector<HTMLElement>(indicatorSelector);
       if (!bar || !indicator) return null;
       return {
-        barBottom: bar.getBoundingClientRect().bottom,
         barHidden: bar.classList.contains('is-hidden'),
         indicatorTop: indicator.getBoundingClientRect().top,
       };
     }, { barSelector: TOP_BAR, indicatorSelector: INDICATOR });
     expect(position, 'الهيدر والمؤشر موجودان').not.toBeNull();
     expect(position!.barHidden, 'الهيدر المخفي لا يظهر بسبب المؤشر').toBe(true);
-    expect(position!.barBottom, 'الهيدر المخفي فوق الشاشة').toBeLessThanOrEqual(1);
     expect(position!.indicatorTop, 'المؤشر قرب أعلى مساحة العرض').toBeLessThan(40);
 
     await releaseRefresh(page);
     await expectIndicatorHidden(page);
     // وبعد انتهاء التحديث يبقى الهيدر مخفياً كما كان.
     await expect(page.locator(TOP_BAR)).toHaveClass(/is-hidden/);
-    const barBottom = await page.locator(TOP_BAR).evaluate(bar => bar.getBoundingClientRect().bottom);
-    expect(barBottom).toBeLessThanOrEqual(1);
+    await expectHiddenTopBar(page);
     expect(errors).toEqual([]);
   });
 
