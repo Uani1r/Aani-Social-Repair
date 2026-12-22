@@ -170,7 +170,7 @@ function HarnessBody() {
   // مسار الرئيسية الحقيقي: Shell يفحص '/' و'/feed' و'/reels'؛ نسمح بالتنقل
   // بينها لاختبار تبدّل المصدر وتنظيف المستمعات.
   useEffect(() => {
-    if (path === '/') setLocation('/feed', { replace: true });
+    if (path !== '/feed' && path !== '/reels') setLocation('/feed', { replace: true });
     else setReady(true);
   }, [path, setLocation]);
 
