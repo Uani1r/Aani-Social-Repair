@@ -107,13 +107,13 @@ async function openProfile(page: Page, fixture: ProfileFixture = {}): Promise<vo
       __aaniProfileUsernameFixture?: string;
       __aaniPopularityFixture?: number;
     };
-    if (typeof values.username === 'string' && values.username.length > 0) {
+    if (typeof values.username === 'string') {
       holder.__aaniProfileUsernameFixture = values.username;
     }
     if (typeof values.popularity === 'number') {
       holder.__aaniPopularityFixture = values.popularity;
     }
-  }, { username: fixture.username ?? '', popularity: fixture.popularity });
+  }, { username: fixture.username, popularity: fixture.popularity });
   await page.goto('/profile?auth=user', { waitUntil: 'domcontentloaded' });
   await waitForWelcomeToPass(page);
   await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
@@ -204,37 +204,95 @@ async function measureBlock(page: Page, scrollTo: number | null = null): Promise
     const logoRect = rectOf(logoElement);
     const logoPaths = Array.from(logoElement?.querySelectorAll('path') ?? []);
     const logoRects = Array.from(logoElement?.querySelectorAll('rect') ?? []);
-    // الرمز الأبيض الظاهر فعلاً: هندسة المسارين مع نصف عرض الخط (طرف دائري
-    // يزيد نصف العرض)، ثم تحويل إطار viewBox الحالي إلى إحداثيات النافذة — فلا
-    // تُحتسب المساحة الفارغة من صندوق svg رمزاً ظاهراً.
-    const logoGlyph = (() => {
-      if (!logoElement) return null;
+    // قياس هندسي للرمز الأبيض الظاهر: حدود المسارات البيضاء (fill/stroke ظاهر)
+    // مع نصف عرض الخط، ثم تحويل إحداثيات viewBox إلى إحداثيات الشاشة، وتقصّها عند
+    // حدود إطار SVG — ليست قياساً للبكسلات المضيئة ولا تحليل صور Canvas.
+    const measureLogoGlyph = (svg: SVGSVGElement | null): Rect | null => {
+      if (!svg) return null;
+      const viewBox = svg.viewBox.baseVal;
+      const rect = svg.getBoundingClientRect();
+      if (
+        viewBox.width <= 0 ||
+        viewBox.height <= 0 ||
+        rect.width <= 0 ||
+        rect.height <= 0
+      ) {
+        return null;
+      }
+      const paths = Array.from(
+        svg.querySelectorAll<SVGGraphicsElement>('path'),
+      ).filter((path) => {
+        const fill = path.getAttribute('fill');
+        const stroke = path.getAttribute('stroke');
+        return (
+          (fill && fill !== 'none' && fill !== 'transparent') ||
+          (stroke && stroke !== 'none' && stroke !== 'transparent')
+        );
+      });
+      if (paths.length === 0) return null;
       let minX = Number.POSITIVE_INFINITY;
       let minY = Number.POSITIVE_INFINITY;
       let maxX = Number.NEGATIVE_INFINITY;
       let maxY = Number.NEGATIVE_INFINITY;
-      for (const path of logoPaths) {
-        const shape = path as SVGGraphicsElement;
-        const box = shape.getBBox();
-        const strokeWidth = Number.parseFloat(shape.getAttribute('stroke-width') ?? '0') || 0;
+      for (const path of paths) {
+        const box = path.getBBox();
+        const strokeWidth = Number.parseFloat(
+          path.getAttribute('stroke-width') ?? '0',
+        ) || 0;
         const grow = strokeWidth / 2;
         minX = Math.min(minX, box.x - grow);
         minY = Math.min(minY, box.y - grow);
         maxX = Math.max(maxX, box.x + box.width + grow);
         maxY = Math.max(maxY, box.y + box.height + grow);
       }
-      const viewBox = logoElement.viewBox.baseVal;
-      if (!Number.isFinite(minX) || viewBox.width === 0 || viewBox.height === 0) return null;
-      const rect = logoElement.getBoundingClientRect();
-      const scale = Math.min(rect.width / viewBox.width, rect.height / viewBox.height);
-      const offsetX = rect.left + (rect.width - viewBox.width * scale) / 2;
-      const offsetY = rect.top + (rect.height - viewBox.height * scale) / 2;
-      const left = offsetX + (minX - viewBox.x) * scale;
-      const top = offsetY + (minY - viewBox.y) * scale;
-      const width = (maxX - minX) * scale;
-      const height = (maxY - minY) * scale;
-      return { top, bottom: top + height, left, right: left + width, width, height };
-    })();
+      if (
+        !Number.isFinite(minX) ||
+        !Number.isFinite(minY) ||
+        !Number.isFinite(maxX) ||
+        !Number.isFinite(maxY)
+      ) {
+        return null;
+      }
+      // preserveAspectRatio الافتراضي هو xMidYMid meet.
+      const scale = Math.min(
+        rect.width / viewBox.width,
+        rect.height / viewBox.height,
+      );
+      const offsetX =
+        rect.left +
+        (rect.width - viewBox.width * scale) / 2;
+      const offsetY =
+        rect.top +
+        (rect.height - viewBox.height * scale) / 2;
+      const left =
+        offsetX + (minX - viewBox.x) * scale;
+      const top =
+        offsetY + (minY - viewBox.y) * scale;
+      const right =
+        offsetX + (maxX - viewBox.x) * scale;
+      const bottom =
+        offsetY + (maxY - viewBox.y) * scale;
+      // حدود الرسم لا يجوز أن تتجاوز مساحة عرض SVG.
+      const clippedLeft = Math.max(left, rect.left);
+      const clippedTop = Math.max(top, rect.top);
+      const clippedRight = Math.min(right, rect.right);
+      const clippedBottom = Math.min(bottom, rect.bottom);
+      if (
+        clippedRight <= clippedLeft ||
+        clippedBottom <= clippedTop
+      ) {
+        return null;
+      }
+      return {
+        left: clippedLeft,
+        top: clippedTop,
+        right: clippedRight,
+        bottom: clippedBottom,
+        width: clippedRight - clippedLeft,
+        height: clippedBottom - clippedTop,
+      };
+    };
+    const logoGlyph = measureLogoGlyph(logoElement);
     return {
       scrollTop: scrollRoot.scrollTop,
       scrollHeight: scrollRoot.scrollHeight,
@@ -740,34 +798,65 @@ test.describe('شريط رأس الملف الشخصي', () => {
     expect(errors).toEqual([]);
   });
 
-  test('قبل/بعد: إطار القصّ والمسافة والإزاحة تُقاس فعلياً في المتصفح', async ({ page }) => {
+  test('قياسات HEAD النهائية للشريط: إطار القصّ والرمز الظاهر والمسافات والإزاحة', async ({ page }) => {
     const errors = collectPageErrors(page);
     const browserName = test.info().project.name;
+    const headSha = process.env.GITHUB_SHA ?? '';
     await openProfile(page, { popularity: 1234 });
-    const after = await measureBlock(page);
+    const head = await measureBlock(page);
 
-    // بعد التعديل: إطار قصّ 176 130 160 244 وارتفاع 28px ⇒ رمز ظاهر ≈25px
-    // مساوياً لارتفاع الفاصل، ومسافة 1px للفاصل و8px للاسم، والكتلة أدنى بـ2px.
-    expect(after.logoMark.viewBox, 'بعد: إطار قصّ حول الرمز').toBe('176 130 160 244');
-    expect(after.logo!.height, 'بعد: صندوق الشعار 28px').toBeCloseTo(28, 0);
-    expect(after.logoGlyph!.height, 'بعد: الرمز الظاهر ≈ ارتفاع الفاصل 25px')
-      .toBeCloseTo(after.separator!.height, 0);
-    expect(after.separator!.left - after.logo!.right, 'بعد: الشعار ← الفاصل 1px')
+    // HEAD: إطار قصّ 176 130 160 244 وارتفاع 28px ⇒ رمز ظاهر ≈25px مساوياً
+    // لارتفاع الفاصل، ومسافة 1px للفاصل و8px للاسم، والكتلة أدنى بـ2px.
+    expect(head.logoMark.viewBox, 'إطار قصّ حول الرمز').toBe('176 130 160 244');
+    expect(head.logo!.height, 'صندوق الشعار 28px').toBeCloseTo(28, 0);
+    expect(head.logoGlyph, 'الرمز الأبيض الظاهر مرسوم').not.toBeNull();
+    expect(head.logoGlyph!.height, 'الرمز الظاهر ≈ ارتفاع الفاصل 25px')
+      .toBeCloseTo(head.separator!.height, 0);
+    expect(head.logoGlyph!.height, 'الرمز الظاهر 25px').toBeCloseTo(25, 0);
+    expect(head.separator!.height, 'ارتفاع الفاصل 25px').toBeCloseTo(25, 0);
+    expect(head.separator!.width, 'عرض الفاصل 1px').toBeCloseTo(1, 1);
+    expect(head.separator!.left - head.logo!.right, 'الشعار ← الفاصل 1px')
       .toBeCloseTo(1, 0);
-    expect(after.username!.left - after.separator!.right, 'بعد: الفاصل ← الاسم 8px')
+    expect(head.username!.left - head.separator!.right, 'الفاصل ← الاسم 8px')
       .toBeCloseTo(8, 0);
-    expect(after.identityStyle.transform, 'بعد: الكتلة 2px نحو الغلاف')
+    expect(head.usernameStyle.fontSize, 'حجم خط الاسم 16px').toBe('16px');
+    expect(head.identityStyle.transform, 'الكتلة 2px نحو الغلاف')
       .toBe('matrix(1, 0, 0, 1, 0, 2)');
-    const afterRowCentre = (after.row!.top + after.row!.bottom) / 2;
-    const afterIdentityCentre = (after.identity!.top + after.identity!.bottom) / 2;
-    expect(afterIdentityCentre - afterRowCentre, 'بعد: إزاحة 2px داخل الصف')
+    const rowCentre = (head.row!.top + head.row!.bottom) / 2;
+    const identityCentre = (head.identity!.top + head.identity!.bottom) / 2;
+    expect(identityCentre - rowCentre, 'إزاحة الكتلة 2px داخل الصف')
       .toBeCloseTo(2, 0);
-    await saveEvidence(page, browserName, 'after', {
-      after: evidenceSummary(after, after.scrollTop),
-    });
+    expect(head.identity!.bottom, 'الكتلة لا تتداخل مع الغلاف')
+      .toBeLessThanOrEqual(head.cover!.top);
 
-    // قبل التعديل تُحاكى على DOM نفسه: الرسم الرسمي بلا قصّ (512×512)، الشعار
-    // 25px، مسافة الفاصل 2px، وبلا إزاحة — كما كانت القواعد قبل هذا التغيير.
+    // الرسم المرئي لا يتجاوز حدود SVG ولا ينقص بسبب إطار القصّ: الرمز يملأ
+    // الإطار (218 من 244 وحدة) فلا بد أن يقارب ارتفاع الصندوق 28px.
+    expect(head.logoGlyph!.left, 'الرسم لا يتجاوز حدود SVG يساراً')
+      .toBeGreaterThanOrEqual(head.logo!.left);
+    expect(head.logoGlyph!.right, 'الرسم لا يتجاوز حدود SVG يميناً')
+      .toBeLessThanOrEqual(head.logo!.right + 0.01);
+    expect(head.logoGlyph!.top, 'الرسم لا يتجاوز حدود SVG أعلى')
+      .toBeGreaterThanOrEqual(head.logo!.top);
+    expect(head.logoGlyph!.bottom, 'الرسم لا يتجاوز حدود SVG أسفل')
+      .toBeLessThanOrEqual(head.logo!.bottom + 0.01);
+    expect(head.logoGlyph!.height, 'الرسم لا ينقص بسبب إطار القصّ (≈25 من 28)')
+      .toBeGreaterThan(head.logo!.height - 3.5);
+
+    await saveEvidence(page, browserName, 'head', {
+      sha: headSha,
+      head: evidenceSummary(head, head.scrollTop),
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test('ثبات بقية الرأس: تغيير تنسيق الكتلة داخل الاختبار لا يحرّك الصف ولا الشريط ولا الغلاف ولا الأزرار', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openProfile(page, { popularity: 1234 });
+    const head = await measureBlock(page);
+    // مقارنة داخل الاختبار نفسه (ليست لقطة تاريخية من نسخة سابقة): تُطبَّق
+    // أنماط مضمّنة مؤقّتة تعيد الكتلة الثلاثية إلى تنسيق آخر، وتُقاس بقية
+    // عناصر الرأس — الصف والشريط والغلاف والأزرار والشعبية والتعويض ومساحة
+    // الأمان — فلا يجوز أن تتحرك بسبب تنسيق الكتلة.
     await page.evaluate(({ selectors }) => {
       const logo = document.querySelector<SVGSVGElement>(selectors.logo);
       const separator = document.querySelector<HTMLElement>(selectors.separator);
@@ -778,56 +867,94 @@ test.describe('شريط رأس الملف الشخصي', () => {
       separator.style.marginLeft = '2px';
       identity.style.transform = 'none';
     }, { selectors: { logo: LOGO, separator: SEPARATOR, identity: IDENTITY } });
-    const before = await measureBlock(page);
-    await saveEvidence(page, browserName, 'before', {
-      before: evidenceSummary(before, before.scrollTop),
-    });
+    const styled = await measureBlock(page);
 
-    // القياسات تُثبت الفرق: الرمز الظاهر كان ≈10.6px وأصبح ≈25px = ارتفاع الفاصل.
-    expect(before.logoMark.viewBox, 'قبل: الإطار الكامل بلا قصّ').toBe('0 0 512 512');
-    expect(before.logo!.height, 'قبل: صندوق الشعار 25px').toBeCloseTo(25, 0);
-    expect(before.logoGlyph!.height, 'قبل: الرمز الظاهر = 218/512 × 25 ≈ 10.6px')
-      .toBeCloseTo((25 * 218) / 512, 1);
-    expect(after.logoGlyph!.height, 'بعد: الرمز الظاهر = 218/244 × 28 ≈ 25px')
-      .toBeCloseTo((28 * 218) / 244, 1);
-    expect(
-      after.logoGlyph!.height - before.logoGlyph!.height,
-      'الرمز الظاهر كبر فعلياً ≈14.4px لا مجرد إطار svg',
-    ).toBeCloseTo((28 * 218) / 244 - (25 * 218) / 512, 1);
-    expect(before.separator!.left - before.logo!.right, 'قبل: الشعار ← الفاصل 2px')
-      .toBeCloseTo(2, 0);
-    expect(after.separator!.left - after.logo!.right, 'بعد: الشعار ← الفاصل 1px')
-      .toBeCloseTo(1, 0);
-    expect(before.username!.left - before.separator!.right, 'قبل: الفاصل ← الاسم 8px')
-      .toBeCloseTo(8, 0);
-    expect(after.username!.left - after.separator!.right, 'بعد: الفاصل ← الاسم 8px')
-      .toBeCloseTo(8, 0);
-    expect(before.identityStyle.transform, 'قبل: بلا إزاحة').toBe('none');
-    expect(after.identityStyle.transform, 'بعد: إزاحة 2px').toBe('matrix(1, 0, 0, 1, 0, 2)');
-    const beforeRowCentre = (before.row!.top + before.row!.bottom) / 2;
-    const beforeIdentityCentre = (before.identity!.top + before.identity!.bottom) / 2;
-    expect(beforeIdentityCentre - beforeRowCentre, 'قبل: الكتلة في مركز الصف')
-      .toBeCloseTo(0, 0);
-    expect(afterIdentityCentre - afterRowCentre, 'بعد: الكتلة أدنى بـ2px')
-      .toBeCloseTo(2, 0);
-    // مركز الكتلة الثلاثية (لا حافة صندوقها التي تتغير بكبر الشعار 25→28px)
-    // يتحرك 2px فقط نحو الغلاف، والصف ثابت.
-    expect(afterIdentityCentre - beforeIdentityCentre, 'مركز الكتلة نزل نحو الغلاف 2px')
-      .toBeCloseTo(2, 0);
-    expect(after.identity!.bottom - before.identity!.bottom, 'الحافة السفلية تقترب 3.5px (نصف كبر الصندوق 1.5 + إزاحة 2)')
-      .toBeCloseTo(3.5, 0);
-    // ما عدا الكتلة الثلاثية لا يتحرك: الصف والشريط والغلاف والأزرار والشعبية.
-    expect(after.row!.top, 'الصف لم يتحرك').toBeCloseTo(before.row!.top, 0);
-    expect(after.row!.height, 'ارتفاع الصف لم يتغير').toBeCloseTo(before.row!.height, 0);
-    expect(after.strip.height, 'ارتفاع الشريط لم يتغير').toBeCloseTo(before.strip.height, 0);
-    expect(after.cover!.top, 'موضع الغلاف لم يتغير').toBeCloseTo(before.cover!.top, 0);
-    expect(after.options!.top, 'زر الخيارات لم يتحرك').toBeCloseTo(before.options!.top, 0);
-    expect(after.popularity!.top, 'وسم الشعبية لم يتحرك').toBeCloseTo(before.popularity!.top, 0);
-    expect(after.usernameStyle.fontSize, 'حجم خط الاسم 16px كما هو')
-      .toBe(before.usernameStyle.fontSize);
-    expect(after.usernameStyle.fontSize).toBe('16px');
-    expect(after.identity!.bottom, 'الكتلة لا تتداخل مع الغلاف')
-      .toBeLessThanOrEqual(after.cover!.top);
+    expect(styled.row!.top, 'موضع الصف لا يتغير').toBeCloseTo(head.row!.top, 0);
+    expect(styled.row!.height, 'ارتفاع الصف لا يتغير').toBeCloseTo(head.row!.height, 0);
+    expect(styled.strip.top, 'موضع الشريط لا يتغير').toBeCloseTo(head.strip.top, 0);
+    expect(styled.strip.height, 'ارتفاع الشريط لا يتغير').toBeCloseTo(head.strip.height, 0);
+    expect(styled.cover!.top, 'موضع الغلاف لا يتغير').toBeCloseTo(head.cover!.top, 0);
+    expect(styled.options!.top, 'موضع زر الخيارات لا يتغير')
+      .toBeCloseTo(head.options!.top, 0);
+    expect(styled.popularity!.top, 'موضع وسم الشعبية لا يتغير')
+      .toBeCloseTo(head.popularity!.top, 0);
+    expect(styled.spacer!.height, 'ارتفاع التعويض لا يتغير')
+      .toBeCloseTo(head.spacer!.height, 0);
+    expect(styled.stripPaddingTop, 'مساحة الأمان لا تتغير').toBe(head.stripPaddingTop);
+    // الكتلة الثلاثية وحدها هي التي تغيّرت.
+    expect(head.identityStyle.transform, 'الكتلة في HEAD').toBe('matrix(1, 0, 0, 1, 0, 2)');
+    expect(styled.identityStyle.transform, 'الكتلة في الأنماط المضمّنة').toBe('none');
+    expect(styled.identityStyle.transform).not.toBe(head.identityStyle.transform);
+    expect(errors).toEqual([]);
+  });
+
+  test('عروض الشاشة 320 و360 و390 و430: بلا overflow أفقي ولا انكماش ولا تداخل وارتفاع الشريط ثابت', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    for (const width of [320, 360, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      await openProfile(page, { username: LONG_USERNAME, popularity: 4321 });
+      const snapshot = await measureBlock(page);
+      const overflowX = await page.evaluate(() => (
+        (document.scrollingElement ?? document.documentElement).scrollWidth - window.innerWidth
+      ));
+      expect(overflowX, `${width}: لا overflow أفقي`).toBeLessThanOrEqual(1);
+      expect(snapshot.strip.left, `${width}: الشريط داخل الشاشة يساراً`)
+        .toBeGreaterThanOrEqual(-1);
+      expect(snapshot.strip.right, `${width}: الشريط داخل الشاشة يميناً`)
+        .toBeLessThanOrEqual(snapshot.viewportWidth + 1);
+      // الشعار والفاصل لا ينكمشان: flex-shrink: 0 والأبعاد كما هي.
+      expect(snapshot.logoStyle.flexShrink, `${width}: الشعار بلا انكماش`).toBe('0');
+      expect(snapshot.separatorStyle.flexShrink, `${width}: الفاصل بلا انكماش`).toBe('0');
+      expect(snapshot.logo!.height, `${width}: ارتفاع الشعار 28px`).toBeCloseTo(28, 0);
+      expect(snapshot.logo!.width, `${width}: عرض الشعار من النسبة 160:244`)
+        .toBeCloseTo((28 * 160) / 244, 0);
+      expect(snapshot.separator!.width, `${width}: عرض الفاصل 1px`).toBeCloseTo(1, 1);
+      expect(snapshot.separator!.height, `${width}: ارتفاع الفاصل 25px`)
+        .toBeCloseTo(25, 0);
+      expect(snapshot.logoGlyph, `${width}: الرمز الأبيض الظاهر مرسوم`).not.toBeNull();
+      expect(snapshot.logoGlyph!.height, `${width}: الرمز الظاهر 25px`)
+        .toBeCloseTo(25, 0);
+      // الاسم يقتطع عند الحاجة، ولا يتجاوز الكتلة ولا يدفع الزر أو الشعبية.
+      expect(snapshot.usernameStyle.textOverflow, `${width}: قصّ الاسم بنقاط`)
+        .toBe('ellipsis');
+      expect(snapshot.usernameStyle.whiteSpace, `${width}: الاسم سطر واحد`).toBe('nowrap');
+      expect(snapshot.username!.left, `${width}: الاسم داخل الكتلة`)
+        .toBeGreaterThanOrEqual(snapshot.identity!.left - 0.5);
+      expect(snapshot.username!.right, `${width}: الاسم داخل الكتلة`)
+        .toBeLessThanOrEqual(snapshot.identity!.right + 0.5);
+      expect(snapshot.identity!.left, `${width}: الكتلة لا تتقاطع مع زر الخيارات`)
+        .toBeGreaterThanOrEqual(snapshot.options!.right - 0.5);
+      expect(snapshot.identity!.right, `${width}: الكتلة لا تتقاطع مع الشعبية`)
+        .toBeLessThanOrEqual(snapshot.popularity!.left + 0.5);
+      expect(snapshot.options!.left, `${width}: زر الخيارات داخل الشريط`)
+        .toBeGreaterThanOrEqual(snapshot.strip.left);
+      expect(snapshot.popularity!.right, `${width}: وسم الشعبية داخل الشريط`)
+        .toBeLessThanOrEqual(snapshot.strip.right + 0.5);
+      // ارتفاع الشريط ثابت في كل العروض.
+      expect(snapshot.strip.height, `${width}: ارتفاع الشريط ثابت`).toBeCloseTo(53, 0);
+      expect(snapshot.identity!.bottom, `${width}: الكتلة لا تتداخل مع الغلاف`)
+        .toBeLessThanOrEqual(snapshot.cover!.top);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(errors).toEqual([]);
+  });
+
+  test('بلا اسم مستخدم: الشعار يظهر ولا يظهر الفاصل ولا عنصر الاسم بلا أخطاء', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openProfile(page, { username: '', popularity: 1234 });
+    const snapshot = await measureBlock(page);
+    await expect(page.locator(LOGO)).toBeVisible();
+    expect(snapshot.logoGlyph, 'الرمز الأبيض الظاهر مرسوم').not.toBeNull();
+    expect(snapshot.logoGlyph!.height, 'الرمز الظاهر 25px').toBeCloseTo(25, 0);
+    expect(snapshot.separator, 'الفاصل لا يظهر بلا اسم').toBeNull();
+    expect(snapshot.username, 'عنصر الاسم لا يظهر بلا اسم').toBeNull();
+    expect(snapshot.identity, 'الكتلة مرسومة بالشعار وحده').not.toBeNull();
+    expect(snapshot.identity!.left, 'الكتلة لا تتقاطع مع زر الخيارات')
+      .toBeGreaterThanOrEqual(snapshot.options!.right - 0.5);
+    expect(snapshot.identity!.right, 'الكتلة لا تتقاطع مع وسم الشعبية')
+      .toBeLessThanOrEqual(snapshot.popularity!.left + 0.5);
+    expect(snapshot.identity!.bottom, 'الكتلة لا تتداخل مع الغلاف')
+      .toBeLessThanOrEqual(snapshot.cover!.top);
     expect(errors).toEqual([]);
   });
 

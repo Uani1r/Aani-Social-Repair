@@ -50,6 +50,11 @@ test('الكتلة داخل الشريط: AaniBrandLogo ثم الفاصل ثم �
   assert.ok(name > separator, 'اسم المستخدم بعد الفاصل');
   assert.match(block, /aria-hidden="true"/, 'الفاصل زخرفي لا يُقرأ');
   assert.match(block, /\{username\}/, 'الاسم المعروض هو username المطهَّر');
+  const conditional = block.indexOf('{username && (');
+  assert.ok(conditional > logo, 'الفاصل والاسم داخل {username && …} فلا يظهران دون اسم');
+  const guarded = block.slice(conditional, block.indexOf(')}', conditional));
+  assert.ok(guarded.includes('profile-header-identity-separator'), 'الفاصل مشروط بوجود الاسم');
+  assert.ok(guarded.includes('profile-header-username'), 'الاسم مشروط بوجود الاسم');
   assert.match(PROFILE, /const username = cleanUsername\(person\?\.username\);/);
   // بلا كبسولة ولا خلفية ولا إطار ولا ظل على الكتلة نفسها.
   assert.equal(/\brounded-/.test(block), false, 'لا كبسولة على الكتلة');

@@ -167,7 +167,7 @@ function profileRowFor(account: Account) {
     : undefined;
   return {
     id: account.id,
-    username: typeof fixtureUsername === 'string' && fixtureUsername.length > 0
+    username: typeof fixtureUsername === 'string'
       ? fixtureUsername
       : account.username,
     full_name: account.fullName,
