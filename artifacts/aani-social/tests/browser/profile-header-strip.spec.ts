@@ -161,6 +161,7 @@ async function measureBlock(page: Page, scrollTo: number | null = null): Promise
         width: computed.width,
         minWidth: computed.minWidth,
         flexShrink: computed.flexShrink,
+        fontSize: computed.fontSize,
         color: computed.color,
         fontWeight: computed.fontWeight,
         letterSpacing: computed.letterSpacing,
