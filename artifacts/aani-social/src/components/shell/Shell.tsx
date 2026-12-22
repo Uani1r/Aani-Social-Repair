@@ -696,13 +696,16 @@ export default function Shell({
       const containers = Array.from(document.querySelectorAll<HTMLElement>('.reels-container'));
       return containers.find(container => {
         if (!container.isConnected) return false;
-        const rect = container.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return false;
         const style = getComputedStyle(container);
-        return style.display !== 'none'
-          && style.visibility !== 'hidden'
-          && style.opacity !== '0'
-          && style.pointerEvents !== 'none';
+        if (style.display === 'none'
+          || style.visibility === 'hidden'
+          || style.opacity === '0'
+          || style.pointerEvents === 'none') return false;
+        const rect = container.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) return true;
+        // WebKit قد يقتصّ عارضاً ثابتاً داخل overflow-x: clip فتكون metrics
+        // التخطيط (clientWidth/clientHeight) هي الدليل الصحيح على وجوده.
+        return container.clientWidth > 0 && container.clientHeight > 0;
       }) ?? null;
     };
     const activeScrollSource = (): BottomNavSource => {
@@ -723,6 +726,8 @@ export default function Shell({
       source === 'window' ? feedScrollTop() : Math.max(0, source.scrollTop)
     );
     const isBlockingElement = (element: Element, scrollSource: BottomNavSource) => {
+      // عارض ريلز Feed هو محتوى الصفحة نفسه وليس نافذة مانعة فوقها.
+      if (element.matches('.feed-reel-viewer')) return false;
       if (scrollSource !== 'window' && element === scrollSource) return false;
       const style = getComputedStyle(element);
       if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
