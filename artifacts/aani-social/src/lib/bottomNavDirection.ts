@@ -14,10 +14,15 @@
  * - لا تُستخدم عتبة الوصول إلى أعلى الصفحة: الاتجاه يعمل من أي موضع.
  * - اللمس والتمرير الاحتياطي يدخلان الدالة نفسها: اتجاه المشتقة الزمنية لكل
  *   منهما يُحوَّل إلى اتجاه الإصبع (أسفل = موجب)، ويُؤخذ أقصى مسافة صاعدة
- *   منهما فلا يُضاعف القرار عند وصول المصدرين معاً.
+ *   منهما فلا يُضاعف القرار عند وصول المصدرين معاً، وأي حركة للأسفل تُصفّر
+ *   المسافتين معاً فلا يبقى صعود قديم من مصدر آخر يحكم الاتجاه.
  * - touchcancel أثناء تمرير طبيعي لا يُلغي الإيماءة الجارية: ينتقل تتبع
- *   الاتجاه إلى أحداث scroll من المصدر نفسه حتى اللمسة/العجلة الجديدة، وأي
+ *   الاتجاه إلى أحداث scroll من المصدر نفسه حتى انتهاء التمرير الأصلي، وأي
  *   touchmove تصل بعده تواصل من آخر إحداثي Y معروف فلا يُفقد الاتجاه.
+ *   إذا خمد التمرير الأصلي (بلا أحداث scroll أطول من مهلة الخمول) انتهت
+ *   الإيماءة فعلاً وخرج الحارس من TOUCHING بلا مؤقّت، فلا يبقى TOUCHING أبداً.
+ * - تثبيت الظهور ينتهي بانتهاء الإيماءة نفسها (رفع الإصبع أو touchcancel ثم
+ *   خمول التمرير) لا عند وصول لمسة جديدة فقط، فلمسة/تمريرة تالية تُخفيه.
  * - تبدّل مصدر التمرير أو تحديث DOM أو تبديل الشرائح لا يُلغي إيماءة جارية،
  *   ويُحدَّث خط الأساس من الموضع الحقيقي للمصدر فلا تُفقد أول حركة فعلية.
  * - عند رفع الإصبع تدخل الآلة MOMENTUM: زخم التمرير يُحدّث خط الأساس فقط
@@ -34,6 +39,8 @@ export const BOTTOM_NAV_GESTURE_THRESHOLD_PX = 6;
 export const BOTTOM_NAV_SHOW_THRESHOLD_PX = 0;
 /** مهلة قصيرة لامتصاص تمرير استعادة الموضع البرمجي بعد تبدّل المصدر (ms). */
 export const BOTTOM_NAV_SOURCE_SETTLE_MS = 350;
+/** خمول تمرير WebView بعد touchcancel قبل اعتبار الإيماءة قد انتهت فعلاً (ms). */
+export const BOTTOM_NAV_CANCEL_IDLE_MS = 180;
 
 export type BottomNavMachineOptions = {
   gestureThresholdPx?: number;
@@ -55,10 +62,14 @@ export class BottomNavDirectionMachine {
   private touchUpTravel = 0;
   /** مسافة الصعود المتصلة من المحتوى وحده (تُصفَّر مع أول حركة للأسفل). */
   private scrollUpTravel = 0;
-  /** هل تحوّل الشريط من مخفي إلى ظاهر داخل هذه الإيماءة؟ يبقى ظاهراً حتى نهايتها. */
+  /** هل تحوّل الشريط من مخفي إلى ظاهر (أو ثُبّت ظاهراً) داخل هذه الإيماءة؟ */
   private shownInGesture = false;
   /** هل اتُّخذ قرار اتجاه داخل هذه الإيماءة؟ عند الرفع تنتقل إلى MOMENTUM. */
   private gestureDecided = false;
+  /** هل ألغى WebView اللمسة لبدء تمرير أصلي مستمر؟ */
+  private touchCancelled = false;
+  /** وقت آخر حركة تمرير أصلية بعد touchcancel لمعرفة متى انتهت الإيماءة. */
+  private cancelScrollAt = 0;
   private touchMoved = false;
   private momentumDirectionValue: BottomNavDirection | null = null;
   private settleUntil = 0;
@@ -78,7 +89,8 @@ export class BottomNavDirectionMachine {
   }
 
   get state(): BottomNavState {
-    return this.stateValue;
+    // بعد touchcancel وتوقف التمرير الأصلي لا تبقى TOUCHING إلى الأبد.
+    return this.cancelledScrollExpired() ? this.idleState() : this.stateValue;
   }
 
   get hidden(): boolean {
@@ -97,9 +109,9 @@ export class BottomNavDirectionMachine {
     return this.touchMoved;
   }
 
-  /** هل ثُبّت الظهور بعد تحوّل مخفي ← ظاهر داخل الإيماءة الحالية؟ */
+  /** هل ثُبّت الظهور بعد أول هبوط حقيقي داخل الإيماءة الحالية؟ */
   get isShownInGesture(): boolean {
-    return this.shownInGesture;
+    return this.cancelledScrollExpired() ? false : this.shownInGesture;
   }
 
   /** فتح الصفحة: يبدأ الشريط ظاهراً وتُصفَّر حالات الإيماءة والمصادر. */
@@ -121,6 +133,7 @@ export class BottomNavDirectionMachine {
    * يعيد true إذا تغيّر المصدر.
    */
   syncSource(source: BottomNavSource, position: number): boolean {
+    this.settleExpiredCancel();
     if (this.sourceValue === source) {
       this.knownPositions.set(source, position);
       return false;
@@ -152,12 +165,14 @@ export class BottomNavDirectionMachine {
   noteBlockedPosition(source: BottomNavSource, position: number): void {
     if (this.sourceValue === source) {
       this.lastScrollPosition = position;
+      this.touchUpTravel = 0;
       this.scrollUpTravel = 0;
     }
     this.knownPositions.set(source, position);
   }
 
   handleTouchStart(y: number, source: BottomNavSource, position: number): void {
+    this.settleExpiredCancel();
     if (this.sourceValue !== source) {
       this.syncSource(source, position);
     } else {
@@ -173,7 +188,9 @@ export class BottomNavDirectionMachine {
   }
 
   handleTouchMove(y: number): void {
+    this.settleExpiredCancel();
     if (this.stateValue !== 'TOUCHING') return;
+    if (this.touchCancelled) this.cancelScrollAt = this.now();
     if (this.lastTouchY === null) {
       this.lastTouchY = y;
       return;
@@ -187,6 +204,7 @@ export class BottomNavDirectionMachine {
   }
 
   handleTouchEnd(source: BottomNavSource, position: number): void {
+    this.settleExpiredCancel();
     if (this.stateValue !== 'TOUCHING') {
       this.noteBlockedPosition(source, position);
       return;
@@ -212,25 +230,31 @@ export class BottomNavDirectionMachine {
   }
 
   handleTouchCancel(source: BottomNavSource, position: number): void {
+    this.settleExpiredCancel();
     if (this.sourceValue !== source) {
       this.syncSource(source, position);
     }
     this.knownPositions.set(source, position);
     // إلغاء اللمسة (غالباً لأن WebView بدأ تمريراً أصلياً) لا يُلغي الإيماءة:
     // ينتقل تتبع الاتجاه إلى أحداث scroll من المصدر نفسه، ويبقى قرار الظهور
-    // المثبّت حتى نهاية اللمسة الجديدة أو العجلة. لا نُصفّر آخر إحداثي Y
-    // المعلوم، فإذا وصل touchmove بعد الإلغاء تابع الاتجاه من آخر موضع فعلي.
+    // المثبّت حتى انتهاء التمرير الأصلي. لا نُصفّر آخر إحداثي Y المعلوم، فإذا
+    // وصل touchmove بعد الإلغاء تابع الاتجاه من آخر موضع فعلي.
     this.lastScrollPosition = position;
     this.touchUpTravel = 0;
     this.scrollUpTravel = 0;
     this.momentumDirectionValue = null;
     this.settleUntil = 0;
-    if (this.stateValue !== 'TOUCHING') {
+    if (this.stateValue === 'TOUCHING') {
+      // ننتظر استمرار التمرير الأصلي ونخرجه من TOUCHING عند خموله (بلا مؤقّت).
+      this.touchCancelled = true;
+      this.cancelScrollAt = this.now();
+    } else {
       this.stateValue = this.idleState();
     }
   }
 
   handleScroll(source: BottomNavSource, position: number): void {
+    this.settleExpiredCancel();
     if (this.sourceValue !== source) {
       // تبدّل المصدر أثناء الإيماءة يهيّئ خط الأساس فقط ولا يلغي القرار.
       this.syncSource(source, position);
@@ -238,6 +262,7 @@ export class BottomNavDirectionMachine {
     this.knownPositions.set(source, position);
 
     if (this.stateValue === 'TOUCHING') {
+      if (this.touchCancelled) this.cancelScrollAt = this.now();
       const movement = this.consumeScrollMovement(position);
       if (movement === 0) return;
       this.touchMoved = true;
@@ -267,6 +292,7 @@ export class BottomNavDirectionMachine {
 
   handleWheel(deltaY: number, source: BottomNavSource, position: number): void {
     if (!deltaY) return;
+    this.settleExpiredCancel();
     if (this.sourceValue !== source) {
       this.syncSource(source, position);
     }
@@ -292,9 +318,10 @@ export class BottomNavDirectionMachine {
 
   private noteMovement(movement: number, source: 'touch' | 'scroll'): void {
     if (movement > 0) {
-      // حركة للأسفل: تُصفَّر مسافة الصعود المتصلة وتُظهر الشريط فوراً.
-      if (source === 'touch') this.touchUpTravel = 0;
-      else this.scrollUpTravel = 0;
+      // حركة للأسفل: تُصفَّر مسافتا الصعود المتصلتين (المصدران معاً) لأن
+      // الاتجاه انعكس فعلاً، ثم تُظهر الشريط فوراً.
+      this.touchUpTravel = 0;
+      this.scrollUpTravel = 0;
       if (movement > this.showThresholdPx) this.showForDown();
       return;
     }
@@ -309,10 +336,10 @@ export class BottomNavDirectionMachine {
   private showForDown(): void {
     if (this.stateValue === 'TOUCHING') {
       this.gestureDecided = true;
-      if (this.hiddenValue) {
-        this.setHidden(false);
-        this.shownInGesture = true;
-      }
+      // داخل اللمس يثبت الظهور بعد أول هبوط حقيقي حتى نهاية الإيماءة (ومنها
+      // استمرار تمرير WebView بعد touchcancel حتى يخمد)، فلا يهتز الشريط.
+      this.shownInGesture = true;
+      if (this.hiddenValue) this.setHidden(false);
       return;
     }
     if (this.hiddenValue) this.setHidden(false);
@@ -332,12 +359,28 @@ export class BottomNavDirectionMachine {
     else this.hideForUp();
   }
 
+  /** هل انتهى تمرير WebView المستمر بعد touchcancel بخمول كافٍ؟ */
+  private cancelledScrollExpired(): boolean {
+    return this.stateValue === 'TOUCHING'
+      && this.touchCancelled
+      && this.now() - this.cancelScrollAt > BOTTOM_NAV_CANCEL_IDLE_MS;
+  }
+
+  /** إغلاق إيماءة أُلغي لمسها بعد توقف التمرير الأصلي (بلا مؤقّت). */
+  private settleExpiredCancel(): void {
+    if (!this.cancelledScrollExpired()) return;
+    this.clearGesture();
+    this.stateValue = this.idleState();
+  }
+
   private clearGesture(): void {
     this.lastTouchY = null;
     this.touchUpTravel = 0;
     this.scrollUpTravel = 0;
     this.shownInGesture = false;
     this.gestureDecided = false;
+    this.touchCancelled = false;
+    this.cancelScrollAt = 0;
     this.touchMoved = false;
   }
 

@@ -762,7 +762,10 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
 // يوفّر سحب لمس عبر CDP، فيُثبت فيه اختبار العجلة الحقيقية أدناه.
 // ============================================================================
 test.describe('الريلز: اللمس الحقيقي للشريط السفلي (CDP)', () => {
-  const TOUCH_X = 640;
+  // سياق لمس حقيقي كالجهاز: hasTouch + isMobile + viewport هاتف، مثل اختبار
+  // أداء الريلز، حتى يُنتج Input.dispatchTouchEvent تمريراً أصلياً فعلاً.
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  const TOUCH_X = 195;
 
   async function readReelsState(page: Page) {
     return page.evaluate(() => {
@@ -859,10 +862,10 @@ test.describe('الريلز: اللمس الحقيقي للشريط السفلي
 
       // 4) مائلة للأسفل (أفقي كبير مع رأسي 1–3px) تُظهر فوراً.
       await clearRealTouchLog(page);
-      await touch.start(180, 300);
-      await touch.move(320, 301);
-      await touch.move(600, 302);
-      await touch.move(920, 303);
+      await touch.start(40, 300);
+      await touch.move(130, 301);
+      await touch.move(240, 302);
+      await touch.move(350, 303);
       await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 2_000 })
         .toBe(false);
       await touch.end();
@@ -963,23 +966,53 @@ test.describe('الريلز: اللمس الحقيقي للشريط السفلي
       await touch.detach();
     }
   });
+});
+
+test.describe('الريلز: عجلة الفأرة الحقيقية (Chromium وWebKit)', () => {
+  const WHEEL_X = 640;
+
+  async function readReelsWheelState(page: Page) {
+    return page.evaluate(() => {
+      const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (!nav || !container) throw new Error('nav or reels container is not mounted');
+      return {
+        hidden: nav.classList.contains('is-hidden'),
+        scrollTop: container.scrollTop,
+        height: container.clientHeight,
+        snap: window.getComputedStyle(container).scrollSnapType,
+      };
+    });
+  }
+
+  async function waitForReelsScrollQuiet(page: Page): Promise<void> {
+    // ننتظر استقرار التمرير والالتصاق الأصليين (بما فيه القصور الذاتي في
+    // WebKit) قبل قياس خط الأساس للعجلة التالية.
+    await expect.poll(async () => {
+      const before = await readReelsWheelState(page);
+      await page.waitForTimeout(120);
+      const after = await readReelsWheelState(page);
+      return Math.round(before.scrollTop) === Math.round(after.scrollTop);
+    }, { timeout: 8_000, intervals: [120, 120, 120] }).toBe(true);
+  }
 
   test('الريلز: عجلة الفأرة الحقيقية (Chromium وWebKit) تُخفي للأعلى وتُظهر للأسفل مع تمرير الحاوية الأصلي', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
     await openReelsHarness(page);
     await installRealTouchProbe(page);
-    const before = await readReelsState(page);
+    const before = await readReelsWheelState(page);
     expect(before.hidden, 'الشريط ظاهر قبل العجلة').toBe(false);
+    await waitForReelsScrollQuiet(page);
 
     // عجلة حقيقية للأسفل بمقدار أكبر من شريحة: تُخفيه وتُحرك الحاوية أصلاً.
     await clearRealTouchLog(page);
-    await page.mouse.move(TOUCH_X, 360);
+    await page.mouse.move(WHEEL_X, 360);
     await page.mouse.wheel(0, Math.round(before.height * 1.5));
-    await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 4_000 })
+    await expect.poll(async () => (await readReelsWheelState(page)).hidden, { timeout: 4_000 })
       .toBe(true);
-    await page.waitForTimeout(500);
-    expect((await readReelsState(page)).hidden, 'العجلة للأسفل تُبقي الشريط مخفياً').toBe(true);
+    await waitForReelsScrollQuiet(page);
+    expect((await readReelsWheelState(page)).hidden, 'العجلة للأسفل تُبقي الشريط مخفياً').toBe(true);
     const downLog = await readRealTouchLog(page);
     expect(downLog.some(entry => entry.kind === 'wheel' && entry.trusted),
       'حدث wheel حقيقي موثوق').toBe(true);
@@ -993,14 +1026,16 @@ test.describe('الريلز: اللمس الحقيقي للشريط السفلي
       'مصدر scroll هو .reels-container والتمرير الأصلي تحرك للأسفل',
     ).toBe(true);
 
-    // عجلة حقيقية للأعلى: تُظهره وتُعيد تمرير الحاوية أصلاً للأعلى.
-    const beforeUp = await readReelsState(page);
+    // عجلة حقيقية للأعلى بعد استقرار الالتصاق: تُظهره وتُعيد تمرير الحاوية أصلاً للأعلى.
+    const beforeUp = await readReelsWheelState(page);
+    expect(beforeUp.scrollTop, 'التمرير الأصلي تحرك للأسفل قبل عجلة الأعلى')
+      .toBeGreaterThan(before.scrollTop);
     await clearRealTouchLog(page);
     await page.mouse.wheel(0, -Math.round(before.height * 0.8));
-    await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 4_000 })
+    await expect.poll(async () => (await readReelsWheelState(page)).hidden, { timeout: 4_000 })
       .toBe(false);
-    await page.waitForTimeout(500);
-    expect((await readReelsState(page)).hidden, 'العجلة للأعلى تُظهره').toBe(false);
+    await waitForReelsScrollQuiet(page);
+    expect((await readReelsWheelState(page)).hidden, 'العجلة للأعلى تُظهره').toBe(false);
     const upLog = await readRealTouchLog(page);
     expect(upLog.some(entry => entry.kind === 'wheel' && entry.trusted),
       'حدث wheel حقيقي موثوق للأعلى').toBe(true);

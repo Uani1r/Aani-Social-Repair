@@ -5,6 +5,7 @@ import {
   installRealTouchProbe,
   openCdpTouch,
   readRealTouchLog,
+  type CdpTouch,
 } from './realTouchProbe';
 
 // ============================================================================
@@ -1387,17 +1388,23 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
 // WebKit لا يوفّر سحب لمس عبر CDP، فيُثبت فيه العجلة الحقيقية أدناه.
 // ============================================================================
 test.describe('الرئيسية: اللمس الحقيقي للشريط السفلي (CDP)', () => {
-  const TOUCH_X = 640;
+  // سياق لمس حقيقي كالجهاز: hasTouch + isMobile + viewport هاتف، مثل اختبار
+  // أداء الريلز، حتى يُنتج Input.dispatchTouchEvent تمريراً أصلياً فعلاً.
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  const TOUCH_X = 195;
 
-  async function prepareFeedHidden(page: Page): Promise<void> {
-    // عجلة حقيقية للأسفل تُخفي الشريط (HIDDEN) من منتصف المحتوى، فتكون حالة
-    // البداية نظيفة بلا MOMENTUM من إيماءة سابقة.
+  async function prepareFeedHidden(page: Page, touch: CdpTouch): Promise<void> {
+    // تمرير برمجي إلى منتصف المحتوى ثم صاعدة حقيقية قصيرة تُخفي الشريط؛
+    // الإيماءة التالية تبدأ بـtouchStart فتصفّر قرار الإيماءة السابقة.
     await page.evaluate(() => window.scrollTo(0, 360));
-    await page.mouse.move(TOUCH_X, 320);
-    await page.mouse.wheel(0, 80);
+    await touch.start(TOUCH_X, 520);
+    await touch.move(TOUCH_X, 512);
+    await touch.move(TOUCH_X, 504);
+    await touch.move(TOUCH_X, 496);
+    await touch.end();
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(150);
   }
 
   test('اللمس الحقيقي في Feed: قصيرة وطويلة وسريعة ومائلة للأسفل تُظهر فوراً من منتصف المحتوى', async ({ page, browserName }) => {
@@ -1411,7 +1418,7 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
     const summary: Record<string, unknown> = {};
     try {
       // 1) حركة قصيرة جداً للأسفل (1–2px) من منتصف المنشورات: تُظهر فوراً.
-      await prepareFeedHidden(page);
+      await prepareFeedHidden(page, touch);
       await clearRealTouchLog(page);
       await touch.start(TOUCH_X, 300);
       await touch.move(TOUCH_X, 301);
@@ -1441,7 +1448,7 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
       };
 
       // 2) حركة طويلة بطيئة للأسفل: تظهر بأول حركة وتبقى ظاهرة، والتمرير الأصلي يتحرك.
-      await prepareFeedHidden(page);
+      await prepareFeedHidden(page, touch);
       await clearRealTouchLog(page);
       const beforeLong = (await readBottomNav(page)).scrollTop;
       await touch.start(TOUCH_X, 220);
@@ -1471,7 +1478,7 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
       };
 
       // 3) حركة سريعة للأسفل: تُظهر فوراً والتمرير الأصلي يتحرك.
-      await prepareFeedHidden(page);
+      await prepareFeedHidden(page, touch);
       await clearRealTouchLog(page);
       const beforeFast = (await readBottomNav(page)).scrollTop;
       await touch.start(TOUCH_X, 200);
@@ -1489,12 +1496,12 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
       summary.fastDown = { before: beforeFast, after: afterFast.scrollTop };
 
       // 4) حركة مائلة للأسفل: أفقي كبير مع رأسي 1–3px فقط ⇒ تُظهر فوراً.
-      await prepareFeedHidden(page);
+      await prepareFeedHidden(page, touch);
       await clearRealTouchLog(page);
-      await touch.start(180, 300);
-      await touch.move(320, 301);
-      await touch.move(600, 302);
-      await touch.move(920, 303);
+      await touch.start(40, 300);
+      await touch.move(130, 301);
+      await touch.move(240, 302);
+      await touch.move(350, 303);
       await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 2_000 })
         .toBe(false);
       await touch.end();
@@ -1507,7 +1514,7 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
       expect(diagonalMoves.length).toBeGreaterThanOrEqual(3);
       const deltaX = (diagonalMoves.at(-1)?.x ?? 0) - (diagonalMoves[0]?.x ?? 0);
       const deltaY = (diagonalMoves.at(-1)?.y ?? 0) - (diagonalMoves[0]?.y ?? 0);
-      expect(deltaX, 'الحركة الأفقية كبيرة').toBeGreaterThan(500);
+      expect(deltaX, 'الحركة الأفقية كبيرة').toBeGreaterThan(200);
       expect(deltaY, 'الحركة الرأسية للأسفل صغيرة لكنها موجبة').toBeGreaterThan(0);
       expect(deltaY).toBeLessThanOrEqual(3);
       expect(diagonalMoves.every(entry => entry.trusted), 'لمس المائلة موثوق').toBe(true);
@@ -1535,7 +1542,7 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
     try {
       // هابطة مخفية، ثم صعود ابتدائي 20px يبقيها مخفية، ثم انعكاس للأسفل 1px
       // يُظهرها عند الانعكاس نفسه لا بعد تجاوز نقطة البداية.
-      await prepareFeedHidden(page);
+      await prepareFeedHidden(page, touch);
       await clearRealTouchLog(page);
       await touch.start(TOUCH_X, 300);
       await touch.move(TOUCH_X, 290);
@@ -1662,6 +1669,21 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
       await touch.detach();
     }
   });
+});
+
+test.describe('الرئيسية: عجلة الفأرة الحقيقية (Chromium وWebKit)', () => {
+  const WHEEL_X = 640;
+
+  async function waitForScrollQuiet(page: Page): Promise<void> {
+    // ننتظر استقرار التمرير الأصلي (بما فيه القصور الذاتي في WebKit) قبل
+    // قياس خط الأساس، فلا تفسد بقية حركة العجلة السابقة قياس العجلة التالية.
+    await expect.poll(async () => {
+      const before = await page.evaluate(() => Math.round(window.scrollY));
+      await page.waitForTimeout(120);
+      const after = await page.evaluate(() => Math.round(window.scrollY));
+      return before === after;
+    }, { timeout: 6_000, intervals: [120, 120, 120] }).toBe(true);
+  }
 
   test('عجلة الفأرة الحقيقية (Chromium وWebKit): للأسفل تُخفي وللأعلى تُظهر والتمرير الأصلي يعمل', async ({ page }) => {
     const errors: string[] = [];
@@ -1669,15 +1691,16 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
     await openHarness(page);
     await installRealTouchProbe(page);
     expect((await readBottomNav(page)).hidden, 'الشريط ظاهر قبل العجلة').toBe(false);
+    await waitForScrollQuiet(page);
 
     // عجلة حقيقية للأسفل: تُخفيه فوراً وتُحرّك المحتوى أصلاً للأسفل.
     await clearRealTouchLog(page);
     const beforeDown = (await readBottomNav(page)).scrollTop;
-    await page.mouse.move(TOUCH_X, 320);
-    await page.mouse.wheel(0, 200);
+    await page.mouse.move(WHEEL_X, 320);
+    await page.mouse.wheel(0, 240);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
-    await page.waitForTimeout(200);
+    await waitForScrollQuiet(page);
     expect((await readBottomNav(page)).hidden, 'العجلة للأسفل تُبقي الشريط مخفياً').toBe(true);
     const downLog = await readRealTouchLog(page);
     expect(downLog.some(entry => entry.kind === 'wheel' && entry.trusted),
@@ -1690,13 +1713,16 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
     expect(downLog.some(entry => entry.kind === 'nav' && entry.hidden === true),
       'تسجيل انتقال الشريط إلى مخفي').toBe(true);
 
-    // عجلة حقيقية للأعلى: تُظهره فوراً وتعيد المحتوى أصلاً للأعلى.
-    await clearRealTouchLog(page);
+    // عجلة حقيقية للأعلى بعد استقرار التمرير: تُظهره وتعيد المحتوى أصلاً للأعلى.
+    await waitForScrollQuiet(page);
     const beforeUp = (await readBottomNav(page)).scrollTop;
-    await page.mouse.wheel(0, -120);
+    expect(beforeUp, 'التمرير الأصلي تحرك للأسفل قبل عجلة الأعلى')
+      .toBeGreaterThan(beforeDown);
+    await clearRealTouchLog(page);
+    await page.mouse.wheel(0, -240);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(false);
-    await page.waitForTimeout(200);
+    await waitForScrollQuiet(page);
     expect((await readBottomNav(page)).hidden, 'العجلة للأعلى تُظهره').toBe(false);
     const upLog = await readRealTouchLog(page);
     expect(upLog.some(entry => entry.kind === 'wheel' && entry.trusted),

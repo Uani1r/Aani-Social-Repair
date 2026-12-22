@@ -923,6 +923,10 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
   );
   assert.match(machineSource, /BOTTOM_NAV_GESTURE_THRESHOLD_PX = 6/);
   assert.match(machineSource, /BOTTOM_NAV_SHOW_THRESHOLD_PX = 0/);
+  assert.match(machineSource, /BOTTOM_NAV_CANCEL_IDLE_MS = 180/);
+  assert.match(machineSource, /private touchCancelled = false/);
+  assert.match(machineSource, /private cancelledScrollExpired\(\): boolean/);
+  assert.match(machineSource, /private settleExpiredCancel\(\): void/);
   assert.match(machineSource, /private lastScrollPosition: number \| null = null/);
   assert.match(machineSource, /private lastTouchY: number \| null = null/);
   assert.match(machineSource, /private touchUpTravel = 0/);
@@ -972,6 +976,8 @@ test('آلة اتجاه الشريط السفلي: الاتجاه يتبع ال�
   machine.handleTouchEnd('window', 0);
   assert.equal(machine.state, 'MOMENTUM');
   assert.equal(machine.hidden, false);
+  // تثبيت الظهور ينتهي بانتهاء الإيماءة نفسها (رفع الإصبع) لا عند لمسة جديدة.
+  assert.equal(machine.isShownInGesture, false, 'تثبيت الظهور انتهى مع نهاية الإيماءة');
 
   // حركة ابتدائية معاكسة (صعود 10px) ثم انعكاس للأسفل 1px فقط (صافي الحركة
   // ما زال صاعداً 9px): الشريط يظهر عند الانعكاس لا بعد تجاوز نقطة البداية.
@@ -1079,6 +1085,42 @@ test('آلة اتجاه الشريط السفلي: touchcancel أثناء الت
   assert.equal(machine.hidden, false);
   assert.equal(machine.isShownInGesture, true);
   machine.handleTouchEnd('window', 405);
+  assert.equal(machine.state, 'MOMENTUM');
+
+  // بعد touchcancel: استمرار التمرير الأصلي لا يترك الآلة في TOUCHING إلى
+  // الأبد. أثناء استمرار التمرير تتابع الإيماءة الاتجاه وتحمي الظهور، فإذا
+  // خمد التمرير (بلا أي حدث أطول من مهلة الخمول) انتهت الإيماءة فعلاً وخرج
+  // الحارس من TOUCHING، ثم يعمل التمرير التالي والإيماءة الجديدة فوراً.
+  now = 2000;
+  machine.reset();
+  machine.handleScroll('window', 400);
+  machine.handleTouchStart(300, 'window', 400);
+  machine.handleTouchMove(294); // صعود 6px ⇒ يخفي
+  assert.equal(machine.hidden, true);
+  machine.handleTouchCancel('window', 400);
+  assert.equal(machine.state, 'TOUCHING', 'touchcancel يبقي الإيماءة مؤقتاً للتمرير الأصلي');
+  now += 40;
+  machine.handleScroll('window', 399.5); // المحتوى يعود للأسفل 0.5px ⇒ يظهر فوراً
+  assert.equal(machine.hidden, false);
+  assert.equal(machine.state, 'TOUCHING', 'طالما التمرير الأصلي مستمر');
+  assert.equal(machine.isShownInGesture, true);
+  now += 40;
+  machine.handleScroll('window', 402); // استمرار صعود 2.5px بعد الظهور: يبقى ظاهراً
+  assert.equal(machine.hidden, false);
+  assert.equal(machine.state, 'TOUCHING');
+  // الخمول أطول من المهلة (180ms): انتهت الإيماءة فعلاً بلا مؤقّت.
+  now += 400;
+  assert.equal(machine.state, 'VISIBLE', 'لا تبقى TOUCHING إلى الأبد');
+  assert.equal(machine.isShownInGesture, false, 'تثبيت الظهور انتهى بخمول التمرير');
+  // تمرير لاحق مستقل للأعلى 6px يُخفيه بلا لمسة جديدة.
+  machine.handleScroll('window', 408);
+  assert.equal(machine.hidden, true);
+  assert.equal(machine.state, 'HIDDEN');
+  // وإيماءة جديدة تعمل فوراً بعد انتهاء السابقة.
+  machine.handleTouchStart(300, 'window', 408);
+  machine.handleTouchMove(301);
+  assert.equal(machine.hidden, false);
+  machine.handleTouchEnd('window', 408);
   assert.equal(machine.state, 'MOMENTUM');
 });
 
