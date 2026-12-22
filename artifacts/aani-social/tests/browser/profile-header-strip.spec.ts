@@ -640,11 +640,16 @@ test.describe('شريط رأس الملف الشخصي', () => {
     expect(block.usernameScrollWidth, 'الاسم أطول من المساحة المتاحة')
       .toBeGreaterThan(block.usernameClientWidth);
 
-    // لا يتجاوز الاسم الشريط ولا يدفع الأزرار خارجه أو خارج الشاشة.
-    expect(block.identity!.right, 'الكتلة لا تتقاطع مع زر الخيارات')
-      .toBeLessThanOrEqual(block.options!.left + 0.5);
+    // لا يتجاوز الاسم الشريط ولا يدفع الأزرار خارجه أو خارج الشاشة. الصف RTL:
+    // زر الخيارات يساراً ← الكتلة في الوسط ← وسم الشعبية يميناً.
+    expect(block.identity!.left, 'الكتلة لا تتقاطع مع زر الخيارات')
+      .toBeGreaterThanOrEqual(block.options!.right - 0.5);
+    expect(block.identity!.right, 'الكتلة لا تتقاطع مع وسم الشعبية')
+      .toBeLessThanOrEqual(block.popularity!.left + 0.5);
     expect(block.username!.right, 'الاسم داخل الكتلة')
       .toBeLessThanOrEqual(block.identity!.right + 0.5);
+    expect(block.username!.left, 'الاسم لا يخرج من يسار الكتلة')
+      .toBeGreaterThanOrEqual(block.identity!.left - 0.5);
     expect(block.identity!.left, 'الكتلة تبدأ داخل الشريط')
       .toBeGreaterThanOrEqual(block.strip.left - 0.5);
     expect(block.options!.left, 'زر الخيارات داخل الشريط').toBeGreaterThanOrEqual(block.strip.left);
@@ -653,8 +658,10 @@ test.describe('شريط رأس الملف الشخصي', () => {
     expect(block.options!.top, 'زر الخيارات داخل الشريط').toBeGreaterThanOrEqual(block.strip.top);
     expect(block.options!.bottom).toBeLessThanOrEqual(block.strip.bottom);
     expect(block.popularity!.left, 'وسم الشعبية داخل الشاشة').toBeGreaterThanOrEqual(-1);
-    expect(block.popularity!.right, 'وسم الشعبية قبل زر الخيارات')
-      .toBeLessThanOrEqual(block.options!.left + 0.5);
+    expect(block.popularity!.right, 'وسم الشعبية داخل الشريط يميناً')
+      .toBeLessThanOrEqual(block.strip.right + 0.5);
+    expect(block.popularity!.left, 'وسم الشعبية بعد الكتلة')
+      .toBeGreaterThanOrEqual(block.identity!.right - 0.5);
     expect(block.popularity!.top, 'وسم الشعبية داخل الشريط').toBeGreaterThanOrEqual(block.strip.top);
     expect(block.popularity!.bottom).toBeLessThanOrEqual(block.strip.bottom);
     expect(block.strip.height, 'ارتفاع الشريط لا يتغير بالاسم الطويل').toBeCloseTo(53, 0);
