@@ -8,6 +8,12 @@ import { supabase } from '@/lib/supabase';
 import { useMediaUrl } from '@/lib/mediaAccess';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
+import {
+  makeCallPeerFromProfile,
+  resolveIncomingCallPeer,
+  type CallPeer,
+  type CallPeerProfile,
+} from '@/lib/callPeer';
 import { displayName, type Profile } from '@/lib/types';
 
 export const OPEN_CALL_PICKER_EVENT = 'aani:open-call-picker';
@@ -36,14 +42,6 @@ export function startCallNow(mode: CallMode, contact?: Profile | null): void {
 type CallPhase = 'outgoing' | 'incoming' | 'active';
 type CallTerminalStatus = 'declined' | 'no-answer' | 'busy' | 'ended';
 type CallSignalType = 'offer' | 'answer' | 'ice-candidate' | 'hangup' | 'decline-call' | 'ringing-ack' | 'busy-call';
-
-type CallPeer = {
-  id: string;
-  name: string;
-  username: string;
-  avatarUrl: string | null;
-  verified?: boolean;
-};
 
 type CallUiState = {
   callId: string;
@@ -75,7 +73,6 @@ type CallSignal = {
   name?: string;
   username?: string;
   avatarUrl?: string | null;
-  verified?: boolean;
   description?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;
   reason?: string;
@@ -247,38 +244,6 @@ function isCallSignal(value: unknown): value is CallSignal {
   if (value.type === 'ringing-ack' || value.type === 'busy-call') return true;
   return (value.type === 'hangup' || value.type === 'decline-call')
     && (value.reason === undefined || typeof value.reason === 'string');
-}
-
-function safeAvatarUrl(value: unknown): string | null {
-  if (typeof value !== 'string' || !value.trim()) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : null;
-  } catch {
-    return null;
-  }
-}
-
-function makePeerFromProfile(profile: Profile): CallPeer {
-  return {
-    id: profile.id,
-    name: displayName(profile),
-    username: profile.username || '',
-    avatarUrl: safeAvatarUrl(profile.avatar_url),
-    verified: profile.is_verified === true,
-  };
-}
-
-function makePeerFromSignal(signal: CallSignal): CallPeer {
-  const username = typeof signal.username === 'string' ? signal.username.trim().slice(0, 40) : '';
-  const name = typeof signal.name === 'string' ? signal.name.trim().slice(0, 80) : '';
-  return {
-    id: signal.from,
-    name: name || username || '',
-    username,
-    avatarUrl: safeAvatarUrl(signal.avatarUrl),
-    verified: signal.verified === true,
-  };
 }
 
 function formatCallDuration(seconds: number): string {
@@ -655,6 +620,26 @@ export default function CallManager({
     return connection;
   }, [finishCall, sendSignal, setActiveCall]);
 
+  // ملف المتصل من قاعدة البيانات وحدها: لا تُقرأ حالة التوثيق من إشارة المكالمة.
+  // الفشل يعيد null فتُعرض الشارة بلا توثيق مع الاسم/المعرّف الاحتياطيين.
+  const fetchCallPeerProfile = useCallback(async (userId: string): Promise<CallPeerProfile | null> => {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('id, full_name, display_name, username, avatar_url, is_verified')
+        .eq('id', userId)
+        .maybeSingle();
+      if (error) {
+        console.warn('[calls] تعذر جلب ملف صاحب المكالمة:', error);
+        return null;
+      }
+      return (data as CallPeerProfile | null) ?? null;
+    } catch (error) {
+      console.warn('[calls] تعذر جلب ملف صاحب المكالمة:', error);
+      return null;
+    }
+  }, []);
+
   const receiveSignal = useCallback(async (payload: unknown) => {
     if (!isCallSignal(payload) || payload.to !== currentUserId || payload.from === currentUserId) return;
     const activeCall = callRef.current;
@@ -701,11 +686,20 @@ export default function CallManager({
       }
       if (payload.mode !== 'audio' && payload.mode !== 'video') return;
       setPickerOpen(false);
+      const profile = await fetchCallPeerProfile(payload.from);
+      const callAfterProfile = callRef.current;
+      if (callAfterProfile) {
+        if (callAfterProfile.callId !== payload.callId) {
+          void sendSignal({ type: 'busy-call', callId: payload.callId, to: payload.from })
+            .catch(error => console.warn('[calls] تعذر إرسال إشارة انشغال المكالمة:', error));
+        }
+        return;
+      }
       const incomingCall: CallUiState = {
         callId: payload.callId,
         phase: 'incoming',
         mode: payload.mode,
-        peer: makePeerFromSignal(payload),
+        peer: resolveIncomingCallPeer(payload, profile),
         offer: payload.description,
         localStream: null,
         remoteStream: null,
@@ -804,7 +798,7 @@ export default function CallManager({
       return;
     }
 
-  }, [currentUserId, finishCall, flushEarlyCandidates, sendSignal, setActiveCall, showTerminalStatus, startRingtone]);
+  }, [currentUserId, fetchCallPeerProfile, finishCall, flushEarlyCandidates, sendSignal, setActiveCall, showTerminalStatus, startRingtone]);
 
   receiveSignalRef.current = payload => { void receiveSignal(payload); };
 
@@ -855,7 +849,7 @@ export default function CallManager({
       return;
     }
 
-    const peer = makePeerFromProfile(profile);
+    const peer = makeCallPeerFromProfile(profile);
     const callId = createCallId();
     setPickerOpen(false);
     setMinimizedPosition(null);
@@ -928,7 +922,6 @@ export default function CallManager({
         name: callerProfile ? displayName(callerProfile) : '',
         username: callerProfile?.username || '',
         avatarUrl: callerProfile?.avatar_url || null,
-        verified: (callerProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true,
       });
       void (async () => {
         try {
