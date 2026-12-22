@@ -160,9 +160,16 @@ function sessionFor(account: Account) {
 }
 
 function profileRowFor(account: Account) {
+  // اسم مستخدم اختباري طويل (`__aaniProfileUsernameFixture`): يُستبدل اسم
+  // الحساب في صف الملف وحده، فيُختبر قصّ الاسم الطويل داخل شريط الرأس.
+  const fixtureUsername = typeof window !== 'undefined'
+    ? (window as unknown as { __aaniProfileUsernameFixture?: unknown }).__aaniProfileUsernameFixture
+    : undefined;
   return {
     id: account.id,
-    username: account.username,
+    username: typeof fixtureUsername === 'string' && fixtureUsername.length > 0
+      ? fixtureUsername
+      : account.username,
     full_name: account.fullName,
     display_name: account.fullName,
     avatar_url: null,
@@ -502,6 +509,14 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
   }
   if (name === 'aani_public_profile') {
     return { data: [{ city: null, location: null, birth_date: null, job: null }], error: null };
+  }
+  // شعبية اختبارية (`__aaniPopularityFixture`): رقم يُعاد من RPC الشعبية وحده،
+  // فلا يظهر وسم الشعبية بقيمة صفرية إن لم يُطلب اختبارُه.
+  if (name === 'aani_user_popularity') {
+    const fixturePopularity = typeof window !== 'undefined'
+      ? (window as unknown as { __aaniPopularityFixture?: unknown }).__aaniPopularityFixture
+      : undefined;
+    if (typeof fixturePopularity === 'number') return { data: fixturePopularity, error: null };
   }
   return { data: null, error: null };
 }

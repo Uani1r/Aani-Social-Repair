@@ -711,7 +711,6 @@ export default function ProfilePage({
   const [showCityDraft, setShowCityDraft] = useState(person?.show_city ?? Boolean(person?.city || person?.location));
   const [showJobDraft, setShowJobDraft] = useState(Boolean(person?.show_job));
   const [showBirthDateDraft, setShowBirthDateDraft] = useState(Boolean(person?.show_birth_date));
-  const usernameWrapperRef = useRef<HTMLDivElement>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const coverImageRef = useRef<HTMLImageElement>(null);
@@ -1281,23 +1280,6 @@ export default function ProfilePage({
     if (reorderGesture?.timer !== null && reorderGesture?.timer !== undefined) window.clearTimeout(reorderGesture.timer);
     profileReorderGestureRef.current = null;
   }, []);
-
-  useEffect(() => {
-    const usernameWrapper = usernameWrapperRef.current;
-    if (!usernameWrapper) return;
-
-    const updateUsernameScrollState = () => {
-      if (window.scrollY > 90) {
-        usernameWrapper.classList.add('scrolled');
-      } else {
-        usernameWrapper.classList.remove('scrolled');
-      }
-    };
-
-    window.addEventListener('scroll', updateUsernameScrollState, { passive: true });
-    updateUsernameScrollState();
-    return () => window.removeEventListener('scroll', updateUsernameScrollState);
-  }, [person]);
 
   useEffect(() => {
     if (!supabaseConfigured || !activeUserId) return;
@@ -2791,15 +2773,17 @@ export default function ProfilePage({
         document.body,
       )}
 
+      {/* تعويض ارتفاع الشريط الثابت في تدفق الصفحة: نفس ارتفاع الشريط بالضبط */}
+      <div className="profile-header-spacer" aria-hidden="true" />
       <div className="profile-header-container">
         <div className="notch-safe-area" />
-        <div className="relative z-30 flex items-center justify-between bg-black/40 px-4 py-2 backdrop-blur-md">
+        <div className="relative z-30 flex items-center gap-2 bg-black/40 px-4 py-2 backdrop-blur-md">
           {popularity !== null && supabaseConfigured && (
             <button
               type="button"
               aria-label="وسم الشعبية"
               onClick={() => setShowPopularitySheet(true)}
-              className="w-fit inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md border border-white/15 shadow-sm hover:bg-black/60 transition"
+              className="shrink-0 w-fit inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md border border-white/15 shadow-sm hover:bg-black/60 transition"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -2822,13 +2806,23 @@ export default function ProfilePage({
               </span>
             </button>
           )}
+          {/* كتلة واحدة في الشريط نفسه: شعار آني الرسمي ← فاصل عمودي ← اسم المستخدم */}
+          <div className="profile-header-identity" dir="ltr">
+            <AaniBrandLogo className="profile-header-logo" />
+            {username && (
+              <>
+                <span className="profile-header-identity-separator" aria-hidden="true" />
+                <span className="profile-header-username" title={username}>{username}</span>
+              </>
+            )}
+          </div>
           <button
             type="button"
             aria-label={isEditingProfile ? 'حفظ تعديلات الملف الشخصي' : 'المزيد من خيارات الملف الشخصي'}
             aria-expanded={!isEditingProfile && (own ? showSettingsOverlay : showProfileMenu)}
             onClick={() => isEditingProfile ? void saveProfileEdits() : own ? openSettingsOverlay() : setShowProfileMenu(open => !open)}
             disabled={profileSaving}
-            className={`flex h-9 items-center justify-center rounded-full transition disabled:opacity-60 ${isEditingProfile ? 'min-w-12 bg-white px-4 py-1.5 text-sm font-bold text-black shadow-sm hover:bg-neutral-200' : 'w-9 bg-black/50 text-white hover:bg-black/70'}`}
+            className={`shrink-0 flex h-9 items-center justify-center rounded-full transition disabled:opacity-60 ${isEditingProfile ? 'min-w-12 bg-white px-4 py-1.5 text-sm font-bold text-black shadow-sm hover:bg-neutral-200' : 'w-9 bg-black/50 text-white hover:bg-black/70'}`}
           >
             {isEditingProfile ? profileSaving ? 'جارٍ الحفظ...' : 'تم' : (
               <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -3452,10 +3446,6 @@ export default function ProfilePage({
         />,
         document.body,
       )}
-
-      <div ref={usernameWrapperRef} className="sticky-username-wrapper" id="usernameWrapper">
-        {username && <div className="username-text absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none" data-username={username}>{username}</div>}
-      </div>
 
       {/* مساحة رأس الملف: مرجع ثابت لإحداثيات الوردة النسبية (الغلاف + الاسم) */}
       <div ref={roseStageRef} className="aani-profile-hero relative" data-rose-stage="true">
