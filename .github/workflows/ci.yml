@@ -2082,6 +2082,15 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/app-runtime.spec.ts --project=chromium --project=webkit
 
+      # مؤشر تحديث Ani الموحّد: شعار Ani المتحرك الصغير في المؤشرات الخمسة —
+      # السحب في الرئيسية والبحث والملف الشخصي، والضغط المزدوج على الرئيسية
+      # والريلز، ولا سحب في الريلز، والمؤشر طبقة مستقلة لا تدفع المحتوى ولا تحرك
+      # القصص والشريط السفلي، ولا يعيد هيدراً مخفياً، ويختفي بعد النجاح والفشل،
+      # ولا دوائر قديمة تبقى، ومع prefers-reduced-motion.
+      - name: Run the unified refresh indicator browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/content-refresh.spec.ts --project=chromium --project=webkit
+
       # شعار Ani الكامل وشاشة التشغيل والترحيب المتحركة: التسلسل الزمني،
       # التمركز الحقيقي في الهيدر (RTL وLTR)، البوابات الأربع، وتقليل الحركة.
       - name: Run the Ani wordmark and welcome animation browser tests
@@ -2118,15 +2127,6 @@ jobs:
       - name: Run the reels scroll browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/reels-scroll.spec.ts --project=chromium --project=webkit
-
-      # مؤشر تحديث Ani الموحّد: شعار Ani المتحرك الصغير في المؤشرات الخمسة —
-      # السحب في الرئيسية والبحث والملف الشخصي، والضغط المزدوج على الرئيسية
-      # والريلز، ولا سحب في الريلز، والمؤشر طبقة مستقلة لا تدفع المحتوى ولا تحرك
-      # القصص والشريط السفلي، ولا يعيد هيدراً مخفياً، ويختفي بعد النجاح والفشل،
-      # ولا دوائر قديمة تبقى، ومع prefers-reduced-motion.
-      - name: Run the unified refresh indicator browser tests
-        working-directory: artifacts/aani-social
-        run: pnpm exec playwright test tests/browser/content-refresh.spec.ts --project=chromium --project=webkit
 
       # الريلز: قياس فعلي لانتقال الشريحة وأول إطار الفيديو على Chromium وWebKit
       # (التطبيق الحقيقي والمكوّنات الحقيقية، والفيديو ملف محلي عبر route الاختبار).
