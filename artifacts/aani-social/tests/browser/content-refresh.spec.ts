@@ -50,7 +50,12 @@ async function openApp(page: Page, route: string): Promise<void> {
   });
   await page.goto(`${route}?auth=user`, { waitUntil: 'domcontentloaded' });
   await waitForWelcomeToPass(page);
-  await expect(page.locator('main.main-content')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
+  // الصفحة ركّبت محتواها فعلاً (الريلز حاوية ثابتة فارغة الارتفاع في التدفق).
+  await expect.poll(
+    () => page.locator('main.main-content').evaluate(element => (element.textContent ?? '').trim().length),
+    { timeout: 30_000 },
+  ).toBeGreaterThan(0);
 }
 
 /** مستمع اختباري واحد لحدث التحديث: يعدّ الأحداث ويحتجز الدورة عند الطلب. */
@@ -611,7 +616,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
         window.history.pushState({}, '', `${path}?auth=user`);
         window.dispatchEvent(new PopStateEvent('popstate'));
       }, route);
-      await expect(page.locator('main.main-content')).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
       await expect(page.locator(OLD_INDICATORS), `${route}: لا دائرة قديمة`).toHaveCount(0);
       await expect(page.locator(INDICATOR), `${route}: لا مؤشر بلا تحديث`).toHaveCount(0);
       if (route === '/feed') {
