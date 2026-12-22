@@ -949,9 +949,6 @@ export default function ProfilePage({
     };
   }, [profileContentTab, activeUserId, person?.username, isPrivateLocked]);
   const username = cleanUsername(person?.username);
-  // شارة التوثيق بجانب اسم المستخدم في الشريط: من `profiles.is_verified` وحده
-  // (نفس مصدر شارة الاسم في الصفحة)، فلا شارة لحساب غير موثّق.
-  const profileVerified = (person as { is_verified?: boolean } | null | undefined)?.is_verified === true;
   const profileCity = person?.city?.trim() || person?.location?.trim() || '';
   const profileJob = person?.job?.trim() || '';
   const profileBirthDate = person?.birth_date?.trim() || '';
@@ -2816,7 +2813,6 @@ export default function ProfilePage({
               <>
                 <span className="profile-header-identity-separator" aria-hidden="true" />
                 <span className="profile-header-username" title={username}>{username}</span>
-                {profileVerified && <VerifiedBadge className="profile-header-verified" />}
               </>
             )}
           </div>
