@@ -24,6 +24,12 @@
           suspensionFixture: ['suspended', 'pending', 'error'].includes(params.get('suspension'))
             ? params.get('suspension')
             : undefined,
+          // تفضيل خط الحساب (aani_my_preferences): الافتراضي القديم alexandria
+          // أو تفضيل قديم (cairo/tajawal) — لاختبار أن القديم الافتراضي ينتقل
+          // إلى Geeza Pro بلا اختيار محلي، وأن غيره يبقى.
+          fontFixture: ['alexandria', 'cairo', 'tajawal'].includes(params.get('font'))
+            ? params.get('font')
+            : undefined,
         };
       })();
     </script>

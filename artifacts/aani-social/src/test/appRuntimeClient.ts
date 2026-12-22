@@ -29,6 +29,8 @@ export type AppRuntimeConfig = {
   mfaFixture?: 'required' | 'pending' | 'switch';
   /** حالة التعطيل: حساب معلّق، أو تحقق معلّق (بوابة تنتظر)، أو فشل تحقق. */
   suspensionFixture?: 'suspended' | 'pending' | 'error';
+  /** تفضيل خط الحساب في aani_my_preferences: يُختبر الافتراضي القديم والتفضيلات القديمة. */
+  fontFixture?: 'alexandria' | 'cairo' | 'tajawal';
   /** فشل جلب رسائل المحادثة: يُختبر أنّ عطل التحميل لا يُسقط التطبيق. */
   failMessages: boolean;
   /** أسماء طويلة ومختلطة لمحادثات الرسائل: اختبار عرض الاسم الكامل. */
@@ -133,6 +135,7 @@ type RpcFixtures = {
   reelsAdsFixture: boolean;
   onboardingIncomplete: boolean;
   suspensionFixture?: 'suspended' | 'pending' | 'error';
+  fontPreference: string;
 };
 
 export type AppRuntimeControl = {
@@ -223,6 +226,24 @@ const CHAINABLE_QUERY_METHODS = [
   'explain',
 ] as const;
 
+/**
+ * يسجّل تحديثات profiles في نافذة الاختبار (`__aaniProfileUpdates`): اختبار
+ * الخطوط يثبت أن اختيار Alexandria المحلي لا يُرسل تحديثاً إلى الحساب، وأن
+ * الخطوط المدعومة في قاعدة البيانات ترسل تحديثها.
+ */
+function trackProfileUpdate(builder: AnyRecord): AnyRecord {
+  const originalUpdate = builder.update as (payload: unknown) => AnyRecord;
+  builder.update = (payload: unknown) => {
+    if (typeof window !== 'undefined') {
+      const holder = window as unknown as { __aaniProfileUpdates?: unknown[] };
+      if (!Array.isArray(holder.__aaniProfileUpdates)) holder.__aaniProfileUpdates = [];
+      holder.__aaniProfileUpdates.push(payload);
+    }
+    return originalUpdate(payload);
+  };
+  return builder;
+}
+
 /** بنّاء استعلام يُسلّم نتيجة ثابتة: chainable، وthenable، وsingle/maybeSingle. */
 function makeBuilder(listResult: StubResult, rowResult: StubResult): AnyRecord {
   const builder: AnyRecord = {};
@@ -268,6 +289,7 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
     reelsAdsFixture,
     onboardingIncomplete,
     suspensionFixture,
+    fontPreference,
   } = fixtures;
   if (reelsAdsFixture && name === 'aani_ads_client_config') {
     return {
@@ -356,7 +378,7 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
         language_preference: 'ar',
         hd_uploads: false,
         data_saver: false,
-        font_preference: 'alexandria',
+        font_preference: fontPreference,
         is_deactivated: false,
       },
       error: null,
@@ -521,16 +543,16 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       if (table === 'profiles') {
         if (config.reelsFixture) {
           const row = profileRowFor(currentAccount);
-          return makeBuilder(
+          return trackProfileUpdate(makeBuilder(
             { data: [row], error: null, count: 1 },
             { data: row, error: null },
-          );
+          ));
         }
         const row: StubResult = config.profileFails
           ? { data: null, error: { message: 'test: profile read failed', code: 'PGRST301' } }
           : { data: profileRowFor(currentAccount), error: null };
         if (config.profileFails) {
-          return makeBuilder({ data: null, error: row.error, count: 0 }, row);
+          return trackProfileUpdate(makeBuilder({ data: null, error: row.error, count: 0 }, row));
         }
         if (config.namesFixture) {
           const currentRow = {
@@ -550,15 +572,15 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
               is_verified: contact.verified,
             })),
           ];
-          return makeBuilder(
+          return trackProfileUpdate(makeBuilder(
             { data: rows, error: null, count: rows.length },
             { data: currentRow, error: null },
-          );
+          ));
         }
-        return makeBuilder(
+        return trackProfileUpdate(makeBuilder(
           { data: [row.data], error: null, count: 1 },
           row,
-        );
+        ));
       }
       if (table === 'posts' && config.reelsFixture) {
         const rows = reelsFixtureRows(currentAccount.id);
@@ -579,6 +601,7 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       reelsAdsFixture: config.reelsAdsFixture === true,
       onboardingIncomplete: config.onboardingIncomplete === true,
       suspensionFixture: config.suspensionFixture,
+      fontPreference: config.fontFixture ?? 'alexandria',
     })),
     channel: () => makeChannel(),
     removeChannel: () => Promise.resolve('ok'),

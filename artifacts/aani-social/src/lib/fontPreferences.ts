@@ -1,14 +1,26 @@
 /**
  * نظام الخطوط وحجم النص داخل التطبيق:
- * - قائمة خطوط واحدة: خطوط نظام iOS (SF Arabic / SF Rounded / SF Display /
- *   Geeza Pro) مع بدائل Google Fonts تعمل على Android أيضاً. خطوط Apple
- *   الخاصة لا تُوزَّع ولا تُنسخ من iOS؛ على Android يختار المتصفح البديل
- *   المكتوب في السلسلة نفسها، فلا يُدَّعى ظهور SF الأصلي على Android.
+ * - قائمة خطوط واحدة: Geeza Pro (خط نظام iOS الكلاسيكي والافتراضي الجديد
+ *   للتطبيق) أولاً، ثم خطوط نظام iOS (SF Arabic / SF Rounded / SF Display)
+ *   مع بدائل Google Fonts تعمل على Android أيضاً. خطوط Apple الخاصة لا
+ *   تُوزَّع ولا تُنسخ من iOS: Geeza Pro يُستخدم من خطوط النظام على iOS عند
+ *   توفره، وعلى Android يختار المتصفح البديل المكتوب في السلسلة نفسها
+ *   ('Noto Naskh Arabic')، فلا يُدَّعى ظهور Geeza Pro الأصلي على Android
+ *   ولا يُضاف ملف خط غير مرخّص منه إلى المشروع.
+ * - كل خيار في قائمة الخطوط يعرض كلمة «آني» وحدها بخط ذلك الخيار (`label`
+ *   للجميع 'آني')؛ لا تُعرض أسماء العائلات التقنية، وتسمية الوصول لكل خيار
+ *   رقمه وحده («الخط 1» ...).
  * - التخزين المحلي مصدر الحقيقة: `app_font_id` و`app_font_size`، مع قراءة
  *   المفتاح القديم `aani_font_preference` ومعرفة المعرّفات القديمة للتوافق.
- * - قيمة الحساب (Supabase) لا تستبدل اختيار المستخدم المحلي؛ وقيد قاعدة
- *   البيانات يقبل خمسة معرّفات قديمة فقط، فلا تُرسل المعرّفات الجديدة إليها
- *   (`toDatabaseFontPreference` يعيد null لغير المدعوم).
+ * - قيمة الحساب (Supabase) لا تستبدل اختيار المستخدم المحلي؛ و`alexandria` في
+ *   الحساب هي الافتراضي القديم في قاعدة البيانات: بلا اختيار محلي تُقرأ
+ *   `geeza-pro`، أما الاختيار المحلي الصريح (ولو `alexandria`) فيبقى كما هو،
+ *   وتفضيلات الحساب القديمة غير الافتراضية (Cairo وTajawal وغيرهما) تبقى.
+ * - Alexandria اختيار محلي فقط: يُحفظ في `app_font_id` ويبقى بعد إعادة تشغيل
+ *   التطبيق، ولا يُرسل إلى `profiles.font_preference` (`toDatabaseFontPreference`
+ *   يعيد null له). الخطوط المدعومة في القيد (Cairo وTajawal وIBM Plex وNoto
+ *   Sans) تستمر في المزامنة، والمفتاح المحلي القديم يبقى متزامناً بمعرّف يفهمه
+ *   القيد ('alexandria' لغير المدعوم).
  * - التطبيق يضبط `--app-font-family` و`--app-font-size` و`--app-font-scale`
  *   على :root؛ ولا يغيّر font-size على html حتى لا تتغير قياسات rem الخاصة
  *   بالتخطيط (المسافات والأبعاد والحدود).
@@ -16,80 +28,80 @@
 
 export const FONT_PREFERENCES = [
   {
+    id: 'geeza-pro',
+    label: 'آني',
+    family: "'Geeza Pro', 'Noto Naskh Arabic', serif",
+    previewClass: 'font-preview-geeza-pro',
+  },
+  {
     id: 'alexandria',
-    label: 'Alexandria',
+    label: 'آني',
     family: "'Alexandria', sans-serif",
     previewClass: 'font-preview-alexandria',
   },
   {
     id: 'sf-arabic',
-    label: 'SF Arabic (آيفون)',
+    label: 'آني',
     family: "'SF Arabic', -apple-system, BlinkMacSystemFont, 'IBM Plex Sans Arabic', sans-serif",
     previewClass: 'font-preview-sf-arabic',
   },
   {
     id: 'sf-rounded',
-    label: 'SF Rounded (دائري)',
+    label: 'آني',
     family: "'SF Arabic Rounded', 'SF Pro Rounded', ui-rounded, 'Readex Pro', sans-serif",
     previewClass: 'font-preview-sf-rounded',
   },
   {
     id: 'sf-display',
-    label: 'SF Display (عناوين)',
+    label: 'آني',
     family: "'SF Pro Display', 'SF Arabic', -apple-system, 'Vazirmatn', sans-serif",
     previewClass: 'font-preview-sf-display',
   },
   {
-    id: 'geeza-pro',
-    label: 'Geeza Pro (كلاسيك)',
-    family: "'Geeza Pro', 'Noto Naskh Arabic', serif",
-    previewClass: 'font-preview-geeza-pro',
-  },
-  {
     id: 'ibm-plex',
-    label: 'IBM Plex Arabic',
+    label: 'آني',
     family: "'IBM Plex Sans Arabic', sans-serif",
     previewClass: 'font-preview-ibm-plex',
   },
   {
     id: 'noto-sans',
-    label: 'Noto Sans Arabic',
+    label: 'آني',
     family: "'Noto Sans Arabic', sans-serif",
     previewClass: 'font-preview-noto-sans',
   },
   {
     id: 'vazirmatn',
-    label: 'Vazirmatn',
+    label: 'آني',
     family: "'Vazirmatn', sans-serif",
     previewClass: 'font-preview-vazirmatn',
   },
   {
     id: 'readex-pro',
-    label: 'Readex Pro',
+    label: 'آني',
     family: "'Readex Pro', sans-serif",
     previewClass: 'font-preview-readex-pro',
   },
   {
     id: 'tajawal',
-    label: 'Tajawal',
+    label: 'آني',
     family: "'Tajawal', sans-serif",
     previewClass: 'font-preview-tajawal',
   },
   {
     id: 'cairo',
-    label: 'Cairo',
+    label: 'آني',
     family: "'Cairo', sans-serif",
     previewClass: 'font-preview-cairo',
   },
   {
     id: 'noto-naskh',
-    label: 'Noto Naskh Arabic',
+    label: 'آني',
     family: "'Noto Naskh Arabic', serif",
     previewClass: 'font-preview-noto-naskh',
   },
   {
     id: 'mono-hybrid',
-    label: 'Mono + IBM (متساوي)',
+    label: 'آني',
     family: "'JetBrains Mono', 'IBM Plex Sans Arabic', monospace",
     previewClass: 'font-preview-mono-hybrid',
   },
@@ -98,8 +110,8 @@ export const FONT_PREFERENCES = [
 export type FontOption = typeof FONT_PREFERENCES[number];
 export type FontPreference = FontOption['id'];
 
-/** الخط الافتراضي الحالي (Alexandria) وحجم النص الأساسي (16px). */
-export const DEFAULT_FONT_PREFERENCE: FontPreference = 'alexandria';
+/** الخط الافتراضي الجديد (Geeza Pro) وحجم النص الأساسي (16px). */
+export const DEFAULT_FONT_PREFERENCE: FontPreference = 'geeza-pro';
 export const DEFAULT_FONT_SIZE = 16;
 export const MIN_FONT_SIZE = 12;
 export const MAX_FONT_SIZE = 24;
@@ -116,6 +128,13 @@ export type DatabaseFontPreference =
   | 'tajawal'
   | 'cairo'
   | 'noto-sans-arabic';
+
+/**
+ * الافتراضي القديم في قاعدة البيانات: قيمة `alexandria` في الحساب لا تعني أن
+ * المستخدم اختار Alexandria، فبلا اختيار محلي تُقرأ geeza-pro. ويُكتب في المفتاح
+ * المحلي القديم لغير المدعوم في القيد حتى تفهمه القراءات القديمة.
+ */
+export const LEGACY_DEFAULT_FONT_PREFERENCE: DatabaseFontPreference = 'alexandria';
 
 export type FontSettings = {
   fontId: FontPreference;
@@ -138,9 +157,12 @@ const LEGACY_FONT_ID_ALIASES: Record<string, FontPreference> = {
   cairo: 'cairo',
 };
 
-/** المعرّفات التي يقبلها قيد قاعدة البيانات؛ غيرها يبقى محلياً على الجهاز. */
+/**
+ * المعرّفات التي تُزامَن مع قاعدة البيانات؛ غيرها يبقى محلياً على الجهاز.
+ * Alexandria لم تعد تُرسل: اختيارها محلي فقط (وقيمة الحساب `alexandria` القديمة
+ * تبقى تُفهم كافتراضي قديم في `accountFontPreference`).
+ */
 const DATABASE_FONT_BY_ID: Partial<Record<FontPreference, DatabaseFontPreference>> = {
-  alexandria: 'alexandria',
   'ibm-plex': 'ibm-plex-sans-arabic',
   'noto-sans': 'noto-sans-arabic',
   tajawal: 'tajawal',
@@ -276,16 +298,29 @@ export function readLocalFontSettings(): FontSettings {
 }
 
 /**
+ * قيمة الحساب: `alexandria` هي الافتراضي القديم في قاعدة البيانات، فتُقرأ
+ * geeza-pro. بقية القيم (Cairo وTajawal وغيرهما) تبقى كما هي. الاختيار المحلي
+ * الصريح يسبق الحساب دائماً، حتى لو كان `alexandria`، لأن هذا الحساب يعالج
+ * قيمة الحساب وحدها.
+ */
+function accountFontPreference(profileValue: unknown): FontPreference | null {
+  const fontId = normalizeFontId(profileValue);
+  if (!fontId) return null;
+  return fontId === LEGACY_DEFAULT_FONT_PREFERENCE ? DEFAULT_FONT_PREFERENCE : fontId;
+}
+
+/**
  * أولوية الاختيار: المحفوظ محلياً (المفتاح الحديث ثم القديم) يسبق قيمة الحساب
  * القديمة دائماً. القيمة المحلية التي تُمرَّر من المستدعي تسبق الحساب أيضاً،
  * إلا إذا كانت مجرد القيمة الافتراضية الاحتياطية ولم يُحفظ اختيار محلي.
+ * وقيمة الحساب `alexandria` (الافتراضي القديم) تُقرأ geeza-pro.
  */
 export function resolveFontPreference(profileValue: unknown, localValue?: unknown): FontPreference {
   const storedLocal = readStoredLocalFontPreference();
   if (storedLocal) return storedLocal;
 
   const providedLocal = normalizeFontId(localValue);
-  const profileFont = normalizeFontId(profileValue);
+  const profileFont = accountFontPreference(profileValue);
   if (providedLocal && (providedLocal !== DEFAULT_FONT_PREFERENCE || !profileFont)) {
     return providedLocal;
   }
@@ -311,11 +346,15 @@ export function fontPreferenceFamily(value: unknown): string {
   return fontPreferenceOption(value).family;
 }
 
+/** اسم الخيار المعروض في القائمة: «آني» لكل الخطوط (لا أسماء عائلات تقنية). */
 export function fontPreferenceLabel(value: unknown): string {
-  return fontPreferenceOption(value).label || 'Alexandria';
+  return fontPreferenceOption(value).label || 'آني';
 }
 
-/** معرّف قاعدة البيانات الموافق (أو null للخطوط الجديدة التي يقبلها المتصفح محلياً فقط). */
+/**
+ * معرّف قاعدة البيانات الموافق (أو null للخطوط المحلية فقط: Alexandria وGeeza Pro
+ * وSF وخطوط Vazirmatn/Readex/Noto Naskh/Mono) — null يعني «لا تحديث للحساب».
+ */
 export function toDatabaseFontPreference(value: unknown): DatabaseFontPreference | null {
   const fontId = normalizeFontId(value);
   if (!fontId) return null;
@@ -367,7 +406,8 @@ export function saveFontSettings(fontIdValue: unknown, fontSizeValue: unknown): 
   const fontId = normalizeFontPreference(fontIdValue);
   const fontSize = normalizeFontSize(fontSizeValue);
   const nextSize = String(fontSize);
-  const legacyValue = toDatabaseFontPreference(fontId) ?? DEFAULT_FONT_PREFERENCE;
+  // المفتاح القديم يفهمه قيد قاعدة البيانات: لغير المدعوم يبقى الافتراضي القديم.
+  const legacyValue = toDatabaseFontPreference(fontId) ?? LEGACY_DEFAULT_FONT_PREFERENCE;
 
   const previous = {
     font: readRawStorageItem(FONT_STORAGE_KEY),
@@ -413,7 +453,7 @@ export function saveFontSettings(fontIdValue: unknown, fontSizeValue: unknown): 
   };
 }
 
-/** استعادة الإعدادات الافتراضية: Alexandria وحجم النص 16px، مع الحفظ والتطبيق. */
+/** استعادة الإعدادات الافتراضية: Geeza Pro وحجم النص 16px، مع الحفظ والتطبيق. */
 export function resetFontSettings(): SavedFontSettings {
   return saveFontSettings(DEFAULT_FONT_PREFERENCE, DEFAULT_FONT_SIZE);
 }

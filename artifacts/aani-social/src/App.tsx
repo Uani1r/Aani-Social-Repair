@@ -217,8 +217,9 @@ function App() {
     }
     const preferences = userPreferencesFromProfile(profile, readLocalUserPreferences(user.id));
     saveLocalUserPreferences(user.id, preferences);
-    // الاختيار المحلي الحديث (app_font_id) يسبق قيمة الحساب القديمة؛ ولو لم
-    // يوجد اختيار محلي تُقرأ قيمة الحساب المتوافقة مع قيد قاعدة البيانات.
+    // الاختيار المحلي الحديث (app_font_id) يسبق قيمة الحساب؛ ولو لم يوجد اختيار
+    // محلي تُقرأ قيمة الحساب، و`alexandria` فيها هي الافتراضي القديم فتُقرأ
+    // geeza-pro (بقية قيم الحساب مثل Cairo وTajawal تبقى كما هي).
     applyFontSettings(
       resolveFontPreference(profile?.font_preference, readStoredLocalFontPreference()),
       readLocalFontSize(),
