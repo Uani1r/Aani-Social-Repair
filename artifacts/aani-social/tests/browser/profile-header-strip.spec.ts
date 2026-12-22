@@ -31,7 +31,7 @@ type Snapshot = {
   viewportHeight: number;
   viewportWidth: number;
   scrollingElement: string;
-  strip: Rect & { position: string; top: string; zIndex: string; background: string };
+  strip: Rect & { cssTop: string; position: string; zIndex: string; background: string };
   cover: Rect | null;
   avatar: Rect | null;
   identity: Rect | null;
@@ -109,7 +109,7 @@ async function measure(page: Page): Promise<Snapshot> {
       strip: {
         ...stripRect,
         position: stripStyle.position,
-        top: stripStyle.top,
+        cssTop: stripStyle.top,
         zIndex: stripStyle.zIndex,
         background: stripStyle.backgroundColor,
       },
@@ -173,7 +173,7 @@ test.describe('شريط رأس الملف الشخصي', () => {
       .not.toMatch(/hidden|auto|scroll/);
     expect(before.frameMinHeight, 'إطار صفحة الملف بارتفاع المحتوى على الأقل').not.toBe('0px');
     expect(before.strip.position, 'التثبيت بـsticky في تدفق الصفحة').toBe('sticky');
-    expect(before.strip.top, 'يلتصق بأعلى النافذة').toBe('0px');
+    expect(before.strip.cssTop, 'يلتصق بأعلى النافذة').toBe('0px');
     expect(Number(before.strip.zIndex), 'فوق الغلاف والمحتوى وتحت الشريط السفلي')
       .toBeGreaterThan(20);
     expect(Number(before.strip.zIndex), 'تحت الشريط السفلي (40)').toBeLessThan(40);
