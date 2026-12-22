@@ -892,10 +892,14 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
   assert.match(source, /document\.removeEventListener\('touchstart', onTouchStart/);
   assert.match(source, /window\.removeEventListener\('scroll', onWindowScroll/);
   assert.match(source, /window\.removeEventListener\('wheel', onWheel/);
-  assert.match(source, /if \(atTop\) \{\s*applyDirection\(1\);/);
+  assert.match(source, /if \(atTop\) \{[\s\S]*?applyDirection\(1\);/);
   assert.match(source, /step > 0 \? 1 : -1/);
   assert.match(source, /aani-immersive/);
   assert.match(source, /hasOpenModal\(\)/);
+  assert.match(source, /const activeScrollSource = /);
+  assert.match(source, /element === scrollSource/);
+  assert.match(source, /touching && touchMoved/);
+  assert.match(source, /momentumDirection/);
 
   const css = readFileSync(new URL('../../../index.css', import.meta.url), 'utf8');
   assert.equal(/body\.aani-chrome-hidden \.mobile-nav/.test(css), false, 'الشريط السفلي مستقل عن صنف الشريط العلوي');

@@ -90,12 +90,12 @@ async function readState(page: Page): Promise<FeedState> {
   });
 }
 
-async function openHarness(page: Page): Promise<void> {
+async function openHarness(page: Page, query = ''): Promise<void> {
   await page.addInitScript(() => {
     window.localStorage.clear();
     window.sessionStorage.clear();
   });
-  await page.goto('/feed-scroll-test.html', { waitUntil: 'domcontentloaded' });
+  await page.goto(`/feed-scroll-test.html${query}`, { waitUntil: 'domcontentloaded' });
   await expect.poll(
     () => page.evaluate(() => window.location.pathname),
     { timeout: 30_000 },
@@ -140,9 +140,10 @@ async function readBottomNav(page: Page) {
 async function dispatchTouchSequence(
   page: Page,
   moves: Array<{ type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel'; y: number }>,
+  targetSelector = 'body',
 ): Promise<string> {
-  return page.evaluate((steps) => {
-    const target = document.body;
+  return page.evaluate(({ steps, selector }) => {
+    const target = document.querySelector<HTMLElement>(selector) ?? document.body;
     const makeTouch = (clientY: number): Touch => {
       if (typeof Touch === 'function') {
         return new Touch({ identifier: 1, target, clientX: 80, clientY });
@@ -166,7 +167,7 @@ async function dispatchTouchSequence(
     } catch (error) {
       return `error:${error instanceof Error ? error.message : String(error)}`;
     }
-  }, moves);
+  }, { steps: moves, selector: targetSelector });
 }
 
 async function expectAtScroll(page: Page, expectedTop: number): Promise<FeedState> {
@@ -435,6 +436,119 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     ]);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  test('الشريط السفلي في الرئيسية: تمرير حقيقي قصير من المنتصف وظل الزخم واللمس', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page);
+    await scrollWindowTo(page, 300);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+
+    // انخفاض scrollTop بمقدار 1px فقط من منتصف المحتوى يُظهره فوراً.
+    await scrollWindowTo(page, 299);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+    await scrollWindowTo(page, 320);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+
+    // أحداث scroll الناتجة عن اللمسة نفسها لا تلغي قرار touchmove.
+    const shown = await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 220 },
+      { type: 'touchmove', y: 221 },
+    ]);
+    test.skip(shown !== 'dispatched', `synthetic touch unavailable: ${shown}`);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
+    await scrollWindowTo(page, 340);
+    await page.waitForTimeout(80);
+    expect((await readBottomNav(page)).hidden, 'scroll اللمسة نفسها لا يخفي').toBe(false);
+
+    // رفع الإصبع ثم زخم معاكس قصير لا يعيد الإخفاء خلافاً لاتجاه المستخدم.
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 221 }]);
+    await scrollWindowTo(page, 350);
+    await page.waitForTimeout(60);
+    expect((await readBottomNav(page)).hidden, 'الزخم المعاكس لا يخفي').toBe(false);
+
+    // بعد انقضاء نافذة الزخم يعمل انعكاس التمرير الحقيقي.
+    await page.waitForTimeout(220);
+    await scrollWindowTo(page, 370);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  test('الشريط السفلي داخل عارض ريلز الرئيسية: الحاوية الحقيقية ليست حواراً مانعاً', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page, '?viewer=1');
+    const viewer = page.locator('.feed-reel-viewer');
+    await expect(viewer).toBeVisible();
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.feed-reel-viewer');
+      if (container) container.style.scrollSnapType = 'none';
+    });
+    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
+    expect((await readBottomNav(page)).hidden).toBe(false);
+
+    const readViewer = () => page.evaluate(() => {
+      const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
+      const container = document.querySelector<HTMLElement>('.feed-reel-viewer');
+      if (!nav || !container) throw new Error('viewer or bottom nav is not mounted');
+      return {
+        hidden: nav.classList.contains('is-hidden'),
+        scrollTop: container.scrollTop,
+      };
+    });
+    const setViewerScroll = (top: number) => page.evaluate((value) => {
+      const container = document.querySelector<HTMLElement>('.feed-reel-viewer');
+      if (!container) throw new Error('feed reel viewer is not mounted');
+      container.scrollTop = value;
+    }, top);
+
+    await setViewerScroll(300);
+    await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(true);
+    const before = await readViewer();
+    const shown = await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 220 },
+      { type: 'touchmove', y: 221 },
+    ], '.feed-reel-viewer');
+    test.skip(shown !== 'dispatched', `synthetic touch unavailable: ${shown}`);
+    await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(false);
+    expect((await readViewer()).scrollTop, 'إظهار الشريط لا يحرّك عارض الريلز')
+      .toBeCloseTo(before.scrollTop, 0);
+    await dispatchTouchSequence(page, [{ type: 'touchend', y: 221 }], '.feed-reel-viewer');
+    await page.waitForTimeout(220);
+
+    await setViewerScroll(320);
+    await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(true);
+    await page.waitForTimeout(150);
+    await setViewerScroll(319);
+    await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(false);
+
+    // حوار حقيقي فوق العارض يمنع المعالجة، وليس العارض نفسه.
+    await page.evaluate(() => {
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', 'dialog');
+      dialog.id = 'feed-viewer-blocking-dialog';
+      document.body.appendChild(dialog);
+    });
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 250 },
+      { type: 'touchend', y: 250 },
+    ], '.feed-reel-viewer');
+    expect((await readViewer()).hidden, 'الحوار الحقيقي يمنع الإخفاء').toBe(false);
+    await page.evaluate(() => document.getElementById('feed-viewer-blocking-dialog')?.remove());
+    await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 280 },
+      { type: 'touchend', y: 280 },
+    ], '.feed-reel-viewer');
+    await expect.poll(async () => (await readViewer()).hidden, { timeout: 4_000 }).toBe(true);
     expect(errors).toEqual([]);
   });
 });

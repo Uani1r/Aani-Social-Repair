@@ -27,6 +27,8 @@ interface UserIdentityProps {
   /** عنصر مجاور للاسم (الوقت/التاريخ) — في السطر نفسه، وينزل أسفله عند الحاجة فقط. */
   trailing?: ReactNode;
   trailingClassName?: string;
+  /** مسافة الاسم والشارة فقط في المواضع المحددة (رأس المنشور والتعليق)؛ الافتراضي 8px. */
+  badgeGapPx?: number;
 }
 
 export default function UserIdentity({
@@ -39,9 +41,13 @@ export default function UserIdentity({
   usernameClassName = 'text-xs text-zinc-400',
   trailing,
   trailingClassName = '',
+  badgeGapPx,
 }: UserIdentityProps) {
   const visibleUsername = typeof username === 'string' ? cleanUsername(username) : username;
   const showBadge = verified === true;
+  const badgeGap = typeof badgeGapPx === 'number' && Number.isFinite(badgeGapPx) && badgeGapPx >= 0
+    ? badgeGapPx
+    : NAME_ROW_GAP_PX;
   // اتجاه الاسم من الاسم نفسه: عربي ⇒ rtl، لاتيني ⇒ ltr، مختلط ⇒ auto — فلا
   // يُفرض rtl على اسم إنجليزي ولا ينقلب الاسم العربي في بطاقة لاتينية.
   const rawText = nameText ?? (typeof name === 'string' ? name : '');
@@ -79,7 +85,7 @@ export default function UserIdentity({
         {showBadge ? (
           <div
             className="user-identity-name-row-badge-inline w-fit max-w-full min-w-0"
-            style={{ columnGap: `${NAME_ROW_GAP_PX}px` }}
+            style={{ columnGap: `${badgeGap}px` }}
             {...{ [NAME_ROW_ATTR]: 'true' }}
           >
             <FitSingleLineName

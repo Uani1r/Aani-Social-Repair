@@ -38,6 +38,7 @@ export interface CommentWithDetails {
     display_name?: string | null;
     username: string;
     avatar_url: string | null;
+    is_verified?: boolean;
   } | null;
   likes_count?: number;
   dislikes_count?: number;

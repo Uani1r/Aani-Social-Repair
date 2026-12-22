@@ -19,6 +19,7 @@ import CommentText from './CommentText';
 import UserIdentity from './UserIdentity';
 import { SignedImage } from './SignedMedia';
 import { cleanUsername, displayName } from '../lib/types';
+import { IDENTITY_BADGE_GAP_PX } from '../lib/textLayout';
 
 interface CommentItemProps {
   comment: CommentWithDetails;
@@ -216,10 +217,11 @@ export const CommentItem: React.FC<CommentItemProps> = ({
               <UserIdentity
                 name={authorName}
                 username={cleanUsername(author?.username)}
-                verified={(author as { is_verified?: boolean } | null)?.is_verified === true}
+                verified={author?.is_verified === true}
                 className="comment-author-identity"
                 nameClassName="comment-author-name"
                 usernameClassName="comment-author-username"
+                badgeGapPx={IDENTITY_BADGE_GAP_PX}
               />
               <div className="comment-author-meta">
                 <time className="comment-time">

@@ -7,6 +7,7 @@ import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
 import VerifiedBadge from '@/components/VerifiedBadge';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { IDENTITY_BADGE_GAP_PX } from '@/lib/textLayout';
 import { displayName, getPostMentions, taggedMentionDisplayName, type Post, type PostMetadataTag, type Profile } from '@/lib/types';
 
 type PostHeaderIdentityProps = {
@@ -92,6 +93,7 @@ export default function PostHeaderIdentity({
         usernameClassName={usernameClassName}
         trailing={trailing}
         trailingClassName={trailingClassName}
+        badgeGapPx={IDENTITY_BADGE_GAP_PX}
       />
       {sheetOpen && (
         <TaggedUsersSheet mentions={mentions} onClose={() => setSheetOpen(false)} />

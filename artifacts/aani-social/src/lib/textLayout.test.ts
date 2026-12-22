@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
+  IDENTITY_BADGE_GAP_PX,
   IDENTITY_NAME_CLASS,
   IDENTITY_USERNAME_CLASS,
   NAME_MIN_FONT_SIZE_PX,
@@ -564,7 +565,7 @@ test('شارة التوثيق من profiles.is_verified وحده في كل شا�
   const verifiedSites: Array<[string, RegExp]> = [
     ['components/UserIdentity.tsx', /verified === true/],
     ['components/PostHeaderIdentity.tsx', /is_verified\?: boolean/],
-    ['components/CommentItem.tsx', /is_verified\?: boolean/],
+    ['components/CommentItem.tsx', /verified=\{author\?\.is_verified === true\}/],
     ['components/comments/CommentMentionSuggestions.tsx', /verified=\{person\.is_verified === true\}/],
     ['components/comments/CommentComposer.tsx', /is_verified\?: boolean/],
     ['components/CloseFriendsSheet.tsx', /is_verified/],
@@ -603,6 +604,8 @@ test('شارة التوثيق من profiles.is_verified وحده في كل شا�
     ['pages/PostDetailPage.tsx', /is_verified/],
     ['hooks/usePosts.ts', /is_verified: value\.is_verified === true/],
     ['lib/interactions/hydration.ts', /is_verified/],
+    ['lib/interactions/comments.ts', /is_verified: author\.is_verified === true/],
+    ['lib/interactions/types.ts', /is_verified\?: boolean/],
     ['lib/nearbyLocation.ts', /is_verified/],
   ];
   for (const [file, pattern] of verifiedSites) {
@@ -739,4 +742,54 @@ test('CallManager: التوثيق من profiles.is_verified عبر payload.from�
   ]) {
     assert.ok(source.includes(step), `آلية الاتصال والتفاوض وICE باقية: ${step}`);
   }
+});
+
+test('مسافة الشارة 4px في رأس المنشور والتعليق ومطابقة لمرجع الملف الشخصي', () => {
+  assert.equal(IDENTITY_BADGE_GAP_PX, 4);
+  const identity = read('components/UserIdentity.tsx');
+  assert.match(identity, /badgeGapPx\?: number/);
+  assert.match(identity, /: NAME_ROW_GAP_PX/, 'الافتراضي لبقية التطبيق يبقى 8px');
+  assert.match(identity, /columnGap: `\$\{badgeGap\}px`/);
+  assert.match(
+    read('components/PostHeaderIdentity.tsx'),
+    /badgeGapPx=\{IDENTITY_BADGE_GAP_PX\}/,
+    'رأس المنشور يستخدم مسافة الشارة 4px',
+  );
+  assert.match(
+    read('components/CommentItem.tsx'),
+    /badgeGapPx=\{IDENTITY_BADGE_GAP_PX\}/,
+    'اسم صاحب التعليق يستخدم مسافة الشارة 4px',
+  );
+  assert.match(
+    read('pages/ProfilePage.tsx'),
+    /user-identity-name-row w-fit min-w-0 max-w-full items-center gap-1/,
+    'مرجع الملف الشخصي 4px',
+  );
+  const feed = read('components/FeedPostCard.tsx');
+  assert.match(feed, /columnGap: `\$\{IDENTITY_BADGE_GAP_PX\}px`/);
+  assert.match(feed, /keepBadgeInline=\{c\.author\?\.is_verified === true\}/);
+});
+
+test('التعليقات والردود تحفظ is_verified من profiles حتى CommentItem', () => {
+  const types = read('lib/interactions/types.ts');
+  assert.match(
+    types,
+    /profiles: \{[\s\S]*?full_name: string;[\s\S]*?is_verified\?: boolean;[\s\S]*?\} \| null;/,
+    'نوع CommentWithDetails.profiles يعرّف is_verified',
+  );
+  const comments = read('lib/interactions/comments.ts');
+  assert.match(
+    comments,
+    /is_verified: author\.is_verified === true/,
+    'بناء profiles في fetchCommentsWithReplies لا يُسقط is_verified',
+  );
+  const hydration = read('lib/interactions/hydration.ts');
+  assert.match(hydration, /select\("id,username,full_name,display_name,avatar_url,bio,is_verified"\)/);
+  assert.match(hydration, /author = profilesById\.get\(normalized\.user_id\) \?\? null/);
+  const item = read('components/CommentItem.tsx');
+  assert.match(item, /verified=\{author\?\.is_verified === true\}/);
+  assert.match(item, /badgeGapPx=\{IDENTITY_BADGE_GAP_PX\}/);
+  const drawer = read('components/CommentsDrawer.tsx');
+  assert.match(drawer, /is_verified: currentUser\.is_verified === true/);
+  assert.match(drawer, /is_verified: item\.profiles\.is_verified === true/);
 });

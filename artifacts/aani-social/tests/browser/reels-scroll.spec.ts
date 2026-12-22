@@ -413,6 +413,36 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     ]);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
     expect((await readNav()).pointerEvents, 'قابل للنقر أثناء الانتقال').not.toBe('none');
+
+    // تمرير حقيقي قصير (1px) من منتصف الحاوية يُظهر الشريط فوراً.
+    const base = Math.max(300, (await readNav()).scrollTop + 60);
+    await setReelsScroll(base);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+    await setReelsScroll(base - 1);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
+
+    // أحداث scroll الناتجة عن اللمسة نفسها لا تلغي قرار touchmove.
+    await setReelsScroll(base + 20);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+    await touch([
+      { type: 'touchstart', y: 260 },
+      { type: 'touchmove', y: 261 },
+    ]);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
+    await setReelsScroll(base + 40);
+    await page.waitForTimeout(80);
+    expect((await readNav()).hidden, 'scroll اللمسة نفسها لا يخفي').toBe(false);
+
+    // رفع الإصبع ثم زخم معاكس قصير لا يعيد الإخفاء خلافاً لاتجاه المستخدم.
+    await touch([{ type: 'touchend', y: 261 }]);
+    await setReelsScroll(base + 50);
+    await page.waitForTimeout(60);
+    expect((await readNav()).hidden, 'الزخم المعاكس لا يخفي').toBe(false);
+
+    // بعد انقضاء نافذة الزخم يعمل انعكاس التمرير الحقيقي.
+    await page.waitForTimeout(220);
+    await setReelsScroll(base + 70);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
     expect(errors).toEqual([]);
   });
 });

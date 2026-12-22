@@ -12,4 +12,5 @@ export type CommentComposerProfile = {
   display_name?: string | null;
   username: string;
   avatar_url: string | null;
+  is_verified?: boolean;
 } | null;
