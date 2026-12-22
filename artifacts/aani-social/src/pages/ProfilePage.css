@@ -1,15 +1,19 @@
 @import url('https://fonts.googleapis.com/css2?family=Noto+Kufi+Arabic:wght@400;500;700;900&display=swap');
 
-/* قياسات شريط الرأس في متغيرات واحدة: بطانة مساحة الأمان + الفاصل 1px + صف
-   الشريط 52px (حشوة 8+8 وأزرار h-9). التعويض في تدفق الصفحة يستخدم المجموع
-   نفسه، فلا مساحة فارغة إضافية ولا تكرار في ارتفاع الصفحة ولا قفزة للغلاف. */
-.profile-screen {
+/* قياسات شريط الرأس في متغيرات واحدة على إطار صفحة الملف (is-profile): بطانة
+   مساحة الأمان + الفاصل 1px + صف الشريط 52px (حشوة 8+8 وأزرار h-9). تصل إلى
+   الشريط الثابت وإلى مؤشر التحديث معاً، فلا مساحة فارغة إضافية ولا تكرار في
+   ارتفاع الصفحة ولا قفزة للغلاف، ويبقى ذلك خاصاً بصفحة الملف وحدها. */
+.app-frame.is-profile {
   --profile-header-safe-top: env(safe-area-inset-top, 44px);
   --profile-header-inset-height: 1px;
   --profile-header-bar-height: 52px;
   --profile-header-total-height: calc(
     var(--profile-header-safe-top) + var(--profile-header-inset-height) + var(--profile-header-bar-height)
   );
+}
+
+.profile-screen {
   min-height: 150vh;
   background: var(--app-canvas, #000);
   color: var(--app-foreground, #fff);
@@ -46,6 +50,16 @@
 .profile-header-spacer {
   height: var(--profile-header-total-height);
   pointer-events: none;
+}
+
+/* مؤشر تحديث Ani في صفحة الملف وحدها: أسفل الشريط الداكن الثابت مباشرة (بعد
+   بطانة مساحة الأمان والفاصل وصف الشريط كاملاً) بمسافة بصرية صغيرة 6px، فلا
+   يغطي الشريط ولا أزراره ولا كتلة الشعار واسم المستخدم. القاعدة محصورة في
+   .is-profile فتظل مواضع المؤشر في الرئيسية والبحث والريلز كما هي تماماً،
+   والمؤشر طبقة pointer-events: none أسفل الشريط في أعلى الصفحة لا تلمس
+   الشريط السفلي ولا إيماءاته ولا تغيّر منطق التحديث. */
+.app-frame.is-profile .aani-refresh-indicator {
+  top: calc(var(--profile-header-total-height) + 6px);
 }
 
 /* كتلة الشعار واسم المستخدم داخل شريط الرأس: شعار Ani الرسمي ← فاصل عمودي ←

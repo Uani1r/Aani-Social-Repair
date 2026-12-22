@@ -34,6 +34,7 @@ const STORY_STRIP = '.unified-story-strip';
 const STORY_ITEM = '.unified-story-item';
 const HEADER_LOGO = '.unified-top-header .unified-wordmark-logo';
 const HEADER_CONTROLS = '.unified-nearby-button, .unified-actions-section button, .unified-profile-section';
+const PROFILE_STRIP = '.profile-header-container';
 const OLD_INDICATORS = '.refresh-zone, .refresh-icon-wrapper, .refresh-logo, .spinner-circle, .refresh-zone.loading';
 const SEARCH_INPUT = 'input[aria-label="ابحث عن الاسم أو اسم المستخدم"]';
 const ACCOUNT_A_ID = 'a0000000-0000-4000-8000-00000000000a';
@@ -319,7 +320,8 @@ function rectsOverlap(a: MeasuredBox, b: MeasuredBox): boolean {
     && a.bottom > b.top + 0.5;
 }
 
-/** قياس موضع المؤشر فعلياً: شعار Ani في الهيدر وصف الهيدر وشريط القصص والأزرار. */
+/** قياس موضع المؤشر فعلياً: شعار Ani في الهيدر وصف الهيدر وشريط القصص والأزرار
+ *  وشريط رأس الملف الشخصي والشريط السفلي. */
 async function readIndicatorPosition(page: Page) {
   return page.evaluate(({
     indicatorSelector,
@@ -328,6 +330,8 @@ async function readIndicatorPosition(page: Page) {
     headerSelector,
     logoSelector,
     controlsSelector,
+    profileStripSelector,
+    navSelector,
   }) => {
     const indicator = document.querySelector<HTMLElement>(indicatorSelector);
     if (!indicator) return null;
@@ -360,6 +364,8 @@ async function readIndicatorPosition(page: Page) {
       logo: measure(document.querySelector(logoSelector)),
       storyItems,
       buttons: boxesOf(controlsSelector),
+      profileStrip: measure(document.querySelector(profileStripSelector)),
+      nav: measure(document.querySelector(navSelector)),
       viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,
       storyItemsBottom: storyItems.length > 0
@@ -373,6 +379,8 @@ async function readIndicatorPosition(page: Page) {
     headerSelector: TOP_HEADER,
     logoSelector: HEADER_LOGO,
     controlsSelector: HEADER_CONTROLS,
+    profileStripSelector: PROFILE_STRIP,
+    navSelector: BOTTOM_NAV,
   });
 }
 
@@ -575,8 +583,38 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await expect(page.locator(INDICATOR)).not.toHaveClass(/is-below-header/);
     await expect(page.locator(TOP_BAR)).toHaveCount(0);
     await expect(page.locator(INDICATOR)).toHaveAttribute('data-aani-refresh-anchor', 'top');
-    const top = await page.locator(INDICATOR).evaluate(element => element.getBoundingClientRect().top);
-    expect(top, 'المؤشر قرب أعلى الشاشة').toBeLessThan(40);
+    // المؤشر أسفل شريط رأس الملف الثابت مباشرة: لا يغطي الشريط ولا أزراره ولا كتلة
+    // الشعار واسم المستخدم، ولا يلامس الشريط السفلي ولا إيماءاته.
+    const profilePosition = await readIndicatorPosition(page);
+    expect(profilePosition, 'المؤشر وشريط الملف مرسومان').not.toBeNull();
+    expect(profilePosition!.profileStrip, 'شريط رأس الملف مرسوم').not.toBeNull();
+    const strip = profilePosition!.profileStrip!;
+    expect(
+      profilePosition!.box.top - strip.bottom,
+      'المؤشر أسفل نهاية شريط رأس الملف مباشرة',
+    ).toBeGreaterThanOrEqual(4);
+    expect(
+      profilePosition!.box.top - strip.bottom,
+      'مسافة بصرية صغيرة 6px أسفل الشريط',
+    ).toBeLessThanOrEqual(8);
+    expect(
+      rectsOverlap(profilePosition!.box, strip),
+      'المؤشر لا يغطي شريط رأس الملف ولا أزراره',
+    ).toBe(false);
+    expect(profilePosition!.box.left, 'المؤشر داخل الشاشة أفقياً').toBeGreaterThanOrEqual(0);
+    expect(profilePosition!.box.right, 'المؤشر داخل الشاشة أفقياً')
+      .toBeLessThanOrEqual(profilePosition!.viewportWidth + 1);
+    expect(profilePosition!.nav, 'الشريط السفلي مرسوم').not.toBeNull();
+    expect(
+      rectsOverlap(profilePosition!.box, profilePosition!.nav!),
+      'المؤشر لا يلامس الشريط السفلي ولا إيماءاته',
+    ).toBe(false);
+    expect(profilePosition!.nav!.bottom, 'الشريط السفلي كما هو أسفل الشاشة')
+      .toBeCloseTo(profilePosition!.viewportHeight, 0);
+    // الشريط الداكن كاملاً باقٍ ظاهراً وبأزراره أثناء التحديث.
+    await expect(page.locator(PROFILE_STRIP)).toBeVisible();
+    await expect(page.locator('.profile-header-identity')).toBeVisible();
+    await expect(page.locator('button[aria-label="المزيد من خيارات الملف الشخصي"]')).toBeVisible();
 
     await releaseRefresh(page);
     await expectIndicatorHidden(page);
