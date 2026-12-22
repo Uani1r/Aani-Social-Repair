@@ -335,6 +335,12 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
 
     expect((await readNav()).hidden).toBe(false);
 
+    // أول تمرير في الحاوية يهيّئ خط الأساس عند تبدّل المصدر من window إلى
+    // .reels-container (الحاوية تُركَّب بعد تأثير Shell في هذه الصفحة)؛
+    // ثم تبدأ حركة الاتجاه الفعلية.
+    await setReelsScroll(100);
+    await page.waitForTimeout(60);
+
     // أول حركة للأسفل في .reels-container تُخفيه، والاستمرار يبقيه مخفياً.
     await setReelsScroll(200);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
