@@ -1304,8 +1304,9 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
       console.error('[posts] فشل جلب المنشورات', { query, error: caughtError });
       if (!silent) {
         commitState(() => {
-          // الريلز لا تُفرَّغ عند فشل تحديث: القائمة المعروضة تبقى كما هي بدل
-          // شاشة فارغة أو إعادة بناء بترتيب لم يعد مطابقًا.
+          // الرئيسية والريلز لا تُفرَّغان عند فشل تحديث: القائمة المعروضة تبقى
+          // كما هي مع رسالة الخطأ وإعادة المحاولة، بدل شاشة فارغة أو إعادة بناء
+          // بترتيب لم يعد مطابقًا.
           if (shouldClearPostsOnFetchError(query)) setPostState({ key: cacheKey, posts: [] });
           const errorCode = isRecord(caughtError) && typeof caughtError.code === 'string' ? caughtError.code : '';
           const errorMessage = isRecord(caughtError) && typeof caughtError.message === 'string' ? caughtError.message : '';

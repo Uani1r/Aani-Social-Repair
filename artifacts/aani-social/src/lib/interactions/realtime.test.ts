@@ -820,12 +820,15 @@ test('explicit aani:content-refresh applies an initial non-silent fetch, registe
     ]);
     assert.ok(waited, 'expected waitUntil registration for the quiet path');
 
-    // فشل جلب الريلز لا يُفرّغ القائمة المعروضة؛ الرئيسية والملف يُفرَّغان.
+    // فشل جلب الرئيسية أو الريلز لا يُفرّغ القائمة المعروضة؛ الملف وحده يُفرَّغ.
     let visibleReels = ['reel-1', 'reel-2'];
     if (shouldClearPostsOnFetchError('reel')) visibleReels = [];
     assert.deepEqual(visibleReels, ['reel-1', 'reel-2']);
+    let visibleFeed = ['feed-1', 'feed-2'];
+    if (shouldClearPostsOnFetchError('feed')) visibleFeed = [];
+    assert.deepEqual(visibleFeed, ['feed-1', 'feed-2']);
     assert.equal(shouldClearPostsOnFetchError('reel'), false);
-    assert.equal(shouldClearPostsOnFetchError('feed'), true);
+    assert.equal(shouldClearPostsOnFetchError('feed'), false);
     assert.equal(shouldClearPostsOnFetchError('profile'), true);
   } finally {
     unregister();

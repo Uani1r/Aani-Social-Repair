@@ -267,6 +267,77 @@ function takeNextQueryFailure(table: string): StubError | null {
   return { message: 'test: query failed', code: 'PGRST301' };
 }
 
+/**
+ * بيانات اختبار الرئيسية (`__aaniFeedFixture`): صفوف جدول posts للرئيسية، قابلة
+ * للتغيير بين جلب وآخر لإثبات أن السحب للتحديث يجلب فعلاً ويطبّق النتيجة الجديدة
+ * على القائمة المعروضة. لا تؤثر في أي جدول آخر ولا في أي اختبار لا يضبطها.
+ */
+function readFeedFixture(): AnyRecord[] | null {
+  if (typeof window === 'undefined') return null;
+  const holder = window as unknown as { __aaniFeedFixture?: unknown };
+  if (!Array.isArray(holder.__aaniFeedFixture)) return null;
+  return holder.__aaniFeedFixture as AnyRecord[];
+}
+
+/**
+ * تأخير اختباري لاستعلام posts (`__aaniFeedDelays`): أزمنة بالمللي ثانية تُسحب
+ * بالترتيب، كل استعلام posts يأخذ التالي. لاختبار تداخل الطلبات ووصول القديم بعد
+ * الأحدث؛ بلا قائمة تأخير لا تأخير.
+ */
+function takeFeedDelay(): number {
+  if (typeof window === 'undefined') return 0;
+  const holder = window as unknown as { __aaniFeedDelays?: unknown };
+  if (!Array.isArray(holder.__aaniFeedDelays)) return 0;
+  const next = holder.__aaniFeedDelays.shift();
+  return typeof next === 'number' && next > 0 ? next : 0;
+}
+
+/** بنّاء استعلام لجدول posts من بيانات الاختبار (مع تأخير اختياري). */
+function feedFixtureBuilder(rows: AnyRecord[]): AnyRecord {
+  const listResult: StubResult = { data: rows, error: null, count: rows.length };
+  const rowResult: StubResult = { data: rows[0] ?? null, error: null };
+  const builder = makeBuilder(listResult, rowResult);
+  const delay = takeFeedDelay();
+  if (delay <= 0) return builder;
+  const gated = new Promise<StubResult>((resolve) => {
+    window.setTimeout(() => resolve(listResult), delay);
+  });
+  const gatedRow = new Promise<StubResult>((resolve) => {
+    window.setTimeout(() => resolve(rowResult), delay);
+  });
+  builder.then = (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
+    gated.then(resolve, reject);
+  builder.catch = (reject: (reason: unknown) => unknown) => gated.catch(reject);
+  builder.finally = (run: () => void) => gated.finally(run);
+  builder.single = () => gatedRow;
+  builder.maybeSingle = () => gatedRow;
+  return builder;
+}
+
+/**
+ * ترتيب اختباري لـget_personalized_feed (`__aaniPersonalizedFeedFixture`): صفوف
+ * (post_id, reposter_id, reposted_at, rank_position) تُعاد من الـRPC كما هي، فتُختبر
+ * مسار الترتيب الشخصي الحقيقي بتغيير الترتيب بين جلب وآخر. بلا قائمة يبقى الـRPC
+ * فارغاً كما كان (المسار الزمني).
+ */
+function readPersonalizedFeedFixture(): AnyRecord[] | null {
+  if (typeof window === 'undefined') return null;
+  const holder = window as unknown as { __aaniPersonalizedFeedFixture?: unknown };
+  if (!Array.isArray(holder.__aaniPersonalizedFeedFixture)) return null;
+  return holder.__aaniPersonalizedFeedFixture as AnyRecord[];
+}
+
+/**
+ * فشل اختباري مستمر لجدول بعينه (`__aaniFailTable`): كل استعلام على الجدول يفشل
+ * حتى يُمسح، لاختبار فشل الجلب مراراً وإعادة المحاولة بعده.
+ */
+function takeTableFailure(table: string): StubError | null {
+  if (typeof window === 'undefined') return null;
+  const holder = window as unknown as { __aaniFailTable?: string };
+  if (holder.__aaniFailTable !== table) return null;
+  return { message: 'test: query failed', code: 'PGRST301' };
+}
+
 /** بنّاء استعلام يُسلّم نتيجة ثابتة: chainable، وthenable، وsingle/maybeSingle. */
 function makeBuilder(listResult: StubResult, rowResult: StubResult): AnyRecord {
   const builder: AnyRecord = {};
@@ -564,7 +635,7 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
     },
     from: (table: string) => {
       recordRuntimeQuery(table);
-      const failure = takeNextQueryFailure(table);
+      const failure = takeNextQueryFailure(table) ?? takeTableFailure(table);
       if (failure) {
         const failed = makeBuilder(
           { data: null, error: failure, count: 0 },
@@ -621,20 +692,30 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
           { data: rows[0], error: null },
         );
       }
+      if (table === 'posts') {
+        const feedRows = readFeedFixture();
+        if (feedRows) return feedFixtureBuilder(feedRows);
+      }
       if (table === 'messages' && config.failMessages) {
         return makeErrorResultBuilder({ message: 'test: messages load failed' });
       }
       // بقية الجداول: قائمة فارغة أو صف غائب — لا محتوى وهمي في الخلاصة.
       return makeBuilder({ data: [], error: null, count: 0 }, { data: null, error: null });
     },
-    rpc: (name: string) => Promise.resolve(rpcResult(name, {
-      namesFixture: config.namesFixture === true,
-      currentUserId: currentAccount.id,
-      reelsAdsFixture: config.reelsAdsFixture === true,
-      onboardingIncomplete: config.onboardingIncomplete === true,
-      suspensionFixture: config.suspensionFixture,
-      fontPreference: config.fontFixture ?? 'alexandria',
-    })),
+    rpc: (name: string) => {
+      if (name === 'get_personalized_feed') {
+        const rankedRows = readPersonalizedFeedFixture();
+        if (rankedRows) return Promise.resolve({ data: rankedRows, error: null });
+      }
+      return Promise.resolve(rpcResult(name, {
+        namesFixture: config.namesFixture === true,
+        currentUserId: currentAccount.id,
+        reelsAdsFixture: config.reelsAdsFixture === true,
+        onboardingIncomplete: config.onboardingIncomplete === true,
+        suspensionFixture: config.suspensionFixture,
+        fontPreference: config.fontFixture ?? 'alexandria',
+      }));
+    },
     channel: () => makeChannel(),
     removeChannel: () => Promise.resolve('ok'),
     removeAllChannels: () => Promise.resolve([]),

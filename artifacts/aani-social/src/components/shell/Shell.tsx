@@ -2755,8 +2755,14 @@ export default function Shell({
       )}
 
       {/* مؤشر التحديث الموحّد: طبقة بصرية ثابتة بلا تدفق صفحات — لا تدفع المحتوى
-          ولا تعترض اللمس، وتظهر أثناء التحديث الفعلي وحده في الصفحات الخمس. */}
-      <AaniRefreshIndicator active={contentRefreshing} belowHeader={topBarVisible} />
+          ولا تعترض اللمس، وتظهر أثناء التحديث الفعلي وحده في الصفحات الخمس.
+          موضعه في الرئيسية يُقاس من شعار Ani نفسه في الهيدر (أسفله مباشرة)،
+          ويبقى في البحث والريلز أسفل صف الهيدر كما كان. */}
+      <AaniRefreshIndicator
+        active={contentRefreshing}
+        belowHeader={topBarVisible}
+        anchor={isFeedPath ? 'logo' : 'header'}
+      />
 
       <ShellOverlayControls
         showPublishOptionsSheet={showPublishOptionsSheet}
