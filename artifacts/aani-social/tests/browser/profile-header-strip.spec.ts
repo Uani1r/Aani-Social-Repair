@@ -21,6 +21,7 @@ const IDENTITY = '.profile-header-identity';
 const LOGO = '.profile-header-logo';
 const SEPARATOR = '.profile-header-identity-separator';
 const USERNAME = '.profile-header-username';
+const VERIFIED = '.profile-header-identity [data-testid="verified-badge"]';
 const OPTIONS = 'button[aria-label="المزيد من خيارات الملف الشخصي"]';
 const POPULARITY = 'button[aria-label="وسم الشعبية"]';
 const HEADER_ROW = `${STRIP} > div.relative.z-30`;
@@ -74,14 +75,17 @@ type BlockSnapshot = Snapshot & {
   afterContent: string;
   usernameScrollWidth: number;
   usernameClientWidth: number;
+  verified: Rect | null;
+  verifiedCount: number;
   identityStyle: Record<string, string>;
   logoStyle: Record<string, string>;
   separatorStyle: Record<string, string>;
   usernameStyle: Record<string, string>;
+  verifiedStyle: Record<string, string>;
   logoMark: { role: string; ariaLabel: string; fullBackgroundRect: boolean; stroke: string };
 };
 
-type ProfileFixture = { username?: string; popularity?: number };
+type ProfileFixture = { username?: string; popularity?: number; verified?: boolean };
 
 function collectPageErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -97,6 +101,7 @@ async function openProfile(page: Page, fixture: ProfileFixture = {}): Promise<vo
     const holder = window as unknown as {
       __aaniProfileUsernameFixture?: string;
       __aaniPopularityFixture?: number;
+      __aaniProfileVerifiedFixture?: boolean;
     };
     if (typeof values.username === 'string' && values.username.length > 0) {
       holder.__aaniProfileUsernameFixture = values.username;
@@ -104,7 +109,9 @@ async function openProfile(page: Page, fixture: ProfileFixture = {}): Promise<vo
     if (typeof values.popularity === 'number') {
       holder.__aaniPopularityFixture = values.popularity;
     }
-  }, { username: fixture.username ?? '', popularity: fixture.popularity });
+    // تُضبط دائماً (true/false) فيغلب آخر نداء عند فتح الصفحة أكثر من مرة في الاختبار نفسه.
+    holder.__aaniProfileVerifiedFixture = values.verified === true;
+  }, { username: fixture.username ?? '', popularity: fixture.popularity, verified: fixture.verified === true });
   await page.goto('/profile?auth=user', { waitUntil: 'domcontentloaded' });
   await waitForWelcomeToPass(page);
   await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
@@ -190,6 +197,7 @@ async function measureBlock(page: Page, scrollTo: number | null = null): Promise
     const logoElement = document.querySelector<SVGElement>(selectors.logo);
     const usernameElement = document.querySelector<HTMLElement>(selectors.username);
     const popularityElement = document.querySelector<HTMLElement>(selectors.popularity);
+    const verifiedElement = document.querySelector<SVGElement>(selectors.verified);
     const logoRect = rectOf(logoElement);
     const logoPaths = Array.from(logoElement?.querySelectorAll('path') ?? []);
     const logoRects = Array.from(logoElement?.querySelectorAll('rect') ?? []);
@@ -220,6 +228,8 @@ async function measureBlock(page: Page, scrollTo: number | null = null): Promise
       afterContent: usernameElement ? getComputedStyle(usernameElement, '::after').content : '',
       usernameScrollWidth: usernameElement?.scrollWidth ?? 0,
       usernameClientWidth: usernameElement?.clientWidth ?? 0,
+      verified: rectOf(verifiedElement),
+      verifiedCount: document.querySelectorAll(selectors.verified).length,
       options: rectOf(document.querySelector(selectors.options)),
       popularity: rectOf(popularityElement),
       popularityText: (popularityElement?.textContent ?? '').trim(),
@@ -237,6 +247,7 @@ async function measureBlock(page: Page, scrollTo: number | null = null): Promise
       },
       separatorStyle: styleOf(document.querySelector(selectors.separator)),
       usernameStyle: styleOf(usernameElement),
+      verifiedStyle: styleOf(verifiedElement),
       logoMark: {
         role: logoElement?.getAttribute('role') ?? '',
         ariaLabel: logoElement?.getAttribute('aria-label') ?? '',
@@ -256,6 +267,7 @@ async function measureBlock(page: Page, scrollTo: number | null = null): Promise
       logo: LOGO,
       separator: SEPARATOR,
       username: USERNAME,
+      verified: VERIFIED,
       options: OPTIONS,
       popularity: POPULARITY,
       nav: NAV,
