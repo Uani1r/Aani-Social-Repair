@@ -795,6 +795,35 @@ export default function Shell({
       const { source, position } = activeEvent();
       machine.handleTouchCancel(source, position);
     };
+    // مؤشرات اللمس: Chromium يُخفي touchmove داخل منطقة slop (15px) ما لم
+    // يُستهلك touchstart، فلا تصل الحركات الصغيرة (1px) كأحداث touch. أحداث
+    // pointermove (pointerType='touch') ليست مكتومة، فتُغذّي الآلة نفسها
+    // بالاتجاه الفعلي لكل حركة صغيرة قبل بدء التمرير الأصلي.
+    const isTouchPointer = (event: PointerEvent) => event.pointerType === 'touch';
+    const onPointerDown = (event: PointerEvent) => {
+      if (disposed || !isTouchPointer(event)) return;
+      const { source, position } = activeEvent();
+      if (blocked()) {
+        machine.noteBlockedPosition(source, position);
+        return;
+      }
+      machine.handleTouchStart(event.clientY, source, position);
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (disposed || !isTouchPointer(event)) return;
+      if (blocked()) return;
+      machine.handleTouchMove(event.clientY);
+    };
+    const onPointerUp = (event: PointerEvent) => {
+      if (disposed || !isTouchPointer(event)) return;
+      const { source, position } = activeEvent();
+      machine.handleTouchEnd(source, position);
+    };
+    const onPointerCancel = (event: PointerEvent) => {
+      if (disposed || !isTouchPointer(event)) return;
+      const { source, position } = activeEvent();
+      machine.handleTouchCancel(source, position);
+    };
     const onWindowScroll = (event: Event) => {
       if (disposed || reelsPath) return;
       if (activeScrollSource() !== 'window') return;
@@ -851,6 +880,10 @@ export default function Shell({
     document.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
     document.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
     document.addEventListener('touchcancel', onTouchCancel, { passive: true, capture: true });
+    document.addEventListener('pointerdown', onPointerDown, { capture: true });
+    document.addEventListener('pointermove', onPointerMove, { capture: true });
+    document.addEventListener('pointerup', onPointerUp, { capture: true });
+    document.addEventListener('pointercancel', onPointerCancel, { capture: true });
     window.addEventListener('scroll', onWindowScroll, { passive: true });
     document.addEventListener('scroll', onElementScroll, { capture: true, passive: true });
     window.addEventListener('wheel', onWheel, { passive: true });
@@ -865,6 +898,10 @@ export default function Shell({
       document.removeEventListener('touchmove', onTouchMove, true);
       document.removeEventListener('touchend', onTouchEnd, true);
       document.removeEventListener('touchcancel', onTouchCancel, true);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('pointermove', onPointerMove, true);
+      document.removeEventListener('pointerup', onPointerUp, true);
+      document.removeEventListener('pointercancel', onPointerCancel, true);
       window.removeEventListener('scroll', onWindowScroll);
       document.removeEventListener('scroll', onElementScroll, true);
       window.removeEventListener('wheel', onWheel);
