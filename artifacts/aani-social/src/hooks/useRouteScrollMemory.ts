@@ -105,7 +105,11 @@ export function useRouteScrollMemory(path: string) {
       const max = maxScrollTop();
       const { scrollY } = window;
       if (max < saved && performance.now() - startedAt < RESTORE_TIMEOUT_MS) {
-        return; // الارتفاع لم يكتمل بعد: مراقب الحجم يجدول المحاولة التالية.
+        // الارتفاع لم يكتمل بعد (WebKit يبني المحتوى تدريجياً): نُعيد المحاولة
+        // في الإطار التالي بلا انتظار ResizeObserver، حتى يكتمل الارتفاع أو
+        // تنتهي المهلة (5 ثوانٍ) — بحلقة إطار واحدة فقط.
+        schedule();
+        return;
       }
       // اكتمل الارتفاع (أو انتهت المهلة: أقرب موضع ممكن ضمن الارتفاع الحالي).
       const target = Math.min(saved, max);
