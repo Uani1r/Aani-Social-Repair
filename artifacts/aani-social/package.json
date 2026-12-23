@@ -91,6 +91,7 @@
     "@capacitor/cli": "^8.6.3",
     "@capacitor/core": "^8.6.3",
     "@capacitor/ios": "^8.6.3",
+    "@capacitor/push-notifications": "^8.1.4",
     "@mediabunny/aac-encoder": "1.65.2",
     "@supabase/supabase-js": "^2.118.0",
     "mediabunny": "1.65.2"

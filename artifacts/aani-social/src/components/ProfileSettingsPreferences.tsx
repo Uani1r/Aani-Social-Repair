@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTheme } from 'next-themes';
 import { toast } from 'sonner';
+import { BellRing } from 'lucide-react';
 
+import {
+  readNativePermissionStatus,
+  readNativePermissionState,
+} from '@/lib/nativePushPermission';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import {
   profilePreferencesPatch,
@@ -30,6 +35,43 @@ import type { Profile } from '@/lib/types';
 type NotificationCategory = keyof UserPreferences['notifications'];
 
 export type ProfileSettingsPreferenceScreen = 'notifications' | 'appearance' | 'language' | 'media-quality' | 'font-style';
+
+const NOTIFICATION_PERMISSION_LABELS: Record<string, string> = {
+  granted: 'مسموح من إعدادات النظام',
+  denied: 'مرفوض من إعدادات النظام',
+  prompt: 'لم يُطلب إذن النظام بعد',
+};
+
+/**
+ * حالة إذن النظام للإشعارات تُعرض هنا داخل قسم الإشعارات الموجود (لا بطاقة
+ * ولا زر فعيل): لا يُعرض نجاح قبل منح إذن النظام، ولا تُطلب نافذة الإذن من
+ * هذا الصف — طلب الإذن نفسه من نظام الهاتف عند أول دخول ناجح وحده.
+ */
+function NotificationPermissionState() {
+  const [status, setStatus] = useState<string>(() => readNativePermissionState());
+  useEffect(() => {
+    let active = true;
+    void readNativePermissionStatus().then(next => {
+      if (active) setStatus(next);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const known = Object.keys(NOTIFICATION_PERMISSION_LABELS).includes(status);
+  return (
+    <div className="profile-settings-row profile-settings-privacy no-notifications-device-status">
+      <div className="profile-settings-copy">
+        <span className="profile-settings-label">
+          <BellRing size={15} aria-hidden="true" style={{ verticalAlign: 'middle', marginInlineEnd: 6 }} />
+          إذن الإشعارات
+        </span>
+        <span className="profile-settings-description">
+          {known ? NOTIFICATION_PERMISSION_LABELS[status] : 'إذن المتصفح (الويب)'}
+        </span>
+      </div>
+    </div>
+  );
+}
 
 const notificationOptions: { key: NotificationCategory; label: string; description: string }[] = [
   { key: 'messages', label: 'الرسائل', description: 'إشعارات الرسائل الجديدة' },
@@ -261,38 +303,6 @@ export default function ProfileSettingsPreferences({
           استعادة الإعدادات الافتراضية ({DEFAULT_FONT_SIZE}px)
         </button>
         <p className="profile-settings-note mt-2">الخط الافتراضي هو الخيار الأول في القائمة — حجم النص الافتراضي {DEFAULT_FONT_SIZE}px.</p>
-      </div>
-    );
-  }
-
-  if (screen === 'notifications') {
-    return (
-      <div className="profile-settings-preferences px-4 pb-6 pt-2">
-        <p className="profile-settings-note">تتحكم هذه المفاتيح في الإشعارات التي تظهر داخل قائمة الإشعارات، وتُزامَن مع حسابك.</p>
-        {notificationOptions.map(option => {
-          const enabled = preferences.notifications[option.key];
-          return (
-            <div key={option.key} className="profile-settings-row profile-settings-privacy">
-              <div className="profile-settings-copy">
-                <span className="profile-settings-label">{option.label}</span>
-                <span className="profile-settings-description">{option.description}</span>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={enabled}
-                aria-label={option.label}
-                onClick={() => savePreferences({
-                  ...preferences,
-                  notifications: { ...preferences.notifications, [option.key]: !enabled },
-                })}
-                className={`profile-settings-switch${enabled ? ' is-enabled' : ''}`}
-              >
-                <span />
-              </button>
-            </div>
-          );
-        })}
       </div>
     );
   }
