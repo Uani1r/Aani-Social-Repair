@@ -12,7 +12,7 @@ import type { Page } from '@playwright/test';
 // ============================================================================
 
 export type RealTouchLogEntry = {
-  kind: 'touch' | 'scroll' | 'wheel' | 'nav';
+  kind: 'touch' | 'pointer' | 'scroll' | 'wheel' | 'nav';
   type: string;
   trusted: boolean;
   x?: number | null;
@@ -26,7 +26,7 @@ export type RealTouchLogEntry = {
 export async function installRealTouchProbe(page: Page): Promise<void> {
   await page.evaluate(() => {
     type Entry = {
-      kind: 'touch' | 'scroll' | 'wheel' | 'nav';
+      kind: 'touch' | 'pointer' | 'scroll' | 'wheel' | 'nav';
       type: string;
       trusted: boolean;
       x?: number | null;
@@ -73,6 +73,25 @@ export async function installRealTouchProbe(page: Page): Promise<void> {
           y: point ? round(point.clientY) : null,
           target: targetName(event.target),
           // موضع تمرير الصفحة لحظة اللمسة (الهدف نفسه ليس حاوية التمرير دائماً).
+          scrollTop: scrollTop(window),
+          hidden: hidden(),
+        });
+      }, true);
+    }
+    // مؤشرات اللمس: Chromium يُخفي touchmove داخل منطقة slop (15px) ما لم
+    // يُستهلك touchstart، فأحداث pointer (pointerType='touch') هي ما يصل
+    // فعلاً للحركات الصغيرة؛ نسجّلها كي تُقاس الحركة الحقيقية للمتصفح.
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+      document.addEventListener(type, event => {
+        const pointerEvent = event as PointerEvent;
+        if (pointerEvent.pointerType !== 'touch') return;
+        log.push({
+          kind: 'pointer',
+          type,
+          trusted: event.isTrusted,
+          x: round(pointerEvent.clientX),
+          y: round(pointerEvent.clientY),
+          target: targetName(event.target),
           scrollTop: scrollTop(window),
           hidden: hidden(),
         });

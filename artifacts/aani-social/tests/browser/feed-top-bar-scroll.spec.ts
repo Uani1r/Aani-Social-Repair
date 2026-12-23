@@ -6,6 +6,7 @@ import {
   openCdpTouch,
   readRealTouchLog,
   type CdpTouch,
+  type RealTouchLogEntry,
 } from './realTouchProbe';
 
 // ============================================================================
@@ -1392,6 +1393,13 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
   // أداء الريلز، حتى يُنتج Input.dispatchTouchEvent تمريراً أصلياً فعلاً.
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
   const TOUCH_X = 195;
+  // حركات الإصبع الحقيقية التي يسلّمها المتصفح للصفحة: touchmove بعد تجاوز منطقة
+  // slop، وpointermove (pointerType='touch') داخل slop — Chromium يكتم touchmove
+  // داخل منطقة slop ما لم يُستهلك touchstart، فالإصبع الصغير يصل عبر pointermove.
+  const browserMoves = (log: RealTouchLogEntry[]) => log.filter(entry => (
+    (entry.kind === 'touch' && entry.type === 'touchmove')
+    || (entry.kind === 'pointer' && entry.type === 'pointermove')
+  ));
 
   async function prepareFeedHidden(page: Page, touch: CdpTouch): Promise<void> {
     // تمرير برمجي إلى منتصف المحتوى ثم صاعدة حقيقية قصيرة تُخفي الشريط؛
@@ -1430,11 +1438,12 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
       expect((await readBottomNav(page)).hidden, 'القصيرة للأسفل تبقيه ظاهراً بعد الرفع').toBe(false);
       const shortLog = await readRealTouchLog(page);
       expect(
-        shortLog.filter(entry => entry.kind === 'touch' && entry.type === 'touchmove').length,
-        'وصلت touchmove حقيقية من المتصفح',
+        browserMoves(shortLog).length,
+        'وصلت حركات إصبع حقيقية من المتصفح (touchmove أو pointermove)',
       ).toBeGreaterThanOrEqual(2);
       expect(
-        shortLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
+        shortLog.filter(entry => entry.kind === 'touch' || entry.kind === 'pointer')
+          .every(entry => entry.trusted),
         'أحداث اللمس موثوقة (isTrusted)',
       ).toBe(true);
       expect(
@@ -1442,8 +1451,10 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
         'تسجيل انتقال الشريط من مخفي إلى ظاهر',
       ).toBe(true);
       summary.shortDown = {
-        moves: shortLog.filter(entry => entry.kind === 'touch' && entry.type === 'touchmove').length,
-        trustedTouches: shortLog.filter(entry => entry.kind === 'touch' && entry.trusted).length,
+        moves: browserMoves(shortLog).length,
+        trustedTouches: shortLog.filter(entry => (
+          (entry.kind === 'touch' || entry.kind === 'pointer') && entry.trusted
+        )).length,
         navHidden: false,
       };
 
@@ -1512,9 +1523,7 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
       await page.waitForTimeout(120);
       expect((await readBottomNav(page)).hidden, 'المائلة للأسفل تبقيه ظاهراً').toBe(false);
       const diagonalLog = await readRealTouchLog(page);
-      const diagonalMoves = diagonalLog.filter(entry => (
-        entry.kind === 'touch' && entry.type === 'touchmove'
-      ));
+      const diagonalMoves = browserMoves(diagonalLog);
       expect(diagonalMoves.length).toBeGreaterThanOrEqual(3);
       const deltaX = (diagonalMoves.at(-1)?.x ?? 0) - (diagonalMoves[0]?.x ?? 0);
       const deltaY = (diagonalMoves.at(-1)?.y ?? 0) - (diagonalMoves[0]?.y ?? 0);
