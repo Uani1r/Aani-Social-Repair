@@ -3,6 +3,10 @@ import test from 'node:test';
 
 import { buildRegistrationInput } from './deviceTokens';
 import {
+  attachNativePushListeners,
+  type NativePushAddListener,
+} from './capacitorPushBridge';
+import {
   createNativePushManager,
   createNativePushRegistrar,
   nativePushPluginName,
@@ -229,6 +233,45 @@ test('تُزال المستمعات عند خطأ التسجيل وعند انت
   });
   await assert.rejects(() => createNativePushRegistrar(timedOut.bridge).registerOnce(5), /رمز جهاز/);
   assert.equal(timedOut.calls.removeListeners, 1);
+});
+
+test('فشل إضافة مستمع واحد يُزيل الناجي ولا يبدأ register ويعيد الخطأ الأصلي', async () => {
+  const originalError = new Error('تعذرت إضافة مستمع registrationError');
+  let removed = 0;
+  let registerCalls = 0;
+  const addListener: NativePushAddListener = async (eventName, _listener) => {
+    if (eventName === 'registration') {
+      return {
+        remove: async () => {
+          removed += 1;
+        },
+      };
+    }
+    throw originalError;
+  };
+  const bridge: NativePushBridge = {
+    platform: () => 'android',
+    isNative: () => true,
+    hasAsked: () => false,
+    markAsked: () => undefined,
+    checkPermission: async () => ({ status: 'granted', asked: false }),
+    requestPermission: async () => ({ status: 'granted', asked: true }),
+    registerForToken: handlers => attachNativePushListeners(addListener, handlers),
+    register: async () => {
+      registerCalls += 1;
+    },
+    unregister: async () => undefined,
+  };
+
+  await assert.rejects(
+    () => createNativePushRegistrar(bridge).registerOnce(500),
+    (error: unknown) => {
+      assert.equal(error, originalError);
+      return true;
+    },
+  );
+  assert.equal(removed, 1, 'يُزال المستمع الذي أُضيف بنجاح');
+  assert.equal(registerCalls, 0, 'لا يُستدعى register عند فشل تثبيت المستمعين');
 });
 
 test('لا تكرار للتسجيل عند إعادة التصيير لنفس الحساب', async () => {

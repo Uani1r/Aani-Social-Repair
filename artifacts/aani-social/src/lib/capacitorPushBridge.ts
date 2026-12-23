@@ -17,15 +17,17 @@ import type {
  * لا يُنشئ الجسر شيئاً — مسار الويب الحالي يبقى كما هو.
  */
 
+export type NativePushAddListener = (
+  eventName: 'registration' | 'registrationError',
+  listener: (value: { value?: string; error?: string }) => void,
+) => Promise<PluginListenerHandle>;
+
 type CapacitorPushNotificationsPlugin = {
   checkPermissions: () => Promise<{ receive?: string }>;
   requestPermissions: () => Promise<{ receive?: string }>;
   register: () => Promise<void>;
   unregister: () => Promise<void>;
-  addListener: (
-    eventName: 'registration' | 'registrationError',
-    listener: (value: { value?: string; error?: string }) => void,
-  ) => Promise<PluginListenerHandle>;
+  addListener: NativePushAddListener;
 };
 
 const PushNotifications = registerPlugin<CapacitorPushNotificationsPlugin>('PushNotifications');
@@ -75,6 +77,48 @@ function platform(): NativePlatform | null {
   return toNativePlatform(Capacitor.getPlatform());
 }
 
+/**
+ * يثبّت مستمعَي registration وregistrationError معاً. إذا فشل أحدهما تُزال
+ * كل المستمعات التي نجحت فعلاً ثم يُعاد الخطأ الأصلي إلى المستدعي؛ وإذا نجحا
+ * تعيد دالة remove تُزيل كلاهما دون تكرار أو ترك مستمع معلّق.
+ */
+export async function attachNativePushListeners(
+  addListener: NativePushAddListener,
+  { onRegistration, onRegistrationError }: NativePushRegistrationHandlers,
+): Promise<{ remove: () => Promise<void> }> {
+  const results = await Promise.allSettled([
+    addListener('registration', value => {
+      const provider = platform() === 'ios' ? 'apns' : 'fcm';
+      const registration: NativePushRegistration = {
+        token: typeof value?.value === 'string' ? value.value : '',
+        provider,
+      };
+      onRegistration(registration);
+    }),
+    addListener('registrationError', value => {
+      onRegistrationError(typeof value?.error === 'string' ? value.error : '');
+    }),
+  ]);
+  const handles = results
+    .filter(
+      (result): result is PromiseFulfilledResult<PluginListenerHandle> =>
+        result.status === 'fulfilled',
+    )
+    .map(result => result.value);
+  const failure = results.find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  );
+  if (failure) {
+    await Promise.allSettled(handles.map(handle => handle.remove()));
+    throw failure.reason;
+  }
+  return {
+    remove: async () => {
+      await Promise.allSettled(handles.map(handle => handle.remove()));
+    },
+  };
+}
+
 export async function createCapacitorNativePushBridge(): Promise<NativePushBridge | null> {
   if (!platform()) return null;
   return {
@@ -91,30 +135,13 @@ export async function createCapacitorNativePushBridge(): Promise<NativePushBridg
       const result = await PushNotifications.requestPermissions();
       return toPermissionStatus(result.receive, readAsked());
     },
-    registerForToken: async ({
-      onRegistration,
-      onRegistrationError,
-    }: NativePushRegistrationHandlers) => {
-      // يُثبَّت المستمعان معاً، ثم يُعاد مرجع إزالتهما لاستدعائه في finally.
-      const handles = await Promise.all([
-        PushNotifications.addListener('registration', value => {
-          const provider = platform() === 'ios' ? 'apns' : 'fcm';
-          const registration: NativePushRegistration = {
-            token: typeof value?.value === 'string' ? value.value : '',
-            provider,
-          };
-          onRegistration(registration);
-        }),
-        PushNotifications.addListener('registrationError', value => {
-          onRegistrationError(typeof value?.error === 'string' ? value.error : '');
-        }),
-      ]);
-      return {
-        remove: async () => {
-          await Promise.all(handles.map(handle => handle.remove()));
-        },
-      };
-    },
+    registerForToken: ({ onRegistration, onRegistrationError }) => (
+      // يُثبَّت المستمعان معاً؛ عند فشل أحدهما تُزال الناجية ويُعاد الخطأ الأصلي.
+      attachNativePushListeners(PushNotifications.addListener, {
+        onRegistration,
+        onRegistrationError,
+      })
+    ),
     register: () => PushNotifications.register(),
     unregister: () => PushNotifications.unregister(),
   };
