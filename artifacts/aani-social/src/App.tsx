@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { useTheme } from 'next-themes';
 import { Toaster, toast } from 'sonner';
 import { Route, Router as WouterRouter, Switch } from 'wouter';
@@ -44,13 +44,7 @@ import OfficialComposer from '@/features/core-accounts/components/OfficialCompos
 import useAppSession from '@/hooks/useAppSession';
 import useMfaGate from '@/hooks/useMfaGate';
 import MfaChallengePage from '@/pages/MfaChallengePage';
-import {
-  attachForegroundNotificationsOnStartup,
-  registerPushNotificationsForNative,
-} from '@/lib/pushNotifications';
-import { createNativePushManager } from '@/lib/pushNative';
-import { createCapacitorNativePushBridge } from '@/lib/capacitorPushBridge';
-import { supabaseConfigured } from '@/lib/supabase';
+import { attachForegroundNotificationsOnStartup } from '@/lib/pushNotifications';
 import { resetNotificationBanners } from '@/lib/notificationBanner';
 import { useModalBodyScrollLock } from '@/hooks/useModalBodyScrollLock';
 import { useInteractionRealtime } from '@/lib/interactions';
@@ -210,24 +204,6 @@ function App() {
   useEffect(() => {
     void attachForegroundNotificationsOnStartup();
   }, []);
-
-  // إذن الإشعارات من نظام الهاتف نفسه (Android/iOS) عند أول دخول ناجح
-  // للحساب: بعد اجتياز كل بوابات App وظهور القشرة الرئيسية، لا قبلها.
-  // موافقة النظام واحدة على مستوى الجهاز، وقرار الرفض يُحترم فلا يُعاد الطلب
-  // عند كل تصيير أو إعادة فتح. وبلا إذن ممنوح أو نجاح تسجيل لا يُعرض نجاح؛
-  // وعلى الويب لا يُطلب شيء هنا (مسار الويب الحالي يبقى كما هو).
-  const nativePush = useMemo(() => createNativePushManager(
-    createCapacitorNativePushBridge,
-    async registration => {
-      const result = await registerPushNotificationsForNative(registration);
-      if (!result.ok) throw new Error(result.message);
-    },
-  ), []);
-  useEffect(() => {
-    // بعد أول دخول ناجح للحساب فقط (اجتياز كل بوابات App وظهور القشرة الرئيسية).
-    if (gate !== 'app' || !user || !supabaseConfigured) return;
-    void nativePush.onFirstEntry().catch(() => undefined);
-  }, [gate, user, nativePush]);
 
   useEffect(() => {
     const root = document.documentElement;

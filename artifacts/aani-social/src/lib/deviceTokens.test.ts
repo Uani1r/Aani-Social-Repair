@@ -72,34 +72,6 @@ test('بناء وسائط التسجيل: منصة ومزود ومعرّف تث�
   assert.deepEqual(input.metadata, { app: 'aani-social', surface: 'web' });
 });
 
-test('جهاز الهاتف: المنصة والمزوّد من النظام نفسه — APNs على iOS وFCM على Android', () => {
-  // رمز APNs لا يُسجَّل كمزوّد FCM ولا العكس؛ والمنصة من النظام لا من User-Agent.
-  const ios = buildRegistrationInput({
-    token: 'apns-token-1',
-    userAgent: 'Mozilla/5.0 (Linux; Android 14)',
-    installationId: '11111111-1111-4111-a111-111111111111',
-    platform: 'ios',
-    provider: 'apns',
-    surface: 'native',
-  });
-  assert.equal(ios.platform, 'ios');
-  assert.equal(ios.provider, 'apns');
-  assert.equal(ios.deviceName, 'iOS');
-  assert.deepEqual(ios.metadata, { app: 'aani-social', surface: 'native' });
-
-  const android = buildRegistrationInput({
-    token: 'fcm-token-2',
-    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)',
-    installationId: '11111111-1111-4111-a111-111111111111',
-    platform: 'android',
-    provider: 'fcm',
-    surface: 'native',
-  });
-  assert.equal(android.platform, 'android');
-  assert.equal(android.provider, 'fcm');
-  assert.deepEqual(android.metadata, { app: 'aani-social', surface: 'native' });
-});
-
 test('التحقق يرفض الرمز الفارغ أو المنصة أو المزود غير المعروف', () => {
   assert.equal(validateRegistrationInput({ token: 't', platform: 'web', provider: 'fcm' }).ok, true);
   assert.equal(validateRegistrationInput({ token: '   ', platform: 'web', provider: 'fcm' }).ok, false);

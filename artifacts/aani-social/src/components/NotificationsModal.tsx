@@ -8,6 +8,7 @@ import {
 import FollowRequestsSection from '@/components/FollowRequestsSection';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
+import PushNotificationsControl from '@/components/PushNotificationsControl';
 import { SignedImage } from '@/components/SignedMedia';
 import { NotificationsSkeleton } from '@/components/Skeletons';
 import { OPEN_INCOMING_CALL_EVENT } from '@/components/CallManager';
@@ -913,6 +914,7 @@ export default function NotificationsModal({
             if (element.scrollHeight - element.scrollTop - element.clientHeight <= 120) loadMoreRef.current?.();
           }}
         >
+          <PushNotificationsControl currentUserId={currentUserId} />
           {loading && items.length === 0 && <NotificationsSkeleton count={5} />}
           {error && <p role="alert" className="mb-1 rounded-xl border border-rose-400/20 bg-rose-400/[0.06] p-3 text-sm text-rose-200">تعذر تحميل الإشعارات: {error}</p>}
           {readError && <p role="status" className="mb-1 rounded-xl border border-amber-400/20 bg-amber-400/[0.05] p-3 text-xs text-amber-100">{readError}</p>}

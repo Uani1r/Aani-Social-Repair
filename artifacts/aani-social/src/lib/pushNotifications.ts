@@ -6,11 +6,8 @@ import {
   readInstallationId,
   readOrCreateInstallationId,
   validateRegistrationInput,
-  type RegistrationInput,
   type StorageLike,
 } from '@/lib/deviceTokens';
-import { createNativePushRegistrar, type NativePlatform } from '@/lib/pushNative';
-import { createCapacitorNativePushBridge } from '@/lib/capacitorPushBridge';
 import {
   createForegroundNotifier,
   shouldAttachForegroundOnStartup,
@@ -352,12 +349,11 @@ export async function registerPushNotifications(
   if (!sessionUserId) return { ok: false, message: 'تعذر التحقق من الحساب النشط. أعد تسجيل الدخول ثم حاول مجدداً.' };
   if (sessionUserId !== userId) return { ok: false, message: 'الحساب النشط لا يطابق هذا الجهاز. أعد تسجيل الدخول.' };
 
+  if (!isFirebaseMessagingConfigured()) {
+    return { ok: false, message: 'إعداد Firebase ناقص. أضف إعدادات تطبيق الويب ومفتاح VAPID إلى متغيرات VITE_FIREBASE_* ثم أعد نشر التطبيق.' };
+  }
   // بيئة الإشعارات أولاً: على iPhone/iPad بلا تثبيت لا يُطلب إذن أبداً.
   const environment = readPushEnvironment();
-  // تطبيق الهاتف (Capacitor): إذن النظام الأصلي هو المسار — لا نافذة المتصفح
-  // ولا اشتراط الاستقلالية على WebView، ولا مسار Firebase/service worker.
-  const native = nativePlatform();
-  if (native) return registerNativePushNotifications(userId, requestPermission, native);
   if (environment.status === 'ios-install-required') return { ok: false, message: environment.message };
   if (environment.status === 'unsupported') return { ok: false, message: environment.message };
   if (environment.status === 'insecure') return { ok: false, message: environment.message };
@@ -403,133 +399,33 @@ export async function registerPushNotifications(
       installationId,
     });
 
-    return registerDeviceTokenViaRpc(registration, 'web');
+    // لا نجاح قبل دليل حفظ: الدالة تُعيد صف الجهاز المسجّل نفسه.
+    const { data: registeredRow, error } = await supabase.rpc('aani_register_device_token', {
+      p_platform: registration.platform,
+      p_token: registration.token,
+      p_provider: registration.provider,
+      p_installation_id: registration.installationId,
+      p_device_name: registration.deviceName,
+      p_metadata: registration.metadata,
+    });
+    if (error) {
+      console.error('[push] تعذر حفظ رمز الجهاز في device_tokens:', error.code || error.message);
+      return { ok: false, message: PUSH_MESSAGES.saveFailed };
+    }
+
+    const registered = Array.isArray(registeredRow) ? registeredRow[0] : registeredRow;
+    const registeredId = registered && typeof (registered as { id?: unknown }).id === 'string'
+      ? String((registered as { id: unknown }).id)
+      : '';
+    if (!registeredId) {
+      console.error('[push] لم يُعِد الخادم صف جهاز مسجّل — لا يُعلن نجاح.');
+      return { ok: false, message: PUSH_MESSAGES.saveUnverified };
+    }
+
+    return { ok: true, message: PUSH_MESSAGES.ready };
   } catch (error) {
     console.error('[push] تعذر تفعيل إشعارات Firebase:', error instanceof Error ? error.message : 'unknown');
     return { ok: false, message: 'تعذر تفعيل الإشعارات الآن. تحقق من إعداد Firebase والاتصال ثم حاول مجدداً.' };
-  }
-}
-
-/**
- * حفظ رمز جهاز عبر aani_register_device_token (مسار واحد للويب والهاتف).
- * لا نجاح قبل دليل حفظ: الدالة تُعيد صف الجهاز المسجّل نفسه، وبلا صف لا
- * يُعلن نجاح.
- */
-async function registerDeviceTokenViaRpc(
-  registration: RegistrationInput,
-  surface: 'web' | 'native',
-): Promise<PushRegistrationResult> {
-  const { data: registeredRow, error } = await supabase.rpc('aani_register_device_token', {
-    p_platform: registration.platform,
-    p_token: registration.token,
-    p_provider: registration.provider,
-    p_installation_id: registration.installationId,
-    p_device_name: registration.deviceName,
-    p_metadata: { ...registration.metadata, surface },
-  });
-  if (error) {
-    console.error('[push] تعذر حفظ رمز الجهاز في device_tokens:', error.code || error.message);
-    return { ok: false, message: PUSH_MESSAGES.saveFailed };
-  }
-
-  const registered = Array.isArray(registeredRow) ? registeredRow[0] : registeredRow;
-  const registeredId = registered && typeof (registered as { id?: unknown }).id === 'string'
-    ? String((registered as { id: unknown }).id)
-    : '';
-  if (!registeredId) {
-    console.error('[push] لم يُعِد الخادم صف جهاز مسجّل — لا يُعلن نجاح.');
-    return { ok: false, message: PUSH_MESSAGES.saveUnverified };
-  }
-
-  return { ok: true, message: PUSH_MESSAGES.ready };
-}
-
-/**
- * تسجيل جهاز الهاتف (Android FCM / iOS APNs) بعد إذن النظام الأصلي.
- * نافذة الإذن من النظام نفسه (Capacitor PushNotifications)، والرمز الصادر
- * من النظام يُسجَّل بمنصته ومزوّده الصحيحين (apns على iOS، fcm على Android)
- * عبر نفس aani_register_device_token. لا إذن إذ نجح سابقاً إلا تحقق تسجيل.
- */
-/** هل التطبيق يعمل داخل تطبيق الهاتف (Capacitor) على Android أو iOS؟ */
-function nativePlatform(): NativePlatform | null {
-  try {
-    const capacitor = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string } }).Capacitor;
-    if (!capacitor || typeof capacitor.isNativePlatform !== 'function') return null;
-    if (capacitor.isNativePlatform() !== true) return null;
-    const platform = typeof capacitor.getPlatform === 'function' ? capacitor.getPlatform() : '';
-    if (platform === 'android') return 'android';
-    if (platform === 'ios') return 'ios';
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-const registerNativePushBridge = () => createCapacitorNativePushBridge();
-
-/**
- * تسجيل رمز جهاز الهاتف (الذي صدر من النظام بعد إذن النظام) في مسار الأجهزة
- * الحالي: نفس aani_register_device_token وبمنصة الجهاز ومزوّده الصحيحين
- * (apns على iOS وfcm على Android). لا نجاح قبل دليل حفظ الصف على الخادم.
- */
-export async function registerPushNotificationsForNative(
-  registration: { token: string; provider: 'fcm' | 'apns' },
-): Promise<PushRegistrationResult> {
-  if (!supabaseConfigured) return { ok: false, message: 'قاعدة البيانات غير مهيأة.' };
-  const sessionUserId = await readSessionUserId();
-  if (!sessionUserId) return { ok: false, message: 'تعذر التحقق من الحساب النشط. أعد تسجيل الدخول ثم حاول مجدداً.' };
-  const platform = nativePlatform();
-  if (!platform) return { ok: false, message: 'المسار الأصلي غير متاح على هذا الجهاز.' };
-  const installationId = readOrCreateInstallationId(browserStorage());
-  const input = buildRegistrationInput({
-    token: registration.token,
-    userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
-    installationId,
-    platform,
-    provider: registration.provider,
-    surface: 'native',
-  });
-  return registerDeviceTokenViaRpc(input, 'native');
-}
-
-/**
- * الجهاز الأصلي (Android/iOS): طلب إذن نظام الإشعارات وتسجيل رمز الجهاز.
- * نافذة الإذن من النظام نفسه (Capacitor PushNotifications) بعد أول دخول،
- * والرمز الصادر يُسجَّل بمنصته ومزوّده الصحيحين عبر نفس aani_register_device_token.
- * لا يصل نجاح قبل دليل الصف على الخادم.
- */
-async function registerNativePushNotifications(
-  userId: string,
-  requestPermission: boolean,
-  platform: NativePlatform,
-): Promise<PushRegistrationResult> {
-  const bridge = await registerNativePushBridge();
-  if (!bridge) return { ok: false, message: 'تعذر الوصول إلى إشعارات النظام على هذا الجهاز.' };
-
-  let status = (await bridge.checkPermission()).status;
-  if (status === 'prompt' && requestPermission && !bridge.hasAsked()) bridge.markAsked();
-  if (status === 'prompt' && requestPermission) {
-    status = (await bridge.requestPermission()).status;
-  }
-  if (status === 'denied') return { ok: false, message: PUSH_MESSAGES.denied };
-  if (status !== 'granted') return { ok: false, message: PUSH_MESSAGES.needsPermission };
-
-  try {
-    const registrar = createNativePushRegistrar(bridge);
-    const registration = await registrar.registerOnce(20_000);
-    const installationId = readOrCreateInstallationId(browserStorage());
-    const input = buildRegistrationInput({
-      token: registration.token,
-      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
-      installationId,
-      platform,
-      provider: registration.provider,
-      surface: 'native',
-    });
-    return await registerDeviceTokenViaRpc(input, 'native');
-  } catch (error) {
-    console.error('[push] تعذر تسجيل جهاز الهاتف:', error instanceof Error ? error.message : 'unknown');
-    return { ok: false, message: 'تعذر تسجيل هذا الجهاز في الإشعارات الآن. حاول مجدداً.' };
   }
 }
 
