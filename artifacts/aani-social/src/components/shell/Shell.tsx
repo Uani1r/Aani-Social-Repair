@@ -735,9 +735,14 @@ export default function Shell({
       document.documentElement.scrollTop || 0,
       document.body.scrollTop || 0,
     );
-    const readPosition = (source: BottomNavSource) => (
-      source === 'window' ? feedScrollTop() : Math.max(0, source.scrollTop)
-    );
+    const readPosition = (source: BottomNavSource) => {
+      if (source === 'window') return feedScrollTop();
+      // الارتداد المطاطي عند نهاية الحاوية (iOS): scrollTop قد يتجاوز الحدود،
+      // فنُقرّب الموضع داخل المدى [0, max] حتى لا يُقرأ الارتداد قفزةً للأسفل
+      // ولا يمنع عودة حقيقية من موضع تمرير عادي. لا يُتجاهل الارتداد كلياً.
+      const max = Math.max(0, source.scrollHeight - source.clientHeight);
+      return Math.min(max, Math.max(0, source.scrollTop));
+    };
     const isBlockingElement = (element: Element, scrollSource: BottomNavSource) => {
       // عارض ريلز Feed هو محتوى الصفحة نفسه وليس نافذة مانعة فوقها.
       if (element.matches('.feed-reel-viewer')) return false;
@@ -796,7 +801,7 @@ export default function Shell({
       if (blocked()) return;
       // لا نستبق حالة الآلة هنا: getter «state» يُنهي الإيماءة الملغاة بعد
       // خمول، فوصول touchmove يعني أن الإصبع ما زال يتحرك والآلة تُجدّدها.
-      machine.handleTouchMove(touch.clientY);
+      machine.handleTouchMove(touch.clientY, touch.clientX);
     };
     const onTouchEnd = () => {
       if (disposed) return;
@@ -825,7 +830,7 @@ export default function Shell({
     const onPointerMove = (event: PointerEvent) => {
       if (disposed || !isTouchPointer(event)) return;
       if (blocked()) return;
-      machine.handleTouchMove(event.clientY);
+      machine.handleTouchMove(event.clientY, event.clientX);
     };
     const onPointerUp = (event: PointerEvent) => {
       if (disposed || !isTouchPointer(event)) return;
@@ -857,7 +862,7 @@ export default function Shell({
       if (!target.matches('.reels-container') && !target.matches('.feed-reel-viewer')) return;
       // لا يُعالج الحدث إلا من المصدر الفعلي النشط، فلا تتكرر معالجته من مصدرين.
       if (activeScrollSource() !== target) return;
-      const position = Math.max(0, target.scrollTop);
+      const position = readPosition(target);
       if (blocked()) {
         machine.noteBlockedPosition(target, position);
         return;
@@ -884,13 +889,17 @@ export default function Shell({
       attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'role'],
     });
 
-    // اللمس بلا passive: الافتراضي على document يجعل مستمعي touchstart/touchmove
+    // اللمس بلا passive عمداً: الافتراضي على document يجعل مستمعي touchstart/touchmove
     // passive، فيُكثّف المتصفح touchmove بإطار واحد ويُلغي اللمسة (touchcancel)
     // عند بدء التمرير الأصلي، فتُفقد الحركات الصغيرة والانعكاس بكسلات قليلة.
-    // passive: false يضمن وصول كل touchmove كما هو، بلا preventDefault:
-    // التمرير يبقى طبيعياً.
-    document.addEventListener('touchstart', onTouchStart, { passive: false, capture: true });
-    document.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
+    // passive: true مع capture: true يُسجّل touchstart/touchmove/touchend/touchcancel
+    // على document كما هو: الاستماع في مرحلة الالتقاط يمنع كتم touchmove داخل منطقة
+    // الـslop (Chromium 15px) بلا preventDefault ولا تغيير لتمرير المتصفح (سحب الصور
+    // والفيديو والتمرير الأفقي). التقاط الأحداث لا يستهلكها ولا يمنع المتصفح من
+    // تفعيل اللمس، والمصادر الثلاثة (window و.feed-reel-viewer و.reels-container)
+    // تصل الآلة نفسها على iOS WebKit وAndroid WebView.
+    document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
+    document.addEventListener('touchmove', onTouchMove, { passive: true, capture: true });
     document.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
     document.addEventListener('touchcancel', onTouchCancel, { passive: true, capture: true });
     document.addEventListener('pointerdown', onPointerDown, { capture: true });
