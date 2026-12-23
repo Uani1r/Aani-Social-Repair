@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { reportFollowSuccess } from './followSuccess.ts';
+import { isSuggestionsRequestCurrent } from './userSuggestionsCore.ts';
 import {
   createSuggestionSeed,
   filterDismissedSuggestions,
@@ -135,7 +136,21 @@ test('بطاقة الاقتراح: صورة موقّعة، اسم في سطر و
   assert.match(CARD, /aria-label="تخطي الاقتراح"/);
   assert.match(CARD, /onDismiss\(user\.id\)/);
   // فتح الملف الشخصي عبر رد المستضيف، والأزرار لا تفتحه.
-  assert.match(CARD, /if \(\(event\.target as HTMLElement\)\.closest\('a, button'\)\) return;/);
+  // لا role="button" ولا أزرار متداخلة: منطقة الملف زر، والمتابعة/التخطي أخوات.
+  const articleTag = CARD.slice(CARD.indexOf('<article'), CARD.indexOf('</article>') + '</article>'.length);
+  assert.equal(articleTag.includes('role="button"'), false, 'لا article بدور زر');
+  assert.equal(articleTag.includes('tabIndex'), false, 'لا tabIndex يدوي');
+  assert.equal(articleTag.includes('onKeyDown'), false, 'لا إدخال مفاتيح يدوي');
+  assert.match(CARD, /<article className="[^"]*"\s*>/, 'article حاوية فقط');
+  assert.match(CARD, /<button\s*\n\s*type="button"\s*\n\s*onClick=\{\(\) => onOpenProfile\(user\.id\)\}/, 'زر حقيقي لفتح الملف');
+  assert.match(CARD, /aria-label=\{name \? `فتح ملف \$\{name\}` : 'فتح ملف المستخدم'\}/);
+  assert.match(CARD, /focus-visible:ring-2 focus-visible:ring-\[#e6a17b\]/, 'تركيز مرئي');
+  // زر الملف يُغلق قبل أزرار المتابعة والتخطي — لا تداخل.
+  const profileBtnEnd = CARD.indexOf('</button>');
+  const followStart = CARD.indexOf('<FollowButton');
+  const dismissStart = CARD.indexOf('aria-label="تخطي الاقتراح"');
+  assert.ok(profileBtnEnd > 0 && followStart > profileBtnEnd, 'المتابعة خارج زر الملف');
+  assert.ok(dismissStart > followStart, 'التخطي خارج زر الملف');
   assert.match(MODAL, /onOpenProfile=\{navigateToProfile\}/);
   assert.match(MODAL, /setLocation\(`\/profile\/\$\{encodeURIComponent\(userId\)\}`\)/);
 });
@@ -193,6 +208,83 @@ test('FollowButton ينادي onFollowSuccess بعد الكتابة فقط، و�
   assert.equal(catchBlock.includes('onFollowSuccess'), false, 'لا بلاغ عند الفشل');
   const unfollowBlock = BUTTON.slice(BUTTON.indexOf("if (following) {"), BUTTON.indexOf("} else if (requestSent) {"));
   assert.equal(unfollowBlock.includes('onFollowSuccess'), false, 'سلوك إلغاء المتابعة كما هو');
+});
+
+test('إكمال طلب اقتراحات قديم بعد جلسة جديدة لا يغيّر بيانات الجلسة الجديدة ولا حالة التحميل', () => {
+  // محاكاة لدورة loadSuggestionsPage: جلسة + رقم طلب + علامة تحميل.
+  let sessionRef = 0;
+  let requestRef = 0;
+  let loadingRef = false;
+  let loadingUi = false;
+  let data: string[] = [];
+
+  const begin = () => {
+    const ticket = { session: sessionRef, request: ++requestRef };
+    const isCurrent = () => isSuggestionsRequestCurrent(ticket, {
+      session: sessionRef,
+      request: requestRef,
+    });
+    loadingRef = true;
+    loadingUi = true;
+    return {
+      complete(rows: string[]) {
+        if (!isCurrent()) return;
+        data = rows;
+      },
+      fail() {
+        if (!isCurrent()) return;
+        data = ['error'];
+      },
+      finallySide() {
+        if (!isCurrent()) return;
+        loadingRef = false;
+        loadingUi = false;
+      },
+    };
+  };
+
+  // جلسة 1: طلب بطيء لم يكتمل بعد.
+  const stale = begin();
+
+  // فُتحت الشاشة من جديد: جلسة جديدة تُسقط حق الطلب القديم.
+  sessionRef += 1;
+  requestRef += 1;
+  loadingRef = false;
+  loadingUi = false;
+  data = [];
+
+  const fresh = begin();
+  fresh.complete(['new-1']);
+
+  // الطلب القديم يصل متأخراً بنتيجة جلسة قديمة.
+  stale.complete(['old-1', 'old-2']);
+  stale.fail();
+  stale.finallySide();
+
+  assert.deepEqual(data, ['new-1'], 'بيانات الجلسة الجديدة كما هي');
+  assert.equal(loadingRef, true, 'علامة تحميل الطلب الجديد لم تُحرّر');
+  assert.equal(loadingUi, true, 'حالة التحميل في الواجهة كما هي');
+
+  // الطلب الجديد وحده يحرّر الحالة عند اكتماله.
+  fresh.finallySide();
+  assert.equal(loadingRef, false);
+  assert.equal(loadingUi, false);
+  assert.deepEqual(data, ['new-1']);
+});
+
+test('loadSuggestionsPage يستخدم معرف طلب ويحرس الحالة وفي finally', () => {
+  const start = MODAL.indexOf('const loadSuggestionsPage');
+  const body = MODAL.slice(start, MODAL.indexOf('}, []);', start));
+  assert.match(body, /session: suggestionsSessionRef\.current,\s*\n\s*request: \+\+suggestionsRequestRef\.current,/, 'رقم طلب لكل جلب');
+  assert.match(body, /const isCurrent = \(\) => isSuggestionsRequestCurrent\(ticket, \{/);
+  const guardCount = body.match(/if \(!isCurrent\(\)\) return;/g)?.length ?? 0;
+  assert.ok(guardCount >= 2, 'حرس قبل تعديل البيانات وقبل الخطأ');
+  assert.equal(body.includes('session !== suggestionsSessionRef.current'), false, 'لا فحص جلسة وحده');
+  const finallyBlock = body.slice(body.indexOf('} finally {'));
+  assert.match(finallyBlock, /if \(isCurrent\(\)\) \{\s*\n\s*suggestionsLoadingRef\.current = false;/, 'finally محروس');
+  // جلسة جديدة تُسقط حق الطلب القديم فوراً.
+  const resetBlock = MODAL.slice(MODAL.indexOf('suggestionsSessionRef.current += 1;'), MODAL.indexOf('suggestionsSeedRef.current = createSuggestionSeed();'));
+  assert.match(resetBlock, /suggestionsRequestRef\.current \+= 1;/);
 });
 
 test('البذرة جديدة لكل جلسة وتُثبَّت داخل الجلسة، وسبب الاقتراح نص واضح', () => {

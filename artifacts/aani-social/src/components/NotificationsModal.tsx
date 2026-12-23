@@ -16,6 +16,7 @@ import {
   createSuggestionSeed,
   fetchUserSuggestions,
   filterDismissedSuggestions,
+  isSuggestionsRequestCurrent,
   mergeSuggestionPages,
   type UserSuggestion,
 } from '@/lib/userSuggestions';
@@ -411,6 +412,8 @@ export default function NotificationsModal({
   const suggestionsSessionRef = useRef(0);
   const suggestionsOffsetRef = useRef(0);
   const suggestionsLoadingRef = useRef(false);
+  // كل جلب يأخذ رقماً: طلب قديم انتهى متأخراً لا يمسّ جلسة أحدث.
+  const suggestionsRequestRef = useRef(0);
   const suggestionsHasMoreRef = useRef(true);
   const suggestionsRequestedRef = useRef(false);
 
@@ -699,7 +702,15 @@ export default function NotificationsModal({
       return;
     }
 
-    const session = suggestionsSessionRef.current;
+    const ticket = {
+      session: suggestionsSessionRef.current,
+      request: ++suggestionsRequestRef.current,
+    };
+    // صاحب الحق في تعديل الحالة الآن: نفس الجلسة ونفس الطلب.
+    const isCurrent = () => isSuggestionsRequestCurrent(ticket, {
+      session: suggestionsSessionRef.current,
+      request: suggestionsRequestRef.current,
+    });
     suggestionsLoadingRef.current = true;
     if (replace) setSuggestionsLoading(true);
     else setSuggestionsLoadingMore(true);
@@ -711,7 +722,7 @@ export default function NotificationsModal({
         offset,
         seed: suggestionsSeedRef.current,
       });
-      if (session !== suggestionsSessionRef.current) return;
+      if (!isCurrent()) return;
       setSuggestions(current => (replace
         ? rows
         : mergeSuggestionPages(current, rows)));
@@ -721,11 +732,14 @@ export default function NotificationsModal({
       suggestionsHasMoreRef.current = hasMore;
       setSuggestionsHasMore(hasMore);
     } catch (loadError) {
-      if (session !== suggestionsSessionRef.current) return;
+      // خطأ طلب قديم لا يلوّث جلسة أحدث.
+      if (!isCurrent()) return;
       setSuggestionsError(loadError instanceof Error ? loadError.message : 'تعذر تحميل الاقتراحات.');
     } finally {
-      suggestionsLoadingRef.current = false;
-      if (session === suggestionsSessionRef.current) {
+      // لا تُحرَّر علامة التحميل إلا إن كان هذا الطلب ما زال صاحبها؛
+      // وإلا فطلب أحدث يعمل الآن ولا يجوز إيقاف حالته.
+      if (isCurrent()) {
+        suggestionsLoadingRef.current = false;
         setSuggestionsLoading(false);
         setSuggestionsLoadingMore(false);
       }
@@ -737,6 +751,8 @@ export default function NotificationsModal({
   useEffect(() => {
     if (!isOpen) return undefined;
     suggestionsSessionRef.current += 1;
+    // طلب أي جلسة سابقة يسقط حقه في تعديل الحالة من هذه اللحظة.
+    suggestionsRequestRef.current += 1;
     suggestionsSeedRef.current = createSuggestionSeed();
     suggestionsOffsetRef.current = 0;
     suggestionsLoadingRef.current = false;

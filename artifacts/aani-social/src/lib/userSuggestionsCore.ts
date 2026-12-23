@@ -83,3 +83,23 @@ export function filterDismissedSuggestions(
 export function isSuggestionResolved(follow: { following: boolean; requestSent: boolean }): boolean {
   return follow.following || follow.requestSent;
 }
+
+/**
+ * بطاقة طلب اقتراحات: رقم الجلسة ورقم الطلب اللذان بدأ بهما الجلب.
+ * الجلسة تتغير عند فتح الشاشة من جديد، والطلب يتغير مع كل جلب.
+ */
+export type SuggestionsRequestTicket = {
+  session: number;
+  request: number;
+};
+
+/**
+ * هل ما زال هذا الطلب صاحب الحق في تعديل الحالة؟
+ * لا: طلب قديم انتهى بعد فتح جلسة جديدة أو بعد بدء طلب أحدث.
+ */
+export function isSuggestionsRequestCurrent(
+  ticket: SuggestionsRequestTicket,
+  current: SuggestionsRequestTicket,
+): boolean {
+  return ticket.session === current.session && ticket.request === current.request;
+}

@@ -22,6 +22,7 @@ export {
   createSuggestionSeed,
   filterDismissedSuggestions,
   isSuggestionResolved,
+  isSuggestionsRequestCurrent,
   mergeSuggestionPages,
   suggestionReasonLabel,
 } from '@/lib/userSuggestionsCore';
