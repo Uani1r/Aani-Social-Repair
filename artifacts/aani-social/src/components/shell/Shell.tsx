@@ -842,11 +842,13 @@ export default function Shell({
       attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'role'],
     });
 
-    // اللمس بلا passive: يضمن وصول كل touchmove (بلا تكثيف الإطارات ولا
-    // touchcancel عند بدء التمرير) فيُقرأ الاتجاه الحقيقي لكل حركة صغيرة.
-    // لا preventDefault هنا: التمرير يبقى طبيعياً.
-    document.addEventListener('touchstart', onTouchStart, { capture: true });
-    document.addEventListener('touchmove', onTouchMove, { capture: true });
+    // اللمس بلا passive: الافتراضي على document يجعل مستمعي touchstart/touchmove
+    // passive، فيُكثّف المتصفح touchmove بإطار واحد ويُلغي اللمسة (touchcancel)
+    // عند بدء التمرير الأصلي، فتُفقد الحركات الصغيرة والانعكاس بكسلات قليلة.
+    // passive: false يضمن وصول كل touchmove كما هو، بلا preventDefault:
+    // التمرير يبقى طبيعياً.
+    document.addEventListener('touchstart', onTouchStart, { passive: false, capture: true });
+    document.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
     document.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
     document.addEventListener('touchcancel', onTouchCancel, { passive: true, capture: true });
     window.addEventListener('scroll', onWindowScroll, { passive: true });
