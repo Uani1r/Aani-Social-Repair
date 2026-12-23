@@ -632,6 +632,9 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     ).toBe(false);
     await page.locator(`${BOTTOM_NAV} a[href="/profile"]`).click();
     await expect(profileScreen).toBeVisible({ timeout: 30_000 });
+    // ذاكرة المسار تستعيد موضع الملف السابق عند العودة إليه (لا التحويل ولا
+    // إبقاء تمرير الصفحة الرئيسية): ننتظر وصول الموضع المستعاد بدل فرض تمرير
+    // جديد بعد إرجاعه، فلا يمحو الاختبار نفسه ذاكرة استعادة المسار التي يُثبتها.
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBeGreaterThan(0);
     expect(errors).toEqual([]);
   });
