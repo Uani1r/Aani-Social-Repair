@@ -274,9 +274,11 @@ export class BottomNavDirectionMachine {
   }
 
   /**
-   * ربط بدايتي Touch وPointer المتقاربتين من المصدر نفسه بإيماءة واحدة، بعد
-   * مطابقة هوية الحدث داخل كل مصدر. بداية جديدة من المصدر نفسه لا تُسقطها
-   * نافذة زمنية قديمة، والاقتران العابر للمصدرين لا يحدث إلا أثناء اللمس.
+   * ربط بدايتي Touch وPointer المتقاربتين من المصدر نفسه بإيماءة واحدة:
+   * البداية من النوع الآخر (الذي لم يبدأ بعد في هذه الإيماءة) خلال النافذة
+   * الزمنية تمثّل اللمسة الفعلية نفسها، فلا تُصفّر الإيماءة ولا تستبدل خط
+   * أساسها. أما أي بداية جديدة من النوع نفسه — ولو تطابق المعرّف — فهي إيماءة
+   * جديدة دائماً، فلا تُبتلع بسبب سجل إيماءة سابقة.
    */
   beginTouchGesture(
     y: number,
@@ -288,19 +290,17 @@ export class BottomNavDirectionMachine {
   ): void {
     const startedAt = eventAt ?? this.now();
     const current = this.touchGestureRecord;
-    if (current && this.stateValue === 'TOUCHING'
+    if (current
+      && this.stateValue === 'TOUCHING'
       && current.source === source
+      && current.primaryKind !== kind
+      && !current.seenKinds.has(kind)
+      && !current.endedKinds.has(kind)
       && startedAt >= current.startedAt
       && startedAt - current.startedAt <= BOTTOM_NAV_GESTURE_SOURCE_WINDOW_MS) {
-      if (current.seenKinds.has(kind)) {
-        if (identity !== undefined
-          && current.identities[kind] === identity
-          && !current.endedKinds.has(kind)) return;
-      } else if (current.primaryKind !== kind) {
-        current.seenKinds.add(kind);
-        if (identity !== undefined) current.identities[kind] = identity;
-        return;
-      }
+      current.seenKinds.add(kind);
+      if (identity !== undefined) current.identities[kind] = identity;
+      return;
     }
 
     const record: TouchGestureRecord = {
@@ -616,10 +616,17 @@ export class BottomNavDirectionMachine {
       if (this.hiddenValue) this.setHidden(false);
       return;
     }
-    // الإظهار خارج اللمس يمسك منع الإخفاء مستقلاً عن هوية الإيماءة؛ يمتد
-    // القفل مع كل حركة scroll فعلية وينتهي بالخمول، سواء بقيت الحالة VISIBLE
-    // أو كانت MOMENTUM. حركة الزخم الصاعدة لا تخفي الشريط أثناء القفل.
-    this.showHoldUntil = (this.lastScrollMovementAt ?? this.now()) + BOTTOM_NAV_CANCEL_IDLE_MS;
+    // الإظهار في الزخم يمسك منع الإخفاء مستقلّاً عن هوية الإيماءة؛ يمتد القفل
+    // مع كل حركة scroll فعلية وينتهي بالخمول، فلا يخفي استمرار الحركة الصاعدة
+    // في الزخم الشريط خلافاً لقرار الإيماءة المنتهية. أما في VISIBLE الناتجة
+    // عن تمرير عادي خارج إيماءة لمس أو زخم نشط فلا قفل 180ms يمنع انعكاس
+    // الاتجاه الصاعد من الإخفاء بعد عتبة 6px.
+    if (this.stateValue === 'MOMENTUM') {
+      this.showHoldUntil = (this.lastScrollMovementAt ?? this.now()) + BOTTOM_NAV_CANCEL_IDLE_MS;
+    } else {
+      this.showHoldUntil = 0;
+      this.lastScrollMovementAt = null;
+    }
     if (this.hiddenValue) this.setHidden(false);
     this.stateValue = 'VISIBLE';
   }
