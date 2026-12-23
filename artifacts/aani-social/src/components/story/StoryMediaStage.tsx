@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 
 import { drawStoryStroke, type StoryDrawStroke } from '@/lib/appShared';
 import { useMediaUrl } from '@/lib/mediaAccess';
+import { SignedImage } from '@/components/SignedMedia';
 import StoryImageSticker from '@/components/StoryImageSticker';
 import type { StoryCanvasStyleOverlay, StoryImageOverlay, StoryMediaTransformOverlay, StoryTextOverlay } from '@/components/stories/types';
 import type { StoryViewerProps } from './types';
@@ -83,9 +84,34 @@ export default function StoryMediaStage({
       && currentTimeSec <= item.endTime,
   );
 
-  // وسائط القصة قد تكون في bucket خاص أو على ImageKit محمي: تُحوَّل إلى رابط
-  // موقّع، ويبقى الرابط الأصلي معروضاً حتى يصل الموقّع (أو عند تعذّره).
+  // رابط الفيديو الموقّع: الفيديو يُعرض عبر <video> بعد حلّ الرابط.
+  // أما صورة القصة فتمر عبر SignedImage الذي يطلب التوقيع ويرسم حالة الانتظار/
+  // الفشل، ويعيد المحاولة مرة واحدة بعد مسح الرابط الفاشل من الذاكرة — فلا
+  // يُعرض فرع القصة النصية مكان صورة لم يصل توقيعها بعد، ولا يبقى رابط موقّع
+  // منتهٍ محفوظاً في الذاكرة في فشل التحميل على Android WebView.
   const storyMediaUrl = useMediaUrl(currentStory.media_url);
+
+  const textOnlyCanvas = (
+    <div
+      className="absolute inset-0"
+      style={{ background: canvasStyle?.background || '#1f1f27', filter: currentStoryFilter.css }}
+    >
+      {visibleTextLayers.length === 0 && currentStory.caption && (
+        <div
+          className={`absolute left-1/2 top-1/2 w-[min(82vw,40rem)] -translate-x-1/2 -translate-y-1/2 whitespace-pre-wrap break-words text-center text-2xl font-bold text-white ${canvasStyle?.textAnimation && canvasStyle.textAnimation !== 'none' ? `aani-story-anim-${canvasStyle.textAnimation}` : ''}`}
+          style={canvasStyle ? {
+            color: canvasStyle.textColor,
+            fontFamily: canvasStyle.fontFamily,
+            textAlign: canvasStyle.textAlign,
+            background: canvasStyle.textBackground,
+            textShadow: '0 2px 14px rgba(0,0,0,0.42)',
+          } : undefined}
+        >
+          {currentStory.caption}
+        </div>
+      )}
+    </div>
+  );
 
   useEffect(() => {
     const video = storyVideoRef.current;
@@ -113,8 +139,8 @@ export default function StoryMediaStage({
 
   return (
     <div className="absolute inset-0 flex h-full w-full items-center justify-center bg-zinc-950">
-      {storyMediaUrl ? (
-        currentStory.media_type === 'video' ? (
+      {currentStory.media_type === 'video' ? (
+        storyMediaUrl ? (
           <video
             ref={storyVideoRef}
             key={currentStory.id}
@@ -145,41 +171,29 @@ export default function StoryMediaStage({
             }}
           />
         ) : (
-          <img
-            src={storyMediaUrl}
-            alt=""
-            className="h-full w-full object-contain"
-            style={{ filter: currentStoryFilter.css, transform: mediaTransformCss, transformOrigin: 'center' }}
-            // المؤقت يبدأ بعد تحميل الصورة وظهورها فعلياً.
-            onLoad={() => onMediaReady?.(currentStory.id)}
-            // فشل تحميل الصورة (رابط خاص انتهى توقيعه مثلاً): يُسجَّل الخطأ ولا
-            // تبقى الشاشة متجمدة بلا مؤقت — يُعلن الوسيط جاهزاً كي يتقدم العارض.
-            onError={() => {
-              console.warn('[story image] تعذر تحميل صورة القصة:', currentStory.id);
-              onMediaReady?.(currentStory.id);
-            }}
-          />
+          textOnlyCanvas
         )
+      ) : currentStory.media_url ? (
+        <SignedImage
+          src={currentStory.media_url}
+          alt=""
+          className="h-full w-full object-contain"
+          style={{
+            filter: currentStoryFilter.css,
+            transform: mediaTransformCss,
+            transformOrigin: 'center',
+          }}
+          onLoad={() => onMediaReady?.(currentStory.id)}
+          onError={() => {
+            console.warn(
+              '[story image] تعذر تحميل صورة القصة:',
+              currentStory.id,
+            );
+            onMediaReady?.(currentStory.id);
+          }}
+        />
       ) : (
-        <div
-          className="absolute inset-0"
-          style={{ background: canvasStyle?.background || '#1f1f27', filter: currentStoryFilter.css }}
-        >
-          {visibleTextLayers.length === 0 && currentStory.caption && (
-            <div
-              className={`absolute left-1/2 top-1/2 w-[min(82vw,40rem)] -translate-x-1/2 -translate-y-1/2 whitespace-pre-wrap break-words text-center text-2xl font-bold text-white ${canvasStyle?.textAnimation && canvasStyle.textAnimation !== 'none' ? `aani-story-anim-${canvasStyle.textAnimation}` : ''}`}
-              style={canvasStyle ? {
-                color: canvasStyle.textColor,
-                fontFamily: canvasStyle.fontFamily,
-                textAlign: canvasStyle.textAlign,
-                background: canvasStyle.textBackground,
-                textShadow: '0 2px 14px rgba(0,0,0,0.42)',
-              } : undefined}
-            >
-              {currentStory.caption}
-            </div>
-          )}
-        </div>
+        textOnlyCanvas
       )}
 
       {currentStoryFilterOverlay && (
