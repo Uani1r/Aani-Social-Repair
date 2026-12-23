@@ -777,10 +777,12 @@ export default function Shell({
       machine.handleTouchStart(touch.clientY, source, position);
     };
     const onTouchMove = (event: TouchEvent) => {
-      if (disposed || machine.state !== 'TOUCHING') return;
+      if (disposed) return;
       const touch = event.touches[0];
       if (!touch) return;
       if (blocked()) return;
+      // لا نستبق حالة الآلة هنا: getter «state» يُنهي الإيماءة الملغاة بعد
+      // خمول، فوصول touchmove يعني أن الإصبع ما زال يتحرك والآلة تُجدّدها.
       machine.handleTouchMove(touch.clientY);
     };
     const onTouchEnd = () => {
@@ -807,7 +809,10 @@ export default function Shell({
     const onElementScroll = (event: Event) => {
       if (disposed) return;
       const target = event.target;
-      if (!(target instanceof HTMLElement) || !target.matches('.reels-container')) return;
+      if (!(target instanceof HTMLElement)) return;
+      // عارض ريلز الرئيسية مصدر تمرير فعلي أيضاً (activeScrollSource يعيده
+      // عند فتحه)، فتمريره الأصلي يجب أن يغذّي آلة الاتجاه لا أن يُتجاهل.
+      if (!target.matches('.reels-container') && !target.matches('.feed-reel-viewer')) return;
       // لا يُعالج الحدث إلا من المصدر الفعلي النشط، فلا تتكرر معالجته من مصدرين.
       if (activeScrollSource() !== target) return;
       const position = Math.max(0, target.scrollTop);
@@ -837,8 +842,11 @@ export default function Shell({
       attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'role'],
     });
 
-    document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
-    document.addEventListener('touchmove', onTouchMove, { passive: true, capture: true });
+    // اللمس بلا passive: يضمن وصول كل touchmove (بلا تكثيف الإطارات ولا
+    // touchcancel عند بدء التمرير) فيُقرأ الاتجاه الحقيقي لكل حركة صغيرة.
+    // لا preventDefault هنا: التمرير يبقى طبيعياً.
+    document.addEventListener('touchstart', onTouchStart, { capture: true });
+    document.addEventListener('touchmove', onTouchMove, { capture: true });
     document.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
     document.addEventListener('touchcancel', onTouchCancel, { passive: true, capture: true });
     window.addEventListener('scroll', onWindowScroll, { passive: true });

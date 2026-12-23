@@ -20,7 +20,10 @@
  *   الاتجاه إلى أحداث scroll من المصدر نفسه حتى انتهاء التمرير الأصلي، وأي
  *   touchmove تصل بعده تواصل من آخر إحداثي Y معروف فلا يُفقد الاتجاه.
  *   إذا خمد التمرير الأصلي (بلا أحداث scroll أطول من مهلة الخمول) انتهت
- *   الإيماءة فعلاً وخرج الحارس من TOUCHING بلا مؤقّت، فلا يبقى TOUCHING أبداً.
+ *   الإيماءة فعلاً وخرج الحارس من TOUCHING بلا مؤقّت، فلا يبقى TOUCHING أبداً،
+ *   ووصول touchmove بعد ذلك يُجدّد الإيماءة نفسها من آخر إحداثي Y معروف.
+ * - مصدرا التمرير الفعليان (نافذة Feed و.reels-container و.feed-reel-viewer)
+ *   جميعها تُغذّي الآلة بالاتجاه من موضع التمرير الحقيقي.
  * - تثبيت الظهور ينتهي بانتهاء الإيماءة نفسها (رفع الإصبع أو touchcancel ثم
  *   خمول التمرير) لا عند وصول لمسة جديدة فقط، فلمسة/تمريرة تالية تُخفيه.
  * - تبدّل مصدر التمرير أو تحديث DOM أو تبديل الشرائح لا يُلغي إيماءة جارية،
@@ -188,7 +191,13 @@ export class BottomNavDirectionMachine {
   }
 
   handleTouchMove(y: number): void {
-    this.settleExpiredCancel();
+    if (this.cancelledScrollExpired()) {
+      // وصول touchmove بعد خمول الإيماءة الملغاة يعني أن الإصبع ما زال ملامساً:
+      // الإيماءة مستمرة، فنجدّد وقت آخر نشاط ولا نُنهيها قبل معالجة الحركة.
+      this.cancelScrollAt = this.now();
+    } else {
+      this.settleExpiredCancel();
+    }
     if (this.stateValue !== 'TOUCHING') return;
     if (this.touchCancelled) this.cancelScrollAt = this.now();
     if (this.lastTouchY === null) {
