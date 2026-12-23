@@ -745,7 +745,9 @@ export default function Shell({
       const style = getComputedStyle(element);
       if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
       if (style.pointerEvents === 'none') return false;
-      return true;
+      // حوار/قائمة مركّبة بلا أبعاد (أو مخفية تماماً) ليست طبقة مانعة مقصودة.
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
     };
     const blocked = () => {
       if (document.body.classList.contains('aani-immersive')) return true;
@@ -788,10 +790,12 @@ export default function Shell({
       machine.handleTouchStart(touch.clientY, source, position);
     };
     const onTouchMove = (event: TouchEvent) => {
-      if (disposed || machine.state !== 'TOUCHING') return;
+      if (disposed) return;
       const touch = event.touches[0];
       if (!touch) return;
       if (blocked()) return;
+      // لا نستبق حالة الآلة هنا: getter «state» يُنهي الإيماءة الملغاة بعد
+      // خمول، فوصول touchmove يعني أن الإصبع ما زال يتحرك والآلة تُجدّدها.
       machine.handleTouchMove(touch.clientY);
     };
     const onTouchEnd = () => {
@@ -801,6 +805,35 @@ export default function Shell({
     };
     const onTouchCancel = () => {
       if (disposed) return;
+      const { source, position } = activeEvent();
+      machine.handleTouchCancel(source, position);
+    };
+    // مؤشرات اللمس: Chromium يُخفي touchmove داخل منطقة slop (15px) ما لم
+    // يُستهلك touchstart، فلا تصل الحركات الصغيرة (1px) كأحداث touch. أحداث
+    // pointermove (pointerType='touch') ليست مكتومة، فتُغذّي الآلة نفسها
+    // بالاتجاه الفعلي لكل حركة صغيرة قبل بدء التمرير الأصلي.
+    const isTouchPointer = (event: PointerEvent) => event.pointerType === 'touch';
+    const onPointerDown = (event: PointerEvent) => {
+      if (disposed || !isTouchPointer(event)) return;
+      const { source, position } = activeEvent();
+      if (blocked()) {
+        machine.noteBlockedPosition(source, position);
+        return;
+      }
+      machine.handleTouchStart(event.clientY, source, position);
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (disposed || !isTouchPointer(event)) return;
+      if (blocked()) return;
+      machine.handleTouchMove(event.clientY);
+    };
+    const onPointerUp = (event: PointerEvent) => {
+      if (disposed || !isTouchPointer(event)) return;
+      const { source, position } = activeEvent();
+      machine.handleTouchEnd(source, position);
+    };
+    const onPointerCancel = (event: PointerEvent) => {
+      if (disposed || !isTouchPointer(event)) return;
       const { source, position } = activeEvent();
       machine.handleTouchCancel(source, position);
     };
@@ -818,7 +851,10 @@ export default function Shell({
     const onElementScroll = (event: Event) => {
       if (disposed) return;
       const target = event.target;
-      if (!(target instanceof HTMLElement) || !target.matches('.reels-container')) return;
+      if (!(target instanceof HTMLElement)) return;
+      // عارض ريلز الرئيسية مصدر تمرير فعلي أيضاً (activeScrollSource يعيده
+      // عند فتحه)، فتمريره الأصلي يجب أن يغذّي آلة الاتجاه لا أن يُتجاهل.
+      if (!target.matches('.reels-container') && !target.matches('.feed-reel-viewer')) return;
       // لا يُعالج الحدث إلا من المصدر الفعلي النشط، فلا تتكرر معالجته من مصدرين.
       if (activeScrollSource() !== target) return;
       const position = Math.max(0, target.scrollTop);
@@ -848,10 +884,19 @@ export default function Shell({
       attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'role'],
     });
 
-    document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
-    document.addEventListener('touchmove', onTouchMove, { passive: true, capture: true });
+    // اللمس بلا passive: الافتراضي على document يجعل مستمعي touchstart/touchmove
+    // passive، فيُكثّف المتصفح touchmove بإطار واحد ويُلغي اللمسة (touchcancel)
+    // عند بدء التمرير الأصلي، فتُفقد الحركات الصغيرة والانعكاس بكسلات قليلة.
+    // passive: false يضمن وصول كل touchmove كما هو، بلا preventDefault:
+    // التمرير يبقى طبيعياً.
+    document.addEventListener('touchstart', onTouchStart, { passive: false, capture: true });
+    document.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
     document.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
     document.addEventListener('touchcancel', onTouchCancel, { passive: true, capture: true });
+    document.addEventListener('pointerdown', onPointerDown, { capture: true });
+    document.addEventListener('pointermove', onPointerMove, { capture: true });
+    document.addEventListener('pointerup', onPointerUp, { capture: true });
+    document.addEventListener('pointercancel', onPointerCancel, { capture: true });
     window.addEventListener('scroll', onWindowScroll, { passive: true });
     document.addEventListener('scroll', onElementScroll, { capture: true, passive: true });
     window.addEventListener('wheel', onWheel, { passive: true });
@@ -866,6 +911,10 @@ export default function Shell({
       document.removeEventListener('touchmove', onTouchMove, true);
       document.removeEventListener('touchend', onTouchEnd, true);
       document.removeEventListener('touchcancel', onTouchCancel, true);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('pointermove', onPointerMove, true);
+      document.removeEventListener('pointerup', onPointerUp, true);
+      document.removeEventListener('pointercancel', onPointerCancel, true);
       window.removeEventListener('scroll', onWindowScroll);
       document.removeEventListener('scroll', onElementScroll, true);
       window.removeEventListener('wheel', onWheel);
