@@ -41,8 +41,10 @@ export function useRouteScrollMemory(path: string) {
     window.addEventListener('scroll', saveCurrent, { passive: true });
 
     const stopSaving = () => {
+      // الموضع يُحفظ مع كل تمرير (saveCurrent)؛ لا نكتب window.scrollY عند
+      // المغادرة: في WebKit قد يُصفَّر الموضع أثناء تبديل المحتوى قبل تنظيف
+      // التأثير، فيمحو صفرٌ عابر آخر موضع محفوظ للمسار المغادر.
       window.removeEventListener('scroll', saveCurrent);
-      saveRouteScrollPosition(path, window.scrollY);
     };
 
     if (!returning) {
