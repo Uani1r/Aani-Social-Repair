@@ -792,7 +792,7 @@ export default function Shell({
         machine.noteBlockedPosition(source, position);
         return;
       }
-      machine.beginTouchGesture(touch.clientY, source, position, 'touch');
+      machine.beginTouchGesture(touch.clientY, source, position, 'touch', touch.identifier, event.timeStamp);
     };
     const onTouchMove = (event: TouchEvent) => {
       if (disposed) return;
@@ -805,47 +805,48 @@ export default function Shell({
       // فلا يُنفَّذ التنقل مرتين؛ والبداية/النهاية يُسجَّل مصدرها مرة واحدة.
       machine.handleTouchMove(touch.clientY, touch.clientX);
     };
-    const onTouchEnd = () => {
+    const onTouchEnd = (event: TouchEvent) => {
       if (disposed) return;
       const { source, position } = activeEvent();
-      machine.endTouchGesture(source, position, 'touch', false);
+      const touch = event.changedTouches[0];
+      machine.endTouchGesture(source, position, 'touch', false, touch?.identifier, event.timeStamp);
     };
-    const onTouchCancel = () => {
+    const onTouchCancel = (event: TouchEvent) => {
       if (disposed) return;
       const { source, position } = activeEvent();
-      machine.endTouchGesture(source, position, 'touch', true);
+      const touch = event.changedTouches[0];
+      machine.endTouchGesture(source, position, 'touch', true, touch?.identifier, event.timeStamp);
     };
     // مؤشرات اللمس: Chromium يُخفي touchmove داخل منطقة slop (15px) ما لم
     // يُستهلك touchstart، فلا تصل الحركات الصغيرة (1px) كأحداث touch. أحداث
     // pointermove (pointerType='touch') ليست مكتومة، فتُغذّي الآلة نفسها
     // بالاتجاه الفعلي لكل حركة صغيرة قبل بدء التمرير الأصلي.
-    // بداية/نهاية الإيماءة من مستمعي Touch ومستمعي Pointer قد تصلان لنفس
-    // اللمسة: beginTouchGesture/endTouchGesture تسجّل مصدرها فلا تُنفَّذ مرتين،
-    // ويبقى مصدر Pointer احتياطاً إن لم تصل أحداث Touch.
+    // بداية/نهاية اللمسة من Touch وPointer تُربط بمعرّف كل مصدر وطابع الحدث؛
+    // لذلك لا تُكرر النهاية ولا تُسقط إيماءة سريعة جديدة بسبب حدث متأخر.
     const isTouchPointer = (event: PointerEvent) => event.pointerType === 'touch';
     const onPointerDown = (event: PointerEvent) => {
-      if (disposed || !isTouchPointer(event)) return;
+      if (disposed || !isTouchPointer(event) || !event.isPrimary) return;
       const { source, position } = activeEvent();
       if (blocked()) {
         machine.noteBlockedPosition(source, position);
         return;
       }
-      machine.beginTouchGesture(event.clientY, source, position, 'pointer');
+      machine.beginTouchGesture(event.clientY, source, position, 'pointer', event.pointerId, event.timeStamp);
     };
     const onPointerMove = (event: PointerEvent) => {
-      if (disposed || !isTouchPointer(event)) return;
+      if (disposed || !isTouchPointer(event) || !event.isPrimary) return;
       if (blocked()) return;
       machine.handleTouchMove(event.clientY, event.clientX);
     };
     const onPointerUp = (event: PointerEvent) => {
-      if (disposed || !isTouchPointer(event)) return;
+      if (disposed || !isTouchPointer(event) || !event.isPrimary) return;
       const { source, position } = activeEvent();
-      machine.endTouchGesture(source, position, 'pointer', false);
+      machine.endTouchGesture(source, position, 'pointer', false, event.pointerId, event.timeStamp);
     };
     const onPointerCancel = (event: PointerEvent) => {
-      if (disposed || !isTouchPointer(event)) return;
+      if (disposed || !isTouchPointer(event) || !event.isPrimary) return;
       const { source, position } = activeEvent();
-      machine.endTouchGesture(source, position, 'pointer', true);
+      machine.endTouchGesture(source, position, 'pointer', true, event.pointerId, event.timeStamp);
     };
     const onWindowScroll = (event: Event) => {
       if (disposed || reelsPath) return;

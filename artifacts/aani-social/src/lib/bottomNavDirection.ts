@@ -28,9 +28,9 @@
  * - handleTouchMove لا يستهلك أول حركة صحيحة بعد تجديد الإيماءة: عند تجديد
  *   الإيماءة (بعد MOMENTUM أو خمول touchcancel) تُقارن الحركة التالية بإحداثي
  *   أول touchmove بعد التجديد (لا بإحداثي إيماءة انتهت).
- * - مستمعو Touch ومستمعو Pointer (pointerType='touch') يتشاركان نفس بداية/
- *   نهاية الإيماءة الواحدة قرب نافذة الحركة: البداية/النهاية تُنفَّذ مرة
- *   واحدة من المصدر الذي بدأ/أنهى أولاً، ويبقى مصدر الآخر مساراً احتياطياً.
+ * - مستمعو Touch ومستمعو Pointer (pointerType='touch') يربطون البداية بهوية
+ *   اللمسة/المؤشر أثناء الإيماءة النشطة ومن المصدر نفسه؛ النهايات تُطابق الهوية
+ *   والطابع الزمني، فلا يكرر المصدر الثاني النهاية ولا ينهي إيماءة أحدث.
  * - تبدّل مصدر التمرير أو تحديث DOM أو تبديل الشرائح لا يُلغي إيماءة جارية،
  *   ويُحدَّث خط الأساس من الموضع الحقيقي للمصدر فلا تُفقد أول حركة فعلية.
  * - عند رفع الإصبع تدخل الآلة MOMENTUM: أي حركة للأسفل في الزخم تُظهر
@@ -52,10 +52,19 @@ export const BOTTOM_NAV_SOURCE_SETTLE_MS = 350;
 export const BOTTOM_NAV_CANCEL_IDLE_MS = 180;
 /** مهلة امتصاص ارتداد الالتصاق بعد عجلة الفأرة (ms). */
 export const BOTTOM_NAV_WHEEL_SETTLE_MS = 600;
-/** نافذة اعتبار بداية الإيماءة الواحدة قادمة من مصدر اللمس أو من مصدر المؤشر (ms). */
+/** أقصى فرق زمني لربط بدايتي Touch وPointer المتطابقتين بالمصدر أثناء إيماءة نشطة (ms). */
 export const BOTTOM_NAV_GESTURE_SOURCE_WINDOW_MS = 400;
-/** نافذة اعتبار نهاية الإيماءة الواحدة قادمة من مصدر اللمس أو من مصدر المؤشر (ms). */
-export const BOTTOM_NAV_GESTURE_END_WINDOW_MS = 1000;
+
+type TouchGestureKind = 'touch' | 'pointer';
+type TouchGestureIdentity = number | string;
+type TouchGestureRecord = {
+  startedAt: number;
+  source: BottomNavSource;
+  primaryKind: TouchGestureKind;
+  seenKinds: Set<TouchGestureKind>;
+  endedKinds: Set<TouchGestureKind>;
+  identities: Partial<Record<TouchGestureKind, TouchGestureIdentity>>;
+};
 
 export type BottomNavMachineOptions = {
   gestureThresholdPx?: number;
@@ -75,16 +84,12 @@ export class BottomNavDirectionMachine {
   private lastTouchY: number | null = null;
   /** إحداثي أول touchmove بعد تجديد الإيماءة: يُقارن به أول حركة تالية (لا بإحداثي إيماءة منتهية). */
   private lastRenewY: number | null = null;
-  /** وقت وآخر مصدر لبداية إيماءة اللمس (touch أو pointer)، لمنع تنفيذها مرتين. */
-  private touchStartAt = 0;
-  private touchSourceKind: 'touch' | 'pointer' | null = null;
-  /** وقت وآخر مصدر لنهاية/إلغاء إيماءة اللمس، لمنع تنفيذها مرتين. */
-  private touchEndAt = 0;
-  private touchEndKind: 'touch' | 'pointer' | null = null;
-  /** وقت انتهاء تثبيت الظهور بعد الظهور خارج اللمس (في الزخم/التمرير). */
+  /** هوية الإيماءة النشطة وهويات Touch/Pointer التي أكّدت بدايتها ونهايتها. */
+  private touchGestureRecord: TouchGestureRecord | null = null;
+  /** انتهاء قفل الإخفاء بعد آخر تمرير؛ مستقل عن حالة الإيماءة التي أظهرت الشريط. */
   private showHoldUntil = 0;
-  /** آخر وقت وصلت فيه أحداث scroll أثناء تثبيت الظهور في الزخم. */
-  private lastScrollAt = 0;
+  /** آخر حركة scroll فعلية ضمن دورة الإظهار الحالية، إن وُجدت. */
+  private lastScrollMovementAt: number | null = null;
   /** آخر X للإصبع: للفحص فقط — لا يُستخدم في قرار الظهور. */
   private lastTouchX: number | null = null;
   /** هل تحرك الإصبع أفقياً (مائل)؟ لا يمنع الظهور، للتشخيص فقط. */
@@ -140,31 +145,28 @@ export class BottomNavDirectionMachine {
     return this.touchMoved;
   }
 
-  /** هل يُمسك الشريط ظاهراً في الإيماءة/حركة الزخم الحالية؟ */
+  /** هل أظهر الشريط في الإيماءة اللمسية التي ما زالت جارية؟ */
   get isShownInGesture(): boolean {
-    if (this.cancelledScrollExpired()) return false;
+    this.settleExpiredCancel();
+    this.settleShowHold(this.now());
     return this.shownInGesture;
   }
 
   /**
-   * إنهاء تثبيت الظهور بعد انتهاء حركة التمرير (خمول 180ms بلا scroll):
-   * - إن كانت الإيماءة جارية (لمس أو touchcancel لم يخمد): لا يُرفع الإمساك
-   *   قبل رفع الإصبع/خمول touchcancel، فلا تهتز الحركة.
-   * - في الزخم: توقيت showHoldUntil يُحرَّر إن مضى 180ms بلا scroll (حيث
-   *   تُمدَّد المدة مع كل scroll أثناء الزخم).
+   * تحرير قفل منع الإخفاء بعد 180ms من آخر تمرير فعلي، بلا مؤقّت.
+   * يبقى القفل أثناء اللمس/التمرير الذي بدأه touchcancel، والتحرير لا يغيّر
+   * ظهور الشريط ولا ينهي حالة الإيماءة.
    */
   private settleShowHold(now: number): void {
-    if (!this.shownInGesture) return;
-    if (this.stateValue === 'MOMENTUM') {
-      if (this.showHoldUntil === 0 || now < this.showHoldUntil) return;
-    } else if (this.stateValue === 'TOUCHING') {
-      return;
-    } else {
-      if (this.showHoldUntil === 0 || now < this.showHoldUntil) return;
-    }
+    if (this.stateValue === 'TOUCHING'
+      || this.showHoldUntil === 0
+      || now < this.showHoldUntil) return;
     this.showHoldUntil = 0;
-    this.shownInGesture = false;
-    this.gestureDecided = false;
+    this.lastScrollMovementAt = null;
+    if (this.stateValue === 'MOMENTUM') {
+      this.stateValue = this.idleState();
+      this.momentumDirectionValue = null;
+    }
     this.touchUpTravel = 0;
     this.scrollUpTravel = 0;
   }
@@ -193,11 +195,8 @@ export class BottomNavDirectionMachine {
     this.momentumDirectionValue = null;
     this.settleUntil = 0;
     this.showHoldUntil = 0;
-    this.lastScrollAt = 0;
-    this.touchStartAt = 0;
-    this.touchSourceKind = null;
-    this.touchEndAt = 0;
-    this.touchEndKind = null;
+    this.lastScrollMovementAt = null;
+    this.touchGestureRecord = null;
     this.lastRenewY = null;
     this.lastScrollPositions.clear();
     this.clearGesture();
@@ -260,10 +259,11 @@ export class BottomNavDirectionMachine {
     }
     // إيماءة جديدة دائماً: ألغِ قرار الظهور المثبّت وابدأ القياس من نقطة اللمس.
     // أي touchstart جديد يُصفّر كل قيود الإيماءة السابقة (لا يُثبَّت إظهار قديم).
-    // ولأن مستمعي Touch ومستمعي Pointer يصلان لنفس اللمسة، تُسجَّل بداية
-    // الإيماءة مرة واحدة (beginTouchGesture)، ويبقى مصدر الآخر احتياطاً.
+    // ولأن مستمعي Touch ومستمعي Pointer يصلان لنفس اللمسة، يربطهما
+    // beginTouchGesture بهوية الحدث والطابع الزمني قبل بدء قياسها هنا.
     this.settleUntil = 0;
     this.showHoldUntil = 0;
+    this.lastScrollMovementAt = null;
     this.momentumDirectionValue = null;
     this.stateValue = 'TOUCHING';
     this.clearGesture();
@@ -274,41 +274,73 @@ export class BottomNavDirectionMachine {
   }
 
   /**
-   * بداية إيماءة لمس واحدة من مستمع Touch أو مستمع Pointer: يُنفَّذ
-   * handleTouchStart مرة واحدة لأول مصدر (touch أو pointer)، ولا يُعاد تنفيذها
-   * من المصدر الآخر خلال نافذة الالتقاط نفسها. إن وصل المصدر الآخر فقط (لم
-   * يصل الأول) فتبدأ الإيماءة منه: فالتنفيذ المزدوج يُمنع، والمسار الاحتياطي
-   * يبقى صالحاً. لا يُستهلك الحدث ولا يُمنع وصول إشارة أي من المصدرين.
+   * ربط بدايتي Touch وPointer المتقاربتين من المصدر نفسه بإيماءة واحدة، بعد
+   * مطابقة هوية الحدث داخل كل مصدر. بداية جديدة من المصدر نفسه لا تُسقطها
+   * نافذة زمنية قديمة، والاقتران العابر للمصدرين لا يحدث إلا أثناء اللمس.
    */
-  beginTouchGesture(y: number, source: BottomNavSource, position: number, kind: 'touch' | 'pointer'): void {
-    const now = this.now();
-    if (this.touchSourceKind !== null
-      && this.touchSourceKind !== kind
-      && now - this.touchStartAt < BOTTOM_NAV_GESTURE_SOURCE_WINDOW_MS
-      && this.stateValue === 'TOUCHING') {
-      return;
+  beginTouchGesture(
+    y: number,
+    source: BottomNavSource,
+    position: number,
+    kind: TouchGestureKind,
+    identity?: TouchGestureIdentity,
+    eventAt?: number,
+  ): void {
+    const startedAt = eventAt ?? this.now();
+    const current = this.touchGestureRecord;
+    if (current && this.stateValue === 'TOUCHING'
+      && current.source === source
+      && startedAt >= current.startedAt
+      && startedAt - current.startedAt <= BOTTOM_NAV_GESTURE_SOURCE_WINDOW_MS) {
+      if (current.seenKinds.has(kind)) {
+        if (identity !== undefined
+          && current.identities[kind] === identity
+          && !current.endedKinds.has(kind)) return;
+      } else if (current.primaryKind !== kind) {
+        current.seenKinds.add(kind);
+        if (identity !== undefined) current.identities[kind] = identity;
+        return;
+      }
     }
-    this.touchStartAt = now;
-    this.touchSourceKind = kind;
+
+    const record: TouchGestureRecord = {
+      startedAt,
+      source,
+      primaryKind: kind,
+      seenKinds: new Set([kind]),
+      endedKinds: new Set(),
+      identities: identity === undefined ? {} : { [kind]: identity },
+    };
+    this.touchGestureRecord = record;
     this.handleTouchStart(y, source, position);
   }
 
   /**
-   * نهاية/إلغاء إيماءة اللمس من مستمع Touch أو مستمع Pointer: يُنفَّذ مرة
-   * واحدة لأول مصدر (touch أو pointer)، ولا يُعاد من المصدر الآخر خلال نافذة
-   * الالتقاط نفسها، فلا يُنفَّذ handleTouchEnd/handleTouchCancel مرتين
-   * لنفس اللمسة. إن لم يصل مصدر البداية أصلاً (مسار احتياطي) فالآلة تنهي
-   * الإيماءة كما هي.
+   * إنهاء الإيماءة فقط لهوية بدأت أو اقترنت بها. تخزين هويات النهايات يجعل
+   * touchend/pointerup المزدوجين آمنين، فيما تمنع الطوابع الزمنية حدثاً قديماً
+   * من إنهاء إيماءة أحدث. إذا لم يوجد سجل (مسار احتياطي) تُعالج النهاية مباشرة.
    */
-  endTouchGesture(source: BottomNavSource, position: number, kind: 'touch' | 'pointer', cancelled: boolean): void {
-    const now = this.now();
-    if (this.touchEndKind !== null
-      && this.touchEndKind !== kind
-      && now - this.touchEndAt < BOTTOM_NAV_GESTURE_END_WINDOW_MS) {
-      return;
+  endTouchGesture(
+    source: BottomNavSource,
+    position: number,
+    kind: TouchGestureKind,
+    cancelled: boolean,
+    identity?: TouchGestureIdentity,
+    eventAt?: number,
+  ): void {
+    const endedAt = eventAt ?? this.now();
+    const current = this.touchGestureRecord;
+    if (current) {
+      if (endedAt < current.startedAt || !current.seenKinds.has(kind)) return;
+      const expectedIdentity = current.identities[kind];
+      if (expectedIdentity !== undefined && identity !== undefined && expectedIdentity !== identity) return;
+      if (current.endedKinds.has(kind)) return;
+      if (current.endedKinds.size > 0) {
+        current.endedKinds.add(kind);
+        return;
+      }
+      current.endedKinds.add(kind);
     }
-    this.touchEndAt = now;
-    this.touchEndKind = kind;
     if (cancelled) this.handleTouchCancel(source, position);
     else this.handleTouchEnd(source, position);
   }
@@ -377,6 +409,8 @@ export class BottomNavDirectionMachine {
   private renewTouchGesture(y: number, x?: number): void {
     this.momentumDirectionValue = null;
     this.settleUntil = 0;
+    this.showHoldUntil = 0;
+    this.lastScrollMovementAt = null;
     this.clearGestureKeepShownInTouch();
     this.stateValue = 'TOUCHING';
     this.lastTouchY = y;
@@ -408,9 +442,9 @@ export class BottomNavDirectionMachine {
       // إن كان الشريط قد ظهر في هذه الإيماءة يبقى الظهور ممسكاً إلى أن تنتهي
       // حركة الزخم (خمول 180ms بلا scroll): لا يُخفيه رجوع الزخم للأعلى.
       if (shown) {
-        this.shownInGesture = true;
-        this.showHoldUntil = this.now() + BOTTOM_NAV_CANCEL_IDLE_MS;
-        this.lastScrollAt = this.now();
+        // الإيماءة اللمسية انتهت (shownInGesture صار false في clearGesture)،
+        // لكن قفل الإخفاء المستقل يحمي الشريط حتى 180ms بعد آخر scroll فعلي.
+        this.showHoldUntil = (this.lastScrollMovementAt ?? this.now()) + BOTTOM_NAV_CANCEL_IDLE_MS;
       }
       this.momentumDirectionValue = direction;
       this.stateValue = 'MOMENTUM';
@@ -440,9 +474,9 @@ export class BottomNavDirectionMachine {
       this.touchCancelled = true;
       this.cancelScrollAt = this.now();
       if (this.shownInGesture) {
-        // الظهور بعد touchcancel يُمسك إلى أن تنتهي حركة التمرير نفسها:
-        // خمول 180ms بلا scroll يُحرر الإمساك (لا يُخفيه صعودها).
-        this.showHoldUntil = this.now() + BOTTOM_NAV_CANCEL_IDLE_MS;
+        // الظهور بعد touchcancel يُمسك 180ms بعد آخر scroll فعلي؛ scroll
+        // لاحق يمدّد القفل، والخمول يحرّره من دون إخفاء الشريط.
+        this.showHoldUntil = (this.lastScrollMovementAt ?? this.now()) + BOTTOM_NAV_CANCEL_IDLE_MS;
       }
     } else {
       this.stateValue = this.idleState();
@@ -462,9 +496,6 @@ export class BottomNavDirectionMachine {
     }
     if (this.stateValue === 'TOUCHING' && this.touchCancelled) {
       this.cancelScrollAt = this.now();
-      if (this.shownInGesture) {
-        this.showHoldUntil = this.now() + BOTTOM_NAV_CANCEL_IDLE_MS;
-      }
     }
   }
 
@@ -472,15 +503,7 @@ export class BottomNavDirectionMachine {
     // سبق settleExpiredCancel: خمول بعد touchcancel يُنهي الإيماءة، لكن
     // عودة التمرير الفعلية بعده مستمرة (WebView) فتُجدَّد ولا تُصفَّر.
     this.settleExpiredCancel();
-    // scroll في الزخم: إن انتهى الظهور من خمول 180ms بلا scroll يُحرر القرار
-    // أولاً؛ وما دام تثبيت الظهور في الزخم ممتداً يُحدَّث آخر وقت scroll.
-    if (this.stateValue === 'MOMENTUM') {
-      this.settleShowHold(this.now());
-      if (this.shownInGesture) {
-        this.showHoldUntil = this.now() + BOTTOM_NAV_CANCEL_IDLE_MS;
-        this.lastScrollAt = this.now();
-      }
-    }
+    this.settleShowHold(this.now());
     if (this.sourceValue !== source) {
       // تبدّل المصدر أثناء الإيماءة يهيّئ خط الأساس فقط ولا يلغي القرار.
       this.syncSource(source, position);
@@ -489,6 +512,14 @@ export class BottomNavDirectionMachine {
     // خط الأساس لكل مصدر على حدة: قراءة scroll التي تخص مصدراً آخر لا تُفسَّر
     // حركةً لهذا المصدر، وأول حدث من المصدر يبدأ من موضعه هو لا من موضع غيره.
     const movement = this.consumeScrollMovement(source, position);
+    // يمتد منع الإخفاء فقط مع تغير حقيقي في موضع التمرير، في كل حالة آلة؛
+    // scroll بلا حركة لا يؤخر انتهاء المهلة.
+    if (movement !== 0) {
+      this.lastScrollMovementAt = this.now();
+      if (this.showHoldUntil !== 0) {
+        this.showHoldUntil = this.lastScrollMovementAt + BOTTOM_NAV_CANCEL_IDLE_MS;
+      }
+    }
     // حدث scroll من المصدر نفسه بعد touchcancel يعني أن التمرير الأصلي ما
     // زال مستمراً: يُجدَّد وقت النشاط ولا يُغلق الإلغاء الإيماءة (iOS WebKit
     // وAndroid WebView).
@@ -532,6 +563,8 @@ export class BottomNavDirectionMachine {
     }
     this.knownPositions.set(source, position);
     this.settleUntil = 0;
+    this.showHoldUntil = 0;
+    this.lastScrollMovementAt = null;
     this.momentumDirectionValue = null;
     this.baselineFor(source, position);
     this.clearGesture();
@@ -583,19 +616,18 @@ export class BottomNavDirectionMachine {
       if (this.hiddenValue) this.setHidden(false);
       return;
     }
-    // الإظهار أثناء MOMENTUM أو بعد انتهاء الإيماءة (عجلة/تمرير): يُمسك الظهور
-    // حتى تنتهي حركة التمرير نفسها: خمول 180ms بلا أي حدث scroll (lastScrollAt
-    // يُحدَّث مع كل scroll في الزخم). حركة الزخم نفسها (رجوعه للأعلى) لا تخفيه.
-    this.shownInGesture = true;
-    this.showHoldUntil = this.now() + BOTTOM_NAV_CANCEL_IDLE_MS;
-    this.lastScrollAt = this.now();
+    // الإظهار خارج اللمس يمسك منع الإخفاء مستقلاً عن هوية الإيماءة؛ يمتد
+    // القفل مع كل حركة scroll فعلية وينتهي بالخمول، سواء بقيت الحالة VISIBLE
+    // أو كانت MOMENTUM. حركة الزخم الصاعدة لا تخفي الشريط أثناء القفل.
+    this.showHoldUntil = (this.lastScrollMovementAt ?? this.now()) + BOTTOM_NAV_CANCEL_IDLE_MS;
     if (this.hiddenValue) this.setHidden(false);
     this.stateValue = 'VISIBLE';
   }
 
   private hideForUp(): void {
-    // بعد ظهور الشريط في الإيماءة نفسها يبقى ظاهراً حتى نهايتها.
-    if (this.shownInGesture) return;
+    this.settleShowHold(this.now());
+    // قفل اللمسة ينتهي معها، أما قفل التمرير فيحمي بعد ذلك حتى الخمول.
+    if (this.shownInGesture || this.showHoldUntil !== 0) return;
     this.gestureDecided = true;
     if (!this.hiddenValue) this.setHidden(true);
     if (this.stateValue !== 'TOUCHING') this.stateValue = 'HIDDEN';
