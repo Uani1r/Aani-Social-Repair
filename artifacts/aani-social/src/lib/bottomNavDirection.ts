@@ -288,6 +288,9 @@ export class BottomNavDirectionMachine {
     identity?: TouchGestureIdentity,
     eventAt?: number,
   ): void {
+    // إيماءة ملغاة لمسها وخمد تمريرها الأصلي انتهت فعلاً؛ لا تُقرن بدايتها
+    // الجديدة بسجل الإيماءة القديمة (وإلا ابتُلعت أول بداية ولم تبدأ إيماءة).
+    this.settleExpiredCancel();
     const startedAt = eventAt ?? this.now();
     const current = this.touchGestureRecord;
     if (current
@@ -443,8 +446,9 @@ export class BottomNavDirectionMachine {
       // حركة الزخم (خمول 180ms بلا scroll): لا يُخفيه رجوع الزخم للأعلى.
       if (shown) {
         // الإيماءة اللمسية انتهت (shownInGesture صار false في clearGesture)،
-        // لكن قفل الإخفاء المستقل يحمي الشريط حتى 180ms بعد آخر scroll فعلي.
-        this.showHoldUntil = (this.lastScrollMovementAt ?? this.now()) + BOTTOM_NAV_CANCEL_IDLE_MS;
+        // لكن قفل الإخفاء المستقل يحمي الشريط 180ms من رفع الإصبع (أو من
+        // آخر scroll بعده)، فلا يخفيه زخم قصير معاكس.
+        this.showHoldUntil = this.now() + BOTTOM_NAV_CANCEL_IDLE_MS;
       }
       this.momentumDirectionValue = direction;
       this.stateValue = 'MOMENTUM';
@@ -474,9 +478,9 @@ export class BottomNavDirectionMachine {
       this.touchCancelled = true;
       this.cancelScrollAt = this.now();
       if (this.shownInGesture) {
-        // الظهور بعد touchcancel يُمسك 180ms بعد آخر scroll فعلي؛ scroll
-        // لاحق يمدّد القفل، والخمول يحرّره من دون إخفاء الشريط.
-        this.showHoldUntil = (this.lastScrollMovementAt ?? this.now()) + BOTTOM_NAV_CANCEL_IDLE_MS;
+        // الظهور بعد touchcancel يُمسك 180ms من الإلغاء (أو آخر scroll بعده)؛
+        // scroll لاحق يمدّد القفل، والخمول يحرّره من دون إخفاء الشريط.
+        this.showHoldUntil = this.now() + BOTTOM_NAV_CANCEL_IDLE_MS;
       }
     } else {
       this.stateValue = this.idleState();
