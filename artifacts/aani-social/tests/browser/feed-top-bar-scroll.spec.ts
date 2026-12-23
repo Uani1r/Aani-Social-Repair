@@ -241,6 +241,9 @@ async function readBottomNav(page: Page) {
       hidden: nav.classList.contains('is-hidden'),
       pointerEvents: style.pointerEvents,
       transitionDuration: style.transitionDuration,
+      transitionProperty: style.transitionProperty,
+      reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      bodyClass: document.body.className,
       visible: rect.bottom > 0 && rect.top < window.innerHeight,
       scrollTop: Math.max(
         window.scrollY || 0,
@@ -570,8 +573,21 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
     const hiddenNav = await readBottomNav(page);
+    expect(hiddenNav.hidden, 'يبقى مخفياً').toBe(true);
     expect(hiddenNav.pointerEvents, 'قابل للنقر أثناء الانتقال').not.toBe('none');
-    expect(hiddenNav.transitionDuration, 'انتقال خفيف لا صفر').not.toBe('0s');
+    // CSS يعطّل الانتقال عمداً مع prefers-reduced-motion؛ WebKit قد يأتي من النظام
+    // بتقليل الحركة فيكون "0s" هو الصحيح، وبلا تقليل يبقى الانتقال الخفيف مطلوباً.
+    if (hiddenNav.reducedMotion) {
+      expect(
+        hiddenNav.transitionDuration,
+        `بلا انتقال مع تقليل الحركة ${JSON.stringify(hiddenNav)}`,
+      ).toBe('0s');
+    } else {
+      expect(
+        hiddenNav.transitionDuration,
+        `انتقال خفيف لا صفر ${JSON.stringify(hiddenNav)}`,
+      ).not.toBe('0s');
+    }
     expect(errors).toEqual([]);
   });
 
