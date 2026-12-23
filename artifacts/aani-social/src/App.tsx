@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
 import { useTheme } from 'next-themes';
 import { Toaster, toast } from 'sonner';
 import { Route, Router as WouterRouter, Switch } from 'wouter';
@@ -44,7 +44,12 @@ import OfficialComposer from '@/features/core-accounts/components/OfficialCompos
 import useAppSession from '@/hooks/useAppSession';
 import useMfaGate from '@/hooks/useMfaGate';
 import MfaChallengePage from '@/pages/MfaChallengePage';
-import { attachForegroundNotificationsOnStartup } from '@/lib/pushNotifications';
+import {
+  attachForegroundNotificationsOnStartup,
+  registerPushNotificationsForNative,
+} from '@/lib/pushNotifications';
+import { createNativePushManager } from '@/lib/pushNative';
+import { createCapacitorNativePushBridge } from '@/lib/capacitorPushBridge';
 import { resetNotificationBanners } from '@/lib/notificationBanner';
 import { useModalBodyScrollLock } from '@/hooks/useModalBodyScrollLock';
 import { useInteractionRealtime } from '@/lib/interactions';
@@ -173,12 +178,29 @@ function App() {
   const { setTheme, resolvedTheme } = useTheme();
   useInteractionRealtime(user?.id);
 
+  // إذن الإشعارات من نظام الهاتف نفسه (Android/iOS) عند أول دخول ناجح
+  // للحساب: بعد اجتياز كل بوابات App وظهور القشرة الرئيسية، لا قبلها.
+  // موافقة النظام واحدة على مستوى الجهاز، وقرار الرفض يُحترم فلا يُعاد الطلب
+  // عند كل تصيير أو إعادة فتح. وبلا إذن ممنوح أو نجاح تسجيل لا يُعرض نجاح؛
+  // وعلى الويب لا يُطلب شيء هنا (مسار الويب الحالي يبقى كما هو).
+  const nativePush = useMemo(() => createNativePushManager(
+    createCapacitorNativePushBridge,
+    async (userId, registration) => {
+      const result = await registerPushNotificationsForNative(userId, registration);
+      if (!result.ok) throw new Error(result.message);
+    },
+  ), []);
+
   // تبديل الحساب أو تسجيل الخروج: تُمسح بطاقات الإشعار ومؤقتاتها ومؤشرات
   // الضغط، فلا تظهر بطاقة حساب سابق لحساب جديد. المتجر عالمي (خارج مكوّن)،
   // فالمسح مطلوب صراحةً عند تغيّر المعرّف.
   useEffect(() => {
     resetNotificationBanners();
   }, [user?.id]);
+  // تبديل الحساب أو الخروج يُبطل نتائج التسجيل السابقة ويسمح بتسجيل جديد.
+  useEffect(() => {
+    nativePush.setAccount(user?.id ?? null);
+  }, [user?.id, nativePush]);
   // فرض التحقق بخطوتين: لا يُعرض التطبيق ولا محتواه قبل aal2 لمن فعّلها،
   // أياً كانت طريقة الدخول (بريد، اسم مستخدم، هاتف، Google أو Apple).
   const mfaGate = useMfaGate(user?.id);
@@ -322,6 +344,20 @@ function App() {
     markAaniWelcomeShown();
   }, []);
   const handleWelcomeFinished = useCallback(() => setWelcomeVisible(false), []);
+  // جاهزية حقيقية للتطبيق: بعد اجتياز الجلسة والملف وMFA وعدم التعطيل
+  // وانتهاء شاشة الترحيب، وظهور القشرة الرئيسية فعلاً.
+  const appReady = gate === 'app'
+    && !authPending
+    && !legalDocument
+    && Boolean(user)
+    && mfaGate.state.status === 'allowed'
+    && suspensionGate.screen === 'none'
+    && welcomeReady
+    && !welcomeVisible;
+  useEffect(() => {
+    if (!appReady || !user) return;
+    void nativePush.onFirstEntry(user.id).catch(() => undefined);
+  }, [appReady, user?.id, nativePush]);
   const welcomeOverlay = welcomeVisible ? (
     <AaniWelcomeAnimation ready={welcomeReady} onFinished={handleWelcomeFinished} />
   ) : null;

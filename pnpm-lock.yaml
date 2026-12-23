@@ -205,6 +205,9 @@ importers:
       '@capacitor/ios':
         specifier: ^8.6.3
         version: 8.6.3(@capacitor/core@8.6.3)
+      '@capacitor/push-notifications':
+        specifier: ^8.1.4
+        version: 8.1.4(@capacitor/core@8.6.3)
       '@mediabunny/aac-encoder':
         specifier: 1.65.2
         version: 1.65.2(mediabunny@1.65.2)
@@ -821,6 +824,11 @@ packages:
     resolution: {integrity: sha512-6J51zrE2pjH5SuQJ7n8WfffDGKeK1N504cydhxiuY5R0gfndyIajnhmhPlyA6BYKXObVC3ylwXPBdwFiInGvTA==}
     peerDependencies:
       '@capacitor/core': ^8.6.0
+
+  '@capacitor/push-notifications@8.1.4':
+    resolution: {integrity: sha512-IX4xB+CW2TFnXLuPvhp6bqUc2sX7PEi3ePEu4A5lIyRaLU1p+XkU4qXE4oVy+CZVLoZidqyR7XixKmjNP/Cpyg==}
+    peerDependencies:
+      '@capacitor/core': '>=8.0.0'
 
   '@commander-js/extra-typings@15.0.0':
     resolution: {integrity: sha512-yeJlba62xqmkgELUsn7356MEnzLLu/fw2x4lofFqGnXh6YysRdEs2BaLeLtg1+KU0AXvMeqQvTTp+3hBEBK+EA==}
@@ -3732,6 +3740,10 @@ snapshots:
       tslib: 2.8.1
 
   '@capacitor/ios@8.6.3(@capacitor/core@8.6.3)':
+    dependencies:
+      '@capacitor/core': 8.6.3
+
+  '@capacitor/push-notifications@8.1.4(@capacitor/core@8.6.3)':
     dependencies:
       '@capacitor/core': 8.6.3
 

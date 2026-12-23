@@ -31,7 +31,7 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf
 const MODAL = read('../components/NotificationsModal.tsx');
 const CARD = read('../components/UserSuggestionCard.tsx');
 const CLIENT = read('./userSuggestions.ts');
-const MIGRATION = read('../../supabase/migrations/20280115000000_aani_user_suggestions.sql');
+const MIGRATION = read('../../supabase/migrations/20280116000000_aani_user_suggestions.sql');
 
 const suggestion = (id: string): UserSuggestion => ({
   id,
@@ -104,8 +104,7 @@ test('تبويب الاقتراحات يعرض بطاقاته وحالاته و�
   assert.equal(branch.includes('visibleItems.map'), false, 'لا بطاقات إشعارات في تبويب الاقتراحات');
   assert.equal(branch.includes('NotificationsSkeleton'), false, 'لا هيكل إشعارات في تبويب الاقتراحات');
   // الإشعارات ومنطقها في الفرع الآخر كما هي.
-  const other = MODAL.slice(MODAL.indexOf('              <PushNotificationsControl'));
-  assert.match(other, /<PushNotificationsControl currentUserId=\{currentUserId\} \/>/);
+  const other = MODAL.slice(MODAL.indexOf('          ) : (', MODAL.indexOf("activeFilter === 'suggestions' ? (")));
   assert.match(other, /visibleItems\.map\(renderCard\)/);
   assert.match(other, /ref=\{sentinelRef\}/);
 });
