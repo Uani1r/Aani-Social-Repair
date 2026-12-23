@@ -36,8 +36,13 @@ export function useRouteScrollMemory(path: string) {
     const returning = mayHaveVisitedRoute(path);
     markRouteVisited(path);
 
-    // الحفظ مستمر مع كل تمرير (حتى لا يُحفظ صفر بعد إعادة الضبط أثناء التنقل)
-    const saveCurrent = () => saveRouteScrollPosition(path, window.scrollY);
+    // الحفظ مستمر مع كل تمرير (حتى لا يُحفظ صفر بعد إعادة الضبط أثناء التنقل).
+    // بعد تغيّر عنوان المتصفح وقبل تنظيف التأثير قد يصل حدث scroll يخصّ المسار
+    // الجديد؛ لا نكتبه تحت المسار المغادر فيمحو آخر موضع محفوظ له (WebKit).
+    const saveCurrent = () => {
+      if (window.location.pathname !== path) return;
+      saveRouteScrollPosition(path, window.scrollY);
+    };
     window.addEventListener('scroll', saveCurrent, { passive: true });
 
     const stopSaving = () => {
