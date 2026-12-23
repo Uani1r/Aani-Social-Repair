@@ -44,6 +44,8 @@ export const BOTTOM_NAV_SHOW_THRESHOLD_PX = 0;
 export const BOTTOM_NAV_SOURCE_SETTLE_MS = 350;
 /** خمول تمرير WebView بعد touchcancel قبل اعتبار الإيماءة قد انتهت فعلاً (ms). */
 export const BOTTOM_NAV_CANCEL_IDLE_MS = 180;
+/** مهلة امتصاص ارتداد الالتصاق بعد عجلة الفأرة (ms). */
+export const BOTTOM_NAV_WHEEL_SETTLE_MS = 600;
 
 export type BottomNavMachineOptions = {
   gestureThresholdPx?: number;
@@ -312,6 +314,9 @@ export class BottomNavDirectionMachine {
     this.clearGesture();
     // عجلة الفأرة: للأسفل تُخفي، وللأعلى تُظهر (كما كان).
     this.applyStandaloneDirection(deltaY > 0 ? 'up' : 'down');
+    // تمرير الالتصاق/الاستعادة الناتج عن العجلة نفسها يُحدّث خط الأساس فقط
+    // ولا يقلب قرار العجلة (Chromium قد يعيد حاوية snap للخلف فيُظهر الشريط).
+    this.settleUntil = this.now() + BOTTOM_NAV_WHEEL_SETTLE_MS;
   }
 
   private consumeScrollMovement(position: number): number {
