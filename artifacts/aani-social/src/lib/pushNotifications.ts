@@ -9,8 +9,7 @@ import {
   type RegistrationInput,
   type StorageLike,
 } from '@/lib/deviceTokens';
-import { createNativePushRegistrar, type NativePlatform } from '@/lib/pushNative';
-import { createCapacitorNativePushBridge } from '@/lib/capacitorPushBridge';
+import type { NativePlatform, NativePushRegistration } from '@/lib/pushNative';
 import {
   createForegroundNotifier,
   shouldAttachForegroundOnStartup,
@@ -353,11 +352,9 @@ export async function registerPushNotifications(
   if (sessionUserId !== userId) return { ok: false, message: 'الحساب النشط لا يطابق هذا الجهاز. أعد تسجيل الدخول.' };
 
   // بيئة الإشعارات أولاً: على iPhone/iPad بلا تثبيت لا يُطلب إذن أبداً.
+  // هذا مسار الويب/PWA وحده؛ تطبيق الهاتف (Capacitor) له مسار واحد في
+  // pushNative + registerPushNotificationsForNative.
   const environment = readPushEnvironment();
-  // تطبيق الهاتف (Capacitor): إذن النظام الأصلي هو المسار — لا نافذة المتصفح
-  // ولا اشتراط الاستقلالية على WebView، ولا مسار Firebase/service worker.
-  const native = nativePlatform();
-  if (native) return registerNativePushNotifications(userId, requestPermission, native);
   if (environment.status === 'ios-install-required') return { ok: false, message: environment.message };
   if (environment.status === 'unsupported') return { ok: false, message: environment.message };
   if (environment.status === 'insecure') return { ok: false, message: environment.message };
@@ -465,19 +462,20 @@ function nativePlatform(): NativePlatform | null {
   }
 }
 
-const registerNativePushBridge = () => createCapacitorNativePushBridge();
-
 /**
- * تسجيل رمز جهاز الهاتف (الذي صدر من النظام بعد إذن النظام) في مسار الأجهزة
- * الحالي: نفس aani_register_device_token وبمنصة الجهاز ومزوّده الصحيحين
- * (apns على iOS وfcm على Android). لا نجاح قبل دليل حفظ الصف على الخادم.
+ * تسجيل رمز جهاز الهاتف في مسار الأجهزة الحالي: نفس aani_register_device_token
+ * وبمنصة الجهاز ومزوّده الصحيحين (apns على iOS وfcm على Android). لا نجاح قبل
+ * دليل حفظ الصف على الخادم، ويتحقق من هوية الحساب قبل الطلب وبعده.
  */
 export async function registerPushNotificationsForNative(
-  registration: { token: string; provider: 'fcm' | 'apns' },
+  userId: string,
+  registration: NativePushRegistration,
 ): Promise<PushRegistrationResult> {
+  if (!userId) return { ok: false, message: 'سجّل الدخول أولاً لتفعيل الإشعارات.' };
   if (!supabaseConfigured) return { ok: false, message: 'قاعدة البيانات غير مهيأة.' };
   const sessionUserId = await readSessionUserId();
   if (!sessionUserId) return { ok: false, message: 'تعذر التحقق من الحساب النشط. أعد تسجيل الدخول ثم حاول مجدداً.' };
+  if (sessionUserId !== userId) return { ok: false, message: 'الحساب النشط لا يطابق هذا الجهاز. أعد تسجيل الدخول.' };
   const platform = nativePlatform();
   if (!platform) return { ok: false, message: 'المسار الأصلي غير متاح على هذا الجهاز.' };
   const installationId = readOrCreateInstallationId(browserStorage());
@@ -489,48 +487,13 @@ export async function registerPushNotificationsForNative(
     provider: registration.provider,
     surface: 'native',
   });
-  return registerDeviceTokenViaRpc(input, 'native');
-}
-
-/**
- * الجهاز الأصلي (Android/iOS): طلب إذن نظام الإشعارات وتسجيل رمز الجهاز.
- * نافذة الإذن من النظام نفسه (Capacitor PushNotifications) بعد أول دخول،
- * والرمز الصادر يُسجَّل بمنصته ومزوّده الصحيحين عبر نفس aani_register_device_token.
- * لا يصل نجاح قبل دليل الصف على الخادم.
- */
-async function registerNativePushNotifications(
-  userId: string,
-  requestPermission: boolean,
-  platform: NativePlatform,
-): Promise<PushRegistrationResult> {
-  const bridge = await registerNativePushBridge();
-  if (!bridge) return { ok: false, message: 'تعذر الوصول إلى إشعارات النظام على هذا الجهاز.' };
-
-  let status = (await bridge.checkPermission()).status;
-  if (status === 'prompt' && requestPermission && !bridge.hasAsked()) bridge.markAsked();
-  if (status === 'prompt' && requestPermission) {
-    status = (await bridge.requestPermission()).status;
-  }
-  if (status === 'denied') return { ok: false, message: PUSH_MESSAGES.denied };
-  if (status !== 'granted') return { ok: false, message: PUSH_MESSAGES.needsPermission };
-
-  try {
-    const registrar = createNativePushRegistrar(bridge);
-    const registration = await registrar.registerOnce(20_000);
-    const installationId = readOrCreateInstallationId(browserStorage());
-    const input = buildRegistrationInput({
-      token: registration.token,
-      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
-      installationId,
-      platform,
-      provider: registration.provider,
-      surface: 'native',
-    });
-    return await registerDeviceTokenViaRpc(input, 'native');
-  } catch (error) {
-    console.error('[push] تعذر تسجيل جهاز الهاتف:', error instanceof Error ? error.message : 'unknown');
-    return { ok: false, message: 'تعذر تسجيل هذا الجهاز في الإشعارات الآن. حاول مجدداً.' };
-  }
+  const result = await registerDeviceTokenViaRpc(input, 'native');
+  if (!result.ok) return result;
+  // تحقق بعد العملية غير المتزامنة: لا يُعتمد نجاح لحساب تبدّل أثناء التسجيل.
+  const afterUserId = await readSessionUserId();
+  if (!afterUserId) return { ok: false, message: 'تعذر التحقق من الحساب النشط بعد التسجيل. أعد المحاولة.' };
+  if (afterUserId !== userId) return { ok: false, message: 'تغيّر الحساب النشط أثناء التسجيل. أعد المحاولة.' };
+  return result;
 }
 
 /**

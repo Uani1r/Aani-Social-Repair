@@ -3,10 +3,8 @@ import { useTheme } from 'next-themes';
 import { toast } from 'sonner';
 import { BellRing } from 'lucide-react';
 
-import {
-  readNativePermissionStatus,
-  readNativePermissionState,
-} from '@/lib/nativePushPermission';
+import { readNativePermissionStatus } from '@/lib/nativePushPermission';
+import type { NativePermissionState } from '@/lib/pushNative';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import {
   profilePreferencesPatch,
@@ -36,10 +34,11 @@ type NotificationCategory = keyof UserPreferences['notifications'];
 
 export type ProfileSettingsPreferenceScreen = 'notifications' | 'appearance' | 'language' | 'media-quality' | 'font-style';
 
-const NOTIFICATION_PERMISSION_LABELS: Record<string, string> = {
+const NOTIFICATION_PERMISSION_LABELS: Record<NativePermissionState, string> = {
   granted: 'مسموح من إعدادات النظام',
   denied: 'مرفوض من إعدادات النظام',
   prompt: 'لم يُطلب إذن النظام بعد',
+  'prompt-with-rationale': 'سيُطلب إذن النظام عند الحاجة',
 };
 
 /**
@@ -48,16 +47,46 @@ const NOTIFICATION_PERMISSION_LABELS: Record<string, string> = {
  * هذا الصف — طلب الإذن نفسه من نظام الهاتف عند أول دخول ناجح وحده.
  */
 function NotificationPermissionState() {
-  const [status, setStatus] = useState<string>(() => readNativePermissionState());
+  const [status, setStatus] = useState<NativePermissionState | null>(null);
   useEffect(() => {
     let active = true;
-    void readNativePermissionStatus().then(next => {
-      if (active) setStatus(next);
-    });
-    return () => { active = false; };
+    const refresh = () => {
+      void readNativePermissionStatus().then(next => {
+        if (active) setStatus(next);
+      });
+    };
+    refresh();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', refresh);
+    let removeAppState: (() => void) | null = null;
+    void (async () => {
+      try {
+        const { App } = await import('@capacitor/app');
+        if (!active) return;
+        const handle = await App.addListener('appStateChange', ({ isActive }) => {
+          if (active && isActive) refresh();
+        });
+        if (!active) {
+          void handle.remove();
+          return;
+        }
+        removeAppState = () => { void handle.remove(); };
+      } catch {
+        // بلا Capacitor (الويب): يبقى visibilitychange وfocus كافيين.
+      }
+    })();
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', refresh);
+      removeAppState?.();
+      removeAppState = null;
+    };
   }, []);
 
-  const known = Object.keys(NOTIFICATION_PERMISSION_LABELS).includes(status);
   return (
     <div className="profile-settings-row profile-settings-privacy no-notifications-device-status">
       <div className="profile-settings-copy">
@@ -66,7 +95,7 @@ function NotificationPermissionState() {
           إذن الإشعارات
         </span>
         <span className="profile-settings-description">
-          {known ? NOTIFICATION_PERMISSION_LABELS[status] : 'إذن المتصفح (الويب)'}
+          {status ? NOTIFICATION_PERMISSION_LABELS[status] : 'جارٍ التحقق من إذن النظام…'}
         </span>
       </div>
     </div>

@@ -23,33 +23,16 @@ export function nativePushAskedKey(): string {
   return PUSH_ASKED_KEY;
 }
 
-/** حالة إذن نظام الإشعارات: على الويب من Notification، وعلى الهاتف من Capacitor. */
-export type NativePermissionReading = {
-  status: NativePermissionEvent;
-  /** هل سبق أن سألنا النظام؟ الرفض لا يُعاد طلبه. */
-  asked: boolean;
-};
-
 /** منصة التطبيق الأصلي كما يعيدها Capacitor.getPlatform(). */
 export type NativePlatform = 'android' | 'ios';
 
-/** نوع إشعار النظام: يختلف إلغاء التسجيل وعرض النافذة بين المنصتين. */
-export type NativePermissionEvent = 'granted' | 'denied' | 'prompt';
+/** حالة إذن نظام الإشعارات كما يعيدها Capacitor. */
+export type NativePermissionState = 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied';
 
+/** عقد موحّد لحالة إذن النظام: الحالة النصية + هل سبق أن طُلب من التطبيق. */
 export type NativePermissionStatus = {
-  /** حالة إذن النظام كما يقرأها Capacitor من النظام نفسه. */
-  status: NativePermissionEvent;
-  /** على iOS: نظام الإشعارات الأصلي يعرض نافذة النظام هنا وحدها. */
-  promptWindow: boolean;
-};
-
-export type NativePermissionCheck = {
-  /** هل جهاز أصلي مدعوم لهذا المسار؟ (android أو ios فقط) */
-  native: boolean;
-  platform: NativePlatform | null;
-  /** هل فعل المستخدم رفضه من قبل؟ (حتى لا يُعاد الطلب عند كل إعادة فتح) */
+  status: NativePermissionState;
   asked: boolean;
-  status: NativePermissionStatus;
 };
 
 /** مزوّد الإشعارات الأصلي المقابل: FCM على Android وAPNs على iOS. */
@@ -61,21 +44,36 @@ export type NativePushRegistration = {
   provider: NativePushProvider;
 };
 
+export type NativePushRegistrationHandlers = {
+  onRegistration: (registration: NativePushRegistration) => void;
+  onRegistrationError: (error: string) => void;
+};
+
+export type NativePushListenerCleanup = {
+  remove: () => Promise<void>;
+};
+
 export type NativePushBridge = {
   /** يقرأ المنصة الفعلية من Capacitor.getPlatform()؛ لا صيغة موحّدة. */
   platform: () => NativePlatform | null;
   /** هل جسر Capacitor أصلي في هذه الصفحة؟ */
   isNative: () => boolean;
-  /** هل سبق رفضه؟ يُحفظ محلياً كي لا يُعاد طلب الإذن في كل مرة. */
+  /** هل سبق أن حاول التطبيق طلب الإذن؟ يُحفظ محلياً كي لا يُعاد تلقائياً. */
   hasAsked: () => boolean;
   markAsked: () => void;
   checkPermission: () => Promise<NativePermissionStatus>;
   requestPermission: () => Promise<NativePermissionStatus>;
-  addRegistrationListener: (listener: (registration: NativePushRegistration) => void) => Promise<void>;
-  addRegistrationErrorListener: (listener: (error: string) => void) => Promise<void>;
+  /** يثبّت المستمعين معاً ويعيد مرجع إزالتهم؛ لا يُبدأ register قبل اكتمالها. */
+  registerForToken: (handlers: NativePushRegistrationHandlers) => Promise<NativePushListenerCleanup>;
   /** يبدأ التسجيل في نظام الإشعارات (يعرض نافذة الإذن إن لم يُمنح). */
   register: () => Promise<void>;
   unregister: () => Promise<void>;
+};
+
+export type NativePushEntryResult = {
+  permissionRequested: boolean;
+  registered: boolean;
+  token: string | null;
 };
 
 /**
@@ -86,24 +84,22 @@ export function nativePushProviderFor(platform: NativePlatform): NativePushProvi
   return platform === 'ios' ? 'apns' : 'fcm';
 }
 
-/** هل يجوز طلب إذن النظام الآن؟ بعد الدخول الناجح أُضيف في App، وبلا رفض سابق. */
+/** هل يجوز طلب إذن النظام الآن؟ بعد الدخول الناجح أُضيف في App، وبلا طلب سابق. */
 export function shouldRequestNativePermission(input: {
   entered: boolean;
   asked: boolean;
-  status: NativePermissionEvent;
-  hasWindow: boolean;
+  status: NativePermissionState;
 }): boolean {
-  // أول دخول ناجح فقط، وبلا إذن سابق؛ الرفض لا يُعاد، والمنح لا يعيد النافذة.
-  if (!input.entered || !input.hasWindow) return false;
-  if (input.status !== 'prompt') return false;
+  if (!input.entered) return false;
+  if (input.status === 'granted' || input.status === 'denied') return false;
   return !input.asked;
 }
 
 /**
- * تسجيل رمز الجهاز الأصلي: يُنشئ التسجيل في نظام الإشعارات مرة واحدة،
- * ينتظر رمز الجهاز الصادر من النظام نفسه، ثم يعيد الرمز والمزوّد لمن يسجله
- * في مسار الأجهزة الحالي. لا نجاح قبل صدور رمز من النظام؛ إعادة النداء
- * لا تستدعي register مرتين في وقت واحد.
+ * تسجيل رمز الجهاز الأصلي: يثبّت مستمعي registration وregistrationError
+ * أولاً، ثم يبدأ register وينتظر أول رمز صالح أو خطأ أو المهلة. تُزال المستمعات
+ * كلها في جميع الحالات، وأي حدث متأخر بعد الانتهاء يُهمل. إعادة النداء لا
+ * تستدعي register مرتين في وقت واحد.
  */
 export function createNativePushRegistrar(bridge: NativePushBridge) {
   let inflight: Promise<NativePushRegistration> | null = null;
@@ -114,42 +110,64 @@ export function createNativePushRegistrar(bridge: NativePushBridge) {
     if (!native) {
       return Promise.reject(new Error('المسار الأصلي غير متاح على هذا الجهاز.'));
     }
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
     const promise = new Promise<NativePushRegistration>((resolve, reject) => {
-      const finish = (error: Error | null, value?: NativePushRegistration) => {
+      let settled = false;
+      let cleanup: (() => Promise<void>) | null = null;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+
+      const settle = (action: () => void) => {
         if (settled) return;
         settled = true;
-        if (timer !== null) clearTimeout(timer);
-        if (error) reject(error);
-        else resolve(value as NativePushRegistration);
-      };
-      timer = setTimeout(() => {
-        finish(new Error('لم يُصدر نظام الإشعارات رمز جهاز لهذا الجهاز بعد.'));
-      }, timeoutMs);
-      const guard = (action: () => Promise<unknown>) => {
-        try {
-          action().catch(error => finish(
-            error instanceof Error ? error : new Error(String(error)),
-          ));
-        } catch (error) {
-          finish(error instanceof Error ? error : new Error(String(error)));
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        const remove = cleanup;
+        cleanup = null;
+        if (remove) {
+          void remove().catch(() => undefined).then(action);
+        } else {
+          action();
         }
       };
-      // يُسجَّل الرمز بعد نجاح التسجيل في نظام الإشعارات وحده (أول رمز صالح
-      // يكفي)، والمزوّد من المنصة نفسها (APNs على iOS، FCM على Android).
-      guard(() => bridge.addRegistrationListener(registration => {
-        const token = typeof registration?.token === 'string' ? registration.token.trim() : '';
-        if (!token) {
-          finish(new Error('لم يُصدر نظام الإشعارات رمزاً صالحاً لهذا الجهاز.'));
+      const succeed = (value: NativePushRegistration) => settle(() => resolve(value));
+      const fail = (error: Error) => settle(() => reject(error));
+
+      timer = setTimeout(() => {
+        fail(new Error('لم يُصدر نظام الإشعارات رمز جهاز لهذا الجهاز بعد.'));
+      }, timeoutMs);
+
+      // يُثبَّت المستمعان أولاً؛ register لا يُستدعى قبل اكتمال التثبيت.
+      const setup = bridge.registerForToken({
+        onRegistration: registration => {
+          if (settled) return;
+          const token = typeof registration?.token === 'string' ? registration.token.trim() : '';
+          if (!token) {
+            fail(new Error('لم يُصدر نظام الإشعارات رمزاً صالحاً لهذا الجهاز.'));
+            return;
+          }
+          succeed({ token, provider: nativePushProviderFor(native) });
+        },
+        onRegistrationError: message => {
+          if (settled) return;
+          fail(new Error(message || 'تعذر تسجيل الجهاز في نظام الإشعارات.'));
+        },
+      });
+
+      Promise.resolve(setup).then(listener => {
+        cleanup = listener.remove;
+        if (settled) {
+          const remove = cleanup;
+          cleanup = null;
+          void remove().catch(() => undefined);
           return;
         }
-        finish(null, { token, provider: nativePushProviderFor(native) });
-      }));
-      guard(() => bridge.addRegistrationErrorListener(message => {
-        finish(new Error(message || 'تعذر تسجيل الجهاز في نظام الإشعارات.'));
-      }));
-      guard(() => bridge.register());
+        return Promise.resolve(bridge.register()).catch(error => {
+          fail(error instanceof Error ? error : new Error(String(error)));
+        });
+      }).catch(error => {
+        fail(error instanceof Error ? error : new Error(String(error)));
+      });
     });
     inflight = promise;
     void promise.then(
@@ -184,10 +202,11 @@ export function nativePushPermissionSource(): 'native' {
   return 'native';
 }
 
-/** حالة إذن النظام كما تعيدها واجهة Capacitor: 'prompt' | 'granted' | 'denied'. */
-export function nativePushPermissionStatus(read: string | undefined): NativePermissionEvent {
+/** تحويل حالة Capacitor النصية إلى قيمة العقد الموحّد. */
+export function nativePushPermissionStatus(read: string | undefined): NativePermissionState {
   if (read === 'granted') return 'granted';
   if (read === 'denied') return 'denied';
+  if (read === 'prompt-with-rationale') return 'prompt-with-rationale';
   return 'prompt';
 }
 
@@ -202,65 +221,129 @@ export function nativePushRegistrationEvent(): string {
 }
 
 /**
- * الخطاف الذي يُستدعى بعد أول دخول ناجح للحساب (ظهور القشرة) بلا طلب إذن
- * قبل ذلك. تُقرأ الحالة من جسر Capacitor وحده: لا طلب على الويب (نافذة
- * المتصفح قد تشترط تفاعلاً)، ولا طلب ثانٍ بعد المنح أو الرفض.
+ * مدير الإشعارات الأصلية:
+ * - إذن نظام التشغيل حالة على مستوى الجهاز (asked محفوظ في الجسر).
+ * - تسجيل الرمز عملية مرتبطة بالحساب الحالي، وتُعاد عند تبديل الحساب.
+ * - userId يُمرَّر صراحةً، والجيل يمنع أي نتيجة متأخرة من حساب سابق.
+ * - لا نجاح تسجيل قبل تأكيد الخادم (registerToken يرمي عند الفشل).
  */
 export function createNativePushManager(
   createBridge: () => Promise<NativePushBridge | null>,
-  registerToken: (input: { token: string; provider: NativePushProvider }) => Promise<void>,
+  registerToken: (userId: string, registration: NativePushRegistration) => Promise<void>,
   options: { timeoutMs?: number } = {},
 ) {
   const timeoutMs = options.timeoutMs ?? 20_000;
-  let requested = false;
-  let inFlight: Promise<{ requested: boolean; token: string | null }> | null = null;
   const bridgeCache: { current: NativePushBridge | null } = { current: null };
+  let accountId: string | null = null;
+  let generation = 0;
+  let registeredUserId: string | null = null;
+  let registeredToken: string | null = null;
+  let inFlight: {
+    userId: string;
+    generation: number;
+    promise: Promise<NativePushEntryResult>;
+  } | null = null;
 
-  const runOnce = async (): Promise<{ requested: boolean; token: string | null }> => {
-    // جسر واحد لكل عمر الصفحة: مستمعو التسجيل لا يُضافون مرتين ولا يتراكمون.
+  const isCurrent = (userId: string, token: number) => (
+    accountId === userId && generation === token
+  );
+
+  const emptyResult = (permissionRequested = false): NativePushEntryResult => ({
+    permissionRequested,
+    registered: false,
+    token: null,
+  });
+
+  const runOnce = async (userId: string, token: number): Promise<NativePushEntryResult> => {
     if (!bridgeCache.current) bridgeCache.current = await createBridge();
+    if (!isCurrent(userId, token)) return emptyResult();
     const bridge = bridgeCache.current;
-    if (!bridge || !bridge.isNative()) return { requested: false, token: null };
+    if (!bridge || !bridge.isNative()) return emptyResult();
     const platform = bridge.platform();
-    if (!platform) return { requested: false, token: null };
-    // التحقق من الجلسة وهوية الحساب قبل أي طلب — يُمرَّر من المستدعي على الويب.
+    if (!platform) return emptyResult();
+
     const checked = await bridge.checkPermission();
+    if (!isCurrent(userId, token)) return emptyResult();
     let status = checked.status;
+    let permissionRequested = false;
+
     if (shouldRequestNativePermission({
       entered: true,
       asked: checked.asked,
       status,
-      hasWindow: checked.promptWindow,
     })) {
-      // إذن النظام يُطلب من النظام نفسه هنا وحده، وبعد أول دخول ناجح.
+      // إذن النظام يُطلب من النظام نفسه هنا وحده، وبعد أول دخول مؤهل.
       bridge.markAsked();
-      requested = true;
-      status = await bridge.requestPermission();
+      permissionRequested = true;
+      const requested = await bridge.requestPermission();
+      if (!isCurrent(userId, token)) return emptyResult(permissionRequested);
+      status = requested.status;
     }
-    if (status !== 'granted') return { requested: status === 'denied' || requested, token: null };
-    // إذن النظام ممنوح (مسبقاً أو الآن): لا نافذة أخرى، نتحقق من التسجيل ونكمله.
-    requested = true;
+    if (status !== 'granted') return emptyResult(permissionRequested);
 
     const registrar = createNativePushRegistrar(bridge);
-    const registration = await registrar.registerOnce(timeoutMs);
-    // لا نجاح قبل تأكيد الخادم: التسجيل في مسار الأجهزة الحالي يعيد دليل النجاح.
-    await registerToken(registration);
-    return { requested: true, token: registration.token };
+    let registration: NativePushRegistration;
+    try {
+      registration = await registrar.registerOnce(timeoutMs);
+    } catch (error) {
+      if (!isCurrent(userId, token)) return emptyResult(permissionRequested);
+      throw error;
+    }
+    if (!isCurrent(userId, token)) return emptyResult(permissionRequested);
+
+    try {
+      // لا نجاح قبل تأكيد الخادم: التسجيل في مسار الأجهزة يعيد دليل النجاح.
+      await registerToken(userId, registration);
+    } catch (error) {
+      if (!isCurrent(userId, token)) return emptyResult(permissionRequested);
+      throw error;
+    }
+    if (!isCurrent(userId, token)) return emptyResult(permissionRequested);
+
+    registeredUserId = userId;
+    registeredToken = registration.token;
+    return { permissionRequested, registered: true, token: registration.token };
   };
 
   return {
-    /** أول دخول ناجح فقط: يفحص الإذن ويطلب إذن النظام إن لم يُسأل. */
-    onFirstEntry(): Promise<{ requested: boolean; token: string | null }> {
-      if (inFlight) return inFlight;
-      if (requested) return Promise.resolve({ requested: false, token: null });
-      inFlight = runOnce().then(result => {
+    /** عند تغيّر الحساب أو الخروج: تُبطل نتائج الحساب السابق ويُسمح بتسجيل جديد. */
+    setAccount(userId: string | null): void {
+      if (accountId === userId) return;
+      accountId = userId;
+      generation += 1;
+      inFlight = null;
+      registeredUserId = null;
+      registeredToken = null;
+    },
+    /** أول دخول مؤهل للحساب: إذن النظام مرة واحدة، ثم تسجيل رمز لهذا الحساب. */
+    onFirstEntry(userId: string): Promise<NativePushEntryResult> {
+      if (!userId) return Promise.resolve(emptyResult());
+      if (accountId !== userId) {
+        accountId = userId;
+        generation += 1;
         inFlight = null;
-        return result;
-      }, error => {
-        inFlight = null;
-        throw error;
-      });
-      return inFlight;
+        registeredUserId = null;
+        registeredToken = null;
+      }
+      if (registeredUserId === userId) {
+        return Promise.resolve({
+          permissionRequested: false,
+          registered: true,
+          token: registeredToken,
+        });
+      }
+      if (inFlight && inFlight.userId === userId && inFlight.generation === generation) {
+        return inFlight.promise;
+      }
+      const token = generation;
+      const promise = runOnce(userId, token);
+      const entry = { userId, generation: token, promise };
+      inFlight = entry;
+      void promise.then(
+        () => { if (inFlight === entry) inFlight = null; },
+        () => { if (inFlight === entry) inFlight = null; },
+      );
+      return promise;
     },
   };
 }

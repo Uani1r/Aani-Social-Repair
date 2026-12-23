@@ -50,7 +50,6 @@ import {
 } from '@/lib/pushNotifications';
 import { createNativePushManager } from '@/lib/pushNative';
 import { createCapacitorNativePushBridge } from '@/lib/capacitorPushBridge';
-import { supabaseConfigured } from '@/lib/supabase';
 import { resetNotificationBanners } from '@/lib/notificationBanner';
 import { useModalBodyScrollLock } from '@/hooks/useModalBodyScrollLock';
 import { useInteractionRealtime } from '@/lib/interactions';
@@ -186,8 +185,8 @@ function App() {
   // وعلى الويب لا يُطلب شيء هنا (مسار الويب الحالي يبقى كما هو).
   const nativePush = useMemo(() => createNativePushManager(
     createCapacitorNativePushBridge,
-    async registration => {
-      const result = await registerPushNotificationsForNative(registration);
+    async (userId, registration) => {
+      const result = await registerPushNotificationsForNative(userId, registration);
       if (!result.ok) throw new Error(result.message);
     },
   ), []);
@@ -198,6 +197,10 @@ function App() {
   useEffect(() => {
     resetNotificationBanners();
   }, [user?.id]);
+  // تبديل الحساب أو الخروج يُبطل نتائج التسجيل السابقة ويسمح بتسجيل جديد.
+  useEffect(() => {
+    nativePush.setAccount(user?.id ?? null);
+  }, [user?.id, nativePush]);
   // فرض التحقق بخطوتين: لا يُعرض التطبيق ولا محتواه قبل aal2 لمن فعّلها،
   // أياً كانت طريقة الدخول (بريد، اسم مستخدم، هاتف، Google أو Apple).
   const mfaGate = useMfaGate(user?.id);
@@ -322,12 +325,6 @@ function App() {
     onboardingComplete,
   });
 
-  useEffect(() => {
-    // بعد أول دخول ناجح للحساب فقط (اجتياز كل بوابات App وظهور القشرة الرئيسية).
-    if (gate !== 'app' || !user || !supabaseConfigured) return;
-    void nativePush.onFirstEntry().catch(() => undefined);
-  }, [gate, user, nativePush]);
-
   // شاشة الانتظار تُعرض حتى تُحسم حالة الجلسة فعلياً — مهلة 2500ms تحرر
   // حالة التحميل فقط، ولا تُحوّل الحالة غير المحسومة إلى "غير مسجل" ولا
   // تعرض تسجيل الدخول قبل تأكيد غياب الجلسة (الجلسة المتأخرة تُطبَّق فور
@@ -347,6 +344,20 @@ function App() {
     markAaniWelcomeShown();
   }, []);
   const handleWelcomeFinished = useCallback(() => setWelcomeVisible(false), []);
+  // جاهزية حقيقية للتطبيق: بعد اجتياز الجلسة والملف وMFA وعدم التعطيل
+  // وانتهاء شاشة الترحيب، وظهور القشرة الرئيسية فعلاً.
+  const appReady = gate === 'app'
+    && !authPending
+    && !legalDocument
+    && Boolean(user)
+    && mfaGate.state.status === 'allowed'
+    && suspensionGate.screen === 'none'
+    && welcomeReady
+    && !welcomeVisible;
+  useEffect(() => {
+    if (!appReady || !user) return;
+    void nativePush.onFirstEntry(user.id).catch(() => undefined);
+  }, [appReady, user?.id, nativePush]);
   const welcomeOverlay = welcomeVisible ? (
     <AaniWelcomeAnimation ready={welcomeReady} onFinished={handleWelcomeFinished} />
   ) : null;

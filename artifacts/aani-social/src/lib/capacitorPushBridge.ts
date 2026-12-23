@@ -1,10 +1,12 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
 import type {
+  NativePermissionState,
   NativePermissionStatus,
   NativePlatform,
   NativePushBridge,
   NativePushRegistration,
+  NativePushRegistrationHandlers,
 } from '@/lib/pushNative';
 
 /**
@@ -56,11 +58,16 @@ function toNativePlatform(value: string): NativePlatform | null {
   return null;
 }
 
-/** حالة إذن النظام من Capacitor: 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied'. */
-function toPermissionStatus(value: string | undefined): NativePermissionStatus {
-  if (value === 'granted') return { status: 'granted', promptWindow: true };
-  if (value === 'denied') return { status: 'denied', promptWindow: true };
-  return { status: 'prompt', promptWindow: true };
+/** تحويل نتيجة Capacitor إلى العقد الموحّد دون تغليف الحالة داخل status ثانياً. */
+function toPermissionState(value: string | undefined): NativePermissionState {
+  if (value === 'granted') return 'granted';
+  if (value === 'denied') return 'denied';
+  if (value === 'prompt-with-rationale') return 'prompt-with-rationale';
+  return 'prompt';
+}
+
+function toPermissionStatus(value: string | undefined, asked: boolean): NativePermissionStatus {
+  return { status: toPermissionState(value), asked };
 }
 
 function platform(): NativePlatform | null {
@@ -77,26 +84,36 @@ export async function createCapacitorNativePushBridge(): Promise<NativePushBridg
     markAsked,
     checkPermission: async () => {
       const result = await PushNotifications.checkPermissions();
-      return { status: toPermissionStatus(result.receive), promptWindow: true };
+      return toPermissionStatus(result.receive, readAsked());
     },
     requestPermission: async () => {
       // نافذة إذن النظام الأصلية وحدها: Capacitor يسأل النظام مباشرة.
       const result = await PushNotifications.requestPermissions();
-      return { status: toPermissionStatus(result.receive), promptWindow: true };
+      return toPermissionStatus(result.receive, readAsked());
     },
-    addRegistrationListener: async listener => {
-      await PushNotifications.addListener('registration', value => {
-        const registration: NativePushRegistration = {
-          token: typeof value?.value === 'string' ? value.value : '',
-          provider: platform() === 'ios' ? 'apns' : 'fcm',
-        };
-        listener(registration);
-      });
-    },
-    addRegistrationErrorListener: async listener => {
-      await PushNotifications.addListener('registrationError', value => {
-        listener(typeof value?.error === 'string' ? value.error : '');
-      });
+    registerForToken: async ({
+      onRegistration,
+      onRegistrationError,
+    }: NativePushRegistrationHandlers) => {
+      // يُثبَّت المستمعان معاً، ثم يُعاد مرجع إزالتهما لاستدعائه في finally.
+      const handles = await Promise.all([
+        PushNotifications.addListener('registration', value => {
+          const provider = platform() === 'ios' ? 'apns' : 'fcm';
+          const registration: NativePushRegistration = {
+            token: typeof value?.value === 'string' ? value.value : '',
+            provider,
+          };
+          onRegistration(registration);
+        }),
+        PushNotifications.addListener('registrationError', value => {
+          onRegistrationError(typeof value?.error === 'string' ? value.error : '');
+        }),
+      ]);
+      return {
+        remove: async () => {
+          await Promise.all(handles.map(handle => handle.remove()));
+        },
+      };
     },
     register: () => PushNotifications.register(),
     unregister: () => PushNotifications.unregister(),
