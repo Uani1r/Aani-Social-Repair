@@ -5,9 +5,10 @@
  *   - الكتلة الواحدة بترتيب LTR: شعار AaniBrandLogo الرسمي ثم الفاصل العمودي ثم
  *     اسم المستخدم من cleanUsername(person?.username) — بلا كبسولة ولا خلفية ولا
  *     إطار ولا ظل.
- *   - CSS الكتلة والشعار والفاصل والاسم بالقيم المطلوبة (gap 10px، الفاصل 1×18
- *     بلون rgba(255,255,255,0.25) بلا انكماش، الاسم #F1F1F1 وزن 600 تباعد 0.3px
- *     ارتفاع سطر 1، القصّ بـellipsis مع min-width: 0).
+ *   - CSS الكتلة والشعار والفاصل والاسم بالقيم المطلوبة (gap 0 ومسافتان
+ *     مستقلتان 3px ثم 8px، الفاصل 1×25 بلون rgba(255,255,255,0.25) بلا انكماش،
+ *     الشعار 26px بلا خلفية، الاسم #F1F1F1 وزن 600 تباعد 0.3px ارتفاع سطر 1،
+ *     القصّ بـellipsis مع min-width: 0).
  *   - التثبيت الكامل للشريط (fixed أعلى النافذة) وتعويض ارتفاعه في التدفق،
  *     وموضع مؤشر التحديث الخاص بصفحة الملف وحدها — بلا تغيير مواضع الرئيسية
  *     والبحث والريلز ولا منطق التحديث.
@@ -63,7 +64,7 @@ test('الكتلة داخل الشريط: AaniBrandLogo ثم الفاصل ثم �
   assert.equal(/\bshadow-/.test(block), false, 'لا ظل على الكتلة');
 });
 
-test('CSS الكتلة: flex وLTR ومسافتان مستقلتان (1px ثم 8px) وإزاحة 2px نحو الغلاف', () => {
+test('CSS الكتلة: flex وLTR ومسافتان مستقلتان (3px ثم 8px) وإزاحة 2px نحو الغلاف', () => {
   const identity = cssRule(PROFILE_CSS, '.profile-header-identity');
   assert.match(identity, /display:\s*flex/);
   assert.match(identity, /align-items:\s*center/);
@@ -78,7 +79,7 @@ test('CSS الكتلة: flex وLTR ومسافتان مستقلتان (1px ثم 8
   assert.equal(/border-radius/.test(identity), false, 'لا كبسولة');
 
   const logo = cssRule(PROFILE_CSS, '.profile-header-logo');
-  assert.match(logo, /height:\s*28px/, 'صندوق الشعار 28px = رمز ظاهر نحو 25px مع إطار القصّ');
+  assert.match(logo, /height:\s*26px/, 'صندوق الشعار 26px = رمز ظاهر نحو 23.2px مع إطار القصّ');
   assert.match(logo, /background:\s*transparent/);
   assert.match(logo, /flex-shrink:\s*0/);
   assert.equal(/margin-left/.test(logo), false, 'المسافة الأولى على الفاصل لا على الشعار');
@@ -87,7 +88,7 @@ test('CSS الكتلة: flex وLTR ومسافتان مستقلتان (1px ثم 8
   assert.match(separator, /flex-shrink:\s*0/);
   assert.match(separator, /width:\s*1px/);
   assert.match(separator, /height:\s*25px/);
-  assert.match(separator, /margin-left:\s*1px/, 'Gap 1 بين الشعار والفاصل = 1px');
+  assert.match(separator, /margin-left:\s*3px/, 'Gap 1 بين الشعار والفاصل = 3px');
   assert.match(separator, /background:\s*rgba\(255,\s*255,\s*255,\s*0\.25\)/);
 
   const name = cssRule(PROFILE_CSS, '.profile-header-username');
