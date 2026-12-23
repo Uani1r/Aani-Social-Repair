@@ -338,9 +338,19 @@ export class BottomNavDirectionMachine {
       if (endedAt < current.startedAt || !current.seenKinds.has(kind)) return;
       const expectedIdentity = current.identities[kind];
       if (expectedIdentity !== undefined && identity !== undefined && expectedIdentity !== identity) return;
-      if (current.endedKinds.has(kind)) return;
+      if (current.endedKinds.has(kind)) {
+        // نهاية غير ملغاة بعد إلغاء pointercancel (تمرير المتصفح): اللمسة انتهت
+        // فعلاً، فلا تبقى الإيماءة في TOUCHING ويُظهرها ارتداد تمرير لاحق.
+        if (!cancelled && this.stateValue === 'TOUCHING' && this.touchCancelled) {
+          this.handleTouchEnd(source, position);
+        }
+        return;
+      }
       if (current.endedKinds.size > 0) {
         current.endedKinds.add(kind);
+        if (!cancelled && this.stateValue === 'TOUCHING' && this.touchCancelled) {
+          this.handleTouchEnd(source, position);
+        }
         return;
       }
       current.endedKinds.add(kind);
