@@ -22,6 +22,7 @@ const APP_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const readSource = (relative: string): string => readFileSync(`${APP_ROOT}${relative}`, 'utf8');
 
 const stage = readSource('components/story/StoryMediaStage.tsx');
+const branchHasNoPreventDefault = (source: string): boolean => !source.includes('preventDefault');
 const signedMedia = readSource('components/SignedMedia.tsx');
 const avatar = readSource('components/Avatar.tsx');
 const strip = readSource('components/stories/StoriesStrip.tsx');
@@ -71,6 +72,7 @@ test('سمات الصورة وانتقال القصة والفلاتر والت�
   // المؤقت يتقدم عند نجاح الصورة وعند فشلها كما كان.
   assert.equal(imageBranch.includes('onLoad={() => onMediaReady?.(currentStory.id)}'), true, 'onLoad لا يعلن جاهزية الوسيط');
   assert.equal(imageBranch.includes("'[story image] تعذر تحميل صورة القصة:'"), true, 'تحذير فشل الصورة غائب');
+  assert.equal(branchHasNoPreventDefault(imageBranch), true, 'onError يلغي الحدث فيعطّل إعادة المحاولة');
   assert.equal(imageBranch.includes('onMediaReady?.(currentStory.id)'), true, 'onError لا يعلن جاهزية الوسيط');
   // الفيديو كما هو بلا SignedVideo ولا تغيير في أحداثه.
   const videoStart = stage.search(/<video\s+ref=/);
@@ -90,6 +92,49 @@ test('SignedImage يعيد محاولة واحدة محدودة ويمسح ال�
   assert.equal(signedMedia.includes('forgetMediaFailure(src);'), true, 'مسح الرابط الفاشل غائب');
   assert.equal(signedMedia.includes('setNonce(value => value + 1);'), true, 'إعادة الطلب غير موجودة');
   assert.equal(signedMedia.includes('if (event.defaultPrevented || autoRetriedRef.current) return;'), true, 'إعادة المحاولة غير محدودة');
+  // حالة الانتظار والفشل تعرضان بديلاً ظاهراً بدل صورة مكسورة، وليس قصة نصية.
+  assert.equal(signedMedia.includes('MEDIA_PENDING_PLACEHOLDER'), true, 'بديل الانتظار غائب');
+  assert.equal(signedMedia.includes('MEDIA_FAILED_PLACEHOLDER'), true, 'بديل الفشل غائب');
+  assert.equal(signedMedia.includes('mediaDisplayState(url, settled)'), true, 'حالة العرض لا تفرّق بين الانتظار والفشل');
+  assert.equal(signedMedia.includes('data-aani-media-state="pending"'), true, 'حالة الانتظار غير معلنة');
+  assert.equal(signedMedia.includes('data-aani-media-state="failed"'), true, 'حالة الفشل غير معلنة');
+});
+
+test('onError في StoryMediaStage لا يعطّل إعادة المحاولة داخل SignedImage', () => {
+  // SignedImage ينادي onError الخاص بالمستدعي أولاً ثم يقرر إعادة المحاولة،
+  // فلا يُلغى السلوك ما لم يوقف المستدعي الحدث صراحةً.
+  const errorStart = signedMedia.indexOf('onError={event => {');
+  assert.ok(errorStart > -1, 'معالج onError غائب في SignedImage');
+  const errorBlock = signedMedia.slice(errorStart, signedMedia.indexOf('}}', errorStart));
+  const callerIndex = errorBlock.indexOf('rest.onError?.(event);');
+  const guardIndex = errorBlock.indexOf('if (event.defaultPrevented || autoRetriedRef.current) return;');
+  const retryIndex = errorBlock.indexOf('forgetMediaFailure(src);');
+  assert.ok(callerIndex > -1 && guardIndex > callerIndex && retryIndex > guardIndex, 'ترتيب onError وإعادة المحاولة تغيّر');
+  // وStoryMediaStage لا يلغي الحدث ولا يمنع إعادة المحاولة ولا يخفي الصورة.
+  assert.equal(stage.includes('preventDefault'), false, 'StoryMediaStage يلغي حدث فشل الصورة فيمنع إعادة المحاولة');
+  assert.equal(
+    stage.split('onMediaReady?.(currentStory.id)').length - 1,
+    5,
+    'عدد نداءات onMediaReady تغيّر (فيديو onLoadedData/onPlaying/onError + صورة onLoad/onError)',
+  );
+});
+
+test('طبقات العرض والتفاعل والتنقل لم تتغير', () => {
+  // فلتر القصة وطبقة تغطيته.
+  assert.equal(stage.includes('currentStoryFilterOverlay && ('), true, 'طبقة تغطية الفلتر غائبة');
+  assert.equal(stage.includes('mixBlendMode: currentStoryFilterOverlay.blend'), true, 'دمج تغطية الفلتر تغيّر');
+  // طبقات النص والرسم والملصقات المتحركة حسب المؤقت.
+  assert.equal(stage.includes('currentStory.timed_texts.map((timedText, index) => {'), true, 'حلقة الطبقات الموقّتة تغيّرت');
+  assert.equal(stage.includes('<StoryDrawingLayer'), true, 'طبقة الرسم غائبة');
+  assert.equal(stage.includes('<StoryImageSticker'), true, 'طبقة ملصق الصورة غائبة');
+  assert.equal(stage.includes('{textLayer.text}'), true, 'طبقة النص غائبة');
+  assert.equal(stage.includes('drawStoryStroke'), true, 'رسم الخطوط تغيّر');
+  // شريط الوصف ومناطق التنقل واللمس.
+  assert.equal(stage.includes('showUI && currentStory.caption && currentStory.media_url'), true, 'شريط الوصف تغيّر');
+  assert.equal(stage.includes('onClick={onNextStory}'), true, 'منطقة القصة التالية غائبة');
+  assert.equal(stage.includes('onClick={onPreviousStory}'), true, 'منطقة القصة السابقة غائبة');
+  assert.equal(stage.includes('onClick={onToggleShowUI}'), true, 'منطقة إظهار الواجهة غائبة');
+  assert.equal(stage.includes('onPauseChange(true)') && stage.includes('onPauseChange(false)'), true, 'إيقاف المؤقت عند اللمس تغيّر');
 });
 
 test('شريط القصص وصورة صاحب القصة: مسار موقّع وإعادة محاولة محدودة ثم الأيقونة الافتراضية', () => {
