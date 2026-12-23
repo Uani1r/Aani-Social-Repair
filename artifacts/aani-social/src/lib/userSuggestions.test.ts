@@ -1,0 +1,245 @@
+/**
+ * اختبارات مركزة لتبويب «الاقتراحات» في شاشة الإشعارات.
+ *
+ * ما يُثبت فعلياً هنا:
+ *   - عقود المصادر: التبويب الخامس، شريط التمرير الأفقي، الحالات المستقلة،
+ *     التحميل عند اختيار التبويب وحده، بطاقة الاقتراح، وعدم لمس الإشعارات.
+ *   - عقود الترحيل: دالة RPC واحدة بهوية auth.uid()، استبعادات الحظر
+ *     والتعطيل والمتابعة والطلب المعلق، الدمج 2:1، والترتيب الثابت.
+ *   - دوال العميل النقية: البذرة، الدمج بلا تكرار، التخطي، وحالة المتابعة.
+ *
+ * لا يُشغَّل هنا SQL على قاعدة (لا وصول لبيئة اختبار من هذه البيئة).
+ */
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+import {
+  createSuggestionSeed,
+  filterDismissedSuggestions,
+  isSuggestionResolved,
+  mergeSuggestionPages,
+  suggestionReasonLabel,
+  type UserSuggestion,
+} from './userSuggestionsCore.ts';
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+
+const MODAL = read('../components/NotificationsModal.tsx');
+const CARD = read('../components/UserSuggestionCard.tsx');
+const CLIENT = read('./userSuggestions.ts');
+const MIGRATION = read('../../supabase/migrations/20280115000000_aani_user_suggestions.sql');
+
+const suggestion = (id: string): UserSuggestion => ({
+  id,
+  username: `user_${id}`,
+  full_name: `مستخدم ${id}`,
+  display_name: '',
+  avatar_url: null,
+  is_private: false,
+  follows_me: false,
+  mutual_count: 0,
+  reason: 'discovery',
+  reason_name: null,
+});
+
+test('التبويب الخامس «الاقتراحات» يأتي بعد المتابعات، والشريط قابل للتمرير الأفقي', () => {
+  assert.match(MODAL, /type NotificationFilter = 'all' \| 'likes' \| 'comments' \| 'follows' \| 'suggestions' \| 'none';/);
+  const follows = MODAL.indexOf("{ id: 'follows', label: 'المتابعات' }");
+  const suggestions = MODAL.indexOf("{ id: 'suggestions', label: 'الاقتراحات' }");
+  assert.ok(follows > 0, 'تبويب المتابعات موجود');
+  assert.ok(suggestions > follows, 'تبويب الاقتراحات بعد المتابعات');
+  assert.equal(MODAL.includes("{ id: 'suggestions', label: 'الاقتراحات' },"), true);
+
+  const tablist = MODAL.slice(MODAL.indexOf('role="tablist"'), MODAL.indexOf('FILTER_TABS.map'));
+  assert.match(tablist, /flex shrink-0 flex-nowrap gap-1/);
+  assert.match(tablist, /overflow-x-auto/);
+  assert.match(tablist, /overscroll-x-contain/);
+  assert.match(tablist, /\[scrollbar-width:none\]/);
+  assert.match(tablist, /\[&::-webkit-scrollbar\]:hidden/);
+  // لا flex-1 على التبويبات: لا ضغط نصوص ولا تداخل على عرض الهاتف.
+  assert.equal(/flex-1/.test(MODAL.slice(MODAL.indexOf('FILTER_TABS.map'), MODAL.indexOf('</div>', MODAL.indexOf('FILTER_TABS.map')))), false);
+  assert.match(MODAL, /min-h-9 shrink-0 whitespace-nowrap rounded-full px-3\.5/);
+});
+
+test('حالات الاقتراحات مستقلة عن الإشعارات، وتحميلها عند اختيار التبويب فقط', () => {
+  for (const stateName of [
+    'suggestions', 'suggestionsLoading', 'suggestionsLoadingMore',
+    'suggestionsError', 'suggestionsHasMore', 'dismissedSuggestionIds',
+  ]) {
+    assert.match(MODAL, new RegExp(`const \\[${stateName}, set`), `الحالة المستقلة ${stateName}`);
+  }
+  assert.match(MODAL, /const SUGGESTIONS_PAGE_SIZE = 20;/);
+  assert.match(MODAL, /suggestionsSeedRef\.current = createSuggestionSeed\(\);/);
+  assert.match(MODAL, /if \(!isOpen \|\| activeFilter !== 'suggestions'\) return;/);
+  assert.match(MODAL, /suggestionsRequestedRef\.current = true;/, 'لا إعادة تحميل عند العودة للتبويب');
+  assert.match(MODAL, /offset,\n\s*seed: suggestionsSeedRef\.current,/, 'البذرة ثابتة لكل صفحات الجلسة');
+  assert.match(MODAL, /suggestionsOffsetRef\.current = replace \? rows\.length/, 'ترقيم مستقل عن الإشعارات');
+  // خطأ الاقتراحات منفصل عن خطأ الإشعارات.
+  assert.equal(/setError\([^)]*suggestionsError/.test(MODAL), false);
+  assert.equal(/setSuggestionsError\([^)]*setError/.test(MODAL), false);
+  // بيانات الإشعارات لا تُمسّ عند تبديل التبويب: لا setItems داخل مسار الاقتراحات.
+  const suggestionsBlock = MODAL.slice(MODAL.indexOf('loadSuggestionsPage = useCallback'), MODAL.indexOf('const visibleItems'));
+  assert.equal(suggestionsBlock.includes('setItems'), false, 'لا تغيير لقائمة الإشعارات');
+  assert.equal(suggestionsBlock.includes('supabase.channel'), false, 'لا تغيير لمنطق Realtime');
+});
+
+test('تبويب الاقتراحات يعرض بطاقاته وحالاته وحدها بلا بطاقات إشعارات', () => {
+  assert.match(MODAL, /activeFilter === 'suggestions' \? \(/);
+  const branch = MODAL.slice(
+    MODAL.indexOf("activeFilter === 'suggestions' ? ("),
+    MODAL.indexOf('          ) : (', MODAL.indexOf("activeFilter === 'suggestions' ? (")),
+  );
+  assert.match(branch, /<ListSkeleton count=\{5\}/, 'هيكل تحميل المطابق للبطاقات');
+  assert.match(branch, /لا توجد اقتراحات حالياً/, 'حالة الفراغ');
+  assert.match(branch, /تعذر تحميل الاقتراحات:/, 'حالة الخطأ');
+  assert.match(branch, /loadSuggestionsPage\(0, true\)/, 'إعادة المحاولة');
+  assert.match(branch, /<UserSuggestionCard/, 'بطاقة الاقتراح');
+  assert.match(branch, /suggestionsLoadingMore && <ListSkeleton count=\{2\}/, 'هيكل تحميل المزيد');
+  assert.match(branch, /!suggestionsHasMore &&/, 'نهاية القائمة');
+  assert.equal(branch.includes('PushNotificationsControl'), false, 'لا عناصر إشعارات في تبويب الاقتراحات');
+  assert.equal(branch.includes('visibleItems.map'), false, 'لا بطاقات إشعارات في تبويب الاقتراحات');
+  assert.equal(branch.includes('NotificationsSkeleton'), false, 'لا هيكل إشعارات في تبويب الاقتراحات');
+  // الإشعارات ومنطقها في الفرع الآخر كما هي.
+  const other = MODAL.slice(MODAL.indexOf('              <PushNotificationsControl'));
+  assert.match(other, /<PushNotificationsControl currentUserId=\{currentUserId\} \/>/);
+  assert.match(other, /visibleItems\.map\(renderCard\)/);
+  assert.match(other, /ref=\{sentinelRef\}/);
+});
+
+test('«تحميل المزيد» في الاقتراحات لا يشغّل تحميل الإشعارات، والعكس صحيح', () => {
+  const scrollStart = MODAL.indexOf('onScroll={event =>');
+  const onScroll = MODAL.slice(scrollStart, scrollStart + 900);
+  assert.match(onScroll, /if \(activeFilter === 'suggestions'\) \{/);
+  assert.match(onScroll, /loadSuggestionsPage\(suggestionsOffsetRef\.current, false\)/);
+  assert.match(onScroll, /loadMoreRef\.current\?\.\(\)/);
+  // مراقب الإشعارات لا يعمل داخل تبويب الاقتراحات.
+  assert.match(MODAL, /if \(!isOpen \|\| activeFilter === 'suggestions' \|\| !hasMore \|\| loading \|\| loadingMore \|\| error\) return undefined;/);
+});
+
+test('بطاقة الاقتراح: صورة موقّعة، اسم في سطر واحد، @اسم، سبب، متابعة وتخطٍّ', () => {
+  assert.match(CARD, /import \{ SignedImage \} from '@\/components\/SignedMedia';/);
+  assert.match(CARD, /import FitSingleLineName from '@\/components\/FitSingleLineName';/);
+  assert.match(CARD, /import FollowButton from '@\/components\/FollowButton';/);
+  assert.equal(/<img\b/.test(CARD), false, 'لا صورة مباشرة لروابط وسائط التطبيق');
+  assert.match(CARD, /<SignedImage/);
+  assert.match(CARD, /<FitSingleLineName/);
+  assert.match(CARD, /@\{username\}/, 'اسم المستخدم مسبوقاً بـ@');
+  assert.match(CARD, /suggestionReasonLabel\(user\)/, 'سبب الاقتراح');
+  assert.match(CARD, /targetUserId=\{user\.id\}/);
+  assert.match(CARD, /currentUserId=\{currentUserId\}/);
+  assert.match(CARD, /isPrivate=\{user\.is_private\}/);
+  assert.match(CARD, /followsMe=\{user\.follows_me\}/);
+  assert.match(CARD, /aria-label="تخطي الاقتراح"/);
+  assert.match(CARD, /onDismiss\(user\.id\)/);
+  // فتح الملف الشخصي عبر رد المستضيف، والأزرار لا تفتحه.
+  assert.match(CARD, /if \(\(event\.target as HTMLElement\)\.closest\('a, button'\)\) return;/);
+  assert.match(MODAL, /onOpenProfile=\{navigateToProfile\}/);
+  assert.match(MODAL, /setLocation\(`\/profile\/\$\{encodeURIComponent\(userId\)\}`\)/);
+});
+
+test('المتابعة والتخطي يُزيلان البطاقة، والحساب الخاص يتبع requestSent', () => {
+  assert.match(CARD, /subscribeToFollowState\(user\.id/);
+  assert.match(CARD, /isSuggestionResolved/);
+  assert.match(MODAL, /onResolved=\{dismissSuggestion\}/);
+  assert.match(MODAL, /const next = new Set\(previous\);\s*\n\s*next\.add\(userId\);/);
+  assert.equal(isSuggestionResolved({ following: true, requestSent: false }), true, 'متابعة مؤكدة');
+  assert.equal(isSuggestionResolved({ following: false, requestSent: true }), true, 'طلب متابعة مُرسل');
+  assert.equal(isSuggestionResolved({ following: false, requestSent: false }), false, 'لا شيء بعد');
+  // الدمج لا يعيد المرشح نفسه بين الصفحات.
+  const merged = mergeSuggestionPages([suggestion('a'), suggestion('b')], [suggestion('b'), suggestion('c')]);
+  assert.deepEqual(merged.map(item => item.id), ['a', 'b', 'c']);
+  assert.deepEqual(filterDismissedSuggestions(merged, new Set(['b'])).map(item => item.id), ['a', 'c']);
+  assert.match(MODAL, /filterDismissedSuggestions\(suggestions, dismissedSuggestionIds\)/);
+});
+
+test('البذرة جديدة لكل جلسة وتُثبَّت داخل الجلسة، وسبب الاقتراح نص واضح', () => {
+  const first = createSuggestionSeed(1_700_000_000_000);
+  const second = createSuggestionSeed(1_700_000_000_001);
+  assert.notEqual(first, second);
+  assert.match(first, /^[a-z0-9]+-[a-z0-9]+$/);
+  assert.equal(suggestionReasonLabel({ reason: 'mutual', reason_name: null }), 'لديكم أصدقاء مشتركون');
+  assert.equal(suggestionReasonLabel({ reason: 'follower_connection', reason_name: null }), 'يتابعه شخص من دائرتك');
+  assert.equal(suggestionReasonLabel({ reason: 'discovery', reason_name: null }), 'حساب مقترح لك');
+  assert.equal(suggestionReasonLabel({ reason: 'discovery', reason_name: 'نص القاعدة' }), 'نص القاعدة');
+});
+
+test('العميل يستدعي RPC واحدة ويرفع الخطأ بدل قائمة فارغة', () => {
+  assert.match(CLIENT, /supabase\.rpc\(USER_SUGGESTIONS_RPC, \{/);
+  assert.match(CLIENT, /p_limit: limit/);
+  assert.match(CLIENT, /p_offset: offset/);
+  assert.match(CLIENT, /p_seed: seed/);
+  assert.match(CLIENT, /if \(error\) throw new Error\(error\.message \|\| 'تعذر تحميل الاقتراحات\.'\);/);
+  assert.equal(/\.from\('profiles'\)/.test(CLIENT), false, 'لا استعلام جداول من المتصفح');
+});
+
+test('الترحيل: دالة واحدة بهوية auth.uid() وبلا هوية من الوسائط', () => {
+  const signature = MIGRATION.slice(0, MIGRATION.indexOf('language plpgsql'));
+  for (const column of [
+    'id uuid', 'username text', 'full_name text', 'display_name text', 'avatar_url text',
+    'is_private boolean', 'follows_me boolean', 'mutual_count integer',
+    'reason text', 'reason_name text',
+  ]) {
+    assert.ok(signature.includes(column), `العمود ${column}`);
+  }
+  assert.match(MIGRATION, /public\.aani_get_user_suggestions\(\s*p_limit integer default 20,\s*p_offset integer default 0,\s*p_seed text default ''\s*\)/);
+  assert.match(MIGRATION, /v_user_id uuid := auth\.uid\(\);/);
+  assert.match(MIGRATION, /raise exception 'Authentication is required' using errcode = '42501';/);
+  assert.equal(/p_user_id/.test(MIGRATION), false, 'لا معرّف مستخدم من الوسائط');
+});
+
+test('الترحيل يستبعد الحساب الحالي والمعطّل والمتابَع والطلب المعلق والحظر بالاتجاهين', () => {
+  assert.match(MIGRATION, /p\.id <> v_user_id/);
+  assert.match(MIGRATION, /and p\.is_deactivated = false/);
+  assert.match(MIGRATION, /from public\.follows as existing\s*\n\s*where existing\.follower_id = v_user_id\s*\n\s*and existing\.following_id = p\.id/);
+  assert.match(MIGRATION, /from public\.follow_requests as pending\s*\n\s*where pending\.requester_id = v_user_id\s*\n\s*and pending\.recipient_id = p\.id/);
+  // الحظر: العمودان معاً في الاتجاهين، بلا COALESCE.
+  assert.match(MIGRATION, /b\.blocker_id = v_user_id\s*\n\s*and \(\s*\n\s*b\.blocked_id = p\.id\s*\n\s*or b\.blocked_user_id = p\.id/);
+  assert.match(MIGRATION, /b\.blocker_id = p\.id\s*\n\s*and \(\s*\n\s*b\.blocked_id = v_user_id\s*\n\s*or b\.blocked_user_id = v_user_id/);
+  assert.equal(/coalesce\(b\.blocked/i.test(MIGRATION), false, 'لا COALESCE يُسقط أحد العمودين');
+  // لا استبعاد للحساب الخاص لمجرد أنه خاص.
+  assert.equal(/and not p\.is_private/.test(MIGRATION), false);
+});
+
+test('الترحيل: Social ثم Discovery بدمج 2:1 وترتيب ثابت قبل LIMIT/OFFSET', () => {
+  // الروابط: أصدقاء الأصدقاء وصلة المتابعين، وعدّ DISTINCT.
+  assert.match(MIGRATION, /friend_of_friend as \(\s*\n\s*select\s*\n\s*graph\.following_id as candidate_id,\s*\n\s*graph\.follower_id as via_id\s*\n\s*from my_following as mine\s*\n\s*join public\.follows as graph\s*\n\s*on graph\.follower_id = mine\.user_id/);
+  assert.match(MIGRATION, /follower_connection as \(\s*\n\s*select\s*\n\s*graph\.following_id as candidate_id,\s*\n\s*graph\.follower_id as via_id\s*\n\s*from my_followers as mine/);
+  assert.match(MIGRATION, /count\(distinct link\.via_id\)::integer as mutual_count/);
+  assert.match(MIGRATION, /from friend_of_friend as link\s*\n\s*union\s*\n\s*select link\.candidate_id, link\.via_id\s*\n\s*from follower_connection as link/, 'اتحاد بلا تكرار للرابط');
+  // Social تنازلياً حسب mutual_count، وDiscovery بترتيب مشتق من seed.
+  assert.match(MIGRATION, /order by\s*\n\s*counts\.mutual_count desc,\s*\n\s*md5\(v_user_id::text \|\| eligible\.id::text \|\| v_seed\)/);
+  assert.match(MIGRATION, /discovery_ranked as \([\s\S]*md5\(v_user_id::text \|\| eligible\.id::text \|\| v_seed\)/);
+  // الدمج 2:1: عنصران Social ثم Discovery واحد لكل دورة.
+  assert.match(MIGRATION, /\(ranked\.rn - 1\) \/ 2 as bucket,/);
+  assert.match(MIGRATION, /0::integer as side,/);
+  assert.match(MIGRATION, /\(ranked\.rn - 1\) % 2 as slot/);
+  assert.match(MIGRATION, /ranked\.rn - 1 as bucket,\s*\n\s*1::integer as side,/);
+  assert.match(MIGRATION, /order by mixed\.bucket, mixed\.side, mixed\.slot, mixed\.id/);
+  assert.match(MIGRATION, /row_number\(\) over \(\s*\n\s*order by mixed\.bucket, mixed\.side, mixed\.slot, mixed\.id\s*\n\s*\) as position/);
+  assert.match(MIGRATION, /order by ordered\.position\s*\n\s*limit v_limit\s*\n\s*offset v_offset;/);
+  // أسباب الاقتراح.
+  assert.match(MIGRATION, /when 'mutual' then 'لديكم أصدقاء مشتركون'/);
+  assert.match(MIGRATION, /when 'follower_connection' then 'يتابعه شخص من دائرتك'/);
+  assert.match(MIGRATION, /else 'حساب مقترح لك'/);
+});
+
+test('الترحيل: SECURITY DEFINER مقيد، وسحب EXECUTE من PUBLIC وanon', () => {
+  assert.match(MIGRATION, /security definer/);
+  assert.match(MIGRATION, /set search_path = ''/);
+  assert.match(MIGRATION, /revoke all on function public\.aani_get_user_suggestions\(integer, integer, text\) from public;/);
+  assert.match(MIGRATION, /revoke all on function public\.aani_get_user_suggestions\(integer, integer, text\) from anon;/);
+  assert.match(MIGRATION, /grant execute on function public\.aani_get_user_suggestions\(integer, integer, text\) to authenticated;/);
+  // لا مخرجات لبيانات الحظر أو قوائم المتابعة الخامة.
+  const returnsStart = MIGRATION.lastIndexOf('returns table (');
+  const returns = MIGRATION.slice(returnsStart, MIGRATION.indexOf('language plpgsql', returnsStart));
+  assert.equal(/blocker_id|blocked_id|blocked_user_id|follower_id|following_id|via_id/.test(returns), false, 'مخرجات محددة فقط');
+});
+
+test('الترحيل لا يضيف فهارس مكررة ولا يطبَّق تلقائياً', () => {
+  assert.equal(/create (unique )?index/i.test(MIGRATION), false, 'لا فهارس جديدة بلا دليل EXPLAIN');
+  assert.equal(/explain \(analyze, buffers\)\s*\n\s*select/i.test(MIGRATION), false, 'التحقق اليدوي معلَّق لا منفَّذ');
+  // الملف داخل المستودع وحده: لا اتصال قاعدة ولا نشر من التطبيق.
+  assert.equal(/insert into|update public\.|delete from/i.test(MIGRATION), false, 'لا كتابة بيانات');
+});
