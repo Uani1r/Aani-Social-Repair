@@ -1183,6 +1183,32 @@ test('آلة اتجاه الشريط السفلي: تبدّل المصدر أث�
   assert.equal(machine.state, 'MOMENTUM');
 });
 
+test('آلة اتجاه الشريط السفلي: انخفاض scrollTop بمقدار 1px في الزخم يُظهر الشريط فوراً', () => {
+  const changes: boolean[] = [];
+  const machine = new BottomNavDirectionMachine((hidden) => changes.push(hidden), {
+    now: () => 0,
+  });
+  machine.reset();
+  assert.equal(machine.hidden, false, 'يبدأ الشريط ظاهراً');
+
+  // 1) إيماءة صاعدة تُخفي الشريط، ثم رفع الإصبع ينقل الآلة إلى MOMENTUM.
+  machine.handleTouchStart(300, 'window', 400);
+  machine.handleTouchMove(294);
+  assert.equal(machine.hidden, true, 'الصاعدة تُخفي الشريط');
+  machine.handleTouchEnd('window', 400);
+  assert.equal(machine.state, 'MOMENTUM');
+
+  // 2) عودة المحتوى للأسفل: scrollTop ينقص 1px والمصدر نفسه ⇒ إظهار فوري
+  // رغم أن تسلسل اللمس انتهى والآلة في الزخم.
+  machine.handleScroll('window', 399);
+  assert.equal(machine.hidden, false, 'انخفاض scrollTop 1px في الزخم يُظهر الشريط');
+  assert.equal(changes[changes.length - 1], false);
+
+  // 3) استمرار الحركة الصاعدة أثناء مهلة الزخم لا يخفي الشريط خلافاً لقرار الإظهار.
+  machine.handleScroll('window', 420);
+  assert.equal(machine.hidden, false, 'الصعود في الزخم لا يخفي الشريط بعد إظهاره');
+});
+
 test('هيكل اللوحة: زر إغلاق في القائمة والأقسام، ورجوع في القسم وحده', () => {
   const shell = readFileSync(new URL('../components/console/ConsoleShell.tsx', import.meta.url), 'utf8');
   assert.match(shell, /data-testid="console-close"/);

@@ -1356,6 +1356,59 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     expect(errors).toEqual([]);
   });
 
+  test('الزخم بعد رفع الإصبع: انخفاض scrollTop 1px يعكس الاتجاه ويُظهر الشريط في Feed وReels', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page);
+    await scrollWindowTo(page, 300);
+    await waitForBottomNavHidden(page, true, 'Feed: تمرير للأسفل يُخفي');
+
+    // إيماءة صاعدة كاملة تُخفي الشريط ثم رفع الإصبع ينقل الآلة إلى الزخم.
+    const feedDispatched = await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 288 },
+      { type: 'touchend', y: 288 },
+    ]);
+    test.skip(feedDispatched !== 'dispatched', `synthetic touch unavailable: ${feedDispatched}`);
+    // عودة المنشور السابق: انخفاض scrollTop بمقدار 1px بعد انتهاء اللمس.
+    await scrollWindowTo(page, 299);
+    await waitForBottomNavHidden(page, false, 'Feed: انخفاض scrollTop 1px في الزخم يُظهر الشريط');
+
+    await navigateHarness(page, '/reels');
+    await page.waitForTimeout(400);
+    await expect(page.locator('.reels-container')).toBeVisible();
+    expect(
+      await page.evaluate(() => {
+        const container = document.querySelector<HTMLElement>('.reels-container');
+        return container ? getComputedStyle(container).scrollSnapType : null;
+      }),
+      'scroll-snap-type: y mandatory محفوظ في الريلز',
+    ).toContain('y mandatory');
+
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (!container) return;
+      // عزل اتجاه الشريط عن الالتصاق التلقائي أثناء الاختبار فقط.
+      container.style.scrollSnapType = 'none';
+      container.scrollTop = 200;
+    });
+    await waitForBottomNavHidden(page, true, 'Reels: تمرير الحاوية للأسفل يُخفي');
+
+    const reelsDispatched = await dispatchTouchSequence(page, [
+      { type: 'touchstart', y: 300 },
+      { type: 'touchmove', y: 288 },
+      { type: 'touchend', y: 288 },
+    ], '.reels-container');
+    test.skip(reelsDispatched !== 'dispatched', `synthetic touch unavailable: ${reelsDispatched}`);
+    // عودة المنشور السابق: انخفاض scrollTop بمقدار 1px في مصدر .reels-container.
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (container) container.scrollTop -= 1;
+    });
+    await waitForBottomNavHidden(page, false, 'Reels: انخفاض scrollTop 1px في الزخم يُظهر الشريط');
+    expect(errors).toEqual([]);
+  });
+
   test('التنقل المتكرر لا يكرر مستمعي اللمس والتمرير ولا يسبب أخطاء', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
