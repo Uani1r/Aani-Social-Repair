@@ -562,8 +562,13 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await page.evaluate(() => window.scrollTo(0, 320));
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
       .toBeGreaterThan(0);
-    // النزول يُخفي الشريط السفلي؛ حركة قصيرة للأعلى تُظهره ليبقى قابلاً للنقر
-    // بينما الصفحة ما زالت بعيدة عن أعلاها.
+    // انتظر حتى يصل حدث التمرير للأسفل فعلاً فيُخفى الشريط (WebKit قد يدمج
+    // حدثي تمرير متتاليين قبل أن يقرأهما التطبيق)، ثم حركة قصيرة للأعلى تُظهره
+    // ليبقى قابلاً للنقر بينما الصفحة ما زالت بعيدة عن أعلاها.
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(true);
     await page.evaluate(() => window.scrollTo(0, 300));
     await expect.poll(
       () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
