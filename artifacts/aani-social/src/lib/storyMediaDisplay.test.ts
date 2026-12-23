@@ -18,6 +18,14 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+import {
+  forgetMediaFailure,
+  imageKitSignatureState,
+  resolveMediaUrl,
+  resolveMediaUrlSync,
+} from '@/lib/mediaAccess';
+import { supabase } from '@/lib/supabase';
+
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const readSource = (relative: string): string => readFileSync(`${APP_ROOT}${relative}`, 'utf8');
 
@@ -144,6 +152,48 @@ test('شريط القصص وصورة صاحب القصة: مسار موقّع و
   assert.equal(avatar.includes('if (retryCount === 0)'), true, 'إعادة المحاولة في Avatar غير محدودة');
   assert.equal(avatar.includes('forgetMediaFailure(profile?.avatar_url)'), true, 'Avatar لا يمسح الرابط الفاشل');
   assert.equal(avatar.includes('<DefaultAvatar'), true, 'الأيقونة الافتراضية غائبة بعد الفشل');
+});
+
+test('فشل تحميل رابط موقّع صالح زمنياً يطلب توقيعاً جديداً فعلياً لا نفس الرابط', async () => {
+  const image = 'https://ik.imagekit.io/anisocial/aani/u-story-retry/photo.png';
+  const sig = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0';
+  const validRaw = `${image}?ik-t=${Math.floor(Date.now() / 1000) + 3600}&ik-s=${sig}`;
+  const fresh = `${image}?ik-t=4102444800&ik-s=${sig}`;
+  const auth = supabase.auth as unknown as Record<string, unknown>;
+  const originalGetSession = auth.getSession;
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+  auth.getSession = async () => ({ data: { session: { access_token: 't' } }, error: null });
+  globalThis.fetch = (async (input: unknown) => {
+    calls.push(String(input));
+    return { ok: true, status: 200, json: async () => ({ url: fresh, expire: 4_102_444_800 }) };
+  }) as unknown as typeof fetch;
+  try {
+    assert.equal(imageKitSignatureState(validRaw), 'valid', 'الرابط المخزّن ليس صالحاً زمنياً في هذا الاختبار');
+    // قبل فشل التحميل: الرابط الصالح يُعرض بلا أي طلب توقيع.
+    assert.equal(resolveMediaUrlSync(validRaw), validRaw);
+    assert.equal(calls.length, 0, 'طلب توقيع بلا سبب');
+    // فشل تحميل <img>: SignedImage ينادي forgetMediaFailure ثم يزيد nonce.
+    forgetMediaFailure(validRaw);
+    // المسار المتزامن لا يعيد الرابط الفاشل نفسه، فتنتقل الصورة إلى الانتظار.
+    assert.equal(
+      resolveMediaUrlSync(validRaw),
+      null,
+      'المسار المتزامن سيعيد الرابط الفاشل نفسه فلا يتغير src ولا يُعاد التحميل',
+    );
+    // المحاولة الفعلية تطلب توقيعاً جديداً من الخادم وتعيد رابطاً مختلفاً.
+    const resolved = await resolveMediaUrl(validRaw);
+    assert.equal(calls.length, 1, 'لم يُرسل طلب توقيع جديد بعد فشل التحميل');
+    assert.equal(calls[0].startsWith('/api/media/imagekit-sign?path='), true, 'لم يُطلب الموقّع من الخادم');
+    assert.equal(resolved, fresh, 'المحاولة لم تعرض الرابط الموقّع الجديد');
+    assert.notEqual(resolved, validRaw, 'المحاولة أعادت الرابط الفاشل نفسه');
+    // التنزيل التالي من الذاكرة: لا طلب إضافي ولا حلقة إعادة محاولة.
+    assert.equal(await resolveMediaUrl(validRaw), fresh);
+    assert.equal(calls.length, 1, 'تكرر طلب التوقيع بعد نجاحه');
+  } finally {
+    globalThis.fetch = originalFetch;
+    auth.getSession = originalGetSession;
+  }
 });
 
 test('قواعد التوقيع الصارمة لم تُخفَّف', () => {

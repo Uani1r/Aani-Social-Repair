@@ -241,7 +241,10 @@ test('mediaAccess: الصورة المنتهية تُوقَّع من الخاد�
   const source = readSource('lib/mediaAccess.ts');
   // الحالة تُقرأ من الرابط المخزَّن قبل أي طلب.
   assert.equal(source.includes('export function imageKitSignatureState'), true);
-  assert.equal(source.includes("if (state === 'video' || state === 'valid') return raw;"), true);
+  // الفيديو يُعاد كما هو، والتوقيع الصالح يُعاد كما هو إلا عند تجديد قسري.
+  assert.equal(source.includes("if (state === 'video') return raw;"), true);
+  assert.equal(source.includes("const forceResign = state === 'valid' && forcedImageKitResigns.delete(path);"), true);
+  assert.equal(source.includes("if (state === 'valid' && !forceResign) return readCached(key) ?? raw;"), true);
   // لا يُعرض رابط منتهٍ ولا يُطلب ملف بلا توقيع.
   assert.equal(source.includes('const onFailure = IMAGEKIT_SIGNING_ENABLED ? null : raw;'), true);
   // التوقيع ليس مشروطاً بعلم البناء: الصورة المنتهية تُوقَّع دائماً من الخادم.
@@ -262,7 +265,10 @@ test('mediaAccess المتزامن: المنتهي لا يُعرض، والفي�
   const source = readSource('lib/mediaAccess.ts');
   // الحالة تُقرأ مرة واحدة في المسار المتزامن أيضاً.
   assert.equal(source.includes('const state = imageKitSignatureState(value);'), true);
-  assert.equal(source.includes("if (state === 'video' || state === 'valid') return value;"), true);
+  assert.equal(
+    source.includes("if (state === 'video' || (state === 'valid' && !forcedImageKitResigns.has(imageKitPath))) {"),
+    true,
+  );
   // خارج الوضع الصارم: صورة بلا توقيع تبقى معروضة (أفضل جهد) فلا تتعطّل صور
   // حساب يسمح بالروابط غير الموقّعة.
   assert.equal(

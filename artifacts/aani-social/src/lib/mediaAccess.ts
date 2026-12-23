@@ -279,6 +279,12 @@ const urlCache = new Map<string, CacheEntry>();
 const pendingRequests = new Map<string, Promise<string | null>>();
 /** طلبات توقيع ImageKit الجارية، مفتاحها المسار — تمنع تكرار الطلب نفسه. */
 const pendingImageKitRequests = new Map<string, Promise<string | null>>();
+/**
+ * مسارات ImageKit ذات توقيع مخزَّن سليم فشل تحميل صورتها: يُجبر الطلب التالي
+ * على توقيع جديد من الخادم مرة واحدة، لأن إعادة الرابط الصالح نفسه لا تغيّر
+ * `src` فلا يعيد المتصفح تحميل `<img>` الفاشل.
+ */
+const forcedImageKitResigns = new Set<string>();
 /** مسارات فشل توقيعها مؤخراً → الوقت الذي ينتهي فيه التهدئة (ms). */
 const signFailures = new Map<string, number>();
 /** مؤقت تجديد كل رابط موقّع، مفتاحه مسار التخزين أو مسار ImageKit. */
@@ -616,8 +622,15 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
   const path = parseImageKitPath(raw);
   if (!path) return raw;
   const state = imageKitSignatureState(raw);
-  // فيديو أو توقيع مخزَّن سليم: لا طلب شبكة ولا رابط جديد.
-  if (state === 'video' || state === 'valid') return raw;
+  // فيديو: لا توقيع ولا انتظار. توقيع مخزَّن سليم: يُستخدم بلا طلب — إلا إذا
+  // طُلب تجديد قسري بعد فشل تحميل الصورة (forgetMediaFailure)، فيُطلب توقيع
+  // جديد من الخادم فعلاً بدل إعادة الرابط الفاشل نفسه.
+  if (state === 'video') return raw;
+  const key = `imagekit:${path}`;
+  const forceResign = state === 'valid' && forcedImageKitResigns.delete(path);
+  // توقيع صالح بلا تجديد قسري: الرابط كما هو، أو الموقّع الأحدث المحفوظ في
+  // الذاكرة بعد تجديد سابق (فلا يعود رابط قديم بعد نجاح طلب توقيع).
+  if (state === 'valid' && !forceResign) return readCached(key) ?? raw;
   // الفشل التالي: صارم = لا عرض، غير صارم = الرابط المخزَّن كما هو.
   const onFailure = IMAGEKIT_SIGNING_ENABLED ? null : raw;
   if (!supabaseConfigured) {
@@ -647,7 +660,6 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
     return onFailure;
   }
 
-  const key = `imagekit:${path}`;
   const cached = readCached(key);
   if (cached) return cached;
 
@@ -977,9 +989,13 @@ export function resolveMediaUrlSync(raw: string | null | undefined): string | nu
   const imageKitPath = parseImageKitPath(value);
   if (imageKitPath) {
     const state = imageKitSignatureState(value);
-    if (state === 'video' || state === 'valid') return value;
+    // الموقّع المحفوظ أولاً (تجديد سابق أو مسار منتهٍ) فلا يعود رابط أقدم.
     const signed = readCached(`imagekit:${imageKitPath}`);
     if (signed) return signed;
+    // التجديد القسري بعد فشل تحميل صورة موقّعة: لا يُعاد الرابط الفاشل نفسه.
+    if (state === 'video' || (state === 'valid' && !forcedImageKitResigns.has(imageKitPath))) {
+      return value;
+    }
     return state === 'missing' && !IMAGEKIT_SIGNING_ENABLED ? value : null;
   }
   const ref = parseStorageRef(value);
@@ -1061,6 +1077,9 @@ export function forgetMediaFailure(raw: string | null | undefined): void {
   const imageKitPath = parseImageKitPath(value);
   if (imageKitPath) {
     const key = `imagekit:${imageKitPath}`;
+    // توقيع مخزَّن سليم زمنياً رغم فشل التحميل: الخادم لا يُعيد توقيعه تلقائياً،
+    // فيُعلَّم المسار ليُطلب توقيع جديد في المحاولة التالية بدل إعادة الرابط نفسه.
+    if (imageKitSignatureState(value) === 'valid') forcedImageKitResigns.add(imageKitPath);
     signFailures.delete(key);
     urlCache.delete(key);
     pendingImageKitRequests.delete(key);
