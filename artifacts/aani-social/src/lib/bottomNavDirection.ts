@@ -555,12 +555,8 @@ export class BottomNavDirectionMachine {
     }
 
     if (this.now() < this.settleUntil) {
-      // تمرير استعادة الموضع عند تبدّل المصدر/فتح الصفحة: لا يخفي، لكن أي
-      // عودة حقيقية للأسفل (من موضع تمرير عادي) تُظهر فوراً ولا يمنعها.
-      if (movement > 0) {
-        this.settleUntil = 0;
-        this.noteMovement(movement, 'scroll');
-      }
+      // تمرير استعادة الموضع/التصاق العجلة أثناء مهلة الاستقرار: خط الأساس
+      // فقط فلا يخفي ولا يُظهر خلافاً لقرار اللمس/العجلة الذي بدأ المهلة.
       return;
     }
     this.settleUntil = 0;
