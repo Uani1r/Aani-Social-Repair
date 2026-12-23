@@ -53,18 +53,23 @@ export function useRouteScrollMemory(path: string) {
     const saved = readRouteScrollPosition(path);
     if (saved <= 0) return stopSaving;
 
-    // حالة الاستعادة كلها محصورة في هذا النطاق: المراقب والمؤقّت والإطارات
-    // المعلقة تُلغى في finish() وحدها، وأي محاولة قديمة بعد المغادرة لا تؤثر.
+    // حالة الاستعادة كلها محصورة في هذا النطاق: المراقب والمؤقّت والإطار
+    // المعلق تُلغى في finish() وحدها، وأي محاولة قديمة بعد المغادرة لا تؤثر.
     const startedAt = performance.now();
     let generation = 0;
     let cancelled = false;
     let observer: ResizeObserver | null = null;
     let timeout = 0;
+    let frame = 0;
 
     const finish = () => {
       if (cancelled) return;
       cancelled = true;
       generation += 1;
+      if (frame) {
+        window.cancelAnimationFrame(frame);
+        frame = 0;
+      }
       if (timeout) {
         window.clearTimeout(timeout);
         timeout = 0;
@@ -83,30 +88,46 @@ export function useRouteScrollMemory(path: string) {
       finish();
     };
 
+    // إطار واحد معلّق في كل مرة: كل محاولة (الأولى، تغيّر الارتفاع، أو إعادة
+    // بعد تحقق فاشل) تطلب الإطار التالي ولا تفتح حلقة ثانية بجانبها.
+    const schedule = () => {
+      if (cancelled || frame) return;
+      const token = generation;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        if (cancelled || token !== generation) return;
+        restore();
+      });
+    };
+
     const restore = () => {
       if (cancelled) return;
       const max = maxScrollTop();
       const { scrollY } = window;
       if (max < saved && performance.now() - startedAt < RESTORE_TIMEOUT_MS) {
-        return; // الارتفاع لم يكتمل بعد: مراقب الحجم يجدول الإطار التالي.
+        return; // الارتفاع لم يكتمل بعد: مراقب الحجم يجدول المحاولة التالية.
       }
       // اكتمل الارتفاع (أو انتهت المهلة: أقرب موضع ممكن ضمن الارتفاع الحالي).
       const target = Math.min(saved, max);
       if (Math.abs(scrollY - target) > RESTORE_TOLERANCE_PX) {
         window.scrollTo({ left: 0, top: target, behavior: 'auto' });
       }
-      // تحقق في إطار لاحق: النجاح (ضمن الهامش) يُنهي الاستعادة، وإلا فالمراقب
-      // يعيد المحاولة عند تغيّر الارتفاع حتى انتهاء المهلة.
+      // تحقق في الإطار التالي: النجاح (ضمن الهامش) يُنهي الاستعادة، وإن لم
+      // يصل window.scrollY إلى الهدف (WebKit قد يتجاهل scrollTo قبل اكتمال
+      // التخطيط) تُعاد المحاولة في الإطار التالي بلا انتظار تغيّر الارتفاع،
+      // حتى الوصول أو انتهاء المهلة (5 ثوانٍ) — بحلقة إطار واحدة فقط.
       const token = generation;
-      window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
         if (cancelled || token !== generation) return;
         const currentMax = maxScrollTop();
-        const reached = Math.abs(window.scrollY - Math.min(saved, currentMax)) <= RESTORE_TOLERANCE_PX;
-        if (reached) {
+        const reached = currentMax >= saved
+          && Math.abs(window.scrollY - saved) <= RESTORE_TOLERANCE_PX;
+        if (reached || performance.now() - startedAt >= RESTORE_TIMEOUT_MS) {
           finish();
-        } else if (performance.now() - startedAt >= RESTORE_TIMEOUT_MS) {
-          finish();
+          return;
         }
+        restore();
       });
     };
 
@@ -115,18 +136,15 @@ export function useRouteScrollMemory(path: string) {
     }
     if (typeof ResizeObserver === 'function') {
       // مراقبة تغيّر ارتفاع المستند (بناء المحتوى المتأخر/الوسائط في WebKit):
-      // أي تغيّر في documentElement أو body يعيد المحاولة.
-      observer = new ResizeObserver(restore);
+      // أي تغيّر في documentElement أو body يجدول محاولة (واحدة إن كان هناك
+      // إطار معلّق أصلاً).
+      observer = new ResizeObserver(schedule);
       observer.observe(document.documentElement);
       observer.observe(document.body);
     }
     // أول محاولة في الإطار التالي، وحد زمني مستقل عن إطارات rAF: عند انتهاء
     // 5 ثوانٍ يُعتمد أقرب موضع ممكن حتى لو كان الإطار معلقاً، ثم يُنظَّف كل شيء.
-    let startFrame = 0;
-    startFrame = window.requestAnimationFrame(() => {
-      startFrame = 0;
-      restore();
-    });
+    schedule();
     timeout = window.setTimeout(() => {
       timeout = 0;
       if (cancelled) return;
@@ -135,7 +153,6 @@ export function useRouteScrollMemory(path: string) {
     }, RESTORE_TIMEOUT_MS);
 
     return () => {
-      if (startFrame) window.cancelAnimationFrame(startFrame);
       finish();
       stopSaving();
     };
