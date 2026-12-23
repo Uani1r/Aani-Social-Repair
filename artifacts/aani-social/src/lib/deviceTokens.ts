@@ -112,15 +112,23 @@ export function buildRegistrationInput(input: {
   token: string;
   userAgent: string;
   installationId: string | null;
+  /** منصة النظام الأصلي (Capacitor) إن جرى التسجيل من داخل تطبيق الهاتف. */
+  platform?: DevicePlatform;
+  /** مزوّد الرمز الصادر من النظام نفسه: FCM على Android وAPNs على iOS. */
+  provider?: DeviceProvider;
+  /** هل الرمز صادر من نظام الإشعارات الأصلي لا من Firebase على الويب؟ */
+  surface?: 'web' | 'native';
 }): RegistrationInput {
-  const platform = detectDevicePlatform(input.userAgent);
+  // الجهاز الأصلي: المنصة والمزوّد من النظام نفسه، فلا يُسجَّل رمز APNs كمزوّد FCM.
+  const platform = input.platform ?? detectDevicePlatform(input.userAgent);
+  const provider = input.provider ?? (platform === 'ios' ? 'apns' : 'fcm');
   return {
     platform,
-    provider: 'fcm',
+    provider,
     token: input.token.trim(),
     installationId: input.installationId,
     deviceName: describeDevice(platform),
-    metadata: { app: 'aani-social', surface: 'web' },
+    metadata: { app: 'aani-social', surface: input.surface ?? 'web' },
   };
 }
 
