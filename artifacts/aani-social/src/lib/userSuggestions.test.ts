@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import { reportFollowSuccess } from './followSuccess.ts';
 import {
   createSuggestionSeed,
   filterDismissedSuggestions,
@@ -139,19 +140,59 @@ test('بطاقة الاقتراح: صورة موقّعة، اسم في سطر و
   assert.match(MODAL, /setLocation\(`\/profile\/\$\{encodeURIComponent\(userId\)\}`\)/);
 });
 
-test('المتابعة والتخطي يُزيلان البطاقة، والحساب الخاص يتبع requestSent', () => {
-  assert.match(CARD, /subscribeToFollowState\(user\.id/);
-  assert.match(CARD, /isSuggestionResolved/);
+test('إزالة البطاقة بعد تأكيد النجاح وحده، لا عبر حالة followState المتفائلة', () => {
+  // البطاقة لا تراقب followState: الإخفاء من onFollowSuccess فقط.
+  assert.equal(CARD.includes('subscribeToFollowState'), false, 'لا اشتراك مستقل في followState');
+  assert.equal(CARD.includes('getFollowState'), false, 'لا قراءة لحالة المتابعة');
+  assert.equal(CARD.includes('useEffect'), false, 'لا مراقبة جانبية للحالة');
+  assert.match(CARD, /onFollowSuccess=\{\(\) => onResolved\(user\.id\)\}/, 'الإزالة عبر callback النجاح');
   assert.match(MODAL, /onResolved=\{dismissSuggestion\}/);
   assert.match(MODAL, /const next = new Set\(previous\);\s*\n\s*next\.add\(userId\);/);
   assert.equal(isSuggestionResolved({ following: true, requestSent: false }), true, 'متابعة مؤكدة');
   assert.equal(isSuggestionResolved({ following: false, requestSent: true }), true, 'طلب متابعة مُرسل');
   assert.equal(isSuggestionResolved({ following: false, requestSent: false }), false, 'لا شيء بعد');
+  // isSuggestionResolved ما زالت متاحة للمنطق المشترك خارج البطاقة.
+  assert.equal(typeof isSuggestionResolved, 'function');
   // الدمج لا يعيد المرشح نفسه بين الصفحات.
   const merged = mergeSuggestionPages([suggestion('a'), suggestion('b')], [suggestion('b'), suggestion('c')]);
   assert.deepEqual(merged.map(item => item.id), ['a', 'b', 'c']);
   assert.deepEqual(filterDismissedSuggestions(merged, new Set(['b'])).map(item => item.id), ['a', 'c']);
   assert.match(MODAL, /filterDismissedSuggestions\(suggestions, dismissedSuggestionIds\)/);
+});
+
+test('callback النجاح لا يُستدعى عند فشل الطلب، ويُستدعى مع 23505', () => {
+  let calls = 0;
+  const onFollowSuccess = () => { calls += 1; };
+
+  // فشل حقيقي من Supabase: لا بلاغ نجاح.
+  assert.equal(reportFollowSuccess({ code: '42501' }, { following: true, requestSent: false }, onFollowSuccess), false);
+  assert.equal(reportFollowSuccess({ code: '50000' }, { following: false, requestSent: true }, onFollowSuccess), false);
+  assert.equal(calls, 0, 'لا استدعاء عند الفشل');
+
+  // نجاح فعلي، و23505 يعني السجل موجود = نجاح.
+  assert.equal(reportFollowSuccess(null, { following: true, requestSent: false }, onFollowSuccess), true);
+  assert.equal(calls, 1);
+  assert.equal(reportFollowSuccess({ code: '23505' }, { following: false, requestSent: true }, onFollowSuccess), true);
+  assert.equal(calls, 2);
+});
+
+test('FollowButton ينادي onFollowSuccess بعد الكتابة فقط، ولا يناديه لبقية الأزرار', () => {
+  const BUTTON = read('../components/FollowButton.tsx');
+  assert.match(BUTTON, /onFollowSuccess\?: \(result: FollowSuccessResult\) => void;/, 'الخاصية الاختيارية');
+
+  const publicInsert = BUTTON.indexOf("await supabase.from('follows').insert({");
+  const privateInsert = BUTTON.indexOf("await supabase.from('follow_requests').insert({");
+  const publicReport = BUTTON.indexOf("reportFollowSuccess(error, { following: true, requestSent: false }");
+  const privateReport = BUTTON.indexOf("reportFollowSuccess(error, { following: false, requestSent: true }");
+  assert.ok(publicInsert > 0 && privateInsert > 0, 'الكتابتان موجودتان');
+  assert.ok(publicReport > publicInsert, 'بلاغ المتابعة العامة بعد الإدراج');
+  assert.ok(privateReport > privateInsert, 'بلاغ طلب الحساب الخاص بعد الإدراج');
+
+  // لا بلاغ في مسار التراجع عن التحديث التفاؤلي ولا عند إلغاء المتابعة/الطلب.
+  const catchBlock = BUTTON.slice(BUTTON.indexOf('} catch {'), BUTTON.indexOf('} finally {'));
+  assert.equal(catchBlock.includes('onFollowSuccess'), false, 'لا بلاغ عند الفشل');
+  const unfollowBlock = BUTTON.slice(BUTTON.indexOf("if (following) {"), BUTTON.indexOf("} else if (requestSent) {"));
+  assert.equal(unfollowBlock.includes('onFollowSuccess'), false, 'سلوك إلغاء المتابعة كما هو');
 });
 
 test('البذرة جديدة لكل جلسة وتُثبَّت داخل الجلسة، وسبب الاقتراح نص واضح', () => {

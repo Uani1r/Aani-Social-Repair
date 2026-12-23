@@ -1,15 +1,9 @@
-import { useEffect } from 'react';
 import { UserRound, X } from 'lucide-react';
 
 import FollowButton from '@/components/FollowButton';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import { SignedImage } from '@/components/SignedMedia';
-import { getFollowState, subscribeToFollowState } from '@/lib/followState';
-import {
-  isSuggestionResolved,
-  suggestionReasonLabel,
-  type UserSuggestion,
-} from '@/lib/userSuggestions';
+import { suggestionReasonLabel, type UserSuggestion } from '@/lib/userSuggestions';
 
 type UserSuggestionCardProps = {
   user: UserSuggestion;
@@ -38,19 +32,6 @@ export default function UserSuggestionCard({
   const name = (user.display_name || user.full_name || user.username || '').trim();
   const username = (user.username || '').trim();
   const reasonLabel = suggestionReasonLabel(user);
-
-  // المتابعة من أي زر آخر في التطبيق لنفس الشخص تُزيل البطاقة أيضاً،
-  // لأن الحالة تأتي من المخزن المشترك لا من زر هذه البطاقة وحده.
-  useEffect(() => {
-    const existing = getFollowState(user.id);
-    if (existing && isSuggestionResolved(existing)) {
-      onResolved(user.id);
-      return undefined;
-    }
-    return subscribeToFollowState(user.id, state => {
-      if (isSuggestionResolved(state)) onResolved(user.id);
-    });
-  }, [onResolved, user.id]);
 
   return (
     <article
@@ -109,6 +90,8 @@ export default function UserSuggestionCard({
           currentUserId={currentUserId}
           isPrivate={user.is_private}
           followsMe={user.follows_me}
+          // الإزالة بعد تأكيد نجاح Supabase فقط، لا عند تغيّر الحالة التفاؤلي.
+          onFollowSuccess={() => onResolved(user.id)}
         />
         <button
           type="button"

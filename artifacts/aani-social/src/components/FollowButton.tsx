@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { setFollowState, subscribeToFollowState } from '@/lib/followState';
+import { reportFollowSuccess, type FollowSuccessResult } from '@/lib/followSuccess';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 
 type FollowButtonProps = {
@@ -16,6 +17,11 @@ type FollowButtonProps = {
   initialRequestSent?: boolean;
   /** يُبلَّغ عند تغيّر المتابعة (لتحديث عدادات المستضيف) */
   onFollowingChange?: (following: boolean) => void;
+  /**
+   * يُبلَّغ بعد نجاح الكتابة الفعلية في Supabase فقط (إدراج متابعة أو طلب متابعة،
+   * و23505 نجاح). لا يُستدعى عند تحديث الحالة التفاؤلي ولا عند الفشل.
+   */
+  onFollowSuccess?: (result: FollowSuccessResult) => void;
   className?: string;
   disabled?: boolean;
 };
@@ -36,6 +42,7 @@ export default function FollowButton({
   initialFollowing = false,
   initialRequestSent = false,
   onFollowingChange,
+  onFollowSuccess,
   className = '',
   disabled = false,
 }: FollowButtonProps) {
@@ -93,6 +100,8 @@ export default function FollowButton({
         if (error && error.code !== '23505') throw error;
         setFollowState(targetUserId, { requestSent: true });
         toast.success(error ? 'سبق إرسال طلب المتابعة' : 'تم إرسال طلب المتابعة');
+        // النجاح مؤكد من Supabase الآن: بلّغ المستضيف.
+        reportFollowSuccess(error, { following: false, requestSent: true }, onFollowSuccess);
       } else {
         // تفاؤلي: «أتابع» فوراً مع وميض علامة الصح، والإدراج في الخلفية
         setFollowState(targetUserId, { following: true });
@@ -103,6 +112,8 @@ export default function FollowButton({
           following_id: targetUserId,
         });
         if (error && error.code !== '23505') throw error;
+        // النجاح مؤكد من Supabase الآن فقط، لا عند التحديث التفاؤلي أعلاه.
+        reportFollowSuccess(error, { following: true, requestSent: false }, onFollowSuccess);
       }
     } catch {
       // تراجع عن التغيير المتفائل وأعد الحالة السابقة في كل الأزرار المتزامنة
