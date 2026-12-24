@@ -896,7 +896,11 @@ test('نافذة الشعبية: ارتفاع 90dvh وكل العناصر ظاه
   const sendBlock = popularitySheet.slice(popularitySheet.indexOf('زر إرسال الهدية: ثابت داخل النافذة'));
   assert.equal(sendBlock.includes('shrink-0 border-t border-white/10'), true, 'الإرسال خارج منطقة التمرير');
   assert.equal(sendBlock.includes('pb-[max(10px,env(safe-area-inset-bottom))]'), true, 'الحافة الآمنة السفلية');
-  assert.equal(sendBlock.includes('disabled={!selectedGift || sending || selectedGift.price > balance}'), true, 'شرط الإرسال تغيّر');
+  assert.equal(
+    sendBlock.includes('disabled={!selectedGift || sending || (!freeGiftAccess && selectedGift.price > balance)}'),
+    true,
+    'شرط الإرسال تغيّر',
+  );
 
   // المسافات رأسية مرنة حسب ارتفاع الشاشة (تخطيط أكثر كثافة للشاشات القصيرة)
   // بدل إخفاء عنصر أو قصّ محتوى.
@@ -1015,7 +1019,7 @@ test('وسم الشعبية: عملة ذهبية موحّدة بدل الإيم�
   const scroll = mainSheet.indexOf('overflow-y-auto');
   const footer = mainSheet.indexOf('زر إرسال الهدية: ثابت داخل النافذة');
   const summary = mainSheet.indexOf('{selectedGift && !sending && (');
-  const sendButton = mainSheet.indexOf('disabled={!selectedGift || sending || selectedGift.price > balance}');
+  const sendButton = mainSheet.indexOf('disabled={!selectedGift || sending || (!freeGiftAccess && selectedGift.price > balance)}');
   assert.ok(
     scroll >= 0 && footer > scroll && summary > footer && sendButton > summary,
     'ملخص الهدية ليس خارج منطقة التمرير فوق زر الإرسال',
