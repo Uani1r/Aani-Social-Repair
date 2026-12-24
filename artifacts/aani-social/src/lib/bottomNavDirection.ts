@@ -105,6 +105,8 @@ export class BottomNavDirectionMachine {
   /** وقت آخر حركة تمرير أصلية بعد touchcancel لمعرفة متى انتهت الإيماءة. */
   private cancelScrollAt = 0;
   private touchMoved = false;
+  /** هل وصلت حركة إصبع فعلية (touchmove/pointermove) في هذه اللمسة؟ */
+  private fingerMoved = false;
   private momentumDirectionValue: BottomNavDirection | null = null;
   private settleUntil = 0;
   private readonly now: () => number;
@@ -390,6 +392,7 @@ export class BottomNavDirectionMachine {
     if (movement === 0) return;
     this.lastTouchY = y;
     this.touchMoved = true;
+    this.fingerMoved = true;
     this.settleUntil = 0;
     this.showHoldUntil = 0;
     this.noteMovement(movement, 'touch');
@@ -416,6 +419,7 @@ export class BottomNavDirectionMachine {
     this.lastTouchY = y;
     if (movement === 0) return;
     this.touchMoved = true;
+    this.fingerMoved = true;
     this.noteMovement(movement, 'touch');
   }
 
@@ -476,6 +480,7 @@ export class BottomNavDirectionMachine {
     if (this.stateValue === 'TOUCHING') {
       // ننتظر استمرار التمرير الأصلي ونخرجه من TOUCHING عند خموله (بلا مؤقّت).
       this.touchCancelled = true;
+      this.fingerMoved = false;
       this.cancelScrollAt = this.now();
       if (this.shownInGesture) {
         // الظهور بعد touchcancel يُمسك 180ms من الإلغاء (أو آخر scroll بعده)؛
@@ -531,6 +536,10 @@ export class BottomNavDirectionMachine {
 
     if (this.stateValue === 'TOUCHING') {
       if (movement === 0) return;
+      // أثناء وجود حركة إصبع فعلية (touchmove/pointermove) هي التي تقود
+      // القرار؛ أحداث scroll الالتصاق/التمرير الأصلي لا تعاكسها. وإذا لم تصل
+      // حركة إصبع (WebView بعد touchcancel) فـscroll هو الاحتياط الذي يتابع.
+      if (this.fingerMoved) return;
       this.touchMoved = true;
       this.noteMovement(movement, 'scroll');
       return;
@@ -661,6 +670,7 @@ export class BottomNavDirectionMachine {
     this.touchCancelled = false;
     this.cancelScrollAt = 0;
     this.touchMoved = false;
+    this.fingerMoved = false;
   }
 
   /**

@@ -468,16 +468,16 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     ]);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
 
-    // حركة scroll صاعدة أثناء اللمسة تعكس الاتجاه وتُخفي الشريط فوراً.
+    // أحداث scroll الناتجة عن اللمسة نفسها لا تلغي قرار touchmove.
     await setReelsScroll(base + 20);
     await page.waitForTimeout(80);
-    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+    expect((await readNav()).hidden, 'scroll اللمسة نفسها لا يخفي').toBe(false);
 
-    // رفع الإصبع ثم استمرار الصعود في الزخم يبقي الشريط مخفياً.
+    // رفع الإصبع ثم زخم معاكس قصير لا يعيد الإخفاء خلافاً لاتجاه المستخدم.
     await touch([{ type: 'touchend', y: 320 }]);
     await setReelsScroll(base + 50);
     await page.waitForTimeout(60);
-    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
+    expect((await readNav()).hidden, 'الزخم المعاكس لا يخفي').toBe(false);
 
     // إيماءة صاعدة جديدة تُخفيه فوراً، ثم زخم ما بعد الرفع يبقيه مخفياً.
     await touch([
@@ -713,8 +713,8 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     const slideHeight = (await readNav()).height;
     await setReelsScroll(slideHeight);
     await page.waitForTimeout(100);
-    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
-    // الاستمرار للأعلى داخل نفس الإيماءة يُبقي الشريط مخفياً.
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
+    // الاستمرار للأعلى بإصبع اللمسة نفسها يُخفي فوراً.
     await touch([{ type: 'touchmove', y: 120 }]);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
     await touch([{ type: 'touchend', y: 120 }]);

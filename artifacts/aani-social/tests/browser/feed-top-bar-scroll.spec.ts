@@ -701,15 +701,13 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
       .toBe(false);
     await scrollWindowTo(page, 340);
     await page.waitForTimeout(80);
-    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
-      .toBe(true);
+    expect((await readBottomNav(page)).hidden, 'scroll اللمسة نفسها لا يخفي').toBe(false);
 
-    // رفع الإصبع ثم استمرار الصعود في الزخم يبقي الشريط مخفياً.
+    // رفع الإصبع ثم زخم معاكس قصير لا يعيد الإخفاء خلافاً لاتجاه الإيماءة.
     await dispatchTouchSequence(page, [{ type: 'touchend', y: 221 }]);
     await scrollWindowTo(page, 350);
     await page.waitForTimeout(60);
-    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
-      .toBe(true);
+    expect((await readBottomNav(page)).hidden, 'الزخم المعاكس لا يخفي').toBe(false);
 
     // إيماءة صاعدة جديدة تعمل فوراً بلا انتظار أي مهلة زخم.
     await dispatchTouchSequence(page, [
