@@ -514,7 +514,7 @@ export class BottomNavDirectionMachine {
     }
   }
 
-  handleScroll(source: BottomNavSource, position: number): void {
+  handleScroll(source: BottomNavSource, position: number, snap = false): void {
     // سبق settleExpiredCancel: خمول بعد touchcancel يُنهي الإيماءة، لكن
     // عودة التمرير الفعلية بعده مستمرة (WebView) فتُجدَّد ولا تُصفَّر.
     this.settleExpiredCancel();
@@ -552,6 +552,12 @@ export class BottomNavDirectionMachine {
       // يجب إظهار الشريط فوراً حتى لو انتهى تسلسل اللمس وانتقلت الآلة إلى MOMENTUM.
       // أما استمرار الحركة للأعلى فلا يغيّر قرار الإيماءة السابقة.
       if (movement > 0) {
+        // في حاوية يفعّل فيها المتصفح scroll-snap (عارض الريلز)، الحركة
+        // للأسفل بعد إيماءة صاعدة (momentumDirection === 'up') ليست إصبعاً:
+        // هي ارتداد الالتصاق الذي يعيد الشريحة إلى موضعها بعد رفع الإصبع
+        // (scrollTop 165 ← 0). تُحدَّث خطوط الأساس فقط ولا يُظهر الشريط،
+        // فلا تلغي إخفاء الإيماءة الصاعدة. في المصدار без snap يبقى 1px كافياً.
+        if (snap && this.momentumDirectionValue === 'up') return;
         this.noteMovement(movement, 'scroll');
       }
       return;

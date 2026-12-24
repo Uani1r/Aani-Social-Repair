@@ -873,7 +873,16 @@ export default function Shell({
         machine.noteBlockedPosition(target, position);
         return;
       }
-      machine.handleScroll(target, position);
+      // عارض الريلز (scroll-snap y mandatory) يُعيد الشريحة إلى موضعها بعد
+      // رفع الإصبع (ارتداد الالتصاق). أثناء الزخم بعد إيماءة صاعدة (momentum
+      // direction 'up') تُقرأ هذه الحركة للأسفل على أنها «اصبع للأسفل» وتُظهر
+      // الشريط خطأً. نُعلِم الآلة أن المصدر حاوية snap (computedStyle) حتى
+      // تتجاهل ذلك الارتداد ولا تُلغي الإخفاء. قراءة computedStyle تحدث
+      // فقط أثناء MOMENTUM (الآلة تقرأ source/state)، فلا تُبطئ التمرير العادي.
+      const snap = machine.state === 'MOMENTUM'
+        ? getComputedStyle(target).scrollSnapType !== 'none'
+        : false;
+      machine.handleScroll(target, position, snap);
     };
     const onWheel = (event: WheelEvent) => {
       if (disposed || !event.deltaY) return;
