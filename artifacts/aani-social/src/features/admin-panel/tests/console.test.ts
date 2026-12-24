@@ -920,7 +920,7 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
     machineSource,
     /export type BottomNavState = 'VISIBLE' \| 'HIDDEN' \| 'TOUCHING' \| 'MOMENTUM'/,
   );
-  assert.match(machineSource, /BOTTOM_NAV_GESTURE_THRESHOLD_PX = 6/);
+  assert.match(machineSource, /BOTTOM_NAV_GESTURE_THRESHOLD_PX = 0/);
   assert.match(machineSource, /BOTTOM_NAV_SHOW_THRESHOLD_PX = 0/);
   assert.match(machineSource, /BOTTOM_NAV_CANCEL_IDLE_MS = 180/);
   assert.match(machineSource, /private touchCancelled = false/);
@@ -956,27 +956,29 @@ test('آلة اتجاه الشريط السفلي: الاتجاه يتبع ال�
   assert.equal(machine.state, 'VISIBLE');
   assert.equal(machine.hidden, false);
 
-  // إيماءة صاعدة جديدة: أقل من 6px لا تُخفي، و6px تُخفي.
+  // إيماءة صاعدة جديدة: أي حركة صاعدة غير صفرية (1px) تُخفي فوراً.
   machine.handleTouchStart(300, 'window', 0);
   machine.handleTouchMove(299);
-  assert.equal(machine.hidden, false);
+  assert.equal(machine.hidden, true, 'حركة صاعدة 1px تُخفي الشريط فوراً');
   machine.handleTouchMove(294);
   assert.equal(machine.hidden, true);
   assert.equal(machine.state, 'TOUCHING');
 
-  // انعكاس للأسفل 1px داخل الإيماءة نفسها يُظهر فوراً، ولا يبقى القرار الأول
-  // (الصعود) مثبتاً يمنع الظهور.
+  // انعكاس للأسفل 1px داخل الإيماءة نفسها يُظهر فوراً، ثم انعكاس للأعلى يُخفي
+  // فوراً، بلا قفل يمنع تغيير القرار داخل اللمسة.
   machine.handleTouchMove(295);
   assert.equal(machine.hidden, false);
   assert.equal(machine.isShownInGesture, true);
-  // بعد الظهور يبقى ظاهراً رغم استمرار الحركة للأعلى داخل الإيماءة.
+  machine.handleTouchMove(294);
+  assert.equal(machine.hidden, true, 'انعكاس للأعلى 1px يُخفي فوراً');
+  machine.handleTouchMove(295);
+  assert.equal(machine.hidden, false, 'انعكاس آخر للأسفل 1px يُظهر فوراً');
   machine.handleTouchMove(220);
-  assert.equal(machine.hidden, false);
+  assert.equal(machine.hidden, true, 'الانعكاس للأعلى يُخفي رغم الظهور السابق');
   machine.handleTouchEnd('window', 0);
   assert.equal(machine.state, 'MOMENTUM');
-  assert.equal(machine.hidden, false);
-  // تثبيت الظهور ينتهي بانتهاء الإيماءة نفسها (رفع الإصبع) لا عند لمسة جديدة.
-  assert.equal(machine.isShownInGesture, false, 'تثبيت الظهور انتهى مع نهاية الإيماءة');
+  assert.equal(machine.hidden, true);
+  assert.equal(machine.isShownInGesture, false, 'تثبيت الظهور ينتهي مع نهاية الإيماءة');
 
   // حركة ابتدائية معاكسة (صعود 10px) ثم انعكاس للأسفل 1px فقط (صافي الحركة
   // ما زال صاعداً 9px): الشريط يظهر عند الانعكاس لا بعد تجاوز نقطة البداية.
@@ -989,21 +991,23 @@ test('آلة اتجاه الشريط السفلي: الاتجاه يتبع ال�
   assert.equal(machine.hidden, false);
   assert.equal(machine.isShownInGesture, true);
   machine.handleTouchMove(280);
-  assert.equal(machine.hidden, false, 'يبقى ظاهراً حتى نهاية الإيماءة');
+  assert.equal(machine.hidden, true, 'انعكاس للأعلى بعد الظهور يُخفي فوراً');
   machine.handleTouchEnd('window', 400);
   assert.equal(machine.state, 'MOMENTUM');
 
-  // إظهار من مخفي بحركة للأسفل كسرية موجبة ولو كانت أقل من 1px.
+  // إظهار من مخفي بحركة للأسفل كسرية موجبة ولو كانت أقل من 1px، ثم إخفاء
+  // بأي حركة صاعدة كسرية.
   machine.handleTouchStart(300, 'window', 400);
   machine.handleTouchMove(288);
   assert.equal(machine.hidden, true);
   machine.handleTouchEnd('window', 400);
   machine.handleTouchStart(300, 'window', 400);
   machine.handleTouchMove(299.5); // صعود 0.5px فقط
+  assert.equal(machine.hidden, true, 'صعود 0.5px يُخفي فوراً');
   machine.handleTouchMove(299.7); // انعكاس للأسفل 0.2px
   assert.equal(machine.hidden, false, 'أي حركة للأسفل تُظهر ولو كانت أقل من 1px');
-  machine.handleTouchMove(299.6); // لا يخفي بعد الظهور
-  assert.equal(machine.hidden, false);
+  machine.handleTouchMove(299.6); // انعكاس للأعلى 0.1px
+  assert.equal(machine.hidden, true, 'أي حركة للأعلى تُخفي ولو كانت أقل من 1px');
   machine.handleTouchEnd('window', 400);
 
   // إيماءة صاعدة جديدة لاحقاً تُخفيه كما هو مطلوب.
@@ -1041,9 +1045,9 @@ test('آلة اتجاه الشريط السفلي: touchcancel أثناء الت
   machine.handleScroll('window', 399.5);
   assert.equal(machine.hidden, false);
   assert.equal(machine.isShownInGesture, true);
-  // الاستمرار للأعلى داخل الإيماءة لا يخفي الشريط المثبّت ظاهراً.
+  // الاستمرار للأعلى داخل الإيماءة (بعد touchcancel) يُخفي الشريط فوراً.
   machine.handleScroll('window', 420);
-  assert.equal(machine.hidden, false);
+  assert.equal(machine.hidden, true, 'أي صعود داخل الإيماءة الملغاة يُخفي فوراً');
 
   // إيماءة صاعدة جديدة تُخفيه، وtouchcancel ثم scroll للأسفل يُظهره.
   machine.handleTouchStart(200, 'window', 420);
@@ -1057,15 +1061,15 @@ test('آلة اتجاه الشريط السفلي: touchcancel أثناء الت
   machine.handleScroll('window', 500);
   assert.equal(machine.hidden, false, 'زخم ما بعد الرفع لا يخفي');
 
-  // التمرير الاحتياطي بلا لمس: نفس قاعدة الإظهار الفوري والاختفاء بعتبة 6px،
-  // وبلا شرط scrollTop=0.
+  // التمرير الاحتياطي بلا لمس: نفس قاعدة الإظهار الفوري والإخفاء بأي حركة
+  // صاعدة غير صفرية، وبلا شرط scrollTop=0.
   now = 1000;
   machine.reset();
   machine.handleScroll('window', 400); // تهيئة أول موضع للمصدر الجديد
   now += 400; // انتهت مهلة استقرار المصدر
   machine.handleScroll('window', 401); // صعود 1px
-  assert.equal(machine.hidden, false);
-  machine.handleScroll('window', 406); // صعود 6px متصل
+  assert.equal(machine.hidden, true, 'صعود 1px في التمرير الاحتياطي يُخفي فوراً');
+  machine.handleScroll('window', 406); // صعود 5px إضافي
   assert.equal(machine.hidden, true);
   machine.handleScroll('window', 405); // نزول 1px يُظهر من منتصف المحتوى
   assert.equal(machine.hidden, false);
@@ -1104,12 +1108,12 @@ test('آلة اتجاه الشريط السفلي: touchcancel أثناء الت
   assert.equal(machine.state, 'TOUCHING', 'طالما التمرير الأصلي مستمر');
   assert.equal(machine.isShownInGesture, true);
   now += 40;
-  machine.handleScroll('window', 402); // استمرار صعود 2.5px بعد الظهور: يبقى ظاهراً
-  assert.equal(machine.hidden, false);
+  machine.handleScroll('window', 402); // استمرار صعود 2.5px بعد الظهور: يُخفي فوراً
+  assert.equal(machine.hidden, true, 'أي صعود أثناء استمرار الإيماءة يُخفي فوراً');
   assert.equal(machine.state, 'TOUCHING');
   // الخمول أطول من المهلة (180ms): انتهت الإيماءة فعلاً بلا مؤقّت.
   now += 400;
-  assert.equal(machine.state, 'VISIBLE', 'لا تبقى TOUCHING إلى الأبد');
+  assert.equal(machine.state, 'HIDDEN', 'لا تبقى TOUCHING إلى الأبد');
   assert.equal(machine.isShownInGesture, false, 'تثبيت الظهور انتهى بخمول التمرير');
   // تمرير لاحق مستقل للأعلى 6px يُخفيه بلا لمسة جديدة.
   machine.handleScroll('window', 408);
@@ -1147,14 +1151,15 @@ test('آلة اتجاه الشريط السفلي: تبدّل المصدر أث�
   assert.equal(machine.hidden, false);
   assert.equal(machine.isShownInGesture, true);
 
-  // تبدّل المصدر أثناء الإيماءة الجارية (فتح عارض ريلز) لا يُلغيها ولا يغيّر قرارها.
+  // تبدّل المصدر أثناء الإيماءة الجارية (فتح عارض ريلز) لا يُلغيها؛ الاتجاه
+  // يبقى تابعاً لحركة الإصبع.
   const viewer = { scrollTop: 720 } as unknown as HTMLElement;
   machine.syncSource(viewer, 720);
   assert.equal(machine.state, 'TOUCHING');
   assert.equal(machine.source, viewer);
   assert.equal(machine.hidden, false);
-  machine.handleTouchMove(100); // انعكاس كبير بعد تبدّل المصدر لا يخفيه
-  assert.equal(machine.hidden, false);
+  machine.handleTouchMove(100); // انعكاس كبير للأعلى بعد تبدّل المصدر يُخفي فوراً
+  assert.equal(machine.hidden, true);
   machine.handleTouchEnd(viewer, 720);
   assert.equal(machine.state, 'MOMENTUM');
 
@@ -1165,11 +1170,11 @@ test('آلة اتجاه الشريط السفلي: تبدّل المصدر أث�
   const before = changes.length;
   machine.syncSource(viewer2, 720);
   assert.equal(machine.source, viewer2);
-  assert.equal(machine.hidden, false);
+  assert.equal(machine.hidden, true);
   assert.equal(changes.length, before);
   now += 10;
   machine.handleScroll(viewer2, 740);
-  assert.equal(machine.hidden, false);
+  assert.equal(machine.hidden, true);
   now += 100;
   machine.handleScroll(viewer2, 760);
   assert.equal(machine.hidden, true);
@@ -1207,6 +1212,37 @@ test('آلة اتجاه الشريط السفلي: انخفاض scrollTop بمق
   // 3) استمرار الحركة الصاعدة أثناء مهلة الزخم لا يخفي الشريط خلافاً لقرار الإظهار.
   machine.handleScroll('window', 420);
   assert.equal(machine.hidden, false, 'الصعود في الزخم لا يخفي الشريط بعد إظهاره');
+});
+
+test('آلة اتجاه الشريط السفلي: انعكاس 1px متكرر داخل لمسة واحدة يقلب الظهور فوراً بلا رفع الإصبع', () => {
+  const changes: boolean[] = [];
+  const machine = new BottomNavDirectionMachine((hidden) => changes.push(hidden), {
+    now: () => 0,
+  });
+  machine.reset();
+  machine.handleTouchStart(300, 'window', 400);
+
+  const steps: Array<[number, boolean, string]> = [
+    [299, true, 'صعود 1px يُخفي فوراً'],
+    [300, false, 'هبوط 1px يُظهر فوراً'],
+    [299, true, 'انعكاس للأعلى 1px يُخفي فوراً'],
+    [300, false, 'انعكاس للأسفل 1px يُظهر فوراً'],
+    [298, true, 'صعود 2px يُخفي فوراً'],
+    [299, false, 'هبوط 1px يُظهر فوراً'],
+    [297.5, true, 'صعود 1.5px يُخفي فوراً'],
+    [298.5, false, 'هبوط 1px يُظهر فوراً'],
+  ];
+  for (const [y, expected, label] of steps) {
+    machine.handleTouchMove(y);
+    assert.equal(machine.hidden, expected, label);
+    assert.equal(machine.state, 'TOUCHING', 'تبقى اللمسة مستمرة بلا رفع الإصبع');
+  }
+  // الحركة الصفرية لا تُفسَّر صاعدة ولا هابطة.
+  machine.handleTouchMove(298.5);
+  assert.equal(machine.hidden, false, 'الحركة الصفرية لا تقلب القرار');
+  machine.handleTouchEnd('window', 400);
+  assert.equal(machine.state, 'MOMENTUM');
+  assert.equal(changes[changes.length - 1], false);
 });
 
 test('هيكل اللوحة: زر إغلاق في القائمة والأقسام، ورجوع في القسم وحده', () => {

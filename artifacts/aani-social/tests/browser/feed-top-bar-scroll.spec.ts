@@ -691,7 +691,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
 
-    // أحداث scroll الناتجة عن اللمسة نفسها لا تلغي قرار الإيماءة.
+    // حركة scroll صاعدة أثناء اللمسة تعكس الاتجاه وتُخفي الشريط فوراً.
     const shown = await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 220 },
       { type: 'touchmove', y: 221 },
@@ -937,7 +937,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     const scrollBefore = (await readBottomNav(page)).scrollTop;
     const target = '[data-feed-post="3"]';
 
-    // اهتزاز أصغر من عتبة الإيماءة لا يغيّر شيئاً.
+    // اهتزاز صاعد صغير يُبقي الشريط مخفياً (لكنه يُخفيه فوراً لو كان ظاهراً).
     const dispatched = await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 400 },
       { type: 'touchmove', y: 396 },
@@ -993,19 +993,31 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
       expect((await readBottomNav(page)).hidden, `دورة ${round}: يبقى ظاهراً`).toBe(false);
     }
 
-    // إيماءة هابطة طويلة مع اهتزاز وانعكاسات صغيرة داخلها تُبقيه ظاهراً باستمرار.
+    // إيماءة هابطة طويلة مع انعكاسات صغيرة داخلها: كل انعكاس يقلب الشريط فوراً
+    // (للأعلى إخفاء، وللأسفل إظهار) بلا قفل يمنع الانعكاس أثناء اللمسة.
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 200 },
       { type: 'touchmove', y: 201 },
     ], target);
     expect((await readBottomNav(page)).hidden, 'بداية الإيماءة الطويلة للأسفل تُظهر').toBe(false);
-    for (const y of [205, 214, 199, 230, 222, 260, 250, 300]) {
+    for (const [y, expected] of [
+      [205, false],
+      [214, false],
+      [199, true],
+      [230, false],
+      [222, true],
+      [260, false],
+      [250, true],
+      [300, false],
+    ] as const) {
       await dispatchTouchSequence(page, [{ type: 'touchmove', y }], target);
       await page.waitForTimeout(20);
-      expect((await readBottomNav(page)).hidden, `الاهتزاز عند y=${y} لا يخفي`).toBe(false);
+      await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+        .toBe(expected);
     }
     await dispatchTouchSequence(page, [{ type: 'touchend', y: 300 }], target);
-    expect((await readBottomNav(page)).hidden, 'يبقى ظاهراً بعد رفع الإصبع').toBe(false);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
 
     // منطق الشريط لا يغيّر موضع تمرير الصفحة.
     const scrollAfter = (await readBottomNav(page)).scrollTop;
@@ -1034,7 +1046,8 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
       { type: 'touchmove', y: 220, x: 200 },
       { type: 'touchend', y: 220, x: 200 },
     ], target);
-    expect((await readBottomNav(page)).hidden, 'يبقى ظاهراً بعد الإيماءة المائلة').toBe(false);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
 
     // إيماءة صاعدة جديدة (6px) تُخفيه كما كان.
     await dispatchTouchSequence(page, [
@@ -1045,7 +1058,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
       .toBe(true);
 
-    // إيماءة هابطة 1px ثم تحديث DOM أثناءها لا يُلغيها ولا يخفي الشريط.
+    // إيماءة هابطة 1px ثم تحديث DOM أثناءها لا يُلغيها؛ والانعكاس للأعلى يُخفي فوراً.
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 200 },
       { type: 'touchmove', y: 201 },
@@ -1059,11 +1072,13 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     });
     await page.waitForTimeout(80);
     await dispatchTouchSequence(page, [{ type: 'touchmove', y: 120 }], target);
-    expect((await readBottomNav(page)).hidden, 'تحديث DOM لا يلغي الإيماءة الجارية').toBe(false);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
     await page.evaluate(() => document.getElementById('nav-mutation-probe')?.remove());
     await dispatchTouchSequence(page, [{ type: 'touchend', y: 120 }], target);
 
-    // إيماءة هابطة جديدة ثم تبدّل المصدر (فتح عارض الريلز) أثناءها لا يُلغيها.
+    // إيماءة هابطة جديدة ثم تبدّل المصدر (فتح عارض الريلز) أثناءها لا يُلغيها؛
+    // والانعكاس للأعلى بعد التبدل يُخفي فوراً.
     await dispatchTouchSequence(page, [
       { type: 'touchstart', y: 200 },
       { type: 'touchmove', y: 201 },
@@ -1073,9 +1088,11 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await openFeedViewer(page, 0);
     await page.waitForTimeout(150);
     await dispatchTouchSequence(page, [{ type: 'touchmove', y: 100 }], '.feed-reel-viewer');
-    expect((await readBottomNav(page)).hidden, 'تبدّل المصدر لا يلغي الإيماءة الجارية').toBe(false);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
     await dispatchTouchSequence(page, [{ type: 'touchend', y: 100 }], '.feed-reel-viewer');
-    expect((await readBottomNav(page)).hidden, 'يبقى ظاهراً بعد نهاية الإيماءة').toBe(false);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
     expect(errors).toEqual([]);
   });
 
@@ -1409,6 +1426,45 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     expect(errors).toEqual([]);
   });
 
+  test('الانعكاس المتكرر 1px داخل اللمسة نفسها يقلب الشريط فوراً في Feed وReels', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page);
+
+    const reversals = async (targetSelector: string, label: string) => {
+      const start = await dispatchTouchSequence(page, [
+        { type: 'touchstart', y: 300 },
+      ], targetSelector);
+      test.skip(start !== 'dispatched', `synthetic touch unavailable: ${start}`);
+      const steps: Array<[number, boolean]> = [
+        [299, true],
+        [300, false],
+        [299, true],
+        [300, false],
+        [298, true],
+        [299, false],
+        [298, true],
+        [299, false],
+      ];
+      for (const [y, expected] of steps) {
+        const move = await dispatchTouchSequence(page, [{ type: 'touchmove', y }], targetSelector);
+        expect(move, `${label}: إرسال touchmove`).toBe('dispatched');
+        await expect.poll(
+          async () => (await readBottomNav(page)).hidden,
+          { timeout: 4_000 },
+        ).toBe(expected);
+      }
+      await dispatchTouchSequence(page, [{ type: 'touchend', y: 299 }], targetSelector);
+    };
+
+    await reversals('body', 'Feed');
+    await navigateHarness(page, '/reels');
+    await page.waitForTimeout(400);
+    await expect(page.locator('.reels-container')).toBeVisible();
+    await reversals('.reels-container', 'Reels');
+    expect(errors).toEqual([]);
+  });
+
   test('التنقل المتكرر لا يكرر مستمعي اللمس والتمرير ولا يسبب أخطاء', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
@@ -1454,7 +1510,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
 // (isTrusted = true) يمرّ بمسار التمرير الأصلي بلا preventDefault، مع تسجيل
 // تسلسل الأحداث ومصدر التمرير وحالة الشريط في كل خطوة. نجرّب من منتصف
 // المنشورات لا من أعلى الصفحة فقط: قصيرة، طويلة بطيئة، سريعة، مائلة، انعكاس
-// للأسفل بعد صعود ابتدائي، تناوب متكرر، واستمرار التمرير بعد الظهور.
+// للأسفل بعد صعود ابتدائي، تناوب متكرر، وتغيير القرار فوراً عند كل انعكاس.
 // WebKit لا يوفّر سحب لمس عبر CDP، فيُثبت فيه العجلة الحقيقية أدناه.
 // ============================================================================
 test.describe('الرئيسية: اللمس الحقيقي للشريط السفلي (CDP)', () => {
@@ -1612,7 +1668,7 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
     }
   });
 
-  test('اللمس الحقيقي في Feed: الانعكاس للأسفل داخل الإيماءة يُظهر فوراً والاهتزاز بعد الظهور لا يخفيه والتناوب يستجيب', async ({ page, browserName }) => {
+  test('اللمس الحقيقي في Feed: الانعكاس للأسفل داخل الإيماءة يُظهر فوراً والانعكاس للأعلى يُخفي والتناوب يستجيب', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'WebKit لا يوفّر CDP لسحب اللمس؛ يُثبت فيه اختبار العجلة الحقيقية');
     test.setTimeout(90_000);
     const errors: string[] = [];
@@ -1633,16 +1689,18 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
       await touch.move(TOUCH_X, 281);
       await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 2_000 })
         .toBe(false);
-      // الاستمرار للأعلى داخل الإيماءة نفسها بعد الظهور لا يخفي الشريط المثبّت.
+      // الاستمرار للأعلى داخل الإيماءة نفسها بعد الظهور يُخفيه فوراً.
       for (const y of [270, 250, 220, 180]) {
         await touch.move(TOUCH_X, y);
         await page.waitForTimeout(20);
-        expect((await readBottomNav(page)).hidden, `بعد الظهور عند y=${y} يبقى ظاهراً`).toBe(false);
+        await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 2_000 })
+          .toBe(true);
       }
-      // رفع الإصبع ثم الزخم الأصلي: استمرار التمرير بعد الظهور لا يخفيه.
+      // رفع الإصبع ثم استمرار الصعود في الزخم يبقي الشريط مخفياً.
       await touch.end();
       await page.waitForTimeout(250);
-      expect((await readBottomNav(page)).hidden, 'الزخم بعد الرفع لا يخفيه').toBe(false);
+      await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 2_000 })
+        .toBe(true);
       const reversalLog = await readRealTouchLog(page);
       expect(reversalLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
         'لمس الانعكاس موثوق').toBe(true);
@@ -1652,7 +1710,7 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
         'أحداث scroll (إن وُجدت) موثوقة أثناء الانعكاس').toBe(true);
       summary.reversal = {
         showedOnReversal: true,
-        stayedVisibleOnUp: true,
+        reversedUpHides: true,
         scrollEvents: reversalLog.filter(entry => entry.kind === 'scroll').length,
       };
 
@@ -1687,7 +1745,7 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
     }
   });
 
-  test('عارض ريلز الرئيسية: اللمس الحقيقي يظهر بالانعكاس للأسفل ويبقى ظاهراً ثم صاعدة جديدة تُخفيه', async ({ page, browserName }) => {
+  test('عارض ريلز الرئيسية: اللمس الحقيقي يظهر بالانعكاس للأسفل ثم يُخفي بالانعكاس للأعلى', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'WebKit لا يوفّر CDP لسحب اللمس؛ يُثبت فيه اختبار العجلة الحقيقية');
     test.setTimeout(90_000);
     const errors: string[] = [];
@@ -1699,9 +1757,11 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
     const touch = await openCdpTouch(page);
     try {
       // 1) صاعدة حقيقية داخل العارض: تُخفي الشريط وتُنتج scroll أصلياً من العارض.
+      // نُكمل الإيماءة لأكثر من نصف الشريحة حتى يستقر الـsnap على الشريحة
+      // التالية (حركة صاعدة) فلا يقلب ارتداد الالتصاق قرار الإخفاء.
       await clearRealTouchLog(page);
       await touch.start(TOUCH_X, 460);
-      for (const y of [430, 400, 360, 320, 280]) {
+      for (const y of [430, 390, 340, 280, 220, 160, 90, 20]) {
         await touch.move(TOUCH_X, y);
         await page.waitForTimeout(20);
       }
@@ -1734,13 +1794,14 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
       for (const y of [260, 220, 180]) {
         await touch.move(TOUCH_X, y);
         await page.waitForTimeout(20);
-        expect((await readBottomNav(page)).hidden, `الانعكاس عند y=${y} يبقيه ظاهراً`).toBe(false);
+        await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 2_000 })
+          .toBe(true);
       }
       await touch.end();
-      await page.waitForTimeout(250);
-      expect((await readBottomNav(page)).hidden, 'بعد رفع الإصبع يبقى ظاهراً في العارض').toBe(false);
 
-      // 3) إيماءة صاعدة جديدة تُخفيه رغم أنه ظاهر.
+      // 3) إيماءة صاعدة جديدة تُخفيه فوراً. (قد يعيد ارتداد الـsnap للأسفل
+      // إظهاره بعد رفع الإصبع وفق قاعدة أي حركة هابطة تُظهر، فلا نقيّد الحالة
+      // هنا؛ المطلوب أن تتابع الإيماءة الجديدة الاتجاه من الإصبع وحده.)
       await touch.start(TOUCH_X, 420);
       await touch.move(TOUCH_X, 410);
       await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 2_000 })
