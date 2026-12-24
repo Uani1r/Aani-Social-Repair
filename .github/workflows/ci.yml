@@ -2794,6 +2794,9 @@ jobs:
       - name: Apply notification_outbox
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270312000001_notification_outbox.sql
 
+      - name: Apply the base notification push triggers
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270312000002_notification_push_outbox_triggers.sql
+
       - name: Apply the current notification push trigger
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270316000000_push_outbox_comment_like.sql
 
