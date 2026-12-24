@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { applyLoadedVerification, mergeLoadedProfile, shouldPreserveLoadedProfile } from './profileLoad';
+import {
+  applyLoadedVerification,
+  lastKnownVerification,
+  mergeLoadedProfile,
+  rememberVerification,
+  shouldPreserveLoadedProfile,
+} from './profileLoad';
 
 // اختبار رجعي: الشارة المقروءة من `fetchProfileVerification` تُضاف إلى صف الملف
 // (`profileRow`)، ويجب أن تصل إلى حالة الملف بعد الدمج مع الحقول الشرطية
@@ -125,7 +131,7 @@ test('صفحة الملف تقرأ التوثيق منفصلاً وتطبّقه 
   assert.doesNotMatch(source, /own \?[^\n]*fetchProfileVerification/);
 
   // التطبيق يبدأ من الصف المدموج ثم يمرّر آخر قيمة معروفة عند فشل القراءة.
-  assert.match(source, /if \(verifiedFlag !== null\) lastVerifiedRef\.current = verifiedFlag/);
+  assert.match(source, /rememberVerification\(\s*lastVerifiedRef\.current,\s*activeUserId,\s*verifiedFlag,/);
   assert.match(source, /setPerson\(applyLoadedVerification\(/);
   assert.match(source, /lastVerifiedRef\.current/);
   assert.doesNotMatch(source, /is_verified: false\b/);
@@ -137,6 +143,42 @@ test('صفحة الملف تقرأ التوثيق منفصلاً وتطبّقه 
   assert.doesNotMatch(publicColumns, /is_verified/);
 });
 
+
+// السبب: آخر حالة توثيق معروفة كانت محفوظة بلا صاحب. فتح ملف مستخدم آخر بعد
+// ملف موثّق، ثم فشل قراءة توثيق الحساب الجديد، كان يمرّر قيمة الحساب السابق
+// فتُعرض شارة على حساب غير موثّق. القيمة الآن مربوطة بمعرّف صاحبها.
+
+test('آخر حالة توثيق معروفة لا تُنقل إلى صاحب ملف آخر', () => {
+  const verifiedOwner = rememberVerification(null, 'u1', true);
+  assert.equal(lastKnownVerification(verifiedOwner, 'u1'), true, 'لصاحبه تبقى القيمة');
+  assert.equal(lastKnownVerification(verifiedOwner, 'u2'), null, 'لصاحب آخر لا قيمة');
+
+  // فشل قراءة توثيق صاحب آخر لا يورّث قيمة صاحب سابق.
+  const otherFailure = rememberVerification(verifiedOwner, 'u2', null);
+  assert.equal(lastKnownVerification(otherFailure, 'u2'), null, 'لا شارة مخترعة لصاحب آخر');
+  assert.equal(lastKnownVerification(otherFailure, 'u1'), null, 'قيمة u1 لا تعود بعد نسبتها إلى u2');
+
+  // فشل قراءة لصاحب الملف نفسه يُبقي قيمته وحدها.
+  const sameOwnerFailure = rememberVerification(verifiedOwner, 'u1', null);
+  assert.equal(lastKnownVerification(sameOwnerFailure, 'u1'), true, 'خطأ القراءة لا يُسقط شارة صاحبها');
+
+  // بلا صاحب (تسجيل خروج) لا قيمة تُحفظ ولا تُنقل.
+  const signedOut = rememberVerification(verifiedOwner, null, null);
+  assert.equal(lastKnownVerification(signedOut, 'u1'), null);
+  assert.equal(lastKnownVerification(null, 'u1'), null);
+});
+
+test('صفحة الملف تمرّر آخر حالة توثيق مقيدة بصاحب الملف', () => {
+  const source = readFileSync(new URL('../pages/ProfilePage.tsx', import.meta.url), 'utf8');
+
+  // القيمة المعروفة تُقرأ مقيدة بمعرّف صاحب الملف، وتُسجّل لصاحبه وحده.
+  assert.match(source, /lastKnownVerification\(lastVerifiedRef\.current, activeUserId\)/);
+  assert.match(source, /rememberVerification\(\s*lastVerifiedRef\.current,\s*activeUserId,/);
+  // تتبّع الحالة لا يسجّل قيمة صاحب سابق أثناء تبديل الملف.
+  assert.match(source, /if \(!person \|\| !activeUserId \|\| person\.id !== activeUserId\) return;/);
+  // الشارة في رأس صاحب الملف ما زالت تُرسم من حالة التوثيق وحدها.
+  assert.match(source, /\{\(person as \{ is_verified\?: boolean \}\)\.is_verified === true \? \(\s*<span className="user-identity-badge">\s*<VerifiedBadge \/>/);
+});
 
 // السبب الجذري لعودة مفتاح الظهور إلى «مطفأ» عند العودة إلى التطبيق:
 // `onAuthStateChange` كان يُفرّغ الملف عند كل حدث، ومنها TOKEN_REFRESHED،
