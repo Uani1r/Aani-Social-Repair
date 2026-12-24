@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import {
   Bell, Heart, MessageSquare, Phone, Repeat2, UserRound, X,
@@ -9,7 +9,16 @@ import FollowRequestsSection from '@/components/FollowRequestsSection';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
 import { SignedImage } from '@/components/SignedMedia';
-import { NotificationsSkeleton } from '@/components/Skeletons';
+import { ListSkeleton, NotificationsSkeleton } from '@/components/Skeletons';
+import UserSuggestionCard from '@/components/UserSuggestionCard';
+import {
+  createSuggestionSeed,
+  fetchUserSuggestions,
+  filterDismissedSuggestions,
+  isSuggestionsRequestCurrent,
+  mergeSuggestionPages,
+  type UserSuggestion,
+} from '@/lib/userSuggestions';
 import { OPEN_INCOMING_CALL_EVENT } from '@/components/CallManager';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
 import { releaseOverlayBackForNavigation } from '@/lib/overlayBack';
@@ -79,9 +88,11 @@ type NotificationTarget =
   | { kind: 'conversation'; userId: string }
   | { kind: 'call'; callerId: string; callId: string | null };
 
-type NotificationFilter = 'all' | 'likes' | 'comments' | 'follows' | 'none';
+type NotificationFilter = 'all' | 'likes' | 'comments' | 'follows' | 'suggestions' | 'none';
 
 const PAGE_SIZE = 20;
+/** حجم صفحة الاقتراحات مستقل عن صفحات الإشعارات. */
+const SUGGESTIONS_PAGE_SIZE = 20;
 const DEFAULT_NOTIFICATION_SETTINGS: ProfileNotificationSettings = {
   messages: true,
   followers: true,
@@ -94,6 +105,7 @@ const FILTER_TABS: Array<{ id: NotificationFilter; label: string }> = [
   { id: 'likes', label: 'الإعجابات' },
   { id: 'comments', label: 'التعليقات' },
   { id: 'follows', label: 'المتابعات' },
+  { id: 'suggestions', label: 'الاقتراحات' },
 ];
 
 const storyMetadata = (item: NotificationEntry): Record<string, unknown> | null => (
@@ -387,6 +399,23 @@ export default function NotificationsModal({
   const cleanupAttemptedUsersRef = useRef(new Set<string>());
   const autoMarkedRef = useRef(false);
 
+  // اقتراحات المستخدمين: حالة وصفحات مستقلة تماماً عن الإشعارات.
+  const [suggestions, setSuggestions] = useState<UserSuggestion[]>([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [suggestionsLoadingMore, setSuggestionsLoadingMore] = useState(false);
+  const [suggestionsError, setSuggestionsError] = useState('');
+  const [suggestionsHasMore, setSuggestionsHasMore] = useState(true);
+  const [dismissedSuggestionIds, setDismissedSuggestionIds] = useState<Set<string>>(() => new Set());
+  // بذرة جلسة واحدة تُثبَّت لكل صفحات الاقتراحات حتى إغلاق الشاشة.
+  const suggestionsSeedRef = useRef('');
+  const suggestionsSessionRef = useRef(0);
+  const suggestionsOffsetRef = useRef(0);
+  const suggestionsLoadingRef = useRef(false);
+  // كل جلب يأخذ رقماً: طلب قديم انتهى متأخراً لا يمسّ جلسة أحدث.
+  const suggestionsRequestRef = useRef(0);
+  const suggestionsHasMoreRef = useRef(true);
+  const suggestionsRequestedRef = useRef(false);
+
   useEffect(() => {
     if (!isOpen) return undefined;
     if (!supabaseConfigured) {
@@ -605,7 +634,8 @@ export default function NotificationsModal({
   }, [isOpen, currentUserId]);
 
   useEffect(() => {
-    if (!isOpen || !hasMore || loading || loadingMore || error) return undefined;
+    // تبويب الاقتراحات له تحميله المستقل؛ مراقب الإشعارات لا يعمل فيه.
+    if (!isOpen || activeFilter === 'suggestions' || !hasMore || loading || loadingMore || error) return undefined;
     const root = listRef.current;
     const target = sentinelRef.current;
     if (!root || !target || typeof IntersectionObserver === 'undefined') return undefined;
@@ -615,7 +645,7 @@ export default function NotificationsModal({
     }, { root, rootMargin: '120px' });
     observer.observe(target);
     return () => observer.disconnect();
-  }, [error, hasMore, isOpen, items.length, loading, loadingMore]);
+  }, [activeFilter, error, hasMore, isOpen, items.length, loading, loadingMore]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -656,6 +686,107 @@ export default function NotificationsModal({
     })();
     return () => { active = false; autoMarkedRef.current = false; };
   }, [isOpen, currentUserId]);
+
+  /**
+   * جلب صفحة اقتراحات واحدة. مستقل عن الإشعارات: لا يعدّل items ولا منطقها،
+   * ولا يُستدعى إلا وتبويب «الاقتراحات» مختار.
+   */
+  const loadSuggestionsPage = useCallback(async (offset: number, replace: boolean) => {
+    if (suggestionsLoadingRef.current) return;
+    if (!replace && !suggestionsHasMoreRef.current) return;
+    if (!supabaseConfigured) {
+      setSuggestionsError('إعدادات Supabase غير مكتملة.');
+      setSuggestionsHasMore(false);
+      suggestionsHasMoreRef.current = false;
+      return;
+    }
+
+    const ticket = {
+      session: suggestionsSessionRef.current,
+      request: ++suggestionsRequestRef.current,
+    };
+    // صاحب الحق في تعديل الحالة الآن: نفس الجلسة ونفس الطلب.
+    const isCurrent = () => isSuggestionsRequestCurrent(ticket, {
+      session: suggestionsSessionRef.current,
+      request: suggestionsRequestRef.current,
+    });
+    suggestionsLoadingRef.current = true;
+    if (replace) setSuggestionsLoading(true);
+    else setSuggestionsLoadingMore(true);
+    setSuggestionsError('');
+
+    try {
+      const rows = await fetchUserSuggestions({
+        limit: SUGGESTIONS_PAGE_SIZE,
+        offset,
+        seed: suggestionsSeedRef.current,
+      });
+      if (!isCurrent()) return;
+      setSuggestions(current => (replace
+        ? rows
+        : mergeSuggestionPages(current, rows)));
+      suggestionsOffsetRef.current = replace ? rows.length : suggestionsOffsetRef.current + rows.length;
+      // صفحة أقل من الحجم الكامل = نهاية القائمة، ولا تُطلب صفحة أخرى.
+      const hasMore = rows.length === SUGGESTIONS_PAGE_SIZE;
+      suggestionsHasMoreRef.current = hasMore;
+      setSuggestionsHasMore(hasMore);
+    } catch (loadError) {
+      // خطأ طلب قديم لا يلوّث جلسة أحدث.
+      if (!isCurrent()) return;
+      setSuggestionsError(loadError instanceof Error ? loadError.message : 'تعذر تحميل الاقتراحات.');
+    } finally {
+      // لا تُحرَّر علامة التحميل إلا إن كان هذا الطلب ما زال صاحبها؛
+      // وإلا فطلب أحدث يعمل الآن ولا يجوز إيقاف حالته.
+      if (isCurrent()) {
+        suggestionsLoadingRef.current = false;
+        setSuggestionsLoading(false);
+        setSuggestionsLoadingMore(false);
+      }
+    }
+  }, []);
+
+  // فتح الشاشة من جديد = جلسة اقتراحات جديدة: بذرة جديدة، صفحات من الصفر،
+  // وتخطيات فارغة. بيانات الإشعارات ومنطقها لا تُمسّ.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    suggestionsSessionRef.current += 1;
+    // طلب أي جلسة سابقة يسقط حقه في تعديل الحالة من هذه اللحظة.
+    suggestionsRequestRef.current += 1;
+    suggestionsSeedRef.current = createSuggestionSeed();
+    suggestionsOffsetRef.current = 0;
+    suggestionsLoadingRef.current = false;
+    suggestionsHasMoreRef.current = true;
+    suggestionsRequestedRef.current = false;
+    setSuggestions([]);
+    setSuggestionsLoading(false);
+    setSuggestionsLoadingMore(false);
+    setSuggestionsError('');
+    setSuggestionsHasMore(true);
+    setDismissedSuggestionIds(new Set());
+    return undefined;
+  }, [isOpen, currentUserId]);
+
+  // التحميل عند اختيار تبويب «الاقتراحات» فقط — لا جلب في بقية التبويبات.
+  useEffect(() => {
+    if (!isOpen || activeFilter !== 'suggestions') return;
+    if (suggestionsRequestedRef.current) return;
+    suggestionsRequestedRef.current = true;
+    void loadSuggestionsPage(0, true);
+  }, [activeFilter, isOpen, loadSuggestionsPage]);
+
+  // تخطٍّ محلي للجلسة: البطاقة تختفي فوراً ولا تعود في صفحات لاحقة.
+  const dismissSuggestion = (userId: string) => {
+    setDismissedSuggestionIds(previous => {
+      const next = new Set(previous);
+      next.add(userId);
+      return next;
+    });
+  };
+
+  const visibleSuggestions = useMemo(
+    () => filterDismissedSuggestions(suggestions, dismissedSuggestionIds),
+    [dismissedSuggestionIds, suggestions],
+  );
 
   const visibleItems = useMemo(() => {
     const aggregated = aggregateNotifications(items)
@@ -889,7 +1020,11 @@ export default function NotificationsModal({
           />
         )}
 
-        <div role="tablist" aria-label="تصفية الإشعارات" className="flex shrink-0 gap-1 border-b border-white/[0.06] px-3 py-2">
+        <div
+          role="tablist"
+          aria-label="تصفية الإشعارات"
+          className="flex shrink-0 flex-nowrap gap-1 overflow-x-auto overscroll-x-contain border-b border-white/[0.06] px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           {FILTER_TABS.map(tab => (
             <button
               key={tab.id}
@@ -897,7 +1032,7 @@ export default function NotificationsModal({
               role="tab"
               aria-selected={activeFilter === tab.id}
               onClick={() => setActiveFilter(tab.id)}
-              className={`min-h-9 flex-1 rounded-full px-1.5 text-[11px] font-semibold transition sm:text-xs ${activeFilter === tab.id ? 'bg-white/[0.12] text-white' : 'text-[#8e8e93] hover:bg-white/[0.05] hover:text-white'}`}
+              className={`min-h-9 shrink-0 whitespace-nowrap rounded-full px-3.5 text-[11px] font-semibold transition sm:text-xs ${activeFilter === tab.id ? 'bg-white/[0.12] text-white' : 'text-[#8e8e93] hover:bg-white/[0.05] hover:text-white'}`}
             >
               {tab.label}
             </button>
@@ -910,21 +1045,66 @@ export default function NotificationsModal({
           style={{ paddingBottom: 'max(24px, env(safe-area-inset-bottom))' }}
           onScroll={event => {
             const element = event.currentTarget;
-            if (element.scrollHeight - element.scrollTop - element.clientHeight <= 120) loadMoreRef.current?.();
+            if (element.scrollHeight - element.scrollTop - element.clientHeight > 120) return;
+            if (activeFilter === 'suggestions') {
+              if (suggestionsError || suggestionsLoadingRef.current || !suggestionsHasMoreRef.current) return;
+              void loadSuggestionsPage(suggestionsOffsetRef.current, false);
+              return;
+            }
+            loadMoreRef.current?.();
           }}
         >
-          {loading && items.length === 0 && <NotificationsSkeleton count={5} />}
-          {error && <p role="alert" className="mb-1 rounded-xl border border-rose-400/20 bg-rose-400/[0.06] p-3 text-sm text-rose-200">تعذر تحميل الإشعارات: {error}</p>}
-          {readError && <p role="status" className="mb-1 rounded-xl border border-amber-400/20 bg-amber-400/[0.05] p-3 text-xs text-amber-100">{readError}</p>}
-          {!loading && !error && visibleItems.length === 0 && (
-            <EmptyState className="py-10" />
+          {activeFilter === 'suggestions' ? (
+            <>
+              {suggestionsLoading && suggestions.length === 0 && (
+                <ListSkeleton count={5} avatarClass="h-11 w-11" />
+              )}
+              {suggestionsError && (
+                <div role="alert" className="mb-1 rounded-xl border border-rose-400/20 bg-rose-400/[0.06] p-3 text-sm text-rose-200">
+                  <p>تعذر تحميل الاقتراحات: {suggestionsError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void loadSuggestionsPage(0, true)}
+                    className="mt-2 rounded-full px-4 py-2 text-xs text-[#c98d73] hover:bg-white/[0.05]"
+                  >
+                    إعادة المحاولة
+                  </button>
+                </div>
+              )}
+              {!suggestionsLoading && !suggestionsError && visibleSuggestions.length === 0 && (
+                <p role="status" className="py-10 text-center text-sm text-[#8e8e93]">لا توجد اقتراحات حالياً</p>
+              )}
+              {visibleSuggestions.map(user => (
+                <UserSuggestionCard
+                  key={user.id}
+                  user={user}
+                  currentUserId={currentUserId}
+                  onOpenProfile={navigateToProfile}
+                  onDismiss={dismissSuggestion}
+                  onResolved={dismissSuggestion}
+                />
+              ))}
+              {suggestionsLoadingMore && <ListSkeleton count={2} compact avatarClass="h-9 w-9" className="opacity-70" />}
+              {!suggestionsHasMore && !suggestionsError && !suggestionsLoading && visibleSuggestions.length > 0 && (
+                <p role="status" className="py-2 text-center text-[11px] text-[#8e8e93]/80">لا مزيد من الاقتراحات</p>
+              )}
+            </>
+          ) : (
+            <>
+              {loading && items.length === 0 && <NotificationsSkeleton count={5} />}
+              {error && <p role="alert" className="mb-1 rounded-xl border border-rose-400/20 bg-rose-400/[0.06] p-3 text-sm text-rose-200">تعذر تحميل الإشعارات: {error}</p>}
+              {readError && <p role="status" className="mb-1 rounded-xl border border-amber-400/20 bg-amber-400/[0.05] p-3 text-xs text-amber-100">{readError}</p>}
+              {!loading && !error && visibleItems.length === 0 && (
+                <EmptyState className="py-10" />
+              )}
+              {visibleItems.map(renderCard)}
+              {loadingMore && <NotificationsSkeleton count={2} className="pt-2 opacity-70" />}
+              {error && hasMore && (
+                <button type="button" onClick={() => loadMoreRef.current?.()} className="mx-auto rounded-full px-4 py-2 text-xs text-[#c98d73] hover:bg-white/[0.05]">إعادة المحاولة</button>
+              )}
+              <div ref={sentinelRef} aria-hidden="true" className="h-px shrink-0" />
+            </>
           )}
-          {visibleItems.map(renderCard)}
-          {loadingMore && <NotificationsSkeleton count={2} className="pt-2 opacity-70" />}
-          {error && hasMore && (
-            <button type="button" onClick={() => loadMoreRef.current?.()} className="mx-auto rounded-full px-4 py-2 text-xs text-[#c98d73] hover:bg-white/[0.05]">إعادة المحاولة</button>
-          )}
-          <div ref={sentinelRef} aria-hidden="true" className="h-px shrink-0" />
         </div>
       </section>
     </div>
