@@ -288,7 +288,8 @@ test('بلا إعداد Supabase: لا رجوع صامت — تشخيص supabase
   assert.equal(section.includes('if (!supabaseConfigured) return onFailure;'), false, 'رجوع صامت');
   assert.equal(section.includes("stage: 'config'"), true);
   assert.equal(section.includes("outcome: 'supabase_not_configured'"), true);
-  assert.equal(section.includes('return onFailure;'), true);
+  assert.equal(section.includes('return failureUrl;'), true);
+  assert.equal(section.includes('const failureUrl = forceVideoResign ? null : onFailure;'), true);
 
   withDiagnostics(() => {
     const diagnostic = createMediaSignDiagnostic({

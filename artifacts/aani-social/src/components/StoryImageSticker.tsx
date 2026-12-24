@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type Touch as ReactTouch, type TouchEvent as ReactTouchEvent, type TouchList as ReactTouchList } from 'react';
 
 import type { StoryImageOverlay, StoryImageStickerUpdate, StoryStickerShape } from '@/components/stories/types';
+import { SignedImage } from '@/components/SignedMedia';
 
 type StoryImageStickerProps = {
   sticker: StoryImageOverlay;
@@ -378,11 +379,14 @@ export default function StoryImageSticker({
       onPointerCancel={interactive ? event => finishPointer(event, true) : undefined}
       onContextMenu={interactive ? event => event.preventDefault() : undefined}
     >
-      <img
+      <SignedImage
         src={sticker.src}
         alt=""
         draggable={false}
         onLoad={event => {
+          // بديل الانتظار/الفشل لا يغيّر أبعاد الملصق الطبيعية؛ تُقرأ من الصورة
+          // الحقيقية وحدها بعد نجاح تحميلها.
+          if (event.currentTarget.dataset.aaniMediaState !== 'ready') return;
           const { naturalWidth, naturalHeight } = event.currentTarget;
           if (naturalWidth > 0 && naturalHeight > 0) {
             setImageNaturalSize({ width: naturalWidth, height: naturalHeight });

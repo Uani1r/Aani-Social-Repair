@@ -8,11 +8,10 @@ import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
 import HighlightCoverCropper from '@/components/HighlightCoverCropper';
 import { GridSkeleton } from '@/components/Skeletons';
-import { SignedImage } from '@/components/SignedMedia';
+import { SignedImage, SignedVideo } from '@/components/SignedMedia';
 import EmptyState from '@/components/EmptyState';
 import { formatDate } from '@/lib/types';
 import { supabase, supabaseConfigured, storageBucket } from '@/lib/supabase';
-import { useMediaUrl } from '@/lib/mediaAccess';
 import { isImageStoryMediaType, sendStoryReplyMessage } from '@/lib/storyReplyMessages';
 import { uploadMedia } from '@/lib/storyUpload';
 
@@ -84,9 +83,9 @@ function getArchiveStoryDurationSeconds(story: Pick<ArchiveStory, 'duration_seco
 /**
  * معاينة وسائط أبرز القصص (صورة أو فيديو).
  *
- * كل رابط مخزَّن قد يكون ImageKit محمياً، فيُمرَّر عبر useMediaUrl قبل العرض:
- * عند تفعيل VITE_IMAGEKIT_SIGNED_URLS لا يُطلب الرابط العام إطلاقاً، وفشل
- * التوقيع يعني عدم العرض (مساحة سوداء) بدل صورة مكسورة أو كشف الملف.
+ * كل رابط مخزَّن قد يكون ImageKit محمياً أو في bucket خاص، فيُمرَّر عبر
+ * SignedImage/SignedVideo: يطلبان الرابط الموقّع، ويعيدان المحاولة مرة واحدة
+ * بعد مسح الرابط الفاشل من الذاكرة، ولا يعرضان رابطاً عاماً عند فشل التوقيع.
  *
  * مكوّن مستقل — لا خطافات داخل دالة عادية — لأن mediaPreview أدناه يُستدعى
  * داخل map في شبكات الأرشيف والمجموعات.
@@ -109,19 +108,32 @@ function HighlightMediaPreview({
   controls?: boolean;
   durationSeconds?: number;
 }) {
-  const signedUrl = useMediaUrl(mediaUrl);
   const safeDuration = Number.isFinite(durationSeconds) && durationSeconds > 0
     ? Math.min(durationSeconds, 120)
     : DEFAULT_ARCHIVE_STORY_DURATION_SECONDS;
 
   if (mediaUrl && mediaType === 'video') {
-    if (!signedUrl) return <div className={`${className} bg-black`} aria-hidden="true" data-duration={safeDuration} />;
-    return <video src={signedUrl} className={className} controls={controls} muted={!controls} playsInline preload="metadata" data-duration={safeDuration} />;
+    return (
+      <SignedVideo
+        src={mediaUrl}
+        className={className}
+        controls={controls}
+        muted={!controls}
+        playsInline
+        preload="metadata"
+        data-duration={safeDuration}
+      />
+    );
   }
   if (mediaUrl) {
-    return signedUrl
-      ? <img src={signedUrl} className={className} alt="معاينة القصة" data-duration={safeDuration} />
-      : <div className={`${className} bg-black`} aria-hidden="true" data-duration={safeDuration} />;
+    return (
+      <SignedImage
+        src={mediaUrl}
+        className={className}
+        alt="معاينة القصة"
+        data-duration={safeDuration}
+      />
+    );
   }
   return <div className={`${className} flex items-center justify-center whitespace-pre-wrap break-words bg-gradient-to-br from-[#30303a] to-[#111116] p-6 text-center text-lg font-bold text-white`}>{caption || 'قصة نصية'}</div>;
 }
@@ -191,9 +203,6 @@ export default function ProfileHighlightsManager({
   const [archiveError, setArchiveError] = useState('');
   const [selectedArchiveStory, setSelectedArchiveStory] = useState<ArchiveStory | null>(null);
   const [previewingArchiveStory, setPreviewingArchiveStory] = useState<ArchiveStory | null>(null);
-  // وسائط القصة المؤرشفة قد تكون ImageKit محمياً: تُوقَّع قبل العرض، ولا يُطلب
-  // الرابط العام إطلاقاً عند تفعيل التوقيع الإلزامي.
-  const archivePreviewMediaUrl = useMediaUrl(previewingArchiveStory?.media_url ?? null);
   const [storyDurationSeconds, setStoryDurationSeconds] = useState<number | null>(null);
   const [studioFile, setStudioFile] = useState<File | null>(null);
   const [studioPreviewUrl, setStudioPreviewUrl] = useState<string | null>(null);
@@ -307,8 +316,12 @@ export default function ProfileHighlightsManager({
     setStoryDurationSeconds(story.media_url && story.media_type === 'video' ? null : durationSeconds);
   };
 
-  const handleStoryVideoMetadata = (event: SyntheticEvent<HTMLVideoElement>) => {
+  const handleStoryVideoReady = (event: SyntheticEvent<HTMLVideoElement>) => {
     const video = event.currentTarget;
+    if (storyTimerHasStartedRef.current) {
+      if (!(highlightsSelectionOpen || createCollectionOpen)) void video.play().catch(() => {});
+      return;
+    }
     const storedDuration = Number(video.dataset.duration);
     const storyDuration = Number.isFinite(video.duration) && video.duration > 0
       ? video.duration
@@ -318,8 +331,13 @@ export default function ProfileHighlightsManager({
     else void video.play().catch(() => {});
   };
 
-  const handleStoryVideoError = (event: SyntheticEvent<HTMLVideoElement>) => {
-    const storedDuration = Number(event.currentTarget.dataset.duration);
+  const handleStoryVideoError = (event?: SyntheticEvent<HTMLVideoElement>) => {
+    if (storyTimerHasStartedRef.current) return;
+    const storedDuration = event
+      ? Number(event.currentTarget.dataset.duration)
+      : previewingArchiveStory
+        ? getArchiveStoryDurationSeconds(previewingArchiveStory)
+        : DEFAULT_ARCHIVE_STORY_DURATION_SECONDS;
     startStoryProgress(storedDuration);
     if (highlightsSelectionOpen || createCollectionOpen) pauseStoryProgress();
   };
@@ -769,26 +787,30 @@ export default function ProfileHighlightsManager({
               <div id="storyProgress" ref={storyProgressRef} className="h-full w-0 bg-white" />
             </div>
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-40 bg-gradient-to-b from-black/75 via-black/30 to-transparent" />
-            {archivePreviewMediaUrl && previewingArchiveStory.media_type === 'video' ? (
-              <video
+            {previewingArchiveStory.media_url && previewingArchiveStory.media_type === 'video' ? (
+              <SignedVideo
                 id="storyImage"
                 key={previewingArchiveStory.id}
-                ref={storyVideoRef}
-                src={archivePreviewMediaUrl}
+                videoRef={storyVideoRef}
+                src={previewingArchiveStory.media_url}
                 className="absolute inset-0 z-0 h-full w-full object-cover"
                 data-duration={getArchiveStoryDurationSeconds(previewingArchiveStory)}
                 muted
                 playsInline
                 preload="auto"
-                onLoadedMetadata={handleStoryVideoMetadata}
-                onError={handleStoryVideoError}
+                // الجاهزية الفعلية عند أول إطار/تشغيل، لا عند metadata وحدها؛
+                // وفشل المحاولة الأولى يعيد SignedVideo التوقيع والتحميل مرة واحدة.
+                onLoadedData={handleStoryVideoReady}
+                onPlaying={handleStoryVideoReady}
+                onFinalError={handleStoryVideoError}
+                onUnavailable={handleStoryVideoError}
                 onEnded={closeStoryPreview}
               />
-            ) : archivePreviewMediaUrl ? (
-              <img
+            ) : previewingArchiveStory.media_url ? (
+              <SignedImage
                 id="storyImage"
                 key={previewingArchiveStory.id}
-                src={archivePreviewMediaUrl}
+                src={previewingArchiveStory.media_url}
                 className="absolute inset-0 z-0 h-full w-full object-cover"
                 data-duration={getArchiveStoryDurationSeconds(previewingArchiveStory)}
                 alt={previewingArchiveStory.caption || 'قصة محفوظة'}
@@ -1563,9 +1585,9 @@ export function ProfileHighlightViewer({
     }
   };
 
-  // وسائط أبرز القصص قد تكون محمية (bucket خاص أو ImageKit موقّع): تُحوَّل قبل العرض.
-  // يُستدعى قبل أي return مبكر حتى يبقى ترتيب الخطافات ثابتاً.
-  const signedMediaUrl = useMediaUrl(story?.media_url);
+  // وسائط أبرز القصص قد تكون محمية (bucket خاص أو ImageKit موقّع):
+  // SignedImage/SignedVideo يوقّعان ويعيدان المحاولة مرة واحدة عند فشل التحميل.
+  // (يُستدعى قبل أي return مبكر حتى يبقى ترتيب الخطافات ثابتاً.)
 
   if (!story) return null;
 
@@ -1641,11 +1663,11 @@ export function ProfileHighlightViewer({
       </div>
       {!isCleanScreen && <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-40 bg-gradient-to-b from-black/70 via-black/25 to-transparent" />}
 
-      {signedMediaUrl && story.media_type === 'video' ? (
-        <video
+      {story.media_url && story.media_type === 'video' ? (
+        <SignedVideo
           key={story.id}
-          ref={videoRef}
-          src={signedMediaUrl}
+          videoRef={videoRef}
+          src={story.media_url}
           className="absolute inset-0 z-0 h-full w-full object-contain"
           playsInline
           preload="metadata"
@@ -1655,10 +1677,19 @@ export function ProfileHighlightViewer({
             const metadataDuration = video.duration;
             const storedDuration = Number(video.dataset.duration);
             const duration = Number.isFinite(metadataDuration) && metadataDuration > 0 ? metadataDuration : storedDuration;
-            setMediaReadyStoryId(story.id);
+            // metadata وحدها لا تعني أن الفيديو ظهر/يعمل؛ الجاهزية تُعلن أدناه
+            // عند loadeddata/playing أو بعد فشل المحاولة الثانية.
             if (Number.isFinite(duration) && duration > 0) {
               setStoryDurations(current => ({ ...current, [story.id]: duration }));
             }
+          }}
+          onLoadedData={() => {
+            if (activeStoryIdRef.current !== story.id) return;
+            setMediaReadyStoryId(story.id);
+          }}
+          onPlaying={() => {
+            if (activeStoryIdRef.current !== story.id) return;
+            setMediaReadyStoryId(story.id);
           }}
           onTimeUpdate={event => {
             if (activeStoryIdRef.current !== story.id) return;
@@ -1672,16 +1703,21 @@ export function ProfileHighlightViewer({
             if (progressFillRef.current) progressFillRef.current.style.width = '100%';
             goToStoryRef.current(activeIndexRef.current + 1);
           }}
-          onError={() => {
+          onFinalError={() => {
+            if (activeStoryIdRef.current !== story.id) return;
+            setVideoFailedStoryId(story.id);
+            setMediaReadyStoryId(story.id);
+          }}
+          onUnavailable={() => {
             if (activeStoryIdRef.current !== story.id) return;
             setVideoFailedStoryId(story.id);
             setMediaReadyStoryId(story.id);
           }}
         />
-      ) : signedMediaUrl ? (
-        <img
+      ) : story.media_url ? (
+        <SignedImage
           key={story.id}
-          src={signedMediaUrl}
+          src={story.media_url}
           className="absolute inset-0 z-0 h-full w-full object-contain"
           data-duration={storyDuration}
           alt={story.caption || activeCollection.title}
@@ -1693,7 +1729,8 @@ export function ProfileHighlightViewer({
             }
             setMediaReadyStoryId(story.id);
           }}
-          onError={() => setMediaReadyStoryId(story.id)}
+          onFinalError={() => setMediaReadyStoryId(story.id)}
+          onUnavailable={() => setMediaReadyStoryId(story.id)}
         />
       ) : (
         <div className="absolute inset-0 z-0 flex items-center justify-center bg-gradient-to-br from-[#30303a] to-[#111116] px-8 text-center">

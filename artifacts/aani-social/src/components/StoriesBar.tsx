@@ -4,8 +4,8 @@ import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { USE_SOUND_EVENT, type StorySound } from '@/lib/sounds';
-import { pauseInstant, playInstant, resumeInstant, stopInstant } from '@/lib/instantAudio';
-import { resolveMediaUrl } from '@/lib/mediaAccess';
+import { isInstantAutoplayRejection, pauseInstant, playInstant, resumeInstant, stopInstant } from '@/lib/instantAudio';
+import { forgetMediaFailure, resolveMediaUrl } from '@/lib/mediaAccess';
 import { displayName } from '@/lib/types';
 import type { Profile } from '@/lib/types';
 import StoryAdOverlay from '@/components/ads/StoryAdOverlay';
@@ -1942,12 +1942,31 @@ export default function StoriesBar({
       && currentStory.sound_trim_end > currentStory.sound_trim_start
       ? { start: currentStory.sound_trim_start, end: currentStory.sound_trim_end }
       : null;
-    // الصوت المختار رابط ImageKit: يُوقَّع قبل التشغيل، وفشل التوقيع يعني
-    // بقاء القصة صامتة بدل طلب الرابط العام.
+    // الصوت المختار رابط ImageKit/تخزين: يُوقَّع قبل التشغيل، وفشل التوقيع يعني
+    // بقاء القصة صامتة بدل طلب الرابط العام. إن فشل تحميل الرابط فعلاً (لا رفض
+    // autoplay) يُجدَّد التوقيع ويُعاد التشغيل مرة واحدة فقط بنفس المشغّل الموحّد.
     let active = true;
+    let retriedSound = false;
+    const playResolvedSound = (signedUrl: string, allowRetry: boolean) => {
+      playInstant(signedUrl, {
+        trim,
+        loop: true,
+        onError: (error?: unknown) => {
+          if (!active || !allowRetry || retriedSound) return;
+          // رفض سياسة التشغيل التلقائي ليس فشلاً في رابط الصوت.
+          if (isInstantAutoplayRejection(error)) return;
+          retriedSound = true;
+          forgetMediaFailure(storySoundUrl);
+          void resolveMediaUrl(storySoundUrl).then(retryUrl => {
+            if (!active || !retryUrl) return;
+            playResolvedSound(retryUrl, false);
+          });
+        },
+      });
+    };
     void resolveMediaUrl(storySoundUrl).then(signedUrl => {
       if (!active || !signedUrl) return;
-      playInstant(signedUrl, { trim, loop: true });
+      playResolvedSound(signedUrl, true);
     });
     return () => {
       active = false;
