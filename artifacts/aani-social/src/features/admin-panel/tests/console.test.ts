@@ -1218,6 +1218,37 @@ test('آلة اتجاه الشريط السفلي: انخفاض scrollTop بمق
   assert.equal(machine.hidden, true, 'الصعود بعد الإظهار يُخفي فوراً بلا مهلة إظهار');
 });
 
+test('آلة اتجاه الشريط السفلي: ارتداد الالتصاق للأسفل بعد إيماءة صاعدة في حاوية snap لا يُظهر الشريط', () => {
+  const changes: boolean[] = [];
+  const machine = new BottomNavDirectionMachine((hidden) => changes.push(hidden), {
+    now: () => 0,
+  });
+  machine.reset();
+  const source = {} as unknown as BottomNavSource;
+  // إيماءة صاعدة تُخفي الشريط، ثم رفع الإصبع ينقل إلى MOMENTUM (direction 'up').
+  machine.handleTouchStart(300, source, 160);
+  machine.handleTouchMove(288);
+  assert.equal(machine.hidden, true, 'الصاعدة تُخفي الشريط');
+  machine.handleTouchEnd(source, 160);
+  assert.equal(machine.state, 'MOMENTUM');
+
+  // ارتداد الالتصاق: scrollTop 165 ← 0 (snap-back) — لا يُظهر الشريط.
+  machine.handleScroll(source, 162, true);
+  assert.equal(machine.hidden, true, 'snap-back للأسفل لا يُظهر الشريط');
+  machine.handleScroll(source, 0, true);
+  assert.equal(machine.hidden, true, 'snap-back كامل لا يُظهر الشريط');
+
+  // في حاوية بدون snap (أو scroll عادي) 1px ما زال يُظهر (回退 سلوك).
+  const changes2: boolean[] = [];
+  const m2 = new BottomNavDirectionMachine((hidden) => changes2.push(hidden), { now: () => 0 });
+  m2.reset();
+  m2.handleTouchStart(300, source, 160);
+  m2.handleTouchMove(288);
+  m2.handleTouchEnd(source, 160);
+  m2.handleScroll(source, 159, false);
+  assert.equal(m2.hidden, false, 'بدون snap 1px يُظهر الشريط كما كان');
+});
+
 test('آلة اتجاه الشريط السفلي: انعكاس 1px متكرر داخل لمسة واحدة يقلب الظهور فوراً بلا رفع الإصبع', () => {
   const changes: boolean[] = [];
   const machine = new BottomNavDirectionMachine((hidden) => changes.push(hidden), {
