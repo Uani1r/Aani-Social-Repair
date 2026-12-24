@@ -468,16 +468,16 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     ]);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
 
-    // أحداث scroll الناتجة عن اللمسة نفسها لا تلغي قرار touchmove.
+    // حركة scroll صاعدة أثناء اللمسة تعكس الاتجاه وتُخفي الشريط فوراً.
     await setReelsScroll(base + 20);
     await page.waitForTimeout(80);
-    expect((await readNav()).hidden, 'scroll اللمسة نفسها لا يخفي').toBe(false);
+    expect((await readNav()).hidden, 'انعكاس التمرير للأعلى داخل اللمسة يُخفي فوراً').toBe(true);
 
-    // رفع الإصبع ثم زخم معاكس قصير لا يعيد الإخفاء خلافاً لاتجاه المستخدم.
+    // رفع الإصبع ثم استمرار الصعود في الزخم يبقي الشريط مخفياً.
     await touch([{ type: 'touchend', y: 320 }]);
     await setReelsScroll(base + 50);
     await page.waitForTimeout(60);
-    expect((await readNav()).hidden, 'الزخم المعاكس لا يخفي').toBe(false);
+    expect((await readNav()).hidden, 'استمرار الصعود في الزخم يبقي الشريط مخفياً').toBe(true);
 
     // إيماءة صاعدة جديدة تُخفيه فوراً، ثم زخم ما بعد الرفع يبقيه مخفياً.
     await touch([
@@ -709,16 +709,16 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     test.skip(diagonal !== 'dispatched', `synthetic touch unavailable: ${diagonal}`);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(false);
 
-    // تبديل الشريحة أثناء الإيماءة نفسها لا يُلغيها ولا يخفي الشريط.
+    // تبديل الشريحة أثناء الإيماءة نفسها لا يُلغيها؛ والاتجاه يتبع الحركة.
     const slideHeight = (await readNav()).height;
     await setReelsScroll(slideHeight);
     await page.waitForTimeout(100);
-    expect((await readNav()).hidden, 'تبديل الشريحة لا يلغي الإيماءة الجارية').toBe(false);
-    // الاستمرار للأعلى داخل نفس الإيماءة لا يخفي الشريط المثبّت ظاهراً.
+    expect((await readNav()).hidden, 'تبديل الشريحة يحرّك التمرير للأعلى فيُخفي').toBe(true);
+    // الاستمرار للأعلى داخل نفس الإيماءة يُبقي الشريط مخفياً.
     await touch([{ type: 'touchmove', y: 120 }]);
-    expect((await readNav()).hidden, 'الانعكاس داخل الإيماءة لا يخفي').toBe(false);
+    expect((await readNav()).hidden, 'الانعكاس داخل الإيماءة يُخفي فوراً').toBe(true);
     await touch([{ type: 'touchend', y: 120 }]);
-    expect((await readNav()).hidden, 'يبقى ظاهراً بعد نهاية الإيماءة').toBe(false);
+    expect((await readNav()).hidden, 'يبقى مخفياً بعد نهاية الإيماءة').toBe(true);
 
     // إيماءة صاعدة جديدة تُخفيه كما هو.
     await touch([
@@ -728,7 +728,7 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     ]);
     await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
 
-    // تحديث DOM أثناء إيماءة هابطة جديدة لا يُلغيها.
+    // تحديث DOM أثناء إيماءة هابطة جديدة لا يُلغيها؛ والانعكاس للأعلى يُخفي فوراً.
     await touch([
       { type: 'touchstart', y: 200 },
       { type: 'touchmove', y: 201 },
@@ -741,7 +741,7 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     });
     await page.waitForTimeout(80);
     await touch([{ type: 'touchmove', y: 100 }]);
-    expect((await readNav()).hidden, 'تحديث DOM لا يلغي الإيماءة الجارية').toBe(false);
+    expect((await readNav()).hidden, 'تحديث DOM لا يلغي الإيماءة والانعكاس للأعلى يُخفي').toBe(true);
     await page.evaluate(() => document.getElementById('reels-nav-mutation-probe')?.remove());
     await touch([{ type: 'touchend', y: 100 }]);
 
@@ -757,8 +757,8 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
 //
 // لمس حقيقي موثوق عبر CDP (isTrusted = true) داخل .reels-container الحقيقية
 // بلا preventDefault وبلا تعطيل scroll-snap: نتحقق من قصيرة/طويلة/سريعة/مائلة
-// للأسفل، الصاعدة تُخفي، الانعكاس للأسفل يُظهر فوراً داخل الإيماءة، البقاء
-// ظاهراً بعد الظهور، التناوب المتكرر، والتمرير والالتصاق الأصليين. WebKit لا
+// للأسفل، الصاعدة تُخفي، الانعكاس للأسفل يُظهر فوراً داخل الإيماءة والانعكاس
+// للأعلى يُخفي فوراً، التناوب المتكرر، والتمرير والالتصاق الأصليين. WebKit لا
 // يوفّر سحب لمس عبر CDP، فيُثبت فيه اختبار العجلة الحقيقية أدناه.
 // ============================================================================
 test.describe('الريلز: اللمس الحقيقي للشريط السفلي (CDP)', () => {
@@ -880,7 +880,7 @@ test.describe('الريلز: اللمس الحقيقي للشريط السفلي
     }
   });
 
-  test('اللمس الحقيقي في الريلز: الانعكاس للأسفل داخل الإيماءة يُظهر فوراً ويبقى ظاهراً والتناوب يستجيب', async ({ page, browserName }) => {
+  test('اللمس الحقيقي في الريلز: الانعكاس للأسفل داخل الإيماءة يُظهر فوراً والانعكاس للأعلى يُخفي والتناوب يستجيب', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'WebKit لا يوفّر CDP لسحب اللمس؛ يُثبت فيه اختبار العجلة الحقيقية');
     test.setTimeout(90_000);
     const errors: string[] = [];
@@ -896,7 +896,7 @@ test.describe('الريلز: اللمس الحقيقي للشريط السفلي
       await page.waitForTimeout(100);
 
       // صعود ابتدائي 20px يبقيها مخفية، ثم انعكاس للأسفل 1px يُظهرها عند
-      // الانعكاس نفسه، ثم الاستمرار للأعلى لا يخفيها حتى نهاية الإيماءة والزخم.
+      // الانعكاس نفسه، ثم الانعكاس للأعلى يُخفيها فوراً حتى نهاية الإيماءة.
       await clearRealTouchLog(page);
       await touch.start(TOUCH_X, 300);
       await touch.move(TOUCH_X, 290);
@@ -908,11 +908,11 @@ test.describe('الريلز: اللمس الحقيقي للشريط السفلي
       for (const y of [270, 250, 220, 180]) {
         await touch.move(TOUCH_X, y);
         await page.waitForTimeout(20);
-        expect((await readReelsState(page)).hidden, `بعد الظهور عند y=${y} يبقى ظاهراً`).toBe(false);
+        expect((await readReelsState(page)).hidden, `الانعكاس للأعلى عند y=${y} يُخفي فوراً`).toBe(true);
       }
       await touch.end();
       await page.waitForTimeout(250);
-      expect((await readReelsState(page)).hidden, 'الزخم بعد الظهور لا يخفيه في الريلز').toBe(false);
+      expect((await readReelsState(page)).hidden, 'الزخم بعد الصعود يبقي الشريط مخفياً في الريلز').toBe(true);
       const reversalLog = await readRealTouchLog(page);
       expect(reversalLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
         'لمس الانعكاس موثوق').toBe(true);
@@ -922,7 +922,7 @@ test.describe('الريلز: اللمس الحقيقي للشريط السفلي
         'أحداث scroll (إن وُجدت) موثوقة أثناء الانعكاس').toBe(true);
       summary.reversal = {
         showedOnReversal: true,
-        stayedVisibleOnUp: true,
+        reversedUpHides: true,
         scrollEvents: reversalLog.filter(entry => entry.kind === 'scroll').length,
       };
 
