@@ -251,7 +251,10 @@ test('الوحدة مستقلة: الصفحة لا تحمل تفاصيل الح�
   assert.match(PROFILE_PAGE, /data-profile-cinematic-root=\{cinematicEntry\.active \? 'active' : undefined\}/);
   assert.match(PROFILE_PAGE, /<ProfileCinematicEntry active=\{cinematicEntry\.active\} \/>/);
   assert.match(PROFILE_PAGE, /const cinematicEntry = useProfileCinematicEntry\(activeUserId\);/);
-  assert.ok(PROFILE_PAGE.includes('user-identity-name-row profile-info-reveal'), 'الاسم');
+  assert.ok(
+    PROFILE_PAGE.includes('user-identity-name-row w-fit min-w-0 max-w-full items-center gap-1 profile-info-reveal'),
+    'الاسم: تسلسل مرجع الملف الشخصي (مسافة 4px) كما هو والكلاس في نهايته',
+  );
   assert.ok(PROFILE_PAGE.includes('user-identity-badge profile-info-reveal'), 'شارة التوثيق');
   assert.ok(PROFILE_PAGE.includes('mb-4 flex items-center justify-between profile-info-reveal'), 'الإحصاءات');
   assert.ok(PROFILE_PAGE.includes('id="bioSection" className="mb-3 mt-2 profile-info-reveal"'), 'السيرة');
@@ -272,6 +275,42 @@ test('الوحدة مستقلة: الصفحة لا تحمل تفاصيل الح�
   assert.equal(/from ['"]@\//.test(MODULE_TSX), false, 'المكوّن بلا استيرادات خارجية');
   assert.equal(/from ['"]@\//.test(MODULE_SERVICE), true);
   assert.match(MODULE_SERVICE, /from '@\/lib\/supabase';/, 'عميل Supabase وحده');
+});
+
+test('ShellBottomNav في المرحلة الخامسة داخل صفحة الملف وحدها بلا تغيير تصميمه', () => {
+  // الشريط خارج جذر الصفحة (يعيش في Shell)، فيُوسم من الوحدة نفسها بسمة
+  // مستقلة تُرفع بعد انتهاء الحركة، وحركته opacity وحدها (لا transform).
+  assert.match(MODULE_TSX, /const BOTTOM_NAV_SELECTOR = 'nav\.mobile-nav';/);
+  assert.match(MODULE_TSX, /const BOTTOM_NAV_ATTR = 'data-profile-cinematic-nav';/);
+  assert.match(MODULE_TSX, /markProfileBottomNav\(true\)/, 'الوسم يُضاف عند بدء الحركة المستحقة');
+  assert.match(MODULE_TSX, /markProfileBottomNav\(false\)/, 'الوسم يُرفع بعد انتهاء الحركة وعند الإزالة');
+  assert.match(MODULE_TSX, /CINEMATIC_ENTRY_TIMELINE\.total \+ BOTTOM_NAV_SETTLE_MS/);
+
+  // المرحلة الخامسة نفسها: نفس التأخير ونفس المدة ونفس الإطار المفتاحي.
+  const pageDuration = Number(CSS_NO_COMMENTS.match(/--pce-page-dur:\s*(\d+)ms/)![1]);
+  const pageDelay = Number(CSS_NO_COMMENTS.match(/--pce-page:\s*(\d+)ms/)![1]);
+  assert.equal(pageDelay, CINEMATIC_ENTRY_TIMELINE.page, 'الشريط في المرحلة الخامسة (3500ms)');
+  assert.equal(pageDuration, CINEMATIC_ENTRY_DURATIONS.page, 'مدة fade-in السريعة 300ms');
+
+  const navRule = /\[data-profile-cinematic-nav='active'\]\s*\{([^}]*)\}/.exec(CSS_NO_COMMENTS);
+  assert.ok(navRule, 'قاعدة حركة شريط التنقل موجودة');
+  assert.match(navRule![1], /animation:\s*pce-fade-in/);
+  assert.match(navRule![1], /var\(--pce-page-dur\)/);
+  assert.match(navRule![1], /var\(--pce-page\)/);
+  assert.match(navRule![1], /both/);
+  assert.equal(/transform|width|height|position|padding|margin/.test(navRule![1]), false,
+    'لا تغيير في تصميم الشريط أو قياسه أو موضعه');
+
+  // التأخير متاح للشريط أيضاً (المتغيّرات على السمة المستقلة، لا على الصفحة).
+  assert.match(CSS_NO_COMMENTS, /\[data-profile-cinematic-root='active'\],\s*\n\s*\[data-profile-cinematic-nav='active'\]\s*\{[\s\S]*?--pce-page:\s*\d+ms/);
+
+  // لا حركة على الشريط في بقية الصفحات: القاعدة معلّقة بسمة الوحدة وحدها، ولا
+  // تعديل على ShellBottomNav أو Shell لإضافة كلاس أو حركة.
+  assert.equal(/mobile-nav[^{]*\{[^}]*animation/.test(CSS_NO_COMMENTS.replace(navRule![0], '')), false);
+  assert.equal(/\.mobile-nav/.test(CSS_NO_COMMENTS), false, 'لا استهداف مباشر لكلاس الشريط');
+  // تقليل الحركة يشمله أيضاً.
+  const media = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/.exec(CSS_NO_COMMENTS);
+  assert.ok(media && media[1].includes("[data-profile-cinematic-nav='active']"), 'الشريط داخل تقليل الحركة');
 });
 
 test('منطق الرسم في طبقة منفصلة: لا يضيف عنصراً في التدفق ولا يعيد تشغيل الحركة', () => {

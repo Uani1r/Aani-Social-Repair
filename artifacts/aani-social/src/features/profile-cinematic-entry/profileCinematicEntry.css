@@ -19,7 +19,8 @@
      تلقائياً.
    ===================================================================== */
 
-[data-profile-cinematic-root='active'] {
+[data-profile-cinematic-root='active'],
+[data-profile-cinematic-nav='active'] {
   --pce-logo: 0ms;
   --pce-logo-dur: 900ms;
   --pce-logo-cap: 820ms;
@@ -104,6 +105,14 @@
 /* ——— المرحلة 5: بقية الصفحة (شريط التبويبات، الشبكة، بقية المحتوى) ——— */
 
 [data-profile-cinematic-root='active'] .profile-page-reveal {
+  animation: pce-fade-in var(--pce-page-dur) ease-out var(--pce-page) both;
+}
+
+/* شريط التنقل السفلي (ShellBottomNav): في المرحلة الخامسة مع بقية الصفحة.
+   الشريط يعيش في Shell خارج جذر صفحة الملف، فيُوسم بسمة مستقلة تُرفع بعد
+   انتهاء الحركة — فلا حركة على الشريط في أي صفحة أخرى، ولا يتغيّر تصميمه
+   ولا قياسه ولا موضعه (الحركة opacity وحدها). */
+[data-profile-cinematic-nav='active'] {
   animation: pce-fade-in var(--pce-page-dur) ease-out var(--pce-page) both;
 }
 
@@ -200,7 +209,8 @@
   [data-profile-cinematic-root='active'] .profile-info-reveal > *,
   [data-profile-cinematic-root='active'] .profile-highlights-reveal button > span,
   [data-profile-cinematic-root='active'] .profile-page-reveal,
-  [data-profile-cinematic-root='active'] .pce-draw {
+  [data-profile-cinematic-root='active'] .pce-draw,
+  [data-profile-cinematic-nav='active'] {
     animation: none;
     stroke-dashoffset: 0;
   }

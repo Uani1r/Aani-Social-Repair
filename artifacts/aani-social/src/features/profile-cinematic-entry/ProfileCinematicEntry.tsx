@@ -80,6 +80,25 @@ function toRect(rect: DOMRect): CinematicEntryRect {
   };
 }
 
+/**
+ * شريط التنقل السفلي (ShellBottomNav) يعيش في Shell خارج صفحة الملف، فلا يصل
+ * إليه جذر الصفحة. يُوسم هنا بسمة واحدة تُدخله في المرحلة الخامسة (fade-in
+ * بسيط وسريع) ثم تُرفع بعد انتهاء الحركة، فلا يبقى للشريط أي أثر من الحركة
+ * ولا تتأثر به بقية الصفحات.
+ */
+const BOTTOM_NAV_SELECTOR = 'nav.mobile-nav';
+const BOTTOM_NAV_ATTR = 'data-profile-cinematic-nav';
+/** هامش بعد نهاية المرحلة الخامسة قبل رفع وسم الشريط (إطار عرض واحد). */
+const BOTTOM_NAV_SETTLE_MS = 120;
+
+export function markProfileBottomNav(active: boolean): void {
+  if (typeof document === 'undefined') return;
+  const nav = document.querySelector<HTMLElement>(BOTTOM_NAV_SELECTOR);
+  if (!nav) return;
+  if (active) nav.setAttribute(BOTTOM_NAV_ATTR, 'active');
+  else nav.removeAttribute(BOTTOM_NAV_ATTR);
+}
+
 /** هندسة العناصر المرسومة، بإحداثيات النافذة (الطبقة مثبَّتة بـfixed). */
 export function measureCinematicGeometry(): CinematicEntryGeometry {
   if (typeof document === 'undefined') {
@@ -120,22 +139,28 @@ export default function ProfileCinematicEntry({ active }: { active: boolean }) {
     if (!active) {
       setVisible(false);
       setGeometry(null);
+      markProfileBottomNav(false);
       return;
     }
     const measured = measureCinematicGeometry();
     setGeometry(measured);
     setVisible(true);
     setScrollOffset(typeof window === 'undefined' ? 0 : window.scrollY);
+    markProfileBottomNav(true);
 
     const onScroll = () => setScrollOffset(window.scrollY);
     window.addEventListener('scroll', onScroll, { passive: true });
     const timer = window.setTimeout(() => {
       setVisible(false);
       setGeometry(null);
-    }, CINEMATIC_ENTRY_TIMELINE.total);
+      // بعد اكتمال المرحلة الخامسة: يُرفع وسم الشريط فيعود الشريط لعنصره
+      // الطبيعي بلا أي أثر من الحركة.
+      markProfileBottomNav(false);
+    }, CINEMATIC_ENTRY_TIMELINE.total + BOTTOM_NAV_SETTLE_MS);
     return () => {
       window.removeEventListener('scroll', onScroll);
       window.clearTimeout(timer);
+      markProfileBottomNav(false);
     };
   }, [active]);
 

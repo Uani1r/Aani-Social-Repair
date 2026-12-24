@@ -90,6 +90,35 @@ async function infoRevealTimings(page: Page) {
   }), INFO_REVEAL);
 }
 
+const NAV = 'nav.mobile-nav';
+const NAV_ATTR = 'nav.mobile-nav[data-profile-cinematic-nav="active"]';
+
+/** حالة شريط التنقل السفلي: سمته، حركته المحسوبة، وقياسه. */
+async function readNav(page: Page) {
+  return page.evaluate((selector) => {
+    const nav = document.querySelector<HTMLElement>(selector);
+    if (!nav) return null;
+    const style = getComputedStyle(nav);
+    const rect = nav.getBoundingClientRect();
+    return {
+      marked: nav.getAttribute('data-profile-cinematic-nav'),
+      name: style.animationName,
+      duration: style.animationDuration,
+      delay: style.animationDelay,
+      transform: style.transform,
+      opacity: style.opacity,
+      rect: {
+        top: rect.top,
+        left: rect.left,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      },
+    };
+  }, NAV);
+}
+
 test.describe('Profile Cinematic Entry', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
@@ -185,6 +214,64 @@ test.describe('Profile Cinematic Entry', () => {
     expect(errors).toEqual([]);
   });
 
+  test('ShellBottomNav يظهر في المرحلة الخامسة داخل الملف الشخصي فقط', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openProfile(page, 'granted');
+    await expect(page.locator(ROOT_ACTIVE)).toHaveCount(1, { timeout: 10_000 });
+
+    // داخل صفحة الملف المستحقة: الشريط موسوم بدخوله المرحلة الخامسة بحركة
+    // fade-in بسيطة (opacity وحدها) بنفس توقيت ومدة بقية الصفحة.
+    await expect.poll(async () => (await readNav(page))?.marked ?? null, { timeout: 5_000 })
+      .toBe('active');
+    const during = await readNav(page);
+    expect(during, 'شريط التنقل السفلي مرسوم').not.toBeNull();
+    expect(during!.name, 'fade-in الشريط في المرحلة الخامسة').toBe('pce-fade-in');
+    expect(during!.duration, 'مدة الحركة 0.3s').toBe('0.3s');
+    expect(during!.delay, 'تأخير المرحلة الخامسة 3.5s').toBe('3.5s');
+    expect(during!.transform, 'بلا transform على الشريط (لا تغيير في تصميمه)').toBe('none');
+    expect(during!.rect.bottom, 'الشريط في أسفل الشاشة كما هو')
+      .toBeCloseTo(844, 0);
+    expect(during!.rect.width, 'عرض الشريط كما هو (min(92vw, 26rem))')
+      .toBeCloseTo(Math.min(390 * 0.92, 416), 0);
+
+    // بعد انتهاء الحركة يُرفع الوسم ويعود الشريط عنصره الطبيعي بلا أي أثر.
+    await expect.poll(async () => (await readNav(page))?.marked ?? null, { timeout: TOTAL_MS + 5_000 })
+      .toBeNull();
+    const settled = await readNav(page);
+    expect(settled!.name, 'بعد الحركة: لا حركة على الشريط').toBe('none');
+    expect(settled!.opacity, 'ظاهر بالكامل').toBe('1');
+    expect(settled!.rect.top, 'موضع الشريط لم يتغيّر').toBeCloseTo(during!.rect.top, 0);
+    expect(settled!.rect.height, 'ارتفاع الشريط لم يتغيّر').toBeCloseTo(during!.rect.height, 0);
+    expect(settled!.rect.left, 'محاذاة الشريط لم تتغيّر').toBeCloseTo(during!.rect.left, 0);
+    expect(errors).toEqual([]);
+  });
+
+  test('شريط التنقل بلا حركة لغير المستحق وفي بقية الصفحات', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    // حساب غير ممنوح داخل صفحة الملف.
+    await openProfile(page, 'denied');
+    await page.waitForTimeout(400);
+    const denied = await readNav(page);
+    expect(denied, 'الشريط مرسوم').not.toBeNull();
+    expect(denied!.marked, 'لا وسم بلا استحقاق').toBeNull();
+    expect(denied!.name, 'لا حركة على الشريط بلا استحقاق').toBe('none');
+
+    // صفحة أخرى (الرئيسية) بحساب ممنوح: لا حركة على الشريط خارج صفحة الملف.
+    await page.addInitScript(() => {
+      (window as unknown as { __aaniCinematicEntryFixture?: string }).__aaniCinematicEntryFixture = 'granted';
+    });
+    await page.goto('/feed?auth=user', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(page);
+    await expect(page.locator(NAV)).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(600);
+    const other = await readNav(page);
+    expect(other, 'الشريط في الرئيسية').not.toBeNull();
+    expect(other!.marked, 'لا وسم لشريط التنقل خارج صفحة الملف').toBeNull();
+    expect(other!.name, 'لا حركة على الشريط في الرئيسية').toBe('none');
+    expect(await page.locator(NAV_ATTR).count(), 'لا عنصر موسوم في الرئيسية').toBe(0);
+    expect(errors).toEqual([]);
+  });
+
   test('لا تُعاد الحركة عند تحديث بيانات الحساب، والطبقة لا تبقى', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openProfile(page, 'granted');
@@ -225,6 +312,9 @@ test.describe('Profile Cinematic Entry — تقليل الحركة', () => {
     for (const timing of timings) {
       expect(timing.name, 'بلا حركة مع تقليل الحركة').toBe('none');
     }
+    const nav = await readNav(page);
+    expect(nav?.marked ?? null, 'لا وسم لشريط التنقل مع تقليل الحركة').toBeNull();
+    expect(nav?.name ?? 'none', 'لا حركة على شريط التنقل مع تقليل الحركة').toBe('none');
     expect(errors).toEqual([]);
   });
 });

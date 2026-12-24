@@ -3599,7 +3599,7 @@ export default function ProfilePage({
           <div className="flex flex-wrap items-center gap-1 pb-2" data-name-row="true">
             {/* مرساة الاسم: يُقاس إليها الموضع الافتراضي للوردة والالتقاط الذكي */}
             <div
-              className={`${(person as { is_verified?: boolean }).is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row profile-info-reveal w-fit min-w-0 max-w-full items-center gap-1`}
+              className={`${(person as { is_verified?: boolean }).is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row w-fit min-w-0 max-w-full items-center gap-1 profile-info-reveal`}
               data-name-row="true"
             >
               <h1
