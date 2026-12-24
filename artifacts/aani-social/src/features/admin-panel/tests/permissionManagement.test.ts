@@ -91,23 +91,23 @@ function actor(overrides: Partial<AdminActor>): AdminActor {
 
 test('أقسام الصلاحيات تغطي الكتالوج كاملاً بلا تكرار ولا صلاحية مخفية', () => {
   assert.equal(ROLE_PERMISSION_GROUPS.length, 9);
-  assert.equal(PERMISSION_SECTIONS.length, 11);
+  assert.equal(PERMISSION_SECTIONS.length, ROLE_PERMISSION_GROUPS.length + 3);
   assert.deepEqual(
     PERMISSION_SECTIONS.map((section) => section.id),
     [
-      'accounts',
-      'moderation',
-      'content',
-      'promotion',
-      'reports',
-      'problem-reports',
-      'messages',
-      'audit',
-      'diagnostics',
+      ...ROLE_PERMISSION_GROUPS.map((group) => group.id),
       'delegation',
       'treasury',
+      'gifts',
     ],
   );
+  const sectionIds = PERMISSION_SECTIONS.map((section) => section.id);
+  assert.equal(new Set(sectionIds).size, sectionIds.length, 'معرّفات أقسام الصلاحيات مكررة');
+
+  const giftsSection = PERMISSION_SECTIONS.find((section) => section.id === 'gifts');
+  assert.ok(giftsSection, 'قسم gifts مفقود');
+  assert.deepEqual(giftsSection?.permissions, ['admin.gifts.grant'], 'قسم gifts لا يغطي admin.gifts.grant');
+  assert.equal(sectionDelegable(giftsSection!), true, 'قسم gifts يجب أن يكون قابلاً للتفويض');
 
   const seen = new Set<string>();
   for (const section of PERMISSION_SECTIONS) {
