@@ -197,7 +197,7 @@ export function SignedVideo({
 
   // أثناء الانتظار لا يُعرض عنصر فيديو فارغ يشوّش المشغّل.
   if (state === 'pending') return null;
-  if (state === 'failed' || !url || loadFailed) {
+  if ((state === 'failed' || !url) || loadFailed) {
     // فشل معلن بدل غياب صامت: مساحة مرئية محايدة تحفظ حجم الفيديو وأبعاده،
     // ونص ظاهر، وضغطة واحدة تعيد طلب الرابط الموقّع (بلا أي رابط عام).
     const label = mediaFailureText(rest['aria-label']);
