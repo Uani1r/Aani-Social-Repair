@@ -2152,6 +2152,13 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/post-rendering.spec.ts --project=chromium --project=webkit
 
+      # الضغط المزدوج للإعجاب وفتح ملف صاحب الريل: إعجاب واحد، ولا إلغاء
+      # عند الإعجاب المسبق، ولا إعجاب при السحب، والتنقل الفعلي إلى
+      # /profile/{post.user_id}. عميل بديل في الذاكرة (vite.test.config).
+      - name: Run the double-tap to like browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/double-tap-like.spec.ts --project=chromium
+
       # الرئيسية: الشريط العلوي وشريط القصص في التدفق الطبيعي للصفحة،
       # والريلز: تمرير عمودي طبيعي بلا توقف إجباري عند كل شريحة. سلوك فعلي في
       # المتصفحين مع قائمة منشورات وشرائح ريلز حقيقية في صفحة الاختبار.
