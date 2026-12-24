@@ -904,10 +904,10 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280115000000_aani_admin_free_gifts.sql
 
       - name: Apply the admin gifts grant delegation migration
-        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280118000000_aani_admin_gifts_grant_delegation.sql
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280120000000_aani_admin_gifts_grant_delegation.sql
 
       - name: Re-apply the admin gifts grant delegation migration (idempotency)
-        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280118000000_aani_admin_gifts_grant_delegation.sql
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280120000000_aani_admin_gifts_grant_delegation.sql
 
       - name: Assert free gifts eligibility, grant/revoke and free send
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_free_gifts.test.sql
