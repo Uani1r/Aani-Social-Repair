@@ -1757,9 +1757,11 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
     const touch = await openCdpTouch(page);
     try {
       // 1) صاعدة حقيقية داخل العارض: تُخفي الشريط وتُنتج scroll أصلياً من العارض.
+      // نُكمل الإيماءة لأكثر من نصف الشريحة حتى يستقر الـsnap على الشريحة
+      // التالية (حركة صاعدة) فلا يقلب ارتداد الالتصاق قرار الإخفاء.
       await clearRealTouchLog(page);
       await touch.start(TOUCH_X, 460);
-      for (const y of [430, 400, 360, 320, 280]) {
+      for (const y of [430, 390, 340, 280, 220, 160, 90, 20]) {
         await touch.move(TOUCH_X, y);
         await page.waitForTimeout(20);
       }
