@@ -1177,6 +1177,40 @@ Deno.test("دالة الإرسال القديمة متقاعدة: 410 دائما
   assert(source.includes("Deno.serve"), "it still answers any request with the retired response");
 });
 
+Deno.test("إشعار الإدارة العام: العنوان والنص الكاملان والنوع ووجهة /feed", () => {
+  const message = "إشعار إداري عام\n" + "ا".repeat(700) + " ✅";
+  const task = outboxTask("notification", {
+    type: "admin_broadcast",
+    notification_id: "notification-admin-1",
+    broadcast_title: "اني | Ani",
+    broadcast_body: message,
+  });
+
+  assertEqual(notificationDestination(task), "/feed", "الإشعار الإداري يفتح الرئيسية");
+
+  const web = buildFcmMessage(task, WEB_DEVICE);
+  const data = web.data as Record<string, string>;
+  assertEqual(data.title, "اني | Ani", "العنوان الثابت");
+  assertEqual(data.body, message, "النص الكامل بلا قص");
+  assertEqual(data.type, "admin_broadcast", "النوع admin_broadcast");
+  assertEqual(data.url, "/feed", "وجهة الضغط /feed");
+  assertEqual(data.notification_id, "notification-admin-1", "معرّف السجل الحقيقي");
+  assert(web.notification === undefined, "Web Push data-only بلا إشعار مكرر");
+
+  const native = buildFcmMessage(task, NATIVE_DEVICE);
+  const nativeShown = native.notification as Record<string, string>;
+  assertEqual(nativeShown.title, "اني | Ani", "عنوان native");
+  assertEqual(nativeShown.body, message, "نص native الكامل");
+
+  const like = buildFcmMessage(
+    outboxTask("notification", { type: "like", notification_id: "n-like", reference_id: "post-1" }),
+    WEB_DEVICE,
+  );
+  const likeData = like.data as Record<string, string>;
+  assertEqual(likeData.body, "أعجب بمنشورك", "الأنواع الأخرى لم تتغير");
+  assertEqual(likeData.url, "/post/post-1", "وجهة الإعجاب لم تتغير");
+});
+
 Deno.test("مسارات إرسال الخادم القديمة متقاعدة بلا FCM", async () => {
   const routes = await Deno.readTextFile(
     new URL("../../../../api-server/src/routes/pushNotifications.ts", import.meta.url),

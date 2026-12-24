@@ -32,6 +32,7 @@ import {
 } from '@/lib/notificationVisibility';
 import type { NotificationItem } from '@/lib/appShared';
 import { displayName, formatDate, type Profile, type ProfileNotificationSettings } from '@/lib/types';
+import { ADMIN_BROADCAST_TITLE, ADMIN_BROADCAST_TYPE } from '@/modules/admin-broadcast/adminBroadcast';
 
 type NotificationsModalProps = {
   isOpen: boolean;
@@ -142,6 +143,7 @@ const isSuppressedLegacyNotification = (item: NotificationEntry): boolean => {
 };
 
 const notificationAction = (item: NotificationEntry, aggregateCount = 1) => {
+  if (item.type === ADMIN_BROADCAST_TYPE) return item.content || '';
   if (storyMetadataString(item, 'kind') === 'highlight_reply') return 'ردّ على أبرز قصصك';
   if (item.type === 'like' && aggregateCount > 1) {
     const target = isStoryNotification(item)
@@ -791,7 +793,7 @@ export default function NotificationsModal({
   const visibleItems = useMemo(() => {
     const aggregated = aggregateNotifications(items)
       .filter(item => !isSuppressedLegacyNotification(item))
-      .filter(item => settings[getPreferenceCategory(item)] !== false);
+      .filter(item => item.type === ADMIN_BROADCAST_TYPE || settings[getPreferenceCategory(item)] !== false);
     return activeFilter === 'all'
       ? aggregated
       : aggregated.filter(item => getFilterForNotification(item) === activeFilter);
@@ -890,8 +892,9 @@ export default function NotificationsModal({
   if (!isOpen) return null;
 
   const renderCard = (item: NotificationDisplayEntry) => {
-    const actorName = displayName(item.actor);
-    const action = notificationAction(item, item.aggregateCount);
+    const isAdminBroadcast = item.type === ADMIN_BROADCAST_TYPE;
+    const actorName = isAdminBroadcast ? ADMIN_BROADCAST_TITLE : displayName(item.actor);
+    const action = isAdminBroadcast ? '' : notificationAction(item, item.aggregateCount);
     const profileHref = item.actor_id ? `/profile/${encodeURIComponent(item.actor_id)}` : null;
     const replyText = storyMetadataString(item, 'story_reply_text');
     const thumbnailUrl = storyMetadataString(item, 'story_thumbnail_url');
@@ -946,33 +949,38 @@ export default function NotificationsModal({
         <button
           type="button"
           onClick={() => activateNotification(item)}
-          aria-label={`${actorName} ${action}`}
+          aria-label={isAdminBroadcast ? `${ADMIN_BROADCAST_TITLE}: ${item.content}` : `${actorName} ${action}`}
           className="flex min-w-0 flex-1 items-center border-0 bg-transparent p-0 pl-4 text-right outline-none focus-visible:ring-2 focus-visible:ring-[#e6a17b]"
         >
           <span className="min-w-0 flex-1">
             <span className="block text-[14px] leading-6" data-name-row="true">
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 gap-y-0.5">
                 <span
-                  className={`${item.actor?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                  className={`${item.actor?.is_verified === true || isAdminBroadcast ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
                   data-name-row="true"
                 >
                   <FitSingleLineName
                     text={actorName}
-                    className={`min-w-0 max-w-full${item.actor?.is_verified === true ? ' user-identity-name' : ''}`}
+                    className={`min-w-0 max-w-full${item.actor?.is_verified === true || isAdminBroadcast ? ' user-identity-name' : ''}`}
                     contentClassName="font-bold"
-                    keepBadgeInline={item.actor?.is_verified === true}
+                    keepBadgeInline={item.actor?.is_verified === true || isAdminBroadcast}
                   >
                     {actorName}
                   </FitSingleLineName>
-                  {item.actor?.is_verified === true ? (
+                  {item.actor?.is_verified === true || isAdminBroadcast ? (
                     <span className="user-identity-badge">
                       <VerifiedBadge />
                     </span>
                   ) : null}
                 </span>
-                <span>{action}</span>
+                {action ? <span>{action}</span> : null}
               </span>
             </span>
+            {isAdminBroadcast ? (
+              <span className="mt-0.5 block whitespace-pre-wrap break-words text-[13px] leading-5 text-[#e4e4e7]">
+                {item.content}
+              </span>
+            ) : null}
             {replyText && (
               <span className="mt-0.5 block whitespace-pre-wrap break-words text-[13px] leading-5 text-[#e4e4e7] [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical] overflow-hidden">
                 {replyText}

@@ -113,11 +113,11 @@ function reset(): void {
 
 // ——— 1) الأقسام الثمانية ———
 
-test('الأقسام عشرة وبهذا الترتيب الحرفي', () => {
-  assert.equal(CONSOLE_SECTIONS.length, 10);
+test('الأقسام أحد عشر وبهذا الترتيب الحرفي', () => {
+  assert.equal(CONSOLE_SECTIONS.length, 11);
   assert.deepEqual(
     CONSOLE_SECTIONS.map((section) => section.id),
-    ['accounts', 'appeals', 'content', 'reports', 'messages', 'roles', 'audit', 'diagnostics', 'problem-reports', 'ads'],
+    ['accounts', 'appeals', 'content', 'reports', 'messages', 'roles', 'audit', 'diagnostics', 'problem-reports', 'ads', 'broadcast'],
   );
   assert.deepEqual(
     CONSOLE_SECTIONS.map((section) => section.label),
@@ -132,11 +132,12 @@ test('الأقسام عشرة وبهذا الترتيب الحرفي', () => {
       'فحص النظام والإشعارات',
       'بلاغات المشاكل',
       'إدارة الإعلانات',
+      'إرسال إشعار',
     ],
   );
   assert.deepEqual(
     CONSOLE_SECTIONS.map((section) => section.order),
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
   );
   assert.ok(Object.isFrozen(CONSOLE_SECTIONS), 'قائمة الأقسام مجمدة');
 });

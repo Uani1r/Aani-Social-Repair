@@ -214,6 +214,8 @@ export function notificationDestination(task: OutboxTask): string {
   const referenceId = safeText(payload.reference_id);
   const actorId = safeText(payload.actor_id);
 
+  if (eventType === 'admin_broadcast' || type === 'admin_broadcast') return '/feed';
+
   if (eventType === 'message') {
     const senderId = safeText(payload.sender_id);
     return senderId ? `/messages/${encodeURIComponent(senderId)}` : '/feed';
@@ -317,6 +319,7 @@ export function buildFcmMessage(
 ): Record<string, unknown> {
   const payload = task.payload && typeof task.payload === 'object' ? task.payload : {};
   const eventType = safeText(task.event_type);
+  const payloadType = safeText(payload.type);
   const actorId = safeText(actor?.id) || actorIdForTask(task);
   const actorName = actorDisplayName(actor);
   const actorAvatar = trustedAvatarUrl(actor?.avatarUrl || '', options.avatarHosts);
@@ -328,7 +331,14 @@ export function buildFcmMessage(
   let title = APP_NAME;
   let body = UNKNOWN_ACTION;
 
-  if (eventType === 'message') {
+  if (eventType === 'admin_broadcast' || payloadType === 'admin_broadcast') {
+    data.type = 'admin_broadcast';
+    data.notification_id = safeText(payload.notification_id);
+    // النص الإداري يُنقل كاملاً (بلا trim ولا قص إلى سقف قيم data الأخرى).
+    const broadcastBody = typeof payload.broadcast_body === 'string' ? payload.broadcast_body : '';
+    title = safeText(payload.broadcast_title) || 'اني | Ani';
+    body = broadcastBody || UNKNOWN_ACTION;
+  } else if (eventType === 'message') {
     data.type = 'message';
     data.message_id = safeText(payload.message_id);
     data.sender_id = actorId;
@@ -344,7 +354,7 @@ export function buildFcmMessage(
     title = actorName || APP_NAME;
     body = 'اتصل بك';
   } else {
-    const type = safeText(payload.type);
+    const type = payloadType;
     // إعجاب التعليق حدث مستقل في notifications: النوع `like` مع `comment_id`
     // غير فارغ ونصّه «أعجب بتعليقك». يُمرَّر معرّف التعليق في الحمولة، فتتطابق
     // الصياغة والوجهة بين Push والبطاقة داخل التطبيق.

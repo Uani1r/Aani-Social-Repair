@@ -17,6 +17,7 @@ import { playMessageChime, unlockNotificationAudio } from '@/lib/notificationSou
 import { showNotificationBanner } from '@/lib/notificationBanner';
 import { notificationActionFor } from '@/lib/notificationCopy';
 import { realtimeNotificationRoute } from '@/lib/notificationTargets';
+import { ADMIN_BROADCAST_TYPE } from '@/modules/admin-broadcast/adminBroadcast';
 import {
   LEGACY_NOTIFICATION_TYPE_FILTER,
   isLegacyMessageCallNotification,
@@ -1495,7 +1496,8 @@ export default function Shell({
               && profile?.notification_settings?.messages !== false) playMessageChime();
             // زيادة فورية للشارة قبل وصول نتيجة الاستعلام المضاد
             if (notification.is_read === false) setUnreadCount(current => current + 1);
-            void showRealtimeToast(notification);
+            // إشعار الإدارة العام تعرضه الفقاعة المستقلة في الرئيسية؛ لا نكرره كبطاقة منبثقة.
+            if (notificationType !== ADMIN_BROADCAST_TYPE) void showRealtimeToast(notification);
           }
         }
         refreshUnreadCount();

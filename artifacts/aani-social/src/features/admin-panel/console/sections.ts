@@ -18,7 +18,8 @@ export type ConsoleSectionId =
   | 'audit'
   | 'diagnostics'
   | 'problem-reports'
-  | 'ads';
+  | 'ads'
+  | 'broadcast';
 
 export interface ConsoleSectionDef {
   id: ConsoleSectionId;
@@ -40,6 +41,7 @@ export const CONSOLE_SECTIONS: ReadonlyArray<ConsoleSectionDef> = Object.freeze(
   { id: 'diagnostics', order: 8, label: 'فحص النظام والإشعارات', permission: 'admin.system.diagnostics' },
   { id: 'problem-reports', order: 9, label: 'بلاغات المشاكل', permission: 'admin.problem_reports.read' },
   { id: 'ads', order: 10, label: 'إدارة الإعلانات', permission: 'admin.ads.manage' },
+  { id: 'broadcast', order: 11, label: 'إرسال إشعار', permission: 'admin.system.diagnostics' },
 ]);
 
 export const CONSOLE_SECTION_BY_ID: ReadonlyMap<ConsoleSectionId, ConsoleSectionDef> = new Map(
