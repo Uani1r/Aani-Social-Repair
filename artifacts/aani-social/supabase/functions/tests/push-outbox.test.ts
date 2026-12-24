@@ -7,12 +7,14 @@
 // الإرسال إلى جهاز نجح، حمولة بلا نص رسالة، وسجل بلا رموز.
 
 import {
+  FCM_MESSAGE_MAX_BYTES,
   MAX_NO_DEVICE_ATTEMPTS,
   NO_ACTIVE_DEVICES,
   backoffSeconds,
   buildFcmMessage,
   classifyFcmResult,
   createPushOutboxHandler,
+  fcmMessageByteLength,
   isWebPushRegistration,
   notificationDestination,
   runPushOutboxBatch,
@@ -1177,8 +1179,8 @@ Deno.test("دالة الإرسال القديمة متقاعدة: 410 دائما
   assert(source.includes("Deno.serve"), "it still answers any request with the retired response");
 });
 
-Deno.test("إشعار الإدارة العام: العنوان والنص الكاملان والنوع ووجهة /feed", () => {
-  const message = "إشعار إداري عام\n" + "ا".repeat(700) + " ✅";
+Deno.test("إشعار الإدارة العام: العنوان والنص الكاملان والنوع ووجهة /feed ضمن حد FCM", () => {
+  const message = "إشعار إداري عام\n" + "ا".repeat(200) + "😀".repeat(180);
   const task = outboxTask("notification", {
     type: "admin_broadcast",
     notification_id: "notification-admin-1",
@@ -1188,6 +1190,17 @@ Deno.test("إشعار الإدارة العام: العنوان والنص ال�
 
   assertEqual(notificationDestination(task), "/feed", "الإشعار الإداري يفتح الرئيسية");
 
+  const longTokenDevice: DeviceTokenRow = {
+    ...WEB_DEVICE,
+    id: "device-long-token",
+    token: "t".repeat(240),
+  };
+  const nativeLongTokenDevice: DeviceTokenRow = {
+    ...NATIVE_DEVICE,
+    id: "device-native-long-token",
+    token: "t".repeat(240),
+  };
+
   const web = buildFcmMessage(task, WEB_DEVICE);
   const data = web.data as Record<string, string>;
   assertEqual(data.title, "اني | Ani", "العنوان الثابت");
@@ -1196,11 +1209,21 @@ Deno.test("إشعار الإدارة العام: العنوان والنص ال�
   assertEqual(data.url, "/feed", "وجهة الضغط /feed");
   assertEqual(data.notification_id, "notification-admin-1", "معرّف السجل الحقيقي");
   assert(web.notification === undefined, "Web Push data-only بلا إشعار مكرر");
+  assert(fcmMessageByteLength(web) <= FCM_MESSAGE_MAX_BYTES, "حمولة Web ضمن 4096 بايت");
+  assert(
+    fcmMessageByteLength(buildFcmMessage(task, longTokenDevice)) <= FCM_MESSAGE_MAX_BYTES,
+    "حمولة Web مع رمز طويل ضمن 4096 بايت",
+  );
 
   const native = buildFcmMessage(task, NATIVE_DEVICE);
   const nativeShown = native.notification as Record<string, string>;
   assertEqual(nativeShown.title, "اني | Ani", "عنوان native");
   assertEqual(nativeShown.body, message, "نص native الكامل");
+  assert(fcmMessageByteLength(native) <= FCM_MESSAGE_MAX_BYTES, "حمولة native ضمن 4096 بايت");
+  assert(
+    fcmMessageByteLength(buildFcmMessage(task, nativeLongTokenDevice)) <= FCM_MESSAGE_MAX_BYTES,
+    "حمولة native مع رمز طويل ضمن 4096 بايت",
+  );
 
   const like = buildFcmMessage(
     outboxTask("notification", { type: "like", notification_id: "n-like", reference_id: "post-1" }),

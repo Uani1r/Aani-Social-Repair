@@ -8,7 +8,10 @@
 export const ADMIN_BROADCAST_TYPE = 'admin_broadcast';
 export const ADMIN_BROADCAST_TITLE = 'اني | Ani';
 export const ADMIN_BROADCAST_SOURCE = 'admin_panel';
-export const ADMIN_BROADCAST_MAX_LENGTH = 2000;
+/** حد آمن مطابق للخادم يضمن بقاء حمولة FCM الكاملة (Web وNative) تحت 4096 بايت. */
+export const ADMIN_BROADCAST_MAX_LENGTH = 500;
+export const ADMIN_BROADCAST_MAX_BYTES = 1200;
+export const ADMIN_BROADCAST_LIMIT_MESSAGE = `النص يتجاوز الحد الآمن (${ADMIN_BROADCAST_MAX_LENGTH} حرف و${ADMIN_BROADCAST_MAX_BYTES} بايت).`;
 
 export type AdminBroadcastValidation =
   | { ok: true; message: string; length: number }
@@ -40,16 +43,22 @@ export function adminBroadcastCharacterCount(value: string): number {
   return Array.from(typeof value === 'string' ? value : '').length;
 }
 
+/** عدد بايتات UTF-8 الفعلية للنص (العربية حرفان، الإيموجي 4 بايتات). */
+export function adminBroadcastByteCount(value: string): number {
+  const text = typeof value === 'string' ? value : '';
+  return new TextEncoder().encode(text).length;
+}
+
 export function validateAdminBroadcastMessage(value: string): AdminBroadcastValidation {
   const message = typeof value === 'string' ? value : '';
   const length = adminBroadcastCharacterCount(message);
   if (message.trim().length === 0) {
     return { ok: false, error: 'اكتب نص الإشعار أولاً.', length };
   }
-  if (length > ADMIN_BROADCAST_MAX_LENGTH) {
+  if (length > ADMIN_BROADCAST_MAX_LENGTH || adminBroadcastByteCount(message) > ADMIN_BROADCAST_MAX_BYTES) {
     return {
       ok: false,
-      error: `النص أطول من الحد المسموح (${ADMIN_BROADCAST_MAX_LENGTH} حرف).`,
+      error: ADMIN_BROADCAST_LIMIT_MESSAGE,
       length,
     };
   }

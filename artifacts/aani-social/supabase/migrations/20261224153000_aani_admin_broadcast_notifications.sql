@@ -38,8 +38,8 @@ begin
       using errcode = '22023';
   end if;
 
-  if char_length(v_message) > 2000 then
-    raise exception 'aani_admin_broadcast_notification: message too long'
+  if char_length(v_message) > 500 or octet_length(v_message) > 1200 then
+    raise exception 'aani_admin_broadcast_notification: message too long (max 500 chars / 1200 bytes)'
       using errcode = '22023';
   end if;
 

@@ -70,9 +70,9 @@ begin
     raise exception 'non-admin caller must be rejected';
   end if;
 
-  -- قبول المسؤول المخوّل بنص طويل ومتعدد الأسطر.
+  -- قبول المسؤول المخوّل بنص طويل ومتعدد الأسطر (ضمن 500 حرف و1200 بايت).
   perform set_config('request.jwt.claim.sub', '11111111-1111-4111-a111-111111111111', true);
-  v_message := 'إشعار إداري تجريبي' || chr(10) || repeat('ا', 600) || ' ✅';
+  v_message := 'إشعار إداري تجريبي' || chr(10) || repeat('ا', 300) || ' ✅';
   v_result := public.aani_admin_broadcast_notification(v_message);
   if nullif(v_result ->> 'broadcast_id', '') is null then
     raise exception 'broadcast_id must be returned';
@@ -93,12 +93,22 @@ begin
 
   v_rejected := false;
   begin
-    perform public.aani_admin_broadcast_notification(repeat('x', 2001));
+    perform public.aani_admin_broadcast_notification(repeat('x', 501));
   exception when sqlstate '22023' then
     v_rejected := true;
   end;
   if not v_rejected then
-    raise exception 'too-long message must be rejected';
+    raise exception 'too-long characters message must be rejected';
+  end if;
+
+  v_rejected := false;
+  begin
+    perform public.aani_admin_broadcast_notification(repeat('😀', 301));
+  exception when sqlstate '22023' then
+    v_rejected := true;
+  end;
+  if not v_rejected then
+    raise exception 'too-many UTF-8 bytes message must be rejected';
   end if;
 end
 $$;
@@ -111,7 +121,7 @@ declare
   v_message text;
   v_count integer;
 begin
-  v_message := 'إشعار إداري تجريبي' || chr(10) || repeat('ا', 600) || ' ✅';
+  v_message := 'إشعار إداري تجريبي' || chr(10) || repeat('ا', 300) || ' ✅';
 
   select count(*) into v_count
   from public.notifications

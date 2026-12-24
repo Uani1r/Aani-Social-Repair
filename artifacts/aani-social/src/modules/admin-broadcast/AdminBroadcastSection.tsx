@@ -3,7 +3,9 @@ import { useRef, useState } from 'react';
 import { getAdminPanelSupabaseClient } from '@/features/admin-panel/services/client';
 import AdminBroadcastBubble from './AdminBroadcastBubble';
 import {
+  ADMIN_BROADCAST_MAX_BYTES,
   ADMIN_BROADCAST_MAX_LENGTH,
+  adminBroadcastByteCount,
   adminBroadcastCharacterCount,
   createAdminBroadcastSendGuard,
   parseAdminBroadcastRpcResult,
@@ -19,6 +21,7 @@ export default function AdminBroadcastSection() {
   const [success, setSuccess] = useState<string | null>(null);
   const guardRef = useRef(createAdminBroadcastSendGuard());
   const count = adminBroadcastCharacterCount(message);
+  const byteCount = adminBroadcastByteCount(message);
 
   const preview = () => {
     const validation = validateAdminBroadcastMessage(message);
@@ -106,7 +109,9 @@ export default function AdminBroadcastSection() {
         />
       </label>
       <div className="aani-admin-broadcast-section__counter" aria-live="polite">
-        {new Intl.NumberFormat('ar').format(count)} / {new Intl.NumberFormat('ar').format(ADMIN_BROADCAST_MAX_LENGTH)}
+        {new Intl.NumberFormat('ar').format(count)} / {new Intl.NumberFormat('ar').format(ADMIN_BROADCAST_MAX_LENGTH)} حرف
+        {' · '}
+        {new Intl.NumberFormat('ar').format(byteCount)} / {new Intl.NumberFormat('ar').format(ADMIN_BROADCAST_MAX_BYTES)} بايت
       </div>
 
       <div className="aani-admin-broadcast-section__actions">

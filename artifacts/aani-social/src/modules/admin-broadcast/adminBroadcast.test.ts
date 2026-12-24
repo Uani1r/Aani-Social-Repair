@@ -3,9 +3,11 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
+  ADMIN_BROADCAST_MAX_BYTES,
   ADMIN_BROADCAST_MAX_LENGTH,
   ADMIN_BROADCAST_TITLE,
   ADMIN_BROADCAST_TYPE,
+  adminBroadcastByteCount,
   adminBroadcastCharacterCount,
   adminBroadcastDismissedKey,
   adminBroadcastFromRow,
@@ -51,6 +53,18 @@ test('النص الطويل يُرفض فوق الحد', () => {
   assert.equal(tooLong.length, ADMIN_BROADCAST_MAX_LENGTH + 1);
   const atLimit = validateAdminBroadcastMessage('ا'.repeat(ADMIN_BROADCAST_MAX_LENGTH));
   assert.equal(atLimit.ok, true);
+
+  // العربية تستهلك بايتين والإيموجي 4 بايتات: الحد الآمن يشمل البايتات الفعلية.
+  const emojiOverLimit = Math.floor(ADMIN_BROADCAST_MAX_BYTES / 4) + 1;
+  assert.equal(emojiOverLimit <= ADMIN_BROADCAST_MAX_LENGTH, true, 'الأحرف تحت 500 والبايتات فوق 1200');
+  const emojiOverBytes = validateAdminBroadcastMessage('😀'.repeat(emojiOverLimit));
+  assert.equal(emojiOverBytes.ok, false, '301 إيموجي تتجاوز 1200 بايت رغم أن الأحرف تحت 500');
+  assert.equal(adminBroadcastByteCount('ا'), 2);
+  assert.equal(adminBroadcastByteCount('😀'), 4);
+  const arabicEmoji = 'إشعار عربي طويل ' + 'ا'.repeat(200) + ' 😀✅';
+  const accepted = validateAdminBroadcastMessage(arabicEmoji);
+  assert.equal(accepted.ok, true);
+  if (accepted.ok) assert.equal(accepted.message, arabicEmoji, 'لا قص للنص العربي والإيموجي');
 });
 
 test('بناء الإشعار يحفظ النص كاملاً والنوع والبيانات الوصفية', () => {

@@ -125,6 +125,12 @@ export type BatchSummary = {
 
 const MAX_BATCH = 25;
 const MAX_DATA_VALUE = 512;
+export const FCM_MESSAGE_MAX_BYTES = 4096;
+
+/** حجم رسالة FCM الفعلية بالبايت (JSON الكامل بعد ترميزه UTF-8). */
+export function fcmMessageByteLength(message: Record<string, unknown>): number {
+  return new TextEncoder().encode(JSON.stringify({ message })).length;
+}
 
 /**
  * سبب إعادة الجدولة عند غياب أي جهاز نشط للمستلم، وعندها لا تُصنَّف المهمة
