@@ -10,6 +10,8 @@ import VerifiedBadge from '@/components/VerifiedBadge';
 import RepostIcon from '@/components/RepostIcon';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
 import { useFeedVideoGestures } from '@/hooks/useFeedVideoGestures';
+import { useDoubleTap } from '@/hooks/useDoubleTap';
+import { Link } from 'wouter';
 import EditPostSheet from '@/components/EditPostSheet';
 import PostOptionsSheet from '@/components/PostOptionsSheet';
 import PostPrivacySheet from '@/components/PostPrivacySheet';
@@ -405,6 +407,12 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
     void interactions.toggleLike();
   };
 
+  const handleDoubleTapLike = () => {
+    if (interactions.liked || interactions.pending) return;
+    void interactions.toggleLike();
+  };
+  const doubleTap = useDoubleTap(handleDoubleTapLike);
+
   const toggleBookmark = () => {
     void interactions.toggleBookmark();
   };
@@ -644,13 +652,26 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
     <section
       ref={containerRef}
       className="reel-slide relative w-full h-screen overflow-hidden bg-black"
-      onPointerDown={playbackGestures.onPointerDown}
-      onPointerMove={playbackGestures.onPointerMove}
-      onPointerUp={playbackGestures.onPointerUp}
-      onPointerCancel={playbackGestures.onPointerCancel}
+      onPointerDown={event => {
+        playbackGestures.onPointerDown(event);
+        doubleTap.onPointerDown(event);
+      }}
+      onPointerMove={event => {
+        playbackGestures.onPointerMove(event);
+        doubleTap.onPointerMove(event);
+      }}
+      onPointerUp={event => {
+        playbackGestures.onPointerUp(event);
+        doubleTap.onPointerUp(event);
+      }}
+      onPointerCancel={event => {
+        playbackGestures.onPointerCancel(event);
+        doubleTap.onPointerCancel(event);
+      }}
     >
       <div className="absolute inset-0 z-0 flex items-center justify-center bg-black">
         <div
+          data-aani-like-surface=""
           className="relative overflow-hidden"
           style={videoAspectRatio ? {
             aspectRatio: String(videoAspectRatio),
@@ -880,7 +901,13 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
       {/* معلومات الريل والوصف بمحاذاة أسفل الشاشة */}
       <div className="reel-bottom-info" dir="rtl">
         <div className="reel-account-row">
-          <span className="reel-avatar-frame"><Avatar profile={post.author} /></span>
+          <Link
+            href={`/profile/${encodeURIComponent(post.user_id)}`}
+            aria-label={`عرض ملف ${displayName(post.author)}`}
+            className="reel-avatar-frame"
+          >
+            <Avatar profile={post.author} />
+          </Link>
           <PostHeaderIdentity
             post={post}
             className="reel-account-identity"

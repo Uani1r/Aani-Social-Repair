@@ -27,6 +27,7 @@ import { useMediaUrl } from '@/lib/mediaAccess';
 import { uploadMedia } from '@/lib/storyUpload';
 import { appendVideoTrimFragment, getImageMediaAspectRatio, getVideoAspectRatio, parseVideoCrop, parseVideoTimeRange, type VideoTimeRange } from '@/lib/videoMedia';
 import { recordShare, usePostInteractions } from '@/lib/interactions';
+import { useDoubleTap } from '@/hooks/useDoubleTap';
 import { displayName, formatDate, getPostCoverUrl, type Post, type Profile } from '@/lib/types';
 import { baseVideoUrl, defaultSoundTitle, openSoundDetail, useExistingSound } from '@/lib/sounds';
 import type { PendingPost } from '@/lib/pendingPosts';
@@ -328,6 +329,17 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
     void interactions.toggleLike();
   };
 
+  const handleDoubleTapLike = () => {
+    if (interactions.liked || interactions.pending) return;
+    setIsAnimating(true);
+    window.setTimeout(() => setIsAnimating(false), 450);
+    void interactions.toggleLike();
+  };
+  const doubleTap = useDoubleTap(
+    handleDoubleTapLike,
+    !pendingState && (post.type === 'photo' || post.type === 'reel'),
+  );
+
   // تُعاد نتيجة الحفظ (true/false) لتمريرها إلى ShareSheet: النجاح لا يُعلَن
   // إلا بعد تأكيد قاعدة البيانات.
   const toggleRepost = () => interactions.toggleRepost();
@@ -596,6 +608,11 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
       {urls.length > 0 && (
         <div
           ref={photoMediaRef}
+          data-aani-like-surface=""
+          onPointerDown={doubleTap.onPointerDown}
+          onPointerMove={doubleTap.onPointerMove}
+          onPointerUp={doubleTap.onPointerUp}
+          onPointerCancel={doubleTap.onPointerCancel}
           className={isMainFeedImage
             ? 'post-image-container relative mt-3 w-full'
             : isMainFeedVideo
