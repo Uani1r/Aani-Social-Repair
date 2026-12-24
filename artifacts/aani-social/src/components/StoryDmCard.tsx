@@ -4,10 +4,9 @@ import { Plus } from 'lucide-react';
 import RepostIcon from '@/components/RepostIcon';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
-import { SignedImage } from '@/components/SignedMedia';
+import { SignedImage, SignedVideo } from '@/components/SignedMedia';
 import { SkeletonBlock } from '@/components/Skeletons';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
-import { useMediaUrl } from '@/lib/mediaAccess';
 import { cleanUsername, displayName } from '@/lib/types';
 
 export interface StoryRow {
@@ -105,8 +104,6 @@ export default function StoryDmCard({
   const canOpen = Boolean(onOpenStory && story && !expired && story.media_url);
 
   const authorLabel = story?.author ? displayName(story.author) : senderName || '';
-  // وسائط القصة قد تكون محمية (bucket خاص أو ImageKit موقّع).
-  const storyMediaUrl = useMediaUrl(story?.media_url);
 
   return (
     <div
@@ -131,8 +128,8 @@ export default function StoryDmCard({
             </span>
           </div>
         ) : story.media_type === 'video' ? (
-          <video
-            src={storyMediaUrl || undefined}
+          <SignedVideo
+            src={story.media_url}
             className="h-full w-full object-cover"
             muted
             loop
@@ -140,7 +137,7 @@ export default function StoryDmCard({
             autoPlay
           />
         ) : (
-          <img src={storyMediaUrl || undefined} alt="" className="h-full w-full object-cover" />
+          <SignedImage src={story.media_url} alt="" className="h-full w-full object-cover" />
         )}
 
         {!loading && story && !expired && (

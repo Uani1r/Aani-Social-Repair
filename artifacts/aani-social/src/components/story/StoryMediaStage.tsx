@@ -1,8 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import { drawStoryStroke, type StoryDrawStroke } from '@/lib/appShared';
-import { useMediaUrl } from '@/lib/mediaAccess';
-import { SignedImage } from '@/components/SignedMedia';
+import { SignedImage, SignedVideo } from '@/components/SignedMedia';
 import StoryImageSticker from '@/components/StoryImageSticker';
 import type { StoryCanvasStyleOverlay, StoryImageOverlay, StoryMediaTransformOverlay, StoryTextOverlay } from '@/components/stories/types';
 import type { StoryViewerProps } from './types';
@@ -84,12 +83,11 @@ export default function StoryMediaStage({
       && currentTimeSec <= item.endTime,
   );
 
-  // رابط الفيديو الموقّع: الفيديو يُعرض عبر <video> بعد حلّ الرابط.
-  // أما صورة القصة فتمر عبر SignedImage الذي يطلب التوقيع ويرسم حالة الانتظار/
-  // الفشل، ويعيد المحاولة مرة واحدة بعد مسح الرابط الفاشل من الذاكرة — فلا
-  // يُعرض فرع القصة النصية مكان صورة لم يصل توقيعها بعد، ولا يبقى رابط موقّع
-  // منتهٍ محفوظاً في الذاكرة في فشل التحميل على Android WebView.
-  const storyMediaUrl = useMediaUrl(currentStory.media_url);
+  // صور القصة وفيديوهاتها تمر عبر SignedImage/SignedVideo: كلاهما يطلب الرابط
+  // الموقّع، ويرسم حالة الانتظار/الفشل، ويعيد المحاولة مرة واحدة فقط بعد مسح
+  // الرابط الفاشل من الذاكرة. فلا يبقى رابط منتهٍ محفوظاً في ذاكرة Android
+  // WebView، ولا يُستبدل الفيديو/الصورة بفرع القصة النصية أثناء الانتظار.
+  // (المؤقت لا يُعلن جاهزية الفيديو إلا بعد أول إطار/تشغيل فعلي، لا metadata وحدها.)
 
   const textOnlyCanvas = (
     <div
@@ -140,13 +138,16 @@ export default function StoryMediaStage({
   return (
     <div className="absolute inset-0 flex h-full w-full items-center justify-center bg-zinc-950">
       {currentStory.media_type === 'video' ? (
-        storyMediaUrl ? (
-          <video
-            ref={storyVideoRef}
+        currentStory.media_url ? (
+          <SignedVideo
             key={currentStory.id}
-            src={storyMediaUrl}
+            videoRef={storyVideoRef}
+            src={currentStory.media_url}
             playsInline
             preload="metadata"
+            // الصوت المرفق بالمنفصل يشغّل عبر instantAudio: أبقِ صوت الفيديو
+            // مكتوماً حتى بعد إعادة تركيبه إثر تجديد الرابط.
+            muted={Boolean(currentStory.sound?.source_video_url)}
             className="h-full w-full object-contain"
             style={{ filter: currentStoryFilter.css, transform: mediaTransformCss, transformOrigin: 'center' }}
             onLoadedMetadata={event => {
@@ -158,17 +159,20 @@ export default function StoryMediaStage({
               const video = event.currentTarget;
               onVideoTimeUpdate(currentStory.id, video.currentTime, video.duration);
             }}
-            // المؤقت يبدأ عند جاهزية أول إطار وظهوره، لا عند مجرد فتح القصة.
+            // المؤقت يبدأ عند جاهزية أول إطار وظهوره، لا عند مجرد فتح القصة
+            // ولا عند اكتمال metadata وحدها.
             onLoadedData={() => onMediaReady?.(currentStory.id)}
             onPlaying={() => onMediaReady?.(currentStory.id)}
             onEnded={() => onVideoEnded(currentStory.id)}
-            // فشل تحميل/فك ترميز الفيديو: لا تبقى الشاشة بلا مؤقت ولا يُخفى الخطأ
-            // — يُسجَّل برمزه، ويُعلن الوسيط جاهزاً كي يتقدّم العارض بدل التجمد.
+            // أول فشل يُسجَّل ثم يعيد SignedVideo التوقيع والتحميل مرة واحدة.
+            // لا يُعلن الوسيط جاهزاً إلا بعد فشل المحاولة الثانية كي لا يبدأ
+            // المؤقت أو تتجاوز القصة أثناء إعادة المحاولة.
             onError={event => {
               const mediaError = event.currentTarget.error;
               console.warn('[story video] تعذر تحميل فيديو القصة:', currentStory.id, mediaError?.code, mediaError?.message);
-              onMediaReady?.(currentStory.id);
             }}
+            onFinalError={() => onMediaReady?.(currentStory.id)}
+            onUnavailable={() => onMediaReady?.(currentStory.id)}
           />
         ) : (
           textOnlyCanvas
@@ -189,8 +193,9 @@ export default function StoryMediaStage({
               '[story image] تعذر تحميل صورة القصة:',
               currentStory.id,
             );
-            onMediaReady?.(currentStory.id);
           }}
+          onFinalError={() => onMediaReady?.(currentStory.id)}
+          onUnavailable={() => onMediaReady?.(currentStory.id)}
         />
       ) : (
         textOnlyCanvas

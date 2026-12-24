@@ -293,12 +293,13 @@ test('كل مفتاح في المجموعات موجود في الكتالوج �
       covered.add(permission);
     }
   }
-  const adminKeys = [...ADMIN_PERMISSION_BY_KEY.values()]
-    .filter((def) => def.capability === 'admin')
-    .map((def) => def.key)
-    .filter((key) => key !== 'admin.roles.delegate');
-  for (const key of adminKeys) {
-    assert.ok(covered.has(key), `مفتاح إداري غير ممثَّل في الواجهة: ${key}`);
+  for (const def of ADMIN_PERMISSION_BY_KEY.values()) {
+    if (def.capability !== 'admin' || def.key === 'admin.roles.delegate') continue;
+    // الصلاحيات الاختيارية (optIn) تُعرض في PERMISSION_SECTIONS ولا يلزم أن
+    // تكون ضمن مجموعات التفويض في ROLE_PERMISSION_GROUPS.
+    const isOptIn = 'optIn' in def && def.optIn === true;
+    if (isOptIn) continue;
+    assert.ok(covered.has(def.key), `مفتاح إداري غير ممثَّل في الواجهة: ${def.key}`);
   }
 });
 

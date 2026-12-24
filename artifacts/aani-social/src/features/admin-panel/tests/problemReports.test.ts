@@ -51,7 +51,11 @@ test('قسم مستقل في شاشة الصلاحيات الفردية وفي �
   const sections = PERMISSION_SECTIONS.filter((section) => section.id === 'problem-reports');
   assert.equal(sections.length, 1);
   assert.deepEqual(sections[0]?.permissions, ['admin.problem_reports.read']);
-  assert.equal(PERMISSION_SECTIONS.length, 11);
+  assert.equal(PERMISSION_SECTIONS.length, ROLE_PERMISSION_GROUPS.length + 3);
+  assert.deepEqual(
+    PERMISSION_SECTIONS.slice(ROLE_PERMISSION_GROUPS.length).map((section) => section.id),
+    ['delegation', 'treasury', 'gifts'],
+  );
 
   const consoleSection = CONSOLE_SECTIONS.find((section) => section.id === 'problem-reports');
   assert.ok(consoleSection, 'قسم اللوحة غير موجود');

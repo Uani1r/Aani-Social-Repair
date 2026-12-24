@@ -241,8 +241,9 @@ test('mediaAccess: الصورة المنتهية تُوقَّع من الخاد�
   const source = readSource('lib/mediaAccess.ts');
   // الحالة تُقرأ من الرابط المخزَّن قبل أي طلب.
   assert.equal(source.includes('export function imageKitSignatureState'), true);
-  // الفيديو يُعاد كما هو، والتوقيع الصالح يُعاد كما هو إلا عند تجديد قسري.
-  assert.equal(source.includes("if (state === 'video') return raw;"), true);
+  // الفيديو يُعاد كما هو عادةً، ويُطلب توقيعه فقط بعد تجديد قسري إثر فشل تحميله.
+  assert.equal(source.includes("const forceVideoResign = state === 'video' && forcedImageKitResigns.delete(path);"), true);
+  assert.equal(source.includes("if (state === 'video' && !forceVideoResign) {"), true);
   assert.equal(source.includes("const forceResign = state === 'valid' && forcedImageKitResigns.delete(path);"), true);
   assert.equal(source.includes("if (state === 'valid' && !forceResign) return readCached(key) ?? raw;"), true);
   // لا يُعرض رابط منتهٍ ولا يُطلب ملف بلا توقيع.
@@ -266,13 +267,13 @@ test('mediaAccess المتزامن: المنتهي لا يُعرض، والفي�
   // الحالة تُقرأ مرة واحدة في المسار المتزامن أيضاً.
   assert.equal(source.includes('const state = imageKitSignatureState(value);'), true);
   assert.equal(
-    source.includes("if (state === 'video' || (state === 'valid' && !forcedImageKitResigns.has(imageKitPath))) {"),
+    source.includes("if (state === 'video' && !forceResign && !resignPending) return value;"),
     true,
   );
   // خارج الوضع الصارم: صورة بلا توقيع تبقى معروضة (أفضل جهد) فلا تتعطّل صور
   // حساب يسمح بالروابط غير الموقّعة.
   assert.equal(
-    source.includes("return state === 'missing' && !IMAGEKIT_SIGNING_ENABLED ? value : null;"),
+    source.includes("return state === 'missing' && !IMAGEKIT_SIGNING_ENABLED && !forceResign ? value : null;"),
     true,
   );
 });
@@ -393,6 +394,36 @@ test('الفيديو لا يدخل مسار توقيع الصور، وغير Ima
     assert.equal(stub.calls.length, 0, 'طلب شبكة غير متوقع');
   } finally {
     stub.restore();
+  }
+});
+
+test('فشل تحميل فيديو ImageKit يُجدِّد توقيعه مرة واحدة ولا يعيد الرابط الفاشل', async () => {
+  const fresh = `${VIDEO}?ik-t=4102444800&ik-s=${SIG}`;
+  const stub = stubSignPath({
+    getSession: async () => ({ data: { session: { access_token: 't' } }, error: null }),
+    fetch: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ url: fresh, expire: 4_102_444_800 }),
+    }),
+  });
+  try {
+    // قبل الفشل: الفيديو يُخدم بلا توقيع ولا طلب شبكة.
+    assert.equal(await resolveMediaUrl(VIDEO), VIDEO);
+    assert.equal(stub.calls.length, 0);
+    // بعد فشل تحميل الفيديو: يُطلب توقيع جديد بدل إعادة الرابط نفسه.
+    forgetMediaFailure(VIDEO);
+    assert.equal(resolveMediaUrlSync(VIDEO), null, 'أُعيد رابط الفيديو الفاشل قبل التجديد');
+    assert.equal(await resolveMediaUrl(VIDEO), fresh);
+    assert.equal(stub.calls.length, 1, 'لم يُطلب توقيع جديد لفيديو ImageKit');
+    assert.equal(stub.calls[0].startsWith('/api/media/imagekit-sign?path='), true);
+    // الموقّع الجديد يُحفظ فلا يتكرر الطلب.
+    assert.equal(resolveMediaUrlSync(VIDEO), fresh);
+    assert.equal(await resolveMediaUrl(VIDEO), fresh);
+    assert.equal(stub.calls.length, 1);
+  } finally {
+    stub.restore();
+    forgetMediaFailure(VIDEO);
   }
 });
 

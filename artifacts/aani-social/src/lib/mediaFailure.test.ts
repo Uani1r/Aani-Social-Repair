@@ -50,7 +50,7 @@ test('SignedVideo: البديل ظاهر والنص ليس مخفياً وإعا
   const file = readFileSync(path.resolve(import.meta.dirname, '..', 'components', 'SignedMedia.tsx'), 'utf8');
   const videoStart = file.indexOf('export function SignedVideo');
   assert.ok(videoStart > 0, 'SignedVideo موجودة في الملف');
-  const failedStart = file.indexOf("if (state === 'failed' || !url)", videoStart);
+  const failedStart = file.indexOf("if (state === 'failed' || !url", videoStart);
   const readyStart = file.indexOf('return <video', videoStart);
   assert.ok(failedStart > 0 && readyStart > failedStart, 'فرع الفشل قبل فرع النجاح');
 

@@ -17,8 +17,10 @@
  *       * فشل الطلب في الوضع الصارم (`VITE_IMAGEKIT_SIGNED_URLS=true`) ⇒ null:
  *         لا يُعرض شيء ولا يُطلب الملف بلا توقيع. وخارجه ⇒ يبقى الرابط المخزَّن
  *         كما هو (أفضل جهد) فلا تتعطّل صورة كانت تعمل.
- *   - فيديو ImageKit: **لا يُوقَّع ولا يُطلب له توقيع** — الفيديو يُخدم بلا
- *     توقيع على هذا الحساب (يُقاس بالطلب الفعلي)، وتوقيعه يضيف طلباً بلا فائدة.
+ *   - فيديو ImageKit: **لا يُوقَّع افتراضياً** — الفيديو يُخدم بلا توقيع على
+ *     هذا الحساب (يُقاس بالطلب الفعلي)، فلا يُضاف طلب بلا داعي. لكن إذا فشل
+ *     تحميل الفيديو فعلاً فـ`forgetMediaFailure` يطلب توقيعاً جديداً من الخادم
+ *     بدل إعادة الرابط الفاشل نفسه، ثم يُستخدم الموقّع المحفوظ في الطلبات التالية.
  *   - مسار تخزين أو رابط Supabase: رابط موقّع فقط. bucket الوسائط خاص
  *     (20271210000000)، فرابط /object/public/ القديم لا يُخدم أصلاً؛ وفشل
  *     التوقيع يعني null: لا يُعرض رابط عام ولا يُطلب الملف بلا صلاحية.
@@ -622,17 +624,27 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
   const path = parseImageKitPath(raw);
   if (!path) return raw;
   const state = imageKitSignatureState(raw);
-  // فيديو: لا توقيع ولا انتظار. توقيع مخزَّن سليم: يُستخدم بلا طلب — إلا إذا
-  // طُلب تجديد قسري بعد فشل تحميل الصورة (forgetMediaFailure)، فيُطلب توقيع
-  // جديد من الخادم فعلاً بدل إعادة الرابط الفاشل نفسه.
-  if (state === 'video') return raw;
+  // فيديو: لا توقيع ولا انتظار في الحالة العادية. توقيع مخزَّن سليم: يُستخدم
+  // بلا طلب. وإن فشل تحميل الفيديو فعلاً (forgetMediaFailure) يُطلب توقيع جديد
+  // من الخادم مرة واحدة بدل إعادة الرابط الفاشل نفسه، ثم يُستخدم الموقّع
+  // المحفوظ في الطلبات التالية.
   const key = `imagekit:${path}`;
+  const forceVideoResign = state === 'video' && forcedImageKitResigns.delete(path);
+  if (state === 'video' && !forceVideoResign) {
+    const cachedVideo = readCached(key);
+    if (cachedVideo) return cachedVideo;
+    // طلب تجديد فيديو قيد الجري (بعد فشل تحميله): لا يُعاد الرابط القديم.
+    const pendingVideo = pendingImageKitRequests.get(key);
+    return pendingVideo ?? raw;
+  }
   const forceResign = state === 'valid' && forcedImageKitResigns.delete(path);
   // توقيع صالح بلا تجديد قسري: الرابط كما هو، أو الموقّع الأحدث المحفوظ في
   // الذاكرة بعد تجديد سابق (فلا يعود رابط قديم بعد نجاح طلب توقيع).
   if (state === 'valid' && !forceResign) return readCached(key) ?? raw;
   // الفشل التالي: صارم = لا عرض، غير صارم = الرابط المخزَّن كما هو.
   const onFailure = IMAGEKIT_SIGNING_ENABLED ? null : raw;
+  // فيديو فشل تحميله ثم فشل تجديد توقيعه: لا تُعَد الرابط الفاشل نفسه.
+  const failureUrl = forceVideoResign ? null : onFailure;
   if (!supabaseConfigured) {
     // بلا إعداد Supabase لا توقيع: لا رجوع صامت — تشخيص آمن في Debug وحده
     // (النتيجة supabase_not_configured)، وسلوك fallback كما هو بلا تغيير.
@@ -657,14 +669,14 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
       transport: null,
       imageLoadFailed: false,
     }));
-    return onFailure;
+    return failureUrl;
   }
 
   const cached = readCached(key);
   if (cached) return cached;
 
   const failedUntil = signFailures.get(key);
-  if (failedUntil !== undefined && Date.now() < failedUntil) return onFailure;
+  if (failedUntil !== undefined && Date.now() < failedUntil) return failureUrl;
 
   const pending = pendingImageKitRequests.get(key);
   if (pending) return pending;
@@ -719,11 +731,11 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
     // بلا جلسة لا يوجد توقيع: في الوضع الصارم فشل مغلق، وخارجه الرابط المخزَّن.
     try {
       const { data: session } = await supabase.auth.getSession();
-      if (!isCurrentRequest()) return onFailure;
+      if (!isCurrentRequest()) return failureUrl;
       sessionPresent = Boolean(session.session);
       accessToken = session.session?.access_token ?? '';
     } catch {
-      if (!isCurrentRequest()) return onFailure;
+      if (!isCurrentRequest()) return failureUrl;
       sessionPresent = false;
       accessToken = '';
     }
@@ -731,27 +743,27 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
       // بلا جلسة/رمز: يُميَّز في التشخيص، وفي غير الصارم يعود الرابط المخزَّن
       // (وقد يكون منتهياً — الحالة في linkState).
       reportDiagnostic({ stage: 'session', outcome: 'no_session' });
-      return onFailure;
+      return failureUrl;
     }
 
     /** محاولة إعادة جلسة واحدة فقط لهذا الطلب (تمنع أي حلقة تجديد). */
     let refreshedForAuth = false;
 
     if (!target.ok) {
-      if (!isCurrentRequest()) return onFailure;
+      if (!isCurrentRequest()) return failureUrl;
       reportDiagnostic({ stage: 'api_base', outcome: 'api_base_invalid' });
       logMediaSignWarning('[media] عنوان خدمة الـAPI غير مضبوط لهذا البناء', {
         problem: target.problem,
       });
       signFailures.set(key, Date.now() + SIGN_FAILURE_BACKOFF_MS);
-      return onFailure;
+      return failureUrl;
     }
 
     // الفشل المؤقت يُعاد تلقائياً (بدء بارد للـAPI على Android)، وفشل
     // الصلاحية يُحفظ 30 ثانية بلا إعادة. المهلة الواحدة تشمل fetch وقراءة
     // JSON؛ الطلب المستبدل لا يُعاد ولا يكتب التهدئة.
     for (let attempt = 0; ; attempt += 1) {
-      if (!isCurrentRequest()) return onFailure;
+      if (!isCurrentRequest()) return failureUrl;
       let status: number | null = null;
       let serverErrorCode: string | null = null;
       let transport: 'timeout' | 'network' | null = null;
@@ -768,7 +780,7 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
               : null,
           }),
         );
-        if (!isCurrentRequest()) return onFailure;
+        if (!isCurrentRequest()) return failureUrl;
         status = result.response.status;
         if (result.response.ok) {
           const payload = result.payload as {
@@ -816,13 +828,13 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
       }
 
       // أي انتظار انتهى بعد استبدال الطلب لا يغيّر الجلسة أو يعيد الطلب.
-      if (!isCurrentRequest()) return onFailure;
+      if (!isCurrentRequest()) return failureUrl;
 
       // رفض صلاحية (401/403): إعادة جلسة مرة واحدة ثم محاولة واحدة. إن لم يأتِ
       // رمز جديد فالفشل صلاحية حقيقية ويُحترم بلا تجاوز ولا حلقة.
       if (shouldRefreshSessionForRefusal(status, attempt, refreshedForAuth)) {
         const refreshedToken = await refreshSessionToken(accessToken);
-        if (!isCurrentRequest()) return onFailure;
+        if (!isCurrentRequest()) return failureUrl;
         if (refreshedToken) {
           refreshedForAuth = true;
           accessToken = refreshedToken;
@@ -839,10 +851,10 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
         : mediaSignRetryPlan(status, attempt);
       if (plan.action === 'retry') {
         await waitBeforeRetry(plan.delayMs);
-        if (!isCurrentRequest()) return onFailure;
+        if (!isCurrentRequest()) return failureUrl;
         continue;
       }
-      if (!isCurrentRequest()) return onFailure;
+      if (!isCurrentRequest()) return failureUrl;
       signFailures.set(key, Date.now() + plan.backoffMs);
       // تشخيص آمن: يفصل بلا جلسة/401/403/404-PGRST202/503-إعداد/مهلة-شبكة،
       // ويبيّن في غير الصارم أن الرابط المخزَّن (وقد يكون منتهياً) هو العائد.
@@ -853,7 +865,7 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
         serverErrorCode,
         transport,
       });
-      return onFailure;
+      return failureUrl;
     }
   })().finally(() => {
     // طلب قديم لا يحذف طلباً أحدث قيد الجري لنفس المسار.
@@ -980,7 +992,8 @@ export async function resolveMediaUrl(raw: string | null | undefined): Promise<s
  *   الصارم ينتظر التوقيع ولا يعرض رابطاً غير موقّع. الحالة في التصنيف «missing»
  *   لا «valid»، والمسار غير المتزامن يطلب توقيعاً جديداً فيُستبدل الرابط عند
  *   وصوله (فالتوقيع الناقص واضح أنه يحتاج تجديداً لا يُعتبر صالحاً).
- * - فيديو ImageKit: الرابط المخزَّن كما هو (لا توقيع ولا انتظار).
+ * - فيديو ImageKit: الرابط المخزَّن كما هو (لا توقيع ولا انتظار)، إلا بعد
+ *   فشل تحميله فعلاً فيُنتظر الموقّع الجديد ولا يُعاد الرابط الفاشل.
  */
 export function resolveMediaUrlSync(raw: string | null | undefined): string | null {
   if (typeof raw !== 'string') return null;
@@ -992,11 +1005,13 @@ export function resolveMediaUrlSync(raw: string | null | undefined): string | nu
     // الموقّع المحفوظ أولاً (تجديد سابق أو مسار منتهٍ) فلا يعود رابط أقدم.
     const signed = readCached(`imagekit:${imageKitPath}`);
     if (signed) return signed;
-    // التجديد القسري بعد فشل تحميل صورة موقّعة: لا يُعاد الرابط الفاشل نفسه.
-    if (state === 'video' || (state === 'valid' && !forcedImageKitResigns.has(imageKitPath))) {
-      return value;
-    }
-    return state === 'missing' && !IMAGEKIT_SIGNING_ENABLED ? value : null;
+    const forceResign = forcedImageKitResigns.has(imageKitPath);
+    const resignPending = pendingImageKitRequests.has(`imagekit:${imageKitPath}`);
+    if (state === 'video' && !forceResign && !resignPending) return value;
+    // التجديد القسري بعد فشل تحميل صورة/فيديو موقّع: لا يُعاد الرابط الفاشل
+    // نفسه، بل ينتظر الموقّع الجديد من الذاكرة (أو null حتى يصل).
+    if (state === 'valid' && !forceResign) return value;
+    return state === 'missing' && !IMAGEKIT_SIGNING_ENABLED && !forceResign ? value : null;
   }
   const ref = parseStorageRef(value);
   if (!ref) return value;
@@ -1077,9 +1092,11 @@ export function forgetMediaFailure(raw: string | null | undefined): void {
   const imageKitPath = parseImageKitPath(value);
   if (imageKitPath) {
     const key = `imagekit:${imageKitPath}`;
-    // توقيع مخزَّن سليم زمنياً رغم فشل التحميل: الخادم لا يُعيد توقيعه تلقائياً،
-    // فيُعلَّم المسار ليُطلب توقيع جديد في المحاولة التالية بدل إعادة الرابط نفسه.
-    if (imageKitSignatureState(value) === 'valid') forcedImageKitResigns.add(imageKitPath);
+    // توقيع مخزَّن سليم زمنياً (أو فيديو لا يُوقَّع عادةً) رغم فشل التحميل:
+    // الخادم لا يُعيد توقيعه تلقائياً، فيُعلَّم المسار ليُطلب توقيع جديد في
+    // المحاولة التالية بدل إعادة الرابط نفسه.
+    const signatureState = imageKitSignatureState(value);
+    if (signatureState === 'valid' || signatureState === 'video') forcedImageKitResigns.add(imageKitPath);
     signFailures.delete(key);
     urlCache.delete(key);
     pendingImageKitRequests.delete(key);
