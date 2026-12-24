@@ -278,19 +278,28 @@ test.describe('Profile Cinematic Entry', () => {
     await expect(page.locator(ROOT_ACTIVE)).toHaveCount(1, { timeout: 10_000 });
     await expect(page.locator(OVERLAY)).toHaveCount(0, { timeout: TOTAL_MS + 4_000 });
 
-    const startTimes = await page.evaluate((selector) => Array.from(
+    // لقطة حالة كل حركة على عناصر الكشف: الحالة وزمن البدء. الحركة المكتملة
+    // تبقى مُدرجة (fill-mode: both) بحالة finished وبزمن بدء ثابت، فلا يُعاد
+    // تشغيلها ما لم يُستحدث زمن بدء جديد.
+    const snapshot = () => page.evaluate((selector) => Array.from(
       document.querySelectorAll<HTMLElement>(selector),
-    ).map(element => String(element.getAnimations()[0]?.startTime ?? 'settled')), INFO_REVEAL);
-    expect(startTimes.every(value => value === 'settled'), 'الحركة انتهت ولا تعمل').toBe(true);
+    ).map(element => element.getAnimations().map(animation => (
+      `${animation.playState}:${Math.round(Number(animation.startTime))}`
+    ))), INFO_REVEAL);
 
-    // تحديث بيانات الصفحة (تمرير + عودة للأعلى) لا يعيد تشغيل الحركة.
+    const before = await snapshot();
+    expect(before.length, 'عناصر الكشف موجودة').toBeGreaterThan(0);
+    for (const states of before) {
+      expect(states.every(state => state.startsWith('finished:')), 'الحركة انتهت ولا تعمل')
+        .toBe(true);
+    }
+
+    // تحديث بيانات الصفحة (تمرير + عودة للأعلى) لا يعيد تشغيل الحركة: نفس
+    // الحركات بنفس زمن البدء تماماً.
     await page.evaluate(() => window.scrollTo(0, 120));
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(300);
-    const afterRefresh = await page.evaluate((selector) => Array.from(
-      document.querySelectorAll<HTMLElement>(selector),
-    ).map(element => String(element.getAnimations()[0]?.startTime ?? 'settled')), INFO_REVEAL);
-    expect(afterRefresh.every(value => value === 'settled'), 'لا إعادة تشغيل').toBe(true);
+    expect(await snapshot(), 'لا إعادة تشغيل للحركة').toEqual(before);
     await expect(page.locator(OVERLAY)).toHaveCount(0);
     expect(errors).toEqual([]);
   });

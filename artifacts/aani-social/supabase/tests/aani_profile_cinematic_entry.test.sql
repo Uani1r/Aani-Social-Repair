@@ -34,10 +34,11 @@ begin
   raise notice 'PASS: no default entitlement, anonymous gets false';
 end $$;
 
--- 2) الاستعلام يعيد Boolean فقط.
+-- 2) الاستعلام يعيد Boolean فقط (جلسة بلا هوية: claims فارغة).
 do $$
 declare v_type text;
 begin
+  perform set_config('request.jwt.claims', '{}', true);
   select pg_typeof(public.aani_profile_cinematic_entry_eligible('a0000000-0000-0000-0000-000000000004'))::text into v_type;
   if v_type <> 'boolean' then
     raise exception 'FAIL: eligibility must return boolean, got %', v_type;
