@@ -873,7 +873,13 @@ export default function Shell({
         machine.noteBlockedPosition(target, position);
         return;
       }
-      machine.handleScroll(target, position);
+      // عارض الريلز (scroll-snap y mandatory) يعيد الشريحة إلى موضعها بعد
+      // رفع الإصبع (ارتداد الالتصاق). بعد إيماءة/عجلة صاعدة تُقرأ هذه الحركة
+      // للأسفل كإصبع للأسفل فتُظهر الشريط خطأً؛ نُعلِم الآلة أن المصدر حاوية
+      // snap حتى تتجاهل الارتداد. أي لمسة هابطة جديدة تبدأ من TOUCHING وتُظهر
+      // الشريط فوراً.
+      const snap = getComputedStyle(target).scrollSnapType !== 'none';
+      machine.handleScroll(target, position, snap);
     };
     const onWheel = (event: WheelEvent) => {
       if (disposed || !event.deltaY) return;

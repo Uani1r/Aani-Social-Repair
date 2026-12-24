@@ -911,10 +911,13 @@ test.describe('الريلز: اللمس الحقيقي للشريط السفلي
         await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 2_000 })
           .toBe(true);
       }
-      // رفع الإصبع: قد يعيد ارتداد الـsnap للأسفل إظهار الشريط وفق قاعدة
-      // أي حركة هابطة تُظهر؛ ننتظر استقرار الالتصاق قبل الإيماءات التالية.
+      // رفع الإصبع: ارتداد الـsnap للأسفل بعد إيماءة صاعدة منتهية لا يُظهر الشريط.
       await touch.end();
       await page.waitForTimeout(250);
+      expect(
+        (await readReelsState(page)).hidden,
+        'ارتداد الالتصاق بعد إيماءة صاعدة منتهية لا يُظهر الشريط',
+      ).toBe(true);
       const reversalLog = await readRealTouchLog(page);
       expect(reversalLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
         'لمس الانعكاس موثوق').toBe(true);
