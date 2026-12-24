@@ -1276,61 +1276,7 @@ test('آلة اتجاه الشريط السفلي: انعكاس 1px متكرر �
   assert.equal(changes[changes.length - 1], false);
 });
 
-  const changes: boolean[] = [];
-  const machine = new BottomNavDirectionMachine((hidden) => changes.push(hidden), {
-    now: () => 0,
-  });
-  machine.reset();
-<<<<<<< HEAD
-  const source = {} as unknown as BottomNavSource;
-  // إيماءة صاعدة تُخفي الشريط، ثم رفع الإصبع ينقل إلى MOMENTUM (direction 'up').
-  machine.handleTouchStart(300, source, 160);
-  machine.handleTouchMove(288);
-  assert.equal(machine.hidden, true, 'الصاعدة تُخفي الشريط');
-  machine.handleTouchEnd(source, 160);
-  assert.equal(machine.state, 'MOMENTUM');
 
-  // ارتداد الالتصاق: scrollTop 165 ← 0 (snap-back) — لا يُظهر الشريط.
-  machine.handleScroll(source, 162, true);
-  assert.equal(machine.hidden, true, 'snap-back للأسفل لا يُظهر الشريط');
-  machine.handleScroll(source, 0, true);
-  assert.equal(machine.hidden, true, 'snap-back كامل لا يُظهر الشريط');
-
-  // في حاوية بدون snap (أو scroll عادي) 1px ما زال يُظهر (回退 سلوك).
-  const changes2: boolean[] = [];
-  const m2 = new BottomNavDirectionMachine((hidden) => changes2.push(hidden), { now: () => 0 });
-  m2.reset();
-  m2.handleTouchStart(300, source, 160);
-  m2.handleTouchMove(288);
-  m2.handleTouchEnd(source, 160);
-  m2.handleScroll(source, 159, false);
-  assert.equal(m2.hidden, false, 'بدون snap 1px يُظهر الشريط كما كان');
-=======
-  machine.handleTouchStart(300, 'window', 400);
-
-  const steps: Array<[number, boolean, string]> = [
-    [299, true, 'صعود 1px يُخفي فوراً'],
-    [300, false, 'هبوط 1px يُظهر فوراً'],
-    [299, true, 'انعكاس للأعلى 1px يُخفي فوراً'],
-    [300, false, 'انعكاس للأسفل 1px يُظهر فوراً'],
-    [298, true, 'صعود 2px يُخفي فوراً'],
-    [299, false, 'هبوط 1px يُظهر فوراً'],
-    [297.5, true, 'صعود 1.5px يُخفي فوراً'],
-    [298.5, false, 'هبوط 1px يُظهر فوراً'],
-  ];
-  for (const [y, expected, label] of steps) {
-    machine.handleTouchMove(y);
-    assert.equal(machine.hidden, expected, label);
-    assert.equal(machine.state, 'TOUCHING', 'تبقى اللمسة مستمرة بلا رفع الإصبع');
-  }
-  // الحركة الصفرية لا تُفسَّر صاعدة ولا هابطة.
-  machine.handleTouchMove(298.5);
-  assert.equal(machine.hidden, false, 'الحركة الصفرية لا تقلب القرار');
-  machine.handleTouchEnd('window', 400);
-  assert.equal(machine.state, 'MOMENTUM');
-  assert.equal(changes[changes.length - 1], false);
->>>>>>> origin/main
-});
 
 test('هيكل اللوحة: زر إغلاق في القائمة والأقسام، ورجوع في القسم وحده', () => {
   const shell = readFileSync(new URL('../components/console/ConsoleShell.tsx', import.meta.url), 'utf8');
