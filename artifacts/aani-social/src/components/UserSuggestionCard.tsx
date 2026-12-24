@@ -3,6 +3,7 @@ import { UserRound, X } from 'lucide-react';
 import FollowButton from '@/components/FollowButton';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import { SignedImage } from '@/components/SignedMedia';
+import { displayName } from '@/lib/types';
 import { suggestionReasonLabel, type UserSuggestion } from '@/lib/userSuggestions';
 
 type UserSuggestionCardProps = {
@@ -32,9 +33,35 @@ export default function UserSuggestionCard({
   onDismiss,
   onResolved,
 }: UserSuggestionCardProps) {
-  const name = (user.display_name || user.full_name || user.username || '').trim();
-  const username = (user.username || '').trim();
-  const reasonLabel = suggestionReasonLabel(user);
+  const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const UUID_HEX32_PATTERN = /^[0-9a-f]{32}$/i;
+  const isUuid = (value: string) => {
+    const v = value.trim();
+    return UUID_PATTERN.test(v) || UUID_HEX32_PATTERN.test(v);
+  };
+  const normalizeId = (value: string) => value.trim().toLowerCase().replace(/-/g, '');
+  const accountId = String(user.id || '').trim().toLowerCase();
+  const normalizedAccountId = normalizeId(accountId);
+
+  const computedName = displayName({
+    full_name: user.full_name,
+    display_name: user.display_name,
+    username: user.username,
+  }).trim();
+  const nameIsUuidOrAccount =
+    isUuid(computedName) ||
+    (normalizedAccountId.length > 0 && normalizeId(computedName) === normalizedAccountId);
+  const name = (!computedName || nameIsUuidOrAccount)
+    ? 'مستخدم'
+    : computedName;
+
+  const rawUsername = (user.username || '').trim();
+  const usernameIsUuidOrAccount =
+    isUuid(rawUsername) ||
+    (normalizedAccountId.length > 0 && normalizeId(rawUsername) === normalizedAccountId);
+  const username = (rawUsername && !usernameIsUuidOrAccount)
+    ? rawUsername
+    : '';  const reasonLabel = suggestionReasonLabel(user);
 
   return (
     <article className="flex w-full select-none items-center gap-3 rounded-[20px] border border-white/[0.04] bg-[#141414] px-3 py-3 text-right">
