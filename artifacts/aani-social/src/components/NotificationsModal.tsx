@@ -1023,7 +1023,7 @@ export default function NotificationsModal({
         <div
           role="tablist"
           aria-label="تصفية الإشعارات"
-          className="flex shrink-0 flex-nowrap gap-1 overflow-x-auto overscroll-x-contain border-b border-white/[0.06] px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="flex shrink-0 flex-nowrap gap-1 border-b border-white/[0.06] px-3 py-2"
         >
           {FILTER_TABS.map(tab => (
             <button
@@ -1032,7 +1032,7 @@ export default function NotificationsModal({
               role="tab"
               aria-selected={activeFilter === tab.id}
               onClick={() => setActiveFilter(tab.id)}
-              className={`min-h-9 shrink-0 whitespace-nowrap rounded-full px-3.5 text-[11px] font-semibold transition sm:text-xs ${activeFilter === tab.id ? 'bg-white/[0.12] text-white' : 'text-[#8e8e93] hover:bg-white/[0.05] hover:text-white'}`}
+              className={`min-h-9 flex-1 basis-0 min-w-0 whitespace-nowrap rounded-full px-3.5 text-center text-[11px] font-semibold transition sm:text-xs ${activeFilter === tab.id ? 'bg-white/[0.12] text-white' : 'text-[#8e8e93] hover:bg-white/[0.05] hover:text-white'}`}
             >
               {tab.label}
             </button>

@@ -56,13 +56,15 @@ test('التبويب الخامس «الاقتراحات» يأتي بعد ال�
 
   const tablist = MODAL.slice(MODAL.indexOf('role="tablist"'), MODAL.indexOf('FILTER_TABS.map'));
   assert.match(tablist, /flex shrink-0 flex-nowrap gap-1/);
-  assert.match(tablist, /overflow-x-auto/);
-  assert.match(tablist, /overscroll-x-contain/);
-  assert.match(tablist, /\[scrollbar-width:none\]/);
-  assert.match(tablist, /\[&::-webkit-scrollbar\]:hidden/);
-  // لا flex-1 على التبويبات: لا ضغط نصوص ولا تداخل على عرض الهاتف.
-  assert.equal(/flex-1/.test(MODAL.slice(MODAL.indexOf('FILTER_TABS.map'), MODAL.indexOf('</div>', MODAL.indexOf('FILTER_TABS.map')))), false);
-  assert.match(MODAL, /min-h-9 shrink-0 whitespace-nowrap rounded-full px-3\.5/);
+  // لا تمرير أفقي: التبويبات الخمسة متساوية العرض.
+  assert.equal(tablist.includes('overflow-x-auto'), false);
+  assert.equal(tablist.includes('overscroll-x-contain'), false);
+  const buttons = MODAL.slice(MODAL.indexOf('FILTER_TABS.map'), MODAL.indexOf('</div>', MODAL.indexOf('FILTER_TABS.map')));
+  assert.match(buttons, /flex-1/);
+  assert.match(buttons, /basis-0/);
+  assert.match(buttons, /min-w-0/);
+  assert.equal(buttons.includes('shrink-0'), false);
+  assert.match(MODAL, /min-h-9 flex-1 basis-0 min-w-0 whitespace-nowrap rounded-full px-3\.5/);
 });
 
 test('حالات الاقتراحات مستقلة عن الإشعارات، وتحميلها عند اختيار التبويب فقط', () => {
@@ -374,4 +376,16 @@ test('الترحيل لا يضيف فهارس مكررة ولا يطبَّق ت�
   assert.equal(/explain \(analyze, buffers\)\s*\n\s*select/i.test(MIGRATION), false, 'التحقق اليدوي معلَّق لا منفَّذ');
   // الملف داخل المستودع وحده: لا اتصال قاعدة ولا نشر من التطبيق.
   assert.equal(/insert into|update public\.|delete from/i.test(MIGRATION), false, 'لا كتابة بيانات');
+});
+
+test('بطاقة الاقتراح: UUID مع/بلا شرطات يُخفى من الاسم و@username، ومعرّف الحساب موحد', () => {
+  assert.match(CARD, /UUID_HEX32_PATTERN = \/\^\[0-9a-f\]\{32\}\$\/i;/);
+  assert.match(CARD, /normalizeId = \(value: string\) => value\.trim\(\)\.toLowerCase\(\)\.replace\(\/-\/g, ''\);/);
+  assert.match(CARD, /normalizedAccountId = normalizeId\(accountId\);/);
+  assert.match(CARD, /nameIsUuidOrAccount/);
+  assert.match(CARD, /usernameIsUuidOrAccount/);
+  assert.match(CARD, /normalizeId\(computedName\) === normalizedAccountId/);
+  assert.match(CARD, /normalizeId\(rawUsername\) === normalizedAccountId/);
+  // UUID الحساب دون شرطات (32 hex) يُعتبر UUID.
+  assert.match(CARD, /UUID_HEX32_PATTERN\.test\(v\)/);
 });
