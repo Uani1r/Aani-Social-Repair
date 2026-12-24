@@ -1,16 +1,19 @@
 /**
- * عرض صورة القصة على Android — اختبار مركّز على الخلل المكتشف.
+ * عرض القصص وأبرز القصص — اختبار مركّز على مسارات الوسائط المعيبة.
  *
- * الخلل: StoryMediaStage كان يعرض صورة القصة عبر `useMediaUrl` + `<img>` عادي
- * ويحرس العرض كله بنتيجة `useMediaUrl`. فحين لم يصل التوقيع بعد (أو فشل) كان
- * يُعرض فرع القصة النصية مكان الصورة، وعند فشل تحميل رابط موقّع (منتهٍ/قديم في
- * ذاكرة Android WebView) لم يكن هناك أي مسح للرابط الفاشل ولا إعادة محاولة
- * محدودة — خلافاً لـ SignedImage المستخدم في بقية الوسائط.
- *
- * الاختبار يثبت أن الصورة الآن تمر عبر SignedImage (طلب توقيع + حالة انتظار/
- * فشل + إعادة محاولة واحدة بعد forgetMediaFailure)، وأن الفيديو والفلاتر
- * والتحويلات والمؤقت وطبقات النص والرسم لم تتغير، وأن مسار Avatar المحدود
- * لإعادة المحاولة باقٍ في شريط القصص، وأن قواعد التوقيع الصارمة لم تُخفَّف.
+ * يثبت:
+ *  1. صورة القصة تمر عبر SignedImage (توقيع + إعادة محاولة واحدة بعد مسح
+ *     الرابط الفاشل)، ولا يُستبدل فرعها بفرع القصة النصية أثناء الانتظار/الفشل.
+ *  2. فيديو القصة يمر عبر SignedVideo بالمرجع نفسه، ويُعلن جاهزية المؤقت عند
+ *     loadeddata/playing أو بعد فشل المحاولة الثانية فقط — لا metadata وحدها
+ *     ولا عند أول خطأ قبل إعادة المحاولة.
+ *  3. الملصق الصوري يمر عبر SignedImage مع الحفاظ على أبعاده الطبيعية.
+ *  4. SignedImage/SignedVideo يعيدان المحاولة مرة واحدة فقط، ولا يعيدان الرابط
+ *     الفاشل نفسه.
+ *  5. أبرز القصص (المعاينة، عارض الأرشيف، عارض المجموعة) تستخدم المكوّنين
+ *     الموقّعين أنفسهما، وصوت القصة يجدد توقيعه مرة واحدة عند فشل التحميل فقط.
+ *  6. طبقات العرض والتفاعل والتنقل والقصة النصية لم تتغير، وقواعد التوقيع
+ *     الصارمة لم تُخفَّف.
  */
 
 import assert from 'node:assert/strict';
@@ -24,28 +27,33 @@ import {
   resolveMediaUrl,
   resolveMediaUrlSync,
 } from '@/lib/mediaAccess';
+import { isInstantAutoplayRejection } from '@/lib/instantAudio';
 import { supabase } from '@/lib/supabase';
 
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const readSource = (relative: string): string => readFileSync(`${APP_ROOT}${relative}`, 'utf8');
 
 const stage = readSource('components/story/StoryMediaStage.tsx');
-const branchHasNoPreventDefault = (source: string): boolean => !source.includes('preventDefault');
+const sticker = readSource('components/StoryImageSticker.tsx');
+const highlights = readSource('components/ProfileHighlightsManager.tsx');
+const storiesBar = readSource('components/StoriesBar.tsx');
 const signedMedia = readSource('components/SignedMedia.tsx');
 const avatar = readSource('components/Avatar.tsx');
 const strip = readSource('components/stories/StoriesStrip.tsx');
 const mediaAccess = readSource('lib/mediaAccess.ts');
+const branchHasNoPreventDefault = (source: string): boolean => !source.includes('preventDefault');
 
 test('صورة القصة تستخدم SignedImage بدل <img> عادي', () => {
   assert.match(
     stage,
-    /import \{ SignedImage \} from '@\/components\/SignedMedia';/,
-    'SignedImage غير مستورد في StoryMediaStage',
+    /import \{ SignedImage, SignedVideo \} from '@\/components\/SignedMedia';/,
+    'SignedImage/SignedVideo غير مستوردين في StoryMediaStage',
   );
   assert.equal(stage.includes('<img'), false, 'ما زال هناك <img> عادي في StoryMediaStage');
   assert.equal(stage.includes('<SignedImage'), true, 'فرع الصورة لا يستخدم SignedImage');
+  assert.equal(stage.includes('useMediaUrl'), false, 'ما زال StoryMediaStage يعتمد على useMediaUrl وحده');
   // الصورة تُمرَّر من media_url المخزّن ليعيد SignedImage طلب التوقيع عند الفشل،
-  // لا من الرابط المحسوب في الأعلى (الذي قد يكون رابطاً فاشلاً محفوظاً).
+  // لا من رابط محسوب في الأعلى قد يكون رابطاً فاشلاً محفوظاً.
   assert.match(
     stage,
     /<SignedImage\s+src=\{currentStory\.media_url\}/,
@@ -53,22 +61,16 @@ test('صورة القصة تستخدم SignedImage بدل <img> عادي', () =>
   );
   // فرع الصورة لا يُحرس بنتيجة useMediaUrl: الانتظار/الفشل يعرضهما SignedImage.
   const imageIndex = stage.indexOf('<SignedImage');
-  const videoIndex = stage.search(/<video\s+ref=/);
+  const videoIndex = stage.search(/<SignedVideo\s/);
   assert.ok(videoIndex > -1 && imageIndex > videoIndex, 'ترتيب فرعي الفيديو والصورة تغيّر');
   assert.match(
     stage,
     /\) : currentStory\.media_url \? \(\s*<SignedImage/,
-    'فرع الصورة ما زال مشروطاً بنتيجة useMediaUrl بدل وجود media_url',
-  );
-  // useMediaUrl باقٍ لرابط الفيديو فقط.
-  assert.equal(
-    stage.split('useMediaUrl(currentStory.media_url)').length - 1,
-    1,
-    'useMediaUrl لم يعد يُستدعى مرة واحدة للفيديو',
+    'فرع الصورة ما زال مشروطاً بحلّ الرابط بدل وجود media_url',
   );
 });
 
-test('سمات الصورة وانتقال القصة والفلاتر والتحويلات لم تتغير', () => {
+test('سمات الصورة والفيديو والفلتر والتحويلات لم تتغير', () => {
   const imageStart = stage.indexOf('<SignedImage');
   const imageEnd = stage.indexOf('textOnlyCanvas', imageStart);
   assert.ok(imageStart > -1 && imageEnd > imageStart, 'فرع الصورة غير موجود');
@@ -77,30 +79,63 @@ test('سمات الصورة وانتقال القصة والفلاتر والت�
   assert.equal(imageBranch.includes('filter: currentStoryFilter.css'), true, 'فلتر الصورة تغيّر');
   assert.equal(imageBranch.includes('transform: mediaTransformCss'), true, 'تحويل الصورة تغيّر');
   assert.equal(imageBranch.includes("transformOrigin: 'center'"), true, 'نقطة أصل التحويل تغيّرت');
-  // المؤقت يتقدم عند نجاح الصورة وعند فشلها كما كان.
-  assert.equal(imageBranch.includes('onLoad={() => onMediaReady?.(currentStory.id)}'), true, 'onLoad لا يعلن جاهزية الوسيط');
+  assert.equal(imageBranch.includes('onLoad={() => onMediaReady?.(currentStory.id)}'), true, 'onLoad لا يعلن جاهزية الصورة');
   assert.equal(imageBranch.includes("'[story image] تعذر تحميل صورة القصة:'"), true, 'تحذير فشل الصورة غائب');
   assert.equal(branchHasNoPreventDefault(imageBranch), true, 'onError يلغي الحدث فيعطّل إعادة المحاولة');
-  assert.equal(imageBranch.includes('onMediaReady?.(currentStory.id)'), true, 'onError لا يعلن جاهزية الوسيط');
-  // الفيديو كما هو بلا SignedVideo ولا تغيير في أحداثه.
-  const videoStart = stage.search(/<video\s+ref=/);
+  assert.equal(imageBranch.includes('onFinalError={() => onMediaReady?.(currentStory.id)}'), true, 'فشل الصورة النهائي لا يعلن الجاهزية');
+  assert.equal(imageBranch.includes('onUnavailable={() => onMediaReady?.(currentStory.id)}'), true, 'فشل توقيع الصورة لا يعلن الجاهزية');
+
+  const videoStart = stage.search(/<SignedVideo\s/);
   const videoEnd = stage.indexOf('textOnlyCanvas', videoStart);
   assert.ok(videoStart > -1 && videoEnd > videoStart, 'فرع الفيديو غير موجود');
   const videoBranch = stage.slice(videoStart, videoEnd);
-  assert.equal(videoBranch.includes('src={storyMediaUrl}'), true, 'رابط الفيديو تغيّر');
-  for (const handler of ['onLoadedMetadata', 'onTimeUpdate', 'onLoadedData', 'onPlaying', 'onEnded', 'onError']) {
+  assert.equal(videoBranch.includes('videoRef={storyVideoRef}'), true, 'مرجع الفيديو تغيّر');
+  assert.equal(videoBranch.includes('src={currentStory.media_url}'), true, 'رابط الفيديو لا يأخذ القيمة المخزّنة');
+  for (const handler of ['onLoadedMetadata', 'onTimeUpdate', 'onLoadedData', 'onPlaying', 'onEnded', 'onError', 'onFinalError', 'onUnavailable']) {
     assert.equal(videoBranch.includes(handler), true, `معالج الفيديو ${handler} غائب`);
   }
   assert.equal(videoBranch.includes('playsInline'), true, 'playsInline للفيديو غائب');
-  assert.equal(stage.includes('SignedVideo'), false, 'أُدخل SignedVideo على الفيديو بلا حاجة');
+  // أول فشل يُسجَّل فقط؛ إعلان الجاهزية لا يقع إلا عند الفشل النهائي.
+  const videoErrorStart = videoBranch.indexOf('onError={event => {');
+  const videoErrorEnd = videoBranch.indexOf('onFinalError=', videoErrorStart);
+  assert.ok(videoErrorStart > -1 && videoErrorEnd > videoErrorStart, 'ترتيب onError/onFinalError تغيّر');
+  assert.equal(
+    videoBranch.slice(videoErrorStart, videoErrorEnd).includes('onMediaReady'),
+    false,
+    'onError يعلن الجاهزية قبل إعادة المحاولة',
+  );
+  assert.equal(videoBranch.includes('<video'), false, 'عاد <video> العادي بدل SignedVideo');
 });
 
-test('SignedImage يعيد محاولة واحدة محدودة ويمسح الرابط الفاشل من الذاكرة', () => {
-  assert.equal(signedMedia.includes('autoRetriedRef.current = true;'), true, 'حارس إعادة المحاولة غائب');
+test('StoryMediaStage لا يعطّل إعادة محاولة SignedImage أو SignedVideo', () => {
+  assert.equal(stage.includes('preventDefault'), false, 'StoryMediaStage يلغي حدث فشل الوسيط فيمنع إعادة المحاولة');
+  assert.equal(
+    stage.split('onMediaReady?.(currentStory.id)').length - 1,
+    7,
+    'عدد نداءات onMediaReady تغيّر (فيديو loadeddata/playing/final/unavailable + صورة load/final/unavailable)',
+  );
+});
+
+test('SignedImage وSignedVideo يعيدان محاولة واحدة محدودة بعد مسح الرابط الفاشل', () => {
+  // SignedImage
+  assert.equal(signedMedia.includes('autoRetriedRef.current = true;'), true, 'حارس إعادة محاولة الصورة غائب');
   assert.equal(signedMedia.includes('forgetMediaFailure(src);'), true, 'مسح الرابط الفاشل غائب');
   assert.equal(signedMedia.includes('setNonce(value => value + 1);'), true, 'إعادة الطلب غير موجودة');
-  assert.equal(signedMedia.includes('if (event.defaultPrevented || autoRetriedRef.current) return;'), true, 'إعادة المحاولة غير محدودة');
-  // حالة الانتظار والفشل تعرضان بديلاً ظاهراً بدل صورة مكسورة، وليس قصة نصية.
+  assert.equal(signedMedia.includes('if (autoRetriedRef.current) {'), true, 'إعادة محاولة الصورة غير محدودة');
+  assert.equal(signedMedia.includes('onFinalError?.(event);'), true, 'الصورة لا تعلن الفشل النهائي');
+  // SignedVideo
+  const videoStart = signedMedia.indexOf('export function SignedVideo');
+  const videoSource = signedMedia.slice(videoStart);
+  assert.ok(videoStart > -1, 'SignedVideo غير موجود');
+  assert.equal(videoSource.includes('videoRetriedRef'), true, 'حارس إعادة محاولة الفيديو غائب');
+  assert.equal(videoSource.includes('if (videoRetriedRef.current) {'), true, 'إعادة محاولة الفيديو غير محدودة');
+  assert.equal(videoSource.includes('forgetMediaFailure(src);'), true, 'الفيديو لا يمسح الرابط الفاشل');
+  assert.equal(videoSource.includes('onFinalError?.(event);'), true, 'الفيديو لا يعلن الفشل النهائي');
+  // metadata وحدها لا تصفّر حارس الفيديو ولا تُعلن النجاح.
+  assert.equal(videoSource.includes('onLoadedMetadata'), false, 'metadata أصبحت دليل نجاح للفيديو');
+  assert.equal(videoSource.includes('onLoadedData={event => {'), true, 'جاهزية الفيديو عند first frame غائبة');
+  assert.equal(videoSource.includes('onPlaying={event => {'), true, 'جاهزية الفيديو عند التشغيل غائبة');
+  // حالة الانتظار/الفشل في الصورة ظاهرة ومعلنة.
   assert.equal(signedMedia.includes('MEDIA_PENDING_PLACEHOLDER'), true, 'بديل الانتظار غائب');
   assert.equal(signedMedia.includes('MEDIA_FAILED_PLACEHOLDER'), true, 'بديل الفشل غائب');
   assert.equal(signedMedia.includes('mediaDisplayState(url, settled)'), true, 'حالة العرض لا تفرّق بين الانتظار والفشل');
@@ -108,26 +143,79 @@ test('SignedImage يعيد محاولة واحدة محدودة ويمسح ال�
   assert.equal(signedMedia.includes('data-aani-media-state="failed"'), true, 'حالة الفشل غير معلنة');
 });
 
-test('onError في StoryMediaStage لا يعطّل إعادة المحاولة داخل SignedImage', () => {
-  // SignedImage ينادي onError الخاص بالمستدعي أولاً ثم يقرر إعادة المحاولة،
-  // فلا يُلغى السلوك ما لم يوقف المستدعي الحدث صراحةً.
+test('onError في SignedImage ينادي المستدعي ثم يقرر إعادة المحاولة', () => {
   const errorStart = signedMedia.indexOf('onError={event => {');
   assert.ok(errorStart > -1, 'معالج onError غائب في SignedImage');
   const errorBlock = signedMedia.slice(errorStart, signedMedia.indexOf('}}', errorStart));
   const callerIndex = errorBlock.indexOf('rest.onError?.(event);');
-  const guardIndex = errorBlock.indexOf('if (event.defaultPrevented || autoRetriedRef.current) return;');
+  const guardIndex = errorBlock.indexOf('if (event.defaultPrevented) return;');
   const retryIndex = errorBlock.indexOf('forgetMediaFailure(src);');
   assert.ok(callerIndex > -1 && guardIndex > callerIndex && retryIndex > guardIndex, 'ترتيب onError وإعادة المحاولة تغيّر');
-  // وStoryMediaStage لا يلغي الحدث ولا يمنع إعادة المحاولة ولا يخفي الصورة.
-  assert.equal(stage.includes('preventDefault'), false, 'StoryMediaStage يلغي حدث فشل الصورة فيمنع إعادة المحاولة');
-  assert.equal(
-    stage.split('onMediaReady?.(currentStory.id)').length - 1,
-    5,
-    'عدد نداءات onMediaReady تغيّر (فيديو onLoadedData/onPlaying/onError + صورة onLoad/onError)',
-  );
 });
 
-test('طبقات العرض والتفاعل والتنقل لم تتغير', () => {
+test('ملصق الصورة يمر عبر SignedImage دون تغيير أبعاده الطبيعية', () => {
+  assert.match(sticker, /import \{ SignedImage \} from '@\/components\/SignedMedia';/);
+  assert.equal(sticker.includes('<img'), false, 'ما زال الملصق <img> عادي');
+  assert.equal(sticker.includes('<SignedImage'), true, 'الملصق لا يستخدم SignedImage');
+  assert.equal(sticker.includes("event.currentTarget.dataset.aaniMediaState !== 'ready'"), true, 'بديل الانتظار يغيّر أبعاد الملصق');
+  assert.equal(sticker.includes('setImageNaturalSize({ width: naturalWidth, height: naturalHeight })'), true, 'أبعاد الملصق الطبيعية غائبة');
+  for (const preserved of ['width: `${imageWidth}px`', 'height: `${imageHeight}px`', 'sticker.cropScale', 'sticker.cropX', 'sticker.cropY']) {
+    assert.equal(sticker.includes(preserved), true, `خاصية الملصق ${preserved} تغيّرت`);
+  }
+});
+
+test('أبرز القصص: المعاينات والعارض والصور والفيديو تستخدم المكوّنين الموقّعين', () => {
+  // HighlightMediaPreview
+  const previewStart = highlights.indexOf('function HighlightMediaPreview');
+  const previewEnd = highlights.indexOf('function mediaPreview', previewStart);
+  assert.ok(previewStart > -1 && previewEnd > previewStart, 'HighlightMediaPreview غير موجود');
+  const preview = highlights.slice(previewStart, previewEnd);
+  assert.equal(preview.includes('<SignedVideo'), true, 'فيديو المعاينة لا يستخدم SignedVideo');
+  assert.equal(preview.includes('<SignedImage'), true, 'صورة المعاينة لا تستخدم SignedImage');
+  assert.equal(preview.includes('useMediaUrl'), false, 'المعاينة ما زالت تعتمد على useMediaUrl وحدها');
+  // عارض أبرز القصص
+  const viewerStart = highlights.indexOf('export function ProfileHighlightViewer');
+  assert.ok(viewerStart > -1, 'عارض أبرز القصص غير موجود');
+  const viewer = highlights.slice(viewerStart);
+  assert.equal(viewer.includes('<SignedVideo'), true, 'عارض المجموعة لا يستخدم SignedVideo');
+  assert.equal(viewer.includes('<SignedImage'), true, 'عارض المجموعة لا يستخدم SignedImage');
+  assert.equal(viewer.includes('useMediaUrl'), false, 'عارض المجموعة ما زال يعتمد على useMediaUrl');
+  // لا يُعلن الفيديو جاهزاً عند metadata وحدها، بل عند first frame/playing.
+  const metadataStart = viewer.indexOf('onLoadedMetadata={event => {');
+  const metadataEnd = viewer.indexOf('onLoadedData=', metadataStart);
+  assert.ok(metadataStart > -1 && metadataEnd > metadataStart, 'معالج metadata في العارض غائب');
+  assert.equal(viewer.slice(metadataStart, metadataEnd).includes('setMediaReadyStoryId'), false, 'metadata تعلن جاهزية الفيديو');
+  assert.equal(viewer.includes('onFinalError={() => {'), true, 'العارض لا يحسم فشل الفيديو النهائي');
+  // عارض معاينة الأرشيف يستخدم المكوّنين نفسيهما ولا يبدأ المؤقت عند metadata.
+  assert.equal(highlights.includes('archivePreviewMediaUrl'), false, 'ما زال رابط الأرشيف المحسوب مستخدماً');
+  assert.equal(highlights.includes('onLoadedData={handleStoryVideoReady}'), true, 'معاينة الأرشيف لا تنتظر first frame');
+  assert.equal(highlights.includes('onPlaying={handleStoryVideoReady}'), true, 'معاينة الأرشيف لا تعالج التشغيل');
+  assert.equal(highlights.includes('onFinalError={handleStoryVideoError}'), true, 'معاينة الأرشيف لا تحسم الفشل النهائي');
+  assert.equal(highlights.includes('onUnavailable={handleStoryVideoError}'), true, 'معاينة الأرشيف لا تحسم فشل التوقيع');
+});
+
+test('صوت القصة: تجديد مرة واحدة عند فشل التحميل فقط وليس رفض autoplay', () => {
+  assert.equal(isInstantAutoplayRejection({ name: 'NotAllowedError' }), true);
+  assert.equal(isInstantAutoplayRejection({ name: 'AbortError' }), true);
+  assert.equal(isInstantAutoplayRejection({ name: 'NotSupportedError' }), false);
+  assert.equal(isInstantAutoplayRejection(null), false);
+  assert.equal(isInstantAutoplayRejection('error'), false);
+
+  const effectStart = storiesBar.indexOf('const playResolvedSound');
+  const effectEnd = storiesBar.indexOf('}, [currentStory, storySoundUrl]);', effectStart);
+  assert.ok(effectStart > -1 && effectEnd > effectStart, 'مسار تشغيل صوت القصة غير موجود');
+  const soundEffect = storiesBar.slice(effectStart, effectEnd);
+  assert.equal(soundEffect.includes('isInstantAutoplayRejection(error)'), true, 'رفض autoplay يُعامل فشلاً في الرابط');
+  assert.equal(soundEffect.includes('forgetMediaFailure(storySoundUrl);'), true, 'المسار لا يمسح الرابط الصوتي الفاشل');
+  assert.equal(soundEffect.includes('resolveMediaUrl(storySoundUrl)'), true, 'المسار لا يعيد توقيع الصوت');
+  assert.equal(soundEffect.includes('playResolvedSound(retryUrl, false)'), true, 'إعادة التشغيل بعد التجديد غير محدودة');
+  assert.equal(soundEffect.includes('let retriedSound = false;'), true, 'حارس المحاولة الواحدة غائب');
+  assert.equal(soundEffect.includes('playInstant(signedUrl'), true, 'المشغّل الموحّد لم يُستخدم');
+  assert.equal(soundEffect.includes('trim,'), true, 'الاقتصاص الزمني للصوت تغيّر');
+  assert.equal(soundEffect.includes('loop: true'), true, 'تكرار الصوت تغيّر');
+});
+
+test('طبقات العرض والتفاعل والتنقل والقصة النصية لم تتغير', () => {
   // فلتر القصة وطبقة تغطيته.
   assert.equal(stage.includes('currentStoryFilterOverlay && ('), true, 'طبقة تغطية الفلتر غائبة');
   assert.equal(stage.includes('mixBlendMode: currentStoryFilterOverlay.blend'), true, 'دمج تغطية الفلتر تغيّر');
@@ -137,6 +225,15 @@ test('طبقات العرض والتفاعل والتنقل لم تتغير', ()
   assert.equal(stage.includes('<StoryImageSticker'), true, 'طبقة ملصق الصورة غائبة');
   assert.equal(stage.includes('{textLayer.text}'), true, 'طبقة النص غائبة');
   assert.equal(stage.includes('drawStoryStroke'), true, 'رسم الخطوط تغيّر');
+  // فرع القصة النصية مستقل عن جاهزية الصورة/الفيديو.
+  const textStart = stage.indexOf('const textOnlyCanvas');
+  const textEnd = stage.indexOf('useEffect(', textStart);
+  assert.ok(textStart > -1 && textEnd > textStart, 'فرع القصة النصية غير موجود');
+  const textBranch = stage.slice(textStart, textEnd);
+  assert.equal(textBranch.includes('visibleTextLayers'), true, 'طبقات النص غابت عن القصة النصية');
+  assert.equal(textBranch.includes('currentStory.caption'), true, 'وصف القصة النصية غاب');
+  assert.equal(textBranch.includes('canvasStyle?.background'), true, 'خلفية القصة النصية تغيّرت');
+  assert.equal(textBranch.includes('aani-story-anim-'), true, 'تحريك القصة النصية تغيّر');
   // شريط الوصف ومناطق التنقل واللمس.
   assert.equal(stage.includes('showUI && currentStory.caption && currentStory.media_url'), true, 'شريط الوصف تغيّر');
   assert.equal(stage.includes('onClick={onNextStory}'), true, 'منطقة القصة التالية غائبة');
@@ -193,6 +290,42 @@ test('فشل تحميل رابط موقّع صالح زمنياً يطلب تو�
   } finally {
     globalThis.fetch = originalFetch;
     auth.getSession = originalGetSession;
+  }
+});
+
+test('فيديو ImageKit بعد فشل التحميل يُجدَّد توقيعه مرة واحدة ولا يُعاد الرابط الفاشل', async () => {
+  const video = 'https://ik.imagekit.io/anisocial/aani/u-story-video/clip.mp4';
+  const fresh = `${video}?ik-t=4102444800&ik-s=a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0`;
+  const auth = supabase.auth as unknown as Record<string, unknown>;
+  const originalGetSession = auth.getSession;
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+  auth.getSession = async () => ({ data: { session: { access_token: 't' } }, error: null });
+  globalThis.fetch = (async (input: unknown) => {
+    calls.push(String(input));
+    return { ok: true, status: 200, json: async () => ({ url: fresh, expire: 4_102_444_800 }) };
+  }) as unknown as typeof fetch;
+  try {
+    // الفيديو العادي لا يُوقَّع استباقياً ولا يطلب شبكة.
+    assert.equal(resolveMediaUrlSync(video), video);
+    assert.equal(await resolveMediaUrl(video), video);
+    assert.equal(calls.length, 0, 'الفيديو العادي طلب توقيعاً بلا فشل');
+    // فشل تحميل الفيديو: يُمسح الرابط الفاشل ويُطلب توقيع جديد بدل إعادته.
+    forgetMediaFailure(video);
+    assert.equal(resolveMediaUrlSync(video), null, 'المسار المتزامن أعاد رابط الفيديو الفاشل');
+    const resolved = await resolveMediaUrl(video);
+    assert.equal(calls.length, 1, 'لم يُطلب توقيع جديد لفيديو ImageKit بعد فشله');
+    assert.equal(calls[0].startsWith('/api/media/imagekit-sign?path='), true, 'طلب التوقيع لم يصل إلى الموقّع');
+    assert.equal(resolved, fresh, 'الفيديو لم يحصل على الرابط الموقّع الجديد');
+    assert.notEqual(resolved, video, 'أُعيد رابط الفيديو الفاشل نفسه');
+    // بعد النجاح يُحفظ الموقّع ولا يتكرر الطلب.
+    assert.equal(resolveMediaUrlSync(video), fresh);
+    assert.equal(await resolveMediaUrl(video), fresh);
+    assert.equal(calls.length, 1, 'تكرر طلب التوقيع بعد نجاحه');
+  } finally {
+    globalThis.fetch = originalFetch;
+    auth.getSession = originalGetSession;
+    forgetMediaFailure(video);
   }
 });
 

@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ImageOff, RotateCw } from 'lucide-react';
 
 import { SkeletonBlock } from '@/components/Skeletons';
+import { SignedImage, SignedVideo } from '@/components/SignedMedia';
 import { isImageStoryMediaType, isVideoStoryMediaType, toAbsoluteMediaUrl } from '@/lib/storyReplyMessages';
-import { useMediaUrl } from '@/lib/mediaAccess';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 
 interface StoryReplyCardProps {
@@ -214,21 +214,19 @@ export default function StoryReplyCard({
     };
   }, [needsLookup, storyId, retryNonce]);
 
-  // وسائط القصة قد تكون محمية (bucket خاص أو ImageKit موقّع): تُحوَّل قبل العرض.
-  const signedThumbnailUrl = useMediaUrl(resolved.thumbnailUrl);
-  const signedMediaUrl = useMediaUrl(resolved.mediaUrl);
-
+  // وسائط القصة قد تكون محمية (bucket خاص أو ImageKit موقّع): SignedImage/
+  // SignedVideo يوقّعان ويعيدان المحاولة مرة واحدة عند فشل التحميل.
   const imageSources = useMemo(() => {
     const candidates = [
-      signedThumbnailUrl,
-      isImageStoryMediaType(resolved.mediaType) ? signedMediaUrl : null,
+      resolved.thumbnailUrl,
+      isImageStoryMediaType(resolved.mediaType) ? resolved.mediaUrl : null,
     ];
     return [...new Set(candidates.filter((value): value is string => Boolean(value)))];
-  }, [signedThumbnailUrl, signedMediaUrl, resolved.mediaType]);
+  }, [resolved.thumbnailUrl, resolved.mediaUrl, resolved.mediaType]);
 
   const usableImage = imageSources.find(source => !failedImages.includes(source)) ?? null;
-  const videoSource = !usableImage && isVideoStoryMediaType(resolved.mediaType) && signedMediaUrl
-    ? signedMediaUrl
+  const videoSource = !usableImage && isVideoStoryMediaType(resolved.mediaType) && resolved.mediaUrl
+    ? resolved.mediaUrl
     : null;
 
   const storyExpired = Boolean(found?.expiresAt && isPastDate(found.expiresAt));
@@ -271,22 +269,22 @@ export default function StoryReplyCard({
     );
   } else if (usableImage) {
     media = (
-      <img
+      <SignedImage
         src={usableImage}
         alt=""
         loading="lazy"
-        onError={() => handleImageError(usableImage)}
+        onFinalError={() => handleImageError(usableImage)}
       />
     );
   } else if (videoSource && !videoFailed) {
     // إطار الفيديو الأول عبر عنصر فيديو متوقف (بلا تشغيل ولا أزرار).
     media = (
-      <video
+      <SignedVideo
         src={videoSource}
         muted
         playsInline
         preload="metadata"
-        onError={() => {
+        onFinalError={() => {
           console.warn('[story reply card] stage=video-preview failed', { code: 'media' });
           setVideoFailed(true);
         }}

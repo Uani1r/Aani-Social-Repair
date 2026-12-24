@@ -24,6 +24,16 @@
 
 export type InstantTrimRange = { start: number; end: number };
 
+/**
+ * هل رفض play() بسبب سياسة التشغيل التلقائي أو إيقاف مؤقت متزامن (لا بسبب
+ * رابط الصوت نفسه)؟ هذه ليست فشلاً في تحميل الرابط فلا تستدعي تجديد توقيعه.
+ */
+export function isInstantAutoplayRejection(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('name' in error)) return false;
+  const name = (error as { name?: unknown }).name;
+  return name === 'NotAllowedError' || name === 'AbortError';
+}
+
 export type InstantPlayOptions = {
   /** Sound trim bounds in seconds; the loop is clamped inside them as a safety net over the #t= fragment. */
   trim?: InstantTrimRange | null;
