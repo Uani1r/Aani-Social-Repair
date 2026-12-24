@@ -16,6 +16,8 @@ import {
 } from '@/components/profile/ProfileContentPreview';
 import type { PostViewsService } from '@/features/post-views/services/postViews';
 import type { Post } from '@/lib/types';
+// الأنماط الحقيقية للتطبيق: الشارة تستخدم أدوات Tailwind نفسها المستخدمة في الإنتاج.
+import '@/index.css';
 
 const OWNER_ID = 'a0000000-0000-4000-8000-00000000000a';
 const VISITOR_ID = 'b0000000-0000-4000-8000-00000000000b';
