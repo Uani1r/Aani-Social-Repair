@@ -112,3 +112,4 @@ insert into public.profiles (id, username, is_private, full_name) values
 on conflict (id) do nothing;
 
 grant usage on schema public to anon, authenticated;
+grant select, insert on public.notifications to authenticated;

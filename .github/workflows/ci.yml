@@ -882,6 +882,12 @@ jobs:
       - name: Apply the admin permission management migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280102000000_aani_admin_permission_management.sql
 
+      - name: Apply the problem reports migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280105000000_aani_problem_reports.sql
+
+      - name: Re-apply the problem reports migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280105000000_aani_problem_reports.sql
+
       - name: Apply the Qi purchases migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280103000000_aani_qi_purchases.sql
 

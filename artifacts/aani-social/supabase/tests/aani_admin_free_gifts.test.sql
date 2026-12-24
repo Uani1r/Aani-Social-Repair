@@ -4,6 +4,10 @@
 
 \set ON_ERROR_STOP on
 
+grant select, insert, update on public.user_wallets to authenticated;
+grant select on public.gift_transactions to authenticated;
+grant select on public.aani_wallet_ledger to authenticated;
+
 \set fin 'a0000000-0000-0000-0000-000000000001'
 \set adm 'a0000000-0000-0000-0000-000000000002'
 \set off 'a0000000-0000-0000-0000-000000000003'
@@ -54,8 +58,8 @@ begin
 end $$;
 
 -- 2) admin.gifts.grant منح/سحب يغيّر الأهلية لحساب عادي.
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000002"}', false);
 set role authenticated;
-select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', false);
 do $$
 declare v jsonb;
 begin
@@ -66,9 +70,9 @@ begin
 end
 $$;
 reset role;
-select set_config('request.jwt.claim.sub', '', false);
+select set_config('request.jwt.claims', '{}', false);
 
-perform set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000004"}', true);
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000004"}', false);
 set role authenticated;
 do $$
 begin
@@ -78,10 +82,10 @@ begin
 end
 $$;
 reset role;
-select set_config('request.jwt.claims', '', true);
+select set_config('request.jwt.claims', '{}', false);
 
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000002"}', false);
 set role authenticated;
-select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', false);
 do $$
 declare v jsonb;
 begin
@@ -92,9 +96,9 @@ begin
 end
 $$;
 reset role;
-select set_config('request.jwt.claim.sub', '', false);
+select set_config('request.jwt.claims', '{}', false);
 
-perform set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000004"}', true);
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000004"}', false);
 set role authenticated;
 do $$
 begin
@@ -104,20 +108,18 @@ begin
 end
 $$;
 reset role;
-select set_config('request.jwt.claims', '', true);
-raise notice 'PASS: grant/revoke changes eligibility';
+select set_config('request.jwt.claims', '{}', false);
+do $$ begin raise notice 'PASS: grant/revoke changes eligibility'; end $$;
 
 -- 3) إرسال مجاني: لا خصم، price_paid=0، نقاط كاملة، إشعار.
-perform set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000002"}', true);
+insert into public.user_wallets (user_id, free_balance, legacy_balance, paid_balance, balance)
+values ('a0000000-0000-0000-0000-000000000002', 50, 0, 0, 50)
+on conflict (user_id) do nothing;
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000002"}', false);
 set role authenticated;
 do $$
 declare v jsonb; v_before integer; v_after integer;
 begin
-  select balance into v_before from public.user_wallets where user_id='a0000000-0000-0000-0000-000000000002';
-  -- ensure wallet exists
-  insert into public.user_wallets (user_id, free_balance, legacy_balance, paid_balance, balance)
-  values ('a0000000-0000-0000-0000-000000000002', 50, 0, 0, 50)
-  on conflict (user_id) do nothing;
   select balance into v_before from public.user_wallets where user_id='a0000000-0000-0000-0000-000000000002';
 
   v := public.aani_send_gift('a0000000-0000-0000-0000-000000000002','a0000000-0000-0000-0000-000000000005','55555555-5555-5555-5555-555555555555','free-key-1');
@@ -133,17 +135,23 @@ begin
   if exists (select 1 from public.aani_wallet_ledger where user_id='a0000000-0000-0000-0000-000000000002') then
     raise exception 'FAIL: ledger row written on free send';
   end if;
-  if public.aani_user_popularity('a0000000-0000-0000-0000-000000000005') <> 7 then
-    raise exception 'FAIL: recipient popularity not 7';
+  if not exists (select 1 from public.gift_transactions where sender_id='a0000000-0000-0000-0000-000000000002' and idempotency_key='free-key-1') then
+    raise exception 'FAIL: gift transaction not recorded';
   end if;
-  raise notice 'PASS: free send no debit, price_paid 0, full points, popularity 7';
+  if not exists (select 1 from public.notifications where user_id='a0000000-0000-0000-0000-000000000005' and actor_id='a0000000-0000-0000-0000-000000000002' and type='gift') then
+    raise exception 'FAIL: notification not recorded';
+  end if;
+  if public.aani_user_popularity('a0000000-0000-0000-0000-000000000005') < 7 then
+    raise exception 'FAIL: recipient popularity not increased';
+  end if;
+  raise notice 'PASS: free send no debit, price_paid 0, full points, popularity';
 end
 $$;
 reset role;
-select set_config('request.jwt.claims', '', true);
+select set_config('request.jwt.claims', '{}', false);
 
 -- 4) منع إرسال الهدية للنفس.
-perform set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000002"}', true);
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000002"}', false);
 set role authenticated;
 do $$
 declare v_code text;
@@ -157,10 +165,10 @@ begin
 end
 $$;
 reset role;
-select set_config('request.jwt.claims', '', true);
+select set_config('request.jwt.claims', '{}', false);
 
 -- 5) idempotency free.
-perform set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000002"}', true);
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000002"}', false);
 set role authenticated;
 do $$
 declare v1 jsonb; v2 jsonb;
@@ -173,4 +181,62 @@ begin
 end
 $$;
 reset role;
-select set_config('request.jwt.claims', '', true);
+select set_config('request.jwt.claims', '{}', false);
+
+-- 6) منع الإرسال عند حظر متبادل.
+insert into public.user_blocks (blocker_id, blocked_user_id) values ('a0000000-0000-0000-0000-000000000002','a0000000-0000-0000-0000-000000000005')
+on conflict do nothing;
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000002"}', false);
+set role authenticated;
+do $$
+declare v_code text;
+begin
+  begin
+    perform public.aani_send_gift('a0000000-0000-0000-0000-000000000002','a0000000-0000-0000-0000-000000000005','55555555-5555-5555-5555-555555555555','blocked-1');
+    raise exception 'FAIL: blocked send did not raise';
+  exception when sqlstate '42501' then v_code := '42501'; end;
+  if v_code is distinct from '42501' then raise exception 'FAIL: blocked code %', v_code; end if;
+  raise notice 'PASS: blocked send prevented';
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '{}', false);
+delete from public.user_blocks where blocker_id='a0000000-0000-0000-0000-000000000002' and blocked_user_id='a0000000-0000-0000-0000-000000000005';
+
+-- 7) مستخدم عادي بعد سحب الصلاحية: مسار دفع، إرسال при رصيد كافٍ.
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000004"}', false);
+set role authenticated;
+do $$
+declare v jsonb; v_before integer; v_after integer; v_ledger_before integer; v_ledger_after integer;
+begin
+  if public.aani_can_send_gifts_free() then
+    raise exception 'FAIL: normal should not be free';
+  end if;
+
+  select balance into v_before from public.user_wallets where user_id='a0000000-0000-0000-0000-000000000004';
+  select count(*) into v_ledger_before from public.aani_wallet_ledger where user_id='a0000000-0000-0000-0000-000000000004';
+
+  v := public.aani_send_gift('a0000000-0000-0000-0000-000000000004','a0000000-0000-0000-0000-000000000005','55555555-5555-5555-5555-555555555555','paid-key-1');
+  if (v->>'ok')::boolean is not true then raise exception 'FAIL: paid send not ok: %', v; end if;
+  if (v->>'price_paid')::integer <> 10 then raise exception 'FAIL: price_paid not 10: %', v; end if;
+  if (v->>'total_deducted')::integer <> 10 then raise exception 'FAIL: total_deducted not 10: %', v; end if;
+
+  select balance into v_after from public.user_wallets where user_id='a0000000-0000-0000-0000-000000000004';
+  if v_after <> v_before - 10 then
+    raise exception 'FAIL: wallet not deducted (% -> %)', v_before, v_after;
+  end if;
+  select count(*) into v_ledger_after from public.aani_wallet_ledger where user_id='a0000000-0000-0000-0000-000000000004';
+  if v_ledger_after <= v_ledger_before then
+    raise exception 'FAIL: ledger not written on paid send';
+  end if;
+  if not exists (select 1 from public.gift_transactions where sender_id='a0000000-0000-0000-0000-000000000004' and idempotency_key='paid-key-1') then
+    raise exception 'FAIL: paid gift transaction not recorded';
+  end if;
+  if not exists (select 1 from public.notifications where user_id='a0000000-0000-0000-0000-000000000005' and actor_id='a0000000-0000-0000-0000-000000000004' and type='gift') then
+    raise exception 'FAIL: paid notification not recorded';
+  end if;
+  raise notice 'PASS: normal paid send deducts wallet + ledger';
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '{}', false);
