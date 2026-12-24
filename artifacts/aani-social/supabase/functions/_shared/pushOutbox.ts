@@ -125,6 +125,21 @@ export type BatchSummary = {
 
 const MAX_BATCH = 25;
 const MAX_DATA_VALUE = 512;
+export const FCM_MESSAGE_MAX_BYTES = 4096;
+
+/**
+ * حجم رسالة FCM الفعلية بالبايت (JSON الكامل بعد ترميزه UTF-8).
+ */
+export function fcmMessageByteLength(message: Record<string, unknown>): number {
+  return new TextEncoder().encode(JSON.stringify({ message })).length;
+}
+
+/** هل المهمة إشعار إدارة عام؟ */
+function isAdminBroadcastTask(task: OutboxTask): boolean {
+  const payload = task.payload && typeof task.payload === 'object' ? task.payload : {};
+  return safeText(task.event_type).toLowerCase() === 'admin_broadcast'
+    || safeText(payload.type).toLowerCase() === 'admin_broadcast';
+}
 
 /**
  * سبب إعادة الجدولة عند غياب أي جهاز نشط للمستلم، وعندها لا تُصنَّف المهمة
@@ -213,6 +228,8 @@ export function notificationDestination(task: OutboxTask): string {
   const type = safeText(payload.type).toLowerCase();
   const referenceId = safeText(payload.reference_id);
   const actorId = safeText(payload.actor_id);
+
+  if (eventType === 'admin_broadcast' || type === 'admin_broadcast') return '/feed';
 
   if (eventType === 'message') {
     const senderId = safeText(payload.sender_id);
@@ -317,6 +334,7 @@ export function buildFcmMessage(
 ): Record<string, unknown> {
   const payload = task.payload && typeof task.payload === 'object' ? task.payload : {};
   const eventType = safeText(task.event_type);
+  const payloadType = safeText(payload.type);
   const actorId = safeText(actor?.id) || actorIdForTask(task);
   const actorName = actorDisplayName(actor);
   const actorAvatar = trustedAvatarUrl(actor?.avatarUrl || '', options.avatarHosts);
@@ -328,7 +346,14 @@ export function buildFcmMessage(
   let title = APP_NAME;
   let body = UNKNOWN_ACTION;
 
-  if (eventType === 'message') {
+  if (eventType === 'admin_broadcast' || payloadType === 'admin_broadcast') {
+    data.type = 'admin_broadcast';
+    data.notification_id = safeText(payload.notification_id);
+    // النص الإداري يُنقل كاملاً (بلا trim ولا قص إلى سقف قيم data الأخرى).
+    const broadcastBody = typeof payload.broadcast_body === 'string' ? payload.broadcast_body : '';
+    title = safeText(payload.broadcast_title) || 'اني | Ani';
+    body = broadcastBody || UNKNOWN_ACTION;
+  } else if (eventType === 'message') {
     data.type = 'message';
     data.message_id = safeText(payload.message_id);
     data.sender_id = actorId;
@@ -344,7 +369,7 @@ export function buildFcmMessage(
     title = actorName || APP_NAME;
     body = 'اتصل بك';
   } else {
-    const type = safeText(payload.type);
+    const type = payloadType;
     // إعجاب التعليق حدث مستقل في notifications: النوع `like` مع `comment_id`
     // غير فارغ ونصّه «أعجب بتعليقك». يُمرَّر معرّف التعليق في الحمولة، فتتطابق
     // الصياغة والوجهة بين Push والبطاقة داخل التطبيق.
@@ -497,6 +522,7 @@ export async function runPushOutboxBatch(
     let skippedForTask = 0;
     let failedForTask = 0;
     let retryable = false;
+    let terminalError: string | null = null;
     let providerMessageId: string | undefined;
 
     for (const delivery of pending) {
@@ -507,9 +533,22 @@ export async function runPushOutboxBatch(
         continue;
       }
 
+      // بناء الرسالة مرة واحدة قبل الإرسال؛ القياس والفحص على نفس الكائن المرسل.
+      const message = buildFcmMessage(task, device, actor, { avatarHosts: deps.avatarHosts });
+      if (isAdminBroadcastTask(task) && fcmMessageByteLength(message) > FCM_MESSAGE_MAX_BYTES) {
+        failedForTask += 1;
+        terminalError = terminalError || 'payload_too_large';
+        await deps.completeDelivery({
+          id: delivery.id,
+          status: 'failed',
+          error: 'payload_too_large',
+        });
+        continue;
+      }
+
       let outcome: SendOutcome;
       try {
-        outcome = await deps.send(device, buildFcmMessage(task, device, actor, { avatarHosts: deps.avatarHosts }));
+        outcome = await deps.send(device, message);
       } catch {
         outcome = { ok: false, status: 0, retryable: true, error: 'transport' };
       }
@@ -559,7 +598,7 @@ export async function runPushOutboxBatch(
       id: task.id,
       status: allDone ? 'sent' : 'failed',
       worker: workerName,
-      error: allDone ? undefined : (hasRetry ? 'transient' : 'permanent'),
+      error: allDone ? undefined : (hasRetry ? 'transient' : (terminalError || 'permanent')),
       providerMessageId,
       retryDelaySeconds: hasRetry ? backoffSeconds(attempts) : 0,
     });

@@ -11,6 +11,7 @@ import { requestContentRefresh } from '@/lib/contentRefresh';
 import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostDestination } from '@/lib/types';
+import { AdminBroadcastBanner } from '@/modules/admin-broadcast';
 
 const savedFeedScrollPositions = new Map<string, number>();
 const feedScrollResetVersions = new Map<string, number>();
@@ -234,6 +235,8 @@ export default function FeedPage({
     >
       {/* مؤشر السحب الدائري القديم أُزيل: السحب للتحديث يبدأ التحديث الفعلي،
           ومؤشر Ani المتحرك الموحّد في Shell يظهر أثناءه وحده. */}
+
+      <AdminBroadcastBanner userId={userId} />
 
       {loading && <FeedSkeleton count={3} />}
 

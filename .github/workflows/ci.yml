@@ -524,13 +524,18 @@ jobs:
       # لوحة الإدارة: كتالوج الصلاحيات، الحراسات (fail-closed)، خدمات RPC،
       # عميل Supabase المشترك (استيراد ESM ثابت + أولوية العميل المخصص)،
       # بوابة التعطيل (منطق خالص + fetchMySuspension عبر العميل المشترك)،
-      # ولوحة الإدارة الجديدة: الأقسام الثمانية بترتيبها، الهوية الأبيض/الأسود،
+      # ولوحة الإدارة الجديدة: الأقسام الأحد عشر بترتيبها، الهوية الأبيض/الأسود،
       # دوال التنسيق، مجموعات الصلاحيات مقابل الكتالوج، وصياغة استدعاءات الخادم.
       # وإدارة الصلاحيات الفردية (20280102000000): كل أقسام الصلاحيات في النظام
       # بلا تكرار، والخزينة وإدارة الأدوار غير قابلتين للمنح، والبحث خادمي
       # fail-closed، ودخول اللوحة بالمنح لا بالنطاق وحده.
       - name: Unit tests @workspace/aani-social (admin panel permissions/guards/rpc)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/guards.test.ts ./src/features/admin-panel/tests/rpc.test.ts ./src/features/admin-panel/tests/client.test.ts ./src/features/admin-panel/tests/suspensionGate.test.ts ./src/features/admin-panel/tests/mySuspension.test.ts ./src/features/admin-panel/tests/console.test.ts ./src/features/admin-panel/tests/reportDecisionPlacement.test.ts ./src/features/admin-panel/tests/reportTarget.test.ts ./src/features/admin-panel/tests/permissionManagement.test.ts
+
+      # إشعار الإدارة العام: وحدة مستقلة، تحقق النص، الإخفاء لكل مستخدم/إشعار،
+      # منع الإرسال المكرر، وربط الفقاعة في الرئيسية وقسم اللوحة والصلاحية.
+      - name: Unit tests @workspace/aani-social (admin broadcast notification)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/modules/admin-broadcast/adminBroadcast.test.ts
 
       # الحسابات الأساسية: مصفوفة الأدوار (مالي/إداري/رسمي/عادي) وعقود RPC
       # الخادمية — الحساب الرسمي نطاق مستقل لا يملك صلاحيات مجتمعية أو مالية.
@@ -2741,6 +2746,91 @@ jobs:
 
       - name: Re-run the deliveries assertions after the second apply
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/notification_outbox_deliveries.test.sql
+
+
+  # إشعار الإدارة العام: RPC خادمية تتحقق من صلاحية admin.system.diagnostics،
+  # سجل لكل حساب، وpayload outbox يحمل العنوان والنص الكاملين، مع بقاء الأنواع
+  # الاجتماعية كما هي. قاعدة CI مؤقتة فقط.
+  admin-broadcast-notifications-sql:
+    name: Admin broadcast notifications SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_admin_broadcast_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_admin_broadcast_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the notification tables the migrations depend on
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/notifications_foundation_schema.sql
+
+      - name: Apply notification_outbox
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270312000001_notification_outbox.sql
+
+      - name: Apply the base notification push triggers
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270312000002_notification_push_outbox_triggers.sql
+
+      - name: Apply the current notification push trigger
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270316000000_push_outbox_comment_like.sql
+
+      - name: Stub the admin permission and suspension guard for the temporary database
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          create or replace function public.aani_admin_has_permission(p_permission text)
+          returns boolean language sql stable as $$ select false $$;
+          create or replace function public.aani_admin_is_suspended(p_user_id uuid)
+          returns boolean language sql stable as $$ select false $$;
+          create or replace function public._aani_admin_require(p_permission text)
+          returns void language plpgsql stable security definer set search_path = pg_catalog, public as $$
+          begin
+            if not public.aani_admin_has_permission(p_permission) then
+              raise exception 'not authorized: %', p_permission using errcode = '42501';
+            end if;
+            if public.aani_admin_is_suspended(auth.uid()) then
+              raise exception 'account suspended' using errcode = '42501';
+            end if;
+          end
+          $$;
+          SQL
+
+      - name: Apply the admin broadcast migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280117000000_aani_admin_broadcast_notifications.sql
+
+      - name: Assert admin broadcast RPC, rows, outbox payload and permissions
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/admin_broadcast_notifications.test.sql
+
+      - name: Re-apply the migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280117000000_aani_admin_broadcast_notifications.sql
+
+      - name: Assert again after the second apply
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/admin_broadcast_notifications.test.sql
 
 
   # إرسال فوري لمهام outbox: trigger بعد الإدراج ينادي عامل push-outbox عبر

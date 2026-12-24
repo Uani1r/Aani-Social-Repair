@@ -1,5 +1,5 @@
 /**
- * هيكل لوحة الإدارة: رأس «الإدارة» وقائمة عمودية بالأقسام الثمانية.
+ * هيكل لوحة الإدارة: رأس «الإدارة» وقائمة عمودية بأقسام اللوحة الأحد عشر.
  *
  * القائمة هي الشاشة الأولى وحدها (لا أقسام رئيسية إضافية)، وكل صف يعرض عدداً
  * حقيقياً من `aani_admin_console_counts`.
@@ -35,6 +35,7 @@ import RolesSection from './RolesSection';
 import AuditSection from './AuditSection';
 import DiagnosticsSection from './DiagnosticsSection';
 import AdsSection from './AdsSection';
+import { AdminBroadcastSection } from '@/modules/admin-broadcast';
 
 /** العدد الحقيقي المعروض لكل قسم (من RPC الأعداد وحده). */
 function countForSection(id: ConsoleSectionId, counts: ConsoleCounts | null): number | null {
@@ -60,6 +61,8 @@ function countForSection(id: ConsoleSectionId, counts: ConsoleCounts | null): nu
     case 'problem-reports':
       // لا عدّاد لبلاغات المشاكل في RPC الأعداد؛ لا يُخترع رقم.
       return null;
+    case 'broadcast':
+      return null;
     default:
       return null;
   }
@@ -84,6 +87,8 @@ function countLabel(id: ConsoleSectionId): string {
     case 'diagnostics':
       return 'أجهزة نشطة';
     case 'problem-reports':
+      return 'لا عدّاد';
+    case 'broadcast':
       return 'لا عدّاد';
     default:
       return 'عدد';
@@ -195,6 +200,7 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
               {openId === 'diagnostics' ? <DiagnosticsSection /> : null}
               {openId === 'problem-reports' ? <ProblemReportsSection panel={panel} /> : null}
               {openId === 'ads' ? <AdsSection /> : null}
+              {openId === 'broadcast' ? <AdminBroadcastSection /> : null}
             </>
           ) : (
             <Notice tone="strong">
