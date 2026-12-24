@@ -185,7 +185,7 @@ begin
       'grant_permission', v_target, p_permission, p_reason,
       'لا تملك صلاحية إدارة الأدوار: لا منح ولا تغيير.');
   end if;
-  if public._aani_admin_is_suspended(auth.uid()) then
+  if public.aani_admin_is_suspended(auth.uid()) then
     return public._aani_admin_refuse(
       'grant_permission', v_target, p_permission, p_reason,
       'الحساب معطّل: لا منح للصلاحيات حتى يُلغى التعطيل.');

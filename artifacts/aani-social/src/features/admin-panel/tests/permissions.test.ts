@@ -31,7 +31,12 @@ test('النطاق المالي: الحساب المالي يملك الصلاح
   }
   for (const key of ADMIN_COMMUNITY_ONLY_PERMISSIONS) {
     assert.ok(!adminHasPermission('financial', key), `المالي ممنوع من ${key}`);
-    assert.ok(adminHasPermission('admin', key), `الإداري يملك ${key}`);
+    const def = ADMIN_PERMISSION_BY_KEY.get(key);
+    if (def?.optIn) {
+      assert.ok(!adminHasPermission('admin', key), `الاختياري غير ممنوح افتراضياً: ${key}`);
+    } else {
+      assert.ok(adminHasPermission('admin', key), `الإداري يملك ${key}`);
+    }
   }
 });
 
@@ -39,6 +44,8 @@ test('الحساب الإداري الشخصي يملك كل الصلاحيات 
   // الحساب الإداري الوحيد (ani.mohammed2000@gmail.com) يُحلّ إلى النطاق 'admin'.
   const adminPerms = adminDefaultPermissions('admin');
   for (const key of ADMIN_COMMUNITY_ONLY_PERMISSIONS) {
+    const def = ADMIN_PERMISSION_BY_KEY.get(key);
+    if (def?.optIn) continue;
     assert.ok(adminPerms.has(key));
   }
   for (const key of ADMIN_FINANCIAL_ONLY_PERMISSIONS) {

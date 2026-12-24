@@ -838,6 +838,113 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_gifts_popularity_points.test.sql
 
 
+  # هدايا مجانية للإدارة (20280115000000) على PostgreSQL مؤقت: بيئة مصغّرة
+  # (حسابات مالية/إدارية/رسمية + عادي + مستلم) + RBAC + permission management
+  # + Qi + الهدايا + مصادر الأرصدة، ثم الترحيل مرتين، ثم الاختبار: الأهلية
+  # حسب نوع الحساب، منح/سحب admin.gifts.grant يغيّر الأهلية، الإرسال المجاني
+  # بلا خصم/ledger ونقاط كاملة، منع الإرسال للنفس، idempotency. لا Supabase.
+  aani-admin-free-gifts-sql:
+    name: Admin free gifts SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_admin_free_gifts_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_admin_free_gifts_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_admin_free_gifts_schema.sql
+
+      - name: Apply the admin panel RBAC migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+
+      - name: Apply the admin panel actions migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      - name: Apply the admin permission management migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280102000000_aani_admin_permission_management.sql
+
+      - name: Apply the problem reports migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280105000000_aani_problem_reports.sql
+
+      - name: Re-apply the problem reports migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280105000000_aani_problem_reports.sql
+
+      - name: Apply the Qi purchases migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280103000000_aani_qi_purchases.sql
+
+      - name: Apply the gifts migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261124181406_aani_gifts_popularity_final.sql
+
+      - name: Apply the wallet balance sources migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280107000000_aani_wallet_balance_sources.sql
+
+      - name: Apply the admin free gifts migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280115000000_aani_admin_free_gifts.sql
+
+      - name: Re-apply the admin free gifts migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280115000000_aani_admin_free_gifts.sql
+
+      - name: Assert free gifts eligibility, grant/revoke and free send
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_free_gifts.test.sql
+
+
+  # اختبارات صلاحيات الإدارة + ثبات تحديث الشعبية (مستقلة عن web ads).
+  aani-admin-permissions-unit:
+    name: Admin permissions and popularity sheet unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Unit tests @workspace/aani-social (admin panel permissions)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/popularityGiftsSheetRefresh.test.ts
+
+
   # مكافأة إعلان المكافأة على PostgreSQL مؤقت: بيئة الهدايا + ترحيل مصادر
   # الأرصدة + تعطيل الحساب، ثم ترحيل مكافأة الإعلان مرتين، ثم الاختبار:
   # منح 5 إلى free فقط، ورفض التكرار وإعادة الاستخدام والوحدة/القيمة/العنصر

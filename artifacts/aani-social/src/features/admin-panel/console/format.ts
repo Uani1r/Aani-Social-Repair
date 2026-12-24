@@ -325,7 +325,8 @@ export interface ConsolePermissionGroup {
     | 'audit'
     | 'diagnostics'
     | 'delegation'
-    | 'treasury';
+    | 'treasury'
+    | 'gifts';
   label: string;
   description: string;
   /** مفاتيح الكتالوج الحقيقية التي تمثّلها هذه المجموعة. */
@@ -440,6 +441,13 @@ export const PERMISSION_SECTIONS: ReadonlyArray<ConsolePermissionGroup> = Object
       'financial.records.read',
     ],
     delegable: false,
+  },
+  {
+    id: 'gifts',
+    label: 'منح الهدايا',
+    description: 'السماح للحساب بإرسال الهدايا مجاناً دون خصم العملات أو مشاهدة الإعلانات.',
+    permissions: ['admin.gifts.grant'],
+    delegable: true,
   },
 ] as ReadonlyArray<ConsolePermissionGroup>);
 

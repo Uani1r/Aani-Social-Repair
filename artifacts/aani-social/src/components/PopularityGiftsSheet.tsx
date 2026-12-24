@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type SyntheticEvent as ReactSyntheticEvent,
 } from 'react';
@@ -71,6 +72,8 @@ export default function PopularityGiftsSheet({
   // إعلان Native Banner داخل النافذة أسفل العنوان: مكوّنه يحجز مساحته بنفسه
   // فلا يغطي أزرار الإرسال ولا المحتوى، ولا مساحة فارغة بلا إعلان.
   const [showLog, setShowLog] = useState(false);
+  const [freeGiftAccess, setFreeGiftAccess] = useState(false);
+  const [freeGiftAccessLoading, setFreeGiftAccessLoading] = useState(false);
   // حالات دخول/خروج للحركة السلسة (صعود وهبوط خلال 0.4s)
   const [entering, setEntering] = useState(false);
   const [exiting, setExiting] = useState(false);
@@ -90,6 +93,10 @@ export default function PopularityGiftsSheet({
   // العملية المعلّقة (إن وُجدة) تقفل اختيار الهدية وتحمل مفتاح عملية الإرسال.
   const [attempt, setAttempt] = useState<SendAttempt | null>(null);
   const sending = attempt?.status === 'sending';
+  const onPopularityChangeRef = useRef(onPopularityChange);
+  useEffect(() => {
+    onPopularityChangeRef.current = onPopularityChange;
+  }, [onPopularityChange]);
 
   // عملية شحن الرصيد معطلة إلى حين تكامل مزود دفع فعّال من جهة الخادم.
   // لا يُسمح بإدخال مبلغ أو مرجع دفع أو مزود من واجهة المستخدم؛ لا يُضاف أي رصيد.
@@ -168,11 +175,12 @@ export default function PopularityGiftsSheet({
   const wallet = useWalletBalance(currentUserId);
   const balance = wallet?.balance ?? 0;
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (options?: { silent?: boolean }) => {
     if (!open || !supabaseConfigured) return;
+    const silent = options?.silent === true;
     let active = true;
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       // الرصيد يُقرأ من جديد عند كل فتح (المصدر الحقيقي `user_wallets`)،
       // والهوية تُمرَّر مع القراءة فلا تُقرأ بلا مستخدم.
       void refreshWalletBalance(currentUserId);
@@ -189,7 +197,7 @@ export default function PopularityGiftsSheet({
       if (typeof popResult === 'number') {
         setPopularity(popResult);
         // مزامنة كبسولة الوسام أعلى الملف الشخصي بالقيمة الحقيقية من الخادم.
-        onPopularityChange?.(popResult);
+        onPopularityChangeRef.current?.(popResult);
       }
       setTotalReceived(typeof countResult.count === 'number' ? countResult.count : 0);
       setItems(giftsResult.items);
@@ -198,9 +206,28 @@ export default function PopularityGiftsSheet({
     } catch (error) {
       console.error('[popularity sheet] تعذر تحديث البيانات:', error);
     } finally {
-      if (active) setLoading(false);
+      if (active && !silent) setLoading(false);
     }
-  }, [open, userId, currentUserId, onPopularityChange]);
+  }, [open, userId, currentUserId]);
+
+  // اشتراك Realtime: هدية جديدة للمستلم تُحدّث الشعبية والسجل بهدوء (بدون
+  // إغلاق السجل أو تفريغ القائمة أو شاشة تحميل).
+  useEffect(() => {
+    if (!open || !supabaseConfigured || !userId) return;
+    const channel = supabase
+      .channel(`gift-transactions-${userId}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'gift_transactions', filter: `recipient_id=eq.${userId}` },
+        () => {
+          void refresh({ silent: true });
+        }
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [open, userId, refresh]);
 
   useEffect(() => {
     if (!open) {
@@ -215,6 +242,23 @@ export default function PopularityGiftsSheet({
     setLoading(true);
     setItems([]);
     setHasMore(false);
+    setFreeGiftAccess(false);
+    setFreeGiftAccessLoading(true);
+    void (async () => {
+      try {
+        if (supabaseConfigured) {
+          const { data, error } = await supabase.rpc('aani_can_send_gifts_free');
+          if (error) throw error;
+          setFreeGiftAccess(data === true);
+        } else {
+          setFreeGiftAccess(false);
+        }
+      } catch {
+        setFreeGiftAccess(false);
+      } finally {
+        setFreeGiftAccessLoading(false);
+      }
+    })();
     void Promise.all([refresh(), fetchCatalog()]).catch(console.error);
     return () => {
       /* تُلغى آثار الطلبات السابقة عند الإغلاق عبر علم `active` داخل `refresh` */
@@ -252,7 +296,7 @@ export default function PopularityGiftsSheet({
   const toggleGift = (gift: Gift) => {
     // لا يُسمح بتغيير الهدية قبل حسم نتيجة العملية المعلقة.
     if (attempt) return;
-    if (gift.price > balance) return;
+    if (!freeGiftAccess && gift.price > balance) return;
     setSelectedGift(prev => (prev?.id === gift.id ? null : gift));
   };
 
@@ -263,7 +307,8 @@ export default function PopularityGiftsSheet({
   };
 
   const handleSend = async () => {
-    if (!selectedGift || sending || selectedGift.price > balance) return;
+    if (!selectedGift || sending) return;
+    if (!freeGiftAccess && selectedGift.price > balance) return;
 
     const activeAttempt: SendAttempt = resolveSendAttempt(attempt, {
       recipientId: userId,
@@ -499,9 +544,16 @@ export default function PopularityGiftsSheet({
             </div>
 
             {/* زر الربح المجاني: نفس مكوّن الإعدادات (إعلان مكافأة + SSV). */}
-            <div className={cn('min-w-0 flex-1', sending ? 'pointer-events-none opacity-50' : undefined)}>
-              <EarnFreeAdButton currentUserId={currentUserId} />
-            </div>
+            {!freeGiftAccess && (
+              <div className={cn('min-w-0 flex-1', sending ? 'pointer-events-none opacity-50' : undefined)}>
+                <EarnFreeAdButton currentUserId={currentUserId} />
+              </div>
+            )}
+            {freeGiftAccess && (
+              <div className="min-w-0 flex-1 text-xs text-emerald-400 text-right self-center">
+                الهدايا مجانية بصلاحية الإدارة
+              </div>
+            )}
           </div>
 
           {/* ===== شبكة الهدايا ===== */}
@@ -521,7 +573,7 @@ export default function PopularityGiftsSheet({
                     />
                   );
                 }
-                const unaffordable = gift.price > balance;
+                const unaffordable = freeGiftAccess ? false : gift.price > balance;
                 const selected = selectedGift?.id === gift.id;
                 return (
                   <button
@@ -556,8 +608,7 @@ export default function PopularityGiftsSheet({
                       {gift.name}
                     </span>
                     <span className="flex items-center justify-center gap-0.5 text-xs font-semibold text-[#FBBF24]">
-                      <GoldCoin size={12} />
-                      <span>{gift.price}</span>
+                      {freeGiftAccess ? 'مجانية' : (<><GoldCoin size={12} /><span>{gift.price}</span></>)}
                     </span>
                   </button>
                 );
@@ -584,14 +635,13 @@ export default function PopularityGiftsSheet({
                 </span>
               </span>
               <span className="inline-flex shrink-0 items-center gap-1 text-xs text-[#FBBF24] font-semibold">
-                السعر {selectedGift.price}
-                <GoldCoin size={13} />
+                {freeGiftAccess ? 'مجانية' : (<>السعر {selectedGift.price}<GoldCoin size={13} /></>)}
               </span>
             </div>
           )}
           <button
             type="button"
-            disabled={!selectedGift || sending || selectedGift.price > balance}
+            disabled={!selectedGift || sending || (!freeGiftAccess && selectedGift.price > balance)}
             onClick={handleSend}
             style={{ background: 'linear-gradient(135deg, #E11D48, #BE123C)' }}
             className="w-full rounded-xl py-[clamp(8px,1.5dvh,12px)] text-sm font-bold text-white shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
@@ -627,8 +677,7 @@ export default function PopularityGiftsSheet({
               'إعادة المحاولة'
             ) : (
               <span className="inline-flex items-center justify-center gap-1">
-                إرسال هدية (السعر {selectedGift.price}
-                <GoldCoin size={14} />)
+                {freeGiftAccess ? 'إرسال هدية (مجاني)' : (<>إرسال هدية (السعر {selectedGift.price}<GoldCoin size={14} />)</>)}
               </span>
             )}
           </button>
