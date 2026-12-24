@@ -152,7 +152,10 @@ export function adminIsPermissionLockedToCapability(
   key: AdminPermissionKey,
 ): boolean {
   const def = ADMIN_PERMISSION_BY_KEY.get(key);
-  if (!def || role === 'none') return true;
+  if (!def) return true;
+  // admin.gifts.grant صلاحية اختيارية قابلة للتفويض لحساب عادي (none).
+  if (key === 'admin.gifts.grant' && role === 'none') return false;
+  if (role === 'none') return true;
   return def.capability !== role;
 }
 
@@ -173,12 +176,15 @@ export function adminCanDelegatePermission(
   if (!adminIsDelegable(key)) {
     return { allowed: false, reason: 'هذه الصلاحية غير قابلة للتفويض (مالية أو إدارة أدوار).' };
   }
-  // لا يمكن منح صلاحية لمستخدم لا يملك النطاق الإداري أصلاً.
-  if (targetRole !== 'admin') {
+  // admin.gifts.grant قابلة للتفويض لحساب عادي (none) (صلاحية اختيارية).
+  const allowsNormalTarget = key === 'admin.gifts.grant';
+  if (targetRole !== 'admin' && !(allowsNormalTarget && targetRole === 'none')) {
     return { allowed: false, reason: 'لا يمكن منح صلاحيات إدارية لغير الحسابات الإدارية.' };
   }
-  // المفوّض لا يمنح ما لا يملكه (الحد الأعلى للمفوّض).
-  if (!adminHasPermission(delegatorRole, key)) {
+  // المفوّض لا يمنح ما لا يملكه (الحد الأعلى للمفوّض)،
+  // إلا الصلاحيات الاختيارية (gifts.grant) التي لا يملكها أحد افتراضياً.
+  const def = ADMIN_PERMISSION_BY_KEY.get(key);
+  if (!def?.optIn && !adminHasPermission(delegatorRole, key)) {
     return { allowed: false, reason: 'المفوّض لا يملك هذه الصلاحية ليمنحها.' };
   }
   return { allowed: true };
