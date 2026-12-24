@@ -82,7 +82,7 @@ begin
 end
 $$;
 reset role;
-raise notice 'PASS: only admin.roles.delegate grants, no self grant';
+do $$ begin raise notice 'PASS: only admin.roles.delegate grants, no self grant'; end $$;
 
 -- 4) بعد المنح: الحساب الممنوح true وغيره false.
 select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000002"}', false);
@@ -125,7 +125,7 @@ begin
 end
 $$;
 reset role;
-raise notice 'PASS: grant turns eligibility on for the granted account only';
+do $$ begin raise notice 'PASS: grant turns eligibility on for the granted account only'; end $$;
 
 -- 5) المنح لا يمنح المستفيد أي صلاحية إدارية ولا نطاقاً إدارياً.
 do $$
@@ -186,7 +186,7 @@ begin
 end
 $$;
 reset role;
-raise notice 'PASS: revoke turns eligibility off';
+do $$ begin raise notice 'PASS: revoke turns eligibility off'; end $$;
 
 -- 7) سجل التدقيق: كل منح/سحب مسجَّل، والناجح والمرفوض مفصولان بـresult.
 do $$
