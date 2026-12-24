@@ -57,6 +57,48 @@ begin
   raise notice 'PASS: free eligibility by account type';
 end $$;
 
+-- امتلاك صلاحية قراءة البلاغات وحدها لا يمنح الهدايا المجانية.
+insert into public.aani_admin_permissions
+  (user_id, permission, granted_by, reason,
+   granted_at, expires_at, revoked_at)
+values
+  (
+    'a0000000-0000-0000-0000-000000000004',
+    'admin.problem_reports.read',
+    'a0000000-0000-0000-0000-000000000002',
+    'regression test',
+    now(),
+    null,
+    null
+  )
+on conflict (user_id, permission) do update
+set granted_by = excluded.granted_by,
+    reason = excluded.reason,
+    granted_at = now(),
+    expires_at = null,
+    revoked_at = null;
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"a0000000-0000-0000-0000-000000000004"}',
+  false
+);
+set role authenticated;
+do $$
+begin
+  if public.aani_can_send_gifts_free() then
+    raise exception
+      'FAIL: problem_reports.read must not grant free gifts';
+  end if;
+  raise notice
+    'PASS: unrelated admin permission does not grant free gifts';
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '{}', false);
+delete from public.aani_admin_permissions
+where user_id = 'a0000000-0000-0000-0000-000000000004'
+  and permission = 'admin.problem_reports.read';
+
 -- 2) admin.gifts.grant منح/سحب يغيّر الأهلية لحساب عادي.
 select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000002"}', false);
 set role authenticated;

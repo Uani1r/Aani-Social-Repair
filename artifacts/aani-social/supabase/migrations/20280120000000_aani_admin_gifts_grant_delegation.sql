@@ -444,15 +444,9 @@ set search_path = ''
 as $$
   select
     auth.uid() is not null
-    and exists (
-      select 1
-      from unnest(
-        public._aani_admin_effective_permissions(
-          auth.uid(),
-          coalesce(public._aani_admin_capability(), 'none')
-        )
-      ) as permission_item(permission)
-      where permission_item.permission like 'admin.%'
+    and (
+      coalesce(public._aani_admin_capability(), 'none') = 'admin'
+      or public.aani_admin_has_permission('admin.gifts.grant')
     );
 $$;
 revoke all on function public.aani_can_send_gifts_free() from public, anon;
