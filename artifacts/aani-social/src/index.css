@@ -952,11 +952,16 @@ body {
    اختفاء وإظهار الشريطين (نمط الشركات: آلة حالة اتجاهية + انتقالات CSS)
    لا يتم تحريك أي خاصية تسبب إعادة تخطيط أثناء التمرير
    ===================================================================== */
-.topbar,
-.mobile-nav {
+.topbar {
   transition:
     transform 160ms cubic-bezier(0.2, 0, 0, 1),
     opacity 140ms ease-out;
+  will-change: transform, opacity;
+}
+
+/* الشريط السفلي يتبع الإصبع فوراً: لا انتقال بصري يؤخر الظهور أو الاختفاء */
+.mobile-nav {
+  transition: none;
   will-change: transform, opacity;
 }
 
@@ -976,7 +981,6 @@ body {
 
 /* بداية واحدة ومدة متطابقة لإخفاء أشرطة الصفحة */
 .topbar.is-hidden,
-.mobile-nav.is-hidden,
 body.aani-chrome-hidden .topbar {
   transition-duration: 160ms, 140ms;
 }
@@ -1013,9 +1017,8 @@ body.aani-chrome-hidden .topbar {
   max-width: 100%;
 }
 
-/* منحنى حركة ناعم لشريط التنقل ومنع الارتجاف */
+/* منع الارتجاف في الشريط السفلي دون أي انتقال يؤخر الاستجابة */
 .mobile-nav {
-  transition-timing-function: cubic-bezier(0.25, 0.8, 0.25, 1);
   backface-visibility: hidden;
 }
 
