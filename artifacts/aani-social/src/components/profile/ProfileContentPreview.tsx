@@ -7,6 +7,7 @@ import PostViewBadge from '@/features/post-views/components/PostViewBadge';
 import { usePostViews } from '@/features/post-views/hooks/usePostViews';
 import {
   isEligibleProfilePost,
+  shouldShowPostViews,
   type PostViewsService,
 } from '@/features/post-views/services/postViews';
 import { thumbnailUrl } from '@/lib/mediaPreload';
@@ -93,6 +94,8 @@ export type ProfilePostViewTracking = {
   enabled: boolean;
   viewerId: string | null;
   profileUserId: string;
+  /** خيار صاحب الملف show_post_views: يتحكم بظهور الشارة فقط دون تسجيل المشاهدة. */
+  showPostViews?: boolean;
   /** للاختبار فقط: خدمة بديلة بدل الاتصال الفعلي بقاعدة البيانات. */
   service?: PostViewsService;
 };
@@ -139,7 +142,9 @@ export function ProfileMediaGrid({
         const isMultiImage = mediaUrls.length > 1;
         const draggable = Boolean(reorder) && (!canReorder || canReorder(post));
         const item = draggable ? itemAttributes(reorder!, post.id) : null;
-        const showViews = trackingEnabled && isEligibleProfilePost(post, profileUserId);
+        // تتبع المشاهدة مستقل عن خيار العرض: يستمر التسجيل حتى عند إخفاء الشارة.
+        const trackViews = trackingEnabled && isEligibleProfilePost(post, profileUserId);
+        const showViews = trackViews && shouldShowPostViews(postViews?.showPostViews);
         const actionLabel = variant !== 'posts' || isReel
           ? 'فتح الريل في عارض الملف الشخصي'
           : 'فتح المنشور في عارض الملف الشخصي';
@@ -152,7 +157,7 @@ export function ProfileMediaGrid({
             aria-label={actionLabel}
             data-profile-reorder-kind={item?.['data-profile-reorder-kind']}
             data-profile-reorder-id={item?.['data-profile-reorder-id']}
-            data-post-view-id={showViews ? post.id : undefined}
+            data-post-view-id={trackViews ? post.id : undefined}
             onPointerDown={item?.onPointerDown}
             onPointerMove={item?.onPointerMove}
             onPointerUp={item?.onPointerUp}
@@ -204,7 +209,7 @@ export function ProfileMediaGrid({
             {isMultiImage && (
               <Copy size={16} aria-hidden="true" fill="white" className="absolute left-2 top-2 z-[2] text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]" />
             )}
-            {showViews && <PostViewBadge count={counts[post.id] ?? 0} />}
+            {trackViews && <PostViewBadge count={counts[post.id] ?? 0} visible={showViews} />}
           </button>
         );
       })}

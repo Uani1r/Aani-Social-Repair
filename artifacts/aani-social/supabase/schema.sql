@@ -17,6 +17,7 @@ create table if not exists public.profiles (
   show_city boolean not null default true,
   show_job boolean not null default false,
   show_birth_date boolean not null default false,
+  show_post_views boolean not null default false,
   website text,
   bio text not null default '',
   display_name text not null default 'New member',
@@ -52,6 +53,7 @@ alter table public.profiles add column if not exists birth_date date;
 alter table public.profiles add column if not exists show_city boolean not null default true;
 alter table public.profiles add column if not exists show_job boolean not null default false;
 alter table public.profiles add column if not exists show_birth_date boolean not null default false;
+alter table public.profiles add column if not exists show_post_views boolean not null default false;
 alter table public.profiles add column if not exists website text;
 alter table public.profiles add column if not exists bio text not null default '';
 update public.profiles
@@ -499,10 +501,11 @@ grant execute on function public.aani_mark_conversation_read(uuid) to authentica
 revoke select on table public.profiles from public, anon, authenticated;
 grant select (
   id, username, full_name, avatar_url, cover_url, cover_position_x, cover_position_y,
-  location, city, job, birth_date, show_city, show_job, show_birth_date, website,
+  location, city, job, birth_date, show_city, show_job, show_birth_date, show_post_views, website,
   bio, display_name, notification_settings, appearance_preference, language_preference,
   hd_uploads, data_saver, font_preference, is_private, is_deactivated, is_nearby_visible, created_at, updated_at
 ) on table public.profiles to authenticated;
+grant update (show_post_views) on table public.profiles to authenticated;
 grant insert on public.profiles to authenticated;
 grant select, insert, update, delete on public.posts to authenticated;
 grant select, insert, delete on public.likes to authenticated;

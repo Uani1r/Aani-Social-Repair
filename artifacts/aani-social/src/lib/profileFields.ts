@@ -23,7 +23,7 @@ export const PUBLIC_PROFILE_COLUMNS = [
   'cover_url', 'cover_position_x', 'cover_position_y',
   'bio', 'website', 'gender',
   'is_private', 'is_nearby_visible', 'is_deactivated',
-  'show_city', 'show_job', 'show_birth_date',
+  'show_city', 'show_job', 'show_birth_date', 'show_post_views',
   'created_at', 'updated_at',
 ].join(',');
 

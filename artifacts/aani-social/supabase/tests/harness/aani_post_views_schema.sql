@@ -68,6 +68,20 @@ grant usage on schema public to anon, authenticated, service_role;
 grant select on public.posts to authenticated, anon;
 grant select on public.profiles to authenticated;
 
+-- سياسات profiles كما في الإنتاج: القراءة لكل مسجّل، والتعديل لصاحب الحساب وحده.
+alter table public.profiles enable row level security;
+
+drop policy if exists "Signed-in users can read profiles" on public.profiles;
+create policy "Signed-in users can read profiles"
+  on public.profiles for select to authenticated
+  using (true);
+
+drop policy if exists "Users can update their own profile" on public.profiles;
+create policy "Users can update their own profile"
+  on public.profiles for update to authenticated
+  using (id = auth.uid())
+  with check (id = auth.uid());
+
 -- ---------------------------------------------------------------------
 -- دوال الخصوصية الحالية بصورتها في الإنتاج (20270203، 20270204، 20270205)
 -- ---------------------------------------------------------------------

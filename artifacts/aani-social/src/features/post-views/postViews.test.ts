@@ -8,6 +8,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
@@ -17,6 +18,7 @@ import {
   createPostViewTracker,
   isEligibleProfilePost,
   isPostVisibleEnough,
+  shouldShowPostViews,
 } from './services/postViews';
 
 const OWNER = 'owner-1';
@@ -79,6 +81,51 @@ test('شرط الظهور: 50% على الأقل ومتقاطع فقط', () => {
   assert.equal(isPostVisibleEnough({ isIntersecting: true, intersectionRatio: 0.75 }), true);
   assert.equal(isPostVisibleEnough({ isIntersecting: true, intersectionRatio: 0.49 }), false);
   assert.equal(isPostVisibleEnough({ isIntersecting: false, intersectionRatio: 1 }), false);
+});
+
+test('شرط إظهار المشاهدات صارم: true فقط، والقيمة الغائبة مطفأة', () => {
+  assert.equal(shouldShowPostViews(true), true);
+  assert.equal(shouldShowPostViews(false), false);
+  assert.equal(shouldShowPostViews(undefined), false);
+  assert.equal(shouldShowPostViews(null), false);
+  assert.equal(shouldShowPostViews('true' as unknown as boolean), false);
+});
+
+test('الترحيل والمخطط يضيفان show_post_views بقيمة افتراضية false وصلاحيات المالك', () => {
+  const migration = readFileSync(
+    new URL('../../../supabase/migrations/20280119000000_profile_show_post_views.sql', import.meta.url),
+    'utf8',
+  );
+  const schema = readFileSync(new URL('../../../supabase/schema.sql', import.meta.url), 'utf8');
+
+  assert.match(migration, /add column if not exists show_post_views boolean not null default false/i);
+  assert.match(migration, /grant select \(show_post_views\) on table public\.profiles to authenticated;/i);
+  assert.match(migration, /revoke update \(show_post_views\) on table public\.profiles from public, anon, authenticated;/i);
+  assert.match(migration, /grant update \(show_post_views\) on table public\.profiles to authenticated;/i);
+  assert.match(schema, /show_post_views boolean not null default false/i);
+  assert.match(schema, /grant update \(show_post_views\) on table public\.profiles to authenticated;/i);
+});
+
+test('إظهار الشارة مفصول عن تتبع المشاهدة ومربوط بـ show_post_views === true', () => {
+  const preview = readFileSync(
+    new URL('../../components/profile/ProfileContentPreview.tsx', import.meta.url),
+    'utf8',
+  );
+  const badge = readFileSync(new URL('./components/PostViewBadge.tsx', import.meta.url), 'utf8');
+  const profilePage = readFileSync(new URL('../../pages/ProfilePage.tsx', import.meta.url), 'utf8');
+
+  assert.match(preview, /postViews\?\.showPostViews/);
+  assert.match(preview, /data-post-view-id=\{trackViews \? post\.id : undefined\}/);
+  assert.match(preview, /<PostViewBadge count=\{counts\[post\.id\] \?\? 0\} visible=\{showViews\} \/>/);
+  assert.match(badge, /if \(visible !== true\) return null;/);
+  assert.match(profilePage, /إظهار المشاهدات/);
+  assert.match(profilePage, /update\(\{ show_post_views: nextShow \}\)/);
+  assert.match(profilePage, /showPostViews: shouldShowPostViews\(person\?\.show_post_views\)/);
+  assert.ok(
+    profilePage.indexOf("toast.error('تعذر تحديث خيار إظهار المشاهدات')") <
+      profilePage.indexOf('const updatedProfile = { ...person, show_post_views: nextShow };'),
+    'تحديث الواجهة لا يسبق نجاح حفظ الخيار',
+  );
 });
 
 test('لا تُسجَّل المشاهدة قبل انتهاء ثانية الظهور، وتُسجَّل بعدها مرة واحدة', async () => {
