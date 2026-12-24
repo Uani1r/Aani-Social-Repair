@@ -33,6 +33,9 @@ import HighlightCoverCropper from '@/components/HighlightCoverCropper';
 import UserIdentity from '@/components/UserIdentity';
 import { ProfileHighlightStoryStrip, ProfileHighlightsRow, ProfileMediaGrid, type ReorderBinding } from '@/components/profile/ProfileContentPreview';
 import { shouldShowPostViews } from '@/features/post-views/services/postViews';
+// حركة الدخول السينمائية: وحدة مستقلة بذاتها، لا يعرف هذا الملف من توقيتها ولا
+// من مراحلها شيئاً — فقط: هل الحساب مستحق؟ ثم نقط الربط (الكلاس/السمة) أدناه.
+import ProfileCinematicEntry, { useProfileCinematicEntry } from '@/features/profile-cinematic-entry/ProfileCinematicEntry';
 import { usePosts } from '@/hooks/usePosts';
 import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { requestContentRefresh } from '@/lib/contentRefresh';
@@ -395,7 +398,7 @@ function ProfileTabs({ activeTab, onChange }: {
   ];
 
   return (
-    <div className="mt-4 flex items-center justify-around border-b border-[#2F3336]" aria-label="تبويبات الملف الشخصي">
+    <div className="mt-4 flex items-center justify-around border-b border-[#2F3336] profile-page-reveal" aria-label="تبويبات الملف الشخصي">
       {tabs.map(({ id, label, icon }) => (
         <button
           key={id}
@@ -505,6 +508,9 @@ export default function ProfilePage({
 }) {
   const activeUserId = targetUserId || currentUserId;
   const own = activeUserId === currentUserId;
+  // استحقاق حركة الدخول: يُقرأ مرة واحدة عند Mount، ولا تُعاد الحركة عند تحديث
+  // بيانات الحساب. أي فشل في القراءة = false = الواجهة الأصلية بلا حركة.
+  const cinematicEntry = useProfileCinematicEntry(activeUserId);
   // حالة الدخول الإداري تُحلّ خادمياً (fail-closed) لإظهار خيار «الإدارة» فقط
   // للحسابات الإدارية المعتمدة. إخفاء الزر ليس حماية؛ الخادم يتحقق عند الفتح.
   const adminPanel = useAdminPanel();
@@ -2646,7 +2652,11 @@ export default function ProfilePage({
       onTouchMove={pullRefreshHandlers.onTouchMove}
       onTouchEnd={pullRefreshHandlers.onTouchEnd}
       onTouchCancel={pullRefreshHandlers.onTouchCancel}
+      data-profile-cinematic-root={cinematicEntry.active ? 'active' : undefined}
     >
+      {/* طبقة رسم الحدود للحركة السينمائية: مثبَّتة فوق الصفحة، بلا أثر في
+          التدفق ولا في القياسات، وتُزال وحدها بعد انتهاء الحركة. */}
+      <ProfileCinematicEntry active={cinematicEntry.active} />
       <input ref={coverInputRef} type="file" accept="image/*" className="hidden" aria-label="اختيار صورة الغلاف" disabled={!isEditingProfile || profileSaving} onChange={event => handleProfileImageSelection('cover', event)} />
       <input ref={avatarInputRef} type="file" accept="image/*" className="hidden" aria-label="اختيار الصورة الشخصية" disabled={!isEditingProfile || profileSaving} onChange={event => handleProfileImageSelection('avatar', event)} />
 
@@ -3589,7 +3599,7 @@ export default function ProfilePage({
           <div className="flex flex-wrap items-center gap-1 pb-2" data-name-row="true">
             {/* مرساة الاسم: يُقاس إليها الموضع الافتراضي للوردة والالتقاط الذكي */}
             <div
-              className={`${(person as { is_verified?: boolean }).is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row w-fit min-w-0 max-w-full items-center gap-1`}
+              className={`${(person as { is_verified?: boolean }).is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row profile-info-reveal w-fit min-w-0 max-w-full items-center gap-1`}
               data-name-row="true"
             >
               <h1
@@ -3606,7 +3616,7 @@ export default function ProfilePage({
                 </FitSingleLineName>
               </h1>
               {(person as { is_verified?: boolean }).is_verified === true ? (
-                <span className="user-identity-badge">
+                <span className="user-identity-badge profile-info-reveal">
                   <VerifiedBadge />
                 </span>
               ) : null}
@@ -3625,7 +3635,7 @@ export default function ProfilePage({
       </div>
 
       <div className="mt-3 px-4">
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-4 flex items-center justify-between profile-info-reveal">
           {!own && (
             <div className="flex items-center gap-2">
               <FollowButton
@@ -3670,12 +3680,12 @@ export default function ProfilePage({
           )}
         </div>
 
-        <div id="bioSection" className="mb-3 mt-2">
+        <div id="bioSection" className="mb-3 mt-2 profile-info-reveal">
           {person.bio?.trim() && <p id="bioText" className="whitespace-pre-line text-[15px] leading-relaxed text-[#F7F9F9]">{person.bio}</p>}
         </div>
 
         {(showPublicCity && profileCity || showPublicJob || showPublicBirthDate || profileWebsiteUrl) && (
-          <div className="profile-public-meta" aria-label="معلومات الملف الشخصي">
+          <div className="profile-public-meta profile-info-reveal" aria-label="معلومات الملف الشخصي">
             {showPublicJob && (
               <span className="profile-public-meta-item"><Briefcase aria-hidden="true" />{profileJob}</span>
             )}
@@ -3696,7 +3706,7 @@ export default function ProfilePage({
       </div>
 
       {!isPrivateLocked && (own || profileHighlights.length > 0) && (
-        <div className="mb-2 mt-6 px-4">
+        <div className="mb-2 mt-6 px-4 profile-highlights-reveal">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-bold text-[#F7F9F9]">أبرز القصص</h2>
           </div>
@@ -3710,7 +3720,7 @@ export default function ProfilePage({
       )}
 
       {isPrivateLocked && (
-        <div className="mt-6 px-4">
+        <div className="mt-6 px-4 profile-page-reveal">
           <div className="flex flex-col items-center gap-3 rounded-2xl border border-[#2F3336] bg-[#111] px-6 py-10 text-center">
             <span aria-hidden="true" className="grid h-14 w-14 place-items-center rounded-full border border-[#53575B] text-white">
               <Lock size={26} strokeWidth={1.8} />
@@ -3726,13 +3736,13 @@ export default function ProfilePage({
       {!isPrivateLocked && <ProfileTabs activeTab={profileContentTab} onChange={setProfileContentTab} />}
 
       {!isPrivateLocked && loading && (
-        <GridSkeleton count={9} className="mt-4 gap-[2px] rounded-none" />
+        <GridSkeleton count={9} className="mt-4 gap-[2px] rounded-none profile-page-reveal" />
       )}
       {!isPrivateLocked && profileContentTab === 'tagged' && taggedLoading && (
-        <GridSkeleton count={9} className="mt-4 gap-[2px] rounded-none" />
+        <GridSkeleton count={9} className="mt-4 gap-[2px] rounded-none profile-page-reveal" />
       )}
       {!loading && error && (
-        <div className="mt-4 px-4">
+        <div className="mt-4 px-4 profile-page-reveal">
           <div role="alert" className="rounded-xl border border-[#2F3336] bg-neutral-900 p-5 text-center text-sm text-zinc-300">
             <p>{error}</p>
             <button type="button" onClick={() => void refresh()} className="mt-3 rounded-full bg-white px-4 py-2 font-semibold text-black">إعادة المحاولة</button>
@@ -3740,7 +3750,7 @@ export default function ProfilePage({
         </div>
       )}
       {!isPrivateLocked && !loading && !error && posts.length === 0 && profileContentTab !== 'tagged' && (
-        <EmptyState className="mt-4 min-h-64" />
+        <EmptyState className="mt-4 min-h-64 profile-page-reveal" />
       )}
       {!isPrivateLocked && !loading && !error && (posts.length > 0 || profileContentTab === 'tagged') && (() => {
         // شبكة إنستغرام: 3 أعمدة — الصور والفيديوهات والريلز فقط،
@@ -3777,6 +3787,7 @@ export default function ProfilePage({
           <ProfileMediaGrid
             posts={mediaPosts}
             variant={profileContentTab}
+            className="mt-4 profile-page-reveal"
             onOpenPost={openProfileGridPost}
             postViews={{
               enabled: !isEditingProfile && !showProfileReorder,

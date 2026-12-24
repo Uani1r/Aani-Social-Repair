@@ -51,6 +51,10 @@ export const ADMIN_MESSAGE_REVIEW_CLOSE_RPC = 'aani_admin_message_review_close';
 export const ADMIN_MY_SUSPENSION_RPC = 'aani_admin_my_suspension';
 export const ADMIN_GRANT_PERMISSION_RPC = 'aani_admin_grant_permission';
 export const ADMIN_REVOKE_PERMISSION_RPC = 'aani_admin_revoke_permission';
+/** استحقاق حركة الدخول السينمائية — مستقل عن صلاحيات admin.* (20280125000000). */
+export const ADMIN_CINEMATIC_ENTRY_STATE_RPC = 'aani_admin_profile_cinematic_entry_state';
+export const ADMIN_GRANT_CINEMATIC_ENTRY_RPC = 'aani_admin_grant_profile_cinematic_entry';
+export const ADMIN_REVOKE_CINEMATIC_ENTRY_RPC = 'aani_admin_revoke_profile_cinematic_entry';
 export const ADMIN_READ_AUDIT_RPC = 'aani_admin_read_audit';
 export const ADMIN_LIST_SUSPENSIONS_RPC = 'aani_admin_list_suspensions';
 export const ADMIN_LIST_APPEALS_RPC = 'aani_admin_list_appeals';
@@ -535,6 +539,35 @@ export function revokePermission(params: {
   return callRpc(ADMIN_REVOKE_PERMISSION_RPC, {
     p_user_id: params.userId,
     p_permission: params.permission,
+    p_reason: params.reason,
+  }, parseActionResult);
+}
+
+// ——— استحقاق حركة الدخول السينمائية (مستقل عن صلاحيات admin.*) ———
+
+/** قراءة حالة استحقاق حساب — Boolean من الخادم وحده (fail-closed). */
+export async function cinematicEntryState(userId: string): Promise<AdminRpcResult<boolean>> {
+  return callRpc(ADMIN_CINEMATIC_ENTRY_STATE_RPC, { p_user_id: userId }, (data) => (
+    typeof data === 'boolean' ? data : null
+  ));
+}
+
+export function grantCinematicEntry(params: {
+  userId: string;
+  reason: string;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_GRANT_CINEMATIC_ENTRY_RPC, {
+    p_user_id: params.userId,
+    p_reason: params.reason,
+  }, parseActionResult);
+}
+
+export function revokeCinematicEntry(params: {
+  userId: string;
+  reason: string;
+}): Promise<AdminRpcResult<unknown>> {
+  return callRpc(ADMIN_REVOKE_CINEMATIC_ENTRY_RPC, {
+    p_user_id: params.userId,
     p_reason: params.reason,
   }, parseActionResult);
 }

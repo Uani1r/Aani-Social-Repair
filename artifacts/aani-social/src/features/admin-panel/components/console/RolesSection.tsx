@@ -21,6 +21,7 @@ import type { AdminPermissionAccount, AdminPermissionAccountPage } from '../../c
 import type { AdminPermissionKey } from '../../types';
 import { ADMIN_PERMISSION_BY_KEY } from '../../permissions/catalog';
 import {
+  CINEMATIC_ENTRY_SECTION,
   CONSOLE_PAGE_SIZE,
   DELEGATION_RULES_REASON,
   PERMISSION_SECTIONS,
@@ -33,7 +34,13 @@ import {
   type ConsolePermissionGroup,
 } from '../../console/format';
 import { consolePermissionAccounts } from '../../services/console';
-import { grantPermission, revokePermission } from '../../services/rpc';
+import {
+  cinematicEntryState,
+  grantCinematicEntry,
+  grantPermission,
+  revokeCinematicEntry,
+  revokePermission,
+} from '../../services/rpc';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import {
   ConsoleAvatar,
@@ -73,6 +80,14 @@ export default function RolesSection() {
   const [draft, setDraft] = useState<AdminPermissionKey[]>([]);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<string | null>(null);
+  /**
+   * استحقاق «منح الأنيميشن»: مستقل تماماً عن مسودة الصلاحيات (لا مربعات
+   * admin.*)، ويُقرأ ويكتب من الخادم عبر دوال الترحيل 20280125000000 وحدها.
+   */
+  const [cinematicEntry, setCinematicEntry] = useState<boolean | null>(null);
+  const [cinematicEntryLoading, setCinematicEntryLoading] = useState(false);
+  const [cinematicEntrySaving, setCinematicEntrySaving] = useState(false);
+  const [cinematicEntryResult, setCinematicEntryResult] = useState<string | null>(null);
 
   // البحث خادمي بتأجيل قصير: لا يُطلق طلباً مع كل محرف.
   useEffect(() => {
@@ -112,10 +127,41 @@ export default function RolesSection() {
   const openSection = useCallback((account: AdminPermissionAccount, section: ConsolePermissionGroup) => {
     setMenuFor(null);
     setResult(null);
+    setCinematicEntryResult(null);
     setDraft(toPermissionKeys(account.permissions));
     setSectionId(section.id);
     setSelected(account);
+    if (section.id === CINEMATIC_ENTRY_SECTION.id) {
+      // الحالة تُقرأ من الخادم وحده؛ أي فشل = غير ممنوح.
+      setCinematicEntry(null);
+      setCinematicEntryLoading(true);
+      void cinematicEntryState(account.userId)
+        .then((response) => {
+          setCinematicEntry(response.ok ? response.data === true : false);
+        })
+        .finally(() => setCinematicEntryLoading(false));
+    }
   }, []);
+
+  /** منح الأنيميشن أو سحبه: نداء خادمي واحد ثم إعادة قراءة الحالة الحقيقية. */
+  const saveCinematicEntry = useCallback(async (next: boolean) => {
+    if (!selected || cinematicEntrySaving) return;
+    setCinematicEntrySaving(true);
+    setCinematicEntryResult(null);
+    const response = next
+      ? await grantCinematicEntry({ userId: selected.userId, reason: SAVE_REASON })
+      : await revokeCinematicEntry({ userId: selected.userId, reason: SAVE_REASON });
+    setCinematicEntrySaving(false);
+    if (!response.ok) {
+      setCinematicEntryResult(`رفض الخادم العملية: ${response.error}`);
+    } else {
+      setCinematicEntryResult(next
+        ? 'تم منح الأنيميشن خادمياً وأُضيف السجل إلى التدقيق.'
+        : 'تم سحب الأنيميشن خادمياً وأُضيف السجل إلى التدقيق.');
+    }
+    const refreshed = await cinematicEntryState(selected.userId);
+    setCinematicEntry(refreshed.ok ? refreshed.data === true : false);
+  }, [cinematicEntrySaving, selected]);
 
   /** تبديل صلاحية واحدة لا يمسّ البقية. */
   const toggle = useCallback((permission: AdminPermissionKey, next: boolean) => {
@@ -190,7 +236,8 @@ export default function RolesSection() {
   const currentSection =
     sectionId === null
       ? null
-      : (PERMISSION_SECTIONS.find((section) => section.id === sectionId) ?? null);
+      : (PERMISSION_SECTIONS.find((section) => section.id === sectionId)
+        ?? (sectionId === CINEMATIC_ENTRY_SECTION.id ? CINEMATIC_ENTRY_SECTION : null));
   const selectedProtected = selected?.protected === true;
   const sectionLocked = currentSection !== null && !sectionDelegable(currentSection);
 
@@ -301,7 +348,7 @@ export default function RolesSection() {
           <>
             <Notice>أقسام الصلاحيات في النظام. اختر قسماً لعرض صلاحياته الفردية ومنحها أو سحبها.</Notice>
             <ul className="aani-console-rowlist">
-              {PERMISSION_SECTIONS.map((section) => (
+              {[...PERMISSION_SECTIONS, CINEMATIC_ENTRY_SECTION].map((section) => (
                 <li key={section.id}>
                   <button
                     type="button"
@@ -313,11 +360,17 @@ export default function RolesSection() {
                       <span className="aani-console-row__name">{section.label}</span>
                       <span className="aani-console-row__meta">{section.description}</span>
                       <span className="aani-console-permission__count">
-                        {new Intl.NumberFormat('ar').format(
-                          groupGrantedCount(section, menuFor.permissions),
-                        )}{' '}
-                        من {new Intl.NumberFormat('ar').format(section.permissions.length)} ممنوحة
-                        {sectionDelegable(section) ? '' : ' — لا تُمنح من اللوحة'}
+                        {section.id === CINEMATIC_ENTRY_SECTION.id
+                          ? 'استحقاق مستقل — لا يمنح أي صلاحية إدارية'
+                          : (
+                            <>
+                              {new Intl.NumberFormat('ar').format(
+                                groupGrantedCount(section, menuFor.permissions),
+                              )}{' '}
+                              من {new Intl.NumberFormat('ar').format(section.permissions.length)} ممنوحة
+                              {sectionDelegable(section) ? '' : ' — لا تُمنح من اللوحة'}
+                            </>
+                          )}
                       </span>
                     </div>
                     <ChevronLeft size={16} aria-hidden="true" />
@@ -381,42 +434,81 @@ export default function RolesSection() {
               </Notice>
             ) : null}
 
-            {currentSection.permissions.map((permission) => {
-              const definition = ADMIN_PERMISSION_BY_KEY.get(permission);
-              const enabled = draft.includes(permission);
-              return (
-                <label key={permission} className="aani-console-permission">
+            {currentSection.id === CINEMATIC_ENTRY_SECTION.id ? (
+              <>
+                <Notice>
+                  استحقاق مستقل تماماً عن صلاحيات admin.*: جدول مستقل ودوال خادمية
+                  مستقلة. منحه لا يمنح الحساب أي صلاحية إدارية، وسحبه لا يمسّ أي صلاحية.
+                </Notice>
+                {selectedProtected ? (
+                  <Notice tone="strong">
+                    هذا حساب معتمد محمي: تُمنح استحقاقاته وتُسحب بالخادم وحده.
+                  </Notice>
+                ) : null}
+                <label className="aani-console-permission">
                   <input
                     type="checkbox"
                     className="aani-console-checkbox"
-                    data-testid={`permission-toggle-${permission}`}
-                    aria-label={definition?.label ?? permission}
-                    checked={enabled}
-                    disabled={saving || selectedProtected || sectionLocked}
-                    onChange={(event) => toggle(permission, event.target.checked)}
+                    data-testid="cinematic-entry-toggle"
+                    aria-label="منح الأنيميشن"
+                    checked={cinematicEntry === true}
+                    disabled={cinematicEntryLoading || cinematicEntrySaving || cinematicEntry === null}
+                    onChange={(event) => void saveCinematicEntry(event.target.checked)}
                   />
                   <span className="aani-console-permission__main">
-                    <span className="aani-console-permission__label">
-                      {definition?.label ?? permission}
-                    </span>
+                    <span className="aani-console-permission__label">منح الأنيميشن</span>
                     <span className="aani-console-permission__description">
-                      {definition?.description ?? 'صلاحية من الكتالوج المعتمد.'}
-                    </span>
-                    <span className="aani-console-permission__description">
-                      {permission} — {enabled ? 'ممنوحة' : 'غير ممنوحة'}
+                      {cinematicEntryLoading || cinematicEntry === null
+                        ? 'جارٍ قراءة حالة الاستحقاق من الخادم…'
+                        : cinematicEntry
+                          ? 'الأنيميشن ممنوح لهذا الحساب.'
+                          : 'الأنيميشن غير ممنوح: الواجهة الأصلية بلا حركة.'}
                     </span>
                   </span>
                 </label>
-              );
-            })}
+                {cinematicEntryResult ? <ResultLine>{cinematicEntryResult}</ResultLine> : null}
+                <Notice>سبب التعديل المحفوظ في السجل: {SAVE_REASON}.</Notice>
+              </>
+            ) : (
+              <>
+                {currentSection.permissions.map((permission) => {
+                  const definition = ADMIN_PERMISSION_BY_KEY.get(permission);
+                  const enabled = draft.includes(permission);
+                  return (
+                    <label key={permission} className="aani-console-permission">
+                      <input
+                        type="checkbox"
+                        className="aani-console-checkbox"
+                        data-testid={`permission-toggle-${permission}`}
+                        aria-label={definition?.label ?? permission}
+                        checked={enabled}
+                        disabled={saving || selectedProtected || sectionLocked}
+                        onChange={(event) => toggle(permission, event.target.checked)}
+                      />
+                      <span className="aani-console-permission__main">
+                        <span className="aani-console-permission__label">
+                          {definition?.label ?? permission}
+                        </span>
+                        <span className="aani-console-permission__description">
+                          {definition?.description ?? 'صلاحية من الكتالوج المعتمد.'}
+                        </span>
+                        <span className="aani-console-permission__description">
+                          {permission} — {enabled ? 'ممنوحة' : 'غير ممنوحة'}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
 
-            <ConsoleButton block disabled={saving || selectedProtected} onClick={() => void submit()}>
-              حفظ الصلاحيات
-            </ConsoleButton>
+                <ConsoleButton block disabled={saving || selectedProtected} onClick={() => void submit()}>
+                  حفظ الصلاحيات
+                </ConsoleButton>
 
-            {result ? <ResultLine>{result}</ResultLine> : null}
+                {result ? <ResultLine>{result}</ResultLine> : null}
 
-            <Notice>سبب التعديل المحفوظ في السجل: {SAVE_REASON}.</Notice>
+                <Notice>سبب التعديل المحفوظ في السجل: {SAVE_REASON}.</Notice>
+              </>
+            )}
           </>
         ) : null}
       </ConsoleSheet>

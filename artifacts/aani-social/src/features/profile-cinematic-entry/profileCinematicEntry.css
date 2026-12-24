@@ -1,0 +1,207 @@
+/* =====================================================================
+   Profile Cinematic Entry — وحدة الحركة المستقلة (CSS).
+   ---------------------------------------------------------------------
+   كل شيء هنا مُقيَّد بجذر الصفحة `[data-profile-cinematic-root='active']`
+   الذي تضيفه صفحة الملف عند استحقاق مؤكَّد فقط، فلا قاعدة واحدة تؤثر في
+   الواجهة حين لا استحقاق.
+
+   قواعد ثابتة:
+   - تُستخدم transform وopacity وclip-path وstroke-dashoffset فقط.
+   - كل keyframe نهائيته حالة العنصر الأصلية بالحرف (opacity 1، transform
+     none، clip-path inset(0 0 0 0))، فلا يتغيّر تصميم ولا قياس ولا موضع بعد
+     انتهاء الحركة ولا أثناء التمرير.
+   - الحركة مرة واحدة (animation-fill-mode: both بلا iteration).
+   - الأرقام أدناه تطابق CINEMATIC_ENTRY_TIMELINE وCINEMATIC_ENTRY_DURATIONS
+     في service.ts (اختبار الوحدة يثبّت التطابق).
+   - مرحلة 3: الاسم والشارة وكل المعلومات تشترك في نفس animation-delay ونفس
+     animation-duration عبر الكلاس الموحّد .profile-info-reveal، فتبدأ وتنتهي
+     في اللحظة نفسها؛ وأي حقل يُضاف لاحقاً داخل حاوية تحمل الكلاس يتبعها
+     تلقائياً.
+   ===================================================================== */
+
+[data-profile-cinematic-root='active'] {
+  --pce-logo: 0ms;
+  --pce-logo-dur: 900ms;
+  --pce-logo-cap: 820ms;
+  --pce-sep: 900ms;
+  --pce-sep-dur: 180ms;
+  --pce-user: 1000ms;
+  --pce-user-dur: 400ms;
+  --pce-cover: 1450ms;
+  --pce-cover-dur: 450ms;
+  --pce-avatar: 1450ms;
+  --pce-avatar-dur: 500ms;
+  --pce-media: 1950ms;
+  --pce-media-dur: 250ms;
+  --pce-details: 2200ms;
+  --pce-details-dur: 600ms;
+  --pce-highlights: 2800ms;
+  --pce-highlights-dur: 500ms;
+  --pce-hl-fade: 3300ms;
+  --pce-hl-fade-dur: 200ms;
+  --pce-page: 3500ms;
+  --pce-page-dur: 300ms;
+  --pce-total: 3800ms;
+}
+
+/* ——— المرحلة 1: شعار آني ← الفاصل ← اسم المستخدم ——— */
+
+[data-profile-cinematic-root='active'] .profile-header-logo path:first-of-type {
+  stroke-dasharray: 560;
+  stroke-dashoffset: 560;
+  animation: pce-logo-draw var(--pce-logo-dur) ease-out var(--pce-logo) both;
+}
+
+[data-profile-cinematic-root='active'] .profile-header-logo path:not(:first-of-type) {
+  animation: pce-fade-in 140ms ease-out var(--pce-logo-cap) both;
+}
+
+[data-profile-cinematic-root='active'] .profile-header-identity-separator {
+  transform-origin: center;
+  animation: pce-separator var(--pce-sep-dur) ease-out var(--pce-sep) both;
+}
+
+[data-profile-cinematic-root='active'] .profile-header-username {
+  animation: pce-username var(--pce-user-dur) cubic-bezier(0.22, 0.61, 0.36, 1) var(--pce-user) both;
+}
+
+/* ——— المرحلة 2: الغلاف والصورة الشخصية (نفس الأبعاد والمواضع) ——— */
+
+[data-profile-cinematic-root='active'] [data-rose-stage] > div:first-of-type img {
+  animation: pce-media-in var(--pce-media-dur) ease-out calc(var(--pce-cover) + var(--pce-cover-dur)) both;
+}
+
+[data-profile-cinematic-root='active'] .profile-story-ring img {
+  animation: pce-media-in var(--pce-media-dur) ease-out calc(var(--pce-avatar) + var(--pce-avatar-dur)) both;
+}
+
+/* ——— المرحلة 3: الاسم والشارة وكل المعلومات في لحظة واحدة ——— */
+
+.profile-info-reveal {
+  /* بلا استحقاق: لا شيء. القاعدة الفعلية تحت الجذر وحده. */
+}
+
+[data-profile-cinematic-root='active'] .profile-info-reveal {
+  animation: pce-info-reveal var(--pce-details-dur) cubic-bezier(0.22, 0.61, 0.36, 1) var(--pce-details) both;
+}
+
+/* أي حقل جديد يُضاف لاحقاً داخل أي حاوية تحمل .profile-info-reveal يكشف
+   معها في اللحظة نفسها وبالمدة نفسها، بلا سطر جديد. */
+[data-profile-cinematic-root='active'] .profile-info-reveal > * {
+  animation: pce-info-reveal var(--pce-details-dur) cubic-bezier(0.22, 0.61, 0.36, 1) var(--pce-details) both;
+}
+
+/* ——— المرحلة 4: أبرز القصص (المحتويات بعد اكتمال رسم الحدود) ——— */
+
+[data-profile-cinematic-root='active'] .profile-highlights-reveal button > span:first-child {
+  animation: pce-media-in var(--pce-hl-fade-dur) ease-out var(--pce-hl-fade) both;
+}
+
+[data-profile-cinematic-root='active'] .profile-highlights-reveal button > span:last-child:not(:first-child) {
+  animation: pce-fade-in var(--pce-hl-fade-dur) ease-out var(--pce-hl-fade) both;
+}
+
+/* ——— المرحلة 5: بقية الصفحة (شريط التبويبات، الشبكة، بقية المحتوى) ——— */
+
+[data-profile-cinematic-root='active'] .profile-page-reveal {
+  animation: pce-fade-in var(--pce-page-dur) ease-out var(--pce-page) both;
+}
+
+/* ——— طبقة رسم الحدود (الغلاف، الصورة، دوائر أبرز القصص) ——— */
+
+.pce-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.pce-layer__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.pce-draw {
+  stroke: rgba(255, 255, 255, 0.55);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation-fill-mode: both;
+  animation-timing-function: ease-out;
+}
+
+/* الرسم داخل الجذر المستحق فقط؛ وبدونه تبقى الطبقة غير مرئية. */
+[data-profile-cinematic-root='active'] .pce-draw--cover {
+  animation-name: pce-stroke-draw;
+  animation-duration: var(--pce-cover-dur);
+  animation-delay: var(--pce-cover);
+}
+
+[data-profile-cinematic-root='active'] .pce-draw--avatar {
+  animation-name: pce-stroke-draw;
+  animation-duration: var(--pce-avatar-dur);
+  animation-delay: var(--pce-avatar);
+}
+
+[data-profile-cinematic-root='active'] .pce-draw--highlight {
+  animation-name: pce-stroke-draw;
+  animation-duration: var(--pce-highlights-dur);
+  animation-delay: var(--pce-highlights);
+}
+
+/* ——— الإطارات المفتاحية ——— */
+
+@keyframes pce-logo-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes pce-stroke-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes pce-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes pce-separator {
+  from { opacity: 0; transform: scaleY(0); }
+  to { opacity: 1; transform: scaleY(1); }
+}
+
+/* اسم المستخدم ينزلق من خلف الشعار (يساره) إلى موضعه الأصلي بلا تغيير قياس. */
+@keyframes pce-username {
+  from { opacity: 0; transform: translateX(-22px); clip-path: inset(0 0 0 100%); }
+  to { opacity: 1; transform: translateX(0); clip-path: inset(0 0 0 0); }
+}
+
+@keyframes pce-media-in {
+  from { opacity: 0; transform: scale(0.985); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* كشف أفقي سلس (من اليمين لليمين العربي) لنفس المدة ولنفس اللحظة. */
+@keyframes pce-info-reveal {
+  from { opacity: 0; clip-path: inset(0 0 0 100%); }
+  to { opacity: 1; clip-path: inset(0 0 0 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-profile-cinematic-root='active'] .profile-header-logo path,
+  [data-profile-cinematic-root='active'] .profile-header-identity-separator,
+  [data-profile-cinematic-root='active'] .profile-header-username,
+  [data-profile-cinematic-root='active'] [data-rose-stage] > div:first-of-type img,
+  [data-profile-cinematic-root='active'] .profile-story-ring img,
+  [data-profile-cinematic-root='active'] .profile-info-reveal,
+  [data-profile-cinematic-root='active'] .profile-info-reveal > *,
+  [data-profile-cinematic-root='active'] .profile-highlights-reveal button > span,
+  [data-profile-cinematic-root='active'] .profile-page-reveal,
+  [data-profile-cinematic-root='active'] .pce-draw {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}
