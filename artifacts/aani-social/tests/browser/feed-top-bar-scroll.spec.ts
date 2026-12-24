@@ -584,19 +584,11 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     const hiddenNav = await readBottomNav(page);
     expect(hiddenNav.hidden, 'يبقى مخفياً').toBe(true);
     expect(hiddenNav.pointerEvents, 'قابل للنقر أثناء الانتقال').not.toBe('none');
-    // CSS يعطّل الانتقال عمداً مع prefers-reduced-motion؛ WebKit قد يأتي من النظام
-    // بتقليل الحركة فيكون "0s" هو الصحيح، وبلا تقليل يبقى الانتقال الخفيف مطلوباً.
-    if (hiddenNav.reducedMotion) {
-      expect(
-        hiddenNav.transitionDuration,
-        `بلا انتقال مع تقليل الحركة ${JSON.stringify(hiddenNav)}`,
-      ).toBe('0s');
-    } else {
-      expect(
-        hiddenNav.transitionDuration,
-        `انتقال خفيف لا صفر ${JSON.stringify(hiddenNav)}`,
-      ).not.toBe('0s');
-    }
+    // الشريط السفلي فوري بلا انتقال CSS يؤخر الظهور أو الاختفاء (مع تقليل الحركة أو بدونه).
+    expect(
+      hiddenNav.transitionDuration,
+      `انتقال فوري للشريط السفلي ${JSON.stringify(hiddenNav)}`,
+    ).toBe('0s');
     expect(errors).toEqual([]);
   });
 
