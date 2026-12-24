@@ -292,13 +292,16 @@ test('ShellBottomNav في المرحلة الخامسة داخل صفحة الم
   assert.equal(pageDelay, CINEMATIC_ENTRY_TIMELINE.page, 'الشريط في المرحلة الخامسة (3500ms)');
   assert.equal(pageDuration, CINEMATIC_ENTRY_DURATIONS.page, 'مدة fade-in السريعة 300ms');
 
-  const navRule = /\[data-profile-cinematic-nav='active'\]\s*\{([^}]*)\}/.exec(CSS_NO_COMMENTS);
-  assert.ok(navRule, 'قاعدة حركة شريط التنقل موجودة');
-  assert.match(navRule![1], /animation:\s*pce-fade-in/);
-  assert.match(navRule![1], /var\(--pce-page-dur\)/);
-  assert.match(navRule![1], /var\(--pce-page\)/);
-  assert.match(navRule![1], /both/);
-  assert.equal(/transform|width|height|position|padding|margin/.test(navRule![1]), false,
+  const navRules = Array.from(
+    CSS_NO_COMMENTS.matchAll(/\[data-profile-cinematic-nav='active'\]\s*\{([^}]*)\}/g),
+  ).map(match => match[1]);
+  const navAnimation = navRules.find(body => /animation\s*:/.test(body));
+  assert.ok(navAnimation, 'قاعدة حركة شريط التنقل موجودة');
+  assert.match(navAnimation!, /animation:\s*pce-fade-in/);
+  assert.match(navAnimation!, /var\(--pce-page-dur\)/);
+  assert.match(navAnimation!, /var\(--pce-page\)/);
+  assert.match(navAnimation!, /both/);
+  assert.equal(/transform|width|height|position|padding|margin/.test(navAnimation!), false,
     'لا تغيير في تصميم الشريط أو قياسه أو موضعه');
 
   // التأخير متاح للشريط أيضاً (المتغيّرات على السمة المستقلة، لا على الصفحة).
@@ -306,7 +309,7 @@ test('ShellBottomNav في المرحلة الخامسة داخل صفحة الم
 
   // لا حركة على الشريط في بقية الصفحات: القاعدة معلّقة بسمة الوحدة وحدها، ولا
   // تعديل على ShellBottomNav أو Shell لإضافة كلاس أو حركة.
-  assert.equal(/mobile-nav[^{]*\{[^}]*animation/.test(CSS_NO_COMMENTS.replace(navRule![0], '')), false);
+  assert.equal(/mobile-nav[^{]*\{[^}]*animation/.test(CSS_NO_COMMENTS.replace(navAnimation!, '')), false);
   assert.equal(/\.mobile-nav/.test(CSS_NO_COMMENTS), false, 'لا استهداف مباشر لكلاس الشريط');
   // تقليل الحركة يشمله أيضاً.
   const media = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/.exec(CSS_NO_COMMENTS);
@@ -320,6 +323,6 @@ test('منطق الرسم في طبقة منفصلة: لا يضيف عنصراً
   assert.match(MODULE_CSS, /\.pce-layer\s*\{[\s\S]*?pointer-events:\s*none/, 'لا تحجب نقرة ولا تمريراً');
   assert.match(MODULE_TSX, /CINEMATIC_ENTRY_TIMELINE\.total/, 'تُزال الطبقة بعد انتهاء الحركة');
   // الخطاف يقرأ الاستحقاق مرة واحدة لكل حساب (latch) ولا يعيد التشغيل.
-  assert.match(MODULE_TSX, /latchEligibility\(current\.eligibility/);
+  assert.match(MODULE_TSX, /latchEligibility\(currentEligibility,/);
   assert.match(MODULE_TSX, /if \(!profileUserId \|\| eligibility !== 'unknown'\) return;/);
 });
