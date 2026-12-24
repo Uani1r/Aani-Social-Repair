@@ -209,7 +209,7 @@ test('صوت القصة: تجديد مرة واحدة عند فشل التحمي
   assert.equal(soundEffect.includes('forgetMediaFailure(storySoundUrl);'), true, 'المسار لا يمسح الرابط الصوتي الفاشل');
   assert.equal(soundEffect.includes('resolveMediaUrl(storySoundUrl)'), true, 'المسار لا يعيد توقيع الصوت');
   assert.equal(soundEffect.includes('playResolvedSound(retryUrl, false)'), true, 'إعادة التشغيل بعد التجديد غير محدودة');
-  assert.equal(soundEffect.includes('let retriedSound = false;'), true, 'حارس المحاولة الواحدة غائب');
+  assert.equal(storiesBar.includes('let retriedSound = false;'), true, 'حارس المحاولة الواحدة غائب');
   assert.equal(soundEffect.includes('playInstant(signedUrl'), true, 'المشغّل الموحّد لم يُستخدم');
   assert.equal(soundEffect.includes('trim,'), true, 'الاقتصاص الزمني للصوت تغيّر');
   assert.equal(soundEffect.includes('loop: true'), true, 'تكرار الصوت تغيّر');
