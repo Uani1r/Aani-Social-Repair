@@ -826,6 +826,13 @@ export default function NotificationsModal({
 
   const activateNotification = (item: NotificationEntry) => {
     void markNotificationRead(item);
+    // إشعار الإدارة العام ليس له صاحب/مرجع اجتماعي: يُعلَّم مقروءاً ويغلق الجرس ثم الرئيسية.
+    if (item.type === ADMIN_BROADCAST_TYPE) {
+      releaseOverlayBackForNavigation();
+      onClose();
+      setLocation('/feed');
+      return;
+    }
     // إشعارات المتابعة: توجيه مباشر إلى ملف الشخص الذي قام بالمتابعة (actor_id)
     if (['follow', 'followed', 'new_follower', 'started_following'].includes(item.type)) {
       navigateToProfile(item.actor_id || item.reference_id || item.entity_id || '');

@@ -524,7 +524,7 @@ jobs:
       # لوحة الإدارة: كتالوج الصلاحيات، الحراسات (fail-closed)، خدمات RPC،
       # عميل Supabase المشترك (استيراد ESM ثابت + أولوية العميل المخصص)،
       # بوابة التعطيل (منطق خالص + fetchMySuspension عبر العميل المشترك)،
-      # ولوحة الإدارة الجديدة: الأقسام الثمانية بترتيبها، الهوية الأبيض/الأسود،
+      # ولوحة الإدارة الجديدة: الأقسام الأحد عشر بترتيبها، الهوية الأبيض/الأسود،
       # دوال التنسيق، مجموعات الصلاحيات مقابل الكتالوج، وصياغة استدعاءات الخادم.
       # وإدارة الصلاحيات الفردية (20280102000000): كل أقسام الصلاحيات في النظام
       # بلا تكرار، والخزينة وإدارة الأدوار غير قابلتين للمنح، والبحث خادمي
@@ -2800,21 +2800,34 @@ jobs:
       - name: Apply the current notification push trigger
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270316000000_push_outbox_comment_like.sql
 
-      - name: Stub the admin permission function for the temporary database
+      - name: Stub the admin permission and suspension guard for the temporary database
         run: |
           psql -v ON_ERROR_STOP=1 <<'SQL'
           create or replace function public.aani_admin_has_permission(p_permission text)
           returns boolean language sql stable as $$ select false $$;
+          create or replace function public.aani_admin_is_suspended(p_user_id uuid)
+          returns boolean language sql stable as $$ select false $$;
+          create or replace function public._aani_admin_require(p_permission text)
+          returns void language plpgsql stable security definer set search_path = pg_catalog, public as $$
+          begin
+            if not public.aani_admin_has_permission(p_permission) then
+              raise exception 'not authorized: %', p_permission using errcode = '42501';
+            end if;
+            if public.aani_admin_is_suspended(auth.uid()) then
+              raise exception 'account suspended' using errcode = '42501';
+            end if;
+          end
+          $$;
           SQL
 
       - name: Apply the admin broadcast migration
-        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261224153000_aani_admin_broadcast_notifications.sql
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280117000000_aani_admin_broadcast_notifications.sql
 
       - name: Assert admin broadcast RPC, rows, outbox payload and permissions
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/admin_broadcast_notifications.test.sql
 
       - name: Re-apply the migration (idempotency)
-        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261224153000_aani_admin_broadcast_notifications.sql
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280117000000_aani_admin_broadcast_notifications.sql
 
       - name: Assert again after the second apply
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/admin_broadcast_notifications.test.sql

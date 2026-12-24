@@ -111,7 +111,7 @@ function reset(): void {
   setAdminPanelSupabaseClient(null);
 }
 
-// ——— 1) الأقسام الثمانية ———
+// ——— 1) الأقسام الأحد عشر ———
 
 test('الأقسام أحد عشر وبهذا الترتيب الحرفي', () => {
   assert.equal(CONSOLE_SECTIONS.length, 11);

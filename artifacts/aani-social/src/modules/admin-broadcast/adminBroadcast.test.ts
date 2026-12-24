@@ -35,6 +35,8 @@ test('النص الفارغ والفارغ بمسافات مرفوض', () => {
   assert.equal(empty.ok, false);
   const spaces = validateAdminBroadcastMessage('   \n  ');
   assert.equal(spaces.ok, false);
+  const mixedWhitespace = validateAdminBroadcastMessage(' \t\n\r  ');
+  assert.equal(mixedWhitespace.ok, false);
 });
 
 test('النص الصحيح يبقى كاملاً بلا قص', () => {
@@ -54,17 +56,20 @@ test('النص الطويل يُرفض فوق الحد', () => {
   const atLimit = validateAdminBroadcastMessage('ا'.repeat(ADMIN_BROADCAST_MAX_LENGTH));
   assert.equal(atLimit.ok, true);
 
-  // العربية تستهلك بايتين والإيموجي 4 بايتات: الحد الآمن يشمل البايتات الفعلية.
-  const emojiOverLimit = Math.floor(ADMIN_BROADCAST_MAX_BYTES / 4) + 1;
-  assert.equal(emojiOverLimit <= ADMIN_BROADCAST_MAX_LENGTH, true, 'الأحرف تحت 500 والبايتات فوق 1200');
-  const emojiOverBytes = validateAdminBroadcastMessage('😀'.repeat(emojiOverLimit));
-  assert.equal(emojiOverBytes.ok, false, '301 إيموجي تتجاوز 1200 بايت رغم أن الأحرف تحت 500');
+  // الحد الدقيق بالبايتات: 300 إيموجي = 1200 بايت مقبول، و301 = 1204 مرفوض.
+  const exactEmoji = '😀'.repeat(300);
+  assert.equal(adminBroadcastByteCount(exactEmoji), ADMIN_BROADCAST_MAX_BYTES);
+  const emojiAtLimit = validateAdminBroadcastMessage(exactEmoji);
+  assert.equal(emojiAtLimit.ok, true, '300 إيموجي = 1200 بايت مقبول بالكامل');
+  if (emojiAtLimit.ok) assert.equal(emojiAtLimit.message, exactEmoji);
+  const emojiOverBytes = validateAdminBroadcastMessage('😀'.repeat(301));
+  assert.equal(emojiOverBytes.ok, false, '301 إيموجي = 1204 بايت مرفوض');
   assert.equal(adminBroadcastByteCount('ا'), 2);
   assert.equal(adminBroadcastByteCount('😀'), 4);
-  const arabicEmoji = 'إشعار عربي طويل ' + 'ا'.repeat(200) + ' 😀✅';
+  const arabicEmoji = 'إشعار عربي\nسطر ثانٍ مع إيموجي 😀✅\n' + 'ا'.repeat(100);
   const accepted = validateAdminBroadcastMessage(arabicEmoji);
   assert.equal(accepted.ok, true);
-  if (accepted.ok) assert.equal(accepted.message, arabicEmoji, 'لا قص للنص العربي والإيموجي');
+  if (accepted.ok) assert.equal(accepted.message, arabicEmoji, 'لا قص للنص العربي متعدد الأسطر والإيموجي');
 });
 
 test('بناء الإشعار يحفظ النص كاملاً والنوع والبيانات الوصفية', () => {
@@ -189,4 +194,17 @@ test('الواجهة: الفقاعة المستقلة والمعاينة وال�
   assert.ok(consoleShell.includes('AdminBroadcastSection'));
   assert.ok(sections.includes("id: 'broadcast'"));
   assert.ok(sections.includes("permission: 'admin.system.diagnostics'"));
+
+  // ضغط إشعار الإدارة في الجرس: تعليم كمقروء ثم فتح الرئيسية قبل أي وجهة اجتماعية.
+  const activateStart = notifications.indexOf('const activateNotification');
+  const adminBranch = notifications.indexOf('if (item.type === ADMIN_BROADCAST_TYPE)', activateStart);
+  const socialTarget = notifications.indexOf('getNotificationTarget(item', activateStart);
+  const adminActivation = notifications.slice(activateStart, adminBranch);
+  const adminBranchBody = notifications.slice(adminBranch, socialTarget);
+  assert.ok(activateStart >= 0 && adminBranch > activateStart && socialTarget > adminBranch);
+  assert.ok(adminActivation.includes('markNotificationRead(item)'));
+  assert.ok(adminBranchBody.includes('releaseOverlayBackForNavigation()'));
+  assert.ok(adminBranchBody.includes('onClose()'));
+  assert.ok(adminBranchBody.includes("setLocation('/feed')"));
+  assert.ok(adminBranchBody.includes('return;'));
 });

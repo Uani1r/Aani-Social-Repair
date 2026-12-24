@@ -28,12 +28,11 @@ begin
       using errcode = '42501';
   end if;
 
-  if not public.aani_admin_has_permission('admin.system.diagnostics') then
-    raise exception 'aani_admin_broadcast_notification: admin.system.diagnostics required'
-      using errcode = '42501';
-  end if;
+  -- الحارس الإداري الموحّد: يتحقق من الصلاحية وحالة تعطيل الحساب معاً.
+  perform public._aani_admin_require('admin.system.diagnostics');
 
-  if v_message is null or btrim(v_message) = '' then
+  -- الفارغ أو المكوّن من مسافات/أسطر بيضاء/Tab فقط مرفوض.
+  if v_message is null or v_message !~ '[^[:space:]]' then
     raise exception 'aani_admin_broadcast_notification: message required'
       using errcode = '22023';
   end if;

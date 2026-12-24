@@ -127,9 +127,18 @@ const MAX_BATCH = 25;
 const MAX_DATA_VALUE = 512;
 export const FCM_MESSAGE_MAX_BYTES = 4096;
 
-/** حجم رسالة FCM الفعلية بالبايت (JSON الكامل بعد ترميزه UTF-8). */
+/**
+ * حجم رسالة FCM الفعلية بالبايت (JSON الكامل بعد ترميزه UTF-8).
+ */
 export function fcmMessageByteLength(message: Record<string, unknown>): number {
   return new TextEncoder().encode(JSON.stringify({ message })).length;
+}
+
+/** هل المهمة إشعار إدارة عام؟ */
+function isAdminBroadcastTask(task: OutboxTask): boolean {
+  const payload = task.payload && typeof task.payload === 'object' ? task.payload : {};
+  return safeText(task.event_type).toLowerCase() === 'admin_broadcast'
+    || safeText(payload.type).toLowerCase() === 'admin_broadcast';
 }
 
 /**
@@ -513,6 +522,7 @@ export async function runPushOutboxBatch(
     let skippedForTask = 0;
     let failedForTask = 0;
     let retryable = false;
+    let terminalError: string | null = null;
     let providerMessageId: string | undefined;
 
     for (const delivery of pending) {
@@ -523,9 +533,22 @@ export async function runPushOutboxBatch(
         continue;
       }
 
+      // بناء الرسالة مرة واحدة قبل الإرسال؛ القياس والفحص على نفس الكائن المرسل.
+      const message = buildFcmMessage(task, device, actor, { avatarHosts: deps.avatarHosts });
+      if (isAdminBroadcastTask(task) && fcmMessageByteLength(message) > FCM_MESSAGE_MAX_BYTES) {
+        failedForTask += 1;
+        terminalError = terminalError || 'payload_too_large';
+        await deps.completeDelivery({
+          id: delivery.id,
+          status: 'failed',
+          error: 'payload_too_large',
+        });
+        continue;
+      }
+
       let outcome: SendOutcome;
       try {
-        outcome = await deps.send(device, buildFcmMessage(task, device, actor, { avatarHosts: deps.avatarHosts }));
+        outcome = await deps.send(device, message);
       } catch {
         outcome = { ok: false, status: 0, retryable: true, error: 'transport' };
       }
@@ -575,7 +598,7 @@ export async function runPushOutboxBatch(
       id: task.id,
       status: allDone ? 'sent' : 'failed',
       worker: workerName,
-      error: allDone ? undefined : (hasRetry ? 'transient' : 'permanent'),
+      error: allDone ? undefined : (hasRetry ? 'transient' : (terminalError || 'permanent')),
       providerMessageId,
       retryDelaySeconds: hasRetry ? backoffSeconds(attempts) : 0,
     });

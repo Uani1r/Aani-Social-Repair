@@ -80,7 +80,13 @@ type FakeHarness = {
 };
 
 function createFake(options: {
-  devices: Array<{ id: string; token: string; platform?: string }>;
+  devices: Array<{
+    id: string;
+    token: string;
+    platform?: string;
+    provider?: string;
+    metadata?: Record<string, unknown>;
+  }>;
   send: (device: DeviceTokenRow) => SendOutcome;
 }): FakeHarness {
   const state: FakeState = {
@@ -91,9 +97,9 @@ function createFake(options: {
       id: device.id,
       token: device.token,
       platform: device.platform || "web",
-      provider: "fcm",
-      // مثل العميل الفعلي: تسجيل FCM من Firebase JS SDK (Web Push).
-      metadata: { app: "aani-social", surface: "web" },
+      provider: device.provider || "fcm",
+      // مثل العميل الفعلي: تسجيل FCM من Firebase JS SDK (Web Push) ما لم يُحدد surface.
+      metadata: device.metadata || { app: "aani-social", surface: "web" },
       revoked: false,
     })),
     sendCalls: [],
@@ -160,6 +166,7 @@ function createFake(options: {
           token: device.token,
           platform: device.platform,
           provider: device.provider,
+          metadata: device.metadata,
         }));
     },
     async send(device, message): Promise<SendOutcome> {
@@ -1232,6 +1239,110 @@ Deno.test("إشعار الإدارة العام: العنوان والنص ال�
   const likeData = like.data as Record<string, string>;
   assertEqual(likeData.body, "أعجب بمنشورك", "الأنواع الأخرى لم تتغير");
   assertEqual(likeData.url, "/post/post-1", "وجهة الإعجاب لم تتغير");
+});
+
+Deno.test("مسار العامل: إشعار إداري ضمن حد FCM يرسل النص الكامل للويب وNative", async () => {
+  const message = "إشعار عربي متعدد الأسطر\n" + "ا".repeat(120) + " 😀✅";
+  const webToken = "secret-web-token-123";
+  const nativeToken = "secret-native-token-456";
+  const fake = createFake({
+    devices: [
+      { id: "device-web", token: webToken },
+      {
+        id: "device-native",
+        token: nativeToken,
+        platform: "android",
+        metadata: { app: "aani-social", surface: "native" },
+      },
+    ],
+    send: delivered,
+  });
+  fake.enqueue("outbox-admin-in-limit", "notification", {
+    type: "admin_broadcast",
+    notification_id: "notification-admin-in-limit",
+    broadcast_title: "اني | Ani",
+    broadcast_body: message,
+  });
+
+  const summary = await runPushOutboxBatch(fake.deps, "worker-1", 10);
+  assertEqual(summary.sent, 2, "Web وNative يرسلان ضمن الحد");
+  assertEqual(fake.state.sendCalls.length, 2, "لا حذف لأي إرسال ضمن الحد");
+  const webCall = fake.state.sendCalls.find(call => call.deviceId === "device-web");
+  const nativeCall = fake.state.sendCalls.find(call => call.deviceId === "device-native");
+  assert(webCall !== undefined && nativeCall !== undefined, "استدعاء لكل جهاز");
+  assertEqual((webCall.message.data as Record<string, string>).body, message, "نص Web الكامل دون قص");
+  assert(webCall.message.notification === undefined, "Web يبقى data-only");
+  assertEqual((nativeCall.message.data as Record<string, string>).body, message, "نص Native الكامل دون قص");
+  assertEqual(
+    (nativeCall.message.notification as Record<string, string>).body,
+    message,
+    "نص notification الكامل للـNative",
+  );
+  const logs = JSON.stringify(fake.state.logs);
+  assert(!logs.includes(message), "لا يسجّل نص الإشعار");
+  assert(!logs.includes(webToken) && !logs.includes(nativeToken), "لا يسجّل رموز الأجهزة");
+});
+
+Deno.test("مسار العامل: رمز طويل يجعل حمولة إشعار الإدارة فوق 4096 فيمنع الإرسال نهائياً", async () => {
+  const message = "رسالة إدارية";
+  const fake = createFake({
+    devices: [
+      { id: "device-web", token: "w".repeat(4300) },
+      {
+        id: "device-native",
+        token: "n".repeat(4300),
+        platform: "android",
+        metadata: { app: "aani-social", surface: "native" },
+      },
+    ],
+    send: delivered,
+  });
+  fake.enqueue("outbox-admin-too-large", "notification", {
+    type: "admin_broadcast",
+    notification_id: "notification-admin-too-large",
+    broadcast_title: "اني | Ani",
+    broadcast_body: message,
+  });
+
+  const summary = await runPushOutboxBatch(fake.deps, "worker-1", 10);
+  assertEqual(summary.sent, 0, "لا إرسال عند تجاوز الحد");
+  assertEqual(summary.failed, 2, "فشل الجهازان");
+  assertEqual(fake.state.sendCalls.length, 0, "deps.send لا يُستدعى مطلقاً");
+  assert(
+    fake.state.deliveries.every(item => item.status === "failed" && item.lastError === "payload_too_large"),
+    "فشل التسليم نهائي برمز payload_too_large",
+  );
+  assertEqual(fake.state.outboxCompletions[0].status, "failed", "المهمة فاشلة");
+  assertEqual(fake.state.outboxCompletions[0].error, "payload_too_large", "سبب المهمة واضح");
+  assertEqual(fake.state.outboxCompletions[0].retryDelaySeconds, 0, "بلا إعادة محاولة");
+  assertEqual(fake.state.tasks[0].status, "failed", "لا تبقى المهمة pending");
+  const logs = JSON.stringify(fake.state.logs);
+  assert(!logs.includes(message), "لا يسجّل نص الإشعار");
+  assert(!logs.includes("w".repeat(4300)) && !logs.includes("n".repeat(4300)), "لا يسجّل رموز الأجهزة");
+});
+
+Deno.test("حد FCM يطبق على admin_broadcast فقط: الإعجاب برمز طويل يبقى مرسلاً", async () => {
+  const fake = createFake({
+    devices: [{ id: "device-web", token: "l".repeat(4300) }],
+    send: delivered,
+  });
+  fake.enqueue("outbox-like-long-token", "notification", {
+    type: "like",
+    notification_id: "notification-like-long-token",
+    reference_id: "post-1",
+  });
+  const summary = await runPushOutboxBatch(fake.deps, "worker-1", 10);
+  assertEqual(summary.sent, 1, "الإشعار الاجتماعي لا يُمنع بسبب الحجم");
+  assertEqual(fake.state.sendCalls.length, 1, "يُرسل رغم تجاوز 4096");
+  assert(
+    fcmMessageByteLength(fake.state.sendCalls[0].message) > FCM_MESSAGE_MAX_BYTES,
+    "الحمولة الفعلية أكبر من 4096",
+  );
+  assertEqual(
+    (fake.state.sendCalls[0].message.data as Record<string, string>).body,
+    "أعجب بمنشورك",
+    "نص الإعجاب لم يتغير",
+  );
 });
 
 Deno.test("مسارات إرسال الخادم القديمة متقاعدة بلا FCM", async () => {
