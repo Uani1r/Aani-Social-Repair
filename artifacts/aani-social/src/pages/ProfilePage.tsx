@@ -3749,6 +3749,11 @@ export default function ProfilePage({
             posts={mediaPosts}
             variant={profileContentTab}
             onOpenPost={openProfileGridPost}
+            postViews={{
+              enabled: !isEditingProfile && !showProfileReorder,
+              viewerId: currentUserId || null,
+              profileUserId: activeUserId,
+            }}
           />
         );
       })()}

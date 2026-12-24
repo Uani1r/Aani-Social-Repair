@@ -1,8 +1,14 @@
 import { Camera, Copy, Play, Plus } from 'lucide-react';
-import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { useRef, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 
 import { SignedImage } from '@/components/SignedMedia';
 import type { ProfileHighlightCollection } from '@/components/ProfileHighlightsManager';
+import PostViewBadge from '@/features/post-views/components/PostViewBadge';
+import { usePostViews } from '@/features/post-views/hooks/usePostViews';
+import {
+  isEligibleProfilePost,
+  type PostViewsService,
+} from '@/features/post-views/services/postViews';
 import { thumbnailUrl } from '@/lib/mediaPreload';
 import { getPostCoverUrl, getPostDestination, type Post } from '@/lib/types';
 
@@ -82,6 +88,15 @@ function isReelPost(post: Post): boolean {
   return post.type === 'reel' || getPostDestination(post) === 'reels';
 }
 
+export type ProfilePostViewTracking = {
+  /** تُفعَّل في شبكة العرض العادية فقط، لا في شاشة الترتيب أو المعاينة. */
+  enabled: boolean;
+  viewerId: string | null;
+  profileUserId: string;
+  /** للاختبار فقط: خدمة بديلة بدل الاتصال الفعلي بقاعدة البيانات. */
+  service?: PostViewsService;
+};
+
 /** شبكة 3 أعمدة مطابقة لشبكة Profile: صور/فيديو/ريلز، والمنشورات النصية مستبعدة. */
 export function ProfileMediaGrid({
   posts,
@@ -89,6 +104,7 @@ export function ProfileMediaGrid({
   onOpenPost,
   reorder,
   canReorder,
+  postViews,
   className = 'mt-4',
 }: {
   posts: Post[];
@@ -97,10 +113,23 @@ export function ProfileMediaGrid({
   reorder?: ReorderBinding;
   /** عناصر الشبكة القابلة للترتيب فقط (المنشورات المملوكة) — الباقي بلا سحب. */
   canReorder?: (post: Post) => boolean;
+  postViews?: ProfilePostViewTracking;
   className?: string;
 }) {
+  const gridRef = useRef<HTMLDivElement>(null);
+  const profileUserId = postViews?.profileUserId || '';
+  const trackingEnabled = Boolean(postViews?.enabled && profileUserId);
+  const { counts } = usePostViews({
+    enabled: trackingEnabled,
+    viewerId: postViews?.viewerId,
+    profileUserId,
+    posts,
+    containerRef: gridRef,
+    service: postViews?.service,
+  });
+
   return (
-    <div className={`${className} grid grid-cols-3 gap-[2px] bg-black content-fade-in`}>
+    <div ref={gridRef} className={`${className} grid grid-cols-3 gap-[2px] bg-black content-fade-in`}>
       {posts.map(post => {
         const isReel = isReelPost(post);
         const mediaUrls = post.media_urls?.length ? post.media_urls : post.media_url ? [post.media_url] : [];
@@ -110,6 +139,7 @@ export function ProfileMediaGrid({
         const isMultiImage = mediaUrls.length > 1;
         const draggable = Boolean(reorder) && (!canReorder || canReorder(post));
         const item = draggable ? itemAttributes(reorder!, post.id) : null;
+        const showViews = trackingEnabled && isEligibleProfilePost(post, profileUserId);
         const actionLabel = variant !== 'posts' || isReel
           ? 'فتح الريل في عارض الملف الشخصي'
           : 'فتح المنشور في عارض الملف الشخصي';
@@ -122,6 +152,7 @@ export function ProfileMediaGrid({
             aria-label={actionLabel}
             data-profile-reorder-kind={item?.['data-profile-reorder-kind']}
             data-profile-reorder-id={item?.['data-profile-reorder-id']}
+            data-post-view-id={showViews ? post.id : undefined}
             onPointerDown={item?.onPointerDown}
             onPointerMove={item?.onPointerMove}
             onPointerUp={item?.onPointerUp}
@@ -173,6 +204,7 @@ export function ProfileMediaGrid({
             {isMultiImage && (
               <Copy size={16} aria-hidden="true" fill="white" className="absolute left-2 top-2 z-[2] text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]" />
             )}
+            {showViews && <PostViewBadge count={counts[post.id] ?? 0} />}
           </button>
         );
       })}
