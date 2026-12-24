@@ -896,7 +896,7 @@ test.describe('الريلز: اللمس الحقيقي للشريط السفلي
       await page.waitForTimeout(100);
 
       // صعود ابتدائي 20px يبقيها مخفية، ثم انعكاس للأسفل 1px يُظهرها عند
-      // الانعكاس نفسه، ثم الانعكاس للأعلى يُخفيها فوراً حتى نهاية الإيماءة.
+      // الانعكاس نفسه، ثم الانعكاس للأعلى يُخفيها فوراً داخل الإيماءة.
       await clearRealTouchLog(page);
       await touch.start(TOUCH_X, 300);
       await touch.move(TOUCH_X, 290);
@@ -911,10 +911,9 @@ test.describe('الريلز: اللمس الحقيقي للشريط السفلي
         await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 2_000 })
           .toBe(true);
       }
+      // رفع الإصبع: قد يعيد ارتداد الـsnap للأسفل إظهار الشريط وفق قاعدة
+      // أي حركة هابطة تُظهر؛ الإيماءة التالية تبدأ من الإصبع وتُخفيه فوراً.
       await touch.end();
-      await page.waitForTimeout(250);
-      await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 2_000 })
-        .toBe(true);
       const reversalLog = await readRealTouchLog(page);
       expect(reversalLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
         'لمس الانعكاس موثوق').toBe(true);
