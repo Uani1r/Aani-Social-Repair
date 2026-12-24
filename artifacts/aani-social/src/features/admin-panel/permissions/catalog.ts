@@ -49,7 +49,8 @@ export type AdminPermissionKey =
   | 'admin.roles.delegate'
   | 'admin.system.diagnostics'
   | 'admin.ads.manage'
-  | 'admin.audit.read';
+  | 'admin.audit.read'
+  | 'admin.gifts.grant';
 
 export interface AdminPermissionDefinition {
   key: AdminPermissionKey;
@@ -59,6 +60,8 @@ export interface AdminPermissionDefinition {
   capability: AdminCapability;
   /** حساسة تتطلب سجلاً تدقيقياً أعلى (مثل مراجعة الرسائل). */
   sensitive?: boolean;
+  /** صلاحية اختيارية: لا تُمنح افتراضياً (حتى للحساب الإداري) وتُفوَّض فردياً. */
+  optIn?: boolean;
 }
 
 export const ADMIN_PERMISSIONS: ReadonlyArray<AdminPermissionDefinition> = Object.freeze([
@@ -81,6 +84,7 @@ export const ADMIN_PERMISSIONS: ReadonlyArray<AdminPermissionDefinition> = Objec
   { key: 'admin.system.diagnostics', label: 'أدوات فحص النظام والإشعارات', description: 'مراقبة الإشعارات وتشخيص النظام.', capability: 'admin' },
   { key: 'admin.ads.manage', label: 'إدارة الإعلانات', description: 'تشغيل/إيقاف الإعلانات العادية وحدودها لكل موضع (لا علاقة لها بالمكافأة).', capability: 'admin' },
   { key: 'admin.audit.read', label: 'سجلات التدقيق', description: 'الاطلاع على سجل التدقيق الإداري.', capability: 'admin', sensitive: true },
+  { key: 'admin.gifts.grant', label: 'منح الهدايا مجاناً', description: 'إرسال الهدايا ونقاط الشعبية دون خصم العملات أو مشاهدة إعلانات المكافآت.', capability: 'admin', optIn: true },
 ] as ReadonlyArray<AdminPermissionDefinition>);
 
 export const ADMIN_PERMISSION_BY_KEY: ReadonlyMap<AdminPermissionKey, AdminPermissionDefinition> =
@@ -128,7 +132,7 @@ export function adminDefaultPermissions(role: AdminRole): ReadonlySet<AdminPermi
   const granted = new Set<AdminPermissionKey>();
   if (role === 'none') return granted;
   for (const def of ADMIN_PERMISSIONS) {
-    if (def.capability === role) granted.add(def.key);
+    if (def.capability === role && !def.optIn) granted.add(def.key);
   }
   return granted;
 }
@@ -138,6 +142,7 @@ export function adminHasPermission(role: AdminRole, key: AdminPermissionKey): bo
   const def = ADMIN_PERMISSION_BY_KEY.get(key);
   if (!def) return false;
   if (role === 'none') return false;
+  if (def.optIn) return false;
   return def.capability === role;
 }
 
