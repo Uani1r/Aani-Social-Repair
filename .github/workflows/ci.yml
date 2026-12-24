@@ -1252,6 +1252,56 @@ jobs:
       - name: Assert the columns, the grants, the guard and the admin grant/revoke
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_rose_badge.test.sql
 
+  # مشاهدات المنشورات (20280118000000): يُطبَّق الترحيل فعلياً على PostgreSQL
+  # مؤقت، ثم يُشغَّل اختبار SQL مركز يثبت منع التكرار، استثناء صاحب المنشور،
+  # قراءة العدد فقط بلا هويات، واحترام خصوصية المنشور والحساب. لا Supabase ولا
+  # شبكة ولا قاعدة إنتاج.
+  aani-post-views-sql:
+    name: Post views SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_post_views_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_post_views_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the post views test schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_post_views_schema.sql
+
+      - name: Apply the post views migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280118000000_aani_post_views.sql
+
+      - name: Run the post views SQL tests
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_post_views.test.sql
+
   # منصة مكافأة الويب في جلسة المكافأة: الترحيل 20280112 يُطبَّق فعلياً على
   # PostgreSQL مؤقت، ثم يُعاد تطبيقه (idempotency)، ثم يُنفَّذ اختباره.
   #
