@@ -32,6 +32,7 @@ import SavedPostsView from '@/components/SavedPostsView';
 import HighlightCoverCropper from '@/components/HighlightCoverCropper';
 import UserIdentity from '@/components/UserIdentity';
 import { ProfileHighlightStoryStrip, ProfileHighlightsRow, ProfileMediaGrid, type ReorderBinding } from '@/components/profile/ProfileContentPreview';
+import { shouldShowPostViews } from '@/features/post-views/services/postViews';
 import { usePosts } from '@/hooks/usePosts';
 import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { requestContentRefresh } from '@/lib/contentRefresh';
@@ -612,6 +613,7 @@ export default function ProfilePage({
   const [reelsPlayerSource, setReelsPlayerSource] = useState<'grid' | 'videos' | 'reposts' | 'tagged'>('grid');
   const [selectedHighlightCollection, setSelectedHighlightCollection] = useState<ProfileHighlightCollection | null>(null);
   const [privacySaving, setPrivacySaving] = useState(false);
+  const [postViewsPrivacySaving, setPostViewsPrivacySaving] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [storyHiddenFromTarget, setStoryHiddenFromTarget] = useState(false);
   // إجمالي الشعبية يُجلب عبر استعلام خفيف من دالة RPC آمنة في الخادم (مجموع نقاط الهدايا المستلمة).
@@ -1540,6 +1542,24 @@ export default function ProfilePage({
     onProfileUpdate(updatedProfile);
     toast.success(isPrivate ? 'أصبح الحساب خاصاً' : 'أصبح الحساب عاماً');
     setPrivacySaving(false);
+  };
+
+  const toggleShowPostViews = async () => {
+    if (!supabaseConfigured || !own || !person || postViewsPrivacySaving) return;
+    const nextShow = !shouldShowPostViews(person.show_post_views);
+    setPostViewsPrivacySaving(true);
+    const { error } = await supabase.from('profiles').update({ show_post_views: nextShow }).eq('id', currentUserId);
+    if (error) {
+      toast.error('تعذر تحديث خيار إظهار المشاهدات');
+      setPostViewsPrivacySaving(false);
+      return;
+    }
+
+    const updatedProfile = { ...person, show_post_views: nextShow };
+    setPerson(updatedProfile);
+    onProfileUpdate(updatedProfile);
+    toast.success(nextShow ? 'تم تفعيل إظهار المشاهدات' : 'تم إخفاء المشاهدات');
+    setPostViewsPrivacySaving(false);
   };
 
   const closeSettingsOverlay = () => {
@@ -3261,6 +3281,15 @@ export default function ProfilePage({
                       <span />
                     </button>
                   </div>
+                  <div className="profile-settings-row profile-settings-privacy">
+                    <div className="profile-settings-copy">
+                      <span className="profile-settings-label">إظهار المشاهدات</span>
+                      <span className="profile-settings-description">{shouldShowPostViews(person.show_post_views) ? 'أيقونة العين وعدد المشاهدات ظاهرة على منشوراتك للجميع' : 'أيقونة العين وعدد المشاهدات مخفيان عن الجميع'}</span>
+                    </div>
+                    <button type="button" role="switch" aria-checked={shouldShowPostViews(person.show_post_views)} aria-label="إظهار المشاهدات" onClick={() => void toggleShowPostViews()} disabled={!own || postViewsPrivacySaving} className={`profile-settings-switch${shouldShowPostViews(person.show_post_views) ? ' is-enabled' : ''}`}>
+                      <span />
+                    </button>
+                  </div>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('blocked')}>
                     <span>الحسابات المحظورة</span>
                     <ChevronLeft size={18} aria-hidden="true" />
@@ -3753,6 +3782,7 @@ export default function ProfilePage({
               enabled: !isEditingProfile && !showProfileReorder,
               viewerId: currentUserId || null,
               profileUserId: activeUserId,
+              showPostViews: shouldShowPostViews(person?.show_post_views),
             }}
           />
         );

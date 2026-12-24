@@ -24,6 +24,7 @@ export type Profile = {
   show_city?: boolean | null;
   show_job?: boolean | null;
   show_birth_date?: boolean | null;
+  show_post_views?: boolean | null;
   website?: string | null;
   bio: string;
   /** جنس صاحب الملف — يحدد شكل الأيقونة الافتراضية عند غياب صورة شخصية */

@@ -22,7 +22,7 @@ async function openHarness(page: Page, query: string) {
 }
 
 test('الشارة تظهر برمز العين والعدد في الزاوية السفلية اليمنى للمنشورات الأصلية فقط', async ({ page }) => {
-  await openHarness(page, '?viewer=owner');
+  await openHarness(page, '?viewer=owner&show=1');
 
   // العدد الحقيقي يظهر لصاحب الحساب من قاعدة البيانات.
   await expect(badge(page, 'p-one')).toHaveText('7');
@@ -57,7 +57,7 @@ test('الشارة تظهر برمز العين والعدد في الزاوية
 });
 
 test('الزائر المسموح له: تُسجَّل المشاهدة بعد ثانية وتتحدث الشارة من قاعدة البيانات', async ({ page }) => {
-  await openHarness(page, '?viewer=visitor');
+  await openHarness(page, '?viewer=visitor&show=1');
 
   await expect(badge(page, 'p-one')).toHaveText('7');
   await expect(badge(page, 'p-two')).toHaveText('3');
@@ -92,5 +92,35 @@ test('شاشة إعادة الترتيب لا تُسجّل مشاهدات ولا
 
   await page.waitForTimeout(1300);
   expect(await recordCalls(page)).toEqual([]);
+  await expect(page.locator('[data-testid="post-view-badge"]')).toHaveCount(0);
+});
+
+test('القيمة الافتراضية مطفأة: لا شارة للمالك ولا للزائر، وتسجيل المشاهدة يستمر', async ({ page }) => {
+  // المالك: الخيار مطفأ افتراضياً فلا شارة ولا مشاهدة مسجلة.
+  await openHarness(page, '?viewer=owner');
+  await expect(page.locator('[data-testid="post-view-badge"]')).toHaveCount(0);
+  await page.waitForTimeout(1300);
+  expect(await recordCalls(page)).toEqual([]);
+  await expect(page.locator('[data-testid="post-view-badge"]')).toHaveCount(0);
+
+  // تفعيل الخيار يُظهر العين والعدد معاً للمالك دون تسجيل مشاهدة.
+  await page.getByTestId('toggle-show-views').click();
+  await expect(badge(page, 'p-one')).toHaveText('7');
+  await expect(badge(page, 'p-one').locator('svg')).toHaveCount(1);
+  await expect(badge(page, 'p-two')).toHaveText('3');
+  expect(await recordCalls(page)).toEqual([]);
+
+  // الزائر: مطفأ افتراضياً فلا شارة، لكن المشاهدة تُسجَّل وتُحتسب في الخلفية.
+  await openHarness(page, '?viewer=visitor');
+  await expect(page.locator('[data-testid="post-view-badge"]')).toHaveCount(0);
+  await expect.poll(async () => (await recordCalls(page)).length, { timeout: 4_000 }).toBe(2);
+  await expect(page.locator('[data-testid="post-view-badge"]')).toHaveCount(0);
+
+  // التفعيل يُظهر العين والعدد للأرقام المحدَّثة، والإطفاء يخفيهما معاً.
+  await page.getByTestId('toggle-show-views').click();
+  await expect(badge(page, 'p-one')).toHaveText('8');
+  await expect(badge(page, 'p-one').locator('svg')).toHaveCount(1);
+  await expect(badge(page, 'p-two')).toHaveText('4');
+  await page.getByTestId('toggle-show-views').click();
   await expect(page.locator('[data-testid="post-view-badge"]')).toHaveCount(0);
 });

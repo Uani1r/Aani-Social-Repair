@@ -40,6 +40,11 @@ const parseViewCount = (value: unknown): number | null => {
   return null;
 };
 
+/** هل يُظهر صاحب الحساب شارة المشاهدات؟ الشرط الصارم: true فقط. */
+export function shouldShowPostViews(value: boolean | null | undefined): boolean {
+  return value === true;
+}
+
 /**
  * المنشور الأصلي المنشور لصاحب الملف: بلا إعادة نشر (reposter_id غائب) ومن
  * صاحب الملف نفسه. تُستبعد إعادات النشر والمنشورات المشار فيها.

@@ -73,6 +73,8 @@ const params = new URLSearchParams(window.location.search);
 const viewerMode = params.get('viewer') === 'owner' ? 'owner' : 'visitor';
 const mode = params.get('mode') === 'reorder' ? 'reorder' : 'normal';
 const viewerId = viewerMode === 'owner' ? OWNER_ID : VISITOR_ID;
+// خيار صاحب الملف: مطفأ افتراضياً، ويفعّل بالاستعلام show=1.
+const initialShowPostViews = params.get('show') === '1';
 
 const counts: Record<string, number> = {
   'p-one': 7,
@@ -132,14 +134,24 @@ function ReorderHarness() {
 }
 
 function NormalHarness() {
+  const [showPostViews, setShowPostViews] = useState(initialShowPostViews);
+
   return (
     <div dir="rtl" style={{ width: 420 }} data-testid="harness-ready">
+      <button
+        type="button"
+        data-testid="toggle-show-views"
+        onClick={() => setShowPostViews(value => !value)}
+      >
+        toggle show views
+      </button>
       <ProfileMediaGrid
         posts={IN_VIEW_POSTS}
         postViews={{
           enabled: true,
           viewerId,
           profileUserId: OWNER_ID,
+          showPostViews,
           service,
         }}
       />
@@ -151,6 +163,7 @@ function NormalHarness() {
           enabled: true,
           viewerId,
           profileUserId: OWNER_ID,
+          showPostViews,
           service,
         }}
       />

@@ -1302,6 +1302,12 @@ jobs:
       - name: Run the post views SQL tests
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_post_views.test.sql
 
+      - name: Apply the profile show post views migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280119000000_profile_show_post_views.sql
+
+      - name: Run the profile show post views SQL tests
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_show_post_views.test.sql
+
   # منصة مكافأة الويب في جلسة المكافأة: الترحيل 20280112 يُطبَّق فعلياً على
   # PostgreSQL مؤقت، ثم يُعاد تطبيقه (idempotency)، ثم يُنفَّذ اختباره.
   #

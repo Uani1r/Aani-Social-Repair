@@ -6,7 +6,16 @@ import { formatCount } from '@/lib/types';
  * شارة عدّاد مشاهدات المنشور: أيقونة عين ورقم داخل خلفية سوداء شفافة في
  * الزاوية السفلية اليمنى من صورة المنشور. للعرض فقط ولا تعترض السحب أو النقر.
  */
-export default function PostViewBadge({ count }: { count?: number | null }) {
+export default function PostViewBadge({
+  count,
+  visible = false,
+}: {
+  count?: number | null;
+  /** يظهر العين والعدد معاً فقط عند true؛ وإلا لا يُرسم أي منهما. */
+  visible?: boolean;
+}) {
+  if (visible !== true) return null;
+
   const safeCount = typeof count === 'number' && Number.isFinite(count) && count > 0
     ? Math.floor(count)
     : 0;
