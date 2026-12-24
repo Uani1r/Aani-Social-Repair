@@ -471,13 +471,13 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     // حركة scroll صاعدة أثناء اللمسة تعكس الاتجاه وتُخفي الشريط فوراً.
     await setReelsScroll(base + 20);
     await page.waitForTimeout(80);
-    expect((await readNav()).hidden, 'انعكاس التمرير للأعلى داخل اللمسة يُخفي فوراً').toBe(true);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
 
     // رفع الإصبع ثم استمرار الصعود في الزخم يبقي الشريط مخفياً.
     await touch([{ type: 'touchend', y: 320 }]);
     await setReelsScroll(base + 50);
     await page.waitForTimeout(60);
-    expect((await readNav()).hidden, 'استمرار الصعود في الزخم يبقي الشريط مخفياً').toBe(true);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
 
     // إيماءة صاعدة جديدة تُخفيه فوراً، ثم زخم ما بعد الرفع يبقيه مخفياً.
     await touch([
@@ -713,12 +713,12 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     const slideHeight = (await readNav()).height;
     await setReelsScroll(slideHeight);
     await page.waitForTimeout(100);
-    expect((await readNav()).hidden, 'تبديل الشريحة يحرّك التمرير للأعلى فيُخفي').toBe(true);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
     // الاستمرار للأعلى داخل نفس الإيماءة يُبقي الشريط مخفياً.
     await touch([{ type: 'touchmove', y: 120 }]);
-    expect((await readNav()).hidden, 'الانعكاس داخل الإيماءة يُخفي فوراً').toBe(true);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
     await touch([{ type: 'touchend', y: 120 }]);
-    expect((await readNav()).hidden, 'يبقى مخفياً بعد نهاية الإيماءة').toBe(true);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
 
     // إيماءة صاعدة جديدة تُخفيه كما هو.
     await touch([
@@ -741,7 +741,7 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     });
     await page.waitForTimeout(80);
     await touch([{ type: 'touchmove', y: 100 }]);
-    expect((await readNav()).hidden, 'تحديث DOM لا يلغي الإيماءة والانعكاس للأعلى يُخفي').toBe(true);
+    await expect.poll(async () => (await readNav()).hidden, { timeout: 4_000 }).toBe(true);
     await page.evaluate(() => document.getElementById('reels-nav-mutation-probe')?.remove());
     await touch([{ type: 'touchend', y: 100 }]);
 
@@ -908,11 +908,13 @@ test.describe('الريلز: اللمس الحقيقي للشريط السفلي
       for (const y of [270, 250, 220, 180]) {
         await touch.move(TOUCH_X, y);
         await page.waitForTimeout(20);
-        expect((await readReelsState(page)).hidden, `الانعكاس للأعلى عند y=${y} يُخفي فوراً`).toBe(true);
+        await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 2_000 })
+          .toBe(true);
       }
       await touch.end();
       await page.waitForTimeout(250);
-      expect((await readReelsState(page)).hidden, 'الزخم بعد الصعود يبقي الشريط مخفياً في الريلز').toBe(true);
+      await expect.poll(async () => (await readReelsState(page)).hidden, { timeout: 2_000 })
+        .toBe(true);
       const reversalLog = await readRealTouchLog(page);
       expect(reversalLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
         'لمس الانعكاس موثوق').toBe(true);

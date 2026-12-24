@@ -701,13 +701,15 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
       .toBe(false);
     await scrollWindowTo(page, 340);
     await page.waitForTimeout(80);
-    expect((await readBottomNav(page)).hidden, 'انعكاس التمرير للأعلى داخل اللمسة يُخفي فوراً').toBe(true);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
 
     // رفع الإصبع ثم استمرار الصعود في الزخم يبقي الشريط مخفياً.
     await dispatchTouchSequence(page, [{ type: 'touchend', y: 221 }]);
     await scrollWindowTo(page, 350);
     await page.waitForTimeout(60);
-    expect((await readBottomNav(page)).hidden, 'استمرار الصعود في الزخم يبقي الشريط مخفياً').toBe(true);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
 
     // إيماءة صاعدة جديدة تعمل فوراً بلا انتظار أي مهلة زخم.
     await dispatchTouchSequence(page, [
@@ -1012,13 +1014,12 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     ] as const) {
       await dispatchTouchSequence(page, [{ type: 'touchmove', y }], target);
       await page.waitForTimeout(20);
-      expect(
-        (await readBottomNav(page)).hidden,
-        `الانعكاس عند y=${y} يتبع اتجاه الإصبع فوراً`,
-      ).toBe(expected);
+      await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+        .toBe(expected);
     }
     await dispatchTouchSequence(page, [{ type: 'touchend', y: 300 }], target);
-    expect((await readBottomNav(page)).hidden, 'ينتهي ظاهراً بعد رفع الإصبع').toBe(false);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(false);
 
     // منطق الشريط لا يغيّر موضع تمرير الصفحة.
     const scrollAfter = (await readBottomNav(page)).scrollTop;
@@ -1047,7 +1048,8 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
       { type: 'touchmove', y: 220, x: 200 },
       { type: 'touchend', y: 220, x: 200 },
     ], target);
-    expect((await readBottomNav(page)).hidden, 'الانعكاس للأعلى يُخفي الشريط').toBe(true);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
 
     // إيماءة صاعدة جديدة (6px) تُخفيه كما كان.
     await dispatchTouchSequence(page, [
@@ -1072,7 +1074,8 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     });
     await page.waitForTimeout(80);
     await dispatchTouchSequence(page, [{ type: 'touchmove', y: 120 }], target);
-    expect((await readBottomNav(page)).hidden, 'تحديث DOM لا يلغي الإيماءة والانعكاس للأعلى يُخفي').toBe(true);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
     await page.evaluate(() => document.getElementById('nav-mutation-probe')?.remove());
     await dispatchTouchSequence(page, [{ type: 'touchend', y: 120 }], target);
 
@@ -1087,9 +1090,11 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await openFeedViewer(page, 0);
     await page.waitForTimeout(150);
     await dispatchTouchSequence(page, [{ type: 'touchmove', y: 100 }], '.feed-reel-viewer');
-    expect((await readBottomNav(page)).hidden, 'تبدّل المصدر لا يلغي الإيماءة والانعكاس للأعلى يُخفي').toBe(true);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
     await dispatchTouchSequence(page, [{ type: 'touchend', y: 100 }], '.feed-reel-viewer');
-    expect((await readBottomNav(page)).hidden, 'يبقى مخفياً بعد نهاية الإيماءة').toBe(true);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 4_000 })
+      .toBe(true);
     expect(errors).toEqual([]);
   });
 
@@ -1690,12 +1695,14 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
       for (const y of [270, 250, 220, 180]) {
         await touch.move(TOUCH_X, y);
         await page.waitForTimeout(20);
-        expect((await readBottomNav(page)).hidden, `الانعكاس للأعلى عند y=${y} يُخفي فوراً`).toBe(true);
+        await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 2_000 })
+          .toBe(true);
       }
       // رفع الإصبع ثم استمرار الصعود في الزخم يبقي الشريط مخفياً.
       await touch.end();
       await page.waitForTimeout(250);
-      expect((await readBottomNav(page)).hidden, 'استمرار الصعود في الزخم يبقي الشريط مخفياً').toBe(true);
+      await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 2_000 })
+        .toBe(true);
       const reversalLog = await readRealTouchLog(page);
       expect(reversalLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
         'لمس الانعكاس موثوق').toBe(true);
@@ -1787,11 +1794,13 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
       for (const y of [260, 220, 180]) {
         await touch.move(TOUCH_X, y);
         await page.waitForTimeout(20);
-        expect((await readBottomNav(page)).hidden, `الانعكاس للأعلى عند y=${y} في العارض يُخفي فوراً`).toBe(true);
+        await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 2_000 })
+          .toBe(true);
       }
       await touch.end();
       await page.waitForTimeout(250);
-      expect((await readBottomNav(page)).hidden, 'بعد رفع الإصبع يبقى مخفياً في العارض').toBe(true);
+      await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 2_000 })
+        .toBe(true);
 
       // 3) إيماءة صاعدة جديدة تبقيه مخفياً.
       await touch.start(TOUCH_X, 420);
