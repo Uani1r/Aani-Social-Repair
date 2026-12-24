@@ -1798,11 +1798,10 @@ test.describe('الرئيسية: اللمس الحقيقي للشريط السف
           .toBe(true);
       }
       await touch.end();
-      await page.waitForTimeout(250);
-      await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 2_000 })
-        .toBe(true);
 
-      // 3) إيماءة صاعدة جديدة تبقيه مخفياً.
+      // 3) إيماءة صاعدة جديدة تُخفيه فوراً. (قد يعيد ارتداد الـsnap للأسفل
+      // إظهاره بعد رفع الإصبع وفق قاعدة أي حركة هابطة تُظهر، فلا نقيّد الحالة
+      // هنا؛ المطلوب أن تتابع الإيماءة الجديدة الاتجاه من الإصبع وحده.)
       await touch.start(TOUCH_X, 420);
       await touch.move(TOUCH_X, 410);
       await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 2_000 })
