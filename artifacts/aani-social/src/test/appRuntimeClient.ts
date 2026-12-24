@@ -557,6 +557,63 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
   let currentAccount: Account = ACCOUNTS[config.account];
   let signedOut = false;
   const listeners = new Set<AuthListener>();
+  // In-memory likes for interaction hydration in browser tests (no network).
+  let likesRows: { post_id: string; user_id: string }[] = [];
+
+  function likesBuilder(): AnyRecord {
+    const state: {
+      mode: 'none' | 'insert' | 'delete' | 'select';
+      payload: unknown;
+      postId: string | null;
+      userId: string | null;
+      postIds: string[] | null;
+    } = { mode: 'none', payload: null, postId: null, userId: null, postIds: null };
+
+    const builder: AnyRecord = {};
+    builder.insert = (payload: unknown) => { state.mode = 'insert'; state.payload = payload; return builder; };
+    builder.delete = () => { state.mode = 'delete'; return builder; };
+    builder.select = () => { state.mode = 'select'; return builder; };
+    builder.eq = (col: string, val: unknown) => {
+      if (col === 'post_id') state.postId = String(val);
+      if (col === 'user_id') state.userId = String(val);
+      return builder;
+    };
+    builder.in = (col: string, vals: unknown) => {
+      if (col === 'post_id' && Array.isArray(vals)) state.postIds = vals.map(String);
+      return builder;
+    };
+    for (const method of CHAINABLE_QUERY_METHODS) {
+      if (!builder[method]) builder[method] = () => builder;
+    }
+    const resolveResult = (): StubResult => {
+      if (state.mode === 'insert') {
+        const row = Array.isArray(state.payload) ? state.payload[0] : state.payload;
+        const r = row as { post_id?: string; user_id?: string };
+        const pid = String(r?.post_id ?? '');
+        const uid = String(r?.user_id ?? '');
+        if (pid && uid && !likesRows.some((x) => x.post_id === pid && x.user_id === uid)) {
+          likesRows.push({ post_id: pid, user_id: uid });
+        }
+        return { data: [row], error: null };
+      }
+      if (state.mode === 'delete') {
+        likesRows = likesRows.filter((r) => !(state.postId && r.post_id === state.postId && state.userId && r.user_id === state.userId));
+        return { data: [], error: null };
+      }
+      let rows = likesRows;
+      if (state.postIds) rows = rows.filter((r) => state.postIds!.includes(r.post_id));
+      if (state.postId) rows = rows.filter((r) => r.post_id === state.postId);
+      if (state.userId) rows = rows.filter((r) => r.user_id === state.userId);
+      return { data: rows, error: null };
+    };
+    builder.then = (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
+      Promise.resolve(resolveResult()).then(resolve, reject);
+    builder.catch = (reject: (reason: unknown) => unknown) => Promise.resolve(resolveResult()).catch(reject);
+    builder.finally = (run: () => void) => Promise.resolve(resolveResult()).finally(run);
+    builder.single = () => Promise.resolve({ data: (resolveResult().data as unknown[] | null)?.[0] ?? null, error: null });
+    builder.maybeSingle = () => builder.single();
+    return builder;
+  }
 
   const currentSession = () => (signedOut ? null : sessionFor(currentAccount));
   const currentUser = () => (signedOut ? null : sessionFor(currentAccount).user);
@@ -714,6 +771,7 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       if (table === 'messages' && config.failMessages) {
         return makeErrorResultBuilder({ message: 'test: messages load failed' });
       }
+      if (table === 'likes') return likesBuilder();
       // بقية الجداول: قائمة فارغة أو صف غائب — لا محتوى وهمي في الخلاصة.
       return makeBuilder({ data: [], error: null, count: 0 }, { data: null, error: null });
     },
