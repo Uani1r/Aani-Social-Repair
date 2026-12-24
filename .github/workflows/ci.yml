@@ -160,6 +160,11 @@ jobs:
       - name: Typecheck @workspace/aani-social
         run: pnpm --filter @workspace/aani-social run typecheck
 
+      # عدّاد مشاهدات المنشورات: منطق الوحدة (شروط الظهور 50% لمدة ثانية، منع
+      # التكرار، استثناء صاحب المنشور، وعدم زيادة العدد قبل نجاح التسجيل) بلا شبكة.
+      - name: Unit tests @workspace/aani-social (post views)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/post-views/postViews.test.ts
+
       # قيم بناء وهمية عامة (لا أسرار) لخطوة التحقق التالية فقط: تثبت أن متغيراً
       # من بيئة البناء يصل فعلاً إلى حزمة الواجهة، وهو ما ينقله Docker ARG على
       # Render. بلا هذه القيم يبقى الموقع المنشور بلا CAPTCHA بلا أي خطأ ظاهر.
@@ -2003,6 +2008,13 @@ jobs:
       - name: Run the profile rose badge gesture browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/profile-rose-badge.spec.ts
+
+      # عدّاد مشاهدات المنشورات: شارة العين والعدد في الزاوية السفلية اليمنى،
+      # التسجيل بعد ثانية ظهور، عدم التسجيل لصاحب المنشور أو في شاشة الترتيب،
+      # وظهور العدد للمالك والزائر المسموح له.
+      - name: Run the profile post views browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/post-views.spec.ts --project=chromium --project=webkit
 
       # الاسم الكامل في أنحاء التطبيق: اختبارات واجهة حقيقية تقيس ما يُعرض
       # فعلاً على 320/390/768 (الملف الشخصي، الهوية، رأس المنشور، التعليقات،
