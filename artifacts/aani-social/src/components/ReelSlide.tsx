@@ -905,6 +905,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
             href={`/profile/${encodeURIComponent(post.user_id)}`}
             aria-label={`عرض ملف ${displayName(post.author)}`}
             className="reel-avatar-frame"
+            style={{ pointerEvents: 'auto' }}
           >
             <Avatar profile={post.author} />
           </Link>
