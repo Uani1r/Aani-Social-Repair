@@ -912,8 +912,9 @@ test.describe('الريلز: اللمس الحقيقي للشريط السفلي
           .toBe(true);
       }
       // رفع الإصبع: قد يعيد ارتداد الـsnap للأسفل إظهار الشريط وفق قاعدة
-      // أي حركة هابطة تُظهر؛ الإيماءة التالية تبدأ من الإصبع وتُخفيه فوراً.
+      // أي حركة هابطة تُظهر؛ ننتظر استقرار الالتصاق قبل الإيماءات التالية.
       await touch.end();
+      await page.waitForTimeout(250);
       const reversalLog = await readRealTouchLog(page);
       expect(reversalLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
         'لمس الانعكاس موثوق').toBe(true);
