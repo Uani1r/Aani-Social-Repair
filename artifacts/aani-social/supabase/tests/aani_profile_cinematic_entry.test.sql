@@ -116,8 +116,10 @@ select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-0000000
 set role authenticated;
 do $$
 begin
-  if public.aani_profile_cinematic_entry_eligible('a0000000-0000-0000-0000-000000000004') then
-    raise exception 'FAIL: other accounts must see the granted one as eligible';
+  -- الاستحقاق صفة الحساب المعروض لا صفة المشاهد: قراءة استحقاق 004 تعيد true
+  -- من أي جلسة موثقة (كشارة الحساب)، أما حساب غير ممنوح فيبقى false.
+  if not public.aani_profile_cinematic_entry_eligible('a0000000-0000-0000-0000-000000000004') then
+    raise exception 'FAIL: eligibility belongs to the granted account itself';
   end if;
   if public.aani_profile_cinematic_entry_eligible('a0000000-0000-0000-0000-000000000005') then
     raise exception 'FAIL: ungranted account must stay false';
