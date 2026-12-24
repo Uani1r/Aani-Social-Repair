@@ -304,10 +304,11 @@ begin
       'الحسابات المعتمدة الثلاثة محمية: لا تُمنح ولا تُسحب صلاحياتها من اللوحة.');
   end if;
 
-  -- لا تصعيد: المفوّض لا يمنح ما لا يملكه هو، إلا الصلاحيات الاختيارية
-  -- (gifts.grant و problem_reports.read) التي لا يملكها أحد افتراضياً.
+  -- لا تصعيد: المفوّض لا يمنح ما لا يملكه هو. استثناء واحد فقط:
+  -- admin.gifts.grant (صلاحية الهدايا) يمكن منحها دون امتلاكها. بقية
+  -- الصلاحيات (بما فيها admin.problem_reports.read) تتطلب امتلاك المفوّض.
   if not public.aani_admin_has_permission(p_permission)
-     and not public._aani_admin_is_opt_in(p_permission) then
+     and p_permission <> 'admin.gifts.grant' then
     return public._aani_admin_refuse(
       'grant_permission', v_target, p_permission, p_reason,
       'المفوّض لا يملك هذه الصلاحية ليمنحها.');

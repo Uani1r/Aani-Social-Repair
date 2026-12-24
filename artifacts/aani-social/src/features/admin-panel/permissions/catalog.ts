@@ -181,10 +181,12 @@ export function adminCanDelegatePermission(
   if (targetRole !== 'admin' && !(allowsNormalTarget && targetRole === 'none')) {
     return { allowed: false, reason: 'لا يمكن منح صلاحيات إدارية لغير الحسابات الإدارية.' };
   }
-  // المفوّض لا يمنح ما لا يملكه (الحد الأعلى للمفوّض)،
-  // إلا الصلاحيات الاختيارية (gifts.grant) التي لا يملكها أحد افتراضياً.
-  const def = ADMIN_PERMISSION_BY_KEY.get(key);
-  if (!def?.optIn && !adminHasPermission(delegatorRole, key)) {
+  // المفوّض لا يمنح ما لا يملكه (الحد الأعلى للمفوّض).
+  // استثناء واحد فقط: admin.gifts.grant (صلاحية الهدايا) يمكن منحها
+  // دون امتلاكها. بقية الصلاحيات (بما فيها admin.problem_reports.read)
+  // تتطلب امتلاك المفوّض.
+  const isGiftsGrant = key === 'admin.gifts.grant';
+  if (!isGiftsGrant && !adminHasPermission(delegatorRole, key)) {
     return { allowed: false, reason: 'المفوّض لا يملك هذه الصلاحية ليمنحها.' };
   }
   return { allowed: true };

@@ -111,6 +111,38 @@ reset role;
 select set_config('request.jwt.claims', '{}', false);
 do $$ begin raise notice 'PASS: grant/revoke changes eligibility'; end $$;
 
+-- 2ب) رفض منح admin.gifts.grant من مسؤول لا يملك admin.roles.delegate.
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000001"}', false);
+set role authenticated;
+do $$
+declare v jsonb;
+begin
+  v := public.aani_admin_grant_permission('a0000000-0000-0000-0000-000000000004', 'admin.gifts.grant', 'test', null);
+  if (v ->> 'ok')::boolean is true then
+    raise exception 'FAIL: non-delegate admin granted admin.gifts.grant';
+  end if;
+  raise notice 'PASS: non-delegate cannot grant admin.gifts.grant';
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '{}', false);
+
+-- 2ج) صلاحية بلاغات المشاكل لا يمكن منحها دون امتلاك المفوّض لها.
+select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000002"}', false);
+set role authenticated;
+do $$
+declare v jsonb;
+begin
+  v := public.aani_admin_grant_permission('a0000000-0000-0000-0000-000000000004', 'admin.problem_reports.read', 'test', null);
+  if (v ->> 'ok')::boolean is true then
+    raise exception 'FAIL: problem_reports.read granted without ownership';
+  end if;
+  raise notice 'PASS: problem_reports.read requires ownership';
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '{}', false);
+
 -- 3) إرسال مجاني: لا خصم، price_paid=0، نقاط كاملة، إشعار.
 insert into public.user_wallets (user_id, free_balance, legacy_balance, paid_balance, balance)
 values ('a0000000-0000-0000-0000-000000000002', 50, 0, 0, 50)
