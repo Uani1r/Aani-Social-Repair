@@ -112,6 +112,34 @@ end
 $$;
 reset role;
 
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"a0000000-0000-0000-0000-000000000004"}',
+  false
+);
+set role authenticated;
+do $$
+declare
+  v jsonb;
+begin
+  v := public.aani_admin_actor();
+  if coalesce((v ->> 'panelAccess')::boolean, false) then
+    raise exception
+      'FAIL: cinematic-only beneficiary must not access admin panel: %', v;
+  end if;
+  if not public.aani_profile_cinematic_entry_eligible(
+    'a0000000-0000-0000-0000-000000000004'
+  ) then
+    raise exception
+      'FAIL: cinematic-only beneficiary must retain cinematic entry';
+  end if;
+  raise notice
+    'PASS: cinematic-only account has no panel access and retains entitlement';
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '{}', false);
+
 select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000005"}', false);
 set role authenticated;
 do $$
