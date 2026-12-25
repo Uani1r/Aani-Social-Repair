@@ -272,6 +272,7 @@ interface HarnessRpcParams {
   p_duration_hours?: number | null;
   p_global_enabled?: boolean;
   p_placements?: Array<Record<string, unknown>>;
+  p_sound_id?: string;
 }
 
 const fakeClient = {
