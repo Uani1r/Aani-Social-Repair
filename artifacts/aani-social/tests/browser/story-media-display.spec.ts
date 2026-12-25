@@ -82,6 +82,18 @@ function harnessUrl(params: Record<string, string>): string {
 async function openViewer(page: Page, params: Record<string, string>): Promise<void> {
   await page.goto(harnessUrl(params), { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('story-media-harness')).toBeAttached({ timeout: 15_000 });
+  // لا تُقس قبل تطبيق أنماط التطبيق فعلاً (Tailwind + index.css)؛ وإلا فإن
+  // حالة الانتظار السريعة قد تُقاس قبل وصول الأنماط في WebKit فيظهر هامش
+  // body الافتراضي 8px ويضيق العرض 16px.
+  await expect.poll(
+    () => page.evaluate(() => {
+      const root = document.getElementById('root');
+      return getComputedStyle(document.body).marginTop === '0px'
+        && Boolean(root)
+        && getComputedStyle(root as HTMLElement).display === 'flex';
+    }),
+    { timeout: 15_000 },
+  ).toBe(true);
 }
 
 async function installVideoRoute(page: Page): Promise<void> {
