@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 
 // ============================================================================
 // إثبات عرض وسائط الستوري وأبرز القصص في المتصفح الحقيقي (Chromium + WebKit).
@@ -10,15 +10,19 @@ import { expect, test, type Page } from '@playwright/test';
 // StoryCreationEditor) مع SignedImage/SignedVideo الحقيقيين وTailwind الحقيقي
 // وصور محلية fixture — بلا شبكة ولا ImageKit ولا Supabase.
 //
-// لكل صورة (9:16 طولية، 16:9 عرضية، 1:1 مربعة) وفي كلٍّ من العارض العادي
-// وأبرز القصص، يتحقق من:
-//   - الحاوية تساوي مساحة العارض المتاحة (viewport) في الوضعين الطولي والعرضي.
-//   - صندوق عنصر الوسيط يساوي صندوق الحاوية تماماً.
-//   - object-fit = contain، ونسبة الأبعاد الأصلية محفوظة.
-//   - المحتوى المرئي = أكبر مستطيل ممكن داخل الحاوية وفق النسبة الأصلية،
-//     لا أصغر منه ولا يتجاوز الحاوية، بلا قص ولا تشويه.
-//   - التحويل الافتراضي none (بلا تصغير)، والمحفوظ يطبَّق مرة واحدة ومطابق
-//     تماماً لمصفوفة تحويل معاينة المحرر قبل النشر.
+// لكل وسيط (صورة 9:16، صورة 16:9، صورة 1:1، فيديو 16:9) وفي كلٍّ من عارض
+// الستوري وأبرز القصص، وفي الوضعين الطولي والعرضي، ينفّذ الاختبار مقارنة A/B
+// على العنصر نفسه وبالأبعاد نفسها:
+//   A — contain (السلوك السابق): يحسب المستطيل المرئي المتوقع داخل الحاوية
+//       ويسجّل الفراغ الناتج عن الاحتواء.
+//   B — cover (السلوك المطلوب المطابق لمعاينة المحرر): يتحقق من أن المحتوى
+//       يملأ الحاوية كاملة بنسبة أبعاده الأصلية (scale = max) بلا تشويه.
+// الحساب كله من naturalWidth/naturalHeight الفعليين وأبعاد الحاوية الفعلية
+// ومن getComputedStyle().objectFit، لا من قيم نظرية ثابتة.
+// ويتحقق أيضاً من:
+//   - صندوق عنصر الوسيط يساوي صندوق الحاوية، والحاوية تساوي مساحة العارض.
+//   - لا تحويل افتراضي ولا تحويل على أي عنصر أب.
+//   - التحويل المحفوظ يطبَّق مرة واحدة ومطابق تماماً لمصفوفة معاينة المحرر.
 //   - حالة انتظار SignedImage لا تغيّر أبعاد صندوق العرض.
 //   - ترتيب الطبقات محفوظ: الوسيط في الخلفية والتقدم والرأس فوقه.
 // ============================================================================
@@ -37,6 +41,19 @@ const PHONE = { width: 390, height: 844 };
 const LANDSCAPE = { width: 844, height: 390 };
 
 type Rect = { x: number; y: number; width: number; height: number };
+type FitMode = 'contain' | 'cover';
+
+type FitMeasurement = {
+  mode: string;
+  scale: number;
+  contentRect: Rect;
+  visibleRect: Rect;
+  uncoveredWidth: number;
+  uncoveredHeight: number;
+  uncoveredArea: number;
+  coverage: number;
+  aspectRatio: number;
+};
 
 type Measurement = {
   viewport: { width: number; height: number };
@@ -46,6 +63,7 @@ type Measurement = {
   mediaRect: Rect;
   natural: { width: number; height: number };
   objectFit: string;
+  fit: FitMeasurement;
   transform: string;
   transformOrigin: string;
   position: string;
@@ -148,6 +166,44 @@ async function measure(page: Page, mode: 'story' | 'highlight' | 'editor'): Prom
         width: (media as HTMLImageElement).naturalWidth,
         height: (media as HTMLImageElement).naturalHeight,
       };
+    const containerRect = container.getBoundingClientRect();
+    const mediaRect = media.getBoundingClientRect();
+    const fitNaturalWidth = natural.width > 0 ? natural.width : 1;
+    const fitNaturalHeight = natural.height > 0 ? natural.height : 1;
+
+    // المستطيل المرئي المتوقع من القياسات الفعلية (natural + الحاوية) ونمط
+    // object-fit المحسوب فعلاً في المتصفح — لا قيم نظرية ثابتة.
+    const containScale = Math.min(
+      containerRect.width / fitNaturalWidth,
+      containerRect.height / fitNaturalHeight,
+    );
+    const coverScale = Math.max(
+      containerRect.width / fitNaturalWidth,
+      containerRect.height / fitNaturalHeight,
+    );
+    const fitScale = style.objectFit === 'cover' ? coverScale : containScale;
+    const contentWidth = fitNaturalWidth * fitScale;
+    const contentHeight = fitNaturalHeight * fitScale;
+    const contentX = containerRect.x + (containerRect.width - contentWidth) / 2;
+    const contentY = containerRect.y + (containerRect.height - contentHeight) / 2;
+    const visibleWidth = Math.min(contentWidth, containerRect.width);
+    const visibleHeight = Math.min(contentHeight, containerRect.height);
+    const visibleX = containerRect.x + (containerRect.width - visibleWidth) / 2;
+    const visibleY = containerRect.y + (containerRect.height - visibleHeight) / 2;
+    const fit = {
+      mode: style.objectFit,
+      scale: fitScale,
+      contentRect: { x: contentX, y: contentY, width: contentWidth, height: contentHeight },
+      visibleRect: { x: visibleX, y: visibleY, width: visibleWidth, height: visibleHeight },
+      uncoveredWidth: Math.max(0, containerRect.width - contentWidth),
+      uncoveredHeight: Math.max(0, containerRect.height - contentHeight),
+      uncoveredArea: Math.max(
+        0,
+        containerRect.width * containerRect.height - visibleWidth * visibleHeight,
+      ),
+      coverage: (visibleWidth * visibleHeight) / (containerRect.width * containerRect.height),
+      aspectRatio: contentWidth / contentHeight,
+    };
 
     const parseZ = (value: string): number => {
       const parsed = Number(value);
@@ -223,11 +279,12 @@ async function measure(page: Page, mode: 'story' | 'highlight' | 'editor'): Prom
     return {
       viewport: { width: window.innerWidth, height: window.innerHeight },
       dialog: dialog ? toRect(dialog.getBoundingClientRect()) : null,
-      container: toRect(container.getBoundingClientRect()),
+      container: toRect(containerRect),
       mediaBox: { width: media.offsetWidth, height: media.offsetHeight },
-      mediaRect: toRect(media.getBoundingClientRect()),
+      mediaRect: toRect(mediaRect),
       natural,
       objectFit: style.objectFit,
+      fit,
       transform: style.transform,
       transformOrigin: style.transformOrigin,
       position: style.position,
@@ -276,56 +333,196 @@ async function measureTransform(page: Page, selector: string) {
   }, selector);
 }
 
-function expectContainerAndMaxContainFit(
-  measurement: Measurement,
-  expectedNatural: { width: number; height: number },
-  label: string,
-): void {
+// يُبدّل object-fit مؤقتاً على عنصر الوسيط نفسه لقياس سلوك A (contain) ثم
+// يُعيده فارغاً ليعود صنف المكوّن الحقيقي object-cover لسلوك B.
+async function setMediaObjectFit(
+  page: Page,
+  mode: 'story' | 'highlight' | 'editor',
+  fit: FitMode | null,
+): Promise<void> {
+  await page.evaluate(({ viewerMode, value }) => {
+    const media = (viewerMode === 'editor'
+      ? document.querySelector('[data-story-media="true"]')
+      : document.querySelector('[role="dialog"] [data-aani-media-state]')) as HTMLElement | null;
+    if (!media) throw new Error('media element not found');
+    media.style.objectFit = value ?? '';
+  }, { viewerMode: mode, value: fit });
+}
+
+function expectViewerContainer(measurement: Measurement, label: string): void {
   expect(measurement.dialog, `${label}: عارض القصة غير موجود`).not.toBeNull();
   expect(measurement.container.width, `${label}: عرض الحاوية لا يساوي عرض الشاشة`).toBeCloseTo(measurement.viewport.width, 0);
   expect(measurement.container.height, `${label}: ارتفاع الحاوية لا يساوي ارتفاع الشاشة`).toBeCloseTo(measurement.viewport.height, 0);
-  expect(measurement.container.x, `${label}: الحاوية ليست في أعلى الشاشة`).toBeCloseTo(0, 0);
-  expect(measurement.container.y, `${label}: الحاوية ليست في يسار الشاشة`).toBeCloseTo(0, 0);
+  expect(measurement.container.x, `${label}: الحاوية ليست في يسار الشاشة`).toBeCloseTo(0, 0);
+  expect(measurement.container.y, `${label}: الحاوية ليست في أعلى الشاشة`).toBeCloseTo(0, 0);
   if (measurement.dialog) {
     expect(measurement.dialog.width, `${label}: العارض لا يملأ عرض الشاشة`).toBeCloseTo(measurement.viewport.width, 0);
     expect(measurement.dialog.height, `${label}: العارض لا يملأ ارتفاع الشاشة`).toBeCloseTo(measurement.viewport.height, 0);
   }
-
-  expect(measurement.mediaBox.width, `${label}: صندوق الوسيط لا يملأ عرض الحاوية`).toBeCloseTo(measurement.container.width, 0);
-  expect(measurement.mediaBox.height, `${label}: صندوق الوسيط لا يملأ ارتفاع الحاوية`).toBeCloseTo(measurement.container.height, 0);
+  expect(measurement.mediaBox.width, `${label}: صندوق الوسيط لا يساوي عرض الحاوية`).toBeCloseTo(measurement.container.width, 0);
+  expect(measurement.mediaBox.height, `${label}: صندوق الوسيط لا يساوي ارتفاع الحاوية`).toBeCloseTo(measurement.container.height, 0);
   expect(measurement.position, `${label}: الوسيط ليس مثبتاً على صندوق الحاوية`).toBe('absolute');
-  expect(measurement.objectFit, `${label}: object-fit ليس contain`).toBe('contain');
+}
 
-  expect(measurement.natural.width, `${label}: العرض الطبيعي تغيّر`).toBe(expectedNatural.width);
-  expect(measurement.natural.height, `${label}: الارتفاع الطبيعي تغيّر`).toBe(expectedNatural.height);
+function expectFitMatchesMode(
+  measurement: Measurement,
+  mode: FitMode,
+  label: string,
+): void {
+  expect(measurement.objectFit, `${label}: getComputedStyle().objectFit ليس ${mode}`).toBe(mode);
+  expect(measurement.fit.mode, `${label}: نمط الملاءمة المقروء من المتصفح ليس ${mode}`).toBe(mode);
 
-  const fitScale = Math.min(
-    measurement.container.width / expectedNatural.width,
-    measurement.container.height / expectedNatural.height,
+  const { natural, container } = measurement;
+  expect(natural.width, `${label}: العرض الطبيعي غير معروف`).toBeGreaterThan(0);
+  expect(natural.height, `${label}: الارتفاع الطبيعي غير معروف`).toBeGreaterThan(0);
+
+  const containScale = Math.min(
+    container.width / natural.width,
+    container.height / natural.height,
   );
-  const expectedWidth = expectedNatural.width * fitScale;
-  const expectedHeight = expectedNatural.height * fitScale;
+  const coverScale = Math.max(
+    container.width / natural.width,
+    container.height / natural.height,
+  );
+  const expectedScale = mode === 'cover' ? coverScale : containScale;
+  const expectedWidth = natural.width * expectedScale;
+  const expectedHeight = natural.height * expectedScale;
 
-  // أكبر مستطيل ممكن: أحد البعدين يملأ الحاوية كاملة والآخر لا يتجاوزها.
-  expect(Math.max(expectedWidth / measurement.container.width, expectedHeight / measurement.container.height))
-    .toBeCloseTo(1, 3);
-  expect(expectedWidth, `${label}: العرض المرئي المحسوب يتجاوز الحاوية`).toBeLessThanOrEqual(measurement.container.width + 0.5);
-  expect(expectedHeight, `${label}: الارتفاع المرئي المحسوب يتجاوز الحاوية`).toBeLessThanOrEqual(measurement.container.height + 0.5);
-  expect(Math.min(expectedWidth, expectedHeight), `${label}: المحتوى المرئي أصغر من اللازم`).toBeGreaterThan(0);
+  expect(measurement.fit.scale, `${label}: معامل الملاءمة المحسوب من المتصفح`).toBeCloseTo(expectedScale, 5);
+  expect(measurement.fit.contentRect.width, `${label}: عرض المحتوى المرسوم`).toBeCloseTo(expectedWidth, 2);
+  expect(measurement.fit.contentRect.height, `${label}: ارتفاع المحتوى المرسوم`).toBeCloseTo(expectedHeight, 2);
 
   // نسبة الأبعاد الأصلية محفوظة (لا تشويه).
   expect(expectedWidth / expectedHeight, `${label}: نسبة العرض إلى الارتفاع تغيّرت`).toBeCloseTo(
-    expectedNatural.width / expectedNatural.height,
+    natural.width / natural.height,
+    4,
+  );
+  expect(measurement.fit.aspectRatio, `${label}: نسبة المحتوى المرسوم تغيّرت`).toBeCloseTo(
+    natural.width / natural.height,
     4,
   );
 
-  // بلا تحويل: صندوق العنصر نفسه يطابق الحاوية تماماً ولا يوجد قصّ (contain).
-  if (measurement.transform === 'none') {
-    expect(measurement.mediaRect.x, `${label}: إزاحة أفقية غير متوقعة للوسيط`).toBeCloseTo(measurement.container.x, 0);
-    expect(measurement.mediaRect.y, `${label}: إزاحة رأسية غير متوقعة للوسيط`).toBeCloseTo(measurement.container.y, 0);
-    expect(measurement.mediaRect.width, `${label}: عرض الوسيط المرسوم لا يطابق الحاوية`).toBeCloseTo(measurement.container.width, 0);
-    expect(measurement.mediaRect.height, `${label}: ارتفاع الوسيط المرسوم لا يطابق الحاوية`).toBeCloseTo(measurement.container.height, 0);
+  // المحتوى المرسوم متمركز في الحاوية.
+  expect(measurement.fit.contentRect.x + expectedWidth / 2, `${label}: المحتوى غير متمركز أفقياً`)
+    .toBeCloseTo(container.x + container.width / 2, 1);
+  expect(measurement.fit.contentRect.y + expectedHeight / 2, `${label}: المحتوى غير متمركز رأسياً`)
+    .toBeCloseTo(container.y + container.height / 2, 1);
+
+  if (mode === 'cover') {
+    // يملأ الحاوية كاملة: أحد البعدين يساوي الحاوية والآخر لا يقل عنها.
+    expect(expectedWidth, `${label}: العرض لا يملأ الحاوية`).toBeGreaterThanOrEqual(container.width - 0.5);
+    expect(expectedHeight, `${label}: الارتفاع لا يملأ الحاوية`).toBeGreaterThanOrEqual(container.height - 0.5);
+    expect(
+      Math.min(expectedWidth / container.width, expectedHeight / container.height),
+      `${label}: cover لا يملأ أحد البعدين تماماً`,
+    ).toBeCloseTo(1, 3);
+    expect(measurement.fit.visibleRect.x, `${label}: المستطيل المرئي لا يبدأ من يسار الحاوية`).toBeCloseTo(container.x, 1);
+    expect(measurement.fit.visibleRect.y, `${label}: المستطيل المرئي لا يبدأ من أعلى الحاوية`).toBeCloseTo(container.y, 1);
+    expect(measurement.fit.visibleRect.width, `${label}: المستطيل المرئي لا يملأ العرض`).toBeCloseTo(container.width, 1);
+    expect(measurement.fit.visibleRect.height, `${label}: المستطيل المرئي لا يملأ الارتفاع`).toBeCloseTo(container.height, 1);
+    expect(measurement.fit.coverage, `${label}: تغطية cover لا تساوي 100%`).toBeCloseTo(1, 4);
+    expect(measurement.fit.uncoveredArea, `${label}: بقي فراغ في cover`).toBeCloseTo(0, 1);
+  } else {
+    // contain: أكبر مستطيل كامل داخل الحاوية مع بقاء فراغ على المحور الناقص.
+    expect(expectedWidth, `${label}: العرض المرئي المحسوب يتجاوز الحاوية`).toBeLessThanOrEqual(container.width + 0.5);
+    expect(expectedHeight, `${label}: الارتفاع المرئي المحسوب يتجاوز الحاوية`).toBeLessThanOrEqual(container.height + 0.5);
+    expect(
+      Math.max(expectedWidth / container.width, expectedHeight / container.height),
+      `${label}: contain لا يلامس أحد البعدين`,
+    ).toBeCloseTo(1, 3);
+    expect(measurement.fit.visibleRect.width, `${label}: عرض المستطيل المرئي في contain`).toBeCloseTo(expectedWidth, 2);
+    expect(measurement.fit.visibleRect.height, `${label}: ارتفاع المستطيل المرئي في contain`).toBeCloseTo(expectedHeight, 2);
+    expect(measurement.fit.coverage, `${label}: تغطية contain تجاوزت الحاوية`).toBeLessThanOrEqual(1 + 1e-6);
+    const expectedUncoveredWidth = Math.max(0, container.width - expectedWidth);
+    const expectedUncoveredHeight = Math.max(0, container.height - expectedHeight);
+    const expectedUncoveredArea = Math.max(
+      0,
+      container.width * container.height - measurement.fit.visibleRect.width * measurement.fit.visibleRect.height,
+    );
+    expect(measurement.fit.uncoveredWidth, `${label}: الفراغ الأفقي في contain`).toBeCloseTo(expectedUncoveredWidth, 2);
+    expect(measurement.fit.uncoveredHeight, `${label}: الفراغ الرأسي في contain`).toBeCloseTo(expectedUncoveredHeight, 2);
+    expect(measurement.fit.uncoveredArea, `${label}: المساحة الفارغة في contain`).toBeCloseTo(expectedUncoveredArea, 2);
+    expect(
+      expectedUncoveredWidth > 0.5 || expectedUncoveredHeight > 0.5,
+      `${label}: لا يوجد فراغ متوقع في contain`,
+    ).toBe(true);
   }
+}
+
+function isOnAllSidesEqual(a: Measurement, b: Measurement): boolean {
+  return Math.abs(a.container.width - b.container.width) < 0.5
+    && Math.abs(a.container.height - b.container.height) < 0.5
+    && Math.abs(a.mediaBox.width - b.mediaBox.width) < 0.5
+    && Math.abs(a.mediaBox.height - b.mediaBox.height) < 0.5
+    && a.natural.width === b.natural.width
+    && a.natural.height === b.natural.height;
+}
+
+async function expectAbaComparison(
+  page: Page,
+  mode: 'story' | 'highlight',
+  label: string,
+  testInfo: TestInfo,
+  expectedNatural?: { width: number; height: number },
+): Promise<void> {
+  // B: سلوك المكوّن الحقيقي (object-cover من الصنف).
+  const coverBefore = await measure(page, mode);
+  if (expectedNatural) {
+    expect(coverBefore.natural.width, `${label}: العرض الطبيعي للـfixture تغيّر`).toBe(expectedNatural.width);
+    expect(coverBefore.natural.height, `${label}: الارتفاع الطبيعي للـfixture تغيّر`).toBe(expectedNatural.height);
+  }
+  expectViewerContainer(coverBefore, `${label} B (cover)`);
+  expectFitMatchesMode(coverBefore, 'cover', `${label} B (cover)`);
+  expect(coverBefore.transform, `${label}: تحويل افتراضي غير متوقع`).toBe('none');
+  expect(coverBefore.ancestorTransforms, `${label}: تحويل إضافي على عنصر أب`).toEqual([]);
+
+  // A: السلوك السابق object-contain على العنصر نفسه والأبعاد نفسها.
+  await setMediaObjectFit(page, mode, 'contain');
+  const contain = await measure(page, mode);
+  expect(contain.objectFit, `${label}: فشل ضبط A على contain`).toBe('contain');
+  expectViewerContainer(contain, `${label} A (contain)`);
+  expectFitMatchesMode(contain, 'contain', `${label} A (contain)`);
+  expect(contain.transform, `${label}: تحويل افتراضي غير متوقع في A`).toBe('none');
+  expect(contain.ancestorTransforms, `${label}: تحويل إضافي على عنصر أب في A`).toEqual([]);
+  expect(isOnAllSidesEqual(contain, coverBefore), `${label}: A وB ليسا على العنصر والأبعاد نفسها`).toBe(true);
+
+  // إعادة الصنف الأصلي والتحقق أن B الحقيقي عاد كما كان.
+  await setMediaObjectFit(page, mode, null);
+  const coverAfter = await measure(page, mode);
+  expect(coverAfter.objectFit, `${label}: لم يعد cover بعد إزالة ضبط A`).toBe('cover');
+  expectViewerContainer(coverAfter, `${label} B (cover restored)`);
+  expectFitMatchesMode(coverAfter, 'cover', `${label} B (cover restored)`);
+  expect(isOnAllSidesEqual(coverAfter, coverBefore), `${label}: قياس B تغيّر بعد إزالة ضبط A`).toBe(true);
+
+  console.log(
+    `[story-media A/B] ${testInfo.project.name} | ${label} | natural=${coverBefore.natural.width}x${coverBefore.natural.height}`
+    + ` | container=${coverBefore.container.width.toFixed(2)}x${coverBefore.container.height.toFixed(2)}`
+    + ` | A contain: visible=${contain.fit.visibleRect.width.toFixed(2)}x${contain.fit.visibleRect.height.toFixed(2)}`
+    + ` empty=${contain.fit.uncoveredWidth.toFixed(2)}x${contain.fit.uncoveredHeight.toFixed(2)}`
+    + ` (${(contain.fit.uncoveredArea).toFixed(1)}px², coverage=${(contain.fit.coverage * 100).toFixed(2)}%)`
+    + ` | B cover: rendered=${coverBefore.fit.contentRect.width.toFixed(2)}x${coverBefore.fit.contentRect.height.toFixed(2)}`
+    + ` visible=${coverBefore.fit.visibleRect.width.toFixed(2)}x${coverBefore.fit.visibleRect.height.toFixed(2)}`
+    + ` coverage=${(coverBefore.fit.coverage * 100).toFixed(2)}%`,
+  );
+}
+
+async function expectAbaInBothOrientations(
+  page: Page,
+  mode: 'story' | 'highlight',
+  label: string,
+  testInfo: TestInfo,
+  expectedNatural?: { width: number; height: number },
+): Promise<void> {
+  await expectAbaComparison(page, mode, `${label} طولي`, testInfo, expectedNatural);
+
+  await page.setViewportSize(LANDSCAPE);
+  await expect.poll(async () => (await measure(page, mode)).container.width)
+    .toBeCloseTo(LANDSCAPE.width, 0);
+  await expectAbaComparison(page, mode, `${label} عرضي`, testInfo, expectedNatural);
+
+  await page.setViewportSize(PHONE);
+  await expect.poll(async () => (await measure(page, mode)).container.width)
+    .toBeCloseTo(PHONE.width, 0);
 }
 
 async function expectLayersAboveMedia(measurement: Measurement, label: string): Promise<void> {
@@ -338,55 +535,38 @@ async function expectLayersAboveMedia(measurement: Measurement, label: string): 
   expect(measurement.header!.hasOwnerName, `${label}: اسم صاحب القصة غير موجود في الرأس`).toBe(true);
 }
 
-test.describe('عرض وسائط الستوري وأبرز القصص بأكبر حجم ممكن', () => {
+test.describe('عرض وسائط الستوري وأبرز القصص مطابق لمعاينة المحرر', () => {
   for (const imageCase of IMAGE_CASES) {
-    test(`عارض الستوري: صورة ${imageCase.label} تملأ الحاوية بأكبر مستطيل contain بلا قص`, async ({ page }) => {
-      await openViewer(page, { viewer: 'story', media: imageCase.url });
-      await waitForReadyMedia(page, 'viewer');
-
-      const portrait = await measure(page, 'story');
-      expectContainerAndMaxContainFit(portrait, { width: imageCase.width, height: imageCase.height }, `ستوري ${imageCase.label} طولي`);
-      expect(portrait.transform, 'التحويل الافتراضي يجب أن يكون none').toBe('none');
-
-      await page.setViewportSize(LANDSCAPE);
-      await expect.poll(async () => (await measure(page, 'story')).container.width).toBeCloseTo(LANDSCAPE.width, 0);
-      const landscape = await measure(page, 'story');
-      expectContainerAndMaxContainFit(landscape, { width: imageCase.width, height: imageCase.height }, `ستوري ${imageCase.label} عرضي`);
-      expect(landscape.transform, 'التحويل الافتراضي يجب أن يكون none').toBe('none');
-    });
-
-    test(`عارض أبرز القصص: صورة ${imageCase.label} تملأ الحاوية بأكبر مستطيل contain بلا قص`, async ({ page }) => {
-      await openViewer(page, { viewer: 'highlight', media: imageCase.url });
-      await waitForReadyMedia(page, 'viewer');
-
-      const portrait = await measure(page, 'highlight');
-      expectContainerAndMaxContainFit(portrait, { width: imageCase.width, height: imageCase.height }, `أبرز القصص ${imageCase.label} طولي`);
-      expect(portrait.transform, 'التحويل الافتراضي يجب أن يكون none').toBe('none');
-
-      await page.setViewportSize(LANDSCAPE);
-      await expect.poll(async () => (await measure(page, 'highlight')).container.width).toBeCloseTo(LANDSCAPE.width, 0);
-      const landscape = await measure(page, 'highlight');
-      expectContainerAndMaxContainFit(landscape, { width: imageCase.width, height: imageCase.height }, `أبرز القصص ${imageCase.label} عرضي`);
-      expect(landscape.transform, 'التحويل الافتراضي يجب أن يكون none').toBe('none');
-    });
+    for (const viewerMode of ['story', 'highlight'] as const) {
+      const viewerLabel = viewerMode === 'story' ? 'عارض الستوري' : 'عارض أبرز القصص';
+      test(`${viewerLabel}: صورة ${imageCase.label} — A/B contain ثم cover في الطولي والعرضي`, async ({ page }, testInfo) => {
+        await openViewer(page, { viewer: viewerMode, media: imageCase.url });
+        await waitForReadyMedia(page, 'viewer');
+        await expectAbaInBothOrientations(
+          page,
+          viewerMode,
+          `${viewerLabel} ${imageCase.label}`,
+          testInfo,
+          { width: imageCase.width, height: imageCase.height },
+        );
+      });
+    }
   }
 
-  test('فيديو الستوري وفيديو أبرز القصص يملآن الحاوية بنسبة أبعاد الفيديو', async ({ page }) => {
+  test('فيديو 16:9 في الستوري وأبرز القصص — A/B contain ثم cover في الطولي والعرضي', async ({ page }, testInfo) => {
     await installVideoRoute(page);
 
     await openViewer(page, { viewer: 'story', media: VIDEO_URL, type: 'video' });
     await waitForReadyMedia(page, 'viewer');
     const storyVideo = await measure(page, 'story');
-    expect(storyVideo.mediaTag).toBe('VIDEO');
-    expectContainerAndMaxContainFit(storyVideo, storyVideo.natural, 'فيديو الستوري');
-    expect(storyVideo.transform, 'التحويل الافتراضي للفيديو يجب أن يكون none').toBe('none');
+    expect(storyVideo.mediaTag, 'وسيط الستوري ليس فيديو').toBe('VIDEO');
+    await expectAbaInBothOrientations(page, 'story', 'فيديو الستوري 16:9', testInfo);
 
     await openViewer(page, { viewer: 'highlight', media: VIDEO_URL, type: 'video' });
     await waitForReadyMedia(page, 'viewer');
     const highlightVideo = await measure(page, 'highlight');
-    expect(highlightVideo.mediaTag).toBe('VIDEO');
-    expectContainerAndMaxContainFit(highlightVideo, highlightVideo.natural, 'فيديو أبرز القصص');
-    expect(highlightVideo.transform, 'التحويل الافتراضي للفيديو في أبرز القصص يجب أن يكون none').toBe('none');
+    expect(highlightVideo.mediaTag, 'وسيط أبرز القصص ليس فيديو').toBe('VIDEO');
+    await expectAbaInBothOrientations(page, 'highlight', 'فيديو أبرز القصص 16:9', testInfo);
   });
 
   test('التحويلات: لا تصغير افتراضي، والمحفوظ يطبَّق مرة واحدة ومطابق لمعاينة المحرر', async ({ page }) => {
@@ -395,12 +575,15 @@ test.describe('عرض وسائط الستوري وأبرز القصص بأكبر
     await waitForReadyMedia(page, 'viewer');
     const defaultViewer = await measureTransform(page, '[role="dialog"] [data-aani-media-state]');
     expect(defaultViewer.transform, 'العارض يطبّق تحويلاً افتراضياً بلا media-transform').toBe('none');
+    expect(defaultViewer.objectFit, 'العارض الافتراضي ليس cover').toBe('cover');
     const defaultViewerMeasurement = await measure(page, 'story');
-    expectContainerAndMaxContainFit(defaultViewerMeasurement, { width: 900, height: 1600 }, 'التحويل الافتراضي');
+    expectViewerContainer(defaultViewerMeasurement, 'التحويل الافتراضي');
+    expectFitMatchesMode(defaultViewerMeasurement, 'cover', 'التحويل الافتراضي');
 
     await openViewer(page, { viewer: 'editor', media: imageCaseUrl('portrait-9x16'), transform: '0' });
     await waitForReadyMedia(page, 'editor');
     const defaultPreview = await measureTransform(page, '[data-story-media="true"]');
+    expect(defaultPreview.objectFit, 'المعاينة الافتراضية ليست cover').toBe('cover');
     expect(defaultPreview.matrix, 'المعاينة الافتراضية ليست هوية بلا تصغير').not.toBeNull();
     expect(defaultPreview.matrix!.a).toBeCloseTo(1, 4);
     expect(defaultPreview.matrix!.b).toBeCloseTo(0, 4);
@@ -413,13 +596,14 @@ test.describe('عرض وسائط الستوري وأبرز القصص بأكبر
     await openViewer(page, { viewer: 'editor', media: imageCaseUrl('landscape-16x9'), transform: '1' });
     await waitForReadyMedia(page, 'editor');
     const preview = await measureTransform(page, '[data-story-media="true"]');
+    expect(preview.objectFit, 'معاينة المحرر ليست cover').toBe('cover');
     expect(preview.matrix, 'معاينة المحرر لا تطبّق التحويل المحفوظ').not.toBeNull();
 
     await openViewer(page, { viewer: 'story', media: imageCaseUrl('landscape-16x9'), transform: '1' });
     await waitForReadyMedia(page, 'viewer');
     const viewer = await measureTransform(page, '[role="dialog"] [data-aani-media-state]');
     expect(viewer.matrix, 'العارض لا يطبّق التحويل المحفوظ').not.toBeNull();
-    expect(viewer.objectFit, 'الوسيط في العارض ليس contain').toBe('contain');
+    expect(viewer.objectFit, 'الوسيط في العارض ليس cover').toBe('cover');
     const [rawOriginX, rawOriginY] = viewer.transformOrigin.split(/\s+/);
     const originX = rawOriginX?.endsWith('%')
       ? (Number.parseFloat(rawOriginX) / 100) * viewer.box.width
@@ -460,7 +644,7 @@ test.describe('عرض وسائط الستوري وأبرز القصص بأكبر
     expect(storyMeasurement.container.height, 'حاوية الانتظار لا تساوي ارتفاع الشاشة').toBeCloseTo(PHONE.height, 0);
     expect(storyMeasurement.mediaBox.width, 'انتظار الصورة غيّر عرض صندوق العرض').toBeCloseTo(storyMeasurement.container.width, 0);
     expect(storyMeasurement.mediaBox.height, 'انتظار الصورة غيّر ارتفاع صندوق العرض').toBeCloseTo(storyMeasurement.container.height, 0);
-    expect(storyMeasurement.objectFit, 'بديل الانتظار لا يحفظ object-fit contain').toBe('contain');
+    expect(storyMeasurement.objectFit, 'بديل الانتظار لا يحفظ object-fit cover').toBe('cover');
     expect(storyMeasurement.position, 'بديل الانتظار لا يملأ صندوق الحاوية').toBe('absolute');
 
     await openViewer(page, { viewer: 'highlight', media: PENDING_MEDIA, pending: '1' });
@@ -472,7 +656,7 @@ test.describe('عرض وسائط الستوري وأبرز القصص بأكبر
     expect(highlightMeasurement.container.height, 'حاوية الانتظار في أبرز القصص لا تساوي ارتفاع الشاشة').toBeCloseTo(PHONE.height, 0);
     expect(highlightMeasurement.mediaBox.width, 'انتظار الصورة غيّر عرض صندوق أبرز القصص').toBeCloseTo(highlightMeasurement.container.width, 0);
     expect(highlightMeasurement.mediaBox.height, 'انتظار الصورة غيّر ارتفاع صندوق أبرز القصص').toBeCloseTo(highlightMeasurement.container.height, 0);
-    expect(highlightMeasurement.objectFit, 'بديل الانتظار في أبرز القصص ليس contain').toBe('contain');
+    expect(highlightMeasurement.objectFit, 'بديل الانتظار في أبرز القصص ليس cover').toBe('cover');
     expect(highlightMeasurement.position, 'بديل الانتظار في أبرز القصص لا يملأ الحاوية').toBe('absolute');
   });
 

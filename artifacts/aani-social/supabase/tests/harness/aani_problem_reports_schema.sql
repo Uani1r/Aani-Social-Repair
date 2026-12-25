@@ -100,6 +100,15 @@ as $$
   select false
 $$;
 
+create or replace function public.aani_admin_is_suspended(p_user_id uuid)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select false
+$$;
+
 -- حساب محمي واحد في الاختبار (كما في الحسابات الثلاثة المعتمدة).
 create or replace function public._aani_admin_is_protected(p_user_id uuid)
 returns boolean
