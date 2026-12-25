@@ -69,6 +69,38 @@ const appealState: { status: string } = { status: 'new' };
 /** بلاغ واحد قابل للحسم: القرار يغيّر ما تعيده القائمة بعده. */
 const REPORT_ID = '80000000-0000-4000-8000-000000000001';
 const reportState: { status: string } = { status: 'pending' };
+/** إعدادات الإعلانات: تُقرأ وتُكتب في الذاكرة كما يعيدها الخادم. */
+const adsState = {
+  globalEnabled: true,
+  updatedAt: '2026-12-01T10:00:00.000Z',
+  placements: {
+    stories: { enabled: true, maxPerDay: 4, insertAfterItems: 6, minIntervalItems: 3 },
+    home_feed: { enabled: true, maxPerDay: 5, insertAfterItems: 4, minIntervalItems: 2 },
+    reels: { enabled: false, maxPerDay: 2, insertAfterItems: 3, minIntervalItems: 2 },
+  } as Record<string, { enabled: boolean; maxPerDay: number; insertAfterItems: number; minIntervalItems: number }>,
+};
+const adsSaveFail = params.get('ads-save-fail') === '1';
+const adsResponse = () => ({
+  data: {
+    ok: true,
+    global_enabled: adsState.globalEnabled,
+    updated_at: adsState.updatedAt,
+    // مفاتيح الاستجابة مقصودة بترتيب غير ثابت: الواجهة هي التي تثبّت الترتيب.
+    placements: Object.fromEntries(
+      ['stories', 'home_feed', 'reels'].map((placement) => {
+        const item = adsState.placements[placement];
+        return [placement, {
+          placement,
+          enabled: item.enabled,
+          max_ads_per_user_per_day: item.maxPerDay,
+          insert_after_items: item.insertAfterItems,
+          min_interval_items: item.minIntervalItems,
+        }];
+      }),
+    ),
+  },
+  error: null,
+});
 /**
  * حالة وسام الوردة لكل حساب كما يعيدها الخادم: تُقرأ لتحديد الزر، ويغيّرها
  * المنح والسحب فقط. لا تُخترع حالة من الواجهة.
@@ -207,6 +239,8 @@ interface HarnessRpcParams {
   p_action?: string;
   p_reason?: string;
   p_duration_hours?: number | null;
+  p_global_enabled?: boolean;
+  p_placements?: Array<Record<string, unknown>>;
 }
 
 const fakeClient = {
@@ -588,6 +622,29 @@ const fakeClient = {
           ? 'rejected'
           : 'under_review';
       return { data: { ok: true, decision }, error: null };
+    }
+
+    if (name === 'aani_admin_ads_settings') {
+      return adsResponse();
+    }
+
+    if (name === 'aani_admin_ads_update_settings') {
+      if (adsSaveFail) {
+        return { data: null, error: { message: 'تعذّر حفظ إعدادات الإعلانات.' } };
+      }
+      adsState.globalEnabled = query.p_global_enabled === true;
+      const incoming = Array.isArray(query.p_placements) ? query.p_placements : [];
+      for (const row of incoming) {
+        const placement = String(row.placement ?? '');
+        const target = adsState.placements[placement];
+        if (!target) continue;
+        target.enabled = row.enabled === true;
+        target.maxPerDay = Number(row.max_ads_per_user_per_day);
+        target.insertAfterItems = Number(row.insert_after_items);
+        target.minIntervalItems = Number(row.min_interval_items);
+      }
+      adsState.updatedAt = '2026-12-25T12:00:00.000Z';
+      return adsResponse();
     }
 
     return { data: null, error: new Error(`unexpected rpc: ${name}`) };

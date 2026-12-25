@@ -6,38 +6,30 @@
  *
  * - كل قراءة وكتابة عبر RPC خادم يتحقق من `admin.ads.manage` ويسجّل التدقيق.
  * - لا علاقة لهذا القسم بـ«اكسب مجاناً» ولا بإعلانات المكافأة ولا بمنح العملات.
- * - حالة المزوّد تُعرض كما هي من بيئة البناء: بلا معرّفات لا إعلان ولا ادّعاء.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
-import { Capacitor } from '@capacitor/core';
-
-import { isWebAdConfigured, isWebRewardedConfigured, type AdPlacement } from '@/lib/ads';
-import {
-  adsDiagnostics,
-  describeAdPlacementState,
-  describePopularityBannerState,
-  type AdsDiagnosticPlatform,
-} from '@/lib/ads/diagnostics';
-import { readPopularityBannerUnitFor } from '@/lib/ads/popularityBanner';
-import { isWebPopularityAdConfigured } from '@/lib/ads/providerWeb';
-import { readNativeUnit } from '@/lib/ads/providerNative';
 import { formatAdminDate } from '../../console/format';
-import { adminAdsSettings, adminAdsUpdateSettings, type AdminAdsPlacementSetting, type AdminAdsSettings } from '../../services/rpc';
-import { ConsoleButton, EmptyState, LoadingLine, Notice, ResultLine, StatusPill } from './ui';
+import {
+  adminAdsSettings,
+  adminAdsUpdateSettings,
+  type AdminAdsPlacementSetting,
+  type AdminAdsSettings,
+} from '../../services/rpc';
+import { ConsoleButton, EmptyState, LoadingLine, Notice, ResultLine, Toggle } from './ui';
 
-const PLACEMENT_LABELS: Record<string, string> = {
-  home_feed: 'الصفحة الرئيسية',
-  reels: 'Reels',
-  stories: 'Stories',
+const PLACEMENT_ORDER = ['home_feed', 'reels', 'stories'] as const;
+
+const PLACEMENT_TITLES: Record<string, string> = {
+  home_feed: 'إعلانات الواجهة الرئيسية',
+  reels: 'إعلانات الريلز (Reels)',
+  stories: 'إعلانات القصة (Stories)',
 };
 
-/** اسم المنصة الفعلية كما تُقرأ من Capacitor.getPlatform(). */
-const PLATFORM_LABELS: Record<AdsDiagnosticPlatform, string> = {
-  android: 'Android (AdMob)',
-  ios: 'iOS (AdMob)',
-  web: 'الويب (Google Ad Manager)',
+const placementRank = (placement: string): number => {
+  const index = PLACEMENT_ORDER.indexOf(placement as (typeof PLACEMENT_ORDER)[number]);
+  return index === -1 ? PLACEMENT_ORDER.length : index;
 };
 
 type DraftPlacement = AdminAdsPlacementSetting;
@@ -54,7 +46,12 @@ export default function AdsSection() {
   const apply = useCallback((next: AdminAdsSettings) => {
     setSettings(next);
     setGlobalEnabled(next.globalEnabled);
-    setDraft(next.placements);
+    // ترتيب المواضع ثابت: home_feed ثم reels ثم stories، لا ترتيب مفاتيح الاستجابة.
+    setDraft(
+      [...next.placements].sort(
+        (left, right) => placementRank(left.placement) - placementRank(right.placement),
+      ),
+    );
   }, []);
 
   const load = useCallback(async () => {
@@ -99,48 +96,6 @@ export default function AdsSection() {
     setSaving(false);
   };
 
-  // منصة Capacitor الفعلية: android وios منفصلتان — لا قيمة «native» واحدة
-  // تجمع المنصتين، فلا يُعرض Reels «مدعوماً» على iOS بحكم Android.
-  const platform: AdsDiagnosticPlatform = Capacitor.isNativePlatform()
-    ? (Capacitor.getPlatform() === 'ios' ? 'ios' : 'android')
-    : 'web';
-
-  // إعدادات التشخيص من قراءة الإدارة نفسها: المفتاح العام ومفتاح كل موضع.
-  const diagnosticSettings = useMemo(
-    () =>
-      settings
-        ? {
-            globalEnabled: settings.globalEnabled,
-            placementEnabled: (placement: AdPlacement) =>
-              settings.placements.some(
-                (item) => item.placement === placement && item.enabled,
-              ),
-          }
-        : null,
-    [settings],
-  );
-
-  // حالة كل موضع من إعداداته ووحدته وحدها: لا موضع يُعلن سليماً بفحص موضع آخر،
-  // ولا تُعرض «مفعّل» إذا كانت وحدته غير مضبوطة. لا معرّفات ولا أسرار هنا.
-  const diagnostics = useMemo(
-    () =>
-      adsDiagnostics({
-        platform,
-        settings: diagnosticSettings,
-        webUnitFor: (placement) => isWebAdConfigured(placement),
-        // وحدة منصة هذا التشخيص وحدها: لا معرّف Android يُحسب لإعلان iOS.
-        nativeUnitFor: (placement, nativePlatform) =>
-          readNativeUnit(placement, nativePlatform),
-        // بانر الشعبية: وحدة كل منصة وحدها (Android ثم القديم لـAndroid وحده،
-        // وiOS وحدته، والويب وحدة GAM مع شبكة GAM) — لا متغيّر Android للجميع.
-        popularityBannerUnitFor: (bannerPlatform) =>
-          readPopularityBannerUnitFor(bannerPlatform),
-        popularityBannerWebConfigured: isWebPopularityAdConfigured(),
-        rewardedWebConfigured: isWebRewardedConfigured(),
-      }),
-    [platform, diagnosticSettings],
-  );
-
   return (
     <div className="aani-console-section">
       <div className="aani-console-pagination">
@@ -155,86 +110,96 @@ export default function AdsSection() {
       {loading && !settings ? <LoadingLine text="جارٍ قراءة إعدادات الإعلانات من الخادم…" /> : null}
       {error ? <Notice tone="strong">رفض الخادم العملية: {error}</Notice> : null}
 
-      <div className="aani-console-card">
+      <div className="aani-console-card" data-testid="ads-card-global">
         <h3 className="aani-console-card__title">التحكم العام</h3>
-        <label className="aani-console-inline">
-          <input
-            type="checkbox"
+        <div className="aani-console-inline" data-testid="ads-global-enabled">
+          <Toggle
             checked={globalEnabled}
+            onChange={setGlobalEnabled}
+            label="تشغيل الإعلانات العامة"
             disabled={saving}
-            onChange={(event) => setGlobalEnabled(event.target.checked)}
-            data-testid="ads-global-enabled"
           />
           <span>تشغيل الإعلانات العامة</span>
-        </label>
-        <Notice>
-          إيقافه يُخفي الإعلانات العادية من الصفحة الرئيسية وReels وStories على الويب
-          والتطبيقين، ولا يوقف «اكسب مجاناً» ولا إعلانات المكافأة ولا منح العملات.
-        </Notice>
+        </div>
       </div>
 
-      {draft.map((item) => (
-        <div className="aani-console-card" key={item.placement}>
-          <h3 className="aani-console-card__title">
-            إعدادات {PLACEMENT_LABELS[item.placement] ?? item.placement}
-          </h3>
-          <label className="aani-console-inline">
-            <input
-              type="checkbox"
-              checked={item.enabled}
-              disabled={saving}
-              onChange={(event) => updatePlacement(item.placement, { enabled: event.target.checked })}
-              data-testid={`ads-enabled-${item.placement}`}
-            />
-            <span>تشغيل إعلانات هذا الموضع</span>
-          </label>
+      {draft.map((item) => {
+        const placementDisabled = saving || !globalEnabled;
+        const title = PLACEMENT_TITLES[item.placement] ?? item.placement;
+        return (
+          <div
+            className="aani-console-card"
+            key={item.placement}
+            data-testid={`ads-card-${item.placement}`}
+            style={globalEnabled ? undefined : { opacity: 0.45 }}
+          >
+            <h3 className="aani-console-card__title">{title}</h3>
+            <div className="aani-console-inline" data-testid={`ads-enabled-${item.placement}`}>
+              <Toggle
+                checked={item.enabled}
+                onChange={(next) => updatePlacement(item.placement, { enabled: next })}
+                label={`تشغيل إعلانات ${title}`}
+                disabled={placementDisabled}
+              />
+              <span>تشغيل إعلانات الموضع</span>
+            </div>
 
-          <label className="aani-console-inline">
-            <span>أقصى عدد إعلانات لكل مستخدم يومياً (0–50)</span>
-            <input
-              type="number"
-              min={0}
-              max={50}
-              value={item.maxPerDay}
-              disabled={saving}
-              onChange={(event) => updatePlacement(item.placement, {
-                maxPerDay: Number(event.target.value),
-              })}
-              data-testid={`ads-max-${item.placement}`}
-            />
-          </label>
+            <label className="aani-console-field">
+              <span className="aani-console-field__label">
+                أقصى عدد إعلانات لكل مستخدم يومياً (من 0 إلى 50)
+              </span>
+              <input
+                className="aani-console-input"
+                type="number"
+                min={0}
+                max={50}
+                value={item.maxPerDay}
+                disabled={placementDisabled}
+                onChange={(event) => updatePlacement(item.placement, {
+                  maxPerDay: Number(event.target.value),
+                })}
+                data-testid={`ads-max-${item.placement}`}
+              />
+            </label>
 
-          <label className="aani-console-inline">
-            <span>إدراج إعلان بعد عدد العناصر (1–50)</span>
-            <input
-              type="number"
-              min={1}
-              max={50}
-              value={item.insertAfterItems}
-              disabled={saving}
-              onChange={(event) => updatePlacement(item.placement, {
-                insertAfterItems: Number(event.target.value),
-              })}
-              data-testid={`ads-after-${item.placement}`}
-            />
-          </label>
+            <label className="aani-console-field">
+              <span className="aani-console-field__label">
+                إدراج إعلان بعد عدد العناصر (من 1 إلى 50)
+              </span>
+              <input
+                className="aani-console-input"
+                type="number"
+                min={1}
+                max={50}
+                value={item.insertAfterItems}
+                disabled={placementDisabled}
+                onChange={(event) => updatePlacement(item.placement, {
+                  insertAfterItems: Number(event.target.value),
+                })}
+                data-testid={`ads-after-${item.placement}`}
+              />
+            </label>
 
-          <label className="aani-console-inline">
-            <span>أقل فاصل بين إعلانين بالعناصر (1–50)</span>
-            <input
-              type="number"
-              min={1}
-              max={50}
-              value={item.minIntervalItems}
-              disabled={saving}
-              onChange={(event) => updatePlacement(item.placement, {
-                minIntervalItems: Number(event.target.value),
-              })}
-              data-testid={`ads-interval-${item.placement}`}
-            />
-          </label>
-        </div>
-      ))}
+            <label className="aani-console-field">
+              <span className="aani-console-field__label">
+                أقل فاصل بين إعلانين بالعناصر (من 1 إلى 50)
+              </span>
+              <input
+                className="aani-console-input"
+                type="number"
+                min={1}
+                max={50}
+                value={item.minIntervalItems}
+                disabled={placementDisabled}
+                onChange={(event) => updatePlacement(item.placement, {
+                  minIntervalItems: Number(event.target.value),
+                })}
+                data-testid={`ads-interval-${item.placement}`}
+              />
+            </label>
+          </div>
+        );
+      })}
 
       <div className="aani-console-pagination">
         <ConsoleButton disabled={saving || loading} onClick={() => void save()}>
@@ -244,77 +209,6 @@ export default function AdsSection() {
       {savedAt ? (
         <ResultLine>حُفظت الإعدادات وأُعيدت قراءتها من الخادم: {formatAdminDate(savedAt)}</ResultLine>
       ) : null}
-
-      <div className="aani-console-card">
-        <h3 className="aani-console-card__title">حالة النظام لكل موضع</h3>
-        <div className="aani-console-inline">
-          <StatusPill>التحكم العام: {diagnostics.globalEnabled ? 'مفعّل' : 'موقوف'}</StatusPill>
-          <span data-testid="ads-status-rewarded-web">
-            <StatusPill>
-              مكافأة الويب: {diagnostics.rewardedWeb === 'configured'
-                ? 'وحدة مضبوطة'
-                : 'وحدة غير مضبوطة'}
-            </StatusPill>
-          </span>
-          <span data-testid="ads-status-rewarded-native">
-            <StatusPill>
-              مكافأة الأجهزة: {diagnostics.rewardedNative === 'server_verification_required'
-                ? 'تحتاج تحققاً خادمياً (SSV)'
-                : 'غير مدعومة على الويب'}
-            </StatusPill>
-          </span>
-          <span data-testid="ads-status-popularity-banner">
-            <StatusPill>
-              بانر الشعبية ({diagnostics.popularityBanner.format}):{' '}
-              {describePopularityBannerState(diagnostics.popularityBanner)}
-            </StatusPill>
-          </span>
-        </div>
-        <Notice>
-          المنصة الحالية: {PLATFORM_LABELS[diagnostics.platform]} — وحدات المواضع تُقرأ
-          من بيئة البناء بلا طباعة معرّفاتها. «مفعّل» لا تُعرض إلا إذا كانت وحدة هذا
-          الموضع نفسه مضبوطة، وReels Native داخل التسلسل على Android وحده (iOS غير
-          مدعوم في هذا الإصدار).
-        </Notice>
-        <Notice>
-          مكافأة الويب تُقرأ من إعداد المكافأة العام، ومكافأة الأجهزة لا تُثبت جهوزيتها
-          من العميل: حكمها في الخادم (جلسة ad-reward-session وSSV)، فلا يُعلن Android
-          جاهزاً لأن إعداد مكافأة الويب موجود.
-        </Notice>
-        <Notice>
-          بانر وسم الشعبية: على Android وiOS إعلان AdMob أصلي (NativeAdFeed — Small
-          120px) بوحدة كل منصة وحدها، وعلى الويب GAM بانر أفقي 320×50 عبر GPT يحتاج
-          VITE_ADS_WEB_NETWORK_CODE وVITE_ADS_WEB_UNIT_POPULARITY_BANNER معاً. غياب
-          وحدة منصة = «وحدة غير مضبوطة» عليها وحدها بلا مساحة محجوزة، ونجاح البناء لا
-          يُعدّ إثباتاً لظهور الإعلان.
-        </Notice>
-        <Notice>
-          تسجيل الظهور والحد اليومي خادميان (يوم العراق Asia/Baghdad)، والعميل لا يعدّل العدّاد
-          ولا يتجاوز السقف.
-        </Notice>
-      </div>
-
-      {diagnostics.placements.map((item) => (
-        <div
-          className="aani-console-card"
-          key={`status-${item.placement}`}
-          data-testid={`ads-status-${item.placement}`}
-        >
-          <h3 className="aani-console-card__title">
-            {PLACEMENT_LABELS[item.placement] ?? item.placement}
-          </h3>
-          <div className="aani-console-inline">
-            <StatusPill>{item.provider === 'gam' ? 'ويب GAM' : 'أصلي AdMob'}</StatusPill>
-            <StatusPill>{PLATFORM_LABELS[item.platform]}</StatusPill>
-            <StatusPill>{describeAdPlacementState(item)}</StatusPill>
-          </div>
-          <Notice>
-            صيغة الموضع على هذه المنصة: {item.format}. الحالة هنا
-            من إعدادات هذا الموضع ووحدته وحدها، لا من فحص موضع آخر، ولا تُعرض «مفعّل» بلا
-            وحدة مضبوطة.
-          </Notice>
-        </div>
-      ))}
 
       {!settings && !loading && !error ? <EmptyState>لا إعدادات مقروءة.</EmptyState> : null}
     </div>

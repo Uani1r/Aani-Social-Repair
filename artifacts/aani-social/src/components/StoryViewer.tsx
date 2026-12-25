@@ -342,26 +342,6 @@ export default function StoryViewer({
       }}
     >
       <div className="relative h-full w-full overflow-hidden bg-black select-none">
-        {showUI && (
-          <StoryProgressBar
-            activeStories={activeStories}
-            activeStoryIndex={activeStoryIndex}
-            progress={progress}
-          />
-        )}
-
-        <StoryHeader
-          currentStory={currentStory}
-          originalStoryAuthor={originalStoryAuthor}
-          userId={userId}
-          showUI={showUI}
-          showMenu={showMenu}
-          onMenuChange={onMenuChange}
-          onReportStory={onReportStory}
-          onDeleteStory={onDeleteStory}
-          onCloseViewer={onCloseViewer}
-        />
-
         <StoryMediaStage
           currentStory={currentStory}
           currentStoryFilter={currentStoryFilter}
@@ -380,6 +360,26 @@ export default function StoryViewer({
           onVideoTimeUpdate={onVideoTimeUpdate}
           onVideoEnded={onVideoEnded}
           onMediaReady={onMediaReady}
+        />
+
+        {showUI && (
+          <StoryProgressBar
+            activeStories={activeStories}
+            activeStoryIndex={activeStoryIndex}
+            progress={progress}
+          />
+        )}
+
+        <StoryHeader
+          currentStory={currentStory}
+          originalStoryAuthor={originalStoryAuthor}
+          userId={userId}
+          showUI={showUI}
+          showMenu={showMenu}
+          onMenuChange={onMenuChange}
+          onReportStory={onReportStory}
+          onDeleteStory={onDeleteStory}
+          onCloseViewer={onCloseViewer}
         />
 
         <StoryReplyControls

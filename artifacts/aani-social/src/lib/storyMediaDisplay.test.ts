@@ -34,6 +34,10 @@ const APP_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const readSource = (relative: string): string => readFileSync(`${APP_ROOT}${relative}`, 'utf8');
 
 const stage = readSource('components/story/StoryMediaStage.tsx');
+const storyViewer = readSource('components/StoryViewer.tsx');
+const editor = readSource('components/StoryCreationEditor.tsx');
+const storyHeader = readSource('components/story/StoryHeader.tsx');
+const storyProgressBar = readSource('components/story/StoryProgressBar.tsx');
 const sticker = readSource('components/StoryImageSticker.tsx');
 const highlights = readSource('components/ProfileHighlightsManager.tsx');
 const storiesBar = readSource('components/StoriesBar.tsx');
@@ -75,7 +79,8 @@ test('سمات الصورة والفيديو والفلتر والتحويلات
   const imageEnd = stage.indexOf('textOnlyCanvas', imageStart);
   assert.ok(imageStart > -1 && imageEnd > imageStart, 'فرع الصورة غير موجود');
   const imageBranch = stage.slice(imageStart, imageEnd);
-  assert.equal(imageBranch.includes('className="h-full w-full object-contain"'), true, 'نسبة object-contain تغيّرت');
+  assert.equal(imageBranch.includes('className="absolute inset-0 block h-full w-full object-cover object-center"'), true, 'الصورة لا تُعرض بملء مساحة العارض كما في المعاينة');
+  assert.equal(imageBranch.includes('object-contain'), false, 'ما زالت الصورة تستخدم object-contain فتظهر أصغر من المعاينة');
   assert.equal(imageBranch.includes('filter: currentStoryFilter.css'), true, 'فلتر الصورة تغيّر');
   assert.equal(imageBranch.includes('transform: mediaTransformCss'), true, 'تحويل الصورة تغيّر');
   assert.equal(imageBranch.includes("transformOrigin: 'center'"), true, 'نقطة أصل التحويل تغيّرت');
@@ -85,16 +90,20 @@ test('سمات الصورة والفيديو والفلتر والتحويلات
   assert.equal(imageBranch.includes('onFinalError={() => onMediaReady?.(currentStory.id)}'), true, 'فشل الصورة النهائي لا يعلن الجاهزية');
   assert.equal(imageBranch.includes('onUnavailable={() => onMediaReady?.(currentStory.id)}'), true, 'فشل توقيع الصورة لا يعلن الجاهزية');
 
+  assert.equal(imageBranch.includes('blur'), false, 'أُضيفت خلفية مموّهة خلف صورة القصة');
   const videoStart = stage.search(/<SignedVideo\s/);
   const videoEnd = stage.indexOf('textOnlyCanvas', videoStart);
   assert.ok(videoStart > -1 && videoEnd > videoStart, 'فرع الفيديو غير موجود');
   const videoBranch = stage.slice(videoStart, videoEnd);
+  assert.equal(videoBranch.includes('blur'), false, 'أُضيفت خلفية مموّهة خلف فيديو القصة');
   assert.equal(videoBranch.includes('videoRef={storyVideoRef}'), true, 'مرجع الفيديو تغيّر');
   assert.equal(videoBranch.includes('src={currentStory.media_url}'), true, 'رابط الفيديو لا يأخذ القيمة المخزّنة');
   for (const handler of ['onLoadedMetadata', 'onTimeUpdate', 'onLoadedData', 'onPlaying', 'onEnded', 'onError', 'onFinalError', 'onUnavailable']) {
     assert.equal(videoBranch.includes(handler), true, `معالج الفيديو ${handler} غائب`);
   }
   assert.equal(videoBranch.includes('playsInline'), true, 'playsInline للفيديو غائب');
+  assert.equal(videoBranch.includes('className="absolute inset-0 block h-full w-full object-cover object-center"'), true, 'الفيديو لا يُعرض بملء مساحة العارض كما في المعاينة');
+  assert.equal(videoBranch.includes('object-contain'), false, 'ما زال الفيديو يستخدم object-contain فيظهر أصغر من المعاينة');
   // أول فشل يُسجَّل فقط؛ إعلان الجاهزية لا يقع إلا عند الفشل النهائي.
   const videoErrorStart = videoBranch.indexOf('onError={event => {');
   const videoErrorEnd = videoBranch.indexOf('onFinalError=', videoErrorStart);
@@ -105,6 +114,73 @@ test('سمات الصورة والفيديو والفلتر والتحويلات
     'onError يعلن الجاهزية قبل إعادة المحاولة',
   );
   assert.equal(videoBranch.includes('<video'), false, 'عاد <video> العادي بدل SignedVideo');
+});
+
+test('الوسيط يملأ مساحة الستوري وأبرز القصص كما في المعاينة خلف شريط التقدم وبيانات صاحب القصة', () => {
+  // حاوية الوسيط تملأ الشاشة، والصورة/الفيديو داخلها يملآنها بـobject-cover
+  // تماماً كما في معاينة المحرر بلا فراغات ولا تصغير غير مقصود.
+  assert.equal(stage.includes('className="absolute inset-0 z-0 flex h-full w-full items-center justify-center overflow-hidden bg-zinc-950"'), true, 'حاوية الوسيط لا تملأ مساحة العرض في الخلفية');
+  assert.equal(stage.split('<SignedImage').length - 1, 1, 'صورة القصة لم تعد طبقة وسيط واحدة');
+  assert.equal(stage.split('<SignedVideo').length - 1, 1, 'فيديو القصة لم يعد طبقة وسيط واحدة');
+  assert.equal(stage.includes('backgroundImage'), false, 'أُضيفت خلفية للوسيط في عارض الستوري');
+  assert.equal(stage.split('object-cover object-center').length - 1, 2, 'أُضيف وسيط ثانٍ أو خلفية مموّهة خلف الصورة/الفيديو');
+  // الصورة والفيديو: الملء الكامل للحاوية بـcover مطابقةً لمعاينة المحرر.
+  assert.equal(stage.includes('absolute inset-0 block h-full w-full object-cover object-center'), true, 'أبعاد الوسيط لا تطابق المعاينة');
+  // في العارض العادي: الوسيط يُرسم أولاً، ثم شريط التقدم ثم الاسم والصورة فوقه.
+  const mediaIndex = storyViewer.indexOf('<StoryMediaStage');
+  const progressIndex = storyViewer.indexOf('<StoryProgressBar');
+  const headerIndex = storyViewer.indexOf('<StoryHeader');
+  assert.ok(mediaIndex > -1 && progressIndex > mediaIndex && headerIndex > progressIndex, 'ترتيب طبقات الوسيط والتقدم والاسم تغيّر');
+  assert.equal(storyProgressBar.includes('absolute inset-x-2 z-30 flex gap-1 px-1'), true, 'شريط التقدم لم يعد طبقة علوية');
+  assert.equal(storyProgressBar.includes("top: 'calc(0.5rem + env(safe-area-inset-top))'"), true, 'شريط التقدم لا يحترم safe-area-inset-top');
+  assert.equal(storyHeader.includes('absolute inset-x-0 z-30 flex items-center justify-between px-3 pt-2 text-white bg-gradient-to-b from-black/80 via-black/40 to-transparent'), true, 'طبقة اسم صاحب القصة وتدرج التعتيم تغيّرت');
+  assert.equal(storyHeader.includes("top: 'calc(1.5rem + env(safe-area-inset-top))'"), true, 'اسم صاحب القصة لا يحترم safe-area-inset-top');
+  assert.equal(storyHeader.includes('>Avatar<') || storyHeader.includes('<Avatar '), true, 'صورة صاحب القصة غابت عن الطبقة العلوية');
+  // عارض أبرز القصص: الوسيط خلف الطبقات، والتقدم والاسم فوقه.
+  const viewerStart = highlights.indexOf('export function ProfileHighlightViewer');
+  assert.ok(viewerStart > -1, 'عارض أبرز القصص غير موجود');
+  const viewer = highlights.slice(viewerStart);
+  // نفحص عنصري الوسيط الفعليين (SignedImage/SignedVideo الذين يعرضان story.media_url)
+  // فقط، دون أغلفة المجموعات أو الصور المصغرة أو معاينات التحرير.
+  const viewerVideoStart = viewer.indexOf('<SignedVideo');
+  const viewerVideoEnd = viewer.indexOf('/>', viewerVideoStart);
+  assert.ok(viewerVideoStart > -1 && viewerVideoEnd > viewerVideoStart, 'فيديو القصة في عارض أبرز القصص غير موجود');
+  const viewerVideo = viewer.slice(viewerVideoStart, viewerVideoEnd + 2);
+  assert.equal(viewerVideo.includes('src={story.media_url}'), true, 'فيديو عارض أبرز القصص لا يعرض story.media_url');
+  assert.equal(viewerVideo.includes('className="absolute inset-0 z-0 block h-full w-full object-cover object-center"'), true, 'فيديو أبرز القصص لا يطابق المعاينة');
+  assert.equal(viewerVideo.includes('object-contain'), false, 'ما زال فيديو أبرز القصص يستخدم object-contain فيظهر أصغر من المعاينة');
+  const viewerImageStart = viewer.indexOf('<SignedImage');
+  const viewerImageEnd = viewer.indexOf('/>', viewerImageStart);
+  assert.ok(viewerImageStart > -1 && viewerImageEnd > viewerImageStart, 'صورة القصة في عارض أبرز القصص غير موجودة');
+  const viewerImage = viewer.slice(viewerImageStart, viewerImageEnd + 2);
+  assert.equal(viewerImage.includes('src={story.media_url}'), true, 'صورة عارض أبرز القصص لا تعرض story.media_url');
+  assert.equal(viewerImage.includes('className="absolute inset-0 z-0 block h-full w-full object-cover object-center"'), true, 'صورة أبرز القصص لا تطابق المعاينة');
+  assert.equal(viewerImage.includes('object-contain'), false, 'ما زالت صورة أبرز القصص تستخدم object-contain فتظهر أصغر من المعاينة');
+  assert.equal(viewer.includes('backgroundImage'), false, 'أُضيفت خلفية للوسيط في أبرز القصص');
+  assert.equal(viewer.includes('pointer-events-none absolute inset-x-0 top-0 z-10 h-40 bg-gradient-to-b from-black/70 via-black/25 to-transparent'), true, 'تدرج التعتيم العلوي في أبرز القصص تغيّر');
+  assert.equal(viewer.includes('absolute inset-x-2 z-30 flex gap-1 px-1'), true, 'شريط تقدم أبرز القصص ليس فوق الوسيط');
+  assert.equal(viewer.includes("top: 'calc(0.5rem + env(safe-area-inset-top))'"), true, 'شريط تقدم أبرز القصص لا يحترم safe-area-inset-top');
+  assert.equal(viewer.includes('absolute inset-x-0 z-40 flex items-center justify-between px-4'), true, 'طبقة اسم صاحب الملف الشخصي في أبرز القصص تغيّرت');
+  assert.equal(viewer.includes("top: 'calc(env(safe-area-inset-top, 44px) + 22px)'"), true, 'اسم صاحب الملف الشخصي في أبرز القصص لا يحترم safe-area-inset-top');
+});
+
+test('معاينة المحرر قبل النشر تستخدم object-cover للصورة والفيديو', () => {
+  // المعاينة هي المرجع: العارض بعد النشر يجب أن يطابقها لا أن يخالفها.
+  assert.equal(
+    editor.split('className="h-full w-full object-cover"').length - 1,
+    2,
+    'معاينة الصورة والفيديو في المحرر لم تعودا object-cover',
+  );
+  assert.match(
+    editor,
+    /<video[\s\S]{0,900}data-story-media="true"[\s\S]{0,200}className="h-full w-full object-cover"/,
+    'فيديو معاينة المحرر لا يستخدم object-cover',
+  );
+  assert.match(
+    editor,
+    /<img[\s\S]{0,900}data-story-media="true"[\s\S]{0,200}className="h-full w-full object-cover"/,
+    'صورة معاينة المحرر لا تستخدم object-cover',
+  );
 });
 
 test('StoryMediaStage لا يعطّل إعادة محاولة SignedImage أو SignedVideo', () => {
