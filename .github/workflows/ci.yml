@@ -5066,3 +5066,122 @@ jobs:
 
       - name: Assert INSERT, RETURNING, reload, refusals and privacy
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_comments_save_rls.test.sql
+
+
+  # ── Profile Cinematic Entry (20280125000000) ──────────────────────────
+  # استحقاق حركة الدخول السينمائية على PostgreSQL مؤقت: بيئة مصغّرة + RBAC
+  # الإدارة + أفعال اللوحة + إدارة الصلاحيات الفردية، ثم الترحيل مرتين
+  # (إعادة التطبيق)، ثم الاختبار: لا منح افتراضي، Boolean فقط، التحقق من
+  # admin.roles.delegate، منع المنح الذاتي، المنح والسحب يسجّلان في التدقيق،
+  # فصل الاستحقاق عن صلاحيات admin.*، ومنع الكتابة المباشرة من العميل.
+  aani-profile-cinematic-entry-sql:
+    name: Profile cinematic entry entitlement SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_cinematic_entry_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_cinematic_entry_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_profile_cinematic_entry_schema.sql
+
+      - name: Apply the admin panel RBAC migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+
+      - name: Apply the admin panel actions migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      - name: Apply the admin permission management migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280102000000_aani_admin_permission_management.sql
+
+      - name: Apply the profile cinematic entry migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280125000000_aani_profile_cinematic_entry.sql
+
+      - name: Re-apply the profile cinematic entry migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280125000000_aani_profile_cinematic_entry.sql
+
+      - name: Assert eligibility, grant, revoke, audit and separation from admin.*
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_cinematic_entry.test.sql
+
+  # وحدة Profile Cinematic Entry: اختبارات الوحدة (منطق الاستحقاق والتوقيت
+  # وعقد CSS) ثم اختبارات المتصفح للقياسات والحركة — Chromium وWebKit، بلا شبكة.
+  profile-cinematic-entry:
+    name: Profile cinematic entry unit and browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Unit tests @workspace/aani-social (profile cinematic entry)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/profile-cinematic-entry/tests/profileCinematicEntry.test.ts ./src/pages/profileHeaderStrip.test.ts
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+            echo "dropped packages.microsoft.com from $file"
+          done
+
+      - name: Install Chromium and WebKit
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps chromium webkit
+
+      - name: Run the profile cinematic entry browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/profile-cinematic-entry.spec.ts --project=chromium --project=webkit
+
+      # عقد الحركة والقياسات في صفحة الملف الشخصي يبقى كما هو بعد الإضافة.
+      - name: Run the profile header strip browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/profile-header-strip.spec.ts --project=chromium --project=webkit

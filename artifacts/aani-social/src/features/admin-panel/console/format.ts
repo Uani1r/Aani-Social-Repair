@@ -244,6 +244,8 @@ const AUDIT_ACTION_LABELS: ReadonlyMap<string, string> = new Map<string, string>
   ['revoke_permission_blocked', 'سحب صلاحية مرفوض'],
   ['grant_permission', 'منح صلاحية'],
   ['revoke_permission', 'سحب صلاحية'],
+  ['grant_cinematic_entry', 'منح الأنيميشن'],
+  ['revoke_cinematic_entry', 'سحب الأنيميشن'],
 ]);
 
 /** مسمّى الفعل كما يُسجَّل في السجل؛ الفعل غير المعروف يبقى كما هو. */
@@ -326,7 +328,9 @@ export interface ConsolePermissionGroup {
     | 'diagnostics'
     | 'delegation'
     | 'treasury'
-    | 'gifts';
+    | 'gifts'
+    /** استحقاق مستقل (ليس مفتاح صلاحية): حركة الدخول السينمائية للملف الشخصي. */
+    | 'cinematic-entry';
   label: string;
   description: string;
   /** مفاتيح الكتالوج الحقيقية التي تمثّلها هذه المجموعة. */
@@ -450,6 +454,21 @@ export const PERMISSION_SECTIONS: ReadonlyArray<ConsolePermissionGroup> = Object
     delegable: true,
   },
 ] as ReadonlyArray<ConsolePermissionGroup>);
+
+/**
+ * خيار «منح الأنيميشن» — يُعرض تحت «منح الهدايا» مباشرة في قسم الأدوار
+ * والصلاحيات. استحقاق مستقل تماماً عن صلاحيات admin.*: جدول مستقل ودوال RPC
+ * مستقلة، ولا يُنشئ أي مفتاح صلاحية جديدة (permissions فارغة)، فلا يمنح
+ * المستفيد صلاحية إدارية ولا يُخلط بها.
+ */
+export const CINEMATIC_ENTRY_SECTION: ConsolePermissionGroup = Object.freeze({
+  id: 'cinematic-entry',
+  label: 'منح الأنيميشن',
+  description:
+    'تشغيل حركة الدخول السينمائية في الملف الشخصي لهذا الحساب أو سحبها منه. استحقاق مستقل لا يمنح أي صلاحية إدارية.',
+  permissions: [],
+  delegable: true,
+});
 
 /** هل يمكن منح صلاحيات هذا القسم من اللوحة (الخزينة لا تُمنح)؟ */
 export function sectionDelegable(section: ConsolePermissionGroup): boolean {

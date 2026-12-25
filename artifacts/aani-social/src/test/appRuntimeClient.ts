@@ -510,6 +510,17 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
   if (name === 'aani_public_profile') {
     return { data: [{ city: null, location: null, birth_date: null, job: null }], error: null };
   }
+  // استحقاق حركة الدخول السينمائية (`__aaniCinematicEntryFixture`): لا استحقاق
+  // افتراضياً، و'granted' يمنحه، و'error' يحاكي فشل القراءة (الواجهة الأصلية).
+  if (name === 'aani_profile_cinematic_entry_eligible') {
+    const fixture = typeof window !== 'undefined'
+      ? (window as unknown as { __aaniCinematicEntryFixture?: unknown }).__aaniCinematicEntryFixture
+      : undefined;
+    if (fixture === 'error') {
+      return { data: null, error: { message: 'test: cinematic entry read failed' } };
+    }
+    return { data: fixture === 'granted', error: null };
+  }
   // شعبية اختبارية (`__aaniPopularityFixture`): رقم يُعاد من RPC الشعبية وحده،
   // فلا يظهر وسم الشعبية بقيمة صفرية إن لم يُطلب اختبارُه.
   if (name === 'aani_user_popularity') {
