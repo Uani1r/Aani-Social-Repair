@@ -925,6 +925,18 @@ jobs:
       - name: Assert free gifts eligibility, grant/revoke and free send
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_free_gifts.test.sql
 
+      # هدية «باقة ورد» (20280126000000): يُطبَّق الترحيل مرتين لإثبات عدم تكرار
+      # السجل، ثم يُتحقق من الكتالوج والترتيب (الخانة السادسة) والإرسال المدفوع
+      # (خصم 100 و+200 نقطة) والمجاني (بلا خصم).
+      - name: Apply the flower bouquet gift migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280126000000_aani_flower_bouquet_gift.sql
+
+      - name: Re-apply the flower bouquet gift migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280126000000_aani_flower_bouquet_gift.sql
+
+      - name: Assert flower bouquet gift catalog, paid send and free send
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_flower_bouquet_gift.test.sql
+
 
   # اختبارات صلاحيات الإدارة + ثبات تحديث الشعبية (مستقلة عن web ads).
   aani-admin-permissions-unit:
@@ -951,7 +963,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Unit tests @workspace/aani-social (admin panel permissions)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/popularityGiftsSheetRefresh.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/popularityGiftsSheetRefresh.test.ts ./src/lib/flowerBouquetGift.test.ts
 
 
   # مكافأة إعلان المكافأة على PostgreSQL مؤقت: بيئة الهدايا + ترحيل مصادر

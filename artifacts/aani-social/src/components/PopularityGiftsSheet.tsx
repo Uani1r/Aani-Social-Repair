@@ -12,6 +12,7 @@ import { ListSkeleton } from '@/components/Skeletons';
 import EarnFreeAdButton from '@/components/EarnFreeAdButton';
 import PopularityAdBanner from '@/components/ads/PopularityAdBanner';
 import GoldCoin from '@/components/GoldCoin';
+import FlowerBouquetGiftAnimation from '@/components/gifts/FlowerBouquetGiftAnimation';
 import { useWalletBalance } from '@/hooks/useWalletBalance';
 import { cn } from '@/lib/utils';
 import { SignedImage } from '@/components/SignedMedia';
@@ -49,8 +50,14 @@ type PopularityGiftsSheetProps = {
 
 /* ---------- ثوابت التصميم ---------- */
 
+/* هدية «باقة ورد» في الكتالوج: تُعرض بمعاينة متحركة بدل الصورة/الرمز. */
+const FLOWER_BOUQUET_GIFT_NAME = 'باقة ورد';
+const isFlowerBouquetGift = (gift: Gift): boolean =>
+  gift.name.trim() === FLOWER_BOUQUET_GIFT_NAME;
+
 /* رموز الهدايا الاحتياطية عند عدم توفر صورة من كتالوج قاعدة البيانات. */
 const giftEmoji = (name: string): string => {
+  if (/باقة ورد/.test(name)) return '💐';
   if (/وردة/.test(name)) return '🌹';
   if (/قلب/.test(name)) return '❤️';
   if (/تاج/.test(name)) return '👑';
@@ -575,6 +582,7 @@ export default function PopularityGiftsSheet({
                 }
                 const unaffordable = freeGiftAccess ? false : gift.price > balance;
                 const selected = selectedGift?.id === gift.id;
+                const animatedPreview = isFlowerBouquetGift(gift);
                 return (
                   <button
                     key={gift.id}
@@ -591,8 +599,19 @@ export default function PopularityGiftsSheet({
                           : 'border-transparent hover:border-[#3A3A3E]/60 hover:bg-[#151517]/60'
                     )}
                   >
-                    <div className="h-6 w-6 shrink-0 rounded-sm flex items-center justify-center overflow-hidden bg-[#0B0C0E]">
-                      {gift.image_url ? (
+                    <div
+                      className={cn(
+                        'shrink-0 rounded-sm flex items-center justify-center overflow-hidden',
+                        animatedPreview ? 'h-10 w-10 bg-transparent' : 'h-6 w-6 bg-[#0B0C0E]'
+                      )}
+                    >
+                      {animatedPreview ? (
+                        <FlowerBouquetGiftAnimation
+                          className="h-full w-full"
+                          active={open}
+                          replayKey={selected ? 'selected' : 'idle'}
+                        />
+                      ) : gift.image_url ? (
                         <SignedImage
                           src={gift.image_url}
                           className="h-full w-full object-cover"
