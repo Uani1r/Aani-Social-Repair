@@ -38,12 +38,16 @@ test('وسم الشعبية: الرصيد وزر الشحن عنصر واحد ب
   assert.equal(popularitySheet.includes('data-wallet-balance'), true);
   assert.equal(popularitySheet.includes('balanceKnown'), false, 'حالة رصيد محلية قديمة');
   assert.equal(popularitySheet.includes('fetchMyWalletBalancesForDisplay'), false, 'قراءة محلية');
-  // عنصر واحد: الرصيد وزر الشحن في حاوية واحدة بحدود وزاوية واحدة.
-  assert.equal(popularitySheet.includes('aria-label="العملات والشحن"'), true);
+  // الرصيد عنصر مستقل بعنوان جديد، والشحن واكسب مجاناً في صف واحد بصنف مشترك.
   assert.equal(popularitySheet.includes('aria-label="رصيد العملات"'), true);
+  // زرا الشحن واكسب مجاناً يشتركان في صنف popularity-action-button وارتفاع 44px.
+  assert.equal(popularitySheet.includes('popularity-action-button'), true);
+  assert.equal((popularitySheet.match(/popularity-action-button/g) ?? []).length >= 2, true, 'صنف مشترك غير موحّد');
+  assert.equal(popularitySheet.includes('h-11'), true, 'ارتفاع الزرين ليس 44px');
+  assert.equal(earnButton.includes('className ??'), true, 'EarnFreeAdButton لا يدعم className');
   // خانة صغيرة: الرصيد ثم «شحن» وعلامة + وحدها، بلا شرح إضافي ظاهر.
   assert.equal(popularitySheet.includes('border-r border-white/10'), false, 'خانة كبيرة');
-  assert.equal(popularitySheet.includes('<Plus size={12}'), true);
+  assert.equal(popularitySheet.includes('<Plus size={14}'), true);
   assert.equal(popularitySheet.includes('>رصيدك<'), false, 'شرح داخل الخانة');
   // زر الشحن يبقى معطّلاً حتى يكتمل تكامل Qi.
   assert.equal(popularitySheet.includes('خدمة الشحن غير متاحة'), true);

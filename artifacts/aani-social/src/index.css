@@ -10114,3 +10114,9 @@ html[data-video-test-mode='true'] .status-box:not([data-video-test-visible]) {
   opacity: 0;
   pointer-events: none;
 }
+
+/* زرا وسم الشعبية: شحن + اكسب مجاناً موحّدان */
+.popularity-action-button {
+  height: 44px;
+  min-height: 44px;
+}

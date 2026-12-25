@@ -28,10 +28,12 @@ import {
   fetchGiftCatalog,
   fetchPopularity,
   fetchReceivedGifts,
+  fetchFeaturedReceivedGift,
   resolveSendAttempt,
   sendGift,
   type Gift,
   type ReceivedGift,
+  type FeaturedReceivedGift,
   type SendAttempt,
   type SendGiftResult,
 } from '@/lib/gifts';
@@ -104,6 +106,9 @@ export default function PopularityGiftsSheet({
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [popularity, setPopularity] = useState(0);
   const [selectedGift, setSelectedGift] = useState<Gift | null>(null);
+  const [featuredGift, setFeaturedGift] = useState<FeaturedReceivedGift | null>(null);
+  const [featuredVisible, setFeaturedVisible] = useState(false);
+  const featuredShownRef = useRef(false);
   // العملية المعلّقة (إن وُجدة) تقفل اختيار الهدية وتحمل مفتاح عملية الإرسال.
   const [attempt, setAttempt] = useState<SendAttempt | null>(null);
   const sending = attempt?.status === 'sending';
@@ -254,6 +259,34 @@ export default function PopularityGiftsSheet({
     return () => { active = false; };
   }, [open, userId, currentUserId, isOwner]);
 
+  // جلب الهدية المميزة (الأعلى قيمة) مرة واحدة عند الفتح.
+  useEffect(() => {
+    if (!open) {
+      setFeaturedVisible(false);
+      setFeaturedGift(null);
+      featuredShownRef.current = false;
+      return undefined;
+    }
+    if (!supabaseConfigured) return undefined;
+    let active = true;
+    featuredShownRef.current = false;
+    void (async () => {
+      try {
+        const fg = await fetchFeaturedReceivedGift(userId);
+        if (!active || !fg || featuredShownRef.current) return;
+        setFeaturedGift(fg);
+        setFeaturedVisible(true);
+        featuredShownRef.current = true;
+        window.setTimeout(() => {
+          if (active) setFeaturedVisible(false);
+        }, 2200);
+      } catch {
+        /* تجاهل */
+      }
+    })();
+    return () => { active = false; };
+  }, [open, userId]);
+
   const refresh = useCallback(async (options?: { silent?: boolean }) => {
     if (!open || !supabaseConfigured) return;
     const silent = options?.silent === true;
@@ -329,6 +362,7 @@ export default function PopularityGiftsSheet({
     setHasMore(false);
     setFreeGiftAccess(false);
     setFreeGiftAccessLoading(true);
+    if (isOwner) setCatalog([]);
     void (async () => {
       try {
         if (supabaseConfigured) {
@@ -362,7 +396,7 @@ export default function PopularityGiftsSheet({
             setPage(currentPage);
           }
         }
-        await fetchCatalog();
+        if (!isOwner) await fetchCatalog();
         if (initialLogOpen) setRestoreReady(true);
       } catch (error) {
         console.error('[popularity sheet] تعذر استعادة سجل الهدايا:', error);
@@ -374,6 +408,7 @@ export default function PopularityGiftsSheet({
   }, [open, userId, currentUserId, refresh, initialLogOpen, initialLogPage, initialLogScrollTop]);
 
   const fetchCatalog = async () => {
+    if (isOwner) return;
     if (!supabaseConfigured) return;
     setCatalogLoading(true);
     try {
@@ -402,6 +437,8 @@ export default function PopularityGiftsSheet({
   }, [loadingMore, hasMore, userId, page]);
 
   const toggleGift = (gift: Gift) => {
+    // منع إهداء النفس: المالك لا يختار هدية.
+    if (isOwner) return;
     // لا يُسمح بتغيير الهدية قبل حسم نتيجة العملية المعلقة.
     if (attempt) return;
     if (!freeGiftAccess && gift.price > balance) return;
@@ -415,6 +452,7 @@ export default function PopularityGiftsSheet({
   };
 
   const handleSend = async () => {
+    if (isOwner) return;
     if (!selectedGift || sending) return;
     if (!freeGiftAccess && selectedGift.price > balance) return;
 
@@ -631,47 +669,54 @@ export default function PopularityGiftsSheet({
             </div>
           </div>
 
-          {/* ===== الرصيد والشحن: خانة صغيرة مختصرة (رصيد ← + شحن) ===== */}
-          <div className="flex items-center gap-2">
+          {/* ===== الرصيد والشحن: رصيد + زرا شحن/اكسب مجاناً موحّدان ===== */}
+          <div className="flex flex-col gap-2">
             <div
               dir="rtl"
               className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] px-2.5 py-[clamp(4px,0.8dvh,6px)] text-white"
-              aria-label="العملات والشحن"
+              aria-label="رصيد العملات"
             >
               <span
                 className="flex items-center gap-1 text-sm font-bold leading-none tabular-nums"
-                aria-label="رصيد العملات"
                 title={walletBalanceBreakdown(wallet) || 'جارٍ قراءة الرصيد من الخادم'}
               >
                 <GoldCoin size={14} />
                 <span data-wallet-balance>{walletBalanceLabel(wallet)}</span>
               </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 disabled
                 onClick={onRecharge}
                 title="خدمة الشحن غير متاحة"
-                className="flex items-center gap-1 rounded bg-white/10 px-2 py-0.5 text-xs font-semibold text-white/70 disabled:opacity-70"
+                className="popularity-action-button flex flex-1 min-w-0 items-center justify-center gap-1.5 h-11 rounded-xl border border-[#3A3A3E] bg-[#1A1A1E] px-3 text-sm font-bold text-white/70 transition disabled:opacity-70 hover:bg-[#222226]"
               >
-                <Plus size={12} className="opacity-80" />
+                <Plus size={14} className="opacity-80" />
                 <span className="leading-none">شحن</span>
               </button>
-            </div>
 
-            {/* زر الربح المجاني: نفس مكوّن الإعدادات (إعلان مكافأة + SSV). */}
-            {!freeGiftAccess && (
-              <div className={cn('min-w-0 flex-1', sending ? 'pointer-events-none opacity-50' : undefined)}>
-                <EarnFreeAdButton currentUserId={currentUserId} />
-              </div>
-            )}
-            {freeGiftAccess && (
-              <div className="min-w-0 flex-1 text-xs text-emerald-400 text-right self-center">
-                الهدايا مجانية بصلاحية الإدارة
-              </div>
-            )}
+              {/* زر الربح المجاني: نفس مكوّن الإعدادات (إعلان مكافأة + SSV). */}
+              {!freeGiftAccess && (
+                <div className={cn('min-w-0', sending ? 'pointer-events-none opacity-50' : undefined)}>
+                  <EarnFreeAdButton
+                    currentUserId={currentUserId}
+                    className="popularity-action-button flex w-full items-center justify-center gap-1.5 h-11 whitespace-nowrap rounded-xl border border-[#3A3A3E] bg-[#1A1A1E] px-3 text-sm font-bold text-[#22C55E] transition hover:bg-[#222226] disabled:cursor-not-allowed disabled:opacity-60"
+                  />
+                </div>
+              )}
+              {freeGiftAccess && (
+                <div className="flex-1 text-xs text-emerald-400 text-center self-center">
+                  الهدايا مجانية بصلاحية الإدارة
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* ===== شبكة الهدايا ===== */}
+          {/* ===== شبكة الهدايا (مخفية عن المالك لمنع إهداء النفس) ===== */}
+          {!isOwner && (
+            <>
           <p className="text-xs text-zinc-500 text-right">
             اختر هدية لإرسالها (الهدايا غير المتاحة لرصيدك لا يمكن اختيارها)
           </p>
@@ -726,12 +771,15 @@ export default function PopularityGiftsSheet({
               })
             )}
           </div>
+            </>
+          )}
 
           {/* ملخص الهدية المختارة: خارج منطقة التمرير، ظاهر دائماً فوق زر الإرسال */}
 
         </div>
 
-        {/* ===== زر إرسال الهدية: ثابت داخل النافذة، ظاهر فور الفتح بلا تمرير ===== */}
+        {/* ===== زر إرسال الهدية: ثابت داخل النافذة، ظاهر فور الفتح بلا تمرير (مخفى عن المالك) ===== */}
+        {!isOwner && (
         <div className="shrink-0 border-t border-white/10 bg-[#121214] px-4 pt-[clamp(4px,0.9dvh,8px)] pb-[max(10px,env(safe-area-inset-bottom))]">
           {/* ملخص الهدية المختارة: خارج منطقة التمرير — الاسم والسعر بالعملة
               الذهبية ونقاط الشعبية ظاهرة دائماً فوق زر الإرسال. */}
@@ -793,7 +841,44 @@ export default function PopularityGiftsSheet({
             )}
           </button>
         </div>
+        )}
       </section>
+
+      {/* ===== الهدية المميزة: طبقة عرض مستقلة في منتصف النافذة ===== */}
+      {featuredVisible && featuredGift && (
+        <div
+          data-featured-popularity-gift
+          data-gift-id={featuredGift.gift?.id ?? featuredGift.gift_id}
+          style={{
+            position: 'fixed',
+            left: '50%',
+            top: '50%',
+            transform: 'translate(-50%, -50%)',
+            pointerEvents: 'none',
+            zIndex: 2050,
+            animation: 'featured-popularity-gift 2200ms ease-out forwards',
+          }}
+          aria-hidden="true"
+        >
+          <div style={{ width: 120, height: 120, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <GiftVisual
+              name={featuredGift.gift?.name}
+              imageUrl={featuredGift.gift?.image_url}
+              variant="catalog"
+              active={open}
+            />
+          </div>
+        </div>
+      )}
+
+      <style>{`
+        @keyframes featured-popularity-gift {
+          0% { opacity: 0; transform: translate(-50%, -40%) scale(0.85); }
+          20% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+          70% { opacity: 1; transform: translate(-50%, -65%) scale(1); }
+          100% { opacity: 0; transform: translate(-50%, -85%) scale(0.9); }
+        }
+      `}</style>
     </div>
   );
 
