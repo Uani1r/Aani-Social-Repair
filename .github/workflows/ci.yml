@@ -2311,6 +2311,15 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright install --with-deps chromium webkit
 
+      # إثبات عرض وسائط الستوري وأبرز القصص في متصفح حقيقي (Chromium + WebKit):
+      # المكوّنات الحقيقية مع SignedImage/SignedVideo الحقيقيين وصور محلية،
+      # وقياس الحاوية وصندوق الوسيط والمستطيل المرئي وobject-fit والتحويلات
+      # وحالة الانتظار وترتيب الطبقات — بلا شبكة ولا ImageKit ولا Supabase.
+      # يُشغَّل أولاً في المهمة كي لا يحجبه أي انقطاع عابر في اختبارات لاحقة.
+      - name: Run the story and highlight media display browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/story-media-display.spec.ts --config=playwright.story-media.config.ts --project=chromium --project=webkit
+
       # تشغيل التطبيق نفسه: رسم الانتظار ثم الدخول أو القشرة، والتنقل بين
       # الصفحات، وتسجيل الخروج وتبديل الحساب. العميل بديل في الذاكرة
       # (vite.test.config يستبدل src/lib/supabase)، فلا Supabase ولا شبكة.

@@ -1668,7 +1668,7 @@ export function ProfileHighlightViewer({
           key={story.id}
           videoRef={videoRef}
           src={story.media_url}
-          className="absolute inset-0 z-0 h-full w-full object-contain"
+          className="absolute inset-0 z-0 block h-full w-full object-cover object-center"
           playsInline
           preload="metadata"
           data-duration={storyDuration}
@@ -1718,7 +1718,7 @@ export function ProfileHighlightViewer({
         <SignedImage
           key={story.id}
           src={story.media_url}
-          className="absolute inset-0 z-0 h-full w-full object-contain"
+          className="absolute inset-0 z-0 block h-full w-full object-cover object-center"
           data-duration={storyDuration}
           alt={story.caption || activeCollection.title}
           onLoad={event => {
