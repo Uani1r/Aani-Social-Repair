@@ -420,7 +420,16 @@ test.describe('عرض وسائط الستوري وأبرز القصص بأكبر
     const viewer = await measureTransform(page, '[role="dialog"] [data-aani-media-state]');
     expect(viewer.matrix, 'العارض لا يطبّق التحويل المحفوظ').not.toBeNull();
     expect(viewer.objectFit, 'الوسيط في العارض ليس contain').toBe('contain');
-    expect(viewer.transformOrigin, 'نقطة أصل التحويل تغيّرت').toBe('50% 50%');
+    const [rawOriginX, rawOriginY] = viewer.transformOrigin.split(/\s+/);
+    const originX = rawOriginX?.endsWith('%')
+      ? (Number.parseFloat(rawOriginX) / 100) * viewer.box.width
+      : Number.parseFloat(rawOriginX ?? '');
+    const originY = rawOriginY?.endsWith('%')
+      ? (Number.parseFloat(rawOriginY) / 100) * viewer.box.height
+      : Number.parseFloat(rawOriginY ?? '');
+    expect(Number.isFinite(originX) && Number.isFinite(originY), `نقطة أصل التحويل غير مقروءة: ${viewer.transformOrigin}`).toBe(true);
+    expect(originX, 'نقطة أصل التحويل ليست منتصف صندوق الوسيط أفقياً').toBeCloseTo(viewer.box.width / 2, 0);
+    expect(originY, 'نقطة أصل التحويل ليست منتصف صندوق الوسيط رأسياً').toBeCloseTo(viewer.box.height / 2, 0);
 
     // تطابق المعاينة والنشر: نفس المصفوفة بالضبط.
     for (const key of ['a', 'b', 'c', 'd', 'e', 'f'] as const) {
