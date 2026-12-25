@@ -12,6 +12,7 @@
  * Their layer sits above the welcome overlay (12000) for the tests only, so a
  * session change can be triggered while the welcome screen is still showing.
  */
+import { useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ThemeProvider } from 'next-themes';
 
@@ -24,6 +25,24 @@ type Control = {
 };
 
 const control = (window as unknown as { __aaniTestAuthControl?: Control }).__aaniTestAuthControl;
+const coldOfflineGate = typeof window !== 'undefined'
+  && (window as unknown as { __aaniColdOfflineGate?: unknown }).__aaniColdOfflineGate === true;
+
+/**
+ * في اختبار التشغيل البارد فقط: تُحمَّل الوحدات كاملة قبل تركيب App، ثم يفتح
+ * الاختبار البوابة بعد تفعيل انقطاع المتصفح فعلياً — فلا تسبق أي قراءة شبكة.
+ */
+function ColdOfflineGate({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(!coldOfflineGate);
+  useEffect(() => {
+    if (!coldOfflineGate) return undefined;
+    const openGate = () => setOpen(true);
+    window.addEventListener('aani:cold-offline-go', openGate);
+    return () => window.removeEventListener('aani:cold-offline-go', openGate);
+  }, []);
+  if (!open) return <div data-testid="cold-offline-holding">cold offline holding</div>;
+  return <>{children}</>;
+}
 
 function SessionControls() {
   return (
@@ -45,8 +64,10 @@ function SessionControls() {
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <ThemeProvider attribute="class" defaultTheme="dark" forcedTheme="dark" storageKey="aani-theme">
-      <App />
-      <SessionControls />
+      <ColdOfflineGate>
+        <App />
+        <SessionControls />
+      </ColdOfflineGate>
     </ThemeProvider>
   </ErrorBoundary>,
 );

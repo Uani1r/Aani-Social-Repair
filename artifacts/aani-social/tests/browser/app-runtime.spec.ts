@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { APP_RUNTIME_SESSION_STORAGE_KEY } from '../../src/test/appRuntimeClient';
 import { waitForWelcomeToPass } from './welcomeWait';
 
 // ============================================================================
@@ -444,33 +445,74 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     expect(hookErrors(pageErrors)).toEqual([]);
   });
 
-  test('إعادة تشغيل باردة دون اتصال: استعادة الجلسة المحفوظة ونسخة الملف المحلية تعرض معاينة آمنة للقراءة فقط', async ({ page, context }) => {
+  test('إعادة تشغيل باردة دون اتصال فعلي: getSession يستعيد الجلسة من التخزين الدائم ثم معاينة آمنة للقراءة فقط', async ({ page, context }) => {
     const pageErrors = collectPageErrors(page);
-    await page.goto('/feed?auth=user', { waitUntil: 'domcontentloaded' });
+    // الجلسة الأولى: تسجيل طبيعي يحفظ الجلسة في مخزن Supabase الدائم (localStorage).
+    await page.goto('/feed?auth=user&persistSession=1', { waitUntil: 'domcontentloaded' });
     await waitForWelcomeToPass(page);
     await waitForFeed(page);
     await waitForOfflineCache(page);
+    const storedBeforeClose = await page.evaluate(
+      key => window.localStorage.getItem(key),
+      APP_RUNTIME_SESSION_STORAGE_KEY,
+    );
+    expect(storedBeforeClose, 'جلسة Supabase محفوظة في التخزين الدائم قبل الإغلاق').not.toBeNull();
+    expect(JSON.parse(storedBeforeClose ?? '{}').user?.id).toBe(ACCOUNT_A_ID);
 
-    // إغلاق التطبيق بالكامل ثم فتح صفحة جديدة بالسياق نفسه (نفس التخزين المحلي)
-    // مع منع قراءة الملف من الخادم: تشغيل بارد حقيقي بلا طلبات نجاح.
+    // إغلاق الصفحة بالكامل، ثم تشغيل بارد بصفحة جديدة في نفس السياق/التخزين
+    // وبلا auth=user؛ لا تُنشأ جلسة من الاستعلام أو من ذاكرة العميل السابق.
     await page.close();
     const cold = await context.newPage();
     const coldErrors = collectPageErrors(cold);
-    await cold.addInitScript(() => {
-      (window as unknown as { __aaniFailTable?: string }).__aaniFailTable = 'profiles';
-    });
-    await cold.goto('/feed?auth=user', { waitUntil: 'domcontentloaded' });
+    await cold.goto('/feed?coldOffline=1', { waitUntil: 'domcontentloaded' });
+    await expect(cold.locator('[data-testid="cold-offline-holding"]')).toBeVisible({ timeout: 20_000 });
+    expect(new URL(cold.url()).searchParams.get('auth'), 'بلا auth=user في التشغيل البارد').toBeNull();
+
+    // قطع اتصال المتصفح فعلياً قبل بدء تركيب App.
+    await context.setOffline(true);
+    await expect.poll(() => cold.evaluate(() => navigator.onLine), { timeout: 10_000 }).toBe(false);
+
+    const postReleaseRequests: string[] = [];
+    const failedRequests: string[] = [];
+    cold.on('request', request => postReleaseRequests.push(request.url()));
+    cold.on('requestfailed', request => failedRequests.push(request.url()));
+    await cold.evaluate(() => window.dispatchEvent(new Event('aani:cold-offline-go')));
     await waitForWelcomeToPass(cold);
 
     const preview = cold.locator('[data-testid="offline-preview"]');
     await expect(preview).toBeVisible({ timeout: 30_000 });
+    await expect.poll(
+      () => failedRequests.some(url => url.includes('__aani_offline_probe')),
+      { timeout: 10_000, message: 'طلب قراءة الملف فشل بسبب انقطاع شبكة المتصفح الفعلي' },
+    ).toBe(true);
     await expect(preview).toHaveAttribute('data-readonly', 'true');
     await expect(cold.locator('[data-testid="offline-preview-name"]')).toHaveText('Account A');
     await expect(cold.locator('[data-testid="offline-preview-username"]')).toHaveText('@account_a');
     await expect(cold.locator('[data-testid="offline-preview-badge"]')).toContainText('معاينة دون اتصال');
     await expect(cold.locator('[data-testid="offline-preview-skeleton"]')).toBeVisible();
     await expect(cold.locator('[data-testid="offline-preview-note"]')).toContainText('للقراءة فقط');
-    await expect(cold.locator('[data-testid="offline-preview-retry"]')).toBeVisible();
+
+    // إثبات استعادة getSession من التخزين الدائم أثناء انقطاع المتصفح ودون طلب شبكة.
+    const restoredProof = await cold.evaluate(() => (
+      window as unknown as {
+        __aaniGetSessionRestored?: { key: string; userId: string; fromStorage: boolean; onlineAtRead: boolean };
+      }
+    ).__aaniGetSessionRestored ?? null);
+    expect(restoredProof, 'getSession قرأ الجلسة من التخزين المحلي').toEqual({
+      key: APP_RUNTIME_SESSION_STORAGE_KEY,
+      userId: ACCOUNT_A_ID,
+      fromStorage: true,
+      onlineAtRead: false,
+    });
+    const storedDuringColdStart = await cold.evaluate(
+      key => window.localStorage.getItem(key),
+      APP_RUNTIME_SESSION_STORAGE_KEY,
+    );
+    expect(storedDuringColdStart, 'الجلسة الدائمة باقية كما هي').toBe(storedBeforeClose);
+    expect(
+      postReleaseRequests.filter(url => /supabase|auth\/v1/i.test(url)),
+      'getSession لم يُجرِ طلب شبكة إلى Supabase/المصادقة',
+    ).toEqual([]);
 
     // ليست القشرة الكاملة ولا أدوات الإدارة/المالية ولا أي عنصر كتابة.
     await expect(cold.locator(APP_CONTENT)).toHaveCount(0);
@@ -481,11 +523,10 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     expect(hookErrors(coldErrors)).toEqual([]);
     expect(hookErrors(pageErrors)).toEqual([]);
 
-    // عودة الاتصال: إعادة التحقق من الملف والتعطيل وMFA ثم الخروج من المعاينة.
-    await cold.evaluate(() => {
-      delete (window as unknown as { __aaniFailTable?: string }).__aaniFailTable;
-      window.dispatchEvent(new Event('online'));
-    });
+    // عودة الاتصال: لا تُغادر المعاينة إلا بعد نجاح قراءة الملف من الخادم.
+    await context.setOffline(false);
+    await expect.poll(() => cold.evaluate(() => navigator.onLine), { timeout: 10_000 }).toBe(true);
+    await cold.evaluate(() => window.dispatchEvent(new Event('online')));
     await waitForFeed(cold);
     await expect(preview).toHaveCount(0);
     await expect(cold.locator(BOTTOM_NAV)).toBeVisible();

@@ -39,6 +39,15 @@ export type AppRuntimeConfig = {
   reelsFixture?: boolean;
   /** إعدادات إعلان اختبارية بين الريلز (اختبار الإعلان وحده). */
   reelsAdsFixture?: boolean;
+  /**
+   * اختبار التشغيل البارد الحقيقي لجلسة Supabase: تُحفظ الجلسة في مخزن
+   * localStorage المستمر (بنفس مفتاح Supabase) وتُستعاد منه بعد إغلاق الصفحة.
+   */
+  persistentSession?: boolean;
+  /** في التشغيل البارد: تُقرأ الجلسة من التخزين فقط، بلا إنشاء من إعداد الصفحة. */
+  restoreSessionFromStorageOnly?: boolean;
+  /** يجعل استعلام profiles يمرّ بطلب شبكة حقيقي (probe) ليفشل فعلياً بلا اتصال. */
+  offlineNetworkProbe?: boolean;
 };
 
 type Account = { id: string; email: string; username: string; fullName: string };
@@ -410,6 +419,48 @@ function makeBuilder(listResult: StubResult, rowResult: StubResult): AnyRecord {
   return builder;
 }
 
+/**
+ * بنّاء استعلام يُجري طلب شبكة حقيقياً (fetch) قبل إرجاع الصف. أثناء
+ * `context.setOffline(true)` يفشل الطلب فعلياً فيُعيد خطأ شبكة بدل الصف.
+ */
+function makeNetworkProbedBuilder(listResult: StubResult, rowResult: StubResult): AnyRecord {
+  const builder: AnyRecord = {};
+  for (const method of CHAINABLE_QUERY_METHODS) {
+    builder[method] = () => builder;
+  }
+  const probe = async (): Promise<StubResult> => {
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    try {
+      const response = await fetch(`/app-runtime-test.html?__aani_offline_probe=${Date.now()}`, { cache: 'no-store' });
+      if (!response.ok) throw new Error(`probe status ${response.status}`);
+      if (offline) throw new TypeError('Load failed: browser is offline');
+      return rowResult;
+    } catch (error) {
+      return {
+        data: null,
+        error: {
+          message: error instanceof Error ? error.message : 'Load failed: browser is offline',
+          code: 'NETWORK_OFFLINE',
+        },
+        count: 0,
+      };
+    }
+  };
+  const probeList = async (): Promise<StubResult> => {
+    const result = await probe();
+    return result.error ? { data: null, error: result.error, count: 0 } : listResult;
+  };
+  Object.assign(builder, {
+    single: () => probe(),
+    maybeSingle: () => probe(),
+    then: (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
+      probeList().then(resolve, reject),
+    catch: (reject: (reason: unknown) => unknown) => probeList().catch(reject),
+    finally: (run: () => void) => probeList().finally(run),
+  });
+  return builder;
+}
+
 /** بنّاء يُسلّم نتيجة تحمل خطأ معيّن (يُستخدم فقط لاختبار عطل التحميل من دون رفض غير معالَج). */
 function makeErrorResultBuilder(error: StubError): AnyRecord {
   const result: StubResult = { data: null, error, count: 0 };
@@ -426,6 +477,58 @@ function makeErrorResultBuilder(error: StubError): AnyRecord {
     finally: (_run: unknown) => Promise.resolve(result),
   });
   return builder;
+}
+
+/**
+ * مفتاح تخزين جلسة Supabase الافتراضي لعنوان المشروع الوهمي
+ * `https://supabase.test.invalid` (نفس صيغة supabase-js: sb-<host>-auth-token).
+ * يُستخدم لإثبات استعادة جلسة محفوظة من التخزين الدائم بعد إغلاق الصفحة.
+ */
+export const APP_RUNTIME_SESSION_STORAGE_KEY = 'sb-supabase-auth-token';
+
+type StoredSession = ReturnType<typeof sessionFor> | null;
+
+function readPersistentSession(): StoredSession {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(APP_RUNTIME_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredSession;
+    if (!parsed || typeof parsed !== 'object' || !parsed.user || typeof parsed.user.id !== 'string') {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistentSession(session: StoredSession): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (session) window.localStorage.setItem(APP_RUNTIME_SESSION_STORAGE_KEY, JSON.stringify(session));
+    else window.localStorage.removeItem(APP_RUNTIME_SESSION_STORAGE_KEY);
+  } catch {
+    // تعذر التخزين في الاختبار لا يُسقط العميل.
+  }
+}
+
+function recordPersistentSessionRestore(session: StoredSession): void {
+  if (typeof window === 'undefined' || !session) return;
+  const holder = window as unknown as {
+    __aaniGetSessionRestored?: {
+      key: string;
+      userId: string;
+      fromStorage: boolean;
+      onlineAtRead: boolean;
+    };
+  };
+  holder.__aaniGetSessionRestored = {
+    key: APP_RUNTIME_SESSION_STORAGE_KEY,
+    userId: session.user.id,
+    fromStorage: true,
+    onlineAtRead: typeof navigator !== 'undefined' ? navigator.onLine : true,
+  };
 }
 
 /** استجابة الدوال المعروفة؛ أي دالة أخرى **null** بدل بيانات مخترعة. */
@@ -642,6 +745,13 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
   const listeners = new Set<AuthListener>();
   // In-memory likes for interaction hydration in browser tests (no network).
   let likesRows: { post_id: string; user_id: string }[] = [];
+  const persistentSession = config.persistentSession === true;
+  const restoreOnly = config.restoreSessionFromStorageOnly === true;
+  if (persistentSession) {
+    if (!restoreOnly && !readPersistentSession()) {
+      writePersistentSession(sessionFor(currentAccount));
+    }
+  }
 
   function likesBuilder(): AnyRecord {
     const state: {
@@ -698,7 +808,14 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
     return builder;
   }
 
-  const currentSession = () => (signedOut ? null : sessionFor(currentAccount));
+  const currentSession = () => {
+    if (signedOut) return null;
+    if (!persistentSession) return sessionFor(currentAccount);
+    const stored = readPersistentSession();
+    if (stored) return stored;
+    if (restoreOnly) return null;
+    return sessionFor(currentAccount);
+  };
   const currentUser = () => (signedOut ? null : sessionFor(currentAccount).user);
   const sessionRestoreFails = () => typeof window !== 'undefined'
     && (window as unknown as { __aaniSessionRestoreFail?: unknown }).__aaniSessionRestoreFail === true;
@@ -724,7 +841,9 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         if (sessionRestoreFails()) {
           return Promise.reject(new TypeError('Failed to fetch session'));
         }
-        return Promise.resolve({ data: { session: currentSession() }, error: null });
+        const session = currentSession();
+        if (persistentSession) recordPersistentSessionRestore(session);
+        return Promise.resolve({ data: { session }, error: null });
       },
       // app_metadata.mfa_enabled يأتي من الخادم وحده: هنا مع معطى MFA فقط.
       getUser: () => {
@@ -754,6 +873,7 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       },
       signOut: () => {
         signedOut = true;
+        if (persistentSession) writePersistentSession(null);
         notify('SIGNED_OUT');
         return Promise.resolve({ error: null });
       },
@@ -809,6 +929,13 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         return table === 'profiles' ? trackProfileUpdate(failed) : failed;
       }
       if (table === 'profiles') {
+        if (config.offlineNetworkProbe) {
+          const probedRow = profileRowFor(currentAccount);
+          return trackProfileUpdate(makeNetworkProbedBuilder(
+            { data: [probedRow], error: null, count: 1 },
+            { data: probedRow, error: null },
+          ));
+        }
         // مرسلو هدايا السجل في اختبار سجل وسم الشعبية وحده (`__aaniGiftSendersFixture`).
         const giftSendersFixture = typeof window !== 'undefined'
           ? (window as unknown as { __aaniGiftSendersFixture?: unknown }).__aaniGiftSendersFixture
@@ -953,10 +1080,12 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
     signIn: (account: AppRuntimeAccountId) => {
       currentAccount = ACCOUNTS[account];
       signedOut = false;
+      if (persistentSession) writePersistentSession(sessionFor(currentAccount));
       notify('SIGNED_IN');
     },
     signOut: () => {
       signedOut = true;
+      if (persistentSession) writePersistentSession(null);
       notify('SIGNED_OUT');
       return Promise.resolve();
     },
