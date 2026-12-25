@@ -23,7 +23,7 @@ export type CinematicEntryPhase =
 /** حالة الاستحقاق كما تُقرأ من الخادم (Boolean فقط). */
 export type CinematicEntryEligibility = 'unknown' | 'granted' | 'denied';
 
-/** مستطيل بوحدات البكسل داخل مساحة الرأس (نقطة الإسناد). */
+/** مستطيل بوحدات البكسل في نظام إحداثيات طبقة الرسم (نسبةً إلى مستطيل الطبقة). */
 export type CinematicEntryRect = {
   top: number;
   left: number;
@@ -31,7 +31,7 @@ export type CinematicEntryRect = {
   height: number;
 };
 
-/** هندسة العناصر المرسومة (الغلاف، الصورة، دوائر أبرز القصص) داخل مساحة الرأس. */
+/** هندسة العناصر المرسومة (الغلاف، الصورة، دوائر أبرز القصص) داخل مساحة الطبقة. */
 export type CinematicEntryGeometry = {
   cover: CinematicEntryRect | null;
   avatar: CinematicEntryRect | null;

@@ -93,6 +93,74 @@ async function infoRevealTimings(page: Page) {
 const NAV = 'nav.mobile-nav';
 const NAV_ATTR = 'nav.mobile-nav[data-profile-cinematic-nav="active"]';
 
+/**
+ * مطابقة المسار المرسوم فعلياً في SVG مع حدود العناصر الحقيقية.
+ * تُقرأ إحداثيات المسار داخل SVG وتُحوَّل إلى إحداثيات الشاشة بـgetScreenCTM،
+ * ثم تُقارن بحدود صورة الغلاف الفعلية والإطار الدائري للصورة الشخصية.
+ */
+async function readDrawingAlignment(page: Page) {
+  return page.evaluate(() => {
+    const coverContainer = document.querySelector<HTMLElement>('[data-rose-stage] > div:first-of-type');
+    const coverTarget = coverContainer?.querySelector<HTMLElement>('img') ?? coverContainer;
+    const avatarTarget = document.querySelector<HTMLElement>('.profile-story-ring');
+    const drawnCover = document.querySelector<SVGRectElement>('.pce-draw--cover');
+    const drawnAvatar = document.querySelector<SVGCircleElement>('.pce-draw--avatar');
+    if (!coverTarget || !avatarTarget || !drawnCover || !drawnAvatar) return null;
+    const toScreen = (element: SVGGraphicsElement, x: number, y: number) => {
+      const matrix = element.getScreenCTM();
+      if (!matrix) return null;
+      return { x: matrix.a * x + matrix.c * y + matrix.e, y: matrix.b * x + matrix.d * y + matrix.f };
+    };
+    const coverBox = coverTarget.getBoundingClientRect();
+    const coverP1 = toScreen(
+      drawnCover,
+      Number(drawnCover.getAttribute('x')),
+      Number(drawnCover.getAttribute('y')),
+    );
+    const coverP2 = toScreen(
+      drawnCover,
+      Number(drawnCover.getAttribute('x')) + Number(drawnCover.getAttribute('width')),
+      Number(drawnCover.getAttribute('y')) + Number(drawnCover.getAttribute('height')),
+    );
+    const avatarMatrix = drawnAvatar.getScreenCTM();
+    const avatarCenter = toScreen(
+      drawnAvatar,
+      Number(drawnAvatar.getAttribute('cx')),
+      Number(drawnAvatar.getAttribute('cy')),
+    );
+    if (!coverP1 || !coverP2 || !avatarMatrix || !avatarCenter) return null;
+    const avatarRadius = Number(drawnAvatar.getAttribute('r')) * Math.hypot(avatarMatrix.a, avatarMatrix.b);
+    const avatarBox = avatarTarget.getBoundingClientRect();
+    const drawnCoverBox = {
+      left: coverP1.x,
+      top: coverP1.y,
+      right: coverP2.x,
+      bottom: coverP2.y,
+    };
+    const drawnAvatarBox = {
+      left: avatarCenter.x - avatarRadius,
+      top: avatarCenter.y - avatarRadius,
+      right: avatarCenter.x + avatarRadius,
+      bottom: avatarCenter.y + avatarRadius,
+    };
+    const delta = (a: { left: number; top: number; right: number; bottom: number },
+      b: { left: number; top: number; right: number; bottom: number }) => Math.max(
+      Math.abs(a.left - b.left),
+      Math.abs(a.top - b.top),
+      Math.abs(a.right - b.right),
+      Math.abs(a.bottom - b.bottom),
+    );
+    return {
+      coverDelta: delta(drawnCoverBox, coverBox),
+      avatarDelta: delta(drawnAvatarBox, avatarBox),
+      drawnCoverBox,
+      drawnAvatarBox,
+      coverBox: { left: coverBox.left, top: coverBox.top, right: coverBox.right, bottom: coverBox.bottom },
+      avatarBox: { left: avatarBox.left, top: avatarBox.top, right: avatarBox.right, bottom: avatarBox.bottom },
+    };
+  });
+}
+
 /** حالة شريط التنقل السفلي: سمته، حركته المحسوبة، وقياسه. */
 async function readNav(page: Page) {
   return page.evaluate((selector) => {
@@ -301,6 +369,41 @@ test.describe('Profile Cinematic Entry', () => {
     await page.waitForTimeout(300);
     expect(await snapshot(), 'لا إعادة تشغيل للحركة').toEqual(before);
     await expect(page.locator(OVERLAY)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('مسار الرسم يطابق حدود الغلاف والصورة الشخصية عند أعلى الصفحة وأثناء التمرير', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openProfile(page, 'granted');
+    await expect(page.locator(ROOT_ACTIVE)).toHaveCount(1, { timeout: 10_000 });
+    await expect(page.locator(OVERLAY)).toHaveCount(1, { timeout: 5_000 });
+    await expect(page.locator('.pce-draw--cover')).toHaveCount(1, { timeout: 5_000 });
+    await expect(page.locator('.pce-draw--avatar')).toHaveCount(1, { timeout: 5_000 });
+
+    // أعلى الصفحة: المستطيل المرسوم يطابق حدود صورة الغلاف الفعلية (135px)،
+    // والدائرة المرسومة تطابق الإطار الدائري الخارجي للصورة الشخصية (92px).
+    const coverHeight = await page.locator(COVER).evaluate(element => element.getBoundingClientRect().height);
+    expect(coverHeight, 'الغلاف الفعلي ارتفاعه 135px').toBeCloseTo(135, 0);
+    const top = await readDrawingAlignment(page);
+    expect(top, 'المسارات المرسومة موجودة').not.toBeNull();
+    expect(top!.coverDelta, 'مسار الغلاف يطابق حدود الغلاف بالبكسل').toBeLessThanOrEqual(1.5);
+    expect(top!.avatarDelta, 'مسار الصورة الشخصية يطابق حدود الإطار بالبكسل').toBeLessThanOrEqual(1.5);
+
+    // أثناء التمرير: تُقاس الحدود الحية فتبقى المسارات مطابقة للعنصرين وملتصقة
+    // بهما بعد تحركهما، بلا انزياح تراكمي من تعويض scrollY.
+    await page.evaluate(() => window.scrollTo(0, 180));
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 2_000 }).toBeGreaterThan(150);
+    await expect.poll(async () => {
+      const current = await readDrawingAlignment(page);
+      if (!current) return Number.POSITIVE_INFINITY;
+      return Math.max(current.coverDelta, current.avatarDelta);
+    }, { timeout: 2_000 }).toBeLessThanOrEqual(1.5);
+    const scrolled = await readDrawingAlignment(page);
+    expect(scrolled, 'المسارات ما زالت مرسومة أثناء التمرير').not.toBeNull();
+    expect(scrolled!.coverBox.top, 'الغلاف تحرّك فعلاً مع التمرير')
+      .toBeLessThan(top!.coverBox.top - 100);
+    expect(scrolled!.avatarBox.top, 'الصورة الشخصية تحرّكت مع التمرير')
+      .toBeLessThan(top!.avatarBox.top - 100);
     expect(errors).toEqual([]);
   });
 });
