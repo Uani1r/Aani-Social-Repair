@@ -136,7 +136,7 @@ export default function StoryMediaStage({
   }, []);
 
   return (
-    <div className="absolute inset-0 flex h-full w-full items-center justify-center bg-zinc-950">
+    <div className="absolute inset-0 z-0 flex h-full w-full items-center justify-center overflow-hidden bg-zinc-950">
       {currentStory.media_type === 'video' ? (
         currentStory.media_url ? (
           <SignedVideo
@@ -148,7 +148,7 @@ export default function StoryMediaStage({
             // الصوت المرفق بالمنفصل يشغّل عبر instantAudio: أبقِ صوت الفيديو
             // مكتوماً حتى بعد إعادة تركيبه إثر تجديد الرابط.
             muted={Boolean(currentStory.sound?.source_video_url)}
-            className="h-full w-full object-contain"
+            className="h-full w-full object-cover object-center"
             style={{ filter: currentStoryFilter.css, transform: mediaTransformCss, transformOrigin: 'center' }}
             onLoadedMetadata={event => {
               const video = event.currentTarget;
@@ -181,7 +181,7 @@ export default function StoryMediaStage({
         <SignedImage
           src={currentStory.media_url}
           alt=""
-          className="h-full w-full object-contain"
+          className="h-full w-full object-cover object-center"
           style={{
             filter: currentStoryFilter.css,
             transform: mediaTransformCss,
