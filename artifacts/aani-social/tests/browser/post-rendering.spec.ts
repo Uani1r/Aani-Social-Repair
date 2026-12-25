@@ -156,7 +156,8 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
       const metrics = await page.locator(SOUND_SURFACE).evaluate((root) => {
         const badge = root.querySelector<HTMLElement>('[data-testid="post-audio-badge"]');
         if (!badge) throw new Error('badge missing');
-        const media = root.querySelector<HTMLElement>('video, img') as HTMLElement | null;
+        const media = root.querySelector<HTMLElement>('[data-aani-like-surface]')
+          ?? root.querySelector<HTMLElement>('video, img');
         const like = root.querySelector<HTMLElement>('button[aria-label="إعجاب"], button[aria-label="إلغاء الإعجاب"]');
         const useButton = badge.querySelector<HTMLButtonElement>('[data-testid="post-audio-use"]');
         const badgeRect = badge.getBoundingClientRect();
