@@ -12,10 +12,9 @@ import { ListSkeleton } from '@/components/Skeletons';
 import EarnFreeAdButton from '@/components/EarnFreeAdButton';
 import PopularityAdBanner from '@/components/ads/PopularityAdBanner';
 import GoldCoin from '@/components/GoldCoin';
-import FlowerBouquetGiftAnimation from '@/components/gifts/FlowerBouquetGiftAnimation';
+import GiftVisual, { isAnimatedGiftName } from '@/components/gifts/GiftVisual';
 import { useWalletBalance } from '@/hooks/useWalletBalance';
 import { cn } from '@/lib/utils';
-import { SignedImage } from '@/components/SignedMedia';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
@@ -50,22 +49,8 @@ type PopularityGiftsSheetProps = {
 
 /* ---------- ثوابت التصميم ---------- */
 
-/* هدية «باقة ورد» في الكتالوج: تُعرض بمعاينة متحركة بدل الصورة/الرمز. */
-const FLOWER_BOUQUET_GIFT_NAME = 'باقة ورد';
-const isFlowerBouquetGift = (gift: Gift): boolean =>
-  gift.name.trim() === FLOWER_BOUQUET_GIFT_NAME;
-
-/* رموز الهدايا الاحتياطية عند عدم توفر صورة من كتالوج قاعدة البيانات. */
-const giftEmoji = (name: string): string => {
-  if (/باقة ورد/.test(name)) return '💐';
-  if (/وردة/.test(name)) return '🌹';
-  if (/قلب/.test(name)) return '❤️';
-  if (/تاج/.test(name)) return '👑';
-  if (/ماسة/.test(name)) return '💎';
-  if (/أفعى/.test(name)) return '🐍';
-  if (/صقر/.test(name)) return '🦅';
-  return '🎁';
-};
+/* عدد خانات الكتالوج: سبع خانات (ثلاثة أعمدة) للهدايا السبع النشطة. */
+const GIFT_SLOT_COUNT = 7;
 
 export default function PopularityGiftsSheet({
   open,
@@ -376,9 +361,9 @@ export default function PopularityGiftsSheet({
     }
   };
 
-  // فتحات الشبكة الستة (ثلاثة أعمدة وصفّان). تُملأ من كتالوج قاعدة البيانات
-  // حسب الترتيب (السعر تصاعدياً)، وتُترك خانات فارغة إن كانت أقل من ستة.
-  const giftSlots = Array.from({ length: 6 }, (_, index) => catalog[index] ?? null);
+  // فتحات الشبكة السبع (ثلاثة أعمدة). تُملأ من كتالوج قاعدة البيانات
+  // حسب الترتيب (السعر تصاعدياً ثم الأقدم إنشاءً)، وتُترك خانات فارغة إن كانت أقل.
+  const giftSlots = Array.from({ length: GIFT_SLOT_COUNT }, (_, index) => catalog[index] ?? null);
 
   const panelEnterStyle = {
     transform: open
@@ -582,7 +567,7 @@ export default function PopularityGiftsSheet({
                 }
                 const unaffordable = freeGiftAccess ? false : gift.price > balance;
                 const selected = selectedGift?.id === gift.id;
-                const animatedPreview = isFlowerBouquetGift(gift);
+                const animatedPreview = isAnimatedGiftName(gift.name);
                 return (
                   <button
                     key={gift.id}
@@ -605,23 +590,13 @@ export default function PopularityGiftsSheet({
                         animatedPreview ? 'h-24 w-full max-w-[110px] bg-transparent' : 'h-6 w-6 bg-[#0B0C0E]'
                       )}
                     >
-                      {animatedPreview ? (
-                        <FlowerBouquetGiftAnimation
-                          className="h-full w-full"
-                          active={open}
-                          replayKey={selected ? 'selected' : 'idle'}
-                        />
-                      ) : gift.image_url ? (
-                        <SignedImage
-                          src={gift.image_url}
-                          className="h-full w-full object-cover"
-                          alt=""
-                        />
-                      ) : (
-                        <span className="text-lg" aria-hidden="true">
-                          {giftEmoji(gift.name)}
-                        </span>
-                      )}
+                      <GiftVisual
+                        name={gift.name}
+                        imageUrl={gift.image_url}
+                        variant="catalog"
+                        active={open}
+                        replayKey={selected ? 'selected' : 'idle'}
+                      />
                     </div>
                     <span className="text-xs font-semibold text-white line-clamp-1 text-center leading-snug">
                       {gift.name}
@@ -812,18 +787,14 @@ export default function PopularityGiftsSheet({
                     <p className="text-xs text-zinc-500 shrink-0 text-left">
                       {formatDate(item.created_at)}
                     </p>
-                    <div className="shrink-0">
-                      {gift?.image_url ? (
-                        <SignedImage
-                          src={gift.image_url}
-                          className="h-8 w-8 rounded-md object-cover"
-                          alt=""
-                        />
-                      ) : (
-                        <div className="h-8 w-8 rounded-md bg-[#151517] flex items-center justify-center text-lg border border-[#2A2A2E]">
-                          {giftEmoji(gift?.name ?? '')}
-                        </div>
-                      )}
+                    {/* الهدية مباشرة على خلفية السجل: بلا مربع أو بطاقة أو دائرة
+                        أو خلفية أو إطار. GiftVisual يحدد الرسم/الصورة/الرمز. */}
+                    <div className="shrink-0 bg-transparent">
+                      <GiftVisual
+                        name={gift?.name}
+                        imageUrl={gift?.image_url}
+                        variant="history"
+                      />
                     </div>
                   </li>
                 );

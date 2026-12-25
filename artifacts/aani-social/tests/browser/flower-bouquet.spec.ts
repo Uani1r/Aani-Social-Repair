@@ -7,7 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 // هدية «باقة ورد» في نافذة «وسم الشعبية» (Chromium وحده).
 //
 // يثبت على المتصفح الحقيقي (لا فحص نصوص):
-//   1) النافذة تعرض الهدايا الست و«باقة ورد» في الخانة السادسة بلا فقدان هدية.
+//   1) النافذة تعرض الهدايا السبع و«باقة ورد» في الخانة السادسة بلا فقدان هدية.
 //   2) Canvas المعاينة موجود بحجم فعلي واضح داخل حدود الخانة، وخلفيته شفافة.
 //   3) الرسم يحتوي محتوى مرئياً غير شفاف (زهور كريمية، قرص برتقالي، سيقان
 //      وأوراق خضراء، فيونكة بنية-ذهبية) ولا يلمس حواف Canvas (لا قصّ).
@@ -169,13 +169,14 @@ test('باقة الورد تظهر في الخانة السادسة كأنيمي
   await expect(dialog).toBeVisible();
   await expect(page.locator('#harness-status')).toHaveAttribute('data-ready', 'true');
 
-  // 1) الخانة السادسة: ستة أزرار هدايا، آخرها «باقة ورد»، والهدايا الخمس باقية.
-  await expect(page.locator(GRID_BUTTONS)).toHaveCount(6);
+  // 1) الخانة السادسة: سبعة أزرار هدايا، السادس «باقة ورد» والسابع «الأسد الذهبي»، والهدايا الخمس باقية.
+  await expect(page.locator(GRID_BUTTONS)).toHaveCount(7);
   const giftNames = await page.locator(GRID_BUTTONS).evaluateAll(buttons =>
     buttons.map(button => (button.textContent ?? '').replace(/\s+/g, ' ').trim()),
   );
-  expect(giftNames).toHaveLength(6);
+  expect(giftNames).toHaveLength(7);
   expect(giftNames[5]).toContain(BOUQUET_NAME);
+  expect(giftNames[6]).toContain('الأسد الذهبي');
   for (const existing of ['وردة', 'قلب', 'تاج', 'جوهرة', 'تاج ذهبي']) {
     expect(giftNames.some(name => name.includes(existing))).toBe(true);
   }
