@@ -78,8 +78,8 @@ test('سمات الصورة والفيديو والفلتر والتحويلات
   const imageEnd = stage.indexOf('textOnlyCanvas', imageStart);
   assert.ok(imageStart > -1 && imageEnd > imageStart, 'فرع الصورة غير موجود');
   const imageBranch = stage.slice(imageStart, imageEnd);
-  assert.equal(imageBranch.includes('className="h-full w-full object-cover object-center"'), true, 'نسبة object-cover للملء لم تُطبَّق على الصورة');
-  assert.equal(imageBranch.includes('object-contain'), false, 'ما زالت الصورة تستخدم object-contain');
+  assert.equal(imageBranch.includes('className="block h-full w-full max-h-full max-w-full object-contain object-center"'), true, 'الصورة لا تُعرض كاملة بأكبر حجم داخل مساحة العارض');
+  assert.equal(imageBranch.includes('object-cover'), false, 'ما زالت الصورة تستخدم object-cover فيقصّ الأطراف');
   assert.equal(imageBranch.includes('filter: currentStoryFilter.css'), true, 'فلتر الصورة تغيّر');
   assert.equal(imageBranch.includes('transform: mediaTransformCss'), true, 'تحويل الصورة تغيّر');
   assert.equal(imageBranch.includes("transformOrigin: 'center'"), true, 'نقطة أصل التحويل تغيّرت');
@@ -89,18 +89,20 @@ test('سمات الصورة والفيديو والفلتر والتحويلات
   assert.equal(imageBranch.includes('onFinalError={() => onMediaReady?.(currentStory.id)}'), true, 'فشل الصورة النهائي لا يعلن الجاهزية');
   assert.equal(imageBranch.includes('onUnavailable={() => onMediaReady?.(currentStory.id)}'), true, 'فشل توقيع الصورة لا يعلن الجاهزية');
 
+  assert.equal(imageBranch.includes('blur'), false, 'أُضيفت خلفية مموّهة خلف صورة القصة');
   const videoStart = stage.search(/<SignedVideo\s/);
   const videoEnd = stage.indexOf('textOnlyCanvas', videoStart);
   assert.ok(videoStart > -1 && videoEnd > videoStart, 'فرع الفيديو غير موجود');
   const videoBranch = stage.slice(videoStart, videoEnd);
+  assert.equal(videoBranch.includes('blur'), false, 'أُضيفت خلفية مموّهة خلف فيديو القصة');
   assert.equal(videoBranch.includes('videoRef={storyVideoRef}'), true, 'مرجع الفيديو تغيّر');
   assert.equal(videoBranch.includes('src={currentStory.media_url}'), true, 'رابط الفيديو لا يأخذ القيمة المخزّنة');
   for (const handler of ['onLoadedMetadata', 'onTimeUpdate', 'onLoadedData', 'onPlaying', 'onEnded', 'onError', 'onFinalError', 'onUnavailable']) {
     assert.equal(videoBranch.includes(handler), true, `معالج الفيديو ${handler} غائب`);
   }
   assert.equal(videoBranch.includes('playsInline'), true, 'playsInline للفيديو غائب');
-  assert.equal(videoBranch.includes('className="h-full w-full object-cover object-center"'), true, 'نسبة object-cover للملء لم تُطبَّق على الفيديو');
-  assert.equal(videoBranch.includes('object-contain'), false, 'ما زال الفيديو يستخدم object-contain');
+  assert.equal(videoBranch.includes('className="block h-full w-full max-h-full max-w-full object-contain object-center"'), true, 'الفيديو لا يُعرض كاملاً بأكبر حجم داخل مساحة العارض');
+  assert.equal(videoBranch.includes('object-cover'), false, 'ما زال الفيديو يستخدم object-cover فيقصّ الأطراف');
   // أول فشل يُسجَّل فقط؛ إعلان الجاهزية لا يقع إلا عند الفشل النهائي.
   const videoErrorStart = videoBranch.indexOf('onError={event => {');
   const videoErrorEnd = videoBranch.indexOf('onFinalError=', videoErrorStart);
@@ -113,9 +115,16 @@ test('سمات الصورة والفيديو والفلتر والتحويلات
   assert.equal(videoBranch.includes('<video'), false, 'عاد <video> العادي بدل SignedVideo');
 });
 
-test('الوسيط يملأ مساحة الستوري وأبرز القصص خلف شريط التقدم وبيانات صاحب القصة', () => {
-  // الوسيط في الخلفية ويملأ المساحة بلا فراغات مع الحفاظ على نسبة الأبعاد.
+test('الوسيط يظهر كاملاً بأكبر حجم داخل مساحة الستوري وأبرز القصص خلف شريط التقدم وبيانات صاحب القصة', () => {
+  // حاوية الوسيط تملأ الشاشة، والصورة/الفيديو داخلها يأخذان أكبر مستطيل ممكن
+  // بنسبة أبعادهما الأصلية (object-contain) بلا قص ولا تشويه ولا فراغات مفروضة.
   assert.equal(stage.includes('className="absolute inset-0 z-0 flex h-full w-full items-center justify-center overflow-hidden bg-zinc-950"'), true, 'حاوية الوسيط لا تملأ مساحة العرض في الخلفية');
+  assert.equal(stage.split('<SignedImage').length - 1, 1, 'صورة القصة لم تعد طبقة وسيط واحدة');
+  assert.equal(stage.split('<SignedVideo').length - 1, 1, 'فيديو القصة لم يعد طبقة وسيط واحدة');
+  assert.equal(stage.includes('backgroundImage'), false, 'أُضيفت خلفية للوسيط في عارض الستوري');
+  assert.equal(stage.split('object-contain object-center').length - 1, 2, 'أُضيف وسيط ثانٍ أو خلفية مموّهة خلف الصورة/الفيديو');
+  // الصورة والفيديو: الملء الكامل للحاوية مع contain حتى لا يُقصّ المحتوى ولا يبدو صغيراً.
+  assert.equal(stage.includes('h-full w-full max-h-full max-w-full object-contain object-center'), true, 'أبعاد الوسيط لا تستغل كامل مساحة العارض مع الحفاظ على النسبة');
   // في العارض العادي: الوسيط يُرسم أولاً، ثم شريط التقدم ثم الاسم والصورة فوقه.
   const mediaIndex = storyViewer.indexOf('<StoryMediaStage');
   const progressIndex = storyViewer.indexOf('<StoryProgressBar');
@@ -129,8 +138,9 @@ test('الوسيط يملأ مساحة الستوري وأبرز القصص خل
   // عارض أبرز القصص: الوسيط خلف الطبقات، والتقدم والاسم فوقه.
   const viewerStart = highlights.indexOf('export function ProfileHighlightViewer');
   const viewer = highlights.slice(viewerStart);
-  assert.equal(viewer.includes('object-contain'), false, 'ما زال عارض أبرز القصص يستخدم object-contain');
-  assert.equal(viewer.split('className="absolute inset-0 z-0 h-full w-full object-cover object-center"').length - 1, 2, 'صور وفيديو أبرز القصص لا يملآن مساحة العرض');
+  assert.equal(viewer.includes('object-cover'), false, 'ما زال عارض أبرز القصص يستخدم object-cover فيقصّ الأطراف');
+  assert.equal(viewer.split('className="absolute inset-0 z-0 block h-full w-full max-h-full max-w-full object-contain object-center"').length - 1, 2, 'صور وفيديو أبرز القصص لا تُعرض كاملة بأكبر حجم');
+  assert.equal(viewer.includes('backgroundImage'), false, 'أُضيفت خلفية للوسيط في أبرز القصص');
   assert.equal(viewer.includes('pointer-events-none absolute inset-x-0 top-0 z-10 h-40 bg-gradient-to-b from-black/70 via-black/25 to-transparent'), true, 'تدرج التعتيم العلوي في أبرز القصص تغيّر');
   assert.equal(viewer.includes('absolute inset-x-2 z-30 flex gap-1 px-1'), true, 'شريط تقدم أبرز القصص ليس فوق الوسيط');
   assert.equal(viewer.includes("top: 'calc(0.5rem + env(safe-area-inset-top))'"), true, 'شريط تقدم أبرز القصص لا يحترم safe-area-inset-top');
