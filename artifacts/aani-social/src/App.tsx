@@ -487,7 +487,8 @@ function App() {
   // الدنيا وجاهزية البوابة معاً (welcomeReady)، وتبقى BrandLoadingScreen
   // مكانها في الانتظار والأخطاء تحتها. مرة واحدة لكل تشغيل بارد: إعادة تصيير
   // React أو تحديث حالة الجلسة لا يعيدانها.
-  const welcomeReady = Boolean(sessionRestoreError) || (!authPending && gate !== 'loading');
+  const welcomeReady = !authPending && gate !== 'loading';
+  const welcomeOverlayReady = welcomeReady || Boolean(sessionRestoreError);
   const [welcomeVisible, setWelcomeVisible] = useState(() => !aaniWelcomeAlreadyShown());
   useEffect(() => {
     markAaniWelcomeShown();
@@ -519,7 +520,7 @@ function App() {
     return () => window.removeEventListener('online', retryMfa);
   }, [user?.id, mfaGate.refresh]);
   const welcomeOverlay = welcomeVisible ? (
-    <AaniWelcomeAnimation ready={welcomeReady} onFinished={handleWelcomeFinished} />
+    <AaniWelcomeAnimation ready={welcomeOverlayReady} onFinished={handleWelcomeFinished} />
   ) : null;
 
   // أثناء ظهور شاشة الترحيب: المحتوى تحتها لا يُستقبل بلوحة المفاتيح ولا بقارئات

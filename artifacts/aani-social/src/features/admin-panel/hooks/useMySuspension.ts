@@ -79,9 +79,8 @@ export function useMySuspension(userId: string | null): UseMySuspensionResult {
   const generationRef = useRef(0);
 
   const load = useCallback(async (): Promise<void> => {
-    const generation = generationRef.current + 1;
-    generationRef.current = generation;
-    const request = { userId, generation };
+    generationRef.current += 1;
+    const request = { userId, generation: generationRef.current };
     // هوية جديدة: تحقق أولي بحالة loading وبيانات فارغة. الهوية نفسها: يبقى
     // القرار المؤكد (خصوصاً suspended) وبياناته معروضاً حتى يصل الرد الجديد.
     setVerification((current) => startSuspensionVerification(current, request.userId, request.generation));
@@ -100,9 +99,8 @@ export function useMySuspension(userId: string | null): UseMySuspensionResult {
    */
   const refresh = useCallback(async (): Promise<void> => {
     if (userId === null) return;
-    const generation = generationRef.current + 1;
-    generationRef.current = generation;
-    const request = { userId, generation };
+    generationRef.current += 1;
+    const request = { userId, generation: generationRef.current };
     setVerification((current) => startSuspensionVerification(current, request.userId, request.generation));
     const result = await readSuspensionSafely();
     setVerification((current) => settleSuspensionVerification(current, request, result));
