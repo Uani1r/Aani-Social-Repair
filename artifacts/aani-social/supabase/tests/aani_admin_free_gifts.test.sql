@@ -117,10 +117,20 @@ select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000004"}', false);
 set role authenticated;
 do $$
+declare
+  v jsonb;
 begin
-  if not public.aani_can_send_gifts_free() then
-    raise exception 'FAIL: granted account should be free';
+  v := public.aani_admin_actor();
+  if coalesce((v ->> 'panelAccess')::boolean, false) then
+    raise exception
+      'FAIL: gifts-only beneficiary must not access admin panel: %', v;
   end if;
+  if not public.aani_can_send_gifts_free() then
+    raise exception
+      'FAIL: gifts-only beneficiary must retain free gift sending';
+  end if;
+  raise notice
+    'PASS: gifts-only account has no panel access and retains free gifts';
 end
 $$;
 reset role;
@@ -184,6 +194,77 @@ end
 $$;
 reset role;
 select set_config('request.jwt.claims', '{}', false);
+
+-- 2.1) الحساب الإداري الحقيقي يحتفظ بدخول لوحة الإدارة.
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"a0000000-0000-0000-0000-000000000002"}',
+  false
+);
+set role authenticated;
+do $$
+declare
+  v jsonb;
+begin
+  v := public.aani_admin_actor();
+  if coalesce((v ->> 'panelAccess')::boolean, false) is not true then
+    raise exception
+      'FAIL: real admin must retain panel access: %', v;
+  end if;
+  raise notice 'PASS: real admin retains panel access';
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '{}', false);
+
+-- 2.2) صلاحية إدارية حقيقية أخرى (admin.problem_reports.read) تمنح panelAccess.
+insert into public.aani_admin_permissions
+  (user_id, permission, granted_by, reason,
+   granted_at, expires_at, revoked_at)
+values
+  (
+    'a0000000-0000-0000-0000-000000000004',
+    'admin.problem_reports.read',
+    'a0000000-0000-0000-0000-000000000002',
+    'panel access regression test',
+    now(),
+    null,
+    null
+  )
+on conflict (user_id, permission) do update
+set granted_by = excluded.granted_by,
+    reason = excluded.reason,
+    granted_at = now(),
+    expires_at = null,
+    revoked_at = null;
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"a0000000-0000-0000-0000-000000000004"}',
+  false
+);
+set role authenticated;
+do $$
+declare
+  v jsonb;
+begin
+  v := public.aani_admin_actor();
+  if coalesce((v ->> 'panelAccess')::boolean, false) is not true then
+    raise exception
+      'FAIL: real delegated admin permission must retain panel access: %', v;
+  end if;
+  if not (v -> 'permissions' ? 'admin.problem_reports.read') then
+    raise exception
+      'FAIL: problem_reports.read must remain in effective permissions: %', v;
+  end if;
+  raise notice
+    'PASS: real delegated admin permission retains panel access';
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '{}', false);
+delete from public.aani_admin_permissions
+where user_id = 'a0000000-0000-0000-0000-000000000004'
+  and permission = 'admin.problem_reports.read';
 
 -- 3) إرسال مجاني: لا خصم، price_paid=0، نقاط كاملة، إشعار.
 insert into public.user_wallets (user_id, free_balance, legacy_balance, paid_balance, balance)

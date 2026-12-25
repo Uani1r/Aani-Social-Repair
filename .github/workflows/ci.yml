@@ -922,6 +922,12 @@ jobs:
       - name: Re-apply the admin gifts grant delegation migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280120000000_aani_admin_gifts_grant_delegation.sql
 
+      - name: Apply the admin actor panel access migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280129000000_aani_admin_actor_panel_access.sql
+
+      - name: Re-apply the admin actor panel access migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280129000000_aani_admin_actor_panel_access.sql
+
       - name: Assert free gifts eligibility, grant/revoke and free send
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_free_gifts.test.sql
 
@@ -5250,6 +5256,12 @@ jobs:
 
       - name: Re-apply the profile cinematic entry migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280125000000_aani_profile_cinematic_entry.sql
+
+      - name: Apply the admin actor panel access migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280129000000_aani_admin_actor_panel_access.sql
+
+      - name: Re-apply the admin actor panel access migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280129000000_aani_admin_actor_panel_access.sql
 
       - name: Assert eligibility, grant, revoke, audit and separation from admin.*
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_cinematic_entry.test.sql
