@@ -1,3 +1,4 @@
+import BlueGemGiftAnimation from '@/components/gifts/BlueGemGiftAnimation';
 import FlowerBouquetGiftAnimation from '@/components/gifts/FlowerBouquetGiftAnimation';
 import GoldenCrownGiftAnimation from '@/components/gifts/GoldenCrownGiftAnimation';
 import GoldenLionGiftAnimation from '@/components/gifts/GoldenLionGiftAnimation';
@@ -18,6 +19,7 @@ import { cn } from '@/lib/utils';
  */
 export const FLOWER_BOUQUET_GIFT_NAME = 'باقة ورد';
 export const GOLDEN_LION_GIFT_NAME = 'الأسد الذهبي';
+export const BLUE_GEM_GIFT_NAME = 'جوهرة';
 export const GOLDEN_CROWN_GIFT_NAME = 'تاج ذهبي';
 
 export const isFlowerBouquetGiftName = (name?: string | null): boolean =>
@@ -28,6 +30,9 @@ export const isGoldenLionGiftName = (name?: string | null): boolean =>
 
 export const isGoldenCrownGiftName = (name?: string | null): boolean =>
   (name ?? '').trim() === GOLDEN_CROWN_GIFT_NAME;
+
+export const isBlueGemGiftName = (name?: string | null): boolean =>
+  (name ?? '').trim() === BLUE_GEM_GIFT_NAME;
 
 export const isAnimatedGiftName = (name?: string | null): boolean =>
   isFlowerBouquetGiftName(name) || isGoldenLionGiftName(name) || isGoldenCrownGiftName(name);
@@ -96,6 +101,14 @@ export default function GiftVisual({
     return (
       <span className={frameClass} data-gift-visual="golden-crown">
         <GoldenCrownGiftAnimation className="h-full w-full" />
+      </span>
+    );
+  }
+
+  if (isBlueGemGiftName(name)) {
+    return (
+      <span className={frameClass} data-gift-visual="blue-gem">
+        <BlueGemGiftAnimation className="h-full w-full" />
       </span>
     );
   }
