@@ -12,7 +12,7 @@ import { ListSkeleton } from '@/components/Skeletons';
 import EarnFreeAdButton from '@/components/EarnFreeAdButton';
 import PopularityAdBanner from '@/components/ads/PopularityAdBanner';
 import GoldCoin from '@/components/GoldCoin';
-import GiftVisual, { isLargeCatalogGiftName } from '@/components/gifts/GiftVisual';
+import GiftVisual, { getGiftDisplayName } from '@/components/gifts/GiftVisual';
 import { useWalletBalance } from '@/hooks/useWalletBalance';
 import { cn } from '@/lib/utils';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
@@ -567,7 +567,6 @@ export default function PopularityGiftsSheet({
                 }
                 const unaffordable = freeGiftAccess ? false : gift.price > balance;
                 const selected = selectedGift?.id === gift.id;
-                const largeCatalogIcon = isLargeCatalogGiftName(gift.name);
                 return (
                   <button
                     key={gift.id}
@@ -576,9 +575,7 @@ export default function PopularityGiftsSheet({
                     onClick={() => toggleGift(gift)}
                     aria-pressed={selected ? 'true' : 'false'}
                     className={cn(
-                      largeCatalogIcon
-                        ? 'flex flex-col items-center justify-start gap-[clamp(3px,0.6dvh,6px)] p-[12px_8px] rounded-xl border transition duration-200'
-                        : 'flex flex-col items-center gap-[clamp(3px,0.6dvh,6px)] p-[clamp(4px,0.9dvh,6px)] rounded-xl border transition duration-200',
+                      'flex flex-col items-center justify-start gap-[clamp(3px,0.6dvh,6px)] p-[12px_8px] rounded-xl border transition duration-200',
                       selected
                         ? `bg-[#F472B6]/10 border-[#F472B6]/60`
                         : unaffordable
@@ -586,12 +583,7 @@ export default function PopularityGiftsSheet({
                           : 'border-transparent hover:border-[#3A3A3E]/60 hover:bg-[#151517]/60'
                     )}
                   >
-                    <div
-                      className={cn(
-                        'shrink-0 rounded-sm flex items-center justify-center overflow-hidden',
-                        largeCatalogIcon ? 'h-[84px] w-full flex items-center justify-center overflow-hidden bg-transparent' : 'h-6 w-6 bg-[#0B0C0E]'
-                      )}
-                    >
+                    <div className="shrink-0 flex h-[84px] w-full items-center justify-center overflow-hidden bg-transparent">
                       <GiftVisual
                         name={gift.name}
                         imageUrl={gift.image_url}
@@ -601,7 +593,7 @@ export default function PopularityGiftsSheet({
                       />
                     </div>
                     <span className="text-xs font-semibold text-white line-clamp-1 text-center leading-snug">
-                      {gift.name}
+                      {getGiftDisplayName(gift.name)}
                     </span>
                     <span className="flex items-center justify-center gap-0.5 text-xs font-semibold text-[#FBBF24]">
                       {freeGiftAccess ? 'مجانية' : (<><GoldCoin size={12} /><span>{gift.price}</span></>)}
@@ -624,7 +616,7 @@ export default function PopularityGiftsSheet({
             <div className="mb-[clamp(4px,0.8dvh,8px)] flex items-center justify-between gap-2 rounded-xl border border-[#3A3A3E] bg-[#121214]/80 p-[clamp(6px,1dvh,8px)] text-right">
               <span className="flex min-w-0 flex-col gap-0.5 text-right">
                 <span className="text-sm font-semibold text-white">
-                  {selectedGift.name}
+                  {getGiftDisplayName(selectedGift.name)}
                 </span>
                 <span className="text-xs text-zinc-500">
                   {selectedGift.popularity_points} نقطة شعبية للمستلم
@@ -783,7 +775,7 @@ export default function PopularityGiftsSheet({
                         {sender ? displayName(sender) : 'مُرسل'}
                       </p>
                       <p className="text-xs text-zinc-400 text-right">
-                        {gift ? `${gift.name} · ${gift.popularity_points} نقطة شعبية` : 'هدية'}
+                        {gift ? `${getGiftDisplayName(gift.name)} · ${gift.popularity_points} نقطة شعبية` : 'هدية'}
                       </p>
                     </div>
                     <p className="text-xs text-zinc-500 shrink-0 text-left">

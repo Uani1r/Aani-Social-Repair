@@ -91,8 +91,8 @@ test('الكتالوج يرتّب حسب السعر ثم الإنشاء، و«ب
   // «باقة ورد» تُربط من سجل الكتالوج بالاسم لا برمز ثابت أو ترتيب أو صورة.
   assert.equal(giftVisual.includes("export const FLOWER_BOUQUET_GIFT_NAME = 'باقة ورد';"), true);
   assert.equal(giftVisual.includes('isFlowerBouquetGiftName(name)'), true);
-  assert.equal(sheet.includes("import GiftVisual, { isLargeCatalogGiftName } from '@/components/gifts/GiftVisual';"), true);
-  assert.equal(sheet.includes('isLargeCatalogGiftName(gift.name)'), true);
+  assert.equal(sheet.includes("import GiftVisual, { getGiftDisplayName } from '@/components/gifts/GiftVisual';"), true);
+  assert.equal(sheet.includes('getGiftDisplayName(gift.name)'), true);
   // اختبار SQL يثبت الخانة السادسة على القاعدة الحقيقية.
   assert.equal(sqlTest.includes("if v_ordered[6] <> 'باقة ورد' then"), true);
 });
@@ -109,7 +109,7 @@ test('معاينة الباقة المتحركة في الخانة: شفافة،
   assert.equal(sheet.includes('FlowerBouquetGiftAnimation'), false, 'ربط الباقة يجب أن يبقى مركزياً في GiftVisual');
   // حاوية المعاينة بلا خلفية داكنة وتحصر الرسم داخل حدود الخانة.
   // معاينة كبيرة ومرنة (حتى 96px) تُظهر تفاصيل الزهور والفيونكة دون تجاوز الخانة.
-  assert.match(sheet, /largeCatalogIcon \? 'h-\[84px\] w-full flex items-center justify-center overflow-hidden bg-transparent' : 'h-6 w-6 bg-\[#0B0C0E\]'/);
+  assert.match(sheet, /shrink-0 flex h-\[84px\] w-full items-center justify-center overflow-hidden bg-transparent/);
   assert.equal(sheet.includes('overflow-hidden'), true);
 
   // المكوّن: Canvas شفاف (alpha: true) مع مسح كامل بدل تعبئة سوداء.
@@ -142,7 +142,7 @@ test('معاينة الباقة المتحركة في الخانة: شفافة،
 test('اختيار «باقة ورد» يعرض 200 نقطة شعبية، و100 عملة أو «مجانية» حسب الصلاحية', () => {
   // الملخص يعرض نقاط الهدية من سجلها (200 للمستلم) واسمها.
   assert.equal(sheet.includes('{selectedGift.popularity_points} نقطة شعبية للمستلم'), true);
-  assert.equal(sheet.includes('{selectedGift.name}'), true);
+  assert.equal(sheet.includes('{getGiftDisplayName(selectedGift.name)}'), true);
 
   // السعر من سجل الكتالوج مع العملة الذهبية للمستخدم العادي.
   assert.match(sheet, /freeGiftAccess \? 'مجانية' : \(<><GoldCoin size=\{12\} \/><span>\{gift\.price\}<\/span><\/>\)/);

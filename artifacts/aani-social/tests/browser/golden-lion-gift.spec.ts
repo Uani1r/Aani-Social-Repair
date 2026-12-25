@@ -107,7 +107,7 @@ test('الأسد الذهبي: SVG أصلي متحرك في القائمة، و�
   const names = await buttons.evaluateAll(items =>
     items.map(item => (item.textContent ?? '').replace(/\s+/g, ' ').trim()),
   );
-  for (const existing of ['وردة', 'قلب', 'تاج', 'جوهرة', 'تاج ذهبي']) {
+  for (const existing of ['وردة', 'قلب', 'النجوم', 'جوهرة', 'تاج ذهبي']) {
     expect(names.some(name => name.includes(existing))).toBe(true);
   }
 
@@ -204,11 +204,10 @@ test('الأسد الذهبي: SVG أصلي متحرك في القائمة، و�
 
   // أول صف: رسم الأسد الحقيقي المباشر.
   await expect(rows.nth(0).locator(LION_SVG)).toHaveCount(1);
-  // ثاني صف: صورة «قلب» الحقيقية عبر SignedImage (img) وليست إيموجي.
-  const heartImage = rows.nth(1).locator('[data-gift-visual="image"] img');
-  await expect(heartImage).toHaveCount(1);
-  expect(await heartImage.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
-  expect(await heartImage.getAttribute('src')).toContain('data:image/svg+xml');
+  // ثاني صف: رسم «قلب» المزدوج (SVG) وليست صورة قديمة.
+  const heartSvg = rows.nth(1).locator('[data-gift-visual="double-hearts"] svg');
+  await expect(heartSvg).toHaveCount(1);
+  await expect(rows.nth(1).locator('[data-gift-visual="image"] img')).toHaveCount(0);
   // ثالث صف: «وردة» بلا صورة => الرمز الاحتياطي فقط.
   await expect(rows.nth(2).locator('[data-gift-visual="fallback"]')).toHaveCount(1);
   await expect(rows.nth(2).locator('img, svg, canvas')).toHaveCount(0);
@@ -316,7 +315,7 @@ test('الأسد الذهبي: SVG أصلي متحرك في القائمة، و�
   await expect(rows.nth(0)).toContainText(`${LION_NAME} · 200 نقطة شعبية`);
   await expect(rows.nth(1)).toContainText('قلب · 20 نقطة شعبية');
   await expect(rows.nth(2)).toContainText('وردة · 10 نقطة شعبية');
-  await expect(rows.nth(20)).toContainText('تاج · 30 نقطة شعبية');
+  await expect(rows.nth(20)).toContainText('النجوم · 30 نقطة شعبية');
   await expect(page.locator(`${LOG_DIALOG} button`, { hasText: 'تحميل المزيد' })).toHaveCount(0);
   // عدّاد الهدايا المستلمة في النافذة الأم بقي 21 (لا تصفية ولا حذف).
   await expect(dialog).toContainText('21 هدية مستلمة');

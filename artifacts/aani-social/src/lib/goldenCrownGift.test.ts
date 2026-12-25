@@ -149,7 +149,7 @@ test('GiftVisual: مسار التاج قبل imageUrl، والكتالوج وا�
   assert.equal(sheet.includes('variant="history"'), true);
   assert.equal(sheet.includes('name={gift.name}'), true);
   assert.equal(sheet.includes('name={gift?.name}'), true);
-  assert.equal(sheet.includes('isLargeCatalogGiftName(gift.name)'), true);
+  assert.equal(sheet.includes('getGiftDisplayName(gift.name)'), true);
   // فرع التاج في GiftVisual يعيد نفس المكوّن للحاويتين (frameClass يختلف فقط).
   assert.match(giftVisual, /if \(isGoldenCrownGiftName\(name\)\) \{\s*return \(\s*<span className=\{frameClass\} data-gift-visual="golden-crown">\s*<GoldenCrownGiftAnimation className="h-full w-full" \/>/);
   assert.equal(giftVisual.includes("? 'flex h-14 w-14 shrink-0 items-center justify-center bg-transparent'"), true);

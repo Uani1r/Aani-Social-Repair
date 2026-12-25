@@ -1,6 +1,7 @@
 import BlueGemGiftAnimation from '@/components/gifts/BlueGemGiftAnimation';
 import FlowerBouquetGiftAnimation from '@/components/gifts/FlowerBouquetGiftAnimation';
 import TripleStarsGiftAnimation from '@/components/gifts/TripleStarsGiftAnimation';
+import DoubleHeartsGiftAnimation from '@/components/gifts/DoubleHeartsGiftAnimation';
 import GoldenCrownGiftAnimation from '@/components/gifts/GoldenCrownGiftAnimation';
 import GoldenLionGiftAnimation from '@/components/gifts/GoldenLionGiftAnimation';
 import { SignedImage } from '@/components/SignedMedia';
@@ -38,6 +39,18 @@ export const isBlueGemGiftName = (name?: string | null): boolean =>
 
 export const isTripleStarsGiftName = (name?: string | null): boolean =>
   (name ?? '').trim() === TRIPLE_STARS_GIFT_NAME;
+
+export const ROSE_GIFT_NAME = 'وردة';
+export const HEART_GIFT_NAME = 'قلب';
+
+export const isRoseGiftName = (name?: string | null): boolean =>
+  (name ?? '').trim() === ROSE_GIFT_NAME;
+
+export const isHeartGiftName = (name?: string | null): boolean =>
+  (name ?? '').trim() === HEART_GIFT_NAME;
+
+export const getGiftDisplayName = (name?: string | null): string =>
+  isTripleStarsGiftName(name) ? 'النجوم' : (name ?? '');
 
 export const isAnimatedGiftName = (name?: string | null): boolean =>
   isFlowerBouquetGiftName(name) || isGoldenLionGiftName(name) || isGoldenCrownGiftName(name);
@@ -121,10 +134,18 @@ export default function GiftVisual({
     );
   }
 
+  if (isHeartGiftName(name)) {
+    return (
+      <span className={frameClass} data-gift-visual="double-hearts">
+        <DoubleHeartsGiftAnimation className={history ? 'h-full w-full object-contain' : 'block h-[70px] w-[78px] object-contain'} />
+      </span>
+    );
+  }
+
   if (isTripleStarsGiftName(name)) {
     return (
       <span className={frameClass} data-gift-visual="triple-stars">
-        <TripleStarsGiftAnimation className="h-full w-full" />
+        <TripleStarsGiftAnimation className={history ? 'h-full w-full' : 'block h-[74px] w-[74px] object-contain'} />
       </span>
     );
   }
@@ -143,7 +164,14 @@ export default function GiftVisual({
 
   return (
     <span
-      className={cn(frameClass, history ? 'text-2xl leading-none' : 'text-lg leading-none')}
+      className={cn(
+        frameClass,
+        isRoseGiftName(name) && !history
+          ? 'text-[56px] leading-none inline-block'
+          : history
+            ? 'text-2xl leading-none'
+            : 'text-lg leading-none',
+      )}
       data-gift-visual="fallback"
       aria-hidden="true"
     >

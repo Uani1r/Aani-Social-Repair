@@ -175,7 +175,7 @@ test('باقة الورد تظهر في الخانة السادسة كأنيمي
     buttons.map(button => (button.textContent ?? '').replace(/\s+/g, ' ').trim()),
   );
   expect(giftNames[5]).toContain(BOUQUET_NAME);
-  for (const existing of ['وردة', 'قلب', 'تاج', 'جوهرة', 'تاج ذهبي']) {
+  for (const existing of ['وردة', 'قلب', 'النجوم', 'جوهرة', 'تاج ذهبي']) {
     expect(giftNames.some(name => name.includes(existing))).toBe(true);
   }
   const bouquetButton = page.locator(GRID_BUTTONS).filter({ hasText: BOUQUET_NAME });
