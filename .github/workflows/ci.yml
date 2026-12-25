@@ -2381,6 +2381,13 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/story-media-display.spec.ts --config=playwright.story-media.config.ts --project=chromium --project=webkit
 
+      # شريط الصوت الموحد واستخدام الصوت من Feed/الفيديو/الريلز إلى CreatePostModal
+      # (اختبارات post-rendering الجديدة): يُشغَّل مبكراً قبل الاختبارات المتفرقة
+      # الطويلة كي تظهر نتيجته مباشرة في السجل ولا يحجبه انقطاع عابر لاحق.
+      - name: Run the post rendering browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/post-rendering.spec.ts --project=chromium --project=webkit
+
       # بوابة التعطيل: فشل التحقق بسبب الشبكة لا يعرض شاشة حظر، ورفض
       # TypeError: Load failed يُلتقط بلا وعد غير معالج، وعودة الاتصال تعيد
       # التحقق، والحساب المعطّل المؤكد لا يتجاوز البوابة.
@@ -2468,13 +2475,6 @@ jobs:
       - name: Run the route lifecycle browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/route-lifecycle.spec.ts --project=chromium --project=webkit
-
-      # عرض المنشورات ووسائطها: المكوّنات الحقيقية (FeedPostCard لنص وصورة
-      # وفيديو، وReelSlide للريلز) تُركَّب وتُعاد بعد التنقل — هذا ما كان
-      # يختفي بعد Keep-Alive. بيانات ثابتة في harness الاختبار، بلا شبكة.
-      - name: Run the post rendering browser tests
-        working-directory: artifacts/aani-social
-        run: pnpm exec playwright test tests/browser/post-rendering.spec.ts --project=chromium --project=webkit
 
       # الضغط المزدوج للإعجاب وفتح ملف صاحب الريل: إعجاب واحد، ولا إلغاء
       # عند الإعجاب المسبق، ولا إعجاب при السحب، والتنقل الفعلي إلى
