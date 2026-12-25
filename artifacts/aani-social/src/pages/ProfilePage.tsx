@@ -54,7 +54,13 @@ import { FINANCIAL_INVENTORY_PERMISSION } from '@/features/core-accounts/treasur
 import QiPurchasesScreen from '@/features/qi-payments/components/QiPurchasesScreen';
 // حالة التوثيق لا تأتي مع PUBLIC_PROFILE_COLUMNS: تُطبَّق هنا بعد الدمج،
 // وتبقى آخر قيمة معروفة إذا فشلت القراءة.
-import { applyLoadedVerification, mergeLoadedProfile } from '@/lib/profileLoad';
+import {
+  applyLoadedVerification,
+  lastKnownVerification,
+  mergeLoadedProfile,
+  rememberVerification,
+  type VerificationMemory,
+} from '@/lib/profileLoad';
 import {
   accountAuthErrorMessage,
   DEFAULT_PHONE_COUNTRY_CODE,
@@ -548,10 +554,12 @@ export default function ProfilePage({
 
   const [person, setPerson] = useState<Profile | null>(own ? profile : null);
   // آخر حالة توثيق معروفة: تبقى إذا فشلت قراءة لاحقة، فلا تُسقط الشارة
-  // ولا تتحول إلى false. تُهيّأ من ملف الجلسة إن حملها.
-  const lastVerifiedRef = useRef<boolean | null>(
-    typeof profile?.is_verified === 'boolean' ? profile.is_verified : null,
-  );
+  // ولا تتحول إلى false. تُهيّأ من ملف الجلسة إن حملها، ومربوطة بمعرّف صاحبها:
+  // لا تُنقل حالة حساب إلى حساب آخر عند فتح ملف مختلف.
+  const lastVerifiedRef = useRef<VerificationMemory>({
+    userId: profile?.id ?? null,
+    value: typeof profile?.is_verified === 'boolean' ? profile.is_verified : null,
+  });
   // وسام الوردة: حالة وموضع مستقلان عن بقية بيانات الملف، بتحميل متسامح
   // مستقل (نمط شارة التوثيق) فلا يُفشل غياب أعمدة الترحيل تحميل الملف.
   // لا يُشتق امتلاك الوسام من أي مصدر عميل: `rose_badge_enabled` وحده.
@@ -1037,9 +1045,16 @@ export default function ProfilePage({
   }, [own, profile]);
 
   // تتبّع آخر قيمة توثيق معروفة في الحالة، لتُبقى عند فشل قراءة لاحقة.
+  // لا تُسجّل قيمة لصاحب سابق أثناء تبديل الملف أو إعادة العرض.
   useEffect(() => {
-    if (typeof person?.is_verified === 'boolean') lastVerifiedRef.current = person.is_verified;
-  }, [person?.is_verified]);
+    if (!person || !activeUserId || person.id !== activeUserId) return;
+    if (typeof person.is_verified !== 'boolean') return;
+    lastVerifiedRef.current = rememberVerification(
+      lastVerifiedRef.current,
+      person.id,
+      person.is_verified,
+    );
+  }, [person?.id, person?.is_verified, activeUserId]);
 
   useEffect(() => {
     let active = true;
@@ -1461,14 +1476,20 @@ export default function ProfilePage({
           fetchProfileRoseBadge(activeUserId),
         ]);
         if (!active) return;
-        // قراءة ناجحة تُحدّث آخر قيمة معروفة، وقراءة فاشلة (null) تُبقيها.
-        if (verifiedFlag !== null) lastVerifiedRef.current = verifiedFlag;
+        // قراءة ناجحة تُحدّث آخر قيمة معروفة، وقراءة فاشلة (null) تُبقيها —
+        // لصاحب هذا الملف وحده، ولا تُنقل قيمة صاحب سابق إليه.
+        const lastKnown = lastKnownVerification(lastVerifiedRef.current, activeUserId);
+        lastVerifiedRef.current = rememberVerification(
+          lastVerifiedRef.current,
+          activeUserId,
+          verifiedFlag,
+        );
         // الحالة المقروءة وحدها تُطبَّق؛ الفشل يُبقي الحالة السابقة بلا وسام مخترع.
         if (roseState !== null) setRoseBadge(roseState);
         setPerson(applyLoadedVerification(
           mergeLoadedProfile(prof, conditionalFields, preferences),
           verifiedFlag,
-          lastVerifiedRef.current,
+          lastKnown,
         ));
       }
       setFollowers(fCount || 0);

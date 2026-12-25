@@ -62,6 +62,43 @@ export function mergeLoadedProfile(
  *
  * لا يقرأ الشبكة ولا Supabase: دالة نقية تُختبر وحدها.
  */
+/**
+ * ذاكرة آخر حالة توثيق معروفة، مربوطة بمعرّف صاحبها.
+ *
+ * الخطأ الذي يمنعه: الصفحة تحتفظ بآخر قيمة معروفة لتُبقيها عند فشل قراءة
+ * لاحقة، لكن القيمة كانت بلا صاحب. فتح ملف مستخدم آخر بعد ملف موثّق، ثم فشل
+ * قراءة توثيقه، كان يعرض شارة الحساب السابق على الحساب الجديد — أي حالة
+ * توثيق غير حالة صاحب الملف.
+ */
+export type VerificationMemory = { userId: string | null; value: boolean | null };
+
+/**
+ * يسجّل قراءة توثيق لصاحب ملف محدّد.
+ *  - قراءة ناجحة: تحلّ محل أي قيمة سابقة، وتُنسب لهذا الصاحب.
+ *  - قراءة فاشلة (`null`) لنفس الصاحب: تُبقي آخر قيمة معروفة.
+ *  - قراءة فاشلة لصاحب آخر أو بلا صاحب: لا تُنقل قيمة أحد إلى أحد.
+ */
+export function rememberVerification(
+  current: VerificationMemory | null | undefined,
+  userId: string | null,
+  read: boolean | null,
+): VerificationMemory {
+  if (!userId) return { userId: null, value: null };
+  if (current && current.userId === userId) {
+    return { userId, value: read ?? current.value };
+  }
+  return { userId, value: read };
+}
+
+/** آخر قيمة معروفة، فقط إن كانت لهذا الصاحب تحديداً؛ وإلا فلا قيمة. */
+export function lastKnownVerification(
+  memory: VerificationMemory | null | undefined,
+  userId: string | null,
+): boolean | null {
+  if (!memory || !userId || memory.userId !== userId) return null;
+  return memory.value;
+}
+
 export function applyLoadedVerification(
   row: Profile | null | undefined,
   verifiedFlag: boolean | null,
