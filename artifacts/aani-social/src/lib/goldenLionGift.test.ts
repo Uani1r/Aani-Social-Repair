@@ -179,3 +179,45 @@ test('GiftVisual يوحّد اختيار الرسم بين القائمة وال
   // نافذة السجل العامة وخلفيتها باقيتان.
   assert.equal(sheet.includes('bg-[#121214] overflow-hidden flex flex-col shadow-2xl'), true);
 });
+
+const earnFreeBtn = read('./components/EarnFreeAdButton.tsx');
+
+test('PR #312: منع إهداء النفس (المالك) واختيار الهدية الأعلى قيمة وأنيميشن مستقل وتوحيد الأزرار', () => {
+  assert.equal(sheet.includes('const isOwner = userId === currentUserId;'), true);
+  assert.equal(sheet.includes('if (isOwner) return;'), true);
+  assert.match(sheet, /const handleSend = async \(\) => \{\s*\n\s*if \(isOwner\) return;/);
+  assert.equal(sheet.includes('if (!isOwner) await fetchCatalog();'), true);
+  assert.match(sheet, /const fetchCatalog = async \(\) => \{\s*\n\s*if \(isOwner\) return;/);
+  assert.equal(sheet.includes('{!isOwner && ('), true);
+  assert.match(giftsLib, /if \(senderId && recipientId && senderId === recipientId\)/);
+  assert.match(giftsLib, /\.order\('popularity_points', \{ ascending: false \}\)/);
+  assert.match(giftsLib, /\.order\('created_at', \{ ascending: false \}\)/);
+  assert.match(giftsLib, /\.order\('id', \{ ascending: false \}\)/);
+  assert.match(giftsLib, /\.limit\(1\)/);
+  assert.match(giftsLib, /\.from\('gifts'\)\s*\n\s*\.select\('id, name, image_url'\)/);
+  const featuredStart = giftsLib.indexOf('export async function fetchFeaturedReceivedGift');
+  const featuredEnd = giftsLib.indexOf('export async function sendGift');
+  const featuredBlock = giftsLib.slice(featuredStart, featuredEnd);
+  assert.equal(featuredBlock.includes('sender'), false, 'الهدية المميزة تقرأ بيانات مرسل');
+  assert.equal(sheet.includes('data-featured-popularity-gift'), true);
+  assert.equal(sheet.includes('data-gift-id={featuredGift.gift?.id ?? featuredGift.gift_id}'), true);
+  assert.equal(sheet.includes("left: '50%'"), true);
+  assert.equal(sheet.includes("top: '50%'"), true);
+  assert.equal(sheet.includes("pointerEvents: 'none'"), true);
+  assert.equal(sheet.includes("animation: 'featured-popularity-gift 2200ms ease-out forwards'"), true);
+  const featuredStart2 = sheet.indexOf('data-featured-popularity-gift');
+  const featuredEnd2 = sheet.indexOf('<style>');
+  const featuredSection = sheet.slice(featuredStart2, featuredEnd2);
+  assert.equal(featuredSection.includes('<GiftVisual'), true);
+  // لا نص: لا عناصر <p>/<span>/<h*> ولا «نقطة» في طبقة الهدية المميزة.
+  assert.equal(/<p\b|<span\b|<h[1-6]\b/.test(featuredSection), false, 'عنصر نص في الهدية المميزة');
+  assert.equal(sheet.includes('featuredShownRef'), true);
+  assert.equal(sheet.includes('featuredShownRef.current = false;'), true);
+  assert.match(sheet, /window\.setTimeout\(\(\) => \{\s*\n\s*if \(active\) setFeaturedVisible\(false\);/);
+  assert.equal(earnFreeBtn.includes('className?: string;'), true);
+  assert.equal(earnFreeBtn.includes('className ??'), true);
+  assert.equal(sheet.includes('popularity-action-button'), true);
+  assert.equal(sheet.includes('h-11'), true);
+  const css = read('../src/index.css');
+  assert.match(css, /\.popularity-action-button \{\s*\n\s*height: 44px;/);
+});

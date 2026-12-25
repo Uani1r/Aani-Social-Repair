@@ -285,9 +285,14 @@ test('وسم الشعبية: الرصيد الحقيقي بجانب الشحن �
   assert.equal(popularitySheet.includes('balanceKnown'), false, 'حالة رصيد محلية');
   assert.equal(popularitySheet.includes('setBalance'), false, 'رصيد محلي');
   assert.equal(walletStore.includes("return '—';"), true);
-  // الرصيد وزر الشحن عنصر واحد: إطار وخلفية واحدة ونفس الحدود.
-  assert.equal(popularitySheet.includes('aria-label="العملات والشحن"'), true);
+  // الرصيد عنصر مستقل بعنوان جديد، والشحن واكسب مجاناً في صف واحد بصنف مشترك.
+  assert.equal(popularitySheet.includes('aria-label="رصيد العملات"'), true);
   assert.equal(popularitySheet.includes('data-wallet-balance'), true);
+  // زرا الشحن واكسب مجاناً يشتركان في صنف popularity-action-button وارتفاع 44px.
+  assert.equal(popularitySheet.includes('popularity-action-button'), true);
+  assert.equal((popularitySheet.match(/popularity-action-button/g) ?? []).length >= 2, true, 'صنف مشترك غير موحّد');
+  assert.equal(popularitySheet.includes('h-11'), true, 'ارتفاع الزرين ليس 44px');
+  assert.equal(earnButton.includes('className ??'), true, 'EarnFreeAdButton لا يدعم className');
   // زر الشحن يبقى معطّلاً حتى يكتمل تكامل Qi.
   assert.equal(popularitySheet.includes('خدمة الشحن غير متاحة'), true);
   // بعد نجاح الخادم وحده يُقرأ الرصيد من جديد، لا من callback محلي.
@@ -883,8 +888,8 @@ test('نافذة الشعبية: ارتفاع 90dvh وكل العناصر ظاه
   const ad = at('<PopularityAdBanner open={open} />');
   const card = at('إجمالي وسم الشعبية');
   const total = at('{totalReceived} هدية مستلمة');
-  const balance = at('aria-label="العملات والشحن"');
-  const earn = at('<EarnFreeAdButton currentUserId={currentUserId} />');
+  const balance = at('aria-label="رصيد العملات"');
+  const earn = at('<EarnFreeAdButton');
   const grid = at('grid grid-cols-3');
   const summary = at('{selectedGift && !sending && (');
   const send = at('اختر هدية للإرسال');

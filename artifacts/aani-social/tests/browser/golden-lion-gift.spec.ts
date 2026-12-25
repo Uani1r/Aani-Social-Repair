@@ -322,3 +322,106 @@ test('الأسد الذهبي: SVG أصلي متحرك في القائمة، و�
 
   expect(pageErrors).toEqual([]);
 });
+
+test('الهدية المميزة: رسم وحده في منتصف النافذة، اختفاء بعد 2200ms، وإعادة ظهور عند إعادة الفتح', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(`${error.name}: ${error.message}`));
+
+  await page.goto('/golden-lion-test.html', { waitUntil: 'domcontentloaded' });
+  const dialog = page.locator('[role="dialog"][aria-label="وسم الشعبية"]');
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('#harness-status')).toHaveAttribute('data-ready', 'true');
+
+  const featured = page.locator('[data-featured-popularity-gift]');
+  await expect(featured).toBeVisible();
+  // wait for animation to reach center keyframe (20% of 2200ms) before measuring
+  await page.waitForTimeout(440);
+  // data-gift-id corresponds to highest-value received gift (lion, 200 pts).
+  await expect(featured).toHaveAttribute('data-gift-id', 'gift-golden-lion');
+  // non-interactive
+  const pe = await featured.evaluate(el => window.getComputedStyle(el).pointerEvents);
+  expect(pe).toBe('none');
+  // no text
+  const text = (await featured.textContent())?.trim() ?? '';
+  expect(text).toBe('');
+  // center of window
+  const box = await featured.boundingBox();
+  const vp = page.viewportSize()!;
+  expect(box).not.toBeNull();
+  if (box) {
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    expect(Math.abs(cx - vp.width / 2)).toBeLessThanOrEqual(15);
+    expect(Math.abs(cy - vp.height / 2)).toBeLessThanOrEqual(15);
+  }
+  // GiftVisual rendered
+  await expect(featured.locator('[data-gift-visual]')).toHaveCount(1);
+
+  // auto-hide after 2200ms (already waited 440ms)
+  await page.waitForTimeout(2600);
+  await expect(featured).toHaveCount(0);
+
+  // close then reopen -> reappears
+  await page.getByRole('button', { name: 'إغلاق وسم الشعبية' }).click();
+  await page.waitForTimeout(450);
+  await page.locator('#harness-reopen').click({ force: true });
+  const featured2 = page.locator('[data-featured-popularity-gift]');
+  await expect(featured2).toBeVisible();
+  await expect(featured2).toHaveAttribute('data-gift-id', 'gift-golden-lion');
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('الزرين (شحن واكسب مجاناً): تساوي الارتفاع والعرض والمحاذاة', async ({ page }) => {
+  await page.goto('/golden-lion-test.html', { waitUntil: 'domcontentloaded' });
+  const dialog = page.locator('[role="dialog"][aria-label="وسم الشعبية"]');
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('#harness-status')).toHaveAttribute('data-ready', 'true');
+
+  // recharge button contains "شحن"
+  const recharge = page.locator('button.popularity-action-button').filter({ hasText: 'شحن' }).first();
+  const earn = page.locator('button.popularity-action-button').filter({ hasText: 'اكسب مجاناً' }).first();
+  await expect(recharge).toBeVisible();
+  await expect(earn).toBeVisible();
+
+  const rBox = await recharge.boundingBox();
+  const eBox = await earn.boundingBox();
+  expect(rBox).not.toBeNull();
+  expect(eBox).not.toBeNull();
+  if (rBox && eBox) {
+    expect(Math.abs(rBox.height - eBox.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(rBox.width - eBox.width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(rBox.y - eBox.y)).toBeLessThanOrEqual(1);
+  }
+  // shared class
+  await expect(recharge).toHaveClass(/popularity-action-button/);
+  await expect(earn).toHaveClass(/popularity-action-button/);
+});
+
+test('المالك: لا شبكة هدايا ولا اختيار ولا إرسال، والزائر: إهداء طبيعي', async ({ page }) => {
+  // Owner scenario
+  await page.goto('/golden-lion-owner-test.html', { waitUntil: 'domcontentloaded' });
+  const dialog = page.locator('[role="dialog"][aria-label="وسم الشعبية"]');
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('#harness-status')).toHaveAttribute('data-ready', 'true');
+
+  // no gift grid
+  await expect(page.locator('div.grid.grid-cols-3')).toHaveCount(0);
+  // no send button text
+  await expect(page.getByRole('button', { name: /إرسال هدية/ })).toHaveCount(0);
+  // recharge/earn buttons still visible (owner has balance UI)
+  // featured gift still may show (owner's own received gifts)
+  // balance visible
+  await expect(page.locator('[data-wallet-balance]')).toBeVisible();
+
+  // Visitor scenario (original harness) can select and see send button
+  await page.goto('/golden-lion-test.html', { waitUntil: 'domcontentloaded' });
+  const dialog2 = page.locator('[role="dialog"][aria-label="وسم الشعبية"]');
+  await expect(dialog2).toBeVisible();
+  await expect(page.locator('#harness-status')).toHaveAttribute('data-ready', 'true');
+  const lionButton = page.locator('.popularity-sheet-panel div.grid.grid-cols-3 > button').filter({ hasText: 'الأسد الذهبي' });
+  await expect(lionButton).toBeVisible();
+  await lionButton.click();
+  await expect(lionButton).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: /إرسال هدية/ })).toBeEnabled();
+});

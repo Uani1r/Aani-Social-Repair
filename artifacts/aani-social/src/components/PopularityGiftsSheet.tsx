@@ -685,13 +685,13 @@ export default function PopularityGiftsSheet({
               </span>
             </div>
 
-            <div className="flex gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 disabled
                 onClick={onRecharge}
                 title="خدمة الشحن غير متاحة"
-                className="popularity-action-button flex flex-1 items-center justify-center gap-1.5 h-11 rounded-xl border border-[#3A3A3E] bg-[#1A1A1E] px-3 text-sm font-bold text-white/70 transition disabled:opacity-70 hover:bg-[#222226]"
+                className="popularity-action-button flex flex-1 min-w-0 items-center justify-center gap-1.5 h-11 rounded-xl border border-[#3A3A3E] bg-[#1A1A1E] px-3 text-sm font-bold text-white/70 transition disabled:opacity-70 hover:bg-[#222226]"
               >
                 <Plus size={14} className="opacity-80" />
                 <span className="leading-none">شحن</span>
@@ -699,7 +699,7 @@ export default function PopularityGiftsSheet({
 
               {/* زر الربح المجاني: نفس مكوّن الإعدادات (إعلان مكافأة + SSV). */}
               {!freeGiftAccess && (
-                <div className={cn('flex-1', sending ? 'pointer-events-none opacity-50' : undefined)}>
+                <div className={cn('min-w-0', sending ? 'pointer-events-none opacity-50' : undefined)}>
                   <EarnFreeAdButton
                     currentUserId={currentUserId}
                     className="popularity-action-button flex w-full items-center justify-center gap-1.5 h-11 whitespace-nowrap rounded-xl border border-[#3A3A3E] bg-[#1A1A1E] px-3 text-sm font-bold text-[#22C55E] transition hover:bg-[#222226] disabled:cursor-not-allowed disabled:opacity-60"
@@ -873,10 +873,10 @@ export default function PopularityGiftsSheet({
 
       <style>{`
         @keyframes featured-popularity-gift {
-          0% { opacity: 0; transform: translate(-50%, 10%) scale(0.85); }
-          20% { opacity: 1; transform: translate(-50%, 0%) scale(1); }
-          70% { opacity: 1; transform: translate(-50%, -15%) scale(1); }
-          100% { opacity: 0; transform: translate(-50%, -35%) scale(0.9); }
+          0% { opacity: 0; transform: translate(-50%, -40%) scale(0.85); }
+          20% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+          70% { opacity: 1; transform: translate(-50%, -65%) scale(1); }
+          100% { opacity: 0; transform: translate(-50%, -85%) scale(0.9); }
         }
       `}</style>
     </div>
