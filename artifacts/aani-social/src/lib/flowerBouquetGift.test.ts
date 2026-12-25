@@ -26,6 +26,7 @@ const readDir = (relativePath: string): string[] =>
 const migration = read('../supabase/migrations/20280126000000_aani_flower_bouquet_gift.sql');
 const sqlTest = read('../supabase/tests/aani_flower_bouquet_gift.test.sql');
 const sheet = read('./components/PopularityGiftsSheet.tsx');
+const giftVisual = read('./components/gifts/GiftVisual.tsx');
 const animation = read('./components/gifts/FlowerBouquetGiftAnimation.tsx');
 const giftsLib = read('./lib/gifts.ts');
 const migrationFiles = readDir('../supabase/migrations').filter((name) => name.endsWith('.sql'));
@@ -43,7 +44,7 @@ test('الترحيل يضيف «باقة ورد» بالسعر 100 والنقا�
   assert.equal(/delete\s+from\s+public\.gifts/i.test(migration), false, 'الترحيل يحذف هدايا موجودة');
 });
 
-test('الترحيل آمن لإعادة التشغيل ولا يكرر الهدية، وإصداره فريد وأحدث', () => {
+test('الترحيل آمن لإعادة التشغيل ولا يكرر الهدية، وإصداره فريد', () => {
   // شرط واضح بالاسم قبل الإدراج: يُدرج فقط عند انعدام السجل.
   assert.match(migration, /select count\(\*\) into v_count\s+from public\.gifts\s+where name = 'باقة ورد'/);
   assert.match(migration, /if v_count = 0 then\s+insert into public\.gifts/);
@@ -51,11 +52,9 @@ test('الترحيل آمن لإعادة التشغيل ولا يكرر الهد
   // إعادة تطبيق الترحيل في اختبار SQL تثبت وجود سجل واحد فقط.
   assert.equal(sqlTest.includes('expected exactly one باقة ورد after re-applying migration'), true);
 
-  // لا تعارض في رقم الإصدار: 14 رقماً، فريد، وأحدث من كل الترحيلات.
+  // لا تعارض في رقم الإصدار: 14 رقماً، فريد، وغير مستخدم لترحيل آخر.
   const versions = migrationFiles.map((name) => name.split('_')[0]);
   assert.equal(versions.filter((v) => v === '20280126000000').length, 1);
-  const maxVersion = [...versions].sort().at(-1);
-  assert.equal(maxVersion, '20280126000000');
   assert.equal(versions.every((v) => /^[0-9]{14}$/.test(v)), true);
 });
 
@@ -63,7 +62,7 @@ test('الكتالوج يرتّب حسب السعر ثم الإنشاء، و«ب
   // المصدر الحقيقي: قاعدة البيانات بترتيب السعر تصاعدياً ثم الأقدم إنشاءً.
   assert.match(giftsLib, /\.order\('price', \{ ascending: true \}\)\s*\.order\('created_at', \{ ascending: true \}\)/);
 
-  // محاكاة كتالوج الإنتاج: الخمس السابقة أقدم إنشاءً، والجديدة أحدثهما.
+  // محاكاة كتالوج الإنتاج: الخمس السابقة أقدم إنشاءً، ثم باقة ورد، ثم الأسد الذهبي.
   const catalog = [
     { name: 'وردة', price: 5, popularity_points: 10, created_at: '2026-11-24T18:14:06Z' },
     { name: 'قلب', price: 10, popularity_points: 20, created_at: '2026-11-24T18:14:06Z' },
@@ -71,39 +70,47 @@ test('الكتالوج يرتّب حسب السعر ثم الإنشاء، و«ب
     { name: 'جوهرة', price: 50, popularity_points: 40, created_at: '2026-11-24T18:14:06Z' },
     { name: 'تاج ذهبي', price: 100, popularity_points: 50, created_at: '2026-11-24T18:14:06Z' },
     { name: BOUQUET_NAME, price: 100, popularity_points: 200, created_at: '2028-01-26T00:00:00Z' },
+    { name: 'الأسد الذهبي', price: 100, popularity_points: 200, created_at: '2028-01-27T00:00:00Z' },
   ];
   const ordered = [...catalog].sort(
     (a, b) => a.price - b.price || a.created_at.localeCompare(b.created_at),
   );
-  const slots = Array.from({ length: 6 }, (_, index) => ordered[index] ?? null);
+  const slots = Array.from({ length: 7 }, (_, index) => ordered[index] ?? null);
 
-  assert.equal(slots.filter((slot) => slot !== null).length, 6, 'اختفاء هدية من الخانات');
+  assert.equal(slots.filter((slot) => slot !== null).length, 7, 'اختفاء هدية من الخانات');
   assert.equal(slots[5]?.name, BOUQUET_NAME, 'الخانة السادسة ليست باقة ورد');
+  assert.equal(slots[6]?.name, 'الأسد الذهبي', 'الخانة السابعة ليست الأسد الذهبي');
   assert.deepEqual(
     slots.slice(0, 5).map((slot) => slot?.name),
     ['وردة', 'قلب', 'تاج', 'جوهرة', 'تاج ذهبي'],
     'ترتيب الهدايا الخمس تغيّر',
   );
-  // النافذة تبني ست خانات من الكتالوج كما هو (بلا عنصر ثابت منفصل).
-  assert.equal(sheet.includes('Array.from({ length: 6 }, (_, index) => catalog[index] ?? null)'), true);
-  // «باقة ورد» تُربط من سجل الكتالوج بالاسم لا برمز ثابت أو صورة.
-  assert.equal(sheet.includes("const FLOWER_BOUQUET_GIFT_NAME = 'باقة ورد';"), true);
-  assert.equal(sheet.includes('isFlowerBouquetGift(gift)'), true);
+  // النافذة تبني سبع خانات من الكتالوج كما هو (بلا عنصر ثابت منفصل).
+  assert.equal(sheet.includes('const GIFT_SLOT_COUNT = 7;'), true);
+  assert.equal(sheet.includes('Array.from({ length: GIFT_SLOT_COUNT }, (_, index) => catalog[index] ?? null)'), true);
+  // «باقة ورد» تُربط من سجل الكتالوج بالاسم لا برمز ثابت أو ترتيب أو صورة.
+  assert.equal(giftVisual.includes("export const FLOWER_BOUQUET_GIFT_NAME = 'باقة ورد';"), true);
+  assert.equal(giftVisual.includes('isFlowerBouquetGiftName(name)'), true);
+  assert.equal(sheet.includes("import GiftVisual, { isAnimatedGiftName } from '@/components/gifts/GiftVisual';"), true);
+  assert.equal(sheet.includes('isAnimatedGiftName(gift.name)'), true);
   // اختبار SQL يثبت الخانة السادسة على القاعدة الحقيقية.
   assert.equal(sqlTest.includes("if v_ordered[6] <> 'باقة ورد' then"), true);
 });
 
 test('معاينة الباقة المتحركة في الخانة: شفافة، محصورة، وبلا عناصر معاينة أو صندوق أسود', () => {
-  // المكوّن مربوط في شبكة الهدايا ويستبدل الصورة/الرمز للباقة وحدها.
-  assert.equal(sheet.includes("import FlowerBouquetGiftAnimation from '@/components/gifts/FlowerBouquetGiftAnimation';"), true);
-  assert.match(sheet, /animatedPreview \? \(\s*<FlowerBouquetGiftAnimation[\s\S]{0,220}active=\{open\}[\s\S]{0,120}replayKey=/);
+  // GiftVisual يربط باقة ورد بمكوّن الرسم ويعرض الصورة/الرمز لبقيتها.
+  assert.equal(giftVisual.includes("import FlowerBouquetGiftAnimation from '@/components/gifts/FlowerBouquetGiftAnimation';"), true);
+  assert.match(giftVisual, /<FlowerBouquetGiftAnimation[\s\S]{0,220}active=\{active\}[\s\S]{0,120}replayKey=/);
+  assert.equal(giftVisual.includes('{giftEmoji(name)}'), true);
+  // الشبكة تستخدم المكوّن المشترك لتمرير المعاينة الحقيقية للباقة.
+  assert.equal(sheet.includes('<GiftVisual'), true);
+  assert.equal(sheet.includes('active={open}'), true);
+  assert.equal(sheet.includes("replayKey={selected ? 'selected' : 'idle'}"), true);
+  assert.equal(sheet.includes('FlowerBouquetGiftAnimation'), false, 'ربط الباقة يجب أن يبقى مركزياً في GiftVisual');
   // حاوية المعاينة بلا خلفية داكنة وتحصر الرسم داخل حدود الخانة.
   // معاينة كبيرة ومرنة (حتى 96px) تُظهر تفاصيل الزهور والفيونكة دون تجاوز الخانة.
   assert.match(sheet, /animatedPreview \? 'h-24 w-full max-w-\[110px\] bg-transparent' : 'h-6 w-6 bg-\[#0B0C0E\]'/);
   assert.equal(sheet.includes('overflow-hidden'), true);
-  // بقية الهدايا تحتفظ بعرض الصورة أو الرمز كما هي.
-  assert.equal(sheet.includes('gift.image_url ? ('), true);
-  assert.equal(sheet.includes('{giftEmoji(gift.name)}'), true);
 
   // المكوّن: Canvas شفاف (alpha: true) مع مسح كامل بدل تعبئة سوداء.
   assert.equal(animation.includes("getContext('2d', { alpha: true })"), true);

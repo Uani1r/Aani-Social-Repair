@@ -890,7 +890,8 @@ test('نافذة الشعبية: ارتفاع 90dvh وكل العناصر ظاه
   const send = at('اختر هدية للإرسال');
   assert.ok(header < ad && ad < card && card < total && total < balance && balance < earn, 'ترتيب العنوان والإعلان والبطاقة والرصيد');
   assert.ok(earn < grid && grid < summary && summary < send, 'ترتيب الشبكة والملخص والإرسال');
-  assert.equal(popularitySheet.includes('Array.from({ length: 6 }'), true, 'ست خانات هدايا');
+  assert.equal(popularitySheet.includes('const GIFT_SLOT_COUNT = 7;'), true, 'عدد خانات الهدايا ليس سبعاً');
+  assert.equal(popularitySheet.includes('Array.from({ length: GIFT_SLOT_COUNT }'), true, 'سبع خانات هدايا');
 
   // زر الإرسال ثابت خارج منطقة التمرير ومحترم للحافة الآمنة السفلية.
   const sendBlock = popularitySheet.slice(popularitySheet.indexOf('زر إرسال الهدية: ثابت داخل النافذة'));

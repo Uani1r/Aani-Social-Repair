@@ -937,6 +937,33 @@ jobs:
       - name: Assert flower bouquet gift catalog, paid send and free send
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_flower_bouquet_gift.test.sql
 
+      # هدية «الأسد الذهبي» (20280127000000): يُطبَّق الترحيل مرتين لإثبات عدم
+      # التكرار، ثم يُتحقق من الكتالوج والترتيب (باقة ورد سادسة والأسد سابعاً)
+      # والإرسال المدفوع (خصم 100 و+200 نقطة) والمجاني (بلا خصم).
+      - name: Apply the golden lion gift migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280127000000_aani_golden_lion_gift.sql
+
+      - name: Re-apply the golden lion gift migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280127000000_aani_golden_lion_gift.sql
+
+      - name: Assert golden lion gift catalog, paid send and free send
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_golden_lion_gift.test.sql
+
+      # عند وجود «الأسد الذهبي» بقيم مختلفة يجب أن يتوقف الترحيل برسالة واضحة
+      # ولا يعدّل الهدية. التعديل هنا على قاعدة الاختبار وحدها ثم يُعاد للقيمة.
+      - name: Assert golden lion migration rejects conflicting gift values
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -c "update public.gifts set popularity_points = 201 where name = 'الأسد الذهبي';"
+          if psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280127000000_aani_golden_lion_gift.sql > /tmp/golden-lion-conflict.log 2>&1; then
+            echo "golden lion migration unexpectedly succeeded for conflicting values"
+            exit 1
+          fi
+          grep -q "already exists with different values" /tmp/golden-lion-conflict.log
+          psql -v ON_ERROR_STOP=1 -c "select name, price, popularity_points from public.gifts where name = 'الأسد الذهبي';"
+          test "$(psql -v ON_ERROR_STOP=1 -tAc "select popularity_points from public.gifts where name = 'الأسد الذهبي';")" = "201"
+          psql -v ON_ERROR_STOP=1 -c "update public.gifts set popularity_points = 200 where name = 'الأسد الذهبي';"
+
 
   # اختبارات صلاحيات الإدارة + ثبات تحديث الشعبية (مستقلة عن web ads).
   aani-admin-permissions-unit:
@@ -963,7 +990,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Unit tests @workspace/aani-social (admin panel permissions)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/popularityGiftsSheetRefresh.test.ts ./src/lib/flowerBouquetGift.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/popularityGiftsSheetRefresh.test.ts ./src/lib/flowerBouquetGift.test.ts ./src/lib/goldenLionGift.test.ts
 
 
   # مكافأة إعلان المكافأة على PostgreSQL مؤقت: بيئة الهدايا + ترحيل مصادر
@@ -2297,6 +2324,13 @@ jobs:
       - name: Run the flower bouquet gift browser test (Chromium)
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/flower-bouquet.spec.ts --project=chromium
+
+      # هدية «الأسد الذهبي» + توحيد رسم الهدايا + سجل بلا إطار: SVG الأصلي
+      # المتحرك، باقة ورد بCanvas، الصور عبر SignedImage، السجل بلا مربع/خلفية/
+      # إطار، الترتيب والترقيم — Chromium وحده، وبلا شبكة.
+      - name: Run the golden lion and gift history browser test (Chromium)
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/golden-lion-gift.spec.ts --project=chromium
 
       # مؤشر تحديث Ani الموحّد: شعار Ani المتحرك الصغير في المؤشرات الخمسة —
       # السحب في الرئيسية والبحث والملف الشخصي، والضغط المزدوج على الرئيسية

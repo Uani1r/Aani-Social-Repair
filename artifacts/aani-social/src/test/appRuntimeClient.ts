@@ -345,6 +345,52 @@ function takeTableFailure(table: string): StubError | null {
   return { message: 'test: query failed', code: 'PGRST301' };
 }
 
+/**
+ * بنّاء سجل الهدايا المستلمة (`__aaniReceivedGiftsFixture`): يُستخدم في اختبار
+ * سجل وسم الشعبية وحده. يدعم تصفية المستلم والترتيب حسب created_at والترقيم
+ * `.range` كما يفعل fetchReceivedGifts، فلا تتغيّر دالة الجلب الإنتاجية.
+ */
+function receivedGiftTransactionsBuilder(rows: AnyRecord[]): AnyRecord {
+  let filtered = [...rows];
+  let ordered = filtered;
+  let from = 0;
+  let to = Number.MAX_SAFE_INTEGER;
+  const builder: AnyRecord = {};
+  for (const method of CHAINABLE_QUERY_METHODS) {
+    builder[method] = () => builder;
+  }
+  builder.select = () => builder;
+  builder.eq = (column: string, value: unknown) => {
+    if (column === 'recipient_id') {
+      ordered = filtered.filter((row) => String(row.recipient_id) === String(value));
+    }
+    return builder;
+  };
+  builder.order = (column: string, options?: { ascending?: boolean }) => {
+    const direction = options?.ascending === true ? 1 : -1;
+    ordered = [...ordered].sort((a, b) =>
+      String(a[column] ?? '').localeCompare(String(b[column] ?? '')) * direction);
+    return builder;
+  };
+  builder.range = (start: number, end: number) => {
+    from = start;
+    to = end;
+    return builder;
+  };
+  const resolveResult = (): StubResult => ({
+    data: ordered.slice(from, to + 1),
+    error: null,
+    count: filtered.length,
+  });
+  builder.then = (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
+    Promise.resolve(resolveResult()).then(resolve, reject);
+  builder.catch = (reject: (reason: unknown) => unknown) => Promise.resolve(resolveResult()).catch(reject);
+  builder.finally = (run: () => void) => Promise.resolve(resolveResult()).finally(run);
+  builder.single = () => Promise.resolve({ data: (resolveResult().data as unknown[] | null)?.[0] ?? null, error: null });
+  builder.maybeSingle = () => builder.single();
+  return builder;
+}
+
 /** بنّاء استعلام يُسلّم نتيجة ثابتة: chainable، وthenable، وsingle/maybeSingle. */
 function makeBuilder(listResult: StubResult, rowResult: StubResult): AnyRecord {
   const builder: AnyRecord = {};
@@ -734,6 +780,17 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         return table === 'profiles' ? trackProfileUpdate(failed) : failed;
       }
       if (table === 'profiles') {
+        // مرسلو هدايا السجل في اختبار سجل وسم الشعبية وحده (`__aaniGiftSendersFixture`).
+        const giftSendersFixture = typeof window !== 'undefined'
+          ? (window as unknown as { __aaniGiftSendersFixture?: unknown }).__aaniGiftSendersFixture
+          : undefined;
+        if (Array.isArray(giftSendersFixture)) {
+          const senders = giftSendersFixture as AnyRecord[];
+          return trackProfileUpdate(makeBuilder(
+            { data: senders, error: null, count: senders.length },
+            { data: senders[0] ?? null, error: null },
+          ));
+        }
         if (config.reelsFixture) {
           const row = profileRowFor(currentAccount);
           return trackProfileUpdate(makeBuilder(
@@ -790,6 +847,16 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         return makeErrorResultBuilder({ message: 'test: messages load failed' });
       }
       if (table === 'likes') return likesBuilder();
+      // سجل هدايا اختباري (`__aaniReceivedGiftsFixture`): لاختبار سجل وسم
+      // الشعبية وحده (الترتيب والترقيم وبيانات المرسل كما في fetchReceivedGifts).
+      if (table === 'gift_transactions') {
+        const receivedFixture = typeof window !== 'undefined'
+          ? (window as unknown as { __aaniReceivedGiftsFixture?: unknown }).__aaniReceivedGiftsFixture
+          : undefined;
+        if (Array.isArray(receivedFixture)) {
+          return receivedGiftTransactionsBuilder(receivedFixture as AnyRecord[]);
+        }
+      }
       // كتالوج هدايا اختباري (`__aaniGiftsFixture`): يُستخدم في اختبار نافذة
       // الهدايا وحده، ويُعاد بترتيب الخادم (السعر تصاعدياً ثم الأقدم إنشاءً).
       if (table === 'gifts') {
