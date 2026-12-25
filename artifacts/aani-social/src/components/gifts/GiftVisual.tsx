@@ -1,5 +1,6 @@
 import BlueGemGiftAnimation from '@/components/gifts/BlueGemGiftAnimation';
 import FlowerBouquetGiftAnimation from '@/components/gifts/FlowerBouquetGiftAnimation';
+import TripleStarsGiftAnimation from '@/components/gifts/TripleStarsGiftAnimation';
 import GoldenCrownGiftAnimation from '@/components/gifts/GoldenCrownGiftAnimation';
 import GoldenLionGiftAnimation from '@/components/gifts/GoldenLionGiftAnimation';
 import { SignedImage } from '@/components/SignedMedia';
@@ -21,6 +22,7 @@ export const FLOWER_BOUQUET_GIFT_NAME = 'باقة ورد';
 export const GOLDEN_LION_GIFT_NAME = 'الأسد الذهبي';
 export const BLUE_GEM_GIFT_NAME = 'جوهرة';
 export const GOLDEN_CROWN_GIFT_NAME = 'تاج ذهبي';
+export const TRIPLE_STARS_GIFT_NAME = 'تاج';
 
 export const isFlowerBouquetGiftName = (name?: string | null): boolean =>
   (name ?? '').trim() === FLOWER_BOUQUET_GIFT_NAME;
@@ -34,8 +36,14 @@ export const isGoldenCrownGiftName = (name?: string | null): boolean =>
 export const isBlueGemGiftName = (name?: string | null): boolean =>
   (name ?? '').trim() === BLUE_GEM_GIFT_NAME;
 
+export const isTripleStarsGiftName = (name?: string | null): boolean =>
+  (name ?? '').trim() === TRIPLE_STARS_GIFT_NAME;
+
 export const isAnimatedGiftName = (name?: string | null): boolean =>
   isFlowerBouquetGiftName(name) || isGoldenLionGiftName(name) || isGoldenCrownGiftName(name);
+
+export const isLargeCatalogGiftName = (name?: string | null): boolean =>
+  isFlowerBouquetGiftName(name) || isGoldenCrownGiftName(name) || isBlueGemGiftName(name) || isGoldenLionGiftName(name);
 
 /** رموز الهدايا الاحتياطية عند عدم توفر صورة من كتالوج قاعدة البيانات. */
 export const giftEmoji = (name?: string | null): string => {
@@ -108,7 +116,15 @@ export default function GiftVisual({
   if (isBlueGemGiftName(name)) {
     return (
       <span className={frameClass} data-gift-visual="blue-gem">
-        <BlueGemGiftAnimation className="h-full w-full" />
+        <BlueGemGiftAnimation className={history ? 'h-full w-full object-contain' : 'h-[72px] w-[72px] object-contain'} />
+      </span>
+    );
+  }
+
+  if (isTripleStarsGiftName(name)) {
+    return (
+      <span className={frameClass} data-gift-visual="triple-stars">
+        <TripleStarsGiftAnimation className="h-full w-full" />
       </span>
     );
   }

@@ -148,7 +148,7 @@ test('GiftVisual يوحّد اختيار الرسم بين القائمة وال
   const imageBranchIndex = giftVisual.indexOf('if (imageUrl)');
   assert.ok(lionBranchIndex > -1 && imageBranchIndex > lionBranchIndex, 'فرع الأسد يجب أن يسبق الصورة/الرمز');
   // القائمة والسجل كلاهما يستخدم GiftVisual، والربط بالاسم لا بالترتيب.
-  assert.equal(sheet.includes("import GiftVisual, { isAnimatedGiftName } from '@/components/gifts/GiftVisual';"), true);
+  assert.equal(sheet.includes("import GiftVisual, { isLargeCatalogGiftName } from '@/components/gifts/GiftVisual';"), true);
   assert.equal((sheet.match(/<GiftVisual/g) ?? []).length, 2, 'GiftVisual يجب أن يُستخدم في القائمة والسجل');
   assert.equal(sheet.includes('variant="catalog"'), true);
   assert.equal(sheet.includes('variant="history"'), true);

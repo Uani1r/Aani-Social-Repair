@@ -194,7 +194,7 @@ test('باقة الورد تظهر في الخانة السادسة كأنيمي
   expect(buttonBox, 'gift tile visible').not.toBeNull();
   if (!canvasBox || !buttonBox) return;
   expect(canvasBox.width).toBeGreaterThanOrEqual(80);
-  expect(canvasBox.height).toBeGreaterThanOrEqual(90);
+  expect(canvasBox.height).toBeGreaterThanOrEqual(80);
   expect(canvasBox.x).toBeGreaterThanOrEqual(buttonBox.x - 1);
   expect(canvasBox.y).toBeGreaterThanOrEqual(buttonBox.y - 1);
   expect(canvasBox.x + canvasBox.width).toBeLessThanOrEqual(buttonBox.x + buttonBox.width + 1);

@@ -15,7 +15,7 @@ export default function BlueGemGiftAnimation({ className }: BlueGemGiftAnimation
     <svg
       id={ids.svg}
       className={className ? `block h-full w-full ${className}` : 'block h-full w-full'}
-      viewBox="0 0 400 320"
+      viewBox="60 70 280 240"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       role="img"
