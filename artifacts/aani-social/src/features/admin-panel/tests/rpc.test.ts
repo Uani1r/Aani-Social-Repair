@@ -13,6 +13,8 @@ import {
   recommendPost,
   messageReviewOpen,
   messageReviewFetch,
+  grantCinematicEntry,
+  revokeCinematicEntry,
   verifyUser,
   unverifyUser,
   ADMIN_ACTOR_RPC,
@@ -21,6 +23,8 @@ import {
   ADMIN_RECOMMEND_POST_RPC,
   ADMIN_MESSAGE_REVIEW_OPEN_RPC,
   ADMIN_MESSAGE_REVIEW_FETCH_RPC,
+  ADMIN_GRANT_CINEMATIC_ENTRY_RPC,
+  ADMIN_REVOKE_CINEMATIC_ENTRY_RPC,
   ADMIN_VERIFY_USER_RPC,
   ADMIN_UNVERIFY_USER_RPC,
   ADMIN_DEFAULT_ACTION_REASON,
@@ -278,5 +282,100 @@ test('invokeAdminDeletion: جسم غير مقروء → رسالة الخطأ ا
   const r = await invokeAdminDeletion({ userId: 'u-1', confirmation: 'DELETE_ACCOUNT', reason: 'سبب' });
   assert.equal(r.ok, false);
   if (!r.ok) assert.match(r.error, /network failed/);
+  reset();
+});
+
+test('grantCinematicEntry: ok:true وحده يُقبل نجاحاً ويمرّر p_user_id وp_reason', async () => {
+  const calls: Array<{ name: string; params: unknown }> = [];
+  setAdminPanelSupabaseClient(makeClient(async (name, params) => {
+    calls.push({ name, params });
+    return { data: { ok: true, userId: 'u-2', granted: true }, error: null };
+  }));
+  const r = await grantCinematicEntry({ userId: 'u-2', reason: 'سبب المنح' });
+  assert.equal(r.ok, true);
+  if (r.ok) {
+    assert.equal(r.data.userId, 'u-2');
+    assert.equal(r.data.granted, true);
+  }
+  assert.deepEqual(calls, [{
+    name: ADMIN_GRANT_CINEMATIC_ENTRY_RPC,
+    params: { p_user_id: 'u-2', p_reason: 'سبب المنح' },
+  }]);
+  reset();
+});
+
+test('revokeCinematicEntry: ok:true وحده يُقبل نجاحاً ويمرّر p_user_id وp_reason', async () => {
+  let captured: Record<string, unknown> | null = null;
+  setAdminPanelSupabaseClient(makeClient(async (name, params) => {
+    assert.equal(name, ADMIN_REVOKE_CINEMATIC_ENTRY_RPC);
+    captured = params as Record<string, unknown>;
+    return { data: { ok: true, userId: 'u-2', granted: false }, error: null };
+  }));
+  const r = await revokeCinematicEntry({ userId: 'u-2', reason: 'سبب السحب' });
+  assert.equal(r.ok, true);
+  assert.equal(captured?.p_user_id, 'u-2');
+  assert.equal(captured?.p_reason, 'سبب السحب');
+  reset();
+});
+
+test('رد SQL بالشكل {ok:false,error} رفض حقيقي برسالة الخادم الأصلية (منح وسحب)', async () => {
+  const refusal = 'لا تملك صلاحية إدارة الأدوار: لا منح للأنيميشن.';
+  setAdminPanelSupabaseClient(makeClient(async () => ({
+    data: { ok: false, error: refusal },
+    error: null,
+  })));
+  const granted = await grantCinematicEntry({ userId: 'u-2', reason: 'x' });
+  assert.equal(granted.ok, false);
+  if (!granted.ok) assert.equal(granted.error, refusal);
+
+  const missing = 'لا استحقاق فعّال لهذا الحساب لسحبه.';
+  setAdminPanelSupabaseClient(makeClient(async () => ({
+    data: { ok: false, error: missing },
+    error: null,
+  })));
+  const revoked = await revokeCinematicEntry({ userId: 'u-2', reason: 'x' });
+  assert.equal(revoked.ok, false);
+  if (!revoked.ok) assert.equal(revoked.error, missing);
+  reset();
+});
+
+for (const value of [null, undefined, 'OK', 42, [], {}, { ok: 'true' }, { ok: 1 }, { ok: null }]) {
+  test(`منح/سحب الأنيميشن: رد غير صالح ${JSON.stringify(value)} يُرفض fail-closed`, async () => {
+    setAdminPanelSupabaseClient(makeClient(async () => ({ data: value, error: null })));
+    const r = await grantCinematicEntry({ userId: 'u-2', reason: 'x' });
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.ok(r.error.length > 0);
+    reset();
+  });
+}
+
+test('منح/سحب الأنيميشن: ok:false بلا رسالة يُرفض برسالة عامة (لا نجاح)', async () => {
+  setAdminPanelSupabaseClient(makeClient(async () => ({ data: { ok: false }, error: null })));
+  const r = await revokeCinematicEntry({ userId: 'u-2', reason: 'x' });
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.ok(r.error.length > 0);
+  reset();
+});
+
+test('parseActionResult العام وmessageReviewFetch لم يتغيرا: ok:false بيانات مقصودة', async () => {
+  // suspendUser يستخدم parseActionResult العام عمداً: أي كائن نتيجة صالحة.
+  setAdminPanelSupabaseClient(makeClient(async () => ({
+    data: { ok: false, error: 'بيانات لا فشل' },
+    error: null,
+  })));
+  const suspended = await suspendUser({ userId: 'u-1', reason: 'r', endAt: null });
+  assert.equal(suspended.ok, true);
+  if (suspended.ok) {
+    assert.deepEqual(suspended.data, { ok: false, error: 'بيانات لا فشل' });
+  }
+
+  // messageReviewFetch يعيد الرفض الصريح داخل بيانات ناجحة كما كان.
+  setAdminPanelSupabaseClient(makeClient(async () => ({
+    data: { ok: false, result: 'denied', reason: 'grant not active' },
+    error: null,
+  })));
+  const fetched = await messageReviewFetch({ grantId: 'g1' });
+  assert.equal(fetched.ok, true);
+  assert.equal(fetched.ok && !fetched.data.ok ? fetched.data.reason : null, 'grant not active');
   reset();
 });
