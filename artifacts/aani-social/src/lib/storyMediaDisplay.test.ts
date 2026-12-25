@@ -137,9 +137,24 @@ test('الوسيط يظهر كاملاً بأكبر حجم داخل مساحة �
   assert.equal(storyHeader.includes('>Avatar<') || storyHeader.includes('<Avatar '), true, 'صورة صاحب القصة غابت عن الطبقة العلوية');
   // عارض أبرز القصص: الوسيط خلف الطبقات، والتقدم والاسم فوقه.
   const viewerStart = highlights.indexOf('export function ProfileHighlightViewer');
+  assert.ok(viewerStart > -1, 'عارض أبرز القصص غير موجود');
   const viewer = highlights.slice(viewerStart);
-  assert.equal(viewer.includes('object-cover'), false, 'ما زال عارض أبرز القصص يستخدم object-cover فيقصّ الأطراف');
-  assert.equal(viewer.split('className="absolute inset-0 z-0 block h-full w-full max-h-full max-w-full object-contain object-center"').length - 1, 2, 'صور وفيديو أبرز القصص لا تُعرض كاملة بأكبر حجم');
+  // نفحص عنصري الوسيط الفعليين (SignedImage/SignedVideo الذين يعرضان story.media_url)
+  // فقط، دون أغلفة المجموعات أو الصور المصغرة أو معاينات التحرير.
+  const viewerVideoStart = viewer.indexOf('<SignedVideo');
+  const viewerVideoEnd = viewer.indexOf('/>', viewerVideoStart);
+  assert.ok(viewerVideoStart > -1 && viewerVideoEnd > viewerVideoStart, 'فيديو القصة في عارض أبرز القصص غير موجود');
+  const viewerVideo = viewer.slice(viewerVideoStart, viewerVideoEnd + 2);
+  assert.equal(viewerVideo.includes('src={story.media_url}'), true, 'فيديو عارض أبرز القصص لا يعرض story.media_url');
+  assert.equal(viewerVideo.includes('className="absolute inset-0 z-0 block h-full w-full max-h-full max-w-full object-contain object-center"'), true, 'فيديو أبرز القصص لا يُعرض كاملاً بأكبر حجم');
+  assert.equal(viewerVideo.includes('object-cover'), false, 'ما زال فيديو أبرز القصص يستخدم object-cover فيقصّ الأطراف');
+  const viewerImageStart = viewer.indexOf('<SignedImage');
+  const viewerImageEnd = viewer.indexOf('/>', viewerImageStart);
+  assert.ok(viewerImageStart > -1 && viewerImageEnd > viewerImageStart, 'صورة القصة في عارض أبرز القصص غير موجودة');
+  const viewerImage = viewer.slice(viewerImageStart, viewerImageEnd + 2);
+  assert.equal(viewerImage.includes('src={story.media_url}'), true, 'صورة عارض أبرز القصص لا تعرض story.media_url');
+  assert.equal(viewerImage.includes('className="absolute inset-0 z-0 block h-full w-full max-h-full max-w-full object-contain object-center"'), true, 'صورة أبرز القصص لا تُعرض كاملة بأكبر حجم');
+  assert.equal(viewerImage.includes('object-cover'), false, 'ما زالت صورة أبرز القصص تستخدم object-cover فيقصّ الأطراف');
   assert.equal(viewer.includes('backgroundImage'), false, 'أُضيفت خلفية للوسيط في أبرز القصص');
   assert.equal(viewer.includes('pointer-events-none absolute inset-x-0 top-0 z-10 h-40 bg-gradient-to-b from-black/70 via-black/25 to-transparent'), true, 'تدرج التعتيم العلوي في أبرز القصص تغيّر');
   assert.equal(viewer.includes('absolute inset-x-2 z-30 flex gap-1 px-1'), true, 'شريط تقدم أبرز القصص ليس فوق الوسيط');
