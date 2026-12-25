@@ -211,7 +211,7 @@ export default function ProfileCinematicEntry({ active }: { active: boolean }) {
     };
     sync();
     // أثناء التمرير: تُقاس الحدود الحية من جديد فتبقى مطابقة دون أي تعويض
-    // بـwindow.scrollY (لا إزاحة مزدوجة ولا انزياح مع التمرير).
+    // بتمرير النافذة (لا إزاحة مزدوجة ولا انزياح مع التمرير).
     const schedule = () => {
       if (frame) return;
       frame = window.requestAnimationFrame(() => {
