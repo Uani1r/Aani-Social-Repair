@@ -1100,10 +1100,14 @@ export default function FlowerBouquetGiftAnimation({
       if (canvas.width !== pixelW) canvas.width = pixelW;
       if (canvas.height !== pixelH) canvas.height = pixelH;
       ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
-      // الباقة كلها تدخل داخل مساحة المكوّن مع الحفاظ على نسبها.
-      state.scale = Math.min(state.w / VIEW_WIDTH, state.h / VIEW_HEIGHT) * 0.96;
+      // الباقة كلها تدخل داخل مساحة المكوّن مع الحفاظ على نسبها وهامش أمان:
+      // المشهد يمتد في الإحداثيات من أعلى الزهور (~340) إلى أسفل السيقان (~1280)
+      // ومن يسار الزهور (~113) إلى يمينها (~649)؛ المرجع 620×1020 مع توسيط
+      // رأسي حقيقي (0.5) ومعامل 0.92 يترك هامشاً ظاهراً من كل الجهات فلا تُقص
+      // البتلات أو السيقان عند أي حجم للخانة.
+      state.scale = Math.min(state.w / VIEW_WIDTH, state.h / VIEW_HEIGHT) * 0.92;
       state.ox = state.w * 0.5;
-      state.oy = state.h * 0.47;
+      state.oy = state.h * 0.5;
       if (reducedMotion) {
         drawStaticFrame();
       } else if (!rafId) {

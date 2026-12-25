@@ -529,6 +529,13 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
       : undefined;
     if (typeof fixturePopularity === 'number') return { data: fixturePopularity, error: null };
   }
+  // صلاحية الهدايا المجانية في اختبار نافذة الهدايا وحده (`__aaniFreeGiftsFixture`).
+  if (name === 'aani_can_send_gifts_free') {
+    const freeFixture = typeof window !== 'undefined'
+      ? (window as unknown as { __aaniFreeGiftsFixture?: unknown }).__aaniFreeGiftsFixture === true
+      : false;
+    return { data: freeFixture, error: null };
+  }
   return { data: null, error: null };
 }
 
@@ -783,6 +790,34 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         return makeErrorResultBuilder({ message: 'test: messages load failed' });
       }
       if (table === 'likes') return likesBuilder();
+      // كتالوج هدايا اختباري (`__aaniGiftsFixture`): يُستخدم في اختبار نافذة
+      // الهدايا وحده، ويُعاد بترتيب الخادم (السعر تصاعدياً ثم الأقدم إنشاءً).
+      if (table === 'gifts') {
+        const giftsFixture = typeof window !== 'undefined'
+          ? (window as unknown as { __aaniGiftsFixture?: unknown }).__aaniGiftsFixture
+          : undefined;
+        if (Array.isArray(giftsFixture)) {
+          const rows = [...(giftsFixture as AnyRecord[])].sort((a, b) =>
+            Number(a.price) - Number(b.price)
+            || String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
+          return makeBuilder(
+            { data: rows, error: null, count: rows.length },
+            { data: rows[0] ?? null, error: null },
+          );
+        }
+      }
+      // محفظة اختبارية (`__aaniGiftWalletFixture`): رصيد يسمح باختيار هدية ثمنها 100.
+      if (table === 'user_wallets') {
+        const walletFixture = typeof window !== 'undefined'
+          ? (window as unknown as { __aaniGiftWalletFixture?: unknown }).__aaniGiftWalletFixture
+          : undefined;
+        if (walletFixture && typeof walletFixture === 'object') {
+          return makeBuilder(
+            { data: [walletFixture], error: null, count: 1 },
+            { data: walletFixture, error: null },
+          );
+        }
+      }
       // بقية الجداول: قائمة فارغة أو صف غائب — لا محتوى وهمي في الخلاصة.
       return makeBuilder({ data: [], error: null, count: 0 }, { data: null, error: null });
     },

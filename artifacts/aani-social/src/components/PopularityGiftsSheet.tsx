@@ -602,7 +602,7 @@ export default function PopularityGiftsSheet({
                     <div
                       className={cn(
                         'shrink-0 rounded-sm flex items-center justify-center overflow-hidden',
-                        animatedPreview ? 'h-10 w-10 bg-transparent' : 'h-6 w-6 bg-[#0B0C0E]'
+                        animatedPreview ? 'h-24 w-full max-w-[110px] bg-transparent' : 'h-6 w-6 bg-[#0B0C0E]'
                       )}
                     >
                       {animatedPreview ? (

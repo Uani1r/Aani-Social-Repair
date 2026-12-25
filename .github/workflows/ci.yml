@@ -2291,6 +2291,13 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/app-runtime.spec.ts --project=chromium --project=webkit
 
+      # هدية «باقة ورد» في نافذة الهدايا: Canvas حقيقي بحجم واضح داخل الخانة
+      # السادسة، محتوى مرئي بلا قصّ أو خلفية سوداء، حركة وإعادة تشغيل عند
+      # الاختيار، وتوقف الرسم بعد إغلاق النافذة — Chromium وحده، بلا شبكة.
+      - name: Run the flower bouquet gift browser test (Chromium)
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/flower-bouquet.spec.ts --project=chromium
+
       # مؤشر تحديث Ani الموحّد: شعار Ani المتحرك الصغير في المؤشرات الخمسة —
       # السحب في الرئيسية والبحث والملف الشخصي، والضغط المزدوج على الرئيسية
       # والريلز، ولا سحب في الريلز، والمؤشر طبقة مستقلة لا تدفع المحتوى ولا تحرك

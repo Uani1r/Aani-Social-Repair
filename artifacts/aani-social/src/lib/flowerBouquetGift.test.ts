@@ -98,7 +98,8 @@ test('معاينة الباقة المتحركة في الخانة: شفافة،
   assert.equal(sheet.includes("import FlowerBouquetGiftAnimation from '@/components/gifts/FlowerBouquetGiftAnimation';"), true);
   assert.match(sheet, /animatedPreview \? \(\s*<FlowerBouquetGiftAnimation[\s\S]{0,220}active=\{open\}[\s\S]{0,120}replayKey=/);
   // حاوية المعاينة بلا خلفية داكنة وتحصر الرسم داخل حدود الخانة.
-  assert.match(sheet, /animatedPreview \? 'h-10 w-10 bg-transparent' : 'h-6 w-6 bg-\[#0B0C0E\]'/);
+  // معاينة كبيرة ومرنة (حتى 96px) تُظهر تفاصيل الزهور والفيونكة دون تجاوز الخانة.
+  assert.match(sheet, /animatedPreview \? 'h-24 w-full max-w-\[110px\] bg-transparent' : 'h-6 w-6 bg-\[#0B0C0E\]'/);
   assert.equal(sheet.includes('overflow-hidden'), true);
   // بقية الهدايا تحتفظ بعرض الصورة أو الرمز كما هي.
   assert.equal(sheet.includes('gift.image_url ? ('), true);
@@ -113,7 +114,8 @@ test('معاينة الباقة المتحركة في الخانة: شفافة،
   assert.equal(animation.includes('window.innerWidth'), false, 'قياس من نافذة المتصفح بدل الخانة');
   assert.equal(animation.includes('window.innerHeight'), false, 'قياس من نافذة المتصفح بدل الخانة');
   assert.equal(animation.includes('ResizeObserver'), true);
-  assert.match(animation, /state\.scale = Math\.min\(state\.w \/ VIEW_WIDTH, state\.h \/ VIEW_HEIGHT\) \* 0\.96;/);
+  assert.match(animation, /state\.scale = Math\.min\(state\.w \/ VIEW_WIDTH, state\.h \/ VIEW_HEIGHT\) \* 0\.92;/);
+  assert.equal(animation.includes('state.oy = state.h * 0.5;'), true, 'التوسيط الرأسي');
 
   // بلا صفحة HTML أو iframe أو document.write أو Tailwind/خطوط خارجية.
   for (const forbidden of ['document.write', '<iframe', 'cdn.tailwindcss.com', 'fonts.googleapis.com', 'fonts.gstatic.com', 'DOCTYPE', 'replayBtn', 'copyCodeBtn', 'saveBtn', 'copyToast', 'باقة الأقحوان التفاعلية']) {
