@@ -12,7 +12,7 @@ import { ListSkeleton } from '@/components/Skeletons';
 import EarnFreeAdButton from '@/components/EarnFreeAdButton';
 import PopularityAdBanner from '@/components/ads/PopularityAdBanner';
 import GoldCoin from '@/components/GoldCoin';
-import GiftVisual, { isAnimatedGiftName } from '@/components/gifts/GiftVisual';
+import GiftVisual, { isAnimatedGiftName, isLargeCatalogGiftName } from '@/components/gifts/GiftVisual';
 import { useWalletBalance } from '@/hooks/useWalletBalance';
 import { cn } from '@/lib/utils';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
@@ -567,7 +567,7 @@ export default function PopularityGiftsSheet({
                 }
                 const unaffordable = freeGiftAccess ? false : gift.price > balance;
                 const selected = selectedGift?.id === gift.id;
-                const animatedPreview = isAnimatedGiftName(gift.name);
+                const largeCatalogIcon = isLargeCatalogGiftName(gift.name);
                 return (
                   <button
                     key={gift.id}
@@ -576,7 +576,9 @@ export default function PopularityGiftsSheet({
                     onClick={() => toggleGift(gift)}
                     aria-pressed={selected ? 'true' : 'false'}
                     className={cn(
-                      'flex flex-col items-center gap-[clamp(3px,0.6dvh,6px)] p-[clamp(4px,0.9dvh,6px)] rounded-xl border transition duration-200',
+                      largeCatalogIcon
+                        ? 'flex flex-col items-center justify-start gap-[clamp(3px,0.6dvh,6px)] p-[12px_8px] rounded-xl border transition duration-200'
+                        : 'flex flex-col items-center gap-[clamp(3px,0.6dvh,6px)] p-[clamp(4px,0.9dvh,6px)] rounded-xl border transition duration-200',
                       selected
                         ? `bg-[#F472B6]/10 border-[#F472B6]/60`
                         : unaffordable
@@ -587,7 +589,7 @@ export default function PopularityGiftsSheet({
                     <div
                       className={cn(
                         'shrink-0 rounded-sm flex items-center justify-center overflow-hidden',
-                        animatedPreview ? 'h-24 w-full max-w-[110px] bg-transparent' : 'h-6 w-6 bg-[#0B0C0E]'
+                        largeCatalogIcon ? 'h-[84px] w-full flex items-center justify-center overflow-hidden bg-transparent' : 'h-6 w-6 bg-[#0B0C0E]'
                       )}
                     >
                       <GiftVisual

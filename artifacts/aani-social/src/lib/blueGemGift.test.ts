@@ -11,7 +11,7 @@ const read = (relativePath: string): string =>
 const animation = read('./components/gifts/BlueGemGiftAnimation.tsx');
 const giftVisual = read('./components/gifts/GiftVisual.tsx');
 test('رسم الجوهرة يحتفظ بمقاس SVG وألوانه وتدرجاته', () => {
-  assert.equal(animation.includes('viewBox="0 0 400 320"'), true);
+  assert.equal(animation.includes('viewBox="60 70 280 240"'), true);
   assert.equal(animation.includes('aria-label="جوهرة زرقاء بأشعة متحركة"'), true);
   assert.equal(animation.includes('data-blue-gem-gift-animation="true"'), true);
   for (const color of [
@@ -122,7 +122,7 @@ test('GiftVisual يربط الجوهرة بالاسم الصحيح قبل مسا
   assert.ok(gemBranch >= 0, 'فرع الجوهرة غير موجود');
   assert.ok(imageBranch > gemBranch, 'يجب أن يسبق فرع الجوهرة مسار الصورة');
   assert.equal(
-    giftVisual.includes('<BlueGemGiftAnimation className="h-full w-full" />'),
+    giftVisual.includes("h-[72px] w-[72px] object-contain"),
     true,
   );
   // يجب عدم توسيع مساحة الأيقونة أو تغيير تصنيف الرسوم المتحركة الحالية.
