@@ -1119,3 +1119,103 @@ test.describe('إدارة الإعلانات 390×844', () => {
     await expect(page.locator('.aani-console-result')).toHaveCount(0);
   });
 });
+
+
+// ——— مكتبة الأصوات: بحث بالعنوان/الصاحب، معاينة، ملف شخصي، وحذف بتأكيد ———
+const SOUNDS_SECTION = '[data-testid="console-section-sounds"]';
+const SOUND_ROWS = '[data-testid="sound-row"]';
+const SOUND_PREVIEW = '[data-testid="sound-preview-toggle"]';
+const SOUND_OPTIONS = '[data-testid="sound-options-open"]';
+const SOUND_SEARCH = 'input[aria-label="بحث مكتبة الأصوات"]';
+
+test.describe('مكتبة الأصوات 390×844', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('القسم يظهر ويبحث بالعنوان واسم الصاحب ويعاين الصوت', async ({ page }) => {
+    await page.addInitScript(() => {
+      HTMLMediaElement.prototype.play = () => Promise.resolve();
+      HTMLMediaElement.prototype.pause = () => undefined;
+    });
+    await openPanel(page, '?dataset=sounds');
+    await enterSection(page, SOUNDS_SECTION);
+    const rows = page.locator(SOUND_ROWS);
+    await expect(rows).toHaveCount(2, { timeout: 15_000 });
+
+    await page.locator(SOUND_SEARCH).fill('هادئة');
+    await expect(rows).toHaveCount(1, { timeout: 15_000 });
+    await expect(rows.first()).toContainText('موسيقى هادئة للمساء');
+
+    await page.locator(SOUND_SEARCH).fill('محمد عباس');
+    await expect(rows).toHaveCount(1, { timeout: 15_000 });
+    await expect(rows.first()).toContainText('الصوت الأصلي - محمد عباس');
+    await expect(page.locator('[data-testid="sound-row-owner"]').first()).toContainText('محمد عباس');
+
+    const preview = rows.first().locator(SOUND_PREVIEW);
+    await preview.click();
+    await expect(preview).toHaveAttribute('aria-pressed', 'true');
+    await preview.click();
+    await expect(preview).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('قائمة ⋮ خياران فقط: عرض الملف الشخصي وحذف الصوت، والملف ينتقل للمسار الحالي', async ({ page }) => {
+    await openPanel(page, '?dataset=sounds');
+    await enterSection(page, SOUNDS_SECTION);
+    await expect(page.locator(SOUND_ROWS)).toHaveCount(2, { timeout: 15_000 });
+    await page.locator(SOUND_OPTIONS).first().click();
+    await expect(page.locator(SHEET)).toBeVisible();
+    const items = page.locator('[data-testid^="sound-menu-"]');
+    await expect(items).toHaveCount(2);
+    await expect(items.nth(0)).toHaveText('عرض الملف الشخصي');
+    await expect(items.nth(1)).toHaveText('حذف الصوت');
+    await page.locator('[data-testid="sound-menu-profile"]').click();
+    await expect(page.locator(LOCATION)).toHaveAttribute('data-location', '/profile/a0000000-0000-4000-8000-000000000001');
+    await expect(page.locator(SHEET)).toHaveCount(0);
+  });
+
+  test('نافذة تأكيد الحذف ثم الحذف من الخادم وتحديث القائمة بعده فقط', async ({ page }) => {
+    await openPanel(page, '?dataset=sounds');
+    await enterSection(page, SOUNDS_SECTION);
+    await expect(page.locator(SOUND_ROWS)).toHaveCount(2, { timeout: 15_000 });
+    await page.locator(SOUND_OPTIONS).first().click();
+    await page.locator('[data-testid="sound-menu-delete"]').click();
+    await expect(page.locator(CONFIRM)).toBeVisible();
+    await expect(page.locator(CONFIRM_MESSAGE)).toContainText('الصوت الأصلي - محمد عباس');
+    const beforeCalls = await readRpcCalls(page);
+    expect(beforeCalls.some((call) => call.name === 'aani_admin_delete_sound')).toBe(false);
+    await page.locator(CONFIRM_ACCEPT).click();
+    await expect(page.locator(CONFIRM)).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.locator(SOUND_ROWS)).toHaveCount(1, { timeout: 15_000 });
+    await expect(page.locator(SOUND_ROWS).first()).toContainText('موسيقى هادئة للمساء');
+    const calls = await readRpcCalls(page);
+    const deletes = calls.filter((call) => call.name === 'aani_admin_delete_sound');
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0].params).toEqual({ p_sound_id: 'snd00000-0000-4000-8000-000000000001' });
+    const lists = calls.filter((call) => call.name === 'aani_admin_list_sounds');
+    expect(lists.length).toBeGreaterThanOrEqual(2);
+  });
+
+  test('فشل الخادم في الحذف يبقي الصوت في القائمة ويعرض الخطأ', async ({ page }) => {
+    await openPanel(page, '?dataset=sounds&sounds-delete-fail=1');
+    await enterSection(page, SOUNDS_SECTION);
+    await expect(page.locator(SOUND_ROWS)).toHaveCount(2, { timeout: 15_000 });
+    await page.locator(SOUND_OPTIONS).first().click();
+    await page.locator('[data-testid="sound-menu-delete"]').click();
+    await page.locator(CONFIRM_ACCEPT).click();
+    await expect(page.locator(CONFIRM_ERROR)).toContainText('تعذّر حذف الصوت', { timeout: 15_000 });
+    await expect(page.locator(SOUND_ROWS)).toHaveCount(2);
+    await expect(page.locator(CONFIRM)).toBeVisible();
+  });
+
+  test('بلا صلاحية admin.content.moderate لا تُعرض المكتبة ولا يمكن الحذف', async ({ page }) => {
+    await page.addInitScript(() => {
+      HTMLMediaElement.prototype.play = () => Promise.resolve();
+      HTMLMediaElement.prototype.pause = () => undefined;
+    });
+    await page.goto('/admin-panel-test.html?dataset=sounds-denied');
+    await expect(page.locator('[data-testid="sounds-denied-harness"]')).toContainText('admin.content.moderate');
+    await expect(page.locator(SOUND_ROWS)).toHaveCount(0);
+    await expect(page.locator(SOUND_OPTIONS)).toHaveCount(0);
+    const calls = await readRpcCalls(page);
+    expect(calls.some((call) => call.name === 'aani_admin_delete_sound')).toBe(false);
+  });
+});

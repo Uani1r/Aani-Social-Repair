@@ -24,6 +24,8 @@ import type {
   AdminPermissionAccountPage,
   AdminProblemReportPage,
   AdminProblemReportRow,
+  AdminSoundDeleteResult,
+  AdminSoundPage,
   AdminSystemHealth,
   AdminUserDetails,
   AdminUserFilter,
@@ -438,5 +440,51 @@ export async function consoleProblemReportImageUrl(
     return { ok: true, data: { url: data.signedUrl } };
   } catch {
     return { ok: false, error: 'استثناء غير متوقع أثناء قراءة الصورة.' };
+  }
+}
+
+// ——— مكتبة الأصوات: بحث خادمي وحذف إداري آمن بصلاحية admin.content.moderate ———
+export const CONSOLE_LIST_SOUNDS_RPC = 'aani_admin_list_sounds';
+export const CONSOLE_DELETE_SOUND_RPC = 'aani_admin_delete_sound';
+
+export function consoleSoundsList(
+  search: string,
+  limit: number,
+  offset: number,
+): Promise<AdminRpcResult<AdminSoundPage>> {
+  return callConsoleRpc(
+    CONSOLE_LIST_SOUNDS_RPC,
+    { p_search: search || null, p_limit: limit, p_offset: offset },
+    (data) =>
+      isRecord(data) && Array.isArray(data.rows) && typeof data.total === 'number'
+        ? (data as unknown as AdminSoundPage)
+        : null,
+  );
+}
+
+export async function consoleDeleteSound(soundId: string): Promise<AdminRpcResult<AdminSoundDeleteResult>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_DELETE_SOUND_RPC, { p_sound_id: soundId });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    if (!isRecord(data) || data.ok !== true || typeof data.sound_id !== 'string') {
+      return {
+        ok: false,
+        error: isRecord(data) && typeof data.error === 'string' ? data.error : 'نتيجة خادم غير صالحة؛ لم يُحذف الصوت.',
+        code: isRecord(data) && typeof data.code === 'string' ? data.code : undefined,
+      };
+    }
+    return {
+      ok: true,
+      data: {
+        ok: true,
+        sound_id: data.sound_id,
+        deleted: data.deleted === true,
+        already_deleted: data.already_deleted === true,
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
   }
 }

@@ -133,3 +133,183 @@ test.describe('عرض المنشورات والوسائط بعد إرجاع ال
     expect(pageErrors).toEqual([]);
   });
 });
+
+const SOUND_SURFACE = '[data-testid="sound-surface"]';
+const AUDIO_BADGE = '[data-testid="post-audio-badge"]';
+const AUDIO_USE = '[data-testid="post-audio-use"]';
+
+async function openSoundSurface(page: Page, surface: 'feed' | 'video' | 'reels' | 'reels-empty'): Promise<void> {
+  await page.addInitScript(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+  await page.goto(`/rendering/sound?surface=${surface}`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator(SOUND_SURFACE)).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(`${SOUND_SURFACE} ${AUDIO_BADGE}`)).toBeVisible({ timeout: 30_000 });
+}
+
+test.describe('شريط الصوت الموحد واستخدام الصوت من Feed والفيديو والريلز', () => {
+  test('شريط الصوت 24px في التدفق بعد الوسيط وقبل التفاعل بلا Waveform ولا Absolute', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    for (const surface of ['feed', 'video', 'reels'] as const) {
+      await openSoundSurface(page, surface);
+      const metrics = await page.locator(SOUND_SURFACE).evaluate((root) => {
+        const badge = root.querySelector<HTMLElement>('[data-testid="post-audio-badge"]');
+        if (!badge) throw new Error('badge missing');
+        const media = root.querySelector<HTMLElement>('video, img') as HTMLElement | null;
+        const like = root.querySelector<HTMLElement>('button[aria-label="إعجاب"], button[aria-label="إلغاء الإعجاب"]');
+        const useButton = badge.querySelector<HTMLButtonElement>('[data-testid="post-audio-use"]');
+        const badgeRect = badge.getBoundingClientRect();
+        const mediaRect = media?.getBoundingClientRect();
+        const likeRect = like?.getBoundingClientRect();
+        const style = getComputedStyle(badge);
+        const text = badge.textContent || '';
+        return {
+          height: badgeRect.height,
+          position: style.position,
+          zIndex: style.zIndex,
+          badgeTop: badgeRect.top,
+          badgeBottom: badgeRect.bottom,
+          mediaBottom: mediaRect?.bottom ?? null,
+          mediaWidth: mediaRect?.width ?? null,
+          rootWidth: root.getBoundingClientRect().width,
+          likeTop: likeRect?.top ?? null,
+          useText: useButton?.textContent?.trim() ?? '',
+          hasUseButton: Boolean(useButton),
+          svgOrCanvasCount: badge.querySelectorAll('svg, canvas').length,
+          text,
+        };
+      });
+      expect(metrics.height, `ارتفاع الشريط في ${surface}`).toBeGreaterThanOrEqual(20);
+      expect(metrics.height, `ارتفاع الشريط في ${surface}`).toBeLessThanOrEqual(28);
+      expect(metrics.position, `موضع الشريط في ${surface}`).not.toBe('absolute');
+      expect(metrics.position, `موضع الشريط في ${surface}`).not.toBe('fixed');
+      expect(metrics.svgOrCanvasCount, `لا Equalizer/Waveform/أيقونات إضافية في ${surface}`).toBe(0);
+      expect(metrics.hasUseButton, `زر الاستخدام في ${surface}`).toBe(true);
+      expect(metrics.useText).toContain('♪ استخدام');
+      expect(metrics.text).toContain('الصوت الأصلي - Account A');
+      expect(metrics.mediaBottom, `الوسيط قبل الشريط في ${surface}`).not.toBeNull();
+      expect(metrics.badgeTop, `الشريط بعد الوسيط في ${surface}`).toBeGreaterThanOrEqual(metrics.mediaBottom! - 1);
+      expect(metrics.likeTop, `الشريط قبل التفاعل في ${surface}`).not.toBeNull();
+      expect(metrics.badgeBottom, `الشريط قبل التفاعل في ${surface}`).toBeLessThanOrEqual(metrics.likeTop! + 1);
+      expect(metrics.mediaWidth, `عرض الوسيط محفوظ في ${surface}`).toBeGreaterThan(0);
+      expect(Math.abs((metrics.mediaWidth ?? 0) - metrics.rootWidth), `عرض الوسيط في ${surface}`).toBeLessThanOrEqual(20);
+    }
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('الوصف والوسوم بعد التفاعل، وبلا حاوية فارغة عند غيابهما في الريلز', async ({ page }) => {
+    await openSoundSurface(page, 'feed');
+    const feedOrder = await page.locator(SOUND_SURFACE).evaluate((root) => {
+      const actions = root.querySelector<HTMLElement>('.post-actions-right');
+      const description = root.querySelector<HTMLElement>('.post-content');
+      const chips = root.querySelector<HTMLElement>('[dir="rtl"].flex.flex-wrap');
+      return {
+        actionsTop: actions?.getBoundingClientRect().top ?? null,
+        descriptionTop: description?.getBoundingClientRect().top ?? null,
+        chipsTop: chips?.getBoundingClientRect().top ?? null,
+      };
+    });
+    expect(feedOrder.descriptionTop).not.toBeNull();
+    expect(feedOrder.descriptionTop!).toBeGreaterThanOrEqual(feedOrder.actionsTop! - 1);
+    expect(feedOrder.chipsTop).not.toBeNull();
+    expect(feedOrder.chipsTop!).toBeGreaterThanOrEqual(feedOrder.actionsTop! - 1);
+
+    await openSoundSurface(page, 'reels');
+    const reelOrder = await page.locator(SOUND_SURFACE).evaluate((root) => {
+      const panel = root.querySelector<HTMLElement>('.reel-flow-panel');
+      const badge = panel?.querySelector<HTMLElement>('[data-testid="post-audio-badge"]');
+      const actions = panel?.querySelector<HTMLElement>('.reel-actions-row');
+      const description = panel?.querySelector<HTMLElement>('.reel-description');
+      return {
+        badgeTop: badge?.getBoundingClientRect().top ?? null,
+        actionsTop: actions?.getBoundingClientRect().top ?? null,
+        descriptionTop: description?.getBoundingClientRect().top ?? null,
+      };
+    });
+    expect(reelOrder.badgeTop).not.toBeNull();
+    expect(reelOrder.actionsTop!).toBeGreaterThanOrEqual(reelOrder.badgeTop! - 1);
+    expect(reelOrder.descriptionTop).not.toBeNull();
+    expect(reelOrder.descriptionTop!).toBeGreaterThanOrEqual(reelOrder.actionsTop! - 1);
+
+    await openSoundSurface(page, 'reels-empty');
+    const emptyInfo = await page.locator(SOUND_SURFACE).evaluate((root) => {
+      const panel = root.querySelector<HTMLElement>('.reel-flow-panel');
+      const badge = panel?.querySelector<HTMLElement>('[data-testid="post-audio-badge"]');
+      return {
+        descriptionCount: panel?.querySelectorAll('.reel-description').length ?? -1,
+        chipsCount: panel?.querySelectorAll('.flex-wrap').length ?? -1,
+        badgeNextClass: badge?.nextElementSibling?.className ?? '',
+        badgeMarginBottom: badge ? getComputedStyle(badge).marginBottom : '',
+        panelText: (panel?.textContent || '').trim(),
+      };
+    });
+    expect(emptyInfo.descriptionCount).toBe(0);
+    expect(emptyInfo.chipsCount).toBe(0);
+    expect(emptyInfo.badgeNextClass).toContain('reel-actions-row');
+    expect(Number.parseFloat(emptyInfo.badgeMarginBottom || '0')).toBeLessThanOrEqual(12);
+    expect(emptyInfo.panelText).not.toContain('بغداد');
+  });
+
+  for (const surface of ['feed', 'video', 'reels'] as const) {
+    test(`زر ♪ استخدام من ${surface} يفتح CreatePostModal مباشرة بالبيانات الكاملة`, async ({ page }) => {
+      const pageErrors = collectPageErrors(page);
+      await openSoundSurface(page, surface);
+      await page.locator(`${SOUND_SURFACE} ${AUDIO_USE}`).click();
+      const composer = page.locator('[role="dialog"][aria-label="إنشاء منشور"]');
+      await expect(composer).toBeVisible({ timeout: 15_000 });
+      await expect(composer.locator('[data-testid="composer-pending-sound-title"]')).toHaveText('الصوت الأصلي - Account A');
+      await expect(composer.locator('[data-testid="composer-pending-sound-owner"]')).toContainText('Account A');
+      await expect(composer.locator('[data-testid="composer-pending-sound-audio"]')).toHaveAttribute('src', /sound-preview\.m4a/);
+      await expect(composer.locator('img[alt="معاينة الصورة المحددة"]')).toHaveCount(0);
+      const events = await page.evaluate(() => (window as unknown as { __aaniSoundUseEvents?: Record<string, unknown>[] }).__aaniSoundUseEvents || []);
+      expect(events.length).toBeGreaterThan(0);
+      const last = events[events.length - 1];
+      expect(last).toMatchObject({
+        soundId: 'sound-1',
+        title: 'الصوت الأصلي - Account A',
+        creatorName: 'Account A',
+        sourceVideoUrl: 'https://media.test.invalid/sound-source.mp4',
+        previewUrl: 'https://media.test.invalid/sound-preview.m4a',
+        soundTrim: { start: 1, end: 5 },
+        source: 'post',
+      });
+      expect(pageErrors).toEqual([]);
+    });
+  }
+
+  test('الصوت يبقى مرفقاً عند اختيار صورة أو فيديو أو كتابة نص', async ({ page }) => {
+    await openSoundSurface(page, 'feed');
+    await page.locator(`${SOUND_SURFACE} ${AUDIO_USE}`).click();
+    let composer = page.locator('[role="dialog"][aria-label="إنشاء منشور"]');
+    await expect(composer).toBeVisible({ timeout: 15_000 });
+
+    // نص: إبقاء الصوت ظاهراً في النافذة
+    await composer.locator('textarea').fill('منشور نصي بالصوت');
+    await expect(composer.locator('[data-testid="composer-pending-sound"]')).toBeVisible();
+
+    // صورة: تنتقل إلى معاينة الصورة والصوت يظهر ككبسولة
+    await page.locator('#native-image-input').setInputFiles({
+      name: 'photo.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'),
+    });
+    await expect(page.locator('[role="dialog"][aria-label="إنشاء منشور"]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[aria-label="تغيير الصوت من مكتبة الأصوات"]')).toContainText('الصوت الأصلي - Account A');
+    await page.locator('button[aria-label="إلغاء إنشاء المنشور"]').click();
+
+    // فيديو: ينتقل إلى معاينة الفيديو والصوت يبقى ظاهراً فيها
+    await openSoundSurface(page, 'video');
+    await page.locator(`${SOUND_SURFACE} ${AUDIO_USE}`).click();
+    composer = page.locator('[role="dialog"][aria-label="إنشاء منشور"]');
+    await expect(composer).toBeVisible({ timeout: 15_000 });
+    await page.locator('#native-video-input').setInputFiles({
+      name: 'clip.webm',
+      mimeType: 'video/webm',
+      buffer: Buffer.from([0x1a, 0x45, 0xdf, 0xa3]),
+    });
+    const videoPreview = page.locator('[role="dialog"][aria-label="معاينة الفيديو المختار"]');
+    await expect(videoPreview).toBeVisible({ timeout: 15_000 });
+    await expect(videoPreview.getByText('الصوت الأصلي - Account A')).toBeVisible();
+  });
+});

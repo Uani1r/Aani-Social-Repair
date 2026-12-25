@@ -5,6 +5,7 @@ import PublishOptionsSheet from '@/components/PublishOptionsSheet';
 import VideoPreviewModal, { type VideoMentionPerson } from '@/components/VideoPreviewModal';
 import SettingsModal from '@/components/SettingsModal';
 import type { PostDestination, PostMetadataTag, Profile, VideoCropTransform, VideoTrimRange } from '@/lib/types';
+import type { PendingPostSound } from '@/lib/sounds';
 
 import type { NotificationsModalProps } from './types';
 
@@ -45,8 +46,10 @@ type ShellOverlayControlsProps = {
   createError: string;
   initialCreateTags: PostMetadataTag[];
   /** الصوت المختار من مكتبة أصوات التطبيق — يُربط بالمنشور عند النشر (sound_id/audio_url/audio_title + أوقات الاقتصاص) */
-  music: { id: string; title: string; sourceVideoUrl?: string | null; previewUrl?: string | null; soundTrim?: { start: number; end: number } | null } | null;
+  music: PendingPostSound | null;
   onClearMusic: () => void;
+  onPickImage?: () => void;
+  onPickVideo?: () => void;
   /** هل الوسائط الحالية خلفية تلقائية مولدة من الصوت؟ */
   autoSoundMedia: boolean;
   onReplaceAutoMedia: () => void;
@@ -118,6 +121,8 @@ export default function ShellOverlayControls({
   initialCreateTags,
   music,
   onClearMusic,
+  onPickImage,
+  onPickVideo,
   autoSoundMedia,
   onReplaceAutoMedia,
   onClearAutoMedia,
@@ -214,6 +219,8 @@ export default function ShellOverlayControls({
           initialTags={initialCreateTags}
           pendingSound={music}
           onClearMusic={onClearMusic}
+          onPickImage={onPickImage}
+          onPickVideo={onPickVideo}
           autoSoundMedia={autoSoundMedia}
           onReplaceAutoMedia={onReplaceAutoMedia}
           onClearAutoMedia={onClearAutoMedia}

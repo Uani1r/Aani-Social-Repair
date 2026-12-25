@@ -62,6 +62,7 @@ const POST_RENDERING_ROUTES = new Set([
   '/rendering/feed',
   '/rendering/reels',
   '/rendering/other',
+  '/rendering/sound',
 ]);
 
 // صفحة اختبار شاشة الترحيب: AaniWelcomeAnimation الحقيقية مع تحكّم مستقل في

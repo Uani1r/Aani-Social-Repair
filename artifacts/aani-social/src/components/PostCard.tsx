@@ -6,6 +6,7 @@ import { displayName, getPostCoverUrl, type Post } from '../lib/types';
 import PostHeaderIdentity from './PostHeaderIdentity';
 import RepostIcon from './RepostIcon';
 import PostMetadataChips from './PostMetadataChips';
+import PostAudioBadge from './PostAudioBadge';
 import ExpandablePostText from './ExpandablePostText';
 import PostImagePreview from './PostImagePreview';
 import PostVideoPreview from './PostVideoPreview';
@@ -13,7 +14,6 @@ import { SignedImage } from './SignedMedia';
 import LikesListSheet from './LikesListSheet';
 import { getImageMediaAspectRatio, getVideoAspectRatio, parseVideoCrop } from '../lib/videoMedia';
 import { baseVideoUrl } from '../lib/sounds';
-
 export interface PostCardProps {
   post: Post;
   currentUserId: string;
@@ -130,15 +130,18 @@ export default function PostCard({
         </div>
       )}
 
-      {/* محتوى المنشور */}
-      {post.content && (
-        <ExpandablePostText
-          text={post.content}
-          maxLines={post.type === 'text' ? 7 : 2}
-          className="mt-3 text-sm leading-6 text-zinc-200"
-        />
-      )}
-      <PostMetadataChips tags={post.post_metadata || []} hideMentions={post.type !== 'text'} className="mt-2.5" />
+      {/* شريط الصوت الموحد بعد الوسيط مباشرة */}
+      <PostAudioBadge
+        soundId={post.sound_id || null}
+        title={post.audio_title || (post.sound_id ? `الصوت الأصلي - ${displayName(post.author) || 'المستخدم'}` : '')}
+        creatorName={displayName(post.author)}
+        sourceVideoUrl={post.audio_url || null}
+        previewUrl={post.sound?.preview_url || null}
+        soundTrim={typeof post.sound_trim_start === 'number' && typeof post.sound_trim_end === 'number' && post.sound_trim_end > post.sound_trim_start
+          ? { start: post.sound_trim_start, end: post.sound_trim_end }
+          : null}
+        className="mt-2"
+      />
 
       {/* شريط الأزرار */}
       <div className="mt-4 flex items-center justify-between border-t border-zinc-800/60 pt-3 text-zinc-300">
@@ -230,6 +233,25 @@ export default function PostCard({
           <span className="text-[11px]">{saves}</span>
         </button>
       </div>
+
+      {(post.content || (post.post_metadata || []).some(tag => tag.kind !== 'cover' && tag.kind !== 'tagged_users' && !(post.type !== 'text' && tag.kind === 'mention'))) && (
+        <div className="mt-3">
+          {post.content && (
+            <ExpandablePostText
+              text={post.content}
+              maxLines={post.type === 'text' ? 7 : 2}
+              className="text-sm leading-6 text-zinc-200"
+            />
+          )}
+          {(post.post_metadata || []).some(tag => tag.kind !== 'cover' && tag.kind !== 'tagged_users' && !(post.type !== 'text' && tag.kind === 'mention')) && (
+            <PostMetadataChips
+              tags={post.post_metadata || []}
+              hideMentions={post.type !== 'text'}
+              className={post.content ? 'mt-2.5' : ''}
+            />
+          )}
+        </div>
+      )}
       {!post.hide_likes && (
         <LikesListSheet
           postId={post.id}

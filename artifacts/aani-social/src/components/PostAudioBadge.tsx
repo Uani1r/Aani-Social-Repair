@@ -1,0 +1,91 @@
+import { defaultSoundTitle, openSoundDetail, useExistingSound, type SoundTrimRange } from '@/lib/sounds';
+
+export type PostAudioBadgeProps = {
+  soundId?: string | null;
+  title?: string | null;
+  creatorName?: string | null;
+  sourceVideoUrl?: string | null;
+  previewUrl?: string | null;
+  soundTrim?: SoundTrimRange | null;
+  className?: string;
+};
+
+/**
+ * شريط الصوت الموحد للمنشورات والريلز: Micro Badge ارتفاعه 24px تقريباً.
+ * يبقى عنصراً عادياً في التدفق العمودي (خارج التثبيت والطبقات)، والجهة اليمنى
+ * اسم الصوت وحده بلا Equalizer/Waveform، والجهة اليسرى زر «♪ استخدام» فقط.
+ */
+export default function PostAudioBadge({
+  soundId,
+  title,
+  creatorName,
+  sourceVideoUrl,
+  previewUrl,
+  soundTrim,
+  className = '',
+}: PostAudioBadgeProps) {
+  const safeSoundId = (soundId || '').trim();
+  const safeTitle = (title || '').trim();
+  const safeCreator = (creatorName || '').trim() || null;
+  const label = safeTitle || (safeSoundId ? defaultSoundTitle(safeCreator) : (sourceVideoUrl ? 'الصوت الأصلي' : ''));
+  if (!label && !safeSoundId) return null;
+
+  const openDetail = () => {
+    if (!safeSoundId) return;
+    openSoundDetail({
+      soundId: safeSoundId,
+      title: label || defaultSoundTitle(safeCreator),
+      creatorName: safeCreator,
+      sourceVideoUrl: sourceVideoUrl || undefined,
+    });
+  };
+
+  const useSound = () => {
+    if (!safeSoundId) return;
+    useExistingSound({
+      soundId: safeSoundId,
+      title: label || defaultSoundTitle(safeCreator),
+      creatorName: safeCreator,
+      sourceVideoUrl: sourceVideoUrl || null,
+      previewUrl: previewUrl || null,
+      soundTrim: soundTrim ?? null,
+      source: 'post',
+    });
+  };
+
+  return (
+    <div
+      dir="rtl"
+      data-testid="post-audio-badge"
+      data-audio-badge-layout="flow"
+      aria-label="شريط الصوت"
+      className={`flex h-6 min-h-6 w-full min-w-0 items-center justify-between gap-2 ${className}`}
+    >
+      {safeSoundId ? (
+        <button
+          type="button"
+          onClick={openDetail}
+          title={label}
+          className="min-w-0 flex-1 truncate text-right text-[11px] font-semibold leading-none text-white/90"
+        >
+          {label}
+        </button>
+      ) : (
+        <span title={label} className="min-w-0 flex-1 truncate text-right text-[11px] font-semibold leading-none text-white/90">
+          {label}
+        </span>
+      )}
+      {safeSoundId ? (
+        <button
+          type="button"
+          onClick={useSound}
+          aria-label={`استخدام الصوت ${label}`}
+          data-testid="post-audio-use"
+          className="inline-flex h-5 shrink-0 items-center rounded-full bg-[#f1a17f] px-2 text-[10px] font-bold leading-none text-black transition hover:brightness-110"
+        >
+          ♪ استخدام
+        </button>
+      ) : null}
+    </div>
+  );
+}

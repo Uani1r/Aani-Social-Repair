@@ -24,7 +24,7 @@ import {
 } from '@/lib/notificationVisibility';
 import { registerRealtimeReconnect } from '@/lib/realtimeReconnect';
 import { createRealtimeChannelLifecycle, createRealtimeChannelSupervisor } from '@/lib/realtimeChannelHealth';
-import { USE_SOUND_EVENT } from '@/lib/sounds';
+import { USE_SOUND_EVENT, defaultSoundTitle, type PendingPostSound } from '@/lib/sounds';
 import { playInstant, warmAudioContext } from '@/lib/instantAudio';
 import { resolveMediaUrl } from '@/lib/mediaAccess';
 import { apiUrl, resolveApiUrl } from '@/lib/apiBase';
@@ -259,16 +259,7 @@ export default function Shell({
   const [openFollowRequestsOnOpen, setOpenFollowRequestsOnOpen] = useState(false);
   // نظام الأصوات: الصوت المختار من مكتبة أصوات التطبيق — يُربط بالمنشور الجاري إنشاؤه عند النشر
   // مع زمني اقتصاص الصوت (بالثواني) فيسمع الجميع نفس الجزء
-  const [pendingSound, setPendingSound] = useState<{
-    id: string;
-    title: string;
-    sourceVideoUrl?: string | null;
-    previewUrl?: string | null;
-    soundTrim?: { start: number; end: number } | null;
-    creatorName?: string | null;
-    /** مصدر الصوت: 'user' = اختاره المستخدم يدوياً من المكتبة (لا يُستبدل)، 'auto' = اقتراح تلقائي (يُستبدل في كل دخول) */
-    origin?: 'auto' | 'user';
-  } | null>(null);
+  const [pendingSound, setPendingSound] = useState<PendingPostSound | null>(null);
   // التوليد التلقائي للوسائط: هل الوسائط الحالية خلفية مولّدة من الصوت؟
   const [autoSoundMedia, setAutoSoundMedia] = useState(false);
   // وسوم منشور الصور من الشاشة الموحدة (موقع/إشارة)
@@ -289,7 +280,7 @@ export default function Shell({
   const mainRef = useRef<HTMLElement | null>(null);
   showNotifsModalRef.current = showNotifsModal;
   // نظام الأصوات: الاستماع لطلب «استخدام هذا الصوت» من مشغلات الريلز/المنشورات —
-  // يفتح مسار إنشاء فيديو جديد ويُربط الفيديو الجديد بنفس sound_id عند النشر
+  // المسار الموحد يفتح CreatePostModal مباشرة ويمرّر بيانات الصوت كاملة
   useEffect(() => {
     const onUseSound = (event: Event) => {
       const detail = (event as CustomEvent<{
@@ -306,41 +297,30 @@ export default function Shell({
       if (detail.source === 'story') return;
       setPendingSound({
         id: detail.soundId,
-        title: detail.title || 'الصوت المختار',
+        title: detail.title || defaultSoundTitle(detail.creatorName),
+        creatorName: detail.creatorName ?? null,
         sourceVideoUrl: detail.sourceVideoUrl ?? null,
         previewUrl: detail.previewUrl ?? null,
         soundTrim: detail.soundTrim ?? null,
-        creatorName: detail.creatorName ?? null,
         origin: 'user',
       });
-      // من مكتبة الأصوات: يُطبق فوراً على المنشور الجاري إنشاؤه
-      // من شريط الصوت في منشور آخر: يفتح مسار إنشاء فيديو جديد بنفس الصوت
+      // من مكتبة الأصوات: يبقى الصوت ملحقاً بالمنشور الجاري دون توليد خلفية تلقائية
       if (detail.source === 'picker') {
         toast.success(`تم اختيار الصوت: ${detail.title || 'الصوت المختار'}`);
-        // التوليد التلقائي للوسائط: إن لم تُختر وسائط بعد، جهّز خلفية مرئية
-        // افتراضية تدمج أيقونة الصوت واسم صاحبه ليتمكن المستخدم من النشر فوراً
-        // (مع إمكانية إزالتها أو استبدالها من شاشة المعاينة)
         if (selectedFilesRef.current.length === 0) {
-          void (async () => {
-            try {
-              const canvasFile = await createAutoSoundCanvas(detail.title || 'صوت', detail.creatorName || '');
-              setSelectedFiles([canvasFile]);
-              setFileType('image');
-              setDestination('feed');
-              setVideoTrim(null);
-              setVideoCrop(null);
-              setAutoSoundMedia(true);
-              setShowCreateModal(true);
-              toast.success('تم تجهيز منشور بالصوت — انشره مباشرة أو استبدل الوسائط.');
-            } catch (error) {
-              handleAppError('فشل تجهيز الخلفية التلقائية', error, 'تعذر تجهيز الخلفية التلقائية. اختر وسائط يدوياً ثم انشر.');
-            }
-          })();
+          setDestination('feed');
+          setShowPublishOptionsSheet(false);
+          setShowCreateModal(true);
         }
         return;
       }
-      setShowPublishOptionsSheet(true);
-      toast.success('تم اختيار الصوت. اختر فيديو ثم انشر ليُربط بنفس الصوت.');
+      // من شريط الصوت في منشور/ريل: فتح شاشة إنشاء المنشور مباشرة بلا خيارات نشر وسيطة
+      setDestination('feed');
+      setShowPublishOptionsSheet(false);
+      setShowImagePreviewModal(false);
+      setShowVideoPreviewModal(false);
+      setShowCreateModal(true);
+      toast.success('تم اختيار الصوت — أضف نصاً أو صورة أو فيديو ثم انشر.');
     };
     window.addEventListener(USE_SOUND_EVENT, onUseSound);
     return () => window.removeEventListener(USE_SOUND_EVENT, onUseSound);
@@ -1613,6 +1593,7 @@ export default function Shell({
       setFileType('image');
       setImagePreviewImages(previews);
       setShowPublishOptionsSheet(false);
+      setShowCreateModal(false);
       setShowImagePreviewModal(true);
     } catch {
       setShowPublishOptionsSheet(false);
@@ -1623,6 +1604,17 @@ export default function Shell({
   const handleImagePreviewChange = (images: { file: File; dataUrl: string }[]) => {
     setImagePreviewImages(images);
     setSelectedFiles(images.map(image => image.file));
+  };
+
+  const handleComposePickImage = () => {
+    handleImagePickerStart();
+    const input = document.getElementById('native-image-input');
+    if (input instanceof HTMLInputElement) input.click();
+  };
+
+  const handleComposePickVideo = () => {
+    const input = document.getElementById('native-video-input');
+    if (input instanceof HTMLInputElement) input.click();
   };
 
   const closeImagePreview = () => {
@@ -2867,6 +2859,8 @@ export default function Shell({
         onReplaceAutoMedia={replaceAutoSoundMedia}
         onClearAutoMedia={clearAutoSoundMedia}
         onPostTextChange={setPostText}
+        onPickImage={handleComposePickImage}
+        onPickVideo={handleComposePickVideo}
         onRemoveFile={index => {
           setSelectedFiles(files => files.filter((_, idx) => idx !== index));
           if (fileType === 'video') {

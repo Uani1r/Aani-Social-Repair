@@ -69,7 +69,7 @@ export default function SoundDetailSheet() {
       try {
         const { data: soundRow, error: soundError } = await supabase
           .from('sounds')
-          .select('id, title, source_video_url, creator_id, created_at')
+          .select('id, title, source_video_url, preview_url, creator_id, created_at')
           .eq('id', detail.soundId)
           .maybeSingle();
         if (!active) return;
@@ -200,7 +200,9 @@ export default function SoundDetailSheet() {
     useExistingSound({
       soundId: detail.soundId,
       title: sound?.title || detail.title || defaultSoundTitle(detail.creatorName),
+      creatorName: displayName(sound?.creator || null) || detail.creatorName || null,
       sourceVideoUrl: sound?.source_video_url || detail.sourceVideoUrl || null,
+      previewUrl: sound?.preview_url || null,
     });
     closeDetail();
   };
