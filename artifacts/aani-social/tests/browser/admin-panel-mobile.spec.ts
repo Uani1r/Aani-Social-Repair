@@ -952,3 +952,170 @@ test.describe('عرض العنصر المبلّغ عنه 390×844', () => {
     expect(calls.filter(name => name === 'aani_admin_decide_report')).toHaveLength(0);
   });
 });
+
+// ——— إدارة الإعلانات: أربع بطاقات فقط، تعطيل التبعية للتحكم العام، وحفظ/قراءة حقيقيان ———
+const ADS_SECTION_ENTRY = '[data-testid="console-section-ads"]';
+const ADS_CARDS = '[data-testid^="ads-card-"]';
+
+async function openAdsSection(page: Page, query = ''): Promise<void> {
+  await openPanel(page, query);
+  await page.locator(ADS_SECTION_ENTRY).click();
+  await expect(page.locator('[data-testid="ads-card-global"]')).toBeVisible();
+  await expect(page.locator('[data-testid="ads-card-home_feed"]')).toBeVisible();
+  await expect(page.locator('[data-testid="ads-card-reels"]')).toBeVisible();
+  await expect(page.locator('[data-testid="ads-card-stories"]')).toBeVisible();
+}
+
+test.describe('إدارة الإعلانات 390×844', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('أربع بطاقات فقط بالترتيب الثابت: التحكم العام ثم home_feed ثم reels ثم stories', async ({ page }) => {
+    await openAdsSection(page);
+
+    const titles = await page.locator('.aani-console-card__title').evaluateAll(
+      nodes => nodes.map(node => (node.textContent ?? '').trim()),
+    );
+    expect(titles).toEqual([
+      'التحكم العام',
+      'إعلانات الواجهة الرئيسية',
+      'إعلانات الريلز (Reels)',
+      'إعلانات القصة (Stories)',
+    ]);
+
+    const cards = await page.locator(ADS_CARDS).evaluateAll(
+      nodes => nodes.map(node => node.getAttribute('data-testid')),
+    );
+    expect(cards).toEqual([
+      'ads-card-global',
+      'ads-card-home_feed',
+      'ads-card-reels',
+      'ads-card-stories',
+    ]);
+
+    const section = page.locator('.aani-console-section');
+    await expect(section).not.toContainText('حالة النظام لكل موضع');
+    await expect(section).not.toContainText('مكافأة الويب');
+    await expect(section).not.toContainText('مكافأة الأجهزة');
+    await expect(section).not.toContainText('بانر الشعبية');
+    await expect(section).not.toContainText('AdMob');
+    await expect(section).not.toContainText('GAM');
+    await expect(section.locator('.aani-console-pill')).toHaveCount(0);
+    await expect(section.locator('.aani-console-notice')).toHaveCount(0);
+    await expect(page.locator('[data-testid^="ads-max-"]')).toHaveCount(3);
+    await expect(page.locator('[data-testid^="ads-after-"]')).toHaveCount(3);
+    await expect(page.locator('[data-testid^="ads-interval-"]')).toHaveCount(3);
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, 'لا تجاوز أفقي على شاشة الهاتف').toBeLessThanOrEqual(1);
+  });
+
+  test('إيقاف التحكم العام يعطّل البطاقات الثلاث ويحفظ القيم ويعيدها عند التشغيل', async ({ page }) => {
+    await openAdsSection(page);
+
+    const globalSwitch = page.locator('[data-testid="ads-global-enabled"] [role="switch"]');
+    const storiesSwitch = page.locator('[data-testid="ads-enabled-stories"] [role="switch"]');
+    await expect(globalSwitch).toHaveAttribute('aria-checked', 'true');
+
+    // قيم ومسودة قبل الإيقاف: يجب ألا تُفقد عند التعطيل.
+    await page.locator('[data-testid="ads-max-home_feed"]').fill('9');
+    await page.locator('[data-testid="ads-interval-reels"]').fill('8');
+    await storiesSwitch.click();
+    await expect(storiesSwitch).toHaveAttribute('aria-checked', 'false');
+
+    await globalSwitch.click();
+    await expect(globalSwitch).toHaveAttribute('aria-checked', 'false');
+
+    for (const placement of ['home_feed', 'reels', 'stories']) {
+      await expect(page.locator(`[data-testid="ads-enabled-${placement}"] [role="switch"]`)).toBeDisabled();
+      await expect(page.locator(`[data-testid="ads-max-${placement}"]`)).toBeDisabled();
+      await expect(page.locator(`[data-testid="ads-after-${placement}"]`)).toBeDisabled();
+      await expect(page.locator(`[data-testid="ads-interval-${placement}"]`)).toBeDisabled();
+      const opacity = await page.locator(`[data-testid="ads-card-${placement}"]`).evaluate(
+        element => Number.parseFloat(getComputedStyle(element).opacity),
+      );
+      expect(opacity, `خفض شفافية بطاقة ${placement}`).toBeLessThan(1);
+    }
+    await expect(page.getByRole('button', { name: 'حفظ إعدادات الإعلانات' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'إعادة القراءة' })).toBeEnabled();
+
+    await globalSwitch.click();
+    await expect(globalSwitch).toHaveAttribute('aria-checked', 'true');
+    for (const placement of ['home_feed', 'reels', 'stories']) {
+      await expect(page.locator(`[data-testid="ads-enabled-${placement}"] [role="switch"]`)).toBeEnabled();
+      await expect(page.locator(`[data-testid="ads-max-${placement}"]`)).toBeEnabled();
+      await expect(page.locator(`[data-testid="ads-after-${placement}"]`)).toBeEnabled();
+      await expect(page.locator(`[data-testid="ads-interval-${placement}"]`)).toBeEnabled();
+      const opacity = await page.locator(`[data-testid="ads-card-${placement}"]`).evaluate(
+        element => Number.parseFloat(getComputedStyle(element).opacity),
+      );
+      expect(opacity, `عودة شفافية بطاقة ${placement}`).toBeCloseTo(1, 2);
+    }
+    await expect(page.locator('[data-testid="ads-max-home_feed"]')).toHaveValue('9');
+    await expect(page.locator('[data-testid="ads-interval-reels"]')).toHaveValue('8');
+    await expect(storiesSwitch).toHaveAttribute('aria-checked', 'false');
+  });
+
+  test('يرسل القيم الصحيحة إلى RPC ويعيد قراءة القيم الفعلية بعد الحفظ', async ({ page }) => {
+    await openAdsSection(page);
+
+    await page.locator('[data-testid="ads-max-home_feed"]').fill('11');
+    await page.locator('[data-testid="ads-after-reels"]').fill('7');
+    await page.locator('[data-testid="ads-interval-stories"]').fill('9');
+    await page.locator('[data-testid="ads-enabled-reels"] [role="switch"]').click();
+
+    await page.getByRole('button', { name: 'حفظ إعدادات الإعلانات' }).click();
+    await expect(page.locator('.aani-console-result')).toContainText('حُفظت الإعدادات وأُعيدت قراءتها من الخادم');
+
+    const calls = await readRpcCalls(page);
+    expect(calls.filter(call => call.name === 'aani_admin_ads_settings').length).toBeGreaterThanOrEqual(1);
+    const updates = calls.filter(call => call.name === 'aani_admin_ads_update_settings');
+    expect(updates).toHaveLength(1);
+    expect(updates[0].params.p_global_enabled).toBe(true);
+    const placements = updates[0].params.p_placements as Array<Record<string, unknown>>;
+    expect(placements.map(item => item.placement)).toEqual(['home_feed', 'reels', 'stories']);
+    expect(placements[0]).toMatchObject({
+      placement: 'home_feed',
+      enabled: true,
+      max_ads_per_user_per_day: 11,
+      insert_after_items: 4,
+      min_interval_items: 2,
+    });
+    expect(placements[1]).toMatchObject({
+      placement: 'reels',
+      enabled: true,
+      max_ads_per_user_per_day: 2,
+      insert_after_items: 7,
+      min_interval_items: 2,
+    });
+    expect(placements[2]).toMatchObject({
+      placement: 'stories',
+      enabled: true,
+      max_ads_per_user_per_day: 4,
+      insert_after_items: 6,
+      min_interval_items: 9,
+    });
+
+    // الواجهة تعرض ما أعاده الخادم بعد الحفظ.
+    await expect(page.locator('[data-testid="ads-max-home_feed"]')).toHaveValue('11');
+    await expect(page.locator('[data-testid="ads-interval-stories"]')).toHaveValue('9');
+
+    // إعادة القراءة تجلب القيم الفعلية من الخادم مرة أخرى وتبقى كما حفظت.
+    await page.getByRole('button', { name: 'إعادة القراءة' }).click();
+    await expect.poll(async () => (
+      (await readRpcCalls(page)).filter(call => call.name === 'aani_admin_ads_settings').length
+    )).toBeGreaterThanOrEqual(2);
+    await expect(page.locator('[data-testid="ads-max-home_feed"]')).toHaveValue('11');
+    await expect(page.locator('[data-testid="ads-after-reels"]')).toHaveValue('7');
+    await expect(page.locator('[data-testid="ads-interval-stories"]')).toHaveValue('9');
+  });
+
+  test('فشل الحفظ يعرض رسالة الخطأ ولا يعرض نجاحاً وهمياً', async ({ page }) => {
+    await openAdsSection(page, '?ads-save-fail=1');
+
+    await page.locator('[data-testid="ads-max-home_feed"]').fill('12');
+    await page.getByRole('button', { name: 'حفظ إعدادات الإعلانات' }).click();
+
+    await expect(page.locator('.aani-console-notice')).toContainText('تعذّر حفظ إعدادات الإعلانات.');
+    await expect(page.locator('.aani-console-result')).toHaveCount(0);
+  });
+});
