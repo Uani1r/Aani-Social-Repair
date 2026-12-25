@@ -350,6 +350,80 @@ export async function fetchReceivedGifts({
   return { items, hasMore };
 }
 
+/**
+ * هدية مميزة (الأعلى قيمة في نقاط الشعبية) مستلمة من قبل مستخدم.
+ * يُستخدم لعرض رسم الهدية فقط في منتصف نافذة وسم الشعبية، دون بيانات مرسل.
+ */
+export type FeaturedReceivedGift = {
+  /** معرف معاملة gift_transactions. */
+  id: string;
+  gift_id: string;
+  popularity_points: number;
+  created_at: string;
+  /** بيانات الرسم من جدول gifts (id, name, image_url) فقط. */
+  gift: Pick<Gift, 'id' | 'name' | 'image_url'> | null;
+};
+
+/**
+ * جلب الهدية الأعلى قيمة (popularity_points) مستلمة من قبل مستخدم.
+ * الترتيب: popularity_points DESC, created_at DESC, id DESC, LIMIT 1.
+ * ثم جلب بيانات الرسم (id, name, image_url) من gifts.
+ * يُرجع null عند عدم وجود هدية أو فشل الاستعلام. لا يقرأ بيانات المرسل.
+ */
+export async function fetchFeaturedReceivedGift(
+  userId: string,
+): Promise<FeaturedReceivedGift | null> {
+  if (!supabaseConfigured || !userId) return null;
+  try {
+    const { data: txData, error: txError } = await supabase
+      .from('gift_transactions')
+      .select('id, gift_id, popularity_points, created_at')
+      .eq('recipient_id', userId)
+      .order('popularity_points', { ascending: false })
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(1);
+    if (txError) {
+      console.warn('[gifts] تعذر جلب الهدية المميزة:', txError);
+      return null;
+    }
+    const row = ((txData ?? []) as Array<{
+      id: string;
+      gift_id: string;
+      popularity_points: number;
+      created_at: string;
+    }>)[0];
+    if (!row) return null;
+
+    let gift: Pick<Gift, 'id' | 'name' | 'image_url'> | null = null;
+    try {
+      const { data: giftData, error: giftError } = await supabase
+        .from('gifts')
+        .select('id, name, image_url')
+        .eq('id', row.gift_id)
+        .maybeSingle();
+      if (giftError) {
+        console.warn('[gifts] تعذر جلب رسم الهدية المميزة:', giftError);
+      } else if (giftData) {
+        gift = giftData as Pick<Gift, 'id' | 'name' | 'image_url'>;
+      }
+    } catch (giftErr) {
+      console.warn('[gifts] تعذر جلب رسم الهدية المميزة:', giftErr);
+    }
+
+    return {
+      id: row.id,
+      gift_id: row.gift_id,
+      popularity_points: row.popularity_points,
+      created_at: row.created_at,
+      gift,
+    };
+  } catch (error) {
+    console.warn('[gifts] تعذر جلب الهدية المميزة:', error);
+    return null;
+  }
+}
+
 /** إرسال هدية عبر دالة RPC آمنة في الخادم (التحقق من الرصيد والصلاحية والخصم ضمن معاملة واحدة). */
 export async function sendGift(
   senderId: string,
@@ -357,6 +431,10 @@ export async function sendGift(
   giftId: string,
   idempotencyKey?: string
 ): Promise<SendGiftResult> {
+  // منع إهداء النفس من côté العميل (الخادم يرفض أيضاً).
+  if (senderId && recipientId && senderId === recipientId) {
+    return { ok: false, inconclusive: false, error: 'لا يمكن إهداء نفسك.' };
+  }
   if (!supabaseConfigured) {
     // لا اتصال بقاعدة البيانات: نتيجة غير محسومة (لا رفض نهائي).
     return { ok: false, inconclusive: true, error: 'اتصال قاعدة البيانات غير متاح.' };

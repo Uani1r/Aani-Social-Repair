@@ -352,9 +352,11 @@ function takeTableFailure(table: string): StubError | null {
  */
 function receivedGiftTransactionsBuilder(rows: AnyRecord[]): AnyRecord {
   let filtered = [...rows];
-  let ordered = filtered;
+  let ordered: AnyRecord[] = [...filtered];
   let from = 0;
   let to = Number.MAX_SAFE_INTEGER;
+  let limit: number | null = null;
+  const orders: { column: string; ascending: boolean }[] = [];
   const builder: AnyRecord = {};
   for (const method of CHAINABLE_QUERY_METHODS) {
     builder[method] = () => builder;
@@ -362,14 +364,35 @@ function receivedGiftTransactionsBuilder(rows: AnyRecord[]): AnyRecord {
   builder.select = () => builder;
   builder.eq = (column: string, value: unknown) => {
     if (column === 'recipient_id') {
-      ordered = filtered.filter((row) => String(row.recipient_id) === String(value));
+      filtered = filtered.filter((row) => String(row.recipient_id) === String(value));
+      ordered = [...filtered];
     }
     return builder;
   };
+  const applySort = () => {
+    if (orders.length === 0) return;
+    ordered = [...ordered].sort((a, b) => {
+      for (const o of orders) {
+        const av = a[o.column];
+        const bv = b[o.column];
+        let cmp = 0;
+        if (typeof av === 'number' && typeof bv === 'number') {
+          cmp = av - bv;
+        } else {
+          cmp = String(av ?? '').localeCompare(String(bv ?? ''));
+        }
+        if (cmp !== 0) return o.ascending ? cmp : -cmp;
+      }
+      return 0;
+    });
+  };
   builder.order = (column: string, options?: { ascending?: boolean }) => {
-    const direction = options?.ascending === true ? 1 : -1;
-    ordered = [...ordered].sort((a, b) =>
-      String(a[column] ?? '').localeCompare(String(b[column] ?? '')) * direction);
+    orders.push({ column, ascending: options?.ascending === true });
+    applySort();
+    return builder;
+  };
+  builder.limit = (n: number) => {
+    limit = typeof n === 'number' ? n : null;
     return builder;
   };
   builder.range = (start: number, end: number) => {
@@ -377,11 +400,17 @@ function receivedGiftTransactionsBuilder(rows: AnyRecord[]): AnyRecord {
     to = end;
     return builder;
   };
-  const resolveResult = (): StubResult => ({
-    data: ordered.slice(from, to + 1),
-    error: null,
-    count: filtered.length,
-  });
+  const resolveResult = (): StubResult => {
+    applySort();
+    let slice = ordered;
+    if (limit !== null) slice = slice.slice(0, limit);
+    else slice = slice.slice(from, to + 1);
+    return {
+      data: slice,
+      error: null,
+      count: filtered.length,
+    };
+  };
   builder.then = (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
     Promise.resolve(resolveResult()).then(resolve, reject);
   builder.catch = (reject: (reason: unknown) => unknown) => Promise.resolve(resolveResult()).catch(reject);
@@ -871,18 +900,41 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       }
       // كتالوج هدايا اختباري (`__aaniGiftsFixture`): يُستخدم في اختبار نافذة
       // الهدايا وحده، ويُعاد بترتيب الخادم (السعر تصاعدياً ثم الأقدم إنشاءً).
+      // يدعم جلب سجل واحد بـ id (maybeSingle) للهدية المميزة.
       if (table === 'gifts') {
         const giftsFixture = typeof window !== 'undefined'
           ? (window as unknown as { __aaniGiftsFixture?: unknown }).__aaniGiftsFixture
           : undefined;
         if (Array.isArray(giftsFixture)) {
-          const rows = [...(giftsFixture as AnyRecord[])].sort((a, b) =>
-            Number(a.price) - Number(b.price)
-            || String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
-          return makeBuilder(
-            { data: rows, error: null, count: rows.length },
-            { data: rows[0] ?? null, error: null },
-          );
+          const allRows = giftsFixture as AnyRecord[];
+          let filtered = [...allRows];
+          const builder: AnyRecord = {};
+          for (const method of CHAINABLE_QUERY_METHODS) {
+            builder[method] = () => builder;
+          }
+          builder.select = () => builder;
+          builder.eq = (column: string, value: unknown) => {
+            if (column === 'id') {
+              filtered = filtered.filter((row) => String(row.id) === String(value));
+            }
+            return builder;
+          };
+          const resolveList = (): AnyRecord[] =>
+            [...filtered].sort((a, b) =>
+              Number(a.price) - Number(b.price)
+              || String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
+          const resolveResult = (): StubResult => ({
+            data: resolveList(),
+            error: null,
+            count: filtered.length,
+          });
+          builder.then = (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
+            Promise.resolve(resolveResult()).then(resolve, reject);
+          builder.catch = (reject: (reason: unknown) => unknown) => Promise.resolve(resolveResult()).catch(reject);
+          builder.finally = (run: () => void) => Promise.resolve(resolveResult()).finally(run);
+          builder.single = () => Promise.resolve({ data: resolveList()[0] ?? null, error: null });
+          builder.maybeSingle = () => builder.single();
+          return builder;
         }
       }
       // محفظة اختبارية (`__aaniGiftWalletFixture`): رصيد يسمح باختيار هدية ثمنها 100.
