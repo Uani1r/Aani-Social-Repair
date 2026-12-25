@@ -996,11 +996,17 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       setSession: () => Promise.resolve({ data: { session: currentSession() }, error: null }),
       onAuthStateChange: (listener: AuthListener) => {
         listeners.add(listener);
+        if (typeof window !== 'undefined') {
+          (window as unknown as { __aaniAuthListenerCount?: number }).__aaniAuthListenerCount = listeners.size;
+        }
         return {
           data: {
             subscription: {
               unsubscribe: () => {
                 listeners.delete(listener);
+                if (typeof window !== 'undefined') {
+                  (window as unknown as { __aaniAuthListenerCount?: number }).__aaniAuthListenerCount = listeners.size;
+                }
               },
             },
           },

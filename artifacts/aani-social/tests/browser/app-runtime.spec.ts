@@ -740,6 +740,9 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     });
     await page.goto('/feed?auth=user', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('#test-sign-in-b')).toBeVisible({ timeout: 10_000 });
+    await expect.poll(() => page.evaluate(() => (
+      window as unknown as { __aaniAuthListenerCount?: number }
+    ).__aaniAuthListenerCount ?? 0), { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
     // حدث SIGNED_IN للحساب B يصل قبل نتيجة getSession المحتجزة للحساب A.
     await page.locator('#test-sign-in-b').click();
     await expect.poll(
@@ -771,6 +774,9 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     });
     await page.goto('/feed?auth=user', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('#test-sign-in-b')).toBeVisible({ timeout: 10_000 });
+    await expect.poll(() => page.evaluate(() => (
+      window as unknown as { __aaniAuthListenerCount?: number }
+    ).__aaniAuthListenerCount ?? 0), { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
     await page.locator('#test-sign-in-b').click();
     await waitForWelcomeToPass(page);
     await waitForFeed(page);
