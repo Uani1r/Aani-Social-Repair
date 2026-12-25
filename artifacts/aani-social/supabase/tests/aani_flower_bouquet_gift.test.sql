@@ -3,12 +3,25 @@
 -- management + problem reports + Qi + gifts + wallet sources + admin free gifts
 -- + admin gifts grant delegation + ترحيل «باقة ورد» (يُطبَّق مرتين لإثبات
 -- عدم التكرار). لا Supabase حقيقي ولا شبكة.
+--
+-- تنظيف fixture الاختبار: اختبار الهدايا المجانية (aani_admin_free_gifts.test.sql)
+-- يُدرج هدية اختبار ثابتة (id 55555555-5555-5555-5555-555555555555،
+-- name TEST_GIFT، price 10، popularity_points 7، active) ولا يحذفها بعده،
+-- فتبقى في قاعدة الاختبار نفسها كهدية سابعة بسعر 10 وتدخل في ترتيب الكتالوج.
+-- هذه بيانات اختبار غير مقصودة وليست جزءاً من كتالوج الإنتاج (الذي يضم
+-- الهدايا الخمس الأصلية + باقة ورد فقط). نحذفها هنا في قاعدة الاختبار وحدها
+-- قبل قياس الكتالوج والترتيب، دون تعديل أي هدية حقيقية. الحذف يتالي تلقائياً
+-- معاملات TEST_GIFT من اختبار الهدايا المجانية (gift_id ON DELETE CASCADE).
 
 \set ON_ERROR_STOP on
 
 grant select, insert, update on public.user_wallets to authenticated;
 grant select on public.gift_transactions to authenticated;
 grant select on public.aani_wallet_ledger to authenticated;
+
+delete from public.gifts
+where id = '55555555-5555-5555-5555-555555555555'
+  and name = 'TEST_GIFT';
 
 -- ---------------------------------------------------------------------
 -- 1) الهدية في الكتالوج: الاسم والسعر والنقاط والتفعيل، وبلا تكرار،
