@@ -6,8 +6,8 @@ import test from 'node:test';
 const sheetPath = fileURLToPath(new URL('../components/PopularityGiftsSheet.tsx', import.meta.url));
 const sheet = readFileSync(sheetPath, 'utf8');
 
-test('حاوية الأيقونة للهدايا الثلاث (جوهرة، تاج ذهبي، باقة ورد) موحدة 84px', () => {
-  assert.match(sheet, /h-\[84px\] w-full flex items-center justify-center overflow-hidden bg-transparent/);
+test('حاوية الأيقونة لجميع الهدايا موحدة 84px', () => {
+  assert.match(sheet, /shrink-0 flex h-\[84px\] w-full items-center justify-center overflow-hidden bg-transparent/);
 });
 
 test('الجوهرة مكبرة إلى 72×72 مع object-contain', () => {
@@ -21,7 +21,7 @@ test('البطاقات الكبيرة تستخدم تخطيطاً رأسياً �
 });
 
 test('حاوية الأيقونة تأتي قبل الاسم والسعر', () => {
-  const iconIndex = sheet.indexOf('shrink-0 rounded-sm flex items-center justify-center overflow-hidden');
+  const iconIndex = sheet.indexOf('shrink-0 flex h-[84px] w-full items-center justify-center overflow-hidden bg-transparent');
   const nameIndex = sheet.indexOf('{gift.name}');
   const priceIndex = sheet.indexOf("freeGiftAccess ? 'مجانية'");
   assert.ok(iconIndex >= 0);

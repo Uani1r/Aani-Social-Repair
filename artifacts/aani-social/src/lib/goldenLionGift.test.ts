@@ -148,7 +148,7 @@ test('GiftVisual يوحّد اختيار الرسم بين القائمة وال
   const imageBranchIndex = giftVisual.indexOf('if (imageUrl)');
   assert.ok(lionBranchIndex > -1 && imageBranchIndex > lionBranchIndex, 'فرع الأسد يجب أن يسبق الصورة/الرمز');
   // القائمة والسجل كلاهما يستخدم GiftVisual، والربط بالاسم لا بالترتيب.
-  assert.equal(sheet.includes("import GiftVisual, { isLargeCatalogGiftName } from '@/components/gifts/GiftVisual';"), true);
+  assert.equal(sheet.includes("import GiftVisual, { getGiftDisplayName } from '@/components/gifts/GiftVisual';"), true);
   assert.equal((sheet.match(/<GiftVisual/g) ?? []).length, 2, 'GiftVisual يجب أن يُستخدم في القائمة والسجل');
   assert.equal(sheet.includes('variant="catalog"'), true);
   assert.equal(sheet.includes('variant="history"'), true);
@@ -172,7 +172,7 @@ test('GiftVisual يوحّد اختيار الرسم بين القائمة وال
   assert.equal(sheet.includes("setItems(prev => [...prev, ...next.items]);"), true);
   // معلومات صف السجل باقية: المرسل، الاسم والنقاط، التاريخ، وزر التحميل.
   assert.equal(sheet.includes("{sender ? displayName(sender) : 'مُرسل'}"), true);
-  assert.equal(sheet.includes('{gift ? `${gift.name} · ${gift.popularity_points} نقطة شعبية` : \'هدية\'}'), true);
+  assert.equal(sheet.includes('{gift ? `${getGiftDisplayName(gift.name)} · ${gift.popularity_points} نقطة شعبية` : \'هدية\'}'), true);
   assert.equal(sheet.includes('{formatDate(item.created_at)}'), true);
   assert.equal(sheet.includes("{loadingMore ? 'جارٍ التحميل…' : 'تحميل المزيد'}"), true);
   // نافذة السجل العامة وخلفيتها باقيتان.
