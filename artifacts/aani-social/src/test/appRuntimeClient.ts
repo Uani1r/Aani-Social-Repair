@@ -517,14 +517,20 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
     if (suspensionFixture === 'error') {
       return { data: null, error: { message: 'test: suspension verification failed' } };
     }
-    if (suspensionFixture === 'suspended-then-fail' || suspensionFixture === 'suspended-then-clear') {
+    if (suspensionFixture === 'suspended-then-clear') {
+      // لا يُلغى التعطيل إلا بعد أن يطلب الاختبار ذلك صراحةً (بعد تأكيد ظهور
+      // شاشة التعطيل)؛ فإعادة التحقق التلقائية لا ترفع الحظر قبل الاختبار.
+      const recovered = typeof window !== 'undefined'
+        && (window as unknown as { __aaniSuspensionRecover?: unknown }).__aaniSuspensionRecover === true;
+      return recovered
+        ? { data: { suspended: false, suspension: null, appeal: null }, error: null }
+        : suspendedPayload(currentUserId);
+    }
+    if (suspensionFixture === 'suspended-then-fail') {
       const call = (suspensionCallsByUser.get(currentUserId) ?? 0) + 1;
       suspensionCallsByUser.set(currentUserId, call);
       if (call === 1) return suspendedPayload(currentUserId);
-      if (suspensionFixture === 'suspended-then-fail') {
-        return { data: null, error: { message: 'test: network lost during refresh' } };
-      }
-      return { data: { suspended: false, suspension: null, appeal: null }, error: null };
+      return { data: null, error: { message: 'test: network lost during refresh' } };
     }
     // حساب معلّق مؤكَّد من الخادم مع بيانات التعطيل (شاشة التعطيل بعد الترحيب).
     if (suspensionFixture === 'suspended') return suspendedPayload(currentUserId);

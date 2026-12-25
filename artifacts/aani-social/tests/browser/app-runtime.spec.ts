@@ -635,7 +635,10 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     await expect(page.locator('[data-testid="suspension-screen"]')).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(APP_CONTENT)).toHaveCount(0);
 
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.evaluate(() => {
+      (window as unknown as { __aaniSuspensionRecover?: boolean }).__aaniSuspensionRecover = true;
+      window.dispatchEvent(new Event('online'));
+    });
     await waitForFeed(page);
     await expect(page.locator('[data-testid="suspension-screen"]')).toHaveCount(0);
     await expect(page.locator(BOTTOM_NAV)).toBeVisible();
