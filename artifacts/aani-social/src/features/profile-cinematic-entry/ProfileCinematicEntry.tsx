@@ -11,7 +11,7 @@
  * مراحل الحركة كلها في profileCinematicEntry.css وحدها: الصفحة لا تعرف من
  * التوقيت ولا المراحل شيئاً، فتعديل الحركة أو تعطيلها لا يمسّ واجهة الملف.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import {
   CINEMATIC_ENTRY_TIMELINE,
@@ -71,15 +71,6 @@ export function useProfileCinematicEntry(
   return { active: eligibility === 'granted', eligibility };
 }
 
-function toRect(rect: DOMRect): CinematicEntryRect {
-  return {
-    top: Math.round(rect.top),
-    left: Math.round(rect.left),
-    width: Math.round(rect.width),
-    height: Math.round(rect.height),
-  };
-}
-
 /**
  * شريط التنقل السفلي (ShellBottomNav) يعيش في Shell خارج صفحة الملف، فلا يصل
  * إليه جذر الصفحة. يُوسم هنا بسمة واحدة تُدخله في المرحلة الخامسة (fade-in
@@ -99,12 +90,37 @@ export function markProfileBottomNav(active: boolean): void {
   else nav.removeAttribute(BOTTOM_NAV_ATTR);
 }
 
-/** هندسة العناصر المرسومة، بإحداثيات النافذة (الطبقة مثبَّتة بـfixed). */
-export function measureCinematicGeometry(): CinematicEntryGeometry {
+/** مستطيل نسبةً إلى أصل الطبقة (لا إلى النافذة) حتى لا يُخلط نظاما إحداثيات. */
+function toRelativeRect(rect: DOMRect, origin: CinematicEntryRect): CinematicEntryRect | null {
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  return {
+    top: rect.top - origin.top,
+    left: rect.left - origin.left,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+const ZERO_ORIGIN: CinematicEntryRect = { top: 0, left: 0, width: 0, height: 0 };
+
+/**
+ * هندسة العناصر المرسومة نسبةً إلى أصل طبقة الرسم (origin = مستطيل الطبقة).
+ *
+ * القياس كله بـgetBoundingClientRect (نظام النافذة)، ثم تُطرح إحداثيات الطبقة
+ * نفسها، فتصبح النتيجة في نظام SVG الداخلي للطبقة مهما كان الـcontaining block
+ * الذي وجدته الطبقة (transform على سلف، visual viewport على iOS، تمرير...).
+ */
+export function measureCinematicGeometry(
+  origin: CinematicEntryRect = ZERO_ORIGIN,
+): CinematicEntryGeometry {
   if (typeof document === 'undefined') {
     return { cover: null, avatar: null, highlights: [] };
   }
-  const coverElement = document.querySelector<HTMLElement>('[data-rose-stage] > div:first-of-type');
+  // الغلاف: عنصر صورة الغلاف الفعلي (135px) هو المرجع، والحاوية بديل فقط إن
+  // لم توجد صورة غلاف.
+  const coverContainer = document.querySelector<HTMLElement>('[data-rose-stage] > div:first-of-type');
+  const coverElement = coverContainer?.querySelector<HTMLElement>('img') ?? coverContainer;
+  // الصورة الشخصية: الإطار الدائري الخارجي الفعلي (92×92) لا الصورة الداخلية.
   const avatarElement = document.querySelector<HTMLElement>('.profile-story-ring');
   const highlights: CinematicEntryRect[] = [];
   const addButton = document.getElementById('openModalBtn');
@@ -114,26 +130,45 @@ export function measureCinematicGeometry(): CinematicEntryGeometry {
       if (!(child instanceof HTMLElement)) return;
       const circle = child.firstElementChild;
       if (!circle) return;
-      const rect = circle.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) highlights.push(toRect(rect));
+      const rect = toRelativeRect(circle.getBoundingClientRect(), origin);
+      if (rect) highlights.push(rect);
     });
   }
   return {
-    cover: coverElement ? toRect(coverElement.getBoundingClientRect()) : null,
-    avatar: avatarElement ? toRect(avatarElement.getBoundingClientRect()) : null,
+    cover: coverElement ? toRelativeRect(coverElement.getBoundingClientRect(), origin) : null,
+    avatar: avatarElement ? toRelativeRect(avatarElement.getBoundingClientRect(), origin) : null,
     highlights,
   };
+}
+
+function rectsEqual(a: CinematicEntryRect | null, b: CinematicEntryRect | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return Math.abs(a.top - b.top) < 0.01
+    && Math.abs(a.left - b.left) < 0.01
+    && Math.abs(a.width - b.width) < 0.01
+    && Math.abs(a.height - b.height) < 0.01;
+}
+
+function geometryEqual(a: CinematicEntryGeometry, b: CinematicEntryGeometry): boolean {
+  if (!rectsEqual(a.cover, b.cover) || !rectsEqual(a.avatar, b.avatar)) return false;
+  if (a.highlights.length !== b.highlights.length) return false;
+  return a.highlights.every((rect, index) => rectsEqual(rect, b.highlights[index]));
 }
 
 /**
  * طبقة رسم الحدود. لا عنصر مرئي دائم: تعيش حتى نهاية الحركة ثم تُزال بالكامل،
  * و`pointer-events: none` فلا تحجب نقرة ولا تمريراً، و`position: fixed` فلا
  * تدخل في تدفق الصفحة ولا تغيّر أي قياس.
+ *
+ * الإحداثيات تُقاس نسبةً إلى مستطيل الطبقة نفسه (لا إلى النافذة) وتُعاد مزامنتها
+ * عند التمرير وتغيّر الحجم، بلا أي transform تعويضي على الطبقة: المسار المرسوم
+ * يبقى فوق حدود الغلاف والصورة بالبكسل.
  */
 export default function ProfileCinematicEntry({ active }: { active: boolean }) {
+  const layerRef = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(false);
   const [geometry, setGeometry] = useState<CinematicEntryGeometry | null>(null);
-  const [scrollOffset, setScrollOffset] = useState(0);
 
   useEffect(() => {
     if (!active) {
@@ -142,14 +177,10 @@ export default function ProfileCinematicEntry({ active }: { active: boolean }) {
       markProfileBottomNav(false);
       return;
     }
-    const measured = measureCinematicGeometry();
-    setGeometry(measured);
+    setGeometry(null);
     setVisible(true);
-    setScrollOffset(typeof window === 'undefined' ? 0 : window.scrollY);
     markProfileBottomNav(true);
 
-    const onScroll = () => setScrollOffset(window.scrollY);
-    window.addEventListener('scroll', onScroll, { passive: true });
     const timer = window.setTimeout(() => {
       setVisible(false);
       setGeometry(null);
@@ -158,60 +189,85 @@ export default function ProfileCinematicEntry({ active }: { active: boolean }) {
       markProfileBottomNav(false);
     }, CINEMATIC_ENTRY_TIMELINE.total + BOTTOM_NAV_SETTLE_MS);
     return () => {
-      window.removeEventListener('scroll', onScroll);
       window.clearTimeout(timer);
       markProfileBottomNav(false);
     };
   }, [active]);
 
-  if (!visible || !geometry || typeof window === 'undefined') return null;
-  const cover = geometry.cover;
-  const avatar = geometry.avatar;
+  useLayoutEffect(() => {
+    if (!visible) return;
+    let frame = 0;
+    const sync = () => {
+      const layer = layerRef.current;
+      if (!layer) return;
+      const layerRect = layer.getBoundingClientRect();
+      const next = measureCinematicGeometry({
+        top: layerRect.top,
+        left: layerRect.left,
+        width: layerRect.width,
+        height: layerRect.height,
+      });
+      setGeometry(current => (current && geometryEqual(current, next) ? current : next));
+    };
+    sync();
+    // أثناء التمرير: تُقاس الحدود الحية من جديد فتبقى مطابقة دون أي تعويض
+    // بـwindow.scrollY (لا إزاحة مزدوجة ولا انزياح مع التمرير).
+    const schedule = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        sync();
+      });
+    };
+    window.addEventListener('scroll', schedule, { passive: true, capture: true });
+    window.addEventListener('resize', schedule, { passive: true });
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', schedule, true);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [visible]);
+
+  if (!visible || typeof window === 'undefined') return null;
+  const cover = geometry?.cover ?? null;
+  const avatar = geometry?.avatar ?? null;
+  const highlights = geometry?.highlights ?? [];
 
   return (
-    <div
-      className="pce-layer"
-      data-pce-overlay="true"
-      aria-hidden="true"
-      style={{ transform: `translate3d(0, ${-scrollOffset}px, 0)` }}
-    >
-      <svg
-        className="pce-layer__svg"
-        width={window.innerWidth}
-        height={window.innerHeight}
-        viewBox={`0 0 ${window.innerWidth} ${window.innerHeight}`}
-        fill="none"
-      >
-        {cover ? (
-          <rect
-            className="pce-draw pce-draw--cover"
-            x={cover.left + 0.5}
-            y={cover.top + 0.5}
-            width={Math.max(0, cover.width - 1)}
-            height={Math.max(0, cover.height - 1)}
-            pathLength={1}
-          />
-        ) : null}
-        {avatar ? (
-          <circle
-            className="pce-draw pce-draw--avatar"
-            cx={avatar.left + avatar.width / 2}
-            cy={avatar.top + avatar.height / 2}
-            r={Math.max(0, Math.min(avatar.width, avatar.height) / 2 - 2)}
-            pathLength={1}
-          />
-        ) : null}
-        {geometry.highlights.map((highlight, index) => (
-          <circle
-            key={`${highlight.left}:${highlight.top}:${index}`}
-            className="pce-draw pce-draw--highlight"
-            cx={highlight.left + highlight.width / 2}
-            cy={highlight.top + highlight.height / 2}
-            r={Math.max(0, Math.min(highlight.width, highlight.height) / 2 - 1)}
-            pathLength={1}
-          />
-        ))}
-      </svg>
+    <div ref={layerRef} className="pce-layer" data-pce-overlay="true" aria-hidden="true">
+      {geometry ? (
+        <svg className="pce-layer__svg" fill="none">
+          {cover ? (
+            <rect
+              className="pce-draw pce-draw--cover"
+              x={cover.left}
+              y={cover.top}
+              width={cover.width}
+              height={cover.height}
+              pathLength={1}
+            />
+          ) : null}
+          {avatar ? (
+            <circle
+              className="pce-draw pce-draw--avatar"
+              cx={avatar.left + avatar.width / 2}
+              cy={avatar.top + avatar.height / 2}
+              r={Math.min(avatar.width, avatar.height) / 2}
+              pathLength={1}
+            />
+          ) : null}
+          {highlights.map((highlight, index) => (
+            <circle
+              key={`highlight:${index}`}
+              className="pce-draw pce-draw--highlight"
+              cx={highlight.left + highlight.width / 2}
+              cy={highlight.top + highlight.height / 2}
+              r={Math.min(highlight.width, highlight.height) / 2}
+              pathLength={1}
+            />
+          ))}
+        </svg>
+      ) : null}
     </div>
   );
 }

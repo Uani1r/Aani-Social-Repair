@@ -322,6 +322,13 @@ test('منطق الرسم في طبقة منفصلة: لا يضيف عنصراً
   assert.match(MODULE_CSS, /\.pce-layer\s*\{[\s\S]*?position:\s*fixed/, 'الطبقة مثبَّتة لا تدفع شيئاً');
   assert.match(MODULE_CSS, /\.pce-layer\s*\{[\s\S]*?pointer-events:\s*none/, 'لا تحجب نقرة ولا تمريراً');
   assert.match(MODULE_TSX, /CINEMATIC_ENTRY_TIMELINE\.total/, 'تُزال الطبقة بعد انتهاء الحركة');
+  // نظام إحداثيات واحد: القياس نسبةً إلى مستطيل الطبقة نفسه (لا النافذة)، بلا
+  // تعويض scrollY ولا transform ولا viewBox يخلط مقياس النافذة بمقياس الطبقة.
+  assert.match(MODULE_TSX, /layer\.getBoundingClientRect\(\)/, 'أصل الإحداثيات هو مستطيل الطبقة');
+  assert.match(MODULE_TSX, /rect\.top - origin\.top/, 'الإحداثيات نسبية إلى الطبقة');
+  assert.match(MODULE_TSX, /coverContainer\?\.querySelector<HTMLElement>\('img'\)/, 'الغلاف الفعلي (img) هو المرجع');
+  assert.equal(/window\.scrollY|translate3d|scrollOffset/.test(MODULE_TSX), false, 'لا تعويض بتمرير النافذة');
+  assert.equal(/viewBox=/.test(MODULE_TSX), false, 'لا viewBox يخلط مقياس النافذة بالطبقة');
   // الخطاف يقرأ الاستحقاق مرة واحدة لكل حساب (latch) ولا يعيد التشغيل.
   assert.match(MODULE_TSX, /latchEligibility\(currentEligibility,/);
   assert.match(MODULE_TSX, /if \(!profileUserId \|\| eligibility !== 'unknown'\) return;/);
