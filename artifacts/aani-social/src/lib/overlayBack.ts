@@ -45,13 +45,15 @@ function handlePopstate(event: PopStateEvent) {
   }
 
   const top = overlayStack[overlayStack.length - 1];
-  // لا نوافذ مفتوحة → رجوع حقيقي بين الصفحات؛ لكن إن عدنا إلى مدخل حرس
-  // يحمل سياق شاشة قابلة للاستعادة (مثل قائمة المتابعين) أعِد فتحها بنفس الحالة
+  // إذا كان مدخل السجل يحمل سياق استعادة، أعِد فتح الشاشة (حتى لو كان هناك
+  // overlay مُسجَّل أثناء هذا الرجوع) ولا تُغلق أي نافذة.
+  const restoreData = (event.state as { aaniOverlayRestore?: unknown } | null)?.aaniOverlayRestore;
+  if (restoreData) {
+    window.dispatchEvent(new CustomEvent('aani:restore-overlay', { detail: restoreData }));
+    return;
+  }
+  // لا نوافذ مفتوحة → رجوع حقيقي بين الصفحات
   if (!top) {
-    const restoreData = (event.state as { aaniOverlayRestore?: unknown } | null)?.aaniOverlayRestore;
-    if (restoreData) {
-      window.dispatchEvent(new CustomEvent('aani:restore-overlay', { detail: restoreData }));
-    }
     return;
   }
 

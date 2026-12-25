@@ -625,6 +625,58 @@ export default function ProfilePage({
   // إجمالي الشعبية يُجلب عبر استعلام خفيف من دالة RPC آمنة في الخادم (مجموع نقاط الهدايا المستلمة).
   const [popularity, setPopularity] = useState<number | null>(null);
   const [showPopularitySheet, setShowPopularitySheet] = useState(false);
+  const [popularityRestore, setPopularityRestore] = useState<{ logOpen: boolean; scrollTop: number; loadedPage?: number } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const state = window.history.state as { aaniOverlayRestore?: any } | null;
+    const restore = state?.aaniOverlayRestore;
+    if (restore?.type === 'popularity-gifts' && restore.targetUserId === activeUserId) {
+      setPopularityRestore({
+        logOpen: !!restore.logOpen,
+        scrollTop: Number(restore.scrollTop) || 0,
+        loadedPage: typeof restore.loadedPage === 'number' ? restore.loadedPage : 0,
+      });
+      setShowPopularitySheet(true);
+      try {
+        const base = { ...(window.history.state || {}) };
+        delete base.aaniOverlayRestore;
+        window.history.replaceState(base, '');
+      } catch {
+        /* تجاهل */
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeUserId]);
+
+  // استعادة سجل الهدايا عند الرجوع (متصفح/Android/التطبيق) عبر popstate.
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<any>)?.detail;
+      if (detail?.type !== 'popularity-gifts' || detail?.targetUserId !== activeUserId) return;
+      setPopularityRestore({
+        logOpen: !!detail.logOpen,
+        scrollTop: Number(detail.scrollTop) || 0,
+        loadedPage: typeof detail.loadedPage === 'number' ? detail.loadedPage : 0,
+      });
+      setShowPopularitySheet(true);
+      try {
+        const base = { ...(window.history.state || {}) };
+        delete base.aaniOverlayRestore;
+        window.history.replaceState(base, '');
+      } catch {
+        /* تجاهل */
+      }
+    };
+    window.addEventListener('aani:restore-overlay', handler);
+    return () => window.removeEventListener('aani:restore-overlay', handler);
+  }, [activeUserId]);
+
+  useEffect(() => {
+    if (!showPopularitySheet) {
+      setPopularityRestore(null);
+    }
+  }, [showPopularitySheet]);
   // قصص صاحب هذا الملف النشطة: تُستخدم لحلقة الصورة في الرأس فقط.
   const [profileStoryIds, setProfileStoryIds] = useState<string[]>([]);
   const [profileActionBusy, setProfileActionBusy] = useState(false);
@@ -3473,6 +3525,9 @@ export default function ProfilePage({
         currentUserId={currentUserId}
         onClose={() => setShowPopularitySheet(false)}
         onPopularityChange={value => setPopularity(value)}
+        initialLogOpen={popularityRestore?.logOpen}
+        initialLogScrollTop={popularityRestore?.scrollTop}
+        initialLogPage={popularityRestore?.loadedPage}
       />
 
       {avatarLightboxSrc && typeof document !== 'undefined' && createPortal(
@@ -3711,7 +3766,7 @@ export default function ProfilePage({
       {!isPrivateLocked && (own || profileHighlights.length > 0) && (
         <div className="mb-2 mt-6 px-4 profile-highlights-reveal">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#F7F9F9] profile-highlights-title">أبرز القصص</h2>
+            <h2 className="text-sm font-bold text-[#F7F9F9] profile-highlights-title profile-info-reveal">أبرز القصص</h2>
           </div>
           <ProfileHighlightsRow
             collections={profileHighlights}

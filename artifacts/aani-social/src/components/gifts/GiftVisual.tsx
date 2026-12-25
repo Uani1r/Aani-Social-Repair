@@ -167,7 +167,7 @@ export default function GiftVisual({
       className={cn(
         frameClass,
         isRoseGiftName(name) && !history
-          ? 'text-[56px] leading-none inline-block'
+          ? 'text-[46px] leading-none'
           : history
             ? 'text-2xl leading-none'
             : 'text-lg leading-none',

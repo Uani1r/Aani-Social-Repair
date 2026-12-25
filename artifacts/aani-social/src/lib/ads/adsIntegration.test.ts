@@ -930,7 +930,8 @@ test('وسم الشعبية: الإرسال والسجل والبيانات كم
   assert.equal(popularitySheet.includes('fetchReceivedGifts({ userId, page: 0 })'), true, 'قراءة السجل تغيّرت');
   assert.equal(popularitySheet.includes('fetchReceivedGifts({ userId, page: page + 1 })'), true, 'تحميل المزيد تغيّر');
   assert.equal(popularitySheet.includes('await fetchGiftCatalog()'), true, 'كتالوج الهدايا تغيّر');
-  assert.equal(popularitySheet.includes('void Promise.all([refresh(), fetchCatalog()])'), true, 'تحديث الفتح تغيّر');
+  assert.equal(popularitySheet.includes('await refresh();'), true, 'تحديث الفتح تغيّر');
+  assert.equal(popularitySheet.includes('await fetchCatalog();'), true, 'كتالوج الفتح تغيّر');
   // نافذة السجل الثانية كما هي: قائمة الهدايا المستلمة و«تحميل المزيد».
   const logBlock = popularitySheet.slice(popularitySheet.indexOf('const logRoot'));
   assert.equal(logBlock.includes('سجل وسم الشعبية'), true, 'عنوان السجل تغيّر');
