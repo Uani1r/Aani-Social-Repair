@@ -100,14 +100,18 @@ as $$
   select false
 $$;
 
+-- دالة توافقية باسم الدالة الإنتاجية: جسمها يستدعي البديل الاختباري أعلاه.
 create or replace function public.aani_admin_is_suspended(p_user_id uuid)
 returns boolean
 language sql
 stable
+security definer
 set search_path = ''
 as $$
-  select false
+  select public._aani_admin_is_suspended(p_user_id)
 $$;
+revoke all on function public.aani_admin_is_suspended(uuid)
+  from public, anon, authenticated;
 
 -- حساب محمي واحد في الاختبار (كما في الحسابات الثلاثة المعتمدة).
 create or replace function public._aani_admin_is_protected(p_user_id uuid)
