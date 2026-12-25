@@ -84,6 +84,8 @@ export default function PopularityGiftsSheet({
   const [canReadHistory, setCanReadHistory] = useState(true);
   const logScrollRef = useRef<HTMLDivElement | null>(null);
   const scrollRestoredRef = useRef(false);
+  const pendingLogScrollTopRef = useRef(0);
+  const [restoreReady, setRestoreReady] = useState(false);
   const [freeGiftAccess, setFreeGiftAccess] = useState(false);
   const [freeGiftAccessLoading, setFreeGiftAccessLoading] = useState(false);
   // حالات دخول/خروج للحركة السلسة (صعود وهبوط خلال 0.4s)
@@ -189,17 +191,20 @@ export default function PopularityGiftsSheet({
   }, [showLog]);
 
   // استعادة موضع التمرير داخل سجل الهدايا (رجوع من ملف مُرسل).
-  // تُنفَّذ مرة واحدة فقط بعد تحميل الصفحات المطلوبة، فلا تُفقد upon loadMore.
+  // لا تُستعاد عند ظهور الصفحة الأولى: انتظر اكتمال تحميل جميع الصفحات
+  // المطلوبة (initialLogPage) وثبات العناصر، ثم مرة واحدة.
   useEffect(() => {
-    if (!showLog || initialLogScrollTop === undefined || scrollRestoredRef.current) return undefined;
+    if (!showLog || initialLogScrollTop === undefined || scrollRestoredRef.current || !restoreReady) return undefined;
     const frame = window.requestAnimationFrame(() => {
-      if (logScrollRef.current) {
-        logScrollRef.current.scrollTop = initialLogScrollTop;
-        scrollRestoredRef.current = true;
-      }
+      window.requestAnimationFrame(() => {
+        if (logScrollRef.current && !scrollRestoredRef.current) {
+          logScrollRef.current.scrollTop = initialLogScrollTop;
+          scrollRestoredRef.current = true;
+        }
+      });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [showLog, items.length, initialLogScrollTop]);
+  }, [showLog, restoreReady, items.length, initialLogScrollTop]);
 
   // عند إغلاق النافذة الرئيسية، أغلق نافذة السجل تلقائياً ومنع بقائها يتيمة أو
   // محافظة على ظهورها بعد مغادرة الملف الشخصي. تحرك الإغلاق التدريجي يُحفظ
@@ -313,6 +318,7 @@ export default function PopularityGiftsSheet({
     setSelectedGift(null);
     setAttempt(null);
     scrollRestoredRef.current = false;
+    setRestoreReady(false);
     if (initialLogOpen) {
       setShowLog(true);
     } else {
@@ -346,13 +352,18 @@ export default function PopularityGiftsSheet({
           let currentPage = 0;
           while (currentPage < targetPage) {
             const next = await fetchReceivedGifts({ userId, page: currentPage + 1 });
-            setItems(prev => [...prev, ...next.items]);
+            setItems(prev => {
+              const seen = new Set(prev.map(item => item.id));
+              const additions = next.items.filter(item => !seen.has(item.id));
+              return [...prev, ...additions];
+            });
             setHasMore(next.hasMore);
             currentPage += 1;
             setPage(currentPage);
           }
         }
         await fetchCatalog();
+        if (initialLogOpen) setRestoreReady(true);
       } catch (error) {
         console.error('[popularity sheet] تعذر استعادة سجل الهدايا:', error);
       }
@@ -360,7 +371,7 @@ export default function PopularityGiftsSheet({
     return () => {
       /* تُلغى آثار الطلبات السابقة عند الإغلاق عبر علم `active` داخل `refresh` */
     };
-  }, [open, userId, currentUserId, refresh]);
+  }, [open, userId, currentUserId, refresh, initialLogOpen, initialLogPage, initialLogScrollTop]);
 
   const fetchCatalog = async () => {
     if (!supabaseConfigured) return;
@@ -897,7 +908,8 @@ export default function PopularityGiftsSheet({
                 const handleOpenSender = () => {
                   if (!senderId) return;
                   // حفظ موضع التمرير وسياق العودة قبل المغادرة.
-                  const scrollTop = logScrollRef.current?.scrollTop ?? 0;
+                  const scrollTop = pendingLogScrollTopRef.current || (logScrollRef.current?.scrollTop ?? 0);
+
                   const loadedPage = page;
                   try {
                     window.history.replaceState(
@@ -916,7 +928,10 @@ export default function PopularityGiftsSheet({
                   } catch {
                     /* تجاهل فشل التاريخ */
                   }
+                  // إغلاق السجل والنوافذ without consuming history entry needed for restore.
                   releaseOverlayBackForNavigation();
+                  releaseOverlayBackForNavigation();
+
                   closeLog();
                   onClose();
                 };
@@ -929,6 +944,9 @@ export default function PopularityGiftsSheet({
                       {senderId ? (
                         <Link
                           href={`/profile/${encodeURIComponent(senderId)}`}
+                          onPointerDown={() => {
+                            pendingLogScrollTopRef.current = logScrollRef.current?.scrollTop ?? 0;
+                          }}
                           onClick={handleOpenSender}
                           className="flex min-w-0 items-center gap-2 transition hover:opacity-90"
                           aria-label={`فتح ملف ${sender ? displayName(sender) : 'مُرسل'}`}

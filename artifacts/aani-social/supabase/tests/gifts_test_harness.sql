@@ -89,3 +89,34 @@ as $$
     false
   );
 $$;
+-- صلاحيات الإنتاج على profiles: RLS (قراءة كل الصفوف للمصادقين، تعديل صاحبها فقط)
+-- + منح أعمدة (أقل صلاحية) — لتعكس Supabase production، ولا تتجاوز RLS.
+alter table public.profiles enable row level security;
+drop policy if exists "Signed-in users can read profiles" on public.profiles;
+create policy "Signed-in users can read profiles"
+  on public.profiles for select to authenticated
+  using (true);
+drop policy if exists "Users can create their own profile" on public.profiles;
+create policy "Users can create their own profile"
+  on public.profiles for insert to authenticated
+  with check (id = (select auth.uid()));
+drop policy if exists "Users can update their own profile" on public.profiles;
+create policy "Users can update their own profile"
+  on public.profiles for update to authenticated
+  using (id = (select auth.uid()))
+  with check (id = (select auth.uid()));
+grant select (id, username, is_private) on table public.profiles to authenticated;
+grant insert on public.profiles to authenticated;
+
+-- مستخدمو اختبار خصوصية سجل هدايا «وسم الشعبية» (aani_popularity_gift_history_privacy.test.sql).
+insert into auth.users (id, email) values
+  ('a0000000-0000-0000-0000-000000000004', 'normal@example.com'),
+  ('a0000000-0000-0000-0000-000000000005', 'recipient@example.com'),
+  ('a0000000-0000-0000-0000-000000000002', 'admin@example.com')
+on conflict (id) do nothing;
+
+insert into public.profiles (id, username, is_private) values
+  ('a0000000-0000-0000-0000-000000000004', 'normal_user', false),
+  ('a0000000-0000-0000-0000-000000000005', 'recipient_user', false),
+  ('a0000000-0000-0000-0000-000000000002', 'admin_one', false)
+on conflict (id) do nothing;

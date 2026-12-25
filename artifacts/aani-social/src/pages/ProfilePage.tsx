@@ -649,6 +649,29 @@ export default function ProfilePage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeUserId]);
 
+  // استعادة سجل الهدايا عند الرجوع (متصفح/Android/التطبيق) عبر popstate.
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<any>)?.detail;
+      if (detail?.type !== 'popularity-gifts' || detail?.targetUserId !== activeUserId) return;
+      setPopularityRestore({
+        logOpen: !!detail.logOpen,
+        scrollTop: Number(detail.scrollTop) || 0,
+        loadedPage: typeof detail.loadedPage === 'number' ? detail.loadedPage : 0,
+      });
+      setShowPopularitySheet(true);
+      try {
+        const base = { ...(window.history.state || {}) };
+        delete base.aaniOverlayRestore;
+        window.history.replaceState(base, '');
+      } catch {
+        /* تجاهل */
+      }
+    };
+    window.addEventListener('aani:restore-overlay', handler);
+    return () => window.removeEventListener('aani:restore-overlay', handler);
+  }, [activeUserId]);
+
   useEffect(() => {
     if (!showPopularitySheet) {
       setPopularityRestore(null);

@@ -23,7 +23,7 @@ begin
   end if;
 end $$;
 
-grant select (hide_received_gift_history) on table public.profiles to authenticated;
+grant select (id, hide_received_gift_history) on table public.profiles to authenticated;
 grant update (hide_received_gift_history) on table public.profiles to authenticated;
 
 -- 3) إعادة تعريف دالة قراءة الهدايا المستلمة
