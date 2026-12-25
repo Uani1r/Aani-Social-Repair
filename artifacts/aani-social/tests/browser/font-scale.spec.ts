@@ -299,7 +299,7 @@ test.describe('نظام الخطوط وحجم النص', () => {
       await expect(page.locator('.messages-chat-item')).toHaveCount(5);
       await expectNamesHealthy(
         page,
-        '.messages-user-chip [data-name-fit], .messages-chat-name [data-name-fit]',
+        '.messages-chat-name [data-name-fit]',
         `أسماء الرسائل ${size}px`,
       );
       expect(await buttonProblems(page, '.messages-content'), `أزرار الرسائل عند ${size}px`).toEqual([]);

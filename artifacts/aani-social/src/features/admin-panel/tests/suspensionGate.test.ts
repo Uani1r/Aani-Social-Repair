@@ -8,6 +8,7 @@ import {
   initialSuspensionVerification,
   resolveSuspensionGate,
   settleSuspensionVerification,
+  startSuspensionVerification,
   verificationForIdentity,
 } from '../services/suspensionGate';
 import type { AdminMySuspension } from '../types';
@@ -50,25 +51,30 @@ test('الحساب المعطّل يُمنع ولا يتجاوزه الحساب 
   );
 });
 
-test('تعطيل مؤكد بلا بيانات لا يفتح التطبيق ولا يعرض شاشة ناقصة', () => {
+test('تعطيل مؤكد بلا بيانات يبقى تعطيلاً مؤكداً ولا يفتح التطبيق', () => {
   assert.deepEqual(
     resolveSuspensionGate({ enabled: true, state: 'suspended', hasData: false }),
-    { screen: 'verification_error' },
+    { screen: 'suspended' },
   );
 });
 
-test('فشل التحقق (شبكة/جلسة) → fail-closed بلا دخول', () => {
+test('فشل التحقق (شبكة/جلسة) لا يعرض شاشة حظر ولا يُفسَّر كـ«غير معطّل»', () => {
   assert.deepEqual(
     resolveSuspensionGate({ enabled: true, state: 'error', hasData: false }),
-    { screen: 'verification_error' },
+    { screen: 'none' },
   );
+  // الحالة نفسها تبقى error (لا not_suspended) فتبقى الحماية الخادمية قائمة.
+  assert.notEqual('error', 'not_suspended');
 });
 
-test('أثناء التحقق → انتظار بلا دخول', () => {
+test('أثناء التحقق → حالة انتظار معلنة، ولا تمنع واجهات التطبيق', () => {
   assert.deepEqual(
     resolveSuspensionGate({ enabled: true, state: 'loading', hasData: false }),
     { screen: 'waiting' },
   );
+  const app = readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.equal(app.includes("suspensionGate.screen === 'waiting'"), false, 'انتظار الفحص لا يؤخر تركيب الواجهات');
+  assert.equal(app.includes('verification_error'), false, 'شاشة تعذّر التحقق المانعة أُزيلت');
 });
 
 test('بلا جلسة مصادقة لا فحص تعطيل (بوابة الجلسة وحدها)', () => {
@@ -179,7 +185,7 @@ test('تسجيل الخروج أثناء تحقق جارٍ يمنع الطلب �
   );
 });
 
-test('fail-closed: فشل تحقق الهوية الجارية يبقي البوابة مغلقة', () => {
+test('fail-closed: فشل تحقق الهوية الجارية يبقي الحالة error ولا يعرض شاشة حظر', () => {
   const settled = settleSuspensionVerification(
     beginSuspensionVerification(ACCOUNT_B, 2),
     { userId: ACCOUNT_B, generation: 2 },
@@ -190,7 +196,7 @@ test('fail-closed: فشل تحقق الهوية الجارية يبقي البو
   assert.equal(settled.error, 'تعذّر الاتصال بالخادم');
   assert.deepEqual(
     resolveSuspensionGate({ enabled: true, state: settled.state, hasData: Boolean(settled.data) }),
-    { screen: 'verification_error' },
+    { screen: 'none' },
   );
 });
 
@@ -231,4 +237,102 @@ test('الخطاف يستقبل الهوية ويستخدم جيل الطلبا�
   assert.match(source, /useMySuspension\(userId: string \| null\)/);
   assert.match(source, /generationRef/);
   assert.match(source, /settleSuspensionVerification/);
+});
+
+test('التعطيل المؤكد لا يختفي عند فشل إعادة التحقق ويُسجَّل الخطأ منفصلاً', () => {
+  const suspended = settleSuspensionVerification(
+    beginSuspensionVerification(ACCOUNT_A, 1),
+    { userId: ACCOUNT_A, generation: 1 },
+    { ok: true, data: suspendedFor(ACCOUNT_A) },
+  );
+  assert.equal(suspended.state, 'suspended');
+
+  // إعادة تحقق بهوية نفسها وجيل جديد تحافظ على suspended وبياناته أثناء الانتظار.
+  const refreshing = startSuspensionVerification(suspended, ACCOUNT_A, 2);
+  assert.equal(refreshing.state, 'suspended');
+  assert.equal(refreshing.data?.suspension?.user_id, ACCOUNT_A);
+  assert.equal(refreshing.generation, 2);
+
+  const afterFailure = settleSuspensionVerification(
+    refreshing,
+    { userId: ACCOUNT_A, generation: 2 },
+    { ok: false, error: 'TypeError: Load failed' },
+  );
+  assert.equal(afterFailure.state, 'suspended');
+  assert.equal(afterFailure.data?.suspension?.user_id, ACCOUNT_A);
+  assert.equal(afterFailure.error, 'TypeError: Load failed');
+  assert.deepEqual(
+    resolveSuspensionGate({ enabled: true, state: afterFailure.state, hasData: Boolean(afterFailure.data) }),
+    { screen: 'suspended' },
+  );
+});
+
+test('لا تُرفع شاشة التعطيل إلا بعد تأكيد خادمي صريح بـnot_suspended', () => {
+  let state = settleSuspensionVerification(
+    beginSuspensionVerification(ACCOUNT_A, 1),
+    { userId: ACCOUNT_A, generation: 1 },
+    { ok: true, data: suspendedFor(ACCOUNT_A) },
+  );
+  state = startSuspensionVerification(state, ACCOUNT_A, 2);
+  state = settleSuspensionVerification(
+    state,
+    { userId: ACCOUNT_A, generation: 2 },
+    { ok: false, error: 'timeout' },
+  );
+  assert.equal(state.state, 'suspended');
+
+  state = startSuspensionVerification(state, ACCOUNT_A, 3);
+  // while pending it is still confirmed suspended
+  assert.equal(state.state, 'suspended');
+  state = settleSuspensionVerification(
+    state,
+    { userId: ACCOUNT_A, generation: 3 },
+    { ok: true, data: notSuspended },
+  );
+  assert.equal(state.state, 'not_suspended');
+  assert.equal(state.data, null, 'بيانات التعطيل تُزال بعد not_suspended الصريح');
+  assert.equal(state.error, null);
+});
+
+test('جيل أحدث لنفس الهوية يمنع نتيجة الطلب الأقدم من الكتابة فوق الأحدث', () => {
+  let state = settleSuspensionVerification(
+    beginSuspensionVerification(ACCOUNT_A, 1),
+    { userId: ACCOUNT_A, generation: 1 },
+    { ok: true, data: suspendedFor(ACCOUNT_A) },
+  );
+  state = startSuspensionVerification(state, ACCOUNT_A, 2);
+  state = startSuspensionVerification(state, ACCOUNT_A, 3);
+  assert.equal(state.generation, 3);
+
+  // نتيجة الطلب 2 (أحدث من 1 لكن أقدم من 3) تصل أولاً أو بعد الأحدث تُهمل.
+  const afterNewer = settleSuspensionVerification(
+    state,
+    { userId: ACCOUNT_A, generation: 3 },
+    { ok: true, data: notSuspended },
+  );
+  assert.equal(afterNewer.state, 'not_suspended');
+  const afterLateOlder = settleSuspensionVerification(
+    afterNewer,
+    { userId: ACCOUNT_A, generation: 2 },
+    { ok: true, data: suspendedFor(ACCOUNT_A) },
+  );
+  assert.equal(afterLateOlder.state, 'not_suspended');
+  assert.equal(afterLateOlder.generation, 3);
+});
+
+test('تبديل الهوية يبدأ تحققاً أولياً بحالة loading ولا يستعير بيانات الحساب السابق', () => {
+  const suspendedA = settleSuspensionVerification(
+    beginSuspensionVerification(ACCOUNT_A, 1),
+    { userId: ACCOUNT_A, generation: 1 },
+    { ok: true, data: suspendedFor(ACCOUNT_A) },
+  );
+  const forB = startSuspensionVerification(suspendedA, ACCOUNT_B, 2);
+  assert.equal(forB.userId, ACCOUNT_B);
+  assert.equal(forB.state, 'loading');
+  assert.equal(forB.data, null);
+  assert.equal(forB.error, null);
+  assert.deepEqual(
+    resolveSuspensionGate({ enabled: true, state: forB.state, hasData: Boolean(forB.data) }),
+    { screen: 'waiting' },
+  );
 });

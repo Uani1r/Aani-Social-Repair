@@ -14,6 +14,11 @@ import {
 } from '@/lib/pushSignOut';
 import type { ProfileLoadState } from '@/lib/authGate';
 import { fetchMyOnboardingState, onboardingIsComplete, type OnboardingSnapshot } from '@/lib/onboarding';
+import {
+  clearOfflineProfileCache,
+  readOfflineProfileCache,
+  saveOfflineProfileCache,
+} from '@/lib/offlineProfileCache';
 import type { Profile } from '@/lib/types';
 
 /**
@@ -33,6 +38,9 @@ export default function useAppSession() {
   // (نجاح getSession/فشله الصريح/حدث onAuthStateChange) — مهلة العرض
   // لا تُحوّل حالة المصادقة غير المحسومة إلى "مستخدم غير مسجل".
   const [authResolved, setAuthResolved] = useState(false);
+  // فشل استعادة الجلسة من آلية Supabase نفسها: حالة غير محسومة (لا تسجيل خروج).
+  const [sessionRestoreError, setSessionRestoreError] = useState<string | null>(null);
+  const sessionRestoreRef = useRef<(() => Promise<void>) | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   // آخر ملف محمّل: يُميّز «ملف موجود» من «ملف لم يُحمَّل بعد» عند أحداث
   // المصادقة، فلا يُفرَّغ ملف صالح عند تجديد الرمز أو العودة إلى التطبيق.
@@ -48,8 +56,14 @@ export default function useAppSession() {
   // حالة تحميل الملف الشخصي: 'failed' و'missing' ليستا اكتمالاً، وليستا
   // مدعاةً لفتح التطبيق أو صفحاته الداخلية.
   const [profileState, setProfileState] = useState<ProfileLoadState>('idle');
+  // عرض محلي للقراءة فقط عند تعذر تحميل الملف من الخادم (لا يُعدّ تصريحاً).
+  const [offlinePreview, setOfflinePreview] = useState(false);
   // حالة إكمال التسجيل من قاعدة البيانات وحدها (onboarding_completed_at).
   const [onboarding, setOnboarding] = useState<OnboardingSnapshot | null>(null);
+  const profileStateRef = useRef<ProfileLoadState>('idle');
+  profileStateRef.current = profileState;
+  const onboardingRef = useRef<OnboardingSnapshot | null>(null);
+  onboardingRef.current = onboarding;
   // جلسة المصادقة هي مالك ذاكرة عضوية المحادثات: الخروج أو تبديل الحساب يفرّغها
   // ويقطع أي طلب عضوية جارٍ، فلا تتسرّب نتيجة جلسة سابقة إلى الجلسة الجديدة.
   const authOwnerRef = useRef<string | null>(null);
@@ -69,37 +83,53 @@ export default function useAppSession() {
     if (!supabaseConfigured) {
       setAuthLoading(false);
       setAuthResolved(true);
+      setSessionRestoreError(null);
       return;
     }
 
     let mounted = true;
+    let sessionFailed = false;
+    // رقم جيل لأحداث المصادقة ورقم لكل محاولة استعادة: نتيجة getSession
+    // المتأخرة (نجاحاً أو فشلاً) لا تعود لتستبدل حدث مصادقة أحدث وقع أثناءها.
+    let authEventEpoch = 0;
+    let sessionLoadSeq = 0;
 
     const loadSession = async () => {
+      if (!mounted) return;
+      const loadSeq = ++sessionLoadSeq;
+      const epochAtStart = authEventEpoch;
+      const isCurrent = () => mounted && loadSeq === sessionLoadSeq && epochAtStart === authEventEpoch;
       try {
         const { data, error } = await supabase.auth.getSession();
         if (error) throw error;
-        if (mounted) {
-          syncMembershipOwner(data.session?.user?.id ?? null);
-          setSession(data.session);
-          // سجل الرفع: أي روابط فشل تسجيلها سابقاً تُعاد محاولة تسجيلها الآن
-          // (فشلها لا يؤثر على الإقلاع أبداً)
-          void flushUploadLedgerQueue().catch(() => undefined);
-        }
+        if (!isCurrent()) return;
+        sessionFailed = false;
+        setSessionRestoreError(null);
+        syncMembershipOwner(data.session?.user?.id ?? null);
+        setSession(data.session);
+        setAuthResolved(true);
+        setAuthLoading(false);
+        // سجل الرفع: أي روابط فشل تسجيلها سابقاً تُعاد محاولة تسجيلها الآن
+        // (فشلها لا يؤثر على الإقلاع أبداً)
+        void flushUploadLedgerQueue().catch(() => undefined);
       } catch (error) {
+        if (!isCurrent()) return;
         console.error('تعذر استعادة جلسة المستخدم:', error);
-        if (mounted) {
-          syncMembershipOwner(null);
-          setSession(null);
-        }
-      } finally {
-        if (mounted) {
-          setAuthLoading(false);
-          setAuthResolved(true);
-        }
+        // فشل الاستعادة ليس «لا جلسة» ولا تسجيل خروج: تبقى الحالة غير محسومة
+        // ولا يُستبدل session بـnull، ولا تُستخدم بيانات الملف وحدها للدخول.
+        sessionFailed = true;
+        setSessionRestoreError(error instanceof Error ? error.message : 'تعذر استعادة الجلسة');
+        setAuthLoading(false);
       }
     };
 
+    sessionRestoreRef.current = loadSession;
     void loadSession();
+
+    const retrySessionOnOnline = () => {
+      if (sessionFailed) void loadSession();
+    };
+    window.addEventListener('online', retrySessionOnOnline);
 
     // مهلة عرض شاشة الانتظار فقط: تحرّر حالة التحميل بعد 2500ms كي لا
     // يعلق الإقلاع على استعادة الجلسة، لكنها لا تحسم حالة المصادقة —
@@ -111,6 +141,12 @@ export default function useAppSession() {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!mounted) return;
+      // حدث مصادقة أحدث يُبطل أي getSession جارٍ: نتيجته المتأخرة لا تمسّ الجلسة.
+      authEventEpoch += 1;
+      sessionLoadSeq += 1;
+      sessionFailed = false;
+      setSessionRestoreError(null);
+      setAuthLoading(false);
       setAuthResolved(true);
       // رابط استعادة كلمة المرور: يُفتح نموذج التعيين بلا تسجيل خروج.
       if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true);
@@ -131,6 +167,8 @@ export default function useAppSession() {
       });
       if (!preserveProfile) {
         setProfile(null);
+        setOnboarding(null);
+        setOfflinePreview(false);
         if (nextUserId && event !== 'SIGNED_OUT') setProfileReloadToken(token => token + 1);
       }
 
@@ -150,9 +188,15 @@ export default function useAppSession() {
 
     return () => {
       mounted = false;
+      sessionRestoreRef.current = null;
       window.clearTimeout(authLoadingGuard);
+      window.removeEventListener('online', retrySessionOnOnline);
       subscription.unsubscribe();
     };
+  }, []);
+
+  const retrySessionRestore = useCallback(() => {
+    void sessionRestoreRef.current?.();
   }, []);
 
   /**
@@ -170,13 +214,24 @@ export default function useAppSession() {
       setProfile(null);
       setProfileState('idle');
       setOnboarding(null);
+      setOfflinePreview(false);
       return { ok: false, profileState: 'idle', onboardingComplete: false };
     }
 
     const requestId = profileRequestRef.current + 1;
     profileRequestRef.current = requestId;
     const isCurrent = () => profileRequestRef.current === requestId;
-    setProfileState('loading');
+    // إعادة تحميل لنفس الهوية لا تُخفي بياناتها المعروضة أثناء الطلب: تبقى
+    // الواجهة قائمة، وفي الفشل العابر تُحفظ بيانات الجلسة نفسها بدل تصفيرها.
+    const sameIdentityProfile = profileRef.current && profileRef.current.id === sessionUser.id
+      ? profileRef.current
+      : null;
+    if (!sameIdentityProfile) {
+      setProfile(null);
+      setProfileState('loading');
+      setOnboarding(null);
+      setOfflinePreview(false);
+    }
 
     const validName = (value: unknown): string | null => {
       if (typeof value !== 'string') return null;
@@ -188,7 +243,7 @@ export default function useAppSession() {
     const applyProfile = (row: Profile | null) => {
       const username = validName(row?.username) || validName(sessionUser.user_metadata?.username) || sessionUser.email?.split('@')[0] || 'user';
       const storedDisplayName = validName(row?.display_name);
-      setProfile({
+      const nextProfile: Profile = {
         ...(row || {}),
         id: sessionUser.id,
         username,
@@ -196,7 +251,9 @@ export default function useAppSession() {
         display_name: storedDisplayName || (row?.display_name ? metadataName : row?.display_name ?? null),
         avatar_url: row?.avatar_url || null,
         bio: row?.bio || '',
-      });
+      };
+      setProfile(nextProfile);
+      return nextProfile;
     };
 
     try {
@@ -237,11 +294,22 @@ export default function useAppSession() {
 
       // التطبيق يبدأ من `profileRow` (الصف بعد إضافة الشارة)، لا من `data`
       // الأصلية: تمرير `data` يُسقط is_verified فتُختفي الشارة بعد التحميل.
-      applyProfile(mergeLoadedProfile(profileRow, conditionalFields, preferences));
+      const appliedProfile = applyProfile(mergeLoadedProfile(profileRow, conditionalFields, preferences));
 
       const nextProfileState: ProfileLoadState = profileRow ? 'ready' : 'missing';
       setProfileState(nextProfileState);
       setOnboarding(onboardingSnapshot);
+      setOfflinePreview(false);
+      if (profileRow && appliedProfile && onboardingSnapshot !== null) {
+        // نسخة عرض محلية محدودة بعد تأكيد الخادم فقط (بلا شارة ولا صلاحيات).
+        saveOfflineProfileCache({
+          userId: sessionUser.id,
+          profile: appliedProfile,
+          onboarding: onboardingSnapshot,
+        });
+      } else if (!profileRow) {
+        clearOfflineProfileCache(sessionUser.id);
+      }
 
       const onboardingComplete = onboardingIsComplete(onboardingSnapshot);
       return {
@@ -250,12 +318,45 @@ export default function useAppSession() {
         onboardingComplete,
       };
     } catch (profileError) {
-      // فشل تحميل الملف (شبكة/RLS/انقطاع) لا يُعتبر اكتمالاً ولا يفتح التطبيق.
+      // فشل تحميل الملف (شبكة/RLS/انقطاع):
+      //   - لمستخدم سبق تحميل ملفه في الجلسة نفسها: تبقى بياناته المعروضة
+      //     (الهوية نفسها فقط، لا بيانات حساب سابق) معاينةً محلية للقراءة فقط.
+      //   - بلا بيانات في الذاكرة: تُقرأ النسخة المحلية الصالحة لنفس الحساب
+      //     (بعد إعادة تشغيل باردة أو انقطاع) وتُعرض معاينة Offline آمنة.
+      //   - بلا أي بيانات: 'failed' تفتح شاشة التحميل الآمنة (هيكل)، وتُعاد
+      //     المحاولة تلقائياً عند عودة الاتصال.
       console.warn('[app] تعذر تحميل الملف الشخصي — لا يُفتح التطبيق قبل تحميله:', profileError);
       if (!isCurrent()) {
         return { ok: false, profileState: 'loading', onboardingComplete: false };
       }
+      const preservedProfile = profileRef.current && profileRef.current.id === sessionUser.id
+        ? profileRef.current
+        : null;
+      if (preservedProfile) {
+        const preservedOnboarding = onboardingRef.current;
+        const preservedComplete = onboardingIsComplete(preservedOnboarding);
+        setProfileState('ready');
+        setOfflinePreview(true);
+        return {
+          ok: false,
+          profileState: 'ready',
+          onboardingComplete: preservedComplete,
+        };
+      }
+      const cached = readOfflineProfileCache(sessionUser.id);
+      if (cached) {
+        setProfile(cached.profile);
+        setOnboarding(cached.onboarding);
+        setProfileState('ready');
+        setOfflinePreview(true);
+        return {
+          ok: false,
+          profileState: 'ready',
+          onboardingComplete: onboardingIsComplete(cached.onboarding),
+        };
+      }
       setProfile(null);
+      setOfflinePreview(false);
       setProfileState('failed');
       setOnboarding(null);
       return { ok: false, profileState: 'failed', onboardingComplete: false };
@@ -266,6 +367,28 @@ export default function useAppSession() {
     sessionUserRef.current = user ?? null;
     void loadProfileData();
   }, [user?.id, user?.email, user?.user_metadata?.full_name, user?.user_metadata?.name, user?.user_metadata?.username, profileReloadToken, loadProfileData]);
+
+  // عند عودة الاتصال: تُعاد محاولة تحميل الملف إذا كانت المحاولة السابقة قد
+  // فشلت، أو يُحدَّث الملف المعروض لهوية المستخدم نفسها في الخلفية.
+  // وعند انقطاع الاتصال: يتحول التطبيق إلى معاينة محلية للقراءة فقط.
+  useEffect(() => {
+    if (!user?.id || typeof window === 'undefined') return undefined;
+    const retryOnOnline = () => {
+      const hasCurrentProfile = profileRef.current?.id === user.id;
+      if (profileStateRef.current === 'failed' || hasCurrentProfile) {
+        void loadProfileData();
+      }
+    };
+    const enterOfflinePreview = () => {
+      if (profileRef.current?.id === user.id) setOfflinePreview(true);
+    };
+    window.addEventListener('online', retryOnOnline);
+    window.addEventListener('offline', enterOfflinePreview);
+    return () => {
+      window.removeEventListener('online', retryOnOnline);
+      window.removeEventListener('offline', enterOfflinePreview);
+    };
+  }, [user?.id, loadProfileData]);
 
   /**
    * إعادة تحميل الملف من قاعدة البيانات (بعد إكمال التسجيل أو إعادة المحاولة).
@@ -285,6 +408,7 @@ export default function useAppSession() {
       syncMembershipOwner(null);
       setSession(null);
       setProfile(null);
+      setOfflinePreview(false);
       return { ok: true, revoked: false, message: PUSH_SIGN_OUT_DONE_WITHOUT_DEVICE_MESSAGE };
     }
 
@@ -294,6 +418,7 @@ export default function useAppSession() {
       syncMembershipOwner(null);
       setSession(null);
       setProfile(null);
+      setOfflinePreview(false);
     }
     return outcome;
   };
@@ -303,6 +428,8 @@ export default function useAppSession() {
   return {
     authLoading,
     authResolved,
+    sessionRestoreError,
+    retrySessionRestore,
     user,
     profile,
     setProfile,
@@ -310,6 +437,7 @@ export default function useAppSession() {
     passwordRecovery,
     clearPasswordRecovery,
     profileState,
+    offlinePreview,
     onboarding,
     reloadProfile,
   };

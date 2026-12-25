@@ -5,9 +5,10 @@
  * الدور ولا الصلاحية، فالحساب الإداري لا يتجاوز فحص التعطيل. القرار الأمني
  * الحقيقي في الخادم (aani_admin_my_suspension وكل RPC محمي بالتعطيل).
  *
- * fail-closed: لا يُسمح بالدخول إلا بعد تأكيد «غير معطّل» من الخادم. أي تعذّر
- * تحقق حقيقي (شبكة/جلسة/استجابة غير صالحة) يُبقي البوابة مغلقة بشاشة تحقق،
- * ولا يُفسَّر كـ«غير معطّل».
+ * لا تحجب البوابة واجهات التطبيق أثناء انتظار التحقق أو عند فشل اتصال التحقق:
+ * الشبكة المنقطعة لا تساوي «الحساب معطّل»، ولا تساوي أيضاً «الحساب غير معطّل».
+ * تظهر شاشة التعطيل فقط عند تأكيد الخادم وجود تعطيل فعّال، وتبقى الحالة
+ * 'error' صريحة (fail-closed للعمليات الخادمية) بدل تحويلها إلى not_suspended.
  */
 
 import type { AdminMySuspension } from '../types';
@@ -15,14 +16,14 @@ import type { AdminMySuspension } from '../types';
 /** حالات التحقق من التعطيل (تُحلّها useMySuspension خادمياً). */
 export type SuspensionState = 'loading' | 'suspended' | 'not_suspended' | 'error';
 
-export type SuspensionGateScreen = 'none' | 'waiting' | 'suspended' | 'verification_error';
+export type SuspensionGateScreen = 'none' | 'waiting' | 'suspended';
 
 export interface SuspensionGateInput {
   /** هل الجلسة مصادقة؟ البوابة تُفعَّل لكل مستخدم مصادق. */
   enabled: boolean;
   /** حالة التحقق الخادمية. */
   state: SuspensionState;
-  /** هل بيانات التعطيل المؤكدة موجودة فعلاً (لا شاشة تعطيل بلا بيانات)؟ */
+  /** هل بيانات التعطيل المؤكدة موجودة فعلاً؟ */
   hasData: boolean;
 }
 
@@ -36,16 +37,19 @@ export function resolveSuspensionGate(input: SuspensionGateInput): SuspensionGat
 
   switch (input.state) {
     case 'loading':
+      // انتظار فحص التعطيل لا يمنع فتح واجهات التطبيق؛ الشاشة تُحسب للاختبارات
+      // والتشخيص ولا تُستخدم بوابةً مانعة في App.
       return { screen: 'waiting' };
     case 'suspended':
-      // لا تُعرض شاشة التعطيل إلا ببيانات مؤكدة؛ وإلا فهي تعذّر تحقق.
-      return { screen: input.hasData ? 'suspended' : 'verification_error' };
+      // تأكيد خادمي لتعطيل فعّال: يظهر فوراً، ببيانات أو بانتظار بياناته.
+      return { screen: 'suspended' };
     case 'not_suspended':
-      // الحالة الوحيدة التي تسمح بالدخول: تأكيد خادمي بأن الحساب غير معطّل.
       return { screen: 'none' };
     case 'error':
     default:
-      return { screen: 'verification_error' };
+      // فشل الاتصال لا يعرض شاشة حظر، ولا يُفسَّر كـ«غير معطّل»: الحالة تبقى error
+      // والحماية الحقيقية تبقى في الخادم لكل عملية.
+      return { screen: 'none' };
   }
 }
 
@@ -110,9 +114,35 @@ export function beginSuspensionVerification(
 }
 
 /**
+ * بدء طلب تحقق جديد مع الحفاظ على القرار المؤكد للهوية نفسها:
+ *   - هوية جديدة (أو بلا هوية): تحقق أولي كامل بحالة loading وبيانات فارغة.
+ *   - الهوية نفسها: لا تُمسح حالة suspended/data أثناء انتظار الرد، ولا يتغير
+ *     إلا رقم الجيل ليُهمل أي طلب أقدم.
+ */
+export function startSuspensionVerification(
+  current: SuspensionVerification,
+  userId: string | null,
+  generation: number,
+): SuspensionVerification {
+  if (userId === null || current.userId !== userId || current.generation <= 0) {
+    return beginSuspensionVerification(userId, generation);
+  }
+  return {
+    ...current,
+    generation,
+    userId,
+  };
+}
+
+/**
  * تطبيق نتيجة طلب على الحالة — فقط إن كانت الحالة ما زالت لهوية الطلب وجيله.
- * نتيجة حساب سابق (أو طلب أقدم) تُهمَل تماماً ولا تلمس الحالة الحالية، ونتيجة
- * الفشل تُبقي البوابة مغلقة (fail-closed) ولا تُفسَّر كـ«غير معطّل».
+ * نتيجة حساب سابق (أو طلب أقدم) تُهمَل تماماً ولا تلمس الحالة الحالية.
+ *
+ * قواعد الفشل:
+ *   - إذا كان الحساب قد تأكد تعطيله سابقاً، يبقى suspended مع بياناته المؤكدة
+ *     ويُسجَّل الخطأ منفصلاً؛ لا يتحول إلى error يفتح واجهة التطبيق.
+ *   - غير ذلك: error بلا بيانات تعطيل (لا يُفسَّر كـ«غير معطّل»).
+ * ونجاح not_suspended الصريح هو وحده الذي يزيل بيانات التعطيل.
  */
 export function settleSuspensionVerification(
   current: SuspensionVerification,
@@ -123,11 +153,26 @@ export function settleSuspensionVerification(
     return current;
   }
   if (result.ok) {
+    if (result.data.suspended) {
+      return {
+        ...current,
+        state: 'suspended',
+        data: result.data,
+        error: null,
+      };
+    }
     return {
       ...current,
-      state: result.data.suspended ? 'suspended' : 'not_suspended',
-      data: result.data,
+      state: 'not_suspended',
+      data: null,
       error: null,
+    };
+  }
+  if (current.state === 'suspended' && current.data) {
+    return {
+      ...current,
+      state: 'suspended',
+      error: result.error,
     };
   }
   return { ...current, state: 'error', data: null, error: result.error };

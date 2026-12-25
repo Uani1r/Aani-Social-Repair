@@ -1070,10 +1070,16 @@ body.aani-chrome-hidden .topbar {
   min-width: 0;
   flex-wrap: nowrap;
   align-items: center;
+  justify-content: flex-start;
+  /* المسافة الموحّدة بين الاسم وشارة التوثيق في كل صف يستخدم هذا الصنف: 4px
+     (نفس IDENTITY_BADGE_GAP_PX وقيمة gap-1 في رأس الملف الشخصي). */
+  column-gap: 4px;
 }
 
 .user-identity-name-row-badge-inline > .user-identity-name {
-  flex: 1 1 auto;
+  /* لا يتمدد الاسم لدفع الشارة إلى الطرف الآخر عند وجود مساحة إضافية؛
+     ينضغط عند الضيق ويبقى ملاصقاً للشارة. */
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -2958,20 +2964,44 @@ body.aani-immersive .unified-top-bar {
   position: relative;
   z-index: 2;
   display: flex;
-  min-height: 82px;
+  min-height: 0;
   flex: 0 0 auto;
   align-items: center;
-  justify-content: space-between;
-  padding: 12px 20px;
+  padding: 12px 16px 10px;
+}
+
+.messages-side-top-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
 }
 
 .messages-account-wrap {
   position: relative;
+  flex: 0 0 auto;
   min-width: 0;
-  /* عرض محدَّد لسلسلة الاسم: الفليكس يأخذ ما بقي بجوار زر القائمة، فيُقاس
-     اسم الحساب على مساحته الفعلية (لا يخرج عن الشاشة). `flex-basis: 0%`
-     فلا يأخذ عرضه من عرض النص الطبيعي. */
-  flex: 1 1 0%;
+}
+
+.messages-account-trigger {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 50%;
+  color: #f5f5f7;
+  background: rgba(255, 255, 255, .07);
+  cursor: pointer;
+  transition: background .16s ease;
+}
+
+.messages-account-trigger:hover,
+.messages-account-trigger:focus-visible {
+  outline: none;
+  background: rgba(255, 255, 255, .16);
 }
 
 .messages-user-chip {
@@ -3035,7 +3065,8 @@ body.aani-immersive .unified-top-bar {
 .messages-account-menu {
   position: absolute;
   top: calc(100% + 10px);
-  right: 0;
+  right: auto;
+  left: 0;
   z-index: 20;
   width: min(320px, calc(100vw - 48px));
   padding: 12px;
@@ -3074,10 +3105,11 @@ body.aani-immersive .unified-top-bar {
 .messages-search-wrap {
   display: flex;
   min-height: 48px;
-  flex: 0 0 auto;
+  min-width: 0;
+  flex: 1 1 auto;
   align-items: center;
   gap: 10px;
-  margin: 0 16px 10px;
+  margin: 0;
   border: 1px solid transparent;
   border-radius: 12px;
   padding: 0 14px;
@@ -5514,7 +5546,7 @@ body.aani-immersive .unified-top-bar {
 }
 
 .app-frame.is-messages:not(.is-message-thread) .messages-side-header {
-  min-height: calc(82px + env(safe-area-inset-top));
+  min-height: 0;
   padding-top: calc(12px + env(safe-area-inset-top));
 }
 

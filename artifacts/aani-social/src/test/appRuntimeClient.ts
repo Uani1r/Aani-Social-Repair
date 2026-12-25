@@ -15,7 +15,7 @@
  *     وبقية الدوال null، فلا تُخترع بيانات.
  */
 
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 export type AppRuntimeAccountId = 'account-a' | 'account-b';
 
@@ -25,10 +25,10 @@ export type AppRuntimeConfig = {
   profileFails: boolean;
   /** حساب جديد لم يكمل التسجيل: يُختبر مسار onboarding (بوابة الإكمال). */
   onboardingIncomplete?: boolean;
-  /** حالة MFA: مطلوبة (aal1 مع عامل مؤكد → شاشة التحدي)، معلّقة (طلب لا يُحسم → بوابة تنتظر)، أو switch (الحساب A مسموح والحساب B معلّق). */
-  mfaFixture?: 'required' | 'pending' | 'switch';
-  /** حالة التعطيل: حساب معلّق، أو تحقق معلّق (بوابة تنتظر)، أو فشل تحقق. */
-  suspensionFixture?: 'suspended' | 'pending' | 'error';
+  /** حالة MFA: مطلوبة (aal1 مع عامل مؤكد → شاشة التحدي)، معلّقة (طلب لا يُحسم → بوابة تنتظر)، unavailable (فشل قراءة)، أو switch (الحساب A مسموح والحساب B معلّق). */
+  mfaFixture?: 'required' | 'pending' | 'error' | 'switch';
+  /** حالة التعطيل: حساب معلّق، أو تحقق معلّق (بوابة تنتظر)، أو فشل تحقق، أو تعطيل مؤكد ثم فشل/إلغاء في الطلبات التالية. */
+  suspensionFixture?: 'suspended' | 'pending' | 'error' | 'suspended-then-fail' | 'suspended-then-clear';
   /** تفضيل خط الحساب في aani_my_preferences: يُختبر الافتراضي القديم والتفضيلات القديمة. */
   fontFixture?: 'alexandria' | 'cairo' | 'tajawal';
   /** فشل جلب رسائل المحادثة: يُختبر أنّ عطل التحميل لا يُسقط التطبيق. */
@@ -39,6 +39,17 @@ export type AppRuntimeConfig = {
   reelsFixture?: boolean;
   /** إعدادات إعلان اختبارية بين الريلز (اختبار الإعلان وحده). */
   reelsAdsFixture?: boolean;
+  /**
+   * اختبار التشغيل البارد الحقيقي لجلسة Supabase: تُحفظ الجلسة في مخزن
+   * localStorage المستمر (بنفس مفتاح Supabase) وتُستعاد منه بعد إغلاق الصفحة.
+   */
+  persistentSession?: boolean;
+  /** في التشغيل البارد: تُقرأ الجلسة من التخزين فقط، بلا إنشاء من إعداد الصفحة. */
+  restoreSessionFromStorageOnly?: boolean;
+  /** يجعل استعلام profiles يمرّ بطلب شبكة حقيقي (probe) ليفشل فعلياً بلا اتصال. */
+  offlineNetworkProbe?: boolean;
+  /** يستخدم عميل @supabase/supabase-js الحقيقي في auth.getSession (التشغيل البارد). */
+  realSupabaseAuth?: boolean;
 };
 
 type Account = { id: string; email: string; username: string; fullName: string };
@@ -134,7 +145,7 @@ type RpcFixtures = {
   currentUserId: string;
   reelsAdsFixture: boolean;
   onboardingIncomplete: boolean;
-  suspensionFixture?: 'suspended' | 'pending' | 'error';
+  suspensionFixture?: 'suspended' | 'pending' | 'error' | 'suspended-then-fail' | 'suspended-then-clear';
   fontPreference: string;
 };
 
@@ -144,17 +155,31 @@ export type AppRuntimeControl = {
   getAccountId: () => string;
 };
 
+const SESSION_LIFETIME_SECONDS = 60 * 60 * 24 * 30;
+
 function sessionFor(account: Account) {
+  const nowSeconds = Math.floor(Date.now() / 1000);
   return {
     access_token: 'test-access-token',
     refresh_token: 'test-refresh-token',
-    expires_at: Math.floor(Date.now() / 1000) + 3600,
     token_type: 'bearer',
+    expires_in: SESSION_LIFETIME_SECONDS,
+    expires_at: nowSeconds + SESSION_LIFETIME_SECONDS,
     user: {
       id: account.id,
+      aud: 'authenticated',
+      role: 'authenticated',
       email: account.email,
-      app_metadata: {},
+      email_confirmed_at: '2026-01-01T00:00:00.000Z',
+      phone: '',
+      confirmed_at: '2026-01-01T00:00:00.000Z',
+      last_sign_in_at: '2026-01-01T00:00:00.000Z',
+      app_metadata: { provider: 'email', providers: ['email'] },
       user_metadata: { full_name: account.fullName, username: account.username },
+      identities: [],
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T00:00:00.000Z',
+      is_anonymous: false,
     },
   };
 }
@@ -439,6 +464,65 @@ function makeBuilder(listResult: StubResult, rowResult: StubResult): AnyRecord {
   return builder;
 }
 
+/**
+ * بنّاء استعلام يُجري طلب شبكة حقيقياً (fetch) قبل إرجاع الصف. أثناء
+ * `context.setOffline(true)` يفشل الطلب فعلياً فيُعيد خطأ شبكة بدل الصف.
+ */
+function makeNetworkProbedBuilder(listResult: StubResult, rowResult: StubResult): AnyRecord {
+  const builder: AnyRecord = {};
+  for (const method of CHAINABLE_QUERY_METHODS) {
+    builder[method] = () => builder;
+  }
+  const probe = async (): Promise<StubResult> => {
+    const onlineAtStart = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    try {
+      const response = await fetch(`/app-runtime-test.html?__aani_offline_probe=${Date.now()}`, { cache: 'no-store' });
+      if (!response.ok) throw new Error(`probe status ${response.status}`);
+      if (!onlineAtStart || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        throw new TypeError('Load failed: browser is offline');
+      }
+      const delayMs = typeof window !== 'undefined'
+        ? Number((window as unknown as { __aaniProfileProbeDelayMs?: unknown }).__aaniProfileProbeDelayMs) || 0
+        : 0;
+      if (delayMs > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, delayMs));
+      }
+      recordOfflineProbe({ ok: true, online: typeof navigator !== 'undefined' ? navigator.onLine : true });
+      return rowResult;
+    } catch (error) {
+      const errorName = error instanceof Error ? error.name : typeof error;
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      recordOfflineProbe({
+        ok: false,
+        online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+        errorName,
+        errorMessage,
+      });
+      return {
+        data: null,
+        error: {
+          message: errorMessage || 'Load failed: browser is offline',
+          code: 'NETWORK_OFFLINE',
+        },
+        count: 0,
+      };
+    }
+  };
+  const probeList = async (): Promise<StubResult> => {
+    const result = await probe();
+    return result.error ? { data: null, error: result.error, count: 0 } : listResult;
+  };
+  Object.assign(builder, {
+    single: () => probe(),
+    maybeSingle: () => probe(),
+    then: (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
+      probeList().then(resolve, reject),
+    catch: (reject: (reason: unknown) => unknown) => probeList().catch(reject),
+    finally: (run: () => void) => probeList().finally(run),
+  });
+  return builder;
+}
+
 /** بنّاء يُسلّم نتيجة تحمل خطأ معيّن (يُستخدم فقط لاختبار عطل التحميل من دون رفض غير معالَج). */
 function makeErrorResultBuilder(error: StubError): AnyRecord {
   const result: StubResult = { data: null, error, count: 0 };
@@ -457,7 +541,130 @@ function makeErrorResultBuilder(error: StubError): AnyRecord {
   return builder;
 }
 
+/**
+ * عنوان ومفتاح المشروع الوهمي للاختبار. مفتاح تخزين جلسة supabase-js
+ * الافتراضي هو `sb-<project-ref>-auth-token`، أي `sb-supabase-auth-token`
+ * لهذا العنوان — نفس الصيغة التي يكتبها العميل الحقيقي في localStorage.
+ */
+const TEST_SUPABASE_URL = 'https://supabase.test.invalid';
+const TEST_SUPABASE_KEY = 'test-publishable-key';
+export const APP_RUNTIME_SESSION_STORAGE_KEY =
+  `sb-${new URL(TEST_SUPABASE_URL).hostname.split('.')[0]}-auth-token`;
+
+type StoredSession = ReturnType<typeof sessionFor> | null;
+
+function readPersistentSession(): StoredSession {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(APP_RUNTIME_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredSession;
+    if (!parsed || typeof parsed !== 'object' || !parsed.user || typeof parsed.user.id !== 'string') {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistentSession(session: StoredSession): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (session) window.localStorage.setItem(APP_RUNTIME_SESSION_STORAGE_KEY, JSON.stringify(session));
+    else window.localStorage.removeItem(APP_RUNTIME_SESSION_STORAGE_KEY);
+  } catch {
+    // تعذر التخزين في الاختبار لا يُسقط العميل.
+  }
+}
+
+function recordPersistentSessionRestore(
+  session: StoredSession,
+  library: '@supabase/supabase-js' | 'app-runtime-stub',
+): void {
+  if (typeof window === 'undefined' || !session) return;
+  const holder = window as unknown as {
+    __aaniGetSessionRestored?: {
+      key: string;
+      userId: string;
+      fromStorage: boolean;
+      onlineAtRead: boolean;
+      library: '@supabase/supabase-js' | 'app-runtime-stub';
+      expiresAt: number | null;
+    };
+  };
+  holder.__aaniGetSessionRestored = {
+    key: APP_RUNTIME_SESSION_STORAGE_KEY,
+    userId: session.user.id,
+    fromStorage: true,
+    onlineAtRead: typeof navigator !== 'undefined' ? navigator.onLine : true,
+    library,
+    expiresAt: typeof session.expires_at === 'number' ? session.expires_at : null,
+  };
+}
+
+/**
+ * معطى سباق اختبار useAppSession: يؤخر نتيجة getSession (نجاحاً أو فشلاً)
+ * بعد التقاط جلستها لحظة النداء، لتصل بعد حدث مصادقة أحدث.
+ */
+type SessionRaceFixture = { delayMs?: number; reject?: boolean };
+
+function readSessionRaceFixture(): SessionRaceFixture | null {
+  if (typeof window === 'undefined') return null;
+  const holder = window as unknown as { __aaniGetSessionRace?: unknown };
+  const fixture = holder.__aaniGetSessionRace;
+  if (!fixture || typeof fixture !== 'object') return null;
+  // تُستهلك مرة واحدة: تخصيص التأخير لنداء استعادة جلسة التطبيق الأول وحده،
+  // فلا تتأثر به نداءات MFA/الشل اللاحقة.
+  holder.__aaniGetSessionRace = undefined;
+  const record = fixture as { delayMs?: unknown; reject?: unknown };
+  return {
+    delayMs: typeof record.delayMs === 'number' ? record.delayMs : undefined,
+    reject: record.reject === true,
+  };
+}
+
+type OfflineProbeResult = {
+  ok: boolean;
+  online: boolean;
+  errorName?: string;
+  errorMessage?: string;
+};
+
+function recordOfflineProbe(result: OfflineProbeResult): void {
+  if (typeof window === 'undefined') return;
+  const holder = window as unknown as { __aaniProfileProbeResults?: OfflineProbeResult[] };
+  if (!Array.isArray(holder.__aaniProfileProbeResults)) holder.__aaniProfileProbeResults = [];
+  holder.__aaniProfileProbeResults.push(result);
+}
+
 /** استجابة الدوال المعروفة؛ أي دالة أخرى **null** بدل بيانات مخترعة. */
+const suspensionCallsByUser = new Map<string, number>();
+
+function suspendedPayload(userId: string): StubResult {
+  return {
+    data: {
+      suspended: true,
+      suspension: {
+        id: '55555555-5555-4555-8555-555555555555',
+        user_id: userId,
+        state: 'active',
+        start_at: '2026-01-02T00:00:00.000Z',
+        end_at: null,
+        reason: 'test: suspension fixture',
+        admin_id: '99999999-9999-4999-8999-999999999999',
+        admin_username: 'test_admin',
+        effective_state: 'active',
+        created_at: '2026-01-02T00:00:00.000Z',
+        updated_at: '2026-01-02T00:00:00.000Z',
+      },
+      appeal: null,
+      canAppeal: true,
+    },
+    error: null,
+  };
+}
+
 function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<StubResult> {
   const {
     namesFixture,
@@ -513,37 +720,30 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
     };
   }
   if (name === 'aani_admin_my_suspension') {
-    // تحقق معلّق: وعد لا يُحسم أبداً → useMySuspension في حالة loading → بوابة
-    // التعطيل 'waiting' (جاهزية شاشة الترحيب غير مكتملة).
+    // تحقق معلّق: وعد لا يُحسم أبداً → useMySuspension في حالة loading،
+    // وبوابة التعطيل 'waiting' التي لا تمنع فتح واجهات التطبيق.
     if (suspensionFixture === 'pending') return new Promise<StubResult>(() => undefined);
-    // فشل التحقق: البوابة fail-closed وتعرض شاشة تعذّر التحقق.
+    // فشل التحقق بسبب الشبكة: الحالة error، ولا تُعرض شاشة حظر.
     if (suspensionFixture === 'error') {
       return { data: null, error: { message: 'test: suspension verification failed' } };
     }
-    // حساب معلّق مؤكَّد من الخادم مع بيانات التعطيل (شاشة التعطيل بعد الترحيب).
-    if (suspensionFixture === 'suspended') {
-      return {
-        data: {
-          suspended: true,
-          suspension: {
-            id: '55555555-5555-4555-8555-555555555555',
-            user_id: currentUserId,
-            state: 'active',
-            start_at: '2026-01-02T00:00:00.000Z',
-            end_at: null,
-            reason: 'test: suspension fixture',
-            admin_id: '99999999-9999-4999-8999-999999999999',
-            admin_username: 'test_admin',
-            effective_state: 'active',
-            created_at: '2026-01-02T00:00:00.000Z',
-            updated_at: '2026-01-02T00:00:00.000Z',
-          },
-          appeal: null,
-          canAppeal: true,
-        },
-        error: null,
-      };
+    if (suspensionFixture === 'suspended-then-clear') {
+      // لا يُلغى التعطيل إلا بعد أن يطلب الاختبار ذلك صراحةً (بعد تأكيد ظهور
+      // شاشة التعطيل)؛ فإعادة التحقق التلقائية لا ترفع الحظر قبل الاختبار.
+      const recovered = typeof window !== 'undefined'
+        && (window as unknown as { __aaniSuspensionRecover?: unknown }).__aaniSuspensionRecover === true;
+      return recovered
+        ? { data: { suspended: false, suspension: null, appeal: null }, error: null }
+        : suspendedPayload(currentUserId);
     }
+    if (suspensionFixture === 'suspended-then-fail') {
+      const call = (suspensionCallsByUser.get(currentUserId) ?? 0) + 1;
+      suspensionCallsByUser.set(currentUserId, call);
+      if (call === 1) return suspendedPayload(currentUserId);
+      return { data: null, error: { message: 'test: network lost during refresh' } };
+    }
+    // حساب معلّق مؤكَّد من الخادم مع بيانات التعطيل (شاشة التعطيل بعد الترحيب).
+    if (suspensionFixture === 'suspended') return suspendedPayload(currentUserId);
     return { data: { suspended: false, suspension: null, appeal: null }, error: null };
   }
   if (name === 'aani_my_preferences') {
@@ -664,6 +864,13 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
   const listeners = new Set<AuthListener>();
   // In-memory likes for interaction hydration in browser tests (no network).
   let likesRows: { post_id: string; user_id: string }[] = [];
+  const persistentSession = config.persistentSession === true;
+  const restoreOnly = config.restoreSessionFromStorageOnly === true;
+  if (persistentSession) {
+    if (!restoreOnly && !readPersistentSession()) {
+      writePersistentSession(sessionFor(currentAccount));
+    }
+  }
 
   function likesBuilder(): AnyRecord {
     const state: {
@@ -720,8 +927,17 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
     return builder;
   }
 
-  const currentSession = () => (signedOut ? null : sessionFor(currentAccount));
+  const currentSession = () => {
+    if (signedOut) return null;
+    if (!persistentSession) return sessionFor(currentAccount);
+    const stored = readPersistentSession();
+    if (stored) return stored;
+    if (restoreOnly) return null;
+    return sessionFor(currentAccount);
+  };
   const currentUser = () => (signedOut ? null : sessionFor(currentAccount).user);
+  const sessionRestoreFails = () => typeof window !== 'undefined'
+    && (window as unknown as { __aaniSessionRestoreFail?: unknown }).__aaniSessionRestoreFail === true;
   // معطى switch: طلب MFA للحساب B لا يُحسم أبداً (A مسموح) — يُحسب للحساب
   // الحالي لحظة النداء، فلا يُجمّد على حساب A بعد تبديل الجلسة.
   const mfaPending = () => config.mfaFixture === 'pending'
@@ -738,9 +954,65 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
     });
   };
 
+  // العميل الحقيقي لمصادقة @supabase/supabase-js: يُنشأ عند أول getSession
+  // (بعد تركيب التطبيق وقطع الاتصال في الاختبار) ويقرأ الجلسة من نفس مفتاح
+  // التخزين الدائم الذي يكتبه supabase-js، بلا تجديد رمز (autoRefreshToken=false)
+  // ولا طلب شبكة حين تكون الجلسة المحفوظة غير منتهية.
+  let realAuthClient: SupabaseClient | null = null;
+  const getRealAuth = () => {
+    if (!realAuthClient) {
+      realAuthClient = createClient(TEST_SUPABASE_URL, TEST_SUPABASE_KEY, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+          storage: typeof window !== 'undefined' ? window.localStorage : undefined,
+          storageKey: APP_RUNTIME_SESSION_STORAGE_KEY,
+          flowType: 'pkce',
+        },
+      });
+    }
+    return realAuthClient.auth;
+  };
+
   const client: AnyRecord = {
     auth: {
-      getSession: () => Promise.resolve({ data: { session: currentSession() }, error: null }),
+      getSession: async () => {
+        if (sessionRestoreFails()) {
+          throw new TypeError('Failed to fetch session');
+        }
+        if (config.realSupabaseAuth) {
+          const result = await getRealAuth().getSession();
+          const restored = (result.data?.session ?? null) as unknown as StoredSession;
+          if (restored?.user?.id) {
+            const matched = (Object.values(ACCOUNTS) as Account[])
+              .find(account => account.id === restored.user.id);
+            if (matched) {
+              currentAccount = matched;
+              signedOut = false;
+            }
+          }
+          if (persistentSession) recordPersistentSessionRestore(restored, '@supabase/supabase-js');
+          return result;
+        }
+        const race = readSessionRaceFixture();
+        const session = currentSession();
+        if (race && typeof race.delayMs === 'number' && race.delayMs > 0) {
+          return new Promise((resolve, reject) => {
+            window.setTimeout(() => {
+              if (race.reject) {
+                reject(new TypeError('Failed to fetch session'));
+                return;
+              }
+              if (persistentSession) recordPersistentSessionRestore(session, 'app-runtime-stub');
+              resolve({ data: { session }, error: null });
+            }, race.delayMs);
+          });
+        }
+        if (race?.reject) throw new TypeError('Failed to fetch session');
+        if (persistentSession) recordPersistentSessionRestore(session, 'app-runtime-stub');
+        return { data: { session }, error: null };
+      },
       // app_metadata.mfa_enabled يأتي من الخادم وحده: هنا مع معطى MFA فقط.
       getUser: () => {
         const user = currentUser();
@@ -757,11 +1029,17 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       setSession: () => Promise.resolve({ data: { session: currentSession() }, error: null }),
       onAuthStateChange: (listener: AuthListener) => {
         listeners.add(listener);
+        if (typeof window !== 'undefined') {
+          (window as unknown as { __aaniAuthListenerCount?: number }).__aaniAuthListenerCount = listeners.size;
+        }
         return {
           data: {
             subscription: {
               unsubscribe: () => {
                 listeners.delete(listener);
+                if (typeof window !== 'undefined') {
+                  (window as unknown as { __aaniAuthListenerCount?: number }).__aaniAuthListenerCount = listeners.size;
+                }
               },
             },
           },
@@ -769,6 +1047,7 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       },
       signOut: () => {
         signedOut = true;
+        if (persistentSession) writePersistentSession(null);
         notify('SIGNED_OUT');
         return Promise.resolve({ error: null });
       },
@@ -778,6 +1057,9 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         // يبقى معلّقاً — لاختبار تبديل حساب لا يُعتمد فيه قرار الحساب السابق.
         getAuthenticatorAssuranceLevel: () => {
           if (mfaPending()) return new Promise(() => undefined);
+          if (config.mfaFixture === 'error') {
+            return Promise.resolve({ data: null, error: { message: 'test: mfa unavailable' } });
+          }
           if (config.mfaFixture === 'required') {
             return Promise.resolve({
               data: { currentLevel: 'aal1', nextLevel: 'aal2', currentAuthenticationMethods: [] },
@@ -821,6 +1103,13 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         return table === 'profiles' ? trackProfileUpdate(failed) : failed;
       }
       if (table === 'profiles') {
+        if (config.offlineNetworkProbe) {
+          const probedRow = profileRowFor(currentAccount);
+          return trackProfileUpdate(makeNetworkProbedBuilder(
+            { data: [probedRow], error: null, count: 1 },
+            { data: probedRow, error: null },
+          ));
+        }
         // مرسلو هدايا السجل في اختبار سجل وسم الشعبية وحده (`__aaniGiftSendersFixture`).
         const giftSendersFixture = typeof window !== 'undefined'
           ? (window as unknown as { __aaniGiftSendersFixture?: unknown }).__aaniGiftSendersFixture
@@ -988,10 +1277,12 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
     signIn: (account: AppRuntimeAccountId) => {
       currentAccount = ACCOUNTS[account];
       signedOut = false;
+      if (persistentSession) writePersistentSession(sessionFor(currentAccount));
       notify('SIGNED_IN');
     },
     signOut: () => {
       signedOut = true;
+      if (persistentSession) writePersistentSession(null);
       notify('SIGNED_OUT');
       return Promise.resolve();
     },

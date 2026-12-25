@@ -29,10 +29,37 @@ test('الحساب الإداري المعطّل لا يتجاوز البواب�
   await expect(gate(page)).toHaveAttribute('data-gate', 'suspended');
 });
 
-test('فشل التحقق يبقي البوابة مغلقة (fail-closed) بخطأ حقيقي', async ({ page }) => {
+test('فشل التحقق بسبب الشبكة لا يعرض شاشة حظر ويبقي الحالة error', async ({ page }) => {
   await page.goto('/suspension-gate-test.html?mode=fail');
-  await expect(gate(page)).toHaveAttribute('data-gate', 'verification_error');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'none');
+  await expect(gate(page)).toHaveAttribute('data-state', 'error');
   await expect(gate(page)).toHaveAttribute('data-error', 'تعذّر الاتصال بالخادم');
+});
+
+test('رفض TypeError: Load failed يُلتقط بلا وعد غير معالج ولا تعليق للتحميل', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(`${error.name}: ${error.message}`));
+  await page.goto('/suspension-gate-test.html?mode=throw');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'none');
+  await expect(gate(page)).toHaveAttribute('data-state', 'error');
+  await expect(gate(page)).toHaveAttribute('data-error', 'Load failed');
+  await page.waitForTimeout(200);
+  const unhandled = await page.evaluate(
+    () => (window as unknown as { __suspensionUnhandled?: string[] }).__suspensionUnhandled ?? [],
+  );
+  expect(unhandled).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('عودة الاتصال تعيد التحقق وتُحدّث الحالة من الخادم', async ({ page }) => {
+  await page.goto('/suspension-gate-test.html?mode=recover');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'none');
+  await expect(gate(page)).toHaveAttribute('data-state', 'error');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(gate(page)).toHaveAttribute('data-calls', '2', { timeout: 5000 });
+  await expect(gate(page)).toHaveAttribute('data-state', 'not_suspended');
+  await expect(gate(page)).toHaveAttribute('data-error', '');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'none');
 });
 
 
@@ -58,4 +85,49 @@ test('تسجيل الخروج أثناء التحقق يمنع نتيجة الط
   await expect(gate(page)).toHaveAttribute('data-gate', 'none');
   await expect(gate(page)).toHaveAttribute('data-state', 'not_suspended');
   await expect(gate(page)).toHaveAttribute('data-error', '');
+});
+
+test('التعطيل المؤكد يبقى ظاهراً عند فشل refresh وrefetch ولا تُفتح واجهة التطبيق', async ({ page }) => {
+  await page.goto('/suspension-gate-test.html?mode=suspended-then-fail');
+  await expect(gate(page)).toHaveAttribute('data-state', 'suspended');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'suspended');
+
+  await page.getByTestId('suspension-refresh').click();
+  await expect(gate(page)).toHaveAttribute('data-calls', '2');
+  await expect(gate(page)).toHaveAttribute('data-state', 'suspended');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'suspended');
+  await expect(gate(page)).toHaveAttribute('data-error', 'Load failed');
+
+  await page.getByTestId('suspension-refetch').click();
+  await expect(gate(page)).toHaveAttribute('data-calls', '3');
+  await expect(gate(page)).toHaveAttribute('data-state', 'suspended');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'suspended');
+  await page.waitForTimeout(200);
+  await expect(gate(page)).toHaveAttribute('data-gate', 'suspended');
+});
+
+test('التعطيل المؤكد لا يُرفع إلا بعد تأكيد خادمي صريح بـnot_suspended', async ({ page }) => {
+  await page.goto('/suspension-gate-test.html?mode=suspended-then-clear');
+  await expect(gate(page)).toHaveAttribute('data-state', 'suspended');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'suspended');
+  await page.getByTestId('suspension-refresh').click();
+  await expect(gate(page)).toHaveAttribute('data-calls', '2');
+  await expect(gate(page)).toHaveAttribute('data-state', 'not_suspended');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'none');
+  await expect(gate(page)).toHaveAttribute('data-error', '');
+});
+
+test('طلبان متزامنان لنفس الهوية: النتيجة الأقدم لا تطغى على الأحدث', async ({ page }) => {
+  await page.goto('/suspension-gate-test.html?mode=race-refresh');
+  await expect(gate(page)).toHaveAttribute('data-state', 'suspended');
+  await page.getByTestId('suspension-refresh').click();
+  await page.getByTestId('suspension-refresh').click();
+  await expect(gate(page)).toHaveAttribute('data-calls', '3');
+  // الطلب الثالث (الأحدث) وصل أولاً بـnot_suspended فرفع الحظر.
+  await expect(gate(page)).toHaveAttribute('data-state', 'not_suspended');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'none');
+  // ثم يصل الطلب الثاني المتأخر (suspended) ولا يطمس نتيجة الأحدث.
+  await page.waitForTimeout(700);
+  await expect(gate(page)).toHaveAttribute('data-state', 'not_suspended');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'none');
 });

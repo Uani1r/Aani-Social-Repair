@@ -744,12 +744,21 @@ test('CallManager: التوثيق من profiles.is_verified عبر payload.from�
   }
 });
 
-test('مسافة الشارة 4px في رأس المنشور والتعليق ومطابقة لمرجع الملف الشخصي', () => {
+test('مسافة الشارة 4px موحّدة في كل صفوف الاسم الموثّق ومطابقة لمرجع الملف الشخصي', () => {
   assert.equal(IDENTITY_BADGE_GAP_PX, 4);
   const identity = read('components/UserIdentity.tsx');
   assert.match(identity, /badgeGapPx\?: number/);
-  assert.match(identity, /: NAME_ROW_GAP_PX/, 'الافتراضي لبقية التطبيق يبقى 8px');
+  assert.match(identity, /: IDENTITY_BADGE_GAP_PX/, 'الافتراضي في UserIdentity هو الثابت الموحّد 4px');
+  assert.match(identity, /style=\{\{ columnGap: `\$\{NAME_ROW_GAP_PX\}px` \}\}/, 'فاصل العنصر المجاور (التاريخ) يبقى 8px');
   assert.match(identity, /columnGap: `\$\{badgeGap\}px`/);
+  const css = read('index.css');
+  const badgeInline = css.match(/\.user-identity-name-row-badge-inline \{[^}]*\}/);
+  assert.ok(badgeInline, 'قاعدة صف الاسم والشارة موجودة');
+  assert.match(badgeInline[0], /column-gap:\s*4px/, 'الصف المشترك يفرض 4px');
+  assert.match(badgeInline[0], /justify-content:\s*flex-start/, 'الشارة ملاصقة للاسم لا في الطرف الآخر');
+  const inlineName = css.match(/\.user-identity-name-row-badge-inline > \.user-identity-name \{[^}]*\}/);
+  assert.ok(inlineName, 'قاعدة الاسم داخل صف الشارة');
+  assert.match(inlineName[0], /flex:\s*0 1 auto/, 'الاسم لا يتمدد فيدفع الشارة إلى الطرف الآخر');
   assert.match(
     read('components/PostHeaderIdentity.tsx'),
     /badgeGapPx=\{IDENTITY_BADGE_GAP_PX\}/,
@@ -768,6 +777,30 @@ test('مسافة الشارة 4px في رأس المنشور والتعليق و
   const feed = read('components/FeedPostCard.tsx');
   assert.match(feed, /columnGap: `\$\{IDENTITY_BADGE_GAP_PX\}px`/);
   assert.match(feed, /keepBadgeInline=\{c\.author\?\.is_verified === true\}/);
+  // كل الصفوف المشتركة التي تعرض الشارة بجانب الاسم تستخدم الصنف الموحّد (4px).
+  for (const file of [
+    'pages/MessagesPage.tsx',
+    'components/FollowRequestsSection.tsx',
+    'components/NotificationsModal.tsx',
+    'components/LikesListSheet.tsx',
+    'components/share/ShareRecipientList.tsx',
+    'components/StoryCreationEditor.tsx',
+    'components/ReelSlide.tsx',
+    'components/FeedPostCard.tsx',
+    'components/PostHeaderIdentity.tsx',
+    'components/CallManager.tsx',
+    'components/SharedPostPreview.tsx',
+    'components/ProfileHighlightsManager.tsx',
+    'pages/ProfilePage.tsx',
+    'components/comments/CommentComposer.tsx',
+  ]) {
+    assert.match(read(file), /user-identity-name-row-badge-inline/, `${file}: صف الشارة المشترك`);
+  }
+  assert.equal(
+    /user-identity-name-row-badge-inline[^\n]*justify-between|justify-between[^\n]*user-identity-name-row-badge-inline/.test(css),
+    false,
+    'لا justify-between يبعد الشارة عن الاسم',
+  );
 });
 
 test('التعليقات والردود تحفظ is_verified من profiles حتى CommentItem', () => {

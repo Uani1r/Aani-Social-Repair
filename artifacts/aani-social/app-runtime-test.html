@@ -7,21 +7,30 @@
     <script>
       // الجلسة محكومة من رابط الصفحة: بلا auth=user يبقى العميل غير مهيأ
       // (شاشة الدخول)، ومعها تُبنى جلسة وهمية في الذاكرة. لا شبكة ولا أسرار.
+      // وضع التشغيل البارد (?coldOffline=1 بلا auth=user): تُقرأ هوية الجلسة من
+      // مخزن Supabase الدائم في localStorage فقط، بلا إعادة إنشاء من الاستعلام.
       (function () {
         var params = new URLSearchParams(window.location.search);
-        if (params.get('auth') !== 'user') return;
+        var coldOffline = params.get('coldOffline') === '1';
+        if (!coldOffline && params.get('auth') !== 'user') return;
+        var account = params.get('account') === 'account-b' ? 'account-b' : 'account-a';
+        if (coldOffline) {
+          // في التشغيل البارد لا تُقرأ الجلسة هنا إطلاقاً: عميل supabase-js
+          // الحقيقي وحده يستعيدها من التخزين الدائم عند getSession.
+          window.__aaniColdOfflineGate = true;
+        }
         window.__aaniTestAuth = {
-          account: params.get('account') === 'account-b' ? 'account-b' : 'account-a',
+          account: account,
           profileFails: params.get('profile') === 'fail',
           // حساب جديد لم يكمل التسجيل: مسار onboarding (بوابة الإكمال).
           onboardingIncomplete: params.get('onboarding') === 'incomplete',
           // حالة MFA للبوابة: required (شاشة التحدي)، pending (طلب لا يُحسم)،
-          // أو switch (الحساب A مسموح والحساب B معلّق).
-          mfaFixture: ['required', 'pending', 'switch'].includes(params.get('mfa'))
+          // error (تعذر التحقق → unavailable)، أو switch (الحساب A مسموح والحساب B معلّق).
+          mfaFixture: ['required', 'pending', 'error', 'switch'].includes(params.get('mfa'))
             ? params.get('mfa')
             : undefined,
-          // حالة التعطيل: suspended أو pending أو error (اختبار البوابة).
-          suspensionFixture: ['suspended', 'pending', 'error'].includes(params.get('suspension'))
+          // حالة التعطيل: suspended أو pending أو error أو تعطيل مؤكد ثم فشل/إلغاء.
+          suspensionFixture: ['suspended', 'pending', 'error', 'suspended-then-fail', 'suspended-then-clear'].includes(params.get('suspension'))
             ? params.get('suspension')
             : undefined,
           // تفضيل خط الحساب (aani_my_preferences): الافتراضي القديم alexandria
@@ -32,6 +41,13 @@
             : undefined,
           // خمسة ريلز اختبارية (للتحقق من السحب للتحديث في الريلز وحده).
           reelsFixture: params.get('reels') === '1',
+          // تشغيل بارد حقيقي: جلسة محفوظة في التخزين الدائم تُستعاد بمكتبة
+          // supabase-js الفعلية، وقراءة الملف تمر بطلب شبكة فعلي يفشل عند
+          // انقطاع المتصفح.
+          persistentSession: coldOffline || params.get('persistSession') === '1',
+          restoreSessionFromStorageOnly: coldOffline,
+          offlineNetworkProbe: coldOffline,
+          realSupabaseAuth: coldOffline,
         };
       })();
     </script>

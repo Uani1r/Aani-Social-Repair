@@ -33,7 +33,8 @@ test('مستخدم Google جديد: ملف مكتمل الجلب بلا إكما
 test('غياب الملف أو فشل تحميله ليس اكتمالاً وليس تطبيقاً', () => {
   // ملف غائب: واجهة الإكمال، لا التطبيق.
   assert.equal(resolveAuthGate({ ...COMPLETE, profileState: 'missing' }), 'onboarding');
-  // فشل تحميل: لا تطبيق حتى لو ادّعت الحالة اكتمالاً.
+  // فشل تحميل: لا تطبيق حتى لو ادّعت الحالة اكتمالاً — تعرض App هيكل تحميل
+  // آمن (لا شاشة منع) وتعيد المحاولة عند عودة الاتصال.
   assert.equal(
     resolveAuthGate({ ...COMPLETE, profileState: 'failed', onboardingComplete: true }),
     'profile_error',

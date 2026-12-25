@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { cleanUsername } from '@/lib/types';
 import {
+  IDENTITY_BADGE_GAP_PX,
   IDENTITY_NAME_CLASS,
   IDENTITY_USERNAME_CLASS,
   NAME_ROW_ATTR,
@@ -27,7 +28,7 @@ interface UserIdentityProps {
   /** عنصر مجاور للاسم (الوقت/التاريخ) — في السطر نفسه، وينزل أسفله عند الحاجة فقط. */
   trailing?: ReactNode;
   trailingClassName?: string;
-  /** مسافة الاسم والشارة فقط في المواضع المحددة (رأس المنشور والتعليق)؛ الافتراضي 8px. */
+  /** مسافة الاسم والشارة؛ الافتراضي ثابت التوثيق الموحّد 4px (مرجع رأس الملف). */
   badgeGapPx?: number;
 }
 
@@ -47,7 +48,7 @@ export default function UserIdentity({
   const showBadge = verified === true;
   const badgeGap = typeof badgeGapPx === 'number' && Number.isFinite(badgeGapPx) && badgeGapPx >= 0
     ? badgeGapPx
-    : NAME_ROW_GAP_PX;
+    : IDENTITY_BADGE_GAP_PX;
   // اتجاه الاسم من الاسم نفسه: عربي ⇒ rtl، لاتيني ⇒ ltr، مختلط ⇒ auto — فلا
   // يُفرض rtl على اسم إنجليزي ولا ينقلب الاسم العربي في بطاقة لاتينية.
   const rawText = nameText ?? (typeof name === 'string' ? name : '');
