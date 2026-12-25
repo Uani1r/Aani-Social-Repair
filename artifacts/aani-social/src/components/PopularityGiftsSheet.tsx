@@ -53,6 +53,8 @@ type PopularityGiftsSheetProps = {
   initialLogOpen?: boolean;
   /** استعادة: موضع التمرير داخل سجل الهدايا. */
   initialLogScrollTop?: number;
+  /** استعادة: آخر صفحة (0-based) كانت محمّلة في سجل الهدايا. */
+  initialLogPage?: number;
 };
 
 /* ---------- ثوابت التصميم ---------- */
@@ -69,6 +71,7 @@ export default function PopularityGiftsSheet({
   onPopularityChange,
   initialLogOpen,
   initialLogScrollTop,
+  initialLogPage,
 }: PopularityGiftsSheetProps) {
   useOverlayBack(open, onClose);
   const isOwner = userId === currentUserId;
@@ -80,6 +83,7 @@ export default function PopularityGiftsSheet({
   const [hideError, setHideError] = useState<string | null>(null);
   const [canReadHistory, setCanReadHistory] = useState(true);
   const logScrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollRestoredRef = useRef(false);
   const [freeGiftAccess, setFreeGiftAccess] = useState(false);
   const [freeGiftAccessLoading, setFreeGiftAccessLoading] = useState(false);
   // حالات دخول/خروج للحركة السلسة (صعود وهبوط خلال 0.4s)
@@ -184,12 +188,14 @@ export default function PopularityGiftsSheet({
     return () => window.clearTimeout(timer);
   }, [showLog]);
 
-  // استعادة موضع التمرير داخل سجل الهدايا (رجوع من ملف مُرسل)
+  // استعادة موضع التمرير داخل سجل الهدايا (رجوع من ملف مُرسل).
+  // تُنفَّذ مرة واحدة فقط بعد تحميل الصفحات المطلوبة، فلا تُفقد upon loadMore.
   useEffect(() => {
-    if (!showLog || initialLogScrollTop === undefined) return undefined;
+    if (!showLog || initialLogScrollTop === undefined || scrollRestoredRef.current) return undefined;
     const frame = window.requestAnimationFrame(() => {
       if (logScrollRef.current) {
         logScrollRef.current.scrollTop = initialLogScrollTop;
+        scrollRestoredRef.current = true;
       }
     });
     return () => window.cancelAnimationFrame(frame);
@@ -306,6 +312,7 @@ export default function PopularityGiftsSheet({
     // عند الفتح: إعادة ضبط الحالة وجلب البيانات من المصدر الحقيقي.
     setSelectedGift(null);
     setAttempt(null);
+    scrollRestoredRef.current = false;
     if (initialLogOpen) {
       setShowLog(true);
     } else {
@@ -331,7 +338,25 @@ export default function PopularityGiftsSheet({
         setFreeGiftAccessLoading(false);
       }
     })();
-    void Promise.all([refresh(), fetchCatalog()]).catch(console.error);
+    void (async () => {
+      try {
+        await refresh();
+        const targetPage = initialLogOpen ? (initialLogPage ?? 0) : 0;
+        if (initialLogOpen && targetPage > 0) {
+          let currentPage = 0;
+          while (currentPage < targetPage) {
+            const next = await fetchReceivedGifts({ userId, page: currentPage + 1 });
+            setItems(prev => [...prev, ...next.items]);
+            setHasMore(next.hasMore);
+            currentPage += 1;
+            setPage(currentPage);
+          }
+        }
+        await fetchCatalog();
+      } catch (error) {
+        console.error('[popularity sheet] تعذر استعادة سجل الهدايا:', error);
+      }
+    })();
     return () => {
       /* تُلغى آثار الطلبات السابقة عند الإغلاق عبر علم `active` داخل `refresh` */
     };
@@ -873,6 +898,7 @@ export default function PopularityGiftsSheet({
                   if (!senderId) return;
                   // حفظ موضع التمرير وسياق العودة قبل المغادرة.
                   const scrollTop = logScrollRef.current?.scrollTop ?? 0;
+                  const loadedPage = page;
                   try {
                     window.history.replaceState(
                       {
@@ -882,6 +908,7 @@ export default function PopularityGiftsSheet({
                           targetUserId: userId,
                           logOpen: true,
                           scrollTop,
+                          loadedPage,
                         },
                       },
                       '',
@@ -898,36 +925,31 @@ export default function PopularityGiftsSheet({
                     key={item.id}
                     className="flex items-center gap-2 rounded-lg border border-transparent p-2 hover:border-[#3A3A3E]/60 transition"
                   >
-                    {senderId ? (
-                      <Link
-                        href={`/profile/${encodeURIComponent(senderId)}`}
-                        onClick={handleOpenSender}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-right transition hover:opacity-90"
-                        aria-label={`فتح ملف ${sender ? displayName(sender) : 'مُرسل'}`}
-                      >
-                        <Avatar profile={sender} />
-                        <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 flex-1 items-center gap-2 text-right">
+                      {senderId ? (
+                        <Link
+                          href={`/profile/${encodeURIComponent(senderId)}`}
+                          onClick={handleOpenSender}
+                          className="flex min-w-0 items-center gap-2 transition hover:opacity-90"
+                          aria-label={`فتح ملف ${sender ? displayName(sender) : 'مُرسل'}`}
+                        >
+                          <Avatar profile={sender} />
                           <p className="text-sm font-semibold text-white text-right truncate">
                             {sender ? displayName(sender) : 'مُرسل'}
                           </p>
-                          <p className="text-xs text-zinc-400 text-right">
-                            {gift ? `${getGiftDisplayName(gift.name)} · ${gift.popularity_points} نقطة شعبية` : 'هدية'}
-                          </p>
-                        </div>
-                      </Link>
-                    ) : (
-                      <div className="flex min-w-0 flex-1 items-center gap-2 text-right">
-                        <Avatar profile={sender} />
-                        <div className="min-w-0 flex-1">
+                        </Link>
+                      ) : (
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Avatar profile={sender} />
                           <p className="text-sm font-semibold text-white text-right truncate">
                             {sender ? displayName(sender) : 'مُرسل'}
                           </p>
-                          <p className="text-xs text-zinc-400 text-right">
-                            {gift ? `${getGiftDisplayName(gift.name)} · ${gift.popularity_points} نقطة شعبية` : 'هدية'}
-                          </p>
                         </div>
-                      </div>
-                    )}
+                      )}
+                      <p className="text-xs text-zinc-400 text-right truncate min-w-0 flex-1">
+                        {gift ? `${getGiftDisplayName(gift.name)} · ${gift.popularity_points} نقطة شعبية` : 'هدية'}
+                      </p>
+                    </div>
                     <p className="text-xs text-zinc-500 shrink-0 text-left">
                       {formatDate(item.created_at)}
                     </p>

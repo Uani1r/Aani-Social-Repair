@@ -964,6 +964,16 @@ jobs:
           test "$(psql -v ON_ERROR_STOP=1 -tAc "select popularity_points from public.gifts where name = 'الأسد الذهبي';")" = "201"
           psql -v ON_ERROR_STOP=1 -c "update public.gifts set popularity_points = 200 where name = 'الأسد الذهبي';"
 
+      # خصوصية سجل هدايا «وسم الشعبية» (20280128000000): إعداد إخفاء + RLS.
+      - name: Apply the popularity gift history privacy migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280128000000_aani_popularity_gift_history_privacy.sql
+
+      - name: Re-apply the popularity gift history privacy migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280128000000_aani_popularity_gift_history_privacy.sql
+
+      - name: Assert popularity gift history privacy
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_popularity_gift_history_privacy.test.sql
+
 
   # اختبارات صلاحيات الإدارة + ثبات تحديث الشعبية (مستقلة عن web ads).
   aani-admin-permissions-unit:
