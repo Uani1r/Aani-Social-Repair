@@ -113,3 +113,23 @@ on conflict (id) do nothing;
 
 grant usage on schema public to anon, authenticated;
 grant select, insert on public.notifications to authenticated;
+
+-- صلاحيات الإنتاج على profiles: RLS (قراءة كل الصفوف، تعديل صاحبها فقط)
+-- + منح أعمدة (أقل صلاحية) — لتعكس Supabase production، ولا تتجاوز RLS.
+alter table public.profiles enable row level security;
+drop policy if exists "Signed-in users can read profiles" on public.profiles;
+create policy "Signed-in users can read profiles"
+  on public.profiles for select to authenticated
+  using (true);
+drop policy if exists "Users can create their own profile" on public.profiles;
+create policy "Users can create their own profile"
+  on public.profiles for insert to authenticated
+  with check (id = (select auth.uid()));
+drop policy if exists "Users can update their own profile" on public.profiles;
+create policy "Users can update their own profile"
+  on public.profiles for update to authenticated
+  using (id = (select auth.uid()))
+  with check (id = (select auth.uid()));
+grant select (id, username, is_private, full_name, avatar_url, city, created_at, updated_at)
+  on table public.profiles to authenticated;
+grant insert on public.profiles to authenticated;

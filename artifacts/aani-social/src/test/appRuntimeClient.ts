@@ -582,6 +582,18 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
       : false;
     return { data: freeFixture, error: null };
   }
+  // قراءة سجل هدايا «وسم الشعبية» (خصوصية). افتراضياً مقروء (بيئة الاختبار)،
+  // ويمكن تعطيله عبر __aaniCanReadReceivedGiftsFixture = false أو
+  // __aaniHideReceivedGiftHistoryFixture = true.
+  if (name === 'aani_can_read_received_gifts') {
+    if (typeof window !== 'undefined') {
+      const explicit = (window as unknown as { __aaniCanReadReceivedGiftsFixture?: unknown }).__aaniCanReadReceivedGiftsFixture;
+      if (typeof explicit === 'boolean') return { data: explicit, error: null };
+      const hidden = (window as unknown as { __aaniHideReceivedGiftHistoryFixture?: unknown }).__aaniHideReceivedGiftHistoryFixture === true;
+      if (hidden) return { data: false, error: null };
+    }
+    return { data: true, error: null };
+  }
   return { data: null, error: null };
 }
 

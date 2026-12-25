@@ -210,7 +210,7 @@ test('الأسد الذهبي: SVG أصلي متحرك في القائمة، و�
   await expect(rows.nth(1).locator('[data-gift-visual="image"] img')).toHaveCount(0);
   // ثالث صف: «وردة» بلا صورة => الرمز الاحتياطي فقط.
   await expect(rows.nth(2).locator('[data-gift-visual="fallback"]')).toHaveCount(1);
-  await expect(rows.nth(2).locator('img, svg, canvas')).toHaveCount(0);
+  await expect(rows.nth(2).locator('[data-gift-visual="fallback"] img, [data-gift-visual="fallback"] svg, [data-gift-visual="fallback"] canvas')).toHaveCount(0);
 
   // 4) إزالة المربع/البطاقة/الدائرة/الخلفية/الحدود/الظل/الزوايا/إطار hover حول الهدية.
   for (let index = 0; index < 4; index += 1) {

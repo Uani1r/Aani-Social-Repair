@@ -965,6 +965,61 @@ jobs:
           psql -v ON_ERROR_STOP=1 -c "update public.gifts set popularity_points = 200 where name = 'الأسد الذهبي';"
 
 
+
+  # خصوصية سجل هدايا «وسم الشعبية» (20280128000000) على PostgreSQL مؤقت:
+  # reduced schema + ترحيل الهدايا (للكتالوج) + ترحيل الخصوصية مرتين + الاختبار.
+  aani-popularity-gift-history-privacy-sql:
+    name: Popularity gift history privacy SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_popularity_gift_history_privacy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_popularity_gift_history_privacy_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/gifts_test_harness.sql
+
+      - name: Apply the gifts migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261124181406_aani_gifts_popularity_final.sql
+
+      - name: Apply the popularity gift history privacy migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280128000000_aani_popularity_gift_history_privacy.sql
+
+      - name: Re-apply the popularity gift history privacy migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280128000000_aani_popularity_gift_history_privacy.sql
+
+      - name: Assert popularity gift history privacy
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_popularity_gift_history_privacy.test.sql
+
   # اختبارات صلاحيات الإدارة + ثبات تحديث الشعبية (مستقلة عن web ads).
   aani-admin-permissions-unit:
     name: Admin permissions and popularity sheet unit
@@ -2340,6 +2395,11 @@ jobs:
       - name: Run the golden lion and gift history browser test (Chromium)
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/golden-lion-gift.spec.ts --project=chromium
+
+      # استعادة سجل هدايا «وسم الشعبية» متعدد الصفحات عند الرجوع (Chromium).
+      - name: Run the popularity gifts restore browser test (Chromium)
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/popularity-gifts-restore.spec.ts --project=chromium
 
       # مؤشر تحديث Ani الموحّد: شعار Ani المتحرك الصغير في المؤشرات الخمسة —
       # السحب في الرئيسية والبحث والملف الشخصي، والضغط المزدوج على الرئيسية

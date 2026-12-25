@@ -54,10 +54,11 @@ test('ترحيل الأسد الذهبي: إضافة 100/200 نشطة، آمن �
   assert.equal(migration.includes('Refusing to modify the existing gift.'), true);
   assert.match(migration, /gift «الأسد الذهبي» already exists with expected values — no change/);
 
-  // رقم الإصدار فريد وأحدث من كل الترحيلات.
+  // رقم الإصدار فريد (لا تكرار) وموجود بالاسم الصحيح. لا نشترط أن يكون
+  // ترحيل الأسد أحدث ترحيل في المشروع (قد تُضاف ترحيلات لاحقة مثل الخصوصية).
   const versions = migrationFiles.map((name) => name.split('_')[0]);
   assert.equal(versions.filter((v) => v === '20280127000000').length, 1);
-  assert.equal([...versions].sort().at(-1), '20280127000000');
+  assert.equal(migrationFiles.includes('20280127000000_aani_golden_lion_gift.sql'), true);
   assert.equal(versions.every((v) => /^[0-9]{14}$/.test(v)), true);
 });
 
