@@ -15,17 +15,8 @@
         if (!coldOffline && params.get('auth') !== 'user') return;
         var account = params.get('account') === 'account-b' ? 'account-b' : 'account-a';
         if (coldOffline) {
-          var stored = null;
-          try {
-            var raw = window.localStorage.getItem('sb-supabase-auth-token');
-            if (raw) stored = JSON.parse(raw);
-          } catch (e) {
-            stored = null;
-          }
-          var storedId = stored && stored.user && typeof stored.user.id === 'string' ? stored.user.id : '';
-          if (storedId === 'a0000000-0000-4000-8000-00000000000b') account = 'account-b';
-          else if (storedId === 'a0000000-0000-4000-8000-00000000000a') account = 'account-a';
-          else return;
+          // في التشغيل البارد لا تُقرأ الجلسة هنا إطلاقاً: عميل supabase-js
+          // الحقيقي وحده يستعيدها من التخزين الدائم عند getSession.
           window.__aaniColdOfflineGate = true;
         }
         window.__aaniTestAuth = {
@@ -50,11 +41,13 @@
             : undefined,
           // خمسة ريلز اختبارية (للتحقق من السحب للتحديث في الريلز وحده).
           reelsFixture: params.get('reels') === '1',
-          // تشغيل بارد حقيقي: جلسة محفوظة في التخزين الدائم تُستعاد منه فقط،
-          // وقراءة الملف تمر بطلب شبكة فعلي يفشل عند انقطاع المتصفح.
+          // تشغيل بارد حقيقي: جلسة محفوظة في التخزين الدائم تُستعاد بمكتبة
+          // supabase-js الفعلية، وقراءة الملف تمر بطلب شبكة فعلي يفشل عند
+          // انقطاع المتصفح.
           persistentSession: coldOffline || params.get('persistSession') === '1',
           restoreSessionFromStorageOnly: coldOffline,
           offlineNetworkProbe: coldOffline,
+          realSupabaseAuth: coldOffline,
         };
       })();
     </script>

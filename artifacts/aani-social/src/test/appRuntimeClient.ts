@@ -15,7 +15,7 @@
  *     وبقية الدوال null، فلا تُخترع بيانات.
  */
 
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 export type AppRuntimeAccountId = 'account-a' | 'account-b';
 
@@ -48,6 +48,8 @@ export type AppRuntimeConfig = {
   restoreSessionFromStorageOnly?: boolean;
   /** يجعل استعلام profiles يمرّ بطلب شبكة حقيقي (probe) ليفشل فعلياً بلا اتصال. */
   offlineNetworkProbe?: boolean;
+  /** يستخدم عميل @supabase/supabase-js الحقيقي في auth.getSession (التشغيل البارد). */
+  realSupabaseAuth?: boolean;
 };
 
 type Account = { id: string; email: string; username: string; fullName: string };
@@ -153,17 +155,31 @@ export type AppRuntimeControl = {
   getAccountId: () => string;
 };
 
+const SESSION_LIFETIME_SECONDS = 60 * 60 * 24 * 30;
+
 function sessionFor(account: Account) {
+  const nowSeconds = Math.floor(Date.now() / 1000);
   return {
     access_token: 'test-access-token',
     refresh_token: 'test-refresh-token',
-    expires_at: Math.floor(Date.now() / 1000) + 3600,
     token_type: 'bearer',
+    expires_in: SESSION_LIFETIME_SECONDS,
+    expires_at: nowSeconds + SESSION_LIFETIME_SECONDS,
     user: {
       id: account.id,
+      aud: 'authenticated',
+      role: 'authenticated',
       email: account.email,
-      app_metadata: {},
+      email_confirmed_at: '2026-01-01T00:00:00.000Z',
+      phone: '',
+      confirmed_at: '2026-01-01T00:00:00.000Z',
+      last_sign_in_at: '2026-01-01T00:00:00.000Z',
+      app_metadata: { provider: 'email', providers: ['email'] },
       user_metadata: { full_name: account.fullName, username: account.username },
+      identities: [],
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T00:00:00.000Z',
+      is_anonymous: false,
     },
   };
 }
@@ -429,17 +445,34 @@ function makeNetworkProbedBuilder(listResult: StubResult, rowResult: StubResult)
     builder[method] = () => builder;
   }
   const probe = async (): Promise<StubResult> => {
-    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const onlineAtStart = typeof navigator !== 'undefined' ? navigator.onLine : true;
     try {
       const response = await fetch(`/app-runtime-test.html?__aani_offline_probe=${Date.now()}`, { cache: 'no-store' });
       if (!response.ok) throw new Error(`probe status ${response.status}`);
-      if (offline) throw new TypeError('Load failed: browser is offline');
+      if (!onlineAtStart || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        throw new TypeError('Load failed: browser is offline');
+      }
+      const delayMs = typeof window !== 'undefined'
+        ? Number((window as unknown as { __aaniProfileProbeDelayMs?: unknown }).__aaniProfileProbeDelayMs) || 0
+        : 0;
+      if (delayMs > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, delayMs));
+      }
+      recordOfflineProbe({ ok: true, online: typeof navigator !== 'undefined' ? navigator.onLine : true });
       return rowResult;
     } catch (error) {
+      const errorName = error instanceof Error ? error.name : typeof error;
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      recordOfflineProbe({
+        ok: false,
+        online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+        errorName,
+        errorMessage,
+      });
       return {
         data: null,
         error: {
-          message: error instanceof Error ? error.message : 'Load failed: browser is offline',
+          message: errorMessage || 'Load failed: browser is offline',
           code: 'NETWORK_OFFLINE',
         },
         count: 0,
@@ -480,11 +513,14 @@ function makeErrorResultBuilder(error: StubError): AnyRecord {
 }
 
 /**
- * مفتاح تخزين جلسة Supabase الافتراضي لعنوان المشروع الوهمي
- * `https://supabase.test.invalid` (نفس صيغة supabase-js: sb-<host>-auth-token).
- * يُستخدم لإثبات استعادة جلسة محفوظة من التخزين الدائم بعد إغلاق الصفحة.
+ * عنوان ومفتاح المشروع الوهمي للاختبار. مفتاح تخزين جلسة supabase-js
+ * الافتراضي هو `sb-<project-ref>-auth-token`، أي `sb-supabase-auth-token`
+ * لهذا العنوان — نفس الصيغة التي يكتبها العميل الحقيقي في localStorage.
  */
-export const APP_RUNTIME_SESSION_STORAGE_KEY = 'sb-supabase-auth-token';
+const TEST_SUPABASE_URL = 'https://supabase.test.invalid';
+const TEST_SUPABASE_KEY = 'test-publishable-key';
+export const APP_RUNTIME_SESSION_STORAGE_KEY =
+  `sb-${new URL(TEST_SUPABASE_URL).hostname.split('.')[0]}-auth-token`;
 
 type StoredSession = ReturnType<typeof sessionFor> | null;
 
@@ -513,7 +549,10 @@ function writePersistentSession(session: StoredSession): void {
   }
 }
 
-function recordPersistentSessionRestore(session: StoredSession): void {
+function recordPersistentSessionRestore(
+  session: StoredSession,
+  library: '@supabase/supabase-js' | 'app-runtime-stub',
+): void {
   if (typeof window === 'undefined' || !session) return;
   const holder = window as unknown as {
     __aaniGetSessionRestored?: {
@@ -521,6 +560,8 @@ function recordPersistentSessionRestore(session: StoredSession): void {
       userId: string;
       fromStorage: boolean;
       onlineAtRead: boolean;
+      library: '@supabase/supabase-js' | 'app-runtime-stub';
+      expiresAt: number | null;
     };
   };
   holder.__aaniGetSessionRestored = {
@@ -528,7 +569,40 @@ function recordPersistentSessionRestore(session: StoredSession): void {
     userId: session.user.id,
     fromStorage: true,
     onlineAtRead: typeof navigator !== 'undefined' ? navigator.onLine : true,
+    library,
+    expiresAt: typeof session.expires_at === 'number' ? session.expires_at : null,
   };
+}
+
+/**
+ * معطى سباق اختبار useAppSession: يؤخر نتيجة getSession (نجاحاً أو فشلاً)
+ * بعد التقاط جلستها لحظة النداء، لتصل بعد حدث مصادقة أحدث.
+ */
+type SessionRaceFixture = { delayMs?: number; reject?: boolean };
+
+function readSessionRaceFixture(): SessionRaceFixture | null {
+  if (typeof window === 'undefined') return null;
+  const fixture = (window as unknown as { __aaniGetSessionRace?: unknown }).__aaniGetSessionRace;
+  if (!fixture || typeof fixture !== 'object') return null;
+  const record = fixture as { delayMs?: unknown; reject?: unknown };
+  return {
+    delayMs: typeof record.delayMs === 'number' ? record.delayMs : undefined,
+    reject: record.reject === true,
+  };
+}
+
+type OfflineProbeResult = {
+  ok: boolean;
+  online: boolean;
+  errorName?: string;
+  errorMessage?: string;
+};
+
+function recordOfflineProbe(result: OfflineProbeResult): void {
+  if (typeof window === 'undefined') return;
+  const holder = window as unknown as { __aaniProfileProbeResults?: OfflineProbeResult[] };
+  if (!Array.isArray(holder.__aaniProfileProbeResults)) holder.__aaniProfileProbeResults = [];
+  holder.__aaniProfileProbeResults.push(result);
 }
 
 /** استجابة الدوال المعروفة؛ أي دالة أخرى **null** بدل بيانات مخترعة. */
@@ -847,15 +921,64 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
     });
   };
 
+  // العميل الحقيقي لمصادقة @supabase/supabase-js: يُنشأ عند أول getSession
+  // (بعد تركيب التطبيق وقطع الاتصال في الاختبار) ويقرأ الجلسة من نفس مفتاح
+  // التخزين الدائم الذي يكتبه supabase-js، بلا تجديد رمز (autoRefreshToken=false)
+  // ولا طلب شبكة حين تكون الجلسة المحفوظة غير منتهية.
+  let realAuthClient: SupabaseClient | null = null;
+  const getRealAuth = () => {
+    if (!realAuthClient) {
+      realAuthClient = createClient(TEST_SUPABASE_URL, TEST_SUPABASE_KEY, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+          storage: typeof window !== 'undefined' ? window.localStorage : undefined,
+          storageKey: APP_RUNTIME_SESSION_STORAGE_KEY,
+          flowType: 'pkce',
+        },
+      });
+    }
+    return realAuthClient.auth;
+  };
+
   const client: AnyRecord = {
     auth: {
-      getSession: () => {
+      getSession: async () => {
         if (sessionRestoreFails()) {
-          return Promise.reject(new TypeError('Failed to fetch session'));
+          throw new TypeError('Failed to fetch session');
         }
+        if (config.realSupabaseAuth) {
+          const result = await getRealAuth().getSession();
+          const restored = (result.data?.session ?? null) as unknown as StoredSession;
+          if (restored?.user?.id) {
+            const matched = (Object.values(ACCOUNTS) as Account[])
+              .find(account => account.id === restored.user.id);
+            if (matched) {
+              currentAccount = matched;
+              signedOut = false;
+            }
+          }
+          if (persistentSession) recordPersistentSessionRestore(restored, '@supabase/supabase-js');
+          return result;
+        }
+        const race = readSessionRaceFixture();
         const session = currentSession();
-        if (persistentSession) recordPersistentSessionRestore(session);
-        return Promise.resolve({ data: { session }, error: null });
+        if (race && typeof race.delayMs === 'number' && race.delayMs > 0) {
+          return new Promise((resolve, reject) => {
+            window.setTimeout(() => {
+              if (race.reject) {
+                reject(new TypeError('Failed to fetch session'));
+                return;
+              }
+              if (persistentSession) recordPersistentSessionRestore(session, 'app-runtime-stub');
+              resolve({ data: { session }, error: null });
+            }, race.delayMs);
+          });
+        }
+        if (race?.reject) throw new TypeError('Failed to fetch session');
+        if (persistentSession) recordPersistentSessionRestore(session, 'app-runtime-stub');
+        return { data: { session }, error: null };
       },
       // app_metadata.mfa_enabled يأتي من الخادم وحده: هنا مع معطى MFA فقط.
       getUser: () => {

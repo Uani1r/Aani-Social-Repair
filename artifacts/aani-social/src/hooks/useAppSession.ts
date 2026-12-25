@@ -89,13 +89,20 @@ export default function useAppSession() {
 
     let mounted = true;
     let sessionFailed = false;
+    // رقم جيل لأحداث المصادقة ورقم لكل محاولة استعادة: نتيجة getSession
+    // المتأخرة (نجاحاً أو فشلاً) لا تعود لتستبدل حدث مصادقة أحدث وقع أثناءها.
+    let authEventEpoch = 0;
+    let sessionLoadSeq = 0;
 
     const loadSession = async () => {
       if (!mounted) return;
+      const loadSeq = ++sessionLoadSeq;
+      const epochAtStart = authEventEpoch;
+      const isCurrent = () => mounted && loadSeq === sessionLoadSeq && epochAtStart === authEventEpoch;
       try {
         const { data, error } = await supabase.auth.getSession();
         if (error) throw error;
-        if (!mounted) return;
+        if (!isCurrent()) return;
         sessionFailed = false;
         setSessionRestoreError(null);
         syncMembershipOwner(data.session?.user?.id ?? null);
@@ -106,8 +113,8 @@ export default function useAppSession() {
         // (فشلها لا يؤثر على الإقلاع أبداً)
         void flushUploadLedgerQueue().catch(() => undefined);
       } catch (error) {
+        if (!isCurrent()) return;
         console.error('تعذر استعادة جلسة المستخدم:', error);
-        if (!mounted) return;
         // فشل الاستعادة ليس «لا جلسة» ولا تسجيل خروج: تبقى الحالة غير محسومة
         // ولا يُستبدل session بـnull، ولا تُستخدم بيانات الملف وحدها للدخول.
         sessionFailed = true;
@@ -134,6 +141,9 @@ export default function useAppSession() {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!mounted) return;
+      // حدث مصادقة أحدث يُبطل أي getSession جارٍ: نتيجته المتأخرة لا تمسّ الجلسة.
+      authEventEpoch += 1;
+      sessionLoadSeq += 1;
       sessionFailed = false;
       setSessionRestoreError(null);
       setAuthLoading(false);
