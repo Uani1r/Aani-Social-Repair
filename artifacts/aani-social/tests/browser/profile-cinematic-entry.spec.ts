@@ -242,6 +242,73 @@ async function readTitleVsUsernameAt(page: Page, currentTime: number) {
   }, { usernameSelector: USERNAME, titleSelector: TITLE, time: currentTime });
 }
 
+/** قراءة حركة عنصرين معاً (عام): الخصائص المحسوبة، التوقيت، والإطارات. */
+async function readPair(page: Page, leftSelector: string, rightSelector: string) {
+  return page.evaluate(({ leftSel, rightSel }) => {
+    const left = document.querySelector<HTMLElement>(leftSel);
+    const right = document.querySelector<HTMLElement>(rightSel);
+    if (!left || !right) return null;
+    const read = (element: HTMLElement) => {
+      const style = getComputedStyle(element);
+      const animation = element.getAnimations()[0] as CSSAnimation | undefined;
+      const timing = animation?.effect?.getTiming();
+      const frames = animation?.effect?.getKeyframes().map((frame) => {
+        const record = frame as unknown as Record<string, unknown>;
+        return {
+          offset: record.offset ?? null,
+          opacity: record.opacity ?? null,
+          transform: record.transform ?? null,
+          clipPath: record.clipPath ?? record['clip-path'] ?? null,
+        };
+      }) ?? null;
+      return {
+        text: element.textContent,
+        name: style.animationName,
+        duration: style.animationDuration,
+        delay: style.animationDelay,
+        easing: style.animationTimingFunction,
+        fill: style.animationFillMode,
+        iterations: style.animationIterationCount,
+        timing: timing ? {
+          duration: timing.duration,
+          delay: timing.delay,
+          easing: timing.easing,
+          fill: timing.fill,
+          iterations: timing.iterations,
+        } : null,
+        frames,
+        startTime: animation?.startTime === null || animation?.startTime === undefined
+          ? null
+          : Number(animation.startTime),
+      };
+    };
+    return { left: read(left), right: read(right) };
+  }, { leftSel: leftSelector, rightSel: rightSelector });
+}
+
+/** قراءة حالة الظهور المحسوبة لعنصرين عند زمن محدد (إيقاف مؤقت). */
+async function readPairAt(page: Page, leftSelector: string, rightSelector: string, currentTime: number) {
+  return page.evaluate(({ leftSel, rightSel, time }) => {
+    const left = document.querySelector<HTMLElement>(leftSel);
+    const right = document.querySelector<HTMLElement>(rightSel);
+    if (!left || !right) return null;
+    const seek = (element: HTMLElement) => {
+      const animation = element.getAnimations()[0];
+      if (!animation) return false;
+      animation.pause();
+      animation.currentTime = time;
+      return true;
+    };
+    const leftSeeked = seek(left);
+    const rightSeeked = seek(right);
+    const read = (element: HTMLElement) => {
+      const style = getComputedStyle(element);
+      return { opacity: style.opacity, transform: style.transform, clipPath: style.clipPath };
+    };
+    return { leftSeeked, rightSeeked, left: read(left), right: read(right) };
+  }, { leftSel: leftSelector, rightSel: rightSelector, time: currentTime });
+}
+
 /** ترتيب الطبقات الفعلي عند تقاطع حد الغلاف السفلي مع دائرة الصورة الشخصية. */
 async function readCoverLineStacking(page: Page) {
   return page.evaluate(({ coverSelector, avatarSelector }) => {
@@ -577,60 +644,62 @@ test.describe('Profile Cinematic Entry', () => {
     expect(errors).toEqual([]);
   });
 
-  test('عنوان «أبرز القصص» يظهر بحركة اسم المستخدم نفسها وبنفس التوقيت', async ({ page }) => {
+  test('عنوان «أبرز القصص» يظهر مع كشف المعلومات لا مع اسم المستخدم', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openProfile(page, 'granted');
     await expect(page.locator(ROOT_ACTIVE)).toHaveCount(1, { timeout: 10_000 });
     await expect(page.locator(TITLE)).toHaveCount(1, { timeout: 5_000 });
 
-    const timing = await readTitleVsUsername(page);
-    expect(timing, 'اسم المستخدم والعنوان موجودان').not.toBeNull();
-    expect(timing!.title.text, 'نص العنوان كما هو').toBe('أبرز القصص');
-    // نفس الحركة حرفياً: الاسم المفتاحي والمدة والتأخير والدالة والتعبئة والتكرار.
-    expect(timing!.title.name).toBe('pce-username');
-    expect(timing!.title.name).toBe(timing!.username.name);
-    expect(timing!.title.duration).toBe('0.4s');
-    expect(timing!.title.duration).toBe(timing!.username.duration);
-    expect(timing!.title.delay).toBe('1s');
-    expect(timing!.title.delay).toBe(timing!.username.delay);
-    expect(timing!.title.easing).toBe(timing!.username.easing);
-    expect(timing!.title.fill).toBe('both');
-    expect(timing!.title.fill).toBe(timing!.username.fill);
-    expect(timing!.title.iterations).toBe(timing!.username.iterations);
-    expect(timing!.title.timing).toEqual(timing!.username.timing);
-    expect(timing!.title.frames, 'نفس الإطارات المفتاحية pce-username').toEqual(timing!.username.frames);
-    expect(String(timing!.title.frames?.[0]?.opacity), 'إطار البداية مخفي').toBe('0');
-    expect(timing!.title.frames?.[0]?.clipPath, 'نفس clip-path في البداية')
-      .toBe(timing!.username.frames?.[0]?.clipPath);
-    expect(String(timing!.title.frames?.[1]?.opacity), 'إطار النهاية ظاهر').toBe('1');
-    expect(timing!.title.startTime).not.toBeNull();
-    expect(timing!.username.startTime).not.toBeNull();
-    expect(Math.abs(timing!.title.startTime! - timing!.username.startTime!), 'يبدآن معاً')
-      .toBeLessThanOrEqual(50);
+    const mainNameSelector = 'h1';
+    const timing = await readPair(page, mainNameSelector, TITLE);
+    expect(timing, 'اسم المستخدم الرئيسي (h1) والعنوان موجودان').not.toBeNull();
+    expect(timing!.right.text, 'نص العنوان كما هو').toBe('أبرز القصص');
 
-    // قبل الحركة (أثناء التأخير): مخفي (opacity 0) مثل اسم المستخدم تماماً.
-    const atZero = await readTitleVsUsernameAt(page, 0);
+    // العنوان يستخدم كشف المعلومات (pce-info-reveal)، لا pce-username.
+    expect(timing!.right.name).toBe('pce-info-reveal');
+    expect(timing!.left.name).toBe('pce-info-reveal');
+    expect(timing!.right.name).toBe(timing!.left.name);
+    expect(timing!.right.duration).toBe('0.6s');
+    expect(timing!.right.duration).toBe(timing!.left.duration);
+    expect(timing!.right.delay).toBe('2.2s');
+    expect(timing!.right.delay).toBe(timing!.left.delay);
+    expect(timing!.right.easing).toBe(timing!.left.easing);
+    expect(timing!.right.fill).toBe('both');
+    expect(timing!.right.fill).toBe(timing!.left.fill);
+    expect(timing!.right.iterations).toBe(timing!.left.iterations);
+    expect(timing!.right.timing).toEqual(timing!.left.timing);
+    expect(timing!.right.frames).toEqual(timing!.left.frames);
+    expect(String(timing!.right.frames?.[0]?.opacity), 'إطار البداية مخفي').toBe('0');
+    expect(String(timing!.right.frames?.[1]?.opacity), 'إطار النهاية ظاهر').toBe('1');
+
+    // لا يظهر العنوان قبل اسم المستخدم (يبدأ لاحقاً).
+    const usernameTiming = await readPair(page, '.profile-header-username', TITLE);
+    expect(usernameTiming, 'اسم المستخدم (شريط) والعنوان موجودان').not.toBeNull();
+    expect(usernameTiming!.right.startTime).not.toBeNull();
+    expect(usernameTiming!.left.startTime).not.toBeNull();
+    expect(usernameTiming!.right.startTime!).toBeGreaterThan(usernameTiming!.left.startTime!);
+
+    // قبل الحركة (أثناء التأخير): مخفي.
+    const atZero = await readPairAt(page, mainNameSelector, TITLE, 0);
     expect(atZero, 'الحركتان قابلتان للتحكم').not.toBeNull();
-    expect(atZero!.titleSeeked && atZero!.usernameSeeked).toBe(true);
-    expect(atZero!.title).toEqual(atZero!.username);
-    expect(atZero!.title.opacity, 'لا يبدأ ظاهراً قبل الحركة').toBe('0');
+    expect(atZero!.leftSeeked && atZero!.rightSeeked).toBe(true);
+    expect(atZero!.right.opacity, 'لا يبدأ ظاهراً قبل الحركة').toBe('0');
 
-    const duringDelay = await readTitleVsUsernameAt(page, 500);
-    expect(duringDelay!.title).toEqual(duringDelay!.username);
-    expect(duringDelay!.title.opacity, 'يبقى مخفياً حتى لحظة البدء (1000ms)').toBe('0');
+    // أثناء مرحلة الاسم (1000ms): العنوان ما زال مخفياً (لم يبدأ 2200ms).
+    const duringUsername = await readPairAt(page, mainNameSelector, TITLE, 1000);
+    expect(duringUsername!.right.opacity, 'يبقى مخفياً حتى لحظة البدء (2200ms)').toBe('0');
 
-    // منتصف الحركة: يظهر تدريجياً بنفس حالة اسم المستخدم.
-    const midway = await readTitleVsUsernameAt(page, 1150);
-    expect(midway!.title).toEqual(midway!.username);
-    expect(Number(midway!.title.opacity), 'يظهر مع الحركة').toBeGreaterThan(0);
-    expect(Number(midway!.title.opacity), 'لم يكتمل بعد في منتصفها').toBeLessThan(1);
+    // منتصف حركة كشف المعلومات (~2500ms): يظهر تدريجياً.
+    const midway = await readPairAt(page, mainNameSelector, TITLE, 2500);
+    expect(Number(midway!.right.opacity), 'يظهر مع الحركة').toBeGreaterThan(0);
+    expect(Number(midway!.right.opacity), 'لم يكتمل بعد في منتصفها').toBeLessThan(1);
 
-    // النهاية (1400ms): ظاهر كاملاً مثل اسم المستخدم.
-    const finished = await readTitleVsUsernameAt(page, 1400);
-    expect(finished!.title).toEqual(finished!.username);
-    expect(finished!.title.opacity, 'يظهر كاملاً بنهاية الحركة').toBe('1');
+    // النهاية (2800ms): ظاهر كاملاً.
+    const finished = await readPairAt(page, mainNameSelector, TITLE, 2800);
+    expect(finished!.right.opacity, 'يظهر كاملاً بنهاية الحركة').toBe('1');
     expect(errors).toEqual([]);
   });
+
 });
 
 test.describe('Profile Cinematic Entry — تقليل الحركة', () => {

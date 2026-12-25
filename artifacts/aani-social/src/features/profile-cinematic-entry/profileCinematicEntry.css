@@ -66,12 +66,6 @@
   animation: pce-username var(--pce-user-dur) cubic-bezier(0.22, 0.61, 0.36, 1) var(--pce-user) both;
 }
 
-/* عنوان «أبرز القصص» يظهر بحركة اسم المستخدم نفسها حرفياً (نفس الإطار
-   المفتاحي والمدة والتأخير والاتجاه وclip-path)، فيبدأ وينتهي معه لا مع
-   المرحلة الرابعة. */
-[data-profile-cinematic-root='active'] .profile-highlights-title {
-  animation: pce-username var(--pce-user-dur) cubic-bezier(0.22, 0.61, 0.36, 1) var(--pce-user) both;
-}
 
 /* ——— المرحلة 2: الغلاف والصورة الشخصية (نفس الأبعاد والمواضع) ——— */
 
