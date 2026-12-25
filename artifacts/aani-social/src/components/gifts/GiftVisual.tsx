@@ -1,0 +1,110 @@
+import FlowerBouquetGiftAnimation from '@/components/gifts/FlowerBouquetGiftAnimation';
+import GoldenLionGiftAnimation from '@/components/gifts/GoldenLionGiftAnimation';
+import { SignedImage } from '@/components/SignedMedia';
+import { cn } from '@/lib/utils';
+
+/**
+ * تحديد رسم الهدية في مكان مركزي واحد لقائمة الهدايا وسجل الهدايا.
+ *
+ * - «باقة ورد» → FlowerBouquetGiftAnimation (Canvas التفاعلي).
+ * - «الأسد الذهبي» → GoldenLionGiftAnimation (SVG الأصلي المتحرك).
+ * - بقية الهدايا → image_url عبر SignedImage الحالية.
+ * - بلا صورة → الرمز الاحتياطي الحالي فقط.
+ *
+ * التطابق بالاسم المخزَّن في الهدية (لا بترتيب الكتالوج). الحاوية هنا للتخطيط
+ * والتمركز فقط: شفافة، بلا خلفية أو حدود أو ظلال أو زوايا مستديرة.
+ */
+export const FLOWER_BOUQUET_GIFT_NAME = 'باقة ورد';
+export const GOLDEN_LION_GIFT_NAME = 'الأسد الذهبي';
+
+export const isFlowerBouquetGiftName = (name?: string | null): boolean =>
+  (name ?? '').trim() === FLOWER_BOUQUET_GIFT_NAME;
+
+export const isGoldenLionGiftName = (name?: string | null): boolean =>
+  (name ?? '').trim() === GOLDEN_LION_GIFT_NAME;
+
+export const isAnimatedGiftName = (name?: string | null): boolean =>
+  isFlowerBouquetGiftName(name) || isGoldenLionGiftName(name);
+
+/** رموز الهدايا الاحتياطية عند عدم توفر صورة من كتالوج قاعدة البيانات. */
+export const giftEmoji = (name?: string | null): string => {
+  const value = name ?? '';
+  if (/باقة ورد/.test(value)) return '💐';
+  if (/وردة/.test(value)) return '🌹';
+  if (/قلب/.test(value)) return '❤️';
+  if (/تاج/.test(value)) return '👑';
+  if (/ماسة/.test(value)) return '💎';
+  if (/أفعى/.test(value)) return '🐍';
+  if (/صقر/.test(value)) return '🦅';
+  return '🎁';
+};
+
+export type GiftVisualProps = {
+  name?: string | null;
+  imageUrl?: string | null;
+  /**
+   * catalog: داخل بطاقة الهدية (يملأ حاوية البطاقة).
+   * history: داخل صف السجل مباشرة بلا مربع أو خلفية أو إطار.
+   */
+  variant?: 'catalog' | 'history';
+  /** إيقاف الرسم عندما لا تكون النافذة نشطة (باقة ورد). */
+  active?: boolean;
+  /** تغيير القيمة يعيد تشغيل الظهور (باقة ورد عند الاختيار). */
+  replayKey?: string | number;
+};
+
+export default function GiftVisual({
+  name,
+  imageUrl,
+  variant = 'catalog',
+  active = true,
+  replayKey,
+}: GiftVisualProps) {
+  const history = variant === 'history';
+  // حاوية تخطيط شفافة فقط — لا خلفية ولا حدود ولا ظل ولا زوايا مستديرة.
+  const frameClass = history
+    ? 'flex h-14 w-14 shrink-0 items-center justify-center bg-transparent'
+    : 'flex h-full w-full items-center justify-center bg-transparent';
+
+  if (isFlowerBouquetGiftName(name)) {
+    return (
+      <span className={frameClass} data-gift-visual="flower-bouquet">
+        <FlowerBouquetGiftAnimation
+          className="block h-full w-full"
+          active={active}
+          replayKey={replayKey}
+        />
+      </span>
+    );
+  }
+
+  if (isGoldenLionGiftName(name)) {
+    return (
+      <span className={frameClass} data-gift-visual="golden-lion">
+        <GoldenLionGiftAnimation className="h-full w-full" />
+      </span>
+    );
+  }
+
+  if (imageUrl) {
+    return (
+      <span className={frameClass} data-gift-visual="image">
+        <SignedImage
+          src={imageUrl}
+          className={history ? 'h-full w-full object-contain' : 'h-full w-full object-cover'}
+          alt=""
+        />
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={cn(frameClass, history ? 'text-2xl leading-none' : 'text-lg leading-none')}
+      data-gift-visual="fallback"
+      aria-hidden="true"
+    >
+      {giftEmoji(name)}
+    </span>
+  );
+}

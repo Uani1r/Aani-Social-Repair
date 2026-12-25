@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Golden lion gift harness</title>
+  </head>
+  <body>
+    <!-- صفحة اختبار فقط لهدية «الأسد الذهبي»: تركّب نافذة «وسم الشعبية» الحقيقية
+         بكتالوج الهدايا الخمس الأصلية + الأسد الذهبي وحده (بلا باقة ورد ولا
+         Canvas لها) في الذاكرة (بلا شبكة ولا Supabase). لا تُبنى في الإنتاج. -->
+    <script>
+      window.__aaniTestAuth = {
+        account: 'account-a',
+        profileFails: false,
+        failMessages: false,
+        namesFixture: false,
+      };
+      window.__aaniPopularityFixture = 450;
+      window.__aaniGiftWalletFixture = {
+        free_balance: 500,
+        legacy_balance: 0,
+        paid_balance: 0,
+        balance: 500,
+      };
+      // صورة اختبارية فطرية (data URI) لإثبات مسار SignedImage الحقيقي بلا شبكة.
+      window.__aaniGiftImageFixture =
+        "data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Crect width='32' height='32' fill='%23e11d48'/%3E%3Cpath d='M16 24 C9 19 6 15 6 11 C6 8 8 6 11 6 C13 6 15 7 16 10 C17 7 19 6 21 6 C24 6 26 8 26 11 C26 15 23 19 16 24 Z' fill='%23fff'/%3E%3C/svg%3E";
+      window.__aaniGiftsFixture = [
+        { id: 'gift-rose', name: 'وردة', price: 5, popularity_points: 10, image_url: null, is_active: true, created_at: '2026-11-24T18:14:06.000Z' },
+        { id: 'gift-heart', name: 'قلب', price: 10, popularity_points: 20, image_url: window.__aaniGiftImageFixture, is_active: true, created_at: '2026-11-24T18:14:06.000Z' },
+        { id: 'gift-crown', name: 'تاج', price: 25, popularity_points: 30, image_url: null, is_active: true, created_at: '2026-11-24T18:14:06.000Z' },
+        { id: 'gift-gem', name: 'جوهرة', price: 50, popularity_points: 40, image_url: null, is_active: true, created_at: '2026-11-24T18:14:06.000Z' },
+        { id: 'gift-gold-crown', name: 'تاج ذهبي', price: 100, popularity_points: 50, image_url: null, is_active: true, created_at: '2026-11-24T18:14:06.000Z' },
+        { id: 'gift-golden-lion', name: 'الأسد الذهبي', price: 100, popularity_points: 200, image_url: null, is_active: true, created_at: '2028-01-27T10:00:00.000Z' },
+      ];
+      window.__aaniGiftSendersFixture = [
+        {
+          id: 'c0000000-0000-4000-8000-000000000101',
+          username: 'sender_one',
+          full_name: 'مرسل أول',
+          display_name: 'مرسل أول',
+          avatar_url: null,
+        },
+        {
+          id: 'c0000000-0000-4000-8000-000000000102',
+          username: 'sender_two',
+          full_name: 'مرسل ثانٍ',
+          display_name: 'مرسل ثانٍ',
+          avatar_url: null,
+        },
+      ];
+      // 21 هدية مستلمة لاختبار الأسد: الصفحة الأولى 20 والثانية 1 للترقيم،
+      // ولا تحتوي باقة ورد حتى لا يعتمد الاختبار على Canvas الوردة.
+      (function () {
+        const recipient = 'b0000000-0000-4000-8000-000000000001';
+        const senderA = 'c0000000-0000-4000-8000-000000000101';
+        const senderB = 'c0000000-0000-4000-8000-000000000102';
+        const base = Date.UTC(2028, 0, 27, 12, 0, 0);
+        const rows = [
+          { id: 'tx-lion', gift_id: 'gift-golden-lion', sender_id: senderA, price_paid: 100, popularity_points: 200 },
+          { id: 'tx-heart-image', gift_id: 'gift-heart', sender_id: senderB, price_paid: 10, popularity_points: 20 },
+          { id: 'tx-rose-fallback', gift_id: 'gift-rose', sender_id: senderA, price_paid: 5, popularity_points: 10 },
+        ];
+        for (let index = 3; index < 21; index += 1) {
+          rows.push({
+            id: 'tx-filler-' + (index - 2),
+            gift_id: 'gift-crown',
+            sender_id: index % 2 === 0 ? senderA : senderB,
+            price_paid: 25,
+            popularity_points: 30,
+          });
+        }
+        window.__aaniReceivedGiftsFixture = rows.map((row, index) => ({
+          ...row,
+          recipient_id: recipient,
+          created_at: new Date(base - index * 60 * 1000).toISOString(),
+        }));
+      })();
+    </script>
+    <div id="root"></div>
+    <script type="module" src="/src/test/flowerBouquetHarness.tsx"></script>
+  </body>
+</html>
