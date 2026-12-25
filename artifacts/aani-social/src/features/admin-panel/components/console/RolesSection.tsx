@@ -146,21 +146,34 @@ export default function RolesSection() {
   /** منح الأنيميشن أو سحبه: نداء خادمي واحد ثم إعادة قراءة الحالة الحقيقية. */
   const saveCinematicEntry = useCallback(async (next: boolean) => {
     if (!selected || cinematicEntrySaving) return;
+    const targetId = selected.userId;
     setCinematicEntrySaving(true);
     setCinematicEntryResult(null);
-    const response = next
-      ? await grantCinematicEntry({ userId: selected.userId, reason: SAVE_REASON })
-      : await revokeCinematicEntry({ userId: selected.userId, reason: SAVE_REASON });
-    setCinematicEntrySaving(false);
-    if (!response.ok) {
-      setCinematicEntryResult(`رفض الخادم العملية: ${response.error}`);
-    } else {
-      setCinematicEntryResult(next
-        ? 'تم منح الأنيميشن خادمياً وأُضيف السجل إلى التدقيق.'
-        : 'تم سحب الأنيميشن خادمياً وأُضيف السجل إلى التدقيق.');
+    try {
+      // لا نجاح إلا بتأكيد الخادم ok:true؛ الرفض يعرض رسالة الخادم الأصلية.
+      try {
+        const response = next
+          ? await grantCinematicEntry({ userId: targetId, reason: SAVE_REASON })
+          : await revokeCinematicEntry({ userId: targetId, reason: SAVE_REASON });
+        if (response.ok) {
+          setCinematicEntryResult(next
+            ? 'تم منح الأنيميشن خادمياً وأُضيف السجل إلى التدقيق.'
+            : 'تم سحب الأنيميشن خادمياً وأُضيف السجل إلى التدقيق.');
+        } else {
+          setCinematicEntryResult(`رفض الخادم العملية: ${response.error}`);
+        }
+      } catch (error) {
+        setCinematicEntryResult(
+          `فشل تنفيذ العملية: ${error instanceof Error ? error.message : 'خطأ غير متوقع'}`,
+        );
+      }
+      // إعادة قراءة الحالة الحقيقية من الخادم بعد المحاولة (لا تُظهر الحالة
+      // المحلية محفوظة، ولا تمسح رسالة الرفض إن وُجدت).
+      const refreshed = await cinematicEntryState(targetId);
+      setCinematicEntry(refreshed.ok ? refreshed.data === true : false);
+    } finally {
+      setCinematicEntrySaving(false);
     }
-    const refreshed = await cinematicEntryState(selected.userId);
-    setCinematicEntry(refreshed.ok ? refreshed.data === true : false);
   }, [cinematicEntrySaving, selected]);
 
   /** تبديل صلاحية واحدة لا يمسّ البقية. */

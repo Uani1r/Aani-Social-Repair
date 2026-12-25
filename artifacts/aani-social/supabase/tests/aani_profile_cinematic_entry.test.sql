@@ -169,10 +169,13 @@ begin
   if (v ->> 'ok')::boolean is not true then
     raise exception 'FAIL: revoke failed: %', v;
   end if;
-  -- سحب ثانٍ بلا استحقاق فعّال يُرفض بلا تغيير.
+  -- سحب ثانٍ بلا استحقاق فعّال يُرفض بلا تغيير، برسالة سبب عربية غير فارغة.
   v := public.aani_admin_revoke_profile_cinematic_entry('a0000000-0000-0000-0000-000000000004', 'again');
   if (v ->> 'ok')::boolean is not false then
     raise exception 'FAIL: revoking a missing entitlement must be refused: %', v;
+  end if;
+  if coalesce(btrim(v ->> 'error'), '') = '' then
+    raise exception 'FAIL: refusal must carry a server error message: %', v;
   end if;
 end
 $$;

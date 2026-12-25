@@ -545,6 +545,66 @@ export function revokePermission(params: {
 
 // ——— استحقاق حركة الدخول السينمائية (مستقل عن صلاحيات admin.*) ———
 
+/** نتيجة منح/سحب الاستحقاق بعد تأكيد الخادم. */
+export interface AdminCinematicEntryActionResult {
+  userId: string | null;
+  granted: boolean;
+}
+
+/**
+ * محلّل رد منح/سحب الأنيميشن وحده.
+ *
+ * الخادم يعيد jsonb بالشكل { ok: true, ... } أو { ok: false, error: '...' }.
+ * parseActionResult العام يقبل أي كائن كنجاح، فلا يصلح لهذين الإجراءين:
+ * هنا ok:true وحدها نجاح، وok:false رفض حقيقي برسالة الخادم العربية، وأي
+ * شكل آخر (رد مفقود أو بلا ok منطقية) يُرجع null فيُرفض fail-closed.
+ */
+export function parseCinematicEntryAction(
+  data: unknown,
+): AdminRpcResult<AdminCinematicEntryActionResult> | null {
+  if (!isRecord(data)) return null;
+  if (data.ok === true) {
+    return {
+      ok: true,
+      data: {
+        userId: typeof data.userId === 'string' ? data.userId : null,
+        granted: data.granted === true,
+      },
+    };
+  }
+  if (data.ok === false) {
+    const serverError = typeof data.error === 'string' && data.error.trim() !== ''
+      ? data.error
+      : 'رفض الخادم العملية دون بيان السبب.';
+    return { ok: false, error: serverError };
+  }
+  return null;
+}
+
+/** استدعاء RPC منح/سحب الأنيميشن بالتحقق الصارم من ok (بلا مسّ callRpc العام). */
+async function callCinematicEntryAction(
+  name: string,
+  params: Record<string, unknown>,
+): Promise<AdminRpcResult<AdminCinematicEntryActionResult>> {
+  const supabase = client();
+  if (!supabase) {
+    return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  }
+  try {
+    const { data, error } = await supabase.rpc(name, params);
+    if (error) {
+      return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    }
+    const parsed = parseCinematicEntryAction(data);
+    if (parsed === null) {
+      return { ok: false, error: 'نتيجة خادم غير صالحة؛ رُفضت العملية.' };
+    }
+    return parsed;
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'استثناء غير متوقع.' };
+  }
+}
+
 /** قراءة حالة استحقاق حساب — Boolean من الخادم وحده (fail-closed). */
 export async function cinematicEntryState(userId: string): Promise<AdminRpcResult<boolean>> {
   return callRpc(ADMIN_CINEMATIC_ENTRY_STATE_RPC, { p_user_id: userId }, (data) => (
@@ -555,21 +615,21 @@ export async function cinematicEntryState(userId: string): Promise<AdminRpcResul
 export function grantCinematicEntry(params: {
   userId: string;
   reason: string;
-}): Promise<AdminRpcResult<unknown>> {
-  return callRpc(ADMIN_GRANT_CINEMATIC_ENTRY_RPC, {
+}): Promise<AdminRpcResult<AdminCinematicEntryActionResult>> {
+  return callCinematicEntryAction(ADMIN_GRANT_CINEMATIC_ENTRY_RPC, {
     p_user_id: params.userId,
     p_reason: params.reason,
-  }, parseActionResult);
+  });
 }
 
 export function revokeCinematicEntry(params: {
   userId: string;
   reason: string;
-}): Promise<AdminRpcResult<unknown>> {
-  return callRpc(ADMIN_REVOKE_CINEMATIC_ENTRY_RPC, {
+}): Promise<AdminRpcResult<AdminCinematicEntryActionResult>> {
+  return callCinematicEntryAction(ADMIN_REVOKE_CINEMATIC_ENTRY_RPC, {
     p_user_id: params.userId,
     p_reason: params.reason,
-  }, parseActionResult);
+  });
 }
 
 // ——— القراءة (التدقيق والقوائم) ———
