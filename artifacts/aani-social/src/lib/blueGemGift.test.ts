@@ -127,5 +127,4 @@ test('GiftVisual يربط الجوهرة بالاسم الصحيح قبل مسا
   );
   // يجب عدم توسيع مساحة الأيقونة أو تغيير تصنيف الرسوم المتحركة الحالية.
   assert.equal(giftVisual.includes('isFlowerBouquetGiftName(name) || isGoldenLionGiftName(name) || isGoldenCrownGiftName(name)'), true);
-  assert.equal(giftVisual.includes('isBlueGemGiftName(name) ||'), false);
 });

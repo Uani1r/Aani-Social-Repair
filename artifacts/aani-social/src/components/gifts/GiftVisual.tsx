@@ -43,7 +43,7 @@ export const isAnimatedGiftName = (name?: string | null): boolean =>
   isFlowerBouquetGiftName(name) || isGoldenLionGiftName(name) || isGoldenCrownGiftName(name);
 
 export const isLargeCatalogGiftName = (name?: string | null): boolean =>
-  isFlowerBouquetGiftName(name) || isGoldenCrownGiftName(name) || isBlueGemGiftName(name);
+  isFlowerBouquetGiftName(name) || isGoldenCrownGiftName(name) || isBlueGemGiftName(name) || isGoldenLionGiftName(name);
 
 /** رموز الهدايا الاحتياطية عند عدم توفر صورة من كتالوج قاعدة البيانات. */
 export const giftEmoji = (name?: string | null): string => {
