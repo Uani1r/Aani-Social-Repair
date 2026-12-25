@@ -6,7 +6,11 @@ import {
   type SyntheticEvent as ReactSyntheticEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'wouter';
 import { Plus, X } from 'lucide-react';
+
+import Avatar from '@/components/Avatar';
+import { releaseOverlayBackForNavigation } from '@/lib/overlayBack';
 
 import { ListSkeleton } from '@/components/Skeletons';
 import EarnFreeAdButton from '@/components/EarnFreeAdButton';
@@ -45,6 +49,10 @@ type PopularityGiftsSheetProps = {
   onClose: () => void;
   /** يُستدعى عند تغيُّر شعبية المستلم بعد عملية إرسال ناجحة. */
   onPopularityChange?: (value: number) => void;
+  /** استعادة: فتح سجل الهدايا تلقائياً (رجوع من ملف مُرسل). */
+  initialLogOpen?: boolean;
+  /** استعادة: موضع التمرير داخل سجل الهدايا. */
+  initialLogScrollTop?: number;
 };
 
 /* ---------- ثوابت التصميم ---------- */
@@ -59,11 +67,19 @@ export default function PopularityGiftsSheet({
   currentUserId,
   onClose,
   onPopularityChange,
+  initialLogOpen,
+  initialLogScrollTop,
 }: PopularityGiftsSheetProps) {
   useOverlayBack(open, onClose);
+  const isOwner = userId === currentUserId;
   // إعلان Native Banner داخل النافذة أسفل العنوان: مكوّنه يحجز مساحته بنفسه
   // فلا يغطي أزرار الإرسال ولا المحتوى، ولا مساحة فارغة بلا إعلان.
   const [showLog, setShowLog] = useState(false);
+  const [hideHistory, setHideHistory] = useState(false);
+  const [hideSaving, setHideSaving] = useState(false);
+  const [hideError, setHideError] = useState<string | null>(null);
+  const [canReadHistory, setCanReadHistory] = useState(true);
+  const logScrollRef = useRef<HTMLDivElement | null>(null);
   const [freeGiftAccess, setFreeGiftAccess] = useState(false);
   const [freeGiftAccessLoading, setFreeGiftAccessLoading] = useState(false);
   // حالات دخول/خروج للحركة السلسة (صعود وهبوط خلال 0.4s)
@@ -109,6 +125,25 @@ export default function PopularityGiftsSheet({
     setShowLog(false);
   };
 
+  const toggleHideHistory = async () => {
+    if (!isOwner) return;
+    setHideSaving(true);
+    setHideError(null);
+    const next = !hideHistory;
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ hide_received_gift_history: next })
+        .eq('id', userId);
+      if (error) throw error;
+      setHideHistory(next);
+    } catch {
+      setHideError('تعذّر حفظ الإعداد');
+    } finally {
+      setHideSaving(false);
+    }
+  };
+
   const {
     dragOffset: logDragOffset,
     dragging: logDragging,
@@ -149,6 +184,17 @@ export default function PopularityGiftsSheet({
     return () => window.clearTimeout(timer);
   }, [showLog]);
 
+  // استعادة موضع التمرير داخل سجل الهدايا (رجوع من ملف مُرسل)
+  useEffect(() => {
+    if (!showLog || initialLogScrollTop === undefined) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      if (logScrollRef.current) {
+        logScrollRef.current.scrollTop = initialLogScrollTop;
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [showLog, items.length, initialLogScrollTop]);
+
   // عند إغلاق النافذة الرئيسية، أغلق نافذة السجل تلقائياً ومنع بقائها يتيمة أو
   // محافظة على ظهورها بعد مغادرة الملف الشخصي. تحرك الإغلاق التدريجي يُحفظ
   // لكلا الزجاجتين عبر حالات exiting/exitingLog المنفصلة.
@@ -166,6 +212,36 @@ export default function PopularityGiftsSheet({
    */
   const wallet = useWalletBalance(currentUserId);
   const balance = wallet?.balance ?? 0;
+
+  // تحميل إعداد الإخفاء وحالة السماح بالقراءة من الخادم (لا من localStorage).
+  useEffect(() => {
+    if (!open || !supabaseConfigured) return;
+    let active = true;
+    void (async () => {
+      try {
+        const { data: profileRow } = await supabase
+          .from('profiles')
+          .select('hide_received_gift_history')
+          .eq('id', userId)
+          .maybeSingle();
+        if (active && profileRow) {
+          setHideHistory(profileRow.hide_received_gift_history === true);
+        }
+        if (isOwner) {
+          if (active) setCanReadHistory(true);
+          return;
+        }
+        const { data: canRead } = await supabase.rpc('aani_can_read_received_gifts', {
+          p_recipient_id: userId,
+          p_viewer_id: currentUserId,
+        });
+        if (active) setCanReadHistory(canRead === true);
+      } catch {
+        if (active) setCanReadHistory(isOwner);
+      }
+    })();
+    return () => { active = false; };
+  }, [open, userId, currentUserId, isOwner]);
 
   const refresh = useCallback(async (options?: { silent?: boolean }) => {
     if (!open || !supabaseConfigured) return;
@@ -230,7 +306,11 @@ export default function PopularityGiftsSheet({
     // عند الفتح: إعادة ضبط الحالة وجلب البيانات من المصدر الحقيقي.
     setSelectedGift(null);
     setAttempt(null);
-    setShowLog(false);
+    if (initialLogOpen) {
+      setShowLog(true);
+    } else {
+      setShowLog(false);
+    }
     setLoading(true);
     setItems([]);
     setHasMore(false);
@@ -488,23 +568,30 @@ export default function PopularityGiftsSheet({
               <h3 className="text-right text-xs font-semibold text-zinc-400">
                 إجمالي وسم الشعبية
               </h3>
-              <button
-                type="button"
-                disabled={sending || showLog}
-                onClick={() => setShowLog(true)}
-                className="rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] px-3 py-1.5 text-xs font-semibold text-white transition disabled:opacity-50 hover:bg-[#2A2A2E]"
-                aria-label="فتح سجل وسم الشعبية"
-              >
-                السجل
-              </button>
+              {(isOwner || canReadHistory) && (
+                <button
+                  type="button"
+                  disabled={sending || showLog}
+                  onClick={() => setShowLog(true)}
+                  className="rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] px-3 py-1.5 text-xs font-semibold text-white transition disabled:opacity-50 hover:bg-[#2A2A2E]"
+                  aria-label="فتح سجل وسم الشعبية"
+                >
+                  السجل
+                </button>
+              )}
             </div>
             <div className="mt-1 text-right">
               <span className="text-[clamp(22px,3.4dvh,30px)] font-black leading-tight text-white tabular-nums">
                 {formatPopularity(popularity)}
               </span>
-              <p className="text-xs text-zinc-500">
-                {totalReceived} هدية مستلمة
-              </p>
+              {(isOwner || canReadHistory) && (
+                <p className="text-xs text-zinc-500">
+                  {totalReceived} هدية مستلمة
+                </p>
+              )}
+              {!isOwner && !canReadHistory && (
+                <p className="text-xs text-zinc-500">سجل الهدايا خاص</p>
+              )}
             </div>
           </div>
 
@@ -746,18 +833,34 @@ export default function PopularityGiftsSheet({
           >
             <X size={20} />
           </button>
+          {isOwner && (
+            <button
+              type="button"
+              onClick={toggleHideHistory}
+              disabled={hideSaving}
+              aria-pressed={hideHistory}
+              className="absolute right-4 top-1/2 -translate-y-1/2 z-20 rounded-full border border-[#3A3A3E] bg-[#1A1A1E] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#2A2A2E] disabled:opacity-50"
+            >
+              {hideSaving ? 'جارٍ الحفظ…' : hideHistory ? 'إظهار السجل' : 'إخفاء السجل'}
+            </button>
+          )}
+          {hideError && (
+            <span className="absolute right-4 top-full mt-1 text-xs text-red-400">{hideError}</span>
+          )}
           <h2 className="flex-1 text-center text-lg font-bold text-white">
             سجل وسم الشعبية
           </h2>
         </header>
 
-        <div className="flex-1 overflow-y-auto px-3 space-y-2 pb-[env(safe-area-inset-bottom)] pt-1">
+        <div ref={logScrollRef} className="flex-1 overflow-y-auto px-3 space-y-2 pb-[env(safe-area-inset-bottom)] pt-1">
           {loading ? (
             <ListSkeleton count={5} compact className="px-1" />
           ) : items.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-10 text-center">
               <p className="text-sm text-zinc-500">
-                لا توجد هدايا مستلمة في سجل وسم الشعبية بعد.
+                {!isOwner && !canReadHistory
+                  ? 'سجل الهدايا المستلمة خاص لهذا الحساب.'
+                  : 'لا توجد هدايا مستلمة في سجل وسم الشعبية بعد.'}
               </p>
             </div>
           ) : (
@@ -765,19 +868,66 @@ export default function PopularityGiftsSheet({
               {items.map(item => {
                 const gift = item.gift;
                 const sender = item.sender;
+                const senderId = sender?.id;
+                const handleOpenSender = () => {
+                  if (!senderId) return;
+                  // حفظ موضع التمرير وسياق العودة قبل المغادرة.
+                  const scrollTop = logScrollRef.current?.scrollTop ?? 0;
+                  try {
+                    window.history.replaceState(
+                      {
+                        ...window.history.state,
+                        aaniOverlayRestore: {
+                          type: 'popularity-gifts',
+                          targetUserId: userId,
+                          logOpen: true,
+                          scrollTop,
+                        },
+                      },
+                      '',
+                    );
+                  } catch {
+                    /* تجاهل فشل التاريخ */
+                  }
+                  releaseOverlayBackForNavigation();
+                  closeLog();
+                  onClose();
+                };
                 return (
                   <li
                     key={item.id}
                     className="flex items-center gap-2 rounded-lg border border-transparent p-2 hover:border-[#3A3A3E]/60 transition"
                   >
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-white text-right truncate">
-                        {sender ? displayName(sender) : 'مُرسل'}
-                      </p>
-                      <p className="text-xs text-zinc-400 text-right">
-                        {gift ? `${getGiftDisplayName(gift.name)} · ${gift.popularity_points} نقطة شعبية` : 'هدية'}
-                      </p>
-                    </div>
+                    {senderId ? (
+                      <Link
+                        href={`/profile/${encodeURIComponent(senderId)}`}
+                        onClick={handleOpenSender}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-right transition hover:opacity-90"
+                        aria-label={`فتح ملف ${sender ? displayName(sender) : 'مُرسل'}`}
+                      >
+                        <Avatar profile={sender} />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-white text-right truncate">
+                            {sender ? displayName(sender) : 'مُرسل'}
+                          </p>
+                          <p className="text-xs text-zinc-400 text-right">
+                            {gift ? `${getGiftDisplayName(gift.name)} · ${gift.popularity_points} نقطة شعبية` : 'هدية'}
+                          </p>
+                        </div>
+                      </Link>
+                    ) : (
+                      <div className="flex min-w-0 flex-1 items-center gap-2 text-right">
+                        <Avatar profile={sender} />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-white text-right truncate">
+                            {sender ? displayName(sender) : 'مُرسل'}
+                          </p>
+                          <p className="text-xs text-zinc-400 text-right">
+                            {gift ? `${getGiftDisplayName(gift.name)} · ${gift.popularity_points} نقطة شعبية` : 'هدية'}
+                          </p>
+                        </div>
+                      </div>
+                    )}
                     <p className="text-xs text-zinc-500 shrink-0 text-left">
                       {formatDate(item.created_at)}
                     </p>

@@ -625,6 +625,25 @@ export default function ProfilePage({
   // إجمالي الشعبية يُجلب عبر استعلام خفيف من دالة RPC آمنة في الخادم (مجموع نقاط الهدايا المستلمة).
   const [popularity, setPopularity] = useState<number | null>(null);
   const [showPopularitySheet, setShowPopularitySheet] = useState(false);
+  const [popularityRestore, setPopularityRestore] = useState<{ logOpen: boolean; scrollTop: number } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const state = window.history.state as { aaniOverlayRestore?: any } | null;
+    const restore = state?.aaniOverlayRestore;
+    if (restore?.type === 'popularity-gifts' && restore.targetUserId === activeUserId) {
+      setPopularityRestore({ logOpen: !!restore.logOpen, scrollTop: Number(restore.scrollTop) || 0 });
+      setShowPopularitySheet(true);
+      try {
+        const base = { ...(window.history.state || {}) };
+        delete base.aaniOverlayRestore;
+        window.history.replaceState(base, '');
+      } catch {
+        /* تجاهل */
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeUserId]);
   // قصص صاحب هذا الملف النشطة: تُستخدم لحلقة الصورة في الرأس فقط.
   const [profileStoryIds, setProfileStoryIds] = useState<string[]>([]);
   const [profileActionBusy, setProfileActionBusy] = useState(false);
@@ -3473,6 +3492,8 @@ export default function ProfilePage({
         currentUserId={currentUserId}
         onClose={() => setShowPopularitySheet(false)}
         onPopularityChange={value => setPopularity(value)}
+        initialLogOpen={popularityRestore?.logOpen}
+        initialLogScrollTop={popularityRestore?.scrollTop}
       />
 
       {avatarLightboxSrc && typeof document !== 'undefined' && createPortal(
