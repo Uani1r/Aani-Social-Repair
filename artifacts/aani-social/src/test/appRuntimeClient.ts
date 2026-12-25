@@ -582,8 +582,12 @@ type SessionRaceFixture = { delayMs?: number; reject?: boolean };
 
 function readSessionRaceFixture(): SessionRaceFixture | null {
   if (typeof window === 'undefined') return null;
-  const fixture = (window as unknown as { __aaniGetSessionRace?: unknown }).__aaniGetSessionRace;
+  const holder = window as unknown as { __aaniGetSessionRace?: unknown };
+  const fixture = holder.__aaniGetSessionRace;
   if (!fixture || typeof fixture !== 'object') return null;
+  // تُستهلك مرة واحدة: تخصيص التأخير لنداء استعادة جلسة التطبيق الأول وحده،
+  // فلا تتأثر به نداءات MFA/الشل اللاحقة.
+  holder.__aaniGetSessionRace = undefined;
   const record = fixture as { delayMs?: unknown; reject?: unknown };
   return {
     delayMs: typeof record.delayMs === 'number' ? record.delayMs : undefined,
