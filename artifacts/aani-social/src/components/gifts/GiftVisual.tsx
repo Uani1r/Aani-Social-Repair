@@ -1,4 +1,5 @@
 import FlowerBouquetGiftAnimation from '@/components/gifts/FlowerBouquetGiftAnimation';
+import GoldenCrownGiftAnimation from '@/components/gifts/GoldenCrownGiftAnimation';
 import GoldenLionGiftAnimation from '@/components/gifts/GoldenLionGiftAnimation';
 import { SignedImage } from '@/components/SignedMedia';
 import { cn } from '@/lib/utils';
@@ -8,6 +9,7 @@ import { cn } from '@/lib/utils';
  *
  * - «باقة ورد» → FlowerBouquetGiftAnimation (Canvas التفاعلي).
  * - «الأسد الذهبي» → GoldenLionGiftAnimation (SVG الأصلي المتحرك).
+ * - «التاج الذهبي» (المخزَّن باسم «تاج ذهبي») → GoldenCrownGiftAnimation (SVG المتحرك).
  * - بقية الهدايا → image_url عبر SignedImage الحالية.
  * - بلا صورة → الرمز الاحتياطي الحالي فقط.
  *
@@ -16,6 +18,7 @@ import { cn } from '@/lib/utils';
  */
 export const FLOWER_BOUQUET_GIFT_NAME = 'باقة ورد';
 export const GOLDEN_LION_GIFT_NAME = 'الأسد الذهبي';
+export const GOLDEN_CROWN_GIFT_NAME = 'تاج ذهبي';
 
 export const isFlowerBouquetGiftName = (name?: string | null): boolean =>
   (name ?? '').trim() === FLOWER_BOUQUET_GIFT_NAME;
@@ -23,8 +26,11 @@ export const isFlowerBouquetGiftName = (name?: string | null): boolean =>
 export const isGoldenLionGiftName = (name?: string | null): boolean =>
   (name ?? '').trim() === GOLDEN_LION_GIFT_NAME;
 
+export const isGoldenCrownGiftName = (name?: string | null): boolean =>
+  (name ?? '').trim() === GOLDEN_CROWN_GIFT_NAME;
+
 export const isAnimatedGiftName = (name?: string | null): boolean =>
-  isFlowerBouquetGiftName(name) || isGoldenLionGiftName(name);
+  isFlowerBouquetGiftName(name) || isGoldenLionGiftName(name) || isGoldenCrownGiftName(name);
 
 /** رموز الهدايا الاحتياطية عند عدم توفر صورة من كتالوج قاعدة البيانات. */
 export const giftEmoji = (name?: string | null): string => {
@@ -82,6 +88,14 @@ export default function GiftVisual({
     return (
       <span className={frameClass} data-gift-visual="golden-lion">
         <GoldenLionGiftAnimation className="h-full w-full" />
+      </span>
+    );
+  }
+
+  if (isGoldenCrownGiftName(name)) {
+    return (
+      <span className={frameClass} data-gift-visual="golden-crown">
+        <GoldenCrownGiftAnimation className="h-full w-full" />
       </span>
     );
   }
