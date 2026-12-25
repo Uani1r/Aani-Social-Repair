@@ -366,6 +366,14 @@ test('طبقة الرسم أسفل صف الصورة الشخصية وخلفية
     PROFILE_PAGE.includes('relative z-20 flex items-end justify-between px-4 pb-2'),
     'حاوية صف الصورة الشخصية z-20 كما هي',
   );
+  // الاعتماد الحقيقي على ترتيب DOM: مساحة الرأس عليها isolation: isolate فتحصر
+  // z-20 داخلها؛ لذلك الطبقة تُركَّب داخلها بعد الغلاف وقبل صف الصورة.
+  const stageIndex = PROFILE_PAGE.indexOf('data-rose-stage="true"');
+  const layerIndex = PROFILE_PAGE.indexOf('<ProfileCinematicEntry active={cinematicEntry.active} />');
+  const rowIndex = PROFILE_PAGE.indexOf('relative z-20 flex items-end justify-between px-4 pb-2');
+  assert.ok(stageIndex > 0 && layerIndex > stageIndex, 'طبقة الرسم داخل stacking context مساحة الرأس');
+  assert.ok(rowIndex > layerIndex, 'طبقة الرسم قبل صف الصورة الشخصية في DOM (أسفلها)');
+  assert.match(PROFILE_CSS, /\.aani-profile-hero\s*\{[^}]*isolation:\s*isolate/, 'مساحة الرأس تحصر الطبقات');
   const ringRule = /\.profile-story-ring\s*\{([^}]*)\}/.exec(PROFILE_CSS);
   assert.ok(ringRule, 'قاعدة إطار الصورة الشخصية موجودة');
   assert.match(ringRule![1], /background-color:\s*#000\b/, 'خلفية الإطار معتمة بالأسود');

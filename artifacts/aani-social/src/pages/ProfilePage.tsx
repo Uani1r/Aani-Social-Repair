@@ -2654,9 +2654,6 @@ export default function ProfilePage({
       onTouchCancel={pullRefreshHandlers.onTouchCancel}
       data-profile-cinematic-root={cinematicEntry.active ? 'active' : undefined}
     >
-      {/* طبقة رسم الحدود للحركة السينمائية: مثبَّتة فوق الصفحة، بلا أثر في
-          التدفق ولا في القياسات، وتُزال وحدها بعد انتهاء الحركة. */}
-      <ProfileCinematicEntry active={cinematicEntry.active} />
       <input ref={coverInputRef} type="file" accept="image/*" className="hidden" aria-label="اختيار صورة الغلاف" disabled={!isEditingProfile || profileSaving} onChange={event => handleProfileImageSelection('cover', event)} />
       <input ref={avatarInputRef} type="file" accept="image/*" className="hidden" aria-label="اختيار الصورة الشخصية" disabled={!isEditingProfile || profileSaving} onChange={event => handleProfileImageSelection('avatar', event)} />
 
@@ -3533,6 +3530,12 @@ export default function ProfilePage({
           </>
         )}
       </div>
+
+      {/* طبقة رسم الحدود للحركة السينمائية: داخل stacking context مساحة الرأس
+          (isolation: isolate) بعد الغلاف وقبل صف الصورة الشخصية (z-20)، فتقع
+          فوق الغلاف وتحت الصورة الشخصية تماماً؛ مثبَّتة بلا أثر في التدفق ولا
+          في القياسات، وتُزال وحدها بعد انتهاء الحركة. */}
+      <ProfileCinematicEntry active={cinematicEntry.active} />
 
       <div className="relative z-20 flex items-end justify-between px-4 pb-2">
         <div className="relative flex items-end gap-3">
