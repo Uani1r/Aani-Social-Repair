@@ -20,6 +20,7 @@ import VerifiedBadge from './VerifiedBadge';
 import { IDENTITY_BADGE_GAP_PX } from '@/lib/textLayout';
 import PostVideoPreview from './PostVideoPreview';
 import PostOptionsSheet from './PostOptionsSheet';
+import { adminDeletePost } from '@/features/admin-panel/services/rpc';
 import EditPostSheet from './EditPostSheet';
 import PostPrivacySheet from './PostPrivacySheet';
 import { supabase, supabaseConfigured, storageBucket } from '@/lib/supabase';
@@ -464,16 +465,25 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
 
   const handleDeletePost = async () => {
     if (!supabaseConfigured) return;
-    if (confirm('هل أنت تأكد من رغبتك في حذف هذا المنشور؟')) {
-      // حذف الصف فقط: جدول media_deletion_jobs (Trigger داخل نفس المعاملة)
-      // يسجّل روابط الوسائط، وWorker الخادم يحذف ملفات ImageKit بعد فحص المراجع.
+    if (!confirm('هل أنت تأكد من رغبتك في حذف هذا المنشور؟')) return;
+    // مسار المالك يبقى كما هو: حذف الصف بشرط الملكية، وTrigger
+    // media_deletion_jobs يسجّل روابط الوسائط لتنظيف ImageKit.
+    if (post.user_id === currentUserId) {
       const { error } = await supabase.from('posts').delete().eq('id', post.id).eq('user_id', currentUserId);
       if (error) {
         alert('تعذر حذف المنشور. حاول مرة أخرى.');
         return;
       }
       onRefresh();
+      return;
     }
+    // الحذف الإداري عبر RPC يتحقق من admin.content.moderate خادمياً.
+    const result = await adminDeletePost({ postId: post.id });
+    if (!result.ok || result.data?.ok !== true) {
+      alert('تعذر حذف المنشور. حاول مرة أخرى.');
+      return;
+    }
+    onRefresh();
   };
 
   const handlePromotePost = () => {

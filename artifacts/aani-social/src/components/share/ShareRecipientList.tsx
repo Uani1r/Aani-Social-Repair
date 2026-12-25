@@ -76,8 +76,8 @@ const ShareRecipientList = ({
             >
               <FitSingleLineName
                 text={displayName(user)}
-                className={`min-w-0 max-w-full text-center${user.is_verified === true ? ' user-identity-name' : ''}`}
-                contentClassName="text-center text-[10px] leading-4 text-zinc-300"
+                className={`min-w-0 max-w-full text-right${user.is_verified === true ? ' user-identity-name' : ''}`}
+                contentClassName="text-right text-[10px] leading-4 text-zinc-300"
                 keepBadgeInline={user.is_verified === true}
               >
                 {displayName(user)}

@@ -826,3 +826,46 @@ test('التعليقات والردود تحفظ is_verified من profiles حت�
   assert.match(drawer, /is_verified: currentUser\.is_verified === true/);
   assert.match(drawer, /is_verified: item\.profiles\.is_verified === true/);
 });
+
+test('محاذاة أسماء الحسابات الإنجليزية إلى اليمين مع بقاء اتجاه الحروف', () => {
+  const css = read('index.css');
+  const boxRule = css.match(/\.name-fit-box \{[^}]*\}/);
+  assert.ok(boxRule, 'قاعدة محاذاة صندوق الاسم موجودة');
+  assert.match(boxRule[0], /text-align:\s*right/, 'صندوق الاسم يميناً حتى للنص اللاتيني');
+  assert.equal(/text-align:\s*center/.test(boxRule[0]), false);
+  assert.equal(textDirectionOf('John Smith'), 'ltr', 'الإنجليزية تبقى ltr فلا تنقلب حروفها');
+  assert.equal(textDirectionOf('علي'), 'rtl');
+  assert.equal(textDirectionOf('علي Ali 2000'), 'auto', 'المختلط auto ولا يُفرض عليه اتجاه ثابت');
+  const fit = read('components/FitSingleLineName.tsx');
+  assert.match(fit, /const direction: FitNameDirection = dir \?\? textDirectionOf\(text\);/);
+  assert.equal(/const direction: FitNameDirection = 'rtl'/.test(fit), false, 'لا اتجاه ثابت' );
+  const share = read('components/share/ShareRecipientList.tsx');
+  assert.equal(share.includes('contentClassName="text-center'), false, 'اسم المستلم ليس في الوسط');
+  assert.match(share, /contentClassName="text-right/);
+  const messages = read('pages/MessagesPage.tsx');
+  assert.match(messages, /contentClassName="reply-inline-name text-right"/);
+  assert.match(messages, /contentClassName="reply-preview-name text-right"/);
+  assert.match(messages, /contentClassName="text-right"/);
+});
+
+test('شارة التوثيق في بطاقة الاقتراح ولوحة الحسابات وإشعارات البث', () => {
+  const card = read('components/UserSuggestionCard.tsx');
+  assert.match(card, /import VerifiedBadge/);
+  assert.match(card, /user\.is_verified === true \? 'user-identity-name-row-badge-inline'/);
+  assert.match(card, /keepBadgeInline=\{user\.is_verified === true\}/);
+  const core = read('lib/userSuggestionsCore.ts');
+  assert.match(core, /is_verified: boolean;/);
+  const migration = read('../supabase/migrations/20280130000001_aani_user_suggestions_add_verified.sql');
+  assert.match(migration, /is_verified boolean/);
+  assert.match(migration, /coalesce\(p\.is_verified, false\) as is_verified/);
+  const notifications = read('components/NotificationsModal.tsx');
+  assert.equal(
+    notifications.includes('item.actor?.is_verified === true || isAdminBroadcast'),
+    false,
+    'البث الإداري لا يمنح شارة توثيق',
+  );
+  assert.match(notifications, /item\.actor\?\.is_verified === true \? 'user-identity-name-row-badge-inline'/);
+  const accounts = read('features/admin-panel/components/console/AccountsSection.tsx');
+  assert.match(accounts, /row\.is_verified === true \? 'user-identity-name-row-badge-inline'/);
+  assert.match(accounts, /row\.is_verified === true \? \(\s*\n\s*<span className="user-identity-badge">/);
+});

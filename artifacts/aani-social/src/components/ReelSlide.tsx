@@ -14,6 +14,7 @@ import { useDoubleTap } from '@/hooks/useDoubleTap';
 import { Link } from 'wouter';
 import EditPostSheet from '@/components/EditPostSheet';
 import PostOptionsSheet from '@/components/PostOptionsSheet';
+import { adminDeletePost } from '@/features/admin-panel/services/rpc';
 import PostPrivacySheet from '@/components/PostPrivacySheet';
 import ShareSheet from '@/components/ShareSheet';
 import LikesListSheet from '@/components/LikesListSheet';
@@ -630,10 +631,20 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
 
   const deletePost = async () => {
     if (!supabaseConfigured || !window.confirm('هل أنت متأكد من رغبتك في حذف هذا الريل؟')) return;
-    // حذف الصف فقط: Trigger جدول media_deletion_jobs يسجّل روابط الوسائط
-    // وWorker الخادم يحذف ملفات ImageKit بعد فحص المراجع الحية.
-    const { error } = await supabase.from('posts').delete().eq('id', post.id).eq('user_id', currentUserId);
-    if (error) {
+    // مسار المالك: حذف الصف بشرط الملكية، وTrigger media_deletion_jobs
+    // يسجّل روابط الوسائط لتنظيف ImageKit بالآلية الحالية.
+    if (post.user_id === currentUserId) {
+      const { error } = await supabase.from('posts').delete().eq('id', post.id).eq('user_id', currentUserId);
+      if (error) {
+        alert('تعذر حذف الريل. حاول مرة أخرى.');
+        return;
+      }
+      onRefresh();
+      return;
+    }
+    // الحذف الإداري عبر RPC يتحقق من admin.content.moderate خادمياً.
+    const result = await adminDeletePost({ postId: post.id });
+    if (!result.ok || result.data?.ok !== true) {
       alert('تعذر حذف الريل. حاول مرة أخرى.');
       return;
     }

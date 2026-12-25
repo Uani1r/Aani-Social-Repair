@@ -963,18 +963,18 @@ export default function NotificationsModal({
             <span className="block text-[14px] leading-6" data-name-row="true">
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 gap-y-0.5">
                 <span
-                  className={`${item.actor?.is_verified === true || isAdminBroadcast ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                  className={`${item.actor?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
                   data-name-row="true"
                 >
                   <FitSingleLineName
                     text={actorName}
-                    className={`min-w-0 max-w-full${item.actor?.is_verified === true || isAdminBroadcast ? ' user-identity-name' : ''}`}
+                    className={`min-w-0 max-w-full${item.actor?.is_verified === true ? ' user-identity-name' : ''}`}
                     contentClassName="font-bold"
-                    keepBadgeInline={item.actor?.is_verified === true || isAdminBroadcast}
+                    keepBadgeInline={item.actor?.is_verified === true}
                   >
                     {actorName}
                   </FitSingleLineName>
-                  {item.actor?.is_verified === true || isAdminBroadcast ? (
+                  {item.actor?.is_verified === true ? (
                     <span className="user-identity-badge">
                       <VerifiedBadge />
                     </span>

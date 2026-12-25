@@ -29,6 +29,7 @@ import {
   consoleReviewQueue,
 } from '../../services/console';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import {
   ConsoleAvatar,
   ConsoleButton,
@@ -192,23 +193,45 @@ export default function MessagesReviewSection() {
                 <div className="aani-console-row__main">
                   <span className="aani-console-row__name">
                     <span>بلاغ #{shortId(row.id)}</span>
+                    <span
+                      className={`${row.reported.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                      data-name-row="true"
+                    >
                     <FitSingleLineName
                       text={displayName(row.reported.full_name, row.reported.username)}
-                      className="min-w-0 max-w-full"
-                      contentClassName="aani-console-row__name-text"
+                      className={`min-w-0 max-w-full${row.reported.is_verified === true ? ' user-identity-name' : ''}`}
+                      contentClassName="aani-console-row__name-text text-right"
+                      keepBadgeInline={row.reported.is_verified === true}
                     >
                       {displayName(row.reported.full_name, row.reported.username)}
                     </FitSingleLineName>
+                      {row.reported.is_verified === true ? (
+                        <span className="user-identity-badge">
+                          <VerifiedBadge />
+                        </span>
+                      ) : null}
+                    </span>
                   </span>
                   <span className="aani-console-row__meta flex min-w-0 flex-wrap items-center gap-x-1" data-name-row="true">
                     <span>المبلّغ</span>
-                    <FitSingleLineName
-                      text={displayName(row.reporter.full_name, row.reporter.username)}
-                      className="min-w-0 max-w-full"
-                      contentClassName="aani-console-row__meta"
+                    <span
+                      className={`${row.reporter.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                      data-name-row="true"
                     >
-                      {displayName(row.reporter.full_name, row.reporter.username)}
-                    </FitSingleLineName>
+                      <FitSingleLineName
+                        text={displayName(row.reporter.full_name, row.reporter.username)}
+                        className={`min-w-0 max-w-full${row.reporter.is_verified === true ? ' user-identity-name' : ''}`}
+                        contentClassName="aani-console-row__meta text-right"
+                        keepBadgeInline={row.reporter.is_verified === true}
+                      >
+                        {displayName(row.reporter.full_name, row.reporter.username)}
+                      </FitSingleLineName>
+                      {row.reporter.is_verified === true ? (
+                        <span className="user-identity-badge">
+                          <VerifiedBadge />
+                        </span>
+                      ) : null}
+                    </span>
                     {row.reporter.username ? (
                       <FitSingleLineName
                         text={`(${displayUsername(row.reporter.username)})`}

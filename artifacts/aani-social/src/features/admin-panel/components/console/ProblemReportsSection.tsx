@@ -29,6 +29,7 @@ import {
   StatusPill,
 } from './ui';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
 
 const STATUS_LABELS: Record<AdminProblemReportRow['status'], string> = {
   new: 'جديد',
@@ -157,13 +158,24 @@ export default function ProblemReportsSection({ panel }: { panel: UseAdminPanelR
                 <span className="aani-console-row__meta flex min-w-0 flex-wrap items-center gap-x-1" data-name-row="true">
                   {row.reporter ? (
                     <>
-                      <FitSingleLineName
-                        text={displayName(row.reporter.fullName, row.reporter.username)}
-                        className="min-w-0 max-w-full"
-                        contentClassName="aani-console-row__meta"
+                      <span
+                        className={`${row.reporter.isVerified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                        data-name-row="true"
                       >
-                        {displayName(row.reporter.fullName, row.reporter.username)}
-                      </FitSingleLineName>
+                        <FitSingleLineName
+                          text={displayName(row.reporter.fullName, row.reporter.username)}
+                          className={`min-w-0 max-w-full${row.reporter.isVerified === true ? ' user-identity-name' : ''}`}
+                          contentClassName="aani-console-row__meta text-right"
+                          keepBadgeInline={row.reporter.isVerified === true}
+                        >
+                          {displayName(row.reporter.fullName, row.reporter.username)}
+                        </FitSingleLineName>
+                        {row.reporter.isVerified === true ? (
+                          <span className="user-identity-badge">
+                            <VerifiedBadge />
+                          </span>
+                        ) : null}
+                      </span>
                       {row.reporter.username ? (
                         <FitSingleLineName
                           text={`@${row.reporter.username}`}

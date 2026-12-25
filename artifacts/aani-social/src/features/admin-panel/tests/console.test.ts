@@ -765,8 +765,12 @@ test('الورقة تربط الخيارات الأربعة بإجراءات خ�
   assert.match(accounts, /ADMIN_DELETE_CONFIRMATION_PHRASE/);
   // بيانات المستخدم تعرض الحالة الحقيقية للتوثيق.
   assert.match(accounts, /details\.verified \? 'موثّق' : 'غير موثّق'/);
-  // الصف يعرض الشارة من is_verified وحده.
-  assert.match(accounts, /row\.is_verified \? <VerifiedBadge \/> : null/);
+  // الصف يعرض الشارة من is_verified === true وحده في صف الشارة الموحّد (4px).
+  assert.match(accounts, /row\.is_verified === true \? 'user-identity-name-row-badge-inline' : ''/);
+  assert.match(
+    accounts,
+    /row\.is_verified === true \? \(\s*\n\s*<span className="user-identity-badge">\s*\n\s*<VerifiedBadge \/>/,
+  );
 });
 
 test('شارة التوثيق: المصدر is_verified وحده والشارة لا تُعرض بلا دليل', () => {

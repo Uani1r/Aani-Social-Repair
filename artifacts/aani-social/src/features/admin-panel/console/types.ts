@@ -97,6 +97,7 @@ export interface AdminAppealThread {
   username: string | null;
   full_name: string | null;
   avatar_url: string | null;
+  is_verified?: boolean;
   last_message: string | null;
   message_count: number;
 }
@@ -131,6 +132,7 @@ export interface AdminPostRecommendation {
   promoted_until: string | null;
   admin_username: string | null;
   admin_full_name: string | null;
+  admin_is_verified?: boolean;
 }
 
 /** صف منشور في قسم المحتوى والتوصية والترويج (من `aani_admin_list_posts`). */
@@ -140,6 +142,7 @@ export interface AdminPostRow {
   author_username: string | null;
   author_full_name: string | null;
   author_avatar_url: string | null;
+  author_is_verified?: boolean;
   content: string;
   post_type: 'text' | 'photo' | 'reel' | string;
   destination: 'feed' | 'reels' | string;
@@ -209,6 +212,7 @@ export interface AdminReportRow {
   reporter_username: string | null;
   reporter_full_name: string | null;
   reporter_avatar_url: string | null;
+  reporter_is_verified?: boolean;
   target_user_id: string | null;
   target_source: AdminReportTargetSource;
   /** هل هناك هدف موثوق يمكن عرضه وربطه؟ */
@@ -216,6 +220,7 @@ export interface AdminReportRow {
   target_username: string | null;
   target_full_name: string | null;
   target_avatar_url: string | null;
+  target_is_verified?: boolean;
   target_excerpt: string | null;
   target_content_id: string | null;
   content_available: boolean;
@@ -314,6 +319,7 @@ export interface AdminMessageReportParty {
   username: string | null;
   full_name: string | null;
   avatar_url: string | null;
+  is_verified?: boolean;
 }
 
 /** صفّ بلاغ رسالة حقيقي من public.message_reports (لا محادثات، لا نص). */
@@ -392,8 +398,10 @@ export interface AdminAuditRow {
   actor_user_id: string;
   actor_username: string | null;
   actor_full_name: string | null;
+  actor_is_verified?: boolean;
   target_username: string | null;
   target_full_name: string | null;
+  target_is_verified?: boolean;
 }
 
 export interface AdminAuditPage {
@@ -474,6 +482,7 @@ export interface AdminProblemReportReporter {
   fullName: string | null;
   username: string | null;
   avatarUrl: string | null;
+  isVerified?: boolean;
 }
 
 export interface AdminProblemReportRow {

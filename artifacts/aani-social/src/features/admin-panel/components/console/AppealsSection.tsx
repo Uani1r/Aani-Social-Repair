@@ -31,6 +31,7 @@ import { fetchAppealAttachments, reviewAppeal } from '../../services/rpc';
 import { appealAttachmentSignedUrl } from '../../services/appealAttachments';
 import AppealImageViewer from './AppealImageViewer';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import {
   ConsoleAvatar,
   ConsoleButton,
@@ -258,13 +259,24 @@ export default function AppealsSection() {
                 <ConsoleAvatar url={row.avatar_url} />
                 <div className="aani-console-row__main">
                   <span className="aani-console-row__name">
-                    <FitSingleLineName
-                      text={displayName(row.full_name, row.username)}
-                      className="min-w-0 max-w-full"
-                      contentClassName="aani-console-row__name-text"
+                    <span
+                      className={`${row.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                      data-name-row="true"
                     >
-                      {displayName(row.full_name, row.username)}
-                    </FitSingleLineName>
+                      <FitSingleLineName
+                        text={displayName(row.full_name, row.username)}
+                        className={`min-w-0 max-w-full${row.is_verified === true ? ' user-identity-name' : ''}`}
+                        contentClassName="aani-console-row__name-text text-right"
+                        keepBadgeInline={row.is_verified === true}
+                      >
+                        {displayName(row.full_name, row.username)}
+                      </FitSingleLineName>
+                      {row.is_verified === true ? (
+                        <span className="user-identity-badge">
+                          <VerifiedBadge />
+                        </span>
+                      ) : null}
+                    </span>
                     <FitSingleLineName
                       text={displayUsername(row.username)}
                       dir="ltr"
