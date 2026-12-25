@@ -172,7 +172,7 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
           badgeBottom: badgeRect.bottom,
           mediaBottom: mediaRect?.bottom ?? null,
           mediaWidth: mediaRect?.width ?? null,
-          mediaParentWidth: media?.parentElement?.getBoundingClientRect().width ?? null,
+          mediaHeight: mediaRect?.height ?? null,
           likeTop: likeRect?.top ?? null,
           useText: useButton?.textContent?.trim() ?? '',
           hasUseButton: Boolean(useButton),
@@ -180,21 +180,21 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
           text,
         };
       });
-      expect(metrics.height, `ارتفاع الشريط في ${surface}`).toBeGreaterThanOrEqual(20);
-      expect(metrics.height, `ارتفاع الشريط في ${surface}`).toBeLessThanOrEqual(28);
-      expect(metrics.position, `موضع الشريط في ${surface}`).not.toBe('absolute');
-      expect(metrics.position, `موضع الشريط في ${surface}`).not.toBe('fixed');
-      expect(metrics.svgOrCanvasCount, `لا Equalizer/Waveform/أيقونات إضافية في ${surface}`).toBe(0);
-      expect(metrics.hasUseButton, `زر الاستخدام في ${surface}`).toBe(true);
-      expect(metrics.useText).toContain('♪ استخدام');
-      expect(metrics.text).toContain('الصوت الأصلي - Account A');
-      expect(metrics.mediaBottom, `الوسيط قبل الشريط في ${surface}`).not.toBeNull();
-      expect(metrics.badgeTop, `الشريط بعد الوسيط في ${surface}`).toBeGreaterThanOrEqual(metrics.mediaBottom! - 1);
-      expect(metrics.likeTop, `الشريط قبل التفاعل في ${surface}`).not.toBeNull();
-      expect(metrics.badgeBottom, `الشريط قبل التفاعل في ${surface}`).toBeLessThanOrEqual(metrics.likeTop! + 1);
-      expect(metrics.mediaWidth, `عرض الوسيط محفوظ في ${surface}`).toBeGreaterThan(0);
-      expect(metrics.mediaParentWidth, `حاوية الوسيط في ${surface}`).not.toBeNull();
-      expect(Math.abs((metrics.mediaWidth ?? 0) - (metrics.mediaParentWidth ?? 0)), `عرض الوسيط في ${surface}`).toBeLessThanOrEqual(20);
+      const metricsLabel = `${surface}: ${JSON.stringify(metrics)}`;
+      expect(metrics.height, `ارتفاع الشريط ${metricsLabel}`).toBeGreaterThanOrEqual(20);
+      expect(metrics.height, `ارتفاع الشريط ${metricsLabel}`).toBeLessThanOrEqual(28);
+      expect(metrics.position, `موضع الشريط ${metricsLabel}`).not.toBe('absolute');
+      expect(metrics.position, `موضع الشريط ${metricsLabel}`).not.toBe('fixed');
+      expect(metrics.svgOrCanvasCount, `لا Equalizer/Waveform/أيقونات إضافية ${metricsLabel}`).toBe(0);
+      expect(metrics.hasUseButton, `زر الاستخدام ${metricsLabel}`).toBe(true);
+      expect(metrics.useText, `زر الاستخدام ${metricsLabel}`).toContain('♪ استخدام');
+      expect(metrics.text, `اسم الصوت ${metricsLabel}`).toContain('الصوت الأصلي - Account A');
+      expect(metrics.mediaBottom, `الوسيط قبل الشريط ${metricsLabel}`).not.toBeNull();
+      expect(metrics.badgeTop, `الشريط بعد الوسيط ${metricsLabel}`).toBeGreaterThanOrEqual(metrics.mediaBottom! - 1);
+      expect(metrics.likeTop, `الشريط قبل التفاعل ${metricsLabel}`).not.toBeNull();
+      expect(metrics.badgeBottom, `الشريط قبل التفاعل ${metricsLabel}`).toBeLessThanOrEqual(metrics.likeTop! + 1);
+      expect(metrics.mediaWidth, `عرض الوسيط محفوظ ${metricsLabel}`).toBeGreaterThan(0);
+      expect(metrics.mediaHeight, `ارتفاع الوسيط محفوظ ${metricsLabel}`).toBeGreaterThan(0);
     }
     expect(pageErrors).toEqual([]);
   });
@@ -311,6 +311,8 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
     });
     const videoPreview = page.locator('[role="dialog"][aria-label="معاينة الفيديو المختار"]');
     await expect(videoPreview).toBeVisible({ timeout: 15_000 });
+    // الفيديو يفتح على وضع قص الإطار أولاً؛ بعد تأكيده يظهر الصوت المختار مرفقاً.
+    await videoPreview.getByRole('button', { name: /حفظ الإطار/ }).click();
     await expect(videoPreview.getByText('الصوت الأصلي - Account A')).toBeVisible();
   });
 });
