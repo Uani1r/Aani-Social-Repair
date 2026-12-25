@@ -336,23 +336,39 @@ test('منطق الرسم في طبقة منفصلة: لا يضيف عنصراً
   assert.match(MODULE_TSX, /if \(!profileUserId \|\| eligibility !== 'unknown'\) return;/);
 });
 
-test('عنوان «أبرز القصص» يستخدم حركة اسم المستخدم حرفياً وغير المستحق بلا حركة', () => {
-  const usernameRule = /\[data-profile-cinematic-root='active'\] \.profile-header-username\s*\{([^}]*)\}/
+test('عنوان «أبرز القصص» يستخدم كشف المعلومات (profile-info-reveal) لا pce-username', () => {
+  // لا قاعدة حركة مستقلة لـ .profile-highlights-title بعد الآن: العنوان يشارك
+  // .profile-info-reveal timing (مرحلة التفاصيل) rather than pce-username.
+  const independentRule = /\[data-profile-cinematic-root='active'\] \.profile-highlights-title\s*\{[^}]*\}/
     .exec(CSS_NO_COMMENTS);
-  const titleRule = /\[data-profile-cinematic-root='active'\] \.profile-highlights-title\s*\{([^}]*)\}/
-    .exec(CSS_NO_COMMENTS);
-  assert.ok(usernameRule && titleRule, 'قاعدتا اسم المستخدم وعنوان أبرز القصص موجودتان');
-  assert.equal(titleRule![1].trim(), usernameRule![1].trim(), 'نفس keyframes والمدة والتأخير والاتجاه وclip-path');
-  assert.match(titleRule![1], /animation:\s*pce-username var\(--pce-user-dur\) cubic-bezier\(0\.22, 0\.61, 0\.36, 1\) var\(--pce-user\) both/);
-  assert.equal(Number(CSS_NO_COMMENTS.match(/--pce-user-dur:\s*(\d+)ms/)![1]), 400, 'المدة 400ms');
-  assert.equal(Number(CSS_NO_COMMENTS.match(/--pce-user:\s*(\d+)ms/)![1]), 1000, 'التأخير 1000ms');
-  // الكلاس المخصص على العنوان نفسه وحده، والنص والتنسيق والموضع كما هي.
+  assert.equal(independentRule, null, 'لا حركة مستقلة pce-username على العنوان');
+
+  // العنوان يحمل .profile-info-reveal في الصفحة، فيرث timing التفاصيل.
   assert.ok(
-    PROFILE_PAGE.includes('<h2 className="text-sm font-bold text-[#F7F9F9] profile-highlights-title">أبرز القصص</h2>'),
-    'العنوان نفسه يحمل الكلاس المخصص دون تغيير نصه أو تنسيقه',
+    PROFILE_PAGE.includes('<h2 className="text-sm font-bold text-[#F7F9F9] profile-highlights-title profile-info-reveal">أبرز القصص</h2>'),
+    'العنوان يحمل .profile-info-reveal',
   );
+
+  // قواعد .profile-info-reveal تستخدم --pce-details و --pce-details-dur.
+  const rules = Array.from(
+    CSS_NO_COMMENTS.matchAll(/([^{}]+)\{([^{}]*)\}/g),
+  ).filter(match => match[1].includes('.profile-info-reveal'));
+  const timed = rules
+    .map(match => match[2])
+    .filter(body => /animation\s*:\s*pce-info-reveal/.test(body));
+  assert.ok(timed.length >= 1, 'للكلاس قاعدة حركة');
+  for (const body of timed) {
+    assert.match(body, /var\(--pce-details-dur\)/, 'نفس مدة المرحلة الثالثة');
+    assert.match(body, /var\(--pce-details\)/, 'نفس لحظة البدء');
+    assert.match(body, /animation:\s*pce-info-reveal/, 'نفس الإطار المفتاحي');
+  }
+
+  // التوقيت: التفاصيل after الاسم (لا يسبق الاسم).
+  assert.ok(CINEMATIC_ENTRY_TIMELINE.username < CINEMATIC_ENTRY_TIMELINE.details,
+    'مرحلة التفاصيل بعد مرحلة الاسم');
+
   const media = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/.exec(CSS_NO_COMMENTS);
-  assert.ok(media && media[1].includes('.profile-highlights-title'), 'العنوان داخل تقليل الحركة');
+  assert.ok(media && media[1].includes('.profile-info-reveal'), 'العنوان داخل تقليل الحركة (عبر .profile-info-reveal)');
 });
 
 test('طبقة الرسم أسفل صف الصورة الشخصية وخلفية إطارها سوداء معتمة', () => {

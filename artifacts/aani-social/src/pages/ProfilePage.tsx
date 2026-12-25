@@ -3766,7 +3766,7 @@ export default function ProfilePage({
       {!isPrivateLocked && (own || profileHighlights.length > 0) && (
         <div className="mb-2 mt-6 px-4 profile-highlights-reveal">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#F7F9F9] profile-highlights-title">أبرز القصص</h2>
+            <h2 className="text-sm font-bold text-[#F7F9F9] profile-highlights-title profile-info-reveal">أبرز القصص</h2>
           </div>
           <ProfileHighlightsRow
             collections={profileHighlights}
