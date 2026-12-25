@@ -462,7 +462,7 @@ jobs:
       # جلسة التطبيق: الشارة المقروءة تُحفظ في حالة الملف بعد الدمج مع الحقول
       # الشرطية والتفضيلات، ولا يُطبَّق `data` الأصلي (اختبار رجعي).
       - name: Unit tests @workspace/aani-social (app session profile load)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileLoad.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileLoad.test.ts ./src/lib/offlineProfileCache.test.ts
 
       # التعطيل والطعون: النص (5 أحرف) والمرفق (PNG/JPG/WEBP ≤10MB) والقرار
       # الواحد وإعادة التحقق الدورية وربط الشاشة بالخادم (منطق خالص). وسياسة

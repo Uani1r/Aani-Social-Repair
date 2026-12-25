@@ -5,6 +5,8 @@ import { Route, Router as WouterRouter, Switch } from 'wouter';
 
 import GlobalErrorToast from '@/components/GlobalErrorToast';
 import AaniBrandLogo from '@/components/AaniBrandLogo';
+import { SkeletonBlock, SkeletonCircle, SkeletonLine } from '@/components/Skeletons';
+import type { Profile } from '@/lib/types';
 import AaniWelcomeAnimation from '@/components/branding/AaniWelcomeAnimation';
 import {
   aaniWelcomeAlreadyShown,
@@ -12,7 +14,6 @@ import {
 } from '@/components/branding/aaniWelcomeTimeline';
 import PublishErrorPanel, { PublishErrorBadge } from '@/components/PublishErrorPanel';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { SkeletonBlock, SkeletonCircle, SkeletonLine } from '@/components/Skeletons';
 import CommentsDrawer from '@/components/CommentsDrawer';
 import PasswordRecoverySheet from '@/components/PasswordRecoverySheet';
 import NotificationsModal from '@/components/NotificationsModal';
@@ -76,6 +77,127 @@ function BrandLoadingScreen() {
   return (
     <div className="loading-screen">
       <AaniBrandLogo className="loading-brand-logo" background />
+    </div>
+  );
+}
+
+/**
+ * فشل استعادة الجلسة من آلية Supabase نفسها: حالة غير محسومة، لا تسجيل خروج
+ * ولا دخول بلا جلسة. هيكل انتظار مع إعادة محاولة (تُعاد تلقائياً عند عودة الاتصال).
+ */
+function SessionRestoreScreen({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div
+      dir="rtl"
+      className="loading-screen"
+      role="status"
+      aria-label="جارٍ استعادة الجلسة…"
+      data-testid="session-restore-screen"
+      style={{ padding: '24px', textAlign: 'center', lineHeight: 1.9 }}
+    >
+      <AaniBrandLogo className="loading-brand-logo" background />
+      <div
+        aria-hidden="true"
+        style={{ marginTop: '16px', width: '100%', maxWidth: '360px', display: 'flex', flexDirection: 'column', gap: '12px' }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <SkeletonCircle className="h-12 w-12" />
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <SkeletonLine width="w-1/2" />
+            <SkeletonLine width="w-1/3" />
+          </div>
+        </div>
+        <SkeletonBlock className="h-28 w-full rounded-2xl" />
+        <SkeletonLine width="w-full" />
+        <SkeletonLine width="w-5/6" />
+      </div>
+      <button
+        type="button"
+        data-testid="session-restore-retry"
+        style={{ marginTop: '16px', padding: '12px 20px' }}
+        onClick={onRetry}
+      >
+        إعادة المحاولة
+      </button>
+    </div>
+  );
+}
+
+/**
+ * معاينة Offline آمنة للقراءة فقط: تعرض الهوية المحفوظة من الخادم سابقاً
+ * وبياناتها العامة الدنيا، وهياكل Skeleton لبقية المحتوى. لا تُركَّب القشرة
+ * ولا الصفحات المحمية ولا أدوات الإدارة/المالية، ولا تعرض أي عملية كتابة.
+ */
+function OfflinePreviewScreen({ profile, onRetry }: { profile: Profile | null; onRetry: () => void }) {
+  const name = profile?.full_name || profile?.display_name || profile?.username || '';
+  const username = profile?.username ? `@${profile.username.replace(/^@+/, '')}` : '';
+  return (
+    <div
+      dir="rtl"
+      className="loading-screen"
+      role="status"
+      data-testid="offline-preview"
+      data-readonly="true"
+      style={{ padding: '24px', lineHeight: 1.9, textAlign: 'right' }}
+    >
+      <div style={{ width: '100%', maxWidth: '520px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <AaniBrandLogo className="loading-brand-logo" background />
+        </div>
+        <div
+          data-testid="offline-preview-profile"
+          style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '12px', borderRadius: '16px', border: '1px solid rgba(255,255,255,.12)', background: 'rgba(255,255,255,.04)' }}
+        >
+          <div
+            aria-hidden="true"
+            style={{ width: '48px', height: '48px', borderRadius: '999px', display: 'grid', placeItems: 'center', background: '#fff', color: '#000', fontWeight: 700, fontSize: '16px', flexShrink: 0 }}
+          >
+            {(name || '؟').trim().charAt(0)}
+          </div>
+          <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            <span data-testid="offline-preview-name" style={{ fontWeight: 700, fontSize: '15px', color: '#fafafa', overflowWrap: 'anywhere' }}>
+              {name}
+            </span>
+            {username && (
+              <span data-testid="offline-preview-username" dir="ltr" style={{ fontSize: '12px', color: '#a8a8a8' }}>
+                {username}
+              </span>
+            )}
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <span
+            data-testid="offline-preview-badge"
+            style={{ padding: '4px 10px', borderRadius: '999px', border: '1px solid rgba(255,255,255,.18)', fontSize: '12px', color: '#fafafa' }}
+          >
+            معاينة دون اتصال
+          </span>
+          <button
+            type="button"
+            data-testid="offline-preview-retry"
+            onClick={onRetry}
+            style={{ padding: '8px 14px', borderRadius: '10px', border: '1px solid rgba(255,255,255,.18)', background: 'transparent', color: '#fafafa', cursor: 'pointer' }}
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+        <p data-testid="offline-preview-note" style={{ margin: 0, fontSize: '12px', color: '#a8a8a8' }}>
+          البيانات المعروضة محفوظة من آخر تحميل ناجح لهذا الحساب. الوضع للقراءة فقط ولا يتيح النشر أو الرسائل أو التعديل حتى تعود الاتصال ويُتحقق من الحساب من الخادم.
+        </p>
+        <div aria-hidden="true" data-testid="offline-preview-skeleton" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <SkeletonBlock className="h-40 w-full rounded-2xl" />
+          <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+            <SkeletonCircle className="h-10 w-10" />
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <SkeletonLine width="w-1/2" />
+              <SkeletonLine width="w-1/3" />
+            </div>
+          </div>
+          <SkeletonBlock className="h-44 w-full rounded-2xl" />
+          <SkeletonLine width="w-full" />
+          <SkeletonLine width="w-2/3" />
+        </div>
+      </div>
     </div>
   );
 }
@@ -180,6 +302,8 @@ function App() {
   const {
     authLoading,
     authResolved,
+    sessionRestoreError,
+    retrySessionRestore,
     user,
     profile,
     setProfile,
@@ -187,6 +311,7 @@ function App() {
     passwordRecovery,
     clearPasswordRecovery,
     profileState,
+    offlinePreview,
     onboarding,
     reloadProfile,
   } = useAppSession();
@@ -325,7 +450,7 @@ function App() {
    */
   const handleOnboardingCompleted = useCallback(async () => {
     const outcome = await reloadProfile();
-    if (outcome.profileState === 'ready' && outcome.onboardingComplete) return { ok: true };
+    if (outcome.ok && outcome.profileState === 'ready' && outcome.onboardingComplete) return { ok: true };
     return {
       ok: false,
       message: outcome.profileState === 'failed'
@@ -362,7 +487,7 @@ function App() {
   // الدنيا وجاهزية البوابة معاً (welcomeReady)، وتبقى BrandLoadingScreen
   // مكانها في الانتظار والأخطاء تحتها. مرة واحدة لكل تشغيل بارد: إعادة تصيير
   // React أو تحديث حالة الجلسة لا يعيدانها.
-  const welcomeReady = !authPending && gate !== 'loading';
+  const welcomeReady = Boolean(sessionRestoreError) || (!authPending && gate !== 'loading');
   const [welcomeVisible, setWelcomeVisible] = useState(() => !aaniWelcomeAlreadyShown());
   useEffect(() => {
     markAaniWelcomeShown();
@@ -376,12 +501,23 @@ function App() {
     && Boolean(user)
     && mfaGate.state.status === 'allowed'
     && suspensionGate.screen !== 'suspended'
+    && !offlinePreview
     && welcomeReady
     && !welcomeVisible;
   useEffect(() => {
     if (!appReady || !user) return;
     void nativePush.onFirstEntry(user.id).catch(() => undefined);
   }, [appReady, user?.id, nativePush]);
+  // عند عودة الاتصال: إعادة تقييم MFA (صامتة إن كانت الحالة السابقة معروضة،
+  // أو إعادة محاولة إن كانت unavailable) قبل الاعتماد على استعادة التطبيق.
+  useEffect(() => {
+    if (!user?.id || typeof window === 'undefined') return undefined;
+    const retryMfa = () => {
+      void mfaGate.refresh();
+    };
+    window.addEventListener('online', retryMfa);
+    return () => window.removeEventListener('online', retryMfa);
+  }, [user?.id, mfaGate.refresh]);
   const welcomeOverlay = welcomeVisible ? (
     <AaniWelcomeAnimation ready={welcomeReady} onFinished={handleWelcomeFinished} />
   ) : null;
@@ -409,7 +545,13 @@ function App() {
   // فلا تُعاد تركيبها ولا تُعاد حركتها عند انتقال البوابة من الانتظار إلى الوجهة.
   let content: ReactNode;
   if (authPending) {
-    content = (
+    content = sessionRestoreError ? (
+      <>
+        <SessionRestoreScreen onRetry={retrySessionRestore} />
+        <GlobalErrorToast />
+        <Toaster position="top-center" duration={10000} theme={resolvedTheme === 'light' ? 'light' : 'dark'} />
+      </>
+    ) : (
       <>
         <BrandLoadingScreen />
         <GlobalErrorToast />
@@ -471,6 +613,11 @@ function App() {
           <ProfileLoadErrorScreen
             onRetry={() => void reloadProfile()}
             onSignOut={() => void handleSignOut()}
+          />
+        ) : offlinePreview && gate === 'app' ? (
+          <OfflinePreviewScreen
+            profile={profile}
+            onRetry={() => void reloadProfile()}
           />
         ) : gate === 'onboarding' ? (
           // مستخدم غير مكتمل (Google جديد أو ملف غائب): واجهة الإكمال وحدها،

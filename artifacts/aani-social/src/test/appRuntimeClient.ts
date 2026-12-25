@@ -25,10 +25,10 @@ export type AppRuntimeConfig = {
   profileFails: boolean;
   /** حساب جديد لم يكمل التسجيل: يُختبر مسار onboarding (بوابة الإكمال). */
   onboardingIncomplete?: boolean;
-  /** حالة MFA: مطلوبة (aal1 مع عامل مؤكد → شاشة التحدي)، معلّقة (طلب لا يُحسم → بوابة تنتظر)، أو switch (الحساب A مسموح والحساب B معلّق). */
-  mfaFixture?: 'required' | 'pending' | 'switch';
-  /** حالة التعطيل: حساب معلّق، أو تحقق معلّق (بوابة تنتظر)، أو فشل تحقق. */
-  suspensionFixture?: 'suspended' | 'pending' | 'error';
+  /** حالة MFA: مطلوبة (aal1 مع عامل مؤكد → شاشة التحدي)، معلّقة (طلب لا يُحسم → بوابة تنتظر)، unavailable (فشل قراءة)، أو switch (الحساب A مسموح والحساب B معلّق). */
+  mfaFixture?: 'required' | 'pending' | 'error' | 'switch';
+  /** حالة التعطيل: حساب معلّق، أو تحقق معلّق (بوابة تنتظر)، أو فشل تحقق، أو تعطيل مؤكد ثم فشل/إلغاء في الطلبات التالية. */
+  suspensionFixture?: 'suspended' | 'pending' | 'error' | 'suspended-then-fail' | 'suspended-then-clear';
   /** تفضيل خط الحساب في aani_my_preferences: يُختبر الافتراضي القديم والتفضيلات القديمة. */
   fontFixture?: 'alexandria' | 'cairo' | 'tajawal';
   /** فشل جلب رسائل المحادثة: يُختبر أنّ عطل التحميل لا يُسقط التطبيق. */
@@ -134,7 +134,7 @@ type RpcFixtures = {
   currentUserId: string;
   reelsAdsFixture: boolean;
   onboardingIncomplete: boolean;
-  suspensionFixture?: 'suspended' | 'pending' | 'error';
+  suspensionFixture?: 'suspended' | 'pending' | 'error' | 'suspended-then-fail' | 'suspended-then-clear';
   fontPreference: string;
 };
 
@@ -429,6 +429,32 @@ function makeErrorResultBuilder(error: StubError): AnyRecord {
 }
 
 /** استجابة الدوال المعروفة؛ أي دالة أخرى **null** بدل بيانات مخترعة. */
+const suspensionCallsByUser = new Map<string, number>();
+
+function suspendedPayload(userId: string): StubResult {
+  return {
+    data: {
+      suspended: true,
+      suspension: {
+        id: '55555555-5555-4555-8555-555555555555',
+        user_id: userId,
+        state: 'active',
+        start_at: '2026-01-02T00:00:00.000Z',
+        end_at: null,
+        reason: 'test: suspension fixture',
+        admin_id: '99999999-9999-4999-8999-999999999999',
+        admin_username: 'test_admin',
+        effective_state: 'active',
+        created_at: '2026-01-02T00:00:00.000Z',
+        updated_at: '2026-01-02T00:00:00.000Z',
+      },
+      appeal: null,
+      canAppeal: true,
+    },
+    error: null,
+  };
+}
+
 function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<StubResult> {
   const {
     namesFixture,
@@ -491,30 +517,17 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
     if (suspensionFixture === 'error') {
       return { data: null, error: { message: 'test: suspension verification failed' } };
     }
-    // حساب معلّق مؤكَّد من الخادم مع بيانات التعطيل (شاشة التعطيل بعد الترحيب).
-    if (suspensionFixture === 'suspended') {
-      return {
-        data: {
-          suspended: true,
-          suspension: {
-            id: '55555555-5555-4555-8555-555555555555',
-            user_id: currentUserId,
-            state: 'active',
-            start_at: '2026-01-02T00:00:00.000Z',
-            end_at: null,
-            reason: 'test: suspension fixture',
-            admin_id: '99999999-9999-4999-8999-999999999999',
-            admin_username: 'test_admin',
-            effective_state: 'active',
-            created_at: '2026-01-02T00:00:00.000Z',
-            updated_at: '2026-01-02T00:00:00.000Z',
-          },
-          appeal: null,
-          canAppeal: true,
-        },
-        error: null,
-      };
+    if (suspensionFixture === 'suspended-then-fail' || suspensionFixture === 'suspended-then-clear') {
+      const call = (suspensionCallsByUser.get(currentUserId) ?? 0) + 1;
+      suspensionCallsByUser.set(currentUserId, call);
+      if (call === 1) return suspendedPayload(currentUserId);
+      if (suspensionFixture === 'suspended-then-fail') {
+        return { data: null, error: { message: 'test: network lost during refresh' } };
+      }
+      return { data: { suspended: false, suspension: null, appeal: null }, error: null };
     }
+    // حساب معلّق مؤكَّد من الخادم مع بيانات التعطيل (شاشة التعطيل بعد الترحيب).
+    if (suspensionFixture === 'suspended') return suspendedPayload(currentUserId);
     return { data: { suspended: false, suspension: null, appeal: null }, error: null };
   }
   if (name === 'aani_my_preferences') {
@@ -681,6 +694,8 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
 
   const currentSession = () => (signedOut ? null : sessionFor(currentAccount));
   const currentUser = () => (signedOut ? null : sessionFor(currentAccount).user);
+  const sessionRestoreFails = () => typeof window !== 'undefined'
+    && (window as unknown as { __aaniSessionRestoreFail?: unknown }).__aaniSessionRestoreFail === true;
   // معطى switch: طلب MFA للحساب B لا يُحسم أبداً (A مسموح) — يُحسب للحساب
   // الحالي لحظة النداء، فلا يُجمّد على حساب A بعد تبديل الجلسة.
   const mfaPending = () => config.mfaFixture === 'pending'
@@ -699,7 +714,12 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
 
   const client: AnyRecord = {
     auth: {
-      getSession: () => Promise.resolve({ data: { session: currentSession() }, error: null }),
+      getSession: () => {
+        if (sessionRestoreFails()) {
+          return Promise.reject(new TypeError('Failed to fetch session'));
+        }
+        return Promise.resolve({ data: { session: currentSession() }, error: null });
+      },
       // app_metadata.mfa_enabled يأتي من الخادم وحده: هنا مع معطى MFA فقط.
       getUser: () => {
         const user = currentUser();
@@ -737,6 +757,9 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         // يبقى معلّقاً — لاختبار تبديل حساب لا يُعتمد فيه قرار الحساب السابق.
         getAuthenticatorAssuranceLevel: () => {
           if (mfaPending()) return new Promise(() => undefined);
+          if (config.mfaFixture === 'error') {
+            return Promise.resolve({ data: null, error: { message: 'test: mfa unavailable' } });
+          }
           if (config.mfaFixture === 'required') {
             return Promise.resolve({
               data: { currentLevel: 'aal1', nextLevel: 'aal2', currentAuthenticationMethods: [] },

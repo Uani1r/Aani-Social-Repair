@@ -5,27 +5,30 @@
  * مصادق إلى مستخدم مصادق آخر دون تسجيل خروج — يُعيد التحقق من الصفر. الحالة
  * مرتبطة بالهوية، فلا تُستخدم نتيجة الحساب السابق أبداً.
  *
- * لكل تحقق جيل (generation) يتقدّم مع كل بدء: طلب قديم يصل بعد تبديل المستخدم
- * أو بعد تسجيل الخروج يُهمَل ولا يُحدّث الحالة (request generation).
+ * لكل تحقق — بما فيه refresh وإعادة المحاولة الدورية — جيل (generation) فريد
+ * يتقدّم مع كل بدء: طلب قديم يصل بعد تبديل المستخدم أو تسجيل الخروج أو بعد طلب
+ * أحدث لنفس الهوية يُهمَل ولا يُحدّث الحالة (request generation).
  *
  * الحالات صريحة:
- *   - loading        : لم يُحسم التحقق بعد.
+ *   - loading        : لم يُحسم التحقق الأولي بعد.
  *   - suspended      : تأكد من الخادم وجود تعطيل فعّال → تُعرض شاشة التعطيل.
  *   - not_suspended  : تأكد من الخادم عدم وجود تعطيل.
- *   - error          : تعذّر التحقق → لا يُعامل «غير معطّل»، ولا يحجب واجهات
- *                      التطبيق؛ يبقى الحارس الخادمي لكل عملية قائماً.
+ *   - error          : تعذّر التحقق الأولي → لا يُعامل «غير معطّل»، ولا يحجب
+ *                      واجهات التطبيق؛ يبقى الحارس الخادمي لكل عملية قائماً.
  *
- * لا تُعرض شاشة الطعن إلا بعد تأكيد تعطيل فعّال. تعذّر التحقق بسبب الشبكة لا
- * يعرض شاشة حظر، ولا يُحوَّل إلى حالة not_suspended.
+ * التعطيل المؤكد لا يختفي عند فشل إعادة التحقق: تبقى الحالة suspended وبياناتها
+ * ويُسجَّل الخطأ منفصلاً، ولا تُرفع شاشة التعطيل إلا بعد تأكيد خادمي صريح
+ * بـnot_suspended. تعذّر التحقق الأولي بسبب الشبكة لا يعرض شاشة حظر ولا يُحوَّل
+ * إلى not_suspended.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AdminMySuspension } from '../types';
 import { fetchMySuspension } from '../services/rpc';
 import {
-  beginSuspensionVerification,
   initialSuspensionVerification,
   settleSuspensionVerification,
+  startSuspensionVerification,
   verificationForIdentity,
   type SuspensionVerification,
   type SuspensionVerificationResult,
@@ -76,26 +79,31 @@ export function useMySuspension(userId: string | null): UseMySuspensionResult {
   const generationRef = useRef(0);
 
   const load = useCallback(async (): Promise<void> => {
-    generationRef.current += 1;
-    const request = { userId, generation: generationRef.current };
-    // فوراً: تحقق جديد لهذه الهوية والحالة loading (أو بلا تحقق بلا جلسة)،
-    // وتُمسح بيانات الحساب السابق قبل إرسال أي طلب.
-    setVerification(beginSuspensionVerification(request.userId, request.generation));
+    const generation = generationRef.current + 1;
+    generationRef.current = generation;
+    const request = { userId, generation };
+    // هوية جديدة: تحقق أولي بحالة loading وبيانات فارغة. الهوية نفسها: يبقى
+    // القرار المؤكد (خصوصاً suspended) وبياناته معروضاً حتى يصل الرد الجديد.
+    setVerification((current) => startSuspensionVerification(current, request.userId, request.generation));
     if (request.userId === null) return;
 
     const result = await readSuspensionSafely();
     // نتيجة طلب قديم (هوية أخرى أو جيل أقدم) تُهمَل: لا تُحدّث الحالة بعد تبديل
-    // المستخدم أو تسجيل الخروج. وفشل التحقق الجاري يبقى fail-closed.
+    // المستخدم أو تسجيل الخروج أو بعد طلب أحدث. وفشل إعادة تحقق التعطيل المؤكد
+    // يُبقي الحالة suspended.
     setVerification((current) => settleSuspensionVerification(current, request, result));
   }, [userId]);
 
   /**
-   * إعادة تحقق صامتة بالجيل نفسه: لا تُبدّل الحالة إلى loading، ونتيجة أي طلب
-   * أقدم (بعد تبديل الهوية أو تحقق كامل أحدث) تُهمَل. الفشل يبقى fail-closed.
+   * إعادة تحقق صامتة بجيل جديد: لا تُبدّل الحالة إلى loading ولا تمسح تعطيلاً
+   * مؤكداً، ونتيجة أي طلب أقدم (بعد تبديل الهوية أو طلب أحدث لنفس الهوية) تُهمَل.
    */
   const refresh = useCallback(async (): Promise<void> => {
     if (userId === null) return;
-    const request = { userId, generation: generationRef.current };
+    const generation = generationRef.current + 1;
+    generationRef.current = generation;
+    const request = { userId, generation };
+    setVerification((current) => startSuspensionVerification(current, request.userId, request.generation));
     const result = await readSuspensionSafely();
     setVerification((current) => settleSuspensionVerification(current, request, result));
   }, [userId]);

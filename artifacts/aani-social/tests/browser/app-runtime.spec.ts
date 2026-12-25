@@ -24,6 +24,15 @@ import { waitForWelcomeToPass } from './welcomeWait';
 const APP_CONTENT = 'main.main-content';
 const EMPTY_STATE = '[role="status"]';
 const BOTTOM_NAV = 'nav.mobile-nav';
+const ACCOUNT_A_ID = 'a0000000-0000-4000-8000-00000000000a';
+const ACCOUNT_A_CACHE_KEY = `aani-offline-profile:v1:${ACCOUNT_A_ID}`;
+
+async function waitForOfflineCache(page: Page, key = ACCOUNT_A_CACHE_KEY): Promise<void> {
+  await expect.poll(
+    () => page.evaluate(storageKey => window.localStorage.getItem(storageKey), key),
+    { timeout: 20_000 },
+  ).not.toBeNull();
+}
 
 /** أخطاء الصفحة غير الملتقطة (pageerror) — لا تُخفى ولا تُرشَّح إلا بنص صريح. */
 function collectPageErrors(page: Page): string[] {
@@ -430,6 +439,205 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
     await waitForFeed(page);
     await expect(page.getByText('تعذّر التحقق من حالة حسابك')).toHaveCount(0);
+    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
+    await expectNoGlobalCrash(page);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('إعادة تشغيل باردة دون اتصال: استعادة الجلسة المحفوظة ونسخة الملف المحلية تعرض معاينة آمنة للقراءة فقط', async ({ page, context }) => {
+    const pageErrors = collectPageErrors(page);
+    await page.goto('/feed?auth=user', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(page);
+    await waitForFeed(page);
+    await waitForOfflineCache(page);
+
+    // إغلاق التطبيق بالكامل ثم فتح صفحة جديدة بالسياق نفسه (نفس التخزين المحلي)
+    // مع منع قراءة الملف من الخادم: تشغيل بارد حقيقي بلا طلبات نجاح.
+    await page.close();
+    const cold = await context.newPage();
+    const coldErrors = collectPageErrors(cold);
+    await cold.addInitScript(() => {
+      (window as unknown as { __aaniFailTable?: string }).__aaniFailTable = 'profiles';
+    });
+    await cold.goto('/feed?auth=user', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(cold);
+
+    const preview = cold.locator('[data-testid="offline-preview"]');
+    await expect(preview).toBeVisible({ timeout: 30_000 });
+    await expect(preview).toHaveAttribute('data-readonly', 'true');
+    await expect(cold.locator('[data-testid="offline-preview-name"]')).toHaveText('Account A');
+    await expect(cold.locator('[data-testid="offline-preview-username"]')).toHaveText('@account_a');
+    await expect(cold.locator('[data-testid="offline-preview-badge"]')).toContainText('معاينة دون اتصال');
+    await expect(cold.locator('[data-testid="offline-preview-skeleton"]')).toBeVisible();
+    await expect(cold.locator('[data-testid="offline-preview-note"]')).toContainText('للقراءة فقط');
+    await expect(cold.locator('[data-testid="offline-preview-retry"]')).toBeVisible();
+
+    // ليست القشرة الكاملة ولا أدوات الإدارة/المالية ولا أي عنصر كتابة.
+    await expect(cold.locator(APP_CONTENT)).toHaveCount(0);
+    await expect(cold.locator(BOTTOM_NAV)).toHaveCount(0);
+    await expect(cold.locator('textarea, form, input, [contenteditable="true"]')).toHaveCount(0);
+    await expect(cold.locator('a[href^="/admin"], a[href^="/core"]')).toHaveCount(0);
+    await expectNoGlobalCrash(cold);
+    expect(hookErrors(coldErrors)).toEqual([]);
+    expect(hookErrors(pageErrors)).toEqual([]);
+
+    // عودة الاتصال: إعادة التحقق من الملف والتعطيل وMFA ثم الخروج من المعاينة.
+    await cold.evaluate(() => {
+      delete (window as unknown as { __aaniFailTable?: string }).__aaniFailTable;
+      window.dispatchEvent(new Event('online'));
+    });
+    await waitForFeed(cold);
+    await expect(preview).toHaveCount(0);
+    await expect(cold.locator(BOTTOM_NAV)).toBeVisible();
+  });
+
+  test('تبديل الحساب عند فشل التحميل: لا تظهر بيانات الحساب A المحلية للحساب B', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await page.goto('/feed?auth=user', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(page);
+    await waitForFeed(page);
+    await waitForOfflineCache(page);
+
+    await page.evaluate(() => {
+      (window as unknown as { __aaniFailTable?: string }).__aaniFailTable = 'profiles';
+    });
+    await page.locator('#test-sign-in-b').click();
+
+    await expect(page.locator('[data-testid="profile-loading-skeleton"]')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('[data-testid="offline-preview"]')).toHaveCount(0);
+    await expect(page.getByText('Account A')).toHaveCount(0);
+    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
+    await expectNoGlobalCrash(page);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('حساب لم يكمل التسجيل لا يُفتح له التطبيق الكامل من النسخة المحلية', async ({ page, context }) => {
+    const pageErrors = collectPageErrors(page);
+    await page.goto('/feed?auth=user&onboarding=incomplete', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(page);
+    await waitForOfflineCache(page);
+
+    await page.close();
+    const cold = await context.newPage();
+    const coldErrors = collectPageErrors(cold);
+    await cold.addInitScript(() => {
+      (window as unknown as { __aaniFailTable?: string }).__aaniFailTable = 'profiles';
+    });
+    await cold.goto('/feed?auth=user&onboarding=incomplete', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(cold);
+
+    await expect(cold.getByRole('heading', { name: /أكمل/ })).toBeVisible({ timeout: 30_000 });
+    await expect(cold.locator('[data-testid="offline-preview"]')).toHaveCount(0);
+    await expect(cold.locator(APP_CONTENT)).toHaveCount(0);
+    await expect(cold.locator(BOTTOM_NAV)).toHaveCount(0);
+    await expectNoGlobalCrash(cold);
+    expect(hookErrors(coldErrors)).toEqual([]);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('النسخة المحلية لا تتجاوز MFA: تحدي مطلوب أو قراءة unavailable تمنع المعاينة', async ({ page, context }) => {
+    await page.goto('/feed?auth=user&mfa=required', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(page);
+    await waitForOfflineCache(page);
+    await page.close();
+
+    const required = await context.newPage();
+    await required.addInitScript(() => {
+      (window as unknown as { __aaniFailTable?: string }).__aaniFailTable = 'profiles';
+    });
+    await required.goto('/feed?auth=user&mfa=required', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(required);
+    await expect(required.getByRole('heading', { name: 'التحقق بخطوتين' })).toBeVisible({ timeout: 30_000 });
+    await expect(required.locator('[data-testid="offline-preview"]')).toHaveCount(0);
+    await expect(required.locator(APP_CONTENT)).toHaveCount(0);
+    await required.close();
+
+    const unavailable = await context.newPage();
+    await unavailable.addInitScript(() => {
+      (window as unknown as { __aaniFailTable?: string }).__aaniFailTable = 'profiles';
+    });
+    await unavailable.goto('/feed?auth=user&mfa=error', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(unavailable);
+    await expect(unavailable.getByText(/تعذر التحقق من حالة الحماية/)).toBeVisible({ timeout: 30_000 });
+    await expect(unavailable.locator('[data-testid="offline-preview"]')).toHaveCount(0);
+    await expect(unavailable.locator(APP_CONTENT)).toHaveCount(0);
+    await unavailable.close();
+  });
+
+  test('فشل استعادة الجلسة ليس تسجيل خروج ولا دخولاً ببيانات محلية، ويعيد المحاولة بنجاح', async ({ page, context }) => {
+    await page.goto('/feed?auth=user', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(page);
+    await waitForFeed(page);
+    await waitForOfflineCache(page);
+    await page.close();
+
+    const cold = await context.newPage();
+    const coldErrors = collectPageErrors(cold);
+    await cold.addInitScript(() => {
+      (window as unknown as { __aaniSessionRestoreFail?: boolean }).__aaniSessionRestoreFail = true;
+    });
+    await cold.goto('/feed?auth=user', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(cold);
+
+    await expect(cold.locator('[data-testid="session-restore-screen"]')).toBeVisible({ timeout: 30_000 });
+    await expect(cold.locator('[data-testid="offline-preview"]')).toHaveCount(0);
+    await expect(cold.getByLabel('تسجيل الدخول السريع')).toHaveCount(0);
+    await expect(cold.locator(APP_CONTENT)).toHaveCount(0);
+
+    await cold.evaluate(() => {
+      delete (window as unknown as { __aaniSessionRestoreFail?: boolean }).__aaniSessionRestoreFail;
+    });
+    await cold.locator('[data-testid="session-restore-retry"]').click();
+    await waitForFeed(cold);
+    await expect(cold.locator('[data-testid="session-restore-screen"]')).toHaveCount(0);
+    await expectNoGlobalCrash(cold);
+    expect(hookErrors(coldErrors)).toEqual([]);
+  });
+
+  test('إغلاق التطبيق ثم تشغيله دون اتصال مع فشل استعادة الجلسة: لا يُعرض ملف محلي كدخول صامت', async ({ page, context }) => {
+    await page.goto('/feed?auth=user', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(page);
+    await waitForFeed(page);
+    await waitForOfflineCache(page);
+    await page.close();
+
+    const cold = await context.newPage();
+    await cold.addInitScript(() => {
+      (window as unknown as { __aaniSessionRestoreFail?: boolean }).__aaniSessionRestoreFail = true;
+    });
+    await cold.goto('/feed?auth=user', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(cold);
+    await expect(cold.locator('[data-testid="session-restore-screen"]')).toBeVisible({ timeout: 30_000 });
+    await expect(cold.locator('[data-testid="offline-preview"]')).toHaveCount(0);
+    await expect(cold.getByLabel('تسجيل الدخول السريع')).toHaveCount(0);
+  });
+
+  test('تعطيل مؤكد ثم فشل refresh بالشبكة: شاشة التعطيل تبقى ولا تظهر واجهة التطبيق', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openHarness(page, '/feed', '?auth=user&suspension=suspended-then-fail');
+
+    await expect(page.locator('[data-testid="suspension-screen"]')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
+
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForTimeout(500);
+    await expect(page.locator('[data-testid="suspension-screen"]')).toBeVisible();
+    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
+    await expect(page.locator(BOTTOM_NAV)).toHaveCount(0);
+    await expectNoGlobalCrash(page);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('تعطيل مؤكد ثم تأكيد خادمي صريح بإلغائه: يُفتح التطبيق بعد التأكيد فقط', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openHarness(page, '/feed', '?auth=user&suspension=suspended-then-clear');
+
+    await expect(page.locator('[data-testid="suspension-screen"]')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
+
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await waitForFeed(page);
+    await expect(page.locator('[data-testid="suspension-screen"]')).toHaveCount(0);
     await expect(page.locator(BOTTOM_NAV)).toBeVisible();
     await expectNoGlobalCrash(page);
     expect(hookErrors(pageErrors)).toEqual([]);

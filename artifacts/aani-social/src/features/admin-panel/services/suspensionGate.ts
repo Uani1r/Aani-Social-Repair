@@ -114,9 +114,35 @@ export function beginSuspensionVerification(
 }
 
 /**
+ * بدء طلب تحقق جديد مع الحفاظ على القرار المؤكد للهوية نفسها:
+ *   - هوية جديدة (أو بلا هوية): تحقق أولي كامل بحالة loading وبيانات فارغة.
+ *   - الهوية نفسها: لا تُمسح حالة suspended/data أثناء انتظار الرد، ولا يتغير
+ *     إلا رقم الجيل ليُهمل أي طلب أقدم.
+ */
+export function startSuspensionVerification(
+  current: SuspensionVerification,
+  userId: string | null,
+  generation: number,
+): SuspensionVerification {
+  if (userId === null || current.userId !== userId || current.generation <= 0) {
+    return beginSuspensionVerification(userId, generation);
+  }
+  return {
+    ...current,
+    generation,
+    userId,
+  };
+}
+
+/**
  * تطبيق نتيجة طلب على الحالة — فقط إن كانت الحالة ما زالت لهوية الطلب وجيله.
- * نتيجة حساب سابق (أو طلب أقدم) تُهمَل تماماً ولا تلمس الحالة الحالية، ونتيجة
- * الفشل تُبقي البوابة مغلقة (fail-closed) ولا تُفسَّر كـ«غير معطّل».
+ * نتيجة حساب سابق (أو طلب أقدم) تُهمَل تماماً ولا تلمس الحالة الحالية.
+ *
+ * قواعد الفشل:
+ *   - إذا كان الحساب قد تأكد تعطيله سابقاً، يبقى suspended مع بياناته المؤكدة
+ *     ويُسجَّل الخطأ منفصلاً؛ لا يتحول إلى error يفتح واجهة التطبيق.
+ *   - غير ذلك: error بلا بيانات تعطيل (لا يُفسَّر كـ«غير معطّل»).
+ * ونجاح not_suspended الصريح هو وحده الذي يزيل بيانات التعطيل.
  */
 export function settleSuspensionVerification(
   current: SuspensionVerification,
@@ -127,11 +153,26 @@ export function settleSuspensionVerification(
     return current;
   }
   if (result.ok) {
+    if (result.data.suspended) {
+      return {
+        ...current,
+        state: 'suspended',
+        data: result.data,
+        error: null,
+      };
+    }
     return {
       ...current,
-      state: result.data.suspended ? 'suspended' : 'not_suspended',
-      data: result.data,
+      state: 'not_suspended',
+      data: null,
       error: null,
+    };
+  }
+  if (current.state === 'suspended' && current.data) {
+    return {
+      ...current,
+      state: 'suspended',
+      error: result.error,
     };
   }
   return { ...current, state: 'error', data: null, error: result.error };
