@@ -4,13 +4,13 @@ import { expect, test, type Page } from '@playwright/test';
 // «الأسد الذهبي» + توحيد رسم الهدايا + سجل بلا إطار (Chromium وحده).
 //
 // يثبت على المتصفح الحقيقي (لا فحص نصوص):
-//   1) الأسد الذهبي يظهر في قائمة الهدايا (الخانة السابعة) و«باقة ورد» تبقى سادسة
-//      مع Canvas يتحرك؛ الهدايا الخمس الأخريات باقية.
+//   1) الأسد الذهبي يظهر كهدية مستقلة في قائمة الهدايا بسعر 100 ونقاط 200.
 //   2) SVG الأسد الأصلي: 7 عناصر path (8 أجزاء)، تدرج ذهبي بثلاث stops و3 animate (6.5s/
 //      indefinite) بقيمها الأصلية، يتحرك فعلاً، شفاف، داخل حدود البطاقة بلا قصّ.
 //   3) عند وجود نسختين (القائمة + السجل) معرفات SVG فريدة ولا تعارض تدرجات.
-//   4) سجل الشعبة يعرض: رسم الأسد الحقيقي، رسم باقة ورد الحقيقي، صورة قلب
-//      الحقيقية عبر SignedImage، والرمز الاحتياطي للوردة بلا صورة.
+//   4) سجل الشعبة يعرض: رسم الأسد الحقيقي، صورة قلب الحقيقية عبر SignedImage،
+//      والرمز الاحتياطي للوردة بلا صورة. لا يعتمد هذا الاختبار على Canvas
+//      باقة ورد أو أنيميشنها.
 //   5) لا مربع/بطاقة/دائرة/خلفية/إطار/ظل/زوايا مستديرة/إطار hover حول الهدية
 //      في السجل؛ بينما خلفية نافذة السجل العامة باقية.
 //   6) معلومات الصف (المرسل، الاسم، النقاط، التاريخ) والترتيب وpagination
@@ -20,7 +20,6 @@ import { expect, test, type Page } from '@playwright/test';
 const LION_NAME = 'الأسد الذهبي';
 const LION_SVG = '[data-golden-lion-gift-animation]';
 const LION_VISUAL = '[data-gift-visual="golden-lion"]';
-const BOUQUET_CANVAS = '[data-flower-bouquet-gift-animation]';
 const GRID_BUTTONS = '.popularity-sheet-panel div.grid.grid-cols-3 > button';
 const SUMMARY = '.popularity-sheet-panel div.shrink-0.border-t.border-white\\/10';
 const LOG_DIALOG = '[role="dialog"][aria-label="سجل وسم الشعبية"]';
@@ -40,36 +39,6 @@ test.use({
   viewport: { width: 390, height: 844 },
   deviceScaleFactor: 2,
 });
-
-async function instrumentBouquetCanvas(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const holder = window as unknown as { __bouquetDraws?: number };
-    holder.__bouquetDraws = 0;
-    const originalGetContext = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = function patchedGetContext(
-      this: HTMLCanvasElement,
-      type: string,
-      ...args: unknown[]
-    ) {
-      const context = (originalGetContext as (...a: unknown[]) => CanvasRenderingContext2D | null).call(
-        this,
-        type,
-        ...args,
-      );
-      if (type === '2d' && context && !(context as unknown as { __patched?: boolean }).__patched) {
-        (context as unknown as { __patched?: boolean }).__patched = true;
-        const originalClearRect = context.clearRect.bind(context);
-        context.clearRect = (...clearArgs: Parameters<CanvasRenderingContext2D['clearRect']>) => {
-          if (this.hasAttribute('data-flower-bouquet-gift-animation')) {
-            holder.__bouquetDraws = (holder.__bouquetDraws ?? 0) + 1;
-          }
-          return originalClearRect(...clearArgs);
-        };
-      }
-      return context;
-    } as typeof HTMLCanvasElement.prototype.getContext;
-  });
-}
 
 async function inspectLionVisual(page: Page, selector: string) {
   return page.locator(selector).first().evaluate((svgElement) => {
@@ -124,34 +93,31 @@ test('الأسد الذهبي: SVG أصلي متحرك في القائمة، و�
   const pageErrors: string[] = [];
   page.on('pageerror', error => pageErrors.push(`${error.name}: ${error.message}`));
 
-  await instrumentBouquetCanvas(page);
-  await page.goto('/flower-bouquet-test.html', { waitUntil: 'domcontentloaded' });
+  // صفحة اختبار مستقلة للأسد وحده: لا تحتوي «باقة ورد» ولا Canvas لها.
+  await page.goto('/golden-lion-test.html', { waitUntil: 'domcontentloaded' });
 
   const dialog = page.locator('[role="dialog"][aria-label="وسم الشعبية"]');
   await expect(dialog).toBeVisible();
   await expect(page.locator('#harness-status')).toHaveAttribute('data-ready', 'true');
 
-  // 1) القائمة: 7 هدايا، باقة ورد سادسة بCanvas، الأسد الذهبي سابعاً بSVG.
+  // 1) القائمة: «الأسد الذهبي» هدية مستقلة بSVG، بسعر 100، بلا صورة بديلة.
+  //    نحده بالاسم داخل شبكة الكتالوج، فلا يعتمد الاختبار على ترتيب باقة ورد
+  //    ولا على وجود Canvas الوردة.
   const buttons = page.locator(GRID_BUTTONS);
-  await expect(buttons).toHaveCount(7);
   const names = await buttons.evaluateAll(items =>
     items.map(item => (item.textContent ?? '').replace(/\s+/g, ' ').trim()),
   );
-  expect(names).toHaveLength(7);
   for (const existing of ['وردة', 'قلب', 'تاج', 'جوهرة', 'تاج ذهبي']) {
     expect(names.some(name => name.includes(existing))).toBe(true);
   }
-  expect(names[5]).toContain('باقة ورد');
-  expect(names[6]).toContain(LION_NAME);
 
-  const bouquetButton = buttons.nth(5);
-  const lionButton = buttons.nth(6);
-  await expect(bouquetButton.locator(BOUQUET_CANVAS)).toHaveCount(1);
-  await expect(bouquetButton.locator(LION_SVG)).toHaveCount(0);
+  const lionButton = buttons.filter({ hasText: LION_NAME });
+  await expect(lionButton).toHaveCount(1);
   await expect(lionButton).toContainText('100');
   await expect(lionButton).toBeEnabled();
   await expect(lionButton.locator(LION_VISUAL)).toHaveCount(1);
   await expect(lionButton.locator('img')).toHaveCount(0);
+  await expect(lionButton.locator(LION_SVG)).toHaveCount(1);
 
   // 2) فحص SVG الأصلي: المسارات، القيم، الحركة، الخلفية الشفافة، وعدم القص.
   const lionInList = await inspectLionVisual(page, `${GRID_BUTTONS} ${LION_SVG}`);
@@ -198,15 +164,11 @@ test('الأسد الذهبي: SVG أصلي متحرك في القائمة، و�
   const stopColorBefore = await lionButton.locator(`${LION_SVG} linearGradient stop`).first().evaluate(
     element => window.getComputedStyle(element).stopColor,
   );
-  const bouquetDrawsBefore = await page.evaluate(() => (window as unknown as { __bouquetDraws?: number }).__bouquetDraws ?? 0);
   await page.waitForTimeout(750);
   const stopColorAfter = await lionButton.locator(`${LION_SVG} linearGradient stop`).first().evaluate(
     element => window.getComputedStyle(element).stopColor,
   );
   expect(stopColorAfter).not.toBe(stopColorBefore);
-  // باقة الورد تستمر في الرسم بلا تغيير.
-  const bouquetDrawsAfter = await page.evaluate(() => (window as unknown as { __bouquetDraws?: number }).__bouquetDraws ?? 0);
-  expect(bouquetDrawsAfter - bouquetDrawsBefore).toBeGreaterThan(5);
 
   // اختيار الأسد الذهبي: الملخص يعرض 200 نقطة والسعر 100 والإرسال مفعّل.
   await lionButton.click();
@@ -232,9 +194,9 @@ test('الأسد الذهبي: SVG أصلي متحرك في القائمة، و�
   await expect(rows.nth(0)).toContainText('مرسل أول');
   await expect(rows.nth(0)).toContainText(`${LION_NAME} · 200 نقطة شعبية`);
   await expect(rows.nth(1)).toContainText('مرسل ثانٍ');
-  await expect(rows.nth(1)).toContainText('باقة ورد · 200 نقطة شعبية');
-  await expect(rows.nth(2)).toContainText('قلب · 20 نقطة شعبية');
-  await expect(rows.nth(3)).toContainText('وردة · 10 نقطة شعبية');
+  await expect(rows.nth(1)).toContainText('قلب · 20 نقطة شعبية');
+  await expect(rows.nth(2)).toContainText('مرسل أول');
+  await expect(rows.nth(2)).toContainText('وردة · 10 نقطة شعبية');
   for (let index = 0; index < 4; index += 1) {
     const dateText = (await rows.nth(index).locator('p').last().textContent())?.trim() ?? '';
     expect(dateText.length, `تاريخ الصف ${index}`).toBeGreaterThan(0);
@@ -242,16 +204,14 @@ test('الأسد الذهبي: SVG أصلي متحرك في القائمة، و�
 
   // أول صف: رسم الأسد الحقيقي المباشر.
   await expect(rows.nth(0).locator(LION_SVG)).toHaveCount(1);
-  // ثاني صف: رسم باقة الورد الحقيقي (Canvas) وتستمر الحركة.
-  await expect(rows.nth(1).locator(BOUQUET_CANVAS)).toHaveCount(1);
-  // ثالث صف: صورة «قلب» الحقيقية عبر SignedImage (img) وليست إيموجي.
-  const heartImage = rows.nth(2).locator('[data-gift-visual="image"] img');
+  // ثاني صف: صورة «قلب» الحقيقية عبر SignedImage (img) وليست إيموجي.
+  const heartImage = rows.nth(1).locator('[data-gift-visual="image"] img');
   await expect(heartImage).toHaveCount(1);
   expect(await heartImage.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
   expect(await heartImage.getAttribute('src')).toContain('data:image/svg+xml');
-  // رابع صف: «وردة» بلا صورة => الرمز الاحتياطي فقط.
-  await expect(rows.nth(3).locator('[data-gift-visual="fallback"]')).toHaveCount(1);
-  await expect(rows.nth(3).locator('img, svg, canvas')).toHaveCount(0);
+  // ثالث صف: «وردة» بلا صورة => الرمز الاحتياطي فقط.
+  await expect(rows.nth(2).locator('[data-gift-visual="fallback"]')).toHaveCount(1);
+  await expect(rows.nth(2).locator('img, svg, canvas')).toHaveCount(0);
 
   // 4) إزالة المربع/البطاقة/الدائرة/الخلفية/الحدود/الظل/الزوايا/إطار hover حول الهدية.
   for (let index = 0; index < 4; index += 1) {
@@ -354,7 +314,8 @@ test('الأسد الذهبي: SVG أصلي متحرك في القائمة، و�
   await page.locator(`${LOG_DIALOG} button`, { hasText: 'تحميل المزيد' }).click();
   await expect(rows).toHaveCount(21);
   await expect(rows.nth(0)).toContainText(`${LION_NAME} · 200 نقطة شعبية`);
-  await expect(rows.nth(1)).toContainText('باقة ورد · 200 نقطة شعبية');
+  await expect(rows.nth(1)).toContainText('قلب · 20 نقطة شعبية');
+  await expect(rows.nth(2)).toContainText('وردة · 10 نقطة شعبية');
   await expect(rows.nth(20)).toContainText('تاج · 30 نقطة شعبية');
   await expect(page.locator(`${LOG_DIALOG} button`, { hasText: 'تحميل المزيد' })).toHaveCount(0);
   // عدّاد الهدايا المستلمة في النافذة الأم بقي 21 (لا تصفية ولا حذف).

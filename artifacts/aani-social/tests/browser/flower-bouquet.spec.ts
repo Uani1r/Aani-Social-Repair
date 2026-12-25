@@ -1,13 +1,13 @@
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // ============================================================================
 // هدية «باقة ورد» في نافذة «وسم الشعبية» (Chromium وحده).
 //
 // يثبت على المتصفح الحقيقي (لا فحص نصوص):
-//   1) النافذة تعرض الهدايا السبع و«باقة ورد» في الخانة السادسة بلا فقدان هدية.
+//   1) «باقة ورد» تظهر في الخانة السادسة داخل كتالوج الهدايا وحده.
 //   2) Canvas المعاينة موجود بحجم فعلي واضح داخل حدود الخانة، وخلفيته شفافة.
 //   3) الرسم يحتوي محتوى مرئياً غير شفاف (زهور كريمية، قرص برتقالي، سيقان
 //      وأوراق خضراء، فيونكة بنية-ذهبية) ولا يلمس حواف Canvas (لا قصّ).
@@ -82,8 +82,8 @@ type CanvasAnalysis = {
   rect: { left: number; top: number; right: number; bottom: number; width: number; height: number };
 };
 
-async function analyzeCanvas(page: Page): Promise<CanvasAnalysis> {
-  return page.locator(CANVAS_SELECTOR).evaluate((element) => {
+async function analyzeCanvas(canvasLocator: Locator): Promise<CanvasAnalysis> {
+  return canvasLocator.evaluate((element) => {
     const canvas = element as HTMLCanvasElement;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('2d context is missing');
@@ -169,23 +169,23 @@ test('باقة الورد تظهر في الخانة السادسة كأنيمي
   await expect(dialog).toBeVisible();
   await expect(page.locator('#harness-status')).toHaveAttribute('data-ready', 'true');
 
-  // 1) الخانة السادسة: سبعة أزرار هدايا، السادس «باقة ورد» والسابع «الأسد الذهبي»، والهدايا الخمس باقية.
-  await expect(page.locator(GRID_BUTTONS)).toHaveCount(7);
+  // 1) «باقة ورد» وحدها: زرها في كتالوج الهدايا هو الخانة السادسة (الفهرس 5)،
+  //    والهدايا الخمس الأصلية باقية. لا يعتمد الاختبار على وجود هدية أخرى بعده.
   const giftNames = await page.locator(GRID_BUTTONS).evaluateAll(buttons =>
     buttons.map(button => (button.textContent ?? '').replace(/\s+/g, ' ').trim()),
   );
-  expect(giftNames).toHaveLength(7);
   expect(giftNames[5]).toContain(BOUQUET_NAME);
-  expect(giftNames[6]).toContain('الأسد الذهبي');
   for (const existing of ['وردة', 'قلب', 'تاج', 'جوهرة', 'تاج ذهبي']) {
     expect(giftNames.some(name => name.includes(existing))).toBe(true);
   }
-  const bouquetButton = page.locator(GRID_BUTTONS).nth(5);
+  const bouquetButton = page.locator(GRID_BUTTONS).filter({ hasText: BOUQUET_NAME });
+  await expect(bouquetButton).toHaveCount(1);
   await expect(bouquetButton).toContainText(BOUQUET_NAME);
   await expect(bouquetButton).toContainText('100');
   await expect(bouquetButton).toBeEnabled();
 
-  // 2) Canvas موجود بحجم فعلي واضح وداخل حدود الخانة بلا تجاوز.
+  // 2) Canvas الخاص بباقة الورد داخل زرها في كتالوج الهدايا فقط (محدد محصور،
+  //    لا محدد عام على الصفحة) — بحجم فعلي واضح وداخل حدود الخانة بلا تجاوز.
   const canvas = bouquetButton.locator(CANVAS_SELECTOR);
   await expect(canvas).toHaveCount(1);
   const canvasBox = await canvas.boundingBox();
@@ -201,9 +201,9 @@ test('باقة الورد تظهر في الخانة السادسة كأنيمي
   expect(canvasBox.y + canvasBox.height).toBeLessThanOrEqual(buttonBox.y + buttonBox.height + 1);
 
   // 3) انتظار اكتمال الظهور (2.4s) ثم قياس المحتوى المرئي الفعلي.
-  await expect.poll(async () => (await analyzeCanvas(page)).solid, { timeout: 10_000 }).toBeGreaterThan(2000);
+  await expect.poll(async () => (await analyzeCanvas(canvas)).solid, { timeout: 10_000 }).toBeGreaterThan(2000);
   await page.waitForTimeout(2700);
-  const full = await analyzeCanvas(page);
+  const full = await analyzeCanvas(canvas);
   // خلفية شفافة تماماً (لا صندوق أسود) وزوايا Canvas بلا أي بكسل.
   expect(full.background).toBe('rgba(0, 0, 0, 0)');
   expect(full.cornerAlphas).toEqual([0, 0, 0, 0]);
@@ -224,7 +224,7 @@ test('باقة الورد تظهر في الخانة السادسة كأنيمي
   const drawsBefore = await drawCount(page);
   const hashA = full.hash;
   await page.waitForTimeout(450);
-  const hashB = (await analyzeCanvas(page)).hash;
+  const hashB = (await analyzeCanvas(canvas)).hash;
   const drawsAfter = await drawCount(page);
   expect(drawsAfter - drawsBefore).toBeGreaterThan(5);
   expect(hashB).not.toBe(hashA);
@@ -235,14 +235,14 @@ test('باقة الورد تظهر في الخانة السادسة كأنيمي
   writeFileSync(CANVAS_IMAGE_PATH, Buffer.from(dataUrl.split(',')[1], 'base64'));
 
   // 5) الاختيار: إعادة تشغيل الظهور ثم الملخص بنقاط 200 والسعر 100، والإلغاء يعود.
-  const solidBeforeSelect = (await analyzeCanvas(page)).solid;
+  const solidBeforeSelect = (await analyzeCanvas(canvas)).solid;
   await bouquetButton.click();
   await page.waitForTimeout(120);
   // إعادة التشغيل: الظهور يبدأ من الصفر فيقلّ المحتوى المرئي، ثم يعود تدريجياً.
-  const replayEarly = (await analyzeCanvas(page)).solid;
+  const replayEarly = (await analyzeCanvas(canvas)).solid;
   expect(replayEarly).toBeLessThan(solidBeforeSelect * 0.6);
   await page.waitForTimeout(1000);
-  const replayGrowing = (await analyzeCanvas(page)).solid;
+  const replayGrowing = (await analyzeCanvas(canvas)).solid;
   expect(replayGrowing).toBeGreaterThan(replayEarly + 100);
   await page.waitForTimeout(1600);
   await expect(bouquetButton).toHaveAttribute('aria-pressed', 'true');
@@ -252,9 +252,9 @@ test('باقة الورد تظهر في الخانة السادسة كأنيمي
   await expect(page.getByRole('button', { name: /إرسال هدية/ })).toBeEnabled();
   await page.screenshot({ path: SELECTED_SCREENSHOT_PATH, fullPage: false });
   // إعادة التشغيل عند الاختيار: الرسم يستمر (يتغير) بعد الاختيار.
-  const selectedHashA = (await analyzeCanvas(page)).hash;
+  const selectedHashA = (await analyzeCanvas(canvas)).hash;
   await page.waitForTimeout(300);
-  const selectedHashB = (await analyzeCanvas(page)).hash;
+  const selectedHashB = (await analyzeCanvas(canvas)).hash;
   expect(selectedHashB).not.toBe(selectedHashA);
   await bouquetButton.click();
   await expect(bouquetButton).toHaveAttribute('aria-pressed', 'false');
@@ -275,6 +275,6 @@ test('باقة الورد تظهر في الخانة السادسة كأنيمي
   await expect(dialog).toBeVisible();
   await expect(canvas).toHaveCount(1);
   await expect.poll(async () => (await drawCount(page)) - drawsAfterClose, { timeout: 5000 }).toBeGreaterThan(2);
-  await expect.poll(async () => (await analyzeCanvas(page)).solid, { timeout: 10_000 }).toBeGreaterThan(500);
+  await expect.poll(async () => (await analyzeCanvas(canvas)).solid, { timeout: 10_000 }).toBeGreaterThan(500);
   expect(pageErrors).toEqual([]);
 });
