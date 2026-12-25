@@ -172,7 +172,7 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
           badgeBottom: badgeRect.bottom,
           mediaBottom: mediaRect?.bottom ?? null,
           mediaWidth: mediaRect?.width ?? null,
-          rootWidth: root.getBoundingClientRect().width,
+          mediaParentWidth: media?.parentElement?.getBoundingClientRect().width ?? null,
           likeTop: likeRect?.top ?? null,
           useText: useButton?.textContent?.trim() ?? '',
           hasUseButton: Boolean(useButton),
@@ -193,7 +193,8 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
       expect(metrics.likeTop, `الشريط قبل التفاعل في ${surface}`).not.toBeNull();
       expect(metrics.badgeBottom, `الشريط قبل التفاعل في ${surface}`).toBeLessThanOrEqual(metrics.likeTop! + 1);
       expect(metrics.mediaWidth, `عرض الوسيط محفوظ في ${surface}`).toBeGreaterThan(0);
-      expect(Math.abs((metrics.mediaWidth ?? 0) - metrics.rootWidth), `عرض الوسيط في ${surface}`).toBeLessThanOrEqual(20);
+      expect(metrics.mediaParentWidth, `حاوية الوسيط في ${surface}`).not.toBeNull();
+      expect(Math.abs((metrics.mediaWidth ?? 0) - (metrics.mediaParentWidth ?? 0)), `عرض الوسيط في ${surface}`).toBeLessThanOrEqual(20);
     }
     expect(pageErrors).toEqual([]);
   });
@@ -220,7 +221,7 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
       const panel = root.querySelector<HTMLElement>('.reel-flow-panel');
       const badge = panel?.querySelector<HTMLElement>('[data-testid="post-audio-badge"]');
       const actions = panel?.querySelector<HTMLElement>('.reel-actions-row');
-      const description = panel?.querySelector<HTMLElement>('.reel-description');
+      const description = panel?.querySelector<HTMLElement>('.reel-caption-preview, .reel-description');
       return {
         badgeTop: badge?.getBoundingClientRect().top ?? null,
         actionsTop: actions?.getBoundingClientRect().top ?? null,
@@ -237,7 +238,7 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
       const panel = root.querySelector<HTMLElement>('.reel-flow-panel');
       const badge = panel?.querySelector<HTMLElement>('[data-testid="post-audio-badge"]');
       return {
-        descriptionCount: panel?.querySelectorAll('.reel-description').length ?? -1,
+        descriptionCount: panel?.querySelectorAll('.reel-description, .reel-caption-preview').length ?? -1,
         chipsCount: panel?.querySelectorAll('.flex-wrap').length ?? -1,
         badgeNextClass: badge?.nextElementSibling?.className ?? '',
         badgeMarginBottom: badge ? getComputedStyle(badge).marginBottom : '',

@@ -273,9 +273,10 @@ function Nav() {
 }
 
 function Harness() {
+  const soundRoute = window.location.pathname === '/rendering/sound';
   return (
     <WouterRouter>
-      <Nav />
+      {!soundRoute && <Nav />}
       <Switch>
         <Route path="/rendering/feed"><FeedRendering /></Route>
         <Route path="/rendering/reels"><ReelsRendering /></Route>
