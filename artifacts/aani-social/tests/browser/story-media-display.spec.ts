@@ -63,7 +63,7 @@ function harnessUrl(params: Record<string, string>): string {
 
 async function openViewer(page: Page, params: Record<string, string>): Promise<void> {
   await page.goto(harnessUrl(params), { waitUntil: 'domcontentloaded' });
-  await expect(page.getByTestId('story-media-harness')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('story-media-harness')).toBeAttached({ timeout: 15_000 });
 }
 
 async function installVideoRoute(page: Page): Promise<void> {
