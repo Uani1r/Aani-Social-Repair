@@ -22,6 +22,11 @@ import { textScalePlugin } from './src/lib/textScaleVitePlugin';
 // with an unexplained timeout: Chromium's forced click scrolled the bar into
 // view and still clicked, WebKit's click missed it.
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
+// The story/highlight media-display proof mounts the real SignedImage/SignedVideo
+// (pending state and media state attributes included); every other browser test
+// keeps the lightweight SignedMedia stub.
+const realSignedMedia = process.env.AANI_TEST_REAL_SIGNED_MEDIA === '1';
+const testPort = Number(process.env.AANI_TEST_PORT || 4179);
 
 // مسارات التطبيق التي يخدمها النشر عبر fallback الصفحة الواحدة. في الاختبار
 // تُخدم صفحة harness بدلها، فيبدأ التطبيق من /feed أو /profile/:userId فعلاً
@@ -143,10 +148,10 @@ export default defineConfig({
   resolve: {
     alias: {
       '@/lib/supabase': STUB_SUPABASE_MODULE,
-      '@/components/SignedMedia': path.resolve(rootDir, 'src/test/signedMediaStub.tsx'),
+      ...(realSignedMedia ? {} : { '@/components/SignedMedia': path.resolve(rootDir, 'src/test/signedMediaStub.tsx') }),
       '@/lib/mediaPreload': path.resolve(rootDir, 'src/test/mediaPreloadStub.ts'),
       '@': path.resolve(rootDir, 'src'),
     },
   },
-  server: { host: '127.0.0.1', port: 4179, strictPort: true },
+  server: { host: '127.0.0.1', port: testPort, strictPort: true },
 });

@@ -2431,6 +2431,14 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec tsx --test ./src/lib/appHookOrder.test.ts ./src/lib/postMediaRendering.test.ts
 
+      # إثبات عرض وسائط الستوري وأبرز القصص في متصفح حقيقي (Chromium + WebKit):
+      # المكوّنات الحقيقية مع SignedImage/SignedVideo الحقيقيين وصور محلية،
+      # وقياس الحاوية وصندوق الوسيط والمستطيل المرئي وobject-fit والتحويلات
+      # وحالة الانتظار وترتيب الطبقات — بلا شبكة ولا ImageKit ولا Supabase.
+      - name: Run the story and highlight media display browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/story-media-display.spec.ts --config=playwright.story-media.config.ts --project=chromium --project=webkit
+
   account-phone-alias-sql:
     name: Account phone alias SQL
     runs-on: ubuntu-latest
