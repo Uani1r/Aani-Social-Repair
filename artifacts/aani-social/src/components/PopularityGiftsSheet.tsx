@@ -12,7 +12,7 @@ import { ListSkeleton } from '@/components/Skeletons';
 import EarnFreeAdButton from '@/components/EarnFreeAdButton';
 import PopularityAdBanner from '@/components/ads/PopularityAdBanner';
 import GoldCoin from '@/components/GoldCoin';
-import GiftVisual, { isAnimatedGiftName, isLargeCatalogGiftName } from '@/components/gifts/GiftVisual';
+import GiftVisual, { isLargeCatalogGiftName } from '@/components/gifts/GiftVisual';
 import { useWalletBalance } from '@/hooks/useWalletBalance';
 import { cn } from '@/lib/utils';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';

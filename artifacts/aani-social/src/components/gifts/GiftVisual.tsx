@@ -42,14 +42,8 @@ export const isTripleStarsGiftName = (name?: string | null): boolean =>
 export const isAnimatedGiftName = (name?: string | null): boolean =>
   isFlowerBouquetGiftName(name) || isGoldenLionGiftName(name) || isGoldenCrownGiftName(name);
 
-const largeCatalogGift = (name?: string | null): boolean =>
+export const isLargeCatalogGiftName = (name?: string | null): boolean =>
   isFlowerBouquetGiftName(name) || isGoldenCrownGiftName(name) || isBlueGemGiftName(name);
-
-export const isLargeCatalogGiftName = largeCatalogGift;
-export const isCatalogLargeGiftName = largeCatalogGift;
-export const isLargeCatalogIconGiftName = largeCatalogGift;
-export const isCatalogLargeIconGiftName = largeCatalogGift;
-export const isUnifiedCatalogIconGiftName = largeCatalogGift;
 
 /** رموز الهدايا الاحتياطية عند عدم توفر صورة من كتالوج قاعدة البيانات. */
 export const giftEmoji = (name?: string | null): string => {
