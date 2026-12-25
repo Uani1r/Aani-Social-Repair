@@ -66,6 +66,13 @@
   animation: pce-username var(--pce-user-dur) cubic-bezier(0.22, 0.61, 0.36, 1) var(--pce-user) both;
 }
 
+/* عنوان «أبرز القصص» يظهر بحركة اسم المستخدم نفسها حرفياً (نفس الإطار
+   المفتاحي والمدة والتأخير والاتجاه وclip-path)، فيبدأ وينتهي معه لا مع
+   المرحلة الرابعة. */
+[data-profile-cinematic-root='active'] .profile-highlights-title {
+  animation: pce-username var(--pce-user-dur) cubic-bezier(0.22, 0.61, 0.36, 1) var(--pce-user) both;
+}
+
 /* ——— المرحلة 2: الغلاف والصورة الشخصية (نفس الأبعاد والمواضع) ——— */
 
 [data-profile-cinematic-root='active'] [data-rose-stage] > div:first-of-type img {
@@ -118,10 +125,12 @@
 
 /* ——— طبقة رسم الحدود (الغلاف، الصورة، دوائر أبرز القصص) ——— */
 
+/* الطبقة فوق الغلاف (z-index تلقائي) وتحت صف الصورة الشخصية (z-20)، فيختفي
+   خط حد الغلاف خلف الصورة الشخصية المعتمة بدل أن يمر فوقها. */
 .pce-layer {
   position: fixed;
   inset: 0;
-  z-index: 30;
+  z-index: 10;
   pointer-events: none;
 }
 
@@ -202,6 +211,7 @@
   [data-profile-cinematic-root='active'] .profile-header-logo path,
   [data-profile-cinematic-root='active'] .profile-header-identity-separator,
   [data-profile-cinematic-root='active'] .profile-header-username,
+  [data-profile-cinematic-root='active'] .profile-highlights-title,
   [data-profile-cinematic-root='active'] [data-rose-stage] > div:first-of-type img,
   [data-profile-cinematic-root='active'] .profile-story-ring img,
   [data-profile-cinematic-root='active'] .profile-info-reveal,

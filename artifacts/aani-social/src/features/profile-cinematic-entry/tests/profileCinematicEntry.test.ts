@@ -37,6 +37,7 @@ const MODULE_TSX = readFileSync(new URL('./ProfileCinematicEntry.tsx', MODULE_DI
 const MODULE_SERVICE = readFileSync(new URL('./service.ts', MODULE_DIR), 'utf8');
 const MODULE_TYPES = readFileSync(new URL('./types.ts', MODULE_DIR), 'utf8');
 const PROFILE_PAGE = readFileSync(new URL('../../../pages/ProfilePage.tsx', import.meta.url), 'utf8');
+const PROFILE_CSS = readFileSync(new URL('../../../pages/ProfilePage.css', import.meta.url), 'utf8');
 
 const CSS_NO_COMMENTS = MODULE_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
 
@@ -230,6 +231,7 @@ test('احترام prefers-reduced-motion يلغي كل حركة الوحدة', 
     '.profile-header-logo path',
     '.profile-header-identity-separator',
     '.profile-header-username',
+    '.profile-highlights-title',
     '.profile-story-ring img',
     '.profile-info-reveal',
     '.profile-page-reveal',
@@ -332,4 +334,50 @@ test('منطق الرسم في طبقة منفصلة: لا يضيف عنصراً
   // الخطاف يقرأ الاستحقاق مرة واحدة لكل حساب (latch) ولا يعيد التشغيل.
   assert.match(MODULE_TSX, /latchEligibility\(currentEligibility,/);
   assert.match(MODULE_TSX, /if \(!profileUserId \|\| eligibility !== 'unknown'\) return;/);
+});
+
+test('عنوان «أبرز القصص» يستخدم حركة اسم المستخدم حرفياً وغير المستحق بلا حركة', () => {
+  const usernameRule = /\[data-profile-cinematic-root='active'\] \.profile-header-username\s*\{([^}]*)\}/
+    .exec(CSS_NO_COMMENTS);
+  const titleRule = /\[data-profile-cinematic-root='active'\] \.profile-highlights-title\s*\{([^}]*)\}/
+    .exec(CSS_NO_COMMENTS);
+  assert.ok(usernameRule && titleRule, 'قاعدتا اسم المستخدم وعنوان أبرز القصص موجودتان');
+  assert.equal(titleRule![1].trim(), usernameRule![1].trim(), 'نفس keyframes والمدة والتأخير والاتجاه وclip-path');
+  assert.match(titleRule![1], /animation:\s*pce-username var\(--pce-user-dur\) cubic-bezier\(0\.22, 0\.61, 0\.36, 1\) var\(--pce-user\) both/);
+  assert.equal(Number(CSS_NO_COMMENTS.match(/--pce-user-dur:\s*(\d+)ms/)![1]), 400, 'المدة 400ms');
+  assert.equal(Number(CSS_NO_COMMENTS.match(/--pce-user:\s*(\d+)ms/)![1]), 1000, 'التأخير 1000ms');
+  // الكلاس المخصص على العنوان نفسه وحده، والنص والتنسيق والموضع كما هي.
+  assert.ok(
+    PROFILE_PAGE.includes('<h2 className="text-sm font-bold text-[#F7F9F9] profile-highlights-title">أبرز القصص</h2>'),
+    'العنوان نفسه يحمل الكلاس المخصص دون تغيير نصه أو تنسيقه',
+  );
+  const media = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/.exec(CSS_NO_COMMENTS);
+  assert.ok(media && media[1].includes('.profile-highlights-title'), 'العنوان داخل تقليل الحركة');
+});
+
+test('طبقة الرسم أسفل صف الصورة الشخصية وخلفية إطارها سوداء معتمة', () => {
+  const layerRule = /\.pce-layer\s*\{([^}]*)\}/.exec(CSS_NO_COMMENTS);
+  assert.ok(layerRule, 'قاعدة طبقة الرسم موجودة');
+  const layerZ = Number(/z-index:\s*(-?\d+)/.exec(layerRule![1])?.[1]);
+  assert.ok(Number.isFinite(layerZ), 'للطبقة z-index صريح');
+  assert.ok(layerZ > 0, 'فوق الغلاف (z-index تلقائي)');
+  assert.ok(layerZ < 20, 'أسفل حاوية الصورة الشخصية relative z-20');
+  assert.ok(
+    PROFILE_PAGE.includes('relative z-20 flex items-end justify-between px-4 pb-2'),
+    'حاوية صف الصورة الشخصية z-20 كما هي',
+  );
+  // الاعتماد الحقيقي على ترتيب DOM: مساحة الرأس عليها isolation: isolate فتحصر
+  // z-20 داخلها؛ لذلك الطبقة تُركَّب داخلها بعد الغلاف وقبل صف الصورة.
+  const stageIndex = PROFILE_PAGE.indexOf('data-rose-stage="true"');
+  const layerIndex = PROFILE_PAGE.indexOf('<ProfileCinematicEntry active={cinematicEntry.active} />');
+  const rowIndex = PROFILE_PAGE.indexOf('relative z-20 flex items-end justify-between px-4 pb-2');
+  assert.ok(stageIndex > 0 && layerIndex > stageIndex, 'طبقة الرسم داخل stacking context مساحة الرأس');
+  assert.ok(rowIndex > layerIndex, 'طبقة الرسم قبل صف الصورة الشخصية في DOM (أسفلها)');
+  assert.match(PROFILE_CSS, /\.aani-profile-hero\s*\{[^}]*isolation:\s*isolate/, 'مساحة الرأس تحصر الطبقات');
+  const ringRule = /\.profile-story-ring\s*\{([^}]*)\}/.exec(PROFILE_CSS);
+  assert.ok(ringRule, 'قاعدة إطار الصورة الشخصية موجودة');
+  assert.match(ringRule![1], /background-color:\s*#000\b/, 'خلفية الإطار معتمة بالأسود');
+  assert.match(ringRule![1], /border-radius:\s*9999px/, 'شكل الإطار كما هو');
+  // لا تغيير في هندسة القياس: نصف القطر قطر الإطار كاملاً بلا خصم.
+  assert.match(MODULE_TSX, /r=\{Math\.min\(avatar\.width, avatar\.height\) \/ 2\}/);
 });

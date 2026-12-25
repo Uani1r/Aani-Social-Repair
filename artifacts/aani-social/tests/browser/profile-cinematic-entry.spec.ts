@@ -161,6 +161,144 @@ async function readDrawingAlignment(page: Page) {
   });
 }
 
+const TITLE = '.profile-highlights-title';
+
+/**
+ * قراءة حركة اسم المستخدم وعنوان «أبرز القصص» معاً: الخصائص المحسوبة،
+ * توقيت التأثير، والإطارات المفتاحية الفعلية، وزمن البدء.
+ */
+async function readTitleVsUsername(page: Page) {
+  return page.evaluate(({ usernameSelector, titleSelector }) => {
+    const username = document.querySelector<HTMLElement>(usernameSelector);
+    const title = document.querySelector<HTMLElement>(titleSelector);
+    if (!username || !title) return null;
+    const read = (element: HTMLElement) => {
+      const style = getComputedStyle(element);
+      const animation = element.getAnimations()[0] as CSSAnimation | undefined;
+      const timing = animation?.effect?.getTiming();
+      const frames = animation?.effect?.getKeyframes().map((frame) => {
+        const record = frame as unknown as Record<string, unknown>;
+        return {
+          offset: record.offset ?? null,
+          opacity: record.opacity ?? null,
+          transform: record.transform ?? null,
+          clipPath: record.clipPath ?? record['clip-path'] ?? null,
+        };
+      }) ?? null;
+      return {
+        text: element.textContent,
+        name: style.animationName,
+        duration: style.animationDuration,
+        delay: style.animationDelay,
+        easing: style.animationTimingFunction,
+        fill: style.animationFillMode,
+        iterations: style.animationIterationCount,
+        timing: timing ? {
+          duration: timing.duration,
+          delay: timing.delay,
+          easing: timing.easing,
+          fill: timing.fill,
+          iterations: timing.iterations,
+        } : null,
+        frames,
+        startTime: animation?.startTime === null || animation?.startTime === undefined
+          ? null
+          : Number(animation.startTime),
+      };
+    };
+    return { username: read(username), title: read(title) };
+  }, { usernameSelector: USERNAME, titleSelector: TITLE });
+}
+
+/** قراءة حالة الظهور المحسوبة عند زمن محدد بعد إيقاف الحركتين معاً مؤقتاً. */
+async function readTitleVsUsernameAt(page: Page, currentTime: number) {
+  return page.evaluate(({ usernameSelector, titleSelector, time }) => {
+    const username = document.querySelector<HTMLElement>(usernameSelector);
+    const title = document.querySelector<HTMLElement>(titleSelector);
+    if (!username || !title) return null;
+    const seek = (element: HTMLElement) => {
+      const animation = element.getAnimations()[0];
+      if (!animation) return false;
+      animation.pause();
+      animation.currentTime = time;
+      return true;
+    };
+    const usernameSeeked = seek(username);
+    const titleSeeked = seek(title);
+    const read = (element: HTMLElement) => {
+      const style = getComputedStyle(element);
+      return {
+        opacity: style.opacity,
+        transform: style.transform,
+        clipPath: style.clipPath,
+      };
+    };
+    return {
+      usernameSeeked,
+      titleSeeked,
+      username: read(username),
+      title: read(title),
+    };
+  }, { usernameSelector: USERNAME, titleSelector: TITLE, time: currentTime });
+}
+
+/** ترتيب الطبقات الفعلي عند تقاطع حد الغلاف السفلي مع دائرة الصورة الشخصية. */
+async function readCoverLineStacking(page: Page) {
+  return page.evaluate(({ coverSelector, avatarSelector }) => {
+    const layer = document.querySelector<HTMLElement>('[data-pce-overlay="true"]');
+    const avatar = document.querySelector<HTMLElement>(avatarSelector);
+    const cover = document.querySelector<HTMLElement>(coverSelector);
+    const ring = avatar ?? document.querySelector<HTMLElement>('.profile-story-ring');
+    if (!layer || !cover || !ring) return null;
+    const layerStyle = getComputedStyle(layer);
+    let ancestor: HTMLElement | null = ring;
+    let avatarRowZ: string | null = null;
+    while (ancestor && ancestor !== document.body) {
+      const z = getComputedStyle(ancestor).zIndex;
+      if (z !== 'auto') {
+        avatarRowZ = z;
+        break;
+      }
+      ancestor = ancestor.parentElement;
+    }
+    const coverRect = cover.getBoundingClientRect();
+    const ringRect = ring.getBoundingClientRect();
+    const point = {
+      x: ringRect.left + ringRect.width / 2,
+      y: coverRect.bottom,
+    };
+    // نقاط التقاء حد الغلاف بالصورة: يُفعَّل التقاط المؤشر على الطبقة مؤقتاً
+    // لقراءة ترتيب الرسم الفعلي (elementsFromPoint يرتّب من الأعلى للأعلى).
+    const previousPointerEvents = layer.style.pointerEvents;
+    layer.style.pointerEvents = 'auto';
+    const stack = document.elementsFromPoint(point.x, point.y);
+    layer.style.pointerEvents = previousPointerEvents;
+    const layerIndex = stack.findIndex(element => element === layer);
+    const avatarIndex = stack.findIndex(element => element === ring || ring.contains(element));
+    const ringStyle = getComputedStyle(ring);
+    return {
+      layerZ: layerStyle.zIndex,
+      actualRowZ: avatarRowZ,
+      layerIndex,
+      avatarIndex,
+      stack: stack.slice(0, 6).map(element => element.className || element.tagName),
+      ringBackground: ringStyle.backgroundColor,
+      avatar: {
+        left: ringRect.left,
+        top: ringRect.top,
+        width: ringRect.width,
+        height: ringRect.height,
+      },
+      cover: {
+        left: coverRect.left,
+        top: coverRect.top,
+        width: coverRect.width,
+        height: coverRect.height,
+      },
+    };
+  }, { coverSelector: COVER, avatarSelector: AVATAR });
+}
+
 /** حالة شريط التنقل السفلي: سمته، حركته المحسوبة، وقياسه. */
 async function readNav(page: Page) {
   return page.evaluate((selector) => {
@@ -199,6 +337,12 @@ test.describe('Profile Cinematic Entry', () => {
       name: getComputedStyle(element).animationName,
     }));
     expect(username.name, 'اسم المستخدم بلا حركة').toBe('none');
+    const title = await page.locator(TITLE).first().evaluate(element => ({
+      name: getComputedStyle(element).animationName,
+      text: element.textContent,
+    }));
+    expect(title.name, 'عنوان أبرز القصص بلا حركة لغير المستحق').toBe('none');
+    expect(title.text, 'نص العنوان كما هو').toBe('أبرز القصص');
     const timings = await infoRevealTimings(page);
     expect(timings.length, 'الكلاس الموحّد موجود في الواجهة').toBeGreaterThan(0);
     for (const timing of timings) {
@@ -406,6 +550,87 @@ test.describe('Profile Cinematic Entry', () => {
       .toBeLessThan(top!.avatarBox.top - 100);
     expect(errors).toEqual([]);
   });
+
+  test('خط الغلاف يختفي خلف الصورة الشخصية المعتمة وترتيب الطبقات صحيح', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openProfile(page, 'granted');
+    await expect(page.locator(ROOT_ACTIVE)).toHaveCount(1, { timeout: 10_000 });
+    await expect(page.locator(OVERLAY)).toHaveCount(1, { timeout: 5_000 });
+    await expect(page.locator('.pce-draw--cover')).toHaveCount(1, { timeout: 5_000 });
+
+    const info = await readCoverLineStacking(page);
+    expect(info, 'الطبقة والصورة والغلاف مرسومة').not.toBeNull();
+    // طبقة الرسم فوق الغلاف (z تلقائي) وتحت حاوية الصورة الشخصية z-20.
+    expect(Number(info!.layerZ), 'z-index الطبقة أصغر من صف الصورة').toBeLessThan(Number(info!.actualRowZ));
+    expect(Number(info!.layerZ), 'الطبقة فوق الغلاف').toBeGreaterThan(0);
+    expect(Number(info!.actualRowZ), 'حاوية الصورة z-20 كما هي').toBeGreaterThanOrEqual(20);
+    // عند تقاطع حد الغلاف السفلي مع دائرة الصورة: عناصر الصورة فوق الطبقة.
+    expect(info!.avatarIndex, 'الصورة الشخصية في مقدمة التقاء الرسم').toBeGreaterThanOrEqual(0);
+    expect(info!.layerIndex, 'طبقة الرسم في الخلف عند التقاء الصورة').toBeGreaterThan(info!.avatarIndex);
+    // خلفية الإطار الدائري سوداء معتمة تماماً تحجب الخط.
+    expect(info!.ringBackground).toMatch(/^rgba?\(0, 0, 0(?:, 1)?\)$/);
+    // القياسات والمواضع كما هي: غلاف 135px، صورة 92×92، تداخل 44px (-mt-11).
+    expect(info!.cover.height).toBeCloseTo(135, 0);
+    expect(info!.avatar.width).toBeCloseTo(92, 0);
+    expect(info!.avatar.height).toBeCloseTo(92, 0);
+    expect(info!.cover.top + info!.cover.height - info!.avatar.top).toBeCloseTo(44, 0);
+    expect(errors).toEqual([]);
+  });
+
+  test('عنوان «أبرز القصص» يظهر بحركة اسم المستخدم نفسها وبنفس التوقيت', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openProfile(page, 'granted');
+    await expect(page.locator(ROOT_ACTIVE)).toHaveCount(1, { timeout: 10_000 });
+    await expect(page.locator(TITLE)).toHaveCount(1, { timeout: 5_000 });
+
+    const timing = await readTitleVsUsername(page);
+    expect(timing, 'اسم المستخدم والعنوان موجودان').not.toBeNull();
+    expect(timing!.title.text, 'نص العنوان كما هو').toBe('أبرز القصص');
+    // نفس الحركة حرفياً: الاسم المفتاحي والمدة والتأخير والدالة والتعبئة والتكرار.
+    expect(timing!.title.name).toBe('pce-username');
+    expect(timing!.title.name).toBe(timing!.username.name);
+    expect(timing!.title.duration).toBe('0.4s');
+    expect(timing!.title.duration).toBe(timing!.username.duration);
+    expect(timing!.title.delay).toBe('1s');
+    expect(timing!.title.delay).toBe(timing!.username.delay);
+    expect(timing!.title.easing).toBe(timing!.username.easing);
+    expect(timing!.title.fill).toBe('both');
+    expect(timing!.title.fill).toBe(timing!.username.fill);
+    expect(timing!.title.iterations).toBe(timing!.username.iterations);
+    expect(timing!.title.timing).toEqual(timing!.username.timing);
+    expect(timing!.title.frames, 'نفس الإطارات المفتاحية pce-username').toEqual(timing!.username.frames);
+    expect(String(timing!.title.frames?.[0]?.opacity), 'إطار البداية مخفي').toBe('0');
+    expect(timing!.title.frames?.[0]?.clipPath, 'نفس clip-path في البداية')
+      .toBe(timing!.username.frames?.[0]?.clipPath);
+    expect(String(timing!.title.frames?.[1]?.opacity), 'إطار النهاية ظاهر').toBe('1');
+    expect(timing!.title.startTime).not.toBeNull();
+    expect(timing!.username.startTime).not.toBeNull();
+    expect(Math.abs(timing!.title.startTime! - timing!.username.startTime!), 'يبدآن معاً')
+      .toBeLessThanOrEqual(50);
+
+    // قبل الحركة (أثناء التأخير): مخفي (opacity 0) مثل اسم المستخدم تماماً.
+    const atZero = await readTitleVsUsernameAt(page, 0);
+    expect(atZero, 'الحركتان قابلتان للتحكم').not.toBeNull();
+    expect(atZero!.titleSeeked && atZero!.usernameSeeked).toBe(true);
+    expect(atZero!.title).toEqual(atZero!.username);
+    expect(atZero!.title.opacity, 'لا يبدأ ظاهراً قبل الحركة').toBe('0');
+
+    const duringDelay = await readTitleVsUsernameAt(page, 500);
+    expect(duringDelay!.title).toEqual(duringDelay!.username);
+    expect(duringDelay!.title.opacity, 'يبقى مخفياً حتى لحظة البدء (1000ms)').toBe('0');
+
+    // منتصف الحركة: يظهر تدريجياً بنفس حالة اسم المستخدم.
+    const midway = await readTitleVsUsernameAt(page, 1150);
+    expect(midway!.title).toEqual(midway!.username);
+    expect(Number(midway!.title.opacity), 'يظهر مع الحركة').toBeGreaterThan(0);
+    expect(Number(midway!.title.opacity), 'لم يكتمل بعد في منتصفها').toBeLessThan(1);
+
+    // النهاية (1400ms): ظاهر كاملاً مثل اسم المستخدم.
+    const finished = await readTitleVsUsernameAt(page, 1400);
+    expect(finished!.title).toEqual(finished!.username);
+    expect(finished!.title.opacity, 'يظهر كاملاً بنهاية الحركة').toBe('1');
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe('Profile Cinematic Entry — تقليل الحركة', () => {
@@ -427,6 +652,12 @@ test.describe('Profile Cinematic Entry — تقليل الحركة', () => {
     const nav = await readNav(page);
     expect(nav?.marked ?? null, 'لا وسم لشريط التنقل مع تقليل الحركة').toBeNull();
     expect(nav?.name ?? 'none', 'لا حركة على شريط التنقل مع تقليل الحركة').toBe('none');
+    const title = await page.locator(TITLE).first().evaluate(element => ({
+      name: getComputedStyle(element).animationName,
+      text: element.textContent,
+    }));
+    expect(title.name, 'لا حركة لعنوان أبرز القصص مع تقليل الحركة').toBe('none');
+    expect(title.text, 'نص العنوان كما هو').toBe('أبرز القصص');
     expect(errors).toEqual([]);
   });
 });

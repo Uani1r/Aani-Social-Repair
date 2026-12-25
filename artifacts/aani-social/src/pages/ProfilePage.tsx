@@ -2654,9 +2654,6 @@ export default function ProfilePage({
       onTouchCancel={pullRefreshHandlers.onTouchCancel}
       data-profile-cinematic-root={cinematicEntry.active ? 'active' : undefined}
     >
-      {/* طبقة رسم الحدود للحركة السينمائية: مثبَّتة فوق الصفحة، بلا أثر في
-          التدفق ولا في القياسات، وتُزال وحدها بعد انتهاء الحركة. */}
-      <ProfileCinematicEntry active={cinematicEntry.active} />
       <input ref={coverInputRef} type="file" accept="image/*" className="hidden" aria-label="اختيار صورة الغلاف" disabled={!isEditingProfile || profileSaving} onChange={event => handleProfileImageSelection('cover', event)} />
       <input ref={avatarInputRef} type="file" accept="image/*" className="hidden" aria-label="اختيار الصورة الشخصية" disabled={!isEditingProfile || profileSaving} onChange={event => handleProfileImageSelection('avatar', event)} />
 
@@ -3534,6 +3531,12 @@ export default function ProfilePage({
         )}
       </div>
 
+      {/* طبقة رسم الحدود للحركة السينمائية: داخل stacking context مساحة الرأس
+          (isolation: isolate) بعد الغلاف وقبل صف الصورة الشخصية (z-20)، فتقع
+          فوق الغلاف وتحت الصورة الشخصية تماماً؛ مثبَّتة بلا أثر في التدفق ولا
+          في القياسات، وتُزال وحدها بعد انتهاء الحركة. */}
+      <ProfileCinematicEntry active={cinematicEntry.active} />
+
       <div className="relative z-20 flex items-end justify-between px-4 pb-2">
         <div className="relative flex items-end gap-3">
           <div
@@ -3708,7 +3711,7 @@ export default function ProfilePage({
       {!isPrivateLocked && (own || profileHighlights.length > 0) && (
         <div className="mb-2 mt-6 px-4 profile-highlights-reveal">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#F7F9F9]">أبرز القصص</h2>
+            <h2 className="text-sm font-bold text-[#F7F9F9] profile-highlights-title">أبرز القصص</h2>
           </div>
           <ProfileHighlightsRow
             collections={profileHighlights}
