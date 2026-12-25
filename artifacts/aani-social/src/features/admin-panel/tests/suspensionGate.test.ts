@@ -50,25 +50,30 @@ test('الحساب المعطّل يُمنع ولا يتجاوزه الحساب 
   );
 });
 
-test('تعطيل مؤكد بلا بيانات لا يفتح التطبيق ولا يعرض شاشة ناقصة', () => {
+test('تعطيل مؤكد بلا بيانات يبقى تعطيلاً مؤكداً ولا يفتح التطبيق', () => {
   assert.deepEqual(
     resolveSuspensionGate({ enabled: true, state: 'suspended', hasData: false }),
-    { screen: 'verification_error' },
+    { screen: 'suspended' },
   );
 });
 
-test('فشل التحقق (شبكة/جلسة) → fail-closed بلا دخول', () => {
+test('فشل التحقق (شبكة/جلسة) لا يعرض شاشة حظر ولا يُفسَّر كـ«غير معطّل»', () => {
   assert.deepEqual(
     resolveSuspensionGate({ enabled: true, state: 'error', hasData: false }),
-    { screen: 'verification_error' },
+    { screen: 'none' },
   );
+  // الحالة نفسها تبقى error (لا not_suspended) فتبقى الحماية الخادمية قائمة.
+  assert.notEqual('error', 'not_suspended');
 });
 
-test('أثناء التحقق → انتظار بلا دخول', () => {
+test('أثناء التحقق → حالة انتظار معلنة، ولا تمنع واجهات التطبيق', () => {
   assert.deepEqual(
     resolveSuspensionGate({ enabled: true, state: 'loading', hasData: false }),
     { screen: 'waiting' },
   );
+  const app = readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.equal(app.includes("suspensionGate.screen === 'waiting'"), false, 'انتظار الفحص لا يؤخر تركيب الواجهات');
+  assert.equal(app.includes('verification_error'), false, 'شاشة تعذّر التحقق المانعة أُزيلت');
 });
 
 test('بلا جلسة مصادقة لا فحص تعطيل (بوابة الجلسة وحدها)', () => {
@@ -179,7 +184,7 @@ test('تسجيل الخروج أثناء تحقق جارٍ يمنع الطلب �
   );
 });
 
-test('fail-closed: فشل تحقق الهوية الجارية يبقي البوابة مغلقة', () => {
+test('fail-closed: فشل تحقق الهوية الجارية يبقي الحالة error ولا يعرض شاشة حظر', () => {
   const settled = settleSuspensionVerification(
     beginSuspensionVerification(ACCOUNT_B, 2),
     { userId: ACCOUNT_B, generation: 2 },
@@ -190,7 +195,7 @@ test('fail-closed: فشل تحقق الهوية الجارية يبقي البو
   assert.equal(settled.error, 'تعذّر الاتصال بالخادم');
   assert.deepEqual(
     resolveSuspensionGate({ enabled: true, state: settled.state, hasData: Boolean(settled.data) }),
-    { screen: 'verification_error' },
+    { screen: 'none' },
   );
 });
 

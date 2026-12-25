@@ -5,9 +5,10 @@
  * الدور ولا الصلاحية، فالحساب الإداري لا يتجاوز فحص التعطيل. القرار الأمني
  * الحقيقي في الخادم (aani_admin_my_suspension وكل RPC محمي بالتعطيل).
  *
- * fail-closed: لا يُسمح بالدخول إلا بعد تأكيد «غير معطّل» من الخادم. أي تعذّر
- * تحقق حقيقي (شبكة/جلسة/استجابة غير صالحة) يُبقي البوابة مغلقة بشاشة تحقق،
- * ولا يُفسَّر كـ«غير معطّل».
+ * لا تحجب البوابة واجهات التطبيق أثناء انتظار التحقق أو عند فشل اتصال التحقق:
+ * الشبكة المنقطعة لا تساوي «الحساب معطّل»، ولا تساوي أيضاً «الحساب غير معطّل».
+ * تظهر شاشة التعطيل فقط عند تأكيد الخادم وجود تعطيل فعّال، وتبقى الحالة
+ * 'error' صريحة (fail-closed للعمليات الخادمية) بدل تحويلها إلى not_suspended.
  */
 
 import type { AdminMySuspension } from '../types';
@@ -15,14 +16,14 @@ import type { AdminMySuspension } from '../types';
 /** حالات التحقق من التعطيل (تُحلّها useMySuspension خادمياً). */
 export type SuspensionState = 'loading' | 'suspended' | 'not_suspended' | 'error';
 
-export type SuspensionGateScreen = 'none' | 'waiting' | 'suspended' | 'verification_error';
+export type SuspensionGateScreen = 'none' | 'waiting' | 'suspended';
 
 export interface SuspensionGateInput {
   /** هل الجلسة مصادقة؟ البوابة تُفعَّل لكل مستخدم مصادق. */
   enabled: boolean;
   /** حالة التحقق الخادمية. */
   state: SuspensionState;
-  /** هل بيانات التعطيل المؤكدة موجودة فعلاً (لا شاشة تعطيل بلا بيانات)؟ */
+  /** هل بيانات التعطيل المؤكدة موجودة فعلاً؟ */
   hasData: boolean;
 }
 
@@ -36,16 +37,19 @@ export function resolveSuspensionGate(input: SuspensionGateInput): SuspensionGat
 
   switch (input.state) {
     case 'loading':
+      // انتظار فحص التعطيل لا يمنع فتح واجهات التطبيق؛ الشاشة تُحسب للاختبارات
+      // والتشخيص ولا تُستخدم بوابةً مانعة في App.
       return { screen: 'waiting' };
     case 'suspended':
-      // لا تُعرض شاشة التعطيل إلا ببيانات مؤكدة؛ وإلا فهي تعذّر تحقق.
-      return { screen: input.hasData ? 'suspended' : 'verification_error' };
+      // تأكيد خادمي لتعطيل فعّال: يظهر فوراً، ببيانات أو بانتظار بياناته.
+      return { screen: 'suspended' };
     case 'not_suspended':
-      // الحالة الوحيدة التي تسمح بالدخول: تأكيد خادمي بأن الحساب غير معطّل.
       return { screen: 'none' };
     case 'error':
     default:
-      return { screen: 'verification_error' };
+      // فشل الاتصال لا يعرض شاشة حظر، ولا يُفسَّر كـ«غير معطّل»: الحالة تبقى error
+      // والحماية الحقيقية تبقى في الخادم لكل عملية.
+      return { screen: 'none' };
   }
 }
 

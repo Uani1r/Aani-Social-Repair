@@ -484,10 +484,10 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
     };
   }
   if (name === 'aani_admin_my_suspension') {
-    // تحقق معلّق: وعد لا يُحسم أبداً → useMySuspension في حالة loading → بوابة
-    // التعطيل 'waiting' (جاهزية شاشة الترحيب غير مكتملة).
+    // تحقق معلّق: وعد لا يُحسم أبداً → useMySuspension في حالة loading،
+    // وبوابة التعطيل 'waiting' التي لا تمنع فتح واجهات التطبيق.
     if (suspensionFixture === 'pending') return new Promise<StubResult>(() => undefined);
-    // فشل التحقق: البوابة fail-closed وتعرض شاشة تعذّر التحقق.
+    // فشل التحقق بسبب الشبكة: الحالة error، ولا تُعرض شاشة حظر.
     if (suspensionFixture === 'error') {
       return { data: null, error: { message: 'test: suspension verification failed' } };
     }

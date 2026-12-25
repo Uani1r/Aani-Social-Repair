@@ -4684,92 +4684,72 @@ export default function MessagesPage({
       <div className={`messages-layout${selectedId ? ' is-thread-open' : ''}`}>
         <aside className="messages-sidebar">
           <header className="messages-side-header">
-            <div className="messages-account-wrap">
+            <div className="messages-side-top-row">
+              <div className="messages-search-wrap">
+                <Search size={19} aria-hidden="true" />
+                <input
+                  type="search"
+                  value={searchTerm}
+                  onChange={event => setSearchTerm(event.target.value)}
+                  placeholder="ابحث"
+                  aria-label="ابحث في المحادثات"
+                />
+                {searchTerm && (
+                  <button type="button" aria-label="مسح البحث" onClick={() => setSearchTerm('')}>
+                    <X size={16} />
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
-                className="messages-user-chip"
-                aria-expanded={userMenuOpen}
-                onClick={() => setUserMenuOpen(value => !value)}
-                data-name-row="true"
+                className="messages-menu-button"
+                aria-label="خيارات الرسائل"
+                aria-haspopup="dialog"
+                aria-expanded={globalMenuOpen}
+                onClick={() => setGlobalMenuOpen(true)}
               >
-                <Avatar profile={currentProfile} large />
-                <span className="messages-account-identity">
-                  <span
-                    className={`${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0 max-w-full`}
-                    data-name-row="true"
-                  >
-                    <FitSingleLineName
-                      text={displayName(currentProfile) || 'حسابي'}
-                      className={`min-w-0 max-w-full${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? ' user-identity-name' : ''}`}
-                      contentClassName="messages-account-name"
-                      keepBadgeInline={(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true}
-                    >
-                      {displayName(currentProfile) || 'حسابي'}
-                    </FitSingleLineName>
-                    {(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? (
-                      <span className="user-identity-badge">
-                        <VerifiedBadge />
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="messages-account-hint">المحادثات</span>
-                </span>
-                <ChevronDown size={18} className={`messages-chevron${userMenuOpen ? ' is-open' : ''}`} />
+                <Menu size={22} strokeWidth={2} />
               </button>
-              {userMenuOpen && (
-                <div className="messages-account-menu">
-                  <span className="messages-menu-caption">الحساب الحالي</span>
-                  <Link href="/profile" onClick={() => setUserMenuOpen(false)} className="messages-profile-link" data-name-row="true">
-                    <Avatar profile={currentProfile} />
-                    <span
-                      className={`${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0 flex-1`}
-                      data-name-row="true"
-                    >
-                      <FitSingleLineName
-                        text={displayName(currentProfile)}
-                        className={`min-w-0 max-w-full${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? ' user-identity-name' : ''}`}
-                        keepBadgeInline={(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true}
+              <div className="messages-account-wrap">
+                <button
+                  type="button"
+                  className="messages-account-trigger"
+                  aria-label="قائمة الحساب"
+                  aria-expanded={userMenuOpen}
+                  data-testid="messages-account-trigger"
+                  onClick={() => setUserMenuOpen(value => !value)}
+                >
+                  <ChevronDown size={18} className={`messages-chevron${userMenuOpen ? ' is-open' : ''}`} />
+                </button>
+                {userMenuOpen && (
+                  <div className="messages-account-menu">
+                    <span className="messages-menu-caption">الحساب الحالي</span>
+                    <Link href="/profile" onClick={() => setUserMenuOpen(false)} className="messages-profile-link" data-name-row="true">
+                      <Avatar profile={currentProfile} />
+                      <span
+                        className={`${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0 flex-1`}
+                        data-name-row="true"
                       >
-                        {displayName(currentProfile)}
-                      </FitSingleLineName>
-                      {(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? (
-                        <span className="user-identity-badge">
-                          <VerifiedBadge />
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="messages-menu-username" dir="ltr">{currentProfile?.username ? `@${currentProfile.username.replace(/^@+/, '')}` : ''}</span>
-                  </Link>
-                </div>
-              )}
+                        <FitSingleLineName
+                          text={displayName(currentProfile)}
+                          className={`min-w-0 max-w-full${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? ' user-identity-name' : ''}`}
+                          keepBadgeInline={(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true}
+                        >
+                          {displayName(currentProfile)}
+                        </FitSingleLineName>
+                        {(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? (
+                          <span className="user-identity-badge">
+                            <VerifiedBadge />
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="messages-menu-username" dir="ltr">{currentProfile?.username ? `@${currentProfile.username.replace(/^@+/, '')}` : ''}</span>
+                    </Link>
+                  </div>
+                )}
+              </div>
             </div>
-            <button
-              type="button"
-              className="messages-menu-button"
-              aria-label="خيارات الرسائل"
-              aria-haspopup="dialog"
-              aria-expanded={globalMenuOpen}
-              onClick={() => setGlobalMenuOpen(true)}
-            >
-              <Menu size={22} strokeWidth={2} />
-            </button>
           </header>
-
-          <div className="messages-search-wrap">
-            <Search size={19} aria-hidden="true" />
-            <input
-              type="search"
-              value={searchTerm}
-              onChange={event => setSearchTerm(event.target.value)}
-              placeholder="ابحث"
-              aria-label="ابحث في المحادثات"
-            />
-            {searchTerm && (
-              <button type="button" aria-label="مسح البحث" onClick={() => setSearchTerm('')}>
-                <X size={16} />
-              </button>
-            )}
-          </div>
 
           <div className="messages-tabs" role="tablist" aria-label="أقسام الرسائل">
             <button type="button" role="tab" aria-selected={activeTab === 'messages'} className={`messages-tab${activeTab === 'messages' ? ' active' : ''}`} onClick={() => setActiveTab('messages')}>الرسائل</button>

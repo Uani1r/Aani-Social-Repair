@@ -29,10 +29,37 @@ test('الحساب الإداري المعطّل لا يتجاوز البواب�
   await expect(gate(page)).toHaveAttribute('data-gate', 'suspended');
 });
 
-test('فشل التحقق يبقي البوابة مغلقة (fail-closed) بخطأ حقيقي', async ({ page }) => {
+test('فشل التحقق بسبب الشبكة لا يعرض شاشة حظر ويبقي الحالة error', async ({ page }) => {
   await page.goto('/suspension-gate-test.html?mode=fail');
-  await expect(gate(page)).toHaveAttribute('data-gate', 'verification_error');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'none');
+  await expect(gate(page)).toHaveAttribute('data-state', 'error');
   await expect(gate(page)).toHaveAttribute('data-error', 'تعذّر الاتصال بالخادم');
+});
+
+test('رفض TypeError: Load failed يُلتقط بلا وعد غير معالج ولا تعليق للتحميل', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(`${error.name}: ${error.message}`));
+  await page.goto('/suspension-gate-test.html?mode=throw');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'none');
+  await expect(gate(page)).toHaveAttribute('data-state', 'error');
+  await expect(gate(page)).toHaveAttribute('data-error', 'Load failed');
+  await page.waitForTimeout(200);
+  const unhandled = await page.evaluate(
+    () => (window as unknown as { __suspensionUnhandled?: string[] }).__suspensionUnhandled ?? [],
+  );
+  expect(unhandled).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('عودة الاتصال تعيد التحقق وتُحدّث الحالة من الخادم', async ({ page }) => {
+  await page.goto('/suspension-gate-test.html?mode=recover');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'none');
+  await expect(gate(page)).toHaveAttribute('data-state', 'error');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(gate(page)).toHaveAttribute('data-calls', '2', { timeout: 5000 });
+  await expect(gate(page)).toHaveAttribute('data-state', 'not_suspended');
+  await expect(gate(page)).toHaveAttribute('data-error', '');
+  await expect(gate(page)).toHaveAttribute('data-gate', 'none');
 });
 
 

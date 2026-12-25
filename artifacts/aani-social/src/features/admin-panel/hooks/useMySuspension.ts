@@ -11,12 +11,12 @@
  * الحالات صريحة:
  *   - loading        : لم يُحسم التحقق بعد.
  *   - suspended      : تأكد من الخادم وجود تعطيل فعّال → تُعرض شاشة التعطيل.
- *   - not_suspended  : تأكد من الخادم عدم وجود تعطيل → يُسمح بالدخول.
- *   - error          : تعذّر التحقق → لا يُسمح بالدخول إطلاقاً (fail-closed)،
- *                      تُعرض شاشة تعذّر التحقق مع إعادة المحاولة وتسجيل الخروج.
+ *   - not_suspended  : تأكد من الخادم عدم وجود تعطيل.
+ *   - error          : تعذّر التحقق → لا يُعامل «غير معطّل»، ولا يحجب واجهات
+ *                      التطبيق؛ يبقى الحارس الخادمي لكل عملية قائماً.
  *
- * لا تُعرض شاشة الطعن إلا بعد تأكيد تعطيل فعّال، ولا يُعرض التطبيق إلا بعد
- * تأكيد عدم وجود تعطيل. القرار الأمني النهائي يبقى في الخادم لكل عملية.
+ * لا تُعرض شاشة الطعن إلا بعد تأكيد تعطيل فعّال. تعذّر التحقق بسبب الشبكة لا
+ * يعرض شاشة حظر، ولا يُحوَّل إلى حالة not_suspended.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -28,6 +28,7 @@ import {
   settleSuspensionVerification,
   verificationForIdentity,
   type SuspensionVerification,
+  type SuspensionVerificationResult,
 } from '../services/suspensionGate';
 
 export type MySuspensionState = SuspensionVerification['state'];
@@ -52,6 +53,21 @@ export interface UseMySuspensionResult {
 /** دورية إعادة التحقق: كل 20 ثانية ما دامت الجلسة قائمة. */
 export const SUSPENSION_REFRESH_MS = 20_000;
 
+/**
+ * قراءة حالة التعطيل مع تحويل أي رفض (شبكة/TypeError: Load failed) إلى نتيجة
+ * فشل صريحة بدل وعد غير معالج أو حالة تحميل معلّقة.
+ */
+async function readSuspensionSafely(): Promise<SuspensionVerificationResult> {
+  try {
+    return await fetchMySuspension();
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : 'تعذّر التحقق من حالة التعطيل',
+    };
+  }
+}
+
 export function useMySuspension(userId: string | null): UseMySuspensionResult {
   const [verification, setVerification] = useState<SuspensionVerification>(() =>
     initialSuspensionVerification(userId),
@@ -67,9 +83,9 @@ export function useMySuspension(userId: string | null): UseMySuspensionResult {
     setVerification(beginSuspensionVerification(request.userId, request.generation));
     if (request.userId === null) return;
 
-    const result = await fetchMySuspension();
+    const result = await readSuspensionSafely();
     // نتيجة طلب قديم (هوية أخرى أو جيل أقدم) تُهمَل: لا تُحدّث الحالة بعد تبديل
-    // المستخدم أو تسجيل الخروج. وفشل التحقق الجاري يُبقي البوابة مغلقة.
+    // المستخدم أو تسجيل الخروج. وفشل التحقق الجاري يبقى fail-closed.
     setVerification((current) => settleSuspensionVerification(current, request, result));
   }, [userId]);
 
@@ -80,7 +96,7 @@ export function useMySuspension(userId: string | null): UseMySuspensionResult {
   const refresh = useCallback(async (): Promise<void> => {
     if (userId === null) return;
     const request = { userId, generation: generationRef.current };
-    const result = await fetchMySuspension();
+    const result = await readSuspensionSafely();
     setVerification((current) => settleSuspensionVerification(current, request, result));
   }, [userId]);
 

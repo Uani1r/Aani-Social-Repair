@@ -899,6 +899,7 @@ test.describe('بوابات التطبيق مع شاشة الترحيب', () => 
     login: number;
     suspension: number;
     hasProfileError: boolean;
+    profileSkeleton: number;
     hasSuspensionError: boolean;
     body: string;
   };
@@ -919,6 +920,7 @@ test.describe('بوابات التطبيق مع شاشة الترحيب', () => 
         login: document.querySelectorAll('[aria-label="تسجيل الدخول السريع"]').length,
         suspension: document.querySelectorAll('[data-testid="suspension-screen"]').length,
         hasProfileError: text.includes('تعذر تحميل ملفك الشخصي'),
+        profileSkeleton: document.querySelectorAll('[data-testid="profile-loading-skeleton"]').length,
         hasSuspensionError: text.includes('تعذّر التحقق من حالة حسابك'),
         body: text.replace(/\s+/g, ' ').trim().slice(0, 200),
       };
@@ -973,10 +975,10 @@ test.describe('بوابات التطبيق مع شاشة الترحيب', () => 
       && snapshot.main === 0
     ));
 
-    // 3) فشل تحميل الملف الشخصي: شاشة الخطأ بعد شاشة الترحيب.
+    // 3) فشل تحميل الملف الشخصي: هيكل تحميل آمن بعد شاشة الترحيب (لا شاشة منع).
     await runStage('فشل الملف', '/feed', '?auth=user&profile=fail', snapshot => (
       snapshot.welcome === 0
-      && snapshot.hasProfileError
+      && snapshot.profileSkeleton >= 1
       && snapshot.main === 0
     ));
 
@@ -998,11 +1000,10 @@ test.describe('بوابات التطبيق مع شاشة الترحيب', () => 
       && !snapshot.headings.includes('التحقق بخطوتين')
     ));
 
-    // 6) تحقق التعطيل معلّق (بوابة تنتظر): الشاشة تبقى holding بلا قشرة ولا شاشة تعطيل.
+    // 6) تحقق التعطيل معلّق: لا يؤخر واجهات التطبيق؛ تنتهي شاشة الترحيب وتظهر القشرة.
     await runStage('التعطيل معلّق', '/feed', '?auth=user&suspension=pending', snapshot => (
-      snapshot.welcome === 1
-      && snapshot.phase === 'holding'
-      && snapshot.main === 0
+      snapshot.welcome === 0
+      && snapshot.main >= 1
       && snapshot.suspension === 0
     ));
 
@@ -1014,11 +1015,12 @@ test.describe('بوابات التطبيق مع شاشة الترحيب', () => 
       && snapshot.nav === 0
     ));
 
-    // 8) فشل التحقق من التعطيل: شاشة تعذّر التحقق بعد الترحيب (fail-closed).
+    // 8) فشل التحقق من التعطيل بسبب الشبكة: لا يعرض شاشة حظر؛ التطبيق يفتح.
     await runStage('فشل التحقق من التعطيل', '/feed', '?auth=user&suspension=error', snapshot => (
       snapshot.welcome === 0
-      && snapshot.hasSuspensionError
-      && snapshot.main === 0
+      && !snapshot.hasSuspensionError
+      && snapshot.main >= 1
+      && snapshot.suspension === 0
     ));
 
     expect(failures, JSON.stringify(failures)).toEqual([]);

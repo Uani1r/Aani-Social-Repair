@@ -2320,6 +2320,13 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/story-media-display.spec.ts --config=playwright.story-media.config.ts --project=chromium --project=webkit
 
+      # بوابة التعطيل: فشل التحقق بسبب الشبكة لا يعرض شاشة حظر، ورفض
+      # TypeError: Load failed يُلتقط بلا وعد غير معالج، وعودة الاتصال تعيد
+      # التحقق، والحساب المعطّل المؤكد لا يتجاوز البوابة.
+      - name: Run the suspension gate browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/suspension-gate.spec.ts --project=chromium --project=webkit
+
       # تشغيل التطبيق نفسه: رسم الانتظار ثم الدخول أو القشرة، والتنقل بين
       # الصفحات، وتسجيل الخروج وتبديل الحساب. العميل بديل في الذاكرة
       # (vite.test.config يستبدل src/lib/supabase)، فلا Supabase ولا شبكة.

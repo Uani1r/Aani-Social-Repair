@@ -50,6 +50,10 @@ export default function useAppSession() {
   const [profileState, setProfileState] = useState<ProfileLoadState>('idle');
   // حالة إكمال التسجيل من قاعدة البيانات وحدها (onboarding_completed_at).
   const [onboarding, setOnboarding] = useState<OnboardingSnapshot | null>(null);
+  const profileStateRef = useRef<ProfileLoadState>('idle');
+  profileStateRef.current = profileState;
+  const onboardingRef = useRef<OnboardingSnapshot | null>(null);
+  onboardingRef.current = onboarding;
   // جلسة المصادقة هي مالك ذاكرة عضوية المحادثات: الخروج أو تبديل الحساب يفرّغها
   // ويقطع أي طلب عضوية جارٍ، فلا تتسرّب نتيجة جلسة سابقة إلى الجلسة الجديدة.
   const authOwnerRef = useRef<string | null>(null);
@@ -176,7 +180,16 @@ export default function useAppSession() {
     const requestId = profileRequestRef.current + 1;
     profileRequestRef.current = requestId;
     const isCurrent = () => profileRequestRef.current === requestId;
-    setProfileState('loading');
+    // إعادة تحميل لنفس الهوية لا تُخفي بياناتها المعروضة أثناء الطلب: تبقى
+    // الواجهة قائمة، وفي الفشل العابر تُحفظ بيانات الجلسة نفسها بدل تصفيرها.
+    const sameIdentityProfile = profileRef.current && profileRef.current.id === sessionUser.id
+      ? profileRef.current
+      : null;
+    if (!sameIdentityProfile) {
+      setProfile(null);
+      setProfileState('loading');
+      setOnboarding(null);
+    }
 
     const validName = (value: unknown): string | null => {
       if (typeof value !== 'string') return null;
@@ -250,10 +263,27 @@ export default function useAppSession() {
         onboardingComplete,
       };
     } catch (profileError) {
-      // فشل تحميل الملف (شبكة/RLS/انقطاع) لا يُعتبر اكتمالاً ولا يفتح التطبيق.
+      // فشل تحميل الملف (شبكة/RLS/انقطاع):
+      //   - لمستخدم سبق تحميل ملفه في الجلسة نفسها: تبقى بياناته المعروضة
+      //     (الهوية نفسها فقط، لا بيانات حساب سابق) بدل تصفيرها.
+      //   - بلا بيانات: 'failed' تفتح شاشة التحميل الآمنة (هيكل) لا شاشة منع،
+      //     وتُعاد المحاولة تلقائياً عند عودة الاتصال.
       console.warn('[app] تعذر تحميل الملف الشخصي — لا يُفتح التطبيق قبل تحميله:', profileError);
       if (!isCurrent()) {
         return { ok: false, profileState: 'loading', onboardingComplete: false };
+      }
+      const preservedProfile = profileRef.current && profileRef.current.id === sessionUser.id
+        ? profileRef.current
+        : null;
+      if (preservedProfile) {
+        const preservedOnboarding = onboardingRef.current;
+        const preservedComplete = onboardingIsComplete(preservedOnboarding);
+        setProfileState('ready');
+        return {
+          ok: preservedOnboarding !== null && preservedComplete,
+          profileState: 'ready',
+          onboardingComplete: preservedComplete,
+        };
       }
       setProfile(null);
       setProfileState('failed');
@@ -266,6 +296,20 @@ export default function useAppSession() {
     sessionUserRef.current = user ?? null;
     void loadProfileData();
   }, [user?.id, user?.email, user?.user_metadata?.full_name, user?.user_metadata?.name, user?.user_metadata?.username, profileReloadToken, loadProfileData]);
+
+  // عند عودة الاتصال: تُعاد محاولة تحميل الملف إذا كانت المحاولة السابقة قد
+  // فشلت، أو يُحدَّث الملف المعروض لهوية المستخدم نفسها في الخلفية.
+  useEffect(() => {
+    if (!user?.id || typeof window === 'undefined') return undefined;
+    const retryOnOnline = () => {
+      const hasCurrentProfile = profileRef.current?.id === user.id;
+      if (profileStateRef.current === 'failed' || hasCurrentProfile) {
+        void loadProfileData();
+      }
+    };
+    window.addEventListener('online', retryOnOnline);
+    return () => window.removeEventListener('online', retryOnOnline);
+  }, [user?.id, loadProfileData]);
 
   /**
    * إعادة تحميل الملف من قاعدة البيانات (بعد إكمال التسجيل أو إعادة المحاولة).

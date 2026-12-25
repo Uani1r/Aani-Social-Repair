@@ -391,13 +391,46 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     expect(hookErrors(pageErrors)).toEqual([]);
   });
 
-  test('فشل تحميل الملف: شاشة خطأ خادمية لا حاجز أخطاء', async ({ page }) => {
+  test('فشل تحميل الملف: هيكل تحميل آمن بدل شاشة منع الدخول', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
     await openHarness(page, '/feed', '?auth=user&profile=fail');
 
-    await expect(page.getByText(/تعذر تحميل ملفك الشخصي/)).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('[data-testid="profile-loading-skeleton"]')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/تعذر تحميل ملفك الشخصي/)).toHaveCount(0);
     await expect(page.locator(BOTTOM_NAV)).toHaveCount(0);
     await expect(page.locator(APP_CONTENT)).toHaveCount(0);
+    await expectNoGlobalCrash(page);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('أول تشغيل وفشل قراءة الملف: يبقى هيكل التحميل ثم يُفتح التطبيق تلقائياً عند عودة الاتصال', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __aaniFailTable?: string }).__aaniFailTable = 'profiles';
+    });
+    await openHarness(page, '/feed', '?auth=user');
+
+    await expect(page.locator('[data-testid="profile-loading-skeleton"]')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/تعذر تحميل ملفك الشخصي/)).toHaveCount(0);
+    await expect(page.locator(APP_CONTENT)).toHaveCount(0);
+
+    await page.evaluate(() => {
+      delete (window as unknown as { __aaniFailTable?: string }).__aaniFailTable;
+      window.dispatchEvent(new Event('online'));
+    });
+    await waitForFeed(page);
+    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
+    await expectNoGlobalCrash(page);
+    expect(hookErrors(pageErrors)).toEqual([]);
+  });
+
+  test('فشل التحقق من التعطيل بسبب الشبكة لا يحجب التطبيق', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openHarness(page, '/feed', '?auth=user&suspension=error');
+
+    await waitForFeed(page);
+    await expect(page.getByText('تعذّر التحقق من حالة حسابك')).toHaveCount(0);
+    await expect(page.locator(BOTTOM_NAV)).toBeVisible();
     await expectNoGlobalCrash(page);
     expect(hookErrors(pageErrors)).toEqual([]);
   });

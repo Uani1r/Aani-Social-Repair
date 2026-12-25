@@ -11,7 +11,10 @@
  * mode (query string):
  *   (absent)     not suspended → the gate opens
  *   suspended    the account is suspended (admin account) → the gate blocks
- *   fail         the RPC fails → the gate stays closed (fail-closed)
+ *   fail         the RPC fails → state error, no blocking screen (gate none)
+ *   throw        the RPC rejects with TypeError('Load failed') → safe catch,
+ *                state error, no unhandled rejection, gate none
+ *   recover      first RPC fails, then the online event retries and succeeds
  *   switch       the session moves from account A to account B without signing
  *                out; A's (slow) answer arrives after B's → it must be ignored
  *   signout      the session ends while A's check is still in flight → its
@@ -35,6 +38,12 @@ const nextUser = mode === 'switch' ? ACCOUNT_B : mode === 'signout' ? null : ACC
 
 const rpcCalls: string[] = [];
 (window as unknown as { __suspensionRpcCalls: string[] }).__suspensionRpcCalls = rpcCalls;
+const unhandledRejections: string[] = [];
+(window as unknown as { __suspensionUnhandled: string[] }).__suspensionUnhandled = unhandledRejections;
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event.reason instanceof Error ? `${event.reason.name}: ${event.reason.message}` : String(event.reason);
+  unhandledRejections.push(reason);
+});
 
 const suspensionFor = (userId: string) => ({
   id: '50000000-0000-4000-8000-000000000001',
@@ -61,6 +70,13 @@ const stubClient = {
     rpcCalls.push(name);
     if (mode === 'fail') {
       return { data: null, error: { message: 'تعذّر الاتصال بالخادم' } };
+    }
+    if (mode === 'throw') {
+      throw new TypeError('Load failed');
+    }
+    if (mode === 'recover') {
+      if (callCount === 1) return { data: null, error: { message: 'Load failed' } };
+      return notSuspended;
     }
     if (mode === 'switch') {
       // الطلب الأول (A) يتأخر؛ طلب B يصل أولاً فيجب ألا يطمسه تأخّر A.

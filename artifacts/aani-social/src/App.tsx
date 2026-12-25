@@ -12,6 +12,7 @@ import {
 } from '@/components/branding/aaniWelcomeTimeline';
 import PublishErrorPanel, { PublishErrorBadge } from '@/components/PublishErrorPanel';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { SkeletonBlock, SkeletonCircle, SkeletonLine } from '@/components/Skeletons';
 import CommentsDrawer from '@/components/CommentsDrawer';
 import PasswordRecoverySheet from '@/components/PasswordRecoverySheet';
 import NotificationsModal from '@/components/NotificationsModal';
@@ -80,20 +81,44 @@ function BrandLoadingScreen() {
 }
 
 /**
- * شاشة فشل تحميل الملف الشخصي: لا يُفتح التطبيق ولا يُعدّ الغياب اكتمالاً.
- * إعادة المحاولة تعيد الجلب من قاعدة البيانات، وتسجيل الخروج يخرج من الحساب.
+ * شاشة فشل تحميل الملف الشخصي: هيكل تحميل آمن بدل شاشة منع الدخول، فلا يبقى
+ * المستخدم محجوباً عند انقطاع الشبكة. لا تُختلق حالة حساب ولا اكتمال تسجيل،
+ * والمحاولة تُعاد تلقائياً عند عودة الاتصال، مع زرّي إعادة المحاولة والخروج.
  */
-function ProfileLoadErrorScreen({ message, onRetry, onSignOut }: { message: string; onRetry: () => void; onSignOut: () => void }) {
+function ProfileLoadErrorScreen({ onRetry, onSignOut }: { onRetry: () => void; onSignOut: () => void }) {
   return (
-    <div dir="rtl" className="loading-screen" role="alert" style={{ padding: '24px', textAlign: 'center', lineHeight: 1.9 }}>
+    <div
+      dir="rtl"
+      className="loading-screen"
+      role="status"
+      aria-label={AUTH_GATE_MESSAGES.loading}
+      data-testid="profile-loading-skeleton"
+      style={{ padding: '24px', textAlign: 'center', lineHeight: 1.9 }}
+    >
       <AaniBrandLogo className="loading-brand-logo" background />
-      <p style={{ marginTop: '16px' }}>{message}</p>
-      <button type="button" style={{ marginTop: '12px', padding: '12px 20px' }} onClick={onRetry}>
-        {AUTH_GATE_MESSAGES.retry}
-      </button>
-      <button type="button" style={{ marginTop: '10px', padding: '12px 20px' }} onClick={onSignOut}>
-        {AUTH_GATE_MESSAGES.signOut}
-      </button>
+      <div
+        aria-hidden="true"
+        style={{ marginTop: '16px', width: '100%', maxWidth: '360px', display: 'flex', flexDirection: 'column', gap: '12px' }}
+      >
+        <SkeletonBlock className="h-24 w-full rounded-2xl" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <SkeletonCircle className="h-14 w-14" />
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <SkeletonLine width="w-2/3" />
+            <SkeletonLine width="w-1/2" />
+          </div>
+        </div>
+        <SkeletonLine width="w-full" />
+        <SkeletonLine width="w-5/6" />
+      </div>
+      <div style={{ marginTop: '16px', display: 'flex', gap: '12px', justifyContent: 'center' }}>
+        <button type="button" style={{ padding: '12px 20px' }} onClick={onRetry}>
+          {AUTH_GATE_MESSAGES.retry}
+        </button>
+        <button type="button" style={{ padding: '12px 20px' }} onClick={onSignOut}>
+          {AUTH_GATE_MESSAGES.signOut}
+        </button>
+      </div>
     </div>
   );
 }
@@ -204,12 +229,12 @@ function App() {
   // فرض التحقق بخطوتين: لا يُعرض التطبيق ولا محتواه قبل aal2 لمن فعّلها،
   // أياً كانت طريقة الدخول (بريد، اسم مستخدم، هاتف، Google أو Apple).
   const mfaGate = useMfaGate(user?.id);
-  // حالة تعطيل المستخدم تُحلّ خادمياً؛ تُعرض شاشة التعطيل+الطعن قبل التطبيق.
-  // البوابة تُطبَّق على كل مستخدم مصادق (بما فيهم الحساب الإداري): القرار لا
-  // يقرأ الدور ولا الصلاحية، والقرار الأمني يبقى في الخادم. تمرير الهوية نفسها
-  // (لا Boolean) يضمن إعادة التحقق عند الانتقال من حساب مصادق إلى آخر.
-  // أي تعذّر تحقق حقيقي (شبكة/جلسة) يبقيها مغلقة (fail-closed) — ولا يُفسَّر
-  // كـ«غير معطّل».
+  // حالة تعطيل المستخدم تُحلّ خادمياً؛ تُعرض شاشة التعطيل+الطعن فور تأكيد
+  // التعطيل من الخادم (حتى داخل التطبيق). البوابة تُطبَّق على كل مستخدم مصادق
+  // (بما فيهم الحساب الإداري): القرار لا يقرأ الدور ولا الصلاحية، والقرار الأمني
+  // يبقى في الخادم. تمرير الهوية نفسها (لا Boolean) يضمن إعادة التحقق عند
+  // الانتقال من حساب مصادق إلى آخر. انتظار الفحص أو فشل اتصال التحقق لا يحجب
+  // واجهات التطبيق، ولا يُفسَّر الفشل كـ«غير معطّل» (الحالة تبقى error).
   const mySuspension = useMySuspension(user?.id ?? null);
   const suspensionGate = resolveSuspensionGate({
     enabled: Boolean(user?.id),
@@ -330,8 +355,7 @@ function App() {
   // تعرض تسجيل الدخول قبل تأكيد غياب الجلسة (الجلسة المتأخرة تُطبَّق فور
   // وصولها والواجهة تنتقل إليها مباشرة).
   const authPending = authLoading || !authResolved
-    || (user && mfaGate.state.status === 'resolving')
-    || (user && suspensionGate.screen === 'waiting');
+    || (user && mfaGate.state.status === 'resolving');
 
   // شاشة الترحيب المتحركة (cold start): طبقة فوق التطبيق بعد Native Splash.
   // لا تختار الوجهة ولا تتجاوز أي بوابة — لا تُرفع إلا بعد اكتمال الحركة
@@ -351,7 +375,7 @@ function App() {
     && !legalDocument
     && Boolean(user)
     && mfaGate.state.status === 'allowed'
-    && suspensionGate.screen === 'none'
+    && suspensionGate.screen !== 'suspended'
     && welcomeReady
     && !welcomeVisible;
   useEffect(() => {
@@ -412,12 +436,6 @@ function App() {
             <Route path="/"><AuthPage mode="login" afterAuth={() => undefined} /></Route>
             <Route component={NotFound} />
           </Switch>
-        ) : gate === 'profile_error' ? (
-          <ProfileLoadErrorScreen
-            message={AUTH_GATE_MESSAGES.profileLoadFailed}
-            onRetry={() => void reloadProfile()}
-            onSignOut={() => void handleSignOut()}
-          />
         ) : !user ? (
           <BrandLoadingScreen />
         ) : mfaGate.state.status === 'blocked' && mfaFactorId ? (
@@ -434,32 +452,24 @@ function App() {
               تسجيل الخروج
             </button>
           </div>
-        ) : suspensionGate.screen === 'verification_error' ? (
-          <div className="loading-screen" role="alert" style={{ direction: 'rtl', padding: '24px', textAlign: 'center' }}>
-            <AaniBrandLogo className="loading-brand-logo" background />
-            <p style={{ marginTop: '16px', lineHeight: 1.8 }}>
-              تعذّر التحقق من حالة حسابك. لم يُسمح بالدخول حمايةً لحسابك. حاول مجدداً أو سجّل الخروج.
-            </p>
-            {mySuspension.error && (
-              <p style={{ marginTop: '8px', fontSize: '12px', opacity: 0.7 }}>{mySuspension.error}</p>
-            )}
-            <div style={{ marginTop: '16px', display: 'flex', gap: '12px', justifyContent: 'center' }}>
-              <button type="button" style={{ padding: '12px 20px' }} onClick={() => void mySuspension.refetch()}>
-                إعادة المحاولة
-              </button>
-              <button type="button" style={{ padding: '12px 20px' }} onClick={() => void handleSignOut()}>
-                تسجيل الخروج
-              </button>
-            </div>
-          </div>
-        ) : suspensionGate.screen === 'suspended' && mySuspension.data ? (
-          // شاشة التعطيل تقرأ اسم/صورة الحساب من ملف الجلسة، وتتحقق من الخادم:
-          // التحديث بعد تقديم الطعن أو القرار يُستدعى من هنا لا من حالة محلية.
-          <SuspensionScreen
-            data={mySuspension.data}
-            profile={profile}
-            userId={user.id}
-            onRefresh={() => void mySuspension.refetch()}
+        ) : suspensionGate.screen === 'suspended' ? (
+          // شاشة التعطيل تظهر فوراً عند تأكيد الخادم وجود تعطيل فعّال — حتى لو
+          // كان المستخدم داخل التطبيق — وتقرأ اسم/صورة الحساب من ملف الجلسة،
+          // وتتحقق من الخادم بعد الطعن أو القرار. بلا بيانات بعد شاشة انتظار.
+          mySuspension.data ? (
+            <SuspensionScreen
+              data={mySuspension.data}
+              profile={profile}
+              userId={user.id}
+              onRefresh={() => void mySuspension.refetch()}
+              onSignOut={() => void handleSignOut()}
+            />
+          ) : (
+            <BrandLoadingScreen />
+          )
+        ) : gate === 'profile_error' ? (
+          <ProfileLoadErrorScreen
+            onRetry={() => void reloadProfile()}
             onSignOut={() => void handleSignOut()}
           />
         ) : gate === 'onboarding' ? (

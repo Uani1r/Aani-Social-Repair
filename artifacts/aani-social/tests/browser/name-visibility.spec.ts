@@ -23,7 +23,7 @@ import { NAME_MIN_FONT_SIZE_PX } from '../../src/lib/textLayout';
 //     وPostHeaderIdentity، وCommentItem الحقيقي — بأسماء عربية وإنجليزية
 //     ومختلطة وطويلة جداً (حتى 120 محرفاً بلا مسافة).
 //   - /messages-auth-test.html?names=1: MessagesPage الحقيقية بخمس محادثات
-//     واسم الحساب الحالي (أسماء طويلة من appRuntimeClient).
+//     بأسماء طويلة (من appRuntimeClient).
 //   - /admin-panel-test.html?dataset=accounts|appeals|reports&longNames=1:
 //     لوحة الإدارة الحقيقية بأسماء طويلة.
 //
@@ -598,6 +598,7 @@ async function checkIdentityCase(page: Page, item: NameFitCase): Promise<void> {
     // الشارة مجاورة للاسم في صف أفقي واحد دائماً، وخارج صندوق التمرير فلا
     // تغيب مع الاسم الطويل ولا تخرج عن الشاشة.
     expectBadgeClear(badgeRect, m, 'شارة التوثيق');
+    expectBadgeGap(badgeRect, m, 'شارة الهوية المشتركة');
   } else {
     await expect(section.locator('[data-testid="verified-badge"]')).toHaveCount(0);
   }
@@ -688,13 +689,11 @@ async function checkCommentCase(page: Page, item: NameFitCase): Promise<void> {
 async function checkMessagesPage(page: Page): Promise<void> {
   await openMessagesAuthNames(page);
 
-  // اسم الحساب الحالي في رأس القائمة (ليس @username).
-  const chipBox = page.locator('.messages-user-chip [data-name-fit]').first();
-  await expect(chipBox).toBeVisible();
-  const chip = await nameMetrics(chipBox);
-  expectReadableName(chip, NAMES_FIXTURE.current.fullName);
-  await expectReachIfScroll(chipBox, chip);
-  await expect(page.locator('.messages-user-chip [data-testid="verified-badge"]')).toHaveCount(0);
+  // رأس القائمة لم يعد يحمل اسم الحساب/صورته؛ البحث والتبويبات وقائمة المحادثات.
+  await expect(page.locator('.messages-side-header .messages-user-chip')).toHaveCount(0);
+  await expect(page.locator('.messages-search-wrap input')).toBeVisible();
+  await expect(page.locator('.messages-menu-button')).toBeVisible();
+  await expect(page.locator('[data-testid="messages-account-trigger"]')).toBeVisible();
 
   // أسماء المحادثات الخمس كاملة بجوار الوقت (الترتيب يحدّده وقت آخر رسالة).
   const items = page.locator('.messages-chat-item');
@@ -718,6 +717,8 @@ async function checkMessagesPage(page: Page): Promise<void> {
     if (matchedContact?.verified === true) {
       const badgeRect = await checkBadge(contactBadge, m.viewportWidth);
       expectBadgeClear(badgeRect, m, 'شارة توثيق المحادثة');
+      // الشارة ملاصقة للاسم بمسافة 4px ولا تنتقل إلى طرف الصف رغم المساحة الإضافية.
+      expectBadgeGap(badgeRect, m, 'شارة توثيق المحادثة');
     } else {
       await expect(contactBadge).toHaveCount(0);
     }
