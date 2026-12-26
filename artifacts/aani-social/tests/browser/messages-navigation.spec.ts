@@ -397,6 +397,11 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
   }
 
   test('كل محادثة تحتفظ بموضعها (1000 vs 2000) عند الانتقال بينهما', async ({ page }) => {
+    await page.goto('/messages-navigation-test.html', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-nav-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
     await seedThreads(page);
 
     await page.locator('#enter-conversation-alice').click();
