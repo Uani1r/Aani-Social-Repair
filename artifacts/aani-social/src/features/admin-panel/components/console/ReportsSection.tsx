@@ -38,6 +38,7 @@ import {
 } from '../../console/format';
 import { consoleDecideReport, consoleListReports, consoleReportDetails } from '../../services/console';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import {
   REPORT_TARGET_UNAVAILABLE,
   canOpenReportTarget,
@@ -249,13 +250,24 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
                 <ConsoleAvatar url={row.reporter_avatar_url} />
                 <div className="aani-console-row__main">
                   <span className="aani-console-row__name">
-                    <FitSingleLineName
-                      text={displayName(row.reporter_full_name, row.reporter_username)}
-                      className="min-w-0 max-w-full"
-                      contentClassName="aani-console-row__name-text"
+                    <span
+                      className={`${row.reporter_is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                      data-name-row="true"
                     >
-                      {displayName(row.reporter_full_name, row.reporter_username)}
-                    </FitSingleLineName>
+                      <FitSingleLineName
+                        text={displayName(row.reporter_full_name, row.reporter_username)}
+                        className={`min-w-0 max-w-full${row.reporter_is_verified === true ? ' user-identity-name' : ''}`}
+                        contentClassName="aani-console-row__name-text text-right"
+                        keepBadgeInline={row.reporter_is_verified === true}
+                      >
+                        {displayName(row.reporter_full_name, row.reporter_username)}
+                      </FitSingleLineName>
+                      {row.reporter_is_verified === true ? (
+                        <span className="user-identity-badge">
+                          <VerifiedBadge />
+                        </span>
+                      ) : null}
+                    </span>
                   </span>
                   <span className="aani-console-row__meta">
                     النوع: {reportKindLabel(row.kind)} — {reportSourceLabel(row.source)}
@@ -263,13 +275,24 @@ export default function ReportsSection({ panel }: { panel: UseAdminPanelResult }
                   <span className="aani-console-row__meta flex min-w-0 flex-wrap items-center gap-x-1" data-name-row="true">
                     <span>الهدف:</span>
                     {row.target_available ? (
-                      <FitSingleLineName
-                        text={displayName(row.target_full_name, row.target_username)}
-                        className="min-w-0 max-w-full"
-                        contentClassName="aani-console-row__meta"
+                      <span
+                        className={`${row.target_is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                        data-name-row="true"
                       >
-                        {displayName(row.target_full_name, row.target_username)}
-                      </FitSingleLineName>
+                        <FitSingleLineName
+                          text={displayName(row.target_full_name, row.target_username)}
+                          className={`min-w-0 max-w-full${row.target_is_verified === true ? ' user-identity-name' : ''}`}
+                          contentClassName="aani-console-row__meta text-right"
+                          keepBadgeInline={row.target_is_verified === true}
+                        >
+                          {displayName(row.target_full_name, row.target_username)}
+                        </FitSingleLineName>
+                        {row.target_is_verified === true ? (
+                          <span className="user-identity-badge">
+                            <VerifiedBadge />
+                          </span>
+                        ) : null}
+                      </span>
                     ) : <span>غير متاح (لا علاقة موثوقة)</span>}
                   </span>
                   <span className="aani-console-row__text">السبب: {row.reason}</span>

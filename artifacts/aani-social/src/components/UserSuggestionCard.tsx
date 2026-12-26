@@ -2,6 +2,7 @@ import { UserRound, X } from 'lucide-react';
 
 import FollowButton from '@/components/FollowButton';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import { SignedImage } from '@/components/SignedMedia';
 import { displayName } from '@/lib/types';
 import { suggestionReasonLabel, type UserSuggestion } from '@/lib/userSuggestions';
@@ -85,16 +86,23 @@ export default function UserSuggestionCard({
         </span>
 
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-baseline gap-x-1" data-name-row="true">
-            <span className="user-identity-name-row min-w-0" data-name-row="true">
-              <FitSingleLineName
-                text={name}
-                className="min-w-0 max-w-full"
-                contentClassName="font-bold text-[14px] text-[#f4f4f5]"
-              >
-                {name}
-              </FitSingleLineName>
-            </span>
+          <div
+            className={`${user.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+            data-name-row="true"
+          >
+            <FitSingleLineName
+              text={name}
+              className={`min-w-0 max-w-full${user.is_verified === true ? ' user-identity-name' : ''}`}
+              contentClassName="text-right font-bold text-[14px] text-[#f4f4f5]"
+              keepBadgeInline={user.is_verified === true}
+            >
+              {name}
+            </FitSingleLineName>
+            {user.is_verified === true ? (
+              <span className="user-identity-badge">
+                <VerifiedBadge />
+              </span>
+            ) : null}
           </div>
           {username ? (
             <span className="mt-0.5 block truncate text-[12px] text-[#8e8e93]" dir="ltr">

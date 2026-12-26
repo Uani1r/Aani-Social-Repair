@@ -63,6 +63,7 @@ const PAGE: AdminPermissionAccountPage = {
       capability: 'none',
       protected: false,
       permissions: ['admin.reports.review'],
+      is_verified: true,
     },
     {
       userId: 'u2',
@@ -73,6 +74,7 @@ const PAGE: AdminPermissionAccountPage = {
       capability: 'financial',
       protected: true,
       permissions: ['financial.balance.read'],
+      is_verified: false,
     },
   ],
 };
@@ -184,7 +186,9 @@ test('بحث الحسابات يستدعي RPC الخادم بنص البحث و
   if (result.ok) {
     assert.equal(result.data.total, 2);
     assert.equal(result.data.rows[0]?.capability, 'none');
+    assert.equal(result.data.rows[0]?.is_verified, true);
     assert.equal(result.data.rows[1]?.protected, true);
+    assert.equal(result.data.rows[1]?.is_verified, false);
   }
   assert.deepEqual(calls, [
     {

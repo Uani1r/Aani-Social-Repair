@@ -33,6 +33,7 @@ import {
   StatusPill,
 } from './ui';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
 
 function targetLabel(row: AdminAuditRow): string {
   const name = displayName(row.target_full_name, row.target_username);
@@ -129,21 +130,43 @@ export default function AuditSection({ panel }: { panel: UseAdminPanelResult }) 
               </div>
               <span className="aani-console-timeline__meta flex min-w-0 flex-wrap items-center gap-x-1" data-name-row="true">
                 <span>المنفّذ:</span>
-                <FitSingleLineName
-                  text={displayName(row.actor_full_name, row.actor_username)}
-                  className="min-w-0 max-w-full"
-                  contentClassName="aani-console-timeline__meta"
+                <span
+                  className={`${row.actor_is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                  data-name-row="true"
                 >
-                  {displayName(row.actor_full_name, row.actor_username)}
-                </FitSingleLineName>
+                  <FitSingleLineName
+                    text={displayName(row.actor_full_name, row.actor_username)}
+                    className={`min-w-0 max-w-full${row.actor_is_verified === true ? ' user-identity-name' : ''}`}
+                    contentClassName="aani-console-timeline__meta"
+                    keepBadgeInline={row.actor_is_verified === true}
+                  >
+                    {displayName(row.actor_full_name, row.actor_username)}
+                  </FitSingleLineName>
+                  {row.actor_is_verified === true ? (
+                    <span className="user-identity-badge">
+                      <VerifiedBadge />
+                    </span>
+                  ) : null}
+                </span>
                 <span>— الهدف:</span>
-                <FitSingleLineName
-                  text={targetLabel(row)}
-                  className="min-w-0 max-w-full"
-                  contentClassName="aani-console-timeline__meta"
+                <span
+                  className={`${row.target_is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                  data-name-row="true"
                 >
-                  {targetLabel(row)}
-                </FitSingleLineName>
+                  <FitSingleLineName
+                    text={targetLabel(row)}
+                    className={`min-w-0 max-w-full${row.target_is_verified === true ? ' user-identity-name' : ''}`}
+                    contentClassName="aani-console-timeline__meta"
+                    keepBadgeInline={row.target_is_verified === true}
+                  >
+                    {targetLabel(row)}
+                  </FitSingleLineName>
+                  {row.target_is_verified === true ? (
+                    <span className="user-identity-badge">
+                      <VerifiedBadge />
+                    </span>
+                  ) : null}
+                </span>
                 <span>({auditTargetTypeLabel(row.target_type)})</span>
               </span>
               <span className="aani-console-timeline__meta">

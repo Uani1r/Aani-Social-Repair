@@ -55,6 +55,7 @@ export const ADMIN_REVOKE_PERMISSION_RPC = 'aani_admin_revoke_permission';
 export const ADMIN_CINEMATIC_ENTRY_STATE_RPC = 'aani_admin_profile_cinematic_entry_state';
 export const ADMIN_GRANT_CINEMATIC_ENTRY_RPC = 'aani_admin_grant_profile_cinematic_entry';
 export const ADMIN_REVOKE_CINEMATIC_ENTRY_RPC = 'aani_admin_revoke_profile_cinematic_entry';
+export const ADMIN_DELETE_POST_RPC = 'aani_admin_delete_post';
 export const ADMIN_READ_AUDIT_RPC = 'aani_admin_read_audit';
 export const ADMIN_LIST_SUSPENSIONS_RPC = 'aani_admin_list_suspensions';
 export const ADMIN_LIST_APPEALS_RPC = 'aani_admin_list_appeals';
@@ -464,6 +465,24 @@ export function unrecommendPost(params: {
     p_post_id: params.postId,
     p_reason: params.reason,
   }, parseActionResult);
+}
+
+/**
+ * حذف منشور إداري (admin.content.moderate): الهوية من auth.uid() في الخادم،
+ * والحذف يمرّ على public.posts حتى يعمل Trigger تنظيف الوسائط.
+ */
+export function adminDeletePost(params: {
+  postId: string;
+}): Promise<AdminRpcResult<{
+  ok: boolean;
+  post_id?: string;
+  error?: string;
+}>> {
+  return callRpc<{ ok: boolean; post_id?: string; error?: string }>(
+    ADMIN_DELETE_POST_RPC,
+    { p_post_id: params.postId },
+    (data) => parseActionResult<{ ok: boolean; post_id?: string; error?: string }>(data),
+  );
 }
 
 // ——— مراجعة الرسائل (حساسة) ———

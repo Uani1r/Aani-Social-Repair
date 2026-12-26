@@ -39,6 +39,7 @@ const suggestion = (id: string): UserSuggestion => ({
   full_name: `مستخدم ${id}`,
   display_name: '',
   avatar_url: null,
+  is_verified: false,
   is_private: false,
   follows_me: false,
   mutual_count: 0,
@@ -388,4 +389,17 @@ test('بطاقة الاقتراح: UUID مع/بلا شرطات يُخفى من �
   assert.match(CARD, /normalizeId\(rawUsername\) === normalizedAccountId/);
   // UUID الحساب دون شرطات (32 hex) يُعتبر UUID.
   assert.match(CARD, /UUID_HEX32_PATTERN\.test\(v\)/);
+});
+
+test('بطاقة الاقتراح تعرض شارة التوثيق من is_verified فقط', () => {
+  assert.match(CARD, /import VerifiedBadge from '@\/components\/VerifiedBadge';/);
+  assert.match(CARD, /user\.is_verified === true \? 'user-identity-name-row-badge-inline'/);
+  assert.match(CARD, /keepBadgeInline=\{user\.is_verified === true\}/);
+  assert.match(CARD, /user\.is_verified === true \? \(\s*\n\s*<span className="user-identity-badge">/);
+  const core = read('./userSuggestionsCore.ts');
+  assert.match(core, /is_verified: boolean;/);
+  const added = read('../../supabase/migrations/20280201000001_aani_user_suggestions_add_verified.sql');
+  assert.match(added, /is_verified boolean/);
+  assert.match(added, /coalesce\(p\.is_verified, false\) as is_verified/);
+  assert.match(added, /ordered\.is_verified/);
 });

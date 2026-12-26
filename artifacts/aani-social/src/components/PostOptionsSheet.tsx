@@ -1,4 +1,6 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { useEffect, useState } from 'react';
+import { hasPermissionServer } from '@/features/admin-panel/services/rpc';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
 import {
   EyeOff, Flag, LockKeyhole, MoreVertical, Pencil, Star, ThumbsUp, Trash2,
@@ -34,6 +36,29 @@ export default function PostOptionsSheet({
   reelOverlay = false,
 }: PostOptionsSheetProps) {
   const { dragOffset, dragging, ...dismissHandlers } = useBottomSheetDismiss(open, () => onOpenChange(false));
+  const [canModeratePosts, setCanModeratePosts] = useState(false);
+
+  useEffect(() => {
+    if (!open || isOwner) {
+      setCanModeratePosts(false);
+      return undefined;
+    }
+
+    let active = true;
+    setCanModeratePosts(false);
+
+    void hasPermissionServer('admin.content.moderate')
+      .then((allowed) => {
+        if (active) setCanModeratePosts(allowed === true);
+      })
+      .catch(() => {
+        if (active) setCanModeratePosts(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [open, isOwner]);
 
   const selectAction = (action: () => void) => {
     onOpenChange(false);
@@ -169,6 +194,21 @@ export default function PostOptionsSheet({
                   </span>
                   <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-semibold text-white">{feedback === 'not_interested' ? 'إلغاء غير مهتم' : 'غير مهتم'}</span>
                 </button>
+                {canModeratePosts && !isOwner && (
+                  <button
+                    type="button"
+                    dir="ltr"
+                    onClick={() => selectAction(onDelete)}
+                    className="flex h-16 w-full flex-row items-center justify-between gap-3 rounded-[14px] bg-white px-3 text-right text-black transition hover:bg-zinc-200"
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-zinc-100 text-black">
+                      <Trash2 size={19} />
+                    </span>
+                    <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-bold text-black">
+                      حذف*
+                    </span>
+                  </button>
+                )}
               </>
             )}
           </div>

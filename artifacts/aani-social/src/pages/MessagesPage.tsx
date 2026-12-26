@@ -4786,6 +4786,7 @@ export default function MessagesPage({
                         <FitSingleLineName
                           text={displayName(currentProfile)}
                           className={`min-w-0 max-w-full${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? ' user-identity-name' : ''}`}
+                          contentClassName="text-right"
                           keepBadgeInline={(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true}
                         >
                           {displayName(currentProfile)}
@@ -4909,6 +4910,7 @@ export default function MessagesPage({
                           <FitSingleLineName
                             text={displayName(conversation.profile)}
                             className={`min-w-0 max-w-full${(conversation.profile as { is_verified?: boolean }).is_verified === true ? ' user-identity-name' : ''}`}
+                            contentClassName="text-right"
                             keepBadgeInline={(conversation.profile as { is_verified?: boolean }).is_verified === true}
                           >
                             {displayName(conversation.profile)}
@@ -5164,7 +5166,7 @@ export default function MessagesPage({
                         <FitSingleLineName
                           text={repliedMessage ? (repliedMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)) : 'رسالة محذوفة'}
                           className={`min-w-0 max-w-full${(repliedMessage?.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true) ? ' user-identity-name' : ''}`}
-                          contentClassName="reply-inline-name"
+                          contentClassName="reply-inline-name text-right"
                           keepBadgeInline={repliedMessage?.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true}
                         >
                           {repliedMessage ? (repliedMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)) : 'رسالة محذوفة'}
@@ -5491,7 +5493,7 @@ export default function MessagesPage({
                             <FitSingleLineName
                               text={displayName(selectedConversation.profile)}
                               className={`min-w-0 max-w-full${(selectedConversation.profile as { is_verified?: boolean }).is_verified === true ? ' user-identity-name' : ''}`}
-                              contentClassName="text-sm font-semibold text-[var(--messages-primary)]"
+                              contentClassName="text-right text-sm font-semibold text-[var(--messages-primary)]"
                               keepBadgeInline={(selectedConversation.profile as { is_verified?: boolean }).is_verified === true}
                             >
                               {displayName(selectedConversation.profile)}
@@ -5597,7 +5599,7 @@ export default function MessagesPage({
                         <FitSingleLineName
                           text={replyMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)}
                           className={`min-w-0 max-w-full${(replyMessage.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true) ? ' user-identity-name' : ''}`}
-                          contentClassName="reply-preview-name"
+                          contentClassName="reply-preview-name text-right"
                           keepBadgeInline={replyMessage.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true}
                         >
                           {replyMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)}
@@ -6035,6 +6037,7 @@ export default function MessagesPage({
                         <FitSingleLineName
                           text={displayName(conversation.profile)}
                           className={`min-w-0 max-w-full${(conversation.profile as { is_verified?: boolean }).is_verified === true ? ' user-identity-name' : ''}`}
+                          contentClassName="text-right"
                           keepBadgeInline={(conversation.profile as { is_verified?: boolean }).is_verified === true}
                         >
                           {displayName(conversation.profile)}
@@ -6220,6 +6223,7 @@ export default function MessagesPage({
                   <FitSingleLineName
                     text={displayName(conversationContext.conversation.profile)}
                     className={`min-w-0 max-w-full${(conversationContext.conversation.profile as { is_verified?: boolean }).is_verified === true ? ' user-identity-name' : ''}`}
+                    contentClassName="text-right"
                     keepBadgeInline={(conversationContext.conversation.profile as { is_verified?: boolean }).is_verified === true}
                   >
                     {displayName(conversationContext.conversation.profile)}
@@ -6290,7 +6294,7 @@ export default function MessagesPage({
                 <FitSingleLineName
                   text={displayName(deleteTarget.profile)}
                   className={`min-w-0 max-w-full${(deleteTarget.profile as { is_verified?: boolean }).is_verified === true ? ' user-identity-name' : ''}`}
-                  contentClassName="text-[13px] font-semibold text-[var(--messages-primary)]"
+                  contentClassName="text-right text-[13px] font-semibold text-[var(--messages-primary)]"
                   keepBadgeInline={(deleteTarget.profile as { is_verified?: boolean }).is_verified === true}
                 >
                   {displayName(deleteTarget.profile)}
@@ -6555,7 +6559,7 @@ export default function MessagesPage({
                         <FitSingleLineName
                           text={displayName(conversation.profile)}
                           className={`min-w-0 max-w-full${(conversation.profile as { is_verified?: boolean }).is_verified === true ? ' user-identity-name' : ''}`}
-                          contentClassName="text-[14px] font-bold"
+                          contentClassName="text-right text-[14px] font-bold"
                           keepBadgeInline={(conversation.profile as { is_verified?: boolean }).is_verified === true}
                         >
                           {displayName(conversation.profile)}

@@ -10,6 +10,7 @@ export type UserSuggestion = {
   full_name: string;
   display_name: string;
   avatar_url: string | null;
+  is_verified: boolean;
   is_private: boolean;
   follows_me: boolean;
   mutual_count: number;

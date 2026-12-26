@@ -1171,6 +1171,53 @@
   width: max-content;
 }
 
+/* صف الاسم والشارة الموحّد (نفس قواعد index.css): صفحة اختبار اللوحة تحمّل
+   console.css وحده دون index.css، فتُكرَّر هنا ليبقى الاسم والشارة في صف أفقي
+   واحد بمسافة 4px، والاسم يأخذ المساحة المتبقية ويُمرَّر داخل مساحته فقط. */
+.user-identity-name-row {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  row-gap: 2px;
+}
+
+.user-identity-name-row-badge-inline {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-start;
+  column-gap: 4px;
+}
+
+.user-identity-name-row-badge-inline > .user-identity-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.user-identity-name-row-badge-inline > .user-identity-badge {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+}
+
+.user-identity-name {
+  flex: 1 1 0%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.user-identity-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  flex-shrink: 0;
+  min-width: 0;
+  line-height: 1;
+}
+
 /* شارة التوثيق: مقاسها من ارتفاع الخط (نفس قاعدة index.css). صفحة اختبار اللوحة
    تحمّل console.css وحده دون index.css، فتُكرَّر هنا ليبقى القياس والتخطيط في
    الاختبار كما هما في التطبيق (شارة صغيرة لا تدفع الاسم ولا تنضغط). */
