@@ -198,6 +198,9 @@ import {
   submitMessageReport,
 } from '@/lib/messagesReportTarget';
 
+// module flag: clear previous path once per page load, not per remount
+let hasClearedPreviousPathThisPageLoad = false;
+
 type MessageSendState = 'pending' | 'sent' | 'failed';
 
 interface MessageRow {
@@ -1163,7 +1166,10 @@ export default function MessagesPage({
    * وفتح رابط محادثة خارجي في التبويب نفسه.
    */
   useEffect(() => {
-    clearPreviousPath();
+    if (!hasClearedPreviousPathThisPageLoad) {
+      hasClearedPreviousPathThisPageLoad = true;
+      clearPreviousPath();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
