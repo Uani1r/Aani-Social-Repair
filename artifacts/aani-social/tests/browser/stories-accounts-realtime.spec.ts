@@ -23,6 +23,7 @@ type HarnessControl = {
   readonly realtimeEvents: number;
   readonly profileEvents: number;
   channelStates: () => string[];
+  realtimeAuthInfo: () => { hasToken: boolean; sub: string | null; role: string | null };
   refetch: () => Promise<void>;
   publishStory: (input: { mediaUrl: string; caption: string }) => Promise<string>;
 };
@@ -206,6 +207,7 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
         await new Promise(resolve => setTimeout(resolve, 500));
         return {
           channels: control?.channelStates?.() ?? [],
+          realtimeAuth: control?.realtimeAuthInfo?.() ?? null,
           realtimeEvents: control?.realtimeEvents ?? 0,
           profileEvents: control?.profileEvents ?? 0,
           itemsBeforeRefetch: before,

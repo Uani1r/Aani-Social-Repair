@@ -23,6 +23,7 @@ type StoriesHarnessControl = {
   readonly realtimeEvents: number;
   readonly profileEvents: number;
   channelStates: () => string[];
+  realtimeAuthInfo: () => { hasToken: boolean; sub: string | null; role: string | null };
   refetch: () => Promise<void>;
   publishStory: (input: PublishStoryInput) => Promise<string>;
 };
@@ -142,6 +143,20 @@ function StoriesRealtimeHarness() {
         return profileEvents;
       },
       channelStates: () => supabase.getChannels().map(channel => channel.state),
+      realtimeAuthInfo: () => {
+        const token = supabase.realtime.accessTokenValue;
+        if (!token) return { hasToken: false, sub: null, role: null };
+        try {
+          const payload = JSON.parse(atob(token.split('.')[1]?.replace(/-/g, '+').replace(/_/g, '/') ?? ''));
+          return {
+            hasToken: true,
+            sub: typeof payload?.sub === 'string' ? payload.sub : null,
+            role: typeof payload?.role === 'string' ? payload.role : null,
+          };
+        } catch {
+          return { hasToken: true, sub: null, role: null };
+        }
+      },
       refetch: () => fetchStories(),
       publishStory: async ({ mediaUrl, caption }) => {
         const { data: { session } } = await supabase.auth.getSession();
