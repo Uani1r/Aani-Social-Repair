@@ -3,9 +3,9 @@
 
 -- =====================================================================
 -- إثبات SQL حقيقي على PostgreSQL معزول لترحيلات:
---   20280130000000_aani_admin_delete_post.sql
---   20280130000001_aani_user_suggestions_add_verified.sql
---   20280130000002_aani_admin_console_verified_identities.sql
+--   20280201000000_aani_admin_delete_post.sql
+--   20280201000001_aani_user_suggestions_add_verified.sql
+--   20280201000002_aani_admin_console_verified_identities.sql
 --
 -- يُشغَّل بعد harness/aani_admin_post_delete_verified_identities_schema.sql
 -- والترحيلات التمهيدية المسجّلة في وظيفة CI، ثم الترحيلات الثلاثة.

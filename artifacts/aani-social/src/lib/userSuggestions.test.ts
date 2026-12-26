@@ -398,7 +398,7 @@ test('بطاقة الاقتراح تعرض شارة التوثيق من is_verif
   assert.match(CARD, /user\.is_verified === true \? \(\s*\n\s*<span className="user-identity-badge">/);
   const core = read('./userSuggestionsCore.ts');
   assert.match(core, /is_verified: boolean;/);
-  const added = read('../../supabase/migrations/20280130000001_aani_user_suggestions_add_verified.sql');
+  const added = read('../../supabase/migrations/20280201000001_aani_user_suggestions_add_verified.sql');
   assert.match(added, /is_verified boolean/);
   assert.match(added, /coalesce\(p\.is_verified, false\) as is_verified/);
   assert.match(added, /ordered\.is_verified/);

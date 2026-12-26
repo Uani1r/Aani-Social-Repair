@@ -26,7 +26,8 @@ import { Link, Route, Router as WouterRouter, Switch } from 'wouter';
 
 import FeedPostCard from '@/components/FeedPostCard';
 import ReelSlide from '@/components/ReelSlide';
-import type { Post } from '@/lib/types';
+import Shell from '@/components/shell/Shell';
+import type { Post, Profile } from '@/lib/types';
 // الأنماط الحقيقية للتطبيق: بطاقات التغذية وشاشة الريلز تُعرض بنفس قواعدها.
 import '@/index.css';
 
@@ -98,6 +99,120 @@ const REEL_POST = post('post-reel', {
   destination: 'reels',
 });
 
+const AUDIO_URL = 'https://media.test.invalid/sound-source.mp4';
+const AUDIO_PREVIEW_URL = 'https://media.test.invalid/sound-preview.m4a';
+const SOUND_TITLE = 'الصوت الأصلي - Account A';
+const SOUND = {
+  id: 'sound-1',
+  title: SOUND_TITLE,
+  source_video_url: AUDIO_URL,
+  preview_url: AUDIO_PREVIEW_URL,
+};
+const SOUND_IMAGE_POST = post('post-sound-image', {
+  type: 'photo',
+  content: 'منشور صورة بصوت: الوصف بعد التفاعل',
+  media_url: IMAGE_URL,
+  media_urls: [IMAGE_URL],
+  post_metadata: [{ kind: 'location', label: 'بغداد', href: 'https://maps.test.invalid/baghdad' }],
+  sound_id: SOUND.id,
+  audio_title: SOUND_TITLE,
+  audio_url: AUDIO_URL,
+  sound_trim_start: 1,
+  sound_trim_end: 5,
+  sound: SOUND,
+});
+const SOUND_VIDEO_POST = post('post-sound-video', {
+  type: 'reel',
+  content: 'منشور فيديو بصوت: الوصف بعد التفاعل',
+  media_url: VIDEO_URL,
+  media_urls: [VIDEO_URL],
+  sound_id: SOUND.id,
+  audio_title: SOUND_TITLE,
+  audio_url: AUDIO_URL,
+  sound_trim_start: 1,
+  sound_trim_end: 5,
+  sound: SOUND,
+});
+const SOUND_REEL_POST = post('post-sound-reel', {
+  type: 'reel',
+  content: 'ريل بصوت: الوصف بعد التفاعل',
+  media_url: REEL_URL,
+  media_urls: [REEL_URL],
+  destination: 'reels',
+  post_metadata: [{ kind: 'location', label: 'بغداد', href: 'https://maps.test.invalid/baghdad' }],
+  sound_id: SOUND.id,
+  audio_title: SOUND_TITLE,
+  audio_url: AUDIO_URL,
+  sound_trim_start: 1,
+  sound_trim_end: 5,
+  sound: SOUND,
+});
+const SOUND_REEL_EMPTY_POST = post('post-sound-reel-empty', {
+  type: 'reel',
+  content: '',
+  media_url: REEL_URL,
+  media_urls: [REEL_URL],
+  destination: 'reels',
+  post_metadata: [],
+  sound_id: SOUND.id,
+  audio_title: SOUND_TITLE,
+  audio_url: AUDIO_URL,
+  sound: SOUND,
+});
+
+const CURRENT_PROFILE: Profile = {
+  id: 'user-me',
+  username: 'me',
+  full_name: 'صاحب الحساب',
+  display_name: 'صاحب الحساب',
+  avatar_url: null,
+  bio: '',
+};
+
+type SoundUseEvent = Record<string, unknown>;
+const soundUseEvents: SoundUseEvent[] = [];
+(window as unknown as { __aaniSoundUseEvents?: SoundUseEvent[] }).__aaniSoundUseEvents = soundUseEvents;
+window.addEventListener('aani:use-sound', (event) => {
+  const detail = (event as CustomEvent<SoundUseEvent>).detail;
+  soundUseEvents.push(detail && typeof detail === 'object' ? { ...detail } : {});
+});
+
+function SoundSurface() {
+  const surface = new URLSearchParams(window.location.search).get('surface') || 'feed';
+  const content = surface === 'video'
+    ? <FeedPostCard post={SOUND_VIDEO_POST} currentUserId={OWNER_ID} onRefresh={noop} onOpenComments={noopWithId} />
+    : surface === 'reels'
+      ? (
+        <div className="reels-container" data-testid="sound-reels-holder">
+          <ReelSlide post={SOUND_REEL_POST} currentUserId={OWNER_ID} onOpenComments={noopWithId} onRefresh={noop} showCreatedAt captionSheet />
+        </div>
+      )
+      : surface === 'reels-empty'
+        ? (
+          <div className="reels-container" data-testid="sound-reels-holder">
+            <ReelSlide post={SOUND_REEL_EMPTY_POST} currentUserId={OWNER_ID} onOpenComments={noopWithId} onRefresh={noop} showCreatedAt captionSheet />
+          </div>
+        )
+        : <FeedPostCard post={SOUND_IMAGE_POST} currentUserId={OWNER_ID} onRefresh={noop} onOpenComments={noopWithId} />;
+  const NoopNotifications = () => null;
+  return (
+    <Shell
+      profile={CURRENT_PROFILE}
+      onProfileUpdate={noop}
+      userId={CURRENT_PROFILE.id}
+      onSignOut={noop}
+      onOpenComments={noopWithId}
+      onOpenStory={noop}
+      NotificationsModalComponent={NoopNotifications}
+      headerStories={null}
+    >
+      <div data-testid="sound-surface" dir="rtl" className="mx-auto w-full max-w-lg p-3 pt-24">
+        {content}
+      </div>
+    </Shell>
+  );
+}
+
 const noop = () => undefined;
 const noopWithId = (_postId: string) => undefined;
 
@@ -158,13 +273,15 @@ function Nav() {
 }
 
 function Harness() {
+  const soundRoute = window.location.pathname === '/rendering/sound';
   return (
     <WouterRouter>
-      <Nav />
+      {!soundRoute && <Nav />}
       <Switch>
         <Route path="/rendering/feed"><FeedRendering /></Route>
         <Route path="/rendering/reels"><ReelsRendering /></Route>
         <Route path="/rendering/other"><OtherRendering /></Route>
+        <Route path="/rendering/sound"><SoundSurface /></Route>
         {/* الصفحة الافتراضية: فتح صفحة الـharness مباشرة يعرض التغذية. */}
         <Route><FeedRendering /></Route>
       </Switch>

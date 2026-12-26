@@ -111,13 +111,13 @@ function reset(): void {
   setAdminPanelSupabaseClient(null);
 }
 
-// ——— 1) الأقسام الأحد عشر ———
+// ——— 1) الأقسام الاثنا عشر ———
 
-test('الأقسام أحد عشر وبهذا الترتيب الحرفي', () => {
-  assert.equal(CONSOLE_SECTIONS.length, 11);
+test('الأقسام اثنا عشر وبهذا الترتيب الحرفي', () => {
+  assert.equal(CONSOLE_SECTIONS.length, 12);
   assert.deepEqual(
     CONSOLE_SECTIONS.map((section) => section.id),
-    ['accounts', 'appeals', 'content', 'reports', 'messages', 'roles', 'audit', 'diagnostics', 'problem-reports', 'ads', 'broadcast'],
+    ['accounts', 'appeals', 'content', 'reports', 'messages', 'roles', 'audit', 'diagnostics', 'problem-reports', 'ads', 'broadcast', 'sounds'],
   );
   assert.deepEqual(
     CONSOLE_SECTIONS.map((section) => section.label),
@@ -133,11 +133,12 @@ test('الأقسام أحد عشر وبهذا الترتيب الحرفي', () =
       'بلاغات المشاكل',
       'إدارة الإعلانات',
       'إرسال إشعار',
+      'مكتبة الأصوات',
     ],
   );
   assert.deepEqual(
     CONSOLE_SECTIONS.map((section) => section.order),
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
   );
   assert.ok(Object.isFrozen(CONSOLE_SECTIONS), 'قائمة الأقسام مجمدة');
 });

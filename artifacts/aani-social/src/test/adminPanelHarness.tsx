@@ -27,6 +27,7 @@ import ShellBottomNav from '@/components/shell/ShellBottomNav';
 import ConsoleShell from '@/features/admin-panel/components/console/ConsoleShell';
 import AppealsSection from '@/features/admin-panel/components/console/AppealsSection';
 import ReportsSection from '@/features/admin-panel/components/console/ReportsSection';
+import SoundLibrarySection from '@/features/admin-panel/components/console/SoundLibrarySection';
 import { ADMIN_PANEL_PATH, isAdminPanelPath } from '@/features/admin-panel/console/navigation';
 import { setAdminPanelSupabaseClient } from '@/features/admin-panel/services/client';
 import type { UseAdminPanelResult } from '@/features/admin-panel/hooks/useAdminPanel';
@@ -48,6 +49,11 @@ const rolesMode = params.get('dataset') === 'roles';
 const appealsMode = params.get('dataset') === 'appeals';
 /** `?dataset=reports` يعرض قسم البلاغات الحقيقي (بلاغ واحد معلّق). */
 const reportsMode = params.get('dataset') === 'reports';
+/** `?dataset=sounds` يفتح مكتبة الأصوات بقائمة قابلة للبحث والحذف. */
+const soundsMode = params.get('dataset') === 'sounds';
+/** `?dataset=sounds-denied` يعرض مكتبة الأصوات بلا صلاحية admin.content.moderate. */
+const soundsDeniedMode = params.get('dataset') === 'sounds-denied';
+const soundsDeleteFail = params.get('sounds-delete-fail') === '1';
 /** `?verify-fail=1` يجعل الخادم يرفض التوثيق، لاختبار عرض الخطأ في النافذة. */
 const failVerify = params.get('verify-fail') === '1';
 /** `?attachments=multi` يجعل للطعن مرفقين (صورة ومستند PDF). */
@@ -82,6 +88,31 @@ const adsState = {
   } as Record<string, { enabled: boolean; maxPerDay: number; insertAfterItems: number; minIntervalItems: number }>,
 };
 const adsSaveFail = params.get('ads-save-fail') === '1';
+/** أصوات مكتبة الإدارة: تُحاكى القائمة والحذف في الذاكرة كما يعيدها الخادم. */
+const soundRows = [
+  {
+    id: 'snd00000-0000-4000-8000-000000000001',
+    title: 'الصوت الأصلي - محمد عباس',
+    creator_id: 'a0000000-0000-4000-8000-000000000001',
+    creator_username: 'mohammed',
+    creator_full_name: 'محمد عباس',
+    creator_display_name: 'محمد عباس',
+    source_video_url: 'https://cdn.test/sound-one.mp4',
+    preview_url: 'https://cdn.test/sound-one.m4a',
+    created_at: '2026-12-01T10:00:00.000Z',
+  },
+  {
+    id: 'snd00000-0000-4000-8000-000000000002',
+    title: 'موسيقى هادئة للمساء',
+    creator_id: 'a0000000-0000-4000-8000-000000000002',
+    creator_username: 'sara',
+    creator_full_name: 'سارة علي',
+    creator_display_name: 'سارة علي',
+    source_video_url: 'https://cdn.test/sound-two.mp4',
+    preview_url: 'https://cdn.test/sound-two.m4a',
+    created_at: '2026-12-02T10:00:00.000Z',
+  },
+];
 const adsResponse = () => ({
   data: {
     ok: true,
@@ -243,6 +274,7 @@ interface HarnessRpcParams {
   p_duration_hours?: number | null;
   p_global_enabled?: boolean;
   p_placements?: Array<Record<string, unknown>>;
+  p_sound_id?: string;
 }
 
 const fakeClient = {
@@ -660,6 +692,46 @@ const fakeClient = {
       return adsResponse();
     }
 
+    if (name === 'aani_admin_list_sounds') {
+      const search = String(query.p_search ?? '').trim().toLowerCase();
+      const matched = soundRows.filter((row) => (
+        !search
+        || row.title.toLowerCase().includes(search)
+        || row.creator_full_name.toLowerCase().includes(search)
+        || row.creator_username.toLowerCase().includes(search)
+      ));
+      const limit = Number(query.p_limit ?? 20);
+      const offset = Number(query.p_offset ?? 0);
+      return {
+        data: {
+          total: matched.length,
+          limit,
+          offset,
+          rows: matched.slice(offset, offset + limit),
+        },
+        error: null,
+      };
+    }
+
+    if (name === 'aani_admin_delete_sound') {
+      if (soundsDeleteFail) {
+        return { data: { ok: false, error: 'تعذّر حذف الصوت على الخادم.' }, error: null };
+      }
+      const soundId = String(query.p_sound_id ?? '');
+      const index = soundRows.findIndex((row) => row.id === soundId);
+      if (index < 0) {
+        return {
+          data: { ok: true, sound_id: soundId, deleted: false, already_deleted: true },
+          error: null,
+        };
+      }
+      soundRows.splice(index, 1);
+      return {
+        data: { ok: true, sound_id: soundId, deleted: true, already_deleted: false },
+        error: null,
+      };
+    }
+
     if (name === 'aani_admin_ads_update_settings') {
       if (adsSaveFail) {
         return { data: null, error: { message: 'تعذّر حفظ إعدادات الإعلانات.' } };
@@ -706,6 +778,18 @@ const PANEL: UseAdminPanelResult = {
 function Harness() {
   const [location] = useLocation();
   const panelPath = forcedPath ?? location;
+
+  // قسم مكتبة الأصوات بلا صلاحية: يُعرض حاجز الحرمان الخادمي.
+  if (soundsDeniedMode) {
+    return (
+      <>
+        <div dir="rtl" data-testid="sounds-denied-harness">
+          <SoundLibrarySection panel={{ ...PANEL, hasPermission: () => false }} />
+        </div>
+        <div data-testid="location" data-location={location} />
+      </>
+    );
+  }
 
   // قسم البلاغات الحقيقي: بلاغ واحد معلّق وأزرار قراره أسفل النافذة.
   if (reportsMode) {

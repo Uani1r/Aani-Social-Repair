@@ -866,7 +866,7 @@ test('شارة التوثيق في بطاقة الاقتراح ولوحة الح
   assert.match(card, /keepBadgeInline=\{user\.is_verified === true\}/);
   const core = read('lib/userSuggestionsCore.ts');
   assert.match(core, /is_verified: boolean;/);
-  const migration = read('../supabase/migrations/20280130000001_aani_user_suggestions_add_verified.sql');
+  const migration = read('../supabase/migrations/20280201000001_aani_user_suggestions_add_verified.sql');
   assert.match(migration, /is_verified boolean/);
   assert.match(migration, /coalesce\(p\.is_verified, false\) as is_verified/);
   const notifications = read('components/NotificationsModal.tsx');

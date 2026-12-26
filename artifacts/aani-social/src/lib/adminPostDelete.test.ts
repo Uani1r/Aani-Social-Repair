@@ -4,7 +4,7 @@ import test from 'node:test';
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-const MIGRATION = read('../../supabase/migrations/20280130000000_aani_admin_delete_post.sql');
+const MIGRATION = read('../../supabase/migrations/20280201000000_aani_admin_delete_post.sql');
 const RPC = read('../features/admin-panel/services/rpc.ts');
 const SHEET = read('../components/PostOptionsSheet.tsx');
 const FEED = read('../components/FeedPostCard.tsx');

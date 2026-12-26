@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import {
-  Bookmark, CheckCircle2, EyeOff, Flag, Heart, Loader2, MessageSquare, Music2, Pause, Play, Repeat, RotateCcw, Send, ThumbsUp, X,
+  Bookmark, CheckCircle2, EyeOff, Flag, Heart, Loader2, MessageSquare, Repeat, RotateCcw, Send, ThumbsUp, X,
 } from 'lucide-react';
 import { Link } from 'wouter';
 import { createPortal } from 'react-dom';
@@ -12,6 +12,7 @@ import RepostIcon from './RepostIcon';
 import FeedReelViewer from './FeedReelViewer';
 import ShareSheet from './ShareSheet';
 import PostMetadataChips from './PostMetadataChips';
+import PostAudioBadge from './PostAudioBadge';
 import ExpandablePostText from './ExpandablePostText';
 import { CommentsSkeleton } from './Skeletons';
 import PostImagePreview from './PostImagePreview';
@@ -30,7 +31,7 @@ import { appendVideoTrimFragment, getImageMediaAspectRatio, getVideoAspectRatio,
 import { recordShare, usePostInteractions } from '@/lib/interactions';
 import { useDoubleTap } from '@/hooks/useDoubleTap';
 import { displayName, formatDate, getPostCoverUrl, type Post, type Profile } from '@/lib/types';
-import { baseVideoUrl, defaultSoundTitle, openSoundDetail, useExistingSound } from '@/lib/sounds';
+import { baseVideoUrl, defaultSoundTitle } from '@/lib/sounds';
 import type { PendingPost } from '@/lib/pendingPosts';
 import {
   isBackgroundMediaSuspended,
@@ -43,16 +44,13 @@ import { impressionContentTypeForPost, observeFeedImpression } from '@/lib/impre
 const postSoundLabel = (post: Post): string =>
   post.audio_title || (post.sound_id ? defaultSoundTitle(displayName(post.author)) : '');
 
-/** فتح صفحة الصوت عند توفر sound_id */
-const openPostSound = (post: Post): void => {
-  if (!post.sound_id) return;
-  openSoundDetail({
-    soundId: post.sound_id,
-    title: postSoundLabel(post),
-    creatorName: displayName(post.author),
-    sourceVideoUrl: post.audio_url || undefined,
-  });
-};
+/** هل توجد وسوم ظاهرة فعلاً؟ (تجنّب حاوية فارغة أو هوامش بلا محتوى) */
+const hasVisiblePostTags = (post: Post, hideMentions: boolean): boolean =>
+  (post.post_metadata || []).some(tag =>
+    tag.kind !== 'cover'
+    && tag.kind !== 'tagged_users'
+    && !(hideMentions && tag.kind === 'mention'),
+  );
 
 type FeedPostComment = {
   id: string;
@@ -129,7 +127,6 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
     () => false,
   );
   const photoAudioBlockedRef = useRef(false);
-  const [photoAudioPlaying, setPhotoAudioPlaying] = useState(false);
   // مرجع البطاقة كاملة — يُراقَب لتسجيل Impression صامت في الـFeed الرئيسي فقط.
   const impressionCardRef = useRef<HTMLElement>(null);
   const interactions = usePostInteractions(post, currentUserId);
@@ -241,10 +238,8 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
       void playBackgroundMedia(audio).then(played => {
         if (played) {
           photoAudioBlockedRef.current = false;
-          setPhotoAudioPlaying(true);
         } else if (!isBackgroundMediaSuspended()) {
           photoAudioBlockedRef.current = true;
-          setPhotoAudioPlaying(false);
         }
       });
     };
@@ -253,7 +248,6 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
         if (entry.isIntersecting && entry.intersectionRatio >= 0.6 && !isBackgroundMediaSuspended()) tryPlay();
         else {
           audio.pause();
-          setPhotoAudioPlaying(false);
         }
       });
     }, { threshold: 0.6 });
@@ -270,18 +264,6 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
       audio.pause();
     };
   }, [backgroundMediaSuspended, post.type, post.audio_url, post.id]);
-
-  const togglePhotoAudio = () => {
-    const audio = photoAudioRef.current;
-    if (!audio || isBackgroundMediaSuspended()) return;
-    if (audio.paused) {
-      void playBackgroundMedia(audio).then(played => setPhotoAudioPlaying(played));
-    } else {
-      audio.pause();
-      setPhotoAudioPlaying(false);
-      photoAudioBlockedRef.current = false;
-    }
-  };
 
   // اقتصاص الصوت المرفق: يبقى ضمن زمني البداية/النهاية المختارَين (نفس الجزء للجميع)
   const handlePhotoAudioTimeUpdate = () => {
@@ -537,19 +519,6 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
             trailing={isMainFeedVideo ? (
               <div className="video-post-top-meta">
                 <time className="shrink-0 whitespace-nowrap">{formatDate(post.created_at)}</time>
-                {postSoundLabel(post) ? (
-                  post.sound_id ? (
-                    <button
-                      type="button"
-                      onClick={() => openPostSound(post)}
-                      className="transition hover:text-white"
-                    >
-                      ♫ {postSoundLabel(post)}
-                    </button>
-                  ) : (
-                    <span>♫ {postSoundLabel(post)}</span>
-                  )
-                ) : null}
               </div>
             ) : (
               <time className="shrink-0 whitespace-nowrap text-xs text-zinc-500">{formatDate(post.created_at)}</time>
@@ -680,67 +649,32 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
         </div>
       )}
 
-      {/* الصوت المرفق بمنشور الصور (ريل بصري) — شريط الصوت مثل الريلز */}
-      {post.type === 'photo' && post.audio_url && (
-        <div className={`flex items-center gap-2 text-xs text-zinc-400 ${isMainFeedImage ? 'mx-4' : ''} mt-2.5`} aria-label="الصوت المرفق">
-          {post.sound_id ? (
-            <button
-              type="button"
-              onClick={() => openPostSound(post)}
-              className="flex min-w-0 items-center gap-1.5 text-zinc-300 transition hover:text-white"
-            >
-              <Music2 size={14} aria-hidden="true" />
-              <span className="max-w-[140px] truncate">{postSoundLabel(post) || 'الصوت الأصلي'}</span>
-            </button>
-          ) : (
-            <span className="flex min-w-0 items-center gap-1.5">
-              <Music2 size={14} aria-hidden="true" />
-              <span className="max-w-[140px] truncate">{postSoundLabel(post) || 'الصوت المرفق'}</span>
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={togglePhotoAudio}
-            aria-label={photoAudioPlaying ? 'إيقاف الصوت' : 'تشغيل الصوت'}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/15"
-          >
-            {photoAudioPlaying ? <Pause size={14} /> : <Play size={14} />}
-          </button>
-          {post.sound_id && (
-            <button
-              type="button"
-              onClick={() => useExistingSound({
-                soundId: post.sound_id!,
-                title: postSoundLabel(post),
-                sourceVideoUrl: post.audio_url || undefined,
-              })}
-              className="flex shrink-0 items-center gap-1 rounded-full bg-[#f1a17f] px-2.5 py-1.5 text-[11px] font-bold text-black transition hover:brightness-110"
-            >
-              <Music2 size={11} />
-              استخدام هذا الصوت
-            </button>
-          )}
-          <audio
-            ref={photoAudioRef}
-            src={backgroundMediaSuspended ? undefined : signedPhotoAudioSrc ?? undefined}
-            data-aani-background-media=""
-            loop
-            preload="none"
-            aria-hidden="true"
-            className="hidden"
-            onTimeUpdate={handlePhotoAudioTimeUpdate}
-          />
-        </div>
-      )}
-
-      {post.content && !isMainFeedVideo && (
-        <ExpandablePostText
-          text={post.content}
-          maxLines={post.type === 'text' ? 7 : 2}
-          className={`${isMainFeedImage ? 'mx-4' : ''} post-content text-sm text-zinc-200 mt-2.5 leading-relaxed`}
+      {/* شريط الصوت الموحد: عنصر عادي في التدفق بعد الوسيط ومباشرة قبل التفاعل */}
+      {Boolean(post.sound_id || post.audio_url || postSoundLabel(post)) && (
+        <PostAudioBadge
+          soundId={post.sound_id || null}
+          title={postSoundLabel(post) || 'الصوت الأصلي'}
+          creatorName={displayName(post.author)}
+          sourceVideoUrl={post.audio_url || null}
+          previewUrl={post.sound?.preview_url || null}
+          soundTrim={photoSoundTrimRange}
+          className={`${isMainFeedImage || isMainFeedVideo ? 'mx-4' : ''} mt-2`}
         />
       )}
-      {!isMainFeedVideo && <PostMetadataChips tags={post.post_metadata || []} hideMentions={post.type !== 'text'} className={isMainFeedImage ? 'mx-4 mt-2.5' : 'mt-2.5'} />}
+
+      {/* تشغيل صوت منشور الصور في الخلفية (عنصر مخفي لا يحجز ارتفاعاً) */}
+      {post.type === 'photo' && post.audio_url && (
+        <audio
+          ref={photoAudioRef}
+          src={backgroundMediaSuspended ? undefined : signedPhotoAudioSrc ?? undefined}
+          data-aani-background-media=""
+          loop
+          preload="none"
+          aria-hidden="true"
+          className="hidden"
+          onTimeUpdate={handlePhotoAudioTimeUpdate}
+        />
+      )}
 
       {/* شريط الأزرار المتجمع جهة اليمين */}
       <footer className={`border-t border-zinc-800/80 pt-2.5 mt-3 ${isMainFeedVideo ? 'video-post-footer' : ''} ${isMainFeedImage ? 'px-4 pb-1' : ''}`}>
@@ -801,6 +735,40 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
 
         </div>
 
+        {(() => {
+          const hideMentions = isMainFeedVideo || post.type !== 'text';
+          const showMetadata = hasVisiblePostTags(post, hideMentions);
+          if (!post.content && !showMetadata) return null;
+          if (isMainFeedVideo) {
+            return (
+              <>
+                {post.content ? (
+                  <div className="video-post-caption">
+                    <ExpandablePostText
+                      text={post.content}
+                      maxLines={2}
+                      className="post-content video-post-caption-text"
+                    />
+                  </div>
+                ) : null}
+                {showMetadata ? <PostMetadataChips tags={post.post_metadata || []} hideMentions className="video-post-metadata" /> : null}
+              </>
+            );
+          }
+          return (
+            <>
+              {post.content ? (
+                <ExpandablePostText
+                  text={post.content}
+                  maxLines={post.type === 'text' ? 7 : 2}
+                  className={`${isMainFeedImage ? 'mx-4' : ''} post-content text-sm text-zinc-200 mt-2.5 leading-relaxed`}
+                />
+              ) : null}
+              {showMetadata ? <PostMetadataChips tags={post.post_metadata || []} hideMentions={hideMentions} className={isMainFeedImage ? 'mx-4 mt-2.5' : 'mt-2.5'} /> : null}
+            </>
+          );
+        })()}
+
         {comments && (
           <div className="comments-list mt-3 border-t border-zinc-800/40 pt-2 w-full">
             {busy && <CommentsSkeleton count={2} compact className="px-0 py-2" />}
@@ -835,16 +803,6 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
           </div>
         )}
 
-        {isMainFeedVideo && post.content && (
-          <div className="video-post-caption">
-            <ExpandablePostText
-              text={post.content}
-              maxLines={2}
-              className="post-content video-post-caption-text"
-            />
-          </div>
-        )}
-        {isMainFeedVideo && <PostMetadataChips tags={post.post_metadata || []} hideMentions className="video-post-metadata" />}
       </footer>
 
       <EditPostSheet

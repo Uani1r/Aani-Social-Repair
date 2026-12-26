@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import {
-  Bookmark, CheckCircle2, Heart, Loader2, MessageCircle, Music2, Repeat, RotateCcw, Send, Volume2, VolumeX, X,
+  Bookmark, CheckCircle2, Heart, Loader2, MessageCircle, Repeat, RotateCcw, Send, Volume2, VolumeX, X,
 } from 'lucide-react';
 
 import Avatar from '@/components/Avatar';
@@ -19,6 +19,7 @@ import PostPrivacySheet from '@/components/PostPrivacySheet';
 import ShareSheet from '@/components/ShareSheet';
 import LikesListSheet from '@/components/LikesListSheet';
 import PostMetadataChips from '@/components/PostMetadataChips';
+import PostAudioBadge from '@/components/PostAudioBadge';
 import ExpandablePostText from '@/components/ExpandablePostText';
 import { recordShare, usePostInteractions } from '@/lib/interactions';
 import {
@@ -33,7 +34,7 @@ import { uploadMedia } from '@/lib/storyUpload';
 import { displayName, formatDate, getPostCoverUrl, type Post } from '@/lib/types';
 import type { PendingPost } from '@/lib/pendingPosts';
 import { getVideoAspectRatio, getVideoCropTransform, appendVideoTrimFragment, parseVideoCrop, parseVideoTimeRange, stripVideoEditFragment, type VideoTimeRange } from '@/lib/videoMedia';
-import { baseVideoUrl, defaultSoundTitle, openSoundDetail, useExistingSound } from '@/lib/sounds';
+import { baseVideoUrl, defaultSoundTitle } from '@/lib/sounds';
 import { getImageKitVideoThumbnailUrl } from '@/lib/postMedia';
 import { useMediaUrl } from '@/lib/mediaAccess';
 import { useReelViewTracking } from '@/lib/reelViews';
@@ -163,6 +164,8 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
   });
   // نظام الأصوات (TikTok): عنوان الصوت + صوت خلفي مستعار من فيديو آخر
   const soundLabel = post.audio_title || (post.sound_id ? defaultSoundTitle(displayName(post.author)) : '');
+  const hasReelSound = Boolean(post.sound_id || post.audio_url || soundLabel);
+  const showReelMetadata = (post.post_metadata || []).some(tag => tag.kind !== 'cover' && tag.kind !== 'tagged_users');
   const backgroundSoundUrl = post.sound_id && post.audio_url && mediaUrl
     && baseVideoUrl(mediaUrl) !== baseVideoUrl(post.audio_url)
     ? post.audio_url
@@ -662,7 +665,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
   return (
     <section
       ref={containerRef}
-      className="reel-slide relative w-full h-screen overflow-hidden bg-black"
+      className="reel-slide relative flex w-full flex-col overflow-hidden bg-black"
       onPointerDown={event => {
         playbackGestures.onPointerDown(event);
         doubleTap.onPointerDown(event);
@@ -680,15 +683,10 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
         doubleTap.onPointerCancel(event);
       }}
     >
-      <div className="absolute inset-0 z-0 flex items-center justify-center bg-black">
+      <div className="relative z-0 flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
         <div
           data-aani-like-surface=""
-          className="relative overflow-hidden"
-          style={videoAspectRatio ? {
-            aspectRatio: String(videoAspectRatio),
-            width: `min(100vw, ${videoAspectRatio * 100}dvh)`,
-            height: `min(100dvh, ${100 / videoAspectRatio}vw)`,
-          } : { width: '100%', height: '100%' }}
+          className="relative h-full w-full overflow-hidden"
         >
           {isImageMedia ? (
             <img
@@ -767,7 +765,6 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
             </>
           )}
         </div>
-      </div>
 
       <div className="reel-gradient-top" aria-hidden="true" />
       <div className="reel-top-bar" dir="ltr">
@@ -909,8 +906,8 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
         />
       )}
       <div className="reel-gradient-bottom" aria-hidden="true" />
-      {/* معلومات الريل والوصف بمحاذاة أسفل الشاشة */}
-      <div className="reel-bottom-info" dir="rtl">
+      {/* معلومات الحساب فوق الوسيط (تبقى منفصلة عن شريط الصوت في التدفق) */}
+      <div className="absolute inset-x-0 bottom-3 z-10 px-4" dir="rtl" style={{ pointerEvents: 'none' }}>
         <div className="reel-account-row">
           <Link
             href={`/profile/${encodeURIComponent(post.user_id)}`}
@@ -934,6 +931,91 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
             ) : undefined}
           />
         </div>
+      </div>
+      </div>
+
+      {/* التدفق العمودي: الوسيط ثم شريط الصوت ثم أيقونات التفاعل ثم الوصف والوسوم */}
+      <div
+        className="reel-flow-panel relative z-20 shrink-0 bg-black px-4 pt-1"
+        dir="rtl"
+        style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+      >
+        {hasReelSound && (
+          <PostAudioBadge
+            soundId={post.sound_id || null}
+            title={soundLabel || 'الصوت الأصلي'}
+            creatorName={displayName(post.author)}
+            sourceVideoUrl={post.audio_url || null}
+            previewUrl={post.sound?.preview_url || null}
+            soundTrim={soundTrimRange}
+            className="mt-1"
+          />
+        )}
+        <div className="reel-actions-row mt-2 flex items-center gap-5 text-white">
+          <div className={`reel-sidebar-button ${liked ? 'is-liked' : ''}`}>
+            <button
+              type="button"
+              onClick={toggleLike}
+              aria-label={liked ? 'إلغاء الإعجاب' : 'إعجاب'}
+              aria-pressed={liked}
+              className="border-0 bg-transparent p-0 text-inherit"
+            >
+              <Heart size={22} strokeWidth={2} fill={liked ? 'currentColor' : 'none'} />
+            </button>
+            {likesVisible && (post.hide_likes ? (
+              <span className="cursor-default">{likesCount}</span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowLikesSheet(true)}
+                aria-label="عرض قائمة الإعجابات"
+                className="border-0 bg-transparent p-0 text-[11px] font-semibold leading-none text-white"
+              >
+                {likesCount}
+              </button>
+            ))}
+          </div>
+
+          {commentsVisible && (
+            <button type="button" onClick={() => onOpenComments(post.id)} aria-label="التعليقات" className="reel-sidebar-button">
+              <MessageCircle size={22} strokeWidth={2} />
+              <span>{interactions.comments}</span>
+            </button>
+          )}
+
+          <button type="button" onClick={toggleRepost} aria-label={reposted ? 'إلغاء إعادة النشر' : 'إعادة النشر'} aria-pressed={reposted} className={`reel-sidebar-button ${reposted ? 'is-reposted' : ''}`}>
+            <RepostIcon active={reposted} size={22} strokeWidth={2} />
+            <span>{repostsCount}</span>
+          </button>
+
+          <button type="button" onClick={() => setShowShareSheet(true)} aria-label="مشاركة" className="reel-sidebar-button">
+            <Send size={22} strokeWidth={2} />
+            <span>{sharesCount}</span>
+          </button>
+
+          <button type="button" onClick={toggleBookmark} aria-label="حفظ" aria-pressed={saved} className={`reel-sidebar-button ${saved ? 'is-saved' : ''}`}>
+            <Bookmark size={22} strokeWidth={2} fill={saved ? 'currentColor' : 'none'} />
+          </button>
+
+          <PostOptionsSheet
+            open={showOptionsSheet}
+            onOpenChange={setShowOptionsSheet}
+            isOwner={post.user_id === currentUserId}
+            feedback={feedback}
+            onEdit={() => {
+              setEditContent(post.content || '');
+              setReplacementFile(null);
+              setShowEditSheet(true);
+            }}
+            onOpenPrivacySettings={() => setShowPrivacySheet(true)}
+            onPromote={() => alert('خدمة ترويج المنشورات غير متاحة بعد.')}
+            onDelete={() => void deletePost()}
+            onReport={() => void reportPost()}
+            onFeedback={value => void saveFeedback(value)}
+            triggerClassName="reel-options-trigger"
+            reelOverlay
+          />
+        </div>
         {post.content && (captionSheet ? (
           <div className="reel-caption-row">
             <p ref={captionRef} className="reel-caption-preview">{post.content}</p>
@@ -946,45 +1028,12 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
         ) : (
           <ExpandablePostText text={post.content} className="reel-description" />
         ))}
-        <PostMetadataChips tags={post.post_metadata || []} hideMentions className="mt-2" />
-        {/* شريط الصوت بنمط TikTok: اسم الصوت يفتح صفحة الصوت + زر استخدام الصوت */}
-        {(post.sound_id || soundLabel) && (
-          <div className="mt-2 flex items-center gap-2">
-            {post.sound_id ? (
-              <button
-                type="button"
-                onClick={() => openSoundDetail({
-                  soundId: post.sound_id!,
-                  title: soundLabel || defaultSoundTitle(displayName(post.author)),
-                  creatorName: displayName(post.author),
-                  sourceVideoUrl: post.audio_url || undefined,
-                })}
-                className="flex min-w-0 items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs text-white transition hover:bg-white/15"
-              >
-                <Music2 size={13} className="shrink-0" />
-                <span className="max-w-[180px] truncate">{soundLabel || 'الصوت الأصلي'}</span>
-              </button>
-            ) : (
-              <span className="flex min-w-0 items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs text-white">
-                <Music2 size={13} className="shrink-0" />
-                <span className="max-w-[180px] truncate">{soundLabel}</span>
-              </span>
-            )}
-            {post.sound_id && (
-              <button
-                type="button"
-                onClick={() => useExistingSound({
-                  soundId: post.sound_id!,
-                  title: soundLabel || defaultSoundTitle(displayName(post.author)),
-                  sourceVideoUrl: post.audio_url || undefined,
-                })}
-                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#f1a17f] px-3 py-1.5 text-xs font-bold text-black transition hover:brightness-110"
-              >
-                <Music2 size={12} />
-                استخدام هذا الصوت
-              </button>
-            )}
-          </div>
+        {showReelMetadata && (
+          <PostMetadataChips
+            tags={post.post_metadata || []}
+            hideMentions
+            className={post.content ? 'mt-2' : ''}
+          />
         )}
         {post.audio_url && !backgroundSoundUrl && (
           <audio
@@ -1036,73 +1085,6 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
           </section>
         </div>
       )}
-
-      {/* شريط التفاعلات الجانبي */}
-      <div className="reel-sidebar">
-        <div className={`reel-sidebar-button ${liked ? 'is-liked' : ''}`}>
-          <button
-            type="button"
-            onClick={toggleLike}
-            aria-label={liked ? 'إلغاء الإعجاب' : 'إعجاب'}
-            aria-pressed={liked}
-            className="border-0 bg-transparent p-0 text-inherit"
-          >
-            <Heart size={26} strokeWidth={2} fill={liked ? 'currentColor' : 'none'} />
-          </button>
-          {likesVisible && (post.hide_likes ? (
-            <span className="cursor-default">{likesCount}</span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowLikesSheet(true)}
-              aria-label="عرض قائمة الإعجابات"
-              className="border-0 bg-transparent p-0 text-[11px] font-semibold leading-none text-white"
-            >
-              {likesCount}
-            </button>
-          ))}
-        </div>
-
-        {commentsVisible && (
-          <button type="button" onClick={() => onOpenComments(post.id)} aria-label="التعليقات" className="reel-sidebar-button">
-            <MessageCircle size={26} strokeWidth={2} />
-            <span>{interactions.comments}</span>
-          </button>
-        )}
-
-        <button type="button" onClick={toggleRepost} aria-label={reposted ? 'إلغاء إعادة النشر' : 'إعادة النشر'} aria-pressed={reposted} className={`reel-sidebar-button ${reposted ? 'is-reposted' : ''}`}>
-          <RepostIcon active={reposted} size={26} strokeWidth={2} />
-          <span>{repostsCount}</span>
-        </button>
-
-        <button type="button" onClick={() => setShowShareSheet(true)} aria-label="مشاركة" className="reel-sidebar-button">
-          <Send size={26} strokeWidth={2} />
-          <span>{sharesCount}</span>
-        </button>
-
-        <button type="button" onClick={toggleBookmark} aria-label="حفظ" aria-pressed={saved} className={`reel-sidebar-button ${saved ? 'is-saved' : ''}`}>
-          <Bookmark size={26} strokeWidth={2} fill={saved ? 'currentColor' : 'none'} />
-        </button>
-
-        <PostOptionsSheet
-          open={showOptionsSheet}
-          onOpenChange={setShowOptionsSheet}
-          isOwner={post.user_id === currentUserId}
-          feedback={feedback}
-          onEdit={() => {
-            setEditContent(post.content || '');
-            setReplacementFile(null);
-            setShowEditSheet(true);
-          }}
-          onOpenPrivacySettings={() => setShowPrivacySheet(true)}
-          onPromote={() => alert('خدمة ترويج المنشورات غير متاحة بعد.')}
-          onDelete={() => void deletePost()}
-          onReport={() => void reportPost()}
-          onFeedback={value => void saveFeedback(value)}
-          triggerClassName="reel-options-trigger"
-          reelOverlay
-        />
-      </div>
 
       {showShareSheet && (
         <ShareSheet

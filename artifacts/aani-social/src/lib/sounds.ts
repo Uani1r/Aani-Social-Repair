@@ -12,6 +12,18 @@ export type OpenSoundDetail = {
 
 export type SoundTrimRange = { start: number; end: number };
 
+/** الصوت الملحق بمنشور أو ريل أو مسار إنشاء منشور — نوع واحد مشترك بين Shell وواجهاته */
+export type PendingPostSound = {
+  id: string;
+  title: string;
+  creatorName?: string | null;
+  sourceVideoUrl?: string | null;
+  previewUrl?: string | null;
+  soundTrim?: SoundTrimRange | null;
+  /** 'user' = اختاره المستخدم يدوياً، 'auto' = اقتراح تلقائي */
+  origin?: 'auto' | 'user';
+};
+
 export type UseSoundDetail = {
   soundId: string;
   title?: string | null;
