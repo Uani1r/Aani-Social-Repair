@@ -328,10 +328,20 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
     expect(emptyInfo.panelText).not.toContain('بغداد');
   });
 
-  test('أزرار التفاعل الستة عائمة على يمين الريل في عمود بالترتيب الأصلي وبلا تداخل مع الشريط والوصف', async ({ page }) => {
+  test('أزرار التفاعل الخمسة عائمة على يمين الريل في عمود، وزر الخيارات على يسار صف الحساب بمحاذاة الصورة', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const pageErrors = collectPageErrors(page);
     await openSoundSurface(page, 'reels');
+
+    // انتظر انتهاء انتقال transform (فئة transition على زر Radix) قبل القياس.
+    await expect.poll(async () => page.locator(`${SOUND_SURFACE} .reel-account-options-trigger`).evaluate((options) => {
+      const row = options.closest('.reel-account-row');
+      const avatar = row?.querySelector<HTMLElement>('.reel-avatar-frame');
+      if (!avatar) return 999;
+      const o = options.getBoundingClientRect();
+      const a = avatar.getBoundingClientRect();
+      return Math.abs((o.top + o.height / 2) - (a.top + a.height / 2));
+    }), { timeout: 5_000 }).toBeLessThanOrEqual(1);
 
     const layout = await page.locator(SOUND_SURFACE).evaluate((root) => {
       const section = root.querySelector<HTMLElement>('.reel-slide');
@@ -339,7 +349,14 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
       const panel = root.querySelector<HTMLElement>('.reel-flow-panel');
       const badge = root.querySelector<HTMLElement>('[data-testid="post-audio-badge"]');
       const description = root.querySelector<HTMLElement>('.reel-caption-preview, .reel-description');
-      if (!section || !container || !panel || !badge || !description) throw new Error('reel layout elements missing');
+      const accountRow = root.querySelector<HTMLElement>('.reel-account-row');
+      const avatar = root.querySelector<HTMLElement>('.reel-avatar-frame');
+      const name = root.querySelector<HTMLElement>('.reel-account-name');
+      const username = root.querySelector<HTMLElement>('.reel-account-handle');
+      const options = root.querySelector<HTMLElement>('.reel-account-options-trigger');
+      if (!section || !container || !panel || !badge || !description || !accountRow || !avatar || !name || !username || !options) {
+        throw new Error('reel layout elements missing');
+      }
       const rectOf = (el: Element) => {
         const r = el.getBoundingClientRect();
         return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
@@ -347,14 +364,22 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
       const items = Array.from(container.children).map((child) => {
         const button = child.matches('button') ? child : child.querySelector('button');
         const rect = rectOf(child);
+        const icon = child.querySelector('svg');
+        const iconRect = icon ? rectOf(icon) : null;
         return {
           label: button?.getAttribute('aria-label') ?? '',
           rect,
+          iconWidth: iconRect?.width ?? null,
+          iconHeight: iconRect?.height ?? null,
           centerX: (rect.left + rect.right) / 2,
-          centerY: (rect.top + rect.bottom) / 2,
         };
       });
       const style = getComputedStyle(container);
+      const optionsStyle = getComputedStyle(options);
+      const optionsSvgs = Array.from(options.querySelectorAll('svg'));
+      const optionsSvg = optionsSvgs[0] ?? null;
+      const optionsSvgStyle = optionsSvg ? getComputedStyle(optionsSvg) : null;
+      const optionsBeforeStyle = getComputedStyle(options, '::before');
       return {
         section: rectOf(section),
         container: rectOf(container),
@@ -362,6 +387,7 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
         containerFlexDirection: style.flexDirection,
         containerRight: style.right,
         containerBottom: style.bottom,
+        containerGap: style.gap,
         containerZIndex: style.zIndex,
         containerPointerEvents: style.pointerEvents,
         containerInPanel: panel.contains(container),
@@ -369,72 +395,164 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
         badge: rectOf(badge),
         description: rectOf(description),
         itemPointerEvents: Array.from(container.children).map(child => getComputedStyle(child).pointerEvents),
+        accountRow: rectOf(accountRow),
+        avatar: rectOf(avatar),
+        name: rectOf(name),
+        username: rectOf(username),
+        options: rectOf(options),
+        optionsStyle: {
+          position: optionsStyle.position,
+          left: optionsStyle.left,
+          width: optionsStyle.width,
+          height: optionsStyle.height,
+          zIndex: optionsStyle.zIndex,
+          pointerEvents: optionsStyle.pointerEvents,
+        },
+        optionsInAccountRow: accountRow.contains(options),
+        optionsInActions: container.contains(options),
+        optionsSvgCount: optionsSvgs.length,
+        optionsSvgCircles: optionsSvg?.querySelectorAll('circle').length ?? 0,
+        optionsSvgOtherShapes: optionsSvg?.querySelectorAll('path, line, rect, polyline, polygon').length ?? 0,
+        optionsSvgDisplay: optionsSvgStyle?.display ?? '',
+        optionsSvgWidth: optionsSvgStyle?.width ?? '',
+        optionsSvgHeight: optionsSvgStyle?.height ?? '',
+        optionsSvgRect: optionsSvg ? rectOf(optionsSvg) : null,
+        optionsBeforeDisplay: optionsBeforeStyle.display,
+        optionsBeforeContent: optionsBeforeStyle.content,
       };
     });
 
     const label = JSON.stringify(layout);
+    const centerY = (rect: { top: number; bottom: number; height: number }) => rect.top + rect.height / 2;
     console.log('[reel-actions-layout]', JSON.stringify({
-      position: layout.containerPosition,
-      flexDirection: layout.containerFlexDirection,
-      right: layout.containerRight,
-      bottom: layout.containerBottom,
-      zIndex: layout.containerZIndex,
-      pointerEvents: layout.containerPointerEvents,
-      order: layout.items.map(item => item.label),
-      tops: layout.items.map(item => Math.round(item.rect.top)),
-      centerXs: layout.items.map(item => Math.round(item.centerX)),
-      sectionRight: Math.round(layout.section.right),
-      containerRightPx: Math.round(layout.container.right),
-      badgeRect: layout.badge,
-      descriptionRect: layout.description,
+      actions: {
+        position: layout.containerPosition,
+        flexDirection: layout.containerFlexDirection,
+        right: layout.containerRight,
+        bottom: layout.containerBottom,
+        gap: layout.containerGap,
+        zIndex: layout.containerZIndex,
+        order: layout.items.map(item => item.label),
+        iconSizes: layout.items.map(item => [Math.round(item.iconWidth ?? 0), Math.round(item.iconHeight ?? 0)]),
+        tops: layout.items.map(item => Math.round(item.rect.top)),
+        centerXs: layout.items.map(item => Math.round(item.centerX)),
+        sectionRight: Math.round(layout.section.right),
+        containerRightPx: Math.round(layout.container.right),
+        containerBottomPx: Math.round(layout.container.bottom),
+        sectionBottom: Math.round(layout.section.bottom),
+      },
+      accountRow: {
+        avatar: layout.avatar,
+        name: layout.name,
+        username: layout.username,
+        options: layout.options,
+        optionsStyle: layout.optionsStyle,
+        optionsCenterY: centerY(layout.options),
+        avatarCenterY: centerY(layout.avatar),
+        optionsRight: layout.options.right,
+        optionsLeft: layout.options.left,
+        rowLeft: layout.accountRow.left,
+        sectionRight: layout.section.right,
+      },
     }));
-    expect(layout.items).toHaveLength(6);
+
+    // 1) خمسة أزرار فقط بالترتيب الصحيح داخل العمود الأيمن.
+    expect(layout.items).toHaveLength(5);
     expect(layout.items.map(item => item.label)).toEqual([
-      'إعجاب', 'التعليقات', 'إعادة النشر', 'مشاركة', 'حفظ', 'خيارات المنشور',
+      'إعجاب', 'التعليقات', 'إعادة النشر', 'مشاركة', 'حفظ',
     ]);
     expect(layout.containerInPanel, `الأزرار خارج لوحة التدفق ${label}`).toBe(false);
     expect(layout.containerPosition, `الطبقة العائمة absolute ${label}`).toBe('absolute');
     expect(layout.containerFlexDirection, `عمود رأسي ${label}`).toBe('column');
     expect(Number.parseFloat(layout.containerRight), `right-4 ${label}`).toBeCloseTo(16, 0);
     expect(Number.parseFloat(layout.containerBottom), `bottom-28 ${label}`).toBeCloseTo(112, 0);
+    expect(Number.parseFloat(layout.containerGap), `gap-4 ${label}`).toBeCloseTo(16, 0);
     expect(layout.containerZIndex, `z-30 ${label}`).toBe('30');
     expect(layout.containerPointerEvents, `الطبقة لا تحجب الوسيط ${label}`).toBe('none');
     expect(layout.itemPointerEvents.every(value => value === 'auto'), `الأزرار قابلة للنقر ${label}`).toBe(true);
 
-    // عمود واحد على يمين الريل: كل زر أسفل الذي قبله وبمحور أفقي واحد.
+    // 2) ترتيب عمودي وأحجام الأيقونات 24.
+    const closeToPx = (actual: number, expected: number, message: string) => {
+      expect(Math.abs(actual - expected), message).toBeLessThanOrEqual(1);
+    };
     const centerX = layout.items[0].centerX;
     for (let index = 0; index < layout.items.length; index += 1) {
       const item = layout.items[index];
       if (index > 0) {
         expect(item.rect.top, `ترتيب عمودي ${item.label} ${label}`).toBeGreaterThan(layout.items[index - 1].rect.bottom - 1);
+        closeToPx(item.rect.top - layout.items[index - 1].rect.bottom, 16, `الفاصل العمودي ${item.label} ${label}`);
       }
-      expect(item.centerX, `محور عمودي واحد ${item.label} ${label}`).toBeCloseTo(centerX, 0);
+      closeToPx(item.iconWidth ?? 0, 24, `أيقونة 24px ${item.label} ${label}`);
+      closeToPx(item.iconHeight ?? 0, 24, `أيقونة 24px ${item.label} ${label}`);
+      closeToPx(item.centerX, centerX, `محور عمودي واحد ${item.label} ${label}`);
       expect(item.rect.left, `على يمين الريل ${item.label} ${label}`).toBeGreaterThanOrEqual(layout.section.left + layout.section.width / 2);
       expect(item.rect.right, `داخل حدود الريل ${item.label} ${label}`).toBeLessThanOrEqual(layout.section.right + 1);
     }
     expect(layout.container.right, `ملاصق ليمين الريل ${label}`).toBeLessThanOrEqual(layout.section.right - 15);
     expect(layout.container.right, `ملاصق ليمين الريل ${label}`).toBeGreaterThanOrEqual(layout.section.right - 17);
 
-    // لا تداخل مع شريط الصوت ولا مع الوصف.
+    // 3) نزول الأزرار الخمسة لأسفل الحاوية الثابتة بلا فراغ سفلي ولا تغيير gap-4/bottom-28.
+    closeToPx(layout.container.bottom, layout.section.bottom - 112, `أسفل العمود ثابت ${label}`);
+    closeToPx(layout.items[layout.items.length - 1].rect.bottom, layout.container.bottom, `آخر زر ملاصق لأسفل العمود ${label}`);
+
+    // 4) زر الخيارات داخل صف الحساب لا داخل العمود.
+    expect(layout.optionsInAccountRow, `زر الخيارات داخل صف الحساب ${label}`).toBe(true);
+    expect(layout.optionsInActions, `زر الخيارات ليس في عمود التفاعل ${label}`).toBe(false);
+    expect(layout.optionsStyle.position, `زر الخيارات absolute ${label}`).toBe('absolute');
+    expect(Number.parseFloat(layout.optionsStyle.width), `عرض زر الخيارات 28 ${label}`).toBeCloseTo(28, 0);
+    expect(Number.parseFloat(layout.optionsStyle.height), `ارتفاع زر الخيارات 28 ${label}`).toBeCloseTo(28, 0);
+    expect(layout.optionsStyle.zIndex, `z-index زر الخيارات ${label}`).toBe('50');
+    expect(layout.optionsStyle.pointerEvents, `زر الخيارات قابل للنقر ${label}`).toBe('auto');
+    closeToPx(layout.options.left, layout.accountRow.left, `زر الخيارات على يسار الصف ${label}`);
+
+    // 4.b) أيقونة MoreVertical الأصلية وحدها ظاهرة 20×20، و::before لا يرسم شيئاً.
+    expect(layout.optionsSvgCount, `أيقونة SVG واحدة فقط في زر الخيارات ${label}`).toBe(1);
+    expect(layout.optionsSvgCircles, `نقاط MoreVertical الثلاث ${label}`).toBe(3);
+    expect(layout.optionsSvgOtherShapes, `أيقونة MoreVertical بلا أشكال بديلة ${label}`).toBe(0);
+    expect(layout.optionsSvgDisplay, `display أيقونة الخيارات block ${label}`).toBe('block');
+    expect(layout.optionsSvgWidth, `عرض أيقونة الخيارات 20px ${label}`).toBe('20px');
+    expect(layout.optionsSvgHeight, `ارتفاع أيقونة الخيارات 20px ${label}`).toBe('20px');
+    expect(layout.optionsSvgRect, `أيقونة الخيارات مرسومة ${label}`).not.toBeNull();
+    closeToPx(layout.optionsSvgRect!.width, 20, `عرض أيقونة الخيارات المرسومة ${label}`);
+    closeToPx(layout.optionsSvgRect!.height, 20, `ارتفاع أيقونة الخيارات المرسومة ${label}`);
+    expect(layout.optionsBeforeDisplay, `display ::before في زر الخيارات none ${label}`).toBe('none');
+    expect(layout.optionsBeforeContent, `content ::before في زر الخيارات none ${label}`).toBe('none');
+
+    // 5) مركز زر الخيارات عمودياً = مركز صورة الحساب، وعلى يسار الصورة والاسم في RTL.
+    closeToPx(centerY(layout.options), centerY(layout.avatar), `محاذاة زر الخيارات مع الصورة ${label}`);
+    expect(layout.options.right, `يسار الصورة ${label}`).toBeLessThanOrEqual(layout.avatar.left + 1);
+    expect(layout.options.right, `يسار الاسم ${label}`).toBeLessThanOrEqual(layout.name.left + 1);
+    expect(layout.options.right, `يسار اسم المستخدم ${label}`).toBeLessThanOrEqual(layout.username.left + 1);
+
+    // 6) عدم تداخل زر الخيارات مع الصورة أو النصوص المرئية.
     const overlaps = (a: { left: number; right: number; top: number; bottom: number }, b: { left: number; right: number; top: number; bottom: number }) => (
       a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
     );
+    expect(overlaps(layout.options, layout.avatar), `لا تداخل مع الصورة ${label}`).toBe(false);
+    expect(overlaps(layout.options, layout.name), `لا تداخل مع الاسم ${label}`).toBe(false);
+    expect(overlaps(layout.options, layout.username), `لا تداخل مع اسم المستخدم ${label}`).toBe(false);
+
+    // 7) صورة الحساب والاسم بموضعهما الأساسي: الصورة يمين الصف 32×32 والاسم ملاصق لها بفاصل 8.
+    closeToPx(layout.avatar.width, 32, `عرض الصورة ثابت ${label}`);
+    closeToPx(layout.avatar.height, 32, `ارتفاع الصورة ثابت ${label}`);
+    closeToPx(layout.avatar.right, layout.section.right - 16, `موضع الصورة الأساسي ${label}`);
+    closeToPx(layout.name.right, layout.avatar.left - 8, `موضع الاسم الأساسي ${label}`);
+    closeToPx(layout.username.right, layout.avatar.left - 8, `موضع اسم المستخدم الأساسي ${label}`);
+
+    // 8) الأزرار الخمسة لا تتداخل مع شريط الصوت ولا الوصف.
     for (const item of layout.items) {
       expect(overlaps(item.rect, layout.badge), `لا تداخل مع شريط الصوت ${item.label} ${label}`).toBe(false);
       expect(overlaps(item.rect, layout.description), `لا تداخل مع الوصف ${item.label} ${label}`).toBe(false);
     }
 
-    // الوظائف الحالية سليمة: الإعجاب، الحفظ، إعادة النشر، المشاركة، الخيارات، التعليقات.
-    // في البديل غير المهيأ لـSupabase يبقى الإعجاب محلياً بينما يعيد repost/bookmark
-    // سلوكهما المعروف (تحذير/تراجع)، لذا نتحقق هنا من النقر الفعلي بلا أخطاء
-    // ومن حالة الإعجاب وفتح نافذتي المشاركة والخيارات.
+    // 9) الوظائف: الإعجاب والحفظ وإعادة النشر والتعليقات والمشاركة كما كانت.
     const actions = page.locator(`${SOUND_SURFACE} [data-testid="reel-actions-float"]`);
     await actions.locator('button[aria-label="إعجاب"]').click();
     await expect(actions.locator('button[aria-label="إلغاء الإعجاب"]')).toHaveAttribute('aria-pressed', 'true', { timeout: 10_000 });
     await actions.locator('button[aria-label="حفظ"]').click();
     await actions.locator('button[aria-label="إعادة النشر"]').click();
     await actions.locator('button[aria-label="التعليقات"]').click();
-    for (const name of ['التعليقات', 'إعادة النشر', 'مشاركة', 'حفظ', 'خيارات المنشور']) {
+    for (const name of ['التعليقات', 'إعادة النشر', 'مشاركة', 'حفظ']) {
       await expect(actions.getByRole('button', { name, exact: true })).toBeEnabled();
     }
     await actions.locator('button[aria-label="مشاركة"]').click();
@@ -442,12 +560,16 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
     await expect(shareDialog).toBeVisible({ timeout: 10_000 });
     await shareDialog.getByRole('button', { name: 'إغلاق' }).click();
     await expect(shareDialog).toHaveCount(0, { timeout: 10_000 });
-    await actions.locator('button[aria-label="خيارات المنشور"]').click();
+
+    // 10) زر الخيارات يفتح القائمة ويغلقها.
+    const optionsButton = page.locator(`${SOUND_SURFACE} .reel-account-options-trigger`);
+    await expect(optionsButton).toBeVisible();
+    await optionsButton.click();
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10_000 });
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 10_000 });
 
-    // النقر على الفيديو بعيداً عن الأزرار يصل إلى سطح الوسائط (الطبقة لا تمنع التفاعل).
+    // 11) النقر على الفيديو بعيداً عن الأزرار يصل إلى سطح الوسائط (الطبقة لا تمنع التفاعل).
     const hitTarget = await page.locator(SOUND_SURFACE).evaluate((root) => {
       const section = root.querySelector<HTMLElement>('.reel-slide');
       if (!section) return null;
@@ -456,6 +578,64 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
       return { insideActions: Boolean(el?.closest('[data-testid="reel-actions-float"]')), tag: el?.tagName ?? '' };
     });
     expect(hitTarget?.insideActions).toBe(false);
+
+    // 12) زر خيارات المنشور العادي لم يتغير، والقواعد العامة لـ.reel-options-trigger باقية كما هي.
+    await openSoundSurface(page, 'feed');
+    const regular = await page.locator(SOUND_SURFACE).evaluate((root) => {
+      const button = root.querySelector<HTMLElement>('button[aria-label="خيارات المنشور"]');
+      if (!button) throw new Error('regular post options button missing');
+      const svg = button.querySelector('svg');
+      const svgStyle = svg ? getComputedStyle(svg) : null;
+      const before = getComputedStyle(button, '::before');
+      const rect = button.getBoundingClientRect();
+      const probe = document.createElement('button');
+      probe.className = 'reel-options-trigger';
+      probe.innerHTML = '<svg></svg>';
+      probe.style.position = 'fixed';
+      probe.style.left = '-9999px';
+      document.body.appendChild(probe);
+      const probeSvg = probe.querySelector('svg')!;
+      const probeBefore = getComputedStyle(probe, '::before');
+      const probeResult = {
+        svgDisplay: getComputedStyle(probeSvg).display,
+        beforeWidth: probeBefore.width,
+        beforeHeight: probeBefore.height,
+        beforeContent: probeBefore.content,
+        beforeBackground: probeBefore.backgroundImage,
+      };
+      probe.remove();
+      return {
+        classes: button.className,
+        svgCount: button.querySelectorAll('svg').length,
+        svgCircles: button.querySelectorAll('svg circle').length,
+        svgOtherShapes: button.querySelectorAll('svg path, svg line, svg rect, svg polyline, svg polygon').length,
+        svgDisplay: svgStyle?.display ?? '',
+        svgWidth: svgStyle?.width ?? '',
+        svgHeight: svgStyle?.height ?? '',
+        beforeContent: before.content,
+        buttonWidth: rect.width,
+        buttonHeight: rect.height,
+        probeResult,
+      };
+    });
+    const regularLabel = JSON.stringify(regular);
+    expect(regular.classes, `زر المنشور العادي بلا أصناف الريلز ${regularLabel}`).not.toContain('reel-options-trigger');
+    expect(regular.classes, `زر المنشور العادي بلا أصناف الريلز ${regularLabel}`).not.toContain('reel-account-options-trigger');
+    expect(regular.svgCount, `أيقونة المنشور العادي كما هي ${regularLabel}`).toBe(1);
+    expect(regular.svgCircles, `نقاط MoreVertical في المنشور العادي كما هي ${regularLabel}`).toBe(3);
+    expect(regular.svgOtherShapes, `أيقونة المنشور العادي بلا أشكال بديلة ${regularLabel}`).toBe(0);
+    expect(regular.svgDisplay, `أيقونة المنشور العادي ظاهرة ${regularLabel}`).not.toBe('none');
+    expect(regular.svgWidth, `عرض أيقونة المنشور العادي 18px ${regularLabel}`).toBe('18px');
+    expect(regular.svgHeight, `ارتفاع أيقونة المنشور العادي 18px ${regularLabel}`).toBe('18px');
+    expect(regular.beforeContent, `لا pseudo-element في زر المنشور العادي ${regularLabel}`).toBe('none');
+    closeToPx(regular.buttonWidth, 26, `عرض زر المنشور العادي ثابت ${regularLabel}`);
+    closeToPx(regular.buttonHeight, 26, `ارتفاع زر المنشور العادي ثابت ${regularLabel}`);
+    expect(regular.probeResult.svgDisplay, `القاعدة العامة تخفي SVG ${regularLabel}`).toBe('none');
+    expect(regular.probeResult.beforeWidth, `عرض النقاط العامة 4px ${regularLabel}`).toBe('4px');
+    expect(regular.probeResult.beforeHeight, `ارتفاع النقاط العامة 18px ${regularLabel}`).toBe('18px');
+    expect(regular.probeResult.beforeContent, `النقاط العامة لا تزال مرسومة ${regularLabel}`).not.toBe('none');
+    expect(regular.probeResult.beforeBackground, `تدرّج النقاط العامة كما هو ${regularLabel}`).toContain('radial-gradient');
+
     expect(pageErrors).toEqual([]);
   });
 
