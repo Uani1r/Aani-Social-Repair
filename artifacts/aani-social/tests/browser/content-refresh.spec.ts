@@ -1503,6 +1503,18 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(realBoxes!.actionItems.length, 'أزرار التفاعل الحقيقية الخمسة').toBe(5);
 
     const close = (a: number, b: number, tolerance = 2) => Math.abs(a - b) <= tolerance;
+    const box = (value: { top: number; bottom: number; height: number; width: number } | null) =>
+      value ? `t=${value.top.toFixed(1)} b=${value.bottom.toFixed(1)} h=${value.height.toFixed(1)} w=${value.width.toFixed(1)}` : 'null';
+    const diagnostics = [
+      `avatar sk[${box(skeletonBoxes!.avatar)}] real[${box(realBoxes!.avatar)}]`,
+      `row sk[${box(skeletonBoxes!.accountRow)}] real[${box(realBoxes!.accountRow)}]`,
+      `flow sk[${box(skeletonBoxes!.flowPanel)}] real[${box(realBoxes!.flowPanel)}]`,
+      `nameRow sk[${box(skeletonBoxes!.nameRow)}] real[${box(realBoxes!.nameRow)}]`,
+      `name sk[${box(skeletonBoxes!.name)}] real[${box(realBoxes!.name)}]`,
+      `username sk[${box(skeletonBoxes!.username)}] real[${box(realBoxes!.username)}]`,
+      `badge sk[${box(skeletonBoxes!.badge)}]`,
+      `caption sk[${box(skeletonBoxes!.caption)}] real[${box(realBoxes!.caption)}]`,
+    ].join(' | ');
     expect(close(skeletonBoxes!.slide.top, realBoxes!.slide.top), 'علو الشريحة').toBe(true);
     expect(close(skeletonBoxes!.slide.height, realBoxes!.slide.height), 'ارتفاع الشريحة').toBe(true);
     expect(close(skeletonBoxes!.actions.right, realBoxes!.actions!.right), 'حافة عمود الأزرار اليمنى').toBe(true);
@@ -1517,13 +1529,13 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     }
     expect(close(skeletonBoxes!.avatar.width, realBoxes!.avatar!.width), 'عرض صورة الحساب').toBe(true);
     expect(close(skeletonBoxes!.avatar.height, realBoxes!.avatar!.height), 'ارتفاع صورة الحساب').toBe(true);
-    expect(close(skeletonBoxes!.avatar.top, realBoxes!.avatar!.top), 'موضع صورة الحساب').toBe(true);
+    expect(close(skeletonBoxes!.avatar.top, realBoxes!.avatar!.top), `موضع صورة الحساب — ${diagnostics}`).toBe(true);
     expect(close(skeletonBoxes!.accountRow.width, realBoxes!.accountRow!.width), 'عرض صف الحساب').toBe(true);
-    expect(close(skeletonBoxes!.nameRow!.top, realBoxes!.nameRow!.top), 'بداية صف الاسم في موضعها').toBe(true);
-    expect(close(skeletonBoxes!.name!.top, realBoxes!.name!.top), 'موضع الاسم الرأسي').toBe(true);
-    expect(close(skeletonBoxes!.username!.top, realBoxes!.username!.top), 'موضع اسم المستخدم الرأسي').toBe(true);
+    expect(close(skeletonBoxes!.nameRow!.top, realBoxes!.nameRow!.top), `بداية صف الاسم في موضعها — ${diagnostics}`).toBe(true);
+    expect(close(skeletonBoxes!.name!.top, realBoxes!.name!.top), `موضع الاسم الرأسي — ${diagnostics}`).toBe(true);
+    expect(close(skeletonBoxes!.username!.top, realBoxes!.username!.top), `موضع اسم المستخدم الرأسي — ${diagnostics}`).toBe(true);
     expect(close(skeletonBoxes!.flowPanel.top, realBoxes!.flowPanel!.top), 'موضع لوحة الوصف').toBe(true);
-    expect(close(skeletonBoxes!.flowPanel.height, realBoxes!.flowPanel!.height), 'ارتفاع لوحة الوصف').toBe(true);
+    expect(close(skeletonBoxes!.flowPanel.height, realBoxes!.flowPanel!.height), `ارتفاع لوحة الوصف — ${diagnostics}`).toBe(true);
     expect(close(skeletonBoxes!.caption!.top, realBoxes!.caption!.top), 'موضع سطر الوصف').toBe(true);
     expect(close(skeletonBoxes!.topBar.top, realBoxes!.topBar!.top), 'موضع الشريط العلوي').toBe(true);
     expect(close(skeletonBoxes!.topBar.left, realBoxes!.topBar!.left), 'حافة الشريط العلوي').toBe(true);
