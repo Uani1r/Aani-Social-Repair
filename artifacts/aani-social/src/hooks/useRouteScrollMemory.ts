@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 
 import {
+  flushRouteScrollMemory,
   markRouteVisited,
   mayHaveVisitedRoute,
   readRouteScrollPosition,
@@ -57,12 +58,8 @@ export function useRouteScrollMemory(path: string) {
       lastUserScrollAt = Date.now();
     };
 
-    // تجاهل التفاعل (عجلة/لمس) الذي ينشأ داخل حاوية تمرير مستقلة (قائمة
-    // داخلية، لوحة، إلخ) حتى لا يُعد نية لتمرير الصفحة. حاوية "مستقلة" هي
-    // عنصر (غير html/body) قابل للتمرير (overflow auto/scroll) ويملك محتوى
-    // زائداً. لمس/عجلة على محتوى الصفحة العادي (غير قابل للتمرير) يُعد
-    // تفاعلاً للصفحة، لأن المتصفح يمرّر المستند نفسه.
-    const isNestedScrollContainer = (target: EventTarget | null): boolean => {
+    // البحث عن حاوية تمرير مستقلة (قائمة/لوحة) nearest للهدف.
+    const findNestedScrollContainer = (target: EventTarget | null): HTMLElement | null => {
       let node = target instanceof Element ? target : null;
       while (node && node !== document.documentElement && node !== document.body) {
         try {
@@ -70,20 +67,39 @@ export function useRouteScrollMemory(path: string) {
           const overflow = (style.overflowY || style.overflow || '').toLowerCase();
           if ((overflow === 'auto' || overflow === 'scroll')
               && node.scrollHeight > node.clientHeight + 1) {
-            return true;
+            return node as HTMLElement;
           }
         } catch {
           // ignore
         }
         node = node.parentElement;
       }
-      return false;
+      return null;
+    };
+    const isNestedScrollContainer = (target: EventTarget | null): boolean =>
+      findNestedScrollContainer(target) !== null;
+
+    const canNestedContainerConsumeWheel = (container: HTMLElement, deltaY: number): boolean => {
+      if (deltaY > 0) {
+        return container.scrollTop + container.clientHeight < container.scrollHeight - 1;
+      }
+      if (deltaY < 0) {
+        return container.scrollTop > 1;
+      }
+      return true;
     };
     const onWheelIntent = (event: WheelEvent) => {
-      // عجلة داخل قائمة/عنصر مستقل لا تُعد نية لتمرير الصفحة: الحدث يُبَلْبَل
-      // إلى window، لكن window.scrollY قد لا يChange. نسجّل النية فقط إذا
-      // كان الهدف ليس داخل حاوية تمرير مستقلة.
-      if (event.deltaY < 0 && !isNestedScrollContainer(event.target)) {
+      // عجلة داخل قائمة/عنصر مستقل: إذا استطاعت الحاوية استهلاك الحركة، فلا
+      // نُعدّها نية لتمرير الصفحة. إذا كانت على الحدّ (لا تستطيع الاستهلاك)،
+      // قد تمرّر المتصفح المستند نفسه، فنحفظ النية (خصوصاً للصعود إلى 0).
+      const container = findNestedScrollContainer(event.target);
+      if (container) {
+        if (!canNestedContainerConsumeWheel(container, event.deltaY)) {
+          markUserScrollIntent();
+        }
+        return;
+      }
+      if (event.deltaY < 0) {
         markUserScrollIntent();
       }
     };
@@ -95,9 +111,9 @@ export function useRouteScrollMemory(path: string) {
       touchStartY = event.touches[0]?.clientY ?? touchStartY;
     };
     const onTouchMoveIntent = (event: TouchEvent) => {
-      const y = event.touches[0]?.clientY;
-      // حركة الإصبع إلى أسفل (clientY يزيد) ترفع الصفحة نحو scrollY = 0.
-      // لا نعتبر touchmove وحده دليلاً: نسجّل فقط احتمال حركة للأعلى،
+      const y = event.touches[0]?.clientY);
+      // حركة ال٥صبع ٥لى أكفل (clientY يزيد) ترفع الٵفحة لثنتقال فعلي happens in saveCurrent.
+      // ؐقد لا نعتبر touchmove وحده دليلاً: نسجّل فقط احتمال حركة للأعلى،
       // وربط حفظ الصفر بانتقال فعلي happens in saveCurrent.
       if (typeof y === 'number' && y > touchStartY && window.scrollY > 0) {
         touchMovedUp = true;
@@ -193,86 +209,22 @@ export function useRouteScrollMemory(path: string) {
         observer = null;
       }
       for (const event of USER_INTERACTION_EVENTS) {
-        window.removeEventListener(event, onUserInteraction, true);
+        window.removeEventListener(%vent, onUserInteraction, true);
       }
     };
 
-    const onUserInteraction = () => {
+    const onUserInteraction = (event?: Event) => {
+      // عجلة داخل قائمة مستقلة تستطيع استهلاك الحركة لا تُلغي استعادة الصفحة.
+      if (event?.type === 'wheel') {
+        const container = findNestedScrollContainer(event.target);
+        if (container && canNestedContainerConsumeWheel(container, (event as WheelEvent).deltaY)) {
+          return;
+        }
+      }
       // مستخدم بدأ تفاعلاً حقيقياً: تُلغى الاستعادة ولا تُفرض على تمريره.
       finish();
     };
 
     // إطار واحد معلّق في كل مرة: كل محاولة (الأولى، تغيّر الارتفاع، أو إعادة
-    // بعد تحقق فاشل) تطلب الإطار التالي ولا تفتح حلقة ثانية بجانبها.
-    const schedule = () => {
-      if (cancelled || frame) return;
-      const token = generation;
-      frame = window.requestAnimationFrame(() => {
-        frame = 0;
-        if (cancelled || token !== generation) return;
-        restore();
-      });
-    };
-
-    const restore = () => {
-      if (cancelled) return;
-      const max = maxScrollTop();
-      const { scrollY } = window;
-      if (max < saved && performance.now() - startedAt < RESTORE_TIMEOUT_MS) {
-        // الارتفاع لم يكتمل بعد (WebKit يبني المحتوى تدريجياً): نُعيد المحاولة
-        // في الإطار التالي بلا انتظار ResizeObserver، حتى يكتمل الارتفاع أو
-        // تنتهي المهلة (5 ثوانٍ) — بحلقة إطار واحدة فقط.
-        schedule();
-        return;
-      }
-      // اكتمل الارتفاع (أو انتهت المهلة: أقرب موضع ممكن ضمن الارتفاع الحالي).
-      const target = Math.min(saved, max);
-      if (Math.abs(scrollY - target) > RESTORE_TOLERANCE_PX) {
-        window.scrollTo({ left: 0, top: target, behavior: 'auto' });
-      }
-      // تحقق في الإطار التالي: النجاح (ضمن الهامش) يُنهي الاستعادة، وإن لم
-      // يصل window.scrollY إلى الهدف (WebKit قد يتجاهل scrollTo قبل اكتمال
-      // التخطيط) تُعاد المحاولة في الإطار التالي بلا انتظار تغيّر الارتفاع،
-      // حتى الوصول أو انتهاء المهلة (5 ثوانٍ) — بحلقة إطار واحدة فقط.
-      const token = generation;
-      frame = window.requestAnimationFrame(() => {
-        frame = 0;
-        if (cancelled || token !== generation) return;
-        const currentMax = maxScrollTop();
-        const reached = currentMax >= saved
-          && Math.abs(window.scrollY - saved) <= RESTORE_TOLERANCE_PX;
-        if (reached || performance.now() - startedAt >= RESTORE_TIMEOUT_MS) {
-          finish();
-          return;
-        }
-        restore();
-      });
-    };
-
-    for (const event of USER_INTERACTION_EVENTS) {
-      window.addEventListener(event, onUserInteraction, { passive: true, capture: true });
-    }
-    if (typeof ResizeObserver === 'function') {
-      // مراقبة تغيّر ارتفاع المستند (بناء المحتوى المتأخر/الوسائط في WebKit):
-      // أي تغيّر في documentElement أو body يجدول محاولة (واحدة إن كان هناك
-      // إطار معلّق أصلاً).
-      observer = new ResizeObserver(schedule);
-      observer.observe(document.documentElement);
-      observer.observe(document.body);
-    }
-    // أول محاولة في الإطار التالي، وحد زمني مستقل عن إطارات rAF: عند انتهاء
-    // 5 ثوانٍ يُعتمد أقرب موضع ممكن حتى لو كان الإطار معلقاً، ثم يُنظَّف كل شيء.
-    schedule();
-    timeout = window.setTimeout(() => {
-      timeout = 0;
-      if (cancelled) return;
-      window.scrollTo({ left: 0, top: Math.min(saved, maxScrollTop()), behavior: 'auto' });
-      finish();
-    }, RESTORE_TIMEOUT_MS);
-
-    return () => {
-      finish();
-      stopSaving();
-    };
-  }, [path]);
-}
+    // بعد تحقق فاشل) تطلب الإطار التالي: النجاح (ضمن الهامش) يُنهي الاستعادة، وإن لم
+    // يغيّر المحفوظ؃fb�f�b�fb�fb�f(�������b�b�f$�f+b�f�ݥ���ܹ͍ɽ��d(��������Ё͍���ձ��􀠤�����(������������������������Ʌ����ɕ��ɸ�(����������Ёѽ����􁝕��Ʌѥ���(�������Ʌ����ݥ���ܹɕ�Օ������ѥ��Ʌ����������(���������Ʌ������(�������������������������ѽ������􁝕��Ʌѥ����ɕ��ɸ�(��������ɕ�ѽɔ���(���������(������((��������Ёɕ�ѽɔ�􀠤�����(���������������������ɕ��ɸ�(����������Ё����􁵅�M�ɽ��Q�����(����������Ё�͍ɽ��d���ݥ�����(����������������ٕͅ�������ə�ɵ�������ܠ�����х�ѕ�Ѐ��IMQ=I}Q%5=UQ}5L���(�����������b�fb�b�b�fb�b�ff�f+fb�ff�b�b�b���]��-�Ѓf+b�ff(�b�ffb�b�f#f$�b�b�b�f+b�f+b�f,��ff?b�f+b��b�ffb�b�f#fb�(�����������ff(�b�fb�b�b�băb�fb�b�ff(�b�fb��b�fb�b�b�bāI�ͥ�=�͕�ٕ�b0�b�b�f$�f+fb�ff�b�fb�b�b�fb�b�b�f (�����������b�fb�ff(�b�ffffb���ԃb�f#b�ff4���P�b�b�ffb��b�b�b�băf#b�b�b�b��ffbܸ(��������͍���ձ����(��������ɕ��ɸ�(�������(���������b�fb�ff�b�fb�b�b�fb�b䀣b�f �b�fb�fb�b��b�ffb�b�f#f$�b�ffb�b�b�bĿb�ff#b�b�b�b܃ff(�]��-�Ф�(���������b�f(�b�b�f+fGbăff(����յ��������Ѓb�f �����f+b�b�f#f�fb�b�f#fb���f#b�b�b�b��b�f�fb�f�ffb�f(���������b�b�b�băfb�ffGf�b�b�fb�f,��(����������Ёхɝ�Ѐ�5�Ѡ�����ٕͅ�������(����������5�Ѡ���̡͍ɽ��d���хɝ�Ф���IMQ=I}Q=1I9}A`���(��������ݥ���ܹ͍ɽ��Q��쁱�������ѽ��хɝ�а�����٥��耝��Ѽ�����(�������(���������b�fb�ff�b�fb�b�b�fb�b䀣b�f �b�fb�fb�b��b�ffb�b�f#f$�b�ffb�b�b�bĿb�ff#b�b�b�b܃ff(�]��-�Ф�(���������b�f(�b�b�f+fGbăff(����յ��������Ѓb�f �����f+b�b�f#f�fb�b�f#fb���f#b�b�b�b��b�f�fb�f�ffb�f(���������b�b�b�băfb�ffGf�b�b�fb�f,��(����������Ёѽ����􁝕��Ʌѥ���(�������Ʌ����ݥ���ܹɕ�Օ������ѥ��Ʌ����������(���������Ʌ������(�������������������������ѽ������􁝕��Ʌѥ����ɕ��ɸ�(������������Ё���ɕ��5���􁵅�M�ɽ��Q�����(������������Ёɕ���������ɕ��5�����ٕͅ�(�������������5�Ѡ���̡ݥ���ܹ͍ɽ��d���ٕͅ�����IMQ=I}Q=9I9}A`�(������������ɕ�����������ə�ɵ�������ܠ�����х�ѕ�Ѐ��IMQ=I}Q%5=UQ}5L���(��������������͠���(����������ɕ��ɸ�(���������(��������ɕ�ѽɔ���(���������(������((������Ȁ�����Ё�ٕ�Ё���UMI}%9QIQ%=9}Y9QL���(������ݥ���ܹ���ٕ��1��ѕ��ȡ�ٕ�а���U͕�A���ѕȰ������ͥٔ���Ք�������ɔ���Ք����(�����(���������������I�ͥ�=�͕�ٕȀ��􀝙չ�ѥ�����쀀���fb�b�fb�b��b�b�f+fGbăb�b�b�fb�b�b�ffb�b�fb���b�fb�b��b�ffb�b�f#f$�b�ffb�b�b�bĿb�ff#b�b�b�b܃ff(�]��-�Ф�(���������b�f(�b�b�f+fGbăff(����յ��������Ѓb�f �����f+b�b�f#f�fb�b�f#fb���f#b�b�b�b��b�f�fb�f�ffb�f(���������b�b�b�băfb�ffGf�b�b�fb�f,��(��������͕�ٕȀ􁹕܁I�ͥ�=�͕�ٕȡ͍���ձ���(��������͕�ٕȹ��͕�ٔ����յ��й���յ��������Ф�(��������͕�ٕȹ��͕�ٔ����յ��й�����(�����(�������b�b�b��b�b�ff�fb�b�f��b�b�fb��b�fb�b�b�băb�fb�b�ff(�b�ffb�b�b���b�ff�b�ffb�fbФ�f+f?fff(�b�fb�b�b�b�b�b�b�b0�f#b�f�ff(�������ԃb�f#b�ff4�f+f?b�b�fb��b�fb�b��ff#b�b�ffff�b�b�f$�ff �fb�f�b�fb�b�b�băfb�ffb�f/b0�b�f�f+f?fb�f;fGf�ff�b�f+b��(����͍���ձ����(����ѥ����Ѐ�ݥ���ܹ͕�Q�����Р�������(������ѥ����Ѐ���(���������������������ɕ��ɸ�(������ݥ���ܹ͍ɽ��Q��쁱�������ѽ��5�Ѡ�����ٕͅ������M�ɽ��Q�����������٥��耝��Ѽ�����(����������͠���(�������IMQ=I}Q%5=UQ}5L��((����ɕ��ɸ��������(����������͠���(�������ѽ�M�٥�����(���������͡I��ѕM�ɽ��5����䠤�(������(�����m��ѡt��)�(
