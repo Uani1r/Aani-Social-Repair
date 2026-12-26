@@ -1853,12 +1853,6 @@ a:active > .aani-notifications-card {
   color: #fff;
 }
 
-/* صف التفاعل داخل التدفق العمودي للريل: أيقونة ورقمها أفقياً بارتفاع منخفض */
-.reel-actions-row .reel-sidebar-button {
-  flex-direction: row;
-  gap: 4px;
-}
-
 .reel-sidebar-button {
   display: flex;
   min-width: 26px;

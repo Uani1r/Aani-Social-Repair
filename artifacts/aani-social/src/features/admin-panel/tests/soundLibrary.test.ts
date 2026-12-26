@@ -138,9 +138,12 @@ test('شكل شريط الصوت موحد وآمن: ارتفاع أصغر بلا
   assert.equal(reel.includes('Music2'), false, 'لا أيقونة صوت إضافية في الريل');
   assert.match(feed, /hasVisiblePostTags/);
   assert.match(reel, /showReelMetadata/);
-  // ترتيب الريل: الوسيط ثم لوحة التدفق (الشريط ثم التفاعل ثم الوصف) بلا absolute للشريط.
+  // ترتيب الريل: الوسيط ثم لوحة التدفق (الشريط ثم الوصف) بلا absolute للشريط،
+  // وأزرار التفاعل عائمة في عمود يمين الريل خارج لوحة التدفق.
   assert.match(reel, /reel-flow-panel/);
-  assert.match(reel, /<PostAudioBadge[\s\S]*?reel-actions-row[\s\S]*?reel-description/);
+  assert.match(reel, /<PostAudioBadge[\s\S]*?reel-description/);
+  assert.match(reel, /reel-actions-float[\s\S]*?right-4 bottom-28 z-30 flex flex-col items-center gap-4/);
+  assert.equal(reel.indexOf('reel-actions-float') < reel.indexOf('reel-flow-panel'), true, 'الأزرار العائمة خارج لوحة التدفق');
   assert.match(feed, /<PostAudioBadge[\s\S]*?post-actions-right[\s\S]*?ExpandablePostText/);
   assert.match(postCard, /<PostAudioBadge[\s\S]*?mt-4 flex items-center justify-between/);
 });

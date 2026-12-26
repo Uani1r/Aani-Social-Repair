@@ -934,7 +934,77 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
       </div>
       </div>
 
-      {/* التدفق العمودي: الوسيط ثم شريط الصوت ثم أيقونات التفاعل ثم الوصف والوسوم */}
+      {/* الأزرار العائمة على يمين الريل: العمود الأصلي (إعجاب، تعليقات، إعادة نشر، مشاركة، حفظ، خيارات) */}
+      <div
+        className="reel-actions-float pointer-events-none absolute right-4 bottom-28 z-30 flex flex-col items-center gap-4 text-white"
+        data-testid="reel-actions-float"
+      >
+        <div className={`reel-sidebar-button pointer-events-auto ${liked ? 'is-liked' : ''}`}>
+          <button
+            type="button"
+            onClick={toggleLike}
+            aria-label={liked ? 'إلغاء الإعجاب' : 'إعجاب'}
+            aria-pressed={liked}
+            className="border-0 bg-transparent p-0 text-inherit"
+          >
+            <Heart size={22} strokeWidth={2} fill={liked ? 'currentColor' : 'none'} />
+          </button>
+          {likesVisible && (post.hide_likes ? (
+            <span className="cursor-default">{likesCount}</span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowLikesSheet(true)}
+              aria-label="عرض قائمة الإعجابات"
+              className="border-0 bg-transparent p-0 text-[11px] font-semibold leading-none text-white"
+            >
+              {likesCount}
+            </button>
+          ))}
+        </div>
+
+        {commentsVisible && (
+          <button type="button" onClick={() => onOpenComments(post.id)} aria-label="التعليقات" className="reel-sidebar-button pointer-events-auto">
+            <MessageCircle size={22} strokeWidth={2} />
+            <span>{interactions.comments}</span>
+          </button>
+        )}
+
+        <button type="button" onClick={toggleRepost} aria-label={reposted ? 'إلغاء إعادة النشر' : 'إعادة النشر'} aria-pressed={reposted} className={`reel-sidebar-button pointer-events-auto ${reposted ? 'is-reposted' : ''}`}>
+          <RepostIcon active={reposted} size={22} strokeWidth={2} />
+          <span>{repostsCount}</span>
+        </button>
+
+        <button type="button" onClick={() => setShowShareSheet(true)} aria-label="مشاركة" className="reel-sidebar-button pointer-events-auto">
+          <Send size={22} strokeWidth={2} />
+          <span>{sharesCount}</span>
+        </button>
+
+        <button type="button" onClick={toggleBookmark} aria-label="حفظ" aria-pressed={saved} className={`reel-sidebar-button pointer-events-auto ${saved ? 'is-saved' : ''}`}>
+          <Bookmark size={22} strokeWidth={2} fill={saved ? 'currentColor' : 'none'} />
+        </button>
+
+        <PostOptionsSheet
+          open={showOptionsSheet}
+          onOpenChange={setShowOptionsSheet}
+          isOwner={post.user_id === currentUserId}
+          feedback={feedback}
+          onEdit={() => {
+            setEditContent(post.content || '');
+            setReplacementFile(null);
+            setShowEditSheet(true);
+          }}
+          onOpenPrivacySettings={() => setShowPrivacySheet(true)}
+          onPromote={() => alert('خدمة ترويج المنشورات غير متاحة بعد.')}
+          onDelete={() => void deletePost()}
+          onReport={() => void reportPost()}
+          onFeedback={value => void saveFeedback(value)}
+          triggerClassName="reel-options-trigger pointer-events-auto"
+          reelOverlay
+        />
+      </div>
+
+      {/* التدفق العمودي: الوسيط ثم شريط الصوت ثم الوصف والوسوم */}
       <div
         className="reel-flow-panel relative z-20 shrink-0 bg-black px-4 pt-1"
         dir="rtl"
@@ -951,71 +1021,6 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
             className="mt-1"
           />
         )}
-        <div className="reel-actions-row mt-2 flex items-center gap-5 text-white">
-          <div className={`reel-sidebar-button ${liked ? 'is-liked' : ''}`}>
-            <button
-              type="button"
-              onClick={toggleLike}
-              aria-label={liked ? 'إلغاء الإعجاب' : 'إعجاب'}
-              aria-pressed={liked}
-              className="border-0 bg-transparent p-0 text-inherit"
-            >
-              <Heart size={22} strokeWidth={2} fill={liked ? 'currentColor' : 'none'} />
-            </button>
-            {likesVisible && (post.hide_likes ? (
-              <span className="cursor-default">{likesCount}</span>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setShowLikesSheet(true)}
-                aria-label="عرض قائمة الإعجابات"
-                className="border-0 bg-transparent p-0 text-[11px] font-semibold leading-none text-white"
-              >
-                {likesCount}
-              </button>
-            ))}
-          </div>
-
-          {commentsVisible && (
-            <button type="button" onClick={() => onOpenComments(post.id)} aria-label="التعليقات" className="reel-sidebar-button">
-              <MessageCircle size={22} strokeWidth={2} />
-              <span>{interactions.comments}</span>
-            </button>
-          )}
-
-          <button type="button" onClick={toggleRepost} aria-label={reposted ? 'إلغاء إعادة النشر' : 'إعادة النشر'} aria-pressed={reposted} className={`reel-sidebar-button ${reposted ? 'is-reposted' : ''}`}>
-            <RepostIcon active={reposted} size={22} strokeWidth={2} />
-            <span>{repostsCount}</span>
-          </button>
-
-          <button type="button" onClick={() => setShowShareSheet(true)} aria-label="مشاركة" className="reel-sidebar-button">
-            <Send size={22} strokeWidth={2} />
-            <span>{sharesCount}</span>
-          </button>
-
-          <button type="button" onClick={toggleBookmark} aria-label="حفظ" aria-pressed={saved} className={`reel-sidebar-button ${saved ? 'is-saved' : ''}`}>
-            <Bookmark size={22} strokeWidth={2} fill={saved ? 'currentColor' : 'none'} />
-          </button>
-
-          <PostOptionsSheet
-            open={showOptionsSheet}
-            onOpenChange={setShowOptionsSheet}
-            isOwner={post.user_id === currentUserId}
-            feedback={feedback}
-            onEdit={() => {
-              setEditContent(post.content || '');
-              setReplacementFile(null);
-              setShowEditSheet(true);
-            }}
-            onOpenPrivacySettings={() => setShowPrivacySheet(true)}
-            onPromote={() => alert('خدمة ترويج المنشورات غير متاحة بعد.')}
-            onDelete={() => void deletePost()}
-            onReport={() => void reportPost()}
-            onFeedback={value => void saveFeedback(value)}
-            triggerClassName="reel-options-trigger"
-            reelOverlay
-          />
-        </div>
         {post.content && (captionSheet ? (
           <div className="reel-caption-row">
             <p ref={captionRef} className="reel-caption-preview">{post.content}</p>
