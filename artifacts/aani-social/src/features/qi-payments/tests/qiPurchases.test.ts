@@ -3,213 +3,44 @@
  *
  * ÙŠØ«Ø¨Øª: Ø§Ù„ÙƒØªØ§Ù„ÙˆØ¬ Ù„Ø§ ÙŠØ®ØªØ±Ø¹ Ø£Ø³Ø¹Ø§Ø±Ø§Ù‹ØŒ ÙˆØ§Ù„Ø¹Ù…Ù„Ø§Øª Ù„Ø§ ØªÙØ¶Ø§Ù Ù…Ù† Ø§Ù„Ø¹Ù…ÙŠÙ„ØŒ ÙˆØ­Ø§Ù„Ø§Øª Ø§Ù„Ø·Ù„Ø¨
  * ÙˆØ§Ù„Ø§Ø³ØªØ±Ø¯Ø§Ø¯ Ù…Ø¹Ø±ÙˆØ¶Ø© Ø¨Ø£Ù…Ø§Ù†Ø©ØŒ ÙˆØ·Ù„Ø¨ Ø§Ù„ØªÙˆØ«ÙŠÙ‚ Ù„Ø§ ÙŠÙ…Ù†Ø­ Ø§Ù„Ø´Ø§Ø±Ø©ØŒ ÙˆÙˆØ³ÙŠÙ„Ø© Ø§Ù„Ø¯ÙØ¹ Ø§Ù„ÙˆØ­ÙŠØ¯Ø©
- * QiØŒ ÙˆØ§Ù„Ù…Ø¯Ø®Ù„ ÙˆØ§Ù„Ø¥Ø¹Ø¯Ø§Ø¯Ø§Øª ÙˆØ³Ø¬Ù„ Ø§Ù„ÙÙˆØ§ØªÙŠØ± Ù…ÙˆØµÙˆÙ„Ø©ØŒ ÙˆØ§Ù„ØªØ±Ø­ÙŠÙ„ Ù„Ø§ ÙŠÙ…Ù†Ø­ Ø´ÙŠØ¦Ø§Ù‹ Ù„Ù„Ø¹Ù…ÙŠÙ„
- * ÙˆÙ„Ø§ ÙŠÙƒØªØ¨ profiles.is_verified ÙˆÙ„Ø§ ÙŠÙ…Ø³Ù‘ Sandbox Ø£Ùˆ Ø§Ù„Ù‡Ø¯Ø§ÙŠØ§ Ø£Ùˆ Ø§Ù„Ù…Ø­ÙØ¸Ø©.
- */
-
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import test from 'node:test';
-
-import {
-  QI_ORDER_STATUS_LABELS,
-  QI_PAYMENT_METHOD,
-  QI_PAYMENT_METHOD_LABEL,
-  QI_PURCHASES_EMPTY_NOTICE,
-  QI_VERIFICATION_BADGE_NOTICE,
-  canCancelOrder,
-  describeVerificationRequest,
-  formatIqd,
-  invoiceReference,
-  parseCatalogItem,
-  parseCatalogRows,
-  parseOrder,
-  parseOrderRows,
-  type QiPurchaseOrder,
-} from '../model';
-
-const SERVICE_SOURCE = readFileSync(new URL('../service.ts', import.meta.url), 'utf8');
-const SCREEN_SOURCE = readFileSync(new URL('../components/QiPurchasesScreen.tsx', import.meta.url), 'utf8');
-const MODEL_SOURCE = readFileSync(new URL('../model.ts', import.meta.url), 'utf8');
-const PROFILE_SOURCE = readFileSync(new URL('../../../pages/ProfilePage.tsx', import.meta.url), 'utf8');
-const APP_SOURCE = readFileSync(new URL('../../../App.tsx', import.meta.url), 'utf8');
-const MIGRATION_SOURCE = readFileSync(
-  new URL('../../../../supabase/migrations/20280103000000_aani_qi_purchases.sql', import.meta.url),
-  'utf8',
-);
-
-function order(overrides: Partial<QiPurchaseOrder> = {}): QiPurchaseOrder {
-  return {
-    id: '11111111-1111-4111-8111-111111111111',
-    kind: 'coin_pack',
-    title: 'Ø¨Ø§Ù‚Ø©',
-    coinAmount: 500,
-    priceIqd: 25000,
-    status: 'pending',
-    serviceCode: null,
-    createdAt: '2028-01-01T00:00:00.000Z',
-    paidAt: null,
-    ...overrides,
-  };
-}
-
-test('Ø§Ù„ÙƒØªØ§Ù„ÙˆØ¬ ÙŠÙÙ‚Ø±Ø£ Ù…Ù† Ø§Ù„Ù…ØµØ¯Ø± Ø§Ù„Ù…Ø¹ØªÙ…Ø¯ ÙˆÙ„Ø§ ÙŠÙØ®ØªØ±Ø¹ Ø³Ø¹Ø± Ø£Ùˆ Ø¨Ø§Ù‚Ø©', () => {
+ * QiØŒ ÙˆØ§Ù„Ù…Ø¯Ø®Ù„ ÙˆØ§Ù„Ø¥Ø¹Ø¯Ø§Ø¯Ø§Øª ÙˆØ³Ø¬Ù„ Ø§Ù„ÙÙˆØ§ØªÙŠØ± Ù…ÙˆØµÙˆÙ„Ø© Ø¨Ø§Ù„Ø´Ø§Ø´Ø©', () => {
   assert.equal(parseCatalogItem({ code: 'c1', kind: 'coin_pack', title_ar: 'Ø¨Ø§Ù‚Ø©', price_iqd: 0, coin_amount: 100 }), null);
   assert.equal(parseCatalogItem({ code: 'c1', kind: 'coin_pack', title_ar: 'Ø¨Ø§Ù‚Ø©', price_iqd: 100 }), null);
   assert.equal(parseCatalogItem({ code: 'c1', kind: 'coin_pack', title_ar: 'Ø¨Ø§Ù‚Ø©', price_iqd: 100, coin_amount: 0 }), null);
-  assert.equal(parseCatalogItem({ code: 'c1', kind: 'service', title_ar: 'Ø®Ø¯Ù…Ø©', price_iqd: 100 }), null);
-  assert.equal(parseCatalogItem({ code: 'c1', kind: 'service', title_ar: 'Ø®Ø¯Ù…Ø©', price_iqd: 100, coin_amount: 5, service_code: 'verification_request' }), null);
+  assert.equal(parseCatalogItem({ code: 'c1', kind: 'service', title_ar: 'ã»b¿fb¤œ°ÁÉ¥•}¥Åè€ÄÀÀô¤°¹Õ±°¤ì(€…ÍÍ•ÉĞ¹•ÅÕ…°¡Á…ÉÍ•…Ñ…±½%Ñ•´¡ì½‘”è€ŒÄœ°­¥¹è€Í•ÉÙ¥”œ°Ñ¥Ñ±•}…Èè€Ÿb»b¿fb¤œ°ÁÉ¥•}¥Åè€ÄÀÀ°½¥¹}…µ½Õ¹Ğè€Ô°Í•ÉÙ¥•}½‘”è€Ù•É¥™¥…Ñ¥½¹}É•ÅÕ•ÍĞœô¤°¹Õ±°¤ì((€½¹ÍĞÁ…¬€ôÁ…ÉÍ•…Ñ…±½%Ñ•´¡ì½‘”è€ŒÄœ°­¥¹è€½¥¹}Á…¬œ°Ñ¥Ñ±•}…Èè€Ÿb£bŸfb¤œ°ÁÉ¥•}¥Åè€ÈÔÀÀÀ°½¥¹}…µ½Õ¹Ğè€ÔÀÀô¤ì(€…ÍÍ•ÉĞ¹½¬¡Á…¬¤ì(€…ÍÍ•ÉĞ¹•ÅÕ…°¡Á…¬ü¹ÁÉ¥•%Å°€ÈÔÀÀÀ¤ì(€…ÍÍ•ÉĞ¹•ÅÕ…°¡Á…¬ü¹½¥¹µ½Õ¹Ğ°€ÔÀÀ¤ì((€½¹ÍĞÍ•ÉÙ¥”€ôÁ…ÉÍ•…Ñ…±½%Ñ•´¡ì½‘”è€ØÄœ°­¥¹è€Í•ÉÙ¥”œ°Ñ¥Ñ±•}…Èè€Ÿbßfj ƒbŸfb«f#b¯f+f˜ËšXÙWÚ\YˆLÙ\šXÙWØÛÙNˆ	İ™\šYšXØ][Û—Ü™\]Y\İ	ÈJNÂˆ\ÜÙ\›ÚÊÙ\šXÙJNÂˆ\ÜÙ\™\]X[
+Ù\šXÙOË˜ÛÚ[[[İ[[
+NÂˆ\ÜÙ\™\]X[
+Ù\šXÙOËœÙ\šXÙPÛÙK	İ™\šYšXØ][Û—Ü™\]Y\İ	ÊNÂ‚ˆ\ÜÙ\™Y\\]X[
+\œÙPØ][ÙÔ›İÜÊŞÈ›Ùİ\ÎˆYHKÈÛÙNˆ	Ş	ËÚ[™ˆ	ØÛÚ[—ÜXÚÉË]WØ\ˆ	Ş	ËšXÙWÚ\YˆLHWJK×JNÂˆ\ÜÙ\™\]X[
+›Ü›X]\Y
+L
+Kš[˜ÛY\Ê	ö+Ë¶.IÊKYJNÂˆ\ÜÙ\™\]X[
+›Ü›X]\Y
+
+K	ø %	ÊNÂŸJNÂ‚‹ÊŠˆ6-v`H6`¶)ö.v+ö*H6`öav)È6*¶`¶,v(öaÈ6)öa6-6)ö-6*H
+Û˜ZÙWØØ\ÙJv#6a6)È6-6`öa6)öa6a¶avb6,6+6*6.v+È6)öa6*¶+va6b¶aˆ
+‹Â™[˜İ[Ûˆ›İÊİ™\œšY\Îˆ™XÛÜ™İš[™Ë[šÛ›İÛˆHßJNˆ™XÛÜ™İš[™Ë[šÛ›İÛˆÂˆ™]\›ˆÂˆYˆ	ÌLLLLLLLKLLLLKMLLKNLLKLLLLLLLLLLLLIËˆÚ[™ˆ	ØÛÚ[—ÜXÚÉËˆ]WØ\ˆ	ö*6)ö`¶*IËˆÛÚ[—Ø[[İ[ˆLˆšXÙWÚ\YˆLˆİ]\Îˆ	Ü[™[™ÉËˆÙ\šXÙWØÛÙNˆ[ˆÜ™X]YØ]ˆ	ÌŒLKLUŒŒŒ‰ËˆZYØ]ˆ[ˆ‹‹›İ™\œšY\ËˆNÂŸB‚\İ
+	ö+v)öa6*H6)öa6-öa6*6b6)öa6)ö,ö*¶,v+ö)ö+È6av.v,vb6-¶*H6*6(öav)öa¶*H6b6a6)È6a¶+6)ö+H6avaˆ6)öa6.vavb¶a	Ë
 
-  const pack = parseCatalogItem({ code: 'c1', kind: 'coin_pack', title_ar: 'Ø¨Ø§Ù‚Ø©', price_iqd: 25000, coin_amount: 500 });
-  assert.ok(pack);
-  assert.equal(pack?.priceIqd, 25000);
-  assert.equal(pack?.coinAmount, 500);
-
-  const service = parseCatalogItem({ code: 'v1', kind: 'service', title_ar: 'Ø·Ù„Ø¨ Ø§Ù„ØªÙˆØ«ÙŠÙ‚', price_iqd: 25000, service_code: 'verification_request' });
-  assert.ok(service);
-  assert.equal(service?.coinAmount, null);
-  assert.equal(service?.serviceCode, 'verification_request');
-
-  assert.deepEqual(parseCatalogRows([{ bogus: true }, { code: 'x', kind: 'coin_pack', title_ar: 'x', price_iqd: -1 }]), []);
-  assert.equal(formatIqd(25000).includes('Ø¯.Ø¹'), true);
-  assert.equal(formatIqd(0), 'â€”');
-});
-
-/** ØµÙ Ù‚Ø§Ø¹Ø¯Ø© ÙƒÙ…Ø§ ØªÙ‚Ø±Ø£Ù‡ Ø§Ù„Ø´Ø§Ø´Ø© (snake_case)ØŒ Ù„Ø§ Ø´ÙƒÙ„ Ø§Ù„Ù†Ù…ÙˆØ°Ø¬ Ø¨Ø¹Ø¯ Ø§Ù„ØªØ­Ù„ÙŠÙ„. */
-function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    id: '11111111-1111-4111-8111-111111111111',
-    kind: 'coin_pack',
-    title_ar: 'Ø¨Ø§Ù‚Ø©',
-    coin_amount: 500,
-    price_iqd: 25000,
-    status: 'pending',
-    service_code: null,
-    created_at: '2028-01-01T00:00:00.000Z',
-    paid_at: null,
-    ...overrides,
-  };
-}
-
-test('Ø­Ø§Ù„Ø© Ø§Ù„Ø·Ù„Ø¨ ÙˆØ§Ù„Ø§Ø³ØªØ±Ø¯Ø§Ø¯ Ù…Ø¹Ø±ÙˆØ¶Ø© Ø¨Ø£Ù…Ø§Ù†Ø© ÙˆÙ„Ø§ Ù†Ø¬Ø§Ø­ Ù…Ù† Ø§Ù„Ø¹Ù…ÙŠÙ„', () => {
-  assert.equal(parseOrder({ ...row(), id: 'not-a-uuid' }), null);
-  assert.equal(parseOrder({ ...row(), status: 'paid_locally' }), null);
-  assert.equal(parseOrder({ ...row(), price_iqd: 0 }), null);
-  assert.equal(parseOrder({ ...row(), kind: 'service', coin_amount: 5, service_code: null }), null);
-
-  const paid = parseOrder({ ...row(), status: 'paid' });
-  assert.ok(paid);
-  assert.equal(paid?.status, 'paid');
-  assert.equal(parseOrderRows([{ bogus: true }]).length, 0);
-  assert.equal(canCancelOrder(order()), true);
-  assert.equal(canCancelOrder(order({ status: 'paid' })), false);
-
-  for (const status of ['pending', 'paid', 'failed', 'cancelled', 'refunded'] as const) {
-    assert.ok(QI_ORDER_STATUS_LABELS[status].length > 0);
-  }
-  assert.equal(invoiceReference(order()).length, 8);
-  assert.equal(QI_PURCHASES_EMPTY_NOTICE.includes('ÙÙˆØ§ØªÙŠØ±'), true);
-});
-
-test('Ø·Ù„Ø¨ Ø§Ù„ØªÙˆØ«ÙŠÙ‚ ÙŠØ³Ø¬Ù‘Ù„ Ø§Ù„Ø¯ÙØ¹ ÙˆÙŠØ¨Ù‚Ù‰ Ù…Ù†ÙØµÙ„Ø§Ù‹ Ø¹Ù† Ø´Ø§Ø±Ø© Ø§Ù„ØªÙˆØ«ÙŠÙ‚', () => {
-  assert.deepEqual(describeVerificationRequest([]), { state: 'not_requested', order: null });
-
-  const pending = describeVerificationRequest([order({ kind: 'service', serviceCode: 'verification_request', coinAmount: null, status: 'pending' })]);
-  assert.equal(pending.state, 'not_requested');
-
-  const paid = describeVerificationRequest([
-    order({ kind: 'service', serviceCode: 'verification_request', coinAmount: null, status: 'paid', createdAt: '2028-01-02T00:00:00.000Z' }),
-  ]);
-  assert.equal(paid.state, 'paid_pending_review');
-
-  const refunded = describeVerificationRequest([
-    order({ kind: 'service', serviceCode: 'verification_request', coinAmount: null, status: 'refunded' }),
-  ]);
-  assert.equal(refunded.state, 'refunded');
-
-  assert.equal(QI_VERIFICATION_BADGE_NOTICE.includes('Ù„Ø§ ÙŠÙ…Ù†Ø­ Ø´Ø§Ø±Ø© Ø§Ù„ØªÙˆØ«ÙŠÙ‚'), true);
-  assert.equal(MODEL_SOURCE.includes('is_verified ='), false);
-  assert.equal(MODEL_SOURCE.includes('sandbox'), false);
-  assert.equal(MODEL_SOURCE.includes('user_wallets'), false);
-});
-
-test('ÙˆØ³ÙŠÙ„Ø© Ø§Ù„Ø¯ÙØ¹ Ø§Ù„ÙˆØ­ÙŠØ¯Ø© Qi ÙˆÙ„Ø§ Ù…Ø­ÙØ¸Ø© Ø£Ø®Ø±Ù‰ ÙÙŠ Ø§Ù„ØªØ·Ø¨ÙŠÙ‚', () => {
-  assert.equal(QI_PAYMENT_METHOD, 'qi_mastercard_rafidain');
-  assert.equal(QI_PAYMENT_METHOD_LABEL.includes('Qi Mastercard'), true);
-  assert.equal(QI_PAYMENT_METHOD_LABEL.includes('Ù…ØµØ±Ù Ø§Ù„Ø±Ø§ÙØ¯ÙŠÙ†'), true);
-
-  const combined = `${MODEL_SOURCE}\n${SERVICE_SOURCE}\n${SCREEN_SOURCE}`;
-  for (const forbidden of ['ZainCash', 'AsiaPay', 'FastPay', 'SuperQi', 'zaincash', 'fastpay', 'stripe', 'paypal']) {
-    assert.equal(combined.includes(forbidden), false, `ÙˆØ³ÙŠÙ„Ø© Ø¯ÙØ¹ ØºÙŠØ± Ù…Ø¹ØªÙ…Ø¯Ø© ÙÙŠ Ø§Ù„ØªØ·Ø¨ÙŠÙ‚: ${forbidden}`);
-  }
-  assert.equal(SERVICE_SOURCE.includes("functions.invoke(QI_PAYMENTS_FUNCTION"), true);
-  assert.equal(SERVICE_SOURCE.includes("from('aani_qi_purchase_orders')"), true);
-  assert.equal(SERVICE_SOURCE.includes("from('aani_qi_catalog_items')"), true);
-});
-
-test('Ø§Ù„Ø¹Ù…ÙŠÙ„ Ù„Ø§ ÙŠÙƒØªØ¨ ÙÙŠ Ø§Ù„Ø¬Ø¯Ø§ÙˆÙ„ ÙˆÙ„Ø§ ÙŠÙ…Ù†Ø­ Ø¹Ù…Ù„Ø§Øª ÙˆÙ„Ø§ ÙŠØ­Ø¯Ø¯ Ù…Ø¨Ù„ØºØ§Ù‹', () => {
-  assert.equal(SERVICE_SOURCE.includes('.insert('), false);
-  assert.equal(SERVICE_SOURCE.includes('.update('), false);
-  assert.equal(SERVICE_SOURCE.includes('.delete('), false);
-  assert.equal(SERVICE_SOURCE.includes('user_wallets'), false);
-  assert.equal(SERVICE_SOURCE.includes('gift_transactions'), false);
-  assert.equal(SERVICE_SOURCE.includes('sandbox'), false);
-  assert.equal(SERVICE_SOURCE.includes('is_verified ='), false);
-  assert.equal(SERVICE_SOURCE.includes('price_iqd:'), false);
-  assert.equal(SERVICE_SOURCE.includes('coin_amount:'), false);
-  assert.equal(SCREEN_SOURCE.includes('price_iqd'), false);
-  assert.equal(/Ø³Ø¹Ø±\s*[:=]\s*\d/.test(SCREEN_SOURCE), false);
-});
-
-test('ÙˆØ§Ø¬Ù‡Ø§Øª Ø§Ù„Ø´Ø±Ø§Ø¡ ÙˆØ§Ù„ØªØ£ÙƒÙŠØ¯ ÙˆØ§Ù„Ø­Ø§Ù„Ø© ÙˆØ§Ù„Ø³Ø¬Ù„ Ù…ÙˆØ¬ÙˆØ¯Ø© Ø¨Ø§Ù„Ø¹Ø±Ø¨ÙŠØ©', () => {
-  for (const label of ['Ø´Ø±Ø§Ø¡ Ø§Ù„Ø¹Ù…Ù„Ø§Øª', 'Ø§Ù„Ø¥Ø¶Ø§ÙØ§Øª ÙˆØ§Ù„ØªÙˆØ«ÙŠÙ‚', 'Ø§Ù„Ø³Ø¬Ù„ ÙˆØ§Ù„ÙÙˆØ§ØªÙŠØ±', 'ØªØ£ÙƒÙŠØ¯ Ø§Ù„Ø·Ù„Ø¨', 'Ø­Ø§Ù„Ø© Ø¹Ù…Ù„ÙŠØ© Ø§Ù„Ø´Ø±Ø§Ø¡', 'Ø­Ø§Ù„Ø© Ø·Ù„Ø¨ Ø§Ù„ØªÙˆØ«ÙŠÙ‚']) {
-    assert.equal(SCREEN_SOURCE.includes(label), true, `Ø¹Ù†ÙˆØ§Ù† Ù…ÙÙ‚ÙˆØ¯: ${label}`);
-  }
-  assert.equal(SCREEN_SOURCE.includes('QI_PAYMENT_METHOD_LABEL'), true);
-  assert.equal(SCREEN_SOURCE.includes('QI_BROWSER_RETURN_NOTICE'), true);
-  assert.equal(SCREEN_SOURCE.includes('QI_PAYMENT_DISABLED_NOTICE'), true);
-  assert.equal(SCREEN_SOURCE.includes('QI_NO_COIN_DEDUCTION_NOTICE'), true);
-  assert.equal(SCREEN_SOURCE.includes('crypto.randomUUID'), true);
-});
-
-test('Ø¥Ø¹Ø§Ø¯Ø© Ø§Ù„Ù…Ø­Ø§ÙˆÙ„Ø© ØªØ³ØªØ®Ø¯Ù… Ù…ÙØªØ§Ø­ Ø§Ù„Ø¹Ù…Ù„ÙŠØ© Ù†ÙØ³Ù‡ ÙˆÙ„Ø§ ØªÙÙ†Ø´Ø¦ Ø·Ù„Ø¨Ø§Ù‹ Ø«Ø§Ù†ÙŠØ§Ù‹', () => {
-  // Ø§Ù„Ù…ÙØªØ§Ø­ ÙŠÙØ­ÙØ¸ ÙÙŠ Ù…Ø±Ø¬Ø¹ ÙˆÙŠÙØ¹Ø§Ø¯ Ø§Ø³ØªØ®Ø¯Ø§Ù…Ù‡Ø› Ù„Ø§ ÙŠÙÙˆÙ„ÙÙ‘Ø¯ Ø¯Ø§Ø®Ù„ confirm Ù„ÙƒÙ„ Ø¶ØºØ·Ø©.
-  assert.equal(SCREEN_SOURCE.includes('idempotencyKeyRef.current'), true);
-  assert.equal(SCREEN_SOURCE.includes('idempotencyKeyRef.current || newIdempotencyKey()'), true);
-  assert.equal(SCREEN_SOURCE.includes('Ø¥Ø¹Ø§Ø¯Ø© Ù…Ø­Ø§ÙˆÙ„Ø© Ø§Ù„Ø¯ÙØ¹'), true);
-  assert.equal(SCREEN_SOURCE.includes('ÙÙ„Ø§ ÙŠÙÙ†Ø´Ø£ Ø·Ù„Ø¨ Ø«Ø§Ù†Ù'), true);
-
-  // 503 ÙŠØ³ØªØ¹ÙŠØ¯ Ø§Ù„Ø·Ù„Ø¨ Ø§Ù„Ø°ÙŠ Ø£ÙÙ†Ø´Ø¦ ÙØ¹Ù„Ø§Ù‹ ÙˆÙ„Ø§ ÙŠØ¹Ø±Ø¶Ù‡ ÙƒÙ†Ø¬Ø§Ø­ ÙˆÙ„Ø§ ÙŠÙÙ‚Ø¯Ù‡.
-  assert.equal(SERVICE_SOURCE.includes('orderFromSummary(bodyRecord?.order'), true);
-  assert.equal(SERVICE_SOURCE.includes('orderFromSummary(payload.order'), true);
-  assert.equal(SCREEN_SOURCE.includes('title: result.order.title || summary.title'), true);
-});
-
-test('Ù…Ø¯Ø®Ù„ Ø§Ù„Ø¥Ø¹Ø¯Ø§Ø¯Ø§Øª ÙˆØ³Ø¬Ù„ Ø§Ù„ÙÙˆØ§ØªÙŠØ± ÙˆØ§Ù„Ù…Ø³Ø§Ø± Ù…ÙˆØµÙˆÙ„Ø© Ø¨Ø§Ù„Ø´Ø§Ø´Ø©', () => {
-  assert.equal(PROFILE_SOURCE.includes('Ø´Ø±Ø§Ø¡ Ø§Ù„Ø¹Ù…Ù„Ø§Øª ÙˆØ§Ù„Ø¥Ø¶Ø§ÙØ§Øª'), true);
-  assert.equal(PROFILE_SOURCE.includes('href="/settings/qi-purchases"'), true);
-  const entry = PROFILE_SOURCE.indexOf('Ø´Ø±Ø§Ø¡ Ø§Ù„Ø¹Ù…Ù„Ø§Øª ÙˆØ§Ù„Ø¥Ø¶Ø§ÙØ§Øª');
-  const subscriptions = PROFILE_SOURCE.indexOf('<span>Ø¥Ø¯Ø§Ø±Ø© Ø§Ù„Ø§Ø´ØªØ±Ø§ÙƒØ§Øª</span>');
-  assert.ok(entry > 0 && subscriptions > entry, 'Ø§Ù„Ù…Ø¯Ø®Ù„ Ù„ÙŠØ³ Ù‚Ø¨Ù„ Ø§Ù„Ø§Ø´ØªØ±Ø§ÙƒØ§Øª');
-  assert.equal(PROFILE_SOURCE.includes('<QiPurchasesScreen mode="history" embedded />'), true);
-  assert.equal(/<Route path="\/settings\/qi-purchases"><QiPurchasesPage \/><\/Route>/.test(APP_SOURCE), true);
-});
-
-test('Ø§Ù„ØªØ±Ø­ÙŠÙ„: Ù„Ø§ Ù…Ù†Ø­ Ù„Ù„Ø¹Ù…ÙŠÙ„ØŒ ÙˆÙ„Ø§ ÙƒØªØ§Ø¨Ø© is_verifiedØŒ ÙˆÙ„Ø§ Ù…Ø³Ø§Ø³ Ø¨Ù€Sandbox Ø£Ùˆ Ø§Ù„Ù‡Ø¯Ø§ÙŠØ§', () => {
-  assert.equal(MIGRATION_SOURCE.includes('create table if not exists public.aani_qi_catalog_items'), true);
-  assert.equal(MIGRATION_SOURCE.includes('active boolean not null default false'), true);
-  assert.equal(MIGRATION_SOURCE.includes('provider_event_id text not null unique'), true);
-  assert.equal(MIGRATION_SOURCE.includes("status in ('pending', 'paid', 'failed', 'cancelled', 'refunded')"), true);
-  assert.equal(MIGRATION_SOURCE.includes('qi_mastercard_rafidain'), true);
-  assert.equal(MIGRATION_SOURCE.includes('grant execute on function public.aani_qi_confirm_payment'), true);
-  assert.equal(MIGRATION_SOURCE.includes('to service_role'), true);
-  assert.equal(MIGRATION_SOURCE.includes("update public.profiles"), false);
-  assert.equal(MIGRATION_SOURCE.includes('is_verified ='), false);
-  assert.equal(MIGRATION_SOURCE.includes('sandbox.'), false);
-  assert.equal(MIGRATION_SOURCE.includes('insert into public.gifts'), false);
-  assert.equal(MIGRATION_SOURCE.includes('alter table public.user_wallets'), false);
-  assert.equal(MIGRATION_SOURCE.includes('insert into public.user_wallets'), true);
-  assert.equal(MIGRATION_SOURCE.includes("AANI_QI_REFUND_NOT_FULL"), true);
-  assert.equal(MIGRATION_SOURCE.includes("p_refund_amount_iqd <> v_order.price_iqd"), true);
-  assert.equal(MIGRATION_SOURCE.includes("AANI_QI_REFUND_AMOUNT_INVALID"), false);
-});
+HOˆÂˆ\ÜÙ\™\]X[
+\œÙSÜ™\ŠÈ‹‹œ›İÊ
+KYˆ	Û›İXK]]ZY	ÈJK[
+NÂˆ\ÜÙ\™\]X[
+\œÙSÜ™\ŠÈ‹‹œ›İÊ
+Kİ]\Îˆ	ÜZYÛØØ[IÈJK[
+NÂˆ\ÜÙ\™\]X[
+\œÙSÜ™\ŠÈ‹‹œ›İÊ
+KšXÙWÚ\YˆJK[
+NÂˆ\ÜÙ\™\]X[
+\œÙSÜ™\ŠÈ‹‹œ›İÊ
+KÚ[™ˆ	ÜÙ\šXÙIËÛÚ[—Ø[[İ[ˆKÙ\šXÙWØÛÙNˆ[JK[
+NÂ‚ˆÛÛœİZYH\œÙSÜ™\ŠÈ‹‹œ›İÊ
+Kİ]\Îˆ	ÜZY	ÈJNÂˆ\ÜÙ\›ÚÊZY
+NÂˆ\ÜÙ\™\]X[
+ZYËœİ]\Ë	ÜZY	ÊNÂˆ\ÜÙ\™\]X[
+\œÙSÜ™\”›İÜÊŞÈ›Ùİ\ÎˆYHWJK›[™İ
+NÂˆ\ÜÙ\™\]X[
+Ø[Ø[˜Ù[Ü™\ŠÜ™\Š
+JKYJNÂˆ\ÜÙ\™\]X[
+Ø[Ø[˜Ù[Ü™\ŠÜ™\ŠÈİ]\Îˆ	ÜZY	ÈJJK˜[ÙJNÂ‚ˆ›Üˆ
+ÛÛœİİ]\ÈÙˆÉÜ[™[™ÉË	ÜZY	Ë	Ù˜Z[Y	Ë	ØØ[˜Ù[Y	Ë	Ü™Y[™Y	×H_Ybë:Ûß…ªìrëS…ëh¢V¥­æÊ¶§NŠŞiÛazjŞiÛh¢Z.¶›­‰ÛBPJü‹aø•Û-v‹­¡÷ìzŞ¹ÓföÕ7VÖÖ'’‡–ÆöBæ÷&FW"r’ÂG'VR“°¢76W'BæWVÂ…45$TTåõ4õU$4Ræ–æ6ÇVFW2‚wF—FÆS¢&W7VÇBæ÷&FW"çF—FÆRÇÂ7VÖÖ'’çF—FÆRr’ÂG'VR“°§Ò“° §FW7B‚}˜]ŠıŠí˜BŠ}˜MŠ]‹ŠıŠ}ŠıŠ}Š¢˜‹=ŠÍ˜BŠ}˜M˜˜Š}Š­˜­‹˜Š}˜M˜]‹=Š}‹˜]˜‹]˜˜MŠ’ŠŠ}˜M‹MŠ}‹MŠ’rÂ‚’Óâ°¢76W'BæWVÂ…$ôd”ÄUõ4õU$4Ræ–æ6ÇVFW2‚}‹M‹Š}ŠŠ}˜M‹˜]˜MŠ}Š¢˜Š}˜MŠ]‹mŠ}˜Š}Š¢r’ÂG'VR“°¢76W'BæWVÂ…$ôd”ÄUõ4õU$4Ræ–æ6ÇVFW2‚v‡&VcÒ"÷6WGF–æw2÷’×W&6†6W2"r’ÂG'VR“°¢6öç7BVçG'’Ò$ôd”ÄUõ4õU$4Ræ–æFW„öb‚}‹M‹Š}ŠŠ}˜M‹˜]˜MŠ}Š¢˜Š}˜MŠ]‹mŠ}˜Š}Š¢r“°¢6öç7B7V'67&—F–öç2Ò$ôd”ÄUõ4õU$4Ræ–æFW„öb‚sÇ7ãíŠ]ŠıŠ}‹Š’Š}˜MŠ}‹MŠ­‹Š}˜=Š}Š£Â÷7ãâr“°¢76W'Bæö²†VçG'’âbb7V'67&—F–öç2âVçG'’Â}Š}˜M˜]ŠıŠí˜B˜M˜­‹2˜-Š˜BŠ}˜MŠ}‹MŠ­‹Š}˜=Š}Š¢r“°¢76W'BæWVÂ…$ôd”ÄUõ4õU$4Ræ–æ6ÇVFW2‚sÅ•W&6†6W567&VVâÖöFSÒ&†—7F÷'’"VÖ&VFFVBW6W$–C×¶7F—fUW6W$–GÒóâr’ÂG'VR“°¢76W'BæWVÂ‚óÅ&÷WFRFƒÒ%Â÷6WGF–æw5Â÷’×W&6†6W2#ãÅ•W&6†6W5vRÂóãÅÂõ&÷WFSâòçFW7B„õ4õU$4R’ÂG'VR“°§Ò“° §FW7B‚}Š}˜MŠ­‹Šİ˜­˜C¢˜MŠr˜]˜mŠÒ˜M˜M‹˜]˜­˜MˆÂ˜˜MŠr˜=Š­Š}ŠŠ’—5÷fW&–f–VMˆÂ˜˜MŠr˜]‹=Š}‹2Š˜6æF&÷‚Š=˜‚Š}˜M˜}ŠıŠ}˜­ŠrrÂ‚’Óâ°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚v7&VFRF&ÆR–bæ÷BW†—7G2V&Æ–2ææ•÷•ö6FÆöuö—FV×2r’ÂG'VR“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚v7F—fR&ööÆVâæ÷BçVÆÂFVfVÇBfÇ6Rr’ÂG'VR“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚w&÷f–FW%öWfVçEö–BFW‡Bæ÷BçVÆÂVæ—VRr’ÂG'VR“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚'7FGW2–â‚wVæF–ærrÂw–BrÂvf–ÆVBrÂv6æ6VÆÆVBrÂw&VgVæFVBr’"’ÂG'VR“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚w•öÖ7FW&6&E÷&f–F–âr’ÂG'VR“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚vw&çBW†V7WFRöâgVæ7F–öâV&Æ–2ææ•÷•ö6öæf—&Õ÷–ÖVçBr’ÂG'VR“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚wFò6W'f–6U÷&öÆRr’ÂG'VR“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚'WFFRV&Æ–2ç&öf–ÆW2"’ÂfÇ6R“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚v—5÷fW&–f–VBÒr’ÂfÇ6R“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚w6æF&÷‚âr’ÂfÇ6R“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚v–ç6W'B–çFòV&Æ–2æv–gG2r’ÂfÇ6R“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚vÇFW"F&ÆRV&Æ–2çW6W%÷vÆÆWG2r’ÂfÇ6R“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚v–ç6W'B–çFòV&Æ–2çW6W%÷vÆÆWG2r’ÂG'VR“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚$ä•õ•õ$TeTäEôäõEôeTÄÂ"’ÂG'VR“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚'÷&VgVæEöÖ÷VçEö—BÃâeö÷&FW"ç&–6Uö—B"’ÂG'VR“°¢76W'BæWVÂ„Ô”u$D”ôåõ4õU$4Ræ–æ6ÇVFW2‚$ä•õ•õ$TeTäEôÔõTåEô”ådÄ”B"’ÂfÇ6R“°§Ò“°
