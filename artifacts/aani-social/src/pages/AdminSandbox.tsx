@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readSessionScreenState, writeSessionScreenState } from '@/lib/sessionScreenState';
 import { toast } from 'sonner';
+import { supabase } from '@/lib/supabase';
 
 import {
   isSandboxFounder,
@@ -51,15 +52,31 @@ export default function AdminSandbox() {
   const [founder, setFounder] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('grants');
+  const [currentUserId, setCurrentUserId] = useState('');
 
   useEffect(() => {
-    const saved = readSessionScreenState<string>('admin-sandbox', 'active-tab', 'grants');
-    if (['grants', 'topups', 'subs', 'promos', 'logs'].includes(saved)) setActiveTab(saved);
+    let active = true;
+    void (async () => {
+      try {
+        const { data } = await supabase.auth.getUser();
+        if (active) setCurrentUserId(data.user?.id || 'admin');
+      } catch {
+        if (active) setCurrentUserId('admin');
+      }
+    })();
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    writeSessionScreenState('admin-sandbox', 'active-tab', activeTab);
-  }, [activeTab]);
+    if (!currentUserId) return;
+    const saved = readSessionScreenState<string>(currentUserId, 'active-tab', 'grants');
+    if (['grants', 'topups', 'subs', 'promos', 'logs'].includes(saved)) setActiveTab(saved);
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    writeSessionScreenState(currentUserId, 'active-tab', activeTab);
+  }, [activeTab, currentUserId]);
 
   const [ledger, setLedger] = useState<SandboxLedgerEntry[]>([]);
   const [topUps, setTopUps] = useState<SandboxTopUp[]>([]);
@@ -792,7 +809,7 @@ export default function AdminSandbox() {
                 </Card>
                 <Card className="p-4">
                   <CardContent className="flex flex-col items-center text-center">
-                    <div className="text-xs text-muted-foreground">صافي الرصيد المسجَّل</div>
+                    <div className="text-xs text-muted-foreground">صافي الرصيد المسجَّل</div>
                     <div className="font-mono text-lg font-bold">
                       {totalsLoading ? '…' : totals.net}
                     </div>
