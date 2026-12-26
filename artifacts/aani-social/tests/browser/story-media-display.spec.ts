@@ -835,6 +835,27 @@ test.describe('عرض وسائط الستوري وأبرز القصص مطابق
     expect(placement.chipTop).toBeGreaterThanOrEqual(placement.avatarBottom - 1);
     expect(placement.chipTop).toBeGreaterThanOrEqual(placement.identityBottom - 1);
   });
+
+  test('إعادة المشاركة: مركز التاريخ والأزرار عمودياً يطابق مركز الصورة الرئيسية', async ({ page }) => {
+    await openViewer(page, { viewer: 'story', media: imageCaseUrl('portrait-9x16'), reshare: '1' });
+    await waitForReadyMedia(page, 'viewer');
+
+    const alignment = await page.evaluate(() => {
+      const header = document.querySelector<HTMLElement>('.story-viewer-header');
+      if (!header) throw new Error('story header missing');
+      const avatar = header.querySelector<HTMLElement>('div[style*="position: relative"]');
+      const actions = header.querySelector<HTMLElement>('.story-viewer-header-actions');
+      if (!avatar || !actions) throw new Error('reshare alignment elements missing');
+      const avatarRect = avatar.getBoundingClientRect();
+      const actionsRect = actions.getBoundingClientRect();
+      return {
+        avatarCenterY: avatarRect.top + avatarRect.height / 2,
+        actionsCenterY: actionsRect.top + actionsRect.height / 2,
+      };
+    });
+
+    expect(Math.abs(alignment.actionsCenterY - alignment.avatarCenterY)).toBeLessThanOrEqual(1);
+  });
 });
 
 function imageCaseUrl(key: string): string {

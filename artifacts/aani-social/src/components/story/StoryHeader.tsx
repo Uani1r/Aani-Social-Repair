@@ -75,7 +75,7 @@ export default function StoryHeader({
     <>
       {showUI && (
         <div
-          className="story-viewer-header absolute inset-x-0 z-30 flex items-center justify-between px-3 pt-2 text-white bg-gradient-to-b from-black/80 via-black/40 to-transparent"
+          className="story-viewer-header absolute inset-x-0 z-30 flex items-start justify-between px-3 pt-2 text-white bg-gradient-to-b from-black/80 via-black/40 to-transparent"
           style={{ top: 'calc(1.5rem + env(safe-area-inset-top))', overflow: 'visible' }}
         >
           <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
@@ -202,7 +202,10 @@ export default function StoryHeader({
             )}
           </div>
 
-          <div className="story-viewer-header-actions flex shrink-0 items-center gap-2">
+          <div
+            className="story-viewer-header-actions flex shrink-0 items-center gap-2"
+            style={{ minHeight: isReshare ? MAIN_AVATAR_SIZE : undefined }}
+          >
             <span className="whitespace-nowrap text-[10px] text-zinc-300">
               {formatDate(currentStory.created_at)}
             </span>
