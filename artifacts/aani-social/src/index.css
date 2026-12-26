@@ -2821,6 +2821,8 @@ a:active > .aani-notifications-card {
   display: flex;
   width: 68px;
   height: 68px;
+  min-width: 68px;
+  flex: 0 0 68px;
   align-items: center;
   justify-content: center;
   overflow: hidden;

@@ -760,7 +760,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
 
         {(() => {
           if (post.type === 'text') return null;
-          const hideMentions = isMainFeedVideo || post.type !== 'text';
+          const hideMentions = true;
           const showMetadata = hasVisiblePostTags(post, hideMentions);
           if (!post.content && !showMetadata) return null;
           if (isMainFeedVideo) {
@@ -784,7 +784,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
               {post.content ? (
                 <ExpandablePostText
                   text={post.content}
-                  maxLines={post.type === 'text' ? 7 : 2}
+                  maxLines={2}
                   className={`${isMainFeedImage ? 'mx-4' : ''} post-content text-sm text-zinc-200 mt-2.5 leading-relaxed`}
                 />
               ) : null}
