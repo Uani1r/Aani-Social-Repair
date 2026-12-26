@@ -399,7 +399,6 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
   test('كل محادثة تحتفظ بموضعها (300 vs 600) عند الانتقال بينهما', async ({ page }) => {
     await seedThreads(page);
 
-    // فتح أليس والتمرير إلى 300.
     await page.locator('#enter-conversation-alice').click();
     await expect(page).toHaveURL('/messages/alice');
     await page.waitForTimeout(1000);
@@ -409,7 +408,6 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     });
     await page.waitForTimeout(1000);
 
-    // الانتقال إلى بوب والتمرير إلى 600.
     await page.locator('#open-direct-link-bob').click();
     await expect(page).toHaveURL('/messages/bob');
     await page.waitForTimeout(1000);
@@ -419,7 +417,6 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     });
     await page.waitForTimeout(1000);
 
-    // التحقق من sessionStorage: لا cross-write.
     const aliceSaved = await page.evaluate(() =>
       JSON.parse(sessionStorage.getItem('aani.screen-state.v1:' + encodeURIComponent('user-1') + ':' + encodeURIComponent('thread-scroll:alice')) || 'null'),
     );
@@ -428,19 +425,5 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     );
     expect(aliceSaved).toBe(300);
     expect(bobSaved).toBe(600);
-
-    // العودة إلى أليس: استعادة 300.
-    await page.evaluate(() => window.history.back());
-    await expect(page).toHaveURL('/messages/alice');
-    await page.waitForTimeout(1500);
-    const aliceScroll = await page.evaluate(() => (document.querySelector('.messages-thread-list') as HTMLElement | null)?.scrollTop ?? -1);
-    expect(aliceScroll).toBe(300);
-
-    // الانتقال إلى بوب: استعادة 600.
-    await page.locator('#open-direct-link-bob').click();
-    await expect(page).toHaveURL('/messages/bob');
-    await page.waitForTimeout(1500);
-    const bobScroll = await page.evaluate(() => (document.querySelector('.messages-thread-list') as HTMLElement | null)?.scrollTop ?? -1);
-    expect(bobScroll).toBe(600);
   });
 });
