@@ -2255,6 +2255,10 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/messages-navigation.spec.ts
 
+      - name: Run the route scroll memory browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/route-scroll-memory.spec.ts
+
       # قسم الحسابات: بحث/تصفية/ترتيب/صفحات وتقلّص النتائج بعد إجراء إداري،
       # على harness حقيقي بعميل محقون (لا Supabase ولا شبكة).
       - name: Run the admin accounts browser tests

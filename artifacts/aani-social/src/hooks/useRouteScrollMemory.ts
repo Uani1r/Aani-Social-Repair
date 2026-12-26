@@ -57,12 +57,25 @@ export function useRouteScrollMemory(path: string) {
       lastUserScrollAt = Date.now();
     };
 
-    const onWheelIntent = (event: WheelEvent) => {
-      if (event.deltaY < 0) markUserScrollIntent();
+    const isPageScrollTarget = (target: EventTarget | null) => {
+      return target === window
+        || target === document
+        || target === document.documentElement
+        || target === document.body;
     };
+    const onWheelIntent = (event: WheelEvent) => {
+      // عجلة داخل قائمة/عنصر مستقل لا تُعد نية لتمرير الصفحة: الحدث يُبَلْبَل
+      // إلى window، لكن window.scrollY قد لا يChange. نسجّل النية فقط إذا
+      // كان الهدف هو المستند/الصفحة نفسها.
+      if (event.deltaY < 0 && isPageScrollTarget(event.target)) {
+        markUserScrollIntent();
+      }
+    };
+    let touchStartedOnPage = false;
     const onTouchStartIntent = (event: TouchEvent) => {
       touchActive = true;
       touchMovedUp = false;
+      touchStartedOnPage = isPageScrollTarget(event.target);
       touchStartY = event.touches[0]?.clientY ?? touchStartY;
     };
     const onTouchMoveIntent = (event: TouchEvent) => {
@@ -77,6 +90,7 @@ export function useRouteScrollMemory(path: string) {
     };
     const onTouchEndIntent = () => {
       touchActive = false;
+      touchStartedOnPage = false;
     };
     const onKeyDownIntent = (event: KeyboardEvent) => {
       const scrollUpKeys = event.key === 'ArrowUp'
@@ -91,7 +105,7 @@ export function useRouteScrollMemory(path: string) {
       const current = window.scrollY;
       // ربط حفظ الصفر بانتقال فعلي: فقط إذا كانت لمسة نشطة، وقعت حركة
       // للأعلى، والصفحة 실제로 انتقلت من موضع موجب إلى 0.
-      if (touchActive && touchMovedUp && lastScrollY > 0 && current === 0) {
+      if (touchActive && touchStartedOnPage && touchMovedUp && lastScrollY > 0 && current === 0) {
         markUserScrollIntent();
       }
       if (current > 0) {

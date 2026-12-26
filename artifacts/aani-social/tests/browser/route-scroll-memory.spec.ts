@@ -140,3 +140,61 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
     expect(y).not.toBe(240);
   });
 });
+
+
+test.describe('تمرير لمس حقيقي (Chromium CDP) وعجلة داخل قائمة مستقلة', () => {
+  test('سحب لمس حقيقي (CDP) إلى الأعلى يحفظ الصفر (Chromium فقط)', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'السحب اللمسي الحقيقي عبر CDP متاح على Chromium فقط.');
+
+    await openApp(page, '/profile');
+    await savePosition(page, 240);
+
+    const cdp = await page.context().newCDPSession(page);
+    // إصبع ي moves down (clientY يزيد) => تمرير الصفحة نحو الأعلى.
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 120, y: 120 }] });
+    for (let y = 140; y <= 360; y += 20) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 120, y }] });
+      await page.waitForTimeout(16);
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+
+    await navigate(page, '/feed');
+    await navigate(page, '/profile');
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+  });
+
+  test('عجلة داخل قائمة مستقلة لا تُسجَّل كنية لصفر الصفحة', async ({ page }) => {
+    await openApp(page, '/profile');
+    await savePosition(page, 240);
+
+    // إنشاء قائمة مستقلة قابلة للتمرير داخل الصفحة.
+    await page.evaluate(() => {
+      const box = document.createElement('div');
+      box.id = 'independent-list';
+      box.style.cssText = 'position:fixed;top:80px;left:20px;width:200px;height:120px;overflow:auto;background:#fff;z-index:9999;';
+      for (let i = 0; i < 40; i += 1) {
+        const row = document.createElement('div');
+        row.textContent = `row ${i}`;
+        row.style.height = '30px';
+        box.appendChild(row);
+      }
+      document.body.appendChild(box);
+    });
+
+    // عجلة داخل القائمة (target != page) — لا يجب أن تُعد نية لتمرير الصفحة.
+    await page.evaluate(() => {
+      const box = document.getElementById('independent-list')!;
+      box.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    });
+
+    // تصفير عابر للصفحة (WebKit-like) — لا حفظ صفر لأن النية لم تُسجَّل.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+
+    await navigate(page, '/feed');
+    await navigate(page, '/profile');
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBeGreaterThan(0);
+  });
+});
