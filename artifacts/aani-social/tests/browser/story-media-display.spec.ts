@@ -805,6 +805,35 @@ test.describe('عرض وسائط الستوري وأبرز القصص مطابق
     expect(reshare.headerText).toContain('@original_owner');
     expect(reshare.identityText).toContain('صاحب القصة');
   });
+
+  test('اسم صاحب القصة الأصلية يبقى أسفل صف معلومات الناشر لا بجانبه', async ({ page }) => {
+    await openViewer(page, { viewer: 'story', media: imageCaseUrl('portrait-9x16'), reshare: '1' });
+    await waitForReadyMedia(page, 'viewer');
+
+    const placement = await page.evaluate(() => {
+      const header = document.querySelector<HTMLElement>('.story-viewer-header');
+      if (!header) throw new Error('story header missing');
+      const avatar = header.querySelector<HTMLElement>('div[style*="position: relative"]');
+      const identity = header.querySelector<HTMLElement>('.story-header-identity');
+      const chip = header.querySelector<HTMLElement>('div[dir="ltr"]');
+      if (!avatar || !identity || !chip) throw new Error('reshare identity elements missing');
+      const avatarRect = avatar.getBoundingClientRect();
+      const identityRect = identity.getBoundingClientRect();
+      const chipRect = chip.getBoundingClientRect();
+      return {
+        avatarBottom: avatarRect.bottom,
+        identityBottom: identityRect.bottom,
+        chipTop: chipRect.top,
+        chipRight: chipRect.right,
+        chipText: (chip.textContent ?? '').trim(),
+      };
+    });
+
+    expect(placement.chipText).toContain('@original_owner');
+    // الشريحة أسفل صف الصورة والهوية، لا في صف أفقي مجاور لهما.
+    expect(placement.chipTop).toBeGreaterThanOrEqual(placement.avatarBottom - 1);
+    expect(placement.chipTop).toBeGreaterThanOrEqual(placement.identityBottom - 1);
+  });
 });
 
 function imageCaseUrl(key: string): string {

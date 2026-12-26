@@ -78,8 +78,9 @@ export default function StoryHeader({
           className="story-viewer-header absolute inset-x-0 z-30 flex items-center justify-between px-3 pt-2 text-white bg-gradient-to-b from-black/80 via-black/40 to-transparent"
           style={{ top: 'calc(1.5rem + env(safe-area-inset-top))', overflow: 'visible' }}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            {isReshare ? (
+          <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+            <div className="flex min-w-0 w-full items-center gap-3">
+              {isReshare ? (
               // حاوية مستقلة: صورة الناشر + صورة صاحب القصة الأصلية المتداخلة.
               <div
                 style={{
@@ -181,12 +182,13 @@ export default function StoryHeader({
                 usernameClassName="text-[10px] text-zinc-300"
               />
             </Link>
-            {/* @username صاحب القصة الأصلية — نص صغير واضح،
+            </div>
+            {/* @username صاحب القصة الأصلية — نص صغير واضح أسفل صف معلومات الناشر،
                 بلا أيقونة ريبوست وبلا رابط (الصورة المصغّرة وحدها تفتح ملفه). */}
             {isReshare && originalUsername && (
               <div
                 dir="ltr"
-                className="max-w-full shrink-0 rounded-full bg-black/45 px-2 py-0.5 text-[9px] font-medium text-white/80 backdrop-blur-sm"
+                className="max-w-full rounded-full bg-black/45 px-2 py-0.5 text-[9px] font-medium text-white/80 backdrop-blur-sm"
               >
                 <FitSingleLineName
                   text={`@${originalUsername}`}
