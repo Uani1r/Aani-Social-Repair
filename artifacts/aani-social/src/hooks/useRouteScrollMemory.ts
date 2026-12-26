@@ -39,20 +39,75 @@ export function useRouteScrollMemory(path: string) {
     // الحفظ مستمر مع كل تمرير (حتى لا يُحفظ صفر بعد إعادة الضبط أثناء التنقل).
     // بعد تغيّر عنوان المتصفح وقبل تنظيف التأثير قد يصل حدث scroll يخصّ المسار
     // الجديد؛ لا نكتبه تحت المسار المغادر فيمحو آخر موضع محفوظ له (WebKit).
+    //
+    // تمييز صفر المستخدم (وصول فعلي إلى الأعلى) عن صفر WebKit العابر:
+    // نتتبّع تفاعل تمرير حقيقي (عجلة للأعلى، حركة لمس عمودية، مفاتيح تمرير).
+    // touchstart/pointerdown وحدهما لا يكفيان. صفر يُحفظ فقط إذا كان
+    // scrollY > 0 قبل التمرير، ثم وصل إلى 0 نتيجة تفاعل حقيقي، والمسار ما زال
+    // هو المسار الذي يتولى الـ hook حفظه. وإلا (تصفير عابر) نتجاهل الصفر.
+    let lastScrollY = window.scrollY;
+    let lastUserScrollAt = 0;
+    const USER_SCROLL_INTENT_WINDOW_MS = 500;
+    let touchStartY = 0;
+
+    const markUserScrollIntent = () => {
+      if (window.location.pathname !== path) return;
+      lastUserScrollAt = Date.now();
+    };
+
+    const onWheelIntent = (event: WheelEvent) => {
+      if (event.deltaY < 0) markUserScrollIntent();
+    };
+    const onTouchStartIntent = (event: TouchEvent) => {
+      touchStartY = event.touches[0]?.clientY ?? touchStartY;
+    };
+    const onTouchMoveIntent = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY;
+      if (typeof y === 'number' && y < touchStartY && window.scrollY > 0) {
+        markUserScrollIntent();
+      }
+      if (typeof y === 'number') touchStartY = y;
+    };
+    const onKeyDownIntent = (event: KeyboardEvent) => {
+      const scrollUpKeys = event.key === 'ArrowUp'
+        || event.key === 'PageUp'
+        || event.key === 'Home'
+        || (event.key === ' ' && event.shiftKey);
+      if (scrollUpKeys && window.scrollY > 0) markUserScrollIntent();
+    };
+
     const saveCurrent = () => {
       if (window.location.pathname !== path) return;
-      // في WebKit قد يُصفَّر الموضع أثناء تبديل المحتوى قبل تنظيف التأثير؛
-      // لا نحفظ 0 فوق موضع محفوظ (0 يعني «من الأعلى» ولا يحتاج حفظاً).
-      if (window.scrollY <= 0) return;
-      saveRouteScrollPosition(path, window.scrollY);
+      const current = window.scrollY;
+      if (current > 0) {
+        saveRouteScrollPosition(path, current);
+        lastScrollY = current;
+        return;
+      }
+      // current === 0: احفظ فقط إذا كان تمريراً حقيقياً إلى الأعلى.
+      if (lastScrollY > 0
+        && Date.now() - lastUserScrollAt < USER_SCROLL_INTENT_WINDOW_MS) {
+        saveRouteScrollPosition(path, 0);
+      }
+      // تصفير WebKit العابر: لا كتابة. lastScrollY يبقى > 0.
+      lastUserScrollAt = 0;
+      if (current === 0 && lastScrollY === 0) lastScrollY = 0;
     };
     window.addEventListener('scroll', saveCurrent, { passive: true });
+    window.addEventListener('wheel', onWheelIntent, { passive: true });
+    window.addEventListener('touchstart', onTouchStartIntent, { passive: true });
+    window.addEventListener('touchmove', onTouchMoveIntent, { passive: true });
+    window.addEventListener('keydown', onKeyDownIntent, true);
 
     const stopSaving = () => {
       // الموضع يُحفظ مع كل تمرير (saveCurrent)؛ لا نكتب window.scrollY عند
       // المغادرة: في WebKit قد يُصفَّر الموضع أثناء تبديل المحتوى قبل تنظيف
       // التأثير، فيمحو صفرٌ عابر آخر موضع محفوظ للمسار المغادر.
       window.removeEventListener('scroll', saveCurrent);
+      window.removeEventListener('wheel', onWheelIntent);
+      window.removeEventListener('touchstart', onTouchStartIntent);
+      window.removeEventListener('touchmove', onTouchMoveIntent);
+      window.removeEventListener('keydown', onKeyDownIntent, true);
     };
 
     if (!returning) {
