@@ -376,6 +376,10 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
       });
       const style = getComputedStyle(container);
       const optionsStyle = getComputedStyle(options);
+      const optionsSvgs = Array.from(options.querySelectorAll('svg'));
+      const optionsSvg = optionsSvgs[0] ?? null;
+      const optionsSvgStyle = optionsSvg ? getComputedStyle(optionsSvg) : null;
+      const optionsBeforeStyle = getComputedStyle(options, '::before');
       return {
         section: rectOf(section),
         container: rectOf(container),
@@ -406,6 +410,15 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
         },
         optionsInAccountRow: accountRow.contains(options),
         optionsInActions: container.contains(options),
+        optionsSvgCount: optionsSvgs.length,
+        optionsSvgCircles: optionsSvg?.querySelectorAll('circle').length ?? 0,
+        optionsSvgOtherShapes: optionsSvg?.querySelectorAll('path, line, rect, polyline, polygon').length ?? 0,
+        optionsSvgDisplay: optionsSvgStyle?.display ?? '',
+        optionsSvgWidth: optionsSvgStyle?.width ?? '',
+        optionsSvgHeight: optionsSvgStyle?.height ?? '',
+        optionsSvgRect: optionsSvg ? rectOf(optionsSvg) : null,
+        optionsBeforeDisplay: optionsBeforeStyle.display,
+        optionsBeforeContent: optionsBeforeStyle.content,
       };
     });
 
@@ -492,6 +505,19 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
     expect(layout.optionsStyle.pointerEvents, `زر الخيارات قابل للنقر ${label}`).toBe('auto');
     closeToPx(layout.options.left, layout.accountRow.left, `زر الخيارات على يسار الصف ${label}`);
 
+    // 4.b) أيقونة MoreVertical الأصلية وحدها ظاهرة 20×20، و::before لا يرسم شيئاً.
+    expect(layout.optionsSvgCount, `أيقونة SVG واحدة فقط في زر الخيارات ${label}`).toBe(1);
+    expect(layout.optionsSvgCircles, `نقاط MoreVertical الثلاث ${label}`).toBe(3);
+    expect(layout.optionsSvgOtherShapes, `أيقونة MoreVertical بلا أشكال بديلة ${label}`).toBe(0);
+    expect(layout.optionsSvgDisplay, `display أيقونة الخيارات block ${label}`).toBe('block');
+    expect(layout.optionsSvgWidth, `عرض أيقونة الخيارات 20px ${label}`).toBe('20px');
+    expect(layout.optionsSvgHeight, `ارتفاع أيقونة الخيارات 20px ${label}`).toBe('20px');
+    expect(layout.optionsSvgRect, `أيقونة الخيارات مرسومة ${label}`).not.toBeNull();
+    closeToPx(layout.optionsSvgRect!.width, 20, `عرض أيقونة الخيارات المرسومة ${label}`);
+    closeToPx(layout.optionsSvgRect!.height, 20, `ارتفاع أيقونة الخيارات المرسومة ${label}`);
+    expect(layout.optionsBeforeDisplay, `display ::before في زر الخيارات none ${label}`).toBe('none');
+    expect(layout.optionsBeforeContent, `content ::before في زر الخيارات none ${label}`).toBe('none');
+
     // 5) مركز زر الخيارات عمودياً = مركز صورة الحساب، وعلى يسار الصورة والاسم في RTL.
     closeToPx(centerY(layout.options), centerY(layout.avatar), `محاذاة زر الخيارات مع الصورة ${label}`);
     expect(layout.options.right, `يسار الصورة ${label}`).toBeLessThanOrEqual(layout.avatar.left + 1);
@@ -552,6 +578,64 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
       return { insideActions: Boolean(el?.closest('[data-testid="reel-actions-float"]')), tag: el?.tagName ?? '' };
     });
     expect(hitTarget?.insideActions).toBe(false);
+
+    // 12) زر خيارات المنشور العادي لم يتغير، والقواعد العامة لـ.reel-options-trigger باقية كما هي.
+    await openSoundSurface(page, 'feed');
+    const regular = await page.locator(SOUND_SURFACE).evaluate((root) => {
+      const button = root.querySelector<HTMLElement>('button[aria-label="خيارات المنشور"]');
+      if (!button) throw new Error('regular post options button missing');
+      const svg = button.querySelector('svg');
+      const svgStyle = svg ? getComputedStyle(svg) : null;
+      const before = getComputedStyle(button, '::before');
+      const rect = button.getBoundingClientRect();
+      const probe = document.createElement('button');
+      probe.className = 'reel-options-trigger';
+      probe.innerHTML = '<svg></svg>';
+      probe.style.position = 'fixed';
+      probe.style.left = '-9999px';
+      document.body.appendChild(probe);
+      const probeSvg = probe.querySelector('svg')!;
+      const probeBefore = getComputedStyle(probe, '::before');
+      const probeResult = {
+        svgDisplay: getComputedStyle(probeSvg).display,
+        beforeWidth: probeBefore.width,
+        beforeHeight: probeBefore.height,
+        beforeContent: probeBefore.content,
+        beforeBackground: probeBefore.backgroundImage,
+      };
+      probe.remove();
+      return {
+        classes: button.className,
+        svgCount: button.querySelectorAll('svg').length,
+        svgCircles: button.querySelectorAll('svg circle').length,
+        svgOtherShapes: button.querySelectorAll('svg path, svg line, svg rect, svg polyline, svg polygon').length,
+        svgDisplay: svgStyle?.display ?? '',
+        svgWidth: svgStyle?.width ?? '',
+        svgHeight: svgStyle?.height ?? '',
+        beforeContent: before.content,
+        buttonWidth: rect.width,
+        buttonHeight: rect.height,
+        probeResult,
+      };
+    });
+    const regularLabel = JSON.stringify(regular);
+    expect(regular.classes, `زر المنشور العادي بلا أصناف الريلز ${regularLabel}`).not.toContain('reel-options-trigger');
+    expect(regular.classes, `زر المنشور العادي بلا أصناف الريلز ${regularLabel}`).not.toContain('reel-account-options-trigger');
+    expect(regular.svgCount, `أيقونة المنشور العادي كما هي ${regularLabel}`).toBe(1);
+    expect(regular.svgCircles, `نقاط MoreVertical في المنشور العادي كما هي ${regularLabel}`).toBe(3);
+    expect(regular.svgOtherShapes, `أيقونة المنشور العادي بلا أشكال بديلة ${regularLabel}`).toBe(0);
+    expect(regular.svgDisplay, `أيقونة المنشور العادي ظاهرة ${regularLabel}`).not.toBe('none');
+    expect(regular.svgWidth, `عرض أيقونة المنشور العادي 18px ${regularLabel}`).toBe('18px');
+    expect(regular.svgHeight, `ارتفاع أيقونة المنشور العادي 18px ${regularLabel}`).toBe('18px');
+    expect(regular.beforeContent, `لا pseudo-element في زر المنشور العادي ${regularLabel}`).toBe('none');
+    closeToPx(regular.buttonWidth, 26, `عرض زر المنشور العادي ثابت ${regularLabel}`);
+    closeToPx(regular.buttonHeight, 26, `ارتفاع زر المنشور العادي ثابت ${regularLabel}`);
+    expect(regular.probeResult.svgDisplay, `القاعدة العامة تخفي SVG ${regularLabel}`).toBe('none');
+    expect(regular.probeResult.beforeWidth, `عرض النقاط العامة 4px ${regularLabel}`).toBe('4px');
+    expect(regular.probeResult.beforeHeight, `ارتفاع النقاط العامة 18px ${regularLabel}`).toBe('18px');
+    expect(regular.probeResult.beforeContent, `النقاط العامة لا تزال مرسومة ${regularLabel}`).not.toBe('none');
+    expect(regular.probeResult.beforeBackground, `تدرّج النقاط العامة كما هو ${regularLabel}`).toContain('radial-gradient');
+
     expect(pageErrors).toEqual([]);
   });
 

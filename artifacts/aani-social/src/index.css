@@ -1976,6 +1976,17 @@ a:active > .aani-notifications-card {
   content: '';
 }
 
+.reel-account-options-trigger > svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
+.reel-account-options-trigger::before {
+  display: none;
+  content: none;
+}
+
 .reel-account-options-trigger {
   position: absolute;
   left: 0;
@@ -1986,13 +1997,6 @@ a:active > .aani-notifications-card {
   display: grid !important;
   place-items: center;
   z-index: 50;
-}
-
-.reel-account-options-trigger::before {
-  width: 4px;
-  height: 20px;
-  background: radial-gradient(circle, #fff 0 2px, transparent 2.2px) center top / 4px 6.5px repeat-y;
-  content: '';
 }
 
 
