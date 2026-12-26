@@ -1371,8 +1371,8 @@ test('هيكل اللوحة: زر إغلاق في القائمة والأقسا�
   assert.match(shell, /adminBackAction\(window\.history\.state\)/);
   assert.match(shell, /window\.addEventListener\('popstate'/);
   // خطوة واحدة لكل فتح قسم، والأقسام تُستبدل ولا تتراكم.
-  assert.match(shell, /window\.history\.pushState\(adminSectionHistoryState\(id\), ''\)/);
-  assert.match(shell, /window\.history\.replaceState\(adminSectionHistoryState\(id\), ''\)/);
+  assert.match(shell, /window\.history\.pushState\(next, ''\)/);
+  assert.match(shell, /window\.history\.replaceState\(next, ''\)/);
   assert.match(shell, /backPendingRef/);
 });
 

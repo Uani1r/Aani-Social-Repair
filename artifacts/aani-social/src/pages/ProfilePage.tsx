@@ -39,6 +39,7 @@ import ProfileCinematicEntry, { useProfileCinematicEntry } from '@/features/prof
 import { usePosts } from '@/hooks/usePosts';
 import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { requestContentRefresh } from '@/lib/contentRefresh';
+import { readSessionScreenState, writeSessionScreenState } from '@/lib/sessionScreenState';
 import { useAdminPanel } from '@/features/admin-panel/hooks/useAdminPanel';
 import { useModalBodyScrollLock } from '@/hooks/useModalBodyScrollLock';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
@@ -616,6 +617,31 @@ export default function ProfilePage({
   const [feedViewerSource, setFeedViewerSource] = useState<'grid' | 'reposts' | 'tagged'>('grid');
   const [reelsPlayerPostId, setReelsPlayerPostId] = useState<string | null>(null);
   const [profileContentTab, setProfileContentTab] = useState<ProfileContentTab>('posts');
+  const profileContentTabOwnerRef = useRef<string>(activeUserId);
+  const profileContentTabHydratedRef = useRef<boolean>(true);
+
+  // استعادة تبويب محتوى الملف حسب activeUserId (لا تنتقل بين الحسابات).
+  // لا نعتمد على ترتيب التأثيرات وحده: نربط الحالة بمعرّف مالكها ونمنع
+  // الحفظ أثناء الترطيب (hydration) لحساب جديد.
+  useEffect(() => {
+    profileContentTabOwnerRef.current = activeUserId;
+    profileContentTabHydratedRef.current = false;
+    const saved = readSessionScreenState<ProfileContentTab>(activeUserId, 'profile-content-tab', 'posts');
+    if (saved === 'posts' || saved === 'videos' || saved === 'reposts' || saved === 'tagged') {
+      setProfileContentTab(saved);
+    } else {
+      setProfileContentTab('posts');
+    }
+  }, [activeUserId]);
+
+  useEffect(() => {
+    if (!profileContentTabHydratedRef.current) {
+      profileContentTabHydratedRef.current = true;
+      return;
+    }
+    if (profileContentTabOwnerRef.current !== activeUserId) return;
+    writeSessionScreenState(activeUserId, 'profile-content-tab', profileContentTab);
+  }, [profileContentTab, activeUserId]);
   const [reelsPlayerSource, setReelsPlayerSource] = useState<'grid' | 'videos' | 'reposts' | 'tagged'>('grid');
   const [selectedHighlightCollection, setSelectedHighlightCollection] = useState<ProfileHighlightCollection | null>(null);
   const [privacySaving, setPrivacySaving] = useState(false);
@@ -687,6 +713,26 @@ export default function ProfilePage({
   const [showSettingsOverlay, setShowSettingsOverlay] = useState(false);
   const [settingsOverlayEntered, setSettingsOverlayEntered] = useState(false);
   const [navStack, setNavStack] = useState<string[]>(['main']);
+  const navStackOwnerRef = useRef<string>(activeUserId);
+  const navStackHydratedRef = useRef<boolean>(true);
+
+  // عزل حالة إعدادات الملف حسب activeUserId ومنع نقل حالة الحساب السابق.
+  useEffect(() => {
+    navStackOwnerRef.current = activeUserId;
+    navStackHydratedRef.current = false;
+    setNavStack(['main']);
+    const saved = readSessionScreenState<string[]>(activeUserId, 'profile-settings-nav', ['main']);
+    if (Array.isArray(saved) && saved.length > 0) setNavStack(saved);
+  }, [activeUserId]);
+
+  useEffect(() => {
+    if (!navStackHydratedRef.current) {
+      navStackHydratedRef.current = true;
+      return;
+    }
+    if (navStackOwnerRef.current !== activeUserId) return;
+    writeSessionScreenState(activeUserId, 'profile-settings-nav', navStack);
+  }, [navStack, activeUserId]);
   const settingsScreen = (navStack[navStack.length - 1] === 'main' ? 'home' : navStack[navStack.length - 1]) as SettingsScreen;
   const [showLogoutConfirmation, setShowLogoutConfirmation] = useState(false);
   const [showPhoneModal, setShowPhoneModal] = useState(false);
@@ -1637,7 +1683,8 @@ export default function ProfilePage({
     setShowPhoneModal(false);
     setShowDeactivateAccountConfirmation(false);
     setShowDeleteAccountConfirmation(false);
-    setNavStack(['main']);
+    const saved = readSessionScreenState<string[]>(activeUserId, 'profile-settings-nav', ['main']);
+    setNavStack(Array.isArray(saved) && saved.length > 0 ? saved : ['main']);
     setSettingsOverlayEntered(false);
     setShowSettingsOverlay(true);
   };

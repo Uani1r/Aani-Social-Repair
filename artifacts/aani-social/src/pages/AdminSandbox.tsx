@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { readSessionScreenState, writeSessionScreenState } from '@/lib/sessionScreenState';
 import { toast } from 'sonner';
 
 import {
@@ -50,6 +51,15 @@ export default function AdminSandbox() {
   const [founder, setFounder] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('grants');
+
+  useEffect(() => {
+    const saved = readSessionScreenState<string>('admin-sandbox', 'active-tab', 'grants');
+    if (['grants', 'topups', 'subs', 'promos', 'logs'].includes(saved)) setActiveTab(saved);
+  }, []);
+
+  useEffect(() => {
+    writeSessionScreenState('admin-sandbox', 'active-tab', activeTab);
+  }, [activeTab]);
 
   const [ledger, setLedger] = useState<SandboxLedgerEntry[]>([]);
   const [topUps, setTopUps] = useState<SandboxTopUp[]>([]);
