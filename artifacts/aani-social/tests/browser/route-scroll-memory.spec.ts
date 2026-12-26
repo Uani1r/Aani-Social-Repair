@@ -45,9 +45,26 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
     await openApp(page, '/profile');
     await savePosition(page, 240);
 
+    // DIAG: inspect element under pointer before wheel.
+    const diagBefore = await page.evaluate(() => {
+      const el = document.elementFromPoint(640, 360);
+      const chain: any[] = [];
+      let n: Element | null = el;
+      while (n && n !== document.documentElement) {
+        const s = window.getComputedStyle(n);
+        chain.push({ tag: n.tagName, cls: n.className, sh: n.scrollHeight, ch: n.clientHeight, st: n.scrollTop, oy: s.overflowY, oh: s.overflow });
+        n = n.parentElement;
+      }
+      return { underPoint: el ? el.tagName + ' ' + el.className : null, window: { sh: document.documentElement.scrollHeight, bh: document.body.scrollHeight, ih: window.innerHeight, sy: window.scrollY }, chain: chain.slice(0, 8) };
+    });
+    console.log('DIAG wheel before:', JSON.stringify(diagBefore));
+
     // تمرير فعلي بعجلة الفأرة للأعلى حتى scrollY = 0.
     await page.mouse.move(640, 360);
     await page.mouse.wheel(0, -10000);
+    await page.waitForTimeout(500);
+    const diagAfter = await page.evaluate(() => window.scrollY);
+    console.log('DIAG wheel after 500ms:', diagAfter);
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
 
     await navigate(page, '/feed');
