@@ -114,6 +114,27 @@ test('استثناء الحفظ (شبكة): نفس فشل الحفظ، بلا ا
   if (outcome.status !== 'located') assert.equal(outcome.message, LOCATION_SAVE_FAILED_MESSAGE);
 });
 
+test('فشل فحص خدمة الموقع (استثناء) لا يُعتبر GPS مفعّلاً', async () => {
+  let locationCalls = 0;
+  let saveCalls = 0;
+  const outcome = await runNearbyLocationRequest({
+    ensureService: async () => {
+      throw new Error('bridge check failed');
+    },
+    request: async () => {
+      locationCalls += 1;
+      return coords;
+    },
+    save: async () => {
+      saveCalls += 1;
+      return { error: null };
+    },
+  });
+  assert.equal(outcome.status, 'service-disabled');
+  assert.equal(locationCalls, 0);
+  assert.equal(saveCalls, 0);
+});
+
 test('تصنيف رسالة الفشل بلا تفاصيل خادم', () => {
   assert.equal(locationErrorMessage(new Error('Permission denied')), LOCATION_DENIED_MESSAGE);
   assert.equal(locationErrorMessage(new Error('انتهت مهلة تحديد الموقع.')), LOCATION_TIMEOUT_MESSAGE);
