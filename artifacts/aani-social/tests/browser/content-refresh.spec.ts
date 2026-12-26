@@ -1465,8 +1465,11 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     // 2) بعد وصول المحتوى: الريل الحقيقي في المواضع نفسها.
     await expect(skeleton, 'انتهى التحميل وحلّ الريل الحقيقي').toHaveCount(0, { timeout: 30_000 });
     await expect(page.locator('.reels-container .reel-slide').first()).toBeVisible({ timeout: 30_000 });
+    // الشريحة الحقيقية الأولى وحدها (الصفحة تركّب عدة شرائح دفعة واحدة).
+    const realActions = page.locator('.reels-container .reel-slide:has(.reel-actions-float)').first()
+      .locator(REAL_ACTION_BUTTONS);
     await expect.poll(
-      () => page.locator(REAL_ACTION_BUTTONS).count(),
+      () => realActions.count(),
       { timeout: 30_000 },
     ).toBe(5);
     const realBoxes = await page.evaluate((buttonSelector) => {
