@@ -56,4 +56,4 @@ jobs:
 
       - name: Run the route scroll memory browser tests
         working-directory: artifacts/aani-social
-        run: pnpm exec playwright test tests/browser/route-scroll-memory.spec.ts 2>&1 | grep -E "passed|failed|✘|[0-9]+\)" | head -80
+        run: pnpm exec playwright test tests/browser/route-scroll-memory.spec.ts
