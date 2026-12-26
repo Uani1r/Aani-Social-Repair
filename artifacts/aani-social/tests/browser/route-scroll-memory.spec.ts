@@ -138,12 +138,20 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
 
     await navigate(page, '/feed');
     await navigate(page, '/profile');
-    await page.mouse.move(640, 360);
-    await page.mouse.wheel(0, 100);
-    await page.waitForTimeout(300);
 
-    const y = await page.evaluate(() => window.scrollY);
-    expect(y).not.toBe(240);
+    // أثبت أن الاستعادة بدأت فعلياً قبل تفاعل المستخدم.
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBeGreaterThan(0);
+
+    // تفاعل حقيقي من المتصفح (عجلة) وليس dispatchEvent.
+    await page.mouse.move(640, 360);
+    await page.mouse.wheel(0, -1000);
+
+    // أثبت أن التمرير الذي قام به المستخدم غيّر موضع الصفحة فعلياً.
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBeLessThan(240);
+
+    // الاستقرار: لا تعيد الاستعادة الصفحة إلى 240 بعد التفاعل.
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).not.toBe(240);
+
     // بعد إلغاء الاستعادة يجب أن يتمكن المستخدم من تغيير الموضع.
     await page.evaluate(() => window.scrollTo(0, 100));
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(100);
@@ -217,13 +225,46 @@ test.describe('تمرير لمس حقيقي (Chromium CDP) وعجلة داخل �
       document.body.appendChild(box);
     });
 
-    await page.evaluate(() => {
-      const box = document.getElementById('independent-list')!;
-      box.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
-    });
+    const list = page.locator('#independent-list');
+    const rect = await list.boundingBox();
+    if (!rect) throw new Error('list not found');
+    await page.mouse.move(rect.x + 10, rect.y + 10);
 
+    // وسط القائمة: عجلة حقيقية تمرّر القائمة، ولا تمرّر الصفحة.
+    const listBefore = await page.evaluate(() => document.getElementById('independent-list')!.scrollTop);
+    const pageBefore = await page.evaluate(() => window.scrollY);
+    await page.mouse.wheel(0, 300);
+    await page.waitForTimeout(200);
+    const listAfter = await page.evaluate(() => document.getElementById('independent-list')!.scrollTop);
+    const pageAfter = await page.evaluate(() => window.scrollY);
+    expect(listAfter, 'wheel did not scroll the independent list').toBeGreaterThan(listBefore);
+    expect(pageAfter, 'wheel inside the list scrolled the page').toBe(pageBefore);
+
+    // صفر عابر: يجب أن يبقى الموضع 240 محفوظاً ويُستعاد.
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+    await page.waitForTimeout(500);
+
+    await navigate(page, '/feed');
+    await navigate(page, '/profile');
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBeGreaterThan(0);
+
+    // حدّ أعلى: عندما لا تستطيع القائمة استهلاك الحركة، تمرّر الصفحة.
+    await page.evaluate(() => {
+      const box = document.getElementById('independent-list')!;
+      box.scrollTop = 0;
+    });
+    await savePosition(page, 240);
+    await page.mouse.move(rect.x + 10, rect.y + 10);
+    const pageBeforeBoundary = await page.evaluate(() => window.scrollY);
+    await page.mouse.wheel(0, -10000);
+    await page.waitForTimeout(300);
+    const pageAfterBoundary = await page.evaluate(() => window.scrollY);
+    expect(pageAfterBoundary, 'page did not scroll at the list boundary').toBeLessThan(pageBeforeBoundary);
+
+    // أعد ضبط الموضع الأصلي (240) لضمان استعادة صحيحة في النهاية.
+    await savePosition(page, 240);
+    await page.waitForTimeout(300);
 
     await navigate(page, '/feed');
     await navigate(page, '/profile');
