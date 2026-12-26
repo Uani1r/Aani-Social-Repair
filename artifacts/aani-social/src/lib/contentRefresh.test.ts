@@ -304,7 +304,7 @@ test('الرئيسية: لا دائرة وردية ولا Loader2 — السحب
   assert.equal(feed.includes('scrollTop > 2'), false, 'شرط أعلى الصفحة من lib/pullRefreshGesture');
 });
 
-test('الهيدر: منطقة السحب الدائرية القديمة أُزيلت ولا إيماءة سحب خاصة به', () => {
+test('الهيدر: منطقة السحب الدائرية القديمة أُزيلت والسحب عبر الخطاف المشترك', () => {
   const topBar = readSrc('components/shell/UnifiedTopBar.tsx');
 
   assert.equal(topBar.includes('AaniBrandLogo'), false, 'شعار التحديث المفرد أُزيل من الهيدر');
@@ -315,14 +315,16 @@ test('الهيدر: منطقة السحب الدائرية القديمة أُز
   assert.equal(topBar.includes('window.setTimeout'), false, 'لا مؤقّت 650ms يؤخر إنهاء التحديث');
   assert.equal(topBar.includes('650'), false, 'لا مدة ثابتة لتحديث الهيدر');
 
-  // إيماءة السحب انتقلت إلى كامل مساحة محتوى الرئيسية (FeedPage) فأُزيلت من الهيدر.
-  assert.equal(topBar.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), false, 'لا خطاف سحب في الهيدر');
-  assert.equal(topBar.includes('usePullRefresh({'), false, 'لا بناء للخطاف في الهيدر');
+  // معالج ثانٍ بعتبات مختلفة أُزيل: الهيدر يستعمل خطاف السحب المشترك نفسه
+  // (بجانب إيماءة كامل مساحة محتوى الرئيسية في FeedPage).
+  assert.equal(topBar.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), true, 'خطاف السحب المشترك في الهيدر');
+  assert.equal(topBar.includes('usePullRefresh({'), true, 'الهيدر يبني الخطاف المشترك');
+  assert.equal(topBar.includes('enabled: Boolean(showStories) && !hidden,'), true, 'الإيماءة للرئيسية الظاهرة فقط');
   assert.equal(topBar.includes('handleRefreshTouch'), false, 'لا معالج إيماءة ثانٍ في الهيدر');
   assert.equal(topBar.includes('refreshTouchStartRef'), false, 'لا حالة سحب موازية في الهيدر');
   assert.equal(topBar.includes('onTouchStartCapture'), false, 'لا التقاط لمس موازٍ في الهيدر');
   assert.equal(topBar.includes('preventDefault'), false, 'لا يمنع التمرير الطبيعي');
-  assert.equal(topBar.includes('void onRefresh();'), false, 'لا إيماءة سحب خاصة بالهيدر (الرئيسية تتولى التحديث)');
+  assert.equal(topBar.includes('void onRefresh();'), true, 'رفع الإصبع يبدأ التحديث الفعلي (requestContentRefresh)');
   assert.equal(topBar.includes("className=\"unified-top-header\""), true, 'الهيدر كما هو');
   assert.equal(topBar.includes('<AaniWordmark className="unified-wordmark-logo" />'), true, 'شعار Ani الكامل في المنتصف كما هو');
   assert.equal(topBar.includes('showStories'), true, 'شريط القصص كما هو');

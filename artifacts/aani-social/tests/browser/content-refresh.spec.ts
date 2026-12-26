@@ -619,7 +619,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     // الضغطة الثانية (المنتهية) لا تبدأ طلباً ثانياً بعد إلغاء المؤقّت.
     await page.waitForTimeout(600);
     const requestsAfterDblclick = await refreshEvents(page);
-    expect(requestsAfterDblclick, 'الضغطة الثانية ألغت مؤقّت المفردة فلا طلب ثانٍ').toBe(requestsBeforeRelease + 1);
+    expect(requestsAfterDblclick, 'الضغطة الثانية ألغت مؤقّت المفردة فلا طلب ثانٍ').toBe(requestsBeforeRelease);
     const after = await queryCounts(page);
     expect(after.posts ?? 0, 'الرئيسية أعادت جلب المنشورات').toBeGreaterThanOrEqual((before.posts ?? 0) + 1);
     // بعد اكتمال التحديث: الرئيسية تعود إلى أعلاها فعلياً ويظهر الشريط والقصص كاملين.
@@ -1353,8 +1353,9 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
 
   test('الريلز: هيكل التحميل (Skeleton) يطابق هندسة الريل الحقيقية في مواضعها وأحجامها', async ({ page }) => {
     const errors = collectPageErrors(page);
-    // أزرار الريل الحقيقية: صف الإعجاب والتعليقات وإعادة النشر والمشاركة والحفظ.
-    const REAL_ACTION_BUTTONS = '.reel-actions-float > button, .reel-actions-float > div.reel-sidebar-button > button';
+    // أزرار الريل الحقيقية: خمس مجموعات .reel-sidebar-button (إعجاب وتعليقات
+    // وإعادة نشر ومشاركة وحفظ) بدل أزرارها الداخلية.
+    const REAL_ACTION_BUTTONS = '.reel-actions-float > .reel-sidebar-button';
     await page.addInitScript(() => {
       (window as unknown as { __aaniPostsDelayMs?: number }).__aaniPostsDelayMs = 4000;
     });
@@ -1477,9 +1478,8 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
         topBar: rectOf(slide.querySelector('.reel-top-bar')),
         topButton: rectOf(slide.querySelector('.reel-top-bar .reel-top-button')),
         actions: rectOf(actions),
-        // كل عنصر تفاعل حقيقي (الزر أو غلافه) لأخذ موضعه وحجمه.
-        actionItems: Array.from(slide.querySelectorAll(buttonSelector))
-          .map(button => rectOf(button.parentElement?.classList.contains('reel-sidebar-button') ? button.parentElement : button)),
+        // كل مجموعة تفاعل حقيقية (.reel-sidebar-button) لموضعها وحجمها.
+        actionItems: Array.from(slide.querySelectorAll(buttonSelector)).map(item => rectOf(item)),
         accountRow: rectOf(slide.querySelector('.reel-account-row')),
         avatar: rectOf(slide.querySelector('.reel-avatar-frame')),
         nameRow: rectOf(slide.querySelector('.user-identity-name-row')),
@@ -1551,6 +1551,8 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
       { name: 'المساحة الفارغة', selector: '.new-view', from: { x: 180, y: 560 }, to: { x: 180, y: 700 } },
     ];
     for (const target of feedTargets) {
+      // القائمة عادت بعد انتهاء التحديث السابق (كانت حالة تحميل أثناء الجلب).
+      await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 15_000 });
       await page.evaluate(() => window.scrollTo(0, 0));
       await holdRefresh(page);
       const result = await touchDrag(page, {

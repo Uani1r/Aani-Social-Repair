@@ -2,6 +2,7 @@ import { Link } from 'wouter';
 import { Bell, Plus, Settings } from 'lucide-react';
 
 import AaniWordmark from '@/components/AaniWordmark';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 
 type UnifiedTopBarProps = {
   hidden: boolean;
@@ -24,7 +25,6 @@ type UnifiedTopBarProps = {
   onOpenSettings: () => void;
   onOpenNotifications: () => void;
   onOpenCreatePost: () => void;
-  /** يُمرَّر من Shell؛ إيماءة السحب للتحديث انتقلت إلى كامل مساحة محتوى الرئيسية (FeedPage). */
   onRefresh: () => Promise<void>;
 };
 
@@ -39,12 +39,30 @@ export default function UnifiedTopBar({
   onOpenSettings,
   onOpenNotifications,
   onOpenCreatePost,
+  onRefresh,
 }: UnifiedTopBarProps) {
+  // السحب للتحديث من الهيدر (ومنطقة شريط القصص) يستعمل خطاف السحب المشترك نفسه
+  // (العتبة والمحور والسير وشرط بداية الصفحة) بجانب إيماءة كامل مساحة محتوى
+  // الرئيسية في FeedPage: لا تكرار للطلب ولا منع للتمرير، والعرض لمؤشر Ani
+  // الموحّد في Shell وحده.
+  const pullRefreshHandlers = usePullRefresh({
+    onRefresh: () => {
+      // يبدأ التحديث الفعلي وحده (requestContentRefresh في Shell): مؤشر Ani يظهر
+      // معه ويختفي بانتهاء الجلب — بلا مؤقّت شكلي ولا دائرة انتظار هنا.
+      void onRefresh();
+    },
+    enabled: Boolean(showStories) && !hidden,
+  });
+
   return (
     <>
       <div
         className={`unified-top-bar${naturalFlow ? ' natural-flow' : ''}${!naturalFlow && hidden ? ' is-hidden' : ''}`}
         dir="rtl"
+        onTouchStart={pullRefreshHandlers.onTouchStart}
+        onTouchMove={pullRefreshHandlers.onTouchMove}
+        onTouchEnd={pullRefreshHandlers.onTouchEnd}
+        onTouchCancel={pullRefreshHandlers.onTouchCancel}
       >
         <header className="unified-top-header">
           {/* زر الأشخاص القريبون: أول عنصر في الصف = أقصى اليمين في RTL،
