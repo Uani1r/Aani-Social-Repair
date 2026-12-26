@@ -938,6 +938,13 @@ jobs:
           psql "$AANI_TEST_DB_URL" -c "select schemaname, tablename from pg_publication_tables where tablename = 'stories';"
           psql "$AANI_TEST_DB_URL" -c "select relreplident from pg_class where oid = 'public.stories'::regclass;"
           sleep 2
+          # Realtimes's logical listener starts with the local stack; restart it
+          # after the real stories publication migration so it picks up stories.
+          REALTIME_CONTAINER="$(docker ps -q --filter name=realtime | head -n1)"
+          if [ -n "$REALTIME_CONTAINER" ]; then
+            docker restart "$REALTIME_CONTAINER"
+            sleep 5
+          fi
 
       - name: Run the real cross-account Realtime stories test
         working-directory: artifacts/aani-social
@@ -947,21 +954,13 @@ jobs:
         if: failure()
         run: |
           set +e
-          docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}'
-          for container in $(docker ps -aq); do
-            name="$(docker inspect --format '{{.Name}}' "$container")"
-            case "$name" in
-              *realtime*)
-                echo "===== $name (relevant) ====="
-                docker logs "$container" 2>&1 | grep -iE 'error|warn|fail|rls|unauthor|subscri|stories|walrus|wal_rus|tenant' | tail -n 120
-                ;;
-              *postgrest*)
-                echo "===== $name (relevant) ====="
-                docker logs "$container" 2>&1 | grep -iE 'error|warn|fail|stories' | tail -n 80
-                ;;
-            esac
-          done
-          echo "===== end diagnostics ====="
+          RT="$(docker ps -q --filter name=realtime | head -n1)"
+          PUB_ALL="$(psql "$AANI_TEST_DB_URL" -tAc "select puballtables from pg_publication where pubname='supabase_realtime'")"
+          PUB_TABLE="$(psql "$AANI_TEST_DB_URL" -tAc "select count(*) from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='stories'")"
+          REPLICA="$(psql "$AANI_TEST_DB_URL" -tAc "select relreplident from pg_class where oid='public.stories'::regclass")"
+          echo "DIAG puball=$PUB_ALL pubtable=$PUB_TABLE replica=$REPLICA realtime=$RT"
+          docker logs "$RT" 2>&1 | tail -n 80 | tr '\n' '|' | cut -c1-2600
+          echo
 
       - name: Stop local Supabase
         if: always()
