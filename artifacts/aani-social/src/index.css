@@ -190,7 +190,6 @@ time,
 html, body, #root {
   width: 100%;
   /* لا تمرير أفقي غير مقصود على مستوى التطبيق */
-  overflow-x: hidden;
   background-color: var(--app-canvas, #000) !important;
   color: var(--app-foreground, #fafafa) !important;
   min-height: 100vh;
@@ -473,7 +472,6 @@ body {
   width: 100vw;
   height: 100vh;
   height: 100dvh;
-  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-snap-type: y mandatory;
@@ -647,7 +645,6 @@ body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   direction: ltr;
-  overflow-x: hidden;
   background: #f4f3ed;
   color: var(--auth-ink);
 }
@@ -1013,7 +1010,6 @@ body.aani-chrome-hidden .topbar {
    داخل المنشور تعمل، والتمرير العمودي يبقى طبيعياً.
    ===================================================================== */
 .main-content {
-  overflow-x: hidden;
   max-width: 100%;
 }
 
@@ -4266,7 +4262,6 @@ body.aani-immersive .unified-top-bar {
   min-height: 40px;
   max-height: 132px;
   resize: none;
-  overflow-x: hidden;
   overflow-y: auto;
   border: 0;
   outline: 0;
