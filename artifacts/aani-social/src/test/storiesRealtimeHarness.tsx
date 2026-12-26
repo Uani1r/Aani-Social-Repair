@@ -20,6 +20,7 @@ type StoriesHarnessControl = {
   readonly userId: string | null;
   readonly hasLoaded: boolean;
   readonly supabaseUrl: string;
+  readonly realtimeEvents: number;
   channelStates: () => string[];
   refetch: () => Promise<void>;
   publishStory: (input: PublishStoryInput) => Promise<string>;
@@ -44,6 +45,7 @@ function StoriesRealtimeHarness() {
   const [progress, setProgress] = useState(0);
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [hasLoaded, setHasLoaded] = useState(false);
+  const [realtimeEvents, setRealtimeEvents] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const initialGroupsRef = useRef(groupedStories);
 
@@ -96,6 +98,23 @@ function StoriesRealtimeHarness() {
     if (userId && groupedStories !== initialGroupsRef.current) setHasLoaded(true);
   }, [groupedStories, userId]);
 
+  // Diagnostic only: a second channel proves whether the realtime server sends
+  // the stories INSERT to this authenticated session at all.
+  useEffect(() => {
+    if (!userId) return undefined;
+    const probe = supabase
+      .channel(`aani-stories-probe-${userId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'stories' },
+        () => setRealtimeEvents(count => count + 1),
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(probe);
+    };
+  }, [userId]);
+
   useEffect(() => {
     if (error) console.error('[storiesRealtimeHarness]', error);
   }, [error]);
@@ -109,6 +128,9 @@ function StoriesRealtimeHarness() {
         return hasLoaded;
       },
       supabaseUrl,
+      get realtimeEvents() {
+        return realtimeEvents;
+      },
       channelStates: () => supabase.getChannels().map(channel => channel.state),
       refetch: () => fetchStories(),
       publishStory: async ({ mediaUrl, caption }) => {
@@ -132,7 +154,7 @@ function StoriesRealtimeHarness() {
         return String((data as { id: string }).id);
       },
     };
-  }, [fetchStories, hasLoaded, userId]);
+  }, [fetchStories, hasLoaded, realtimeEvents, userId]);
 
   const orderedUserIds = Object.keys(groupedStories);
 

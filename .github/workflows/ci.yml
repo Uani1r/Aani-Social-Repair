@@ -960,8 +960,8 @@ jobs:
           REPLICA="$(psql "$AANI_TEST_DB_URL" -tAc "select relreplident from pg_class where oid='public.stories'::regclass")"
           echo "DIAG puball=$PUB_ALL pubtable=$PUB_TABLE replica=$REPLICA realtime=$RT"
           PG="$(docker ps -q --filter name=db | head -n1)"
-          echo "DIAG_REALTIME=$(docker logs "$RT" 2>&1 | grep -iE 'error|warn|rls|subscri|stories|policy|unauthor|permission|wal|slot' | tail -n 18 | tr '\n' '|' | cut -c1-1800)"
-          echo "DIAG_POSTGRES=$(docker logs "$PG" 2>&1 | grep -iE 'error|fatal|panic|aani|stories|rls|permission|wal' | tail -n 18 | tr '\n' '|' | cut -c1-1800)"
+          echo "DIAG_REALTIME=$(docker logs "$RT" 2>&1 | grep -iE 'error|rls|subscri|stories|unauthor|permission|cdc|postgres_changes' | grep -vE 'PromEx|Rollcall|PresenceUsage|OTP-trusted|MFA |ETS|PromEx|TenantGlobal|Tenant,' | tail -n 14 | tr '\n' '|' | cut -c1-1100)"
+          echo "DIAG_POSTGRES=$(docker logs "$PG" 2>&1 | grep -E 'ERROR:|FATAL:|PANIC:' | tail -n 12 | tr '\n' '|' | cut -c1-1100)"
 
       - name: Stop local Supabase
         if: always()

@@ -20,6 +20,7 @@ type HarnessControl = {
   readonly userId: string | null;
   readonly hasLoaded: boolean;
   readonly supabaseUrl: string;
+  readonly realtimeEvents: number;
   channelStates: () => string[];
   refetch: () => Promise<void>;
   publishStory: (input: { mediaUrl: string; caption: string }) => Promise<string>;
@@ -196,6 +197,7 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
         await new Promise(resolve => setTimeout(resolve, 500));
         return {
           channels: control?.channelStates?.() ?? [],
+          realtimeEvents: control?.realtimeEvents ?? 0,
           itemsBeforeRefetch: before,
           itemsAfterRefetch: document.querySelectorAll('.unified-story-item').length,
           usernames: [...document.querySelectorAll('.unified-story-username')].map(node => node.textContent),
