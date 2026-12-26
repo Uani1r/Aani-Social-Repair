@@ -52,8 +52,8 @@ jobs:
 
       - name: Install Chromium and WebKit
         working-directory: artifacts/aani-social
-        run: pnpm exec playwright install --with-deps chromium webkit
+        run: pnpm exec playwright install --with-deps chromium webkit > /tmp/pw-install.log 2>&1 || (tail -30 /tmp/pw-install.log; exit 1)
 
       - name: Run the route scroll memory browser tests
         working-directory: artifacts/aani-social
-        run: pnpm exec playwright test tests/browser/route-scroll-memory.spec.ts
+        run: pnpm exec playwright test tests/browser/route-scroll-memory.spec.ts 2>&1 | tail -n 80
