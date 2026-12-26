@@ -11,9 +11,10 @@ export type PostAudioBadgeProps = {
 };
 
 /**
- * شريط الصوت الموحد للمنشورات والريلز: Micro Badge ارتفاعه 24px تقريباً.
+ * شريط الصوت الموحد للمنشورات والريلز: Micro Badge ارتفاعه 20px تقريباً.
  * يبقى عنصراً عادياً في التدفق العمودي (خارج التثبيت والطبقات)، والجهة اليمنى
  * اسم الصوت وحده بلا موجة متحركة، والجهة اليسرى زر «♪ استخدام» فقط.
+ * لا يُفرض عرض كامل كي لا يتجاوز العرض مع الهوامش الأفقية (mx-4) فتُقصّ جهة الزر.
  */
 export default function PostAudioBadge({
   soundId,
@@ -59,7 +60,7 @@ export default function PostAudioBadge({
       data-testid="post-audio-badge"
       data-audio-badge-layout="flow"
       aria-label="شريط الصوت"
-      className={`flex h-6 min-h-6 w-full min-w-0 items-center justify-between gap-2 ${className}`}
+      className={`flex h-5 min-h-5 max-w-full min-w-0 items-center justify-between gap-1.5 ${className}`}
     >
       {safeSoundId ? (
         <button
@@ -81,7 +82,7 @@ export default function PostAudioBadge({
           onClick={useSound}
           aria-label={`استخدام الصوت ${label}`}
           data-testid="post-audio-use"
-          className="inline-flex h-5 shrink-0 items-center rounded-full bg-[#f1a17f] px-2 text-[10px] font-bold leading-none text-black transition hover:brightness-110"
+          className="inline-flex h-[18px] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#f1a17f] px-1.5 text-[10px] font-bold leading-none text-black transition hover:brightness-110"
         >
           ♪ استخدام
         </button>

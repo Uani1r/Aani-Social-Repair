@@ -1157,19 +1157,107 @@ test.describe('مكتبة الأصوات 390×844', () => {
     await expect(preview).toHaveAttribute('aria-pressed', 'false');
   });
 
-  test('قائمة ⋮ خياران فقط: عرض الملف الشخصي وحذف الصوت، والملف ينتقل للمسار الحالي', async ({ page }) => {
+  test('قائمة ⋮ ثلاثة خيارات: عرض الملف الشخصي وتغيير الاسم وحذف الصوت، والملف ينتقل للمسار الحالي', async ({ page }) => {
     await openPanel(page, '?dataset=sounds');
     await enterSection(page, SOUNDS_SECTION);
     await expect(page.locator(SOUND_ROWS)).toHaveCount(2, { timeout: 15_000 });
     await page.locator(SOUND_OPTIONS).first().click();
     await expect(page.locator(SHEET)).toBeVisible();
     const items = page.locator('[data-testid^="sound-menu-"]');
-    await expect(items).toHaveCount(2);
+    await expect(items).toHaveCount(3);
     await expect(items.nth(0)).toHaveText('عرض الملف الشخصي');
-    await expect(items.nth(1)).toHaveText('حذف الصوت');
+    await expect(items.nth(1)).toHaveText('تغيير الاسم');
+    await expect(items.nth(2)).toHaveText('حذف الصوت');
     await page.locator('[data-testid="sound-menu-profile"]').click();
     await expect(page.locator(LOCATION)).toHaveAttribute('data-location', '/profile/a0000000-0000-4000-8000-000000000001');
     await expect(page.locator(SHEET)).toHaveCount(0);
+  });
+
+  test('تغيير الاسم يحفظ في الخادم ويحدّث القائمة والبحث مع بقاء المعرف والصاحب والوسائط', async ({ page }) => {
+    await openPanel(page, '?dataset=sounds');
+    await enterSection(page, SOUNDS_SECTION);
+    const rows = page.locator(SOUND_ROWS);
+    await expect(rows).toHaveCount(2, { timeout: 15_000 });
+    await page.locator(SOUND_OPTIONS).first().click();
+    await page.locator('[data-testid="sound-menu-rename"]').click();
+    await expect(page.locator(SHEET)).toBeVisible();
+    await expect(page.locator(SHEET_TITLE)).toHaveText('تغيير اسم الصوت');
+    const input = page.locator('[data-testid="sound-rename-input"]');
+    await expect(input).toHaveValue('الصوت الأصلي - محمد عباس');
+
+    const callsBefore = await readRpcCalls(page);
+    const renamesBefore = callsBefore.filter((call) => call.name === 'aani_admin_rename_sound').length;
+    await input.fill('أغنية جديدة');
+    await page.locator('[data-testid="sound-rename-save"]').click();
+    await expect(page.locator(SHEET)).toHaveCount(0, { timeout: 15_000 });
+    await expect(rows.filter({ hasText: 'أغنية جديدة' })).toHaveCount(1, { timeout: 15_000 });
+    const renamedRow = rows.filter({ hasText: 'أغنية جديدة' });
+    await expect(renamedRow).toHaveAttribute('data-sound-id', 'snd00000-0000-4000-8000-000000000001');
+    await expect(renamedRow.locator('[data-testid="sound-row-owner"]')).toContainText('محمد عباس');
+    await expect(renamedRow.locator(SOUND_PREVIEW)).toBeEnabled();
+    await expect(page.locator('.aani-console-result', { hasText: 'تم تغيير اسم الصوت' })).toContainText('أغنية جديدة');
+
+    const callsAfter = await readRpcCalls(page);
+    const renames = callsAfter.filter((call) => call.name === 'aani_admin_rename_sound');
+    expect(renames.length).toBe(renamesBefore + 1);
+    expect(renames[renames.length - 1].params).toEqual({
+      p_sound_id: 'snd00000-0000-4000-8000-000000000001',
+      p_new_title: 'أغنية جديدة',
+    });
+    const lists = callsAfter.filter((call) => call.name === 'aani_admin_list_sounds');
+    expect(lists.length).toBeGreaterThanOrEqual(2);
+
+    // البحث يعرض الاسم الجديد من الخادم بعد إعادة التحميل، والاسم القديم لم يعد يطابق.
+    await page.locator(SOUND_SEARCH).fill('أغنية جديدة');
+    await expect(rows).toHaveCount(1, { timeout: 15_000 });
+    await expect(rows.first()).toContainText('أغنية جديدة');
+    await page.locator(SOUND_SEARCH).fill('الصوت الأصلي - محمد عباس');
+    await expect(rows).toHaveCount(0, { timeout: 15_000 });
+  });
+
+  test('تغيير الاسم: رفض الفارغ والمسافات والطويل بلا نداء خادم', async ({ page }) => {
+    await openPanel(page, '?dataset=sounds');
+    await enterSection(page, SOUNDS_SECTION);
+    await expect(page.locator(SOUND_ROWS)).toHaveCount(2, { timeout: 15_000 });
+    await page.locator(SOUND_OPTIONS).first().click();
+    await page.locator('[data-testid="sound-menu-rename"]').click();
+    const input = page.locator('[data-testid="sound-rename-input"]');
+    const save = page.locator('[data-testid="sound-rename-save"]');
+    const callsBefore = (await readRpcCalls(page)).filter((call) => call.name === 'aani_admin_rename_sound').length;
+
+    await input.fill('   ');
+    await save.click();
+    await expect(page.locator('[data-testid="sound-rename-error"]')).toContainText('أدخل اسماً للصوت');
+    await expect(page.locator(SHEET)).toBeVisible();
+    expect((await readRpcCalls(page)).filter((call) => call.name === 'aani_admin_rename_sound').length).toBe(callsBefore);
+
+    await input.fill('ا'.repeat(121));
+    await save.click();
+    await expect(page.locator('[data-testid="sound-rename-error"]')).toContainText('الحد الأقصى 120');
+    expect((await readRpcCalls(page)).filter((call) => call.name === 'aani_admin_rename_sound').length).toBe(callsBefore);
+
+    await page.locator('[data-testid="sound-rename-cancel"]').click();
+    await expect(page.locator(SHEET)).toHaveCount(0);
+    await expect(page.locator(SOUND_ROWS).first()).toContainText('الصوت الأصلي - محمد عباس');
+  });
+
+  test('فشل الخادم في تغيير الاسم يبقي النافذة والقائمة ويعرض الخطأ، والنقر المزدوج لا ينتج نداءين', async ({ page }) => {
+    await openPanel(page, '?dataset=sounds&sounds-rename-fail=1');
+    await enterSection(page, SOUNDS_SECTION);
+    await expect(page.locator(SOUND_ROWS)).toHaveCount(2, { timeout: 15_000 });
+    await page.locator(SOUND_OPTIONS).first().click();
+    await page.locator('[data-testid="sound-menu-rename"]').click();
+    await page.locator('[data-testid="sound-rename-input"]').fill('اسم يفشل');
+    await page.locator('[data-testid="sound-rename-save"]').evaluate((el) => {
+      (el as HTMLButtonElement).click();
+      (el as HTMLButtonElement).click();
+    });
+    await expect(page.locator('[data-testid="sound-rename-error"]')).toContainText('تعذّر حفظ اسم الصوت', { timeout: 15_000 });
+    await expect(page.locator(SHEET)).toBeVisible();
+    await expect(page.locator(SOUND_ROWS)).toHaveCount(2);
+    await expect(page.locator(SOUND_ROWS).first()).toContainText('الصوت الأصلي - محمد عباس');
+    const renames = (await readRpcCalls(page)).filter((call) => call.name === 'aani_admin_rename_sound');
+    expect(renames).toHaveLength(1);
   });
 
   test('نافذة تأكيد الحذف ثم الحذف من الخادم وتحديث القائمة بعده فقط', async ({ page }) => {
@@ -1179,6 +1267,7 @@ test.describe('مكتبة الأصوات 390×844', () => {
     await page.locator(SOUND_OPTIONS).first().click();
     await page.locator('[data-testid="sound-menu-delete"]').click();
     await expect(page.locator(CONFIRM)).toBeVisible();
+    await expect(page.locator(CONFIRM_MESSAGE)).toContainText('هل تريد حذف هذا الصوت من المكتبة؟');
     await expect(page.locator(CONFIRM_MESSAGE)).toContainText('الصوت الأصلي - محمد عباس');
     const beforeCalls = await readRpcCalls(page);
     expect(beforeCalls.some((call) => call.name === 'aani_admin_delete_sound')).toBe(false);

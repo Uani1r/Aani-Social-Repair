@@ -26,6 +26,7 @@ import type {
   AdminProblemReportRow,
   AdminSoundDeleteResult,
   AdminSoundPage,
+  AdminSoundRenameResult,
   AdminSystemHealth,
   AdminUserDetails,
   AdminUserFilter,
@@ -451,9 +452,11 @@ export async function consoleProblemReportImageUrl(
   }
 }
 
-// ——— مكتبة الأصوات: بحث خادمي وحذف إداري آمن بصلاحية admin.content.moderate ———
+// ——— مكتبة الأصوات: بحث خادمي وحذف/تغيير اسم إداري آمن بصلاحية admin.content.moderate ———
 export const CONSOLE_LIST_SOUNDS_RPC = 'aani_admin_list_sounds';
 export const CONSOLE_DELETE_SOUND_RPC = 'aani_admin_delete_sound';
+export const CONSOLE_RENAME_SOUND_RPC = 'aani_admin_rename_sound';
+export const ADMIN_SOUND_TITLE_MAX_LENGTH = 120;
 
 export function consoleSoundsList(
   search: string,
@@ -490,6 +493,43 @@ export async function consoleDeleteSound(soundId: string): Promise<AdminRpcResul
         sound_id: data.sound_id,
         deleted: data.deleted === true,
         already_deleted: data.already_deleted === true,
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
+}
+
+export async function consoleRenameSound(
+  soundId: string,
+  newTitle: string,
+): Promise<AdminRpcResult<AdminSoundRenameResult>> {
+  const trimmed = newTitle.trim();
+  if (!trimmed) return { ok: false, error: 'أدخل اسماً للصوت.' };
+  if (trimmed.length > ADMIN_SOUND_TITLE_MAX_LENGTH) {
+    return { ok: false, error: `الاسم طويل جداً؛ الحد الأقصى ${ADMIN_SOUND_TITLE_MAX_LENGTH} حرفاً.` };
+  }
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_RENAME_SOUND_RPC, {
+      p_sound_id: soundId,
+      p_new_title: trimmed,
+    });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    if (!isRecord(data) || data.ok !== true || typeof data.sound_id !== 'string' || typeof data.title !== 'string') {
+      return {
+        ok: false,
+        error: isRecord(data) && typeof data.error === 'string' ? data.error : 'نتيجة خادم غير صالحة؛ لم يُغيّر الاسم.',
+        code: isRecord(data) && typeof data.code === 'string' ? data.code : undefined,
+      };
+    }
+    return {
+      ok: true,
+      data: {
+        ok: true,
+        sound_id: data.sound_id,
+        title: data.title,
       },
     };
   } catch (err) {
