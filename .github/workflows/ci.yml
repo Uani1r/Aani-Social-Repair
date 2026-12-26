@@ -959,8 +959,9 @@ jobs:
           PUB_TABLE="$(psql "$AANI_TEST_DB_URL" -tAc "select count(*) from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='stories'")"
           REPLICA="$(psql "$AANI_TEST_DB_URL" -tAc "select relreplident from pg_class where oid='public.stories'::regclass")"
           echo "DIAG puball=$PUB_ALL pubtable=$PUB_TABLE replica=$REPLICA realtime=$RT"
-          docker logs "$RT" 2>&1 | tail -n 80 | tr '\n' '|' | cut -c1-2600
-          echo
+          PG="$(docker ps -q --filter name=db | head -n1)"
+          echo "DIAG_REALTIME=$(docker logs "$RT" 2>&1 | grep -iE 'error|warn|rls|subscri|stories|policy|unauthor|permission|wal|slot' | tail -n 18 | tr '\n' '|' | cut -c1-1800)"
+          echo "DIAG_POSTGRES=$(docker logs "$PG" 2>&1 | grep -iE 'error|fatal|panic|aani|stories|rls|permission|wal' | tail -n 18 | tr '\n' '|' | cut -c1-1800)"
 
       - name: Stop local Supabase
         if: always()
