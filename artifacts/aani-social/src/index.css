@@ -1013,7 +1013,7 @@ body.aani-chrome-hidden .topbar {
    داخل المنشور تعمل، والتمرير العمودي يبقى طبيعياً.
    ===================================================================== */
 .main-content {
-  overflow-x: clip;
+  overflow-x: hidden;
   max-width: 100%;
 }
 

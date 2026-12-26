@@ -5026,6 +5026,14 @@ export default function MessagesPage({
                 aria-live="polite"
                 onScroll={event => {
                   const threadList = event.currentTarget;
+                  // لا تعالج ولا تحفظ حدثاً من محادثة لم تعد هي المحادثة الحالية.
+                  if (
+                    !selectedId
+                    || selectedIdRef.current !== selectedId
+                    || threadConversationId !== selectedId
+                  ) {
+                    return;
+                  }
                   const metrics = {
                     scrollTop: threadList.scrollTop,
                     scrollHeight: threadList.scrollHeight,
@@ -5039,8 +5047,12 @@ export default function MessagesPage({
                     olderScrollIntentRef.current,
                   );
                   previousThreadScrollTopRef.current = metrics.scrollTop;
-                  if (currentUserId && selectedId) {
-                    writeSessionScreenState(currentUserId, `thread-scroll:${selectedId}`, metrics.scrollTop);
+                  if (currentUserId) {
+                    writeSessionScreenState(
+                      currentUserId,
+                      `thread-scroll:${selectedId}`,
+                      metrics.scrollTop,
+                    );
                   }
                   const previousScrollSize = previousThreadScrollSizeRef.current;
                   if (!previousScrollSize
@@ -5052,9 +5064,6 @@ export default function MessagesPage({
                     };
                   }
                   olderScrollIntentRef.current = false;
-                  if (!selectedId
-                    || selectedIdRef.current !== selectedId
-                    || threadConversationId !== selectedId) return;
 
                   if (userScrollActiveRef.current) {
                     shouldFollowLatestRef.current = isThreadNearBottom(metrics);

@@ -713,26 +713,11 @@ export default function ProfilePage({
   const [showSettingsOverlay, setShowSettingsOverlay] = useState(false);
   const [settingsOverlayEntered, setSettingsOverlayEntered] = useState(false);
   const [navStack, setNavStack] = useState<string[]>(['main']);
-  const navStackOwnerRef = useRef<string>(activeUserId);
-  const navStackHydratedRef = useRef<boolean>(true);
 
-  // عزل حالة إعدادات الملف حسب activeUserId ومنع نقل حالة الحساب السابق.
+  // إعادة ضبط مكدس إعدادات الملف عند تغيير الحساب؛ لا يتم حفظ نافذة الإعدادات.
   useEffect(() => {
-    navStackOwnerRef.current = activeUserId;
-    navStackHydratedRef.current = false;
     setNavStack(['main']);
-    const saved = readSessionScreenState<string[]>(activeUserId, 'profile-settings-nav', ['main']);
-    if (Array.isArray(saved) && saved.length > 0) setNavStack(saved);
   }, [activeUserId]);
-
-  useEffect(() => {
-    if (!navStackHydratedRef.current) {
-      navStackHydratedRef.current = true;
-      return;
-    }
-    if (navStackOwnerRef.current !== activeUserId) return;
-    writeSessionScreenState(activeUserId, 'profile-settings-nav', navStack);
-  }, [navStack, activeUserId]);
   const settingsScreen = (navStack[navStack.length - 1] === 'main' ? 'home' : navStack[navStack.length - 1]) as SettingsScreen;
   const [showLogoutConfirmation, setShowLogoutConfirmation] = useState(false);
   const [showPhoneModal, setShowPhoneModal] = useState(false);
@@ -1683,8 +1668,7 @@ export default function ProfilePage({
     setShowPhoneModal(false);
     setShowDeactivateAccountConfirmation(false);
     setShowDeleteAccountConfirmation(false);
-    const saved = readSessionScreenState<string[]>(activeUserId, 'profile-settings-nav', ['main']);
-    setNavStack(Array.isArray(saved) && saved.length > 0 ? saved : ['main']);
+    setNavStack(['main']);
     setSettingsOverlayEntered(false);
     setShowSettingsOverlay(true);
   };
