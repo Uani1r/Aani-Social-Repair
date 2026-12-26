@@ -1,0 +1,42 @@
+name: apply-fix-tmp
+on:
+  push:
+    branches: [review/navigation-state-persistence]
+  workflow_dispatch:
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: review/navigation-state-persistence
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Apply fix
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          p = 'artifacts/aani-social/src/pages/MessagesPage.tsx'
+          s = open(p).read()
+          if 'let hasClearedPreviousPathThisPageLoad' not in s:
+              s = s.replace(
+                  "type MessageSendState = 'pending' | 'sent' | 'failed';",
+                  "// module flag: clear previous path once per page load, not per remount\nlet hasClearedPreviousPathThisPageLoad = false;\n\ntype MessageSendState = 'pending' | 'sent' | 'failed';",
+                  1,
+              )
+          old = "  useEffect(() => {\n    clearPreviousPath();\n    // eslint-disable-next-line react-hooks/exhaustive-deps\n  }, []);"
+          new = "  useEffect(() => {\n    if (!hasClearedPreviousPathThisPageLoad) {\n      hasClearedPreviousPathThisPageLoad = true;\n      clearPreviousPath();\n    }\n    // eslint-disable-next-line react-hooks/exhaustive-deps\n  }, []);"
+          if old in s:
+              s = s.replace(old, new, 1)
+          open(p, 'w').write(s)
+          PY
+      - name: Commit and self-delete
+        run: |
+          set -euo pipefail
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git add artifacts/aani-social/src/pages/MessagesPage.tsx
+          git rm -f .github/workflows/apply-fix-tmp.yml
+          git commit -m "fix: preserve internal conversation entry tracking across remounts" || echo "nothing"
+          git push
