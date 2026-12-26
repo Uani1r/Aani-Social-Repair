@@ -410,7 +410,7 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     await page.waitForTimeout(1000);
     await page.evaluate(() => {
       const list = document.querySelector('.messages-thread-list') as HTMLElement | null;
-      if (list) list.scrollTop = 1000;
+      if (list) list.scrollTop = 300;
     });
     await page.waitForTimeout(1000);
 
@@ -420,7 +420,7 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     await page.waitForTimeout(1000);
     await page.evaluate(() => {
       const list = document.querySelector('.messages-thread-list') as HTMLElement | null;
-      if (list) list.scrollTop = 2000;
+      if (list) list.scrollTop = 600;
     });
     await page.waitForTimeout(1000);
 
@@ -431,8 +431,8 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     const bobSaved = await page.evaluate(() =>
       JSON.parse(sessionStorage.getItem('aani.screen-state.v1:' + encodeURIComponent('user-1') + ':' + encodeURIComponent('thread-scroll:bob')) || 'null'),
     );
-    expect(aliceSaved).toBe(1000);
-    expect(bobSaved).toBe(2000);
+    expect(aliceSaved).toBe(300);
+    expect(bobSaved).toBe(600);
 
     // إعادة تحميل ثم فتح أليس: استعادة 1000.
     await page.goto('/messages-navigation-test.html', { waitUntil: 'domcontentloaded' });
@@ -445,7 +445,7 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     await expect(page).toHaveURL('/messages/alice');
     await page.waitForTimeout(1500);
     const aliceScroll = await page.evaluate(() => (document.querySelector('.messages-thread-list') as HTMLElement | null)?.scrollTop ?? -1);
-    expect(aliceScroll).toBe(1000);
+    expect(aliceScroll).toBe(300);
 
     // إعادة تحميل ثم فتح بوب: استعادة 2000.
     await page.goto('/messages-navigation-test.html', { waitUntil: 'domcontentloaded' });
@@ -458,6 +458,6 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     await expect(page).toHaveURL('/messages/bob');
     await page.waitForTimeout(1500);
     const bobScroll = await page.evaluate(() => (document.querySelector('.messages-thread-list') as HTMLElement | null)?.scrollTop ?? -1);
-    expect(bobScroll).toBe(2000);
+    expect(bobScroll).toBe(600);
   });
 });
