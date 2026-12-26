@@ -32,6 +32,7 @@ import {
   type QiPurchaseOrder,
 } from '../model';
 import { cancelQiOrder, createQiPurchase, readQiCatalog, readQiOrders } from '../service';
+import { readSessionScreenState, writeSessionScreenState } from '@/lib/sessionScreenState';
 
 type Notice = { tone: 'ok' | 'info' | 'error'; message: string } | null;
 type Tab = 'coins' | 'services' | 'history';
@@ -63,6 +64,18 @@ export default function QiPurchasesScreen({
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState<Notice>(null);
   const idempotencyKeyRef = useRef('');
+
+  // حفظ تبويب العرض فقط (لا خطوات دفع ولا مفاتيح idempotency).
+  useEffect(() => {
+    if (mode === 'history') return;
+    const saved = readSessionScreenState<Tab>('qi-purchases', 'tab', 'coins');
+    if (saved === 'coins' || saved === 'services' || saved === 'history') setTab(saved);
+  }, [mode]);
+
+  useEffect(() => {
+    if (mode === 'history') return;
+    writeSessionScreenState('qi-purchases', 'tab', tab);
+  }, [mode, tab]);
 
   const load = useCallback(async () => {
     const [catalogResult, ordersResult] = await Promise.all([readQiCatalog(), readQiOrders()]);
