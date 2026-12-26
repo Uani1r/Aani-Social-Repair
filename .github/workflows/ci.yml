@@ -891,7 +891,7 @@ jobs:
       - name: Set up Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: 2.20.3
+          version: latest
           github-token: ${{ github.token }}
 
       - name: Start local Supabase services (Postgres, Auth, REST, Realtime)

@@ -43,6 +43,37 @@ async function seedSession(context: BrowserContext, session: Session, storageKey
   }, { key: storageKey, stored: session });
 }
 
+async function recordWebSocketFrames(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    const frames: Array<{ dir: 'in' | 'out'; data: string }> = [];
+    (window as unknown as { __wsFrames?: typeof frames }).__wsFrames = frames;
+    const decode = (value: unknown): string => {
+      if (typeof value === 'string') return value;
+      if (value instanceof ArrayBuffer) return new TextDecoder().decode(new Uint8Array(value));
+      if (ArrayBuffer.isView(value)) {
+        return new TextDecoder().decode(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+      }
+      return '[binary]';
+    };
+    const NativeWebSocket = window.WebSocket;
+    class RecordingWebSocket extends NativeWebSocket {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        this.addEventListener('message', (event) => {
+          frames.push({ dir: 'in', data: decode(event.data).slice(0, 1200) });
+          if (frames.length > 120) frames.shift();
+        });
+      }
+      send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
+        frames.push({ dir: 'out', data: decode(data).slice(0, 1200) });
+        if (frames.length > 120) frames.shift();
+        super.send(data as string);
+      }
+    }
+    window.WebSocket = RecordingWebSocket as unknown as typeof WebSocket;
+  });
+}
+
 const storyItemFor = (page: import('@playwright/test').Page, username: string) =>
   page.locator('.unified-story-item').filter({
     has: page.locator('.unified-story-username', { hasText: username }),
@@ -120,6 +151,7 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
   const contextB = await browser.newContext();
   await seedSession(contextA, sessionA, storageKey);
   await seedSession(contextB, sessionB, storageKey);
+  await recordWebSocketFrames(contextA);
 
   const pageA = await contextA.newPage();
   const pageB = await contextB.newPage();
@@ -213,6 +245,12 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
           itemsBeforeRefetch: before,
           itemsAfterRefetch: document.querySelectorAll('.unified-story-item').length,
           usernames: [...document.querySelectorAll('.unified-story-username')].map(node => node.textContent),
+          wsFrames: ((window as unknown as {
+            __wsFrames?: Array<{ dir: 'in' | 'out'; data: string }>;
+          }).__wsFrames ?? [])
+            .filter(frame => /stories|join|access_token|postgres_changes|phx_reply|phx_error|phx_join/.test(frame.data))
+            .slice(-6)
+            .map(frame => ({ dir: frame.dir, data: frame.data.slice(0, 500) })),
         };
       });
       throw new Error(
