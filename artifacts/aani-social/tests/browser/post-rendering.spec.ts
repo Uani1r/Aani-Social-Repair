@@ -159,6 +159,8 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
         const media = root.querySelector<HTMLElement>('[data-aani-like-surface]')
           ?? root.querySelector<HTMLElement>('video, img');
         const like = root.querySelector<HTMLElement>('button[aria-label="إعجاب"], button[aria-label="إلغاء الإعجاب"]');
+        const likeInsideFlow = Boolean(like?.closest('.reel-flow-panel'));
+        const inFloatingActions = Boolean(like?.closest('[data-testid="reel-actions-float"]'));
         const useButton = badge.querySelector<HTMLButtonElement>('[data-testid="post-audio-use"]');
         const nameButton = badge.firstElementChild as HTMLElement | null;
         const badgeRect = badge.getBoundingClientRect();
@@ -180,6 +182,8 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
           mediaWidth: mediaRect?.width ?? null,
           mediaHeight: mediaRect?.height ?? null,
           likeTop: likeRect?.top ?? null,
+          likeInsideFlow,
+          inFloatingActions,
           useText: useButton?.textContent?.trim() ?? '',
           hasUseButton: Boolean(useButton),
           useLeft: useRect?.left ?? null,
@@ -213,8 +217,13 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
       expect(metrics.text, `اسم الصوت ${metricsLabel}`).toContain('الصوت الأصلي - Account A');
       expect(metrics.mediaBottom, `الوسيط قبل الشريط ${metricsLabel}`).not.toBeNull();
       expect(metrics.badgeTop, `الشريط بعد الوسيط ${metricsLabel}`).toBeGreaterThanOrEqual(metrics.mediaBottom! - 1);
-      expect(metrics.likeTop, `الشريط قبل التفاعل ${metricsLabel}`).not.toBeNull();
-      expect(metrics.badgeBottom, `الشريط قبل التفاعل ${metricsLabel}`).toBeLessThanOrEqual(metrics.likeTop! + 1);
+      if (surface === 'reels') {
+        expect(metrics.inFloatingActions, `التفاعل عائم يمين الريل ${metricsLabel}`).toBe(true);
+        expect(metrics.likeInsideFlow, `التفاعل خارج لوحة التدفق ${metricsLabel}`).toBe(false);
+      } else {
+        expect(metrics.likeTop, `الشريط قبل التفاعل ${metricsLabel}`).not.toBeNull();
+        expect(metrics.badgeBottom, `الشريط قبل التفاعل ${metricsLabel}`).toBeLessThanOrEqual(metrics.likeTop! + 1);
+      }
       expect(metrics.mediaWidth, `عرض الوسيط محفوظ ${metricsLabel}`).toBeGreaterThan(0);
       expect(metrics.mediaHeight, `ارتفاع الوسيط محفوظ ${metricsLabel}`).toBeGreaterThan(0);
     }
@@ -285,18 +294,20 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
     const reelOrder = await page.locator(SOUND_SURFACE).evaluate((root) => {
       const panel = root.querySelector<HTMLElement>('.reel-flow-panel');
       const badge = panel?.querySelector<HTMLElement>('[data-testid="post-audio-badge"]');
-      const actions = panel?.querySelector<HTMLElement>('.reel-actions-row');
+      const actions = root.querySelector<HTMLElement>('[data-testid="reel-actions-float"]');
       const description = panel?.querySelector<HTMLElement>('.reel-caption-preview, .reel-description');
       return {
         badgeTop: badge?.getBoundingClientRect().top ?? null,
+        actionsInPanel: Boolean(actions && panel?.contains(actions)),
         actionsTop: actions?.getBoundingClientRect().top ?? null,
         descriptionTop: description?.getBoundingClientRect().top ?? null,
       };
     });
     expect(reelOrder.badgeTop).not.toBeNull();
-    expect(reelOrder.actionsTop!).toBeGreaterThanOrEqual(reelOrder.badgeTop! - 1);
+    expect(reelOrder.actionsInPanel).toBe(false);
+    expect(reelOrder.actionsTop).not.toBeNull();
     expect(reelOrder.descriptionTop).not.toBeNull();
-    expect(reelOrder.descriptionTop!).toBeGreaterThanOrEqual(reelOrder.actionsTop! - 1);
+    expect(reelOrder.descriptionTop!).toBeGreaterThanOrEqual(reelOrder.badgeTop! - 1);
 
     await openSoundSurface(page, 'reels-empty');
     const emptyInfo = await page.locator(SOUND_SURFACE).evaluate((root) => {
@@ -305,16 +316,147 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
       return {
         descriptionCount: panel?.querySelectorAll('.reel-description, .reel-caption-preview').length ?? -1,
         chipsCount: panel?.querySelectorAll('.flex-wrap').length ?? -1,
-        badgeNextClass: badge?.nextElementSibling?.className ?? '',
+        actionsInPanel: panel?.querySelectorAll('.reel-actions-row, .reel-actions-float').length ?? -1,
         badgeMarginBottom: badge ? getComputedStyle(badge).marginBottom : '',
         panelText: (panel?.textContent || '').trim(),
       };
     });
     expect(emptyInfo.descriptionCount).toBe(0);
     expect(emptyInfo.chipsCount).toBe(0);
-    expect(emptyInfo.badgeNextClass).toContain('reel-actions-row');
+    expect(emptyInfo.actionsInPanel).toBe(0);
     expect(Number.parseFloat(emptyInfo.badgeMarginBottom || '0')).toBeLessThanOrEqual(12);
     expect(emptyInfo.panelText).not.toContain('بغداد');
+  });
+
+  test('أزرار التفاعل الستة عائمة على يمين الريل في عمود بالترتيب الأصلي وبلا تداخل مع الشريط والوصف', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const pageErrors = collectPageErrors(page);
+    await openSoundSurface(page, 'reels');
+
+    const layout = await page.locator(SOUND_SURFACE).evaluate((root) => {
+      const section = root.querySelector<HTMLElement>('.reel-slide');
+      const container = root.querySelector<HTMLElement>('[data-testid="reel-actions-float"]');
+      const panel = root.querySelector<HTMLElement>('.reel-flow-panel');
+      const badge = root.querySelector<HTMLElement>('[data-testid="post-audio-badge"]');
+      const description = root.querySelector<HTMLElement>('.reel-caption-preview, .reel-description');
+      if (!section || !container || !panel || !badge || !description) throw new Error('reel layout elements missing');
+      const rectOf = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+      };
+      const items = Array.from(container.children).map((child) => {
+        const button = child.matches('button') ? child : child.querySelector('button');
+        const rect = rectOf(child);
+        return {
+          label: button?.getAttribute('aria-label') ?? '',
+          rect,
+          centerX: (rect.left + rect.right) / 2,
+          centerY: (rect.top + rect.bottom) / 2,
+        };
+      });
+      const style = getComputedStyle(container);
+      return {
+        section: rectOf(section),
+        container: rectOf(container),
+        containerPosition: style.position,
+        containerFlexDirection: style.flexDirection,
+        containerRight: style.right,
+        containerBottom: style.bottom,
+        containerZIndex: style.zIndex,
+        containerPointerEvents: style.pointerEvents,
+        containerInPanel: panel.contains(container),
+        items,
+        badge: rectOf(badge),
+        description: rectOf(description),
+        itemPointerEvents: Array.from(container.children).map(child => getComputedStyle(child).pointerEvents),
+      };
+    });
+
+    const label = JSON.stringify(layout);
+    console.log('[reel-actions-layout]', JSON.stringify({
+      position: layout.containerPosition,
+      flexDirection: layout.containerFlexDirection,
+      right: layout.containerRight,
+      bottom: layout.containerBottom,
+      zIndex: layout.containerZIndex,
+      pointerEvents: layout.containerPointerEvents,
+      order: layout.items.map(item => item.label),
+      tops: layout.items.map(item => Math.round(item.rect.top)),
+      centerXs: layout.items.map(item => Math.round(item.centerX)),
+      sectionRight: Math.round(layout.section.right),
+      containerRightPx: Math.round(layout.container.right),
+      badgeRect: layout.badge,
+      descriptionRect: layout.description,
+    }));
+    expect(layout.items).toHaveLength(6);
+    expect(layout.items.map(item => item.label)).toEqual([
+      'إعجاب', 'التعليقات', 'إعادة النشر', 'مشاركة', 'حفظ', 'خيارات المنشور',
+    ]);
+    expect(layout.containerInPanel, `الأزرار خارج لوحة التدفق ${label}`).toBe(false);
+    expect(layout.containerPosition, `الطبقة العائمة absolute ${label}`).toBe('absolute');
+    expect(layout.containerFlexDirection, `عمود رأسي ${label}`).toBe('column');
+    expect(Number.parseFloat(layout.containerRight), `right-4 ${label}`).toBeCloseTo(16, 0);
+    expect(Number.parseFloat(layout.containerBottom), `bottom-28 ${label}`).toBeCloseTo(112, 0);
+    expect(layout.containerZIndex, `z-30 ${label}`).toBe('30');
+    expect(layout.containerPointerEvents, `الطبقة لا تحجب الوسيط ${label}`).toBe('none');
+    expect(layout.itemPointerEvents.every(value => value === 'auto'), `الأزرار قابلة للنقر ${label}`).toBe(true);
+
+    // عمود واحد على يمين الريل: كل زر أسفل الذي قبله وبمحور أفقي واحد.
+    const centerX = layout.items[0].centerX;
+    for (let index = 0; index < layout.items.length; index += 1) {
+      const item = layout.items[index];
+      if (index > 0) {
+        expect(item.rect.top, `ترتيب عمودي ${item.label} ${label}`).toBeGreaterThan(layout.items[index - 1].rect.bottom - 1);
+      }
+      expect(item.centerX, `محور عمودي واحد ${item.label} ${label}`).toBeCloseTo(centerX, 0);
+      expect(item.rect.left, `على يمين الريل ${item.label} ${label}`).toBeGreaterThanOrEqual(layout.section.left + layout.section.width / 2);
+      expect(item.rect.right, `داخل حدود الريل ${item.label} ${label}`).toBeLessThanOrEqual(layout.section.right + 1);
+    }
+    expect(layout.container.right, `ملاصق ليمين الريل ${label}`).toBeLessThanOrEqual(layout.section.right - 15);
+    expect(layout.container.right, `ملاصق ليمين الريل ${label}`).toBeGreaterThanOrEqual(layout.section.right - 17);
+
+    // لا تداخل مع شريط الصوت ولا مع الوصف.
+    const overlaps = (a: { left: number; right: number; top: number; bottom: number }, b: { left: number; right: number; top: number; bottom: number }) => (
+      a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+    );
+    for (const item of layout.items) {
+      expect(overlaps(item.rect, layout.badge), `لا تداخل مع شريط الصوت ${item.label} ${label}`).toBe(false);
+      expect(overlaps(item.rect, layout.description), `لا تداخل مع الوصف ${item.label} ${label}`).toBe(false);
+    }
+
+    // الوظائف الحالية سليمة: الإعجاب، الحفظ، إعادة النشر، المشاركة، الخيارات، التعليقات.
+    // في البديل غير المهيأ لـSupabase يبقى الإعجاب محلياً بينما يعيد repost/bookmark
+    // سلوكهما المعروف (تحذير/تراجع)، لذا نتحقق هنا من النقر الفعلي بلا أخطاء
+    // ومن حالة الإعجاب وفتح نافذتي المشاركة والخيارات.
+    const actions = page.locator(`${SOUND_SURFACE} [data-testid="reel-actions-float"]`);
+    await actions.locator('button[aria-label="إعجاب"]').click();
+    await expect(actions.locator('button[aria-label="إلغاء الإعجاب"]')).toHaveAttribute('aria-pressed', 'true', { timeout: 10_000 });
+    await actions.locator('button[aria-label="حفظ"]').click();
+    await actions.locator('button[aria-label="إعادة النشر"]').click();
+    await actions.locator('button[aria-label="التعليقات"]').click();
+    for (const name of ['التعليقات', 'إعادة النشر', 'مشاركة', 'حفظ', 'خيارات المنشور']) {
+      await expect(actions.getByRole('button', { name, exact: true })).toBeEnabled();
+    }
+    await actions.locator('button[aria-label="مشاركة"]').click();
+    const shareDialog = page.getByRole('dialog', { name: 'مشاركة المنشور' });
+    await expect(shareDialog).toBeVisible({ timeout: 10_000 });
+    await shareDialog.getByRole('button', { name: 'إغلاق' }).click();
+    await expect(shareDialog).toHaveCount(0, { timeout: 10_000 });
+    await actions.locator('button[aria-label="خيارات المنشور"]').click();
+    await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 10_000 });
+
+    // النقر على الفيديو بعيداً عن الأزرار يصل إلى سطح الوسائط (الطبقة لا تمنع التفاعل).
+    const hitTarget = await page.locator(SOUND_SURFACE).evaluate((root) => {
+      const section = root.querySelector<HTMLElement>('.reel-slide');
+      if (!section) return null;
+      const rect = section.getBoundingClientRect();
+      const el = document.elementFromPoint(rect.left + rect.width / 3, rect.top + rect.height / 2);
+      return { insideActions: Boolean(el?.closest('[data-testid="reel-actions-float"]')), tag: el?.tagName ?? '' };
+    });
+    expect(hitTarget?.insideActions).toBe(false);
+    expect(pageErrors).toEqual([]);
   });
 
   for (const surface of ['feed', 'video', 'reels'] as const) {
