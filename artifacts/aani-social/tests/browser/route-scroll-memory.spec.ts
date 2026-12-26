@@ -94,6 +94,8 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
 
     await navigate(page, '/feed');
     await navigate(page, '/profile');
+    const syTransient = await page.evaluate(() => window.scrollY);
+    console.log('DIAG transient-zero return scrollY:', syTransient);
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBeGreaterThan(0);
   });
 
@@ -160,6 +162,7 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
     await page.waitForTimeout(300);
 
     const y = await page.evaluate(() => window.scrollY);
+    console.log('DIAG restore-cancel y:', y);
     expect(y).not.toBe(240);
     // بعد إلغاء الاستعادة يجب أن يتمكن المستخدم من تغيير الموضع.
     await page.evaluate(() => window.scrollTo(0, 100));
