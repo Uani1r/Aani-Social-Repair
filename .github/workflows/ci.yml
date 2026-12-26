@@ -3931,6 +3931,12 @@ jobs:
       - name: Re-apply the admin sound library migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280130000000_aani_admin_sound_library.sql
 
+      - name: Apply the admin sound rename migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280131000000_aani_admin_sound_rename.sql
+
+      - name: Re-apply the admin sound rename migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280131000000_aani_admin_sound_rename.sql
+
       - name: Run the admin sound library SQL tests
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_sound_library.test.sql
 

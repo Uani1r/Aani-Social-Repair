@@ -529,3 +529,9 @@ export interface AdminSoundDeleteResult {
   deleted: boolean;
   already_deleted: boolean;
 }
+
+export interface AdminSoundRenameResult {
+  ok: true;
+  sound_id: string;
+  title: string;
+}

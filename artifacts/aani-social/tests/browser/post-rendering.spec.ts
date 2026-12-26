@@ -138,7 +138,7 @@ const SOUND_SURFACE = '[data-testid="sound-surface"]';
 const AUDIO_BADGE = '[data-testid="post-audio-badge"]';
 const AUDIO_USE = '[data-testid="post-audio-use"]';
 
-async function openSoundSurface(page: Page, surface: 'feed' | 'video' | 'reels' | 'reels-empty'): Promise<void> {
+async function openSoundSurface(page: Page, surface: 'feed' | 'video' | 'reels' | 'reels-empty' | 'postcard'): Promise<void> {
   await page.addInitScript(() => {
     window.localStorage.clear();
     window.sessionStorage.clear();
@@ -149,9 +149,9 @@ async function openSoundSurface(page: Page, surface: 'feed' | 'video' | 'reels' 
 }
 
 test.describe('شريط الصوت الموحد واستخدام الصوت من Feed والفيديو والريلز', () => {
-  test('شريط الصوت 24px في التدفق بعد الوسيط وقبل التفاعل بلا Waveform ولا Absolute', async ({ page }) => {
+  test('شريط الصوت 20px في التدفق بعد الوسيط وقبل التفاعل، وزر الاستخدام كامل بلا قص', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
-    for (const surface of ['feed', 'video', 'reels'] as const) {
+    for (const surface of ['feed', 'video', 'reels', 'postcard'] as const) {
       await openSoundSurface(page, surface);
       const metrics = await page.locator(SOUND_SURFACE).evaluate((root) => {
         const badge = root.querySelector<HTMLElement>('[data-testid="post-audio-badge"]');
@@ -160,9 +160,12 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
           ?? root.querySelector<HTMLElement>('video, img');
         const like = root.querySelector<HTMLElement>('button[aria-label="إعجاب"], button[aria-label="إلغاء الإعجاب"]');
         const useButton = badge.querySelector<HTMLButtonElement>('[data-testid="post-audio-use"]');
+        const nameButton = badge.firstElementChild as HTMLElement | null;
         const badgeRect = badge.getBoundingClientRect();
         const mediaRect = media?.getBoundingClientRect();
         const likeRect = like?.getBoundingClientRect();
+        const useRect = useButton?.getBoundingClientRect();
+        const nameRect = nameButton?.getBoundingClientRect();
         const style = getComputedStyle(badge);
         const text = badge.textContent || '';
         return {
@@ -171,24 +174,42 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
           zIndex: style.zIndex,
           badgeTop: badgeRect.top,
           badgeBottom: badgeRect.bottom,
+          badgeLeft: badgeRect.left,
+          badgeRight: badgeRect.right,
           mediaBottom: mediaRect?.bottom ?? null,
           mediaWidth: mediaRect?.width ?? null,
           mediaHeight: mediaRect?.height ?? null,
           likeTop: likeRect?.top ?? null,
           useText: useButton?.textContent?.trim() ?? '',
           hasUseButton: Boolean(useButton),
+          useLeft: useRect?.left ?? null,
+          useRight: useRect?.right ?? null,
+          useWidth: useRect?.width ?? null,
+          useScrollWidth: useButton?.scrollWidth ?? null,
+          useClientWidth: useButton?.clientWidth ?? null,
+          nameLeft: nameRect?.left ?? null,
+          nameRight: nameRect?.right ?? null,
+          viewportWidth: window.innerWidth,
           svgOrCanvasCount: badge.querySelectorAll('svg, canvas').length,
           text,
         };
       });
       const metricsLabel = `${surface}: ${JSON.stringify(metrics)}`;
-      expect(metrics.height, `ارتفاع الشريط ${metricsLabel}`).toBeGreaterThanOrEqual(20);
-      expect(metrics.height, `ارتفاع الشريط ${metricsLabel}`).toBeLessThanOrEqual(28);
+      expect(metrics.height, `ارتفاع الشريط أصغر من 24px ${metricsLabel}`).toBeLessThan(24);
+      expect(metrics.height, `ارتفاع الشريط ~20px ${metricsLabel}`).toBeGreaterThanOrEqual(19);
+      expect(metrics.height, `ارتفاع الشريط ~20px ${metricsLabel}`).toBeLessThanOrEqual(21);
       expect(metrics.position, `موضع الشريط ${metricsLabel}`).not.toBe('absolute');
       expect(metrics.position, `موضع الشريط ${metricsLabel}`).not.toBe('fixed');
       expect(metrics.svgOrCanvasCount, `لا Equalizer/Waveform/أيقونات إضافية ${metricsLabel}`).toBe(0);
       expect(metrics.hasUseButton, `زر الاستخدام ${metricsLabel}`).toBe(true);
       expect(metrics.useText, `زر الاستخدام ${metricsLabel}`).toContain('♪ استخدام');
+      expect(metrics.useScrollWidth, `نص الزر غير مقصوص ${metricsLabel}`).toBeLessThanOrEqual(metrics.useClientWidth! + 1);
+      expect(metrics.useLeft, `زر الاستخدام داخل الشريط ${metricsLabel}`).toBeGreaterThanOrEqual(metrics.badgeLeft - 1);
+      expect(metrics.useRight, `زر الاستخدام داخل الشريط ${metricsLabel}`).toBeLessThanOrEqual(metrics.badgeRight + 1);
+      expect(metrics.useLeft, `زر الاستخدام داخل الشاشة ${metricsLabel}`).toBeGreaterThanOrEqual(-1);
+      expect(metrics.useRight, `زر الاستخدام داخل الشاشة ${metricsLabel}`).toBeLessThanOrEqual(metrics.viewportWidth + 1);
+      expect(metrics.nameRight, `اسم الصوت على اليمين ${metricsLabel}`).toBeLessThanOrEqual(metrics.badgeRight + 1);
+      expect(metrics.useRight, `الزر يسار الاسم بلا تداخل ${metricsLabel}`).toBeLessThanOrEqual(metrics.nameLeft! + 1);
       expect(metrics.text, `اسم الصوت ${metricsLabel}`).toContain('الصوت الأصلي - Account A');
       expect(metrics.mediaBottom, `الوسيط قبل الشريط ${metricsLabel}`).not.toBeNull();
       expect(metrics.badgeTop, `الشريط بعد الوسيط ${metricsLabel}`).toBeGreaterThanOrEqual(metrics.mediaBottom! - 1);
@@ -196,6 +217,49 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
       expect(metrics.badgeBottom, `الشريط قبل التفاعل ${metricsLabel}`).toBeLessThanOrEqual(metrics.likeTop! + 1);
       expect(metrics.mediaWidth, `عرض الوسيط محفوظ ${metricsLabel}`).toBeGreaterThan(0);
       expect(metrics.mediaHeight, `ارتفاع الوسيط محفوظ ${metricsLabel}`).toBeGreaterThan(0);
+    }
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('شاشة هاتف ضيقة 320px: «♪ استخدام» يظهر كاملاً ولا يخرج عن الحاوية في Feed والريلز وPostCard', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const pageErrors = collectPageErrors(page);
+    for (const surface of ['feed', 'video', 'reels', 'postcard'] as const) {
+      await openSoundSurface(page, surface);
+      const metrics = await page.locator(SOUND_SURFACE).evaluate((root) => {
+        const badge = root.querySelector<HTMLElement>('[data-testid="post-audio-badge"]');
+        const useButton = badge?.querySelector<HTMLButtonElement>('[data-testid="post-audio-use"]');
+        if (!badge || !useButton) throw new Error('badge or use button missing');
+        const badgeRect = badge.getBoundingClientRect();
+        const useRect = useButton.getBoundingClientRect();
+        const nameRect = badge.firstElementChild?.getBoundingClientRect() ?? null;
+        const surfaceRect = root.getBoundingClientRect();
+        return {
+          viewportWidth: window.innerWidth,
+          badgeLeft: badgeRect.left,
+          badgeRight: badgeRect.right,
+          surfaceLeft: surfaceRect.left,
+          surfaceRight: surfaceRect.right,
+          useLeft: useRect.left,
+          useRight: useRect.right,
+          useScrollWidth: useButton.scrollWidth,
+          useClientWidth: useButton.clientWidth,
+          useText: useButton.textContent?.trim() ?? '',
+          nameLeft: nameRect?.left ?? null,
+          nameRight: nameRect?.right ?? null,
+          documentScrollWidth: document.documentElement.scrollWidth,
+        };
+      });
+      const metricsLabel = `${surface}: ${JSON.stringify(metrics)}`;
+      expect(metrics.useText, `نص الزر كامل ${metricsLabel}`).toContain('♪ استخدام');
+      expect(metrics.useScrollWidth, `نص الزر غير مقصوص ${metricsLabel}`).toBeLessThanOrEqual(metrics.useClientWidth + 1);
+      expect(metrics.badgeLeft, `الشريط داخل الحاوية ${metricsLabel}`).toBeGreaterThanOrEqual(metrics.surfaceLeft - 1);
+      expect(metrics.badgeRight, `الشريط داخل الحاوية ${metricsLabel}`).toBeLessThanOrEqual(metrics.surfaceRight + 1);
+      expect(metrics.useLeft, `الزر داخل الشاشة ${metricsLabel}`).toBeGreaterThanOrEqual(-1);
+      expect(metrics.useRight, `الزر داخل الشاشة ${metricsLabel}`).toBeLessThanOrEqual(metrics.viewportWidth + 1);
+      expect(metrics.useRight, `الزر يسار الاسم بلا تداخل ${metricsLabel}`).toBeLessThanOrEqual(metrics.nameLeft! + 1);
+      expect(metrics.nameRight, `الاسم داخل الشريط ${metricsLabel}`).toBeLessThanOrEqual(metrics.badgeRight + 1);
+      expect(metrics.documentScrollWidth, `لا تمرير أفقي ${metricsLabel}`).toBeLessThanOrEqual(metrics.viewportWidth + 1);
     }
     expect(pageErrors).toEqual([]);
   });

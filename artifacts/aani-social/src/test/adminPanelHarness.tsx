@@ -54,6 +54,7 @@ const soundsMode = params.get('dataset') === 'sounds';
 /** `?dataset=sounds-denied` يعرض مكتبة الأصوات بلا صلاحية admin.content.moderate. */
 const soundsDeniedMode = params.get('dataset') === 'sounds-denied';
 const soundsDeleteFail = params.get('sounds-delete-fail') === '1';
+const soundsRenameFail = params.get('sounds-rename-fail') === '1';
 /** `?verify-fail=1` يجعل الخادم يرفض التوثيق، لاختبار عرض الخطأ في النافذة. */
 const failVerify = params.get('verify-fail') === '1';
 /** `?attachments=multi` يجعل للطعن مرفقين (صورة ومستند PDF). */
@@ -275,6 +276,7 @@ interface HarnessRpcParams {
   p_global_enabled?: boolean;
   p_placements?: Array<Record<string, unknown>>;
   p_sound_id?: string;
+  p_new_title?: string;
 }
 
 const fakeClient = {
@@ -711,6 +713,26 @@ const fakeClient = {
         },
         error: null,
       };
+    }
+
+    if (name === 'aani_admin_rename_sound') {
+      if (soundsRenameFail) {
+        return { data: { ok: false, error: 'تعذّر حفظ اسم الصوت على الخادم.' }, error: null };
+      }
+      const soundId = String(query.p_sound_id ?? '');
+      const nextTitle = String(query.p_new_title ?? '').trim();
+      const row = soundRows.find((item) => item.id === soundId);
+      if (!row) {
+        return { data: { ok: false, error: 'الصوت غير موجود.' }, error: null };
+      }
+      if (!nextTitle) {
+        return { data: { ok: false, error: 'عنوان الصوت فارغ.' }, error: null };
+      }
+      if (nextTitle.length > 120) {
+        return { data: { ok: false, error: 'عنوان الصوت أطول من 120 حرفاً.' }, error: null };
+      }
+      row.title = nextTitle;
+      return { data: { ok: true, sound_id: soundId, title: nextTitle }, error: null };
     }
 
     if (name === 'aani_admin_delete_sound') {
