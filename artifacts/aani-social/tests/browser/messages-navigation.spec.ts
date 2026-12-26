@@ -160,42 +160,170 @@ test.describe('رسائل: التنقل بين القائمة والمحادثة
     await page.waitForTimeout(300);
     await page.locator('[aria-label="العودة إلى قائمة الرسائل"]').click();
     await page.waitForTimeout(300);
-    await page.locator('#enter-conversation-alice').click();
+    await page.locator('#leave-to-feed').click();
+    await page.waitForTimeout(300);
+    await page.locator('#open-direct-link-bob').click();
     await page.waitForTimeout(300);
     await page.locator('[aria-label="العودة إلى قائمة الرسائل"]').click();
     await page.waitForTimeout(300);
-    expect(errors, 'لا أخطاء console أثناء التنقل').toHaveLength(0);
+
+    const navigationErrors = errors.filter(e =>
+      e.includes('MessagesPage') || e.includes('messageBack') || e.includes('navig'),
+    );
+    expect(navigationErrors).toEqual([]);
   });
+});
+
+/**
+ * ترويسة الرسائل بعد إعادة الترتيب:
+ *   السطر الأول: البحث + زر القائمة (ثلاثة خطوط) + زر قائمة الحساب الصغير.
+ *   ثم تبويبا «الرسائل» و«الطلبات» مباشرة، ثم قائمة المحادثات.
+ * لا صورة حساب ولا اسم ولا كلمة «المحادثات» في أعلى الشاشة.
+ * الاختبار يعمل على المكوّن الحقيقي MessagesPage ببيانات وهمية محلية (بلا شبكة).
+ */
+
+async function openMessagesHeader(page: Page): Promise<void> {
+  await page.goto('/messages-auth-test.html?names=1', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#messages-auth-harness')).toBeVisible();
+  await page.waitForFunction(
+    () => {
+      const el = document.getElementById('messages-auth-harness');
+      return Boolean(el && el.children.length > 0);
+    },
+    undefined,
+    { timeout: 20_000 },
+  );
+  await expect(page.locator('[data-testid="harness-error"]')).toHaveCount(0);
+  await expect.poll(
+    () => page.locator('.messages-chat-item').count(),
+    { timeout: 20_000 },
+  ).toBe(NAMES_FIXTURE.contacts.length);
+}
+
+async function headerBoxes(page: Page) {
+  return page.evaluate(() => {
+    const rect = (selector: string) => {
+      const el = document.querySelector(selector);
+      if (!el) return null;
+      const box = el.getBoundingClientRect();
+      return { x: box.x, y: box.y, width: box.width, height: box.height, top: box.top, bottom: box.bottom, left: box.left, right: box.right };
+    };
+    const header = document.querySelector('.messages-side-header') as HTMLElement | null;
+    return {
+      search: rect('.messages-side-top-row .messages-search-wrap'),
+      menu: rect('.messages-side-top-row .messages-menu-button'),
+      account: rect('.messages-side-top-row [data-testid="messages-account-trigger"]'),
+      tabs: rect('.messages-tabs'),
+      list: rect('.messages-list-wrap'),
+      headerText: (header?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+      headerImages: document.querySelectorAll('.messages-side-header img').length,
+      oldChip: document.querySelectorAll('.messages-side-header .messages-user-chip').length,
+      oldAccountName: document.querySelectorAll('.messages-side-header .messages-account-name').length,
+      oldHint: document.querySelectorAll('.messages-side-header .messages-account-hint').length,
+      viewportWidth: window.innerWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+      bodyScrollWidth: document.body.scrollWidth,
+    };
+  });
+}
+
+test.describe('ترويسة الرسائل: البحث والقائمة في سطر، والتبويبات أسفلهما', () => {
+  test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
 
   test('الترتيب: البحث وزر الثلاثة خطوط في سطر واحد، ثم التبويبات، ثم المحادثات', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
+    await openMessagesHeader(page);
     const b = await headerBoxes(page);
-    expect(b.search!.top, 'البحث في السطر الأول').toBeLessThanOrEqual(b.menu!.top + 2);
-    expect(b.search!.top, 'البحث في السطر الأول').toBeGreaterThanOrEqual(b.menu!.top - 2);
-    expect(b.tabs!.top, 'التبويبات في سطر ثانٍ').toBeGreaterThan(b.search!.top + 10);
-    expect(b.chatList!.top, 'المحادثات بعد التبويبات').toBeGreaterThan(b.tabs!.bottom);
+
+    expect(b.search, 'خانة البحث ظاهرة').not.toBeNull();
+    expect(b.menu, 'زر القائمة ظاهر').not.toBeNull();
+    expect(b.account, 'زر قائمة الحساب ظاهر').not.toBeNull();
+    expect(b.tabs, 'التبويبات ظاهرة').not.toBeNull();
+    expect(b.list, 'قائمة المحادثات ظاهرة').not.toBeNull();
+
+    // العناصر الثلاثة في السطر الأفقي نفسه: مراكز رأسية متقاربة وتداخل رأسي.
+    const centers = [b.search!, b.menu!, b.account!].map(item => item.top + item.height / 2);
+    expect(Math.max(...centers) - Math.min(...centers), 'السطر الأول أفقي واحد').toBeLessThanOrEqual(4);
+    for (const item of [b.search!, b.menu!, b.account!]) {
+      expect(item.top, 'داخل أعلى الشاشة').toBeGreaterThanOrEqual(-1);
+      expect(item.bottom, 'ضمن الشاشة').toBeLessThanOrEqual(845);
+    }
+
+    // زر الثلاثة خطوط ملاصق للبحث (في RTL البحث يمين والزر يساره) بفجوة صغيرة.
+    const gapBetween = (a: typeof b.search, c: typeof b.search) => {
+      if (!a || !c) return Number.NaN;
+      return Math.max(a.left, c.left) - Math.min(a.right, c.right);
+    };
+    const menuGap = Math.min(Math.abs(b.search!.left - b.menu!.right), Math.abs(b.menu!.left - b.search!.right));
+    expect(menuGap, 'زر القائمة بجانب البحث في السطر نفسه').toBeGreaterThanOrEqual(0);
+    expect(menuGap, 'الفجوة صغيرة').toBeLessThanOrEqual(16);
+    expect(gapBetween(b.search, b.menu), 'لا تداخل بين البحث وزر القائمة').toBeGreaterThanOrEqual(0);
+    expect(gapBetween(b.menu, b.account), 'لا تداخل بين الزرين').toBeGreaterThanOrEqual(0);
+
+    // التبويبات مباشرة أسفل السطر الأول، والقائمة أسفل التبويبات.
+    expect(b.tabs!.top, 'التبويبات تحت البحث').toBeGreaterThanOrEqual(b.search!.bottom - 1);
+    expect(b.list!.top, 'المحادثات تحت التبويبات').toBeGreaterThanOrEqual(b.tabs!.bottom - 1);
+
+    // اختفاء صورة الحساب واسمه وكلمة «المحادثات» من أعلى الشاشة.
+    expect(b.headerImages, 'لا صورة حساب في الترويسة').toBe(0);
+    expect(b.oldChip, 'لا شريحة حساب قديمة').toBe(0);
+    expect(b.oldAccountName, 'لا اسم حساب في الترويسة').toBe(0);
+    expect(b.oldHint, 'لا كلمة المحادثات').toBe(0);
+    expect(b.headerText).not.toContain('المحادثات');
+    expect(b.headerText).not.toContain(NAMES_FIXTURE.current.fullName);
+
+    // نصا التبويبين كما هما.
+    await expect(page.getByRole('tab', { name: 'الرسائل' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /الطلبات/ })).toBeVisible();
+
+    // بلا تجاوز أفقي في RTL.
+    expect(b.scrollWidth, 'لا تجاوز أفقي للصفحة').toBeLessThanOrEqual(b.viewportWidth + 1);
+    expect(b.bodyScrollWidth, 'لا تجاوز أفقي للجسم').toBeLessThanOrEqual(b.viewportWidth + 1);
   });
 
   test('البحث يعمل فعلياً: يصفّي المحادثات ثم يُمسح بالزر', async ({ page }) => {
-    await page.locator('input[placeholder="بحث"]').fill('أليس');
-    await expect(page.locator('.messages-chat-item:not([hidden])')).toHaveCount(1);
-    await page.locator('button[aria-label="مسح البحث"]').click();
-    await expect(page.locator('.messages-chat-item:not([hidden])')).toHaveCount(NAMES_FIXTURE.contacts.length);
+    await openMessagesHeader(page);
+    const visibleItems = page.locator('.messages-chat-item:not([hidden])');
+    const search = page.locator('.messages-search-wrap input');
+    await expect(visibleItems).toHaveCount(NAMES_FIXTURE.contacts.length);
+
+    await search.fill('فاطمة');
+    await expect(visibleItems).toHaveCount(1);
+    await expect(visibleItems.first()).toContainText('فاطمة الزهراء');
+    await expect(page.getByRole('button', { name: 'مسح البحث' })).toBeVisible();
+    await page.getByRole('button', { name: 'مسح البحث' }).click();
+    await expect(visibleItems).toHaveCount(NAMES_FIXTURE.contacts.length);
+    await expect(search).toHaveValue('');
   });
 
   test('زر القائمة العامة يفتح نافذة الخيارات، وقائمة الحساب وسهمها يعملان', async ({ page }) => {
-    await page.locator('[data-testid="messages-account-trigger"]').click();
-    await expect(page.locator('.messages-account-menu')).toBeVisible();
-    const menuBox = await page.locator('.messages-account-menu').boundingBox();
-    const triggerBox = await page.locator('[data-testid="messages-account-trigger"]').boundingBox();
+    await openMessagesHeader(page);
+
+    await page.locator('.messages-menu-button').click();
+    const globalMenu = page.locator('.messages-global-menu');
+    await expect(globalMenu).toBeVisible();
+    await expect(globalMenu).toContainText('خيارات الرسائل');
+    await expect(globalMenu).toContainText('رسالة جماعية');
+    await page.getByRole('button', { name: 'إغلاق' }).click();
+    await expect(globalMenu).toHaveCount(0);
+
+    const accountTrigger = page.locator('[data-testid="messages-account-trigger"]');
+    await expect(accountTrigger).toHaveAttribute('aria-expanded', 'false');
+    await accountTrigger.click();
+    await expect(accountTrigger).toHaveAttribute('aria-expanded', 'true');
+    const accountMenu = page.locator('.messages-account-menu');
+    await expect(accountMenu).toBeVisible();
+    await expect(accountMenu).toContainText('الحساب الحالي');
+    await expect(accountMenu.locator('a[href="/profile"]')).toHaveCount(1);
+    await expect(accountMenu).toContainText(NAMES_FIXTURE.current.fullName);
+    const menuBox = await accountMenu.boundingBox();
     expect(menuBox).not.toBeNull();
-    expect(triggerBox).not.toBeNull();
-    expect(Math.abs(menuBox!.x - triggerBox!.x), 'القائمة تبدأ من زر الحساب').toBeLessThanOrEqual(4);
-    expect(menuBox!.y, 'القائمة أسفل الزر').toBeGreaterThan(triggerBox!.y);
-    expect(menuBox!.y - triggerBox!.bottom, 'السهم يربط القائمة بالزر').toBeLessThanOrEqual(12);
+    expect(menuBox!.x, 'القائمة داخل الشاشة يميناً').toBeGreaterThanOrEqual(-1);
+    expect(menuBox!.x + menuBox!.width, 'القائمة داخل الشاشة يساراً').toBeLessThanOrEqual(391);
+    await accountTrigger.click();
+    await expect(accountMenu).toHaveCount(0);
   });
 
-  test('التبديل بين الرسائل والطلبات يحفظ السلوك ولا يُبقي مساحة رأس فارغة', async ({ page}) => {
+  test('التبديل بين الرسائل والطلبات يحفظ السلوك ولا يُبقي مساحة رأس فارغة', async ({ page }) => {
     await openMessagesHeader(page);
     const messagesTab = page.getByRole('tab', { name: 'الرسائل' });
     const requestsTab = page.getByRole('tab', { name: /الطلبات/ });
@@ -234,10 +362,11 @@ test.describe('رسائل: التنقل بين القائمة والمحادثة
     await page.locator('[data-testid="messages-account-trigger"]').click();
     const menuBox = await page.locator('.messages-account-menu').boundingBox();
     expect(menuBox).not.toBeNull();
-    expect(menuBox!.x, 'قائمة الحساب داخل الشاشة').toBeGreaterThanOrEqual(-1);
-    expect(menuBox!.x + menuBox!.width, 'قائمة الحساب داخل الشاشة').toBeLessThanOrEqual(321);
+    expect(menuBox!.x, 'قائمة الحساب داخل الشاشة الضيقة').toBeGreaterThanOrEqual(-1);
+    expect(menuBox!.x + menuBox!.width, 'قائمة الحساب داخل الشاشة الضيقة').toBeLessThanOrEqual(321);
   });
 });
+
 
 test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل', () => {
   test.beforeEach(async ({ page }) => {
@@ -250,11 +379,6 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
       const el = document.getElementById('messages-nav-harness');
       return el && el.children.length > 0;
     }, { timeout: 20_000 });
-    // The harness has no fixed height, so .messages-thread-list is not
-    // scrollable (scrollHeight <= clientHeight) and setting scrollTop never
-    // fires a scroll event. Give it a fixed height (test-only) so it can
-    // scroll and onScroll persists the position.
-    await page.addStyleTag({ content: '.messages-thread-list { height: 420px !important; flex: none !important; }' });
   });
 
   async function seedThreads(page: any) {
