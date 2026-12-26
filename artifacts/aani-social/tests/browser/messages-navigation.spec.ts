@@ -396,17 +396,65 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     });
   }
 
-  test('كل محادثة تحتفظ بموضعها (100 vs 200) عند الانتقال بينهما', async ({ page }) => {
+  test('كل محادثة تحتفظ بموضعها (300 vs 600) عند الانتقال بينهما', async ({ page }) => {
     await seedThreads(page);
 
-    // فتح أليس والتمرير إلى 100.
+    // فتح أليس والتمرير إلى 300.
     await page.locator('#enter-conversation-alice').click();
     await expect(page).toHaveURL('/messages/alice');
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(1000);
     await page.evaluate(() => {
       const list = document.querySelector('.messages-thread-list') as HTMLElement | null;
       if (list) list.scrollTop = 300;
     });
+    await page.waitForTimeout(1000);
+
+    // الانتقال إلى بوب والتمرير إلى 600.
+    await page.locator('#open-direct-link-bob').click();
+    await expect(page).toHaveURL('/messages/bob');
+    await page.waitForTimeout(1000);
+    await page.evaluate(() => {
+      const list = document.querySelector('.messages-thread-list') as HTMLElement | null;
+      if (list) list.scrollTop = 600;
+    });
+    await page.waitForTimeout(1000);
+
+    // التحقق من sessionStorage: لا cross-write.
+    const aliceSaved = await page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem('aani.screen-state.v1:' + encodeURIComponent('user-1') + ':' + encodeURIComponent('thread-scroll:alice')) || 'null'),
+    );
+    const bobSaved = await page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem('aani.screen-state.v1:' + encodeURIComponent('user-1') + ':' + encodeURIComponent('thread-scroll:bob')) || 'null'),
+    );
+    expect(aliceSaved).toBe(300);
+    expect(bobSaved).toBe(600);
+
+    // إعادة تحميل ثم فتح أليس: استعادة 300.
+    await page.goto('/messages-navigation-test.html', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-nav-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await seedThreads(page);
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1500);
+    const aliceScroll = await page.evaluate(() => (document.querySelector('.messages-thread-list') as HTMLElement | null)?.scrollTop ?? -1);
+    expect(aliceScroll).toBe(300);
+
+    // إعادة تحميل ثم فتح بوب: استعادة 600.
+    await page.goto('/messages-navigation-test.html', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-nav-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    await seedThreads(page);
+    await page.locator('#open-direct-link-bob').click();
+    await expect(page).toHaveURL('/messages/bob');
+    await page.waitForTimeout(1500);
+    const bobScroll = await page.evaluate(() => (document.querySelector('.messages-thread-list') as HTMLElement | null)?.scrollTop ?? -1);
+    expect(bobScroll).toBe(600);
+  });
     await page.waitForTimeout(500);
 
     // الانتقال إلى بوب والتمرير إلى 200.
