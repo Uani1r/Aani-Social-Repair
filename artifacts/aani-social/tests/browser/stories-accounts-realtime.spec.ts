@@ -20,12 +20,8 @@ type HarnessControl = {
   readonly userId: string | null;
   readonly hasLoaded: boolean;
   readonly supabaseUrl: string;
-  readonly realtimeEvents: number;
-  readonly probeEvents: number;
   readonly probeNotes: string[];
   channelStates: () => string[];
-  realtimeAuthInfo: () => { hasToken: boolean; sub: string | null; role: string | null };
-  refetch: () => Promise<void>;
   publishStory: (input: { mediaUrl: string; caption: string }) => Promise<string>;
 };
 
@@ -42,37 +38,6 @@ async function seedSession(context: BrowserContext, session: Session, storageKey
   await context.addInitScript(({ key, stored }) => {
     window.localStorage.setItem(key, JSON.stringify(stored));
   }, { key: storageKey, stored: session });
-}
-
-async function recordWebSocketFrames(context: BrowserContext): Promise<void> {
-  await context.addInitScript(() => {
-    const frames: Array<{ dir: 'in' | 'out'; data: string }> = [];
-    (window as unknown as { __wsFrames?: typeof frames }).__wsFrames = frames;
-    const decode = (value: unknown): string => {
-      if (typeof value === 'string') return value;
-      if (value instanceof ArrayBuffer) return new TextDecoder().decode(new Uint8Array(value));
-      if (ArrayBuffer.isView(value)) {
-        return new TextDecoder().decode(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
-      }
-      return '[binary]';
-    };
-    const NativeWebSocket = window.WebSocket;
-    class RecordingWebSocket extends NativeWebSocket {
-      constructor(url: string | URL, protocols?: string | string[]) {
-        super(url, protocols);
-        this.addEventListener('message', (event) => {
-          frames.push({ dir: 'in', data: decode(event.data).slice(0, 1200) });
-          if (frames.length > 120) frames.shift();
-        });
-      }
-      send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
-        frames.push({ dir: 'out', data: decode(data).slice(0, 1200) });
-        if (frames.length > 120) frames.shift();
-        super.send(data as string);
-      }
-    }
-    window.WebSocket = RecordingWebSocket as unknown as typeof WebSocket;
-  });
 }
 
 const storyItemFor = (page: import('@playwright/test').Page, username: string) =>
@@ -152,28 +117,11 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
   const contextB = await browser.newContext();
   await seedSession(contextA, sessionA, storageKey);
   await seedSession(contextB, sessionB, storageKey);
-  await recordWebSocketFrames(contextA);
 
   const pageA = await contextA.newPage();
   const pageB = await contextB.newPage();
   const pageErrorsA: string[] = [];
-  const consoleA: string[] = [];
-  const consoleB: string[] = [];
   pageA.on('pageerror', error => pageErrorsA.push(`${error.name}: ${error.message}`));
-  pageA.on('console', message => {
-    if (message.type() === 'error' || message.type() === 'warning') {
-      const line = `[A ${message.type()}] ${message.text()}`;
-      consoleA.push(line);
-      console.log(line);
-    }
-  });
-  pageB.on('console', message => {
-    if (message.type() === 'error' || message.type() === 'warning') {
-      const line = `[B ${message.type()}] ${message.text()}`;
-      consoleB.push(line);
-      console.log(line);
-    }
-  });
 
   try {
     await pageA.goto('/stories-realtime-test.html', { waitUntil: 'domcontentloaded' });
@@ -215,7 +163,6 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
       const readyInsert = await admin.from('realtime_probe').insert({
         id: Date.now() + attempt,
         owner_id: userA.id,
-        story_id: null,
         note: readyNote,
       });
       expect(readyInsert.error, readyInsert.error?.message).toBeNull();
@@ -243,49 +190,8 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
 
     // تصل القصة إلى شريط A دون أي إعادة تحميل أو تفاعل.
     const accountBItem = storyItemFor(pageA, usernameB);
-    try {
-      await expect(accountBItem).toHaveCount(1, { timeout: 20_000 });
-      await expect(accountBItem).toBeVisible();
-    } catch (error) {
-      // Diagnostics: one plain row (only auth.uid equality) and one row that
-      // also exercises the actual aani_can_view_story policy function.
-      const probeInsert = await admin
-        .from('realtime_probe')
-        .insert([
-          { id: Date.now(), owner_id: userA.id, story_id: null, note: 'plain' },
-          { id: Date.now() + 1, owner_id: userA.id, story_id: storyId, note: 'story_policy' },
-        ]);
-      await pageA.waitForTimeout(1000);
-      const diagnostics = await pageA.evaluate(async () => {
-        const control = (window as unknown as HarnessWindow).__aaniStoriesTest;
-        const before = document.querySelectorAll('.unified-story-item').length;
-        await control?.refetch();
-        await new Promise(resolve => setTimeout(resolve, 500));
-        return {
-          channels: control?.channelStates?.() ?? [],
-          realtimeAuth: control?.realtimeAuthInfo?.() ?? null,
-          realtimeEvents: control?.realtimeEvents ?? 0,
-          probeEvents: control?.probeEvents ?? 0,
-          probeNotes: control?.probeNotes ?? [],
-          itemsBeforeRefetch: before,
-          itemsAfterRefetch: document.querySelectorAll('.unified-story-item').length,
-          usernames: [...document.querySelectorAll('.unified-story-username')].map(node => node.textContent),
-          wsFrames: ((window as unknown as {
-            __wsFrames?: Array<{ dir: 'in' | 'out'; data: string }>;
-          }).__wsFrames ?? [])
-            .filter(frame => /stories|join|access_token|postgres_changes|phx_reply|phx_error|phx_join|realtime_probe/.test(frame.data))
-            .slice(-6)
-            .map(frame => ({ dir: frame.dir, data: frame.data.slice(0, 500) })),
-        };
-      });
-      throw new Error(
-        `${error instanceof Error ? error.message : String(error)}\n`
-        + `A console: ${consoleA.join(' | ')}\n`
-        + `B console: ${consoleB.join(' | ')}\n`
-        + `probe insert error: ${probeInsert.error?.message ?? 'none'}\n`
-        + `diagnostics: ${JSON.stringify(diagnostics)}`,
-      );
-    }
+    await expect(accountBItem).toHaveCount(1, { timeout: 20_000 });
+    await expect(accountBItem).toBeVisible();
     await expect(pageA.locator('.unified-story-item')).toHaveCount(2);
     expect(await pageA.evaluate(() => performance.timeOrigin)).toBe(timeOriginBefore);
     expect(pageErrorsA).toEqual([]);

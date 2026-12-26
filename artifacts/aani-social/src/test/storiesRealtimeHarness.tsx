@@ -20,12 +20,8 @@ type StoriesHarnessControl = {
   readonly userId: string | null;
   readonly hasLoaded: boolean;
   readonly supabaseUrl: string;
-  readonly realtimeEvents: number;
-  readonly probeEvents: number;
   readonly probeNotes: string[];
   channelStates: () => string[];
-  realtimeAuthInfo: () => { hasToken: boolean; sub: string | null; role: string | null };
-  refetch: () => Promise<void>;
   publishStory: (input: PublishStoryInput) => Promise<string>;
 };
 
@@ -48,8 +44,6 @@ function StoriesRealtimeHarness() {
   const [progress, setProgress] = useState(0);
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [hasLoaded, setHasLoaded] = useState(false);
-  const [realtimeEvents, setRealtimeEvents] = useState(0);
-  const [probeEvents, setProbeEvents] = useState(0);
   const [probeNotes, setProbeNotes] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const initialGroupsRef = useRef(groupedStories);
@@ -82,7 +76,7 @@ function StoriesRealtimeHarness() {
     };
   }, []);
 
-  const { fetchStories } = useStoriesData({
+  useStoriesData({
     userId: userId ?? '',
     pendingProfileStoryOwnerId: null,
     pendingStoryId: null,
@@ -103,22 +97,16 @@ function StoriesRealtimeHarness() {
     if (userId && groupedStories !== initialGroupsRef.current) setHasLoaded(true);
   }, [groupedStories, userId]);
 
-  // Diagnostic only: a second channel proves whether the realtime server sends
-  // the stories INSERT to this authenticated session at all.
+  // Readiness probe: confirms this authenticated session receives real
+  // Postgres Changes events before the test publishes B's story.
   useEffect(() => {
     if (!userId) return undefined;
     const probe = supabase
       .channel(`aani-stories-probe-${userId}`)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'stories' },
-        () => setRealtimeEvents(count => count + 1),
-      )
-      .on(
-        'postgres_changes',
         { event: '*', schema: 'public', table: 'realtime_probe' },
         (payload) => {
-          setProbeEvents(count => count + 1);
           const note = (payload as { new?: { note?: unknown } })?.new?.note;
           if (typeof note === 'string') setProbeNotes(previous => [...previous, note]);
         },
@@ -142,31 +130,10 @@ function StoriesRealtimeHarness() {
         return hasLoaded;
       },
       supabaseUrl,
-      get realtimeEvents() {
-        return realtimeEvents;
-      },
-      get probeEvents() {
-        return probeEvents;
-      },
       get probeNotes() {
         return probeNotes;
       },
       channelStates: () => supabase.getChannels().map(channel => channel.state),
-      realtimeAuthInfo: () => {
-        const token = supabase.realtime.accessTokenValue;
-        if (!token) return { hasToken: false, sub: null, role: null };
-        try {
-          const payload = JSON.parse(atob(token.split('.')[1]?.replace(/-/g, '+').replace(/_/g, '/') ?? ''));
-          return {
-            hasToken: true,
-            sub: typeof payload?.sub === 'string' ? payload.sub : null,
-            role: typeof payload?.role === 'string' ? payload.role : null,
-          };
-        } catch {
-          return { hasToken: true, sub: null, role: null };
-        }
-      },
-      refetch: () => fetchStories(),
       publishStory: async ({ mediaUrl, caption }) => {
         const { data: { session } } = await supabase.auth.getSession();
         const ownerId = session?.user?.id;
@@ -188,7 +155,7 @@ function StoriesRealtimeHarness() {
         return String((data as { id: string }).id);
       },
     };
-  }, [fetchStories, hasLoaded, probeEvents, probeNotes, realtimeEvents, userId]);
+  }, [hasLoaded, probeNotes, userId]);
 
   const orderedUserIds = Object.keys(groupedStories);
 
