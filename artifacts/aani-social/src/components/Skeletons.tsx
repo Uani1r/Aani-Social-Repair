@@ -99,29 +99,65 @@ export function ProfileSkeleton({ className }: { className?: string }) {
   );
 }
 
-/** هيكل الريلز: إطار شاشة كاملة 9:16 مع أزرار التفاعل يميناً وشرائط الوصف أسفلاً */
+/** هيكل الريلز: نسخة من هندسة ReelSlide الحقيقية نفسها (index.css + أصناف الشريحة):
+ *  شريحة `.reel-slide` كاملة الارتفاع، تدرّجا الأعلى والأسفل، صف الأزرار العلوية بعينه
+ *  (.reel-top-bar/.reel-top-button)، عمود الأزرار العائمة على اليمين (.reel-actions-float
+ *  بـ right-4 bottom-28 gap-4)، ولوحة `.reel-flow-panel` في التدفق أسفل الصورة
+ *  (صورة الحساب 32px واسمه ثم الوصف) ثم شريط تقدم الفيديو 3px أسفل الشريحة. */
 export function ReelsSkeleton({ count = 1, className }: { count?: number; className?: string }) {
   return (
     <div className={cn('h-full w-full', className)} role="status" aria-label="جارٍ تحميل الريلز">
       {Array.from({ length: count }, (_, index) => (
-        <div key={index} className="relative h-full w-full snap-start overflow-hidden bg-zinc-950">
-          <SkeletonBlock className="absolute inset-0 rounded-none opacity-40" />
-          <div className="absolute inset-y-5 right-3 flex flex-col items-center gap-5" aria-hidden="true">
-            <SkeletonCircle className="h-11 w-11" />
-            <SkeletonCircle className="h-9 w-9" />
-            <SkeletonCircle className="h-9 w-9" />
-            <SkeletonCircle className="h-9 w-9" />
-            <SkeletonCircle className="h-9 w-9 opacity-60" />
+        <section key={index} className="reel-slide relative flex w-full flex-col overflow-hidden bg-black">
+          <div className="relative z-0 flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
+            <SkeletonBlock className="h-full w-full rounded-none opacity-40" />
           </div>
-          <div className="absolute inset-x-4 bottom-24 space-y-2.5" aria-hidden="true">
-            <div className="flex items-center gap-2.5">
-              <SkeletonCircle className="h-9 w-9 shrink-0" />
-              <SkeletonLine width="w-24" />
+          <div className="reel-gradient-top" aria-hidden="true" />
+          <div className="reel-top-bar" dir="ltr" aria-hidden="true">
+            <SkeletonCircle className="h-[30px] w-[30px] shrink-0" />
+          </div>
+          <div className="reel-gradient-bottom" aria-hidden="true" />
+          <div className="absolute inset-x-0 bottom-3 z-10 px-4" dir="rtl" aria-hidden="true">
+            <div className="reel-account-row">
+              <SkeletonCircle className="reel-avatar-frame shrink-0" />
             </div>
-            <SkeletonLine width="w-3/4" className="opacity-70" />
-            <SkeletonLine width="w-1/2" className="opacity-50" />
           </div>
-        </div>
+
+          {/* عمود الأزرار العائمة على يمين الشريحة — الموضع والحجم والمسافات نفسها */}
+          <div
+            className="reel-actions-float pointer-events-none absolute right-4 bottom-28 z-30 flex flex-col items-center gap-4 text-white"
+            aria-hidden="true"
+          >
+            {[0, 1, 2, 3, 4].map(item => (
+              <div key={item} className="reel-sidebar-button">
+                {item === 4 ? (
+                  <SkeletonCircle className="h-6 w-6" />
+                ) : (
+                  <>
+                    <SkeletonCircle className="h-6 w-6" />
+                    <SkeletonLine width="w-4" className="h-2.5" />
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* لوحة التدفق أسفل الصورة: صورة الحساب واسمه ثم الوصف */}
+          <div
+            className="reel-flow-panel relative z-20 shrink-0 bg-black px-4 pt-1"
+            dir="rtl"
+            style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+            aria-hidden="true"
+          >
+            <div className="reel-caption-row">
+              <SkeletonLine width="w-3/4" className="h-3.5" />
+            </div>
+            <SkeletonLine width="w-1/2" className="mt-2 h-3" />
+          </div>
+
+          {/* شريط تقدم الفيديو أسفل الشريحة — نفس موضع .feed-video-timeline */}
+          <div className="absolute inset-x-0 bottom-0 z-40 h-[3px] bg-white/30" aria-hidden="true" />
+        </section>
       ))}
     </div>
   );

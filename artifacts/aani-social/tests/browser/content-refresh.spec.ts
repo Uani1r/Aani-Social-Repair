@@ -458,7 +458,7 @@ async function readLayout(page: Page) {
 }
 
 test.describe('مؤشر تحديث Ani الموحّد', () => {
-  test('الرئيسية: السحب على منشورات المحتوى لا يحدّث المحتوى حتى عند أعلى الصفحة', async ({ page }) => {
+  test('الرئيسية: السحب على منشورات المحتوى عند أعلى الصفحة يحدّث المحتوى من أي منطقة', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openApp(page, '/feed', { feedPosts: 4 });
     await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
@@ -467,23 +467,23 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await installRefreshGate(page);
     const eventsAfterLoad = await refreshEvents(page);
 
-    // السحب على بطاقة منشور عند أعلى الصفحة: لا تحديث من منطقة المحتوى.
+    // السحب على بطاقة منشور عند أعلى الصفحة: يبدأ تحديثاً واحداً.
     await holdRefresh(page);
     const fromPost = await pullDown(page, '.post-card');
     test.skip(fromPost !== 'dispatched', `synthetic touch unavailable: ${fromPost}`);
     await releaseRefresh(page);
     await page.waitForTimeout(300);
-    expect(await refreshEvents(page), 'السحب على منشور لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    expect(await refreshEvents(page), 'السحب على منشور يبدأ تحديثاً').toBe(eventsAfterLoad + 1);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
     expect(await page.evaluate(() => window.scrollY), 'التمرير الطبيعي باقٍ عند الأعلى').toBe(0);
 
-    // ومنطقة المحتوى نفسها أيضاً: لا تحديث.
+    // ومنطقة المحتوى نفسها أيضاً: تحديث آخر عند أعلى الصفحة.
     await holdRefresh(page);
     const fromContent = await pullDown(page, '.new-view');
     test.skip(fromContent !== 'dispatched', `synthetic touch unavailable: ${fromContent}`);
     await releaseRefresh(page);
     await page.waitForTimeout(300);
-    expect(await refreshEvents(page), 'السحب على منطقة المحتوى لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    expect(await refreshEvents(page), 'السحب على منطقة المحتوى يبدأ تحديثاً').toBe(eventsAfterLoad + 2);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
     expect(await page.evaluate(() => window.scrollY), 'التمرير الطبيعي باقٍ').toBe(0);
     expect(errors).toEqual([]);
@@ -558,7 +558,8 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await installRefreshGate(page);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
 
-    // الضغط مرة واحدة على الأيقونة النشطة: لا تحديث ولا تغيير في موضع التمرير.
+    // الضغط مرة واحدة على الأيقونة النشطة: تحديث بضغطة واحدة وعودة إلى أعلى
+    // الصفحة، بلا تغيير في موضع التمرير بعد التحديث (لا موضع قديم مستعاد).
     await page.evaluate(() => window.scrollTo(0, 320));
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
       .toBeGreaterThan(0);
@@ -574,24 +575,51 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
       () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
       { timeout: 5_000 },
     ).toBe(false);
+    await holdRefresh(page);
     await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click();
-    await page.waitForTimeout(600);
-    expect(await refreshEvents(page), 'الضغط المفرد لا يبدأ تحديثاً').toBe(0);
-    await expect(page.locator(INDICATOR)).toHaveCount(0);
-    expect(await page.evaluate(() => window.scrollY), 'الضغط المفرد لا يغيّر موضع التمرير').toBeGreaterThan(0);
+    // طلب واحد لا اثنان: الضغطة المفردة وحدها تبدأ التحديث (المؤقّت 450ms).
+    await expect.poll(() => refreshEvents(page), { timeout: 5_000 }).toBe(1);
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page), 'الضغط المفرد طلب تحديثاً واحداً').toBe(1);
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+    await expect(page.locator(TOP_BAR)).toBeVisible();
+    await expect(page.locator(STORY_STRIP)).toBeVisible();
+
+    // ثم من منتصف المنشورات: الضغط مرة واحدة يعيد الصفحة إلى بدايتها ويحدّث.
+    await page.evaluate(() => window.scrollTo(0, 320));
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
+      .toBeGreaterThan(0);
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(true);
+    await page.evaluate(() => window.scrollTo(0, 300));
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(false);
 
     const before = await queryCounts(page);
     await holdRefresh(page);
     await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).dblclick();
     await expectIndicatorVisible(page);
     await expect(page.locator(INDICATOR)).toHaveClass(/is-below-header/);
-    // أثناء الجلب (قبل اكتماله) لا تُعاد الصفحة إلى الأعلى بعد.
-    expect(await page.evaluate(() => window.scrollY), 'إعادة الأعلى بعد اكتمال التحديث لا قبله')
-      .toBeGreaterThan(0);
+    // الضغطة الأولى بدأت التحديث فوراً (يُقفل الطلب), والثانية ألغت مؤقّت
+    // الضغط المفرد: الجلب التالي هو نفسه المعلّق — لا طلب ثانٍ للضغطة الواحدة.
+    const held = await page.evaluate(() => Boolean((window as unknown as {
+      __aaniRefreshGate?: unknown;
+    }).__aaniRefreshGate));
+    expect(held, 'الضغط المزدوج: دورة واحدة معلّقة لا اثنتان').toBe(true);
+    const requestsBeforeRelease = await refreshEvents(page);
 
     await releaseRefresh(page);
     await expectIndicatorHidden(page);
-    expect(await refreshEvents(page), 'الضغط المزدوج طلب تحديثاً واحداً').toBe(1);
+    // الضغطة الثانية (المنتهية) لا تبدأ طلباً ثانياً بعد إلغاء المؤقّت.
+    await page.waitForTimeout(600);
+    const requestsAfterDblclick = await refreshEvents(page);
+    expect(requestsAfterDblclick, 'الضغطة الثانية ألغت مؤقّت المفردة فلا طلب ثانٍ').toBe(requestsBeforeRelease + 1);
     const after = await queryCounts(page);
     expect(after.posts ?? 0, 'الرئيسية أعادت جلب المنشورات').toBeGreaterThanOrEqual((before.posts ?? 0) + 1);
     // بعد اكتمال التحديث: الرئيسية تعود إلى أعلاها فعلياً ويظهر الشريط والقصص كاملين.
@@ -1213,6 +1241,8 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
   });
 
   test('لا تحديث بالسحب الأفقي ولا باللمس على زر أو حقل', async ({ page }) => {
+    // زر الإضافة في الهيدر زر تفاعلي (إجراؤه افتتاح قائمة النشر) — اللمس عليه
+    // لا يبدأ سحب تحديث، والتمرير من منطقة المحتوى هو الذي يبدأ التحديث.
     const errors = collectPageErrors(page);
     await openApp(page, '/feed');
     await installRefreshGate(page);
@@ -1318,6 +1348,195 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
         await expect(page.locator('.new-view .text-pink-400')).toHaveCount(0);
       }
     }
+    expect(errors).toEqual([]);
+  });
+
+  test('الريلز: هيكل التحميل (Skeleton) يطابق هندسة الريل الحقيقية في مواضعها وأحجامها', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    // أزرار الريل الحقيقية: صف الإعجاب والتعليقات وإعادة النشر والمشاركة والحفظ.
+    const REAL_ACTION_BUTTONS = '.reel-actions-float > button, .reel-actions-float > div.reel-sidebar-button > button';
+    await page.addInitScript(() => {
+      (window as unknown as { __aaniPostsDelayMs?: number }).__aaniPostsDelayMs = 4000;
+    });
+    await openApp(page, '/reels?reels=1');
+
+    // 1) أثناء التحميل: الهيكل مرسوم في المواضع نفسها التي ستظهر فيها العناصر الحقيقية.
+    const skeleton = page.locator('.reels-container [role="status"][aria-label="جارٍ تحميل الريلز"] .reel-slide');
+    await expect(skeleton).toHaveCount(1, { timeout: 30_000 });
+    const skeletonBoxes = await page.evaluate(() => {
+      const slide = document.querySelector<HTMLElement>(
+        '.reels-container [role="status"][aria-label="جارٍ تحميل الريلز"] .reel-slide',
+      );
+      if (!slide) return null;
+      const rectOf = (element: Element | null) => {
+        if (!element) return null;
+        const box = element.getBoundingClientRect();
+        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height };
+      };
+      const actions = slide.querySelector<HTMLElement>('.reel-actions-float');
+      return {
+        slide: rectOf(slide),
+        topBar: rectOf(slide.querySelector('.reel-top-bar')),
+        topButton: rectOf(slide.querySelector('.reel-top-bar .reel-top-button, .reel-top-bar .skeleton-box')),
+        actions: rectOf(actions),
+        actionItems: Array.from(actions?.querySelectorAll('.reel-sidebar-button') ?? []).map(item => rectOf(item)),
+        accountRow: rectOf(slide.querySelector('.reel-account-row')),
+        avatar: rectOf(slide.querySelector('.reel-avatar-frame')),
+        flowPanel: rectOf(slide.querySelector('.reel-flow-panel')),
+        timeline: rectOf(slide.querySelector('.absolute.inset-x-0.bottom-0.z-40')),
+      };
+    });
+    test.skip(!skeletonBoxes, 'الهيكل غير مرسوم');
+    expect(skeletonBoxes!.topBar, 'صف الأزرار العلوي في الهيكل').not.toBeNull();
+    expect(skeletonBoxes!.topButton, 'زر علوي في الهيكل').not.toBeNull();
+    expect(skeletonBoxes!.actions, 'عمود الأزرار العائمة في الهيكل').not.toBeNull();
+    expect(skeletonBoxes!.actionItems.length, 'أزرار التفاعل الخمسة في الهيكل').toBe(5);
+    expect(skeletonBoxes!.avatar, 'صورة الحساب في الهيكل').not.toBeNull();
+    expect(skeletonBoxes!.flowPanel, 'لوحة الوصف في الهيكل').not.toBeNull();
+
+    // 2) بعد وصول المحتوى: الريل الحقيقي في المواضع نفسها.
+    await expect(page.locator('.reels-container .reel-slide').first()).toBeVisible({ timeout: 30_000 });
+    await expect.poll(
+      () => page.locator(REAL_ACTION_BUTTONS).count(),
+      { timeout: 30_000 },
+    ).toBe(5);
+    const realBoxes = await page.evaluate((buttonSelector) => {
+      const slides = Array.from(document.querySelectorAll<HTMLElement>('.reels-container .reel-slide'));
+      const slide = slides.find(element => element.querySelector('.reel-actions-float'));
+      if (!slide) return null;
+      const rectOf = (element: Element | null) => {
+        if (!element) return null;
+        const box = element.getBoundingClientRect();
+        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height };
+      };
+      const actions = slide.querySelector<HTMLElement>('.reel-actions-float');
+      return {
+        slide: rectOf(slide),
+        topBar: rectOf(slide.querySelector('.reel-top-bar')),
+        topButton: rectOf(slide.querySelector('.reel-top-bar .reel-top-button')),
+        actions: rectOf(actions),
+        // كل عنصر تفاعل حقيقي (الزر أو غلافه) لأخذ موضعه وحجمه.
+        actionItems: Array.from(slide.querySelectorAll(buttonSelector))
+          .map(button => rectOf(button.parentElement?.classList.contains('reel-sidebar-button') ? button.parentElement : button)),
+        accountRow: rectOf(slide.querySelector('.reel-account-row')),
+        avatar: rectOf(slide.querySelector('.reel-avatar-frame')),
+        flowPanel: rectOf(slide.querySelector('.reel-flow-panel')),
+        timeline: rectOf(slide.querySelector('.feed-video-timeline')),
+      };
+    }, REAL_ACTION_BUTTONS);
+    expect(realBoxes, 'الريل الحقيقي مرسوم').not.toBeNull();
+    expect(realBoxes!.actionItems.length, 'أزرار التفاعل الحقيقية الخمسة').toBe(5);
+
+    const close = (a: number, b: number, tolerance = 2) => Math.abs(a - b) <= tolerance;
+    expect(close(skeletonBoxes!.slide.top, realBoxes!.slide.top), 'علو الشريحة').toBe(true);
+    expect(close(skeletonBoxes!.slide.height, realBoxes!.slide.height), 'ارتفاع الشريحة').toBe(true);
+    expect(close(skeletonBoxes!.actions.right, realBoxes!.actions!.right), 'حافة عمود الأزرار اليمنى').toBe(true);
+    expect(close(skeletonBoxes!.actions.bottom, realBoxes!.actions!.bottom), 'أسفل عمود الأزرار').toBe(true);
+    expect(close(skeletonBoxes!.actions.width, realBoxes!.actions!.width), 'عرض عمود الأزرار').toBe(true);
+    for (let index = 0; index < 5; index += 1) {
+      const sk = skeletonBoxes!.actionItems[index];
+      const real = realBoxes!.actionItems[index];
+      expect(close(sk.top, real.top), `موضع الزر ${index + 1} الرأسي`).toBe(true);
+      expect(close(sk.bottom, real.bottom), `حد الزر ${index + 1} السفلي`).toBe(true);
+      expect(close(sk.left, real.left), `حافة الزر ${index + 1} اليسرى`).toBe(true);
+    }
+    expect(close(skeletonBoxes!.avatar.width, realBoxes!.avatar!.width), 'عرض صورة الحساب').toBe(true);
+    expect(close(skeletonBoxes!.avatar.height, realBoxes!.avatar!.height), 'ارتفاع صورة الحساب').toBe(true);
+    expect(close(skeletonBoxes!.avatar.top, realBoxes!.avatar!.top), 'موضع صورة الحساب').toBe(true);
+    expect(close(skeletonBoxes!.accountRow.width, realBoxes!.accountRow!.width), 'عرض صف الحساب').toBe(true);
+    expect(close(skeletonBoxes!.flowPanel.top, realBoxes!.flowPanel!.top), 'موضع لوحة الوصف').toBe(true);
+    expect(close(skeletonBoxes!.flowPanel.height, realBoxes!.flowPanel!.height), 'ارتفاع لوحة الوصف').toBe(true);
+    expect(close(skeletonBoxes!.topBar.top, realBoxes!.topBar!.top), 'موضع الشريط العلوي').toBe(true);
+    expect(close(skeletonBoxes!.topBar.left, realBoxes!.topBar!.left), 'حافة الشريط العلوي').toBe(true);
+    expect(close(skeletonBoxes!.topBar.right, realBoxes!.topBar!.right), 'الحافة الأخرى للشريط العلوي').toBe(true);
+    expect(close(skeletonBoxes!.topButton.width, realBoxes!.topButton!.width), 'حجم الزر العلوي').toBe(true);
+    expect(close(skeletonBoxes!.topButton.height, realBoxes!.topButton!.height), 'ارتفاع الزر العلوي').toBe(true);
+    expect(skeletonBoxes!.timeline, 'شريط تقدم الفيديو في الهيكل').not.toBeNull();
+    if (realBoxes!.timeline) {
+      expect(close(skeletonBoxes!.timeline!.top, realBoxes!.timeline.top), 'موضع شريط التقدم').toBe(true);
+      expect(close(skeletonBoxes!.timeline!.height, realBoxes!.timeline.height), 'سماكة شريط التقدم').toBe(true);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test('الرئيسية: السحب للتحديث من أي مكان في مساحة المحتوى (منتصف، يمين، يسار، منشور، فراغ)', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 4 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    const eventsAfterLoad = await refreshEvents(page);
+
+    // السحب للتحديث من أي مكان في مساحة محتوى الرئيسية: الماء (منتصف، يمين،
+    // يسار، فوق منشور، على المساحة الفارغة) — كله من قسم المحتوى نفسه عند
+    // بداية الصفحة. الوحيدة المستثناة هي العناصر التفاعلية (زر/رابط/حقل/قصص).
+    const feedTargets: Array<{ name: string; selector: string; from: { x: number; y: number }; to: { x: number; y: number } }> = [
+      { name: 'منتصف الشاشة', selector: '.new-view', from: { x: 180, y: 300 }, to: { x: 180, y: 440 } },
+      { name: 'يمين الشاشة', selector: '.new-view', from: { x: 330, y: 300 }, to: { x: 330, y: 440 } },
+      { name: 'يسار الشاشة', selector: '.new-view', from: { x: 20, y: 300 }, to: { x: 20, y: 440 } },
+      { name: 'فوق منشور', selector: '.new-view .post-card', from: { x: 180, y: 320 }, to: { x: 180, y: 460 } },
+      { name: 'المساحة الفارغة', selector: '.new-view', from: { x: 180, y: 560 }, to: { x: 180, y: 700 } },
+    ];
+    for (const target of feedTargets) {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await holdRefresh(page);
+      const result = await touchDrag(page, {
+        targetSelector: target.selector,
+        from: target.from,
+        to: target.to,
+        steps: 6,
+      });
+      test.skip(result !== 'dispatched', `synthetic touch unavailable: ${result}`);
+      await expect.poll(
+        () => page.evaluate(() => (window as unknown as { __aaniRefreshEvents?: number }).__aaniRefreshEvents ?? 0),
+        { timeout: 5_000 },
+      ).toBe(eventsAfterLoad + feedTargets.indexOf(target) + 1);
+      await releaseRefresh(page);
+      await expectIndicatorHidden(page);
+      expect(await page.evaluate(() => window.scrollY), `${target.name}: لا تمرير بسبب الإيماءة`).toBe(0);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test('تعطيل التفاعل: السحب القصير والافقي لا يحدّث والأزرار والروابط تعمل بلمسة واحدة', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 4 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    const eventsAfterLoad = await refreshEvents(page);
+
+    // سحب قصير (أقل من عتبة 72px): لا تحديث.
+    await holdRefresh(page);
+    const short = await touchDrag(page, {
+      targetSelector: '.new-view',
+      from: { x: 180, y: 300 },
+      to: { x: 180, y: 340 },
+      steps: 4,
+    });
+    test.skip(short !== 'dispatched', `synthetic touch unavailable: ${short}`);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'السحب القصير لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    // سحب أفقي (Δx كبير، Δy أقل من 0.55 من المحور): لا تحديث.
+    await holdRefresh(page);
+    const horizontal = await touchDrag(page, {
+      targetSelector: '.new-view',
+      from: { x: 20, y: 300 },
+      to: { x: 300, y: 380 },
+      steps: 6,
+    });
+    test.skip(horizontal !== 'dispatched', `synthetic touch unavailable: ${horizontal}`);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'السحب الأفقي لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    // عنصر تفاعلي: رابط/زر داخل المحتوى يبقى يعمل بلمسة واحدة (ولا يتحول لسحب تحديث).
+    const likeButton = page.locator('.post-card button[aria-label="إعجاب"], .post-card button[aria-label="إلغاء الإعجاب"]').first();
+    await expect(likeButton).toBeVisible({ timeout: 15_000 });
+    await likeButton.click();
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(await refreshEvents(page), 'الضغط على زر لا يبدأ تحديثاً').toBe(eventsAfterLoad);
     expect(errors).toEqual([]);
   });
 
