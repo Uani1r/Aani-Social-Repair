@@ -815,7 +815,8 @@ test.describe('عرض وسائط الستوري وأبرز القصص مطابق
       if (!header) throw new Error('story header missing');
       const avatar = header.querySelector<HTMLElement>('div[style*="position: relative"]');
       const identity = header.querySelector<HTMLElement>('.story-header-identity');
-      const chip = header.querySelector<HTMLElement>('div[dir="ltr"]');
+      const chip = Array.from(header.querySelectorAll<HTMLElement>('div[dir="ltr"]'))
+        .find(element => (element.textContent ?? '').trim().startsWith('@'));
       if (!avatar || !identity || !chip) throw new Error('reshare identity elements missing');
       const avatarRect = avatar.getBoundingClientRect();
       const identityRect = identity.getBoundingClientRect();
