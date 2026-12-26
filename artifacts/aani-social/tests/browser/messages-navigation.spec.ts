@@ -404,6 +404,7 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     }, { timeout: 20_000 });
     await seedThreads(page);
 
+    // فتح أليس والتمرير إلى 1000.
     await page.locator('#enter-conversation-alice').click();
     await expect(page).toHaveURL('/messages/alice');
     await page.waitForTimeout(1000);
@@ -413,27 +414,7 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     });
     await page.waitForTimeout(1000);
 
-    await page.locator('#open-direct-link-bob').click();
-    await expect(page).toHaveURL('/messages/bob');
-    await page.waitForTimeout(1000);
-    await page.evaluate(() => {
-      const list = document.querySelector('.messages-thread-list') as HTMLElement | null;
-      if (list) list.scrollTop = 2000;
-    });
-    await page.waitForTimeout(1000);
-
-    const aliceSaved = await page.evaluate(() =>
-      JSON.parse(sessionStorage.getItem('aani.screen-state.v1:' + encodeURIComponent('user-1') + ':' + encodeURIComponent('thread-scroll:alice')) || 'null'),
-    );
-    const bobSaved = await page.evaluate(() =>
-      JSON.parse(sessionStorage.getItem('aani.screen-state.v1:' + encodeURIComponent('user-1') + ':' + encodeURIComponent('thread-scroll:bob')) || 'null'),
-    );
-    expect(aliceSaved).toBe(1000);
-    expect(bobSaved).toBe(2000);
-  });
-    await page.waitForTimeout(1000);
-
-    // الانتقال إلى بوب والتمرير إلى 600.
+    // الانتقال إلى بوب والتمرير إلى 2000.
     await page.locator('#open-direct-link-bob').click();
     await expect(page).toHaveURL('/messages/bob');
     await page.waitForTimeout(1000);
@@ -453,7 +434,7 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     expect(aliceSaved).toBe(1000);
     expect(bobSaved).toBe(2000);
 
-    // إعادة تحميل ثم فتح أليس: استعادة 300.
+    // إعادة تحميل ثم فتح أليس: استعادة 1000.
     await page.goto('/messages-navigation-test.html', { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => {
       const el = document.getElementById('messages-nav-harness');
@@ -466,7 +447,7 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     const aliceScroll = await page.evaluate(() => (document.querySelector('.messages-thread-list') as HTMLElement | null)?.scrollTop ?? -1);
     expect(aliceScroll).toBe(1000);
 
-    // إعادة تحميل ثم فتح بوب: استعادة 600.
+    // إعادة تحميل ثم فتح بوب: استعادة 2000.
     await page.goto('/messages-navigation-test.html', { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => {
       const el = document.getElementById('messages-nav-harness');
