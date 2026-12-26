@@ -328,7 +328,7 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
     expect(emptyInfo.panelText).not.toContain('بغداد');
   });
 
-  test('أزرار التفاعل الخمسة عائمة على يمين الريل في عمود، وزر الخيارات على يسار صف الحساب بمحاذاة الصورة', async ({ page }) => {
+  test('أزرار التفاعل الخمسة عائمة على يمين الريل في عمود، وزر الخيارات على يمين صف الحساب بمحاذاة الصورة', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const pageErrors = collectPageErrors(page);
     await openSoundSurface(page, 'reels');
@@ -403,6 +403,7 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
         optionsStyle: {
           position: optionsStyle.position,
           left: optionsStyle.left,
+          right: optionsStyle.right,
           width: optionsStyle.width,
           height: optionsStyle.height,
           zIndex: optionsStyle.zIndex,
@@ -503,7 +504,8 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
     expect(Number.parseFloat(layout.optionsStyle.height), `ارتفاع زر الخيارات 28 ${label}`).toBeCloseTo(28, 0);
     expect(layout.optionsStyle.zIndex, `z-index زر الخيارات ${label}`).toBe('50');
     expect(layout.optionsStyle.pointerEvents, `زر الخيارات قابل للنقر ${label}`).toBe('auto');
-    closeToPx(layout.options.left, layout.accountRow.left, `زر الخيارات على يسار الصف ${label}`);
+    expect(layout.optionsStyle.right, `زر الخيارات على يمين الصف ${label}`).toBe('0px');
+    closeToPx(layout.options.right, layout.accountRow.right, `حافة الزر اليمنى = حافة الصف اليمنى ${label}`);
 
     // 4.b) أيقونة MoreVertical الأصلية وحدها ظاهرة 20×20، و::before لا يرسم شيئاً.
     expect(layout.optionsSvgCount, `أيقونة SVG واحدة فقط في زر الخيارات ${label}`).toBe(1);
@@ -518,11 +520,9 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
     expect(layout.optionsBeforeDisplay, `display ::before في زر الخيارات none ${label}`).toBe('none');
     expect(layout.optionsBeforeContent, `content ::before في زر الخيارات none ${label}`).toBe('none');
 
-    // 5) مركز زر الخيارات عمودياً = مركز صورة الحساب، وعلى يسار الصورة والاسم في RTL.
+    // 5) مركز زر الخيارات عمودياً = مركز صورة الحساب، وعلى يمين الصورة بفاصل 8px.
     closeToPx(centerY(layout.options), centerY(layout.avatar), `محاذاة زر الخيارات مع الصورة ${label}`);
-    expect(layout.options.right, `يسار الصورة ${label}`).toBeLessThanOrEqual(layout.avatar.left + 1);
-    expect(layout.options.right, `يسار الاسم ${label}`).toBeLessThanOrEqual(layout.name.left + 1);
-    expect(layout.options.right, `يسار اسم المستخدم ${label}`).toBeLessThanOrEqual(layout.username.left + 1);
+    closeToPx(layout.options.left - layout.avatar.right, 8, `المسافة بين الزر والصورة 8px ${label}`);
 
     // 6) عدم تداخل زر الخيارات مع الصورة أو النصوص المرئية.
     const overlaps = (a: { left: number; right: number; top: number; bottom: number }, b: { left: number; right: number; top: number; bottom: number }) => (
@@ -532,10 +532,11 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
     expect(overlaps(layout.options, layout.name), `لا تداخل مع الاسم ${label}`).toBe(false);
     expect(overlaps(layout.options, layout.username), `لا تداخل مع اسم المستخدم ${label}`).toBe(false);
 
-    // 7) صورة الحساب والاسم بموضعهما الأساسي: الصورة يمين الصف 32×32 والاسم ملاصق لها بفاصل 8.
+    // 7) الصورة تحركت 36px يساراً، والاسم واسم المستخدم يبقيان على فاصل 8px منها.
     closeToPx(layout.avatar.width, 32, `عرض الصورة ثابت ${label}`);
     closeToPx(layout.avatar.height, 32, `ارتفاع الصورة ثابت ${label}`);
-    closeToPx(layout.avatar.right, layout.section.right - 16, `موضع الصورة الأساسي ${label}`);
+    closeToPx(layout.avatar.right, layout.section.right - 16 - 36, `موضع الصورة الجديد ${label}`);
+    closeToPx(layout.section.right - 16 - layout.avatar.right, 36, `الصورة تحركت 36px يساراً ${label}`);
     closeToPx(layout.name.right, layout.avatar.left - 8, `موضع الاسم الأساسي ${label}`);
     closeToPx(layout.username.right, layout.avatar.left - 8, `موضع اسم المستخدم الأساسي ${label}`);
 

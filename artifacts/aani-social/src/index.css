@@ -1760,6 +1760,7 @@ a:active > .aani-notifications-card {
   min-height: 32px;
   align-items: center;
   gap: 8px;
+  padding-right: 36px;
 }
 
 .reel-avatar-frame,
@@ -1780,7 +1781,7 @@ a:active > .aani-notifications-card {
   min-width: 0;
   flex: 1 1 auto;
   gap: 2px;
-  padding-left: 32px;
+  padding-left: 0;
 }
 
 .reel-account-name {
@@ -1989,7 +1990,8 @@ a:active > .aani-notifications-card {
 
 .reel-account-options-trigger {
   position: absolute;
-  left: 0;
+  right: 0;
+  left: auto;
   top: 50%;
   transform: translateY(-50%);
   width: 28px !important;
