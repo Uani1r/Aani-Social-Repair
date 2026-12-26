@@ -897,6 +897,8 @@ jobs:
       - name: Start local Supabase services (Postgres, Auth, REST, Realtime)
         run: |
           set -euo pipefail
+          docker rm -f $(docker ps -aq) 2>/dev/null || true
+          sudo fuser -k 54321/tcp 54322/tcp 54323/tcp 54324/tcp 54329/tcp 2>/dev/null || true
           mkdir -p "$RUNNER_TEMP/aani-supabase"
           cd "$RUNNER_TEMP/aani-supabase"
           supabase init --force
