@@ -483,14 +483,24 @@ export default function AccountsSection() {
                     style={{ background: 'none', border: 0, padding: 0, textAlign: 'right', cursor: 'pointer' }}
                     onClick={() => setDetailsFor(row)}
                   >
-                    <FitSingleLineName
-                      text={displayName(row.full_name, row.username)}
-                      className="min-w-0 flex-1"
-                      contentClassName="aani-console-row__name-text"
+                    <span
+                      className={`${row.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                      data-name-row="true"
                     >
-                      {displayName(row.full_name, row.username)}
-                    </FitSingleLineName>
-                    {row.is_verified ? <VerifiedBadge /> : null}
+                      <FitSingleLineName
+                        text={displayName(row.full_name, row.username)}
+                        className={`min-w-0 max-w-full${row.is_verified === true ? ' user-identity-name' : ''}`}
+                        contentClassName="aani-console-row__name-text text-right"
+                        keepBadgeInline={row.is_verified === true}
+                      >
+                        {displayName(row.full_name, row.username)}
+                      </FitSingleLineName>
+                      {row.is_verified === true ? (
+                        <span className="user-identity-badge">
+                          <VerifiedBadge />
+                        </span>
+                      ) : null}
+                    </span>
                   </button>
                   <span className="aani-console-row__meta">
                     {displayUsername(row.username)}
@@ -696,13 +706,25 @@ export default function AccountsSection() {
       <ConsoleModal
         open={detailsFor !== null}
         title={detailsFor ? (
-          <FitSingleLineName
-            text={displayName(detailsFor.full_name, detailsFor.username)}
-            className="min-w-0 max-w-full"
-            contentClassName="text-[16px] font-bold"
+          <span
+            className={`${detailsFor.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+            data-name-row="true"
+            data-testid="account-details-title"
           >
-            {displayName(detailsFor.full_name, detailsFor.username)}
-          </FitSingleLineName>
+            <FitSingleLineName
+              text={displayName(detailsFor.full_name, detailsFor.username)}
+              className={`min-w-0 max-w-full${detailsFor.is_verified === true ? ' user-identity-name' : ''}`}
+              contentClassName="text-[16px] font-bold"
+              keepBadgeInline={detailsFor.is_verified === true}
+            >
+              {displayName(detailsFor.full_name, detailsFor.username)}
+            </FitSingleLineName>
+            {detailsFor.is_verified === true ? (
+              <span className="user-identity-badge">
+                <VerifiedBadge />
+              </span>
+            ) : null}
+          </span>
         ) : 'بيانات المستخدم'}
         onClose={() => setDetailsFor(null)}
       >
@@ -713,13 +735,25 @@ export default function AccountsSection() {
             <div className="aani-console-inline" data-name-row="true">
               <ConsoleAvatar url={details.avatarUrl} size={56} />
               <div className="aani-console-row__main">
-                <FitSingleLineName
-                  text={displayName(details.fullName, details.username)}
-                  className="min-w-0 max-w-full"
-                  contentClassName="aani-console-row__name-text"
+                <span
+                  className={`${details.verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                  data-name-row="true"
+                  data-testid="account-details-name"
                 >
-                  {displayName(details.fullName, details.username)}
-                </FitSingleLineName>
+                  <FitSingleLineName
+                    text={displayName(details.fullName, details.username)}
+                    className={`min-w-0 max-w-full${details.verified === true ? ' user-identity-name' : ''}`}
+                    contentClassName="aani-console-row__name-text"
+                    keepBadgeInline={details.verified === true}
+                  >
+                    {displayName(details.fullName, details.username)}
+                  </FitSingleLineName>
+                  {details.verified === true ? (
+                    <span className="user-identity-badge">
+                      <VerifiedBadge />
+                    </span>
+                  ) : null}
+                </span>
                 <span className="aani-console-row__meta">{displayUsername(details.username)}</span>
                 {details.isDeactivated ? <StatusPill>موقوف ذاتياً</StatusPill> : null}
               </div>

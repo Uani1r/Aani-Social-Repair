@@ -1133,5 +1133,72 @@ for (const viewport of VIEWPORTS) {
       );
       expect(label, 'وصف صندوق التمرير يحمل إرشاد السحب').toContain('اسحب أفقياً');
     });
+
+    test('أسماء الحسابات الإنجليزية تبدأ من اليمين مع بقاء ترتيب الحروف', async ({ page }) => {
+      await openNameCases(page);
+      const cases: Array<{ id: string; expected: string; dir: string }> = [
+        { id: 'short-arabic', expected: 'علي', dir: 'rtl' },
+        { id: 'long-english', expected: 'Maximilian Alexander Montgomery', dir: 'ltr' },
+        { id: 'mixed', expected: 'علي Ali محمد 2000', dir: 'auto' },
+      ];
+      for (const item of cases) {
+        const box = page.locator(
+          `[data-testid="identity"][data-case="${item.id}"] .user-identity-name[data-name-fit]`,
+        );
+        await expect(box).toHaveCount(1);
+        const info = await box.evaluate((el) => {
+          const content = el.querySelector('.name-fit-content');
+          const contentRect = (content ?? el).getBoundingClientRect();
+          const boxRect = el.getBoundingClientRect();
+          return {
+            textAlign: getComputedStyle(el).textAlign,
+            dir: el.getAttribute('dir'),
+            text: (el.textContent ?? '').trim(),
+            rightGap: boxRect.right - contentRect.right,
+          };
+        });
+        expect(info.textAlign, `${item.id}: المحاذاة إلى اليمين`).toBe('right');
+        expect(info.dir, `${item.id}: اتجاه الحروف`).toBe(item.dir);
+        expect(info.text, `${item.id}: النص بترتيبه`).toContain(item.expected);
+        expect(info.rightGap, `${item.id}: الاسم يبدأ من اليمين`).toBeLessThanOrEqual(1.5);
+      }
+
+      await openMessagesAuthNames(page);
+      const item = page
+        .locator('.messages-chat-item')
+        .filter({ hasText: 'Maximilian Alexander Montgomery' });
+      const box = item.locator('.messages-chat-name [data-name-fit]');
+      await expect(box).toHaveCount(1);
+      const info = await box.evaluate((el) => {
+        const content = el.querySelector('.name-fit-content');
+        const contentRect = (content ?? el).getBoundingClientRect();
+        const boxRect = el.getBoundingClientRect();
+        return {
+          textAlign: getComputedStyle(el).textAlign,
+          dir: el.getAttribute('dir'),
+          text: (el.textContent ?? '').trim(),
+          rightGap: boxRect.right - contentRect.right,
+        };
+      });
+      expect(info.textAlign, 'اسم المحادثة الإنجليزية بمحاذاة اليمين').toBe('right');
+      expect(info.dir, 'اتجاه حروف الاسم الإنجليزي').toBe('ltr');
+      expect(info.text, 'الاسم الإنجليزي بترتيبه').toContain('Maximilian Alexander Montgomery');
+      expect(info.rightGap, 'اسم المحادثة يبدأ من اليمين').toBeLessThanOrEqual(1.5);
+
+      // رأس المحادثة: الاسم أيضاً بمحاذاة اليمين واتجاهه ltr بلا انقلاب.
+      await item.click();
+      const header = page.locator('.messages-thread-header');
+      await expect(header).toBeVisible({ timeout: 20_000 });
+      const headerBox = header.locator('.user-identity-name[data-name-fit]');
+      await expect(headerBox).toHaveCount(1);
+      const headerInfo = await headerBox.evaluate((el) => ({
+        textAlign: getComputedStyle(el).textAlign,
+        dir: el.getAttribute('dir'),
+        text: (el.textContent ?? '').trim(),
+      }));
+      expect(headerInfo.textAlign, 'اسم رأس المحادثة بمحاذاة اليمين').toBe('right');
+      expect(headerInfo.dir, 'اتجاه اسم رأس المحادثة').toBe('ltr');
+      expect(headerInfo.text).toContain('Maximilian Alexander Montgomery');
+    });
   });
 }

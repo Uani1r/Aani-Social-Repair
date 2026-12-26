@@ -25,6 +25,7 @@ import {
 } from '../../console/format';
 import { consolePostsList, consolePromotionLog } from '../../services/console';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import { recommendPost, unrecommendPost } from '../../services/rpc';
 import { useMediaUrl } from '@/lib/mediaAccess';
 import {
@@ -218,13 +219,24 @@ export default function ContentSection() {
                     <PostThumb url={row.media_url} />
                     <div className="aani-console-row__main">
                       <span className="aani-console-row__name">
-                        <FitSingleLineName
-                          text={displayName(row.author_full_name, row.author_username)}
-                          className="min-w-0 max-w-full"
-                          contentClassName="aani-console-row__name-text"
+                        <span
+                          className={`${row.author_is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
+                          data-name-row="true"
                         >
-                          {displayName(row.author_full_name, row.author_username)}
-                        </FitSingleLineName>
+                          <FitSingleLineName
+                            text={displayName(row.author_full_name, row.author_username)}
+                            className={`min-w-0 max-w-full${row.author_is_verified === true ? ' user-identity-name' : ''}`}
+                            contentClassName="aani-console-row__name-text text-right"
+                            keepBadgeInline={row.author_is_verified === true}
+                          >
+                            {displayName(row.author_full_name, row.author_username)}
+                          </FitSingleLineName>
+                          {row.author_is_verified === true ? (
+                            <span className="user-identity-badge">
+                              <VerifiedBadge />
+                            </span>
+                          ) : null}
+                        </span>
                         <span className="aani-console-row__meta">{displayUsername(row.author_username)}</span>
                       </span>
                       <span className="aani-console-row__text" data-testid="content-post-text">

@@ -42,6 +42,7 @@ import {
   revokePermission,
 } from '../../services/rpc';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import {
   ConsoleAvatar,
   ConsoleButton,
@@ -300,14 +301,23 @@ export default function RolesSection() {
                 >
                   <ConsoleAvatar url={account.avatarUrl} />
                   <div className="aani-console-row__main">
-                    <span className="aani-console-row__name">
+                    <span
+                      className={`${account.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row aani-console-row__name min-w-0`}
+                      data-name-row="true"
+                    >
                       <FitSingleLineName
                         text={displayAccountName(account.fullName, account.username, account.email)}
-                        className="min-w-0 max-w-full"
+                        className={`min-w-0 max-w-full${account.is_verified === true ? ' user-identity-name' : ''}`}
                         contentClassName="aani-console-row__name-text"
+                        keepBadgeInline={account.is_verified === true}
                       >
                         {displayAccountName(account.fullName, account.username, account.email)}
                       </FitSingleLineName>
+                      {account.is_verified === true ? (
+                        <span className="user-identity-badge">
+                          <VerifiedBadge />
+                        </span>
+                      ) : null}
                     </span>
                     <span className="aani-console-row__meta">{displayUsername(account.username)}</span>
                     {account.username === null && account.fullName === null ? (

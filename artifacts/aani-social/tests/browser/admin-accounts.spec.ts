@@ -290,6 +290,39 @@ test.describe('تبديل التعطيل والتوثيق من الزر نفسه
 });
 
 
+test.describe('شارة التوثيق في تفاصيل الحساب 390×844', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('تظهر في العنوان وبجانب الاسم عند is_verified وتختفي عند false', async ({ page }) => {
+    await openAccounts(page);
+
+    const modal = page.locator(MODAL);
+    const title = modal.locator('[data-testid="account-details-title"]');
+    const detailsName = modal.locator('[data-testid="account-details-name"]');
+
+    // «Account 21»: is_verified = true في بيانات الخادم.
+    const verifiedRow = page.locator(`${ROWS}[data-name="Account 21"]`);
+    await expect(verifiedRow).toBeVisible();
+    await verifiedRow.locator('.aani-console-row__name').click();
+    await expect(modal).toBeVisible();
+    await expect(title.locator('[data-testid="verified-badge"]')).toHaveCount(1);
+    await expect(detailsName.locator('[data-testid="verified-badge"]')).toHaveCount(1);
+    await expect(title).toHaveCSS('column-gap', '4px');
+    await expect(detailsName).toHaveCSS('column-gap', '4px');
+
+    // «Item 24»: is_verified = false في بيانات الخادم.
+    await modal.getByRole('button', { name: 'رجوع' }).click();
+    await expect(modal).toHaveCount(0);
+    const unverifiedRow = page.locator(`${ROWS}[data-name="Item 24"]`);
+    await expect(unverifiedRow).toBeVisible();
+    await unverifiedRow.locator('.aani-console-row__name').click();
+    await expect(modal).toBeVisible();
+    await expect(title.locator('[data-testid="verified-badge"]')).toHaveCount(0);
+    await expect(detailsName.locator('[data-testid="verified-badge"]')).toHaveCount(0);
+    await expect(modal).toContainText('غير موثّق');
+  });
+});
+
 // نافذة تأكيد وسام الوردة تُفتح من **داخل** تفاصيل الحساب (لا من قائمة ⋯ التي
 // تُغلق قبل التأكيد)، فكانت طبقتها المضمّنة (60) تحت بوابة النافذة
 // (2147483000): تُركَّب ولا تُرى. هذا الاختبار يقيس الطبقة المحسوبة في الصفحة

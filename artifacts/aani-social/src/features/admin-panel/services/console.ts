@@ -366,7 +366,15 @@ export function consolePermissionAccounts(
   return callConsoleRpc(
     CONSOLE_PERMISSION_ACCOUNTS_RPC,
     { p_search: search || null, p_limit: limit, p_offset: offset },
-    asPage<AdminPermissionAccountPage>,
+    (data) => {
+      if (!isRecord(data) || !Array.isArray(data.rows)) return null;
+      const rows = data.rows.map((row) => {
+        if (!isRecord(row)) return null;
+        return { ...row, is_verified: row.is_verified === true };
+      });
+      if (rows.some((row) => row === null)) return null;
+      return { ...data, rows } as unknown as AdminPermissionAccountPage;
+    },
   );
 }
 

@@ -1132,6 +1132,12 @@ body.aani-chrome-hidden .topbar {
   overflow: visible;
 }
 
+/* أسماء الحسابات: محاذاة بصرية إلى اليمين دائماً حتى مع النص اللاتيني، مع
+   إبقاء اتجاه الحروف كما يحسبه FitSingleLineName (لا انقلاب للإنجليزية). */
+.name-fit-box {
+  text-align: right;
+}
+
 .name-fit-content {
   white-space: nowrap;
 }
