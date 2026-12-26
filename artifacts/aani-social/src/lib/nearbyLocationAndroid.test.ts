@@ -7,11 +7,13 @@
  *  3. الرفض: يبقى مطفأً، بلا حلقة طلب تلقائية (نداء واحد للطلب).
  *  4. تعذر الطلب (استثناء): يُعاد الفحص أيضاً ولا يُدّعى التشغيل.
  *  5. الرفض يبقي enabled=false بلا استدعاء طلب الموقع/الحفظ.
- *  6. دورة النقرات: ensureService يعيد false → service-disabled منفصلة عن denied.
- *  7. دورة الموافقة الكاملة: ensureService يعيد true ثم request ثم save ثم located.
- *  8. فشل الحفظ لا يُعتبر الموقع محفوظاً حتى بعد تشغيل GPS.
- *  9. إذن التطبيق مرفوض مع GPS يعمل → denied برسالة الإذن.
- * 10. الواجهة لا تعيد طلب نافذة النظام من التحديث الدوري/Realtime.
+ *  6. فشل الفحص الفعلي لا يُعتبر مفعّلاً ولا يتجاوز طلب التفعيل؛ وعدم توفر
+ *     الجسر (ويب/iOS) يبقي المسار القديم enabled=true.
+ *  7. فتح الشاشة: لا يُعتمد كاش/موقع قديم عند توقف الخدمة.
+ *  8. دورة الموافقة الكاملة: ensureService يعيد true ثم request ثم save ثم located.
+ *  9. فشل الحفظ لا يُعتبر الموقع محفوظاً حتى بعد تشغيل GPS.
+ * 10. إذن التطبيق مرفوض مع GPS يعمل → denied برسالة الإذن.
+ * 11. الواجهة لا تعيد طلب نافذة النظام من التحديث الدوري/Realtime.
  */
 
 import assert from 'node:assert/strict';
@@ -26,10 +28,11 @@ import {
   LOCATION_DENIED_MESSAGE,
   LOCATION_SAVE_FAILED_MESSAGE,
   LOCATION_SERVICE_DISABLED_MESSAGE,
+  resolveNearbyOpenPlan,
   runNearbyLocationRequest,
 } from './nearbyLocationFlow';
 import { phaseMessage } from './nearbyLocationPolicy';
-import type { NearbyCoords } from './nearbyLocation';
+import type { NearbyCoords, NearbyRegion } from './nearbyLocation';
 
 const coords: NearbyCoords = { latitude: 33.3, longitude: 44.4, accuracy: 12, timestamp: 1 };
 
@@ -110,10 +113,104 @@ test('تعذر عرض نافذة النظام (استثناء): يبقى الم�
   assert.deepEqual(result, { enabled: false, prompted: true });
 });
 
+test('فشل الفحص الفعلي لا يُعتبر مفعّلاً ولا يتجاوز طلب التفعيل', async () => {
+  let checks = 0;
+  let requests = 0;
+  const bridge = {
+    checkLocationService: async () => {
+      checks += 1;
+      throw new Error('LocationManager unavailable');
+    },
+    requestLocationSettings: async () => {
+      requests += 1;
+      return { enabled: true };
+    },
+  };
+  const result = await ensureAndroidLocationService(bridge);
+  assert.deepEqual(result, { enabled: false, prompted: true });
+  assert.equal(requests, 1);
+  assert.equal(checks, 2);
+});
+
+test('فشل الجسر في الفحص بعد الطلب: لا ندّعي أن GPS مفعّل', async () => {
+  const bridge = {
+    checkLocationService: async () => {
+      throw new Error('bridge failure');
+    },
+    requestLocationSettings: async () => ({ enabled: false }),
+  };
+  const result = await ensureAndroidLocationService(bridge);
+  assert.deepEqual(result, { enabled: false, prompted: true });
+});
+
 test('خارج Android (لا جسر): enabled=true بلا أي نداء', async () => {
   assert.equal(createAndroidLocationServiceBridge({ isAvailable: () => false }), null);
+  // داخل Android لكن بلا الإضافة الأصلية (نسخة أقدم): لا جسر أيضاً.
+  assert.equal(createAndroidLocationServiceBridge({
+    isAvailable: () => true,
+    isPluginAvailable: () => false,
+  }), null);
   const result = await ensureAndroidLocationService(null);
   assert.deepEqual(result, { enabled: true, prompted: false });
+});
+
+test('فتح الشاشة وخدمة الموقع متوقفة: طلب التفعيل أولاً ولا يُعتمد موقع/كاش قديم', async () => {
+  const events: string[] = [];
+  const region: NearbyRegion = {
+    governorate: { id: 'g1', nameAr: 'بغداد' },
+    district: null,
+    subDistrict: null,
+  };
+  const plan = await resolveNearbyOpenPlan({
+    ensureService: async () => {
+      events.push('ensure-service');
+      return { enabled: false };
+    },
+    readCached: () => {
+      events.push('read-cached');
+      return region;
+    },
+    readSaved: async () => {
+      events.push('read-saved');
+      return region;
+    },
+  });
+  assert.deepEqual(plan, { action: 'service-disabled' });
+  assert.deepEqual(events, ['ensure-service']);
+});
+
+test('فتح الشاشة وخدمة الموقع مفعّلة: الكاش الحديث ثم المحفوظ ثم الطلب الفعلي', async () => {
+  const cachedRegion: NearbyRegion = {
+    governorate: { id: 'g1', nameAr: 'بغداد' },
+    district: null,
+    subDistrict: null,
+  };
+  const savedRegion: NearbyRegion = {
+    governorate: { id: 'g2', nameAr: 'البصرة' },
+    district: null,
+    subDistrict: null,
+  };
+
+  const cachedPlan = await resolveNearbyOpenPlan({
+    ensureService: async () => ({ enabled: true }),
+    readCached: () => cachedRegion,
+    readSaved: async () => savedRegion,
+  });
+  assert.deepEqual(cachedPlan, { action: 'cached', region: cachedRegion });
+
+  const savedPlan = await resolveNearbyOpenPlan({
+    ensureService: async () => ({ enabled: true }),
+    readCached: () => null,
+    readSaved: async () => savedRegion,
+  });
+  assert.deepEqual(savedPlan, { action: 'saved', region: savedRegion });
+
+  const locatePlan = await resolveNearbyOpenPlan({
+    ensureService: async () => ({ enabled: true }),
+    readCached: () => null,
+    readSaved: async () => null,
+  });
+  assert.deepEqual(locatePlan, { action: 'locate' });
 });
 
 test('رفض تشغيل GPS: حالة service-disabled ورسالتها، ولا طلب موقع ولا حفظ', async () => {
@@ -193,8 +290,8 @@ test('فشل الحفظ بعد تشغيل GPS: لا يُعتبر الموقع م
 
 test('التحديث الدوري وRealtime لا يستدعيان طلب تفعيل GPS', () => {
   const sheet = readFileSync(new URL('../components/NearbyUsersSheet.tsx', import.meta.url), 'utf8');
-  // ensureService يُمرَّر فقط داخل مساري locate/resetLocation.
-  assert.equal(sheet.match(/ensureService:\s*ensureLocationService/g)?.length, 2);
+  // ensureService يُمرَّر في locate وresetLocation وفتح الشاشة (قرار الموقع الحالي).
+  assert.equal(sheet.match(/ensureService:\s*ensureLocationService/g)?.length, 3);
   // فحص القائمة الدوري وهاندلر Realtime يستدعيان refresh فقط.
   const intervalBlock = sheet.slice(sheet.indexOf('const interval = window.setInterval'), sheet.indexOf('}, REFRESH_INTERVAL_MS);'));
   assert.match(intervalBlock, /void refresh\(\);/);

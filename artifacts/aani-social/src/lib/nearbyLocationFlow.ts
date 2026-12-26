@@ -8,7 +8,7 @@
  * للتعافي برسالة عربية وإعادة المحاولة أو الاختيار اليدوي.
  */
 
-import type { NearbyCoords } from '@/lib/nearbyLocation';
+import type { NearbyCoords, NearbyRegion } from '@/lib/nearbyLocation';
 
 export const LOCATION_REQUEST_LABEL = 'السماح بتحديد موقعي';
 export const LOCATION_RETRY_LABEL = 'إعادة المحاولة';
@@ -51,6 +51,39 @@ export type NearbyLocationRequestOutcome =
   | { status: 'denied' | 'failed' | 'service-disabled'; coords: null; message: string };
 
 /**
+ * قرار فتح شاشة «الأشخاص القريبون»: خدمة Android أولاً، ثم الكاش الحديث،
+ * ثم الموقع المحفوظ الحديث، وإلا طلب موقع فعلي. لا يُعتمد كاش أو موقع محفوظ
+ * قبل تأكيد أن خدمة الموقع مفعّلة على Android.
+ */
+export type NearbyOpenPlan =
+  | { action: 'service-disabled' }
+  | { action: 'cached' | 'saved'; region: NearbyRegion }
+  | { action: 'locate' };
+
+export async function resolveNearbyOpenPlan(deps: {
+  ensureService: () => Promise<{ enabled: boolean }>;
+  readCached: () => NearbyRegion | null;
+  readSaved: () => Promise<NearbyRegion | null>;
+}): Promise<NearbyOpenPlan> {
+  let serviceEnabled = false;
+  try {
+    const service = await deps.ensureService();
+    serviceEnabled = service?.enabled === true;
+  } catch {
+    serviceEnabled = false;
+  }
+  if (!serviceEnabled) return { action: 'service-disabled' };
+
+  const cached = deps.readCached();
+  if (cached) return { action: 'cached', region: cached };
+
+  const saved = await deps.readSaved();
+  if (saved) return { action: 'saved', region: saved };
+
+  return { action: 'locate' };
+}
+
+/**
  * طلب الموقع من ضغطة المستخدم: طلب فعلي، ثم حفظ، ثم نتيجة محددة.
  *
  * لا تُعتبر الإحداثيات محددة/محفوظة إذا فشل الحفظ، ولا يُعاد إحداثي عند الفشل
@@ -66,13 +99,13 @@ export async function runNearbyLocationRequest(deps: {
   save: (coords: NearbyCoords) => Promise<{ error: string | null }>;
 }): Promise<NearbyLocationRequestOutcome> {
   if (deps.ensureService) {
-    let serviceEnabled = true;
+    let serviceEnabled = false;
     try {
       const service = await deps.ensureService();
       serviceEnabled = service?.enabled === true;
     } catch {
-      // تعذّر فحص الخدمة: نكمل طلب الموقع المعتاد بدل حجب الشاشة.
-      serviceEnabled = true;
+      // فشل فحص الخدمة لا يعني أنها مفعّلة: لا نتجاوز التحقق دون تأكيد.
+      serviceEnabled = false;
     }
     if (!serviceEnabled) {
       return {

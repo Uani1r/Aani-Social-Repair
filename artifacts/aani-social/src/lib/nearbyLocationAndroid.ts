@@ -38,17 +38,30 @@ export function isAndroidNativeLocationAvailable(): boolean {
 }
 
 /**
+ * هل الإضافة الأصلية مسجّلة في نسخة التطبيق الحالية؟ نسخة Android أقدم بلا
+ * الإضافة تُعدّ «بلا جسر» فتبقى على مسار geolocation القديم، بخلاف وجود الجسر
+ * مع فشل الفحص الفعلي.
+ */
+export function isAndroidLocationSettingsPluginAvailable(): boolean {
+  return typeof Capacitor.isPluginAvailable === 'function'
+    && Capacitor.isPluginAvailable('AaniLocationSettings');
+}
+
+/**
  * الجسر المتاح للبيئة الحالية، أو null خارج Android الأصلي. يُبنى فقط عند
  * الحاجة، فلا يُستدعى أي شيء أصلي في المتصفح أو الاختبارات النقية.
  */
 export function createAndroidLocationServiceBridge(
   options: {
     isAvailable?: () => boolean;
+    isPluginAvailable?: () => boolean;
     plugin?: Pick<AndroidLocationSettingsPlugin, 'checkLocationService' | 'requestLocationSettings'>;
   } = {},
 ): AndroidLocationServiceBridge | null {
   const available = options.isAvailable ?? isAndroidNativeLocationAvailable;
   if (!available()) return null;
+  const pluginAvailable = options.isPluginAvailable ?? isAndroidLocationSettingsPluginAvailable;
+  if (!options.plugin && !pluginAvailable()) return null;
   const plugin = options.plugin ?? androidLocationSettingsPlugin();
   return {
     checkLocationService: () => plugin.checkLocationService(),
@@ -75,14 +88,16 @@ export async function ensureAndroidLocationService(
 ): Promise<EnsureAndroidLocationServiceResult> {
   if (!bridge) return { enabled: true, prompted: false };
 
-  let initial: { enabled: boolean };
+  // قراءة الحالة الفعلية أولاً. فشل الفحص الفعلي لا يعني أن الخدمة مفعّلة:
+  // نكمل إلى طلب التفعيل ولا نعتبر GPS مفعلاً إلا بعد تأكيد النظام.
+  let initialEnabled = false;
   try {
-    initial = await bridge.checkLocationService();
+    const initial = await bridge.checkLocationService();
+    initialEnabled = initial?.enabled === true;
   } catch {
-    // جسر غير متاح في نسخة أقدم: نكمل مسار geolocation الحالي بدل حجب الشاشة.
-    return { enabled: true, prompted: false };
+    initialEnabled = false;
   }
-  if (initial?.enabled === true) return { enabled: true, prompted: false };
+  if (initialEnabled) return { enabled: true, prompted: false };
 
   try {
     await bridge.requestLocationSettings();

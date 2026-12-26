@@ -14,7 +14,12 @@ import { releaseOverlayBackForNavigation } from '@/lib/overlayBack';
 import { registerRealtimeReconnect } from '@/lib/realtimeReconnect';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { displayName, type Profile } from '@/lib/types';
-import { LOCATION_GENERIC_MESSAGE, runNearbyLocationRequest } from '@/lib/nearbyLocationFlow';
+import {
+  LOCATION_GENERIC_MESSAGE,
+  LOCATION_SERVICE_DISABLED_MESSAGE,
+  resolveNearbyOpenPlan,
+  runNearbyLocationRequest,
+} from '@/lib/nearbyLocationFlow';
 import {
   createAndroidLocationServiceBridge,
   ensureAndroidLocationService,
@@ -294,25 +299,35 @@ export default function NearbyUsersSheet({
     const init = async () => {
       setPeopleState({ status: 'loading', people: [], errorText: '' });
 
-      // (1) كاش حديث فقط — لا يُعتمد القديم موقعاً حالياً.
-      const cached = readCachedRegion(currentUserId);
-      if (cached && locationFreshness(cached) === 'fresh' && cached.governorate) {
-        applyRegion(generalRegion(cached.governorate));
-        setPhase('located');
-        void refresh();
+      // على Android الأصلي: خدمة الموقع أولاً. إن كانت متوقفة تُعرض نافذة
+      // التفعيل النظامية قبل اعتماد الكاش أو الموقع المحفوظ.
+      const plan = await resolveNearbyOpenPlan({
+        ensureService: ensureLocationService,
+        readCached: () => {
+          const cached = readCachedRegion(currentUserId);
+          return cached && locationFreshness(cached) === 'fresh' && cached.governorate
+            ? generalRegion(cached.governorate)
+            : null;
+        },
+        readSaved: async () => {
+          const saved = await getMyLocationState();
+          if (!saved.coords || locationFreshness(saved.coords) !== 'fresh') return null;
+          const savedRegion = saved.regionIds.governorateId
+            ? await divisionNamesFor(saved.regionIds)
+            : EMPTY_REGION;
+          return generalRegion(savedRegion.governorate);
+        },
+      });
+      if (!active) return;
+
+      if (plan.action === 'service-disabled') {
+        setPhase('service-disabled');
+        setPhaseError(LOCATION_SERVICE_DISABLED_MESSAGE);
         return;
       }
 
-      // (2) الموقع المحفوظ على الخادم: حديث ودقيق فقط.
-      const saved = await getMyLocationState();
-      if (!active) return;
-
-      if (saved.coords && locationFreshness(saved.coords) === 'fresh') {
-        const savedRegion = saved.regionIds.governorateId
-          ? await divisionNamesFor(saved.regionIds)
-          : EMPTY_REGION;
-        if (!active) return;
-        applyRegion(generalRegion(savedRegion.governorate));
+      if (plan.action === 'cached' || plan.action === 'saved') {
+        applyRegion(plan.region);
         setPhase('located');
         void refresh();
         return;
