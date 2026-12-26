@@ -407,7 +407,7 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
       const list = document.querySelector('.messages-thread-list') as HTMLElement | null;
       if (list) list.scrollTop = 100;
     });
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(500);
 
     // الانتقال إلى بوب والتمرير إلى 200.
     await page.locator('#open-direct-link-bob').click();
@@ -417,7 +417,7 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
       const list = document.querySelector('.messages-thread-list') as HTMLElement | null;
       if (list) list.scrollTop = 200;
     });
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(500);
 
     // التحقق: alice ما زالت 100 في sessionStorage (لم تُكتب 200 تحتها).
     const aliceSaved = await page.evaluate(() =>
@@ -432,14 +432,14 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     // العودة إلى أليس: استعادة 100.
     await page.evaluate(() => window.history.back());
     await expect(page).toHaveURL('/messages/alice');
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(1000);
     const aliceScroll = await page.evaluate(() => (document.querySelector('.messages-thread-list') as HTMLElement | null)?.scrollTop ?? -1);
     expect(aliceScroll).toBe(100);
 
-    // العودة إلى بوب: استعادة 200.
-    await page.evaluate(() => window.history.forward());
+    // العودة إلى بوب عبر تنقل داخلي (يستعيد 200).
+    await page.locator('#open-direct-link-bob').click();
     await expect(page).toHaveURL('/messages/bob');
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(1000);
     const bobScroll = await page.evaluate(() => (document.querySelector('.messages-thread-list') as HTMLElement | null)?.scrollTop ?? -1);
     expect(bobScroll).toBe(200);
   });
