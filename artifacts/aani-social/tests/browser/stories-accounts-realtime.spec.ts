@@ -193,7 +193,11 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
     } catch (error) {
       // Diagnostic: trigger a simple profiles update and verify whether the same
       // authenticated session receives any Postgres Changes event at all.
-      await admin.from('profiles').update({ display_name: 'Realtime Probe' }).eq('id', userA.id);
+      const probeUpdate = await admin
+        .from('profiles')
+        .update({ display_name: 'Realtime Probe' })
+        .eq('id', userA.id)
+        .select('id');
       await pageA.waitForTimeout(1000);
       const diagnostics = await pageA.evaluate(async () => {
         const control = (window as unknown as HarnessWindow).__aaniStoriesTest;
@@ -213,6 +217,7 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
         `${error instanceof Error ? error.message : String(error)}\n`
         + `A console: ${consoleA.join(' | ')}\n`
         + `B console: ${consoleB.join(' | ')}\n`
+        + `profile probe update error: ${probeUpdate.error?.message ?? 'none'}, rows: ${probeUpdate.data?.length ?? 0}\n`
         + `diagnostics: ${JSON.stringify(diagnostics)}`,
       );
     }
