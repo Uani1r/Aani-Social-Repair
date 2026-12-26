@@ -366,3 +366,81 @@ test.describe('ترويسة الرسائل: البحث والقائمة في س�
     expect(menuBox!.x + menuBox!.width, 'قائمة الحساب داخل الشاشة الضيقة').toBeLessThanOrEqual(321);
   });
 });
+
+
+test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+    });
+    await page.goto('/messages-navigation-test.html', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-nav-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+  });
+
+  async function seedThreads(page: any) {
+    await page.evaluate(() => {
+      const makeMsgs = (peer: string) =>
+        Array.from({ length: 80 }, (_, i) => ({
+          id: `m-${peer}-${i}`,
+          sender_id: i % 2 === 0 ? 'user-1' : peer,
+          recipient_id: i % 2 === 0 ? peer : 'user-1',
+          content: `message ${i}`,
+          created_at: new Date(Date.now() - (80 - i) * 1000).toISOString(),
+        }));
+      localStorage.setItem('aani_messages_thread_v1_user-1_alice', JSON.stringify({ messages: makeMsgs('alice'), reactions: [] }));
+      localStorage.setItem('aani_messages_thread_v1_user-1_bob', JSON.stringify({ messages: makeMsgs('bob'), reactions: [] }));
+    });
+  }
+
+  test('كل محادثة تحتفظ بموضعها (100 vs 200) عند الانتقال بينهما', async ({ page }) => {
+    await seedThreads(page);
+
+    // فتح أليس والتمرير إلى 100.
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(500);
+    await page.evaluate(() => {
+      const list = document.querySelector('.messages-thread-list') as HTMLElement | null;
+      if (list) list.scrollTop = 100;
+    });
+    await page.waitForTimeout(300);
+
+    // الانتقال إلى بوب والتمرير إلى 200.
+    await page.locator('#open-direct-link-bob').click();
+    await expect(page).toHaveURL('/messages/bob');
+    await page.waitForTimeout(500);
+    await page.evaluate(() => {
+      const list = document.querySelector('.messages-thread-list') as HTMLElement | null;
+      if (list) list.scrollTop = 200;
+    });
+    await page.waitForTimeout(300);
+
+    // التحقق: alice ما زالت 100 في sessionStorage (لم تُكتب 200 تحتها).
+    const aliceSaved = await page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem('aani.screen-state.v1:' + encodeURIComponent('user-1') + ':' + encodeURIComponent('thread-scroll:alice')) || 'null'),
+    );
+    const bobSaved = await page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem('aani.screen-state.v1:' + encodeURIComponent('user-1') + ':' + encodeURIComponent('thread-scroll:bob')) || 'null'),
+    );
+    expect(aliceSaved).toBe(100);
+    expect(bobSaved).toBe(200);
+
+    // العودة إلى أليس: استعادة 100.
+    await page.evaluate(() => window.history.back());
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(500);
+    const aliceScroll = await page.evaluate(() => (document.querySelector('.messages-thread-list') as HTMLElement | null)?.scrollTop ?? -1);
+    expect(aliceScroll).toBe(100);
+
+    // العودة إلى بوب: استعادة 200.
+    await page.evaluate(() => window.history.forward());
+    await expect(page).toHaveURL('/messages/bob');
+    await page.waitForTimeout(500);
+    const bobScroll = await page.evaluate(() => (document.querySelector('.messages-thread-list') as HTMLElement | null)?.scrollTop ?? -1);
+    expect(bobScroll).toBe(200);
+  });
+});

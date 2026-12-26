@@ -40,6 +40,19 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
   });
 
+  test('عجلة الفأرة: صعود فعلي إلى الأعلى (page.mouse.wheel) يحفظ الصفر', async ({ page }) => {
+    await openApp(page, '/profile');
+    await savePosition(page, 240);
+
+    // تمرير فعلي بعجلة الفأرة للأعلى حتى scrollY = 0.
+    await page.mouse.wheel(0, -10000);
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+
+    await navigate(page, '/feed');
+    await navigate(page, '/profile');
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+  });
+
   test('تصفير WebKit العابر: يبقى الموضع 240 محفوظاً ويُستعاد', async ({ page }) => {
     await openApp(page, '/profile');
     await savePosition(page, 240);
@@ -53,7 +66,7 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBeGreaterThan(0);
   });
 
-  test('حركة لمس بالاتجاه الصحيح: حفظ الصفر عند وصول فعلي إلى الأعلى', async ({ page }) => {
+  test('إشارة لمس (اصطناعية، وليست سحباً حقيقياً): حفظ الصفر عند انتقال فعلي إلى الأعلى', async ({ page }) => {
     await openApp(page, '/profile');
     await savePosition(page, 240);
 
@@ -70,12 +83,22 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
         Object.defineProperty(event, 'changedTouches', { value: [touch] });
         target.dispatchEvent(event);
       };
+      // touchstart/touchmove while scrollY > 0 (no save yet; only sets intent).
       dispatch('touchstart', 100, true);
       dispatch('touchmove', 200, true);
+      // Actual transition to 0 happens here; touch is still active.
       window.scrollTo(0, 0);
-      dispatch('touchend', 200, false);
     });
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+    await page.evaluate(() => {
+      const target = document.body;
+      const touch = { identifier: 1, target, clientX: 90, clientY: 200, pageX: 90, pageY: 200 };
+      const event = new Event('touchend', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'touches', { value: [] });
+      Object.defineProperty(event, 'targetTouches', { value: [] });
+      Object.defineProperty(event, 'changedTouches', { value: [touch] });
+      target.dispatchEvent(event);
+    });
 
     await navigate(page, '/feed');
     await navigate(page, '/profile');

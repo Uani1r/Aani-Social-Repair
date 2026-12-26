@@ -49,6 +49,8 @@ export function useRouteScrollMemory(path: string) {
     let lastUserScrollAt = 0;
     const USER_SCROLL_INTENT_WINDOW_MS = 500;
     let touchStartY = 0;
+    let touchActive = false;
+    let touchMovedUp = false;
 
     const markUserScrollIntent = () => {
       if (window.location.pathname !== path) return;
@@ -59,15 +61,22 @@ export function useRouteScrollMemory(path: string) {
       if (event.deltaY < 0) markUserScrollIntent();
     };
     const onTouchStartIntent = (event: TouchEvent) => {
+      touchActive = true;
+      touchMovedUp = false;
       touchStartY = event.touches[0]?.clientY ?? touchStartY;
     };
     const onTouchMoveIntent = (event: TouchEvent) => {
       const y = event.touches[0]?.clientY;
       // حركة الإصبع إلى أسفل (clientY يزيد) ترفع الصفحة نحو scrollY = 0.
+      // لا نعتبر touchmove وحده دليلاً: نسجّل فقط احتمال حركة للأعلى،
+      // وربط حفظ الصفر بانتقال فعلي happens in saveCurrent.
       if (typeof y === 'number' && y > touchStartY && window.scrollY > 0) {
-        markUserScrollIntent();
+        touchMovedUp = true;
       }
       if (typeof y === 'number') touchStartY = y;
+    };
+    const onTouchEndIntent = () => {
+      touchActive = false;
     };
     const onKeyDownIntent = (event: KeyboardEvent) => {
       const scrollUpKeys = event.key === 'ArrowUp'
@@ -80,6 +89,11 @@ export function useRouteScrollMemory(path: string) {
     const saveCurrent = () => {
       if (window.location.pathname !== path) return;
       const current = window.scrollY;
+      // ربط حفظ الصفر بانتقال فعلي: فقط إذا كانت لمسة نشطة، وقعت حركة
+      // للأعلى، والصفحة 실제로 انتقلت من موضع موجب إلى 0.
+      if (touchActive && touchMovedUp && lastScrollY > 0 && current === 0) {
+        markUserScrollIntent();
+      }
       if (current > 0) {
         saveRouteScrollPosition(path, current);
         lastScrollY = current;
@@ -98,6 +112,8 @@ export function useRouteScrollMemory(path: string) {
     window.addEventListener('wheel', onWheelIntent, { passive: true });
     window.addEventListener('touchstart', onTouchStartIntent, { passive: true });
     window.addEventListener('touchmove', onTouchMoveIntent, { passive: true });
+    window.addEventListener('touchend', onTouchEndIntent, { passive: true });
+    window.addEventListener('touchcancel', onTouchEndIntent, { passive: true });
     window.addEventListener('keydown', onKeyDownIntent, true);
 
     const stopSaving = () => {
@@ -108,6 +124,8 @@ export function useRouteScrollMemory(path: string) {
       window.removeEventListener('wheel', onWheelIntent);
       window.removeEventListener('touchstart', onTouchStartIntent);
       window.removeEventListener('touchmove', onTouchMoveIntent);
+      window.removeEventListener('touchend', onTouchEndIntent);
+      window.removeEventListener('touchcancel', onTouchEndIntent);
       window.removeEventListener('keydown', onKeyDownIntent, true);
     };
 

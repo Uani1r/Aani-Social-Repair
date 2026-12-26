@@ -2782,15 +2782,10 @@ export default function MessagesPage({
     });
   }, [commitReactionsByMessage, currentUserId, selectedId]);
 
-  // حفظ موضع تمرير المحادثة عند المغادرة.
-  useEffect(() => {
-    return () => {
-      const list = threadListRef.current;
-      if (selectedId && list) {
-        writeSessionScreenState(currentUserId, `thread-scroll:${selectedId}`, list.scrollTop);
-      }
-    };
-  }, [selectedId, currentUserId]);
+  // لا نحفظ موضع تمرير المحادثة عند المغادرة من current scrollTop:
+  // عند الانتقال بين محادثتين قد يكون list.scrollTop уже موضع المحادثة الجديدة،
+  // فكتابته تحت معرّف المحادثة السابقة تفسد استعادة الموضع. الحفظ يتم
+  // باستمرار عبر onScroll (بما في ذلك 0)، والتمييز null/0 يبقى صحيحاً.
 
   useEffect(() => {
     if (!selectedId) {
