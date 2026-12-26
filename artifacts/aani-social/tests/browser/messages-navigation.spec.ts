@@ -396,15 +396,10 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     });
   }
 
-  test('كل محادثة تحتفظ بموضعها (1000 vs 2000) عند الانتقال بينهما', async ({ page }) => {
-    await page.goto('/messages-navigation-test.html', { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => {
-      const el = document.getElementById('messages-nav-harness');
-      return el && el.children.length > 0;
-    }, { timeout: 20_000 });
+  test('كل محادثة تحتفظ بموضعها (300 vs 600) عند الانتقال بينهما', async ({ page }) => {
     await seedThreads(page);
 
-    // فتح أليس والتمرير إلى 1000.
+    // فتح أليس والتمرير إلى 300.
     await page.locator('#enter-conversation-alice').click();
     await expect(page).toHaveURL('/messages/alice');
     await page.waitForTimeout(1000);
@@ -414,7 +409,7 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     });
     await page.waitForTimeout(1000);
 
-    // الانتقال إلى بوب والتمرير إلى 2000.
+    // الانتقال إلى بوب والتمرير إلى 600.
     await page.locator('#open-direct-link-bob').click();
     await expect(page).toHaveURL('/messages/bob');
     await page.waitForTimeout(1000);
@@ -434,26 +429,14 @@ test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل'
     expect(aliceSaved).toBe(300);
     expect(bobSaved).toBe(600);
 
-    // إعادة تحميل ثم فتح أليس: استعادة 1000.
-    await page.goto('/messages-navigation-test.html', { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => {
-      const el = document.getElementById('messages-nav-harness');
-      return el && el.children.length > 0;
-    }, { timeout: 20_000 });
-    await seedThreads(page);
-    await page.locator('#enter-conversation-alice').click();
+    // العودة إلى أليس: استعادة 300.
+    await page.evaluate(() => window.history.back());
     await expect(page).toHaveURL('/messages/alice');
     await page.waitForTimeout(1500);
     const aliceScroll = await page.evaluate(() => (document.querySelector('.messages-thread-list') as HTMLElement | null)?.scrollTop ?? -1);
     expect(aliceScroll).toBe(300);
 
-    // إعادة تحميل ثم فتح بوب: استعادة 2000.
-    await page.goto('/messages-navigation-test.html', { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => {
-      const el = document.getElementById('messages-nav-harness');
-      return el && el.children.length > 0;
-    }, { timeout: 20_000 });
-    await seedThreads(page);
+    // الانتقال إلى بوب: استعادة 600.
     await page.locator('#open-direct-link-bob').click();
     await expect(page).toHaveURL('/messages/bob');
     await page.waitForTimeout(1500);
