@@ -7,6 +7,7 @@
  */
 
 import type { AdminDivision, NearbyCoords, NearbyPerson, NearbyRegion } from '@/lib/nearbyLocation';
+import { LOCATION_SERVICE_DISABLED_MESSAGE } from '@/lib/nearbyLocationFlow';
 
 /* ------------------------------------------------------------------ */
 /* حداثة الموقع: متى نطلب موقعاً فعلياً بدل الاعتماد على المحفوظ؟        */
@@ -341,7 +342,7 @@ export function peopleCountLabel(count: number): string {
 /* حالات شاشة الموقع                                                  */
 /* ------------------------------------------------------------------ */
 
-export type NearbyPhase = 'idle' | 'locating' | 'located' | 'denied' | 'failed' | 'unsupported';
+export type NearbyPhase = 'idle' | 'locating' | 'located' | 'service-disabled' | 'denied' | 'failed' | 'unsupported';
 
 export const UNSUPPORTED_MESSAGE =
   'هذا المتصفح لا يدعم تحديد الموقع. اختر منطقتك يدوياً.';
@@ -352,6 +353,8 @@ export function phaseMessage(phase: NearbyPhase, error: string): string {
   switch (phase) {
     case 'locating':
       return LOCATING_HINT;
+    case 'service-disabled':
+      return error || LOCATION_SERVICE_DISABLED_MESSAGE;
     case 'denied':
     case 'failed':
       return error || 'تعذر تحديد موقعك. اختر منطقتك يدوياً.';

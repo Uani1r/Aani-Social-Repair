@@ -39,6 +39,8 @@ export type AppRuntimeConfig = {
   reelsFixture?: boolean;
   /** إعدادات إعلان اختبارية بين الريلز (اختبار الإعلان وحده). */
   reelsAdsFixture?: boolean;
+  /** قصص اختبارية لحسابين A/B (ظهور قصة B في شريط A وتحديثه الفوري). */
+  storiesFixture?: boolean;
   /**
    * اختبار التشغيل البارد الحقيقي لجلسة Supabase: تُحفظ الجلسة في مخزن
    * localStorage المستمر (بنفس مفتاح Supabase) وتُستعاد منه بعد إغلاق الصفحة.
@@ -153,6 +155,11 @@ export type AppRuntimeControl = {
   signIn: (account: AppRuntimeAccountId) => void;
   signOut: () => Promise<void>;
   getAccountId: () => string;
+  /** يبثّ حدث postgres_changes محلياً لقنوات الجدول (اختبار Realtime بلا شبكة). */
+  emitPostgresChange: (
+    table: string,
+    payload?: { eventType?: string; new?: AnyRecord; old?: AnyRecord },
+  ) => void;
 };
 
 const SESSION_LIFETIME_SECONDS = 60 * 60 * 24 * 30;
@@ -826,17 +833,56 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
   return { data: null, error: null };
 }
 
-function makeChannel(): AnyRecord {
+/** صفوف قصص اختبارية قابلة للتغيير من الاختبار (`window.__aaniStoryRows`). */
+function readStoryRows(): AnyRecord[] {
+  if (typeof window === 'undefined') return [];
+  const holder = window as unknown as { __aaniStoryRows?: unknown };
+  if (!Array.isArray(holder.__aaniStoryRows)) return [];
+  const now = Date.now();
+  return (holder.__aaniStoryRows as AnyRecord[]).filter((row) => {
+    const expiresAt = typeof row?.expires_at === 'string' ? Date.parse(row.expires_at) : Number.NaN;
+    return !Number.isFinite(expiresAt) || expiresAt > now;
+  });
+}
+
+type PostgresChangeHandler = {
+  table: string;
+  callback: (payload: unknown) => void;
+};
+
+function makeChannel(handlers: Set<PostgresChangeHandler>): AnyRecord {
   const channel: AnyRecord = {};
+  const localHandlers = new Set<PostgresChangeHandler>();
   Object.assign(channel, {
-    on: () => channel,
+    on: (eventName: string, configOrCallback: unknown, maybeCallback?: unknown) => {
+      if (eventName === 'postgres_changes' && typeof maybeCallback === 'function') {
+        const config = (configOrCallback && typeof configOrCallback === 'object')
+          ? configOrCallback as { table?: unknown }
+          : {};
+        const entry: PostgresChangeHandler = {
+          table: typeof config.table === 'string' ? config.table : '',
+          callback: maybeCallback as (payload: unknown) => void,
+        };
+        handlers.add(entry);
+        localHandlers.add(entry);
+      }
+      return channel;
+    },
     subscribe: (callback?: (status: string) => void) => {
       if (typeof callback === 'function') {
         Promise.resolve().then(() => callback('SUBSCRIBED'));
       }
       return channel;
     },
-    unsubscribe: () => Promise.resolve('ok'),
+    unsubscribe: () => {
+      localHandlers.forEach(entry => handlers.delete(entry));
+      localHandlers.clear();
+      return Promise.resolve('ok');
+    },
+    __releaseHandlers: () => {
+      localHandlers.forEach(entry => handlers.delete(entry));
+      localHandlers.clear();
+    },
     track: () => Promise.resolve('ok'),
     untrack: () => Promise.resolve('ok'),
     send: () => Promise.resolve('ok'),
@@ -954,6 +1000,8 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
     });
   };
 
+  const channelHandlers = new Set<PostgresChangeHandler>();
+  const channels = new Set<AnyRecord>();
   // العميل الحقيقي لمصادقة @supabase/supabase-js: يُنشأ عند أول getSession
   // (بعد تركيب التطبيق وقطع الاتصال في الاختبار) ويقرأ الجلسة من نفس مفتاح
   // التخزين الدائم الذي يكتبه supabase-js، بلا تجديد رمز (autoRefreshToken=false)
@@ -1103,6 +1151,14 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         return table === 'profiles' ? trackProfileUpdate(failed) : failed;
       }
       if (table === 'profiles') {
+        if (config.storiesFixture) {
+          const currentRow = profileRowFor(currentAccount);
+          const rows = [profileRowFor(ACCOUNTS['account-a']), profileRowFor(ACCOUNTS['account-b'])];
+          return trackProfileUpdate(makeBuilder(
+            { data: rows, error: null, count: rows.length },
+            { data: currentRow, error: null },
+          ));
+        }
         if (config.offlineNetworkProbe) {
           const probedRow = profileRowFor(currentAccount);
           return trackProfileUpdate(makeNetworkProbedBuilder(
@@ -1161,6 +1217,18 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
           { data: [row.data], error: null, count: 1 },
           row,
         ));
+      }
+      if (table === 'follows' && config.storiesFixture) {
+        // A يتابع B وB يتابع A (متابعة متبادلة لاختبار القصص).
+        const rows = [
+          { follower_id: ACCOUNTS['account-a'].id, following_id: ACCOUNTS['account-b'].id },
+          { follower_id: ACCOUNTS['account-b'].id, following_id: ACCOUNTS['account-a'].id },
+        ];
+        return makeBuilder({ data: rows, error: null, count: rows.length }, { data: rows[0], error: null });
+      }
+      if (table === 'stories' && config.storiesFixture) {
+        const rows = readStoryRows();
+        return makeBuilder({ data: rows, error: null, count: rows.length }, { data: rows[0] ?? null, error: null });
       }
       if (table === 'posts' && config.reelsFixture) {
         const rows = reelsFixtureRows(currentAccount.id);
@@ -1246,6 +1314,9 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         const rankedRows = readPersonalizedFeedFixture();
         if (rankedRows) return Promise.resolve({ data: rankedRows, error: null });
       }
+      if (config.storiesFixture && name === 'aani_can_view_story') {
+        return Promise.resolve({ data: true, error: null });
+      }
       return Promise.resolve(rpcResult(name, {
         namesFixture: config.namesFixture === true,
         currentUserId: currentAccount.id,
@@ -1255,8 +1326,18 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         fontPreference: config.fontFixture ?? 'alexandria',
       }));
     },
-    channel: () => makeChannel(),
-    removeChannel: () => Promise.resolve('ok'),
+    channel: () => {
+      const created = makeChannel(channelHandlers);
+      channels.add(created);
+      return created;
+    },
+    removeChannel: (channel?: AnyRecord) => {
+      if (channel) {
+        channels.delete(channel);
+        if (typeof channel.__releaseHandlers === 'function') channel.__releaseHandlers();
+      }
+      return Promise.resolve('ok');
+    },
     removeAllChannels: () => Promise.resolve([]),
     getChannels: () => [],
     functions: {
@@ -1287,6 +1368,24 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       return Promise.resolve();
     },
     getAccountId: () => (signedOut ? '' : currentAccount.id),
+    emitPostgresChange: (table, payload = {}) => {
+      const event = {
+        eventType: payload.eventType ?? 'INSERT',
+        table,
+        schema: 'public',
+        new: payload.new ?? {},
+        old: payload.old ?? {},
+      };
+      channelHandlers.forEach((handler) => {
+        if (handler.table === table) {
+          try {
+            handler.callback(event);
+          } catch {
+            // مستمع مكسور لا يمنع بقية المستمعين.
+          }
+        }
+      });
+    },
   };
   (window as unknown as { __aaniTestAuthControl: AppRuntimeControl }).__aaniTestAuthControl = control;
 

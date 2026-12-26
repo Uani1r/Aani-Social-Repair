@@ -8,13 +8,15 @@
  * للتعافي برسالة عربية وإعادة المحاولة أو الاختيار اليدوي.
  */
 
-import type { NearbyCoords } from '@/lib/nearbyLocation';
+import type { NearbyCoords, NearbyRegion } from '@/lib/nearbyLocation';
 
 export const LOCATION_REQUEST_LABEL = 'السماح بتحديد موقعي';
 export const LOCATION_RETRY_LABEL = 'إعادة المحاولة';
 
 export const LOCATION_DENIED_MESSAGE =
   'تم رفض إذن الموقع. اسمح بالوصول إلى الموقع من إعدادات المتصفح أو النظام ثم أعد المحاولة.';
+export const LOCATION_SERVICE_DISABLED_MESSAGE =
+  'خدمة الموقع في الهاتف متوقفة. فعّلها من إعدادات الموقع أو اختر منطقتك يدوياً.';
 export const LOCATION_UNAVAILABLE_MESSAGE =
   'الموقع غير متاح حالياً. تأكد من تشغيل GPS ثم أعد المحاولة.';
 export const LOCATION_TIMEOUT_MESSAGE =
@@ -46,18 +48,74 @@ export function initialLocationPhase(saved: NearbyCoords | null): NearbyInitialP
 
 export type NearbyLocationRequestOutcome =
   | { status: 'located'; coords: NearbyCoords; message: '' }
-  | { status: 'denied' | 'failed'; coords: null; message: string };
+  | { status: 'denied' | 'failed' | 'service-disabled'; coords: null; message: string };
+
+/**
+ * قرار فتح شاشة «الأشخاص القريبون»: خدمة Android أولاً، ثم الكاش الحديث،
+ * ثم الموقع المحفوظ الحديث، وإلا طلب موقع فعلي. لا يُعتمد كاش أو موقع محفوظ
+ * قبل تأكيد أن خدمة الموقع مفعّلة على Android.
+ */
+export type NearbyOpenPlan =
+  | { action: 'service-disabled' }
+  | { action: 'cached' | 'saved'; region: NearbyRegion }
+  | { action: 'locate' };
+
+export async function resolveNearbyOpenPlan(deps: {
+  ensureService: () => Promise<{ enabled: boolean }>;
+  readCached: () => NearbyRegion | null;
+  readSaved: () => Promise<NearbyRegion | null>;
+}): Promise<NearbyOpenPlan> {
+  let serviceEnabled = false;
+  try {
+    const service = await deps.ensureService();
+    serviceEnabled = service?.enabled === true;
+  } catch {
+    serviceEnabled = false;
+  }
+  if (!serviceEnabled) return { action: 'service-disabled' };
+
+  const cached = deps.readCached();
+  if (cached) return { action: 'cached', region: cached };
+
+  const saved = await deps.readSaved();
+  if (saved) return { action: 'saved', region: saved };
+
+  return { action: 'locate' };
+}
 
 /**
  * طلب الموقع من ضغطة المستخدم: طلب فعلي، ثم حفظ، ثم نتيجة محددة.
  *
  * لا تُعتبر الإحداثيات محددة/محفوظة إذا فشل الحفظ، ولا يُعاد إحداثي عند الفشل
  * حتى لا يُكتب في الكاش موقع لم يُحفظ.
+ *
+ * على Android يُفحص تشغيل خدمة الموقع أولاً (ensureService)؛ إذا رفض المستخدم
+ * تفعيلها تعود حالة service-disabled منفصلة عن رفض إذن التطبيق، ولا يُطلب
+ * الموقع ولا يُستدعى الحفظ.
  */
 export async function runNearbyLocationRequest(deps: {
+  ensureService?: () => Promise<{ enabled: boolean }>;
   request: () => Promise<NearbyCoords>;
   save: (coords: NearbyCoords) => Promise<{ error: string | null }>;
 }): Promise<NearbyLocationRequestOutcome> {
+  if (deps.ensureService) {
+    let serviceEnabled = false;
+    try {
+      const service = await deps.ensureService();
+      serviceEnabled = service?.enabled === true;
+    } catch {
+      // فشل فحص الخدمة لا يعني أنها مفعّلة: لا نتجاوز التحقق دون تأكيد.
+      serviceEnabled = false;
+    }
+    if (!serviceEnabled) {
+      return {
+        status: 'service-disabled',
+        coords: null,
+        message: LOCATION_SERVICE_DISABLED_MESSAGE,
+      };
+    }
+  }
+
   let coords: NearbyCoords;
   try {
     coords = await deps.request();
