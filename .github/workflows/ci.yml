@@ -951,12 +951,17 @@ jobs:
           for container in $(docker ps -aq); do
             name="$(docker inspect --format '{{.Name}}' "$container")"
             case "$name" in
-              *realtime*|*postgrest*|*auth*|*db*|*kong*)
-                echo "===== $name ====="
-                docker logs --tail 250 "$container" 2>&1
+              *realtime*)
+                echo "===== $name (relevant) ====="
+                docker logs "$container" 2>&1 | grep -iE 'error|warn|fail|rls|unauthor|subscri|stories|walrus|wal_rus|tenant' | tail -n 120
+                ;;
+              *postgrest*)
+                echo "===== $name (relevant) ====="
+                docker logs "$container" 2>&1 | grep -iE 'error|warn|fail|stories' | tail -n 80
                 ;;
             esac
           done
+          echo "===== end diagnostics ====="
 
       - name: Stop local Supabase
         if: always()

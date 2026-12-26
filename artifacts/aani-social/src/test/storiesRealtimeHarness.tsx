@@ -21,6 +21,7 @@ type StoriesHarnessControl = {
   readonly hasLoaded: boolean;
   readonly supabaseUrl: string;
   channelStates: () => string[];
+  refetch: () => Promise<void>;
   publishStory: (input: PublishStoryInput) => Promise<string>;
 };
 
@@ -74,7 +75,7 @@ function StoriesRealtimeHarness() {
     };
   }, []);
 
-  useStoriesData({
+  const { fetchStories } = useStoriesData({
     userId: userId ?? '',
     pendingProfileStoryOwnerId: null,
     pendingStoryId: null,
@@ -109,6 +110,7 @@ function StoriesRealtimeHarness() {
       },
       supabaseUrl,
       channelStates: () => supabase.getChannels().map(channel => channel.state),
+      refetch: () => fetchStories(),
       publishStory: async ({ mediaUrl, caption }) => {
         const { data: { session } } = await supabase.auth.getSession();
         const ownerId = session?.user?.id;
@@ -130,7 +132,7 @@ function StoriesRealtimeHarness() {
         return String((data as { id: string }).id);
       },
     };
-  }, [hasLoaded, userId]);
+  }, [fetchStories, hasLoaded, userId]);
 
   const orderedUserIds = Object.keys(groupedStories);
 

@@ -21,6 +21,7 @@ type HarnessControl = {
   readonly hasLoaded: boolean;
   readonly supabaseUrl: string;
   channelStates: () => string[];
+  refetch: () => Promise<void>;
   publishStory: (input: { mediaUrl: string; caption: string }) => Promise<string>;
 };
 
@@ -120,15 +121,21 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
   const pageA = await contextA.newPage();
   const pageB = await contextB.newPage();
   const pageErrorsA: string[] = [];
+  const consoleA: string[] = [];
+  const consoleB: string[] = [];
   pageA.on('pageerror', error => pageErrorsA.push(`${error.name}: ${error.message}`));
   pageA.on('console', message => {
     if (message.type() === 'error' || message.type() === 'warning') {
-      console.log(`[A ${message.type()}] ${message.text()}`);
+      const line = `[A ${message.type()}] ${message.text()}`;
+      consoleA.push(line);
+      console.log(line);
     }
   });
   pageB.on('console', message => {
     if (message.type() === 'error' || message.type() === 'warning') {
-      console.log(`[B ${message.type()}] ${message.text()}`);
+      const line = `[B ${message.type()}] ${message.text()}`;
+      consoleB.push(line);
+      console.log(line);
     }
   });
 
@@ -178,8 +185,29 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
 
     // تصل القصة إلى شريط A دون أي إعادة تحميل أو تفاعل.
     const accountBItem = storyItemFor(pageA, usernameB);
-    await expect(accountBItem).toHaveCount(1, { timeout: 20_000 });
-    await expect(accountBItem).toBeVisible();
+    try {
+      await expect(accountBItem).toHaveCount(1, { timeout: 20_000 });
+      await expect(accountBItem).toBeVisible();
+    } catch (error) {
+      const diagnostics = await pageA.evaluate(async () => {
+        const control = (window as unknown as HarnessWindow).__aaniStoriesTest;
+        const before = document.querySelectorAll('.unified-story-item').length;
+        await control?.refetch();
+        await new Promise(resolve => setTimeout(resolve, 500));
+        return {
+          channels: control?.channelStates?.() ?? [],
+          itemsBeforeRefetch: before,
+          itemsAfterRefetch: document.querySelectorAll('.unified-story-item').length,
+          usernames: [...document.querySelectorAll('.unified-story-username')].map(node => node.textContent),
+        };
+      });
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}\n`
+        + `A console: ${consoleA.join(' | ')}\n`
+        + `B console: ${consoleB.join(' | ')}\n`
+        + `diagnostics: ${JSON.stringify(diagnostics)}`,
+      );
+    }
     await expect(pageA.locator('.unified-story-item')).toHaveCount(2);
     expect(await pageA.evaluate(() => performance.timeOrigin)).toBe(timeOriginBefore);
     expect(pageErrorsA).toEqual([]);
