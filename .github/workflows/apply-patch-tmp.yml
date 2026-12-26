@@ -1,0 +1,29 @@
+name: Apply pending patch (temporary)
+
+on:
+  push:
+    branches: [review/navigation-state-persistence]
+    paths:
+      - 'artifacts/aani-social/.pending-patch'
+      - '.github/workflows/apply-patch-tmp.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Apply pending patch
+        run: |
+          set -euo pipefail
+          git apply artifacts/aani-social/.pending-patch
+          rm -f artifacts/aani-social/.pending-patch .github/workflows/apply-patch-tmp.yml
+          git config user.name "Freebuff"
+          git config user.email "cloud@freebuff.local"
+          git add -A
+          git commit -m "Apply pending production changes: MessagesPage save guard, ProfilePage navStack removal, main-content overflow"
+          git push
