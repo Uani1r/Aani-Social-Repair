@@ -92,17 +92,20 @@ test('الاسم الطويل يُختصر إلى أول كلمتين فقط', a
     .first()
     .evaluate((node) => {
       const computed = window.getComputedStyle(node);
+      const rect = node.getBoundingClientRect();
       return {
         overflow: computed.overflow,
         textOverflow: computed.textOverflow,
         whiteSpace: computed.whiteSpace,
-        maxWidth: computed.maxWidth,
+        width: computed.width,
+        rectWidth: rect.width,
       };
     });
   expect(style.overflow).toBe('hidden');
   expect(style.textOverflow).toBe('ellipsis');
   expect(style.whiteSpace).toBe('nowrap');
-  expect(style.maxWidth).toBe('68px');
+  expect(style.width).toBe('68px');
+  expect(style.rectWidth).toBeLessThanOrEqual(68);
 });
 
 test('الاسم المكوّن من كلمة واحدة يظهر كاملاً', async ({ page }) => {

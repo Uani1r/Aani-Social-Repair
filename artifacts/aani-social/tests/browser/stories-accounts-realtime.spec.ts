@@ -189,7 +189,7 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
     expect(stored.data?.user_id).toBe(userB.id);
 
     // تصل القصة إلى شريط A دون أي إعادة تحميل أو تفاعل.
-    const accountBItem = storyItemFor(pageA, 'Real Account B');
+    const accountBItem = storyItemFor(pageA, 'Real Account');
     await expect(accountBItem).toHaveCount(1, { timeout: 20_000 });
     await expect(accountBItem).toBeVisible();
     await expect(pageA.locator('.unified-story-item')).toHaveCount(2);
