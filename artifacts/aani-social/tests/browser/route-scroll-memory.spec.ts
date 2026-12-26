@@ -68,9 +68,12 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
   test('تصفير WebKit العابر: يبقى الموضع 240 محفوظاً ويُستعاد', async ({ page }) => {
     await openApp(page, '/profile');
     await savePosition(page, 240);
+    // اترك فرصة لحدث scroll كي تُسجّل الموضع 240 (WebKit قد يبلّغ لاحقاً).
+    await page.waitForTimeout(500);
 
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+    await page.waitForTimeout(500);
 
     await navigate(page, '/feed');
     await navigate(page, '/profile');
