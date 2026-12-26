@@ -22,6 +22,7 @@ type StoriesHarnessControl = {
   readonly supabaseUrl: string;
   readonly realtimeEvents: number;
   readonly probeEvents: number;
+  readonly probeNotes: string[];
   channelStates: () => string[];
   realtimeAuthInfo: () => { hasToken: boolean; sub: string | null; role: string | null };
   refetch: () => Promise<void>;
@@ -49,6 +50,7 @@ function StoriesRealtimeHarness() {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [realtimeEvents, setRealtimeEvents] = useState(0);
   const [probeEvents, setProbeEvents] = useState(0);
+  const [probeNotes, setProbeNotes] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const initialGroupsRef = useRef(groupedStories);
 
@@ -115,7 +117,11 @@ function StoriesRealtimeHarness() {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'realtime_probe' },
-        () => setProbeEvents(count => count + 1),
+        (payload) => {
+          setProbeEvents(count => count + 1);
+          const note = (payload as { new?: { note?: unknown } })?.new?.note;
+          if (typeof note === 'string') setProbeNotes(previous => [...previous, note]);
+        },
       )
       .subscribe();
     return () => {
@@ -141,6 +147,9 @@ function StoriesRealtimeHarness() {
       },
       get probeEvents() {
         return probeEvents;
+      },
+      get probeNotes() {
+        return probeNotes;
       },
       channelStates: () => supabase.getChannels().map(channel => channel.state),
       realtimeAuthInfo: () => {
@@ -179,7 +188,7 @@ function StoriesRealtimeHarness() {
         return String((data as { id: string }).id);
       },
     };
-  }, [fetchStories, hasLoaded, probeEvents, realtimeEvents, userId]);
+  }, [fetchStories, hasLoaded, probeEvents, probeNotes, realtimeEvents, userId]);
 
   const orderedUserIds = Object.keys(groupedStories);
 

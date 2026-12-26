@@ -22,6 +22,7 @@ type HarnessControl = {
   readonly supabaseUrl: string;
   readonly realtimeEvents: number;
   readonly probeEvents: number;
+  readonly probeNotes: string[];
   channelStates: () => string[];
   realtimeAuthInfo: () => { hasToken: boolean; sub: string | null; role: string | null };
   refetch: () => Promise<void>;
@@ -224,11 +225,14 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
       await expect(accountBItem).toHaveCount(1, { timeout: 20_000 });
       await expect(accountBItem).toBeVisible();
     } catch (error) {
-      // Diagnostic: trigger a plain published table insert and verify whether
-      // the same authenticated session receives any Postgres Changes event.
+      // Diagnostics: one plain row (only auth.uid equality) and one row that
+      // also exercises the actual aani_can_view_story policy function.
       const probeInsert = await admin
         .from('realtime_probe')
-        .insert({ id: Date.now(), note: 'realtime probe' });
+        .insert([
+          { id: Date.now(), owner_id: userA.id, story_id: null, note: 'plain' },
+          { id: Date.now() + 1, owner_id: userA.id, story_id: storyId, note: 'story_policy' },
+        ]);
       await pageA.waitForTimeout(1000);
       const diagnostics = await pageA.evaluate(async () => {
         const control = (window as unknown as HarnessWindow).__aaniStoriesTest;
@@ -240,6 +244,7 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
           realtimeAuth: control?.realtimeAuthInfo?.() ?? null,
           realtimeEvents: control?.realtimeEvents ?? 0,
           probeEvents: control?.probeEvents ?? 0,
+          probeNotes: control?.probeNotes ?? [],
           itemsBeforeRefetch: before,
           itemsAfterRefetch: document.querySelectorAll('.unified-story-item').length,
           usernames: [...document.querySelectorAll('.unified-story-username')].map(node => node.textContent),
