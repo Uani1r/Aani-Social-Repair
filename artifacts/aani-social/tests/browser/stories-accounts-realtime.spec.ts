@@ -206,23 +206,26 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
     await expect(strip).toBeVisible({ timeout: 20_000 });
     await expect(pageA.locator('.unified-story-item')).toHaveCount(1); // قصتك فقط
 
-    // Readiness barrier: wait until a real Postgres Changes event reaches A's
-    // session before publishing B's story, so the subscription is fully active.
-    const readyNote = `ready-${suffix}`;
-    const readyInsert = await admin.from('realtime_probe').insert({
-      id: Date.now(),
-      owner_id: userA.id,
-      story_id: null,
-      note: readyNote,
-    });
-    expect(readyInsert.error, readyInsert.error?.message).toBeNull();
-    await expect.poll(
-      () => pageA.evaluate((note) => {
+    // Readiness barrier: Realtime needs a short moment after the channel join
+    // before the server's Postgres Changes subscription is active. Retry a real
+    // probe insert until A receives one, then publish B's story.
+    let pipelineReady = false;
+    for (let attempt = 0; attempt < 15 && !pipelineReady; attempt += 1) {
+      const readyNote = `ready-${attempt}-${suffix}`;
+      const readyInsert = await admin.from('realtime_probe').insert({
+        id: Date.now() + attempt,
+        owner_id: userA.id,
+        story_id: null,
+        note: readyNote,
+      });
+      expect(readyInsert.error, readyInsert.error?.message).toBeNull();
+      await pageA.waitForTimeout(800);
+      pipelineReady = await pageA.evaluate((note) => {
         const control = (window as unknown as HarnessWindow).__aaniStoriesTest;
         return control?.probeNotes?.includes(note) ?? false;
-      }, readyNote),
-      { timeout: 15_000 },
-    ).toBe(true);
+      }, readyNote);
+    }
+    expect(pipelineReady, 'the realtime pipeline must deliver an event before publishing').toBe(true);
     await pageA.waitForTimeout(300);
     const timeOriginBefore = await pageA.evaluate(() => performance.timeOrigin);
 
