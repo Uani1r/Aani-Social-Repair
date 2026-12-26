@@ -1,0 +1,29 @@
+name: Apply cssfix (temporary)
+
+on:
+  push:
+    branches: [review/navigation-state-persistence]
+    paths:
+      - 'artifacts/aani-social/.cssfix-patch'
+      - '.github/workflows/apply-cssfix-tmp.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Apply cssfix patch
+        run: |
+          set -euo pipefail
+          git apply artifacts/aani-social/.cssfix-patch
+          rm -f artifacts/aani-social/.cssfix-patch .github/workflows/apply-cssfix-tmp.yml
+          git config user.name "Freebuff"
+          git config user.email "cloud@freebuff.local"
+          git add -A
+          git commit -m "Remove overflow-x from main-content (not a scroll container)"
+          git push
