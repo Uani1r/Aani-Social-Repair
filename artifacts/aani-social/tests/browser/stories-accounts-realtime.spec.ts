@@ -40,9 +40,9 @@ async function seedSession(context: BrowserContext, session: Session, storageKey
   }, { key: storageKey, stored: session });
 }
 
-const storyItemFor = (page: import('@playwright/test').Page, username: string) =>
+const storyItemFor = (page: import('@playwright/test').Page, displayNameText: string) =>
   page.locator('.unified-story-item').filter({
-    has: page.locator('.unified-story-username', { hasText: username }),
+    has: page.locator('.unified-story-name', { hasText: displayNameText }),
   });
 
 test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دون إعادة تحميل', async ({ browser }) => {
@@ -189,7 +189,7 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
     expect(stored.data?.user_id).toBe(userB.id);
 
     // تصل القصة إلى شريط A دون أي إعادة تحميل أو تفاعل.
-    const accountBItem = storyItemFor(pageA, usernameB);
+    const accountBItem = storyItemFor(pageA, 'Real Account');
     await expect(accountBItem).toHaveCount(1, { timeout: 20_000 });
     await expect(accountBItem).toBeVisible();
     await expect(pageA.locator('.unified-story-item')).toHaveCount(2);

@@ -20,6 +20,25 @@ interface StoriesStripProps {
   onOpenStoryGroup: (userId: string) => void;
 }
 
+function getShortStoryName(
+  profile: {
+    full_name?: string | null;
+    display_name?: string | null;
+  } | null | undefined,
+): string {
+  const rawName =
+    profile?.full_name?.trim() ||
+    profile?.display_name?.trim() ||
+    '';
+  if (!rawName) return 'مستخدم';
+  return rawName
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .slice(0, 2)
+    .join(' ');
+}
+
 export default function StoriesStrip({
   userId,
   currentProfile,
@@ -147,12 +166,11 @@ export default function StoriesStrip({
                 )}
               </span>
               <UserIdentity
-                name={displayName(firstStory.author)}
-                username={firstStory.author?.username}
-                verified={(firstStory.author as { is_verified?: boolean } | null | undefined)?.is_verified === true}
+                name={getShortStoryName(firstStory.author)}
+                nameText={getShortStoryName(firstStory.author)}
+                verified={firstStory.author?.is_verified === true}
                 className="unified-story-identity"
                 nameClassName="unified-story-name"
-                usernameClassName="unified-story-username"
               />
             </div>
           );
