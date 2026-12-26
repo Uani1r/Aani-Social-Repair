@@ -1,0 +1,32 @@
+name: Apply cssfix2 (temporary)
+
+on:
+  push:
+    branches: [review/navigation-state-persistence]
+    paths:
+      - '.github/workflows/apply-cssfix2-tmp.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Remove overflow-x hidden from main-content
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          p='artifacts/aani-social/src/index.css'
+          s=open(p).read()
+          s=s.replace('  overflow-x: hidden;\n','')
+          open(p,'w').write(s)
+          PY
+          git config user.name "Freebuff"
+          git config user.email "cloud@freebuff.local"
+          git add -A
+          git commit -m "Remove overflow-x from main-content (not a scroll container)" || echo "nothing to commit"
+          git push
