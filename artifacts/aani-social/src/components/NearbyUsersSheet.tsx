@@ -14,7 +14,16 @@ import { releaseOverlayBackForNavigation } from '@/lib/overlayBack';
 import { registerRealtimeReconnect } from '@/lib/realtimeReconnect';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { displayName, type Profile } from '@/lib/types';
-import { LOCATION_GENERIC_MESSAGE, runNearbyLocationRequest } from '@/lib/nearbyLocationFlow';
+import {
+  LOCATION_GENERIC_MESSAGE,
+  LOCATION_SERVICE_DISABLED_MESSAGE,
+  resolveNearbyOpenPlan,
+  runNearbyLocationRequest,
+} from '@/lib/nearbyLocationFlow';
+import {
+  createAndroidLocationServiceBridge,
+  ensureAndroidLocationService,
+} from '@/lib/nearbyLocationAndroid';
 import {
   divisionNamesFor,
   fetchDistricts,
@@ -195,6 +204,13 @@ export default function NearbyUsersSheet({
   }, [refresh]);
 
   // ---------- تحديد الموقع (تلقائي مرة واحدة لكل فتح) ----------
+  // على Android الأصلي فقط: يضمن تشغيل خدمة الموقع عبر نافذة النظام قبل طلب
+  // الإحداثيات؛ على الويب/iOS يعيد enabled=true بلا أي نداء أصلي.
+  const ensureLocationService = useCallback(async () => {
+    const bridge = createAndroidLocationServiceBridge();
+    return ensureAndroidLocationService(bridge);
+  }, []);
+
   const locate = useCallback(async () => {
     if (locateGuardRef.current || !supabaseConfigured) return;
     locateGuardRef.current = true;
@@ -213,6 +229,7 @@ export default function NearbyUsersSheet({
       // الطلب ثم الحفظ: لا يُعدّ الموقع محفوظاً قبل تأكيد الخادم،
       // ولا يُكتب في الكاش موقع لم يُحفظ.
       const outcome = await runNearbyLocationRequest({
+        ensureService: ensureLocationService,
         request: requestCurrentLocation,
         save: async (position) => {
           const saved = await saveMyLocation({
@@ -266,7 +283,7 @@ export default function NearbyUsersSheet({
     } finally {
       locateGuardRef.current = false;
     }
-  }, [applyRegion, currentUserId, refresh]);
+  }, [applyRegion, currentUserId, ensureLocationService, refresh]);
 
   // فتح الشاشة: كاش حديث → صف محفوظ حديث → طلب تلقائي.
   useEffect(() => {
@@ -282,25 +299,35 @@ export default function NearbyUsersSheet({
     const init = async () => {
       setPeopleState({ status: 'loading', people: [], errorText: '' });
 
-      // (1) كاش حديث فقط — لا يُعتمد القديم موقعاً حالياً.
-      const cached = readCachedRegion(currentUserId);
-      if (cached && locationFreshness(cached) === 'fresh' && cached.governorate) {
-        applyRegion(generalRegion(cached.governorate));
-        setPhase('located');
-        void refresh();
+      // على Android الأصلي: خدمة الموقع أولاً. إن كانت متوقفة تُعرض نافذة
+      // التفعيل النظامية قبل اعتماد الكاش أو الموقع المحفوظ.
+      const plan = await resolveNearbyOpenPlan({
+        ensureService: ensureLocationService,
+        readCached: () => {
+          const cached = readCachedRegion(currentUserId);
+          return cached && locationFreshness(cached) === 'fresh' && cached.governorate
+            ? generalRegion(cached.governorate)
+            : null;
+        },
+        readSaved: async () => {
+          const saved = await getMyLocationState();
+          if (!saved.coords || locationFreshness(saved.coords) !== 'fresh') return null;
+          const savedRegion = saved.regionIds.governorateId
+            ? await divisionNamesFor(saved.regionIds)
+            : EMPTY_REGION;
+          return generalRegion(savedRegion.governorate);
+        },
+      });
+      if (!active) return;
+
+      if (plan.action === 'service-disabled') {
+        setPhase('service-disabled');
+        setPhaseError(LOCATION_SERVICE_DISABLED_MESSAGE);
         return;
       }
 
-      // (2) الموقع المحفوظ على الخادم: حديث ودقيق فقط.
-      const saved = await getMyLocationState();
-      if (!active) return;
-
-      if (saved.coords && locationFreshness(saved.coords) === 'fresh') {
-        const savedRegion = saved.regionIds.governorateId
-          ? await divisionNamesFor(saved.regionIds)
-          : EMPTY_REGION;
-        if (!active) return;
-        applyRegion(generalRegion(savedRegion.governorate));
+      if (plan.action === 'cached' || plan.action === 'saved') {
+        applyRegion(plan.region);
         setPhase('located');
         void refresh();
         return;
@@ -465,6 +492,7 @@ export default function NearbyUsersSheet({
 
     try {
       const outcome = await runNearbyLocationRequest({
+        ensureService: ensureLocationService,
         request: requestCurrentLocation,
         save: async (position) => {
           const saved = await saveMyLocation({
@@ -522,7 +550,7 @@ export default function NearbyUsersSheet({
       setResettingLocation(false);
       resetGuardRef.current = false;
     }
-  }, [applyRegion, currentUserId, refresh]);
+  }, [applyRegion, currentUserId, ensureLocationService, refresh]);
 
   const goUpRegion = useCallback(() => {
     applyRegion(parentRegion(regionRef.current));
@@ -638,7 +666,7 @@ export default function NearbyUsersSheet({
           </div>
         ) : null}
 
-        {!locating && (phase === 'denied' || phase === 'failed' || phase === 'unsupported') && people.length === 0 ? (
+        {!locating && (phase === 'service-disabled' || phase === 'denied' || phase === 'failed' || phase === 'unsupported') && people.length === 0 ? (
           <div className="nearby-note">
             <MapPin size={22} aria-hidden="true" />
             <p role="alert">{phaseMessage(phase, phaseError)}</p>

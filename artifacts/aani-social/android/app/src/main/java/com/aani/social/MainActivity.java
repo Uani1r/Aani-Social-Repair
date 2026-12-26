@@ -15,6 +15,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // جسر إعدادات الموقع الأصلي يُسجَّل قبل إنشاء الجسر (Capacitor 8).
+        registerPlugin(AaniLocationSettingsPlugin.class);
         super.onCreate(savedInstanceState);
         // WebChromeClient مخصّص يرث سلوك Capacitor كاملاً ويقيّد طلبات الكاميرا
         // والميكروفون والموقع بأصل التطبيق الموثوق وحده (AaniWebChromeClient).

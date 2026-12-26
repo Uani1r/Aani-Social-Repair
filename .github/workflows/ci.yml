@@ -221,6 +221,11 @@ jobs:
       - name: Unit tests @workspace/aani-social (nearby location, switch and profile state)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/nearbyLocationFlow.test.ts ./src/lib/nearbySwitchGeometry.test.ts ./src/lib/profileLoad.test.ts
 
+      # خدمة الموقع على Android: فصل غياب الجسر عن فشل الفحص الفعلي، وعدم اعتماد
+      # موقع/كاش قديم عند توقف الخدمة، مع عقد الإضافة الأصلية وبيانات القصص.
+      - name: Unit tests @workspace/aani-social (Android location service and stories data)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/nearbyLocationAndroid.test.ts ./src/lib/androidLocationSettingsPlugin.test.ts ./src/components/stories/storiesData.test.ts
+
       # محفظة آني: وحدة حساب أرصدة نقية بلا قاعدة بيانات ولا واجهة (المرحلة 1).
       - name: Unit tests @workspace/aani-social (wallet balances)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/walletBalances.test.ts
@@ -764,6 +769,207 @@ jobs:
 
       - name: Two concurrent sends with the same idempotency key
         run: bash artifacts/aani-social/supabase/tests/gifts_concurrency.sh
+
+
+  # قصص الحسابين وRLS على PostgreSQL مؤقت: تُبنى الجداول الأساسية، ثم تُستخرج
+  # الدوال والسياسات الفعلية الأحدث لجدول public.stories من ترحيلات المشروع
+  # نفسها (لا نسخة يدوية في harness)، ثم يُطبَّق ترحيل Realtime مرتين، ثم يتحقق
+  # الاختبار من الخصوصية والحظر وClose Friends والإخفاء بسياسات الإنتاج الفعلية.
+  aani-stories-visibility-sql:
+    name: Stories visibility and Realtime publication SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_stories_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_stories_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Extract actual story RLS functions and policies from migrations
+        run: |
+          set -euo pipefail
+          node artifacts/aani-social/scripts/sql/extract-stories-rls.mjs > "$RUNNER_TEMP/aani_stories_actual_rls.sql"
+          test -s "$RUNNER_TEMP/aani_stories_actual_rls.sql"
+
+      - name: Build the base tables and auth helper
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_stories_visibility_schema.sql
+
+      - name: Apply the actual latest functions and policies from migrations
+        run: psql -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/aani_stories_actual_rls.sql"
+
+      - name: Apply the Realtime publication migration twice (idempotency)
+        run: |
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280201000003_aani_stories_realtime_publication.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280201000003_aani_stories_realtime_publication.sql
+
+      - name: Assert privacy, blocking, Close Friends and realtime publication
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_stories_visibility.test.sql
+
+
+  # تكامل حقيقي للحسابين A وB عبر Supabase محلي كامل (Postgres + Auth + REST +
+  # Realtime): جلستان مستقلتان، ونشر B قصة فعلياً في قاعدة الاختبار بسياسات
+  # الإنتاج المستخرجة من الترحيلات، ثم إثبات وصولها إلى شريط A عبر WebSocket
+  # الفعلي دون إعادة تحميل.
+  aani-stories-realtime-integration:
+    name: Cross-account stories real Realtime integration (Chromium)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+          done
+
+      - name: Install Chromium
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+          github-token: ${{ github.token }}
+
+      - name: Start local Supabase services (Postgres, Auth, REST, Realtime)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/aani-supabase"
+          cd "$RUNNER_TEMP/aani-supabase"
+          supabase init --force
+          if ! grep -q '^\[realtime\]' supabase/config.toml; then
+            printf '\n[realtime]\nenabled = true\n' >> supabase/config.toml
+          fi
+          supabase start
+          supabase status -o env > "$RUNNER_TEMP/supabase.env"
+          set -a
+          source "$RUNNER_TEMP/supabase.env"
+          set +a
+          API="${API_URL:-http://127.0.0.1:54321}"
+          ANON="${ANON_KEY:-${PUBLISHABLE_KEY:-}}"
+          SERVICE="${SERVICE_ROLE_KEY:-${SECRET_KEY:-}}"
+          DB_URL_VALUE="${DB_URL:-postgresql://postgres:postgres@127.0.0.1:54322/postgres}"
+          if [ -z "$ANON" ] || [ -z "$SERVICE" ]; then
+            echo "Missing local Supabase anon/service key"
+            sed 's/=.*/=<redacted>/' "$RUNNER_TEMP/supabase.env"
+            exit 1
+          fi
+          {
+            echo "VITE_SUPABASE_URL=$API"
+            echo "VITE_SUPABASE_ANON_KEY=$ANON"
+            echo "VITE_SUPABASE_PUBLISHABLE_KEY=$ANON"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE"
+            echo "AANI_TEST_DB_URL=$DB_URL_VALUE"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the stories schema from actual project migrations
+        run: |
+          set -euo pipefail
+          psql "$AANI_TEST_DB_URL" -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/integration/stories_realtime_schema.sql
+          node artifacts/aani-social/scripts/sql/extract-stories-rls.mjs > "$RUNNER_TEMP/aani_stories_actual_rls.sql"
+          test -s "$RUNNER_TEMP/aani_stories_actual_rls.sql"
+          psql "$AANI_TEST_DB_URL" -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/aani_stories_actual_rls.sql"
+          psql "$AANI_TEST_DB_URL" -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280201000003_aani_stories_realtime_publication.sql
+          psql "$AANI_TEST_DB_URL" -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema';"
+          psql "$AANI_TEST_DB_URL" -c "select pubname, puballtables from pg_publication where pubname = 'supabase_realtime';"
+          psql "$AANI_TEST_DB_URL" -c "select schemaname, tablename from pg_publication_tables where tablename = 'stories';"
+          psql "$AANI_TEST_DB_URL" -c "select relreplident from pg_class where oid = 'public.stories'::regclass;"
+          sleep 2
+          # Realtimes's logical listener starts with the local stack; restart it
+          # after the real stories publication migration so it picks up stories.
+          REALTIME_CONTAINER="$(docker ps -q --filter name=realtime | head -n1)"
+          if [ -n "$REALTIME_CONTAINER" ]; then
+            docker restart "$REALTIME_CONTAINER"
+            sleep 5
+          fi
+
+      - name: Run the real cross-account Realtime stories test
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/stories-accounts-realtime.spec.ts --config=playwright.stories-realtime.config.ts --project=chromium
+
+      - name: Dump local Supabase logs on failure
+        if: failure()
+        run: |
+          set +e
+          RT="$(docker ps -q --filter name=realtime | head -n1)"
+          PUB_ALL="$(psql "$AANI_TEST_DB_URL" -tAc "select puballtables from pg_publication where pubname='supabase_realtime'")"
+          PUB_TABLE="$(psql "$AANI_TEST_DB_URL" -tAc "select count(*) from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='stories'")"
+          REPLICA="$(psql "$AANI_TEST_DB_URL" -tAc "select relreplident from pg_class where oid='public.stories'::regclass")"
+          echo "DIAG puball=$PUB_ALL pubtable=$PUB_TABLE replica=$REPLICA realtime=$RT"
+          PG="$(docker ps -q --filter name=db | head -n1)"
+          echo "DIAG_REALTIME=$(docker logs "$RT" 2>&1 | grep -iE 'error|rls|subscri|stories|unauthor|permission|cdc|postgres_changes' | grep -vE 'PromEx|Rollcall|PresenceUsage|OTP-trusted|MFA |ETS|PromEx|TenantGlobal|Tenant,' | tail -n 14 | tr '\n' '|' | cut -c1-1100)"
+          echo "DIAG_POSTGRES=$(docker logs "$PG" 2>&1 | grep -E 'ERROR:|FATAL:|PANIC:' | tail -n 12 | tr '\n' '|' | cut -c1-1100)"
+
+      - name: Stop local Supabase
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/aani-supabase" ]; then
+            cd "$RUNNER_TEMP/aani-supabase"
+            supabase stop --no-backup || true
+          fi
 
 
   # نقاط شعبية الهدايا (10/20/30/40/50) على PostgreSQL مؤقت: بيئة الهدايا ثم
