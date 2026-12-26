@@ -94,7 +94,10 @@ export function planNameFit({
     minFontSize: floor,
   });
   const widthAtFitted = base > 0 ? fullWidth * (fitted / base) : fullWidth;
-  if (widthAtFitted <= full + 0.5) {
+  // هامش 1px (لا 0.5px): `scrollWidth`/`clientWidth` أعداد صحيحة في WebKit،
+  // ففيض أقل من بكسل واحد قد يوحي بالتمرير دون مدى تمرير فعلي. يُترك الاسم
+  // كاملاً في سطر واحد بحجمه الأدنى (بلا قصّ) بدل وضع تمرير فارغ.
+  if (widthAtFitted <= full + 1) {
     // font-scale: off — بيانات نتيجة التخطيط
     return { mode: 'full-width', fontSize: fitted };
   }

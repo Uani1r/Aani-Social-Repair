@@ -315,6 +315,17 @@ test('خطة الاسم: سطر واحد، ثم السطر كاملاً، ثم �
   assert.equal(forcedSmall.mode, 'scroll');
   assert.equal(forcedSmall.fontSize, NAME_MIN_FONT_SIZE_PX);
 
+  // فيض دون بكسل واحد عند الحد المقروء (WebKit يُقرّب scrollWidth إلى عدد
+  // صحيح): يبقى سطراً كاملاً بلا وضع تمرير فارغ وبلا قصّ.
+  const subpixel = planNameFit({
+    baseFontSize: 15,
+    fullWidth: 189,
+    singleLineWidth: 100,
+    fullRowWidth: 138,
+  });
+  assert.equal(subpixel.mode, 'full-width');
+  assert.equal(subpixel.fontSize, NAME_MIN_FONT_SIZE_PX);
+
   // لا مساحة مقاسة بعد: لا قرار متسرّع بالتفريغ أو القصّ.
   assert.deepEqual(
     planNameFit({

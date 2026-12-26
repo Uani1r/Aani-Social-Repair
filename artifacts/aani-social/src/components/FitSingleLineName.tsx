@@ -413,9 +413,11 @@ export default function FitSingleLineName({
         applyLayout(mode, size);
       }
       // عند الحد المقروء لم يتسع الاسم بعرض السطر كاملاً: تمرير أفقي كامل.
+      // الهامش 1px لأن `scrollWidth`/`clientWidth` أعداد صحيحة في WebKit؛
+      // فلا يدخل الاسم وضع تمرير بلا مدى تمرير فعلي بسبب فيض دون بكسل واحد.
       const available = box.clientWidth;
       const needed = singleLineContentWidth(content);
-      if (available > 0 && needed > available + 0.5) {
+      if (available > 0 && needed > available + 1) {
         mode = 'scroll';
         size = NAME_MIN_FONT_SIZE_PX;
         applyLayout('scroll', size);
