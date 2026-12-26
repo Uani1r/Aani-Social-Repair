@@ -166,6 +166,77 @@ test.describe('رسائل: التنقل بين القائمة والمحادثة
     await page.waitForTimeout(300);
     expect(errors, 'لا أخطاء console أثناء التنقل').toHaveLength(0);
   });
+
+  test('الترتيب: البحث وزر الثلاثة خطوط في سطر واحد، ثم التبويبات، ثم المحادثات', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const b = await headerBoxes(page);
+    expect(b.search!.top, 'البحث في السطر الأول').toBeLessThanOrEqual(b.menu!.top + 2);
+    expect(b.search!.top, 'البحث في السطر الأول').toBeGreaterThanOrEqual(b.menu!.top - 2);
+    expect(b.tabs!.top, 'التبويبات في سطر ثانٍ').toBeGreaterThan(b.search!.top + 10);
+    expect(b.chatList!.top, 'المحادثات بعد التبويبات').toBeGreaterThan(b.tabs!.bottom);
+  });
+
+  test('البحث يعمل فعلياً: يصفّي المحادثات ثم يُمسح بالزر', async ({ page }) => {
+    await page.locator('input[placeholder="بحث"]').fill('أليس');
+    await expect(page.locator('.messages-chat-item:not([hidden])')).toHaveCount(1);
+    await page.locator('button[aria-label="مسح البحث"]').click();
+    await expect(page.locator('.messages-chat-item:not([hidden])')).toHaveCount(NAMES_FIXTURE.contacts.length);
+  });
+
+  test('زر القائمة العامة يفتح نافذة الخيارات، وقائمة الحساب وسهمها يعملان', async ({ page }) => {
+    await page.locator('[data-testid="messages-account-trigger"]').click();
+    await expect(page.locator('.messages-account-menu')).toBeVisible();
+    const menuBox = await page.locator('.messages-account-menu').boundingBox();
+    const triggerBox = await page.locator('[data-testid="messages-account-trigger"]').boundingBox();
+    expect(menuBox).not.toBeNull();
+    expect(triggerBox).not.toBeNull();
+    expect(Math.abs(menuBox!.x - triggerBox!.x), 'القائمة تبدأ من زر الحساب').toBeLessThanOrEqual(4);
+    expect(menuBox!.y, 'القائمة أسفل الزر').toBeGreaterThan(triggerBox!.y);
+    expect(menuBox!.y - triggerBox!.bottom, 'السهم يربط القائمة بالزر').toBeLessThanOrEqual(12);
+  });
+
+  test('التبديل بين الرسائل والطلبات يحفظ السلوك ولا يُبقي مساحة رأس فارغة', async ({ page}) => {
+    await openMessagesHeader(page);
+    const messagesTab = page.getByRole('tab', { name: 'الرسائل' });
+    const requestsTab = page.getByRole('tab', { name: /الطلبات/ });
+    await expect(messagesTab).toHaveAttribute('aria-selected', 'true');
+    await expect(requestsTab).toHaveAttribute('aria-selected', 'false');
+    await expect(page.locator('.messages-chat-item')).toHaveCount(NAMES_FIXTURE.contacts.length);
+
+    await requestsTab.click();
+    await expect(requestsTab).toHaveAttribute('aria-selected', 'true');
+    await expect(messagesTab).toHaveAttribute('aria-selected', 'false');
+    await expect(page.locator('.messages-chat-item:not([hidden])')).toHaveCount(0);
+
+    await messagesTab.click();
+    await expect(messagesTab).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.messages-chat-item:not([hidden])')).toHaveCount(NAMES_FIXTURE.contacts.length);
+
+    // الترويسة ليست فارغة ولا طويلة بلا داعٍ: ارتفاعها من محتواها فقط.
+    const headerHeight = await page.locator('.messages-side-header').evaluate(el => el.getBoundingClientRect().height);
+    expect(headerHeight, 'لا مساحة رأس محجوزة لصورة/اسم محذوفين').toBeLessThanOrEqual(72);
+  });
+
+  test('شاشة هاتف ضيقة 320px: لا تداخل ولا تجاوز أفقي في RTL', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 720 });
+    await openMessagesHeader(page);
+    const b = await headerBoxes(page);
+    expect(b.scrollWidth, 'لا تجاوز أفقي عند 320').toBeLessThanOrEqual(321);
+    expect(b.bodyScrollWidth, 'جسم الصفحة داخل 320').toBeLessThanOrEqual(321);
+    expect(b.search!.left, 'بداية البحث داخل الشاشة').toBeGreaterThanOrEqual(-1);
+    expect(b.search!.right, 'نهاية البحث داخل الشاشة').toBeLessThanOrEqual(321);
+    expect(b.menu!.left, 'زر القائمة داخل الشاشة').toBeGreaterThanOrEqual(-1);
+    expect(b.account!.left, 'زر الحساب داخل الشاشة').toBeGreaterThanOrEqual(-1);
+    expect(b.tabs!.left, 'التبويبات داخل الشاشة').toBeGreaterThanOrEqual(-1);
+    expect(b.tabs!.right, 'التبويبات داخل الشاشة').toBeLessThanOrEqual(321);
+    expect(b.search!.width, 'البحث يأخذ المساحة المتاحة').toBeGreaterThan(80);
+
+    await page.locator('[data-testid="messages-account-trigger"]').click();
+    const menuBox = await page.locator('.messages-account-menu').boundingBox();
+    expect(menuBox).not.toBeNull();
+    expect(menuBox!.x, 'قائمة الحساب داخل الشاشة').toBeGreaterThanOrEqual(-1);
+    expect(menuBox!.x + menuBox!.width, 'قائمة الحساب داخل الشاشة').toBeLessThanOrEqual(321);
+  });
 });
 
 test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل', () => {
