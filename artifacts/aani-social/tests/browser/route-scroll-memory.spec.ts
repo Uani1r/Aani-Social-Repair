@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { waitForWelcomeToPass } from './welcomeWait';
+import { dragTouch, openCdpTouch } from './realTouchProbe';
 
 const BOTTOM_NAV = 'nav.mobile-nav';
 
@@ -149,14 +150,16 @@ test.describe('تمرير لمس حقيقي (Chromium CDP) وعجلة داخل �
     await openApp(page, '/profile');
     await savePosition(page, 240);
 
-    const cdp = await page.context().newCDPSession(page);
-    // إصبع ي moves down (clientY يزيد) => تمرير الصفحة نحو الأعلى.
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 120, y: 120 }] });
-    for (let y = 140; y <= 360; y += 20) {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 120, y }] });
-      await page.waitForTimeout(16);
+    // آلية لمس فعلية يدعمها محرك الاختبار (Chromium CDP) مع تمكين
+    // TouchEmulation، وليس TouchEvent اصطناعي ولا window.scrollTo.
+    const touch = await openCdpTouch(page);
+    try {
+      // إصبع ي moves down (clientY يزيد) => تمرير الصفحة نحو الأعلى.
+      await dragTouch(touch, { x: 120, y: 120 }, { x: 120, y: 360 }, 12, 16);
+      await touch.end();
+    } finally {
+      await touch.detach();
     }
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
 

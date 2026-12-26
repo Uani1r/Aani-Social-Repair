@@ -57,17 +57,33 @@ export function useRouteScrollMemory(path: string) {
       lastUserScrollAt = Date.now();
     };
 
-    const isPageScrollTarget = (target: EventTarget | null) => {
-      return target === window
-        || target === document
-        || target === document.documentElement
-        || target === document.body;
+    // تجاهل التفاعل (عجلة/لمس) الذي ينشأ داخل حاوية تمرير مستقلة (قائمة
+    // داخلية، لوحة، إلخ) حتى لا يُعد نية لتمرير الصفحة. حاوية "مستقلة" هي
+    // عنصر (غير html/body) قابل للتمرير (overflow auto/scroll) ويملك محتوى
+    // زائداً. لمس/عجلة على محتوى الصفحة العادي (غير قابل للتمرير) يُعد
+    // تفاعلاً للصفحة، لأن المتصفح يمرّر المستند نفسه.
+    const isNestedScrollContainer = (target: EventTarget | null): boolean => {
+      let node = target instanceof Element ? target : null;
+      while (node && node !== document.documentElement && node !== document.body) {
+        try {
+          const style = window.getComputedStyle(node);
+          const overflow = (style.overflowY || style.overflow || '').toLowerCase();
+          if ((overflow === 'auto' || overflow === 'scroll')
+              && node.scrollHeight > node.clientHeight + 1) {
+            return true;
+          }
+        } catch {
+          // ignore
+        }
+        node = node.parentElement;
+      }
+      return false;
     };
     const onWheelIntent = (event: WheelEvent) => {
       // عجلة داخل قائمة/عنصر مستقل لا تُعد نية لتمرير الصفحة: الحدث يُبَلْبَل
       // إلى window، لكن window.scrollY قد لا يChange. نسجّل النية فقط إذا
       // كان الهدف هو المستند/الصفحة نفسها.
-      if (event.deltaY < 0 && isPageScrollTarget(event.target)) {
+      if (event.deltaY < 0 && !isNestedScrollContainer(event.target)) {
         markUserScrollIntent();
       }
     };
@@ -75,7 +91,7 @@ export function useRouteScrollMemory(path: string) {
     const onTouchStartIntent = (event: TouchEvent) => {
       touchActive = true;
       touchMovedUp = false;
-      touchStartedOnPage = isPageScrollTarget(event.target);
+      touchStartedOnPage = !isNestedScrollContainer(event.target);
       touchStartY = event.touches[0]?.clientY ?? touchStartY;
     };
     const onTouchMoveIntent = (event: TouchEvent) => {
@@ -151,19 +167,17 @@ export function useRouteScrollMemory(path: string) {
     const saved = readRouteScrollPosition(path);
     if (saved <= 0) return stopSaving;
 
-    // حالة الاستعادة كلها محصورة في هذا النطاق: المراقب والمؤقّت والإطار
-    // المعلق تُلغى في finish() وحدها، وأي محاولة قديمة بعد المغادرة لا تؤثر.
-    const startedAt = performance.now();
-    let generation = 0;
+    // حا
     let cancelled = false;
+    let frame = 0;
+    let generation = 0;
     let observer: ResizeObserver | null = null;
     let timeout = 0;
-    let frame = 0;
+    const startedAt = performance.now();
+    generation += 1;
 
     const finish = () => {
-      if (cancelled) return;
       cancelled = true;
-      generation += 1;
       if (frame) {
         window.cancelAnimationFrame(frame);
         frame = 0;
