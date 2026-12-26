@@ -1374,15 +1374,22 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
         return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height };
       };
       const actions = slide.querySelector<HTMLElement>('.reel-actions-float');
+      const accountRow = slide.querySelector<HTMLElement>('.reel-account-row');
       return {
         slide: rectOf(slide),
         topBar: rectOf(slide.querySelector('.reel-top-bar')),
         topButton: rectOf(slide.querySelector('.reel-top-bar .reel-top-button, .reel-top-bar .skeleton-box')),
         actions: rectOf(actions),
         actionItems: Array.from(actions?.querySelectorAll('.reel-sidebar-button') ?? []).map(item => rectOf(item)),
-        accountRow: rectOf(slide.querySelector('.reel-account-row')),
-        avatar: rectOf(slide.querySelector('.reel-avatar-frame')),
+        accountRow: rectOf(accountRow),
+        avatar: rectOf(accountRow?.querySelector('.reel-avatar-frame') ?? null),
+        nameRow: rectOf(accountRow?.querySelector('.user-identity-name-row') ?? null),
+        name: rectOf(accountRow?.querySelector('.user-identity-name-row .user-identity-name') ?? null),
+        badge: rectOf(accountRow?.querySelector('.user-identity-name-row .user-identity-badge') ?? null),
+        badgeMark: rectOf(accountRow?.querySelector('.user-identity-name-row .user-identity-badge .skeleton-box') ?? null),
+        username: rectOf(accountRow?.querySelector('.user-identity-meta .user-identity-username') ?? null),
         flowPanel: rectOf(slide.querySelector('.reel-flow-panel')),
+        caption: rectOf(slide.querySelector('.reel-caption-row .reel-caption-preview')),
         timeline: rectOf(slide.querySelector('.absolute.inset-x-0.bottom-0.z-40')),
       };
     });
@@ -1393,6 +1400,61 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(skeletonBoxes!.actionItems.length, 'أزرار التفاعل الخمسة في الهيكل').toBe(5);
     expect(skeletonBoxes!.avatar, 'صورة الحساب في الهيكل').not.toBeNull();
     expect(skeletonBoxes!.flowPanel, 'لوحة الوصف في الهيكل').not.toBeNull();
+    expect(skeletonBoxes!.caption, 'سطر الوصف في الهيكل').not.toBeNull();
+
+    // 1-ب) صف الحساب في الهيكل: بنية PostHeaderIdentity نفسها — صورة الحساب ثم
+    // صف الاسم وبجواره شارة التوثيق، ثم اسم المستخدم أسفله داخل هوية الحساب.
+    const skeletonAccount = await page.evaluate(() => {
+      const row = document.querySelector<HTMLElement>(
+        '.reels-container [role="status"][aria-label="جارٍ تحميل الريلز"] .reel-account-row',
+      );
+      if (!row) return null;
+      const nameRow = row.querySelector<HTMLElement>('.user-identity-name-row');
+      const nameBox = nameRow?.querySelector<HTMLElement>('.user-identity-name') ?? null;
+      const badge = nameRow?.querySelector<HTMLElement>('.user-identity-badge') ?? null;
+      const meta = row.querySelector<HTMLElement>('.user-identity-meta');
+      const username = meta?.querySelector<HTMLElement>('.user-identity-username') ?? null;
+      return {
+        avatar: Boolean(row.querySelector('.reel-avatar-frame')),
+        name: Boolean(nameBox),
+        badge: Boolean(badge),
+        badgeInsideNameRow: Boolean(nameRow && badge && nameRow.contains(badge)),
+        badgeNextToName: Boolean(nameBox && badge && nameBox.nextElementSibling === badge),
+        username: Boolean(username),
+        usernameInsideMeta: Boolean(meta && username && username.parentElement === meta),
+        usernameAfterNameRow: Boolean(nameRow && username && nameRow.nextElementSibling === username),
+      };
+    });
+    expect(skeletonAccount, 'صف الحساب مرسوم في الهيكل').not.toBeNull();
+    expect(skeletonAccount!.avatar, 'هيكل صورة الحساب في صف الحساب').toBe(true);
+    expect(skeletonAccount!.name, 'هيكل اسم الحساب في صف الحساب').toBe(true);
+    expect(skeletonAccount!.badge, 'هيكل شارة التوثيق في صف الحساب').toBe(true);
+    expect(skeletonAccount!.badgeInsideNameRow, 'شارة التوثيق داخل صف الاسم').toBe(true);
+    expect(skeletonAccount!.badgeNextToName, 'شارة التوثيق ملاصقة للاسم بعده مباشرة').toBe(true);
+    expect(skeletonAccount!.username, 'هيكل اسم المستخدم في صف الحساب').toBe(true);
+    expect(skeletonAccount!.usernameInsideMeta, 'اسم المستخدم داخل هوية الحساب').toBe(true);
+    expect(skeletonAccount!.usernameAfterNameRow, 'اسم المستخدم بعد صف الاسم في الهوية').toBe(true);
+    // موضع الشارة كما في UserIdentity: بعد الاسم بفاصل 4px وفي منتصف ارتفاع سطره.
+    expect(
+      Math.abs((skeletonBoxes!.name!.left - skeletonBoxes!.badge!.right) - 4),
+      'شارة التوثيق بعد الاسم بفاصل 4px',
+    ).toBeLessThanOrEqual(1.5);
+    expect(
+      Math.abs(
+        ((skeletonBoxes!.badge!.top + skeletonBoxes!.badge!.bottom) / 2)
+        - ((skeletonBoxes!.name!.top + skeletonBoxes!.name!.bottom) / 2),
+      ),
+      'شارة التوثيق في منتصف ارتفاع سطر الاسم',
+    ).toBeLessThanOrEqual(1.5);
+    expect(skeletonBoxes!.badgeMark, 'دائرة شارة التوثيق مرسومة').not.toBeNull();
+    expect(skeletonBoxes!.badgeMark!.width, 'حجم الشارة بحجم شارة VerifiedBadge (1.05em من 15px)').toBeGreaterThan(12);
+    expect(skeletonBoxes!.badgeMark!.width, 'حجم الشارة بحجم شارة VerifiedBadge (1.05em من 15px)').toBeLessThanOrEqual(20);
+    // اسم المستخدم أسفل صف الاسم داخل صف الحساب.
+    expect(skeletonBoxes!.username!.top, 'اسم المستخدم أسفل صف الاسم').toBeGreaterThanOrEqual(skeletonBoxes!.nameRow!.bottom - 1);
+    expect(skeletonBoxes!.username!.right, 'اسم المستخدم داخل صف الحساب أفقياً')
+      .toBeLessThanOrEqual(skeletonBoxes!.accountRow!.right + 1);
+    expect(skeletonBoxes!.username!.left, 'اسم المستخدم داخل صف الحساب أفقياً')
+      .toBeGreaterThanOrEqual(skeletonBoxes!.accountRow!.left - 1);
 
     // 2) بعد وصول المحتوى: الريل الحقيقي في المواضع نفسها.
     await expect(page.locator('.reels-container .reel-slide').first()).toBeVisible({ timeout: 30_000 });
@@ -1420,7 +1482,11 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
           .map(button => rectOf(button.parentElement?.classList.contains('reel-sidebar-button') ? button.parentElement : button)),
         accountRow: rectOf(slide.querySelector('.reel-account-row')),
         avatar: rectOf(slide.querySelector('.reel-avatar-frame')),
+        nameRow: rectOf(slide.querySelector('.user-identity-name-row')),
+        name: rectOf(slide.querySelector('.user-identity-name-row .user-identity-name')),
+        username: rectOf(slide.querySelector('.user-identity-meta .user-identity-username')),
         flowPanel: rectOf(slide.querySelector('.reel-flow-panel')),
+        caption: rectOf(slide.querySelector('.reel-caption-row .reel-caption-preview')),
         timeline: rectOf(slide.querySelector('.feed-video-timeline')),
       };
     }, REAL_ACTION_BUTTONS);
@@ -1444,14 +1510,21 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(close(skeletonBoxes!.avatar.height, realBoxes!.avatar!.height), 'ارتفاع صورة الحساب').toBe(true);
     expect(close(skeletonBoxes!.avatar.top, realBoxes!.avatar!.top), 'موضع صورة الحساب').toBe(true);
     expect(close(skeletonBoxes!.accountRow.width, realBoxes!.accountRow!.width), 'عرض صف الحساب').toBe(true);
+    expect(close(skeletonBoxes!.nameRow!.top, realBoxes!.nameRow!.top), 'بداية صف الاسم في موضعها').toBe(true);
+    expect(close(skeletonBoxes!.name!.top, realBoxes!.name!.top), 'موضع الاسم الرأسي').toBe(true);
+    expect(close(skeletonBoxes!.username!.top, realBoxes!.username!.top), 'موضع اسم المستخدم الرأسي').toBe(true);
     expect(close(skeletonBoxes!.flowPanel.top, realBoxes!.flowPanel!.top), 'موضع لوحة الوصف').toBe(true);
     expect(close(skeletonBoxes!.flowPanel.height, realBoxes!.flowPanel!.height), 'ارتفاع لوحة الوصف').toBe(true);
+    expect(close(skeletonBoxes!.caption!.top, realBoxes!.caption!.top), 'موضع سطر الوصف').toBe(true);
     expect(close(skeletonBoxes!.topBar.top, realBoxes!.topBar!.top), 'موضع الشريط العلوي').toBe(true);
     expect(close(skeletonBoxes!.topBar.left, realBoxes!.topBar!.left), 'حافة الشريط العلوي').toBe(true);
     expect(close(skeletonBoxes!.topBar.right, realBoxes!.topBar!.right), 'الحافة الأخرى للشريط العلوي').toBe(true);
     expect(close(skeletonBoxes!.topButton.width, realBoxes!.topButton!.width), 'حجم الزر العلوي').toBe(true);
     expect(close(skeletonBoxes!.topButton.height, realBoxes!.topButton!.height), 'ارتفاع الزر العلوي').toBe(true);
     expect(skeletonBoxes!.timeline, 'شريط تقدم الفيديو في الهيكل').not.toBeNull();
+    expect(close(skeletonBoxes!.timeline!.bottom, skeletonBoxes!.slide.bottom, 1), 'شريط التقدم أسفل الشريحة').toBe(true);
+    expect(close(skeletonBoxes!.timeline!.height, 3, 0.5), 'سماكة شريط التقدم 3px').toBe(true);
+    expect(close(skeletonBoxes!.timeline!.left, skeletonBoxes!.slide.left, 1), 'شريط التقدم بعرض الشريحة').toBe(true);
     if (realBoxes!.timeline) {
       expect(close(skeletonBoxes!.timeline!.top, realBoxes!.timeline.top), 'موضع شريط التقدم').toBe(true);
       expect(close(skeletonBoxes!.timeline!.height, realBoxes!.timeline.height), 'سماكة شريط التقدم').toBe(true);

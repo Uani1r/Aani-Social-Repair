@@ -1,5 +1,6 @@
 import type { HTMLAttributes } from 'react';
 import { cn } from '@/lib/utils';
+import { IDENTITY_BADGE_GAP_PX, NAME_ROW_GAP_PX } from '@/lib/textLayout';
 
 // مكتبة الهياكل العظمية المركزية (Skeleton Loading):
 // تُستبدل بكل نصوص ومؤشرات التحميل القديمة، وتظهر فوراً مكان المحتوى
@@ -102,8 +103,10 @@ export function ProfileSkeleton({ className }: { className?: string }) {
 /** هيكل الريلز: نسخة من هندسة ReelSlide الحقيقية نفسها (index.css + أصناف الشريحة):
  *  شريحة `.reel-slide` كاملة الارتفاع، تدرّجا الأعلى والأسفل، صف الأزرار العلوية بعينه
  *  (.reel-top-bar/.reel-top-button)، عمود الأزرار العائمة على اليمين (.reel-actions-float
- *  بـ right-4 bottom-28 gap-4)، ولوحة `.reel-flow-panel` في التدفق أسفل الصورة
- *  (صورة الحساب 32px واسمه ثم الوصف) ثم شريط تقدم الفيديو 3px أسفل الشريحة. */
+ *  بـ right-4 bottom-28 gap-4)، وصف الحساب `.reel-account-row` بصورته 32px وبنية
+ *  PostHeaderIdentity فيه (`.user-identity-name-row` ثم الشارة `.user-identity-badge`
+ *  بجوار الاسم ثم `.user-identity-username` أسفله)، ولوحة `.reel-flow-panel` في التدفق
+ *  أسفل الصورة (وصف `.reel-caption-preview`) ثم شريط تقدم الفيديو 3px أسفل الشريحة. */
 export function ReelsSkeleton({ count = 1, className }: { count?: number; className?: string }) {
   return (
     <div className={cn('h-full w-full', className)} role="status" aria-label="جارٍ تحميل الريلز">
@@ -117,9 +120,39 @@ export function ReelsSkeleton({ count = 1, className }: { count?: number; classN
             <SkeletonCircle className="h-[30px] w-[30px] shrink-0" />
           </div>
           <div className="reel-gradient-bottom" aria-hidden="true" />
+          {/* معلومات الحساب فوق الوسيط: صورته ثم بنية PostHeaderIdentity نفسها —
+              صف الاسم وبجواره شارة التوثيق، ثم اسم المستخدم أسفله. */}
           <div className="absolute inset-x-0 bottom-3 z-10 px-4" dir="rtl" aria-hidden="true">
             <div className="reel-account-row">
               <SkeletonCircle className="reel-avatar-frame shrink-0" />
+              <div className="user-identity-meta reel-account-identity">
+                <div className="user-identity-name-row" style={{ columnGap: `${NAME_ROW_GAP_PX}px` }}>
+                  <div
+                    className="user-identity-name-row-badge-inline w-fit max-w-full min-w-0"
+                    style={{ columnGap: `${IDENTITY_BADGE_GAP_PX}px` }}
+                  >
+                    <div className="name-fit-box overflow-visible user-identity-name min-w-0 max-w-full whitespace-nowrap">
+                      <span className="name-fit-content inline-block text-right reel-account-name">
+                        <SkeletonLine width="w-24" className="inline-block h-3" />
+                      </span>
+                    </div>
+                    {/* الشارة بمقاس خط الاسم نفسه (1.05em) كما في VerifiedBadge */}
+                    <span className="user-identity-badge" style={{ fontSize: '15px' }}>
+                      <SkeletonCircle className="h-[1.05em] w-[1.05em]" />
+                    </span>
+                  </div>
+                  <div className="user-identity-trailing shrink-0 reel-account-trailing">
+                    <time className="reel-created-at">
+                      <SkeletonLine width="w-10" className="inline-block h-2" />
+                    </time>
+                  </div>
+                </div>
+                <div className="name-fit-box overflow-visible user-identity-username text-right leading-tight min-w-0 max-w-full">
+                  <span className="name-fit-content inline-block text-right leading-tight reel-account-handle">
+                    <SkeletonLine width="w-16" className="inline-block h-2.5" />
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -135,14 +168,14 @@ export function ReelsSkeleton({ count = 1, className }: { count?: number; classN
                 ) : (
                   <>
                     <SkeletonCircle className="h-6 w-6" />
-                    <SkeletonLine width="w-4" className="h-2.5" />
+                    <SkeletonLine width="w-4" className="h-[11px]" />
                   </>
                 )}
               </div>
             ))}
           </div>
 
-          {/* لوحة التدفق أسفل الصورة: صورة الحساب واسمه ثم الوصف */}
+          {/* لوحة التدفق أسفل الصورة: وصف الريل (.reel-caption-row/.reel-caption-preview) */}
           <div
             className="reel-flow-panel relative z-20 shrink-0 bg-black px-4 pt-1"
             dir="rtl"
@@ -150,9 +183,10 @@ export function ReelsSkeleton({ count = 1, className }: { count?: number; classN
             aria-hidden="true"
           >
             <div className="reel-caption-row">
-              <SkeletonLine width="w-3/4" className="h-3.5" />
+              <p className="reel-caption-preview">
+                <SkeletonLine width="w-3/4" className="inline-block h-3.5" />
+              </p>
             </div>
-            <SkeletonLine width="w-1/2" className="mt-2 h-3" />
           </div>
 
           {/* شريط تقدم الفيديو أسفل الشريحة — نفس موضع .feed-video-timeline */}
