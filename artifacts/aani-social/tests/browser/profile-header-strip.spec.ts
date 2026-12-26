@@ -529,7 +529,7 @@ test.describe('شريط رأس الملف الشخصي', () => {
     const before = await measureBlock(page);
     expect(before.scrollTop, 'الصفحة في أولها').toBe(0);
     expect(before.scrollingElement, 'حاوية التمرير الحقيقية هي نافذة الصفحة').toBe('html');
-    expect(before.mainOverflowX, 'main-content يقصّ أفقياً').toBe('clip');
+    expect(before.mainOverflowX, 'main-content لا يُنشئ مستوعباً (visible)').toBe('visible');
     expect(before.frameOverflowX, 'إطار صفحة الملف لا يقصّ').not.toMatch(/hidden|auto|scroll/);
     expect(before.frameOverflowY, 'إطار صفحة الملف لا ينشئ مستوعب تمرير')
       .not.toMatch(/hidden|auto|scroll/);
