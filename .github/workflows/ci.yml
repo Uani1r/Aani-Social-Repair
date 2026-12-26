@@ -934,11 +934,29 @@ jobs:
           psql "$AANI_TEST_DB_URL" -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/aani_stories_actual_rls.sql"
           psql "$AANI_TEST_DB_URL" -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280201000003_aani_stories_realtime_publication.sql
           psql "$AANI_TEST_DB_URL" -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema';"
+          psql "$AANI_TEST_DB_URL" -c "select pubname, puballtables from pg_publication where pubname = 'supabase_realtime';"
+          psql "$AANI_TEST_DB_URL" -c "select schemaname, tablename from pg_publication_tables where tablename = 'stories';"
+          psql "$AANI_TEST_DB_URL" -c "select relreplident from pg_class where oid = 'public.stories'::regclass;"
           sleep 2
 
       - name: Run the real cross-account Realtime stories test
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/stories-accounts-realtime.spec.ts --config=playwright.stories-realtime.config.ts --project=chromium
+
+      - name: Dump local Supabase logs on failure
+        if: failure()
+        run: |
+          set +e
+          docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}'
+          for container in $(docker ps -aq); do
+            name="$(docker inspect --format '{{.Name}}' "$container")"
+            case "$name" in
+              *realtime*|*postgrest*|*auth*|*db*|*kong*)
+                echo "===== $name ====="
+                docker logs --tail 250 "$container" 2>&1
+                ;;
+            esac
+          done
 
       - name: Stop local Supabase
         if: always()

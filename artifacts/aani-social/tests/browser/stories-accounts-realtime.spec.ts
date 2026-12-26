@@ -121,6 +121,16 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
   const pageB = await contextB.newPage();
   const pageErrorsA: string[] = [];
   pageA.on('pageerror', error => pageErrorsA.push(`${error.name}: ${error.message}`));
+  pageA.on('console', message => {
+    if (message.type() === 'error' || message.type() === 'warning') {
+      console.log(`[A ${message.type()}] ${message.text()}`);
+    }
+  });
+  pageB.on('console', message => {
+    if (message.type() === 'error' || message.type() === 'warning') {
+      console.log(`[B ${message.type()}] ${message.text()}`);
+    }
+  });
 
   try {
     await pageA.goto('/stories-realtime-test.html', { waitUntil: 'domcontentloaded' });
