@@ -63,7 +63,8 @@ export function useRouteScrollMemory(path: string) {
     };
     const onTouchMoveIntent = (event: TouchEvent) => {
       const y = event.touches[0]?.clientY;
-      if (typeof y === 'number' && y < touchStartY && window.scrollY > 0) {
+      // حركة الإصبع إلى أسفل (clientY يزيد) ترفع الصفحة نحو scrollY = 0.
+      if (typeof y === 'number' && y > touchStartY && window.scrollY > 0) {
         markUserScrollIntent();
       }
       if (typeof y === 'number') touchStartY = y;

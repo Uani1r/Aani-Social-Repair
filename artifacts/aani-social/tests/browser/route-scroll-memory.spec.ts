@@ -31,11 +31,8 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
     await openApp(page, '/profile');
     await savePosition(page, 240);
 
-    // تفاعل تمرير حقيقي (عجلة) ثم وصول فعلي إلى الأعلى.
-    await page.evaluate(() => {
-      window.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
-      window.scrollTo(0, 0);
-    });
+    // تمرير فعلي بواسطة Playwright (Home) حتى scrollY = 0.
+    await page.keyboard.press('Home');
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
 
     await navigate(page, '/feed');
@@ -47,13 +44,42 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
     await openApp(page, '/profile');
     await savePosition(page, 240);
 
-    // تصفير без تفاعل تمرير حقيقي.
+    // تصفير بدون تفاعل تمرير حقيقي.
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
 
     await navigate(page, '/feed');
     await navigate(page, '/profile');
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBeGreaterThan(0);
+  });
+
+  test('حركة لمس بالاتجاه الصحيح: حفظ الصفر عند وصول فعلي إلى الأعلى', async ({ page }) => {
+    await openApp(page, '/profile');
+    await savePosition(page, 240);
+
+    // حركة إصبع إلى أسفل (clientY يزيد) while scrollY > 0، ثم وصول فعلي إلى 0.
+    await page.evaluate(() => {
+      const target = document.body;
+      const makeTouch = (clientY: number) => ({ identifier: 1, target, clientX: 90, clientY, pageX: 90, pageY: clientY });
+      const dispatch = (type: string, clientY: number, active: boolean) => {
+        const touch = makeTouch(clientY);
+        const touches = active ? [touch] : [];
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'touches', { value: touches });
+        Object.defineProperty(event, 'targetTouches', { value: touches });
+        Object.defineProperty(event, 'changedTouches', { value: [touch] });
+        target.dispatchEvent(event);
+      };
+      dispatch('touchstart', 100, true);
+      dispatch('touchmove', 200, true);
+      window.scrollTo(0, 0);
+      dispatch('touchend', 200, false);
+    });
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+
+    await navigate(page, '/feed');
+    await navigate(page, '/profile');
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
   });
 
   test('عدم انتقال نية التمرير بين المسارات', async ({ page }) => {
@@ -80,18 +106,14 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
     await savePosition(page, 240);
 
     await navigate(page, '/feed');
-    // بدء الاستعادة
-    const restorePromise = navigate(page, '/profile');
+    // بدء العودة (تبدأ الاستعادة).
+    await navigate(page, '/profile');
+    // تفاعل قبل اكتمال الاستعادة.
+    await page.mouse.wheel(0, 100);
+    await page.waitForTimeout(300);
 
-    // تفاعل مستخدم أثناء الاستعادة
-    await page.evaluate(() => {
-      window.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true }));
-    });
-    await restorePromise;
-
-    // لا نفرض الموضع القديم (الاستعادة أُلغيت)، والصفحة قابلة للتمرير.
-    await page.waitForTimeout(200);
-    // لا assertion صارمة على scrollY; فقط عدم تعطل.
-    await expect(page.locator('main.main-content')).toHaveCount(1);
+    // الموضع القديم (240) لم يُفرض على المستخدم.
+    const y = await page.evaluate(() => window.scrollY);
+    expect(y).not.toBe(240);
   });
 });
