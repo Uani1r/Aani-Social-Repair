@@ -959,6 +959,7 @@ jobs:
           PUB_TABLE="$(psql "$AANI_TEST_DB_URL" -tAc "select count(*) from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='stories'")"
           REPLICA="$(psql "$AANI_TEST_DB_URL" -tAc "select relreplident from pg_class where oid='public.stories'::regclass")"
           echo "DIAG puball=$PUB_ALL pubtable=$PUB_TABLE replica=$REPLICA realtime=$RT"
+          echo "DIAG_AUTHUID=$(psql "$AANI_TEST_DB_URL" -tAc "select prosrc from pg_proc where proname='uid' and pronamespace='auth'::regnamespace" | tr '\n' ' ' | cut -c1-400)"
           PG="$(docker ps -q --filter name=db | head -n1)"
           echo "DIAG_REALTIME=$(docker logs "$RT" 2>&1 | grep -iE 'error|rls|subscri|stories|unauthor|permission|cdc|postgres_changes' | grep -vE 'PromEx|Rollcall|PresenceUsage|OTP-trusted|MFA |ETS|PromEx|TenantGlobal|Tenant,' | tail -n 14 | tr '\n' '|' | cut -c1-1100)"
           echo "DIAG_POSTGRES=$(docker logs "$PG" 2>&1 | grep -E 'ERROR:|FATAL:|PANIC:' | tail -n 12 | tr '\n' '|' | cut -c1-1100)"

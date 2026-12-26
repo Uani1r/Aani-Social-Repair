@@ -21,6 +21,7 @@ type HarnessControl = {
   readonly hasLoaded: boolean;
   readonly supabaseUrl: string;
   readonly realtimeEvents: number;
+  readonly profileEvents: number;
   channelStates: () => string[];
   refetch: () => Promise<void>;
   publishStory: (input: { mediaUrl: string; caption: string }) => Promise<string>;
@@ -190,6 +191,10 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
       await expect(accountBItem).toHaveCount(1, { timeout: 20_000 });
       await expect(accountBItem).toBeVisible();
     } catch (error) {
+      // Diagnostic: trigger a simple profiles update and verify whether the same
+      // authenticated session receives any Postgres Changes event at all.
+      await admin.from('profiles').update({ display_name: 'Realtime Probe' }).eq('id', userA.id);
+      await pageA.waitForTimeout(1000);
       const diagnostics = await pageA.evaluate(async () => {
         const control = (window as unknown as HarnessWindow).__aaniStoriesTest;
         const before = document.querySelectorAll('.unified-story-item').length;
@@ -198,6 +203,7 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
         return {
           channels: control?.channelStates?.() ?? [],
           realtimeEvents: control?.realtimeEvents ?? 0,
+          profileEvents: control?.profileEvents ?? 0,
           itemsBeforeRefetch: before,
           itemsAfterRefetch: document.querySelectorAll('.unified-story-item').length,
           usernames: [...document.querySelectorAll('.unified-story-username')].map(node => node.textContent),

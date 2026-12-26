@@ -21,6 +21,7 @@ type StoriesHarnessControl = {
   readonly hasLoaded: boolean;
   readonly supabaseUrl: string;
   readonly realtimeEvents: number;
+  readonly profileEvents: number;
   channelStates: () => string[];
   refetch: () => Promise<void>;
   publishStory: (input: PublishStoryInput) => Promise<string>;
@@ -46,6 +47,7 @@ function StoriesRealtimeHarness() {
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [realtimeEvents, setRealtimeEvents] = useState(0);
+  const [profileEvents, setProfileEvents] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const initialGroupsRef = useRef(groupedStories);
 
@@ -109,6 +111,11 @@ function StoriesRealtimeHarness() {
         { event: '*', schema: 'public', table: 'stories' },
         () => setRealtimeEvents(count => count + 1),
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'profiles' },
+        () => setProfileEvents(count => count + 1),
+      )
       .subscribe();
     return () => {
       void supabase.removeChannel(probe);
@@ -130,6 +137,9 @@ function StoriesRealtimeHarness() {
       supabaseUrl,
       get realtimeEvents() {
         return realtimeEvents;
+      },
+      get profileEvents() {
+        return profileEvents;
       },
       channelStates: () => supabase.getChannels().map(channel => channel.state),
       refetch: () => fetchStories(),
@@ -154,7 +164,7 @@ function StoriesRealtimeHarness() {
         return String((data as { id: string }).id);
       },
     };
-  }, [fetchStories, hasLoaded, realtimeEvents, userId]);
+  }, [fetchStories, hasLoaded, profileEvents, realtimeEvents, userId]);
 
   const orderedUserIds = Object.keys(groupedStories);
 

@@ -311,11 +311,14 @@ export default function NearbyUsersSheet({
         },
         readSaved: async () => {
           const saved = await getMyLocationState();
-          if (!saved.coords || locationFreshness(saved.coords) !== 'fresh') return null;
-          const savedRegion = saved.regionIds.governorateId
-            ? await divisionNamesFor(saved.regionIds)
-            : EMPTY_REGION;
-          return generalRegion(savedRegion.governorate);
+          if (!saved.coords) return null;
+          if (locationFreshness(saved.coords) === 'fresh') {
+            const savedRegion = saved.regionIds.governorateId
+              ? await divisionNamesFor(saved.regionIds)
+              : EMPTY_REGION;
+            return generalRegion(savedRegion.governorate);
+          }
+          return null;
         },
       });
       if (!active) return;
