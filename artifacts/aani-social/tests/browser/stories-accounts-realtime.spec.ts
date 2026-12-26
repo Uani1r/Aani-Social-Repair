@@ -205,6 +205,25 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
     const strip = pageA.locator('.unified-story-strip');
     await expect(strip).toBeVisible({ timeout: 20_000 });
     await expect(pageA.locator('.unified-story-item')).toHaveCount(1); // قصتك فقط
+
+    // Readiness barrier: wait until a real Postgres Changes event reaches A's
+    // session before publishing B's story, so the subscription is fully active.
+    const readyNote = `ready-${suffix}`;
+    const readyInsert = await admin.from('realtime_probe').insert({
+      id: Date.now(),
+      owner_id: userA.id,
+      story_id: null,
+      note: readyNote,
+    });
+    expect(readyInsert.error, readyInsert.error?.message).toBeNull();
+    await expect.poll(
+      () => pageA.evaluate((note) => {
+        const control = (window as unknown as HarnessWindow).__aaniStoriesTest;
+        return control?.probeNotes?.includes(note) ?? false;
+      }, readyNote),
+      { timeout: 15_000 },
+    ).toBe(true);
+    await pageA.waitForTimeout(300);
     const timeOriginBefore = await pageA.evaluate(() => performance.timeOrigin);
 
     // B ينشر قصة فعلياً عبر جلسته المستقلة (RLS + PostgREST).
