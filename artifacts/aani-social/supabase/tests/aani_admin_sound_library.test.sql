@@ -1,13 +1,18 @@
--- اختبار مكتبة الأصوات الإدارية (الترحيل 20280130000000) على PostgreSQL مؤقت.
+-- اختبار مكتبة الأصوات الإدارية (الترحيلان 20280130000000 و20280131000000) على PostgreSQL مؤقت.
 --
 -- يُشغَّل بعد: harness/aani_admin_sound_library_schema.sql، ثم ترحيل RBAC
 -- 20271201000000، ثم ترحيل الأفعال والتدقيق 20271201000001، ثم الترحيل
--- 20280130000000 مرتين (idempotency). لا Supabase حقيقي ولا شبكة.
+-- 20280130000000، ثم الترحيل 20280131000000، ويعاد تطبيق الترحيلين (idempotency).
+-- لا Supabase حقيقي ولا شبكة.
 --
 -- يثبت:
---   * منح التنفيذ لـauthenticated وحده، ومنع anon من الدالتين.
---   * رفض القراءة والحذف لحساب بلا admin.content.moderate (42501) بلا أي أثر.
+--   * منح التنفيذ لـauthenticated وحده، ومنع anon وpublic من الدوال.
+--   * رفض القراءة والبحث والحذف وتغيير الاسم لحساب بلا admin.content.moderate (42501) بلا أي أثر.
 --   * نجاح البحث في العنوان واسم صاحب الصوت ونجاح قراءة القائمة للإداري.
+--   * رفض تغيير الاسم الفارغ/المسافات (بما فيها NBSP ومحارف Unicode البيضاء)
+--     والطويل والصوت غير الموجود دون أثر.
+--   * نجاح تغيير الاسم وحفظه في public.sounds.title وظهوره في القائمة والبحث،
+--     مع بقاء معرف الصوت وصاحبه وروابطه وملفاته والمنشورات والقصص دون تغيير.
 --   * نجاح الحذف المصرّح به لسجل الصوت وحده.
 --   * بقاء المنشورات والقصص وتصفير sound_id للمرتبط بالصوت المحذوف فقط.
 --   * بقاء ملفات الوسائط المشتركة كما هي.
@@ -54,6 +59,34 @@ begin
     'anon', 'public.aani_admin_delete_sound(uuid)', 'EXECUTE'
   ) then
     raise exception 'ASSERT: anon must not execute aani_admin_delete_sound';
+  end if;
+  if not has_function_privilege(
+    'authenticated', 'public.aani_admin_rename_sound(uuid,text)', 'EXECUTE'
+  ) then
+    raise exception 'ASSERT: authenticated must execute aani_admin_rename_sound';
+  end if;
+  if has_function_privilege(
+    'anon', 'public.aani_admin_rename_sound(uuid,text)', 'EXECUTE'
+  ) then
+    raise exception 'ASSERT: anon must not execute aani_admin_rename_sound';
+  end if;
+  if exists (
+    select 1
+    from pg_proc p,
+      aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+    where p.oid = 'public.aani_admin_rename_sound(uuid,text)'::regprocedure
+      and a.grantee = 0
+      and a.privilege_type = 'EXECUTE'
+  ) then
+    raise exception 'ASSERT: public must not execute aani_admin_rename_sound';
+  end if;
+  if not exists (
+    select 1 from pg_proc
+    where oid = 'public.aani_admin_rename_sound(uuid,text)'::regprocedure
+      and prosecdef
+      and 'search_path=""' = any(coalesce(proconfig, array[]::text[]))
+  ) then
+    raise exception 'ASSERT: aani_admin_rename_sound must be security definer with an empty search_path';
   end if;
   if has_function_privilege(
     'authenticated', 'public._aani_admin_require(text)', 'EXECUTE'
@@ -118,7 +151,19 @@ begin
     raise exception 'ASSERT: unauthorized delete_sound was not refused with 42501';
   end if;
 
-  raise notice 'PASS: an account without admin.content.moderate is refused read, search and delete';
+  -- تغيير الاسم مرفوض.
+  v_refused := false;
+  begin
+    perform public.aani_admin_rename_sound('50000000-0000-4000-8000-000000000002', 'اسم غير مصرح');
+    raise exception 'ASSERT: unauthorized rename_sound succeeded';
+  exception when sqlstate '42501' then
+    v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'ASSERT: unauthorized rename_sound was not refused with 42501';
+  end if;
+
+  raise notice 'PASS: an account without admin.content.moderate is refused read, search, rename and delete';
 end
 $$;
 reset role;
@@ -129,10 +174,23 @@ begin
     raise exception 'ASSERT: refused calls must leave both sounds in place';
   end if;
   if exists (
+    select 1 from public.sounds
+    where id = '50000000-0000-4000-8000-000000000002'
+      and title <> 'صوت البحر'
+  ) then
+    raise exception 'ASSERT: refused rename must leave the sound title unchanged';
+  end if;
+  if exists (
     select 1 from public.aani_admin_audit_log
     where action = 'delete_sound' and target_type = 'sound'
   ) then
     raise exception 'ASSERT: refused calls must not write a delete_sound audit record';
+  end if;
+  if exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'rename_sound' and target_type = 'sound'
+  ) then
+    raise exception 'ASSERT: refused calls must not write a rename_sound audit record';
   end if;
 end
 $$;
@@ -196,6 +254,219 @@ begin
 end
 $$;
 reset role;
+
+-- ---------------------------------------------------------------------
+-- 3ب) تغيير الاسم: رفض المدخلات غير الصالحة ثم حفظ الاسم في sounds.title
+-- ---------------------------------------------------------------------
+set local role authenticated;
+select set_config('request.jwt.claim.sub', :'adm', true);
+
+do $$
+declare
+  v_refused boolean;
+  v_case text;
+  v_cases text[] := array[
+    '   ',
+    chr(9) || chr(10) || chr(13),
+    chr(9) || chr(11) || chr(12) || chr(32),
+    chr(160),
+    ' ' || chr(160) || ' ',
+    chr(5760),
+    chr(8192) || chr(8195) || chr(8199),
+    chr(8203),
+    chr(12288),
+    chr(65279),
+    chr(10) || chr(160) || chr(12288) || chr(9)
+  ];
+begin
+  -- كل محارف المسافات فقط (بما فيها ما لا يزيله btrim الافتراضي) تُرفض.
+  foreach v_case in array v_cases loop
+    v_refused := false;
+    begin
+      perform public.aani_admin_rename_sound('50000000-0000-4000-8000-000000000002', v_case);
+      raise exception 'ASSERT: whitespace-only rename succeeded for hex %',
+        encode(convert_to(v_case, 'UTF8'), 'hex');
+    exception when sqlstate '22023' then
+      v_refused := true;
+    end;
+    if not v_refused then
+      raise exception 'ASSERT: whitespace-only title must be refused with 22023: hex %',
+        encode(convert_to(v_case, 'UTF8'), 'hex');
+    end if;
+  end loop;
+
+  -- معرّف فارغ.
+  v_refused := false;
+  begin
+    perform public.aani_admin_rename_sound(null, 'اسم جديد');
+    raise exception 'ASSERT: null id rename succeeded';
+  exception when sqlstate '22023' then
+    v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'ASSERT: null sound id must be refused with 22023';
+  end if;
+
+  -- اسم أطول من 120 حرفاً.
+  v_refused := false;
+  begin
+    perform public.aani_admin_rename_sound(
+      '50000000-0000-4000-8000-000000000002',
+      repeat('ا', 121)
+    );
+    raise exception 'ASSERT: too-long rename succeeded';
+  exception when sqlstate '22023' then
+    v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'ASSERT: title longer than 120 characters must be refused with 22023';
+  end if;
+
+  -- صوت غير موجود.
+  v_refused := false;
+  begin
+    perform public.aani_admin_rename_sound('50000000-0000-4000-8000-000000000099', 'اسم جديد');
+    raise exception 'ASSERT: missing-sound rename succeeded';
+  exception when sqlstate 'P0002' then
+    v_refused := true;
+  end;
+  if not v_refused then
+    raise exception 'ASSERT: missing sound must be refused with P0002';
+  end if;
+
+  raise notice 'PASS: whitespace-only, blank, null-id, too-long and missing-sound renames are refused';
+end
+$$;
+reset role;
+
+do $$
+begin
+  if not exists (
+    select 1 from public.sounds
+    where id = '50000000-0000-4000-8000-000000000002'
+      and title = 'صوت البحر'
+  ) then
+    raise exception 'ASSERT: refused renames must leave the sound title unchanged';
+  end if;
+  if exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'rename_sound' and target_type = 'sound'
+  ) then
+    raise exception 'ASSERT: refused renames must not write any rename_sound audit record';
+  end if;
+  raise notice 'PASS: refused renames change neither the title nor the audit log';
+end
+$$;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', :'adm', true);
+
+do $$
+declare
+  v_result jsonb;
+begin
+  -- الاسم الجديد مع مسافات طرفية: يُحفظ مقصوصاً ويظهر في القائمة والبحث.
+  v_result := public.aani_admin_rename_sound(
+    '50000000-0000-4000-8000-000000000002',
+    '  موج الليل  '
+  );
+  if (v_result ->> 'ok')::boolean is not true then
+    raise exception 'ASSERT: the admin rename must succeed: %', v_result;
+  end if;
+  if (v_result ->> 'sound_id') is distinct from '50000000-0000-4000-8000-000000000002' then
+    raise exception 'ASSERT: the rename result must name the sound: %', v_result;
+  end if;
+  if (v_result ->> 'title') is distinct from 'موج الليل' then
+    raise exception 'ASSERT: the rename result must return the trimmed title: %', v_result;
+  end if;
+
+  v_result := public.aani_admin_list_sounds('موج الليل', 20, 0);
+  if (v_result ->> 'total')::bigint <> 1
+     or v_result -> 'rows' -> 0 ->> 'id' <> '50000000-0000-4000-8000-000000000002'
+     or v_result -> 'rows' -> 0 ->> 'title' <> 'موج الليل' then
+    raise exception 'ASSERT: the renamed sound must be found by its new title: %', v_result;
+  end if;
+  v_result := public.aani_admin_list_sounds('صوت البحر', 20, 0);
+  if (v_result ->> 'total')::bigint <> 0 then
+    raise exception 'ASSERT: the old title must no longer match after rename: %', v_result;
+  end if;
+
+  raise notice 'PASS: invalid renames are refused and the new title is persisted and searchable';
+end
+$$;
+reset role;
+
+do $$
+begin
+  if not exists (
+    select 1 from public.sounds
+    where id = '50000000-0000-4000-8000-000000000002'
+      and title = 'موج الليل'
+      and creator_id = 'a0000000-0000-4000-8000-00000000b005'
+      and source_video_url = 'https://media.example/audio/sea-original.mp4'
+      and preview_url = 'https://media.example/audio/sea-preview.m4a'
+  ) then
+    raise exception 'ASSERT: rename must update only title and keep id, owner, links and media URLs';
+  end if;
+  if not exists (
+    select 1 from public.sounds
+    where id = '50000000-0000-4000-8000-000000000001'
+      and title = 'صوت المطر'
+  ) then
+    raise exception 'ASSERT: renaming one sound must not rename the other';
+  end if;
+
+  if (select count(*) from public.posts) <> 2
+     or not exists (
+       select 1 from public.posts
+       where id = '60000000-0000-4000-8000-000000000002'
+         and sound_id = '50000000-0000-4000-8000-000000000002'
+     ) then
+    raise exception 'ASSERT: rename must not delete posts or alter their sound links';
+  end if;
+  if (select count(*) from public.stories) <> 2
+     or not exists (
+       select 1 from public.stories
+       where id = '70000000-0000-4000-8000-000000000002'
+         and sound_id = '50000000-0000-4000-8000-000000000002'
+     ) then
+    raise exception 'ASSERT: rename must not delete stories or alter their sound links';
+  end if;
+  if (select count(*) from public.media_assets) <> 3 then
+    raise exception 'ASSERT: rename must not delete media files';
+  end if;
+
+  if (
+    select count(*) from public.aani_admin_audit_log
+    where action = 'rename_sound'
+      and target_type = 'sound'
+      and target_id = '50000000-0000-4000-8000-000000000002'
+  ) <> 1 then
+    raise exception 'ASSERT: the rename must write exactly one audit record';
+  end if;
+  if not exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'rename_sound'
+      and target_type = 'sound'
+      and target_id = '50000000-0000-4000-8000-000000000002'
+      and actor_user_id = 'a0000000-0000-4000-8000-00000000b002'
+      and reason = 'موج الليل'
+      and result = 'ok'
+      and sensitive is false
+  ) then
+    raise exception 'ASSERT: the rename audit record must carry actor, new title and ok result';
+  end if;
+  if exists (
+    select 1 from public.aani_admin_audit_log
+    where action = 'rename_sound'
+      and target_id = '50000000-0000-4000-8000-000000000001'
+  ) then
+    raise exception 'ASSERT: refused/invalid renames must not audit the other sound';
+  end if;
+
+  raise notice 'PASS: rename updated sounds.title only, kept posts/stories/media, and audited the actor';
+end
+$$;
 
 -- ---------------------------------------------------------------------
 -- 4) الحذف المصرح به للصوت الأول: نجاح وحذف سجل الصوت وحده

@@ -5,9 +5,12 @@ import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { setAdminPanelSupabaseClient } from '../services/client';
 import {
+  ADMIN_SOUND_TITLE_MAX_LENGTH,
   CONSOLE_DELETE_SOUND_RPC,
   CONSOLE_LIST_SOUNDS_RPC,
+  CONSOLE_RENAME_SOUND_RPC,
   consoleDeleteSound,
+  consoleRenameSound,
   consoleSoundsList,
 } from '../services/console';
 import { CONSOLE_SECTION_BY_ID } from '../console/sections';
@@ -110,29 +113,39 @@ test('ترحيل الحذف الآمن: صلاحية خادمية، تدقيق،
   assert.match(storyMigration, /sound_id uuid references public\.sounds \(id\) on delete set null/);
 });
 
-test('شكل شريط الصوت موحد وآمن: بلا absolute ولا waveform، والزر والاسم فقط', () => {
+test('شكل شريط الصوت موحد وآمن: ارتفاع أصغر بلا absolute ولا waveform، والزر والاسم فقط', () => {
   const badge = read('../../../components/PostAudioBadge.tsx');
-  assert.match(badge, /h-6 min-h-6/);
+  assert.match(badge, /h-5 min-h-5/);
+  assert.equal(/\bh-6\b/.test(badge), false, 'الارتفاع أصغر من 24px السابق');
   assert.match(badge, /data-audio-badge-layout="flow"/);
   assert.equal(/absolute|fixed/.test(badge), false, 'الشريط ليس absolute/fixed');
   assert.equal(/Waveform|Equalizer|waveform|equalizer|canvas/i.test(badge), false);
   assert.match(badge, /♪ استخدام/);
+  assert.match(badge, /whitespace-nowrap/);
+  assert.match(badge, /shrink-0/);
+  assert.equal(/(?<!max-)w-full/.test(badge), false, 'بلا w-full كي لا تتجاوز الهوامش الأفقية وتُقصّ جهة الزر');
   assert.match(badge, /useExistingSound\(\{/);
   for (const field of ['soundId:', 'title:', 'creatorName:', 'sourceVideoUrl:', 'previewUrl:', 'soundTrim:']) {
     assert.ok(badge.includes(field), `الحمولة تحمل ${field}`);
   }
   const feed = read('../../../components/FeedPostCard.tsx');
   const reel = read('../../../components/ReelSlide.tsx');
+  const postCard = read('../../../components/PostCard.tsx');
   assert.ok(feed.includes("import PostAudioBadge from './PostAudioBadge'"));
   assert.ok(reel.includes("import PostAudioBadge from '@/components/PostAudioBadge'"));
+  assert.ok(postCard.includes("import PostAudioBadge from './PostAudioBadge'"));
   assert.equal(feed.includes('Music2'), false, 'لا أيقونة صوت إضافية في البطاقة');
   assert.equal(reel.includes('Music2'), false, 'لا أيقونة صوت إضافية في الريل');
   assert.match(feed, /hasVisiblePostTags/);
   assert.match(reel, /showReelMetadata/);
-  // ترتيب الريل: الوسيط ثم لوحة التدفق (الشريط ثم التفاعل ثم الوصف) بلا absolute للشريط.
+  // ترتيب الريل: الوسيط ثم لوحة التدفق (الشريط ثم الوصف) بلا absolute للشريط،
+  // وأزرار التفاعل عائمة في عمود يمين الريل خارج لوحة التدفق.
   assert.match(reel, /reel-flow-panel/);
-  assert.match(reel, /<PostAudioBadge[\s\S]*?reel-actions-row[\s\S]*?reel-description/);
+  assert.match(reel, /<PostAudioBadge[\s\S]*?reel-description/);
+  assert.match(reel, /reel-actions-float[\s\S]*?right-4 bottom-28 z-30 flex flex-col items-center gap-4/);
+  assert.equal(reel.indexOf('reel-actions-float') < reel.indexOf('reel-flow-panel'), true, 'الأزرار العائمة خارج لوحة التدفق');
   assert.match(feed, /<PostAudioBadge[\s\S]*?post-actions-right[\s\S]*?ExpandablePostText/);
+  assert.match(postCard, /<PostAudioBadge[\s\S]*?mt-4 flex items-center justify-between/);
 });
 
 test('مسار استخدام الصوت موحد: Shell يفتح CreatePostModal مباشرة بالنوع المشترك وبلا خلفية تلقائية', () => {
@@ -165,4 +178,82 @@ test('مسار استخدام الصوت موحد: Shell يفتح CreatePostModa
   assert.match(composer, /composer-pending-sound-owner/);
   assert.match(composer, /toggleSoundPreview/);
   assert.match(composer, /aria-label="إزالة الصوت"/);
+});
+
+test('خدمة تغيير اسم الصوت ترسل RPC الخادمي وترفض الفارغ والطويل وتتحقق من النتيجة', async () => {
+  const calls: Array<{ name: string; params: unknown }> = [];
+  setAdminPanelSupabaseClient(
+    makeClient(async (name, params) => {
+      calls.push({ name, params });
+      return { data: { ok: true, sound_id: 's-1', title: 'اسم جديد' }, error: null };
+    }),
+  );
+  const renamed = await consoleRenameSound('s-1', '  اسم جديد  ');
+  assert.equal(renamed.ok, true);
+  if (renamed.ok) {
+    assert.equal(renamed.data.sound_id, 's-1');
+    assert.equal(renamed.data.title, 'اسم جديد');
+  }
+  assert.deepEqual(calls[0], {
+    name: CONSOLE_RENAME_SOUND_RPC,
+    params: { p_sound_id: 's-1', p_new_title: 'اسم جديد' },
+  });
+
+  const beforeInvalid = calls.length;
+  assert.equal((await consoleRenameSound('s-1', '   ')).ok, false);
+  const tooLong = await consoleRenameSound('s-1', 'ا'.repeat(ADMIN_SOUND_TITLE_MAX_LENGTH + 1));
+  assert.equal(tooLong.ok, false);
+  if (!tooLong.ok) assert.match(tooLong.error, /الحد الأقصى 120/);
+  assert.equal(calls.length, beforeInvalid, 'التحقق المحلي يمنع نداء الخادم عند اسم فارغ أو طويل');
+
+  setAdminPanelSupabaseClient(
+    makeClient(async () => ({ data: { ok: false, error: 'not authorized: admin.content.moderate' }, error: null })),
+  );
+  const denied = await consoleRenameSound('s-1', 'اسم');
+  assert.equal(denied.ok, false);
+  if (!denied.ok) assert.match(denied.error, /not authorized/);
+
+  setAdminPanelSupabaseClient(makeClient(async () => ({ data: { ok: true }, error: null })));
+  assert.equal((await consoleRenameSound('s-1', 'اسم')).ok, false, 'fail-closed عند نتيجة بلا معرف/اسم');
+  setAdminPanelSupabaseClient(null);
+});
+
+test('ترحيل تغيير الاسم: RPC آمن بصلاحية خادمية وتدقيق وتحديث sounds.title وحده', () => {
+  const sql = read('../../../../supabase/migrations/20280131000000_aani_admin_sound_rename.sql');
+  assert.match(sql, /create or replace function public\.aani_admin_rename_sound\(/);
+  assert.match(sql, /security definer/);
+  assert.match(sql, /set search_path = ''/);
+  assert.match(sql, /perform public\._aani_admin_require\('admin\.content\.moderate'\)/);
+  assert.match(sql, /if p_sound_id is null/);
+  assert.match(sql, /v_ws constant text :=/);
+  assert.match(sql, /btrim\(coalesce\(p_new_title, ''\), v_ws\)/);
+  assert.match(sql, /v_title ~ '\^\[\[:space:\]\]\*\$'/);
+  assert.match(sql, /if v_title = ''/);
+  assert.match(sql, /char_length\(v_title\) > 120/);
+  assert.match(sql, /if not found[\s\S]*?raise exception/);
+  assert.match(sql, /update public\.sounds\s+set title = v_title\s+where id = v_sound\.id/);
+  assert.doesNotMatch(sql, /update public\.posts|update public\.stories|delete from public\.sounds/);
+  assert.match(sql, /_aani_admin_write_audit\(\s*'rename_sound', 'sound', v_sound\.id, v_title, 'ok'/);
+  assert.match(sql, /revoke all on function public\.aani_admin_rename_sound\(uuid, text\) from public, anon/);
+  assert.match(sql, /grant execute on function public\.aani_admin_rename_sound\(uuid, text\) to authenticated/);
+  assert.equal(/grant execute[\s\S]{0,120}?to anon/.test(sql), false);
+});
+
+test('واجهة المكتبة: خيار تغيير الاسم بين الملف الشخصي والحذف، والتأكيد واضح، والمكتبة العامة تقرأ sounds.title', () => {
+  const section = read('../components/console/SoundLibrarySection.tsx');
+  const profile = section.indexOf('data-testid="sound-menu-profile"');
+  const rename = section.indexOf('data-testid="sound-menu-rename"');
+  const remove = section.indexOf('data-testid="sound-menu-delete"');
+  assert.ok(profile > 0 && rename > profile && remove > rename, 'الترتيب: الملف الشخصي ثم تغيير الاسم ثم الحذف');
+  assert.match(section, />\s*تغيير الاسم\s*</);
+  assert.match(section, /هل تريد حذف هذا الصوت من المكتبة؟/);
+  assert.match(section, /data-testid="sound-rename-input"/);
+  assert.match(section, /consoleRenameSound/);
+  assert.match(section, /setData\(\(prev\)/);
+  assert.match(section, /await load\(\)/);
+  for (const file of ['../../../components/SoundPickerSheet.tsx', '../../../components/SoundDetailSheet.tsx']) {
+    const source = read(file);
+    assert.match(source, /from\('sounds'\)/);
+    assert.match(source, /\.select\('[^']*title/);
+  }
 });

@@ -25,6 +25,7 @@ import { createRoot } from 'react-dom/client';
 import { Link, Route, Router as WouterRouter, Switch } from 'wouter';
 
 import FeedPostCard from '@/components/FeedPostCard';
+import PostCard from '@/components/PostCard';
 import ReelSlide from '@/components/ReelSlide';
 import Shell from '@/components/shell/Shell';
 import type { Post, Profile } from '@/lib/types';
@@ -181,7 +182,9 @@ function SoundSurface() {
   const surface = new URLSearchParams(window.location.search).get('surface') || 'feed';
   const content = surface === 'video'
     ? <FeedPostCard post={SOUND_VIDEO_POST} currentUserId={OWNER_ID} onRefresh={noop} onOpenComments={noopWithId} />
-    : surface === 'reels'
+    : surface === 'postcard'
+      ? <PostCard post={SOUND_IMAGE_POST} currentUserId={OWNER_ID} />
+      : surface === 'reels'
       ? (
         <div className="reels-container" data-testid="sound-reels-holder">
           <ReelSlide post={SOUND_REEL_POST} currentUserId={OWNER_ID} onOpenComments={noopWithId} onRefresh={noop} showCreatedAt captionSheet />

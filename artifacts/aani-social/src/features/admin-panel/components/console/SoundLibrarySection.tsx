@@ -1,8 +1,8 @@
 /**
  * القسم 12 — مكتبة الأصوات.
  *
- * تشغيل/إيقاف معاينة الصوت، وعرض ملف صاحبه، وحذف الصوت بعد تأكيد. كل قراءة
- * وكل حذف عبر RPC خادمي يتحقق من `admin.content.moderate` ويسجّل التدقيق.
+ * تشغيل/إيقاف معاينة الصوت، وعرض ملف صاحبه، وتغيير اسمه، وحذفه بعد تأكيد. كل
+ * قراءة وكل تعديل عبر RPC خادمي يتحقق من `admin.content.moderate` ويسجّل التدقيق.
  * لا تُحذف المنشورات أو القصص المرتبطة: قيد sound_id هو ON DELETE SET NULL،
  * ولا تُحذف ملفات الوسائط تلقائياً لأن الملف قد يكون مستخدماً في منشور آخر.
  */
@@ -13,7 +13,12 @@ import { useLocation } from 'wouter';
 import type { UseAdminPanelResult } from '../../hooks/useAdminPanel';
 import type { AdminSoundPage, AdminSoundRow } from '../../console/types';
 import { CONSOLE_PAGE_SIZE, displayName, displayUsername, formatAdminDate, pageOffset } from '../../console/format';
-import { consoleDeleteSound, consoleSoundsList } from '../../services/console';
+import {
+  ADMIN_SOUND_TITLE_MAX_LENGTH,
+  consoleDeleteSound,
+  consoleRenameSound,
+  consoleSoundsList,
+} from '../../services/console';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import {
   ConsoleButton,
@@ -39,6 +44,11 @@ export default function SoundLibrarySection({ panel }: { panel: UseAdminPanelRes
   const [error, setError] = useState<string | null>(null);
 
   const [menuFor, setMenuFor] = useState<AdminSoundRow | null>(null);
+  const [renameFor, setRenameFor] = useState<AdminSoundRow | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const renameBusyRef = useRef(false);
   const [deleteFor, setDeleteFor] = useState<AdminSoundRow | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -151,6 +161,56 @@ export default function SoundLibrarySection({ panel }: { panel: UseAdminPanelRes
     navigate(`/profile/${encodeURIComponent(row.creator_id)}`);
   };
 
+  const openRename = (row: AdminSoundRow) => {
+    setMenuFor(null);
+    setRenameError(null);
+    setResultMessage(null);
+    setRenameValue(row.title);
+    setRenameFor(row);
+  };
+
+  const closeRename = () => {
+    if (renameBusyRef.current) return;
+    setRenameError(null);
+    setRenameFor(null);
+  };
+
+  const confirmRename = async () => {
+    if (!renameFor || renameBusyRef.current) return;
+    const target = renameFor;
+    const nextTitle = renameValue.trim();
+    if (!nextTitle) {
+      setRenameError('أدخل اسماً للصوت.');
+      return;
+    }
+    if (nextTitle.length > ADMIN_SOUND_TITLE_MAX_LENGTH) {
+      setRenameError(`الاسم طويل جداً؛ الحد الأقصى ${ADMIN_SOUND_TITLE_MAX_LENGTH} حرفاً.`);
+      return;
+    }
+    renameBusyRef.current = true;
+    setRenameBusy(true);
+    setRenameError(null);
+    const result = await consoleRenameSound(target.id, nextTitle);
+    renameBusyRef.current = false;
+    setRenameBusy(false);
+    if (!result.ok) {
+      setRenameError(result.error);
+      return;
+    }
+    const savedTitle = result.data.title;
+    setRenameFor(null);
+    setData((prev) => prev
+      ? {
+          ...prev,
+          rows: prev.rows.map((row) => (
+            row.id === result.data.sound_id ? { ...row, title: savedTitle } : row
+          )),
+        }
+      : prev);
+    setResultMessage(`تم تغيير اسم الصوت إلى «${savedTitle}».`);
+    await load();
+  };
+
   const openDelete = (row: AdminSoundRow) => {
     setMenuFor(null);
     setDeleteError(null);
@@ -183,8 +243,8 @@ export default function SoundLibrarySection({ panel }: { panel: UseAdminPanelRes
     return (
       <div className="aani-console-section">
         <Notice tone="strong">
-          لا تملك صلاحية مكتبة الأصوات (admin.content.moderate). الحماية خادمية: دالتا القائمة والحذف
-          ترفضان بلا الصلاحية حتى عبر استدعاء API مباشرة.
+          لا تملك صلاحية مكتبة الأصوات (admin.content.moderate). الحماية خادمية: دوال القائمة
+          وتغيير الاسم والحذف ترفض بلا الصلاحية حتى عبر استدعاء API مباشرة.
         </Notice>
       </div>
     );
@@ -296,6 +356,14 @@ export default function SoundLibrarySection({ panel }: { panel: UseAdminPanelRes
         <button
           type="button"
           className="aani-console-sheet__item"
+          data-testid="sound-menu-rename"
+          onClick={() => menuFor && openRename(menuFor)}
+        >
+          تغيير الاسم
+        </button>
+        <button
+          type="button"
+          className="aani-console-sheet__item"
           data-testid="sound-menu-delete"
           onClick={() => menuFor && openDelete(menuFor)}
         >
@@ -303,9 +371,63 @@ export default function SoundLibrarySection({ panel }: { panel: UseAdminPanelRes
         </button>
       </ConsoleSheet>
 
+      <ConsoleSheet
+        open={renameFor !== null}
+        title="تغيير اسم الصوت"
+        onClose={closeRename}
+      >
+        <div className="aani-console-field">
+          <label className="aani-console-field__label" htmlFor="aani-sound-rename-input">
+            اسم الصوت الحالي
+          </label>
+          <input
+            id="aani-sound-rename-input"
+            data-testid="sound-rename-input"
+            className="aani-console-input"
+            value={renameValue}
+            disabled={renameBusy}
+            aria-invalid={renameError ? true : undefined}
+            onChange={(event) => {
+              setRenameValue(event.target.value);
+              if (renameError) setRenameError(null);
+            }}
+          />
+          <span className="aani-console-sheet__hint">
+            الحد الأقصى {ADMIN_SOUND_TITLE_MAX_LENGTH} حرفاً. لا يتغيّر صاحب الصوت أو روابطه أو ملفاته.
+          </span>
+        </div>
+        {renameError ? (
+          <p
+            className="aani-console-notice is-strong"
+            data-testid="sound-rename-error"
+            role="alert"
+          >
+            {renameError}
+          </p>
+        ) : null}
+        <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+          <ConsoleButton
+            block
+            testId="sound-rename-save"
+            disabled={renameBusy}
+            onClick={() => void confirmRename()}
+          >
+            {renameBusy ? 'جارٍ الحفظ…' : 'حفظ الاسم'}
+          </ConsoleButton>
+          <ConsoleButton
+            variant="secondary"
+            testId="sound-rename-cancel"
+            disabled={renameBusy}
+            onClick={closeRename}
+          >
+            إلغاء
+          </ConsoleButton>
+        </div>
+      </ConsoleSheet>
+
       <ConsoleConfirm
         open={deleteFor !== null}
-        message={deleteFor ? `حذف الصوت «${deleteFor.title}» من المكتبة؟ لن تُحذف المنشورات أو القصص المرتبطة.` : ''}
+        message={deleteFor ? `هل تريد حذف هذا الصوت من المكتبة؟ «${deleteFor.title}» لن تُحذف المنشورات أو القصص المرتبطة.` : ''}
         confirmLabel="حذف الصوت"
         busy={deleteBusy}
         error={deleteError}
@@ -318,8 +440,8 @@ export default function SoundLibrarySection({ panel }: { panel: UseAdminPanelRes
       />
 
       <Notice>
-        الحذف إداري آمن عبر الخادم: يتحقق من صلاحية المحتوى ويسجّل سجل التدقيق، ويمسح الربط من المنشورات
-        والقصص دون حذفها ودون حذف ملفات الوسائط المشتركة.
+        تعديل الاسم والحذف إداريان آمنان عبر الخادم: يتحققان من صلاحية المحتوى ويسجّلان سجل
+        التدقيق، والحذف يمسح الربط من المنشورات والقصص دون حذفها ودون حذف ملفات الوسائط المشتركة.
       </Notice>
     </div>
   );
