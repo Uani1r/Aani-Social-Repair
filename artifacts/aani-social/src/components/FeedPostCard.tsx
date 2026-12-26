@@ -676,6 +676,29 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
         />
       )}
 
+      {post.type === 'text' && (() => {
+        const showMetadata = hasVisiblePostTags(post, false);
+        if (!post.content && !showMetadata) return null;
+        return (
+          <div className="mt-3 w-full px-4 text-right">
+            {post.content ? (
+              <ExpandablePostText
+                text={post.content}
+                maxLines={7}
+                className="post-content text-sm text-zinc-200 leading-relaxed"
+              />
+            ) : null}
+            {showMetadata ? (
+              <PostMetadataChips
+                tags={post.post_metadata || []}
+                hideMentions={false}
+                className={post.content ? 'mt-2.5' : ''}
+              />
+            ) : null}
+          </div>
+        );
+      })()}
+
       {/* شريط الأزرار المتجمع جهة اليمين */}
       <footer className={`border-t border-zinc-800/80 pt-2.5 mt-3 ${isMainFeedVideo ? 'video-post-footer' : ''} ${isMainFeedImage ? 'px-4 pb-1' : ''}`}>
         <div className="post-actions-right flex flex-nowrap items-center gap-4 justify-start w-full overflow-x-auto">
@@ -736,6 +759,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
         </div>
 
         {(() => {
+          if (post.type === 'text') return null;
           const hideMentions = isMainFeedVideo || post.type !== 'text';
           const showMetadata = hasVisiblePostTags(post, hideMentions);
           if (!post.content && !showMetadata) return null;

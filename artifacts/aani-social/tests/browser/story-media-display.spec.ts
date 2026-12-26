@@ -686,6 +686,125 @@ test.describe('عرض وسائط الستوري وأبرز القصص مطابق
     await expectLayersAboveMedia(highlight, 'عارض أبرز القصص');
     expect(highlight.header!.afterMedia, 'رأس أبرز القصص يجب أن يُرسم بعد الوسيط').toBe(true);
   });
+
+  test('رأس الستوري: صورة 40×40، الاسم واسم المستخدم في عمود، التاريخ بجانب النقاط، والأزرار في منتصف الصورة', async ({ page }) => {
+    await openViewer(page, { viewer: 'story', media: imageCaseUrl('portrait-9x16') });
+    await waitForReadyMedia(page, 'viewer');
+
+    const layout = await page.evaluate(() => {
+      const header = document.querySelector<HTMLElement>('.story-viewer-header');
+      if (!header) throw new Error('story header missing');
+      const avatar = header.querySelector<HTMLElement>('.story-header-avatar');
+      const avatarChild = avatar?.firstElementChild as HTMLElement | null;
+      const identity = header.querySelector<HTMLElement>('.story-header-identity');
+      const name = identity?.querySelector<HTMLElement>('.user-identity-name');
+      const username = identity?.querySelector<HTMLElement>('.user-identity-username');
+      const actions = header.querySelector<HTMLElement>('.story-viewer-header-actions');
+      const date = actions?.querySelector<HTMLElement>('span');
+      const menu = actions?.querySelector<HTMLElement>('[data-story-viewer-menu-toggle="true"]');
+      const close = actions?.querySelector<HTMLElement>('[aria-label="إغلاق الستوري"]');
+      if (!avatar || !avatarChild || !identity || !name || !username || !actions || !date || !menu || !close) {
+        throw new Error('story header layout elements missing');
+      }
+      const rect = (element: HTMLElement) => {
+        const box = element.getBoundingClientRect();
+        return {
+          left: box.left,
+          right: box.right,
+          top: box.top,
+          bottom: box.bottom,
+          width: box.width,
+          height: box.height,
+          centerY: box.top + box.height / 2,
+        };
+      };
+      const identityStyle = getComputedStyle(identity);
+      return {
+        avatar: rect(avatar),
+        avatarChild: rect(avatarChild),
+        identity: rect(identity),
+        identityDirection: identityStyle.flexDirection,
+        identityOverflow: identityStyle.overflow,
+        nameText: (name.textContent ?? '').trim(),
+        usernameText: (username.textContent ?? '').trim(),
+        usernameVisible: getComputedStyle(username).display !== 'none' && username.getBoundingClientRect().height > 0,
+        date: rect(date),
+        dateText: (date.textContent ?? '').trim(),
+        menu: rect(menu),
+        close: rect(close),
+        headerMinHeight: getComputedStyle(header).minHeight,
+      };
+    });
+
+    // صورة صاحب الستوري العادية 40×40.
+    expect(layout.avatar.width).toBe(40);
+    expect(layout.avatar.height).toBe(40);
+    expect(layout.avatarChild.width).toBe(40);
+    expect(layout.avatarChild.height).toBe(40);
+
+    // الاسم واسم المستخدم في عمود واحد بجانب الصورة.
+    expect(layout.identityDirection).toBe('column');
+    expect(layout.identityOverflow).toBe('visible');
+    expect(layout.nameText).toContain('صاحب القصة');
+    expect(layout.usernameText).toContain('story_owner');
+    expect(layout.usernameVisible).toBe(true);
+    // في اتجاه RTL الصورة على يمين معلومات الاسم.
+    expect(layout.identity.right).toBeLessThanOrEqual(layout.avatar.left + 1);
+    expect(layout.avatar.left - layout.identity.right).toBeLessThanOrEqual(24);
+
+    // التاريخ بجانب زر النقاط الثلاث في الصف نفسه.
+    expect(layout.dateText.length).toBeGreaterThan(0);
+    expect(Math.abs(layout.date.centerY - layout.menu.centerY)).toBeLessThanOrEqual(1);
+    expect(layout.date.left).toBeGreaterThanOrEqual(layout.menu.right - 1);
+    expect(layout.date.left - layout.menu.right).toBeLessThanOrEqual(24);
+
+    // زرا النقاط والإغلاق 32×32 وفي منتصف ارتفاع صورة الملف الشخصي.
+    expect(layout.menu.width).toBe(32);
+    expect(layout.menu.height).toBe(32);
+    expect(layout.close.width).toBe(32);
+    expect(layout.close.height).toBe(32);
+    expect(Math.abs(layout.menu.centerY - layout.avatar.centerY)).toBeLessThanOrEqual(1);
+    expect(Math.abs(layout.close.centerY - layout.avatar.centerY)).toBeLessThanOrEqual(1);
+    expect(Number.parseFloat(layout.headerMinHeight)).toBeGreaterThanOrEqual(48);
+  });
+
+  test('إعادة مشاركة الستوري: الصورة المصغّرة واسم صاحب القصة الأصلية كما هما', async ({ page }) => {
+    await openViewer(page, { viewer: 'story', media: imageCaseUrl('portrait-9x16'), reshare: '1' });
+    await waitForReadyMedia(page, 'viewer');
+
+    const reshare = await page.evaluate(() => {
+      const header = document.querySelector<HTMLElement>('.story-viewer-header');
+      if (!header) throw new Error('story header missing');
+      const mainBox = header.querySelector<HTMLElement>('div[style*="position: relative"]');
+      const miniBox = mainBox?.querySelector<HTMLElement>('span[style*="position: absolute"]');
+      const miniLink = header.querySelector<HTMLElement>('a[title="صاحب القصة الأصلية"]');
+      const normalAvatarWrapper = header.querySelector<HTMLElement>('.story-header-avatar');
+      if (!mainBox || !miniBox || !miniLink) throw new Error('reshare header elements missing');
+      const mainRect = mainBox.getBoundingClientRect();
+      const miniRect = miniBox.getBoundingClientRect();
+      return {
+        mainWidth: mainRect.width,
+        mainHeight: mainRect.height,
+        miniWidth: miniRect.width,
+        miniHeight: miniRect.height,
+        miniRatio: miniRect.width / mainRect.width,
+        hasMiniLink: Boolean(miniLink),
+        hasNormalAvatarWrapper: Boolean(normalAvatarWrapper),
+        headerText: header.innerText,
+        identityText: (header.querySelector('.story-header-identity')?.textContent ?? '').trim(),
+      };
+    });
+
+    expect(reshare.mainWidth).toBe(44);
+    expect(reshare.mainHeight).toBe(44);
+    expect(reshare.miniRatio).toBeCloseTo(0.42, 2);
+    expect(reshare.miniWidth).toBeCloseTo(44 * 0.42, 1);
+    expect(reshare.miniHeight).toBeCloseTo(44 * 0.42, 1);
+    expect(reshare.hasMiniLink).toBe(true);
+    expect(reshare.hasNormalAvatarWrapper).toBe(false);
+    expect(reshare.headerText).toContain('@original_owner');
+    expect(reshare.identityText).toContain('صاحب القصة');
+  });
 });
 
 function imageCaseUrl(key: string): string {

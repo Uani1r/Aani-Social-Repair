@@ -149,6 +149,52 @@ test('شارة التوثيق تبقى ظاهرة للحساب الموثق ول
   for (const height of identityHeights) expect(height).toBe(18);
 });
 
+test('صورة قصة الشخص الآخر تملأ 68×68 مثل «قصتك» ولا يتغير حجم الحلقة أو ترتيب القصص', async ({ page }) => {
+  await openHarness(page);
+  // صورة «قصتك» وكل صور المتابَعين كلها 68×68 داخل حلقات 68×68.
+  const ownAvatar = await page.locator('.unified-story-item').first().locator('.unified-story-avatar img').evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    return { width: rect.width, height: rect.height };
+  });
+  expect(ownAvatar.width).toBe(68);
+  expect(ownAvatar.height).toBe(68);
+
+  const innerBoxes = await page.locator('.unified-story-avatar-inner').evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const rect = node.getBoundingClientRect();
+      const child = node.firstElementChild as HTMLElement | null;
+      const childRect = child?.getBoundingClientRect();
+      return {
+        width: rect.width,
+        height: rect.height,
+        childWidth: childRect?.width ?? 0,
+        childHeight: childRect?.height ?? 0,
+        childTag: child?.tagName ?? '',
+      };
+    }),
+  );
+  expect(innerBoxes).toHaveLength(3);
+  for (const box of innerBoxes) {
+    expect(box.width).toBe(68);
+    expect(box.height).toBe(68);
+    expect(box.childWidth).toBe(68);
+    expect(box.childHeight).toBe(68);
+    expect(['IMG', 'SPAN']).toContain(box.childTag);
+  }
+
+  // حجم الحلقة ثابت 68×68 وترتيب العناصر لم يتغير.
+  const rings = await ringsRect(page);
+  expect(rings).toHaveLength(4);
+  for (const ring of rings) {
+    expect(ring.width).toBe(68);
+    expect(ring.height).toBe(68);
+  }
+  const labels = await page.locator('.unified-story-item').evaluateAll(nodes =>
+    nodes.map(node => (node.querySelector('.unified-story-label, .unified-story-name')?.textContent ?? '').trim()),
+  );
+  expect(labels).toEqual(['قصتك', 'محمد عباس', 'سارة', 'John Alexander']);
+});
+
 test('تقليل الفراغ لا يجعل القصص تتداخل مع الهيدر ولا يمس مساحة الأمان', async ({ page }) => {
   await openHarness(page);
   const header = await page.locator('.unified-top-header').evaluate((node) => {

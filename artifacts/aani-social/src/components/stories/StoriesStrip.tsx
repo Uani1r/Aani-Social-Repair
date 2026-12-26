@@ -157,7 +157,9 @@ export default function StoriesStrip({
                 className={`unified-story-ring ${isSeen ? 'is-seen' : 'is-unseen'}`}
               >
                 <span className="unified-story-avatar flex h-full w-full items-center justify-center overflow-hidden rounded-full">
-                  <Avatar profile={firstStory.author} extraLarge />
+                  <span className="unified-story-avatar-inner">
+                    <Avatar profile={firstStory.author} extraLarge />
+                  </span>
                 </span>
                 {hasCloseFriendsStory && (
                   <span className="absolute -bottom-0.5 -left-0.5 flex h-5 w-5 items-center justify-center rounded-full border border-[#121212] bg-emerald-500 text-white" title="أصدقاء مقربون">

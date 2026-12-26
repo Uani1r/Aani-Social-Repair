@@ -25,7 +25,7 @@ const CURRENT_PROFILE: Profile = {
   username: 'me_username',
   full_name: 'صاحب الحساب',
   display_name: 'صاحب الحساب',
-  avatar_url: null,
+  avatar_url: '/story-media-test/square-1x1.svg',
   bio: '',
   is_verified: false,
 };
@@ -59,7 +59,7 @@ function authorFor(id: string): StoryAuthor {
     username: fixture.username,
     full_name: fixture.fullName,
     display_name: fixture.fullName,
-    avatar_url: null,
+    avatar_url: '/story-media-test/square-1x1.svg',
     is_verified: fixture.verified === true,
   };
 }
