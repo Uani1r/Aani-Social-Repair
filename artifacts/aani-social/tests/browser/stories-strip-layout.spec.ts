@@ -17,6 +17,17 @@ async function openHarness(page: Page) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(HARNESS_URL, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.unified-story-strip')).toBeVisible({ timeout: 20_000 });
+  // لا تُقس قبل تطبيق أنماط التطبيق فعلاً (Tailwind + index.css)؛ في WebKit قد
+  // يُقاس هامش body الافتراضي 8px قبل وصول الأنماط فتختلف المواضع والأحجام.
+  await expect.poll(
+    () => page.evaluate(() => {
+      const strip = document.querySelector<HTMLElement>('.unified-story-strip');
+      return getComputedStyle(document.body).marginTop === '0px'
+        && Boolean(strip)
+        && getComputedStyle(strip as HTMLElement).width !== 'auto';
+    }),
+    { timeout: 20_000 },
+  ).toBe(true);
   await expect(page.locator('.unified-story-ring')).toHaveCount(4);
 }
 
