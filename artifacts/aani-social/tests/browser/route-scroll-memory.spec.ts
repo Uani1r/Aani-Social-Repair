@@ -73,6 +73,11 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
 
     await page.mouse.move(640, 360);
     await page.mouse.wheel(0, -10000);
+    await page.waitForTimeout(300);
+    const wheelMovedTo = await page.evaluate(() => window.scrollY);
+    console.log('DIAG wheel real movement: from 240 to', wheelMovedTo);
+    // أثبت أولاً أن الحدث أحدث تمريراً فعلياً في المستند قبل الحكم على حفظ الصفر.
+    expect(wheelMovedTo, 'wheel did not scroll the document').toBeLessThan(240);
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
 
     await navigate(page, '/feed');
@@ -156,6 +161,9 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
 
     const y = await page.evaluate(() => window.scrollY);
     expect(y).not.toBe(240);
+    // بعد إلغاء الاستعادة يجب أن يتمكن المستخدم من تغيير الموضع.
+    await page.evaluate(() => window.scrollTo(0, 100));
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(100);
   });
 });
 
@@ -166,6 +174,27 @@ test.describe('تمرير لمس حقيقي (Chromium CDP) وعجلة داخل �
     await openApp(page, '/profile');
     await savePosition(page, 240);
 
+    // تشخيص CDP: عنصر اللمس المستهدف، touch-action، ارتفاع المستند ونافذة العرض.
+    const cdpBefore = await page.evaluate(() => {
+      const mc = document.querySelector('main.main-content') as HTMLElement | null;
+      const target = document.elementFromPoint(640, 200);
+      const ts = target ? window.getComputedStyle(target) : null;
+      (window as any).__cdpTouchEvents = [];
+      const record = (type: string) => (e: Event) => {
+        (window as any).__cdpTouchEvents.push({ type, target: (e.target as Element)?.tagName + ' ' + ((e.target as Element)?.className || '').slice(0,60) });
+      };
+      for (const t of ['touchstart','touchmove','touchend','touchcancel']) document.addEventListener(t, record(t), true);
+      return {
+        touchTarget: target ? target.tagName + ' ' + (target.className || '').slice(0,80) : null,
+        touchAction: ts?.touchAction ?? null,
+        docHeight: document.documentElement.scrollHeight,
+        viewportHeight: window.innerHeight,
+        scrollYBefore: window.scrollY,
+        scrollingElementBefore: document.scrollingElement?.scrollTop ?? null,
+      };
+    });
+    console.log('DIAG CDP before:', JSON.stringify(cdpBefore));
+
     const touch = await openCdpTouch(page);
     try {
       await dragTouch(touch, { x: 640, y: 200 }, { x: 640, y: 500 }, 12, 16);
@@ -173,6 +202,13 @@ test.describe('تمرير لمس حقيقي (Chromium CDP) وعجلة داخل �
     } finally {
       await touch.detach();
     }
+
+    const cdpAfter = await page.evaluate(() => ({
+      scrollYAfter: window.scrollY,
+      scrollingElementAfter: document.scrollingElement?.scrollTop ?? null,
+      touchEvents: (window as any).__cdpTouchEvents,
+    }));
+    console.log('DIAG CDP after:', JSON.stringify(cdpAfter));
 
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
 
