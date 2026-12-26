@@ -1356,14 +1356,19 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     // أزرار الريل الحقيقية: خمس مجموعات .reel-sidebar-button (إعجاب وتعليقات
     // وإعادة نشر ومشاركة وحفظ) بدل أزرارها الداخلية.
     const REAL_ACTION_BUTTONS = '.reel-actions-float > .reel-sidebar-button';
+    // تأخير جلب posts يُبقي الهيكل ظاهراً بعد انتهاء شاشة الترحيب حتى يُقاس.
     await page.addInitScript(() => {
-      (window as unknown as { __aaniPostsDelayMs?: number }).__aaniPostsDelayMs = 4000;
+      window.localStorage.clear();
+      window.sessionStorage.clear();
+      (window as unknown as { __aaniPostsDelayMs?: number }).__aaniPostsDelayMs = 8000;
     });
-    await openApp(page, '/reels?reels=1');
+    await page.goto('/reels?reels=1&auth=user', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(page);
+    await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
 
     // 1) أثناء التحميل: الهيكل مرسوم في المواضع نفسها التي ستظهر فيها العناصر الحقيقية.
     const skeleton = page.locator('.reels-container [role="status"][aria-label="جارٍ تحميل الريلز"] .reel-slide');
-    await expect(skeleton).toHaveCount(1, { timeout: 30_000 });
+    await expect(skeleton).toHaveCount(1, { timeout: 15_000 });
     const skeletonBoxes = await page.evaluate(() => {
       const slide = document.querySelector<HTMLElement>(
         '.reels-container [role="status"][aria-label="جارٍ تحميل الريلز"] .reel-slide',
@@ -1458,6 +1463,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
       .toBeGreaterThanOrEqual(skeletonBoxes!.accountRow!.left - 1);
 
     // 2) بعد وصول المحتوى: الريل الحقيقي في المواضع نفسها.
+    await expect(skeleton, 'انتهى التحميل وحلّ الريل الحقيقي').toHaveCount(0, { timeout: 30_000 });
     await expect(page.locator('.reels-container .reel-slide').first()).toBeVisible({ timeout: 30_000 });
     await expect.poll(
       () => page.locator(REAL_ACTION_BUTTONS).count(),
