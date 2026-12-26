@@ -491,3 +491,30 @@ export interface AdminProblemReportPage {
   limit: number;
   offset: number;
 }
+
+/** صف صوت في مكتبة الأصوات (من `aani_admin_list_sounds`). */
+export interface AdminSoundRow {
+  id: string;
+  title: string;
+  creator_id: string | null;
+  creator_username: string | null;
+  creator_full_name: string | null;
+  creator_display_name?: string | null;
+  source_video_url: string | null;
+  preview_url: string | null;
+  created_at: string;
+}
+
+export interface AdminSoundPage {
+  total: number;
+  limit: number;
+  offset: number;
+  rows: AdminSoundRow[];
+}
+
+export interface AdminSoundDeleteResult {
+  ok: true;
+  sound_id: string;
+  deleted: boolean;
+  already_deleted: boolean;
+}

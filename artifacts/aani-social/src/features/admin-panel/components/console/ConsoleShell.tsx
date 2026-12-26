@@ -35,6 +35,7 @@ import RolesSection from './RolesSection';
 import AuditSection from './AuditSection';
 import DiagnosticsSection from './DiagnosticsSection';
 import AdsSection from './AdsSection';
+import SoundLibrarySection from './SoundLibrarySection';
 import { AdminBroadcastSection } from '@/modules/admin-broadcast';
 
 /** العدد الحقيقي المعروض لكل قسم (من RPC الأعداد وحده). */
@@ -201,6 +202,7 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
               {openId === 'problem-reports' ? <ProblemReportsSection panel={panel} /> : null}
               {openId === 'ads' ? <AdsSection /> : null}
               {openId === 'broadcast' ? <AdminBroadcastSection /> : null}
+              {openId === 'sounds' ? <SoundLibrarySection panel={panel} /> : null}
             </>
           ) : (
             <Notice tone="strong">

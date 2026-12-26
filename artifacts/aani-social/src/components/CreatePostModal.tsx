@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { AtSign, ChevronUp, Link2, Loader2, MapPin, Music2, Search, Trash2, X } from 'lucide-react';
+import { AtSign, ChevronUp, Image as ImageIcon, Link2, Loader2, MapPin, Music2, Pause, Play, Search, Trash2, Video, X } from 'lucide-react';
 
 import Avatar from './Avatar';
 import UserIdentity from './UserIdentity';
@@ -8,7 +8,7 @@ import PostVideoPreview from './PostVideoPreview';
 import { ListSkeleton } from './Skeletons';
 import EmptyState from './EmptyState';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
-import { openSoundPicker } from '@/lib/sounds';
+import { openSoundPicker, type PendingPostSound } from '@/lib/sounds';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { cleanUsername, displayName, type PostDestination, type PostMetadataTag, type Profile, type VideoCropTransform, type VideoTrimRange } from '@/lib/types';
 import { appendVideoTrimFragment, buildVideoMediaUrl } from '@/lib/videoMedia';
@@ -42,9 +42,12 @@ type CreatePostModalProps = {
   /** وسوم محفوظة مسبقاً (مثل إشارة اختيرت من شاشة معاينة الفيديو) */
   initialTags?: PostMetadataTag[];
   /** الصوت المختار من مكتبة أصوات التطبيق — يُربط بالمنشور عند النشر (sound_id/audio_url/audio_title + أوقات الاقتصاص) */
-  pendingSound?: { id: string; title: string; sourceVideoUrl?: string | null; soundTrim?: { start: number; end: number } | null } | null;
+  pendingSound?: PendingPostSound | null;
   /** إزالة الصوت المختار من داخل نافذة النشر */
   onClearMusic?: () => void;
+  /** اختيار صورة أو فيديو من داخل شاشة إنشاء المنشور مع بقاء الصوت المختار */
+  onPickImage?: () => void;
+  onPickVideo?: () => void;
   /** هل الوسائط الحالية خلفية تلقائية مولدة من الصوت؟ */
   autoSoundMedia?: boolean;
   /** استبدال الخلفية التلقائية بوسائط يدوية (فيديو/صورة) */
@@ -77,6 +80,8 @@ export default function CreatePostModal({
   initialTags,
   pendingSound,
   onClearMusic,
+  onPickImage,
+  onPickVideo,
   autoSoundMedia,
   onReplaceAutoMedia,
   onClearAutoMedia,
@@ -87,6 +92,27 @@ export default function CreatePostModal({
 }: CreatePostModalProps) {
   const nextTagIdRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const soundAudioRef = useRef<HTMLAudioElement>(null);
+  const [soundPlaying, setSoundPlaying] = useState(false);
+  const soundBaseUrl = pendingSound ? (pendingSound.previewUrl || pendingSound.sourceVideoUrl || null) : null;
+  const soundPreviewSrc = soundBaseUrl
+    ? (pendingSound?.soundTrim && pendingSound.soundTrim.end > pendingSound.soundTrim.start
+      ? appendVideoTrimFragment(soundBaseUrl, pendingSound.soundTrim)
+      : soundBaseUrl)
+    : null;
+  const toggleSoundPreview = () => {
+    const audio = soundAudioRef.current;
+    if (!audio) return;
+    if (audio.paused) {
+      const played = audio.play();
+      if (played) {
+        void played.then(() => setSoundPlaying(true)).catch(() => setSoundPlaying(false));
+      }
+    } else {
+      audio.pause();
+      setSoundPlaying(false);
+    }
+  };
   const [tags, setTags] = useState<ComposerTag[]>(() =>
     (initialTags || []).map((tag, index) => ({ ...tag, id: `composer-tag-seeded-${index}` })),
   );
@@ -355,6 +381,33 @@ export default function CreatePostModal({
           />
         </div>
 
+        {/* اختيار نوع المنشور مع بقاء الصوت المختار مرفقاً */}
+        {(onPickImage || onPickVideo) && (
+          <div className="mx-6 flex items-center gap-2" role="group" aria-label="نوع المنشور">
+            <button
+              type="button"
+              aria-label="اختيار صورة للمنشور"
+              onClick={() => onPickImage?.()}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${fileType === 'image' ? 'border-pink-400/60 bg-pink-500/15 text-white' : 'border-white/10 bg-white/[0.04] text-white/75 hover:bg-white/[0.08]'}`}
+            >
+              <ImageIcon size={15} />
+              صورة
+            </button>
+            <button
+              type="button"
+              aria-label="اختيار فيديو للمنشور"
+              onClick={() => onPickVideo?.()}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${fileType === 'video' ? 'border-pink-400/60 bg-pink-500/15 text-white' : 'border-white/10 bg-white/[0.04] text-white/75 hover:bg-white/[0.08]'}`}
+            >
+              <Video size={15} />
+              فيديو
+            </button>
+            <span className={`flex flex-1 items-center justify-center rounded-xl border px-3 py-2 text-xs font-semibold ${selectedFiles.length === 0 ? 'border-pink-400/60 bg-pink-500/15 text-white' : 'border-white/10 bg-white/[0.04] text-white/60'}`}>
+              نص
+            </span>
+          </div>
+        )}
+
         <section className="mx-6 rounded-2xl border border-white/10 bg-white/[0.04] p-2.5" aria-label="وجهة النشر">
           <p className="mb-1.5 text-right text-xs font-semibold text-white/70">مكان ظهور المنشور</p>
           <div className="grid grid-cols-2 gap-2" role="group" aria-label="وجهة النشر">
@@ -502,36 +555,58 @@ export default function CreatePostModal({
           </div>
         )}
 
-        {/* الصوت المختار من مكتبة أصوات التطبيق: يظهر قبل النشر ويمكن إزالته */}
+        {/* الصوت المختار من مكتبة أصوات التطبيق: يظهر مع صاحبه ومعاينته ويمكن إزالته أو تغييره */}
         {pendingSound && (
-          <div className="mx-6 flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-white/80">
-            <Music2 size={14} className="shrink-0" />
-            <span className="min-w-0 flex-1 truncate">♫ {pendingSound.title}</span>
-            <span className="shrink-0 text-[10px] text-white/45">صوت من المكتبة</span>
-            {onClearMusic && (
+          <div className="mx-6 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-white/80" data-testid="composer-pending-sound">
+            <div className="flex items-center gap-2">
+              <Music2 size={14} className="shrink-0" />
+              <span className="min-w-0 flex-1 truncate" data-testid="composer-pending-sound-title">{pendingSound.title}</span>
+              {soundPreviewSrc && (
+                <button
+                  type="button"
+                  aria-label={soundPlaying ? 'إيقاف معاينة الصوت' : 'تشغيل معاينة الصوت'}
+                  onClick={toggleSoundPreview}
+                  className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/15"
+                >
+                  {soundPlaying ? <Pause size={13} /> : <Play size={13} />}
+                </button>
+              )}
               <button
                 type="button"
-                aria-label="إزالة الصوت"
-                onClick={onClearMusic}
-                className="shrink-0 rounded-full p-1 text-white/60 transition hover:bg-white/10 hover:text-white"
+                aria-label="تغيير الصوت"
+                onClick={() => openSoundPicker()}
+                className="shrink-0 rounded-full bg-white/10 px-2 py-1 text-[10px] font-semibold text-white/85 transition hover:bg-white/15"
               >
-                <X size={14} />
+                تغيير
               </button>
+              {onClearMusic && (
+                <button
+                  type="button"
+                  aria-label="إزالة الصوت"
+                  onClick={onClearMusic}
+                  className="shrink-0 rounded-full p-1 text-white/60 transition hover:bg-white/10 hover:text-white"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+            <p className="mt-1 min-w-0 truncate text-[10px] text-white/50" data-testid="composer-pending-sound-owner">
+              {pendingSound.creatorName ? `صاحب الصوت: ${pendingSound.creatorName}` : 'صوت من المكتبة'}
+            </p>
+            {soundPreviewSrc && (
+              <audio
+                ref={soundAudioRef}
+                src={soundPreviewSrc}
+                loop
+                preload="metadata"
+                aria-hidden="true"
+                className="hidden"
+                data-testid="composer-pending-sound-audio"
+                onEnded={() => setSoundPlaying(false)}
+                onPause={() => setSoundPlaying(false)}
+              />
             )}
           </div>
-        )}
-        {/* التشغيل المباشر قبل النشر: الصوت المختار يعمل تلقائياً ومتزامناً مع المعاينة */}
-        {pendingSound?.sourceVideoUrl && (
-          <audio
-            src={pendingSound.soundTrim && pendingSound.soundTrim.end > pendingSound.soundTrim.start
-              ? appendVideoTrimFragment(pendingSound.sourceVideoUrl, pendingSound.soundTrim)
-              : pendingSound.sourceVideoUrl}
-            loop
-            autoPlay
-            preload="auto"
-            aria-hidden="true"
-            className="hidden"
-          />
         )}
 
         <footer className="border-t border-white/10 px-6 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">

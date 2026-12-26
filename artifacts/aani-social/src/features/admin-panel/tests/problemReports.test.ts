@@ -62,7 +62,7 @@ test('قسم مستقل في شاشة الصلاحيات الفردية وفي �
   assert.equal(consoleSection?.label, 'بلاغات المشاكل');
   assert.equal(consoleSection?.permission, 'admin.problem_reports.read');
   assert.equal(consoleSection?.order, 9);
-  assert.equal(CONSOLE_SECTIONS.length, 11);
+  assert.equal(CONSOLE_SECTIONS.length, 12);
 });
 
 test('شاشة اللوحة تقرأ البلاغات وتحميها بالصلاحية خادمياً', () => {

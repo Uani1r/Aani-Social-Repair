@@ -1,9 +1,9 @@
 /**
- * ترتيب أقسام لوحة الإدارة الأحد عشر (مصدر واحد للترتيب والتسميات).
+ * ترتيب أقسام لوحة الإدارة الاثني عشر (مصدر واحد للترتيب والتسميات).
  *
- * الترتيب (1..11): الحسابات والمستخدمون، الطعن، المحتوى والتوصية والترويج،
+ * الترتيب (1..12): الحسابات والمستخدمون، الطعن، المحتوى والتوصية والترويج،
  * البلاغات، مراجعة الرسائل، الأدوار والصلاحيات، سجلات التدقيق، فحص النظام
- * والإشعارات، بلاغات المشاكل، إدارة الإعلانات، ثم إرسال إشعار.
+ * والإشعارات، بلاغات المشاكل، إدارة الإعلانات، إرسال إشعار، ثم مكتبة الأصوات.
  */
 
 import type { AdminPermissionKey } from '../types';
@@ -19,11 +19,12 @@ export type ConsoleSectionId =
   | 'diagnostics'
   | 'problem-reports'
   | 'ads'
-  | 'broadcast';
+  | 'broadcast'
+  | 'sounds';
 
 export interface ConsoleSectionDef {
   id: ConsoleSectionId;
-  /** الموضع 1..11 — الترتيب الحرفي في القائمة العمودية. */
+  /** الموضع 1..12 — الترتيب الحرفي في القائمة العمودية. */
   order: number;
   label: string;
   /** الصلاحية الحقيقية التي تُشتق منها حماية القسم خادمياً. */
@@ -42,6 +43,7 @@ export const CONSOLE_SECTIONS: ReadonlyArray<ConsoleSectionDef> = Object.freeze(
   { id: 'problem-reports', order: 9, label: 'بلاغات المشاكل', permission: 'admin.problem_reports.read' },
   { id: 'ads', order: 10, label: 'إدارة الإعلانات', permission: 'admin.ads.manage' },
   { id: 'broadcast', order: 11, label: 'إرسال إشعار', permission: 'admin.system.diagnostics' },
+  { id: 'sounds', order: 12, label: 'مكتبة الأصوات', permission: 'admin.content.moderate' },
 ]);
 
 export const CONSOLE_SECTION_BY_ID: ReadonlyMap<ConsoleSectionId, ConsoleSectionDef> = new Map(
