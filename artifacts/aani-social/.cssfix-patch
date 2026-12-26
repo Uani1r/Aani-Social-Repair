@@ -1,0 +1,11 @@
+diff --git a/artifacts/aani-social/src/index.css b/artifacts/aani-social/src/index.css
+index 1e9a0191..e94b403c 100644
+--- a/artifacts/aani-social/src/index.css
++++ b/artifacts/aani-social/src/index.css
+@@ -1013,7 +1013,6 @@ body.aani-chrome-hidden .topbar {
+    داخل المنشور تعمل، والتمرير العمودي يبقى طبيعياً.
+    ===================================================================== */
+ .main-content {
+-  overflow-x: hidden;
+   max-width: 100%;
+ }
