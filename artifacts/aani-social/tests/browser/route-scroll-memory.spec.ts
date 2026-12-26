@@ -32,7 +32,6 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
     await openApp(page, '/profile');
     await savePosition(page, 240);
 
-    // تمرير فعلي بواسطة Playwright (Home) حتى scrollY = 0.
     await page.keyboard.press('Home');
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
 
@@ -48,15 +47,24 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
     const diagRoot = await page.evaluate(() => {
       const html = document.documentElement;
       const hs = window.getComputedStyle(html);
-      return { htmlOy: hs.overflowY, htmlOh: hs.overflow, htmlSh: html.scrollHeight, htmlCh: html.clientHeight, scrollingElement: document.scrollingElement?.tagName, bodyOy: window.getComputedStyle(document.body).overflowY };
+      const bs = window.getComputedStyle(document.body);
+      const mc = document.querySelector('main.main-content') as HTMLElement | null;
+      const mcs = mc ? window.getComputedStyle(mc) : null;
+      const pts = [[10,10],[640,360]] as const;
+      const under = pts.map(([x,y]) => {
+        const el = document.elementFromPoint(x,y);
+        const s = el ? window.getComputedStyle(el) : null;
+        return { pt:[x,y], under: el ? (el.tagName + ' ' + (el.className||'').slice(0,80)) : null, pe: s?.pointerEvents, ta: s?.touchAction, oy: s?.overflowY, pos: s?.position, z: s?.zIndex };
+      });
+      return { htmlOy: hs.overflowY, htmlOh: hs.overflow, htmlSh: html.scrollHeight, htmlCh: html.clientHeight, bodyOy: bs.overflowY, bodyPos: bs.position, mcOy: mcs?.overflowY, mcOh: mcs?.overflow, mcSh: mc?.scrollHeight, mcCh: mc?.clientHeight, under };
     });
     console.log('DIAG root:', JSON.stringify(diagRoot));
 
-    for (const pt of [[10,10],[640,360],[10, 400]] as const) {
+    for (const pt of [[10,10],[640,360]] as const) {
       await page.mouse.move(pt[0], pt[1]);
       const before = await page.evaluate(() => window.scrollY);
       await page.mouse.wheel(0, -10000);
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(500);
       const after = await page.evaluate(() => window.scrollY);
       console.log('DIAG point', pt, 'before', before, 'after', after);
       await page.evaluate(() => window.scrollTo(0, 240));
