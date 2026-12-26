@@ -19,6 +19,10 @@ const MAX_STORED_ROUTES = 120;
 const scrollPositions = new Map<string, number>();
 const visitedRoutes = new Set<string>();
 
+const SCROLL_WRITE_THROTTLE_MS = 100;
+const pendingScrollWrites = new Map<string, number>();
+let scrollWriteTimer = 0;
+
 type RouteRecord = Record<string, number>;
 type VisitedRecord = Record<string, true>;
 
@@ -40,6 +44,23 @@ function emptyMemory(): PersistedRouteMemory {
     positions: {},
     visited: {},
   };
+}
+
+
+function flushPendingScrollWrites(): void {
+  if (typeof window !== 'undefined' && scrollWriteTimer) {
+    window.clearTimeout(scrollWriteTimer);
+    scrollWriteTimer = 0;
+  }
+
+  if (pendingScrollWrites.size === 0) return;
+
+  const memory = readPersistedMemory();
+  for (const [key, value] of pendingScrollWrites) {
+    memory.positions[key] = value;
+  }
+  writePersistedMemory(memory);
+  pendingScrollWrites.clear();
 }
 
 function readPersistedMemory(): PersistedRouteMemory {
@@ -151,10 +172,15 @@ export function saveRouteScrollPosition(key: string, value: number): void {
 
   const safeValue = Math.min(value, 10_000_000);
   scrollPositions.set(key, safeValue);
+  pendingScrollWrites.set(key, safeValue);
 
-  const memory = readPersistedMemory();
-  memory.positions[key] = safeValue;
-  writePersistedMemory(memory);
+  if (typeof window === 'undefined') return;
+  if (scrollWriteTimer) return;
+
+  scrollWriteTimer = window.setTimeout(() => {
+    scrollWriteTimer = 0;
+    flushPendingScrollWrites();
+  }, SCROLL_WRITE_THROTTLE_MS);
 }
 
 export function readRouteScrollPosition(key: string): number {
@@ -200,6 +226,7 @@ export function markRouteVisited(key: string): void {
  */
 export function clearRouteScrollPosition(key: string): void {
   scrollPositions.delete(key);
+  pendingScrollWrites.delete(key);
   visitedRoutes.delete(key);
 
   const memory = readPersistedMemory();
@@ -217,6 +244,11 @@ export function clearRouteScrollPosition(key: string): void {
 export function clearRouteScrollMemory(): void {
   scrollPositions.clear();
   visitedRoutes.clear();
+  pendingScrollWrites.clear();
+  if (typeof window !== 'undefined' && scrollWriteTimer) {
+    window.clearTimeout(scrollWriteTimer);
+    scrollWriteTimer = 0;
+  }
 
   if (typeof window !== 'undefined') {
     try {
@@ -244,4 +276,8 @@ export function clearRouteScrollMemory(): void {
   } catch {
     // لا نعطل تسجيل الخروج بسبب تعذر تحديث history.state.
   }
+}
+
+export function flushRouteScrollMemory(): void {
+  flushPendingScrollWrites();
 }
