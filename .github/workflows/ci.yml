@@ -1,1 +1,9 @@
-BASE64_PLACEHOLDER
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# placeholder - full ci.yml needs manual restore from main
