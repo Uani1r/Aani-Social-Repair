@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { toast } from 'sonner';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { registerContentRefreshRequest } from '@/lib/contentRefresh';
+import { registerRealtimeReconnect } from '@/lib/realtimeReconnect';
+import { fetchViewerStories, STORY_AUTHOR_COLUMNS, STORY_COLUMNS } from './storiesData';
 import {
   normalizeStoryAuthor,
   normalizeStoryRow,
@@ -31,9 +34,9 @@ interface UseStoriesDataOptions {
 
 // أعمدة محددة بدل select('*') لتقليل حجم بيانات Supabase المنقولة —
 // تُغطي كل ما يستهلكه normalizeStoryRow + تضمين رابط صوت القصة.
-const STORY_COLUMNS = 'id,user_id,media_url,media_type,thumbnail_url,caption,is_close_friends,duration_seconds,timed_texts,created_at,expires_at,filter_key,original_story_id,share_type,sound_id,sound_trim_start,sound_trim_end,sounds(source_video_url)';
+// (مشتركة مع storiesData لاستخدامها في مسار فتح قصص الملف الشخصي)
 // فشل بسبب أعمدة/تضمين غير مطبق (ترحيل مفقود) — اجلب بلا تضمين الصوت
-const FALLBACK_SELECT_ERROR = /PGRST200|relation|sounds|column|does not exist/i;
+// (أي خطأ في الاستعلام الأول يعيد المحاولة بلا تضمين في storiesData)
 
 // قصص محمّلة مسبقاً لحساب: النشطة فقط، بنفس ترتيب العارض تماماً (الأقدم أولاً
 // ثم المعرّف عند تساوي الوقت) كي يطابق فهرس القصة ما يُعرض بعد الترتيب.
@@ -68,70 +71,58 @@ export function useStoriesData({
   setCurrentTimeSec,
 }: UseStoriesDataOptions) {
   const archiveRequestRef = useRef(0);
+  const storyRequestSeqRef = useRef(0);
+  const fetchInFlightRef = useRef<Promise<void> | null>(null);
+  const queuedFetchRef = useRef<Promise<void> | null>(null);
+  const fetchStoriesRef = useRef<() => Promise<void>>(async () => undefined);
   // أحدث قصص محمّلة لكل حساب: تُقرأ لحظة وصول طلب فتح دون إضافتها إلى تبعيات
   // التأثير، فلا يُعاد تشغيله ولا يُعاد فتح العارض عند كل تحديث للشريط.
   const groupedStoriesRef = useRef(groupedStories);
   groupedStoriesRef.current = groupedStories;
 
-  const fetchStories = useCallback(async () => {
+  const runFetchStories = useCallback(async () => {
     if (!supabaseConfigured || !userId) return;
+    const requestSeq = ++storyRequestSeqRef.current;
+    const result = await fetchViewerStories(supabase, userId);
+    // نتيجة طلب أقدم لا تستبدل بيانات أحدث (تبديل حساب أو نشر/تحديث متداخل).
+    if (requestSeq !== storyRequestSeqRef.current) return;
 
-    const { data: followings, error: followingsError } = await supabase
-      .from('follows')
-      .select('following_id')
-      .eq('follower_id', userId);
-    if (followingsError) console.warn('[stories] تعذر تحميل قائمة المتابَعين:', followingsError);
-
-    const followedIds = (followings || []).map(f => f.following_id);
-    const allowedUserIds = [userId, ...followedIds];
-
-    // RLS يتحقق من صلاحية القصة وانتهائها ويستبعد أيضاً القصص التي أخفاها صاحبها عن هذا المستخدم.
-    // (يُضمَّن رابط الصوت المرفق من جدول sounds ليُشغَّل تزامناً مع عرض القصة)
-    let { data, error } = await supabase
-      .from('stories')
-      .select(STORY_COLUMNS)
-      .in('user_id', allowedUserIds)
-      // القصص المنتهية لا تظهر في شريط القصص النشطة — حتى لصاحبها
-      .gt('expires_at', new Date().toISOString())
-      .order('created_at', { ascending: true });
-    if (error && FALLBACK_SELECT_ERROR.test(error.message || '')) {
-      ({ data, error } = await supabase
-        .from('stories')
-        .select('*')
-        .in('user_id', allowedUserIds)
-        .gt('expires_at', new Date().toISOString())
-        .order('created_at', { ascending: true }));
-    }
-
-    if (error) {
-      console.error('[stories] تعذر جلب القصص:', error);
-      setGroupedStories({});
-      toast.error(`تعذر تحميل القصص من قاعدة البيانات: ${error.message}`);
+    if (!result.ok) {
+      if (result.stage === 'follows') {
+        console.error('[stories] تعذر تحميل قائمة المتابَعين:', result.error);
+        // لا نستبدل المجموعات بقصص الحساب الحالي وحدها عند فشل follows.
+        toast.error(`تعذر تحميل قائمة المتابَعين: ${result.error}`);
+      } else {
+        console.error('[stories] تعذر جلب القصص:', result.error);
+        toast.error(`تعذر تحميل القصص من قاعدة البيانات: ${result.error}`);
+      }
       return;
     }
-
-    const storyRows = ((data ?? []) as unknown[])
-      .map(normalizeStoryRow)
-      .filter((story): story is StoryRow => story !== null);
-    const authorIds = [...new Set(storyRows.map(story => story.user_id))];
-    const { data: authors, error: authorsError } = authorIds.length
-      ? await supabase.from('profiles').select('id, username, full_name, display_name, avatar_url, gender, is_verified').in('id', authorIds)
-      : { data: [], error: null };
-    if (authorsError) console.warn('[stories] تعذر تحميل ملفات أصحاب القصص:', authorsError);
-
-    const authorById = new Map<string, StoryAuthor>();
-    ((authors ?? []) as unknown[]).forEach((value: unknown) => {
-      const author = normalizeStoryAuthor(value);
-      if (author) authorById.set(author.id, author);
-    });
-    const groups: StoriesByUser = {};
-    storyRows.forEach(story => {
-      const authorId = story.user_id;
-      if (!groups[authorId]) groups[authorId] = [];
-      groups[authorId].push({ ...story, author: authorById.get(authorId) ?? null });
-    });
-    setGroupedStories(groups);
+    if (result.authorsError) console.warn('[stories] تعذر تحميل ملفات أصحاب القصص:', result.authorsError);
+    setGroupedStories(result.groups);
   }, [setGroupedStories, userId]);
+
+  const fetchStories = useCallback(async () => {
+    // طلب واحد متزامن + طلب تالٍ واحد مدمج: لا تحديثات متداخلة ولا طلبات
+    // متكررة، ومن ينتظر بعد النشر يحصل على جلب يبدأ بعد نجاح النشر فعلاً.
+    if (fetchInFlightRef.current) {
+      if (!queuedFetchRef.current) {
+        queuedFetchRef.current = fetchInFlightRef.current
+          .catch(() => undefined)
+          .then(() => {
+            queuedFetchRef.current = null;
+            return fetchStoriesRef.current();
+          });
+      }
+      return queuedFetchRef.current ?? Promise.resolve();
+    }
+    const run = runFetchStories().finally(() => {
+      if (fetchInFlightRef.current === run) fetchInFlightRef.current = null;
+    });
+    fetchInFlightRef.current = run;
+    return run;
+  }, [runFetchStories]);
+  fetchStoriesRef.current = fetchStories;
 
   const fetchStoryArchive = useCallback(async () => {
     const requestId = ++archiveRequestRef.current;
@@ -165,7 +156,7 @@ export function useStoriesData({
 
       const { data: author, error: authorError } = await supabase
         .from('profiles')
-        .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
+        .select(STORY_AUTHOR_COLUMNS)
         .eq('id', userId)
         .maybeSingle();
       if (requestId !== archiveRequestRef.current) return;
@@ -183,6 +174,18 @@ export function useStoriesData({
     }
   }, [setArchiveLoading, setArchiveStories, userId]);
 
+  // تبديل الحساب: الطلبات الجارية للحساب السابق لا تُطبَّق على الحساب الجديد.
+  // يُعلَن قبل تأثير الجلب كي لا يُبطل أول جلب عند التركيب.
+  useEffect(() => {
+    storyRequestSeqRef.current += 1;
+    fetchInFlightRef.current = null;
+    queuedFetchRef.current = null;
+    return () => {
+      storyRequestSeqRef.current += 1;
+      fetchInFlightRef.current = null;
+      queuedFetchRef.current = null;
+    };
+  }, [userId]);
   useEffect(() => { void fetchStories(); }, [fetchStories]);
   useEffect(() => {
     const onContentRefresh = (event: Event) => {
@@ -191,6 +194,87 @@ export function useStoriesData({
     window.addEventListener('aani:content-refresh', onContentRefresh);
     return () => window.removeEventListener('aani:content-refresh', onContentRefresh);
   }, [fetchStories]);
+
+  // بث القصص: بدون اشتراك Realtime لا يعرف شريط المشاهد أن حساباً متابَعاً
+  // نشر قصة جديدة أثناء بقائه في التطبيق. RLS في Supabase يقرر الأحداث
+  // المسموحة للمشاهد؛ عند أي حدث نعيد الجلب (بمهلة قصيرة تمنع التكرار).
+  // وعند العودة للتطبيق أو استعادة الاتصال تحديث احتياطي كامل.
+  useEffect(() => {
+    if (!userId || !supabaseConfigured) return undefined;
+
+    let disposed = false;
+    let channel: RealtimeChannel | null = null;
+    let debounceTimer: number | null = null;
+    let lastRebuildAt = 0;
+    const REALTIME_DEBOUNCE_MS = 250;
+    const CHANNEL_REBUILD_COOLDOWN_MS = 5000;
+
+    const scheduleStoriesFetch = () => {
+      if (disposed) return;
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        if (!disposed) void fetchStoriesRef.current();
+      }, REALTIME_DEBOUNCE_MS);
+    };
+
+    const rebuildChannel = () => {
+      if (disposed) return;
+      const state: string = channel ? channel.state : '';
+      if (state === 'joined' || state === 'joining') return;
+      const now = Date.now();
+      if (now - lastRebuildAt < CHANNEL_REBUILD_COOLDOWN_MS) return;
+      lastRebuildAt = now;
+      if (channel) void supabase.removeChannel(channel);
+      channel = null;
+      buildChannel();
+    };
+
+    const buildChannel = () => {
+      if (disposed) return;
+      channel = supabase
+        .channel(`aani-stories-${userId}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'stories' },
+          () => scheduleStoriesFetch(),
+        )
+        .subscribe((status) => {
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') rebuildChannel();
+        });
+    };
+
+    buildChannel();
+
+    const offReconnect = registerRealtimeReconnect(() => {
+      rebuildChannel();
+      scheduleStoriesFetch();
+    });
+    const onVisibilityChange = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        scheduleStoriesFetch();
+      }
+    };
+    const onOnline = () => scheduleStoriesFetch();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    window.addEventListener('online', onOnline);
+
+    return () => {
+      disposed = true;
+      offReconnect();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+      window.removeEventListener('online', onOnline);
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      if (channel) void supabase.removeChannel(channel);
+    };
+  }, [userId]);
   useEffect(() => {
     archiveRequestRef.current += 1;
     setArchiveStories([]);
@@ -239,13 +323,16 @@ export function useStoriesData({
           // نفس الفلتر عند فتح عارض قصص الملف الشخصي (بما في ذلك صاحب الحساب)
           .gt('expires_at', new Date().toISOString())
           .order('created_at', { ascending: true });
-        if (error && FALLBACK_SELECT_ERROR.test(error.message || '')) {
-          ({ data, error } = await supabase
+        if (error) {
+          // الصوت تضمين اختياري: أعِد المحاولة بلا تضمين قبل إعلان الفشل.
+          const fallback = await supabase
             .from('stories')
             .select('*')
             .eq('user_id', pendingProfileStoryOwnerId)
             .gt('expires_at', new Date().toISOString())
-            .order('created_at', { ascending: true }));
+            .order('created_at', { ascending: true });
+          data = fallback.data;
+          error = fallback.error;
         }
         if (!active) return;
         if (error) {
@@ -274,7 +361,7 @@ export function useStoriesData({
         if (!storyAuthor) {
           const { data: author, error: authorError } = await supabase
             .from('profiles')
-            .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
+            .select(STORY_AUTHOR_COLUMNS)
             .eq('id', pendingProfileStoryOwnerId)
             .maybeSingle();
           if (!active) return;

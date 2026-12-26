@@ -17,6 +17,7 @@ ext {
     // تطلب افتراضياً play-services-ads 25.4.+ وuser-messaging-platform 4.0.0
     // وcore-ktx 1.15.0. القيم القديمة (23.6.0 / 1.13.1) كانت أقل من ذلك.
     playServicesAdsVersion = '25.4.0'
+    playServicesLocationVersion = '21.3.0'
     userMessagingPlatformVersion = '4.0.0'
     androidxCoreKTXVersion = '1.15.0'
 }
