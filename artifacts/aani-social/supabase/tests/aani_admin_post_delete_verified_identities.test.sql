@@ -355,7 +355,10 @@ insert into aani_sql_proof_results values
   ('appeal_threads', public.aani_admin_list_appeal_threads(null, 50, 0)),
   ('reports', public.aani_admin_list_reports('pending', 50, 0, null)),
   ('message_queue', public.aani_admin_message_review_queue(null, 50, 0)),
-  ('problem_reports', public.aani_admin_problem_reports('SQLPROOF', 50, 0));
+  ('problem_reports', public.aani_admin_problem_reports('SQLPROOF', 50, 0)),
+  ('user_details_verified', public.aani_admin_user_details('a0000000-0000-0000-0000-000000000005')),
+  ('user_details_unverified', public.aani_admin_user_details('a0000000-0000-0000-0000-000000000004')),
+  ('permission_accounts', public.aani_admin_search_permission_accounts(null, 50, 0));
 reset role;
 
 do $$
@@ -451,6 +454,29 @@ begin
   where r ->> 'id' = 'a1000000-0000-4000-8000-000000000002';
   if v_row is null or (v_row -> 'reporter' ->> 'isVerified')::boolean is not false then
     raise exception 'ASSERT: unverified problem report reporter is wrong: %', v_row;
+  end if;
+
+  -- 6.7 تفاصيل المستخدم: verified من profiles.is_verified (true/false لا null).
+  select payload into v from aani_sql_proof_results where label = 'user_details_verified';
+  if (v ->> 'verified') is distinct from 'true' then
+    raise exception 'ASSERT: verified user details must return verified=true, got %', v ->> 'verified';
+  end if;
+  select payload into v from aani_sql_proof_results where label = 'user_details_unverified';
+  if (v ->> 'verified') is distinct from 'false' then
+    raise exception 'ASSERT: unverified user details must return verified=false, got %', v ->> 'verified';
+  end if;
+
+  -- 6.8 بحث حسابات الأدوار والصلاحيات: is_verified من profiles.is_verified.
+  select payload into v from aani_sql_proof_results where label = 'permission_accounts';
+  select r into v_row from jsonb_array_elements(v -> 'rows') as r
+  where r ->> 'userId' = 'b0000000-0000-4000-8000-000000000001';
+  if v_row is null or (v_row ->> 'is_verified') is distinct from 'true' then
+    raise exception 'ASSERT: verified permission account must return is_verified=true: %', v_row;
+  end if;
+  select r into v_row from jsonb_array_elements(v -> 'rows') as r
+  where r ->> 'userId' = 'b0000000-0000-4000-8000-000000000002';
+  if v_row is null or (v_row ->> 'is_verified') is distinct from 'false' then
+    raise exception 'ASSERT: unverified permission account must return is_verified=false: %', v_row;
   end if;
 end
 $$;

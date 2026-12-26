@@ -3855,6 +3855,8 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280102000000_aani_admin_permission_management.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280105000000_aani_problem_reports.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280116000000_aani_user_suggestions.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271206000000_aani_admin_suspension_appeals_complete.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271212000000_aani_effective_suspension_state_fix.sql
 
       - name: Apply the three migrations under test
         run: |

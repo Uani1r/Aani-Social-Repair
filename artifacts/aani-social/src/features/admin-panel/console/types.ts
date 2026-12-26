@@ -447,6 +447,8 @@ export interface AdminPermissionAccount {
   /** الحسابات الثلاثة المعتمدة: نطاقها ثابت ولا تُعدَّل صلاحياتها من اللوحة. */
   protected: boolean;
   permissions: string[];
+  /** المصدر الوحيد للشارة: profiles.is_verified (لا تُشتق من الدور أو الصلاحية). */
+  is_verified: boolean;
 }
 
 export interface AdminPermissionAccountPage {

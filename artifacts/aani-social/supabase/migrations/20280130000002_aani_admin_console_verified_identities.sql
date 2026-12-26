@@ -487,6 +487,183 @@ begin
 end;
 $$;
 
+-- 7) تفاصيل المستخدم: verified من profiles.is_verified الحقيقي (وليس null)
+create or replace function public.aani_admin_user_details(p_user_id uuid)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_profile jsonb;
+  v_auth jsonb;
+  v_devices jsonb := '[]'::jsonb;
+  v_suspension jsonb;
+  v_last_suspension jsonb;
+  v_state text;
+begin
+  perform public._aani_admin_require('admin.users.manage');
+
+  select to_jsonb(p) into v_profile from public.profiles p where p.id = p_user_id;
+  if v_profile is null then
+    raise exception 'user not found' using errcode = 'P0002';
+  end if;
+
+  -- بريد/هاتف/آخر دخول من auth.users عبر to_jsonb: لا يُقرأ الجدول من العميل،
+  -- ولا يفشل إن غاب عمود في بيئة اختبار.
+  select to_jsonb(u) into v_auth from auth.users u where u.id = p_user_id;
+
+  if to_regclass('public.device_tokens') is not null then
+    execute $q$
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'platform', d.platform,
+        'device_name', d.device_name,
+        'installation_id', d.installation_id,
+        'last_seen_at', d.last_seen_at,
+        'revoked', d.revoked_at is not null
+      ) order by d.last_seen_at desc), '[]'::jsonb)
+      from public.device_tokens d
+      where d.user_id = $1
+    $q$ into v_devices using p_user_id;
+  end if;
+
+  -- التعطيل الفعّال وحده (دائم، أو مؤقت لم ينتهِ). التعطيل المنتهي يُعرض في
+  -- lastSuspension بحالته 'expired' ولا يُقرأ كتعطيل قائم.
+  select to_jsonb(s) into v_suspension
+  from public.aani_admin_suspensions s
+  where s.user_id = p_user_id
+    and s.state = 'active'
+    and (s.end_at is null or s.end_at > now())
+  order by s.start_at desc
+  limit 1;
+
+  select to_jsonb(s) into v_last_suspension
+  from public.aani_admin_suspensions s
+  where s.user_id = p_user_id
+  order by s.start_at desc
+  limit 1;
+
+  v_state := public.aani_admin_effective_suspension_state(p_user_id);
+
+  perform public._aani_admin_write_audit(
+    'view_user_details', 'user', p_user_id,
+    'admin viewed the allowed account fields', 'ok', 'user_details', null, true);
+
+  return jsonb_build_object(
+    'id', p_user_id,
+    'username', v_profile ->> 'username',
+    'fullName', v_profile ->> 'full_name',
+    'avatarUrl', v_profile ->> 'avatar_url',
+    'email', v_auth ->> 'email',
+    'phone', nullif(v_auth ->> 'phone', ''),
+    'birthDate', v_profile ->> 'birth_date',
+    'createdAt', v_profile ->> 'created_at',
+    'city', v_profile ->> 'city',
+    'location', v_profile ->> 'location',
+    'country', null,
+    'lastSignInAt', nullif(v_auth ->> 'last_sign_in_at', ''),
+    'ipAddress', null,
+    'devices', v_devices,
+    'suspension', v_suspension,
+    'lastSuspension', v_last_suspension,
+    'suspended', v_suspension is not null,
+    'suspensionState', v_state,
+    'isDeactivated', (v_profile ->> 'is_deactivated') = 'true',
+    -- المصدر الحقيقي للتوثيق: profiles.is_verified؛ غير الموثّق يعيد false لا null.
+    'verified', coalesce((v_profile ->> 'is_verified') = 'true', false)
+  );
+end;
+$$;
+
+revoke all on function public.aani_admin_user_details(uuid) from public, anon;
+grant execute on function public.aani_admin_user_details(uuid) to authenticated;
+
+-- 8) بحث حسابات الأدوار والصلاحيات: is_verified من profiles.is_verified الحقيقي
+create or replace function public.aani_admin_search_permission_accounts(
+  p_search text,
+  p_limit integer,
+  p_offset integer
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_limit integer := least(greatest(coalesce(p_limit, 20), 1), 50);
+  v_offset integer := greatest(coalesce(p_offset, 0), 0);
+  v_search text := nullif(btrim(coalesce(p_search, '')), '');
+  v_total bigint := 0;
+  v_rows jsonb := '[]'::jsonb;
+begin
+  perform public._aani_admin_require('admin.roles.delegate');
+
+  with matched as (
+    -- المصدر auth.users: كل حساب مسجّل مضمون الظهور حتى لو غاب صف profiles
+    -- (الملف الشخصي قد لا يكون قد أُنشئ بعد). الاسم والصورة من profiles إن
+    -- وُجدت، والبريد بديلاً للاسم، والواجهة تعرض الصورة الافتراضية عند غيابها.
+    select
+      u.id,
+      p.username,
+      p.full_name,
+      p.avatar_url,
+      u.email,
+      coalesce(p.created_at, u.created_at) as created_at,
+      coalesce(a.capability, 'none') as capability,
+      public._aani_admin_is_protected(u.id) as protected,
+      coalesce(p.is_verified, false) as is_verified
+    from auth.users u
+    left join public.profiles p on p.id = u.id
+    left join public.aani_admin_accounts a on a.user_id = u.id
+    where v_search is null
+       or p.username ilike '%' || v_search || '%'
+       or p.full_name ilike '%' || v_search || '%'
+       or u.email ilike '%' || v_search || '%'
+  ),
+  ordered as (
+    select
+      m.*,
+      row_number() over (order by m.created_at desc, m.id asc) as rn,
+      count(*) over () as total
+    from matched m
+  )
+  -- total على كل النتائج المطابقة لا على الصفحة: الإزاحة البعيدة تُعيد صفر
+  -- صفوف مع total حقيقي، لا صفراً مضلِّلاً.
+  select
+    coalesce(max(o.total), 0),
+    coalesce(
+      jsonb_agg(
+        jsonb_build_object(
+          'userId', o.id,
+          'username', o.username,
+          'fullName', o.full_name,
+          'avatarUrl', o.avatar_url,
+          'email', o.email,
+          'capability', o.capability,
+          'protected', o.protected,
+          'permissions', to_jsonb(public._aani_admin_effective_permissions(o.id, o.capability)),
+          'is_verified', o.is_verified
+        )
+        order by o.rn
+      ) filter (where o.rn > v_offset and o.rn <= v_offset + v_limit),
+      '[]'::jsonb
+    )
+    into v_total, v_rows
+  from ordered o;
+
+  return jsonb_build_object(
+    'total', v_total,
+    'limit', v_limit,
+    'offset', v_offset,
+    'rows', v_rows);
+end;
+$$;
+
+revoke all on function public.aani_admin_search_permission_accounts(text, integer, integer) from public, anon;
+grant execute on function public.aani_admin_search_permission_accounts(text, integer, integer) to authenticated;
+
 notify pgrst, 'reload schema';
 
 commit;

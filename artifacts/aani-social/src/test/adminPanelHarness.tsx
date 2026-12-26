@@ -42,6 +42,8 @@ import '@/features/admin-panel/components/console/console.css';
 const params = new URLSearchParams(window.location.search);
 const forcedPath = params.get('path');
 const accountsMode = params.get('dataset') === 'accounts';
+/** `?dataset=roles` يحمّل حسابات موثّقة وغير موثّقة لقسم الأدوار والصلاحيات. */
+const rolesMode = params.get('dataset') === 'roles';
 /** `?dataset=appeals` يعرض قسم الطعون الحقيقي (محادثة واحدة مفتوحة). */
 const appealsMode = params.get('dataset') === 'appeals';
 /** `?dataset=reports` يعرض قسم البلاغات الحقيقي (بلاغ واحد معلّق). */
@@ -177,7 +179,7 @@ const LEGACY_ROW: AdminAccountsFixtureRow = {
 };
 
 // بيانات قابلة للتغيّر: إجراء إداري واحد يغيّر ما تعيده القائمة التالية.
-const rows: AdminAccountsFixtureRow[] = accountsMode
+const rows: AdminAccountsFixtureRow[] = accountsMode || rolesMode
   ? createAdminAccountsFixture()
   : [{ ...LEGACY_ROW }];
 
@@ -273,6 +275,36 @@ const fakeClient = {
           messageReviewEligible: 0,
           devices: 0,
         },
+        error: null,
+      };
+    }
+
+    if (name === 'aani_admin_search_permission_accounts') {
+      const term = String(query.p_search ?? '').trim().toLowerCase();
+      const limit = Math.min(Math.max(Number(query.p_limit ?? 20), 1), 50);
+      const offset = Math.max(Number(query.p_offset ?? 0), 0);
+      const matched = rows
+        .filter((row) =>
+          !term ||
+          [row.username, row.full_name, row.email].join(' ').toLowerCase().includes(term),
+        )
+        .sort((a, b) => {
+          const byDate = b.created_at.localeCompare(a.created_at);
+          return byDate !== 0 ? byDate : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+        });
+      const accounts = matched.slice(offset, offset + limit).map((row) => ({
+        userId: row.id,
+        username: row.username,
+        fullName: row.full_name,
+        avatarUrl: row.avatar_url,
+        email: row.email,
+        capability: 'none',
+        protected: false,
+        permissions: ['admin.reports.review'],
+        is_verified: row.is_verified,
+      }));
+      return {
+        data: { total: matched.length, limit, offset, rows: accounts },
         error: null,
       };
     }
