@@ -1,16 +1,3 @@
-/**
- * شاشة مشتريات آني عبر Qi — عربية ومتوافقة مع الهاتف.
- *
- * تعرض: باقات العملات، تأكيد الطلب، وسيلة الدفع الوحيدة (بطاقة Qi Mastercard
- * من مصرف الرافدين)، حالة العملية، سجل المشتريات والفواتير، وشراء الإضافات
- * والتوثيق بالدفع المباشر مع حالة طلب التوثيق.
- *
- * - لا أسعار في هذا الملف: الكتالوج يأتي من المصدر المعتمد، وغيابه يعني
- *   «غير مهيّأ» لا أسعاراً افتراضية.
- * - لا عملات تُضاف من هنا: الحالة تُقرأ من الخادم؛ عند تعذّر الدفع يبقى الطلب
- *   pending وتظهر رسالة صريحة.
- * - شارة التوثيق لا تُمنح بالدفع: طلب التوثيق يبقى بانتظار المراجعة الإدارية.
- */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
@@ -32,13 +19,14 @@ import {
   type QiPurchaseOrder,
 } from '../model';
 import { cancelQiOrder, createQiPurchase, readQiCatalog, readQiOrders } from '../service';
+import { supabase } from '@/lib/supabase';
 import { readSessionScreenState, writeSessionScreenState } from '@/lib/sessionScreenState';
 
 type Notice = { tone: 'ok' | 'info' | 'error'; message: string } | null;
 type Tab = 'coins' | 'services' | 'history';
 type Step = 'catalog' | 'confirm' | 'status';
 
-/** مفتاح العملية لهذه المحاولة. يبقى نفسه عند إعادة المحاولة، فلا طلب ثانٍ. */
+/** مفتاح العملية لهذه المحاولة. يبقى himself عند إعادة المحاولة، فلا طلب ثانٍ. */
 function newIdempotencyKey(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
@@ -48,9 +36,11 @@ function newIdempotencyKey(): string {
 export default function QiPurchasesScreen({
   mode = 'full',
   embedded = false,
+  userId,
 }: {
   mode?: 'full' | 'history';
   embedded?: boolean;
+  userId?: string;
 }) {
   const [tab, setTab] = useState<Tab>(mode === 'history' ? 'history' : 'coins');
   const [step, setStep] = useState<Step>('catalog');
@@ -64,18 +54,36 @@ export default function QiPurchasesScreen({
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState<Notice>(null);
   const idempotencyKeyRef = useRef('');
+  const [resolvedUserId, setResolvedUserId] = useState<string>(userId || '');
+
+  useEffect(() => {
+    if (userId) {
+      setResolvedUserId(userId);
+      return;
+    }
+    let active = true;
+    void (async () => {
+      try {
+        const { data } = await supabase.auth.getUser();
+        if (active) setResolvedUserId(data.user?.id || '');
+      } catch {
+        if (active) setResolvedUserId('');
+      }
+    })();
+    return () => { active = false; };
+  }, [userId]);
 
   // حفظ تبويب العرض فقط (لا خطوات دفع ولا مفاتيح idempotency).
   useEffect(() => {
-    if (mode === 'history') return;
-    const saved = readSessionScreenState<Tab>('qi-purchases', 'tab', 'coins');
+    if (mode === 'history' || !resolvedUserId) return;
+    const saved = readSessionScreenState<Tab>(resolvedUserId, 'tab', 'coins');
     if (saved === 'coins' || saved === 'services' || saved === 'history') setTab(saved);
-  }, [mode]);
+  }, [mode, resolvedUserId]);
 
   useEffect(() => {
-    if (mode === 'history') return;
-    writeSessionScreenState('qi-purchases', 'tab', tab);
-  }, [mode, tab]);
+    if (mode === 'history' || !resolvedUserId) return;
+    writeSessionScreenState(resolvedUserId, 'tab', tab);
+  }, [mode, tab, resolvedUserId]);
 
   const load = useCallback(async () => {
     const [catalogResult, ordersResult] = await Promise.all([readQiCatalog(), readQiOrders()]);
@@ -250,7 +258,7 @@ export default function QiPurchasesScreen({
             {pendingOrder.kind === 'service' && <p style={styles.note}>{QI_VERIFICATION_BADGE_NOTICE}</p>}
             {pendingOrder.status === 'pending' && selected && (
               <p style={styles.note}>
-                إعادة المحاولة تستخدم الطلب نفسه ومفتاح العملية ذاته، فلا يُنشأ طلب ثانٍ.
+                إعادة المحاولة تستخدم الطلب himself ومفتاح العملية ذاته، فلا يُنشأ طلب ثانٍ.
               </p>
             )}
             <div style={styles.actions}>
