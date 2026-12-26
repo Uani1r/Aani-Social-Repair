@@ -94,4 +94,141 @@ test.describe('رسائل: التنقل بين القائمة والمحادثة
 
     // 3. فتح رابط محادثة مباشر في التبويب نفسه (/messages/bob)
     await page.locator('#open-direct-link-bob').click();
-    await expect(await currentUrl(page)).toBe
+    await expect(await currentUrl(page)).toBe('/messages/bob');
+    // الدخول المباشر لا يضيف سجلاً جديداً لبداية الحلقة
+    expect(await historyLength(page)).toBe(lenList + 1);
+
+    // 4. الضغط على زر الرجوع من المحادثة المباشرة
+    await page.locator('[aria-label="العودة إلى قائمة الرسائل"]').click();
+    await expect(await currentUrl(page)).toBe('/messages');
+    // الاستبدال لا يضيف سجلاً جديداً
+    expect(await historyLength(page)).toBe(lenList + 1);
+
+    // العودة للقائمة صحيحة وغير مقصودة
+    await expect(page.locator('#enter-conversation-alice')).toBeVisible();
+  });
+
+  test('المحادثة أ ← المحادثة ب ← رجوع: يعود للمحادثة أ (المصدر الفعلي)', async ({ page }) => {
+    await page.locator('#enter-conversation-alice').click();
+    await expect(await currentUrl(page)).toBe('/messages/alice');
+    const lenAlice = await historyLength(page);
+
+    // التنقل لمحادثة ب من داخل التطبيق (تنقل داخلي يُضيف مدخلاً إلى السجل)
+    await page.locator('#open-direct-link-bob').click();
+    await expect(await currentUrl(page)).toBe('/messages/bob');
+    const lenBob = await historyLength(page);
+    expect(lenBob).toBe(lenAlice + 1);
+
+    // الرجوع من ب يجب أن يعود إلى أ، لا إلى القائمة
+    await page.locator('[aria-label="العودة إلى قائمة الرسائل"]').click();
+    await expect(await currentUrl(page)).toBe('/messages/alice');
+    expect(await historyLength(page)).toBe(lenBob);
+  });
+
+  test('إعادة تحميل الصفحة ثم فتح رابط محادثة مباشر: لا تعتمد على علامة قديمة', async ({ page }) => {
+    // دخول داخلي ثم مغادرة
+    await page.locator('#enter-conversation-alice').click();
+    await expect(await currentUrl(page)).toBe('/messages/alice');
+
+    // إعادة تحميل الصفحة (محاكاة مغادرة وإعادة فتح التبويب)
+    await page.goto('/messages-navigation-test.html', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-nav-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 15_000 });
+
+    // بعد إعادة التحميل، يتم مسح sessionStorage (بما في ذلك علامة الدخول الداخلي).
+    // نغادر أولاً إلى /feed ثم نفتح رابط محادثة مباشر: previousPath سيكون /feed
+    // (ليس مسارات messages)، لذا يُصنف الدخول على أنه خارجي ولا يُستدعى consume من السجل.
+    await page.locator('#leave-to-feed').click();
+    await expect(await currentUrl(page)).toBe('/feed');
+
+    await page.locator('#open-direct-link-bob').click();
+    await expect(await currentUrl(page)).toBe('/messages/bob');
+
+    // الرجوع → استبدال إلى /messages، لا consume (لا يوجد مدخل سابق داخلي)
+    await page.locator('[aria-label="العودة إلى قائمة الرسائل"]').click();
+    await expect(await currentUrl(page)).toBe('/messages');
+  });
+
+  test('لا أخطاء وحدة في وحدة المتصفح أثناء التنقل', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('console', msg => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+    await page.locator('#enter-conversation-alice').click();
+    await page.waitForTimeout(300);
+    await page.locator('[aria-label="العودة إلى قائمة الرسائل"]').click();
+    await page.waitForTimeout(300);
+    await page.locator('#enter-conversation-alice').click();
+    await page.waitForTimeout(300);
+    await page.locator('[aria-label="العودة إلى قائمة الرسائل"]').click();
+    await page.waitForTimeout(300);
+    expect(errors, 'لا أخطاء console أثناء التنقل').toHaveLength(0);
+  });
+});
+
+test.describe('حفظ موضع تمرير المحادثات (أ/ب) مستقل', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+    });
+    await page.goto('/messages-navigation-test.html', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-nav-harness');
+      return el && el.children.length > 0;
+    }, { timeout: 20_000 });
+    // The harness has no fixed height, so .messages-thread-list is not
+    // scrollable (scrollHeight <= clientHeight) and setting scrollTop never
+    // fires a scroll event. Give it a fixed height (test-only) so it can
+    // scroll and onScroll persists the position.
+    await page.addStyleTag({ content: '.messages-thread-list { height: 420px !important; flex: none !important; }' });
+  });
+
+  async function seedThreads(page: any) {
+    await page.evaluate(() => {
+      const makeMsgs = (peer: string) =>
+        Array.from({ length: 200 }, (_, i) => ({
+          id: `m-${peer}-${i}`,
+          sender_id: i % 2 === 0 ? 'user-1' : peer,
+          recipient_id: i % 2 === 0 ? peer : 'user-1',
+          content: `message ${i}`,
+          created_at: new Date(Date.now() - (200 - i) * 1000).toISOString(),
+        }));
+      localStorage.setItem('aani_messages_thread_v1_user-1_alice', JSON.stringify({ messages: makeMsgs('alice'), reactions: [] }));
+      localStorage.setItem('aani_messages_thread_v1_user-1_bob', JSON.stringify({ messages: makeMsgs('bob'), reactions: [] }));
+    });
+  }
+
+  test('كل محادثة تحتفظ بموضعها (300 vs 600) عند الانتقال بينهما', async ({ page }) => {
+    await seedThreads(page);
+
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(1000);
+    await page.evaluate(() => {
+      const list = document.querySelector('.messages-thread-list') as HTMLElement | null;
+      if (list) list.scrollTop = 300;
+    });
+    await page.waitForTimeout(1000);
+
+    await page.locator('#open-direct-link-bob').click();
+    await expect(page).toHaveURL('/messages/bob');
+    await page.waitForTimeout(1000);
+    await page.evaluate(() => {
+      const list = document.querySelector('.messages-thread-list') as HTMLElement | null;
+      if (list) list.scrollTop = 600;
+    });
+    await page.waitForTimeout(1000);
+
+    const aliceSaved = await page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem('aani.screen-state.v1:' + encodeURIComponent('user-1') + ':' + encodeURIComponent('thread-scroll:alice')) || 'null'),
+    );
+    const bobSaved = await page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem('aani.screen-state.v1:' + encodeURIComponent('user-1') + ':' + encodeURIComponent('thread-scroll:bob')) || 'null'),
+    );
+    expect(aliceSaved).toBe(300);
+    expect(bobSaved).toBe(600);
+  });
+});
