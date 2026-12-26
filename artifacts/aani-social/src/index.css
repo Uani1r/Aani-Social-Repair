@@ -1754,11 +1754,13 @@ a:active > .aani-notifications-card {
 }
 
 .reel-account-row {
+  position: relative;
   display: flex;
   min-width: 0;
   min-height: 32px;
   align-items: center;
   gap: 8px;
+  padding-right: 36px;
 }
 
 .reel-avatar-frame,
@@ -1779,6 +1781,7 @@ a:active > .aani-notifications-card {
   min-width: 0;
   flex: 1 1 auto;
   gap: 2px;
+  padding-left: 0;
 }
 
 .reel-account-name {
@@ -1972,6 +1975,30 @@ a:active > .aani-notifications-card {
   height: 18px;
   background: radial-gradient(circle, #fff 0 1.8px, transparent 2px) center top / 4px 6px repeat-y;
   content: '';
+}
+
+.reel-account-options-trigger > svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
+.reel-account-options-trigger::before {
+  display: none;
+  content: none;
+}
+
+.reel-account-options-trigger {
+  position: absolute;
+  right: 0;
+  left: auto;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px !important;
+  height: 28px !important;
+  display: grid !important;
+  place-items: center;
+  z-index: 50;
 }
 
 
