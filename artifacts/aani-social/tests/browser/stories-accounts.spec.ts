@@ -47,9 +47,9 @@ async function openStoriesApp(page: Page, account: 'account-a' | 'account-b', ro
   await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
 }
 
-const storyItemFor = (page: Page, username: string) =>
+const storyItemFor = (page: Page, displayNameText: string) =>
   page.locator('.unified-story-item').filter({
-    has: page.locator('.unified-story-username', { hasText: username }),
+    has: page.locator('.unified-story-name', { hasText: displayNameText }),
   });
 
 test('A يرى قصة B في الشريط ويفتحها، ثم يتحدث الشريط فوراً عند نشر B قصة ثانية بلا إعادة تحميل', async ({ page }) => {
@@ -63,7 +63,7 @@ test('A يرى قصة B في الشريط ويفتحها، ثم يتحدث ال�
 
   // قصتك + قصة B = عنصران فقط، بلا تكرار.
   await expect(page.locator('.unified-story-item')).toHaveCount(2);
-  const accountBItem = storyItemFor(page, 'account_b');
+  const accountBItem = storyItemFor(page, 'Account B');
   await expect(accountBItem).toHaveCount(1);
   await expect(accountBItem).toBeVisible();
 
@@ -104,9 +104,9 @@ test('A يرى قصة B في الشريط ويفتحها، ثم يتحدث ال�
     () => ((window as unknown as { __aaniRuntimeQueries?: Record<string, number> }).__aaniRuntimeQueries?.stories ?? 0),
   ), { timeout: 10_000 }).toBeGreaterThan(storiesQueriesBefore);
   await expect(page.locator('.unified-story-item')).toHaveCount(2);
-  await expect(storyItemFor(page, 'account_b')).toHaveCount(1);
+  await expect(storyItemFor(page, 'Account B')).toHaveCount(1);
 
-  await storyItemFor(page, 'account_b').click();
+  await storyItemFor(page, 'Account B').click();
   await expect(viewer).toBeVisible();
   // شريط التقدم يرسم شريحتين: القصتان صارتا في مجموعة B نفسها دون تكرار عنصر الشريط.
   await expect(viewer.locator('div.absolute.inset-x-2.z-30 > div')).toHaveCount(2);

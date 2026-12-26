@@ -2695,6 +2695,13 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/feed-top-bar-scroll.spec.ts --project=chromium --project=webkit
 
+      # شريط القصص في الرئيسية: تقليل الفراغ بين الهيدر والشريط، توحيد ارتفاع
+      # العناصر وإحداثي أعلى الحلقات، إخفاء اسم المستخدم وعرض الاسم الحقيقي
+      # مختصراً إلى أول كلمتين، وبقاء شارة التوثيق بلا إزاحة الدائرة.
+      - name: Run the home stories strip layout browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/stories-strip-layout.spec.ts --project=chromium --project=webkit
+
       - name: Run the reels scroll browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/reels-scroll.spec.ts --project=chromium --project=webkit
