@@ -127,4 +127,33 @@ begin
 end
 $$;
 
+-- Diagnostic-only published table with a plain authenticated policy: proves the
+-- local Realtime pipeline delivers Postgres Changes to the browser session.
+create table if not exists public.realtime_probe (
+  id bigint primary key,
+  note text,
+  created_at timestamptz not null default now()
+);
+grant select, insert on public.realtime_probe to authenticated;
+grant select, insert on public.realtime_probe to service_role;
+alter table public.realtime_probe enable row level security;
+drop policy if exists realtime_probe_select_authenticated on public.realtime_probe;
+create policy realtime_probe_select_authenticated on public.realtime_probe
+  for select to authenticated using (true);
+drop policy if exists realtime_probe_service_role on public.realtime_probe;
+create policy realtime_probe_service_role on public.realtime_probe
+  for all to service_role using (true) with check (true);
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'realtime_probe'
+  ) then
+    alter publication supabase_realtime add table public.realtime_probe;
+  end if;
+end
+$$;
+
 notify pgrst, 'reload schema';

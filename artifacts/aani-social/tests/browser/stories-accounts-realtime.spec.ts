@@ -21,7 +21,7 @@ type HarnessControl = {
   readonly hasLoaded: boolean;
   readonly supabaseUrl: string;
   readonly realtimeEvents: number;
-  readonly profileEvents: number;
+  readonly probeEvents: number;
   channelStates: () => string[];
   realtimeAuthInfo: () => { hasToken: boolean; sub: string | null; role: string | null };
   refetch: () => Promise<void>;
@@ -224,13 +224,11 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
       await expect(accountBItem).toHaveCount(1, { timeout: 20_000 });
       await expect(accountBItem).toBeVisible();
     } catch (error) {
-      // Diagnostic: trigger a simple profiles update and verify whether the same
-      // authenticated session receives any Postgres Changes event at all.
-      const probeUpdate = await admin
-        .from('profiles')
-        .update({ display_name: 'Realtime Probe' })
-        .eq('id', userA.id)
-        .select('id');
+      // Diagnostic: trigger a plain published table insert and verify whether
+      // the same authenticated session receives any Postgres Changes event.
+      const probeInsert = await admin
+        .from('realtime_probe')
+        .insert({ id: Date.now(), note: 'realtime probe' });
       await pageA.waitForTimeout(1000);
       const diagnostics = await pageA.evaluate(async () => {
         const control = (window as unknown as HarnessWindow).__aaniStoriesTest;
@@ -241,14 +239,14 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
           channels: control?.channelStates?.() ?? [],
           realtimeAuth: control?.realtimeAuthInfo?.() ?? null,
           realtimeEvents: control?.realtimeEvents ?? 0,
-          profileEvents: control?.profileEvents ?? 0,
+          probeEvents: control?.probeEvents ?? 0,
           itemsBeforeRefetch: before,
           itemsAfterRefetch: document.querySelectorAll('.unified-story-item').length,
           usernames: [...document.querySelectorAll('.unified-story-username')].map(node => node.textContent),
           wsFrames: ((window as unknown as {
             __wsFrames?: Array<{ dir: 'in' | 'out'; data: string }>;
           }).__wsFrames ?? [])
-            .filter(frame => /stories|join|access_token|postgres_changes|phx_reply|phx_error|phx_join/.test(frame.data))
+            .filter(frame => /stories|join|access_token|postgres_changes|phx_reply|phx_error|phx_join|realtime_probe/.test(frame.data))
             .slice(-6)
             .map(frame => ({ dir: frame.dir, data: frame.data.slice(0, 500) })),
         };
@@ -257,7 +255,7 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
         `${error instanceof Error ? error.message : String(error)}\n`
         + `A console: ${consoleA.join(' | ')}\n`
         + `B console: ${consoleB.join(' | ')}\n`
-        + `profile probe update error: ${probeUpdate.error?.message ?? 'none'}, rows: ${probeUpdate.data?.length ?? 0}\n`
+        + `probe insert error: ${probeInsert.error?.message ?? 'none'}\n`
         + `diagnostics: ${JSON.stringify(diagnostics)}`,
       );
     }
