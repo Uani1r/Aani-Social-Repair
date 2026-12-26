@@ -41,6 +41,9 @@ export function useRouteScrollMemory(path: string) {
     // الجديد؛ لا نكتبه تحت المسار المغادر فيمحو آخر موضع محفوظ له (WebKit).
     const saveCurrent = () => {
       if (window.location.pathname !== path) return;
+      // في WebKit قد يُصفَّر الموضع أثناء تبديل المحتوى قبل تنظيف التأثير؛
+      // لا نحفظ 0 فوق موضع محفوظ (0 يعني «من الأعلى» ولا يحتاج حفظاً).
+      if (window.scrollY <= 0) return;
       saveRouteScrollPosition(path, window.scrollY);
     };
     window.addEventListener('scroll', saveCurrent, { passive: true });
