@@ -5,7 +5,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { registerContentRefreshRequest } from '@/lib/contentRefresh';
 import { registerRealtimeReconnect } from '@/lib/realtimeReconnect';
-import { fetchViewerStories, STORY_AUTHOR_COLUMNS, STORY_COLUMNS } from './storiesData';
+import { fetchViewerStories, STORY_COLUMNS } from './storiesData';
 import {
   normalizeStoryAuthor,
   normalizeStoryRow,
@@ -156,7 +156,7 @@ export function useStoriesData({
 
       const { data: author, error: authorError } = await supabase
         .from('profiles')
-        .select(STORY_AUTHOR_COLUMNS)
+        .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
         .eq('id', userId)
         .maybeSingle();
       if (requestId !== archiveRequestRef.current) return;
@@ -361,7 +361,7 @@ export function useStoriesData({
         if (!storyAuthor) {
           const { data: author, error: authorError } = await supabase
             .from('profiles')
-            .select(STORY_AUTHOR_COLUMNS)
+            .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
             .eq('id', pendingProfileStoryOwnerId)
             .maybeSingle();
           if (!active) return;

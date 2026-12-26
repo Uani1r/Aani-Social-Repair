@@ -5,7 +5,7 @@
 -- اختبار قصص الحسابين وسياسات RLS — PostgreSQL فقط.
 --
 -- يُشغَّل بعد harness/aani_stories_visibility_schema.sql ثم ترحيل
--- 20280120000000_aani_stories_realtime_publication.sql (مرتين لإثبات
+-- 20280201000003_aani_stories_realtime_publication.sql (مرتين لإثبات
 -- idempotency). يثبت سلوكاً فعلياً على جداول وحسابات منفصلة:
 --   1. A يتابع B، وB ينشر قصة عامة نشطة → A يراها.
 --   2. القصة المنتهية لا تظهر.
