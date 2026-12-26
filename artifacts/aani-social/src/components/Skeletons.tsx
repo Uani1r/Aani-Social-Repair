@@ -114,46 +114,48 @@ export function ReelsSkeleton({ count = 1, className }: { count?: number; classN
         <section key={index} className="reel-slide relative flex w-full flex-col overflow-hidden bg-black">
           <div className="relative z-0 flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
             <SkeletonBlock className="h-full w-full rounded-none opacity-40" />
-          </div>
-          <div className="reel-gradient-top" aria-hidden="true" />
-          <div className="reel-top-bar" dir="ltr" aria-hidden="true">
-            <SkeletonCircle className="h-[30px] w-[30px] shrink-0" />
-          </div>
-          <div className="reel-gradient-bottom" aria-hidden="true" />
-          {/* معلومات الحساب فوق الوسيط: صورته ثم بنية PostHeaderIdentity نفسها —
-              صف الاسم وبجواره شارة التوثيق، ثم اسم المستخدم أسفله. */}
-          <div className="absolute inset-x-0 bottom-3 z-10 px-4" dir="rtl" aria-hidden="true">
-            <div className="reel-account-row">
-              <SkeletonCircle className="reel-avatar-frame shrink-0" />
-              <div className="user-identity-meta reel-account-identity">
-                <div className="user-identity-name-row" style={{ columnGap: `${NAME_ROW_GAP_PX}px` }}>
-                  <div
-                    className="user-identity-name-row-badge-inline w-fit max-w-full min-w-0"
-                    style={{ columnGap: `${IDENTITY_BADGE_GAP_PX}px` }}
-                  >
-                    <div className="name-fit-box overflow-visible user-identity-name min-w-0 max-w-full whitespace-nowrap">
-                      <span className="name-fit-content inline-block text-right reel-account-name">
-                        <SkeletonLine width="w-24" className="inline-block h-3" />
+            <div className="reel-gradient-top" aria-hidden="true" />
+            <div className="reel-top-bar" dir="ltr" aria-hidden="true">
+              <SkeletonCircle className="h-[30px] w-[30px] shrink-0" />
+            </div>
+            <div className="reel-gradient-bottom" aria-hidden="true" />
+            {/* معلومات الحساب فوق الوسيط: صورته ثم بنية PostHeaderIdentity نفسها —
+                صف الاسم وبجواره شارة التوثيق، ثم اسم المستخدم أسفله. */}
+            <div className="absolute inset-x-0 bottom-3 z-10 px-4" dir="rtl" aria-hidden="true">
+              <div className="reel-account-row">
+                <SkeletonCircle className="reel-avatar-frame shrink-0" />
+                <div className="user-identity-meta reel-account-identity">
+                  <div className="user-identity-name-row" style={{ columnGap: `${NAME_ROW_GAP_PX}px` }}>
+                    <div
+                      className="user-identity-name-row-badge-inline w-fit max-w-full min-w-0"
+                      style={{ columnGap: `${IDENTITY_BADGE_GAP_PX}px` }}
+                    >
+                      <div className="name-fit-box overflow-visible user-identity-name min-w-0 max-w-full whitespace-nowrap">
+                        <span className="name-fit-content inline-block text-right reel-account-name">
+                          <SkeletonLine width="w-24" className="inline-block h-3" />
+                        </span>
+                      </div>
+                      {/* الشارة بمقاس خط الاسم نفسه (1.05em) كما في VerifiedBadge */}
+                      <span className="user-identity-badge" style={{ fontSize: '15px' }}>
+                        <SkeletonCircle className="h-[1.05em] w-[1.05em]" />
                       </span>
                     </div>
-                    {/* الشارة بمقاس خط الاسم نفسه (1.05em) كما في VerifiedBadge */}
-                    <span className="user-identity-badge" style={{ fontSize: '15px' }}>
-                      <SkeletonCircle className="h-[1.05em] w-[1.05em]" />
+                    <div className="user-identity-trailing shrink-0 reel-account-trailing">
+                      <time className="reel-created-at">
+                        <SkeletonLine width="w-10" className="inline-block h-2" />
+                      </time>
+                    </div>
+                  </div>
+                  <div className="name-fit-box overflow-visible user-identity-username text-right leading-tight min-w-0 max-w-full">
+                    <span className="name-fit-content inline-block text-right leading-tight reel-account-handle">
+                      <SkeletonLine width="w-16" className="inline-block h-2.5" />
                     </span>
                   </div>
-                  <div className="user-identity-trailing shrink-0 reel-account-trailing">
-                    <time className="reel-created-at">
-                      <SkeletonLine width="w-10" className="inline-block h-2" />
-                    </time>
-                  </div>
-                </div>
-                <div className="name-fit-box overflow-visible user-identity-username text-right leading-tight min-w-0 max-w-full">
-                  <span className="name-fit-content inline-block text-right leading-tight reel-account-handle">
-                    <SkeletonLine width="w-16" className="inline-block h-2.5" />
-                  </span>
                 </div>
               </div>
             </div>
+            {/* شريط تقدم الفيديو أسفل مساحة الوسيط — نفس موضع .feed-video-timeline */}
+            <div className="absolute inset-x-0 bottom-0 z-40 h-[3px] bg-white/30" aria-hidden="true" />
           </div>
 
           {/* عمود الأزرار العائمة على يمين الشريحة — الموضع والحجم والمسافات نفسها */}
@@ -188,9 +190,6 @@ export function ReelsSkeleton({ count = 1, className }: { count?: number; classN
               </p>
             </div>
           </div>
-
-          {/* شريط تقدم الفيديو أسفل الشريحة — نفس موضع .feed-video-timeline */}
-          <div className="absolute inset-x-0 bottom-0 z-40 h-[3px] bg-white/30" aria-hidden="true" />
         </section>
       ))}
     </div>

@@ -1543,7 +1543,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(close(skeletonBoxes!.topButton.width, realBoxes!.topButton!.width), 'حجم الزر العلوي').toBe(true);
     expect(close(skeletonBoxes!.topButton.height, realBoxes!.topButton!.height), 'ارتفاع الزر العلوي').toBe(true);
     expect(skeletonBoxes!.timeline, 'شريط تقدم الفيديو في الهيكل').not.toBeNull();
-    expect(close(skeletonBoxes!.timeline!.bottom, skeletonBoxes!.slide.bottom, 1), 'شريط التقدم أسفل الشريحة').toBe(true);
+    expect(close(skeletonBoxes!.timeline!.bottom, skeletonBoxes!.flowPanel!.top, 1), 'شريط التقدم أسفل مساحة الوسيط').toBe(true);
     expect(close(skeletonBoxes!.timeline!.height, 3, 0.5), 'سماكة شريط التقدم 3px').toBe(true);
     expect(close(skeletonBoxes!.timeline!.left, skeletonBoxes!.slide.left, 1), 'شريط التقدم بعرض الشريحة').toBe(true);
     if (realBoxes!.timeline) {
