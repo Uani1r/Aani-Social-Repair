@@ -5821,3 +5821,11 @@ jobs:
       - name: Run the suggestions avatar browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/suggestions-avatar.spec.ts --config=playwright.suggestions.config.ts --project=chromium --project=webkit
+
+      - name: Run the suggestions restore browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/suggestions-restore.spec.ts --config=playwright.suggestions-restore.config.ts --project=chromium --project=webkit
+
+      - name: Run the suggestion card and restore unit tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec tsx --test ./src/lib/userSuggestions.test.ts

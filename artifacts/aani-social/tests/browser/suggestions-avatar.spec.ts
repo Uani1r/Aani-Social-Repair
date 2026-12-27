@@ -76,6 +76,12 @@ test('صورة الاقتراح من مسار تخزين داخلي تُعرض �
   await expect(card.locator('svg.lucide-user-round')).toHaveCount(0);
 });
 
+test('صورة الاقتراح من رابط ImageKit بتوقيع مخزَّن منتهٍ تُعرض فعلياً', async ({ page }) => {
+  await waitForDecodedImage(page, 'expired-signature-user', 'ik.imagekit.io/anisocial/aani/u-signed/profile/avatar.webp');
+  const card = await avatarOf(page, 'expired-signature-user');
+  await expect(card.locator('svg.lucide-user-round')).toHaveCount(0);
+});
+
 test('غياب الصورة يُبقي البديل الحالي (أيقونة المستخدم)', async ({ page }) => {
   const card = await avatarOf(page, 'no-avatar-user');
   await expect(card.locator('svg.lucide-user-round')).toHaveCount(1);

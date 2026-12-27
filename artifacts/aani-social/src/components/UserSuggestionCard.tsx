@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { UserRound, X } from 'lucide-react';
 
 import FollowButton from '@/components/FollowButton';
@@ -64,6 +65,13 @@ export default function UserSuggestionCard({
     ? rawUsername
     : '';  const reasonLabel = suggestionReasonLabel(user);
 
+  // صورة الاقتراح تمرّ عبر منظومة الوسائط الحالية (SignedImage). عند غياب
+  // الصورة أو فشل تحميلها (أو فشل توقيعها) يبقى البديل الحالي — أيقونة
+  // المستخدم — بدل صورة مكسورة صامتة، ومع رابط جديد تُعاد المحاولة.
+  const avatarUrl = typeof user.avatar_url === 'string' ? user.avatar_url.trim() : '';
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+  const showAvatar = avatarUrl.length > 0 && failedAvatarUrl !== avatarUrl;
+
   return (
     <article className="flex w-full select-none items-center gap-3 rounded-[20px] border border-white/[0.04] bg-[#141414] px-3 py-3 text-right">
       <button
@@ -73,12 +81,14 @@ export default function UserSuggestionCard({
         className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl bg-transparent p-0 text-right outline-none transition-transform duration-150 active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-[#e6a17b]"
       >
         <span className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-full bg-[#242424] text-[#858585]">
-          {user.avatar_url ? (
+          {showAvatar ? (
             <SignedImage
-              src={user.avatar_url}
+              src={avatarUrl}
               alt=""
               className="h-11 w-11 shrink-0 rounded-full object-cover"
               draggable={false}
+              onFinalError={() => setFailedAvatarUrl(avatarUrl)}
+              onUnavailable={() => setFailedAvatarUrl(avatarUrl)}
             />
           ) : (
             <UserRound size={22} strokeWidth={2.5} />

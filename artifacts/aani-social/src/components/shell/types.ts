@@ -13,6 +13,8 @@ export type NotificationsModalProps = {
   openFollowRequests?: boolean;
   onOpenFollowRequestsHandled?: () => void;
   onOpenFollowRequests?: () => void;
+  /** إعادة فتح الإشعارات على سياق «الاقتراحات» المحفوظ (رجوع من ملف شخصي). */
+  restoreSuggestionsSession?: boolean;
 };
 
 export type ShellProps = {

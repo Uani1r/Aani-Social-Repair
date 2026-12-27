@@ -403,3 +403,19 @@ test('بطاقة الاقتراح تعرض شارة التوثيق من is_verif
   assert.match(added, /coalesce\(p\.is_verified, false\) as is_verified/);
   assert.match(added, /ordered\.is_verified/);
 });
+
+test('بطاقة الاقتراح: الصورة تمر عبر SignedImage الحالي ويعود البديل عند الفشل', () => {
+  const signed = read('../components/SignedMedia.tsx');
+  // المصدر يُقصّ ويُتحقق منه، ويُمرَّر كاملاً إلى SignedImage (لا تحميل موازٍ).
+  assert.match(CARD, /const avatarUrl = typeof user\.avatar_url === 'string' \? user\.avatar_url\.trim\(\) : '';/);
+  assert.match(CARD, /const showAvatar = avatarUrl\.length > 0 && failedAvatarUrl !== avatarUrl;/);
+  assert.match(CARD, /\{showAvatar \? \(\s*\n\s*<SignedImage\s*\n\s*src=\{avatarUrl\}/);
+  assert.match(CARD, /onFinalError=\{\(\) => setFailedAvatarUrl\(avatarUrl\)\}/);
+  assert.match(CARD, /onUnavailable=\{\(\) => setFailedAvatarUrl\(avatarUrl\)\}/);
+  assert.equal(CARD.includes('<UserRound size={22} strokeWidth={2.5} />'), true, 'البديل الحالي باقٍ');
+  // لا <img> مباشر في البطاقة (منظومة الوسائط الحالية وحدها).
+  assert.equal(/<img\b/.test(CARD), false);
+  // SignedImage يعيد المحاولة بعنصر صورة جديد فعلاً (وإلا لا يصل الخطأ الثاني
+  // فلا يُعلن onFinalError ولا يظهر البديل عند فشل التحميل).
+  assert.match(signed, /key=\{`aani-signed-image-\$\{nonce\}`\}/);
+});

@@ -41,6 +41,11 @@ const SUGGESTIONS: UserSuggestion[] = [
   ),
   // مسار تخزين داخلي بلا مضيف.
   suggestion('storage-path-user', 'u-path/profile/avatar.webp'),
+  // رابط ImageKit بتوقيع مخزَّن منتهٍ (صيغة الصفوف القديمة قبل حفظ الرابط بلا توقيع).
+  suggestion(
+    'expired-signature-user',
+    `https://ik.imagekit.io/anisocial/aani/u-signed/profile/avatar.webp?ik-t=1700000000&ik-s=${'a'.repeat(40)}`,
+  ),
   // بلا صورة: يبقى البديل الحالي (أيقونة المستخدم).
   suggestion('no-avatar-user', null),
   // صورة يفشل تحميلها: يجب أن يبقى البديل الحالي أيضاً.
