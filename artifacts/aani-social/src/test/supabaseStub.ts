@@ -17,7 +17,6 @@ import {
   createSharedPostFixtureClient,
   type SharedPostFixtureFlags,
 } from './sharedPostFixtureClient';
-import { createSuggestionsRestoreFixtureClient } from './suggestionsRestoreFixture';
 
 export const supabaseUrl = 'https://supabase.test.invalid';
 
@@ -56,24 +55,17 @@ const sharedPostFixture: SharedPostFixtureFlags | undefined =
     ? ((window as unknown as { __aaniSharedPostFixture?: SharedPostFixtureFlags }).__aaniSharedPostFixture ?? undefined)
     : undefined;
 
-const suggestionsRestoreFixture: boolean =
-  typeof window !== 'undefined'
-    ? (window as unknown as { __aaniSuggestionsRestoreFixture?: boolean }).__aaniSuggestionsRestoreFixture === true
-    : false;
-
 /**
  * عميل التطبيق الوهمي (اختبار التشغيل) أو عميل بطاقة المشاركة المعزول أو
  * البديل الذي يرفض كل نداء. لا مشروع Supabase ولا شبكة في الحالات كلها.
  */
-export const supabase = suggestionsRestoreFixture
-  ? (createSuggestionsRestoreFixtureClient() as unknown as ReturnType<typeof createAppRuntimeClient>)
-  : sharedPostFixture
-    ? (createSharedPostFixtureClient() as unknown as ReturnType<typeof createAppRuntimeClient>)
-    : runtimeConfig
-      ? createAppRuntimeClient(runtimeConfig)
-      : (unavailableClient as unknown as typeof unavailableClient);
+export const supabase = sharedPostFixture
+  ? (createSharedPostFixtureClient() as unknown as ReturnType<typeof createAppRuntimeClient>)
+  : runtimeConfig
+    ? createAppRuntimeClient(runtimeConfig)
+    : (unavailableClient as unknown as typeof unavailableClient);
 
-export const supabaseConfigured = Boolean(suggestionsRestoreFixture || runtimeConfig || sharedPostFixture);
+export const supabaseConfigured = Boolean(runtimeConfig || sharedPostFixture);
 
 /** Mirrors the real registry hook: nothing is registered outside uploads. */
 export function registerUploadedMediaUrl(_path: string, _url: string): void {

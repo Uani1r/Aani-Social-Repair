@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Suggestions Shell Integration Harness</title>
+    <script>
+      // Real Shell + real NotificationsModal with the in-memory App runtime client.
+      // The playwright spec supplies window.__aaniSuggestionsShellFixture before load.
+      window.__aaniTestAuth = {
+        account: 'account-a',
+        profileFails: false,
+        failMessages: false,
+      };
+      // The harness page serves the app route /feed itself (no reload).
+      window.history.replaceState(null, '', '/feed');
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/test/suggestionsShellHarness.tsx"></script>
+  </body>
+</html>

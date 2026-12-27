@@ -79,6 +79,12 @@ export function SignedImage({ src, onFinalError, onUnavailable, ...rest }: Signe
     setLoadFailed(false);
   }, [src]);
 
+  // رابط جديد (مثل موقّع وصل متأخراً بعد فشل الرابط الأول) يبدأ بلا علم فشل
+  // سابق، فلا يبقى بديل الفشل ظاهراً فوق صورة صالحة.
+  useEffect(() => {
+    setLoadFailed(false);
+  }, [url]);
+
   // فشل التوقيع لا يمرّ بـonError لأن العنصر لم يُرسم أصلاً؛ يُعلن مرة واحدة.
   useEffect(() => {
     if (state === 'ready') {

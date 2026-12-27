@@ -868,8 +868,12 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
       return failureUrl;
     }
   })().finally(() => {
-    // طلب قديم لا يحذف طلباً أحدث قيد الجري لنفس المسار.
-    if (pendingImageKitRequests.get(key) === request) pendingImageKitRequests.delete(key);
+    // طلب قديم استُبدل (after forgetMediaFailure) لا يستهلك علم التجديد القسري
+    // ولا يحذف طلباً أحدث قيد الجري لنفس المسار؛ الطلب الحالي وحده يفعلهما.
+    if (pendingImageKitRequests.get(key) === request) {
+      pendingImageKitRequests.delete(key);
+      forcedImageKitResigns.delete(path);
+    }
   });
 
   pendingImageKitRequests.set(key, request);
@@ -1055,28 +1059,46 @@ export function useMediaUrlState(
   // جيل الوسائط: يتغيّر عند تجديد رابط أو جلسة أو عودة للتطبيق، فيُعاد التقييم.
   // الروابط السليمة تُقرأ من الذاكرة فتبقى كما هي (لا تحميل ثانٍ بلا حاجة).
   const generation = useMediaGeneration();
-  const [resolved, setResolved] = useState<string | null>(() => resolveMediaUrlSync(raw));
-  const [settled, setSettled] = useState<boolean>(() => resolveMediaUrlSync(raw) !== null);
+  // المفتاح يمثّل كل مدخلات القراءة المتزامنة: عند تغيّره (nonce بعد
+  // forgetMediaFailure مثلاً) تُقرأ الذاكرة فوراً في الرسم نفسه، فلا تُعاد
+  // طباعة الرابط الفاشل القديم لعنصر <img> جديد قبل أن يصل الموقّع الجديد.
+  const key = `${generation}|${nonce}|${raw ?? ''}`;
+  const syncUrl = resolveMediaUrlSync(raw);
+  const [state, setState] = useState<{ key: string; url: string | null; settled: boolean }>(() => ({
+    key,
+    url: syncUrl,
+    settled: syncUrl !== null,
+  }));
+  let url = state.url;
+  let settled = state.settled;
+  if (state.key !== key) {
+    url = syncUrl;
+    settled = syncUrl !== null;
+    // تحديث حالة مشتقّة أثناء الرسم مسموح هنا لأن الشرط يمنع الحلقة.
+    setState({ key, url, settled });
+  }
 
   useEffect(() => {
     let active = true;
     const immediate = resolveMediaUrlSync(raw);
-    setResolved(immediate);
-    setSettled(immediate !== null);
-    void resolveMediaUrl(raw).then(url => {
+    setState(current => (current.key === key
+      ? { key, url: immediate, settled: immediate !== null }
+      : current));
+    void resolveMediaUrl(raw).then(resolvedUrl => {
       // نتيجة قديمة (تغيّر المصدر أو الجيل) لا تستبدل أحدث منها.
       if (!active) return;
       // null يعني فشل التوقيع: يُثبَّت null ولا يُستبدل بالرابط العام، وتُعلن
       // الحالة فشلاً صريحاً بدل بكسل شفاف يوهم بالنجاح.
-      setResolved(url);
-      setSettled(true);
+      setState(current => (current.key === key
+        ? { key, url: resolvedUrl, settled: true }
+        : current));
     });
     return () => {
       active = false;
     };
   }, [raw, nonce, generation]);
 
-  return { url: resolved, settled };
+  return { url, settled };
 }
 
 /**
@@ -1094,9 +1116,12 @@ export function forgetMediaFailure(raw: string | null | undefined): void {
     const key = `imagekit:${imageKitPath}`;
     // توقيع مخزَّن سليم زمنياً (أو فيديو لا يُوقَّع عادةً) رغم فشل التحميل:
     // الخادم لا يُعيد توقيعه تلقائياً، فيُعلَّم المسار ليُطلب توقيع جديد في
-    // المحاولة التالية بدل إعادة الرابط نفسه.
+    // المحاولة التالية بدل إعادة الرابط نفسه. وكذلك الرابط بلا توقيع: بعد
+    // فشل تحميله يجب ألا يعود للعرض كما هو قبل وصول الموقّع الجديد.
     const signatureState = imageKitSignatureState(value);
-    if (signatureState === 'valid' || signatureState === 'video') forcedImageKitResigns.add(imageKitPath);
+    if (signatureState === 'valid' || signatureState === 'video' || signatureState === 'missing') {
+      forcedImageKitResigns.add(imageKitPath);
+    }
     signFailures.delete(key);
     urlCache.delete(key);
     pendingImageKitRequests.delete(key);

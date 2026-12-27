@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { UserRound, X } from 'lucide-react';
 
 import FollowButton from '@/components/FollowButton';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
-import { SignedImage } from '@/components/SignedMedia';
+import { forgetMediaFailure, useMediaUrlState } from '@/lib/mediaAccess';
 import { displayName } from '@/lib/types';
 import { suggestionReasonLabel, type UserSuggestion } from '@/lib/userSuggestions';
 
@@ -65,12 +65,21 @@ export default function UserSuggestionCard({
     ? rawUsername
     : '';  const reasonLabel = suggestionReasonLabel(user);
 
-  // صورة الاقتراح تمرّ عبر منظومة الوسائط الحالية (SignedImage). عند غياب
-  // الصورة أو فشل تحميلها (أو فشل توقيعها) يبقى البديل الحالي — أيقونة
-  // المستخدم — بدل صورة مكسورة صامتة، ومع رابط جديد تُعاد المحاولة.
+  // صورة الاقتراح تمرّ عبر مسار صور الحسابات المعتمد في التطبيق نفسه
+  // (useMediaUrlState + forgetMediaFailure ومحاولة ثانية واحدة، كما في Avatar
+  // وProfilePage). عند غياب الصورة أو فشل توقيعها/تحميلها يبقى البديل الحالي
+  // — أيقونة المستخدم — بدل صورة مكسورة أو مؤقتاً حتى يصل الرابط الموقّع.
   const avatarUrl = typeof user.avatar_url === 'string' ? user.avatar_url.trim() : '';
-  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
-  const showAvatar = avatarUrl.length > 0 && failedAvatarUrl !== avatarUrl;
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [avatarRetryCount, setAvatarRetryCount] = useState(0);
+  const { url: resolvedAvatarUrl, settled } = useMediaUrlState(avatarUrl || null, avatarRetryCount);
+  useEffect(() => {
+    setAvatarFailed(false);
+    setAvatarRetryCount(0);
+  }, [avatarUrl]);
+  const hasAvatar = avatarUrl.length > 0;
+  const showAvatarImage = hasAvatar && !avatarFailed && Boolean(resolvedAvatarUrl);
+  const avatarPending = hasAvatar && !avatarFailed && !resolvedAvatarUrl && !settled;
 
   return (
     <article className="flex w-full select-none items-center gap-3 rounded-[20px] border border-white/[0.04] bg-[#141414] px-3 py-3 text-right">
@@ -81,15 +90,25 @@ export default function UserSuggestionCard({
         className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl bg-transparent p-0 text-right outline-none transition-transform duration-150 active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-[#e6a17b]"
       >
         <span className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-full bg-[#242424] text-[#858585]">
-          {showAvatar ? (
-            <SignedImage
-              src={avatarUrl}
+          {showAvatarImage ? (
+            <img
+              src={resolvedAvatarUrl ?? undefined}
               alt=""
               className="h-11 w-11 shrink-0 rounded-full object-cover"
               draggable={false}
-              onFinalError={() => setFailedAvatarUrl(avatarUrl)}
-              onUnavailable={() => setFailedAvatarUrl(avatarUrl)}
+              data-aani-media-state="ready"
+              onError={() => {
+                if (avatarRetryCount === 0) {
+                  // فشل رابط الصورة: امسح التهدئة واطلب رابطاً موقّعاً جديداً مرة واحدة.
+                  forgetMediaFailure(avatarUrl);
+                  setAvatarRetryCount(value => value + 1);
+                  return;
+                }
+                setAvatarFailed(true);
+              }}
             />
+          ) : avatarPending ? (
+            <span aria-hidden="true" data-aani-media-pending="" className="h-11 w-11 rounded-full bg-[#242424]" />
           ) : (
             <UserRound size={22} strokeWidth={2.5} />
           )}
