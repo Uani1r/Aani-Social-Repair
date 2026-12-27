@@ -16,6 +16,34 @@ import { SignedImage } from '@/components/SignedMedia';
 import { SkeletonBlock, SkeletonCircle, SkeletonLine } from '@/components/Skeletons';
 import { getImageMediaAspectRatio } from '@/lib/videoMedia';
 
+type SharedPostInfo = {
+  author: Profile | null;
+  media: string;
+  mediaUrls: string[];
+  text: string;
+  type: string;
+  metadata: PostMetadataTag[];
+};
+
+// بيانات المعاينة تُحفظ مؤقتاً حتى لا تعود البطاقة لحالة التحميل عند إعادة
+// فتح المحادثة، فتُعرض بأبعادها النهائية مباشرة من أول تركيب.
+const sharedPostInfoCache = new Map<string, { info: SharedPostInfo; expiresAt: number }>();
+const SHARED_POST_INFO_TTL_MS = 5 * 60 * 1000;
+
+function readSharedPostInfoCache(postId: string): SharedPostInfo | null {
+  const entry = sharedPostInfoCache.get(postId);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    sharedPostInfoCache.delete(postId);
+    return null;
+  }
+  return entry.info;
+}
+
+function writeSharedPostInfoCache(postId: string, info: SharedPostInfo) {
+  sharedPostInfoCache.set(postId, { info, expiresAt: Date.now() + SHARED_POST_INFO_TTL_MS });
+}
+
 export default function SharedPostPreview({
   content,
   postId,
@@ -30,8 +58,9 @@ export default function SharedPostPreview({
   const match = (content || '').match(/^\[post:(\S+)\]([\s\S]*)$/);
   const resolvedId = postId || match?.[1] || '';
   const caption = (match?.[2] || '').trim();
-  const [info, setInfo] = useState<{ author: Profile | null; media: string; mediaUrls: string[]; text: string; type: string; metadata: PostMetadataTag[] } | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cachedInfo = resolvedId ? readSharedPostInfoCache(resolvedId) : null;
+  const [info, setInfo] = useState<SharedPostInfo | null>(cachedInfo);
+  const [loading, setLoading] = useState(!cachedInfo);
   const [muted, setMuted] = useState(true);
   const [, navigateToPost] = useLocation();
 
@@ -40,9 +69,17 @@ export default function SharedPostPreview({
 
     if (!supabaseConfigured || !resolvedId) {
       setLoading(false);
-      return;
+      return () => { active = false; };
     }
 
+    const cached = readSharedPostInfoCache(resolvedId);
+    if (cached) {
+      setInfo(cached);
+      setLoading(false);
+      return () => { active = false; };
+    }
+
+    setInfo(null);
     setLoading(true);
 
     void (async () => {
@@ -56,7 +93,9 @@ export default function SharedPostPreview({
         if (!active) return;
 
         if (!p) {
-          setInfo({ author: null, media: '', mediaUrls: [], text: '', type: 'text', metadata: [] });
+          const notFound: SharedPostInfo = { author: null, media: '', mediaUrls: [], text: '', type: 'text', metadata: [] };
+          writeSharedPostInfoCache(resolvedId, notFound);
+          setInfo(notFound);
           return;
         }
 
@@ -77,14 +116,18 @@ export default function SharedPostPreview({
         const mediaUrls = (await Promise.all(rawMediaUrls.map(url => resolveMediaUrl(url))))
           .filter((url): url is string => Boolean(url));
 
-        setInfo({
+        if (!active) return;
+
+        const nextInfo: SharedPostInfo = {
           author: (a || null) as Profile | null,
           media: mediaUrls[0] || '',
           mediaUrls,
           text: String(raw.content || ''),
           type: String(raw.type || 'text'),
           metadata: normalizePostMetadata(raw.post_metadata),
-        });
+        };
+        writeSharedPostInfoCache(resolvedId, nextInfo);
+        setInfo(nextInfo);
       } catch {
         if (active) setInfo({ author: null, media: '', mediaUrls: [], text: '', type: 'text', metadata: [] });
       } finally {
@@ -208,6 +251,11 @@ export default function SharedPostPreview({
       </article>
     );
   }
+
+  // بطاقة الرسالة لا تُعرض قبل معرفة نوع المنشور وأبعاده النهائية، فلا تظهر
+  // بحجم مؤقت ثم تتغير بعد وصول البيانات؛ كما أن ارتفاع الوسائط محسوم بنسبة
+  // الحاوية فور ظهور البطاقة، فلا يتغير عند تحميل الصورة أو الفيديو.
+  if (variant === 'message' && loading) return null;
 
   return (
     <div className="flex w-full items-center gap-2" dir="rtl">

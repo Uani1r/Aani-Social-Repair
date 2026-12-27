@@ -4001,6 +4001,16 @@ body.aani-immersive .unified-top-bar {
   max-width: min(85%, 420px);
 }
 
+/* بطاقة المشاركة تأخذ عرض الصف الحقيقي حتى تُحسب نسبة 62% داخل البطاقة من
+   عرض ثابت من أول رسم، ولا يتوقف عرضها على عرض المحتوى المحمّل لاحقاً. */
+.messages-rich-message.messages-shared-post-message {
+  width: 100%;
+}
+
+.messages-message-row.has-reactions .messages-message-body:has(> .messages-shared-post-message) {
+  width: 100%;
+}
+
 .messages-swipe-reply {
   position: relative;
   width: 100%;
