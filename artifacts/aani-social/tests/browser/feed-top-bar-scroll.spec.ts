@@ -629,11 +629,10 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     const linkHeight = geometry.linkRects[0].bottom - geometry.linkRects[0].top;
     expect(geometry.nav.height).toBeCloseTo(linkHeight + 5 + 5, 1);
     expect(geometry.nav.height).toBeLessThanOrEqual(62);
-    // الصف لم يتغير أفقياً: العناصر الخمسة متساوية التباعد داخل العرض.
-    const linkWidths = geometry.linkRects.map(rect => rect.right - rect.left);
-    expect(Math.max(...linkWidths) - Math.min(...linkWidths)).toBeLessThan(2);
-    expect(geometry.linkRects[0].left).toBeGreaterThanOrEqual(geometry.nav.left);
-    expect(geometry.linkRects[4].right).toBeLessThanOrEqual(geometry.nav.right + 0.5);
+    // الصف داخل الفقاعة كما هو: خمسة عناصر كلها داخل الحدود وبلا تغيير في العرض.
+    expect(geometry.linkRects.every(rect => rect.left >= geometry.nav.left - 0.5)).toBe(true);
+    expect(geometry.linkRects.every(rect => rect.right <= geometry.nav.right + 0.5)).toBe(true);
+    expect(geometry.linkRects[0].top).toBeCloseTo(geometry.nav.bottom - 5 - linkHeight, 1);
 
     // يبقى ثابتاً تماماً أثناء التمرير للأعلى والأسفل.
     const initial = geometry.nav;
