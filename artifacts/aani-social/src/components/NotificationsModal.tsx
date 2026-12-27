@@ -882,20 +882,42 @@ export default function NotificationsModal({
   // إعادة مكان التمرير نفسه بعد أن تُرسم القائمة المستعادة.
   useLayoutEffect(() => {
     if (restoreScrollTarget === null || !isOpen) return undefined;
-    let attempts = 0;
+    const startedAt = Date.now();
     let frame = 0;
     const apply = () => {
       const list = listRef.current;
       if (list) list.scrollTop = restoreScrollTarget;
-      if (attempts < 12 && (!list || Math.abs(list.scrollTop - restoreScrollTarget) > 1)) {
-        attempts += 1;
-        frame = window.requestAnimationFrame(apply);
+    };
+    const done = () => {
+      const list = listRef.current;
+      return Boolean(list) && Math.abs(list!.scrollTop - restoreScrollTarget) <= 1;
+    };
+    // القائمة المستعادة تُبنى بعد الرسم؛ راقب تغيّر حجمها أيضاً فلا يُترك
+    // التمرير صفراً إذا وصل المحتوى متأخراً عن إطار واحد.
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function' && listRef.current) {
+      resizeObserver = new ResizeObserver(apply);
+      resizeObserver.observe(listRef.current);
+    }
+    const attempt = () => {
+      apply();
+      if (done()) {
+        resizeObserver?.disconnect();
+        setRestoreScrollTarget(null);
         return;
       }
-      setRestoreScrollTarget(null);
+      if (Date.now() - startedAt >= 3_000) {
+        resizeObserver?.disconnect();
+        setRestoreScrollTarget(null);
+        return;
+      }
+      frame = window.requestAnimationFrame(attempt);
     };
-    frame = window.requestAnimationFrame(apply);
-    return () => window.cancelAnimationFrame(frame);
+    frame = window.requestAnimationFrame(attempt);
+    return () => {
+      resizeObserver?.disconnect();
+      window.cancelAnimationFrame(frame);
+    };
   }, [activeFilter, isOpen, restoreScrollTarget, suggestions.length]);
 
   /**

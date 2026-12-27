@@ -83,7 +83,7 @@ test('إغلاق X بعد الاستعادة يغلق فقط ولا يرجع ل�
   await openSuggestionsTab(page);
   await loadAllSuggestions(page);
   const { texts, scrollTop } = await dismissTwoAndScroll(page);
-  await openSuggestionProfile(page, 2);
+  await openSuggestionProfile(page, 5);
 
   await page.goBack();
   await expectSuggestionsRestored(page, texts, scrollTop);
