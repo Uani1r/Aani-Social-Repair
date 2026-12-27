@@ -22,6 +22,8 @@ type StoriesHarnessControl = {
   readonly supabaseUrl: string;
   readonly probeNotes: string[];
   channelStates: () => string[];
+  storiesChannelState: () => string;
+  myStoryCount: () => number;
   publishStory: (input: PublishStoryInput) => Promise<string>;
 };
 
@@ -47,6 +49,9 @@ function StoriesRealtimeHarness() {
   const [probeNotes, setProbeNotes] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const initialGroupsRef = useRef(groupedStories);
+  // أحدث مجموعات القصص: يقرأها التحكم في الاختبار دون إعادة تركيب التأثير.
+  const groupedStoriesRef = useRef(groupedStories);
+  groupedStoriesRef.current = groupedStories;
 
   useEffect(() => {
     let active = true;
@@ -134,6 +139,15 @@ function StoriesRealtimeHarness() {
         return probeNotes;
       },
       channelStates: () => supabase.getChannels().map(channel => channel.state),
+      // حالة قناة القصص الحقيقية التي يعتمد عليها الاختبار (لا قناة الفحص).
+      storiesChannelState: () => {
+        const name = `aani-stories-${userId}`;
+        const channel = supabase
+          .getChannels()
+          .find(candidate => candidate.topic === `realtime:${name}` || candidate.topic === name);
+        return channel ? channel.state : 'missing';
+      },
+      myStoryCount: () => (userId ? (groupedStoriesRef.current[userId]?.length ?? 0) : 0),
       publishStory: async ({ mediaUrl, caption }) => {
         const { data: { session } } = await supabase.auth.getSession();
         const ownerId = session?.user?.id;

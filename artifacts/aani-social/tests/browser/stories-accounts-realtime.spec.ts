@@ -22,6 +22,8 @@ type HarnessControl = {
   readonly supabaseUrl: string;
   readonly probeNotes: string[];
   channelStates: () => string[];
+  storiesChannelState: () => string;
+  myStoryCount: () => number;
   publishStory: (input: { mediaUrl: string; caption: string }) => Promise<string>;
 };
 
@@ -146,9 +148,12 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
       { timeout: 20_000 },
     ).toBe(true);
     await expect.poll(
-      () => pageA.evaluate(() => (window as unknown as HarnessWindow).__aaniStoriesTest?.channelStates?.() ?? []),
+      () => pageA.evaluate(() => {
+        const control = (window as unknown as HarnessWindow).__aaniStoriesTest;
+        return control?.storiesChannelState?.() ?? 'missing';
+      }),
       { timeout: 20_000 },
-    ).toContain('joined');
+    ).toBe('joined');
 
     const strip = pageA.locator('.unified-story-strip');
     await expect(strip).toBeVisible({ timeout: 20_000 });
@@ -173,6 +178,27 @@ test('A يستقبل قصة B المنشورة فعلياً عبر Realtime دو
       }, readyNote);
     }
     expect(pipelineReady, 'the realtime pipeline must deliver an event before publishing').toBe(true);
+
+    // Readiness barrier for the subscription under test: joining the channel
+    // does not mean the server-side Postgres Changes subscription on stories is
+    // active yet, and the probe above uses a different channel/table. A
+    // publishes a throwaway story through its own session and waits until the
+    // stories subscription delivers that INSERT to A (myStoryCount leaves 0);
+    // otherwise B's INSERT can be published while the subscription is not
+    // attached, and it is never delivered or refetched.
+    const warmupStoryId = await pageA.evaluate(async ({ mediaUrl, caption }) => {
+      const control = (window as unknown as HarnessWindow).__aaniStoriesTest;
+      if (!control) throw new Error('Harness is not ready in A session');
+      return await control.publishStory({ mediaUrl, caption });
+    }, { mediaUrl: STORY_IMAGE, caption: 'قصة تمهيدية لاشتراك القصص' });
+    expect(warmupStoryId).toBeTruthy();
+    await expect.poll(
+      () => pageA.evaluate(() => (window as unknown as HarnessWindow).__aaniStoriesTest?.myStoryCount?.() ?? -1),
+      {
+        timeout: 20_000,
+        message: 'A\'s stories Realtime subscription must deliver a stories INSERT before publishing B\'s story',
+      },
+    ).toBe(1);
     await pageA.waitForTimeout(300);
     const timeOriginBefore = await pageA.evaluate(() => performance.timeOrigin);
 
