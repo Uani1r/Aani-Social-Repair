@@ -318,8 +318,8 @@ async function swipeUp(page: Page): Promise<string> {
   });
 }
 
-/** الشريط السفلي ثابت ظاهر بلا is-hidden ولا يتأثر بالتمرير أو اتجاه الحركة. */
-async function expectBottomNavStable(page: Page): Promise<void> {
+/** الشريط السفلي ظاهر عند أعلى الصفحة/بعد التمرير للأعلى. */
+async function expectBottomNavVisible(page: Page): Promise<void> {
   await expect.poll(
     () => page.locator(BOTTOM_NAV).evaluate(nav => {
       const rect = nav.getBoundingClientRect();
@@ -337,6 +337,25 @@ async function expectBottomNavStable(page: Page): Promise<void> {
     visible: true,
     pointerEvents: 'auto',
     opacity: '1',
+  });
+}
+
+/** الشريط السفلي يختفي بعد تمرير لأسفل يتجاوز 40px وعتبة 8px. */
+async function expectBottomNavHidden(page: Page): Promise<void> {
+  await expect.poll(
+    () => page.locator(BOTTOM_NAV).evaluate(nav => {
+      const style = getComputedStyle(nav);
+      return {
+        hidden: nav.classList.contains('is-hidden'),
+        pointerEvents: style.pointerEvents,
+        opacity: style.opacity,
+      };
+    }),
+    { timeout: 5_000 },
+  ).toEqual({
+    hidden: true,
+    pointerEvents: 'none',
+    opacity: '0',
   });
 }
 
@@ -630,10 +649,10 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await page.evaluate(() => window.scrollTo(0, 320));
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
       .toBeGreaterThan(0);
-    // الشريط السفلي ثابت ظاهر وقابل للنقر أثناء التمرير ولا يحمل is-hidden.
-    await expectBottomNavStable(page);
+    // الشريط السفلي يختفي عند التمرير لأسفل ثم يعود عند التمرير للأعلى ليبقى قابلاً للنقر.
+    await expectBottomNavHidden(page);
     await page.evaluate(() => window.scrollTo(0, 300));
-    await expectBottomNavStable(page);
+    await expectBottomNavVisible(page);
     const scrollBeforeTap = await page.evaluate(() => window.scrollY);
     expect(scrollBeforeTap, 'الصفحة مُمرَّرة بعيداً عن أعلاها قبل الضغط').toBeGreaterThan(0);
 
@@ -678,10 +697,10 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await page.evaluate(() => window.scrollTo(0, 320));
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
       .toBeGreaterThan(0);
-    // الشريط السفلي يبقى ثابتاً ظاهراً أثناء التمرير ليبقى قابلاً للنقر.
-    await expectBottomNavStable(page);
+    // الشريط السفلي يختفي لأسفل ثم يعود لأعلى ليبقى قابلاً للنقر.
+    await expectBottomNavHidden(page);
     await page.evaluate(() => window.scrollTo(0, 300));
-    await expectBottomNavStable(page);
+    await expectBottomNavVisible(page);
     await holdRefresh(page);
     await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click();
     // طلب واحد لا اثنان: الضغطة المفردة وحدها تبدأ التحديث (المؤقّت 450ms).
@@ -698,9 +717,9 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await page.evaluate(() => window.scrollTo(0, 320));
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
       .toBeGreaterThan(0);
-    await expectBottomNavStable(page);
+    await expectBottomNavHidden(page);
     await page.evaluate(() => window.scrollTo(0, 300));
-    await expectBottomNavStable(page);
+    await expectBottomNavVisible(page);
 
     const before = await queryCounts(page);
     await holdRefresh(page);
@@ -734,7 +753,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(Number(feedStorage ?? 0), 'موضع تمرير الرئيسية المحفوظ صُفّر').toBe(0);
 
     // ذاكرة المسار لا تعيد موضع الرئيسية السابق، وذاكرة الصفحات الأخرى باقية.
-    await expectBottomNavStable(page);
+    await expectBottomNavVisible(page);
     await page.locator(`${BOTTOM_NAV} a[href="/profile"]`).click();
     const profileScreen = page.locator('.profile-screen');
     await expect(profileScreen).toBeVisible({ timeout: 30_000 });
@@ -742,14 +761,15 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await page.evaluate(() => window.scrollTo(0, 260));
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
       .toBeGreaterThan(0);
-    // الشريط السفلي يبقى ثابتاً ظاهراً والملف ما زال مُمرَّراً.
+    await expectBottomNavHidden(page);
+    // الشريط السفلي يعود ظاهراً عند التمرير للأعلى (300 ← 240) والملف ما زال مُمرَّراً.
     await page.evaluate(() => window.scrollTo(0, 240));
-    await expectBottomNavStable(page);
+    await expectBottomNavVisible(page);
     await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click();
     await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(100);
     expect(await page.evaluate(() => window.scrollY), 'العودة إلى الرئيسية تبدأ من أعلاها ولا تستعيد الموضع القديم').toBe(0);
-    await expectBottomNavStable(page);
+    await expectBottomNavVisible(page);
     await page.locator(`${BOTTOM_NAV} a[href="/profile"]`).click();
     await expect(profileScreen).toBeVisible({ timeout: 30_000 });
     // ذاكرة المسار تستعيد موضع الملف السابق عند العودة إليه (لا التحويل ولا

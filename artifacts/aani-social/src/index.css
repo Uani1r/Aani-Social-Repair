@@ -973,10 +973,18 @@ body {
   will-change: transform, opacity;
 }
 
-/* الشريط السفلي يتبع الإصبع فوراً: لا انتقال بصري يؤخر الظهور أو الاختفاء */
+/* === CSS: حركة الشريط السفلي العائم (سلس جداً (Smooth)) === */
 .mobile-nav {
-  transition: none;
+  transform: translateY(0) scale(1);
+  opacity: 1;
+  transition: transform 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+              opacity calc(0.48s * 0.85) ease;
   will-change: transform, opacity;
+}
+.mobile-nav.is-hidden {
+  transform: translateY(130%) scale(0.95);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .topbar {
@@ -1007,8 +1015,7 @@ body.aani-chrome-hidden .topbar {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .topbar,
-  .mobile-nav {
+  .topbar {
     transition: none;
   }
 }
@@ -1026,15 +1033,9 @@ body.aani-chrome-hidden .topbar {
   max-width: 100%;
 }
 
-/* منع الارتجاف في الشريط السفلي دون أي انتقال يؤخر الاستجابة */
+/* منع الارتجاف في الشريط السفلي دون أي انتقال يؤثر على الحركة المطلوبة */
 .mobile-nav {
   backface-visibility: hidden;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .mobile-nav {
-    transition: none;
-  }
 }
 
 

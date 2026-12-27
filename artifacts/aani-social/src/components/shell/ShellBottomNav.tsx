@@ -6,10 +6,12 @@ type ShellBottomNavProps = {
   path: string;
   /** عدد الرسائل غير المقروءة — يُعرض كشارة حمراء على أيقونة الرسائل */
   messagesUnreadCount: number;
+  /** إخفاء الشريط السفلي أثناء التمرير لأسفل */
+  hidden: boolean;
   onNavigationTap: (event: MouseEvent<HTMLAnchorElement>, navId: string) => void;
 };
 
-export default function ShellBottomNav({ path, messagesUnreadCount, onNavigationTap }: ShellBottomNavProps) {
+export default function ShellBottomNav({ path, messagesUnreadCount, hidden, onNavigationTap }: ShellBottomNavProps) {
   const fromSearch = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('from') === 'search';
   const nav = [
     ['/feed', Home, 'الرئيسية', 'feed'],
@@ -21,7 +23,7 @@ export default function ShellBottomNav({ path, messagesUnreadCount, onNavigation
 
   return (
     <nav
-      className="mobile-nav fixed inset-x-0 bottom-0 z-40 mx-auto flex items-center justify-around gap-1 rounded-full border border-white/10 bg-zinc-900/95 px-3 pt-1 shadow-2xl backdrop-blur-md will-change-[transform,opacity]"
+      className={`mobile-nav fixed inset-x-0 bottom-0 z-40 mx-auto flex items-center justify-around gap-1 rounded-full border border-white/10 bg-zinc-900/95 px-3 pt-1 shadow-2xl backdrop-blur-md will-change-[transform,opacity]${hidden ? ' is-hidden' : ''}`}
       style={{
         width: 'min(92vw, 26rem)',
         paddingBottom: 'calc(0.25rem + env(safe-area-inset-bottom))',

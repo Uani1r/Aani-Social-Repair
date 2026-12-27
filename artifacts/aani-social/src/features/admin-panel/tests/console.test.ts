@@ -870,7 +870,7 @@ test('الترحيل 20271201000005: عمود توثيق محمي وRPC للتو
 });
 
 
-test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في لوحة الإدارة وحدها والشريط السفلي ثابت', () => {
+test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في لوحة الإدارة وحدها والشريط السفلي يظهر ويختفي مع التمرير', () => {
   const source = readFileSync(
     new URL('../../../components/shell/Shell.tsx', import.meta.url),
     'utf8',
@@ -881,16 +881,21 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
   // الشريط السفلي لا يُعرض في اللوحة، ومساحة الحجز تصبح صفراً.
   assert.match(source, /!isMessageThread && !isAdminConsole/);
   assert.match(source, /isMessageThread \|\| isAdminConsole \? 0/);
-  // حركة الإخفاء/الإظهار حسب اتجاه التمرير أُزيلت بالكامل، والشريط ثابت وظاهر.
-  assert.equal(source.includes('bottomNavHidden'), false, 'لا حالة إخفاء للشريط السفلي');
+  // منطق الإخفاء/الإظهار حسب التمرير: عتبة 8px، ومنطقة أعلى 40px، ومستمع window
+  // سلبي واحد يُزال عند إزالة المكوّن، وآخر موضع يبدأ من موضع التمرير الحالي.
+  assert.match(source, /const \[bottomNavHidden, setBottomNavHidden\] = useState\(false\)/);
+  assert.match(source, /const SCROLL_THRESHOLD = 8;/);
+  assert.match(source, /const TOP_OFFSET = 40;/);
+  assert.match(source, /let lastScrollTop = window\.scrollY;/);
+  assert.match(source, /const currentScrollTop = window\.scrollY;/);
+  assert.match(source, /window\.addEventListener\('scroll', onScroll, \{ passive: true \}\);/);
+  assert.match(source, /return \(\) => window\.removeEventListener\('scroll', onScroll\);/);
   assert.equal(source.includes('BottomNavDirectionMachine'), false, 'لا آلة اتجاه للشريط السفلي');
-  assert.equal(source.includes("from '@/lib/bottomNavDirection'"), false, 'لا استيراد لآلة الاتجاه');
   assert.match(
     source,
-    /<ShellBottomNav\s+path=\{path\}\s+messagesUnreadCount=\{messagesUnreadCount\}\s+onNavigationTap=\{handleHomeNavigationTap\}\s+\/>/,
-    'الشريط السفلي يُمرَّر بلا خاصية إخفاء',
+    /<ShellBottomNav\s+path=\{path\}\s+messagesUnreadCount=\{messagesUnreadCount\}\s+hidden=\{bottomNavHidden\}\s+onNavigationTap=\{handleHomeNavigationTap\}\s+\/>/,
+    'الشريط السفلي يستقبل حالة الإخفاء من الأب',
   );
-  assert.equal(source.includes('chromeHidden={isProfilePath ? false : bottomNavHidden}'), false, 'لا تمرير لحالة إخفاء للشريط السفلي');
   // الشريط العلوي كما هو: حالة chromeHidden ومنطق الإخفاء والإظهار باقيان.
   assert.match(source, /const \[chromeHidden, setChromeHidden\] = useState\(false\)/);
   assert.match(source, /const chromeHiddenRef = useRef\(false\)/);
@@ -899,8 +904,12 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
     new URL('../../../components/shell/ShellBottomNav.tsx', import.meta.url),
     'utf8',
   );
-  assert.equal(bottomNavSource.includes('chromeHidden'), false, 'لا خاصية إخفاء في الشريط السفلي');
-  assert.equal(bottomNavSource.includes('is-hidden'), false, 'لا كلاس is-hidden في الشريط السفلي');
+  assert.match(bottomNavSource, /hidden: boolean;/);
+  assert.match(
+    bottomNavSource,
+    /className=\{`mobile-nav fixed[^`]*\$\{hidden \? ' is-hidden' : ''\}`\}/,
+    'الصنف is-hidden يُضاف إلى nav.mobile-nav عند الإخفاء',
+  );
   // روابط التنقل الخمسة وترتيبها كما هي.
   assert.deepEqual(
     Array.from(bottomNavSource.matchAll(/\['(\/[^']*)',/g)).map(match => match[1]),
@@ -909,11 +918,28 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
 
   const css = readFileSync(new URL('../../../index.css', import.meta.url), 'utf8');
   assert.equal(/body\.aani-chrome-hidden \.mobile-nav/.test(css), false, 'الشريط السفلي مستقل عن صنف الشريط العلوي');
+  assert.match(
+    css,
+    /\.mobile-nav \{\s*transform: translateY\(0\) scale\(1\);\s*opacity: 1;\s*transition: transform 0\.48s cubic-bezier\(0\.22, 1, 0\.36, 1\),\s*opacity calc\(0\.48s \* 0\.85\) ease;\s*will-change: transform, opacity;\s*\}/,
+    'قاعدة الشريط السفلي بالقيم المرجعية الحرفية',
+  );
+  assert.match(
+    css,
+    /\.mobile-nav\.is-hidden \{\s*transform: translateY\(130%\) scale\(0\.95\);\s*opacity: 0;\s*pointer-events: none;\s*\}/,
+    'قاعدة إخفاء الشريط السفلي بالقيم المرجعية الحرفية',
+  );
   const navRule = css.match(/\.mobile-nav \{[^}]*\}/);
   assert.ok(navRule, 'قاعدة الشريط السفلي موجودة');
-  assert.match(navRule[0], /transition:\s*none/, 'انتقال الشريط السفلي فوري بلا مدة CSS');
-  assert.match(css, /\.topbar \{\s*transition:/, 'انتقال الشريط العلوي محفوظ');
-  assert.equal(/\.mobile-nav\.is-hidden/.test(css), false, 'لا قاعدة إخفاء للشريط السفلي');
+  assert.equal(/transition:\s*none/.test(navRule[0]), false, 'لا transition: none للشريط السفلي');
+  const reducedMotionBlocks = Array.from(
+    css.matchAll(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/g),
+  ).map(match => match[1]);
+  assert.equal(
+    reducedMotionBlocks.some(block => block.includes('.mobile-nav')),
+    false,
+    'لا استثناء داخل prefers-reduced-motion يعطّل حركة الشريط السفلي',
+  );
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.topbar \{\s*transition: none;\s*\}\s*\}/, 'انتقال الشريط العلوي محفوظ');
   assert.equal(/body\.aani-immersive \.mobile-nav/.test(css), false, 'لا إخفاء للشريط السفلي في الواجهات الغامرة');
   assert.match(css, /body\.aani-immersive \.topbar,\s*\nbody\.aani-immersive \.unified-top-bar \{/, 'إخفاء الشريط العلوي في الغامرة محفوظ');
 });

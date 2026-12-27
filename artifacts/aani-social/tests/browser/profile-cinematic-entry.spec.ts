@@ -507,7 +507,8 @@ test.describe('Profile Cinematic Entry', () => {
     expect(during!.name, 'fade-in الشريط في المرحلة الخامسة').toBe('pce-fade-in');
     expect(during!.duration, 'مدة الحركة 0.3s').toBe('0.3s');
     expect(during!.delay, 'تأخير المرحلة الخامسة 3.5s').toBe('3.5s');
-    expect(during!.transform, 'بلا transform على الشريط (لا تغيير في تصميمه)').toBe('none');
+    expect(during!.transform, 'بلا تحويل إخفاء على الشريط (لا تغيير في تصميمه)')
+      .toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/);
     expect(during!.rect.bottom, 'الشريط في أسفل الشاشة كما هو')
       .toBeCloseTo(844, 0);
     expect(during!.rect.width, 'عرض الشريط كما هو (min(92vw, 26rem))')
