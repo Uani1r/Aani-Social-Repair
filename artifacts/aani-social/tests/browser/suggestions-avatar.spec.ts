@@ -33,6 +33,16 @@ async function decodedImageOf(page: Page) {
 }
 
 test('الصورة الشخصية للاقتراح تُعرض فعلياً عبر RPC ثم توقيع ImageKit وفك الترميز', async ({ page }) => {
+  page.on('console', msg => {
+    if (msg.type() === 'error' || msg.type() === 'warning') console.log('BROWSER', msg.type(), msg.text());
+  });
+  page.on('requestfailed', req => console.log('REQFAIL', req.url(), req.failure()?.errorText));
+  page.on('response', res => {
+    const url = res.url();
+    if (url.includes('imagekit') || url.includes('/api/media') || url.includes('storage.test')) {
+      console.log('RESP', res.status(), url);
+    }
+  });
   const fixture = buildShellFixture({ firstAvatar: 'imagekit-signable' });
   const rows = fixture.rows as Array<Record<string, unknown>>;
   const firstId = String(rows[0].id);
