@@ -440,6 +440,11 @@ test('الرجوع من ملف شخصي فُتح من بطاقة اقتراح ي
   assert.match(MODAL, /if \(restoreSuggestionsSession\) return undefined;/);
   assert.match(MODAL, /suggestionsSessionByUser\.delete\(currentUserId\);/);
   assert.match(MODAL, /useOverlayBack\(isOpen, onClose, \{ replaceHistory: restoreSuggestionsSession === true \}\);/);
+  // النافذة المستعادة بـreplaceHistory لم تدفع مدخل تاريخ جديداً، فإغلاق X
+  // برمجياً لا يستدعي history.back() ولا يستهلك المدخل السابق.
+  const overlayBack = read('./overlayBack.ts');
+  assert.match(overlayBack, /pushedHistoryEntry: !options\?\.replaceHistory/);
+  assert.match(overlayBack, /if \(!entry\.closedByBack && entry\.pushedHistoryEntry\)/);
   // Shell يعيد الفتح من حدث الاستعادة، ويمرّر العلم إلى النافذة.
   assert.match(shell, /if \(detail\?\.type === 'notifications-suggestions'\) \{/);
   assert.match(shell, /setRestoreNotificationsSuggestions\(true\);/);

@@ -231,4 +231,88 @@ test.describe('الاقتراحات — استعادة القائمة عند ا�
     expect((await suggestionCalls(page)).length).toBe(2);
     expect((await suggestionCalls(page)).map(call => call.offset)).toEqual([0, 0]);
   });
+
+  test('إغلاق X بعد استعادة الاقتراحات لا يستدعي رجوعاً إضافياً إلى الصفحة السابقة', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(HARNESS_URL, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('home-marker')).toBeVisible();
+
+    // اجعل للرئيسية مدخل سجل سابقاً على مسار مختلف كي يظهر أي رجوع إضافي.
+    await page.getByTestId('go-before').click();
+    await expect(page.getByTestId('home-path')).toHaveText('/before');
+    await page.getByTestId('return-home').click();
+    await expect(page.getByTestId('home-path')).toHaveText('/');
+
+    await page.getByRole('button', { name: 'افتح الإشعارات' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await openSuggestionsTab(page);
+    await openSuggestionProfile(page, 2);
+
+    // الرجوع بزر الرجوع يعيد فتح الإشعارات على الاقتراحات.
+    await page.goBack();
+    await expect(page.getByRole('dialog')).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole('tab', { name: 'الاقتراحات' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('profile-route')).toHaveCount(0);
+
+    const beforeClose = await page.evaluate(() => {
+      const w = window as unknown as { __aaniPopstateCount?: number };
+      w.__aaniPopstateCount = 0;
+      window.addEventListener('popstate', () => {
+        w.__aaniPopstateCount = (w.__aaniPopstateCount ?? 0) + 1;
+      });
+      return {
+        path: window.location.pathname,
+        state: JSON.stringify(window.history.state ?? null),
+        length: window.history.length,
+      };
+    });
+
+    await page.getByRole('button', { name: 'إغلاق الإشعارات' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByTestId('home-marker')).toBeVisible();
+    await expect(page.getByTestId('home-path')).toHaveText('/');
+    await expect(page.getByTestId('profile-route')).toHaveCount(0);
+    await page.waitForTimeout(350);
+
+    const afterClose = await page.evaluate(() => {
+      const w = window as unknown as { __aaniPopstateCount?: number };
+      return {
+        popstate: w.__aaniPopstateCount ?? 0,
+        path: window.location.pathname,
+        state: JSON.stringify(window.history.state ?? null),
+        length: window.history.length,
+      };
+    });
+    expect(afterClose).toEqual({ ...beforeClose, popstate: 0 });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+
+  test('الفتح اليدوي: زر الرجوع الطبيعي يغلق الإشعارات ويبقي المستخدم على المسار', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(HARNESS_URL, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('home-marker')).toBeVisible();
+    await page.getByTestId('go-before').click();
+    await expect(page.getByTestId('home-path')).toHaveText('/before');
+    await page.getByTestId('return-home').click();
+    await expect(page.getByTestId('home-path')).toHaveText('/');
+
+    // فتح يدوي عادي: زر الرجوع يغلق النافذة ويبقى على الرئيسية لا على الصفحة السابقة.
+    await page.getByRole('button', { name: 'افتح الإشعارات' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByTestId('home-marker')).toBeVisible();
+    await expect(page.getByTestId('home-path')).toHaveText('/');
+    await expect(page.getByTestId('profile-route')).toHaveCount(0);
+    await page.waitForTimeout(350);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    // والإغلاق بزر X في الفتح اليدوي يستهلك مدخله ولا يغادر المسار.
+    await page.getByRole('button', { name: 'افتح الإشعارات' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.getByRole('button', { name: 'إغلاق الإشعارات' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByTestId('home-marker')).toBeVisible();
+    await expect(page.getByTestId('home-path')).toHaveText('/');
+  });
 });

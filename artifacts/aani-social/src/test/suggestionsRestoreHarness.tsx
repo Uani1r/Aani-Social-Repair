@@ -22,7 +22,7 @@ const CURRENT_USER_ID = 'a0000000-0000-4000-8000-00000000000a';
 const NOTIFICATION_SETTINGS = { messages: true, followers: true, interactions: true, stories: true };
 
 function Harness() {
-  const [path] = useLocation();
+  const [path, navigate] = useLocation();
   const [showNotifs, setShowNotifs] = useState(false);
   const [restoreSuggestions, setRestoreSuggestions] = useState(false);
   const edgeBackRef = useRef<{ x: number; y: number; dx: number; dy: number } | null>(null);
@@ -85,6 +85,26 @@ function Harness() {
       ) : (
         <main className="main-content" data-testid="home-route" style={{ minHeight: '1200px', padding: '24px' }}>
           <p data-testid="home-marker" style={{ color: 'white' }}>الرئيسية</p>
+          <p data-testid="home-path" style={{ color: 'white' }}>{path}</p>
+          {path === '/before' ? (
+            <button
+              type="button"
+              data-testid="return-home"
+              onClick={() => navigate('/')}
+              style={{ padding: '12px 18px', background: '#181818', color: 'white', border: 0, borderRadius: 8 }}
+            >
+              العودة للرئيسية
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="go-before"
+              onClick={() => navigate('/before')}
+              style={{ padding: '12px 18px', background: '#181818', color: 'white', border: 0, borderRadius: 8 }}
+            >
+              صفحة سابقة
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
