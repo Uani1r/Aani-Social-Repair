@@ -118,6 +118,12 @@ type SuggestionsSessionState = {
 };
 
 const suggestionsSessionByUser = new Map<string, SuggestionsSessionState>();
+/**
+ * هل خرج المستخدم من بطاقة اقتراح نحو ملف شخصي، وما زال الرجوع يستحق إعادة
+ * فتح «الاقتراحات»؟ احتياط لا يعتمد على بقاء history.state في WebView:
+ * الرجوع من مسار الملف الشخصي يعيد الفتح حتى لو فُقد سياق المدخل.
+ */
+let pendingSuggestionRestore = false;
 const DEFAULT_NOTIFICATION_SETTINGS: ProfileNotificationSettings = {
   messages: true,
   followers: true,
@@ -414,7 +420,7 @@ export default function NotificationsModal({
   // في الإغلاق باستعادة السياق يُستبدل المدخل الحالي بدل دفع مدخل مكرر
   // (الرجوع من ملف شخصي فُتح من بطاقة اقتراح يعيد فتح الشاشة نفسها).
   useOverlayBack(isOpen, onClose, { replaceHistory: restoreSuggestionsSession === true });
-  const [, setLocation] = useLocation();
+  const [path, setLocation] = useLocation();
   const [items, setItems] = useState<NotificationEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -787,6 +793,7 @@ export default function NotificationsModal({
     }
     if (!restoreSuggestionsSession || restoreSuggestionsRef.current) return;
     restoreSuggestionsRef.current = true;
+    pendingSuggestionRestore = false;
     const saved = suggestionsSessionByUser.get(currentUserId);
     suggestionsSessionByUser.delete(currentUserId);
     // طلب أي جلسة سابقة يسقط حقه في تعديل الحالة من هذه اللحظة.
@@ -825,6 +832,7 @@ export default function NotificationsModal({
   useEffect(() => {
     if (!isOpen) return undefined;
     if (restoreSuggestionsSession) return undefined;
+    pendingSuggestionRestore = false;
     // فتح يدوي جديد: لا يبقى سياق اقتراحات قديم من زيارة سابقة.
     suggestionsSessionByUser.delete(currentUserId);
     suggestionsSessionRef.current += 1;
@@ -843,6 +851,33 @@ export default function NotificationsModal({
     setDismissedSuggestionIds(new Set());
     return undefined;
   }, [isOpen, currentUserId, restoreSuggestionsSession]);
+
+  // احتياط الرجوع من ملف شخصي فُتح من بطاقة اقتراح: إن فُقد aaniOverlayRestore
+  // من history.state (WebView/استعادة جلسة) نُطلق حدث الاستعادة بأنفسنا عند
+  // مغادرة مسار الملف الشخصي، ما دام السياق المحفوظ موجوداً.
+  useEffect(() => {
+    const onPopstate = (event: PopStateEvent) => {
+      if (!pendingSuggestionRestore) return;
+      const stateRestore = (event.state as { aaniOverlayRestore?: unknown } | null)?.aaniOverlayRestore;
+      if (stateRestore) return; // overlayBack يتولى الإطلاق من حالة المدخل.
+      if (window.location.pathname.startsWith('/profile')) return;
+      const saved = suggestionsSessionByUser.get(currentUserId);
+      if (!saved) return;
+      pendingSuggestionRestore = false;
+      window.dispatchEvent(new CustomEvent('aani:restore-overlay', {
+        detail: { type: 'notifications-suggestions', scrollTop: saved.scrollTop },
+      }));
+    };
+    window.addEventListener('popstate', onPopstate);
+    return () => window.removeEventListener('popstate', onPopstate);
+  }, [currentUserId]);
+
+  // مغادرة مسار الملف الشخصي بأي وجهة أخرى (لا رجوع) تُلغي نية استعادة
+  // الاقتراحات، فلا تُفتح لاحقاً في رجوع لا علاقة له بها.
+  useEffect(() => {
+    if (!pendingSuggestionRestore) return;
+    if (!path.startsWith('/profile')) pendingSuggestionRestore = false;
+  }, [path]);
 
   // إعادة مكان التمرير نفسه بعد أن تُرسم القائمة المستعادة.
   useLayoutEffect(() => {
@@ -930,8 +965,9 @@ export default function NotificationsModal({
   // فتح ملف شخصي من داخل الإشعارات: حرر مدخل حرس الرجوع الخاص بالنافذة أولاً
   // (وإلا استهلكه إلغاء تسجيل النافذة عبر history.back() عند الإغلاق فأبطل التنقل
   // وأعاد المستخدم للشاشة السابقة)، ثم ابدأ التنقل، ثم أغلق النافذة.
-  const navigateToProfile = (userId: string) => {
+  const navigateToProfile = (userId: string, restoreSuggestions = false) => {
     if (!userId) return;
+    pendingSuggestionRestore = restoreSuggestions;
     releaseOverlayBackForNavigation();
     setLocation(`/profile/${encodeURIComponent(userId)}`);
     onClose();
@@ -960,7 +996,7 @@ export default function NotificationsModal({
         /* تجاهل فشل الوصول إلى التاريخ */
       }
     }
-    navigateToProfile(userId);
+    navigateToProfile(userId, true);
   };
 
   const activateNotification = (item: NotificationEntry) => {

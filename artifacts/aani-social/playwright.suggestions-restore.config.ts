@@ -19,8 +19,10 @@ export default defineConfig({
     command: 'pnpm exec vite --config vite.test.config.ts',
     env: {
       AANI_TEST_PORT: '4183',
+      // Real SignedImage/useMediaUrl path (RPC avatar_url → media signing → img).
+      AANI_TEST_REAL_SIGNED_MEDIA: '1',
     },
-    url: 'http://127.0.0.1:4183/suggestions-restore-test.html',
+    url: 'http://127.0.0.1:4183/suggestions-shell-test.html',
     reuseExistingServer: false,
     strictPort: true,
     timeout: 120_000,

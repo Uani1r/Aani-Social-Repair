@@ -338,6 +338,36 @@ function readNearbyFixture(): NearbyFixture | null {
 }
 
 /**
+ * بيانات اختبار «الاقتراحات» داخل Shell الحقيقي (بادئة `__aaniSuggestionsShellFixture`):
+ * صفوف RPC كما يعيدها الخادم، وإشعارات/ملفات اختبارية لبقية التبويبات.
+ * لا تُفعّل إلا عند ضبطها، فلا تتغير نتيجة أي اختبار آخر.
+ */
+type SuggestionsShellFixture = {
+  rows?: AnyRecord[];
+  notifications?: AnyRecord[];
+  profiles?: AnyRecord[];
+};
+
+function readSuggestionsShellFixture(): SuggestionsShellFixture | null {
+  if (typeof window === 'undefined') return null;
+  const fixture = (window as unknown as { __aaniSuggestionsShellFixture?: unknown }).__aaniSuggestionsShellFixture;
+  if (!fixture || typeof fixture !== 'object' || Array.isArray(fixture)) return null;
+  return fixture as SuggestionsShellFixture;
+}
+
+/** يسجّل نداءات RPC للاقتراحات في نافذة الاختبار (تحقق من مسار الجلب الفعلي). */
+function recordSuggestionsShellRpc(params: Record<string, unknown> | undefined): void {
+  if (typeof window === 'undefined') return;
+  const holder = window as unknown as { __aaniSuggestionsShellCalls?: Array<Record<string, unknown>> };
+  if (!Array.isArray(holder.__aaniSuggestionsShellCalls)) holder.__aaniSuggestionsShellCalls = [];
+  holder.__aaniSuggestionsShellCalls.push({
+    limit: Number(params?.p_limit) || 0,
+    offset: Number(params?.p_offset) || 0,
+    seed: typeof params?.p_seed === 'string' ? params.p_seed : '',
+  });
+}
+
+/**
  * تأخير اختباري لاستعلام posts (`__aaniFeedDelays`): أزمنة بالمللي ثانية تُسحب
  * بالترتيب، كل استعلام posts يأخذ التالي. لاختبار تداخل الطلبات ووصول القديم بعد
  * الأحدث؛ بلا قائمة تأخير لا تأخير.
@@ -933,8 +963,13 @@ function makeStorageBucket(): AnyRecord {
     list: () => Promise.resolve({ data: [], error: null }),
     download: () => Promise.resolve({ data: null, error: { message: 'test: no download' } }),
     getPublicUrl: () => ({ data: { publicUrl: 'https://storage.test.invalid/object' } }),
-    createSignedUrl: () =>
-      Promise.resolve({ data: { signedUrl: 'https://storage.test.invalid/signed' }, error: null }),
+    createSignedUrl: () => {
+      const signFails = typeof window !== 'undefined'
+        && (window as unknown as { __aaniStorageSignFails?: unknown }).__aaniStorageSignFails === true;
+      return Promise.resolve(signFails
+        ? { data: null, error: { message: 'test: storage sign failed' } }
+        : { data: { signedUrl: 'https://storage.test.invalid/signed' }, error: null });
+    },
     createSignedUrls: () => Promise.resolve({ data: [], error: null }),
   };
 }
@@ -1209,6 +1244,24 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
           );
         }
       }
+      const suggestionsShellFixture = readSuggestionsShellFixture();
+      if (suggestionsShellFixture) {
+        if (table === 'notifications') {
+          const rows = suggestionsShellFixture.notifications ?? [];
+          return makeBuilder(
+            { data: rows, error: null, count: rows.length },
+            { data: rows[0] ?? null, error: null },
+          );
+        }
+        if (table === 'profiles') {
+          const rows = suggestionsShellFixture.profiles
+            ?? [profileRowFor(currentAccount)];
+          return trackProfileUpdate(makeBuilder(
+            { data: rows, error: null, count: rows.length },
+            { data: rows[0] ?? null, error: null },
+          ));
+        }
+      }
       if (table === 'profiles') {
         if (config.storiesFixture) {
           const currentRow = profileRowFor(currentAccount);
@@ -1387,7 +1440,15 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       // بقية الجداول: قائمة فارغة أو صف غائب — لا محتوى وهمي في الخلاصة.
       return makeBuilder({ data: [], error: null, count: 0 }, { data: null, error: null });
     },
-    rpc: (name: string) => {
+    rpc: (name: string, params?: Record<string, unknown>) => {
+      const suggestionsShellFixture = readSuggestionsShellFixture();
+      if (suggestionsShellFixture && name === 'aani_get_user_suggestions') {
+        recordSuggestionsShellRpc(params);
+        const limit = Math.max(1, Math.min(50, Number(params?.p_limit) || 20));
+        const offset = Math.max(0, Math.trunc(Number(params?.p_offset) || 0));
+        const rows = suggestionsShellFixture.rows ?? [];
+        return Promise.resolve({ data: rows.slice(offset, offset + limit), error: null });
+      }
       if (name === 'get_personalized_feed') {
         const rankedRows = readPersonalizedFeedFixture();
         if (rankedRows) return Promise.resolve({ data: rankedRows, error: null });

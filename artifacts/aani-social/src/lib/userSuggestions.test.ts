@@ -440,6 +440,17 @@ test('الرجوع من ملف شخصي فُتح من بطاقة اقتراح ي
   assert.match(MODAL, /if \(restoreSuggestionsSession\) return undefined;/);
   assert.match(MODAL, /suggestionsSessionByUser\.delete\(currentUserId\);/);
   assert.match(MODAL, /useOverlayBack\(isOpen, onClose, \{ replaceHistory: restoreSuggestionsSession === true \}\);/);
+  // احتياط WebView: الرجوع من مسار الملف الشخصي يعيد الفتح حتى لو فُقد
+  // aaniOverlayRestore من history.state، دون أن يتغير فتح بقية التبويبات.
+  assert.match(MODAL, /let pendingSuggestionRestore = false;/);
+  assert.match(MODAL, /if \(stateRestore\) return;/);
+  assert.match(MODAL, /if \(window\.location\.pathname\.startsWith\('\/profile'\)\) return;/);
+  assert.match(MODAL, /pendingSuggestionRestore = false;/);
+  assert.match(MODAL, /navigateToProfile\(userId, true\);/);
+  // المسار المتزامن يعكس نتائج forgetMediaFailure فوراً (بلا إعادة طلب الرابط الفاشل).
+  const mediaAccess = read('./mediaAccess.ts');
+  assert.match(mediaAccess, /if \(state\.key !== key\) \{/);
+  assert.match(mediaAccess, /signatureState === 'valid' \|\| signatureState === 'video' \|\| signatureState === 'missing'/);
   // النافذة المستعادة بـreplaceHistory لم تدفع مدخل تاريخ جديداً، فإغلاق X
   // برمجياً لا يستدعي history.back() ولا يستهلك المدخل السابق.
   const overlayBack = read('./overlayBack.ts');
