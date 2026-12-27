@@ -62,12 +62,37 @@ async function waitForRestorableHeight(page: Page, value: number): Promise<void>
 }
 
 async function savePosition(page: Page, value: number): Promise<void> {
-  await page.evaluate(y => window.scrollTo(0, y), value);
+  const routePath = new URL(page.url()).pathname;
+  // انتظر حدث scroll فعلياً حتى يعالجه الـ hook قبل متابعة الاختبار.
+  await page.evaluate(y => new Promise<void>(resolve => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('scroll', onScroll);
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+    };
+    const onScroll = () => finish();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.scrollTo(0, y);
+    window.setTimeout(finish, 300);
+  }), value);
   // موضع التمرير قد يختلف بمقدار بيكسل واحد حسب المحرك (تقريب التخطيط).
   await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
     .toBeGreaterThanOrEqual(value - 1);
   await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
     .toBeLessThanOrEqual(value + 1);
+  // وتأكد أن الموضع حُفظ فعلاً قبل الانتقال أو التفاعل التالي.
+  await expect.poll(() => page.evaluate(route => {
+    try {
+      const raw = window.sessionStorage.getItem('aani.route-scroll-memory.v1');
+      if (!raw) return -1;
+      const parsed = JSON.parse(raw) as { positions?: Record<string, number> };
+      return parsed.positions?.[route] ?? -1;
+    } catch {
+      return -1;
+    }
+  }, routePath), { timeout: 5_000 }).toBeGreaterThanOrEqual(value - 1);
 }
 
 test.describe('ذاكرة موضع التمرير (route scroll memory)', () => {
@@ -91,8 +116,7 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
       await page.mouse.move(pt[0], pt[1]);
       await page.mouse.wheel(0, -10000);
       await page.waitForTimeout(500);
-      await page.evaluate(() => window.scrollTo(0, 240));
-      await page.waitForTimeout(100);
+      await savePosition(page, 240);
     }
 
     await page.mouse.move(640, 360);
