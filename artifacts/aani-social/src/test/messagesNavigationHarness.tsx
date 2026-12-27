@@ -132,6 +132,7 @@ function HarnessBody() {
       </div>
 
       <MessagesPage
+        key={selectedId ?? 'list'}
         currentUserId={CURRENT_USER_ID}
         selectedId={selectedId}
         onReshareStory={() => {}}

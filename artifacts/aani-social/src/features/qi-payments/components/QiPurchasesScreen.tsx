@@ -32,6 +32,8 @@ import {
   type QiPurchaseOrder,
 } from '../model';
 import { cancelQiOrder, createQiPurchase, readQiCatalog, readQiOrders } from '../service';
+import { supabase } from '@/lib/supabase';
+import { readSessionScreenState, writeSessionScreenState } from '@/lib/sessionScreenState';
 
 type Notice = { tone: 'ok' | 'info' | 'error'; message: string } | null;
 type Tab = 'coins' | 'services' | 'history';
@@ -47,9 +49,11 @@ function newIdempotencyKey(): string {
 export default function QiPurchasesScreen({
   mode = 'full',
   embedded = false,
+  userId,
 }: {
   mode?: 'full' | 'history';
   embedded?: boolean;
+  userId?: string;
 }) {
   const [tab, setTab] = useState<Tab>(mode === 'history' ? 'history' : 'coins');
   const [step, setStep] = useState<Step>('catalog');
@@ -63,6 +67,55 @@ export default function QiPurchasesScreen({
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState<Notice>(null);
   const idempotencyKeyRef = useRef('');
+  const [resolvedUserId, setResolvedUserId] = useState<string>(userId || '');
+  const tabOwnerRef = useRef<string>(userId || '');
+  const tabHydratedRef = useRef(false);
+
+  useEffect(() => {
+    if (userId) {
+      setResolvedUserId(userId);
+      return;
+    }
+    let active = true;
+    void (async () => {
+      try {
+        const { data } = await supabase.auth.getUser();
+        if (active) setResolvedUserId(data.user?.id || '');
+      } catch {
+        if (active) setResolvedUserId('');
+      }
+    })();
+    return () => { active = false; };
+  }, [userId]);
+
+  // حفظ تبويب العرض فقط (لا خطوات دفع ولا مفاتيح idempotency).
+  // لا كتابة أثناء ترطيب حساب جديد، حتى لا يُكتب تبويب حساب سابق تحت مفتاحه.
+  useEffect(() => {
+    if (mode === 'history') return;
+    if (!resolvedUserId) {
+      tabOwnerRef.current = '';
+      tabHydratedRef.current = false;
+      return;
+    }
+    tabOwnerRef.current = resolvedUserId;
+    tabHydratedRef.current = false;
+    const saved = readSessionScreenState<Tab>(resolvedUserId, 'tab', 'coins');
+    if (saved === 'coins' || saved === 'services' || saved === 'history') {
+      setTab(saved);
+    } else {
+      setTab('coins');
+    }
+  }, [mode, resolvedUserId]);
+
+  useEffect(() => {
+    if (mode === 'history' || !resolvedUserId) return;
+    if (!tabHydratedRef.current) {
+      tabHydratedRef.current = true;
+      return;
+    }
+    if (tabOwnerRef.current !== resolvedUserId) return;
+    writeSessionScreenState(resolvedUserId, 'tab', tab);
+  }, [mode, tab, resolvedUserId]);
 
   const load = useCallback(async () => {
     const [catalogResult, ordersResult] = await Promise.all([readQiCatalog(), readQiOrders()]);

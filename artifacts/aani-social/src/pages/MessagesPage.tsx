@@ -28,6 +28,7 @@ import { MessagesSkeleton, ListSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
 import ConversationComposerGate from '@/components/messages/ConversationComposerGate';
 import { storageBucket, supabase, supabaseConfigured } from '@/lib/supabase';
+import { readSessionScreenState, writeSessionScreenState } from '@/lib/sessionScreenState';
 import {
   clearLegacyMutedIds,
   createConversationMuteStore,
@@ -196,6 +197,9 @@ import {
   MESSAGE_REPORT_GENERIC_MESSAGE,
   submitMessageReport,
 } from '@/lib/messagesReportTarget';
+
+// module flag: clear previous path once per page load, not per remount
+let hasClearedPreviousPathThisPageLoad = false;
 
 type MessageSendState = 'pending' | 'sent' | 'failed';
 
@@ -1162,7 +1166,10 @@ export default function MessagesPage({
    * وفتح رابط محادثة خارجي في التبويب نفسه.
    */
   useEffect(() => {
-    clearPreviousPath();
+    if (!hasClearedPreviousPathThisPageLoad) {
+      hasClearedPreviousPathThisPageLoad = true;
+      clearPreviousPath();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1254,6 +1261,31 @@ export default function MessagesPage({
   const [threadSearch, setThreadSearch] = useState('');
   const [threadSearchIndex, setThreadSearchIndex] = useState(0);
   const [activeTab, setActiveTab] = useState<InboxTab>('messages');
+  const activeTabOwnerRef = useRef<string>(currentUserId);
+  const activeTabHydratedRef = useRef<boolean>(true);
+
+  // استعادة تبويب صندوق الرسائل حسب currentUserId.
+  // لا نعتمد على ترتيب التأثيرات وحده: نربط الحالة بمعرّف مالكها ونمنع
+  // الكتابة أثناء الترطيب، فلا يُكتب تبويب حساب قديم تحت مفتاح حساب آخر.
+  useEffect(() => {
+    activeTabOwnerRef.current = currentUserId;
+    activeTabHydratedRef.current = false;
+    const saved = readSessionScreenState<InboxTab>(currentUserId, 'messages-active-tab', 'messages');
+    if (saved === 'messages' || saved === 'requests') {
+      setActiveTab(saved);
+    } else {
+      setActiveTab('messages');
+    }
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (!activeTabHydratedRef.current) {
+      activeTabHydratedRef.current = true;
+      return;
+    }
+    if (!currentUserId || activeTabOwnerRef.current !== currentUserId) return;
+    writeSessionScreenState(currentUserId, 'messages-active-tab', activeTab);
+  }, [activeTab, currentUserId]);
   const [searchTerm, setSearchTerm] = useState('');
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [globalMenuOpen, setGlobalMenuOpen] = useState(false);
@@ -1370,6 +1402,8 @@ export default function MessagesPage({
   conversationsRef.current = conversations;
   const messagesViewRef = useRef<HTMLElement>(null);
   const threadListRef = useRef<HTMLDivElement>(null);
+  // null means “no saved position”; 0 is a valid saved position (top of thread).
+  const savedThreadScrollRef = useRef<number | null>(null);
   const previousThreadScrollTopRef = useRef(0);
   const previousThreadScrollSizeRef = useRef<{ scrollHeight: number; clientHeight: number } | null>(null);
   const messageInputRef = useRef<HTMLTextAreaElement>(null);
@@ -2739,6 +2773,14 @@ export default function MessagesPage({
       setThreadSearchIndex(0);
       setMessageExpirationSeconds(null);
       const cachedThread = selectedId ? readThreadCache(currentUserId, selectedId) : null;
+      const storedThreadScroll = selectedId
+        ? readSessionScreenState<unknown>(currentUserId, `thread-scroll:${selectedId}`, null)
+        : null;
+      savedThreadScrollRef.current = typeof storedThreadScroll === 'number'
+        && Number.isFinite(storedThreadScroll)
+        && storedThreadScroll >= 0
+        ? storedThreadScroll
+        : null;
       initialThreadScrollStateRef.current = createInitialThreadScrollState(
         selectedId || null,
         Boolean(cachedThread?.messages.length),
@@ -2765,6 +2807,11 @@ export default function MessagesPage({
       commitReactionsByMessage(cachedThread?.reactionsByMessage || {});
     });
   }, [commitReactionsByMessage, currentUserId, selectedId]);
+
+  // لا نحفظ موضع تمرير المحادثة عند المغادرة من current scrollTop:
+  // عند الانتقال بين محادثتين قد يكون list.scrollTop قد أصبح موضع المحادثة الجديدة،
+  // فكتابته تحت معرّف المحادثة السابقة تفسد استعادة الموضع. الحفظ يتم
+  // باستمرار عبر onScroll (بما في ذلك 0)، والتمييز null/0 يبقى صحيحاً.
 
   useEffect(() => {
     if (!selectedId) {
@@ -3218,8 +3265,35 @@ export default function MessagesPage({
     initialThreadScrollStateRef.current = initialClaim.state;
     if (initialClaim.completed) {
       if (initialClaim.shouldScroll) {
-        shouldFollowLatestRef.current = true;
-        scrollThreadToBottom(selectedId);
+        const saved = savedThreadScrollRef.current;
+        const list = threadListRef.current;
+        // Distinguish “no saved position” (null) from a saved position of 0.
+        // A saved 0 must be restored, not treated as a new conversation.
+        if (saved !== null && list) {
+          const applySavedScroll = () => {
+            const currentList = threadListRef.current;
+            if (!currentList) return;
+            // Do not clamp early to the current (possibly incomplete) content
+            // height; let the browser bound it and re-apply after layout/media.
+            currentList.scrollTop = saved;
+          };
+          applySavedScroll();
+          // Re-apply once layout/media have settled so a late height increase
+          // does not leave the reader stuck below the intended position.
+          window.requestAnimationFrame(() => {
+            applySavedScroll();
+            window.requestAnimationFrame(applySavedScroll);
+          });
+          shouldFollowLatestRef.current = isThreadNearBottom({
+            scrollTop: saved,
+            scrollHeight: list.scrollHeight,
+            clientHeight: list.clientHeight,
+          });
+          savedThreadScrollRef.current = null;
+        } else {
+          shouldFollowLatestRef.current = true;
+          scrollThreadToBottom(selectedId);
+        }
       }
       return;
     }
@@ -4978,6 +5052,14 @@ export default function MessagesPage({
                 aria-live="polite"
                 onScroll={event => {
                   const threadList = event.currentTarget;
+                  // لا تعالج ولا تحفظ حدثاً من محادثة لم تعد هي المحادثة الحالية.
+                  if (
+                    !selectedId
+                    || selectedIdRef.current !== selectedId
+                    || threadConversationId !== selectedId
+                  ) {
+                    return;
+                  }
                   const metrics = {
                     scrollTop: threadList.scrollTop,
                     scrollHeight: threadList.scrollHeight,
@@ -5001,9 +5083,6 @@ export default function MessagesPage({
                     };
                   }
                   olderScrollIntentRef.current = false;
-                  if (!selectedId
-                    || selectedIdRef.current !== selectedId
-                    || threadConversationId !== selectedId) return;
 
                   if (userScrollActiveRef.current) {
                     shouldFollowLatestRef.current = isThreadNearBottom(metrics);
@@ -5013,6 +5092,16 @@ export default function MessagesPage({
                     initialThreadScrollStateRef.current = cancelInitialThreadScroll(
                       initialThreadScrollStateRef.current,
                       selectedId,
+                    );
+                  }
+                  // لا تُكتب حالة محادثة قبل انتهاء استعادة موضعها الأول (أو إلغائها
+                  // بتفاعل المستخدم)، حتى لا يمحو تمرير عابر الموضع المحفوظ.
+                  const initialPhase = initialThreadScrollStateRef.current.phase;
+                  if (currentUserId && (initialPhase === 'completed' || initialPhase === 'cancelled')) {
+                    writeSessionScreenState(
+                      currentUserId,
+                      `thread-scroll:${selectedId}`,
+                      metrics.scrollTop,
                     );
                   }
                   const voiceMessageIsUploading = thread.some(message => voiceScrollLockRef.current.has(message.id));

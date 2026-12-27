@@ -5,6 +5,7 @@ import {
   mayHaveVisitedRoute,
   readRouteScrollPosition,
   saveRouteScrollPosition,
+  setRouteScrollMemoryOwner,
 } from '@/lib/routeScrollMemory';
 
 /** مدة أقصى محاولة استعادة الموضع (ms) قبل اعتماد أقرب موضع ممكن. */
@@ -31,25 +32,148 @@ const maxScrollTop = () => Math.max(
  *   محاولة الاستعادة مع تغيّر الارتفاع (ResizeObserver) حتى يصل window.scrollY
  *   إلى الموضع المحفوظ، ولخمس ثوانٍ كحد أقصى، وأي تفاعل مستخدم يُنهيها.
  */
-export function useRouteScrollMemory(path: string) {
+export function useRouteScrollMemory(path: string, userId?: string) {
   useEffect(() => {
+    if (typeof userId === 'string') setRouteScrollMemoryOwner(userId);
     const returning = mayHaveVisitedRoute(path);
     markRouteVisited(path);
 
     // الحفظ مستمر مع كل تمرير (حتى لا يُحفظ صفر بعد إعادة الضبط أثناء التنقل).
     // بعد تغيّر عنوان المتصفح وقبل تنظيف التأثير قد يصل حدث scroll يخصّ المسار
     // الجديد؛ لا نكتبه تحت المسار المغادر فيمحو آخر موضع محفوظ له (WebKit).
+    //
+    // تمييز صفر المستخدم (وصول فعلي إلى الأعلى) عن صفر WebKit العابر:
+    // نتتبّع تفاعل تمرير حقيقي (عجلة للأعلى، حركة لمس عمودية، مفاتيح تمرير).
+    // touchstart/pointerdown وحدهما لا يكفيان. صفر يُحفظ فقط إذا كان
+    // scrollY > 0 قبل التمرير، ثم وصل إلى 0 نتيجة تفاعل حقيقي، والمسار ما زال
+    // هو المسار الذي يتولى الـ hook حفظه. وإلا (تصفير عابر) نتجاهل الصفر.
+    let lastScrollY = window.scrollY;
+    let lastUserScrollAt = 0;
+    const USER_SCROLL_INTENT_WINDOW_MS = 500;
+    let touchStartY = 0;
+    let touchActive = false;
+    let touchMovedUp = false;
+
+    const markUserScrollIntent = () => {
+      if (window.location.pathname !== path) return;
+      lastUserScrollAt = Date.now();
+    };
+
+    // البحث عن حاوية تمرير مستقلة (قائمة/لوحة) nearest للهدف.
+    const findNestedScrollContainer = (target: EventTarget | null): HTMLElement | null => {
+      let node = target instanceof Element ? target : null;
+      while (node && node !== document.documentElement && node !== document.body) {
+        try {
+          const style = window.getComputedStyle(node);
+          const overflow = (style.overflowY || style.overflow || '').toLowerCase();
+          if ((overflow === 'auto' || overflow === 'scroll')
+              && node.scrollHeight > node.clientHeight + 1) {
+            return node as HTMLElement;
+          }
+        } catch {
+          // ignore
+        }
+        node = node.parentElement;
+      }
+      return null;
+    };
+    const isNestedScrollContainer = (target: EventTarget | null): boolean =>
+      findNestedScrollContainer(target) !== null;
+
+    const canNestedContainerConsumeWheel = (container: HTMLElement, deltaY: number): boolean => {
+      if (deltaY > 0) {
+        return container.scrollTop + container.clientHeight < container.scrollHeight - 1;
+      }
+      if (deltaY < 0) {
+        return container.scrollTop > 1;
+      }
+      return true;
+    };
+    const onWheelIntent = (event: WheelEvent) => {
+      // عجلة داخل قائمة/عنصر مستقل: إذا استطاعت الحاوية استهلاك الحركة، فلا
+      // نُعدّها نية لتمرير الصفحة. إذا كانت على الحدّ (لا تستطيع الاستهلاك)،
+      // قد تمرّر المتصفح المستند نفسه، فنحفظ النية (خصوصاً للصعود إلى 0).
+      const container = findNestedScrollContainer(event.target);
+      if (container) {
+        if (!canNestedContainerConsumeWheel(container, event.deltaY)) {
+          markUserScrollIntent();
+        }
+        return;
+      }
+      if (event.deltaY < 0) {
+        markUserScrollIntent();
+      }
+    };
+    let touchStartedOnPage = false;
+    const onTouchStartIntent = (event: TouchEvent) => {
+      touchActive = true;
+      touchMovedUp = false;
+      touchStartedOnPage = !isNestedScrollContainer(event.target);
+      touchStartY = event.touches[0]?.clientY ?? touchStartY;
+    };
+    const onTouchMoveIntent = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY;
+      // حركة الإصبع إلى أسفل (clientY يزيد) ترفع الصفحة نحو scrollY = 0.
+      // لا نعتبر touchmove وحده دليلاً: نسجّل فقط احتمال حركة للأعلى،
+      // وربط حفظ الصفر بانتقال فعلي يتم في saveCurrent.
+      if (typeof y === 'number' && y > touchStartY && window.scrollY > 0) {
+        touchMovedUp = true;
+      }
+      if (typeof y === 'number') touchStartY = y;
+    };
+    const onTouchEndIntent = () => {
+      touchActive = false;
+      touchStartedOnPage = false;
+    };
+    const onKeyDownIntent = (event: KeyboardEvent) => {
+      const scrollUpKeys = event.key === 'ArrowUp'
+        || event.key === 'PageUp'
+        || event.key === 'Home'
+        || (event.key === ' ' && event.shiftKey);
+      if (scrollUpKeys && window.scrollY > 0) markUserScrollIntent();
+    };
+
     const saveCurrent = () => {
       if (window.location.pathname !== path) return;
-      saveRouteScrollPosition(path, window.scrollY);
+      const current = window.scrollY;
+      // ربط حفظ الصفر بانتقال فعلي: فقط إذا كانت لمسة نشطة، وقعت حركة
+      // للأعلى، والصفحة فعلياً انتقلت من موضع موجب إلى 0.
+      if (touchActive && touchStartedOnPage && touchMovedUp && lastScrollY > 0 && current === 0) {
+        markUserScrollIntent();
+      }
+      if (current > 0) {
+        saveRouteScrollPosition(path, current);
+        lastScrollY = current;
+        return;
+      }
+      // current === 0: احفظ فقط إذا كان تمريراً حقيقياً إلى الأعلى.
+      if (lastScrollY > 0
+        && Date.now() - lastUserScrollAt < USER_SCROLL_INTENT_WINDOW_MS) {
+        saveRouteScrollPosition(path, 0);
+      }
+      // تصفير WebKit العابر: لا كتابة. lastScrollY يبقى > 0.
+      lastUserScrollAt = 0;
+      if (current === 0 && lastScrollY === 0) lastScrollY = 0;
     };
     window.addEventListener('scroll', saveCurrent, { passive: true });
+    window.addEventListener('wheel', onWheelIntent, { passive: true });
+    window.addEventListener('touchstart', onTouchStartIntent, { passive: true });
+    window.addEventListener('touchmove', onTouchMoveIntent, { passive: true });
+    window.addEventListener('touchend', onTouchEndIntent, { passive: true });
+    window.addEventListener('touchcancel', onTouchEndIntent, { passive: true });
+    window.addEventListener('keydown', onKeyDownIntent, true);
 
     const stopSaving = () => {
       // الموضع يُحفظ مع كل تمرير (saveCurrent)؛ لا نكتب window.scrollY عند
       // المغادرة: في WebKit قد يُصفَّر الموضع أثناء تبديل المحتوى قبل تنظيف
       // التأثير، فيمحو صفرٌ عابر آخر موضع محفوظ للمسار المغادر.
       window.removeEventListener('scroll', saveCurrent);
+      window.removeEventListener('wheel', onWheelIntent);
+      window.removeEventListener('touchstart', onTouchStartIntent);
+      window.removeEventListener('touchmove', onTouchMoveIntent);
+      window.removeEventListener('touchend', onTouchEndIntent);
+      window.removeEventListener('touchcancel', onTouchEndIntent);
+      window.removeEventListener('keydown', onKeyDownIntent, true);
     };
 
     if (!returning) {
@@ -90,7 +214,14 @@ export function useRouteScrollMemory(path: string) {
       }
     };
 
-    const onUserInteraction = () => {
+    const onUserInteraction = (event?: Event) => {
+      // عجلة داخل قائمة مستقلة تستطيع استهلاك الحركة لا تُلغي استعادة الصفحة.
+      if (event?.type === 'wheel') {
+        const container = findNestedScrollContainer(event.target);
+        if (container && canNestedContainerConsumeWheel(container, (event as WheelEvent).deltaY)) {
+          return;
+        }
+      }
       // مستخدم بدأ تفاعلاً حقيقياً: تُلغى الاستعادة ولا تُفرض على تمريره.
       finish();
     };
@@ -111,11 +242,12 @@ export function useRouteScrollMemory(path: string) {
       if (cancelled) return;
       const max = maxScrollTop();
       const { scrollY } = window;
-      if (max < saved && performance.now() - startedAt < RESTORE_TIMEOUT_MS) {
+      if (max < saved) {
         // الارتفاع لم يكتمل بعد (WebKit يبني المحتوى تدريجياً): نُعيد المحاولة
-        // في الإطار التالي بلا انتظار ResizeObserver، حتى يكتمل الارتفاع أو
-        // تنتهي المهلة (5 ثوانٍ) — بحلقة إطار واحدة فقط.
-        schedule();
+        // في الإطار التالي بلا انتظار ResizeObserver، حتى تنتهي المهلة.
+        // بعد المهلة لا نستسلم ولا نصفر: ننتظر تغيّر الارتفاع عبر المراقب،
+        // فلا يُفقد الموضع إذا تأخر المحتوى قليلاً.
+        if (performance.now() - startedAt < RESTORE_TIMEOUT_MS) schedule();
         return;
       }
       // اكتمل الارتفاع (أو انتهت المهلة: أقرب موضع ممكن ضمن الارتفاع الحالي).
@@ -159,7 +291,11 @@ export function useRouteScrollMemory(path: string) {
     timeout = window.setTimeout(() => {
       timeout = 0;
       if (cancelled) return;
-      window.scrollTo({ left: 0, top: Math.min(saved, maxScrollTop()), behavior: 'auto' });
+      const max = maxScrollTop();
+      // لا ارتفاع كافياً بعد: نبقى مراقبين (ResizeObserver) بلا حلقة إطارات،
+      // وأي تفاعل مستخدم أو مغادرة للمسار يُنهي الاستعادة كما هو معتاد.
+      if (max < saved) return;
+      window.scrollTo({ left: 0, top: Math.min(saved, max), behavior: 'auto' });
       finish();
     }, RESTORE_TIMEOUT_MS);
 
@@ -167,5 +303,5 @@ export function useRouteScrollMemory(path: string) {
       finish();
       stopSaving();
     };
-  }, [path]);
+  }, [path, userId]);
 }

@@ -19,8 +19,10 @@ import { CONSOLE_SECTIONS } from '../../console/sections';
 import type { ConsoleCounts } from '../../console/types';
 import {
   ADMIN_EXIT_PATH,
+  ADMIN_SECTION_HISTORY_KEY,
   adminBackAction,
   adminSectionHistoryState,
+  hasAdminSectionHistoryState,
 } from '../../console/navigation';
 import type { UseAdminPanelResult } from '../../hooks/useAdminPanel';
 import { consoleCounts } from '../../services/console';
@@ -120,11 +122,24 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
     };
   }, []);
 
+  // استعادة القسم المفتوح من history.state (مع دمج البيانات الأخرى).
+  useEffect(() => {
+    const state = window.history?.state;
+    if (hasAdminSectionHistoryState(state)) {
+      setOpenId((state as Record<string, string>)[ADMIN_SECTION_HISTORY_KEY] as any);
+    }
+  }, []);
+
   // زر الرجوع في الهاتف/المتصفح يعيد إلى القائمة بدل مغادرة اللوحة.
   useEffect(() => {
     const onPop = () => {
       backPendingRef.current = false;
-      setOpenId(null);
+      const state = window.history?.state;
+      if (hasAdminSectionHistoryState(state)) {
+        setOpenId((state as Record<string, string>)[ADMIN_SECTION_HISTORY_KEY] as any);
+      } else {
+        setOpenId(null);
+      }
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -135,10 +150,16 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
     if (backPendingRef.current) return;
     setOpenId(id);
     // خطوة واحدة فقط لكل فتح قسم؛ إن كانت الحالة الحالية حالة قسم نستبدلها.
+    // دمج مع history.state (عدم مسح بيانات التنقل الأخرى).
+    const rawState = window.history.state;
+    const base = (rawState && typeof rawState === 'object' && !Array.isArray(rawState))
+      ? { ...(rawState as Record<string, unknown>) }
+      : {};
+    const next = { ...base, ...adminSectionHistoryState(id) };
     if (adminBackAction(window.history.state) === 'history') {
-      window.history.replaceState(adminSectionHistoryState(id), '');
+      window.history.replaceState(next, '');
     } else {
-      window.history.pushState(adminSectionHistoryState(id), '');
+      window.history.pushState(next, '');
     }
   }, []);
 
@@ -153,10 +174,15 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
 
   const exitPanel = useCallback(() => {
     setOpenId(null);
-    // إزالة حالتنا من الخطوة الحالية حتى يعود زر الرجوع من /profile إلى اللوحة
-    // (قائمة الأقسام) بلا خطوة إضافية ولا تكرار.
+    // إزالة حالتنا من الخطوة الحالية (مع حفظ بقية history.state) حتى يعود زر الرجوع
+    // من /profile إلى اللوحة (قائمة الأقسام) بلا خطوة إضافية ولا تكرار.
     if (adminBackAction(window.history.state) === 'history') {
-      window.history.replaceState(null, '');
+      const rawState = window.history.state;
+      const base = (rawState && typeof rawState === 'object' && !Array.isArray(rawState))
+        ? { ...(rawState as Record<string, unknown>) }
+        : {};
+      delete base[ADMIN_SECTION_HISTORY_KEY];
+      window.history.replaceState(Object.keys(base).length ? base : null, '');
     }
     navigate(ADMIN_EXIT_PATH);
   }, [navigate]);

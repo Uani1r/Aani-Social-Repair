@@ -6,6 +6,18 @@ export interface ThreadScrollMetrics {
 
 export const THREAD_SCROLL_EDGE_THRESHOLD = 80;
 
+/** تفرقة بين "لا يوجد موضع محفوظ" (null) و"موضع محفوظ يساوي 0". */
+export type ThreadScrollRestoreDecision =
+  | { kind: 'restore'; scrollTop: number }
+  | { kind: 'bottom' };
+
+export function resolveThreadScrollRestore(
+  saved: number | null,
+): ThreadScrollRestoreDecision {
+  if (saved === null) return { kind: 'bottom' };
+  return { kind: 'restore', scrollTop: saved };
+}
+
 export type InitialThreadScrollPhase =
   | 'waiting-for-cache-render'
   | 'waiting-for-server'

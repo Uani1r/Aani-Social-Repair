@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { readSessionScreenState, writeSessionScreenState } from '@/lib/sessionScreenState';
 import { toast } from 'sonner';
+import { supabase } from '@/lib/supabase';
 
 import {
   isSandboxFounder,
@@ -50,6 +52,47 @@ export default function AdminSandbox() {
   const [founder, setFounder] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('grants');
+  const [currentUserId, setCurrentUserId] = useState('');
+  const tabOwnerRef = useRef('');
+  const tabHydratedRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const { data } = await supabase.auth.getUser();
+        // بلا هوية حقيقية يبقى المعرف فارغاً: لا مفتاح تخزين مشترك بين الحسابات.
+        if (active) setCurrentUserId(data.user?.id || '');
+      } catch {
+        if (active) setCurrentUserId('');
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  // لا استعادة ولا حفظ قبل تحديد userId حقيقي؛ أي فشل في الهوية يمنع التخزين.
+  // مالك التبويب وترطيب الحالة يمنعان كتابة تبويب حساب قديم تحت مفتاح حساب جديد.
+  useEffect(() => {
+    if (!currentUserId) return;
+    tabOwnerRef.current = currentUserId;
+    tabHydratedRef.current = false;
+    const saved = readSessionScreenState<string>(currentUserId, 'active-tab', 'grants');
+    if (['grants', 'topups', 'subs', 'promos', 'logs'].includes(saved)) {
+      setActiveTab(saved);
+    } else {
+      setActiveTab('grants');
+    }
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    if (!tabHydratedRef.current) {
+      tabHydratedRef.current = true;
+      return;
+    }
+    if (tabOwnerRef.current !== currentUserId) return;
+    writeSessionScreenState(currentUserId, 'active-tab', activeTab);
+  }, [activeTab, currentUserId]);
 
   const [ledger, setLedger] = useState<SandboxLedgerEntry[]>([]);
   const [topUps, setTopUps] = useState<SandboxTopUp[]>([]);

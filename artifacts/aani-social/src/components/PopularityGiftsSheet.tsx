@@ -549,14 +549,17 @@ export default function PopularityGiftsSheet({
     transition: `opacity 0.4s ease`,
   } as React.CSSProperties;
 
+  // نافذة تحمل إعلانها داخلها: تُستثنى من الإيقاف العام لإعلانها هي وحدها
+  // (فتح نافذة السجل فوقها يبقى مُوقفاً) — العلامة في العنصر أدناه.
+  // النافذة المغلقة تبقى في الشجرة بقصد (انتقال السحب)، فلا تُعلن مفتوحة:
+  // aria-hidden يمنع أن تُحسب نافذة مفتوحة فتُقفل تمرير الصفحة بلا سبب.
   const sheetRoot = (
-    // نافذة تحمل إعلانها داخلها: تُستثنى من الإيقاف العام لإعلانها هي وحدها
-    // (فتح نافذة السجل فوقها يبقى مُوقفاً) — العلامة في العنصر أدناه.
     <div
       className={cn('popularity-sheet-overlay fixed inset-0 z-[2000]', !open ? 'pointer-events-none' : undefined)}
       dir="rtl"
       role="dialog"
       aria-modal="true"
+      aria-hidden={!open ? 'true' : undefined}
       aria-label="وسم الشعبية"
       data-ad-owner="popularity-sheet"
       onPointerDown={stop}
@@ -889,6 +892,7 @@ export default function PopularityGiftsSheet({
       dir="rtl"
       role="dialog"
       aria-modal="true"
+      aria-hidden={!showLog ? 'true' : undefined}
       aria-label="سجل وسم الشعبية"
       onPointerDown={stop}
       onPointerMove={stop}

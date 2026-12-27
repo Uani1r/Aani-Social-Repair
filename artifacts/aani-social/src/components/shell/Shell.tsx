@@ -248,7 +248,7 @@ export default function Shell({
 }: ShellProps) {
   const [path, setLocation] = useLocation();
   // ذاكرة موضع التمرير لكل مسار: العودة لمسار سبق زيارته تستعيد موضع التمرير
-  useRouteScrollMemory(path);
+  useRouteScrollMemory(path, userId);
   const isProfilePath = path === '/profile' || path.startsWith('/profile/');
   // ملف شخصي فرعي (ليس تبويب البروفايل الرئيسي): تُعطَّل سحبة التبويبات وتُستبدل بإيماءة رجوع
   const isProfileSubView = path !== '/profile' && path.startsWith('/profile/');
