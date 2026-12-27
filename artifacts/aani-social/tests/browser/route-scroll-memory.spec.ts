@@ -22,6 +22,34 @@ async function navigate(page: Page, path: string): Promise<void> {
   }, path);
 }
 
+/**
+ * نقطة على مستوى الصفحة: سلسلة عناصرها لا تحتوي حاوية تمرير مستقلة.
+ * عجلة فوق قائمة مستقلة تستطيع استهلاك الحركة ليست تفاعلاً مع الصفحة في
+ * التطبيق (وبحق)، فلا تُستخدم للحكم على إلغاء استعادة الصفحة.
+ */
+async function pageLevelPoint(page: Page): Promise<{ x: number; y: number }> {
+  return page.evaluate(() => {
+    const nestedScroller = (start: Element | null): boolean => {
+      let node = start as HTMLElement | null;
+      while (node && node !== document.documentElement && node !== document.body) {
+        const style = window.getComputedStyle(node);
+        const overflow = (style.overflowY || style.overflow || '').toLowerCase();
+        if ((overflow === 'auto' || overflow === 'scroll')
+            && node.scrollHeight > node.clientHeight + 1) return true;
+        node = node.parentElement;
+      }
+      return false;
+    };
+    for (let y = 80; y < window.innerHeight - 80; y += 40) {
+      for (let x = 20; x < window.innerWidth - 20; x += 40) {
+        const el = document.elementFromPoint(x, y);
+        if (el && !nestedScroller(el)) return { x, y };
+      }
+    }
+    return { x: 10, y: 10 };
+  });
+}
+
 async function savePosition(page: Page, value: number): Promise<void> {
   await page.evaluate(y => window.scrollTo(0, y), value);
   await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(value);
@@ -142,8 +170,9 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
     // أثبت أن الاستعادة بدأت فعلياً قبل تفاعل المستخدم.
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBeGreaterThan(0);
 
-    // تفاعل حقيقي من المتصفح (عجلة) وليس dispatchEvent.
-    await page.mouse.move(640, 360);
+    // تفاعل حقيقي من المتصفح (عجلة) وليس dispatchEvent، فوق منطقة تخصّ الصفحة.
+    const point = await pageLevelPoint(page);
+    await page.mouse.move(point.x, point.y);
     await page.mouse.wheel(0, -1000);
 
     // أثبت أن التمرير الذي قام به المستخدم غيّر موضع الصفحة فعلياً.

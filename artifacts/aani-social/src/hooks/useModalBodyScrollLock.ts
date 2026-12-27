@@ -6,6 +6,8 @@ type SavedBodyScrollState = {
   scrollTop: number;
   overflow: string;
   overscrollBehavior: string;
+  /** مسار الصفحة لحظة القفل: لا نُعيد موضع تمرير مسار آخر. */
+  path: string;
 };
 
 /**
@@ -23,6 +25,21 @@ function hasOpenDialog(): boolean {
   return Boolean(document.querySelector(OPEN_DIALOG_SELECTOR));
 }
 
+/**
+ * استعادة موضع التمرير بعد فك القفل.
+ *
+ * القفل يستحق الاستعادة في حالة واحدة: أن يكون المتصفح (iOS Safari/WebKit) قد
+ * صفّر الموضع حين صار body مقيّداً. إن كان الموضع الحالي غير صفر وكان هذا المسار
+ * هو مسار القفل، فالموضع الحالي مقصود (مثلاً استعادته ذاكرة المسار)، ولا نردّه
+ * إلى قيمة قديمة. ولا نُعيد مساراً آخر إلى موضع مسار سابق.
+ */
+function restoreScrollAfterUnlock(scrollTop: number, path: string): void {
+  if (window.location.pathname !== path) return;
+  if (scrollTop <= 0) return;
+  if (window.scrollY !== 0) return;
+  window.scrollTo({ left: window.scrollX, top: scrollTop, behavior: 'auto' });
+}
+
 function refreshBodyScrollLock() {
   const body = document.body;
   const shouldLock = lockOwners > 0 && hasOpenDialog();
@@ -32,6 +49,7 @@ function refreshBodyScrollLock() {
       scrollTop: Math.max(0, window.scrollY),
       overflow: body.style.overflow,
       overscrollBehavior: body.style.overscrollBehavior,
+      path: window.location.pathname,
     };
     body.style.overflow = 'hidden';
     body.style.overscrollBehavior = 'none';
@@ -39,13 +57,11 @@ function refreshBodyScrollLock() {
   }
 
   if (!shouldLock && savedBodyState !== null) {
-    const { scrollTop, overflow, overscrollBehavior } = savedBodyState;
+    const { scrollTop, overflow, overscrollBehavior, path } = savedBodyState;
     savedBodyState = null;
     body.style.overflow = overflow || 'unset';
     body.style.overscrollBehavior = overscrollBehavior;
-    if (window.scrollY !== scrollTop) {
-      window.scrollTo({ left: window.scrollX, top: scrollTop, behavior: 'auto' });
-    }
+    restoreScrollAfterUnlock(scrollTop, path);
   }
 }
 
@@ -84,14 +100,12 @@ export function useModalBodyScrollLock() {
       // والنوافذ المتداخلة تبقى مقفلة ما دامت هناك نافذة مفتوحة أو مالك آخر.
       if (lockOwners === 0 && !hasOpenDialog() && savedBodyState !== null) {
         const body = document.body;
-        const { scrollTop, overflow, overscrollBehavior } = savedBodyState;
+        const { scrollTop, overflow, overscrollBehavior, path } = savedBodyState;
         savedBodyState = null;
         // استعادة القيمة الأصلية مرة واحدة فقط (حتى لو كانت hidden أصلاً)
         body.style.overflow = overflow;
         body.style.overscrollBehavior = overscrollBehavior;
-        if (scrollTop !== null && window.scrollY !== scrollTop) {
-          window.scrollTo({ left: window.scrollX, top: scrollTop, behavior: 'auto' });
-        }
+        restoreScrollAfterUnlock(scrollTop, path);
       }
     };
   }, []);
