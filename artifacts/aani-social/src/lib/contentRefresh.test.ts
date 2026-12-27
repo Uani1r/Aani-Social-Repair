@@ -278,10 +278,19 @@ test('خطاف السحب: يبدأ من مصدر التمرير الفعلي ل
 
   assert.equal(hook.includes('const readScrollTopRef = useRef(readScrollTop ?? readPageScrollTop);'), true, 'مصدر التمرير لكل شاشة');
   assert.equal(hook.includes('readScrollTopRef.current = readScrollTop ?? readPageScrollTop;'), true, 'الافتراضي صفحة النافذة');
-  assert.equal(hook.includes('!isPullRefreshAtStart(readScrollTopRef.current())'), true, 'لا يبدأ بعيداً عن البداية');
+  assert.equal(hook.includes('canStart?: () => boolean;'), true, 'شرط بدء بديل اختياري (ظهور الشريط العلوي في الرئيسية)');
+  assert.equal(hook.includes('const startAllowed = canStartRef.current'), true, 'الشرط البديل يُفحص عند بداية اللمسة وحدها');
+  assert.equal(hook.includes(': isPullRefreshAtStart(readScrollTopRef.current());'), true, 'بقية الصفحات تحتفظ بشرط بداية التمرير الافتراضي');
   assert.equal(hook.includes('readPageScrollTop() > 2'), false, 'الشرط عبر isPullRefreshAtStart لا رقم مكرر');
-  assert.equal(hook.includes('gestureRef.current = null;\n      return;'), true, 'إلغاء الإيماءة إن لم تبدأ من البداية');
+  assert.equal(hook.includes('gestureRef.current = null;\n      return;'), true, 'إلغاء الإيماءة إن لم يتحقق شرط البداية');
   assert.equal(hook.includes('const start = gestureRef.current;\n    gestureRef.current = null;'), true, 'الإيماءة تُستهلك مرة واحدة عند الرفع');
+
+  // شرط الرئيسية: ظهور الشريط العلوي بجزء منه داخل نافذة العرض عبر boundingClientRect.
+  assert.match(gesture, /export const PULL_REFRESH_TOP_BAR_SELECTOR = '\.unified-top-bar';/, 'محدد الشريط العلوي');
+  assert.match(gesture, /export function isElementVisibleInViewport\(element: Element \| null\): boolean/, 'فحص الظهور الهندسي');
+  assert.match(gesture, /const rect = element\.getBoundingClientRect\(\);/, 'قياس مستطيل العنصر الفعلي');
+  assert.match(gesture, /rect\.bottom > 0\s*&& rect\.top < viewportHeight/, 'يكفي جزء ظاهر من العنصر داخل نافذة العرض');
+  assert.match(gesture, /export function isUnifiedTopBarVisibleInViewport\(\): boolean/, 'شرط الشريط العلوي للرئيسية');
 });
 
 test('الرئيسية: لا دائرة وردية ولا Loader2 — السحب يبدأ التحديث الفعلي', () => {
@@ -293,9 +302,9 @@ test('الرئيسية: لا دائرة وردية ولا Loader2 — السحب
   assert.equal(feed.includes('isHorizontalGestureArea'), false, 'العتبات المشتركة في lib/pullRefreshGesture');
   assert.equal(/pullDistance|isRefreshing|refreshIndicatorTimerRef/.test(feed), false, 'لا مؤقّت شكلي ولا حالة سحب في الصفحة');
 
-  assert.equal(feed.includes('usePullRefresh({ onRefresh: refreshFeed })'), false, 'السحب من منطقة المحتوى أُزيل من الرئيسية');
-  assert.equal(feed.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), false, 'لا خطاف سحب داخل الرئيسية');
-  assert.equal(feed.includes('onTouchStart={handlePullTouchStart}'), false, 'لا معالجات لمس على منطقة المحتوى');
+  assert.equal(feed.includes('usePullRefresh'), false, 'لا معالج سحب منافس في FeedPage (المسار الواحد في Shell)');
+  assert.equal(feed.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), false, 'لا خطاف سحب محلي في الرئيسية');
+  assert.equal(feed.includes('onTouchStart={pullRefreshHandlers.onTouchStart}'), false, 'لا معالجات لمس على قسم المحتوى تتنافس مع Shell');
   assert.equal(feed.includes('clearSavedFeedScrollPosition'), true, 'تصفير موضع التمرير المحفوظ للرئيسية');
   assert.equal(feed.includes('void requestContentRefresh();'), true, 'التحديث عبر الطلب الموحّد');
   assert.equal(feed.includes("window.addEventListener('aani:feed-refresh', onFeedRefresh)"), true, 'aani:feed-refresh كما هو');
@@ -315,15 +324,15 @@ test('الهيدر: منطقة السحب الدائرية القديمة أُز
   assert.equal(topBar.includes('window.setTimeout'), false, 'لا مؤقّت 650ms يؤخر إنهاء التحديث');
   assert.equal(topBar.includes('650'), false, 'لا مدة ثابتة لتحديث الهيدر');
 
-  // معالج ثانٍ بعتبات مختلفة أُزيل: الهيدر يستعمل خطاف السحب المشترك نفسه.
-  assert.equal(topBar.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), true, 'خطاف السحب المشترك في الهيدر');
-  assert.equal(topBar.includes('usePullRefresh({'), true, 'الهيدر يبني الخطاف المشترك');
-  assert.equal(topBar.includes('enabled: Boolean(showStories) && !hidden,'), true, 'الإيماءة للرئيسية الظاهرة فقط');
+  // مسار السحب الواحد في الرئيسية صار على مستوى مساحة الشاشة في Shell، فلا
+  // معالج ثانياً في الهيدر ولا في قسم المحتوى.
+  assert.equal(topBar.includes('usePullRefresh'), false, 'لا خطاف سحب منافس في الهيدر');
+  assert.equal(topBar.includes('onTouchStart'), false, 'لا معالجات لمس في الهيدر');
   assert.equal(topBar.includes('handleRefreshTouch'), false, 'لا معالج إيماءة ثانٍ في الهيدر');
   assert.equal(topBar.includes('refreshTouchStartRef'), false, 'لا حالة سحب موازية في الهيدر');
   assert.equal(topBar.includes('onTouchStartCapture'), false, 'لا التقاط لمس موازٍ في الهيدر');
   assert.equal(topBar.includes('preventDefault'), false, 'لا يمنع التمرير الطبيعي');
-  assert.equal(topBar.includes('void onRefresh();'), true, 'رفع الإصبع يبدأ التحديث الفعلي (requestContentRefresh)');
+  assert.equal(topBar.includes('onRefresh'), false, 'الهيدر لم يعد يملك مسار تحديث مستقلاً');
   assert.equal(topBar.includes("className=\"unified-top-header\""), true, 'الهيدر كما هو');
   assert.equal(topBar.includes('<AaniWordmark className="unified-wordmark-logo" />'), true, 'شعار Ani الكامل في المنتصف كما هو');
   assert.equal(topBar.includes('showStories'), true, 'شريط القصص كما هو');
@@ -367,6 +376,19 @@ test('Shell: مستضيف المؤشر الموحّد في طبقة مستقلة
   assert.equal(shell.includes("setLocation('/reels');"), true, 'الضغط المزدوج على الريلز كما هو');
   assert.equal(shell.includes('void requestContentRefresh().then(() => {'), true, 'الضغط المزدوج يبدأ التحديث الموحّد');
   assert.equal(shell.includes('chromeHidden={isProfilePath ? false : bottomNavHidden}'), true, 'الشريط السفلي مستقل كما هو');
+
+  // مسار السحب الواحد للرئيسية: على كامل إطار الشاشة، بشرط ظهور الشريط العلوي
+  // هندسياً عند بداية اللمسة، ثم تصفير الذاكرة والعودة الفعلية للأعلى بعد الجلب.
+  assert.equal(shell.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), true, 'خطاف السحب المشترك في Shell');
+  assert.equal(shell.includes("import { isUnifiedTopBarVisibleInViewport } from '@/lib/pullRefreshGesture';"), true, 'شرط ظهور الشريط العلوي');
+  assert.equal(shell.includes('enabled: path === \'/\' || path === \'/feed\','), true, 'السحب للرئيسية وحدها');
+  assert.equal(shell.includes('canStart: isUnifiedTopBarVisibleInViewport,'), true, 'الشرط الوحيد: ظهور الشريط العلوي عند بداية اللمسة');
+  assert.equal(shell.includes('const homePullRefreshHandlers = usePullRefresh({'), true, 'مسار سحب واحد في Shell');
+  assert.equal(shell.includes("window.addEventListener('touchstart', touchStart, { passive: true });"), true, 'الإيماءة على كامل مساحة الشاشة الرئيسية');
+  assert.equal(shell.includes("window.addEventListener('touchmove', touchMove, { passive: true });"), true, 'متابعة الإيماءة على كامل الشاشة');
+  assert.equal(shell.includes("window.addEventListener('touchend', touchEnd, { passive: true });"), true, 'إنهاء الإيماءة على كامل الشاشة');
+  assert.equal(shell.includes("window.addEventListener('touchcancel', touchCancel, { passive: true });"), true, 'إلغاء الإيماءة على كامل الشاشة');
+  assert.equal(shell.includes('onRefresh={requestContentRefresh}'), false, 'لا مسار تحديث ثانٍ من الهيدر');
 });
 
 test('مؤشر Ani: يعيد رسم شعار الترحيب نفسه بلا دائرة ولا شاشة ترحيب كاملة ولا مؤقّت شكلي', () => {
@@ -476,8 +498,8 @@ test('دورة تحديث الرئيسية: الحدث → refresh(false, initia
   const feed = readSrc('pages/FeedPage.tsx');
   const hook = readSrc('hooks/usePosts.ts');
 
-  // 1) الضغط المزدوج يستدعي الطلب الموحّد، والحدث الصريح يستدعي جلباً غير صامت.
-  assert.equal(feed.includes('usePullRefresh'), false, '1) لا سحب للتحديث من منطقة المحتوى في الرئيسية');
+  // 1) السحب للتحديث في الرئيسية يمرّ بمسار واحد في Shell، والحدث الصريح جلب غير صامت.
+  assert.equal(feed.includes('usePullRefresh'), false, '1) لا معالج سحب منافس داخل FeedPage');
   assert.equal(feed.includes('void requestContentRefresh();'), true, '2) refreshFeed يبدأ الطلب الموحّد');
   assert.equal(content.includes("window.dispatchEvent(new CustomEvent<ContentRefreshEventDetail>('aani:content-refresh'"), true, '3) إطلاق الحدث');
   assert.equal(events.includes("eventTarget.addEventListener('aani:content-refresh', onContentRefresh)"), true, '4) مستمع الرئيسية/الريلز مسجّل');

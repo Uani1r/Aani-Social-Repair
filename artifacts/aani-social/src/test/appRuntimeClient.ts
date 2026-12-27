@@ -331,6 +331,18 @@ function takeFeedDelay(): number {
   return typeof next === 'number' && next > 0 ? next : 0;
 }
 
+/**
+ * تأخير اختباري ثابت لاستعلام posts (`__aaniPostsDelayMs`): يُبقي القائمة في
+ * حالة التحميل مدة معيّنة، لاختبار هيكل التحميل (Skeleton) قبل وصول المحتوى.
+ * لا يؤثر في الاختبارات التي لا تضبطه.
+ */
+function readPostsDelayMs(): number {
+  if (typeof window === 'undefined') return 0;
+  const holder = window as unknown as { __aaniPostsDelayMs?: unknown };
+  const value = holder.__aaniPostsDelayMs;
+  return typeof value === 'number' && value > 0 ? value : 0;
+}
+
 /** بنّاء استعلام لجدول posts من بيانات الاختبار (مع تأخير اختياري). */
 function feedFixtureBuilder(rows: AnyRecord[]): AnyRecord {
   const listResult: StubResult = { data: rows, error: null, count: rows.length };
@@ -1232,6 +1244,25 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       }
       if (table === 'posts' && config.reelsFixture) {
         const rows = reelsFixtureRows(currentAccount.id);
+        const postsDelay = readPostsDelayMs();
+        if (postsDelay > 0) {
+          const listResult: StubResult = { data: rows, error: null, count: rows.length };
+          const rowResult: StubResult = { data: rows[0], error: null };
+          const listGated = new Promise<StubResult>((resolve) => {
+            window.setTimeout(() => resolve(listResult), postsDelay);
+          });
+          const rowGated = new Promise<StubResult>((resolve) => {
+            window.setTimeout(() => resolve(rowResult), postsDelay);
+          });
+          const builder = makeBuilder(listResult, rowResult);
+          builder.then = (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
+            listGated.then(resolve, reject);
+          builder.catch = (reject: (reason: unknown) => unknown) => listGated.catch(reject);
+          builder.finally = (run: () => void) => listGated.finally(run);
+          builder.single = () => rowGated;
+          builder.maybeSingle = () => rowGated;
+          return builder;
+        }
         return makeBuilder(
           { data: rows, error: null, count: rows.length },
           { data: rows[0], error: null },

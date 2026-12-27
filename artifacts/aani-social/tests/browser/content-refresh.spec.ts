@@ -262,6 +262,52 @@ async function pullDown(
   });
 }
 
+/** قياس هندسة الشريط العلوي داخل نافذة العرض (boundingClientRect). */
+async function readTopBarGeometry(page: Page) {
+  return page.evaluate(() => {
+    const bar = document.querySelector<HTMLElement>('.unified-top-bar');
+    if (!bar) return null;
+    const rect = bar.getBoundingClientRect();
+    return {
+      top: rect.top,
+      bottom: rect.bottom,
+      height: rect.height,
+      viewportHeight: window.innerHeight,
+      scrollY: window.scrollY,
+    };
+  });
+}
+
+/** تمرير الصفحة إلى موضع يكون فيه الشريط العلوي مختفياً تماماً خارج نافذة العرض. */
+async function hideTopBarByScroll(page: Page, extraPx = 80): Promise<void> {
+  const height = await page.evaluate(
+    () => document.querySelector<HTMLElement>('.unified-top-bar')?.getBoundingClientRect().height ?? 0,
+  );
+  await page.evaluate(top => window.scrollTo(0, top), Math.ceil(height) + extraPx);
+  await expect.poll(
+    async () => {
+      const geometry = await readTopBarGeometry(page);
+      return Boolean(geometry && geometry.bottom <= 0 && geometry.scrollY > 0);
+    },
+    { timeout: 5_000 },
+  ).toBe(true);
+}
+
+/** تمرير الصفحة إلى موضع يكون فيه جزء من الشريط العلوي ظاهراً فقط (وباقي الصفحة مُمرَّر). */
+async function showTopBarPartiallyByScroll(page: Page, visiblePx = 36): Promise<void> {
+  const height = await page.evaluate(
+    () => document.querySelector<HTMLElement>('.unified-top-bar')?.getBoundingClientRect().height ?? 0,
+  );
+  await page.evaluate(top => window.scrollTo(0, top), Math.max(1, Math.ceil(height) - visiblePx));
+  await expect.poll(
+    async () => {
+      const geometry = await readTopBarGeometry(page);
+      return Boolean(geometry && geometry.top < 0 && geometry.bottom > 0 && geometry.scrollY > 2);
+    },
+    { timeout: 5_000 },
+  ).toBe(true);
+}
+
 /** حركة إصبع للأعلى تُخفي الهيدر (والشريط السفلي) — من أحداث Shell الحقيقية. */
 async function swipeUp(page: Page): Promise<string> {
   return touchDrag(page, {
@@ -458,7 +504,7 @@ async function readLayout(page: Page) {
 }
 
 test.describe('مؤشر تحديث Ani الموحّد', () => {
-  test('الرئيسية: السحب على منشورات المحتوى لا يحدّث المحتوى حتى عند أعلى الصفحة', async ({ page }) => {
+  test('الرئيسية: السحب على منشورات المحتوى عند أعلى الصفحة يحدّث المحتوى من أي منطقة', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openApp(page, '/feed', { feedPosts: 4 });
     await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
@@ -467,23 +513,23 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await installRefreshGate(page);
     const eventsAfterLoad = await refreshEvents(page);
 
-    // السحب على بطاقة منشور عند أعلى الصفحة: لا تحديث من منطقة المحتوى.
+    // السحب على بطاقة منشور عند أعلى الصفحة: يبدأ تحديثاً واحداً.
     await holdRefresh(page);
     const fromPost = await pullDown(page, '.post-card');
     test.skip(fromPost !== 'dispatched', `synthetic touch unavailable: ${fromPost}`);
     await releaseRefresh(page);
     await page.waitForTimeout(300);
-    expect(await refreshEvents(page), 'السحب على منشور لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    expect(await refreshEvents(page), 'السحب على منشور يبدأ تحديثاً').toBe(eventsAfterLoad + 1);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
     expect(await page.evaluate(() => window.scrollY), 'التمرير الطبيعي باقٍ عند الأعلى').toBe(0);
 
-    // ومنطقة المحتوى نفسها أيضاً: لا تحديث.
+    // ومنطقة المحتوى نفسها أيضاً: تحديث آخر عند أعلى الصفحة.
     await holdRefresh(page);
     const fromContent = await pullDown(page, '.new-view');
     test.skip(fromContent !== 'dispatched', `synthetic touch unavailable: ${fromContent}`);
     await releaseRefresh(page);
     await page.waitForTimeout(300);
-    expect(await refreshEvents(page), 'السحب على منطقة المحتوى لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    expect(await refreshEvents(page), 'السحب على منطقة المحتوى يبدأ تحديثاً').toBe(eventsAfterLoad + 2);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
     expect(await page.evaluate(() => window.scrollY), 'التمرير الطبيعي باقٍ').toBe(0);
     expect(errors).toEqual([]);
@@ -550,6 +596,60 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(errors).toEqual([]);
   });
 
+  test('الرئيسية: الضغط المفرد على أيقونتها النشطة من موضع تمرير متقدم يعيدها إلى الأعلى ويحدّث مرة واحدة', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 14 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    // موضع تمرير متقدم فعلاً في الرئيسية.
+    await page.evaluate(() => window.scrollTo(0, 320));
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
+      .toBeGreaterThan(0);
+    // التمرير للأسفل يخفي الشريط السفلي؛ حركة قصيرة للأعلى تُظهره ليبقى قابلاً
+    // للنقر بينما الصفحة ما زالت بعيدة عن أعلاها.
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(true);
+    await page.evaluate(() => window.scrollTo(0, 300));
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(false);
+    const scrollBeforeTap = await page.evaluate(() => window.scrollY);
+    expect(scrollBeforeTap, 'الصفحة مُمرَّرة بعيداً عن أعلاها قبل الضغط').toBeGreaterThan(0);
+
+    // ضغطة واحدة على الأيقونة النشطة، ثم انتظار مهلة 450ms كاملة.
+    await holdRefresh(page);
+    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click();
+    await page.waitForTimeout(600);
+
+    expect(await refreshEvents(page), 'الضغط المفرد نفّذ طلب تحديث واحداً فقط').toBe(1);
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page), 'لا طلب ثانٍ بعد اكتمال التحديث').toBe(1);
+
+    // العودة إلى أعلى الصفحة وظهور الشريط العلوي والقصص كاملين.
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+    await expect(page.locator(TOP_BAR)).toBeVisible();
+    await expect(page.locator(STORY_STRIP)).toBeVisible();
+
+    // موضع التمرير القديم لا يُستعاد بعد التحديث.
+    await page.waitForTimeout(600);
+    expect(await refreshEvents(page), 'الضغط المفرد لا يكرر الطلب').toBe(1);
+    expect(await page.evaluate(() => window.scrollY), 'لا استعادة لموضع التمرير القديم').toBe(0);
+    const feedStorage = await page.evaluate(
+      key => window.sessionStorage.getItem(key),
+      `aani:feed-scroll:${ACCOUNT_A_ID}`,
+    );
+    expect(Number(feedStorage ?? 0), 'موضع تمرير الرئيسية المحفوظ صُفّر').toBe(0);
+    expect(errors).toEqual([]);
+  });
+
   test('الرئيسية: الضغط المزدوج على أيقونتها يحدّث مرة واحدة ويعيد التمرير إلى أعلى الصفحة بعد اكتمال التحديث', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openApp(page, '/feed', { feedPosts: 14 });
@@ -558,7 +658,8 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await installRefreshGate(page);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
 
-    // الضغط مرة واحدة على الأيقونة النشطة: لا تحديث ولا تغيير في موضع التمرير.
+    // الضغط مرة واحدة على الأيقونة النشطة: تحديث بضغطة واحدة وعودة إلى أعلى
+    // الصفحة، بلا تغيير في موضع التمرير بعد التحديث (لا موضع قديم مستعاد).
     await page.evaluate(() => window.scrollTo(0, 320));
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
       .toBeGreaterThan(0);
@@ -574,24 +675,51 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
       () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
       { timeout: 5_000 },
     ).toBe(false);
+    await holdRefresh(page);
     await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click();
-    await page.waitForTimeout(600);
-    expect(await refreshEvents(page), 'الضغط المفرد لا يبدأ تحديثاً').toBe(0);
-    await expect(page.locator(INDICATOR)).toHaveCount(0);
-    expect(await page.evaluate(() => window.scrollY), 'الضغط المفرد لا يغيّر موضع التمرير').toBeGreaterThan(0);
+    // طلب واحد لا اثنان: الضغطة المفردة وحدها تبدأ التحديث (المؤقّت 450ms).
+    await expect.poll(() => refreshEvents(page), { timeout: 5_000 }).toBe(1);
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page), 'الضغط المفرد طلب تحديثاً واحداً').toBe(1);
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+    await expect(page.locator(TOP_BAR)).toBeVisible();
+    await expect(page.locator(STORY_STRIP)).toBeVisible();
+
+    // ثم من منتصف المنشورات: الضغط مرة واحدة يعيد الصفحة إلى بدايتها ويحدّث.
+    await page.evaluate(() => window.scrollTo(0, 320));
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
+      .toBeGreaterThan(0);
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(true);
+    await page.evaluate(() => window.scrollTo(0, 300));
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(false);
 
     const before = await queryCounts(page);
     await holdRefresh(page);
     await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).dblclick();
     await expectIndicatorVisible(page);
     await expect(page.locator(INDICATOR)).toHaveClass(/is-below-header/);
-    // أثناء الجلب (قبل اكتماله) لا تُعاد الصفحة إلى الأعلى بعد.
-    expect(await page.evaluate(() => window.scrollY), 'إعادة الأعلى بعد اكتمال التحديث لا قبله')
-      .toBeGreaterThan(0);
+    // الضغطة الأولى بدأت التحديث فوراً (يُقفل الطلب), والثانية ألغت مؤقّت
+    // الضغط المفرد: الجلب التالي هو نفسه المعلّق — لا طلب ثانٍ للضغطة الواحدة.
+    const held = await page.evaluate(() => Boolean((window as unknown as {
+      __aaniRefreshGate?: unknown;
+    }).__aaniRefreshGate));
+    expect(held, 'الضغط المزدوج: دورة واحدة معلّقة لا اثنتان').toBe(true);
+    const requestsBeforeRelease = await refreshEvents(page);
 
     await releaseRefresh(page);
     await expectIndicatorHidden(page);
-    expect(await refreshEvents(page), 'الضغط المزدوج طلب تحديثاً واحداً').toBe(1);
+    // الضغطة الثانية (المنتهية) لا تبدأ طلباً ثانياً بعد إلغاء المؤقّت.
+    await page.waitForTimeout(600);
+    const requestsAfterDblclick = await refreshEvents(page);
+    expect(requestsAfterDblclick, 'الضغطة الثانية ألغت مؤقّت المفردة فلا طلب ثانٍ').toBe(requestsBeforeRelease);
     const after = await queryCounts(page);
     expect(after.posts ?? 0, 'الرئيسية أعادت جلب المنشورات').toBeGreaterThanOrEqual((before.posts ?? 0) + 1);
     // بعد اكتمال التحديث: الرئيسية تعود إلى أعلاها فعلياً ويظهر الشريط والقصص كاملين.
@@ -813,7 +941,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(errors).toEqual([]);
   });
 
-  test('الرئيسية: السحب من منتصف المنشورات لا يحدث المحتوى', async ({ page }) => {
+  test('الرئيسية: الشريط العلوي مختفٍ + السحب من منتصف المنشورات لا يحدث المحتوى', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openApp(page, '/feed', { feedPosts: 14 });
     await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
@@ -821,18 +949,44 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await installRefreshGate(page);
     const eventsAfterLoad = await refreshEvents(page);
 
-    // منتصف المنشورات: الصفحة ليست عند بدايتها فالسحب للأسفل تمرير طبيعي.
-    await page.evaluate(() => window.scrollTo(0, 300));
-    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
-      .toBeGreaterThan(0);
+    // الشريط العلوي مختفٍ فعلياً خارج نافذة العرض: السحب من منتصف المنشورات
+    // تمرير طبيعي بلا تحديث، حتى لو كانت الصفحة مُمرَّرة بعيداً.
+    await hideTopBarByScroll(page);
+    const scrollBefore = await page.evaluate(() => window.scrollY);
     await holdRefresh(page);
-    const dispatched = await pullDown(page, '.new-view', { resetScroll: false });
+    const dispatched = await pullDown(page, '.new-view .post-card', { resetScroll: false, fromY: 300, toY: 460 });
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await page.waitForTimeout(300);
-    expect(await refreshEvents(page), 'السحب من منتصف Feed لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    expect(await refreshEvents(page), 'الشريط مختفٍ: السحب من منتصف Feed لا يبدأ تحديثاً').toBe(eventsAfterLoad);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
     // التمرير الطبيعي محفوظ: الموضع لم يُصفَّر ولم يُمنع.
-    expect(await page.evaluate(() => window.scrollY), 'موضع Feed منتصف المنشورات باقٍ').toBeGreaterThan(0);
+    expect(await page.evaluate(() => window.scrollY), 'موضع Feed منتصف المنشورات باقٍ').toBe(scrollBefore);
+    expect(errors).toEqual([]);
+  });
+
+  test('الرئيسية: الشريط العلوي مختفٍ + السحب رجوعاً نحو منشور سابق لا يحدث المحتوى', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 14 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    const eventsAfterLoad = await refreshEvents(page);
+
+    // تمرير أعمق: الشريط مختفٍ، والسحب للأسفل يعود نحو منشور سابق بلا تحديث.
+    await hideTopBarByScroll(page, 220);
+    const scrollBefore = await page.evaluate(() => window.scrollY);
+    await holdRefresh(page);
+    const dispatched = await touchDrag(page, {
+      targetSelector: '.new-view .post-card',
+      from: { x: 180, y: 300 },
+      to: { x: 180, y: 470 },
+      steps: 6,
+    });
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'الشريط مختفٍ: الرجوع نحو منشور سابق لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(await page.evaluate(() => window.scrollY), 'موضع التمرير باقٍ').toBe(scrollBefore);
     expect(errors).toEqual([]);
   });
 
@@ -858,7 +1012,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(errors).toEqual([]);
   });
 
-  test('إيماءة بدأت بعيداً عن البداية لا تحدّث ولو انتهت عند أعلى الصفحة', async ({ page }) => {
+  test('الرئيسية: الشريط مختفٍ عند بداية اللمسة ثم يظهر أثناء السحب لا يحدث المحتوى', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openApp(page, '/feed', { feedPosts: 14 });
     await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
@@ -866,21 +1020,82 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await installRefreshGate(page);
     const eventsAfterLoad = await refreshEvents(page);
 
-    // نبدأ اللمسة والصفحة في منتصف المحتوى، ثم تعود الصفحة إلى الأعلى داخل
-    // الإيماءة نفسها قبل رفع الإصبع: الشرط يُفحص عند بدء اللمسة وحدها.
-    await page.evaluate(() => window.scrollTo(0, 320));
-    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
-      .toBeGreaterThan(0);
+    // نبدأ اللمسة والشريط مختفٍ تماماً، ثم تعود الصفحة إلى الأعلى داخل الإيماءة
+    // نفسها فيظهر الشريط قبل رفع الإصبع: الشرط يُفحص عند بداية اللمسة وحدها.
+    await hideTopBarByScroll(page);
+    const hiddenAtStart = await readTopBarGeometry(page);
+    expect(hiddenAtStart, 'الشريط مختفٍ قبل بداية اللمسة').not.toBeNull();
+    expect(hiddenAtStart!.bottom, 'الشريط خارج نافذة العرض عند بداية اللمسة').toBeLessThanOrEqual(0);
     await holdRefresh(page);
-    const dispatched = await pullDown(page, TOP_BAR, {
+    const dispatched = await pullDown(page, '.new-view .post-card', {
       resetScroll: false,
+      fromY: 300,
+      toY: 470,
       scrollToTopAfterStart: true,
     });
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     expect(await page.evaluate(() => window.scrollY), 'الإيماءة انتهت والصفحة في أعلاها').toBe(0);
+    const shownDuring = await readTopBarGeometry(page);
+    expect(shownDuring, 'الشريط ظهر أثناء الإيماءة').not.toBeNull();
+    expect(shownDuring!.bottom, 'جزء من الشريط صار داخل نافذة العرض').toBeGreaterThan(0);
     await page.waitForTimeout(300);
-    expect(await refreshEvents(page), 'إيماءة بدأت بعيداً لا تبدأ تحديثاً').toBe(eventsAfterLoad);
+    expect(await refreshEvents(page), 'الشريط كان مختفياً عند البداية فلا تحديث').toBe(eventsAfterLoad);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('الرئيسية: الشريط ظاهر جزئياً + السحب من منتصف الشاشة يحدّث مرة واحدة ويعيد إلى الأعلى بدفعة جديدة', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 14 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    const before = await queryCounts(page);
+
+    // دفعة جديدة من المصدر: يجب أن تُطبَّق على المحتوى بعد اكتمال دورة التحديث.
+    await page.evaluate((rows) => {
+      (window as unknown as { __aaniFeedFixture?: unknown }).__aaniFeedFixture = rows;
+    }, [feedRow(99)]);
+
+    // الشريط ظاهر بجزء منه فقط، والصفحة مُمرَّرة أكثر من 2px.
+    await showTopBarPartiallyByScroll(page);
+    const geometry = await readTopBarGeometry(page);
+    expect(geometry, 'الشريط العلوي مرسوم').not.toBeNull();
+    expect(geometry!.top, 'أعلى الشريط خارج الشاشة').toBeLessThan(0);
+    expect(geometry!.bottom, 'جزء من الشريط ظاهر داخل الشاشة').toBeGreaterThan(0);
+    expect(geometry!.scrollY, 'الصفحة مُمرَّرة أكثر من 2px').toBeGreaterThan(2);
+
+    await holdRefresh(page);
+    const scrollBefore = await page.evaluate(() => window.scrollY);
+    expect(scrollBefore, 'الصفحة بعيدة عن أعلاها قبل الإيماءة').toBeGreaterThan(2);
+    const dispatched = await touchDrag(page, {
+      targetSelector: '.new-view .post-card',
+      from: { x: 180, y: 300 },
+      to: { x: 180, y: 460 },
+      steps: 6,
+    });
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await expect.poll(() => refreshEvents(page), { timeout: 5_000 }).toBe(1);
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page), 'السحب مع ظهور جزئي للشريط طلب تحديثاً واحداً').toBe(1);
+
+    // بعد اكتمال الجلب: المحتوى الجديد مطبّق، والعودة إلى أعلى الخلاصة والشريط
+    // والقصص ظاهران، وموضع التمرير القديم لا يُستعاد.
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+    await expect(page.locator(TOP_BAR)).toBeVisible();
+    await expect(page.locator(STORY_STRIP)).toBeVisible();
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 99$/ })).toBeVisible({ timeout: 15_000 });
+    const after = await queryCounts(page);
+    expect(after.posts ?? 0, 'الخلاصة أعادت الجلب من المصدر').toBeGreaterThan((before.posts ?? 0) + 1);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.scrollY), 'موضع التمرير القديم لم يُستعد').toBe(0);
+    const feedStorage = await page.evaluate(
+      key => window.sessionStorage.getItem(key),
+      `aani:feed-scroll:${ACCOUNT_A_ID}`,
+    );
+    expect(Number(feedStorage ?? 0), 'ذاكرة موضع تمرير الخلاصة صُفّرت').toBe(0);
     expect(errors).toEqual([]);
   });
 
@@ -1213,6 +1428,8 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
   });
 
   test('لا تحديث بالسحب الأفقي ولا باللمس على زر أو حقل', async ({ page }) => {
+    // زر الإضافة في الهيدر زر تفاعلي (إجراؤه افتتاح قائمة النشر) — اللمس عليه
+    // لا يبدأ سحب تحديث، والتمرير من منطقة المحتوى هو الذي يبدأ التحديث.
     const errors = collectPageErrors(page);
     await openApp(page, '/feed');
     await installRefreshGate(page);
@@ -1318,6 +1535,314 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
         await expect(page.locator('.new-view .text-pink-400')).toHaveCount(0);
       }
     }
+    expect(errors).toEqual([]);
+  });
+
+  test('الريلز: هيكل التحميل (Skeleton) يطابق هندسة الريل الحقيقية في مواضعها وأحجامها', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    // أزرار الريل الحقيقية: خمس مجموعات .reel-sidebar-button (إعجاب وتعليقات
+    // وإعادة نشر ومشاركة وحفظ) بدل أزرارها الداخلية.
+    const REAL_ACTION_BUTTONS = '.reel-actions-float > .reel-sidebar-button';
+    // تأخير جلب posts يُبقي الهيكل ظاهراً بعد انتهاء شاشة الترحيب حتى يُقاس.
+    await page.addInitScript(() => {
+      window.localStorage.clear();
+      window.sessionStorage.clear();
+      (window as unknown as { __aaniPostsDelayMs?: number }).__aaniPostsDelayMs = 8000;
+    });
+    await page.goto('/reels?reels=1&auth=user', { waitUntil: 'domcontentloaded' });
+    await waitForWelcomeToPass(page);
+    await expect(page.locator('main.main-content')).toHaveCount(1, { timeout: 30_000 });
+
+    // 1) أثناء التحميل: الهيكل مرسوم في المواضع نفسها التي ستظهر فيها العناصر الحقيقية.
+    const skeleton = page.locator('.reels-container [role="status"][aria-label="جارٍ تحميل الريلز"] .reel-slide');
+    await expect(skeleton).toHaveCount(1, { timeout: 15_000 });
+    const skeletonBoxes = await page.evaluate(() => {
+      const slide = document.querySelector<HTMLElement>(
+        '.reels-container [role="status"][aria-label="جارٍ تحميل الريلز"] .reel-slide',
+      );
+      if (!slide) return null;
+      const rectOf = (element: Element | null) => {
+        if (!element) return null;
+        const box = element.getBoundingClientRect();
+        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height };
+      };
+      const actions = slide.querySelector<HTMLElement>('.reel-actions-float');
+      const accountRow = slide.querySelector<HTMLElement>('.reel-account-row');
+      return {
+        slide: rectOf(slide),
+        topBar: rectOf(slide.querySelector('.reel-top-bar')),
+        topButton: rectOf(slide.querySelector('.reel-top-bar .reel-top-button, .reel-top-bar .skeleton-box')),
+        actions: rectOf(actions),
+        actionItems: Array.from(actions?.querySelectorAll('.reel-sidebar-button') ?? []).map(item => rectOf(item)),
+        accountRow: rectOf(accountRow),
+        avatar: rectOf(accountRow?.querySelector('.reel-avatar-frame') ?? null),
+        nameRow: rectOf(accountRow?.querySelector('.user-identity-name-row') ?? null),
+        name: rectOf(accountRow?.querySelector('.user-identity-name-row .user-identity-name') ?? null),
+        badge: rectOf(accountRow?.querySelector('.user-identity-name-row .user-identity-badge') ?? null),
+        badgeMark: rectOf(accountRow?.querySelector('.user-identity-name-row .user-identity-badge .skeleton-box') ?? null),
+        username: rectOf(accountRow?.querySelector('.user-identity-meta .user-identity-username') ?? null),
+        flowPanel: rectOf(slide.querySelector('.reel-flow-panel')),
+        caption: rectOf(slide.querySelector('.reel-caption-row .reel-caption-preview')),
+        timeline: rectOf(slide.querySelector('.absolute.inset-x-0.bottom-0.z-40')),
+      };
+    });
+    test.skip(!skeletonBoxes, 'الهيكل غير مرسوم');
+    expect(skeletonBoxes!.topBar, 'صف الأزرار العلوي في الهيكل').not.toBeNull();
+    expect(skeletonBoxes!.topButton, 'زر علوي في الهيكل').not.toBeNull();
+    expect(skeletonBoxes!.actions, 'عمود الأزرار العائمة في الهيكل').not.toBeNull();
+    expect(skeletonBoxes!.actionItems.length, 'أزرار التفاعل الخمسة في الهيكل').toBe(5);
+    expect(skeletonBoxes!.avatar, 'صورة الحساب في الهيكل').not.toBeNull();
+    expect(skeletonBoxes!.flowPanel, 'لوحة الوصف في الهيكل').not.toBeNull();
+    expect(skeletonBoxes!.caption, 'سطر الوصف في الهيكل').not.toBeNull();
+
+    // 1-ب) صف الحساب في الهيكل: بنية PostHeaderIdentity نفسها — صورة الحساب ثم
+    // صف الاسم وبجواره شارة التوثيق، ثم اسم المستخدم أسفله داخل هوية الحساب.
+    const skeletonAccount = await page.evaluate(() => {
+      const row = document.querySelector<HTMLElement>(
+        '.reels-container [role="status"][aria-label="جارٍ تحميل الريلز"] .reel-account-row',
+      );
+      if (!row) return null;
+      const nameRow = row.querySelector<HTMLElement>('.user-identity-name-row');
+      const nameBox = nameRow?.querySelector<HTMLElement>('.user-identity-name') ?? null;
+      const badge = nameRow?.querySelector<HTMLElement>('.user-identity-badge') ?? null;
+      const meta = row.querySelector<HTMLElement>('.user-identity-meta');
+      const username = meta?.querySelector<HTMLElement>('.user-identity-username') ?? null;
+      return {
+        avatar: Boolean(row.querySelector('.reel-avatar-frame')),
+        name: Boolean(nameBox),
+        badge: Boolean(badge),
+        badgeInsideNameRow: Boolean(nameRow && badge && nameRow.contains(badge)),
+        badgeNextToName: Boolean(nameBox && badge && nameBox.nextElementSibling === badge),
+        username: Boolean(username),
+        usernameInsideMeta: Boolean(meta && username && username.parentElement === meta),
+        usernameAfterNameRow: Boolean(nameRow && username && nameRow.nextElementSibling === username),
+      };
+    });
+    expect(skeletonAccount, 'صف الحساب مرسوم في الهيكل').not.toBeNull();
+    expect(skeletonAccount!.avatar, 'هيكل صورة الحساب في صف الحساب').toBe(true);
+    expect(skeletonAccount!.name, 'هيكل اسم الحساب في صف الحساب').toBe(true);
+    expect(skeletonAccount!.badge, 'هيكل شارة التوثيق في صف الحساب').toBe(true);
+    expect(skeletonAccount!.badgeInsideNameRow, 'شارة التوثيق داخل صف الاسم').toBe(true);
+    expect(skeletonAccount!.badgeNextToName, 'شارة التوثيق ملاصقة للاسم بعده مباشرة').toBe(true);
+    expect(skeletonAccount!.username, 'هيكل اسم المستخدم في صف الحساب').toBe(true);
+    expect(skeletonAccount!.usernameInsideMeta, 'اسم المستخدم داخل هوية الحساب').toBe(true);
+    expect(skeletonAccount!.usernameAfterNameRow, 'اسم المستخدم بعد صف الاسم في الهوية').toBe(true);
+    // موضع الشارة كما في UserIdentity: بعد الاسم بفاصل 4px وفي منتصف ارتفاع سطره.
+    expect(
+      Math.abs((skeletonBoxes!.name!.left - skeletonBoxes!.badge!.right) - 4),
+      'شارة التوثيق بعد الاسم بفاصل 4px',
+    ).toBeLessThanOrEqual(1.5);
+    expect(
+      Math.abs(
+        ((skeletonBoxes!.badge!.top + skeletonBoxes!.badge!.bottom) / 2)
+        - ((skeletonBoxes!.name!.top + skeletonBoxes!.name!.bottom) / 2),
+      ),
+      'شارة التوثيق في منتصف ارتفاع سطر الاسم',
+    ).toBeLessThanOrEqual(1.5);
+    expect(skeletonBoxes!.badgeMark, 'دائرة شارة التوثيق مرسومة').not.toBeNull();
+    expect(skeletonBoxes!.badgeMark!.width, 'حجم الشارة بحجم شارة VerifiedBadge (1.05em من 15px)').toBeGreaterThan(12);
+    expect(skeletonBoxes!.badgeMark!.width, 'حجم الشارة بحجم شارة VerifiedBadge (1.05em من 15px)').toBeLessThanOrEqual(20);
+    // اسم المستخدم أسفل صف الاسم داخل صف الحساب.
+    expect(skeletonBoxes!.username!.top, 'اسم المستخدم أسفل صف الاسم').toBeGreaterThanOrEqual(skeletonBoxes!.nameRow!.bottom - 1);
+    expect(skeletonBoxes!.username!.right, 'اسم المستخدم داخل صف الحساب أفقياً')
+      .toBeLessThanOrEqual(skeletonBoxes!.accountRow!.right + 1);
+    expect(skeletonBoxes!.username!.left, 'اسم المستخدم داخل صف الحساب أفقياً')
+      .toBeGreaterThanOrEqual(skeletonBoxes!.accountRow!.left - 1);
+
+    // 2) بعد وصول المحتوى: الريل الحقيقي في المواضع نفسها.
+    await expect(skeleton, 'انتهى التحميل وحلّ الريل الحقيقي').toHaveCount(0, { timeout: 30_000 });
+    await expect(page.locator('.reels-container .reel-slide').first()).toBeVisible({ timeout: 30_000 });
+    // الشريحة الحقيقية الأولى وحدها (الصفحة تركّب عدة شرائح دفعة واحدة).
+    const realActions = page.locator('.reels-container .reel-slide:has(.reel-actions-float)').first()
+      .locator(REAL_ACTION_BUTTONS);
+    await expect.poll(
+      () => realActions.count(),
+      { timeout: 30_000 },
+    ).toBe(5);
+    const realBoxes = await page.evaluate((buttonSelector) => {
+      const slides = Array.from(document.querySelectorAll<HTMLElement>('.reels-container .reel-slide'));
+      const slide = slides.find(element => element.querySelector('.reel-actions-float'));
+      if (!slide) return null;
+      const rectOf = (element: Element | null) => {
+        if (!element) return null;
+        const box = element.getBoundingClientRect();
+        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height };
+      };
+      const actions = slide.querySelector<HTMLElement>('.reel-actions-float');
+      return {
+        slide: rectOf(slide),
+        topBar: rectOf(slide.querySelector('.reel-top-bar')),
+        topButton: rectOf(slide.querySelector('.reel-top-bar .reel-top-button')),
+        actions: rectOf(actions),
+        // كل مجموعة تفاعل حقيقية (.reel-sidebar-button) لموضعها وحجمها.
+        actionItems: Array.from(slide.querySelectorAll(buttonSelector)).map(item => rectOf(item)),
+        accountRow: rectOf(slide.querySelector('.reel-account-row')),
+        avatar: rectOf(slide.querySelector('.reel-avatar-frame')),
+        nameRow: rectOf(slide.querySelector('.user-identity-name-row')),
+        name: rectOf(slide.querySelector('.user-identity-name-row .user-identity-name')),
+        username: rectOf(slide.querySelector('.user-identity-meta .user-identity-username')),
+        flowPanel: rectOf(slide.querySelector('.reel-flow-panel')),
+        caption: rectOf(slide.querySelector('.reel-caption-row .reel-caption-preview')),
+        timeline: rectOf(slide.querySelector('.feed-video-timeline')),
+      };
+    }, REAL_ACTION_BUTTONS);
+    expect(realBoxes, 'الريل الحقيقي مرسوم').not.toBeNull();
+    expect(realBoxes!.actionItems.length, 'أزرار التفاعل الحقيقية الخمسة').toBe(5);
+
+    const close = (a: number, b: number, tolerance = 2) => Math.abs(a - b) <= tolerance;
+    const box = (value: { top: number; bottom: number; height: number; width: number } | null) =>
+      value ? `t=${value.top.toFixed(1)} b=${value.bottom.toFixed(1)} h=${value.height.toFixed(1)} w=${value.width.toFixed(1)}` : 'null';
+    const diagnostics = [
+      `avatar sk[${box(skeletonBoxes!.avatar)}] real[${box(realBoxes!.avatar)}]`,
+      `row sk[${box(skeletonBoxes!.accountRow)}] real[${box(realBoxes!.accountRow)}]`,
+      `flow sk[${box(skeletonBoxes!.flowPanel)}] real[${box(realBoxes!.flowPanel)}]`,
+      `nameRow sk[${box(skeletonBoxes!.nameRow)}] real[${box(realBoxes!.nameRow)}]`,
+      `name sk[${box(skeletonBoxes!.name)}] real[${box(realBoxes!.name)}]`,
+      `username sk[${box(skeletonBoxes!.username)}] real[${box(realBoxes!.username)}]`,
+      `badge sk[${box(skeletonBoxes!.badge)}]`,
+      `caption sk[${box(skeletonBoxes!.caption)}] real[${box(realBoxes!.caption)}]`,
+    ].join(' | ');
+    expect(close(skeletonBoxes!.slide.top, realBoxes!.slide.top), 'علو الشريحة').toBe(true);
+    expect(close(skeletonBoxes!.slide.height, realBoxes!.slide.height), 'ارتفاع الشريحة').toBe(true);
+    expect(close(skeletonBoxes!.actions.right, realBoxes!.actions!.right), 'حافة عمود الأزرار اليمنى').toBe(true);
+    expect(close(skeletonBoxes!.actions.bottom, realBoxes!.actions!.bottom), 'أسفل عمود الأزرار').toBe(true);
+    expect(close(skeletonBoxes!.actions.width, realBoxes!.actions!.width), 'عرض عمود الأزرار').toBe(true);
+    for (let index = 0; index < 5; index += 1) {
+      const sk = skeletonBoxes!.actionItems[index];
+      const real = realBoxes!.actionItems[index];
+      expect(close(sk.top, real.top), `موضع الزر ${index + 1} الرأسي`).toBe(true);
+      expect(close(sk.bottom, real.bottom), `حد الزر ${index + 1} السفلي`).toBe(true);
+      expect(close(sk.left, real.left), `حافة الزر ${index + 1} اليسرى`).toBe(true);
+    }
+    expect(close(skeletonBoxes!.avatar.width, realBoxes!.avatar!.width), 'عرض صورة الحساب').toBe(true);
+    expect(close(skeletonBoxes!.avatar.height, realBoxes!.avatar!.height), 'ارتفاع صورة الحساب').toBe(true);
+    expect(close(skeletonBoxes!.avatar.top, realBoxes!.avatar!.top), `موضع صورة الحساب — ${diagnostics}`).toBe(true);
+    expect(close(skeletonBoxes!.accountRow.width, realBoxes!.accountRow!.width), 'عرض صف الحساب').toBe(true);
+    expect(close(skeletonBoxes!.nameRow!.top, realBoxes!.nameRow!.top), `بداية صف الاسم في موضعها — ${diagnostics}`).toBe(true);
+    expect(close(skeletonBoxes!.name!.top, realBoxes!.name!.top), `موضع الاسم الرأسي — ${diagnostics}`).toBe(true);
+    expect(close(skeletonBoxes!.username!.top, realBoxes!.username!.top), `موضع اسم المستخدم الرأسي — ${diagnostics}`).toBe(true);
+    expect(close(skeletonBoxes!.flowPanel.top, realBoxes!.flowPanel!.top), 'موضع لوحة الوصف').toBe(true);
+    expect(close(skeletonBoxes!.flowPanel.height, realBoxes!.flowPanel!.height), `ارتفاع لوحة الوصف — ${diagnostics}`).toBe(true);
+    expect(close(skeletonBoxes!.caption!.top, realBoxes!.caption!.top), 'موضع سطر الوصف').toBe(true);
+    expect(close(skeletonBoxes!.topBar.top, realBoxes!.topBar!.top), 'موضع الشريط العلوي').toBe(true);
+    expect(close(skeletonBoxes!.topBar.left, realBoxes!.topBar!.left), 'حافة الشريط العلوي').toBe(true);
+    expect(close(skeletonBoxes!.topBar.right, realBoxes!.topBar!.right), 'الحافة الأخرى للشريط العلوي').toBe(true);
+    expect(close(skeletonBoxes!.topButton.width, realBoxes!.topButton!.width), 'حجم الزر العلوي').toBe(true);
+    expect(close(skeletonBoxes!.topButton.height, realBoxes!.topButton!.height), 'ارتفاع الزر العلوي').toBe(true);
+    expect(skeletonBoxes!.timeline, 'شريط تقدم الفيديو في الهيكل').not.toBeNull();
+    expect(close(skeletonBoxes!.timeline!.bottom, skeletonBoxes!.flowPanel!.top, 1), 'شريط التقدم أسفل مساحة الوسيط').toBe(true);
+    expect(close(skeletonBoxes!.timeline!.height, 3, 0.5), 'سماكة شريط التقدم 3px').toBe(true);
+    expect(close(skeletonBoxes!.timeline!.left, skeletonBoxes!.slide.left, 1), 'شريط التقدم بعرض الشريحة').toBe(true);
+    if (realBoxes!.timeline) {
+      expect(close(skeletonBoxes!.timeline!.top, realBoxes!.timeline.top), 'موضع شريط التقدم').toBe(true);
+      expect(close(skeletonBoxes!.timeline!.height, realBoxes!.timeline.height), 'سماكة شريط التقدم').toBe(true);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test('الرئيسية: الشريط ظاهر بالكامل + السحب من أي مساحة غير تفاعلية يحدّث مرة واحدة', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 4 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    const eventsAfterLoad = await refreshEvents(page);
+
+    // السحب للتحديث من أي مساحة غير تفاعلية على الشاشة عندما يكون الشريط
+    // العلوي ظاهراً بالكامل: منتصف المحتوى، يميناً، يساراً، فوق منشور، على
+    // المساحة الفارغة، وعلى خلفية الشريط العلوي نفسه. المستثنى فقط الأزرار
+    // والروابط والحقول والحوارات والقصص.
+    const feedTargets: Array<{ name: string; selector: string; from: { x: number; y: number }; to: { x: number; y: number } }> = [
+      { name: 'منتصف الشاشة', selector: '.new-view', from: { x: 180, y: 300 }, to: { x: 180, y: 440 } },
+      { name: 'يمين الشاشة', selector: '.new-view', from: { x: 330, y: 300 }, to: { x: 330, y: 440 } },
+      { name: 'يسار الشاشة', selector: '.new-view', from: { x: 20, y: 300 }, to: { x: 20, y: 440 } },
+      { name: 'فوق منشور', selector: '.new-view .post-card', from: { x: 180, y: 320 }, to: { x: 180, y: 460 } },
+      { name: 'المساحة الفارغة', selector: '.new-view', from: { x: 180, y: 560 }, to: { x: 180, y: 700 } },
+      { name: 'خلفية الشريط العلوي', selector: TOP_BAR, from: { x: 180, y: 30 }, to: { x: 180, y: 190 } },
+    ];
+    for (const target of feedTargets) {
+      // القائمة عادت بعد انتهاء التحديث السابق (كانت حالة تحميل أثناء الجلب).
+      await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 15_000 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const bar = await readTopBarGeometry(page);
+      expect(bar, `${target.name}: الشريط العلوي مرسوم`).not.toBeNull();
+      expect(bar!.top, `${target.name}: الشريط ظاهر بالكامل من الأعلى`).toBeGreaterThanOrEqual(-1);
+      expect(bar!.bottom, `${target.name}: الشريط ظاهر بالكامل داخل الشاشة`).toBeGreaterThan(0);
+      expect(bar!.bottom, `${target.name}: الشريط كامل داخل الشاشة`).toBeLessThanOrEqual(bar!.viewportHeight + 1);
+      await holdRefresh(page);
+      const result = await touchDrag(page, {
+        targetSelector: target.selector,
+        from: target.from,
+        to: target.to,
+        steps: 6,
+      });
+      test.skip(result !== 'dispatched', `synthetic touch unavailable: ${result}`);
+      await expect.poll(
+        () => page.evaluate(() => (window as unknown as { __aaniRefreshEvents?: number }).__aaniRefreshEvents ?? 0),
+        { timeout: 5_000 },
+      ).toBe(eventsAfterLoad + feedTargets.indexOf(target) + 1);
+      await releaseRefresh(page);
+      await expectIndicatorHidden(page);
+      expect(await page.evaluate(() => window.scrollY), `${target.name}: لا تمرير بسبب الإيماءة`).toBe(0);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test('تعطيل التفاعل: السحب القصير والافقي لا يحدّث والأزرار والروابط تعمل بلمسة واحدة', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 4 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    const eventsAfterLoad = await refreshEvents(page);
+
+    // سحب قصير (أقل من عتبة 72px): لا تحديث.
+    await holdRefresh(page);
+    const short = await touchDrag(page, {
+      targetSelector: '.new-view',
+      from: { x: 180, y: 300 },
+      to: { x: 180, y: 340 },
+      steps: 4,
+    });
+    test.skip(short !== 'dispatched', `synthetic touch unavailable: ${short}`);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'السحب القصير لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    // سحب أفقي (Δx كبير، Δy أقل من 0.55 من المحور): لا تحديث.
+    await holdRefresh(page);
+    const horizontal = await touchDrag(page, {
+      targetSelector: '.new-view',
+      from: { x: 20, y: 300 },
+      to: { x: 300, y: 380 },
+      steps: 6,
+    });
+    test.skip(horizontal !== 'dispatched', `synthetic touch unavailable: ${horizontal}`);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'السحب الأفقي لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    // عنصر تفاعلي: رابط/زر داخل المحتوى يبقى يعمل بلمسة واحدة (ولا يتحول لسحب تحديث).
+    const likeButton = page.locator('.post-card button[aria-label="إعجاب"], .post-card button[aria-label="إلغاء الإعجاب"]').first();
+    await expect(likeButton).toBeVisible({ timeout: 15_000 });
+    await likeButton.click();
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(await refreshEvents(page), 'الضغط على زر لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+
+    // رابط داخل المنشور: السحب الذي يبدأ منه لا يبدأ تحديثاً (منطقة تفاعلية مستثناة).
+    const profileLink = page.locator('.post-card a[href^="/profile/"]').first();
+    await expect(profileLink).toBeVisible({ timeout: 15_000 });
+    await holdRefresh(page);
+    const fromLink = await touchDrag(page, {
+      targetSelector: '.post-card a[href^="/profile/"]',
+      from: { x: 180, y: 300 },
+      to: { x: 180, y: 460 },
+      steps: 6,
+    });
+    test.skip(fromLink !== 'dispatched', `synthetic touch unavailable: ${fromLink}`);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'اللمس على رابط لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    await releaseRefresh(page);
     expect(errors).toEqual([]);
   });
 

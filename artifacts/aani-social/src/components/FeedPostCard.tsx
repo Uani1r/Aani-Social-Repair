@@ -699,6 +699,42 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
         );
       })()}
 
+      {/* وصف منشورات الصور والفيديو ووسومها: بعد الوسيط وشريط الصوت وقبل الخط الفاصل والأزرار */}
+      {(() => {
+        if (post.type === 'text') return null;
+        const hideMentions = true;
+        const showMetadata = hasVisiblePostTags(post, hideMentions);
+        if (!post.content && !showMetadata) return null;
+        if (isMainFeedVideo) {
+          return (
+            <div className="px-[14px] pt-3">
+              {post.content ? (
+                <div className="video-post-caption">
+                  <ExpandablePostText
+                    text={post.content}
+                    maxLines={2}
+                    className="post-content video-post-caption-text"
+                  />
+                </div>
+              ) : null}
+              {showMetadata ? <PostMetadataChips tags={post.post_metadata || []} hideMentions className="video-post-metadata" /> : null}
+            </div>
+          );
+        }
+        return (
+          <>
+            {post.content ? (
+              <ExpandablePostText
+                text={post.content}
+                maxLines={2}
+                className={`${isMainFeedImage ? 'mx-4' : ''} post-content text-sm text-zinc-200 mt-2.5 leading-relaxed`}
+              />
+            ) : null}
+            {showMetadata ? <PostMetadataChips tags={post.post_metadata || []} hideMentions={hideMentions} className={isMainFeedImage ? 'mx-4 mt-2.5' : 'mt-2.5'} /> : null}
+          </>
+        );
+      })()}
+
       {/* شريط الأزرار المتجمع جهة اليمين */}
       <footer className={`border-t border-zinc-800/80 pt-2.5 mt-3 ${isMainFeedVideo ? 'video-post-footer' : ''} ${isMainFeedImage ? 'px-4 pb-1' : ''}`}>
         <div className="post-actions-right flex flex-nowrap items-center gap-4 justify-start w-full overflow-x-auto">
@@ -757,41 +793,6 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
           </button>
 
         </div>
-
-        {(() => {
-          if (post.type === 'text') return null;
-          const hideMentions = true;
-          const showMetadata = hasVisiblePostTags(post, hideMentions);
-          if (!post.content && !showMetadata) return null;
-          if (isMainFeedVideo) {
-            return (
-              <>
-                {post.content ? (
-                  <div className="video-post-caption">
-                    <ExpandablePostText
-                      text={post.content}
-                      maxLines={2}
-                      className="post-content video-post-caption-text"
-                    />
-                  </div>
-                ) : null}
-                {showMetadata ? <PostMetadataChips tags={post.post_metadata || []} hideMentions className="video-post-metadata" /> : null}
-              </>
-            );
-          }
-          return (
-            <>
-              {post.content ? (
-                <ExpandablePostText
-                  text={post.content}
-                  maxLines={2}
-                  className={`${isMainFeedImage ? 'mx-4' : ''} post-content text-sm text-zinc-200 mt-2.5 leading-relaxed`}
-                />
-              ) : null}
-              {showMetadata ? <PostMetadataChips tags={post.post_metadata || []} hideMentions={hideMentions} className={isMainFeedImage ? 'mx-4 mt-2.5' : 'mt-2.5'} /> : null}
-            </>
-          );
-        })()}
 
         {comments && (
           <div className="comments-list mt-3 border-t border-zinc-800/40 pt-2 w-full">
