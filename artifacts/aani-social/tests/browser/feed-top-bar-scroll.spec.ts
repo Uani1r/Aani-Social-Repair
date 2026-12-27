@@ -922,6 +922,8 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(true);
     await setReelsScroll(140);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
+    await expect.poll(async () => (await readBottomNav(page)).transform, { timeout: 4_000 })
+      .toMatch(IDENTITY_TRANSFORM);
     const inReels = await readBottomNav(page);
     expect(inReels.rect.y).toBeCloseTo(before.rect.y, 1);
     expect(inReels.pointerEvents).not.toBe('none');

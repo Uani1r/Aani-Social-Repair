@@ -648,10 +648,21 @@ test.describe('الريلز: عجلة الفأرة الحقيقية (Chromium و
       test.skip(true, 'wheel scrolling is not available in this browser');
       return;
     }
-    await expect.poll(async () => (await readReelsWheelState(page)).hidden, { timeout: 5_000 }).toBe(true);
+    await expect.poll(async () => {
+      const nav = await readReelsWheelState(page);
+      return {
+        hidden: nav.hidden,
+        opacity: nav.opacity,
+        pointerEvents: nav.pointerEvents,
+        transform: nav.transform,
+      };
+    }, { timeout: 5_000 }).toEqual({
+      hidden: true,
+      opacity: '0',
+      pointerEvents: 'none',
+      transform: expect.stringMatching(/^matrix\(0\.95, 0, 0, 0\.95,/),
+    });
     const afterWheelHidden = await readReelsWheelState(page);
-    expect(afterWheelHidden.pointerEvents, 'العجلة للأسفل تخفي الشريط').toBe('none');
-    expect(afterWheelHidden.opacity).toBe('0');
     expect(afterWheelHidden.layoutWidth).toBe(before.layoutWidth);
     expect(afterWheelHidden.layoutHeight).toBe(before.layoutHeight);
     expect(

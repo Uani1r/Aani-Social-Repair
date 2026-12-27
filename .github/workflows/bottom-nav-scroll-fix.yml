@@ -74,7 +74,9 @@ jobs:
           pnpm exec playwright test tests/browser/feed-top-bar-scroll.spec.ts tests/browser/reels-scroll.spec.ts --project=chromium --project=webkit --reporter=line > "$RUNNER_TEMP/bottom-nav-browser.log" 2>&1
           rc=$?
           awk '
-            /^  [0-9]+\) / { show=1; count=0 }
-            show { print; count++; if (count > 28) show=0 }
-          ' "$RUNNER_TEMP/bottom-nav-browser.log" | head -180
+            /^  [0-9]+\) / { print substr($0, 1, 180) }
+            /^    Error:/ { print substr($0, 1, 180) }
+            /^    Expected:/ || /^    Received:/ { print substr($0, 1, 140) }
+            /^    > / || /^    at .*spec\.ts/ { print substr($0, 1, 180) }
+          ' "$RUNNER_TEMP/bottom-nav-browser.log" | head -140
           exit $rc
