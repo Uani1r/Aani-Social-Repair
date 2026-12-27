@@ -1,10 +1,12 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
 // ============================================================================
-// Shared fixture + navigation helpers for the REAL Shell integration proofs:
-// the harness mounts the app's real Shell and NotificationsModal, the
-// Supabase client is the in-memory App runtime client, and the suggestions
-// rows come from the real aani_get_user_suggestions RPC handler.
+// Shared fixture + navigation helpers for the Shell integration proofs:
+// the harness mounts the app's real Shell, NotificationsModal and ProfilePage.
+// The Supabase client is the in-memory App runtime test client; the
+// aani_get_user_suggestions rows come from this fixture in memory, NOT from a
+// real Supabase connection or the production database. The server signing
+// route is covered separately by the API integration test.
 // ============================================================================
 
 export const SHELL_PAGE = '/suggestions-shell-test.html';
@@ -196,6 +198,30 @@ export async function openShell(page: Page): Promise<void> {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(SHELL_PAGE, { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('feed-marker')).toBeVisible();
+}
+
+/**
+ * Simulates a WebView/session restore that loses `aaniOverlayRestore` from the
+ * saved notifications history entry: every `replaceState` write that carries
+ * `aaniOverlayRestore` is stored without that field. The app still saves its
+ * in-memory suggestions session and sets pendingSuggestionRestore, so the
+ * fallback restore path is exercised on back navigation.
+ */
+export async function dropOverlayRestoreOnReplaceState(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const original = window.history.replaceState.bind(window.history);
+    window.history.replaceState = ((state: unknown, unused: string, url?: string | URL | null) => {
+      let next = state;
+      if (state && typeof state === 'object' && 'aaniOverlayRestore' in (state as Record<string, unknown>)) {
+        const copy = { ...(state as Record<string, unknown>) };
+        delete copy.aaniOverlayRestore;
+        next = copy;
+        const holder = window as unknown as { __aaniStrippedOverlayRestore?: number };
+        holder.__aaniStrippedOverlayRestore = (holder.__aaniStrippedOverlayRestore ?? 0) + 1;
+      }
+      return original(next, unused, url);
+    }) as History['replaceState'];
+  });
 }
 
 export async function openNotificationsFromShell(page: Page): Promise<void> {

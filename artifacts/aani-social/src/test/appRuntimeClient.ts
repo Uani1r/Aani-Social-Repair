@@ -339,7 +339,9 @@ function readNearbyFixture(): NearbyFixture | null {
 
 /**
  * بيانات اختبار «الاقتراحات» داخل Shell الحقيقي (بادئة `__aaniSuggestionsShellFixture`):
- * صفوف RPC كما يعيدها الخادم، وإشعارات/ملفات اختبارية لبقية التبويبات.
+ * صفوف fixture تجريبية في الذاكرة تُعيدها دالة `aani_get_user_suggestions` البديلة،
+ * وإشعارات/ملفات اختبارية لبقية التبويبات. هذا ليس اتصالاً بقاعدة الإنتاج ولا
+ * تنفيذاً حقيقياً لدالة aani_get_user_suggestions في PostgreSQL.
  * لا تُفعّل إلا عند ضبطها، فلا تتغير نتيجة أي اختبار آخر.
  */
 type SuggestionsShellFixture = {
@@ -355,7 +357,7 @@ function readSuggestionsShellFixture(): SuggestionsShellFixture | null {
   return fixture as SuggestionsShellFixture;
 }
 
-/** يسجّل نداءات RPC للاقتراحات في نافذة الاختبار (تحقق من مسار الجلب الفعلي). */
+/** يسجّل نداءات العميل التجريبي للاقتراحات في نافذة الاختبار. */
 function recordSuggestionsShellRpc(params: Record<string, unknown> | undefined): void {
   if (typeof window === 'undefined') return;
   const holder = window as unknown as { __aaniSuggestionsShellCalls?: Array<Record<string, unknown>> };

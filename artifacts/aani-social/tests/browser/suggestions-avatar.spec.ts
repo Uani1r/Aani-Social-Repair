@@ -14,8 +14,12 @@ import {
 } from './suggestionsShellFixture';
 
 // ============================================================================
-// Suggested-account avatar proof through the REAL Shell + NotificationsModal:
-//   - rows come from the real aani_get_user_suggestions RPC handler;
+// Suggested-account avatar proof through the Shell + NotificationsModal:
+//   - the suggestion rows come from the in-memory test fixture (appRuntimeClient),
+//     which answers the aani_get_user_suggestions client call; this is NOT a real
+//     Supabase/production connection, and /api/media/imagekit-sign is intercepted
+//     here. The real signing API route is exercised separately by
+//     artifacts/api-server/src/routes/imagekitSign.integration.test.ts;
 //   - the card mounts the app's avatar media path (useMediaUrlState);
 //   - a raw unsigned ImageKit URL returns 403, the app asks the signer and the
 //     decoded image is the signed URL (naturalWidth > 0), not the fallback.

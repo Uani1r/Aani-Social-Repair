@@ -1,18 +1,22 @@
 /*
  * Test-only harness that mounts the real Shell (top bar bell, bottom nav, the
  * real overlay-back stack and right-edge profile swipe), the real
- * NotificationsModal and Wouter routes /feed and /profile/:userId.
+ * NotificationsModal, the real ProfilePage on /profile/:userId, and Wouter
+ * routes /feed and /profile/:userId.
  *
  * The Supabase client is the App runtime in-memory fixture selected by
  * window.__aaniTestAuth; window.__aaniSuggestionsShellFixture supplies the
- * aani_get_user_suggestions RPC rows and the notification rows. No network,
- * no Supabase project and no secret.
+ * aani_get_user_suggestions RPC rows and the notification rows. This is NOT a
+ * connection to Supabase or the production database: the fixture answers the
+ * aani_get_user_suggestions call in memory. No network, no Supabase project,
+ * no real RPC and no secret.
  */
 import { createRoot } from 'react-dom/client';
 import { Router as WouterRouter, Route, Switch, useLocation } from 'wouter';
 
 import NotificationsModal from '@/components/NotificationsModal';
 import Shell from '@/components/Shell';
+import ProfilePage from '@/pages/ProfilePage';
 import type { Profile } from '@/lib/types';
 import '@/index.css';
 
@@ -38,10 +42,18 @@ function FeedRoute() {
 
 function ProfileRoute() {
   const [path] = useLocation();
+  const match = path.match(/^\/profile\/([^/?#]+)/);
+  const targetUserId = decodeURIComponent(match?.[1] ?? '');
   return (
-    <div data-testid="profile-route" style={{ minHeight: '1400px', padding: '24px' }}>
-      <p data-testid="profile-marker" style={{ color: 'white' }}>ملف شخصي</p>
-      <p data-testid="profile-path" style={{ color: 'white' }}>{path}</p>
+    <div data-testid="profile-route">
+      <ProfilePage
+        targetUserId={targetUserId}
+        currentUserId={CURRENT_USER_ID}
+        profile={CURRENT_PROFILE}
+        onProfileUpdate={() => undefined}
+        onOpenComments={() => undefined}
+      />
+      <span data-testid="profile-path" style={{ display: 'none' }}>{path}</span>
     </div>
   );
 }

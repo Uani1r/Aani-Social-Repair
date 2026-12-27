@@ -4,6 +4,7 @@ import {
   buildShellFixture,
   cardsOf,
   dismissTwoAndScroll,
+  dropOverlayRestoreOnReplaceState,
   expectSuggestionsRestored,
   installSuggestionsShellFixture,
   loadAllSuggestions,
@@ -52,6 +53,81 @@ test('الرجوع من ملف شخصي يعيد قائمة الاقتراحات
   expect((await suggestionCalls(page)).map(call => call.offset)).toEqual([0, 20]);
   await expect(page.getByTestId('feed-route')).toBeVisible();
   expect(pageErrors).toEqual([]);
+});
+
+test('فقدان aaniOverlayRestore من history.state: الرجوع يعيد الاقتراحات عبر المسار الاحتياطي', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(`${error.name}: ${error.message}`));
+  await installSuggestionsShellFixture(page);
+  await dropOverlayRestoreOnReplaceState(page);
+  await openShell(page);
+  await openNotificationsFromShell(page);
+  await openSuggestionsTab(page);
+  await loadAllSuggestions(page);
+  const { texts, scrollTop } = await dismissTwoAndScroll(page);
+  const callsBefore = (await suggestionCalls(page)).map(call => call.offset);
+
+  await openSuggestionProfile(page, 5);
+  // The app tried to write aaniOverlayRestore into the history entry, and the
+  // simulated WebView/session restore lost it before the back navigation.
+  expect(await page.evaluate(() => (
+    window as unknown as { __aaniStrippedOverlayRestore?: number }
+  ).__aaniStrippedOverlayRestore ?? 0)).toBeGreaterThan(0);
+
+  await page.evaluate(() => {
+    const holder = window as unknown as {
+      __aaniStateLossBack?: { popstateStates: string[]; restoreEvents: Array<Record<string, unknown>> };
+    };
+    holder.__aaniStateLossBack = { popstateStates: [], restoreEvents: [] };
+    window.addEventListener('popstate', event => {
+      holder.__aaniStateLossBack!.popstateStates.push(JSON.stringify(event.state ?? null));
+    });
+    window.addEventListener('aani:restore-overlay', event => {
+      holder.__aaniStateLossBack!.restoreEvents.push(
+        ((event as CustomEvent<Record<string, unknown>>).detail ?? {}),
+      );
+    });
+  });
+
+  await page.goBack();
+  await expectSuggestionsRestored(page, texts, scrollTop);
+  // No new suggestions RPC, same loaded pages, same order/dismissals/scroll.
+  expect((await suggestionCalls(page)).map(call => call.offset)).toEqual(callsBefore);
+  await expect(page.getByTestId('profile-route')).toHaveCount(0);
+
+  const signals = await page.evaluate(() => {
+    const holder = window as unknown as {
+      __aaniStateLossBack?: { popstateStates: string[]; restoreEvents: Array<Record<string, unknown>> };
+    };
+    return holder.__aaniStateLossBack ?? { popstateStates: [], restoreEvents: [] };
+  });
+  expect(signals.popstateStates.length).toBeGreaterThan(0);
+  expect(signals.popstateStates.some(raw => raw.includes('aaniOverlayRestore'))).toBe(false);
+  expect(signals.restoreEvents.length).toBeGreaterThan(0);
+  expect(signals.restoreEvents[0]).toMatchObject({
+    type: 'notifications-suggestions',
+    scrollTop,
+  });
+  expect(pageErrors).toEqual([]);
+});
+
+test('الرجوع المتكرر مع فقدان aaniOverlayRestore يستعيد الاقتراحات في كل مرة', async ({ page }) => {
+  await installSuggestionsShellFixture(page);
+  await dropOverlayRestoreOnReplaceState(page);
+  await openShell(page);
+  await openNotificationsFromShell(page);
+  await openSuggestionsTab(page);
+  await loadAllSuggestions(page);
+  const { texts, scrollTop } = await dismissTwoAndScroll(page);
+  const callsBefore = (await suggestionCalls(page)).map(call => call.offset);
+
+  for (const index of [5, 9]) {
+    await openSuggestionProfile(page, index);
+    await page.goBack();
+    await expectSuggestionsRestored(page, texts, scrollTop);
+    expect((await suggestionCalls(page)).map(call => call.offset)).toEqual(callsBefore);
+    await expect(page.getByTestId('profile-route')).toHaveCount(0);
+  }
 });
 
 test('فتح حساب من تبويب الإشعارات الآخر لا يتغير: الرجوع لا يفتح الاقتراحات', async ({ page }) => {

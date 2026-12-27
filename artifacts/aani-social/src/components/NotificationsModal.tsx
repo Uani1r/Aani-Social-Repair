@@ -873,10 +873,17 @@ export default function NotificationsModal({
   }, [currentUserId]);
 
   // مغادرة مسار الملف الشخصي بأي وجهة أخرى (لا رجوع) تُلغي نية استعادة
-  // الاقتراحات، فلا تُفتح لاحقاً في رجوع لا علاقة له بها.
+  // الاقتراحات، فلا تُفتح لاحقاً في رجوع لا علاقة له بها. التأجيل ضروري لأن
+  // Wouter قد يعالج popstate ويُحدّث المسار قبل مستمع الاحتياط أدناه؛ لو صفّرنا
+  // النية فوراً هنا لفقدها الرجوع مع فقدان aaniOverlayRestore.
   useEffect(() => {
-    if (!pendingSuggestionRestore) return;
-    if (!path.startsWith('/profile')) pendingSuggestionRestore = false;
+    if (!pendingSuggestionRestore) return undefined;
+    if (path.startsWith('/profile')) return undefined;
+    const timer = window.setTimeout(() => {
+      if (!pendingSuggestionRestore) return;
+      if (!window.location.pathname.startsWith('/profile')) pendingSuggestionRestore = false;
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [path]);
 
   // إعادة مكان التمرير نفسه بعد أن تُرسم القائمة المستعادة.
