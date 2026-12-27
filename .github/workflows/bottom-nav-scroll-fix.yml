@@ -1,0 +1,66 @@
+name: Bottom nav scroll fix checks
+
+# Focused checks for the bottom navigation scroll source fix:
+# typecheck, the fixed JS/CSS value unit tests, and the related home/reels
+# browser tests on Chromium and WebKit only.
+on:
+  push:
+    branches: [fix/bottom-nav-scroll-source]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bottom-nav-scroll-checks:
+    name: Typecheck, bottom nav unit and related browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace libraries
+        run: pnpm run typecheck:libs
+
+      - name: Typecheck @workspace/aani-social
+        run: pnpm --filter @workspace/aani-social run typecheck
+
+      - name: Unit tests for bottom nav fixed values
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/contentRefresh.test.ts ./src/features/admin-panel/tests/console.test.ts
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+            echo "dropped packages.microsoft.com from $file"
+          done
+
+      - name: Install Chromium and WebKit
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps chromium webkit
+
+      - name: Run the home and reels bottom nav scroll browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/feed-top-bar-scroll.spec.ts tests/browser/reels-scroll.spec.ts --project=chromium --project=webkit
