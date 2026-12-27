@@ -1006,11 +1006,6 @@ body.aani-chrome-hidden .topbar {
   pointer-events: none;
 }
 
-.mobile-nav.is-hidden {
-  transform: translate3d(0, 120%, 0) scale(0.94);
-  opacity: 0;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .topbar,
   .mobile-nav {
@@ -1250,13 +1245,6 @@ body.aani-chrome-hidden .topbar {
 body.aani-immersive .topbar,
 body.aani-immersive .unified-top-bar {
   transform: translate3d(0, -100%, 0);
-  opacity: 0;
-  pointer-events: none;
-  transition: none;
-}
-
-body.aani-immersive .mobile-nav {
-  transform: translate3d(0, 120%, 0) scale(0.94);
   opacity: 0;
   pointer-events: none;
   transition: none;

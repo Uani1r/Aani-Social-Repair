@@ -152,7 +152,7 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
     await openApp(page, '/profile');
     await savePosition(page, 240);
 
-    await page.evaluate(() => {
+    await page.evaluate(() => new Promise<void>(resolve => {
       const target = document.body;
       const makeTouch = (clientY: number) => ({ identifier: 1, target, clientX: 90, clientY, pageX: 90, pageY: clientY });
       const dispatch = (type: string, clientY: number, active: boolean) => {
@@ -166,8 +166,21 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
       };
       dispatch('touchstart', 100, true);
       dispatch('touchmove', 200, true);
+      // WebKit يسلّم حدث scroll الناتج عن scrollTo بشكل غير متزامن؛ ننتظر
+      // وصوله (ومعالجته من التطبيق) قبل إنهاء اللمسة حتى لا تُحسب touchend
+      // قبل حفظ الصفر بينما اللمسة ما زالت نشطة.
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('scroll', onScroll);
+        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+      };
+      const onScroll = () => finish();
+      window.addEventListener('scroll', onScroll, { passive: true });
       window.scrollTo(0, 0);
-    });
+      window.setTimeout(finish, 300);
+    }));
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
     await page.evaluate(() => {
       const target = document.body;
