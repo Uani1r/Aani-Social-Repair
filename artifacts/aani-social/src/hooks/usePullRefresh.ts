@@ -23,6 +23,11 @@ type PullRefreshOptions = {
   enabled?: boolean;
   /** موضع تمرير مصدر التمرير الفعلي لهذه الشاشة (الافتراضي: صفحة النافذة). */
   readScrollTop?: () => number;
+  /**
+   * شرط بدء بديل عن شرط بداية التمرير (مثلاً ظهور الشريط العلوي في الرئيسية).
+   * عند تمريره يُفحص وحده عند بداية اللمسة ولا يُشترط scrollTop <= 2.
+   */
+  canStart?: () => boolean;
 };
 
 /**
@@ -37,6 +42,7 @@ export function usePullRefresh({
   onRefresh,
   enabled = true,
   readScrollTop,
+  canStart,
 }: PullRefreshOptions): PullRefreshHandlers {
   const onRefreshRef = useRef(onRefresh);
   onRefreshRef.current = onRefresh;
@@ -44,16 +50,21 @@ export function usePullRefresh({
   enabledRef.current = enabled;
   const readScrollTopRef = useRef(readScrollTop ?? readPageScrollTop);
   readScrollTopRef.current = readScrollTop ?? readPageScrollTop;
+  const canStartRef = useRef(canStart);
+  canStartRef.current = canStart;
   const gestureRef = useRef<PullGesture | null>(null);
 
   const onTouchStart = useCallback((event: ReactTouchEvent<HTMLElement>) => {
     const touch = event.touches[0];
+    const startAllowed = canStartRef.current
+      ? canStartRef.current()
+      : isPullRefreshAtStart(readScrollTopRef.current());
     if (
       !enabledRef.current
       || !touch
       || event.touches.length !== 1
       || isPullRefreshExcludedTarget(event.target)
-      || !isPullRefreshAtStart(readScrollTopRef.current())
+      || !startAllowed
     ) {
       gestureRef.current = null;
       return;
