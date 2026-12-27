@@ -1,7 +1,6 @@
 import { Plus, Star } from 'lucide-react';
 
 import Avatar from '../Avatar';
-import UserIdentity from '../UserIdentity';
 import { SignedImage } from '../SignedMedia';
 import { displayName } from '@/lib/types';
 import type { Profile } from '@/lib/types';
@@ -146,6 +145,7 @@ export default function StoriesStrip({
           const firstStory = groupedStories[authorId][0];
           const isSeen = hasSeenAllStories(groupedStories[authorId]);
           const hasCloseFriendsStory = groupedStories[authorId].some(story => story.is_close_friends);
+          const authorName = getShortStoryName(firstStory.author);
 
           return (
             <div
@@ -167,13 +167,9 @@ export default function StoriesStrip({
                   </span>
                 )}
               </span>
-              <UserIdentity
-                name={getShortStoryName(firstStory.author)}
-                nameText={getShortStoryName(firstStory.author)}
-                verified={firstStory.author?.is_verified === true}
-                className="unified-story-identity"
-                nameClassName="unified-story-name"
-              />
+              <div className="unified-story-identity">
+                <span className="unified-story-name" dir="auto">{authorName}</span>
+              </div>
             </div>
           );
         })}

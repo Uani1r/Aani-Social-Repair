@@ -3,7 +3,8 @@ import { expect, test, type Page } from '@playwright/test';
 // ============================================================================
 // شريط القصص في الرئيسية: رفع الشريط وتقليل الفراغ، توحيد ارتفاع العناصر
 // وإحداثي أعلى الحلقات، إخفاء اسم المستخدم وعرض الاسم الحقيقي مختصراً إلى أول
-// كلمتين، وإبقاء شارة التوثيق بلا إزاحة الدائرة أو تغيير ارتفاع العنصر.
+// كلمتين، وإخفاء شارة التوثيق من بجانب الاسم مع إبقاء الاسم ثابت الموضع
+// والأبعاد بلا إزاحة الدائرة أو تغيير ارتفاع العنصر.
 // المكوّنات حقيقية (UnifiedTopBar + StoriesStrip) والأنماط حقيقية (index.css).
 // ============================================================================
 
@@ -45,6 +46,57 @@ async function ringsRect(page: Page): Promise<Rect[]> {
       };
     }),
   );
+}
+
+type NameRect = Rect & { text: string };
+
+async function namesRect(page: Page): Promise<NameRect[]> {
+  return await page.locator('.unified-story-identity .unified-story-name').evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const rect = node.getBoundingClientRect();
+      return {
+        text: (node.textContent ?? '').trim(),
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        width: rect.width,
+        height: rect.height,
+      };
+    }),
+  );
+}
+
+async function waitForFontsAndFrames(page: Page) {
+  await page.evaluate(async () => {
+    await document.fonts?.ready;
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  });
+}
+
+function expectStableLayout(actual: NameRect[], expected: NameRect[]) {
+  expect(actual).toHaveLength(expected.length);
+  for (let index = 0; index < expected.length; index += 1) {
+    expect(actual[index].text).toBe(expected[index].text);
+    expect(actual[index].top).toBeCloseTo(expected[index].top, 1);
+    expect(actual[index].bottom).toBeCloseTo(expected[index].bottom, 1);
+    expect(actual[index].left).toBeCloseTo(expected[index].left, 1);
+    expect(actual[index].right).toBeCloseTo(expected[index].right, 1);
+    expect(actual[index].width).toBeCloseTo(expected[index].width, 1);
+    expect(actual[index].height).toBeCloseTo(expected[index].height, 1);
+  }
+}
+
+function expectStableRings(actual: Rect[], expected: Rect[]) {
+  expect(actual).toHaveLength(expected.length);
+  for (let index = 0; index < expected.length; index += 1) {
+    expect(actual[index].top).toBeCloseTo(expected[index].top, 1);
+    expect(actual[index].bottom).toBeCloseTo(expected[index].bottom, 1);
+    expect(actual[index].left).toBeCloseTo(expected[index].left, 1);
+    expect(actual[index].right).toBeCloseTo(expected[index].right, 1);
+    expect(actual[index].width).toBeCloseTo(expected[index].width, 1);
+    expect(actual[index].height).toBeCloseTo(expected[index].height, 1);
+  }
 }
 
 test('«قصتك» وقصص المتابَعين على إحداثي top واحد لحلقات الصور', async ({ page }) => {
@@ -128,20 +180,27 @@ test('الاسم المكوّن من كلمة واحدة يظهر كاملاً',
   await expect(singleWordItem.locator('.unified-story-name')).toHaveText('سارة');
 });
 
-test('شارة التوثيق تبقى ظاهرة للحساب الموثق ولا تغيّر ارتفاع العنصر أو موضع الدائرة', async ({ page }) => {
+test('لا تظهر شارة التوثيق بجانب اسم صاحب الستوري في الشريط حتى للحساب الموثق', async ({ page }) => {
   await openHarness(page);
   const verifiedItem = page.locator('.unified-story-item').filter({
     has: page.locator('.unified-story-name', { hasText: 'John Alexander' }),
   });
   await expect(verifiedItem).toHaveCount(1);
-  await expect(verifiedItem.locator('.user-identity-badge')).toHaveCount(1);
-  await expect(verifiedItem.locator('.user-identity-badge')).toBeVisible();
+  await expect(verifiedItem.locator('.unified-story-name')).toHaveText('John Alexander');
+
+  // لا شارة توثيق ولا مساحة محجوزة لها في أي عنصر داخل شريط القصص.
+  await expect(page.locator('.unified-story-strip .user-identity-badge')).toHaveCount(0);
+  await expect(page.locator('.unified-story-strip .aani-verified-badge')).toHaveCount(0);
+  await expect(page.locator('.unified-story-strip [data-testid="verified-badge"]')).toHaveCount(0);
+  await expect(verifiedItem.locator('.user-identity')).toHaveCount(0);
+  const identityChildCounts = await page.locator('.unified-story-identity').evaluateAll(
+    nodes => nodes.map(node => node.children.length),
+  );
+  for (const count of identityChildCounts) expect(count).toBe(1);
 
   const unverifiedItem = page.locator('.unified-story-item').filter({
     has: page.locator('.unified-story-name', { hasText: 'سارة' }),
   });
-  await expect(unverifiedItem.locator('.user-identity-badge')).toHaveCount(0);
-
   const verifiedHeight = await verifiedItem.evaluate(node => node.getBoundingClientRect().height);
   const unverifiedHeight = await unverifiedItem.evaluate(node => node.getBoundingClientRect().height);
   expect(verifiedHeight).toBe(unverifiedHeight);
@@ -153,11 +212,89 @@ test('شارة التوثيق تبقى ظاهرة للحساب الموثق ول
     node => node.getBoundingClientRect().top,
   );
   expect(Math.abs(verifiedRingTop - unverifiedRingTop)).toBeLessThanOrEqual(0.5);
-  // صف الاسم وارتفاعه ثابتان مع الشارة وبدونها.
-  const identityHeights = await page.locator('.unified-story-identity').evaluateAll(
-    nodes => nodes.map(node => node.getBoundingClientRect().height),
+  // صف الاسم وارتفاعه ثابتان، والاسم يشغل عرض الشريط كاملاً بلا خانة شارة.
+  const identityBoxes = await page.locator('.unified-story-identity').evaluateAll(
+    nodes => nodes.map(node => {
+      const rect = node.getBoundingClientRect();
+      return { width: rect.width, height: rect.height };
+    }),
   );
-  for (const height of identityHeights) expect(height).toBe(18);
+  for (const box of identityBoxes) {
+    expect(box.width).toBe(68);
+    expect(box.height).toBe(18);
+  }
+  const nameWidths = await page.locator('.unified-story-identity .unified-story-name').evaluateAll(
+    nodes => nodes.map(node => node.getBoundingClientRect().width),
+  );
+  for (const width of nameWidths) expect(width).toBe(68);
+});
+
+test('اسم صاحب الستوري ثابت الموضع والأبعاد بعد التحميل واستقرار الخطوط وإعادة التصيير', async ({ page }) => {
+  await openHarness(page);
+  const initialRings = await ringsRect(page);
+  const initialNames = await namesRect(page);
+  expect(initialNames.map(name => name.text)).toEqual(['محمد عباس', 'سارة', 'John Alexander']);
+  expect(initialRings).toHaveLength(4);
+  for (const ring of initialRings) {
+    expect(ring.width).toBe(68);
+    expect(ring.height).toBe(68);
+  }
+  for (const name of initialNames) {
+    expect(name.width).toBe(68);
+    expect(name.height).toBe(18);
+  }
+
+  // كل اسم أسفل حلقته ومتمركز تحتها بلا تداخل مع الحلقة أو مع بقية الأسماء.
+  const pairs = await page.locator('.unified-story-item').evaluateAll(items =>
+    items.map(item => {
+      const ring = item.querySelector<HTMLElement>('.unified-story-ring');
+      const name = item.querySelector<HTMLElement>('.unified-story-name, .unified-story-label');
+      if (!ring || !name) return null;
+      const ringRect = ring.getBoundingClientRect();
+      const nameRect = name.getBoundingClientRect();
+      return {
+        ringBottom: ringRect.bottom,
+        ringCenter: (ringRect.left + ringRect.right) / 2,
+        nameTop: nameRect.top,
+        nameLeft: nameRect.left,
+        nameRight: nameRect.right,
+        nameBottom: nameRect.bottom,
+        nameCenter: (nameRect.left + nameRect.right) / 2,
+      };
+    }).filter((pair): pair is NonNullable<typeof pair> => pair !== null),
+  );
+  expect(pairs).toHaveLength(4);
+  for (const pair of pairs) {
+    expect(pair.nameTop - pair.ringBottom).toBeCloseTo(8, 0);
+    expect(pair.nameCenter).toBeCloseTo(pair.ringCenter, 1);
+    expect(pair.nameBottom).toBeGreaterThan(pair.nameTop);
+  }
+  for (let left = 0; left < pairs.length; left += 1) {
+    for (let right = left + 1; right < pairs.length; right += 1) {
+      const a = pairs[left];
+      const b = pairs[right];
+      expect(a.nameRight <= b.nameLeft + 0.5 || b.nameRight <= a.nameLeft + 0.5).toBe(true);
+    }
+  }
+
+  // بعد اكتمال الخطوط وعدة دورات إعادة تصيير: الموضع والأبعاد كما هي تماماً.
+  await waitForFontsAndFrames(page);
+  const afterFontsNames = await namesRect(page);
+  const afterFontsRings = await ringsRect(page);
+  expectStableLayout(afterFontsNames, initialNames);
+  expectStableRings(afterFontsRings, initialRings);
+
+  for (let cycle = 0; cycle < 5; cycle += 1) {
+    await page.evaluate(() => {
+      const target = window as Window & { __rerenderStoriesStrip?: () => void };
+      target.__rerenderStoriesStrip?.();
+    });
+    await waitForFontsAndFrames(page);
+  }
+  const afterRerenderNames = await namesRect(page);
+  const afterRerenderRings = await ringsRect(page);
+  expectStableLayout(afterRerenderNames, initialNames);
+  expectStableRings(afterRerenderRings, initialRings);
 });
 
 test('صورة قصة الشخص الآخر تملأ 68×68 مثل «قصتك» ولا يتغير حجم الحلقة أو ترتيب القصص', async ({ page }) => {

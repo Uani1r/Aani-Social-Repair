@@ -97,6 +97,14 @@ function StoriesSlotPortal({ children }: { children: ReactNode }) {
 }
 
 function Harness() {
+  const [, setRenderTick] = useState(0);
+  useEffect(() => {
+    const target = window as Window & { __rerenderStoriesStrip?: () => void };
+    target.__rerenderStoriesStrip = () => setRenderTick(tick => tick + 1);
+    return () => {
+      delete target.__rerenderStoriesStrip;
+    };
+  }, []);
   return (
     <div dir="rtl">
       <UnifiedTopBar
