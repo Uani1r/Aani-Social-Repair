@@ -103,26 +103,49 @@ async function swipeBackFromProfile(page: Page): Promise<void> {
   const result = await page.evaluate(() => {
     const target = document.querySelector<HTMLElement>('[data-testid="profile-route"]');
     if (!target) return 'no-profile-main';
-    if (typeof window.TouchEvent !== 'function') return 'no-touchevent';
     const makeTouch = (clientX: number, clientY: number): Touch => {
       if (typeof Touch === 'function') {
-        return new Touch({ identifier: 1, target, clientX, clientY });
+        try {
+          return new Touch({ identifier: 1, target, clientX, clientY });
+        } catch {
+          // WebKit يعرّف Touch بلا مُنشئ عام: نكمل بكائن لمس ونضبط خصائص الحدث.
+        }
       }
       return { identifier: 1, target, clientX, clientY } as unknown as Touch;
     };
-    const start = makeTouch(window.innerWidth - 12, 320);
-    const move = makeTouch(window.innerWidth - 150, 325);
-    const end = makeTouch(window.innerWidth - 160, 326);
+    const dispatchOne = (type: string, clientX: number, clientY: number, active: boolean) => {
+      const touch = makeTouch(clientX, clientY);
+      const touches = active ? [touch] : [];
+      try {
+        target.dispatchEvent(new TouchEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          touches,
+          targetTouches: touches,
+          changedTouches: [touch],
+        }));
+        return;
+      } catch {
+        // WebKit قد يرفض كائن Touch غير أصلي في مُنشئ TouchEvent: نبني الحدث
+        // ونضبط قوائم اللمس عليه مباشرة، فيصل بالترتيب نفسه إلى المستمعين.
+      }
+      let event: Event;
+      try {
+        event = new TouchEvent(type, { bubbles: true, cancelable: true });
+      } catch {
+        event = new Event(type, { bubbles: true, cancelable: true });
+      }
+      Object.defineProperty(event, 'touches', { value: touches });
+      Object.defineProperty(event, 'targetTouches', { value: touches });
+      Object.defineProperty(event, 'changedTouches', { value: [touch] });
+      target.dispatchEvent(event);
+    };
     try {
-      target.dispatchEvent(new TouchEvent('touchstart', {
-        bubbles: true, cancelable: true, touches: [start], targetTouches: [start], changedTouches: [start],
-      }));
-      target.dispatchEvent(new TouchEvent('touchmove', {
-        bubbles: true, cancelable: true, touches: [move], targetTouches: [move], changedTouches: [move],
-      }));
-      target.dispatchEvent(new TouchEvent('touchend', {
-        bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [end],
-      }));
+      const startX = window.innerWidth - 12;
+      const y = 320;
+      dispatchOne('touchstart', startX, y, true);
+      dispatchOne('touchmove', startX - 140, y + 5, true);
+      dispatchOne('touchend', startX - 150, y + 6, false);
       return 'dispatched';
     } catch (error) {
       return `error:${error instanceof Error ? error.message : String(error)}`;
