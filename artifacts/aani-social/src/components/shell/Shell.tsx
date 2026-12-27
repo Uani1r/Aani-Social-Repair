@@ -398,6 +398,28 @@ export default function Shell({
     if (reelsTapResetTimerRef.current) window.clearTimeout(reelsTapResetTimerRef.current);
   }, []);
 
+  // الضغط المفرد على أيقونة الرئيسية وهي نشطة: تحديث المحتوى بضغطة واحدة
+  // (الدورة الموحّدة requestContentRefresh) والعودة إلى بداية الرئيسية مع
+  // الشريط العلوي وشريط القصص كاملين، وتُصفَّر ذاكرة موضع التمرير فلا يُستعاد
+  // موضع قديم بعد التحديث. يُلغى مؤقّت الضغطة المفردة إذا جاءت ضغطة ثانية
+  // خلال المهلة (الضغط المزدوج يبقى على سلوكه كما هو) فلا يحدث طلبان لضغطة.
+  const refreshHomeFromActiveTab = () => {
+    // مسار واحد للطلب: تُلغى ضغطة الضغط المزدوج المعلّقة فلا يُطلقان طلبين.
+    homeTapAtRef.current = 0;
+    if (homeTapResetTimerRef.current) window.clearTimeout(homeTapResetTimerRef.current);
+    homeTapResetTimerRef.current = null;
+    clearSavedFeedScrollPosition(userId);
+    clearRouteScrollPosition('/feed');
+    clearRouteScrollPosition('/');
+    setLocation('/feed');
+    void requestContentRefresh().then(() => {
+      clearSavedFeedScrollPosition(userId);
+      clearRouteScrollPosition('/feed');
+      clearRouteScrollPosition('/');
+      window.scrollTo({ left: 0, top: 0, behavior: 'auto' });
+    });
+  };
+
   useEffect(() => {
     const openStoryComposer = () => requestStoryComposer();
     window.addEventListener('aani:request-story-composer', openStoryComposer);
@@ -513,6 +535,8 @@ export default function Shell({
     resetTimerRef.current = window.setTimeout(() => {
       tapAtRef.current = 0;
       resetTimerRef.current = null;
+      // المهلة انقضت بلا ضغطة ثانية: كانت ضغطة واحدة على الأيقونة النشطة.
+      if (isFeed && path === '/feed') refreshHomeFromActiveTab();
     }, 450);
 
     if ((isFeed && path === '/feed') || (!isFeed && path === '/reels')) event.preventDefault();

@@ -8,6 +8,7 @@ import { fetchAdsSettings, planAdSlots } from '@/lib/ads';
 import type { AdsSettings } from '@/lib/ads/types';
 import { firstMediaUrlOfPost, preloadMediaList } from '@/lib/mediaPreload';
 import { requestContentRefresh } from '@/lib/contentRefresh';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostDestination } from '@/lib/types';
@@ -196,8 +197,10 @@ export default function FeedPage({
     return () => window.removeEventListener('aani:feed-refresh', onFeedRefresh);
   }, [refreshFeed]);
 
-  // تحديث الرئيسية بالسحب صار من منطقة الشريط العلوي وحدها (UnifiedTopBar)؛
-  // هذه الصفحة لا تربط معالجات لمس بمنطقة المحتوى أو المنشورات.
+  // السحب للتحديث من كامل مساحة محتوى الرئيسية (لا من منطقة محددة): خطاف السحب
+  // المشترك نفسه (العتبة والمحور والسير وشرط بداية الصفحة) على قسم الصفحة،
+  // فلا يمنع التمرير الطبيعي ولا التفاعل مع المنشورات، ولا يعمل في غير الرئيسية.
+  const pullRefreshHandlers = usePullRefresh({ onRefresh: refreshFeed });
 
   // قائمة المنشورات محفوظة كعناصر React: تغيير حالة مؤشر السحب لا يعيد رسم
   // البطاقات ولا وسائطها، فيبقى التمرير العمودي والصورة طبيعيين.
@@ -232,6 +235,10 @@ export default function FeedPage({
     <section
       className="new-view relative w-full"
       style={{ overscrollBehaviorY: 'contain' }}
+      onTouchStart={pullRefreshHandlers.onTouchStart}
+      onTouchMove={pullRefreshHandlers.onTouchMove}
+      onTouchEnd={pullRefreshHandlers.onTouchEnd}
+      onTouchCancel={pullRefreshHandlers.onTouchCancel}
     >
       {/* مؤشر السحب الدائري القديم أُزيل: السحب للتحديث يبدأ التحديث الفعلي،
           ومؤشر Ani المتحرك الموحّد في Shell يظهر أثناءه وحده. */}

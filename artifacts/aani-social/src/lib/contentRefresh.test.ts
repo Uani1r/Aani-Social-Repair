@@ -293,9 +293,9 @@ test('الرئيسية: لا دائرة وردية ولا Loader2 — السحب
   assert.equal(feed.includes('isHorizontalGestureArea'), false, 'العتبات المشتركة في lib/pullRefreshGesture');
   assert.equal(/pullDistance|isRefreshing|refreshIndicatorTimerRef/.test(feed), false, 'لا مؤقّت شكلي ولا حالة سحب في الصفحة');
 
-  assert.equal(feed.includes('usePullRefresh({ onRefresh: refreshFeed })'), false, 'السحب من منطقة المحتوى أُزيل من الرئيسية');
-  assert.equal(feed.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), false, 'لا خطاف سحب داخل الرئيسية');
-  assert.equal(feed.includes('onTouchStart={handlePullTouchStart}'), false, 'لا معالجات لمس على منطقة المحتوى');
+  assert.equal(feed.includes('usePullRefresh({ onRefresh: refreshFeed })'), true, 'السحب من كامل مساحة محتوى الرئيسية');
+  assert.equal(feed.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), true, 'خطاف السحب المشترك داخل الرئيسية');
+  assert.equal(feed.includes('onTouchStart={pullRefreshHandlers.onTouchStart}'), true, 'معالجات اللمس على قسم الصفحة كاملاً');
   assert.equal(feed.includes('clearSavedFeedScrollPosition'), true, 'تصفير موضع التمرير المحفوظ للرئيسية');
   assert.equal(feed.includes('void requestContentRefresh();'), true, 'التحديث عبر الطلب الموحّد');
   assert.equal(feed.includes("window.addEventListener('aani:feed-refresh', onFeedRefresh)"), true, 'aani:feed-refresh كما هو');
@@ -315,7 +315,8 @@ test('الهيدر: منطقة السحب الدائرية القديمة أُز
   assert.equal(topBar.includes('window.setTimeout'), false, 'لا مؤقّت 650ms يؤخر إنهاء التحديث');
   assert.equal(topBar.includes('650'), false, 'لا مدة ثابتة لتحديث الهيدر');
 
-  // معالج ثانٍ بعتبات مختلفة أُزيل: الهيدر يستعمل خطاف السحب المشترك نفسه.
+  // معالج ثانٍ بعتبات مختلفة أُزيل: الهيدر يستعمل خطاف السحب المشترك نفسه
+  // (بجانب إيماءة كامل مساحة محتوى الرئيسية في FeedPage).
   assert.equal(topBar.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), true, 'خطاف السحب المشترك في الهيدر');
   assert.equal(topBar.includes('usePullRefresh({'), true, 'الهيدر يبني الخطاف المشترك');
   assert.equal(topBar.includes('enabled: Boolean(showStories) && !hidden,'), true, 'الإيماءة للرئيسية الظاهرة فقط');
@@ -477,7 +478,7 @@ test('دورة تحديث الرئيسية: الحدث → refresh(false, initia
   const hook = readSrc('hooks/usePosts.ts');
 
   // 1) الضغط المزدوج يستدعي الطلب الموحّد، والحدث الصريح يستدعي جلباً غير صامت.
-  assert.equal(feed.includes('usePullRefresh'), false, '1) لا سحب للتحديث من منطقة المحتوى في الرئيسية');
+  assert.equal(feed.includes('usePullRefresh({ onRefresh: refreshFeed })'), true, '1) السحب للتحديث من كامل مساحة محتوى الرئيسية');
   assert.equal(feed.includes('void requestContentRefresh();'), true, '2) refreshFeed يبدأ الطلب الموحّد');
   assert.equal(content.includes("window.dispatchEvent(new CustomEvent<ContentRefreshEventDetail>('aani:content-refresh'"), true, '3) إطلاق الحدث');
   assert.equal(events.includes("eventTarget.addEventListener('aani:content-refresh', onContentRefresh)"), true, '4) مستمع الرئيسية/الريلز مسجّل');
