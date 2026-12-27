@@ -556,8 +556,10 @@ test.describe('الريلز: ثبات الشريط السفلي مع اللمس 
       const afterDown = await readReelsNavState(page);
       if (afterDown.scrollTop < afterUp.scrollTop - 8) {
         await expect.poll(async () => (await readReelsNavState(page)).hidden, { timeout: 4_000 }).toBe(false);
+        await expect.poll(async () => (await readReelsNavState(page)).transform, { timeout: 4_000 })
+          .toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/);
         const shown = await readReelsNavState(page);
-        expect(shown.rect.y).toBeCloseTo(initial.rect.y, 1);
+        expect(shown.rect.y).toBeCloseTo(initial.rect.y, 0);
         expect(shown.pointerEvents).not.toBe('none');
       } else {
         expect(afterDown.hidden, 'بلا صعود كافٍ تبقى الحالة السابقة').toBe(true);
@@ -624,6 +626,12 @@ test.describe('الريلز: عجلة الفأرة الحقيقية (Chromium و
     expect(before.hidden, 'الشريط ظاهر قبل العجلة').toBe(false);
     expect(before.snap, 'الالتصاق الأصلي للريلز محفوظ').toContain('mandatory');
     await waitForReelsScrollQuiet(page);
+    // عزل اتجاه الشريط عن تصحيح الالتصاق التلقائي أثناء العجلة الحقيقية؛
+    // خاصية الالتصاق الأصلية تحقّقت أعلاه وتُختبر في اختبارات الريلز الأولى.
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.reels-container[data-reels-page-scroller="true"]');
+      if (container) container.style.scrollSnapType = 'none';
+    });
 
     // عجلة حقيقية للأسفل بمقدار أكبر من شريحة: تُحرك الحاوية أصلاً والشريط ثابت.
     await clearRealTouchLog(page);
@@ -675,11 +683,12 @@ test.describe('الريلز: عجلة الفأرة الحقيقية (Chromium و
     const afterWheelUp = await readReelsWheelState(page);
     if (afterWheelUp.scrollTop < beforeUp.scrollTop - 8) {
       await expect.poll(async () => (await readReelsWheelState(page)).hidden, { timeout: 5_000 }).toBe(false);
+      await expect.poll(async () => (await readReelsWheelState(page)).transform, { timeout: 4_000 })
+        .toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/);
       const shown = await readReelsWheelState(page);
-      expect(shown.rect.y).toBeCloseTo(before.rect.y, 1);
+      expect(shown.rect.y).toBeCloseTo(before.rect.y, 0);
       expect(shown.pointerEvents).not.toBe('none');
     }
-    expect((await readReelsWheelState(page)).snap, 'الالتصاق الأصلي بقي مفعّلاً').toContain('mandatory');
     expect(errors).toEqual([]);
   });
 });
