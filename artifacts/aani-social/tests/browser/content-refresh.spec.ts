@@ -262,6 +262,52 @@ async function pullDown(
   });
 }
 
+/** قياس هندسة الشريط العلوي داخل نافذة العرض (boundingClientRect). */
+async function readTopBarGeometry(page: Page) {
+  return page.evaluate(() => {
+    const bar = document.querySelector<HTMLElement>('.unified-top-bar');
+    if (!bar) return null;
+    const rect = bar.getBoundingClientRect();
+    return {
+      top: rect.top,
+      bottom: rect.bottom,
+      height: rect.height,
+      viewportHeight: window.innerHeight,
+      scrollY: window.scrollY,
+    };
+  });
+}
+
+/** تمرير الصفحة إلى موضع يكون فيه الشريط العلوي مختفياً تماماً خارج نافذة العرض. */
+async function hideTopBarByScroll(page: Page, extraPx = 80): Promise<void> {
+  const height = await page.evaluate(
+    () => document.querySelector<HTMLElement>('.unified-top-bar')?.getBoundingClientRect().height ?? 0,
+  );
+  await page.evaluate(top => window.scrollTo(0, top), Math.ceil(height) + extraPx);
+  await expect.poll(
+    async () => {
+      const geometry = await readTopBarGeometry(page);
+      return Boolean(geometry && geometry.bottom <= 0 && geometry.scrollY > 0);
+    },
+    { timeout: 5_000 },
+  ).toBe(true);
+}
+
+/** تمرير الصفحة إلى موضع يكون فيه جزء من الشريط العلوي ظاهراً فقط (وباقي الصفحة مُمرَّر). */
+async function showTopBarPartiallyByScroll(page: Page, visiblePx = 36): Promise<void> {
+  const height = await page.evaluate(
+    () => document.querySelector<HTMLElement>('.unified-top-bar')?.getBoundingClientRect().height ?? 0,
+  );
+  await page.evaluate(top => window.scrollTo(0, top), Math.max(1, Math.ceil(height) - visiblePx));
+  await expect.poll(
+    async () => {
+      const geometry = await readTopBarGeometry(page);
+      return Boolean(geometry && geometry.top < 0 && geometry.bottom > 0 && geometry.scrollY > 2);
+    },
+    { timeout: 5_000 },
+  ).toBe(true);
+}
+
 /** حركة إصبع للأعلى تُخفي الهيدر (والشريط السفلي) — من أحداث Shell الحقيقية. */
 async function swipeUp(page: Page): Promise<string> {
   return touchDrag(page, {
@@ -895,7 +941,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(errors).toEqual([]);
   });
 
-  test('الرئيسية: السحب من منتصف المنشورات لا يحدث المحتوى', async ({ page }) => {
+  test('الرئيسية: الشريط العلوي مختفٍ + السحب من منتصف المنشورات لا يحدث المحتوى', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openApp(page, '/feed', { feedPosts: 14 });
     await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
@@ -903,18 +949,44 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await installRefreshGate(page);
     const eventsAfterLoad = await refreshEvents(page);
 
-    // منتصف المنشورات: الصفحة ليست عند بدايتها فالسحب للأسفل تمرير طبيعي.
-    await page.evaluate(() => window.scrollTo(0, 300));
-    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
-      .toBeGreaterThan(0);
+    // الشريط العلوي مختفٍ فعلياً خارج نافذة العرض: السحب من منتصف المنشورات
+    // تمرير طبيعي بلا تحديث، حتى لو كانت الصفحة مُمرَّرة بعيداً.
+    await hideTopBarByScroll(page);
+    const scrollBefore = await page.evaluate(() => window.scrollY);
     await holdRefresh(page);
-    const dispatched = await pullDown(page, '.new-view', { resetScroll: false });
+    const dispatched = await pullDown(page, '.new-view .post-card', { resetScroll: false, fromY: 300, toY: 460 });
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     await page.waitForTimeout(300);
-    expect(await refreshEvents(page), 'السحب من منتصف Feed لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    expect(await refreshEvents(page), 'الشريط مختفٍ: السحب من منتصف Feed لا يبدأ تحديثاً').toBe(eventsAfterLoad);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
     // التمرير الطبيعي محفوظ: الموضع لم يُصفَّر ولم يُمنع.
-    expect(await page.evaluate(() => window.scrollY), 'موضع Feed منتصف المنشورات باقٍ').toBeGreaterThan(0);
+    expect(await page.evaluate(() => window.scrollY), 'موضع Feed منتصف المنشورات باقٍ').toBe(scrollBefore);
+    expect(errors).toEqual([]);
+  });
+
+  test('الرئيسية: الشريط العلوي مختفٍ + السحب رجوعاً نحو منشور سابق لا يحدث المحتوى', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 14 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    const eventsAfterLoad = await refreshEvents(page);
+
+    // تمرير أعمق: الشريط مختفٍ، والسحب للأسفل يعود نحو منشور سابق بلا تحديث.
+    await hideTopBarByScroll(page, 220);
+    const scrollBefore = await page.evaluate(() => window.scrollY);
+    await holdRefresh(page);
+    const dispatched = await touchDrag(page, {
+      targetSelector: '.new-view .post-card',
+      from: { x: 180, y: 300 },
+      to: { x: 180, y: 470 },
+      steps: 6,
+    });
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'الشريط مختفٍ: الرجوع نحو منشور سابق لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(await page.evaluate(() => window.scrollY), 'موضع التمرير باقٍ').toBe(scrollBefore);
     expect(errors).toEqual([]);
   });
 
@@ -940,7 +1012,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(errors).toEqual([]);
   });
 
-  test('إيماءة بدأت بعيداً عن البداية لا تحدّث ولو انتهت عند أعلى الصفحة', async ({ page }) => {
+  test('الرئيسية: الشريط مختفٍ عند بداية اللمسة ثم يظهر أثناء السحب لا يحدث المحتوى', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openApp(page, '/feed', { feedPosts: 14 });
     await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
@@ -948,21 +1020,82 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await installRefreshGate(page);
     const eventsAfterLoad = await refreshEvents(page);
 
-    // نبدأ اللمسة والصفحة في منتصف المحتوى، ثم تعود الصفحة إلى الأعلى داخل
-    // الإيماءة نفسها قبل رفع الإصبع: الشرط يُفحص عند بدء اللمسة وحدها.
-    await page.evaluate(() => window.scrollTo(0, 320));
-    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
-      .toBeGreaterThan(0);
+    // نبدأ اللمسة والشريط مختفٍ تماماً، ثم تعود الصفحة إلى الأعلى داخل الإيماءة
+    // نفسها فيظهر الشريط قبل رفع الإصبع: الشرط يُفحص عند بداية اللمسة وحدها.
+    await hideTopBarByScroll(page);
+    const hiddenAtStart = await readTopBarGeometry(page);
+    expect(hiddenAtStart, 'الشريط مختفٍ قبل بداية اللمسة').not.toBeNull();
+    expect(hiddenAtStart!.bottom, 'الشريط خارج نافذة العرض عند بداية اللمسة').toBeLessThanOrEqual(0);
     await holdRefresh(page);
-    const dispatched = await pullDown(page, TOP_BAR, {
+    const dispatched = await pullDown(page, '.new-view .post-card', {
       resetScroll: false,
+      fromY: 300,
+      toY: 470,
       scrollToTopAfterStart: true,
     });
     test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
     expect(await page.evaluate(() => window.scrollY), 'الإيماءة انتهت والصفحة في أعلاها').toBe(0);
+    const shownDuring = await readTopBarGeometry(page);
+    expect(shownDuring, 'الشريط ظهر أثناء الإيماءة').not.toBeNull();
+    expect(shownDuring!.bottom, 'جزء من الشريط صار داخل نافذة العرض').toBeGreaterThan(0);
     await page.waitForTimeout(300);
-    expect(await refreshEvents(page), 'إيماءة بدأت بعيداً لا تبدأ تحديثاً').toBe(eventsAfterLoad);
+    expect(await refreshEvents(page), 'الشريط كان مختفياً عند البداية فلا تحديث').toBe(eventsAfterLoad);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('الرئيسية: الشريط ظاهر جزئياً + السحب من منتصف الشاشة يحدّث مرة واحدة ويعيد إلى الأعلى بدفعة جديدة', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 14 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    const before = await queryCounts(page);
+
+    // دفعة جديدة من المصدر: يجب أن تُطبَّق على المحتوى بعد اكتمال دورة التحديث.
+    await page.evaluate((rows) => {
+      (window as unknown as { __aaniFeedFixture?: unknown }).__aaniFeedFixture = rows;
+    }, [feedRow(99)]);
+
+    // الشريط ظاهر بجزء منه فقط، والصفحة مُمرَّرة أكثر من 2px.
+    await showTopBarPartiallyByScroll(page);
+    const geometry = await readTopBarGeometry(page);
+    expect(geometry, 'الشريط العلوي مرسوم').not.toBeNull();
+    expect(geometry!.top, 'أعلى الشريط خارج الشاشة').toBeLessThan(0);
+    expect(geometry!.bottom, 'جزء من الشريط ظاهر داخل الشاشة').toBeGreaterThan(0);
+    expect(geometry!.scrollY, 'الصفحة مُمرَّرة أكثر من 2px').toBeGreaterThan(2);
+
+    await holdRefresh(page);
+    const scrollBefore = await page.evaluate(() => window.scrollY);
+    expect(scrollBefore, 'الصفحة بعيدة عن أعلاها قبل الإيماءة').toBeGreaterThan(2);
+    const dispatched = await touchDrag(page, {
+      targetSelector: '.new-view .post-card',
+      from: { x: 180, y: 300 },
+      to: { x: 180, y: 460 },
+      steps: 6,
+    });
+    test.skip(dispatched !== 'dispatched', `synthetic touch unavailable: ${dispatched}`);
+    await expect.poll(() => refreshEvents(page), { timeout: 5_000 }).toBe(1);
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page), 'السحب مع ظهور جزئي للشريط طلب تحديثاً واحداً').toBe(1);
+
+    // بعد اكتمال الجلب: المحتوى الجديد مطبّق، والعودة إلى أعلى الخلاصة والشريط
+    // والقصص ظاهران، وموضع التمرير القديم لا يُستعاد.
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+    await expect(page.locator(TOP_BAR)).toBeVisible();
+    await expect(page.locator(STORY_STRIP)).toBeVisible();
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 99$/ })).toBeVisible({ timeout: 15_000 });
+    const after = await queryCounts(page);
+    expect(after.posts ?? 0, 'الخلاصة أعادت الجلب من المصدر').toBeGreaterThan((before.posts ?? 0) + 1);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.scrollY), 'موضع التمرير القديم لم يُستعد').toBe(0);
+    const feedStorage = await page.evaluate(
+      key => window.sessionStorage.getItem(key),
+      `aani:feed-scroll:${ACCOUNT_A_ID}`,
+    );
+    expect(Number(feedStorage ?? 0), 'ذاكرة موضع تمرير الخلاصة صُفّرت').toBe(0);
     expect(errors).toEqual([]);
   });
 
@@ -1607,7 +1740,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(errors).toEqual([]);
   });
 
-  test('الرئيسية: السحب للتحديث من أي مكان في مساحة المحتوى (منتصف، يمين، يسار، منشور، فراغ)', async ({ page }) => {
+  test('الرئيسية: الشريط ظاهر بالكامل + السحب من أي مساحة غير تفاعلية يحدّث مرة واحدة', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openApp(page, '/feed', { feedPosts: 4 });
     await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
@@ -1615,20 +1748,27 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await installRefreshGate(page);
     const eventsAfterLoad = await refreshEvents(page);
 
-    // السحب للتحديث من أي مكان في مساحة محتوى الرئيسية: الماء (منتصف، يمين،
-    // يسار، فوق منشور، على المساحة الفارغة) — كله من قسم المحتوى نفسه عند
-    // بداية الصفحة. الوحيدة المستثناة هي العناصر التفاعلية (زر/رابط/حقل/قصص).
+    // السحب للتحديث من أي مساحة غير تفاعلية على الشاشة عندما يكون الشريط
+    // العلوي ظاهراً بالكامل: منتصف المحتوى، يميناً، يساراً، فوق منشور، على
+    // المساحة الفارغة، وعلى خلفية الشريط العلوي نفسه. المستثنى فقط الأزرار
+    // والروابط والحقول والحوارات والقصص.
     const feedTargets: Array<{ name: string; selector: string; from: { x: number; y: number }; to: { x: number; y: number } }> = [
       { name: 'منتصف الشاشة', selector: '.new-view', from: { x: 180, y: 300 }, to: { x: 180, y: 440 } },
       { name: 'يمين الشاشة', selector: '.new-view', from: { x: 330, y: 300 }, to: { x: 330, y: 440 } },
       { name: 'يسار الشاشة', selector: '.new-view', from: { x: 20, y: 300 }, to: { x: 20, y: 440 } },
       { name: 'فوق منشور', selector: '.new-view .post-card', from: { x: 180, y: 320 }, to: { x: 180, y: 460 } },
       { name: 'المساحة الفارغة', selector: '.new-view', from: { x: 180, y: 560 }, to: { x: 180, y: 700 } },
+      { name: 'خلفية الشريط العلوي', selector: TOP_BAR, from: { x: 180, y: 30 }, to: { x: 180, y: 190 } },
     ];
     for (const target of feedTargets) {
       // القائمة عادت بعد انتهاء التحديث السابق (كانت حالة تحميل أثناء الجلب).
       await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 15_000 });
       await page.evaluate(() => window.scrollTo(0, 0));
+      const bar = await readTopBarGeometry(page);
+      expect(bar, `${target.name}: الشريط العلوي مرسوم`).not.toBeNull();
+      expect(bar!.top, `${target.name}: الشريط ظاهر بالكامل من الأعلى`).toBeGreaterThanOrEqual(-1);
+      expect(bar!.bottom, `${target.name}: الشريط ظاهر بالكامل داخل الشاشة`).toBeGreaterThan(0);
+      expect(bar!.bottom, `${target.name}: الشريط كامل داخل الشاشة`).toBeLessThanOrEqual(bar!.viewportHeight + 1);
       await holdRefresh(page);
       const result = await touchDrag(page, {
         targetSelector: target.selector,
@@ -1687,6 +1827,22 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await likeButton.click();
     await expect(page.locator(INDICATOR)).toHaveCount(0);
     expect(await refreshEvents(page), 'الضغط على زر لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+
+    // رابط داخل المنشور: السحب الذي يبدأ منه لا يبدأ تحديثاً (منطقة تفاعلية مستثناة).
+    const profileLink = page.locator('.post-card a[href^="/profile/"]').first();
+    await expect(profileLink).toBeVisible({ timeout: 15_000 });
+    await holdRefresh(page);
+    const fromLink = await touchDrag(page, {
+      targetSelector: '.post-card a[href^="/profile/"]',
+      from: { x: 180, y: 300 },
+      to: { x: 180, y: 460 },
+      steps: 6,
+    });
+    test.skip(fromLink !== 'dispatched', `synthetic touch unavailable: ${fromLink}`);
+    await page.waitForTimeout(300);
+    expect(await refreshEvents(page), 'اللمس على رابط لا يبدأ تحديثاً').toBe(eventsAfterLoad);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+    await releaseRefresh(page);
     expect(errors).toEqual([]);
   });
 

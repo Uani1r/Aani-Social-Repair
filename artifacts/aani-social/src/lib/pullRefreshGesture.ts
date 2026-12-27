@@ -14,6 +14,29 @@ export const PULL_REFRESH_START_NOISE_PX = 2;
 /** عناصر لا تبدأ منها الإيماءة: أزرار وروابط وحقول وحوارات وشريط القصص. */
 export const PULL_REFRESH_EXCLUDE_SELECTOR = 'button, a, input, textarea, select, [role="dialog"], [contenteditable="true"], .story-strip';
 
+/** الشريط العلوي الذي يشترط ظهوره فعلياً لبدء السحب في الرئيسية. */
+export const PULL_REFRESH_TOP_BAR_SELECTOR = '.unified-top-bar';
+
+/** هل للعنصر جزء ظاهر فعلاً داخل نافذة العرض؟ (هندسة boundingClientRect). */
+export function isElementVisibleInViewport(element: Element | null): boolean {
+  if (!(element instanceof Element) || typeof window === 'undefined') return false;
+  const rect = element.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  const viewportWidth = window.innerWidth || document.documentElement?.clientWidth || 0;
+  const viewportHeight = window.innerHeight || document.documentElement?.clientHeight || 0;
+  if (viewportWidth <= 0 || viewportHeight <= 0) return false;
+  return rect.right > 0
+    && rect.left < viewportWidth
+    && rect.bottom > 0
+    && rect.top < viewportHeight;
+}
+
+/** هل الشريط العلوي ظاهر ولو بجزء منه عند بداية اللمسة؟ */
+export function isUnifiedTopBarVisibleInViewport(): boolean {
+  if (typeof document === 'undefined') return false;
+  return isElementVisibleInViewport(document.querySelector(PULL_REFRESH_TOP_BAR_SELECTOR));
+}
+
 /** هل تبدأ اللمسة من عنصر مستثنى (زر/رابط/حقل/حوار/قصص/منطقة أفقية)؟ */
 export function isPullRefreshExcludedTarget(target: EventTarget | null): boolean {
   const element = target instanceof Element ? target : null;

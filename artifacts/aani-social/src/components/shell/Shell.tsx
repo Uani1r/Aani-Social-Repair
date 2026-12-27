@@ -47,6 +47,8 @@ import { displayName, type Post, type PostDestination, type PostMetadataTag, typ
 import type { ShellProps } from './types';
 import { isContentRefreshing, requestContentRefresh, subscribeContentRefresh } from '@/lib/contentRefresh';
 import { useRouteScrollMemory } from '@/hooks/useRouteScrollMemory';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
+import { isUnifiedTopBarVisibleInViewport } from '@/lib/pullRefreshGesture';
 import { clearRouteScrollPosition } from '@/lib/routeScrollMemory';
 import { clearSavedFeedScrollPosition } from '@/pages/FeedPage';
 import { BottomNavDirectionMachine, type BottomNavSource } from '@/lib/bottomNavDirection';
@@ -279,6 +281,51 @@ export default function Shell({
   // إطار الصفحة: يُستخدم لمعرفة حاوية التمرير الفعلية للرئيسية
   const mainRef = useRef<HTMLElement | null>(null);
   showNotifsModalRef.current = showNotifsModal;
+  // السحب للتحديث في الرئيسية: مسار واحد على كامل مساحة الشاشة (.app-frame)،
+  // والشرط الوحيد لبدئه أن يكون الشريط العلوي ظاهراً فعلاً بجزء منه عند بداية
+  // اللمسة (هندسة boundingClientRect)، ولو كان موضع التمرير أكبر من 2px. إذا
+  // كان مختفياً عند البداية فلا إيماءة حتى لو ظهر أثناء السحب. بعد اكتمال دورة
+  // requestContentRefresh تُصفَّر ذاكرة تمرير الخلاصة ومسار الرئيسية ويعود
+  // التمرير فعلياً إلى أعلى الصفحة. لا يمس منطق زر الرئيسية ولا مؤقّاته.
+  const homePullRefreshHandlers = usePullRefresh({
+    enabled: path === '/' || path === '/feed',
+    canStart: isUnifiedTopBarVisibleInViewport,
+    onRefresh: () => {
+      clearSavedFeedScrollPosition(userId);
+      clearRouteScrollPosition('/feed');
+      clearRouteScrollPosition('/');
+      void requestContentRefresh().then(() => {
+        clearSavedFeedScrollPosition(userId);
+        clearRouteScrollPosition('/feed');
+        clearRouteScrollPosition('/');
+        window.scrollTo({ left: 0, top: 0, behavior: 'auto' });
+      });
+    },
+  });
+  const homePullEnabled = path === '/' || path === '/feed';
+  const {
+    onTouchStart: onHomePullTouchStart,
+    onTouchMove: onHomePullTouchMove,
+    onTouchEnd: onHomePullTouchEnd,
+    onTouchCancel: onHomePullTouchCancel,
+  } = homePullRefreshHandlers;
+  useEffect(() => {
+    if (!homePullEnabled) return undefined;
+    const touchStart = (event: TouchEvent) => onHomePullTouchStart(event as unknown as ReactTouchEvent<HTMLElement>);
+    const touchMove = (event: TouchEvent) => onHomePullTouchMove(event as unknown as ReactTouchEvent<HTMLElement>);
+    const touchEnd = (event: TouchEvent) => onHomePullTouchEnd(event as unknown as ReactTouchEvent<HTMLElement>);
+    const touchCancel = () => onHomePullTouchCancel();
+    window.addEventListener('touchstart', touchStart, { passive: true });
+    window.addEventListener('touchmove', touchMove, { passive: true });
+    window.addEventListener('touchend', touchEnd, { passive: true });
+    window.addEventListener('touchcancel', touchCancel, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', touchStart);
+      window.removeEventListener('touchmove', touchMove);
+      window.removeEventListener('touchend', touchEnd);
+      window.removeEventListener('touchcancel', touchCancel);
+    };
+  }, [homePullEnabled, onHomePullTouchStart, onHomePullTouchMove, onHomePullTouchEnd, onHomePullTouchCancel]);
   // نظام الأصوات: الاستماع لطلب «استخدام هذا الصوت» من مشغلات الريلز/المنشورات —
   // المسار الموحد يفتح CreatePostModal مباشرة ويمرّر بيانات الصوت كاملة
   useEffect(() => {
@@ -2815,7 +2862,6 @@ export default function Shell({
           onOpenSettings={() => setShowSettingsModal(true)}
           onOpenNotifications={() => setShowNotifsModal(true)}
           onOpenCreatePost={() => setShowPublishOptionsSheet(true)}
-          onRefresh={requestContentRefresh}
         />
       )}
 
