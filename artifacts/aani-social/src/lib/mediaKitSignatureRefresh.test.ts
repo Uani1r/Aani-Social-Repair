@@ -350,14 +350,14 @@ test('نجاح التجديد: غياب ik-s يصل فعلاً إلى طلب ا�
       json: async () => ({ url: `${IMAGE}?ik-t=4102444800&ik-s=${SIG}`, expire: 4_102_444_800 }),
     }),
   });
-  const raw = `${IMAGE}`;
+  const raw = 'https://ik.imagekit.io/anisocial/aani/u-renew/photo.png';
   try {
     const resolved = await resolveMediaUrl(raw);
     // غياب التوقيع وصل إلى مسار طلب التوقيع الجديد (وليس عرض الرابط كما هو).
     assert.equal(stub.calls.length, 1, 'الطلب الأول لم يصل أو تكرر');
     assert.equal(stub.calls[0].startsWith('/api/media/imagekit-sign?path='), true);
     assert.equal(
-      stub.calls[0].includes(encodeURIComponent('/anisocial/aani/u1/photo.png')),
+      stub.calls[0].includes(encodeURIComponent('/anisocial/aani/u-renew/photo.png')),
       true,
       'المسار ليس هو المطلوب توقيعه',
     );

@@ -868,6 +868,9 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
       return failureUrl;
     }
   })().finally(() => {
+    // أي محاولة توقيع انتهت (نجاحاً أو فشلاً) تستهلك طلب التجديد القسري،
+    // فلا يبقى معلّماً يمنع العرض المتزامن لاحقاً بلا نهاية.
+    forcedImageKitResigns.delete(path);
     // طلب قديم لا يحذف طلباً أحدث قيد الجري لنفس المسار.
     if (pendingImageKitRequests.get(key) === request) pendingImageKitRequests.delete(key);
   });
@@ -1092,7 +1095,7 @@ export function useMediaUrlState(
     return () => {
       active = false;
     };
-  }, [key, raw]);
+  }, [raw, nonce, generation]);
 
   return { url, settled };
 }
