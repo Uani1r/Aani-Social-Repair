@@ -285,9 +285,17 @@ export default function SharedPostPreview({
             openSharedPost();
           }
         }}
-        className="flex aspect-[3/4] w-[min(266px,62%)] min-w-0 shrink-0 cursor-pointer flex-col overflow-hidden rounded-2xl bg-zinc-900/75"
+        className="relative w-[62%] max-w-[266px] min-w-0 shrink-0 cursor-pointer overflow-hidden rounded-2xl bg-zinc-900/75"
       >
-        <div className="relative min-h-0 w-full flex-1 overflow-hidden bg-black">
+        {/* حاجز ارتفاع بنسبة 3:4 (padding نسبة إلى العرض) بدل aspect-ratio:
+            يحسم الارتفاع من العرض في WebKit أيضاً قبل تحميل أي وسيط. */}
+        <span
+          aria-hidden="true"
+          className="block w-full"
+          style={{ paddingTop: '133.3333%' }}
+        />
+        <div className="absolute inset-0 flex flex-col">
+          <div className="relative min-h-0 w-full flex-1 overflow-hidden bg-black">
           {loading ? (
             <div
               data-shared-post-loading="true"
@@ -373,6 +381,7 @@ export default function SharedPostPreview({
               )}
             </>
           )}
+          </div>
         </div>
       </div>
 
