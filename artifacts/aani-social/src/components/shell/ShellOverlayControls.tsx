@@ -74,6 +74,8 @@ type ShellOverlayControlsProps = {
   onSignOut: () => void;
   showNotifsModal: boolean;
   onCloseNotifications: () => void;
+  /** إعادة فتح الإشعارات على سياق «الاقتراحات» المحفوظ (رجوع من ملف شخصي). */
+  restoreNotificationsSuggestions: boolean;
   openFollowRequests: boolean;
   onOpenFollowRequestsHandled: () => void;
   onOpenFollowRequests: () => void;
@@ -145,6 +147,7 @@ export default function ShellOverlayControls({
   onSignOut,
   showNotifsModal,
   onCloseNotifications,
+  restoreNotificationsSuggestions,
   openFollowRequests,
   onOpenFollowRequestsHandled,
   onOpenFollowRequests,
@@ -245,6 +248,7 @@ export default function ShellOverlayControls({
       <NotificationsModalComponent
         isOpen={showNotifsModal}
         onClose={onCloseNotifications}
+        restoreSuggestionsSession={restoreNotificationsSuggestions}
         currentUserId={userId}
         onOpenComments={onOpenComments}
         onOpenStory={onOpenStory}

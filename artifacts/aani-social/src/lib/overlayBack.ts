@@ -15,6 +15,8 @@ export type OverlayCloseHandler = () => void;
 type OverlayEntry = {
   close: OverlayCloseHandler;
   closedByBack: boolean;
+  /** هل دفع هذا التسجيل مدخل تاريخ جديداً؟ الاستعادة بـreplaceHistory لا تدفع. */
+  pushedHistoryEntry: boolean;
 };
 
 const overlayStack: OverlayEntry[] = [];
@@ -88,7 +90,11 @@ export function registerOverlayBack(onClose: OverlayCloseHandler, options?: Over
   if (typeof window === 'undefined') return () => {};
   ensureOverlayBackListener();
 
-  const entry: OverlayEntry = { close: onClose, closedByBack: false };
+  const entry: OverlayEntry = {
+    close: onClose,
+    closedByBack: false,
+    pushedHistoryEntry: !options?.replaceHistory,
+  };
   overlayStack.push(entry);
   const baseState = window.history.state && typeof window.history.state === 'object'
     ? window.history.state as Record<string, unknown>
@@ -109,8 +115,10 @@ export function registerOverlayBack(onClose: OverlayCloseHandler, options?: Over
     const index = overlayStack.indexOf(entry);
     if (index !== -1) overlayStack.splice(index, 1);
     // إذا أُغلقت عبر زر الرجوع فقد استُهل مدخل التاريخ في popstate بالفعل؛
-    // أما الإغلاق البرمجي فيستهلك مدخله تلقائياً.
-    if (!entry.closedByBack) {
+    // أما الإغلاق البرمجي فلا يستهلك مدخلاً إلا إذا كان هذا التسجيل قد دفعه.
+    // النافذة المستعادة بـreplaceHistory استبدلت المدخل الحالي ولم تدفع جديداً،
+    // فإغلاقها بزر X يجب ألا يستدعي history.back() ويستهلك المدخل السابق.
+    if (!entry.closedByBack && entry.pushedHistoryEntry) {
       selfBackDepth += 1;
       window.history.back();
     }

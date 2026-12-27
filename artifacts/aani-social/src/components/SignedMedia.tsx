@@ -93,6 +93,10 @@ export function SignedImage({ src, onFinalError, onUnavailable, ...rest }: Signe
   if (state === 'ready' && url && !loadFailed) {
     return (
       <img
+        // محاولة جديدة = عنصر صورة جديد: إعادة المحاولة بعد الفشل بنفس الرابط
+        // لا تُعيد الطلب في المتصفح، فلا يصل حدث الخطأ الثاني ولا يُعلن الفشل
+        // النهائي أبداً. تغيير المفتاح مع `nonce` يجبر تحميلاً فعلياً جديداً.
+        key={`aani-signed-image-${nonce}`}
         {...rest}
         src={url}
         alt={rest.alt ?? ''}

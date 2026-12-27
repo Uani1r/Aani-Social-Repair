@@ -257,6 +257,9 @@ export default function Shell({
   const [pendingStoryComposerRequest, setPendingStoryComposerRequest] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showNotifsModal, setShowNotifsModal] = useState(false);
+  // إعادة فتح الإشعارات على سياق «الاقتراحات» المحفوظ عند الرجوع من ملف شخصي
+  // فُتح من بطاقة اقتراح (تُصفَّر مع كل فتح يدوي أو إغلاق عادي).
+  const [restoreNotificationsSuggestions, setRestoreNotificationsSuggestions] = useState(false);
   const [openFollowRequestsOnOpen, setOpenFollowRequestsOnOpen] = useState(false);
   // نظام الأصوات: الصوت المختار من مكتبة أصوات التطبيق — يُربط بالمنشور الجاري إنشاؤه عند النشر
   // مع زمني اقتصاص الصوت (بالثواني) فيسمع الجميع نفس الجزء
@@ -377,6 +380,7 @@ export default function Shell({
   }, [setLocation]);
   const acknowledgeOpenFollowRequests = useCallback(() => setOpenFollowRequestsOnOpen(false), []);
   const requestOpenFollowRequests = useCallback(() => {
+    setRestoreNotificationsSuggestions(false);
     setShowNotifsModal(true);
     setOpenFollowRequestsOnOpen(true);
   }, []);
@@ -806,6 +810,14 @@ export default function Shell({
       }
       if (detail?.type === 'nearby-users') {
         setNearbyUsersView(previous => previous ?? { restoreSession: true });
+        return;
+      }
+      // الرجوع من ملف شخصي فُتح من بطاقة اقتراح: إعادة فتح الإشعارات على
+      // تبويب «الاقتراحات» نفسه بسياقه المحفوظ (القائمة والتمرير).
+      if (detail?.type === 'notifications-suggestions') {
+        setOpenFollowRequestsOnOpen(false);
+        setRestoreNotificationsSuggestions(true);
+        setShowNotifsModal(true);
       }
     };
     window.addEventListener('aani:restore-overlay', handler);
@@ -2603,7 +2615,7 @@ export default function Shell({
           showStories={isFeedPath}
           showSettingsButton={path === '/profile'}
           onOpenSettings={() => setShowSettingsModal(true)}
-          onOpenNotifications={() => setShowNotifsModal(true)}
+          onOpenNotifications={() => { setRestoreNotificationsSuggestions(false); setShowNotifsModal(true); }}
           onOpenCreatePost={() => setShowPublishOptionsSheet(true)}
         />
       )}
@@ -2713,10 +2725,14 @@ export default function Shell({
         onCloseSettings={() => setShowSettingsModal(false)}
         profile={profile}
         onProfileUpdate={onProfileUpdate}
-        onOpenNotifications={() => setShowNotifsModal(true)}
+        onOpenNotifications={() => { setRestoreNotificationsSuggestions(false); setShowNotifsModal(true); }}
         onSignOut={handleSignOut}
         showNotifsModal={showNotifsModal}
-        onCloseNotifications={() => setShowNotifsModal(false)}
+        onCloseNotifications={() => {
+          setShowNotifsModal(false);
+          setRestoreNotificationsSuggestions(false);
+        }}
+        restoreNotificationsSuggestions={restoreNotificationsSuggestions}
         openFollowRequests={openFollowRequestsOnOpen}
         onOpenFollowRequestsHandled={acknowledgeOpenFollowRequests}
         onOpenFollowRequests={requestOpenFollowRequests}

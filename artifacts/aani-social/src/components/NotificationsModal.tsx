@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import {
   Bell, Heart, MessageSquare, Phone, Repeat2, UserRound, X,
@@ -45,6 +45,11 @@ type NotificationsModalProps = {
   openFollowRequests?: boolean;
   onOpenFollowRequestsHandled?: () => void;
   onOpenFollowRequests?: () => void;
+  /**
+   * إعادة فتح الشاشة على سياق الاقتراحات المحفوظ (رجوع من ملف شخصي فُتح من
+   * بطاقة اقتراح): التبويب والقائمة والتخطيّات والتمرير بلا جلسة جديدة.
+   */
+  restoreSuggestionsSession?: boolean;
 };
 
 type NotificationEntry = NotificationItem & {
@@ -94,6 +99,25 @@ type NotificationFilter = 'all' | 'likes' | 'comments' | 'follows' | 'suggestion
 const PAGE_SIZE = 20;
 /** حجم صفحة الاقتراحات مستقل عن صفحات الإشعارات. */
 const SUGGESTIONS_PAGE_SIZE = 20;
+
+/**
+ * سياق جلسة «الاقتراحات» المحفوظ قبل فتح ملف شخصي من بطاقة اقتراح.
+ *
+ * يُخزَّن في الذاكرة لكل حساب (مثل جلسة قائمة المتابعين والأشخاص القريبين)،
+ * فتُستعاد القائمة نفسها بترتيبها وتخطيّاتها وآخر صفحة محمّلة ومكان التمرير
+ * نفسه عند الرجوع — بلا جلسة اقتراحات جديدة ولا جلب بلا داعٍ.
+ */
+type SuggestionsSessionState = {
+  activeFilter: NotificationFilter;
+  suggestions: UserSuggestion[];
+  dismissedSuggestionIds: string[];
+  seed: string;
+  offset: number;
+  hasMore: boolean;
+  scrollTop: number;
+};
+
+const suggestionsSessionByUser = new Map<string, SuggestionsSessionState>();
 const DEFAULT_NOTIFICATION_SETTINGS: ProfileNotificationSettings = {
   messages: true,
   followers: true,
@@ -382,11 +406,14 @@ export default function NotificationsModal({
   openFollowRequests = false,
   onOpenFollowRequestsHandled,
   onOpenFollowRequests,
+  restoreSuggestionsSession = false,
 }: NotificationsModalProps) {
   // التمرير الافتراضي لا يعالج null، فنُطبّع القيمة هنا قبل كل استخدام
   const settings = notificationSettings ?? DEFAULT_NOTIFICATION_SETTINGS;
-  // زر الرجوع (الهاتف/المتصفح) يغلق الإشعارات ويعيدك لنفس المكان
-  useOverlayBack(isOpen, onClose);
+  // زر الرجوع (الهاتف/المتصفح) يغلق الإشعارات ويعيدك لنفس المكان.
+  // في الإغلاق باستعادة السياق يُستبدل المدخل الحالي بدل دفع مدخل مكرر
+  // (الرجوع من ملف شخصي فُتح من بطاقة اقتراح يعيد فتح الشاشة نفسها).
+  useOverlayBack(isOpen, onClose, { replaceHistory: restoreSuggestionsSession === true });
   const [, setLocation] = useLocation();
   const [items, setItems] = useState<NotificationEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -417,6 +444,9 @@ export default function NotificationsModal({
   const suggestionsRequestRef = useRef(0);
   const suggestionsHasMoreRef = useRef(true);
   const suggestionsRequestedRef = useRef(false);
+  // استعادة سياق الاقتراحات عند الرجوع من ملف شخصي فُتح من بطاقة اقتراح.
+  const restoreSuggestionsRef = useRef(false);
+  const [restoreScrollTarget, setRestoreScrollTarget] = useState<number | null>(null);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -747,10 +777,56 @@ export default function NotificationsModal({
     }
   }, []);
 
+  // استعادة سياق «الاقتراحات» المحفوظ عند الرجوع من ملف شخصي فُتح من بطاقة
+  // اقتراح: التبويب نفسه والقائمة بترتيبها وتخطيّاتها وآخر صفحة محمّلة، والجلب
+  // مثبَّت فلا تُفتح جلسة اقتراحات جديدة ولا تُطلب صفحة أولى بلا داعٍ.
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      restoreSuggestionsRef.current = false;
+      return;
+    }
+    if (!restoreSuggestionsSession || restoreSuggestionsRef.current) return;
+    restoreSuggestionsRef.current = true;
+    const saved = suggestionsSessionByUser.get(currentUserId);
+    suggestionsSessionByUser.delete(currentUserId);
+    // طلب أي جلسة سابقة يسقط حقه في تعديل الحالة من هذه اللحظة.
+    suggestionsSessionRef.current += 1;
+    suggestionsRequestRef.current += 1;
+    suggestionsLoadingRef.current = false;
+    setSuggestionsLoading(false);
+    setSuggestionsLoadingMore(false);
+    setSuggestionsError('');
+    setActiveFilter('suggestions');
+    if (!saved) {
+      // لا سياق محفوظ: جلسة اقتراحات جديدة كالمعتاد.
+      suggestionsSeedRef.current = createSuggestionSeed();
+      suggestionsOffsetRef.current = 0;
+      suggestionsHasMoreRef.current = true;
+      suggestionsRequestedRef.current = false;
+      setSuggestions([]);
+      setSuggestionsHasMore(true);
+      setDismissedSuggestionIds(new Set());
+      setRestoreScrollTarget(null);
+      return;
+    }
+    suggestionsSeedRef.current = saved.seed;
+    suggestionsOffsetRef.current = saved.offset;
+    suggestionsHasMoreRef.current = saved.hasMore;
+    suggestionsRequestedRef.current = true;
+    setSuggestions(saved.suggestions);
+    setDismissedSuggestionIds(new Set(saved.dismissedSuggestionIds));
+    setSuggestionsHasMore(saved.hasMore);
+    setRestoreScrollTarget(saved.scrollTop);
+  }, [currentUserId, isOpen, restoreSuggestionsSession]);
+
   // فتح الشاشة من جديد = جلسة اقتراحات جديدة: بذرة جديدة، صفحات من الصفر،
-  // وتخطيات فارغة. بيانات الإشعارات ومنطقها لا تُمسّ.
+  // وتخطيات فارغة. بيانات الإشعارات ومنطقها لا تُمسّ. وفي الاستعادة لا تُمسّ
+  // الجلسة المحفوظة (تتولاها الاستعادة أعلاه).
   useEffect(() => {
     if (!isOpen) return undefined;
+    if (restoreSuggestionsSession) return undefined;
+    // فتح يدوي جديد: لا يبقى سياق اقتراحات قديم من زيارة سابقة.
+    suggestionsSessionByUser.delete(currentUserId);
     suggestionsSessionRef.current += 1;
     // طلب أي جلسة سابقة يسقط حقه في تعديل الحالة من هذه اللحظة.
     suggestionsRequestRef.current += 1;
@@ -766,7 +842,44 @@ export default function NotificationsModal({
     setSuggestionsHasMore(true);
     setDismissedSuggestionIds(new Set());
     return undefined;
-  }, [isOpen, currentUserId]);
+  }, [isOpen, currentUserId, restoreSuggestionsSession]);
+
+  // إعادة مكان التمرير نفسه بعد أن تُرسم القائمة المستعادة.
+  useLayoutEffect(() => {
+    if (restoreScrollTarget === null || !isOpen) return undefined;
+    let attempts = 0;
+    let frame = 0;
+    const apply = () => {
+      const list = listRef.current;
+      if (list) list.scrollTop = restoreScrollTarget;
+      if (attempts < 12 && (!list || Math.abs(list.scrollTop - restoreScrollTarget) > 1)) {
+        attempts += 1;
+        frame = window.requestAnimationFrame(apply);
+        return;
+      }
+      setRestoreScrollTarget(null);
+    };
+    frame = window.requestAnimationFrame(apply);
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeFilter, isOpen, restoreScrollTarget, suggestions.length]);
+
+  /**
+   * حفظ سياق «الاقتراحات» قبل مغادرة الشاشة نحو ملف شخصي: القائمة والترتيب،
+   * التخطيّات، البذرة، عدد الصفحات المحمّلة، ومكان التمرير. لا يُحفظ شيء إن لم
+   * تكن جلسة اقتراحات قد بدأت (فتح من تبويب آخر لا يُنشئ سياقاً).
+   */
+  const saveSuggestionsSession = useCallback((scrollTop: number) => {
+    if (!suggestionsRequestedRef.current) return;
+    suggestionsSessionByUser.set(currentUserId, {
+      activeFilter: 'suggestions',
+      suggestions,
+      dismissedSuggestionIds: Array.from(dismissedSuggestionIds),
+      seed: suggestionsSeedRef.current,
+      offset: suggestionsOffsetRef.current,
+      hasMore: suggestionsHasMoreRef.current,
+      scrollTop,
+    });
+  }, [currentUserId, dismissedSuggestionIds, suggestions]);
 
   // التحميل عند اختيار تبويب «الاقتراحات» فقط — لا جلب في بقية التبويبات.
   useEffect(() => {
@@ -822,6 +935,32 @@ export default function NotificationsModal({
     releaseOverlayBackForNavigation();
     setLocation(`/profile/${encodeURIComponent(userId)}`);
     onClose();
+  };
+
+  /**
+   * فتح ملف شخصي من بطاقة اقتراح: يُحفظ سياق «الاقتراحات» أولاً، ثم يُكتب في
+   * مدخل التاريخ الحالي سياق الاستعادة كي يعيد الرجوع (زر الرجوع أو سحب الحافة)
+   * فتح الإشعارات على تبويب «الاقتراحات» بالقائمة والتمرير نفسيهما، بدل الهبوط
+   * على الصفحة السابقة. فتح الملفات من بقية التبويبات لا يمرّ من هنا فيبقى كما هو.
+   */
+  const openSuggestionProfile = (userId: string) => {
+    if (!userId) return;
+    const scrollTop = listRef.current?.scrollTop ?? 0;
+    saveSuggestionsSession(scrollTop);
+    if (suggestionsRequestedRef.current) {
+      try {
+        window.history.replaceState(
+          {
+            ...(window.history.state || {}),
+            aaniOverlayRestore: { type: 'notifications-suggestions', scrollTop },
+          },
+          '',
+        );
+      } catch {
+        /* تجاهل فشل الوصول إلى التاريخ */
+      }
+    }
+    navigateToProfile(userId);
   };
 
   const activateNotification = (item: NotificationEntry) => {
@@ -1060,6 +1199,8 @@ export default function NotificationsModal({
           style={{ paddingBottom: 'max(24px, env(safe-area-inset-bottom))' }}
           onScroll={event => {
             const element = event.currentTarget;
+            // سياق الاقتراحات يُحدَّث مع التمرير كي يُستعاد المكان نفسه عند الرجوع.
+            if (activeFilter === 'suggestions') saveSuggestionsSession(element.scrollTop);
             if (element.scrollHeight - element.scrollTop - element.clientHeight > 120) return;
             if (activeFilter === 'suggestions') {
               if (suggestionsError || suggestionsLoadingRef.current || !suggestionsHasMoreRef.current) return;
@@ -1094,7 +1235,7 @@ export default function NotificationsModal({
                   key={user.id}
                   user={user}
                   currentUserId={currentUserId}
-                  onOpenProfile={navigateToProfile}
+                  onOpenProfile={openSuggestionProfile}
                   onDismiss={dismissSuggestion}
                   onResolved={dismissSuggestion}
                 />

@@ -153,7 +153,7 @@ test('بطاقة الاقتراح: صورة موقّعة، اسم في سطر و
   const dismissStart = CARD.indexOf('aria-label="تخطي الاقتراح"');
   assert.ok(profileBtnEnd > 0 && followStart > profileBtnEnd, 'المتابعة خارج زر الملف');
   assert.ok(dismissStart > followStart, 'التخطي خارج زر الملف');
-  assert.match(MODAL, /onOpenProfile=\{navigateToProfile\}/);
+  assert.match(MODAL, /onOpenProfile=\{openSuggestionProfile\}/);
   assert.match(MODAL, /setLocation\(`\/profile\/\$\{encodeURIComponent\(userId\)\}`\)/);
 });
 
@@ -402,4 +402,52 @@ test('بطاقة الاقتراح تعرض شارة التوثيق من is_verif
   assert.match(added, /is_verified boolean/);
   assert.match(added, /coalesce\(p\.is_verified, false\) as is_verified/);
   assert.match(added, /ordered\.is_verified/);
+});
+
+test('بطاقة الاقتراح: الصورة تمر عبر SignedImage الحالي ويعود البديل عند الفشل', () => {
+  const signed = read('../components/SignedMedia.tsx');
+  // المصدر يُقصّ ويُتحقق منه، ويُمرَّر كاملاً إلى SignedImage (لا تحميل موازٍ).
+  assert.match(CARD, /const avatarUrl = typeof user\.avatar_url === 'string' \? user\.avatar_url\.trim\(\) : '';/);
+  assert.match(CARD, /const showAvatar = avatarUrl\.length > 0 && failedAvatarUrl !== avatarUrl;/);
+  assert.match(CARD, /\{showAvatar \? \(\s*\n\s*<SignedImage\s*\n\s*src=\{avatarUrl\}/);
+  assert.match(CARD, /onFinalError=\{\(\) => setFailedAvatarUrl\(avatarUrl\)\}/);
+  assert.match(CARD, /onUnavailable=\{\(\) => setFailedAvatarUrl\(avatarUrl\)\}/);
+  assert.equal(CARD.includes('<UserRound size={22} strokeWidth={2.5} />'), true, 'البديل الحالي باقٍ');
+  // لا <img> مباشر في البطاقة (منظومة الوسائط الحالية وحدها).
+  assert.equal(/<img\b/.test(CARD), false);
+  // SignedImage يعيد المحاولة بعنصر صورة جديد فعلاً (وإلا لا يصل الخطأ الثاني
+  // فلا يُعلن onFinalError ولا يظهر البديل عند فشل التحميل).
+  assert.match(signed, /key=\{`aani-signed-image-\$\{nonce\}`\}/);
+});
+
+test('الرجوع من ملف شخصي فُتح من بطاقة اقتراح يستعيد سياق الاقتراحات نفسه', () => {
+  const shell = read('../components/shell/Shell.tsx');
+  const controls = read('../components/shell/ShellOverlayControls.tsx');
+  // السياق يُحفظ في الذاكرة لكل حساب قبل مغادرة الشاشة نحو الملف الشخصي.
+  assert.match(MODAL, /const suggestionsSessionByUser = new Map<string, SuggestionsSessionState>\(\);/);
+  assert.match(MODAL, /suggestionsSessionByUser\.set\(currentUserId, \{/);
+  assert.match(MODAL, /aaniOverlayRestore: \{ type: 'notifications-suggestions', scrollTop \}/);
+  assert.match(MODAL, /saveSuggestionsSession\(scrollTop\);\s*\n\s*if \(suggestionsRequestedRef\.current\)/);
+  // فتح الملف من بقية التبويبات لا يكتب سياق استعادة.
+  const navigate = MODAL.slice(MODAL.indexOf('const navigateToProfile'), MODAL.indexOf('const openSuggestionProfile'));
+  assert.equal(navigate.includes('aaniOverlayRestore'), false);
+  // الاستعادة: التبويب نفسه، القائمة المحفوظة، بلا جلب صفحة أولى جديدة، والتمرير نفسه.
+  assert.match(MODAL, /if \(!restoreSuggestionsSession \|\| restoreSuggestionsRef\.current\) return;/);
+  assert.match(MODAL, /setActiveFilter\('suggestions'\);/);
+  assert.match(MODAL, /suggestionsRequestedRef\.current = true;\s*\n\s*setSuggestions\(saved\.suggestions\);/);
+  assert.match(MODAL, /list\.scrollTop = restoreScrollTarget;/);
+  // الفتح اليدوي الجديد (أو إغلاق X) يبدأ جلسة جديدة ولا يستهلك سياقاً قديماً.
+  assert.match(MODAL, /if \(restoreSuggestionsSession\) return undefined;/);
+  assert.match(MODAL, /suggestionsSessionByUser\.delete\(currentUserId\);/);
+  assert.match(MODAL, /useOverlayBack\(isOpen, onClose, \{ replaceHistory: restoreSuggestionsSession === true \}\);/);
+  // النافذة المستعادة بـreplaceHistory لم تدفع مدخل تاريخ جديداً، فإغلاق X
+  // برمجياً لا يستدعي history.back() ولا يستهلك المدخل السابق.
+  const overlayBack = read('./overlayBack.ts');
+  assert.match(overlayBack, /pushedHistoryEntry: !options\?\.replaceHistory/);
+  assert.match(overlayBack, /if \(!entry\.closedByBack && entry\.pushedHistoryEntry\)/);
+  // Shell يعيد الفتح من حدث الاستعادة، ويمرّر العلم إلى النافذة.
+  assert.match(shell, /if \(detail\?\.type === 'notifications-suggestions'\) \{/);
+  assert.match(shell, /setRestoreNotificationsSuggestions\(true\);/);
+  assert.match(shell, /restoreNotificationsSuggestions=\{restoreNotificationsSuggestions\}/);
+  assert.match(controls, /restoreSuggestionsSession=\{restoreNotificationsSuggestions\}/);
 });
