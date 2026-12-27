@@ -722,20 +722,36 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     const initial = geometry.nav;
     for (const [top, expectedHidden] of [[0, false], [180, true], [420, true], [220, false], [0, false]] as const) {
       await scrollWindowTo(page, top);
+      if (top > 0) {
+        await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
+          .toBeGreaterThanOrEqual(top - 1);
+      }
       if (expectedHidden) {
         await expect.poll(async () => {
           const current = await readGeometry();
-          return current.hidden
-            && HIDDEN_TRANSFORM.test(current.style.transform)
-            && current.style.opacity === '0';
-        }, { timeout: 5_000 }).toBe(true);
+          return {
+            hidden: current.hidden,
+            transform: current.style.transform,
+            opacity: current.style.opacity,
+          };
+        }, { timeout: 5_000 }).toEqual({
+          hidden: true,
+          transform: expect.stringMatching(HIDDEN_TRANSFORM),
+          opacity: '0',
+        });
       } else {
         await expect.poll(async () => {
           const current = await readGeometry();
-          return !current.hidden
-            && IDENTITY_TRANSFORM.test(current.style.transform)
-            && current.style.opacity === '1';
-        }, { timeout: 5_000 }).toBe(true);
+          return {
+            hidden: current.hidden,
+            transform: current.style.transform,
+            opacity: current.style.opacity,
+          };
+        }, { timeout: 5_000 }).toEqual({
+          hidden: false,
+          transform: expect.stringMatching(IDENTITY_TRANSFORM),
+          opacity: '1',
+        });
       }
       const after = await readGeometry();
       expect(after.layout.width, `التمرير إلى ${top}: عرض التخطيط ثابت`).toBeCloseTo(geometry.layout.width, 1);
@@ -798,6 +814,23 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     const initial = await readBottomNav(page);
     expect(initial.hidden).toBe(false);
 
+    const expectNavShown = async () => {
+      await expect.poll(async () => {
+        const nav = await readBottomNav(page);
+        return {
+          hidden: nav.hidden,
+          transform: nav.transform,
+          opacity: nav.opacity,
+          pointerEvents: nav.pointerEvents,
+        };
+      }, { timeout: 5_000 }).toEqual({
+        hidden: false,
+        transform: expect.stringMatching(IDENTITY_TRANSFORM),
+        opacity: '1',
+        pointerEvents: 'auto',
+      });
+    };
+
     // العجلة الحقيقية (Chromium): التمرير الأصلي للصفحة يعمل، فيختفي الشريط لأسفل ويعود لأعلى.
     if (browserName === 'chromium') {
       await waitForScrollQuiet(page);
@@ -822,7 +855,7 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
       await waitForScrollQuiet(page);
       const afterUp = await readNativeScrollOffset(page);
       if (afterUp < afterDown - 8) {
-        await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
+        await expectNavShown();
         const afterWheel = await readBottomNav(page);
         expect(afterWheel.rect.y).toBeCloseTo(initial.rect.y, 1);
         expect(afterWheel.pointerEvents).not.toBe('none');
@@ -831,7 +864,7 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
       // إعادة الصفحة إلى أعلاها قبل اختبار اللمس الحقيقي.
       await page.evaluate(() => window.scrollTo(0, 0));
       await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
-      await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
+      await expectNavShown();
     }
 
     // لمس حقيقي (CDP في Chromium): سحب للأعلى يمرّر المحتوى فيختفي الشريط، ولأسفل يعيده.
@@ -870,7 +903,7 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
           'لمس السحب للأسفل موثوق').toBe(true);
         const afterDownOffset = await readNativeScrollOffset(page);
         if (afterDownOffset < afterUpOffset - 8) {
-          await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
+          await expectNavShown();
           const afterDownTouch = await readBottomNav(page);
           expect(afterDownTouch.rect.y).toBeCloseTo(initial.rect.y, 1);
           expect(afterDownTouch.pointerEvents).not.toBe('none');
