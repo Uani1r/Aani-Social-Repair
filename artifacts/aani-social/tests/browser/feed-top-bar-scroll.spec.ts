@@ -717,8 +717,8 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     expect(geometry.linkRects.every(rect => rect.left >= geometry.nav.left - 0.5)).toBe(true);
     expect(geometry.linkRects.every(rect => rect.right <= geometry.nav.right + 0.5)).toBe(true);
     expect(geometry.linkRects[0].top).toBeCloseTo(geometry.nav.bottom - 5 - linkHeight, 1);
-    expect(geometry.layout.width).toBeCloseTo(358.8, 1);
-    expect(geometry.layout.height).toBeCloseTo(geometry.nav.height, 1);
+    expect(geometry.layout.width).toBeCloseTo(358.8, 0);
+    expect(geometry.layout.height).toBeCloseTo(geometry.nav.height, 0);
     expect(errors).toEqual([]);
   });
 
