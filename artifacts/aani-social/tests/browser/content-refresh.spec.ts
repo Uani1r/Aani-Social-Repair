@@ -550,6 +550,60 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(errors).toEqual([]);
   });
 
+  test('الرئيسية: الضغط المفرد على أيقونتها النشطة من موضع تمرير متقدم يعيدها إلى الأعلى ويحدّث مرة واحدة', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 14 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    // موضع تمرير متقدم فعلاً في الرئيسية.
+    await page.evaluate(() => window.scrollTo(0, 320));
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
+      .toBeGreaterThan(0);
+    // التمرير للأسفل يخفي الشريط السفلي؛ حركة قصيرة للأعلى تُظهره ليبقى قابلاً
+    // للنقر بينما الصفحة ما زالت بعيدة عن أعلاها.
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(true);
+    await page.evaluate(() => window.scrollTo(0, 300));
+    await expect.poll(
+      () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
+      { timeout: 5_000 },
+    ).toBe(false);
+    const scrollBeforeTap = await page.evaluate(() => window.scrollY);
+    expect(scrollBeforeTap, 'الصفحة مُمرَّرة بعيداً عن أعلاها قبل الضغط').toBeGreaterThan(0);
+
+    // ضغطة واحدة على الأيقونة النشطة، ثم انتظار مهلة 450ms كاملة.
+    await holdRefresh(page);
+    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).click();
+    await page.waitForTimeout(600);
+
+    expect(await refreshEvents(page), 'الضغط المفرد نفّذ طلب تحديث واحداً فقط').toBe(1);
+    await expectIndicatorVisible(page);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await refreshEvents(page), 'لا طلب ثانٍ بعد اكتمال التحديث').toBe(1);
+
+    // العودة إلى أعلى الصفحة وظهور الشريط العلوي والقصص كاملين.
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+    await expect(page.locator(TOP_BAR)).toBeVisible();
+    await expect(page.locator(STORY_STRIP)).toBeVisible();
+
+    // موضع التمرير القديم لا يُستعاد بعد التحديث.
+    await page.waitForTimeout(600);
+    expect(await refreshEvents(page), 'الضغط المفرد لا يكرر الطلب').toBe(1);
+    expect(await page.evaluate(() => window.scrollY), 'لا استعادة لموضع التمرير القديم').toBe(0);
+    const feedStorage = await page.evaluate(
+      key => window.sessionStorage.getItem(key),
+      `aani:feed-scroll:${ACCOUNT_A_ID}`,
+    );
+    expect(Number(feedStorage ?? 0), 'موضع تمرير الرئيسية المحفوظ صُفّر').toBe(0);
+    expect(errors).toEqual([]);
+  });
+
   test('الرئيسية: الضغط المزدوج على أيقونتها يحدّث مرة واحدة ويعيد التمرير إلى أعلى الصفحة بعد اكتمال التحديث', async ({ page }) => {
     const errors = collectPageErrors(page);
     await openApp(page, '/feed', { feedPosts: 14 });
