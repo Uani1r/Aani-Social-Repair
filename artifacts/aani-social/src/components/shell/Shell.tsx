@@ -602,37 +602,66 @@ export default function Shell({
     // عارض ريلز الرئيسية ولا مشغّل داخل حوار أو ملف شخصي). عند تغيّر المسار
     // يُزال مستمع المصدر السابق ويُربَط المصدر الجديد وتُهيَّأ آخر قيمة منه.
     const REELS_PAGE_SCROLLER_SELECTOR = '.reels-container[data-reels-page-scroller="true"]';
-    const scrollSource: HTMLElement | Window | null = path === '/reels'
+    let scrollSource: HTMLElement | Window | null = path === '/reels'
       ? document.querySelector<HTMLElement>(REELS_PAGE_SCROLLER_SELECTOR)
       : window;
-    if (!scrollSource) return undefined;
-    const readScrollTop = () => (
-      scrollSource instanceof HTMLElement
-        ? readElementScrollTop(scrollSource)
-        : readPageScrollTop()
-    );
-    let lastScrollTop = readScrollTop();
+    let removeListener: (() => void) | null = null;
+    let observer: MutationObserver | null = null;
+    let cancelled = false;
 
-    const onScroll = () => {
-      const currentScrollTop = readScrollTop();
-      const delta = currentScrollTop - lastScrollTop;
-      if (currentScrollTop < TOP_OFFSET) {
-        setBottomNavHidden(false);
+    const bind = () => {
+      if (cancelled || !scrollSource) return;
+      const source = scrollSource;
+      const readScrollTop = () => (
+        source instanceof HTMLElement
+          ? readElementScrollTop(source)
+          : readPageScrollTop()
+      );
+      let lastScrollTop = readScrollTop();
+
+      const onScroll = () => {
+        const currentScrollTop = readScrollTop();
+        const delta = currentScrollTop - lastScrollTop;
+        if (currentScrollTop < TOP_OFFSET) {
+          setBottomNavHidden(false);
+          lastScrollTop = currentScrollTop;
+          return;
+        }
+        if (Math.abs(delta) < SCROLL_THRESHOLD) return;
+        if (delta > 0) {
+          setBottomNavHidden(true);
+        } else {
+          setBottomNavHidden(false);
+        }
         lastScrollTop = currentScrollTop;
-        return;
-      }
-      if (Math.abs(delta) < SCROLL_THRESHOLD) return;
-      if (delta > 0) {
-        setBottomNavHidden(true);
-      } else {
-        setBottomNavHidden(false);
-      }
-      lastScrollTop = currentScrollTop;
+      };
+
+      const scrollTarget: EventTarget = source;
+      scrollTarget.addEventListener('scroll', onScroll, { passive: true });
+      removeListener = () => scrollTarget.removeEventListener('scroll', onScroll);
     };
 
-    const scrollTarget: EventTarget = scrollSource;
-    scrollTarget.addEventListener('scroll', onScroll, { passive: true });
-    return () => scrollTarget.removeEventListener('scroll', onScroll);
+    if (scrollSource) {
+      bind();
+    } else {
+      // حاوية صفحة /reels قد تُركَّب بعد أثر المسار (مثل بوابة التحميل في اختبار
+      // الصفحة): نربط بها فور ظهورها بدل ترك الشريط بلا مصدر تمرير.
+      observer = new MutationObserver(() => {
+        const container = document.querySelector<HTMLElement>(REELS_PAGE_SCROLLER_SELECTOR);
+        if (!container) return;
+        observer?.disconnect();
+        observer = null;
+        scrollSource = container;
+        bind();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      removeListener?.();
+    };
   }, [path]);
 
   // إخفاء/إظهار الشريط العلوي حسب اتجاه حركة الإصبع (سلوكه الحالي محفوظ)

@@ -889,14 +889,15 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
   assert.match(source, /const SCROLL_THRESHOLD = 8;/);
   assert.match(source, /const TOP_OFFSET = 40;/);
   assert.match(source, /const REELS_PAGE_SCROLLER_SELECTOR = '\.reels-container\[data-reels-page-scroller="true"\]';/);
-  assert.match(source, /const scrollSource: HTMLElement \| Window \| null = path === '\/reels'/);
+  assert.match(source, /let scrollSource: HTMLElement \| Window \| null = path === '\/reels'/);
   assert.match(source, /let lastScrollTop = readScrollTop\(\);/);
   assert.match(source, /const currentScrollTop = readScrollTop\(\);/);
-  assert.match(source, /const scrollTarget: EventTarget = scrollSource;/);
+  assert.match(source, /const scrollTarget: EventTarget = source;/);
   assert.match(source, /scrollTarget\.addEventListener\('scroll', onScroll, \{ passive: true \}\);/);
-  assert.match(source, /return \(\) => scrollTarget\.removeEventListener\('scroll', onScroll\);/);
+  assert.match(source, /removeListener = \(\) => scrollTarget\.removeEventListener\('scroll', onScroll\);/);
+  assert.match(source, /observer = new MutationObserver/);
   assert.match(source, /\}, \[path\]\);/);
-  assert.match(source, /readElementScrollTop\(scrollSource\)/);
+  assert.match(source, /readElementScrollTop\(source\)/);
   assert.match(source, /readPageScrollTop\(\)/);
   const reelsSource = readFileSync(
     new URL('../../../pages/ReelsPage.tsx', import.meta.url),
