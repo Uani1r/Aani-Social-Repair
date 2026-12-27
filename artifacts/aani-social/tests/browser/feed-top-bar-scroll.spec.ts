@@ -5,8 +5,6 @@ import {
   installRealTouchProbe,
   openCdpTouch,
   readRealTouchLog,
-  type CdpTouch,
-  type RealTouchLogEntry,
 } from './realTouchProbe';
 
 // ============================================================================
@@ -120,24 +118,6 @@ async function openHarness(page: Page, query = ''): Promise<void> {
   await page.waitForTimeout(400);
 }
 
-async function openFeedViewer(page: Page, index: number): Promise<void> {
-  await page.evaluate((viewerIndex) => {
-    (window as unknown as {
-      __feedScrollHarness?: { openViewer?: (value: number) => void };
-    }).__feedScrollHarness?.openViewer?.(viewerIndex);
-  }, index);
-  await expect(page.locator('.feed-reel-viewer')).toBeVisible({ timeout: 10_000 });
-}
-
-async function closeFeedViewer(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    (window as unknown as {
-      __feedScrollHarness?: { closeViewer?: () => void };
-    }).__feedScrollHarness?.closeViewer?.();
-  });
-  await expect(page.locator('.feed-reel-viewer')).toHaveCount(0, { timeout: 10_000 });
-}
-
 async function navigateHarness(page: Page, nextPath: string): Promise<void> {
   await page.evaluate((targetPath) => {
     (window as unknown as {
@@ -148,89 +128,6 @@ async function navigateHarness(page: Page, nextPath: string): Promise<void> {
     () => page.evaluate(() => window.location.pathname),
     { timeout: 10_000 },
   ).toBe(nextPath);
-}
-
-async function readFeedViewer(page: Page) {
-  return page.evaluate(() => {
-    const container = document.querySelector<HTMLElement>('.feed-reel-viewer');
-    if (!container) throw new Error('feed reel viewer is not mounted');
-    return {
-      scrollTop: container.scrollTop,
-      clientHeight: container.clientHeight,
-      renderedIds: Array.from(container.querySelectorAll<HTMLVideoElement>('video[data-aani-video-id]'))
-        .map(video => video.getAttribute('data-aani-video-id')),
-    };
-  });
-}
-
-async function installListenerCounter(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const active: Array<{
-      target: string;
-      type: string;
-      capture: boolean;
-      listener: EventListenerOrEventListenerObject;
-    }> = [];
-    const targetName = (target: EventTarget) => (
-      target === window ? 'window' : target === document ? 'document' : ''
-    );
-    const captureOf = (options?: boolean | AddEventListenerOptions | EventListenerOptions) => (
-      typeof options === 'boolean' ? options : Boolean(options?.capture)
-    );
-    const originalAdd = EventTarget.prototype.addEventListener;
-    const originalRemove = EventTarget.prototype.removeEventListener;
-    EventTarget.prototype.addEventListener = function (
-      type: string,
-      listener: EventListenerOrEventListenerObject | null,
-      options?: boolean | AddEventListenerOptions,
-    ) {
-      const name = targetName(this);
-      if (
-        name
-        && listener
-        && /^(touchstart|touchmove|touchend|touchcancel|scroll|wheel|resize)$/.test(type)
-      ) {
-        const capture = captureOf(options);
-        if (!active.some(entry => (
-          entry.target === name
-          && entry.type === type
-          && entry.capture === capture
-          && entry.listener === listener
-        ))) {
-          active.push({ target: name, type, capture, listener });
-        }
-      }
-      return originalAdd.call(this, type, listener, options);
-    } as EventTarget['addEventListener'];
-    EventTarget.prototype.removeEventListener = function (
-      type: string,
-      listener: EventListenerOrEventListenerObject | null,
-      options?: boolean | EventListenerOptions,
-    ) {
-      const name = targetName(this);
-      if (name && listener) {
-        const capture = captureOf(options);
-        const index = active.findIndex(entry => (
-          entry.target === name
-          && entry.type === type
-          && entry.capture === capture
-          && entry.listener === listener
-        ));
-        if (index >= 0) active.splice(index, 1);
-      }
-      return originalRemove.call(this, type, listener, options);
-    } as EventTarget['removeEventListener'];
-    (window as unknown as {
-      __bottomNavListenerCounts?: () => Record<string, number>;
-    }).__bottomNavListenerCounts = () => {
-      const counts: Record<string, number> = {};
-      for (const entry of active) {
-        const key = `${entry.target}:${entry.type}:${entry.capture ? 'capture' : 'bubble'}`;
-        counts[key] = (counts[key] ?? 0) + 1;
-      }
-      return counts;
-    };
-  });
 }
 
 async function scrollWindowTo(page: Page, top: number): Promise<void> {
@@ -270,77 +167,6 @@ async function readBottomNav(page: Page) {
         document.body.scrollTop || 0,
       ),
     };
-  });
-}
-
-async function readBottomNavDiag(page: Page) {
-  return page.evaluate(() => {
-    const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
-    const describe = (element: HTMLElement) => {
-      const rect = element.getBoundingClientRect();
-      const style = window.getComputedStyle(element);
-      return {
-        id: element.id,
-        className: element.className,
-        rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-        client: { width: element.clientWidth, height: element.clientHeight },
-        scroll: { top: element.scrollTop, height: element.scrollHeight },
-        style: {
-          display: style.display,
-          visibility: style.visibility,
-          opacity: style.opacity,
-          pointerEvents: style.pointerEvents,
-        },
-      };
-    };
-    return {
-      hidden: nav?.classList.contains('is-hidden') ?? null,
-      bodyClass: document.body.className,
-      scrollY: window.scrollY,
-      dialogs: Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).map(describe),
-      menus: Array.from(document.querySelectorAll<HTMLElement>('[role="menu"], [role="listbox"]')).map(describe),
-      containers: Array.from(document.querySelectorAll<HTMLElement>('.reels-container')).map(describe),
-      events: (window as unknown as { __bottomNavTestLog?: unknown[] }).__bottomNavTestLog ?? [],
-    };
-  });
-}
-
-async function waitForBottomNavHidden(page: Page, expected: boolean, label: string): Promise<void> {
-  const deadline = Date.now() + 4_000;
-  let hidden = !expected;
-  while (Date.now() < deadline) {
-    hidden = await page.evaluate(() => (
-      document.querySelector<HTMLElement>('nav.mobile-nav')?.classList.contains('is-hidden') ?? false
-    ));
-    if (hidden === expected) return;
-    await page.waitForTimeout(50);
-  }
-  const diag = await readBottomNavDiag(page);
-  throw new Error(`${label}: expected hidden=${expected}, got ${hidden}: ${JSON.stringify(diag)}`);
-}
-
-async function recordBottomNavEvents(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const log: unknown[] = [];
-    (window as unknown as { __bottomNavTestLog?: unknown[] }).__bottomNavTestLog = log;
-    const record = (event: Event) => {
-      const touch = (event as TouchEvent).touches?.[0];
-      log.push({
-        type: event.type,
-        y: touch ? touch.clientY : null,
-        count: (event as TouchEvent).touches?.length ?? 0,
-      });
-    };
-    document.addEventListener('touchstart', record, true);
-    document.addEventListener('touchmove', record, true);
-    document.addEventListener('touchend', record, true);
-    document.addEventListener('touchcancel', record, true);
-    const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
-    if (nav) {
-      new MutationObserver(() => {
-        log.push({ type: 'class', value: nav.className });
-      }).observe(nav, { attributes: true, attributeFilter: ['class'] });
-    }
   });
 }
 
@@ -799,9 +625,10 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     // المساحة الفارغة أسفل العناصر صارت 5px (حد 1 + حشوة 4) بدل 9px سابقاً.
     expect(geometry.firstLinkGapBelow).toBeCloseTo(5, 1);
     expect(geometry.firstLinkGapAbove).toBeCloseTo(5, 1);
-    // ارتفاع الفقاعة المرئي ثابت ومضغوط (المحتوى 51px + الحشوتان 8 + الحدان 2 = 61px).
+    // ارتفاع الفقاعة المرئي ثابت ومضغوط ومطابق لمحتوى الصف والحشوتين والحدين.
+    const linkHeight = geometry.linkRects[0].bottom - geometry.linkRects[0].top;
+    expect(geometry.nav.height).toBeCloseTo(linkHeight + 5 + 5, 1);
     expect(geometry.nav.height).toBeLessThanOrEqual(62);
-    expect(geometry.nav.height).toBeGreaterThanOrEqual(57);
     // الصف لم يتغير أفقياً: العناصر الخمسة متساوية التباعد داخل العرض.
     const linkWidths = geometry.linkRects.map(rect => rect.right - rect.left);
     expect(Math.max(...linkWidths) - Math.min(...linkWidths)).toBeLessThan(2);
