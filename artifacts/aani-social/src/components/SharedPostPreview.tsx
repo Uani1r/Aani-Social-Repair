@@ -14,7 +14,7 @@ import PostImagePreview from '@/components/PostImagePreview';
 import PostVideoPreview from '@/components/PostVideoPreview';
 import { SignedImage } from '@/components/SignedMedia';
 import { SkeletonBlock, SkeletonCircle, SkeletonLine } from '@/components/Skeletons';
-import { getImageMediaAspectRatio, getVideoAspectRatio, parseVideoCrop } from '@/lib/videoMedia';
+import { getImageMediaAspectRatio } from '@/lib/videoMedia';
 
 export default function SharedPostPreview({
   content,
@@ -113,6 +113,9 @@ export default function SharedPostPreview({
 
   const isVideo = info?.type === 'reel';
   const isGalleryVideo = isVideo || info?.type === 'video';
+  const openSharedPost = () => {
+    navigateToPost(isVideo ? `/reels?openReel=${encodeURIComponent(resolvedId)}` : `/post/${resolvedId}`);
+  };
 
   if (variant === 'gallery') {
     const hasMedia = Boolean(info?.media);
@@ -219,29 +222,25 @@ export default function SharedPostPreview({
         )}
       </span>
 
-      {/* فقاعة الرسالة: عرض 62% وحدود منقطة رمادية فاتحة */}
+      {/* فقاعة الرسالة: عرض 62% للصور والنصوص، و9:16 للريلز بحد أقصى 266px */}
       <div
         role="link"
         tabIndex={0}
-        onClick={() => navigateToPost(`/post/${resolvedId}`)}
+        onClick={openSharedPost}
         onKeyDown={event => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            navigateToPost(`/post/${resolvedId}`);
+            openSharedPost();
           }
         }}
-        className="w-[62%] min-w-0 shrink-0 cursor-pointer overflow-hidden rounded-2xl border-[1.5px] border-dashed border-zinc-300/60 bg-zinc-900/75 transition hover:border-pink-500/60"
+        className={`${isVideo ? 'w-[min(266px,62%)]' : 'w-[62%]'} min-w-0 shrink-0 cursor-pointer overflow-hidden rounded-2xl bg-zinc-900/75`}
       >
         <div
-          className="relative aspect-[4/5] w-full overflow-hidden bg-black"
-          style={info?.media
-            ? (isVideo
-              ? (getVideoAspectRatio(parseVideoCrop(info.media))
-                ? { aspectRatio: String(getVideoAspectRatio(parseVideoCrop(info.media))) }
-                : undefined)
-              : (getImageMediaAspectRatio(info.media)
-                ? { aspectRatio: String(getImageMediaAspectRatio(info.media)) }
-                : undefined))
+          className={`relative w-full overflow-hidden bg-black ${isVideo ? 'aspect-[9/16]' : 'aspect-[4/5]'}`}
+          style={!isVideo && info?.media
+            ? (getImageMediaAspectRatio(info.media)
+              ? { aspectRatio: String(getImageMediaAspectRatio(info.media)) }
+              : undefined)
             : undefined}
         >
           {loading ? (
@@ -250,8 +249,8 @@ export default function SharedPostPreview({
             <PostVideoPreview
               src={info.media}
               muted={muted}
-              autoPlay
-              loop
+              autoPlay={false}
+              loop={false}
               controls={false}
               className="h-full w-full object-cover"
             />
@@ -273,8 +272,8 @@ export default function SharedPostPreview({
           {/* زر التشغيل في منتصف الوسائط */}
           {isVideo && !loading && (
             <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur">
-                <Play size={16} fill="currentColor" />
+              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/95 text-black shadow-lg">
+                <Play size={20} fill="currentColor" />
               </span>
             </span>
           )}
