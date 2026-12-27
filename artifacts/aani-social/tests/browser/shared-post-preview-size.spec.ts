@@ -82,6 +82,14 @@ async function openHarness(page: Page, query: string): Promise<void> {
   await expect(
     page.locator('.messages-thread-list .messages-swipe-reply > .messages-swipe-reply-content > .messages-swipe-reply-body > .messages-message-row').first(),
   ).toBeVisible({ timeout: 15_000 });
+  // انتظر تطبيق أنماط التطبيق (display: contents لصف الرسالة) قبل قياس أي أبعاد،
+  // حتى لا تُقاس البطاقة قبل وصول CSS في WebKit.
+  await expect.poll(
+    () => page.evaluate(() =>
+      getComputedStyle(document.querySelector('.messages-message-body') ?? document.body).display,
+    ),
+    { timeout: 15_000 },
+  ).toBe('contents');
 }
 
 function cardFor(page: Page, id: string): Locator {
@@ -477,7 +485,7 @@ test.describe('بطاقات المشاركات في الرسائل: حجم مح�
 
   test('ريل ومنشور متتاليان: لكل بطاقة حجمها الثابت ولا يؤثر إحداهما في الأخرى', async ({ page }) => {
     await installMediaRoutes(page);
-    await openHarness(page, '?ids=reel-fixture,image-fixture&delay=700');
+    await openHarness(page, '?ids=reel-fixture,image-fixture&delay=2000');
 
     const reelCard = cardFor(page, 'reel-fixture');
     const imageCard = cardFor(page, 'image-fixture');
@@ -511,7 +519,7 @@ test.describe('بطاقات المشاركات في الرسائل: حجم مح�
 
   test('رسالة مرسلة (is-mine) بريل ومنشور مصور عبر MessageSwipeReply الحقيقي: التخطيط والأبعاد ثابتة', async ({ page }) => {
     await installMediaRoutes(page, { imageDelayMs: 700, videoDelayMs: 700 });
-    await openHarness(page, '?ids=reel-fixture,image-fixture&mine=reel-fixture,image-fixture&delay=700');
+    await openHarness(page, '?ids=reel-fixture,image-fixture&mine=reel-fixture,image-fixture&delay=2000');
 
     const reelCard = cardFor(page, 'reel-fixture');
     const imageCard = cardFor(page, 'image-fixture');
@@ -568,7 +576,7 @@ test.describe('بطاقات المشاركات في الرسائل: حجم مح�
 
   test('رسالة مستلمة (is-theirs) بريل ومنشور مصور عبر MessageSwipeReply الحقيقي: التخطيط والأبعاد ثابتة', async ({ page }) => {
     await installMediaRoutes(page, { imageDelayMs: 700, videoDelayMs: 700 });
-    await openHarness(page, '?ids=reel-fixture,image-fixture&delay=700');
+    await openHarness(page, '?ids=reel-fixture,image-fixture&delay=2000');
 
     const reelCard = cardFor(page, 'reel-fixture');
     const imageCard = cardFor(page, 'image-fixture');
