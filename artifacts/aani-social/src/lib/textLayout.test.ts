@@ -447,7 +447,6 @@ test('كل مواضع أسماء المستخدمين في التطبيق تست
     'components/StoryMentionPicker.tsx',
     'components/VideoPreviewModal.tsx',
     'components/ImagePreviewModal.jsx',
-    'components/stories/StoriesStrip.tsx',
     'components/story/StoryHeader.tsx',
     'components/story/StoryViewersPanel.tsx',
     'components/share/ShareRecipientList.tsx',
@@ -474,6 +473,12 @@ test('كل مواضع أسماء المستخدمين في التطبيق تست
       `${file}: اسم بلا مكوّن السطر الواحد المشترك`,
     );
   }
+  // شريط القصص استثناء مقصود: مساحة الاسم الثابتة والضيقة تستعمل عرضاً محلياً
+  // بسيطاً بلا قياس أو تصغير، وبلا شارة توثيق بجانب الاسم قبل فتح القصة.
+  const storiesStrip = read('components/stories/StoriesStrip.tsx');
+  assert.match(storiesStrip, /unified-story-name/, 'شريط القصص يعرض الاسم بمحتواه المحلي الثابت');
+  assert.equal(/UserIdentity|FitSingleLineName/.test(storiesStrip), false, 'شريط القصص لا يستعمل تخطيط الاسم العام');
+  assert.equal(/VerifiedBadge/.test(storiesStrip), false, 'شريط القصص بلا شارة توثيق');
   // مواضع كانت تقتطع الاسم أو تلفّه صراحةً لم يبق فيها ذلك.
   assert.equal(read('components/ProfileHighlightsManager.tsx').includes('max-w-[58vw] truncate'), false);
   assert.equal(read('components/FollowRequestsSection.tsx').includes('truncate text-[16px] font-bold'), false);
@@ -603,7 +608,6 @@ test('شارة التوثيق من profiles.is_verified وحده في كل شا�
     ['components/ProfileStoryArchiveView.tsx', /is_verified/],
     ['components/ProfileHighlightsManager.tsx', /ownerVerified/],
     ['components/NearbyUsersSheet.tsx', /is_verified/],
-    ['components/stories/StoriesStrip.tsx', /is_verified/],
     ['components/stories/types.ts', /is_verified/],
     ['components/stories/useStoriesData.ts', /is_verified/],
     ['components/stories/useStoryViewerData.ts', /is_verified/],
