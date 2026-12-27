@@ -2593,6 +2593,13 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/post-rendering.spec.ts --project=chromium --project=webkit
 
+      # بطاقات المشاركات في الرسائل: المساحة محجوزة وثابتة من أول رسم قبل
+      # وصول بيانات المنشور وقبل تحميل الصورة/الفيديو، ولا تختفي ولا تتغير
+      # أبعادها عند العودة أو انتهاء الكاش أو فشل الجلب — على المتصفحين.
+      - name: Run the shared post card size browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/shared-post-preview-size.spec.ts --project=chromium --project=webkit
+
       # بوابة التعطيل: فشل التحقق بسبب الشبكة لا يعرض شاشة حظر، ورفض
       # TypeError: Load failed يُلتقط بلا وعد غير معالج، وعودة الاتصال تعيد
       # التحقق، والحساب المعطّل المؤكد لا يتجاوز البوابة.
