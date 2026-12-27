@@ -277,69 +277,112 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     expect(hookErrors(pageErrors)).toEqual([]);
   });
 
-  test('تغيير التبويب والملف الشخصي: الشريط السفلي يعود ظاهراً بلا حالة قديمة', async ({ page }) => {
+  test('تغيير التبويب والملف الشخصي: الشريط السفلي ثابت ظاهر بلا is-hidden', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
     await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);
     await expect(page.locator(BOTTOM_NAV)).toBeVisible();
 
-    const hideOnFeed = async () => {
-      const result = await page.evaluate(() => {
+    const expectVisibleStable = async () => {
+      await expect.poll(
+        () => page.locator(BOTTOM_NAV).evaluate(nav => {
+          const box = nav.getBoundingClientRect();
+          const style = window.getComputedStyle(nav);
+          return {
+            hidden: nav.classList.contains('is-hidden'),
+            inViewport: box.top >= 0 && box.bottom <= window.innerHeight + 1,
+            pointerEvents: style.pointerEvents,
+            opacity: style.opacity,
+            links: nav.querySelectorAll('a').length,
+          };
+        }),
+        { timeout: 4_000 },
+      ).toEqual({
+        hidden: false,
+        inViewport: true,
+        pointerEvents: 'auto',
+        opacity: '1',
+        links: 5,
+      });
+    };
+
+    const swipe = async (direction: 'up' | 'down') => {
+      const result = await page.evaluate((moveDirection) => {
         if (typeof window.TouchEvent !== 'function') return 'no-touchevent';
         const target = document.body;
         const makeTouch = (clientY: number): Touch => {
           if (typeof Touch === 'function') {
-            return new Touch({ identifier: 1, target, clientX: 80, clientY });
+            try {
+              return new Touch({ identifier: 1, target, clientX: 80, clientY });
+            } catch {
+              // WebKit يعرّف Touch بلا مُنشئ عام: نكمل بكائن لمس ونضبط خصائص الحدث.
+            }
           }
           return { identifier: 1, target, clientX: 80, clientY } as unknown as Touch;
         };
+        const dispatchOne = (
+          type: 'touchstart' | 'touchmove' | 'touchend',
+          touch: Touch,
+          active: boolean,
+        ) => {
+          const touches = active ? [touch] : [];
+          try {
+            target.dispatchEvent(new TouchEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              touches,
+              targetTouches: touches,
+              changedTouches: [touch],
+            }));
+            return;
+          } catch {
+            // WebKit قد يرفض كائن Touch غير أصلي في مُنشئ TouchEvent.
+          }
+          let event: Event;
+          try {
+            event = new TouchEvent(type, { bubbles: true, cancelable: true });
+          } catch {
+            event = new Event(type, { bubbles: true, cancelable: true });
+          }
+          Object.defineProperty(event, 'touches', { value: touches });
+          Object.defineProperty(event, 'targetTouches', { value: touches });
+          Object.defineProperty(event, 'changedTouches', { value: [touch] });
+          target.dispatchEvent(event);
+        };
         try {
-          const start = makeTouch(240);
-          target.dispatchEvent(new TouchEvent('touchstart', {
-            bubbles: true, cancelable: true, touches: [start], targetTouches: [start], changedTouches: [start],
-          }));
-          const move = makeTouch(220);
-          target.dispatchEvent(new TouchEvent('touchmove', {
-            bubbles: true, cancelable: true, touches: [move], targetTouches: [move], changedTouches: [move],
-          }));
-          target.dispatchEvent(new TouchEvent('touchend', {
-            bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [move],
-          }));
+          const startY = moveDirection === 'up' ? 300 : 200;
+          const endY = moveDirection === 'up' ? 180 : 320;
+          const start = makeTouch(startY);
+          dispatchOne('touchstart', start, true);
+          const move = makeTouch(endY);
+          dispatchOne('touchmove', move, true);
+          dispatchOne('touchend', move, false);
           return 'dispatched';
         } catch (error) {
           return `error:${error instanceof Error ? error.message : String(error)}`;
         }
-      });
+      }, direction);
       test.skip(result !== 'dispatched', `synthetic touch unavailable: ${result}`);
-      await expect.poll(
-        () => page.locator(BOTTOM_NAV).evaluate(nav => nav.classList.contains('is-hidden')),
-        { timeout: 4_000 },
-      ).toBe(true);
-    };
-    const expectVisibleReset = async () => {
-      await expect.poll(
-        () => page.locator(BOTTOM_NAV).evaluate(nav => {
-          const box = nav.getBoundingClientRect();
-          return {
-            hidden: nav.classList.contains('is-hidden'),
-            inViewport: box.top >= 0 && box.bottom <= window.innerHeight + 1,
-          };
-        }),
-        { timeout: 4_000 },
-      ).toMatchObject({ hidden: false, inViewport: true });
+      await page.waitForTimeout(80);
+      await expectVisibleStable();
     };
 
-    await hideOnFeed();
+    await expectVisibleStable();
+    await swipe('up');
+    await swipe('down');
+    await swipe('up');
+
     await navigate(page, '/messages');
     await waitForPageContent(page);
-    await expectVisibleReset();
+    await expectVisibleStable();
 
     await navigate(page, '/feed');
     await waitForFeed(page);
-    await hideOnFeed();
+    await expectVisibleStable();
+
     await navigate(page, '/profile');
     await waitForPageContent(page);
-    await expectVisibleReset();
+    await expectVisibleStable();
 
     await expectNoGlobalCrash(page);
     expect(hookErrors(pageErrors)).toEqual([]);

@@ -4,13 +4,12 @@ import { Film, Home, MessageCircle, Search, UserRound } from 'lucide-react';
 
 type ShellBottomNavProps = {
   path: string;
-  chromeHidden: boolean;
   /** عدد الرسائل غير المقروءة — يُعرض كشارة حمراء على أيقونة الرسائل */
   messagesUnreadCount: number;
   onNavigationTap: (event: MouseEvent<HTMLAnchorElement>, navId: string) => void;
 };
 
-export default function ShellBottomNav({ path, chromeHidden, messagesUnreadCount, onNavigationTap }: ShellBottomNavProps) {
+export default function ShellBottomNav({ path, messagesUnreadCount, onNavigationTap }: ShellBottomNavProps) {
   const fromSearch = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('from') === 'search';
   const nav = [
     ['/feed', Home, 'الرئيسية', 'feed'],
@@ -22,12 +21,10 @@ export default function ShellBottomNav({ path, chromeHidden, messagesUnreadCount
 
   return (
     <nav
-      className={`mobile-nav fixed inset-x-0 bottom-0 z-40 mx-auto flex items-center justify-around gap-1 rounded-full border border-white/10 bg-zinc-900/95 px-3 pt-2 shadow-2xl backdrop-blur-md will-change-[transform,opacity] ${
-        chromeHidden ? 'is-hidden' : ''
-      }`}
+      className="mobile-nav fixed inset-x-0 bottom-0 z-40 mx-auto flex items-center justify-around gap-1 rounded-full border border-white/10 bg-zinc-900/95 px-3 pt-1 shadow-2xl backdrop-blur-md will-change-[transform,opacity]"
       style={{
         width: 'min(92vw, 26rem)',
-        paddingBottom: 'calc(0.5rem + env(safe-area-inset-bottom))',
+        paddingBottom: 'calc(0.25rem + env(safe-area-inset-bottom))',
       }}
     >
       {nav.map(([href, Icon, label, id]) => {
