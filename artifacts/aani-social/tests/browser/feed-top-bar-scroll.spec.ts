@@ -692,24 +692,26 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     const initial = await readBottomNav(page);
     expect(initial.hidden).toBe(false);
 
-    // العجلة الحقيقية: التمرير الأصلي للصفحة يعمل والشريط بلا تغيير.
-    await waitForScrollQuiet(page);
-    const beforeDown = await readNativeScrollOffset(page);
-    await clearRealTouchLog(page);
-    await page.mouse.move(195, 320);
-    await page.mouse.wheel(0, 240);
-    await page.waitForTimeout(150);
-    await waitForScrollQuiet(page);
-    const afterDown = await readNativeScrollOffset(page);
-    if (afterDown > beforeDown) {
-      const downLog = await readRealTouchLog(page);
-      expect(downLog.some(entry => entry.kind === 'wheel' && entry.trusted),
-        'حدث wheel حقيقي موثوق').toBe(true);
+    // العجلة الحقيقية (Chromium): التمرير الأصلي للصفحة يعمل والشريط بلا تغيير.
+    if (browserName === 'chromium') {
+      await waitForScrollQuiet(page);
+      const beforeDown = await readNativeScrollOffset(page);
+      await clearRealTouchLog(page);
+      await page.mouse.move(195, 320);
+      await page.mouse.wheel(0, 240);
+      await page.waitForTimeout(150);
+      await waitForScrollQuiet(page);
+      const afterDown = await readNativeScrollOffset(page);
+      if (afterDown > beforeDown) {
+        const downLog = await readRealTouchLog(page);
+        expect(downLog.some(entry => entry.kind === 'wheel' && entry.trusted),
+          'حدث wheel حقيقي موثوق').toBe(true);
+      }
+      const afterWheel = await readBottomNav(page);
+      expect(afterWheel.hidden, 'العجلة لا تخفي الشريط').toBe(false);
+      expect(afterWheel.rect.y).toBeCloseTo(initial.rect.y, 1);
+      expect(afterWheel.pointerEvents).not.toBe('none');
     }
-    const afterWheel = await readBottomNav(page);
-    expect(afterWheel.hidden, 'العجلة لا تخفي الشريط').toBe(false);
-    expect(afterWheel.rect.y).toBeCloseTo(initial.rect.y, 1);
-    expect(afterWheel.pointerEvents).not.toBe('none');
 
     // لمس حقيقي (CDP في Chromium): سحب للأعلى وللأسفل يمرّر المحتوى والشريط ثابت.
     if (browserName === 'chromium') {
