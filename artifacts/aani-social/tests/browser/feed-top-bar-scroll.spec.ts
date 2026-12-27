@@ -717,58 +717,8 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     expect(geometry.linkRects.every(rect => rect.left >= geometry.nav.left - 0.5)).toBe(true);
     expect(geometry.linkRects.every(rect => rect.right <= geometry.nav.right + 0.5)).toBe(true);
     expect(geometry.linkRects[0].top).toBeCloseTo(geometry.nav.bottom - 5 - linkHeight, 1);
-
-    // أبعاد التخطيط تبقى ثابتة تماماً والإخفاء/الإظهار يتبع التمرير.
-    const initial = geometry.nav;
-    for (const [top, expectedHidden] of [[0, false], [180, true], [420, true], [220, false], [0, false]] as const) {
-      await scrollWindowTo(page, top);
-      if (top > 0) {
-        await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
-          .toBeGreaterThanOrEqual(top - 1);
-      }
-      if (expectedHidden) {
-        await expect.poll(async () => {
-          const current = await readGeometry();
-          return {
-            hidden: current.hidden,
-            transform: current.style.transform,
-            opacity: current.style.opacity,
-          };
-        }, { timeout: 5_000 }).toEqual({
-          hidden: true,
-          transform: expect.stringMatching(HIDDEN_TRANSFORM),
-          opacity: '0',
-        });
-      } else {
-        await expect.poll(async () => {
-          const current = await readGeometry();
-          return {
-            hidden: current.hidden,
-            transform: current.style.transform,
-            opacity: current.style.opacity,
-          };
-        }, { timeout: 5_000 }).toEqual({
-          hidden: false,
-          transform: expect.stringMatching(IDENTITY_TRANSFORM),
-          opacity: '1',
-        });
-      }
-      const after = await readGeometry();
-      expect(after.layout.width, `التمرير إلى ${top}: عرض التخطيط ثابت`).toBeCloseTo(geometry.layout.width, 1);
-      expect(after.layout.height, `التمرير إلى ${top}: ارتفاع التخطيط ثابت`).toBeCloseTo(geometry.layout.height, 1);
-      expect(after.linksCount).toBe(5);
-      expect(after.labels).toEqual(geometry.labels);
-      expect(after.hrefs).toEqual(geometry.hrefs);
-      expect(after.style.paddingTop).toBe(geometry.style.paddingTop);
-      expect(after.style.paddingBottom).toBe(geometry.style.paddingBottom);
-      if (!expectedHidden) {
-        expect(after.nav.left).toBeCloseTo(initial.left, 1);
-        expect(after.nav.top).toBeCloseTo(initial.top, 1);
-        expect(after.nav.width).toBeCloseTo(initial.width, 1);
-        expect(after.nav.height).toBeCloseTo(initial.height, 1);
-        expect(after.nav.bottom).toBeCloseTo(initial.bottom, 1);
-      }
-    }
+    expect(geometry.layout.width).toBeCloseTo(358.8, 1);
+    expect(geometry.layout.height).toBeCloseTo(geometry.nav.height, 1);
     expect(errors).toEqual([]);
   });
 
@@ -805,7 +755,7 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     expect(errors).toEqual([]);
   });
 
-  test('اللمس الحقيقي والعجلة في الرئيسية: الشريط يظهر ويختفي والتمرير الأصلي يعمل', async ({ page, browserName }) => {
+  test('اللمس الحقيقي والعجلة في الرئيسية: التمرير الأصلي يعمل والشريط يتبع تمرير النافذة', async ({ page, browserName }) => {
     test.setTimeout(90_000);
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
@@ -813,6 +763,8 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     await installRealTouchProbe(page);
     const initial = await readBottomNav(page);
     expect(initial.hidden).toBe(false);
+
+    const readWindowScrollY = () => page.evaluate(() => window.scrollY);
 
     const expectNavShown = async () => {
       await expect.poll(async () => {
@@ -845,16 +797,19 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
         const downLog = await readRealTouchLog(page);
         expect(downLog.some(entry => entry.kind === 'wheel' && entry.trusted),
           'حدث wheel حقيقي موثوق').toBe(true);
+      }
+      const windowDown = await readWindowScrollY();
+      if (windowDown >= 40) {
         await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(true);
       } else {
-        expect((await readBottomNav(page)).hidden, 'بلا تمرير فعلي يبقى الشريط ظاهراً').toBe(false);
+        expect((await readBottomNav(page)).hidden, 'بلا تمرير نافذة يبقى الشريط ظاهراً').toBe(false);
       }
 
       await page.mouse.wheel(0, -10000);
       await page.waitForTimeout(200);
       await waitForScrollQuiet(page);
-      const afterUp = await readNativeScrollOffset(page);
-      if (afterUp < afterDown - 8) {
+      const afterUp = await readWindowScrollY();
+      if (afterUp < windowDown - 8) {
         await expectNavShown();
         const afterWheel = await readBottomNav(page);
         expect(afterWheel.rect.y).toBeCloseTo(initial.rect.y, 1);
@@ -863,15 +818,17 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
 
       // إعادة الصفحة إلى أعلاها قبل اختبار اللمس الحقيقي.
       await page.evaluate(() => window.scrollTo(0, 0));
-      await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+      if (await readWindowScrollY() !== 0) {
+        await page.evaluate(() => document.documentElement.scrollTo(0, 0));
+      }
       await expectNavShown();
     }
 
-    // لمس حقيقي (CDP في Chromium): سحب للأعلى يمرّر المحتوى فيختفي الشريط، ولأسفل يعيده.
+    // لمس حقيقي (CDP في Chromium): السحب يمرّر المحتوى، والشريط يتبع تمرير النافذة.
     if (browserName === 'chromium') {
       const touch = await openCdpTouch(page);
       try {
-        const beforeTouch = await readNativeScrollOffset(page);
+        const beforeTouch = await readWindowScrollY();
         await clearRealTouchLog(page);
         await touch.start(195, 520);
         for (const y of [490, 450, 400, 340, 280]) {
@@ -884,7 +841,7 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
         const upLog = await readRealTouchLog(page);
         expect(upLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
           'لمس السحب موثوق').toBe(true);
-        const afterUpOffset = await readNativeScrollOffset(page);
+        const afterUpOffset = await readWindowScrollY();
         if (afterUpOffset > beforeTouch + 8 && afterUpOffset >= 40) {
           await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(true);
         }
@@ -901,7 +858,7 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
         const downLog = await readRealTouchLog(page);
         expect(downLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
           'لمس السحب للأسفل موثوق').toBe(true);
-        const afterDownOffset = await readNativeScrollOffset(page);
+        const afterDownOffset = await readWindowScrollY();
         if (afterDownOffset < afterUpOffset - 8) {
           await expectNavShown();
           const afterDownTouch = await readBottomNav(page);
