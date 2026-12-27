@@ -404,20 +404,20 @@ test('بطاقة الاقتراح تعرض شارة التوثيق من is_verif
   assert.match(added, /ordered\.is_verified/);
 });
 
-test('بطاقة الاقتراح: الصورة تمر عبر SignedImage الحالي ويعود البديل عند الفشل', () => {
-  const signed = read('../components/SignedMedia.tsx');
-  // المصدر يُقصّ ويُتحقق منه، ويُمرَّر كاملاً إلى SignedImage (لا تحميل موازٍ).
+test('بطاقة الاقتراح: الصورة تستخدم مسار صور الحسابات المعتمد ويعود البديل عند الفشل', () => {
+  // نفس مسار Avatar/ProfilePage: useMediaUrlState + forgetMediaFailure ومحاولة ثانية.
   assert.match(CARD, /const avatarUrl = typeof user\.avatar_url === 'string' \? user\.avatar_url\.trim\(\) : '';/);
-  assert.match(CARD, /const showAvatar = avatarUrl\.length > 0 && failedAvatarUrl !== avatarUrl;/);
-  assert.match(CARD, /\{showAvatar \? \(\s*\n\s*<SignedImage\s*\n\s*src=\{avatarUrl\}/);
-  assert.match(CARD, /onFinalError=\{\(\) => setFailedAvatarUrl\(avatarUrl\)\}/);
-  assert.match(CARD, /onUnavailable=\{\(\) => setFailedAvatarUrl\(avatarUrl\)\}/);
+  assert.match(CARD, /const \{ url: resolvedAvatarUrl, settled \} = useMediaUrlState\(avatarUrl \|\| null, avatarRetryCount\);/);
+  assert.match(CARD, /if \(avatarRetryCount === 0\) \{/);
+  assert.match(CARD, /forgetMediaFailure\(avatarUrl\);/);
+  assert.match(CARD, /setAvatarRetryCount\(value => value \+ 1\);/);
+  assert.match(CARD, /setAvatarFailed\(true\);/);
+  assert.match(CARD, /data-aani-media-state="ready"/);
   assert.equal(CARD.includes('<UserRound size={22} strokeWidth={2.5} />'), true, 'البديل الحالي باقٍ');
-  // لا <img> مباشر في البطاقة (منظومة الوسائط الحالية وحدها).
-  assert.equal(/<img\b/.test(CARD), false);
-  // SignedImage يعيد المحاولة بعنصر صورة جديد فعلاً (وإلا لا يصل الخطأ الثاني
-  // فلا يُعلن onFinalError ولا يظهر البديل عند فشل التحميل).
-  assert.match(signed, /key=\{`aani-signed-image-\$\{nonce\}`\}/);
+  // لا يستخدم SignedImage ذات منطق إعادة المحاولة المزدوج ولا <img> لرابط خام
+  // قبل التوقيع: src هو resolvedAvatarUrl وحده.
+  assert.equal(CARD.includes('SignedImage'), false);
+  assert.match(CARD, /src=\{resolvedAvatarUrl \?\? undefined\}/);
 });
 
 test('الرجوع من ملف شخصي فُتح من بطاقة اقتراح يستعيد سياق الاقتراحات نفسه', () => {
