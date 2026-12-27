@@ -647,6 +647,10 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await navigateHarness(page, '/reels');
     await page.waitForTimeout(150);
     await expect(page.locator('.reels-container[data-reels-page-scroller="true"]')).toBeVisible();
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.reels-container[data-reels-page-scroller="true"]');
+      if (container) container.style.scrollSnapType = 'none';
+    });
     await setReelsScroll(80);
     await page.waitForTimeout(100);
     expect((await readBottomNav(page)).hidden, 'نزول الريلز من خط أساس جديد يبقي الشريط مخفياً').toBe(true);
@@ -905,6 +909,10 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     await expect.poll(() => page.evaluate(() => window.location.pathname), { timeout: 10_000 })
       .toBe('/reels');
     await expect(page.locator('.reels-container')).toBeVisible();
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (container) container.style.scrollSnapType = 'none';
+    });
     const setReelsScroll = (top: number) => page.evaluate((value) => {
       const container = document.querySelector<HTMLElement>('.reels-container');
       if (!container) throw new Error('reels container is not mounted');
