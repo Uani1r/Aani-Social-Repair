@@ -228,12 +228,6 @@ async function expireCacheClock(page: Page): Promise<void> {
   });
 }
 
-async function leaveAndReturn(page: Page): Promise<void> {
-  await page.locator('#leave-thread').click();
-  await expect(page.locator('[data-shared-post-card]')).toHaveCount(0);
-  await page.locator('#return-thread').click();
-}
-
 async function waitForImageLoaded(card: Locator): Promise<void> {
   const image = card.locator('img');
   await expect(image).toHaveCount(1, { timeout: 15_000 });
@@ -483,10 +477,10 @@ test.describe('بطاقات المشاركات في الرسائل: حجم مح�
     await expect(imageCard).toHaveAttribute('data-shared-post-state', 'ready', { timeout: 15_000 });
 
     await reelCard.click();
-    await expect(page.locator('#route-location')).toHaveText('/reels?openReel=reel-fixture');
+    await expect(page).toHaveURL(/\/reels\?openReel=reel-fixture$/);
 
     await imageCard.click();
-    await expect(page.locator('#route-location')).toHaveText('/post/image-fixture');
+    await expect(page).toHaveURL(/\/post\/image-fixture$/);
     expect(pageErrors(page)).toEqual([]);
   });
 });
