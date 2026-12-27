@@ -1261,16 +1261,31 @@ export default function MessagesPage({
   const [threadSearch, setThreadSearch] = useState('');
   const [threadSearchIndex, setThreadSearchIndex] = useState(0);
   const [activeTab, setActiveTab] = useState<InboxTab>('messages');
+  const activeTabOwnerRef = useRef<string>(currentUserId);
+  const activeTabHydratedRef = useRef<boolean>(true);
 
   // استعادة تبويب صندوق الرسائل حسب currentUserId.
+  // لا نعتمد على ترتيب التأثيرات وحده: نربط الحالة بمعرّف مالكها ونمنع
+  // الكتابة أثناء الترطيب، فلا يُكتب تبويب حساب قديم تحت مفتاح حساب آخر.
   useEffect(() => {
+    activeTabOwnerRef.current = currentUserId;
+    activeTabHydratedRef.current = false;
     const saved = readSessionScreenState<InboxTab>(currentUserId, 'messages-active-tab', 'messages');
-    if (saved === 'messages' || saved === 'requests') setActiveTab(saved);
+    if (saved === 'messages' || saved === 'requests') {
+      setActiveTab(saved);
+    } else {
+      setActiveTab('messages');
+    }
   }, [currentUserId]);
 
   useEffect(() => {
+    if (!activeTabHydratedRef.current) {
+      activeTabHydratedRef.current = true;
+      return;
+    }
+    if (!currentUserId || activeTabOwnerRef.current !== currentUserId) return;
     writeSessionScreenState(currentUserId, 'messages-active-tab', activeTab);
-  }, [activeTab]);
+  }, [activeTab, currentUserId]);
   const [searchTerm, setSearchTerm] = useState('');
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [globalMenuOpen, setGlobalMenuOpen] = useState(false);
@@ -2789,7 +2804,7 @@ export default function MessagesPage({
   }, [commitReactionsByMessage, currentUserId, selectedId]);
 
   // لا نحفظ موضع تمرير المحادثة عند المغادرة من current scrollTop:
-  // عند الانتقال بين محادثتين قد يكون list.scrollTop уже موضع المحادثة الجديدة،
+  // عند الانتقال بين محادثتين قد يكون list.scrollTop قد أصبح موضع المحادثة الجديدة،
   // فكتابته تحت معرّف المحادثة السابقة تفسد استعادة الموضع. الحفظ يتم
   // باستمرار عبر onScroll (بما في ذلك 0)، والتمييز null/0 يبقى صحيحاً.
 

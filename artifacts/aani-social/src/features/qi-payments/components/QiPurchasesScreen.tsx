@@ -26,7 +26,7 @@ type Notice = { tone: 'ok' | 'info' | 'error'; message: string } | null;
 type Tab = 'coins' | 'services' | 'history';
 type Step = 'catalog' | 'confirm' | 'status';
 
-/** مفتاح العملية لهذه المحاولة. يبقى himself عند إعادة المحاولة، فلا طلب ثانٍ. */
+/** مفتاح العملية لهذه المحاولة. يبقى نفسه عند إعادة المحاولة، فلا طلب ثانٍ. */
 function newIdempotencyKey(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
@@ -258,7 +258,7 @@ export default function QiPurchasesScreen({
             {pendingOrder.kind === 'service' && <p style={styles.note}>{QI_VERIFICATION_BADGE_NOTICE}</p>}
             {pendingOrder.status === 'pending' && selected && (
               <p style={styles.note}>
-                إعادة المحاولة تستخدم الطلب himself ومفتاح العملية ذاته، فلا يُنشأ طلب ثانٍ.
+                إعادة المحاولة تستخدم الطلب نفسه ومفتاح العملية ذاته، فلا يُنشأ طلب ثانٍ.
               </p>
             )}
             <div style={styles.actions}>

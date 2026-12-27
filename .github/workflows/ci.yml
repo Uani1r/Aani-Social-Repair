@@ -583,6 +583,12 @@ jobs:
       - name: Unit tests @workspace/aani-social (Qi purchases)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/qi-payments/tests/qiPurchases.test.ts
 
+      # حفظ حالة الواجهة داخل الجلسة: عزل مفاتيح التخزين بين المستخدمين،
+      # اعتبار scrollTop = 0 موضعاً محفوظاً صالحاً، وعدم استخدام مفتاح تخزين
+      # مشترك عند فشل جلب هوية حساب Sandbox.
+      - name: Unit tests @workspace/aani-social (session screen state and thread scroll)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/sessionScreenState.test.ts ./src/lib/threadScrollRestore.test.ts ./src/lib/adminSandboxSessionIdentity.test.ts
+
       # بلاغات المشاكل: قسم مستقل، صلاحية admin.problem_reports.read جديدة
       # مستقلة عن admin.reports.review، إرسال من التطبيق بلا mailto، وصورة
       # اختيارية تحت الوصف، وحماية خادمية في الترحيل والخدمة.

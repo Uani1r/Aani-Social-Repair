@@ -59,14 +59,16 @@ export default function AdminSandbox() {
     void (async () => {
       try {
         const { data } = await supabase.auth.getUser();
-        if (active) setCurrentUserId(data.user?.id || 'admin');
+        // بلا هوية حقيقية يبقى المعرف فارغاً: لا مفتاح تخزين مشترك بين الحسابات.
+        if (active) setCurrentUserId(data.user?.id || '');
       } catch {
-        if (active) setCurrentUserId('admin');
+        if (active) setCurrentUserId('');
       }
     })();
     return () => { active = false; };
   }, []);
 
+  // لا استعادة ولا حفظ قبل تحديد userId حقيقي؛ أي فشل في الهوية يمنع التخزين.
   useEffect(() => {
     if (!currentUserId) return;
     const saved = readSessionScreenState<string>(currentUserId, 'active-tab', 'grants');

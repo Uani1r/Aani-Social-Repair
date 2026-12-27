@@ -113,7 +113,7 @@ export function useRouteScrollMemory(path: string) {
       const y = event.touches[0]?.clientY;
       // حركة الإصبع إلى أسفل (clientY يزيد) ترفع الصفحة نحو scrollY = 0.
       // لا نعتبر touchmove وحده دليلاً: نسجّل فقط احتمال حركة للأعلى،
-      // وربط حفظ الصفر بانتقال فعلي happens in saveCurrent.
+      // وربط حفظ الصفر بانتقال فعلي يتم في saveCurrent.
       if (typeof y === 'number' && y > touchStartY && window.scrollY > 0) {
         touchMovedUp = true;
       }
@@ -135,7 +135,7 @@ export function useRouteScrollMemory(path: string) {
       if (window.location.pathname !== path) return;
       const current = window.scrollY;
       // ربط حفظ الصفر بانتقال فعلي: فقط إذا كانت لمسة نشطة، وقعت حركة
-      // للأعلى، والصفحة 실제로 انتقلت من موضع موجب إلى 0.
+      // للأعلى، والصفحة فعلياً انتقلت من موضع موجب إلى 0.
       if (touchActive && touchStartedOnPage && touchMovedUp && lastScrollY > 0 && current === 0) {
         markUserScrollIntent();
       }
