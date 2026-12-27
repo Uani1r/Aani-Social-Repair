@@ -42,7 +42,13 @@ jobs:
         run: pnpm --filter @workspace/aani-social run typecheck
 
       - name: Unit tests for bottom nav fixed values
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/contentRefresh.test.ts ./src/features/admin-panel/tests/console.test.ts
+        run: |
+          set +e
+          pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/contentRefresh.test.ts ./src/features/admin-panel/tests/console.test.ts > "$RUNNER_TEMP/bottom-nav-units.log" 2>&1
+          rc=$?
+          grep -n -A 30 '^not ok' "$RUNNER_TEMP/bottom-nav-units.log" || true
+          tail -n 20 "$RUNNER_TEMP/bottom-nav-units.log" || true
+          exit $rc
 
       - name: Drop the apt source that returns 403 on the runner image
         run: |
