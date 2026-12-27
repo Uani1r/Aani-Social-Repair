@@ -94,6 +94,7 @@ function createBuilder(state: QueryState) {
       return { data: rows, error: null };
     }
     if (state.table === 'comments') return { data: [], error: null };
+    if (state.table === 'follow_requests') return { data: [], error: null };
     return { data: [], error: null };
   };
 

@@ -19,7 +19,7 @@ import { goBackOrPush } from '@/lib/overlayBack';
 import '@/index.css';
 
 const CURRENT_USER_ID = 'a0000000-0000-4000-8000-00000000000a';
-const NOTIFICATION_SETTINGS = { messages: true, followers: false, interactions: true, stories: true };
+const NOTIFICATION_SETTINGS = { messages: true, followers: true, interactions: true, stories: true };
 
 function Harness() {
   const [path] = useLocation();

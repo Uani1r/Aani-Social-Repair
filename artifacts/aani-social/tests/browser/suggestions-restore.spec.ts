@@ -222,11 +222,11 @@ test.describe('الاقتراحات — استعادة القائمة عند ا�
     await page.getByRole('button', { name: 'إغلاق الإشعارات' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
 
-    // فتح جديد من الرئيسية: تبويب «الكل» أولاً، ثم جلسة اقتراحات جديدة.
+    // فتح جديد من الرئيسية: لا يُعاد فتح الشاشة تلقائياً، والتبويب المختار يبقى
+    // كما هو (سلوك سابق)، لكن جلسة الاقتراحات تبدأ من جديد بأول صفحة وحدها.
     await page.getByRole('button', { name: 'افتح الإشعارات' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(page.getByRole('tab', { name: 'الكل' })).toHaveAttribute('aria-selected', 'true');
-    await openSuggestionsTab(page);
+    await expect(page.getByRole('tab', { name: 'الاقتراحات' })).toHaveAttribute('aria-selected', 'true');
     await expect(cardsOf(page)).toHaveCount(FIRST_PAGE);
     expect((await suggestionCalls(page)).length).toBe(2);
     expect((await suggestionCalls(page)).map(call => call.offset)).toEqual([0, 0]);
