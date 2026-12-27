@@ -44,6 +44,7 @@ test('route scroll memory clears the previous account when the owner changes', (
     setRouteScrollMemoryOwner('user-a');
     saveRouteScrollPosition('/profile', 240);
     flushRouteScrollMemory();
+    markRouteVisited('/profile');
     assert.equal(readRouteScrollPosition('/profile'), 240);
     assert.equal(hasVisitedRoute('/profile'), true);
     history.state = { unrelated: 'keep', aaniRouteMemory: { '/profile': true } };

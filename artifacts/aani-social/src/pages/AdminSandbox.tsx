@@ -73,11 +73,7 @@ export default function AdminSandbox() {
   // لا استعادة ولا حفظ قبل تحديد userId حقيقي؛ أي فشل في الهوية يمنع التخزين.
   // مالك التبويب وترطيب الحالة يمنعان كتابة تبويب حساب قديم تحت مفتاح حساب جديد.
   useEffect(() => {
-    if (!currentUserId) {
-      tabOwnerRef.current = '';
-      tabHydratedRef.current = false;
-      return;
-    }
+    if (!currentUserId) return;
     tabOwnerRef.current = currentUserId;
     tabHydratedRef.current = false;
     const saved = readSessionScreenState<string>(currentUserId, 'active-tab', 'grants');
