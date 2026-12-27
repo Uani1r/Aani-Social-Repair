@@ -868,11 +868,12 @@ async function signImageKitUrl(raw: string): Promise<string | null> {
       return failureUrl;
     }
   })().finally(() => {
-    // أي محاولة توقيع انتهت (نجاحاً أو فشلاً) تستهلك طلب التجديد القسري،
-    // فلا يبقى معلّماً يمنع العرض المتزامن لاحقاً بلا نهاية.
-    forcedImageKitResigns.delete(path);
-    // طلب قديم لا يحذف طلباً أحدث قيد الجري لنفس المسار.
-    if (pendingImageKitRequests.get(key) === request) pendingImageKitRequests.delete(key);
+    // طلب قديم استُبدل (after forgetMediaFailure) لا يستهلك علم التجديد القسري
+    // ولا يحذف طلباً أحدث قيد الجري لنفس المسار؛ الطلب الحالي وحده يفعلهما.
+    if (pendingImageKitRequests.get(key) === request) {
+      pendingImageKitRequests.delete(key);
+      forcedImageKitResigns.delete(path);
+    }
   });
 
   pendingImageKitRequests.set(key, request);

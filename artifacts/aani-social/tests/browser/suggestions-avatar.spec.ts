@@ -16,7 +16,7 @@ import {
 // ============================================================================
 // Suggested-account avatar proof through the REAL Shell + NotificationsModal:
 //   - rows come from the real aani_get_user_suggestions RPC handler;
-//   - the card mounts the real SignedImage/useMediaUrlState media path;
+//   - the card mounts the app's avatar media path (useMediaUrlState);
 //   - a raw unsigned ImageKit URL returns 403, the app asks the signer and the
 //     decoded image is the signed URL (naturalWidth > 0), not the fallback.
 // ============================================================================
@@ -33,67 +33,18 @@ async function decodedImageOf(page: Page) {
 }
 
 test('الصورة الشخصية للاقتراح تُعرض فعلياً عبر RPC ثم توقيع ImageKit وفك الترميز', async ({ page }) => {
-  const diagnostics: string[] = [];
-  page.on('console', msg => {
-    if (msg.type() === 'error' || msg.type() === 'warning') diagnostics.push(`BROWSER ${msg.type()} ${msg.text()}`);
-  });
-  page.on('requestfailed', req => diagnostics.push(`REQFAIL ${req.url()} ${req.failure()?.errorText}`));
-  page.on('request', req => {
-    const url = req.url();
-    if (url.includes('imagekit') || url.includes('/api/media')) diagnostics.push(`REQ ${url}`);
-  });
-  page.on('response', res => {
-    const url = res.url();
-    if (url.includes('imagekit') || url.includes('/api/media') || url.includes('storage.test')) {
-      diagnostics.push(`RESP ${res.status()} ${url}`);
-    }
-  });
   const fixture = buildShellFixture({ firstAvatar: 'imagekit-signable' });
   const rows = fixture.rows as Array<Record<string, unknown>>;
   const firstId = String(rows[0].id);
   expect(rows[0].avatar_url).toBe(imageKitAvatarUrl(firstId));
   await installSuggestionsShellFixture(page, fixture);
   await openShell(page);
-  await page.evaluate(() => {
-    const holder = window as unknown as { __avatarTrace?: string[] };
-    holder.__avatarTrace = [];
-    const record = (phase: string, node: Node) => {
-      if (node instanceof HTMLImageElement) {
-        holder.__avatarTrace!.push(`${phase} img ${node.src} state=${node.dataset.aaniMediaState ?? ''}`);
-      } else if (node instanceof Element) {
-        const pending = node.querySelector?.('[data-aani-media-pending]');
-        if (pending) holder.__avatarTrace!.push(`${phase} pending`);
-      }
-    };
-    new MutationObserver(mutations => {
-      for (const mutation of mutations) {
-        if (mutation.type === 'attributes' && mutation.target instanceof HTMLImageElement) {
-          holder.__avatarTrace!.push(`attr img ${mutation.target.src}`);
-        }
-        mutation.addedNodes.forEach(node => record('add', node));
-        mutation.removedNodes.forEach(node => {
-          if (node instanceof HTMLImageElement) holder.__avatarTrace!.push(`rm img ${node.src}`);
-        });
-      }
-    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
-  });
   await openNotificationsFromShell(page);
   await openSuggestionsTab(page);
   await expect.poll(async () => (await suggestionCalls(page)).length).toBeGreaterThan(0);
   expect((await suggestionCalls(page))[0].offset).toBe(0);
 
-  let card: Awaited<ReturnType<typeof decodedImageOf>>;
-  try {
-    card = await decodedImageOf(page);
-  } catch (error) {
-    const cardHtml = await cardsOf(page).nth(0).evaluate(element => element.innerHTML).catch(() => 'no-card');
-    const state = await page.evaluate(() => ({
-      calls: (window as unknown as { __aaniSuggestionsShellCalls?: unknown }).__aaniSuggestionsShellCalls,
-      path: window.location.pathname,
-      trace: (window as unknown as { __avatarTrace?: string[] }).__avatarTrace,
-    }));
-    throw new Error(`${diagnostics.join('\n')}\nSTATE ${JSON.stringify(state)}\nCARD ${cardHtml}\n${String(error)}`);
-  }
+  const card = await decodedImageOf(page);
   await expect(card.locator('svg.lucide-user-round')).toHaveCount(0);
   const image = card.locator('img');
   const source = await image.evaluate(element => (element as HTMLImageElement).currentSrc || element.src);
