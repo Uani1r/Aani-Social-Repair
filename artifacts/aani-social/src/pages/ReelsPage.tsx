@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 
 import ReelSlide from '@/components/ReelSlide';
@@ -35,6 +35,7 @@ function saveReelsScrollPosition(userId: string, scrollTop: number) {
 
 export default function ReelsPage({ userId, onOpenComments }: { userId: string; onOpenComments: (postId: string) => void }) {
   const [location] = useLocation();
+  const openReelId = new URLSearchParams(location.split('?')[1] || '').get('openReel');
   const { posts, loading, refresh, error, reelsBatchReplaced } = usePosts('reel', undefined, userId);
   // طلب تحديث صريح من المستخدم (زر التحديث في القشرة) يمرّ عبر aani:content-refresh
   // نفسه كالرئيسية؛ ولأن usePosts يقبل الآن applyMode='initial' من هذا الحدث،
@@ -49,6 +50,11 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
   // إعادة التمرير إلى أول ريل تحدث مرة واحدة فقط عند استبدال الدفعة، لا مع كل
   // تغيّر في حالة التحميل.
   const handledReelsResetRef = useRef(false);
+  // فتح ريل محدد عبر openReel: محاولة تحديث واحدة فقط عند غيابه من التسلسل،
+  // ثم حالة واضحة إن لم يظهر بدل فتح أول ريل بصمت.
+  const [openReelMissingId, setOpenReelMissingId] = useState<string | null>(null);
+  const [openReelRefreshDoneId, setOpenReelRefreshDoneId] = useState<string | null>(null);
+  const openReelAttemptedIdRef = useRef<string | null>(null);
 
   // جلسة عرض الريلز تُبدأ مرة واحدة عند تركيب الشاشة: التركيب نفسه هو بداية
   // جلسة عرض جديدة، وتركيبها داخل أثر React لا في الرسم.
@@ -283,22 +289,50 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
     registeredPreloadIdsRef.current = [];
   }, []);
 
-  // فتح ريل محدد عند الوصول من إشعار (‎/reels?openReel=<post_id>‎):
-  // يمرر مشغّل الريلز مباشرة إلى الريل المستهدف.
-  useEffect(() => {
-    if (loading) return;
-    const query = new URLSearchParams(location.split('?')[1] || '');
-    const openReelId = query.get('openReel');
-    if (!openReelId) return;
-    const container = scrollRef.current;
-    if (!container) return;
+  // فتح ريل محدد عند الوصول من إشعار أو مشاركة (‎/reels?openReel=<post_id>‎):
+  // يمرر مشغّل الريلز مباشرة إلى الريل المستهدف دون إظهار أول ريل بديلاً عنه.
+  useLayoutEffect(() => {
+    if (!openReelId || loading) return;
     const index = sequence.findIndex(item => item.kind === 'reel' && item.post.id === openReelId);
     if (index < 0) return;
+    const container = scrollRef.current;
+    if (!container) return;
     container.scrollTop = index * container.clientHeight;
     activeIndexRef.current = index;
     currentReelIdRef.current = openReelId;
     setActiveIndex(index);
-  }, [loading, location, visiblePostsSignature]);
+    setOpenReelMissingId(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openReelId, loading, visiblePostsSignature]);
+
+  // إن لم يكن الريل المطلوب في التسلسل الحالي: محاولة refresh واحدة فقط،
+  // وبعد انتهائها يُعاد البحث فإن غاب مجدداً تظهر حالة «تعذر العثور».
+  useEffect(() => {
+    if (!openReelId) {
+      openReelAttemptedIdRef.current = null;
+      return;
+    }
+    if (loading) return;
+    const index = sequenceRef.current.findIndex(item => item.kind === 'reel' && item.post.id === openReelId);
+    if (index >= 0) return;
+    if (openReelAttemptedIdRef.current === openReelId) {
+      if (openReelRefreshDoneId === openReelId) setOpenReelMissingId(openReelId);
+      return;
+    }
+    openReelAttemptedIdRef.current = openReelId;
+    setOpenReelMissingId(null);
+    setOpenReelRefreshDoneId(null);
+    void Promise.resolve(refresh())
+      .catch(() => undefined)
+      .finally(() => setOpenReelRefreshDoneId(openReelId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openReelId, loading, visiblePostsSignature, openReelRefreshDoneId]);
+
+  const openReelIndex = openReelId
+    ? sequence.findIndex(item => item.kind === 'reel' && item.post.id === openReelId)
+    : -1;
+  const openReelMissing = Boolean(openReelId) && openReelIndex < 0 && openReelMissingId === openReelId;
+  const openReelPending = Boolean(openReelId) && openReelIndex < 0 && !openReelMissing;
 
   // تحديث الريلز بالضغط المزدوج على أيقونتها في الشريط السفلي (Shell) عبر
   // الدورة الموحّدة؛ لا سحب للتحديث من الحاوية ولا معالجات لمس هنا.
@@ -336,10 +370,20 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
           </button>
         </div>
       )}
-      {!loading && !error && !visiblePosts.length && (
+      {!loading && !error && !visiblePosts.length && !openReelId && (
         <EmptyState className="h-full" />
       )}
-      {sequence.map((item, index) => {
+      {!loading && !error && openReelPending && (
+        <div role="status" className="status-box flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-white">
+          <p className="text-sm text-zinc-300">جارٍ فتح الريل...</p>
+        </div>
+      )}
+      {!loading && !error && openReelMissing && (
+        <div role="alert" data-video-test-visible="true" className="status-box flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-white">
+          <p className="text-sm text-zinc-300">تعذر العثور على الريل المطلوب.</p>
+        </div>
+      )}
+      {!openReelPending && !openReelMissing && sequence.map((item, index) => {
         if (item.kind === 'ad') {
           // شريحة الإعلان تبقى مركّبة حتى مع الابتعاد، فلا يُعاد طلب الموضع
           // عند التنقل ذهاباً وإياباً؛ والطلب يبدأ مرة واحدة عند اقترابها.
