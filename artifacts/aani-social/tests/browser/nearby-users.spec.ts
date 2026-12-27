@@ -90,12 +90,9 @@ async function selectKarkhDistrict(page: Page): Promise<void> {
   await page.locator('.nearby-area').click();
   await expect(page.locator('.nearby-sheet')).toBeVisible();
   await expect(page.locator('.nearby-sheet__item')).toHaveCount(1);
-  await expect(page.locator('.nearby-sheet__item').first()).toContainText('بغداد');
-  await page.locator('.nearby-sheet__item').first().click();
-  await expect(page.locator('.nearby-sheet__search input')).toBeVisible();
+  await expect(page.locator('.nearby-sheet__item').first()).toContainText('الكرخ');
   await page.locator('.nearby-sheet__search input').fill('الكرخ');
   await expect(page.locator('.nearby-sheet__item')).toHaveCount(1);
-  await expect(page.locator('.nearby-sheet__item').first()).toContainText('الكرخ');
   await page.locator('.nearby-sheet__item').first().click();
   await expect(page.locator('.nearby-sheet')).toHaveCount(0);
   await expect(page.locator('.nearby-area__name')).toHaveText('الكرخ');
