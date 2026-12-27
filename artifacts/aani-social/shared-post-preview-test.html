@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Shared post preview harness</title>
+    <script>
+      // بيانات اختبار معزولة تماماً: لا شبكة ولا Supabase. التأخير والفشل
+      // يُقرآن من رابط الصفحة ويُعدّلان لاحقاً من الاختبار عند الحاجة.
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        window.__aaniSharedPostFixture = {
+          delayMs: Number(params.get('delay') || 0),
+          profileDelayMs: Number(params.get('profileDelay') || 0),
+          failPosts: params.get('fail') === '1',
+          failProfiles: params.get('profileFail') === '1',
+          mediaVersion: params.get('mediaVersion') || '',
+        };
+        window.__aaniSharedPostFetchLog = [];
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/test/sharedPostPreviewHarness.tsx"></script>
+  </body>
+</html>

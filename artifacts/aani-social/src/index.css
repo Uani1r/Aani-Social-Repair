@@ -4017,6 +4017,20 @@ body.aani-immersive .unified-top-bar {
   max-width: min(85%, 420px);
 }
 
+/* بطاقة المشاركة تأخذ عرض الصف الحقيقي حتى تُحسب نسبة 62% داخل البطاقة من
+   عرض ثابت من أول رسم، ولا يتوقف عرضها على عرض المحتوى المحمّل لاحقاً.
+   flex: 1 1 0% مع min-width: 0 يثبّت العرض في WebKit أيضاً فلا يتمدّد
+   عنصر flex بحسب العرض الذاتي للصورة أو الفيديو المحمّل. */
+.messages-rich-message.messages-shared-post-message {
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 0%;
+}
+
+.messages-message-row.has-reactions .messages-message-body:has(> .messages-shared-post-message) {
+  width: 100%;
+}
+
 .messages-swipe-reply {
   position: relative;
   width: 100%;

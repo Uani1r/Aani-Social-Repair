@@ -5241,7 +5241,7 @@ export default function MessagesPage({
                           {isSharedPost ? (
                             <>
                               {replyPreview}
-                              <div className="messages-rich-message"><SharedPostPreview postId={message.post_id} content={message.content} /></div>
+                              <div className="messages-rich-message messages-shared-post-message"><SharedPostPreview postId={message.post_id} content={message.content} /></div>
                             </>
                           ) : isSharedStory ? (
                             <>
