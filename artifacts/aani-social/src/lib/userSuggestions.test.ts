@@ -123,11 +123,11 @@ test('«تحميل المزيد» في الاقتراحات لا يشغّل تح
 });
 
 test('بطاقة الاقتراح: صورة موقّعة، اسم في سطر واحد، @اسم، سبب، متابعة وتخطٍّ', () => {
-  assert.match(CARD, /import \{ SignedImage \} from '@\/components\/SignedMedia';/);
+  assert.match(CARD, /import \{ forgetMediaFailure, useMediaUrlState \} from '@\/lib\/mediaAccess';/);
   assert.match(CARD, /import FitSingleLineName from '@\/components\/FitSingleLineName';/);
   assert.match(CARD, /import FollowButton from '@\/components\/FollowButton';/);
-  assert.equal(/<img\b/.test(CARD), false, 'لا صورة مباشرة لروابط وسائط التطبيق');
-  assert.match(CARD, /<SignedImage/);
+  assert.match(CARD, /<img\b/);
+  assert.match(CARD, /src=\{resolvedAvatarUrl \?\? undefined\}/);
   assert.match(CARD, /<FitSingleLineName/);
   assert.match(CARD, /@\{username\}/, 'اسم المستخدم مسبوقاً بـ@');
   assert.match(CARD, /suggestionReasonLabel\(user\)/, 'سبب الاقتراح');
@@ -161,7 +161,7 @@ test('إزالة البطاقة بعد تأكيد النجاح وحده، لا �
   // البطاقة لا تراقب followState: الإخفاء من onFollowSuccess فقط.
   assert.equal(CARD.includes('subscribeToFollowState'), false, 'لا اشتراك مستقل في followState');
   assert.equal(CARD.includes('getFollowState'), false, 'لا قراءة لحالة المتابعة');
-  assert.equal(CARD.includes('useEffect'), false, 'لا مراقبة جانبية للحالة');
+  assert.equal(CARD.includes('useFollowState'), false, 'لا مراقبة جانبية لحالة المتابعة');
   assert.match(CARD, /onFollowSuccess=\{\(\) => onResolved\(user\.id\)\}/, 'الإزالة عبر callback النجاح');
   assert.match(MODAL, /onResolved=\{dismissSuggestion\}/);
   assert.match(MODAL, /const next = new Set\(previous\);\s*\n\s*next\.add\(userId\);/);
