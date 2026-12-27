@@ -33,14 +33,15 @@ async function decodedImageOf(page: Page) {
 }
 
 test('الصورة الشخصية للاقتراح تُعرض فعلياً عبر RPC ثم توقيع ImageKit وفك الترميز', async ({ page }) => {
+  const diagnostics: string[] = [];
   page.on('console', msg => {
-    if (msg.type() === 'error' || msg.type() === 'warning') console.log('BROWSER', msg.type(), msg.text());
+    if (msg.type() === 'error' || msg.type() === 'warning') diagnostics.push(`BROWSER ${msg.type()} ${msg.text()}`);
   });
-  page.on('requestfailed', req => console.log('REQFAIL', req.url(), req.failure()?.errorText));
+  page.on('requestfailed', req => diagnostics.push(`REQFAIL ${req.url()} ${req.failure()?.errorText}`));
   page.on('response', res => {
     const url = res.url();
     if (url.includes('imagekit') || url.includes('/api/media') || url.includes('storage.test')) {
-      console.log('RESP', res.status(), url);
+      diagnostics.push(`RESP ${res.status()} ${url}`);
     }
   });
   const fixture = buildShellFixture({ firstAvatar: 'imagekit-signable' });
@@ -54,7 +55,17 @@ test('الصورة الشخصية للاقتراح تُعرض فعلياً عب�
   await expect.poll(async () => (await suggestionCalls(page)).length).toBeGreaterThan(0);
   expect((await suggestionCalls(page))[0].offset).toBe(0);
 
-  const card = await decodedImageOf(page);
+  let card: Awaited<ReturnType<typeof decodedImageOf>>;
+  try {
+    card = await decodedImageOf(page);
+  } catch (error) {
+    const cardHtml = await cardsOf(page).nth(0).evaluate(element => element.innerHTML).catch(() => 'no-card');
+    const state = await page.evaluate(() => ({
+      calls: (window as unknown as { __aaniSuggestionsShellCalls?: unknown }).__aaniSuggestionsShellCalls,
+      path: window.location.pathname,
+    }));
+    throw new Error(`${diagnostics.join('\n')}\nSTATE ${JSON.stringify(state)}\nCARD ${cardHtml}\n${String(error)}`);
+  }
   await expect(card.locator('svg.lucide-user-round')).toHaveCount(0);
   const image = card.locator('img');
   const source = await image.evaluate(element => (element as HTMLImageElement).currentSrc || element.src);
