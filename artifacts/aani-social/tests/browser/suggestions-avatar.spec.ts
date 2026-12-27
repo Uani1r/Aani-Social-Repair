@@ -38,6 +38,10 @@ test('الصورة الشخصية للاقتراح تُعرض فعلياً عب�
     if (msg.type() === 'error' || msg.type() === 'warning') diagnostics.push(`BROWSER ${msg.type()} ${msg.text()}`);
   });
   page.on('requestfailed', req => diagnostics.push(`REQFAIL ${req.url()} ${req.failure()?.errorText}`));
+  page.on('request', req => {
+    const url = req.url();
+    if (url.includes('imagekit') || url.includes('/api/media')) diagnostics.push(`REQ ${url}`);
+  });
   page.on('response', res => {
     const url = res.url();
     if (url.includes('imagekit') || url.includes('/api/media') || url.includes('storage.test')) {
@@ -50,6 +54,29 @@ test('الصورة الشخصية للاقتراح تُعرض فعلياً عب�
   expect(rows[0].avatar_url).toBe(imageKitAvatarUrl(firstId));
   await installSuggestionsShellFixture(page, fixture);
   await openShell(page);
+  await page.evaluate(() => {
+    const holder = window as unknown as { __avatarTrace?: string[] };
+    holder.__avatarTrace = [];
+    const record = (phase: string, node: Node) => {
+      if (node instanceof HTMLImageElement) {
+        holder.__avatarTrace!.push(`${phase} img ${node.src} state=${node.dataset.aaniMediaState ?? ''}`);
+      } else if (node instanceof Element) {
+        const pending = node.querySelector?.('[data-aani-media-pending]');
+        if (pending) holder.__avatarTrace!.push(`${phase} pending`);
+      }
+    };
+    new MutationObserver(mutations => {
+      for (const mutation of mutations) {
+        if (mutation.type === 'attributes' && mutation.target instanceof HTMLImageElement) {
+          holder.__avatarTrace!.push(`attr img ${mutation.target.src}`);
+        }
+        mutation.addedNodes.forEach(node => record('add', node));
+        mutation.removedNodes.forEach(node => {
+          if (node instanceof HTMLImageElement) holder.__avatarTrace!.push(`rm img ${node.src}`);
+        });
+      }
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+  });
   await openNotificationsFromShell(page);
   await openSuggestionsTab(page);
   await expect.poll(async () => (await suggestionCalls(page)).length).toBeGreaterThan(0);
@@ -63,6 +90,7 @@ test('الصورة الشخصية للاقتراح تُعرض فعلياً عب�
     const state = await page.evaluate(() => ({
       calls: (window as unknown as { __aaniSuggestionsShellCalls?: unknown }).__aaniSuggestionsShellCalls,
       path: window.location.pathname,
+      trace: (window as unknown as { __avatarTrace?: string[] }).__avatarTrace,
     }));
     throw new Error(`${diagnostics.join('\n')}\nSTATE ${JSON.stringify(state)}\nCARD ${cardHtml}\n${String(error)}`);
   }
