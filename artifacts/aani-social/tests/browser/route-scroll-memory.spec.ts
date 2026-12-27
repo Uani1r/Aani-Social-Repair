@@ -158,48 +158,25 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
   });
 });
 
-test.describe('تمرير لمس حقيقي (Chromium CDP) وعجلة داخل قائمة مستقلة', () => {
+test.describe('تمرير لمس حقيقي (Chromium CDP) إلى أعلى الصفحة', () => {
+  // سياق لمس حقيقي كالجهاز: hasTouch + isMobile + نافذة هاتف، كما في بقية
+  // اختبارات اللمس في المستودع. بلا hasTouch لا يمرّر اللمس الأصلي المستند.
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
   test('سحب لمس حقيقي (CDP) إلى الأعلى يحفظ الصفر (Chromium فقط)', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'السحب اللمسي الحقيقي عبر CDP متاح على Chromium فقط.');
 
     await openApp(page, '/profile');
     await savePosition(page, 240);
 
-    // تشخيص CDP: عنصر اللمس المستهدف، touch-action، ارتفاع المستند ونافذة العرض.
-    const cdpBefore = await page.evaluate(() => {
-      const mc = document.querySelector('main.main-content') as HTMLElement | null;
-      const target = document.elementFromPoint(640, 200);
-      const ts = target ? window.getComputedStyle(target) : null;
-      (window as any).__cdpTouchEvents = [];
-      const record = (type: string) => (e: Event) => {
-        (window as any).__cdpTouchEvents.push({ type, target: (e.target as Element)?.tagName + ' ' + ((e.target as Element)?.className || '').slice(0,60) });
-      };
-      for (const t of ['touchstart','touchmove','touchend','touchcancel']) document.addEventListener(t, record(t), true);
-      return {
-        touchTarget: target ? target.tagName + ' ' + (target.className || '').slice(0,80) : null,
-        touchAction: ts?.touchAction ?? null,
-        docHeight: document.documentElement.scrollHeight,
-        viewportHeight: window.innerHeight,
-        scrollYBefore: window.scrollY,
-        scrollingElementBefore: document.scrollingElement?.scrollTop ?? null,
-      };
-    });
-    console.log('DIAG CDP before:', JSON.stringify(cdpBefore));
-
     const touch = await openCdpTouch(page);
     try {
-      await dragTouch(touch, { x: 640, y: 200 }, { x: 640, y: 500 }, 12, 16);
+      // السحب إلى أسفل الشاشة يرفع الصفحة إلى scrollY = 0.
+      await dragTouch(touch, { x: 195, y: 200 }, { x: 195, y: 560 }, 12, 16);
       await touch.end();
     } finally {
       await touch.detach();
     }
-
-    const cdpAfter = await page.evaluate(() => ({
-      scrollYAfter: window.scrollY,
-      scrollingElementAfter: document.scrollingElement?.scrollTop ?? null,
-      touchEvents: (window as any).__cdpTouchEvents,
-    }));
-    console.log('DIAG CDP after:', JSON.stringify(cdpAfter));
 
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
 
@@ -207,6 +184,9 @@ test.describe('تمرير لمس حقيقي (Chromium CDP) وعجلة داخل �
     await navigate(page, '/profile');
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
   });
+});
+
+test.describe('عجلة داخل قائمة مستقلة', () => {
 
   test('عجلة داخل قائمة مستقلة لا تُسجَّل كنية لصفر الصفحة', async ({ page }) => {
     await openApp(page, '/profile');
