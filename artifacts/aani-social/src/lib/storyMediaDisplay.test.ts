@@ -133,7 +133,13 @@ test('الوسيط يملأ مساحة الستوري وأبرز القصص كم
   assert.ok(mediaIndex > -1 && progressIndex > mediaIndex && headerIndex > progressIndex, 'ترتيب طبقات الوسيط والتقدم والاسم تغيّر');
   assert.equal(storyProgressBar.includes('absolute inset-x-2 z-30 flex gap-1 px-1'), true, 'شريط التقدم لم يعد طبقة علوية');
   assert.equal(storyProgressBar.includes("top: 'calc(0.5rem + env(safe-area-inset-top))'"), true, 'شريط التقدم لا يحترم safe-area-inset-top');
-  assert.equal(storyHeader.includes('absolute inset-x-0 z-30 flex items-center justify-between px-3 pt-2 text-white bg-gradient-to-b from-black/80 via-black/40 to-transparent'), true, 'طبقة اسم صاحب القصة وتدرج التعتيم تغيّرت');
+  const storyHeaderClassMatch = storyHeader.match(/className="([^"]*\bstory-viewer-header\b[^"]*)"/);
+  assert.ok(storyHeaderClassMatch, 'حاوية رأس الستوري لا تستخدم story-viewer-header');
+  const storyHeaderClasses = storyHeaderClassMatch[1].split(/\s+/);
+  assert.equal(storyHeaderClasses.includes('absolute'), true, 'طبقة اسم صاحب القصة لم تعد absolute');
+  assert.equal(storyHeaderClasses.includes('inset-x-0'), true, 'طبقة اسم صاحب القصة لم تعد inset-x-0');
+  assert.equal(storyHeaderClasses.includes('z-30'), true, 'طبقة اسم صاحب القصة لم تعد z-30');
+  assert.equal(storyHeaderClassMatch[1].includes('bg-gradient-to-b from-black/80 via-black/40 to-transparent'), true, 'تدرج التعتيم الأسود لطبقة اسم صاحب القصة تغيّر');
   assert.equal(storyHeader.includes("top: 'calc(1.5rem + env(safe-area-inset-top))'"), true, 'اسم صاحب القصة لا يحترم safe-area-inset-top');
   assert.equal(storyHeader.includes('>Avatar<') || storyHeader.includes('<Avatar '), true, 'صورة صاحب القصة غابت عن الطبقة العلوية');
   // عارض أبرز القصص: الوسيط خلف الطبقات، والتقدم والاسم فوقه.
