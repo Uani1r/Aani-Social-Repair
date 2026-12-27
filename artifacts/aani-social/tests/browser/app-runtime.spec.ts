@@ -277,7 +277,7 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
     expect(hookErrors(pageErrors)).toEqual([]);
   });
 
-  test('تغيير التبويب والملف الشخصي: الشريط السفلي ثابت ظاهر بلا is-hidden', async ({ page }) => {
+  test('تغيير التبويب والملف الشخصي: الشريط السفلي ظاهر عند أعلى الصفحة ويبقى بعد التنقل', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
     await openHarness(page, '/feed', '?auth=user');
     await waitForFeed(page);

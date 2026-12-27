@@ -588,6 +588,35 @@ export default function Shell({
     if ((isFeed && path === '/feed') || (!isFeed && path === '/reels')) event.preventDefault();
   };
 
+  // إخفاء/إظهار الشريط السفلي أثناء التمرير لأسفل/الأعلى (بلا اهتزاز)
+  const [bottomNavHidden, setBottomNavHidden] = useState(false);
+
+  useEffect(() => {
+    const SCROLL_THRESHOLD = 8;
+    const TOP_OFFSET = 40;
+    let lastScrollTop = window.scrollY;
+
+    const onScroll = () => {
+      const currentScrollTop = window.scrollY;
+      const delta = currentScrollTop - lastScrollTop;
+      if (currentScrollTop < TOP_OFFSET) {
+        setBottomNavHidden(false);
+        lastScrollTop = currentScrollTop;
+        return;
+      }
+      if (Math.abs(delta) < SCROLL_THRESHOLD) return;
+      if (delta > 0) {
+        setBottomNavHidden(true);
+      } else {
+        setBottomNavHidden(false);
+      }
+      lastScrollTop = currentScrollTop;
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   // إخفاء/إظهار الشريط العلوي حسب اتجاه حركة الإصبع (سلوكه الحالي محفوظ)
   const [chromeHidden, setChromeHidden] = useState(false);
   const chromeHiddenRef = useRef(false);
@@ -2764,6 +2793,7 @@ export default function Shell({
           <ShellBottomNav
             path={path}
             messagesUnreadCount={messagesUnreadCount}
+            hidden={bottomNavHidden}
             onNavigationTap={handleHomeNavigationTap}
           />
         )}

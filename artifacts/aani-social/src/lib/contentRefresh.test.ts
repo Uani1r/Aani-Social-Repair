@@ -375,10 +375,12 @@ test('Shell: مستضيف المؤشر الموحّد في طبقة مستقلة
   assert.equal(shell.includes("clearRouteScrollPosition('/');"), true, 'تصفير استعادة مسار الرئيسية / وحدها');
   assert.equal(shell.includes("setLocation('/reels');"), true, 'الضغط المزدوج على الريلز كما هو');
   assert.equal(shell.includes('void requestContentRefresh().then(() => {'), true, 'الضغط المزدوج يبدأ التحديث الموحّد');
-  assert.equal(shell.includes('chromeHidden={isProfilePath ? false : bottomNavHidden}'), false, 'الشريط السفلي ثابت بلا حالة إخفاء');
-  assert.equal(shell.includes('bottomNavHidden'), false, 'لا حالة إخفاء للشريط السفلي');
+  assert.equal(shell.includes('const [bottomNavHidden, setBottomNavHidden] = useState(false);'), true, 'حالة إخفاء الشريط السفلي موجودة');
+  assert.equal(shell.includes('const SCROLL_THRESHOLD = 8;'), true, 'عتبة التمرير 8px');
+  assert.equal(shell.includes('const TOP_OFFSET = 40;'), true, 'منطقة أعلى الصفحة 40px');
+  assert.equal(shell.includes('hidden={bottomNavHidden}'), true, 'تمرير حالة الإخفاء إلى الشريط السفلي');
   assert.equal(shell.includes('BottomNavDirectionMachine'), false, 'لا آلة اتجاه للشريط السفلي');
-  assert.match(shell, /<ShellBottomNav\s+path=\{path\}\s+messagesUnreadCount=\{messagesUnreadCount\}\s+onNavigationTap=\{handleHomeNavigationTap\}\s+\/>/, 'الشريط السفلي يُمرَّر بلا خاصية إخفاء');
+  assert.match(shell, /<ShellBottomNav\s+path=\{path\}\s+messagesUnreadCount=\{messagesUnreadCount\}\s+hidden=\{bottomNavHidden\}\s+onNavigationTap=\{handleHomeNavigationTap\}\s+\/>/, 'الشريط السفلي يستقبل حالة الإخفاء');
 
   // مسار السحب الواحد للرئيسية: على كامل إطار الشاشة، بشرط ظهور الشريط العلوي
   // هندسياً عند بداية اللمسة، ثم تصفير الذاكرة والعودة الفعلية للأعلى بعد الجلب.

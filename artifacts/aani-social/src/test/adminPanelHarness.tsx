@@ -844,6 +844,7 @@ function Harness() {
         <ShellBottomNav
           path={panelPath}
           messagesUnreadCount={0}
+          hidden={false}
           onNavigationTap={() => {}}
         />
       )}

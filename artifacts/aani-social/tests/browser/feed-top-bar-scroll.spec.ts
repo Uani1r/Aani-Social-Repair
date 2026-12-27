@@ -29,6 +29,8 @@ import {
 const TOP_BAR = '.unified-top-bar';
 const STORIES_STRIP = '.unified-story-strip';
 const BOTTOM_NAV = 'nav.mobile-nav';
+const IDENTITY_TRANSFORM = /^(none|matrix\(1, 0, 0, 1, 0, 0\))$/;
+const HIDDEN_TRANSFORM = /^matrix\(0\.95, 0, 0, 0\.95,/;
 
 type FeedState = {
   pathname: string;
@@ -151,9 +153,13 @@ async function readBottomNav(page: Page) {
       transform: style.transform,
       transitionDuration: style.transitionDuration,
       transitionProperty: style.transitionProperty,
+      transitionTimingFunction: style.transitionTimingFunction,
+      willChange: style.willChange,
       reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       bodyClass: document.body.className,
       visible: rect.bottom > 0 && rect.top < window.innerHeight,
+      layoutWidth: nav.offsetWidth,
+      layoutHeight: nav.offsetHeight,
       rect: { x: rect.x, y: rect.y, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height },
       linksCount: links.length,
       linkRects: links.map(link => {
@@ -370,7 +376,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     expect(state.postTop - state.barBottom).toBeLessThanOrEqual(2);
   });
 
-  test('الشريط السفلي في الرئيسية يبقى ظاهراً وثابتاً أثناء التمرير والسحب للأعلى والأسفل', async ({ page }) => {
+  test('الشريط السفلي في الرئيسية يظهر عند الأعلى ويختفي لأسفل ويظهر لأعلى وفق العتبات', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
     await openHarness(page);
@@ -379,49 +385,110 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     expect(initialNav.hidden).toBe(false);
     expect(initialNav.linksCount).toBe(5);
     expect(initialNav.pointerEvents).not.toBe('none');
+    expect(initialNav.transform).toMatch(IDENTITY_TRANSFORM);
+    expect(initialNav.opacity).toBe('1');
+    // القيم المرجعية الحرفية للحركة.
+    expect(initialNav.transitionDuration).toBe('0.48s, 0.408s');
+    expect(initialNav.transitionProperty).toBe('transform, opacity');
+    expect(initialNav.transitionTimingFunction).toBe('cubic-bezier(0.22, 1, 0.36, 1), ease');
+    expect(initialNav.willChange).toBe('transform, opacity');
 
-    const expectStable = async (label: string) => {
+    const expectShown = async (label: string) => {
+      await expect.poll(
+        async () => {
+          const nav = await readBottomNav(page);
+          return {
+            hidden: nav.hidden,
+            visible: nav.visible,
+            opacity: nav.opacity,
+            pointerEvents: nav.pointerEvents,
+            transform: nav.transform,
+            linksCount: nav.linksCount,
+            layoutWidth: nav.layoutWidth,
+            layoutHeight: nav.layoutHeight,
+          };
+        },
+        { timeout: 5_000 },
+      ).toEqual({
+        hidden: false,
+        visible: true,
+        opacity: '1',
+        pointerEvents: 'auto',
+        transform: expect.stringMatching(IDENTITY_TRANSFORM),
+        linksCount: 5,
+        layoutWidth: initialNav.layoutWidth,
+        layoutHeight: initialNav.layoutHeight,
+      });
       const nav = await readBottomNav(page);
-      expect(nav.hidden, `${label}: بلا is-hidden`).toBe(false);
-      expect(nav.visible, `${label}: ظاهر داخل الشاشة`).toBe(true);
-      expect(nav.opacity, `${label}: العتامة كاملة`).toBe('1');
-      expect(nav.transform, `${label}: بلا تحويل إخفاء`).toBe('none');
-      expect(nav.pointerEvents, `${label}: قابل للنقر`).not.toBe('none');
-      expect(nav.linksCount, `${label}: الروابط الخمسة كما هي`).toBe(5);
-      expect(nav.rect.x, `${label}: الموضع الأفقي ثابت`).toBeCloseTo(initialNav.rect.x, 1);
-      expect(nav.rect.y, `${label}: الموضع الرأسي ثابت`).toBeCloseTo(initialNav.rect.y, 1);
       expect(nav.rect.width, `${label}: العرض ثابت`).toBeCloseTo(initialNav.rect.width, 1);
       expect(nav.rect.height, `${label}: الارتفاع ثابت`).toBeCloseTo(initialNav.rect.height, 1);
+      expect(nav.rect.x, `${label}: الموضع الأفقي ثابت`).toBeCloseTo(initialNav.rect.x, 1);
+      expect(nav.rect.y, `${label}: الموضع الرأسي ثابت`).toBeCloseTo(initialNav.rect.y, 1);
       return nav;
     };
 
-    // تمرير المحتوى للأسفل وللأعلى لا يغيّر الشريط السفلي.
-    for (const top of [120, 240, 360, 180, 0]) {
-      await scrollWindowTo(page, top);
-      await page.waitForTimeout(60);
-      await expectStable(`تمرير إلى ${top}`);
-    }
+    const expectHidden = async (label: string) => {
+      await expect.poll(
+        async () => {
+          const nav = await readBottomNav(page);
+          return {
+            hidden: nav.hidden,
+            visible: nav.visible,
+            opacity: nav.opacity,
+            pointerEvents: nav.pointerEvents,
+            transform: nav.transform,
+            linksCount: nav.linksCount,
+            layoutWidth: nav.layoutWidth,
+            layoutHeight: nav.layoutHeight,
+          };
+        },
+        { timeout: 5_000 },
+      ).toEqual({
+        hidden: true,
+        visible: false,
+        opacity: '0',
+        pointerEvents: 'none',
+        transform: expect.stringMatching(HIDDEN_TRANSFORM),
+        linksCount: 5,
+        layoutWidth: initialNav.layoutWidth,
+        layoutHeight: initialNav.layoutHeight,
+      });
+      return readBottomNav(page);
+    };
 
-    // لمس صاعد (كما كان يُخفيه) وهابط (كما كان يُظهره) لا يغيّره.
-    const target = '[data-feed-post="3"]';
+    // ضمن أول 40px يبقى ظاهراً حتى لو تحرّك أكثر من 8px.
+    await scrollWindowTo(page, 39);
+    await expectShown('ضمن أول 40px');
+
+    // بعد تجاوز 40px: حركة أقل من 8px لا تخفيه.
+    await scrollWindowTo(page, 45);
+    await page.waitForTimeout(100);
+    await expectShown('حركة أقل من 8px بعد 40px');
+
+    // حركة لأسفل تتجاوز 8px بعد 40px تخفيه.
+    await scrollWindowTo(page, 55);
+    await expectHidden('تمرير لأسفل أكثر من 8px');
+
+    // حركة لأعلى أقل من 8px لا تعيده (لا يزال مخفياً).
+    await scrollWindowTo(page, 50);
+    await page.waitForTimeout(100);
+    await expectHidden('حركة أقل من 8px لأعلى');
+
+    // العودة إلى أقل من 40px تُظهره.
+    await scrollWindowTo(page, 30);
+    await expectShown('العودة إلى أقل من 40px');
+
+    // عند 45px يختفي، ثم 39px (<40) يُظهره فوراً دون انتظار عتبة 8px.
+    await scrollWindowTo(page, 45);
+    await expectHidden('إخفاء عند 45px');
+    await scrollWindowTo(page, 39);
+    await expectShown('أقل من 40px يظهر دون انتظار 8px');
+
+    // التمرير للأعلى بأكثر من 8px يعيده.
     await scrollWindowTo(page, 300);
-    const up = await dispatchTouchSequence(page, [
-      { type: 'touchstart', y: 320 },
-      { type: 'touchmove', y: 300 },
-      { type: 'touchmove', y: 240 },
-      { type: 'touchend', y: 240 },
-    ], target);
-    test.skip(up !== 'dispatched', `synthetic touch unavailable: ${up}`);
-    await expectStable('لمس للأعلى');
-
-    const down = await dispatchTouchSequence(page, [
-      { type: 'touchstart', y: 220 },
-      { type: 'touchmove', y: 230 },
-      { type: 'touchmove', y: 300 },
-      { type: 'touchend', y: 300 },
-    ], target);
-    test.skip(down !== 'dispatched', `synthetic touch unavailable: ${down}`);
-    await expectStable('لمس للأسفل');
+    await expectHidden('الإخفاء عند 300px');
+    await scrollWindowTo(page, 280);
+    await expectShown('التمرير لأعلى أكثر من 8px يعيده');
 
     // الشريط العلوي في الرئيسية بقي في تدفقه الطبيعي بلا تغيير.
     const topState = await readState(page);
@@ -429,9 +496,9 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     expect(topState.hiddenClass).toBe(false);
     expect(topState.spacerCount).toBe(0);
 
-    // النقر على أيقونة الرئيسية النشطة ما زال يعمل والشريط قابل للنقر.
-    const stableNav = await expectStable('قبل النقر');
-    expect(stableNav.transitionDuration, 'انتقال الشريط السفلي فوري').toBe('0s');
+    // العودة إلى الأعلى تُظهر الشريط السفلي بلا أخطاء.
+    await scrollWindowTo(page, 0);
+    await expectShown('العودة إلى أعلى الصفحة');
     expect(errors).toEqual([]);
   });
 
@@ -516,7 +583,7 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     const immersive = await readBottomNav(page);
     expect(immersive.hidden, 'الواجهة الغامرة لا تضيف is-hidden').toBe(false);
     expect(immersive.opacity).toBe('1');
-    expect(immersive.transform).toBe('none');
+    expect(immersive.transform).toMatch(IDENTITY_TRANSFORM);
     expect(immersive.pointerEvents).not.toBe('none');
     expect(immersive.rect.y).toBeCloseTo(initialNav.rect.y, 1);
     await page.evaluate(() => document.body.classList.remove('aani-immersive'));
@@ -532,19 +599,26 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     expect(back.hidden).toBe(false);
     expect(back.rect.y).toBeCloseTo(initialNav.rect.y, 1);
     expect(back.pointerEvents).not.toBe('none');
+    // بعد التنقل ما زال مستمع التمرير واحداً وفعالاً: إخفاء ثم إظهار بلا أخطاء.
+    await scrollWindowTo(page, 240);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(true);
+    await scrollWindowTo(page, 220);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
+    await scrollWindowTo(page, 0);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
     expect(errors).toEqual([]);
   });
 
 });
 
 // ============================================================================
-// الشريط السفلي الثابت: قياسات الهاتف 390px واللمس الحقيقي والعجلة الحقيقية.
-// لا إخفاء ولا إظهار حسب الاتجاه؛ التمرير الأصلي للرئيسية يبقى كما هو.
+// الشريط السفلي: قياسات الهاتف 390px واللمس الحقيقي والعجلة الحقيقية.
+// يظهر عند أعلى الصفحة ويختفي/يظهر وفق عتبات التمرير، والتمرير الأصلي باقٍ.
 // ============================================================================
 test.describe('الشريط السفلي الثابت: قياسات هاتف 390px', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
-  test('الفقاعة: الارتفاع المصغّر من الأعلى وصف العناصر في مكانه وثبات كامل', async ({ page }) => {
+  test('الفقاعة: الارتفاع المصغّر من الأعلى وصف العناصر في مكانه وحركة الإخفاء والإظهار', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
     await openHarness(page);
@@ -574,6 +648,10 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
           width: navRect.width,
           height: navRect.height,
         },
+        layout: {
+          width: nav.offsetWidth,
+          height: nav.offsetHeight,
+        },
         style: {
           position: navStyle.position,
           paddingTop: navStyle.paddingTop,
@@ -585,6 +663,9 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
           transform: navStyle.transform,
           opacity: navStyle.opacity,
           transitionDuration: navStyle.transitionDuration,
+          transitionProperty: navStyle.transitionProperty,
+          transitionTimingFunction: navStyle.transitionTimingFunction,
+          willChange: navStyle.willChange,
         },
         linksCount: links.length,
         labels: links.map(link => (link.querySelector('span:last-child')?.textContent ?? '').trim()),
@@ -612,8 +693,11 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     expect(parseFloat(geometry.style.borderBottomWidth)).toBeCloseTo(1, 1);
     expect(geometry.style.pointerEvents).not.toBe('none');
     expect(geometry.style.opacity).toBe('1');
-    expect(geometry.style.transform).toBe('none');
-    expect(geometry.style.transitionDuration).toBe('0s');
+    expect(geometry.style.transform).toMatch(IDENTITY_TRANSFORM);
+    expect(geometry.style.transitionDuration).toBe('0.48s, 0.408s');
+    expect(geometry.style.transitionProperty).toBe('transform, opacity');
+    expect(geometry.style.transitionTimingFunction).toBe('cubic-bezier(0.22, 1, 0.36, 1), ease');
+    expect(geometry.style.willChange).toBe('transform, opacity');
     // صف العناصر الخمسة كما هو: الترتيب والتسميات والأيقونة 19px والخط 10px.
     expect(geometry.linksCount).toBe(5);
     expect(geometry.labels).toEqual(['الرئيسية', 'ريلز', 'البحث', 'الرسائل', 'ملفي']);
@@ -634,18 +718,40 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     expect(geometry.linkRects.every(rect => rect.right <= geometry.nav.right + 0.5)).toBe(true);
     expect(geometry.linkRects[0].top).toBeCloseTo(geometry.nav.bottom - 5 - linkHeight, 1);
 
-    // يبقى ثابتاً تماماً أثناء التمرير للأعلى والأسفل.
+    // أبعاد التخطيط تبقى ثابتة تماماً والإخفاء/الإظهار يتبع التمرير.
     const initial = geometry.nav;
-    for (const top of [0, 180, 420, 220, 0]) {
+    for (const [top, expectedHidden] of [[0, false], [180, true], [420, true], [220, false], [0, false]] as const) {
       await scrollWindowTo(page, top);
-      await page.waitForTimeout(60);
+      if (expectedHidden) {
+        await expect.poll(async () => {
+          const current = await readGeometry();
+          return current.hidden
+            && HIDDEN_TRANSFORM.test(current.style.transform)
+            && current.style.opacity === '0';
+        }, { timeout: 5_000 }).toBe(true);
+      } else {
+        await expect.poll(async () => {
+          const current = await readGeometry();
+          return !current.hidden
+            && IDENTITY_TRANSFORM.test(current.style.transform)
+            && current.style.opacity === '1';
+        }, { timeout: 5_000 }).toBe(true);
+      }
       const after = await readGeometry();
-      expect(after.hidden, `التمرير إلى ${top}: بلا is-hidden`).toBe(false);
-      expect(after.nav.left).toBeCloseTo(initial.left, 1);
-      expect(after.nav.top).toBeCloseTo(initial.top, 1);
-      expect(after.nav.width).toBeCloseTo(initial.width, 1);
-      expect(after.nav.height).toBeCloseTo(initial.height, 1);
-      expect(after.nav.bottom).toBeCloseTo(initial.bottom, 1);
+      expect(after.layout.width, `التمرير إلى ${top}: عرض التخطيط ثابت`).toBeCloseTo(geometry.layout.width, 1);
+      expect(after.layout.height, `التمرير إلى ${top}: ارتفاع التخطيط ثابت`).toBeCloseTo(geometry.layout.height, 1);
+      expect(after.linksCount).toBe(5);
+      expect(after.labels).toEqual(geometry.labels);
+      expect(after.hrefs).toEqual(geometry.hrefs);
+      expect(after.style.paddingTop).toBe(geometry.style.paddingTop);
+      expect(after.style.paddingBottom).toBe(geometry.style.paddingBottom);
+      if (!expectedHidden) {
+        expect(after.nav.left).toBeCloseTo(initial.left, 1);
+        expect(after.nav.top).toBeCloseTo(initial.top, 1);
+        expect(after.nav.width).toBeCloseTo(initial.width, 1);
+        expect(after.nav.height).toBeCloseTo(initial.height, 1);
+        expect(after.nav.bottom).toBeCloseTo(initial.bottom, 1);
+      }
     }
     expect(errors).toEqual([]);
   });
@@ -683,7 +789,7 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     expect(errors).toEqual([]);
   });
 
-  test('اللمس الحقيقي والعجلة في الرئيسية والريلز: الشريط ثابت والتمرير الأصلي يعمل', async ({ page, browserName }) => {
+  test('اللمس الحقيقي والعجلة في الرئيسية: الشريط يظهر ويختفي والتمرير الأصلي يعمل', async ({ page, browserName }) => {
     test.setTimeout(90_000);
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
@@ -692,7 +798,7 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     const initial = await readBottomNav(page);
     expect(initial.hidden).toBe(false);
 
-    // العجلة الحقيقية (Chromium): التمرير الأصلي للصفحة يعمل والشريط بلا تغيير.
+    // العجلة الحقيقية (Chromium): التمرير الأصلي للصفحة يعمل، فيختفي الشريط لأسفل ويعود لأعلى.
     if (browserName === 'chromium') {
       await waitForScrollQuiet(page);
       const beforeDown = await readNativeScrollOffset(page);
@@ -702,21 +808,37 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
       await page.waitForTimeout(150);
       await waitForScrollQuiet(page);
       const afterDown = await readNativeScrollOffset(page);
-      if (afterDown > beforeDown) {
+      if (afterDown > beforeDown + 8) {
         const downLog = await readRealTouchLog(page);
         expect(downLog.some(entry => entry.kind === 'wheel' && entry.trusted),
           'حدث wheel حقيقي موثوق').toBe(true);
+        await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(true);
+      } else {
+        expect((await readBottomNav(page)).hidden, 'بلا تمرير فعلي يبقى الشريط ظاهراً').toBe(false);
       }
-      const afterWheel = await readBottomNav(page);
-      expect(afterWheel.hidden, 'العجلة لا تخفي الشريط').toBe(false);
-      expect(afterWheel.rect.y).toBeCloseTo(initial.rect.y, 1);
-      expect(afterWheel.pointerEvents).not.toBe('none');
+
+      await page.mouse.wheel(0, -10000);
+      await page.waitForTimeout(200);
+      await waitForScrollQuiet(page);
+      const afterUp = await readNativeScrollOffset(page);
+      if (afterUp < afterDown - 8) {
+        await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
+        const afterWheel = await readBottomNav(page);
+        expect(afterWheel.rect.y).toBeCloseTo(initial.rect.y, 1);
+        expect(afterWheel.pointerEvents).not.toBe('none');
+      }
+
+      // إعادة الصفحة إلى أعلاها قبل اختبار اللمس الحقيقي.
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+      await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
     }
 
-    // لمس حقيقي (CDP في Chromium): سحب للأعلى وللأسفل يمرّر المحتوى والشريط ثابت.
+    // لمس حقيقي (CDP في Chromium): سحب للأعلى يمرّر المحتوى فيختفي الشريط، ولأسفل يعيده.
     if (browserName === 'chromium') {
       const touch = await openCdpTouch(page);
       try {
+        const beforeTouch = await readNativeScrollOffset(page);
         await clearRealTouchLog(page);
         await touch.start(195, 520);
         for (const y of [490, 450, 400, 340, 280]) {
@@ -725,13 +847,14 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
         }
         await touch.end();
         await page.waitForTimeout(150);
+        await waitForScrollQuiet(page);
         const upLog = await readRealTouchLog(page);
         expect(upLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
           'لمس السحب موثوق').toBe(true);
-        const afterUp = await readBottomNav(page);
-        expect(afterUp.hidden, 'اللمس للأعلى لا يخفي الشريط').toBe(false);
-        expect(afterUp.rect.y).toBeCloseTo(initial.rect.y, 1);
-        expect(afterUp.pointerEvents).not.toBe('none');
+        const afterUpOffset = await readNativeScrollOffset(page);
+        if (afterUpOffset > beforeTouch + 8 && afterUpOffset >= 40) {
+          await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(true);
+        }
 
         await clearRealTouchLog(page);
         await touch.start(195, 220);
@@ -741,12 +864,17 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
         }
         await touch.end();
         await page.waitForTimeout(150);
+        await waitForScrollQuiet(page);
         const downLog = await readRealTouchLog(page);
         expect(downLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
           'لمس السحب للأسفل موثوق').toBe(true);
-        const afterDownTouch = await readBottomNav(page);
-        expect(afterDownTouch.hidden, 'اللمس للأسفل لا يظهر/يخفي الشريط').toBe(false);
-        expect(afterDownTouch.rect.y).toBeCloseTo(initial.rect.y, 1);
+        const afterDownOffset = await readNativeScrollOffset(page);
+        if (afterDownOffset < afterUpOffset - 8) {
+          await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
+          const afterDownTouch = await readBottomNav(page);
+          expect(afterDownTouch.rect.y).toBeCloseTo(initial.rect.y, 1);
+          expect(afterDownTouch.pointerEvents).not.toBe('none');
+        }
       } finally {
         await touch.detach();
       }

@@ -383,7 +383,7 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
       expect(nav.hidden, `${label}: بلا is-hidden`).toBe(false);
       expect(nav.visible, `${label}: ظاهر داخل الشاشة`).toBe(true);
       expect(nav.opacity, `${label}: العتامة كاملة`).toBe('1');
-      expect(nav.transform, `${label}: بلا تحويل إخفاء`).toBe('none');
+      expect(nav.transform, `${label}: بلا تحويل إخفاء`).toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/);
       expect(nav.pointerEvents, `${label}: قابل للنقر`).not.toBe('none');
       expect(nav.linksCount, `${label}: الروابط الخمسة كما هي`).toBe(5);
       expect(nav.rect.x, `${label}: الموضع الأفقي ثابت`).toBeCloseTo(initial.rect.x, 1);
