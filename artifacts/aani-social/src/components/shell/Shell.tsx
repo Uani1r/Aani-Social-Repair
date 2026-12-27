@@ -1045,8 +1045,9 @@ export default function Shell({
   // شاشة المتابعين/المتابَعين كاملة الشاشة — مستضافة في Shell حتى تبقى حية
   // عبر التنقل بين الملفات الشخصية، وتُعاد فتحها من سياقها المحفوظ عند الرجوع
   const [followListView, setFollowListView] = useState<{ kind: FollowListKind; targetUserId: string; restoreSession?: boolean } | null>(null);
-  // شاشة الأشخاص القريبين — تُفتح من زر الدبوس في أعلى الشاشة الرئيسية فقط
-  const [showNearbyUsers, setShowNearbyUsers] = useState(false);
+  // شاشة الأشخاص القريبين — تُفتح من زر الدبوس في أعلى الشاشة الرئيسية فقط،
+  // وتُعاد من سياقها المحفوظ عند الرجوع من ملف شخصي فُتح منها.
+  const [nearbyUsersView, setNearbyUsersView] = useState<{ restoreSession?: boolean } | null>(null);
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -1058,12 +1059,17 @@ export default function Shell({
     return () => window.removeEventListener('aani:open-follow-list', handler);
   }, []);
 
-  // الرجوع من ملف شخصي مزار إلى مدخل قائمة المتابعين المحفوظ → أعِد فتحها بنفس الحالة
+  // الرجوع من ملف شخصي مزار إلى مدخل قائمة المتابعين أو قائمة الأشخاص القريبين المحفوظ
   useEffect(() => {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<{ type?: string; kind?: FollowListKind; targetUserId?: string }>).detail;
-      if (detail?.type !== 'follow-list' || !detail.kind || !detail.targetUserId) return;
-      setFollowListView({ kind: detail.kind, targetUserId: detail.targetUserId, restoreSession: true });
+      if (detail?.type === 'follow-list' && detail.kind && detail.targetUserId) {
+        setFollowListView({ kind: detail.kind, targetUserId: detail.targetUserId, restoreSession: true });
+        return;
+      }
+      if (detail?.type === 'nearby-users') {
+        setNearbyUsersView(previous => previous ?? { restoreSession: true });
+      }
     };
     window.addEventListener('aani:restore-overlay', handler);
     return () => window.removeEventListener('aani:restore-overlay', handler);
@@ -2856,7 +2862,7 @@ export default function Shell({
           naturalFlow={isFeedPath}
           unreadCount={unreadCount}
           showNearbyButton={path === '/' || path === '/feed'}
-          onOpenNearby={() => setShowNearbyUsers(true)}
+          onOpenNearby={() => setNearbyUsersView({ restoreSession: false })}
           showStories={isFeedPath}
           showSettingsButton={path === '/profile'}
           onOpenSettings={() => setShowSettingsModal(true)}
@@ -2993,10 +2999,11 @@ export default function Shell({
           onDismiss={() => setFollowListView(null)}
         />
       )}
-      {showNearbyUsers && (
+      {nearbyUsersView && (
         <NearbyUsersSheet
-          open={showNearbyUsers}
-          onClose={() => setShowNearbyUsers(false)}
+          open
+          restoreSession={nearbyUsersView.restoreSession === true}
+          onClose={() => setNearbyUsersView(null)}
           currentUserId={userId}
           currentProfile={profile}
           onProfileUpdate={onProfileUpdate}

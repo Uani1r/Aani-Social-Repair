@@ -319,6 +319,25 @@ function readFeedFixture(): AnyRecord[] | null {
 }
 
 /**
+ * بيانات اختبار «الأشخاص القريبون» (`__aaniNearbyFixture`): موقع محفوظ حديث،
+ * محافظة/قضاء، وقائمة أشخاص ثابتة. تُستخدم فقط عند ضبطها في نافذة الاختبار،
+ * فلا تغيّر نتيجة أي اختبار آخر.
+ */
+type NearbyFixture = {
+  location?: AnyRecord | null;
+  governorates?: AnyRecord[];
+  districts?: AnyRecord[];
+  people?: AnyRecord[];
+};
+
+function readNearbyFixture(): NearbyFixture | null {
+  if (typeof window === 'undefined') return null;
+  const fixture = (window as unknown as { __aaniNearbyFixture?: unknown }).__aaniNearbyFixture;
+  if (!fixture || typeof fixture !== 'object' || Array.isArray(fixture)) return null;
+  return fixture as NearbyFixture;
+}
+
+/**
  * تأخير اختباري لاستعلام posts (`__aaniFeedDelays`): أزمنة بالمللي ثانية تُسحب
  * بالترتيب، كل استعلام posts يأخذ التالي. لاختبار تداخل الطلبات ووصول القديم بعد
  * الأحدث؛ بلا قائمة تأخير لا تأخير.
@@ -801,6 +820,10 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
       error: null,
     };
   }
+  if (name === 'aani_nearby_people_by_location') {
+    const fixture = readNearbyFixture();
+    return { data: fixture?.people ?? [], error: null };
+  }
   if (name === 'aani_public_profile') {
     return { data: [{ city: null, location: null, birth_date: null, job: null }], error: null };
   }
@@ -1161,6 +1184,30 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
           { data: null, error: failure },
         );
         return table === 'profiles' ? trackProfileUpdate(failed) : failed;
+      }
+      const nearbyFixture = readNearbyFixture();
+      if (nearbyFixture) {
+        if (table === 'user_nearby_locations') {
+          const row = nearbyFixture.location ?? null;
+          return makeBuilder(
+            { data: row ? [row] : [], error: null, count: row ? 1 : 0 },
+            { data: row, error: null },
+          );
+        }
+        if (table === 'iq_governorates') {
+          const rows = nearbyFixture.governorates ?? [];
+          return makeBuilder(
+            { data: rows, error: null, count: rows.length },
+            { data: rows[0] ?? null, error: null },
+          );
+        }
+        if (table === 'iq_districts') {
+          const rows = nearbyFixture.districts ?? [];
+          return makeBuilder(
+            { data: rows, error: null, count: rows.length },
+            { data: rows[0] ?? null, error: null },
+          );
+        }
       }
       if (table === 'profiles') {
         if (config.storiesFixture) {

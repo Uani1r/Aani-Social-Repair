@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, ChevronLeft, Loader2, MapPin, Search, X } from 'lucide-react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
@@ -8,7 +8,6 @@ import { toast } from 'sonner';
 import Avatar from '@/components/Avatar';
 import UserIdentity from '@/components/UserIdentity';
 import { ListSkeleton } from '@/components/Skeletons';
-import { Switch } from '@/components/ui/switch';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
 import { releaseOverlayBackForNavigation } from '@/lib/overlayBack';
 import { registerRealtimeReconnect } from '@/lib/realtimeReconnect';
@@ -77,6 +76,8 @@ type NearbyUsersSheetProps = {
   currentProfile: Profile | null;
   /** مزامنة ملف المستخدم بعد تغيير مفتاح الظهور */
   onProfileUpdate: (next: Profile) => void;
+  /** فتح من السياق المحفوظ بعد الرجوع من ملف شخصي */
+  restoreSession?: boolean;
 };
 
 type PeopleState =
@@ -84,6 +85,53 @@ type PeopleState =
   | { status: 'ready'; people: NearbyPerson[]; errorText: '' }
   | { status: 'empty'; people: []; errorText: '' }
   | { status: 'error'; people: NearbyPerson[]; errorText: string };
+
+type NearbySessionState = {
+  region: NearbyRegion;
+  phase: NearbyPhase;
+  phaseError: string;
+  peopleState: PeopleState;
+  nearbyVisible: boolean;
+  pickerOpen: boolean;
+  pickerView: LocationPickerView;
+  pickerSearch: string;
+  governorates: AdminDivision[];
+  districts: AdminDivision[];
+  pickerLoading: boolean;
+  pickerError: string;
+  scrollTop: number;
+};
+
+// سياق جلسة القائمة لكل حساب: المنطقة والقائمة ومفتاح الظهور وواجهة الاختيار
+// وموضع التمرير، لتعود الشاشة كما هي عند الرجوع من ملف فتح من القائمة.
+const nearbySessionByUser = new Map<string, NearbySessionState>();
+
+function NearbyVisibilitySwitch({
+  checked,
+  disabled,
+  label,
+  onCheckedChange,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  label: string;
+  onCheckedChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      dir="ltr"
+      className="nearby-users-switch"
+      onClick={() => onCheckedChange(!checked)}
+    >
+      <span className="nearby-users-switch__thumb" aria-hidden="true" />
+    </button>
+  );
+}
 
 // فحص دوري صامت أثناء فتح الشاشة والتبويب ظاهر — بلا أي طلب موقع أو إذن.
 const REFRESH_INTERVAL_MS = 8000;
@@ -106,41 +154,56 @@ export default function NearbyUsersSheet({
   currentUserId,
   currentProfile,
   onProfileUpdate,
+  restoreSession = false,
 }: NearbyUsersSheetProps) {
-  useOverlayBack(open, onClose);
+  const [restoredSession] = useState<NearbySessionState | undefined>(() => {
+    if (restoreSession) return nearbySessionByUser.get(currentUserId);
+    nearbySessionByUser.delete(currentUserId);
+    return undefined;
+  });
+  useOverlayBack(open, onClose, {
+    restoreData: { type: 'nearby-users' },
+    replaceHistory: Boolean(restoredSession),
+  });
   const [, navigate] = useLocation();
 
   const requestSeqRef = useRef(0);
   const debounceRef = useRef<number | null>(null);
   const locateGuardRef = useRef(false);
   const resetGuardRef = useRef(false);
-  const autoLocateTriedRef = useRef(false);
-  const regionRef = useRef<NearbyRegion>(EMPTY_REGION);
+  const autoLocateTriedRef = useRef(Boolean(restoredSession));
+  const skipInitialOpenRef = useRef(Boolean(restoredSession));
+  const regionRef = useRef<NearbyRegion>(restoredSession?.region ?? EMPTY_REGION);
+  const rowsRef = useRef<HTMLDivElement | null>(null);
 
-  const [phase, setPhase] = useState<NearbyPhase>('idle');
-  const [phaseError, setPhaseError] = useState('');
-  const [region, setRegion] = useState<NearbyRegion>(EMPTY_REGION);
+  const [phase, setPhase] = useState<NearbyPhase>(restoredSession?.phase ?? 'idle');
+  const [phaseError, setPhaseError] = useState(restoredSession?.phaseError ?? '');
+  const [region, setRegion] = useState<NearbyRegion>(restoredSession?.region ?? EMPTY_REGION);
 
   // الحالة من قيمة منطقية محفوظة وحدها؛ غياب الملف المؤقت لا يُطفئ الظهور.
   const [nearbyVisible, setNearbyVisible] = useState(() =>
-    resolveNearbyVisible(currentProfile?.is_nearby_visible, false),
+    restoredSession
+      ? restoredSession.nearbyVisible
+      : resolveNearbyVisible(currentProfile?.is_nearby_visible, false),
   );
   const [togglingVisible, setTogglingVisible] = useState(false);
 
-  const [peopleState, setPeopleState] = useState<PeopleState>({
-    status: 'loading',
-    people: [],
-    errorText: '',
-  });
+  const [peopleState, setPeopleState] = useState<PeopleState>(() =>
+    restoredSession
+      ? restoredSession.peopleState
+      : { status: 'loading', people: [], errorText: '' },
+  );
 
   // ---------- واجهة اختيار الموقع ----------
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerView, setPickerView] = useState<LocationPickerView>(LOCATION_PICKER_ROOT);
-  const [pickerSearch, setPickerSearch] = useState('');
-  const [governorates, setGovernorates] = useState<AdminDivision[]>([]);
-  const [districts, setDistricts] = useState<AdminDivision[]>([]);
-  const [pickerLoading, setPickerLoading] = useState(false);
-  const [pickerError, setPickerError] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(restoredSession?.pickerOpen ?? false);
+  const [pickerView, setPickerView] = useState<LocationPickerView>(
+    restoredSession?.pickerView ?? LOCATION_PICKER_ROOT,
+  );
+  const [pickerSearch, setPickerSearch] = useState(restoredSession?.pickerSearch ?? '');
+  const [governorates, setGovernorates] = useState<AdminDivision[]>(restoredSession?.governorates ?? []);
+  const [districts, setDistricts] = useState<AdminDivision[]>(restoredSession?.districts ?? []);
+  const [pickerLoading, setPickerLoading] = useState(restoredSession?.pickerLoading ?? false);
+  const [pickerError, setPickerError] = useState(restoredSession?.pickerError ?? '');
   const [resettingLocation, setResettingLocation] = useState(false);
 
   useEffect(() => {
@@ -154,6 +217,60 @@ export default function NearbyUsersSheet({
     regionRef.current = next;
     setRegion(next);
   }, []);
+
+  // لقطة جلسة القائمة: تُحفظ قبل فتح ملف شخصي وتتحدث مع كل تمرير.
+  const saveSession = useCallback((scrollTop: number) => {
+    nearbySessionByUser.set(currentUserId, {
+      region: regionRef.current,
+      phase,
+      phaseError,
+      peopleState,
+      nearbyVisible,
+      pickerOpen,
+      pickerView,
+      pickerSearch,
+      governorates,
+      districts,
+      pickerLoading,
+      pickerError,
+      scrollTop,
+    });
+  }, [
+    currentUserId,
+    phase,
+    phaseError,
+    peopleState,
+    nearbyVisible,
+    pickerOpen,
+    pickerView,
+    pickerSearch,
+    governorates,
+    districts,
+    pickerLoading,
+    pickerError,
+  ]);
+
+  // استعادة موضع تمرير القائمة بعد إعادة فتحها من السياق المحفوظ.
+  useLayoutEffect(() => {
+    if (!restoredSession || restoredSession.scrollTop <= 0) return undefined;
+    let cancelled = false;
+    let frame = 0;
+    let attempts = 0;
+    const apply = () => {
+      if (cancelled) return;
+      const rows = rowsRef.current;
+      if (rows) rows.scrollTop = restoredSession.scrollTop;
+      attempts += 1;
+      if (attempts < 12 && (!rows || Math.abs(rows.scrollTop - restoredSession.scrollTop) > 1)) {
+        frame = window.requestAnimationFrame(apply);
+      }
+    };
+    apply();
+    return () => {
+      cancelled = true;
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [restoredSession]);
 
   // ---------- جلب القائمة ----------
   const refresh = useCallback(async () => {
@@ -289,6 +406,10 @@ export default function NearbyUsersSheet({
   useEffect(() => {
     if (!open) {
       autoLocateTriedRef.current = false;
+      return undefined;
+    }
+    if (skipInitialOpenRef.current) {
+      skipInitialOpenRef.current = false;
       return undefined;
     }
     if (autoLocateTriedRef.current) return undefined;
@@ -592,6 +713,16 @@ export default function NearbyUsersSheet({
   };
 
   const openProfile = (personId: string) => {
+    const scrollTop = rowsRef.current?.scrollTop ?? 0;
+    saveSession(scrollTop);
+    try {
+      window.history.replaceState(
+        { ...(window.history.state || {}), aaniOverlayRestore: { type: 'nearby-users', scrollTop } },
+        '',
+      );
+    } catch {
+      /* تجاهل فشل التاريخ */
+    }
     releaseOverlayBackForNavigation();
     onClose();
     navigate(`/profile/${encodeURIComponent(personId)}`);
@@ -622,13 +753,11 @@ export default function NearbyUsersSheet({
 
         <div className="nearby-top__end">
           <span className="nearby-visibility-label">الظهور</span>
-          <Switch
-            dir="ltr"
-            className="nearby-users-switch"
+          <NearbyVisibilitySwitch
             checked={nearbyVisible}
             disabled={togglingVisible || !supabaseConfigured || !currentProfile}
             onCheckedChange={(value) => void handleToggleNearbyVisible(value)}
-            aria-label="الظهور في قائمة الأشخاص القريبين"
+            label="الظهور في قائمة الأشخاص القريبين"
           />
           {/* اسم الموقع يفتح واجهة الاختيار: المحافظة هي الموقع العام. */}
           <button
@@ -661,7 +790,11 @@ export default function NearbyUsersSheet({
         <span className="nearby-bar__count">{peopleCountLabel(people.length)}</span>
       </nav>
 
-      <div className="nearby-rows">
+      <div
+        className="nearby-rows"
+        ref={rowsRef}
+        onScroll={() => saveSession(rowsRef.current?.scrollTop ?? 0)}
+      >
         {locating && people.length === 0 ? (
           <div className="nearby-note">
             <Loader2 size={22} className="nearby-area__spin" aria-hidden="true" />

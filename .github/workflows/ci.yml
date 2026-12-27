@@ -5730,3 +5730,50 @@ jobs:
       - name: Run the home stories strip layout browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/stories-strip-layout.spec.ts --project=chromium --project=webkit
+
+  # شاشة الأشخاص القريبون: استعادة القائمة بنفس المنطقة والقائمة والتمرير عند
+  # الرجوع من ملف شخصي (سحب الحافة/زر المتصفح)، وقياسات مفتاح الظهور المحلي
+  # الفعلية (المسار 44×24 والمقبض 20×20) في التشغيل والإيقاف وعلى الهواتف.
+  nearby-users-navigation-and-switch:
+    name: Nearby users navigation and switch browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+            echo "dropped packages.microsoft.com from $file"
+          done
+
+      - name: Install Chromium and WebKit
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps chromium webkit
+
+      - name: Run the nearby users navigation and switch browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/nearby-users.spec.ts --project=chromium --project=webkit

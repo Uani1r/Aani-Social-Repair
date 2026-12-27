@@ -90,7 +90,14 @@ export function registerOverlayBack(onClose: OverlayCloseHandler, options?: Over
 
   const entry: OverlayEntry = { close: onClose, closedByBack: false };
   overlayStack.push(entry);
-  const historyState = { aaniOverlayId: nextOverlayId, aaniOverlayRestore: options?.restoreData ?? null };
+  const baseState = window.history.state && typeof window.history.state === 'object'
+    ? window.history.state as Record<string, unknown>
+    : {};
+  const historyState = {
+    ...baseState,
+    aaniOverlayId: nextOverlayId,
+    aaniOverlayRestore: options?.restoreData ?? null,
+  };
   if (options?.replaceHistory) {
     window.history.replaceState(historyState, '');
   } else {
