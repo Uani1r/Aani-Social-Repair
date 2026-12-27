@@ -1,10 +1,10 @@
 /**
- * مفتاح الظهور في «الأشخاص القريبون» — هندسة مضمونة في الحالتين.
+ * مفتاح الظهور في «الأشخاص القريبون» — زر محلي مستقل بلا Radix.
  *
- * آلية واحدة: الكبسولة 44×24 بحدود داخلية 2px وبلا حد، والمقبض 20×20 موضوعة
- * مطلقاً (left 2 / left 22) مع translate/transform/scale: none محمية، فلا
- * تخرج عن الفقاعة ولا تُقص على أي مقاس شاشة، ولا تغيّر استعلامات الهاتف مقاسه.
- * اختبار ثابت على CSS والمكوّن يكفي هنا: لا متصفح في اختبارات الوحدة.
+ * المسار كبسولة 44×24 بحدود داخلية 2px وبلا حد، والمقبض دائرة 20×20 موضوعة
+ * مطلقاً (left 2 / left 22) بلا transform ولا scale، فلا تخرج عن المسار ولا تُقص
+ * على أي مقاس شاشة، ولا تغيّر استعلامات الهاتف مقاسه. التفاصيل الهندسية الفعلية
+ * تُقاس أيضاً في اختبار المتصفح (getBoundingClientRect).
  */
 
 import assert from 'node:assert/strict';
@@ -30,34 +30,38 @@ test('المقبض 20px داخل الكبسولة 44×24 في الإيقاف و�
   const end = css.indexOf('/* ===== واجهة اختيار الموقع', start);
   assert.equal(start > 0 && end > start, true);
   const block = css.slice(start, end);
+  const track = block.match(/\.nearby-users-switch \{[^}]*\}/)?.[0] ?? '';
+  const thumb = block.match(/\.nearby-users-switch__thumb \{[^}]*\}/)?.[0] ?? '';
+  const checkedThumb = block.match(/\.nearby-users-switch\[aria-checked="true"\] \.nearby-users-switch__thumb \{[^}]*\}/)?.[0] ?? '';
 
   // الكبسولة: مقاس ثابت لا ينضغط ولا يتغيّر على الهاتف.
-  assert.equal(block.includes('width: 44px !important;'), true);
-  assert.equal(block.includes('height: 24px !important;'), true);
-  assert.equal(block.includes('padding: 2px;'), true);
-  assert.equal(block.includes('border: 0;'), true);
-  assert.equal(block.includes('box-sizing: border-box;'), true);
-  assert.equal(block.includes('overflow: hidden;'), true);
-  assert.equal(block.includes('flex: 0 0 auto;'), true);
+  assert.match(track, /width:\s*44px;/, 'عرض المسار 44px');
+  assert.match(track, /height:\s*24px;/, 'ارتفاع المسار 24px');
+  assert.match(track, /padding:\s*2px;/, 'الحشو الداخلي 2px');
+  assert.match(track, /border:\s*0;/, 'بلا حد');
+  assert.match(track, /box-sizing:\s*border-box;/, 'القياس شامل');
+  assert.match(track, /overflow:\s*hidden;/, 'المسار لا يفيض');
+  assert.match(track, /flex:\s*0 0 auto;/, 'لا ينضغط في الصف');
+  assert.match(track, /border-radius:\s*12px;/, 'كبسولة منتظمة نصف ارتفاعها');
+  assert.equal(/!important/.test(block), false, 'بلا ترقيع !important');
 
-  // المقبض: 20×20 مع top/left محميين، وبلا أي ترجمة.
-  assert.equal(block.includes('width: 20px !important;'), true);
-  assert.equal(block.includes('height: 20px !important;'), true);
-  assert.equal(block.includes('top: 2px !important;'), true);
-  assert.equal(block.includes('left: 2px !important;'), true);
-  assert.equal(block.includes('translate: none !important;'), true);
-  assert.equal(block.includes('transform: none !important;'), true);
-  assert.equal(block.includes('left: 22px !important;'), true);
+  // المقبض: 20×20 دائرة كاملة، بلا ترجمة أو تصغير.
+  assert.match(thumb, /width:\s*20px;/, 'عرض المقبض 20px');
+  assert.match(thumb, /height:\s*20px;/, 'ارتفاع المقبض 20px');
+  assert.match(thumb, /top:\s*2px;/, 'المقبض في منتصف الارتفاع رأسياً');
+  assert.match(thumb, /left:\s*2px;/, 'الإيقاف على بعد 2px');
+  assert.match(thumb, /border-radius:\s*50%;/, 'المقبض دائرة كاملة');
+  assert.match(checkedThumb, /left:\s*22px;/, 'التفعيل على بعد 22px');
+  assert.equal(/transform\s*:/.test(block), false, 'لا transform لتصحيح الشكل');
+  assert.equal(/translate\s*:/.test(block), false, 'لا translate لتصحيح الشكل');
+  assert.equal(/scale\s*:/.test(block), false, 'لا scale لتصحيح الشكل');
 
   // الحساب في الحالتين: 2px على كل جانب ولا خروج.
   assert.equal(INSET + THUMB + THUMB + INSET, TRACK_WIDTH);
+  assert.equal(INSET + THUMB + INSET, TRACK_HEIGHT);
   assert.equal(INSET + THUMB <= TRACK_WIDTH - INSET, true, 'الإيقاف داخل الحدود');
   assert.equal(22 + THUMB <= TRACK_WIDTH - INSET, true, 'التفعيل داخل الحدود');
   assert.equal(TRACK_HEIGHT - INSET - THUMB, INSET, 'التمركز الرأسي 2/2');
-
-  // لا حركة أفقية عبر translate/transform إطلاقاً.
-  assert.equal(/transform:\s*translate/.test(block), false);
-  assert.equal(/translate:\s*translate/.test(block), false);
 });
 
 test('المقاس نفسه على الشاشات الصغيرة والكبيرة ولا قص عند تغيير الحجم', () => {
@@ -81,16 +85,14 @@ test('المقاس نفسه على الشاشات الصغيرة والكبير�
   }
 });
 
-test('المكوّن يعتمد الآلية الواحدة: بلا كلاسات حجم أو ترجمة على مفتاح الظهور', () => {
+test('المكوّن زر محلي بلا Radix Switch مع وصولية role=switch وaria-checked', () => {
   const sheet = read('../components/NearbyUsersSheet.tsx');
-  const switchTagStart = sheet.indexOf('<Switch');
-  assert.equal(switchTagStart > 0, true);
-  const switchTag = sheet.slice(switchTagStart, sheet.indexOf('/>', switchTagStart));
-
-  assert.equal(switchTag.includes('className="nearby-users-switch"'), true);
-  assert.equal(switchTag.includes('dir="ltr"'), true);
-  assert.equal(switchTag.includes('h-6'), false);
-  assert.equal(switchTag.includes('w-11'), false);
-  assert.equal(switchTag.includes('translate-x'), false);
-  assert.equal(switchTag.includes('p-0.5'), false);
+  assert.equal(sheet.includes("from '@/components/ui/switch'"), false, 'لا استيراد لمكوّن Switch العام');
+  assert.equal(sheet.includes('<Switch'), false, 'لا استخدام لـRadix Switch في شريط القرب');
+  assert.match(sheet, /<button[\s\S]*?role="switch"[\s\S]*?aria-checked=\{checked\}[\s\S]*?disabled=\{disabled\}/, 'role=switch وaria-checked وdisabled');
+  assert.match(sheet, /aria-label=\{label\}/, 'التسمية متاحة لقارئ الشاشة');
+  assert.match(sheet, /dir="ltr"/, 'اتجاه المسار ثابت');
+  assert.match(sheet, /className="nearby-users-switch"/, 'المسار المحلي');
+  assert.match(sheet, /className="nearby-users-switch__thumb"/, 'المقبض المحلي');
+  assert.equal(/translate-x|p-0\.5|h-6|w-11/.test(sheet.slice(sheet.indexOf('function NearbyVisibilitySwitch'), sheet.indexOf('export default function'))), false, 'بلا كلاسات Radix قديمة');
 });

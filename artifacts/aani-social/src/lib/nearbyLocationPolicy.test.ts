@@ -659,10 +659,10 @@ test('مفتاح الظهور بلا ملف: معطّل ورسالة فشل وا
   assert.ok(failureAt > profileAt, 'رسالة فشل واضحة عند غياب الملف');
   assert.ok(saveAt > failureAt, 'لا حفظ قبل التأكد من وجود الملف');
 
-  // المفتاح نفسه يُعطّل عندما لا يتوفر currentProfile.
-  const switchStart = SHEET_SOURCE.indexOf('<Switch');
+  // المفتاح المحلي نفسه يُعطّل عندما لا يتوفر currentProfile.
+  const switchStart = SHEET_SOURCE.indexOf('<NearbyVisibilitySwitch');
+  assert.equal(switchStart > 0, true, 'مفتاح الظهور المحلي غير موجود');
   const switchTag = SHEET_SOURCE.slice(switchStart, SHEET_SOURCE.indexOf('/>', switchStart));
-  assert.equal(switchTag.includes('!currentProfile'), true, 'المفتاح يُعطّل بلا ملف');
   assert.equal(switchTag.includes('disabled={togglingVisible || !supabaseConfigured || !currentProfile}'), true);
 });
 

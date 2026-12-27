@@ -9096,40 +9096,34 @@ select,
   text-align: center;
 }
 
-/* ===== مفتاح الظهور: هندسة واحدة مضمونة — المقبض داخل الفقاعة دائماً =====
-   الكبسولة 44×24 بحدود داخلية 2px، والمقبض دائرة 20×20 موضوعة مطلقاً:
-   الإيقاف left 2px → 2+20 = 22، والتفعيل left 22px → 22+20 = 42، ويبقى 2px
-   يميناً في الحالتين (2+20+20+2 = 44). القيم الهندسية محمية بـ!important
-   من utility translate/transform في Radix، فلا يخرج المقبض ولا يُقص على أي
-   مقاس شاشة، ولا تغيّر استعلامات الهاتف مقاسه. */
+/* ===== مفتاح الظهور: زر محلي مستقل بلا Radix =====
+   المسار كبسولة 44×24 بحدود داخلية 2px، والمقبض دائرة 20×20 موضوعة مطلقاً:
+   الإيقاف left 2px، والتفعيل left 22px، فيبقى 2px على كل جانب في الحالتين
+   (2 + 20 + 2 = 24 رأسياً، و2 + 20 + 20 + 2 = 44 أفقياً). */
 .nearby-users-switch {
   position: relative;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  justify-content: flex-start;
-  width: 44px !important;
-  height: 24px !important;
+  width: 44px;
+  height: 24px;
   min-width: 44px;
   min-height: 24px;
   padding: 2px;
   margin: 0;
   box-sizing: border-box;
   border: 0;
-  border-radius: 999px;
+  border-radius: 12px;
   overflow: hidden;
+  background-color: rgba(255, 255, 255, 0.25);
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   transition: background-color 180ms ease;
 }
 
-.nearby-users-switch[data-state="checked"] {
+.nearby-users-switch[aria-checked="true"] {
   background-color: #34d399;
-}
-
-.nearby-users-switch[data-state="unchecked"] {
-  background-color: rgba(255, 255, 255, 0.25);
 }
 
 .nearby-users-switch:disabled {
@@ -9137,42 +9131,22 @@ select,
   opacity: 0.5;
 }
 
-/* المقبض: 20×20، وموضعه الأفقي من left وحده (لا translate/transform/scale).
-   top وleft محميان أيضاً، فلا تزحزحه utility خارج المسار في أي حالة. */
-.nearby-users-switch > span,
-.nearby-users-switch[data-state] > span {
+.nearby-users-switch__thumb {
   position: absolute;
-  top: 2px !important;
-  left: 2px !important;
-  right: auto !important;
+  top: 2px;
+  left: 2px;
   display: block;
-  width: 20px !important;
-  height: 20px !important;
-  min-width: 20px !important;
-  min-height: 20px !important;
-  margin: 0 !important;
-  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  box-sizing: border-box;
   border-radius: 50%;
   background-color: #ffffff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
   transition: left 180ms ease;
-  translate: none !important;
-  transform: none !important;
-  scale: none !important;
 }
 
-/* عند التفعيل (dir="ltr"): المقبض إلى أقصى اليمين داخل الكبسولة. */
-.nearby-users-switch[data-state="checked"] > span {
-  left: 22px !important;
-  translate: none !important;
-  transform: none !important;
-}
-
-/* عند الإيقاف: المقبض إلى أقصى اليسار داخل الكبسولة. */
-.nearby-users-switch[data-state="unchecked"] > span {
-  left: 2px !important;
-  translate: none !important;
-  transform: none !important;
+.nearby-users-switch[aria-checked="true"] .nearby-users-switch__thumb {
+  left: 22px;
 }
 
 /* ===== واجهة اختيار الموقع (Bottom Sheet) ===== */
