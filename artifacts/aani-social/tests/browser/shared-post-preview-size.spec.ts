@@ -79,10 +79,52 @@ async function openHarness(page: Page, query: string): Promise<void> {
   page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
   await page.goto(`/shared-post-preview-test.html${query}`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('#thread')).toBeVisible({ timeout: 15_000 });
+  await expect(
+    page.locator('.messages-thread-list .messages-swipe-reply > .messages-swipe-reply-content > .messages-swipe-reply-body > .messages-message-row').first(),
+  ).toBeVisible({ timeout: 15_000 });
 }
 
 function cardFor(page: Page, id: string): Locator {
   return page.locator(`[data-shared-post-card="${id}"]`);
+}
+
+function rowFor(page: Page, id: string): Locator {
+  return page.locator(`[data-message-id="message-${id}"]`);
+}
+
+async function assertRealMessageLayout(page: Page, id: string, isMine: boolean): Promise<void> {
+  const row = rowFor(page, id);
+  await expect(row).toHaveCount(1);
+  const layout = await row.evaluate(element => {
+    const body = element.querySelector<HTMLElement>('.messages-message-body');
+    const rich = element.querySelector<HTMLElement>('.messages-rich-message.messages-shared-post-message');
+    const swipe = element.closest<HTMLElement>('.messages-swipe-reply');
+    return {
+      rowClassName: element.className,
+      rowDirection: window.getComputedStyle(element).direction,
+      bodyCount: element.querySelectorAll('.messages-message-body').length,
+      bodyClassName: body?.className ?? null,
+      bodyInlineWidth: body?.style.width ?? null,
+      bodyDisplay: body ? window.getComputedStyle(body).display : null,
+      richClassName: rich?.className ?? null,
+      swipeClassName: swipe?.className ?? null,
+      swipeStructure: Boolean(swipe?.querySelector(':scope > .messages-swipe-reply-content > .messages-swipe-reply-body > .messages-message-row .messages-message-body')),
+      avatarSlotCount: element.querySelectorAll(':scope > .messages-sender-avatar').length,
+    };
+  });
+
+  expect(layout.rowDirection).toBe('rtl');
+  expect(layout.bodyCount).toBe(1);
+  expect(layout.bodyClassName).toBe('messages-message-body');
+  expect(layout.bodyInlineWidth, 'الـHarness يفرض عرضاً اصطناعياً على messages-message-body').toBe('');
+  expect(layout.bodyDisplay).toBe('contents');
+  expect(layout.richClassName).toBe('messages-rich-message messages-shared-post-message');
+  expect(layout.swipeClassName).toContain('messages-swipe-reply');
+  expect(layout.swipeClassName).toContain(isMine ? 'is-mine' : 'is-theirs');
+  expect(layout.swipeStructure).toBe(true);
+  expect(layout.rowClassName.split(/\s+/)).toContain(isMine ? 'is-mine' : 'is-theirs');
+  expect(layout.rowClassName.split(/\s+/)).not.toContain(isMine ? 'is-theirs' : 'is-mine');
+  expect(layout.avatarSlotCount).toBe(isMine ? 0 : 1);
 }
 
 async function rectOf(locator: Locator): Promise<Rect> {
@@ -464,6 +506,106 @@ test.describe('بطاقات المشاركات في الرسائل: حجم مح�
     await expect(imageCard).toHaveAttribute('data-shared-post-kind', 'post');
     await expect(reelCard.locator('[data-shared-post-play="true"]')).toHaveCount(1);
     await expect(imageCard.locator('[data-shared-post-play="true"]')).toHaveCount(0);
+    expect(pageErrors(page)).toEqual([]);
+  });
+
+  test('رسالة مرسلة (is-mine) بريل ومنشور مصور عبر MessageSwipeReply الحقيقي: التخطيط والأبعاد ثابتة', async ({ page }) => {
+    await installMediaRoutes(page, { imageDelayMs: 700, videoDelayMs: 700 });
+    await openHarness(page, '?ids=reel-fixture,image-fixture&mine=reel-fixture,image-fixture&delay=700');
+
+    const reelCard = cardFor(page, 'reel-fixture');
+    const imageCard = cardFor(page, 'image-fixture');
+    await expect(reelCard).toBeVisible();
+    await expect(imageCard).toBeVisible();
+    await expect(reelCard).toHaveAttribute('data-shared-post-state', 'loading');
+    await expect(imageCard).toHaveAttribute('data-shared-post-state', 'loading');
+    await assertRealMessageLayout(page, 'reel-fixture', true);
+    await assertRealMessageLayout(page, 'image-fixture', true);
+
+    const reelBefore = await rectOf(reelCard);
+    const imageBefore = await rectOf(imageCard);
+    const reelRowBefore = await rectOf(rowFor(page, 'reel-fixture'));
+    const imageRowBefore = await rectOf(rowFor(page, 'image-fixture'));
+    expect(reelBefore.width).toBeGreaterThan(0);
+    expect(imageBefore.width).toBeGreaterThan(0);
+    await startSampler(page);
+
+    await expect(reelCard).toHaveAttribute('data-shared-post-state', 'ready', { timeout: 15_000 });
+    await expect(imageCard).toHaveAttribute('data-shared-post-state', 'ready', { timeout: 15_000 });
+    expectRectsEqual(await rectOf(reelCard), reelBefore, 'تغيّرت بطاقة الريل بعد وصول البيانات');
+    expectRectsEqual(await rectOf(imageCard), imageBefore, 'تغيّرت بطاقة المنشور بعد وصول البيانات');
+
+    await waitForVideoReady(reelCard);
+    await waitForImageLoaded(imageCard);
+    const reelAfter = await rectOf(reelCard);
+    const imageAfter = await rectOf(imageCard);
+    const samples = await stopSampler(page);
+
+    expectRectsEqual(reelAfter, reelBefore, 'تغيّرت بطاقة الريل بعد تحميل الوسائط');
+    expectRectsEqual(imageAfter, imageBefore, 'تغيّرت بطاقة المنشور بعد تحميل الوسائط');
+    expectRectsEqual(await rectOf(rowFor(page, 'reel-fixture')), reelRowBefore, 'تغيّر صف رسالة الريل بعد التحميل');
+    expectRectsEqual(await rectOf(rowFor(page, 'image-fixture')), imageRowBefore, 'تغيّر صف رسالة المنشور بعد التحميل');
+    assertSamplesStable(samples, 'reel-fixture', reelBefore);
+    assertSamplesStable(samples, 'image-fixture', imageBefore);
+    expect(samples.some(frame => frame.cards.some(item => item.id === 'reel-fixture' && item.state === 'loading'))).toBe(true);
+    expect(samples.some(frame => frame.cards.some(item => item.id === 'image-fixture' && item.state === 'loading'))).toBe(true);
+    expect(await postFetchCount(page, 'reel-fixture')).toBe(1);
+    expect(await postFetchCount(page, 'image-fixture')).toBe(1);
+
+    await page.locator('#leave-thread').click();
+    await expect(page.locator('[data-shared-post-card]')).toHaveCount(0);
+    await page.locator('#return-thread').click();
+    await expect(reelCard).toHaveAttribute('data-shared-post-state', 'ready', { timeout: 5_000 });
+    await expect(imageCard).toHaveAttribute('data-shared-post-state', 'ready', { timeout: 5_000 });
+    await assertRealMessageLayout(page, 'reel-fixture', true);
+    await assertRealMessageLayout(page, 'image-fixture', true);
+    expectRectsEqual(await rectOf(reelCard), reelBefore, 'تغيّرت بطاقة الريل عند العودة بكاش صالح');
+    expectRectsEqual(await rectOf(imageCard), imageBefore, 'تغيّرت بطاقة المنشور عند العودة بكاش صالح');
+    expect(await postFetchCount(page, 'reel-fixture')).toBe(1);
+    expect(await postFetchCount(page, 'image-fixture')).toBe(1);
+    expect(pageErrors(page)).toEqual([]);
+  });
+
+  test('رسالة مستلمة (is-theirs) بريل ومنشور مصور عبر MessageSwipeReply الحقيقي: التخطيط والأبعاد ثابتة', async ({ page }) => {
+    await installMediaRoutes(page, { imageDelayMs: 700, videoDelayMs: 700 });
+    await openHarness(page, '?ids=reel-fixture,image-fixture&delay=700');
+
+    const reelCard = cardFor(page, 'reel-fixture');
+    const imageCard = cardFor(page, 'image-fixture');
+    await expect(reelCard).toBeVisible();
+    await expect(imageCard).toBeVisible();
+    await expect(reelCard).toHaveAttribute('data-shared-post-state', 'loading');
+    await expect(imageCard).toHaveAttribute('data-shared-post-state', 'loading');
+    await assertRealMessageLayout(page, 'reel-fixture', false);
+    await assertRealMessageLayout(page, 'image-fixture', false);
+
+    const reelBefore = await rectOf(reelCard);
+    const imageBefore = await rectOf(imageCard);
+    const reelRowBefore = await rectOf(rowFor(page, 'reel-fixture'));
+    const imageRowBefore = await rectOf(rowFor(page, 'image-fixture'));
+    expect(reelBefore.width).toBeGreaterThan(0);
+    expect(imageBefore.width).toBeGreaterThan(0);
+    await startSampler(page);
+
+    await expect(reelCard).toHaveAttribute('data-shared-post-state', 'ready', { timeout: 15_000 });
+    await expect(imageCard).toHaveAttribute('data-shared-post-state', 'ready', { timeout: 15_000 });
+    expectRectsEqual(await rectOf(reelCard), reelBefore, 'تغيّرت بطاقة الريل بعد وصول البيانات');
+    expectRectsEqual(await rectOf(imageCard), imageBefore, 'تغيّرت بطاقة المنشور بعد وصول البيانات');
+
+    await waitForVideoReady(reelCard);
+    await waitForImageLoaded(imageCard);
+    const reelAfter = await rectOf(reelCard);
+    const imageAfter = await rectOf(imageCard);
+    const samples = await stopSampler(page);
+
+    expectRectsEqual(reelAfter, reelBefore, 'تغيّرت بطاقة الريل بعد تحميل الوسائط');
+    expectRectsEqual(imageAfter, imageBefore, 'تغيّرت بطاقة المنشور بعد تحميل الوسائط');
+    expectRectsEqual(await rectOf(rowFor(page, 'reel-fixture')), reelRowBefore, 'تغيّر صف رسالة الريل بعد التحميل');
+    expectRectsEqual(await rectOf(rowFor(page, 'image-fixture')), imageRowBefore, 'تغيّر صف رسالة المنشور بعد التحميل');
+    assertSamplesStable(samples, 'reel-fixture', reelBefore);
+    assertSamplesStable(samples, 'image-fixture', imageBefore);
+    expect(samples.some(frame => frame.cards.some(item => item.id === 'reel-fixture' && item.state === 'loading'))).toBe(true);
+    expect(samples.some(frame => frame.cards.some(item => item.id === 'image-fixture' && item.state === 'loading'))).toBe(true);
     expect(pageErrors(page)).toEqual([]);
   });
 
