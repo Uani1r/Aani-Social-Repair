@@ -2773,8 +2773,13 @@ export default function MessagesPage({
       setThreadSearchIndex(0);
       setMessageExpirationSeconds(null);
       const cachedThread = selectedId ? readThreadCache(currentUserId, selectedId) : null;
-      savedThreadScrollRef.current = selectedId
-        ? readSessionScreenState<number | null>(currentUserId, `thread-scroll:${selectedId}`, null)
+      const storedThreadScroll = selectedId
+        ? readSessionScreenState<unknown>(currentUserId, `thread-scroll:${selectedId}`, null)
+        : null;
+      savedThreadScrollRef.current = typeof storedThreadScroll === 'number'
+        && Number.isFinite(storedThreadScroll)
+        && storedThreadScroll >= 0
+        ? storedThreadScroll
         : null;
       initialThreadScrollStateRef.current = createInitialThreadScrollState(
         selectedId || null,
@@ -5068,13 +5073,6 @@ export default function MessagesPage({
                     olderScrollIntentRef.current,
                   );
                   previousThreadScrollTopRef.current = metrics.scrollTop;
-                  if (currentUserId) {
-                    writeSessionScreenState(
-                      currentUserId,
-                      `thread-scroll:${selectedId}`,
-                      metrics.scrollTop,
-                    );
-                  }
                   const previousScrollSize = previousThreadScrollSizeRef.current;
                   if (!previousScrollSize
                     || (previousScrollSize.scrollHeight === metrics.scrollHeight
@@ -5094,6 +5092,16 @@ export default function MessagesPage({
                     initialThreadScrollStateRef.current = cancelInitialThreadScroll(
                       initialThreadScrollStateRef.current,
                       selectedId,
+                    );
+                  }
+                  // لا تُكتب حالة محادثة قبل انتهاء استعادة موضعها الأول (أو إلغائها
+                  // بتفاعل المستخدم)، حتى لا يمحو تمرير عابر الموضع المحفوظ.
+                  const initialPhase = initialThreadScrollStateRef.current.phase;
+                  if (currentUserId && (initialPhase === 'completed' || initialPhase === 'cancelled')) {
+                    writeSessionScreenState(
+                      currentUserId,
+                      `thread-scroll:${selectedId}`,
+                      metrics.scrollTop,
                     );
                   }
                   const voiceMessageIsUploading = thread.some(message => voiceScrollLockRef.current.has(message.id));

@@ -1,3 +1,16 @@
+/**
+ * شاشة مشتريات آني عبر Qi — عربية ومتوافقة مع الهاتف.
+ *
+ * تعرض: باقات العملات، تأكيد الطلب، وسيلة الدفع الوحيدة (بطاقة Qi Mastercard
+ * من مصرف الرافدين)، حالة العملية، سجل المشتريات والفواتير، وشراء الإضافات
+ * والتوثيق بالدفع المباشر مع حالة طلب التوثيق.
+ *
+ * - لا أسعار في هذا الملف: الكتالوج يأتي من المصدر المعتمد، وغيابه يعني
+ *   «غير مهيّأ» لا أسعاراً افتراضية.
+ * - لا عملات تُضاف من هنا: الحالة تُقرأ من الخادم؛ عند تعذّر الدفع يبقى الطلب
+ *   pending وتظهر رسالة صريحة.
+ * - شارة التوثيق لا تُمنح بالدفع: طلب التوثيق يبقى بانتظار المراجعة الإدارية.
+ */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
@@ -55,6 +68,8 @@ export default function QiPurchasesScreen({
   const [notice, setNotice] = useState<Notice>(null);
   const idempotencyKeyRef = useRef('');
   const [resolvedUserId, setResolvedUserId] = useState<string>(userId || '');
+  const tabOwnerRef = useRef<string>(userId || '');
+  const tabHydratedRef = useRef(false);
 
   useEffect(() => {
     if (userId) {
@@ -74,14 +89,31 @@ export default function QiPurchasesScreen({
   }, [userId]);
 
   // حفظ تبويب العرض فقط (لا خطوات دفع ولا مفاتيح idempotency).
+  // لا كتابة أثناء ترطيب حساب جديد، حتى لا يُكتب تبويب حساب سابق تحت مفتاحه.
   useEffect(() => {
-    if (mode === 'history' || !resolvedUserId) return;
+    if (mode === 'history') return;
+    if (!resolvedUserId) {
+      tabOwnerRef.current = '';
+      tabHydratedRef.current = false;
+      return;
+    }
+    tabOwnerRef.current = resolvedUserId;
+    tabHydratedRef.current = false;
     const saved = readSessionScreenState<Tab>(resolvedUserId, 'tab', 'coins');
-    if (saved === 'coins' || saved === 'services' || saved === 'history') setTab(saved);
+    if (saved === 'coins' || saved === 'services' || saved === 'history') {
+      setTab(saved);
+    } else {
+      setTab('coins');
+    }
   }, [mode, resolvedUserId]);
 
   useEffect(() => {
     if (mode === 'history' || !resolvedUserId) return;
+    if (!tabHydratedRef.current) {
+      tabHydratedRef.current = true;
+      return;
+    }
+    if (tabOwnerRef.current !== resolvedUserId) return;
     writeSessionScreenState(resolvedUserId, 'tab', tab);
   }, [mode, tab, resolvedUserId]);
 

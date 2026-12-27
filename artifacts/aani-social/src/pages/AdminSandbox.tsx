@@ -53,6 +53,8 @@ export default function AdminSandbox() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('grants');
   const [currentUserId, setCurrentUserId] = useState('');
+  const tabOwnerRef = useRef('');
+  const tabHydratedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -69,14 +71,30 @@ export default function AdminSandbox() {
   }, []);
 
   // لا استعادة ولا حفظ قبل تحديد userId حقيقي؛ أي فشل في الهوية يمنع التخزين.
+  // مالك التبويب وترطيب الحالة يمنعان كتابة تبويب حساب قديم تحت مفتاح حساب جديد.
   useEffect(() => {
-    if (!currentUserId) return;
+    if (!currentUserId) {
+      tabOwnerRef.current = '';
+      tabHydratedRef.current = false;
+      return;
+    }
+    tabOwnerRef.current = currentUserId;
+    tabHydratedRef.current = false;
     const saved = readSessionScreenState<string>(currentUserId, 'active-tab', 'grants');
-    if (['grants', 'topups', 'subs', 'promos', 'logs'].includes(saved)) setActiveTab(saved);
+    if (['grants', 'topups', 'subs', 'promos', 'logs'].includes(saved)) {
+      setActiveTab(saved);
+    } else {
+      setActiveTab('grants');
+    }
   }, [currentUserId]);
 
   useEffect(() => {
     if (!currentUserId) return;
+    if (!tabHydratedRef.current) {
+      tabHydratedRef.current = true;
+      return;
+    }
+    if (tabOwnerRef.current !== currentUserId) return;
     writeSessionScreenState(currentUserId, 'active-tab', activeTab);
   }, [activeTab, currentUserId]);
 
@@ -811,7 +829,7 @@ export default function AdminSandbox() {
                 </Card>
                 <Card className="p-4">
                   <CardContent className="flex flex-col items-center text-center">
-                    <div className="text-xs text-muted-foreground">صافي الرصيد المسجَّل</div>
+                    <div className="text-xs text-muted-foreground">صافي الرصيد المسجَّل</div>
                     <div className="font-mono text-lg font-bold">
                       {totalsLoading ? '…' : totals.net}
                     </div>

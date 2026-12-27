@@ -5,6 +5,7 @@ import {
   mayHaveVisitedRoute,
   readRouteScrollPosition,
   saveRouteScrollPosition,
+  setRouteScrollMemoryOwner,
 } from '@/lib/routeScrollMemory';
 
 /** مدة أقصى محاولة استعادة الموضع (ms) قبل اعتماد أقرب موضع ممكن. */
@@ -31,8 +32,9 @@ const maxScrollTop = () => Math.max(
  *   محاولة الاستعادة مع تغيّر الارتفاع (ResizeObserver) حتى يصل window.scrollY
  *   إلى الموضع المحفوظ، ولخمس ثوانٍ كحد أقصى، وأي تفاعل مستخدم يُنهيها.
  */
-export function useRouteScrollMemory(path: string) {
+export function useRouteScrollMemory(path: string, userId?: string) {
   useEffect(() => {
+    if (typeof userId === 'string') setRouteScrollMemoryOwner(userId);
     const returning = mayHaveVisitedRoute(path);
     markRouteVisited(path);
 
@@ -301,5 +303,5 @@ export function useRouteScrollMemory(path: string) {
       finish();
       stopSaving();
     };
-  }, [path]);
+  }, [path, userId]);
 }

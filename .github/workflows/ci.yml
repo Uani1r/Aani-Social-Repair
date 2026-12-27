@@ -587,7 +587,7 @@ jobs:
       # اعتبار scrollTop = 0 موضعاً محفوظاً صالحاً، وعدم استخدام مفتاح تخزين
       # مشترك عند فشل جلب هوية حساب Sandbox.
       - name: Unit tests @workspace/aani-social (session screen state and thread scroll)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/sessionScreenState.test.ts ./src/lib/threadScrollRestore.test.ts ./src/lib/adminSandboxSessionIdentity.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/sessionScreenState.test.ts ./src/lib/threadScrollRestore.test.ts ./src/lib/adminSandboxSessionIdentity.test.ts ./src/lib/routeScrollMemory.test.ts
 
       # بلاغات المشاكل: قسم مستقل، صلاحية admin.problem_reports.read جديدة
       # مستقلة عن admin.reports.review، إرسال من التطبيق بلا mailto، وصورة

@@ -13,6 +13,7 @@
  */
 
 const SESSION_STORAGE_KEY = 'aani.route-scroll-memory.v1';
+const OWNER_STORAGE_KEY = 'aani.route-scroll-memory.owner.v1';
 const HISTORY_STATE_KEY = 'aaniRouteMemory';
 const MAX_STORED_ROUTES = 120;
 
@@ -275,6 +276,30 @@ export function clearRouteScrollMemory(): void {
     window.history.replaceState(next, '');
   } catch {
     // لا نعطل تسجيل الخروج بسبب تعذر تحديث history.state.
+  }
+}
+
+/**
+ * يربط ذاكرة المسارات بالحساب الحالي. عند تبديل الحساب تُمسح المواضع
+ * والزيارات السابقة قبل قراءة أي موضع، فلا يستعيد حسابٌ موضع حسابٍ آخر.
+ * أول تركيب في الجلسة لا يمسح شيئاً (يبقى الموضع عبر إعادة التحميل لنفس الحساب).
+ */
+export function setRouteScrollMemoryOwner(ownerId: string): void {
+  if (typeof window === 'undefined') return;
+
+  const nextOwner = ownerId || '';
+  try {
+    const previousOwner = window.sessionStorage?.getItem(OWNER_STORAGE_KEY) ?? null;
+    if (previousOwner !== null && previousOwner !== nextOwner) {
+      clearRouteScrollMemory();
+    }
+    if (nextOwner) {
+      window.sessionStorage?.setItem(OWNER_STORAGE_KEY, nextOwner);
+    } else {
+      window.sessionStorage?.removeItem(OWNER_STORAGE_KEY);
+    }
+  } catch {
+    // تعذر الوصول إلى التخزين لا يعطل التنقل.
   }
 }
 
