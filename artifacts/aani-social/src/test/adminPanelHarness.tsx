@@ -843,7 +843,6 @@ function Harness() {
       {!isAdminPanelPath(panelPath) && (
         <ShellBottomNav
           path={panelPath}
-          chromeHidden={false}
           messagesUnreadCount={0}
           onNavigationTap={() => {}}
         />
