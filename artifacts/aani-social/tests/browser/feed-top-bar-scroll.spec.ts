@@ -133,9 +133,27 @@ async function navigateHarness(page: Page, nextPath: string): Promise<void> {
 }
 
 async function scrollWindowTo(page: Page, top: number): Promise<void> {
-  await page.evaluate(value => {
+  // انتظر حدث scroll الفعلي وإطارين بعد تطبيق الموضع حتى لا تندمج خطوتان
+  // متتاليتان في حدث واحد (WebKit) فتختلّ عتبة الـ8px.
+  await page.evaluate(value => new Promise<void>(resolve => {
+    if (Math.abs(window.scrollY - value) <= 1) {
+      resolve();
+      return;
+    }
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('scroll', onScroll);
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+    };
+    const onScroll = () => {
+      if (Math.abs(window.scrollY - value) <= 1) finish();
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
     window.scrollTo(0, value);
-  }, top);
+    window.setTimeout(finish, 300);
+  }), top);
 }
 
 /** الشريط السفلي: ثابت ظاهر بلا is-hidden، وقابل للنقر، وقياساته الهندسية. */
