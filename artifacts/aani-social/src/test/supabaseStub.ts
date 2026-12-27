@@ -13,6 +13,10 @@
  *     a controlled session. Still no network and no secret.
  */
 import { createAppRuntimeClient, type AppRuntimeConfig } from './appRuntimeClient';
+import {
+  createSharedPostFixtureClient,
+  type SharedPostFixtureFlags,
+} from './sharedPostFixtureClient';
 
 export const supabaseUrl = 'https://supabase.test.invalid';
 
@@ -46,15 +50,22 @@ const runtimeConfig: AppRuntimeConfig | undefined =
     ? ((window as unknown as { __aaniTestAuth?: AppRuntimeConfig }).__aaniTestAuth ?? undefined)
     : undefined;
 
-/**
- * عميل التطبيق الوهمي (اختبار التشغيل فقط) أو البديل الذي يرفض كل نداء.
- * لا مشروع Supabase ولا شبكة في الحالتين.
- */
-export const supabase = runtimeConfig
-  ? createAppRuntimeClient(runtimeConfig)
-  : (unavailableClient as unknown as typeof unavailableClient);
+const sharedPostFixture: SharedPostFixtureFlags | undefined =
+  typeof window !== 'undefined'
+    ? ((window as unknown as { __aaniSharedPostFixture?: SharedPostFixtureFlags }).__aaniSharedPostFixture ?? undefined)
+    : undefined;
 
-export const supabaseConfigured = Boolean(runtimeConfig);
+/**
+ * عميل التطبيق الوهمي (اختبار التشغيل) أو عميل بطاقة المشاركة المعزول أو
+ * البديل الذي يرفض كل نداء. لا مشروع Supabase ولا شبكة في الحالات كلها.
+ */
+export const supabase = sharedPostFixture
+  ? (createSharedPostFixtureClient() as unknown as ReturnType<typeof createAppRuntimeClient>)
+  : runtimeConfig
+    ? createAppRuntimeClient(runtimeConfig)
+    : (unavailableClient as unknown as typeof unavailableClient);
+
+export const supabaseConfigured = Boolean(runtimeConfig || sharedPostFixture);
 
 /** Mirrors the real registry hook: nothing is registered outside uploads. */
 export function registerUploadedMediaUrl(_path: string, _url: string): void {

@@ -14,7 +14,35 @@ import PostImagePreview from '@/components/PostImagePreview';
 import PostVideoPreview from '@/components/PostVideoPreview';
 import { SignedImage } from '@/components/SignedMedia';
 import { SkeletonBlock, SkeletonCircle, SkeletonLine } from '@/components/Skeletons';
-import { getImageMediaAspectRatio } from '@/lib/videoMedia';
+
+type SharedPostInfo = {
+  author: Profile | null;
+  media: string;
+  mediaUrls: string[];
+  text: string;
+  type: string;
+  metadata: PostMetadataTag[];
+};
+
+// بيانات المعاينة تُحفظ مؤقتاً حتى لا تعود البطاقة لحالة التحميل عند إعادة
+// فتح المحادثة، فتُعرض بأبعادها النهائية مباشرة من أول تركيب. مدة الصلاحية
+// أقصر من هامش تجديد الروابط الموقّعة (5 دقائق) فلا يُعرض رابط منتهٍ من الكاش.
+const sharedPostInfoCache = new Map<string, { info: SharedPostInfo; expiresAt: number }>();
+const SHARED_POST_INFO_TTL_MS = 4 * 60 * 1000;
+
+function readSharedPostInfoCache(postId: string): SharedPostInfo | null {
+  const entry = sharedPostInfoCache.get(postId);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    sharedPostInfoCache.delete(postId);
+    return null;
+  }
+  return entry.info;
+}
+
+function writeSharedPostInfoCache(postId: string, info: SharedPostInfo) {
+  sharedPostInfoCache.set(postId, { info, expiresAt: Date.now() + SHARED_POST_INFO_TTL_MS });
+}
 
 export default function SharedPostPreview({
   content,
@@ -30,8 +58,9 @@ export default function SharedPostPreview({
   const match = (content || '').match(/^\[post:(\S+)\]([\s\S]*)$/);
   const resolvedId = postId || match?.[1] || '';
   const caption = (match?.[2] || '').trim();
-  const [info, setInfo] = useState<{ author: Profile | null; media: string; mediaUrls: string[]; text: string; type: string; metadata: PostMetadataTag[] } | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cachedInfo = resolvedId ? readSharedPostInfoCache(resolvedId) : null;
+  const [info, setInfo] = useState<SharedPostInfo | null>(cachedInfo);
+  const [loading, setLoading] = useState(!cachedInfo);
   const [muted, setMuted] = useState(true);
   const [, navigateToPost] = useLocation();
 
@@ -40,33 +69,45 @@ export default function SharedPostPreview({
 
     if (!supabaseConfigured || !resolvedId) {
       setLoading(false);
-      return;
+      return () => { active = false; };
     }
 
+    const cached = readSharedPostInfoCache(resolvedId);
+    if (cached) {
+      setInfo(cached);
+      setLoading(false);
+      return () => { active = false; };
+    }
+
+    setInfo(null);
     setLoading(true);
 
     void (async () => {
       try {
-        const { data: p } = await supabase
+        const { data: p, error: postError } = await supabase
           .from('posts')
           .select('id, user_id, content, post_metadata, media_url, media_urls, type')
           .eq('id', resolvedId)
           .maybeSingle();
 
         if (!active) return;
+        if (postError) throw postError;
 
         if (!p) {
-          setInfo({ author: null, media: '', mediaUrls: [], text: '', type: 'text', metadata: [] });
+          const notFound: SharedPostInfo = { author: null, media: '', mediaUrls: [], text: '', type: 'text', metadata: [] };
+          writeSharedPostInfoCache(resolvedId, notFound);
+          setInfo(notFound);
           return;
         }
 
-        const { data: a } = await supabase
+        const { data: a, error: profileError } = await supabase
           .from('profiles')
           .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
           .eq('id', p.user_id)
           .maybeSingle();
 
         if (!active) return;
+        if (profileError) throw profileError;
 
         const raw = p as { media_urls?: string[] | null; media_url?: string | null; content?: string; type?: string; post_metadata?: unknown };
         const rawMediaUrls = (Array.isArray(raw.media_urls) ? raw.media_urls.filter((url): url is string => typeof url === 'string' && Boolean(url)) : []);
@@ -77,14 +118,18 @@ export default function SharedPostPreview({
         const mediaUrls = (await Promise.all(rawMediaUrls.map(url => resolveMediaUrl(url))))
           .filter((url): url is string => Boolean(url));
 
-        setInfo({
+        if (!active) return;
+
+        const nextInfo: SharedPostInfo = {
           author: (a || null) as Profile | null,
           media: mediaUrls[0] || '',
           mediaUrls,
           text: String(raw.content || ''),
           type: String(raw.type || 'text'),
           metadata: normalizePostMetadata(raw.post_metadata),
-        });
+        };
+        writeSharedPostInfoCache(resolvedId, nextInfo);
+        setInfo(nextInfo);
       } catch {
         if (active) setInfo({ author: null, media: '', mediaUrls: [], text: '', type: 'text', metadata: [] });
       } finally {
@@ -209,6 +254,9 @@ export default function SharedPostPreview({
     );
   }
 
+  // بطاقة الرسالة تحجز إطارها النهائي (العرض والنسبة والارتفاع) من أول رسم،
+  // ثم تظهر الوسائط داخله عند وصول البيانات؛ لا تُخفى البطاقة أثناء التحميل
+  // ولا يتغير مقاسها عند تحميل الصورة أو الفيديو أو ظهور النص.
   return (
     <div className="flex w-full items-center gap-2" dir="rtl">
       {/* صورة الناشر خارج الفقاعة يميناً، بمحاذاة وسط كرت الوسائط */}
@@ -222,10 +270,14 @@ export default function SharedPostPreview({
         )}
       </span>
 
-      {/* فقاعة الرسالة: عرض 62% للصور والنصوص، و9:16 للريلز بحد أقصى 266px */}
+      {/* فقاعة الرسالة: إطار ثابت 3:4 يضم الوسائط (9:16 للريلز، ونسبة الصورة
+          الأصلية عبر object-contain) وشريط النص المحجوز، بلا تغيّر في المقاس */}
       <div
         role="link"
         tabIndex={0}
+        data-shared-post-card={resolvedId}
+        data-shared-post-kind={loading ? 'pending' : isVideo ? 'reel' : info?.media ? 'post' : 'text'}
+        data-shared-post-state={loading ? 'loading' : info ? 'ready' : 'unavailable'}
         onClick={openSharedPost}
         onKeyDown={event => {
           if (event.key === 'Enter' || event.key === ' ') {
@@ -233,18 +285,22 @@ export default function SharedPostPreview({
             openSharedPost();
           }
         }}
-        className={`${isVideo ? 'w-[min(266px,62%)]' : 'w-[62%]'} min-w-0 shrink-0 cursor-pointer overflow-hidden rounded-2xl bg-zinc-900/75`}
+        className="relative w-[62%] max-w-[266px] min-w-0 shrink-0 cursor-pointer overflow-hidden rounded-2xl bg-zinc-900/75"
       >
-        <div
-          className={`relative w-full overflow-hidden bg-black ${isVideo ? 'aspect-[9/16]' : 'aspect-[4/5]'}`}
-          style={!isVideo && info?.media
-            ? (getImageMediaAspectRatio(info.media)
-              ? { aspectRatio: String(getImageMediaAspectRatio(info.media)) }
-              : undefined)
-            : undefined}
-        >
+        {/* حاجز ارتفاع بنسبة 3:4 (padding نسبة إلى العرض) بدل aspect-ratio:
+            يحسم الارتفاع من العرض في WebKit أيضاً قبل تحميل أي وسيط. */}
+        <span
+          aria-hidden="true"
+          className="block w-full"
+          style={{ paddingTop: '133.3333%' }}
+        />
+        <div className="absolute inset-0 flex flex-col">
+          <div className="relative min-h-0 w-full flex-1 overflow-hidden bg-black">
           {loading ? (
-            <div className="h-full w-full animate-pulse bg-zinc-800/80" />
+            <div
+              data-shared-post-loading="true"
+              className="h-full w-full animate-pulse bg-zinc-800/80"
+            />
           ) : isVideo && info?.media ? (
             <PostVideoPreview
               src={info.media}
@@ -252,10 +308,10 @@ export default function SharedPostPreview({
               autoPlay={false}
               loop={false}
               controls={false}
-              className="h-full w-full object-cover"
+              className="absolute inset-0 h-full w-full object-contain"
             />
           ) : info?.media ? (
-            <PostImagePreview src={info.media} alt="" className="h-full w-full object-cover" />
+            <PostImagePreview src={info.media} alt="" className="h-full w-full object-contain" />
           ) : (
             <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-pink-600/25 to-violet-600/25 p-3">
               <p className="line-clamp-5 text-center text-[11px] leading-5 text-zinc-100">
@@ -271,7 +327,10 @@ export default function SharedPostPreview({
 
           {/* زر التشغيل في منتصف الوسائط */}
           {isVideo && !loading && (
-            <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <span
+              data-shared-post-play="true"
+              className="pointer-events-none absolute inset-0 flex items-center justify-center"
+            >
               <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/95 text-black shadow-lg">
                 <Play size={20} fill="currentColor" />
               </span>
@@ -295,21 +354,35 @@ export default function SharedPostPreview({
           )}
         </div>
 
-        {(info?.text || caption || (info?.metadata.length ?? 0) > 0) && !loading && (
-          <div className="space-y-1 px-2 py-1.5">
-            {info?.text && (
-              <p className="line-clamp-2 text-right text-[11px] leading-4 text-zinc-300">{info.text}</p>
-            )}
-            {caption && (
+        <div
+          data-shared-post-caption="true"
+          className="flex h-[76px] w-full shrink-0 flex-col justify-center overflow-hidden px-2 py-1.5"
+        >
+          {loading ? (
+            caption ? (
               <p className="line-clamp-1 text-right text-[10px] text-zinc-500">{caption}</p>
-            )}
-            <PostMetadataChips tags={info?.metadata || []} className="gap-1" />
+            ) : (
+              <span
+                className="block h-2.5 w-1/2 animate-pulse rounded bg-zinc-800/70"
+                aria-hidden="true"
+              />
+            )
+          ) : (
+            <>
+              {info?.text && (
+                <p className="line-clamp-2 text-right text-[11px] leading-4 text-zinc-300">{info.text}</p>
+              )}
+              {caption && (
+                <p className="line-clamp-1 text-right text-[10px] text-zinc-500">{caption}</p>
+              )}
+              <PostMetadataChips tags={info?.metadata || []} className="gap-1" />
+              {!info && (
+                <p className="text-right text-[11px] text-zinc-400">هذا المنشور لم يعد متاحاً.</p>
+              )}
+            </>
+          )}
           </div>
-        )}
-
-        {!loading && !info && (
-          <p className="px-2 py-1.5 text-right text-[11px] text-zinc-400">هذا المنشور لم يعد متاحاً.</p>
-        )}
+        </div>
       </div>
 
       {/* أيقونة المشاركة خارج الفقاعة على اليسار */}
