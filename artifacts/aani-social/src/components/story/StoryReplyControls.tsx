@@ -197,7 +197,7 @@ export default function StoryReplyControls({
               <button
                 type="button"
                 onClick={sendReplyOnce}
-                disabled={isSendingReply}
+                disabled={!hasReplyText || isSendingReply}
                 aria-label="إرسال الرد"
                 className={`flex h-7 w-9 shrink-0 items-center justify-center rounded-full transition-all duration-200 active:scale-90 disabled:opacity-50 ${
                   hasReplyText ? 'bg-white text-black shadow-sm' : 'bg-transparent text-white'
