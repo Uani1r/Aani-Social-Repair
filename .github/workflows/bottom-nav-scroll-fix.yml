@@ -69,10 +69,4 @@ jobs:
 
       - name: Run the home and reels bottom nav scroll browser tests
         working-directory: artifacts/aani-social
-        run: |
-          set +e
-          pnpm exec playwright test tests/browser/feed-top-bar-scroll.spec.ts tests/browser/reels-scroll.spec.ts --project=chromium --project=webkit > "$RUNNER_TEMP/bottom-nav-browser.log" 2>&1
-          rc=$?
-          grep -n -E '^  [0-9]+\) |Error:|Expected:|Received:|Timeout|spec\.ts:[0-9]+:[0-9]+' "$RUNNER_TEMP/bottom-nav-browser.log" | head -120 || true
-          tail -n 30 "$RUNNER_TEMP/bottom-nav-browser.log" || true
-          exit $rc
+        run: pnpm exec playwright test tests/browser/feed-top-bar-scroll.spec.ts tests/browser/reels-scroll.spec.ts --project=chromium --project=webkit --reporter=line

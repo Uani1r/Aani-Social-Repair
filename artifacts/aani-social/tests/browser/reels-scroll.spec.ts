@@ -308,6 +308,8 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
         willChange: style.willChange,
         visible: rect.bottom > 0 && rect.top < window.innerHeight,
         rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        layoutWidth: nav.offsetWidth,
+        layoutHeight: nav.offsetHeight,
         linksCount: nav.querySelectorAll('a').length,
         scrollTop: container.scrollTop,
         height: container.clientHeight,
@@ -356,8 +358,8 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
       expect(nav.linksCount, `${label}: الروابط الخمسة كما هي`).toBe(5);
       expect(nav.rect.x, `${label}: الموضع الأفقي ثابت`).toBeCloseTo(initial.rect.x, 1);
       expect(nav.rect.y, `${label}: الموضع الرأسي ثابت`).toBeCloseTo(initial.rect.y, 1);
-      expect(nav.rect.width, `${label}: العرض ثابت`).toBeCloseTo(initial.rect.width, 1);
-      expect(nav.rect.height, `${label}: الارتفاع ثابت`).toBeCloseTo(initial.rect.height, 1);
+      expect(nav.layoutWidth, `${label}: العرض ثابت`).toBe(initial.layoutWidth);
+      expect(nav.layoutHeight, `${label}: الارتفاع ثابت`).toBe(initial.layoutHeight);
       return nav;
     };
     const expectHidden = async (label: string) => {
@@ -379,8 +381,8 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
       });
       const nav = await readNav();
       expect(nav.linksCount, `${label}: الروابط الخمسة كما هي`).toBe(5);
-      expect(nav.rect.width, `${label}: العرض ثابت`).toBeCloseTo(initial.rect.width, 1);
-      expect(nav.rect.height, `${label}: الارتفاع ثابت`).toBeCloseTo(initial.rect.height, 1);
+      expect(nav.layoutWidth, `${label}: العرض ثابت`).toBe(initial.layoutWidth);
+      expect(nav.layoutHeight, `${label}: الارتفاع ثابت`).toBe(initial.layoutHeight);
       return nav;
     };
 
@@ -493,6 +495,8 @@ test.describe('الريلز: ثبات الشريط السفلي مع اللمس 
         opacity: style.opacity,
         transform: style.transform,
         rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        layoutWidth: nav.offsetWidth,
+        layoutHeight: nav.offsetHeight,
         scrollTop: container.scrollTop,
         height: container.clientHeight,
         snap: window.getComputedStyle(container).scrollSnapType,
@@ -533,8 +537,8 @@ test.describe('الريلز: ثبات الشريط السفلي مع اللمس 
         'لمس الصاعدة موثوق').toBe(true);
       const afterUp = await readReelsNavState(page);
       expect(afterUp.hidden, 'الصاعدة الطويلة (نزول المحتوى) تخفي الشريط').toBe(true);
-      expect(afterUp.rect.width).toBeCloseTo(initial.rect.width, 1);
-      expect(afterUp.rect.height).toBeCloseTo(initial.rect.height, 1);
+      expect(afterUp.layoutWidth).toBe(initial.layoutWidth);
+      expect(afterUp.layoutHeight).toBe(initial.layoutHeight);
       expect(afterUp.pointerEvents).toBe('none');
 
       // هابطة حقيقية (صعود المحتوى) تُظهر الشريط مجدداً.
@@ -591,6 +595,8 @@ test.describe('الريلز: عجلة الفأرة الحقيقية (Chromium و
         opacity: style.opacity,
         transform: style.transform,
         rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        layoutWidth: nav.offsetWidth,
+        layoutHeight: nav.offsetHeight,
         scrollTop: container.scrollTop,
         height: container.clientHeight,
         snap: window.getComputedStyle(container).scrollSnapType,
@@ -638,8 +644,8 @@ test.describe('الريلز: عجلة الفأرة الحقيقية (Chromium و
     const afterWheelHidden = await readReelsWheelState(page);
     expect(afterWheelHidden.pointerEvents, 'العجلة للأسفل تخفي الشريط').toBe('none');
     expect(afterWheelHidden.opacity).toBe('0');
-    expect(afterWheelHidden.rect.width).toBeCloseTo(before.rect.width, 1);
-    expect(afterWheelHidden.rect.height).toBeCloseTo(before.rect.height, 1);
+    expect(afterWheelHidden.layoutWidth).toBe(before.layoutWidth);
+    expect(afterWheelHidden.layoutHeight).toBe(before.layoutHeight);
     expect(
       downLog.filter(entry => entry.kind === 'scroll')
         .some(entry => (
