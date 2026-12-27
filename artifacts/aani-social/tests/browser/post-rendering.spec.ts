@@ -132,6 +132,72 @@ test.describe('عرض المنشورات والوسائط بعد إرجاع ال
 
     expect(pageErrors).toEqual([]);
   });
+  test('المنشور النصي: النص فوق الخط الفاصل والأزرار تحته، بلا تكرار', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openRendering(page);
+    await expectFeedMediaRendered(page);
+
+    const cards = page.locator(`${FEED_PAGE} .post-card`);
+    await expect(cards).toHaveCount(3);
+    const textCard = cards.nth(0);
+
+    // نص المنشور النصي يظهر مرة واحدة فقط (نسخة القياس المخفية مستثناة).
+    await expect(textCard.locator('p.post-content:not([aria-hidden="true"])', { hasText: TEXT_POST })).toHaveCount(1);
+    await expect(textCard.locator('p.post-content:not([aria-hidden="true"])')).toHaveCount(1);
+    expect(await textCard.locator('footer .post-content').count()).toBe(0);
+
+    const order = await textCard.evaluate((root) => {
+      const header = root.querySelector<HTMLElement>('header');
+      const text = root.querySelector<HTMLElement>('p.post-content:not([aria-hidden="true"])');
+      const footer = root.querySelector<HTMLElement>('footer');
+      const actions = root.querySelector<HTMLElement>('.post-actions-right');
+      if (!header || !text || !footer || !actions) throw new Error('text post layout elements missing');
+      const footerStyle = getComputedStyle(footer);
+      return {
+        headerBottom: header.getBoundingClientRect().bottom,
+        textTop: text.getBoundingClientRect().top,
+        textBottom: text.getBoundingClientRect().bottom,
+        footerTop: footer.getBoundingClientRect().top,
+        footerBorderTopWidth: footerStyle.borderTopWidth,
+        actionsTop: actions.getBoundingClientRect().top,
+        textInsideFooter: footer.contains(text),
+      };
+    });
+    expect(order.textInsideFooter).toBe(false);
+    expect(order.textTop).toBeGreaterThanOrEqual(order.headerBottom - 1);
+    expect(order.textBottom).toBeLessThanOrEqual(order.footerTop + 1);
+    expect(order.footerBorderTopWidth).toBe('1px');
+    expect(order.footerTop).toBeLessThanOrEqual(order.actionsTop);
+    expect(order.textBottom).toBeLessThanOrEqual(order.actionsTop);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('منشورات الصور والفيديو تحتفظ بموضع أوصافها بعد أزرار التفاعل', async ({ page }) => {
+    const pageErrors = collectPageErrors(page);
+    await openRendering(page);
+    await expectFeedMediaRendered(page);
+
+    const cards = page.locator(`${FEED_PAGE} .post-card`);
+    await expect(cards).toHaveCount(3);
+    for (const index of [1, 2]) {
+      const card = cards.nth(index);
+      const layout = await card.evaluate((root) => {
+        const actions = root.querySelector<HTMLElement>('.post-actions-right');
+        const description = root.querySelector<HTMLElement>('p.post-content:not([aria-hidden="true"])');
+        const footer = root.querySelector<HTMLElement>('footer');
+        return {
+          actionsTop: actions?.getBoundingClientRect().top ?? null,
+          descriptionTop: description?.getBoundingClientRect().top ?? null,
+          descriptionInFooter: Boolean(description && footer?.contains(description)),
+        };
+      });
+      expect(layout.actionsTop).not.toBeNull();
+      expect(layout.descriptionTop).not.toBeNull();
+      expect(layout.descriptionInFooter).toBe(true);
+      expect(layout.descriptionTop!).toBeGreaterThanOrEqual(layout.actionsTop! - 1);
+    }
+    expect(pageErrors).toEqual([]);
+  });
 });
 
 const SOUND_SURFACE = '[data-testid="sound-surface"]';

@@ -41,6 +41,7 @@ const media = /^https?:\/\//i.test(rawMedia)
 const isVideo = params.get('type') === 'video';
 const hasTransform = params.get('transform') === '1';
 const pending = params.get('pending') === '1';
+const isReshare = params.get('reshare') === '1';
 const durationSeconds = 120;
 
 if (pending) {
@@ -60,6 +61,14 @@ const AUTHOR = {
   full_name: OWNER_NAME,
   display_name: OWNER_NAME,
   avatar_url: null,
+};
+const ORIGINAL_AUTHOR = {
+  id: 'a0000000-0000-4000-8000-00000000000b',
+  username: 'original_owner',
+  full_name: 'صاحب القصة الأصلية',
+  display_name: 'صاحب القصة الأصلية',
+  avatar_url: null,
+  is_verified: false,
 };
 const noop = (..._args: unknown[]) => undefined;
 
@@ -88,7 +97,7 @@ function buildStory(): StoryRow {
     created_at: '2026-12-25T00:00:00.000Z',
     expires_at: null,
     filter_key: null,
-    original_story_id: null,
+    original_story_id: isReshare ? 'story-original-test' : null,
     author: AUTHOR,
   };
 }
@@ -134,7 +143,7 @@ function StoryHarness() {
       isPaused
       isStoryOwner
       isArchivedStory={false}
-      originalStoryAuthor={null}
+      originalStoryAuthor={isReshare ? ORIGINAL_AUTHOR : null}
       userId={OWNER_ID}
       showMenu={false}
       storyViewsOpen={false}

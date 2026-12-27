@@ -75,113 +75,136 @@ export default function StoryHeader({
     <>
       {showUI && (
         <div
-          className="absolute inset-x-0 z-30 flex items-center justify-between px-3 pt-2 text-white bg-gradient-to-b from-black/80 via-black/40 to-transparent"
+          className="story-viewer-header absolute inset-x-0 z-30 flex flex-col items-start gap-1 px-3 pt-2 text-white bg-gradient-to-b from-black/80 via-black/40 to-transparent"
           style={{ top: 'calc(1.5rem + env(safe-area-inset-top))', overflow: 'visible' }}
         >
-          <div className="flex min-w-0 flex-col items-start gap-1" style={{ overflow: 'visible' }}>
-            <div className="flex min-w-0 items-center gap-4" style={{ overflow: 'visible' }}>
+          <div className="flex min-w-0 w-full items-center gap-3">
               {isReshare ? (
-                // حاوية مستقلة: صورة الناشر + صورة صاحب القصة الأصلية المتداخلة.
-                <div
-                  style={{
-                    position: 'relative',
-                    width: MAIN_AVATAR_SIZE,
-                    height: MAIN_AVATAR_SIZE,
-                    flexShrink: 0,
-                    overflow: 'visible',
-                  }}
-                >
-                  <Link
-                    href={`/profile/${currentStory.user_id}`}
-                    aria-label={`ملف ${displayName(currentStory.author) || 'ناشر القصة'}`}
-                    style={{ display: 'block', width: '100%', height: '100%' }}
-                  >
-                    <span
-                      style={{
-                        display: 'block',
-                        width: '100%',
-                        height: '100%',
-                        borderRadius: '50%',
-                        overflow: 'hidden',
-                        border: '2px solid #333',
-                        backgroundColor: '#0f0f13',
-                        boxSizing: 'border-box',
-                      }}
-                    >
-                      <AvatarFill
-                        key={currentStory.author?.avatar_url ?? 'no-avatar'}
-                        src={currentStory.author?.avatar_url ?? null}
-                      />
-                    </span>
-                  </Link>
-
-                  {/* الصورة المصغّرة: 42% من الرئيسية، أسفل-يسار، بإطار وخلفية داكنة */}
-                  <span
-                    style={{
-                      position: 'absolute',
-                      bottom: -2,
-                      left: -2,
-                      width: `${MINI_AVATAR_RATIO * 100}%`,
-                      height: `${MINI_AVATAR_RATIO * 100}%`,
-                      borderRadius: '50%',
-                      overflow: 'hidden',
-                      backgroundColor: '#0f0f13',
-                      border: '2px solid #0f0f13',
-                      boxSizing: 'border-box',
-                      zIndex: 2,
-                      display: 'block',
-                    }}
-                  >
-                    {originalAuthorId ? (
-                      <Link
-                        href={`/profile/${originalAuthorId}`}
-                        aria-label={`ملف ${originalAuthorName}`}
-                        title={originalAuthorName}
-                        style={{ display: 'block', width: '100%', height: '100%' }}
-                      >
-                        <AvatarFill
-                          key={originalStoryAuthor?.avatar_url ?? 'no-avatar'}
-                          src={originalStoryAuthor?.avatar_url ?? null}
-                          alt={originalAuthorName}
-                        />
-                      </Link>
-                    ) : (
-                      <AvatarFill src={null} />
-                    )}
-                  </span>
-                </div>
-              ) : (
-                // القصص العادية: صورة الناشر كما هي بلا أي تغيير.
+              // حاوية مستقلة: صورة الناشر + صورة صاحب القصة الأصلية المتداخلة.
+              <div
+                style={{
+                  position: 'relative',
+                  width: MAIN_AVATAR_SIZE,
+                  height: MAIN_AVATAR_SIZE,
+                  flexShrink: 0,
+                  overflow: 'visible',
+                }}
+              >
                 <Link
                   href={`/profile/${currentStory.user_id}`}
                   aria-label={`ملف ${displayName(currentStory.author) || 'ناشر القصة'}`}
-                  className="shrink-0"
+                  style={{ display: 'block', width: '100%', height: '100%' }}
                 >
-                  <Avatar profile={currentStory.author} storyBorder={false} />
+                  <span
+                    style={{
+                      display: 'block',
+                      width: '100%',
+                      height: '100%',
+                      borderRadius: '50%',
+                      overflow: 'hidden',
+                      border: '2px solid #333',
+                      backgroundColor: '#0f0f13',
+                      boxSizing: 'border-box',
+                    }}
+                  >
+                    <AvatarFill
+                      key={currentStory.author?.avatar_url ?? 'no-avatar'}
+                      src={currentStory.author?.avatar_url ?? null}
+                    />
+                  </span>
                 </Link>
-              )}
-              {/* اسم الناشر واسم المستخدم والتاريخ: رابط مستقل لملف الناشر */}
-              <Link href={`/profile/${currentStory.user_id}`} className="min-w-0 flex-1">
-                <div className="min-w-0 flex-1">
-                  <UserIdentity
-                    name={(
-                      <span className="flex min-w-0 items-center gap-1">
-                        <span>{displayName(currentStory.author)}</span>
-                        {currentStory.is_close_friends && (
-                          <span className="shrink-0 rounded-md bg-emerald-500 px-1.5 py-0.5 text-[9px] font-semibold">أصدقاء مقربون</span>
-                        )}
+
+                {/* الصورة المصغّرة: 42% من الرئيسية، أسفل-يسار، بإطار وخلفية داكنة */}
+                <span
+                  style={{
+                    position: 'absolute',
+                    bottom: -2,
+                    left: -2,
+                    width: `${MINI_AVATAR_RATIO * 100}%`,
+                    height: `${MINI_AVATAR_RATIO * 100}%`,
+                    borderRadius: '50%',
+                    overflow: 'hidden',
+                    backgroundColor: '#0f0f13',
+                    border: '2px solid #0f0f13',
+                    boxSizing: 'border-box',
+                    zIndex: 2,
+                    display: 'block',
+                  }}
+                >
+                  {originalAuthorId ? (
+                    <Link
+                      href={`/profile/${originalAuthorId}`}
+                      aria-label={`ملف ${originalAuthorName}`}
+                      title={originalAuthorName}
+                      style={{ display: 'block', width: '100%', height: '100%' }}
+                    >
+                      <AvatarFill
+                        key={originalStoryAuthor?.avatar_url ?? 'no-avatar'}
+                        src={originalStoryAuthor?.avatar_url ?? null}
+                        alt={originalAuthorName}
+                      />
+                    </Link>
+                  ) : (
+                    <AvatarFill src={null} />
+                  )}
+                </span>
+              </div>
+            ) : (
+              // القصص العادية: صورة الناشر بحجم 40×40 داخل الحاوية نفسها.
+              <Link
+                href={`/profile/${currentStory.user_id}`}
+                aria-label={`ملف ${displayName(currentStory.author) || 'ناشر القصة'}`}
+                className="story-header-avatar shrink-0"
+              >
+                <Avatar profile={currentStory.author} storyBorder={false} />
+              </Link>
+            )}
+            {/* اسم الناشر واسم المستخدم في عمود واحد بجانب الصورة */}
+            <Link
+              href={`/profile/${currentStory.user_id}`}
+              className="story-header-identity min-w-0 flex-1"
+            >
+              <UserIdentity
+                name={(
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span>{displayName(currentStory.author)}</span>
+                    {currentStory.is_close_friends && (
+                      <span className="shrink-0 rounded-md bg-emerald-500 px-1.5 py-0.5 text-[9px] font-semibold">
+                        أصدقاء مقربون
                       </span>
                     )}
-                    username={currentStory.author?.username}
-                    verified={(currentStory.author as { is_verified?: boolean } | null | undefined)?.is_verified === true}
-                    nameClassName="text-xs font-bold text-white"
-                    usernameClassName="text-[10px] text-zinc-300"
-                  />
-                  <span className="mt-1 block whitespace-nowrap text-[10px] text-zinc-300">{formatDate(currentStory.created_at)}</span>
-                </div>
-              </Link>
+                  </span>
+                )}
+                username={currentStory.author?.username}
+                verified={currentStory.author?.is_verified === true}
+                nameClassName="text-xs font-bold text-white"
+                usernameClassName="text-[10px] text-zinc-300"
+              />
+            </Link>
+            <div className="story-viewer-header-actions flex shrink-0 items-center gap-2">
+              <span className="whitespace-nowrap text-[10px] text-zinc-300">
+                {formatDate(currentStory.created_at)}
+              </span>
+              <button
+                type="button"
+                data-story-viewer-menu-toggle="true"
+                aria-label="خيارات الستوري"
+                onClick={() => onMenuChange(!showMenu)}
+                className="p-1 hover:bg-white/20 rounded-full"
+              >
+                <MoreVertical size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={onCloseViewer}
+                aria-label="إغلاق الستوري"
+                className="p-1 hover:bg-white/20 rounded-full"
+              >
+                <X size={20} />
+              </button>
             </div>
-            {/* @username صاحب القصة الأصلية — نص صغير واضح أسفل معلومات الناشر،
+            </div>
+            {/* @username صاحب القصة الأصلية — نص صغير واضح أسفل صف معلومات الناشر،
                 بلا أيقونة ريبوست وبلا رابط (الصورة المصغّرة وحدها تفتح ملفه). */}
             {isReshare && originalUsername && (
               <div
@@ -198,25 +221,8 @@ export default function StoryHeader({
                 </FitSingleLineName>
               </div>
             )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              data-story-viewer-menu-toggle="true"
-              aria-label="خيارات الستوري"
-              onClick={() => onMenuChange(!showMenu)}
-              className="p-1 hover:bg-white/20 rounded-full"
-            >
-              <MoreVertical size={18} />
-            </button>
-            <button onClick={onCloseViewer} className="p-1 hover:bg-white/20 rounded-full">
-              <X size={20} />
-            </button>
-          </div>
         </div>
       )}
-
       {showMenu && (
         <div data-story-viewer-menu="true" className="absolute top-14 left-3 z-40 bg-zinc-900 border border-zinc-800 rounded-xl p-2 shadow-xl text-xs space-y-1">
           {currentStory.user_id === userId ? (
