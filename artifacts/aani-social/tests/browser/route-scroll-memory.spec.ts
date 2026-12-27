@@ -50,9 +50,24 @@ async function pageLevelPoint(page: Page): Promise<{ x: number; y: number }> {
   });
 }
 
+/**
+ * ينتظر أن يسمح ارتفاع المستند بالموضع المطلوب. الموضع المحفوظ لا يمكن بلوغه
+ * قبل أن يصبح المستند طويلاً بما يكفي، وهذا شرط للتخطيط لا للاستعادة.
+ */
+async function waitForRestorableHeight(page: Page, value: number): Promise<void> {
+  await expect.poll(
+    () => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight),
+    { timeout: 15_000 },
+  ).toBeGreaterThanOrEqual(value);
+}
+
 async function savePosition(page: Page, value: number): Promise<void> {
   await page.evaluate(y => window.scrollTo(0, y), value);
-  await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(value);
+  // موضع التمرير قد يختلف بمقدار بيكسل واحد حسب المحرك (تقريب التخطيط).
+  await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
+    .toBeGreaterThanOrEqual(value - 1);
+  await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
+    .toBeLessThanOrEqual(value + 1);
 }
 
 test.describe('ذاكرة موضع التمرير (route scroll memory)', () => {
@@ -105,6 +120,7 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
 
     await navigate(page, '/feed');
     await navigate(page, '/profile');
+    await waitForRestorableHeight(page, 240);
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBeGreaterThan(0);
   });
 
@@ -157,6 +173,7 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
 
     await navigate(page, '/profile');
+    await waitForRestorableHeight(page, 240);
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBeGreaterThan(0);
   });
 
@@ -167,7 +184,8 @@ test.describe('ذاكرة موضع التمرير (route scroll memory)', () => 
     await navigate(page, '/feed');
     await navigate(page, '/profile');
 
-    // أثبت أن الاستعادة بدأت فعلياً قبل تفاعل المستخدم.
+    // أثبت أن الاستعادة بدأت فعلاً قبل تفاعل المستخدم.
+    await waitForRestorableHeight(page, 240);
     await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBeGreaterThan(0);
 
     // تفاعل حقيقي من المتصفح (عجلة) وليس dispatchEvent، فوق منطقة تخصّ الصفحة.

@@ -240,11 +240,12 @@ export function useRouteScrollMemory(path: string) {
       if (cancelled) return;
       const max = maxScrollTop();
       const { scrollY } = window;
-      if (max < saved && performance.now() - startedAt < RESTORE_TIMEOUT_MS) {
+      if (max < saved) {
         // الارتفاع لم يكتمل بعد (WebKit يبني المحتوى تدريجياً): نُعيد المحاولة
-        // في الإطار التالي بلا انتظار ResizeObserver، حتى يكتمل الارتفاع أو
-        // تنتهي المهلة (5 ثوانٍ) — بحلقة إطار واحدة فقط.
-        schedule();
+        // في الإطار التالي بلا انتظار ResizeObserver، حتى تنتهي المهلة.
+        // بعد المهلة لا نستسلم ولا نصفر: ننتظر تغيّر الارتفاع عبر المراقب،
+        // فلا يُفقد الموضع إذا تأخر المحتوى قليلاً.
+        if (performance.now() - startedAt < RESTORE_TIMEOUT_MS) schedule();
         return;
       }
       // اكتمل الارتفاع (أو انتهت المهلة: أقرب موضع ممكن ضمن الارتفاع الحالي).
@@ -288,7 +289,11 @@ export function useRouteScrollMemory(path: string) {
     timeout = window.setTimeout(() => {
       timeout = 0;
       if (cancelled) return;
-      window.scrollTo({ left: 0, top: Math.min(saved, maxScrollTop()), behavior: 'auto' });
+      const max = maxScrollTop();
+      // لا ارتفاع كافياً بعد: نبقى مراقبين (ResizeObserver) بلا حلقة إطارات،
+      // وأي تفاعل مستخدم أو مغادرة للمسار يُنهي الاستعادة كما هو معتاد.
+      if (max < saved) return;
+      window.scrollTo({ left: 0, top: Math.min(saved, max), behavior: 'auto' });
       finish();
     }, RESTORE_TIMEOUT_MS);
 
