@@ -172,29 +172,59 @@ test.describe('عرض المنشورات والوسائط بعد إرجاع ال
     expect(pageErrors).toEqual([]);
   });
 
-  test('منشورات الصور والفيديو تحتفظ بموضع أوصافها بعد أزرار التفاعل', async ({ page }) => {
+  test('أوصاف منشورات الصور والفيديو في الرئيسية فوق الخط الفاصل وقبل أزرار التفاعل', async ({ page }) => {
     const pageErrors = collectPageErrors(page);
     await openRendering(page);
     await expectFeedMediaRendered(page);
 
     const cards = page.locator(`${FEED_PAGE} .post-card`);
     await expect(cards).toHaveCount(3);
+
+    // المنشور النصي: وصفه يبقى مرة واحدة في موضعه الصحيح (فوق الخط الفاصل) ولا يتكرر.
+    const textCard = cards.nth(0);
+    await expect(textCard.locator('p.post-content:not([aria-hidden="true"])')).toHaveCount(1);
+    expect(await textCard.locator('footer .post-content').count()).toBe(0);
+
     for (const index of [1, 2]) {
       const card = cards.nth(index);
+      // الوصف يظهر مرة واحدة فقط (نسخة القياس المخفية مستثناة).
+      await expect(card.locator('p.post-content:not([aria-hidden="true"])')).toHaveCount(1);
+      expect(await card.locator('footer .post-content').count()).toBe(0);
+
       const layout = await card.evaluate((root) => {
         const actions = root.querySelector<HTMLElement>('.post-actions-right');
         const description = root.querySelector<HTMLElement>('p.post-content:not([aria-hidden="true"])');
         const footer = root.querySelector<HTMLElement>('footer');
+        const media = root.querySelector<HTMLElement>('[data-aani-like-surface]');
+        const audioBadge = root.querySelector<HTMLElement>('[data-testid="post-audio-badge"]');
         return {
           actionsTop: actions?.getBoundingClientRect().top ?? null,
+          footerTop: footer?.getBoundingClientRect().top ?? null,
+          mediaBottom: media?.getBoundingClientRect().bottom ?? null,
+          audioBadgeBottom: audioBadge?.getBoundingClientRect().bottom ?? null,
           descriptionTop: description?.getBoundingClientRect().top ?? null,
+          descriptionBottom: description?.getBoundingClientRect().bottom ?? null,
           descriptionInFooter: Boolean(description && footer?.contains(description)),
+          descriptionInMedia: Boolean(description && media?.contains(description)),
+          actionsInFooter: Boolean(actions && footer?.contains(actions)),
         };
       });
-      expect(layout.actionsTop).not.toBeNull();
-      expect(layout.descriptionTop).not.toBeNull();
-      expect(layout.descriptionInFooter).toBe(true);
-      expect(layout.descriptionTop!).toBeGreaterThanOrEqual(layout.actionsTop! - 1);
+      expect(layout.mediaBottom, `وسيط البطاقة ${index} مفقود`).not.toBeNull();
+      expect(layout.descriptionTop, `وصف البطاقة ${index} مفقود`).not.toBeNull();
+      expect(layout.footerTop, `تذييل البطاقة ${index} مفقود`).not.toBeNull();
+      expect(layout.actionsTop, `أزرار البطاقة ${index} مفقودة`).not.toBeNull();
+      expect(layout.descriptionInFooter, `الوصف ليس داخل footer ${index}`).toBe(false);
+      expect(layout.descriptionInMedia, `الوصف ليس داخل الوسيط ${index}`).toBe(false);
+      expect(layout.actionsInFooter, `الأزرار داخل footer ${index}`).toBe(true);
+      // بعد الوسيط وشريط الصوت إن وُجد.
+      expect(layout.descriptionTop!, `الوصف بعد الوسيط ${index}`).toBeGreaterThanOrEqual(layout.mediaBottom! - 1);
+      if (layout.audioBadgeBottom !== null) {
+        expect(layout.descriptionTop!, `الوصف بعد شريط الصوت ${index}`).toBeGreaterThanOrEqual(layout.audioBadgeBottom - 1);
+      }
+      // قبل بداية footer، وقبل الخط الفاصل وأعلى منطقة أزرار التفاعل.
+      expect(layout.descriptionBottom!, `الوصف قبل footer ${index}`).toBeLessThanOrEqual(layout.footerTop! + 1);
+      expect(layout.descriptionBottom!, `الوصف قبل أزرار التفاعل ${index}`).toBeLessThanOrEqual(layout.actionsTop! + 1);
+      expect(layout.actionsTop!, `الأزرار بعد بداية footer ${index}`).toBeGreaterThanOrEqual(layout.footerTop! - 1);
     }
     expect(pageErrors).toEqual([]);
   });
@@ -339,7 +369,7 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
     expect(pageErrors).toEqual([]);
   });
 
-  test('الوصف والوسوم بعد التفاعل، وبلا حاوية فارغة عند غيابهما في الريلز', async ({ page }) => {
+  test('الوصف والوسوم في الرئيسية قبل التفاعل، وبلا حاوية فارغة عند غيابهما في الريلز', async ({ page }) => {
     await openSoundSurface(page, 'feed');
     const feedOrder = await page.locator(SOUND_SURFACE).evaluate((root) => {
       const actions = root.querySelector<HTMLElement>('.post-actions-right');
@@ -348,13 +378,16 @@ test.describe('شريط الصوت الموحد واستخدام الصوت من
       return {
         actionsTop: actions?.getBoundingClientRect().top ?? null,
         descriptionTop: description?.getBoundingClientRect().top ?? null,
+        descriptionBottom: description?.getBoundingClientRect().bottom ?? null,
         chipsTop: chips?.getBoundingClientRect().top ?? null,
+        chipsBottom: chips?.getBoundingClientRect().bottom ?? null,
       };
     });
     expect(feedOrder.descriptionTop).not.toBeNull();
-    expect(feedOrder.descriptionTop!).toBeGreaterThanOrEqual(feedOrder.actionsTop! - 1);
+    expect(feedOrder.actionsTop).not.toBeNull();
+    expect(feedOrder.descriptionBottom!).toBeLessThanOrEqual(feedOrder.actionsTop! + 1);
     expect(feedOrder.chipsTop).not.toBeNull();
-    expect(feedOrder.chipsTop!).toBeGreaterThanOrEqual(feedOrder.actionsTop! - 1);
+    expect(feedOrder.chipsBottom!).toBeLessThanOrEqual(feedOrder.actionsTop! + 1);
 
     await openSoundSurface(page, 'reels');
     const reelOrder = await page.locator(SOUND_SURFACE).evaluate((root) => {
