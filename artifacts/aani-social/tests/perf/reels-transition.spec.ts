@@ -399,13 +399,23 @@ async function swipe(page: Page, deltaYFraction: number): Promise<number> {
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   const state = await readState(page);
   const startPerf = await page.evaluate(() => performance.now());
-  await page.mouse.wheel(0, state.height * deltaYFraction);
-  // WebKit قد يُسقط أول دفعة عجلة قبل تجهيز هدف التمرير؛ نتحقق بعد 30ms
-  // ونعيد الدفعة مرة واحدة فقط إن لم تتحرك الحاوية إطلاقاً.
-  await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 30)));
-  const afterWheel = await readState(page);
-  if (Math.abs(afterWheel.scrollTop - state.scrollTop) <= 1) {
-    await page.mouse.wheel(0, state.height * deltaYFraction);
+  const delta = state.height * deltaYFraction;
+  await page.mouse.wheel(0, delta);
+  // WebKit قد يطبّق دفعة العجلة الأولى بتأخير أكبر من 30ms؛ ننتظر الحركة
+  // الفعلية بدل إعادة الإرسال بعد مهلة قصيرة، لئلا تُحتسب الإيماءة الواحدة
+  // دفعتين وتقفز شريحتين. لا نعيد المحاولة إلا إذا لم تتحرك الحاوية إطلاقاً.
+  let moved = false;
+  const deadline = Date.now() + 500;
+  while (Date.now() < deadline) {
+    const next = await readState(page);
+    if (Math.abs(next.scrollTop - state.scrollTop) > 1) {
+      moved = true;
+      break;
+    }
+    await page.waitForTimeout(20);
+  }
+  if (!moved) {
+    await page.mouse.wheel(0, delta);
   }
   return startPerf;
 }
