@@ -110,7 +110,6 @@ function Harness() {
         onOpenSettings={() => undefined}
         onOpenNotifications={() => undefined}
         onOpenCreatePost={() => undefined}
-        onRefresh={async () => undefined}
       />
       <StoriesSlotPortal>
         <StoriesStrip
