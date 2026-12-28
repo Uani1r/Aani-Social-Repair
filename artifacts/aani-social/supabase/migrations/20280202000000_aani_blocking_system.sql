@@ -722,6 +722,7 @@ declare
   v_actor uuid := (select auth.uid());
   v_result boolean;
 begin
+  -- aani-guard:viewer-identity — لا يُسمح بفحص الصلاحية إلا لهوية المستدعي نفسه
   if p_viewer_id is not null and p_viewer_id is distinct from v_actor then
     raise exception 'Story visibility can only be evaluated for the authenticated viewer'
       using errcode = '42501';
