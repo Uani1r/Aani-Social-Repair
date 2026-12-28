@@ -74,13 +74,25 @@ export async function loadBlockedUserIds(userId: string, options: { force?: bool
   }
 }
 
-export async function fetchBlockRelationship(otherUserId: string): Promise<BlockRelationshipState> {
+export type BlockRelationshipDeps = {
+  configured?: boolean;
+  rpc?: (otherUserId: string) => PromiseLike<{ data?: unknown; error?: unknown }>;
+};
+
+export async function fetchBlockRelationship(
+  otherUserId: string,
+  deps: BlockRelationshipDeps = {},
+): Promise<BlockRelationshipState> {
   if (!otherUserId) return 'unknown';
-  if (!supabaseConfigured) return 'none';
+  // غياب إعداد Supabase ليس دليلاً على عدم وجود حظر: النتيجة unknown حتى يؤكد الخادم.
+  const configured = deps.configured ?? supabaseConfigured;
+  if (!configured) return 'unknown';
   try {
-    const { data, error } = await supabase.rpc('aani_get_block_state', { p_other_user_id: otherUserId });
-    if (error) return 'unknown';
-    return normalizeRelationship(data);
+    const result = deps.rpc
+      ? await deps.rpc(otherUserId)
+      : await supabase.rpc('aani_get_block_state', { p_other_user_id: otherUserId });
+    if (result.error) return 'unknown';
+    return normalizeRelationship(result.data);
   } catch {
     return 'unknown';
   }

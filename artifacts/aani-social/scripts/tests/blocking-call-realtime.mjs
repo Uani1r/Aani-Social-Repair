@@ -143,9 +143,11 @@ async function main() {
     assert(inboxC.status !== 'SUBSCRIBED', `C must not join B's private call inbox (status=${inboxC.status})`);
 
     // A public channel on the same topic must not receive the private signals.
-    const publicB = await joinChannel(clientC, topicB, { private: false, onSignal: payload => receivedPublic.push(payload) });
+    // The owner B joins it (non-owners are refused by the read policy, which
+    // itself proves a private inbox cannot be read by another account).
+    const publicB = await joinChannel(clientB, topicB, { private: false, onSignal: payload => receivedPublic.push(payload) });
     channels.push(publicB.channel);
-    assert(publicB.status === 'SUBSCRIBED', `public channel join should succeed (status=${publicB.status})`);
+    assert(publicB.status === 'SUBSCRIBED', `owner public channel join should succeed (status=${publicB.status})`);
 
     // C sends a signal to B through the RPC (identity + direction checked server side).
     const sentFromC = await clientC.rpc('aani_send_call_signal', {
