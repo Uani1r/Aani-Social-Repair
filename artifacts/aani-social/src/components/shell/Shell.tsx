@@ -638,33 +638,38 @@ export default function Shell({
 
     const bindPageScroller = () => {
       if (cancelled) return;
+      // مصدر التمرير الفعلي للرئيسية هو عنصر تمرير المستند (html في الوضع
+      // القياسي) الذي يحمل scrollTop، لا window ولا أي عنصر داخلي. نربط به
+      // مباشرة كما نربط حاوية الريلز، ونضيف التقاط document وwindow لأن
+      // المتصفحات (Chromium وWebKit على الهاتف) تُطلق حدث تمرير المستند على
+      // document؛ والحدث نفسه يُعالج مرة واحدة عبر handledEvents.
+      const pageScroller = document.scrollingElement instanceof HTMLElement
+        ? document.scrollingElement
+        : document.documentElement;
       const lastScrollTop = { value: readPageScrollTop() };
       const handledEvents = new WeakSet<Event>();
       const isPageScrollTarget = (target: EventTarget | null) => (
         target === window
         || target === document
+        || target === pageScroller
         || target === document.scrollingElement
         || target === document.documentElement
         || target === document.body
-        || target === mainRef.current
-      );
-      const readEventScrollTop = (target: EventTarget | null) => (
-        target instanceof HTMLElement
-        && target !== document.documentElement
-        && target !== document.body
-          ? readElementScrollTop(target)
-          : readPageScrollTop()
       );
       const onScroll = (event: Event) => {
         if (handledEvents.has(event) || !isPageScrollTarget(event.target)) return;
         handledEvents.add(event);
-        applyScrollPosition(readEventScrollTop(event.target), lastScrollTop);
+        // الموضع يُقرأ من مصدر تمرير الصفحة نفسه دائماً، لا من event.target،
+        // فلا يعطي عنصر غلاف داخلي scrollTop = 0 ويُبقي الشريط ظاهراً.
+        applyScrollPosition(readPageScrollTop(), lastScrollTop);
       };
+      pageScroller.addEventListener('scroll', onScroll, { passive: true });
       // WebKit قد يُطلق تمرير المستند على document نفسه (حدث لا يتصاعد إلى
       // window)، فنلتقطه في مرحلة capture على document إلى جانب window.
       document.addEventListener('scroll', onScroll, { capture: true, passive: true });
       window.addEventListener('scroll', onScroll, { passive: true });
       removeListeners = () => {
+        pageScroller.removeEventListener('scroll', onScroll);
         document.removeEventListener('scroll', onScroll, { capture: true });
         window.removeEventListener('scroll', onScroll);
       };
