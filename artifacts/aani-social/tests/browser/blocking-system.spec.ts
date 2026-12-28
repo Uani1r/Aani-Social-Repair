@@ -263,8 +263,8 @@ test('الإشعارات: إشعار المحظور يختفي فوراً ويع
     blockStateByOther: {},
   });
 
-  const row = page.getByRole('button', { name: 'Account B أعجب بمنشورك' });
-  await expect(row).toBeVisible({ timeout: 20_000 });
+  const rows = page.locator('button[aria-label="Account B أعجب بمنشورك"]');
+  await expect(rows.first()).toBeVisible({ timeout: 20_000 });
 
   await page.evaluate(({ actor, target }) => {
     const fixture = (window as unknown as { __aaniBlockFixture: { blockedIds?: string[] } }).__aaniBlockFixture;
@@ -273,7 +273,7 @@ test('الإشعارات: إشعار المحظور يختفي فوراً ويع
       detail: { actorId: actor, targetId: target, blocked: true },
     }));
   }, { actor: ID_A, target: ID_B });
-  await expect(row).toHaveCount(0);
+  await expect(rows).toHaveCount(0);
 
   await page.evaluate(({ actor, target }) => {
     const fixture = (window as unknown as { __aaniBlockFixture: { blockedIds?: string[] } }).__aaniBlockFixture;
@@ -282,5 +282,5 @@ test('الإشعارات: إشعار المحظور يختفي فوراً ويع
       detail: { actorId: actor, targetId: target, blocked: false },
     }));
   }, { actor: ID_A, target: ID_B });
-  await expect(row).toBeVisible({ timeout: 20_000 });
+  await expect(rows.first()).toBeVisible({ timeout: 20_000 });
 });
